@@ -4983,16 +4983,16 @@ inline SimulationResult run_transient(
             // leftover; an inductor carrying its own current is not).
             // shortcut: an unpinned inductor at a current within its own |Δ| of
             // zero is moved too (O(τ) as before); upgrade with a cutset test if one shows
-            bool moved = false;
+            // none pinned (a resistive loop's turn-off) leaves no leftover: not counted
+            // shortcut: a twin's pinned inductor skipped at the other diode's τ is not
+            // counted either; upgrade with a per-diode τ if twin turn-offs matter
             for (Size k = 0; k < he.size(); ++k) {
                 if (he[k].kind == pwl::DevicePool::StoredKind::Capacitor) continue;
                 const Real d = tau * rl_hw[2 * k] / he[k].C_or_L;
                 if (std::abs(rl_hw[2 * k + 1] + d) <= Real{0.5} * std::abs(rl_hw[2 * k + 1])) {
                     rl_hw[2 * k + 1] += d;
-                    moved = true;
                 }
             }
-            if (!moved) return kept();   // no inductor pinned at this τ (a twin's own crossing)
             history.restore(rl_hw);
         };
         auto restart_lined = [&](auto& run_event_iteration, Real a, Real h, Real loc, bool ev) {
