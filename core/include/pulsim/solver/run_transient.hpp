@@ -967,6 +967,13 @@ inline SimulationResult run_transient(
         bool vf0 = false, pure = false, at_b = false, off = false;
         std::vector<bool> bits, pre;   // pre: the bits before the flip
     } rl_loc;
+    // The states a located V_f = 0 turn-off moves to its crossing (at_crossing,
+    // move_to_crossing): linear C and uncoupled L only, whose slope is
+    // i_C/C, v_L/L. A coupled winding's di/dt is L⁻¹v over the coupling, a
+    // nonlinear C's or a saturable core's is its own law: such a circuit
+    // moves none (a partial move breaks the states' consistency) and keeps
+    // the locator's leftover, the pre-fix behaviour (|i| <= its slope·snap·dt).
+    const bool rl_movable = !nl_refresh_effective && history.transformer_couplings().empty();
     // A diode turn-off located inside a restart step's stage 2 (run_restart:
     // the step is cut there, restart_lined): armed by restart_lined only;
     // t (NaN: none), the post-event bits, and restart_lined's entry state.
@@ -3610,11 +3617,10 @@ inline SimulationResult run_transient(
                 // turning-off diode's v_D (where its ON and OFF laws meet). The
                 // map is affine in τ in a linear mode: a probe solve at τ = snap
                 // and the row's at τ. A τ beyond the locator's band (snap) is
-                // no residual: τ = 0 kept.
-                // shortcut: a coupled winding's v_L/L is not its di/dt (the
-                // shift is then off by O(τ) within the band); upgrade if a
-                // coupled turn-off shows a residue
-                auto at_crossing = [&]() {
+                // no residual: τ = 0 kept. Only where rl_movable (a coupled
+                // winding's v_L/L is not its di/dt: the PSFB moved 2.3e-7 V
+                // off its exact value).
+                auto at_crossing = [&]() -> bool {   // false: the row's solve failed
                     const auto& de = diodes.entries();
                     auto vd = [&](const Vector& y, Size j) {
                         return stamping::read_node_voltage(y, de[j].from) -
@@ -3628,7 +3634,7 @@ inline SimulationResult run_transient(
                             vw = std::abs(vd(out, j));
                         }
                     }
-                    if (jw == de.size()) return;
+                    if (jw == de.size()) return true;
                     auto shift = [&](Real tau) {   // rl_hist = rl_hcur here (!ip_moved)
                         for (Size k = 0; k < ents.size(); ++k) {
                             const bool cap = ents[k].kind == pwl::DevicePool::StoredKind::Capacitor;
@@ -3645,11 +3651,14 @@ inline SimulationResult run_transient(
                     // the row is solved at τ (its pins, the capacitor currents
                     // read against them, are the row's own)
                     shift(c && std::abs(tau) <= snap ? tau : Real{0});   // NaN fails
-                    if (!pinned(eps)) {
+                    // a failed solve at τ: the τ = 0 row, its own convergence published
+                    bool ok = pinned(eps);
+                    if (!ok) {
                         rl_hist = rl_hcur;
-                        (void)pinned(eps);
+                        ok = pinned(eps);
                     }
                     out = refined();
+                    return ok;
                 };
                 if (elim) {
                     // An ideal element's jump, in two consistent solves (the
@@ -3689,7 +3698,7 @@ inline SimulationResult run_transient(
                 } else {
                     bool conv = pinned(eps, !ip_jump && !ip_moved);
                     out = refined();
-                    if (conv && pure_loc && rl_loc.off && lin && !ip_jump && !ip_moved) at_crossing();
+                    if (conv && pure_loc && rl_loc.off && rl_movable && !ip_jump && !ip_moved) conv = at_crossing();
                     // stage 1's slope is the old mode's: no prediction
                     hold_mode([&] { const bool c = pinned(eps); out = refined(); return c; }, conv, nullptr);
                     unheld = unheld || !conv;
@@ -4883,6 +4892,7 @@ inline SimulationResult run_transient(
         // simultaneous series-inductor turn-offs show a residue
         auto move_to_crossing = [&](const Vector& x0, const Vector& xo, Real dto,
                                     const std::vector<bool>& pre, const std::vector<bool>& post) {
+            if (!rl_movable) return;
             const auto& de = diodes.entries();
             Size jw = de.size();
             Real sw = 0;
@@ -4981,7 +4991,7 @@ inline SimulationResult run_transient(
             rs_cut.piece1 = false;
             const bool flipped_1 = flipped;
             commit_backward_euler(be_commit_h);
-            if (split && vf0 && rs_cut.off && !sx.on) {   // (the rule alone: unchanged)
+            if (split && vf0 && rs_cut.off) {   // (the rule alone: unchanged)
                 diodes.snapshot_on_bits_into(rl_loc.pre);
                 move_to_crossing(x, rs_cut.x0, a - td, rl_loc.pre, post);
             }
@@ -5579,7 +5589,7 @@ inline SimulationResult run_transient(
                                         }
                                         commit_trap(h1);
                                         // a located V_f = 0 turn-off (move_to_crossing)
-                                        if (split && rl_loc.pure && rl_loc.off && !sx.on) {
+                                        if (split && rl_loc.pure && rl_loc.off) {
                                             move_to_crossing(x, x_first, b - t_d, diodes_snap, post_event_bits);
                                         }
                                         diodes.restore_on_bits(post_event_bits);

@@ -23,6 +23,23 @@ These options default off; with default options none of this is reached.
 The numbers are in the `Known limitations` part of the 2.1.0 entry of the
 [changelog](https://github.com/lgili/Pulsim/blob/main/CHANGELOG.md).
 
+* **A located diode turn-off with the split** (`discontinuity_restart=True,
+  enable_substep_state_correction=True`): the event is taken at the
+  crossing by moving the linear capacitor voltages and uncoupled inductor
+  currents along their slope by at most `split_snap·dt`. Not moved, and so
+  keeping the locator's leftover current (at most its slope times
+  `split_snap·dt`, read through `1/g_off`: 25.6 V on a 10 V half-wave RL
+  load at `split_snap=0.01`, under 0.003 V at the default `1e-6`):
+  circuits with coupled windings, nonlinear capacitors or saturable cores;
+  a turn-off landed on the step end with a second diode's crossing inside
+  the snap after it (the event row is not a pure located turn-off). Two
+  turn-offs inside one snap share one shift (the larger signal's); the
+  step after a crossing within the snap of a step edge starts from the
+  leftover, about `split_snap·|v_L|`. A fast relaxation integrated over the
+  short rest of a cut step can overshoot: the 24 V DCM buck stores
+  V(sw) = 26.48 V 2 ns after a turn-off (`trbdf2` at `rtol=1e-10` stays
+  at 24.0 V), at every `split_snap`.
+
 * **Restart rule** (`discontinuity_restart=True`): the ideal-switch
   flyback on the fixed engine gets worse under step refinement; an edge
   off the `dt` grid stays first order without event splitting.

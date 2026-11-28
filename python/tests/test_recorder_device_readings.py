@@ -398,3 +398,43 @@ def test_no_row_of_the_half_wave_rl_load_leaves_the_source_span():
             assert np.max(np.abs(side)) <= 10.0 * (1 + 1e-6), (q, np.max(np.abs(side)))
     X = np.asarray(res.states)
     assert np.all(np.isfinite(X))
+
+
+def _twin_half_wave_rl_peak(l2_scale):
+    # Two half-wave RL branches on one 10 V source (D, R = 10, L = 1 mH each;
+    # the second L scaled): the largest |v(out_k)| over every row and both
+    # sides of every event row, at split_snap = 0.01.
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("Vac", "in", "gnd", 0.0, 10.0, 50.0)
+    for k, f in (("1", 1.0), ("2", l2_scale)):
+        b.add_diode("D" + k, "in", "out" + k, 200.0, 1e-6)
+        b.add_resistor("R" + k, "out" + k, "n" + k, 10.0)
+        b.add_inductor("L" + k, "n" + k, "gnd", 1e-3 * f)
+    probes = ["v(out1)", "v(out2)"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = p.simulate(b, 0.06, engine="pwl", dt=20e-6, discontinuity_restart=True,
+                         enable_substep_state_correction=True, split_snap=0.01,
+                         recorders=[p.Recorder("r", probes)])
+    a = res.recorded["r"]
+    return max(np.max(np.abs(np.asarray(s))) for q in probes
+               for s in (a[q], a.event_left[q], a.event_right[q]))
+
+
+@pytest.mark.parametrize("l2_scale", [1.0, 1 + 1e-6, 1 + 1e-4])
+def test_simultaneous_turn_offs_in_two_inductive_branches_stay_in_the_source_span(l2_scale):
+    # Both diodes turn off in one located event (their crossings within
+    # split_snap·dt of each other). One tau is taken, the one that zeroes the
+    # larger signal; the other diode's signal is then left at most its slope
+    # times the gap between the crossings (measured: 9.995007422 V at 1e-4,
+    # the source's 10 V peak less the ON drop). The margin 1e-6·10 V is round-off.
+    assert _twin_half_wave_rl_peak(l2_scale) <= 10.0 * (1 + 1e-6)
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "known limitation (docs/known-limitations.md): D1's turn-off lands on the step end "
+    "(0.0101 s) and D2's 3.2 ns after it, inside the snap: the event row is not a pure "
+    "located turn-off, so it is solved without the move to the crossing and keeps the "
+    "locator's leftover current through 1/g_off (25.57 V, as before the fix)"))
+def test_a_turn_off_on_the_step_end_with_a_second_inside_the_snap_stays_in_the_span():
+    assert _twin_half_wave_rl_peak(1.01) <= 10.0 * (1 + 1e-6)
