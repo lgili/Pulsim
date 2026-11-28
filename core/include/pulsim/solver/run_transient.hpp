@@ -4950,18 +4950,24 @@ inline SimulationResult run_transient(
             };
             if (!rl_movable) return kept();
             const auto& de = diodes.entries();
+            // x0 and xo are old-mode solves: each signal is read under its law in
+            // the pre bits (the live mask may already hold the post bits)
+            auto sig = [&](Size j, const Vector& y) {
+                return models::SwitchedDiode::crossing_signal(pre[j], de[j].law_voltage(y, pre[j]),
+                                                              de[j].params());
+            };
             Size jw = de.size();
             Real sw = 0;
             for (Size j = 0; j < de.size(); ++j) {
-                const Real sj = std::abs(events::crossing_signal(diodes, j, x0));
+                const Real sj = std::abs(sig(j, x0));
                 if (pre[j] && !post[j] && sj >= sw) {   // (V_th is the turn-on's)
                     jw = j;
                     sw = sj;
                 }
             }
             if (jw == de.size()) return kept();
-            const Real s0 = events::crossing_signal(diodes, jw, x0);
-            const Real tau = dto * s0 / (s0 - events::crossing_signal(diodes, jw, xo));
+            const Real s0 = sig(jw, x0);
+            const Real tau = dto * s0 / (s0 - sig(jw, xo));
             if (!(std::abs(tau) <= snap)) return kept();   // NaN too
             const auto& he = history.entries();
             history.snapshot_into(rl_hw);
@@ -5508,6 +5514,7 @@ inline SimulationResult run_transient(
                             // is not, in floating point): the nominal factor.
                             Real h = (i == 0 && last) ? opts.dt : b - a;
                             bool be = i == 0 ? restart : true;
+                            bool move_at_b = false;   // a located turn-off within snap of b, not last
                             if (i > 0) {
                                 gate_t = ev_s[i - 1];   // post side of the cluster's last edge
                                 any_split = true;
@@ -5658,6 +5665,7 @@ inline SimulationResult run_transient(
                                         diodes.restore_on_bits(post_event_bits);
                                         iters = 1;
                                         flipped = false;
+                                        move_at_b = split && !last && rl_loc.pure && rl_loc.off;
                                         // The flip is at b: the window starts at
                                         // the next interval (this step's, or the
                                         // next grid step when b = t).
@@ -5693,6 +5701,11 @@ inline SimulationResult run_transient(
                                     commit_backward_euler(be_commit_h);
                                 } else {
                                     commit_trap(h);
+                                }
+                                // the committed histories at b move to the crossing (the
+                                // next interval's restart at b starts from them; no row)
+                                if (move_at_b) {
+                                    move_to_crossing(x, x_prev, a - b, diodes_snap, post_event_bits, b);
                                 }
                             } else {
                                 committed_dt = h;
