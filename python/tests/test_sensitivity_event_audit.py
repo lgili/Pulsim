@@ -363,8 +363,10 @@ def test_a_moved_turn_off_leaves_the_capacitor_where_it_is():
     move off (8.7e-6 for L, 2.1e-6 for R: the recurrence's own, independent
     of the snap)."""
     r = _rl_c(1e-2)
-    assert r.counters["restart_crossings_unmoved"] == 0
-    v = float(np.asarray(r.v("o"))[-1])
+    r0 = _rl_c(1e-2, sens=False)   # the same states (the audit's bit-identity), read unarmed by sens
+    assert r0.counters["restart_crossings_unmoved"] == 0
+    assert np.array_equal(np.asarray(r0.states), np.asarray(r.states))
+    v = float(np.asarray(r0.v("o"))[-1])
     v6 = float(np.asarray(_rl_c(1e-6, sens=False).v("o"))[-1])
     assert abs(v - v6) <= 1e-9 * abs(v6), (v, v6)
     for name, kw, x0, bound in (("L.L", "L", 1e-3, 2e-5), ("R.R", "R", 10.0, 5e-6)):
