@@ -328,3 +328,48 @@ def test_an_event_at_t_end_is_refused_by_name_or_true(kind, where, eng):
     truth = (_cstep(lambda d: _pulse_closed(R0, C0, d, t_last), D0) if kind == "duty_edge"
              else _truth_on(name, t_last))
     assert s == pytest.approx(truth, rel=1e-5), (s, truth)
+
+
+# ---------------------------------------------------------------------
+# a located V_f = 0 turn-off moved to its crossing (split_snap = 0.01)
+# ---------------------------------------------------------------------
+
+def _rl_c(snap, L=1e-3, R=10.0, sens=True):
+    """Half-wave diode -> L -> (C || R): the turn-off at 0.6 ms is located,
+    then the capacitor discharges into R to t_end."""
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "in", "gnd", 0.0, 10.0, 1e3)
+    b.add_diode("D", "in", "k", 1e3, 1e-6, V_th=0.5)
+    b.add_inductor("L", "k", "o", L)
+    b.add_capacitor("C", "o", "gnd", 10e-6)
+    b.add_resistor("R", "o", "gnd", R)
+    kw = dict(dt=1e-6, split_snap=snap, discontinuity_restart=True,
+              enable_substep_state_correction=True)
+    if sens:
+        kw["sensitivities"] = ["L.L", "R.R"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return p.simulate(b, 0.9e-3, engine="pwl", **kw)
+
+
+def test_a_moved_turn_off_leaves_the_capacitor_where_it_is():
+    """The move is the saltation jump τ·(ẏ⁻ − ẏ⁺): the capacitor's rate is
+    continuous at a zero-current turn-off, so only the pinned inductor moves.
+    Moving C by τ·i_C/C shifted it in time by τ: v_o(t_end) moved by up to
+    τ/(RC) <= split_snap·dt/(RC) = 1e-4 relative (measured 3.1e-7 against
+    split_snap 1e-6), and FD/S − 1 of L went 8.7e-6 -> 5.0e-5. The
+    fix leaves O(τ²) (1e-16): bound 1e-9 relative, and the sensitivity's
+    distance to the forward map's central difference no larger than with the
+    move off (8.7e-6 for L, 2.1e-6 for R: the recurrence's own, independent
+    of the snap)."""
+    r = _rl_c(1e-2)
+    assert r.counters["restart_crossings_unmoved"] == 0
+    v = float(np.asarray(r.v("o"))[-1])
+    v6 = float(np.asarray(_rl_c(1e-6, sens=False).v("o"))[-1])
+    assert abs(v - v6) <= 1e-9 * abs(v6), (v, v6)
+    for name, kw, x0, bound in (("L.L", "L", 1e-3, 2e-5), ("R.R", "R", 10.0, 5e-6)):
+        h = 1e-4 * x0
+        fd = (float(np.asarray(_rl_c(1e-2, sens=False, **{kw: x0 + h}).v("o"))[-1])
+              - float(np.asarray(_rl_c(1e-2, sens=False, **{kw: x0 - h}).v("o"))[-1])) / (2 * h)
+        s = float(r.sens("o", name)[-1])
+        assert abs(fd / s - 1) < bound, (name, fd, s)
