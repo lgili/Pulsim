@@ -23,6 +23,26 @@ These options default off; with default options none of this is reached.
 The numbers are in the `Known limitations` part of the 2.1.0 entry of the
 [changelog](https://github.com/lgili/Pulsim/blob/main/CHANGELOG.md).
 
+* **A located diode turn-off with the split** (`discontinuity_restart=True,
+  enable_substep_state_correction=True`): the event is taken at the
+  crossing by moving the linear capacitor voltages and uncoupled inductor
+  currents along their slope by at most `split_snap·dt`. Not moved, and so
+  keeping the locator's leftover current (at most its slope times
+  `split_snap·dt`, read through `1/g_off`: 25.6 V on a 10 V half-wave RL
+  load at `split_snap=0.01`, under 0.003 V at the default `1e-6`):
+  circuits with coupled windings, nonlinear capacitors or saturable cores;
+  a turn-off landed on the step end with a second diode's crossing inside
+  the snap after it (the event row is not a pure located turn-off); a
+  row whose shift comes out beyond `split_snap·dt` or whose probe solve
+  fails (it is solved unmoved, as before, and not counted as a fallback).
+  Transmission-line and other line histories are not moved either. Two
+  turn-offs inside one snap share one shift (the larger signal's); the
+  step after a crossing within the snap of a step edge starts from the
+  leftover, about `split_snap·|v_L|`. A fast relaxation integrated over the
+  short rest of a cut step can overshoot: the 24 V DCM buck stores
+  V(sw) = 26.48 V 2 ns after a turn-off (`trbdf2` at `rtol=1e-10` stays
+  at 24.0 V), at every `split_snap`.
+
 * **Restart rule** (`discontinuity_restart=True`): the ideal-switch
   flyback on the fixed engine gets worse under step refinement; an edge
   off the `dt` grid stays first order without event splitting.
@@ -38,6 +58,10 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   42.750 V 0.1 us after the edge, 42.114 V at 0.4 us against 41.48 V). On 2.1.0 the rule is off by default; with it on, compare
   against `trbdf2` before trusting it on a converter whose diode commutates
   right after a gate edge.
+  Without event splitting, a diode that turns off inside a restart step's
+  first stage is not located either: the step keeps a first-order kick
+  (`half_bridge_transformer_dc`, dt = 100 ns: up to 3.3e-6 V on V(out) per
+  such turn-off; with `enable_substep_state_correction=True` it is located).
   Without event splitting, a sample of an algebraic signal that is
   discontinuous at a rounded edge is the pre-edge value: `scr_halfwave_r`
   on `pwl` with the rule reads 0.0271 against its analytic truth (1.47e-16
@@ -77,8 +101,28 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   in the first stage of a sub-step that starts at an event (taken at the
   event), a second flip in the rest of an already cut restart step, and a
   flip inside the run's first step (taken at the step end, up to 1·dt late;
-  `python/tests/test_split_locator_reconduction.py`). Locating an event
-  costs trial solves, each a factorisation: 4–7 trials per located event.
+  `python/tests/test_split_locator_reconduction.py`). The rule alone dates
+  a diode flip inside a step at the step end (no locator): on
+  `forward_converter` the D_fw hand-over after the switch turn-on costs the
+  exact grade 1.5e-4 / 3.3e-5 / 3.5e-5 at dt = 100 / 50 / 25 ns (first
+  order, phase dependent); with the split 1.0e-6 / 3.2e-7 / 2.7e-7 (the
+  waveform's own level). (F-R-4, fixed: the D_rect re-conduction 6.1 ns
+  after the turn-off was held off for a step because the edge's projection
+  fitted one of the two winding modes; it now conducts from the edge.)
+  Locating an event costs trial solves, each a factorisation: 4–7 trials per located event.
+  A current that ramps to zero inside a restart piece after a switch
+  turn-off (an exponential freewheel diode: there is no diode state to
+  locate) was read by the restart probe as a jump when it ended within
+  1.185·γh of the event: the step recorded a `cut_set` and dropped the
+  current as an impulse (`ll15_boost_closed_loop` at dt = 0.5 us: 60 mA
+  conducting 84 ns, V(vout) 4.3e-3 V low). With the split the piece is now
+  cut where the ramp ends (fixed: ll15 V(vout) offset 2.2e-4 V, the charge
+  over the edge step 0.52 -> 2.51 nC). Still open: a ramp shorter than
+  γ²h ≈ 0.086·h stays an impulse (the probe cannot tell it from a fast
+  mode; ll15's start-up edges, 413 records); one ending between 1.185·γh
+  and the step end is integrated across by SDIRK (+17 % charge at 0.72·h,
+  `python/tests/test_restart_ramp_end_cut.py`); the rule alone keeps the
+  impulse.
 * **Exact engine output rule** (`engine='exact', output_rtol=...`): a
   thermal summary read from stored samples depends on the output grid.
   The first line after an event (within 2 ps of it) can exceed the rule:
@@ -295,7 +339,7 @@ event where the signal jumps.
 
 | Limitation | Measured | Workaround |
 |---|---|---|
-| **`trbdf2` on the active-clamp forward converter (`ll13_active_clamp_forward`): every MOSFET turn-off edge costs hundreds of steps below 1e-11 s, and some run lengths abort there.** The post-edge mode has a parasitic mode of tau ~ 2e-13 s; the committed edge probe is a trapezoidal step of dtp >> tau, which leaves that mode ringing (amplification ~ -0.99), and the step controller then resolves it. | Up to 389 steps below 1e-11 s per turn-off at rtol 1e-8 (1807 at rtol 1e-10); aborts "Newton failed ... at h_min" at rtol 1e-6 / 1.6 us, rtol 1e-8 / 3 us (at the 1.5 us turn-off) and rtol 1e-10 / 100 us. The default (rtol 1e-5) run and the graded rtol 1e-8 runs of other lengths complete. A backward-Euler edge probe was measured and not adopted (one more abort). | Use another run length or tolerance, or `engine='pwl'` with an explicit `dt`. |
+| **`trbdf2` on the active-clamp forward converter (`ll13_active_clamp_forward`): every MOSFET turn-off edge costs hundreds of steps below 1e-11 s.** The post-edge mode has a parasitic mode of tau ~ 2e-13 s; the committed edge probe is a trapezoidal step of dtp >> tau, which leaves that mode ringing (amplification ~ -0.99), and the step controller then resolves it, at nodes of up to 3.5e8 V. | Up to 389 steps below 1e-11 s per turn-off at rtol 1e-8 (1806 at rtol 1e-10). The three aborts at those nodes ("Newton failed ... at h_min" at rtol 1e-6 / 1.6 us, 1e-8 / 3 us and 1e-10 / 100 us) are fixed: Newton's round-off acceptance now takes an iterate whose step is at the rounding propagated to each unknown. All 18 measured runs (rtol 1e-6 / 1e-8 / 1e-10, 1.6 to 100 us) complete on macOS arm64. A backward-Euler edge probe was measured and not adopted (one more abort). | For fewer steps, use `engine='pwl'` with an explicit `dt`. |
 | **`dsed` can settle a zero-band diode into the wrong mode; two guards stop it being returned.** The complementarity guard (default) judges each settled mode and repairs the wrong ones with the LCP; the stored-sample guard raises `DiodeModeInconsistentError` for what the kernel guard misses. | Boost 12 V, 100 µH, 47 µF, 100 kHz, D = 0.5, V_th = 0 at 20 / 50 / 500 Ω: repaired (7 / 16 / 23 events), ends on trbdf2 rtol 1e-10. LC tank into a series diode with V_th = 0 (a double crossing inside one step): the kernel guard returns v = -5.18 V at 10 µs (trbdf2 9.50 V); the stored-sample guard raises. | `V_th = 1e-3` for the double crossing, or `pwl` / `trbdf2`. |
 | **The exact engine with the default mode selection loses a flyback's magnetising energy at every turn-off.** At the gate-off the secondary diode's current is a state at 0, so the settle reads its voltage as 0 and keeps it OFF; the forward bias exists only inside the 1e-14 s `R_off` transient in which the coupling would carry the current over, and the guard's judge (horizons past that transient) confirms the mode. A default-path defect; `mode_selection='auto'` (the next defaults) does not have it. Pinned as a strict xfail: `test_release_findings_c.py::test_the_flyback_secondary_conducts_on_the_exact_engine[legacy]`; notes: `openspec/changes/update-number-changing-release/fixes/group-c.md` (F-3-3 side observation). | `_flyback(False, 1.0)` of `test_saturable_transformer.py` (100 kHz, D = 0.5, `engine='dsed'`, 1 ms): v_out over 0.8-1 ms is 0.000 V (also at `rtol=1e-9`); the primary current drops from 2.06 A to 1e-7 A at each gate-off. `mode_selection='auto'` gives 16.357 V; truth 16.365 V (the fixed engine with the restart rule at dt 10 / 5 / 2.5 ns, and the exact engine under `'auto'`). | `mode_selection='auto'` or `'lcp'` on the exact engine, or `engine='pwl'` with `dt` and `discontinuity_restart=True`. |
 | **Fixed-step controller ticks land on the `dt` grid.** Source j ticks at `t_start + k*T_j` on both engines; `trbdf2` lands each instant, `pwl` delivers it at the first grid point at or after it. | `T = 2.5*dt` over 100 µs at `dt` = 1 µs: 40 ticks, each late by less than `dt` (`result.control_tick_jitter_max`), with a warning; `T < dt` raises. | `dt = T/n`, or omit `dt` (`trbdf2`). |
@@ -309,6 +353,7 @@ event where the signal jumps.
 | The sliding-mode warning says `engine='auto'` even when `engine='trbdf2'` was requested. | Seen on the `V_th = 0` bridge above. | None needed: the warning describes the TR-BDF2 run. |
 | **`trbdf2` and `auto` can crash the Python process.** | The saturable-primary PSFB of the mask-chatter row, with no `dt`. With `t_end = 0.2 ms` it raises `SimulationAborted` at t = 0 (`h_min`). With `t_end = 2 ms` the process dies with a segmentation fault (exit code 139). | Pass `dt`. Run variable-step jobs you cannot vet in a subprocess. |
 | **A rectifier whose DC side floats cannot start on `engine='auto'`.** Guide trap 8. | 100 V bridge with the DC rails not connected to ground. It aborts with `factorize failed (numerically singular) ... (dt=6e-14) ... node dcn`. A 1 MΩ or 1 GΩ resistor from `dcn` to ground does not help. | Ground one DC rail (92.83 V on TR-BDF2), or pass `dt` (92.54 V at `dt=1e-5`). |
+| **TR-BDF2 can step over the first pulse of a Python `switch_fn`.** Before a gate bit has closed a pulse the engine samples it at 4 equal points of each step plus one walking point, at most `h_max/4` apart, and more coarsely while another bit toggles with wider pulses. Once it has closed a pulse, no later pulse at least half as wide as the bit's narrower recent width (quiet: the run's narrowest pulse) is stepped over (`simulate` docstring, `switch_fn`). Pinned by `test_trbdf2_post_event_restart.py`. | Tick buck, 100 ns pulses every 30 µs, then every 10 µs, 1 ms run (h_max = 1 µs): the four regular samples are 250 ns apart and phase-locked to the 10 µs period, so only the walking sample can hit a pulse before one is seen. Both device forms stepped over the 30 µs pulse; the branch form stepped over the 60 µs one too, and saw every pulse from 90 µs on. | Pass `dt` of at most 4x the first pulse's width (one gate bit), start that pulse on a source breakpoint or a controller tick, or declare the edges (`p.NativePwm2Switch`, `next_edge_after`). |
 | **DSED polls a Python `switch_fn`, so it misses gate intervals shorter than the polling period.** The poll runs every `dt_max/10` (1 µs on a 2 ms run). The warning calls this "correct but slower". | 48 V synchronous buck, 100 kHz, D = 0.4, 200 ns dead time, 50 Ω. With no `dt`, the body diodes are never ON in the record over 1-2 ms (31 % of the samples on `pwl`). V_out over that window is 19.73 V against 20.35 V on `pwl` (-3.1 %). With `dt=1e-7` DSED gives 20.350 V. | Pass a `dt` of at most half the shortest gate interval, or use `engine='pwl'`. |
 | `simulate(engine='dsed')` with no `switch_fn` warns that it will poll "this plain Python switch_fn". | RC plus diode, no `switch_fn`: the run is correct but prints that warning. | Ignore it. |
 | `start_from_dc_op=True` works only on the fixed engine. | Without `dt` it raises `ValueError: ... start_from_dc_op is a fixed-step entry point`. | Pass `dt`. |

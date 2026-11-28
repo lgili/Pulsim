@@ -50,6 +50,85 @@ above.
   cut-set records in its voltage check on the fixed engine as `simulate()`
   does (|lambda| / dt). The kernel design evaluator hands a period with a
   cut-set record to the Python path.
+### Fixed-step split: a located diode turn-off no longer turns the locator's leftover current into a voltage spike
+
+With `discontinuity_restart=True, enable_substep_state_correction=True`, a turn-off of a diode in series with an inductor is located only to `split_snap·dt`, so the inductor still carried a small current at the event. The OFF law read it through `1/g_off`: at `split_snap=0.01` the half-wave RL load (10 V source) stored V(out) = 25.571 V at the 50.1 ms right limit, and the DCM buck (24 V) stored V(sw) = 43.8 V on the step after a turn-off (`L·i/h` over the short rest of the step). The event is now taken at the crossing: the states move along their committed slope by the time shift (at most `split_snap·dt`) that zeroes the diode's switching signal, both for the right limit and for the rest of the step. The half-wave right limit is −0.314 V (the source's value) at every `split_snap`; the DCM buck peak at `split_snap=0.01` is 26.48 V, the same as at `1e-9` (that remaining overshoot above 24 V does not depend on the snap and is not this change). With either option off nothing changes. Only linear capacitors and uncoupled inductors are moved: a circuit with coupled windings, a nonlinear capacitor or a saturable core keeps the previous behaviour (the moved coupled windings put the PSFB 2.3e-7 V off its exact value). Sensitivities see the same forward pass (they had skipped the move). See `docs/known-limitations.md`.
+
+### Output-rule referee: it reads the flow's chord, with a stated band
+
+- `benchmarks/tools/output_rule_referee.py` read four units above 1 (cl_buck_pi 1.082, cl_boost_pi 1.010,
+  buck_dcm 1.004, voltage_doubler 1.003). It compared each stored line with a separate rule-off run, so the
+  two runs' distance counted as chord error: an event about 1e-16 s apart on a 0.09 V/ps ramp is 0.09 of the
+  promise. Checked against the cell's own exact samples (a local polynomial through the stored samples,
+  converged across degrees 4 to 10), the true chord errors at those lines are 0.989, 0.986 and 0.994 of the
+  bound. At those lines the engine kept its promise and the raw reading over-read it.
+- The referee now also reads the chord of the reference between the line's two instants. The ends are
+  extrapolated from the reference's instants inside the line, and the extrapolation's next-term estimate is
+  the band (`ratio_chord`, `ratio_chord_lower`). That chord is an estimate and cannot see the stored values,
+  so `verdict` is `pass` only when the raw reading (`ratio`, unchanged) and the chord are both at most 1. It is
+  `fail` when both are above 1, and `inside_band` otherwise. On the 12 referee units the chord reads at most
+  0.9997. Eight units pass. cl_buck_pi, cl_boost_pi, buck_dcm and voltage_doubler are `inside_band`: their raw
+  reading is above 1, and the independent check at the worst lines puts their true chord below 1. No engine
+  change: stored arrays are unchanged with `output_rtol` set or unset.
+
+### Event splitting: a current that ramps to zero inside a restart piece is cut there, not dropped
+
+- With `discontinuity_restart=True, enable_substep_state_correction=True`, after a switch turn-off the current of an exponential (Newton) freewheel diode falls at a steady rate and reaches zero inside the piece. When it ended within 1.185·γh of the event the restart probe read that ramp as a jump: a `cut_set` record and the whole current dropped as an impulse, its charge ½·i·θ never delivered (`ll15_boost_closed_loop` at dt = 0.5 us: 60 mA conducting 84 ns, 879 records in 5 ms, V(vout) 4.3e-3 V low at 4510 us). The probe now tells a ramp from a fast mode by one extra backward-Euler stage of 1e-3·γh (the start's own slope): a state that moved |s3 − s0| = r·θ with θ ≥ γ²h comes from a slope ending at θ, since every single mode the jump test flags (τ < γ²h) gives θ < γ²h. The step is cut at θ (piece A on the slope, piece B from rest, one cut per piece, counted in `n_restart_cuts`). ll15: records 879 -> 413, charge over the edge step 0.52 -> 2.51 nC, V(vout) offset at 4510 us -4.27e-3 -> -2.19e-4 V, rms against a dt/100 run 2.16e-3 -> 5.50e-4; ll14: the edge kick at 341.5 us -1.10e-5 -> +1.6e-8 V. ll14's rms rises 1.84e-3 -> 1.88e-3: its dropped charge had cancelled an independent positive drift (500-2500 us), every changed edge kick is ~1000× smaller. A ramp shorter than γ²h still records the impulse (what the probe resolves); the rule alone and the rule off are unchanged.
+
+### trbdf2 / esdirk43: Newton round-off acceptance at very high node voltages
+
+At the active-clamp forward converter's turn-off edges (`ll13_active_clamp_forward`), nodes reach 3.5e8 V
+inside a 2e-13 s mode. Some short steps there ended Newton at the 50-iteration budget with the residual at
+round-off (under 0.5 eps of each row's own terms), and the round-off acceptance still declined them. Its
+fixed-point test wanted every unknown's last step within 4 eps of its own value, but some unknowns are set by
+rows of much larger terms. The Vin branch current is 13 A and is set by 1e8 V terms, so it moved 3.7e-9 A,
+two million of its own ulps. A node of a nearly singular short step moved 48 eps. The step fell to h_min,
+and three run lengths aborted (rtol 1e-6 / 1.6 us, 1e-8 / 3 us, 1e-10 / 100 us). The test now also takes a
+step at the rounding PROPAGATED to that unknown: omega_max |J^-1| (|J||x| + |b|), estimated from below with
+two solves on the iterate's own factor. It runs only on a stagnated solve that exhausted its budget, and only
+with judge_own_scale (trbdf2 / esdirk43). The absolute dx tolerance, the residual backward-error test, the
+stagnation windows and the dx cap are unchanged. Default `pwl` step solves are byte-identical; the fixed
+engine's event right-limit solve (which already judged at its own scale) gets the same rule (pwl+restart /
+pwl+split identity: ll13 fewer right-limit fallbacks, ll08 inner-event right states). All 18 measured ll13
+runs complete; the 3 us expected failure is removed. ll13 trbdf2 grade 0.00109 -> 0.00123 (ceiling 0.00133).
+
+### TR-BDF2: a quiet gate bit keeps its samples while another bit toggles; the opaque `switch_fn` guarantee is stated (F-Z-18)
+
+`test_a_gate_that_gets_faster_loses_no_pulse` failed with branch-form devices (77 of 78 pulses). This was not an engine defect:
+the lost 60 µs pulse was the gate's second pulse, and the first had been stepped over too, so the engine had learned nothing.
+At h_max = 1 µs the four regular samples are 250 ns apart and phase-locked to the 10 µs period. Only the walking sample
+could hit a 100 ns pulse, and its phase follows the start-up steps. The test now lands the first pulse on a source
+breakpoint, runs on both device forms, and checks every edge against the bisection bound (h_min). A second test puts
+220 ns pulses after 300 µs of 800 ns quiet steps.
+
+The review of that guarantee found a real defect with two gate bits. A quiet bit caps the step at twice the narrowest
+pulse of the run, but the number of samples per step followed only the bits that were toggling. Under a 50 % PWM on
+another bit, that was one sample per step, and 2 of 8 later 60 ns pulses went unseen (100 ns narrowest). A step capped by a
+quiet bit now keeps at least 4 samples. Single-bit gates are unchanged. The `simulate` docstring (`switch_fn`) and
+known-limitations state the guarantee. Before a bit has closed a pulse, nothing is guaranteed. After that, no pulse at least
+half as wide as the bit's recent narrower width is stepped over (while the bit is quiet: the run's narrowest pulse).
+
+### Restart rule: a located rectifier turn-off is no longer thrown away by round-off at the crossing
+
+- Under `discontinuity_restart=True` a diode turn-off inside a step is located and the step cut there; the first piece ends at the crossing (v_D = 0), so its stage 2 may iterate on that round-off. A flip-and-back there was left as solved, read as an unsettled piece, and the uncut step stood: on `half_bridge_transformer_dc` (dt = 100 ns) the secondary kept 15-35 % of its off-state settling at such steps (+3.3e-6 V on V(out) each, first order in dt). Which steps hit it depended on 1e-9 V differences in the previous switch edge's projection, so the change to the projection's fit order above fixed one edge and broke another. The first piece's stage 2 is now re-solved in stage 1's mode when every diode it moved is one the locator found crossing at the cut (a real flip of another diode inside the piece is taken as in any other step and counted in `result.counters["restart_piece1_flips_kept"]`): those positive kicks are gone (sum of |V(out)| step errors at diode turn-offs 4.20e-5 V -> 2.27e-5 V; what remains are turn-offs inside stage 1, which the rule alone does not locate). On `sepic`, `two_phase_interleaved_boost` and `cascaded_boost_buck` (rule alone) the rms against a dt/100 run rises although no switching kick grew: the removed positive kicks had cancelled the remaining stage-1 ones.
+
+### Restart rule: the edge's projection takes every fast mode of a two-winding cut (F-R-4)
+
+- Under `discontinuity_restart=True` the impulse probe's vector series stopped growing its fit at the jump test's leakage floor g_leak·(1 + v_max), whose v_max is stage 1's impulse voltage (6.5 kV, 19.5 mA on `forward_converter`'s switch-off), so of the two fast modes of a transformer whose windings both see only g_off (leakage ρ = 3.7e-4, magnetizing ρ = 0.013) only one was projected: 5 % of the magnetizing mode stayed in x0+, D_rect re-decided there stayed off and its re-conduction (6.1 ns after the edge in the truth) was dated a step late — exact grade 7.1e-4 / 3.3e-4 / 1.5e-4 at dt = 100 / 50 / 25 ns, first order. The fit now grows while the next second difference is above the stages' relative rounding (the floors still decide acceptance; the same Ritz criterion ρ ≤ γ/(1 + γ) decides what is fast). D_rect now conducts from the edge and the re-initialisation books ½·JᵀLJ with x0+ = (g_off·V_in, 0) to rel 1e-8. `forward_converter` with the split: 1.0e-6 / 3.2e-7 / 2.7e-7 (the waveform's level); with the rule alone 1.5e-4 / 3.3e-5 / 3.5e-5, now set by the D_fw hand-over the rule alone does not locate. Flyback: the secondary current 100 ns after the switch-off equals the exact truth to 1e-11 A (was 1.05e-5 A off) and the stage-2 BE re-take no longer fires there. Only rule-on cells move (19 of 585; rule off byte-identical); no reference class changes.
+
+### Restart rule: a gapped core and its equivalent inductor take the same restart step (F-Z-11)
+
+- Under `discontinuity_restart=True` the impulse probe tested an inductor current against the OFF-leakage floor g_leak·(1 + v_max) but a capacitor state against none, so a permeance's MMF (the same physical state as a winding's current, scaled by N) read a leakage-level flux as a jump: at each DCM body-diode turn-off of a buck the magnetic formulation recorded a `capacitor_loop` re-initialisation (λ ≈ 5e-14 Wb) and its impulsive branch moved the output capacitor by its O(h²) second difference, while the inductor formulation did not. A capacitor on the port-2 island of a gyrator (a winding's magnetic network) now gets that floor mapped through the gyrator, g_leak·(1 + v_max)/g (a saturable or table permeance, in charge: that floor times C(v)). The gapped-core buck and its inductor now agree to 3.6e-12 rel under the rule alone (was 6.45e-9; 1.9e-8 / 1.0e-9 at dt 2e-7 / 5e-8), with no re-initialisation records in either. Circuits without a gyrator: byte-identical; rule off: byte-identical.
+- The saturable-permeance path of that floor is now tested: the same buck with a saturable core (`test_saturable_core_in_a_switching_buck_takes_the_gyrator_floor`) records no re-initialisation under the rule alone or with the split, below the knee (B_sat 3500 T; it equals the linear core to 6.96e-10 rel, the law's curvature, rule on or off) and saturating (0.35 T); before the fix the rule alone recorded 20 per 1 ms in both.
+
+### Fixed engine, split: a failed right-limit solve at a located crossing publishes a consistent state and mask
+
+- With `enable_substep_state_correction=True`, when the right-limit solve at a located V_f = 0 diode crossing failed, the row kept the left state but could carry a diode mask the solve had already re-decided. The row now pairs the left state with the mask decided before the solve (the pair the rule without the split publishes there). Split off: unreachable.
+
+### Exact engine: faster steps on a repeated step length (results unchanged)
+
+A step of the exact engine reuses each mode's `e^{λh}` and `h·φ₁(λh)·w` when its length equals the previous step's, and the route record counts its segments with one `np.unique`. Stored arrays are bit-identical. The 2000-period synchronous buck runs in 2.4 ms instead of 3.5 ms; the measurement behind it (where the step's bytes and time go) is in the exact-propagator design notes.
+
 ### TR-BDF2: a run started from an inconsistent state now starts from a consistent one, and its numbers move (F-Z-6, part 1)
 
 - `ll13_active_clamp_forward` at `trbdf2` rtol 1e-8 aborted at t = 0 for some run lengths (3 us: "Newton failed ... at h_min"). From a zero start the linear entries of a circuit without a stateful kind kept the init's derivative slots (v_L = 0 where the leakage inductor carries 48 V at t = 0+); the first step's estimate was O(h) at every h, the step sank to h_min = span * 1e-11, and that floor decided the run. Now, on a fresh run from the zero start (no `initial_state`) without a stateful kind (with or without sensitivities; a resume keeps its snapshot's slots, a given `initial_state` is a DC operating point with zero slots by contract and keeps them, so periodic-steady-state period runs are unchanged, and so is a start whose slots are already consistent or a run with `refresh_after_event` off), a probe at t_start under the start mode is compared with the slots, and when any slot is off by more than its tolerance over the first step the start takes the probe as a gate edge does: its slots only when the probe stayed at the floor and the states did not move over it, otherwise the probe is committed as a trapezoidal step of its own (ll13: its states move over a 1e-18 s probe). The probe leaves no probe state behind (learned probe floor, round-off counters) and a probe that fails, round-off budget included, keeps the init slots. It costs one probe solve per fresh run, none per step.

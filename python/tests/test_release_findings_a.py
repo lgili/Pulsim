@@ -423,14 +423,20 @@ def test_split_locates_independent_diodes_on_their_own_signals():
     first is located where it is alone, and its waveform is the lone run's (the summed
     signal put both at a common time between them). Not bit for bit: the restart step
     cut at the second rectifier's turn-off (n_restart_cuts) splits the shared step for
-    both, which moves o1 by its truncation error (1.4e-10 relative, measured)."""
+    both, which moves o1 by its truncation error (1.4e-10 relative, measured). A located
+    V_f = 0 turn-off is taken at its crossing: the states move along their slope by the tau
+    (|tau| <= split_snap*dt, the locator's band) that zeroes the turning-off diode's signal.
+    In the shared step that is D2's tau, so C1 moves by tau*dv1/dt too: a time shift inside
+    the band the locator already allows o1 (measured 1.35e-7 V; the bound is 3.1e-6 V)."""
     alone, both = _two_rectifiers("1"), _two_rectifiers("12")
     d1 = [e.t_estimated for e in alone.commutation_events]
     b1 = [e.t_estimated for e in both.commutation_events if e.branch_id == 1]
     assert len(d1) == len(b1) >= 3
     np.testing.assert_allclose(b1, d1, rtol=0, atol=1e-12)
-    np.testing.assert_allclose(np.asarray(both.v("o1")), np.asarray(alone.v("o1")),
-                               rtol=1e-9, atol=0)
+    o1, o1_alone = np.asarray(both.v("o1")), np.asarray(alone.v("o1"))
+    dt, split_snap = 1e-4, 1e-6   # _two_rectifiers' dt; the default split_snap
+    band = np.abs(np.diff(o1_alone)).max() / dt * split_snap * dt   # max|dv1/dt|*snap*dt
+    np.testing.assert_allclose(o1, o1_alone, rtol=1e-9, atol=band)
 
 
 def _rectifier_and_unrelated_pulse(pulse, dt=1e-4, **kw):

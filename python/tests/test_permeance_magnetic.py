@@ -664,14 +664,17 @@ def test_saturable_permeance_from_a_table_follows_its_law():
     assert build(table).magnetic_element("Core")["area"] is None
 
 
-def _buck(magnetic):
+def _buck(magnetic, b_sat=None):
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "vin", "gnd", 24.0)
     b.add_mosfet("Q1", "vin", "sw")
     b.add_diode("D1", "gnd", "sw", 1e3, 1e-9)
     if magnetic:
         b.add_winding("W", "sw", "vout", "m1", "gnd", N_G)
-        b.add_permeance("Pc", "m1", "m2", P_CORE)
+        if b_sat is None:
+            b.add_permeance("Pc", "m1", "m2", P_CORE)
+        else:   # the same core's saturable law (P_CORE below the knee)
+            b.add_saturable_permeance("Pc", "m1", "m2", A_G, L_G, mu_r=MUR, B_sat=b_sat)
         b.add_air_gap("G", "m2", "gnd", A_G, GAP)
     else:
         b.add_inductor("L", "sw", "vout", L_GAPPED)
@@ -680,21 +683,20 @@ def _buck(magnetic):
     return b
 
 
-F_Z_11 = ("release finding F-Z-11: under the restart rule the gapped core and its electrical "
-          "inductor differ by 6.43e-9 rel in v(out) (rule alone; 2.05e-8 with the split) although "
-          "both runs place their 225 events at the same instants (2.4e-18 s) and take the same 703 "
-          "restart steps; the first difference > 1e-10 V appears at t = 0.2494 ms (max 1.38e-7 V). "
-          "Without the restart the two agree to 3.67e-12: the restart's stages depend on the "
-          "formulation (magnetic nodes vs inductor branch). Same with the options explicit")
-
-
 @pytest.mark.filterwarnings("ignore:simulate\\(engine='trbdf2'\\)")
 @pytest.mark.parametrize("engine,kw,tol", [
     # the restart-less engine (2.1.0's default, named): 3.7e-12 measured
     pytest.param("pwl", dict(dt=1e-7, discontinuity_restart=False), 1e-9, id="pwl-no-restart"),
-    # release: "the same grid" is the unsplit step (no located event)
-    pytest.param("pwl", dict(dt=1e-7, enable_substep_state_correction=False), 1e-9,
-                 marks=pytest.mark.xfail(strict=True, reason=F_Z_11)),
+    # F-Z-11: under the restart rule the DCM body-diode turn-off left a
+    # leakage-level flux (1.5e-8 A x N) that the permeances' jump test read
+    # as a jump (no absolute floor on a capacitor state) and the inductor's
+    # did not (its floor g_leak (1 + v_max)): the impulsive branch moved the
+    # output capacitor by its O(h^2) second difference, 6.4e-9 rel (fixed on
+    # the integration line 2045996c: a gapped core takes its inductor's restart step)
+    pytest.param("pwl", dict(dt=1e-7, discontinuity_restart=True,
+                             enable_substep_state_correction=False), 1e-9, id="pwl-restart"),
+    pytest.param("pwl", dict(dt=1e-7, discontinuity_restart=True,
+                             enable_substep_state_correction=True), 1e-9, id="pwl-split"),
     # the release default locates each commutation in its step. The model
     # identity holds to 3.5e-12 on the unsplit step (the row above); split, the
     # two formulations' located instants differ by the locator's residual
@@ -719,6 +721,32 @@ def test_gapped_core_in_a_switching_buck_equals_its_inductor(engine, kw, tol):
     if engine == "pwl":   # the premise: both place every event at the same instant
         ev = [np.array([e.t_estimated for e in r.commutation_events]) for r in runs]
         assert len(ev[0]) == len(ev[1]) and np.max(np.abs(ev[0] - ev[1])) <= 1e-12
+    if kw.get("discontinuity_restart"):
+        # one decision for one physical state: neither run re-initialises
+        assert [len(r.reinit_records) for r in runs] == [0, 0]
+        assert runs[0].n_restart_steps == runs[1].n_restart_steps
+
+
+@pytest.mark.parametrize("kw", [
+    pytest.param(dict(discontinuity_restart=True), id="restart"),
+    pytest.param(dict(discontinuity_restart=True, enable_substep_state_correction=True), id="split"),
+])
+def test_saturable_core_in_a_switching_buck_takes_the_gyrator_floor(kw):
+    # F-Z-11 review (9bdb2e8a): the saturable permeance's state reads the
+    # gyrator floor too. Before (e2d82ed5) the rule alone re-initialised the
+    # saturable core 20 times per 1 ms, linear (B_sat 3500 T) or saturating
+    # (0.35 T). Below the knee it is the linear core: measured 6.96e-10 rel,
+    # with the rule on or off alike (the law's curvature at B/B_sat ~ 1e-5).
+    def run(b):
+        pwm = p.make_pwm_switch_fn(100e3, 0.5, b.switch_index_of("Q1"), b.graph.num_switches)
+        return p.simulate(b, t_end=1e-3, engine="pwl", dt=1e-7, switch_fn=pwm, **kw)
+    sat, lin = run(_buck(True, b_sat=3500.0)), run(_buck(True))
+    tt = np.linspace(1e-4, 1e-3, 500)
+    assert rel(np.interp(tt, sat.times, sat.v("vout")), np.interp(tt, lin.times, lin.v("vout"))) < 1e-9
+    assert len(sat.reinit_records) == 0
+    assert sat.n_restart_steps == lin.n_restart_steps
+    # saturating (the knee crossed every period): still no re-initialisation
+    assert len(run(_buck(True, b_sat=BSAT)).reinit_records) == 0
 
 
 @pytest.mark.parametrize("case", ["three_limb", "ee"])
