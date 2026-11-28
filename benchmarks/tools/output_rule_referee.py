@@ -36,7 +36,16 @@ How it reads the flow, so that no stored line can go unread:
   range is "so far, through the end of the exact step holding the line"; the stored trace does
   not show the steps, so the so-far reading through the line's end, :func:`promise`, is
   reported beside it as ``ratio_range_so_far``: it can only be stricter);
-* every STORED column is read (``x[j]``), not only the benchmark's declared observables.
+* every STORED column is read (``x[j]``), not only the benchmark's declared observables;
+* beside the raw reading (``ratio``: line minus reference) it reads the CHORD of the reference
+  between the line's two instants (session 12): the reference is another run (events ~1e-15 s
+  off), and on a steep ramp that offset times the slope reads as chord error (cl_buck_pi 1.082
+  raw; the flow's chord from the cell's own exact samples is 0.989). The ends are the reference
+  extrapolated from its instants inside the line (degree <= 4), its next-term estimate the band
+  (``ratio_chord`` upper, ``ratio_chord_lower``). The chord is an estimate blind to the stored
+  values, the raw reading carries the two runs' distance (``end_mismatch``), so ``verdict`` is
+  "pass" only when both are <= 1, "fail" when raw and the chord's lower reading are > 1, else
+  "inside_band" (the tool cannot resolve it: never a pass).
 
     python benchmarks/tools/output_rule_referee.py run --units FILE --out OUT.jsonl
 """
@@ -116,6 +125,29 @@ def _at_event(t0, t1, ev):
     return out
 
 
+def _lagrange(X, Y, x0):
+    """Per row: the polynomial through (X[i], Y[i]) (an (m, p+1) pair) at x0 (scalar or (m,))."""
+    x0 = np.broadcast_to(np.asarray(x0, dtype=float), X.shape[:1])[:, None]
+    out = np.zeros(X.shape[0])
+    for i in range(X.shape[1]):
+        w = np.ones(X.shape[0])
+        for k in range(X.shape[1]):
+            if k != i:
+                w *= (x0[:, 0] - X[:, k]) / (X[:, i] - X[:, k])
+        out += w * Y[:, i]
+    return out
+
+
+def _verdict(raw, chord, chord_lower):
+    """"pass" only when both readings are <= 1 (raw: line vs the other run, sees the stored
+    values; chord: the flow's own chord, blind to them); "fail" when both are > 1 (raw, and
+    the chord's lower reading); otherwise the tool cannot resolve it: "inside_band"."""
+    c = raw if chord is None else chord
+    if raw <= 1.0 and c <= 1.0:
+        return "pass"
+    return "fail" if raw > 1.0 and chord_lower > 1.0 else "inside_band"
+
+
 def lines_ratio(t, y, tg, yg, tol, *, events=(), settle=0.0, windows=None):
     """Worst ``|line(tg) - yg| / tol`` over the stored lines of (t, y), read at every
     reference instant ``tg`` strictly inside a line. Raises RefereeError when a line of
@@ -138,6 +170,9 @@ class _Lines:
         self.hit, self.at_ev, self.in_settle = (np.zeros(n, bool) for _ in range(3))
         self.e = self.at = self.fe = self.fat = None
         self.nan, self.n_read, self.n_first_read = False, 0, 0
+        # the chord reading (upper cu at cat, lower elo), the ends' mismatch mm (all / tol, the
+        # post-event first lines excluded) and the lines with no chord reading (read raw)
+        self.elo, self.mm, self.n_raw, self.cu, self.cat = 0.0, 0.0, 0, None, None
 
     def result(self):
         if self.nan:
@@ -206,22 +241,73 @@ class _Lines:
             ka = np.clip(np.searchsorted(ev, t[:-1], side="right") - 1, 0, ev.size - 1)
             self.in_settle[lo:lo + n] |= (t[:-1] >= ev[ka]) & (t[:-1] <= ev[ka] + settle)
         jj = j[inside]
-        lin = y[jj] + (y[jj + 1] - y[jj]) * (tg[inside] - t[jj]) / (t[jj + 1] - t[jj])
-        e = np.abs(lin - yg[inside]) / tol[jj + 1]
-        tq = tg[inside]
+        tq, yq = tg[inside], yg[inside]
+        tau, L = tq - t[jj], t[jj + 1] - t[jj]
+        lin = y[jj] + (y[jj + 1] - y[jj]) * tau / L
+        raw = np.abs(lin - yq) / tol[jj + 1]
+        # the chord reading (session 12): the reference is ANOTHER run of the flow (its events
+        # ~1e-15 s off, its state at them rounding apart), so line - reference = chord error +
+        # the line through the two runs' mismatch at the ends; on cl_buck_pi's 0.09 V/ps ramp a
+        # 1e-16 s offset alone is 0.09 x the promise (raw 1.082 where the flow's own chord, from
+        # the stored samples, is 0.989). The chord of the REFERENCE between the cell's two
+        # instants takes the mismatch out: e(tau) = |ref(tau) - [ra + (rb - ra) tau / L]|, with
+        # ra, rb the reference at the line's ends by degree-p Lagrange extrapolation from its
+        # p + 1 instants inside the line nearest each end (one flow: no event inside a line);
+        # band = |P_p - P_(p-1)| at the worse end (the extrapolation's next-term estimate; the
+        # chord's error from its ends is at most the larger): e + band upper, e - band lower.
+        # It is an ESTIMATE, not a bound: it ignores the cell's stored values (an engine whose
+        # samples are off the flow reads 0) and a mode the reference under-resolves at a line's
+        # end can extrapolate wrong with a small band (review: a 4 x line read 0.75). So it never
+        # passes a line alone: the verdict needs raw AND chord <= 1 (see _verdict). A line with
+        # < 2 instants inside, or a seam inside it (nearest instant > 2 spacings from an end), is
+        # read raw only.
+        e, elo, mm = raw.copy(), raw.copy(), np.zeros_like(raw)
+        if jj.size:
+            u, f0, cnt = np.unique(jj, return_index=True, return_counts=True)
+            f1 = f0 + cnt - 1
+            RA, RB, BD = (np.zeros(u.size) for _ in range(3))
+            OK = np.zeros(u.size, bool)
+            for p in range(1, 5):
+                m = (np.minimum(cnt - 1, 4) == p)
+                if not m.any():
+                    continue
+                a0, a1, Lm = f0[m], f1[m], L[f0[m]]
+                ia = a0[:, None] + np.arange(p + 1)          # nodes nearest the start, nearest first
+                ib = a1[:, None] - np.arange(p + 1)          # nodes nearest the end
+                xa, xb = tau[ia], tau[ib]
+                sp_a, sp_b = xa[:, 1] - xa[:, 0], xb[:, 0] - xb[:, 1]
+                ok = (xa[:, 0] <= 2 * sp_a) & (Lm - xb[:, 0] <= 2 * sp_b)
+                ra, rb = _lagrange(xa, yq[ia], 0.0), _lagrange(xb, yq[ib], Lm)
+                band = np.maximum(np.abs(ra - _lagrange(xa[:, :p], yq[ia[:, :p]], 0.0)),
+                                  np.abs(rb - _lagrange(xb[:, :p], yq[ib[:, :p]], Lm)))
+                RA[m], RB[m], BD[m], OK[m] = ra, rb, band, ok
+            self.n_raw += int((~OK).sum())
+            pos = np.searchsorted(u, jj)
+            c = OK[pos]
+            ch = np.abs(yq - (RA[pos] + (RB[pos] - RA[pos]) * tau / L))
+            tl = tol[jj + 1]
+            e = np.where(c, (ch + BD[pos]) / tl, raw)
+            elo = np.where(c, np.maximum(ch - BD[pos], 0.0) / tl, raw)
+            mm = np.where(c, np.maximum(np.abs(y[jj] - RA[pos]), np.abs(y[jj + 1] - RB[pos])) / tl, 0.0)
         if self.first is not None:
             f = self.first[g]
-            if f.any():
+            if f.any():   # read apart, raw (the line through the jump's stored limit)
                 self.n_first_read += int(f.sum())
-                q = int(np.argmax(e[f]))
-                if self.fe is None or e[f][q] > self.fe:
-                    self.fe, self.fat = float(e[f][q]), float(tq[f][q])
-                e, tq = e[~f], tq[~f]
-        self.n_read += int(e.size)
-        if e.size:
+                q = int(np.argmax(raw[f]))
+                if self.fe is None or raw[f][q] > self.fe:
+                    self.fe, self.fat = float(raw[f][q]), float(tq[f][q])
+                raw, e, tq, elo, mm = raw[~f], e[~f], tq[~f], elo[~f], mm[~f]
+        self.n_read += int(raw.size)
+        if raw.size:
+            # the verdict's reading stays the raw one (it sees the stored values); the chord
+            # reading beside it (upper e, lower elo, at cat) and the ends' mismatch mm
+            self.elo, self.mm = max(self.elo, float(elo.max())), max(self.mm, float(mm.max()))
             q = int(np.argmax(e))
-            if self.e is None or e[q] > self.e:
-                self.e, self.at = float(e[q]), float(tq[q])
+            if self.cu is None or e[q] > self.cu:
+                self.cu, self.cat = float(e[q]), float(tq[q])
+            q = int(np.argmax(raw))
+            if self.e is None or raw[q] > self.e:
+                self.e, self.at = float(raw[q]), float(tq[q])
 
 
 def promise(y, rt, floor):
@@ -533,7 +619,15 @@ def referee(case, res, info, cols, rt, config: str = "auto+next") -> dict:
                          n=int(first.sum()), ratio=None if pf[1] is None else pf[1]["post_event_first_ratio"],
                          at=None if pf[1] is None else (pf[0], pf[1]["post_event_first_at"]),
                          n_read=sum(d["n_post_event_first_read"] for _, d in cs)))
-    return dict(comparable=True, ratio=worst, at=where, ratio_incl_settle=worst_whole, settle_s=settle,
+    # the chord reading beside the raw one (see _Lines._add and _verdict)
+    va = [(k if isinstance(k, str) else k[0], acc[k]) for k in keys]
+    cw = max(((c, a) for c, a in va if a.cu is not None), key=lambda z: z[1].cu, default=(None, None))
+    cu = None if cw[1] is None else cw[1].cu
+    lower = max(a.elo for _, a in va)
+    chord = dict(verdict=_verdict(worst, cu, lower), ratio_chord=cu,
+                 ratio_chord_at=None if cw[1] is None else (cw[0], cw[1].cat), ratio_chord_lower=lower,
+                 end_mismatch=max(a.mm for _, a in va), n_lines_raw_reading=max(a.n_raw for _, a in va))
+    return dict(comparable=True, ratio=worst, at=where, **chord, ratio_incl_settle=worst_whole, settle_s=settle,
                 settle_windows=int(win.shape[0]), settle_fallback=fallback, ratio_stored_columns=worst_x, n_columns=n_x, n_lines=int(np.sum(np.diff(t) > 0)),
                 n_ref=n_ref, n_windows=n_windows, n_seams=n_seams, rtol=rt, per=per, not_in_ratio=unchecked,
                 max_event_offset=dte_max, n_ref_dropped_by_alignment=n_align_dropped,
