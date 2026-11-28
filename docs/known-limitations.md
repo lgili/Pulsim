@@ -130,7 +130,8 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   and the step end is integrated across by SDIRK (+17 % charge at 0.72·h,
   `python/tests/test_restart_ramp_end_cut.py`); the rule alone keeps the
   impulse. The probe runs only where a rate can jump inside a piece (a PWL
-  diode, a Newton device or stateful history, a `b_extra_fn`).
+  diode, a Newton device or stateful history, a `b_extra_fn`, a pulse,
+  PWM or current-waveform source).
   At a located turn-off under the rule, a diode left at a tie (|v_D| at
   the 1e-14 V level) can still add or remove one restart cut. On the
   single-phase bridge both outcomes agree to 2.3e-11 V (`n_restart_cuts`

@@ -4640,8 +4640,12 @@ inline SimulationResult run_transient(
                     diodes.restore_on_bits(rs_bits);   // stage 1's mode, for its signals
                     for (Size q = 0; tie && q < rs_bits.size(); ++q) {
                         if (rs_bits[q] == rs_bits0[q]) continue;
-                        tie = std::abs(events::crossing_signal(diodes, q, rs_x1)) <=
-                              events::held_tolerance(diodes, q, rs_x1);
+                        // a stage 1 that ended on a mask cycle solved x1 in the other mode:
+                        // a conductance-form signal is v_D-based in either mode, a
+                        // branch-form one (its current row) is not, so no tie there
+                        tie = !(cycle_1 && diodes.entries()[q].var >= 0) &&
+                              std::abs(events::crossing_signal(diodes, q, rs_x1)) <=
+                                  events::held_tolerance(diodes, q, rs_x1);
                     }
                     diodes.restore_on_bits(rs_bits2);
                 }
@@ -5022,10 +5026,13 @@ inline SimulationResult run_transient(
         auto restart_lined = [&](auto& run_event_iteration, Real a, Real h, Real loc, bool ev) {
             // the split also cuts at a ramp's end (consistent_start), diodes or not. A
             // ramp ends inside a piece only at a jump of a state's rate there: a device's
-            // mode (a PWL diode, a Newton device's region) or a b_extra_fn's step. With
-            // neither, the sources jump at landed events only and each piece is one LTI
-            // response (no ramp end): the probe's solves (a factor at 2ε and back) are waste.
-            rs_cut.arm = (has_diodes || (split && (nl_refresh_effective || b_extra_fn))) && !sx.on;
+            // mode (a PWL diode, a Newton device's region), a b_extra_fn's step, or a
+            // source's corner (a pulse / PWM edge's ramp end, a current waveform: only
+            // jumps are landed, and a fast mode tracking the ramp ends with it). With none,
+            // each piece is one LTI response under constant or smooth forcing (no ramp end):
+            // the probe's solves (a factor at 2ε and back) are waste.
+            rs_cut.arm = (has_diodes || (split && (nl_refresh_effective || b_extra_fn || has_pulse ||
+                                                   has_pwm || has_iwave))) && !sx.on;
             rs_cut.kink = false;
             rs_cut.t = std::numeric_limits<Real>::quiet_NaN();
             if (!rs_cut.arm) {
