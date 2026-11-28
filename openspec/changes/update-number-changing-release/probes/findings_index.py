@@ -462,7 +462,7 @@ F = [
      "the analytic sensitivity (DCM_TRANSIENT['L'])",
      "-1.7e-5, -1.6e-5, +1.5e-5 before the 2045996c merge",
      "+1.19e-4, -1.14e-5, +1.54e-5 (the integration build with the release profile: +1.19e-4, -1.13e-5, +1.54e-5)"),
-    ("F-R-5", "R", "R", "the output-rule referee's memory peak on this branch is 1.3x the integration line's on the same windows [owner: release branch, referee]",
+    ("F-R-6", "R", "R", "the output-rule referee's memory peak on this branch is 1.3x the integration line's on the same windows [owner: release branch, referee]",
      "test_release_findings_f4::test_f_r_1_the_referee_keeps_one_window_not_the_chain (diode_half_wave_rl_load, auto+next, "
      "tracemalloc around F.referee); .scratch/triage13/fr1.py",
      "peak under 8 x the largest window (194.6 MB)",
