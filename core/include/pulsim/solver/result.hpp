@@ -526,11 +526,19 @@ struct SimulationResult {
     Size split_locator_giveups = 0;
     // The restart rule: steps cut at a diode turn-off located inside an
     // SDIRK step's stage 2 (the backward-Euler re-take confirmed it; the
-    // locator's trials and give-ups are counted above).
+    // locator's trials and give-ups are counted above) and, with the split,
+    // at a current's ramp to zero inside a restart piece (consistent_start).
     Size n_restart_cuts = 0;
     // A cut's first piece whose stage 2 moved a diode the locator did not
     // find crossing at the cut: a real flip, not forced back to stage 1's mode.
     Size restart_piece1_flips_kept = 0;
+    // The split: located V_f = 0 turn-offs not taken at their crossing (the
+    // state and its right-limit row keep the locator's leftover, at most
+    // slope·split_snap·dt per state): a circuit with a coupled winding or a
+    // device refresh, or a crossing τ beyond the snap; the first one's time
+    // (NaN: none).
+    Size restart_crossings_unmoved = 0;
+    Real restart_crossing_unmoved_t = std::numeric_limits<Real>::quiet_NaN();
     // add-unified-event-queue group 5: the fixed engine's control ticks
     // (one count per TickPlan source) and the largest lateness of a tick
     // on the grid (step time minus scheduled instant).
