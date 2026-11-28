@@ -683,10 +683,13 @@ def _buck(magnetic, b_sat=None):
     # leakage-level flux (1.5e-8 A x N) that the permeances' jump test read
     # as a jump (no absolute floor on a capacitor state) and the inductor's
     # did not (its floor g_leak (1 + v_max)): the impulsive branch moved the
-    # output capacitor by its O(h^2) second difference, 6.4e-9 rel
-    pytest.param("pwl", dict(dt=1e-7, discontinuity_restart=True), 1e-9, id="pwl-restart"),
+    # output capacitor by its O(h^2) second difference, 6.4e-9 rel. That defect
+    # is pinned by the property below (no re-initialisation, equal restart
+    # counts); the float band is the project's cross-platform floor, rel 1e-6
+    # (measured 3.6e-12 here; Linux / Windows spread 1.7e-8 on such pins)
+    pytest.param("pwl", dict(dt=1e-7, discontinuity_restart=True), 1e-6, id="pwl-restart"),
     pytest.param("pwl", dict(dt=1e-7, discontinuity_restart=True,
-                             enable_substep_state_correction=True), 1e-9, id="pwl-split"),
+                             enable_substep_state_correction=True), 1e-6, id="pwl-split"),
     ("trbdf2", dict(rtol=1e-8, atol=1e-10), 1e-4),
 ])
 def test_gapped_core_in_a_switching_buck_equals_its_inductor(engine, kw, tol):
@@ -717,12 +720,15 @@ def test_saturable_core_in_a_switching_buck_takes_the_gyrator_floor(kw):
     # saturable core 20 times per 1 ms, linear (B_sat 3500 T) or saturating
     # (0.35 T). Below the knee it is the linear core: measured 6.96e-10 rel,
     # with the rule on or off alike (the law's curvature at B/B_sat ~ 1e-5).
+    # The defect is pinned by the property (no re-initialisation, equal restart
+    # counts); the float band is the cross-platform floor rel 1e-6 (10,000
+    # switching steps of round-off; a 1e-9 pin broke Linux / Windows CI before).
     def run(b):
         pwm = p.make_pwm_switch_fn(100e3, 0.5, b.switch_index_of("Q1"), b.graph.num_switches)
         return p.simulate(b, t_end=1e-3, engine="pwl", dt=1e-7, switch_fn=pwm, **kw)
     sat, lin = run(_buck(True, b_sat=3500.0)), run(_buck(True))
     tt = np.linspace(1e-4, 1e-3, 500)
-    assert rel(np.interp(tt, sat.times, sat.v("vout")), np.interp(tt, lin.times, lin.v("vout"))) < 1e-9
+    assert rel(np.interp(tt, sat.times, sat.v("vout")), np.interp(tt, lin.times, lin.v("vout"))) < 1e-6
     assert len(sat.reinit_records) == 0
     assert sat.n_restart_steps == lin.n_restart_steps
     # saturating (the knee crossed every period): still no re-initialisation
