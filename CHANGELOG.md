@@ -10,6 +10,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 With `discontinuity_restart=True, enable_substep_state_correction=True`, a turn-off of a diode in series with an inductor is located only to `split_snap·dt`, so the inductor still carried a small current at the event. The OFF law read it through `1/g_off`: at `split_snap=0.01` the half-wave RL load (10 V source) stored V(out) = 25.571 V at the 50.1 ms right limit, and the DCM buck (24 V) stored V(sw) = 43.8 V on the step after a turn-off (`L·i/h` over the short rest of the step). The event is now taken at the crossing: the states move along their committed slope by the time shift (at most `split_snap·dt`) that zeroes the diode's switching signal, both for the right limit and for the rest of the step. The half-wave right limit is −0.314 V (the source's value) at every `split_snap`; the DCM buck peak at `split_snap=0.01` is 26.48 V, the same as at `1e-9` (that remaining overshoot above 24 V does not depend on the snap and is not this change). With either option off nothing changes. Only linear capacitors and uncoupled inductors are moved: a circuit with coupled windings, a nonlinear capacitor or a saturable core keeps the previous behaviour (the moved coupled windings put the PSFB 2.3e-7 V off its exact value). Sensitivities see the same forward pass (they had skipped the move). See `docs/known-limitations.md`.
 
+### Output-rule referee: it reads the flow's chord, with a stated band
+
+- `benchmarks/tools/output_rule_referee.py` read four units above 1 (cl_buck_pi 1.082, cl_boost_pi 1.010,
+  buck_dcm 1.004, voltage_doubler 1.003). It compared each stored line with a separate rule-off run, so the
+  two runs' distance counted as chord error: an event about 1e-16 s apart on a 0.09 V/ps ramp is 0.09 of the
+  promise. Checked against the cell's own exact samples (a local polynomial through the stored samples,
+  converged across degrees 4 to 10), the true chord errors at those lines are 0.989, 0.986 and 0.994 of the
+  bound. At those lines the engine kept its promise and the raw reading over-read it.
+- The referee now also reads the chord of the reference between the line's two instants. The ends are
+  extrapolated from the reference's instants inside the line, and the extrapolation's next-term estimate is
+  the band (`ratio_chord`, `ratio_chord_lower`). That chord is an estimate and cannot see the stored values,
+  so `verdict` is `pass` only when the raw reading (`ratio`, unchanged) and the chord are both at most 1. It is
+  `fail` when both are above 1, and `inside_band` otherwise. On the 12 referee units the chord reads at most
+  0.9997. Eight units pass. cl_buck_pi, cl_boost_pi, buck_dcm and voltage_doubler are `inside_band`: their raw
+  reading is above 1, and the independent check at the worst lines puts their true chord below 1. No engine
+  change: stored arrays are unchanged with `output_rtol` set or unset.
+
 ### Event splitting: a current that ramps to zero inside a restart piece is cut there, not dropped
 
 - With `discontinuity_restart=True, enable_substep_state_correction=True`, after a switch turn-off the current of an exponential (Newton) freewheel diode falls at a steady rate and reaches zero inside the piece. When it ended within 1.185·γh of the event the restart probe read that ramp as a jump: a `cut_set` record and the whole current dropped as an impulse, its charge ½·i·θ never delivered (`ll15_boost_closed_loop` at dt = 0.5 us: 60 mA conducting 84 ns, 879 records in 5 ms, V(vout) 4.3e-3 V low at 4510 us). The probe now tells a ramp from a fast mode by one extra backward-Euler stage of 1e-3·γh (the start's own slope): a state that moved |s3 − s0| = r·θ with θ ≥ γ²h comes from a slope ending at θ, since every single mode the jump test flags (τ < γ²h) gives θ < γ²h. The step is cut at θ (piece A on the slope, piece B from rest, one cut per piece, counted in `n_restart_cuts`). ll15: records 879 -> 413, charge over the edge step 0.52 -> 2.51 nC, V(vout) offset at 4510 us -4.27e-3 -> -2.19e-4 V, rms against a dt/100 run 2.16e-3 -> 5.50e-4; ll14: the edge kick at 341.5 us -1.10e-5 -> +1.6e-8 V. ll14's rms rises 1.84e-3 -> 1.88e-3: its dropped charge had cancelled an independent positive drift (500-2500 us), every changed edge kick is ~1000× smaller. A ramp shorter than γ²h still records the impulse (what the probe resolves); the rule alone and the rule off are unchanged.
