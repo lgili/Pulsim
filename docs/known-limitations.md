@@ -39,7 +39,7 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   capacitors; saturable cores), and a crossing whose shift comes out
   beyond `split_snap·dt`. Each such crossing is counted in
   `result.counters["restart_crossings_unmoved"]`, the first one's time in
-  `"restart_crossing_unmoved_t"`. A row that is not a pure located
+  `"restart_crossing_unmoved_t"` (None when there is none). A row that is not a pure located
   turn-off (another diode flipping, a gate edge at the same instant) is
   solved in its decided mode and counted in `n_right_limit_fallbacks`.
   Transmission-line and other line histories are not moved either. Two

@@ -281,7 +281,7 @@ def test_a_turn_off_the_split_cannot_move_is_counted():
     r0 = _quiet(p.simulate, _half_wave_rl(), t_end=12e-3, dt=30e-6,
                 enable_substep_state_correction=True, split_snap=0.01, **RULE)
     assert r0.counters["restart_crossings_unmoved"] == 0
-    assert np.isnan(r0.counters["restart_crossing_unmoved_t"])
+    assert r0.counters["restart_crossing_unmoved_t"] is None
 
 
 def _cap_share(engine):
