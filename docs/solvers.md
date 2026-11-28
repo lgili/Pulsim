@@ -310,4 +310,8 @@ are kept and counted (`res.recorder_feed['closed_form']['n_extrema_ends']`). Whe
 4096-sample cap per interval, a mode without a diagonalising basis, or
 the run's 2e6-sample budget suspends the promise, the diagnostics say
 so and the run warns. `benchmarks/tools/output_rule_referee.py` checks
-the promise on the benchmark set.
+the promise on the benchmark set. It reads each stored line against a
+rule-off reference run, and beside that the reference's own chord between
+the line's two instants (which a sub-fs offset of the two runs' events does
+not move); a unit passes only when both readings are within the promise,
+and one where they disagree is reported as `inside_band`, not as a pass.
