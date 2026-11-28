@@ -325,9 +325,13 @@ def _rectifier_laws():
     return b, t_end, 1e-6, kcl, dio, {"Cf": 100e-6}
 
 
-@pytest.mark.parametrize("split", [False, True], ids=["rule_off", "split"])
+# split_snap = 0.01 (the "@legacy" harness profile's): the locator's leftover
+# current at a turn-off is 1e4 x the default's; read through 1/g_off it was a
+# 25.6 V right limit on the 10 V half-wave RL load
+@pytest.mark.parametrize("split,snap", [(False, None), (True, None), (True, 0.01)],
+                         ids=["rule_off", "split", "split_snap_1e-2"])
 @pytest.mark.parametrize("circ", ["rectifier", "half_wave_rl"])
-def test_every_row_obeys_kcl_and_the_diode_law(circ, split):
+def test_every_row_obeys_kcl_and_the_diode_law(circ, split, snap):
     # Every recorder row (kept rows, both sides of every event row) on the
     # fixed engine, with the split (discontinuity_restart +
     # enable_substep_state_correction) and without. Before the fix the split's
@@ -342,10 +346,11 @@ def test_every_row_obeys_kcl_and_the_diode_law(circ, split):
         warnings.simplefilter("ignore")
         res = p.simulate(b, t_end, engine="pwl", dt=dt, discontinuity_restart=split,
                          enable_substep_state_correction=split,
-                         recorders=[p.Recorder("r", probes)])
+                         recorders=[p.Recorder("r", probes)],
+                         **({} if snap is None else {"split_snap": snap}))
     a = res.recorded["r"]
     ev = a.event_t
-    if split:   # the located crossings are exercised (off the dt grid)
+    if split and snap is None:   # the located crossings are exercised (off the dt grid)
         assert np.count_nonzero(np.abs(ev / dt - np.round(ev / dt)) > 1e-6) >= 4, ev
     vmax = max(np.max(np.abs(a[f"v({n})"])) for n in nodes if n != "gnd")
     # the right limit's backward-Euler companion at eps = 1e-3·γ·dt turns one
@@ -370,3 +375,26 @@ def test_every_row_obeys_kcl_and_the_diode_law(circ, split):
             err = np.minimum(np.abs(i - gon * vd), np.abs(i - goff * vd))
             bad = np.flatnonzero(err > 64 * EPS * gon * vmax + 1e-12 * np.abs(i))
             assert bad.size == 0, (side, d, t[bad[:5]], i[bad[:5]], vd[bad[:5]])
+
+
+def test_no_row_of_the_half_wave_rl_load_leaves_the_source_span():
+    # One 10 V source into a diode and R + L. The diode turns off when i_L
+    # decays to zero: no inductive kick, so every node voltage lies within the
+    # source's span [-10, 10] V (the ON drop and L·di/dt only move a node
+    # between the source and ground). At split_snap = 0.01 the located turn-off
+    # left ~26 uA in L; the OFF law read it as v_out = v_in - i_L/g_off =
+    # 25.571 V at the right limit. The margin 1e-6·10 V is round-off.
+    b, t_end, dt, _, _, _ = _half_wave_rl()
+    probes = ["v(in)", "v(out)", "v(n_l)"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = p.simulate(b, t_end, engine="pwl", dt=dt, discontinuity_restart=True,
+                         enable_substep_state_correction=True, split_snap=0.01,
+                         recorders=[p.Recorder("r", probes)])
+    a = res.recorded["r"]
+    assert a.event_t.size >= 2
+    for q in probes:
+        for side in (np.asarray(a[q]), np.asarray(a.event_left[q]), np.asarray(a.event_right[q])):
+            assert np.max(np.abs(side)) <= 10.0 * (1 + 1e-6), (q, np.max(np.abs(side)))
+    X = np.asarray(res.states)
+    assert np.all(np.isfinite(X))

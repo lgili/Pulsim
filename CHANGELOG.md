@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed-step split: a located diode turn-off no longer turns the locator's leftover current into a voltage spike
+
+With `discontinuity_restart=True, enable_substep_state_correction=True`, a turn-off of a diode in series with an inductor is located only to `split_snap·dt`, so the inductor still carried a small current at the event. The OFF law read it through `1/g_off`: at `split_snap=0.01` the half-wave RL load (10 V source) stored V(out) = 25.571 V at the 50.1 ms right limit, and the DCM buck (24 V) stored V(sw) = 43.8 V on the step after a turn-off (`L·i/h` over the short rest of the step). The event is now taken at the crossing: the states move along their committed slope by the time shift (at most `split_snap·dt`) that zeroes the diode's switching signal, both for the right limit and for the rest of the step. The half-wave right limit is −0.314 V (the source's value) at every `split_snap`; the DCM buck peak at `split_snap=0.01` is 26.48 V, the same as at `1e-9` (that remaining overshoot above 24 V does not depend on the snap and is not this change). With either option off nothing changes.
+
 ### Exact engine: faster steps on a repeated step length (results unchanged)
 
 A step of the exact engine reuses each mode's `e^{λh}` and `h·φ₁(λh)·w` when its length equals the previous step's, and the route record counts its segments with one `np.unique`. Stored arrays are bit-identical. The 2000-period synchronous buck runs in 2.4 ms instead of 3.5 ms; the measurement behind it (where the step's bytes and time go) is in the exact-propagator design notes.
