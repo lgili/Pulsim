@@ -32,7 +32,10 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   load at `split_snap=0.01`, under 0.003 V at the default `1e-6`):
   circuits with coupled windings, nonlinear capacitors or saturable cores;
   a turn-off landed on the step end with a second diode's crossing inside
-  the snap after it (the event row is not a pure located turn-off). Two
+  the snap after it (the event row is not a pure located turn-off); a
+  row whose shift comes out beyond `split_snap·dt` or whose probe solve
+  fails (it is solved unmoved, as before, and not counted as a fallback).
+  Transmission-line and other line histories are not moved either. Two
   turn-offs inside one snap share one shift (the larger signal's); the
   step after a crossing within the snap of a step edge starts from the
   leftover, about `split_snap·|v_L|`. A fast relaxation integrated over the
