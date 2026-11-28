@@ -198,7 +198,10 @@ def test_a_located_turn_off_is_continuous_at_its_right_limit(dt):
     vo, il = np.asarray(v.v("out")), np.asarray(v.i("L1"))
     v_in = 10.0 * np.sin(2 * np.pi * 50.0 * t[j])
     span = 20.0
-    assert il[j + 1] == pytest.approx(il[j], rel=1e-9, abs=1e-15)   # the state, x0
+    # snap-right-limit: the right limit is taken AT the crossing: the states
+    # move along their slope by the tau (|tau| <= split_snap·dt) that zeroes
+    # v_D; the inductor enters the OFF mode with none of the leftover current
+    assert abs(il[j + 1]) <= 1e-3 * abs(il[j]) + 1e-15
     # re-pinned (split-open-events): the right limit is solved in the OFF mode
     # (the left value read under the OFF law broke KCL by the located residual
     # i_L). It is the pinned eps solve's: the source is read eps/2 later
