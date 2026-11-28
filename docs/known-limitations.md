@@ -26,22 +26,29 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
 * **A located diode turn-off with the split** (`discontinuity_restart=True,
   enable_substep_state_correction=True`): the event is taken at the
   crossing by moving the linear capacitor voltages and uncoupled inductor
-  currents along their slope by at most `split_snap·dt`. Not moved, and so
-  keeping the locator's leftover current (at most its slope times
-  `split_snap·dt`, read through `1/g_off`: 25.6 V on a 10 V half-wave RL
-  load at `split_snap=0.01`, under 0.003 V at the default `1e-6`):
-  circuits with coupled windings, nonlinear capacitors or saturable cores;
-  a turn-off landed on the step end with a second diode's crossing inside
-  the snap after it (the event row is not a pure located turn-off); a
-  row whose shift comes out beyond `split_snap·dt` or whose probe solve
-  fails (it is solved unmoved, as before, and not counted as a fallback).
+  currents along their slope by at most `split_snap·dt`, inside a step and
+  within the snap of either step edge. The event's right-limit row is
+  solved from the moved states, so it is the state the run continues from.
+  Not moved, and so keeping the locator's leftover current in the state
+  and in the row (at most its slope times `split_snap·dt`, read through
+  `1/g_off`: 25.6 V on a 10 V half-wave RL load at `split_snap=0.01`, under
+  0.003 V at the default `1e-6`): every circuit with coupled windings or
+  with any device the engine refreshes each solve (Newton devices such as
+  the level-1 MOSFET, the Shockley / Lauritzen diode and external devices;
+  stateful ones such as an IGBT tail, a Coss, a machine; nonlinear
+  capacitors; saturable cores), and a crossing whose shift comes out
+  beyond `split_snap·dt`. Each such crossing is counted in
+  `result.counters["restart_crossings_unmoved"]`, the first one's time in
+  `"restart_crossing_unmoved_t"`. A row that is not a pure located
+  turn-off (another diode flipping, a gate edge at the same instant) is
+  solved in its decided mode and counted in `n_right_limit_fallbacks`.
   Transmission-line and other line histories are not moved either. Two
   turn-offs inside one snap share one shift (the larger signal's); the
-  step after a crossing within the snap of a step edge starts from the
-  leftover, about `split_snap·|v_L|`. A fast relaxation integrated over the
-  short rest of a cut step can overshoot: the 24 V DCM buck stores
-  V(sw) = 26.48 V 2 ns after a turn-off (`trbdf2` at `rtol=1e-10` stays
-  at 24.0 V), at every `split_snap`.
+  other keeps at most its slope times the gap between the crossings. A
+  fast relaxation integrated over the short rest of a cut step can
+  overshoot: the 24 V DCM buck stores V(sw) = 26.48 V 2 ns after a
+  turn-off (`trbdf2` at `rtol=1e-10` stays at 24.0 V), at every
+  `split_snap`.
 
 * **Restart rule** (`discontinuity_restart=True`): the ideal-switch
   flyback on the fixed engine gets worse under step refinement; an edge

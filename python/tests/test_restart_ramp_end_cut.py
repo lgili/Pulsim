@@ -94,3 +94,34 @@ def test_a_genuine_cut_still_books_its_energy():
     _, _, cs = _edge(_run(36.0, 1, diode=False))
     assert len(cs) == 1
     assert cs[0].dW == pytest.approx(0.5 * L * IPK**2, rel=1e-3)
+
+
+def test_the_ramp_end_probe_adds_no_user_callback_call():
+    """The probe that reads the ramp's rate (one BE stage of eps = 1e-3*gamma*h from the
+    piece start) keeps a b_extra_fn at its stage-1 value, as the start's other probe
+    solves do: a stateful callback is called once per solve time, never at t + eps
+    (before: one extra call at 10.25 us + 7.3e-11 s per probe). The probe's Newton
+    solves are not the run's: the round-off accept count is the run's own (0 here)."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", VIN)
+    b.add_inductor("L", "vin", "sw", L)
+    b.add_switch("S", "sw", "gnd", 50.0, 1e-7)
+    b.add_shockley_diode("D", "sw", "out", I_S=IS, n=N)
+    b.add_capacitor("C", "out", "gnd", C, 52.0)
+    b.add_resistor("R", "out", "gnd", R)
+    fn = p.make_pwm_switch_fn(100e3, 0.025, b.switch_index_of("S"), b.graph.num_switches)
+    n = b.pool.state_size(b.graph)
+    ts = []
+
+    def bx(t):
+        ts.append(t)
+        return [0.0] * n
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 11e-6, engine="pwl", dt=DT, switch_fn=fn, b_extra_fn=bx,
+                       discontinuity_restart=True, enable_substep_state_correction=True)
+    ts = np.asarray(ts)
+    assert r.counters["n_restart_cuts"] >= 1   # the probe ran (the ramp's cut)
+    assert not np.any((ts > TE) & (ts < TE + 1e-9))
+    assert np.array_equal(np.asarray(r.v("out")), np.asarray(_run(52.0, 1).v("out")))
+    assert r.newton_roundoff_accepts == 0

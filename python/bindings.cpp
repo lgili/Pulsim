@@ -3672,6 +3672,8 @@ void init_module(py::module_& m) {
                 d["split_locator_giveups"] = r.split_locator_giveups;
                 d["n_restart_cuts"] = r.n_restart_cuts;
                 d["restart_piece1_flips_kept"] = r.restart_piece1_flips_kept;
+                d["restart_crossings_unmoved"] = r.restart_crossings_unmoved;
+                d["restart_crossing_unmoved_t"] = r.restart_crossing_unmoved_t;
                 d["mode_structure_checks"] = r.mode_structure_checks;
                 d["ideal_loop_releases"] = r.ideal_loop_releases;
                 return d;
