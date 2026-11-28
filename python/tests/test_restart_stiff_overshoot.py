@@ -171,7 +171,10 @@ def _two_diodes(offset):
         return m
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return p.simulate(b, t_end=8e-6, dt=1e-6, engine="pwl", switch_fn=fn, **RULE)
+        # the rule alone, named: the release default adds the split, which locates D2's own
+        # turn-offs as cuts too (7 cuts with it, both device forms; 1 without, as stated)
+        return p.simulate(b, t_end=8e-6, dt=1e-6, engine="pwl", switch_fn=fn, **RULE,
+                          enable_substep_state_correction=False)
 
 
 def test_a_second_diode_flipping_inside_the_first_piece_is_not_forced():

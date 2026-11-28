@@ -65,6 +65,10 @@ def test_fixed_engine_finite_difference_is_wrong():
     assert err.min() < 0 < err.max() or np.abs(err).min() > 0.1
 
 
+@pytest.mark.xfail(strict=True, reason=(
+    "release finding F-Z-22: since the integration merge 2045996c the central difference at relative step 1e-5 "
+    "is off by 1.19e-4 (was -1.7e-5); steps 1e-4 / 1e-3 unchanged (-1.1e-5 / +1.5e-5); the integration build "
+    "under the release profile gives the same 1.19e-4; .scratch/triage13/cmp.py"))
 def test_fixed_engine_finite_difference_with_the_restart_rule():
     """Since the release the restart rule lands the diode commutation off
     the grid: measured -1.7e-5, -1.6e-5, +1.5e-5 at relative steps

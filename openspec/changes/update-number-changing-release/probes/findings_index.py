@@ -442,11 +442,52 @@ F = [
      "not measured on an earlier tip",
      "next_defaults_rehearsal run --circuits thermal/long_run_drift_buck.yaml under /usr/bin/time -l: 2763 s, "
      "peak 3,268,132,864 B (all 28 cells agree). Excluded from the batch by the 30 min / 3 GB rule, measured alone"),
+    # ---- R17 (2026-11-28, triage slice 8: merge of integration 2045996c)
+    ("F-Z-20", "A", "W", "under the restart rule alone a last-bit perturbation of C / R changes how many located turn-off cuts a single-phase bridge takes (5 vs 4), moving its output 1.53e-5 V [owner: restart line]",
+     "test_mode_pwl::test_rounding_fuzz_gives_one_mode_sequence[bridge1_vf0-*-rule] (B.FAMILIES bridge1_vf0, form='branch', C and R "
+     "+-1..10 ulp, simulate(engine='pwl', 0.04, 1e-5, discontinuity_restart=True, enable_substep_state_correction=False)); "
+     ".scratch/triage13/fuzz.py",
+     "one waveform to rounding (the restart rule alone does not move a commutation by round-off)",
+     "2.7e-11 V before the 2045996c merge (run13b)",
+     "1.53e-5 V (cuts 5 / 4 / 5 / 5 for perturbations 0, +1, -1, +2); the integration build under the release profile: "
+     "1.53e-5 V on +1 (cuts 4 throughout): integration-line code (a located cut is no longer dropped at round-off)"),
+    ("F-Z-21", "H", "C", "the integration line's restart-rule fixes moved two frozen counter cells under the release defaults [owner: restart line / the manifest's owner]",
+     "benchmarks/tools/counters.py count('hard_switched_rc' | 'flyback_converter', 'pwl'); test_benchmark_harness::test_counter_gate",
+     "the frozen counters (perf_counters.yaml)",
+     "hard_switched_rc event_refactors 0, event_hits 123; flyback_converter event_hits 2999, event_refactors 200",
+     "hard_switched_rc event_refactors 10, event_hits 118; flyback_converter event_hits 3098, event_refactors 0 "
+     "(the same on the integration build with the release profile); not refrozen here (ratchets are not raised)"),
+    ("F-Z-22", "A", "W", "a central finite difference of the restart-rule fixed engine at relative step 1e-5 is off by 1.19e-4 [owner: restart line]",
+     "test_sensitivity_reference::test_fixed_engine_finite_difference_with_the_restart_rule (_fd_errors('pwl', (1e-5, 1e-4, 1e-3), dt=T/100))",
+     "the analytic sensitivity (DCM_TRANSIENT['L'])",
+     "-1.7e-5, -1.6e-5, +1.5e-5 before the 2045996c merge",
+     "+1.19e-4, -1.14e-5, +1.54e-5 (the integration build with the release profile: +1.19e-4, -1.13e-5, +1.54e-5)"),
+    ("F-R-5", "R", "R", "the output-rule referee's memory peak on this branch is 1.3x the integration line's on the same windows [owner: release branch, referee]",
+     "test_release_findings_f4::test_f_r_1_the_referee_keeps_one_window_not_the_chain (diode_half_wave_rl_load, auto+next, "
+     "tracemalloc around F.referee); .scratch/triage13/fr1.py",
+     "peak under 8 x the largest window (194.6 MB)",
+     "passed on 54a24fe0 (run13b)",
+     "200.9 MB (integration build: 155.5 MB; 18 windows, largest 24.3 MB, ratio 0.9955495667 on both)"),
+    ("F-Z-23", "D", "R", "ll13_active_clamp_forward on trbdf2 at rtol 1e-10 to 100 us aborts at the 2 us edge under the release defaults (the pre-release profile runs it) [owner: trbdf2 line]",
+     ".scratch/triage13/ll13.py table (v1 YAML, case.run('trbdf2', rtol=1e-10, atol=1e-14), t_end 100 us)",
+     "the run completes (it does under next_defaults.legacy(): 45800 samples)",
+     "not run on this branch before (R16 left the 100 us / 1e-10 run out)",
+     "SimulationAborted: Newton failed at t = 0.000002 with h at h_min, worst at node sec; the other 17 runs of the table complete"),
 ]
 
 # Closed by a fix merged into the release branch: id -> where and the measured result.
 # A closed finding leaves the open tables and is listed under "Closed".
 FIXED = {
+    "F-Z-18": "integration line 2045996c (a quiet gate bit keeps 4 samples per capped step; the test's first pulse lands on a "
+              "source breakpoint; merged R17): the strict xfail was the test's flaw (nothing is guaranteed before a gate bit has "
+              "closed a pulse, now in the simulate docstring); the incoming test passes on both device forms under the release defaults",
+    "F-Z-19": "integration line 2045996c (a located diode turn-off is taken at its crossing; merged R17): split_snap 0.01 on "
+              "diode_half_wave_rl_load: the 25.571 V row is gone, the largest deviation is the -0.314 V right-limit event row "
+              "(the source's value, 1.7e-18 s after its left limit); freeze in v2_triage.yaml and TC-SPLIT-RIGHT-LIMIT see R17",
+    "F-Z-11": "integration line 2045996c (a gapped core takes its inductor's restart step; merged R17): the rule-alone row of "
+              "test_permeance_magnetic gapped core passes at its 1e-9 bound (was 6.433e-9); all 5 rows pass",
+    "F-R-4": "integration line 2045996c (the edge projection fits every fast mode of a two-winding cut; merged R17): "
+             "forward_converter release pwl exact 7.156e-4 -> 1.034e-6 (restart + split under the 2.1.0 profile 1.034e-6)",
     "F-Z-6": "integration line 9f80b681 (trbdf2 consistent start from the zero start; merged R16): ll13 trbdf2 rtol 1e-8 / atol 1e-12 "
              "(the benchmark reference call) runs to 50 us (5588 samples); the table rtol None / 1e-6 / 1e-8 x t_end 1.6 / 3 / 10 / 50 us "
              "and rtol 1e-10 x 1.6 / 3 / 10 us all run under the release defaults (15 of 15); the 1.5 us turn-off edge abort (part 2) "
