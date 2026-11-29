@@ -69,8 +69,8 @@ conformance test of `add-engine-conformance-matrix`.
 <!-- Re-centred scope, 2026-11-13: groups 10–12 are appended; groups 1–9 are unchanged. -->
 
 ## 10. Samples as events (re-centred scope, D9)
-- [ ] 10.1 Sample source with lowest priority at an instant; no mode change, no restart
-- [ ] 10.2 Tests: on the fixed engine, a run with `dt_out = dt` and one with `dt_out = 7·dt` give bit-identical states at the common times; on the exact strategy the event count does not depend on `dt_out`
+- [x] 10.1 Sample source with lowest priority at an instant; no mode change, no restart — `Kind::OutputSample` moved last (value 6), grid and user-list shapes, `[event_queue]` "output samples" case; no engine consumes it yet (DECISIONS 18)
+- [x] 10.2 Tests: on the fixed engine, a run with `dt_out = dt` and one with `dt_out = 7·dt` give bit-identical states at the common times; on the exact strategy the event count does not depend on `dt_out` — `test_samples_as_events.py` (`store_every` 1 vs 7 on pwl; exact mode/state/gate counts at the default grid, `dt` 1e-7 and 7e-7, CCM and DCM) (DECISIONS 18)
 
 ## 11. Mode selection at an instant (D10; needs `add-complementarity-mode-selection` group 6)
 - [ ] 11.1 One selection per instant after ticks, gate edges and breakpoints; re-initialisation after it; `settle` behind `mode_selection='legacy'`

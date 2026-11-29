@@ -660,3 +660,34 @@ same count and same instants on a PWM buck with a freewheel diode.
   3.4, 5.3 and the dsed column of 5.4. (4) Group 10 (samples as events)
   not started. (5) `n_gate_events` without event splitting (the default
   fixed path) is 0: counting there costs a mask compare per step.
+
+## 18. Samples are the last event at an instant (group 10, 2026-11-29)
+
+- **D9 supersedes D2 step 1.** `Kind::OutputSample` was value 0, first at
+  an instant (D2: record `x(t⁻)` before the ticks). D9 puts samples at the
+  lowest priority, after state events, ticks, gate edges and breakpoints, so
+  a sample reads the state the instant settled to. The enum value moved to 6
+  (after `Monitor`, 5); the other kinds keep their values, so their relative
+  order and every kind mask are unchanged; `kAllKinds` is 0x7E (bit 0 is
+  unused). The left limit at an event, when a recorder keeps event rows, is
+  the recorder's job (D2 step 6), not a sample's.
+- **No engine registered an `OutputSample` source** before this change
+  (only the queue's own test), so no engine's results can move: pwl, trbdf2
+  and exact identity suites against 7d4b087c are in the slice's gate record.
+- **Two sample shapes, no new API.** A fixed `dt_out` is
+  `add_periodic(Kind::OutputSample, Rate{dt_out}, /*lands=*/false)`; a user
+  list is `add_function(Kind::OutputSample, <upper_bound over the sorted
+  list>, false)`. `lands = false` keeps a sample from ending a step; an
+  engine that must step onto its samples (TR-BDF2's output times) registers
+  them with `lands = true`. Taking a sample invalidates nothing: no mode
+  change, no restart (`[event_queue]` "output samples" case).
+- **10.2 held before 10.1**: the fixed engine already decimates by keeping
+  rows (`store_every` 7 gives the same doubles at the same times as 1) and
+  the exact strategy's event counts do not depend on `dt` (the syncbuck
+  golden: 399 mode events at the default grid, `dt` = 1e-7 and 7e-7).
+  `python/tests/test_samples_as_events.py` pins both (CCM and DCM buck; the
+  fixed case with and without `discontinuity_restart`).
+- **Not done**: no engine reads its output grid from the queue yet. That
+  move belongs with stepper 14.1's outer loop (the samples are the last
+  `take_due` of each instant there) and, on the exact engine, with the
+  output-grid work in `dsed/scheduler*.hpp`.
