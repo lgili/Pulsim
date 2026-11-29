@@ -1272,3 +1272,75 @@ says where the implementation departs from them or what it settled.
     instant events themselves (D8's `process_instant` with `on_step`
     after it), which needs the probes' hook contract changed first —
     not a 14.x identity slice.
+
+31. **Task 14.1 (proposed 2026-11-29, not built): a landing's instant is
+    processed by the outer loop at the END of the landing attempt,
+    between `commit` and `on_step`; no hook changes.** S2 stopped
+    (entry 30) because it moved the breakpoint restart to the NEXT
+    attempt's `begin`, past `on_step`, `done` and `poll`. The restart
+    does not have to move that far to belong to the outer loop. Today
+    an accepted attempt runs `commit -> on_step -> ctrl.accepted ->
+    ctrl.advance`, and the landing work is the tail of `tb_commit`
+    (`trbdf2_transient.hpp` ~4977-5085: the `landed_on_edge` branch
+    with `fire_due_ticks`, `gate.learn_period`, the edge settle and
+    `restart_after_gate_event(…, commit)`; the `landed_on_bp &&
+    !landed_on_edge` branch; the post-edge memory `h_mem_gate`; then
+    `if (sdirk) diode_slot = -1`). Nothing in `tb_commit` runs after
+    that tail.
+    Design. (a) `step_once` is cut in two at that point:
+    `step_attempt` (done … commit, returns the frame and the status)
+    and `step_finish` (`on_step`, `ctrl.accepted`, `ctrl.advance`);
+    `step_once` = the two, so `step::run` and every non-segment
+    caller are unchanged. (b) `run_segments` takes two instant slots:
+    `end_instant`, called after `step_attempt` when the body reports a
+    landing (`landed()`: the flags the tail reads today,
+    `landed_on_edge || landed_on_bp || pending_gate_slot >= 0`, or
+    always-true with the branches' own guards kept), and the armed
+    `begin` slot of entry 29 (ticks, monitors, and the step-boundary
+    settle `:3268-3294`, which runs after `poll` today and stays
+    there). (c) The tail moves verbatim into `tb_instant`, the
+    `end_instant` handler; `tb_commit` ends where the tail began.
+    Identity. The same code runs at the same program point: between
+    the last statement of `commit` and `on_step` nothing else runs, so
+    every hook call keeps its arguments and order — `hooks->accepted`
+    and `device_state_once` of a committed probe (`:2147-2153`), the
+    probe row, then `tw_on_step`'s `device_state_once` and
+    `hooks->step(t_start, …, t, x, x_mask)` spanning the probe (fused,
+    as today), then the next attempt's `done` / `poll`
+    (`should_continue`). A cancel lands exactly where it lands today;
+    a run whose last attempt lands still runs the restart (it runs
+    before `done` is asked).
+    Hook consumers and what they observe (unchanged in every case):
+    the loop feed's step sink, `on_event`, `on_sample`
+    (`record/loop_feed.hpp:239-246`); the loss port's `on_event` /
+    `on_accept` (`dsed/loss_port.hpp:143, 159`); the recorder's
+    `on_accept` (`record/recorder.hpp:933`); the output trace's
+    `on_device_state` (`xdev/output_trace.hpp:38`); the dsed adapter
+    (`dsed/loop_feed_adapter.hpp:79, 103`, exact engine only). No
+    production code registers `on_step` functions; the stepper tests
+    do (`core/tests/step/test_stepper.cpp:139, 367`) and their logged
+    phase order gains no entry when the body has no `end_instant`.
+    What stays inside the attempt, by necessity: a diode crossing
+    LOCATED inside the step (`tb_after` ~4300-4320,
+    `record_post_event` + `restart_size_after_diode_event`) runs
+    before `commit`'s row and `hooks->accepted`; moving it after the
+    commit reorders it against them. It is D8's `watch` event; it
+    joins the end slot only when `Localize` keeps only the location
+    (D8's step-7 change), which moves rows — a 14.2 sequence oracle,
+    not an identity slice. The commit's own diode landing
+    (`net_flip`, ~4818-4824) is in the middle of `commit`, before the
+    row: same.
+    What D8 as written would still change, and therefore belongs to
+    the number-changing release (group 17), not to 14.1's legacy
+    policy: one `process_instant` with the ticks first and the
+    restart's probe as the next segment's own step. That calls the
+    tick handlers before `should_continue` instead of after it at a
+    non-landing instant, and splits the fused `hooks->step` into two
+    calls (the landing step and the probe step).
+    Effect on the plan. S2 and S3's restart half become one slice
+    ("end slot", S): a driver cut and a verbatim move, gated by the
+    trbdf2 identity set. It gives `ModeSelector` / `ReinitService`
+    (15.1, event-queue 11.1) one named call site per instant on
+    TR-BDF2. The pwl twin is the split's last piece and waits for S5,
+    which no waiting task needs (`.scratch/s14c/UNBLOCK.md` on the
+    branch that wrote this entry).
