@@ -293,15 +293,25 @@ promise does not cover) and not as a ramp to the next sample. The
 projected at each event: modes whose time constant is below 1e-6 of the
 run's resolved time scale are settled at the event instant (the rule-off
 run lets them decay; a diode turn-off's ~1 ns mode read 0.31 V apart for
-a few ns). Every projection is recorded in `diagnostics['output_grid']`:
-`n_projections`, `projection_max_by_column` (per stored column the largest
-amplitude a projection moved it by) and `projections` (the first 1000:
-instant `t`, largest `amplitude`, its `column`, the cluster's slowest time
-constant `tau`). Recorders on such a run read a window's min / max inside
+a few ns). Every projection is recorded in `diagnostics['output_grid']`
+(and, rule on or off, in `diagnostics['event_projections']`, the same
+keys; without the rule the cut is `dt_max / 100`):
+`n_projections`, `capped` (more projections than the 1000 records kept),
+`projection_max_by_column` (per stored column the largest amplitude a
+projection moved it by) and `projections` (the first 1000: instant `t`,
+largest `amplitude`, its `column`, the cluster's slowest time constant
+`tau`). Without the rule the record is read from the state alone (no
+recovery, so no extra source or `b_extra_fn` evaluation): `amplitude` is
+the largest state move, `column` is None and `projection_max_by_column`
+is zero. Recorders on such a run read a window's min / max inside
 each exact step from its closed form where one exists (a constant plus one
 damped sinusoid or at most two real exponentials); elsewhere the step ends
 are kept and counted (`res.recorder_feed['closed_form']['n_extrema_ends']`). Where the
 4096-sample cap per interval, a mode without a diagonalising basis, or
 the run's 2e6-sample budget suspends the promise, the diagnostics say
 so and the run warns. `benchmarks/tools/output_rule_referee.py` checks
-the promise on the benchmark set.
+the promise on the benchmark set. It reads each stored line against a
+rule-off reference run, and beside that the reference's own chord between
+the line's two instants (which a sub-fs offset of the two runs' events does
+not move); a unit passes only when both readings are within the promise,
+and one where they disagree is reported as `inside_band`, not as a pass.

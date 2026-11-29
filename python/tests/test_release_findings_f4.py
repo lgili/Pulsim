@@ -127,6 +127,40 @@ def test_f8_the_referee_fails_a_line_it_cannot_read():
                       windows=np.array([[0.0, 1.0], [1.0, 2.0]]))
 
 
+def test_the_referee_reads_the_chord_beside_the_raw_line():
+    """cl_buck_pi read 1.082 x on a 0.09 V/ps ramp where the flow's chord, from the stored
+    samples themselves, is 0.989 x: the rule-off reference is another run, ~1e-16 s apart, and
+    line - reference adds that offset times the slope. The chord of the reference between the
+    line's instants does not see it (y = t^2 against a shifted reference: 1/4 whatever the
+    shift), but it is blind to the stored values, so a pass needs both readings."""
+    import output_rule_referee as F
+    t = np.array([0.0, 1.0])
+    tg = np.linspace(0.0, 1.0, 101)[1:-1]
+    acc = F._Lines(t)
+    acc.add(t, t**2, tg, (tg + 1e-3) ** 2, 0.1)
+    r, at = acc.result()
+    assert r == pytest.approx(2.48999, rel=1e-6) and at == 0.5     # raw: moved by the offset
+    assert acc.cu == pytest.approx(2.5, rel=1e-9) and acc.elo == pytest.approx(2.5, rel=1e-9)
+    assert acc.mm == pytest.approx(0.02001, rel=1e-6) and acc.n_raw == 0
+    # stored samples 3 tol off a linear flow: the chord reads 0, the raw line 3 -> not a pass
+    acc = F._Lines(t)
+    acc.add(t, 2 * t + 1 + 0.3, tg, 2 * tg + 1, 0.1)
+    r, _ = acc.result()
+    assert r == pytest.approx(3.0) and acc.cu < 1e-9 and acc.mm == pytest.approx(3.0)
+    assert F._verdict(r, acc.cu, acc.elo) == "inside_band"
+    assert F._verdict(0.99, 0.98, 0.97) == "pass"
+    assert F._verdict(1.08, 0.99, 0.99) == "inside_band"
+    assert F._verdict(1.2, 1.1, 1.05) == "fail"
+    assert F._verdict(1.2, None, 1.2) == "fail" and F._verdict(0.9, None, 0.9) == "pass"
+    # an exponential: the chord's band brackets the flow's chord at the read instants
+    lam, d = 3.0, 1e-3
+    acc = F._Lines(t)
+    acc.add(t, np.exp(lam * t), tg, np.exp(lam * (tg + d)), 1.0)
+    true = np.abs(np.exp(lam * (tg + d)) - (np.exp(lam * d) + (np.exp(lam * (1 + d)) - np.exp(lam * d)) * tg)).max()
+    acc.result()
+    assert acc.elo <= true <= acc.cu and acc.cu - acc.elo < 1e-3, (acc.elo, true, acc.cu)
+
+
 def test_f8_ten_bridges_rows_at_rounding_do_not_cut_the_samples():
     """D-2 (session 7): ten paralleled bridges capped EVERY interval (409 600 samples in
     0.1 ms): a 1.5e11 /s mode carrying the state's own rounding (1e-13 in modal units) on a
@@ -350,8 +384,9 @@ def test_f_r_2_the_closed_loop_buck_is_judged_on_every_column_against_a_fine_ref
     stored column read), then 4.4e4 x (a coarse reference holding the DCM switch node settled).
     Every stored column is now read; the post-event transient is judged against a fine reference
     run straight through the event, translated onto the cell's event instants (an uninterrupted
-    fine rule-off run reads 0.98 at the worst event). The cell's first 2 ps line after an event is
-    reported apart: an open engine item (~59 x the promise on the switch node, dt 1e-14 confirms)."""
+    fine rule-off run reads 0.98 at the worst event). The cell's first line after an event is
+    reported apart: it read ~59 x the promise on the switch node at a fixed 2 ps; the rule now
+    places it (<= 2 ps), so a cut first line is sub-ps and counted in ``n_lines_at_event``."""
     import tracemalloc
 
     import output_rule_referee as F
@@ -366,8 +401,10 @@ def test_f_r_2_the_closed_loop_buck_is_judged_on_every_column_against_a_fine_ref
         tracemalloc.stop()
     assert fr["comparable"], fr
     assert fr["n_columns"] == 13 and fr["ratio_stored_columns"] is not None
-    assert 0.8 < fr["ratio"] < 1.3, fr["ratio"]                 # measured 1.0209 (not 4.4e4)
+    assert 0.8 < fr["ratio"] < 1.3, fr["ratio"]                 # measured 1.0818 (not 4.4e4)
     pf = fr["not_in_ratio"]["post_event_first_line"]
-    assert pf["n"] == 1491 and 30 < pf["ratio"] < 100, pf      # counted and reported, not silent
-    assert fr["not_in_ratio"]["n_lines_at_event"] == 0
+    # 1491 events: the 2 ps lines the rule left uncut are read apart (999 measured, 1.5e-5),
+    # the cut ones are sub-ps lines counted at the event (1804 measured): every event counted
+    assert 0 < pf["n"] < 1491 and pf["ratio"] < 1.3, pf
+    assert fr["not_in_ratio"]["n_lines_at_event"] >= 1491 - pf["n"]
     assert peak < 600e6, peak                                   # one window in memory (~276 MB RSS)

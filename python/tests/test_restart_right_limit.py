@@ -135,8 +135,10 @@ def test_a_conductance_form_cut_keeps_the_models_right_limit_and_warns():
         m = p.SwitchStateMask(1)
         m.set(0, t < T_E)
         return m
+    # F-Z-15: the cut is judged by |λ|/dt = L·i/dt = 1.2e-4 V·s / 0.5 us = 240 V
+    # (5 x 48 V, silent at the default 100): factor 2 lets it name the cut
     with pytest.warns(UserWarning, match="'S' cut the .* current of 'L'"):   # F-Z-8
-        r = p.simulate(b, t_end=6e-6, dt=DT, switch_fn=sf, **RULE)
+        r = p.simulate(b, t_end=6e-6, dt=DT, switch_fn=sf, voltage_sanity_factor=2.0, **RULE)
     assert len(r.reinit_records) == 1
     v, t, k = _limits(r)
     (j,) = k
@@ -180,8 +182,10 @@ def _half_wave_rl():
 @pytest.mark.parametrize("dt", [20e-6, 30e-6])   # the crossing lands on b / inside the step
 def test_a_located_turn_off_is_continuous_at_its_right_limit(dt):
     """At a LOCATED crossing where only V_f = 0 diodes flip and nothing else
-    happens, the ON and OFF laws meet (i = 0, v_D = 0): nothing jumps, the
-    right limit is the left (no solve, no mode forced). The located current
+    happens, the ON and OFF laws meet (i = 0, v_D = 0): nothing jumps. With
+    the split the right limit is still solved in the new mode (the left read
+    under the new law broke KCL by the residual); the rule alone keeps the
+    left value. The located current
     is zero only to the locator's tolerance (here ~26 uA); read through the
     OFF mode's 1/g_off it was a 25.6 V spike (the scoreboard cell 9.6e-4 ->
     5.5e-2)."""
@@ -194,9 +198,143 @@ def test_a_located_turn_off_is_continuous_at_its_right_limit(dt):
     vo, il = np.asarray(v.v("out")), np.asarray(v.i("L1"))
     v_in = 10.0 * np.sin(2 * np.pi * 50.0 * t[j])
     span = 20.0
-    assert abs(vo[j + 1] - vo[j]) <= 1e-6 * span
-    assert abs(vo[j + 1] - v_in) <= 1e-6 * span
-    assert il[j + 1] == pytest.approx(il[j], rel=1e-9, abs=1e-15)   # the state, x0
+    # snap-right-limit: the right limit is taken AT the crossing: the states
+    # move along their slope by the tau (|tau| <= split_snap·dt) that zeroes
+    # v_D; the inductor enters the OFF mode with none of the leftover current
+    # what the move leaves is its secant's curvature term, |i''|/2 · tau · dt
+    # (|tau| <= split_snap·dt; |i''| <= omega²·max|i| for the 50 Hz drive, x2)
+    snap = p.SimulationOptions().split_snap
+    curv = (2 * np.pi * 50.0) ** 2 * np.max(np.abs(il)) * snap * dt * dt
+    assert abs(il[j + 1]) <= 1e-3 * abs(il[j]) + curv
+    # re-pinned (split-open-events): the right limit is solved in the OFF mode
+    # (the left value read under the OFF law broke KCL by the located residual
+    # i_L). It is the pinned eps solve's: the source is read eps/2 later
+    # (v_in moves by 1.8e-5 / 2.8e-5 V), v_out follows the OFF law
+    # v_out = v_in - i_L / g_off; no jump beyond the source's and the residual's
+    vi = np.asarray(v.v("in"))
+    assert vo[j + 1] == pytest.approx(vi[j + 1] - il[j + 1] / 1e-6, abs=1e-9 * span)
+    assert abs(vo[j + 1] - vo[j]) <= abs(vi[j + 1] - vi[j]) + abs(il[j]) / 1e-6 + 1e-9 * span
+    assert abs(vi[j + 1] - v_in) <= 2e-3 * dt * 2 * np.pi * 50.0 * 10.0   # eps = 1e-3 * gamma * dt
+    assert r.n_right_limit_fallbacks == 0
+
+
+def _located_rows(b, dt, names):
+    """(rows, counters): every right-limit row at split_snap = 0.01 with an inductor
+    turning off, as (j, that inductor, its |i_L| at the row, the curvature bound)."""
+    r = _quiet(p.simulate, b, t_end=0.06, dt=dt, enable_substep_state_correction=True,
+               split_snap=0.01, **RULE)
+    v, t, k = _limits(r)
+    il = np.array([np.asarray(v.i(n)) for n in names])
+    # the move's leftover is its secant's curvature term: |i''|/2 · |tau| · dt with
+    # |tau| <= split_snap·dt and |i''| <= omega²·max|i| at 50 Hz (x2)
+    w, imax = 2 * np.pi * 50.0, np.max(np.abs(il))
+    bound = w**2 * imax * 0.01 * dt * dt
+    # a turning-off inductor: its left value within the locator's leftover bound,
+    # |i'|·snap·dt <= omega·max|i|·snap·dt (x2); the other branch conducts on
+    left = 2 * w * imax * 0.01 * dt
+    rows = [(j, n, float(abs(il[n, j + 1])), bound) for j in k for n in range(len(names))
+            if abs(il[n, j]) <= left]
+    return rows, r.counters
+
+
+def _twin_rl(l2_scale):
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("Vac", "in", "gnd", 0.0, 10.0, 50.0)
+    for n, f in (("1", 1.0), ("2", l2_scale)):
+        b.add_diode("D" + n, "in", "out" + n, 200.0, 1e-6)
+        b.add_resistor("R" + n, "out" + n, "n" + n, 10.0)
+        b.add_inductor("L" + n, "n" + n, "gnd", 1e-3 * f)
+    return b
+
+
+@pytest.mark.parametrize("case", ["half_wave_20us", "half_wave_30us", "twin_1pc"])
+def test_every_located_turn_off_row_is_the_state_the_run_continues_from(case):
+    """The right-limit row of a located V_f = 0 turn-off is solved with the states
+    pinned to the histories the next step starts from; no shift is applied to the
+    row alone. So a row is clean (|i_L| within the move's curvature bound) exactly
+    when the state was moved to its crossing, and every row that keeps the
+    locator's leftover is counted (restart_crossings_unmoved). At split_snap = 0.01
+    the leftover is ~26 uA (25.6 V through 1/g_off); the crossings land inside a
+    step (30 us), on its end (20 us) and, for the twin branches with L 1 % apart,
+    on the step end with the second inside the snap."""
+    if case == "twin_1pc":
+        rows, c = _located_rows(_twin_rl(1.01), 20e-6, ["L1", "L2"])
+    else:
+        rows, c = _located_rows(_half_wave_rl(), 20e-6 if case.endswith("20us") else 30e-6, ["L1"])
+    assert rows
+    dirty = [(j, n) for j, n, i_r, bd in rows if i_r > bd]
+    assert len(dirty) <= c["restart_crossings_unmoved"]
+    assert c["restart_crossings_unmoved"] == 0 and not dirty, (rows, c)
+
+
+def test_a_turn_off_the_split_cannot_move_is_counted():
+    """A device refresh (here a Shockley diode on its own branch) turns the move off
+    for the whole circuit (rl_movable): the located turn-off keeps its leftover and
+    is counted, with its time; the same load without it moves and counts nothing."""
+    b = _half_wave_rl()
+    b.add_shockley_diode("Dx", "in", "x", I_S=1e-12, n=1.0)
+    b.add_resistor("Rx", "x", "gnd", 1e6)
+    r = _quiet(p.simulate, b, t_end=12e-3, dt=30e-6, enable_substep_state_correction=True,
+               split_snap=0.01, **RULE)
+    assert r.counters["restart_crossings_unmoved"] >= 1
+    assert abs(r.counters["restart_crossing_unmoved_t"] - 10.1e-3) < 2 * 30e-6
+    r0 = _quiet(p.simulate, _half_wave_rl(), t_end=12e-3, dt=30e-6,
+                enable_substep_state_correction=True, split_snap=0.01, **RULE)
+    assert r0.counters["restart_crossings_unmoved"] == 0
+    assert r0.counters["restart_crossing_unmoved_t"] is None
+
+
+_T_X30 = 0.010099917901662139   # the 30 us half-wave crossing (inside a step)
+
+
+def _half_wave_variant(V_th=0.0, edge=None):
+    # _half_wave_rl with a turn-on threshold, and a pulse source (its own loop) whose
+    # edge at `edge` is a scheduled source event beside the turn-off
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "in", "gnd", 0.0, 10.0, 50.0)
+    b.add_diode("D1", "in", "out", 200.0, 1e-6, V_th=V_th)
+    b.add_resistor("R1", "out", "nl", 10.0)
+    b.add_inductor("L1", "nl", "gnd", 1e-3, 0.0)
+    if edge is not None:
+        b.add_pulse_voltage_source("VP", "p", "gnd", 0.0, 1.0, edge, 1.0)
+        b.add_resistor("RP", "p", "gnd", 1.0)
+    return b
+
+
+@pytest.mark.parametrize("V_th, dt, edge", [
+    (0.5, 20e-6, None),             # V_th > 0, the crossing lands on the step end
+    (0.5, 30e-6, None),             # V_th > 0, inside the step
+    (0.0, 20e-6, 10.1e-3),          # a source edge on the step end the crossing lands on
+    (0.0, 30e-6, _T_X30 + 0.1e-6),  # a source edge 0.1 us (< split_snap·dt) after it
+    (0.5, 30e-6, _T_X30 + 0.1e-6),
+])
+def test_a_moved_turn_off_row_obeys_the_off_law_and_is_no_fallback(V_th, dt, edge):
+    """A located V_f = 0 turn-off within the snap of a step end (the move reads the
+    turning-off diode's signal under its pre-flip ON law, i/g_on, not the OFF law's
+    v_D - V_th), also when a scheduled source edge is at that end. The right-limit
+    row: i_L within the move's curvature bound, KCL and the OFF law
+    (v_out = v_in - i_L/g_off); counted neither unmoved nor as a fallback (a moved
+    crossing has no leftover for 1/g_off to read)."""
+    r = _quiet(p.simulate, _half_wave_variant(V_th, edge), t_end=12e-3, dt=dt,
+               enable_substep_state_correction=True, split_snap=0.01, **RULE)
+    v, t, k = _limits(r)
+    k = k[np.abs(t[k] - 10.1e-3) < 2 * dt]
+    assert len(k) == 1
+    (j,) = k
+    il, vo, vi = (np.asarray(x) for x in (v.i("L1"), v.v("out"), v.v("in")))
+    w = 2 * np.pi * 50.0
+    # leftover before the move: |i'|·snap·dt <= omega·max|i|·snap·dt (x2); after it,
+    # the secant's curvature term omega²·max|i|·snap·dt² (x2), as _located_rows
+    imax = np.max(np.abs(il))
+    curv = 2 * w**2 * imax * 0.01 * dt * dt   # (x2: margin)
+    assert abs(il[j]) <= 2 * w * imax * 0.01 * dt   # (x2: margin)
+    assert abs(il[j + 1]) <= curv
+    # KCL through the OFF diode, i_D = g_off·(v_in - v_out) = i_L: to rel 1e-6 of the
+    # 20 V span through g_off when nothing else happens; beside a source edge the row
+    # is solved in the decided mode with i_D = 0, so KCL holds to i_L itself (<= curv)
+    kcl = abs(1e-6 * (vi[j + 1] - vo[j + 1]) - il[j + 1])
+    assert kcl <= (curv if edge is not None else 1e-6 * 20.0 * 1e-6)
+    assert r.counters["restart_crossings_unmoved"] == 0
     assert r.n_right_limit_fallbacks == 0
 
 
