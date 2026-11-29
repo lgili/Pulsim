@@ -479,6 +479,16 @@ F = [
      "the run completes (it does under next_defaults.legacy(): 45800 samples)",
      "not run on this branch before (R16 left the 100 us / 1e-10 run out)",
      "SimulationAborted: Newton failed at t = 0.000002 with h at h_min, worst at node sec; the other 17 runs of the table complete"),
+    ("F-Z-24", "A", "W", "with branch-form diodes and the split (the release defaults) the right-limit row of a located DCM turn-off violates the diode's OFF law by up to 8.6e-8 A, and nothing counts it [owner: restart line, the split]",
+     "test_restart_right_limit::test_branch_form_dcm_turn_off_right_limit_obeys_the_off_law (buck_dcm v1 YAML on pwl, "
+     "with_event_limits right-limit rows where the switch is off and D1 is off); .scratch/triage14/bf_check.py (also "
+     "diode_half_wave_rl_load, split_snap 1e-6 and 0.01)",
+     "i_D = g_off v_D on the OFF row to the solve's round-off (1e-12 A)",
+     "known open on the integration line (32bbec24 notes: branch form, the right-limit row keeps the locator's leftover "
+     "current, uncounted); not measured on this branch before",
+     "buck_dcm: max |i_D - g_off v_D| 8.63e-8 A at split_snap 1e-6 (34 natural turn-offs, 31 cuts, unmoved 0, fallbacks "
+     "0), 1.19e-8 A at 0.01 (unmoved 30, fallbacks 0); KCL at sw holds (2e-20 A); i_L(t+) = 2.4e-5 A = the switch's "
+     "g_off x 24 V (physical). diode_half_wave_rl_load: 4.0e-23 A at 1e-6, 2.53e-10 A at 0.01 (unmoved 0, fallbacks 0)"),
 ]
 
 # Closed by a fix merged into the release branch: id -> where and the measured result.

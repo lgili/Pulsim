@@ -1196,3 +1196,25 @@ def test_ll09_right_limit_rows_satisfy_kcl_at_mid(monkeypatch):
     kcl = (vcc - vm) / 1e5 - vm / 1e5 + il   # Lload's current runs load_mid -> mid
     assert len(k) > 0
     assert np.all(np.abs(kcl) <= _kcl_mid_bound(vcc, vm, il, n))
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "release finding F-Z-24: under the release defaults (branch-form diodes + split) the right-limit row of a "
+    "located DCM turn-off on buck_dcm violates the diode's OFF law by up to 8.63e-8 A at split_snap 1e-6 (1.19e-8 A "
+    "at 0.01; diode_half_wave_rl_load 4e-23 / 2.53e-10 A); KCL holds (2e-20 A); counted neither as a right-limit "
+    "fallback nor (at 1e-6) as an unmoved crossing; .scratch/triage14/bf_check.py"))
+def test_branch_form_dcm_turn_off_right_limit_obeys_the_off_law():
+    # the OFF row is solved in the OFF mode: the law i_D = g_off v_D holds to the solve's
+    # round-off, eps x the row's largest current (~10 A) x a few: 1e-12 A
+    import sys
+    sys.path.insert(0, str(ROOT / "benchmarks" / "tools"))
+    import v1_reader
+    r = _quiet(v1_reader.load(ROOT / "benchmarks/circuits/switching/buck/buck_dcm.yaml").run, "pwl")
+    v, t, k = _limits(r)
+    R = k + 1
+    natural = np.asarray(v.v("ctrl"))[R] < 5.0          # the switch is off: a DCM turn-off, not a gate edge
+    i_d, v_d = np.asarray(v.i("D1"))[R], -np.asarray(v.v("sw"))[R]
+    d1_off = np.abs(i_d) < 1e-3                          # the diode's OFF rows (ON rows carry the load current)
+    sel = natural & d1_off
+    assert sel.sum() >= 30
+    assert np.max(np.abs(i_d[sel] - 1e-6 * v_d[sel])) <= 1e-12
