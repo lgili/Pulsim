@@ -1374,7 +1374,7 @@ void init_module(py::module_& m) {
            std::vector<Real> tick_origins,
            std::vector<std::uint64_t> tick_next_k,
            py::object loop_feed,
-           Real t_offset, std::size_t output_budget, bool fixed_step) {
+           Real t_offset, std::size_t output_budget, bool fixed_step, bool trust_no_edge) {
             const pulsim::solver::SolverSnapshot* resume = snapshot_or_null(resume_arg);
             PySwitchFnSSM sf(std::move(switch_fn_obj));
             // add-unified-event-queue group 3: control ticks on the
@@ -1541,6 +1541,7 @@ void init_module(py::module_& m) {
             sim.set_diode_law_check(diode_law_rel);
             if (output_rtol > Real{0}) sim.set_output_rule(output_rtol, atol, output_cap, output_budget);
             sim.set_fixed_step(fixed_step);
+            sim.set_trust_no_edge(trust_no_edge);
             if (!tick_cbs.empty()) {
                 pulsim::events::TickPlan plan;
                 for (std::size_t j = 0; j < tick_periods.size(); ++j) {
@@ -1824,6 +1825,7 @@ void init_module(py::module_& m) {
         py::arg("t_offset") = Real{0},
         py::arg("output_budget") = std::size_t{2000000},
         py::arg("fixed_step") = false,
+        py::arg("trust_no_edge") = false,
         "Bridge.11 — native PEDSimulator (DOPRI5) over a "
         "NativeCircuitBuilderAdapter. RHS / b_vector / A_matrix all "
         "execute in C++ without GIL roundtrips; the only Python "
@@ -1842,7 +1844,7 @@ void init_module(py::module_& m) {
            Real t_end,
            Real h_fixed,
            std::size_t store_every,
-           bool event_log) {
+           bool event_log, bool trust_no_edge) {
             // no loss tracking here: an adapter built with loss_port refuses by name
             pulsim::refuse_device_losses(adapter.pool(), "dsed");
             PySwitchFnSSM sf(std::move(switch_fn_obj));
@@ -1850,6 +1852,7 @@ void init_module(py::module_& m) {
             sf.set_poll(poll_window(h_fixed));
             PEDSimulatorBDF2<NativeAdapter, PySwitchFnSSM> sim(
                 adapter, std::move(sf), h_fixed, store_every);
+            sim.set_trust_no_edge(trust_no_edge);
             py::gil_scoped_release release;
             auto res = sim.simulate(x0, t_end);
             py::gil_scoped_acquire acquire;
@@ -1866,6 +1869,7 @@ void init_module(py::module_& m) {
         py::arg("h_fixed")     = Real{1e-6},
         py::arg("store_every") = std::size_t{1},
         py::arg("event_log") = true,
+        py::arg("trust_no_edge") = false,
         "Bridge.11 — native PEDSimulatorBDF2 over a "
         "NativeCircuitBuilderAdapter (implicit BDF2 + CN bootstrap).");
 
@@ -1883,7 +1887,7 @@ void init_module(py::module_& m) {
            std::size_t store_every,
            bool event_log,
            py::typing::Optional<pulsim::solver::SolverSnapshot> resume_arg,
-           py::object loop_feed) {
+           py::object loop_feed, bool trust_no_edge) {
             const pulsim::solver::SolverSnapshot* resume = snapshot_or_null(resume_arg);
             // no loss tracking here: an adapter built with loss_port refuses by name
             pulsim::refuse_device_losses(adapter.pool(), "dsed");
@@ -1896,6 +1900,7 @@ void init_module(py::module_& m) {
                 adapter, std::move(sf), std::move(ctrl),
                 std::move(det), dt_init, dt_max, h_bdf2,
                 store_every);
+            sim.set_trust_no_edge(trust_no_edge);
             // task 20.2 (session 26): snapshot / resume on this integrator too
             using AutoT = pulsim::dsed::AutoResumeState<pulsim::topology::SwitchStateMask>;
             const auto n_sw = static_cast<pulsim::Size>(adapter.graph().num_switches());
@@ -1996,6 +2001,7 @@ void init_module(py::module_& m) {
         py::arg("event_log") = true,
         py::arg("resume") = py::none(),
         py::arg("loop_feed") = py::none(),
+        py::arg("trust_no_edge") = false,
         "Bridge.11 — native PEDSimulatorAuto over a "
         "NativeCircuitBuilderAdapter (per-mode RK45↔BDF2 dispatch).");
 

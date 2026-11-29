@@ -263,9 +263,12 @@ def _resolve_dsed_options(
 
     * **dt_max**: if user passed ``dt``, use it. Otherwise default to
       10 µs (covers typical PWM up to ~10 kHz; the PI controller
-      adapts down naturally for higher f_sw). A gate that names no edge
-      (no ``switch_fn``, or a plain callable without ``next_edge_after``)
-      is polled every ``dt_max / 10`` = 1 µs, so such a run steps at 1 µs.
+      adapts down naturally for higher f_sw). A plain callable without
+      ``next_edge_after`` is polled every ``dt_max / 10`` = 1 µs, so such
+      a run steps at 1 µs. The default constant mask (no ``switch_fn``)
+      has no edge: polled every ``dt / 10`` when ``dt`` is given (those
+      samples are kept), never without it (F-X-4: a 2 s DC resistor
+      stored 2,000,002 samples on that poll).
     * **h_bdf2**: default 1 µs (reasonable for stiff segments at
       typical power-electronics scales).
     * **dt_init**: default 1 ns (PI controller grows from here).
@@ -1355,6 +1358,7 @@ def run_dsed_from_builder(
                     rtol=opts.rtol, atol=opts.atol,
                     dt_init=opts.dt_init, dt_max=opts.dt_max,
                     store_every=opts.store_every, event_log=False,
+                    trust_no_edge=dt is None,   # no dt: a constant gate is not polled (F-X-4)
                     settle_round_cap=SETTLE_ROUND_CAP, diode_law_rel=DIODE_LAW_REL,
                     loop_feed=feed_slot.feed,
                     t_offset=float(opts.t_start or 0.0) if resume_from is None else 0.0,
@@ -1375,7 +1379,7 @@ def run_dsed_from_builder(
             elif opts.integrator == "bdf2":
                 native_res = run_bdf2_b11(
                     native_adapter, sf, x0, t_window,
-                    h_fixed=opts.h_bdf2,
+                    h_fixed=opts.h_bdf2, trust_no_edge=dt is None,
                     store_every=opts.store_every, event_log=False)
             else:  # 'auto': the same in-loop feed (its hooks only observe)
                 from . import _recorders as _rec
@@ -1389,7 +1393,7 @@ def run_dsed_from_builder(
                     h_bdf2=opts.h_bdf2,
                     stiffness_threshold=opts.stiffness_threshold,
                     store_every=opts.store_every, event_log=False,
-                    loop_feed=feed_slot.feed,
+                    loop_feed=feed_slot.feed, trust_no_edge=dt is None,
                     **({"resume": resume_from} if resume_from is not None else {}))
                 if "recorder_closed_form" in native_res:
                     _rec.exact_closed_form(native_res["recorder_closed_form"])

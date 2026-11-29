@@ -300,6 +300,18 @@ concept HasNextEdge = requires(const SwitchFn& fn, Real t) {
     { fn.next_edge_after(t) } -> std::convertible_to<Real>;
 };
 
+/// Whether an infinite `next_edge_after` from `fn` means "no edge" (an oracle
+/// that knows: a constant schedule, a schedule past its last edge) rather than
+/// "unknown" (the schedulers poll every dt_max/10). Read only when the run
+/// asked for it (set_trust_no_edge: simulate() without dt): polling a constant
+/// mask placed a hidden 1 us step and sample grid on every run without dt.
+template <class SwitchFn>
+[[nodiscard]] bool edge_oracle_knows(const SwitchFn& fn) {
+    if constexpr (requires { fn.has_edge_oracle(); }) return fn.has_edge_oracle();
+    else if constexpr (requires { fn.has_edges(); }) return fn.has_edges();
+    else return false;
+}
+
 /// Whether ``SwitchFn`` has a ``register_zcd_transition`` callback
 /// (for Gate 3 body-diode commutation bookkeeping).
 template <class SwitchFn>
@@ -1155,6 +1167,8 @@ public:
     /// cache; an event between grid points is located as before and the
     /// rest of the cell is an exact (modal) sub-step to the next grid point.
     void set_fixed_step(bool on) noexcept { fixed_step_ = on; }
+    /// An oracle's infinite next edge is "no edge": no dt_max/10 poll (edge_oracle_knows).
+    void set_trust_no_edge(bool on) noexcept { trust_no_edge_ = on; }
     void set_settle_round_cap(int n) noexcept { settle_round_cap_ = n < 1 ? 1 : n; }
 
 private:
@@ -1243,7 +1257,7 @@ private:
             const Real raw = queue_.next_after(gate_src_, t_now);
             if (std::isfinite(raw)) {
                 t_sw = std::min(raw, t_end);
-            } else {
+            } else if (!(trust_no_edge_ && edge_oracle_knows(switch_fn_))) {
                 // A gate that names no edge is sampled every dt_max/10 and
                 // re-read at each landing; without it a plain Python gate
                 // ran with its t = 0 mask frozen.
@@ -3954,6 +3968,7 @@ private:
     int settle_round_cap_ = 64;
     std::size_t max_steps_ = 10'000'000;
     bool fixed_step_ = false;
+    bool trust_no_edge_ = false;   // set_trust_no_edge
     Real fixed_g_next_ = std::numeric_limits<Real>::infinity();   // the current cell's grid end
     /// The pair step of a whole cell into x_new_ (false: the caller takes the modal step).
     /// A start or end a few ulps off the grid (an edge or tick time computed another way)

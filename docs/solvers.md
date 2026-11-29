@@ -269,9 +269,9 @@ included, are checked byte for byte against stored baselines
     right limit is `res.right_limit_states`). Averaging or integrating
     `res.states` / `res.i(...)` / `res.v(...)` with a plain trapezoid
     across an event draws the jump as a ramp to the next stored row:
-    −0.21 % on a bridge rectifier's window-average diode current with
-    `engine='exact'` and the output rule off (the next row is 1 µs after
-    the turn-on), +0.19 % on the fixed engine. Use the recorders,
+    −2.1 % on a bridge rectifier's window-average diode current with
+    `engine='exact'`, no `dt` and the output rule off (the next row is up
+    to 10 µs after the turn-on, the step ceiling), +0.19 % on the fixed engine. Use the recorders,
     `device_loss_summary`, or a trapezoid over
     `pulsim.with_event_limits(res)` (`with_right_limits(with_inner_events(res))`).
     With `output_rtol` set the next row is 2 ps after the event, so the
