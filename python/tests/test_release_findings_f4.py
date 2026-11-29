@@ -267,6 +267,65 @@ def test_fx7_a_jump_of_an_output_is_stored_on_both_sides():
             assert e.max() <= 1.001 * tol, (rt, j, e.max(), tol)
 
 
+@pytest.mark.parametrize("form", ["branch", "conductance"])
+def test_fx7_line_currents_and_bus_are_within_the_promise_on_the_event_limit_view(form):
+    """F-X-7's parked bridge test under the rule (output_rtol 1e-5, the next-defaults value),
+    judged on what the rule promises. Its 2e-5 A on the line currents is the rule-off run's
+    band (3.8e-6 A from the truth); the rule adds up to output_rtol * range (1e-4 A on a
+    ~10 A current): read 8.29e-5 A (branch) / 1.65e-4 A (conductance). The bus is a
+    difference of two stored columns, bounded by the sum of their two bounds (0.0085 V read).
+    The run's full range is used: the promise's range so far is never larger."""
+    from tests.oracles import lcp_pulsim_bridge as B
+
+    def run(**kw):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return p.simulate(B.FAMILIES["bridge3_overlap"].builder(0.0, form=form), t_end=0.02, **kw)
+    rt = 1e-5
+    q = run(engine="pwl", dt=1e-7, discontinuity_restart=True, enable_substep_state_correction=True)
+    r = run(engine="exact", output_rtol=rt)
+    og = r.diagnostics["output_grid"]
+    assert not og["n_output_capped"] and not og["n_output_unbounded"] and og["output_budget_t"] is None
+    v = p.with_event_limits(r)
+    tg = np.linspace(0.0, 0.02, 4001)
+
+    def at(x, y):
+        return np.interp(tg, x.times, np.asarray(y))
+    vp, vn = np.asarray(v.v("p")), np.asarray(v.v("n"))
+    bus_tol = 3e-2 + rt * (np.ptp(vp) + np.ptp(vn))
+    assert np.abs(at(v, vp - vn) - at(q, np.asarray(q.v("p")) - np.asarray(q.v("n")))).max() <= bus_tol
+    for ph in "abc":
+        iv = np.asarray(v.i("L" + ph))
+        e = np.abs(at(v, iv) - at(q, q.i("L" + ph))).max()
+        assert e <= 2e-5 + rt * np.ptp(iv), (ph, e)
+
+
+@pytest.mark.parametrize("form", ["branch", "conductance"])
+def test_fx7_boost_dcm_recovery_voltage_under_the_rule(form):
+    """F-X-7's parked boost test: under the rule V_R at a DCM turn-off read 27.87 V where
+    V_out - V_in is 33.50 V. The test called the private ``_diode_turn_offs`` without
+    ``interpolable``, the flag ``device_loss_summary`` sets when the rule held (the step line
+    from the right limit is then within the rule): with it every turn-off reads 33.49 V."""
+    from pulsim import _diode_state
+    from pulsim.losses import _diode_turn_offs, _rule_held
+    from tests.test_diode_state_reconstruction import _boost
+
+    b, pwm, _ = _boost(500.0, 0.0, form)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 3e-3, switch_fn=pwm, engine="exact", output_rtol=1e-5)
+    held = _rule_held(r.diagnostics["output_grid"])
+    assert held
+    bid = next(c["branch_id"] for c in b.components() if c["name"] == "D1")
+    tr = _diode_state.diode_state_traces(b, r, switch_fn=pwm)[bid]
+    t = np.asarray(r.times)
+    offs = [o for o in _diode_turn_offs(tr, t, interpolable=held) if o["t"] > 2e-3]
+    assert len(offs) >= 90
+    v_out = np.asarray(r.v("out"))
+    for o in offs:
+        assert o["V_R"] == pytest.approx(float(np.interp(o["t"], t, v_out)) - 12.0, rel=0.01), o
+
+
 def test_f9_a_stateless_circuit_runs_under_the_rule():
     """The projection record's time scale on a circuit with no state (a sine into a
     resistor and two diodes) segfaulted in an eigensolve of the empty A."""
