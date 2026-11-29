@@ -28,7 +28,7 @@ def _end(r, node):
     return float(np.asarray(r.v(node))[-1])
 
 
-def _no_rounds(r):
+def _settle_first(r):
     # today's truth (DECISIONS F8): under 'lcp' each zero-time cascade on trbdf2 still settles by
     # sign before the site's LCP, and every flipping round is counted (task 6.3 stays open)
     # (the settle decides most sites, which the LCP then finds quiet; the chatter guard's give-up,
@@ -51,7 +51,7 @@ def test_lcp_list_on_trbdf2(name, make, t_end, dt, node, ref, tol):
     r0 = _run(b, t_end, fn)
     b, fn = make()
     r1 = _run(b, t_end, fn, mode_selection="lcp")
-    _no_rounds(r1)
+    _settle_first(r1)
     _within_default_error(_end(r1, node), _end(r0, node), ref)
 
 
@@ -72,7 +72,7 @@ def test_lcp_bridges_on_trbdf2(fam, node, ref, tol):
 def test_lcp_bridges_on_trbdf2_commutate_as_the_default(fam):
     r0 = _run(B.FAMILIES[fam].builder(0.0), 0.2)
     r1 = _run(B.FAMILIES[fam].builder(0.0), 0.2, mode_selection="lcp")
-    _no_rounds(r1)
+    # the count only: commutation_events is not filled alike on both paths (DECISIONS F8)
     assert len(r1.commutation_events) == len(r0.commutation_events)
 
 
@@ -86,7 +86,7 @@ def test_lcp_hysteresis_half_wave_rectifier_on_trbdf2():
         b.add_capacitor("C", "out", "gnd", 100e-6)
         return b
     r0, r1 = _run(make(), 0.04), _run(make(), 0.04, mode_selection="lcp")
-    ms = _no_rounds(r1)
+    ms = _settle_first(r1)
     # today the settle decides the band and the LCP finds the site quiet (6.4's trbdf2 cell open)
     assert ms["hysteresis_released"] == 0
     _within_default_error(_end(r1, "out"), _end(r0, "out"), 2.345320201)   # trbdf2 rtol 1e-10
@@ -98,6 +98,6 @@ def test_lcp_banded_dcm_buck_on_trbdf2_equals_the_default():
     r0 = _run(b, 400 * T, fn)
     b, fn = _buck(vth=1e-2)
     r1 = _run(b, 400 * T, fn, mode_selection="lcp")
-    _no_rounds(r1)
+    _settle_first(r1)
     assert np.asarray(r1.times).shape == np.asarray(r0.times).shape
     assert np.max(np.abs(np.asarray(r1.states) - np.asarray(r0.states))) <= 1e-9

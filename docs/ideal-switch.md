@@ -301,7 +301,7 @@ one step:
   cascade still settles by sign first and the complementarity problem decides
   only where that answer is not clear of the quiet band; `settle_rounds_total`
   counts the cascade's flipping rounds, `mask_cycles` the instants where the
-  chatter guard gave up, and `inconsistent` the instants whose selected mode
+  chatter guard gave up (also under `"shadow"`), and `inconsistent` the instants whose selected mode
   its own probe violates.)
 - **`mode_selection="shadow"`**: runs the legacy settle untouched and evaluates
   the LCP alongside it (`res.diagnostics["mode_shadow"]`).
