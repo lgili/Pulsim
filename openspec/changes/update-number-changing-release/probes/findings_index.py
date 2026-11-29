@@ -473,12 +473,18 @@ F = [
      "tracemalloc around F.referee); .scratch/triage13/fr1.py",
      "peak under 8 x the largest window (194.6 MB)",
      "passed on 54a24fe0 (run13b)",
-     "200.9 MB (integration build: 155.5 MB; 18 windows, largest 24.3 MB, ratio 0.9955495667 on both)"),
+     "200.9 MB (integration build: 155.5 MB; 18 windows, largest 24.3 MB, ratio 0.9955495667 on both); R18 (32bbec24 "
+     "merged) the same 200.9 / 155.5 MB. Looked at (bounded): the referee code is identical on both lines and the "
+     "windows are the same size; this branch's output_grid dict (built in C++, _output_grid_dict) holds the same "
+     "per-projection dicts the integration line builds in Python, and the lazy event_projections is not read by the "
+     "referee, so it is not a plain extra copy; the 45 MB is not located (candidates: this branch's simulate() route "
+     "for the rule-off windows)"),
     ("F-Z-23", "D", "R", "ll13_active_clamp_forward on trbdf2 at rtol 1e-10 to 100 us aborts at the 2 us edge under the release defaults (the pre-release profile runs it) [owner: trbdf2 line]",
      ".scratch/triage13/ll13.py table (v1 YAML, case.run('trbdf2', rtol=1e-10, atol=1e-14), t_end 100 us)",
      "the run completes (it does under next_defaults.legacy(): 45800 samples)",
      "not run on this branch before (R16 left the 100 us / 1e-10 run out)",
-     "SimulationAborted: Newton failed at t = 0.000002 with h at h_min, worst at node sec; the other 17 runs of the table complete"),
+     "SimulationAborted: Newton failed at t = 0.000002 with h at h_min, worst at node sec; the other 17 runs of the table "
+     "complete; R18 (32bbec24 merged): the same (release 17/18, ||dx|| 1.3e-7 at node sec; legacy 18/18, 45800 samples)"),
     ("F-Z-24", "A", "W", "with branch-form diodes and the split (the release defaults) the right-limit row of a located DCM turn-off violates the diode's OFF law by up to 8.6e-8 A, and nothing counts it [owner: restart line, the split]",
      "test_restart_right_limit::test_branch_form_dcm_turn_off_right_limit_obeys_the_off_law (buck_dcm v1 YAML on pwl, "
      "with_event_limits right-limit rows where the switch is off and D1 is off); .scratch/triage14/bf_check.py (also "
