@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed-step restart under `mode_selection='auto'`: a located turn-off no longer depends on the last bit
+
+With `discontinuity_restart=True` and `mode_selection='auto'` (or `'lcp'`; the default mode selection is unchanged):
+- On the single-phase diode bridge, a last-bit change of C, R or the source amplitude moved the output by 1.53e-5 V. The two diodes of a bridge pair cross at one instant; the complementarity selector's mode for the uncut step turned off one of them or both, decided at round-off, and the cut located only the ones it turned off. Piece 1 then either forced its stage 2 (both located) or kept the other diode's flip as a real one. A conducting diode the selected mode left on, whose own crossing falls within the snap of a located one, is now located with it. Over ±1, 2 and 4 ulp the bridge moves by 2.3e-11 V (bound 8.9e-11 V), either device form; the three-phase rectifier by 8e-12 V.
+- Piece 1's forcing under the selector no longer requires exactly two solves: it is decided from stage 1's bits and the selected mode's (the selector takes one or two solves, so the outcome is the same).
+- Not fixed: with branch-form diodes and the default mode selection, the same sweep moves the single-phase bridge by 4.55e-5 V (the number of cuts changes with the last bit); expected failure, not diagnosed.
+
+### Fixed-step split: a located turn-off's event row reads the OFF law, either device form
+
+With `discontinuity_restart=True, enable_substep_state_correction=True` (with either option off nothing changes), conductance or branch form alike:
+- On the DCM buck the inductor is held off zero at 2.4e-5 A by the switch's off-state leakage, so the move's test (the move takes the inductor halfway to zero) never found it: the diode's leftover current (8.6e-8 A) was neither moved nor counted. The OFF-mode right-limit solve read it as a forward bias and the row went back ON: at 34 natural turn-offs the row broke the OFF law by 8.6e-8 A at the default `split_snap` and 1.2e-8 A at 0.01 (where 30 crossings were counted unmoved). When no inductor passes the old test, the one whose move is nearest the leftover (within half of it) is now the pinned one.
+- When exactly one inductor is pinned and its move agrees with the leftover within half, it is moved by the leftover itself instead of slope times τ (the secant left 2.5e-10 A on the half-wave RL load at `split_snap=0.01`, and that row went back ON too).
+- At a pure located turn-off that was moved, the right-limit solve keeps the turned-off diode OFF while its OFF current is within 1e-8 of the leftover the move took off it; 1.75e-12 A of 7e-4 A through 1/g_off on the DCM buck at 0.01 used to put the row back ON. A located turn-off that the row's mode still puts back ON (another diode's re-decision) is counted in `restart_crossings_unmoved`.
+- On `buck_dcm` and `diode_half_wave_rl_load`, both forms, both snaps: the OFF-law error at the turn-off rows is now 0 to 1e-14 A, with 0 crossings unmoved and 0 fallbacks (`test_a_located_turn_off_row_reads_the_off_law`).
+
 ### Fixed-step split: a located turn-off moves only the inductor it pins (F-Z-22)
 
 With `discontinuity_restart=True, enable_substep_state_correction=True` (with either option off nothing changes): the move of a located V_f = 0 turn-off to its crossing also moved every linear capacitor by τ·i_C/C. At a zero-current turn-off a capacitor's rate is the same in both modes, so that shifted it in time by τ instead of correcting it: the forward map's derivative was off the sensitivities by 5e-5 relative (a half-wave L-C-R load at `split_snap=0.01`), and on the DCM buck the central difference of v_C(40 T) in L at relative step 1e-5 was 1.19e-4 off (−1.7e-5 before; now −1.68e-5). Now only an inductor the move takes to zero current (the diode's series branch, whose current the OFF diode pins) is moved.
