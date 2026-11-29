@@ -100,7 +100,7 @@ TEST_CASE("no drift: event k equals the direct product after 1e6 takes",
 TEST_CASE("simultaneous events come out in Kind order, then registration",
           "[event_queue]") {
     EventQueue q;
-    // Registered in the reverse of the D2 order, two ticks interleaved.
+    // Registered out of Kind order, two ticks interleaved.
     const auto end = q.add_once(Kind::EndOfRun, 1.0);
     const auto bp = q.add_periodic(Kind::SourceBreakpoint, Rate{0.5});
     const auto gate = q.add_periodic(Kind::GateEdge, Rate{0.25});
@@ -152,15 +152,17 @@ TEST_CASE("output samples: a grid and a user list, last at an instant, "
     CHECK(q.next_after(gate, 0.0) == 0.25);
     CHECK(q.next_landing() == 0.25);
     q.take_due(0.0, 0.0);
-    q.take_due(0.1, 0.0);
-    CHECK(q.taken(list) == 1);
+    const auto at01 = q.take_due(0.1, 0.0);   // a sample alone
+    REQUIRE(at01.size() == 1);
+    CHECK(at01[0].source == list);
+    CHECK(q.pending(gate) == 0.25);   // taking a sample moved no edge
+    CHECK(q.next_landing() == 0.25);
     const auto at = q.take_due(0.25, 0.0);
     REQUIRE(at.size() == 4);
     CHECK(at[0].source == gate);
     CHECK(at[1].source == mon);
     CHECK(at[2].source == list);    // samples last, in registration order
     CHECK(at[3].source == grid);
-    CHECK(q.next_after(gate, 0.25) == 0.5);   // taking samples moved no edge
     // a sample that is not due stays pending
     CHECK(q.next_after(list, 0.25) == 0.25 + 1e-3);
     // the half-open grid: 0, 0.25, 0.5, 0.75 (not t_end); the list: 4
@@ -169,6 +171,8 @@ TEST_CASE("output samples: a grid and a user list, last at an instant, "
     }
     CHECK(q.taken(grid) == 4);
     CHECK(q.taken(list) == 4);
+    q.take_due(1.0, 0.0);              // t_end: no grid sample there
+    CHECK(q.taken(grid) == 4);
     CHECK(q.taken(Kind::OutputSample) == 8);
 }
 

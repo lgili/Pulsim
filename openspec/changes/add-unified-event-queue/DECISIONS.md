@@ -342,7 +342,8 @@ added `start_time_events_`, `tick_due_`, `run_due_ticks_`, `set_ticks`,
 The TR-BDF2 branch had added no monitor kind (checked:
 `git log origin/feat/core-p2-trbdf2 -- core/include/pulsim/events`), so it
 is added here, appended to the enum so no existing value moves:
-`Kind::Monitor = 5` (`kAllKinds` 0x3F), last at an instant.
+`Kind::Monitor = 5` (`kAllKinds` 0x3F), last at an instant (since
+DECISIONS 18: last but `OutputSample` = 6; `kAllKinds` 0x7E).
 
 - A monitor source is registered with `lands = false`. Engines call it at
   the first accepted step at or after each instant (`t >= t_k - tol`),
@@ -686,7 +687,11 @@ same count and same instants on a PWM buck with a freewheel diode.
   the exact strategy's event counts do not depend on `dt` (the syncbuck
   golden: 399 mode events at the default grid, `dt` = 1e-7 and 7e-7).
   `python/tests/test_samples_as_events.py` pins both (CCM and DCM buck; the
-  fixed case with and without `discontinuity_restart`).
+  fixed case with and without `discontinuity_restart`). On the exact
+  strategy `dt` is the step cap, not an output grid (review): its samples
+  are its steps, so the exact half of 10.2 as written waits for an output
+  grid separate from the step; the test pins counts and states at common
+  times (scaled, 1e-6) meanwhile. 10.1 and 10.2 stay partial.
 - **Not done**: no engine reads its output grid from the queue yet. That
   move belongs with stepper 14.1's outer loop (the samples are the last
   `take_due` of each instant there) and, on the exact engine, with the

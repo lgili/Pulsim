@@ -4,7 +4,9 @@ which steps or events happen.
 
 - Fixed engine: keeping every 7th step gives the same doubles, at the same
   times, as keeping every step.
-- Exact strategy: the event counts do not depend on the output grid (`dt`).
+- Exact strategy: it has no output grid of its own yet (`dt` is its step cap,
+  and its samples are its steps), so what is pinned is that the event counts
+  and the states at common times do not depend on that grid.
 """
 
 from __future__ import annotations
@@ -47,15 +49,26 @@ def test_fixed_engine_store_every_keeps_the_same_doubles(restart):
 
 
 @pytest.mark.parametrize("r_load", [2.0, 40.0])   # CCM, and DCM (diode events)
-def test_exact_event_counts_do_not_depend_on_the_output_grid(r_load):
-    counts = []
+def test_exact_events_do_not_depend_on_the_sample_grid(r_load):
+    counts, runs = [], []
     for dt in (None, 1e-7, 7e-7):
         b, f = _buck(r_load=r_load)
         kw = dict(t_end=20 * T, engine="exact")
         if dt is not None:
             kw["dt"] = dt
-        s = p.simulate(b, switch_fn=f, **kw).stats
+        r = p.simulate(b, switch_fn=f, **kw)
+        s = r.stats
         counts.append((s.n_mode_events, s.n_state_events, s.n_gate_events))
+        runs.append((np.asarray(r.times), np.asarray(r.states)))
     assert counts[0][0] > 0
     assert counts[1] == counts[0]
     assert counts[2] == counts[0]
+    # states at the 7e-7 grid's times, read from the 1e-7 run (rel 1e-6:
+    # different step sequences, the same exact flow)
+    (t1, x1), (t7, x7) = runs[1], runs[2]
+    idx = np.searchsorted(t1, t7 - 1e-12)
+    common = np.abs(t1[np.minimum(idx, len(t1) - 1)] - t7) < 1e-12
+    assert common.sum() > len(t7) // 2
+    scale = np.abs(x1).max(axis=0) + 1e-9
+    np.testing.assert_allclose(x1[idx[common]] / scale, x7[common] / scale,
+                               rtol=0, atol=1e-6)
