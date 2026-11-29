@@ -30,9 +30,14 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   branch) along its slope by at most `split_snap·dt`; capacitors and other
   inductors are not moved, their rate being continuous at a zero-current
   turn-off. This applies inside a step and
-  within the snap of either step edge. The event's right-limit row is
-  solved from the moved states, so it is the state the run continues from.
-  Not moved, and so keeping the locator's leftover current in the state
+  within the snap of either step edge. What is moved is that inductor's
+  history (what the next step integrates from) and the event's right-limit
+  row, which is solved from it. The solved state `x` is not moved: the
+  stored grid row at the same instant, the loss booking, a transmission
+  line's history and a snapshot's `x` keep the locator's leftover, at most
+  the inductor's slope times `split_snap·dt` (about 26 µA between the two
+  rows at one instant on the 10 V half-wave RL load at `split_snap=0.01`).
+  Not moved at all, and so keeping the locator's leftover current in the state
   and in the row (at most its slope times `split_snap·dt`, read through
   `1/g_off`: 25.6 V on a 10 V half-wave RL load at `split_snap=0.01`, under
   0.003 V at the default `1e-6`): every circuit with coupled windings or
