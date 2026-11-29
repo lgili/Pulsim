@@ -2615,7 +2615,12 @@ inline SimulationResult run_transient(
                     x = ip_x1;
                     // stage 1's b_extra with its history part for ε (the sources and
                     // a b_extra_fn keep their t1 reading: one user call per solve
-                    // time, as stage_from)
+                    // time, as stage_from). So the sources, b_extra and a line's
+                    // history are frozen at stage 1's time t1 = t_from + h_s, one stage
+                    // length (not ε) from the probe's own time: the rate r is off by
+                    // O(u̇·h_s/u) relative for a time-varying forcing u (zero for a
+                    // constant one); ip_x3f, which tot reads, is frozen the same way,
+                    // so θ = tot/r keeps one convention
                     Vector hb_e;
                     history.compute_b_extra_backward_euler(eps, hb_e);
                     b_extra = ip_b - ip_h0 + hb_e;
@@ -5135,6 +5140,11 @@ inline SimulationResult run_transient(
             // flip inside it, restart_piece1_flips_kept, is the state's)
             auto post_run = post;
             if (split) {   // (the rule alone: unchanged)
+                // the secant's second point rs_cut.x0 is the piece's START state (the
+                // left-limit solve of the mode before that start's event, if one is
+                // there: a split, a gate edge, an at-a / at-b move), not a state of
+                // piece 1's own mode; the |τ| <= snap check bounds the effect (a bad
+                // secant is counted unmoved, never moved beyond the snap)
                 if (vf0 && rs_cut.off) move_to_crossing(x, rs_cut.x0, a - td, rs_cut.pre, post, td);
                 diodes.snapshot_on_bits_into(rs_cut.live);
                 for (Size j = 0; j < post_run.size(); ++j) {
