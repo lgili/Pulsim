@@ -908,7 +908,7 @@ inline SimulationResult run_transient(
     std::vector<bool> rs_bits0;   // the diode bits at stage 1's start
     std::vector<bool> rs_bits_band;   // the settle's bits with the noise-band holds
     Vector band_x0;   // a restart piece's start: its cut
-    const Vector* band_ref = nullptr;   // the band's reference: the solved interval's start (x_prev or band_x0)
+    Size band_k = static_cast<Size>(-1);   // the step (k_reached) whose restart piece set band_x0
     // The diode bits after stage 1 of a restart that starts at the step
     // start: a branch-form flip already there was forced at t_prev.
     std::vector<bool> rs_bits_first;
@@ -4106,15 +4106,17 @@ inline SimulationResult run_transient(
             diodes.snapshot_on_bits_into(rs_bits_band);
             diodes.restore_on_bits(last_solved_bits);
             const bool on_cut = rs_cut.piece1 || rs_cut.rest;
+            // the solved interval's start: this step's restart piece's cut, else the step
+            // start (x_prev, constant through the step; one step_begin per k)
+            const Vector& ref = band_k == k_reached ? band_x0 : x_prev;
             const auto ents = diodes.entries();
             for (Size q = 0; q < ents.size(); ++q) {
                 const auto& e = ents[q];
                 if (e.is_on && !rs_bits_band[q] && e.var >= 0 &&
                     std::abs(events::crossing_signal(diodes, q, x)) <=
                         events::held_tolerance(diodes, q, x) &&
-                    (on_cut || (band_ref && static_cast<Size>(e.var) < band_ref->size() &&
-                                std::abs((*band_ref)[e.var]) <=
-                                    events::held_tolerance(diodes, q, *band_ref))))
+                    (on_cut || (static_cast<Size>(e.var) < ref.size() &&
+                                std::abs(ref[e.var]) <= events::held_tolerance(diodes, q, ref))))
                     rs_bits_band[q] = true;
             }
             diodes.restore_on_bits(rs_bits_band);
@@ -4133,7 +4135,6 @@ inline SimulationResult run_transient(
             // correction (Layer 5 V3). Assignment into the hoisted
             // buffer — no per-step allocation.
             x_prev = x;
-            band_ref = &x_prev;   // the band hold's reference (rule only): constant through the step
             if (has_ideal_diode) {
                 const auto& es0 = diodes.entries();
                 commut_on_prev.resize(es0.size());
@@ -4558,7 +4559,7 @@ inline SimulationResult run_transient(
             accumulate_b_extra(t_from + h_s, dt_eq, true);
             if (has_diodes) {   // a piece starts at its cut
                 band_x0 = x;
-                band_ref = &band_x0;
+                band_k = k_reached;
             }
             if (has_diodes) diodes.snapshot_on_bits_into(rs_bits0);
             const Size edge_flips = loc < h_s ? decide_edge_mode(t_from + h_s, dt_eq) : 0;
@@ -5615,7 +5616,7 @@ inline SimulationResult run_transient(
                 // in the band holds (the pair at -3e-11 A at piece 1's end, the rail
                 // holder after it). shortcut: the band is held_tolerance's (about 1e-8 A),
                 // so a crossing that moves less than that per step, or an unrelated zero
-                // landing within it at a piece's solve or a dt-retry sub-step (band_ref is
+                // landing within it at a piece's solve or a dt-retry sub-step (the reference is
                 // the step's start there), holds until it leaves the band; the reverse
                 // current stays inside the band. Upgrade with the cut state as reference.
                 flipped = !single && has_diodes && events::redecide(diodes, x);
