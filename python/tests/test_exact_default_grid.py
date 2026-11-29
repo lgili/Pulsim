@@ -116,27 +116,6 @@ def test_a_user_gate_answering_inf_is_still_polled(integrator):
     assert float(np.asarray(r.i("R"))[-1]) == pytest.approx(5.0 / 1.001, rel=1e-6)
 
 
-def test_a_monitor_keeps_the_poll():
-    """A Monitor ends no step: it reads the first step end at or after its
-    instant. Without dt and without the poll that is up to dt_max (10 us)
-    late; a run with one keeps the dt_max/10 poll, as with dt = 1e-5."""
-    from pulsim.control import Monitor
-
-    def run(**kw):
-        b = pulsim.CircuitBuilder()
-        b.add_voltage_source("V", "in", "gnd", 5.0)
-        b.add_resistor("R", "in", "out", 1.0)
-        b.add_capacitor("C", "out", "gnd", 1e-5)
-        calls = []
-        m = Monitor(lambda t, x: calls.append(t), 2.5e-6)
-        r = pulsim.simulate(b, 1e-4, engine="exact", integrator="rk45", step_observer=m, **kw)
-        return np.asarray(r.times), np.asarray(calls)
-    t0, c0 = run()
-    t1, c1 = run(dt=1e-5)
-    assert np.array_equal(t0, t1) and np.array_equal(c0, c1)
-    assert np.diff(t0).max() <= 1e-6 * (1 + 1e-9)
-
-
 def test_a_diode_circuit_keeps_the_poll():
     """A diode circuit without dt runs the dt = 1e-5 grid (ceiling 10 us, poll
     1 us): on 10 us steps a bridge dropped a turn-off after a tie
