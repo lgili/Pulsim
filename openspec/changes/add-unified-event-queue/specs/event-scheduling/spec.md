@@ -30,10 +30,11 @@ from an integer counter (`t0 + k·T`), never by accumulation.
 
 ### Requirement: Deterministic Order Of Simultaneous Events
 
-Events at the same instant SHALL be processed in this order: output
-sample (left limit), control ticks in registration order, gate edges,
-source breakpoints, settle of the self-commutated devices, then the
-right-limit record. The order SHALL NOT depend on the engine or on the
+Events at the same instant SHALL be processed in this order: the
+left-limit record of an event row, control ticks in registration order,
+gate edges, source breakpoints, settle of the self-commutated devices,
+the right-limit record, then output samples (lowest priority, see
+"Output Samples Are Queue Events"). The order SHALL NOT depend on the engine or on the
 order in which sources were registered across kinds.
 
 #### Scenario: Controller sees the pre-edge state and sets the coming duty

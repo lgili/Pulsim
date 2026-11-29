@@ -493,7 +493,7 @@ def test_time_fraction_weights_by_time_not_samples():
 # Boost: recovery voltage and duty on the adaptive grid
 # ---------------------------------------------------------------------
 
-def _boost(R_load: float, V_th: float):
+def _boost(R_load: float, V_th: float, form: str = "conductance"):
     """12 V → boost, 100 µH, 100 kHz at D = 0.5, 47 µF. R_load = 20 Ω
     is CCM in steady state (V_out ≈ 23 V); 500 Ω is DCM (≈ 45.4 V),
     where the diode turns off at its current zero and leaves the
@@ -501,8 +501,8 @@ def _boost(R_load: float, V_th: float):
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "vin", "gnd", 12.0)
     b.add_inductor("L1", "vin", "sw", 100e-6)
-    b.add_switch("Q1", "sw", "gnd", g_on=1e3, g_off=1e-9)
-    b.add_diode("D1", "sw", "out", 1e3, 1e-9, V_th=V_th)
+    b.add_switch("Q1", "sw", "gnd", g_on=1e3, g_off=1e-9, form=form)
+    b.add_diode("D1", "sw", "out", 1e3, 1e-9, V_th=V_th, form=form)
     b.add_capacitor("C1", "out", "gnd", 47e-6)
     b.add_resistor("RL", "out", "gnd", R_load)
     T = 1e-5

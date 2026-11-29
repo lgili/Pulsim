@@ -100,7 +100,7 @@ TEST_CASE("no drift: event k equals the direct product after 1e6 takes",
 TEST_CASE("simultaneous events come out in Kind order, then registration",
           "[event_queue]") {
     EventQueue q;
-    // Registered in the reverse of the D2 order, two ticks interleaved.
+    // Registered out of Kind order, two ticks interleaved.
     const auto end = q.add_once(Kind::EndOfRun, 1.0);
     const auto bp = q.add_periodic(Kind::SourceBreakpoint, Rate{0.5});
     const auto gate = q.add_periodic(Kind::GateEdge, Rate{0.25});
@@ -110,13 +110,13 @@ TEST_CASE("simultaneous events come out in Kind order, then registration",
     q.start(0.0, 2.0);
     const auto ev = q.take_due(0.0, 0.0);
     REQUIRE(ev.size() == 5);
-    CHECK(ev[0].source == sample);
-    CHECK(ev[1].source == tick1);   // ticks in registration order:
-    CHECK(ev[2].source == tick0);             // tick1 was registered first
-    CHECK(ev[3].source == gate);
-    CHECK(ev[4].source == bp);
-    // At t = 1: sample, tick1, tick0 (k=3: 1/3*3 rounds to 1.0), gate,
-    // breakpoint, end — every kind at one instant.
+    CHECK(ev[0].source == tick1);   // ticks in registration order:
+    CHECK(ev[1].source == tick0);             // tick1 was registered first
+    CHECK(ev[2].source == gate);
+    CHECK(ev[3].source == bp);
+    CHECK(ev[4].source == sample);  // D9: samples last
+    // At t = 1: tick1, tick0 (k=3: 1/3*3 rounds to 1.0), gate, breakpoint,
+    // end, sample — every kind at one instant.
     const Real t1 = q.periodic_time(tick0, 3);
     CHECK(std::abs(t1 - 1.0) < 1e-15);
     while (q.next_landing() < 1.0 - 1e-12) {
@@ -124,12 +124,56 @@ TEST_CASE("simultaneous events come out in Kind order, then registration",
     }
     const auto at1 = q.take_due(1.0, 1e-12);
     REQUIRE(at1.size() == 6);
-    CHECK(at1[0].kind == Kind::OutputSample);
-    CHECK(at1[1].source == tick1);
-    CHECK(at1[2].source == tick0);
-    CHECK(at1[3].kind == Kind::GateEdge);
-    CHECK(at1[4].kind == Kind::SourceBreakpoint);
-    CHECK(at1[5].source == end);
+    CHECK(at1[0].source == tick1);
+    CHECK(at1[1].source == tick0);
+    CHECK(at1[2].kind == Kind::GateEdge);
+    CHECK(at1[3].kind == Kind::SourceBreakpoint);
+    CHECK(at1[4].source == end);
+    CHECK(at1[5].kind == Kind::OutputSample);
+}
+
+TEST_CASE("output samples: a grid and a user list, last at an instant, "
+          "never moving a gate source", "[event_queue]") {
+    // add-unified-event-queue 10.1 / D9.
+    EventQueue q;
+    const std::vector<Real> user{0.1, 0.25, 0.25 + 1e-3, 0.7};
+    const auto list = q.add_function(Kind::OutputSample, [&user](Real t) {
+        const auto it = std::upper_bound(user.begin(), user.end(), t);
+        return it == user.end() ? kInf : *it;
+    }, /*lands=*/false);
+    const auto grid = q.add_periodic(Kind::OutputSample, Rate{0.25}, false);
+    const auto gate = q.add_function(Kind::GateEdge, [](Real t) {
+        return std::floor(t / 0.25 + 1.0) * 0.25;   // edges on the grid
+    });
+    const auto mon = q.add_periodic(Kind::Monitor, Rate{0.25}, false);
+    q.start(0.0, 1.0);
+    // samples do not land: the landing is the gate's edge
+    CHECK(q.next_after(list, 0.0) == 0.1);
+    CHECK(q.next_after(gate, 0.0) == 0.25);
+    CHECK(q.next_landing() == 0.25);
+    q.take_due(0.0, 0.0);
+    const auto at01 = q.take_due(0.1, 0.0);   // a sample alone
+    REQUIRE(at01.size() == 1);
+    CHECK(at01[0].source == list);
+    CHECK(q.pending(gate) == 0.25);   // taking a sample moved no edge
+    CHECK(q.next_landing() == 0.25);
+    const auto at = q.take_due(0.25, 0.0);
+    REQUIRE(at.size() == 4);
+    CHECK(at[0].source == gate);
+    CHECK(at[1].source == mon);
+    CHECK(at[2].source == list);    // samples last, in registration order
+    CHECK(at[3].source == grid);
+    // a sample that is not due stays pending
+    CHECK(q.next_after(list, 0.25) == 0.25 + 1e-3);
+    // the half-open grid: 0, 0.25, 0.5, 0.75 (not t_end); the list: 4
+    for (Real t : {0.251, 0.5, 0.7, 0.75}) {
+        q.take_due(t, 0.0);
+    }
+    CHECK(q.taken(grid) == 4);
+    CHECK(q.taken(list) == 4);
+    q.take_due(1.0, 0.0);              // t_end: no grid sample there
+    CHECK(q.taken(grid) == 4);
+    CHECK(q.taken(Kind::OutputSample) == 8);
 }
 
 TEST_CASE("take_due honours the kind mask and the tolerance", "[event_queue]") {
