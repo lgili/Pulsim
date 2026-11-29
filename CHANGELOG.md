@@ -6,9 +6,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### TR-BDF2 `mode_selection='lcp'`: one LCP per event instant, no settle round
+### TR-BDF2 `mode_selection='lcp'`: settle rounds counted
 
-Under the opt-in `mode_selection='lcp'` the variable-step engine ran each zero-time cascade's settle rounds first and posed the complementarity problem only where the settle's answer was unclear. Now no cascade flips a diode by its sign: each event instant is one probe and one LCP (`settle_rounds_total` 0; the chatter guard's give-ups are counted in `mask_cycles`), and a selected mode is judged with the floating islands' KCL imposed. The default path is byte-identical. Known limit: on a single-phase bridge whose DC rail floats, `'lcp'` on trbdf2 now commutates 2-3x more often than the default (75 against 22 events in 0.2 s; end value within the default's error), pinned as a strict xfail. Tests: `python/tests/test_mode_trbdf2.py`.
+Under the opt-in `mode_selection='lcp'` the variable-step engine runs each zero-time cascade's settle rounds before the complementarity problem; `settle_rounds_total` now counts them on trbdf2 (it read 0 because they were never counted) and `mask_cycles` counts the chatter guard's give-ups. The default path is byte-identical. Tests: `python/tests/test_mode_trbdf2.py`.
 
 ### Exact engine without `dt`: a constant gate is no longer polled every 1 µs
 

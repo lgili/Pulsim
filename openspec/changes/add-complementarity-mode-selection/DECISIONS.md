@@ -1090,3 +1090,42 @@ F7. **`'lcp'` on trbdf2: no settle round, one LCP per event instant.**
     (`test_lcp_bridges_on_trbdf2_commutate_as_the_default`). 6.3 stays open
     on trbdf2 until it passes. → Reverse: `cascade_flip` → `decide_probe`,
     drop the landing branch, the fallback and the island-corrected judge.
+
+F8. **F7's one-LCP form on trbdf2 reverted; the settle rounds are counted.**
+    Diagnosis (single-phase bridge, V_f = 0, 'lcp', 0.2 s; instrumented
+    `mode_site`): the extra commutations are not round-off flips of one
+    decision but a second mode at every capacitor-charging peak. When the
+    series pair's current (D1 + D4) crosses zero, the LCP from 1001 returns
+    1000 or 0001: one diode OFF, its partner ON carrying only leak-scale
+    current (5.6e-9 to 6.2e-8 A, the other OFF diodes' g_off = 1e-9 S
+    currents plus the probe's C/h dynamics), its gap 0. Both 1000 and 0000
+    are complementary there: the ON partner only pins the floating rail's
+    common mode (v_p + v_n jumps from v_C-centred-on-a to the leak-set
+    value). Recorded masks: the default goes 1001 → 0000 at the peak (once in
+    three peaks 1001 → 1000 → 0000); F7 went 1001 → 1000 → 0000 every peak,
+    the 1000 held 0.6 ms (three steps of 2e-4 s), and at shorter runs swapped
+    1000 ↔ 0001 at consecutive sites 1e-8 s apart before reaching 0000. So
+    it is a gauge effect (which partner pins the floating rail is decided by
+    its undetermined common mode), not the probe step amplifying round-off
+    and not stale bits. The "inconsistent" instants are the same thing: the
+    ON partner's current read on the 2e-9 s probe is round-off
+    (−7.4e-9 A = 1e3 S × −7.4e-12 V, ~500 ulp of 100 V on a matrix with
+    1e3, C/h = 5e5 and 1e-9 S) against the judge's tol·iscale = 1e-9 A.
+    Fixing it needs the selector to release a decided-ON port whose current
+    only pins an island when all-OFF is consistent (the leak-pin rule today
+    arbitrates only remaining ties), i.e. task 7.1, in the shared
+    ModeSelector (moves pwl 'lcp' cells), and the bridge exit metric reads
+    `commutation_events`, which the default does not fill at cascade turn-ons
+    (default 7 events in 0.06 s for 13 mask changes): equality there is not
+    a physics test. Both exceed this slice's budget.
+    Reverted (forward edit): `cascade_flip` calls `decide_probe` again and
+    counts each flipping round in `settle_rounds_total` under 'lcp' (it read
+    a false 0); the landing branch, the inconsistent-mode fallback and the
+    island-corrected judge are gone; the chatter guard's give-up is still
+    counted in `mask_cycles` under 'lcp' / 'shadow'. Measured after the
+    revert (0.2 s): bridge1 V_f=0 40 commutations (default 22), inconsistent
+    0, give-ups 0, settle rounds 21; V_f=0.7 41 (24), 0, 0, 20; three-phase
+    134 (120), inconsistent 5, give-ups 19, settle rounds 224. 6.2 list:
+    settle rounds 535-803, LCP solved at 0-4 sites per run (the rest quiet).
+    6.3 and 6.4 stay open on trbdf2; the strict xfail now names these
+    numbers. → Reinstate F7 only together with the release rule above.

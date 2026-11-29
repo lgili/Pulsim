@@ -297,11 +297,12 @@ one step:
   `add_ideal_switch` are supported) and falls back to `"legacy"` otherwise,
   recording the choice and reason in `res.diagnostics["mode_selection_auto"]`.
   (On `trbdf2`, explicit `mode_selection="lcp"` runs; `mode_selection="auto"`
-  currently logs fallback to `"legacy"`. Under `"lcp"` on `trbdf2` no zero-time
-  cascade flips a diode by its sign: each event instant is one probe and one
-  LCP, so `settle_rounds_total` is 0; `mask_cycles` counts the instants where
-  the chatter guard gave up, and `inconsistent` the instants whose selected
-  mode its own probe violates.)
+  currently logs fallback to `"legacy"`. Under `"lcp"` on `trbdf2` each zero-time
+  cascade still settles by sign first and the complementarity problem decides
+  only where that answer is not clear of the quiet band; `settle_rounds_total`
+  counts the cascade's flipping rounds, `mask_cycles` the instants where the
+  chatter guard gave up, and `inconsistent` the instants whose selected mode
+  its own probe violates.)
 - **`mode_selection="shadow"`**: runs the legacy settle untouched and evaluates
   the LCP alongside it (`res.diagnostics["mode_shadow"]`).
 

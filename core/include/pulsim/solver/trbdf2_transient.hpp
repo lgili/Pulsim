@@ -1239,12 +1239,6 @@ inline SimulationResult run_transient_trbdf2(
         if (proposes_flip(xp)) ++n_noise_held;
         return flipped;
     };
-    // A zero-time cascade's round. Under 'lcp' (task 6.3, DECISIONS #47's
-    // successor in this change's DECISIONS F7) no round flips a bit: the
-    // cascade is the site's one probe and the site's LCP decides the mode.
-    auto cascade_flip = [&](Vector& xp, const SwitchStateMask& m, Real t0) {
-        return opts.mode_selection != 2 && decide_probe(xp, m, t0);
-    };
 
     // ---- complementarity mode selection at a zero-time cascade ----
     // (add-complementarity-mode-selection 4.2 / 4b.3 on trbdf2; DECISIONS
@@ -1313,6 +1307,14 @@ inline SimulationResult run_transient_trbdf2(
         mode_rep.passivity_device = mode_passivity.device;
         mode_rep.passivity_kind = mode_passivity.kind;
     }
+    // A zero-time cascade's round. Under 'lcp' the cascade still settles by
+    // sign before the site's LCP (DECISIONS #47; F7's one-LCP form was
+    // reverted, DECISIONS F8): each flipping round is counted.
+    auto cascade_flip = [&](Vector& xp, const SwitchStateMask& m, Real t0) {
+        const bool f = decide_probe(xp, m, t0);
+        if (f && opts.mode_selection == 2) ++mode_rep.settle_rounds_total;
+        return f;
+    };
     // The site's mask `base` (its gates) with diode bits `on` (no gated
     // diode here: refused above). No switch_fn call: 'shadow' moves nothing.
     SwitchStateMask mode_dm(static_cast<std::size_t>(graph.num_switches()));
@@ -1458,30 +1460,9 @@ inline SimulationResult run_transient_trbdf2(
         mode_settled.assign(now.begin(), now.end());
         // a mode its own probe violates is not committed as settled (the
         // gate-edge restart then re-probes instead of committing x_trial)
-        // judged as the quiet test reads it: the floating islands' KCL first
-        const Vector* xj = &x_trial;
-        if (mode_ports->has_islands(m_site)) {
-            mode_xq = x_trial;
-            mode_ports->correct(m_site, dt_site, mode_bx, mode_xq);
-            xj = &mode_xq;
-        }
-        settled = pwl::judge_mode(diodes, mode_settled, *xj, mode_ports->scale(x),
+        settled = pwl::judge_mode(diodes, mode_settled, x_trial, mode_ports->scale(x),
                                   mode_selector.tol) == 1;
-        if (!settled) {
-            ++mode_rep.inconsistent;
-            // F7: the LCP's mode fails its own probe (floating bridges, at the
-            // probe's femtoseconds): settle from it, every flip counted.
-            settled = events::settle(opts.max_event_iterations, [&](Size it) {
-                if (it > 0) {
-                    m_site = mask_at(t_gates);
-                    require_probe(probe_solve(m_site, t0, dt_site, x_trial),
-                                  "a mode selection,", t0);
-                }
-                const bool f = decide_probe(x_trial, m_site, t0);
-                if (f) ++mode_rep.settle_rounds_total;
-                return f ? events::Round::Flipped : events::Round::Settled;
-            }).settled;
-        }
+        if (!settled) ++mode_rep.inconsistent;
         return true;   // x_trial: the probe of the selected mode
     };
 
@@ -4715,17 +4696,7 @@ inline SimulationResult run_transient_trbdf2(
                     // was decided by round-off (libm). Forcing cross_idx's
                     // bit alone left a bridge partner ON at zero current.
                     bool land_probed = false;   // the probes refactor mask_step's entry
-                    if (opts.mode_selection == 2) {
-                        // 'lcp': the landing marks the event instant only; the
-                        // site poses the LCP from bits_land (no flip by sign).
-                        const auto& ce_l = diodes.entries()[cross_idx];
-                        flipped = flipped
-                            || models::SwitchedDiode::decide(
-                                   ce_l.is_on, ce_l.law_voltage(x, ce_l.is_on), ce_l.params())
-                                != ce_l.is_on;
-                        diodes.restore_on_bits(bits_land);
-                        land_probed = flipped;   // the cascade probes mask_step's bits
-                    } else if (!flipped && !nl_effective) {
+                    if (!flipped && !nl_effective) {
                         const auto& ce_l = diodes.entries()[cross_idx];
                         if (models::SwitchedDiode::decide(
                                 ce_l.is_on, ce_l.law_voltage(x, ce_l.is_on), ce_l.params())
