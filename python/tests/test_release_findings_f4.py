@@ -104,6 +104,26 @@ def test_f8_a_source_corner_is_always_a_stored_sample():
     assert rec["ratio"] <= 1.0, rec
 
 
+def test_rule_resolves_a_sub_ps_mode_instead_of_clamping_its_step():
+    """Session 13: after the commutation at 3.7658 us a 0.4 ps mode drives x[14] 0 -> 2.1 V. The
+    rule's step was floored at 64 eps max(1, |t|) = 1.42e-14 s: 78 lines at that floor, the
+    referee's reading 1.29 x the bound (and ~15 x on the first lines, chord ~ dx (L / tau) / 8).
+    The floor is now 128 ulps of t; the unit passes on the reference and no line sits at the
+    old floor."""
+    import next_defaults as nd
+    import output_rule_referee as F
+    unit = "circuits/switching/isolated/llc_half_bridge_zvs.yaml"
+    rt = nd.profile_kwargs("dsed")["output_rtol"]          # the rtol the referee's cell runs at
+    r = _no_dt(v1_reader.load(ROOT / "benchmarks" / unit), output_rtol=rt)
+    L = np.diff(np.asarray(r.times))
+    old = 64 * np.finfo(float).eps
+    assert not np.any(np.abs(L - old) <= 1e-3 * old)
+    rec = F.check(unit)
+    # decided on the rule-off reference itself, not on the dense flow
+    assert rec["comparable"] and rec["verdict"] == "pass", rec
+    assert "comparable_by" not in rec and "verdict_reference" not in rec and rec["ratio"] <= 1.0, rec
+
+
 def test_f8_the_referee_fails_a_line_it_cannot_read():
     """The referee reads every stored line at reference instants inside it: a line with no
     instant inside, or a NaN, is a harness failure (session 6: the dense flow shared the
