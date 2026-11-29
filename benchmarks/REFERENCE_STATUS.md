@@ -273,19 +273,19 @@ cell disagrees by edge timing; edge err above it: the states differ.
 
 | case | pwl | pwl+restart | pwl+split | trbdf2 | dsed |
 |---|---:|---:|---:|---:|---:|
-| rc_charge | 0.00159 | 1.84e-06 | 1.84e-06 | 2.27e-07 | 1.55e-14 |
-| rc_esr_charge | 0.000144 | 1.35e-08 | 1.35e-08 | 1.63e-07 | 4.19e-14 |
-| rc_discharge | 0.00159 | 1.84e-06 | 1.84e-06 | 6.6e-07 | 1.18e-14 |
-| rl_step | 0.00112 | 1.3e-06 | 1.3e-06 | 6.29e-07 | 1.9e-15 |
-| rlc_underdamped | 0.000613 | 1.42e-05 | 1.42e-05 | 5.78e-05 | 5.1e-15 |
-| rlc_overdamped | 5.31e-05 | 4.21e-08 | 4.21e-08 | 2.24e-07 | 1.17e-13 |
-| lc_lossless | 0.00178 | 3.31e-05 | 3.31e-05 | 5.5e-05 | 5e-14 |
-| sine_rc | 9.65e-07 | 9.65e-07 | 9.65e-07 | 5.85e-06 | 5.55e-15 |
-| sine_rl | 9.65e-07 | 9.65e-07 | 9.65e-07 | 6.3e-06 | 7.43e-15 |
+| rc_charge | 0.00159 | 1.84e-06 | 1.84e-06 | 2.27e-07 | 2.64e-15 |
+| rc_esr_charge | 0.000144 | 1.35e-08 | 1.35e-08 | 1.63e-07 | 7.52e-15 |
+| rc_discharge | 0.00159 | 1.84e-06 | 1.84e-06 | 6.6e-07 | 2.07e-15 |
+| rl_step | 0.00112 | 1.3e-06 | 1.3e-06 | 6.29e-07 | 5.85e-16 |
+| rlc_underdamped | 0.000613 | 1.42e-05 | 1.42e-05 | 5.78e-05 | 9.28e-15 |
+| rlc_overdamped | 5.31e-05 | 4.21e-08 | 4.21e-08 | 2.24e-07 | 2.36e-14 |
+| lc_lossless | 0.00178 | 3.31e-05 | 3.31e-05 | 5.5e-05 | 9.31e-15 |
+| sine_rc | 9.65e-07 | 9.65e-07 | 9.65e-07 | 5.85e-06 | 6.68e-15 |
+| sine_rl | 9.65e-07 | 9.65e-07 | 9.65e-07 | 6.3e-06 | 6.74e-15 |
 | wheatstone | 0 | 0 | 0 | 0 | 8.88e-17 |
-| pulse_rc | 3.25e-06 | 3.25e-06 | 3.25e-06 | 1.01e-06 | 7.8e-14 |
-| coupled_k099 | 0.000765 | 8.27e-06 | 8.27e-06 | 8.13e-07 | 1.32e-14 |
-| ideal_transformer | 0 | 0 | 0 | 0 | 3.05e-17 |
+| pulse_rc | 3.25e-06 | 3.25e-06 | 3.25e-06 | 1.01e-06 | 7.51e-14 |
+| coupled_k099 | 0.000765 | 8.27e-06 | 8.27e-06 | 8.13e-07 | 1.04e-14 |
+| ideal_transformer | 0 | 0 | 0 | 0 | 3.37e-17 |
 | vcvs_gain2 | 0 | 0 | 0 | 0 | 0 |
 | shockley_op | 6.67e-13 | 6.67e-13 | 6.67e-13 | 6.67e-13 | refused |
 | pwl_diode_drop | 0 | 0 | 0 | 0 | 1.85e-16 |
@@ -298,8 +298,8 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | buck_dcm | 0.000538 | 2.1e-08 | 1.87e-08 | 5.66e-07 | 7.34e-10 |
 | im_locked_rotor | 1.35e-06 | 1.35e-06 | 1.35e-06 | 4.32e-06 | refused |
 | im_free_acceleration | 9.62e-05 | 6e-06 | 6e-06 | 1.87e-05 | refused |
-| gapped_core_rl | 0.00159 | 1.84e-06 | 1.84e-06 | 2.27e-07 | 4.37e-16 |
-| three_limb_zero_seq | 0.00159 | 1.84e-06 | 1.84e-06 | 2.27e-07 | 2.59e-14 |
+| gapped_core_rl | 0.00159 | 1.84e-06 | 1.84e-06 | 2.27e-07 | 1.52e-16 |
+| three_limb_zero_seq | 0.00159 | 1.84e-06 | 1.84e-06 | 2.27e-07 | 2.83e-16 |
 
 ## Notes
 
