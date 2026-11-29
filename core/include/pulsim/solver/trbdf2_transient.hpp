@@ -1933,6 +1933,9 @@ inline SimulationResult run_transient_trbdf2(
     // The gate-edge restart's first h at this edge, and the edge whose
     // restart is retaken there as one L-stable step (see the forced accept)
     Real edge_h0 = 0, edge_hf = 0, edge_err0 = 0;
+    // the retries at this edge (h, err), newest last; at most 8 kept
+    std::array<std::pair<Real, Real>, 8> edge_try{};
+    Size edge_n_try = 0;
     Real edge_h0_t = std::numeric_limits<Real>::quiet_NaN();
     Real edge_jump_t = std::numeric_limits<Real>::quiet_NaN();
     // Where and under which mode a gate edge re-solved the slots (x itself
@@ -3974,6 +3977,7 @@ inline SimulationResult run_transient_trbdf2(
                     edge_h0_t = t;
                     edge_err0 = err;
                     edge_h0 = edge_hf = h;
+                    edge_n_try = 0;
                 } else if (err >= Real{0.9} * edge_err0) {
                     edge_h0 = std::min(edge_h0, h);   // still the jump alone
                 }
@@ -3981,13 +3985,33 @@ inline SimulationResult run_transient_trbdf2(
                     ++st.n_forced_accepts;
                     return step::Verdict::Accept;
                 }
+                // A mode the retries resolve is no jump: the SDIRK estimate
+                // (h(1-gs)(k1-k2), k1-k2 ~ h) falls as h^2 over the last
+                // retries, read against the newest retry at >= 2h (the last
+                // cut to h_lo can be a ratio near 1, inside the noise). A
+                // linear C_oss turn-on at rtol 1e-8 (tau 1 ps) fell as h^2.00 to err 1.27 at h_lo; jumped, its 77 ps step
+                // ended at v_S = -2.68 V (truth +3 mV) and booked -65 % of
+                // the edge energy. The cut-sets the rule is for fall as
+                // h^1.1 (g_off 1e-9) / h^1.5 (1e-8): double precision, not
+                // h, limits them there. 1.75: most of the order 2.
+                bool resolving = false;
+                for (Size j = 1; j <= std::min(edge_n_try, edge_try.size()); ++j) {
+                    const auto& [hp, ep] = edge_try[(edge_n_try - j) % edge_try.size()];
+                    if (hp >= Real{2} * h) {
+                        resolving = ep >= err * std::pow(hp / h, Real{1.75});
+                        break;
+                    }
+                }
                 if (h <= h_lo * Real{1.0001} && newton_roundoff.accepted
-                    && edge_h0 < edge_hf && edge_h0 > Real{16} * h) {
+                    && edge_h0 < edge_hf && edge_h0 > Real{16} * h
+                    && !resolving) {
                     edge_jump_t = t;
                     h = edge_h0;
                     ++st.n_reject;
                     return step::Verdict::Reject;
                 }
+                edge_try[edge_n_try % edge_try.size()] = {h, err};
+                ++edge_n_try;
             }
             if (err > Real{1} && h <= h_lo * Real{1.0001}) {
                 // Cannot shrink further: accept, but CONFESS —
