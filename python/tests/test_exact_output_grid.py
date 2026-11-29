@@ -245,7 +245,6 @@ def test_the_run_budget_stops_the_rule_with_one_warning(monkeypatch):
     b.add_inductor("L", "b", "c", 100e-6)
     b.add_capacitor("C", "c", "gnd", 1e-6)
     b.add_resistor("Rl", "c", "gnd", 50.0)
-    full = pulsim.simulate(b, 2e-3, engine="exact", output_rtol=1e-4)
     monkeypatch.setattr(_dsed_dispatch, "OUTPUT_BUDGET", 50)
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
