@@ -90,16 +90,18 @@ public:
                                     + "); add it with add_external_device(..., record=True)");
     }
     /// The readings at the run's start: x0 the stored initial state, t0 its time.
-    /// A kernel kind's start: its histories as the engine starts them
-    /// (`seeded`: the run had an initial state, which seeds them).
+    /// A kernel kind's start: its histories seeded from x0, as the engines
+    /// seed them from an initial state or a DC point (a zero start's seed
+    /// is its init state). shortcut: a resumed run's row 0 reads this
+    /// rule, not the snapshot's charge; upgrade when a resume keeps its start row.
     [[nodiscard]] std::vector<Real> start_row(const std::string& name, const Vector& x0,
-                                              Real t0, bool seeded = false) const {
+                                              Real t0) const {
         const Dev& d = device(name);
         std::vector<Real> row(d.columns.size());
         if (d.branch >= 0) {
             pwl::StatefulHistories h0;
             h0.init(*graph_, *pool_);
-            if (seeded) h0.seed_from_dc_op(x0);
+            h0.seed_from_dc_op(x0);
             kernel_row_(d, x0, h0, row.data());
         } else if (start_) {
             start_->reading(d.k, x0, t0, /*at_start=*/true, row.data());

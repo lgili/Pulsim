@@ -179,6 +179,41 @@ def test_stored_charge_row_zero_of_a_seeded_run():
     assert np.isfinite(i).all() and i[0] == 0.0
 
 
+def test_stored_charge_row_zero_of_a_dc_start():
+    """A DC start seeds the stored charge at the DC point: row 0 is the DC
+    current (review of dev9: it read 3x the resistor's current)."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 2.0)
+    b.add_resistor("R", "in", "a", 1.0)
+    b.add_lauritzen_diode("D", "a", "gnd", tau=1e-4, T_M=5e-5)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 1e-4, dt=1e-6, engine="pwl", start_from_dc_op=True)
+    i_r = np.asarray(r.i("R"), float)
+    np.testing.assert_allclose(r.i("D"), i_r, rtol=0, atol=1e-6 * np.abs(i_r).max())
+
+
+def test_stored_charge_rows_at_trbdf2_diode_events():
+    """trbdf2 stores a post-event row after a PWL diode commutes: the table
+    has it too (review of dev9: res.i refused 5 such rows)."""
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "in", "gnd", 0.0, 10.0, 1e3)
+    b.add_diode("D1", "in", "k", g_on=1e3, g_off=1e-9)
+    b.add_inductor("L", "k", "o", 1e-3)
+    b.add_resistor("RL", "o", "gnd", 10.0)
+    b.add_resistor("Rq", "in", "q", 100.0)
+    b.add_lauritzen_diode("DL", "q", "gnd", tau=1e-6, T_M=5e-7)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 2e-3, engine="trbdf2")
+    i_r = np.asarray(r.i("Rq"), float)
+    i_d = np.asarray(r.i("DL"), float)
+    assert i_d.shape == i_r.shape
+    # the post-event row reads the charge committed at the event (a probe
+    # step earlier): measured 8e-15 of the peak; bound as the sense tests
+    np.testing.assert_allclose(i_d, i_r, rtol=0, atol=1e-6 * np.abs(i_r).max())
+
+
 def test_no_kernel_table_without_a_stored_charge_kind():
     """A circuit without such a kind attaches no table (no per-step work)."""
     b, name, _ = _mosfet()

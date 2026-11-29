@@ -675,7 +675,8 @@ class SimulationResult:
         a stored charge the states do not hold: the kernel records its pin
         currents and power at every stored row (``engine='pwl'`` / ``'trbdf2'``,
         also ``res.device_output(name, 'i(from)' | 'power')``); row 0 reads the
-        histories as the engine starts them. Not yet supported: the
+        histories seeded from the start state (a resumed run's row 0 does not
+        read the snapshot's charge). Not yet supported: the
         ``power_mosfet`` composite (without ``fq_device``), which raises
         :class:`NotImplementedError` with the recipe that works: a small
         series resistor (1 mOhm) whose ``res.i()`` is the device current.
@@ -4449,7 +4450,7 @@ class _XdevTrace:
         ...
     def names(self) -> list[str]:
         ...
-    def start_row(self, name: str, x0: typing.Annotated[numpy.typing.ArrayLike, numpy.float64, "[m, 1]"], t0: float, seeded: bool = False) -> list[float]:
+    def start_row(self, name: str, x0: typing.Annotated[numpy.typing.ArrayLike, numpy.float64, "[m, 1]"], t0: float) -> list[float]:
         ...
     def values(self, name: str) -> typing.Annotated[numpy.typing.NDArray[numpy.float64], "[m, n]"]:
         ...

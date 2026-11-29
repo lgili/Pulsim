@@ -920,9 +920,7 @@ def result_device_output(self, name: str, key: str):
     miss = np.flatnonzero(~hit)
     if miss.size and miss[0] == 0:   # the run's start: no step ends there
         x0 = np.asarray(self.states, dtype=float)[0]
-        from ._result_views import recorded_unsolved
-        seeded = bool(recorded_unsolved(self, t.size)[0])   # an initial state seeds the histories
-        out[0] = tr.start_row(name, x0, float(t[0]), seeded)[c]
+        out[0] = tr.start_row(name, x0, float(t[0]))[c]
         miss = miss[1:]
     if miss.size:
         raise unsupported(

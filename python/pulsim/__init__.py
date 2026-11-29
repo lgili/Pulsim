@@ -1211,7 +1211,8 @@ def _result_i(self, name: str, t=None, *, port=None):
     a stored charge the states do not hold: the kernel records its pin
     currents and power at every stored row (``engine='pwl'`` / ``'trbdf2'``,
     also ``res.device_output(name, 'i(from)' | 'power')``); row 0 reads the
-    histories as the engine starts them. Not yet supported: the
+    histories seeded from the start state (a resumed run's row 0 does not
+    read the snapshot's charge). Not yet supported: the
     ``power_mosfet`` composite (without ``fq_device``), which raises
     :class:`NotImplementedError` with the recipe that works: a small
     series resistor (1 mOhm) whose ``res.i()`` is the device current.
@@ -1545,8 +1546,9 @@ def _result_i(self, name: str, t=None, *, port=None):
         f"pulse variants), resistor, capacitor, current_source (incl. "
         f"sine / pulse / pwl), vccs, cccs, ccvs, gyrator, "
         f"diode, shockley_diode, switch, saturable_inductor, "
-        f"nonlinear_diode, mosfet_level1, igbt_level1 (without a "
-        f"tail), excess_loss. To measure this device's "
+        f"nonlinear_diode, mosfet_level1, igbt_level1, excess_loss, "
+        f"and on engine='pwl' / 'trbdf2' lauritzen_diode and "
+        f"nonlinear_capacitor. To measure this device's "
         f"current, put a small resistor in series with it (1 mOhm) "
         f"and read `res.i(<that resistor>)`; its loss is then the "
         f"time average of v_device * i over a window "

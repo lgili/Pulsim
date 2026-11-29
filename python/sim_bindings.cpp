@@ -463,7 +463,7 @@ void init_module(py::module_& m) {
             return M(Eigen::Map<const M>(d.rows.data(), w ? static_cast<Eigen::Index>(d.rows.size()) / w : 0, w));
         }, py::arg("name"))
         .def("start_row", &xdev::OutputTrace::start_row, py::arg("name"), py::arg("x0"),
-             py::arg("t0"), py::arg("seeded") = false);
+             py::arg("t0"));
 
     py::class_<sim::Simulation>(m, "Simulation", py::dynamic_attr(),
         "The kernel object that is a simulation: Simulation(circuit, "

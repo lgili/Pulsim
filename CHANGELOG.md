@@ -10,7 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 These three kinds raised `NotImplementedError` (put a 1 mOhm resistor in series). Their current needs a charge or a rate that the stored states do not hold. On `engine='pwl'` and `'trbdf2'`, the kernel now records their pin currents and absorbed power at every stored row. `res.i(name)` reads that record, and so do `res.device_output(name, 'i(from)' | 'i(to)' | 'power')` and `'i(gate)'` for the IGBT. On the sense-resistor test circuits, the current matches the resistor's to 2e-10 of the peak on every row. The record exists only in a circuit that holds one of these kinds. Other runs do no extra work per step. The exact engine refuses these kinds, as before.
 
-`res.i` of a `shockley_diode` now reads the kernel's law at each stored state, the same reading as the MOSFET, IGBT and smooth diode. The Python copy of the law is removed. On a 10 V and a 40 V (BV = 30) sine test circuit, the two readings differ by at most 2.2e-16 A (round-off, 3e-17 of the peak). The KCL error against the series resistor is the same, and so are the loss and thermal summaries, up to that round-off.
+`res.i` of a `shockley_diode` now reads the kernel's law at each stored state, the same reading as the MOSFET, IGBT and smooth diode. The Python copy of the law is removed. The two readings differ by round-off only: at most 1e-16 of the peak current on the sine test circuits, with and without breakdown. The KCL error against the series resistor is the same, and so are the loss and thermal summaries, up to that round-off.
 
 ### Fixed engine, restart rule: a branch-form diode at leak level no longer decides cuts on its sign
 

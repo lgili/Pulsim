@@ -1333,10 +1333,15 @@ moves 2.000 V → 0.73096 V. Test: `test_dc_start_stateful_seed.py`
     `device_state_row()` read by the listener; pwl passes `take_sample(t)`
     (the call moved below it, after `accepted`), trbdf2's calls are all rows.
     External devices keep one row per stored row too (Python only ever read
-    the stored ones). Row 0 is not a commit: the histories are rebuilt as
-    the engine starts them (`init`, `seed_from_dc_op(x0)` iff an initial
-    state was given). A resumed run's row 0 reads that rule, not the
-    snapshot's charge (left). Cost: `_XdevTrace.wanted` is false for a
+    the stored ones). Row 0 is not a commit: the histories are rebuilt
+    seeded from x0 (`init`, `seed_from_dc_op(x0)`: what an initial state
+    and a DC start do; a zero start's seed is its init state). A resumed
+    run's row 0 reads that rule, not the snapshot's charge (left). Review
+    (fresh context) fixes: trbdf2's `record_post_event` stored a row
+    without a reading (now `device_state` there, as the post-edge sample;
+    both read x at the row with the charge committed at the event, a
+    probe step earlier); the row-0 seed first keyed on
+    `switch_states_unsolved`, which a DC start clears (3x row 0). Cost: `_XdevTrace.wanted` is false for a
     circuit without such a kind, so nothing is attached and the engines'
     existing emptiness test is the only work. The linear capacitor stays
     out: putting it in would make every circuit with a capacitor pay per
