@@ -1344,3 +1344,18 @@ says where the implementation departs from them or what it settled.
     TR-BDF2. The pwl twin is the split's last piece and waits for S5,
     which no waiting task needs (`.scratch/s14c/UNBLOCK.md` on the
     branch that wrote this entry).
+
+32. **Task 14.1, slice S7 (2026-11-29): the fixed engine's decimated rows
+    come from the queue.** `run_transient` (V1 overload, dynamic and
+    static paths) registers one `OutputSample` periodic source of period
+    `store_every · dt` on its own queue, started at the run's first grid
+    point, when `store_every > 1`; each record takes it (`take_due`, tolerance
+    `dt/2`: the instants are grid points, so the take answers at the same
+    steps as `k % store_every == 0` whatever the round-off of `j·(m·dt)`).
+    The dynamic path's IC row takes sample 0. A run that stores every step
+    registers nothing and tests one bool where it computed a modulo. The
+    V0 overload (no history, the cache-only entry point) keeps its modulo.
+    No number moves: pwl 399/399 and TR-BDF2 380/380 identical, 585
+    YAMLs, every `simulate()` of the 27 test files that use `store_every`
+    identical (1238/1238 calls); LTO cost on `buck_pwl` / `vsi_pwl` within
+    the instrument's repeat spread (`.scratch/s14c/fin_summary.txt`).
