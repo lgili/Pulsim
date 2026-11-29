@@ -51,6 +51,24 @@ above.
   does (|lambda| / dt). The kernel design evaluator hands a period with a
   cut-set record to the Python path.
 
+### Cost of event splitting (declared)
+
+The event split, on by default for `engine="pwl"` in this release, locates each
+diode commutation inside its step: a located event factors both cut pieces plus
+one factorisation per locator trial. Measured with the release defaults
+(`benchmarks/manifests/perf_counters.yaml`, refrozen; the old values were taken
+without the split):
+
+| circuit | `event_refactors` (no split → split) | split steps | refactorisations / split step | locator trials (per split step) |
+|---|---|---|---|---|
+| `buck_dcm` | 75 → 144 | 19 | 7.6 | 88 (4.6) |
+| `three_phase_diode_rectifier` | 249 → 693 | 79 | 8.8 | 517 (6.5) |
+| `diode_bridge_rectifier` | 56 → 151 | 19 | 7.9 | 114 (6.0) |
+
+The same runs make fewer cache hits (1191 → 1172, 1576 → 1402, 336 → 282) and
+fewer commutations on the grid. Reducing the locator trials per located event
+is open work. With `enable_substep_state_correction=False` nothing changes.
+
 ### Fixed-step split: a located turn-off moves only the inductor it pins (F-Z-22)
 
 With `discontinuity_restart=True, enable_substep_state_correction=True` (with either option off nothing changes): the move of a located V_f = 0 turn-off to its crossing also moved every linear capacitor by τ·i_C/C. At a zero-current turn-off a capacitor's rate is the same in both modes, so that shifted it in time by τ instead of correcting it: the forward map's derivative was off the sensitivities by 5e-5 relative (a half-wave L-C-R load at `split_snap=0.01`), and on the DCM buck the central difference of v_C(40 T) in L at relative step 1e-5 was 1.19e-4 off (−1.7e-5 before; now −1.68e-5). Now only an inductor the move takes to zero current (the diode's series branch, whose current the OFF diode pins) is moved.

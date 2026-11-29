@@ -449,14 +449,20 @@ F = [
      ".scratch/triage13/fuzz.py",
      "one waveform to rounding (the restart rule alone does not move a commutation by round-off)",
      "2.7e-11 V before the 2045996c merge (run13b)",
-     "1.53e-5 V (cuts 5 / 4 / 5 / 5 for perturbations 0, +1, -1, +2); the integration build under the release profile: "
-     "1.53e-5 V on +1 (cuts 4 throughout): integration-line code (a located cut is no longer dropped at round-off)"),
+     "R18 (32bbec24 merged): 1.53e-5 V still, both device forms; the integration line's fix (b5c8dcba, piece 1 no "
+     "longer decides on a round-off solve count) holds under its own mode selection (integration build, both forms: "
+     "0 piece-1 flips kept, 2.49e-11 V) but not under the release default mode_selection='auto' (the integration build "
+     "with that option alone: 1 flip kept on the unperturbed run, 0..2 over the sweep, 1.53e-5 V; control_tick / "
+     "device_path alone: 2.49e-11 V); also test_restart_rule_alone_last_bit_sweep_gives_one_bridge_voltage[bridge1_vf0] "
+     "(non-strict); .scratch/triage14/bridge.py"),
     ("F-Z-21", "H", "C", "the integration line's restart-rule fixes moved two frozen counter cells under the release defaults [owner: restart line / the manifest's owner]",
      "benchmarks/tools/counters.py count('hard_switched_rc' | 'flyback_converter', 'pwl'); test_benchmark_harness::test_counter_gate",
      "the frozen counters (perf_counters.yaml)",
      "hard_switched_rc event_refactors 0, event_hits 123; flyback_converter event_hits 2999, event_refactors 200",
-     "hard_switched_rc event_refactors 10, event_hits 118; flyback_converter event_hits 3098, event_refactors 0 "
-     "(the same on the integration build with the release profile); not refrozen here (ratchets are not raised)"),
+     "R18 (32bbec24 merged): hard_switched_rc back at event_hits 123 / event_refactors 0 (its cell passes, closed); "
+     "flyback_converter event_hits 3098 / event_refactors 0 / n_event_iterations 200 / n_commutations 199 (the same on "
+     "the integration build with the release profile): the lower three refrozen lower, event_hits 3098 > 2999 not "
+     "raised, so the cell stays parked on event_hits alone (fewer event solves in total, 3098 vs 3199)"),
     ("F-Z-22", "A", "W", "a central finite difference of the restart-rule fixed engine at relative step 1e-5 is off by 1.19e-4 [owner: restart line]",
      "test_sensitivity_reference::test_fixed_engine_finite_difference_with_the_restart_rule (_fd_errors('pwl', (1e-5, 1e-4, 1e-3), dt=T/100))",
      "the analytic sensitivity (DCM_TRANSIENT['L'])",
@@ -478,6 +484,14 @@ F = [
 # Closed by a fix merged into the release branch: id -> where and the measured result.
 # A closed finding leaves the open tables and is listed under "Closed".
 FIXED = {
+    "F-Z-2": "accepted and declared (owner-delegated decision 2026-11-28, release branch only): the split's cost refrozen "
+             "in perf_counters.yaml with a comment block and a CHANGELOG entry 'Cost of event splitting': event_refactors "
+             "75 / 249 / 56 (no split) -> 144 / 693 / 151 over 19 / 79 / 19 split steps (7.6 / 8.8 / 7.9 per split step), "
+             "split_locator_trials 88 / 517 / 114 (4.6 / 6.5 / 6.0 per split step); event_hits 1191 / 1576 / 336 -> "
+             "1172 / 1402 / 282. Follow-up (open work, not a finding): fewer locator trials per located event",
+    "F-Z-22": "integration line 32bbec24 (with the split a located turn-off moves only the inductor it pins; merged R18): "
+              "the central difference at relative steps 1e-5 / 1e-4 / 1e-3 is -1.68e-5 / -1.61e-5 / +1.51e-5 (was "
+              "+1.19e-4 at 1e-5); the integration build with the release profile -1.67e-5 / -1.60e-5 / +1.52e-5; xfail removed",
     "F-Z-18": "integration line 2045996c (a quiet gate bit keeps 4 samples per capped step; the test's first pulse lands on a "
               "source breakpoint; merged R17): the strict xfail was the test's flaw (nothing is guaranteed before a gate bit has "
               "closed a pulse, now in the simulate docstring); the incoming test passes on both device forms under the release defaults",

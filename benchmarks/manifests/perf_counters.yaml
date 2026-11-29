@@ -91,11 +91,22 @@ counters:
       n_events: 79
       n_rk45_steps: 0
       n_bdf2_steps: 0
+  # Cost of event splitting (release defaults, release finding F-Z-2: accepted and
+  # declared, 2026-11-28). The pwl event_refactors of buck_dcm / three_phase_diode_
+  # rectifier / diode_bridge_rectifier were frozen at 75 / 249 / 56 WITHOUT the event
+  # split, which this release turns on by default. A located event factors both cut
+  # pieces plus one factorisation per locator trial. Measured on 89f024f7 (fresh
+  # process, release defaults): event_refactors 144 / 693 / 151 over 19 / 79 / 19
+  # split steps = 7.6 / 8.8 / 7.9 per split step; split_locator_trials 88 / 517 / 114
+  # = 4.6 / 6.5 / 6.0 per split step. The split also moves commutations off the grid:
+  # event_hits, n_event_iterations and n_commutations fell (refrozen lower).
+  # Open work: fewer locator trials per located event.
   buck_dcm:
     pwl:
       event_builds: 4
-      event_hits: 1191
-      event_refactors: 75
+      event_hits: 1172
+      # was 75 (no split); split cost, see the block above
+      event_refactors: 144
       rank1_hits: 0
       multi_bit_rank1_hits: 0
       full_refactor_hits: 0
@@ -236,8 +247,9 @@ counters:
   three_phase_diode_rectifier:
     pwl:
       event_builds: 12
-      event_hits: 1576
-      event_refactors: 249
+      event_hits: 1402
+      # was 249 (no split); split cost, see the block at buck_dcm
+      event_refactors: 693
       rank1_hits: 0
       multi_bit_rank1_hits: 0
       full_refactor_hits: 0
@@ -246,8 +258,8 @@ counters:
       num_built_segments: 10
       n_steps: 1601
       n_dt_retries: 0
-      n_event_iterations: 15
-      n_commutations: 98
+      n_event_iterations: 13
+      n_commutations: 89
     trbdf2:
       n_accept: 1251
       n_reject: 79
@@ -292,8 +304,12 @@ counters:
   flyback_converter:
     pwl:
       event_builds: 4
+      # F-Z-21 (2026-11-28, 89f024f7, release defaults): measured event_hits 3098,
+      # event_refactors 0, n_event_iterations 200, n_commutations 199. Lowered to the
+      # measured values; event_hits stays at 2999 (frozen values are never raised),
+      # so the cell stays parked in counters.SKIP on its event_hits alone.
       event_hits: 2999
-      event_refactors: 200
+      event_refactors: 0
       rank1_hits: 0
       multi_bit_rank1_hits: 0
       full_refactor_hits: 0
@@ -302,8 +318,8 @@ counters:
       num_built_segments: 2
       n_steps: 20001
       n_dt_retries: 0
-      n_event_iterations: 300
-      n_commutations: 200
+      n_event_iterations: 200
+      n_commutations: 199
     trbdf2:
       n_accept: 28626
       n_reject: 600
@@ -322,8 +338,9 @@ counters:
   diode_bridge_rectifier:
     pwl:
       event_builds: 3
-      event_hits: 336
-      event_refactors: 56
+      event_hits: 282
+      # was 56 (no split); split cost, see the block at buck_dcm
+      event_refactors: 151
       rank1_hits: 0
       multi_bit_rank1_hits: 0
       full_refactor_hits: 0
@@ -333,7 +350,7 @@ counters:
       n_steps: 1001
       n_dt_retries: 0
       n_event_iterations: 1
-      n_commutations: 40
+      n_commutations: 38
     trbdf2:
       n_accept: 1144
       n_reject: 20

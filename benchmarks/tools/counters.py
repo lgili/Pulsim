@@ -89,16 +89,10 @@ CIRCUITS = {
 SKIP = {
     ("ladder500_rc", "dsed"): "release finding F-X-3: the exact output rule does not finish ladder500_rc "
                               "(> 29 min in the chord bound); count again when F-X-3 is fixed",
-    **{(n, "pwl"): f"release finding F-Z-2: the split's locator trials add one factorisation each ({got}; "
-                   "frozen + split_locator_trials); count again when F-Z-2 is fixed"
-       for n, got in (("buck_dcm", "event_refactors 144 vs 75 (209 before c3ac0a87)"),
-                      ("three_phase_diode_rectifier", "event_refactors 687 vs 249 (910 before c3ac0a87)"),
-                      ("diode_bridge_rectifier", "event_refactors 151 vs 56 (217 before c3ac0a87)"))},
-    **{(n, "pwl"): f"release finding F-Z-21: the integration line's restart-rule fixes (2045996c) moved this cell's "
-                   f"counters ({got}; the same on the integration build under the release profile); the frozen "
-                   "values are not raised here: refreeze when the owner accepts the new counts"
-       for n, got in (("hard_switched_rc", "event_refactors 10 vs frozen 0, event_hits 118 vs 123"),
-                      ("flyback_converter", "event_hits 3098 vs frozen 2999, event_refactors 0 vs 200"))},
+    ("flyback_converter", "pwl"): "release finding F-Z-21: event_hits 3098 vs frozen 2999 since the integration "
+                                  "line's restart-rule fixes (2045996c; 32bbec24 the same, and the same on the "
+                                  "integration build under the release profile); event_refactors 200 -> 0 lowered "
+                                  "in the manifest; event_hits is not raised here: refreeze when the owner accepts it",
 }
 
 
