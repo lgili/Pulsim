@@ -107,6 +107,7 @@ struct ModeReport {
     Size capped = 0;               ///< tie passes shortened to the mode's next event (#24)
     Size unfixed = 0, enumerations = 0, nonunique_modes = 0, released = 0;
     Size shorted_held = 0, shorted_released = 0;   ///< ideal ports shorted by a loop (#34)
+    Size gauge_released = 0;       ///< ON ports that only pinned a gauge island, released (F9)
     Size settle_rounds_total = 0;  ///< 'lcp': 0 on pwl / dsed; trbdf2: its cascades' flipping rounds (settle-first)
     Size mask_cycles = 0;          ///< 'lcp': 0 on pwl; trbdf2 ('lcp' / 'shadow'): chatter-guard give-ups
     Size inconsistent = 0;         ///< 'lcp': selected modes the site's solve violates (D6 step 4)

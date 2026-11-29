@@ -1,9 +1,8 @@
-"""add-complementarity-mode-selection 6.3 / 6.4 on trbdf2, today's truth (DECISIONS F8): under
-mode_selection='lcp' each zero-time cascade still settles by sign first (every flipping round is
-counted in settle_rounds_total) and the site's LCP decides only where the settle's answer is not
-quiet; 6.3 and 6.4 stay open on trbdf2. The 6.2 list and the bridges agree with
-the default settle within the default's own integration error against the trbdf2 rtol 1e-10
-references of test_mode_pwl.py (DECISIONS F7)."""
+"""add-complementarity-mode-selection 6.3 / 6.4 on trbdf2 (DECISIONS F7 + F9): under
+mode_selection='lcp' no zero-time cascade round flips a bit; each event instant is one probe and one
+LCP, and the selector releases an ON diode that only pins a gauge island (F9). The 6.2 list and the
+bridges agree with the default settle within the default's own integration error against the
+trbdf2 rtol 1e-10 references of test_mode_pwl.py."""
 from __future__ import annotations
 
 import numpy as np
@@ -28,14 +27,12 @@ def _end(r, node):
     return float(np.asarray(r.v(node))[-1])
 
 
-def _settle_first(r):
-    # today's truth (DECISIONS F8): under 'lcp' each zero-time cascade on trbdf2 still settles by
-    # sign before the site's LCP, and every flipping round is counted (task 6.3 stays open)
-    # (the settle decides most sites, which the LCP then finds quiet; the chatter guard's give-up,
-    # trbdf2's mask cycle, is counted and not asserted: boost 1 per run, three-phase bridge 19)
+def _one_lcp(r, inconsistent=0):
+    # F7: no cascade round flips a bit under 'lcp' (settle rounds 0) and the chatter guard never
+    # gives up (mask cycles 0); F9 keeps the floating bridges from pinning their rail's common mode
     ms = r.diagnostics["mode_selection"]
-    assert ms["settle_rounds_total"] > 0
-    assert ms["errors"] == 0 and ms["inconsistent"] == 0 and ms["capped"] == 0
+    assert ms["settle_rounds_total"] == 0 and ms["mask_cycles"] == 0
+    assert ms["errors"] == 0 and ms["inconsistent"] == inconsistent and ms["capped"] == 0
     return ms
 
 
@@ -51,7 +48,7 @@ def test_lcp_list_on_trbdf2(name, make, t_end, dt, node, ref, tol):
     r0 = _run(b, t_end, fn)
     b, fn = make()
     r1 = _run(b, t_end, fn, mode_selection="lcp")
-    _settle_first(r1)
+    _one_lcp(r1)
     _within_default_error(_end(r1, node), _end(r0, node), ref)
 
 
@@ -59,21 +56,32 @@ def test_lcp_list_on_trbdf2(name, make, t_end, dt, node, ref, tol):
 def test_lcp_bridges_on_trbdf2(fam, node, ref, tol):
     r0 = _run(B.FAMILIES[fam].builder(0.0), 0.2)
     r1 = _run(B.FAMILIES[fam].builder(0.0), 0.2, mode_selection="lcp")
-    ms = r1.diagnostics["mode_selection"]
-    assert ms["settle_rounds_total"] > 0 and ms["errors"] == 0 and ms["capped"] == 0
+    _one_lcp(r1, inconsistent=1 if fam == "bridge3_cfilter" else 0)
     _within_default_error(_end(r1, node), _end(r0, node), ref)
 
 
-@pytest.mark.xfail(strict=True, reason="6.3 open on trbdf2 (DECISIONS F8): the settle-first 'lcp' "
-                   "records 40 / 41 / 134 commutations in 0.2 s against the default's 22 / 24 / 120 "
-                   "(three-phase: inconsistent 5, chatter give-ups 19); the one-LCP form of F7 "
-                   "chattered on the floating single-phase bridges and was reverted")
+def _masks(r):
+    s = np.asarray(r.switch_states)
+    return ["".join(str(int(b)) for b in np.ravel(s[i])) for i in range(1, len(s))
+            if not np.array_equal(s[i], s[i - 1])]
+
+
+def _without_pins(seq):
+    # drop a mask that is a strict subset of the one before and a strict superset of the one
+    # after: a partial turn-off whose last ON diode only pins the floating rail (F9)
+    sub = lambda a, b: a != b and all(x <= y for x, y in zip(a, b))  # noqa: E731
+    return [m for k, m in enumerate(seq)
+            if not (0 < k < len(seq) - 1 and sub(m, seq[k - 1]) and sub(seq[k + 1], m))]
+
+
 @pytest.mark.parametrize("fam", [c[0] for c in BRIDGES])
 def test_lcp_bridges_on_trbdf2_commutate_as_the_default(fam):
+    """6.3's bridge cell, by mask changes (commutation_events is not filled alike, DECISIONS F8):
+    'lcp' takes the default's sequence of masks, without the default's gauge pins (F9)."""
     r0 = _run(B.FAMILIES[fam].builder(0.0), 0.2)
     r1 = _run(B.FAMILIES[fam].builder(0.0), 0.2, mode_selection="lcp")
-    # the count only: commutation_events is not filled alike on both paths (DECISIONS F8)
-    assert len(r1.commutation_events) == len(r0.commutation_events)
+    m1 = _masks(r1)
+    assert m1 == _without_pins(m1) and m1 == _without_pins(_masks(r0))
 
 
 def test_lcp_hysteresis_half_wave_rectifier_on_trbdf2():
@@ -86,9 +94,9 @@ def test_lcp_hysteresis_half_wave_rectifier_on_trbdf2():
         b.add_capacitor("C", "out", "gnd", 100e-6)
         return b
     r0, r1 = _run(make(), 0.04), _run(make(), 0.04, mode_selection="lcp")
-    ms = _settle_first(r1)
-    # today the settle decides the band and the LCP finds the site quiet (6.4's trbdf2 cell open)
-    assert ms["hysteresis_released"] == 0
+    ms = _one_lcp(r1)
+    # one LCP per instant (F7): the LCP, not a settle, decides the band (2 releases in 0.04 s)
+    assert ms["hysteresis_released"] > 0
     _within_default_error(_end(r1, "out"), _end(r0, "out"), 2.345320201)   # trbdf2 rtol 1e-10
 
 
@@ -98,6 +106,6 @@ def test_lcp_banded_dcm_buck_on_trbdf2_equals_the_default():
     r0 = _run(b, 400 * T, fn)
     b, fn = _buck(vth=1e-2)
     r1 = _run(b, 400 * T, fn, mode_selection="lcp")
-    _settle_first(r1)
+    _one_lcp(r1)
     assert np.asarray(r1.times).shape == np.asarray(r0.times).shape
     assert np.max(np.abs(np.asarray(r1.states) - np.asarray(r0.states))) <= 1e-9

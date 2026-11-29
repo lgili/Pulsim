@@ -1129,3 +1129,35 @@ F8. **F7's one-LCP form on trbdf2 reverted; the settle rounds are counted.**
     settle rounds 535-803, LCP solved at 0-4 sites per run (the rest quiet).
     6.3 and 6.4 stay open on trbdf2; the strict xfail now names these
     numbers. → Reinstate F7 only together with the release rule above.
+
+F9. **Gauge release (task 7.1, conductance form) and F7 re-applied on trbdf2.**
+    Rule (shared `ModeSelector::select`, `gauge_release`, set for 'lcp' only;
+    the default's guard, 'shadow' and dsed decide as before): after the
+    passes and the D5 pins, an ON port j is released when (a) it is not on
+    an island in the selected mode, (b) with j OFF its terminal is on an
+    island whose links to the rest are leaks only — OFF diodes / switches and
+    resistors at or below the ports' largest g_off (`PwlModePorts::
+    pins_island`) — so by KCL j's current IS those leaks' current (no
+    threshold: topology decides), and (c) the mode without j passes the
+    engine's judge on its solve with the islands' KCL imposed (a bare factor
+    rounds the released island's common mode). Ideal ports (g_off = 0) are
+    excluded: D10's centre-of-interval convention is not built.
+    Worked example (single-phase bridge, V_f = 0, 0.2 s, trbdf2 'lcp'): at a
+    charging peak the LCP from 1001 returns 1000; D1 alone links {p, n} to
+    the AC side, its 5.6e-9..6.2e-8 A is the three OFF diodes' leak, 0000
+    is consistent: released (20 releases per run). With equal g_off the
+    leak divider puts the rail's common mode at the AC side's, the centre
+    of the interval the four OFF gaps allow.
+    F7's engine part re-applied on top (cascade rounds never flip under
+    'lcp'; the landing marks the instant; an inconsistent selected mode is
+    settled from, its flips counted). Mask changes in 0.2 s (default → 'lcp'):
+    bridge1 V_f=0 42 → 40, V_f=0.7 43 → 40 (the default's extra changes are
+    its 1000 / 0010 gauge pins, each held 0.6 ms; the rest of the sequence
+    is equal), three-phase 121 → 121 (same sequence); settle rounds 0, mask
+    cycles 0 on all three; inconsistent 0 / 0 / 1 (three-phase: one, not
+    diagnosed). The 6.2 list: settle rounds 0, inconsistent 0, within the
+    default's error. Hysteresis rectifier: the LCP now decides the V_th band
+    (2 releases). Settle-round counting reads each cascade's SettleReport
+    inside `mode_site` (after the default's early return).
+    Open: the three-phase inconsistent instant; dsed wiring; ideal-form
+    centre and `diagnostics['gauge_nodes']`; 7.2. Gates not yet run on this.

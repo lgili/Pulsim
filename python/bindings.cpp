@@ -3591,6 +3591,7 @@ void init_module(py::module_& m) {
                     d["widenings"] = m.widenings;
                     d["capped"] = m.capped;
                     d["leak_pins"] = m.leak_pins;
+                    d["gauge_released"] = m.gauge_released;
                     d["pin_judgements"] = m.pin_judgements;
                     d["unfixed"] = m.unfixed;
                     d["enumerations"] = m.enumerations;

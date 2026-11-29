@@ -1192,6 +1192,7 @@ inline SimulationResult run_transient(
         } else {
             mode_passivity = pwl::passivity_of(graph, pool);
             mode_selector.passive = mode_passivity.passive();
+            mode_selector.gauge_release = opts.mode_selection == 2;
             for (const auto& e : diodes.entries()) {
                 mode_diode_names.push_back(pwl::branch_label(graph, e.branch_id));
                 mode_device_names.emplace_back(graph.branch_name(e.branch_id));
@@ -1236,6 +1237,7 @@ inline SimulationResult run_transient(
         r.widenings += static_cast<Size>(s.widenings);
         r.capped += static_cast<Size>(s.capped);
         r.leak_pins += static_cast<Size>(s.leak_pins);
+        r.gauge_released += static_cast<Size>(s.gauge_released);
         r.pin_judgements += static_cast<Size>(s.pin_judgements);
         r.unfixed += static_cast<Size>(s.unfixed);
         r.enumerations += static_cast<Size>(s.enumerations);

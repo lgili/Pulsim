@@ -1298,6 +1298,7 @@ inline SimulationResult run_transient_trbdf2(
         mode_ports.emplace(cache, graph, pool, diodes);
         mode_passivity = pwl::passivity_of(graph, pool);
         mode_selector.passive = mode_passivity.passive();
+        mode_selector.gauge_release = opts.mode_selection == 2;
         for (const auto& e : diodes.entries()) {
             mode_diode_names.push_back(pwl::branch_label(graph, e.branch_id));
             mode_device_names.emplace_back(graph.branch_name(e.branch_id));
@@ -1307,13 +1308,16 @@ inline SimulationResult run_transient_trbdf2(
         mode_rep.passivity_device = mode_passivity.device;
         mode_rep.passivity_kind = mode_passivity.kind;
     }
-    // A zero-time cascade's round. Under 'lcp' the cascade still settles by
-    // sign before the site's LCP (DECISIONS #47; F7's one-LCP form was
-    // reverted, DECISIONS F8): each flipping round is counted.
+    // A cascade's flipping rounds (settle_rounds_total, 'lcp' only; DECISIONS
+    // #47 / F8): read off its SettleReport and added inside mode_site, after
+    // the default's early return, so the default runs the base's rounds.
+    // F7: under 'lcp' no cascade round flips a bit; the cascade is the
+    // site's one probe and the site's LCP decides the mode.
     auto cascade_flip = [&](Vector& xp, const SwitchStateMask& m, Real t0) {
-        const bool f = decide_probe(xp, m, t0);
-        if (f && opts.mode_selection == 2) ++mode_rep.settle_rounds_total;
-        return f;
+        return opts.mode_selection != 2 && decide_probe(xp, m, t0);
+    };
+    auto flips_of = [](const events::SettleReport& r) -> Size {
+        return r.rounds - (r.settled ? Size{1} : Size{0});
     };
     // The site's mask `base` (its gates) with diode bits `on` (no gated
     // diode here: refused above). No switch_fn call: 'shadow' moves nothing.
@@ -1358,6 +1362,7 @@ inline SimulationResult run_transient_trbdf2(
         r.widenings += static_cast<Size>(s.widenings);
         r.capped += static_cast<Size>(s.capped);
         r.leak_pins += static_cast<Size>(s.leak_pins);
+        r.gauge_released += static_cast<Size>(s.gauge_released);
         r.pin_judgements += static_cast<Size>(s.pin_judgements);
         r.unfixed += static_cast<Size>(s.unfixed);
         r.enumerations += static_cast<Size>(s.enumerations);
@@ -1379,9 +1384,12 @@ inline SimulationResult run_transient_trbdf2(
     // Returns true when 'lcp' re-probed (x_trial / m_site: its mode; the
     // caller takes x_sig from it); `settled` is then true.
     auto mode_site = [&](Real t0, Real t_gates, const std::vector<bool>& bits0,
-                         bool& settled, Real h_site, SwitchStateMask& m_site) -> bool {
+                         bool& settled, Real h_site, SwitchStateMask& m_site,
+                         Size flips) -> bool {
         // m_site: the cascade's last mask (its gates are the site's)
-        if (!mode_ports || !last_probe_ok) return false;
+        if (!mode_ports) return false;
+        if (opts.mode_selection == 2) mode_rep.settle_rounds_total += flips;
+        if (!last_probe_ok) return false;
         ++mode_rep.sites_restart;
         const Real dt_site = last_probe_dt;
         mode_bx = b_stage;      // the last probe's b_extra (mode-independent)
@@ -1460,9 +1468,30 @@ inline SimulationResult run_transient_trbdf2(
         mode_settled.assign(now.begin(), now.end());
         // a mode its own probe violates is not committed as settled (the
         // gate-edge restart then re-probes instead of committing x_trial)
-        settled = pwl::judge_mode(diodes, mode_settled, x_trial, mode_ports->scale(x),
+        // judged as the quiet test reads it: the floating islands' KCL first
+        const Vector* xj = &x_trial;
+        if (mode_ports->has_islands(m_site)) {
+            mode_xq = x_trial;
+            mode_ports->correct(m_site, dt_site, mode_bx, mode_xq);
+            xj = &mode_xq;
+        }
+        settled = pwl::judge_mode(diodes, mode_settled, *xj, mode_ports->scale(x),
                                   mode_selector.tol) == 1;
-        if (!settled) ++mode_rep.inconsistent;
+        if (!settled) {
+            ++mode_rep.inconsistent;
+            // F7: the LCP's mode fails its own probe (floating bridges, at the
+            // probe's femtoseconds): settle from it, every flip counted.
+            settled = events::settle(opts.max_event_iterations, [&](Size it) {
+                if (it > 0) {
+                    m_site = mask_at(t_gates);
+                    require_probe(probe_solve(m_site, t0, dt_site, x_trial),
+                                  "a mode selection,", t0);
+                }
+                const bool f = decide_probe(x_trial, m_site, t0);
+                if (f) ++mode_rep.settle_rounds_total;
+                return f ? events::Round::Flipped : events::Round::Settled;
+            }).settled;
+        }
         return true;   // x_trial: the probe of the selected mode
     };
 
@@ -1533,7 +1562,7 @@ inline SimulationResult run_transient_trbdf2(
         try {
             const std::vector<bool> bits0 = diodes.snapshot_on_bits();
             SwitchStateMask m_site = initial_mask;
-            bool settled = events::settle(opts.max_event_iterations, [&](Size) {
+            const auto sr = events::settle(opts.max_event_iterations, [&](Size) {
                 // A failed (Newton) probe leaves x_trial unwritten —
                 // unsized on this first call: keep the bits (it read
                 // null, SIGSEGV).
@@ -1546,10 +1575,11 @@ inline SimulationResult run_transient_trbdf2(
                     cascade_flip(x_trial, m0, opts.t_start);
                 x_sig = x_trial;
                 return flipped ? events::Round::Flipped : events::Round::Settled;
-            }).settled;
+            });
+            bool settled = sr.settled;
             if (mode_site(opts.t_start, t_gates, bits0, settled,
                           opts.h_init > Real{0} ? opts.h_init : h_max / Real{100},
-                          m_site)) {
+                          m_site, flips_of(sr))) {
                 x_sig = x_trial;
             }
         } catch (const pwl::NewtonRoundoffBudgetExceeded& e) {
@@ -3281,7 +3311,7 @@ inline SimulationResult run_transient_trbdf2(
                 // (see gates_decided): settle the diodes under the
                 // gates the step will use, as a landed edge does.
                 const std::vector<bool> bits0 = diodes.snapshot_on_bits();
-                bool settled = events::settle(opts.max_event_iterations, [&](Size) {
+                const auto sr = events::settle(opts.max_event_iterations, [&](Size) {
                     gates_decided = mask_at(t + Real{0.5} * h_min);
                     require_probe(probe_solve(gates_decided, t,
                                               h_probe_floor, x_trial),
@@ -3290,9 +3320,10 @@ inline SimulationResult run_transient_trbdf2(
                         cascade_flip(x_trial, gates_decided, t);
                     x_sig = x_trial;
                     return flipped ? events::Round::Flipped : events::Round::Settled;
-                }).settled;
+                });
+                bool settled = sr.settled;
                 if (mode_site(t, t + Real{0.5} * h_min, bits0, settled, h,
-                              gates_decided)) {
+                              gates_decided, flips_of(sr))) {
                     x_sig = x_trial;
                 }
                 restart_after_gate_event(settled,
@@ -4287,8 +4318,9 @@ inline SimulationResult run_transient_trbdf2(
                                 diodes.snapshot_on_bits();
                             const Vector x_sig0 = x_sig;
                             bool settled = false;
+                            Size flips = 0;
                             for (const Real h_first : {h_probe_floor, dt_floor}) {
-                                settled = events::settle(opts.max_event_iterations, [&](Size it2) {
+                                const auto sr = events::settle(opts.max_event_iterations, [&](Size it2) {
                                     // Probe, not a committed step.
                                     gates_decided = mask_at(t);
                                     require_probe(
@@ -4301,13 +4333,15 @@ inline SimulationResult run_transient_trbdf2(
                                         x_trial, gates_decided, t);
                                     x_sig = x_trial;
                                     return flipped ? events::Round::Flipped : events::Round::Settled;
-                                }).settled;
+                                });
+                                settled = sr.settled;
+                                flips += flips_of(sr);
                                 if (diodes.snapshot_on_bits() != bits0) {
                                     break;
                                 }
                             }
                             if (mode_site(t, t, bits0, settled, h,
-                                          gates_decided)) {
+                                          gates_decided, flips)) {
                                 x_sig = x_trial;
                             }
                             if (diodes.snapshot_on_bits() != bits0) {
@@ -4696,14 +4730,25 @@ inline SimulationResult run_transient_trbdf2(
                     // was decided by round-off (libm). Forcing cross_idx's
                     // bit alone left a bridge partner ON at zero current.
                     bool land_probed = false;   // the probes refactor mask_step's entry
-                    if (!flipped && !nl_effective) {
+                    Size land_flips = 0;   // 'lcp': added at the landing's site (none when it flips back)
+                    if (opts.mode_selection == 2) {
+                        // 'lcp': the landing marks the event instant only; the
+                        // site poses the LCP from bits_land (no flip by sign).
+                        const auto& ce_l = diodes.entries()[cross_idx];
+                        flipped = flipped
+                            || models::SwitchedDiode::decide(
+                                   ce_l.is_on, ce_l.law_voltage(x, ce_l.is_on), ce_l.params())
+                                != ce_l.is_on;
+                        diodes.restore_on_bits(bits_land);
+                        land_probed = flipped;   // the cascade probes mask_step's bits
+                    } else if (!flipped && !nl_effective) {
                         const auto& ce_l = diodes.entries()[cross_idx];
                         if (models::SwitchedDiode::decide(
                                 ce_l.is_on, ce_l.law_voltage(x, ce_l.is_on), ce_l.params())
                             != ce_l.is_on) {
                             land_probed = true;
                             for (const Real h_first : {h_probe_floor, dt_floor}) {
-                                (void)events::settle(opts.max_event_iterations, [&](Size it2) {
+                                land_flips += flips_of(events::settle(opts.max_event_iterations, [&](Size it2) {
                                     gates_decided = mask_at(t);
                                     require_probe(
                                         probe_solve(gates_decided, t,
@@ -4713,7 +4758,7 @@ inline SimulationResult run_transient_trbdf2(
                                     const bool f2 = cascade_flip(x_trial, gates_decided, t);
                                     x_sig = x_trial;
                                     return f2 ? events::Round::Flipped : events::Round::Settled;
-                                });
+                                }));
                                 if (diodes.snapshot_on_bits() != bits_land) break;
                             }
                             flipped = diodes.snapshot_on_bits() != bits_land;
@@ -4726,7 +4771,7 @@ inline SimulationResult run_transient_trbdf2(
                         const Real h_zero =
                             std::max(h_probe_floor,
                                       dt_land * Real{1e-6});
-                        bool settled = events::settle(opts.max_event_iterations, [&](Size) {
+                        const auto sr = events::settle(opts.max_event_iterations, [&](Size) {
                             gates_decided = mask_at(t);
                             require_probe(
                                 probe_solve(gates_decided, t, h_zero,
@@ -4736,9 +4781,10 @@ inline SimulationResult run_transient_trbdf2(
                                 cascade_flip(x_trial, gates_decided, t);
                             x_sig = x_trial;
                             return flipped2 ? events::Round::Flipped : events::Round::Settled;
-                        }).settled;
+                        });
+                        bool settled = sr.settled;
                         if (mode_site(t, t, bits_land, settled, h,
-                                      gates_decided)) {
+                                      gates_decided, flips_of(sr) + land_flips)) {
                             x_sig = x_trial;
                         }
                     }
@@ -5021,7 +5067,7 @@ inline SimulationResult run_transient_trbdf2(
                     bool settled = false;
                     if (has_diodes) {
                         const std::vector<bool> bits0 = diodes.snapshot_on_bits();
-                        settled = events::settle(opts.max_event_iterations, [&](Size) {
+                        const auto sr = events::settle(opts.max_event_iterations, [&](Size) {
                             gates_decided = mask_at(t + h_probe);
                             require_probe(
                                 probe_solve(gates_decided, t, h_probe,
@@ -5031,9 +5077,10 @@ inline SimulationResult run_transient_trbdf2(
                                 cascade_flip(x_trial, gates_decided, t);
                             x_sig = x_trial;
                             return flipped ? events::Round::Flipped : events::Round::Settled;
-                        }).settled;
+                        });
+                        settled = sr.settled;
                         if (mode_site(t, t + h_probe, bits0, settled, h,
-                                      gates_decided)) {
+                                      gates_decided, flips_of(sr))) {
                             x_sig = x_trial;
                         }
                     }

@@ -98,6 +98,28 @@ public:
     [[nodiscard]] bool ideal(std::size_t j) const noexcept {
         return ports_[j].R_on == Real{0};
     }
+
+    /// F9 (task 7.1): port j, ON in `on`, is the only strong link of a node
+    /// set that its release leaves joined to the rest by leaks alone (OFF
+    /// diodes and switches, resistors at or below the ports' largest g_off):
+    /// by KCL its current is those leaks' current and its ON state only pins
+    /// that island's otherwise undetermined potential. Conductance form only
+    /// (D10: an ideal port's island takes the centre of its interval).
+    template <class MaskOf>
+    [[nodiscard]] bool pins_island(MaskOf&& mask_of, std::vector<char> on, std::size_t j) const {
+        if (ideal(j)) return false;
+        Real g_leak = Real{0};
+        for (const auto& p : ports_) g_leak = std::max(g_leak, p.g_off);
+        auto on_island = [&](const std::vector<char>& m) {
+            for (const auto& isl : events::find_islands(graph_, pool_, mask_of(m), g_leak))
+                for (const Index n : {nodes_[j].first, nodes_[j].second})
+                    if (n >= 0 && n < static_cast<Index>(isl.in.size()) && isl.in[n]) return true;
+            return false;
+        };
+        if (on_island(on)) return false;
+        on[j] = 0;
+        return on_island(on);
+    }
     [[nodiscard]] Size solves() const noexcept { return solves_; }
     /// Islands corrected so far (one per island and port problem).
     [[nodiscard]] Size island_corrections() const noexcept { return fixes_; }
@@ -478,7 +500,22 @@ template <class MaskOf>
         cache.solve_at(mask_of(on), for_dt, b_extra, xj);
         return judge_mode(diodes, on, xj, sc, sel.tol);
     };
-    return sel.select(ports.ports(), prev_on, port_at, h_site, sc, judge);
+    // F9: the release is judged with the floating islands' KCL imposed (the
+    // released mode holds an island whose common mode a bare factor rounds)
+    auto releasable = [&](const std::vector<char>& on, std::size_t j) {
+        if (!ports.pins_island(mask_of, on, j)) return false;
+        std::vector<char> off = on;
+        off[j] = 0;
+        const auto m = mask_of(off);
+        cache.solve_at(m, for_dt, b_extra, xj);
+        if (ports.has_islands(m)) ports.correct(m, for_dt, b_extra, xj);
+        return judge_mode(diodes, off, xj, sc, sel.tol) == 1;
+    };
+    return sel.select(ports.ports(), prev_on, port_at, h_site, sc, judge,
+                      [](const std::vector<char>&, const std::vector<char>&) {
+                          return std::numeric_limits<Real>::infinity();
+                      },
+                      releasable);
 }
 
 }  // namespace pulsim::pwl
