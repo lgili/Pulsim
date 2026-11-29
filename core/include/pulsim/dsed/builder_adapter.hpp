@@ -992,15 +992,127 @@ public:
         reinit_log_.push_back(std::move(rec));
     }
 
+    /// An event's slow-manifold projection that collapsed a fast mode carrying a real
+    /// state (F-5-10: an inductor current interrupted into a switch's g_off, τ = L·g_off
+    /// far below any step): the same impulse record as the fixed engine's restart rule.
+    /// Kind by the moved states ("cut_set": inductors, "capacitor_loop": capacitors,
+    /// "mixed"); devices: the switches / diodes whose state differs from `from` (the
+    /// mask x was integrated in); dW = W(x0) − W(x), W = ½xᵀWx (the mode's energy
+    /// weight, else diag(C, L)): the energy the collapsed transient dissipated, so the
+    /// run's ledger closes with it; lambda: the largest-energy moved state's mass·(x − x0)
+    /// (V·s or C; shortcut: one state's, exact for a single-state cut or loop).
+    /// Significant: a state moved by more than 1e-3 of max(|x0_i|, the circuit's scale
+    /// of its kind) -- a DCM diode's located-zero residue (µA of an A-scale circuit) is
+    /// no interruption and writes none. Rounds of one event that project the previous
+    /// round's result add to its record; a round restarted from another state at that
+    /// instant replaces it (its earlier rounds are not physics).
+    void record_event_projection(Real t, const Vector& x0, const Vector& x, const MaskT& from) {
+        if (x0.size() != x.size()) return;
+        if (x0 == x) {   // the common identity projection: nothing moved (still closes a restarted round)
+            if (proj_rec_open_) {
+                const bool restart = proj_rec_idx_ + 1 == proj_log_.size() && proj_log_.back().t == t
+                                     && !(x0 == proj_rec_xout_);
+                if (restart) proj_log_.pop_back();
+                proj_rec_open_ = !restart && proj_log_.size() && proj_log_.back().t == t;
+            }
+            return;
+        }
+        ensure_current_resolved_();
+        const LTIEntry& e = *current_entry_;
+        const auto n = x.size();
+        const auto sc = port_scale_state(x0);
+        ReinitRecord rec;
+        rec.t = t;
+        bool caps = false, inds = false;
+        Real best = -1;
+        for (Index i = 0; i < n; ++i) {
+            const bool cap = static_cast<Size>(i) < e.state_is_cap.size() && e.state_is_cap[static_cast<Size>(i)];
+            const Real d = x[i] - x0[i];
+            if (!(std::abs(d) > Real{1e-3} * std::max(std::abs(x0[i]), cap ? sc.vscale : sc.iscale))) continue;
+            (cap ? caps : inds) = true;
+            rec.states.push_back(static_cast<Size>(i) < e.state_labels.size() ? e.state_labels[static_cast<Size>(i)]
+                                 : static_cast<Size>(i) < e.state_row_indices.size()
+                                     ? cache_.record_label_(e.state_row_indices[static_cast<Size>(i)])
+                                     : "x" + std::to_string(i));
+            const Real m = static_cast<Size>(i) < e.state_mass.size() ? e.state_mass[static_cast<Size>(i)] : Real{0};
+            if (m * d * d > best) { best = m * d * d; rec.lambda = m * d; }
+        }
+        const bool chain = proj_rec_open_ && proj_rec_idx_ + 1 == proj_log_.size()
+                           && proj_log_.back().t == t;
+        const bool restart = chain && !(x0 == proj_rec_xout_);
+        if (rec.states.empty()) {
+            if (restart) proj_log_.pop_back();   // a round restarted from the held state moved nothing
+            proj_rec_open_ = chain && !restart;
+            if (proj_rec_open_) proj_rec_xout_ = x;
+            return;
+        }
+        rec.kind = caps && !inds ? "capacitor_loop" : inds && !caps ? "cut_set" : "mixed";
+        Size k = 0;
+        for (Index b = 0; b < graph_.num_branches(); ++b) {
+            if (graph_.branch(b).kind != topology::BranchKind::Switch) continue;
+            if (k < from.size() && k < current_mask().size() && from.get(k) != current_mask().get(k))
+                rec.devices.emplace_back(graph_.branch_name(b));
+            ++k;
+        }
+        const auto W = [&](const Vector& y) {
+            if (e.energy_weight.rows() == n && e.energy_weight.cols() == n) return Real{0.5} * y.dot(e.energy_weight * y);
+            Real w = 0;
+            for (Index i = 0; i < n && static_cast<Size>(i) < e.state_mass.size(); ++i)
+                w += Real{0.5} * e.state_mass[static_cast<Size>(i)] * y[i] * y[i];
+            return w;
+        };
+        rec.dW = W(x0) - W(x);
+        rec.projection_gap = (x - x0).cwiseAbs().maxCoeff();
+        if (chain) {
+            ReinitRecord& last = proj_log_.back();
+            if (!restart) {   // the next round of the same event: one record
+                last.dW += rec.dW;
+                last.lambda += rec.lambda;
+                last.projection_gap = std::max(last.projection_gap, rec.projection_gap);
+                for (auto& s : rec.states)
+                    if (std::find(last.states.begin(), last.states.end(), s) == last.states.end())
+                        last.states.push_back(std::move(s));
+                for (auto& s : rec.devices)
+                    if (std::find(last.devices.begin(), last.devices.end(), s) == last.devices.end())
+                        last.devices.push_back(std::move(s));
+                if (last.kind != rec.kind) last.kind = "mixed";
+            } else {
+                last = std::move(rec);
+            }
+        } else {
+            proj_log_.push_back(std::move(rec));
+        }
+        proj_rec_open_ = true;
+        proj_rec_idx_ = proj_log_.size() - 1;
+        proj_rec_xout_ = x;
+    }
+
+    /// A new event's decision: its projection rounds start a record of their own.
+    void close_event_projection() noexcept { proj_rec_open_ = false; }
+
     /// Records so far, and dropping those of a projection the scheduler
     /// undid (it restored the pre-event state and projects again).
     [[nodiscard]] std::size_t reinit_log_size() const noexcept { return reinit_log_.size(); }
     [[nodiscard]] const std::vector<ReinitRecord>& reinit_log() const noexcept { return reinit_log_; }
-    void truncate_reinit_log(std::size_t n) { if (n < reinit_log_.size()) reinit_log_.resize(n); }
+    void truncate_reinit_log(std::size_t n) {
+        if (n < reinit_log_.size()) reinit_log_.resize(n);
+    }
 
     /// The run's records, handed over (the log starts empty again).
     [[nodiscard]] std::vector<ReinitRecord> take_reinit_log() {
-        return std::exchange(reinit_log_, {});
+        // the projection records apart (their own log: the settle reads reinit_log_'s
+        // size as "this round wrote a dependent-state jump"), merged by time
+        proj_rec_open_ = false;
+        std::vector<ReinitRecord> out = std::exchange(reinit_log_, {});
+        if (!proj_log_.empty()) {
+            const auto mid = static_cast<std::ptrdiff_t>(out.size());
+            out.insert(out.end(), std::make_move_iterator(proj_log_.begin()),
+                       std::make_move_iterator(proj_log_.end()));
+            proj_log_.clear();
+            std::inplace_merge(out.begin(), out.begin() + mid, out.end(),
+                               [](const ReinitRecord& a, const ReinitRecord& b) { return a.t < b.t; });
+        }
+        return out;
     }
 
     /// D5 — builder initial conditions (`c0=` / `i0=` / set_initial,
@@ -2177,6 +2289,10 @@ private:
     mutable step::SourceAccumulator src_acc_{pool_, graph_};
     pwl::PwlStateSpaceCache&  cache_;
     std::vector<ReinitRecord> reinit_log_;
+    std::vector<ReinitRecord> proj_log_;   // record_event_projection's records
+    bool proj_rec_open_ = false;        // record_event_projection: its last record, extendable
+    std::size_t proj_rec_idx_ = 0;
+    Vector proj_rec_xout_;
     std::function<Vector(Real)> b_extra_fn_;
     bool refuse_implicit_ = false;     // 13.2: refuse a tier-3 segment
     bool                       has_dynamic_sources_;

@@ -319,7 +319,11 @@ steps after the entry), and an impulsive entry is recorded in
 `res.reinit_records` (`on_impulse='error'` refuses it with
 `feature='impulse'`; on `dsed` a jump is recorded only above 1e-9 of the
 circuit's current or voltage scale, so a tiny cut in a circuit with a
-very large current scale is projected without a record); on `pwl` without the rule, and on `trbdf2` with a
+very large current scale is projected without a record; a conductance-form
+switch that cuts an inductor current into its g_off, whose L·g_off transient the
+exact engine's event projection settles at the event, writes the same `cut_set`
+record with the energy the projection removed, when it moves a state by more than
+1e-3 of its scale); on `pwl` without the rule, and on `trbdf2` with a
 Coss, Lauritzen, IGBT-tail, PMSM or saturable-inductor history, it is
 refused with `feature='dependent_states'`; a node bounded only by open ideal elements with
 `g_off = 0` is refused with `feature='floating_node'`, a loop of closed
