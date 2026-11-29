@@ -64,6 +64,7 @@ namespace pulsim::events {
 
 enum class Kind : std::uint8_t {         // also the order at one instant
     OutputSample = 0, ControlTick = 1, GateEdge = 2, SourceBreakpoint = 3, EndOfRun = 4 };
+// (as built: OutputSample = 6, after Monitor = 5 — D9 and DECISIONS 18)
 
 struct TimeEvent { Real t; Kind kind; std::uint32_t source; std::uint64_t ordinal; };
 
@@ -116,7 +117,8 @@ public:
 At an instant `t` with pending events, in this order:
 
 1. `OutputSample`: record `x(t⁻)` under the mask that produced it (the
-   left limit).
+   left limit). *Superseded by D9 (DECISIONS 18): samples are last at an
+   instant; the left-limit row of an event is the recorder's (step 6).*
 2. `ControlTick`: every handler whose rate fires at `t`, in
    registration order, reads `x(t)` and may write duty registers and
    source terms. Handlers of different rates never see each other's

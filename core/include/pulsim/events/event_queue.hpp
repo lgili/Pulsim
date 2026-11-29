@@ -40,9 +40,9 @@
 
 namespace pulsim::events {
 
-/// Kind of a time event; also the order of events at one instant (D2).
+/// Kind of a time event; also the order of events at one instant (D2, D9).
+/// The values are the order; 0 is unused since OutputSample moved last.
 enum class Kind : std::uint8_t {
-    OutputSample = 0,
     ControlTick = 1,
     GateEdge = 2,
     SourceBreakpoint = 3,
@@ -50,8 +50,13 @@ enum class Kind : std::uint8_t {
     /// A tick that only READS (pulsim.control.Monitor): registered with
     /// lands = false, so its instants never end a step; engines call it at
     /// the first accepted step at or after each instant and never let it
-    /// re-sample a gate or cap a step. Last at an instant.
+    /// re-sample a gate or cap a step. After every kind but samples.
     Monitor = 5,
+    /// An output sample (D9): the lowest priority at an instant, so it
+    /// reads the state after every tick, edge and breakpoint there. It
+    /// changes no mode and arms no restart; register it with lands = false
+    /// unless the engine must step onto it.
+    OutputSample = 6,
 };
 
 /// F-T-2, one rule for every engine that asks a time-event oracle (the event
@@ -80,7 +85,7 @@ inline Real require_after(Real t, Real e, Kind k) {
 [[nodiscard]] constexpr std::uint32_t kind_bit(Kind k) noexcept {
     return std::uint32_t{1} << static_cast<unsigned>(k);
 }
-inline constexpr std::uint32_t kAllKinds = 0x3Fu;
+inline constexpr std::uint32_t kAllKinds = 0x7Eu;
 
 struct TimeEvent {
     Real t;
