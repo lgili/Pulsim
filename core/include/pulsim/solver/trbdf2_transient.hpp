@@ -110,6 +110,7 @@
 #include "pulsim/solver/step/controllers.hpp"
 #include "pulsim/solver/step/esdirk43.hpp"
 #include "pulsim/solver/step/integrators.hpp"
+#include "pulsim/solver/step/outer_loop.hpp"
 #include "pulsim/solver/step/sensitivity.hpp"
 #include "pulsim/solver/step/source_accumulator.hpp"
 #include "pulsim/solver/step/stepper.hpp"
@@ -3188,6 +3189,17 @@ inline SimulationResult run_transient_trbdf2(
         auto tb_poll = [&]() PULSIM_STEP_PHASE {
             return !(should_continue && !should_continue());
         };
+        // The outer loop (14.1 slice S1, DECISIONS 29): a segment ends at an
+        // attempt after which a tick or a monitor is due (implied by each of
+        // fire_due_ticks' and fire_due_monitors' guards, which stay); the
+        // next attempt's begin takes the instant.
+        bool seg_instant = false;
+        auto seg_arm = [&]() PULSIM_STEP_PHASE { seg_instant = true; };
+        auto seg_at_instant = [&]() PULSIM_STEP_PHASE {
+            return t >= queue.next_of_any(events::kind_bit(events::Kind::ControlTick)
+                                          | events::kind_bit(events::Kind::Monitor))
+                            - h_min;
+        };
         // begin: the attempt count, the grind refusal, ticks and monitors, the
         // gates at the step start, the controller's caps, the step-boundary settle
         auto tb_begin = [&]() PULSIM_STEP_PHASE {
@@ -3210,8 +3222,12 @@ inline SimulationResult run_transient_trbdf2(
 
             // ---- controller tick: fire AT the scheduled instant,
             //      before this step's mask is sampled ----
-            fire_due_ticks();
-            fire_due_monitors();
+            // The outer loop's instant (step::run_segments, seg_at_instant)
+            if (seg_instant) {
+                seg_instant = false;
+                fire_due_ticks();
+                fire_due_monitors();
+            }
 
             // Shortly after the chatter guard gave up, the LTE may not
             // walk h below h_chatter: under all-OFF bridge bits a 1 mH
@@ -5132,12 +5148,13 @@ inline SimulationResult run_transient_trbdf2(
                 };
                 auto ebody = step::phase_body(tb_poll, tw_begin, tb_clamp, ed_take_p,
                                               ed_error_p, ed_after_p, ed_commit_p, tw_on_step);
-                (void)step::run<step::Esdirk43>(clock, ebody);
+                (void)step::run_segments<step::Esdirk43>(clock, ebody, seg_at_instant,
+                                                         seg_arm);
                 return;
             }
             auto body = step::phase_body(tb_poll, tw_begin, tb_clamp, tb_take, tb_error,
                                          tb_after, tb_commit, tw_on_step);
-            (void)step::run<step::TrBdf2>(clock, body);
+            (void)step::run_segments<step::TrBdf2>(clock, body, seg_at_instant, seg_arm);
         };
         run_twin();
         if (sens.on()) sens.finish(t, x);
