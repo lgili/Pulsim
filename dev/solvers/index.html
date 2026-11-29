@@ -2804,18 +2804,28 @@ promise does not cover) and not as a ramp to the next sample. The
 projected at each event: modes whose time constant is below 1e-6 of the
 run's resolved time scale are settled at the event instant (the rule-off
 run lets them decay; a diode turn-off's ~1 ns mode read 0.31 V apart for
-a few ns). Every projection is recorded in <code>diagnostics['output_grid']</code>:
-<code>n_projections</code>, <code>projection_max_by_column</code> (per stored column the largest
-amplitude a projection moved it by) and <code>projections</code> (the first 1000:
-instant <code>t</code>, largest <code>amplitude</code>, its <code>column</code>, the cluster's slowest time
-constant <code>tau</code>). Recorders on such a run read a window's min / max inside
+a few ns). Every projection is recorded in <code>diagnostics['output_grid']</code>
+(and, rule on or off, in <code>diagnostics['event_projections']</code>, the same
+keys; without the rule the cut is <code>dt_max / 100</code>):
+<code>n_projections</code>, <code>capped</code> (more projections than the 1000 records kept),
+<code>projection_max_by_column</code> (per stored column the largest amplitude a
+projection moved it by) and <code>projections</code> (the first 1000: instant <code>t</code>,
+largest <code>amplitude</code>, its <code>column</code>, the cluster's slowest time constant
+<code>tau</code>). Without the rule the record is read from the state alone (no
+recovery, so no extra source or <code>b_extra_fn</code> evaluation): <code>amplitude</code> is
+the largest state move, <code>column</code> is None and <code>projection_max_by_column</code>
+is zero. Recorders on such a run read a window's min / max inside
 each exact step from its closed form where one exists (a constant plus one
 damped sinusoid or at most two real exponentials); elsewhere the step ends
 are kept and counted (<code>res.recorder_feed['closed_form']['n_extrema_ends']</code>). Where the
 4096-sample cap per interval, a mode without a diagonalising basis, or
 the run's 2e6-sample budget suspends the promise, the diagnostics say
 so and the run warns. <code>benchmarks/tools/output_rule_referee.py</code> checks
-the promise on the benchmark set.</p>
+the promise on the benchmark set. It reads each stored line against a
+rule-off reference run, and beside that the reference's own chord between
+the line's two instants (which a sub-fs offset of the two runs' events does
+not move); a unit passes only when both readings are within the promise,
+and one where they disagree is reported as <code>inside_band</code>, not as a pass.</p>
 
 
 
