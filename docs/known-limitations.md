@@ -65,10 +65,11 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   `split_snap`.
 
 * **Restart rule with branch-form diodes** (`discontinuity_restart=True`,
-  `form='branch'`, default mode selection): on the single-phase diode bridge
-  a last-bit change of C, R or the source amplitude moves the output by
-  4.55e-5 V (the number of cuts, 5 to 8, changes with it); the conductance
-  form and `mode_selection='auto'` stay within 2.5e-11 V. Expected failure in
+  `form='branch'`, `mode_selection='legacy'`, the pre-release default mode
+  selection): on the single-phase diode bridge a last-bit change of C, R or
+  the source amplitude moves the output by 4.55e-5 V (the number of cuts, 5
+  to 8, changes with it); this release's default `mode_selection='auto'` and
+  the conductance form stay within 2.5e-11 V. Expected failure in
   `test_restart_rule_alone_last_bit_sweep_gives_one_bridge_voltage`; not
   diagnosed.
 

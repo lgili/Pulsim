@@ -478,13 +478,15 @@ F = [
      "windows are the same size; this branch's output_grid dict (built in C++, _output_grid_dict) holds the same "
      "per-projection dicts the integration line builds in Python, and the lazy event_projections is not read by the "
      "referee, so it is not a plain extra copy; the 45 MB is not located (candidates: this branch's simulate() route "
-     "for the rule-off windows)"),
+     "for the rule-off windows); R19 (f05ae370 merged, the new referee): 201.1 MB vs intf05a 155.7 MB (18 windows, "
+     "largest 24.3 MB, ratio 0.9955495667 on both)"),
     ("F-Z-23", "D", "R", "ll13_active_clamp_forward on trbdf2 at rtol 1e-10 to 100 us aborts at the 2 us edge under the release defaults (the pre-release profile runs it) [owner: trbdf2 line]",
      ".scratch/triage13/ll13.py table (v1 YAML, case.run('trbdf2', rtol=1e-10, atol=1e-14), t_end 100 us)",
      "the run completes (it does under next_defaults.legacy(): 45800 samples)",
      "not run on this branch before (R16 left the 100 us / 1e-10 run out)",
      "SimulationAborted: Newton failed at t = 0.000002 with h at h_min, worst at node sec; the other 17 runs of the table "
-     "complete; R18 (32bbec24 merged): the same (release 17/18, ||dx|| 1.3e-7 at node sec; legacy 18/18, 45800 samples)"),
+     "complete; R18 (32bbec24 merged): the same (release 17/18, ||dx|| 1.3e-7 at node sec; legacy 18/18, 45800 samples); "
+     "R19 (f05ae370 merged): the same (release 17/18, ||dx|| 1.315e-7 at node sec; legacy 18/18, 45800 samples)"),
     ("F-Z-24", "A", "W", "with branch-form diodes and the split (the release defaults) the right-limit row of a located DCM turn-off violates the diode's OFF law by up to 8.6e-8 A, and nothing counts it [owner: restart line, the split]",
      "test_restart_right_limit::test_branch_form_dcm_turn_off_right_limit_obeys_the_off_law (buck_dcm v1 YAML on pwl, "
      "with_event_limits right-limit rows where the switch is off and D1 is off); .scratch/triage14/bf_check.py (also "
@@ -495,11 +497,31 @@ F = [
      "buck_dcm: max |i_D - g_off v_D| 8.63e-8 A at split_snap 1e-6 (34 natural turn-offs, 31 cuts, unmoved 0, fallbacks "
      "0), 1.19e-8 A at 0.01 (unmoved 30, fallbacks 0); KCL at sw holds (2e-20 A); i_L(t+) = 2.4e-5 A = the switch's "
      "g_off x 24 V (physical). diode_half_wave_rl_load: 4.0e-23 A at 1e-6, 2.53e-10 A at 0.01 (unmoved 0, fallbacks 0)"),
+    ("F-Z-25", "A", "W", "with branch-form diodes and mode_selection='legacy' (not the release default) a last-bit change moves the single-phase bridge 4.55e-5 V under the restart rule alone; the number of cuts (5 to 8) follows the last bit [owner: restart line]",
+     "test_mode_pwl::test_restart_rule_alone_last_bit_sweep_gives_one_bridge_voltage[bridge1_vf0-settle-branch] (non-strict); "
+     ".scratch/triage15/bridge.py <tree> branch legacy",
+     "one waveform to rounding (8.88e-11 V)",
+     "the integration line's open item (f05ae370 notes, expected failure there); not measured on this branch before",
+     "4.55e-5 V; base run 3 piece-1 flips kept, 7 cuts; over the sweep flips kept 1..5, cuts 5..8. The release default "
+     "(branch, 'auto') and the conductance form with any mode selection: 2.32e-11 .. 2.49e-11 V"),
 ]
 
 # Closed by a fix merged into the release branch: id -> where and the measured result.
 # A closed finding leaves the open tables and is listed under "Closed".
 FIXED = {
+    "F-Z-24": "integration line f05ae370 (the event row of a located turn-off reads the OFF law, either device form; merged "
+              "R19): buck_dcm, 34 natural turn-offs, OFF law 0 A at split_snap 1e-6 and 0.01, both forms (KCL 2e-20 / 1e-20 A; "
+              "unmoved 0, fallbacks 0); diode_half_wave_rl_load 3.9e-23 A (branch) / 0 A (conductance) at both snaps; the "
+              "strict xfail XPASSed in run18 and was removed; .scratch/triage15/bf_check.py",
+    "F-Z-20": "integration line f05ae370 (under 'auto' a conducting diode crossing within the snap of a located one is located "
+              "with it; merged R19): release defaults (branch form, 'auto'): 0 piece-1 flips kept, 4 cuts, 2.32e-11 V over "
+              "the ulp sweep (bound 8.88e-11); conductance form, any mode selection: 2.32e-11 / 2.49e-11 V. The R17/R18 "
+              "'both device forms' numbers were conductance-form runs (the branch_form() helper passed calls with extra "
+              "arguments through, and the bridge builder names form='conductance'); .scratch/triage15/bridge.py. Branch form "
+              "with mode_selection='legacy' (not a release default) is F-Z-25",
+    "F-Z-21": "accepted (owner-delegated, flyback cell only, 2026-11-29): flyback_converter pwl event_hits refrozen 2999 -> "
+              "3098 with event_refactors 200 -> 0 (total event solves 3199 -> 3098); the same on the integration build "
+              "intf05a under the release profile; removed from counters.SKIP (hard_switched_rc closed R18)",
     "F-Z-2": "accepted and declared (owner-delegated decision 2026-11-28, release branch only): the split's cost refrozen "
              "in perf_counters.yaml with a comment block and a CHANGELOG entry 'Cost of event splitting': event_refactors "
              "75 / 249 / 56 (no split) -> 144 / 693 / 151 over 19 / 79 / 19 split steps (7.6 / 8.8 / 7.9 per split step), "
