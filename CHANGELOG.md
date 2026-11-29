@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed-step restart: a located diode turn-off no longer depends on the last bit of a component value
+
+With `discontinuity_restart=True` (with it off nothing changes):
+- On a single-phase diode bridge, moving C or the source amplitude by one unit in the last place moved the output by 1.5e-5 V. At a located turn-off, the first piece's settle could take two or three solves depending on law voltages of ±1e-14 V. Only the two-solve outcome was forced to stay in the first stage's mode. The three-solve outcome kept the flips and left -1.3e-5 V at the edge, against +2.2e-6 V for the forced outcome (truth: a dt/100 run). Now every mode the settle solves is recorded, and the stage is forced whenever every diode it moved is one the locator found crossing, however many solves it took. A real flip of another diode inside the piece is still kept and counted (`restart_piece1_flips_kept`).
+- The second piece starts on the crossing. There, a located diode that the first stage turns back on within the event noise band, and that the second stage turns off again, now keeps the SDIRK second stage. The backward-Euler re-take used to break a second tie there (1.4e-7 V between the two outcomes). A re-conduction above the band still gets the re-take. Over ±1, 2 and 4 ulp of C, R and the source amplitude, the bridge now moves by 2.5e-11 V (`test_restart_rule_alone_last_bit_sweep_gives_one_bridge_voltage`, also run on a three-phase rectifier).
+- With the split, the ramp-end probe is no longer armed on a circuit with no PWL diode, no Newton device or stateful history, no `b_extra_fn` and no pulse, PWM or current-waveform source. In such a circuit a state's rate can only jump at a landed event, so a ramp cannot end inside a piece. `hard_switched_rc` is byte-identical and is back to 123 cached solves with 0 refactorisations (it was 118 / 10: a solve at 2ε and back at each gate edge).
+
 ### Fixed-step split: the event row is the state the run continues from; unmoved crossings are counted
 
 With `discontinuity_restart=True, enable_substep_state_correction=True` (with either option off nothing changes):
