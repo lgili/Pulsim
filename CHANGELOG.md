@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### `sweep` / `monte_carlo` with `backend="process"`: no worker outlives a raising call
+
+When a job raised a propagating error (e.g. `RetiredDeviceError`, `UnsupportedError`) or the call was interrupted, the process pool was shut down without waiting: its worker processes and pool thread kept running after the call had raised. On Python 3.10 (seen on macOS) the pool thread could then deadlock while the abandoned executor was garbage-collected, and the interpreter hung at exit after the program had finished. The call now cancels the queued jobs and waits for the running ones before it raises; results and the errors raised are unchanged.
+
 ### Fixed-step restart under `mode_selection='auto'`: a located turn-off no longer depends on the last bit
 
 With `discontinuity_restart=True` and `mode_selection='auto'` (or `'lcp'`; the default mode selection is unchanged):
