@@ -2485,6 +2485,12 @@ The numbers are in the <code>Known limitations</code> part of the 2.1.0 entry of
   <code>"restart_crossing_unmoved_t"</code> (None when there is none). A row that is not a pure located
   turn-off (another diode flipping, a gate edge at the same instant) is
   solved in its decided mode and counted in <code>n_right_limit_fallbacks</code>.
+  The pinned inductor is found by size, not topology: one the move takes
+  halfway to zero, or, when none is, the one whose move is nearest the
+  diode's leftover current (within half of it; an inductor a leakage holds
+  off zero, as on the DCM buck). When exactly one is pinned it is moved by
+  the leftover itself, so the right-limit row reads the OFF law to
+  round-off; two or more are each moved by their own slope.
   Transmission-line and other line histories are not moved either. Two
   turn-offs inside one snap share one shift (the larger signal's); the
   other keeps at most its slope times the gap between the crossings. A
@@ -2492,6 +2498,15 @@ The numbers are in the <code>Known limitations</code> part of the 2.1.0 entry of
   overshoot: the 24 V DCM buck stores V(sw) = 26.48 V 2 ns after a
   turn-off (<code>trbdf2</code> at <code>rtol=1e-10</code> stays at 24.0 V), at every
   <code>split_snap</code>.</p>
+</li>
+<li>
+<p><strong>Restart rule with branch-form diodes</strong> (<code>discontinuity_restart=True</code>,
+  <code>form='branch'</code>, default mode selection): on the single-phase diode bridge
+  a last-bit change of C, R or the source amplitude moves the output by
+  4.55e-5 V (the number of cuts, 5 to 8, changes with it); the conductance
+  form and <code>mode_selection='auto'</code> stay within 2.5e-11 V. Expected failure in
+  <code>test_restart_rule_alone_last_bit_sweep_gives_one_bridge_voltage</code>; not
+  diagnosed.</p>
 </li>
 <li>
 <p><strong>Restart rule</strong> (<code>discontinuity_restart=True</code>): the ideal-switch
@@ -3319,7 +3334,11 @@ steps after the entry), and an impulsive entry is recorded in
 <code>res.reinit_records</code> (<code>on_impulse='error'</code> refuses it with
 <code>feature='impulse'</code>; on <code>dsed</code> a jump is recorded only above 1e-9 of the
 circuit's current or voltage scale, so a tiny cut in a circuit with a
-very large current scale is projected without a record); on <code>pwl</code> without the rule, and on <code>trbdf2</code> with a
+very large current scale is projected without a record; a conductance-form
+switch that cuts an inductor current into its g_off, whose L·g_off transient the
+exact engine's event projection settles at the event, writes the same <code>cut_set</code>
+record with the energy the projection removed, when it moves a state by more than
+1e-3 of its scale); on <code>pwl</code> without the rule, and on <code>trbdf2</code> with a
 Coss, Lauritzen, IGBT-tail, PMSM or saturable-inductor history, it is
 refused with <code>feature='dependent_states'</code>; a node bounded only by open ideal elements with
 <code>g_off = 0</code> is refused with <code>feature='floating_node'</code>, a loop of closed

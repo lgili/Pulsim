@@ -2231,6 +2231,11 @@ recognises. Common fields:</p>
 <td>every device</td>
 </tr>
 <tr>
+<td><code>t_i_peak</code></td>
+<td>float [s]</td>
+<td>every device: the instant of <code>i_peak</code></td>
+</tr>
+<tr>
 <td><code>P_avg</code>, <code>E_total</code></td>
 <td>float</td>
 <td>resistor / diode / switch</td>
@@ -2257,6 +2262,15 @@ recognises. Common fields:</p>
 exponential law at the recorded <code>v_D</code> (the parameters are kept on the
 builder when the diode is added); <code>result.i()</code> returns the same current.
 Against a 1 mOhm sense resistor in series it agrees to 3e-12 A.</p>
+<p><strong>A peak is taken over the stored rows AND the event limits.</strong> A row
+stored at an event is its left limit; when the right limit is larger (a
+diode turning on into the DC-link capacitor) that right limit is the
+peak, so <code>i_peak</code> can exceed the largest stored row. On a 325 V bridge
+rectifier with <code>engine='exact'</code>, <code>BR__D1</code> reports <code>i_peak = 466.66420 A</code>
+at <code>t_i_peak = 1.37117804e-05 s</code>, an event instant, while the largest
+stored row of <code>res.i("BR__D1")</code> is 254 A. The value is attained:
+<code>pulsim.with_event_limits(res)</code> holds it one ulp after <code>t_i_peak</code>. An
+inductor's <code>B_peak</code> carries <code>t_B_peak</code>, taken over its stored rows only.</p>
 <h3 id="steady-state-t_from-t_to">Steady state: <code>t_from</code> / <code>t_to</code><a class="headerlink" href="#steady-state-t_from-t_to" title="Permanent link">&para;</a></h3>
 <p>Every figure covers the whole run, start-up included, unless you pass a
 window in seconds (both <code>device_loss_summary</code> and
@@ -2326,6 +2340,17 @@ DSED result keeps that error (first order in the step); read the summary,
 or start each step from the right limit. A step whose two ends carry
 different conductances (a fixed-step or TR-BDF2 commutation step, which
 has no stored right limit) keeps the trapezoid of its two end powers.</p>
+<div class="admonition warning">
+<p class="admonition-title">A plain trapezoid over the stored rows reads a jump as a ramp</p>
+<p>Every engine stores the LEFT limit at an event, so averaging or
+integrating <code>res.states</code> / <code>res.i(...)</code> / <code>res.v(...)</code> with a plain
+trapezoid across an event draws the jump as a ramp to the next stored
+row. Measured on a bridge rectifier's window-average diode current:
+−0.21 % on <code>engine='exact'</code>, +0.19 % on the fixed engine. The right
+ways are the recorders, <code>device_loss_summary</code>, or a trapezoid over
+<code>pulsim.with_event_limits(res)</code> (<code>with_right_limits(with_inner_events(res))</code>),
+which agrees with the summary to 3e-13.</p>
+</div>
 <p>With <code>store_every &gt; 1</code> a recorded row is the mask of the LAST solve
 before the sample, not of the whole stored interval, so duties and
 integrals alias on a decimated grid (a buck switch's duty read 0.554
