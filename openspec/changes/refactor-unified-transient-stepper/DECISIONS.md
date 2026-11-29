@@ -1356,6 +1356,6 @@ says where the implementation departs from them or what it settled.
     registers nothing and tests one bool where it computed a modulo. The
     V0 overload (no history, the cache-only entry point) keeps its modulo.
     No number moves: pwl 399/399 and TR-BDF2 380/380 identical, 585
-    YAMLs, every `simulate()` of the 27 test files that use `store_every`
-    identical (1238/1238 calls); LTO cost on `buck_pwl` / `vsi_pwl` within
+    YAMLs, every `simulate()` of the test files that use `store_every`
+    (the long-stress file aside) identical (1238/1238 calls); LTO cost on `buck_pwl` / `vsi_pwl` within
     the instrument's repeat spread (`.scratch/s14c/fin_summary.txt`).
