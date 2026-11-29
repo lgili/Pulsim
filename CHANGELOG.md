@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed-step restart under `mode_selection='auto'`: a located turn-off no longer depends on the last bit
+
+With `discontinuity_restart=True` and `mode_selection='auto'` (or `'lcp'`; the default mode selection is unchanged):
+- On the single-phase diode bridge, a last-bit change of C, R or the source amplitude moved the output by 1.53e-5 V. The two diodes of a bridge pair cross at one instant; the complementarity selector's mode for the uncut step turned off one of them or both, decided at round-off, and the cut located only the ones it turned off. Piece 1 then either forced its stage 2 (both located) or kept the other diode's flip as a real one. A conducting diode the selected mode left on, whose own crossing falls within the snap of a located one, is now located with it. Over ±1, 2 and 4 ulp the bridge moves by 2.3e-11 V (bound 8.9e-11 V), either device form; the three-phase rectifier by 8e-12 V.
+- Piece 1's forcing under the selector no longer requires exactly two solves: it is decided from stage 1's bits and the selected mode's (the selector takes one or two solves, so the outcome is the same).
+- Not fixed: with branch-form diodes and the default mode selection, the same sweep moves the single-phase bridge by 4.55e-5 V (the number of cuts changes with the last bit); expected failure, not diagnosed.
+
 ### Fixed-step split: a located turn-off's event row reads the OFF law, either device form
 
 With `discontinuity_restart=True, enable_substep_state_correction=True` (with either option off nothing changes), conductance or branch form alike:

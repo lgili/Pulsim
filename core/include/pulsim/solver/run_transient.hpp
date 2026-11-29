@@ -4383,6 +4383,20 @@ inline SimulationResult run_transient(
                 cross_scratch[j] = interp_commutation_time(t1, t2, s1, s2);
                 t_c = std::min(t_c, cross_scratch[j]);
             }
+            // 'lcp': a bridge pair crosses at one instant, and the selector's mode
+            // turns off one diode of it or both, decided at round-off (F-Z-20 under
+            // mode_selection='auto': the cut located D2 alone or D2 and D3, and piece
+            // 1 then kept D3's flip or forced it: 1.53e-5 V over a last-bit sweep).
+            // A conducting diode the mode left ON whose own chord falls within the
+            // snap of a moved one's crosses with it: located too. The settle's
+            // turns both off, unchanged.
+            for (Size j = 0; opts.mode_selection == 2 && t_c < t2 && j < ents.size(); ++j) {
+                if (!pre[j] || pre[j] != post[j] || (also && pre[j] != (*also)[j])) continue;
+                const Real s1 = sig(j, x_a), s2 = sig(j, rs_cut.x_end);
+                if (!(s1 > Real{0} && s2 < Real{0})) continue;
+                const Real tj = interp_commutation_time(t1, t2, s1, s2);
+                if (std::abs(tj - t_c) < snap) cross_scratch[j] = tj;
+            }
             if (!(t_c < t2)) return nan;
             auto signal = [&](const Vector& xv) {
                 Real s = 0;
@@ -4637,9 +4651,11 @@ inline SimulationResult run_transient(
             // (the overshoot re-take below decides it).
             bool piece1_roundoff = false;
             if (rs_cut.piece1 && has_diodes && iters_2 > 1) {
-                // (a solve the settle loop did not see, the LCP's: two solves only, as before)
+                // the LCP's site (no solve the settle loop saw): its input and output
+                // masks (stage 1's bits, the selected mode's) are the moves, whatever
+                // its solve count; a mixed record (some solves seen) is not forced
                 const bool seen = rs_cut.n_tracked == iters_2;
-                piece1_roundoff = (seen || iters_2 == 2) && last_solved_bits.size() == rs_bits.size();
+                piece1_roundoff = (seen || rs_cut.n_tracked == 0) && last_solved_bits.size() == rs_bits.size();
                 for (Size q = 0; piece1_roundoff && q < rs_bits.size(); ++q) {
                     const bool moved = rs_bits[q] != rs_bits2[q] || rs_bits[q] != last_solved_bits[q] ||
                                        (seen && rs_cut.moved[q]);
