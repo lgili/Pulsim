@@ -178,6 +178,33 @@ def test_rounding_fuzz_gives_one_mode_sequence(fam, mode, cfg, request):
         assert np.all(np.maximum(i[rows], i0[rows]) < 1e-6)
 
 
+def _ulps(v, k):
+    for _ in range(abs(k)):
+        v = float(np.nextafter(v, np.inf if k > 0 else -np.inf))
+    return v
+
+
+@pytest.mark.parametrize("fam", ["bridge1_vf0", "bridge3_cfilter"])
+def test_restart_rule_alone_last_bit_sweep_gives_one_bridge_voltage(fam):
+    """Under the restart rule alone a last-bit move of C, R or the source amplitude flipped two
+    decisions at a located turn-off (the single-phase bridge moved 1.54e-5 V): piece 1's forcing
+    counted its settle solves (2 or 3, itself decided by +-1e-14 V law voltages), and piece 2's
+    backward-Euler re-take broke a second tie. The sweep must give one answer to round-off growth:
+    one ulp of |p - n| per step over the run, n * eps * max|w| (8.9e-11 V; 2.5e-11 V measured)."""
+    f = B.FAMILIES[fam]
+
+    def run(kind, k):
+        parts = [(kd, *a[:3], _ulps(a[3], k), *a[4:]) if kd == kind else (kd, *a) for kd, *a in f.parts]
+        r = _sim(B.Family(f.name, parts, f.run).builder(0.0), 0.04, 1e-5, **RESTART)
+        assert r.counters["restart_piece1_flips_kept"] == 0
+        return np.asarray(r.v("p")) - np.asarray(r.v("n"))
+    w0 = run(None, 0)
+    bound = w0.size * np.finfo(float).eps * np.max(np.abs(w0))
+    for kind in ("C", "R", "Vsin"):
+        for k in (1, -1, 2, -2, 4, -4):
+            assert np.max(np.abs(run(kind, k) - w0)) <= bound, (kind, k)
+
+
 # ---- the dsed 'lcp' test list (task 6.2) on pwl; 6.4 hysteresis -----------------------------
 def test_lcp_buck_at_rest_stays_at_zero():
     b, _ = _buck()

@@ -431,10 +431,6 @@ def test_simultaneous_turn_offs_in_two_inductive_branches_stay_in_the_source_spa
     assert _twin_half_wave_rl_peak(l2_scale) <= 10.0 * (1 + 1e-6)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "known limitation (docs/known-limitations.md): D1's turn-off lands on the step end "
-    "(0.0101 s) and D2's 3.2 ns after it, inside the snap: the event row is not a pure "
-    "located turn-off, so it is solved without the move to the crossing and keeps the "
-    "locator's leftover current through 1/g_off (25.57 V, as before the fix)"))
+# the turn-off landed on the step end is moved to its crossing (the committed states)
 def test_a_turn_off_on_the_step_end_with_a_second_inside_the_snap_stays_in_the_span():
     assert _twin_half_wave_rl_peak(1.01) <= 10.0 * (1 + 1e-6)

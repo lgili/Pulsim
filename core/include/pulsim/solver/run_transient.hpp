@@ -965,11 +965,14 @@ inline SimulationResult run_transient(
     struct RlLoc {
         Real t = std::numeric_limits<Real>::quiet_NaN();
         bool vf0 = false, pure = false, at_b = false, off = false;
-        std::vector<bool> bits, pre;   // pre: the bits before the flip
-    } rl_loc;
-    // The states a located V_f = 0 turn-off moves to its crossing (at_crossing,
-    // move_to_crossing): linear C and uncoupled L only, whose slope is
-    // i_C/C, v_L/L. A coupled winding's di/dt is L⁻¹v over the coupling, a
+        bool moved = false;   // move_to_crossing moved it (split only): not a fallback
+        std::vector<bool> bits;
+    } rl_loc, rl_loc0;        // rl_loc0: restart_lined's copy (a discarded cut restores it)
+    Size cu_try = 0;          // the unmoved counters at a split step's start (dt retry)
+    Real cut_try = 0;
+    // The states a located V_f = 0 turn-off moves to its crossing
+    // (move_to_crossing): the uncoupled linear inductors the turn-off pins
+    // (slope v_L/L; a capacitor's rate is continuous there). A coupled winding's di/dt is L⁻¹v over the coupling, a
     // nonlinear C's or a saturable core's is its own law: such a circuit
     // moves none (a partial move breaks the states' consistency) and keeps
     // the locator's leftover, the pre-fix behaviour (|i| <= its slope·snap·dt).
@@ -981,12 +984,16 @@ inline SimulationResult run_transient(
         bool arm = false, vf0 = false;   // vf0: only V_f = 0, ungated diodes flip
         bool off = false;                // a turn-off among the cut's flips
         bool piece1 = false;             // run_restart is the cut's first piece
+        bool rest = false;               // run_restart is the cut's second piece (from the crossing)
+        bool track = false;              // piece 1's stage 2: record every solved mask's moves
+        std::vector<bool> moved;         // bits any solved mask moved off stage 1's (track)
+        Size n_tracked = 0;              // the solves it saw
         bool kink = false;               // the cut ends a ramp (consistent_start), not a diode's
         Size kink_k = 0;                 // that ramp's history entry
         Real kink_r = 0;                 // and its starting rate ẋ(0+)
         Real kink_s = 0;                 // and the value it comes to rest at
         Real t = std::numeric_limits<Real>::quiet_NaN();
-        std::vector<bool> bits, b0, lsb0, pre;   // pre: the bits before the cut's flips
+        std::vector<bool> bits, b0, lsb0, pre, live;   // pre: the bits before the cut's flips; live: scratch
         Vector x0, x_end;
         std::vector<Real> h0;
         pwl::StatefulHistories::Snapshot hs0;
@@ -2609,14 +2616,32 @@ inline SimulationResult run_transient(
                     const auto st_k = stamped_mask;
                     step::restore(history, hs, ip_hist, ip_hs);
                     x = ip_x1;
-                    accumulate_b_extra(t_from + eps, Real{2} * eps, true);
+                    // stage 1's b_extra with its history part for ε (the sources and
+                    // a b_extra_fn keep their t1 reading: one user call per solve
+                    // time, as stage_from). So the sources, b_extra and a line's
+                    // history are frozen at stage 1's time t1 = t_from + h_s, one stage
+                    // length (not ε) from the probe's own time: the rate r is off by
+                    // O(u̇·h_s/u) relative for a time-varying forcing u (zero for a
+                    // constant one); ip_x3f, which tot reads, is frozen the same way,
+                    // so θ = tot/r keeps one convention
+                    Vector hb_e;
+                    history.compute_b_extra_backward_euler(eps, hb_e);
+                    b_extra = ip_b - ip_h0 + hb_e;
+                    // the run's Newton round-off budget and counters are not the
+                    // probe's (a tiny-ε solve, as event_right_limit's)
+                    const auto nr_s = newton_roundoff_run;
+                    const auto nr_n = result.newton_roundoff_accepts;
+                    const auto nr_w = result.newton_roundoff_omega_max;
+                    const auto nr_r = result.newton_roundoff_row;
                     try {
                         run_event_iteration(t_from + eps, Real{2} * eps, true, true);
-                    } catch (const pwl::NewtonRoundoffBudgetExceeded&) {
-                        throw;
                     } catch (const std::runtime_error&) {
-                        all = false;
+                        all = false;   // (a budget too: the probe's, not the run's)
                     }
+                    newton_roundoff_run = nr_s;
+                    result.newton_roundoff_accepts = nr_n;
+                    result.newton_roundoff_omega_max = nr_w;
+                    result.newton_roundoff_row = nr_r;
                     for (Size k = 0; all && k < ne; ++k) {
                         if (ip_d[2 * k + 1] == Real{0}) continue;
                         const auto& e = ents[k];
@@ -3316,7 +3341,10 @@ inline SimulationResult run_transient(
                 // turn-off is counted: the locator's residual current goes
                 // through 1/g_off (a V_f > 0 turn-off, R2, or one beside a
                 // gate edge, R1); a turn-on at V_th > 0 is read as solved
-                count = rl_loc.off && !pure;
+                // A crossing move_to_crossing moved: its diode's own inductor has no
+                // leftover for 1/g_off to read, not counted here (an inductor it left
+                // in its snap band is counted unmoved instead)
+                count = rl_loc.off && !pure && !rl_loc.moved;
             }
             rl_x1 = x;
             rl_b0 = b_extra;
@@ -3698,58 +3726,6 @@ inline SimulationResult run_transient(
                     }
                     unheld = true;
                 };
-                // A located V_f = 0 turn-off: the left state is the locator's,
-                // within snap of the zero, and its leftover current is no
-                // physics; the OFF law reads it as v_D = i/g_off (25.6 V on the
-                // 10 V half-wave RL load at split_snap = 0.01). The right limit
-                // is taken AT the crossing: the pinned states move along their
-                // last step's slope (BE: i_C/C, v_L/L) by the τ that zeroes the
-                // turning-off diode's v_D (where its ON and OFF laws meet). The
-                // map is affine in τ in a linear mode: a probe solve at τ = snap
-                // and the row's at τ. A τ beyond the locator's band (snap) is
-                // no residual: τ = 0 kept. Only where rl_movable (a coupled
-                // winding's v_L/L is not its di/dt: the PSFB moved 2.3e-7 V
-                // off its exact value).
-                auto at_crossing = [&]() -> bool {   // false: the row's solve failed
-                    const auto& de = diodes.entries();
-                    auto vd = [&](const Vector& y, Size j) {
-                        return stamping::read_node_voltage(y, de[j].from) -
-                               stamping::read_node_voltage(y, de[j].to);
-                    };
-                    Size jw = de.size();
-                    Real vw = 0;
-                    for (Size j = 0; j < de.size(); ++j) {
-                        if (rl_loc.pre[j] && !rl_loc.bits[j] && std::abs(vd(out, j)) > vw) {
-                            jw = j;
-                            vw = std::abs(vd(out, j));
-                        }
-                    }
-                    if (jw == de.size()) return true;
-                    auto shift = [&](Real tau) {   // rl_hist = rl_hcur here (!ip_moved)
-                        for (Size k = 0; k < ents.size(); ++k) {
-                            const bool cap = ents[k].kind == pwl::DevicePool::StoredKind::Capacitor;
-                            rl_hist[slot(k)] = rl_hcur[slot(k)] +
-                                tau * rl_hcur[cap ? 2 * k + 1 : 2 * k] / ents[k].C_or_L;
-                        }
-                    };
-                    rl_xa = out;
-                    const Real v0 = vd(rl_xa, jw);
-                    shift(snap);
-                    const bool c = pinned(eps);
-                    const Real v1 = vd(refined(), jw);
-                    const Real tau = snap * v0 / (v0 - v1);
-                    // the row is solved at τ (its pins, the capacitor currents
-                    // read against them, are the row's own)
-                    shift(c && std::abs(tau) <= snap ? tau : Real{0});   // NaN fails
-                    // a failed solve at τ: the τ = 0 row, its own convergence published
-                    bool ok = pinned(eps);
-                    if (!ok) {
-                        rl_hist = rl_hcur;
-                        ok = pinned(eps);
-                    }
-                    out = refined();
-                    return ok;
-                };
                 if (elim) {
                     // An ideal element's jump, in two consistent solves (the
                     // three-ε extrapolation left O((ε/τ)²): 4.5 % of the charge
@@ -3788,7 +3764,6 @@ inline SimulationResult run_transient(
                 } else {
                     bool conv = pinned(eps, !ip_jump && !ip_moved);
                     out = refined();
-                    if (conv && pure_loc && rl_loc.off && rl_movable && !ip_jump && !ip_moved) conv = at_crossing();
                     // stage 1's slope is the old mode's: no prediction
                     hold_mode([&] { const bool c = pinned(eps); out = refined(); return c; }, conv, nullptr);
                     unheld = unheld || !conv;
@@ -4604,7 +4579,18 @@ inline SimulationResult run_transient(
             history.extrapolate_previous(x, c);
             hs.extrapolate_previous(x, c);
             accumulate_b_extra(t_from + h, dt_eq, true);
-            run_event_iteration(t_from + h, dt_eq, true);
+            rs_cut.track = rs_cut.piece1 && has_diodes;
+            if (rs_cut.track) {
+                rs_cut.moved.assign(rs_bits.size(), false);
+                rs_cut.n_tracked = 0;
+            }
+            try {
+                run_event_iteration(t_from + h, dt_eq, true);
+            } catch (...) {
+                rs_cut.track = false;
+                throw;
+            }
+            rs_cut.track = false;
             const Size iters_2 = iters;
             // A diode stage 1 conducts and stage 2 turns off, with no
             // diode turning on: the overshoot mechanism (`on_to_off`
@@ -4631,19 +4617,50 @@ inline SimulationResult run_transient(
                 }
             }
             // Piece 1's stage-2 iteration is that crossing's round-off only if every
-            // bit it moved is one the locator found crossing at the cut. Two solves
-            // (stage 1's mode, then last_solved_bits) and the end bits are every mask
-            // it visited; more solves (an unseen intermediate mask) or another bit
+            // bit it moved is one the locator found crossing at the cut: every mask
+            // it solved (rs_cut.moved, however many: the count of solves is itself
+            // decided at round-off there, F-Z-20) and the end bits. Another bit
             // moved: a real flip inside the piece, taken as in any other stage 2
             // (the overshoot re-take below decides it).
             bool piece1_roundoff = false;
             if (rs_cut.piece1 && has_diodes && iters_2 > 1) {
-                piece1_roundoff = iters_2 == 2 && last_solved_bits.size() == rs_bits.size();
+                // (a solve the settle loop did not see, the LCP's: two solves only, as before)
+                const bool seen = rs_cut.n_tracked == iters_2;
+                piece1_roundoff = (seen || iters_2 == 2) && last_solved_bits.size() == rs_bits.size();
                 for (Size q = 0; piece1_roundoff && q < rs_bits.size(); ++q) {
-                    const bool moved = rs_bits[q] != rs_bits2[q] || rs_bits[q] != last_solved_bits[q];
+                    const bool moved = rs_bits[q] != rs_bits2[q] || rs_bits[q] != last_solved_bits[q] ||
+                                       (seen && rs_cut.moved[q]);
                     piece1_roundoff = !moved || rs_cut.bits[q] != rs_cut.pre[q];
                 }
                 if (!piece1_roundoff) ++result.restart_piece1_flips_kept;
+            }
+            // The second piece starts ON the located crossing (v_D = 0 = i_D there): a
+            // located diode that its stage 1 turns back on inside the noise band
+            // (`events::held_tolerance`, read in stage 1's mode at x1) and its stage 2
+            // returns is that crossing's round-off, not an overshoot (F-Z-20: the
+            // backward-Euler re-take then kept or refused it on another round-off tie,
+            // 1.4e-7 V apart): the SDIRK stage 2, back in the piece's start mode, stands.
+            // A re-conduction above the band is real: the re-take decides it as before.
+            if (on_to_off && rs_cut.rest && rs_bits2 == rs_bits0 &&
+                rs_cut.bits.size() == rs_bits.size()) [[unlikely]] {
+                bool tie = true;
+                for (Size q = 0; tie && q < rs_bits.size(); ++q) {
+                    tie = rs_bits[q] == rs_bits0[q] || rs_cut.bits[q] != rs_cut.pre[q];
+                }
+                if (tie) {
+                    diodes.restore_on_bits(rs_bits);   // stage 1's mode, for its signals
+                    for (Size q = 0; tie && q < rs_bits.size(); ++q) {
+                        if (rs_bits[q] == rs_bits0[q]) continue;
+                        // a stage 1 that ended on a mask cycle solved x1 in the other mode:
+                        // a conductance-form signal is v_D-based in either mode, a
+                        // branch-form one (its current row) is not, so no tie there
+                        tie = !(cycle_1 && diodes.entries()[q].var >= 0) &&
+                              std::abs(events::crossing_signal(diodes, q, rs_x1)) <=
+                                  events::held_tolerance(diodes, q, rs_x1);
+                    }
+                    diodes.restore_on_bits(rs_bits2);
+                }
+                if (tie) on_to_off = false;
             }
             if (piece1_roundoff) {
                 // the first piece of a cut step ends AT the located turn-off:
@@ -4973,41 +4990,91 @@ inline SimulationResult run_transient(
         // A located V_f = 0 turn-off: the rest of the step starts AT the
         // crossing, not with the locator's leftover current (L·i/h of it:
         // 43.8 V on the 24 V DCM buck at split_snap = 0.01; through the OFF
-        // law, i/g_off at the right limit). The committed slopes (i_C/C,
-        // v_L/L at the event) carry the states by the τ (|τ| <= snap, the
+        // law, i/g_off at the right limit). The committed slope v_L/L at the
+        // event carries each pinned inductor's current by the τ (|τ| <= snap, the
         // locator's band) at which the ON signal's secant through xo, an
         // old-mode state dto away, is zero. The left row keeps x.
         // shortcut: one τ for the diode with the largest signal; a second
         // turn-off in its own inductive branch keeps its leftover; upgrade if
         // simultaneous series-inductor turn-offs show a residue
+        // Every located crossing it does not move keeps its leftover, counted
+        // (restart_crossings_unmoved, the first at restart_crossing_unmoved_t).
         auto move_to_crossing = [&](const Vector& x0, const Vector& xo, Real dto,
-                                    const std::vector<bool>& pre, const std::vector<bool>& post) {
-            if (!rl_movable) return;
+                                    const std::vector<bool>& pre, const std::vector<bool>& post,
+                                    Real t_ev) -> bool {   // true: moved (no fallback, rl_loc.moved)
+            auto kept = [&] {
+                if (result.restart_crossings_unmoved++ == 0) result.restart_crossing_unmoved_t = t_ev;
+                return false;
+            };
+            if (!rl_movable) return kept();
             const auto& de = diodes.entries();
+            // x0 and xo are old-mode solves: each signal is read under its law in
+            // the pre bits (the live mask may already hold the post bits)
+            auto sig = [&](Size j, const Vector& y) {
+                return models::SwitchedDiode::crossing_signal(pre[j], de[j].law_voltage(y, pre[j]),
+                                                              de[j].params());
+            };
             Size jw = de.size();
             Real sw = 0;
             for (Size j = 0; j < de.size(); ++j) {
-                const Real sj = std::abs(events::crossing_signal(diodes, j, x0));
+                const Real sj = std::abs(sig(j, x0));
                 if (pre[j] && !post[j] && sj >= sw) {   // (V_th is the turn-on's)
                     jw = j;
                     sw = sj;
                 }
             }
-            if (jw == de.size()) return;
-            const Real s0 = events::crossing_signal(diodes, jw, x0);
-            const Real tau = dto * s0 / (s0 - events::crossing_signal(diodes, jw, xo));
-            if (!(std::abs(tau) <= snap)) return;   // NaN too
+            if (jw == de.size()) return kept();
+            const Real s0 = sig(jw, x0);
+            const Real tau = dto * s0 / (s0 - sig(jw, xo));
+            if (!(std::abs(tau) <= snap)) return kept();   // NaN too
             const auto& he = history.entries();
             history.snapshot_into(rl_hw);
+            // The move is the saltation jump τ·(ẏ⁻ − ẏ⁺), not τ·ẏ⁻: at a zero-current
+            // turn-off both modes have the same algebraic solution, so every
+            // capacitor current is continuous (ẏ⁺ = ẏ⁻ to O(τ)) and an inductor's
+            // rate is too, except where the OFF diode pins its current (ẏ⁺ = 0
+            // on the post mode's slow manifold). Moving the rest by τ·ẏ⁻ shifts
+            // them in time by τ: the forward map's derivative then differs from
+            // the sensitivities' by 4e-5 relative (RL with C load, split_snap
+            // 1e-2; test_sensitivity_event_audit). A pinned inductor is one the
+            // move takes to zero current (|i + Δ| <= |i|/2: the series branch's
+            // leftover; an inductor carrying its own current is not).
+            // shortcut: the pinned test reads the current's size, not the topology
+            // (a series-chain / cutset test at the event); upgrade if one shows. Its
+            // two limits: an unpinned inductor whose current is within its own |Δ|
+            // (<= |v_L/L|·split_snap·dt) of zero is moved too, by at most that; and a
+            // twin's pinned inductor that the other diode's τ does not take halfway
+            // to zero keeps its leftover. Such an inductor (not moved, a nonzero
+            // current inside its own snap band |v_L/L|·snap, where every located
+            // leftover lies) is counted unmoved; an unrelated inductor that happens
+            // to sit in that band is counted too (an over-count, never a miss).
+            // none pinned (a resistive loop's turn-off) leaves no leftover: not counted
+            bool skipped = false;
             for (Size k = 0; k < he.size(); ++k) {
-                const Size c = he[k].kind == pwl::DevicePool::StoredKind::Capacitor ? 0 : 1;
-                rl_hw[2 * k + c] += tau * rl_hw[2 * k + 1 - c] / he[k].C_or_L;
+                if (he[k].kind == pwl::DevicePool::StoredKind::Capacitor) continue;
+                const Real i = rl_hw[2 * k + 1];
+                const Real rate = rl_hw[2 * k] / he[k].C_or_L;
+                const Real d = tau * rate;
+                if (std::abs(i + d) <= Real{0.5} * std::abs(i)) {
+                    rl_hw[2 * k + 1] += d;
+                } else if (i != Real{0} && std::abs(i) < std::abs(rate) * snap) {
+                    skipped = true;
+                }
             }
             history.restore(rl_hw);
+            if (skipped) kept();   // the event's own diode is moved: still returns true
+            return true;
         };
         auto restart_lined = [&](auto& run_event_iteration, Real a, Real h, Real loc, bool ev) {
-            // the split also cuts at a ramp's end (consistent_start), diodes or not
-            rs_cut.arm = (has_diodes || split) && !sx.on;
+            // the split also cuts at a ramp's end (consistent_start), diodes or not. A
+            // ramp ends inside a piece only at a jump of a state's rate there: a device's
+            // mode (a PWL diode, a Newton device's region), a b_extra_fn's step, or a
+            // source's corner (a pulse / PWM edge's ramp end, a current waveform: only
+            // jumps are landed, and a fast mode tracking the ramp ends with it). With none,
+            // each piece is one LTI response under constant or smooth forcing (no ramp end):
+            // the probe's solves (a factor at 2ε and back) are waste.
+            rs_cut.arm = (has_diodes || (split && (nl_refresh_effective || b_extra_fn || has_pulse ||
+                                                   has_pwm || has_iwave))) && !sx.on;
             rs_cut.kink = false;
             rs_cut.t = std::numeric_limits<Real>::quiet_NaN();
             if (!rs_cut.arm) {
@@ -5022,12 +5089,19 @@ inline SimulationResult run_transient(
             const bool cycle0 = mask_cycle, known0 = stamped_known, flipped0 = flipped;
             const auto mask0 = stamped_mask;
             const Size ip0 = impulse_pending.size(), fb0 = result.n_right_limit_fallbacks;
+            const Size cu0 = result.restart_crossings_unmoved;
+            const Real cut0 = result.restart_crossing_unmoved_t;
             const Size ij0 = ideal_pending.size();
             const Real erl0 = event_rl_t;
             const Real mev0 = mode_ev_t;
             Vector mevx0;
             if (!std::isnan(mev0)) mevx0 = mode_ev_x;
-            const Real rlt0 = rl_loc.t;   // the only field consumed (event_right_limit)
+            const Real rlt0 = rl_loc.t;   // the rule alone: only its time is put back
+            // the split: the whole record (the cut overwrites at_b / off / pure / bits /
+            // moved; an uncut re-take judged at a against them counted a spurious
+            // fallback and lost consistent_start's "nothing can jump" skip). The rule
+            // alone writes those fields only here, read at td only: unchanged
+            if (split) rl_loc0 = rl_loc;
             const Real owner0 = lines.owner;
             const Size n0 = lines.n;
             const bool eo0 = lines.end_own, st0 = lines.start, ok0 = lines.ok;
@@ -5060,10 +5134,16 @@ inline SimulationResult run_transient(
                 impulse_pending.resize(ip0);
                 ideal_pending.resize(ij0);
                 result.n_right_limit_fallbacks = fb0;
+                result.restart_crossings_unmoved = cu0;
+                result.restart_crossing_unmoved_t = cut0;
                 event_rl_t = erl0;
                 mode_ev_t = mev0;
                 if (!std::isnan(mev0)) mode_ev_x = mevx0;
-                rl_loc.t = rlt0;
+                if (split) {
+                    rl_loc = rl_loc0;
+                } else {
+                    rl_loc.t = rlt0;
+                }
                 lines.owner = owner0;
                 lines.n = n0;
                 lines.end_own = eo0;
@@ -5083,18 +5163,32 @@ inline SimulationResult run_transient(
             rs_cut.piece1 = false;
             const bool flipped_1 = flipped;
             commit_backward_euler(be_commit_h);
-            if (split && vf0 && rs_cut.off) {   // (the rule alone: unchanged)
-                diodes.snapshot_on_bits_into(rl_loc.pre);
-                move_to_crossing(x, rs_cut.x0, a - td, rl_loc.pre, post);
+            // the split: the located bits flip at the cut (the locator's record,
+            // rs_cut.pre -> post); every other diode keeps piece 1's bit (a real
+            // flip inside it, restart_piece1_flips_kept, is the state's)
+            auto post_run = post;
+            bool moved_cut = false;
+            if (split) {   // (the rule alone: unchanged)
+                // the secant's second point rs_cut.x0 is the piece's START state (the
+                // left-limit solve of the mode before that start's event, if one is
+                // there: a split, a gate edge, an at-a / at-b move), not a state of
+                // piece 1's own mode; the |τ| <= snap check bounds the effect (a bad
+                // secant is counted unmoved, never moved beyond the snap)
+                if (vf0 && rs_cut.off) moved_cut = move_to_crossing(x, rs_cut.x0, a - td, rs_cut.pre, post, td);
+                diodes.snapshot_on_bits_into(rs_cut.live);
+                for (Size j = 0; j < post_run.size(); ++j) {
+                    if (post[j] == rs_cut.pre[j]) post_run[j] = rs_cut.live[j];
+                }
             }
-            diodes.restore_on_bits(post);
+            diodes.restore_on_bits(post_run);
             // the event's right limit: a located turn-off (split_step's rl_loc)
             rl_loc.t = td;
             rl_loc.at_b = false;
             rl_loc.off = rs_cut.off;
             rl_loc.vf0 = vf0;
             rl_loc.pure = vf0;
-            rl_loc.bits = post;
+            rl_loc.bits = post_run;
+            rl_loc.moved = moved_cut;
             // a ramp's end: θ's error (the log-law drop slows the last of a
             // diode's current: ll15 leaves ~1e-3 of it) is piece B's location
             // error, |s_A − s_rest|/|r|, held below what its probe resolves (γ²·h_B, the
@@ -5108,7 +5202,14 @@ inline SimulationResult run_transient(
                 const Real dl = std::abs((s_a - rs_cut.kink_s) / rs_cut.kink_r);
                 if (dl < kGamma * kGamma * ((a + h) - td)) loc_b = std::max(snap, dl);
             }
-            restart_lined_once(run_event_iteration, td, (a + h) - td, loc_b, true);
+            rs_cut.rest = true;
+            try {
+                restart_lined_once(run_event_iteration, td, (a + h) - td, loc_b, true);
+            } catch (...) {
+                rs_cut.rest = false;
+                throw;
+            }
+            rs_cut.rest = false;
             flipped = flipped || flipped_1;
             const bool uncut = (mask_cycle || flipped) && !unsettled_uncut;
             if (!uncut) ++result.n_restart_cuts;   // counted once the cut is kept (a throw keeps none)
@@ -5388,6 +5489,11 @@ inline SimulationResult run_transient(
                 }
                 if (has_diodes) {
                     diodes.snapshot_on_bits_into(last_solved_bits);
+                    if (rs_cut.track) [[unlikely]] {
+                        ++rs_cut.n_tracked;
+                        for (Size q = 0; q < rs_bits.size(); ++q)
+                            if (last_solved_bits[q] != rs_bits[q]) rs_cut.moved[q] = true;
+                    }
                 }
                 flipped = !single && has_diodes && events::redecide(diodes, x);
                 ++iters;
@@ -5506,6 +5612,10 @@ inline SimulationResult run_transient(
             }
             try {
                 if (split) {
+                    // a discarded attempt's unmoved crossings (counted under the split
+                    // only) are rolled back with it below, as a discarded cut's are
+                    cu_try = result.restart_crossings_unmoved;
+                    cut_try = result.restart_crossing_unmoved_t;
                     // ---- add-fixed-step-event-splitting (design D1, D3, D4) ----
                     // The step as sub-intervals between the located events: the
                     // first one trapezoidal (or an SDIRK step when the step
@@ -5531,6 +5641,7 @@ inline SimulationResult run_transient(
                             // is not, in floating point): the nominal factor.
                             Real h = (i == 0 && last) ? opts.dt : b - a;
                             bool be = i == 0 ? restart : true;
+                            bool move_at_b = false;   // a located turn-off within snap of b, not last
                             if (i > 0) {
                                 gate_t = ev_s[i - 1];   // post side of the cluster's last edge
                                 any_split = true;
@@ -5632,6 +5743,7 @@ inline SimulationResult run_transient(
                                         auto& lc = rl_loc;
                                         lc.vf0 = true;
                                         lc.off = false;
+                                        lc.moved = false;
                                         for (Size j = 0; j < ents.size(); ++j) {
                                             // a turn-on at v_D = V_th > 0 jumps by
                                             // (g_on − g_off)·V_th: not a meeting point
@@ -5648,7 +5760,6 @@ inline SimulationResult run_transient(
                                             }
                                         }
                                         lc.bits = post_event_bits;
-                                        if (split) lc.pre = diodes_snap;
                                         lc.at_b = t_d - a >= snap && b - t_d < snap;
                                         lc.t = t_d - a < snap ? a
                                                : !lc.at_b ? t_d
@@ -5665,6 +5776,11 @@ inline SimulationResult run_transient(
                                         be = true;
                                         restart_left = std::max(restart_left,
                                                                 kRestartSteps - 1);
+                                        // a located V_f = 0 turn-off within snap of a: the
+                                        // histories at a move to it (the row reads them)
+                                        if (split && rl_loc.pure && rl_loc.off) {
+                                            rl_loc.moved = move_to_crossing(x, x_first, b - a, diodes_snap, post_event_bits, a);
+                                        }
                                         restart_lined(run_event_iteration, a, h, snap, true);   // crossing within snap of a
                                     } else if (b - t_d < snap) {
                                         x = x_first;
@@ -5677,6 +5793,7 @@ inline SimulationResult run_transient(
                                         diodes.restore_on_bits(post_event_bits);
                                         iters = 1;
                                         flipped = false;
+                                        move_at_b = split && !last && rl_loc.pure && rl_loc.off;
                                         // The flip is at b: the window starts at
                                         // the next interval (this step's, or the
                                         // next grid step when b = t).
@@ -5695,7 +5812,7 @@ inline SimulationResult run_transient(
                                         commit_trap(h1);
                                         // a located V_f = 0 turn-off (move_to_crossing)
                                         if (split && rl_loc.pure && rl_loc.off) {
-                                            move_to_crossing(x, x_first, b - t_d, diodes_snap, post_event_bits);
+                                            rl_loc.moved = move_to_crossing(x, x_first, b - t_d, diodes_snap, post_event_bits, t_d);
                                         }
                                         diodes.restore_on_bits(post_event_bits);
                                         h = b - t_d;
@@ -5712,6 +5829,11 @@ inline SimulationResult run_transient(
                                     commit_backward_euler(be_commit_h);
                                 } else {
                                     commit_trap(h);
+                                }
+                                // the committed histories at b move to the crossing (the
+                                // next interval's restart at b starts from them; no row)
+                                if (move_at_b) {
+                                    move_to_crossing(x, x_prev, a - b, diodes_snap, post_event_bits, b);
                                 }
                             } else {
                                 committed_dt = h;
@@ -5793,6 +5915,11 @@ inline SimulationResult run_transient(
                 }
                 std::string why = nominal_failed.what();
                 bool why_singular = singular_in_flight();   // -> SingularError below
+                if (split) {
+                    result.restart_crossings_unmoved = cu_try;
+                    result.restart_crossing_unmoved_t = cut_try;
+                    rl_loc.moved = false;   // the histories' move is undone
+                }
                 // `Size{1} << h` is undefined for h >= 64 and
                 // pointless long before that: 2^25 sub-steps of one
                 // outer step is not a recovery, it is a hang. The
@@ -6209,6 +6336,11 @@ inline SimulationResult run_transient(
                 commit_backward_euler(be_commit_h);
             } else {
             step::commit(history, hs, x, committed_dt, pwl::TrBdf2Stage::Trapezoidal);
+            }
+            // the split: a located V_f = 0 turn-off within snap of the step end (at
+            // b = t, its row the next step's): the committed histories move to it
+            if (split && rl_loc.at_b && rl_loc.t == t && rl_loc.pure && rl_loc.off) {
+                rl_loc.moved = move_to_crossing(x, x_prev, t_prev - t, diodes_snap, rl_loc.bits, t);
             }
             if (restart) {
                 ++result.n_restart_steps;

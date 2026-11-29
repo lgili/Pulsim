@@ -643,7 +643,9 @@ def test_pwm2_on_trbdf2_unchanged_by_the_adapter():
     # +2 solves: its inconsistent start's second probe (the 2 dtp extrapolation
     # that tells a moving source from a bad slot) and the first probe's re-solve.
     assert st["n_gate_events"] == 20
-    assert len(r.times) <= 1025 and st["n_solves"] <= 2033
+    # Exact again (as every earlier pin of this cell, held on all CI platforms):
+    # the step / solve counts are integer decisions, not measured floats.
+    assert len(r.times) == 1025 and st["n_solves"] == 2033
 
 
 # ---------------------------------------------------------------------

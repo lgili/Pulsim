@@ -25,23 +25,38 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
 
 * **A located diode turn-off with the split** (`discontinuity_restart=True,
   enable_substep_state_correction=True`): the event is taken at the
-  crossing by moving the linear capacitor voltages and uncoupled inductor
-  currents along their slope by at most `split_snap·dt`. Not moved, and so
-  keeping the locator's leftover current (at most its slope times
-  `split_snap·dt`, read through `1/g_off`: 25.6 V on a 10 V half-wave RL
-  load at `split_snap=0.01`, under 0.003 V at the default `1e-6`):
-  circuits with coupled windings, nonlinear capacitors or saturable cores;
-  a turn-off landed on the step end with a second diode's crossing inside
-  the snap after it (the event row is not a pure located turn-off); a
-  row whose shift comes out beyond `split_snap·dt` or whose probe solve
-  fails (it is solved unmoved, as before, and not counted as a fallback).
+  crossing by moving the current of each uncoupled linear inductor the
+  turn-off pins (one the move takes to zero current: the diode's series
+  branch) along its slope by at most `split_snap·dt`; capacitors and other
+  inductors are not moved, their rate being continuous at a zero-current
+  turn-off. This applies inside a step and
+  within the snap of either step edge. What is moved is that inductor's
+  history (what the next step integrates from) and the event's right-limit
+  row, which is solved from it. The solved state `x` is not moved: the
+  stored grid row at the same instant, the loss booking, a transmission
+  line's history and a snapshot's `x` keep the locator's leftover, at most
+  the inductor's slope times `split_snap·dt` (about 26 µA between the two
+  rows at one instant on the 10 V half-wave RL load at `split_snap=0.01`).
+  Not moved at all, and so keeping the locator's leftover current in the state
+  and in the row (at most its slope times `split_snap·dt`, read through
+  `1/g_off`: 25.6 V on a 10 V half-wave RL load at `split_snap=0.01`, under
+  0.003 V at the default `1e-6`): every circuit with coupled windings or
+  with any device the engine refreshes each solve (Newton devices such as
+  the level-1 MOSFET, the Shockley / Lauritzen diode and external devices;
+  stateful ones such as an IGBT tail, a Coss, a machine; nonlinear
+  capacitors; saturable cores), and a crossing whose shift comes out
+  beyond `split_snap·dt`. Each such crossing is counted in
+  `result.counters["restart_crossings_unmoved"]`, the first one's time in
+  `"restart_crossing_unmoved_t"` (None when there is none). A row that is not a pure located
+  turn-off (another diode flipping, a gate edge at the same instant) is
+  solved in its decided mode and counted in `n_right_limit_fallbacks`.
   Transmission-line and other line histories are not moved either. Two
   turn-offs inside one snap share one shift (the larger signal's); the
-  step after a crossing within the snap of a step edge starts from the
-  leftover, about `split_snap·|v_L|`. A fast relaxation integrated over the
-  short rest of a cut step can overshoot: the 24 V DCM buck stores
-  V(sw) = 26.48 V 2 ns after a turn-off (`trbdf2` at `rtol=1e-10` stays
-  at 24.0 V), at every `split_snap`.
+  other keeps at most its slope times the gap between the crossings. A
+  fast relaxation integrated over the short rest of a cut step can
+  overshoot: the 24 V DCM buck stores V(sw) = 26.48 V 2 ns after a
+  turn-off (`trbdf2` at `rtol=1e-10` stays at 24.0 V), at every
+  `split_snap`.
 
 * **Restart rule** (`discontinuity_restart=True`): the ideal-switch
   flyback on the fixed engine gets worse under step refinement; an edge
@@ -122,7 +137,13 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   mode; ll15's start-up edges, 413 records); one ending between 1.185·γh
   and the step end is integrated across by SDIRK (+17 % charge at 0.72·h,
   `python/tests/test_restart_ramp_end_cut.py`); the rule alone keeps the
-  impulse.
+  impulse. The probe runs only where a rate can jump inside a piece (a PWL
+  diode, a Newton device or stateful history, a `b_extra_fn`, a pulse,
+  PWM or current-waveform source).
+  At a located turn-off under the rule, a diode left at a tie (|v_D| at
+  the 1e-14 V level) can still add or remove one restart cut. On the
+  single-phase bridge both outcomes agree to 2.3e-11 V (`n_restart_cuts`
+  4 or 5).
 * **Exact engine output rule** (`engine='exact', output_rtol=...`): a
   thermal summary read from stored samples depends on the output grid.
   The first line after an event (within 2 ps of it) can exceed the rule:

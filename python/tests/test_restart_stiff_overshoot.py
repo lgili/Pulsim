@@ -147,7 +147,7 @@ def test_half_bridge_turn_off_cut_keeps_its_located_crossing(monkeypatch):
     assert r.counters["restart_piece1_flips_kept"] == 0   # every iteration: the crossing's round-off
 
 
-def _two_diodes(offset):
+def _two_diodes(offset, kw=dict(RULE, enable_substep_state_correction=False)):
     """D1 freewheels a 6.9 mA inductor current that ramps to zero 0.8 dt after the gate
     edge at 5 us (the located cut); D2, an independent loop on a 2.5 MHz sine, conducts
     while V2 > 0. With offset 0.3 V the sine dips below zero at piece 1's end but not at
@@ -171,10 +171,10 @@ def _two_diodes(offset):
         return m
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        # the rule alone, named: the release default adds the split, which locates D2's own
-        # turn-offs as cuts too (7 cuts with it, both device forms; 1 without, as stated)
-        return p.simulate(b, t_end=8e-6, dt=1e-6, engine="pwl", switch_fn=fn, **RULE,
-                          enable_substep_state_correction=False)
+        # the rule alone by default, named: the release default adds the split, which
+        # locates D2's own turn-offs as cuts too (7 cuts with it, both device forms; 1
+        # without, as stated)
+        return p.simulate(b, t_end=8e-6, dt=1e-6, engine="pwl", switch_fn=fn, **kw)
 
 
 def test_a_second_diode_flipping_inside_the_first_piece_is_not_forced():
@@ -187,3 +187,13 @@ def test_a_second_diode_flipping_inside_the_first_piece_is_not_forced():
     assert r.counters["restart_piece1_flips_kept"] == 1
     c = _two_diodes(2.0).counters
     assert c["n_restart_cuts"] == 1 and c["restart_piece1_flips_kept"] == 0
+    # the split: the cut flips the located bits only (the locator's record); D2's
+    # flip kept in piece 1 survives the cut, so the right limit at the cut is the
+    # located turn-off's alone (solved as a continuity point, no fallback), and
+    # D1 (not D2) is the diode taken at its crossing (no crossing left unmoved).
+    # Before, D2 was reset at the cut: piece B re-decided it, the row was counted
+    # as a fallback (1).
+    s = _two_diodes(0.3, SPLIT)
+    assert s.counters["restart_piece1_flips_kept"] == 1
+    assert s.n_right_limit_fallbacks == 0
+    assert s.counters["restart_crossings_unmoved"] == 0

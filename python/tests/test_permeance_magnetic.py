@@ -691,19 +691,19 @@ def _buck(magnetic, b_sat=None):
     # leakage-level flux (1.5e-8 A x N) that the permeances' jump test read
     # as a jump (no absolute floor on a capacitor state) and the inductor's
     # did not (its floor g_leak (1 + v_max)): the impulsive branch moved the
-    # output capacitor by its O(h^2) second difference, 6.4e-9 rel (fixed on
-    # the integration line 2045996c: a gapped core takes its inductor's restart step)
+    # output capacitor by its O(h^2) second difference, 6.4e-9 rel. That defect
+    # is pinned by the property below (no re-initialisation, equal restart
+    # counts); the float band is the project's cross-platform floor, rel 1e-6
+    # (measured 3.6e-12 here; Linux / Windows spread 1.7e-8 on such pins).
+    # The rule alone is named: this branch turns the split on by default.
     pytest.param("pwl", dict(dt=1e-7, discontinuity_restart=True,
-                             enable_substep_state_correction=False), 1e-9, id="pwl-restart"),
+                             enable_substep_state_correction=False), 1e-6, id="pwl-restart"),
     pytest.param("pwl", dict(dt=1e-7, discontinuity_restart=True,
-                             enable_substep_state_correction=True), 1e-9, id="pwl-split"),
-    # the release default locates each commutation in its step. The model
-    # identity holds to 3.5e-12 on the unsplit step (the row above); split, the
-    # two formulations' located instants differ by the locator's residual
-    # (measured 3.7e-14 s over 199 events, asserted below) and v(out) by
-    # 2.59e-9 of its range: the bound is that residual's effect x 3
-    # (R15: 3.5e-12 measured after the e2d82ed5 merge, 199 events 2.8e-17 s apart; was 2.05e-8)
-    pytest.param("pwl", dict(dt=1e-7), 8e-9, id="pwl-default"),
+                             enable_substep_state_correction=True), 1e-6, id="pwl-split"),
+    # the release default locates each commutation in its step (3.5e-12 measured
+    # after the e2d82ed5 merge, 199 events 2.8e-17 s apart); same cross-platform
+    # floor as the rows above (was 8e-9, a Mac-measured pin below that floor)
+    pytest.param("pwl", dict(dt=1e-7), 1e-6, id="pwl-default"),
     ("trbdf2", dict(rtol=1e-8, atol=1e-10), 1e-4),
 ])
 def test_gapped_core_in_a_switching_buck_equals_its_inductor(engine, kw, tol):
@@ -737,12 +737,15 @@ def test_saturable_core_in_a_switching_buck_takes_the_gyrator_floor(kw):
     # saturable core 20 times per 1 ms, linear (B_sat 3500 T) or saturating
     # (0.35 T). Below the knee it is the linear core: measured 6.96e-10 rel,
     # with the rule on or off alike (the law's curvature at B/B_sat ~ 1e-5).
+    # The defect is pinned by the property (no re-initialisation, equal restart
+    # counts); the float band is the cross-platform floor rel 1e-6 (10,000
+    # switching steps of round-off; a 1e-9 pin broke Linux / Windows CI before).
     def run(b):
         pwm = p.make_pwm_switch_fn(100e3, 0.5, b.switch_index_of("Q1"), b.graph.num_switches)
         return p.simulate(b, t_end=1e-3, engine="pwl", dt=1e-7, switch_fn=pwm, **kw)
     sat, lin = run(_buck(True, b_sat=3500.0)), run(_buck(True))
     tt = np.linspace(1e-4, 1e-3, 500)
-    assert rel(np.interp(tt, sat.times, sat.v("vout")), np.interp(tt, lin.times, lin.v("vout"))) < 1e-9
+    assert rel(np.interp(tt, sat.times, sat.v("vout")), np.interp(tt, lin.times, lin.v("vout"))) < 1e-6
     assert len(sat.reinit_records) == 0
     assert sat.n_restart_steps == lin.n_restart_steps
     # saturating (the knee crossed every period): still no re-initialisation
