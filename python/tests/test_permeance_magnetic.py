@@ -88,6 +88,8 @@ def test_air_gap_permeance_is_mu0_area_over_length():
 def test_gapped_core_terminal_inductance(engine, tol):
     # A 1 V step across the winding: di/dt = V/L once the start is past.
     kw = dict(dt=1e-8) if engine == "pwl" else dict(rtol=1e-10, atol=1e-14)
+    if engine == "dsed":   # without dt the 4 us run is one 10 us-ceiling step: 2 rows, no midpoint
+        kw["dt"] = 1e-6
     res = p.simulate(gapped_inductor(), t_end=4e-6, engine=engine, **kw)
     L = 1.0 / slope(res, "W", k0=len(res.times) // 2, port=1)
     assert abs(L - L_GAPPED) / L_GAPPED < tol

@@ -300,6 +300,20 @@ concept HasNextEdge = requires(const SwitchFn& fn, Real t) {
     { fn.next_edge_after(t) } -> std::convertible_to<Real>;
 };
 
+/// Whether an infinite `next_edge_after` from `fn` means "no edge" (an oracle
+/// the engine built: a constant schedule, a C++ schedule past its last edge,
+/// never a control graph's gate, SwitchSchedule::inf_means_no_edge)
+/// rather than "unknown" (the schedulers poll every dt_max/10). A user's
+/// Python `next_edge_after` is never trusted on +inf (has_edge_oracle() is
+/// not read here). Read only when the run asked for it (set_trust_no_edge:
+/// simulate() without dt): polling a constant mask placed a hidden 1 us step
+/// and sample grid on every run without dt.
+template <class SwitchFn>
+[[nodiscard]] bool edge_oracle_knows(const SwitchFn& fn) {
+    if constexpr (requires { fn.inf_means_no_edge(); }) return fn.inf_means_no_edge();
+    else return false;
+}
+
 /// Whether ``SwitchFn`` has a ``register_zcd_transition`` callback
 /// (for Gate 3 body-diode commutation bookkeeping).
 template <class SwitchFn>
@@ -1155,6 +1169,8 @@ public:
     /// cache; an event between grid points is located as before and the
     /// rest of the cell is an exact (modal) sub-step to the next grid point.
     void set_fixed_step(bool on) noexcept { fixed_step_ = on; }
+    /// An oracle's infinite next edge is "no edge": no dt_max/10 poll (edge_oracle_knows).
+    void set_trust_no_edge(bool on) noexcept { trust_no_edge_ = on; }
     void set_settle_round_cap(int n) noexcept { settle_round_cap_ = n < 1 ? 1 : n; }
 
 private:
@@ -1238,11 +1254,14 @@ private:
         // an SPWM oracle's answer moves by an ulp with the query point
         // (DECISIONS 9), so a cached edge would move the trajectory.
         t_sw = t_end;
+        poll_skipped_ = false;
         if constexpr (HasNextEdge<SwitchFn>) {
             queue_.invalidate(gate_src_);
             const Real raw = queue_.next_after(gate_src_, t_now);
             if (std::isfinite(raw)) {
                 t_sw = std::min(raw, t_end);
+            } else if (trust_no_edge_ && edge_oracle_knows(switch_fn_)) {
+                poll_skipped_ = true;   // output_step_ keeps the poll's cap window
             } else {
                 // A gate that names no edge is sampled every dt_max/10 and
                 // re-read at each landing; without it a plain Python gate
@@ -3648,6 +3667,8 @@ private:
     Real output_atol_ = Real{0};
     std::size_t output_cap_ = 0, output_count_ = 0, output_events_ = 0;
     Real output_target_ = Real{0};   // the interval's next time event
+    Real output_win_ = Real{0};      // the skipped poll's dt_max/10 window (output_step_)
+    bool poll_skipped_ = false;      // next_gate_edge_ trusted a +inf (set_trust_no_edge)
     std::size_t n_output_capped_ = 0, n_output_unbounded_ = 0, n_output_floored_ = 0;
     std::size_t n_output_inconsistent_ = 0;
     Vector output_floor_row_;   // per bounded row (state, then recovered): the largest floor used
@@ -3664,9 +3685,13 @@ private:
         if constexpr (requires(bool& b, ChordWork& w) {
                           system_.exact_output_step(t, x, x, Real{}, h, b, w); }) {
             // a new interval: an event fired, or a time event (tick, edge, corner) passed
-            if (n_events != output_events_ || t_target != output_target_) {
+            // a skipped poll (set_trust_no_edge) restarted the cap at each dt_max/10 landing:
+            // the cap keeps that window, so the rule's promise holds where it held (F-X-4)
+            const Real win = poll_skipped_ ? std::floor(t / (dt_max_ * Real{0.1})) : Real{0};
+            if (n_events != output_events_ || t_target != output_target_ || win != output_win_) {
                 output_events_ = n_events;
                 output_target_ = t_target;
+                output_win_ = win;
                 output_count_ = 0;
                 output_work_.reset_flow();   // the inconsistency floor compares within one flow
             }
@@ -3954,6 +3979,7 @@ private:
     int settle_round_cap_ = 64;
     std::size_t max_steps_ = 10'000'000;
     bool fixed_step_ = false;
+    bool trust_no_edge_ = false;   // set_trust_no_edge
     Real fixed_g_next_ = std::numeric_limits<Real>::infinity();   // the current cell's grid end
     /// The pair step of a whole cell into x_new_ (false: the caller takes the modal step).
     /// A start or end a few ulps off the grid (an edge or tick time computed another way)
