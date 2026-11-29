@@ -233,7 +233,8 @@ def run_case(name):
     rc = getattr(res, "counters", None)
     if rc:
         for k, v in dict(rc).items():
-            counters[f"res.{k}"] = int(v)
+            if v is not None:  # a counter with no event reads None
+                counters[f"res.{k}"] = int(v)
     for k in ("n_restart_steps", "n_restart_factorizations"):
         if getattr(res, k, 0):
             counters[f"res.{k}"] = int(getattr(res, k))
