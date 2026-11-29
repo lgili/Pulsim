@@ -271,9 +271,11 @@ def test_fx7_a_jump_of_an_output_is_stored_on_both_sides():
 def test_fx7_line_currents_and_bus_are_within_the_promise_on_the_event_limit_view(form):
     """F-X-7's parked bridge test under the rule (output_rtol 1e-5, the next-defaults value),
     judged on what the rule promises. Its 2e-5 A on the line currents is the rule-off run's
-    band (3.8e-6 A from the truth); the rule adds up to output_rtol * range (1e-4 A on a
-    ~10 A current): read 8.29e-5 A (branch) / 1.65e-4 A (conductance). The bus is a
-    difference of two stored columns, bounded by the sum of their two bounds (0.0085 V read).
+    band (3.8e-6 A from the truth); the rule adds up to output_rtol * range (2e-4 A on a
+    20 A peak-to-peak current): read 8.29e-5 A (branch) / 1.65e-4 A (conductance). The bus is a
+    difference of two stored columns, bounded by the sum of their two bounds (2e-3 V) on top of
+    the rule-off run's 8.5e-3 V from the truth (pwl itself moves 6.3e-3 V from dt 2e-7): 1e-2 V.
+    Read: 8.5e-3 V.
     The run's full range is used: the promise's range so far is never larger."""
     from tests.oracles import lcp_pulsim_bridge as B
 
@@ -292,7 +294,7 @@ def test_fx7_line_currents_and_bus_are_within_the_promise_on_the_event_limit_vie
     def at(x, y):
         return np.interp(tg, x.times, np.asarray(y))
     vp, vn = np.asarray(v.v("p")), np.asarray(v.v("n"))
-    bus_tol = 3e-2 + rt * (np.ptp(vp) + np.ptp(vn))
+    bus_tol = 1e-2 + rt * (np.ptp(vp) + np.ptp(vn))
     assert np.abs(at(v, vp - vn) - at(q, np.asarray(q.v("p")) - np.asarray(q.v("n")))).max() <= bus_tol
     for ph in "abc":
         iv = np.asarray(v.i("L" + ph))

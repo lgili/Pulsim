@@ -407,8 +407,10 @@ def with_event_limits(result):
 
     Under the exact engine's output rule (``output_rtol``) the solution
     2 ps after an event that changed the mode or a source's piece is a
-    stored row as well, and every stored column's line between two rows
-    is within ``max(output_rtol * range, atol, floor)`` of the flow except
+    stored row as well, and where the rule held (``diagnostics['output_grid']``:
+    nothing capped or unbounded, the budget not spent) every stored
+    column's line between two rows is within ``max(output_rtol * range, atol, floor)`` (``range`` at least 1e-3
+    of the column's peak) of the flow except
     across those 2 ps; this view and plain interpolation of
     ``result.times`` then differ only there. A combination ``Σ c_j y_j``
     of stored columns (a DC bus ``v(p) - v(n)``) is within

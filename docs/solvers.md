@@ -341,13 +341,13 @@ columns, such as a DC bus `v(p) - v(n)`, is bounded by its terms: the line
 between two samples of `Σ c_j y_j` is `Σ c_j` times the lines of the `y_j`,
 so its distance to the flow is at most `Σ |c_j| · bound_j` (each `bound_j`
 on its own column's range), not `output_rtol` times the combination's own
-range; on the three-phase overlap bridge the bus reads 1.11 of its own-range
-bound and within the sum of its two nodes'. A switch current recovered from
+range; on the branch-form three-phase overlap bridge the bus reads 1.11 of its
+own-range bound and 0.96 of the sum of its two nodes'. A switch current recovered from
 the states AND the mode jumps at the mode's events and has no such bound. Two
 runs of one circuit (the rule on and off, or two `output_rtol`) can place
 one event a few ns apart (a diode turn-off inside its decision band is
-located on each run's own scan points: 2.4 ns on the conductance-form
-overlap bridge at 119 µs, its bus jumping 40.5 V there): read one run
+located on each run's own scan points: up to 5.8 ns on the conductance-form
+overlap bridge, 2.4 ns at 119 µs with its bus jumping 40.5 V there): read one run
 against the other away from the events, or against its own flow at
 `output_rtol / 100`. A unit whose stored columns
 pass while such a column reads above the bound gets the verdict
