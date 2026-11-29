@@ -968,6 +968,8 @@ inline SimulationResult run_transient(
         bool moved = false;   // move_to_crossing moved it (split only): not a fallback
         std::vector<bool> bits;
     } rl_loc, rl_loc0;        // rl_loc0: restart_lined's copy (a discarded cut restores it)
+    Size cu_try = 0;          // the unmoved counters at a split step's start (dt retry)
+    Real cut_try = 0;
     // The states a located V_f = 0 turn-off moves to its crossing
     // (move_to_crossing): the uncoupled linear inductors the turn-off pins
     // (slope v_L/L; a capacitor's rate is continuous there). A coupled winding's di/dt is L⁻¹v over the coupling, a
@@ -5608,12 +5610,12 @@ inline SimulationResult run_transient(
             if (!restart && n_ev == 0) {
                 accumulate_b_extra(t, opts.dt);
             }
-            // a discarded attempt's unmoved crossings (split only) are rolled back
-            // with it below, as a discarded cut's are
-            const Size cu_try = result.restart_crossings_unmoved;
-            const Real cut_try = result.restart_crossing_unmoved_t;
             try {
                 if (split) {
+                    // a discarded attempt's unmoved crossings (counted under the split
+                    // only) are rolled back with it below, as a discarded cut's are
+                    cu_try = result.restart_crossings_unmoved;
+                    cut_try = result.restart_crossing_unmoved_t;
                     // ---- add-fixed-step-event-splitting (design D1, D3, D4) ----
                     // The step as sub-intervals between the located events: the
                     // first one trapezoidal (or an SDIRK step when the step
@@ -5913,9 +5915,11 @@ inline SimulationResult run_transient(
                 }
                 std::string why = nominal_failed.what();
                 bool why_singular = singular_in_flight();   // -> SingularError below
-                result.restart_crossings_unmoved = cu_try;
-                result.restart_crossing_unmoved_t = cut_try;
-                rl_loc.moved = false;   // the histories' move is undone (split only: else false)
+                if (split) {
+                    result.restart_crossings_unmoved = cu_try;
+                    result.restart_crossing_unmoved_t = cut_try;
+                    rl_loc.moved = false;   // the histories' move is undone
+                }
                 // `Size{1} << h` is undefined for h >= 64 and
                 // pointless long before that: 2^25 sub-steps of one
                 // outer step is not a recovery, it is a hang. The
