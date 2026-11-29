@@ -84,3 +84,32 @@ def test_explicit_dt_keeps_its_samples():
     t = np.asarray(r.times)
     assert len(t) == 4002
     assert np.median(np.diff(t)) == pytest.approx(5e-4)
+
+
+class _LateCloseNoOracle:
+    """A user gate that closes at 0.5 ms while its next_edge_after says +inf."""
+
+    def __init__(self, n):
+        self.n = n
+
+    def __call__(self, t):
+        m = pulsim.SwitchStateMask(self.n)
+        m.set(0, t >= 0.5e-3)
+        return m
+
+    def next_edge_after(self, t):
+        return float("inf")
+
+
+@pytest.mark.parametrize("integrator", ["rk45", "auto", "bdf2"])
+def test_a_user_gate_answering_inf_is_still_polled(integrator):
+    """+inf from a user's next_edge_after is never read as "no edge": the
+    switch closes at 0.5 ms without dt (the dt_max/10 poll finds it)."""
+    b = pulsim.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 5.0)
+    b.add_switch("S", "in", "out", 1e3, 1e-9)
+    b.add_resistor("R", "out", "gnd", 1.0)
+    fn = _LateCloseNoOracle(b.graph.num_switches)
+    r = pulsim.simulate(b, 1e-3, engine="exact", integrator=integrator, switch_fn=fn)
+    # closed: 5 V / (1 mohm + 1 ohm); a switch that never closed reads ~5e-9 A
+    assert float(np.asarray(r.i("R"))[-1]) == pytest.approx(5.0 / 1.001, rel=1e-6)

@@ -104,15 +104,22 @@ def test_inductor_cut_set_runs_and_agrees_with_pwl():
         r = p.simulate(B.FAMILIES["bridge3_overlap"].builder(0.0), t_end=0.02, engine="exact")
         q = p.simulate(B.FAMILIES["bridge3_overlap"].builder(0.0), t_end=0.02, engine="pwl", dt=1e-7,
                        discontinuity_restart=True, enable_substep_state_correction=True)
-    tg = np.linspace(0.0, 0.02, 4001)
+    # at the exact run's stored instants (its rows are up to 10 us apart without dt:
+    # a chord across them is not the trajectory), pwl's 1e-7 grid read there. The bus
+    # jumps at a commutation (113 V at 114 us): pwl places it only to its 1e-7 step and
+    # reads a chord across it, so the rows within one pwl step of an event are not
+    # compared (16 events; elsewhere 0.0067 V on the bus, 9.6e-7 A on the line currents,
+    # measured; at the event rows 1e-3 A: pwl's chord across the commutation)
+    tg = np.asarray(r.times)
+    et = np.asarray(r.event_times)
+    away = np.abs(tg[:, None] - et[None, :]).min(axis=1) > 1e-7
 
     def bus(x):
-        return np.interp(tg, x.times, np.asarray(x.v("p")) - np.asarray(x.v("n")))
-    assert np.abs(bus(r) - bus(q)).max() <= 3e-2
+        return np.asarray(x.v("p")) - np.asarray(x.v("n"))
+    assert np.abs(bus(r) - np.interp(tg, q.times, bus(q)))[away].max() <= 3e-2
     for ph in "abc":
-        ir = np.interp(tg, r.times, np.asarray(r.i("L" + ph)))
         iq = np.interp(tg, q.times, np.asarray(q.i("L" + ph)))
-        assert np.abs(ir - iq).max() <= 2e-5
+        assert np.abs(np.asarray(r.i("L" + ph)) - iq)[away].max() <= 2e-5
 
 
 def test_floating_capacitor_loop_routes_exact():
@@ -261,15 +268,14 @@ def test_ten_paralleled_bridges_agree_with_pwl(mode):
     un-relaxed g_off spike of 1e-13 s refused 1 in 11 before)."""
     kw = {} if mode is None else {"mode_selection": mode}
     t_end = 0.02
-    tg = np.linspace(0.0, t_end, 2001)
-
-    def bus(r):
-        return np.interp(tg, r.times, np.asarray(r.v("p")) - np.asarray(r.v("n")))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = p.simulate(_paralleled_bridges(10), t_end=t_end, engine="exact", **kw)
         ref = _ten_bridges_pwl()
-    assert np.abs(bus(r) - np.interp(tg, *ref)).max() <= 1e-3
+    # at the exact run's stored instants (rows up to 10 us apart without dt: a chord
+    # across them is not the trajectory), pwl's 1e-7 grid read there
+    bus = np.asarray(r.v("p")) - np.asarray(r.v("n"))
+    assert np.abs(bus - np.interp(np.asarray(r.times), *ref)).max() <= 1e-3
 
 
 @functools.cache

@@ -301,13 +301,15 @@ concept HasNextEdge = requires(const SwitchFn& fn, Real t) {
 };
 
 /// Whether an infinite `next_edge_after` from `fn` means "no edge" (an oracle
-/// that knows: a constant schedule, a schedule past its last edge) rather than
-/// "unknown" (the schedulers poll every dt_max/10). Read only when the run
-/// asked for it (set_trust_no_edge: simulate() without dt): polling a constant
-/// mask placed a hidden 1 us step and sample grid on every run without dt.
+/// the engine built: a constant schedule, a C++ schedule past its last edge)
+/// rather than "unknown" (the schedulers poll every dt_max/10). A user's
+/// Python `next_edge_after` is never trusted on +inf (has_edge_oracle() is
+/// not read here). Read only when the run asked for it (set_trust_no_edge:
+/// simulate() without dt): polling a constant mask placed a hidden 1 us step
+/// and sample grid on every run without dt.
 template <class SwitchFn>
 [[nodiscard]] bool edge_oracle_knows(const SwitchFn& fn) {
-    if constexpr (requires { fn.has_edge_oracle(); }) return fn.has_edge_oracle();
+    if constexpr (requires { fn.inf_means_no_edge(); }) return fn.inf_means_no_edge();
     else if constexpr (requires { fn.has_edges(); }) return fn.has_edges();
     else return false;
 }
@@ -1252,12 +1254,15 @@ private:
         // an SPWM oracle's answer moves by an ulp with the query point
         // (DECISIONS 9), so a cached edge would move the trajectory.
         t_sw = t_end;
+        poll_skipped_ = false;
         if constexpr (HasNextEdge<SwitchFn>) {
             queue_.invalidate(gate_src_);
             const Real raw = queue_.next_after(gate_src_, t_now);
             if (std::isfinite(raw)) {
                 t_sw = std::min(raw, t_end);
-            } else if (!(trust_no_edge_ && edge_oracle_knows(switch_fn_))) {
+            } else if (trust_no_edge_ && edge_oracle_knows(switch_fn_)) {
+                poll_skipped_ = true;   // output_step_ keeps the poll's cap window
+            } else {
                 // A gate that names no edge is sampled every dt_max/10 and
                 // re-read at each landing; without it a plain Python gate
                 // ran with its t = 0 mask frozen.
@@ -3662,6 +3667,8 @@ private:
     Real output_atol_ = Real{0};
     std::size_t output_cap_ = 0, output_count_ = 0, output_events_ = 0;
     Real output_target_ = Real{0};   // the interval's next time event
+    Real output_win_ = Real{0};      // the skipped poll's dt_max/10 window (output_step_)
+    bool poll_skipped_ = false;      // next_gate_edge_ trusted a +inf (set_trust_no_edge)
     std::size_t n_output_capped_ = 0, n_output_unbounded_ = 0, n_output_floored_ = 0;
     std::size_t n_output_inconsistent_ = 0;
     Vector output_floor_row_;   // per bounded row (state, then recovered): the largest floor used
@@ -3678,9 +3685,13 @@ private:
         if constexpr (requires(bool& b, ChordWork& w) {
                           system_.exact_output_step(t, x, x, Real{}, h, b, w); }) {
             // a new interval: an event fired, or a time event (tick, edge, corner) passed
-            if (n_events != output_events_ || t_target != output_target_) {
+            // a skipped poll (set_trust_no_edge) restarted the cap at each dt_max/10 landing:
+            // the cap keeps that window, so the rule's promise holds where it held (F-X-4)
+            const Real win = poll_skipped_ ? std::floor(t / (dt_max_ * Real{0.1})) : Real{0};
+            if (n_events != output_events_ || t_target != output_target_ || win != output_win_) {
                 output_events_ = n_events;
                 output_target_ = t_target;
+                output_win_ = win;
                 output_count_ = 0;
                 output_work_.reset_flow();   // the inconsistency floor compares within one flow
             }

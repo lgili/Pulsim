@@ -315,6 +315,7 @@ public:
     /// Whether next_edge_after names real edges (the selector's probe
     /// horizon); the EdgeSearch fallback returns poll boundaries.
     [[nodiscard]] bool has_edge_oracle() const noexcept { return has_nea_; }
+    [[nodiscard]] bool inf_means_no_edge() const noexcept { return false; }   // a Python gate keeps the poll
 
 private:
     py::object fn_;
@@ -1143,6 +1144,11 @@ void init_module(py::module_& m) {
         /// horizon); the EdgeSearch fallback returns poll boundaries.
         [[nodiscard]] bool has_edge_oracle() const noexcept {
             return (is_native_ && native_.next_edge) || has_nea_;
+        }
+        /// +inf from a C++ schedule is "no edge"; from a Python callable it
+        /// is never trusted (edge_oracle_knows): a user's gate keeps the poll.
+        [[nodiscard]] bool inf_means_no_edge() const noexcept {
+            return is_native_ && static_cast<bool>(native_.next_edge);
         }
 
         // dsed_period_map: Python calls of this schedule (owned by the

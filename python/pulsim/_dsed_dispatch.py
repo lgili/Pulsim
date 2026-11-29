@@ -265,10 +265,13 @@ def _resolve_dsed_options(
       10 µs (covers typical PWM up to ~10 kHz; the PI controller
       adapts down naturally for higher f_sw). A plain callable without
       ``next_edge_after`` is polled every ``dt_max / 10`` = 1 µs, so such
-      a run steps at 1 µs. The default constant mask (no ``switch_fn``)
-      has no edge: polled every ``dt / 10`` when ``dt`` is given (those
-      samples are kept), never without it (F-X-4: a 2 s DC resistor
-      stored 2,000,002 samples on that poll).
+      a run steps at 1 µs; so is one whose ``next_edge_after`` answers
+      +inf (a user's +inf is never "no edge"). The default constant mask
+      (no ``switch_fn``) has no edge: polled every ``dt / 10`` when ``dt``
+      is given (those samples are kept), never without it on the native
+      builder path (F-X-4: a 2 s DC resistor stored 2,000,002 samples on
+      that poll). The Python-adapter fallback below and the sensitivity
+      run still poll it every 1 µs without ``dt``.
     * **h_bdf2**: default 1 µs (reasonable for stiff segments at
       typical power-electronics scales).
     * **dt_init**: default 1 ns (PI controller grows from here).

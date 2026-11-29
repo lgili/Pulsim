@@ -61,7 +61,9 @@ struct SwitchSchedule {
         return mask_fn(t);
     }
 
-    /// First gate edge strictly after `t`; +inf when unknown. A
+    /// First gate edge strictly after `t`; +inf when there is none (a
+    /// schedule without next_edge_fn answers +inf too: has_edges() tells the
+    /// two apart, edge_oracle_knows reads it). A
     /// returned edge may be a no-op (the mask is equal on both sides),
     /// never a missed one.
     [[nodiscard]] Real next_edge_after(Real t) const {

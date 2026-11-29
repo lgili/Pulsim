@@ -2606,9 +2606,13 @@ def simulate(
         or a ``ValueError`` naming what keeps the circuit off it. ``engine='pwl'``: the fixed step, required.
         ``engine='trbdf2'`` / ``'dsed'``: the step CEILING (``dsed``
         defaults to 10 µs, and steps every ``dt_max / 10`` = 1 µs when the
-        gate names no edge: a plain callable without ``next_edge_after``;
-        with no ``switch_fn`` the constant mask has no edge and is polled
-        only when ``dt`` is given, every ``dt / 10``); the grid is variable either way.
+        gate names no edge: a Python callable without ``next_edge_after``, or
+        one whose ``next_edge_after`` answers +inf, which is never read as
+        "no edge"; with no ``switch_fn`` the constant mask has no edge and is
+        polled only when ``dt`` is given, every ``dt / 10``, except with
+        ``sensitivities=...`` and on a circuit the native adapter rejects
+        (the Python-adapter fallback): those still poll every 1 µs without
+        ``dt``); the grid is variable either way.
     engine
         ``'auto'`` (default), ``'trbdf2'``, ``'pwl'`` or ``'exact'`` —
         see above. ``'exact'`` is the canonical name of the event-driven
