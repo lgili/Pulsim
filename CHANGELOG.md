@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Docs: what the exact engine's output rule promises for a node difference
+
+`docs/solvers.md` and `pulsim.with_event_limits` now state that a fixed combination of stored columns (a DC bus `v(p) - v(n)`) is bounded by the sum of its terms' bounds, not by `output_rtol` times its own range, and that two runs of one circuit (rule on and off) can place a diode turn-off a few ns apart (up to 5.8 ns on the conductance-form overlap bridge). Release finding F-X-7's 39.6 V bus error was a jump at a commutation read as a ramp; the stored sample 2 ps after each event already fixes it on this line. Its two parked tests are ported under `output_rtol=1e-5`, both device forms: the bridge's line currents within the rule-off band plus `output_rtol·range` (the parked 2e-5 A left out the rule's own allowance), and the boost's DCM recovery voltage read with the `interpolable` flag `device_loss_summary` passes (33.49 V; without it the private helper read 27.87 V). No engine code changed.
+
 ### Docs: a plain trapezoid over the stored rows reads a jump as a ramp
 
 `docs/solvers.md`, `docs/losses-and-thermal.md` and the docstrings of `result.v()` / `result.i()` now warn, with the measured example, that a row stored at an event is its left limit on every engine, so averaging or integrating the stored trace with a plain trapezoid across an event draws the jump as a ramp to the next row (−0.21 % on a bridge rectifier's window-average diode current with `engine='exact'`, +0.19 % on the fixed engine). The right reads are the recorders, `device_loss_summary`, or a trapezoid over `pulsim.with_event_limits(res)`. A new test checks the bridge window on `engine='exact'` against that view (rel 1e-9).
