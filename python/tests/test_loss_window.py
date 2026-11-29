@@ -108,7 +108,7 @@ def test_window_leaves_the_start_up_out_exact():
     """The test above on engine='exact', judged against the trace WITH each
     event's right limit: the stored row at a diode turn-on is its left
     limit, so a plain trapezoid of res.i draws the jump as a ramp to the
-    next row (-2.1 % on i_avg, the next row up to 10 us later); over with_event_limits the time average is
+    next row (-0.21 % on i_avg); over with_event_limits the time average is
     the summary's i_avg (rel 1e-9, the tolerance of the release branch's
     test_window_average_of_the_stored_trace_is_the_summary)."""
     b, res = _run_bridge("exact")

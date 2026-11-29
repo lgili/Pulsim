@@ -2610,8 +2610,9 @@ def simulate(
         one whose ``next_edge_after`` answers +inf, which is never read as
         "no edge"; with no ``switch_fn`` the constant mask has no edge and is
         polled only when ``dt`` is given, every ``dt / 10``, except on
-        ``integrator='bdf2'`` (every ``h_bdf2 / 10``: its step), when
-        recorders read the stored rows (no in-loop feed), with
+        ``integrator='bdf2'`` (every ``h_bdf2 / 10``: its step), on a
+        circuit with a diode, when recorders read the stored rows (no
+        in-loop feed), with
         ``sensitivities=...`` and on a circuit the native adapter rejects
         (the Python-adapter fallback): those still poll without ``dt``);
         the grid is variable either way.

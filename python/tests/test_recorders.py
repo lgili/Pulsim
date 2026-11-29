@@ -118,13 +118,10 @@ def test_rectified_sine_with_commutations_inside_the_window(eng):
     vb = np.asarray(res.v("dp")) - np.asarray(res.v("dn"))
     if eng == "exact":
         # the in-loop window is the trajectory's closed form, not the line
-        # between the 10 us samples (the closed form 5.1e-10 below the analytic
-        # value, the g_off leakage's share). time_average is the trapezoid over
-        # the stored rows, h = 10 us apart without dt: on 100 |sin(wt)| it reads
-        # (w h)^2 / 12 = 8.22e-7 of the average high (measured 8.22e-7; 8.7e-9 on
-        # the former 1 us poll rows)
+        # between the 10 us samples (time_average: 8.7e-9 below the analytic
+        # value; the closed form 5.1e-10 below it, the g_off leakage's share)
         assert got == pytest.approx(truth, rel=1e-9)
-        assert got == pytest.approx(p.time_average(t, vb, a, b), rel=1.2 * (w * 1e-5) ** 2 / 12)
+        assert got == pytest.approx(p.time_average(t, vb, a, b), rel=2e-8)
     else:
         assert got == pytest.approx(p.time_average(t, vb, a, b), rel=1e-9)   # two summation paths
     # three complete half-periods [5+10k, 15+10k] ms of 2/pi * peak

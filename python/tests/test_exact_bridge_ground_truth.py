@@ -5,10 +5,9 @@ the 30-40 ms bus average 311.343881428885841697 V, unique mode after each of 11 
 The exact engine follows the reference's event list: the same mode sequence, and every
 commutation within 1e-10 s of its exact instant. The float64 resolution limits the reference
 names (D3's turn-on readable only 1e-10 s after it, its turn-off 1e-12 s) bound the times.
-The bus average then agrees to 1.4e-11 V (4.7e-14 relative), on the default selection and on
-'lcp' alike. It is the in-loop recorder's window average over exactly [30, 40] ms (each step's
-closed form, independent of the stored grid): a trapezoid over the stored rows is a chord
-quadrature, -4.1e-10 V on the old 1 us rows and +1.2e-7 V on the 10 us step ceiling."""
+The bus average then agrees to 4.5e-10 V (1.4e-12 relative), on the default selection and on
+'lcp' alike. It is averaged over exactly [30, 40] ms: the first stored sample falls 0.88 us
+into the window, and the trapezoid over the samples alone read 2.0e-4 V high."""
 import warnings
 
 import numpy as np
@@ -34,7 +33,13 @@ TRUTH_EVENTS = [
 ]
 
 
-BUS = p.Recorder("bus", ["v(dp,dn)"], keep="none", windows=[(0.03, 0.04)])
+def _bus_average(r, a=0.03, b=0.04):
+    t = np.asarray(r.times)
+    v = np.asarray(r.v("dp")) - np.asarray(r.v("dn"))
+    m = (t > a) & (t < b)
+    tt = np.r_[a, t[m], b]
+    vv = np.r_[np.interp(a, t, v), v[m], np.interp(b, t, v)]
+    return np.trapezoid(vv, tt) / (b - a)
 
 
 @pytest.mark.parametrize("mode", [None, "lcp"])
@@ -43,7 +48,7 @@ def test_exact_engine_matches_the_bridge_ground_truth(mode):
     b = _bridge([0.0] * 6)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        r = p.simulate(b, 0.04, engine="exact", recorders=[BUS], **kw)
+        r = p.simulate(b, 0.04, engine="exact", **kw)
     s = np.asarray(r.switch_states).astype(int)[:, [b.switch_index_of(f"D{k}") for k in range(1, 5)]]
     assert tuple(s[0]) == (1, 0, 0, 1)
     changes = np.flatnonzero(np.any(s[1:] != s[:-1], axis=1)) + 1
@@ -52,5 +57,4 @@ def test_exact_engine_matches_the_bridge_ground_truth(mode):
     et = np.asarray(r.event_times)
     for t_true, _ in TRUTH_EVENTS:
         assert np.min(np.abs(et - t_true)) < 1e-10, t_true     # measured <= 7.5e-12 s
-    bus = r.recorded["bus"].windows["v(dp,dn)"]["avg"][0]
-    assert bus == pytest.approx(TRUTH_BUS, abs=1e-7)   # measured +1.4e-11 V
+    assert _bus_average(r) == pytest.approx(TRUTH_BUS, abs=1e-7)   # measured -4.5e-10 V
