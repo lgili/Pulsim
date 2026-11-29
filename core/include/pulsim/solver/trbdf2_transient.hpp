@@ -3981,8 +3981,25 @@ inline SimulationResult run_transient_trbdf2(
                     ++st.n_forced_accepts;
                     return step::Verdict::Accept;
                 }
+                // Jump only a mode double precision cannot resolve: some node
+                // of the h_lo solve sits where the float spacing exceeds
+                // Newton's absolute dx tolerance, so no iterate there can
+                // converge (only a roundoff accept ends it) and no smaller h
+                // exists to resolve the mode. Every node's spacing within
+                // tol_dx: the solve can converge, the mode is resolvable, the
+                // forced accepts at h_lo step through it. Measured at the
+                // would-be jump: the cut-sets' nodes 1.8e8..1.9e9 V (spacing
+                // 3.0e-8..2.4e-7 V); a 1 nF C_oss turn-on's <= 48 V (7.1e-15
+                // V). Jumped, that C_oss turn-on took one 77 ps step to
+                // v_S = -2.68 V (truth +3 mV): -65 % of the edge's energy at
+                // rtol 1e-8, the run's channel energy -2.1 %.
+                auto unresolvable = [&] {
+                    const Real v = x_1.head(graph.num_nodes()).cwiseAbs().maxCoeff();
+                    return std::nextafter(v, std::numeric_limits<Real>::infinity()) - v
+                           > opts.tol_newton_dx;
+                };
                 if (h <= h_lo * Real{1.0001} && newton_roundoff.accepted
-                    && edge_h0 < edge_hf && edge_h0 > Real{16} * h) {
+                    && edge_h0 < edge_hf && edge_h0 > Real{16} * h && unresolvable()) {
                     edge_jump_t = t;
                     h = edge_h0;
                     ++st.n_reject;
