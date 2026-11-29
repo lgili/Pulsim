@@ -3339,9 +3339,9 @@ inline SimulationResult run_transient(
                 // turn-off is counted: the locator's residual current goes
                 // through 1/g_off (a V_f > 0 turn-off, R2, or one beside a
                 // gate edge, R1); a turn-on at V_th > 0 is read as solved
-                // A crossing move_to_crossing moved has no leftover to read through
-                // 1/g_off: not counted (a trigger on b makes it impure; the same
-                // instant inside the step, at_b false, was never counted)
+                // A crossing move_to_crossing moved: its diode's own inductor has no
+                // leftover for 1/g_off to read, not counted here (an inductor it left
+                // in its snap band is counted unmoved instead)
                 count = rl_loc.off && !pure && !rl_loc.moved;
             }
             rl_x1 = x;
@@ -5915,6 +5915,7 @@ inline SimulationResult run_transient(
                 bool why_singular = singular_in_flight();   // -> SingularError below
                 result.restart_crossings_unmoved = cu_try;
                 result.restart_crossing_unmoved_t = cut_try;
+                rl_loc.moved = false;   // the histories' move is undone (split only: else false)
                 // `Size{1} << h` is undefined for h >= 64 and
                 // pointless long before that: 2^25 sub-steps of one
                 // outer step is not a recovery, it is a hang. The

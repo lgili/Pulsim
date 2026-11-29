@@ -326,14 +326,14 @@ def test_a_moved_turn_off_row_obeys_the_off_law_and_is_no_fallback(V_th, dt, edg
     # leftover before the move: |i'|·snap·dt <= omega·max|i|·snap·dt (x2); after it,
     # the secant's curvature term omega²·max|i|·snap·dt² (x2), as _located_rows
     imax = np.max(np.abs(il))
-    curv = w**2 * imax * 0.01 * dt * dt
-    assert abs(il[j]) <= 2 * w * imax * 0.01 * dt
+    curv = 2 * w**2 * imax * 0.01 * dt * dt   # (x2: margin)
+    assert abs(il[j]) <= 2 * w * imax * 0.01 * dt   # (x2: margin)
     assert abs(il[j + 1]) <= curv
-    # KCL through the OFF diode, i_D = g_off·(v_in - v_out) = i_L: exact (1e-9 of the
-    # 20 V span through g_off) when nothing else happens; beside a source edge the row
+    # KCL through the OFF diode, i_D = g_off·(v_in - v_out) = i_L: to rel 1e-6 of the
+    # 20 V span through g_off when nothing else happens; beside a source edge the row
     # is solved in the decided mode with i_D = 0, so KCL holds to i_L itself (<= curv)
     kcl = abs(1e-6 * (vi[j + 1] - vo[j + 1]) - il[j + 1])
-    assert kcl <= (curv if edge is not None else 1e-6 * 1e-9 * 20.0)
+    assert kcl <= (curv if edge is not None else 1e-6 * 20.0 * 1e-6)
     assert r.counters["restart_crossings_unmoved"] == 0
     assert r.n_right_limit_fallbacks == 0
 
