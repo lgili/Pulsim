@@ -251,6 +251,30 @@ TEST_CASE("a source that does not land is not a landing", "[event_queue]") {
     CHECK(q.next_of(Kind::EndOfRun) == kInf);
 }
 
+TEST_CASE("next_of_any: the earliest pending event of the masked kinds, no "
+          "refresh", "[event_queue]") {
+    EventQueue q;
+    const auto tick = q.add_periodic(Kind::ControlTick, Rate{0.25, 0.125});
+    q.add_periodic(Kind::Monitor, Rate{0.25, 0.0625}, /*lands=*/false);
+    const auto g = q.add_located(Kind::GateEdge);
+    q.add_once(Kind::EndOfRun, 1.0);
+    q.start(0.0, 1.0);
+    const auto tm = kind_bit(Kind::ControlTick) | kind_bit(Kind::Monitor);
+    CHECK(q.next_of_any(tm) == 0.0625);                       // a non-landing kind counts
+    CHECK(q.next_of_any(kind_bit(Kind::ControlTick)) == q.next_of(Kind::ControlTick));
+    CHECK(q.next_of_any(0) == kInf);                          // empty mask
+    CHECK(q.next_of_any(kind_bit(Kind::GateEdge)) == kInf);   // located, not yet found
+    q.locate(g, 0.03125);
+    CHECK(q.next_of_any(tm) == 0.0625);                       // outside the mask
+    CHECK(q.next_of_any(tm | kind_bit(Kind::GateEdge)) == 0.03125);
+    q.take_due(0.125, 0.0, kind_bit(Kind::Monitor));          // monitor 0.0625 -> 0.3125
+    CHECK(q.next_of_any(tm) == 0.125);
+    q.take_due(0.125, 0.0, kind_bit(Kind::ControlTick));      // tick 0.125 -> 0.375
+    CHECK(q.next_of_any(tm) == 0.3125);
+    CHECK(q.pending(tick) == 0.375);
+    CHECK(q.next_of_any(kAllKinds) == 0.03125);
+}
+
 TEST_CASE("bad rates are refused", "[event_queue]") {
     EventQueue q;
     CHECK_THROWS_AS(q.add_periodic(Kind::ControlTick, Rate{0.0}),

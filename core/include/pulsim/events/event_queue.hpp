@@ -280,6 +280,18 @@ public:
         return best;
     }
 
+    /// Earliest pending event of any kind in the `kind_bit` mask `kinds`
+    /// (+inf when none), without refresh: one scan for several kinds.
+    [[nodiscard]] Real next_of_any(std::uint32_t kinds) const noexcept {
+        Real best = kNone;
+        for (const auto& s : slots_) {
+            if ((kinds & kind_bit(s.kind)) && s.valid && s.pending < best) {
+                best = s.pending;
+            }
+        }
+        return best;
+    }
+
     /// Earliest pending event that must end a step (+inf when none).
     [[nodiscard]] Real next_landing() const noexcept {
         Real best = kNone;
