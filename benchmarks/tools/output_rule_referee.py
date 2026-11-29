@@ -433,7 +433,18 @@ def dense_truth(case, res, config, rt, flagged=None):
     del rd, rld
     if Xd.shape[1] != X.shape[1]:
         return None, f"dense run stores {Xd.shape[1]} columns, the cell {X.shape[1]}"
+    if not (np.isfinite(X).all() and np.isfinite(Xd).all()):
+        return None, "NaN or inf in the cell's or the dense run's states"
     fl = res.diagnostics["output_grid"].get("output_floor_by_column")
+    tols = np.array([max(rt * max(float(np.ptp(X[:, j])), 1e-3 * float(np.abs(X[:, j]).max())), ATOL,
+                         float(fl[j]) if fl is not None else 0.0) for j in range(X.shape[1])])
+    # one flow, not just one event list: where the rule cuts the steps themselves (a state
+    # kick: out_steps) the dense run is another trajectory. The instants both runs store
+    # (events, corners, the rule-free step ends) must hold the same state to rounding
+    both, ia, ib = np.intersect1d(t, td, return_indices=True)
+    gap = float((np.abs(X[ia] - Xd[ib]) / tols).max()) if both.size else np.inf
+    if both.size < max(ev.size, 2) or gap > 1e-3:
+        return None, f"dense run is not the cell's flow: {both.size} shared instants, max |dx| / tol {gap:.3g}"
     L = np.diff(t)
     ulp = _ulp(t)
     first = np.r_[False, ulp[:-1]] | _at_event(t[:-1], t[:-1], ev)
@@ -447,8 +458,7 @@ def dense_truth(case, res, config, rt, flagged=None):
     lo = up = 0.0
     at, n_unres, n_lines = None, 0, 0
     for j in range(X.shape[1]):
-        tol = max(rt * max(float(np.ptp(X[:, j])), 1e-3 * float(np.abs(X[:, j]).max())), ATOL,
-                  float(fl[j]) if fl is not None else 0.0)
+        tol = tols[j]
         sel = np.zeros(L.size, bool)
         if flagged is None:
             sel[:] = ~free
@@ -468,14 +478,17 @@ def dense_truth(case, res, config, rt, flagged=None):
         q = int(np.argmax(np.where(ok, lmax, -1.0)))
         if ok.any() and lmax[q] > lo:
             lo, at = float(lmax[q]), (f"x[{j}]", float(t[q]))
-        # the upper estimate where the points alone leave the line within 1 % of the promise
-        for a in np.flatnonzero(ok & (lmax > 0.99)):
+        # the upper estimate (an estimate, not a bound) on every line whose points read > 0.9:
+        # a mode peaking between two points of a line can sit ~10 % above them
+        for a in np.flatnonzero(ok & (lmax > 0.9)):
             m = slice(int(np.searchsorted(kk, a)), int(np.searchsorted(kk, a, side="right")))  # kk is sorted
             s = np.r_[0.0, (tq[m] - t[a]) / L[a], 1.0]
             y = np.r_[0.0, (xdj[m] - (X[a, j] + (X[a + 1, j] - X[a, j]) * s[1:-1])) / tol, 0.0]
             P = np.polynomial.Polynomial.fit(s, y, min(6, s.size - 2))
             up = max(up, float(np.abs(P(np.linspace(0, 1, 401))).max() + np.abs(P(s) - y).max()))
         up = max(up, float(np.where(ok, lmax, 0.0).max()))
+    if not n_lines:
+        return None, "dense run: no line read"
     return dict(ratio_dense_lower=lo, ratio_dense_upper=up, ratio_dense_at=at, n_lines_dense=n_lines,
                 n_lines_dense_unresolved=n_unres, dense_rtol_factor=DENSE, n_dense=int(td.size)), None
 
@@ -496,7 +509,7 @@ def check(unit: str, config: str = "auto+next") -> dict:
         return dict(unit=unit, comparable=False, why=why, not_comparable_reason=why)
     try:
         out = referee(case, res, info, cols, rt, config)
-    except Exception as ex:  # noqa: BLE001 - the reference failed: the dense reading may still compare
+    except (RefereeError, RuntimeError) as ex:   # the reference failed: the dense reading may still compare
         out = dict(comparable=False, why=f"{type(ex).__name__}: {ex}"[:300])
     if not out["comparable"]:
         # the reference cannot be compared (its events differ, its run refused): read every
@@ -504,8 +517,16 @@ def check(unit: str, config: str = "auto+next") -> dict:
         d, why = dense_truth(case, res, config, rt)
         if d is None:
             return dict(unit=unit, **out, not_comparable_reason=f"{out['why']}; {why}")
+        # read on the stored columns only: an observable outside them is unread here (never a
+        # pass then), and the first <= 2 ps line after an event is outside the promise
+        xs = np.asarray(dr.with_right_limits(res).states, dtype=float)
+        _, ys, _ = dr.traces(res, cols)
+        unread = [c for c in cols if np.shape(ys[c]) != (xs.shape[0],)
+                  or not (xs == np.asarray(ys[c], dtype=float)[:, None]).all(axis=0).any()]
+        v = _dense_verdict(d)
         return dict(unit=unit, comparable=True, comparable_by="dense", reference_why=out["why"],
-                    ratio=None, verdict=_dense_verdict(d), outside_promise={}, **d)
+                    ratio=None, verdict="outside_promise" if unread and v == "pass" else v,
+                    outside_promise={}, outside_promise_unread=unread, **d)
     flagged = out.pop("_flagged")
     out.pop("_x_tols")
     # a line the reference reads above the promise is decided on the cell's own flow

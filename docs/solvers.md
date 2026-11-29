@@ -318,8 +318,10 @@ and one where they disagree is reported as `inside_band`, not as a pass.
 A unit that does not pass on the reference is decided on its own flow: the
 same run at `output_rtol / 100` stores about ten points of the same exact
 steps inside each line, and the lines the reference flagged are read
-against them (`ratio_dense_lower`, and an upper estimate from the largest
-gap between those points). A declared observable that is not a stored
+against them (`ratio_dense_lower`; `ratio_dense_upper` is an estimate, not
+a bound: a polynomial through the error at those points and the line's
+ends). A unit whose own flow cannot be read that way (the rule cuts the
+steps themselves, a state kick) is not decided by it. A declared observable that is not a stored
 column (a switch current, a node difference) is outside the promise: it is
 read and reported in `outside_promise`, and a unit whose stored columns
 pass while such a column reads above the bound gets the verdict
