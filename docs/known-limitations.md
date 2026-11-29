@@ -132,7 +132,13 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   mode; ll15's start-up edges, 413 records); one ending between 1.185·γh
   and the step end is integrated across by SDIRK (+17 % charge at 0.72·h,
   `python/tests/test_restart_ramp_end_cut.py`); the rule alone keeps the
-  impulse.
+  impulse. The probe runs only where a rate can jump inside a piece (a PWL
+  diode, a Newton device or stateful history, a `b_extra_fn`, a pulse,
+  PWM or current-waveform source).
+  At a located turn-off under the rule, a diode left at a tie (|v_D| at
+  the 1e-14 V level) can still add or remove one restart cut. On the
+  single-phase bridge both outcomes agree to 2.3e-11 V (`n_restart_cuts`
+  4 or 5).
 * **Exact engine output rule** (`engine='exact', output_rtol=...`): a
   thermal summary read from stored samples depends on the output grid.
   The first line after an event (within 2 ps of it) can exceed the rule:

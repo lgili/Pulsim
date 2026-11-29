@@ -981,6 +981,10 @@ inline SimulationResult run_transient(
         bool arm = false, vf0 = false;   // vf0: only V_f = 0, ungated diodes flip
         bool off = false;                // a turn-off among the cut's flips
         bool piece1 = false;             // run_restart is the cut's first piece
+        bool rest = false;               // run_restart is the cut's second piece (from the crossing)
+        bool track = false;              // piece 1's stage 2: record every solved mask's moves
+        std::vector<bool> moved;         // bits any solved mask moved off stage 1's (track)
+        Size n_tracked = 0;              // the solves it saw
         bool kink = false;               // the cut ends a ramp (consistent_start), not a diode's
         Size kink_k = 0;                 // that ramp's history entry
         Real kink_r = 0;                 // and its starting rate ẋ(0+)
@@ -4564,7 +4568,18 @@ inline SimulationResult run_transient(
             history.extrapolate_previous(x, c);
             hs.extrapolate_previous(x, c);
             accumulate_b_extra(t_from + h, dt_eq, true);
-            run_event_iteration(t_from + h, dt_eq, true);
+            rs_cut.track = rs_cut.piece1 && has_diodes;
+            if (rs_cut.track) {
+                rs_cut.moved.assign(rs_bits.size(), false);
+                rs_cut.n_tracked = 0;
+            }
+            try {
+                run_event_iteration(t_from + h, dt_eq, true);
+            } catch (...) {
+                rs_cut.track = false;
+                throw;
+            }
+            rs_cut.track = false;
             const Size iters_2 = iters;
             // A diode stage 1 conducts and stage 2 turns off, with no
             // diode turning on: the overshoot mechanism (`on_to_off`
@@ -4591,19 +4606,50 @@ inline SimulationResult run_transient(
                 }
             }
             // Piece 1's stage-2 iteration is that crossing's round-off only if every
-            // bit it moved is one the locator found crossing at the cut. Two solves
-            // (stage 1's mode, then last_solved_bits) and the end bits are every mask
-            // it visited; more solves (an unseen intermediate mask) or another bit
+            // bit it moved is one the locator found crossing at the cut: every mask
+            // it solved (rs_cut.moved, however many: the count of solves is itself
+            // decided at round-off there, F-Z-20) and the end bits. Another bit
             // moved: a real flip inside the piece, taken as in any other stage 2
             // (the overshoot re-take below decides it).
             bool piece1_roundoff = false;
             if (rs_cut.piece1 && has_diodes && iters_2 > 1) {
-                piece1_roundoff = iters_2 == 2 && last_solved_bits.size() == rs_bits.size();
+                // (a solve the settle loop did not see, the LCP's: two solves only, as before)
+                const bool seen = rs_cut.n_tracked == iters_2;
+                piece1_roundoff = (seen || iters_2 == 2) && last_solved_bits.size() == rs_bits.size();
                 for (Size q = 0; piece1_roundoff && q < rs_bits.size(); ++q) {
-                    const bool moved = rs_bits[q] != rs_bits2[q] || rs_bits[q] != last_solved_bits[q];
+                    const bool moved = rs_bits[q] != rs_bits2[q] || rs_bits[q] != last_solved_bits[q] ||
+                                       (seen && rs_cut.moved[q]);
                     piece1_roundoff = !moved || rs_cut.bits[q] != rs_cut.pre[q];
                 }
                 if (!piece1_roundoff) ++result.restart_piece1_flips_kept;
+            }
+            // The second piece starts ON the located crossing (v_D = 0 = i_D there): a
+            // located diode that its stage 1 turns back on inside the noise band
+            // (`events::held_tolerance`, read in stage 1's mode at x1) and its stage 2
+            // returns is that crossing's round-off, not an overshoot (F-Z-20: the
+            // backward-Euler re-take then kept or refused it on another round-off tie,
+            // 1.4e-7 V apart): the SDIRK stage 2, back in the piece's start mode, stands.
+            // A re-conduction above the band is real: the re-take decides it as before.
+            if (on_to_off && rs_cut.rest && rs_bits2 == rs_bits0 &&
+                rs_cut.bits.size() == rs_bits.size()) [[unlikely]] {
+                bool tie = true;
+                for (Size q = 0; tie && q < rs_bits.size(); ++q) {
+                    tie = rs_bits[q] == rs_bits0[q] || rs_cut.bits[q] != rs_cut.pre[q];
+                }
+                if (tie) {
+                    diodes.restore_on_bits(rs_bits);   // stage 1's mode, for its signals
+                    for (Size q = 0; tie && q < rs_bits.size(); ++q) {
+                        if (rs_bits[q] == rs_bits0[q]) continue;
+                        // a stage 1 that ended on a mask cycle solved x1 in the other mode:
+                        // a conductance-form signal is v_D-based in either mode, a
+                        // branch-form one (its current row) is not, so no tie there
+                        tie = !(cycle_1 && diodes.entries()[q].var >= 0) &&
+                              std::abs(events::crossing_signal(diodes, q, rs_x1)) <=
+                                  events::held_tolerance(diodes, q, rs_x1);
+                    }
+                    diodes.restore_on_bits(rs_bits2);
+                }
+                if (tie) on_to_off = false;
             }
             if (piece1_roundoff) {
                 // the first piece of a cut step ends AT the located turn-off:
@@ -4996,8 +5042,15 @@ inline SimulationResult run_transient(
             history.restore(rl_hw);
         };
         auto restart_lined = [&](auto& run_event_iteration, Real a, Real h, Real loc, bool ev) {
-            // the split also cuts at a ramp's end (consistent_start), diodes or not
-            rs_cut.arm = (has_diodes || split) && !sx.on;
+            // the split also cuts at a ramp's end (consistent_start), diodes or not. A
+            // ramp ends inside a piece only at a jump of a state's rate there: a device's
+            // mode (a PWL diode, a Newton device's region), a b_extra_fn's step, or a
+            // source's corner (a pulse / PWM edge's ramp end, a current waveform: only
+            // jumps are landed, and a fast mode tracking the ramp ends with it). With none,
+            // each piece is one LTI response under constant or smooth forcing (no ramp end):
+            // the probe's solves (a factor at 2ε and back) are waste.
+            rs_cut.arm = (has_diodes || (split && (nl_refresh_effective || b_extra_fn || has_pulse ||
+                                                   has_pwm || has_iwave))) && !sx.on;
             rs_cut.kink = false;
             rs_cut.t = std::numeric_limits<Real>::quiet_NaN();
             if (!rs_cut.arm) {
@@ -5109,7 +5162,14 @@ inline SimulationResult run_transient(
                 const Real dl = std::abs((s_a - rs_cut.kink_s) / rs_cut.kink_r);
                 if (dl < kGamma * kGamma * ((a + h) - td)) loc_b = std::max(snap, dl);
             }
-            restart_lined_once(run_event_iteration, td, (a + h) - td, loc_b, true);
+            rs_cut.rest = true;
+            try {
+                restart_lined_once(run_event_iteration, td, (a + h) - td, loc_b, true);
+            } catch (...) {
+                rs_cut.rest = false;
+                throw;
+            }
+            rs_cut.rest = false;
             flipped = flipped || flipped_1;
             const bool uncut = (mask_cycle || flipped) && !unsettled_uncut;
             if (!uncut) ++result.n_restart_cuts;   // counted once the cut is kept (a throw keeps none)
@@ -5389,6 +5449,11 @@ inline SimulationResult run_transient(
                 }
                 if (has_diodes) {
                     diodes.snapshot_on_bits_into(last_solved_bits);
+                    if (rs_cut.track) [[unlikely]] {
+                        ++rs_cut.n_tracked;
+                        for (Size q = 0; q < rs_bits.size(); ++q)
+                            if (last_solved_bits[q] != rs_bits[q]) rs_cut.moved[q] = true;
+                    }
                 }
                 flipped = !single && has_diodes && events::redecide(diodes, x);
                 ++iters;
