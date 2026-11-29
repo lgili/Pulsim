@@ -8,7 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed engine, event split: a diode flip inside the run's first step is located
 
-Under `discontinuity_restart=True` with `enable_substep_state_correction=True`, a diode flip that the run's first step's stages show was taken at the step end: the locator skipped the first step. It is now located like any other step's (a sine-fed diode's turn-on at 0.963·dt: 5.4·dt late before, 1.0e-7·dt after). A flip the first step's stages do not show is still not located: the three-phase rectifier's start-up turn-off at 0.63·dt, where the first step of 10 RC time constants ends 0.66 V short of the charged capacitor, is still booked in the second step (`docs/known-limitations.md`).
+Under `discontinuity_restart=True` with `enable_substep_state_correction=True`, a diode flip that the run's first step's stages show was not located: the locator skipped the first step. It is now located like any other step's (a sine-fed diode's turn-on at 0.963·dt, missing from `commutation_events` before, is booked 1.0e-7·dt from its exact time). Outputs of the identity set are unchanged; one pwl + split cell (`interleaved_buck_3ph`) runs 8 locator trials in its first step that find no crossing (no cut). A flip the first step's stages do not show is still not located: the three-phase rectifier's start-up turn-off at 0.63·dt, where the first step of 10 RC time constants ends 0.66 V short of the charged capacitor, is still booked in the second step (`docs/known-limitations.md`).
 
 ### TR-BDF2: two loss ports on one ambient no longer abort at a C_oss turn-on
 

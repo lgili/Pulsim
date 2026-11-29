@@ -118,7 +118,7 @@ def test_a_turn_off_soon_after_a_located_turn_on_is_located(dt):
                   if b < T_END and math.floor(a / dt) != math.floor(b / dt)))
     assert len(off) == vis >= 8
     # a flip inside the run's first step is located too: at 37 us the first
-    # turn-on, 35.6 us, is in it (it was taken at the step end, 5.4 dt late)
+    # turn-on, 35.6 us, is in it (it was missing from the events before)
     assert len(on) == sum(1 for a, b in zip(ON2, OFF2)
                           if b < T_END and math.floor(a / dt) != math.floor(b / dt))
     assert _err_over_dt(on, ON2, dt).max() <= 2 * SNAP

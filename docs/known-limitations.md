@@ -60,7 +60,9 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   turn-offs inside one snap share one shift (the larger signal's); the
   other keeps at most its slope times the gap between the crossings. A
   fast relaxation integrated over the short rest of a cut step can
-  overshoot: the 24 V DCM buck stores V(sw) = 26.48 V 2 ns after a
+  overshoot: the restart's SDIRK step is L-stable but not monotone
+  (R(z) = −0.148 at z = −h/τ = −21.6 for the 0.094 ns L·2g_off mode of the
+  2.03 ns rest), so the 24 V DCM buck stores V(sw) = 26.48 V 2 ns after a
   turn-off (`trbdf2` at `rtol=1e-10` stays at 24.0 V), at every
   `split_snap`.
 
