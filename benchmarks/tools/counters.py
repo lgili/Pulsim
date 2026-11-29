@@ -89,10 +89,6 @@ CIRCUITS = {
 SKIP = {
     ("ladder500_rc", "dsed"): "release finding F-X-3: the exact output rule does not finish ladder500_rc "
                               "(> 29 min in the chord bound); count again when F-X-3 is fixed",
-    ("flyback_converter", "pwl"): "release finding F-Z-21: event_hits 3098 vs frozen 2999 since the integration "
-                                  "line's restart-rule fixes (2045996c; 32bbec24 the same, and the same on the "
-                                  "integration build under the release profile); event_refactors 200 -> 0 lowered "
-                                  "in the manifest; event_hits is not raised here: refreeze when the owner accepts it",
 }
 
 

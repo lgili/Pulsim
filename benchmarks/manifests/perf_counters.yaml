@@ -304,11 +304,10 @@ counters:
   flyback_converter:
     pwl:
       event_builds: 4
-      # F-Z-21 (2026-11-28, 89f024f7, release defaults): measured event_hits 3098,
-      # event_refactors 0, n_event_iterations 200, n_commutations 199. Lowered to the
-      # measured values; event_hits stays at 2999 (frozen values are never raised),
-      # so the cell stays parked in counters.SKIP on its event_hits alone.
-      event_hits: 2999
+      # F-Z-21 closed 2026-11-29 (owner-delegated refreeze, this cell only; measured on the merge of f05ae370,
+      # equal on the integration build under the release profile): event_hits 2999 -> 3098,
+      # event_refactors 200 -> 0; total event solves fell (2999 + 200 = 3199 -> 3098 + 0 = 3098).
+      event_hits: 3098
       event_refactors: 0
       rank1_hits: 0
       multi_bit_rank1_hits: 0
