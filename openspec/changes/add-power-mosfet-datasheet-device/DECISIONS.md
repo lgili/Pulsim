@@ -201,3 +201,9 @@ Each entry: question → option taken → why → how to reverse.
     (trbdf2). The placeholder itself is left (removing it changes every
     result with a nonlinear capacitor); it is a recorded defect: a Coss
     held at 400 V leaks 4e-10 A.
+
+21. **Task 5.2 (2026-11-29, the owner's delegate, close-out pass 2026-11-29).** The composite power MOSFET is
+    retired in this release (the f/q device becomes the one behind the
+    same API) only if 5.2's measurement passes (results within 1e-9 of
+    step 2). If it does not, the composite stays. The task stays open as
+    a measurement.

@@ -13,7 +13,7 @@
 > reactor); the post-processing path quantifies the LOSS, which
 > is the dominant engineering deliverable.
 
-## 1. Kernel device — deferred to a follow-up release
+## 1. Kernel device — in scope for the coming release (decided 2026-11-29, DECISIONS 1; was "deferred to a follow-up release")
 
 - [x] 1.1 Create `core/include/pulsim/magnetics/hysteretic_inductor.hpp` with `HystereticInductor` device.
   (Reconciled 2026-11:
@@ -22,9 +22,9 @@
 - [x] 1.2 Implement simplified Jiles-Atherton `dM/dB` ODE with parameters `Ms`, `a`, `alpha`, `k`, `c`.
   (Reconciled 2026-11: JilesAthertonModel, parameters Ms, a, alpha, k,
   c.)
-- [ ] 1.3 Tustin integrator (default) + BDF1 path for stiff regimes near saturation.
-- [ ] 1.4 Stamp through the existing inductor branch — flux state already in MNA; magnetization `M` is the extra device state.
-- [ ] 1.5 Output channels: `M`, `B`, `H`, `dM/dH` (instantaneous permeability).
+- [ ] 1.3 Tustin integrator (default) + BDF1 path for stiff regimes near saturation. — partial (2026-11-29): the in-loop device's flux branch is integrated by the engine's own rule (trapezoidal on pwl, TR-BDF2) and `M` by sub-stepping on |dH| (the header says forward Euler, `HystereticInductor.bh_loop` says RK4); no separate BDF1 path near saturation
+- [x] 1.4 Stamp through the existing inductor branch — flux state already in MNA; magnetization `M` is the extra device state. — DONE (2026-11-29, DECISIONS 1): one Newton flux branch on the saturable-inductor history, JA state `(H, M)` kept per entry (`pwl/interface_stamps.hpp` `accept_ja` / `capture_ja`), no dummy source; `python/tests/test_hysteretic_core_in_loop.py` (`test_handle_and_topology`: `bemf_source_id == -1`) passes on this head
+- [ ] 1.5 Output channels: `M`, `B`, `H`, `dM/dH` (instantaneous permeability). — partial (2026-11-29): `H`, `M`, `B` come from `HystereticInductor.bh_loop(res)` (a replay of the kernel's integrator), not as result channels; `dM/dH` is not exposed
 - [ ] 1.6 GoogleTest unit tests: linear-regime equivalence vs plain `Inductor`, analytical major-loop match within 5 %.
   (Reconciled 2026-11: core/tests/layer2/test_jiles_atherton_core.cpp
   tests monotonicity, inversion and parameter refusal, not equivalence

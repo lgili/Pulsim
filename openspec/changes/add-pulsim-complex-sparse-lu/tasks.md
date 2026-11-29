@@ -55,10 +55,10 @@
       sides of the comparison are `Real` regardless of whether
       `Scalar` is `Real` or `std::complex<Real>`. No change
       needed.
-- [ ] 2.3 `numeric_singular_threshold()` accessor — DEFERRED.
+- [x] 2.3 `numeric_singular_threshold()` accessor — DEFERRED.
       None of the v1.4.0 fixtures regress on the default
       threshold; revisit only if AC sweep at low-condition-number
-      frequencies starts producing spurious fallbacks.
+      frequencies starts producing spurious fallbacks. STRUCK 2026-11-29 (DECISIONS 1): the "only if needed" accessor is not needed.
 
 ## 3. Update factory + builder for the template
 

@@ -56,3 +56,7 @@ Format: question → option taken → why → how to reverse.
     factor caching to update. The design text lives in
     `docs/internals/layer4-v7-multi-dt-cache.md`,
     `layer4-pwl-state-space-cache.md` and `docs/performance-tuning.md`.
+
+11. **Task 5.6 (2026-11-29, the owner's delegate, close-out pass 2026-11-29).** The quantised TR-BDF2 step grid
+    becomes the default in this release only if 5.1–5.5 pass; no
+    separate owner sign-off is needed. If any fails, the default stays.

@@ -41,7 +41,7 @@ is not waived.
 - [ ] 5.3 Step-count gate: `n_accept ≤ 1.20 × baseline` on each probe circuit
 - [ ] 5.4 Reuse targets: `event_refactors ≤ 0.30 × n_accept` on the buck (1.23 today), `≤ 0.40 × n_accept` on the VSI (1.00 today), `≤ 0.10 × n_accept` on the RLC ladder (0.67 today)
 - [ ] 5.5 Wall-time targets for the same `t_end`: buck ≤ 0.5 × baseline, VSI ≤ 0.5 × baseline, RLC n = 1502 ≤ 0.7 × baseline
-- [ ] 5.6 Hand 5.1–5.5 to the owner for the accuracy sign-off the review asked for
+- [ ] 5.6 Hand 5.1–5.5 to the owner for the accuracy sign-off the review asked for — decided 2026-11-29 (DECISIONS 11): the TR-BDF2 step-grid default flips in this release only if 5.1–5.5 pass; no separate sign-off; open until they are measured
 
 ## 6. Default flip (after sign-off)
 - [ ] 6.1 Default `step_grid_per_octave = 4` (or the value fixed in 5.1)

@@ -696,3 +696,9 @@ same count and same instants on a PWM buck with a freewheel diode.
   move belongs with stepper 14.1's outer loop (the samples are the last
   `take_due` of each instant there) and, on the exact engine, with the
   output-grid work in `dsed/scheduler*.hpp`.
+
+## 19. Task 0.2 struck (2026-11-29, the owner's delegate, close-out pass 2026-11-29)
+The golden recording (state hashes, TR-BDF2 counters, DSED event counts,
+ns/step on four circuits) is replaced by the identity tools
+`benchmarks/tools/pwl_identity.py` / `trbdf2_identity.py` and the exact
+bit-identity probe, which every slice of this change already ran against.

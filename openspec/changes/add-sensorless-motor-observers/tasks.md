@@ -18,7 +18,7 @@
 - [x] 2.3 Block-interface conformance + `reset()`. Convenience constructor `FluxMRASObserver.from_motor(motor, ...)` pulls Rs / Ls / Lr / Lm from an existing `InductionMotor` handle.
 - [ ] 2.4 Functional MRAS test covering 10 %–100 % rated speed — deferred; needs the closed-loop IM-IFOC chain (task 3.2) to drive the motor at a controllable speed setpoint.
 
-## 3. Showcase examples — deferred to v1.5.0 final
+## 3. Showcase examples — in scope for the coming release (decided 2026-11-29, DECISIONS 1; was "deferred to v1.5.0 final")
 
 - [ ] 3.1 `examples/scripts/run_pmsm_foc_sensorless_smo.py` — PMSM-FOC closed loop using SMO for the Park angle. Startup ramp + load step + speed reversal.
   (Reconciled 2026-11: examples/scripts/run_pmsm_smo_sensorless.py
