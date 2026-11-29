@@ -1245,11 +1245,7 @@ def test_ll09_right_limit_rows_satisfy_kcl_at_mid(monkeypatch):
     assert np.all(np.abs(kcl) <= _kcl_mid_bound(vcc, vm, il, n))
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "release finding F-Z-24: under the release defaults (branch-form diodes + split) the right-limit row of a "
-    "located DCM turn-off on buck_dcm violates the diode's OFF law by up to 8.63e-8 A at split_snap 1e-6 (1.19e-8 A "
-    "at 0.01; diode_half_wave_rl_load 4e-23 / 2.53e-10 A); KCL holds (2e-20 A); counted neither as a right-limit "
-    "fallback nor (at 1e-6) as an unmoved crossing; .scratch/triage14/bf_check.py"))
+# F-Z-24 closed 2026-11-29 (f05ae370: the event row reads the OFF law, either form); .scratch/triage15/bf_check.py
 def test_branch_form_dcm_turn_off_right_limit_obeys_the_off_law():
     # the OFF row is solved in the OFF mode: the law i_D = g_off v_D holds to the solve's
     # round-off, eps x the row's largest current (~10 A) x a few: 1e-12 A
