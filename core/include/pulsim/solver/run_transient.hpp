@@ -906,6 +906,8 @@ inline SimulationResult run_transient(
     std::vector<bool> edge_bits;   // the diode bits after its stage
     std::vector<bool> rs_bits, rs_bits2, rs_bits_be, rs_solved2;
     std::vector<bool> rs_bits0;   // the diode bits at stage 1's start
+    std::vector<bool> band_held, rs_bits_band;   // ON branch-form diodes held in the noise band
+    Vector band_x0;   // the band's reference: the state the solved interval starts from
     // The diode bits after stage 1 of a restart that starts at the step
     // start: a branch-form flip already there was forced at t_prev.
     std::vector<bool> rs_bits_first;
@@ -4107,6 +4109,7 @@ inline SimulationResult run_transient(
             // correction (Layer 5 V3). Assignment into the hoisted
             // buffer — no per-step allocation.
             x_prev = x;
+            if (restart_rule && has_diodes) band_x0 = x;
             if (has_ideal_diode) {
                 const auto& es0 = diodes.entries();
                 commut_on_prev.resize(es0.size());
@@ -4529,6 +4532,7 @@ inline SimulationResult run_transient(
             ln_pre = false;
             if (sx.on) [[unlikely]] sx.begin(t_from, x);
             accumulate_b_extra(t_from + h_s, dt_eq, true);
+            if (has_diodes) band_x0 = x;   // a piece starts at its cut
             if (has_diodes) diodes.snapshot_on_bits_into(rs_bits0);
             const Size edge_flips = loc < h_s ? decide_edge_mode(t_from + h_s, dt_eq) : 0;
             run_event_iteration(t_from + h_s, dt_eq, true);
@@ -5571,7 +5575,43 @@ inline SimulationResult run_transient(
                             if (last_solved_bits[q] != rs_bits[q]) rs_cut.moved[q] = true;
                     }
                 }
+                // Under the rule, an ON branch-form diode whose current is inside the noise
+                // band (held_tolerance) both here and at the start of the solved interval (the
+                // step's, or a restart piece's at its cut) holds: the step moved
+                // it by less than the band, so its sign is round-off, not a crossing (a
+                // floating bridge rail held at ±1e-12 A decided extra cuts, mask cycles and
+                // the BE re-take on that sign: 4.55e-5 V over a last-bit sweep). A current
+                // that entered the band from outside it crossed with a slope the step
+                // resolves (a sine zero on a grid point, 0.03 A one step earlier): not held.
+                // Inside a cut's pieces piece 1 ends and piece 2 starts on the located
+                // crossing, whose flips the cut books (its post bits): there every ON diode
+                // in the band holds (the pair at -3e-11 A at piece 1's end, the rail
+                // holder after it). shortcut: a second, unrelated zero landing exactly on
+                // piece 2's end is held one step; upgrade with the cut state as reference.
+                const bool band = !single && has_diodes && restart_rule;
+                if (band) [[unlikely]] {
+                    const bool on_cut = rs_cut.piece1 || rs_cut.rest;
+                    const auto ents = diodes.entries();
+                    band_held.assign(ents.size(), false);
+                    for (Size q = 0; q < ents.size(); ++q) {
+                        const auto& e = ents[q];
+                        band_held[q] = e.is_on && e.var >= 0 &&
+                                       std::abs(events::crossing_signal(diodes, q, x)) <=
+                                           events::held_tolerance(diodes, q, x) &&
+                                       (on_cut || (static_cast<Size>(e.var) < band_x0.size() &&
+                                                   std::abs(band_x0[e.var]) <=
+                                                   events::held_tolerance(diodes, q, band_x0)));
+                    }
+                }
                 flipped = !single && has_diodes && events::redecide(diodes, x);
+                if (band && flipped) [[unlikely]] {
+                    diodes.snapshot_on_bits_into(rs_bits_band);
+                    for (Size q = 0; q < band_held.size(); ++q) {
+                        if (band_held[q]) rs_bits_band[q] = true;
+                    }
+                    diodes.restore_on_bits(rs_bits_band);
+                    flipped = !(rs_bits_band == last_solved_bits);
+                }
                 ++iters;
             } while (flipped && iters < max_iters);
             if (mode_site) {
