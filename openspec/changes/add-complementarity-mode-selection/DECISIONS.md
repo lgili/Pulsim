@@ -1052,3 +1052,41 @@ F6. **`'lcp'` cost in the tie band: the port matrix is built lazily.**
     factorization across sites (a warm start must not change the decision
     on a degenerate tie, which needs its own test). → Reverse: `z_ready`
     and `build_z_` in `pwl/mode_ports.hpp`.
+
+## Group 6 on trbdf2 (2026-11-29, feat/core-complementarity-group6)
+
+F7. **`'lcp'` on trbdf2: no settle round, one LCP per event instant.**
+    Branch DECISIONS #47 ran each zero-time cascade's settle first and
+    posed the LCP only where its answer was not quiet; `settle_rounds_total`
+    read 0 on trbdf2 because it was not counted. Now, under `'lcp'` only,
+    a cascade round never flips a bit (`cascade_flip`): the cascade is the
+    site's one probe under the mode before the instant (bits0), and the
+    site keeps that mode when its crossing signals are clear of the quiet
+    band (then it is the LCP's nondegenerate solution) and applies the
+    LCP's mode otherwise. A diode landing marks the instant only: its sign
+    flip is undone and the site poses from the landing's bits; the landing
+    probes (h_probe_floor, then dt_floor) are skipped. The selected mode is
+    judged on its probe with the floating islands' KCL imposed first, as
+    the quiet test reads it (the uncorrected judge called a floating
+    bridge's mode inconsistent on its round-off common mode). The chatter
+    guard's give-up (3 re-decisions at one t) is trbdf2's mask cycle and is
+    counted in `mask_cycles` under `'lcp'` / `'shadow'`. The default path
+    is untouched (`mode_selection == 0` evaluates the same calls in the
+    same order). A selected mode its own probe violates is counted
+    `inconsistent` and then settled from (flips counted in
+    `settle_rounds_total`; measured 0 flips on every cell below).
+    Measured (`python/tests/test_mode_trbdf2.py`, 0.2 s bridges / 400 T
+    converters): the 6.2 list, the V_th = 0.5 V half-wave rectifier and the
+    banded DCM buck run with settle_rounds_total = mask_cycles = 0; the
+    banded buck equals the default within 1e-9 on every state. Bridges:
+    end value within the default's error (bridge1 V_f=0 -2.53e-7 V vs
+    default +4.74e-7; V_f=0.7 +4.02e-7 vs +4.31e-7; three-phase equal), BUT
+    the floating single-phase bridges chatter under 'lcp': 75 / 51
+    commutations in 0.2 s against the default's 22 / 24, chatter give-ups
+    1 / 9, inconsistent 5 / 1 (three-phase: 120 = 120, inconsistent 1).
+    #47's settle-first had 0 inconsistent there. Not diagnosed; my guess
+    (unverified): the femtosecond probe cannot decide the floating rail's
+    common mode, the gauge of task 7.1. Pinned as a strict xfail
+    (`test_lcp_bridges_on_trbdf2_commutate_as_the_default`). 6.3 stays open
+    on trbdf2 until it passes. → Reverse: `cascade_flip` → `decide_probe`,
+    drop the landing branch, the fallback and the island-corrected judge.
