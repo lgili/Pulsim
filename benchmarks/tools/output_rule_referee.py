@@ -45,7 +45,12 @@ How it reads the flow, so that no stored line can go unread:
   (``ratio_chord`` upper, ``ratio_chord_lower``). The chord is an estimate blind to the stored
   values, the raw reading carries the two runs' distance (``end_mismatch``), so ``verdict`` is
   "pass" only when both are <= 1, "fail" when raw and the chord's lower reading are > 1, else
-  "inside_band" (the tool cannot resolve it: never a pass).
+  "inside_band" (the tool cannot resolve it: never a pass);
+* a unit not passing on the reference is decided on the cell's own flow (:func:`dense_truth`,
+  ``verdict_reference`` keeps the reference's verdict); a unit whose reference cannot be
+  compared is read on that flow on every line (``comparable_by: "dense"``), else
+  ``not_comparable_reason``; a declared observable that is not a stored column is outside the
+  written promise (``outside_promise``; verdict "outside_promise" when only it reads > 1).
 
     python benchmarks/tools/output_rule_referee.py run --units FILE --out OUT.jsonl
 """
@@ -89,6 +94,8 @@ SETTLE = 4e-5
 SETTLE_TAUS = 40.0
 LEAD = 1000      # reference instants of a refining window before its seam (smooth stretch before the event)
 TAIL = 4.0       # a refined window runs on TAIL x its span past its last fine line (the fast mode's decay)
+# the dense truth (dense_truth): the cell's own flow at output_rtol / DENSE, ~10 points per line
+DENSE = 100.0
 REFINE = 4.0     # a dt change by more than this factor moves the seam off the stored instant
 
 
@@ -173,6 +180,7 @@ class _Lines:
         # the chord reading (upper cu at cat, lower elo), the ends' mismatch mm (all / tol, the
         # post-event first lines excluded) and the lines with no chord reading (read raw)
         self.elo, self.mm, self.n_raw, self.cu, self.cat = 0.0, 0.0, 0, None, None
+        self.lmax = np.zeros(n)   # per stored line: the larger of its raw and chord-upper readings
 
     def result(self):
         if self.nan:
@@ -296,7 +304,8 @@ class _Lines:
                 q = int(np.argmax(raw[f]))
                 if self.fe is None or raw[f][q] > self.fe:
                     self.fe, self.fat = float(raw[f][q]), float(tq[f][q])
-                raw, e, tq, elo, mm = raw[~f], e[~f], tq[~f], elo[~f], mm[~f]
+                raw, e, tq, elo, mm, g = raw[~f], e[~f], tq[~f], elo[~f], mm[~f], g[~f]
+        np.maximum.at(self.lmax, g, np.maximum(raw, e))
         self.n_read += int(raw.size)
         if raw.size:
             # the verdict's reading stays the raw one (it sees the stored values); the chord
@@ -382,6 +391,100 @@ def _column_floor(res, col, fl):
     raise RefereeError(f"no floor mapping for {col} (floored columns reported)")
 
 
+def _run_rule(case, config, scale=1.0):
+    """run_cell with the profile's output_rtol divided by ``scale``."""
+    if scale == 1.0:
+        return R.run_cell(case, config)
+    pk0 = nd.profile_kwargs
+
+    def pk(engine, only=None):
+        d = pk0(engine, only)
+        if "output_rtol" in d:
+            d["output_rtol"] = d["output_rtol"] / scale
+        return d
+    nd.profile_kwargs = pk
+    try:
+        return R.run_cell(case, config)
+    finally:
+        nd.profile_kwargs = pk0
+
+
+def dense_truth(case, res, config, rt, flagged=None):
+    """The promise read on the cell's OWN flow, independent of the rule-off reference: the same
+    run at ``output_rtol / DENSE`` (session 13). Its exact steps and events are the rule-free
+    ones of the cell (the rule only reads samples inside them), so its samples are points of the
+    same flow, ~DENSE**0.5 inside each cell line (chord ~ L**2). Per line and stored column:
+    ``lower`` = max |line - dense| / tol over the points inside (a lower bound of the sup);
+    the upper estimate is the sup over the line of a polynomial (degree <= 6) through the error
+    at those points and the line's two ends (0 there: the ends are flow points), plus its largest
+    fit residual. ``flagged`` ({j: lines}): only those lines; None: every line (a unit whose
+    reference cannot be compared). Lines out of the promise are skipped as in the reference
+    reading (a jump's pair, <= MIN_LINE, the first <= 2 ps line after an event). A line with
+    < 3 points inside is unresolved. None and the reason when the dense run's events differ."""
+    kind, rd, _, msg, _ = _run_rule(case, config, DENSE)
+    if kind != "ran":
+        return None, f"dense run: {kind}: {msg}"[:200]
+    ev, evd = (np.asarray(r.event_times if r.event_times is not None else [], dtype=float) for r in (res, rd))
+    if ev.size != evd.size or (ev.size and float(np.abs(ev - evd).max()) > EVENT_MATCH):
+        return None, f"dense run events differ: {ev.size} vs {evd.size}"
+    rl, rld = dr.with_right_limits(res), dr.with_right_limits(rd)
+    t, X = np.asarray(rl.times, dtype=float), np.asarray(rl.states, dtype=float)
+    td, Xd = np.asarray(rld.times, dtype=float), np.asarray(rld.states, dtype=float)
+    del rd, rld
+    if Xd.shape[1] != X.shape[1]:
+        return None, f"dense run stores {Xd.shape[1]} columns, the cell {X.shape[1]}"
+    fl = res.diagnostics["output_grid"].get("output_floor_by_column")
+    L = np.diff(t)
+    ulp = _ulp(t)
+    first = np.r_[False, ulp[:-1]] | _at_event(t[:-1], t[:-1], ev)
+    free = ulp | (L <= MIN_LINE) | (first & (L <= 2 * EVENT_TOL))
+    k = np.searchsorted(t, td, side="right") - 1          # the cell line holding each dense point
+    ins = (k >= 0) & (k < L.size)
+    k = np.where(ins, k, 0)
+    ins &= (td > t[k]) & (td < t[np.minimum(k + 1, t.size - 1)]) & ~free[k]
+    kk, tq = k[ins], td[ins]
+    cnt = np.bincount(kk, minlength=L.size)
+    lo = up = 0.0
+    at, n_unres, n_lines = None, 0, 0
+    for j in range(X.shape[1]):
+        tol = max(rt * max(float(np.ptp(X[:, j])), 1e-3 * float(np.abs(X[:, j]).max())), ATOL,
+                  float(fl[j]) if fl is not None else 0.0)
+        sel = np.zeros(L.size, bool)
+        if flagged is None:
+            sel[:] = ~free
+        elif j in flagged:
+            sel[flagged[j]] = True
+            sel &= ~free
+        if not sel.any():
+            continue
+        xdj = Xd[ins, j]
+        e = np.abs(xdj - (X[kk, j] + (X[kk + 1, j] - X[kk, j]) * (tq - t[kk]) / L[kk])) / tol
+        lmax = np.zeros(L.size)
+        np.maximum.at(lmax, kk, e)
+        n_lines += int(sel.sum())
+        un = sel & (cnt < 3)
+        n_unres += int(un.sum())
+        ok = sel & ~un
+        q = int(np.argmax(np.where(ok, lmax, -1.0)))
+        if ok.any() and lmax[q] > lo:
+            lo, at = float(lmax[q]), (f"x[{j}]", float(t[q]))
+        # the upper estimate where the points alone leave the line within 1 % of the promise
+        for a in np.flatnonzero(ok & (lmax > 0.99)):
+            m = slice(int(np.searchsorted(kk, a)), int(np.searchsorted(kk, a, side="right")))  # kk is sorted
+            s = np.r_[0.0, (tq[m] - t[a]) / L[a], 1.0]
+            y = np.r_[0.0, (xdj[m] - (X[a, j] + (X[a + 1, j] - X[a, j]) * s[1:-1])) / tol, 0.0]
+            P = np.polynomial.Polynomial.fit(s, y, min(6, s.size - 2))
+            up = max(up, float(np.abs(P(np.linspace(0, 1, 401))).max() + np.abs(P(s) - y).max()))
+        up = max(up, float(np.where(ok, lmax, 0.0).max()))
+    return dict(ratio_dense_lower=lo, ratio_dense_upper=up, ratio_dense_at=at, n_lines_dense=n_lines,
+                n_lines_dense_unresolved=n_unres, dense_rtol_factor=DENSE, n_dense=int(td.size)), None
+
+
+def _dense_verdict(d):
+    return ("fail" if d["ratio_dense_lower"] > 1.0 else
+            "pass" if d["ratio_dense_upper"] <= 1.0 and not d["n_lines_dense_unresolved"] else "inside_band")
+
+
 def check(unit: str, config: str = "auto+next") -> dict:
     warnings.simplefilter("ignore")
     case = v1_reader.load(R.ROOT / unit)
@@ -389,8 +492,34 @@ def check(unit: str, config: str = "auto+next") -> dict:
     kind, res, _, msg, info = R.run_cell(case, config)
     rt = R._rule_rtol(res) if kind == "ran" else None
     if not rt:
-        return dict(unit=unit, comparable=False, why=f"no rule cell ({kind}: {msg})")
-    return dict(unit=unit, **referee(case, res, info, cols, rt, config))
+        why = f"no rule cell ({kind}: {msg})"
+        return dict(unit=unit, comparable=False, why=why, not_comparable_reason=why)
+    try:
+        out = referee(case, res, info, cols, rt, config)
+    except Exception as ex:  # noqa: BLE001 - the reference failed: the dense reading may still compare
+        out = dict(comparable=False, why=f"{type(ex).__name__}: {ex}"[:300])
+    if not out["comparable"]:
+        # the reference cannot be compared (its events differ, its run refused): read every
+        # line of every stored column on the cell's own dense flow instead
+        d, why = dense_truth(case, res, config, rt)
+        if d is None:
+            return dict(unit=unit, **out, not_comparable_reason=f"{out['why']}; {why}")
+        return dict(unit=unit, comparable=True, comparable_by="dense", reference_why=out["why"],
+                    ratio=None, verdict=_dense_verdict(d), outside_promise={}, **d)
+    flagged = out.pop("_flagged")
+    out.pop("_x_tols")
+    # a line the reference reads above the promise is decided on the cell's own flow
+    if flagged and out["verdict"] != "pass":
+        d, why = dense_truth(case, res, config, rt, flagged)
+        out["verdict_reference"] = out["verdict"]
+        if d is None:
+            out["dense_why"] = why
+        else:
+            out.update(d)
+            out["verdict"] = _dense_verdict(d)
+    if out["verdict"] == "pass" and any(r > 1.0 for r in out["outside_promise"].values()):
+        out["verdict"] = "outside_promise"   # in-promise columns pass; a column outside it does not
+    return dict(unit=unit, **out)
 
 
 def referee(case, res, info, cols, rt, config: str = "auto+next") -> dict:
@@ -429,13 +558,23 @@ def referee(case, res, info, cols, rt, config: str = "auto+next") -> dict:
 
     # the promise per column (the rule run's own trace and floors); a floor that cannot be
     # mapped fails in the column's turn, as the whole-run reading did
+    # The written promise (docs/solvers.md) is per STORED column. A declared observable that is
+    # not one of them (a switch current g (V_a - V_b), a node difference) is outside it: read and
+    # reported (``outside_promise``), never in ``ratio`` / ``verdict`` and never silent; one that
+    # IS a stored column x[j] is held to that column's floor (fl[j], the engine's own)
+    xs = np.asarray(dr.with_right_limits(res).states, dtype=float)
+    stored = {}
+    for c in cols:
+        v = np.asarray(ys[c], dtype=float)
+        hit = np.flatnonzero((xs == v[:, None]).all(axis=0)) if v.shape == (xs.shape[0],) else []
+        stored[c] = int(hit[0]) if len(hit) else None
     tols, floors, order = {}, {}, []
     for c in cols:
         try:
-            floors[c] = _column_floor(res, c, fl)
-        except Exception as ex:  # noqa: BLE001 - raised in its turn below
-            order.append(ex)
-            continue
+            floors[c] = (float(fl[stored[c]]) if fl is not None else 0.0) if stored[c] is not None \
+                else _column_floor(res, c, fl)
+        except Exception:  # noqa: BLE001 - outside the promise: read without a floor
+            floors[c] = 0.0
         # the range of the rule run's own (projected) trace: the unprojected reference's
         # parasitic excursions would widen the tolerance (session 9 reviewer)
         allv = np.asarray(ys[c], dtype=float)
@@ -449,7 +588,6 @@ def referee(case, res, info, cols, rt, config: str = "auto+next") -> dict:
     first = starts_jump & ~ulp_t & (L_t > EVENT_TOL) & (L_t <= 2 * EVENT_TOL)
     acc = {k: _Lines(t, first) for k in order if isinstance(k, tuple)}
     sofar_tol = {c: promise(ys[c], rt, floors[c]) for c in tols}
-    xs = np.asarray(dr.with_right_limits(res).states, dtype=float)
     x_tols = None          # set at the first window, which gives the reference's column count
     jumps_t = _jumps(t)
 
@@ -587,7 +725,7 @@ def referee(case, res, info, cols, rt, config: str = "auto+next") -> dict:
         if isinstance(k, Exception):
             raise k
         got[k] = acc[k].result()
-    worst, where, per, worst_whole = 0.0, None, {}, 0.0
+    worst, where, per, worst_whole, outside = 0.0, None, {}, 0.0, {}
     for c in tols:
         r, at = got[(c, "r")]
         whole = got[(c, "whole")][0]
@@ -596,7 +734,10 @@ def referee(case, res, info, cols, rt, config: str = "auto+next") -> dict:
         # engine's own (which goes on to the end of the exact step holding the line, a step
         # the stored trace does not show), so above 1 early in a run without a violation
         per[c] = dict(ratio=r, floor=floors[c], tol=tols[c], ratio_incl_settle=whole,
-                      ratio_range_so_far=got[(c, "so_far")][0])
+                      ratio_range_so_far=got[(c, "so_far")][0], stored_column=stored[c])
+        if stored[c] is None:
+            outside[c] = r
+            continue
         if r > worst:
             worst, where = r, (c, at)
     # every stored column, each against its own promise and floor
@@ -608,7 +749,8 @@ def referee(case, res, info, cols, rt, config: str = "auto+next") -> dict:
             worst, where = r, (f"x[{j}]", at)
     # the lines out of the verdict, by reason, over every column read; the post-event first
     # line is an open ENGINE item (cl_buck_pi x[3]: ~60 x the promise), reported, not hidden
-    keys = [k for k in order if not isinstance(k, Exception) and (not isinstance(k, tuple) or k[1] == "r")]
+    keys = [k for k in order if not isinstance(k, Exception)
+            and (not isinstance(k, tuple) or (k[1] == "r" and stored[k[0]] is not None))]
     cs = [(k if isinstance(k, str) else k[0], acc[k].counts()) for k in keys]
     pf = max(((c, d) for c, d in cs if d["post_event_first_ratio"] is not None),
              key=lambda z: z[1]["post_event_first_ratio"], default=(None, None))
@@ -624,10 +766,16 @@ def referee(case, res, info, cols, rt, config: str = "auto+next") -> dict:
     cw = max(((c, a) for c, a in va if a.cu is not None), key=lambda z: z[1].cu, default=(None, None))
     cu = None if cw[1] is None else cw[1].cu
     lower = max(a.elo for _, a in va)
+    # the lines a reading puts above the promise, per stored column (check() re-reads them)
+    flagged = {j: np.flatnonzero(acc[f"x[{j}]"].lmax > 1.0) for j in range(n_x)}
+    for c in tols:
+        if stored[c] is not None:
+            flagged[stored[c]] = np.union1d(flagged[stored[c]], np.flatnonzero(acc[(c, "r")].lmax > 1.0))
     chord = dict(verdict=_verdict(worst, cu, lower), ratio_chord=cu,
                  ratio_chord_at=None if cw[1] is None else (cw[0], cw[1].cat), ratio_chord_lower=lower,
                  end_mismatch=max(a.mm for _, a in va), n_lines_raw_reading=max(a.n_raw for _, a in va))
-    return dict(comparable=True, ratio=worst, at=where, **chord, ratio_incl_settle=worst_whole, settle_s=settle,
+    return dict(comparable=True, ratio=worst, at=where, **chord, outside_promise=outside,
+                _flagged={j: v for j, v in flagged.items() if v.size}, _x_tols=x_tols, ratio_incl_settle=worst_whole, settle_s=settle,
                 settle_windows=int(win.shape[0]), settle_fallback=fallback, ratio_stored_columns=worst_x, n_columns=n_x, n_lines=int(np.sum(np.diff(t) > 0)),
                 n_ref=n_ref, n_windows=n_windows, n_seams=n_seams, rtol=rt, per=per, not_in_ratio=unchecked,
                 max_event_offset=dte_max, n_ref_dropped_by_alignment=n_align_dropped,
@@ -645,7 +793,8 @@ def main(argv=None) -> int:
         try:
             rec = check(u)
         except Exception as ex:  # noqa: BLE001 - a harness failure is reported, never a pass
-            rec = dict(unit=u, comparable=False, why=f"{type(ex).__name__}: {ex}"[:300])
+            why = f"{type(ex).__name__}: {ex}"[:300]
+            rec = dict(unit=u, comparable=False, why=why, not_comparable_reason=why)
         with open(a.out, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec, default=float) + "\n")
     return 0
