@@ -1094,6 +1094,8 @@ public:
     /// undid (it restored the pre-event state and projects again).
     [[nodiscard]] std::size_t reinit_log_size() const noexcept { return reinit_log_.size(); }
     [[nodiscard]] const std::vector<ReinitRecord>& reinit_log() const noexcept { return reinit_log_; }
+    /// record_event_projection's records so far (the exact loss port books their dW).
+    [[nodiscard]] const std::vector<ReinitRecord>& projection_log() const noexcept { return proj_log_; }
     void truncate_reinit_log(std::size_t n) {
         if (n < reinit_log_.size()) reinit_log_.resize(n);
     }

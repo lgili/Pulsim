@@ -138,3 +138,28 @@ def test_voltage_sanity_detector_runs_on_the_exact_engine():
 
     with pytest.warns(UserWarning, match="largest voltage"):
         p.simulate(b, t_end=3e-4, switch_fn=sf, engine="exact")
+
+
+def test_the_loss_port_books_the_cut_energy_as_the_fixed_engine_does():
+    """With set_device_losses on S, each turn-off's dW is booked to S as
+    device_energy('S')['E_impulse'] (its junction's heat), as the fixed
+    engine's restart rule books it: 3 turn-offs of 2.8799 mJ each."""
+    fn = p.make_pwm_switch_fn(1e4, 0.5, 0, 1)
+    got = {}
+    for eng, kw in (("exact", dict(engine="exact", output_rtol=1e-5)),
+                    ("pwl", dict(engine="pwl", dt=1e-7, discontinuity_restart=True))):
+        b = _cut()
+        b.set_device_losses("S", Tj=25.0)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, 3e-4, switch_fn=fn, **kw)
+            row = {e["name"]: e for e in p.device_loss_summary(b, r, switch_fn=fn)}["S"]
+        recs = [x for x in r.reinit_records if x.kind == "cut_set"]
+        assert len(recs) == 3
+        E = r.device_energy("S")["E_impulse"]
+        assert E == pytest.approx(sum(x.dW for x in recs), rel=1e-9)
+        assert row["E_impulse_total"] == pytest.approx(E, rel=1e-9)
+        assert row["impulse_in_junction"] is True
+        got[eng] = E
+    assert got["exact"] == pytest.approx(got["pwl"], rel=1e-6)
+    assert got["exact"] == pytest.approx(3 * 0.5 * L * (VIN * 50e-6 / L) ** 2, rel=1e-3)
