@@ -243,3 +243,51 @@ def test_unflipped_device_conduction_across_diode_landings(kw, tol):
         r = p.simulate(b, t_end=0.1, switch_fn=fn, **kw)
     assert len(r.commutation_events) == 9
     assert abs(r.device_energy("Q3")["E_cond_electrical"] - 96.4700794) < tol
+
+
+def _two_phase_loss_ports():
+    """Two interleaved switches, each with its own C_oss and junction, on one
+    ambient source (synthetic 1e-4 J edges)."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 48.0)
+    for k in ("1", "2"):
+        b.add_switch("S" + k, "vin", "sw" + k, 1e3, 1e-9)
+        b.add_nonlinear_capacitor("Coss" + k, "vin", "sw" + k, 1e-9, 25.0, 0.5)
+        b.add_diode("D" + k, "gnd", "sw" + k, form="branch", R_on=1e-3, g_off=1e-9)
+        b.add_saturable_inductor("L" + k, "sw" + k, "out", 100e-6, 6.0, 1e-6)
+    b.add_capacitor("C", "out", "gnd", 47e-6)
+    b.add_resistor("RL", "out", "gnd", 2.5)
+    b.add_voltage_source("Vamb", "amb", "gnd", 25.0)
+    t = p.LossTable(v_axis=[48.0], i_axis=[1.0], tj_axis=[25.0], energy=np.full((1, 1, 1), 1e-4))
+    for k in ("1", "2"):
+        b.add_resistor("Rth" + k, "tj" + k, "amb", 2.0)
+        b.add_capacitor("Cth" + k, "tj" + k, "amb", 1e-3)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            b.set_device_losses("S" + k, junction="tj" + k, E_on=t, E_off=t)
+    n = b.graph.num_switches
+    fn = p.make_combined_switch_fn(n, [p.make_pwm_switch_fn(50e3, 0.4, b.switch_index_of("S1"), n),
+                                       p.make_pwm_switch_fn(50e3, 0.4, b.switch_index_of("S2"), n,
+                                                            phase=1e-5)])
+    return b, fn
+
+
+def test_trbdf2_two_loss_ports_run_through_the_thermal_rounding():
+    # At a C_oss turn-on's femtosecond steps 2 C_th/h = 5e11 S puts 1.4e13
+    # terms in the ambient row: its source current is resolvable only to
+    # ~1e-2 A, Newton sat at 6.1e-5 A and was declined (dx cap 1e-6·48 V)
+    # down to h_min at t = 50 us. Measured: 7.94834e-3 J here, 7.94832e-3 at
+    # rtol 1e-8 (2.6e-6 relative over a 100x tolerance change).
+    runs = []
+    for kw in ({}, {"rtol": 1e-6, "atol": 1e-9}):
+        b, fn = _two_phase_loss_ports()
+        r = p.simulate(b, 4e-4, switch_fn=fn, engine="trbdf2", **kw)
+        runs.append(r)
+        X = np.asarray(r.states)
+        for k in "12":
+            d = r.device_energy("S" + k)
+            assert d["E_on"] == pytest.approx(2e-3) and d["E_off"] == pytest.approx(2e-3)
+            # a passive RC junction cannot rise above its booked energy / C_th
+            rise = X[:, b.node_id_of("tj" + k)].max() - 25.0
+            assert 0.0 < rise <= (d["E_on"] + d["E_off"] + d["E_cond_electrical"]) / 1e-3
+    assert runs[0].heat_injected == pytest.approx(runs[1].heat_injected, rel=1e-5)
