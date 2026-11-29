@@ -274,9 +274,11 @@ included, are checked byte for byte against stored baselines
     the turn-on), +0.19 % on the fixed engine. Use the recorders,
     `device_loss_summary`, or a trapezoid over
     `pulsim.with_event_limits(res)` (`with_right_limits(with_inner_events(res))`).
+    With `output_rtol` set the next row is 2 ps after the event, so the
+    ramp is 2 ps long (4.3e-9 relative on the same average).
 
 With `engine='exact'`, no `dt`, `store_every` or recorders, `output_rtol`
-chooses the stored samples: every event instant (both limits of a jump),
+chooses the stored samples: every event instant (its left limit, and the solution 2 ps after it),
 and between events only the samples a tolerance needs. The promise: the
 straight line between two consecutive stored samples is within
 `max(output_rtol * range, atol, floor)` of the exact solution at every

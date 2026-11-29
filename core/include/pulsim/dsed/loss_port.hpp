@@ -148,6 +148,13 @@ public:
             // and the tracker's next accept_step must see the step's own mask
             pend_.push_back({t, full_(t, xl, ml), ml, full_(t, xr, mr), mr, xr, {}});
             impulses_of_(ml, mr, pend_.back().imp);
+            // an event projection's records (an interrupted inductor current): the
+            // decision has settled when the event fires, so its record is final
+            if constexpr (requires { ad_.projection_log(); }) {
+                const auto& pl = ad_.projection_log();
+                for (; n_proj_seen_ < pl.size(); ++n_proj_seen_)
+                    book_(pl[n_proj_seen_], ml, mr, pend_.back().imp);
+            }
         });
         h.on_accept([this](Real t0, Real t1, const Vector& x1, const MaskT& m) {
             flush_(t0);   // an event at the step's start (a zero-length gate edge)
@@ -400,13 +407,6 @@ private:
         for (; k < pend_.size() && pend_[k].t <= t; ++k) {
             auto& e = pend_[k];
             lt_.event(e.t, e.xl, e.ml, e.xr, e.mr, true);
-            // an event projection's records (an interrupted inductor current), read once
-            // the event is settled: its rounds chain into one record until then
-            if constexpr (requires { ad_.projection_log(); }) {
-                const auto& pl = ad_.projection_log();
-                for (; n_proj_seen_ < pl.size() && pl[n_proj_seen_].t <= e.t; ++n_proj_seen_)
-                    book_(pl[n_proj_seen_], e.ml, e.mr, e.imp);
-            }
             for (auto& im : e.imp) im.t = e.t;   // the edge it belongs to
             imp_.insert(imp_.end(), e.imp.begin(), e.imp.end());
             lt_.impulses(imp_);

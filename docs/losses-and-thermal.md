@@ -55,7 +55,7 @@ rectifier with `engine='exact'`, `BR__D1` reports `i_peak = 466.66420 A`
 at `t_i_peak = 1.37117804e-05 s`, an event instant, while the largest
 stored row of `res.i("BR__D1")` is 254 A. The value is attained:
 `pulsim.with_event_limits(res)` holds it one ulp after `t_i_peak`. An
-inductor's `B_peak` carries `t_B_peak` the same way.
+inductor's `B_peak` carries `t_B_peak`, taken over its stored rows only.
 
 ### Steady state: `t_from` / `t_to`
 
@@ -130,7 +130,9 @@ diode's `i_avg` read 0.0234 A against 0.0535 A (−56 %), with no warning.
 The same right limit gives a switch's `E_on` its current AT the edge.
 Integrating `np.trapezoid(result.i(name), result.times)` yourself on a
 DSED result keeps that error (first order in the step); read the summary,
-or start each step from the right limit.
+or start each step from the right limit. A step whose two ends carry
+different conductances (a fixed-step or TR-BDF2 commutation step, which
+has no stored right limit) keeps the trapezoid of its two end powers.
 
 !!! warning "A plain trapezoid over the stored rows reads a jump as a ramp"
     Every engine stores the LEFT limit at an event, so averaging or
@@ -140,9 +142,7 @@ or start each step from the right limit.
     −0.21 % on `engine='exact'`, +0.19 % on the fixed engine. The right
     ways are the recorders, `device_loss_summary`, or a trapezoid over
     `pulsim.with_event_limits(res)` (`with_right_limits(with_inner_events(res))`),
-    which agrees with the summary to 3e-13. A step whose two ends carry
-different conductances (a fixed-step or TR-BDF2 commutation step, which
-has no stored right limit) keeps the trapezoid of its two end powers.
+    which agrees with the summary to 3e-13.
 
 With `store_every > 1` a recorded row is the mask of the LAST solve
 before the sample, not of the whole stored interval, so duties and

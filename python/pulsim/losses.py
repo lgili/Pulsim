@@ -1966,16 +1966,17 @@ def device_loss_summary(
     total leaves out ``[t[0], t[1]]`` (an RL freewheel seeded with
     ``i0=5`` A: diode charge 7.6 % low at 20 steps, 0.08 % at 2000).
 
-    Every ``i_peak`` (and ``B_peak``) comes with its instant, ``t_i_peak``
-    (``t_B_peak``; NaN where the peak is NaN or the trace is empty). The
+    Every ``i_peak`` comes with its instant, ``t_i_peak`` (NaN for an
+    empty trace or a conduction that is not measured; an inductor's
+    ``B_peak`` carries ``t_B_peak``, over its stored rows only). The
     peak is taken over the stored rows AND the event limits: a row stored
     at an event is its left limit, the right limit lives in
     ``right_limit_states``, and when the right limit is the larger value
     (a diode turning on into a capacitor) it is the peak, so ``i_peak``
     can exceed the maximum over the stored rows (466.66420 A against
-    466.66361 A on a bridge rectifier's turn-on, ``engine='exact'``).
-    It is an attained value: ``pulsim.with_event_limits(result)`` holds
-    it at ``t_i_peak``.
+    254 A on a bridge rectifier's D1 turn-on, ``engine='exact'``). It
+    is an attained value: ``pulsim.with_event_limits(result)`` holds it
+    in the right-limit row one ulp after ``t_i_peak``.
 
     Parameters
     ----------
