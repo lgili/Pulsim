@@ -4816,7 +4816,7 @@ def run_bdf2_native(system: typing.Any, switch_fn: typing.Any, x0: typing.Annota
     """
     Native PEDSimulatorBDF2 (implicit BDF2 + Crank-Nicolson bootstrap) running the C++ scheduler inner loop.
     """
-def run_bdf2_native_builder(adapter: _NativeCircuitBuilderAdapter, switch_fn: typing.Any, x0: typing.Annotated[numpy.typing.ArrayLike, numpy.float64, "[m, 1]"], t_end: float, h_fixed: float = 1e-06, store_every: int = 1, event_log: bool = True, trust_no_edge: bool = False) -> dict[typing.Any, typing.Any]:
+def run_bdf2_native_builder(adapter: _NativeCircuitBuilderAdapter, switch_fn: typing.Any, x0: typing.Annotated[numpy.typing.ArrayLike, numpy.float64, "[m, 1]"], t_end: float, h_fixed: float = 1e-06, store_every: int = 1, event_log: bool = True) -> dict[typing.Any, typing.Any]:
     """
     Bridge.11 — native PEDSimulatorBDF2 over a NativeCircuitBuilderAdapter (implicit BDF2 + CN bootstrap).
     """

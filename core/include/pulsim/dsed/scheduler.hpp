@@ -301,7 +301,8 @@ concept HasNextEdge = requires(const SwitchFn& fn, Real t) {
 };
 
 /// Whether an infinite `next_edge_after` from `fn` means "no edge" (an oracle
-/// the engine built: a constant schedule, a C++ schedule past its last edge)
+/// the engine built: a constant schedule, a C++ schedule past its last edge,
+/// never a control graph's gate, SwitchSchedule::inf_means_no_edge)
 /// rather than "unknown" (the schedulers poll every dt_max/10). A user's
 /// Python `next_edge_after` is never trusted on +inf (has_edge_oracle() is
 /// not read here). Read only when the run asked for it (set_trust_no_edge:
@@ -310,7 +311,6 @@ concept HasNextEdge = requires(const SwitchFn& fn, Real t) {
 template <class SwitchFn>
 [[nodiscard]] bool edge_oracle_knows(const SwitchFn& fn) {
     if constexpr (requires { fn.inf_means_no_edge(); }) return fn.inf_means_no_edge();
-    else if constexpr (requires { fn.has_edges(); }) return fn.has_edges();
     else return false;
 }
 

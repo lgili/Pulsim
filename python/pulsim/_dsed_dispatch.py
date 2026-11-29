@@ -270,8 +270,10 @@ def _resolve_dsed_options(
       (no ``switch_fn``) has no edge: polled every ``dt / 10`` when ``dt``
       is given (those samples are kept), never without it on the native
       builder path (F-X-4: a 2 s DC resistor stored 2,000,002 samples on
-      that poll). The Python-adapter fallback below and the sensitivity
-      run still poll it every 1 µs without ``dt``.
+      that poll). Still polled without ``dt``: ``integrator='bdf2'`` (its
+      h/10 poll is its step), recorders fed from the stored rows
+      (``_trust_no_edge``), the Python-adapter fallback below and the
+      sensitivity run.
     * **h_bdf2**: default 1 µs (reasonable for stiff segments at
       typical power-electronics scales).
     * **dt_init**: default 1 ns (PI controller grows from here).
@@ -874,6 +876,12 @@ def _shadow_h_e(builder: Any, switch_fn: Any, t_window: float) -> float:
     return H_E_REL * min(periods)
 
 
+def _trust_no_edge(dt, rec, feed_slot) -> bool:
+    """No dt: a constant gate is not polled (F-X-4), unless recorders read the
+    stored rows (no in-loop feed: their chords would span the longer steps)."""
+    return dt is None and (rec._LOOP_PLAN.get() is None or feed_slot.feed is not None)
+
+
 def run_dsed_from_builder(
     *,
     builder: Any,                          # pulsim.CircuitBuilder
@@ -1361,7 +1369,7 @@ def run_dsed_from_builder(
                     rtol=opts.rtol, atol=opts.atol,
                     dt_init=opts.dt_init, dt_max=opts.dt_max,
                     store_every=opts.store_every, event_log=False,
-                    trust_no_edge=dt is None,   # no dt: a constant gate is not polled (F-X-4)
+                    trust_no_edge=_trust_no_edge(dt, _rec, feed_slot),
                     settle_round_cap=SETTLE_ROUND_CAP, diode_law_rel=DIODE_LAW_REL,
                     loop_feed=feed_slot.feed,
                     t_offset=float(opts.t_start or 0.0) if resume_from is None else 0.0,
@@ -1382,7 +1390,7 @@ def run_dsed_from_builder(
             elif opts.integrator == "bdf2":
                 native_res = run_bdf2_b11(
                     native_adapter, sf, x0, t_window,
-                    h_fixed=opts.h_bdf2, trust_no_edge=dt is None,
+                    h_fixed=opts.h_bdf2,
                     store_every=opts.store_every, event_log=False)
             else:  # 'auto': the same in-loop feed (its hooks only observe)
                 from . import _recorders as _rec
@@ -1396,7 +1404,7 @@ def run_dsed_from_builder(
                     h_bdf2=opts.h_bdf2,
                     stiffness_threshold=opts.stiffness_threshold,
                     store_every=opts.store_every, event_log=False,
-                    loop_feed=feed_slot.feed, trust_no_edge=dt is None,
+                    loop_feed=feed_slot.feed, trust_no_edge=_trust_no_edge(dt, _rec, feed_slot),
                     **({"resume": resume_from} if resume_from is not None else {}))
                 if "recorder_closed_form" in native_res:
                     _rec.exact_closed_form(native_res["recorder_closed_form"])

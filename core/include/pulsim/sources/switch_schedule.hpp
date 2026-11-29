@@ -74,6 +74,12 @@ struct SwitchSchedule {
     [[nodiscard]] bool has_edges() const noexcept {
         return static_cast<bool>(next_edge_fn);
     }
+
+    /// +inf from next_edge_after is "no edge": a C++ schedule, not one that
+    /// follows a control graph (a label-time chain's +inf is "unknown").
+    [[nodiscard]] bool inf_means_no_edge() const noexcept {
+        return has_edges() && !follows_controller;
+    }
 };
 
 /// The `SwitchSchedule` stored in `fn`, or nullptr when `fn` holds any

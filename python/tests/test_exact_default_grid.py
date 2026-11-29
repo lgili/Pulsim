@@ -72,10 +72,11 @@ def test_first_order_step_rule_bound_and_promise(kind):
     assert err <= rtol * 5.0 * 1.01
 
 
-def test_bdf2_without_dt_steps_on_its_fixed_step():
+def test_bdf2_keeps_its_poll():
+    """integrator='bdf2' still polls every h_bdf2 / 10: its poll is its step (a 1 us
+    BDF2 step instead would be another trajectory, ~100x the truncation error)."""
     r = pulsim.simulate(_resistor(), 2e-3, engine="exact", integrator="bdf2")
-    t = np.asarray(r.times)
-    assert len(t) <= round(2e-3 / H_BDF2) + 2   # was 10x that (its h/10 poll)
+    assert len(r.times) >= round(2e-3 / (H_BDF2 / 10))
 
 
 def test_explicit_dt_keeps_its_samples():

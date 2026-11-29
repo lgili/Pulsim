@@ -225,7 +225,7 @@ private:
             // Python switch_fns aren't silently missed.
             const Real raw = events::require_after(t_now, switch_fn_.next_edge_after(t_now),
                                                    events::Kind::GateEdge);
-            if (std::isfinite(raw) || (trust_no_edge_ && edge_oracle_knows(switch_fn_))) {
+            if (std::isfinite(raw)) {
                 return std::min(raw, t_end);
             }
             constexpr Real kPollFractionOfDtMax = Real{0.1};
@@ -266,11 +266,6 @@ private:
     SwitchFn switch_fn_;
     Real h_fixed_;
     std::size_t store_every_;
-    bool trust_no_edge_ = false;
-
-public:
-    /// See PEDSimulator::set_trust_no_edge.
-    void set_trust_no_edge(bool on) noexcept { trust_no_edge_ = on; }
 };
 
 }  // namespace pulsim::dsed

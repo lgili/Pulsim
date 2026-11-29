@@ -1101,6 +1101,8 @@ void init_module(py::module_& m) {
                 || py::isinstance<pulsim::sources::NativeMultiMaskPwm>(fn_)) {
                 native_ = pulsim_bindings_common::adapt_switch_fn(fn_);
                 is_native_ = true;
+                inf_no_edge_ = !py::isinstance<pulsim::sources::SwitchSchedule>(fn_)
+                               || fn_.cast<const pulsim::sources::SwitchSchedule&>().inf_means_no_edge();
             } else if (py::hasattr(fn_, "next_edge_after")) {
                 // Generic Python callable: pre-resolve the attribute
                 // to avoid the hasattr cost per call.
@@ -1148,7 +1150,7 @@ void init_module(py::module_& m) {
         /// +inf from a C++ schedule is "no edge"; from a Python callable it
         /// is never trusted (edge_oracle_knows): a user's gate keeps the poll.
         [[nodiscard]] bool inf_means_no_edge() const noexcept {
-            return is_native_ && static_cast<bool>(native_.next_edge);
+            return is_native_ && inf_no_edge_ && static_cast<bool>(native_.next_edge);
         }
 
         // dsed_period_map: Python calls of this schedule (owned by the
@@ -1157,6 +1159,7 @@ void init_module(py::module_& m) {
         py::object fn_;
         pulsim_bindings_common::SwitchFnAdapter native_;
         bool       is_native_ = false;
+        bool       inf_no_edge_ = false;   // a native oracle's +inf is "no edge" (not a control graph's)
         py::object nea_attr_;
         bool       has_nea_ = false;
         EdgeSearch<SSM> search_;
@@ -1547,7 +1550,6 @@ void init_module(py::module_& m) {
             sim.set_diode_law_check(diode_law_rel);
             if (output_rtol > Real{0}) sim.set_output_rule(output_rtol, atol, output_cap, output_budget);
             sim.set_fixed_step(fixed_step);
-            sim.set_trust_no_edge(trust_no_edge);
             if (!tick_cbs.empty()) {
                 pulsim::events::TickPlan plan;
                 for (std::size_t j = 0; j < tick_periods.size(); ++j) {
@@ -1625,12 +1627,15 @@ void init_module(py::module_& m) {
                     feed_ad->attach(loss_hooks);
                     sim.set_hooks(&loss_hooks);
                     seg_src.emplace(adapter, f);
-                    seg_src->set_extrema(output_rtol > Real{0});   // F-Y-3: rule on only
+                    // F-Y-3: the rule's long steps; without dt (trust_no_edge) the 10 us ceiling's
+                    seg_src->set_extrema(output_rtol > Real{0} || trust_no_edge);
                     f.set_segment_source(&*seg_src);
                     seg_guard.f = &f;
                     feed_ad->set_segment(&*seg_src);
                 }
             }
+            // a refused feed sends the recorders to the stored rows: keep their poll grid
+            sim.set_trust_no_edge(trust_no_edge && feed_refused.empty());
             // session 24: resume at a snapshot's committed instant
             using ResumeT = pulsim::dsed::ExactResumeState<pulsim::topology::SwitchStateMask>;
             std::optional<ResumeT> rs;
@@ -1850,7 +1855,7 @@ void init_module(py::module_& m) {
            Real t_end,
            Real h_fixed,
            std::size_t store_every,
-           bool event_log, bool trust_no_edge) {
+           bool event_log) {
             // no loss tracking here: an adapter built with loss_port refuses by name
             pulsim::refuse_device_losses(adapter.pool(), "dsed");
             PySwitchFnSSM sf(std::move(switch_fn_obj));
@@ -1858,7 +1863,6 @@ void init_module(py::module_& m) {
             sf.set_poll(poll_window(h_fixed));
             PEDSimulatorBDF2<NativeAdapter, PySwitchFnSSM> sim(
                 adapter, std::move(sf), h_fixed, store_every);
-            sim.set_trust_no_edge(trust_no_edge);
             py::gil_scoped_release release;
             auto res = sim.simulate(x0, t_end);
             py::gil_scoped_acquire acquire;
@@ -1875,7 +1879,6 @@ void init_module(py::module_& m) {
         py::arg("h_fixed")     = Real{1e-6},
         py::arg("store_every") = std::size_t{1},
         py::arg("event_log") = true,
-        py::arg("trust_no_edge") = false,
         "Bridge.11 — native PEDSimulatorBDF2 over a "
         "NativeCircuitBuilderAdapter (implicit BDF2 + CN bootstrap).");
 
@@ -1957,6 +1960,7 @@ void init_module(py::module_& m) {
                 feed_ad->attach(hooks);
                 sim.set_hooks(&hooks);
                 seg_src.emplace(adapter, f);
+                seg_src->set_extrema(trust_no_edge);   // without dt: the 10 us ceiling's long steps
                 f.set_segment_source(&*seg_src);
                 seg_guard.f = &f;
                 feed_ad->set_segment(&*seg_src);
