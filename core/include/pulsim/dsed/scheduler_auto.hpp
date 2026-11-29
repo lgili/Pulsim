@@ -352,7 +352,7 @@ public:
             const Real t_gate_raw =
                 events::require_after(t, switch_fn_.next_edge_after(t), events::Kind::GateEdge);
             constexpr Real kPollFractionOfDtMax = Real{0.1};
-            Real t_gate = std::isfinite(t_gate_raw)
+            Real t_gate = (std::isfinite(t_gate_raw) || (trust_no_edge_ && edge_oracle_knows(switch_fn_)))
                 ? std::min(t_gate_raw, t_end)
                 : std::min(t + dt_max_ * kPollFractionOfDtMax, t_end);
             // A PWM / pulse source's corner is a time event too: no step
@@ -655,6 +655,8 @@ public:
     /// `event` from inside the step it ends, then that step's `accepted` with
     /// the pre-event state. Pure observers: nothing stepped or stored changes.
     void set_hooks(events::StepHooks* hooks) noexcept { hooks_ = hooks; }
+    /// See PEDSimulator::set_trust_no_edge.
+    void set_trust_no_edge(bool on) noexcept { trust_no_edge_ = on; }
 
 private:
     void hook_start_(const Vector& x) {
@@ -768,6 +770,7 @@ private:
     StiffnessDetector detector_;
     Real dt_init_;
     Real dt_max_;
+    bool trust_no_edge_ = false;
     Vector x_ex_;   // exact-step workspace
     std::vector<Real> fast_t_;   // plan_fast_samples_
     std::size_t fast_k_ = 0;

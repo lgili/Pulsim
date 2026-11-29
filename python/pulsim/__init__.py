@@ -2606,8 +2606,16 @@ def simulate(
         or a ``ValueError`` naming what keeps the circuit off it. ``engine='pwl'``: the fixed step, required.
         ``engine='trbdf2'`` / ``'dsed'``: the step CEILING (``dsed``
         defaults to 10 µs, and steps every ``dt_max / 10`` = 1 µs when the
-        gate names no edge: no ``switch_fn``, or a plain callable without
-        ``next_edge_after``); the grid is variable either way.
+        gate names no edge: a Python callable without ``next_edge_after``, or
+        one whose ``next_edge_after`` answers +inf, which is never read as
+        "no edge"; with no ``switch_fn`` the constant mask has no edge and is
+        polled only when ``dt`` is given, every ``dt / 10``, except on
+        ``integrator='bdf2'`` (every ``h_bdf2 / 10``: its step), on a
+        circuit with a diode, when recorders read the stored rows (no
+        in-loop feed), with
+        ``sensitivities=...`` and on a circuit the native adapter rejects
+        (the Python-adapter fallback): those still poll without ``dt``);
+        the grid is variable either way.
     engine
         ``'auto'`` (default), ``'trbdf2'``, ``'pwl'`` or ``'exact'`` —
         see above. ``'exact'`` is the canonical name of the event-driven
@@ -2814,7 +2822,7 @@ def simulate(
     output_rtol
         ``engine='exact'`` only, default ``None`` (today's samples: one per
         step — the 10 us step cap without ``dt``, or its 1 us gate poll
-        (``dt_max / 10``) when the gate names no edge). Without ``dt``, ``store_every`` or
+        (``dt_max / 10``) when a plain-callable gate names no edge). Without ``dt``, ``store_every`` or
         recorders, the exact engine returns every event instant (both
         limits where the state jumps) and between events samples spaced so
         that, between events, linear interpolation of the returned samples
