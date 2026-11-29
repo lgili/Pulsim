@@ -99,6 +99,12 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   energy reads about −10 % of the exact truth (the C_oss collapse row;
   strict xfail in `python/tests/test_soft_switching_kpi.py`,
   [Soft switching](SOFT_SWITCHING.md)).
+* **Fixed engine without the restart rule, C_oss turn-on**: a switch
+  closing across its charged C_oss discharges it inside one step and the
+  ½·C·v² is lost to numerical damping, booked to no device (−96 % of one
+  edge's energy at dt 1e-8). With `discontinuity_restart=True` it is a
+  `capacitor_loop` record booked to the switch as `E_impulse` (within
+  2e-4 of E_oss); see [Losses and thermal](losses-and-thermal.md).
 * **Restart rule, recorders** (finding F-Z-12): the in-loop feed and the
   stored-array pass agree bit for bit on every sample-type output (kept
   rows, `min` / `max` and their times) and on the event rows. The

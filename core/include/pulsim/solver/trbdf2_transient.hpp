@@ -110,6 +110,7 @@
 #include "pulsim/solver/step/controllers.hpp"
 #include "pulsim/solver/step/esdirk43.hpp"
 #include "pulsim/solver/step/integrators.hpp"
+#include "pulsim/solver/step/outer_loop.hpp"
 #include "pulsim/solver/step/sensitivity.hpp"
 #include "pulsim/solver/step/source_accumulator.hpp"
 #include "pulsim/solver/step/stepper.hpp"
@@ -3188,6 +3189,17 @@ inline SimulationResult run_transient_trbdf2(
         auto tb_poll = [&]() PULSIM_STEP_PHASE {
             return !(should_continue && !should_continue());
         };
+        // The outer loop (14.1 slice S1, DECISIONS 29): a segment ends at an
+        // attempt after which a tick or a monitor is due (implied by each of
+        // fire_due_ticks' and fire_due_monitors' guards, which stay); the
+        // next attempt's begin takes the instant.
+        bool seg_instant = false;
+        auto seg_arm = [&]() PULSIM_STEP_PHASE { seg_instant = true; };
+        auto seg_at_instant = [&]() PULSIM_STEP_PHASE {
+            return t >= queue.next_of_any(events::kind_bit(events::Kind::ControlTick)
+                                          | events::kind_bit(events::Kind::Monitor))
+                            - h_min;
+        };
         // begin: the attempt count, the grind refusal, ticks and monitors, the
         // gates at the step start, the controller's caps, the step-boundary settle
         auto tb_begin = [&]() PULSIM_STEP_PHASE {
@@ -3210,8 +3222,12 @@ inline SimulationResult run_transient_trbdf2(
 
             // ---- controller tick: fire AT the scheduled instant,
             //      before this step's mask is sampled ----
-            fire_due_ticks();
-            fire_due_monitors();
+            // The outer loop's instant (step::run_segments, seg_at_instant)
+            if (seg_instant) {
+                seg_instant = false;
+                fire_due_ticks();
+                fire_due_monitors();
+            }
 
             // Shortly after the chatter guard gave up, the LTE may not
             // walk h below h_chatter: under all-OFF bridge bits a 1 mH
@@ -3981,8 +3997,32 @@ inline SimulationResult run_transient_trbdf2(
                     ++st.n_forced_accepts;
                     return step::Verdict::Accept;
                 }
+                // Jump only a mode double precision cannot resolve: some node
+                // of the h_lo solve sits where the float spacing exceeds
+                // Newton's absolute dx tolerance, so no iterate there can
+                // converge (only a roundoff accept ends it) and no smaller h
+                // exists to resolve the mode. Every node's spacing within
+                // tol_dx: the solve can converge, the mode is resolvable, the
+                // forced accepts at h_lo step through it. Measured at the
+                // would-be jump: the cut-sets' nodes 1.8e8..1.9e9 V (spacing
+                // 3.0e-8..2.4e-7 V); a 1 nF C_oss turn-on's <= 48 V (7.1e-15
+                // V). Jumped, that C_oss turn-on took one 77 ps step to
+                // v_S = -2.68 V (truth +3 mV): -65 % of the edge's energy at
+                // rtol 1e-8, the run's channel energy -2.1 %. The floor is
+                // Newton's own fixed-point allowance, 4 eps |x| per entry
+                // (nonlinear_solve.hpp): above tol_dx no iterate converges.
+                // shortcut: node rows only (a C_oss turn-on's solve has a
+                // 4.8e11 non-node row, so all rows would jump it again), and
+                // the largest node anywhere, not the edge's own; upgrade when
+                // a mode unresolvable only in a branch row, or a resolvable
+                // edge beside an unrelated > 1.1e6 V node, is met.
+                auto unresolvable = [&] {
+                    const Real v = x_1.head(graph.num_nodes()).cwiseAbs().maxCoeff();
+                    return Real{4} * std::numeric_limits<Real>::epsilon() * v
+                           > opts.tol_newton_dx;
+                };
                 if (h <= h_lo * Real{1.0001} && newton_roundoff.accepted
-                    && edge_h0 < edge_hf && edge_h0 > Real{16} * h) {
+                    && edge_h0 < edge_hf && edge_h0 > Real{16} * h && unresolvable()) {
                     edge_jump_t = t;
                     h = edge_h0;
                     ++st.n_reject;
@@ -5108,12 +5148,13 @@ inline SimulationResult run_transient_trbdf2(
                 };
                 auto ebody = step::phase_body(tb_poll, tw_begin, tb_clamp, ed_take_p,
                                               ed_error_p, ed_after_p, ed_commit_p, tw_on_step);
-                (void)step::run<step::Esdirk43>(clock, ebody);
+                (void)step::run_segments<step::Esdirk43>(clock, ebody, seg_at_instant,
+                                                         seg_arm);
                 return;
             }
             auto body = step::phase_body(tb_poll, tw_begin, tb_clamp, tb_take, tb_error,
                                          tb_after, tb_commit, tw_on_step);
-            (void)step::run<step::TrBdf2>(clock, body);
+            (void)step::run_segments<step::TrBdf2>(clock, body, seg_at_instant, seg_arm);
         };
         run_twin();
         if (sens.on()) sens.finish(t, x);
