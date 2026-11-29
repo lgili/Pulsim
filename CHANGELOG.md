@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### `res.i` of a Lauritzen diode, a nonlinear capacitor and an IGBT with a tail
+
+These three kinds raised `NotImplementedError` (put a 1 mOhm resistor in series). Their current needs a charge or a rate that the stored states do not hold. On `engine='pwl'` and `'trbdf2'`, the kernel now records their pin currents and absorbed power at every stored row. `res.i(name)` reads that record, and so do `res.device_output(name, 'i(from)' | 'i(to)' | 'power')` and `'i(gate)'` for the IGBT. On the sense-resistor test circuits, the current matches the resistor's to 2e-10 of the peak on every row. The record exists only in a circuit that holds one of these kinds. Other runs do no extra work per step. The exact engine refuses these kinds, as before.
+
+`res.i` of a `shockley_diode` now reads the kernel's law at each stored state, the same reading as the MOSFET, IGBT and smooth diode. The Python copy of the law is removed. On a 10 V and a 40 V (BV = 30) sine test circuit, the two readings differ by at most 2.2e-16 A (round-off, 3e-17 of the peak). The KCL error against the series resistor is the same, and so are the loss and thermal summaries, up to that round-off.
+
 ### Fixed engine, restart rule: a branch-form diode at leak level no longer decides cuts on its sign
 
 Under `discontinuity_restart=True` with branch-form diodes, a single-phase bridge whose DC rail floats once the conducting pair turns off kept one diode ON at about 1e-12 A. The sign of that current decided extra cuts (5 to 8), mask cycles and what the next step's backward-Euler re-take kept, so a last-bit change of C or the source amplitude moved the output by 4.55e-5 V. An ON branch-form diode whose current is inside the noise band at both ends of the solved interval (or inside a cut's pieces, which start and end on the located crossing) now holds. A current that enters the band from outside it, such as a sine zero on a grid point, still turns off on that step. The sweep now gives at most 2.35e-11 V with 4 cuts in every run (bound 8.9e-11 V). The xfail in `test_mode_pwl.py` and its known-limitations entry are removed. With the rule off nothing changes.

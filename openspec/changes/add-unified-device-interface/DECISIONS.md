@@ -1321,3 +1321,25 @@ moves 2.000 V → 0.73096 V. Test: `test_dc_start_stateful_seed.py`
 (10 cases, all failed before; after: flat to 5.8e-15 / 1.1e-13 /
 7.8e-14 / 4.4e-16 V on both paths). TR-BDF2 and esdirk43 refuse
 `start_from_dc_op` by name, so the same start is not checked there.
+
+61. **9.1: the per-row table is the existing `xdev::OutputTrace`
+    (dev9).** The external-device trace is already a per-row table fed by
+    `StepHooks::on_device_state`, with the superseded-row rule and the
+    stored-time matching in Python (`result_device_output`). It now also
+    holds every nonlinear capacitor, Lauritzen diode and tailed IGBT: per
+    row `i(from), i(to)[, i(gate)], power`, the sum of
+    `for_each_stateful_reading` and `static_reading` of the branch. Only
+    stored rows: `StepHooks::device_state(t, x, hs, row)` with
+    `device_state_row()` read by the listener; pwl passes `take_sample(t)`
+    (the call moved below it, after `accepted`), trbdf2's calls are all rows.
+    External devices keep one row per stored row too (Python only ever read
+    the stored ones). Row 0 is not a commit: the histories are rebuilt as
+    the engine starts them (`init`, `seed_from_dc_op(x0)` iff an initial
+    state was given). A resumed run's row 0 reads that rule, not the
+    snapshot's charge (left). Cost: `_XdevTrace.wanted` is false for a
+    circuit without such a kind, so nothing is attached and the engines'
+    existing emptiness test is the only work. The linear capacitor stays
+    out: putting it in would make every circuit with a capacitor pay per
+    row; with a declared probe (`add-probes-and-recorders` 6.1) its entry is
+    the `HistoryState` `i_prev` the loop feed's Capacitor law already reads.
+

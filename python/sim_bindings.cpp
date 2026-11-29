@@ -434,14 +434,15 @@ void init_module(py::module_& m) {
 
     // add-external-device-abi 3.4: the readings of record=True external
     // devices at every accepted step (res.device_output).
-    py::class_<xdev::OutputTrace>(m, "_XdevTrace")
+    py::class_<xdev::OutputTrace>(m, "_XdevTrace", py::dynamic_attr())
         .def(py::init<>())
         .def_static("wanted",
             [](const builder::CircuitBuilder& b) {
                 for (const Index br : b.pool().external_device_branches()) {
                     if (b.pool().external_device_params(br).record) return true;
                 }
-                return false;
+                // 9.1: the kernel kinds whose current needs a committed charge
+                return xdev::OutputTrace::wants_kernel(b.graph(), b.pool());
             }, py::arg("builder"))
         .def_property_readonly("times", [](const xdev::OutputTrace& tr) {
             return Eigen::Map<const Vector>(tr.times().data(),
@@ -462,7 +463,7 @@ void init_module(py::module_& m) {
             return M(Eigen::Map<const M>(d.rows.data(), w ? static_cast<Eigen::Index>(d.rows.size()) / w : 0, w));
         }, py::arg("name"))
         .def("start_row", &xdev::OutputTrace::start_row, py::arg("name"), py::arg("x0"),
-             py::arg("t0"));
+             py::arg("t0"), py::arg("seeded") = false);
 
     py::class_<sim::Simulation>(m, "Simulation", py::dynamic_attr(),
         "The kernel object that is a simulation: Simulation(circuit, "
@@ -573,6 +574,9 @@ void init_module(py::module_& m) {
                 }
                 auto& tr = trace.cast<xdev::OutputTrace&>();
                 self.attr("_held_xdev_trace") = trace;
+                const auto& b = self.cast<sim::Simulation&>().builder();
+                tr.set_circuit(b.graph(), b.pool());
+                trace.attr("_circuit_owner") = self;   // the graph / pool it reads
                 // clear_loop_feed leaves _held_feed = None
                 if (py::hasattr(self, "_held_feed") && !self.attr("_held_feed").is_none()) {
                     tr.attach(self.attr("_held_feed").cast<record::LoopFeed&>().hooks());

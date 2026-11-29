@@ -13,8 +13,17 @@
 // the run's start is computed on request from a copy of the histories as
 // they were at the first accepted step (their start cells) and the stored
 // initial state.
+//
+// add-unified-device-interface 9.1: the same table holds, per STORED row,
+// the pin currents and power of every instance of a kernel kind whose
+// current needs a committed charge or rate (`q` row): nonlinear capacitor,
+// Lauritzen diode, IGBT with a tail (its static i_ss plus the tail's delta,
+// summed). The fixed engine's sub-sampled steps add no row
+// (`StepHooks::device_state_row`). A circuit without such a device and
+// without a recorded external device attaches nothing.
 
 #include "pulsim/events/step_hooks.hpp"
+#include "pulsim/pwl/device_readings.hpp"
 #include "pulsim/pwl/external_device_history.hpp"
 #include "pulsim/pwl/stateful_histories.hpp"
 
@@ -31,13 +40,37 @@ public:
         std::string name;
         std::vector<std::string> columns;
         std::size_t k = 0;          ///< index in ExternalDeviceHistory::devices()
+        Index branch = -1;          ///< >= 0: a kernel kind's branch (9.1), not an external device
         std::vector<Real> rows;     ///< row-major, columns.size() per accepted step
     };
 
     void attach(events::StepHooks& h) {
-        h.on_device_state([this](Real t, const Vector& x, const pwl::StatefulHistories& hs) {
-            on_state_(t, x, hs);
+        h.on_device_state([this, &h](Real t, const Vector& x, const pwl::StatefulHistories& hs) {
+            on_state_(t, x, hs, h.device_state_row());
         });
+    }
+
+    /// The kernel kinds whose pin currents need the committed charge / rate.
+    [[nodiscard]] static bool kernel_kind(const pwl::DevicePool& pool, Index br) {
+        using SK = pwl::DevicePool::StoredKind;
+        if (!pool.is_registered(br)) return false;
+        switch (pool.kind_of(br)) {
+        case SK::NonlinearCapacitor:
+        case SK::LauritzenDiode: return true;
+        case SK::IgbtLevel1: return pool.igbt_has_tail(br);
+        default: return false;
+        }
+    }
+    [[nodiscard]] static bool wants_kernel(const topology::Graph& g, const pwl::DevicePool& pool) {
+        for (Index b = 0; b < g.num_branches(); ++b) {
+            if (kernel_kind(pool, g.branch(b).id)) return true;
+        }
+        return false;
+    }
+    /// Trace the kernel kinds of this circuit too (graph, pool outlive the runs).
+    void set_circuit(const topology::Graph& g, const pwl::DevicePool& pool) {
+        graph_ = &g;
+        pool_ = &pool;
     }
     /// Hooks of its own, for a run without a recorder feed.
     [[nodiscard]] events::StepHooks& hooks() noexcept { return hooks_; }
@@ -57,19 +90,57 @@ public:
                                     + "); add it with add_external_device(..., record=True)");
     }
     /// The readings at the run's start: x0 the stored initial state, t0 its time.
+    /// A kernel kind's start: its histories as the engine starts them
+    /// (`seeded`: the run had an initial state, which seeds them).
     [[nodiscard]] std::vector<Real> start_row(const std::string& name, const Vector& x0,
-                                              Real t0) const {
+                                              Real t0, bool seeded = false) const {
         const Dev& d = device(name);
         std::vector<Real> row(d.columns.size());
-        if (start_) start_->reading(d.k, x0, t0, /*at_start=*/true, row.data());
+        if (d.branch >= 0) {
+            pwl::StatefulHistories h0;
+            h0.init(*graph_, *pool_);
+            if (seeded) h0.seed_from_dc_op(x0);
+            kernel_row_(d, x0, h0, row.data());
+        } else if (start_) {
+            start_->reading(d.k, x0, t0, /*at_start=*/true, row.data());
+        }
         return row;
     }
 
 private:
-    void on_state_(Real t, const Vector& x, const pwl::StatefulHistories& hs) {
+    // i_pin..., power of a kernel kind's branch: the sum of its readings
+    void kernel_row_(const Dev& d, const Vector& x, const pwl::StatefulHistories& hs,
+                     Real* dst) const {
+        const std::size_t np = d.columns.size() - 1;
+        for (std::size_t c = 0; c <= np; ++c) dst[c] = 0;
+        const auto add = [&](const pwl::DeviceReading& r) {
+            if (r.branch_id != d.branch) return;
+            for (std::size_t c = 0; c < r.n_pins && c < np; ++c) dst[c] += r.i_pin[c];
+            dst[np] += r.power;
+        };
+        pwl::for_each_stateful_reading(hs, x, add);
+        pwl::DeviceReading r;
+        if (pwl::static_reading(*graph_, *pool_, x, d.branch, r)) add(r);
+    }
+
+    void on_state_(Real t, const Vector& x, const pwl::StatefulHistories& hs, bool row) {
         const auto& ext = hs.get<pwl::ExternalDeviceHistory>();
         if (!start_) {
             start_ = ext;   // the start cells are still the run's start here
+            if (graph_ != nullptr) {
+                using SK = pwl::DevicePool::StoredKind;
+                for (Index b = 0; b < graph_->num_branches(); ++b) {
+                    const Index br = graph_->branch(b).id;
+                    if (!kernel_kind(*pool_, br)) continue;
+                    Dev d;
+                    d.name = std::string(graph_->branch_name(br));
+                    d.branch = br;
+                    d.columns = {"i(from)", "i(to)"};
+                    if (pool_->kind_of(br) == SK::IgbtLevel1) d.columns.emplace_back("i(gate)");
+                    d.columns.emplace_back("power");
+                    devs_.push_back(std::move(d));
+                }
+            }
             const auto& ds = ext.devices();
             for (std::size_t k = 0; k < ds.size(); ++k) {
                 if (!ds[k].record) continue;
@@ -85,6 +156,7 @@ private:
                 devs_.push_back(std::move(d));
             }
         }
+        if (!row) return;   // a sub-sampled step: not a stored row
         // a row the engine stored and then dropped (a post-edge sample a
         // later commit did not lie after, release D3): superseded
         while (!t_.empty() && t_.back() >= t) {
@@ -95,7 +167,9 @@ private:
         for (auto& d : devs_) {
             const std::size_t w = d.columns.size();
             d.rows.resize(d.rows.size() + w);
-            ext.reading(d.k, x, t, /*at_start=*/false, d.rows.data() + d.rows.size() - w);
+            Real* dst = d.rows.data() + d.rows.size() - w;
+            if (d.branch >= 0) kernel_row_(d, x, hs, dst);
+            else ext.reading(d.k, x, t, /*at_start=*/false, dst);
         }
     }
 
@@ -103,6 +177,8 @@ private:
     std::optional<pwl::ExternalDeviceHistory> start_;
     std::vector<Real> t_;
     std::vector<Dev> devs_;
+    const topology::Graph* graph_ = nullptr;
+    const pwl::DevicePool* pool_ = nullptr;
 };
 
 }  // namespace pulsim::xdev

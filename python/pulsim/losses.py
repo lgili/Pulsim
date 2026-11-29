@@ -1929,9 +1929,8 @@ def device_loss_summary(
       the port's junction too (``impulse_in_junction=True``; the port's
       ``device_energy(...)["E_impulse"]``).
     * **shockley_diode** (``add_shockley_diode``) — the current is the
-      kernel's exponential law at the recorded ``v_D``
-      (``pulsim._diode_state.shockley_current``, the parameters
-      ``add_shockley_diode`` kept on the builder). Reports ``i_avg``,
+      kernel's exponential law at each stored state
+      (``static_device_readings``). Reports ``i_avg``,
       ``i_rms``, ``i_peak``, ``P_avg`` / ``E_total`` (``v_D · i_D``)
       and the law's ``I_S``, ``n``, ``V_T``, ``BV``. Its current
       matches a 1 mOhm sense resistor in series to 3e-12 A.
@@ -2451,9 +2450,9 @@ def device_loss_summary(
             continue
 
         if kind == "shockley_diode":
-            # Exponential junction: its current is a function of v_D
-            # alone (_diode_state.shockley_current), with the parameters
-            # add_shockley_diode recorded on the builder.
+            # Exponential junction: its current is the kernel's law of v_D
+            # alone; the summary reports the parameters add_shockley_diode
+            # recorded on the builder.
             prm = _shockley_params(builder, name)
             nodes = desc.get("nodes", (None, None))
             if prm is None or nodes[0] is None or nodes[1] is None:
@@ -2464,9 +2463,13 @@ def device_loss_summary(
             # every integral here uses), so a window bound inside a step
             # interpolates the current too, not the law at a voltage.
             v_D, v_D_s = win.cont(v_full, v_full_s)
+            # the kernel's law at each state (the reading res.i takes)
+            from . import _pulsim as _kmod
             i_D, i_D_s = win.cont(
-                _diode_state.shockley_current(v_full, prm),
-                _diode_state.shockley_current(v_full_s, prm))
+                np.asarray(_kmod.static_device_readings(
+                    builder.graph, builder.pool, states, int(bid))[0], float),
+                np.asarray(_kmod.static_device_readings(
+                    builder.graph, builder.pool, states_s, int(bid))[0], float))
             if times.size > 1 and T > 0:
                 i_avg = _views.pl_integral(times_w, i_D, i_D_s) / T
                 E = _views.pl_integral_product(times_w, v_D, i_D,
