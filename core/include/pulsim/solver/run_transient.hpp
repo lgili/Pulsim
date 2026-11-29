@@ -5458,6 +5458,28 @@ inline SimulationResult run_transient(
                 flipped = false;
                 return;
             }
+            // the band hold below, out of line: the rule-off settle keeps its code
+            auto band_redecide = [&]() __attribute__((noinline)) -> bool {
+                const bool on_cut = rs_cut.piece1 || rs_cut.rest;
+                const auto ents = diodes.entries();
+                band_held.assign(ents.size(), false);
+                for (Size q = 0; q < ents.size(); ++q) {
+                    const auto& e = ents[q];
+                    band_held[q] = e.is_on && e.var >= 0 &&
+                                   std::abs(events::crossing_signal(diodes, q, x)) <=
+                                       events::held_tolerance(diodes, q, x) &&
+                                   (on_cut || (static_cast<Size>(e.var) < band_x0.size() &&
+                                               std::abs(band_x0[e.var]) <=
+                                               events::held_tolerance(diodes, q, band_x0)));
+                }
+                if (!events::redecide(diodes, x)) return false;
+                diodes.snapshot_on_bits_into(rs_bits_band);
+                for (Size q = 0; q < band_held.size(); ++q) {
+                    if (band_held[q]) rs_bits_band[q] = true;
+                }
+                diodes.restore_on_bits(rs_bits_band);
+                return !(rs_bits_band == last_solved_bits);
+            };
             // The settle loop stays a do-while here: events::settle (or a
             // counted variant) in this loop cost 1.0-1.8 % instructions per
             // step (add-unified-event-queue DECISIONS 15).
@@ -5591,29 +5613,10 @@ inline SimulationResult run_transient(
                 // landing within it at a piece's solve or a dt-retry sub-step (band_x0 is
                 // the step's start there), holds until it leaves the band; the reverse
                 // current stays inside the band. Upgrade with the cut state as reference.
-                const bool band = !single && has_diodes && restart_rule;
-                if (band) [[unlikely]] {
-                    const bool on_cut = rs_cut.piece1 || rs_cut.rest;
-                    const auto ents = diodes.entries();
-                    band_held.assign(ents.size(), false);
-                    for (Size q = 0; q < ents.size(); ++q) {
-                        const auto& e = ents[q];
-                        band_held[q] = e.is_on && e.var >= 0 &&
-                                       std::abs(events::crossing_signal(diodes, q, x)) <=
-                                           events::held_tolerance(diodes, q, x) &&
-                                       (on_cut || (static_cast<Size>(e.var) < band_x0.size() &&
-                                                   std::abs(band_x0[e.var]) <=
-                                                   events::held_tolerance(diodes, q, band_x0)));
-                    }
-                }
-                flipped = !single && has_diodes && events::redecide(diodes, x);
-                if (band && flipped) [[unlikely]] {
-                    diodes.snapshot_on_bits_into(rs_bits_band);
-                    for (Size q = 0; q < band_held.size(); ++q) {
-                        if (band_held[q]) rs_bits_band[q] = true;
-                    }
-                    diodes.restore_on_bits(rs_bits_band);
-                    flipped = !(rs_bits_band == last_solved_bits);
+                if (restart_rule && !single && has_diodes) [[unlikely]] {
+                    flipped = band_redecide();
+                } else {
+                    flipped = !single && has_diodes && events::redecide(diodes, x);
                 }
                 ++iters;
             } while (flipped && iters < max_iters);
