@@ -32,14 +32,20 @@ def _buck(duty=0.3, r_load=2.0):
     return b, f
 
 
+@pytest.mark.parametrize("r_load", [2.0, 40.0])   # CCM, and DCM (diode events)
 @pytest.mark.parametrize("restart", [False, True])
-def test_fixed_engine_store_every_keeps_the_same_doubles(restart):
+def test_fixed_engine_store_every_keeps_the_same_doubles(restart, r_load):
+    # store_every > 1 takes its rows from an OutputSample queue source
+    # (task 10.1): the run's events, restarts and counters do not move.
     kw = dict(t_end=20 * T, dt=1e-7, engine="pwl",
               discontinuity_restart=restart)
-    b, f = _buck()
+    b, f = _buck(r_load=r_load)
     r1 = p.simulate(b, switch_fn=f, **kw)
-    b, f = _buck()
+    b, f = _buck(r_load=r_load)
     r7 = p.simulate(b, switch_fn=f, store_every=7, **kw)
+    assert dict(r7.counters) == dict(r1.counters)
+    assert [(e.t_estimated, e.branch_id, e.new_state) for e in r7.commutation_events] \
+        == [(e.t_estimated, e.branch_id, e.new_state) for e in r1.commutation_events]
     t1, t7 = np.asarray(r1.times), np.asarray(r7.times)
     assert 1 < len(t7) < len(t1)
     idx = np.searchsorted(t1, t7)
