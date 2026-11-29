@@ -130,7 +130,17 @@ diode's `i_avg` read 0.0234 A against 0.0535 A (−56 %), with no warning.
 The same right limit gives a switch's `E_on` its current AT the edge.
 Integrating `np.trapezoid(result.i(name), result.times)` yourself on a
 DSED result keeps that error (first order in the step); read the summary,
-or start each step from the right limit. A step whose two ends carry
+or start each step from the right limit.
+
+!!! warning "A plain trapezoid over the stored rows reads a jump as a ramp"
+    Every engine stores the LEFT limit at an event, so averaging or
+    integrating `res.states` / `res.i(...)` / `res.v(...)` with a plain
+    trapezoid across an event draws the jump as a ramp to the next stored
+    row. Measured on a bridge rectifier's window-average diode current:
+    −0.21 % on `engine='exact'`, +0.19 % on the fixed engine. The right
+    ways are the recorders, `device_loss_summary`, or a trapezoid over
+    `pulsim.with_event_limits(res)` (`with_right_limits(with_inner_events(res))`),
+    which agrees with the summary to 3e-13. A step whose two ends carry
 different conductances (a fixed-step or TR-BDF2 commutation step, which
 has no stored right limit) keeps the trapezoid of its two end powers.
 

@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Docs: a plain trapezoid over the stored rows reads a jump as a ramp
+
+`docs/solvers.md`, `docs/losses-and-thermal.md` and the docstrings of `result.v()` / `result.i()` now warn, with the measured example, that a row stored at an event is its left limit on every engine, so averaging or integrating the stored trace with a plain trapezoid across an event draws the jump as a ramp to the next row (−0.21 % on a bridge rectifier's window-average diode current with `engine='exact'`, +0.19 % on the fixed engine). The right reads are the recorders, `device_loss_summary`, or a trapezoid over `pulsim.with_event_limits(res)`. A new test checks the bridge window on `engine='exact'` against that view (rel 1e-9).
+
 ### `device_loss_summary`: every peak carries its instant
 
 Each entry's `i_peak` now comes with `t_i_peak` (and a core-loss inductor's `B_peak` with `t_B_peak`), on every engine. The peak is taken over the stored rows AND the event limits: a row at an event is its left limit, so a diode turning on into a capacitor peaks at its right limit, larger than every stored row (bridge rectifier, `engine='exact'`: `i_peak` 466.66420 A at t = 1.37117804e-05 s, the D1 turn-on; largest stored row 254 A). The value is attained: `pulsim.with_event_limits(res)` holds it at that instant. An inductor's `i_peak` now reads its step starts too, so it changes only where a right limit exceeds every stored row. No stored array changes.
