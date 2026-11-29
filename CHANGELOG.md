@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed-step split: a located turn-off's event row reads the OFF law, either device form
+
+With `discontinuity_restart=True, enable_substep_state_correction=True` (with either option off nothing changes), conductance or branch form alike:
+- On the DCM buck the inductor is held off zero at 2.4e-5 A by the switch's off-state leakage, so the move's test (the move takes the inductor halfway to zero) never found it: the diode's leftover current (8.6e-8 A) was neither moved nor counted. The OFF-mode right-limit solve read it as a forward bias and the row went back ON: at 34 natural turn-offs the row broke the OFF law by 8.6e-8 A at the default `split_snap` and 1.2e-8 A at 0.01 (where 30 crossings were counted unmoved). When no inductor passes the old test, the one whose move is nearest the leftover (within half of it) is now the pinned one.
+- When exactly one inductor is pinned and its move agrees with the leftover within half, it is moved by the leftover itself instead of slope times τ (the secant left 2.5e-10 A on the half-wave RL load at `split_snap=0.01`, and that row went back ON too).
+- At a pure located turn-off the right-limit solve keeps the turned-off diode OFF while its OFF current is inside 1e-8 A (the ON branch-form diode's own noise band); 1.75e-12 A through 1/g_off on the DCM buck at 0.01 used to put the row back ON.
+- On `buck_dcm` and `diode_half_wave_rl_load`, both forms, both snaps: the OFF-law error at the turn-off rows is now 0 to 1e-14 A, with 0 crossings unmoved and 0 fallbacks (`test_a_located_turn_off_row_reads_the_off_law`).
+
 ### Fixed-step split: a located turn-off moves only the inductor it pins (F-Z-22)
 
 With `discontinuity_restart=True, enable_substep_state_correction=True` (with either option off nothing changes): the move of a located V_f = 0 turn-off to its crossing also moved every linear capacitor by τ·i_C/C. At a zero-current turn-off a capacitor's rate is the same in both modes, so that shifted it in time by τ instead of correcting it: the forward map's derivative was off the sensitivities by 5e-5 relative (a half-wave L-C-R load at `split_snap=0.01`), and on the DCM buck the central difference of v_C(40 T) in L at relative step 1e-5 was 1.19e-4 off (−1.7e-5 before; now −1.68e-5). Now only an inductor the move takes to zero current (the diode's series branch, whose current the OFF diode pins) is moved.

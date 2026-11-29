@@ -50,6 +50,12 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   `"restart_crossing_unmoved_t"` (None when there is none). A row that is not a pure located
   turn-off (another diode flipping, a gate edge at the same instant) is
   solved in its decided mode and counted in `n_right_limit_fallbacks`.
+  The pinned inductor is found by size, not topology: one the move takes
+  halfway to zero, or, when none is, the one whose move is nearest the
+  diode's leftover current (within half of it; an inductor a leakage holds
+  off zero, as on the DCM buck). When exactly one is pinned it is moved by
+  the leftover itself, so the right-limit row reads the OFF law to
+  round-off; two or more are each moved by their own slope.
   Transmission-line and other line histories are not moved either. Two
   turn-offs inside one snap share one shift (the larger signal's); the
   other keeps at most its slope times the gap between the crossings. A
