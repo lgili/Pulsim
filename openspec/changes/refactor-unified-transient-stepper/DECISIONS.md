@@ -1260,10 +1260,14 @@ says where the implementation departs from them or what it settled.
     `hooks->step` (~`:5121-5131`). Moved to the next begin, (1) the step
     hook sees the pre-restart end state and the probe's step is not
     fused into it, (2) `should_continue` (`tb_poll`) runs before the
-    restart, so a run cancelled there loses the probe row and its
-    snapshot slots (`slots_only_t`), and (3) the order of the user's
-    `on_step` functions against `should_continue` changes. Deferring
-    `on_step` with it reorders the user callbacks against `poll` too.
+    restart, so a run cancelled there loses the probe row (the
+    committed-probe path) or the post-edge slots and their snapshot
+    marker `slots_only_t` (the sample path), (3) the restart's
+    `hooks->accepted` and `device_state_once` move after
+    `should_continue`, and (4) a landing that is the run's last attempt
+    ends the run (`done`) before any later begin, so its restart would
+    not run at all. Deferring `on_step` with it reorders the user's
+    `on_step` functions against `poll` too.
     The restart stays in the landing commit until the hooks are
     instant events themselves (D8's `process_instant` with `on_step`
     after it), which needs the probes' hook contract changed first —
