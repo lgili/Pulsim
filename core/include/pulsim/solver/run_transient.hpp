@@ -4126,7 +4126,7 @@ inline SimulationResult run_transient(
         // settle it cost 0.4-0.7 % instructions per step with the rule off). The bits
         // before redecide are last_solved_bits (snapshotted after the solve); only an
         // ON diode that redecide turned OFF can be held, judged in that state.
-        auto band_hold = [&]() __attribute__((noinline)) -> bool {
+        auto band_hold = [&]() PULSIM_STEP_DRIVER -> bool {
             diodes.snapshot_on_bits_into(rs_bits_band);
             diodes.restore_on_bits(last_solved_bits);
             const bool on_cut = rs_cut.piece1 || rs_cut.rest;
