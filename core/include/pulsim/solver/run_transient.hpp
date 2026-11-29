@@ -604,6 +604,25 @@ inline SimulationResult run_transient(
     }
     // The grid point k of this run: t_origin + (k_off + k)·dt.
     const step::FixedClock fixed_grid{t_origin, opts.dt};
+    // add-unified-event-queue 10.1 (stepper 14.1 S7): a decimated run takes
+    // its rows from an OutputSample source, sample j at this run's step
+    // j·store_every (as `k % store_every == 0` did); a run storing every
+    // step has no source and takes nothing. The instants are grid points,
+    // neighbours dt apart: a dt/2 tolerance is exact against `j·(m·dt)`
+    // round-off. A sample moves no other source and no state.
+    const bool decimated = opts.store_every > 1;
+    events::EventQueue sample_queue;
+    if (decimated) {
+        sample_queue.add_periodic(events::Kind::OutputSample,
+                                  events::Rate{static_cast<Real>(opts.store_every) * opts.dt},
+                                  /*lands=*/false);
+        sample_queue.start(fixed_grid.at(k_off), std::numeric_limits<Real>::infinity());
+    }
+    auto take_sample = [&](Real t) {
+        return !decimated
+            || !sample_queue.take_due(t, Real{0.5} * opts.dt,
+                                      events::kind_bit(events::Kind::OutputSample)).empty();
+    };
 
     // The five stateful-device histories (Coss, Lauritzen, PMSM, IGBT
     // tail, saturable inductor), one object: every operation below visits
@@ -910,6 +929,9 @@ inline SimulationResult run_transient(
     std::vector<bool> edge_bits;   // the diode bits after its stage
     std::vector<bool> rs_bits, rs_bits2, rs_bits_be, rs_solved2;
     std::vector<bool> rs_bits0;   // the diode bits at stage 1's start
+    std::vector<bool> rs_bits_band;   // the settle's bits with the noise-band holds
+    Vector band_x0;   // a restart piece's start: its cut
+    Size band_k = static_cast<Size>(-1);   // the step (k_reached) whose restart piece set band_x0
     // The diode bits after stage 1 of a restart that starts at the step
     // start: a branch-form flip already there was forced at t_prev.
     std::vector<bool> rs_bits_first;
@@ -1815,6 +1837,7 @@ inline SimulationResult run_transient(
         // k·dt for k = 1..N-1.
         // Sample 0: zero IC (V0/V1/V2.1 default) OR DC OP (V3
         // when start_from_dc_op=true; x was overwritten above).
+        (void)take_sample(fixed_grid.at(k_off));   // sample 0 is this row
         result.times.push_back(opts.t_start);
         result.states.push_back(x);
         result.event_iteration_count.push_back(0);
@@ -4098,6 +4121,31 @@ inline SimulationResult run_transient(
             return should_continue && !should_continue();
         };
 
+        // The restart rule's noise-band hold, called by the settle after a redecide
+        // that flipped; out of line and built once per run (as a closure inside the
+        // settle it cost 0.4-0.7 % instructions per step with the rule off). The bits
+        // before redecide are last_solved_bits (snapshotted after the solve); only an
+        // ON diode that redecide turned OFF can be held, judged in that state.
+        auto band_hold = [&]() __attribute__((noinline)) -> bool {
+            diodes.snapshot_on_bits_into(rs_bits_band);
+            diodes.restore_on_bits(last_solved_bits);
+            const bool on_cut = rs_cut.piece1 || rs_cut.rest;
+            // the solved interval's start: this step's restart piece's cut, else the step
+            // start (x_prev, constant through the step; one step_begin per k)
+            const Vector& ref = band_k == k_reached ? band_x0 : x_prev;
+            const auto ents = diodes.entries();
+            for (Size q = 0; q < ents.size(); ++q) {
+                const auto& e = ents[q];
+                if (e.is_on && !rs_bits_band[q] && e.var >= 0 &&
+                    std::abs(events::crossing_signal(diodes, q, x)) <=
+                        events::held_tolerance(diodes, q, x) &&
+                    (on_cut || (static_cast<Size>(e.var) < ref.size() &&
+                                std::abs(ref[e.var]) <= events::held_tolerance(diodes, q, ref))))
+                    rs_bits_band[q] = true;
+            }
+            diodes.restore_on_bits(rs_bits_band);
+            return !(rs_bits_band == last_solved_bits);
+        };
         auto step_begin = [&](Size k) PULSIM_STEP_PHASE {
             const Real t = t_step = fixed_grid.at(k_off + k);
             t_reached = t;
@@ -4533,6 +4581,10 @@ inline SimulationResult run_transient(
             ln_pre = false;
             if (sx.on) [[unlikely]] sx.begin(t_from, x);
             accumulate_b_extra(t_from + h_s, dt_eq, true);
+            if (has_diodes) {   // a piece starts at its cut
+                band_x0 = x;
+                band_k = k_reached;
+            }
             if (has_diodes) diodes.snapshot_on_bits_into(rs_bits0);
             const Size edge_flips = loc < h_s ? decide_edge_mode(t_from + h_s, dt_eq) : 0;
             run_event_iteration(t_from + h_s, dt_eq, true);
@@ -5575,7 +5627,24 @@ inline SimulationResult run_transient(
                             if (last_solved_bits[q] != rs_bits[q]) rs_cut.moved[q] = true;
                     }
                 }
+                // Under the rule, an ON branch-form diode whose current is inside the noise
+                // band (held_tolerance) both here and at the start of the solved interval (the
+                // step's, or a restart piece's at its cut) holds: the step moved
+                // it by less than the band, so its sign is round-off, not a crossing (a
+                // floating bridge rail held at ±1e-12 A decided extra cuts, mask cycles and
+                // the BE re-take on that sign: 4.55e-5 V over a last-bit sweep). A current
+                // that entered the band from outside it crossed with a slope the step
+                // resolves (a sine zero on a grid point, 0.03 A one step earlier): not held.
+                // Inside a cut's pieces piece 1 ends and piece 2 starts on the located
+                // crossing, whose flips the cut books (its post bits): there every ON diode
+                // in the band holds (the pair at -3e-11 A at piece 1's end, the rail
+                // holder after it). shortcut: the band is held_tolerance's (about 1e-8 A),
+                // so a crossing that moves less than that per step, or an unrelated zero
+                // landing within it at a piece's solve or a dt-retry sub-step (the reference is
+                // the step's start there), holds until it leaves the band; the reverse
+                // current stays inside the band. Upgrade with the cut state as reference.
                 flipped = !single && has_diodes && events::redecide(diodes, x);
+                if (flipped && restart_rule) [[unlikely]] flipped = band_hold();
                 ++iters;
             } while (flipped && iters < max_iters);
             if (mode_site) {
@@ -6640,7 +6709,7 @@ inline SimulationResult run_transient(
             feed_states(t_prev, t);
             hooks->part(P::All);
         };
-        auto step_record = [&](Size k) PULSIM_STEP_PHASE {
+        auto step_record = [&](Size /*k*/) PULSIM_STEP_PHASE {
             const Real t = t_step;
             const Real t_prev = t_prev_step;
             if (diag) {
@@ -6739,7 +6808,8 @@ inline SimulationResult run_transient(
             // above, keeping the parallel arrays aligned.
             if (hook_ds) hooks->device_state(t, x, hs);   // #31: after the commit
             if (hook_acc) hooks->accepted(t_prev, t, x, stamped_mask);
-            if (k % opts.store_every == 0) {
+            const bool sampled = take_sample(t);
+            if (sampled) {
                 result.times.push_back(t);
                 result.states.push_back(x);
                 result.event_iteration_count.push_back(iters - 1);
@@ -6760,7 +6830,7 @@ inline SimulationResult run_transient(
             // (consistent_start), on the committed attempt only.
             if (!impulse_pending.empty()) {
                 for (auto& r : impulse_pending) {
-                    r.sample = k % opts.store_every == 0
+                    r.sample = sampled
                                    ? static_cast<long>(result.times.size()) - 1 : -1L;
                     result.reinit_records.push_back(std::move(r));
                 }
@@ -6779,12 +6849,12 @@ inline SimulationResult run_transient(
                 const auto& now = structure.check(stamped_mask, true);
                 refuse_dependent(now, stamped_mask, t_in);
                 reinit.record(structure, stamped_mask, at_ev ? mode_ev_x : x_prev, x, t_in,
-                              k % opts.store_every == 0
+                              sampled
                                   ? static_cast<long>(result.times.size()) - 1
                                   : -1L,
                               opts.on_impulse_error, "pwl", result);
                 for (const IdealJump& ij : ideal_pending) {
-                    record_ideal_fast(ij, k % opts.store_every == 0
+                    record_ideal_fast(ij, sampled
                                               ? static_cast<long>(result.times.size()) - 1 : -1L);
                 }
                 ideal_pending.clear();
@@ -7183,7 +7253,7 @@ inline SimulationResult run_transient(
                     hooks->accepted(t_prev, t, x, stamped_mask);
                 }
             }
-            if (k % opts.store_every == 0) {
+            if (take_sample(t)) {
                 result.times.push_back(t);
                 result.states.push_back(x);
                 result.event_iteration_count.push_back(iters - 1);
