@@ -144,7 +144,7 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | switching/buck/ll06_buck_vcswitch.yaml | pwl | 0.02 | 0.0434 | V(sw) | 0.0068 | 1.9% | 2e-05 | 99 |
 | switching/buck/ll06_buck_vcswitch.yaml | pwl@legacy | 0.02 | 0.0781 | V(ctrl) | 0.021 | 2.8% | 2e-05 | 99 |
 | switching/buck/ll06_buck_vcswitch.yaml | pwl+restart@legacy | 0.02 | 0.0792 | V(sw) | 0.0384 | 0.9% | 1.3e-07 | 0.64 |
-| switching/buck/ll06_buck_vcswitch.yaml | pwl+split@legacy | 0.02 | 0.0434 | V(sw) | 0.00678 | 1.9% | 2e-05 | 99 |
+| switching/buck/ll06_buck_vcswitch.yaml | pwl+split@legacy | 0.02 | 0.0434 | V(sw) | 0.00673 | 1.9% | 2e-05 | 99 |
 | switching/buck/ll08_buck_mosfet.yaml | pwl | 0.02 | 0.0652 | V(gate) | 0.00462 | 3.2% | 2e-07 | 1 |
 | switching/buck/ll08_buck_mosfet.yaml | pwl@legacy | 0.02 | 0.227 | V(sw) | 0.155 | 3.2% | 3.9e-07 | 2 |
 | switching/buck/ll08_buck_mosfet.yaml | pwl+restart@legacy | 0.02 | 0.0656 | V(sw) | 0.0169 | 3.2% | 2.1e-07 | 1.1 |
@@ -255,8 +255,8 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | switching/buck/triple_sync_buck.yaml | 1.03e-06 | 3.19e-06 | 1.31e-06 | 4.62e-06 | 0.00132 | 1.03e-06 | 1.03e-06 | 3.19e-06 | 1.31e-06 |
 | switching/buck_boost/bidirectional_buck_boost.yaml | 1.05e-06 | 3.15e-06 | 1.34e-06 | 5.64e-06 | 0.00132 | 1.05e-06 | 1.05e-06 | 3.15e-06 | 1.34e-06 |
 | switching/buck_boost/buck_boost.yaml | 6.21e-07 | 7.96e-06 | 1.03e-06 | 4.9e-06 | 0.00072 | 6.85e-07 | 6.21e-07 | 7.96e-06 | 1.03e-06 |
-| switching/buck_boost/cuk_converter.yaml | 6.2e-06 | 9.25e-05 | 2.51e-06 | 4.32e-06 | 0.000854 | 6.59e-06 | 6.2e-06 | 9.25e-05 | 2.51e-06 |
-| switching/buck_boost/sepic.yaml | 1.73e-06 | 2.96e-05 | 1.51e-06 | 6.41e-07 | 0.00186 | 3.02e-06 | 1.73e-06 | 2.96e-05 | 1.51e-06 |
+| switching/buck_boost/cuk_converter.yaml | 6.2e-06 | 9.25e-05 | 2.51e-06 | 4.32e-06 | 0.000854 | 6.59e-06 | 1.37e-05 | 9.25e-05 | 2.51e-06 |
+| switching/buck_boost/sepic.yaml | 1.73e-06 | 2.96e-05 | 1.51e-06 | 6.41e-07 | 0.00186 | 3.02e-06 | 2.11e-06 | 2.96e-05 | 1.51e-06 |
 | switching/inverter/half_bridge_inverter.yaml | 1.15e-06 | 9.09e-07 | 1.19e-06 | 5.83e-06 | 0.000376 | 1.15e-06 | 1.15e-06 | 9.09e-07 | 1.19e-06 |
 | switching/inverter/half_bridge_inverter_lc.yaml | 7.91e-06 | 0.000303 | 3.89e-06 | 7.31e-06 | 0.00103 | 7.91e-06 | 7.91e-06 | 0.000303 | 3.89e-06 |
 | switching/inverter/half_bridge_lc_filter.yaml | 1.11e-06 | 5e-06 | 1.48e-06 | 5.86e-06 | 0.00131 | 1.11e-06 | 1.11e-06 | 5e-06 | 1.48e-06 |
