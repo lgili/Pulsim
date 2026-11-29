@@ -1686,11 +1686,14 @@ private:
                 };
                 // a value going from insignificant to significantly past the threshold
                 // leaves the band at g = -s*B: the event is there
-                const auto drift_out = [&] {
+                // `strict` (a zero start): only a real exit, g + s*B changing sign with
+                // B > 0, never the zero-length re-fire the last-fired rule excludes
+                const auto drift_out = [&](bool strict) {
                     const Real ba = bound_at(ta, xa());
                     if (std::abs(ga) <= ba && std::abs(gb) > bound_at(tb, x_at(k + 1))) {
                         const Real off = static_cast<Real>(s) * ba;
                         const Real ga_s = ga + off;
+                        if (strict && !(ba > Real{0} && ga_s * (gb + off) < Real{0})) return;
                         root = ga_s == Real{0} ? ta
                             : locate_root_bracket([&](Real tau) { return g_at(tau) + off; },
                                                   ta, tb, ga_s, gb + off, t_tol,
@@ -1699,7 +1702,7 @@ private:
                 };
                 if (drift_only && k == scan_from) {
                     // the zero start's interval: only its drift out of the band
-                    if (static_cast<Real>(s) * gb < Real{0}) drift_out();
+                    if (static_cast<Real>(s) * gb < Real{0}) drift_out(true);
                 } else if (ga * gb < Real{0}) {
                     // coming back from past the threshold is no event
                     if (starts_admissible_(p.type, ga) && confirmed())
@@ -1710,7 +1713,7 @@ private:
                         root = tb;
                 } else if (dio && static_cast<Real>(s) * gb < Real{0}
                            && !(static_cast<int>(ip) == last_fired_index_ && ta == last_fired_t_)) {
-                    drift_out();
+                    drift_out(false);
                 } else if (dio && ga * gb > Real{0} && static_cast<Real>(s) * ga > Real{0}
                            && aq_of() && !certified(ta, ga, tb, gb) && affine()
                            && std::abs(ga) > bound_at(ta, xa())
