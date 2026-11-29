@@ -1043,6 +1043,13 @@ from .errors import NameNotFoundError, NetlistError, SingularError  # noqa: E402
 def _result_v(self, name: str, t=None):
     """Return the node-voltage trace for ``name``.
 
+    A row stored at an event is its LEFT limit (every engine): a plain
+    trapezoid of this trace across an event draws the jump as a ramp to
+    the next row (-0.21 % on a bridge rectifier's average diode current,
+    ``engine='exact'``). Average or integrate over
+    ``pulsim.with_event_limits(result)`` instead, or read the recorders /
+    :func:`device_loss_summary`.
+
     See :class:`NameNotFoundError` for the typed error raised on
     unknown names. The result wrapper stores the source
     :class:`CircuitBuilder` as ``self._builder`` so name lookup
@@ -1115,6 +1122,13 @@ def _result_v(self, name: str, t=None):
 
 def _result_i(self, name: str, t=None, *, port=None):
     """Return the branch-current trace for ``name``.
+
+    A row stored at an event is its LEFT limit (every engine): a plain
+    trapezoid of this trace across an event draws the jump as a ramp to
+    the next row (-0.21 % on a bridge rectifier's average diode current,
+    ``engine='exact'``). Average or integrate over
+    ``pulsim.with_event_limits(result)`` instead, or read the recorders /
+    :func:`device_loss_summary`.
 
     ``result.i()`` aims at the PLECS-style output-equation convention:
     the simulator's state vector ``x`` is the small set of MNA

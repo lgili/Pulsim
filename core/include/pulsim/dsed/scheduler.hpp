@@ -1810,6 +1810,10 @@ private:
                     // sources and a user's b_extra_fn), no allocation (the default path)
                     proj_xpre_ = x;
                     system_.project_slow(t, x, thr);
+                    // a collapsed transient that carried a real state (an interrupted
+                    // inductor current) is an impulse record with its energy (F-5-10)
+                    if constexpr (requires { system_.record_event_projection(t, x, x, proj_from_); })
+                        if (!start_decision_) system_.record_event_projection(t, proj_xpre_, x, proj_from_);
                     if (output_rtol_ > Real{0}) {
                         proj_y0_.resize(system_.recover_from_state().rows());
                         system_.recover_full_into(t, proj_xpre_, proj_y0_);
@@ -1858,6 +1862,8 @@ private:
         // admissible mode is refused by the loop's name: that loop is the cause
         rejected_loop_.reset();
         last_select_ray_ = false;
+        proj_from_ = rec;       // record_event_projection: the devices that switched
+        if constexpr (requires { system_.close_event_projection(); }) system_.close_event_projection();
         commit_projection_();   // the previous event's projection record
         try {
             decide_modes_impl_(t, x, mask, gates_prev, prev_bits, rec, result);
@@ -3618,6 +3624,7 @@ private:
     // engine's run_transient does with DiodeEventState.
     MaskT diode_owned_{};
     MaskT diode_bits_{};
+    MaskT proj_from_{};   // decide_modes_: the mask the event's state was integrated in
     std::vector<SchedulerDiode> diodes_;
     bool has_diodes_ = false;
     // Chatter guard: per-diode burst counter. A diode that fires
