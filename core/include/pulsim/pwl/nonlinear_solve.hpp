@@ -205,6 +205,10 @@ struct NewtonRoundoffAcceptance {
     /// (DECISIONS 12). Off: the 2.1.0 test (start-state scale only), which
     /// the fixed-step engine keeps; the variable-step engine turns it on.
     bool judge_own_scale = false;
+    /// Also pass the dx cap per entry at its rows' propagated rounding
+    /// (see the cap below). The variable-step engine only; the fixed
+    /// engine's right-limit rule keeps its own test.
+    bool cap_by_row_rounding = false;
     bool accepted = false;
     /// The accepted iterate passed only at its own magnitudes (the
     /// floating-point fixed point of DECISIONS 12), not at the start's.
@@ -797,6 +801,44 @@ inline void solve_with_newton_in_place(
             }
         };
         backward_error(w.ro_scale);
+        // The dx cap, per component, also passes an entry whose step is
+        // below the change an omega_max perturbation of each row's terms
+        // makes in it: omega_max |J^-1| min(s_0, s_k), the SMALLER of the
+        // row's magnitudes at the start state and at x_k (a start inflated
+        // by a far-off warm start cannot widen it), estimated from below as
+        // for the own-scale bound. Where s_k >= s_0 it is implied by the
+        // backward-error test; it is a guard of its own only where the
+        // iterate's terms are smaller than the start's. Two electro-thermal
+        // loss ports at a 4e-15 s step: 2 C_th/h = 5e11 S puts 1.4e13 terms in the ambient row, whose
+        // rounding leaves the ambient source current 0.02 A unresolvable,
+        // and ||dx|| sat at 6.1e-5 A (stagnated, 0.95 eps backward error)
+        // against a cap of 1e-6·48 V: declined down to h_min, the run
+        // aborted. A well-scaled row's bound is below the cap and changes
+        // nothing; DC solves never reach this test.
+        bool dx_capped = ro_dx[0] <= dx_cap;
+        if (!dx_capped && roundoff->cap_by_row_rounding && stagnated
+            && last_step_plain && w.solver && w.solver->is_factorized()) {
+            Vector& y1 = w.f_trial;
+            Vector& y2 = w.x_trial;
+            Vector& r = w.neg_f;
+            const Vector axk = w.ro_x.cwiseAbs();
+            r = seg.J.cwiseAbs() * axk;
+            r += seg.b_constant.cwiseAbs() + b_extra.cwiseAbs() + f_nl.cwiseAbs();
+            if (J_nl.nonZeros() > 0) r += J_nl.cwiseAbs() * axk;
+            r = r.cwiseMin(w.ro_scale);
+            y1.setZero(static_cast<Index>(n));
+            y2.setZero(static_cast<Index>(n));
+            w.solver->solve(r, y1);
+            for (Index i = 1; i < r.size(); i += 2) r[i] = -r[i];
+            w.solver->solve(r, y2);
+            dx_capped = true;
+            for (Index i = 0; i < static_cast<Index>(n) && dx_capped; ++i) {
+                const Real d = std::abs(dx[i]);
+                dx_capped = d <= dx_cap
+                    || d <= roundoff->omega_max
+                               * std::max(std::abs(y1[i]), std::abs(y2[i]));
+            }
+        }
         bool own_scale = false;
         // A FLOATING-POINT FIXED POINT (DECISIONS 12): every component of
         // the last Newton step is within the absolute tol_dx or within
@@ -811,7 +853,7 @@ inline void solve_with_newton_in_place(
         // down to h_min. A diverging iterate never takes a step at its own
         // rounding (10a stands for it); the stagnation windows and the dx
         // cap still apply.
-        if (roundoff->judge_own_scale && stagnated && ro_dx[0] <= dx_cap
+        if (roundoff->judge_own_scale && stagnated && dx_capped
             && !(omega <= roundoff->omega_max)) {
             bool fixed_point = true;
             for (Index i = 0; i < static_cast<Index>(n); ++i) {
@@ -869,7 +911,7 @@ inline void solve_with_newton_in_place(
                 own_scale = true;
             }
         }
-        if (stagnated && ro_dx[0] <= dx_cap
+        if (stagnated && dx_capped
             && omega <= roundoff->omega_max) {
             if (roundoff->consecutive + 1 > roundoff->max_consecutive) {
                 throw NewtonRoundoffBudgetExceeded(std::format(
@@ -905,7 +947,7 @@ inline void solve_with_newton_in_place(
                 omega / std::numeric_limits<Real>::epsilon(),
                 row_equation_label(graph, pool, row),
                 roundoff->omega_max / std::numeric_limits<Real>::epsilon(),
-                ro_dx[0] <= dx_cap ? "within" : "above", ro_n)
+                dx_capped ? "within" : "above", ro_n)
             : std::format(
                 " Roundoff acceptance declined: row backward error {:.2g} eps "
                 "at {} (limit {:.2g} eps), ||dx|| {} 1e-6·|x_0|, {} over "
@@ -914,7 +956,7 @@ inline void solve_with_newton_in_place(
                 omega / std::numeric_limits<Real>::epsilon(),
                 row_equation_label(graph, pool, row),
                 roundoff->omega_max / std::numeric_limits<Real>::epsilon(),
-                ro_dx[0] <= dx_cap ? "within" : "above",
+                dx_capped ? "within" : "above",
                 stagnated ? "stagnated"
                           : (growing ? "growing" : "still contracting"),
                 std::min(kRoMinSplit, kw), kw, kw, b_new, m_new, kw, b_old,
