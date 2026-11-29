@@ -1231,3 +1231,40 @@ says where the implementation departs from them or what it settled.
     within `64 h_min` of `t_end`, line kinks that are not queue events),
     so `next_landing()` cannot replace it — the segment end stays
     `tb_clamp`'s decision in the legacy policy.
+
+30. **Task 14.1, slice S4 (2026-11-29): pwl's control ticks are the outer
+    loop's instant; slice S2 (TR-BDF2 breakpoint restart) is stopped.**
+    S4: `run_transient` (fixed engine, dynamic and static paths) runs its
+    phases by `step::run_segments` when the run has ticks, and by the
+    unchanged `step::run` driver otherwise (a second out-of-line driver,
+    `run_twin_ticks`, so a run without ticks pays nothing per step). The
+    tick observer takes `tick_queue.take_due` only when armed;
+    `at_instant` is `fixed_grid.at(k_off + clock.k) >= next_of(ControlTick)
+    − tick_tol`, i.e. `take_due`'s own test at the next begin's `t` (the
+    queue holds only tick sources, `x − tol` is monotone, nothing between
+    two begins touches the queue), so the ticks are taken at the same
+    steps with the same arguments. `ticks->before` and the caller's
+    observer still run every step. The priming calls (`t_start`, the
+    static path's step 0) run armed, as before. pwl never cuts a step
+    (`IndexPhaseBody::after_solve` is always true), so a segment ends on
+    grid points only.
+    S2 stopped, not identity-preserving. The breakpoint restart
+    (`trbdf2_transient.hpp` `tb_commit`, the `landed_on_bp &&
+    !landed_on_edge` branch, `fire_due_ticks` + `gate.learn_period` +
+    `restart_after_gate_event(false, …, /*commit=*/true)`) runs before
+    `on_step` and before the next attempt's `done` / `poll`. Its committed
+    probe path writes `t = t_plus`, `x = x_trial`, `x_mask = m_probe`,
+    pushes a row and calls `hooks->accepted` / `device_state_once`
+    (`restart_after_gate_event`, the `lin && … && commit` branch,
+    ~`:2128-2153`); `tw_on_step` then passes that `t`, `x`, `x_mask` to
+    `hooks->step` (~`:5121-5131`). Moved to the next begin, (1) the step
+    hook sees the pre-restart end state and the probe's step is not
+    fused into it, (2) `should_continue` (`tb_poll`) runs before the
+    restart, so a run cancelled there loses the probe row and its
+    snapshot slots (`slots_only_t`), and (3) the order of the user's
+    `on_step` functions against `should_continue` changes. Deferring
+    `on_step` with it reorders the user callbacks against `poll` too.
+    The restart stays in the landing commit until the hooks are
+    instant events themselves (D8's `process_instant` with `on_step`
+    after it), which needs the probes' hook contract changed first —
+    not a 14.x identity slice.

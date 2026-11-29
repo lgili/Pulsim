@@ -64,6 +64,7 @@
 #include "pulsim/solver/step/controllers.hpp"
 #include "pulsim/solver/step/integrators.hpp"
 #include "pulsim/solver/step/policies.hpp"
+#include "pulsim/solver/step/outer_loop.hpp"
 #include "pulsim/solver/step/stepper.hpp"
 #include "pulsim/solver/step/stepper_core.hpp"
 #include "pulsim/solver/step/sensitivity.hpp"
@@ -504,10 +505,13 @@ inline SimulationResult run_transient(
                          opts.t_end + tick_tol);
         result.control_tick_counts.assign(ticks->rates.size(), 0);
     }
+    // stepper 14.1 S4: the ticks are the outer loop's instant; false only
+    // between a segment's first begin and its end (step::run_segments).
+    bool tick_armed = true;
     const StepObserverFn step_observer = !has_ticks ? StepObserverFn{} :
         StepObserverFn([&](Real t, const Vector& xs) {
             if (ticks->before) ticks->before(t, xs);
-            for (const auto& ev : tick_queue.take_due(
+            if (tick_armed) for (const auto& ev : tick_queue.take_due(
                      t, tick_tol,
                      events::kind_bit(events::Kind::ControlTick))) {
                 ++result.control_tick_counts[ev.source];
@@ -6820,7 +6824,33 @@ inline SimulationResult run_transient(
                                         .n_steps = n_steps};
             (void)step::run<step::Trapezoidal>(clock, body);
         };
-        run_twin();
+        // stepper 14.1 S4: with ticks the same phases run by segments; a
+        // segment ends where the next step's begin has a tick due (take_due's
+        // own test at that t), and that begin takes it. A run without ticks
+        // keeps the driver above: the test costs it nothing.
+        auto seg_begin = [&](Size k) PULSIM_STEP_PHASE {
+            step_begin(k);
+            tick_armed = false;
+        };
+        auto seg_body = step::index_phase_body(step_cancelled, seg_begin, step_take,
+                                               step_after_solve, step_commit, step_record);
+        auto run_twin_ticks = [&]() PULSIM_STEP_DRIVER {
+            step::FixedController clock{.clock = {fixed_grid.t0, fixed_grid.dt, k_off},
+                                        .k = 1,
+                                        .n_steps = n_steps};
+            auto at_instant = [&]() PULSIM_STEP_PHASE {
+                return fixed_grid.at(k_off + clock.k)
+                    >= tick_queue.next_of(events::Kind::ControlTick) - tick_tol;
+            };
+            auto arm = [&]() PULSIM_STEP_PHASE { tick_armed = true; };
+            (void)step::run_segments<step::Trapezoidal>(clock, seg_body, at_instant, arm);
+            tick_armed = true;
+        };
+        if (has_ticks) {
+            run_twin_ticks();
+        } else {
+            run_twin();
+        }
         if (sens.on()) {
             // an edge AT the last grid point under the restart rule (gates
             // read at t_prev): no step follows to open it (sens_open)
@@ -7182,11 +7212,27 @@ inline SimulationResult run_transient(
             auto sk_record = [&](const step::StepFrame& f) PULSIM_STEP_PHASE {
                 st_record(f.k);
             };
-            auto body = step::phase_body(sk_poll, sk_begin, sk_take, sk_after,
-                                         sk_commit, sk_record);
             step::FixedController clock{.clock = {fixed_grid.t0, fixed_grid.dt, k_off},
                                         .k = 1,
                                         .n_steps = n_steps};
+            if (has_ticks) {   // stepper 14.1 S4, as the dynamic path's run_twin_ticks
+                auto sk_seg_begin = [&](const step::StepFrame& f) PULSIM_STEP_PHASE {
+                    st_begin(f.k);
+                    tick_armed = false;
+                };
+                auto seg_body = step::phase_body(sk_poll, sk_seg_begin, sk_take, sk_after,
+                                                 sk_commit, sk_record);
+                auto at_instant = [&]() PULSIM_STEP_PHASE {
+                    return fixed_grid.at(k_off + clock.k)
+                        >= tick_queue.next_of(events::Kind::ControlTick) - tick_tol;
+                };
+                auto arm = [&]() PULSIM_STEP_PHASE { tick_armed = true; };
+                (void)step::run_segments<step::Trapezoidal>(clock, seg_body, at_instant, arm);
+                tick_armed = true;
+                return;
+            }
+            auto body = step::phase_body(sk_poll, sk_begin, sk_take, sk_after,
+                                         sk_commit, sk_record);
             (void)step::run<step::Trapezoidal>(clock, body);
         };
         st_run_skeleton();
