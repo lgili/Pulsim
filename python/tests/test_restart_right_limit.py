@@ -287,12 +287,12 @@ def test_a_turn_off_the_split_cannot_move_is_counted():
 _T_X30 = 0.010099917901662139   # the 30 us half-wave crossing (inside a step)
 
 
-def _half_wave_variant(V_th=0.0, edge=None):
+def _half_wave_variant(V_th=0.0, edge=None, form="conductance"):
     # _half_wave_rl with a turn-on threshold, and a pulse source (its own loop) whose
     # edge at `edge` is a scheduled source event beside the turn-off
     b = p.CircuitBuilder()
     b.add_sine_voltage_source("V", "in", "gnd", 0.0, 10.0, 50.0)
-    b.add_diode("D1", "in", "out", 200.0, 1e-6, V_th=V_th)
+    b.add_diode("D1", "in", "out", 200.0, 1e-6, V_th=V_th, form=form)
     b.add_resistor("R1", "out", "nl", 10.0)
     b.add_inductor("L1", "nl", "gnd", 1e-3, 0.0)
     if edge is not None:
@@ -308,14 +308,15 @@ def _half_wave_variant(V_th=0.0, edge=None):
     (0.0, 30e-6, _T_X30 + 0.1e-6),  # a source edge 0.1 us (< split_snap·dt) after it
     (0.5, 30e-6, _T_X30 + 0.1e-6),
 ])
-def test_a_moved_turn_off_row_obeys_the_off_law_and_is_no_fallback(V_th, dt, edge):
+@pytest.mark.parametrize("form", ["conductance", "branch"])
+def test_a_moved_turn_off_row_obeys_the_off_law_and_is_no_fallback(V_th, dt, edge, form):
     """A located V_f = 0 turn-off within the snap of a step end (the move reads the
     turning-off diode's signal under its pre-flip ON law, i/g_on, not the OFF law's
     v_D - V_th), also when a scheduled source edge is at that end. The right-limit
     row: i_L within the move's curvature bound, KCL and the OFF law
     (v_out = v_in - i_L/g_off); counted neither unmoved nor as a fallback (a moved
     crossing has no leftover for 1/g_off to read)."""
-    r = _quiet(p.simulate, _half_wave_variant(V_th, edge), t_end=12e-3, dt=dt,
+    r = _quiet(p.simulate, _half_wave_variant(V_th, edge, form), t_end=12e-3, dt=dt,
                enable_substep_state_correction=True, split_snap=0.01, **RULE)
     v, t, k = _limits(r)
     k = k[np.abs(t[k] - 10.1e-3) < 2 * dt]
@@ -334,6 +335,52 @@ def test_a_moved_turn_off_row_obeys_the_off_law_and_is_no_fallback(V_th, dt, edg
     # is solved in the decided mode with i_D = 0, so KCL holds to i_L itself (<= curv)
     kcl = abs(1e-6 * (vi[j + 1] - vo[j + 1]) - il[j + 1])
     assert kcl <= (curv if edge is not None else 1e-6 * 20.0 * 1e-6)
+    assert r.counters["restart_crossings_unmoved"] == 0
+    assert r.n_right_limit_fallbacks == 0
+
+
+def _load_v1(path, form, monkeypatch):
+    import sys
+    sys.path[:0] = [str(ROOT / "benchmarks/tools"), str(ROOT / "benchmarks")]
+    import v1_reader
+    ad = p.CircuitBuilder.add_diode
+    monkeypatch.setattr(p.CircuitBuilder, "add_diode", lambda s, *a, **k: ad(s, *a, **{"form": form, **k}))
+    return v1_reader.load(ROOT / "benchmarks/circuits" / path)
+
+
+@pytest.mark.parametrize("form", ["conductance", "branch"])
+@pytest.mark.parametrize("snap", [None, 0.01], ids=["snap_default", "snap_1e-2"])
+@pytest.mark.parametrize("circ", ["buck_dcm", "half_wave_rl"])
+def test_a_located_turn_off_row_reads_the_off_law(circ, snap, form, monkeypatch):
+    """Every located natural turn-off of D1, either device form: the right-limit row is
+    solved in the OFF mode (i_D = g_off·v_D) and nothing is left to count. Before the
+    fix, buck_dcm's inductor (held off zero at 2.4e-5 A by S1's g_off) was neither
+    moved nor counted: the OFF solve read D1's 8.6e-8 A leftover as a forward bias and
+    the row went back ON (8.6e-8 A of OFF-law error at the default snap, 1.2e-8 A at
+    0.01 with 30 crossings counted unmoved); on the half-wave RL at 0.01 the move's
+    secant left 2.5e-10 A and the row went back ON likewise."""
+    path, an, ca, g_off = {"buck_dcm": ("switching/buck/buck_dcm.yaml", "0", "sw", 1e-6),
+                           "half_wave_rl": ("diodes/diode_half_wave_rl_load.yaml", "in", "out", 1e-9)}[circ]
+    case = _load_v1(path, form, monkeypatch)
+    r = _quiet(case.run, "pwl", discontinuity_restart=True, enable_substep_state_correction=True,
+               **({} if snap is None else {"split_snap": snap}))
+    v, t, k = _limits(r)
+    nv = lambda n: np.zeros(len(t)) if n == "0" else np.asarray(v.v(n))  # noqa: E731
+    i_d, v_d = np.asarray(v.i("D1")), nv(an) - nv(ca)
+    rows = []
+    for e in r.commutation_events:
+        if e.new_state:
+            continue
+        j = k[np.argmin(np.abs(t[k] - e.t_estimated))]
+        if abs(t[j] - e.t_estimated) > 1e-12 + 1e-9 * e.t_estimated:
+            continue
+        if circ == "buck_dcm" and nv("ctrl")[j + 1] >= 5.0:   # the gate edge's, not D1's own
+            continue
+        rows.append(j + 1)
+    assert len(rows) == {"buck_dcm": 34, "half_wave_rl": 3}[circ]
+    # the row's own solve: one ulp-scale term of the run's currents (max |i_D| <= 10.3 A)
+    law = np.abs(i_d[rows] - g_off * v_d[rows])
+    assert np.max(law) <= 1e-12 * np.max(np.abs(i_d)), (t[rows][np.argmax(law)], np.max(law))
     assert r.counters["restart_crossings_unmoved"] == 0
     assert r.n_right_limit_fallbacks == 0
 

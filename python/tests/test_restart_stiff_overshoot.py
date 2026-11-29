@@ -177,15 +177,18 @@ def _two_diodes(offset, kw=dict(RULE, enable_substep_state_correction=False)):
         return p.simulate(b, t_end=8e-6, dt=1e-6, engine="pwl", switch_fn=fn, **kw)
 
 
-def test_a_second_diode_flipping_inside_the_first_piece_is_not_forced():
+@pytest.mark.parametrize("mode", [{}, {"mode_selection": "auto"}], ids=["settle", "auto"])
+def test_a_second_diode_flipping_inside_the_first_piece_is_not_forced(mode):
     """Piece 1's stage 2 is forced back to stage 1's mode only when every diode it moved
     is one the locator found crossing at the cut. D2's flip inside piece 1 is real: it
     is taken as in any other stage 2 (counted), and D1's located cut still stands. The
     control (offset 2 V: D2 never flips) forces nothing."""
-    r = _two_diodes(0.3)
+    # under 'auto' the LCP decides the piece's stage 2 (no settle solve to track):
+    # the same decision from its input and output masks
+    r = _two_diodes(0.3, {**RULE, **mode})
     assert r.counters["n_restart_cuts"] == 1
     assert r.counters["restart_piece1_flips_kept"] == 1
-    c = _two_diodes(2.0).counters
+    c = _two_diodes(2.0, {**RULE, **mode}).counters
     assert c["n_restart_cuts"] == 1 and c["restart_piece1_flips_kept"] == 0
     # the split: the cut flips the located bits only (the locator's record); D2's
     # flip kept in piece 1 survives the cut, so the right limit at the cut is the
@@ -193,7 +196,7 @@ def test_a_second_diode_flipping_inside_the_first_piece_is_not_forced():
     # D1 (not D2) is the diode taken at its crossing (no crossing left unmoved).
     # Before, D2 was reset at the cut: piece B re-decided it, the row was counted
     # as a fallback (1).
-    s = _two_diodes(0.3, SPLIT)
+    s = _two_diodes(0.3, {**SPLIT, **mode})
     assert s.counters["restart_piece1_flips_kept"] == 1
     assert s.n_right_limit_fallbacks == 0
     assert s.counters["restart_crossings_unmoved"] == 0

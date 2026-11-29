@@ -717,7 +717,7 @@ public:
                         out_keep_end = !(t + h_sep < t1) || near_time(t + h_sep, t1);
                         if (!out_keep_end) {
                             // counted in the interval's cap and the run's budget; floored at
-                            // output_step_'s 64 eps max(1,|t|)
+                            // output_step_'s 128 eps |t|
                             const Real te = t + output_step_(t, x, h_sep, result.n_events, t_target);
                             advance_(t, x, te - t, output_x_);
                             const MaskT m = system_.current_mask();
@@ -3743,9 +3743,14 @@ private:
             if (!count) return d;
             ++output_total_;
             if (++output_count_ == output_cap_) ++n_output_capped_;
-            // never below the time's own resolution (a zero tolerance is floored by atol)
-            return std::min(h, std::max(d, Real{64} * std::numeric_limits<Real>::epsilon()
-                                               * std::max(Real{1}, std::abs(t))));
+            // never below the time's own resolution (a zero tolerance is floored by atol):
+            // 128 ulps of t, a step t + d always tells apart and above the 64-ulp pair a
+            // reader takes for a jump's two limits. Not max(1, |t|): that absolute 1.4e-14 s
+            // clamped llc_half_bridge_zvs's 0.4 ps mode after a commutation (78 lines at the
+            // floor, the first ~15 x the bound: chord ~ dx (L / tau) / 8). An interval that
+            // would need more cuts than the cap is counted (n_output_capped), never silent.
+            return std::min(h, std::max({d, Real{128} * std::numeric_limits<Real>::epsilon() * std::abs(t),
+                                         std::numeric_limits<Real>::min()}));
         }
         (void)t; (void)x; (void)n_events; (void)t_target;
         return h;

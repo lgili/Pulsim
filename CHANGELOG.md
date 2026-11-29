@@ -68,6 +68,24 @@ without the split):
 The same runs make fewer cache hits (1191 → 1172, 1576 → 1402, 336 → 282) and
 fewer commutations on the grid. Reducing the locator trials per located event
 is open work. With `enable_substep_state_correction=False` nothing changes.
+### Fixed-step restart under `mode_selection='auto'`: a located turn-off no longer depends on the last bit
+
+With `discontinuity_restart=True` and `mode_selection='auto'` (or `'lcp'`; the default mode selection is unchanged):
+- On the single-phase diode bridge, a last-bit change of C, R or the source amplitude moved the output by 1.53e-5 V. The two diodes of a bridge pair cross at one instant; the complementarity selector's mode for the uncut step turned off one of them or both, decided at round-off, and the cut located only the ones it turned off. Piece 1 then either forced its stage 2 (both located) or kept the other diode's flip as a real one. A conducting diode the selected mode left on, whose own crossing falls within the snap of a located one, is now located with it. Over ±1, 2 and 4 ulp the bridge moves by 2.3e-11 V (bound 8.9e-11 V), either device form; the three-phase rectifier by 8e-12 V.
+- Piece 1's forcing under the selector no longer requires exactly two solves: it is decided from stage 1's bits and the selected mode's (the selector takes one or two solves, so the outcome is the same).
+- Not fixed: with branch-form diodes and the default mode selection, the same sweep moves the single-phase bridge by 4.55e-5 V (the number of cuts changes with the last bit); expected failure, not diagnosed.
+
+### Fixed-step split: a located turn-off's event row reads the OFF law, either device form
+
+With `discontinuity_restart=True, enable_substep_state_correction=True` (with either option off nothing changes), conductance or branch form alike:
+- On the DCM buck the inductor is held off zero at 2.4e-5 A by the switch's off-state leakage, so the move's test (the move takes the inductor halfway to zero) never found it: the diode's leftover current (8.6e-8 A) was neither moved nor counted. The OFF-mode right-limit solve read it as a forward bias and the row went back ON: at 34 natural turn-offs the row broke the OFF law by 8.6e-8 A at the default `split_snap` and 1.2e-8 A at 0.01 (where 30 crossings were counted unmoved). When no inductor passes the old test, the one whose move is nearest the leftover (within half of it) is now the pinned one.
+- When exactly one inductor is pinned and its move agrees with the leftover within half, it is moved by the leftover itself instead of slope times τ (the secant left 2.5e-10 A on the half-wave RL load at `split_snap=0.01`, and that row went back ON too).
+- At a pure located turn-off that was moved, the right-limit solve keeps the turned-off diode OFF while its OFF current is within 1e-8 of the leftover the move took off it; 1.75e-12 A of 7e-4 A through 1/g_off on the DCM buck at 0.01 used to put the row back ON. A located turn-off that the row's mode still puts back ON (another diode's re-decision) is counted in `restart_crossings_unmoved`.
+- On `buck_dcm` and `diode_half_wave_rl_load`, both forms, both snaps: the OFF-law error at the turn-off rows is now 0 to 1e-14 A, with 0 crossings unmoved and 0 fallbacks (`test_a_located_turn_off_row_reads_the_off_law`).
+
+### Exact engine output rule: a sub-ps mode is resolved, not clamped; the referee reads the cell's own flow
+
+With `output_rtol` set (unset: nothing changes, the floor is only reached under the rule). A step the rule cut was floored at 64·eps·max(1, |t|) s, an absolute 1.42e-14 s below 1 s: after the commutation at 3.7658 µs on `llc_half_bridge_zvs` a 0.4 ps mode sat 78 lines at that floor, read 1.29× the bound by the referee and ~15× on the first picosecond (chord ≈ Δx·(L/τ)/8). The floor is now 128 ulps of `t`; the unit stores 5505 samples instead of 4857 and passes. `benchmarks/tools/output_rule_referee.py`: a unit that does not pass on the rule-off reference is decided on the same run at `output_rtol / 100` (its exact steps and events are the cell's, so its samples are points of the same flow): `half_bridge_transformer_dc` (reference 1.069, flow 0.9934) and `ll09_half_bridge_inverter_leg` (1.004, flow 0.9926; `I(S_hi)` is the stored branch-current column, within the promise) were over-read, as were the eight units it reported `inside_band`. A unit whose reference cannot be compared (events differ, the reference run refused) is now read on that dense flow on every line (seven units: `inside_band`, flow ≤ 0.9998, the lines with fewer than three dense points unresolved). A declared observable that is not a stored column is reported in `outside_promise` and gives the verdict `outside_promise`, never `pass`; a stored column's floor is its own (`three_phase_balanced_rl_load` compares now); every unit not compared says why in `not_comparable_reason`.
 
 ### Fixed-step split: a located turn-off moves only the inductor it pins (F-Z-22)
 

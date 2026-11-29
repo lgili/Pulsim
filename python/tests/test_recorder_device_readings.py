@@ -331,13 +331,16 @@ def _rectifier_laws():
 @pytest.mark.parametrize("split,snap", [(False, None), (True, None), (True, 0.01)],
                          ids=["rule_off", "split", "split_snap_1e-2"])
 @pytest.mark.parametrize("circ", ["rectifier", "half_wave_rl"])
-def test_every_row_obeys_kcl_and_the_diode_law(circ, split, snap):
+@pytest.mark.parametrize("form", ["conductance", "branch"])
+def test_every_row_obeys_kcl_and_the_diode_law(circ, split, snap, form, monkeypatch):
     # Every recorder row (kept rows, both sides of every event row) on the
     # fixed engine, with the split (discontinuity_restart +
     # enable_substep_state_correction) and without. Before the fix the split's
     # located V_f = 0 turn-ons (continuity points) published the left state
     # read under the ON law: i(D1) = g_on·v_D(left) = 2.06 mA on the rectifier
     # (KCL at s/dp off by 2 mA; at t = 0.030004 D3 off by 17 mA).
+    ad = p.CircuitBuilder.add_diode   # every diode in the device form under test
+    monkeypatch.setattr(p.CircuitBuilder, "add_diode", lambda s, *a, **k: ad(s, *a, **{"form": form, **k}))
     b, t_end, dt, kcl, dio, caps = (_rectifier_laws if circ == "rectifier" else _half_wave_rl)()
     devs = sorted({x.lstrip("-") for ts in kcl.values() for x in ts})
     nodes = sorted({n for a, c, _, _ in dio.values() for n in (a, c) if n != "gnd"} | set(kcl))

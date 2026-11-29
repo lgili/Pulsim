@@ -50,6 +50,12 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   `"restart_crossing_unmoved_t"` (None when there is none). A row that is not a pure located
   turn-off (another diode flipping, a gate edge at the same instant) is
   solved in its decided mode and counted in `n_right_limit_fallbacks`.
+  The pinned inductor is found by size, not topology: one the move takes
+  halfway to zero, or, when none is, the one whose move is nearest the
+  diode's leftover current (within half of it; an inductor a leakage holds
+  off zero, as on the DCM buck). When exactly one is pinned it is moved by
+  the leftover itself, so the right-limit row reads the OFF law to
+  round-off; two or more are each moved by their own slope.
   Transmission-line and other line histories are not moved either. Two
   turn-offs inside one snap share one shift (the larger signal's); the
   other keeps at most its slope times the gap between the crossings. A
@@ -57,6 +63,14 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   overshoot: the 24 V DCM buck stores V(sw) = 26.48 V 2 ns after a
   turn-off (`trbdf2` at `rtol=1e-10` stays at 24.0 V), at every
   `split_snap`.
+
+* **Restart rule with branch-form diodes** (`discontinuity_restart=True`,
+  `form='branch'`, default mode selection): on the single-phase diode bridge
+  a last-bit change of C, R or the source amplitude moves the output by
+  4.55e-5 V (the number of cuts, 5 to 8, changes with it); the conductance
+  form and `mode_selection='auto'` stay within 2.5e-11 V. Expected failure in
+  `test_restart_rule_alone_last_bit_sweep_gives_one_bridge_voltage`; not
+  diagnosed.
 
 * **Restart rule** (`discontinuity_restart=True`): the ideal-switch
   flyback on the fixed engine gets worse under step refinement; an edge

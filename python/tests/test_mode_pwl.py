@@ -185,26 +185,27 @@ def _ulps(v, k):
     return v
 
 
-F_Z_20 = pytest.mark.xfail(strict=False, reason=(   # non-strict: decided at round-off
-    "release finding F-Z-20: the integration line's fix (b5c8dcba) holds under its own default mode selection "
-    "(integration build, both forms: flips_kept 0, spread 2.49e-11 V) but not under the release default "
-    "mode_selection='auto' (the integration build with that option alone, and this branch, both forms: the "
-    "unperturbed run keeps 1 piece-1 flip, 0..2 over the sweep, spread 1.53e-5 V vs bound 8.9e-11 V); "
-    ".scratch/triage14/bridge.py"))
-
-
-@pytest.mark.parametrize("fam", [pytest.param("bridge1_vf0", marks=F_Z_20), "bridge3_cfilter"])
-def test_restart_rule_alone_last_bit_sweep_gives_one_bridge_voltage(fam):
+@pytest.mark.parametrize("form", ["conductance", "branch"])
+# SETTLE explicit: on this branch {} is the release default mode_selection='auto'
+@pytest.mark.parametrize("mode", [SETTLE, {"mode_selection": "auto"}], ids=["settle", "auto"])
+@pytest.mark.parametrize("fam", ["bridge1_vf0", "bridge3_cfilter"])
+def test_restart_rule_alone_last_bit_sweep_gives_one_bridge_voltage(fam, mode, form, request):
     """Under the restart rule alone a last-bit move of C, R or the source amplitude flipped two
     decisions at a located turn-off (the single-phase bridge moved 1.54e-5 V): piece 1's forcing
     counted its settle solves (2 or 3, itself decided by +-1e-14 V law voltages), and piece 2's
     backward-Euler re-take broke a second tie. The sweep must give one answer to round-off growth:
-    one ulp of |p - n| per step over the run, n * eps * max|w| (8.9e-11 V; 2.5e-11 V measured)."""
+    one ulp of |p - n| per step over the run, n * eps * max|w| (8.9e-11 V; 2.5e-11 V measured).
+    Under mode_selection='auto' the LCP turned off one diode of the pair or both at round-off and
+    the cut located D2 alone or both (1.53e-5 V); now 2.3e-11 V, either device form."""
+    if fam == "bridge1_vf0" and form == "branch" and mode is SETTLE:
+        # measured 2026-11-29: the settle with branch-form diodes moves 4.55e-5 V over the sweep,
+        # the number of cuts itself (5-8) changing with the last bit; not diagnosed
+        request.applymarker(pytest.mark.xfail(strict=False, reason="branch-form settle: cut count decided at round-off"))
     f = B.FAMILIES[fam]
 
     def run(kind, k):
         parts = [(kd, *a[:3], _ulps(a[3], k), *a[4:]) if kd == kind else (kd, *a) for kd, *a in f.parts]
-        r = _sim(B.Family(f.name, parts, f.run).builder(0.0), 0.04, 1e-5, **RESTART)
+        r = _sim(B.Family(f.name, parts, f.run).builder(0.0, form=form), 0.04, 1e-5, **RESTART, **mode)
         assert r.counters["restart_piece1_flips_kept"] == 0
         return np.asarray(r.v("p")) - np.asarray(r.v("n"))
     w0 = run(None, 0)
