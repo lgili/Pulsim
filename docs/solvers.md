@@ -264,8 +264,21 @@ included, are checked byte for byte against stored baselines
 
 ## The exact engine's output rule (`output_rtol`)
 
+!!! warning "A plain trapezoid over the stored rows reads a jump as a ramp"
+    The row stored at an event is its left limit on every engine (the
+    right limit is `res.right_limit_states`). Averaging or integrating
+    `res.states` / `res.i(...)` / `res.v(...)` with a plain trapezoid
+    across an event draws the jump as a ramp to the next stored row:
+    −0.21 % on a bridge rectifier's window-average diode current with
+    `engine='exact'` and the output rule off (the next row is 1 µs after
+    the turn-on), +0.19 % on the fixed engine. Use the recorders,
+    `device_loss_summary`, or a trapezoid over
+    `pulsim.with_event_limits(res)` (`with_right_limits(with_inner_events(res))`).
+    With `output_rtol` set the next row is 2 ps after the event, so the
+    ramp is 2 ps long (4.3e-9 relative on the same average).
+
 With `engine='exact'`, no `dt`, `store_every` or recorders, `output_rtol`
-chooses the stored samples: every event instant (both limits of a jump),
+chooses the stored samples: every event instant (its left limit, and the solution 2 ps after it),
 and between events only the samples a tolerance needs. The promise: the
 straight line between two consecutive stored samples is within
 `max(output_rtol * range, atol, floor)` of the exact solution at every
@@ -315,3 +328,16 @@ rule-off reference run, and beside that the reference's own chord between
 the line's two instants (which a sub-fs offset of the two runs' events does
 not move); a unit passes only when both readings are within the promise,
 and one where they disagree is reported as `inside_band`, not as a pass.
+A unit that does not pass on the reference is decided on its own flow: the
+same run at `output_rtol / 100` stores about ten points of the same exact
+steps inside each line, and the lines the reference flagged are read
+against them (`ratio_dense_lower`; `ratio_dense_upper` is an estimate, not
+a bound: a polynomial through the error at those points and the line's
+ends). A unit whose own flow cannot be read that way (the rule cuts the
+steps themselves, a state kick) is not decided by it. A declared observable that is not a stored
+column (a switch current, a node difference) is outside the promise: it is
+read and reported in `outside_promise`, and a unit whose stored columns
+pass while such a column reads above the bound gets the verdict
+`outside_promise`, not `pass`. A unit the tool cannot compare says why in
+`not_comparable_reason`. A cut step is never shorter than 128 ulps of `t`
+(a 0.4 ps mode after a commutation is resolved, not clamped at 1.4e-14 s).

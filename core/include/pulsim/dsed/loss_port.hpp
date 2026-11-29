@@ -136,6 +136,7 @@ public:
         h.on_start([this](const Vector& x0, const MaskT& m0) {
             if (!resumed_) lt_.begin(full_(Real{0}, x0, m0), m0);
             n_seen_ = ad_.reinit_log().size();   // the start's records: not a commutation (as pwl)
+            if constexpr (requires { ad_.projection_log(); }) n_proj_seen_ = ad_.projection_log().size();
             x_last_ = x0;
             started_ = true;
         });
@@ -147,6 +148,13 @@ public:
             // and the tracker's next accept_step must see the step's own mask
             pend_.push_back({t, full_(t, xl, ml), ml, full_(t, xr, mr), mr, xr, {}});
             impulses_of_(ml, mr, pend_.back().imp);
+            // an event projection's records (an interrupted inductor current): the
+            // decision has settled when the event fires, so its record is final
+            if constexpr (requires { ad_.projection_log(); }) {
+                const auto& pl = ad_.projection_log();
+                for (; n_proj_seen_ < pl.size(); ++n_proj_seen_)
+                    book_(pl[n_proj_seen_], ml, mr, pend_.back().imp);
+            }
         });
         h.on_accept([this](Real t0, Real t1, const Vector& x1, const MaskT& m) {
             flush_(t0);   // an event at the step's start (a zero-length gate edge)
@@ -419,21 +427,23 @@ private:
     /// engine's `cause`, solver/result.hpp).
     void impulses_of_(const MaskT& ml, const MaskT& mr, std::vector<Impulse>& out) {
         const auto& log = ad_.reinit_log();
-        for (; n_seen_ < log.size(); ++n_seen_) {
-            const auto& r = log[n_seen_];
-            std::string cause, changed;
-            for (const auto& dev : r.devices) {
-                const auto b = bits_.find(dev);
-                if (b == bits_.end()) continue;
-                const auto bit = static_cast<Size>(b->second.first);
-                if (ml.get(bit) == mr.get(bit)) continue;
-                if (b->second.second) { cause = dev; break; }
-                if (changed.empty()) changed = dev;
-            }
-            if (cause.empty()) cause = !changed.empty() ? changed
-                                       : r.devices.empty() ? std::string{} : r.devices.front();
-            out.push_back({cause, r.dW});
+        for (; n_seen_ < log.size(); ++n_seen_) book_(log[n_seen_], ml, mr, out);
+    }
+
+    template <class RecordT>
+    void book_(const RecordT& r, const MaskT& ml, const MaskT& mr, std::vector<Impulse>& out) {
+        std::string cause, changed;
+        for (const auto& dev : r.devices) {
+            const auto b = bits_.find(dev);
+            if (b == bits_.end()) continue;
+            const auto bit = static_cast<Size>(b->second.first);
+            if (ml.get(bit) == mr.get(bit)) continue;
+            if (b->second.second) { cause = dev; break; }
+            if (changed.empty()) changed = dev;
         }
+        if (cause.empty()) cause = !changed.empty() ? changed
+                                   : r.devices.empty() ? std::string{} : r.devices.front();
+        out.push_back({cause, r.dW});
     }
 
     struct Pending {
@@ -456,6 +466,7 @@ private:
     std::vector<Impulse> imp_;   // every impulse booked (LossTracker counts them)
     std::vector<Pending> pend_;
     std::size_t n_seen_ = 0;
+    std::size_t n_proj_seen_ = 0;   // the adapter's projection_log() records booked
     Eigen::MatrixXcd P2_;
     Vector x_last_;   // the next step's start: the last step's end or an event's right limit
     bool started_ = false;

@@ -38,7 +38,8 @@ def _bridge(V_th: float = 0.7) -> p.CircuitBuilder:
 @functools.lru_cache(maxsize=None)
 def _run_bridge(engine: str):
     b = _bridge()
-    kw = {"dt": 1e-6, "engine": "pwl"} if engine == "pwl" else {}
+    kw = ({"dt": 1e-6, "engine": "pwl"} if engine == "pwl"
+          else {"engine": engine} if engine == "exact" else {})
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         res = p.simulate(b, t_end=0.1, **kw)
@@ -94,6 +95,27 @@ def test_window_leaves_the_start_up_out(engine):
     win = _rows(b, res, conduction_specs=COND, t_from=0.08)["BR__D1"]
     t = np.asarray(res.times)
     i = np.asarray(res.i("BR__D1"))
+    ref = p.time_average(t, 0.7 * np.abs(i) + 0.02 * i * i, t_from=0.08)
+    assert run["P_cond_model_avg"] > 10 * win["P_cond_model_avg"]
+    assert win["P_cond_model_avg"] == pytest.approx(ref, rel=5e-3)
+    assert win["t_window_start"] == 0.08
+    assert win["t_window_end"] == pytest.approx(0.1, abs=1e-15)
+    assert win["i_avg"] == pytest.approx(
+        p.time_average(t, i, t_from=0.08), rel=1e-9, abs=1e-12)
+
+
+def test_window_leaves_the_start_up_out_exact():
+    """The test above on engine='exact', judged against the trace WITH each
+    event's right limit: the stored row at a diode turn-on is its left
+    limit, so a plain trapezoid of res.i draws the jump as a ramp to the
+    next row (-0.21 % on i_avg); over with_event_limits the time average is
+    the summary's i_avg (rel 1e-9, the tolerance of the release branch's
+    test_window_average_of_the_stored_trace_is_the_summary)."""
+    b, res = _run_bridge("exact")
+    run = _rows(b, res, conduction_specs=COND)["BR__D1"]
+    win = _rows(b, res, conduction_specs=COND, t_from=0.08)["BR__D1"]
+    rr = p.with_event_limits(res)
+    t, i = np.asarray(rr.times), np.asarray(rr.i("BR__D1"))
     ref = p.time_average(t, 0.7 * np.abs(i) + 0.02 * i * i, t_from=0.08)
     assert run["P_cond_model_avg"] > 10 * win["P_cond_model_avg"]
     assert win["P_cond_model_avg"] == pytest.approx(ref, rel=5e-3)

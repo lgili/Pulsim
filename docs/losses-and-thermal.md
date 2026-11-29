@@ -35,6 +35,7 @@ recognises. Common fields:
 |---|---|---|
 | `branch_id`, `kind`, `name` | int / str / str | every device |
 | `i_avg`, `i_rms`, `i_peak` | float | every device |
+| `t_i_peak` | float [s] | every device: the instant of `i_peak` |
 | `P_avg`, `E_total` | float | resistor / diode / switch |
 | `duty_conducting` | float ∈ [0, 1] | diode |
 | `duty_closed` | float ∈ [0, 1] | switch |
@@ -45,6 +46,16 @@ A Shockley diode (`add_shockley_diode`, kind `shockley_diode`) gets
 exponential law at the recorded `v_D` (the parameters are kept on the
 builder when the diode is added); `result.i()` returns the same current.
 Against a 1 mOhm sense resistor in series it agrees to 3e-12 A.
+
+**A peak is taken over the stored rows AND the event limits.** A row
+stored at an event is its left limit; when the right limit is larger (a
+diode turning on into the DC-link capacitor) that right limit is the
+peak, so `i_peak` can exceed the largest stored row. On a 325 V bridge
+rectifier with `engine='exact'`, `BR__D1` reports `i_peak = 466.66420 A`
+at `t_i_peak = 1.37117804e-05 s`, an event instant, while the largest
+stored row of `res.i("BR__D1")` is 254 A. The value is attained:
+`pulsim.with_event_limits(res)` holds it one ulp after `t_i_peak`. An
+inductor's `B_peak` carries `t_B_peak`, taken over its stored rows only.
 
 ### Steady state: `t_from` / `t_to`
 
@@ -122,6 +133,16 @@ DSED result keeps that error (first order in the step); read the summary,
 or start each step from the right limit. A step whose two ends carry
 different conductances (a fixed-step or TR-BDF2 commutation step, which
 has no stored right limit) keeps the trapezoid of its two end powers.
+
+!!! warning "A plain trapezoid over the stored rows reads a jump as a ramp"
+    Every engine stores the LEFT limit at an event, so averaging or
+    integrating `res.states` / `res.i(...)` / `res.v(...)` with a plain
+    trapezoid across an event draws the jump as a ramp to the next stored
+    row. Measured on a bridge rectifier's window-average diode current:
+    −0.21 % on `engine='exact'`, +0.19 % on the fixed engine. The right
+    ways are the recorders, `device_loss_summary`, or a trapezoid over
+    `pulsim.with_event_limits(res)` (`with_right_limits(with_inner_events(res))`),
+    which agrees with the summary to 3e-13.
 
 With `store_every > 1` a recorded row is the mask of the LAST solve
 before the sample, not of the whole stored interval, so duties and

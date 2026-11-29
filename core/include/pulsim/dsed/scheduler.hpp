@@ -717,7 +717,7 @@ public:
                         out_keep_end = !(t + h_sep < t1) || near_time(t + h_sep, t1);
                         if (!out_keep_end) {
                             // counted in the interval's cap and the run's budget; floored at
-                            // output_step_'s 64 eps max(1,|t|)
+                            // output_step_'s 128 eps |t|
                             const Real te = t + output_step_(t, x, h_sep, result.n_events, t_target);
                             advance_(t, x, te - t, output_x_);
                             const MaskT m = system_.current_mask();
@@ -1810,6 +1810,10 @@ private:
                     // sources and a user's b_extra_fn), no allocation (the default path)
                     proj_xpre_ = x;
                     system_.project_slow(t, x, thr);
+                    // a collapsed transient that carried a real state (an interrupted
+                    // inductor current) is an impulse record with its energy (F-5-10)
+                    if constexpr (requires { system_.record_event_projection(t, x, x, proj_from_); })
+                        if (!start_decision_) system_.record_event_projection(t, proj_xpre_, x, proj_from_);
                     if (output_rtol_ > Real{0}) {
                         proj_y0_.resize(system_.recover_from_state().rows());
                         system_.recover_full_into(t, proj_xpre_, proj_y0_);
@@ -1858,6 +1862,8 @@ private:
         // admissible mode is refused by the loop's name: that loop is the cause
         rejected_loop_.reset();
         last_select_ray_ = false;
+        proj_from_ = rec;       // record_event_projection: the devices that switched
+        if constexpr (requires { system_.close_event_projection(); }) system_.close_event_projection();
         commit_projection_();   // the previous event's projection record
         try {
             decide_modes_impl_(t, x, mask, gates_prev, prev_bits, rec, result);
@@ -3618,6 +3624,7 @@ private:
     // engine's run_transient does with DiodeEventState.
     MaskT diode_owned_{};
     MaskT diode_bits_{};
+    MaskT proj_from_{};   // decide_modes_: the mask the event's state was integrated in
     std::vector<SchedulerDiode> diodes_;
     bool has_diodes_ = false;
     // Chatter guard: per-diode burst counter. A diode that fires
@@ -3743,9 +3750,14 @@ private:
             if (!count) return d;
             ++output_total_;
             if (++output_count_ == output_cap_) ++n_output_capped_;
-            // never below the time's own resolution (a zero tolerance is floored by atol)
-            return std::min(h, std::max(d, Real{64} * std::numeric_limits<Real>::epsilon()
-                                               * std::max(Real{1}, std::abs(t))));
+            // never below the time's own resolution (a zero tolerance is floored by atol):
+            // 128 ulps of t, a step t + d always tells apart and above the 64-ulp pair a
+            // reader takes for a jump's two limits. Not max(1, |t|): that absolute 1.4e-14 s
+            // clamped llc_half_bridge_zvs's 0.4 ps mode after a commutation (78 lines at the
+            // floor, the first ~15 x the bound: chord ~ dx (L / tau) / 8). An interval that
+            // would need more cuts than the cap is counted (n_output_capped), never silent.
+            return std::min(h, std::max({d, Real{128} * std::numeric_limits<Real>::epsilon() * std::abs(t),
+                                         std::numeric_limits<Real>::min()}));
         }
         (void)t; (void)x; (void)n_events; (void)t_target;
         return h;
