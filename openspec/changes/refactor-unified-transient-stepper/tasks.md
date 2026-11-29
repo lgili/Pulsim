@@ -143,7 +143,7 @@ at equal times or time-weighted measures, never sample means.
 
 ## 14. Event-driven outer loop (re-centred scope, D8)
 - [ ] 14.1 Outer loop over queue events with `seg.advance(x, t, t_next, watch)`; the D4 step loop becomes the implicit segment's inner loop; `process_instant` moves to the outer loop
-  - partial: slice S1 (DECISIONS 29): `step::run_segments` (`solver/step/outer_loop.hpp`) drives TR-BDF2 and owns its tick / monitor instant. Missing: gate edges, source breakpoints, the step-boundary settle and the diode landing still processed inside the landing attempt; pwl and the exact engine not on the outer loop; no `seg.advance` / `watch` interface yet
+  - partial: slices S1 and S4 (DECISIONS 29, 30): `step::run_segments` (`solver/step/outer_loop.hpp`) drives TR-BDF2 and owns its tick / monitor instant, and drives pwl (both paths) when the run has ticks, owning its tick instant. Missing: TR-BDF2 gate edges, source breakpoints (S2 stopped: the restart runs before `on_step` / `poll`, DECISIONS 30), the step-boundary settle and the diode landing still processed inside the landing attempt; pwl's event split still inside the grid step; the exact engine not on the outer loop; no `seg.advance` / `watch` interface yet
 - [ ] 14.2 Oracle: with the legacy policies selected, the fixed engine stays bit-identical and the variable-step engine step-identical on the harness (the D7 proofs re-run)
 
 ## 15. Shared services (D10; needs `add-complementarity-mode-selection` group 6 and `add-branch-form-ideal-switch` group 5)
