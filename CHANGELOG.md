@@ -6,10 +6,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### TR-BDF2: a C_oss turn-on at tight tolerance is resolved, not jumped
-
-At a gate edge whose SDIRK restart could not pass its error check down to the step floor, trbdf2 retook the restart as one L-stable "jump" step at the largest step whose estimate still read the jump (a rule for cut-sets double precision cannot track, release group D3). A switch closing across a linear 1 nF C_oss (τ = 1 ps) at `rtol=1e-8` met that test by a hair (estimate 1.27 at the floor) and was jumped: one 77 ps step that ended at v_S = −2.68 V (truth +3 mV) and booked −65 % of that turn-on's energy; the whole run's channel energy read −1.9 % / −2.1 % at `rtol` 1e-6 / 1e-8 (esdirk43 −1.5 %), worse as the tolerance tightened. The jump rule now leaves alone a mode the retries are resolving (estimate falling as h² over the last two retries; the cut-sets fall as h^1.1 to h^1.5): the channel energy reads +5.8e-4 / +2.1e-4 / +1.2e-5 against esdirk43 at `rtol` 1e-9 at the defaults / 1e-6 / 1e-8, one turn-on +1.8e-4. The cut-set cases keep their jump (`g_off` 1e-9 and 1e-8, same energies). The nonlinear C_oss reproducer is unchanged (3.9412e-3 J). On `pwl`, the restart rule (`discontinuity_restart=True`) already books a C_oss turn-on as a `capacitor_loop` impulse record of the switch; without it the energy is lost to numerical damping (documented in `docs/losses-and-thermal.md`).
-
 ### Docs: a plain trapezoid over the stored rows reads a jump as a ramp
 
 `docs/solvers.md`, `docs/losses-and-thermal.md` and the docstrings of `result.v()` / `result.i()` now warn, with the measured example, that a row stored at an event is its left limit on every engine, so averaging or integrating the stored trace with a plain trapezoid across an event draws the jump as a ramp to the next row (−0.21 % on a bridge rectifier's window-average diode current with `engine='exact'`, +0.19 % on the fixed engine). The right reads are the recorders, `device_loss_summary`, or a trapezoid over `pulsim.with_event_limits(res)`. A new test checks the bridge window on `engine='exact'` against that view (rel 1e-9).

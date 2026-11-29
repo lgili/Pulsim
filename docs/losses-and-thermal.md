@@ -524,19 +524,6 @@ res.device_energy("Q1")        # E_on, E_off, E_cond_electrical, E_cond_table, n
   (`cause`) as `device_energy(...)["E_impulse"]` and heats its junction;
   that step's conduction is its end power only, as `device_loss_summary`
   reads the pulse step.
-* A switch turning on across its charged C_oss (a capacitor with no
-  resistance of its own): on `pwl` at its default options the discharge
-  collapses inside one step and its ½·C·v² is booked nowhere (numerical
-  damping; one edge at dt 1e-8: 3.3e-8 J of 7.98e-7 J). With
-  `discontinuity_restart=True` (and with the commutation split too) the
-  turn-on is a `capacitor_loop` record caused by the switch and its `dW`
-  is booked as `E_impulse` (1 nF at 48 V: 1.1520e-6 J for ½·C·v² =
-  1.1522e-6 J; the nonlinear C_oss 7.7634e-7 J for E_oss 7.7649e-7 J), so
-  the switch's heat agrees with `trbdf2` (3.94127e-3 J against 3.94121e-3
-  J). `device_loss_summary` reports it as `E_impulse_total` beside
-  `E_total`. `engine="trbdf2"` resolves the discharge in its steps (the
-  booked energy converges as `rtol` tightens: +5.8e-4 / +2.1e-4 / +1.2e-5
-  at the defaults / 1e-6 / 1e-8 for a linear 1 nF C_oss).
 * A resumed run (`resume_from=`) continues the tracker: the heat in flight,
   the ledgers and the events travel in the snapshot (pickle field 17).
 * Refusals by name (`UnsupportedError` / `ValueError`, naming the
