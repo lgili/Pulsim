@@ -3992,10 +3992,17 @@ inline SimulationResult run_transient_trbdf2(
                 // 3.0e-8..2.4e-7 V); a 1 nF C_oss turn-on's <= 48 V (7.1e-15
                 // V). Jumped, that C_oss turn-on took one 77 ps step to
                 // v_S = -2.68 V (truth +3 mV): -65 % of the edge's energy at
-                // rtol 1e-8, the run's channel energy -2.1 %.
+                // rtol 1e-8, the run's channel energy -2.1 %. The floor is
+                // Newton's own fixed-point allowance, 4 eps |x| per entry
+                // (nonlinear_solve.hpp): above tol_dx no iterate converges.
+                // shortcut: node rows only (a C_oss turn-on's solve has a
+                // 4.8e11 non-node row, so all rows would jump it again), and
+                // the largest node anywhere, not the edge's own; upgrade when
+                // a mode unresolvable only in a branch row, or a resolvable
+                // edge beside an unrelated > 1.1e6 V node, is met.
                 auto unresolvable = [&] {
                     const Real v = x_1.head(graph.num_nodes()).cwiseAbs().maxCoeff();
-                    return std::nextafter(v, std::numeric_limits<Real>::infinity()) - v
+                    return Real{4} * std::numeric_limits<Real>::epsilon() * v
                            > opts.tol_newton_dx;
                 };
                 if (h <= h_lo * Real{1.0001} && newton_roundoff.accepted
