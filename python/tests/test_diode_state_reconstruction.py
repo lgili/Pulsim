@@ -65,7 +65,8 @@ def _bridge(V_th: float) -> p.CircuitBuilder:
 @functools.lru_cache(maxsize=None)
 def _run_bridge(V_th: float, engine: str):
     b = _bridge(V_th)
-    kw = dict(engine="pwl", dt=1e-6) if engine == "pwl" else {}
+    kw = (dict(engine="pwl", dt=1e-6) if engine == "pwl"
+          else dict(engine=engine) if engine == "exact" else {})
     with warnings.catch_warnings():
         # The fixed engine's V_th=0 mask-cycle notice and the auto
         # engine's sliding-mode notice are about the SIMULATION, not
@@ -194,6 +195,50 @@ def test_auto_engine_v_th_threshold_landing_is_not_a_phantom():
     i_src_peak = float(np.abs(np.asarray(r.i("Vac"))).max())
     for name in ("BR__D1", "BR__D3"):
         assert _entry(summary, name)["i_peak"] <= i_src_peak * (1 + 1e-9)
+
+
+def test_exact_engine_v_th_threshold_landing_is_not_a_phantom():
+    """The release branch's parked test on engine='exact', judged against
+    the event-limit view: a row at the D1 turn-on is its left limit, the
+    peak (466.664 A) is the right limit, so the stored rows alone (254 A)
+    would refuse a current the source did deliver."""
+    _, r, summary, _, _ = _run_bridge(0.7, "exact")
+    i_src_peak = float(np.abs(np.asarray(
+        p.with_event_limits(r).i("Vac"))).max())
+    for name in ("BR__D1", "BR__D3"):
+        assert _entry(summary, name)["i_peak"] <= i_src_peak * (1 + 1e-9)
+
+
+def test_peak_is_attained_at_its_reported_instant():
+    """i_peak can be an event's right limit (larger than every stored row):
+    t_i_peak is then that event's instant and with_event_limits holds the
+    peak there."""
+    _, r, summary, _, _ = _run_bridge(0.7, "exact")
+    t_ev = np.asarray(r.times)[np.asarray(r.right_limit_index)]
+    view = p.with_event_limits(r)
+    vt = np.asarray(view.times)
+    for name in ("BR__D1", "BR__D3"):
+        e = _entry(summary, name)
+        assert e["i_peak"] > float(np.abs(np.asarray(r.i(name))).max())
+        assert e["t_i_peak"] in t_ev
+        # the right limit sits one ulp after the event in the view
+        at = np.abs(vt - e["t_i_peak"]) <= 2 * np.spacing(e["t_i_peak"])
+        got = float(np.abs(np.asarray(view.i(name)))[at].max())
+        assert got == pytest.approx(e["i_peak"], rel=1e-9, abs=0.0)
+
+
+def test_peak_without_events_is_the_stored_row_maximum():
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "s", "gnd", v_dc=0.0, v_amplitude=10.0,
+                              frequency=1e3, phase=0.0)
+    b.add_resistor("R", "s", "m", 2.0)
+    b.add_inductor("L", "m", "gnd", 1e-3)
+    r = p.simulate(b, 3e-3, engine="exact")
+    assert len(r.right_limit_index) == 0
+    i = np.abs(np.asarray(r.i("L")))
+    e = _entry(p.device_loss_summary(b, r), "L")
+    assert e["i_peak"] == float(i.max())
+    assert e["t_i_peak"] == float(np.asarray(r.times)[int(np.argmax(i))])
 
 
 def test_the_v_th_0_engine_defect_is_reported_not_hidden():

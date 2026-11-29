@@ -35,6 +35,7 @@ recognises. Common fields:
 |---|---|---|
 | `branch_id`, `kind`, `name` | int / str / str | every device |
 | `i_avg`, `i_rms`, `i_peak` | float | every device |
+| `t_i_peak` | float [s] | every device: the instant of `i_peak` |
 | `P_avg`, `E_total` | float | resistor / diode / switch |
 | `duty_conducting` | float ∈ [0, 1] | diode |
 | `duty_closed` | float ∈ [0, 1] | switch |
@@ -45,6 +46,16 @@ A Shockley diode (`add_shockley_diode`, kind `shockley_diode`) gets
 exponential law at the recorded `v_D` (the parameters are kept on the
 builder when the diode is added); `result.i()` returns the same current.
 Against a 1 mOhm sense resistor in series it agrees to 3e-12 A.
+
+**A peak is taken over the stored rows AND the event limits.** A row
+stored at an event is its left limit; when the right limit is larger (a
+diode turning on into the DC-link capacitor) that right limit is the
+peak, so `i_peak` can exceed the largest stored row. On a 325 V bridge
+rectifier with `engine='exact'`, `BR__D1` reports `i_peak = 466.66420 A`
+at `t_i_peak = 1.37117804e-05 s`, an event instant, while the largest
+stored row of `res.i("BR__D1")` is 254 A. The value is attained:
+`pulsim.with_event_limits(res)` holds it one ulp after `t_i_peak`. An
+inductor's `B_peak` carries `t_B_peak` the same way.
 
 ### Steady state: `t_from` / `t_to`
 

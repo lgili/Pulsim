@@ -330,8 +330,6 @@ def _conduction_stats(v: np.ndarray,
     else:
         p = v * i
         i_avg, P_avg, E_total = float(i.mean()), float(p.mean()), 0.0
-    i_peak = float(max(np.abs(i).max(), np.abs(i_s).max())) if i.size \
-        else 0.0
     return {
         "i_avg": float(i_avg),
         # Time-weighted, not sample-averaged: on a variable-step
@@ -342,10 +340,33 @@ def _conduction_stats(v: np.ndarray,
         "i_rms": (_time_weighted_rms(i, times, i_s) if I2 is None
                   or times.size < 2 or not times[-1] > times[0]
                   else float(np.sqrt(max(I2, 0.0) / (times[-1] - times[0])))),
-        "i_peak": i_peak,
+        **_peak_at(times, i, i_s),
         "P_avg": float(P_avg),
         "E_total": float(E_total),
     }
+
+
+def _peak_at(times: np.ndarray, i: np.ndarray,
+             i_s: "Optional[np.ndarray]" = None,
+             key: str = "i_peak") -> Dict[str, float]:
+    """``{key: peak, "t_" + key: instant}``: the largest ``|i|`` over the
+    stored rows ``i`` AND the step starts ``i_s`` (both aligned with
+    ``times``; a step start differs from its row only at an event, where
+    it is the right limit), and the time it is attained. A row at an event
+    is the left limit, so the right limit can exceed every stored row: it
+    is then the peak, the value ``with_event_limits`` holds at that
+    instant. A tie keeps the stored row. An empty trace reads 0 at NaN."""
+    if not i.size:
+        return {key: 0.0, "t_" + key: float("nan")}
+    a = np.abs(i)
+    k = int(np.argmax(a))
+    pk = a[k]
+    if i_s is not None:
+        b = np.abs(i_s)
+        ks = int(np.argmax(b))
+        if b[ks] > pk:
+            pk, k = b[ks], ks
+    return {key: float(pk), "t_" + key: float(times[k])}
 
 
 def _branch_energy(times: np.ndarray, v: np.ndarray, g: np.ndarray,
@@ -1708,7 +1729,8 @@ def _inductor_core_loss(i_arr: np.ndarray,
 
     # Reconstruct flux density B(t) = L · i(t) / (N · A).
     B = (float(L) * i_arr) / (N * A)
-    B_peak = float(np.max(np.abs(B))) if B.size else 0.0
+    pk = _peak_at(times, B, key="B_peak")
+    B_peak = pk["B_peak"]
 
     use_igse = bool(spec.get("use_igse", True)) and times.size >= 4
     P_v: float = 0.0
@@ -1733,7 +1755,7 @@ def _inductor_core_loss(i_arr: np.ndarray,
     return {
         "P_core_avg": P_core,
         "E_core_total": P_core * T,
-        "B_peak": B_peak,
+        **pk,
     }
 
 
@@ -1943,6 +1965,17 @@ def device_loss_summary(
     (``t_window_start`` is ``t[1]`` on such a run): an energy or charge
     total leaves out ``[t[0], t[1]]`` (an RL freewheel seeded with
     ``i0=5`` A: diode charge 7.6 % low at 20 steps, 0.08 % at 2000).
+
+    Every ``i_peak`` (and ``B_peak``) comes with its instant, ``t_i_peak``
+    (``t_B_peak``; NaN where the peak is NaN or the trace is empty). The
+    peak is taken over the stored rows AND the event limits: a row stored
+    at an event is its left limit, the right limit lives in
+    ``right_limit_states``, and when the right limit is the larger value
+    (a diode turning on into a capacitor) it is the peak, so ``i_peak``
+    can exceed the maximum over the stored rows (466.66420 A against
+    466.66361 A on a bridge rectifier's turn-on, ``engine='exact'``).
+    It is an attained value: ``pulsim.with_event_limits(result)`` holds
+    it at ``t_i_peak``.
 
     Parameters
     ----------
@@ -2294,7 +2327,7 @@ def device_loss_summary(
             "form": "branch",
             "i_avg": float(i_avg),
             "i_rms": _time_weighted_rms(i_w, times_w, i_ws),
-            "i_peak": float(max(np.abs(i_w).max(), np.abs(i_ws).max())) if i_w.size else 0.0,
+            **_peak_at(times_w, i_w, i_ws),
             "P_avg": float(P), "E_total": float(E),
         }
         params = desc.get("params", {})
@@ -2372,7 +2405,7 @@ def device_loss_summary(
                           if T > 0 and times.size > 1
                           else float(i_arr.mean())),
                 "i_rms": _time_weighted_rms(i_arr, times_w, i_arr_s),
-                "i_peak": float(np.abs(i_arr).max()),
+                **_peak_at(times_w, i_arr, i_arr_s),
             }
             # Optional Steinmetz / iGSE core loss.
             spec = core_by_bid.get(bid) or core_by_name.get(name)
@@ -2446,9 +2479,7 @@ def device_loss_summary(
                 **{k: float(prm[k]) for k in ("I_S", "n", "V_T", "BV")},
                 "i_avg": float(i_avg),
                 "i_rms": _time_weighted_rms(i_D, times_w, i_D_s),
-                "i_peak": float(max(np.abs(i_D).max(),
-                                    np.abs(i_D_s).max()))
-                if i_D.size else 0.0,
+                **_peak_at(times_w, i_D, i_D_s),
                 "P_avg": (float(E) / T if times.size > 1 and T > 0
                           else float((v_D * i_D).mean())),
                 "E_total": float(E),
@@ -2484,8 +2515,7 @@ def device_loss_summary(
                 "branch_id": int(bid), "kind": kind, "name": name,
                 "i_avg": float(i_avg),
                 "i_rms": _time_weighted_rms(i_D, times_w, i_D_s),
-                "i_peak": float(max(np.abs(i_D).max(), np.abs(i_D_s).max()))
-                if i_D.size else 0.0,
+                **_peak_at(times_w, i_D, i_D_s),
                 "P_avg": (float(E) / T if times.size > 1 and T > 0
                           else float((v_D * i_D).mean())),
                 "E_total": float(E),
@@ -2534,8 +2564,7 @@ def device_loss_summary(
                 "name": name,
                 "i_avg": float(i_avg),
                 "i_rms": _time_weighted_rms(i_D, times_w, i_D_s),
-                "i_peak": float(max(np.abs(i_D).max(), np.abs(i_D_s).max()))
-                if i_D.size else 0.0,
+                **_peak_at(times_w, i_D, i_D_s),
                 "P_avg": (float(E) / T if times.size > 1 and T > 0
                           else float((v_D * i_D).mean())),
                 "E_total": float(E),
@@ -2685,7 +2714,7 @@ def device_loss_summary(
                     nan = float("nan")
                     entry = {"branch_id": int(bid), "kind": "switch",
                              "name": name, "i_avg": nan, "i_rms": nan,
-                             "i_peak": nan, "P_avg": nan, "E_total": nan,
+                             "i_peak": nan, "t_i_peak": nan, "P_avg": nan, "E_total": nan,
                              "not_measured": ("conduction",)}
                     entry.update(_kernel_switching_loss(
                         result.loss_events(name), win, kind="switch"))
