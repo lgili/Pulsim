@@ -141,8 +141,10 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   over the edge step 0.52 -> 2.51 nC). Still open: a ramp shorter than
   γ²h ≈ 0.086·h stays an impulse (the probe cannot tell it from a fast
   mode; ll15's start-up edges, 413 records); one ending between 1.185·γh
-  and the step end is integrated across by SDIRK (+17 % charge at 0.72·h,
-  `python/tests/test_restart_ramp_end_cut.py`); the rule alone keeps the
+  and 3γh ≈ 0.879·h is read from the probe's three stage increments and cut
+  there (0.7·h: +17 % charge before, now within 9e-12 C of a dt/200 run,
+  `python/tests/test_restart_ramp_end_cut.py`); one ending between 3γh and
+  the step end is still integrated across by SDIRK; the rule alone keeps the
   impulse. The probe runs only where a rate can jump inside a piece (a PWL
   diode, a Newton device or stateful history, a `b_extra_fn`, a pulse,
   PWM or current-waveform source).

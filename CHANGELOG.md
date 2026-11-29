@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed engine, restart rule: a ramp that ends past the jump test's window is cut where it ends
+
+With `discontinuity_restart=True` and `enable_substep_state_correction=True`, a current that ramps to zero through a Newton (exponential) diode after a switch turn-off and ends between 1.185·γh and 3γh ≈ 0.879·h into the step was integrated across by SDIRK (+17 % charge at 0.7·h). The restart probe's three existing stage increments now show where it stopped (two equal increments, a partial one, then rest), and the step is cut there through the existing ramp-end path: one cut per piece, counted in `n_restart_cuts`. A single exponential mode cannot pass that test. The 0.7·h case of `test_restart_ramp_end_cut.py` now passes: its charge is within 8.8e-12 C of a dt/200 run (bound 4.7e-10 C). On `ll15_boost_closed_loop` (pwl + split) the end V(vout) error against a dt/100 run goes from −2.84e-4 to −1.68e-4 V at dt, and the rms goes 5.50e-4 → 5.42e-4 at dt and 2.01e-4 → 1.20e-4 at dt/4. A ramp that ends between 3γh and the step end is still integrated across.
+
 ### Fixed engine, restart rule: a branch-form diode at leak level no longer decides cuts on its sign
 
 Under `discontinuity_restart=True` with branch-form diodes, a single-phase bridge whose DC rail floats once the conducting pair turns off kept one diode ON at about 1e-12 A. The sign of that current decided extra cuts (5 to 8), mask cycles and what the next step's backward-Euler re-take kept, so a last-bit change of C or the source amplitude moved the output by 4.55e-5 V. An ON branch-form diode whose current is inside the noise band at both ends of the solved interval (or inside a cut's pieces, which start and end on the located crossing) now holds. A current that enters the band from outside it, such as a sine zero on a grid point, still turns off on that step. The sweep now gives at most 2.35e-11 V with 4 cuts in every run (bound 8.9e-11 V). The xfail in `test_mode_pwl.py` and its known-limitations entry are removed. With the rule off nothing changes.

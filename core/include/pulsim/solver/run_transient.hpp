@@ -2683,6 +2683,57 @@ inline SimulationResult run_transient(
                     rs_cut.vf0 = false;
                 }
             }
+            // A ramp that ends past the jump test's window (θ > 1.185·γh, so no flag)
+            // but inside the probe's three frozen stages (γh, 2γh, 3γh): the probe's
+            // own increments d_1, d_2, d_3 show it. On the slope while d_m = d_1
+            // (|d_m − d_1| <= 1e-2|d_1|), the stage where it stops d_m/d_1 in (0, 0.97),
+            // then rest (a later d <= 1e-2|d_1|): θ = γh·(m − 1 + d_m/d_1). A single
+            // linear mode of time constant τ is no such ramp: !jumped means τ >= γ²h,
+            // BE's ratio ρ = 1/(1 + γh/τ) >= γ/(1+γ) = 0.226 > 0.1, so ρ² > 1e-2 fails
+            // the rest test at m = 2, and at m = 3 a linear d_2 (ρ >= 0.99) gives
+            // ρ² >= 0.98 > 0.97. Uncut, SDIRK integrated across the kink (+17 % charge,
+            // θ = 0.72·h). A Newton device only (a PWL diode's turn-off is the
+            // locator's); one kink per piece (the pieces run unarmed), counted as a cut.
+            // shortcut: θ in (3γh, h) stays integrated across; upgrade with a fourth stage.
+            if (split && !jumped && solved && rs_cut.arm && std::isnan(rs_cut.t) &&
+                nl_refresh_effective &&
+                (!has_diodes || (diodes.snapshot_on_bits_into(ip_bits1), ip_bits1 == rs_bits0))) {
+                Real th = std::numeric_limits<Real>::infinity(), tr = 0, ts = 0;
+                Size tk = ne;
+                for (Size k = 0; k < ne; ++k) {
+                    const auto& e = ents[k];
+                    const Real s0 = is_cap(e) ? e.v_prev : e.i_prev;
+                    const Real d[3] = {state(e, ip_x1) - s0, state(e, ip_x2) - state(e, ip_x1),
+                                       state(e, ip_x3f) - state(e, ip_x2)};
+                    const Real tol = Real{1e-8} * (Real{1} + std::abs(s0)) + floor_of(e);
+                    // the ratio tests resolve 1e-2: the increment must be 100x its noise
+                    if (!(std::abs(d[0]) > Real{1e2} * tol)) continue;
+                    const Real a1 = d[1] / d[0], a2 = d[2] / d[0];
+                    Real tk_ = -1;
+                    if (std::abs(a1 - Real{1}) > Real{1e-2}) {
+                        if (a1 > Real{0} && a1 < Real{0.97} && std::abs(a2) <= Real{1e-2}) tk_ = h_s * (Real{1} + a1);
+                    } else if (a2 > Real{0} && a2 < Real{0.97}) {
+                        tk_ = h_s * (Real{2} + a2);
+                    }
+                    if (tk_ > 0 && tk_ < th) {
+                        th = tk_;
+                        tr = d[0] / h_s;
+                        tk = k;
+                        ts = state(e, ip_x3f);
+                    }
+                }
+                if (tk < ne) {
+                    rs_cut.t = t_from + th;
+                    rs_cut.kink = true;
+                    rs_cut.kink_k = tk;
+                    rs_cut.kink_r = tr;
+                    rs_cut.kink_s = ts;
+                    rs_cut.pre = rs_bits0;
+                    rs_cut.bits = rs_bits0;
+                    rs_cut.off = false;
+                    rs_cut.vf0 = false;
+                }
+            }
             // jumped: a recorded jump (flag 1); moving: any state carried
             bool moving = jumped;
             for (Size k = 0; k < ne; ++k) moving = moving || ip_d[2 * k + 1] != Real{0};
