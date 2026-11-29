@@ -64,6 +64,14 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   turn-off (`trbdf2` at `rtol=1e-10` stays at 24.0 V), at every
   `split_snap`.
 
+* **Restart rule with branch-form diodes** (`discontinuity_restart=True`):
+  an ON branch-form diode whose current stays inside the noise band
+  (about 1e-8 A) over the solved interval, or reads inside it at a solve of
+  a cut's pieces, keeps its state, so the sign of a leak-level current no
+  longer decides cuts. A crossing slower than the band per step is
+  therefore held until it leaves the band, with the reverse current bounded
+  by the band.
+
 * **Restart rule** (`discontinuity_restart=True`): the ideal-switch
   flyback on the fixed engine gets worse under step refinement; an edge
   off the `dt` grid stays first order without event splitting.

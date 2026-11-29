@@ -5586,8 +5586,11 @@ inline SimulationResult run_transient(
                 // Inside a cut's pieces piece 1 ends and piece 2 starts on the located
                 // crossing, whose flips the cut books (its post bits): there every ON diode
                 // in the band holds (the pair at -3e-11 A at piece 1's end, the rail
-                // holder after it). shortcut: a second, unrelated zero landing exactly on
-                // piece 2's end is held one step; upgrade with the cut state as reference.
+                // holder after it). shortcut: the band is held_tolerance's (about 1e-8 A),
+                // so a crossing that moves less than that per step, or an unrelated zero
+                // landing within it at a piece's solve or a dt-retry sub-step (band_x0 is
+                // the step's start there), holds until it leaves the band; the reverse
+                // current stays inside the band. Upgrade with the cut state as reference.
                 const bool band = !single && has_diodes && restart_rule;
                 if (band) [[unlikely]] {
                     const bool on_cut = rs_cut.piece1 || rs_cut.rest;
