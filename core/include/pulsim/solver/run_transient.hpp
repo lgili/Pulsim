@@ -966,6 +966,7 @@ inline SimulationResult run_transient(
         Real t = std::numeric_limits<Real>::quiet_NaN();
         bool vf0 = false, pure = false, at_b = false, off = false;
         bool moved = false;   // move_to_crossing moved it (split only): not a fallback
+        Real lo = 0;          // the leftover current move_to_crossing took off the diode
         std::vector<bool> bits, pre;   // pre: the bits before the located flips
     } rl_loc, rl_loc0;        // rl_loc0: restart_lined's copy (a discarded cut restores it)
     Size cu_try = 0;          // the unmoved counters at a split step's start (dt retry)
@@ -3321,6 +3322,7 @@ inline SimulationResult run_transient(
             m_out = stamped_mask;
             bool count = false;
             bool pure_loc = false;   // a continuity point solved (split): its fallback is the left
+            bool back_on = false;    // the row's mode turned a located turn-off back ON
             if (at_loc && has_diodes) {
                 diodes.snapshot_on_bits_into(rl_bits);
                 // pure: V_f = 0 flips only, stage 1 kept exactly the located
@@ -3693,18 +3695,17 @@ inline SimulationResult run_transient(
                         // a current source flipped D on garbage)
                         if (!conv) return;
                         const Size nd = diodes.entries().size();
-                        // A diode a pure located crossing turned off (split) stays OFF
-                        // while its OFF current g_off·v_D is inside the ON law's noise
-                        // band in amperes (held_tolerance's branch-form 1e-8·(1 + |V_f|)):
-                        // the leftover's last bits through 1/g_off (buck_dcm at split_snap
-                        // 0.01: 1.75e-12 A, 1.75 uV against a 1e-8 V band) put the row back
-                        // ON, a turn-off whose row read the ON law, uncounted
+                        // A diode a pure located crossing turned off and moved (split)
+                        // stays OFF while its OFF current g_off·v_D is within 1e-8 of the
+                        // leftover the move took off it: the move's last bits through
+                        // 1/g_off (buck_dcm at split_snap 0.01: 1.75e-12 A of 7e-4 A, the
+                        // leakage path's own g_off·i/g_on, 1.75 uV against a 1e-8 V band)
+                        // put the row back ON, a turn-off whose row read the ON law
                         auto held_off = [&](Size j, Real sg) {
                             const auto& dj = diodes.entries()[j];
-                            return pure_loc && rl_loc.off && !dj.is_on && j < rl_loc.pre.size() &&
-                                   rl_loc.pre[j] && !rl_loc.bits[j] &&
-                                   std::abs(dj.params().g_off * sg) <=
-                                       Real{1e-8} * (Real{1} + std::abs(dj.V_f));
+                            return pure_loc && rl_loc.off && rl_loc.moved && !dj.is_on &&
+                                   j < rl_loc.pre.size() && rl_loc.pre[j] && !rl_loc.bits[j] &&
+                                   std::abs(dj.params().g_off * sg) <= Real{1e-8} * rl_loc.lo;
                         };
                         auto flips = [&](const Vector& y) {
                             for (Size j = 0; j < nd; ++j) {
@@ -3721,6 +3722,12 @@ inline SimulationResult run_transient(
                         if (round == 4) break;
                         (void)events::redecide(diodes, *at);
                         bits_moved = true;
+                        // a located turn-off the re-decision put back ON is a crossing
+                        // the row did not take: counted below (restart_crossings_unmoved)
+                        for (Size j = 0; pure_loc && rl_loc.off && j < nd && j < rl_loc.pre.size(); ++j) {
+                            back_on = back_on || (rl_loc.pre[j] && !rl_loc.bits[j] &&
+                                                  diodes.entries()[j].is_on);
+                        }
                         // the stamped mask's diode bits only: combine() would
                         // re-read a gated device's gate from a stamped bit
                         if (lin) {
@@ -3791,6 +3798,8 @@ inline SimulationResult run_transient(
             aux_events.reset();
             restart_factorizations = rf_s;
             if (ok && !out.allFinite()) unheld = true;   // no state: counted
+            if (back_on && !unheld &&
+                result.restart_crossings_unmoved++ == 0) result.restart_crossing_unmoved_t = t_from;
             // review: a continuity point whose solve fails keeps the left value
             // (the shortcut's row), neither dropped nor counted; with the shortcut's
             // mask (stamped before the solves): hold_mode may have re-decided m_out
@@ -4653,7 +4662,7 @@ inline SimulationResult run_transient(
             if (rs_cut.piece1 && has_diodes && iters_2 > 1) {
                 // the LCP's site (no solve the settle loop saw): its input and output
                 // masks (stage 1's bits, the selected mode's) are the moves, whatever
-                // its solve count; a mixed record (some solves seen) is not forced
+                // its solve count (the settle tracks every solve: n_tracked == iters_2)
                 const bool seen = rs_cut.n_tracked == iters_2;
                 piece1_roundoff = (seen || rs_cut.n_tracked == 0) && last_solved_bits.size() == rs_bits.size();
                 for (Size q = 0; piece1_roundoff && q < rs_bits.size(); ++q) {
@@ -5090,6 +5099,7 @@ inline SimulationResult run_transient(
             // none passes it, the inductor whose move is nearest the leftover (within
             // half) is the pinned one (it used to be neither moved nor counted).
             const Real i_lo = std::abs(de[jw].params().g_on * s0);
+            rl_loc.lo = i_lo;
             auto d_of = [&](Size k) { return tau * (rl_hw[2 * k] / he[k].C_or_L); };
             auto at_zero = [&](Size k) {
                 return std::abs(rl_hw[2 * k + 1] + d_of(k)) <= Real{0.5} * std::abs(rl_hw[2 * k + 1]);
