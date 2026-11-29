@@ -25,8 +25,11 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
 
 * **A located diode turn-off with the split** (`discontinuity_restart=True,
   enable_substep_state_correction=True`): the event is taken at the
-  crossing by moving the linear capacitor voltages and uncoupled inductor
-  currents along their slope by at most `split_snap·dt`, inside a step and
+  crossing by moving the current of each uncoupled linear inductor the
+  turn-off pins (one the move takes to zero current: the diode's series
+  branch) along its slope by at most `split_snap·dt`; capacitors and other
+  inductors are not moved, their rate being continuous at a zero-current
+  turn-off. This applies inside a step and
   within the snap of either step edge. The event's right-limit row is
   solved from the moved states, so it is the state the run continues from.
   Not moved, and so keeping the locator's leftover current in the state

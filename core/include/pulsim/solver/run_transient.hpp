@@ -968,8 +968,8 @@ inline SimulationResult run_transient(
         std::vector<bool> bits;
     } rl_loc;
     // The states a located V_f = 0 turn-off moves to its crossing
-    // (move_to_crossing): linear C and uncoupled L only, whose slope is
-    // i_C/C, v_L/L. A coupled winding's di/dt is L⁻¹v over the coupling, a
+    // (move_to_crossing): the uncoupled linear inductors the turn-off pins
+    // (slope v_L/L; a capacitor's rate is continuous there). A coupled winding's di/dt is L⁻¹v over the coupling, a
     // nonlinear C's or a saturable core's is its own law: such a circuit
     // moves none (a partial move breaks the states' consistency) and keeps
     // the locator's leftover, the pre-fix behaviour (|i| <= its slope·snap·dt).
@@ -4979,8 +4979,8 @@ inline SimulationResult run_transient(
         // A located V_f = 0 turn-off: the rest of the step starts AT the
         // crossing, not with the locator's leftover current (L·i/h of it:
         // 43.8 V on the 24 V DCM buck at split_snap = 0.01; through the OFF
-        // law, i/g_off at the right limit). The committed slopes (i_C/C,
-        // v_L/L at the event) carry the states by the τ (|τ| <= snap, the
+        // law, i/g_off at the right limit). The committed slope v_L/L at the
+        // event carries each pinned inductor's current by the τ (|τ| <= snap, the
         // locator's band) at which the ON signal's secant through xo, an
         // old-mode state dto away, is zero. The left row keeps x.
         // shortcut: one τ for the diode with the largest signal; a second
@@ -5017,9 +5017,27 @@ inline SimulationResult run_transient(
             if (!(std::abs(tau) <= snap)) return kept();   // NaN too
             const auto& he = history.entries();
             history.snapshot_into(rl_hw);
+            // The move is the saltation jump τ·(ẏ⁻ − ẏ⁺), not τ·ẏ⁻: at a zero-current
+            // turn-off both modes have the same algebraic solution, so every
+            // capacitor current is continuous (ẏ⁺ = ẏ⁻ to O(τ)) and an inductor's
+            // rate is too, except where the OFF diode pins its current (ẏ⁺ = 0
+            // on the post mode's slow manifold). Moving the rest by τ·ẏ⁻ shifts
+            // them in time by τ: the forward map's derivative then differs from
+            // the sensitivities' by 4e-5 relative (RL with C load, split_snap
+            // 1e-2; test_sensitivity_event_audit). A pinned inductor is one the
+            // move takes to zero current (|i + Δ| <= |i|/2: the series branch's
+            // leftover; an inductor carrying its own current is not).
+            // shortcut: an unpinned inductor at a current within its own |Δ| of
+            // zero is moved too (O(τ) as before); upgrade with a cutset test if one shows
+            // none pinned (a resistive loop's turn-off) leaves no leftover: not counted
+            // shortcut: a twin's pinned inductor skipped at the other diode's τ is not
+            // counted either; upgrade with a per-diode τ if twin turn-offs matter
             for (Size k = 0; k < he.size(); ++k) {
-                const Size c = he[k].kind == pwl::DevicePool::StoredKind::Capacitor ? 0 : 1;
-                rl_hw[2 * k + c] += tau * rl_hw[2 * k + 1 - c] / he[k].C_or_L;
+                if (he[k].kind == pwl::DevicePool::StoredKind::Capacitor) continue;
+                const Real d = tau * rl_hw[2 * k] / he[k].C_or_L;
+                if (std::abs(rl_hw[2 * k + 1] + d) <= Real{0.5} * std::abs(rl_hw[2 * k + 1])) {
+                    rl_hw[2 * k + 1] += d;
+                }
             }
             history.restore(rl_hw);
         };

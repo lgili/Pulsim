@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed-step split: a located turn-off moves only the inductor it pins (F-Z-22)
+
+With `discontinuity_restart=True, enable_substep_state_correction=True` (with either option off nothing changes): the move of a located V_f = 0 turn-off to its crossing also moved every linear capacitor by τ·i_C/C. At a zero-current turn-off a capacitor's rate is the same in both modes, so that shifted it in time by τ instead of correcting it: the forward map's derivative was off the sensitivities by 5e-5 relative (a half-wave L-C-R load at `split_snap=0.01`), and on the DCM buck the central difference of v_C(40 T) in L at relative step 1e-5 was 1.19e-4 off (−1.7e-5 before; now −1.68e-5). Now only an inductor the move takes to zero current (the diode's series branch, whose current the OFF diode pins) is moved.
+
 ### Fixed-step restart: a located diode turn-off no longer depends on the last bit of a component value
 
 With `discontinuity_restart=True` (with it off nothing changes):
