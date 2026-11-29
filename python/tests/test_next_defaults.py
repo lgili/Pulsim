@@ -99,6 +99,24 @@ def test_builder_form_patches_and_restores():
         assert pulsim.CircuitBuilder.add_switch is before
 
 
+def test_builder_form_builds_branch_devices_with_extra_arguments():
+    """The helper passed any call with an extra argument (V_th, V_f, form='conductance') through
+    unchanged: the lcp bridge families' 'branch' runs were conductance form (fixed 2026-11-29)."""
+    b = pulsim.CircuitBuilder()
+    with nd.builder_form():
+        b.add_diode("D0", "a", "0", 1e3, 1e-9)
+        b.add_diode("D1", "a", "0", 1e3, 1e-9, 0.0, 0.7, form="conductance")
+        b.add_switch("S0", "a", "b", 1e3, 1e-9)
+        b.add_switch("S1", "a", "b", 1e3, 1e-9, form="conductance")
+        b.add_diode("D2", "a", "0", 1e3, 1e-9, form="branch")   # already branch: left as it is
+        with pytest.raises(TypeError):
+            b.add_diode("D3", "a", "0", 1e3, 1e-9, bogus=1)
+    comps = {c["name"]: c["params"] for c in b.components()}
+    for n in ("D0", "D1", "S0", "S1", "D2"):
+        assert comps[n]["branch_form"] == 1, n
+    assert comps["D1"]["R_on"] == pytest.approx(1e-3) and comps["D1"]["V_f"] == 0.7
+
+
 def test_cell_cache_round_trip_and_resume(tmp_path, monkeypatch):
     monkeypatch.setattr(ndr, "CACHE", tmp_path)
     unit = "circuits/x/y.yaml"

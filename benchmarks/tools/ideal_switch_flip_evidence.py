@@ -78,22 +78,27 @@ RANK = {"agree": 0, "unverified": 0, "disagree": 1, "refused": 2, "error": 3,
 
 @contextlib.contextmanager
 def branch_form():
-    """add_switch / add_diode build the branch form with the same values."""
+    """add_switch / add_diode build the branch form with the same values.
+
+    Every conductance-form call is converted, whatever else it passes (V_th, V_f,
+    form='conductance'); a call that already names another form is left as it is,
+    and an argument the builder does not take raises TypeError. (Before 2026-11-29
+    any extra argument passed the call through unchanged: conductance form.)"""
     cb = pulsim.CircuitBuilder
     sw, di = cb.add_switch, cb.add_diode
 
-    def add_switch(self, name, a, b, g_on=1e3, g_off=1e-9, *args, **kw):
-        if args or kw:
-            return sw(self, name, a, b, g_on, g_off, *args, **kw)
-        return self.add_ideal_switch(name, a, b, 1.0 / g_on, g_off)
-
-    def add_diode(self, name, a, c, g_on=None, g_off=None, *args, **kw):
-        if kw.get("form", "conductance") != "conductance" or args:
-            return di(self, name, a, c, g_on, g_off, *args, **kw)
-        kw.pop("form", None)
+    def add_switch(self, name, a, b, g_on=None, g_off=None, *, form="conductance", R_on=None):
+        if form != "conductance":
+            return sw(self, name, a, b, g_on, g_off, form=form, R_on=R_on)
         g_on = 1e3 if g_on is None else g_on
-        return di(self, name, a, c, None, 1e-9 if g_off is None else g_off,
-                  form="branch", R_on=1.0 / g_on, **kw)
+        return self.add_ideal_switch(name, a, b, 1.0 / g_on, 1e-9 if g_off is None else g_off)
+
+    def add_diode(self, name, a, c, g_on=None, g_off=None, V_th=0.0, V_f=0.0, *, form="conductance", R_on=None):
+        if form != "conductance":
+            return di(self, name, a, c, g_on, g_off, V_th, V_f, form=form, R_on=R_on)
+        g_on = 1e3 if g_on is None else g_on
+        return di(self, name, a, c, None, 1e-9 if g_off is None else g_off, V_th, V_f,
+                  form="branch", R_on=1.0 / g_on)
 
     cb.add_switch, cb.add_diode = add_switch, add_diode
     try:
@@ -109,17 +114,16 @@ def ideal_form():
     cb = pulsim.CircuitBuilder
     sw, di = cb.add_switch, cb.add_diode
 
-    def add_switch(self, name, a, b, g_on=1e3, g_off=1e-9, *args, **kw):
-        if args or kw:
-            return sw(self, name, a, b, g_on, g_off, *args, **kw)
-        return self.add_ideal_switch(name, a, b, 0.0, g_off)
+    def add_switch(self, name, a, b, g_on=None, g_off=None, *, form="conductance", R_on=None):
+        if form != "conductance":  # same pass-through rule as branch_form()
+            return sw(self, name, a, b, g_on, g_off, form=form, R_on=R_on)
+        return self.add_ideal_switch(name, a, b, 0.0, 1e-9 if g_off is None else g_off)
 
-    def add_diode(self, name, a, c, g_on=None, g_off=None, V_th=0.0, V_f=0.0, *args, **kw):
-        if kw.get("form", "conductance") != "conductance" or args:
-            return di(self, name, a, c, g_on, g_off, V_th, V_f, *args, **kw)
-        kw.pop("form", None)
+    def add_diode(self, name, a, c, g_on=None, g_off=None, V_th=0.0, V_f=0.0, *, form="conductance", R_on=None):
+        if form != "conductance":
+            return di(self, name, a, c, g_on, g_off, V_th, V_f, form=form, R_on=R_on)
         return di(self, name, a, c, None, 1e-9 if g_off is None else g_off,
-                  V_th, 0.0, form="branch", R_on=0.0, **kw)
+                  V_th, 0.0, form="branch", R_on=0.0)
 
     cb.add_switch, cb.add_diode = add_switch, add_diode
     try:
