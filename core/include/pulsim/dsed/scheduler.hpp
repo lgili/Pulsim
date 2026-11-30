@@ -522,7 +522,10 @@ public:
         if constexpr (requires { system_.set_max_step(dt_max_); }) {
             system_.set_max_step(dt_max_);
         }
-        if constexpr (requires { system_.gauge_capable(); }) gauge_capable_ = system_.gauge_capable();
+        if constexpr (requires { system_.gauge_capable(); }) {
+            gauge_capable_ = system_.gauge_capable();
+            gauge_q_t0_.clear();   // a rebuilt mode reuses its address: no rows from an earlier run
+        }
         if constexpr (requires { system_.set_horizon(t_end); }) {
             system_.set_horizon(t_end);
         }

@@ -1448,7 +1448,7 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
     `scan_q_build_` (same arithmetic; built once per mode and predicate, the check
     inline), the pair's chord term in `scan_chord_`. A step whose mode has a gauge
     island scans in `locate_event_exact_impl_<true>` (out of line); every other step
-    in `impl_<false>`, which holds none of the pair code (cost: one test per step;
+    in `impl_<false>`, where the pair code is behind a compile-time false (cost: one test per step;
     LTO, 7 rounds against the integration head, byte-copy control within ±0.03 %:
     bridge3 −0.30 %, buck_ccm −0.11 %, active_clamp_forward −0.03 % per step; the
     single-instantiation form cost +0.29 / +0.08 / +0.06 %). Option (b), bound changes as island events, was not built: a bound change
@@ -1487,7 +1487,8 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
     turn-off is the drift branch's band exit, located where g = −B, B = 1.864e-11 A;
     the stored left limit reads −1.910e-11 A (closed form at that instant: −2.37e-11
     A, 8.9e-14 s after the closed-form zero) and the end-of-run law check judges it
-    against the same B (its band at the sample): a margin of 2.4 % decided at
+    against signal_bound_ at the sample (a different evaluation of the same function,
+    here also 1.864e-11 A): a margin of 2.4 % decided at
     round-off. dt = 1e-4 locates the same turn-off on a sign change (−4.3e-13 s) and
     passes. Not fixed: the check needs the locator's exit level at that sample. (3) three-phase, R = 1e12, excursion 1e-7 V, dt =
     1e-3: the turn-on is located at the closed-form instant, then the settle hands the
