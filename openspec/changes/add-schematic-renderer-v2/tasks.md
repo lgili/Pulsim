@@ -147,10 +147,14 @@
   quality. Update golden fixtures if intentional adjustments are
   made.
   (2026-11-30: rendered for the owner's sign-off from the recognizer
-  fixtures, script `.scratch/sweep/render_three.py` (not tracked). Seen
-  on the buck: the freewheel diode is drawn anode-up while its anode is
-  ground (symbol reversed against the wiring), and the diode's upper lead
-  stops short of the switch node.)
+  fixtures, script `.scratch/sweep/render_three.py` (not tracked). The
+  first versions had four defects (reversed diodes, the buck diode wire
+  ending under the switch body, the flyback secondary drawn as a loop
+  with no return — the fixture's netlist was wrong too —, no junction
+  dots); fixed in the renderer and asserted by test_template_layouts.py
+  (wire ends on their own net, a dot at every T, diode anode/cathode on
+  their nets, flyback secondary on two nets incl. ground). Re-rendered
+  versions await the owner's sign-off.)
 - [x] 6.3 Run `openspec validate add-schematic-renderer-v2 --strict`.
 - [x] 6.4 Update `python/pulsim/__init__.py` `__all__` to include
   the schematic submodule.

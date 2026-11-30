@@ -84,7 +84,7 @@ def build_flyback() -> p.CircuitBuilder:
     b.add_voltage_source("Vin",  "vin", "gnd", 24.0)
     b.add_inductor      ("Lp",   "vin", "sw",  100e-6)   # primary
     b.add_switch        ("Q",    "sw",  "gnd", g_on=1e3, g_off=1e-9)
-    b.add_inductor      ("Ls",   "vsec","vout",10e-6)    # secondary
+    b.add_inductor      ("Ls",   "vsec","gnd", 10e-6)    # secondary, returned to ground
     b.add_diode         ("D",    "vsec","vout",g_on=1e3, g_off=1e-9,
                          V_th=0.0)
     b.add_capacitor     ("Cout", "vout","gnd", 100e-6)
