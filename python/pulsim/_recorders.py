@@ -129,8 +129,12 @@ class RecordOptions:
     passed in ``simulate(..., recorders=[...])``. ``what="all"`` (the
     default): the state rows, as every run without it. ``what=Probes([...])``:
     the result keeps one column per selected probe (``result[name]``) and
-    releases the state rows; ``result.states`` and every reading of an
-    unselected probe raise :class:`UnsupportedError` naming ``what``."""
+    releases the state rows; ``result.states``, every reading of an
+    unselected probe and every accessor that reads the rows (``res.v``,
+    ``res.i``, ``res.avg``, ``res.at``) raise :class:`UnsupportedError`
+    naming ``what``: read the kept columns with ``result[name]``. Event
+    rows (``right_limit_states``, ``inner_events``) and the switch mode
+    record are kept."""
 
     what: Any = "all"
 
@@ -1016,7 +1020,10 @@ def _simulate_selected(simulate, kw: dict, sel, rest) -> Any:
     if not isinstance(what, Probes):
         raise TypeError(f"RecordOptions(what={what!r}): 'all' or pulsim.Probes([...])")
     caller = getattr(kw.get("builder"), "builder", kw.get("builder"))
-    names = [str(n) for n in what.names] or list(caller.probes())
+    if not isinstance(caller, _pulsim.CircuitBuilder) and hasattr(caller, "to_builder"):
+        caller = caller.to_builder()   # a built Circuit: resolve on its own builder
+    names = [what.names] if isinstance(what.names, str) else [str(n) for n in what.names]
+    names = names or list(caller.probes())
     if not names:
         raise options_error("recorders", "RecordOptions(what=Probes()): no probe names given "
                             "and the circuit declares none (builder.add_probe)")

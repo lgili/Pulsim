@@ -92,6 +92,10 @@ res.states       # UnsupportedError naming what=Probes([...])
 `what=pulsim.Probes()` with no names keeps the circuit's declared probes.
 The result then holds one real per selected probe per row (plus `times`
 and the switch mode record); reading `states`, or a probe that was not
-selected, raises `UnsupportedError` (`feature == "what"`). The state rows
+selected, raises `UnsupportedError` (`feature == "what"`), and so does
+every accessor that reads the rows (`res.v`, `res.i`, `res.avg`, `res.at`):
+the kept columns are read with `res[name]`, under the name as written in
+`Probes([...])` (blanks removed). Event rows (`right_limit_states`,
+`inner_events`) are kept. The state rows
 are released after the run: during the run the engine still holds them,
 so the peak memory of the run is that of a full one.

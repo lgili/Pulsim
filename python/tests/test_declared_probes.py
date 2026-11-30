@@ -185,3 +185,16 @@ def test_three_probes_store_three_reals_per_row():
     assert sel.states_bytes == 0 < full.states_bytes
     for name in probes:
         assert np.array_equal(sel[name], full[name]), name
+
+
+def test_selection_on_a_built_circuit_and_a_bare_name():
+    b = _buck()
+    b.add_probe("i(C)")
+    full = p.simulate(b.build(), 2e-4, switch_fn=_SW, dt=1e-7)
+    sel = p.simulate(b.build(), 2e-4, switch_fn=_SW, dt=1e-7,
+                     recorders=[p.RecordOptions(what=p.Probes())])
+    assert np.array_equal(sel["i(C)"], full.i("C"))
+    one = p.simulate(b.build(), 2e-4, switch_fn=_SW, dt=1e-7,
+                     recorders=[p.RecordOptions(what=p.Probes("v(out)"))])
+    assert list(one._probe_table) == ["v(out)"]
+    assert np.array_equal(one["v(out)"], full["v(out)"])

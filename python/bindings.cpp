@@ -3733,7 +3733,7 @@ void init_module(py::module_& m) {
                 if (!r.states_withheld.empty()) [[unlikely]] {
                     throw UnsupportedError("", "what", "", "", std::format(
                         "result.states: this run stored only the probe columns it selected "
-                        "({}); read them with result[probe], or run with what=All "
+                        "({}); read them with result[probe], or run with what='all' "
                         "(the default) to keep the state rows", r.states_withheld));
                 }
                 const auto& tr = r.states;

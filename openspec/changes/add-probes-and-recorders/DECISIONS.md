@@ -917,3 +917,17 @@ Not implemented in this pass.
   still store the rows while they run (they read them: resume snapshots,
   the trbdf2 post-run diode check), so the peak memory is a full run's;
   storing only probe columns in the engine is not done.
+- Kept on a `what = Probes` result: `times`, the switch mode record and the
+  event rows (`right_limit_states`, `inner_events`: per event, not per
+  row). The row accessors (`res.v`, `res.i`, `res.avg`, `res.at`) read the
+  rows and refuse with the same error; `res[name]` reads the kept columns
+  under the name as written (blanks removed; an alias is not mapped).
+- `structure_hash` / `value_hash` do not include the declared probes (a
+  probe observes the circuit, it does not change it); a cache keyed on them
+  (design.py's static cache) may hand back a circuit whose probes differ.
+- Fresh-context review (opus, medium): fixed — a built `Circuit` passed
+  with `what=Probes` crashed (`probe_compile` on the `Circuit`: now resolved
+  on its `to_builder()`); `Probes("v(out)")` iterated characters; the
+  refusal named a non-existent `what=All`; 7.5 / 7.6 notes overclaimed
+  (event rows kept, no capacitor in the bit-equality list); mental-model
+  doc listed the old `to_yaml` keys.
