@@ -61,4 +61,4 @@
 - [x] 6.3 Bundle in the same release as the IM proposal (1.5.0).
   (Reconciled 2026-11: the 1.5.0 CHANGELOG entry lists both observers
   (item 2.3).)
-- [ ] 6.4 Archive: `openspec archive add-sensorless-motor-observers --yes`.
+- [x] 6.4 Archive: `openspec archive add-sensorless-motor-observers --yes`.

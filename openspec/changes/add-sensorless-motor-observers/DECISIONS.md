@@ -26,3 +26,17 @@
    3.7 % rated off at 10 % under load; the new opt-in
    `filter_adaptive_model` filters the adaptive flux alike and gives
    0.30 %. Default left False so existing outputs do not move.
+
+4. **Spec delta amended to what the showcases test (2026-11-30).**
+   Before archiving, the scenarios were made literal: `.update(...)` (the
+   block convention; `.step` never existed); SMO lock at 25-100 % rated
+   with the documented tuning (with the default 500 Hz filter the angle
+   lags 11.3° at 50 % rated, so "default gains, < 5°" was false); the
+   reversal keeps orientation by I-f below the hand-over speed (the SMO
+   alone loses the angle near zero, as any back-EMF observer must); low
+   speed = `low_speed_flag` + no non-finite value (the "2× torque
+   oscillation" clause had no defined steady-state amplitude and no
+   test); MRAS "under any load" -> unloaded and 50 % rated load; MRAS
+   start-up = I-f with the hand-over at 5 % ± 1 % rated. Each scenario
+   is now checked by `test_examples_claims.py` or
+   `test_sensorless_observers.py`.
