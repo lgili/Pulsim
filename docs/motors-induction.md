@@ -175,4 +175,4 @@ rated torque, rated current, and per-phase impedance for sanity checks.
 
 - [Motors — Sensorless Observers](motors-sensorless.md)
 - `python/pulsim/motors.py` — source.
-- `openspec/changes/add-induction-motor-squirrel-cage/` — proposal + spec.
+- `openspec/changes/archive/2026-11-30-add-induction-motor-squirrel-cage/` — proposal + spec.

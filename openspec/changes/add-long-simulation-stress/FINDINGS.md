@@ -71,3 +71,25 @@ through that record misses 1.25 % of the input energy. That is ordinary
 quadrature error of a coarse, correct record ((w h_max)^2 = 3.3), not an
 engine defect: the case is skipped with that reason. Integrals over a
 high-order engine's record need its interpolant or a denser record.
+
+## Task 4.3: per-step cost against device count (KPI record, 2026-11-30)
+
+`probes/mmc_scaling.py` (executed on tip 5f8243d6, Apple M4, a shared
+machine under `nice`): the cascaded H-bridge chain of the test with
+N = 2 ... 32 cells (8 ... 128 switches), 1 ms (10 PWM periods), median wall
+time per accepted step of 5 runs; slope = d log(time) / d log(N).
+
+| cells (switches) | pwl us/step | slope | trbdf2 us/step | slope | trbdf2 steps |
+|---|---|---|---|---|---|
+| 2 (8) | 0.21 | | 0.71 | | 1065 |
+| 4 (16) | 0.38 | 0.86 | 1.42 | 1.01 | 1125 |
+| 8 (32) | 0.75 | 0.97 | 3.14 | 1.14 | 1284 |
+| 16 (64) | 1.71 | 1.18 | 7.31 | 1.22 | 1762 |
+| 32 (128) | 4.86 | 1.50 | 18.00 | 1.30 | 2562 |
+
+Every slope is below 2 (overall 2 -> 32 cells: 1.13 on pwl, 1.17 on
+trbdf2): sub-quadratic over the measured range. The pwl slope rises with N
+(0.86 -> 1.50), so the claim is not extrapolated past 128 switches. A
+first run (3 runs per point) gave slopes within 0.07 on pwl and within
+0.22 on trbdf2 (its 2 -> 4 cell slope read 0.79), every one below 1.6.
+Wall time is recorded here, never asserted in the test suite.
