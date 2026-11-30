@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: the YAML chain's sensorless observers carry the Python fixes
+
+- YAML `sliding_mode_observer` (C++ adapter): the angle output was about
+  178° off at any negative speed; it now adds π when the PLL frequency is
+  negative, as the Python `SlidingModeObserver` does. Outputs at positive
+  frequency are unchanged. New key `compensate_lpf_lag` (default false).
+- YAML `flux_mras_observer`: new key `filter_adaptive_model` (default
+  false: unchanged). Both adapters agree with the Python blocks to
+  round-off at positive and negative speed
+  (`python/tests/test_yaml_observer_parity.py`).
+
 ### Added: sensorless closed-loop motor showcases; two observer fixes
 
 - `examples/scripts/run_pmsm_foc_sensorless_smo.py`: PMSM FOC on the
@@ -17,9 +28,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `SlidingModeObserver`: the angle output was 180° off at negative speed
   (the back-EMF changes sign with the speed); it now adds π when the PLL
   frequency is negative. Outputs at positive frequency are unchanged.
-  New opt-in `compensate_lpf_lag` (default False: unchanged). Python
-  block only: the YAML chain's C++ adapter still has the defect
-  (`docs/known-limitations.md`).
+  New opt-in `compensate_lpf_lag` (default False: unchanged).
 - `FluxMRASObserver`: new opt-in `filter_adaptive_model` (default False:
   unchanged) puts the reference model's leaky-integrator filter on the
   adaptive flux too; at 10 % speed the showcase's estimate error goes

@@ -48,6 +48,8 @@ struct SlidingModeObserverParams {
     Real f_init_hz = Real{50.0};
     Real epsilon = Real{0.5};             // boundary-layer width [A]
     Real low_speed_threshold = Real{0.05};
+    // Add the LPF phase lag atan(ω̂/ω_lpf) back to the angle OUTPUT.
+    bool compensate_lpf_lag = false;
 };
 
 namespace detail {
@@ -140,8 +142,20 @@ inline void add_sliding_mode_observer_to_chain(
             state->theta_hat += kTwoPi;
         }
 
-        // 4. Outputs.
-        ctx.put(theta_hat_channel, state->theta_hat);
+        // 4. Outputs. (E, θ_e) and (−E, θ_e + π) give the same ê, so the
+        // loop locks to θ_e + π at negative speed: add π when the loop's
+        // frequency (its integral part) is negative. Mirrors
+        // SlidingModeObserver.update in python/pulsim/observers.py.
+        Real theta_out = state->theta_hat;
+        if (kTwoPi * params.f_init_hz + state->pll_integ < Real{0}) {
+            theta_out = std::fmod(theta_out + std::numbers::pi_v<Real>, kTwoPi);
+        }
+        if (params.compensate_lpf_lag) {
+            theta_out = std::fmod(
+                theta_out + std::atan(state->omega_hat / params.omega_lpf)
+                    + kTwoPi, kTwoPi);
+        }
+        ctx.put(theta_hat_channel, theta_out);
         ctx.put(omega_hat_channel, state->omega_hat);
         if (e_alpha_hat_channel >= 0) {
             ctx.put(e_alpha_hat_channel, state->e_hat_alpha);
@@ -185,6 +199,9 @@ struct FluxMRASObserverParams {
     Real Ki_mras = Real{1e3};
     bool normalise_eps = true;
     Real eps_norm_floor = Real{1e-6};
+    // Compare the reference flux with the adaptive flux passed through the
+    // same s/(s + ω_hp) filter the leaky integrator puts on the reference.
+    bool filter_adaptive_model = false;
 };
 
 namespace detail {
@@ -196,6 +213,8 @@ struct MrasState {
     Real psi_r_beta_adj  = Real{0};
     Real omega_hat       = Real{0};
     Real mras_integ      = Real{0};
+    Real psi_f_alpha     = Real{0};   // filtered adaptive flux
+    Real psi_f_beta      = Real{0};
     Real i_alpha_prev    = Real{0};
     Real i_beta_prev     = Real{0};
 };
@@ -273,17 +292,24 @@ inline void add_flux_mras_observer_to_chain(
                               + state->omega_hat * state->psi_r_alpha_adj;
         state->psi_r_alpha_adj += dpsi_a * ctx.dt;
         state->psi_r_beta_adj  += dpsi_b * ctx.dt;
+        // The reference model's filter on the adaptive flux: same update
+        // as ψ_ref with dψ_adj/dt in place of (Lr/Lm)·e.
+        state->psi_f_alpha += (dpsi_a - leak * state->psi_f_alpha) * ctx.dt;
+        state->psi_f_beta  += (dpsi_b - leak * state->psi_f_beta)  * ctx.dt;
+        const Real adj_a = params.filter_adaptive_model
+            ? state->psi_f_alpha : state->psi_r_alpha_adj;
+        const Real adj_b = params.filter_adaptive_model
+            ? state->psi_f_beta : state->psi_r_beta_adj;
 
         // Adaptation — normalised cross product (bootstrap fix).
         const Real eps_raw =
-            state->psi_r_beta_ref  * state->psi_r_alpha_adj
-            - state->psi_r_alpha_ref * state->psi_r_beta_adj;
+            state->psi_r_beta_ref  * adj_a
+            - state->psi_r_alpha_ref * adj_b;
         Real eps;
         if (params.normalise_eps) {
             const Real psi_ref_mag = std::hypot(
                 state->psi_r_alpha_ref, state->psi_r_beta_ref);
-            const Real psi_adj_mag = std::hypot(
-                state->psi_r_alpha_adj, state->psi_r_beta_adj);
+            const Real psi_adj_mag = std::hypot(adj_a, adj_b);
             if (psi_ref_mag > params.eps_norm_floor &&
                 psi_adj_mag > params.eps_norm_floor) {
                 eps = eps_raw / (psi_ref_mag * psi_adj_mag);

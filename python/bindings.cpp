@@ -7101,6 +7101,7 @@ void init_module(py::module_& m) {
                 Real Rs, Real Ls, Real K_sl, Real omega_lpf,
                 Real Kp_pll, Real Ki_pll, Real f_init_hz,
                 Real epsilon, Real low_speed_threshold,
+                bool compensate_lpf_lag,
                 std::string v_alpha_channel, std::string v_beta_channel,
                 std::string i_alpha_channel, std::string i_beta_channel,
                 std::string theta_hat_channel,
@@ -7115,6 +7116,7 @@ void init_module(py::module_& m) {
                 p.f_init_hz = f_init_hz;
                 p.epsilon = epsilon;
                 p.low_speed_threshold = low_speed_threshold;
+                p.compensate_lpf_lag = compensate_lpf_lag;
                 pulsim::observers::add_sliding_mode_observer_to_chain(
                     self, p,
                     std::move(v_alpha_channel),
@@ -7136,6 +7138,7 @@ void init_module(py::module_& m) {
             py::arg("f_init_hz") = Real{50.0},
             py::arg("epsilon") = Real{0.5},
             py::arg("low_speed_threshold") = Real{0.05},
+            py::arg("compensate_lpf_lag") = false,
             py::kw_only(),
             py::arg("v_alpha_channel"), py::arg("v_beta_channel"),
             py::arg("i_alpha_channel"), py::arg("i_beta_channel"),
@@ -7155,6 +7158,7 @@ void init_module(py::module_& m) {
                 Real voltage_model_hpf_omega,
                 Real Kp_mras, Real Ki_mras,
                 bool normalise_eps, Real eps_norm_floor,
+                bool filter_adaptive_model,
                 std::string v_alpha_channel, std::string v_beta_channel,
                 std::string i_alpha_channel, std::string i_beta_channel,
                 std::string omega_hat_channel,
@@ -7168,6 +7172,7 @@ void init_module(py::module_& m) {
                 p.Kp_mras = Kp_mras; p.Ki_mras = Ki_mras;
                 p.normalise_eps = normalise_eps;
                 p.eps_norm_floor = eps_norm_floor;
+                p.filter_adaptive_model = filter_adaptive_model;
                 pulsim::observers::add_flux_mras_observer_to_chain(
                     self, p,
                     std::move(v_alpha_channel),
@@ -7187,6 +7192,7 @@ void init_module(py::module_& m) {
             py::arg("Ki_mras") = Real{1e3},
             py::arg("normalise_eps") = true,
             py::arg("eps_norm_floor") = Real{1e-6},
+            py::arg("filter_adaptive_model") = false,
             py::kw_only(),
             py::arg("v_alpha_channel"), py::arg("v_beta_channel"),
             py::arg("i_alpha_channel"), py::arg("i_beta_channel"),
