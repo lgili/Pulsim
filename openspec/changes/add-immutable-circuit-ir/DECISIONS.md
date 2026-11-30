@@ -660,3 +660,8 @@ behind this branch's 13–15, and 19 at batch 11 behind 16–18. Since 14 the gr
   `CircuitBuilder`): a builder refactor, left for the device-interface
   migration that owns the builder's storage. Recorded as the one
   overhead finding of this change.
+
+## 24. Task 0.1 ticked (2026-11-29, the owner's delegate, close-out pass 2026-11-29)
+The status box named `add-kernel-simulation-object` 10.3 and 10.5 as the
+open blockers. Both are `[x]` on the integration head (10.1–10.5 all
+done), so section 10 is merged and 0.1 is ticked.

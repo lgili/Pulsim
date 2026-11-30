@@ -25,7 +25,7 @@
 - [x] 3.6 `Part.attach_losses(builder, device, *, T_amb, heatsink_node=None, allow_synthetic=False)`: builds the part's Cauer chain and sets its tables; synthetic part refused without the flag
 - [x] 3.7 Test with a PLECS XML fixture (`import_plecs_xml` → `attach_losses`): the on-state table reaches the kernel uncollapsed (heat at two currents and two temperatures equals the table within 1e-9)
 
-## 4. Electrical feedback (optional)
+## 4. Electrical feedback (optional; in scope for the coming release, decided 2026-11-29, DECISIONS 19)
 - [ ] 4.1 Re-fit `V_f`, `1/g_on` from `V_on(i, T_j)` when `|T_j − T_ref| > dT_refresh`; parametric refactor; refresh count in the result
 - [ ] 4.2 Test: two paralleled devices with unequal `R_th` share current unequally with feedback on and equally with it off
 

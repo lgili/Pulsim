@@ -538,8 +538,9 @@ identical output to PWL mode within RMSE tolerance.
   squashed.)
 - [x] 7.3 Tag v2.0.0 on main
   (Reconciled 2026-11: v2.0.0 is tagged (2026-09-09).)
-- [ ] 7.4 Archive this OpenSpec to
+- [x] 7.4 Archive this OpenSpec to
       `openspec/changes/archive/YYYY-MM-DD-add-path-based-dsed-engine/`
+      (done 2026-11-29, close-out pass: `openspec archive`, spec `dsed-engine` created)
 - [x] 7.5 Update `openspec/project.md` to mention the DSED
       engine as a supported simulation mode
 - [x] 7.6 Submit TPEL methods paper #2

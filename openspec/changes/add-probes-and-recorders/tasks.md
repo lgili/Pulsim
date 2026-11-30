@@ -54,7 +54,7 @@ states at equal times.
 - [ ] 5.4 Oracle: `res.i` unchanged to 1e-12 for each ported kind on the harness; `test_device_loss_summary.py`, `test_loss_window.py` green
 
 ## 6. Capacitor current (own PR, **BREAKING**, pending the owner's answer)
-- [ ] 6.1 (recorders, in the loop: DONE — DECISIONS 20, the committed companion current, KCL-consistent; `res.i('C')` on a stored result still the derivative, not done; `res.derived.i_smooth` not done) `i(C)` from the companion law; `res.derived.i_smooth(name)` keeps the previous derivative form
+- [ ] 6.1 (recorders, in the loop: DONE — DECISIONS 20, the committed companion current, KCL-consistent; `res.i('C')` on a stored result still the derivative, not done; `res.derived.i_smooth` not done) `i(C)` from the companion law; `res.derived.i_smooth(name)` keeps the previous derivative form — decided 2026-11-29 (DECISIONS 25): `res.i('C')` changes to the companion-law current in the coming release (BREAKING), the old derivative kept as `res.derived.i_smooth`; to implement
 - [ ] 6.2 (recorders: KCL at every sample on three circuits, ∫i dt vs C·Δv over mid-step windows and an energy balance from recorder outputs on pwl / trbdf2 / exact — `test_recorder_device_readings.py`; the per-step 1e-12 check on `res.i` not done) Tests: `∫i dt = C·Δv` to 1e-12 per step on both engines
 - [ ] 6.3 Docs: CHANGELOG migration note; known-limitations entry on trapezoidal ripple
 
