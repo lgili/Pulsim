@@ -4785,6 +4785,7 @@ inline SimulationResult run_transient(
             const Vector& x_b = cut ? x : rk_x;           // backward Euler's, held
             for (Size q = 0; ok && x0_ok && x.allFinite() && x_s.size() == x.size() && q < rs_bits.size(); ++q) {
                 if (rs_bits[q] == rs_bits2[q]) continue;
+                if (cut && rs_cut.bits[q] == rs_cut.pre[q]) continue;   // θ is the located group's
                 const Real s0 = events::crossing_signal(diodes, q, x0r);
                 const Real s1 = events::crossing_signal(diodes, q, rs_x1);
                 const Real ss = events::crossing_signal(diodes, q, x_s);
