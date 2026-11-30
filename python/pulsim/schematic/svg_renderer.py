@@ -21,6 +21,7 @@ them (for 2-terminal devices) or is centered around them (for 3+).
 from __future__ import annotations
 
 import math
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -676,7 +677,11 @@ def _is_connected(p: ComponentPlacement, terminal: int) -> bool:
 
 
 def _draw_component(p: ComponentPlacement) -> str:
-    drawer = _DRAWERS.get(p.kind, _draw_generic)
+    drawer = _DRAWERS.get(p.kind)
+    if drawer is None:
+        warnings.warn(f"schematic: no symbol for kind {p.kind!r} ({p.name}); "
+                      "drawn as a labeled box", UserWarning, stacklevel=2)
+        drawer = _draw_generic
     return drawer(p)
 
 
@@ -765,19 +770,18 @@ def _transformer_coupling_glyph(a: ComponentPlacement,
         _line(midpoint + bar_dx, cy - bar_half_h,
               midpoint + bar_dx, cy + bar_half_h),
     ]
-    # Polarity dots, on the inside top of each coil (relative to the
-    # other coil). Coil bodies are roughly 6 mm wide and ~12 mm tall;
-    # place the dot 2 mm in from the inner edge and 4 mm above center.
+    # Polarity dots: on each winding's terminal 0, the end that
+    # add_inductor_coupling / add_transformer dot (a positive k aids flux
+    # entering both first nodes), on the side facing the other coil.
     left, right = (a, b) if a.x < b.x else (b, a)
-    dot_y = cy - 5.0
-    dot_left = (
-        f'<circle cx="{_fmt(left.x + 3.5)}" cy="{_fmt(dot_y)}" '
-        f'r="0.9" fill="{_STROKE}"/>'
-    )
-    dot_right = (
-        f'<circle cx="{_fmt(right.x - 3.5)}" cy="{_fmt(dot_y)}" '
-        f'r="0.9" fill="{_STROKE}"/>'
-    )
+
+    def dot(pl: ComponentPlacement, inward: float) -> str:
+        t0 = next(t for t in pl.terminal_anchors if t.index == 0)
+        dy = 3.0 if t0.y < pl.y else -3.0      # just inside the pin-0 lead
+        return (f'<circle class="polarity-dot" data-component="{pl.name}" '
+                f'cx="{_fmt(pl.x + inward)}" cy="{_fmt(t0.y + dy)}" '
+                f'r="0.9" fill="{_STROKE}"/>')
+    dot_left, dot_right = dot(left, 3.5), dot(right, -3.5)
     return "<g>" + "".join(bars + [dot_left, dot_right]) + "</g>"
 
 

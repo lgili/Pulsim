@@ -47,6 +47,19 @@ def test_templates_directory_populated():
     assert not missing, f"missing template files: {sorted(missing)}"
 
 
+def test_every_llm_topology_has_a_template_marked_by_quality():
+    """Every name the LLM tier can return ships a template; all but the
+    three polished ones (buck, boost, flyback) are marked ``draft``."""
+    from pulsim.schematic.llm_classifier import LLM_KNOWN_TOPOLOGIES
+    available = set(list_available_templates())
+    assert LLM_KNOWN_TOPOLOGIES <= available, sorted(LLM_KNOWN_TOPOLOGIES - available)
+    for name in LLM_KNOWN_TOPOLOGIES:
+        tpl = load_template(name)
+        assert tpl is not None and tpl.slots, name
+        want = "polished" if name in {"buck", "boost", "flyback"} else "draft"
+        assert tpl.quality == want, (name, tpl.quality)
+
+
 @pytest.mark.parametrize("name", [
     "buck", "boost", "buck_boost", "flyback", "forward",
     "half_bridge", "full_bridge",
@@ -218,3 +231,115 @@ def test_template_layout_deterministic():
         assert p1.x == p2.x
         assert p1.y == p2.y
         assert p1.rotation == p2.rotation
+
+
+# ---------------------------------------------------------------------------
+# Drawing correctness on the three polished templates (owner review,
+# 2026-11-30: reversed diodes, a wire ending under a switch body, the
+# flyback secondary drawn as a loop with no return, no junction dots).
+# ---------------------------------------------------------------------------
+
+def _drawn(build):
+    from pulsim.schematic.template_instantiator import _wire_net
+    b = build()
+    layout = template_layout(b, recognize(b))
+    assert layout is not None
+    comps = {c["name"]: c for c in b.components()}
+    ground = -1
+    nets = [(_wire_net(w, layout.components, ground),
+             [p for i, p in enumerate(w.path) if i == 0 or p != w.path[i - 1]])
+            for w in layout.wires]
+    return layout, comps, nets
+
+
+def _inside(p, a, b):
+    if a[0] == b[0] == p[0]:
+        return min(a[1], b[1]) < p[1] < max(a[1], b[1])
+    if a[1] == b[1] == p[1]:
+        return min(a[0], b[0]) < p[0] < max(a[0], b[0])
+    return False
+
+
+def _on_any(p, paths):
+    return any(p in path or any(_inside(p, path[i], path[i + 1])
+                                for i in range(len(path) - 1))
+               for path in paths)
+
+
+def _fixtures():
+    from tests.test_topology_recognizer import build_boost, build_buck, build_flyback
+    return {"buck": build_buck, "boost": build_boost, "flyback": build_flyback}
+
+
+@pytest.mark.parametrize("name", ["buck", "boost", "flyback"])
+def test_wire_ends_land_on_their_own_net(name):
+    layout, _comps, nets = _drawn(_fixtures()[name])
+    pins = {(round(a.x, 6), round(a.y, 6)): a.node
+            for pl in layout.components.values() for a in pl.terminal_anchors}
+    for net, path in nets:
+        same = [p for n, p in nets if n == net and p is not path]
+        other = [p for n, p in nets if n != net]
+        for end in (path[0], path[-1]):
+            key = (round(end[0], 6), round(end[1], 6))
+            assert pins.get(key) == net or _on_any(end, same), (name, net, end)
+            assert not _on_any(end, other), (name, net, end, "lands on another net")
+
+
+@pytest.mark.parametrize("name", ["buck", "boost", "flyback"])
+def test_every_t_junction_has_a_dot(name):
+    layout, _comps, nets = _drawn(_fixtures()[name])
+    dots = set(layout.junctions)
+    for net, path in nets:
+        same = [p for n, p in nets if n == net and p is not path]
+        for end in (path[0], path[-1]):
+            if any(_inside(end, p[i], p[i + 1]) for p in same for i in range(len(p) - 1)):
+                assert end in dots, (name, net, end)
+
+
+@pytest.mark.parametrize("name,diode", [("buck", "D"), ("boost", "D"), ("flyback", "D")])
+def test_diode_symbol_points_from_anode_net_to_cathode_net(name, diode):
+    """The drawer puts the triangle at terminal 0 (anode) and the bar at
+    terminal 1; each must sit on a wire of its own net."""
+    layout, comps, nets = _drawn(_fixtures()[name])
+    pl = layout.components[diode]
+    anode_net, cathode_net = comps[diode]["nodes"]
+    for a, net in zip(sorted(pl.terminal_anchors, key=lambda a: a.index),
+                      (anode_net, cathode_net)):
+        assert a.node == net
+        assert _on_any((a.x, a.y), [p for n, p in nets if n == net]), (name, a)
+    a0, a1 = sorted(pl.terminal_anchors, key=lambda a: a.index)
+    if name == "buck":            # freewheel: anode at ground (below), cathode up
+        assert a0.y > a1.y
+    else:                         # boost / flyback: conducts left to right
+        assert a0.x < a1.x
+
+
+def test_flyback_secondary_reaches_two_nets_and_returns_to_ground():
+    layout, comps, nets = _drawn(_fixtures()["flyback"])
+    anchors = layout.components["Ls"].terminal_anchors
+    assert len({a.node for a in anchors}) == 2
+    assert -1 in {a.node for a in anchors}           # the secondary return
+    for a in anchors:
+        assert _on_any((a.x, a.y), [p for n, p in nets if n == a.node])
+
+
+def test_flyback_polarity_dots_sit_on_each_windings_dotted_terminal(tmp_path):
+    """add_inductor_coupling dots each inductor's FIRST node (measured: with
+    the primary charging, v(first) - v(second) of the secondary is +7.5 V
+    for either winding order). The fixture's secondary is Ls(gnd, vsec), so
+    its dot is at the ground end (bottom) and the primary's at vin (top):
+    flyback polarity, drawn from the terminal, not from the position."""
+    import xml.etree.ElementTree as ET
+    b = _fixtures()["flyback"]()
+    layout = template_layout(b, recognize(b))
+    out = sch.render_layout(layout, tmp_path / "fb.svg")
+    dots = {c.get("data-component"): (float(c.get("cx")), float(c.get("cy")))
+            for c in ET.parse(out).iter("{http://www.w3.org/2000/svg}circle")
+            if c.get("class") == "polarity-dot"}
+    assert set(dots) == {"Lp", "Ls"}
+    for name, (_dx, dy) in dots.items():
+        anchors = sorted(layout.components[name].terminal_anchors, key=lambda a: a.index)
+        d0, d1 = abs(dy - anchors[0].y), abs(dy - anchors[1].y)
+        assert d0 < d1, (name, dy, anchors)
+    assert dots["Ls"][1] > layout.components["Ls"].y     # bottom: the gnd end
+    assert dots["Lp"][1] < layout.components["Lp"].y     # top: the vin end

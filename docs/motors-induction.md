@@ -144,7 +144,7 @@ rated torque, rated current, and per-phase impedance for sanity checks.
 |---|---|---|
 | **DOL start** (direct-on-line) | ✅ — drives by 3 sine sources at nominal V/f | `run_im_direct_online_start.py` |
 | **V/f open-loop ramp** | ⚠️ partial — DOL serves as a proxy; explicit V/f ramp showcase deferred | n/a |
-| **IFOC closed-loop** | ⚠️ planned for v1.5.2 — needs the BlockChain wiring with Park/Clarke/PI/SVM | n/a |
+| **IFOC closed-loop** | ✅ — sensored indirect FOC as a `MixedDomainBlockChain` (Clarke / Park / PI + dq decoupling / inverse Park / inverse Clarke) on ideal phase sources: magnetise at i_d = 8 A, then a torque step i_q 0 → 6 A (T_em 10–90 % rise 3.05 ms, steady 11.66 Nm against 11.607 Nm) | `run_im_ifoc_closed_loop.py` |
 | **Sensorless MRAS speed observer** | ⚠️ observer present (`FluxMRASObserver`) with `Rr` + leaky-integrator parameters; bootstrap for low-speed operation needs more tuning | n/a |
 
 ## Known limitations (v1.5)
@@ -175,4 +175,4 @@ rated torque, rated current, and per-phase impedance for sanity checks.
 
 - [Motors — Sensorless Observers](motors-sensorless.md)
 - `python/pulsim/motors.py` — source.
-- `openspec/changes/add-induction-motor-squirrel-cage/` — proposal + spec.
+- `openspec/changes/archive/2026-11-30-add-induction-motor-squirrel-cage/` — proposal + spec.

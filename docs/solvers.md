@@ -259,7 +259,7 @@ included, are checked byte for byte against stored baselines
 - `python/pulsim/adaptive.py` — coarse-grain Python-level adaptive
   driver wrapping fixed-step `simulate()` segments. Useful when
   you need adaptive stepping today without waiting for v1.6.0.
-- `openspec/changes/add-adaptive-runge-kutta-solvers/` — proposal +
+- `openspec/changes/archive/2026-11-30-add-adaptive-runge-kutta-solvers/` — proposal +
   design + delta spec.
 
 ## The exact engine's output grid (`dt_out`)

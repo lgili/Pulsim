@@ -119,8 +119,10 @@ SCRIPTS = {
     "run_psfb_ja_loss_analysis.py": [
         (r"P_out \(last period\)\s+= " + F, near(23.6, 0.3)),
         (r"circuit B peak, N = 3\s+= " + F, near(0.123, 0.002)),
-        (r"ferrite_n87\s+[\d.]+ T\s+" + F, near(0.83, 0.02)),
-        (r"ferrite_n87\s+[\d.]+ T\s+[\d.]+\s+" + F + " W", near(18.05, 0.2)),
+        # 0.83 / 18.05 W until JilesAthertonModel took the device's RK4 +
+        # guard law (2026-11-30, CHANGELOG): 0.72 / 13.48 W.
+        (r"ferrite_n87\s+[\d.]+ T\s+" + F, near(0.72, 0.02)),
+        (r"ferrite_n87\s+[\d.]+ T\s+[\d.]+\s+" + F + " W", near(13.48, 0.2)),
         (r"permalloy\s+[\d.]+ T\s+" + F, above(3.0)),
     ],
     "run_pfc_boost_closed_loop.py": [
@@ -133,6 +135,17 @@ SCRIPTS = {
         # 1.5·pp·(Lm²/Lr)·i_d·i_q = 11.607 Nm; 12.9 with the old
         # forward-Euler rotor flux.
         (r"T_em\s+= " + F, near(11.607, 0.12)),
+        # torque step (MixedDomainBlockChain IFOC): first order at the
+        # 100 Hz loop would be 3.50 ms; the commanded-slip feed-forward
+        # makes it 3.05 (script docstring). Band: 4 steps of dt = 50 us.
+        (r"T_em rise 10-90 % = " + F, near(3.05, 0.2)),
+        (r"At the step: \|ψ_r\| = " + F, near(0.695, 0.002)),  # 0.699 settled
+        # the motor-models scenario "Indirect FOC torque step response" asks
+        # 90 % of the torque within one electrical cycle and |ψ_r| within 5 %;
+        # here the step is to 6 A (not rated) at standstill, where one
+        # electrical cycle (the slip period) is 646 ms, so that bound is loose
+        (r"T_em at 90 % " + F, near(3.30, 0.2)),
+        (r"max deviation " + F + " %", below(5.0)),
     ],
     "run_im_sensorless_mras.py": [(r"error .*\(" + F + r"%\)", near(0.0, 2.0))],
     "run_im_vf_open_loop.py": [(r"ω_final\s+= " + F, near(157.08, 0.1))],

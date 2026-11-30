@@ -101,4 +101,4 @@
 - [x] 8.1 ``openspec validate add-adaptive-runge-kutta-solvers --strict`` clean.
 - [x] 8.2 Local pytest 9/9 pass in 0.25 s.
 - [x] 8.3 Ship as the standalone-integrator half in v1.5.1; in-kernel coupling lands in v1.6.0.
-- [ ] 8.4 Archive: ``openspec archive add-adaptive-runge-kutta-solvers --yes``.
+- [x] 8.4 Archive: ``openspec archive add-adaptive-runge-kutta-solvers --yes`` — done 2026-11-30 with `--skip-specs` (DECISIONS 1: the delta describes the unbuilt in-kernel integrators).
