@@ -337,3 +337,46 @@ while applying it.
   one record to M, 0.0249999999675 / 0.0249999999383 J before and after, no sub-steps.
 - **Cost.** Only rule + split runs whose probe reads a diode-only capacitor jump take the
   pieces (64 per such step); the rule off never reaches `consistent_start`.
+
+## Limitations survey and the pulse ramp corners (2026-11-30, third line)
+
+- **Survey** (rule + split as it will ship; each against an independent oracle):
+
+  | item | circuit | what a user reads | rule + split | oracle / method level | verdict |
+  |---|---|---|---|---|---|
+  | 1 (defect C) | 24 V pulse, tr = 0.03–0.3·dt, PWL diode, 1 mF, τ = dt/1000–dt/30, dt = 50 µs | the diode's conduction energy | −41 % .. −74 % (edge on grid), −91 % .. −12 % and samples 0.08–2.5 V off (edge at 10.37·dt) | closed form; rule off −60 % .. +129 % at dt, dt/20 off by −38 % (not converging) | defect: fixed below |
+  | 2 (ll14 / ll15) | `ll15_boost_closed_loop`, `ll14_buck_closed_loop`, native dt | mean V(vout) over the last ms | ll15 47.80109 V, ll14 9.92665 V | trbdf2 rtol 1e-7: 47.80137 / 9.92807 (−2.8e-4 / −1.4e-3 V); split at dt/10: −1.6e-4 / −1.2e-4 V; rule off +0.088 / +0.184 V | ll15 at the method's level; ll14 1.4e-4 relative, first order in dt — the residual of item 2 (a short freewheel ramp) on a closed loop; not fixed |
+  | 3 (rule alone) | — | — | split locates it (half_bridge_transformer_dc exact grade 1.0e-6 vs 1.5e-4 without, known limitations) | — | not in the shipped configuration |
+  | 4 (τ ≈ dt) | sine start-up rig, τ = 0.8 / 1.6 / 3.2·dt | turn-off time, max sample error | −0.24 / −0.12 / −0.05·dt; 0.59 / 0.13 / 0.04 V | closed form; at dt/4: −0.023 / −0.009 / −0.004·dt (≈10x: second order); rule off +0.23 .. +0.40·dt, 2.8–6.8 V | the method's own error, converging: not a defect |
+
+- **Item 1, mechanism (confirmed).** A ramp corner is no jump (`source_jumps.hpp` lists zero
+  rise / fall times only), so it was no event. With an edge on the grid the step was
+  sub-stepped for the diode's fast mode (Ze·τ in 63 pieces) and its last piece spanned the
+  ramp's end: SDIRK integrated across the corner (dt/20 did not converge: −38 %). With the edge
+  off the grid the ramp's start sat inside a trapezoidal step (−92 %).
+- **Fix.** `for_each_family<Corners>` (template, default off: every existing caller compiles
+  as before) adds a pulse's ramp corners; the split pushes them as in-step events and its
+  step-start trigger counts them (`next_source_jump_after<true>`, `source_jump_in<true>`, split
+  branches only). A cluster of corners only (`ev_c`: no gate edge, jump or b_extra jump in it)
+  is no time event (`ev = false`; at a step start `rs_trig_ev = false`): the state is
+  continuous there, so the diode-only capacitor sub-step rule applies to the decay after the
+  ramp's end (first version kept `ev = true`: the decay became a `capacitor_loop` record and
+  the step lost its lines: E_cond ≈ 0).
+- **Numbers** (E_cond rel / max sample error, before → after, τ = dt/1000, tr = 0.03 / 0.1 /
+  0.3·dt): edge on grid −0.41 / −0.74 / −0.58 → −1.1e-2 / −4.4e-3 / −1.6e-3, samples ≤ 1.1e-4 →
+  ≤ 3.3e-9 V; edge at 10.37·dt −0.91 / −0.70 / −0.12, 0.082 V → −1.1e-2 / −4.4e-3 / −1.6e-3,
+  7e-9 V. Moved the other way: edge on grid, τ = dt/30, tr = 0.1·dt +2.3e-3 → −2.6e-2 (and
+  τ = dt/100, tr = 0.03·dt +2.7e-3 → −2.6e-2): the corner now ends the first piece, whose fast
+  mode (z = −tr/τ = −3) is one SDIRK piece; before, the whole step was sub-stepped from its
+  start (the probe's window over dt read the charge as a jump). Within the test's derived
+  bound 2·C·(sτ)².
+- **Left (open).** The ramp's first piece: z = −tr/τ between −1/γ² (−11.7, read as a jump and
+  sub-stepped) and −(1 + √2) is neither read nor judged (no sign is decided): E_cond up to
+  −2.6 %, and a ramp end on a grid point reads R(z)'s overshoot in that sample (τ = dt/30,
+  edge at 10.9·dt: 1.1 V, was 5.1 V). Upgrade: read the probe's mode on a corner-only start
+  without a jump (a = Δ2/Δ1 of the dominant capacitor) and sub-step for z < −(1 + √2).
+  A current waveform's corners are not landed.
+- **Controls.** tr = 0 (an ideal edge) keeps its `capacitor_loop` record, ½CV²_ss within 1e-4,
+  with and without the split; the rule alone keeps its ramp impulse;
+  `test_restart_startup_substeps.py` (switch onto a charged capacitor) and
+  `test_restart_ramp_end_cut.py` (inductor cut) unchanged.

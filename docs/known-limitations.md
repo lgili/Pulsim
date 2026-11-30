@@ -85,7 +85,7 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   only). A charge faster than γ²·dt (τ < 0.0858·dt), which the start's
   probe reads as a jump, is sub-stepped too when the capacitor's terminals
   carry PWL diodes only and the step (or the split's piece) does not start at a
-  time event (a gate edge, a source jump) or a located diode crossing (it was a `capacitor_loop` record at t = 0 with no
+  time event (a gate edge, a source jump; a pulse ramp's corner is none) or a located diode crossing (it was a `capacitor_loop` record at t = 0 with no
   turn-off: v(dt) off by 0.24 V of 20.6 V just below that τ, 0.04 V at
   τ = dt/100; now within 4e-4 V from τ = dt/5 to dt/1000, no record). A
   switch closing onto a charged capacitor keeps its impulse (also with a
@@ -197,7 +197,20 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   `python/tests/test_restart_ramp_end_cut.py`); the rule alone keeps the
   impulse. The probe runs only where a rate can jump inside a piece (a PWL
   diode, a Newton device or stateful history, a `b_extra_fn`, a pulse,
-  PWM or current-waveform source).
+  PWM or current-waveform source). A pulse source's ramp corners (rise and
+  fall start and end, a non-zero rise or fall time) are events of the split
+  (not time events: the state is continuous there), so no piece integrates
+  across one: a 24 V ramp into a diode-only 1 mF capacitor (τ = dt/1000,
+  tr = 0.1·dt) books its conduction energy within 0.44 % (was −74 %; −91 %
+  with the edge off the grid, its samples 0.08 V off). Still open: the
+  ramp's own first piece, whose fast mode the diode's turn-on excites with
+  z = −tr/τ between −1/γ² (a jump the probe reads, sub-stepped) and
+  −(1 + √2), is one SDIRK piece: the conduction energy up to 2.6 % low
+  (τ = dt/30, tr = 0.1·dt; +0.23 % before, when the whole step was
+  sub-stepped), and a ramp ending on a grid point reads R(z)'s overshoot
+  in that sample (1.1 V of 24 at τ = dt/30, was 5.1 V; τ = dt/100: 0.49 V).
+  `python/tests/test_restart_pulse_ramp_corners.py`. A current waveform's
+  corners are not landed (only its jumps).
   At a located turn-off under the rule, a diode left at a tie (|v_D| at
   the 1e-14 V level) can still add or remove one restart cut. On the
   single-phase bridge both outcomes agree to 2.3e-11 V (`n_restart_cuts`

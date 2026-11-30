@@ -1108,6 +1108,11 @@ inline SimulationResult run_transient(
     // The gate sample of the interval that starts at ev_t[i]: the LAST
     // event of a cluster merged within `snap` (review M1).
     std::array<Real, kMaxStepEvents> ev_s{};
+    // a cluster of pulse-ramp corners only (no gate edge, no jump): not a time event, its
+    // interval starts from a continuous state (ev_h: the step's other events)
+    std::array<bool, kMaxStepEvents> ev_c{};
+    std::array<Real, kMaxStepEvents> ev_h{};
+    Size n_ev_h = 0;
     std::vector<CommutationEvent> split_events;
     split_events.reserve(8);
     std::vector<Real> cross_scratch;
@@ -4291,9 +4296,11 @@ inline SimulationResult run_transient(
             capture_first = false;   // keep the first solve (diode split)
             if (split) {
                 src_end_at = std::numeric_limits<Real>::quiet_NaN();
-                auto push_ev = [&](Real e) {
+                n_ev_h = 0;
+                auto push_ev = [&](Real e, bool hard = true) {
                     if (n_ev < kMaxStepEvents) {
                         ev_t[n_ev++] = e;
+                        if (hard) ev_h[n_ev_h++] = e;
                     } else {
                         ev_overflow = true;
                     }
@@ -4374,15 +4381,19 @@ inline SimulationResult run_transient(
                     }
                 }
                 if (has_jump_sources) {
-                    Real e = sources::next_source_jump_after(pool, graph, t_prev);
+                    // a pulse ramp's corners too (a rate jump: a fast mode tracking the ramp
+                    // ends with it; inside a piece SDIRK integrated across it, defect C)
+                    Real e = sources::next_source_jump_after<true>(pool, graph, t_prev);
+                    Real ej = sources::next_source_jump_after(pool, graph, t_prev);   // jumps only
                     for (Size q = 0; q < 4 * kMaxStepEvents && e < t; ++q) {
                         if (e >= t - snap) {
                             src_end_at = t;
                             src_end_read = e;
                         } else if (e >= t_prev + snap) {
-                            push_ev(e);
+                            push_ev(e, e == ej);
                         }
-                        e = sources::next_source_jump_after(pool, graph, e);
+                        if (e == ej) ej = sources::next_source_jump_after(pool, graph, ej);
+                        e = sources::next_source_jump_after<true>(pool, graph, e);
                     }
                     ev_overflow = ev_overflow || e < t - snap;
                 }
@@ -4416,6 +4427,12 @@ inline SimulationResult run_transient(
                     }
                 }
                 n_ev = m;
+                for (Size q = 0; q < n_ev; ++q) {
+                    ev_c[q] = true;
+                    for (Size j = 0; j < n_ev_h; ++j) {
+                        if (ev_h[j] >= ev_t[q] && ev_h[j] <= ev_s[q]) ev_c[q] = false;
+                    }
+                }
             }
             gate_t0 = gate_t;
             // V3 snapshots — taken regardless of whether
@@ -6148,7 +6165,7 @@ inline SimulationResult run_transient(
             if (restart_rule &&
                 (!stamped_known || !(mask_pre == stamped_mask) ||
                  (has_jump_sources &&
-                  (split ? sources::source_jump_in(pool, graph, t_prev - snap,
+                  (split ? sources::source_jump_in<true>(pool, graph, t_prev - snap,
                                                    t_prev + snap)
                          : sources::source_jump_in(pool, graph, t_prev, t))) ||
                  (has_b_jumps &&
@@ -6158,6 +6175,13 @@ inline SimulationResult run_transient(
                 rs_trig_t = t_prev;
                 // t = 0: a probed jump only; a resume seam is an event (D7)
                 rs_trig_ev = stamped_known && (t_prev != opts.t_start || resume_snap != nullptr);
+                // the split: a pulse ramp's corner alone is no time event (the state and the
+                // sources are continuous there)
+                if (split && rs_trig_ev && has_jump_sources && mask_pre == stamped_mask &&
+                    !sources::source_jump_in(pool, graph, t_prev - snap, t_prev + snap) &&
+                    !(has_b_jumps && b_jump_after(t_prev - snap) < t_prev + snap)) {
+                    rs_trig_ev = false;
+                }
                 rs_trig_dio = stamped_known && !has_jump_sources && !has_b_jumps &&
                               combine_masks(mask_pre, stamped_mask, diode_owned_ungated) == stamped_mask;
                 // without the split a built-in source / b_extra jump inside
@@ -6232,7 +6256,7 @@ inline SimulationResult run_transient(
                                             : rs_trig_t == t_prev ? rs_trig_loc
                                             : anchor_t == t_prev  ? Real{0}
                                                                   : kGamma * h,
-                                            i > 0 || (rs_trig_t == t_prev && rs_trig_ev));
+                                            i > 0 ? !ev_c[i - 1] : (rs_trig_t == t_prev && rs_trig_ev));
                             } else {
                                 if (i > 0 || h != opts.dt) {
                                     accumulate_b_extra(b, h);
