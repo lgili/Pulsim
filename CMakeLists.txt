@@ -397,7 +397,7 @@ endif()
 # `pulsim::sparse::SparseLuSolver` for parity testing and as the
 # baseline solver. No third-party sparse-LU dependency (neither KLU nor
 # anything else) is linked — see
-# `openspec/changes/replace-klu-with-pulsim-sparse-lu/` for the
+# `openspec/changes/archive/2026-11-30-replace-klu-with-pulsim-sparse-lu/` for the
 # architectural pivot rationale (2026-05-24).
 
 # yaml-cpp - YAML parser

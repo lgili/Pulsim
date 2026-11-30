@@ -20,8 +20,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed: the first `res.i` of a PWL diode is about twice as fast
 
 The diode's commutation-rule check read the run's voltage envelope (a
-copy of every solved row) for every result; it is needed only for an OFF
-stamp at a commutation landing and is now read there. First
+copy of every solved row) for every result; it is needed only at a
+commutation landing, which a pwl run without event-iteration breaches
+does not have, and is now computed only when the run has one. First
 `res.i('D1')` on a pwl buck: 10k rows 0.33 → 0.17 ms, 100k 2.98 →
 1.40 ms, 1M 31.2 → 13.2 ms. Every current, verdict and warning is
 unchanged (bit-identical arrays).

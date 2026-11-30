@@ -418,7 +418,9 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
     # 25 held samples) and v/v_env <= 0.17 (a source stepping 2.9 V
     # across V_th); that shoot-through sits at |i|/i_env ~ 950.
     n_nodes = int(getattr(getattr(builder, "graph", None), "num_nodes", 0))
-    v_env = None   # read on first use: only an OFF landing needs it (1.2 ms at 100k rows)
+    # read only when the run has a landing (1.2 ms at 100k rows; pwl has none)
+    v_env = float(np.abs(states[rest][:, :n_nodes]).max()) \
+        if n_nodes and rest.any() and landing.any() else 0.0
     engine = getattr(result, "engine_used", "?")
     try:
         ref = weakref.ref(result)
@@ -499,14 +501,7 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
             # stamp holds no more forward voltage than any node reaches.
             # An ON landing's exemption decides a verdict only where it is
             # reverse-biased (on_rev below): the envelope is read there alone.
-            off_land = landing & ~closed
-            if off_land.any():
-                if v_env is None:
-                    v_env = float(np.abs(states[rest][:, :n_nodes]).max()) \
-                        if n_nodes and rest.any() else 0.0
-                exempt = unsolved | (off_land & (v <= v_env))
-            else:
-                exempt = unsolved.copy()
+            exempt = unsolved | (landing & ~closed & (v <= v_env))
             need = landing & closed & (v - V_f < -1e-3)
             if need.any():
                 exempt |= _on_landings_in_envelope(tr, need, rest, states, times)
