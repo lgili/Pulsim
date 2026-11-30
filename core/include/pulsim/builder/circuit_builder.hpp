@@ -3220,6 +3220,16 @@ public:
         return aliases_;
     }
 
+    /// add-probes-and-recorders 7.4: probes declared on the circuit, in
+    /// declaration order (they travel with clone / ir::Circuit / to_yaml).
+    /// Stored as given: the caller validates (record::declare_probe).
+    void declare_probe(std::string name) {
+        if (std::find(probes_.begin(), probes_.end(), name) == probes_.end()) {
+            probes_.push_back(std::move(name));
+        }
+    }
+    [[nodiscard]] const std::vector<std::string>& probes() const noexcept { return probes_; }
+
 private:
     /// The composite builders' body / freewheeling-diode drop.
     CircuitBuilder& add_gated_(std::string_view fn, std::string_view name,
@@ -3847,6 +3857,7 @@ private:
     // Alias storage. Mutable through `set_alias`; consulted by the
     // canonical lookups (`node_id_of`, `branch_id_of`).
     std::unordered_map<std::string, AliasTarget> aliases_;
+    std::vector<std::string> probes_;   // declared probes (7.4)
     // add-power-mosfet-datasheet-device: channel branch id -> composite.
     std::unordered_map<Index, models::PowerMosfet::Record> power_mosfets_;
     std::vector<CompositeRecord> composites_;

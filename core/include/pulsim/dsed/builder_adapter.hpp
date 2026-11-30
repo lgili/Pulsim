@@ -60,6 +60,7 @@
 #include <numbers>
 #include <functional>
 #include <limits>
+#include <map>
 #include <stdexcept>
 #include <cctype>
 #include <string>
@@ -135,6 +136,10 @@ public:
         DenseMatrix energy_weight;
         std::vector<std::string> constraint_devices;
         std::vector<std::string> state_labels;
+        // add-complementarity-mode-selection D10 (DECISIONS F14): the mode's
+        // gauge islands; the recovery map pins each at one node (v = 0),
+        // gauge_centre_ moves it to the centre of its OFF diodes' interval
+        std::vector<pwl::GaugeIsland> gauges;
     };
 
     /// One impulsive re-initialisation at a mode entry (dependent
@@ -170,6 +175,7 @@ public:
           has_dynamic_sources_{detect_dynamic_sources_()},
           has_sine_sources_{detect_sine_()} {
         collect_pwl_sources_();
+        cache_.enable_gauge_islands();
         // The LTI extraction drops Newton devices; refuse them here so
         // every caller (not only simulate()) gets the typed refusal.
         require_supported(graph, pool, pwl::Engine::Dsed, loss_port);
@@ -278,6 +284,11 @@ public:
                                            Real left_by = Real{0}) const {
         ensure_current_resolved_();
         const LTIEntry& e = *current_entry_;
+        if (!e.gauges.empty()) {   // a node's potential may depend on the island's centre
+            Vector full(e.recover_from_state.rows());
+            recover_full_into(t, x, full, left_by);
+            return (from >= 0 ? full[from] : Real{0}) - (to >= 0 ? full[to] : Real{0});
+        }
         const Vector* b_extra =
             has_dynamic_sources_ ? &build_time_varying_b_extra_(t, left_by) : nullptr;
         auto node_v = [&](Index n) -> Real {
@@ -1254,7 +1265,24 @@ public:
             out.noalias() += e.recover_from_b *
                              build_time_varying_b_extra_(t, left_by);
         }
+        if (!e.gauges.empty()) gauge_centre_(e, out);
     }
+
+    /// `m` has a gauge island (D10, DECISIONS F14).
+    /// A query: a mask the structural pass refuses has none (the caller's own
+    /// path meets that refusal where it did before).
+    [[nodiscard]] bool mask_has_gauge(const MaskT& m) const {
+        try {
+            return !cache_.gauge_islands(m).empty();
+        } catch (const UnsupportedError&) {
+            return false;
+        }
+    }
+
+    /// Mode string -> island node names, for every mode of the run that had
+    /// a gauge island (diagnostics['gauge_nodes']).
+    [[nodiscard]] const std::map<std::string, std::vector<std::string>>&
+    gauge_nodes() const noexcept { return gauge_nodes_; }
 
     /// One row per visited mask: the propagator tier, κ₂ and the
     /// reason for any tier other than 1 (D10).
@@ -1323,6 +1351,7 @@ public:
             full += e.recover_from_b *
                     build_time_varying_b_extra_(t);
         }
+        if (!e.gauges.empty()) gauge_centre_(e, full);
         return full;
     }
 
@@ -1870,6 +1899,7 @@ public:
         if (has_dynamic_sources_) {
             xf += e.recover_from_b * build_time_varying_b_extra_(t);
         }
+        if (!e.gauges.empty()) refuse_gauge_port_(current_mask_);
         diode_port_problem_full(mask, t, xf, h, ports, Z, u);
     }
 
@@ -1887,6 +1917,7 @@ public:
         const MaskT& mask, Real t, const Vector& xf, Real h,
         const std::vector<std::pair<Index, Index>>& ports, DenseMatrix& Z,
         Vector& u) const {
+        if (!cache_.gauge_islands(mask).empty()) refuse_gauge_port_(mask);
         auto it = port_gb_.find(mask);
         if (it == port_gb_.end()) {
             sparse::Matrix G, C;
@@ -2159,6 +2190,26 @@ private:
     /// events/islands.hpp).
     mutable std::unordered_map<MaskT, std::vector<events::Island>> port_islands_;
 
+    template <class V>
+    void gauge_centre_(const LTIEntry& e, V& xf) const {
+        for (const auto& g : e.gauges) {
+            const Real d = pwl::gauge_centre_shift(g, xf);
+            for (const Index v : g.nodes) xf[v] += d;
+        }
+    }
+
+    // shortcut: the LCP's port problem in a gauge mode needs the island's KCL on
+    // the port currents (their sum into the island is 0); not built, refused by name.
+    [[noreturn]] void refuse_gauge_port_(const MaskT& mask) const {
+        throw UnsupportedError(
+            "dsed", "floating_node", "", "Diode",
+            "engine 'dsed': mode " + mask.to_string() + " has a gauge island (nodes with no "
+            "path to ground behind OFF ideal diodes) and the diode law is posed as an LCP on it "
+            "(mode_selection='lcp' / 'shadow', or a settle that hands its decision to the LCP, "
+            "e.g. a candidate mode refused as a capacitor loop through a source): the port "
+            "problem of a gauge mode is not built. Give the diodes R_on > 0 or one g_off > 0.");
+    }
+
     /// `solve_at` of the port problem. Its factor numerically singular on a
     /// floating island is the bound of DECISIONS #27 exceeded (the
     /// cancellation on the island's pivot is above the tie tolerance): the
@@ -2303,6 +2354,15 @@ private:
             entry.energy_weight = std::move(lti.energy_weight);
             entry.constraint_devices = std::move(lti.constraint_devices);
             entry.state_labels = std::move(lti.state_labels);
+            entry.gauges = cache_.gauge_islands(current_mask_);
+            if (!entry.gauges.empty()) {
+                auto& names = gauge_nodes_[current_mask_.to_string()];
+                for (const auto& g : entry.gauges)
+                    for (const Index v : g.nodes) {
+                        const auto& nm = graph_.node(v).name;
+                        names.push_back(nm.empty() ? "n" + std::to_string(v) : std::string(nm));
+                    }
+            }
             // The exact stepper's eigendecomposition is built
             // LAZILY, on the first exact_advance_state call —
             // measured at N = 400 states it is 252 ms of the
@@ -2321,6 +2381,7 @@ private:
 
     const topology::Graph&    graph_;
     const pwl::DevicePool&    pool_;
+    mutable std::map<std::string, std::vector<std::string>> gauge_nodes_;
     // after graph_ / pool_: its initializer reads them
     mutable step::SourceAccumulator src_acc_{pool_, graph_};
     pwl::PwlStateSpaceCache&  cache_;

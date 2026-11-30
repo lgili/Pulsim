@@ -126,6 +126,8 @@ def install(builder_cls) -> None:
     """
     # _resolve_alias bridges to the builder's (C++) `aliases()`.
     builder_cls._resolve_alias = _resolve_alias_native  # type: ignore[attr-defined]
+    from ._probes import add_probe
+    builder_cls.add_probe = add_probe  # type: ignore[attr-defined]
     native = getattr(builder_cls, "add_nonlinear_diode", None)
     if native is not None and not getattr(native, "_retired", False):
         builder_cls.add_nonlinear_diode = _retired_nonlinear_diode(native)  # type: ignore[attr-defined]

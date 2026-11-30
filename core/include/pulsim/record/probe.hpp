@@ -440,4 +440,16 @@ private:
     std::vector<Entry> entries_;
 };
 
+/// add-probes-and-recorders 7.4: declare `name` on the circuit (`B`:
+/// builder::CircuitBuilder) after resolving it against the devices it has
+/// now; a name the grammar or the circuit rejects throws ProbeNameError
+/// and declares nothing. Returns the stored (blank-free) name.
+template <class B>
+std::string declare_probe(B& builder, std::string_view name) {
+    const ProbeDecl d = ProbeSet::parse(name);
+    (void)ProbeSet::compile(builder, std::span<const ProbeDecl>{&d, 1});
+    builder.declare_probe(d.name);
+    return d.name;
+}
+
 }  // namespace pulsim::record
