@@ -115,3 +115,66 @@ def test_res_v_is_a_signal_on_non_uniform_grids_only(eng):
                                         rel=1e-12)
         with pytest.warns(GridWarning):
             v.mean()
+
+
+@pytest.mark.parametrize("eng", ["trbdf2", "exact"])
+def test_a_result_read_through_res_v_is_released(eng):
+    """The grid memo held ``res.times`` (a view whose base is the result) on the result: a cycle
+    the collector cannot see (ndarray is not GC-tracked), so every result read through res.v
+    stayed alive with its C++ data and its run's circuit copy. The output-rule referee reads
+    each of its ~6600 reference windows that way: boost_pfc_open_loop grew ~2 MB per window
+    (killed at 3 GB). Bound: after any number of windows, at most the last one is alive and the
+    traced memory past the first window is under one window's arrays (a leak is N windows)."""
+    import gc
+    import tracemalloc
+
+    def alive():
+        gc.collect()
+        return sum(type(o) is p.SimulationResult for o in gc.get_objects())
+
+    b, fn = _buck()
+    n0 = alive()
+    tracemalloc.start()
+    try:
+        base = size = snap = None
+        for k in range(30):
+            res = p.simulate(b, t_end=2e-5 * (k + 1), engine=eng, switch_fn=fn,
+                             **({"resume_from": snap} if snap is not None else {}))
+            snap = res.final_snapshot   # keeps its result alive (reference_internal) until replaced
+            res.v("vout")
+            if k == 0:
+                size = np.asarray(res.states).nbytes + np.asarray(res.times).nbytes
+            del res
+            if k == 1:
+                base = tracemalloc.get_traced_memory()[0]
+        grown = tracemalloc.get_traced_memory()[0] - base
+    finally:
+        tracemalloc.stop()
+    del snap
+    assert alive() == n0
+    assert grown < max(size, 64 * 1024), (grown, size)
+
+
+@pytest.mark.parametrize("eng", ["pwl", "trbdf2", "exact"])
+def test_a_branch_form_diode_read_through_res_i_is_released(eng):
+    """The same cycle through the diode-state cache: an ideal branch-form diode's trace held a
+    view of res.states (base: the result) on the result. Its current is a copy now."""
+    import gc
+
+    def alive():
+        gc.collect()
+        return sum(type(o) is p.SimulationResult for o in gc.get_objects())
+
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 24.0)
+    b.add_mosfet("Q1", "vin", "sw")
+    b.add_diode("D1", "gnd", "sw", form="branch", R_on=0.0, g_off=0.0)
+    b.add_inductor("L", "sw", "vout", 100e-6)
+    b.add_capacitor("C", "vout", "gnd", 47e-6)
+    b.add_resistor("RL", "vout", "gnd", 10.0)
+    fn = p.make_pwm_switch_fn(100e3, 0.5, b.switch_index_of("Q1"), b.graph.num_switches)
+    n0 = alive()
+    res = p.simulate(b, 1e-4, engine=eng, switch_fn=fn, **({"dt": 1e-7} if eng == "pwl" else {}))
+    assert np.isfinite(np.asarray(res.i("D1"))).all()
+    del res
+    assert alive() == n0
