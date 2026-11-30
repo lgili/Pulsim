@@ -385,8 +385,11 @@ Verified locally on macOS 26.5 / AppleClang 17.0.0:
       → main from Draft to Ready for Review. (Reconciled 2026-11:
       merged as PR #34 on 2026-05-24; no KLU include or call is left
       in `core/`.)
-- [ ] 6.10 Post-merge: archive the change to
+- [x] 6.10 Post-merge: archive the change to
       `openspec/changes/archive/2026-05-24-replace-klu-with-pulsim-sparse-lu/`.
+      (Done 2026-11-30 as `archive/2026-11-30-replace-klu-with-pulsim-sparse-lu/`, the CLI's date;
+      decided by the owner's delegate 2026-11-30; the open `add-generalised-path-refactor` delta was
+      rebased onto the new base text of "Single-Bit Gray-Code Partial Refactorization" in the same pass.)
 
 ## Out of scope (future proposals)
 
