@@ -107,8 +107,9 @@ struct ModeReport {
     Size capped = 0;               ///< tie passes shortened to the mode's next event (#24)
     Size unfixed = 0, enumerations = 0, nonunique_modes = 0, released = 0;
     Size shorted_held = 0, shorted_released = 0;   ///< ideal ports shorted by a loop (#34)
-    Size settle_rounds_total = 0;  ///< 'lcp': 0 (the settle never runs)
-    Size mask_cycles = 0;          ///< 'lcp': 0
+    Size gauge_released = 0;       ///< ON ports that only pinned a gauge island, released (F9)
+    Size settle_rounds_total = 0;  ///< 'lcp': 0 on pwl / dsed; trbdf2: its cascades' flipping rounds (settle-first)
+    Size mask_cycles = 0;          ///< 'lcp': 0 on pwl; trbdf2 ('lcp' / 'shadow'): chatter-guard give-ups
     Size inconsistent = 0;         ///< 'lcp': selected modes the site's solve violates (D6 step 4)
     Size port_solves = 0;
     Size port_matrices = 0;        ///< port matrices Z built (one per (mask, dt); reused after)
@@ -347,6 +348,12 @@ public:
     /// pre-edge solve, the slots the post-edge ones. The fixed engine
     /// refuses to resume from it (it rings and fails at the next edge).
     bool post_edge_derivatives = false;
+    /// With post_edge_derivatives: the device state before the slots moved
+    /// (dev_state's layout), from which a resume reads its row 0, the
+    /// left-limit row at `t` (DECISIONS #68). Empty: none, or a snapshot
+    /// without it (pickle field 20's third value): row 0 then reads the
+    /// post-edge slots, as before.
+    std::vector<Real> pre_edge_dev_state;
     /// Restart steps still owed (discontinuity_restart): the rule takes
     /// the step of a discontinuity and the next two as SDIRK(2,2)
     /// steps, so a run stopped inside that window resumes it. 0 = none.

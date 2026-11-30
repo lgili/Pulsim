@@ -56,7 +56,6 @@ import numpy as np
 from . import _diode_state
 from . import _result_views as _views
 from . import losses as _losses
-from ._builder_ergonomics import shockley_params as _shockley_params
 
 
 __all__ = [
@@ -656,7 +655,8 @@ def _with_step_starts(times: np.ndarray, p: np.ndarray,
 # The kinds device_thermal_summary reconstructs a P_cond(t) for.
 _THERMAL_KINDS = frozenset((
     "resistor", "inductor", "switch", "diode", "shockley_diode",
-    "mosfet_level1", "igbt_level1", "nonlinear_diode"))
+    "mosfet_level1", "igbt_level1", "nonlinear_diode", "lauritzen_diode",
+    "nonlinear_capacitor"))
 
 
 def device_thermal_summary(
@@ -971,16 +971,7 @@ def device_thermal_summary(
             # rise comes from P_core_avg above.
             P_cond_t = np.zeros_like(times)
             P_start_t = P_cond_t
-        elif kind == "shockley_diode":
-            prm = _shockley_params(builder, name)
-            from_id, to_id = desc["nodes"]
-            v_D = (_views.node_voltage_trace(states, int(from_id))
-                   - _views.node_voltage_trace(states, int(to_id)))
-            v_D_s = (_views.node_voltage_trace(states_s, int(from_id))
-                     - _views.node_voltage_trace(states_s, int(to_id)))
-            P_cond_t = v_D * _diode_state.shockley_current(v_D, prm)
-            P_start_t = v_D_s * _diode_state.shockley_current(v_D_s, prm)
-        elif kind in ("mosfet_level1", "igbt_level1", "nonlinear_diode"):
+        elif kind in ("mosfet_level1", "igbt_level1", "nonlinear_diode", "shockley_diode"):
             # the kernel's device law at each state, as device_loss_summary
             from . import _pulsim as _kmod
             from_id, to_id = desc["nodes"]
@@ -992,8 +983,18 @@ def device_thermal_summary(
                    - _views.node_voltage_trace(states, int(to_id)))
             v_D_s = (_views.node_voltage_trace(states_s, int(from_id))
                      - _views.node_voltage_trace(states_s, int(to_id)))
+            if rd is None:   # an IGBT with a tail: the kernel table's current, as the summary
+                rd = rd_s = (np.asarray(result.i(name), float),)
             P_cond_t = v_D * np.asarray(rd[0], float)
             P_start_t = v_D_s * np.asarray(rd_s[0], float)
+        elif kind in ("lauritzen_diode", "nonlinear_capacitor"):
+            # 9.2: the kernel table's committed current (the summary's i); continuous
+            from_id, to_id = desc["nodes"]
+            i_D = np.asarray(result.i(name), float)
+            P_cond_t = (_views.node_voltage_trace(states, int(from_id))
+                        - _views.node_voltage_trace(states, int(to_id))) * i_D
+            P_start_t = (_views.node_voltage_trace(states_s, int(from_id))
+                         - _views.node_voltage_trace(states_s, int(to_id))) * i_D
         elif kind == "diode":
             params = desc["params"]
             g_on, g_off = float(params["g_on"]), float(params["g_off"])

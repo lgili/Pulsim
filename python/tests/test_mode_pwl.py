@@ -156,18 +156,17 @@ def _ulps(v, k):
 @pytest.mark.parametrize("form", ["conductance", "branch"])
 @pytest.mark.parametrize("mode", [{}, {"mode_selection": "auto"}], ids=["settle", "auto"])
 @pytest.mark.parametrize("fam", ["bridge1_vf0", "bridge3_cfilter"])
-def test_restart_rule_alone_last_bit_sweep_gives_one_bridge_voltage(fam, mode, form, request):
+def test_restart_rule_alone_last_bit_sweep_gives_one_bridge_voltage(fam, mode, form):
     """Under the restart rule alone a last-bit move of C, R or the source amplitude flipped two
     decisions at a located turn-off (the single-phase bridge moved 1.54e-5 V): piece 1's forcing
     counted its settle solves (2 or 3, itself decided by +-1e-14 V law voltages), and piece 2's
     backward-Euler re-take broke a second tie. The sweep must give one answer to round-off growth:
     one ulp of |p - n| per step over the run, n * eps * max|w| (8.9e-11 V; 2.5e-11 V measured).
     Under mode_selection='auto' the LCP turned off one diode of the pair or both at round-off and
-    the cut located D2 alone or both (1.53e-5 V); now 2.3e-11 V, either device form."""
-    if fam == "bridge1_vf0" and form == "branch" and not mode:
-        # measured 2026-11-29: the settle with branch-form diodes moves 4.55e-5 V over the sweep,
-        # the number of cuts itself (5-8) changing with the last bit; not diagnosed
-        request.applymarker(pytest.mark.xfail(strict=False, reason="branch-form settle: cut count decided at round-off"))
+    the cut located D2 alone or both (1.53e-5 V); now 2.3e-11 V, either device form. With
+    branch-form diodes and the default selection the diode left ON at leak level holding the
+    floating rail (+-1e-12 A) decided extra cuts, mask cycles and the re-take on its sign
+    (4.55e-5 V, 5-8 cuts); it is now held inside the noise band (2.35e-11 V, 4 cuts)."""
     f = B.FAMILIES[fam]
 
     def run(kind, k):
@@ -199,6 +198,24 @@ def test_lcp_banded_dcm_buck_equals_the_default():
         r1 = _sim(b, 400 * T, T / 200, fn, mode_selection="lcp", **kw)
         assert np.max(np.abs(np.asarray(r0.states) - np.asarray(r1.states))) <= 1e-9
         assert r1.diagnostics["mode_selection"]["settle_rounds_total"] == 0
+
+
+def test_lcp_hysteresis_half_wave_rectifier_on_pwl():
+    """6.4: V_th = 0.5 V, V_f = 0: the LCP holds the diode OFF inside the band and releases it at
+    V_th (25 releases in 0.04 s at dt = 1e-5); the run equals the default settle's."""
+    def make():
+        b = p.CircuitBuilder()
+        b.add_sine_voltage_source("V", "in", "gnd", 0.0, 10.0, 50.0)
+        b.add_diode("D", "in", "out", GON, GOFF, 0.5)
+        b.add_resistor("R", "out", "gnd", 100.0)
+        b.add_capacitor("C", "out", "gnd", 100e-6)
+        return b
+    r0 = p.simulate(make(), t_end=0.04, engine="pwl", dt=1e-5)
+    r1 = p.simulate(make(), t_end=0.04, engine="pwl", dt=1e-5, mode_selection="lcp")
+    ms = r1.diagnostics["mode_selection"]
+    assert ms["hysteresis_released"] > 0 and ms["inconsistent"] == 0 and ms["errors"] == 0
+    assert ms["settle_rounds_total"] == 0 and ms["mask_cycles"] == 0
+    assert np.max(np.abs(np.asarray(r1.states) - np.asarray(r0.states))) <= 1e-9
 
 
 # The dsed 'lcp' list (task 6.2) on pwl with the event split, at the converters' T/200 and the

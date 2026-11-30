@@ -297,7 +297,33 @@ one step:
   `add_ideal_switch` are supported) and falls back to `"legacy"` otherwise,
   recording the choice and reason in `res.diagnostics["mode_selection_auto"]`.
   (On `trbdf2`, explicit `mode_selection="lcp"` runs; `mode_selection="auto"`
-  currently logs fallback to `"legacy"`.)
+  currently logs fallback to `"legacy"`. Under `"lcp"` on `trbdf2` each event
+  instant is one probe and one complementarity problem: no cascade round flips
+  a bit by sign. A settle by sign runs only as a counted fallback when the
+  selected mode fails its own probe (`inconsistent`) or its solve is singular
+  (`errors`); `settle_rounds_total` counts that fallback's flips and
+  `mask_cycles` the instants where the chatter guard gave up (also under
+  `"shadow"`).)
+- **Consistency check resolution (`"lcp"`).** The check that a selected mode
+  obeys each diode's law on its own solve allows an ON diode a reverse current
+  of `1e-9` of the circuit's current scale. Under `"lcp"` (and `"auto"` where it
+  resolves to it) a reading past that limit is judged again against the solve's
+  own round-off: `eps · (J⁻¹·(|J|·|x| + |b|) + |x|)` read through the diode
+  (times `g_on`, or its branch current). A reading inside it is not a violation.
+  On nanosecond probes of a stiff C filter that resolution is about 1e-6 A,
+  well above the fixed limit. The default guard and `"shadow"` keep the fixed
+  limit.
+- **Gauge convention (`"lcp"`, conductance form).** A node held only by OFF
+  devices has a potential that the leaks alone set, its *gauge*. The selector
+  does not keep a diode ON just to pin such a potential. A diode left ON is
+  released when, without it, its terminal is on an island linked to the rest
+  only by leaks (OFF devices, resistors at or below the largest `g_off`) and
+  the mode without it passes the consistency check. The island's potential is
+  then the one its leak divider sets; with equal `g_off` that is the centre of
+  the interval the OFF diodes allow. This runs on `pwl`, `trbdf2` and `dsed`.
+  Ideal diodes (`g_off = 0`) are not covered yet: a node held only by OFF
+  ideal diodes is refused by name (`floating_node`). `"auto"` resolves to
+  `"lcp"` on `pwl`, so it applies there too.
 - **`mode_selection="shadow"`**: runs the legacy settle untouched and evaluates
   the LCP alongside it (`res.diagnostics["mode_shadow"]`).
 

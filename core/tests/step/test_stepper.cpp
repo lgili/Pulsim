@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "pulsim/solver/step/outer_loop.hpp"
 #include "pulsim/solver/step/stepper.hpp"
 
 using pulsim::Real;
@@ -374,4 +375,42 @@ TEST_CASE("Stepper, deciding body: a rejected attempt restarts at poll, End stop
         "poll", "begin", "clamp", "take"};                               // End
     CHECK(log == want);
     CHECK(t == 0.25);
+}
+
+TEST_CASE("Outer loop: an instant is armed for the attempt after the one that reached it",
+          "[step][stepper]") {
+    // 14.1 slice S1 (DECISIONS 29): step::run_segments over the deciding
+    // body. Steps of 0.25 to t_end = 1, an instant at 0.5: armed at the
+    // run's start and for the attempt after the one that reached 0.5,
+    // and the instant runs inside begin, after poll.
+    std::vector<std::string> log;
+    Real t = 0, t_end = 1;
+    pulsim::step::LteController mem;
+    mem.h = 0.25;
+    bool armed = false;
+    Real next_instant = 0.5;
+    auto live = [&] { return t < t_end; };
+    auto poll = [&] { log.push_back("poll"); return true; };
+    auto begin = [&] {
+        if (armed) {
+            armed = false;
+            log.push_back("instant");
+            if (t >= next_instant) next_instant = 2;
+        }
+    };
+    auto clamp = [&] { return mem.h; };
+    auto ok = [&] { return step::Verdict::Accept; };
+    auto commit = [&] { t += mem.h; };
+    auto on_step = [&] { log.push_back("step"); };
+    auto body = step::phase_body(poll, begin, clamp, ok, ok, ok, commit, on_step);
+    step::BodyClock clock{live, mem, t, t_end};
+    auto at_instant = [&] { return t >= next_instant; };
+    auto arm = [&] { armed = true; };
+    CHECK(step::run_segments<step::TrBdf2>(clock, body, at_instant, arm)
+          == step::StepStatus::Done);
+    const std::vector<std::string> want{
+        "poll", "instant", "step", "poll", "step",
+        "poll", "instant", "step", "poll", "step"};
+    CHECK(log == want);
+    CHECK(next_instant == 2);
 }

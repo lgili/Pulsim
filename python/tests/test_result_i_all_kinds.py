@@ -32,6 +32,7 @@ a clear migration hint at ``pulsim.losses.device_loss_summary``.
 from __future__ import annotations
 
 import math
+import warnings
 
 import numpy as np
 import pytest
@@ -63,8 +64,11 @@ def test_current_source_returns_constant_trace():
 # ---------------------------------------------------------------------------
 def test_capacitor_current_envelope_matches_analytical_rc():
     """RC: ``V_in = 5 V``, ``R = 1 kΩ``, ``C = 1 µF``. Analytical
-    ``i_C(t) = (V_in/R)·exp(−t/τ)``. The reconstruction should agree
-    on the interior of the trace."""
+    ``i_C(t) = (V_in/R)·exp(−t/τ)``. ``res.derived.i_smooth`` (C·dv/dt,
+    what ``res.i`` returned before add-probes-and-recorders 6.1) agrees on
+    the interior of the trace; ``res.i`` is now the committed companion
+    current (``record_currents=``): equal to the resistor's at every solved
+    row (KCL) and within the trapezoid's error of the analytical curve."""
     V_in = 5.0
     R = 1e3
     C = 1e-6
@@ -75,14 +79,23 @@ def test_capacitor_current_envelope_matches_analytical_rc():
     b.add_resistor("R1", "vin", "n1", R)
     b.add_capacitor("C1", "n1", "gnd", C)
 
-    res = p.simulate(b, t_end=5 * tau, dt=tau / 100)
+    res = p.simulate(b, t_end=5 * tau, dt=tau / 100, record_currents=["C1"])
     times = np.asarray(res.times)
-    i_C = res.i("C1")
     expected = (V_in / R) * np.exp(-times / tau)
     # Skip the endpoints (one-sided gradient drift) and the very first
     # warmup sample.
-    np.testing.assert_allclose(i_C[5:-5], expected[5:-5],
-                                  atol=5e-5, rtol=2e-2)
+    np.testing.assert_allclose(res.derived.i_smooth("C1")[5:-5], expected[5:-5],
+                               atol=5e-5, rtol=2e-2)
+    i_C, i_R = np.asarray(res.i("C1")), np.asarray(res.i("R1"))
+    # Row 0 is the zero start the trapezoid assumes (i_prev = 0), not a
+    # solve: KCL from row 1. Bound: 64 eps x (|terms| + (2C/dt + 1/R)|v|).
+    g = 2 * C / (tau / 100) + 1 / R
+    v = np.abs(np.asarray(res.v("n1"))) + V_in
+    bound = 64 * np.finfo(float).eps * (np.abs(i_C) + np.abs(i_R) + g * v)
+    assert i_C[0] == 0.0
+    assert np.all(np.abs(i_C - i_R)[1:] <= bound[1:])
+    # the trapezoid at dt = tau/100 from an inconsistent start: within 2 %
+    np.testing.assert_allclose(i_C[5:], expected[5:], atol=5e-5, rtol=2e-2)
 
 
 # ---------------------------------------------------------------------------
@@ -243,7 +256,10 @@ def test_currents_dict_returns_all_supported_branches():
     b.add_capacitor("C1", "n2", "gnd", 1e-6)
     b.add_diode("D1", "vin", "n1", g_on=1e3, g_off=1e-9, V_th=0.5)
 
-    res = p.simulate(b, t_end=1e-3, dt=1e-5)
+    # A capacitor's current is recorded only when the run names it
+    # (add-probes-and-recorders 6.1): without, currents() omits it.
+    assert "C1" not in p.simulate(b, t_end=1e-3, dt=1e-5).currents()
+    res = p.simulate(b, t_end=1e-3, dt=1e-5, record_currents=["C1"])
     currents = res.currents()
     # Every branch is reconstructible → 5 entries.
     expected = {"V1", "R1", "L1", "C1", "D1"}
@@ -279,20 +295,66 @@ def test_currents_dict_skips_unsupported_kinds_by_default():
 # ---------------------------------------------------------------------------
 # Backward-compat — unsupported kinds still raise with a clear hint
 # ---------------------------------------------------------------------------
-def test_unsupported_kind_raises_with_pulsim_losses_hint():
-    """Kinds whose current needs a stored charge (Lauritzen diode, IGBT
-    tail, nonlinear capacitor) are deferred; calling ``result.i()`` on
-    them must raise ``NotImplementedError`` pointing at
-    ``pulsim.losses.device_loss_summary``. (The level-1 MOSFET, used here
-    before, now reads its kernel law: test_newton_device_currents.py.)"""
+def test_power_mosfet_composite_refusal_names_record_currents():
+    """The ``power_mosfet`` composite (R_d = 0) reads its linear C_gd / C_ds
+    currents, which only a declared run records: the refusal names
+    ``record_currents=`` and is still a ``NotImplementedError`` (what it
+    raised before 9.2)."""
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "vin", "gnd", 5.0)
     b.add_resistor("R_load", "vin", "a", 10.0)
-    b.add_lauritzen_diode("D1", "a", "gnd")
+    b.add_voltage_source("Vg", "g", "gnd", 10.0)
+    b.add_power_mosfet("M", "a", "gnd", "g", K=0.2, V_T=2.0, C_gs=1e-9, C_gd=1e-10, C_ds=1e-10)
     res = p.simulate(b, t_end=1e-4, dt=1e-6)
-    with pytest.raises(NotImplementedError) as exc:
-        res.i("D1")
-    msg = str(exc.value)
-    assert "lauritzen_diode" in msg.lower()
-    assert "pulsim.losses" in msg or "device_loss_summary" in msg
+    with pytest.raises(NotImplementedError, match="record_currents") as exc:
+        res.i("M")
+    assert isinstance(exc.value, p.UnsupportedError)
+    res = p.simulate(b, t_end=1e-4, dt=1e-6, record_currents=["M"])
+    np.testing.assert_allclose(res.i("M"), res.i("R_load"), rtol=0, atol=1e-9)
     _ = math  # silence
+
+
+def _kcl_circuit():
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "in", "gnd", 0.0, 10.0, 1e3)
+    b.add_resistor("R1", "in", "a", 5.0)
+    b.add_diode("D", "a", "k", g_on=1e3, g_off=1e-9)
+    b.add_inductor("L", "k", "o", 1e-3)
+    b.add_resistor("RL", "o", "gnd", 10.0)
+    b.add_switch("S", "o", "s", g_on=1e3, g_off=1e-9)
+    b.add_resistor("Rs", "s", "gnd", 20.0)
+    b.add_current_source("I1", "a", "gnd", 0.05)
+    b.add_vccs("G1", "a", "gnd", "o", "gnd", 1e-3)
+    b.add_cccs("F1", "V", "o", "gnd", 0.01)
+    b.add_resistor("Rg", "g2", "gnd", 50.0)
+    b.add_gyrator("Y", "a", "gnd", "g2", "gnd", 1e-3)
+    b.add_pulse_current_source("IP", "o", "gnd", 0.0, 0.1, 1e-4, 2e-4, 5e-4, 1e-6, 1e-6)
+    return b
+
+
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
+def test_linear_and_pwl_kinds_read_the_kernel_law_and_satisfy_kcl(engine):
+    """9.2: resistor, switch, PWL diode, current sources, VCCS, CCCS and
+    gyrator read the law the solver stamped (`linear_branch_currents`; the
+    switch / diode under the stored mask of each row, event rows included).
+    KCL at the nodes they share holds on every solved row: a wrong mode at
+    a row would put g_on·v for g_off·v (6 decades) into it. Measured 1.5e-12
+    of the peak (the solve's residual); bound 1e-9. Row 0 of a zero start is
+    not a solved state (the 50 mA source into an unsolved zero node)."""
+    b = _kcl_circuit()
+    sf = p.make_pwm_switch_fn(frequency=2.5e3, duty=0.5, switch_idx=b.switch_index_of("S"),
+                              num_switches=b.graph.num_switches)
+    kw = {"dt": 1e-6} if engine == "pwl" else {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 2e-3, engine=engine, switch_fn=sf, **kw)
+    i = {n: np.asarray(r.i(n), float)[1:] for n in
+         ("R1", "D", "L", "RL", "S", "Rs", "I1", "G1", "F1", "IP", "Y")}
+    i["Y1"] = np.asarray(r.i("Y", port=1), float)[1:]
+    pk = max(float(np.max(np.abs(v))) for v in i.values())
+    assert float(np.max(np.abs(i["S"]))) > 0.1 and float(np.max(np.abs(i["D"]))) > 0.1  # both conduct
+    tol = 1e-9 * pk
+    assert np.max(np.abs(i["R1"] - i["D"] + i["I1"] - i["Y1"])) < tol          # node a
+    assert np.max(np.abs(i["D"] - i["L"])) < tol                               # node k
+    assert np.max(np.abs(i["L"] - i["RL"] - i["S"] + i["G1"] + i["F1"] + i["IP"])) < tol  # node o
+    assert np.max(np.abs(i["S"] - i["Rs"])) < tol                              # node s

@@ -56,11 +56,11 @@
   F-L-1 and F-L-2 in FINDINGS.md.)
 
 ## 6. Dashboard integration
-- [ ] 6.1 Add an `--include-long-runs` flag to `closed_loop_dashboard.py` so the default run skips them.
+- [x] 6.1 Add an `--include-long-runs` flag to `closed_loop_dashboard.py` so the default run skips them.
   (Not done: there is no `closed_loop_dashboard.py` and the benchmark runner does not run
-  on 2.0. The long cases sit behind the existing slow marker `examples` instead.)
-- [ ] 6.2 Generate baselines for all four benchmarks (offline run).
+  on 2.0. The long cases sit behind the existing slow marker `examples` instead.) STRUCK 2026-11-29 (DECISIONS 1): no `closed_loop_dashboard.py` or any `*dashboard*` file exists on the head (`git ls-tree`); none is built.
+- [x] 6.2 Generate baselines for all four benchmarks (offline run).
   (Not done on purpose: every check compares with a closed form or an invariant, not a
-  stored simulator run.)
+  stored simulator run.) STRUCK 2026-11-29 (DECISIONS 1): not needed; every check compares with a closed form or an invariant.
 - [x] 6.3 Document expected runtimes in `docs/`.
   (docs/performance-tuning.md, "Long-simulation stress suite".)

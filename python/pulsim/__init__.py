@@ -221,7 +221,9 @@ from .periodic import (
     run_periodic_shooting,
 )
 from .stats import TimeStats, time_window, time_average, time_rms, steady_state_stats
-from ._recorders import Recorder, Recording
+from ._recorders import EventRows, Recorder, Recording
+from ._signal import GridWarning, Signal
+from ._signal import signal_of as _signal_of
 from ._result_views import with_event_limits
 from .kpi import (
     KpiGate,
@@ -688,6 +690,9 @@ __all__ = [
     "TimeStats",
     "time_window",
     "time_average",
+    "EventRows",
+    "GridWarning",
+    "Signal",
     "Recorder",
     "Recording",
     "time_rms",
@@ -1064,8 +1069,11 @@ def _result_v(self, name: str, t=None):
     t : int | slice | array-like, optional
         SAMPLE selection (an index into ``times``, not a time).
         ``None`` (default) returns the full per-sample trace as a
-        ``numpy.ndarray``. An ``int`` returns a scalar ``float``.
-        For the value at a time use
+        ``numpy.ndarray``; when the stored times are not a uniform
+        grid (trbdf2, the exact engine) a :class:`pulsim.Signal`, whose
+        ``.avg()`` / ``.rms()`` are time-weighted and whose ``.mean()``
+        / ``.std()`` warn (:class:`pulsim.GridWarning`). An ``int``
+        returns a scalar ``float``. For the value at a time use
         ``np.interp(t, res.times, res.v(name))``.
     """
     import numpy as _np
@@ -1108,7 +1116,7 @@ def _result_v(self, name: str, t=None):
         # node_id_of returns -1 for it, and states[:, -1] is the LAST
         # state column (a branch current), which this used to return.
         col = _np.zeros(states.shape[0], dtype=float)
-        return col if t is None else col[t]
+        return _signal_of(self, col) if t is None else col[t]
     # `states` is a READ-ONLY zero-copy view over the kernel buffer
     # (v2.0). A per-signal trace is small (one column), and v1.x
     # handed back a writable owned array here — so copy the column
@@ -1116,11 +1124,11 @@ def _result_v(self, name: str, t=None):
     # the whole run) into `res.v(...)`.
     col = _np.array(states[:, idx], dtype=float)
     if t is None:
-        return col
+        return _signal_of(self, col)   # 9.1: a Signal on a non-uniform grid
     return col[t]
 
 
-def _result_i(self, name: str, t=None, *, port=None):
+def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
     """Return the branch-current trace for ``name``.
 
     A row stored at an event is its LEFT limit (every engine): a plain
@@ -1150,7 +1158,9 @@ def _result_i(self, name: str, t=None, *, port=None):
     | ``sine_voltage_source``    | ditto                                   |
     | ``pulse_voltage_source``   | ditto                                   |
     | ``resistor``               | ``(V_from − V_to) / R_ohms``            |
-    | ``capacitor``              | ``C · d(V_from − V_to)/dt``             |
+    | ``capacitor``              | the committed companion current, with   |
+    |                            | ``record_currents=`` (refused without); |
+    |                            | ``C·dv/dt``: ``res.derived.i_smooth``   |
     | ``current_source``         | constant ``I`` from params              |
     | ``sine_current_source``,   | the source's value at each sample time  |
     | ``pulse_current_source``,  | (positive OUT of ``n_pos``, as for      |
@@ -1172,14 +1182,13 @@ def _result_i(self, name: str, t=None, *, port=None):
     | ``switch``                 | ``(V_from − V_to)·G`` where             |
     |                            | ``G = g_on`` when the recorded stamped  |
     |                            | mask bit is set, ``g_off`` otherwise    |
-    | ``shockley_diode``         | ``I_S·(exp(v_D/(n·V_T)) − 1)``          |
-    |                            | ``+ v_D·G_min`` (minus the mirrored     |
-    |                            | breakdown branch when ``BV > 0``): the  |
-    |                            | kernel's law, ``add_shockley_diode``    |
-    |                            | parameters                              |
     | ``mosfet_level1``,         | the kernel's device law at each stored  |
     | ``igbt_level1`` (no tail), | state (``static_device_readings``):     |
-    | ``nonlinear_diode``        | drain / collector / anode current       |
+    | ``nonlinear_diode``,       | drain / collector / anode current       |
+    | ``shockley_diode``         |                                         |
+    | ``lauritzen_diode``,       | the kernel's pin current recorded at    |
+    | ``nonlinear_capacitor``,   | each stored row (law at the committed   |
+    | ``igbt_level1`` + tail     | charge, plus the committed dq/dt)       |
     +----------------------------+-----------------------------------------+
 
     Sentinel handling. Pulsim uses ``node_id = −1`` for the
@@ -1206,16 +1215,18 @@ def _result_i(self, name: str, t=None, *, port=None):
     ``result._switch_fn = your_switch_fn`` for a switch, and then the
     switch_fn is re-evaluated with a warning.
 
-    ``mosfet_level1``, ``igbt_level1`` (without a tail) and
-    ``nonlinear_diode`` read the kernel's device law at each stored
-    state; a ``saturable_inductor`` is its own branch-current column.
-    Not yet supported: ``lauritzen_diode``, ``nonlinear_capacitor`` and
-    an IGBT with a tail (their current needs a stored charge the states
-    do not give the law), and the ``power_mosfet`` composite. Calls on
-    those kinds raise
-    :class:`NotImplementedError` with the recipe that works: a small
-    series resistor (1 mOhm) whose ``res.i()`` is the device current.
-    ``device_loss_summary`` does not report them either.
+    The static Newton kinds read the kernel's device law at each stored
+    state; a ``saturable_inductor`` is its own branch-current column. A
+    ``lauritzen_diode``, ``nonlinear_capacitor`` or IGBT with a tail needs
+    a stored charge the states do not hold: the kernel records its pin
+    currents and power at every stored row (``engine='pwl'`` / ``'trbdf2'``,
+    also ``res.device_output(name, 'i(from)' | 'power')``); row 0 reads the
+    histories seeded from the start state, or on a resumed run the
+    histories loaded from the snapshot. The ``power_mosfet`` composite
+    (without ``fq_device``) reads its drain-pin current: ``R_d``'s current
+    when ``R_d > 0``, else the sum of its parts at the internal drain
+    (channel + ``C_ds`` − ``C_gd`` − body diode), whose linear ``C_gd`` /
+    ``C_ds`` need ``record_currents=[name]`` (refused without).
 
     Sign convention. Current is positive flowing from the ``from``
     terminal to the ``to`` terminal of the ``add_*`` call (matches
@@ -1258,6 +1269,11 @@ def _result_i(self, name: str, t=None, *, port=None):
         sugg = _difflib.get_close_matches(name, candidates, n=3, cutoff=0.6)
         raise NameNotFoundError(name, "branch", sugg) from None
 
+    if _smooth:   # before the state fast paths (an inductor's is one)
+        k_s = {d.get("branch_id"): d.get("kind") for d in builder.components()}.get(b_id)
+        if k_s != "capacitor":
+            raise ValueError(f"result.derived.i_smooth({name!r}): a linear capacitor's "
+                             f"reading; this branch is {k_s!r}")
     if port is not None:
         kinds = {d.get("branch_id"): d.get("kind")
                  for d in builder.components()}
@@ -1279,42 +1295,25 @@ def _result_i(self, name: str, t=None, *, port=None):
         col = _np.asarray(_rec_mod.result_device_output(self, name, "i(d)"), dtype=float)
         return col if t is None else col[t]
 
-    # ---- Fast path: state-vector-native kinds (inductor, VS family) ----
-    # Try inductor first (most common case), then the source family
-    # (which also covers PWM / sine / pulse voltage sources — they
-    # all share ``branch_var_id_for_source``).
-    state_idx: "int | None" = None
-    for accessor in (
-        "branch_var_id_for_inductor",
-        "branch_var_id_for_source",
-    ):
-        fn = getattr(builder.pool, accessor, None)
-        if fn is None:
-            continue
-        try:
-            state_idx = int(fn(b_id, builder.graph))
-            break
-        except (IndexError, ValueError, TypeError):  # wrong device kind
-            continue
-    if state_idx is None:
-        # A branch-form switch or diode solves its own current i_s.
-        fn = getattr(builder.pool, "branch_var_id_for_switch", None)
-        try:
-            k = int(fn(b_id, builder.graph)) if fn else -1
-        except (IndexError, ValueError, TypeError):  # not a switched branch
-            k = -1
-        state_idx = k if k >= 0 else None
+    # ---- probes (add-probes-and-recorders 5.2): record::ProbeSet --------
+    # `i(name)` resolved by the kernel onto the reading it already has: a
+    # branch unknown (inductor, transformer winding, the voltage-source
+    # family, a branch-form switch) or the law the solver stamped (below).
+    from . import _pulsim as _kmod
+    from ._result_views import recorded_unsolved as _uns
     states = _sa(self)
-    if state_idx is not None:
-        # Owned, writable copy of the single column — see the note
-        # in `_result_v`. Keeps `res.i(...)` writable regardless of
-        # whether the device is state-native (inductor branch var)
-        # or computed (resistor), so writability never depends on
-        # the device kind.
-        col = _np.array(states[:, state_idx], dtype=float)
-        if t is None:
-            return col
-        return col[t]
+    _ps = _kmod.probe_current(builder, name)   # the name whole: no grammar
+
+    def _probe(closed=None, left_limits=False):
+        # a switched branch's unsolved rows read the next solved row (the kernel's hold)
+        return _ps.evaluate(
+            states, _np.asarray(_ta(self), dtype=float),
+            None if closed is None else _np.asarray(closed, dtype=bool),
+            None if closed is None else _uns(self, int(states.shape[0])), left_limits)[:, 0]
+
+    if _ps.entries[0]["source"] == "column":
+        col = _probe()
+        return col if t is None else col[t]
 
     # ---- Slow path: dispatch on `kind` from components() ----
     desc = None
@@ -1349,36 +1348,42 @@ def _result_i(self, name: str, t=None, *, port=None):
     def _finalize(col):
         return col if t is None else col[t]
 
-    def _hold_unsolved(col):
-        # A switched branch has no defined current on an unsolved row
-        # (switch_states_unsolved): it reads the next solved sample's
-        # value (NaN if there is none). See the docstring.
-        from ._result_views import recorded_unsolved as _uns
-        u = _uns(self, int(col.shape[0]))
-        if not u.any():
-            return col
-        col = _np.array(col, dtype=float, copy=True)
-        solved = _np.nonzero(~u)[0]
-        for k in _np.nonzero(u)[0].tolist():
-            j = _np.searchsorted(solved, k)
-            col[k] = col[solved[j]] if j < solved.size else _np.nan
-        return col
+    # ---- linear / PWL kinds: the law the solver stamped (9.2, 5.2) -------
+    # pwl::LinearBranchLaw at each stored row, through the probe: resistor
+    # v/R, current sources at the row's time, VCCS / CCCS / gyrator, and a
+    # PWL switch / diode under the stored mask of that row (the mode it was
+    # solved in).
+    def _finalize_k(col):
+        return _signal_of(self, col) if t is None else col[t]
 
-    # ----------------------- resistor --------------------------------
-    if kind == "resistor":
-        try:
-            R_ohms = float(params["R_ohms"])
-        except (KeyError, TypeError, ValueError) as exc:
-            raise RuntimeError(
-                f"result.i({name!r}): resistor params missing "
-                f"`R_ohms` ({exc!r})") from None
-        if R_ohms <= 0.0:
-            raise ValueError(
-                f"result.i({name!r}): non-positive R_ohms={R_ohms}")
-        return _finalize(_v_branch() / R_ohms)
+    if kind == "gyrator" and port == 1:   # the probe reads the branch (port 2)
+        out = _kmod.linear_branch_currents(
+            builder.graph, builder.pool, states, _np.asarray(_ta(self), dtype=float),
+            None, int(b_id), 1, False)
+        return _finalize_k(_np.asarray(out, dtype=float))
+    if kind in ("resistor", "current_source", "vccs", "cccs", "gyrator"):
+        return _finalize_k(_probe())
 
     # ----------------------- capacitor -------------------------------
-    if kind == "capacitor":
+    # add-probes-and-recorders 6.1 (BREAKING): the companion current
+    # the integrator committed at each stored row (KCL-consistent), read
+    # from the kernel's per-row table when the run declared it
+    # (record_currents=); C·dv/dt is res.derived.i_smooth(name).
+    if kind == "capacitor" and not _smooth:
+        xtr = getattr(self, "_xdev_trace", None)
+        if xtr is not None and name in xtr.names():
+            return _finalize(_np.asarray(
+                _rec_mod.result_device_output(self, name, "i(from)"), dtype=float))
+        from ._refusal import unsupported
+        raise unsupported(
+            "", "record_currents",
+            f"result.i({name!r}): a capacitor's current is the companion "
+            f"current the integrator committed, recorded only when the run "
+            f"declares it: simulate(..., record_currents=[{name!r}]) on "
+            f"engine='pwl' or 'trbdf2'. The derivative C·dv/dt of the stored "
+            f"voltage (the reading before this release) is res.derived.i_smooth({name!r})",
+            device=name, kind="capacitor")
+    if kind == "capacitor":   # res.derived.i_smooth: the reading before 6.1
         try:
             C_F = float(params["C_farads"])
         except (KeyError, TypeError, ValueError) as exc:
@@ -1390,121 +1395,35 @@ def _result_i(self, name: str, t=None, *, port=None):
                 f"result.i({name!r}): non-positive C_farads={C_F}")
         v_C = _v_branch()
         times_arr = _ta(self)
-        # Numerical derivative — uses second-order central differences
-        # at interior samples, one-sided at the endpoints. The kernel's
-        # trapezoidal scheme already produces a smooth v_C, so np.gradient
-        # gives results consistent with i_C = C·dv/dt to within solver
-        # tolerance (typically ≲ 1 % of peak |i_C|). For exact
-        # representations, the future kernel-side C matrix expansion
-        # would emit i_C directly during the solve.
+        # C·dv/dt of the stored voltage: second-order central differences
+        # at interior samples, one-sided at the ends. Not the current the
+        # solve enforced (no KCL at a row; across an edge it smears the jump).
         if times_arr.size < 2 or v_C.size < 2:
             return _finalize(_np.zeros_like(v_C))
         col = C_F * _np.gradient(v_C, times_arr)
         return _finalize(col)
 
-    # ----------------------- current source --------------------------
-    if kind == "current_source":
-        try:
-            I_A = float(params["I"])
-        except (KeyError, TypeError, ValueError) as exc:
-            raise RuntimeError(
-                f"result.i({name!r}): current_source params missing "
-                f"`I` ({exc!r})") from None
-        return _finalize(_np.full(states.shape[0], I_A))
-
-    # ---------- add-controlled-source-set --------------------------
     if kind in ("sine_current_source", "pulse_current_source",
                 "pwl_current_source"):
-        val = builder.pool.current_waveform_value
-        tt_all = _np.asarray(_ta(self), dtype=float)
-        out = _np.array([val(b_id, float(tt)) for tt in tt_all], dtype=float)
-        if getattr(self, "right_limit_index", None) is not None and out.size > 1:
-            # A result that keeps event limits stores the LEFT limit at an
-            # event (the restart rule and the exact engine solve the row at
-            # a source jump with the pre-jump value): read a jump's left
-            # side there too (release finding F-6-5). Rows 1..: row 0 is
-            # the run's start.
-            # the engine's left read, value_at(t - dt*1e-3); a jump is where
-            # the step to it dwarfs the next step further left (a slope or
-            # a corner moves both alike; a jump only the first)
-            # (the step before the row: an exact-engine event row one ulp
-            # after a grid sample reads the spacing before that sample)
-            g = _np.diff(tt_all)
-            real = g > 1e-12 * max(float(_np.max(_np.abs(tt_all))), 1e-300)
-            lb = 1e-3 * g[_np.maximum.accumulate(
-                _np.where(real, _np.arange(g.size), 0))]
-            left = _np.array([val(b_id, float(tt - d))
-                              for tt, d in zip(tt_all[1:], lb)], dtype=float)
-            left2 = _np.array([val(b_id, float(tt - 2 * d))
-                               for tt, d in zip(tt_all[1:], lb)], dtype=float)
-            dl = _np.abs(left - out[1:])
-            jump = (dl > 1e3 * _np.abs(left2 - left)
-                    + 1e-12 * (_np.abs(left) + _np.abs(out[1:])))
-            out[1:] = _np.where(jump, left, out[1:])
-        return _finalize(out)
-    if kind == "vccs":
-        v_c = (_node_v(states, int(params["in_pos"]))
-               - _node_v(states, int(params["in_neg"])))
-        return _finalize(float(params["gm"]) * v_c)
-    if kind == "cccs":
-        col = int(builder.pool.control_column(b_id, builder.graph))
-        return _finalize(float(params["gain"]) * states[:, col])
-    if kind == "gyrator":
-        g = float(params["g"])
-        if port == 1:  # i_1 = g·v_2, v_2 across the branch
-            return _finalize(g * _v_branch())
-        v_1 = (_node_v(states, int(params["p1_pos"]))
-               - _node_v(states, int(params["p1_neg"])))
-        return _finalize(-g * v_1)
-
+        # a result that keeps event limits reads a jump's left side at its
+        # row (the kernel's rule, pwl::LinearBranchLaw::to_left_limits)
+        return _finalize_k(_probe(
+            left_limits=getattr(self, "right_limit_index", None) is not None))
     # ----------------------- diode -----------------------------------
     if kind == "diode":
         # PWL switched diode: g_on in series with the forward drop V_f
-        # while ON (v_D = V_f + i/g_on), plain g_off while OFF; V_th
-        # only gates OFF→ON. The per-sample state is the
-        # kernel's record of the stamped mask, read through the one
-        # helper shared with device_loss_summary and
-        # device_thermal_summary (`pulsim._diode_state`).
-        try:
-            float(params["g_on"])
-            float(params["g_off"])
-        except (KeyError, TypeError, ValueError) as exc:
-            raise RuntimeError(
-                f"result.i({name!r}): diode params missing "
-                f"`g_on`/`g_off` ({exc!r})") from None
+        # while ON (i = g_on·(v_D − V_f)), plain g_off while OFF; V_th only
+        # gates OFF→ON. The per-row mode is the kernel's record of the
+        # stamped mask, read through the one helper shared with
+        # device_loss_summary and device_thermal_summary
+        # (`pulsim._diode_state`); the current is the kernel's law under it.
         _need_nodes()
         from ._diode_state import diode_state_trace as _diode_trace
         tr = _diode_trace(builder, self, b_id, stacklevel=3)
-        return _finalize(_hold_unsolved(tr.current))
-
-    # ----------------------- Shockley diode --------------------------
-    if kind == "shockley_diode":
-        # Exponential junction: the current is a function of v_D alone,
-        # the kernel's law with the parameters add_shockley_diode
-        # recorded on the builder (components() reports none).
-        from ._builder_ergonomics import shockley_params as _sh_params
-        from ._diode_state import shockley_current as _sh_current
-        prm = _sh_params(builder, name)
-        if prm is None:
-            raise NotImplementedError(
-                f"result.i({name!r}): this Shockley diode's parameters "
-                f"were not recorded (it was added by a path that "
-                f"bypassed `CircuitBuilder.add_shockley_diode`), so its "
-                f"current I_S*(exp(v/(n*V_T))-1) cannot be evaluated. "
-                f"Add it with `b.add_shockley_diode(...)`, or put a "
-                f"small resistor in series (1 mOhm) and read "
-                f"`res.i(<that resistor>)`.")
-        return _finalize(_sh_current(_v_branch(), prm))
+        return _finalize_k(_probe(tr.closed))
 
     # ----------------------- switch ----------------------------------
     if kind == "switch":
-        try:
-            g_on = float(params["g_on"])
-            g_off = float(params["g_off"])
-        except (KeyError, TypeError, ValueError) as exc:
-            raise RuntimeError(
-                f"result.i({name!r}): switch params missing "
-                f"`g_on`/`g_off` ({exc!r})") from None
         sf = getattr(self, "_switch_fn", None)
         try:
             seq_idx = int(builder.switch_index_of(name))
@@ -1524,17 +1443,16 @@ def _result_i(self, name: str, t=None, *, port=None):
                 f"`result._switch_fn = your_switch_fn` before calling "
                 f"`.i()`.")
         times_arr = _ta(self)
-        v_sw = _v_branch()
         # The kernel's record of the stamped mask; without one, a
         # recorder, else switch_fn re-evaluated under a
         # voltage-consistency guard (_result_views).
         closed = _resolve_switch_closed(
-            self, sf, times_arr, seq_idx, v_sw, name=name)
-        G_arr = _np.where(closed, g_on, g_off)
-        return _finalize(_hold_unsolved(v_sw * G_arr))
+            self, sf, times_arr, seq_idx, _v_branch(), name=name)
+        return _finalize_k(_probe(closed))
 
     # ------------- static Newton kinds: the kernel's law ---------------
-    if kind in ("mosfet_level1", "igbt_level1", "nonlinear_diode", "excess_loss"):
+    if kind in ("mosfet_level1", "igbt_level1", "nonlinear_diode", "shockley_diode",
+                "excess_loss"):
         # add-unified-device-interface 9.2: the device law at each stored
         # state (the reading the in-loop recorders take); drain / collector
         # / anode current. A MOSFET's body diode is its own branch.
@@ -1543,6 +1461,44 @@ def _result_i(self, name: str, t=None, *, port=None):
                                           states, int(b_id))
         if rd is not None:
             return _finalize(_np.asarray(rd[0], dtype=float))
+
+    # ------ power_mosfet composite: the drain-pin current (9.2) ---------
+    # KCL at the internal drain d': channel + C_ds - C_gd - body diode, each
+    # its kernel reading; with R_d > 0 the whole drain current is R_d's.
+    if kind == "power_mosfet":
+        sub = {d.get("name"): d.get("kind") for d in builder.components()}
+        if sub.get(f"{name}.rd") == "resistor":
+            return self.i(f"{name}.rd", t)
+        parts = [(f"{name}.cds", 1.0), (f"{name}.cgd", -1.0), (f"{name}_body", -1.0)]
+        xtr = getattr(self, "_xdev_trace", None)
+        lin = [n for n, _ in parts if sub.get(n) == "capacitor"
+               and (xtr is None or n not in xtr.names())]
+        if lin:   # a NotImplementedError too: it raised that before (9.2)
+            from ._refusal import _UnsupportedNotImplemented, unsupported
+            raise unsupported(
+                "", "record_currents",
+                f"result.i({name!r}): the drain current of this power_mosfet "
+                f"(R_d = 0) includes its linear {', '.join(lin)}, whose current "
+                f"is recorded only when the run declares it: "
+                f"simulate(..., record_currents=[{name!r}]) on engine='pwl' or "
+                f"'trbdf2' (naming the device declares its capacitors)",
+                device=name, kind="power_mosfet", cls=_UnsupportedNotImplemented)
+        col = _np.asarray(_kmod.static_device_readings(
+            builder.graph, builder.pool, states, int(b_id))[0], dtype=float)
+        for n, sgn in parts:
+            if n in sub:
+                col = col + sgn * _np.asarray(self.i(n), dtype=float)
+        return _finalize(col)
+
+    # ------ stored-charge kinds: the kernel's per-row table (9.1) ------
+    # A nonlinear capacitor (f + the committed dq/dt), a Lauritzen diode and
+    # an IGBT with a tail (their law at the committed charge, which the
+    # states do not hold): pin currents recorded at each stored row.
+    xtr = getattr(self, "_xdev_trace", None)
+    if (xtr is not None and kind in ("lauritzen_diode", "nonlinear_capacitor", "igbt_level1")
+            and name in xtr.names()):
+        return _finalize(_np.asarray(
+            _rec_mod.result_device_output(self, name, "i(from)"), dtype=float))
 
     # ----------------------- not yet supported -----------------------
     raise NotImplementedError(
@@ -1553,8 +1509,9 @@ def _result_i(self, name: str, t=None, *, port=None):
         f"pulse variants), resistor, capacitor, current_source (incl. "
         f"sine / pulse / pwl), vccs, cccs, ccvs, gyrator, "
         f"diode, shockley_diode, switch, saturable_inductor, "
-        f"nonlinear_diode, mosfet_level1, igbt_level1 (without a "
-        f"tail), excess_loss. To measure this device's "
+        f"nonlinear_diode, mosfet_level1, igbt_level1, excess_loss, "
+        f"and on engine='pwl' / 'trbdf2' lauritzen_diode, "
+        f"nonlinear_capacitor and power_mosfet. To measure this device's "
         f"current, put a small resistor in series with it (1 mOhm) "
         f"and read `res.i(<that resistor>)`; its loss is then the "
         f"time average of v_device * i over a window "
@@ -1562,14 +1519,12 @@ def _result_i(self, name: str, t=None, *, port=None):
 
 
 def _result_power(self, device_name: str) -> float:
-    """Return the average dissipated power for ``device_name``,
-    sourced from :func:`device_loss_summary`.
-
-    Only resistors carry a meaningful ``P_avg`` today (inductors
-    are ideal — no loss; switches/diodes aren't in the summary
-    yet). For other device kinds the method raises
-    :class:`NotImplementedError` with the same migration hint as
-    :meth:`i`.
+    """Return the average absorbed power ``(1/T)∫v·i dt`` of
+    ``device_name`` over the run, the ``P_avg`` of
+    :func:`device_loss_summary` (for a device that stores energy it
+    includes the stored-energy change over ``T``). A device the summary
+    lists without ``P_avg`` (an inductor) raises
+    :class:`NotImplementedError`.
     """
     builder = getattr(self, "_builder", None)
     if builder is None:
@@ -1592,10 +1547,8 @@ def _result_power(self, device_name: str) -> float:
         return float(row["P_avg"])
     raise NotImplementedError(
         f"device {device_name!r} ({row.get('kind', '?')}) doesn't "
-        f"expose P_avg in device_loss_summary today — only "
-        f"resistors do. Switches / diodes / MOSFETs need the "
-        f"v_ds × i_d reconstruction via the device pool, which "
-        f"isn't bound to Python yet."
+        f"expose P_avg in device_loss_summary (an ideal inductor "
+        f"absorbs no average power there; its entry has i_avg / i_rms)."
     )
 
 
@@ -1654,7 +1607,8 @@ def _result_currents(self, *, skip_unsupported: bool = True
 
     Walks ``builder.components()`` and calls :meth:`i` on every branch
     whose kind has a reconstruction implementation (inductor,
-    voltage_source family, resistor, capacitor, current_source, diode,
+    voltage_source family, resistor, capacitor when the run named it in
+    ``record_currents=``, current_source, diode,
     shockley_diode, switch). When ``skip_unsupported`` is True (default), kinds without
     a Python-side reconstruction
     (``mosfet_level1``/``igbt_level1``/``nonlinear_diode``/``vcvs``/
@@ -1744,8 +1698,16 @@ SimulationResult.v = _result_v          # type: ignore[attr-defined]
 # add-probes-and-recorders D3: every engine returns this one type (the
 # exact engine's adapter fills an empty SimulationResult), so the
 # accessors bind once.
+def _result_i(self, name: str, t=None, *, port=None):
+    return _branch_current(self, name, t, port=port)
+
+
+_result_i.__doc__ = _branch_current.__doc__
 SimulationResult.i = _result_i
 SimulationResult.power = _result_power  # type: ignore[attr-defined]
+from ._probes import result_getitem as _result_getitem, result_p as _result_p  # noqa: E402
+SimulationResult.__getitem__ = _result_getitem  # type: ignore[attr-defined]
+SimulationResult.p = _result_p  # type: ignore[attr-defined]
 SimulationResult.signal = _result_signal      # type: ignore[attr-defined]
 SimulationResult.signals = _result_signals    # type: ignore[attr-defined]
 SimulationResult.currents = _result_currents  # type: ignore[attr-defined]
@@ -1784,6 +1746,31 @@ SimulationResult.integral = _rec_mod.result_integral  # type: ignore[attr-define
 SimulationResult.minmax = _rec_mod.result_minmax      # type: ignore[attr-defined]
 SimulationResult.at = _rec_mod.result_at              # type: ignore[attr-defined]
 SimulationResult.device_output = _rec_mod.result_device_output  # type: ignore[attr-defined]
+
+
+class DerivedReadings:
+    """``res.derived``: readings computed from the stored arrays after the
+    run, not values the engine committed."""
+
+    __slots__ = ("_res",)
+
+    def __init__(self, res):
+        self._res = res
+
+    def i_smooth(self, name: str, t=None):
+        """A linear capacitor's ``C·dv/dt`` of the stored voltage
+        (``numpy.gradient``): what ``res.i(name)`` returned before it became
+        the committed companion current. No KCL at a row; smears an edge."""
+        return _branch_current(self._res, name, t, _smooth=True)
+
+
+def _result_derived(self):
+    """``res.derived.i_smooth(name)``: readings computed from the stored
+    arrays after the run (a capacitor's ``C·dv/dt``)."""
+    return DerivedReadings(self)
+
+
+SimulationResult.derived = property(_result_derived)  # type: ignore[attr-defined]
 
 
 def _result_plot(self, *signals, save=None, show=None, **kwargs):
@@ -2471,6 +2458,7 @@ def simulate(
     undriven: Optional[str] = None,
     recorders=None,
     output_rtol: Optional[float] = None,
+    record_currents: "Optional[Sequence[str]]" = None,
 ) -> SimulationResult:
     """Build the cache and run a transient simulation.
 
@@ -2606,8 +2594,16 @@ def simulate(
         or a ``ValueError`` naming what keeps the circuit off it. ``engine='pwl'``: the fixed step, required.
         ``engine='trbdf2'`` / ``'dsed'``: the step CEILING (``dsed``
         defaults to 10 µs, and steps every ``dt_max / 10`` = 1 µs when the
-        gate names no edge: no ``switch_fn``, or a plain callable without
-        ``next_edge_after``); the grid is variable either way.
+        gate names no edge: a Python callable without ``next_edge_after``, or
+        one whose ``next_edge_after`` answers +inf, which is never read as
+        "no edge"; with no ``switch_fn`` the constant mask has no edge and is
+        polled only when ``dt`` is given, every ``dt / 10``, except on
+        ``integrator='bdf2'`` (every ``h_bdf2 / 10``: its step), on a
+        circuit with a diode, when recorders read the stored rows (no
+        in-loop feed), with
+        ``sensitivities=...`` and on a circuit the native adapter rejects
+        (the Python-adapter fallback): those still poll without ``dt``);
+        the grid is variable either way.
     engine
         ``'auto'`` (default), ``'trbdf2'``, ``'pwl'`` or ``'exact'`` —
         see above. ``'exact'`` is the canonical name of the event-driven
@@ -2811,10 +2807,18 @@ def simulate(
         the record from the snapshot's recorder state. Without it nothing
         changes.
 
+    record_currents
+        ``engine='pwl'`` / ``'trbdf2'``: names of linear capacitors whose
+        current the run records at every stored row, the companion current
+        the integrator committed (KCL holds there with the other devices'
+        ``res.i``). ``res.i(C)`` of a capacitor reads it and refuses on a run
+        that did not name it; ``res.derived.i_smooth(C)`` is ``C·dv/dt`` of
+        the stored voltage. A run that names none pays nothing per step.
+
     output_rtol
         ``engine='exact'`` only, default ``None`` (today's samples: one per
         step — the 10 us step cap without ``dt``, or its 1 us gate poll
-        (``dt_max / 10``) when the gate names no edge). Without ``dt``, ``store_every`` or
+        (``dt_max / 10``) when a plain-callable gate names no edge). Without ``dt``, ``store_every`` or
         recorders, the exact engine returns every event instant (both
         limits where the state jumps) and between events samples spaced so
         that, between events, linear interpolation of the returned samples
@@ -2906,6 +2910,10 @@ def simulate(
         _kw = {k: v for k, v in locals().items() if k != "recorders"}
         from ._recorders import simulate_with_recorders as _with_rec
         return _with_rec(simulate, _kw, recorders)
+    if record_currents is not None and not _pulsim_module._XdevTrace._record_currents():
+        # probes 6.1: the capacitors whose committed current the run records
+        return _rec_mod.simulate_recording_currents(simulate, dict(locals()),
+                                                    record_currents)
     # add-kernel-simulation-object Stage A: plan -> engine table -> finalize.
     # Whatever applies to every engine is resolved in _plan_run, above the
     # dispatch; an engine runner reads only the plan (test_run_plan.py).
@@ -2931,7 +2939,8 @@ def simulate(
             inductor_freeze_di_max, inductor_abs_clamp, progress, initial_state,
             should_continue, closed_loops, live_stream, mmc_arms, on_cache,
             controller_period, resume_from, control_tick, solver, sensitivities,
-            mode_selection, allow_implicit_segments, undriven, recorders, output_rtol)))
+            mode_selection, allow_implicit_segments, undriven, recorders, output_rtol,
+            record_currents)))
         res = (_step_sensitivities(plan, sensitivities)
                if sensitivities is not None
                else _finalize(_ENGINES[plan.engine](plan), plan))
@@ -3284,7 +3293,7 @@ def _route(
     _engine_asked, device_path, enable_nonlinear_refresh,
     max_newton_iterations, tol_newton_dx, tol_newton_res,
     enable_newton_line_search, enable_newton_lm, newton_roundoff_budget,
-    should_continue, _undriven_plan,
+    should_continue, _undriven_plan, record_currents,
 ):
     """The route (add-kernel-simulation-object Stage A, task 4): the engine
     the run lands on and why, from the option x engine table
@@ -3318,7 +3327,8 @@ def _route(
             "enable_newton_line_search": enable_newton_line_search,
             "enable_newton_lm": enable_newton_lm,
             "newton_roundoff_budget": newton_roundoff_budget,
-            "should_continue": should_continue})
+            "should_continue": should_continue,
+            "record_currents": record_currents})
         if _offending:
             raise _unsupported(
                 "dsed", _offending[0],
@@ -3522,6 +3532,7 @@ def _plan_run(
     should_continue, closed_loops, live_stream, mmc_arms, on_cache,
     controller_period, resume_from, control_tick, solver, sensitivities,
     mode_selection, allow_implicit_segments, undriven, recorders, output_rtol,
+    record_currents,
 ):
     """simulate()'s keywords resolved, above the engine dispatch
     (add-kernel-simulation-object Stage A): every statement here applies
@@ -3540,7 +3551,8 @@ def _plan_run(
         inductor_freeze_di_max, inductor_abs_clamp, progress, initial_state,
         should_continue, closed_loops, live_stream, mmc_arms, on_cache,
         controller_period, resume_from, control_tick, solver, sensitivities,
-        mode_selection, allow_implicit_segments, undriven, recorders, output_rtol))
+        mode_selection, allow_implicit_segments, undriven, recorders, output_rtol,
+        record_currents))
     # ---- LoadedCircuit (YAML) + the run window. ----
     # Above everything else, so every engine sees the same t_end / dt.
     # A YAML whose run settings did not load (no top-level
@@ -3968,7 +3980,7 @@ def _plan_run(
         max_event_iterations, _engine_asked, device_path,
         enable_nonlinear_refresh, max_newton_iterations, tol_newton_dx,
         tol_newton_res, enable_newton_line_search, enable_newton_lm,
-        newton_roundoff_budget, should_continue, _undriven_plan)))
+        newton_roundoff_budget, should_continue, _undriven_plan, record_currents)))
     if _planning.UNIFORM_ENGINE_RULES:   # the release's uniform rules (DECISIONS 26)
         _uniform_checks(engine, store_every, max_event_iterations,
                         max_dt_halvings, on_impulse, integrator)

@@ -452,15 +452,18 @@ def test_shockley_current_matches_a_sense_resistor(kw):
         _rows(b, res, t_from=3e-3)["D"]["P_avg"], rel=1e-9)
 
 
-def test_unrecorded_shockley_and_unsupported_kinds_name_a_recipe():
+def test_a_lauritzen_diode_reads_the_kernel_table():
+    """add-unified-device-interface 9.1: no longer a recipe, the kernel's
+    recorded pin current (KCL with its series resistor)."""
     b = _shockley_circuit()
     b.add_lauritzen_diode("DL", "in", "q", I_S=1e-12)
     b.add_resistor("Rq", "q", "gnd", 100.0)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         res = p.simulate(b, t_end=2e-4, dt=1e-6)
-    with pytest.raises(NotImplementedError, match="resistor in series"):
-        res.i("DL")
+    i_r = np.asarray(res.i("Rq"))
+    # Newton's 1e-9 V step bound through 100 ohm: 1e-11 A
+    np.testing.assert_allclose(res.i("DL"), i_r, rtol=0, atol=1e-9 * np.abs(i_r).max() + 1e-11)
 
 
 # ---------------------------------------------------------------------

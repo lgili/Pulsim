@@ -455,3 +455,15 @@ def test_port_factor_beyond_the_bound_refuses_instead_of_rounding(engine):
     e = ei.value
     assert (e.engine, e.feature, e.kind) == ("dsed", "floating_island", "Node")
     assert e.device in {"s", "r", "p", "n"}
+
+
+def test_dsed_lcp_runs_the_gauge_release():
+    """7.1 (F9 on dsed): 'lcp' on the exact engine runs the shared selector's gauge release. On
+    the three-phase C-filter bridge every D5 pin it tries is refused by the judge (without the
+    pin a diode is ~8 V forward), so the run keeps its pins; the counter is reported."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(B.FAMILIES["bridge3_cfilter"].builder(0.0), t_end=0.05, engine="dsed",
+                       mode_selection="lcp")
+    ms = r.diagnostics["mode_selection"]
+    assert ms["gauge_released"] == 0 and ms["leak_pins"] > 0 and ms["errors"] == 0

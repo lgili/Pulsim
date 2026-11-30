@@ -8,7 +8,7 @@ lands). Any cross-engine comparison uses `res.avg` / `res.integral` or
 states at equal times.
 
 ## 0. Preconditions and baseline
-- [ ] 0.1 `add-unified-device-interface` section 9 merged (generic pin currents, power, `outputs()`)
+- [ ] 0.1 `add-unified-device-interface` section 9 merged (generic pin currents, power, `outputs()`) — partial (2026-11-30, DECISIONS 26): pin currents and power of every category are kernel readings (device-interface 9.1 ticked); its 9.2 is partial (`res.power` of a resistor / PWL switch / diode is still the loss summary's Python law); `outputs()` (design D7: the kind's own channels — charge, flux, torque) does not exist as an interface method: the only channels are the columns of the recorded trace (`res.device_output`: external devices, the per-row table kinds); section 9 is not yet in the integration branch
 - [ ] 0.2 Record: stored bytes per sample and ns/step for audit rows 1 and 20; `res.i('D1')` first-call time at 100k samples (43 ms); the count of result-attribute assignments in `__init__.py` (19)
 
 ## 0b. Kernel probes and recorders, stored-array feeding (track feat/core-p3-probes-recorders; see DECISIONS.md)
@@ -36,7 +36,7 @@ states at equal times.
 - [x] 2.3 Oracle: suite green; identical warnings
 
 ## 3. Event rows on every engine
-- [ ] 3.1 (recorder event rows on every engine with a resolution flag: DECISIONS 19; the result-level `EventRows` not done) `EventRows` in the result; the fixed and variable-step drivers store the right-limit state and the next-step mask at every instant where the mask or a source changed
+- [ ] 3.1 (partial: `res.events` = `EventRows` with the full state and mask on both sides of every reported event, requested by `Recorder(event_rows=True)`, fed in the loop on pwl / trbdf2 and mapped from the exact engine's right limits; no cost unless requested; tests `test_event_rows.py` (KCL and mode consistency of every right state, continuity of v_C / i_L at instant rows, three-engine agreement on the buck edges, stored arrays unchanged). NOT done: the fixed engine without the restart rule stores brackets (end of the first step under the new mask), not the right limit at t — that needs a consistent solve per event in the fixed driver; a source jump that changes no mask has no row; rows are not pre-reserved (3.4)) `EventRows` in the result; the fixed and variable-step drivers store the right-limit state and the next-step mask at every instant where the mask or a source changed
 - [ ] 3.2 `_result_views.step_start_states` reads `res.events` for every engine
 - [ ] 3.3 Tests: DCM boost diode average current 0.0535 A on pwl, trbdf2 and dsed; `times`, `states` and the mode record bit-identical to before
 - [ ] 3.4 Oracle: goldens bit-identical; zero-alloc tests green (event rows pre-reserved from the gate-event estimate, chunked otherwise)
@@ -48,15 +48,15 @@ states at equal times.
 - [ ] 4.4 Docs: `AI_GUIDE.md` trap on `.mean()`; measurement page; examples use `res.avg`
 
 ## 5. Probe set and post-hoc evaluation
-- [ ] 5.1 (precondition 0.1, DECISIONS 18) `record/probe.hpp`: `ProbeKind`, `ProbeDecl`, `ProbeSet::compile`, `ProbeSet::evaluate`, name grammar (`v(n)`, `v(a,b)`, `i(dev)`, `i(dev.pin)`, `p(dev)`, `dev.channel`, `sw.on`)
-- [ ] 5.2 `res.i` / `res.p` / `res[...]` call `ProbeSet` for resistor, switch, PWL diode (with `V_f`), source branches, inductor and transformer windings; delete the corresponding rungs of `_result_i`
-- [ ] 5.3 Unknown probe name → `NetlistError` naming it and the nearest valid names; unrecordable-after-the-fact probe → `UnsupportedError` naming the probe to add
-- [ ] 5.4 Oracle: `res.i` unchanged to 1e-12 for each ported kind on the harness; `test_device_loss_summary.py`, `test_loss_window.py` green
+- [x] 5.1 (precondition 0.1, DECISIONS 18) `record/probe.hpp`: `ProbeKind`, `ProbeDecl`, `ProbeSet::compile`, `ProbeSet::evaluate`, name grammar (`v(n)`, `v(a,b)`, `i(dev)`, `i(dev.pin)`, `p(dev)`, `dev.channel`, `sw.on`) — 2026-11-30 (DECISIONS 26): `ProbeSet::parse` (grammar), `compile` (name → kind, branch, pin / channel, the reading: branch unknown / `LinearBranchLaw` / `static_reading` / recorded; `ProbeNameError`), `evaluate` (one row; mode from the recorded mask) and `finish` (the kernel's left-limit and unsolved-hold rules); bound as `probe_compile` / `ProbeSet`; `dev.channel` resolves to a channel of the recorded trace (no generic `outputs()`, see 0.1); `python/tests/test_probe_set.py` (every form on pwl, trbdf2, exact)
+- [x] 5.2 `res.i` / `res.p` / `res[...]` call `ProbeSet` for resistor, switch, PWL diode (with `V_f`), source branches, inductor and transformer windings; delete the corresponding rungs of `_result_i` — 2026-11-30: `res.i` of the inductor, transformer windings, voltage-source family, branch-form switch (columns), resistor, PWL switch / diode (with `V_f`), current sources, VCCS, CCCS, gyrator port 2 go through `ProbeSet` (the state fast path and `_kernel_i` deleted; gyrator port 1 keeps `linear_branch_currents`); `res[...]` and `res.p(name)` (= `res["p(name)"]`, instantaneous; `res.power` stays the average) call it
+- [x] 5.3 Unknown probe name → `NetlistError` naming it and the nearest valid names; unrecordable-after-the-fact probe → `UnsupportedError` naming the probe to add — 2026-11-30: `NetlistError` "probe \"i(RL1)\": no device \"RL1\"; nearest: RL" (nodes, devices, pins with the valid list, channels, names outside the grammar); `UnsupportedError` naming `record_currents=['C']` for a capacitor's current / power not recorded; tested
+- [x] 5.4 Oracle: `res.i` unchanged to 1e-12 for each ported kind on the harness; `test_device_loss_summary.py`, `test_loss_window.py` green — 2026-11-30: `res.i` of every device of a buck carrying every ported kind (switch, PWL diode with V_f, inductor, voltage source, transformer windings, resistor, pulse current source, VCCS, CCCS, gyrator ports 1 and 2) on pwl / trbdf2 / exact, plus a seeded-state RL with unsolved rows on pwl and auto: 59 arrays, 56 bit-identical to the base 9e642d01 and 3 refusals of the same type (the undeclared capacitor) (`.scratch/probe5/ri_dump.py`); identity sets unchanged (pwl 399/399, trbdf2 380/380, exact 36/36 on both profiles); both files green in the full suite
 
 ## 6. Capacitor current (own PR, **BREAKING**, pending the owner's answer)
-- [ ] 6.1 (recorders, in the loop: DONE — DECISIONS 20, the committed companion current, KCL-consistent; `res.i('C')` on a stored result still the derivative, not done; `res.derived.i_smooth` not done) `i(C)` from the companion law; `res.derived.i_smooth(name)` keeps the previous derivative form
-- [ ] 6.2 (recorders: KCL at every sample on three circuits, ∫i dt vs C·Δv over mid-step windows and an energy balance from recorder outputs on pwl / trbdf2 / exact — `test_recorder_device_readings.py`; the per-step 1e-12 check on `res.i` not done) Tests: `∫i dt = C·Δv` to 1e-12 per step on both engines
-- [ ] 6.3 Docs: CHANGELOG migration note; known-limitations entry on trapezoidal ripple
+- [x] 6.1 `i(C)` from the companion law; `res.derived.i_smooth(name)` keeps the previous derivative form — in the loop: DECISIONS 20; on a stored result (dev9c, add-unified-device-interface DECISIONS #67): `res.i('C')` reads the committed `HistoryState` current from the kernel's per-row table when the run names the capacitor (`simulate(record_currents=)`, pwl / trbdf2; refused by name otherwise and on the exact engine); `res.derived.i_smooth` is the old `C·dv/dt` bit for bit; KCL at every row on a buck (pwl, restart rule, trbdf2: `test_result_i_resistor.py`). Open: row 0 of a trbdf2 resume from an on-edge snapshot (xfail)
+- [ ] 6.2 (recorders: KCL at every sample on three circuits, ∫i dt vs C·Δv over mid-step windows and an energy balance from recorder outputs on pwl / trbdf2 / exact — `test_recorder_device_readings.py`; the per-step 1e-12 check on `res.i` not done; per step on a stored result (dev9c): pwl trapezoid 1.9e-19 of a 1.2e-6 C·Δv; trbdf2 6.5e-10 of 1.2e-5, not per-step exact (the BDF2 stage is not the trapezoid), so not met there) Tests: `∫i dt = C·Δv` to 1e-12 per step on both engines
+- [x] 6.3 Docs: CHANGELOG migration note; known-limitations entry on trapezoidal ripple — dev9c: CHANGELOG `[Unreleased]` (BREAKING, migration line, buck before / after), known-limitations Passives row (2 nF switching-node capacitor rings on pwl's trapezoid; restart rule / trbdf2)
 
 ## 7. In-kernel recording
 - [ ] 7.1 (loop freeze / stepper hook, DECISIONS 18) `record/recorder.hpp`: `RecordOptions`, `Selection`, `Recorder`, `Sink`, `MemorySink`; `StepView`
@@ -76,8 +76,8 @@ states at equal times.
 - [ ] 8.5 Oracle: conformance matrix cells for `store_every` / `live_stream` updated in this PR only
 
 ## 9. Guard the unweighted mean
-- [ ] 9.1 (not started, DECISIONS 18) `Signal` (`ndarray` subclass with `t`, `avg`, `rms`) returned for non-uniform grids; `GridWarning` on `.mean()` / `.std()`
-- [ ] 9.2 Oracle: suite with `GridWarning` as error except in the tests that assert it; `np.asarray(signal)` is a plain array sharing memory
+- [ ] 9.1 (partial: `pulsim.Signal` / `pulsim.GridWarning` (`_signal.py`), returned by `res.v()` when the stored times are not uniform; rules for when `t` is kept in `_signal.py` and `docs/result-reference.md`; `test_signal.py`. NOT done: `res.i()` / `res.p()` / `res[...]` / recorder values still return plain arrays — `res.i` / `res.p` are being rewritten on another line; they should wrap with `_signal.signal_of(res, arr)`)
+- [ ] 9.2 (partial: `np.asarray(signal)` plain and sharing memory, tested in `test_signal.py`; the full suite run under `-o filterwarnings=error::pulsim._signal.GridWarning` is in the gate (`.scratch/probes/fin_summary.txt` of this line); NOT done: the filter is not in the committed pytest configuration, and `res.i` / `res.p` do not return `Signal` yet, so the run does not cover them) Oracle: suite with `GridWarning` as error except in the tests that assert it; `np.asarray(signal)` is a plain array sharing memory
 
 ## 10. Remove the Python reconstruction
 - [ ] 10.1 (after section 5) Delete the remaining `_result_i` ladder (`__init__.py:861-1188`), `_shockley_params` consumers, and the per-branch attribute assignments (fields set once in the finalisation step)

@@ -1052,3 +1052,241 @@ F6. **`'lcp'` cost in the tie band: the port matrix is built lazily.**
     factorization across sites (a warm start must not change the decision
     on a degenerate tie, which needs its own test). → Reverse: `z_ready`
     and `build_z_` in `pwl/mode_ports.hpp`.
+
+## Group 6 on trbdf2 (2026-11-29, feat/core-complementarity-group6)
+
+F7. **`'lcp'` on trbdf2: no settle round, one LCP per event instant.**
+    Branch DECISIONS #47 ran each zero-time cascade's settle first and
+    posed the LCP only where its answer was not quiet; `settle_rounds_total`
+    read 0 on trbdf2 because it was not counted. Now, under `'lcp'` only,
+    a cascade round never flips a bit (`cascade_flip`): the cascade is the
+    site's one probe under the mode before the instant (bits0), and the
+    site keeps that mode when its crossing signals are clear of the quiet
+    band (then it is the LCP's nondegenerate solution) and applies the
+    LCP's mode otherwise. A diode landing marks the instant only: its sign
+    flip is undone and the site poses from the landing's bits; the landing
+    probes (h_probe_floor, then dt_floor) are skipped. The selected mode is
+    judged on its probe with the floating islands' KCL imposed first, as
+    the quiet test reads it (the uncorrected judge called a floating
+    bridge's mode inconsistent on its round-off common mode). The chatter
+    guard's give-up (3 re-decisions at one t) is trbdf2's mask cycle and is
+    counted in `mask_cycles` under `'lcp'` / `'shadow'`. The default path
+    is untouched (`mode_selection == 0` evaluates the same calls in the
+    same order). A selected mode its own probe violates is counted
+    `inconsistent` and then settled from (flips counted in
+    `settle_rounds_total`; measured 0 flips on every cell below).
+    Measured (`python/tests/test_mode_trbdf2.py`, 0.2 s bridges / 400 T
+    converters): the 6.2 list, the V_th = 0.5 V half-wave rectifier and the
+    banded DCM buck run with settle_rounds_total = mask_cycles = 0; the
+    banded buck equals the default within 1e-9 on every state. Bridges:
+    end value within the default's error (bridge1 V_f=0 -2.53e-7 V vs
+    default +4.74e-7; V_f=0.7 +4.02e-7 vs +4.31e-7; three-phase equal), BUT
+    the floating single-phase bridges chatter under 'lcp': 75 / 51
+    commutations in 0.2 s against the default's 22 / 24, chatter give-ups
+    1 / 9, inconsistent 5 / 1 (three-phase: 120 = 120, inconsistent 1).
+    #47's settle-first had 0 inconsistent there. Not diagnosed; my guess
+    (unverified): the femtosecond probe cannot decide the floating rail's
+    common mode, the gauge of task 7.1. Pinned as a strict xfail
+    (`test_lcp_bridges_on_trbdf2_commutate_as_the_default`). 6.3 stays open
+    on trbdf2 until it passes. → Reverse: `cascade_flip` → `decide_probe`,
+    drop the landing branch, the fallback and the island-corrected judge.
+
+F8. **F7's one-LCP form on trbdf2 reverted; the settle rounds are counted.**
+    Diagnosis (single-phase bridge, V_f = 0, 'lcp', 0.2 s; instrumented
+    `mode_site`): the extra commutations are not round-off flips of one
+    decision but a second mode at every capacitor-charging peak. When the
+    series pair's current (D1 + D4) crosses zero, the LCP from 1001 returns
+    1000 or 0001: one diode OFF, its partner ON carrying only leak-scale
+    current (5.6e-9 to 6.2e-8 A, the other OFF diodes' g_off = 1e-9 S
+    currents plus the probe's C/h dynamics), its gap 0. Both 1000 and 0000
+    are complementary there: the ON partner only pins the floating rail's
+    common mode (v_p + v_n jumps from v_C-centred-on-a to the leak-set
+    value). Recorded masks: the default goes 1001 → 0000 at the peak (once in
+    three peaks 1001 → 1000 → 0000); F7 went 1001 → 1000 → 0000 every peak,
+    the 1000 held 0.6 ms (three steps of 2e-4 s), and at shorter runs swapped
+    1000 ↔ 0001 at consecutive sites 1e-8 s apart before reaching 0000. So
+    it is a gauge effect (which partner pins the floating rail is decided by
+    its undetermined common mode), not the probe step amplifying round-off
+    and not stale bits. The "inconsistent" instants are the same thing: the
+    ON partner's current read on the 2e-9 s probe is round-off
+    (−7.4e-9 A = 1e3 S × −7.4e-12 V, ~500 ulp of 100 V on a matrix with
+    1e3, C/h = 5e5 and 1e-9 S) against the judge's tol·iscale = 1e-9 A.
+    Fixing it needs the selector to release a decided-ON port whose current
+    only pins an island when all-OFF is consistent (the leak-pin rule today
+    arbitrates only remaining ties), i.e. task 7.1, in the shared
+    ModeSelector (moves pwl 'lcp' cells), and the bridge exit metric reads
+    `commutation_events`, which the default does not fill at cascade turn-ons
+    (default 7 events in 0.06 s for 13 mask changes): equality there is not
+    a physics test. Both exceed this slice's budget.
+    Reverted (forward edit): `cascade_flip` calls `decide_probe` again and
+    counts each flipping round in `settle_rounds_total` under 'lcp' (it read
+    a false 0); the landing branch, the inconsistent-mode fallback and the
+    island-corrected judge are gone; the chatter guard's give-up is still
+    counted in `mask_cycles` under 'lcp' / 'shadow'. Measured after the
+    revert (0.2 s): bridge1 V_f=0 40 commutations (default 22), inconsistent
+    0, give-ups 0, settle rounds 21; V_f=0.7 41 (24), 0, 0, 20; three-phase
+    134 (120), inconsistent 5, give-ups 19, settle rounds 224. 6.2 list:
+    settle rounds 535-803, LCP solved at 0-4 sites per run (the rest quiet).
+    6.3 and 6.4 stay open on trbdf2; the strict xfail now names these
+    numbers. → Reinstate F7 only together with the release rule above.
+
+F9. **Gauge release (task 7.1, conductance form) and F7 re-applied on trbdf2.**
+    Rule (shared `ModeSelector::select`, `gauge_release`, set for 'lcp' only;
+    the default's guard, 'shadow' and dsed decide as before): after the
+    passes and the D5 pins, an ON port j is released when (a) it is not on
+    an island in the selected mode, (b) with j OFF its terminal is on an
+    island whose links to the rest are leaks only — OFF diodes / switches and
+    resistors at or below the ports' largest g_off (`PwlModePorts::
+    pins_island`) — so by KCL j's current IS those leaks' current (no
+    threshold: topology decides), and (c) the mode without j passes the
+    engine's judge on its solve with the islands' KCL imposed (a bare factor
+    rounds the released island's common mode). Ideal ports (g_off = 0) are
+    excluded: D10's centre-of-interval convention is not built.
+    Worked example (single-phase bridge, V_f = 0, 0.2 s, trbdf2 'lcp'): at a
+    charging peak the LCP from 1001 returns 1000; D1 alone links {p, n} to
+    the AC side, its 5.6e-9..6.2e-8 A is the three OFF diodes' leak, 0000
+    is consistent: released (20 releases per run). With equal g_off the
+    leak divider puts the rail's common mode at the AC side's, the centre
+    of the interval the four OFF gaps allow.
+    F7's engine part re-applied on top (cascade rounds never flip under
+    'lcp'; the landing marks the instant; an inconsistent selected mode is
+    settled from, its flips counted). Mask changes in 0.2 s (default → 'lcp'):
+    bridge1 V_f=0 42 → 40, V_f=0.7 43 → 40 (the default's extra changes are
+    its 1000 / 0010 gauge pins, each held 0.6 ms; the rest of the sequence
+    is equal), three-phase 121 → 121 (same sequence); settle rounds 0, mask
+    cycles 0 on all three; inconsistent 0 / 0 / 1 (three-phase: one, not
+    diagnosed). The 6.2 list: settle rounds 0, inconsistent 0, within the
+    default's error. Hysteresis rectifier: the LCP now decides the V_th band
+    (2 releases). Settle-round counting reads each cascade's SettleReport
+    inside `mode_site` (after the default's early return).
+    Open: the three-phase inconsistent instant; dsed wiring; ideal-form
+    centre and `diagnostics['gauge_nodes']`; 7.2. Gates not yet run on this.
+
+F10. **F9 gated; review corrections; the three-phase instant is judge round-off.**
+    Corrections to F9's wording (fresh-context review): (1) the release is
+    set by `mode_selection == 2`, and `'auto'` resolves to `'lcp'` on pwl
+    and dsed (`_resolve_mode_auto`), so `'auto'` on pwl runs it too; the
+    default, `'shadow'` and the default pwl guard never set the flag. (2)
+    "No threshold" means no tuned constant: the leak class is every
+    resistor or OFF device at or below the largest `g_off` of the circuit's
+    ports, so one port with a large `g_off` widens it for all; the released
+    mode's judge (b) is what stops a wrong release then. (3) Under `'lcp'`
+    a settle by sign still exists as the counted fallback of an instant the
+    LCP cannot decide: its selected mode fails its own probe
+    (`inconsistent`) or, new here, its pose is singular (`errors`; before,
+    that instant stayed undecided at the cascade's start bits). (4) A
+    diode event under `'lcp'` read two probes (h_probe_floor, then
+    dt_floor) and posed the site on the second; the first is now skipped
+    under `'lcp'` (no round flips, nothing read it), so an event is one
+    probe and one LCP.
+    The three-phase bridge's one inconsistent instant (t = 0.0705002 s,
+    0.2 s run, trbdf2 'lcp', measured with a temporary trace): the bridge
+    enters DCM, Dtb and Dbc stop together (same series current); the LCP
+    from 001001 returns 001000 (Dtb alone pins the floating {p, n}). Dtb's
+    current on the 1.81e-10 s probe reads −1.37e-7 A against the judge's
+    limit tol · iscale = 1e-9 · 5 A = 5e-9 A. The other pin, 000001, reads
+    −1.51e-7 A; all OFF (000000, islands' KCL imposed) has Dtb forward by
+    7.82 V, so (b) refuses the release. Both single-pin modes reading a
+    reverse current is impossible in this linear network: if pinning Dtb
+    lifts the rail above its leak equilibrium (it does: all-OFF puts Dtb
+    7.8 V forward), the six g_off = 1e-9 S leaks draw a FORWARD pin current
+    of order 6e-9 S · 7.8 V ≈ 5e-8 A. The reading is the probe's right-hand
+    side round-off: the capacitor's companion term is (C/h) · v ≈
+    (1e-3 / 1.81e-10) · 170 V ≈ 9e8 A, and eps · 9e8 A ≈ 2e-7 A, which
+    divided by g_on = 1e3 S gives the 1.37e-10 V the diode's voltage reads
+    below V_f. So the selected mode is the physical one and the judge's
+    absolute limit is below the solve's own resolution on nanosecond probes
+    of a stiff C filter. The fallback settle flips nothing (settle rounds
+    0) and the run takes the default's 121-mask sequence. Not changed: a
+    judge limit from the matrix scale (eps · max_i Σ_j |J_ij x_j|) is the
+    derived bound, but it moves every engine's judge (pwl, dsed share it)
+    and is left for 7.1's predicate work; the test pins this instant as
+    `inconsistent == 1` with this note.
+
+F11. **The check's ON-current limit from the probe solve's own resolution ('lcp' only).**
+    `pwl::judge_mode` allows an ON diode −i ≤ tol · iscale (1e-9 · iscale).
+    On the opt-in paths (`PwlModePorts::judge_resolved`: the selector's
+    candidate judge and release judge when `gauge_release` is set, i.e.
+    `mode_selection == 2`; trbdf2's and pwl's `inconsistent` check under
+    'lcp') a reading past that limit is judged again against the reading's
+    round-off on its own solve x of J(mask, dt)·x = −(b_c + b_extra):
+    δx = eps · (J⁻¹·r + |x|), r = |J|·|x| + |b_c| + |b_extra| (first-order
+    forward error of a backward-stable solve whose residual is eps · r;
+    the code base's estimate, trbdf2's `predicate_noise`), read as
+    g_on · (|δx_a − δx_k|) for a nodal diode and |δx_var| for an ON
+    branch-form diode (its current is the unknown). No constant is tuned:
+    eps, the matrix, the right-hand side and the solution only. Costs two
+    solves on the resident factor, and only when the fixed limit fails.
+    The default guard (`mode_guard_site`), 'shadow' and dsed's own judge keep
+    the fixed limit, so the default path evaluates the same calls (it never
+    reaches `judge_resolved`).
+    Measured (three-phase C-filter bridge, trbdf2 'lcp', 0.2 s): the only
+    judgement in the run that failed the fixed limit is the F10 instant;
+    its two ON diodes read −1.37e-7 A and −1.94e-7 A, the bound reads
+    1.67e-6 A (11.8x / 8.6x the readings), the fixed limit 5e-9 A, the
+    circuit's current scale 5 A (bound / iscale = 3.3e-7). inconsistent
+    1 → 0, settle rounds 0 → 0 (Linux CI had 4). The single-phase bridges
+    (V_f = 0 / 0.7) and the pwl runs of the three bridges never fail the
+    fixed limit (no `judge_resolved` second pass). The test now asserts 0
+    inconsistent and 0 settle rounds on all three bridges: the count is
+    decided at reading / bound ≈ 0.1, not at 1, so a platform's round-off
+    has to grow ~9x to change it.
+    What the check guarantees now: it can call a correct mode inconsistent
+    only when the solve's actual error in that diode's reading exceeds the
+    first-order estimate (growth or cancellation the signed J⁻¹·r misses:
+    the estimate is not a rigorous bound; a rigorous |J⁻¹|·r costs one
+    solve per diode); it can pass a wrong mode only when the true reverse
+    current is below max(1e-9 · iscale, bound): 1.67e-6 A on the
+    three-phase bridge, 3.3e-7 of its current scale. The OFF side
+    (v − V_on ≤ 1e-9 · vscale) is unchanged: 1e-9 relative is ~4.5e6 ulp,
+    above the solve's resolution except on an undetermined potential,
+    which the islands' KCL correction fixes before the check reads it.
+
+F12. **Gauge release wired on dsed ('lcp'); ideal-form gauge not built; 7.2 measured.**
+    `PEDScheduler`'s selection sets `gauge_release = lcp_decides_` and passes
+    the release predicate: pwl's `pins_island` rule on the adapter's netlist
+    (`events::find_islands` at the ports' largest g_off) and dsed's own
+    `judge_` of the mode without the port. The default guard, 'shadow' and
+    the default settle never set it (`lcp_decides_` is 'lcp' only); a system
+    without a netlist (no `graph()` / `pool()`) releases nothing.
+    `diagnostics['mode_selection']['gauge_released']` is now reported on
+    dsed. Measured (0.2 s, 'lcp', temporary trace): single-phase bridges
+    V_f = 0 / 0.7 — every ON port tried is refused at (b) (without it its
+    terminal is on no island: the dsed LCP keeps the series pair, never one
+    pin alone), 0 releases; three-phase — 60 D5 pins, each tried port
+    refused by the judge (worst 8.14 V forward without it), 0 releases. So
+    no dsed number moves on these; mask changes 59 / 60 / 120 (pwl 'lcp'
+    40 / 40 / 121) are not gauge pins.
+    7.2 measured: the single-phase bridge with ideal diodes (branch form,
+    R_on = 0, g_off = 0) is refused by name today on all three engines,
+    default and 'lcp' alike (`UnsupportedError` floating_node, mode 0000:
+    p, n have no path to ground, `pwl/branch_structure.hpp`). The task's
+    "1.9e-10 V against 47.586 V" are the conductance form's numbers
+    (`probes/today_dsed.out`). Nothing of D10's ideal form is built: the
+    gauge direction per mode, the island potential at the centre of its
+    OFF diodes' interval, gauge-free predicates, `diagnostics['gauge_nodes']`
+    (for the conductance form D10 reports the potential as solved, so the
+    list would be empty everywhere until the ideal form runs).
+
+F13. **Review of F11 / F12 (fresh context, read-only).** Confirmed no default
+    or 'shadow' path reaches `judge_resolved` (pwl: `gauge_release` only for
+    mode_selection 2, and the default guard is off then; trbdf2 'shadow'
+    returns first; dsed assigns `gauge_release = lcp_decides_` at every
+    select). Risks it raised, and what changed: (1) on a mask with a floating
+    island the bare factor is conditioned by 1/g_off and its J⁻¹·r estimate
+    can be large, and the bound has no cap: `judge_resolved` now keeps the
+    fixed limit on such a mask (the measured instant has none: unchanged);
+    the bound is not capped otherwise (a cap would be a tuned constant), so
+    on an ill-conditioned island-free mask it widens with the solve's own
+    error, which is the intent; (2) dsed's release judged a mode whose solve
+    can throw a non-refusal error, which escaped `select` and skipped the
+    mask restore: such a mode is now not released (pwl's and trbdf2's
+    `releasable` let a SingularError through to the caller, as before F11:
+    trbdf2 counts it in `errors` and settles by sign); (3) open, not changed:
+    dsed's release judges the released mode with `judge_`, without the
+    islands' KCL correction pwl applies (0 releases measured on dsed, so no
+    number depends on it); trbdf2's 'lcp' check passes the site's
+    (dt_site, mode_bx) also when the probe ladder retook the probe at a
+    longer step (pre-existing for `correct`; the bound inherits it); the
+    test's exact 0 on the three-phase bridge is argued (reading / bound ≈
+    0.1), not yet seen on Linux.

@@ -403,7 +403,18 @@ def with_event_limits(result):
     jump as a jump. An event INSIDE a stored step (the fixed engine's
     event split) is inserted as its own rows, left limit at its time and
     right limit one ulp later. A result without event limits is returned
-    as it is."""
+    as it is.
+
+    Under the exact engine's output rule (``output_rtol``) the solution
+    2 ps after an event that changed the mode or a source's piece is a
+    stored row as well, and where the rule held (``diagnostics['output_grid']``:
+    nothing capped or unbounded, the budget not spent) every stored
+    column's line between two rows is within ``max(output_rtol * range, atol, floor)`` (``range`` at least 1e-3
+    of the column's peak) of the flow except
+    across those 2 ps; this view and plain interpolation of
+    ``result.times`` then differ only there. A combination ``Σ c_j y_j``
+    of stored columns (a DC bus ``v(p) - v(n)``) is within
+    ``Σ |c_j| · bound_j``, its terms' bounds (``docs/solvers.md``)."""
     return with_right_limits(with_inner_events(result))
 
 

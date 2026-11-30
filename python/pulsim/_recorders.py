@@ -52,7 +52,7 @@ import numpy as np
 from . import _pulsim  # type: ignore[attr-defined]
 from ._refusal import UnsupportedError, unsupported
 
-__all__ = ["Recorder", "Recording"]
+__all__ = ["EventRows", "Recorder", "Recording"]
 
 _FIELDS = ("t0", "t1", "integral", "avg", "rms", "min", "t_min", "max",
            "t_max")
@@ -93,6 +93,13 @@ class Recorder:
         stop / pause act on the run only through ``should_continue``. Each
         run re-attaches it (a new ring); a run whose loop feed had to fall
         back to the stored pass keeps the rows the loop pushed.
+    event_rows
+        Also fill ``result.events`` (:class:`EventRows`): the whole state
+        vector and switch mask on both sides of every event the run
+        reports (task 3.1). ``probes`` may then be empty (the recorder
+        gives ``result.events`` only and no ``result.recorded`` entry).
+        pwl / trbdf2: fed in the loop (refused by name on a route that is
+        not); the exact engine: its stored right limits.
     """
 
     name: str
@@ -104,6 +111,7 @@ class Recorder:
     offset: float = 0.0
     times: Sequence[float] = ()
     stream: Any = None
+    event_rows: bool = False
 
 
 def _ring_of(r: "Recorder"):
@@ -175,6 +183,127 @@ class Recording:
         return (f"Recording({self.spec.name!r}, probes={self.probes}, "
                 f"kept={self.times.size}, events={self.event_t.size}, "
                 f"windows={len(self.spec.windows)}, feeding={self.feeding!r})")
+
+
+class EventRows:
+    """Both limits of the whole state at every event a run reported
+    (``result.events``, task 3.1; request it with
+    ``Recorder(..., event_rows=True)``).
+
+    Row ``k``: ``t[k]`` the instant; ``left_states[k]`` / ``left_masks[k]``
+    the state and switch mask the step that ended there produced (the
+    stored sample, the LEFT limit); ``right_states[k]`` / ``right_masks[k]``
+    the state the next step starts from and the mask it runs under, taken
+    at ``t_right[k]``; ``resolution[k]`` how:
+
+    * ``'exact'`` — the exact engine's right limit at ``t`` (``t_right == t``);
+    * ``'settled'`` — trbdf2's settled post-event state at ``t``, or a step
+      that restarted from another state than it committed (a restart-rule
+      line on pwl): the right limit at ``t``;
+    * ``'within_dt'`` — a bracket: the end of the first step solved under
+      the new mask, at ``t_right`` (one step after ``t``; one stored
+      interval for the rows added from the stored masks). The fixed
+      engine without the restart rule never forms ``x(t+)``; this row says
+      where the change happened and the first state that obeys the new
+      mode, not the right limit at ``t``.
+
+    ``sample_index[k]``: the stored sample at ``t[k]`` (-1 when none, e.g.
+    ``store_every > 1``). The masks have ``graph.num_switches`` columns, the
+    states the result's state columns. Rows are in time order; an instant
+    can carry two rows (a jump row and the commutation reported there).
+    Under ``store_every > 1`` a mask that changes and changes back between
+    two stored samples with no report has no row.
+    """
+
+    _NAMES = ("t", "t_right", "resolution", "left_states", "right_states",
+              "left_masks", "right_masks", "sample_index")
+
+    def __init__(self, t, t_right, resolution, left_states, right_states,
+                 left_masks, right_masks, times):
+        self.t = np.asarray(t, dtype=float)
+        self.t_right = np.asarray(t_right, dtype=float)
+        self.resolution = np.asarray(resolution, dtype=object)
+        self.left_states = np.asarray(left_states, dtype=float)
+        self.right_states = np.asarray(right_states, dtype=float)
+        self.left_masks = np.asarray(left_masks, dtype=bool)
+        self.right_masks = np.asarray(right_masks, dtype=bool)
+        tt = np.asarray(times, dtype=float)
+        self.sample_index = np.full(self.t.size, -1, dtype=np.int64)
+        if tt.size:
+            k = np.minimum(np.searchsorted(tt, self.t), tt.size - 1)
+            self.sample_index = np.where(tt[k] == self.t, k, -1).astype(np.int64)
+
+    def __len__(self) -> int:
+        return int(self.t.size)
+
+    def __repr__(self) -> str:
+        kinds = {r: int(np.sum(self.resolution == r)) for r in _RESOLUTION}
+        return f"EventRows(n={len(self)}, {kinds})"
+
+    @classmethod
+    def from_feed(cls, d: dict, w: int, nb: int, result) -> "EventRows":
+        """The internal recorder's event rows, plus a bracket over each
+        stored step whose mask differs from the previous sample's where the
+        feed placed no row in it (a restart-rule line through a continuity
+        point: the state does not jump, so the feed sees no event)."""
+        left = np.asarray(d["event_left"], dtype=float).reshape(-1, w + nb)
+        right = np.asarray(d["event_right"], dtype=float).reshape(-1, w + nb)
+        t_ev = np.asarray(d["event_t"], dtype=float)
+        t_r = np.asarray(d["event_t_right"], dtype=float)
+        kind = np.asarray(d["event_resolution"], dtype=np.intp)
+        times = np.asarray(result.times, dtype=float)
+        sw = getattr(result, "switch_states", None)
+        st = np.asarray(result.states, dtype=float)
+        sw = None if sw is None else np.asarray(sw, dtype=bool)
+        if (nb and sw is not None and sw.shape == (times.size, nb)
+                and st.shape == (times.size, w) and times.size > 1):
+            ks = np.nonzero(np.any(sw[1:] != sw[:-1], axis=1))[0] + 1
+            # a feed row inside [t[k-1], t[k]] whose right mask is the step's
+            # mask already places that change
+            lo = np.searchsorted(t_ev, times[ks - 1], side="left")
+            hi = np.searchsorted(t_ev, times[ks], side="right")
+            rmask = right[:, w:] > 0.5
+            ks = np.array([k for k, a, b in zip(ks, lo, hi)
+                           if not any(np.array_equal(rmask[j], sw[k]) for j in range(a, b))],
+                          dtype=np.int64)
+            if ks.size:
+                left = np.vstack([left, np.hstack([st[ks - 1], sw[ks - 1]])])
+                right = np.vstack([right, np.hstack([st[ks], sw[ks]])])
+                t_ev = np.concatenate([t_ev, times[ks - 1]])
+                t_r = np.concatenate([t_r, times[ks]])
+                kind = np.concatenate([kind, np.full(ks.size, 2, np.intp)])
+                o = np.argsort(t_ev, kind="stable")
+                left, right, t_ev, t_r, kind = left[o], right[o], t_ev[o], t_r[o], kind[o]
+        res = np.asarray(_RESOLUTION, dtype=object)[kind]
+        return cls(t_ev, t_r, res, left[:, :w], right[:, :w],
+                   left[:, w:] > 0.5, right[:, w:] > 0.5, times)
+
+    @classmethod
+    def from_result(cls, res, why: str) -> "EventRows":
+        """The exact engine's stored right limits; any other engine's run
+        that was not fed in the loop is refused (no partial table)."""
+        eng = getattr(res, "engine_used", None)
+        if eng != "dsed":
+            raise unsupported(
+                eng or "any", "event_rows",
+                "Recorder(event_rows=True): the run could not be fed in the "
+                f"loop ({why}), so its event rows are not known")
+        t = np.asarray(res.times, dtype=float)
+        st = np.asarray(res.states, dtype=float)
+        idx = np.asarray(getattr(res, "right_limit_index", None)
+                         if getattr(res, "right_limit_index", None) is not None
+                         else [], dtype=np.int64)
+        w = st.shape[1] if st.ndim == 2 else 0
+        right = np.asarray(res.right_limit_states, dtype=float).reshape(-1, w) \
+            if idx.size else np.zeros((0, w))
+        sw = getattr(res, "switch_states", None)
+        rsw = getattr(res, "right_limit_switch_states", None)
+        nb = np.asarray(sw).shape[1] if sw is not None and np.asarray(sw).ndim == 2 else 0
+        lm = np.asarray(sw, dtype=bool)[idx] if nb else np.zeros((idx.size, 0), bool)
+        rm = (np.asarray(rsw, dtype=bool).reshape(-1, nb) if rsw is not None and nb
+              else np.zeros((idx.size, nb), bool))
+        return cls(t[idx], t[idx], np.full(idx.size, "exact", dtype=object),
+                   st[idx], right, lm, rm, t)
 
 
 def _normalise(recorders) -> "list[Recorder]":
@@ -280,7 +409,7 @@ def _refuse(kw: dict, recs: "list[Recorder]", t_start: float,
                 f"increasing and inside [{t_start!r}, {t_end!r}]")
         if int(r.every) < 1:
             raise ValueError(f"recorder {r.name!r}: every must be >= 1")
-        if not r.probes:
+        if not r.probes and not r.event_rows:
             raise ValueError(f"recorder {r.name!r}: no probes")
         for p in r.probes:
             try:
@@ -472,6 +601,8 @@ class _LoopPlan:
         self.sim = None       # the Simulation the feed is attached to
         self.closed_form = None   # the exact engine's closed-form counts
         self.n_steps0 = 0     # the feed's steps before this run (a resume)
+        self.event_rows = False   # task 3.1: res.events requested
+        self.rows_shape = None    # (state width, switch bits) of the event rows
         self.resumed = None   # what a resume did with the recorder state
 
 
@@ -565,9 +696,10 @@ def _state_reading(builder, caller, atom: str):
     return None
 
 
-def _spec_signature(recs) -> str:
-    """What a snapshot's recorder state must have been written by."""
-    return repr([(r.name, list(r.probes), r.keep, int(r.every),
+def _spec_signature(recs, event_rows: bool = False) -> str:
+    """What a snapshot's recorder state must have been written by (the
+    event-rows recorder is one more recorder in the feed)."""
+    return ("event_rows " if event_rows else "") + repr([(r.name, list(r.probes), r.keep, int(r.every),
                   [(float(a), float(b)) for a, b in r.windows],
                   float(r.period or 0.0), float(r.offset),
                   [float(x) for x in np.asarray(r.times, dtype=float).reshape(-1)])
@@ -587,7 +719,7 @@ def _resume_state(plan):
                         "recorders); a window or period before it is not in "
                         "this record")
         return None
-    if snap.recorder_spec != _spec_signature(plan.recs):
+    if snap.recorder_spec != _spec_signature(plan.recs, plan.event_rows):
         raise unsupported(
             "any", "resume_from",
             "simulate(recorders=..., resume_from=...): the snapshot's recorder "
@@ -662,18 +794,33 @@ def attach_loop_feed(sim, engine: str) -> None:
             return
         if r[0] == "dev":
             _, b_id, power, val, (cv, wv, dv) = r
-            specs.append((cv, wv, dv, False, [], [], 1.0, b_id, power, val))
+            specs.append((cv, wv, dv, False, [], [], 1.0, b_id, power, val, -1))
         elif len(r) == 2:
             (ca, wa, da), (cb, wb, db) = r
-            specs.append((ca, wa, da, True, cb, wb, db, -1, False, 0.0))
+            specs.append((ca, wa, da, True, cb, wb, db, -1, False, 0.0, -1))
         else:
-            specs.append((r[0], r[1], r[2], False, [], [], 1.0, -1, False, 0.0))
-    feed = _pulsim._LoopFeed(atoms, specs, [
+            specs.append((r[0], r[1], r[2], False, [], [], 1.0, -1, False, 0.0, -1))
+    rec_specs = [
         (list(r.probes), r.keep, int(r.every),
          [(float(a), float(b)) for a, b in r.windows],
          float(r.period or 0.0), float(r.offset),
          [float(x) for x in np.asarray(r.times, dtype=float).reshape(-1)])
-        for r in plan.recs])
+        for r in plan.recs]
+    if plan.event_rows and engine != "dsed":   # dsed: its stored right limits
+        # task 3.1: one more recorder, events only, whose readings are every
+        # state column and every switch bit: its event rows are the result's
+        # EventRows (the placement is the recorders' own, DECISIONS 19)
+        w = int(builder.pool.state_size(builder.graph))
+        nb = int(builder.graph.num_switches)
+        plan.rows_shape = (w, nb)
+        ev = [f"v(__x{i})" for i in range(w)] + [f"v(__m{b})" for b in range(nb)]
+        atoms = list(atoms) + ev
+        specs += [([i], [1.0], 1.0, False, [], [], 1.0, -1, False, 0.0, -1)
+                  for i in range(w)]
+        specs += [([], [], 1.0, False, [], [], 1.0, -1, False, 0.0, b)
+                  for b in range(nb)]
+        rec_specs.append((ev, "none", 1, [], 0.0, 0.0, []))
+    feed = _pulsim._LoopFeed(atoms, specs, rec_specs)
     st = _resume_state(plan)
     if st is not None:
         feed.restore(st)        # before reserve(): restore resizes the windows
@@ -718,8 +865,11 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
     t_start = float(kw.get("t_start") or 0.0)
     if t_end is not None:
         _refuse(kw, recs, t_start, float(t_end))
+    want_rows = any(r.event_rows for r in recs)
+    recs = [r for r in recs if r.probes]   # an events-only recorder: res.events
     caller = getattr(kw.get("builder"), "builder", kw.get("builder"))
     plan = _LoopPlan(recs, caller, kw)
+    plan.event_rows = want_rows
     token = _LOOP_PLAN.set(plan)
     try:
         res = _run_at_user_frame(simulate, kw)
@@ -745,10 +895,14 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
             # task 0b.7: the record continues across simulate(resume_from=)
             try:
                 # before finish(): no flush
-                feed.save_to(snap, _spec_signature(recs))
+                feed.save_to(snap, _spec_signature(recs, plan.event_rows))
             except RuntimeError as e:   # an event report pending at the end
                 plan.resumed = f"final_snapshot without recorder state: {e}"
         feed.finish()
+        if plan.event_rows:
+            res.events = (EventRows.from_result(res, "") if exact else
+                          EventRows.from_feed(feed.result(len(recs)),
+                                              *plan.rows_shape, res))
         res.recorder_feed = {
             "mode": "in-loop", "n_steps": int(feed.n_steps),
             "n_events": int(feed.n_events), "n_jumps": int(feed.n_jumps),
@@ -791,6 +945,8 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
             "of a decimated run would alias; record with store_every=1 and "
             f"Recorder(keep='decimate', every={se}) to keep fewer rows")
     why = plan.why_not if feed is None else "the step hook did not fire"
+    if plan.event_rows:
+        res.events = EventRows.from_result(res, why)
     # rows the loop already pushed stay the stream's (no restart, no repeat)
     pushed = plan.feed is not None and plan.feed.n_steps > plan.n_steps0
     try:
@@ -877,13 +1033,55 @@ def result_at(self, probe: str, t):
 
 # ---- external devices' readings (add-external-device-abi 3.4) -------------
 
+def simulate_recording_currents(simulate: Callable[..., Any], kw: dict, names) -> Any:
+    """simulate(record_currents=names): the names are the run's on this
+    thread until its trace takes them (the kernel's `_XdevTrace.wanted`
+    reads them: no cost without); a route that attaches no trace refuses."""
+    from ._refusal import unsupported
+    names = [names] if isinstance(names, str) else [str(n) for n in names]
+    caller = getattr(kw.get("builder"), "builder", kw.get("builder"))
+    if hasattr(caller, "_resolve_alias"):
+        for j, n in enumerate(names):
+            a = caller._resolve_alias(n)
+            if a is not None and a[0] == "branch":
+                names[j] = a[1]
+    if hasattr(caller, "components"):
+        # a power_mosfet composite's name declares its linear C_gd / C_ds
+        # (the fq_device form has none: its name stays, refused as before)
+        comps = {d.get("name"): d for d in caller.components()}
+        names = list(dict.fromkeys(m for n in names for m in (
+            [f"{n}{s}" for s in (".cgd", ".cds")
+             if comps.get(f"{n}{s}", {}).get("kind") == "capacitor"]
+            if comps.get(n, {}).get("kind") == "power_mosfet"
+            and not comps[n].get("params", {}).get("fq_device") else [n])))
+    if not names:   # asks for nothing (or a composite without linear capacitors)
+        kw["record_currents"] = None
+        return _run_at_user_frame(simulate, kw)
+    prev = _pulsim._XdevTrace._swap_record_currents(names)
+    try:
+        res = _run_at_user_frame(simulate, kw)
+    finally:
+        left = _pulsim._XdevTrace._swap_record_currents(prev)
+    if left:
+        raise unsupported(
+            str(getattr(res, "engine_used", "") or ""), "record_currents",
+            f"simulate(record_currents={names!r}): this run's route (a C++ block "
+            "chain or a raw-driver control graph) records no capacitor current; "
+            "run it without them, or read res.derived.i_smooth")
+    return res
+
+
 def attach_xdev_trace(sim):
     """Called by simulate()'s Simulation routes after the recorders: trace
-    the external devices added with ``record=True``. Returns the trace or
-    None (no such device: nothing is attached)."""
+    the external devices added with ``record=True``, the stored-charge
+    kernel kinds and the capacitors ``record_currents=`` names. Returns the
+    trace or None (none of them: nothing is attached)."""
     if not _pulsim._XdevTrace.wanted(sim.builder):
         return None
     tr = _pulsim._XdevTrace()
+    caps = _pulsim._XdevTrace._swap_record_currents([])   # this run's: a nested run's are its own
+    if caps:
+        tr.record_capacitors(sim.builder, list(caps))
     sim.set_xdev_trace(tr)
     return tr
 
@@ -897,6 +1095,19 @@ def result_device_output(self, name: str, key: str):
     ``record=True`` and the run must go through pwl or trbdf2."""
     from ._refusal import unsupported
     tr = getattr(self, "_xdev_trace", None)
+    b = getattr(self, "_builder", None)
+    if (tr is None or name not in tr.names()) and b is not None and any(
+            d.get("name") == name and d.get("kind") in ("pmsm_mna", "induction_machine_mna")
+            for d in b.components()):
+        # 9.1: a machine phase's reading is a function of the state (its solved
+        # current): the kernel evaluates it on demand, nothing is recorded
+        cols = ["i(from)", "i(to)", "power"]
+        if key not in cols:
+            raise KeyError(f"device_output({name!r}, {key!r}): no such reading; "
+                           f"the device has {cols}")
+        i, pw = _pulsim.static_device_readings(
+            b.graph, b.pool, np.asarray(self.states, dtype=float), b.branch_index_of(name))
+        return np.asarray({"i(from)": i, "i(to)": -np.asarray(i), "power": pw}[key], dtype=float)
     if tr is None:
         raise unsupported(
             "", "device_output",

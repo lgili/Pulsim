@@ -54,6 +54,7 @@
 #include "pulsim/topology/switch_state.hpp"
 
 #include <optional>
+#include <limits>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -97,6 +98,28 @@ public:
     /// Port j is an ideal diode (R_on = 0): posed OFF in the site's mask.
     [[nodiscard]] bool ideal(std::size_t j) const noexcept {
         return ports_[j].R_on == Real{0};
+    }
+
+    /// F9 (task 7.1): port j, ON in `on`, is the only strong link of a node
+    /// set that its release leaves joined to the rest by leaks alone (OFF
+    /// diodes and switches, resistors at or below the ports' largest g_off):
+    /// by KCL its current is those leaks' current and its ON state only pins
+    /// that island's otherwise undetermined potential. Conductance form only
+    /// (D10: an ideal port's island takes the centre of its interval).
+    template <class MaskOf>
+    [[nodiscard]] bool pins_island(MaskOf&& mask_of, std::vector<char> on, std::size_t j) const {
+        if (ideal(j)) return false;
+        Real g_leak = Real{0};
+        for (const auto& p : ports_) g_leak = std::max(g_leak, p.g_off);
+        auto on_island = [&](const std::vector<char>& m) {
+            for (const auto& isl : events::find_islands(graph_, pool_, mask_of(m), g_leak))
+                for (const Index n : {nodes_[j].first, nodes_[j].second})
+                    if (n >= 0 && n < static_cast<Index>(isl.in.size()) && isl.in[n]) return true;
+            return false;
+        };
+        if (on_island(on)) return false;
+        on[j] = 0;
+        return on_island(on);
     }
     [[nodiscard]] Size solves() const noexcept { return solves_; }
     /// Islands corrected so far (one per island and port problem).
@@ -149,6 +172,53 @@ public:
         });
         fixes_ += e.corr.fixes() - f0;
     }
+    /// The ON current each diode's reading on `x` can carry from round-off
+    /// alone (DECISIONS F11), `x` a solve of J(mask, dt)·x = −(b_c + b_extra):
+    /// trbdf2's predicate_noise estimate eps·(J⁻¹·r + |x|), r = |J|·|x| +
+    /// |b_c| + |b_extra|, read through the diode's two nodes (× g_on) or its
+    /// branch current. Two solves on the resident factor; `res` in diode
+    /// order, 0 for an OFF bit.
+    void current_resolution(const DiodeEventState& diodes, const std::vector<char>& on,
+                            const topology::SwitchStateMask& mask, Real dt,
+                            const Vector& b_extra, const Vector& x, std::vector<Real>& res) {
+        const Vector* bc = nullptr;
+        const sparse::Matrix* J = cache_.resident_event_matrix(mask, dt, &bc);
+        if (J == nullptr) {
+            assemble_segment(graph_, pool_, mask, dt, res_J_, res_bc_);
+            J = &res_J_;
+            bc = &res_bc_;
+        }
+        res_r_ = J->cwiseAbs() * x.cwiseAbs();
+        res_r_ += bc->cwiseAbs() + b_extra.cwiseAbs();
+        res_rhs_ = -res_r_;
+        cache_.solve_at(mask, dt, res_rhs_, res_y_);   // factor-reuse: J·y = r − b_c
+        res_rhs_.setZero(x.size());
+        cache_.solve_at(mask, dt, res_rhs_, res_y0_);  // factor-reuse: J·y0 = −b_c
+        res_y_ -= res_y0_;
+        constexpr Real eps = std::numeric_limits<Real>::epsilon();
+        const auto& es = diodes.entries();
+        res.assign(es.size(), Real{0});
+        for (std::size_t j = 0; j < es.size(); ++j) {
+            if (!on[j]) continue;
+            const auto& e = es[j];
+            if (e.var >= 0) {
+                res[j] = eps * (std::abs(res_y_[e.var]) + std::abs(x[e.var]));
+                continue;
+            }
+            res[j] = e.g_on * eps *
+                     (std::abs(stamping::read_node_voltage(res_y_, e.from) -
+                               stamping::read_node_voltage(res_y_, e.to)) +
+                      std::abs(stamping::read_node_voltage(x, e.from)) +
+                      std::abs(stamping::read_node_voltage(x, e.to)));
+        }
+    }
+    /// judge_mode, an ON reading past the fixed limit judged again against
+    /// `current_resolution` (the opt-in paths only: F11). Defined below.
+    int judge_resolved(const DiodeEventState& diodes, const std::vector<char>& on,
+                       const topology::SwitchStateMask& mask, Real dt, const Vector& b_extra,
+                       const Vector& x, const events::CircuitScale& sc, Real tol);
+    /// Judgements the resolution turned from a violation into a pass.
+    [[nodiscard]] Size resolution_passes() const noexcept { return resolution_passes_; }
     /// Port matrices built (one per (mask, dt) seen) and reused.
     [[nodiscard]] Size port_builds() const noexcept { return port_builds_; }
     [[nodiscard]] Size port_reuses() const noexcept { return port_reuses_; }
@@ -342,7 +412,10 @@ private:
     std::unordered_map<topology::SwitchStateMask, std::vector<events::Island>> islands_cache_;
     std::unordered_map<topology::SwitchStateMask, std::vector<SiteEntry>> site_cache_;
     Vector rhs_, sol_, col_;
-    Size solves_ = 0, fixes_ = 0, port_builds_ = 0, port_reuses_ = 0;
+    sparse::Matrix res_J_;
+    Vector res_bc_, res_r_, res_rhs_, res_y_, res_y0_;
+    std::vector<Real> res_;
+    Size solves_ = 0, fixes_ = 0, port_builds_ = 0, port_reuses_ = 0, resolution_passes_ = 0;
 };
 
 /// Structural passivity at the diode ports (design D3), the dsed adapter's
@@ -403,7 +476,8 @@ struct LcpCircuitRefusal {
 /// violation as −i/g_on) and `worst_j` name the worst violation.
 inline int judge_mode(const DiodeEventState& diodes, const std::vector<char>& on,
                       const Vector& x, const events::CircuitScale& sc, Real tol,
-                      Real* worst = nullptr, int* worst_j = nullptr) {
+                      Real* worst = nullptr, int* worst_j = nullptr,
+                      const std::vector<Real>* i_res = nullptr) {
     const auto& es = diodes.entries();
     if (on.size() != es.size())
         throw std::logic_error("pwl::judge_mode: the mode has " + std::to_string(on.size()) +
@@ -421,7 +495,7 @@ inline int judge_mode(const DiodeEventState& diodes, const std::vector<char>& on
         bool bad;
         if (on[j]) {
             const Real i = models::SwitchedDiode::branch_current(true, v, p);
-            bad = -i > tol * sc.iscale;
+            bad = -i > tol * sc.iscale && !(i_res && -i <= (*i_res)[j]);
             viol = -i / p.g_on;
         } else {
             viol = v - models::SwitchedDiode::turn_on_voltage(p);
@@ -433,6 +507,21 @@ inline int judge_mode(const DiodeEventState& diodes, const std::vector<char>& on
     if (worst) *worst = w;
     if (worst_j) *worst_j = wj;
     return ok ? 1 : 0;
+}
+
+inline int PwlModePorts::judge_resolved(const DiodeEventState& diodes,
+                                        const std::vector<char>& on,
+                                        const topology::SwitchStateMask& mask, Real dt,
+                                        const Vector& b_extra, const Vector& x,
+                                        const events::CircuitScale& sc, Real tol) {
+    if (judge_mode(diodes, on, x, sc, tol) == 1) return 1;
+    // a floating island: the bare factor is conditioned by 1/g_off there and its
+    // estimate is no resolution (review); the fixed limit stands
+    if (has_islands(mask)) return 0;
+    current_resolution(diodes, on, mask, dt, b_extra, x, res_);
+    const int c = judge_mode(diodes, on, x, sc, tol, nullptr, nullptr, &res_);
+    resolution_passes_ += static_cast<Size>(c == 1);
+    return c;
 }
 
 /// The LCP of one decision site, engine-neutral (add-complementarity-mode-
@@ -474,11 +563,31 @@ template <class MaskOf>
         Zp = Z;
         up = u;
     };
+    // F11: 'lcp' (the only path that sets gauge_release) judges against the
+    // solve's own resolution; the default guard and 'shadow' keep the fixed limit
     auto judge = [&](const std::vector<char>& on) {
-        cache.solve_at(mask_of(on), for_dt, b_extra, xj);
-        return judge_mode(diodes, on, xj, sc, sel.tol);
+        const auto m = mask_of(on);
+        cache.solve_at(m, for_dt, b_extra, xj);
+        return sel.gauge_release
+                   ? ports.judge_resolved(diodes, on, m, for_dt, b_extra, xj, sc, sel.tol)
+                   : judge_mode(diodes, on, xj, sc, sel.tol);
     };
-    return sel.select(ports.ports(), prev_on, port_at, h_site, sc, judge);
+    // F9: the release is judged with the floating islands' KCL imposed (the
+    // released mode holds an island whose common mode a bare factor rounds)
+    auto releasable = [&](const std::vector<char>& on, std::size_t j) {
+        if (!ports.pins_island(mask_of, on, j)) return false;
+        std::vector<char> off = on;
+        off[j] = 0;
+        const auto m = mask_of(off);
+        cache.solve_at(m, for_dt, b_extra, xj);
+        if (ports.has_islands(m)) ports.correct(m, for_dt, b_extra, xj);
+        return ports.judge_resolved(diodes, off, m, for_dt, b_extra, xj, sc, sel.tol) == 1;
+    };
+    return sel.select(ports.ports(), prev_on, port_at, h_site, sc, judge,
+                      [](const std::vector<char>&, const std::vector<char>&) {
+                          return std::numeric_limits<Real>::infinity();
+                      },
+                      releasable);
 }
 
 }  // namespace pulsim::pwl

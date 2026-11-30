@@ -1190,3 +1190,206 @@ says where the implementation departs from them or what it settled.
     comes when the skeleton owns that state (groups 14–15) together with
     the device-interface pickle (DECISIONS 12). 12.2 stays open on that
     part. 12.3: the snapshot section is in `docs/result-reference.md`.
+
+29. **Task 14.1, slice S1 (2026-11-29): the outer loop exists and drives
+    TR-BDF2; ticks and monitors are its instant. Two amendments to D8.**
+    `solver/step/outer_loop.hpp`: `step::run_segments<I>(ctrl, body,
+    at_instant, arm)` runs the D4 step loop (`step_once`) as segments: it
+    arms the instant, runs attempts until one ends with `at_instant()`
+    true, and arms again. `run_transient_trbdf2` (both integrators) calls
+    it instead of `step::run`; `tb_begin` runs `fire_due_ticks()` and
+    `fire_due_monitors()` only when armed, at the program point they ran
+    before. `at_instant` is `t >= queue.next_of_any(ControlTick | Monitor)
+    − h_min` (`EventQueue::next_of_any`, one scan): every attempt start
+    at which either handler's own guard can fire satisfies it (the
+    guards stay), and nothing between an attempt's end and the next
+    begin moves `t` or the queue (`done`, `poll`, the hook copy, the
+    attempt count, the grind refusal), so the handlers run at the same
+    attempts with the same state — no number changes by construction.
+    The calls inside `tb_commit` at a landed edge / breakpoint are
+    unchanged. Gate edges, source breakpoints, the step-boundary settle
+    and the diode landing are still processed inside the landing attempt
+    (the next slices: breakpoints, then gate edges with the settle); pwl,
+    then its event split, and the exact engine
+    are not on `run_segments`. Hence 14.1 stays open.
+    Amendments to D8, recorded rather than built:
+    (a) The instant runs inside the next attempt's `begin`, not before
+    the step: run before `poll` it would reorder the controller against
+    `should_continue` (a Python callable) and the grind refusal. The
+    outer loop arms; the body runs.
+    (b) Under the legacy policies a kind that does not land (`Monitor`;
+    output samples on an engine without an output grid, i.e. TR-BDF2,
+    which records every step) is taken at the first attempt start at or
+    after its instant, not returned at by `seg.advance`: making it a
+    landing changes the step sequence, which 14.2 forbids. D8's
+    "returns at e.t" holds for landing kinds only.
+    Two obstacles to D8 as written, for S3 / S5: an opaque gate's edge
+    is located by sampling inside `tb_clamp` (`gate.locate`, then
+    `queue.locate`), so it is a `watch` event found during the segment,
+    not `queue.peek()`; and `tb_clamp`'s landing rule is per kind (the
+    `h_min/2` slack on the first landing only, the no-final-sliver drop
+    within `64 h_min` of `t_end`, line kinks that are not queue events),
+    so `next_landing()` cannot replace it — the segment end stays
+    `tb_clamp`'s decision in the legacy policy.
+
+30. **Task 14.1, slice S4 (2026-11-29): pwl's control ticks are the outer
+    loop's instant; slice S2 (TR-BDF2 breakpoint restart) is stopped.**
+    S4: `run_transient` (fixed engine, dynamic and static paths) runs its
+    phases by `step::run_segments` when the run has ticks, and by the
+    unchanged `step::run` driver otherwise (a second out-of-line driver,
+    `run_twin_ticks`, so a run without ticks pays nothing per step). The
+    tick observer takes `tick_queue.take_due` only when armed;
+    `at_instant` is `fixed_grid.at(k_off + clock.k) >= next_of(ControlTick)
+    − tick_tol`, i.e. `take_due`'s own test at the next begin's `t` (the
+    queue holds only tick sources, `x − tol` is monotone, nothing between
+    two begins touches the queue), so the ticks are taken at the same
+    steps with the same arguments. `ticks->before` and the caller's
+    observer still run every step. The priming calls (`t_start`, the
+    static path's step 0) run armed, as before. pwl never cuts a step
+    (`IndexPhaseBody::after_solve` is always true), so a segment ends on
+    grid points only.
+    S2 stopped, not identity-preserving. The breakpoint restart
+    (`trbdf2_transient.hpp` `tb_commit`, the `landed_on_bp &&
+    !landed_on_edge` branch, `fire_due_ticks` + `gate.learn_period` +
+    `restart_after_gate_event(false, …, /*commit=*/true)`) runs before
+    `on_step` and before the next attempt's `done` / `poll`. Its committed
+    probe path writes `t = t_plus`, `x = x_trial`, `x_mask = m_probe`,
+    pushes a row and calls `hooks->accepted` / `device_state_once`
+    (`restart_after_gate_event`, the `lin && … && commit` branch,
+    ~`:2128-2153`); `tw_on_step` then passes that `t`, `x`, `x_mask` to
+    `hooks->step` (~`:5121-5131`). Moved to the next begin, (1) the step
+    hook sees the pre-restart end state and the probe's step is not
+    fused into it, (2) `should_continue` (`tb_poll`) runs before the
+    restart, so a run cancelled there loses the probe row (the
+    committed-probe path) or the post-edge slots and their snapshot
+    marker `slots_only_t` (the sample path), (3) the restart's
+    `hooks->accepted` and `device_state_once` move after
+    `should_continue`, and (4) a landing that is the run's last attempt
+    ends the run (`done`) before any later begin, so its restart would
+    not run at all. Deferring `on_step` with it reorders the user's
+    `on_step` functions against `poll` too.
+    The restart stays in the landing commit until the hooks are
+    instant events themselves (D8's `process_instant` with `on_step`
+    after it), which needs the probes' hook contract changed first —
+    not a 14.x identity slice.
+
+31. **Task 14.1 (proposed 2026-11-29, not built): a landing's instant is
+    processed by the outer loop at the END of the landing attempt,
+    between `commit` and `on_step`; no hook changes.** S2 stopped
+    (entry 30) because it moved the breakpoint restart to the NEXT
+    attempt's `begin`, past `on_step`, `done` and `poll`. The restart
+    does not have to move that far to belong to the outer loop. Today
+    an accepted attempt runs `commit -> on_step -> ctrl.accepted ->
+    ctrl.advance`, and the landing work is the tail of `tb_commit`
+    (`trbdf2_transient.hpp` ~4977-5085: the `landed_on_edge` branch
+    with `fire_due_ticks`, `gate.learn_period`, the edge settle and
+    `restart_after_gate_event(…, commit)`; the `landed_on_bp &&
+    !landed_on_edge` branch; the post-edge memory `h_mem_gate`; then
+    `if (sdirk) diode_slot = -1`). Nothing in `tb_commit` runs after
+    that tail.
+    Design. (a) `step_once` is cut in two at that point:
+    `step_attempt` (done … commit, returns the frame and the status)
+    and `step_finish` (`on_step`, `ctrl.accepted`, `ctrl.advance`);
+    `step_once` = the two, so `step::run` and every non-segment
+    caller are unchanged. (b) `run_segments` takes two instant slots:
+    `end_instant`, called after `step_attempt` when the body reports a
+    landing (`landed()`: the flags the tail reads today,
+    `landed_on_edge || landed_on_bp || pending_gate_slot >= 0`, or
+    always-true with the branches' own guards kept), and the armed
+    `begin` slot of entry 29 (ticks, monitors, and the step-boundary
+    settle `:3268-3294`, which runs after `poll` today and stays
+    there). (c) The tail moves verbatim into `tb_instant`, the
+    `end_instant` handler; `tb_commit` ends where the tail began.
+    Identity. The same code runs at the same program point: between
+    the last statement of `commit` and `on_step` nothing else runs, so
+    every hook call keeps its arguments and order — `hooks->accepted`
+    and `device_state_once` of a committed probe (`:2147-2153`), the
+    probe row, then `tw_on_step`'s `device_state_once` and
+    `hooks->step(t_start, …, t, x, x_mask)` spanning the probe (fused,
+    as today), then the next attempt's `done` / `poll`
+    (`should_continue`). A cancel lands exactly where it lands today;
+    a run whose last attempt lands still runs the restart (it runs
+    before `done` is asked).
+    Hook consumers and what they observe (unchanged in every case):
+    the loop feed's step sink, `on_event`, `on_sample`
+    (`record/loop_feed.hpp:239-246`); the loss port's `on_event` /
+    `on_accept` (`dsed/loss_port.hpp:143, 159`); the recorder's
+    `on_accept` (`record/recorder.hpp:933`); the output trace's
+    `on_device_state` (`xdev/output_trace.hpp:38`); the dsed adapter
+    (`dsed/loop_feed_adapter.hpp:79, 103`, exact engine only). No
+    production code registers `on_step` functions; the stepper tests
+    do (`core/tests/step/test_stepper.cpp:139, 367`) and their logged
+    phase order gains no entry when the body has no `end_instant`.
+    What stays inside the attempt, by necessity: a diode crossing
+    LOCATED inside the step (`tb_after` ~4300-4320,
+    `record_post_event` + `restart_size_after_diode_event`) runs
+    before `commit`'s row and `hooks->accepted`; moving it after the
+    commit reorders it against them. It is D8's `watch` event; it
+    joins the end slot only when `Localize` keeps only the location
+    (D8's step-7 change), which moves rows — a 14.2 sequence oracle,
+    not an identity slice. The commit's own diode landing
+    (`net_flip`, ~4818-4824) is in the middle of `commit`, before the
+    row: same.
+    What D8 as written would still change, and therefore belongs to
+    the number-changing release (group 17), not to 14.1's legacy
+    policy: one `process_instant` with the ticks first and the
+    restart's probe as the next segment's own step. That calls the
+    tick handlers before `should_continue` instead of after it at a
+    non-landing instant, and splits the fused `hooks->step` into two
+    calls (the landing step and the probe step).
+    Effect on the plan. S2 and S3's restart half become one slice
+    ("end slot", S): a driver cut and a verbatim move, gated by the
+    trbdf2 identity set. It gives `ModeSelector` / `ReinitService`
+    (15.1, event-queue 11.1) one named call site per instant on
+    TR-BDF2. The pwl twin is the split's last piece and waits for S5,
+    which no waiting task needs (`.scratch/s14c/UNBLOCK.md` on the
+    branch that wrote this entry).
+
+32. **Task 14.1, slice S7 (2026-11-29): the fixed engine's decimated rows
+    come from the queue.** `run_transient` (V1 overload, dynamic and
+    static paths) registers one `OutputSample` periodic source of period
+    `store_every · dt` on its own queue, started at the run's first grid
+    point, when `store_every > 1`; each record takes it (`take_due`, tolerance
+    `dt/2`: the instants are grid points, so the take answers at the same
+    steps as `k % store_every == 0` whatever the round-off of `j·(m·dt)`).
+    The dynamic path's IC row takes sample 0. A run that stores every step
+    registers nothing and tests one bool where it computed a modulo. The
+    V0 overload (no history, the cache-only entry point) keeps its modulo.
+    No number moves: pwl 399/399 and TR-BDF2 380/380 identical, 585
+    YAMLs, every `simulate()` of the test files that use `store_every`
+    (the long-stress file aside) identical (1238/1238 calls); LTO cost on `buck_pwl` / `vsi_pwl` within
+    the instrument's repeat spread (`.scratch/s14c/fin_summary.txt`).
+
+33. **Task 14.1: what the tasks listed as waiting on it really need
+    (2026-11-29, the owner's delegate, close-out pass 2026-11-29; from the audit `p5-machines/.scratch/s14c/UNBLOCK.md`).**
+    Of the sixteen tasks listed as waiting on 14.1 only two depend on
+    it: event-queue 10.1 (done by slice S7, entry 32) and exact 9.1,
+    which needs a `Segment` concept (`advance(x, t, t_next, watch) ->
+    t_hit`) and the exact scheduler loop (`dsed/scheduler.hpp`, already
+    D8-shaped) driven by `run_segments` as a segment (S6; blocked by
+    the ownership of `dsed/scheduler*.hpp`, not by this change). Exact
+    14.x and D11's per-segment `auto` (16.1) also need it, but are gated
+    first by exact 11.x. Every other listed task is gated by its own
+    track and would not move if 14.1 were finished: device-interface
+    9.x (LOOP FREEZE; `StepHooks::on_device_state` exists), 11.x and
+    14.x (stamping; a group-name clash), exact 9.2 / 9.3, stepper 15.x
+    and event-queue 11.x (complementarity group 6, branch-form group 5),
+    sensitivities 4.4 and PSS 6.2 (stage-level recurrence inside the
+    step), pwl-igbt 4.3 (`dsed/scheduler.hpp` ownership), event-queue
+    10.2 (an exact output grid in the dsed files). Decision: the slices
+    S2 and S3 as planned (moving the gate-edge / breakpoint restart and
+    the boundary settle to the next `begin`) and S5a–d (pwl's split as
+    segment ends) serve no waiting task and are not scheduled. What
+    remains of 14.1: (1) the end-of-landing instant slot of entry 31,
+    which gives stepper 15.1 / event-queue 11.1 their one call site;
+    (2) the `Segment` concept with the exact loop under `run_segments`
+    (S6); (3) TR-BDF2 as an advanceable segment, for the exact hybrid.
+    The task's "partial:" note says so; the notes of exact 9.x / 14.1,
+    sensitivities 4.4 and PSS 6.2 were corrected to match.
+    (`add-unified-device-interface` was not edited in this pass.)
+
+34. **Tasks 6.2 / 6.5 closed as superseded (2026-11-29, the owner's delegate, close-out pass 2026-11-29).** Entry 26
+    kept both boxes open only because the runner job was not built. The
+    runner job is struck: the equality proof is the stored-baseline
+    identity (`trbdf2_identity.py` 380/380, `pwl_identity.py` 399/399),
+    run locally, and CI keeps the counter gate and the golden suites.

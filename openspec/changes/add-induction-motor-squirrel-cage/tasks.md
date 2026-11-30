@@ -61,7 +61,7 @@
   IM_Rs_a / IM_E_a branches.)
 - [ ] 4.3 `examples/scripts/run_im_ifoc_closed_loop.py` — indirect FOC with torque-step response using `MixedDomainBlockChain` (deferred for the sensorless-observer change which depends on it).
   (Reconciled 2026-11: the script exists, but it runs at T_load = 0
-  with no torque step and does not use MixedDomainBlockChain.)
+  with no torque step and does not use MixedDomainBlockChain.) In scope for the coming release (decided 2026-11-29, DECISIONS 1).
 
 ## 5. Docs — deferred to v1.5.0 final
 

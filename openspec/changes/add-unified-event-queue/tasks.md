@@ -9,7 +9,7 @@ conformance test of `add-engine-conformance-matrix`.
 
 ## 0. Preconditions and baseline
 - [ ] 0.1 `add-engine-conformance-matrix` merged (it is); record its schedule × engine and feature × engine cells
-- [ ] 0.2 Record for the buck, the synchronous buck with dead time, the three-phase VSI and one closed-loop buck: fixed-engine state hash, TR-BDF2 `n_accept` / `n_reject` / `n_gate_events` / `n_ctrl_ticks` / `n_diode_events`, DSED event count, ns/step (audit rows 1, 2, 16–18)
+- [x] 0.2 Record for the buck, the synchronous buck with dead time, the three-phase VSI and one closed-loop buck: fixed-engine state hash, TR-BDF2 `n_accept` / `n_reject` / `n_gate_events` / `n_ctrl_ticks` / `n_diode_events`, DSED event count, ns/step (audit rows 1, 2, 16–18) — STRUCK 2026-11-29 (DECISIONS 19): the golden recording is replaced by the identity tools `benchmarks/tools/pwl_identity.py` / `trbdf2_identity.py` and the exact bit-identity probe
 - [x] 0.3 Analytic edge counts for those circuits (edges per period × periods) written into the test as constants — `test_gate_event_counts.py` (PWM buck, pwl and trbdf2; DECISIONS 17)
 
 ## 1. One detection in the binding
@@ -69,8 +69,8 @@ conformance test of `add-engine-conformance-matrix`.
 <!-- Re-centred scope, 2026-11-13: groups 10–12 are appended; groups 1–9 are unchanged. -->
 
 ## 10. Samples as events (re-centred scope, D9)
-- [ ] 10.1 Sample source with lowest priority at an instant; no mode change, no restart
-- [ ] 10.2 Tests: on the fixed engine, a run with `dt_out = dt` and one with `dt_out = 7·dt` give bit-identical states at the common times; on the exact strategy the event count does not depend on `dt_out`
+- [x] 10.1 Sample source with lowest priority at an instant; no mode change, no restart — done: the queue half (`Kind::OutputSample` moved last, value 6; grid and user-list shapes; taking a sample moves no other source: `[event_queue]` "output samples" case); the fixed engine takes its `store_every > 1` rows from an `OutputSample` periodic source (stepper 14.1 slice S7, its DECISIONS 32), and `test_samples_as_events.py` shows the same counters and commutation events with 1 and 7 (CCM and DCM, with and without the restart rule). TR-BDF2 records every step (no output grid, stepper DECISIONS 29 (b)); the exact strategy has no `dt_out` (10.2)
+- [ ] 10.2 Tests: on the fixed engine, a run with `dt_out = dt` and one with `dt_out = 7·dt` give bit-identical states at the common times; on the exact strategy the event count does not depend on `dt_out` — partial: fixed half done (`test_samples_as_events.py`, `store_every` 1 vs 7, bit-equal rows); the exact strategy has no `dt_out` yet (its `dt` is the step cap and its samples are its steps): pinned meanwhile that event counts and states at common times do not depend on that grid; the as-written test needs an exact output grid separate from the step (DECISIONS 18)
 
 ## 11. Mode selection at an instant (D10; needs `add-complementarity-mode-selection` group 6)
 - [ ] 11.1 One selection per instant after ticks, gate edges and breakpoints; re-initialisation after it; `settle` behind `mode_selection='legacy'`

@@ -115,9 +115,10 @@ def test_the_rule_bounds_linear_interpolation():
         # the dense run's own chords are far finer: its interpolant is the truth here
         err = np.abs(np.interp(q, t, y) - np.interp(q, td, yd)).max() / scale
         assert err < 4 * rtol, (name, err)
-    # without the rule every step end (1 us here) is stored; the rule stores what its
-    # tolerance needs (a step end its chord covers is not stored, F-X-4)
-    r0 = pulsim.simulate(build(), 2e-3, engine="exact")
+    # without the rule every step end is stored (1 us steps at dt=1e-5: its constant gate is
+    # polled every dt/10); the rule stores what its tolerance needs (a step end its chord
+    # covers is not stored, F-X-4)
+    r0 = pulsim.simulate(build(), 2e-3, engine="exact", dt=1e-5)
     assert len(t) < len(r0.times)
 
 
@@ -244,7 +245,6 @@ def test_the_run_budget_stops_the_rule_with_one_warning(monkeypatch):
     b.add_inductor("L", "b", "c", 100e-6)
     b.add_capacitor("C", "c", "gnd", 1e-6)
     b.add_resistor("Rl", "c", "gnd", 50.0)
-    full = pulsim.simulate(b, 2e-3, engine="exact", output_rtol=1e-4)
     monkeypatch.setattr(_dsed_dispatch, "OUTPUT_BUDGET", 50)
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
@@ -255,10 +255,11 @@ def test_the_run_budget_stops_the_rule_with_one_warning(monkeypatch):
     assert tb is not None and 0.0 < tb < 2e-3
     t = np.asarray(r.times)
     assert np.all(np.diff(t) > 0)
-    assert len(t) > len(full.times)   # past the budget every step end is stored again
-    # past the budget the default grid of a run without the rule (the last step ends at t_end)
+    # past the budget the default grid of a run without the rule (the last step ends at
+    # t_end): every step end stored again, none cut below it
     grid = np.diff(np.asarray(pulsim.simulate(b, 2e-3, engine="exact").times)).max()
     assert np.diff(t[t > tb])[:-1].min() >= 0.99 * grid
+    assert np.diff(t[t >= tb]).max() <= grid * (1 + 1e-9)
 
 
 def test_the_first_sample_after_an_event_is_placed_by_the_rule():

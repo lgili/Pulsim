@@ -336,7 +336,23 @@ a bound: a polynomial through the error at those points and the line's
 ends). A unit whose own flow cannot be read that way (the rule cuts the
 steps themselves, a state kick) is not decided by it. A declared observable that is not a stored
 column (a switch current, a node difference) is outside the promise: it is
-read and reported in `outside_promise`, and a unit whose stored columns
+read and reported in `outside_promise`. A fixed linear combination of stored
+columns, such as a DC bus `v(p) - v(n)`, is bounded by its terms: the line
+between two samples of `Σ c_j y_j` is `Σ c_j` times the lines of the `y_j`,
+so its distance to the flow is at most `Σ |c_j| · bound_j` (each `bound_j`
+on its own column's range), not `output_rtol` times the combination's own
+range; on the branch-form three-phase overlap bridge the bus reads 1.11 of its
+own-range bound and 0.96 of the sum of its two nodes'. A switch current recovered from
+the states AND the mode jumps at the mode's events and has no such bound. Two
+runs of one circuit (the rule on and off, or two `output_rtol`) can place
+one event a few ns apart (a diode turn-off inside its decision band is
+located on each run's own scan points: up to 5.8 ns on the conductance-form
+overlap bridge, 2.4 ns at 119 µs with its bus jumping 40.5 V there; in general
+within B/|ġ| of the true crossing, B the signal's significance band and ġ its rate: 25 µs
+on a single-phase bridge whose last ON diode carries only the OFF diodes' leakage, signal
+1e-13 V at 5.2e-9 V/s, where runs at `dt` = 1e-5 and 1e-6 differ by 2 µs): read one run
+against the other away from the events, or against its own flow at
+`output_rtol / 100`. A unit whose stored columns
 pass while such a column reads above the bound gets the verdict
 `outside_promise`, not `pass`. A unit the tool cannot compare says why in
 `not_comparable_reason`. A cut step is never shorter than 128 ulps of `t`

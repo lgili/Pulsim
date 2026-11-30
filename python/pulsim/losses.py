@@ -49,10 +49,9 @@ from .loss_tables import (
     as_loss_table as _as_loss_table,
     resolve_tj as _resolve_tj,
 )
-from . import _diode_state
+from . import _diode_state, _refusal
 from . import _result_views as _views
 from ._result_views import time_weighted_rms as _time_weighted_rms
-from ._builder_ergonomics import shockley_params as _shockley_params
 from . import magnetic as _magnetic
 
 
@@ -1929,9 +1928,8 @@ def device_loss_summary(
       the port's junction too (``impulse_in_junction=True``; the port's
       ``device_energy(...)["E_impulse"]``).
     * **shockley_diode** (``add_shockley_diode``) — the current is the
-      kernel's exponential law at the recorded ``v_D``
-      (``pulsim._diode_state.shockley_current``, the parameters
-      ``add_shockley_diode`` kept on the builder). Reports ``i_avg``,
+      kernel's exponential law at each stored state
+      (``static_device_readings``). Reports ``i_avg``,
       ``i_rms``, ``i_peak``, ``P_avg`` / ``E_total`` (``v_D · i_D``)
       and the law's ``I_S``, ``n``, ``V_T``, ``BV``. Its current
       matches a 1 mOhm sense resistor in series to 3e-12 A.
@@ -1939,8 +1937,18 @@ def device_loss_summary(
       **nonlinear_diode** — the current is the kernel's device law at
       each stored state (``static_device_readings``). Reports ``i_avg``,
       ``i_rms``, ``i_peak``, ``P_avg`` / ``E_total`` (``v · i`` across the
-      drain-source / collector-emitter / anode-cathode pins). A tailed
-      IGBT, a Lauritzen diode and a nonlinear capacitor are not listed.
+      drain-source / collector-emitter / anode-cathode pins).
+    * **lauritzen_diode**, **nonlinear_capacitor**, **igbt_level1** with a
+      tail (``pwl`` / ``trbdf2``) — the same fields from the kernel table's
+      committed pin current; ``P_avg`` is the absorbed ``(1/T)∫v·i`` (an
+      energy-storing device adds ΔW/T).
+    * **power_mosfet** — ``v_DS · i_D`` at the external pins, ``i_D =
+      res.i(name)``; the composite's row is the whole device, so it
+      OVERLAPS its own parts' rows (``name.rd``, ``name_body``): do not sum
+      both. Left out with a warning when ``res.i`` refuses (undeclared
+      linear C_gd / C_ds).
+    * **pmsm_mna**, **induction_machine_mna** phases (``M_a`` …) — the
+      solved phase current; ``P_avg`` is the phase's terminal power.
     * **excess_loss** (``add_excess_loss``) — the same kernel-law path:
       ``i_*`` are the MMF statistics, ``P_avg`` / ``E_total`` the in-loop
       excess core loss ``F·dΦ/dt``; ``category='core_loss'``, with the
@@ -2451,12 +2459,13 @@ def device_loss_summary(
             continue
 
         if kind == "shockley_diode":
-            # Exponential junction: its current is a function of v_D
-            # alone (_diode_state.shockley_current), with the parameters
-            # add_shockley_diode recorded on the builder.
-            prm = _shockley_params(builder, name)
+            # Exponential junction: its current is the kernel's law of v_D
+            # alone; the summary reports the law's parameters, the device's
+            # own value fields (the ones the stamp reads).
+            prm = {f: float(builder.get_value(f"{name}.{f}"))
+                   for f in ("I_S", "n", "V_T", "BV")}
             nodes = desc.get("nodes", (None, None))
-            if prm is None or nodes[0] is None or nodes[1] is None:
+            if nodes[0] is None or nodes[1] is None:
                 continue
             v_full = _branch_v(states, nodes)
             v_full_s = _branch_v(states_s, nodes)
@@ -2464,9 +2473,13 @@ def device_loss_summary(
             # every integral here uses), so a window bound inside a step
             # interpolates the current too, not the law at a voltage.
             v_D, v_D_s = win.cont(v_full, v_full_s)
+            # the kernel's law at each state (the reading res.i takes)
+            from . import _pulsim as _kmod
             i_D, i_D_s = win.cont(
-                _diode_state.shockley_current(v_full, prm),
-                _diode_state.shockley_current(v_full_s, prm))
+                np.asarray(_kmod.static_device_readings(
+                    builder.graph, builder.pool, states, int(bid))[0], float),
+                np.asarray(_kmod.static_device_readings(
+                    builder.graph, builder.pool, states_s, int(bid))[0], float))
             if times.size > 1 and T > 0:
                 i_avg = _views.pl_integral(times_w, i_D, i_D_s) / T
                 E = _views.pl_integral_product(times_w, v_D, i_D,
@@ -2487,21 +2500,36 @@ def device_loss_summary(
             })
             continue
 
-        if kind == "power_mosfet" and desc.get("params", {}).get("fq_device"):
+        xtr = getattr(result, "_xdev_trace", None)
+        fq_mos = kind == "power_mosfet"   # the f/q device or (9.2) the composite
+        if fq_mos or (kind in ("lauritzen_diode", "nonlinear_capacitor", "igbt_level1")
+                      and xtr is not None and name in xtr.names()):
             # add-power-mosfet-datasheet-device 5.3 (fq_device only): v_DS · i_D across the
             # EXTERNAL drain / source pins (switching + conduction loss, R_d
             # included; the gate drive is not). i_D = res.i(name).
+            # add-unified-device-interface 9.2: the stored-charge kinds (an IGBT
+            # with a tail among them) the same way, i = the kernel table's
+            # committed pin current. P_avg is the ABSORBED power (1/T)∫v·i, as
+            # for every kind here: a device that stores energy adds ΔW/T.
             # shortcut: the device is continuous, so i_D's right limit is
             # its sample; a switch event elsewhere moves only v's right limit
-            pins = desc.get("pins", (None, None))
-            nodes = (builder.node_id_of(pins[0]), builder.node_id_of(pins[1]))
-            i_full = np.asarray(result.i(name), float)
+            if fq_mos:
+                pins = desc.get("pins", (None, None))
+                nodes = (builder.node_id_of(pins[0]), builder.node_id_of(pins[1]))
+            else:
+                nodes = tuple(desc.get("nodes", (None, None)))[:2]
+            try:
+                i_full = np.asarray(result.i(name), float)
+            except _refusal.UnsupportedError as exc:   # a composite's undeclared linear C_gd / C_ds
+                warnings.warn(f"device_loss_summary: {name!r} ({kind}) is left "
+                              f"out: {exc}", UserWarning, stacklevel=2)
+                continue
             if i_full.shape[0] == states.shape[0] + 1:   # solved_part dropped row 0
                 i_full = i_full[1:]
             if i_full.shape[0] != states.shape[0]:
                 # shortcut: an inner-event row inserted by with_inner_events has no
                 # device reading; skip rather than guess (upgrade: read it there)
-                warnings.warn(f"device_loss_summary: {name!r} (power_mosfet) is left "
+                warnings.warn(f"device_loss_summary: {name!r} ({kind}) is left "
                               "out: the result carries inner-event rows the device "
                               "trace does not.", UserWarning, stacklevel=2)
                 continue
@@ -2524,12 +2552,13 @@ def device_loss_summary(
             continue
 
         if kind in ("mosfet_level1", "igbt_level1", "nonlinear_diode",
-                    "excess_loss"):
+                    "excess_loss", "pmsm_mna", "induction_machine_mna"):
             # add-unified-device-interface 9.3: the static Newton kinds'
             # current from the kernel's device law at each stored state
             # (and right limit), integrated as the Shockley diode's above.
             # An IGBT with a tail is skipped (its delta needs the stored
-            # charge): no entry rather than a wrong one.
+            # charge): no entry rather than a wrong one. A machine phase
+            # (9.1): its solved current, P_avg its terminal power (phase -> neutral).
             from . import _pulsim as _kmod
             nodes = desc.get("nodes", (None, None))
             rd = _kmod.static_device_readings(builder.graph, builder.pool,

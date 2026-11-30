@@ -17,11 +17,11 @@
 - [x] 3.4 The narrow-pulse regression (a 100 kHz pulse train on a 10 ms run, peak detector 9.87 V) and the long-run boost regression (3999 gate events) still pass — full pytest
 
 ## 4. Stiff filter
-- [ ] 4.1 (deferred, DECISIONS 5) `PwlStateSpaceCache`: solve on an existing `(mask, dt)` factor with a caller-supplied right-hand side
-- [ ] 4.2 (deferred, DECISIONS 5) `HistoryState`: error right-hand side and read-back; filtered estimate on the linear path; statistics field for "unfiltered (Newton)"
-- [ ] 4.3 (deferred, DECISIONS 5) C++ test on an RC with τ = 1e-12 s beside a 1 ms RC, the fast state at equilibrium to 1e-9: the raw estimate rejects a 1 µs step and the filtered one accepts it; prototype table of design D2 reproduced for hλ = −0.05 and −5e3
-- [ ] 4.4 (deferred, DECISIONS 5) Run the `h_chatter` regression circuits (the all-OFF bridge with a 1 mH inductor, the flyback at rtol 1e-6) with the floor disabled; report; remove the floor only if all pass
-- [ ] 4.5 (deferred, DECISIONS 5) Measurement gate: solves per accepted step before and after (2 → 3 on the linear path); wall time of the harness's variable-step cases
+- [x] 4.1 (deferred, DECISIONS 5) `PwlStateSpaceCache`: solve on an existing `(mask, dt)` factor with a caller-supplied right-hand side — STRUCK 2026-11-29 (DECISIONS 13): the stiff filter is de-scoped; its requirement was removed from this change's spec delta (DECISIONS 5) and no new change is opened for it
+- [x] 4.2 (deferred, DECISIONS 5) `HistoryState`: error right-hand side and read-back; filtered estimate on the linear path; statistics field for "unfiltered (Newton)" — STRUCK 2026-11-29 (DECISIONS 13): the stiff filter is de-scoped; its requirement was removed from this change's spec delta (DECISIONS 5) and no new change is opened for it
+- [x] 4.3 (deferred, DECISIONS 5) C++ test on an RC with τ = 1e-12 s beside a 1 ms RC, the fast state at equilibrium to 1e-9: the raw estimate rejects a 1 µs step and the filtered one accepts it; prototype table of design D2 reproduced for hλ = −0.05 and −5e3 — STRUCK 2026-11-29 (DECISIONS 13): the stiff filter is de-scoped; its requirement was removed from this change's spec delta (DECISIONS 5) and no new change is opened for it
+- [x] 4.4 (deferred, DECISIONS 5) Run the `h_chatter` regression circuits (the all-OFF bridge with a 1 mH inductor, the flyback at rtol 1e-6) with the floor disabled; report; remove the floor only if all pass — STRUCK 2026-11-29 (DECISIONS 13): the stiff filter is de-scoped; its requirement was removed from this change's spec delta (DECISIONS 5) and no new change is opened for it
+- [x] 4.5 (deferred, DECISIONS 5) Measurement gate: solves per accepted step before and after (2 → 3 on the linear path); wall time of the harness's variable-step cases — STRUCK 2026-11-29 (DECISIONS 13): the stiff filter is de-scoped; its requirement was removed from this change's spec delta (DECISIONS 5) and no new change is opened for it
 
 ## 5. Estimator scale
 - [x] 5.1 Factor 2 in the estimate; un-xfail 1.1

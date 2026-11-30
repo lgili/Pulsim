@@ -133,7 +133,7 @@ namespace readings_detail {
 /// `n` counts the instances per kind (the reading's `index`).
 template <class Fn>
 void static_branch(const topology::Graph& graph, const DevicePool& pool, const Vector& x,
-                   Index b, std::size_t (&n)[5], Fn&& fn) {
+                   Index b, std::size_t (&n)[6], Fn&& fn) {
     namespace L = device::laws;
     using SK = DevicePool::StoredKind;
     const auto& br = graph.branch(b);
@@ -169,18 +169,35 @@ void static_branch(const topology::Graph& graph, const DevicePool& pool, const V
         three(L::IgbtLevel1{}, L::IgbtLevel1::from(pool.igbt_level1_params(br.id)),
               detail::igbt_level1_terminals(pool, br), 3);
         break;
+    case SK::PmsmMna:
+    case SK::InductionMachineMna: {
+        // 9.1: a machine phase (phase -> neutral) solves its own current, so
+        // its reading is a function of x alone: i, -i and the absorbed v·i
+        const Real i = x[pool.branch_var_id_for_inductor(br.id, graph)];
+        DeviceReading d;
+        d.kind = stored_kind_name(sk);
+        d.index = n[5]++;
+        d.branch_id = br.id;
+        d.n_pins = 2;
+        d.i_pin[0] = i;
+        d.i_pin[1] = -i;
+        d.power = (stamping::read_node_voltage(x, br.from)
+                   - stamping::read_node_voltage(x, br.to)) * i;
+        fn(d);
+        break;
+    }
     default: break;
     }
 }
 }  // namespace readings_detail
 
 /// Visit every static Newton branch (smooth / Shockley diode, MOSFET and
-/// IGBT level 1) at x: each law is its model's body, the one both device
+/// IGBT level 1, a machine phase) at x: each law is its model's body, the one both device
 /// paths stamp (#44).
 template <class Fn>
 void for_each_static_reading(const topology::Graph& graph, const DevicePool& pool,
                              const Vector& x, Fn&& fn) {
-    std::size_t n[5] = {0, 0, 0, 0, 0};
+    std::size_t n[6] = {0, 0, 0, 0, 0, 0};
     for (Index b = 0; b < graph.num_branches(); ++b) {
         readings_detail::static_branch(graph, pool, x, b, n, fn);
     }
@@ -191,7 +208,7 @@ void for_each_static_reading(const topology::Graph& graph, const DevicePool& poo
 /// a static Newton branch; `out.index` is 0.
 [[nodiscard]] inline bool static_reading(const topology::Graph& graph, const DevicePool& pool,
                                          const Vector& x, Index b, DeviceReading& out) {
-    std::size_t n[5] = {0, 0, 0, 0, 0};
+    std::size_t n[6] = {0, 0, 0, 0, 0, 0};
     bool seen = false;
     readings_detail::static_branch(graph, pool, x, b, n, [&](const DeviceReading& d) {
         out = d;

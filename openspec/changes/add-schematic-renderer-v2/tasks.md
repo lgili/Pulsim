@@ -100,14 +100,14 @@
 - [x] 4.5 Wire `compute_layout()` to dispatch:
   recognizer → template if confident → fall back to existing
   force-directed otherwise.
-- [ ] 4.6 Commit golden SVG fixtures for buck, boost, flyback in
+- [x] 4.6 Commit golden SVG fixtures for buck, boost, flyback in
   `python/tests/fixtures/schematic/` (3 files).
   (Reconciled 2026-11: no golden SVGs; test_template_layouts.py
-  asserts layout positions instead, by design (see its docstring).)
-- [ ] 4.7 Add `python/tests/test_template_layouts.py` asserting
+  asserts layout positions instead, by design (see its docstring).) STRUCK 2026-11-29 (DECISIONS 1): no golden SVGs, by design; layouts are asserted as positions (the `test_template_layouts.py` docstring: golden SVGs would bake schemdraw's rendering details into the fixture).
+- [x] 4.7 Add `python/tests/test_template_layouts.py` asserting
   golden-SVG match for the 3 polished topologies.
   (Reconciled 2026-11: the file exists and passes, but asserts
-  canvas-fraction positions, not golden SVGs.)
+  canvas-fraction positions, not golden SVGs.) SUPERSEDED 2026-11-29 (DECISIONS 1): the file exists and passes on this head (20 passed), asserting the templates' canvas-fraction positions instead of a golden-SVG match.
 
 ## Phase 5 — Renderer outputs + UX
 - [x] 5.1 Implement PNG export via `cairosvg` when available; fall

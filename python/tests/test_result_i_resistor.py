@@ -154,26 +154,77 @@ def test_bypass_resistor_pattern_recovers_probed_current():
 # 5. Backward compat — non-resistor non-inductor still raises
 # ---------------------------------------------------------------------------
 def test_capacitor_branch_reconstructs_via_dvdt():
-    """``i_C = C · dv/dt``. As of v1.6.6 the capacitor reconstruction
-    fires automatically — the test verifies it matches Ohm's law on
-    the series R (KCL: i_R == i_C in an RC loop).
-
-    Pre-fix, capacitor branches raised ``NotImplementedError`` and
-    callers had to compute the gradient manually; that's now folded
-    into ``.i()``.
-    """
+    """add-probes-and-recorders 6.1 (BREAKING): ``res.i(C)`` is the
+    companion current the integrator committed, recorded when the run
+    names the capacitor (``record_currents=``); a run that does not name
+    it refuses by name. The old ``C · dv/dt`` is ``res.derived.i_smooth``,
+    which still matches Ohm's law on the series R to the old tolerance."""
     b = p.CircuitBuilder()
     b.add_voltage_source("V1", "vin", "gnd", 5.0)
     b.add_resistor("R1", "vin", "n1", 1e3)
     b.add_capacitor("C1", "n1", "gnd", 1e-6)
 
     res = p.simulate(b, t_end=5e-3, dt=1e-5)
+    with pytest.raises(p.UnsupportedError, match="record_currents") as e:
+        res.i("C1")
+    assert e.value.feature == "record_currents" and "i_smooth" in str(e.value)
     i_R = res.i("R1")
-    i_C = res.i("C1")
-    # KCL in series loop: i_R == i_C at every step. The interior
-    # samples agree tightly; the very first/last samples have
-    # one-sided gradient error so we skip a small warmup window.
-    np.testing.assert_allclose(i_C[5:-5], i_R[5:-5], atol=1e-6, rtol=1e-3)
+    # the interior; one-sided gradient error at the first / last samples
+    np.testing.assert_allclose(res.derived.i_smooth("C1")[5:-5], i_R[5:-5],
+                               atol=1e-6, rtol=1e-3)
+    with pytest.raises(ValueError, match="linear capacitor"):
+        res.derived.i_smooth("R1")
+    with pytest.raises(p.UnsupportedError, match="record_currents"):
+        p.simulate(b, t_end=5e-3, engine="dsed", record_currents=["C1"])
+    with pytest.raises(ValueError, match="not a linear capacitor"):
+        p.simulate(b, t_end=5e-3, dt=1e-5, record_currents=["R1"])
+
+
+def _buck_with_node_capacitor():
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 24.0)
+    b.add_switch("S", "in", "sw", g_on=1e3, g_off=1e-9)
+    b.add_diode("D", "gnd", "sw", g_on=1e3, g_off=1e-9)
+    b.add_capacitor("Cs", "sw", "gnd", 2e-9)     # on the switching node
+    b.add_inductor("L", "sw", "out", 100e-6)
+    b.add_capacitor("C", "out", "gnd", 47e-6)    # the output capacitor
+    b.add_resistor("R", "out", "gnd", 5.0)
+    return b
+
+
+@pytest.mark.parametrize("kw", [dict(engine="pwl", dt=2e-7),
+                                dict(engine="pwl", dt=2e-7, discontinuity_restart=True),
+                                dict(engine="trbdf2")],
+                         ids=["pwl", "pwl_restart", "trbdf2"])
+def test_capacitor_current_is_the_committed_one_kcl_at_every_row(kw):
+    """KCL at both nodes of a buck with the committed capacitor currents,
+    every stored row after the start (incl. the edge / post-edge rows)."""
+    b = _buck_with_node_capacitor()
+    sw = p.make_pwm_switch_fn(frequency=50e3, duty=0.4,
+                              switch_idx=b.switch_index_of("S"),
+                              num_switches=b.graph.num_switches)
+    r = p.simulate(b, 3e-4, switch_fn=sw, record_currents=["C", "Cs"], **kw)
+    t = np.asarray(r.times)
+    i = {n: np.asarray(r.i(n), float) for n in ("S", "D", "L", "R", "C", "Cs")}
+    vo, vs = np.abs(np.asarray(r.v("out"))), np.abs(np.asarray(r.v("sw")))
+    # The solve's backward error on a node row: 64 eps x (sum of |terms| +
+    # sum of G·|v| over the conductances at the node); a companion's
+    # G <= 8C/h (trapezoid 2C/h, TR-BDF2 stages 2C/(gamma h) and
+    # (2-gamma)C/((1-gamma)h), restart C/(gamma h)), h the row spacing.
+    # Measured max residual / bound: 0.007 / 0.045 / 0.094.
+    h = np.r_[np.inf, np.diff(t)]
+    eps = np.finfo(float).eps
+    k_out = i["L"] - i["C"] - i["R"]
+    b_out = 64 * eps * (abs(i["L"]) + abs(i["C"]) + abs(i["R"]) + (8 * 47e-6 / h + 0.2) * vo)
+    k_sw = i["S"] + i["D"] - i["L"] - i["Cs"]
+    b_sw = 64 * eps * (abs(i["S"]) + abs(i["D"]) + abs(i["L"]) + abs(i["Cs"])
+                       + 1e3 * (24 + 2 * vs) + 8 * 2e-9 / h * vs)
+    assert np.all(abs(k_out[1:]) <= b_out[1:])
+    assert np.all(abs(k_sw[1:]) <= b_sw[1:])
+    assert i["C"][0] == 0.0 and i["Cs"][0] == 0.0   # the zero start's history
+    # the old reading does not hold KCL: tens of mA at the output node
+    k_old = i["L"] - np.asarray(r.derived.i_smooth("C")) - i["R"]
+    assert np.max(abs(k_old[1:])) > 1e-4
 
 
 # ---------------------------------------------------------------------------
@@ -214,3 +265,125 @@ def test_RL_circuit_inductor_and_resistor_currents_match():
     # Final value approaches V/R = 0.5 A.
     assert float(i_L[-1]) == pytest.approx(0.5, rel=1e-2)
     _ = math   # silence unused import (kept for symmetry with neighbours)
+
+
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
+def test_capacitor_current_row_zero_of_a_resumed_run(engine):
+    """A resumed run's row 0 reads the history loaded from the snapshot:
+    the first half's last committed current (split off an edge)."""
+    b = _buck_with_node_capacitor()
+    sw = p.make_pwm_switch_fn(frequency=50e3, duty=0.4,
+                              switch_idx=b.switch_index_of("S"),
+                              num_switches=b.graph.num_switches)
+    kw = dict(dt=2e-7) if engine == "pwl" else {}
+    a = p.simulate(b, 1.03e-4, engine=engine, switch_fn=sw, record_currents=["C"], **kw)
+    r = p.simulate(b, 2e-4, engine=engine, switch_fn=sw, record_currents=["C"],
+                   t_start=float(a.times[-1]), resume_from=a.final_snapshot, **kw)
+    i_end = float(a.i("C")[-1])
+    assert abs(i_end) > 1.0   # the seam carries ripple current (control)
+    assert r.i("C")[0] == pytest.approx(i_end, rel=1e-6)
+
+
+@pytest.mark.parametrize("kind", ["capacitor", "nonlinear_capacitor"])
+def test_capacitor_current_row_zero_of_a_resume_from_an_edge_snapshot(kind):
+    """DECISIONS #68: a trbdf2 snapshot taken ON a gate edge holds the
+    pre-edge x with the post-edge slots; it carries the pre-edge device
+    state too, so row 0 of the resumed run is the unsplit run's left-limit
+    row there (it read the post-edge -0.099 A against 0 before). The
+    pickled copy keeps it; a field-20 tuple without it loads as before."""
+    import pickle
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 10.0)
+    b.add_switch("S", "in", "a", g_on=1e3, g_off=1e-9)
+    b.add_resistor("Rp", "a", "gnd", 100.0)
+    b.add_resistor("Rs", "a", "x", 1.0)
+    if kind == "capacitor":
+        b.add_capacitor("X", "x", "gnd", 1e-6)
+        kw = dict(record_currents=["X"])
+    else:
+        b.add_nonlinear_capacitor("X", "x", "gnd", 1e-6, 5.0, 0.5)
+        kw = {}
+    sw = p.make_pwm_switch_fn(frequency=10e3, duty=0.5,
+                              switch_idx=b.switch_index_of("S"),
+                              num_switches=b.graph.num_switches)
+    u = p.simulate(b, 3e-4, engine="trbdf2", switch_fn=sw, **kw)
+    a = p.simulate(b, 1.5e-4, engine="trbdf2", switch_fn=sw, **kw)
+    snap = a.final_snapshot
+    assert snap.post_edge_derivatives   # the case (control)
+    te = float(a.times[-1])
+    left = float(u.i("X")[np.flatnonzero(abs(np.asarray(u.times) - te) < 1e-12)[0]])
+    assert abs(left) < 1e-9             # the unsplit run's left-limit row
+    for s in (snap, pickle.loads(pickle.dumps(snap))):
+        r = p.simulate(b, 3e-4, engine="trbdf2", switch_fn=sw, t_start=te,
+                       resume_from=s, **kw)
+        # the unsplit left limit and KCL at the seam row (both ~0 A against
+        # the 0.099 A post-edge current: 1e-9 is round-off of 10 V / 1 ohm)
+        assert abs(float(r.i("X")[0]) - left) < 1e-9
+        assert abs(float(r.i("X")[0]) - float(r.i("Rs")[0])) < 1e-9
+    state = list(snap.__getstate__())
+    assert len(state[20]) == 3          # (anchor, reason, pre-edge state)
+    state[20] = tuple(state[20][:2])    # a snapshot written before #68
+    old = type(snap).__new__(type(snap))
+    old.__setstate__(tuple(state))
+    r = p.simulate(b, 3e-4, engine="trbdf2", switch_fn=sw, t_start=te,
+                   resume_from=old, **kw)
+    assert abs(float(r.i("X")[0]) + 0.099) < 1e-3   # the post-edge slots, as before
+
+
+def test_capacitor_current_row_zero_of_a_pwl_resume_at_an_event_row():
+    """pwl: a snapshot at a row whose step a diode event split (DCM buck),
+    and one inside the restart window after it: row 0 of the resumed run
+    is the unsplit run's row there, bit for bit (event rows are on the grid)."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 24.0)
+    b.add_switch("S", "in", "sw", g_on=1e3, g_off=1e-9)
+    b.add_diode("D", "gnd", "sw", g_on=1e3, g_off=1e-9)
+    b.add_capacitor("Cs", "sw", "gnd", 2e-9)
+    b.add_inductor("L", "sw", "out", 10e-6)
+    b.add_capacitor("C", "out", "gnd", 47e-6)
+    b.add_resistor("R", "out", "gnd", 100.0)
+    sw = p.make_pwm_switch_fn(frequency=50e3, duty=0.2,
+                              switch_idx=b.switch_index_of("S"),
+                              num_switches=b.graph.num_switches)
+    kw = dict(engine="pwl", dt=3e-7, switch_fn=sw, record_currents=["C", "Cs"],
+              discontinuity_restart=True)
+    u = p.simulate(b, 2e-4, **kw)
+    m = np.asarray(u.switch_states)[:, 1]
+    k = int(np.flatnonzero(m[1:] != m[:-1])[-1]) + 1   # the last diode event row
+    for j in (k, k + 1):
+        a = p.simulate(b, float(u.times[j]), **kw)
+        r = p.simulate(b, 2e-4, t_start=float(a.times[-1]),
+                       resume_from=a.final_snapshot, **kw)
+        for n in ("C", "Cs"):
+            assert float(r.i(n)[0]) == float(u.i(n)[j])
+
+
+def test_record_currents_edges_empty_alias_nested():
+    """Review of dev9c: [] asks for nothing (no recursion); an alias names
+    its capacitor; a simulate inside a run (a callback) has its own names;
+    i_smooth refuses a non-capacitor before the state fast paths."""
+    def rc(name):
+        b = p.CircuitBuilder()
+        b.add_voltage_source("V1", "vin", "gnd", 5.0)
+        b.add_resistor("R1", "vin", "n1", 1e3)
+        b.add_capacitor(name, "n1", "gnd", 1e-6)
+        return b
+    b = rc("C1")
+    r = p.simulate(b, 1e-4, dt=1e-5, record_currents=[])
+    with pytest.raises(p.UnsupportedError, match="record_currents"):
+        r.i("C1")
+    with pytest.raises(ValueError, match="linear capacitor"):
+        r.derived.i_smooth("V1")
+    b.set_alias("Cout", branch="C1")
+    r = p.simulate(b, 1e-4, dt=1e-5, record_currents=["Cout"])
+    np.testing.assert_array_equal(r.i("Cout"), r.i("C1"))
+    other, seen = rc("CX"), []
+
+    def cont():
+        if not seen:
+            seen.append(p.simulate(other, 1e-5, dt=1e-6, record_currents=["CX"]).i("CX")[-1])
+            seen.append(getattr(p.simulate(other, 1e-5, dt=1e-6), "_xdev_trace", None))
+        return True
+    r = p.simulate(rc("C1"), 1e-4, dt=1e-5, record_currents=["C1"], should_continue=cont)
+    assert seen[0] > 0 and seen[1] is None
+    np.testing.assert_allclose(r.i("C1")[1:], r.i("R1")[1:], rtol=1e-6, atol=1e-12)

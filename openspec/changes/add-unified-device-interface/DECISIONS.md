@@ -1321,3 +1321,174 @@ moves 2.000 V → 0.73096 V. Test: `test_dc_start_stateful_seed.py`
 (10 cases, all failed before; after: flat to 5.8e-15 / 1.1e-13 /
 7.8e-14 / 4.4e-16 V on both paths). TR-BDF2 and esdirk43 refuse
 `start_from_dc_op` by name, so the same start is not checked there.
+
+61. **9.1: the per-row table is the existing `xdev::OutputTrace`
+    (dev9).** The external-device trace is already a per-row table fed by
+    `StepHooks::on_device_state`, with the superseded-row rule and the
+    stored-time matching in Python (`result_device_output`). It now also
+    holds every nonlinear capacitor, Lauritzen diode and tailed IGBT: per
+    row `i(from), i(to)[, i(gate)], power`, the sum of
+    `for_each_stateful_reading` and `static_reading` of the branch. Only
+    stored rows: `StepHooks::device_state(t, x, hs, row)` with
+    `device_state_row()` read by the listener; pwl passes `take_sample(t)`
+    (the call moved below it, after `accepted`), trbdf2's calls are all rows.
+    External devices keep one row per stored row too (Python only ever read
+    the stored ones). Row 0 is not a commit: the histories are rebuilt
+    seeded from x0 (`init`, `seed_from_dc_op(x0)`: what an initial state
+    and a DC start do; a zero start's seed is its init state). A resumed
+    run's row 0 reads that rule, not the snapshot's charge (fixed: #65). Review
+    (fresh context) fixes: trbdf2's `record_post_event` stored a row
+    without a reading (now `device_state` there, as the post-edge sample;
+    both read x at the row with the charge committed at the event, a
+    probe step earlier); the row-0 seed first keyed on
+    `switch_states_unsolved`, which a DC start clears (3x row 0). Cost: `_XdevTrace.wanted` is false for a
+    circuit without such a kind, so nothing is attached and the engines'
+    existing emptiness test is the only work. The linear capacitor stays
+    out: putting it in would make every circuit with a capacitor pay per
+    row; with a declared probe (`add-probes-and-recorders` 6.1) its entry is
+    the `HistoryState` `i_prev` the loop feed's Capacitor law already reads.
+
+65. **A resumed run's row 0 reads the snapshot's charge (dev9b).** Both
+    engines, right after `hs.load(snapshot)`, call
+    `StepHooks::device_state_at_start(t_start, x, hs)` when a device-state
+    listener exists (`has_device_state()`: the same run-invariant test as
+    the commit sites, so a run without the table does nothing more).
+    `OutputTrace` reads each kernel kind's row there into `Dev::start` and
+    `start_row` returns it; a run that did not resume keeps the seed rule
+    (#61), unchanged. Not a row (`row=false`), so no stored row is added.
+    Measured at the seam of a 0.33 ms / 0.6 ms split of the sense circuits
+    (pwl and trbdf2 alike): Lauritzen 1.607031 A (seed rule) -> 1.606483 A
+    (= the first half's last row and i(Rs)), nonlinear capacitor 0 ->
+    -2.393191e-2 A, tailed IGBT 1.436250 -> 1.438033 A.
+    Test: `test_stored_charge_row_zero_of_a_resumed_run` (6 cases).
+    Not checked (review): a trbdf2 resume from a snapshot taken on an edge
+    (`post_edge_derivatives`, which pwl refuses) reads its pre-edge x with
+    the post-edge histories at row 0; no test covers that seam.
+
+66. **9.2: the linear / PWL kinds read `pwl::LinearBranchLaw` (dev9b).**
+    One struct next to `PwlBranchLaw` (pwl/pwl_branch_law.hpp): resistor
+    v/R with R = 1/G (what the fields report, so the in-loop recorders'
+    v/R_ohms is matched bit for bit; G·v differed by an ulp on 31 % of a
+    buck's rows and broke the in-loop vs stored-arrays identity test),
+    switch / diode `PwlBranchLaw::i(x, on)`, constant and waveform current
+    sources, VCCS, CCCS, gyrator ports 1 / 2. Binding
+    `linear_branch_currents(graph, pool, states, times, closed, branch,
+    port)` evaluates it per stored row; Python keeps only the mode
+    resolution (recorded mask, else `switch_fn` under its voltage guard,
+    and the unsolved-row hold). Before / after on a 13-element circuit
+    (sine source, R, PWL diode, L, PWM switch, I, VCCS, CCCS, gyrator,
+    pulse current source), pwl and trbdf2: every res.i array identical.
+    KCL at the four shared nodes, every solved row: 1.5e-12 of the peak.
+    Not moved: the waveform sources' left-limit rule at event rows (still
+    Python, applied to the kernel's values) and the linear capacitor.
+    Capacitor design (add-probes-and-recorders 6.1, project decision of
+    2026-11-29): the companion current the integrator committed is
+    `HistoryState` entry `i_prev` at each commit; it is not recomputable
+    from the stored states after the run on trbdf2 (the stage values and
+    the rejected-step history are gone) and only by replaying the pwl
+    trapezoid recurrence i_k = 2C/h (v_k - v_{k-1}) - i_{k-1} from a known
+    i_0 (exact only on a store_every=1 grid with no event restarts). So:
+    `res.i('C')` reads the committed current from `OutputTrace` when the run
+    declared it (a `SK::Capacitor` entry added only for capacitors named by a
+    declared probe / `record_currents=` option: no per-row cost otherwise);
+    a run that did not declare it raises naming the option, and the old
+    finite difference stays as `res.derived.i_smooth`. Not implemented in
+    dev9b (budget); CHANGELOG before / after on the buck output capacitor
+    still to measure.
+
+67. **`res.i('C')`: the committed companion current, declared (dev9c).**
+    `simulate(record_currents=[names])` (option-table row, pwl / trbdf2,
+    refused on dsed) puts the names in a thread-local the kernel's
+    `_XdevTrace.wanted` reads (no Python cost on a run without: the
+    simulate bytecode ratchet stays under its ceiling); `OutputTrace` gets
+    a `capacitor` entry per name: per stored row `i_prev` of its
+    `HistoryState` entry (read through `StepHooks::run_view().history`),
+    `-i_prev`, `v·i_prev`; row 0 from `on_start` (the history the run
+    starts from: 0 for a zero / initial-state start, which the trapezoid
+    assumes; a resume's loaded one). `res.i` reads it; undeclared ->
+    `UnsupportedError` (feature `record_currents`) naming the option and
+    `res.derived.i_smooth` (the old code path, unchanged). The exact replay
+    on pwl (#66) was not offered: the declared table is exact on both
+    engines, and the replay is refused after any restart or sub-sampling.
+    Evidence: buck + 2 nF switching-node capacitor, KCL at both nodes at
+    every row after the start, max residual / derived bound 0.007 (pwl),
+    0.045 (restart rule), 0.094 (trbdf2); numbers in the CHANGELOG.
+    #65's edge case built: a trbdf2 snapshot on a gate edge resumes with
+    the post-edge rate at row 0 for the linear and nonlinear capacitor
+    (-0.099 A vs the left-limit 0 A; Lauritzen and tailed IGBT agree to
+    round-off). Not fixed: the snapshot holds only the refreshed slots; the
+    fix is to carry the pre-edge rates (or the trace's last row) in it.
+    xfail test `test_capacitor_current_row_zero_of_a_resume_from_an_edge_snapshot`.
+    Review (fresh context, opus) confirmed and fixed: `record_currents=[]`
+    recursed; a simulate in a callback inherited the outer names (the trace
+    now takes them at attach; a route that never attaches refuses after the
+    run: C++ block chain, raw-driver control graph); aliases were refused;
+    trbdf2's post-event row (`record_post_event`) read the slot committed at
+    the event (probe / BE solve not committed): the row now reads that
+    solve's companion current (history refreshed for the call, restored;
+    rectifier KCL 9.8e-9 -> 1.0e-11 A); `i_smooth` returned inductor /
+    source currents (now refused first). Not changed: dsed's refusal uses
+    the generic exact-engine message.
+
+68. **A snapshot on a gate edge carries the pre-edge device state (dev9d).**
+    A trbdf2 run that ends on a gate edge without a right-limit row (the
+    edge's probe reaches `t_end` or a control tick) keeps x at the pre-edge
+    solve and rewrites the slots to the probe's (`post_edge_derivatives`).
+    Row 0 of a run resumed from it read those post-edge slots: -0.099 A for
+    a linear and a nonlinear capacitor where the unsplit run's left-limit
+    row at that instant reads 0 (-4.5e-14 A). The engine now copies the
+    device state (linear companions + stateful histories, the loss
+    tracker's uncommitted share taken out, as at the run's end) just before
+    an unsampled edge moves the slots, and stores it in
+    `SolverSnapshot::pre_edge_dev_state` when the snapshot is taken before
+    any later commit (`t` unchanged). A resume reads row 0 from it (copies
+    of the histories; `StepHooks::device_state_at_start` passes the linear
+    companions); the run itself still steps from the post-edge slots, so
+    every state array is unchanged. Measured: row 0 -1.9e-14 A (linear),
+    -3.4e-14 A (nonlinear) against the unsplit left limit -4.5e-14 /
+    -1.3e-14 A; the review measured the Lauritzen diode and the tailed IGBT
+    at 1e-8 relative of the left row too. Cost: one copy at most per run
+    (only when the edge's probe reaches t_end), none per step. Not covered
+    (row 0 reads the post-edge slots, as before): a cancel or control-tick
+    stop on an unsampled edge, and the start probe's slots-only path. A
+    trbdf2 run split at a non-grid instant takes its own last adaptive step,
+    so its row 0 equals the first run's last row, not the unsplit run's row
+    there (7 % on a DCM buck's switching-node capacitor; trajectory, not
+    reading, and not changed here). An older build refuses the 3-value
+    field 20 by its count.
+    Format: pickle field 20 gains a third value only when the state is
+    present; a 2-value field 20 (every snapshot written before) loads with
+    it empty and resumes as before (row 0 from the post-edge slots). The
+    fixed engine still refuses such snapshots. pwl checked: snapshots at a
+    diode-event row of a DCM buck and inside the restart window after it
+    resume with row 0 equal to the unsplit row bit for bit (pwl stores
+    event rows on the grid; the sub-steps are no rows).
+
+69. **9.1 / 9.2 amendments (2026-11-30, the owner's delegate).**
+    - 9.1: a linear capacitor's committed current is recorded only when
+      the run declares it (`record_currents=`): recording it for every
+      capacitor of every circuit would charge every run per row (#66).
+      A machine's phase currents are solved unknowns, so its pin currents
+      and absorbed power are evaluated on demand from the stored state
+      and need no table. With these two amendments 9.1 is ticked when
+      every other clause holds.
+    - 9.2: what may remain in Python is routing (which kernel call per
+      kind), reading the recorded mask as data (and `switch_fn` for a
+      result `simulate` did not build), and the composite's sum of its
+      parts. The unsolved-row hold rule is a computation: it is now the
+      kernel's (`LinearBranchLaw::hold_unsolved`,
+      `linear_branch_currents(unsolved=)`; `_hold_unsolved` deleted), bit
+      for bit the Python rule (`test_kernel_hold_of_unsolved_rows_is_the_
+      next_solved_row`: runs of unsolved rows and a trailing run, NaN).
+    - Found left in Python after the move (grep of `__init__.py`,
+      `losses.py`, `_recorders.py`): `res.power` is the loss summary's
+      `P_avg`, and the loss summary integrates the resistor's `v·G` and
+      the PWL switch / diode's `g·(v − v_off)` per step itself
+      (`_conduction_stats`, `_diode_state` — add-probes-and-recorders
+      10.2); `res.derived.i_smooth` is C·dv/dt of the stored voltage (a
+      named derivative, not `res.i`); a machine's `i(to)` is −`i(from)`.
+      So 9.2 stays partial: `res.i` reads the kernel for every kind, the
+      power of the linear / PWL kinds behind `res.power` does not.
+    - The design Evaluator's "uncovered dissipator" refusal is reachable
+      (a VCCS is in no loss summary row) and tested again
+      (`test_an_uncovered_dissipator_refuses_the_efficiency`).
