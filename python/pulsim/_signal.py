@@ -200,6 +200,10 @@ def signal_of(result, values):
     uniform grid (decided once per result), else as they are."""
     if not isinstance(values, np.ndarray) or values.ndim != 1:
         return values
+    # the fixed engine stores a uniform grid: no O(n) test (simulate() reads
+    # res.v on some pwl runs: +0.11 % instructions per step on buck_pwl)
+    if getattr(result, "engine_used", None) == "pwl":
+        return values
     t = np.asarray(result.times, dtype=float)
     if t.shape != values.shape or t.size < 3:
         return values
