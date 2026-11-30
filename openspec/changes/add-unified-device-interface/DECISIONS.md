@@ -1419,3 +1419,13 @@ moves 2.000 V → 0.73096 V. Test: `test_dc_start_stateful_seed.py`
     round-off). Not fixed: the snapshot holds only the refreshed slots; the
     fix is to carry the pre-edge rates (or the trace's last row) in it.
     xfail test `test_capacitor_current_row_zero_of_a_resume_from_an_edge_snapshot`.
+    Review (fresh context, opus) confirmed and fixed: `record_currents=[]`
+    recursed; a simulate in a callback inherited the outer names (the trace
+    now takes them at attach; a route that never attaches refuses after the
+    run: C++ block chain, raw-driver control graph); aliases were refused;
+    trbdf2's post-event row (`record_post_event`) read the slot committed at
+    the event (probe / BE solve not committed): the row now reads that
+    solve's companion current (history refreshed for the call, restored;
+    rectifier KCL 9.8e-9 -> 1.0e-11 A); `i_smooth` returned inductor /
+    source currents (now refused first). Not changed: dsed's refusal uses
+    the generic exact-engine message.

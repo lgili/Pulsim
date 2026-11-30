@@ -1269,6 +1269,11 @@ def _result_i(self, name: str, t=None, *, port=None, _smooth=False):
         sugg = _difflib.get_close_matches(name, candidates, n=3, cutoff=0.6)
         raise NameNotFoundError(name, "branch", sugg) from None
 
+    if _smooth:   # before the state fast paths (an inductor's is one)
+        k_s = {d.get("branch_id"): d.get("kind") for d in builder.components()}.get(b_id)
+        if k_s != "capacitor":
+            raise ValueError(f"result.derived.i_smooth({name!r}): a linear capacitor's "
+                             f"reading; this branch is {k_s!r}")
     if port is not None:
         kinds = {d.get("branch_id"): d.get("kind")
                  for d in builder.components()}
@@ -1345,9 +1350,6 @@ def _result_i(self, name: str, t=None, *, port=None, _smooth=False):
     kind = desc.get("kind", "unknown")
     params = desc.get("params", {}) or {}
     from_id, to_id = desc.get("nodes", (None, None))
-    if _smooth and kind != "capacitor":
-        raise ValueError(f"result.derived.i_smooth({name!r}): a linear capacitor's "
-                         f"reading; this branch is {kind!r}")
 
     def _need_nodes() -> "tuple[int, int]":
         if from_id is None or to_id is None:

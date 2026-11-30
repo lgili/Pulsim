@@ -2460,7 +2460,7 @@ inline SimulationResult run_transient_trbdf2(
     // A slower mode is a transient the trace must show (a half-wave RL
     // rectifier: 31 mA decaying with tau = 1e-9 s through g_off = 1e-6 S;
     // skipped, its V(out) cell went 1.58e-5 -> 1.67e-4): TR-BDF2 steps.
-    std::vector<pwl::HistoryEntry> hist_rec, hist_rec0;
+    std::vector<pwl::HistoryEntry> hist_rec, hist_rec0, hist_ds;
     Vector b_rec, b_rec_src, x_rec, x_rec2;
     auto be_solve = [&](const SwitchStateMask& m, Real dt, Vector& out) {
         history.snapshot_into(hist_rec0);
@@ -2498,6 +2498,7 @@ inline SimulationResult run_transient_trbdf2(
         }
         Real tp = t + last_probe_dt;
         const Vector* xr = &x_sig;
+        Real be_dt = Real{0};   // > 0: the row is the backward-Euler solve of this step
         // The mode is decided once (mask_at settles it: an ideal diode
         // closing a loop is released); the BE solves and the row read it.
         std::optional<SwitchStateMask> m_rec;
@@ -2527,6 +2528,7 @@ inline SimulationResult run_transient_trbdf2(
             }
             tp = t + dt_rec;
             xr = &x_rec;
+            be_dt = dt_rec;
         }
         if (tp >= opts.t_end - h_min
             || tp >= queue.next_of(events::Kind::ControlTick) - h_min) {
@@ -2536,7 +2538,15 @@ inline SimulationResult run_transient_trbdf2(
         push_time(tp, "post-event");
         result.states.push_back(*xr);
         result.event_iteration_count.push_back(0);
-        if (hook_ds) hooks->device_state(tp, *xr, hs);   // a stored row: its device readings (as post-edge)
+        if (hook_ds) {   // a stored row: its device readings (as post-edge)
+            // probes 6.1: a capacitor reads the companion current of the
+            // solve that made the row (not committed: the slots after it)
+            history.snapshot_into(hist_ds);
+            if (be_dt > Real{0}) history.update_from_state_backward_euler(*xr, be_dt);
+            else history.refresh_derivatives(*xr, last_probe_dt);
+            hooks->device_state(tp, *xr, hs);
+            history.restore(hist_ds);
+        }
         // The bits the probe was solved under (a landing has already
         // reset gates_decided to its pre-commutation mask).
         // Pure overlay: a record must not re-apply the gates (combine

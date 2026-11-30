@@ -305,3 +305,34 @@ def test_capacitor_current_row_zero_of_a_resume_from_an_edge_snapshot():
                    t_start=float(a.times[-1]), resume_from=a.final_snapshot)
     # KCL at the seam row with the sense resistor (both ~0 before the edge)
     assert abs(float(r.i("X")[0]) - float(r.i("Rs")[0])) < 1e-6
+
+
+def test_record_currents_edges_empty_alias_nested():
+    """Review of dev9c: [] asks for nothing (no recursion); an alias names
+    its capacitor; a simulate inside a run (a callback) has its own names;
+    i_smooth refuses a non-capacitor before the state fast paths."""
+    def rc(name):
+        b = p.CircuitBuilder()
+        b.add_voltage_source("V1", "vin", "gnd", 5.0)
+        b.add_resistor("R1", "vin", "n1", 1e3)
+        b.add_capacitor(name, "n1", "gnd", 1e-6)
+        return b
+    b = rc("C1")
+    r = p.simulate(b, 1e-4, dt=1e-5, record_currents=[])
+    with pytest.raises(p.UnsupportedError, match="record_currents"):
+        r.i("C1")
+    with pytest.raises(ValueError, match="linear capacitor"):
+        r.derived.i_smooth("V1")
+    b.set_alias("Cout", branch="C1")
+    r = p.simulate(b, 1e-4, dt=1e-5, record_currents=["Cout"])
+    np.testing.assert_array_equal(r.i("Cout"), r.i("C1"))
+    other, seen = rc("CX"), []
+
+    def cont():
+        if not seen:
+            seen.append(p.simulate(other, 1e-5, dt=1e-6, record_currents=["CX"]).i("CX")[-1])
+            seen.append(getattr(p.simulate(other, 1e-5, dt=1e-6), "_xdev_trace", None))
+        return True
+    r = p.simulate(rc("C1"), 1e-4, dt=1e-5, record_currents=["C1"], should_continue=cont)
+    assert seen[0] > 0 and seen[1] is None
+    np.testing.assert_allclose(r.i("C1")[1:], r.i("R1")[1:], rtol=1e-6, atol=1e-12)
