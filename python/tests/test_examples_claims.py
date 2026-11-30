@@ -139,9 +139,11 @@ SCRIPTS = {
         # 100 Hz loop would be 3.50 ms; the commanded-slip feed-forward
         # makes it 3.05 (script docstring). Band: 4 steps of dt = 50 us.
         (r"T_em rise 10-90 % = " + F, near(3.05, 0.2)),
-        (r"At the step: \|ψ_r\| = " + F, near(0.699, 0.01)),
-        # motor-models spec, "Indirect FOC torque step response": 90 % of
-        # the torque within one electrical cycle (646 ms here), |ψ_r| within 5 %
+        (r"At the step: \|ψ_r\| = " + F, near(0.695, 0.002)),  # 0.699 settled
+        # the motor-models scenario "Indirect FOC torque step response" asks
+        # 90 % of the torque within one electrical cycle and |ψ_r| within 5 %;
+        # here the step is to 6 A (not rated) at standstill, where one
+        # electrical cycle (the slip period) is 646 ms, so that bound is loose
         (r"T_em at 90 % " + F, near(3.30, 0.2)),
         (r"max deviation " + F + " %", below(5.0)),
     ],

@@ -7,7 +7,7 @@ gives you.
 | Route | Where | Checks | Use when |
 |---|---|---|---|
 | A. Exact-truth test | `python/tests/test_textbook_reference_cases.py` | the engine against an exact solution computed with mpmath, on every engine | you can write the circuit's piecewise-linear equations (any converter with a closed form or an exact periodic orbit) |
-| B. Published-values YAML | `benchmarks/circuits/<area>/textbook_*.yaml` with `validation: {type: published}` | the measured mean / RMS / peak-to-peak against the book's numbers, within `tolerance_pct` | the book prints numbers for one operating point and a fixed netlist is enough (no Python gate drive) |
+| B. Published-values YAML | `benchmarks/circuits/<area>/<topology>/textbook_*.yaml` (e.g. `switching/buck/`) with `validation: {type: published}` | the measured mean / RMS / peak-to-peak against the book's numbers, within `tolerance_pct` | the book prints numbers for one operating point and a fixed netlist is enough (no Python gate drive) |
 
 Route A is the stronger check: the book's formula idealises (small ripple,
 ideal switches), so it only shows the circuit is the book's; the engine is
@@ -36,7 +36,8 @@ In `python/tests/test_textbook_reference_cases.py`:
    converter needs only a topology function (`_buck`, `_buckboost`,
    `_boost`: the state matrix per switch / diode state and the diode
    current row) and a `DCDC` entry
-   `name: (kind, (Vin, L, C, R[, R_L]), g_on, g_off, f, D)`;
+   `name: (kind, (Vin, L, C, R[, R_L]), g_on, g_off, f, D)` (a new topology
+   function is also added to `TOPO`, and to the netlist in `dcdc_builder`);
    `dcdc_orbit` then finds the exact periodic orbit (CCM or DCM). Other
    circuits get their own closed form (`bridge_truth`, `spwm_truth`,
    `resonant_truth` are the models).
@@ -46,9 +47,11 @@ In `python/tests/test_textbook_reference_cases.py`:
 3. Write two assertions:
    - `test_truth_<case>_matches_<book>`: the truth against the book's
      formula, within the book's idealisation (2 % for the cases here);
-   - `test_<case>_engine_matches_truth`, parametrised over `ENGINES`: each
-     engine against the truth within `engine_tol(cfg, dt / T)`, whose
-     orders are derived in the module docstring. A circuit with events off
+   - an engine test parametrised over `ENGINES` (a `DCDC` entry joins
+     `test_dcdc_engine_matches_orbit` by itself; other circuits get their own
+     `test_<case>_engine_matches_truth`): each engine against the truth
+     within `engine_tol(cfg, dt / T)`, whose orders are derived in the
+     module docstring. A circuit with events off
      the dt grid passes `grid_events=False`.
 4. Run it:
 
@@ -75,9 +78,10 @@ python3 -m pytest python/tests/test_textbook_reference_cases.py -q
 ```
 
    `metric` is `mean`, `rms` (both time-weighted, so an adaptive grid
-   does not bias them) or `ripple_pkpk` (max - min over the window); `observable` must be one of the
-   benchmark's `observables` columns; `source` is required and a value of
-   zero is refused (it has no percent error).
+   does not bias them) or `ripple_pkpk` (max - min over the window);
+   `observable` is a column name (`V(node)`, `V(a,b)`, `I(name)`) that the
+   runner records even when `observables` does not list it; `source` is
+   required and a value of zero is refused (it has no percent error).
 2. Register the file in every place that lists the benchmark circuits:
    - `benchmarks/manifests/benchmarks.yaml` (the runner's manifest);
    - `benchmarks/manifests/v2_triage.yaml` (its status, e.g. `{status: runs}`);

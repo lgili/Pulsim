@@ -77,7 +77,9 @@ high-order engine's record need its interpolant or a denser record.
 `probes/mmc_scaling.py` (executed on tip 5f8243d6, Apple M4, a shared
 machine under `nice`): the cascaded H-bridge chain of the test with
 N = 2 ... 32 cells (8 ... 128 switches), 1 ms (10 PWM periods), median wall
-time per accepted step of 5 runs; slope = d log(time) / d log(N).
+time of the whole `simulate()` call over 5 runs divided by its accepted steps
+(the one-off setup is spread over the steps, so this slightly overstates the
+solve time per step at small N); slope = d log(time) / d log(N).
 
 | cells (switches) | pwl us/step | slope | trbdf2 us/step | slope | trbdf2 steps |
 |---|---|---|---|---|---|

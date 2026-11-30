@@ -67,7 +67,9 @@
   magnetise at i_d = 8 A, torque step i_q 0 -> 6 A at 400 ms. Measured: T_em 10-90 %
   rise 3.05 ms, 90 % at 3.30 ms after the step (one electrical cycle there: 646 ms),
   |psi_r| within 0.66 % after the step, steady i_d / i_q / T_em 8.000 / 6.000 A /
-  11.659 Nm; pinned in `test_examples_claims.py` (CI job with PULSIM_RUN_EXAMPLES=1).)
+  11.659 Nm; pinned in `test_examples_claims.py` (CI job with PULSIM_RUN_EXAMPLES=1).
+  Not the spec scenario's full text: it steps i_q to rated, this to 6 A (46 % of the
+  25.5 Nm rated torque), and at standstill its one-electrical-cycle bound is loose.)
 
 ## 5. Docs — deferred to v1.5.0 final
 

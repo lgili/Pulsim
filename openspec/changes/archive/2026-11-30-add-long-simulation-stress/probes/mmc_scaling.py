@@ -2,10 +2,12 @@
 
 Runs the chain of python/tests/test_long_simulation_stress.py::_mmc with
 N = 2, 4, 8, 16, 32 cells (4 N switches) on each engine, takes the median
-wall time per accepted step of REPS runs, and fits the log-log slope
+wall time of the whole simulate() call of REPS
+runs divided by its accepted steps (the one-off setup is spread over them), and fits the log-log slope
 between consecutive N. Sub-quadratic: every slope below 2.
 
-    PYTHONPATH=python:benchmarks python3 openspec/changes/add-long-simulation-stress/probes/mmc_scaling.py
+    PYTHONPATH=python:benchmarks python3 \
+        openspec/changes/archive/2026-11-30-add-long-simulation-stress/probes/mmc_scaling.py
 """
 from __future__ import annotations
 
@@ -15,7 +17,7 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(ROOT / "python" / "tests"))
 import test_long_simulation_stress as t  # noqa: E402
 
