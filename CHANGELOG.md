@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added: a machine phase's absorbed power (PMSM, induction machine)
+
+- Each phase of `add_pmsm_mna` / `add_induction_machine_mna` (`M_a`, `M_b`, `M_c`) now has its absorbed power `(v_phase − v_neutral)·i` per stored row (`res.device_output("M_a", "power")`, also `"i(from)"` / `"i(to)"`), a `device_loss_summary` entry and `res.power("M_a")`. The phase current is a solved unknown, so the kernel evaluates the reading on demand from the stored state (`static_device_readings`); nothing is recorded per step and `res.i("M_a")` is unchanged. Power balance over a 50 ms start-up (terminal `Σ∫v·i` against copper loss + Δ magnetic energy + Δ kinetic energy + load work): 6.0e-6 (PMSM) and 6.1e-6 (induction machine) of the input energy at `dt = 2e-5`, falling 4.0× at `dt = 1e-5` (the trapezoidal method's second order).
+
 ### Added: `res.i` of the `add_power_mosfet` composite
 
 - `res.i("M")` of the default composite (without `fq_device`) is its drain-pin current: `R_d`'s current when `R_d > 0`, else Kirchhoff's current law at the internal drain over its parts' kernel readings (channel + `C_ds` − `C_gd` − body diode). Its linear `C_gd` / `C_ds` are capacitors, whose committed current is recorded only when declared: `record_currents=["M"]` now declares the composite's linear capacitors, and without it `res.i("M")` raises `UnsupportedError` (still a `NotImplementedError`, what it raised before) naming the option. It raised `NotImplementedError` for every composite before. Against a 1 mOhm sense resistor in the drain lead: within 6.9e-12 A of a 4 A peak on `pwl`, 5.1e-10 A on `trbdf2` (linear, `R_d`, Shockley and Lauritzen body diodes, nonlinear `C_ds`). `device_loss_summary` and `res.power` list the composite (`v_DS · i_D` of the external pins, as for `fq_device=True`) when its current is available, and leave it out with a warning otherwise.

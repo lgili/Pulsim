@@ -1092,6 +1092,19 @@ def result_device_output(self, name: str, key: str):
     ``record=True`` and the run must go through pwl or trbdf2."""
     from ._refusal import unsupported
     tr = getattr(self, "_xdev_trace", None)
+    b = getattr(self, "_builder", None)
+    if (tr is None or name not in tr.names()) and b is not None and any(
+            d.get("name") == name and d.get("kind") in ("pmsm_mna", "induction_machine_mna")
+            for d in b.components()):
+        # 9.1: a machine phase's reading is a function of the state (its solved
+        # current): the kernel evaluates it on demand, nothing is recorded
+        cols = ["i(from)", "i(to)", "power"]
+        if key not in cols:
+            raise KeyError(f"device_output({name!r}, {key!r}): no such reading; "
+                           f"the device has {cols}")
+        i, pw = _pulsim.static_device_readings(
+            b.graph, b.pool, np.asarray(self.states, dtype=float), b.branch_index_of(name))
+        return np.asarray({"i(from)": i, "i(to)": -np.asarray(i), "power": pw}[key], dtype=float)
     if tr is None:
         raise unsupported(
             "", "device_output",

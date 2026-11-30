@@ -2542,12 +2542,13 @@ def device_loss_summary(
             continue
 
         if kind in ("mosfet_level1", "igbt_level1", "nonlinear_diode",
-                    "excess_loss"):
+                    "excess_loss", "pmsm_mna", "induction_machine_mna"):
             # add-unified-device-interface 9.3: the static Newton kinds'
             # current from the kernel's device law at each stored state
             # (and right limit), integrated as the Shockley diode's above.
             # An IGBT with a tail is skipped (its delta needs the stored
-            # charge): no entry rather than a wrong one.
+            # charge): no entry rather than a wrong one. A machine phase
+            # (9.1): its solved current, P_avg its terminal power (phase -> neutral).
             from . import _pulsim as _kmod
             nodes = desc.get("nodes", (None, None))
             rd = _kmod.static_device_readings(builder.graph, builder.pool,
