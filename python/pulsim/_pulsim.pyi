@@ -4164,7 +4164,7 @@ class _NativeCircuitBuilderAdapter:
         """
     def node_pair_voltage(self, from_node: int, to_node: int, t: float, x: typing.Annotated[numpy.typing.ArrayLike, numpy.float64, "[m, 1]"]) -> float:
         """
-        v(from_node) − v(to_node) recovered from the reduced state `x` under the active mask (−1 is ground). The quantity a PWL diode predicate evaluates; affine in `x`, so its gradient is the predicate's recovery row (used by pulsim.periodic_steady_state for saltation).
+        v(from_node) − v(to_node) recovered from the reduced state `x` under the active mask (−1 is ground). The quantity a PWL diode predicate evaluates; affine in `x`, so its gradient is the predicate's recovery row (used by pulsim.periodic_steady_state for saltation). Not affine on a gauge island's nodes (see gauge_nodes).
         """
     def reduced_initial_state(self, builder: CircuitBuilder) -> tuple[typing.Annotated[numpy.typing.NDArray[numpy.float64], "[m, 1]"], float]:
         """
@@ -4185,6 +4185,11 @@ class _NativeCircuitBuilderAdapter:
     def set_refuse_implicit(self, on: bool) -> None:
         """
         add-exact-propagator-strategy 13.2: refuse a segment with no exact step (engine='exact' without allow_implicit_segments).
+        """
+    @property
+    def gauge_nodes(self) -> list[list[int]]:
+        """
+        The active mask's gauge islands (node indices each; empty: none). Their potential is reported at the centre of the interval their OFF ideal diodes allow, a piecewise-affine function of the state.
         """
     @property
     def has_dynamic_sources(self) -> bool:

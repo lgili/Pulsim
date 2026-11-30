@@ -708,6 +708,14 @@ class _Solver:
                     "a mode of the period has dependent states (a capacitor "
                     "loop or an inductor cut-set); its monodromy is not "
                     "derived. Add a series resistance, or use simulate().")
+            if self.ad.gauge_nodes:
+                # its boundary diodes' predicates and node rows read the island's
+                # centre, a piecewise-affine function of the state (DECISIONS F16)
+                raise _unsup(
+                    "floating_node",
+                    f"mode {mask} of the period has a gauge island (nodes with no path "
+                    "to ground behind OFF ideal diodes); the period map of such a mode "
+                    "is not derived. Give the diodes one g_off > 0, or use simulate().")
             a = np.asarray(self.ad.A_matrix(), dtype=float)
             self._A[key] = a
         return a

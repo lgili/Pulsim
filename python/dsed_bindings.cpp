@@ -1244,7 +1244,17 @@ void init_module(py::module_& m) {
             "state `x` under the active mask (−1 is ground). The "
             "quantity a PWL diode predicate evaluates; affine in "
             "`x`, so its gradient is the predicate's recovery row "
-            "(used by pulsim.periodic_steady_state for saltation).")
+            "(used by pulsim.periodic_steady_state for saltation). "
+            "Not affine on a gauge island's nodes (see gauge_nodes).")
+        .def_property_readonly("gauge_nodes",
+            [](const NativeAdapter& self) {
+                std::vector<std::vector<pulsim::Index>> out;
+                for (const auto& g : self.current_gauges()) out.push_back(g.nodes);
+                return out;
+            },
+            "The active mask's gauge islands (node indices each; empty: none). "
+            "Their potential is reported at the centre of the interval their OFF "
+            "ideal diodes allow, a piecewise-affine function of the state.")
         .def_property_readonly("n_state",
             &NativeAdapter::n_state,
             "Number of continuous-time state variables for the "
