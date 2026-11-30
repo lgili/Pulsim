@@ -223,6 +223,7 @@ struct PeriodMode {
     Eigen::VectorXcd mu;
     Eigen::MatrixXcd V, Vi;
     DenseMatrix C;       // (n_obs, n + 1) observable rows
+    std::vector<char> gauge;   // per observable: reads a gauge island's potential (gauge_rows)
     Eigen::MatrixXcd Rm; // (n_obs, n + 1) = (C·d⁻¹)·V
 };
 
@@ -306,6 +307,30 @@ inline void observable_rows(PeriodMode& e, const std::vector<PeriodObservable>& 
     }
 }
 
+/// add-complementarity-mode-selection D10 (DECISIONS F16): the recovery rows pin a
+/// gauge island at one node; the reported (centred) vector differs from them by a
+/// multiple of 1 on the island's nodes, so an observable whose weights over an island
+/// do not sum to zero reads a potential these rows do not hold (e.gauge[j] = 1).
+/// Differences inside an island and currents read them right.
+template <class AdapterT, class MaskT>
+inline void gauge_rows(PeriodMode& e, const AdapterT& ad,
+                       const std::vector<PeriodObservable>& obs, const MaskT& mask) {
+    e.gauge.assign(obs.size(), 0);
+    if constexpr (requires { ad.current_gauges(); }) {
+        for (const auto& g : ad.current_gauges()) {
+            for (std::size_t j = 0; j < obs.size(); ++j) {
+                const auto& o = obs[j];
+                if (o.bit >= 0 && (mask.get(static_cast<Size>(o.bit)) ? o.g_on : o.g_off) == Real{0})
+                    continue;
+                Real s = Real{0};
+                for (const auto& [idx, coef] : o.w)
+                    if (std::binary_search(g.nodes.begin(), g.nodes.end(), idx)) s += coef;
+                if (s != Real{0}) e.gauge[j] = 1;
+            }
+        }
+    }
+}
+
 template <class AdapterT, class MaskT>
 [[nodiscard]] PeriodMode make_period_mode(
     AdapterT& ad, const MaskT& mask,
@@ -323,6 +348,19 @@ template <class AdapterT, class MaskT>
                 "periodic_steady_state: a mode of the period has dependent "
                 "states (a capacitor loop or an inductor cut-set); its "
                 "monodromy is not derived. Add a series resistance, or use "
+                "simulate().");
+        }
+    }
+    // the map's event Jacobian and observables read the recovery rows, which pin
+    // a gauge island instead of centring it (DECISIONS F16)
+    if constexpr (requires { ad.current_gauges(); }) {
+        if (!integrals_only && !ad.current_gauges().empty()) {
+            throw UnsupportedError(
+                "periodic_steady_state", "floating_node", "", "",
+                "periodic_steady_state: mode " + mask.to_string() + " of the period has a "
+                "gauge island (nodes with no path to ground behind OFF ideal diodes); the "
+                "period map of such a mode is not derived (its boundary diodes' predicates "
+                "depend on the island's centre). Give the diodes one g_off > 0, or use "
                 "simulate().");
         }
     }
@@ -344,6 +382,7 @@ template <class AdapterT, class MaskT>
 
     modal_basis(e);
     observable_rows(e, obs, mask);
+    gauge_rows(e, ad, obs, mask);
     return e;
 }
 

@@ -1743,7 +1743,15 @@ public:
     /// add-complementarity-mode-selection D10 (DECISIONS F14): the exact
     /// engine's opt-in. Masks with a gauge island (refused `floating_node`
     /// without it) get a gauge pin; every other mask is untouched.
-    void enable_gauge_islands() { gauge_islands_ = true; }
+    /// Only a circuit that can have one is opted in: an island's bounds are OFF
+    /// branch-form diodes with g_off = 0 (a leaky OFF diode is a path to ground).
+    /// Every other circuit keeps the plain path: no per-mode or per-event query.
+    void enable_gauge_islands() {
+        for (Index b = 0; b < graph_.num_branches() && !gauge_islands_; ++b)
+            gauge_islands_ = pool_.is_registered(b)
+                             && pool_.kind_of(b) == DevicePool::StoredKind::Diode
+                             && pool_.is_branch_form(b) && pool_.diode_params(b).g_off == Real{0};
+    }
 
     /// The gauge islands of `mask` (empty unless enabled).
     [[nodiscard]] const std::vector<GaugeIsland>&

@@ -87,10 +87,10 @@ def test_buck_limits_differ_only_where_the_physics_jumps(eng):
     q1 = b.switch_index_of("Q1")
     gate = ev.left_masks[:, q1] != ev.right_masks[:, q1]
     assert gate.sum() >= 15, (eng, ev)   # 19 edges in 100 us at 100 kHz
-    # rows AT the instant (a bracket's sides are one step apart: pwl without
-    # the restart rule has only brackets)
+    # rows AT the instant (pwl without the restart rule: its right-limit
+    # solve at the grid point where the new stamp starts, task 3.1)
     at_t = gate & (ev.resolution != "within_dt")
-    assert at_t.sum() >= (0 if eng == "pwl" else 15), (eng, ev)
+    assert at_t.sum() >= 15, (eng, ev)
     # capacitor voltage and inductor current are continuous at an instant.
     # trbdf2's settled right side is its post-event probe, a solve that
     # moves the states within the run's own tolerance (rtol |x| + atol;
@@ -124,8 +124,9 @@ def test_three_engines_agree_on_the_buck_edges():
         assert np.array_equal(tr.right_masks[j], ex.right_masks[k]), te
         # rtol 1e-7 on a 24 V node; 1e-3 relative is far above that
         assert abs(tr.right_states[j, vsw] - ex.right_states[k, vsw]) <= 24e-3, te
-        # pwl brackets the edge within one step (dt = 1 us)
-        hit = (pw.t <= te + 1e-12) & (te <= pw.t_right + 1e-12)
+        # pwl takes the edge at the grid point where the step stamped with
+        # the new mask starts: within one step (dt = 1 us) before it
+        hit = (pw.t <= te + 1e-12) & (te <= pw.t + 1e-6 + 1e-12)
         assert hit.any(), te
         j = int(np.nonzero(hit)[0][0])
         assert np.array_equal(pw.right_masks[j], ex.right_masks[k]), te
@@ -169,3 +170,36 @@ def test_a_probe_recorder_reads_the_same_with_event_rows(eng):
         assert np.array_equal(ra.event_right[pr], rb.event_right[pr])
         for f in ("integral", "avg", "rms"):
             assert np.array_equal(ra.windows[pr][f], rb.windows[pr][f]), (pr, f)
+
+
+def test_pwl_right_limits_at_source_jumps_with_no_mask_change():
+    """Task 3.1: a PWM source edge that changes no mask gets a row; its right
+    state holds v_C / i_L (the solve pins them to 1e-9 of their scale) and
+    satisfies the resistor's law with the post-edge source value."""
+    b = p.CircuitBuilder()
+    b.add_pwm_voltage_source("V1", "in", "gnd", 10.0, 0.0, 100e3, 0.3)
+    b.add_resistor("R1", "in", "out", 100.0)
+    b.add_capacitor("C1", "out", "gnd", 1e-7)
+    b.add_inductor("L1", "out", "gnd", 1e-3)
+    kw = dict(t_end=3e-5, engine="pwl", dt=1e-7)
+    res = p.simulate(b, recorders=[_WANT], **kw)
+    plain = p.simulate(b, **kw)
+    assert np.array_equal(res.states, plain.states)
+    assert np.array_equal(res.times, plain.times)
+    ev = res.events
+    col = {n: k for k, n in enumerate(b.state_var_names())}
+    # edges at 3, 10, 13, 20, 23, 30 us; each taken at the grid point where
+    # the step that reads the new value starts (one dt = 0.1 us before)
+    edges = np.array([3, 10, 13, 20, 23, 30]) * 1e-6
+    assert len(ev) == edges.size, ev
+    assert np.all(np.abs(ev.t + 1e-7 - edges) <= 1e-12), ev.t
+    assert np.all(ev.resolution == "settled") and np.array_equal(ev.t_right, ev.t)
+    vin_l, vin_r = ev.left_states[:, col["V(in)"]], ev.right_states[:, col["V(in)"]]
+    assert np.allclose(np.abs(vin_r - vin_l), 10.0, rtol=1e-9)
+    for name in ("V(out)", "I(L1)"):
+        lv, rv = ev.left_states[:, col[name]], ev.right_states[:, col[name]]
+        assert np.all(np.abs(rv - lv) <= 1e-8 * np.max(np.abs(lv)) + 1e-15), name
+    x = ev.right_states
+    i_r = (x[:, col["V(in)"]] - x[:, col["V(out)"]]) / 100.0
+    # the source's branch current is minus the resistor's (round-off band)
+    assert np.all(np.abs(x[:, col["Is(V1)"]] + i_r) <= 1e-9 * np.abs(i_r).max())

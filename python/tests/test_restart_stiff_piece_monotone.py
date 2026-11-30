@@ -1,0 +1,120 @@
+"""A located diode turn-off can excite a mode its piece does not resolve: on a DCM
+buck the switch node, held only by the two off-conductances, relaxes with
+tau = L*(g_off,S + g_off,D) = 0.094 ns. SDIRK's amplification is negative for
+h/tau > 1 + sqrt(2), so the 2 ns piece after the turn-off overshot the
+equilibrium and stored V(sw) = 26.48 V on a 24 V buck (pwl + split, dt 0.2 us;
+26.54 V at dt/2, dt/4). Such a piece's stage 2 is now re-taken as backward
+Euler and kept when its local error is the smaller in the stored-energy norm;
+the kept state is SDIRK's slow content with backward Euler's fast mode, counted
+in counters["restart_monotone_pieces"] (attempts in "stage2_retries")."""
+
+from __future__ import annotations
+
+import warnings
+
+import numpy as np
+import pytest
+
+import pulsim as p
+
+VIN, G_ON, G_OFF = 24.0, 200.0, 1e-6
+
+
+def _buck(dt, form="conductance", g_off=G_OFF, R=200.0, t_end=8e-4, **kw):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", VIN)
+    if form == "conductance":
+        b.add_switch("S", "vin", "sw", G_ON, g_off)
+        b.add_diode("D", "gnd", "sw", G_ON, g_off)
+    else:
+        b.add_switch("S", "vin", "sw", form="branch", R_on=1 / G_ON, g_off=g_off)
+        b.add_diode("D", "gnd", "sw", g_off=g_off, form="branch", R_on=1 / G_ON)
+    b.add_inductor("L", "sw", "out", 47e-6)
+    b.add_capacitor("C", "out", "gnd", 47e-6, 0.0)
+    b.add_resistor("R", "out", "gnd", R)
+    k = b.switch_index_of("S")
+
+    def fn(t):
+        m = p.SwitchStateMask(b.graph.num_switches)
+        m.set(k, (t / 2e-5) % 1.0 < 0.49 - 1e-9)
+        return m
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return p.simulate(b, t_end=t_end, dt=dt, engine="pwl", switch_fn=fn,
+                          discontinuity_restart=True, enable_substep_state_correction=True, **kw)
+
+
+@pytest.mark.parametrize("dt", [2e-7, 1e-7, 5e-8])
+def test_the_switch_node_stays_inside_its_physical_range(dt):
+    r = _buck(dt)
+    v = np.asarray(r.v("sw"))
+    # bound: an ON device adds at most |i_L|/g_on beyond the rails (V_f = 0); OFF, the
+    # node is a conductance divider of the rails plus i_L/(2 g_off) relaxing to V(out)
+    eps = np.max(np.abs(np.asarray(r.i("L")))) / G_ON
+    assert v.max() <= VIN + eps, v.max()        # was 26.48 / 26.54 / 26.54 V
+    assert v.min() >= -eps, v.min()
+    assert r.counters["restart_monotone_pieces"] > 0   # measured 34 at each dt
+
+
+def test_no_stiff_piece_no_retake():
+    # branch form without off-conductances: no fast mode at the turn-off, nothing re-taken
+    r = _buck(2e-7, form="branch", g_off=0.0)
+    assert r.counters["restart_monotone_pieces"] == 0
+    assert np.max(r.v("sw")) <= VIN + 1e-9
+
+
+def test_a_rejected_retake_records_the_sdirk_stage_for_the_sensitivities():
+    # g_off = 1e-8: the first DCM turn-off's piece reads z ~ -7e4, where SDIRK's overshoot
+    # (|R| ~ 7e-5) is below backward Euler's slow error: the re-take is made and rejected
+    run = dict(t_end=1.5e-4)   # (the next on-to-off stage 2 refuses the sensitivities)
+    r = _buck(2e-7, g_off=1e-8, sensitivities=["R.R"], **run)
+    assert r.counters["stage2_retries"] >= 1
+    assert r.counters["restart_monotone_pieces"] == 0
+    # a rejected re-take leaves SDIRK's stage, with or without the sensitivities
+    plain = _buck(2e-7, g_off=1e-8, **run)
+    assert np.array_equal(np.asarray(r.v("out")), np.asarray(plain.v("out")))
+    d = 1e-6
+    fd = (np.asarray(_buck(2e-7, g_off=1e-8, R=200 * (1 + d), **run).v("out"))[-1]
+          - np.asarray(_buck(2e-7, g_off=1e-8, R=200 * (1 - d), **run).v("out"))[-1]) / (400 * d)
+    # bound: this circuit's runs agree with the central difference to 2.7e-6 (kept,
+    # rejected, no re-take alike: the located times' linearization and the difference's
+    # round-off); 1e-4 leaves a 30x margin
+    assert r.sens("out", "R.R")[-1] == pytest.approx(fd, rel=1e-4)
+
+
+def _ring(dt, w_dt0=10.0, kz=0.6, t_end=1e-3):
+    # the DCM buck with a node capacitance at sw: after the diode turns off, L and Cp
+    # ring at w = w_dt0 / 0.2 us; Rp = Z0 / kz damps it (zeta = kz / 2) and starts the
+    # ring with both v_sw and i_L off their equilibrium
+    w = w_dt0 / 2e-7
+    cp = 1.0 / (w * w * 47e-6)
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", VIN)
+    b.add_switch("S", "vin", "sw", G_ON, G_OFF)
+    b.add_diode("D", "gnd", "sw", G_ON, G_OFF)
+    b.add_capacitor("Cp", "sw", "gnd", cp, 0.0)
+    b.add_resistor("Rp", "sw", "gnd", np.sqrt(47e-6 / cp) / kz)
+    b.add_inductor("L", "sw", "out", 47e-6)
+    b.add_capacitor("C", "out", "gnd", 47e-6, 0.0)
+    b.add_resistor("R", "out", "gnd", 200.0)
+    k = b.switch_index_of("S")
+
+    def fn(t):
+        m = p.SwitchStateMask(b.graph.num_switches)
+        m.set(k, (t / 2e-5) % 1.0 < 0.49 - 1e-9)
+        return m
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return p.simulate(b, t_end=t_end, dt=dt, engine="pwl", switch_fn=fn,
+                          discontinuity_restart=True, enable_substep_state_correction=True)
+
+
+@pytest.mark.parametrize("dt", [1.9e-7, 2.1e-7])
+def test_an_under_resolved_ring_is_not_re_taken_into_a_worse_state(dt):
+    # w*h of the pieces after the turn-offs: 8-10. The ring passes the ratio test and
+    # reads a smaller backward-Euler error from the real-mode fit, but that fit does not
+    # predict the backward-Euler stage (a complex pair): 17 / 18 pieces were kept, with
+    # local errors against the closed form up to 1.71x SDIRK's. Now SDIRK's stage stands.
+    r = _ring(dt)
+    assert r.counters["stage2_retries"] > 0          # the ratio test still fires (30 / 38)
+    assert r.counters["restart_monotone_pieces"] == 0

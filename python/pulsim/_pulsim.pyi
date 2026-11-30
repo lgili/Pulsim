@@ -4164,7 +4164,7 @@ class _NativeCircuitBuilderAdapter:
         """
     def node_pair_voltage(self, from_node: int, to_node: int, t: float, x: typing.Annotated[numpy.typing.ArrayLike, numpy.float64, "[m, 1]"]) -> float:
         """
-        v(from_node) − v(to_node) recovered from the reduced state `x` under the active mask (−1 is ground). The quantity a PWL diode predicate evaluates; affine in `x`, so its gradient is the predicate's recovery row (used by pulsim.periodic_steady_state for saltation).
+        v(from_node) − v(to_node) recovered from the reduced state `x` under the active mask (−1 is ground). The quantity a PWL diode predicate evaluates; affine in `x`, so its gradient is the predicate's recovery row (used by pulsim.periodic_steady_state for saltation). Not affine on a gauge island's nodes (see gauge_nodes).
         """
     def reduced_initial_state(self, builder: CircuitBuilder) -> tuple[typing.Annotated[numpy.typing.NDArray[numpy.float64], "[m, 1]"], float]:
         """
@@ -4185,6 +4185,11 @@ class _NativeCircuitBuilderAdapter:
     def set_refuse_implicit(self, on: bool) -> None:
         """
         add-exact-propagator-strategy 13.2: refuse a segment with no exact step (engine='exact' without allow_implicit_segments).
+        """
+    @property
+    def gauge_nodes(self) -> list[list[int]]:
+        """
+        The active mask's gauge islands (node indices each; empty: none). Their potential is reported at the centre of the interval their OFF ideal diodes allow, a piecewise-affine function of the state.
         """
     @property
     def has_dynamic_sources(self) -> bool:
@@ -4626,6 +4631,10 @@ class _LoopFeed:
         """
     def result(self, k: int) -> dict[typing.Any, typing.Any]:
         ...
+    def right_limits(self) -> numpy.typing.NDArray[numpy.float64]:
+        """
+        Rows t, x_left, mask_left, x_right, mask_right (take_right_limits).
+        """
     def save(self) -> list[float]:
         """
         The feed's run state (snapshot field 18).
@@ -4637,6 +4646,10 @@ class _LoopFeed:
     def stream_to(self, k: int, ring: LiveRingHandle) -> None:
         """
         Push recorder k's kept rows into a LiveRingHandle while the run goes.
+        """
+    def take_right_limits(self, reserve: int) -> None:
+        """
+        Task 3.1: also take the fixed engine's right limits (before arm()).
         """
     @property
     def armed(self) -> bool:

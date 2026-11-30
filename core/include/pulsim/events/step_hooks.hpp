@@ -152,6 +152,18 @@ public:
         flush_steps();   // the sink sees its steps before an event at their end
         for (const auto& f : event_) f(t, x_left, mask_left, x_right, mask_right);
     }
+    // probes 3.1: the fixed engine without the restart rule, asked by a
+    // listener: at the grid point t where a step's stamp or a built-in
+    // source changed, x_right is the state there re-solved under the new
+    // stamp (and the post-jump sources) with the capacitor voltages and
+    // inductor currents held at x_left (the restart rule's right-limit
+    // solve). Linear modes only; nothing is computed unless a listener asks.
+    void on_right_limit(EventFn f) { right_limit_.push_back(std::move(f)); }
+    [[nodiscard]] bool has_right_limit() const noexcept { return !right_limit_.empty(); }
+    void right_limit(Real t, const Vector& x_left, const topology::SwitchStateMask& mask_left,
+                     const Vector& x_right, const topology::SwitchStateMask& mask_right) {
+        for (const auto& f : right_limit_) f(t, x_left, mask_left, x_right, mask_right);
+    }
     void on_step(StepFn f) { step_.push_back(std::move(f)); }
     void on_device_state(DeviceStateFn f) { device_state_.push_back(std::move(f)); }
     // release D3: a STORED sample that is not an accepted step. TR-BDF2
@@ -397,6 +409,7 @@ private:
     const pwl::HistoryState* start_history_ = nullptr;
     std::vector<SampleFn> sample_;
     std::vector<EventFn> event_;
+    std::vector<EventFn> right_limit_;
     std::vector<StartFn> start_;
     StepSinkFn sink_ = nullptr;
     void* sink_ctx_ = nullptr;

@@ -335,6 +335,13 @@ def _snapshot(builder, masks, h_max, ic):
     out = {}
     for key, m in masks.items():
         ad.set_mask(m)
+        if ad.gauge_nodes:   # its node rows are piecewise affine (centred island): no row R
+            raise _unsup(
+                "floating_node",
+                f"sensitivity: mode {m} has a gauge island (nodes with no path to ground "
+                "behind OFF ideal diodes); its reported potential is not affine in the "
+                "state, so the recovery rows are not derived. Give the diodes one "
+                "g_off > 0.", kind="Diode")
         n = int(ad.n_state)
         Ab = np.zeros((n + 1, n + 1))
         Ab[:n, :n] = np.asarray(ad.A_matrix(), dtype=float)
