@@ -339,6 +339,97 @@ def _vertical_stub(ax: float, ay: float, target_y: float
 # Instantiator
 # ---------------------------------------------------------------------------
 
+def _orient_two_terminal(placements, comps_by_name, ground, rail_y,
+                         sides_by_term) -> None:
+    """Turn a two-terminal part end for end when that brings each pin
+    nearer the parts of its own net (ground: the rail below). A template
+    slot fixes position and axis; which pin faces which way follows the
+    netlist, so a diode's anode lands on its anode net."""
+    centers: dict[int, list[tuple[float, float]]] = {}
+    for pl in placements.values():
+        for a in pl.terminal_anchors:
+            centers.setdefault(a.node, []).append((pl.name, pl.x, pl.y))
+
+    def target(node, me, x):
+        if node == ground:
+            return (x, rail_y)
+        pts = [(px, py) for n, px, py in centers.get(node, []) if n != me]
+        if not pts:
+            return None
+        return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
+
+    def cost(anchors, me, x):
+        c = 0.0
+        for a in anchors:
+            t = target(a.node, me, x)
+            if t is not None:
+                c += abs(a.x - t[0]) + abs(a.y - t[1])
+        return c
+
+    for name, pl in list(placements.items()):
+        comp = comps_by_name.get(name)
+        if comp is None or len(comp.nodes) != 2:
+            continue
+        flipped = (pl.rotation + 180) % 360
+        anchors, sides = _terminal_anchors_with_sides(comp, pl.x, pl.y, flipped)
+        if cost(anchors, name, pl.x) + 1e-9 < cost(pl.terminal_anchors, name, pl.x):
+            placements[name] = ComponentPlacement(
+                name=name, kind=pl.kind, x=pl.x, y=pl.y, rotation=flipped,
+                terminal_anchors=tuple(anchors))
+            for a, side in zip(anchors, sides):
+                sides_by_term[(name, a.index)] = side
+
+
+def _wire_net(w: Wire, placements, ground) -> int:
+    for ep in (w.from_, w.to):
+        if ep.component == "<gnd-rail>":
+            continue
+        pl = placements.get(ep.component)
+        if pl is not None:
+            for a in pl.terminal_anchors:
+                if a.index == ep.terminal:
+                    return a.node
+    return ground
+
+
+def _on_segment(p, a, b, tol=1e-6) -> bool:
+    """p strictly inside the axis-aligned segment a-b."""
+    (px, py), (ax, ay), (bx, by) = p, a, b
+    if abs(ax - bx) < tol and abs(px - ax) < tol:
+        return min(ay, by) + tol < py < max(ay, by) - tol
+    if abs(ay - by) < tol and abs(py - ay) < tol:
+        return min(ax, bx) + tol < px < max(ax, bx) - tol
+    return False
+
+
+def net_junctions(wires, placements, ground) -> list[tuple[float, float]]:
+    """Points where three or more wire arms of one net meet: a wire end
+    counts one arm, a wire of the same net passing through counts two
+    (a T or a cross of one net). Wires of different nets never join."""
+    by_net: dict[int, list[list[tuple[float, float]]]] = {}
+    for w in wires:
+        pts = [p for i, p in enumerate(w.path) if i == 0 or p != w.path[i - 1]]
+        # Drop straight-through points: only ends and real bends are arms.
+        pts = [p for i, p in enumerate(pts)
+               if i in (0, len(pts) - 1)
+               or not ((pts[i - 1][0] == p[0] == pts[i + 1][0])
+                       or (pts[i - 1][1] == p[1] == pts[i + 1][1]))]
+        if len(pts) >= 2:
+            by_net.setdefault(_wire_net(w, placements, ground), []).append(pts)
+    out: list[tuple[float, float]] = []
+    for paths in by_net.values():
+        segs = [(p[i], p[i + 1]) for p in paths for i in range(len(p) - 1)]
+        cand = {pt for p in paths for pt in p}
+        for c in sorted(cand):
+            arms = sum((p[0] == c) + (p[-1] == c) for p in paths)
+            for p in paths:            # a bend of a path at c: two arms
+                arms += 2 * sum(1 for pt in p[1:-1] if pt == c)
+            arms += 2 * sum(1 for a, b in segs if _on_segment(c, a, b))
+            if arms >= 3:
+                out.append(c)
+    return out
+
+
 def template_layout(
         circuit: Any,
         recognized: RecognizedTopology) -> Optional[SchematicLayout]:
@@ -392,6 +483,9 @@ def template_layout(
             rotation=slot.rotation,
             terminal_anchors=tuple(anchors),
         )
+
+    _orient_two_terminal(placements, comps_by_name, view.ground,
+                         template.canvas_height + 8.0, sides_by_term)
 
     # Unrecognized components — place along the right margin.
     placed_names = set(placements.keys())
@@ -485,17 +579,7 @@ def template_layout(
         # Junction emission deferred to the post-pass that counts how
         # many wires actually share a geometric point.
 
-    # Post-pass: emit junctions only at points where ≥ 3 distinct
-    # wire endpoints land at the same geometric coordinate. Round to
-    # 0.5 mm so floating-point jitter doesn't suppress real junctions.
-    from collections import Counter
-    point_count: Counter[tuple[float, float]] = Counter()
-    for w in wires:
-        for px, py in w.path:
-            point_count[(round(px * 2) / 2.0, round(py * 2) / 2.0)] += 1
-    for (px, py), count in point_count.items():
-        if count >= 3:
-            junctions.append((px, py))
+    junctions.extend(net_junctions(wires, placements, ground_id))
 
     # Canvas — template's intrinsic size, plus extra room below for
     # the ground rail (8 mm + a margin), plus right-margin overflow

@@ -38,7 +38,7 @@ slots:
     y: 0.30
     rotation: 90      # horizontal switch
   freewheel_diode:
-    x: 0.35
+    x: 0.45            # between Q's and L's pins: its wire taps the sw net, not Q's body
     y: 0.78
     rotation: 0       # vertical diode (anode down at gnd, cathode up at sw)
   inductor_main:

@@ -67,7 +67,13 @@ Once Tiers 1 + 2 produce a `RecognizedTopology`, the instantiator loads
 `python/pulsim/schematic/templates/<name>.yaml` and places every
 recognised role at the canvas-fraction slot defined in the template.
 The buck, boost, and flyback templates are visually polished; the
-remaining nine ship as drafts and may be refined in follow-up changes.
+remaining fourteen (the other nine Tier-1 topologies and the five the LLM
+tier adds: `common_source`, `common_emitter`, `op_amp_inverting`,
+`op_amp_non_inverting`, `voltage_divider`) ship as drafts and may be
+refined in follow-up changes. A draft template places only the roles the
+LLM names with the template's slot names; the other components are
+placed along the right margin. A component whose kind has no symbol is drawn as a
+labeled box with a `UserWarning` naming the kind.
 
 ### Fallback — Force-directed
 If every tier above misses (no template, low confidence, empty

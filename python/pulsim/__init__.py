@@ -536,6 +536,7 @@ from ._ai_guide import ai_guide  # noqa: E402
 __all__ = [
     "ResolutionWarning",
     "ai_guide",
+    "schematic",          # the renderer subpackage (a module, on purpose)
     "get_include",
     "add_external_device",
     "Circuit",

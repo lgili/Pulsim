@@ -132,6 +132,7 @@ nav:
       - 'Tutorial 07 — DC Machine': tutorials/07-dc-machine.md
       - 'Tutorial 08 — Using Pulsim inside an optimiser': tutorials/08-design-optimisation.md
       - 'Tutorial 09 — Magnetic networks': tutorials/09-magnetic-networks.md
+      - 'Magnetic models: Jiles-Atherton': magnetic-models.md
       - 'Tutorial 10 — Datasheet to double pulse': tutorials/10-power-mosfet-datasheet.md
       - 'Tutorial 11 — Electrothermal PLECS buck': tutorials/11-electrothermal-plecs-buck.md
       - 'Ideal Switch & Diode Complementarity': ideal-switch.md

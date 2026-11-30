@@ -214,14 +214,43 @@ def _langevin_deriv(x: float) -> float:
     return float(1.0 / (x * x) - 1.0 / (sinh_x * sinh_x))
 
 
+def _dM_dH(p: JilesAthertonParams, H: float, M: float, delta: float) -> float:
+    """dM/dH at (H, M) moving in direction ``delta``: the in-loop device's
+    law (``ja_detail::dM_dH``), Jiles' negative-susceptibility guard
+    included."""
+    x = (H + p.alpha * M) / p.a if p.a > 0 else 0.0
+    M_an = p.Ms * _langevin(x)
+    dMan_dHe = (p.Ms / p.a) * _langevin_deriv(x) if p.a > 0 else 0.0
+    diff = M_an - M
+    dM_irr = 0.0
+    if diff * delta > 0:
+        denom = p.k * delta - p.alpha * diff
+        if abs(denom) >= max(1e-9, 1e-6 * p.k):
+            dM_irr = max(diff / denom, 0.0)
+    rev_den = 1.0 - p.c * p.alpha * dMan_dHe
+    dM_rev = p.c * dMan_dHe / rev_den if abs(rev_den) > 1e-12 else p.c * dMan_dHe
+    return max((1.0 - p.c) * dM_irr + dM_rev, 0.0)
+
+
 class JilesAthertonModel:
     """Stateful J-A integrator. Feed ``update(H_new, dt)`` once per
     simulation step; query ``M``, ``B`` between calls.
 
-    The integrator is forward-Euler on dM/dH with explicit ``sign(dH/dt)``.
-    For typical soft-magnetic materials this is stable and accurate
-    when ``dt · dH/dt << k``. Bumps in sign(dH/dt) (zero-crossings of
-    H) are handled by clamping the denominator away from zero.
+    The law and integrator are the in-loop device's
+    (``core/include/pulsim/models/jiles_atherton.hpp``), except that the
+    direction and sub-step count are each step's own (the device carries
+    them over from the previous step): dM/dH with
+    Jiles' guard (the irreversible part only moves ``M`` toward the
+    anhysteretic curve; dM/dH >= 0), integrated by RK4 in sub-steps of
+    at most ``a/4`` (at least 8, at most 4096 per step), direction
+    ``sign(dH)`` of the step. Until 2026-11 this class used forward Euler
+    without the guard:
+    on a 10a major loop at 400 steps per cycle its loop area was 64 %
+    low (si_steel_m19) and on a 0.5a minor loop 19-73 % high, against a
+    fine-step reference of the guarded law (Jiles 1992) that the RK4
+    law matches within 0.05 %; the minor-loop part of that gap is the
+    missing guard, not step error
+    (CHANGELOG, add-magnetic-hysteresis-jiles-atherton DECISIONS 2).
 
     Parameters
     ----------
@@ -275,81 +304,19 @@ class JilesAthertonModel:
             return self.B
 
         dH = H - self._H_prev
-        sign_dH = 1.0 if dH >= 0 else -1.0
-
-        # Anhysteretic magnetisation at He = H + αM.
-        He = H + p.alpha * self.M
-        x = He / p.a if p.a > 0 else 0.0
-        L = _langevin(x)
-        L_prime = _langevin_deriv(x)
-        M_an = p.Ms * L
-        dM_an_dHe = (p.Ms / p.a) * L_prime if p.a > 0 else 0.0
-        # dM_an/dH via chain rule: dM_an/dHe · dHe/dH = dM_an/dHe · (1 + α dM/dH).
-        # For the explicit step we approximate dM/dH ≈ slope from
-        # previous step (treated implicitly enough for forward
-        # Euler).
-
-        # Irreversible-magnetisation derivative. Robust against the
-        # degenerate k→0 / dH→0 boundary: when |denom| underflows we
-        # smoothly degenerate dM_irr_dH to zero (purely anhysteretic
-        # behaviour — no irreversible flow when the pinning vanishes).
-        denom = p.k * sign_dH - p.alpha * (M_an - self.M)
-        denom_floor = max(1e-9, 1e-6 * p.k)
-        if abs(denom) < denom_floor:
-            dM_irr_dH = 0.0
-        else:
-            dM_irr_dH = (M_an - self.M) / denom
-
-        # Reversible contribution.
-        rev_denom = 1.0 - p.c * p.alpha * dM_an_dHe
-        if abs(rev_denom) > 1e-12:
-            dM_rev_dH = p.c * dM_an_dHe / rev_denom
-        else:
-            dM_rev_dH = p.c * dM_an_dHe
-
-        # NOTE: ``dM_dH`` is RE-evaluated inside the sub-step loop
-        # below at the sub-step's intermediate H value (that's what
-        # makes the sub-stepping numerically stable). The outer-scope
-        # quantities ``dM_irr_dH`` / ``dM_rev_dH`` are still useful
-        # diagnostics for the JA model fitter but are not used by
-        # the integration step itself.
-        del dM_irr_dH, dM_rev_dH
-
-        # Forward-Euler integration with two safeguards:
-        #   (1) Sub-step on |dH| if the jump per step is too large
-        #       (forward Euler diverges when |dH| ≳ a, the Langevin
-        #       shape parameter).
-        #   (2) Hard clamp M to ±Ms (saturation magnetization) so
-        #       any residual numerical overshoot doesn't propagate
-        #       across steps.
-        max_dH = max(0.5 * p.a, 1.0)
-        n_sub = max(1, int(math.ceil(abs(dH) / max_dH)))
-        dH_sub = dH / n_sub
-        # Re-evaluate dM/dH at each sub-step for stability when n_sub > 1.
-        for _ in range(n_sub):
-            H_sub = self._H_prev + dH_sub
-            He_s = H_sub + p.alpha * self.M
-            x_s = He_s / p.a if p.a > 0 else 0.0
-            M_an_s = p.Ms * _langevin(x_s)
-            dM_an_dHe_s = ((p.Ms / p.a) * _langevin_deriv(x_s)
-                                if p.a > 0 else 0.0)
-            denom_s = p.k * sign_dH - p.alpha * (M_an_s - self.M)
-            if abs(denom_s) < denom_floor:
-                dM_irr_s = 0.0
-            else:
-                dM_irr_s = (M_an_s - self.M) / denom_s
-            rev_d_s = 1.0 - p.c * p.alpha * dM_an_dHe_s
-            dM_rev_s = (p.c * dM_an_dHe_s / rev_d_s
-                              if abs(rev_d_s) > 1e-12
-                              else p.c * dM_an_dHe_s)
-            dM_dH_s = (1.0 - p.c) * dM_irr_s + dM_rev_s
-            self.M += dM_dH_s * dH_sub
-            # Saturation clamp.
-            if self.M > p.Ms:
-                self.M = p.Ms
-            elif self.M < -p.Ms:
-                self.M = -p.Ms
-            self._H_prev = H_sub
+        if dH != 0.0:
+            delta = 1.0 if dH > 0 else -1.0
+            n_sub = min(max(8, int(math.ceil(abs(dH) / (0.25 * p.a)))), 4096)
+            h = dH / n_sub
+            Hs, M = self._H_prev, self.M
+            for _ in range(n_sub):
+                k1 = _dM_dH(p, Hs, M, delta)
+                k2 = _dM_dH(p, Hs + 0.5 * h, M + 0.5 * h * k1, delta)
+                k3 = _dM_dH(p, Hs + 0.5 * h, M + 0.5 * h * k2, delta)
+                k4 = _dM_dH(p, Hs + h, M + h * k3, delta)
+                M = min(max(M + h * (k1 + 2.0 * k2 + 2.0 * k3 + k4) / 6.0, -p.Ms), p.Ms)
+                Hs += h
+            self.M = M
 
         self._H_prev = H   # restore final position after sub-steps
         self.H = H
@@ -694,6 +661,7 @@ def fit_ja_from_bh_curve(B_array,
 #     at the simulation dt). For typical SMPS / mains-transformer
 #     work this is plenty — the JA dynamics live at the mains /
 #     switching scale, well above the simulator's dt.
+#   (This observer is retired: its factory refuses by name.)
 
 @dataclass
 class HystereticInductor:

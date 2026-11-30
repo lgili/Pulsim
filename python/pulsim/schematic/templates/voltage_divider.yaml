@@ -1,0 +1,9 @@
+name: voltage_divider
+quality: draft
+canvas:
+  width:  140
+  height: 120
+slots:
+  source:   { x: 0.15, y: 0.50, rotation: 0 }
+  r_top:    { x: 0.60, y: 0.28, rotation: 0 }
+  r_bottom: { x: 0.60, y: 0.72, rotation: 0 }
