@@ -109,15 +109,6 @@ class DiodeStateTrace:
             self.closed_start = self.closed
 
     @property
-    def g(self) -> np.ndarray:
-        """Stamped conductance per sample."""
-        return np.where(self.closed, self.g_on, self.g_off)
-
-    @property
-    def g_start(self) -> np.ndarray:
-        return np.where(self.closed_start, self.g_on, self.g_off)
-
-    @property
     def v_off(self) -> np.ndarray:
         """Stamped series offset per sample (``V_f`` while ON, else 0)."""
         return np.where(self.closed, self.V_f, 0.0)
