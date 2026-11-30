@@ -4761,7 +4761,14 @@ def _finalize(out, plan):
     cxx_chain = out.cxx_chain; _mmc_finalize = out.mmc_finalize
     d = plan.drive
     engine = plan.engine
-    _preflight_report = plan.preflight; _run_plan = plan.circuit_plan
+    # The handles every engine's result carries, set once, before the
+    # checks below read them (add-probes-and-recorders 10.1): the builder
+    # the name accessors resolve against, the preflight facts and circuit
+    # plan (properties of the circuit a user reads off the result), and
+    # which engine ran. Inline, not a helper: a call costs more bytecodes
+    # than the three per-engine copies it replaced (test_simulate_overhead).
+    res._builder = builder; res._preflight = plan.preflight
+    res._run_plan = plan.circuit_plan; res.engine_used = engine
     voltage_sanity_factor = plan.voltage_sanity_factor
     on_impulse = plan.events.on_impulse
     _mode_auto = plan.events.mode_auto; _route_reasons = plan.route_reasons
@@ -4772,15 +4779,7 @@ def _finalize(out, plan):
     _closed_loops_user = d.user_closed_loops
     if engine == "dsed":
         try:
-            res._preflight = _preflight_report
-            res._run_plan = _run_plan
-            res.engine_used = "dsed"
             res.engine_route_reason = None
-            # v2.0 Phase 3 item 5 — the unified result: with the
-            # full-MNA trajectory reconstructed, the same name-based
-            # accessors the pwl engine gets now mean the same thing
-            # here. `_builder` is what they resolve names against.
-            res._builder = builder
             # No switch_fn: the DSED dispatcher installs a Python
             # all-closed lambda, so a placeholder stands in for it.
             res.step_loop_python_callbacks = (
@@ -4823,16 +4822,12 @@ def _finalize(out, plan):
             _note_undriven(res, plan.undriven)
         return res
     if engine == "trbdf2":
-        res._builder = builder
-        res._preflight = _preflight_report
-        res._run_plan = _run_plan
         res._switch_fn = switch_fn
         _stats = out.stats
         res._trbdf2_stats = _stats   # alias of res.stats for one release
         _set_run_info(res, "trbdf2", _stats)
         res.control_tick_counts = list(_stats["control_tick_counts"])
         res.control_tick_jitter_max = 0.0
-        res.engine_used = "trbdf2"
         if plan.events.mode_selection in ("shadow", "lcp"):
             res.diagnostics = dict(res.mode_diagnostics)
         res.engine_route_reason = None
@@ -4886,33 +4881,10 @@ def _finalize(out, plan):
             "failure.",
             stacklevel=3)
 
-    # Attach the builder so `result.v(name)` / `.i(name)` / `.power(name)`
-    # can resolve names without forcing the caller to re-pass the
-    # builder. The binding enables `py::dynamic_attr()` precisely so
-    # this assignment works.
     try:
-        res._builder = builder
-    except AttributeError:  # pragma: no cover — pre-dynamic_attr builds
-        pass
-
-    # Stash the (composed) switch_fn so `result.i(switch_name)` can
-    # reconstruct switch-branch currents post-hoc by replaying the
-    # mask schedule at each result time. ``switch_fn`` here is the
-    # post-compose version (closed_loops + user) so it sees every
-    # switch the result actually exercised.
-    try:
-        # The preflight facts are properties of the CIRCUIT, but a
-        # user reads them off the result, so attach both.
-        res._preflight = _preflight_report
-        res._run_plan = _run_plan
-    except AttributeError:  # pragma: no cover
-        pass
-    try:
-        # Which engine actually ran, and — when the caller said
-        # 'auto' and did not get the variable-step one — why. A
-        # router that cannot be interrogated is a router that
-        # surprises people.
-        res.engine_used = "pwl"
+        # When the caller said 'auto' and did not get the variable-step
+        # one, why. A router that cannot be interrogated is a router
+        # that surprises people.
         _set_run_info(res, "pwl")
         res.diagnostics = dict(res.mode_diagnostics)
         if _mode_auto is not None:
@@ -4937,6 +4909,11 @@ def _finalize(out, plan):
             _plan.fixed_tick_counts(res)
     except AttributeError:  # pragma: no cover
         pass
+    # Stash the (composed) switch_fn so `result.i(switch_name)` can
+    # reconstruct switch-branch currents post-hoc by replaying the
+    # mask schedule at each result time. ``switch_fn`` here is the
+    # post-compose version (closed_loops + user) so it sees every
+    # switch the result actually exercised.
     try:
         res._switch_fn = switch_fn
     except AttributeError:  # pragma: no cover
