@@ -185,7 +185,8 @@ def test_lcp_bridge_turn_ons_are_decided_once_at_the_exact_engines_instants(fam)
     (dt_floor = max(h_min, 1e-4 h), within which the diode-event path carries a crossing as at t) is
     probed at that resolution, so the turn-on is decided at the landing: no later site at the same t
     (cached_sites 0). Before: the landing kept the old mode and a diode event at the same t turned
-    the pair on (bridge1_vf07 at 0.1537 s)."""
+    the pair on (bridge1_vf07 at 0.1537 s); with the instant record but without the landing's
+    resolution probe this read cached_sites 6, mask_cycles 2."""
     ex = p.simulate(B.FAMILIES[fam].builder(0.0), t_end=0.2, engine="exact")
     r = _run(B.FAMILIES[fam].builder(0.0), 0.2, mode_selection="lcp")
     assert r.diagnostics["mode_selection"]["cached_sites"] == 0

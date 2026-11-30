@@ -1566,10 +1566,12 @@ says where the implementation departs from them or what it settled.
     system), so nothing new is seen and the remaining tie goes OFF; the next
     step (2e-10 s) then reads D1 forward-biased by the switch's drop and the
     diode-event path re-poses at t = 0 three times (OFF each time) until the
-    chatter guard gives up (`ties` 4, `mask_cycles` 1). The exact engine
+    chatter guard gives up (`ties` 4, `mask_cycles` 1 on a 2e-5 s run; over
+    the test's 400 T the first step differs: `ties` 1, `mask_cycles` 0, 180 / 359
+    commutations; base b4d2fe2a package). The exact engine
     conducts D1 from t = 0 (its first interval's mask has S and D1 ON).
     (b) `bridge1_vf07` at 0.153704041277 s is not a tie: the landing is
-    2.2e-12 s short of the exact engine's turn-on (0.153704043488 s), its
+    2.2e-9 s short of the exact engine's turn-on (0.153704043488 s), its
     probe (2e-9 s) reads the gap positive beyond tol_w, so the LCP keeps 0000
     (Trivial); the next step finds the crossing less than dt_floor =
     max(h_min, 1e-4·h) = 2e-8 s after t, which the diode-event path carries
@@ -1605,14 +1607,19 @@ says where the implementation departs from them or what it settled.
     Measured (trace build, every `mode_site` call): with 1–3 all 19 tests of
     `test_mode_trbdf2.py` pass unchanged (entry 38's patch alone failed 5);
     1 alone (no instant record) passes all 19 and removes case (a); 1 + 3
-    fails the two single-phase bridges (`mask_cycles` 2: case (b)). Survey (`.scratch/tie/survey.py`, 'lcp'):
+    fails the two single-phase bridges (`mask_cycles` 2: case (b)). Survey (scratch script `.scratch/tie/survey.py` of the p4 worktree, not
+    committed; 'lcp'):
     no instant with two selections in the BCM boost (one landing + one cached
     boundary site), the nine 6.2 cells, the boosts and the three bridges;
     boost 50 / 500 Ω 179 / 358 commutations = the default's = the exact
     engine's diode events; bridges: 39 / 40 / 120 commutations, 0 cached
     sites, 0 mask cycles; bridge1_vf07's turn-on at 0.1537 s decided once
     (0110) at 0.15370404174 s, the exact engine's at 0.15370404349 s (the
-    0110 interval follows on both). End values unchanged on the 6.2 cells
+    0110 interval follows on both). Over 0.05-0.2 s every exact turn-on has
+    an 'lcp' event within 1.4e-8 s (median 2.5e-9 s; asserted <= 2e-8 s, the
+    instant's resolution at h = 2e-4 s); without change 2 the record of 3
+    reads `cached_sites` 6 and `mask_cycles` 2 on bridge1_vf07, which the new
+    bridge test catches. End values unchanged on the 6.2 cells
     and the three-phase bridge; single-phase bridges 95.171116357 V
     (default 95.171117105, trbdf2 rtol 1e-10 reference in `test_mode_pwl.py`)
     and 93.838055084 V (default 93.838055808): within the default's error,
@@ -1621,7 +1628,21 @@ says where the implementation departs from them or what it settled.
     `h_zero` takes a 0 floor otherwise). Not measured: whether a tie that
     stays inside tol_w over the whole next step can still be seen by the
     step's crossing test (its band `held_tolerance` is the diode's, not the
-    selector's); no survey circuit has one.
+    selector's); no survey circuit has one. Open risk (reviewer): the tie
+    pose has no horizon cap (`select_site` passes +inf), so a DECIDED port that
+    really crosses inside the next step reads as a contradiction and is freed
+    (complementarity DECISIONS #24, now at h instead of 1e4·h); `unfixed` is 0
+    on every survey circuit, no counterexample built.
+    Gates on 2d540697 (base b4d2fe2a, its own LTO build): pwl 388/388 identical;
+    exact 36/36 (default, shadow), rows 8/8, exact calls 515/515; trbdf2 346/380,
+    the 34 that moved are all 'lcp' (default and 'shadow' identical): 27 only
+    factor-cache counters, 7 with commutation counts or states — back_to_back
+    6 -> 5, boost_classic / erickson boost 43 -> 42, interleaved boost 93 -> 92
+    (each = the default's), psfb 33 -> 32 (default 31), end states <= 4.1e-8
+    relative (cascaded boost-buck, sepic, the boosts). The default is the oracle
+    for these seven (the exact engine only for the 6.2 boosts and the bridges).
+    Cost (LTO both sides, tip in the base's layout, 11 rounds): buck_pwl +0.003 %
+    (control -0.013 %), buck_trbdf2 -0.008 % (control -0.018 %).
     What remains for 15.1 / 11.1: pwl's twin (the end slot S5, entry 33), the
     exact scheduler (`dsed/*`, another line), 15.2's re-initialisation
     service, and the default path (still two agreeing cascades at the BCM
