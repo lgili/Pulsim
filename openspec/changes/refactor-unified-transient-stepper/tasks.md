@@ -99,6 +99,7 @@ at equal times or time-weighted measures, never sample means.
 - [ ] 8.4 Oracle: goldens bit-identical; counter gate equal; ns/step rows 1–3 not above 0.2; build time within +10 %
   - Open: goldens and counters byte-identical (DECISIONS 18, 20); cost measured as instructions per step (≤ 0.5 %), not ns/step; build time not measured
   - partial (sweep 3): missing only the build time (+10 % budget); ns/step is replaced by instructions per accepted step by DECISIONS 26
+  - 2026-11-30 (closures line): build time still not measured: a +10 % wall-clock budget cannot be resolved on the shared machine with four lines building (the reason the owner struck device-interface 0.2); needs a quiet machine, or the owner's strike
 - [ ] 8.5 (not doing: the remainder — `docs/mental-model.md` and the AI guide's engine section; the refactor changed nothing a user sees; `docs/solvers.md` and the CHANGELOG are done, DECISIONS 35) Docs: `docs/mental-model.md`, `docs/solvers.md`, `AI_GUIDE.md` engine section, CHANGELOG
   - Open: docs not written
   - partial (sweep 3): `docs/solvers.md` "For developers: where the stepper lives" and the CHANGELOG entry exist (task 6.6); `docs/mental-model.md` and the AI guide's engine section are not updated (the change moved no user-visible behaviour)
@@ -144,6 +145,7 @@ at equal times or time-weighted measures, never sample means.
   - Slice 3d (DECISIONS 20): byte-identical to the PR head on goldens (with counters), stateful, engines, step sequences, the static path and the reference set; full pytest, `-m reference`; full ctest not run on this tip (integration tree)
 - [ ] 13.3 Final measurement table: lines of transient driver code before and after, ns/step rows 1–3 and 5–9, build time; update `openspec/CORE_ROADMAP.md`
   - Open: function sizes before / after in DECISIONS 20; file lines `run_transient.hpp` 3609 → 3573, `trbdf2_transient.hpp` 4061 → 4032 (the phases stay: only the second driver went); ns/step rows, build time and `openspec/CORE_ROADMAP.md` not done
+  - 2026-11-30 (closures line): not done; the build-time and ns/step rows need a quiet machine (see 8.4), and the roadmap update follows them
 
 <!-- Re-centred scope, 2026-11-13: groups 14–17 are appended; groups 1–13 are unchanged. -->
 

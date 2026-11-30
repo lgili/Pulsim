@@ -239,6 +239,37 @@ complementary pair), use `p.bind_pi_to_duty_callable(...)` instead:
 it returns `(duty_get, step_observer, history)` so the caller
 composes the switch_fn manually with both bits.
 
+#### Writing the duty yourself: `DutyRegister` + `make_carrier_pwm_fn`
+
+The carrier and the duty register behind `bind_pi_to_switch` are also
+available directly, for a controller that is your own code. A `p.DutyRegister` holds the duty;
+`p.make_carrier_pwm_fn` compares it with a sawtooth carrier and returns
+a `SwitchSchedule`, so every engine knows the next edge of the duty in
+force and re-asks it after each controller tick:
+
+```python
+T = 1e-5                                     # carrier period (100 kHz)
+duty = p.DutyRegister(0.3)                   # latch='immediate' (default)
+gate = p.make_carrier_pwm_fn(T, duty, b.switch_index_of("Q"), b.graph.num_switches)
+
+def control(t, x):                           # one tick per carrier period
+    duty.write(0.3 if t < 1e-4 else 0.5, t)  # a real loop computes this
+
+res = p.simulate(b, t_end=2e-4, engine="trbdf2", switch_fn=gate,
+                 step_observer=control, controller_period=T)
+```
+
+* `latch="carrier_start"` (with `period=` equal to the carrier's) holds a
+  write until the carrier's next start instead of applying it at once:
+  a write AT a carrier start then applies one period later.
+* `low_side=`, `dead_time=` give a complementary leg; for a constant duty
+  the schedule equals `make_pwm_switch_fn` / `make_dead_time_pwm_pair_fn`
+  exactly (bit-identical runs).
+* `p.make_edge_list_fn([(t, switch_idx, on), ...], num_switches)` is the
+  open-loop form: explicit gate edges. The loop
+  above equals the edge list `[(k*T, q, True), ((k + d_k)*T, q, False)]`
+  (`python/tests/test_modulators.py`).
+
 A complete buck closed-loop in ~25 lines lives at
 [`examples/scripts/run_buck_with_helper.py`](https://github.com/lgili/Pulsim/blob/main/examples/scripts/run_buck_with_helper.py).
 

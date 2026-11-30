@@ -625,6 +625,48 @@ def test_multimask_narrow_window_lands_every_edge_on_trbdf2():
     assert worst <= 1e-12
 
 
+def test_multimask_narrow_window_lands_every_edge_on_dsed():
+    # event-queue 1.3: the exact engine lands each edge as a time event
+    T = 1e-3
+    b = _half_bridge(1.0)
+    n = b.graph.num_switches
+    hi = p.SwitchStateMask(n)
+    hi.set(0, True)
+    lo = p.SwitchStateMask(n)
+    lo.set(1, True)
+    fn = p.NativeMultiMaskPwm(T, [0.5, 0.501, 1.0], [hi, lo, hi])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 20 * T, engine="dsed", switch_fn=fn)
+    t = np.asarray(r.times)
+    edges = [(j + f) * T for j in range(20) for f in (0.5, 0.501)]
+    worst = max(float(np.min(np.abs(t - e))) for e in edges)
+    assert worst <= 1e-12
+
+
+@pytest.mark.parametrize("f,d,dt", [(100e3, 0.50, 1e-7), (100e3, 0.30, 2e-7),
+                                    (50e3, 0.30, 1e-7), (200e3, 0.37, 5e-8),
+                                    (20e3, 0.60, 2.5e-7)])
+def test_multimask_window_is_grid_exact_on_pwl(f, d, dt):
+    # event-queue 1.3: the fixed engine samples the gate on its grid; a window whose edges
+    # sit on grid points takes exactly its own steps in every period (no fmod jitter)
+    n_per, want = round(1 / (f * dt)), round(0.1 / (f * dt))
+    hi = p.SwitchStateMask(2)
+    hi.set(0, True)
+    lo = p.SwitchStateMask(2)
+    lo.set(1, True)
+    fn = p.NativeMultiMaskPwm(1 / f, [d, d + 0.1, 1.0], [hi, lo, hi])
+    b = _half_bridge(1.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 30 / f, engine="pwl", dt=dt, switch_fn=fn)
+    S = np.asarray(r.switch_states, dtype=bool)
+    # row k holds the mask applied from times[k] on; the last row starts no step
+    per = S[:-1, 1].reshape(30, n_per)
+    assert set(per.sum(axis=1).tolist()) == {want}
+    assert set(np.argmax(per, axis=1).tolist()) == {round(d / (f * dt))}
+
+
 def test_pwm2_on_trbdf2_unchanged_by_the_adapter():
     T, D = 1e-4, 0.37
     b = _half_bridge(1e-3)
