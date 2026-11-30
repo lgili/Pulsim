@@ -131,10 +131,13 @@ SCRIPTS = {
     ],
     "run_im_ifoc_closed_loop.py": [
         (r"i_d\s+= " + F, near(8.0, 0.05)),
-        (r"i_q\s+= " + F, near(6.0, 0.05)),
-        # 1.5·pp·(Lm²/Lr)·i_d·i_q = 11.607 Nm; 12.9 with the old
-        # forward-Euler rotor flux.
-        (r"T_em\s+= " + F, near(11.607, 0.12)),
+        # rated step (2026-11-30; was 6 A): T_rated / (1.5·pp·(Lm²/Lr)·i_d)
+        (r"i_q\s+= " + F, near(13.163, 0.05)),
+        # 1.5·pp·(Lm²/Lr)·i_d·i_q = T_rated = 25.465 Nm; band 1 % as before
+        # (11.607 ± 0.12 at 6 A; 12.9 with the old forward-Euler rotor flux)
+        (r"T_em\s+= " + F, near(25.465, 0.25)),
+        # the rated step must not run into the bus: |v_dq| below V_limit
+        (r"peak \|v_dq\| = " + F, below(326.6)),
         # torque step (MixedDomainBlockChain IFOC): first order at the
         # 100 Hz loop would be 3.50 ms; the commanded-slip feed-forward
         # makes it 3.05 (script docstring). Band: 4 steps of dt = 50 us.
@@ -142,8 +145,8 @@ SCRIPTS = {
         (r"At the step: \|ψ_r\| = " + F, near(0.695, 0.002)),  # 0.699 settled
         # the motor-models scenario "Indirect FOC torque step response" asks
         # 90 % of the torque within one electrical cycle and |ψ_r| within 5 %;
-        # here the step is to 6 A (not rated) at standstill, where one
-        # electrical cycle (the slip period) is 646 ms, so that bound is loose
+        # the step is to rated at standstill, where one electrical cycle
+        # (the slip period) is 295 ms, so that bound is loose
         (r"T_em at 90 % " + F, near(3.30, 0.2)),
         (r"max deviation " + F + " %", below(5.0)),
     ],

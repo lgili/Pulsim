@@ -24,6 +24,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   from 3.7 % to 0.30 % rated. `from_motor` passes extra keywords on.
 - `pulsim.catalog()` lists both observers.
 
+### Changed: the IM indirect-FOC example steps to rated torque
+
+`examples/scripts/run_im_ifoc_closed_loop.py` steps i_q to the value that
+gives the nameplate model's rated torque (13.163 A, 25.465 Nm), as the
+motor-models scenario asks; it stepped to 6 A before. The bus has the
+headroom (peak |v_dq| 252.1 V of 326.6 V). Before → after: i_q 6.000 →
+13.164 A; T_em 11.659 → 25.559 Nm (expected 11.607 → 25.465, +0.45 % →
++0.37 %); max |ψ_r| deviation after the step 0.66 → 1.81 %; ω_m at the end
+57.2 → 125.2 rad/s; 10-90 % rise 3.05 ms and 90 % at 3.30 ms unchanged
+(a linear loop).
+
 ### Changed: the IM indirect-FOC example is a `MixedDomainBlockChain` with a torque step
 
 - `examples/scripts/run_im_ifoc_closed_loop.py` (add-induction-motor-squirrel-cage 4.3): the controller is now a `MixedDomainBlockChain` of kernel blocks (the encoder is the one Python block), and the run magnetises the machine at i_d = 8 A for 400 ms, then steps i_q 0 → 6 A (it used a V/f bootstrap and a hand-written Python controller, with no torque step). New readings: the T_em 10–90 % rise is 3.05 ms (3.50 ms for a first-order loop at the 100 Hz current bandwidth; the decoupling feeds the commanded slip forward at once), |ψ_r| at the step 0.695 Wb. Moved, because the operating point moved (ω_m 94.6 → 57.2 rad/s at the end of the run): steady T_em 11.685 → 11.659 Nm (textbook 11.607 Nm; the one-step-late observer EMF error scales with speed). i_d / i_q unchanged (8.000 / 6.000 A). No library code changed.
