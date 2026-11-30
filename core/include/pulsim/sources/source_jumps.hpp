@@ -154,6 +154,21 @@ Real next_source_jump_after(const pwl::DevicePool& pool,
     return best;
 }
 
+/// Does any pulse source have a ramp (a non-zero rise or fall time), whose corners
+/// `for_each_family<true>` adds?
+inline bool has_ramp_corners(const pwl::DevicePool& pool, const topology::Graph& graph) {
+    using K = pwl::DevicePool::StoredKind;
+    for (Index b_id = 0; b_id < graph.num_branches(); ++b_id) {
+        if (graph.branch(b_id).kind != topology::BranchKind::Source) continue;
+        const auto kind = pool.kind_of(b_id);
+        if (kind != K::PulseVoltageSource && kind != K::PulseCurrentSource) continue;
+        const auto& p = kind == K::PulseVoltageSource ? pool.pulse_voltage_source_params(b_id)
+                                                       : pool.pulse_current_source_params(b_id).w;
+        if (p.rise_time > Real{0} || p.fall_time > Real{0}) return true;
+    }
+    return false;
+}
+
 /// Did a source jump enter (t_a, t_b] (the jumps a read at t_b sees and one
 /// at t_a does not; the snapped counts of the readers)?
 inline bool source_jump_entered(const pwl::DevicePool& pool, const topology::Graph& graph,

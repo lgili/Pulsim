@@ -376,7 +376,15 @@ while applying it.
   edge at 10.9·dt: 1.1 V, was 5.1 V). Upgrade: read the probe's mode on a corner-only start
   without a jump (a = Δ2/Δ1 of the dominant capacitor) and sub-step for z < −(1 + √2).
   A current waveform's corners are not landed.
-- **Controls.** tr = 0 (an ideal edge) keeps its `capacitor_loop` record, ½CV²_ss within 1e-4,
+- **Controls.** tr = 0 (an ideal edge) keeps its `capacitor_loop` record, ½CV² (−7.6e-5 from the closed-form conduction energy at τ = dt/1000),
   with and without the split; the rule alone keeps its ramp impulse;
   `test_restart_startup_substeps.py` (switch onto a charged capacitor) and
   `test_restart_ramp_end_cut.py` (inductor cut) unchanged.
+- **Review (fresh context) and fixes.** Confirmed and fixed: (a) a jump was marked hard by an
+  exact float compare with the jumps-only sequence; an ideal edge 1 ulp after another source's
+  corner was skipped and taken as a corner (no record, 63 sub-steps): hardness is now "a jump
+  within snap" (`test_a_jump_within_snap_of_another_sources_corner_stays_a_time_event`); (b) a
+  corner within snap of the step end set the end-of-step left-limit read: only jumps do;
+  (c) a fast ramped pulse could fill the 8 event slots and set `ev_overflow` (sensitivities
+  refuse such a step): a corner past the slots is dropped, never an overflow. Circuits without
+  a ramped pulse take the old loop (`has_ramps`, computed once).

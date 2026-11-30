@@ -77,15 +77,42 @@ def test_a_pulse_ramp_into_a_diode_capacitor_books_its_conduction(k, trf, t0):
 
 @pytest.mark.parametrize("split", [True, False])
 def test_an_ideal_edge_into_a_diode_capacitor_keeps_its_impulse(split):
-    """tr = 0: the source's jump is the model's instant; the capacitor_loop record holds the
-    charge's loss, 1/2*C*V_ss^2 (the tau -> 0 limit of the conduction's energy)."""
+    """tr = 0: the source's jump is the model's instant; the capacitor_loop record holds
+    1/2*C*V^2, the tau -> 0 limit of the conduction's energy (closed form at tau = dt/1000:
+    0.28802 J, -7.6e-5 from the record)."""
     g, t0 = C * 1000 / DT, 10 * DT
     r = _run(g, 0.0, t0, split=split)
     recs = [x for x in r.reinit_records if x.t >= t0]
-    vss = V * g / (g + 1 / R)
     assert len(recs) == 1 and recs[0].kind == "capacitor_loop" and recs[0].t == pytest.approx(t0, abs=1e-12)
-    assert recs[0].dW == pytest.approx(0.5 * C * vss**2, rel=1e-3)
+    assert recs[0].dW == pytest.approx(0.5 * C * V**2, rel=1e-3)
     assert r.counters["restart_substeps"] == 0
+
+
+@pytest.mark.parametrize("ulps", [-1, 0, 1])
+def test_a_jump_within_snap_of_another_sources_corner_stays_a_time_event(ulps):
+    """review: an ideal edge 1 ulp after another source's ramp corner was skipped by the
+    corners' sequence and taken as a corner (no record, 63 sub-steps)."""
+    g, t0, r1 = C * 1000 / DT, 10.37 * DT, 0.2 * DT
+    corner = t0
+    for _ in range(abs(ulps)):
+        corner = np.nextafter(corner, -np.inf if ulps > 0 else np.inf)
+    ts = corner - r1
+    while ts + r1 != corner:
+        ts = np.nextafter(ts, np.inf if ts + r1 < corner else -np.inf)
+    b = p.CircuitBuilder()
+    b.add_pulse_voltage_source("V", "in", "gnd", 0.0, V, t0, 1.0, 0.0, 0.0, 0.0)
+    b.add_pulse_voltage_source("VA", "a", "gnd", 0.0, 1.0, ts, 1.0, 0.0, r1, 0.0)
+    b.add_resistor("RA", "a", "gnd", 1e3)
+    b.add_diode("D", "in", "out", g, 1e-6)
+    b.add_capacitor("C", "out", "gnd", C, 0.0)
+    b.add_resistor("R", "out", "gnd", R)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=t0 + 3 * DT, dt=DT, engine="pwl", discontinuity_restart=True,
+                       enable_substep_state_correction=True)
+    recs = [x for x in r.reinit_records if x.t >= t0 - DT]
+    assert len(recs) == 1 and recs[0].kind == "capacitor_loop"
+    assert recs[0].dW == pytest.approx(0.5 * C * V**2, rel=1e-3)
 
 
 def test_the_rule_without_the_split_keeps_its_ramp_impulse():

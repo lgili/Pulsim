@@ -1928,6 +1928,8 @@ inline SimulationResult run_transient(
             : resume_snap != nullptr ? resume_snap->restart_steps_left
             : start_from_dc_op ? Size{0} : kRestartSteps;
         const bool has_jump_sources = restart_rule && (has_pwm || has_pulse || has_iwave);
+        // the split lands a pulse ramp's corners too (source_jumps.hpp, for_each_family<true>)
+        const bool has_ramps = split && has_pulse && sources::has_ramp_corners(pool, graph);
         // Both SDIRK stages solve on the trapezoidal factor of 2γ·dt: a
         // second FIXED step, kept by the cache's event table (one entry
         // per mask, the segment byte budget, the regime's shared
@@ -4301,9 +4303,9 @@ inline SimulationResult run_transient(
                     if (n_ev < kMaxStepEvents) {
                         ev_t[n_ev++] = e;
                         if (hard) ev_h[n_ev_h++] = e;
-                    } else {
+                    } else if (hard) {
                         ev_overflow = true;
-                    }
+                    }   // shortcut: a corner past the slots is not landed (as before corners), rare
                 };
                 if (next_edge_fn) {
                     // The oracle's answer stays valid until the step
@@ -4380,20 +4382,35 @@ inline SimulationResult run_transient(
                         lo = hi;
                     }
                 }
-                if (has_jump_sources) {
+                if (has_ramps) [[unlikely]] {
                     // a pulse ramp's corners too (a rate jump: a fast mode tracking the ramp
-                    // ends with it; inside a piece SDIRK integrated across it, defect C)
+                    // ends with it; inside a piece SDIRK integrated across it, defect C); a
+                    // time is a jump when one lies within snap of it (review: a jump 1 ulp
+                    // after a corner is skipped by the corners' own sequence)
                     Real e = sources::next_source_jump_after<true>(pool, graph, t_prev);
-                    Real ej = sources::next_source_jump_after(pool, graph, t_prev);   // jumps only
+                    for (Size q = 0; q < 4 * kMaxStepEvents && e < t; ++q) {
+                        const bool hard = sources::source_jump_in(pool, graph, e - snap, e + snap);
+                        if (e >= t - snap) {
+                            if (hard) {
+                                src_end_at = t;
+                                src_end_read = e;
+                            }
+                        } else if (e >= t_prev + snap) {
+                            push_ev(e, hard);
+                        }
+                        e = sources::next_source_jump_after<true>(pool, graph, e);
+                    }
+                    ev_overflow = ev_overflow || (e < t - snap && sources::source_jump_in(pool, graph, e, t - snap));
+                } else if (has_jump_sources) {
+                    Real e = sources::next_source_jump_after(pool, graph, t_prev);
                     for (Size q = 0; q < 4 * kMaxStepEvents && e < t; ++q) {
                         if (e >= t - snap) {
                             src_end_at = t;
                             src_end_read = e;
                         } else if (e >= t_prev + snap) {
-                            push_ev(e, e == ej);
+                            push_ev(e);
                         }
-                        if (e == ej) ej = sources::next_source_jump_after(pool, graph, ej);
-                        e = sources::next_source_jump_after<true>(pool, graph, e);
+                        e = sources::next_source_jump_after(pool, graph, e);
                     }
                     ev_overflow = ev_overflow || e < t - snap;
                 }
@@ -4427,7 +4444,7 @@ inline SimulationResult run_transient(
                     }
                 }
                 n_ev = m;
-                for (Size q = 0; q < n_ev; ++q) {
+                for (Size q = 0; has_ramps && q < n_ev; ++q) {
                     ev_c[q] = true;
                     for (Size j = 0; j < n_ev_h; ++j) {
                         if (ev_h[j] >= ev_t[q] && ev_h[j] <= ev_s[q]) ev_c[q] = false;
@@ -6165,8 +6182,8 @@ inline SimulationResult run_transient(
             if (restart_rule &&
                 (!stamped_known || !(mask_pre == stamped_mask) ||
                  (has_jump_sources &&
-                  (split ? sources::source_jump_in<true>(pool, graph, t_prev - snap,
-                                                   t_prev + snap)
+                  (split ? (has_ramps ? sources::source_jump_in<true>(pool, graph, t_prev - snap, t_prev + snap)
+                                      : sources::source_jump_in(pool, graph, t_prev - snap, t_prev + snap))
                          : sources::source_jump_in(pool, graph, t_prev, t))) ||
                  (has_b_jumps &&
                   (split ? b_jump_after(t_prev - snap) < t_prev + snap
@@ -6177,7 +6194,7 @@ inline SimulationResult run_transient(
                 rs_trig_ev = stamped_known && (t_prev != opts.t_start || resume_snap != nullptr);
                 // the split: a pulse ramp's corner alone is no time event (the state and the
                 // sources are continuous there)
-                if (split && rs_trig_ev && has_jump_sources && mask_pre == stamped_mask &&
+                if (has_ramps && rs_trig_ev && mask_pre == stamped_mask &&
                     !sources::source_jump_in(pool, graph, t_prev - snap, t_prev + snap) &&
                     !(has_b_jumps && b_jump_after(t_prev - snap) < t_prev + snap)) {
                     rs_trig_ev = false;
@@ -6256,7 +6273,7 @@ inline SimulationResult run_transient(
                                             : rs_trig_t == t_prev ? rs_trig_loc
                                             : anchor_t == t_prev  ? Real{0}
                                                                   : kGamma * h,
-                                            i > 0 ? !ev_c[i - 1] : (rs_trig_t == t_prev && rs_trig_ev));
+                                            i > 0 ? !(has_ramps && ev_c[i - 1]) : (rs_trig_t == t_prev && rs_trig_ev));
                             } else {
                                 if (i > 0 || h != opts.dt) {
                                     accumulate_b_extra(b, h);
