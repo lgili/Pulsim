@@ -16,7 +16,9 @@ event-driven integrator on a diode-free circuit (a `Monitor` there needs it).
 A device the exact engine cannot simulate (a Shockley diode, a MOSFET, ...)
 is refused with `UnsupportedError.feature == 'device'` (D11 rule 1, as
 `pulsim.exact_route` already reported it) instead of an empty `feature`.
-The message, `engine`, `device` and `kind` are unchanged.
+The message, `engine`, `device` and `kind` are unchanged. The same holds
+for the sensitivities path of the exact engine and for a design record's
+`refusal` tuple (`('dsed', 'device', 'D2', 'ShockleyDiode')`).
 
 ### Fixed: the exact engine no longer refuses a correct turn-off at its band exit
 

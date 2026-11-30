@@ -206,7 +206,7 @@ def test_refusal_is_a_record_with_the_four_fields():
     rec = Evaluator(shockley_buck, period=T, loads=("RL",),
                     engine="dsed").evaluate({})
     assert rec.status == "refused"
-    assert rec.refusal == ("dsed", "", "D1", "ShockleyDiode")
+    assert rec.refusal == ("dsed", "device", "D1", "ShockleyDiode")
     assert "D1" in rec.reason
     assert rec.kpis == {} and rec.losses == {}
     # 'auto' routed to the transient BEFORE running: pss refused it
