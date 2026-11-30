@@ -161,21 +161,6 @@ def _retired_nonlinear_diode(native):
     return add_nonlinear_diode
 
 
-def shockley_params(builder, name: str) -> "dict | None":
-    """The ``add_shockley_diode`` parameters of device ``name``
-    (``I_S``, ``n``, ``V_T``, ``G_min``, ``BV``), read from the
-    device's own value fields, or ``None`` when ``name`` is not a
-    Shockley diode."""
-    try:
-        kind = builder.pool.kind_of(builder.branch_id_of(str(name)))
-    except Exception:  # noqa: BLE001 — not a device of this builder
-        return None
-    if getattr(kind, "name", None) != "ShockleyDiode":
-        return None
-    return {f: float(builder.get_value(f"{name}.{f}"))
-            for f in ("I_S", "n", "V_T", "G_min", "BV")}
-
-
 def _resolve_alias_native(self, name: str):
     """Consult the builder's :meth:`aliases` map (C++ or Python
     side) for ``name``. Returns ``(kind, target)`` tuple or ``None``.

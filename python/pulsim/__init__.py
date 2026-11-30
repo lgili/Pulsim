@@ -1386,11 +1386,11 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
     # diode under the stored mask of that row (the mode it was solved in).
     from . import _pulsim as _kmod
 
-    def _kernel_i(closed=None):
+    def _kernel_i(closed=None, left_limits=False):
         out = _kmod.linear_branch_currents(
             builder.graph, builder.pool, states, _np.asarray(_ta(self), dtype=float),
             None if closed is None else _np.asarray(closed, dtype=bool), int(b_id),
-            int(port) if port is not None else 2)
+            int(port) if port is not None else 2, left_limits)
         if out is None:
             raise RuntimeError(f"result.i({name!r}): the kernel has no linear law for "
                                f"this {kind!r} branch (binding drift)")
@@ -1443,33 +1443,10 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
 
     if kind in ("sine_current_source", "pulse_current_source",
                 "pwl_current_source"):
-        val = builder.pool.current_waveform_value
-        tt_all = _np.asarray(_ta(self), dtype=float)
-        out = _kernel_i()
-        if getattr(self, "right_limit_index", None) is not None and out.size > 1:
-            # A result that keeps event limits stores the LEFT limit at an
-            # event (the restart rule and the exact engine solve the row at
-            # a source jump with the pre-jump value): read a jump's left
-            # side there too (release finding F-6-5). Rows 1..: row 0 is
-            # the run's start.
-            # the engine's left read, value_at(t - dt*1e-3); a jump is where
-            # the step to it dwarfs the next step further left (a slope or
-            # a corner moves both alike; a jump only the first)
-            # (the step before the row: an exact-engine event row one ulp
-            # after a grid sample reads the spacing before that sample)
-            g = _np.diff(tt_all)
-            real = g > 1e-12 * max(float(_np.max(_np.abs(tt_all))), 1e-300)
-            lb = 1e-3 * g[_np.maximum.accumulate(
-                _np.where(real, _np.arange(g.size), 0))]
-            left = _np.array([val(b_id, float(tt - d))
-                              for tt, d in zip(tt_all[1:], lb)], dtype=float)
-            left2 = _np.array([val(b_id, float(tt - 2 * d))
-                               for tt, d in zip(tt_all[1:], lb)], dtype=float)
-            dl = _np.abs(left - out[1:])
-            jump = (dl > 1e3 * _np.abs(left2 - left)
-                    + 1e-12 * (_np.abs(left) + _np.abs(out[1:])))
-            out[1:] = _np.where(jump, left, out[1:])
-        return _finalize_k(out)
+        # a result that keeps event limits reads a jump's left side at its
+        # row (the kernel's rule, pwl::LinearBranchLaw::to_left_limits)
+        return _finalize_k(_kernel_i(
+            left_limits=getattr(self, "right_limit_index", None) is not None))
     # ----------------------- diode -----------------------------------
     if kind == "diode":
         # PWL switched diode: g_on in series with the forward drop V_f

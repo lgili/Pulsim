@@ -20,6 +20,9 @@
 #include "pulsim/topology/graph.hpp"
 #include "pulsim/topology/switch_state.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <tuple>
 
 namespace pulsim::pwl {
@@ -138,6 +141,41 @@ struct LinearBranchLaw {
         case SK::Gyrator: return k * (read_node_voltage(x, cp) - read_node_voltage(x, cn));
         case SK::CCCS: return k * x[col];
         default: return pool->current_waveform_value(branch, t);
+        }
+    }
+
+    [[nodiscard]] bool waveform() const noexcept {
+        return kind == SK::SineCurrentSource || kind == SK::PulseCurrentSource
+            || kind == SK::PwlCurrentSource;
+    }
+
+    /// A waveform source's readings `out` (from `i`, rows at `t`, n of them)
+    /// of a result that keeps event limits: such a result stores the LEFT
+    /// limit at an event (the restart rule and the exact engine solve the row
+    /// at a source jump with the pre-jump value), so a jump's row reads its
+    /// left side too (release finding F-6-5). Row 0 is the run's start. The
+    /// left side is the engine's left read, value_at(t - 1e-3 dt), dt the
+    /// last real spacing before the row (an exact-engine event row one ulp
+    /// after a grid sample reads the spacing before that sample); a jump is
+    /// where the step to it dwarfs the next step further left (a slope or a
+    /// corner moves both alike, a jump only the first).
+    void to_left_limits(const Real* t, std::size_t n, Real* out) const {
+        if (!waveform() || n < 2) return;
+        Real tmax = 0;
+        for (std::size_t r = 0; r < n; ++r) tmax = std::max(tmax, std::abs(t[r]));
+        const Real tiny = Real{1e-12} * std::max(tmax, Real{1e-300});
+        std::size_t last = 0;   // the last real spacing at or before this one
+        for (std::size_t j = 0; j + 1 < n; ++j) {
+            if (t[j + 1] - t[j] > tiny) last = j;
+            const Real d = Real{1e-3} * (t[last + 1] - t[last]);
+            const Real tr = t[j + 1];
+            const Real left = pool->current_waveform_value(branch, tr - d);
+            const Real left2 = pool->current_waveform_value(branch, tr - 2 * d);
+            Real& o = out[j + 1];
+            if (std::abs(left - o)
+                > Real{1e3} * std::abs(left2 - left) + Real{1e-12} * (std::abs(left) + std::abs(o))) {
+                o = left;
+            }
         }
     }
 };

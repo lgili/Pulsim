@@ -52,7 +52,6 @@ from .loss_tables import (
 from . import _diode_state
 from . import _result_views as _views
 from ._result_views import time_weighted_rms as _time_weighted_rms
-from ._builder_ergonomics import shockley_params as _shockley_params
 from . import magnetic as _magnetic
 
 
@@ -2451,11 +2450,12 @@ def device_loss_summary(
 
         if kind == "shockley_diode":
             # Exponential junction: its current is the kernel's law of v_D
-            # alone; the summary reports the parameters add_shockley_diode
-            # recorded on the builder.
-            prm = _shockley_params(builder, name)
+            # alone; the summary reports the law's parameters, the device's
+            # own value fields (the ones the stamp reads).
+            prm = {f: float(builder.get_value(f"{name}.{f}"))
+                   for f in ("I_S", "n", "V_T", "BV")}
             nodes = desc.get("nodes", (None, None))
-            if prm is None or nodes[0] is None or nodes[1] is None:
+            if nodes[0] is None or nodes[1] is None:
                 continue
             v_full = _branch_v(states, nodes)
             v_full_s = _branch_v(states_s, nodes)
