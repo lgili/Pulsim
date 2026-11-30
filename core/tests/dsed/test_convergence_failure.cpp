@@ -259,3 +259,68 @@ TEST_CASE("A stored sample breaking the diode law throws DiodeLawViolation",
     res.step_masks.back().set(di, true);
     REQUIRE_THROWS_AS(sim.check_diode_law(res), DiodeLawViolation);
 }
+
+// An event the locator placed at its band exit g = -B (the drift branch) widens the
+// law check at that event's left limit only, for the fired diode and the diodes its
+// event commutes with it; a wrong mode elsewhere, of a diode that does not commute
+// there, or past 2B + band, is still refused (the control of the allowance).
+TEST_CASE("The band-exit allowance covers its event row only", "[v2][dsed][diode_law]") {
+    builder::CircuitBuilder b;
+    b.add_voltage_source("V", "s", "gnd", -10.0);
+    b.add_resistor("R", "s", "a", 1.0);
+    for (const char* k : {"1", "2"}) {
+        const std::string n = std::string{"k"} + k;
+        b.add_diode(std::string{"D"} + k, "a", n, 1e3, 1e-9, 0.0);
+        b.add_capacitor(std::string{"C"} + k, n, "gnd", 1e-6);
+        b.add_resistor(std::string{"RL"} + k, n, "gnd", 100.0);
+    }
+    pwl::PwlStateSpaceCache cache{b.graph(), b.pool()};
+    using Adapter = NativeCircuitBuilderAdapter<>;
+    Adapter ad{b.graph(), b.pool(), cache};
+    std::vector<SchedulerDiode> diodes;
+    pwl::DiodeEventState census(ad.graph(), ad.pool());
+    for (const auto& d : census.entries())
+        diodes.push_back(SchedulerDiode{d.switch_idx, d.from, d.to, d.g_on, d.g_off, d.V_th,
+                                        d.V_f, pwl::branch_label(ad.graph(), d.branch_id)});
+    REQUIRE(diodes.size() == 2);
+    const Size d1 = diodes[0].switch_idx, d2 = diodes[1].switch_idx;
+    const auto n_sw = static_cast<Size>(ad.graph().num_switches());
+    PEDSimulator<Adapter, ZeroMask> sim(ad, ZeroMask{n_sw}, PIController{1e-6, 1e-9},
+                                        EventPredictor{}, Real{1e-9}, Real{1e-5}, 1);
+    sim.enable_diode_commutation(census.diode_owned_bits(), topology::SwitchStateMask(n_sw),
+                                 std::move(diodes));
+    ad.set_mask(topology::SwitchStateMask(n_sw));
+    auto res = sim.simulate(Vector::Zero(ad.n_state()), 1e-5);   // both OFF under -10 V
+    const std::size_t ns = res.times.size();
+    REQUIRE(ns >= 3);
+    REQUIRE_NOTHROW(sim.check_diode_law(res));
+    // a turn-off of D1 at the last sample whose left limit reads D1 ON against -10 V:
+    // i = 1e3·(-10 V) = -1e4 A, refused while 2B + band < 10 V (rel·i_pk = 10 A)
+    const auto event_at = [&](std::size_t k, bool d2_step, bool d2_post) {
+        auto r = res;
+        r.pre_event_index.push_back(k);
+        r.pre_event_states.push_back(r.states[k]);
+        r.step_masks[k].set(d1, true);
+        r.sample_masks[k].set(d1, false);
+        r.step_masks[k].set(d2, d2_step);
+        r.sample_masks[k].set(d2, d2_post);
+        return r;
+    };
+    const Real t_ev = res.times[ns - 1];
+    REQUIRE_THROWS_AS(sim.check_diode_law(event_at(ns - 1, false, false)), DiodeLawViolation);
+    sim.note_band_exit(t_ev, static_cast<int>(d1), 1.0);   // 2B + band ~ 2 V < 10 V
+    REQUIRE_THROWS_AS(sim.check_diode_law(event_at(ns - 1, false, false)), DiodeLawViolation);
+    sim.note_band_exit(t_ev, static_cast<int>(d1), 1e3);
+    REQUIRE_NOTHROW(sim.check_diode_law(event_at(ns - 1, false, false)));
+    // D2 commuted with D1 by the same event: the same allowance
+    REQUIRE_NOTHROW(sim.check_diode_law(event_at(ns - 1, true, false)));
+    // D2 ON across the event (no commutation there): its own band, refused
+    try {
+        sim.check_diode_law(event_at(ns - 1, true, true));
+        FAIL("no DiodeLawViolation thrown");
+    } catch (const DiodeLawViolation& e) {
+        REQUIRE(e.diode().rfind("D2", 0) == 0);
+    }
+    // the same wrong left limit at another instant: refused
+    REQUIRE_THROWS_AS(sim.check_diode_law(event_at(ns - 2, false, false)), DiodeLawViolation);
+}

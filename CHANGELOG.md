@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: the exact engine no longer refuses a correct turn-off at its band exit
+
+- `engine='dsed'`: a conduction that starts inside a diode's significance band
+  turns off where its signal leaves the band, g = -B. The end-of-run law check
+  judged the stored left limit there (-1.910e-11 A against B = 1.864e-11 A on an
+  ideal single-phase bridge, R = 1 GOhm, v_C0 = 100 V - 1e-6 V, dt = 1e-3) as a
+  wrong mode and raised `DiodeModeInconsistentError`. That row now gets the bound
+  2B + band (the locator's read and the stored read of one instant, each inside
+  its own bound), for the fired diode and the diodes its event commutes with it.
+  The run now matches the closed form to within 2e-12 V. Every other row and
+  diode keeps its bound. No stored value changes.
+
 ### Fixed: the YAML chain's sensorless observers carry the Python fixes
 
 - YAML `sliding_mode_observer` (C++ adapter): the angle output was about
