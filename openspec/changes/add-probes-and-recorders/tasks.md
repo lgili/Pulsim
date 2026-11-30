@@ -77,7 +77,7 @@ states at equal times.
 
 ## 9. Guard the unweighted mean
 - [ ] 9.1 (partial: `pulsim.Signal` / `pulsim.GridWarning` (`_signal.py`), returned by `res.v()` when the stored times are not uniform; rules for when `t` is kept in `_signal.py` and `docs/result-reference.md`; `test_signal.py`. NOT done: `res.i()` / `res.p()` / `res[...]` / recorder values still return plain arrays — `res.i` / `res.p` are being rewritten on another line; they should wrap with `_signal.signal_of(res, arr)`)
-- [ ] 9.2 Oracle: suite with `GridWarning` as error except in the tests that assert it; `np.asarray(signal)` is a plain array sharing memory
+- [ ] 9.2 (partial: `np.asarray(signal)` plain and sharing memory, tested in `test_signal.py`; the full suite run under `-o filterwarnings=error::pulsim._signal.GridWarning` is in the gate (`.scratch/probes/fin_summary.txt` of this line); NOT done: the filter is not in the committed pytest configuration, and `res.i` / `res.p` do not return `Signal` yet, so the run does not cover them) Oracle: suite with `GridWarning` as error except in the tests that assert it; `np.asarray(signal)` is a plain array sharing memory
 
 ## 10. Remove the Python reconstruction
 - [ ] 10.1 (after section 5) Delete the remaining `_result_i` ladder (`__init__.py:861-1188`), `_shockley_params` consumers, and the per-branch attribute assignments (fields set once in the finalisation step)

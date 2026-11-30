@@ -201,7 +201,8 @@ class EventRows:
       that restarted from another state than it committed (a restart-rule
       line on pwl): the right limit at ``t``;
     * ``'within_dt'`` — a bracket: the end of the first step solved under
-      the new mask, at ``t_right`` (one step after ``t`` at most). The fixed
+      the new mask, at ``t_right`` (one step after ``t``; one stored
+      interval for the rows added from the stored masks). The fixed
       engine without the restart rule never forms ``x(t+)``; this row says
       where the change happened and the first state that obeys the new
       mode, not the right limit at ``t``.
@@ -210,6 +211,8 @@ class EventRows:
     ``store_every > 1``). The masks have ``graph.num_switches`` columns, the
     states the result's state columns. Rows are in time order; an instant
     can carry two rows (a jump row and the commutation reported there).
+    Under ``store_every > 1`` a mask that changes and changes back between
+    two stored samples with no report has no row.
     """
 
     _NAMES = ("t", "t_right", "resolution", "left_states", "right_states",
@@ -255,10 +258,14 @@ class EventRows:
         if (nb and sw is not None and sw.shape == (times.size, nb)
                 and st.shape == (times.size, w) and times.size > 1):
             ks = np.nonzero(np.any(sw[1:] != sw[:-1], axis=1))[0] + 1
-            # a feed row inside [t[k-1], t[k]] already places that change
+            # a feed row inside [t[k-1], t[k]] whose right mask is the step's
+            # mask already places that change
             lo = np.searchsorted(t_ev, times[ks - 1], side="left")
             hi = np.searchsorted(t_ev, times[ks], side="right")
-            ks = ks[hi == lo]
+            rmask = right[:, w:] > 0.5
+            ks = np.array([k for k, a, b in zip(ks, lo, hi)
+                           if not any(np.array_equal(rmask[j], sw[k]) for j in range(a, b))],
+                          dtype=np.int64)
             if ks.size:
                 left = np.vstack([left, np.hstack([st[ks - 1], sw[ks - 1]])])
                 right = np.vstack([right, np.hstack([st[ks], sw[ks]])])
@@ -689,9 +696,10 @@ def _state_reading(builder, caller, atom: str):
     return None
 
 
-def _spec_signature(recs) -> str:
-    """What a snapshot's recorder state must have been written by."""
-    return repr([(r.name, list(r.probes), r.keep, int(r.every),
+def _spec_signature(recs, event_rows: bool = False) -> str:
+    """What a snapshot's recorder state must have been written by (the
+    event-rows recorder is one more recorder in the feed)."""
+    return ("event_rows " if event_rows else "") + repr([(r.name, list(r.probes), r.keep, int(r.every),
                   [(float(a), float(b)) for a, b in r.windows],
                   float(r.period or 0.0), float(r.offset),
                   [float(x) for x in np.asarray(r.times, dtype=float).reshape(-1)])
@@ -711,7 +719,7 @@ def _resume_state(plan):
                         "recorders); a window or period before it is not in "
                         "this record")
         return None
-    if snap.recorder_spec != _spec_signature(plan.recs):
+    if snap.recorder_spec != _spec_signature(plan.recs, plan.event_rows):
         raise unsupported(
             "any", "resume_from",
             "simulate(recorders=..., resume_from=...): the snapshot's recorder "
@@ -887,7 +895,7 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
             # task 0b.7: the record continues across simulate(resume_from=)
             try:
                 # before finish(): no flush
-                feed.save_to(snap, _spec_signature(recs))
+                feed.save_to(snap, _spec_signature(recs, plan.event_rows))
             except RuntimeError as e:   # an event report pending at the end
                 plan.resumed = f"final_snapshot without recorder state: {e}"
         feed.finish()

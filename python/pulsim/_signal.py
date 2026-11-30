@@ -22,6 +22,10 @@ Rules (a ``t`` that no longer matches the samples is never carried):
   functions (``np.diff``, ``np.concatenate``, ``np.interp``...),
   ``Signal``\\ s on different grids, broadcasting to another shape,
   shape-changing methods (``reshape``, ``ravel``);
+* any other numpy-made view (``.view()``, ``.T``, ``take``, ``flat``,
+  ``argsort``, ``partition``) is a ``Signal`` with no ``t`` (``.t`` raises,
+  ``.mean()`` does not warn); in-place ``sort()`` / ``partition()`` are refused; ``copy()`` /
+  ``astype()`` keep ``t``;
 * ``np.asarray(sig)`` is the plain array sharing its memory; pickling keeps
   ``t``; ``np.mean(sig)`` / ``np.std(sig)`` warn like the methods.
 """
@@ -59,9 +63,25 @@ class Signal(np.ndarray):
         return obj
 
     def __array_finalize__(self, obj):
-        # a view made by numpy machinery: a t only if it is the same grid
-        t = getattr(obj, "_t", None)
-        self._t = t if t is not None and t.shape == self.shape else None
+        # a Signal made by numpy machinery (a view, sort, take, flat...)
+        # carries no t: only the constructor, indexing, ufuncs, copy and
+        # astype set one, where it provably matches
+        self._t = None
+
+    def copy(self, *a, **k):
+        out = _plain(self).copy(*a, **k)
+        return out if self._t is None else Signal(out, self._t)
+
+    def astype(self, *a, **k):
+        out = _plain(self).astype(*a, **k)
+        return out if self._t is None or out.shape != self._t.shape else Signal(out, self._t)
+
+    def sort(self, *a, **k):
+        # in place: the values no longer sit at their times
+        raise SignalError("Signal.sort() / partition() would move samples off "
+                          "their times; use np.asarray(sig)")
+
+    partition = sort
 
     @property
     def t(self) -> np.ndarray:

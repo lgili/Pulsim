@@ -124,7 +124,7 @@ With `simulate(recorders=[pulsim.Recorder(...)])`:
   `x(t+)`, so all of its rows are brackets. A stored step whose mask
   changed with no reported event (a restart-rule line through a point
   where nothing jumps) is a bracket over that step. A source jump that
-  changes no mask has no row. Runs that do not ask pay nothing: no feed
+  changes no mask has no row. An instant can carry two rows (a restart's jump and the commutation there). Under `store_every > 1` the rows added from stored masks span a stored interval. Runs that do not ask pay nothing: no feed
   is attached. A pwl / trbdf2 route that cannot be fed in the loop is
   refused (`UnsupportedError`, feature `event_rows`).
 

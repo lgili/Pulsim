@@ -69,6 +69,13 @@ def test_t_is_never_carried_where_it_no_longer_matches():
     # elementwise on the same grid keeps the grid
     for same in (s * 2.0, s - s, np.abs(s), s ** 2, s > 0.5, s + y):
         assert type(same) is Signal and same.t is s.t
+    for numpy_made in (s.take([2, 1, 0]), s.view(), s.argsort()):
+        with pytest.raises(AttributeError):
+            numpy_made.t   # a Signal type, never a stale grid
+    from pulsim._signal import SignalError
+    for in_place in (s.copy().sort, lambda: s.copy().partition(1)):
+        with pytest.raises(SignalError):
+            in_place()
     u = s.copy()
     u += 1.0
     assert type(u) is Signal and np.array_equal(u.t, t)

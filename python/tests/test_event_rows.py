@@ -151,3 +151,21 @@ def test_event_rows_next_to_a_probe_recorder():
 def test_a_recorder_with_no_probes_and_no_event_rows_is_refused():
     with pytest.raises(ValueError, match="no probes"):
         _run("buck", "pwl", recorders=(p.Recorder("x", []),))
+
+
+@pytest.mark.parametrize("eng", ["pwl", "trbdf2"])
+def test_a_probe_recorder_reads_the_same_with_event_rows(eng):
+    """The event-rows readings move the feed off its batched / unit-only
+    fast paths; the probe recorder next to them must not change."""
+    rec = p.Recorder("v", ["v(vout)", "i(L)"], windows=[(2e-5, 9e-5)])
+    _, a = _run("buck", eng, recorders=(rec,))
+    _, b = _run("buck", eng, recorders=(rec, _WANT))
+    ra, rb = a.recorded["v"], b.recorded["v"]
+    for name in ("times", "event_t", "event_t_right"):
+        assert np.array_equal(getattr(ra, name), getattr(rb, name)), name
+    for pr in rec.probes:
+        assert np.array_equal(ra[pr], rb[pr])
+        assert np.array_equal(ra.event_left[pr], rb.event_left[pr])
+        assert np.array_equal(ra.event_right[pr], rb.event_right[pr])
+        for f in ("integral", "avg", "rms"):
+            assert np.array_equal(ra.windows[pr][f], rb.windows[pr][f]), (pr, f)
