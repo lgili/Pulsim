@@ -156,6 +156,7 @@ at equal times or time-weighted measures, never sample means.
 ## 15. Shared services (D10; needs `add-complementarity-mode-selection` group 6 and `add-branch-form-ideal-switch` group 5)
 - [ ] 15.1 `ModeSelector` and `ReinitService` called once per event instant by every strategy; `modes.settle` kept as the legacy policy
   - partial (2026-11-30, DECISIONS 36): TR-BDF2's gate-edge landing selection now runs in the end slot (`tb_instant`); the other four TR-BDF2 sites, pwl's event iteration and the exact scheduler keep their own; one selection per instant moves rows (not an identity slice); design option (B) recommended, not built
+  - 2026-11-30 (DECISIONS 37): measured on TR-BDF2 — under 'lcp' two LCPs at one instant disagree (boost t = 0, `bridge1_vf07`); an instant record under 'lcp' removed them but tripped the chatter guard (5 tests failed): the first LCP is posed at a tie the step then resolves. Needs a derivative-level pose first; not landed
 - [ ] 15.2 `RestartPolicy::Sdirk22x3` (three consecutive Alexander SDIRK(2,2) steps, `factor_dt = 2γh`); `Cda` kept only as a legacy policy
   - not started (2026-11-30, DECISIONS 36 (d)): the fixed engine's restart rule is another line's code; number change at the flip
 - [ ] 15.3 Tests: the DCM buck, boost and bridges give the same mode sequence on the three strategies; the interrupted-inductor and capacitor-loop records are identical on the three strategies within 1e-9 relative

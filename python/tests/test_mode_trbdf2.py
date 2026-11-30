@@ -115,3 +115,49 @@ def test_lcp_banded_dcm_buck_on_trbdf2_equals_the_default():
     _one_lcp(r1)
     assert np.asarray(r1.times).shape == np.asarray(r0.times).shape
     assert np.max(np.abs(np.asarray(r1.states) - np.asarray(r0.states))) <= 1e-9
+
+
+def _bcm_boost():
+    # event-queue 11.2's boost at the conduction boundary: the output is a source, so every period
+    # starts from i_L = 0; Vout is bisected on the exact engine until the diode's turn-off falls on
+    # the gate's turn-on at t = T (stepper DECISIONS 37)
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 12.0)
+    b.add_inductor("L", "vin", "sw", 100e-6)
+    b.add_switch("S", "sw", "gnd", GON, GOFF)
+    b.add_diode("D1", "sw", "out", GON, GOFF, 0.0)
+    b.add_voltage_source("Vo", "out", "gnd", 23.999399535051662)
+    b.add_resistor("Rb", "out", "gnd", 1e3)
+    return b, p.make_pwm_switch_fn(1 / T, 0.5, b.switch_index_of("S"), b.graph.num_switches, 0.0)
+
+
+@pytest.mark.parametrize("mode", [None, "lcp"])
+def test_coincident_gate_edge_and_diode_turn_off_agree_with_the_exact_engine(mode):
+    """event-queue 11.2 (trbdf2 part, partial): a gate turn-on and a diode turn-off at one instant.
+    Both forms match the exact engine; under 'lcp' no more LCPs run than there are event instants
+    (the step-boundary site after the diode landing finds the mode quiet). The default settles
+    that instant twice, in agreement (stepper DECISIONS 37)."""
+    n = 40
+    b, fn = _bcm_boost()
+    ex = p.simulate(b, t_end=n * T, engine="exact", switch_fn=fn)
+    b, fn = _bcm_boost()
+    kw = {} if mode is None else {"mode_selection": mode}
+    r = _run(b, n * T, fn, **kw)
+    t_off = [float(t) for t, k in zip(ex.event_times, ex.event_types) if k == 2]
+    assert t_off and abs(t_off[0] - T) <= 1e-10 * T   # the oracle's crossing is on the edge
+    # the engine's instant is the exact one within the landing rule's slack (h_min = 2.6e-16 s)
+    assert all(abs(e.t_estimated - T) <= 1e-10 * T for e in r.commutation_events)
+    te, ie = np.asarray(ex.times), np.asarray(ex.i("L"))
+    t, i = np.asarray(r.times), np.asarray(r.i("L"))
+    for k in range(n):   # the peak at each turn-off edge (left limit)
+        tk = k * T + T / 2
+        sel = (t > k * T) & (t <= tk)
+        # bound: each accepted step's local error is within atol + rtol |i| (defaults 1e-8, 1e-5)
+        # and the on-mode (L with R_on) is non-expansive, so the errors add over the steps
+        bound = sel.sum() * (1e-8 + 1e-5 * 0.6)
+        assert abs(i[np.searchsorted(t, tk - 1e-18)] - ie[np.searchsorted(te, tk - 1e-18)]) <= bound
+    if mode == "lcp":
+        ms = _one_lcp(r)
+        assert ms["inconsistent"] == 0
+        # one LCP per instant: two event instants per period (turn-off edge; turn-on + diode)
+        assert ms["lcps"] <= 2 * n
