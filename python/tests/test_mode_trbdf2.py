@@ -58,13 +58,11 @@ def test_lcp_list_on_trbdf2(name, make, t_end, dt, node, ref, tol):
 def test_lcp_bridges_on_trbdf2(fam, node, ref, tol):
     r0 = _run(B.FAMILIES[fam].builder(0.0), 0.2)
     r1 = _run(B.FAMILIES[fam].builder(0.0), 0.2, mode_selection="lcp")
-    # three-phase: one DCM-entry instant whose pin current reads -1.4e-7 A on a 1.8e-10 s probe,
-    # the C filter's right-hand-side round-off (eps * (C/h) * v ~ 2e-7 A), not a wrong mode (F10);
-    # decided at round-off: macOS reads one such instant and its settle flips nothing; Linux
-    # runs 4 settle rounds there (CI). The bound is two instants in the run's 121 mask changes,
-    # each settled in at most one round per diode (6); the mask sequence and the end value are
-    # asserted separately and hold on every platform.
-    _one_lcp(r1, inconsistent=2 if fam == "bridge3_cfilter" else 0, n_diodes=6)
+    # three-phase: one DCM-entry instant reads the two ON pins at -1.4e-7 / -1.9e-7 A on a 1.8e-10 s
+    # probe, the C filter's round-off (F10); the check now bounds an ON reading by the probe
+    # solve's own resolution (F11: 1.7e-6 A there, 9x the reading, against the fixed 5e-9 A), so
+    # the count is no longer decided at round-off: no instant is inconsistent, no settle round runs.
+    _one_lcp(r1)
     _within_default_error(_end(r1, node), _end(r0, node), ref)
 
 

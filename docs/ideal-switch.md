@@ -304,6 +304,15 @@ one step:
   (`errors`); `settle_rounds_total` counts that fallback's flips and
   `mask_cycles` the instants where the chatter guard gave up (also under
   `"shadow"`).)
+- **Consistency check resolution (`"lcp"`).** The check that a selected mode
+  obeys each diode's law on its own solve allows an ON diode a reverse current
+  of `1e-9` of the circuit's current scale. Under `"lcp"` (and `"auto"` where it
+  resolves to it) a reading past that limit is judged again against the solve's
+  own round-off: `eps · (J⁻¹·(|J|·|x| + |b|) + |x|)` read through the diode
+  (times `g_on`, or its branch current). A reading inside it is not a violation.
+  On nanosecond probes of a stiff C filter that resolution is about 1e-6 A,
+  well above the fixed limit. The default guard and `"shadow"` keep the fixed
+  limit.
 - **Gauge convention (`"lcp"`, conductance form).** A node held only by OFF
   devices has a potential that the leaks alone set, its *gauge*. The selector
   does not keep a diode ON just to pin such a potential. A diode left ON is

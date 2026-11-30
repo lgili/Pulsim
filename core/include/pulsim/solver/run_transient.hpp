@@ -1490,8 +1490,8 @@ inline SimulationResult run_transient(
             if (mode_answers.size() >= 256) mode_answers.clear();
             mode_answers[start_mask] = mode_bits;
         }
-        if (pwl::judge_mode(diodes, sel.on, x, mode_ports->scale(mode_x0),
-                            mode_selector.tol) != 1) {
+        if (mode_ports->judge_resolved(diodes, sel.on, mask, for_dt, bx, x,
+                                       mode_ports->scale(mode_x0), mode_selector.tol) != 1) {
             ++r.inconsistent;
         }
         return mode_bits != mode_bits0;
