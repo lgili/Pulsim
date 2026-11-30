@@ -1128,7 +1128,7 @@ def _result_v(self, name: str, t=None):
     return col[t]
 
 
-def _result_i(self, name: str, t=None, *, port=None, _smooth=False):
+def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
     """Return the branch-current trace for ``name``.
 
     A row stored at an event is its LEFT limit (every engine): a plain
@@ -1735,6 +1735,11 @@ SimulationResult.v = _result_v          # type: ignore[attr-defined]
 # add-probes-and-recorders D3: every engine returns this one type (the
 # exact engine's adapter fills an empty SimulationResult), so the
 # accessors bind once.
+def _result_i(self, name: str, t=None, *, port=None):
+    return _branch_current(self, name, t, port=port)
+
+
+_result_i.__doc__ = _branch_current.__doc__
 SimulationResult.i = _result_i
 SimulationResult.power = _result_power  # type: ignore[attr-defined]
 SimulationResult.signal = _result_signal      # type: ignore[attr-defined]
@@ -1790,7 +1795,7 @@ class DerivedReadings:
         """A linear capacitor's ``C·dv/dt`` of the stored voltage
         (``numpy.gradient``): what ``res.i(name)`` returned before it became
         the committed companion current. No KCL at a row; smears an edge."""
-        return _result_i(self._res, name, t, _smooth=True)
+        return _branch_current(self._res, name, t, _smooth=True)
 
 
 def _result_derived(self):

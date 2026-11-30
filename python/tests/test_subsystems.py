@@ -111,7 +111,9 @@ def test_results_and_diagnostics_speak_the_path():
         m.set(b.switch_index_of("leg_a/sm0/Si"), True)
         return m
 
-    res = p.simulate(b, t_end=1e-4, dt=1e-7, switch_fn=sf)
+    # a capacitor's res.i is recorded when named (probes 6.1): by its path too
+    res = p.simulate(b, t_end=1e-4, dt=1e-7, switch_fn=sf,
+                     record_currents=["leg_a/sm0/C"])
     assert np.isfinite(res.v("leg_a/sm0/m")).all()
     assert np.isfinite(res.i("leg_a/sm0/C")).all()
 
