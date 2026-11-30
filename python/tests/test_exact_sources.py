@@ -314,3 +314,39 @@ def test_a_left_limit_sample_reads_its_sources_left_limit():
     j = list(np.asarray(r.right_limit_index)).index(k)
     assert np.asarray(r.right_limit_states)[j, b.node_id_of("in")] == 0.0
     assert not np.asarray(r.right_limit_switch_states)[j, 0]
+
+
+def _light_rectifier(f, R_load):
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "a", "gnd", 0.0, 10.0, f, 0.0123)
+    b.add_diode("D", "a", "o", 1e3, 1e-9)
+    b.add_capacitor("C", "o", "gnd", 100e-6)
+    b.add_resistor("R", "o", "gnd", R_load)
+    return b
+
+
+@pytest.mark.parametrize("f,R_load,t_end,dt_ref,dt", [
+    (47.0, 1e8, 0.2, 1e-5, 2e-3),     # 7.4 us of conduction per cycle, 200 us steps
+    (47.0, 1e6, 0.2, 1e-5, 2e-3),     # 70 us
+    (9.7e3, 1e6, 2e-3, 1e-7, None),   # 0.16 us against the default 1 us poll
+])
+def test_a_sine_fed_diode_forward_only_inside_one_step_turns_on(f, R_load, t_end, dt_ref, dt):
+    # A lightly loaded rectifier: the OFF diode is forward-biased only for a few us near each
+    # peak, g = v_a - v_o rising through zero and back inside one step. Both ends of the step
+    # read g < 0 and the no-crossing certificate was not built for sine sources (augmented
+    # state), so the turn-on was skipped: 3 / 9 / 11 events against 19 / 19 / 39 (the output
+    # sagging a cycle at a time). The certificate now reads the augmented modes, the
+    # predicate's direct sine term included. Property: the small-dt run's events.
+    def run(dt_):
+        kw = {} if dt_ is None else {"dt": dt_}
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return p.simulate(_light_rectifier(f, R_load), t_end=t_end, engine="exact", **kw)
+    ref, r = run(dt_ref), run(dt)
+    assert list(r.event_types) == list(ref.event_types)
+    assert len(ref.event_types) == (39 if f > 1e3 else 19)
+    # the turn-on near the peak is grazing (g' small): located on the band, 1e-11 s measured
+    assert np.abs(np.asarray(r.event_times) - np.asarray(ref.event_times)).max() < 1e-9
+    vd = np.asarray(r.v("a")) - np.asarray(r.v("o"))
+    on = np.asarray(r.switch_states)[:, 0].astype(bool)
+    assert vd[~on].max() < 1e-6      # never forward-biased while OFF (it reached 2 mV)

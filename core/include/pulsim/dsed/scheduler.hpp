@@ -1510,7 +1510,9 @@ private:
         // term's amplitude). Ends of one sign with min(|g_a|, |g_b|) > E hold no
         // root; otherwise the interval is halved (a double crossing, two sign
         // changes, leaves the ends' signs equal: the D3 scan alone missed one in
-        // active_clamp_forward). Tier-1 modes without sine sources only.
+        // active_clamp_forward). Tier-1 modes; with sine sources the modes are the
+        // augmented system's and q carries the predicate's direct source term (a
+        // diode's: node_pair_osc), so g's sinusoids are bounded like any mode.
         const ExactLTI* cert = nullptr;
         bool cert_tried = false;
         for (std::size_t ip = 0; ip < preds.size(); ++ip) {
@@ -1522,6 +1524,7 @@ private:
             Real ga = p.value(t0, x0);
             ++result.n_predicate_evals;
             const Real ga0 = ga;
+            const SchedulerDiode* dio = admissible_sign_(p.type) != 0 ? diode_of_(p.aux_index) : nullptr;
             bool aq_ready = false, aq_none = false;
             const auto aq_of = [&]() -> bool {
                 if (aq_ready) return true;
@@ -1531,26 +1534,62 @@ private:
                     cert_tried = true;
                     if constexpr (requires { system_.exact_scan_modes(t0, x0, scan_z_, scan_zdd_); })
                         cert = system_.exact_scan_modes(t0, x0, scan_z_, scan_zdd_);
+                    if (cert != nullptr) {   // |z̈_k(0)| once per step, shared by the predicates
+                        scan_azdd_.resize(scan_zdd_.size());
+                        for (Eigen::Index k = 0; k < scan_zdd_.size(); ++k) scan_azdd_[k] = std::abs(scan_zdd_[k]);
+                    }
                 }
                 if (cert == nullptr) return false;
                 const auto n = x0.size();
-                if (cert->scan_q.size() < preds.size()) cert->scan_q.resize(preds.size());
-                Eigen::VectorXcd& q = cert->scan_q[ip];   // n row entries (and g(0) at the probe's t)
-                if (q.size() != n + 1) {   // once per mode and predicate
-                    q.resize(n + 1);
+                const auto N = cert->V_re.cols();   // n, or n + 2k with sine sources
+                // q: N mode rows, g(0) at the probe's t, and with sine sources the
+                // rows' share read on the oscillator part of V (the source term the
+                // probe at fixed t cannot see: g = v_law - const, slope 1 in v)
+                const auto nq = N > n ? 2 * N + 1 : N + 1;
+                if (N > n && !dio) return false;
+                if (cert->scan_q.size() < preds.size()) {
+                    cert->scan_q.resize(preds.size());
+                    cert->scan_qa.resize(preds.size());
+                }
+                Eigen::VectorXcd& q = cert->scan_q[ip];
+                Vector& qa = cert->scan_qa[ip];
+                if (q.size() != nq) {   // once per mode and predicate
+                    q.resize(nq);
                     scan_probe_.setZero(n);
                     const Real g0 = p.value(t0, scan_probe_);
-                    for (Eigen::Index k = 0; k < n; ++k) {
-                        scan_probe_ = cert->V_re.col(k);
+                    for (Eigen::Index k = 0; k < N; ++k) {
+                        scan_probe_ = cert->V_re.col(k).head(n);
                         const Real re = p.value(t0, scan_probe_) - g0;
-                        scan_probe_ = cert->V_im.col(k);
+                        scan_probe_ = cert->V_im.col(k).head(n);
                         q[k] = {re, p.value(t0, scan_probe_) - g0};
                     }
-                    q[n] = g0;
-                    result.n_predicate_evals += static_cast<Size>(2 * n + 1);
+                    q[N] = g0;
+                    result.n_predicate_evals += static_cast<Size>(2 * N + 1);
+                    if (N > n) {
+                        if constexpr (requires { system_.node_pair_osc(Index{}, Index{}); }) {
+                            const auto [a, c] = law_pair_(*dio);
+                            const Vector o = system_.node_pair_osc(a, c);
+                            if (o.size() != N - n) {
+                                q.resize(0);
+                                return false;
+                            }
+                            for (Eigen::Index k = 0; k < N; ++k) {
+                                const std::complex<Real> qo{
+                                    o.dot(cert->V_re.col(k).tail(N - n)),
+                                    o.dot(cert->V_im.col(k).tail(N - n))};
+                                q[N + 1 + k] = qo;
+                                q[k] += qo;
+                            }
+                        } else {
+                            q.resize(0);
+                            return false;
+                        }
+                    }
+                    qa.resize(N);
+                    for (Eigen::Index k = 0; k < N; ++k) qa[k] = std::abs(q[k]);
                 }
-                scan_aq_.resize(n);
-                for (Eigen::Index k = 0; k < n; ++k) scan_aq_[k] = std::abs(q[k]) * std::abs(scan_zdd_[k]);
+                scan_aq_.resize(N);
+                for (Eigen::Index k = 0; k < N; ++k) scan_aq_[k] = qa[k] * scan_azdd_[k];
                 aq_ready = true;
                 aq_none = false;
                 return true;
@@ -1563,12 +1602,14 @@ private:
             const auto affine = [&]() -> bool {
                 if (affine_ < 0) {
                     const Eigen::VectorXcd& q = cert->scan_q[ip];
-                    const auto n = q.size() - 1;
-                    scan_probe_.setZero(n);   // g(0) carries the sources: read at t0
+                    const auto N = cert->V_re.cols();
+                    const bool osc = q.size() > N + 1;
+                    scan_probe_.setZero(x0.size());   // g(0) carries the sources: read at t0
                     Real lin = p.value(t0, scan_probe_), mag = std::abs(lin);
                     ++result.n_predicate_evals;
-                    for (Eigen::Index k = 0; k < n; ++k) {
-                        const std::complex<Real> qz = q[k] * scan_z_[k];
+                    for (Eigen::Index k = 0; k < N; ++k) {
+                        // the source term is in g(0) already: the state's share only
+                        const std::complex<Real> qz = (osc ? q[k] - q[N + 1 + k] : q[k]) * scan_z_[k];
                         lin += qz.real();
                         mag += std::abs(qz);
                     }
@@ -1592,7 +1633,6 @@ private:
             };
             Real ta0 = t0;
             Size scan_from = 0;
-            const SchedulerDiode* dio = admissible_sign_(p.type) != 0 ? diode_of_(p.aux_index) : nullptr;
             // A diode predicate's value is information only beyond its own
             // significance bound B (signal_bound_). An exact zero is decided by
             // the ladder (ladder_sign_): leaving on its event side it is the mode
@@ -4057,6 +4097,7 @@ private:
     Eigen::VectorXcd scan_z_;     // and z = V⁻¹x there
     Vector scan_probe_;           // the predicate row's probe state
     Vector scan_aq_;              // |q_k z̈_k(0)| of one predicate
+    Vector scan_azdd_;            // |z̈_k(0)| of the step
 };
 
 }  // namespace pulsim::dsed

@@ -127,6 +127,7 @@ struct ExactLTI {
     // The event scan's certificate (PEDSimulator::locate_event_exact_): per armed
     // predicate (index), its modal row q_k = c·V_k, built on first use (empty: not yet).
     mutable std::vector<Eigen::VectorXcd> scan_q;
+    mutable std::vector<Vector> scan_qa;   // |q_k| of scan_q's mode rows
 };
 
 /// The output rule's work arrays (exact_chord_step, the adapter's
