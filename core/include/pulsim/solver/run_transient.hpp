@@ -3275,10 +3275,12 @@ inline SimulationResult run_transient(
                 // state's noise band. (A τ below γ²h/n leaves the impulse in the first
                 // piece: the τ → 0 limit, its error O(τ·ln τ).)
                 // (and no gate edge at t_from: a switch closing anywhere in the loop,
-                // C1 -M- D - C2, keeps the impulse whichever side the diode sits, review)
+                // C1 -M- D - C2, keeps the impulse whichever side the diode sits, review;
+                // nor a located crossing: a turn-on at V_th > V_f shares charge across
+                // the law's own step, an instant of the model)
                 bool sub = false, sub_want = false;
                 if (rs_sub.arm && !cut && !nl && !rec.devices.empty() &&
-                    !(rs_trig_gate && rs_trig_t == t_from)) {
+                    !(rs_trig_gate && rs_trig_t == t_from) && !(t_from == rl_loc.t)) {
                     sub = true;
                     for (Index b = 0; b < graph.num_branches() && sub; ++b) {
                         const auto& br = graph.branch(b);

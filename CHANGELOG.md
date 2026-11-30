@@ -13,8 +13,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   read by the restart probe as an instantaneous jump: a `capacitor_loop` record at t = 0
   (about ½CV² booked to the diode as an impulse), no turn-on or turn-off event, and the
   first step's voltage off by 0.243 V of 20.6 V just below that τ (0.111 V at dt/30,
-  0.041 V at dt/100). When only PWL diodes sit at that capacitor's terminals and no gate edge
-  starts the step, it is now sub-stepped instead: no record, the turn-off located, v(dt) within 4e-4 V of the
+  0.041 V at dt/100). When only PWL diodes sit at that capacitor's terminals and neither a gate
+  edge nor a located diode crossing starts the step, it is now sub-stepped instead: no record, the turn-off located, v(dt) within 4e-4 V of the
   closed form and the conduction energy within 3.2e-3 relative for τ = dt/12 .. dt/1000
   (`result.counters["restart_substeps"]` counts the pieces). A switch the gate closes
   onto a charged capacitor keeps its impulse and energy (also through a series diode); the rule without the split is unchanged.

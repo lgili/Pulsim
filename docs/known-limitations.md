@@ -84,7 +84,8 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   piece (above 1024 pieces, `max_dt_halvings` > 10, the step keeps its ends
   only). A charge faster than γ²·dt (τ < 0.0858·dt), which the start's
   probe reads as a jump, is sub-stepped too when the capacitor's terminals
-  carry PWL diodes only and no gate edge starts the step (it was a `capacitor_loop` record at t = 0 with no
+  carry PWL diodes only and neither a gate edge nor a located diode
+  crossing starts the step (it was a `capacitor_loop` record at t = 0 with no
   turn-off: v(dt) off by 0.24 V of 20.6 V just below that τ, 0.04 V at
   τ = dt/100; now within 4e-4 V from τ = dt/5 to dt/1000, no record). A
   switch closing onto a charged capacitor keeps its impulse (also with a

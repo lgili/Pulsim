@@ -314,7 +314,10 @@ while applying it.
   Newton device at the capacitor (a MOSFET and its body diode) keeps the impulse, and so
   does a step a gate edge starts (`rs_trig_gate`: a non-diode bit changed at t_from) —
   review: C1 −M− D − C2 has only D at the dominant capacitor and was sub-stepped (63
-  pieces, no record) while C1 − D −M− C2 kept it; there the gate's instant is the model.
+  pieces, no record) while C1 − D −M− C2 kept it; there the gate's instant is the model. Nor a located crossing (t_from = rl_loc.t):
+  a turn-on at V_th > V_f shares charge across the PWL law's own step, the model's
+  instant (`test_a_located_turn_on_across_a_loop_voltage_records_the_charge_sharing`,
+  which the first version of this rule sub-stepped: no record).
 - **Sizing.** substep_run follows the mode over Ze = min(|z|, ln(|J|/tol)) ≈ 18.4 time
   constants in 63 pieces (the rest one piece), so a piece is Ze·τ/63 and its window
   γ²·Ze·τ/63 = 0.025·τ < τ for every τ: no second cliff at γ²h/64 (the brief's guess of
