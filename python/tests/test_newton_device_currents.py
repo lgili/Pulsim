@@ -117,7 +117,8 @@ def test_newton_current_and_energy_against_a_sense_resistor(kind, engine):
         assert th[0]["P_cond_avg"] == pytest.approx(P_avg, rel=1e-4, abs=1e-4 * e_abs / t[-1])
 
 
-def test_thermal_summary_warns_on_a_tailed_igbt():
+def test_thermal_summary_lists_a_tailed_igbt():
+    # 9.2: its current is the kernel table's (it warned and left it out before)
     b = _base()
     b.add_voltage_source("Vg", "g", "gnd", 15.0)
     b.add_igbt_level1("X", "a", "gnd", "g", tau_tail=1e-6, k_tail=0.3)
@@ -125,9 +126,10 @@ def test_thermal_summary_warns_on_a_tailed_igbt():
         warnings.simplefilter("ignore")
         r = p.simulate(b, 1e-4, dt=1e-6, engine="pwl")
     st = [p.FosterStage(R_th_K_per_W=0.5, tau_s=1e-4)]
-    with pytest.warns(UserWarning, match="stored charge"):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
         out = p.device_thermal_summary(b, r, thermal_specs={"X": {"stages": st}})
-    assert out == []
+    assert len(out) == 1 and out[0]["kind"] == "igbt_level1" and out[0]["P_cond_avg"] > 0
 
 
 _STORED = {
@@ -163,6 +165,16 @@ def test_kinds_with_a_stored_charge_read_the_kernel_table(kind, run):
     v = np.asarray(r.v("a"), float)
     pw = np.asarray(r.device_output("X", "power"), float)
     np.testing.assert_allclose(pw, v * i_dev, rtol=1e-9, atol=1e-12 * scale * np.max(np.abs(v)))
+    # 9.2: the loss summary and res.power read the same current: the absorbed
+    # energy is the sense resistor's product integral (same quadrature)
+    t = np.asarray(r.times, float)
+    v0, v1, i0, i1 = v[:-1], v[1:], i_ref[:-1], i_ref[1:]
+    e_pl = np.sum(np.diff(t) * (2 * v0 * i0 + 2 * v1 * i1 + v0 * i1 + v1 * i0) / 6)
+    e_abs = np.trapezoid(np.abs(v * i_ref), t)
+    e = [d for d in p.device_loss_summary(b, r) if d["name"] == "X"]
+    assert len(e) == 1 and e[0]["kind"] == ("igbt_level1" if kind == "igbt_tail" else kind)
+    assert abs(e[0]["E_total"] - e_pl) <= 1e-6 * e_abs, (e[0], e_pl, e_abs)
+    assert r.power("X") == pytest.approx(e[0]["E_total"] / (t[-1] - t[0]), rel=1e-9)
 
 
 def test_stored_charge_row_zero_of_a_seeded_run():

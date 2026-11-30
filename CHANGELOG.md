@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added: losses and `res.power` of the stored-charge kinds
+
+- `device_loss_summary`, `device_thermal_summary` and `res.power` now report the Lauritzen diode, the nonlinear capacitor and the IGBT with a tail (`tau_tail`) on `engine='pwl'` / `'trbdf2'`: `P_avg` is the absorbed power `(1/T)∫v·i dt` with `i` the kernel's committed pin current, the definition every kind in the summary uses (for a device that stores energy it includes the stored-energy change over the window). Before, the summary left them out (the tailed IGBT with a warning) and `res.power` raised. Measured against a 1 mOhm sense resistor's `v·i` on the same quadrature: within 2.5e-10 of `∫|v·i|` (pwl and trbdf2). `device_thermal_summary` on a tailed IGBT returned `[]` with a warning; it now lists it.
+
 ### Fixed: row 0 of a `trbdf2` run resumed from a snapshot taken on a gate edge
 
 - A `trbdf2` run that ended exactly on a gate edge stored the pre-edge state with the post-edge derivative slots; a run resumed from that snapshot read its row 0 from the post-edge slots: `res.i` of a capacitor (`record_currents=`) and of a nonlinear capacitor gave -0.099 A where the unsplit run's row at that instant (the left limit) gives 0 A. The snapshot now also carries the device state from before the edge moved the slots, and row 0 is read from it (-1.9e-14 A). The resumed trajectory and every state array are unchanged. Snapshots written before this release (and their pickles) still load and resume as before.

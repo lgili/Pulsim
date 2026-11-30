@@ -1226,7 +1226,6 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
     ``power_mosfet`` composite (without ``fq_device``), which raises
     :class:`NotImplementedError` with the recipe that works: a small
     series resistor (1 mOhm) whose ``res.i()`` is the device current.
-    ``device_loss_summary`` does not report the stored-charge kinds.
 
     Sign convention. Current is positive flowing from the ``from``
     terminal to the ``to`` terminal of the ``add_*`` call (matches
@@ -1529,14 +1528,12 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
 
 
 def _result_power(self, device_name: str) -> float:
-    """Return the average dissipated power for ``device_name``,
-    sourced from :func:`device_loss_summary`.
-
-    Only resistors carry a meaningful ``P_avg`` today (inductors
-    are ideal — no loss; switches/diodes aren't in the summary
-    yet). For other device kinds the method raises
-    :class:`NotImplementedError` with the same migration hint as
-    :meth:`i`.
+    """Return the average absorbed power ``(1/T)∫v·i dt`` of
+    ``device_name`` over the run, the ``P_avg`` of
+    :func:`device_loss_summary` (for a device that stores energy it
+    includes the stored-energy change over ``T``). A device the summary
+    lists without ``P_avg`` (an inductor) raises
+    :class:`NotImplementedError`.
     """
     builder = getattr(self, "_builder", None)
     if builder is None:
@@ -1559,10 +1556,8 @@ def _result_power(self, device_name: str) -> float:
         return float(row["P_avg"])
     raise NotImplementedError(
         f"device {device_name!r} ({row.get('kind', '?')}) doesn't "
-        f"expose P_avg in device_loss_summary today — only "
-        f"resistors do. Switches / diodes / MOSFETs need the "
-        f"v_ds × i_d reconstruction via the device pool, which "
-        f"isn't bound to Python yet."
+        f"expose P_avg in device_loss_summary (an ideal inductor "
+        f"absorbs no average power there; its entry has i_avg / i_rms)."
     )
 
 

@@ -2490,14 +2490,24 @@ def device_loss_summary(
             })
             continue
 
-        if kind == "power_mosfet" and desc.get("params", {}).get("fq_device"):
+        xtr = getattr(result, "_xdev_trace", None)
+        fq_mos = kind == "power_mosfet" and desc.get("params", {}).get("fq_device")
+        if fq_mos or (kind in ("lauritzen_diode", "nonlinear_capacitor", "igbt_level1")
+                      and xtr is not None and name in xtr.names()):
             # add-power-mosfet-datasheet-device 5.3 (fq_device only): v_DS · i_D across the
             # EXTERNAL drain / source pins (switching + conduction loss, R_d
             # included; the gate drive is not). i_D = res.i(name).
+            # add-unified-device-interface 9.2: the stored-charge kinds (an IGBT
+            # with a tail among them) the same way, i = the kernel table's
+            # committed pin current. P_avg is the ABSORBED power (1/T)∫v·i, as
+            # for every kind here: a device that stores energy adds ΔW/T.
             # shortcut: the device is continuous, so i_D's right limit is
             # its sample; a switch event elsewhere moves only v's right limit
-            pins = desc.get("pins", (None, None))
-            nodes = (builder.node_id_of(pins[0]), builder.node_id_of(pins[1]))
+            if fq_mos:
+                pins = desc.get("pins", (None, None))
+                nodes = (builder.node_id_of(pins[0]), builder.node_id_of(pins[1]))
+            else:
+                nodes = tuple(desc.get("nodes", (None, None)))[:2]
             i_full = np.asarray(result.i(name), float)
             if i_full.shape[0] == states.shape[0] + 1:   # solved_part dropped row 0
                 i_full = i_full[1:]
