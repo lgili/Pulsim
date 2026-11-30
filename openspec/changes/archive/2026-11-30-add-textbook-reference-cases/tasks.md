@@ -42,4 +42,5 @@
 - [x] 5.1 `closed_loop_dashboard.py` (or a new `textbook_dashboard.py`) renders the published-values check as a separate column ("§3.1 ±2%"). — STRUCK 2026-11-29 (DECISIONS 1): no dashboard exists on 2.0 and none is built
 - [x] 5.2 Smoke-run: all five textbook benches pass.
   (2026-11: 47 cases pass on pwl / pwl+restart / trbdf2 / esdirk43 / dsed; findings F-T-1, F-T-2 in FINDINGS.md.)
-- [ ] 5.3 Document the workflow in `docs/TEXTBOOK_BENCHES.md` for adding future textbook benchmarks.
+- [x] 5.3 Document the workflow in `docs/TEXTBOOK_BENCHES.md` for adding future textbook benchmarks.
+  (2026-11-30: two routes, the exact-truth test and the `published` YAML, with every registry a new YAML must reach; the runner command it shows was run: PASS, published__v_out 11.98804 V, -0.10 %.)
