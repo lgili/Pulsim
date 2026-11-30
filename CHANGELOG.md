@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added: floating DC rails behind ideal diodes run on the exact engine
+
+- `engine='dsed'`, default `mode_selection`: a mode that leaves nodes with no path to ground behind OFF branch-form diodes with `g_off = 0` (a bridge rectifier's DC side between conduction intervals) used to be refused (`floating_node`). It now runs when those diodes bound the nodes' common potential from both sides: the potential is reported at the centre of the interval in which every such diode stays OFF, and `result.diagnostics['gauge_nodes']` lists the nodes per mode. Islands bounded by switches only, `mode_selection='lcp'` / `'shadow'` on such a mode, and `pwl` / `trbdf2` are still refused by name. No run that worked before changes (add-complementarity-mode-selection D10, DECISIONS F14).
+
 ### Added: probe names on a result (`res["i(L1)"]`)
 
 - A result indexed by a probe name returns that reading at every stored sample: `v(n)`, `v(a,b)`, `i(dev)`, `i(dev.from)` / `i(dev.to)`, `p(dev)`, `sw.on` (the stamped mode) and `dev.channel` (a recorded device trace). The kernel resolves the name (`record::ProbeSet`, bound as `probe_compile`) onto the reading it already has; `res.i` of the inductor, transformer windings, voltage-source family, resistor, PWL switch / diode, current sources, VCCS, CCCS and gyrator now goes through it, bit-identical to before. An unknown name raises `NetlistError` with the nearest valid names; a capacitor's current or power without `record_currents=` raises `UnsupportedError` naming the declaration. See `docs/probes.md`.
