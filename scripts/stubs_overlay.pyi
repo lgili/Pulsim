@@ -45,6 +45,9 @@ class SimulationResult:
     """``simulate(recorders=[...])`` only: the feed that ran (``mode``:
     ``'in-loop'`` with ``n_steps`` / ``n_events`` / ``n_jumps`` /
     ``n_dropped``, or ``'stored-arrays'`` with ``why``)."""
+    events: typing.Any
+    """``Recorder(..., event_rows=True)`` only: ``pulsim.EventRows``, the
+    state and switch mask on both sides of every event."""
     step_loop_python_callbacks: tuple[str, ...]
     """Names of the Python callables :func:`pulsim.simulate` installed in
     the engine's step loop (``"switch_fn"``, ``"b_extra_fn"``,

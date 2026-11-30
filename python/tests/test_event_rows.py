@@ -1,0 +1,171 @@
+"""add-probes-and-recorders 3.1: ``result.events`` (EventRows), requested with
+``Recorder(..., event_rows=True)``: the whole state and switch mask on both
+sides of every event, on pwl, trbdf2 and the exact engine.
+
+Bounds used below (each derived next to its assert):
+* KCL of a right state: the state was solved under the right mask, so the
+  residual is the solve's round-off, ~1e-16 relative to the largest branch
+  current at the node; asserted at 1e-9 of it (cross-platform band).
+* rectifier mode consistency: v_s = 100 sin(2 pi 50 t) moves 3.2e4 V/s at a
+  zero crossing; a row resolved within one pwl step (1 us) or trbdf2's
+  landing (< 1 us) sees at most 0.032 V of the wrong sign; asserted at 0.05 V.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+import pulsim as p
+
+from .test_recorders import _buck, _rectifier
+
+RUNS = {"pwl": dict(engine="pwl", dt=1e-6),
+        "pwl-rule": dict(engine="pwl", dt=1e-6, discontinuity_restart=True),
+        "trbdf2": dict(engine="trbdf2", rtol=1e-7, atol=1e-10),
+        "exact": dict(engine="exact")}
+_WANT = p.Recorder("ev", [], event_rows=True)
+_G_ON, _G_OFF = 1e3, 1e-9   # _rectifier's diodes
+
+
+def _run(case, eng, recorders=(_WANT,)):
+    if case == "rect":
+        b, extra, t_end = _rectifier(), {}, 40e-3
+    else:
+        b, fn = _buck()
+        extra, t_end = dict(switch_fn=fn), 1e-4
+    kw = dict(RUNS[eng], **extra)
+    if recorders:
+        kw["recorders"] = list(recorders)
+    return b, p.simulate(b, t_end=t_end, **kw)
+
+
+@pytest.mark.parametrize("eng", sorted(RUNS))
+def test_rectifier_right_states_obey_the_post_event_mode(eng):
+    b, res = _run("rect", eng)
+    ev = res.events
+    assert len(ev) >= 3
+    col = {n: k for k, n in enumerate(b.state_var_names())}
+    bit = {d: b.switch_index_of(d) for d in ("D1", "D2", "D3", "D4")}
+    diodes = {"D1": ("s", "dp"), "D2": ("gnd", "dp"), "D3": ("dn", "s"),
+              "D4": ("dn", "gnd")}
+
+    def v(x, n):
+        return 0.0 if n == "gnd" else x[col[f"V({n})"]]
+
+    for k in range(len(ev)):
+        x, m = ev.right_states[k], ev.right_masks[k]
+        i = {}
+        for d, (a, c) in diodes.items():
+            on = m[bit[d]]
+            vd = v(x, a) - v(x, c)
+            i[d] = (_G_ON if on else _G_OFF) * vd
+            # an OFF diode carries g_off * v (<= 1e-7 A here) and is not
+            # forward-biased; an ON one conducts forward (bound: module doc)
+            if on:
+                assert vd >= -0.05, (eng, k, d, vd)
+            else:
+                assert vd <= 0.05, (eng, k, d, vd)
+        i_rl = (v(x, "dp") - v(x, "dn")) / 100.0
+        i_tie = v(x, "dn") / 1e6
+        # KCL at dp (D1, D2 in; RL out) and dn (RL, D3/D4 out, Rtie)
+        kcl_dp = i["D1"] + i["D2"] - i_rl
+        kcl_dn = i_rl - i["D3"] - i["D4"] - i_tie
+        scale = max(abs(i["D1"]) + abs(i["D2"]) + abs(i_rl), 1e-12)
+        assert abs(kcl_dp) <= 1e-9 * scale, (eng, k, kcl_dp)
+        assert abs(kcl_dn) <= 1e-9 * scale, (eng, k, kcl_dn)
+    assert set(ev.resolution.tolist()) <= {"exact", "settled", "within_dt"}
+    assert np.all(ev.t_right >= ev.t)
+    at_t = ev.resolution != "within_dt"
+    assert np.all(ev.t_right[at_t] == ev.t[at_t])
+
+
+@pytest.mark.parametrize("eng", sorted(RUNS))
+def test_buck_limits_differ_only_where_the_physics_jumps(eng):
+    b, res = _run("buck", eng)
+    ev = res.events
+    col = {n: k for k, n in enumerate(b.state_var_names())}
+    q1 = b.switch_index_of("Q1")
+    gate = ev.left_masks[:, q1] != ev.right_masks[:, q1]
+    assert gate.sum() >= 15, (eng, ev)   # 19 edges in 100 us at 100 kHz
+    # rows AT the instant (a bracket's sides are one step apart: pwl without
+    # the restart rule has only brackets)
+    at_t = gate & (ev.resolution != "within_dt")
+    assert at_t.sum() >= (0 if eng == "pwl" else 15), (eng, ev)
+    # capacitor voltage and inductor current are continuous at an instant.
+    # trbdf2's settled right side is its post-event probe, a solve that
+    # moves the states within the run's own tolerance (rtol |x| + atol;
+    # seen 1.6e-8 V on 10 V at rtol 1e-7); the exact engine and the
+    # restart rule's lines keep them to round-off (1e-9 relative band)
+    rt, at = (1e-7, 1e-10) if eng == "trbdf2" else (1e-9, 1e-12)
+    for name in ("V(vout)", "I(L)"):
+        lv, rv = ev.left_states[at_t, col[name]], ev.right_states[at_t, col[name]]
+        assert np.all(np.abs(rv - lv) <= rt * np.abs(lv) + at), (eng, name)
+    # the switch node jumps at every gate edge (24 V input, L current > 0:
+    # Q1 on gives ~24 V, the freewheeling diode ~0 V)
+    jump = np.abs(ev.right_states[gate, col["V(sw)"]] - ev.left_states[gate, col["V(sw)"]])
+    assert np.all(jump >= 12.0), (eng, jump)
+    # Q1's bit in the right mask is the gate the next step runs under
+    on = ev.right_masks[gate, q1]
+    vsw = ev.right_states[gate, col["V(sw)"]]
+    assert np.all(np.where(on, vsw > 20.0, vsw < 4.0)), (eng, vsw, on)
+
+
+def test_three_engines_agree_on_the_buck_edges():
+    rows = {e: _run("buck", e)[1].events for e in ("pwl", "trbdf2", "exact")}
+    ex, tr, pw = rows["exact"], rows["trbdf2"], rows["pwl"]
+    b, _ = _buck()
+    vsw = b.state_var_names().index("V(sw)")
+    assert len(ex) >= 15
+    for k in range(len(ex)):
+        te = ex.t[k]
+        # trbdf2 lands gate edges: same instant within its landing (1 ns)
+        j = int(np.argmin(np.abs(tr.t - te)))
+        assert abs(tr.t[j] - te) <= 1e-9, te
+        assert np.array_equal(tr.right_masks[j], ex.right_masks[k]), te
+        # rtol 1e-7 on a 24 V node; 1e-3 relative is far above that
+        assert abs(tr.right_states[j, vsw] - ex.right_states[k, vsw]) <= 24e-3, te
+        # pwl brackets the edge within one step (dt = 1 us)
+        hit = (pw.t <= te + 1e-12) & (te <= pw.t_right + 1e-12)
+        assert hit.any(), te
+        j = int(np.nonzero(hit)[0][0])
+        assert np.array_equal(pw.right_masks[j], ex.right_masks[k]), te
+
+
+@pytest.mark.parametrize("eng", ["pwl", "pwl-rule", "trbdf2"])
+def test_requesting_event_rows_changes_no_stored_value(eng):
+    _, plain = _run("buck", eng, recorders=())
+    _, rows = _run("buck", eng)
+    assert not hasattr(plain, "events")
+    for name in ("times", "states", "switch_states"):
+        a, c = np.asarray(getattr(plain, name)), np.asarray(getattr(rows, name))
+        assert a.shape == c.shape and np.array_equal(a, c, equal_nan=True), name
+
+
+def test_event_rows_next_to_a_probe_recorder():
+    _, res = _run("buck", "pwl", recorders=(_WANT, p.Recorder("v", ["v(vout)"])))
+    assert list(res.recorded) == ["v"]
+    assert len(res.events) >= 15
+    assert res.events.right_states.shape[1] == res.states.shape[1]
+
+
+def test_a_recorder_with_no_probes_and_no_event_rows_is_refused():
+    with pytest.raises(ValueError, match="no probes"):
+        _run("buck", "pwl", recorders=(p.Recorder("x", []),))
+
+
+@pytest.mark.parametrize("eng", ["pwl", "trbdf2"])
+def test_a_probe_recorder_reads_the_same_with_event_rows(eng):
+    """The event-rows readings move the feed off its batched / unit-only
+    fast paths; the probe recorder next to them must not change."""
+    rec = p.Recorder("v", ["v(vout)", "i(L)"], windows=[(2e-5, 9e-5)])
+    _, a = _run("buck", eng, recorders=(rec,))
+    _, b = _run("buck", eng, recorders=(rec, _WANT))
+    ra, rb = a.recorded["v"], b.recorded["v"]
+    for name in ("times", "event_t", "event_t_right"):
+        assert np.array_equal(getattr(ra, name), getattr(rb, name)), name
+    for pr in rec.probes:
+        assert np.array_equal(ra[pr], rb[pr])
+        assert np.array_equal(ra.event_left[pr], rb.event_left[pr])
+        assert np.array_equal(ra.event_right[pr], rb.event_right[pr])
+        for f in ("integral", "avg", "rms"):
+            assert np.array_equal(ra.windows[pr][f], rb.windows[pr][f]), (pr, f)

@@ -221,7 +221,9 @@ from .periodic import (
     run_periodic_shooting,
 )
 from .stats import TimeStats, time_window, time_average, time_rms, steady_state_stats
-from ._recorders import Recorder, Recording
+from ._recorders import EventRows, Recorder, Recording
+from ._signal import GridWarning, Signal
+from ._signal import signal_of as _signal_of
 from ._result_views import with_event_limits
 from .kpi import (
     KpiGate,
@@ -688,6 +690,9 @@ __all__ = [
     "TimeStats",
     "time_window",
     "time_average",
+    "EventRows",
+    "GridWarning",
+    "Signal",
     "Recorder",
     "Recording",
     "time_rms",
@@ -1064,8 +1069,11 @@ def _result_v(self, name: str, t=None):
     t : int | slice | array-like, optional
         SAMPLE selection (an index into ``times``, not a time).
         ``None`` (default) returns the full per-sample trace as a
-        ``numpy.ndarray``. An ``int`` returns a scalar ``float``.
-        For the value at a time use
+        ``numpy.ndarray``; when the stored times are not a uniform
+        grid (trbdf2, the exact engine) a :class:`pulsim.Signal`, whose
+        ``.avg()`` / ``.rms()`` are time-weighted and whose ``.mean()``
+        / ``.std()`` warn (:class:`pulsim.GridWarning`). An ``int``
+        returns a scalar ``float``. For the value at a time use
         ``np.interp(t, res.times, res.v(name))``.
     """
     import numpy as _np
@@ -1108,7 +1116,7 @@ def _result_v(self, name: str, t=None):
         # node_id_of returns -1 for it, and states[:, -1] is the LAST
         # state column (a branch current), which this used to return.
         col = _np.zeros(states.shape[0], dtype=float)
-        return col if t is None else col[t]
+        return _signal_of(self, col) if t is None else col[t]
     # `states` is a READ-ONLY zero-copy view over the kernel buffer
     # (v2.0). A per-signal trace is small (one column), and v1.x
     # handed back a writable owned array here — so copy the column
@@ -1116,7 +1124,7 @@ def _result_v(self, name: str, t=None):
     # the whole run) into `res.v(...)`.
     col = _np.array(states[:, idx], dtype=float)
     if t is None:
-        return col
+        return _signal_of(self, col)   # 9.1: a Signal on a non-uniform grid
     return col[t]
 
 

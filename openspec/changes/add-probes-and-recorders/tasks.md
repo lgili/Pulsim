@@ -36,7 +36,7 @@ states at equal times.
 - [x] 2.3 Oracle: suite green; identical warnings
 
 ## 3. Event rows on every engine
-- [ ] 3.1 (recorder event rows on every engine with a resolution flag: DECISIONS 19; the result-level `EventRows` not done) `EventRows` in the result; the fixed and variable-step drivers store the right-limit state and the next-step mask at every instant where the mask or a source changed
+- [ ] 3.1 (partial: `res.events` = `EventRows` with the full state and mask on both sides of every reported event, requested by `Recorder(event_rows=True)`, fed in the loop on pwl / trbdf2 and mapped from the exact engine's right limits; no cost unless requested; tests `test_event_rows.py` (KCL and mode consistency of every right state, continuity of v_C / i_L at instant rows, three-engine agreement on the buck edges, stored arrays unchanged). NOT done: the fixed engine without the restart rule stores brackets (end of the first step under the new mask), not the right limit at t — that needs a consistent solve per event in the fixed driver; a source jump that changes no mask has no row; rows are not pre-reserved (3.4)) `EventRows` in the result; the fixed and variable-step drivers store the right-limit state and the next-step mask at every instant where the mask or a source changed
 - [ ] 3.2 `_result_views.step_start_states` reads `res.events` for every engine
 - [ ] 3.3 Tests: DCM boost diode average current 0.0535 A on pwl, trbdf2 and dsed; `times`, `states` and the mode record bit-identical to before
 - [ ] 3.4 Oracle: goldens bit-identical; zero-alloc tests green (event rows pre-reserved from the gate-event estimate, chunked otherwise)
@@ -76,8 +76,8 @@ states at equal times.
 - [ ] 8.5 Oracle: conformance matrix cells for `store_every` / `live_stream` updated in this PR only
 
 ## 9. Guard the unweighted mean
-- [ ] 9.1 (not started, DECISIONS 18) `Signal` (`ndarray` subclass with `t`, `avg`, `rms`) returned for non-uniform grids; `GridWarning` on `.mean()` / `.std()`
-- [ ] 9.2 Oracle: suite with `GridWarning` as error except in the tests that assert it; `np.asarray(signal)` is a plain array sharing memory
+- [ ] 9.1 (partial: `pulsim.Signal` / `pulsim.GridWarning` (`_signal.py`), returned by `res.v()` when the stored times are not uniform; rules for when `t` is kept in `_signal.py` and `docs/result-reference.md`; `test_signal.py`. NOT done: `res.i()` / `res.p()` / `res[...]` / recorder values still return plain arrays — `res.i` / `res.p` are being rewritten on another line; they should wrap with `_signal.signal_of(res, arr)`)
+- [ ] 9.2 (partial: `np.asarray(signal)` plain and sharing memory, tested in `test_signal.py`; the full suite run under `-o filterwarnings=error::pulsim._signal.GridWarning` is in the gate (`.scratch/probes/fin_summary.txt` of this line); NOT done: the filter is not in the committed pytest configuration, and `res.i` / `res.p` do not return `Signal` yet, so the run does not cover them) Oracle: suite with `GridWarning` as error except in the tests that assert it; `np.asarray(signal)` is a plain array sharing memory
 
 ## 10. Remove the Python reconstruction
 - [ ] 10.1 (after section 5) Delete the remaining `_result_i` ladder (`__init__.py:861-1188`), `_shockley_params` consumers, and the per-branch attribute assignments (fields set once in the finalisation step)

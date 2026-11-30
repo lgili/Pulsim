@@ -16,6 +16,14 @@ Opt-in only; the default path is byte-identical (and `'shadow'` moves only the `
 
 Tests: `python/tests/test_mode_trbdf2.py`, `python/tests/test_mode_pwl.py`.
 
+### `res.v()` on a non-uniform grid is a `pulsim.Signal`; `.mean()` warns
+
+On trbdf2 and exact-engine results (stored times not uniform) `res.v(name)` returns `pulsim.Signal`, an `ndarray` subclass with `t`, `.avg()` and `.rms()` (time-weighted, optional window). `.mean()` / `.std()` and `np.mean` / `np.std` of it emit `pulsim.GridWarning` naming `.avg()`: a sample mean over a grid packed at events once read 3.04 V for 6.33 V. Indexing indexes `t` with it while the times still increase; elementwise arithmetic on the same grid keeps it; reductions, `np.*` functions, reorderings and shape changes give a plain `ndarray`; `np.asarray(v)` shares memory; pickling keeps `t`. Uniform-grid results (pwl) still return a plain `ndarray`. `res.i()` / `res.p()` are unchanged here.
+
+### Event rows: both limits of the whole state at every event (`res.events`)
+
+`simulate(recorders=[pulsim.Recorder("ev", [], event_rows=True)])` fills `res.events`, a `pulsim.EventRows`: the state vector and switch mask on both sides of every event the run reports, with the instant, where the right side was taken and how (`'exact'`, `'settled'`, `'within_dt'`). The exact engine maps its stored right limits; pwl and trbdf2 are fed in the loop by the recorders' own event placement, plus a bracket over any stored step whose mask changed with no reported event. The fixed engine without the restart rule gives brackets only (it never solves `x(t+)`), and a source jump that changes no mask has no row. A run that does not ask attaches nothing and runs the same code as before; stored arrays are unchanged.
+
 ### Fixed engine, event split: a diode flip inside the run's first step is located
 
 Under `discontinuity_restart=True` with `enable_substep_state_correction=True`, a diode flip that the run's first step's stages show was not located: the locator skipped the first step. It is now located like any other step's (a sine-fed diode's turn-on at 0.963·dt, missing from `commutation_events` before, is booked 1.0e-7·dt from its exact time). Outputs of the identity set are unchanged; one pwl + split cell (`interleaved_buck_3ph`) runs 8 locator trials in its first step that find no crossing (no cut). A flip the first step's stages do not show is still not located: the three-phase rectifier's start-up turn-off at 0.63·dt, where the first step of 10 RC time constants ends 0.66 V short of the charged capacitor, is still booked in the second step (`docs/known-limitations.md`).
