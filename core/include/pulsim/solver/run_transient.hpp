@@ -5543,8 +5543,11 @@ inline SimulationResult run_transient(
             // keeps its ends only (lines.ok = false: losses from the ends, no event row)
             StepLines& lines = *L;
             if (n <= Size{1024}) {
-                lines.grow(StepLines::kMax + Size{4} * n);
-                lines.cap = StepLines::kMax + Size{4} * n;
+                // on top of the rows already there: a second sub-stepped interval of the
+                // same step must not lower the cap below them (review)
+                const Size need = lines.n + StepLines::kMax + Size{4} * n;
+                lines.grow(need);
+                lines.cap = std::max(lines.cap, need);
             }
             rs_sub.in = true;
             Real ta = a;
