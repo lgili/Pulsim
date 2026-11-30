@@ -1161,3 +1161,44 @@ F9. **Gauge release (task 7.1, conductance form) and F7 re-applied on trbdf2.**
     inside `mode_site` (after the default's early return).
     Open: the three-phase inconsistent instant; dsed wiring; ideal-form
     centre and `diagnostics['gauge_nodes']`; 7.2. Gates not yet run on this.
+
+F10. **F9 gated; review corrections; the three-phase instant is judge round-off.**
+    Corrections to F9's wording (fresh-context review): (1) the release is
+    set by `mode_selection == 2`, and `'auto'` resolves to `'lcp'` on pwl
+    and dsed (`_resolve_mode_auto`), so `'auto'` on pwl runs it too; the
+    default, `'shadow'` and the default pwl guard never set the flag. (2)
+    "No threshold" means no tuned constant: the leak class is every
+    resistor or OFF device at or below the largest `g_off` of the circuit's
+    ports, so one port with a large `g_off` widens it for all; the released
+    mode's judge (b) is what stops a wrong release then. (3) Under `'lcp'`
+    a settle by sign still exists as the counted fallback of an instant the
+    LCP cannot decide: its selected mode fails its own probe
+    (`inconsistent`) or, new here, its pose is singular (`errors`; before,
+    that instant stayed undecided at the cascade's start bits). (4) A
+    diode event under `'lcp'` read two probes (h_probe_floor, then
+    dt_floor) and posed the site on the second; the first is now skipped
+    under `'lcp'` (no round flips, nothing read it), so an event is one
+    probe and one LCP.
+    The three-phase bridge's one inconsistent instant (t = 0.0705002 s,
+    0.2 s run, trbdf2 'lcp', measured with a temporary trace): the bridge
+    enters DCM, Dtb and Dbc stop together (same series current); the LCP
+    from 001001 returns 001000 (Dtb alone pins the floating {p, n}). Dtb's
+    current on the 1.81e-10 s probe reads −1.37e-7 A against the judge's
+    limit tol · iscale = 1e-9 · 5 A = 5e-9 A. The other pin, 000001, reads
+    −1.51e-7 A; all OFF (000000, islands' KCL imposed) has Dtb forward by
+    7.82 V, so (b) refuses the release. Both single-pin modes reading a
+    reverse current is impossible in this linear network: if pinning Dtb
+    lifts the rail above its leak equilibrium (it does: all-OFF puts Dtb
+    7.8 V forward), the six g_off = 1e-9 S leaks draw a FORWARD pin current
+    of order 6e-9 S · 7.8 V ≈ 5e-8 A. The reading is the probe's right-hand
+    side round-off: the capacitor's companion term is (C/h) · v ≈
+    (1e-3 / 1.81e-10) · 170 V ≈ 9e8 A, and eps · 9e8 A ≈ 2e-7 A, which
+    divided by g_on = 1e3 S gives the 1.37e-10 V the diode's voltage reads
+    below V_f. So the selected mode is the physical one and the judge's
+    absolute limit is below the solve's own resolution on nanosecond probes
+    of a stiff C filter. The fallback settle flips nothing (settle rounds
+    0) and the run takes the default's 121-mask sequence. Not changed: a
+    judge limit from the matrix scale (eps · max_i Σ_j |J_ij x_j|) is the
+    derived bound, but it moves every engine's judge (pwl, dsed share it)
+    and is left for 7.1's predicate work; the test pins this instant as
+    `inconsistent == 1` with this note.

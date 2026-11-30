@@ -6,9 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### TR-BDF2 `mode_selection='lcp'`: settle rounds counted
+### `mode_selection='lcp'`: gauge release; TR-BDF2 decides each event with one LCP
 
-Under the opt-in `mode_selection='lcp'` the variable-step engine runs each zero-time cascade's settle rounds before the complementarity problem; `settle_rounds_total` now counts them on trbdf2 (it read 0 because they were never counted) and `mask_cycles` counts the chatter guard's give-ups. The default path is byte-identical. Tests: `python/tests/test_mode_trbdf2.py`.
+Opt-in only; the default path is byte-identical (and `'shadow'` moves only the `mask_cycles` counter on trbdf2).
+
+- **Gauge release** (shared mode selector, conductance-form diodes): a diode the selection left ON is turned OFF when, without it, its terminal sits on an island linked to the rest of the circuit only by leaks (OFF devices, resistors at or below the largest `g_off`), so by KCL it carried only their leak current, and the mode without it passes the engine's consistency check. It applies under `'lcp'`, and under `'auto'` on pwl, where `'auto'` resolves to `'lcp'`. On floating diode bridges this removes the short "gauge pin" masks where one diode alone held the DC rail's common mode.
+- **TR-BDF2 under `'lcp'`**: no zero-time cascade flips a bit by sign any more; each event instant is one probe and one complementarity problem. A settle by sign runs only as a counted fallback, when the selected mode fails its own probe (`inconsistent`) or its solve is singular (`errors`; such an instant used to stay undecided). `settle_rounds_total` counts the fallback's flips, `mask_cycles` the chatter guard's give-ups.
+- **Numbers that move under `'lcp'` on trbdf2** (0.2 s): mask changes on the single-phase C-filter bridge go from 42 (default) to 40 with V_f = 0, and from 43 to 40 with V_f = 0.7, because the default's gauge pins are gone. The three-phase bridge keeps 121 with the same sequence. Settle rounds and chatter give-ups are 0 on all three. The three-phase bridge has one `inconsistent` instant at DCM entry: the pin diode reads −1.4e-7 A on a 1.8e-10 s probe. That is the C filter's round-off (eps · (C/h) · v ≈ 2e-7 A), not a wrong mode. The V_th = 0.5 V half-wave rectifier now has the LCP decide its band, with 2 `hysteresis_released` in 0.04 s where the settle decided it before. On pwl the same rectifier under `'lcp'` equals the default within 1e-9 V. Event-probe counters such as `n_factor_hits` drop because one probe per event is skipped.
+
+Tests: `python/tests/test_mode_trbdf2.py`, `python/tests/test_mode_pwl.py`.
 
 ### TR-BDF2: two loss ports on one ambient no longer abort at a C_oss turn-on
 

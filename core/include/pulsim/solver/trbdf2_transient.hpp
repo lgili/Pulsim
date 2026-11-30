@@ -1390,7 +1390,22 @@ inline SimulationResult run_transient_trbdf2(
         // m_site: the cascade's last mask (its gates are the site's)
         if (!mode_ports) return false;
         if (opts.mode_selection == 2) mode_rep.settle_rounds_total += flips;
-        if (!last_probe_ok) return false;
+        // 'lcp': no cascade round decided this instant (F7), so a site whose
+        // LCP mode is singular or fails its probe falls back to the default's
+        // settle by sign (counted)
+        auto settle_by_sign = [&] {
+            return events::settle(opts.max_event_iterations, [&](Size it) {
+                if (it > 0) {
+                    m_site = mask_at(t_gates);
+                    require_probe(probe_solve(m_site, t0, last_probe_dt, x_trial),
+                                  "a mode selection,", t0);
+                }
+                const bool f = decide_probe(x_trial, m_site, t0);
+                if (f) ++mode_rep.settle_rounds_total;
+                return f ? events::Round::Flipped : events::Round::Settled;
+            }).settled;
+        };
+        if (!last_probe_ok) return false;   // every cascade's require_probe threw first
         ++mode_rep.sites_restart;
         const Real dt_site = last_probe_dt;
         mode_bx = b_stage;      // the last probe's b_extra (mode-independent)
@@ -1456,7 +1471,8 @@ inline SimulationResult run_transient_trbdf2(
             if (!is_singular_error(e)) throw;
             ++mode_rep.errors;
             mode_rep.last_error = e.what();
-            return false;
+            settled = settle_by_sign();
+            return true;
         }
         mode_note(sel);
         events::raise_if_refused(sel, "trbdf2", t0, mode_diode_names, mode_passivity,
@@ -1482,16 +1498,7 @@ inline SimulationResult run_transient_trbdf2(
             ++mode_rep.inconsistent;
             // F7: the LCP's mode fails its own probe (floating bridges, at the
             // probe's femtoseconds): settle from it, every flip counted.
-            settled = events::settle(opts.max_event_iterations, [&](Size it) {
-                if (it > 0) {
-                    m_site = mask_at(t_gates);
-                    require_probe(probe_solve(m_site, t0, dt_site, x_trial),
-                                  "a mode selection,", t0);
-                }
-                const bool f = decide_probe(x_trial, m_site, t0);
-                if (f) ++mode_rep.settle_rounds_total;
-                return f ? events::Round::Flipped : events::Round::Settled;
-            }).settled;
+            settled = settle_by_sign();
         }
         return true;   // x_trial: the probe of the selected mode
     };
@@ -4321,6 +4328,9 @@ inline SimulationResult run_transient_trbdf2(
                             bool settled = false;
                             Size flips = 0;
                             for (const Real h_first : {h_probe_floor, dt_floor}) {
+                                // 'lcp': no round flips, so only the dt_floor
+                                // probe (the one the site is posed on) is read
+                                if (opts.mode_selection == 2 && h_first != dt_floor) continue;
                                 const auto sr = events::settle(opts.max_event_iterations, [&](Size it2) {
                                     // Probe, not a committed step.
                                     gates_decided = mask_at(t);
