@@ -4665,7 +4665,7 @@ inline SimulationResult run_transient(
             // [t_from, t_from + h], located from the start state (the split's)
             const bool s1_flip = split && rs_cut.arm && has_diodes && iters_1 > 1 &&
                                  edge_flips == 0 && !ev && !(rs_trig_t == t_from) &&
-                                 t_from != opts.t_start && !(rs_bits == rs_bits0);
+                                 !(rs_bits == rs_bits0);
             const bool cycle_1 = mask_cycle;
             constexpr Real c = (Real{1} - kGamma) / kGamma;
             history.extrapolate_previous(x, c);
@@ -4858,11 +4858,7 @@ inline SimulationResult run_transient(
             // turn-off the re-take confirms (a turn-on). No cut: the uncut
             // (sub)step is put back as solved.
             const bool s2_flip = split && rs_cut.arm && has_diodes && !s1_flip && !on_to_off &&
-                                 iters_2 > 1 && t_from != opts.t_start &&
-                                 !(rs_bits2 == rs_bits);
-            // shortcut: not in the run's first (sub)step, where a zero start's
-            // round-off flips a diode in stage 2 and back (the buck at t = 0:
-            // 3e-8 V); upgrade if a real crossing there matters
+                                 iters_2 > 1 && !(rs_bits2 == rs_bits);
             if ((s1_flip || s2_flip) && std::isnan(rs_cut.t) && !impulsive && !ip_jump &&
                 !ln_pre && !sx.on) {
                 rk_x = x;
@@ -6806,9 +6802,9 @@ inline SimulationResult run_transient(
             // Decimated recording (v2.0 Phase 1): uniform grid at
             // m·dt. Sample 0 (the IC, k = 0) is always recorded
             // above, keeping the parallel arrays aligned.
-            if (hook_ds) hooks->device_state(t, x, hs);   // #31: after the commit
             if (hook_acc) hooks->accepted(t_prev, t, x, stamped_mask);
             const bool sampled = take_sample(t);
+            if (hook_ds) hooks->device_state(t, x, hs, sampled);   // #31: after the commit
             if (sampled) {
                 result.times.push_back(t);
                 result.states.push_back(x);

@@ -897,3 +897,16 @@ full pytest 5873 passed / 110 skipped / 9 xfailed; `-m reference` 383; reference
 | F6: hand-over on `allow_implicit_segments=True` | intended (D11); the default keeps dense |
 | F7: a gate without a named edge is polled on the dt grid in the fixed form | intended (a dt/10 poll cut every cell) |
 | Test truths | clean: every new assertion is against a closed form, scipy expm from element values, or dense Padé; the tick test is a labelled self-consistency check that also meets the 50-digit reference |
+
+## Close-out decisions (2026-11-29, the owner's delegate, close-out pass 2026-11-29)
+- **Tasks 3.1 (the kept-`z` half) and 3.2 struck.** Measurement 1.2 (and
+  the notes of 3.1 / 3.2) show them worthless: a segment is one step on
+  the switching cases (3999 events in 4000 steps), so a kept `z` is
+  rebuilt every step, and a predicate costs 3.4 ns of a run spent in the
+  scan points' advances. 3.1's done half (`w` cached per mask, the per-`h`
+  caches) stays.
+- **Task 12.1 decided:** `integrator='rk45'|'bdf2'` on the exact engine is
+  deprecated in the coming release and removed one release later. Not
+  implemented in this pass.
+- **Tasks 9.x / 14.1 notes corrected** to the stepper's DECISIONS 33: only
+  9.1 and 14.x need stepper 14.1 (a `Segment` concept; TR-BDF2 advanceable).

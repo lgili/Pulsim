@@ -642,14 +642,13 @@ class SimulationResult:
         | ``switch``                 | ``(V_from − V_to)·G`` where             |
         |                            | ``G = g_on`` when the recorded stamped  |
         |                            | mask bit is set, ``g_off`` otherwise    |
-        | ``shockley_diode``         | ``I_S·(exp(v_D/(n·V_T)) − 1)``          |
-        |                            | ``+ v_D·G_min`` (minus the mirrored     |
-        |                            | breakdown branch when ``BV > 0``): the  |
-        |                            | kernel's law, ``add_shockley_diode``    |
-        |                            | parameters                              |
         | ``mosfet_level1``,         | the kernel's device law at each stored  |
         | ``igbt_level1`` (no tail), | state (``static_device_readings``):     |
-        | ``nonlinear_diode``        | drain / collector / anode current       |
+        | ``nonlinear_diode``,       | drain / collector / anode current       |
+        | ``shockley_diode``         |                                         |
+        | ``lauritzen_diode``,       | the kernel's pin current recorded at    |
+        | ``nonlinear_capacitor``,   | each stored row (law at the committed   |
+        | ``igbt_level1`` + tail     | charge, plus the committed dq/dt)       |
         +----------------------------+-----------------------------------------+
 
         Sentinel handling. Pulsim uses ``node_id = −1`` for the
@@ -676,16 +675,18 @@ class SimulationResult:
         ``result._switch_fn = your_switch_fn`` for a switch, and then the
         switch_fn is re-evaluated with a warning.
 
-        ``mosfet_level1``, ``igbt_level1`` (without a tail) and
-        ``nonlinear_diode`` read the kernel's device law at each stored
-        state; a ``saturable_inductor`` is its own branch-current column.
-        Not yet supported: ``lauritzen_diode``, ``nonlinear_capacitor`` and
-        an IGBT with a tail (their current needs a stored charge the states
-        do not give the law), and the ``power_mosfet`` composite. Calls on
-        those kinds raise
+        The static Newton kinds read the kernel's device law at each stored
+        state; a ``saturable_inductor`` is its own branch-current column. A
+        ``lauritzen_diode``, ``nonlinear_capacitor`` or IGBT with a tail needs
+        a stored charge the states do not hold: the kernel records its pin
+        currents and power at every stored row (``engine='pwl'`` / ``'trbdf2'``,
+        also ``res.device_output(name, 'i(from)' | 'power')``); row 0 reads the
+        histories seeded from the start state (a resumed run's row 0 does not
+        read the snapshot's charge). Not yet supported: the
+        ``power_mosfet`` composite (without ``fq_device``), which raises
         :class:`NotImplementedError` with the recipe that works: a small
         series resistor (1 mOhm) whose ``res.i()`` is the device current.
-        ``device_loss_summary`` does not report them either.
+        ``device_loss_summary`` does not report the stored-charge kinds.
 
         Sign convention. Current is positive flowing from the ``from``
         terminal to the ``to`` terminal of the ``add_*`` call (matches

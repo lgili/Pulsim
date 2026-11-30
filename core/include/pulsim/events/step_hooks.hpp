@@ -305,9 +305,15 @@ public:
         batch_fn_(sink_ctx_, batch_.data(), n, batch_stride_, batch_mask_);
     }
     [[nodiscard]] bool steps_held() const noexcept { return batch_n_ != 0; }
-    void device_state(Real t, const Vector& x, const pwl::StatefulHistories& h) const {
+    /// `row`: the commit is a stored row of the result (false only on the
+    /// fixed engine's sub-sampled steps); a listener reads it with
+    /// `device_state_row()` during the call.
+    void device_state(Real t, const Vector& x, const pwl::StatefulHistories& h,
+                      bool row = true) {
+        device_state_row_ = row;
         for (const auto& f : device_state_) f(t, x, h);
     }
+    [[nodiscard]] bool device_state_row() const noexcept { return device_state_row_; }
 
     [[nodiscard]] bool empty() const noexcept {
         return accept_.empty() && commut_.empty();
@@ -370,6 +376,7 @@ private:
     std::vector<CommutationFn> commut_;
     std::vector<StepFn> step_;
     std::vector<DeviceStateFn> device_state_;
+    bool device_state_row_ = true;
     std::vector<SampleFn> sample_;
     std::vector<EventFn> event_;
     std::vector<StartFn> start_;

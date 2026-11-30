@@ -1359,3 +1359,37 @@ says where the implementation departs from them or what it settled.
     YAMLs, every `simulate()` of the test files that use `store_every`
     (the long-stress file aside) identical (1238/1238 calls); LTO cost on `buck_pwl` / `vsi_pwl` within
     the instrument's repeat spread (`.scratch/s14c/fin_summary.txt`).
+
+33. **Task 14.1: what the tasks listed as waiting on it really need
+    (2026-11-29, the owner's delegate, close-out pass 2026-11-29; from the audit `p5-machines/.scratch/s14c/UNBLOCK.md`).**
+    Of the sixteen tasks listed as waiting on 14.1 only two depend on
+    it: event-queue 10.1 (done by slice S7, entry 32) and exact 9.1,
+    which needs a `Segment` concept (`advance(x, t, t_next, watch) ->
+    t_hit`) and the exact scheduler loop (`dsed/scheduler.hpp`, already
+    D8-shaped) driven by `run_segments` as a segment (S6; blocked by
+    the ownership of `dsed/scheduler*.hpp`, not by this change). Exact
+    14.x and D11's per-segment `auto` (16.1) also need it, but are gated
+    first by exact 11.x. Every other listed task is gated by its own
+    track and would not move if 14.1 were finished: device-interface
+    9.x (LOOP FREEZE; `StepHooks::on_device_state` exists), 11.x and
+    14.x (stamping; a group-name clash), exact 9.2 / 9.3, stepper 15.x
+    and event-queue 11.x (complementarity group 6, branch-form group 5),
+    sensitivities 4.4 and PSS 6.2 (stage-level recurrence inside the
+    step), pwl-igbt 4.3 (`dsed/scheduler.hpp` ownership), event-queue
+    10.2 (an exact output grid in the dsed files). Decision: the slices
+    S2 and S3 as planned (moving the gate-edge / breakpoint restart and
+    the boundary settle to the next `begin`) and S5a–d (pwl's split as
+    segment ends) serve no waiting task and are not scheduled. What
+    remains of 14.1: (1) the end-of-landing instant slot of entry 31,
+    which gives stepper 15.1 / event-queue 11.1 their one call site;
+    (2) the `Segment` concept with the exact loop under `run_segments`
+    (S6); (3) TR-BDF2 as an advanceable segment, for the exact hybrid.
+    The task's "partial:" note says so; the notes of exact 9.x / 14.1,
+    sensitivities 4.4 and PSS 6.2 were corrected to match.
+    (`add-unified-device-interface` was not edited in this pass.)
+
+34. **Tasks 6.2 / 6.5 closed as superseded (2026-11-29, the owner's delegate, close-out pass 2026-11-29).** Entry 26
+    kept both boxes open only because the runner job was not built. The
+    runner job is struck: the equality proof is the stored-baseline
+    identity (`trbdf2_identity.py` 380/380, `pwl_identity.py` 399/399),
+    run locally, and CI keeps the counter gate and the golden suites.

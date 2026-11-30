@@ -1180,14 +1180,13 @@ def _result_i(self, name: str, t=None, *, port=None):
     | ``switch``                 | ``(V_from − V_to)·G`` where             |
     |                            | ``G = g_on`` when the recorded stamped  |
     |                            | mask bit is set, ``g_off`` otherwise    |
-    | ``shockley_diode``         | ``I_S·(exp(v_D/(n·V_T)) − 1)``          |
-    |                            | ``+ v_D·G_min`` (minus the mirrored     |
-    |                            | breakdown branch when ``BV > 0``): the  |
-    |                            | kernel's law, ``add_shockley_diode``    |
-    |                            | parameters                              |
     | ``mosfet_level1``,         | the kernel's device law at each stored  |
     | ``igbt_level1`` (no tail), | state (``static_device_readings``):     |
-    | ``nonlinear_diode``        | drain / collector / anode current       |
+    | ``nonlinear_diode``,       | drain / collector / anode current       |
+    | ``shockley_diode``         |                                         |
+    | ``lauritzen_diode``,       | the kernel's pin current recorded at    |
+    | ``nonlinear_capacitor``,   | each stored row (law at the committed   |
+    | ``igbt_level1`` + tail     | charge, plus the committed dq/dt)       |
     +----------------------------+-----------------------------------------+
 
     Sentinel handling. Pulsim uses ``node_id = −1`` for the
@@ -1214,16 +1213,18 @@ def _result_i(self, name: str, t=None, *, port=None):
     ``result._switch_fn = your_switch_fn`` for a switch, and then the
     switch_fn is re-evaluated with a warning.
 
-    ``mosfet_level1``, ``igbt_level1`` (without a tail) and
-    ``nonlinear_diode`` read the kernel's device law at each stored
-    state; a ``saturable_inductor`` is its own branch-current column.
-    Not yet supported: ``lauritzen_diode``, ``nonlinear_capacitor`` and
-    an IGBT with a tail (their current needs a stored charge the states
-    do not give the law), and the ``power_mosfet`` composite. Calls on
-    those kinds raise
+    The static Newton kinds read the kernel's device law at each stored
+    state; a ``saturable_inductor`` is its own branch-current column. A
+    ``lauritzen_diode``, ``nonlinear_capacitor`` or IGBT with a tail needs
+    a stored charge the states do not hold: the kernel records its pin
+    currents and power at every stored row (``engine='pwl'`` / ``'trbdf2'``,
+    also ``res.device_output(name, 'i(from)' | 'power')``); row 0 reads the
+    histories seeded from the start state (a resumed run's row 0 does not
+    read the snapshot's charge). Not yet supported: the
+    ``power_mosfet`` composite (without ``fq_device``), which raises
     :class:`NotImplementedError` with the recipe that works: a small
     series resistor (1 mOhm) whose ``res.i()`` is the device current.
-    ``device_loss_summary`` does not report them either.
+    ``device_loss_summary`` does not report the stored-charge kinds.
 
     Sign convention. Current is positive flowing from the ``from``
     terminal to the ``to`` terminal of the ``add_*`` call (matches
@@ -1485,25 +1486,6 @@ def _result_i(self, name: str, t=None, *, port=None):
         tr = _diode_trace(builder, self, b_id, stacklevel=3)
         return _finalize(_hold_unsolved(tr.current))
 
-    # ----------------------- Shockley diode --------------------------
-    if kind == "shockley_diode":
-        # Exponential junction: the current is a function of v_D alone,
-        # the kernel's law with the parameters add_shockley_diode
-        # recorded on the builder (components() reports none).
-        from ._builder_ergonomics import shockley_params as _sh_params
-        from ._diode_state import shockley_current as _sh_current
-        prm = _sh_params(builder, name)
-        if prm is None:
-            raise NotImplementedError(
-                f"result.i({name!r}): this Shockley diode's parameters "
-                f"were not recorded (it was added by a path that "
-                f"bypassed `CircuitBuilder.add_shockley_diode`), so its "
-                f"current I_S*(exp(v/(n*V_T))-1) cannot be evaluated. "
-                f"Add it with `b.add_shockley_diode(...)`, or put a "
-                f"small resistor in series (1 mOhm) and read "
-                f"`res.i(<that resistor>)`.")
-        return _finalize(_sh_current(_v_branch(), prm))
-
     # ----------------------- switch ----------------------------------
     if kind == "switch":
         try:
@@ -1542,7 +1524,8 @@ def _result_i(self, name: str, t=None, *, port=None):
         return _finalize(_hold_unsolved(v_sw * G_arr))
 
     # ------------- static Newton kinds: the kernel's law ---------------
-    if kind in ("mosfet_level1", "igbt_level1", "nonlinear_diode", "excess_loss"):
+    if kind in ("mosfet_level1", "igbt_level1", "nonlinear_diode", "shockley_diode",
+                "excess_loss"):
         # add-unified-device-interface 9.2: the device law at each stored
         # state (the reading the in-loop recorders take); drain / collector
         # / anode current. A MOSFET's body diode is its own branch.
@@ -1551,6 +1534,16 @@ def _result_i(self, name: str, t=None, *, port=None):
                                           states, int(b_id))
         if rd is not None:
             return _finalize(_np.asarray(rd[0], dtype=float))
+
+    # ------ stored-charge kinds: the kernel's per-row table (9.1) ------
+    # A nonlinear capacitor (f + the committed dq/dt), a Lauritzen diode and
+    # an IGBT with a tail (their law at the committed charge, which the
+    # states do not hold): pin currents recorded at each stored row.
+    xtr = getattr(self, "_xdev_trace", None)
+    if (xtr is not None and kind in ("lauritzen_diode", "nonlinear_capacitor", "igbt_level1")
+            and name in xtr.names()):
+        return _finalize(_np.asarray(
+            _rec_mod.result_device_output(self, name, "i(from)"), dtype=float))
 
     # ----------------------- not yet supported -----------------------
     raise NotImplementedError(
@@ -1561,8 +1554,9 @@ def _result_i(self, name: str, t=None, *, port=None):
         f"pulse variants), resistor, capacitor, current_source (incl. "
         f"sine / pulse / pwl), vccs, cccs, ccvs, gyrator, "
         f"diode, shockley_diode, switch, saturable_inductor, "
-        f"nonlinear_diode, mosfet_level1, igbt_level1 (without a "
-        f"tail), excess_loss. To measure this device's "
+        f"nonlinear_diode, mosfet_level1, igbt_level1, excess_loss, "
+        f"and on engine='pwl' / 'trbdf2' lauritzen_diode and "
+        f"nonlinear_capacitor. To measure this device's "
         f"current, put a small resistor in series with it (1 mOhm) "
         f"and read `res.i(<that resistor>)`; its loss is then the "
         f"time average of v_device * i over a window "

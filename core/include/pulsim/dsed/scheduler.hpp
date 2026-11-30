@@ -1614,16 +1614,24 @@ private:
                 return signal_bound_(*dio, tau, xx, s0, v0);
             };
             std::optional<Real> root;
+            // An exact zero that just fired here (the decision kept the mode) or that
+            // leaves on its event side is no zero-length event, but its drift out of
+            // the band later in the step still is one, at g = -s*B: what a step that
+            // starts a moment later reads (the drift branch below). Skipping the whole
+            // step lost it whenever it fell inside that step (test_mode_passivity: D1
+            // leaves the band 5.84 us after the 5.981 ms tie; lost on >= 10 us steps).
+            bool drift_only = false;
             if (dio && ga == Real{0}) {
-                if (static_cast<int>(ip) == last_fired_index_ && t0 == last_fired_t_) continue;
                 Real dj = Real{0};
-                const int sg = ladder_sign_(t0, x0, *dio, decision_cap_(t0),
-                    [&](Real tau, const Vector& xx) {
-                        ++result.n_predicate_evals;
-                        return p.value(tau, xx);
-                    }, dj);
-                if (sg == -s) continue;
-                {
+                const int sg = static_cast<int>(ip) == last_fired_index_ && t0 == last_fired_t_
+                    ? -s
+                    : ladder_sign_(t0, x0, *dio, decision_cap_(t0),
+                        [&](Real tau, const Vector& xx) {
+                            ++result.n_predicate_evals;
+                            return p.value(tau, xx);
+                        }, dj);
+                if (sg == -s) drift_only = true;
+                else {
                     // the deciding rung, or the cap when undecided (nothing
                     // distinguishable from zero before it)
                     const Real tstart = t0 + dj;
@@ -1676,7 +1684,26 @@ private:
                             return p.value(tau, xx);
                         }, dj) == -s;
                 };
-                if (ga * gb < Real{0}) {
+                // a value going from insignificant to significantly past the threshold
+                // leaves the band at g = -s*B: the event is there
+                // `strict` (a zero start): only a real exit, g + s*B changing sign with
+                // B > 0, never the zero-length re-fire the last-fired rule excludes
+                const auto drift_out = [&](bool strict) {
+                    const Real ba = bound_at(ta, xa());
+                    if (std::abs(ga) <= ba && std::abs(gb) > bound_at(tb, x_at(k + 1))) {
+                        const Real off = static_cast<Real>(s) * ba;
+                        const Real ga_s = ga + off;
+                        if (strict && !(ba > Real{0} && ga_s * (gb + off) < Real{0})) return;
+                        root = ga_s == Real{0} ? ta
+                            : locate_root_bracket([&](Real tau) { return g_at(tau) + off; },
+                                                  ta, tb, ga_s, gb + off, t_tol,
+                                                  output_rtol_ == Real{0});
+                    }
+                };
+                if (drift_only && k == scan_from) {
+                    // the zero start's interval: only its drift out of the band
+                    if (static_cast<Real>(s) * gb < Real{0}) drift_out(true);
+                } else if (ga * gb < Real{0}) {
                     // coming back from past the threshold is no event
                     if (starts_admissible_(p.type, ga) && confirmed())
                         root = locate_root_bracket(g_at, ta, tb, ga, gb, t_tol, output_rtol_ == Real{0});
@@ -1686,15 +1713,7 @@ private:
                         root = tb;
                 } else if (dio && static_cast<Real>(s) * gb < Real{0}
                            && !(static_cast<int>(ip) == last_fired_index_ && ta == last_fired_t_)) {
-                    const Real ba = bound_at(ta, xa());
-                    if (std::abs(ga) <= ba && std::abs(gb) > bound_at(tb, x_at(k + 1))) {
-                        const Real off = static_cast<Real>(s) * ba;
-                        const Real ga_s = ga + off;
-                        root = ga_s == Real{0} ? ta
-                            : locate_root_bracket([&](Real tau) { return g_at(tau) + off; },
-                                                  ta, tb, ga_s, gb + off, t_tol,
-                                                  output_rtol_ == Real{0});
-                    }
+                    drift_out(false);
                 } else if (dio && ga * gb > Real{0} && static_cast<Real>(s) * ga > Real{0}
                            && aq_of() && !certified(ta, ga, tb, gb) && affine()
                            && std::abs(ga) > bound_at(ta, xa())

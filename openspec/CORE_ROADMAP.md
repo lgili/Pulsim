@@ -19,7 +19,30 @@ behaviour (deliberate release, migration note). Status, as of
 2026-11-13: **integrated** = done and integrated on
 `feat/core-integration`; **side branch** = done on a side branch,
 awaiting integration; **in progress**; **not started**. A bracket
-narrows the status to the part it names.
+narrows the status to the part it names. The status cells are those of
+2026-11-13 except where a row says otherwise; the open-task count per
+change is in each `tasks.md`.
+
+Landed on `feat/core-integration-6` on 2026-11-29 (CHANGELOG
+`[Unreleased]`):
+- TR-BDF2 gate-edge jump rule: a gate edge is jumped only when double
+  precision cannot resolve it; a C_oss turn-on at tight tolerance is
+  resolved, not jumped.
+- Exact engine without `dt`: a constant gate is no longer polled every
+  1 µs on diode-free circuits (a circuit with a diode, a Monitor or a
+  control-graph gate keeps the poll).
+- Restart rule (fixed engine): a branch-form diode at leak level holds its
+  state inside the noise band (the band hold), run only after a flip.
+- TR-BDF2 with two loss ports on one ambient no longer aborts at a C_oss
+  turn-on.
+- `refactor-unified-transient-stepper` 14.1, slices S1 (TR-BDF2 under the
+  event-driven outer loop; ticks and monitors its instant), S4 (pwl's
+  control ticks) and S7 (pwl's decimated rows from the event queue); the
+  landing-instant design (its DECISIONS 31) is not built, and DECISIONS 33
+  records what of 14.1 is still needed.
+- `add-unified-event-queue` 10.1: output samples are the last event at an
+  instant, and the fixed engine takes its `store_every > 1` rows from the
+  queue.
 
 ## The centre of the roadmap
 
@@ -133,7 +156,7 @@ defaults flip together in one release (decision 3 below).
 
 | Change id | Scope | Items | Capabilities | Effort | Needs | Status |
 |---|---|---|---|---|---|---|
-| `add-discontinuity-restart-rule` | Fixed engine: the restart rule — three consecutive Alexander SDIRK(2,2) steps at every mask change, source breakpoint and t = 0, one factor per mode at `dt_eq = 2γh` (supersedes the backward-Euler pair, decision 2); gate mask sampled at the step start (**B**) | P1 | `transient-timestep` | S–M | harness | side branch [opt-in; being reworked to SDIRK(2,2)×3] |
+| `add-discontinuity-restart-rule` | Fixed engine: the restart rule — three consecutive Alexander SDIRK(2,2) steps at every mask change, source breakpoint and t = 0, one factor per mode at `dt_eq = 2γh` (supersedes the backward-Euler pair, decision 2); gate mask sampled at the step start (**B**) | P1 | `transient-timestep` | S–M | harness | integrated [opt-in; 2026-11-29: noise-band hold] |
 | `add-fixed-step-event-splitting` | Fixed engine: PSIM-style step split at diode zero crossings and gate edges, then the restart rule (**B**) | P2 | `transient-timestep` | M | restart rule | in progress |
 | `update-trbdf2-post-event-restart` | TR-BDF2: derivative refresh (or SDIRK(2,2) first step) after an event; step memory stores the controller proposal | P3 | `transient-timestep` | M | harness | in progress |
 | `update-trbdf2-error-control` | Estimator scale factor; Hosea–Shampine stiff filter; step bounds independent of `t_end`; source breakpoints as events (**B**) | P6, P7 | `transient-timestep` | S | — | in progress |
@@ -151,7 +174,7 @@ defaults flip together in one release (decision 3 below).
 
 | Change id | Scope | Items | Capabilities | Effort | Needs | Status |
 |---|---|---|---|---|---|---|
-| `add-exact-propagator-strategy` | Slice 1: robustness gaps (V_th = 0, ICs, relative event tolerance, conditioning), overhead removal. Re-centred scope: the default route of `engine='auto'`; hybrid segment rule; dense / expm-action / hand-over scaling rule with counters; exact sources; samples and ticks as events; ideal switches native; per-mask Φ/Γ fixed-step form (**B** at the flip) | P9, V7, V8 | `exact-propagator` (new), `transient-timestep` | L | slice 1: none; default route: CORE A, event queue, stepper | in progress [slice 1] |
+| `add-exact-propagator-strategy` | Slice 1: robustness gaps (V_th = 0, ICs, relative event tolerance, conditioning), overhead removal. Re-centred scope: the default route of `engine='auto'`; hybrid segment rule; dense / expm-action / hand-over scaling rule with counters; exact sources; samples and ticks as events; ideal switches native; per-mask Φ/Γ fixed-step form (**B** at the flip) | P9, V7, V8 | `exact-propagator` (new), `transient-timestep` | L | slice 1: none; default route: CORE A, event queue, stepper | in progress [2026-11-29: default grid without `dt`] |
 
 ## Phase 3 — one kernel, designed around the core
 
@@ -162,10 +185,10 @@ declines (re-centred scope sections of the changes below).
 
 | Change id | Scope | Items | Capabilities | Effort | Needs | Status |
 |---|---|---|---|---|---|---|
-| `add-unified-event-queue` | One queue for time events (gate edges, control ticks, source breakpoints, output samples) and state events (one Illinois); declarative modulators with analytic `next_edge`; one mode selection per event instant | A4, V10 | `event-scheduling` (new) | M | conformance | not started |
+| `add-unified-event-queue` | One queue for time events (gate edges, control ticks, source breakpoints, output samples) and state events (one Illinois); declarative modulators with analytic `next_edge`; one mode selection per event instant | A4, V10 | `event-scheduling` (new) | M | conformance | in progress [10.1 done 2026-11-29] |
 | `add-unified-device-interface` | Device = `f(x,t) + d/dt q(x)` with AD Jacobians, optional state / events / outputs / field table; flat device-state vector; generic `res.i` and loss outputs; AC and DC derived from f and q; the PWL category carries the complementarity form | M1, M4, A2 | `device-interface` (new), `device-models`, `ac-analysis` | M–L | conformance, harness | not started |
 | `add-kernel-simulation-object` | `RunPlan` resolved once above the dispatch, then a C++ `Simulation{Circuit, RunOptions}`; typed error model; one options struct | A3, A8 | `simulation-kernel` (new), `python-bindings` | M–L | conformance | not started |
-| `refactor-unified-transient-stepper` | Event-driven outer loop; integrators (trapezoid + SDIRK×3 on a fixed grid, TR-BDF2 with error control, exact) as segment strategies; one mode-selection and one re-initialisation service; engine names as strategy selectors with a legacy period; fixed-h trap mode proven equal to the pwl goldens; retire `bdf1`, the V0 overload and `integrators/` | A5, A11 | `transient-timestep` | L | device interface, event queue, harness, CORE A | not started |
+| `refactor-unified-transient-stepper` | Event-driven outer loop; integrators (trapezoid + SDIRK×3 on a fixed grid, TR-BDF2 with error control, exact) as segment strategies; one mode-selection and one re-initialisation service; engine names as strategy selectors with a legacy period; fixed-h trap mode proven equal to the pwl goldens; retire `bdf1`, the V0 overload and `integrators/` | A5, A11 | `transient-timestep` | L | device interface, event queue, harness, CORE A | in progress [14.1: slices S1, S4, S7, 2026-11-29] |
 | `add-probes-and-recorders` | Netlist-declared probes computed in-kernel; recorders (all / selected / decimated / `t_eval`); one result type that knows its grid | A7 | `simulation-results` (new) | M | device interface | not started |
 
 ## Phase 4 — optimisation first
