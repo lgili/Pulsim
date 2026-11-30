@@ -69,6 +69,36 @@ def test_land_false_and_the_fixed_grid_keep_the_run(engine):
 
 
 def test_land_needs_keep_times():
-    with pytest.raises(ValueError, match="land=True"):
+    with pytest.raises(ValueError, match="land=True lands"):
         p.simulate(_rc(), T_END, engine="trbdf2",
                    recorders=[p.Recorder("s", ["v(out)"], land=True)])
+
+
+def test_landed_rows_equal_a_run_with_gate_edges_there():
+    # 8.4: the landed rows against a run whose gate edges sit at the same
+    # times (an isolated switch: the RC never sees it). Up to the first edge
+    # both runs take the same steps: bit-equal. After it the gate run
+    # restarts at each edge and the landed run does not, so the two are two
+    # solved trajectories with different step sequences, apart by the
+    # engine's discretisation error (measured 1.0e-8 relative; bound 1e-6,
+    # the cross-platform floor of AGENT_RULES).
+    def rc():
+        b = _rc()
+        b.add_resistor("Rx", "x", "gnd", 1e3)
+        b.add_switch("S", "x", "gnd", g_on=1.0, g_off=1e-9)
+        return b
+    b = rc()
+    edges = [(t, 0, k % 2 == 0) for k, t in enumerate(TIMES)]
+    gate = p.simulate(b, T_END, engine="trbdf2", switch_fn=p.make_edge_list_fn(edges, 1))
+    landed = p.simulate(rc(), T_END, engine="trbdf2", switch_fn=p.make_edge_list_fn([], 1),
+                        recorders=[_rec(True)])
+    t = np.asarray(gate.times)
+    v = np.asarray(gate.states)[:, b.node_id_of("out")]
+    r = landed.recorded["s"]["v(out)"]
+    for k, tau in enumerate(TIMES):
+        i = np.flatnonzero(t == tau)
+        assert i.size == 1
+        if k == 0:
+            assert v[i[0]] == r[0]
+        else:
+            assert v[i[0]] == pytest.approx(r[k], rel=1e-6)

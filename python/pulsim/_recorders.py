@@ -479,19 +479,15 @@ def _refuse(kw: dict, recs: "list[Recorder]", t_start: float,
                 f"recorder {r.name!r}: keep must be 'every', 'decimate', "
                 f"'none' or 'times', got {r.keep!r}")
         ts = np.asarray(r.times, dtype=float).reshape(-1)
-        if (r.keep == "times") != (ts.size > 0):
+        if (r.keep == "times") != (ts.size > 0) or (r.land and r.keep != "times"):
             raise ValueError(
                 f"recorder {r.name!r}: keep='times' and a non-empty times= "
-                "go together")
+                "go together (land=True lands those times)")
         if ts.size and not (np.all(np.isfinite(ts)) and np.all(np.diff(ts) > 0)
                             and t_start <= ts[0] and ts[-1] <= t_end):
             raise ValueError(
                 f"recorder {r.name!r}: times must be finite, strictly "
                 f"increasing and inside [{t_start!r}, {t_end!r}]")
-        if r.land and r.keep != "times":
-            raise ValueError(
-                f"recorder {r.name!r}: land=True lands the times of "
-                "keep='times'; this recorder has none")
         if int(r.every) < 1:
             raise ValueError(f"recorder {r.name!r}: every must be >= 1")
         if not r.probes and not r.event_rows:

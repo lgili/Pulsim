@@ -1022,4 +1022,15 @@ Not implemented in this pass.
 - **9.1 / 9.2.** `res.i` (every kind), `res.p`, `res[...]` and
   `Recording[probe]` return a `Signal` exactly where `res.v` does (the
   result's memo of the grid answer; a recording caches its own answer, a
-  bool). The pytest configuration turns `GridWarning` into an error.
+  bool). The `GridWarning`-as-error filter is NOT committed: under it the
+  suite fails 121 tests (transmission_line 39, dc_operating_point 17,
+  engine_conformance 12, hostile_circuits 10, circuit_yaml 8,
+  partial_results 6, engine_auto 4, globalization_promotion 3, and 2 or 1
+  in stored_kind_coverage, simulation_object, sensitivity_step,
+  phase2_review_fixes, newton_device_currents, engine_default_routing,
+  dsed_refuses_wrong_answers, circuit_params, restart_rule_integration,
+  python_bindings, nonlinear_diode_retired, fixed_step_event_splitting,
+  device_path_equivalence, ac_linearize); every one passes without it.
+  Each reads an unweighted mean of a variable-step trace: converting them
+  (to `.avg()` or `np.asarray(...)` where a sample mean is meant) is the
+  rest of 9.2.

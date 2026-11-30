@@ -835,9 +835,9 @@ public:
         queued_.assign(groups_.size(), 0);
     }
     [[nodiscard]] bool queue_driven() const noexcept { return queue_driven_; }
-    /// Forget the tick a horizon left out (a run that is not a resume of
-    /// the snapshot that holds it starts without it).
-    void drop_horizon_state() noexcept { has_horizon_x_ = false; }
+    /// Forget the tick a horizon left out and the resume mark (a run that is
+    /// not a resume of the snapshot that holds them starts without them).
+    void drop_horizon_state() noexcept { has_horizon_x_ = false; restored_ = false; }
     [[nodiscard]] Real last_call_t() const noexcept { return last_t_; }
     /// The grid's t0 (set by the first call) and group g's next tick index:
     /// a queue source registered for g ticks at t0 + offset + k*period.

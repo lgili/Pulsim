@@ -16,7 +16,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `test_a_chain_without_a_rate_resumes_exactly`) and a Python-held block's
   state moved (an accumulator: 301.72 against 300.85). The graph now
   skips that one call; the split run equals the unsplit run bit for bit.
-  Unsplit runs and chains with a `Rate` are unchanged. A pickled
+  Unsplit runs and chains with a `Rate` (built through `MixedDomainBlockChain`)
+  are unchanged. A pickled
   snapshot of a chain with no `Rate` now carries the instant of its last
   evaluation.
 
@@ -36,8 +37,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   unchanged and `np.asarray(...)` is the plain array. Their `.mean()` /
   `.std()` now emit `pulsim.GridWarning` (an unweighted sample mean is
   not the time average there; use `.avg()` / `.rms()`). `pwl` results
-  still return plain arrays. The test suite treats `GridWarning` as an
-  error.
+  still return plain arrays.
 
 ### Fixed: the YAML chain's sensorless observers carry the Python fixes
 

@@ -481,7 +481,7 @@ event where the signal jumps.
 
 | Limitation | Measured | Workaround |
 |---|---|---|
-| **A plain Python `step_observer` sees the split instant twice on a `pwl` resume.** The fixed engine primes a resumed run at `t_start` with the resumed state, the label the first run's last call already had (with the state one step earlier). Control graphs (`MixedDomainBlockChain`, the closed-loop helpers, C blocks) skip that call and resume bit for bit (`test_a_chain_without_a_rate_resumes_exactly`); a bare Python function cannot tell. | One extra call at `t_start`. | Ignore a call whose `t` equals the last one you saw, or wrap the logic in a `PythonBlock`. |
+| **A plain Python `step_observer` sees the split instant twice on a `pwl` resume.** The fixed engine primes a resumed run at `t_start` with the resumed state, the label the first run's last call already had (with the state one step earlier). A `MixedDomainBlockChain` skips that call and resumes bit for bit (`test_a_chain_without_a_rate_resumes_exactly`); a bare Python function cannot tell. | One extra call at `t_start`. | Ignore a call whose `t` equals the last one you saw, or wrap the logic in a `PythonBlock`. |
 | **`make_pwm_switch_fn` edges jitter by one `dt` step.** It compares a floating-point phase. Guide trap 10. | 100 kHz, D = 0.5, `dt = 1e-7`: 49, 50 or 51 on-steps per period, where 50 were asked. `make_dead_time_pwm_pair_fn` with 200 ns dead time gives the high side 48 or 49 on-steps, where 48 are expected. | Make `D/f_sw` a whole number of steps and compute the PWM in steps (`grid_pwm`, guide 3.2), or split the steps at the edges: `discontinuity_restart=True, enable_substep_state_correction=True` (the helpers carry `next_edge_after`). |
 
 ## Sources
