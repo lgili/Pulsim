@@ -159,7 +159,7 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | diodes/diode_clamp_overvoltage.yaml | 0.00565 | 0.00565 | 0.00565 | 0 | 6.01e-12 |
 | diodes/diode_half_wave_rl_load.yaml | 0.0186 | 0.000586 | 0.000555 | 1.58e-05 | 6.92e-06 |
 | diodes/diode_rectifier.yaml | 0.0139 | 0.00157 | 0.00133 | 0.000183 | 1.26e-05 |
-| diodes/half_wave_rectifier_sine.yaml | 0.000393 | 4.04e-05 | 4.12e-05 | 2.36e-05 | 4.6e-06 |
+| diodes/half_wave_rectifier_sine.yaml | 0.000393 | 4.04e-05 | 4.11e-05 | 2.36e-05 | 4.6e-06 |
 | diodes/voltage_doubler.yaml | 0.000222 | 3e-05 | 3.03e-05 | 5.06e-06 | 6.01e-07 |
 | linear/bridge_resistive_pure.yaml | 0 | 0 | 0 | 0 | 1.33e-13 |
 | linear/capacitor_natural_discharge.yaml | 0.000798 | 7.52e-07 | 7.52e-07 | 5.63e-06 | 6.11e-07 |
