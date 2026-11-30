@@ -873,6 +873,7 @@ inline py::dict mode_shadow_dict(const pulsim::dsed::ModeShadowReport& r,
     d["ties"] = r.ties;
     d["widenings"] = r.widenings;
     d["leak_pins"] = r.leak_pins;
+    d["gauge_released"] = r.gauge_released;
     d["pin_judgements"] = r.pin_judgements;
     d["unfixed"] = r.unfixed;
     d["capped"] = r.capped;
@@ -1334,6 +1335,7 @@ void init_module(py::module_& m) {
                 d["ties"] = out.ties;
                 d["widenings"] = out.widenings;
                 d["leak_pins"] = out.leak_pins;
+                d["gauge_released"] = out.gauge_released;
                 d["pin_judgements"] = out.pin_judgements;
                 d["unfixed"] = out.unfixed;
                 d["capped"] = out.capped;
