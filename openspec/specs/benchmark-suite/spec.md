@@ -288,21 +288,27 @@ The benchmark and validation suite SHALL assert component-level electrothermal o
 - **THEN** deterministic parser diagnostics are emitted and the run fails as expected
 
 ### Requirement: Published-Values Validation Type
-The benchmark suite SHALL support a `published` validation type that compares measured KPIs against numerical values quoted from a peer-reviewed textbook or published paper, with a per-key tolerance.
+The benchmark suite SHALL support a `published` validation type that compares measured KPIs against numerical values quoted from a peer-reviewed textbook or published paper, with one `tolerance_pct` for the case. Each value SHALL name its metric (`mean`, `rms` or `ripple_pkpk`), its observable column and its number, measured over the validation window (`start_time`); the case SHALL carry a `source`. The runner SHALL refuse a case with no `source`, no values, an unknown metric, a missing observable column or a zero value (a zero has no percent error).
 
 #### Scenario: Erickson buck steady-state matches printed values
-- **GIVEN** the Erickson CCM buck (24 V, D = 0.5, 50 kHz, 47 uH, 100 uF, 5 ohm) declares `validation: { type: published, values: { v_out: 12.0, delta_il_pp: 2.553, delta_vc_pp: 0.0638 }, tolerance_pct: 2 }` (peak-to-peak ripples from dI = (Vg - V) D Ts / L and dV = dI / (8 f C))
-- **WHEN** the runner executes the benchmark and extracts the corresponding KPIs
+- **GIVEN** the Erickson CCM buck (24 V, D = 0.5, 50 kHz, 47 uH, 100 uF, 5 ohm; `textbook_erickson_buck_ccm_r5`) declares `validation: { type: published, source: ..., tolerance_pct: 2, start_time: 9.9e-3, values: { v_out: {metric: mean, observable: V(out), value: 12.0}, delta_il: {metric: ripple_pkpk, observable: I(L1), value: 2.5532}, delta_vc: {metric: ripple_pkpk, observable: V(out), value: 0.06383} } }` (peak-to-peak ripples from dI = (Vg - V) D Ts / L and dV = dI Ts / (8 C))
+- **WHEN** the runner executes the benchmark and measures each value's metric on its observable over the window
 - **THEN** each measured value is within ±2 % of the declared value
-- **AND** the per-key error is surfaced in results JSON as `published__v_out_err_pct`, etc.
+- **AND** the measured value and the per-key error are surfaced in results JSON as `published__v_out` and `published__v_out_err_pct`, etc.
+
+#### Scenario: A value without metric and observable is refused
+- **GIVEN** a `published` case whose value is a bare number, or that has no `source`
+- **WHEN** the runner validates it
+- **THEN** the runner marks the case failed with a `published validation error` message (a missing `source`, no values, an unknown metric and a missing observable are named in it)
 
 ### Requirement: Textbook Citation Inline Documentation
-Every benchmark using the `published` validation type SHALL include an inline comment block citing the exact source (textbook title, edition, section, equation/figure number) so readers can verify the reference independently.
+Every benchmark using the `published` validation type SHALL include an inline comment block citing the source (authors, title, edition, year and chapter) and writing out every formula with the operating point's numbers substituted, so readers can verify the reference independently. A section, equation or figure number SHALL be quoted only when it has been checked in the book itself; none is invented to fill the block.
 
 #### Scenario: Textbook benchmark includes citation block
 - **GIVEN** a benchmark YAML with `validation: type: published`
 - **WHEN** a reader opens the YAML
-- **THEN** the YAML's header comment names the textbook, edition year, section number, and the specific equation or figure being reproduced
+- **THEN** the YAML's header comment names the authors, the textbook, the edition, its year and the chapter, and evaluates each published value's formula at the case's operating point
+- **AND** a section, equation or figure number appears only if checked in the book
 
 ### Requirement: Textbook Cases Against an Independent Truth
 Each textbook reference case SHALL be checked twice: its independent truth (closed form or mpmath orbit, never a simulator number) against the published formula within the published tolerance, and every engine that admits the circuit, run through explicit options, against that truth within a tolerance its method explains.
@@ -333,10 +339,14 @@ The benchmark suite SHALL include a benchmark running at ≥ 1 MHz switching fre
 - **THEN** the steady-state V(out) matches `V_in · duty` to within 1 %
 
 ### Requirement: Many-Device Scalability
-The benchmark suite SHALL include a benchmark with ≥ 30 simultaneously-active PWL switches and validate that the simulation completes and produces a deterministic output.
+The benchmark suite SHALL include a case with ≥ 30 simultaneously-active PWL switches and validate that the simulation completes, matches an exact identity and produces a deterministic output. The case is the pytest `test_mmc_8cell_chain_mean_current_and_determinism` (`python/tests/test_long_simulation_stress.py`). Its cost is not asserted (wall-clock assertions are banned in the test suite): the scaling of the per-step cost with the device count is a recorded measurement.
 
 #### Scenario: MMC 8-cell chain runs to completion
-- **WHEN** running `mmc_8cell_chain` (8 H-bridge cells, 32 switches)
-- **THEN** the simulation finishes within the manifest's documented runtime budget
-- **AND** the captured baseline reproduces bit-for-bit on a second run
+- **WHEN** the 8-cell cascaded H-bridge chain (32 switches, RL load) runs 20 ms on each engine of the test
+- **THEN** the mean load current matches the exact linear identity N·V·(D_B − D_A) / (R + 2·N·R_on) within the RL settling term (plus the engine's tolerance on the variable-step engines)
+- **AND** a second run reproduces the states and the times bit-for-bit
+
+#### Scenario: Per-step cost against device count is measured, not asserted
+- **WHEN** `openspec/changes/archive/2026-11-30-add-long-simulation-stress/probes/mmc_scaling.py` runs the chain from 2 to 32 cells (8 to 128 switches)
+- **THEN** its table of time per accepted step and log-log slopes is recorded in that change's `FINDINGS.md` ("Task 4.3"), every slope below 2, with no claim past the measured range
 

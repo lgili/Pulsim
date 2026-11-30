@@ -520,6 +520,9 @@ def test_published_validation_checks_each_declared_value(tmp_path):
             br.validate_published(times, series, {**val, **broken})
     with pytest.raises(ValueError, match="unknown metric"):
         br.validate_published(times, series, {**val, "values": {"x": {"metric": "peak", "observable": "V(out)", "value": 1}}})
+    # benchmark-suite spec: a bare number (no metric / observable) is refused
+    with pytest.raises(TypeError):
+        br.validate_published(times, series, {**val, "values": {"v_out": 12.0}})
 
     # the two KPI helpers are time-weighted: a grid clustered at one end does not bias them
     t = [0.0, 1.0, 1.001, 1.002, 2.0]
