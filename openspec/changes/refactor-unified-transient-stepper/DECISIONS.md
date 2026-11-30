@@ -1393,3 +1393,17 @@ says where the implementation departs from them or what it settled.
     runner job is struck: the equality proof is the stored-baseline
     identity (`trbdf2_identity.py` 380/380, `pwl_identity.py` 399/399),
     run locally, and CI keeps the counter gate and the golden suites.
+
+35. **Owner's decisions on the open boxes (the owner, 2026-11-30).**
+    - **0.1 not doing.** A precondition ("merged first"). Every slice ran
+      on the integration tree against a recorded base instead (entries 2
+      and 21); waiting for the other changes to merge would prove nothing
+      the identity gates did not.
+    - **8.5 remainder not doing.** `docs/mental-model.md` and the AI
+      guide's engine section: the refactor changed nothing a user sees.
+      `docs/solvers.md` ("For developers: where the stepper lives") and the
+      CHANGELOG entry stay the record (task 6.6).
+    - **11.3 not doing.** Its "four recorded-only fields" are named neither
+      in the proposal nor in the design, and its line reference
+      (`__init__.py:2391-2415`) is stale; the task cannot be checked as
+      written.

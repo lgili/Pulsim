@@ -778,3 +778,10 @@ The open questions of `design.md` had no answer and none was marked
     shows it (no switch). Not verified: whether the opaque gate's learned
     period and pulse caps (`events::SampledGate`, not in the snapshot)
     cause the round-off drift.
+
+
+24. **~175 accepted steps per C_oss turn-on on Newton circuits accepted
+    for this release (the owner, 2026-11-30).** Entry 23 measured it and refuted the
+    stage-filter option; the cost is documented, not fixed, in this
+    release. Fitting the mode and booking its energy through the loss
+    tracker (option 2 of the handoff) stays open for a later release.

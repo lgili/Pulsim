@@ -8,7 +8,7 @@ full suite plus the per-step hash test added in 0.2); "matrix" = the
 conformance test of `add-engine-conformance-matrix`.
 
 ## 0. Preconditions and baseline
-- [ ] 0.1 `add-engine-conformance-matrix` merged (it is); record its schedule × engine and feature × engine cells
+- [ ] 0.1 (not doing: the conformance test `test_engine_conformance.py` asserts every cell and is the record of the matrix cells, DECISIONS 20) `add-engine-conformance-matrix` merged (it is); record its schedule × engine and feature × engine cells
 - [x] 0.2 Record for the buck, the synchronous buck with dead time, the three-phase VSI and one closed-loop buck: fixed-engine state hash, TR-BDF2 `n_accept` / `n_reject` / `n_gate_events` / `n_ctrl_ticks` / `n_diode_events`, DSED event count, ns/step (audit rows 1, 2, 16–18) — STRUCK 2026-11-29 (DECISIONS 19): the golden recording is replaced by the identity tools `benchmarks/tools/pwl_identity.py` / `trbdf2_identity.py` and the exact bit-identity probe
 - [x] 0.3 Analytic edge counts for those circuits (edges per period × periods) written into the test as constants — `test_gate_event_counts.py` (PWM buck, pwl and trbdf2; DECISIONS 17)
 

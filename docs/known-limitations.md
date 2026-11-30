@@ -131,6 +131,10 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   edge's energy at dt 1e-8). With `discontinuity_restart=True` it is a
   `capacitor_loop` record booked to the switch as `E_impulse` (within
   2e-4 of E_oss); see [Losses and thermal](losses-and-thermal.md).
+* **TR-BDF2, C_oss turn-on on a Newton circuit, cost**: the step resolves
+  the discharge mode (tau about 1 ps at 1 mOhm, 1 nF) instead of stepping
+  over it: about 175 accepted steps per turn-on edge. Accepted as the
+  cost of this release.
 * **Restart rule, recorders** (finding F-Z-12): the in-loop feed and the
   stored-array pass agree bit for bit on every sample-type output (kept
   rows, `min` / `max` and their times) and on the event rows. The

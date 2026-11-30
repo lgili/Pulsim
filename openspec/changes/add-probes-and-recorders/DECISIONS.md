@@ -1034,3 +1034,10 @@ Not implemented in this pass.
   Each reads an unweighted mean of a variable-step trace: converting them
   (to `.avg()` or `np.asarray(...)` where a sample mean is meant) is the
   rest of 9.2.
+
+
+## 30. `Recorder(keep='times', land=...)` default (the owner, 2026-11-30)
+The default stays `land=False` on the integration branch (entry 29: a
+default `True` adds steps to every existing `keep='times'` trbdf2 run).
+Flipping it to the design's `True` is a release-branch item, with the
+other number-moving default flips.
