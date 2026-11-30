@@ -321,3 +321,25 @@ def test_flyback_secondary_reaches_two_nets_and_returns_to_ground():
     assert -1 in {a.node for a in anchors}           # the secondary return
     for a in anchors:
         assert _on_any((a.x, a.y), [p for n, p in nets if n == a.node])
+
+
+def test_flyback_polarity_dots_sit_on_each_windings_dotted_terminal(tmp_path):
+    """add_inductor_coupling dots each inductor's FIRST node (measured: with
+    the primary charging, v(first) - v(second) of the secondary is +7.5 V
+    for either winding order). The fixture's secondary is Ls(gnd, vsec), so
+    its dot is at the ground end (bottom) and the primary's at vin (top):
+    flyback polarity, drawn from the terminal, not from the position."""
+    import xml.etree.ElementTree as ET
+    b = _fixtures()["flyback"]()
+    layout = template_layout(b, recognize(b))
+    out = sch.render_layout(layout, tmp_path / "fb.svg")
+    dots = {c.get("data-component"): (float(c.get("cx")), float(c.get("cy")))
+            for c in ET.parse(out).iter("{http://www.w3.org/2000/svg}circle")
+            if c.get("class") == "polarity-dot"}
+    assert set(dots) == {"Lp", "Ls"}
+    for name, (_dx, dy) in dots.items():
+        anchors = sorted(layout.components[name].terminal_anchors, key=lambda a: a.index)
+        d0, d1 = abs(dy - anchors[0].y), abs(dy - anchors[1].y)
+        assert d0 < d1, (name, dy, anchors)
+    assert dots["Ls"][1] > layout.components["Ls"].y     # bottom: the gnd end
+    assert dots["Lp"][1] < layout.components["Lp"].y     # top: the vin end
