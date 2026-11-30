@@ -260,7 +260,7 @@ public:
     /// Task 3.1: also take the fixed engine's right limits (StepHooks::
     /// on_right_limit) on the feed's own hooks. Row: t, x_left, mask_left
     /// bits, x_right, mask_right bits (1 + 2·(w + nb) reals). `cap` rows are
-    /// reserved here; past it the vector grows geometrically in the event
+    /// reserved at the first event (its width known then); past it the vector grows geometrically in the event
     /// hook (once per event, never per step).
     void take_right_limits(Size cap) {
         rl_rows_.clear();

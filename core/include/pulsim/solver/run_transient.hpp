@@ -2045,7 +2045,8 @@ inline SimulationResult run_transient(
         const bool hook_mask = hook_step || hook_event;
         // probes 3.1: right limits on the default path (right_limit_feed)
         const bool hook_rl = hook_event && hooks->has_right_limit() && !restart_rule &&
-                             !nl_refresh_effective && !b_extra_fn && lt == nullptr;
+                             !nl_refresh_effective && !b_extra_fn && lt == nullptr &&
+                             lines == nullptr;
         // probes 0b.10: run-invariant flags, not the listener lists, per
         // step; each step starts from the previous one's committed end
         // (x_prev = x, mask_start = its stamp), so every step but the first
@@ -6727,8 +6728,8 @@ inline SimulationResult run_transient(
         // from x_prev, so the event is taken at t_prev: event_right_limit's
         // solve (states held at x_prev, the new stamp, the sources on the
         // post side of a jump inside the step) with its histories put at
-        // x_prev and back. Linear modes with no b_extra_fn / loss part only
-        // (hook_rl); everything it touches is restored. Out of line.
+        // x_prev and back. Linear modes with no b_extra_fn / loss / line part
+        // only (hook_rl); everything it touches is restored. Out of line.
         auto right_limit_feed = [&](Real t_prev, Real t) PULSIM_STEP_DRIVER {
             if (!mask_start_known) return;
             // a jump the read at t sees and the one at t_prev did not; its
@@ -6753,7 +6754,11 @@ inline SimulationResult run_transient(
             rl_src_at = std::numeric_limits<Real>::quiet_NaN();
             history.restore(rlf_hist);
             if (has_diodes) rs_bits = rlf_bits;
-            if (ok == 1) hooks->right_limit(t_prev, x_prev, mask_start, rlf_x, rlf_m);
+            // a row only where the solve held the mode the step ran under (a
+            // diode that hold_mode turned back at x_prev keeps its bracket)
+            if (ok == 1 && rlf_m == stamped_mask) {
+                hooks->right_limit(t_prev, x_prev, mask_start, rlf_x, rlf_m);
+            }
         };
         auto step_record = [&](Size /*k*/) PULSIM_STEP_PHASE {
             const Real t = t_step;

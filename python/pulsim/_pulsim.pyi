@@ -4626,6 +4626,10 @@ class _LoopFeed:
         """
     def result(self, k: int) -> dict[typing.Any, typing.Any]:
         ...
+    def right_limits(self) -> numpy.typing.NDArray[numpy.float64]:
+        """
+        Rows t, x_left, mask_left, x_right, mask_right (take_right_limits).
+        """
     def save(self) -> list[float]:
         """
         The feed's run state (snapshot field 18).
@@ -4637,6 +4641,10 @@ class _LoopFeed:
     def stream_to(self, k: int, ring: LiveRingHandle) -> None:
         """
         Push recorder k's kept rows into a LiveRingHandle while the run goes.
+        """
+    def take_right_limits(self, reserve: int) -> None:
+        """
+        Task 3.1: also take the fixed engine's right limits (before arm()).
         """
     @property
     def armed(self) -> bool:

@@ -125,11 +125,14 @@ With `simulate(recorders=[pulsim.Recorder(...)])`:
   limit at `t`. `'within_dt'` rows are brackets: the right side is the end
   of the first step solved under the new mask, at `t_right` (the fixed
   engine where its right-limit solve does not apply: a nonlinear mode, a
-  `b_extra_fn`, device losses). A stored step whose mask
+  `b_extra_fn`, device losses, transmission lines, or a solve that did not
+  hold the step's mask). A stored step whose mask
   changed with no reported event (a restart-rule line through a point
   where nothing jumps) is a bracket over that step. On the fixed engine a
-  PWM / pulse source edge that changes no mask has a row; on trbdf2 it
-  has none. An instant can carry two rows (a restart's jump and the commutation there). Under `store_every > 1` the rows added from stored masks span a stored interval. Runs that do not ask pay nothing: no feed
+  PWM / pulse source edge that changes no mask has a row where the solve
+  applies (no row otherwise); on trbdf2 it has none. Only `res.events`
+  holds these right limits: a probe recorder's own event rows stay
+  brackets on the fixed engine. An instant can carry two rows (a restart's jump and the commutation there). Under `store_every > 1` the rows added from stored masks span a stored interval. Runs that do not ask pay nothing: no feed
   is attached. A pwl / trbdf2 route that cannot be fed in the loop is
   refused (`UnsupportedError`, feature `event_rows`).
 
