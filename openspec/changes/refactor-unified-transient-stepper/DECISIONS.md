@@ -1413,10 +1413,23 @@ says where the implementation departs from them or what it settled.
     between the end of `commit` and `on_step` but the slot, so every hook
     keeps its arguments and order. pwl's twin still waits for S5 (entry
     31). What stays inside the attempt is unchanged: a diode crossing
-    located in `tb_after` and the commit's own diode landing (entry 31,
-    "by necessity"). Test: `core/tests/step/test_stepper.cpp` "the
-    end-of-landing slot runs between commit and on_step". Gates:
-    `.scratch/slot/summary.txt` of the line (numbers in the task note).
+    located in `tb_after` and the diode landing `tb_after` commits
+    (entry 31, "by necessity"). Test: `core/tests/step/test_stepper.cpp` "the
+    end-of-landing slot runs between commit and on_step". Identity vs an
+    LTO base built from 623c7634's own tree: pwl 388/388, TR-BDF2 380/380
+    (modes default / lcp / shadow), exact 36/36 on both profiles, rows
+    8/8, exact call dumps 513/513, every `simulate()` of nine TR-BDF2
+    hook / tick / loss / snapshot test files 321/323 (the two are a
+    threaded `sweep`'s call order: the base differs from itself there).
+    Cost (instructions per accepted step, LTO, 11 rounds, tip built in
+    the base's directory layout; a tip built in the worktree showed
+    +0.11 % on buck_pwl from the paths alone): buck_pwl −0.010 % (control
+    +0.007 %, range −0.026 … +0.033 %); buck_trbdf2 +0.092 % (range
+    +0.063 … +0.154 %; control +0.016 %, range −0.023 … +0.088 %): above
+    the control's spread by about 9 instructions per step, not yet
+    explained (the slot re-tests `commutated`; the frame is now
+    default-built then assigned). Open: find and remove that cost
+    before landing.
 
 36. **Tasks 15.1 / 15.2 / 15.3 and event-queue 11.1 / 11.2 after the end
     slot (2026-11-30): not identity slices; not built.** Confirmed by
@@ -1432,8 +1445,8 @@ says where the implementation departs from them or what it settled.
     gate-landing sites are one code shape (cascade on `mask_at(t_gates)`,
     `mode_site`, `restart_after_gate_event`) with different `t_gates`,
     probe step, message and `commit` flag; the initial and diode sites
-    are not (a failed probe stops instead of throwing; landing probes on
-    `mask_at(t)`).
+    are not (the initial site stops on a failed probe instead of
+    throwing; the diode sites probe on `mask_at(t)`).
     (b) "Once per instant on every strategy" needs the pwl twin of the
     slot (S5, not scheduled, entry 33) and the exact engine's scheduler
     (`dsed/*`, another line's files).
