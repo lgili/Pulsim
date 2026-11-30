@@ -6,6 +6,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed: `mode_selection='lcp'` on `engine='trbdf2'` decides each instant once
+Under `'lcp'` a diode that sits exactly at its boundary (voltage and current
+both zero, e.g. a boost's diode at a zero start) is decided from the step that
+follows, and a diode landing is probed at the resolution the diode-event path
+already uses; a second site at the same instant reuses the first answer
+(`diagnostics['mode_selection']['cached_sites']`). Numbers that moved
+(`'lcp'` only; the default and `'shadow'` are unchanged): boost 50 / 500 Ω
+180 / 359 commutations → 179 / 358 (the default's and the exact engine's);
+the single-phase bridges' end values within 1e-6 V of before, their turn-ons
+now decided at the landing, within 2e-8 s (the instant's resolution) of the exact
+engine's instants (1.7e-9 s at 0.1537 s).
+Reference-harness `'lcp'` cells: commutations back_to_back_diodes_sine 6 → 5,
+boost_classic and textbook_erickson_boost_ccm 43 → 42, two_phase_interleaved_boost
+93 → 92 (each now the default's count), psfb_full_bridge_zvs 33 → 32 (default 31);
+end states of five boost-family cells moved by at most 4.1e-8 relative; 27 other
+cells changed only factor-cache counters.
+Stepper DECISIONS 39.
+
 ### Deprecated: `integrator='rk45'` / `'bdf2'` on the exact engine
 `simulate(engine='exact'|'dsed', integrator='rk45'|'bdf2')` now emits a
 `DeprecationWarning`; both values are removed in the next release. Leave

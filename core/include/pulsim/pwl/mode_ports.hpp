@@ -546,7 +546,7 @@ template <class MaskOf>
     const DiodeEventState& diodes, MaskOf&& mask_of, const std::vector<char>& prev_on,
     const Vector& x0, Real for_dt, Real h_site, const Vector& b_extra,
     DenseMatrix& Z, Vector& u, Vector& xj, std::vector<char>& coords,
-    const Vector* x_site = nullptr) {
+    const Vector* x_site = nullptr, const Vector* b_next = nullptr) {
     coords.assign(prev_on.size(), 0);
     for (std::size_t j = 0; j < prev_on.size(); ++j) {
         coords[j] = ports.ideal(j) ? 0 : prev_on[j];
@@ -554,8 +554,24 @@ template <class MaskOf>
     }
     const auto mask0 = mask_of(coords);
     const auto sc = ports.scale(x0);
-    bool have_site = false;
-    auto port_at = [&](Real, DenseMatrix& Zp, Vector& up) {
+    bool have_site = false, have_next = false;
+    DenseMatrix Zn;   // the next step's port (tie passes only: no allocation otherwise)
+    Vector un;
+    auto port_at = [&](Real h, DenseMatrix& Zp, Vector& up) {
+        // stepper DECISIONS 39: a tie pass (h > h_site) is posed on the next
+        // step itself when the caller gives its b_extra (trbdf2 'lcp'): the
+        // tied gaps then carry the step's first-order terms, the mode the
+        // step's crossing test accepts. Without it every pass is the site's
+        // own (Z, u) (F2: pwl's site step is its horizon).
+        if (b_next && h > h_site) {
+            if (!have_next) {
+                ports.site(mask0, h_site, *b_next, Zn, un, nullptr);
+                have_next = true;
+            }
+            Zp = Zn;
+            up = un;
+            return;
+        }
         if (!have_site) {
             ports.site(mask0, for_dt, b_extra, Z, u, x_site);
             have_site = true;

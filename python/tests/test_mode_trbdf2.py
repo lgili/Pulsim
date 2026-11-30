@@ -161,3 +161,37 @@ def test_coincident_gate_edge_and_diode_turn_off_agree_with_the_exact_engine(mod
         assert ms["inconsistent"] == 0
         # one LCP per instant: two event instants per period (turn-off edge; turn-on + diode)
         assert ms["lcps"] <= 2 * n
+
+
+def test_lcp_tie_at_a_zero_start_takes_the_exact_engines_mode():
+    """stepper DECISIONS 39: at t = 0 the boost's diode has v = i = 0, a tie (OFF and ON are both
+    complementary on the probe). Under 'lcp' the tie is re-posed on the next step, where the switch's
+    drop forward-biases the diode: ON, the exact engine's mode, decided at one site. Before: OFF,
+    then three diode events at t = 0 until the chatter guard gave up."""
+    make = {c[0]: c for c in LCP_LIST}["boost_50"][1]
+    b, fn = make()
+    ex = p.simulate(b, t_end=2 * T, engine="exact", switch_fn=fn)
+    b, fn = make()
+    r = _run(b, 2 * T, fn, mode_selection="lcp")
+    # first interval: the switch and the diode both conduct, on both engines
+    assert np.ravel(ex.switch_states[1]).all() and np.ravel(r.switch_states[1]).all()
+    ms = _one_lcp(r)
+    assert ms["ties"] == 0 and ms["cached_sites"] == 0
+
+
+@pytest.mark.parametrize("fam", ["bridge1_vf0", "bridge1_vf07"])
+def test_lcp_bridge_turn_ons_are_decided_once_at_the_exact_engines_instants(fam):
+    """stepper DECISIONS 39: a landing short of a turn-on by less than the instant's resolution
+    (dt_floor = max(h_min, 1e-4 h), within which the diode-event path carries a crossing as at t) is
+    probed at that resolution, so the turn-on is decided at the landing: no later site at the same t
+    (cached_sites 0). Before: the landing kept the old mode and a diode event at the same t turned
+    the pair on (bridge1_vf07 at 0.1537 s); with the instant record but without the landing's
+    resolution probe this read cached_sites 6, mask_cycles 2."""
+    ex = p.simulate(B.FAMILIES[fam].builder(0.0), t_end=0.2, engine="exact")
+    r = _run(B.FAMILIES[fam].builder(0.0), 0.2, mode_selection="lcp")
+    assert r.diagnostics["mode_selection"]["cached_sites"] == 0
+    t_on = np.array([t for t, k in zip(ex.event_times, ex.event_types) if k == 1 and t > 0.05])
+    t_ev = np.array([e.t_estimated for e in r.commutation_events])
+    assert len(t_on) >= 10
+    # each exact turn-on has an 'lcp' event within the resolution of its step (2e-8 s at h = 2e-4 s)
+    assert max(np.min(np.abs(t_ev - t)) for t in t_on) <= 2e-8
