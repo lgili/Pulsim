@@ -1393,19 +1393,25 @@ F16. **Gauge islands, follow-up: cost of the first line, uneven bounds, readers 
     scan interval. That is the same miss class as any predicate; what a gauge mode
     lacks is F-X-5's no-crossing certificate, which needs a predicate affine in the
     state (its `affine()` gate: a centred boundary predicate is not, so the scan
-    alone decides, as for an ideal diode inside its band; a wrong certificate could
+    alone decides, as for an ideal diode inside its band — `affine()` is tested at
+    one point and can pass where x0 and the probes share a piece; a wrong certificate could
     only skip a halving, never remove an event the scan finds). Not built: per-pair
     certificates.
     Readers of the recovery rows (pinned, not centred) and what each does now:
-    recorder closed-form segment integrals: a probe whose node weights over an
-    island do not sum to zero takes the recorder's line through the stored centred
-    samples, named in `recorder_closed_form['why']` (single-phase bridge, window
+    recorder closed-form segment integrals: a probe with a reading whose node
+    weights over an island do not sum to zero (`v(p)`, not `v(p, n)`; a probe
+    written `v(p) - v(n)` has two such readings and also takes the line: the closed
+    form lost, never a wrong value) takes the recorder's line through the stored
+    centred samples, named in `recorder_closed_form['why']` when it is the run's
+    first line reason (single-phase bridge, window
     inside an OFF interval: ∫v(p) was 0.0 = the pinned node; now 0.27658585780620,
     the samples' trapezoid; v(p, n) keeps its closed form); the C++ period map and
     the Python periodic_steady_state (exact) refuse a mode with a gauge island by
     name (its event Jacobian and observables read the pinned rows); the loss port
-    refuses an observable reading an island's potential (losses read currents and
-    differences: not expected); `sensitivities=` refuses a mode with a gauge island
+    reads (v, i) pairs only as products: a v across the boundary meets an
+    identically zero i (OFF, g_off = 0), so it runs; any other pair reading the
+    island is refused by device name (the first build refused the boundary diode's
+    pair too — fresh-context review; tested); `sensitivities=` refuses a mode with a gauge island
     (its rows were fitted on node_pair_voltage, which is piecewise affine there).
     Size-only readers, left: the output-defer gap test and the tolerance scales
     (port_scale, node_pair_voltage_scale / _forced) read the pinned rows; the

@@ -246,3 +246,28 @@ def test_sensitivities_of_a_gauge_mode_are_refused_by_name():
         warnings.simplefilter("ignore")
         with pytest.raises(p.UnsupportedError, match="gauge island"):
             p.simulate(b, t_end=3e-4, engine="dsed", switch_fn=fn, sensitivities=["R.R"])
+
+
+def test_loss_port_runs_across_a_gauge_mode():
+    # review F16: a boundary diode's voltage reads the island's potential, but its current is
+    # identically 0 in the gauge mode, so its v*i (the only way the loss port reads v) is 0
+    def tab():
+        return p.LossTable(v_axis=[0.0, 10.0], i_axis=[0.0, 1.0], tj_axis=[25.0],
+                           energy=np.zeros((2, 2, 1)))
+
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "vin", "gnd", 10.0)
+    b.add_switch("S", "vin", "a", 1e3, 1e-9)
+    b.add_resistor("Ra", "a", "gnd", 10.0)
+    for n, a, k in (("D1", "a", "p"), ("D3", "gnd", "p"), ("D2", "n", "a"), ("D4", "n", "gnd")):
+        b.add_diode(n, a, k, g_off=0.0, form="branch", R_on=R_ON)
+    b.add_capacitor("C", "p", "n", 1e-6)
+    b.add_resistor("R", "p", "n", 100.0)
+    b.set_device_losses("D1", Tj=25.0, E_on=tab(), E_off=tab())
+    fn = p.make_pwm_switch_fn(1e4, 0.5, b.switch_index_of("S"), b.graph.num_switches, 0.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=3e-4, engine="dsed", switch_fn=fn)
+    assert r.diagnostics["gauge_nodes"]
+    (d1,) = [x for x in r._device_losses if x.device == "D1"]
+    assert np.isfinite(d1.E_cond_electrical) and d1.E_cond_electrical > 0
