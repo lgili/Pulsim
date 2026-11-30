@@ -1484,7 +1484,26 @@ private:
     /// eighth of the fastest under-damped period) so a double crossing
     /// is not skipped, and the root is located on the time bracket
     /// (locate_root_bracket). The event state is left in `x_evt_`.
+    /// D10 (DECISIONS F17): a mode with a gauge island scans in its own out-of-line
+    /// instantiation (Gauge: per-pair certificates); every other step runs the
+    /// instantiation without that code, so it pays one test per step.
     [[nodiscard]] std::optional<PredicateEvent> locate_event_exact_(
+        Real t0, const Vector& x0, Real h, const Vector& x1,
+        PEDResult<MaskT>& result)
+        requires HasExactStep<System> {
+        if constexpr (requires { system_.current_gauges(); })
+            if (gauge_capable_ && !system_.current_gauges().empty()) [[unlikely]]
+                return locate_event_gauge_(t0, x0, h, x1, result);
+        return locate_event_exact_impl_<false>(t0, x0, h, x1, result);
+    }
+    PULSIM_HOOKS_NOINLINE std::optional<PredicateEvent> locate_event_gauge_(
+        Real t0, const Vector& x0, Real h, const Vector& x1,
+        PEDResult<MaskT>& result)
+        requires HasExactStep<System> {
+        return locate_event_exact_impl_<true>(t0, x0, h, x1, result);
+    }
+    template <bool Gauge>
+    [[nodiscard]] std::optional<PredicateEvent> locate_event_exact_impl_(
         Real t0, const Vector& x0, Real h, const Vector& x1,
         PEDResult<MaskT>& result)
         requires HasExactStep<System> {
@@ -1599,8 +1618,15 @@ private:
             const auto certified = [&](Real a, Real g_a, Real b, Real g_b) {
                 const Real tau = a - t0, d = b - a;
                 Real e = Real{0};
-                for (Eigen::Index k = 0; k < scan_aq_.size(); ++k)
-                    e += scan_chord_(*cert, k, scan_aq_[k], tau, d);
+                for (Eigen::Index k = 0; k < scan_aq_.size(); ++k) {
+                    const std::complex<Real> lam = cert->lambda[k];
+                    const Real re = lam.real();
+                    Real c = d * d / Real{8};
+                    if (re > Real{0}) c *= std::exp(re * d);
+                    const Real r2 = std::norm(lam);
+                    if (re <= Real{0} && r2 > Real{0}) c = std::min(c, Real{2} / r2);
+                    e += (tau > Real{0} ? scan_aq_[k] * std::exp(re * tau) : scan_aq_[k]) * c;
+                }
                 return std::min(std::abs(g_a), std::abs(g_b)) > e;
             };
             Real ta0 = t0;
@@ -1620,14 +1646,11 @@ private:
             Real s0 = Real{-1}, v0 = Real{0};
             // D10 (DECISIONS F17): a gauge island's boundary diode reads the centred
             // potential, a min / max over the island's bounds, not affine in the state:
-            // its certificate is per bounding pair (gauge_pairs_clear_)
-            int gside = -2;
-            const auto gside_of = [&]() -> int {
-                if (gside == -2) gside = gauge_capable_ ? gauge_side_(*dio) : -1;
-                return gside;
-            };
+            // its certificate is per bounding pair (gauge_pairs_clear_). A step of a
+            // mode without islands runs the instantiation without it (locate_event_exact_).
+            const int gside = Gauge && dio ? gauge_side_(*dio) : -1;
             const auto clear = [&](Real a, Real g_a, Real b, Real g_b) {
-                return gside_of() >= 0
+                return gside >= 0
                     ? gauge_pairs_clear_(*cert, ip, gside, t0, x0, a, g_a, b, g_b, s, result)
                     : certified(a, g_a, b, g_b);
             };
@@ -1740,7 +1763,9 @@ private:
                            && !(static_cast<int>(ip) == last_fired_index_ && ta == last_fired_t_)) {
                     drift_out(false);
                 } else if (dio && ga * gb > Real{0} && static_cast<Real>(s) * ga > Real{0}
-                           && aq_of() && !clear(ta, ga, tb, gb) && (gside >= 0 || affine())
+                           && aq_of()
+                           && (Gauge ? !clear(ta, ga, tb, gb) && (gside >= 0 || affine())
+                                          : !certified(ta, ga, tb, gb) && affine())
                            && std::abs(ga) > bound_at(ta, xa())
                            && std::abs(gb) > bound_at(tb, x_at(k + 1))) {
                     // F-X-5: halve until each piece is certified or holds a significant
@@ -1752,7 +1777,8 @@ private:
                     st[static_cast<std::size_t>(sp++)] = Piece{ta, ga, tb, gb, 0};
                     while (sp > 0 && !root && budget-- > 0) {
                         const Piece v = st[static_cast<std::size_t>(--sp)];
-                        if (v.depth > 0 && clear(v.a, v.ga, v.b, v.gb)) continue;
+                        if (v.depth > 0 && (Gauge ? clear(v.a, v.ga, v.b, v.gb)
+                                                       : certified(v.a, v.ga, v.b, v.gb))) continue;
                         if (v.depth >= 40 || !(v.b - v.a > t_tol)) continue;
                         const Real m = Real{0.5} * (v.a + v.b);
                         const Real gm = g_at(m);
@@ -4318,3 +4344,4 @@ private:
 };
 
 }  // namespace pulsim::dsed
+
