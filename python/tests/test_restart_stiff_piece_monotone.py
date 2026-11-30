@@ -80,3 +80,41 @@ def test_a_rejected_retake_records_the_sdirk_stage_for_the_sensitivities():
     # rejected, no re-take alike: the located times' linearization and the difference's
     # round-off); 1e-4 leaves a 30x margin
     assert r.sens("out", "R.R")[-1] == pytest.approx(fd, rel=1e-4)
+
+
+def _ring(dt, w_dt0=10.0, kz=0.6, t_end=1e-3):
+    # the DCM buck with a node capacitance at sw: after the diode turns off, L and Cp
+    # ring at w = w_dt0 / 0.2 us; Rp = Z0 / kz damps it (zeta = kz / 2) and starts the
+    # ring with both v_sw and i_L off their equilibrium
+    w = w_dt0 / 2e-7
+    cp = 1.0 / (w * w * 47e-6)
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", VIN)
+    b.add_switch("S", "vin", "sw", G_ON, G_OFF)
+    b.add_diode("D", "gnd", "sw", G_ON, G_OFF)
+    b.add_capacitor("Cp", "sw", "gnd", cp, 0.0)
+    b.add_resistor("Rp", "sw", "gnd", np.sqrt(47e-6 / cp) / kz)
+    b.add_inductor("L", "sw", "out", 47e-6)
+    b.add_capacitor("C", "out", "gnd", 47e-6, 0.0)
+    b.add_resistor("R", "out", "gnd", 200.0)
+    k = b.switch_index_of("S")
+
+    def fn(t):
+        m = p.SwitchStateMask(b.graph.num_switches)
+        m.set(k, (t / 2e-5) % 1.0 < 0.49 - 1e-9)
+        return m
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return p.simulate(b, t_end=t_end, dt=dt, engine="pwl", switch_fn=fn,
+                          discontinuity_restart=True, enable_substep_state_correction=True)
+
+
+@pytest.mark.parametrize("dt", [1.9e-7, 2.1e-7])
+def test_an_under_resolved_ring_is_not_re_taken_into_a_worse_state(dt):
+    # w*h of the pieces after the turn-offs: 8-10. The ring passes the ratio test and
+    # reads a smaller backward-Euler error from the real-mode fit, but that fit does not
+    # predict the backward-Euler stage (a complex pair): 17 / 18 pieces were kept, with
+    # local errors against the closed form up to 1.71x SDIRK's. Now SDIRK's stage stands.
+    r = _ring(dt)
+    assert r.counters["stage2_retries"] > 0          # the ratio test still fires (30 / 38)
+    assert r.counters["restart_monotone_pieces"] == 0
