@@ -278,7 +278,10 @@ row, at the step end's own time. An event row is the run's own row without
 the grid: its left limit, the right limit in `res.right_limit_states`
 (`res.events` and the end-of-run diode-law check keep every event; that check
 reads the stored rows, so its peak normalisation reads the grid's). It
-composes with `dt` (the step cap) and with ticks; it is refused by name with
+composes with `dt` (the step cap) and with ticks. An explicit `dt` drops
+`output_rtol` before `dt_out` is read (the standing policy: an explicit `dt`
+keeps the step's own samples), so `dt` + `dt_out` + `output_rtol` is the run
+`dt` + `dt_out`, row for row. It is refused by name with
 `output_rtol` or `store_every` (each chooses the rows), `integrator='fixed'`,
 `resume_from`, sensitivities, a numeric segment, the junction temperature
 loop (its heat lands at each step's end), and a circuit that runs on

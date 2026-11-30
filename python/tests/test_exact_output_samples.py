@@ -180,3 +180,14 @@ def test_a_20khz_controller_over_1ms_ticks_at_its_instants_with_a_grid():
     assert _n(r0, "n_mode_events") == _n(r1, "n_mode_events")
     np.testing.assert_array_equal(np.asarray(r0.event_times), np.asarray(r1.event_times))
     np.testing.assert_array_equal(np.asarray(r0.states)[-1], np.asarray(r1.states)[-1])
+
+
+def test_dt_with_output_rtol_and_dt_out_is_dt_with_dt_out():
+    """An explicit dt drops output_rtol (the standing policy: an explicit dt keeps the step's
+    own samples, with or without dt_out), before dt_out reads it: dt + dt_out + output_rtol
+    is the run dt + dt_out, row for row, not a refusal."""
+    a = _run(5 * T, dt=T / 20, dt_out=T / 7)
+    b = _run(5 * T, dt=T / 20, dt_out=T / 7, output_rtol=1e-6)
+    np.testing.assert_array_equal(np.asarray(a.times), np.asarray(b.times))
+    np.testing.assert_array_equal(np.asarray(a.states), np.asarray(b.states))
+    assert len(a.times) > 5 * 7   # the grid is stored
