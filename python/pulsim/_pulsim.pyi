@@ -3825,7 +3825,7 @@ class CxxBlockChain:
         ...
     def add_first_order_lpf(self, tau: float, input_value: CxxInputRef, dt: CxxInputRef, output: str) -> None:
         ...
-    def add_flux_mras_observer(self, Rs: float, Ls: float, Lr: float, Lm: float, Rr: float = 0.0, voltage_model_hpf_omega: float = 5.0, Kp_mras: float = 50.0, Ki_mras: float = 1000.0, normalise_eps: bool = True, eps_norm_floor: float = 1e-06, *, v_alpha_channel: str, v_beta_channel: str, i_alpha_channel: str, i_beta_channel: str, omega_hat_channel: str, psi_adj_alpha_channel: str = '', psi_adj_beta_channel: str = '', psi_ref_alpha_channel: str = '', psi_ref_beta_channel: str = '') -> None:
+    def add_flux_mras_observer(self, Rs: float, Ls: float, Lr: float, Lm: float, Rr: float = 0.0, voltage_model_hpf_omega: float = 5.0, Kp_mras: float = 50.0, Ki_mras: float = 1000.0, normalise_eps: bool = True, eps_norm_floor: float = 1e-06, filter_adaptive_model: bool = False, *, v_alpha_channel: str, v_beta_channel: str, i_alpha_channel: str, i_beta_channel: str, omega_hat_channel: str, psi_adj_alpha_channel: str = '', psi_adj_beta_channel: str = '', psi_ref_alpha_channel: str = '', psi_ref_beta_channel: str = '') -> None:
         """
         IM Flux-MRAS Observer (Phase 2.3 C++ port). Reads (v_alpha, v_beta, i_alpha, i_beta) channels and writes omega_hat. Default normalise_eps=True activates the bootstrap-fixed cross-product.
         """
@@ -3885,7 +3885,7 @@ class CxxBlockChain:
         """
         Convenience: P = R·I² with single current input. Typical use is a MOSFET conduction loss (R = R_DS_ON, i = inductor branch current).
         """
-    def add_sliding_mode_observer(self, Rs: float, Ls: float, K_sl: float = 50.0, omega_lpf: float = 3141.592653589793, Kp_pll: float = 200.0, Ki_pll: float = 10000.0, f_init_hz: float = 50.0, epsilon: float = 0.5, low_speed_threshold: float = 0.05, *, v_alpha_channel: str, v_beta_channel: str, i_alpha_channel: str, i_beta_channel: str, theta_hat_channel: str, omega_hat_channel: str, e_alpha_hat_channel: str = '', e_beta_hat_channel: str = '', low_speed_flag_channel: str = '') -> None:
+    def add_sliding_mode_observer(self, Rs: float, Ls: float, K_sl: float = 50.0, omega_lpf: float = 3141.592653589793, Kp_pll: float = 200.0, Ki_pll: float = 10000.0, f_init_hz: float = 50.0, epsilon: float = 0.5, low_speed_threshold: float = 0.05, compensate_lpf_lag: bool = False, *, v_alpha_channel: str, v_beta_channel: str, i_alpha_channel: str, i_beta_channel: str, theta_hat_channel: str, omega_hat_channel: str, e_alpha_hat_channel: str = '', e_beta_hat_channel: str = '', low_speed_flag_channel: str = '') -> None:
         """
         PMSM Sliding-Mode Observer (Phase 2.3 C++ port). Reads (v_alpha, v_beta, i_alpha, i_beta) channels and writes (theta_hat, omega_hat, optional e_alpha/beta_hat + low_speed_flag).
         """

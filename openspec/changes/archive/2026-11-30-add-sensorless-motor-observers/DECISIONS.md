@@ -52,3 +52,6 @@
    adapter (`core/include/pulsim/observers/sensorless.hpp`) still locks
    180° off at negative speed and lacks the two new options (no C++ in
    this line; recorded in `docs/known-limitations.md`).
+   Closed later the same day (fix/core-small-items): the C++ adapter
+   carries the fix and both options as YAML keys, checked against the
+   Python blocks forward and reverse by `test_yaml_observer_parity.py`.

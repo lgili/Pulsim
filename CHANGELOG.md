@@ -6,6 +6,35 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: the YAML chain's sensorless observers carry the Python fixes
+
+- YAML `sliding_mode_observer` (C++ adapter): the angle output was about
+  178° off at any negative speed; it now adds π when the PLL frequency is
+  negative, as the Python `SlidingModeObserver` does. Outputs at positive
+  frequency are unchanged. New key `compensate_lpf_lag` (default false).
+- YAML `flux_mras_observer`: new key `filter_adaptive_model` (default
+  false: unchanged). Both adapters agree with the Python blocks to
+  round-off at positive and negative speed
+  (`python/tests/test_yaml_observer_parity.py`).
+
+### Changed: the first `res.i` of a PWL diode is about twice as fast
+
+The diode's commutation-rule check read the run's voltage envelope (a
+copy of every solved row) for every result; it is needed only at a
+commutation landing, which a pwl run without event-iteration breaches
+does not have, and is now computed only when the run has one. First
+`res.i('D1')` on a pwl buck: 10k rows 0.33 → 0.17 ms, 100k 2.98 →
+1.40 ms, 1M 31.2 → 13.2 ms. Every current, verdict and warning is
+unchanged (bit-identical arrays).
+
+### Removed: the unreachable C++ Jiles-Atherton chain block
+
+`core/include/pulsim/magnetics/hysteretic_inductor.hpp` (a forward-Euler
+`magnetics::JilesAthertonModel` whose only entry threw "removed") is
+deleted. `CxxBlockChain.add_hysteretic_inductor` still refuses by name
+with the same message; the in-loop device (`models/jiles_atherton.hpp`)
+is untouched.
+
 ### Fixed (numbers change): a start-up transient faster than the step no longer delays the first diode turn-off (`discontinuity_restart=True` + `enable_substep_state_correction=True`)
 
 - `three_phase_diode_rectifier` charges its capacitor from 0 V with τ = C/g_on = 0.1·dt. SDIRK's stage 2 turned the diode off by its own overshoot (R(−10) = −0.20), the backward-Euler re-take was 0.66 V short and kept it on, and the turn-off was located at 1.2044·dt (truth 0.6299·dt: `trbdf2` at `rtol=1e-10` and the closed form agree). The restart now reads one fast mode from the diode's signal at four stages (the start's right limit, stage 1, SDIRK held in stage 1's mode, the re-take): z, its amplitude, and backward Euler's own fast error E_b. When |E_b| is at least the margin it keeps (two-sided), the step is re-taken as uniform sub-steps (the restart's own pieces, located turn-offs cut inside them), at most 2^`max_dt_halvings` per step and counted in `result.counters["restart_substeps"]` (new). Located turn-off at dt, dt/2, dt/4: 1.2044 / 1.1321 / 1.0014 → 0.6293 / 0.6207 / 0.6208·dt₀ (truth 0.6299). A source charging a capacitor through a diode, against its closed form: τ = dt/10 0.6299 → located 1.2044 → 0.6293·dt, the first step's V 0.66 V → 0.11 V off; τ = dt/7.5 +1.18 → −5.5e-4·dt. Still open: at dt/2 and dt/4 the step after the sub-stepped one confirms a real turn-off and locates it on single SDIRK trials (z = −5 / −2.5), early by 0.0185 / 0.0366 of its dt; with τ = dt/30 the turn-off falls inside stage 1 of a step that starts with the diode off, which is not judged. With the rule off nothing changes.
@@ -21,9 +50,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `SlidingModeObserver`: the angle output was 180° off at negative speed
   (the back-EMF changes sign with the speed); it now adds π when the PLL
   frequency is negative. Outputs at positive frequency are unchanged.
-  New opt-in `compensate_lpf_lag` (default False: unchanged). Python
-  block only: the YAML chain's C++ adapter still has the defect
-  (`docs/known-limitations.md`).
+  New opt-in `compensate_lpf_lag` (default False: unchanged).
 - `FluxMRASObserver`: new opt-in `filter_adaptive_model` (default False:
   unchanged) puts the reference model's leaky-integrator filter on the
   adaptive flux too; at 10 % speed the showcase's estimate error goes

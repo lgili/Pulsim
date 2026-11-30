@@ -1,7 +1,7 @@
 """Regression coverage for `add-python-named-lookups` (v1.5).
 
 Each test below maps directly to a Scenario block in
-`openspec/changes/add-python-named-lookups/specs/python-bindings/spec.md`.
+`openspec/changes/archive/2026-11-30-add-python-named-lookups/specs/python-bindings/spec.md`.
 """
 from __future__ import annotations
 

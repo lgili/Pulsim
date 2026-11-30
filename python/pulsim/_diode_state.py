@@ -418,8 +418,9 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
     # 25 held samples) and v/v_env <= 0.17 (a source stepping 2.9 V
     # across V_th); that shoot-through sits at |i|/i_env ~ 950.
     n_nodes = int(getattr(getattr(builder, "graph", None), "num_nodes", 0))
+    # read only when the run has a landing (1.2 ms at 100k rows; pwl has none)
     v_env = float(np.abs(states[rest][:, :n_nodes]).max()) \
-        if n_nodes and rest.any() else 0.0
+        if n_nodes and rest.any() and landing.any() else 0.0
     engine = getattr(result, "engine_used", "?")
     try:
         ref = weakref.ref(result)

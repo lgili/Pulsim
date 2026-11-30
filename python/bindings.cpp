@@ -47,7 +47,6 @@
 #include "pulsim/motors/mechanical.hpp"
 #include "pulsim/integrators/dormand_prince5.hpp"
 #include "pulsim/integrators/radau_iia3.hpp"
-#include "pulsim/magnetics/hysteretic_inductor.hpp"
 #include "pulsim/motors/motor_adapters.hpp"
 #include "pulsim/observers/sensorless.hpp"
 #include "pulsim/solver/bdf1.hpp"
@@ -7058,28 +7057,21 @@ void init_module(py::module_& m) {
 
         // ---- Magnetics (Phase 2.2 / C++ port) ----
         .def("add_hysteretic_inductor",
-            [](BlockChain& self,
-                Real Ms, Real a, Real alpha, Real c, Real k,
-                int N_turns, Real l_m, Real A_core,
-                Index inductor_branch_var_idx,
-                Index bemf_source_idx,
-                std::string M_channel,
-                std::string B_channel,
-                std::string H_channel,
-                std::string vm_channel) {
-                pulsim::magnetics::JilesAthertonParams params;
-                params.Ms = Ms;
-                params.a = a;
-                params.alpha = alpha;
-                params.c = c;
-                params.k = k;
-                pulsim::magnetics::add_hysteretic_inductor_to_chain(
-                    self, params, N_turns, l_m, A_core,
-                    inductor_branch_var_idx, bemf_source_idx,
-                    std::move(M_channel),
-                    std::move(B_channel),
-                    std::move(H_channel),
-                    std::move(vm_channel));
+            // REMOVED (Phase 4 C.4): the block drove a dummy source with the
+            // magnetisation EMF one step late, sign inverted and unstable for
+            // every shipped use. The signature stays so old calls get this
+            // refusal by name rather than an unknown-attribute error.
+            [](BlockChain&, Real, Real, Real, Real, Real, int, Real, Real,
+                Index, Index, std::string, std::string, std::string,
+                std::string) {
+                throw std::runtime_error(
+                    "add_hysteretic_inductor_to_chain: removed. The Jiles-Atherton "
+                    "hysteretic inductor is solved INSIDE the Newton loop now "
+                    "(CircuitBuilder::add_hysteretic_core_inductor; YAML type "
+                    "'hysteretic_inductor' with Ms/a/alpha/c/k on the device). This "
+                    "block injected the magnetisation EMF one step late with an "
+                    "inverted sign and was numerically unstable for any magnetising "
+                    "branch with q = L_M/(dt(R + 2L0/dt)) > 0.5.");
             },
             py::arg("Ms"), py::arg("a"), py::arg("alpha"),
             py::arg("c"), py::arg("k"),
@@ -7103,6 +7095,7 @@ void init_module(py::module_& m) {
                 Real Rs, Real Ls, Real K_sl, Real omega_lpf,
                 Real Kp_pll, Real Ki_pll, Real f_init_hz,
                 Real epsilon, Real low_speed_threshold,
+                bool compensate_lpf_lag,
                 std::string v_alpha_channel, std::string v_beta_channel,
                 std::string i_alpha_channel, std::string i_beta_channel,
                 std::string theta_hat_channel,
@@ -7117,6 +7110,7 @@ void init_module(py::module_& m) {
                 p.f_init_hz = f_init_hz;
                 p.epsilon = epsilon;
                 p.low_speed_threshold = low_speed_threshold;
+                p.compensate_lpf_lag = compensate_lpf_lag;
                 pulsim::observers::add_sliding_mode_observer_to_chain(
                     self, p,
                     std::move(v_alpha_channel),
@@ -7138,6 +7132,7 @@ void init_module(py::module_& m) {
             py::arg("f_init_hz") = Real{50.0},
             py::arg("epsilon") = Real{0.5},
             py::arg("low_speed_threshold") = Real{0.05},
+            py::arg("compensate_lpf_lag") = false,
             py::kw_only(),
             py::arg("v_alpha_channel"), py::arg("v_beta_channel"),
             py::arg("i_alpha_channel"), py::arg("i_beta_channel"),
@@ -7157,6 +7152,7 @@ void init_module(py::module_& m) {
                 Real voltage_model_hpf_omega,
                 Real Kp_mras, Real Ki_mras,
                 bool normalise_eps, Real eps_norm_floor,
+                bool filter_adaptive_model,
                 std::string v_alpha_channel, std::string v_beta_channel,
                 std::string i_alpha_channel, std::string i_beta_channel,
                 std::string omega_hat_channel,
@@ -7170,6 +7166,7 @@ void init_module(py::module_& m) {
                 p.Kp_mras = Kp_mras; p.Ki_mras = Ki_mras;
                 p.normalise_eps = normalise_eps;
                 p.eps_norm_floor = eps_norm_floor;
+                p.filter_adaptive_model = filter_adaptive_model;
                 pulsim::observers::add_flux_mras_observer_to_chain(
                     self, p,
                     std::move(v_alpha_channel),
@@ -7189,6 +7186,7 @@ void init_module(py::module_& m) {
             py::arg("Ki_mras") = Real{1e3},
             py::arg("normalise_eps") = true,
             py::arg("eps_norm_floor") = Real{1e-6},
+            py::arg("filter_adaptive_model") = false,
             py::kw_only(),
             py::arg("v_alpha_channel"), py::arg("v_beta_channel"),
             py::arg("i_alpha_channel"), py::arg("i_beta_channel"),

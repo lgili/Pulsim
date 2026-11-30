@@ -448,7 +448,7 @@ def test_saturating_transformer_pwl_and_trbdf2_agree():
 
 
 # The saturating three-leg core against an independent RK4 solution
-# (openspec/changes/add-permeance-magnetic-domain/probes/
+# (openspec/changes/archive/2026-11-30-add-permeance-magnetic-domain/probes/
 # saturating_leg_reference.py; RK4 at 1e-7 and 5e-8 s differ by 3e-14 of
 # the span). Leg b saturates first; leg c then carries the flux.
 SAT3_REF = [  # t, i [A], Phi_b [Wb], Phi_c [Wb]

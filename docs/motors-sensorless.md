@@ -184,9 +184,9 @@ that. Measured limits and the rule each showcase uses:
 - **SMO at negative speed (fixed 2026-11-30)** — the back-EMF
   `E = pp·ψ·ω` carries the speed's sign, and `(E, θ)` and `(−E, θ+π)`
   give the same estimate; the angle output was 180° off at negative
-  speed. It now adds π when the PLL frequency is negative. This is the
-  Python block only: the YAML chain's C++ adapter
-  (`sliding_mode_observer`) still has the defect, and neither new option.
+  speed. It now adds π when the PLL frequency is negative, in the Python
+  block and in the YAML chain's C++ adapter (`sliding_mode_observer`),
+  which also takes the `compensate_lpf_lag` / `filter_adaptive_model` keys.
 - **MRAS at low speed** — voltage-model integration drifts because
   $R_s i_s$ becomes comparable to the integrand; the leaky-integrator
   mitigates but does not eliminate this.
@@ -208,4 +208,4 @@ that. Measured limits and the rule each showcase uses:
   BLDC and induction machines (`add_pmsm_mna`, `add_bldc_mna`,
   `add_induction_machine_mna`).
 - `python/pulsim/observers.py` — source.
-- `openspec/changes/add-sensorless-motor-observers/` — proposal + spec.
+- `openspec/changes/archive/2026-11-30-add-sensorless-motor-observers/` — proposal + spec.

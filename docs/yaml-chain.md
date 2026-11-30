@@ -134,6 +134,8 @@ The two sensorless observers (`sliding_mode_observer`,
 estimated angle/speed back, without needing topology-resolved
 branch indices. Wire them as standalone blocks alongside the IM
 or PMSM that produces the αβ inputs.
+Optional keys mirror the Python blocks: `compensate_lpf_lag`
+(SMO) and `filter_adaptive_model` (MRAS), both false by default.
 
 ### Unknown block types
 

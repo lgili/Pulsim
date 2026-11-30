@@ -234,4 +234,4 @@ the YAML, no recompile / reimport needed.
 - NEW `examples/half_wave_rectifier.yaml`
 - NEW `examples/buck.yaml`
 - NEW `examples/flyback.yaml`
-- NEW `openspec/changes/pulsim-v2-yaml-parser/`
+- NEW `openspec/changes/archive/2026-05-22-pulsim-v2-yaml-parser/`
