@@ -254,7 +254,7 @@ while applying it.
   rectifier (exact: ON again at 8.0067 µs) starts with −3e-4 A instead
   of −1e-5 A (forward dt/4: 1.2e-4).
 
-## A fast start-up charge read as an impulse (diagnosis only, 2026-11-30)
+## A fast start-up charge read as an impulse (diagnosis 2026-11-30, built 2026-11-30)
 
 - **Symptom.** A sine source (24 V, 100 Hz, phase 2π/3) charges C = 1 mF from 0 V
   through a PWL diode (g_off = 1e-6), R = 200 Ω, `pwl` + rule + split, dt = 50 µs
@@ -293,3 +293,47 @@ while applying it.
   for a step that is sub-stepped). Risks: every rule-on + split cell with a
   start-up `capacitor_loop` through a diode moves; the record's energy then becomes
   conduction energy on lines (the same total in the limit).
+
+### Built: a jump through PWL diodes only is sub-stepped (2026-11-30, second line)
+
+- **Mechanism confirmed** (base 7d619d1e, the test's rig, dt = 50 µs): the cliff sits
+  between τ = dt/11.5 (+2.8e-4 V, turn-off at 0.5594·dt for 0.5601) and dt/12 (+0.243 V,
+  record 0.2168 J to D, no event). The impulse's error is the collapse, not the energy:
+  the capacitor holds J while the truth follows the falling source until
+  t_off ≈ τ·ln(V/(τ·|v̇|)), so v(dt) is high by about |v̇|·t_off (O(τ·ln τ), → 0 with τ).
+  The record is ½CJ² booked to D (the right device): +0.7 % over the closed-form E_cond at
+  dt/12, +6e-4 at dt/1000 (the tracking conduction after the charge is in neither).
+- **Rule.** In `consistent_start`, a `capacitor_loop` whose dominant capacitor has only
+  registered PWL diodes among the switch / Newton branches at its terminals, on an armed
+  split pass (`rs_sub.arm`: top level, `max_dt_halvings` > 0), sets `rs_sub.want` with
+  z = −(1/a − 1)/γ, a = Δ2/Δ1 of that capacitor (frozen reading; a ≤ 0 → z = −1e12),
+  f = J, tol = the state's noise band. `restart_lined` discards the pass (its record, its
+  rows) and `substep_run` re-takes the step; `on_impulse='error'` does not throw on that
+  pass (the pieces decide; a local flag, not the shared `rs_sub.want`, which a failed
+  pass could leave set for the dt-retry ladder's unarmed re-run, review). Any switch or
+  Newton device at the capacitor (a MOSFET and its body diode) keeps the impulse, and so
+  does a restart interval that starts at a time event (run_restart's `ev`: a gate edge at
+  the step start or inside it, a source jump; shortcut: a source edge into a diode-only
+  capacitor keeps its impulse, upgrade with defect C) —
+  review: C1 −M− D − C2 has only D at the dominant capacitor and was sub-stepped (63
+  pieces, no record) while C1 − D −M− C2 kept it; there the gate's instant is the model. Nor a located crossing (t_from = rl_loc.t):
+  a turn-on at V_th > V_f shares charge across the PWL law's own step, the model's
+  instant (`test_a_located_turn_on_across_a_loop_voltage_records_the_charge_sharing`,
+  which the first version of this rule sub-stepped: no record). A gate ON from t = 0 is no event there (the start-up is a probed
+  jump only): C1 −M− D − C2 closed from t = 0 is sub-stepped, conduction energy on M and D
+  instead of a record (the same total).
+- **Sizing.** substep_run follows the mode over Ze = min(|z|, ln(|J|/tol)) ≈ 18.4 time
+  constants in 63 pieces (the rest one piece), so a piece is Ze·τ/63 and its window
+  γ²·Ze·τ/63 = 0.025·τ < τ for every τ: no second cliff at γ²h/64 (the brief's guess of
+  an impulse left below τ ≈ dt/750 does not happen; τ = dt/1000 is resolved).
+- **Numbers** (v(dt) error / turn-off error / E_cond rel / balance rel, after):
+  τ = dt/12: +3.0e-4 V / −8e-4·dt / +1.4e-3 / +6.1e-4; dt/15: +3.8e-4 / −1.0e-3 / +2.1e-3 /
+  +9.7e-4; dt/30: +3.3e-4 / −9e-4 / +3.2e-3 / +1.5e-3; dt/100: +1.1e-4 / −3e-4 / +3.2e-3 /
+  +1.5e-3; dt/1000: +1.4e-5 / <1e-4 / +3.2e-3 / +1.5e-3 (before: +0.243 / +0.201 / +0.111 /
+  +0.041 / +0.0097 V, no turn-off, E_cond −100 % with the record holding it). Bounds in
+  `test_restart_startup_substeps.py`: turn-off 2·c₃·τ·Ze·z_s², E_cond and the balance
+  2·c₃·z_s² (z_s = Ze/63). τ ≥ γ²dt unchanged.
+- **Control.** A MOSFET closing C1 (10 V) onto C2 (1 mF each), R_on = 1 mΩ and 1/300 Ω:
+  one record to M, 0.0249999999675 / 0.0249999999383 J before and after, no sub-steps.
+- **Cost.** Only rule + split runs whose probe reads a diode-only capacitor jump take the
+  pieces (64 per such step); the rule off never reaches `consistent_start`.
