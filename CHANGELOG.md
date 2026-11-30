@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Exact engine: the `bridge1_vf07` event-time spread is explained (docs + test)
+
+- The 1.97 µs spread of the sixth event of `bridge1_vf07` between the default poll / `dt` = 1e-5 and `dt` <= 1e-6 is not a locator miss: the turning-off diode carries only leakage (its ON signal is 1e-13 V moving at 5.2e-9 V/s, inside the 1.34e-13 V significance band), so the root is placed within B/|ġ| = 25 µs of the closed form's 15.36632 ms; both runs are within 1.7 µs of it. `docs/solvers.md` now states the general B/|ġ| bound; `test_exact_sources.py::test_bridge1_vf07_events_agree_across_dt_within_the_band_window` checks every `dt` against the closed form. No code change.
+
 ### `mode_selection='lcp'`: gauge release; TR-BDF2 decides each event with one LCP
 
 Opt-in only; the default path is byte-identical (and `'shadow'` moves only the `mask_cycles` counter on trbdf2).
