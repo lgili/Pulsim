@@ -1445,9 +1445,13 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
     boundary predicate's own rows depend on t0); both are re-probed once per step and
     mode (fresh-context review). The interval ends' g_p are the scan's own values.
     `scheduler.hpp`: `gauge_pairs_clear_`, `gauge_side_`; F-X-5's q probe moved into
-    `scan_q_build_` (same arithmetic) and its chord term into `scan_chord_`. A circuit
-    without a branch-form diode with g_off = 0 never reads it (`gauge_capable_`, set once
-    per run). Option (b), bound changes as island events, was not built: a bound change
+    `scan_q_build_` (same arithmetic; built once per mode and predicate, the check
+    inline), the pair's chord term in `scan_chord_`. A step whose mode has a gauge
+    island scans in `locate_event_exact_impl_<true>` (out of line); every other step
+    in `impl_<false>`, which holds none of the pair code (cost: one test per step;
+    LTO, 7 rounds against the integration head, byte-copy control within ±0.03 %:
+    bridge3 −0.30 %, buck_ccm −0.11 %, active_clamp_forward −0.03 % per step; the
+    single-instantiation form cost +0.29 / +0.08 / +0.06 %). Option (b), bound changes as island events, was not built: a bound change
     is a kink of U or L, i.e. a root of a difference U_k - U_k' that can itself cross twice
     inside a scan interval, so it needs the same pair certificate on those differences,
     plus extra event instants that split steps; (a) adds no instant and costs only in
@@ -1469,7 +1473,23 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
     where dt ≤ 2e-4 turns off at 173.2050075 V after 3 µs; g_off = 1e-12 reads the same,
     so not the gauge path. (2) single-phase ideal bridge, R = 1e9, dt = 1e-4, v_C0 just
     below the peak: `DiodeModeInconsistentError` (D1 ON at −2e-11 A at its turn-off),
-    gauge path only (g_off = 1e-9 runs). (3) three-phase, R = 1e12, excursion 1e-7 V, dt =
+    gauge path only (g_off = 1e-9 runs). Measured 2026-11-30 (the guesses were wrong):
+    (1) is the rule-off event projection, not the scan: without `output_rtol` the
+    parasitic cut is `dt_max / 100` (docs/solvers.md), 4e-5 s at dt = 4e-3, and the
+    bridge's charging mode (2·R_on·C = 2e-5 s) falls under it, so the start settle
+    moves v_C from 173.205 to its quasi-static target √3·100 at t = 0
+    (`diagnostics['event_projections']`: t = 0, amplitude 8.075e-5 V, tau 2e-5 s);
+    dt ≤ 1e-3 (cut ≤ 1e-5 s) records no projection and ends at the same v_C within
+    1e-9 V. Documented behaviour of the rule-off cut: not changed here (moving the
+    cut changes every rule-off run with a mode between the two scales). (2), R = 1e9,
+    v_C0 = 100 − 1e-6 V, dt = 1e-3 (also dt = 1e-5 with 1e-7 V): the 1.1 µs
+    conduction starts at a current inside the significance band (−9.1e-13 A), so its
+    turn-off is the drift branch's band exit, located where g = −B, B = 1.864e-11 A;
+    the stored left limit reads −1.910e-11 A (closed form at that instant: −2.37e-11
+    A, 8.9e-14 s after the closed-form zero) and the end-of-run law check judges it
+    against the same B (its band at the sample): a margin of 2.4 % decided at
+    round-off. dt = 1e-4 locates the same turn-off on a sign change (−4.3e-13 s) and
+    passes. Not fixed: the check needs the locator's exit level at that sample. (3) three-phase, R = 1e12, excursion 1e-7 V, dt =
     1e-3: the turn-on is located at the closed-form instant, then the settle hands the
     decision to the LCP in the gauge mode, refused by name (item: the LCP's port problem).
     Next (not built): the LCP's port problem in a gauge mode is the mixed LCP
