@@ -287,3 +287,56 @@ The benchmark and validation suite SHALL assert component-level electrothermal o
 - **WHEN** strict-mode benchmark/parser validation runs include invalid thermal-port configurations
 - **THEN** deterministic parser diagnostics are emitted and the run fails as expected
 
+### Requirement: Published-Values Validation Type
+The benchmark suite SHALL support a `published` validation type that compares measured KPIs against numerical values quoted from a peer-reviewed textbook or published paper, with a per-key tolerance.
+
+#### Scenario: Erickson buck steady-state matches printed values
+- **GIVEN** the Erickson CCM buck (24 V, D = 0.5, 50 kHz, 47 uH, 100 uF, 5 ohm) declares `validation: { type: published, values: { v_out: 12.0, delta_il_pp: 2.553, delta_vc_pp: 0.0638 }, tolerance_pct: 2 }` (peak-to-peak ripples from dI = (Vg - V) D Ts / L and dV = dI / (8 f C))
+- **WHEN** the runner executes the benchmark and extracts the corresponding KPIs
+- **THEN** each measured value is within ±2 % of the declared value
+- **AND** the per-key error is surfaced in results JSON as `published__v_out_err_pct`, etc.
+
+### Requirement: Textbook Citation Inline Documentation
+Every benchmark using the `published` validation type SHALL include an inline comment block citing the exact source (textbook title, edition, section, equation/figure number) so readers can verify the reference independently.
+
+#### Scenario: Textbook benchmark includes citation block
+- **GIVEN** a benchmark YAML with `validation: type: published`
+- **WHEN** a reader opens the YAML
+- **THEN** the YAML's header comment names the textbook, edition year, section number, and the specific equation or figure being reproduced
+
+### Requirement: Textbook Cases Against an Independent Truth
+Each textbook reference case SHALL be checked twice: its independent truth (closed form or mpmath orbit, never a simulator number) against the published formula within the published tolerance, and every engine that admits the circuit, run through explicit options, against that truth within a tolerance its method explains.
+
+#### Scenario: DCM point mislabelled as CCM is caught by the truth
+- **GIVEN** the Erickson buck at 10 ohm (K = 0.47 < 1 - D)
+- **WHEN** its exact periodic orbit is computed
+- **THEN** it is in DCM with V_out = 12.25 V, matching the DCM formula within 2 % and the CCM value D * Vg = 12 V not within 2 %
+
+#### Scenario: Every engine meets the truth
+- **GIVEN** a textbook case started on its exact orbit
+- **WHEN** it runs on pwl (with and without discontinuity_restart), trbdf2, trbdf2 + esdirk43 and dsed
+- **THEN** each engine's states and windowed KPIs are within its method's tolerance of the truth, or the case is a strict xfail naming a finding
+
+### Requirement: Long-Duration Numerical Stability
+The benchmark suite SHALL include at least one benchmark that runs for ≥ 1 s of simulated time at ≥ 100 kHz switching and validates that the output exhibits no measurable drift (linear regression slope < 1 mV/s) over the second half of the simulation.
+
+#### Scenario: Buck steady-state shows no drift over 1 second
+- **WHEN** running `long_run_drift_buck` for 1 s simulated time
+- **THEN** the linear regression slope of V(out) over the last 500 ms is below 1 mV/s
+- **AND** the energy-conservation KPI `kpi__conservation_residual` is below 1 % over the full run
+
+### Requirement: High-Frequency Switching Coverage
+The benchmark suite SHALL include a benchmark running at ≥ 1 MHz switching frequency with appropriately scaled passive components, validating that the timestep machinery handles the cadence.
+
+#### Scenario: 1 MHz GaN buck holds to its analytical steady-state
+- **WHEN** running `high_freq_gan_buck` (1 MHz f_sw, L = 1 µH, C = 1 µF, dt = 10 ns)
+- **THEN** the steady-state V(out) matches `V_in · duty` to within 1 %
+
+### Requirement: Many-Device Scalability
+The benchmark suite SHALL include a benchmark with ≥ 30 simultaneously-active PWL switches and validate that the simulation completes and produces a deterministic output.
+
+#### Scenario: MMC 8-cell chain runs to completion
+- **WHEN** running `mmc_8cell_chain` (8 H-bridge cells, 32 switches)
+- **THEN** the simulation finishes within the manifest's documented runtime budget
+- **AND** the captured baseline reproduces bit-for-bit on a second run
+

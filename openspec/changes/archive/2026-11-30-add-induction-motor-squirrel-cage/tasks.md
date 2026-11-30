@@ -59,9 +59,17 @@
   (Reconciled 2026-11: shipped as examples/induction_motor_dol.yaml in
   8fb792cf; p.load_yaml_file returns a LoadedCircuit with the
   IM_Rs_a / IM_E_a branches.)
-- [ ] 4.3 `examples/scripts/run_im_ifoc_closed_loop.py` — indirect FOC with torque-step response using `MixedDomainBlockChain` (deferred for the sensorless-observer change which depends on it).
+- [x] 4.3 `examples/scripts/run_im_ifoc_closed_loop.py` — indirect FOC with torque-step response using `MixedDomainBlockChain` (deferred for the sensorless-observer change which depends on it).
   (Reconciled 2026-11: the script exists, but it runs at T_load = 0
   with no torque step and does not use MixedDomainBlockChain.) In scope for the coming release (decided 2026-11-29, DECISIONS 1).
+  (Done 2026-11-30: the controller is a `MixedDomainBlockChain` (Clarke, Park, PI + dq
+  decoupling, inverse Park, inverse Clarke; the encoder is its one Python block);
+  magnetise at i_d = 8 A, torque step i_q 0 -> 6 A at 400 ms. Measured: T_em 10-90 %
+  rise 3.05 ms, 90 % at 3.30 ms after the step (one electrical cycle there: 646 ms),
+  |psi_r| within 0.66 % after the step, steady i_d / i_q / T_em 8.000 / 6.000 A /
+  11.659 Nm; pinned in `test_examples_claims.py` (CI job with PULSIM_RUN_EXAMPLES=1).
+  Not the spec scenario's full text: it steps i_q to rated, this to 6 A (46 % of the
+  25.5 Nm rated torque), and at standstill its one-electrical-cycle bound is loose.)
 
 ## 5. Docs — deferred to v1.5.0 final
 
@@ -78,4 +86,4 @@
 - [x] 6.4 PR + merge + tag + publish.
   (Reconciled 2026-11: merged in PR #52 and released with v1.6.0; no
   v1.5.0 tag exists.)
-- [ ] 6.5 Archive the change after deployment: `openspec archive add-induction-motor-squirrel-cage --yes`.
+- [x] 6.5 Archive the change after deployment: `openspec archive add-induction-motor-squirrel-cage --yes`.

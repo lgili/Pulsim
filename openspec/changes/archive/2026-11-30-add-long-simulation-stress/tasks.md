@@ -42,9 +42,12 @@
 - [x] 4.2 Capture baseline of one output phase voltage.
   (`_mmc` + `test_mmc_8cell_chain_mean_current_and_determinism`: the mean load current
   against its exact linear identity and a bit-identical second run, five engines.)
-- [ ] 4.3 Validate that the per-step solve time scales sub-quadratically with device count (record runtime as a KPI).
-  (Not done: a wall-clock assertion is banned in the test suite (CI lesson) and a
-  runtime KPI needs the dashboard of 6.x, which does not run on 2.0.)
+- [x] 4.3 Validate that the per-step solve time scales sub-quadratically with device count (record runtime as a KPI).
+  (Done 2026-11-30 as a measurement, not a test: a wall-clock assertion is banned in
+  the test suite, and the dashboard of 6.x is struck (DECISIONS 1), so the KPI is the
+  table in FINDINGS.md "Task 4.3", from the executed `probes/mmc_scaling.py`: 8 to 128
+  switches, every log-log slope below 2 (overall 1.13 pwl, 1.17 trbdf2; the pwl
+  slope rises to 1.50 at the top, so no claim past 128 switches).)
 
 ## 5. Conservation-law KPI
 - [x] 5.1 Add `compute_conservation_drift(p_in_samples, p_out_samples, e_stored_initial, e_stored_final, time)` to `benchmarks/kpi/`.
