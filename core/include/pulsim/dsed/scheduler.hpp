@@ -1624,7 +1624,7 @@ private:
             };
             const auto clear = [&](Real a, Real g_a, Real b, Real g_b) {
                 return gside_of() >= 0
-                    ? gauge_pairs_clear_(*cert, ip, gside, t0, x0, a, b, s, result)
+                    ? gauge_pairs_clear_(*cert, ip, gside, t0, x0, a, g_a, b, g_b, s, result)
                     : certified(a, g_a, b, g_b);
             };
             const auto bound_at = [&](Real tau, const Vector& xx) {
@@ -3301,17 +3301,33 @@ private:
     /// bound. Then U_ip > L (resp. L_ip < U) throughout and the centred
     /// g_ip = (U_ip - U)/2 + (U_ip - L)/2 > 0: an interval where every pair of every
     /// boundary predicate is clear holds no crossing, a double one included.
+    ///
+    /// A boundary predicate's own rows are probes of the centred value, which depend on
+    /// the sources at the probe's t0 wherever a probe changes the binding bound (a bound
+    /// whose outer terminal is a state node): q_ip + q_j are P's rows only when both
+    /// were probed at the same t0, so both are re-probed once per step (review F17).
     PULSIM_HOOKS_NOINLINE bool gauge_pairs_clear_(const ExactLTI& cert, std::size_t ip, int side,
-                                                  Real t0, const Vector& x0, Real a, Real b,
-                                                  int s, PEDResult<MaskT>& result) {
+                                                  Real t0, const Vector& x0, Real a, Real pa,
+                                                  Real b, Real pb, int s,
+                                                  PEDResult<MaskT>& result) {
         const auto& preds = predictor_.predicates();
         const auto& p = preds[ip];
         const auto N = cert.V_re.cols();
+        if (gauge_q_t0_.size() != preds.size()) {
+            gauge_q_t0_.assign(preds.size(), std::numeric_limits<Real>::quiet_NaN());
+            gauge_q_cert_.assign(preds.size(), nullptr);
+        }
+        const auto fresh = [&](std::size_t i) {
+            if (gauge_q_t0_[i] == t0 && gauge_q_cert_[i] == &cert) return true;
+            if (cert.scan_q.size() > i) cert.scan_q[i].resize(0);
+            if (!scan_q_build_(cert, i, t0, x0.size(), result)) return false;
+            gauge_q_t0_[i] = t0;
+            gauge_q_cert_[i] = &cert;
+            return true;
+        };
+        if (!fresh(ip)) return false;
         advance_(t0, x0, a - t0, gauge_xa_);
         advance_(t0, x0, b - t0, gauge_xb_);
-        const Real pa = p.value(a, gauge_xa_), pb = p.value(b, gauge_xb_);
-        result.n_predicate_evals += 2;
-        const auto& qi = cert.scan_q[ip];
         bool any = false;
         for (std::size_t jp = 0; jp < preds.size(); ++jp) {
             const auto& pj = preds[jp];
@@ -3319,10 +3335,11 @@ private:
             if (pj.required_bit >= 0 && diode_bit_(pj.aux_index) != (pj.required_bit != 0)) continue;
             const SchedulerDiode* dj = diode_of_(pj.aux_index);
             if (dj == nullptr || gauge_side_(*dj) != (side ^ 1)) continue;
-            if (!scan_q_build_(cert, jp, t0, x0.size(), result)) return false;
+            if (!fresh(jp)) return false;
             const Real Pa = pa + pj.value(a, gauge_xa_), Pb = pb + pj.value(b, gauge_xb_);
             result.n_predicate_evals += 2;
             if (!(static_cast<Real>(s) * Pa > Real{0} && static_cast<Real>(s) * Pb > Real{0})) return false;
+            const auto& qi = cert.scan_q[ip];   // after every build (scan_q may resize)
             const auto& qj = cert.scan_q[jp];
             Real e = Real{0};
             for (Eigen::Index k = 0; k < N; ++k)
@@ -4291,6 +4308,8 @@ private:
     Vector scan_aq_;              // |q_k z̈_k(0)| of one predicate
     Vector gauge_xa_, gauge_xb_;  // gauge_pairs_clear_'s states at the interval's ends
     bool gauge_capable_ = false;  // the system can have a gauge island (D10)
+    std::vector<Real> gauge_q_t0_;                 // t0 of each predicate's rows (gauge path)
+    std::vector<const ExactLTI*> gauge_q_cert_;    // and their mode
     Vector scan_azdd_;            // |z̈_k(0)| of the step
 };
 

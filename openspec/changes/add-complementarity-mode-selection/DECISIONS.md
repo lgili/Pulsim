@@ -1423,8 +1423,10 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
     What decided before (measured, not the F16 premise): F16 said a centred boundary
     predicate fails F-X-5's `affine()` gate, so the scan alone decides. It passes: the
     gate probes the state only (capacitor / inductor directions) with the sources held
-    at t0, and a state probe moves every bound of an island by the same island-internal
-    difference, so the binding diodes never change under it. F-X-5 then certified with
+    at t0, and on the bridges every bound of a side shares its island node and has a
+    source node outside, so a state probe moves them all by the same island-internal
+    difference and the binding diodes never change under it (a bound whose outer
+    terminal is a state node, e.g. an AC-side filter capacitor, breaks that condition). F-X-5 then certified with
     the predicate's own rows, whose source share is `node_pair_osc` on the PINNED rows:
     not the centred predicate's dependence on the phases (it is (v_a - v_b - v_C)/2 for
     a top diode near a three-phase envelope peak, the pinned row reads v_a). That bound
@@ -1438,6 +1440,10 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
     (resp. L_p < U), and the centred g_p = (U_p - U)/2 + (U_p - L)/2 > 0 throughout, so no
     root of g_p, a double crossing included; if any pair is not clear the interval is
     halved as F-X-5 does (same depth cap and budget), the root located on g_p itself.
+    Rows: P's rows are q_p + q_j only when both were probed at the same t0 (a probe can
+    change the binding bound where a bound's outer terminal is a state node, so a
+    boundary predicate's own rows depend on t0); both are re-probed once per step and
+    mode (fresh-context review). The interval ends' g_p are the scan's own values.
     `scheduler.hpp`: `gauge_pairs_clear_`, `gauge_side_`; F-X-5's q probe moved into
     `scan_q_build_` (same arithmetic) and its chord term into `scan_chord_`. A circuit
     without a branch-form diode with g_off = 0 never reads it (`gauge_capable_`, set once
@@ -1452,8 +1458,10 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
     predicates negative at neither end. Scan alone (F-X-5 disabled, A/B build): missed,
     no conduction, v_C ends 4.0e-7 V below √3·100 − 1e-5. Pairs: turn-on 1.0e-11 s from
     the closed form, v_C ends +2.8e-7 V (dt = 1e-6: 5.8e-12 s, same v_C within 2e-10 V);
-    334 pair checks in the run. The pre-F17 pinned-row certificate also found this one
-    (no counterexample to it was constructed; it is replaced because it has no proof).
+    the pair path runs in this case. The pre-F17 pinned-row certificate also found this
+    one (no counterexample to it was constructed; it is replaced because it has no
+    proof), so the test separates the certificate from the scan alone, not the new
+    certificate from the old one.
     The single-phase bridge is not a test of either: max + min = sum, its centred
     predicates are affine. Test: `test_two_crossings_inside_one_scan_interval_are_found`.
     Seen, not changed (pre-existing or not gauge): (1) dsed, three-phase, dt = 4e-3,
