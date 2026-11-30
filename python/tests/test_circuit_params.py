@@ -315,7 +315,9 @@ def test_shockley_parameters_follow_the_device_fields():
     b = p.CircuitBuilder()
     b.add_voltage_source("V", "a", "gnd", 0.6)
     b.add_shockley_diode("X", "a", "gnd", I_S=1e-12)
-    rows = lambda: {r["name"]: r for r in device_loss_summary(b, p.simulate(b, 1e-5, dt=1e-6))}
+
+    def rows():
+        return {r["name"]: r for r in device_loss_summary(b, p.simulate(b, 1e-5, dt=1e-6))}
     assert rows()["X"]["I_S"] == 1e-12
     b.set_value("X.I_S", 3e-12)
     assert rows()["X"]["I_S"] == 3e-12   # no stale side copy
