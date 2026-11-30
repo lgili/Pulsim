@@ -16,10 +16,10 @@ from . import _pulsim
 from ._refusal import unsupported
 from .errors import netlist_error
 
-# kinds whose current needs the committed charge or is a composite of
-# parts: `res.i` routes them (the run's per-row table or the parts' sum)
-_TRACED = ("capacitor", "nonlinear_capacitor", "lauritzen_diode", "igbt_level1",
-           "power_mosfet", "external_device")
+# kinds whose reading is not the kernel's ProbeSet entry: a composite (its
+# branch is the channel; `res.i` sums its parts) and an external device
+# (its pins are in the run's trace)
+_COMPOSITE = ("power_mosfet", "external_device")
 
 
 def _names(builder, part: str) -> "list[str]":
@@ -79,6 +79,10 @@ def result_getitem(self, probe: str):
     kind, src, dev = ent["kind"], ent["source"], ent["target"]
     dkind = "" if ent["branch_id"] < 0 else _kind_of(builder, ent["branch_id"])
     if kind == "pin_current":
+        if ent["channel"] and dkind in _COMPOSITE:
+            raise _unknown(builder, probe, "pin", ent["channel"], ["(none: i(dev) is the drain / first pin)"],
+                           f'probe "{probe}": a {dkind} has more terminals than a branch; '
+                           f"its pin currents are res.device_output channels or its parts' i()")
         col = np.asarray(self.i(dev), dtype=float)   # res.i's routing, every kind
         if not ent["channel"]:
             return col
@@ -93,10 +97,17 @@ def result_getitem(self, probe: str):
             valid = [c.strip(" '[]\"") for c in have.split(",") if c.strip(" '[]\"")]
             raise _unknown(builder, probe, "channel", ent["channel"], valid,
                            f'probe "{probe}": {dev!r} has no channel {ent["channel"]!r}') from None
-    if kind == "device_power" and (src == "recorded" or dkind in _TRACED):
+    if kind == "device_power" and (src == "recorded" or dkind in _COMPOSITE):
         tr = getattr(self, "_xdev_trace", None)
         if tr is not None and dev in tr.names():
             return np.asarray(self.device_output(dev, "power"), dtype=float)
+        if dkind in _COMPOSITE:
+            raise unsupported(
+                "", "probes",
+                f'probe "{probe}": this {dkind} has no power trace; add the probes of '
+                f"its parts (p({dev}), p({dev}.cds), p({dev}.cgd), p({dev}_body) of a "
+                f"power_mosfet) or read its average, res.power({dev!r})",
+                device=dev, kind=dkind)
         raise unsupported(
             "", "record_currents",
             f'probe "{probe}": the power of a {dkind} needs its committed current, '
@@ -113,7 +124,8 @@ def result_getitem(self, probe: str):
             raise unsupported(
                 "", "switch_states",
                 f'probe "{probe}": reads the stamped mode of {dev!r}, and this '
-                f"result carries no record of it ({why})", device=dev, kind=dkind)
+                f"result carries no record of it ({why}); run it through "
+                f"pulsim.simulate(...), which records switch_states", device=dev, kind=dkind)
         unsolved = recorded_unsolved(self, int(st.shape[0]))
     ps = compile_probes(builder, [probe])
     return ps.evaluate(st, np.asarray(self.times, dtype=float), mask, unsolved, False)[:, 0]

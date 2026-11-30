@@ -31,10 +31,16 @@ Two errors:
   the integrator committed, recorded only when the run names it:
   `simulate(..., record_currents=["C1"])` (pwl and trbdf2).
 
+`S1.on` is the recorded bit of every row, an unsolved one included (a
+seeded `initial_state` row: `res.switch_states_unsolved`), whereas a
+switched branch's current and power there hold the next solved row.
+
 Pins are `from` and `to` (the first and second terminal of the branch).
 A current source, VCCS or CCCS reads `res.i` OUT of its `n_pos`
-terminal, so its `i(I1.from)` is `-res.i("I1")`. A gyrator's two ports
-are read with `res.i(name, port=1|2)`.
+terminal, so its `i(I1.from)` is `-res.i("I1")`. A gyrator's (and a
+winding's) two ports are read with `res.i(name, port=1|2)`; its `p(G)` is
+the sum over both ports (zero to round-off: it is lossless). A
+`power_mosfet` composite reads `i(M)` (its drain) and refuses pin forms.
 
 `res[...]` returns a plain NumPy array; on a variable-step grid average it
 with `res.avg(probe)` (time-weighted), not `.mean()`.

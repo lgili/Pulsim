@@ -195,6 +195,8 @@ public:
         Real sign = 1;            // the reading's sign for this pin
         int pin = 0;
         pwl::LinearBranchLaw law{};
+        pwl::LinearBranchLaw port1{};   // a gyrator's port 1 (its power)
+        Index c = -1, d = -1;            // a gyrator's port-1 nodes
     };
 
     [[nodiscard]] static ProbeDecl parse(std::string_view text) {
@@ -249,14 +251,25 @@ public:
     /// Throws ProbeNameError for an unknown node, device, pin or channel.
     template <class B>
     [[nodiscard]] static ProbeSet compile(const B& builder, std::span<const std::string> names) {
+        std::vector<ProbeDecl> decls;
+        for (const auto& n : names) decls.push_back(parse(n));
+        return compile(builder, std::span<const ProbeDecl>{decls});
+    }
+    /// Already-parsed declarations: `res.i(name)` passes {i(name), PinCurrent,
+    /// name} so a device name the grammar cannot spell ("R(load)", "X.to")
+    /// still resolves whole.
+    template <class B>
+    [[nodiscard]] static ProbeSet compile(const B& builder, std::span<const ProbeDecl> decls) {
         ProbeSet ps;
         ps.graph_ = &builder.graph();
         ps.pool_ = &builder.pool();
-        for (const auto& n : names) ps.entries_.push_back(resolve(builder, parse(n)));
+        for (const auto& d : decls) ps.entries_.push_back(resolve(builder, d));
         return ps;
     }
 
     [[nodiscard]] std::span<const Entry> entries() const noexcept { return entries_; }
+    /// Columns a stored row must have.
+    [[nodiscard]] std::size_t state_size() const { return pool_->state_size(*graph_); }
     [[nodiscard]] bool needs_mode() const noexcept {
         for (const auto& e : entries_) if (e.bit >= 0) return true;
         return false;
@@ -283,9 +296,8 @@ public:
                 if (e.source == Source::Static) {
                     pwl::DeviceReading d;
                     if (!pwl::static_reading(*graph_, *pool_, x, e.branch, d)) break;
-                    row[k] = pw ? d.power
-                                : (e.pin == 0 ? d.i_pin[0]
-                                              : (d.n_pins > 1 ? d.i_pin[1] : -d.i_pin[0]));
+                    // the branch's `to` terminal carries -(current into from)
+                    row[k] = pw ? d.power : (e.pin == 0 ? d.i_pin[0] : -d.i_pin[0]);
                     break;
                 }
                 const Real i = e.source == Source::Column
@@ -293,7 +305,10 @@ public:
                                    : e.law.i(x, e.bit >= 0 && on(k), t);
                 // `sign` turns the reading into the current INTO `from`
                 // (into the pin for i(dev.pin)); i(dev) keeps res.i's sign
-                if (pw) {
+                if (pw && e.c >= 0) {   // a gyrator: both ports, v_1·i_1 + v_2·i_2
+                    row[k] = (read_node_voltage(x, e.c) - read_node_voltage(x, e.d)) * e.port1.i(x, false, t)
+                             + (read_node_voltage(x, e.a) - read_node_voltage(x, e.b)) * i;
+                } else if (pw) {
                     row[k] = (read_node_voltage(x, e.a) - read_node_voltage(x, e.b)) * (e.sign * i);
                 } else {
                     row[k] = e.decl.channel.empty() ? i
@@ -394,12 +409,12 @@ private:
         } else if (pwl::LinearBranchLaw::of(g, pool, e.branch, 2, e.law)) {
             e.source = Source::Linear;
             if (mode) e.bit = e.law.pwl.bit;
-            // current sources, VCCS, CCCS read OUT of n_pos (= from)
+            e.sign = e.law.into_from();
             const auto k = pool.kind_of(e.branch);
-            const bool out = k == SK::CurrentSource || k == SK::SineCurrentSource
-                             || k == SK::PulseCurrentSource || k == SK::PwlCurrentSource
-                             || k == SK::VCCS || k == SK::CCCS;
-            e.sign = out ? Real{-1} : Real{1};
+            if (k == SK::Gyrator) {
+                (void)pwl::LinearBranchLaw::of(g, pool, e.branch, 1, e.port1);
+                std::tie(e.c, e.d) = pool.control_nodes(e.branch);
+            }
             if (k == SK::Gyrator && !d.channel.empty()) {
                 throw ProbeNameError(d.name, "pin", d.channel, {}, std::format(
                     "probe \"{}\": a gyrator's ports are read with res.i(name, port=)",

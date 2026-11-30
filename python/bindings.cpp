@@ -6009,8 +6009,10 @@ void init_module(py::module_& m) {
                 const auto tt = times.unchecked<1>();
                 const auto n_rows = s.shape(0), n_cols = s.shape(1);
                 const auto k = static_cast<py::ssize_t>(ps.entries().size());
-                if (tt.shape(0) != n_rows) {
-                    throw py::value_error("ProbeSet.evaluate: one time per row");
+                if (tt.shape(0) != n_rows || n_cols < static_cast<py::ssize_t>(ps.state_size())) {
+                    throw py::value_error(std::format(
+                        "ProbeSet.evaluate: states is {}x{}, times has {}; the circuit needs {} "
+                        "columns and one time per row", n_rows, n_cols, tt.shape(0), ps.state_size()));
                 }
                 std::vector<char> m;
                 py::ssize_t m_cols = 0;
@@ -6067,6 +6069,21 @@ void init_module(py::module_& m) {
             "switched currents hold the next solved row; `left_limits`: a "
             "waveform current source's jump rows read their left limit. "
             "Probes with source 'recorded' are NaN (the caller reads the trace).");
+    m.def("probe_current",
+        [](const builder::CircuitBuilder& b, const std::string& device) {
+            const record::ProbeDecl d{std::format("i({})", device), record::ProbeKind::PinCurrent,
+                                      device, ""};
+            try {
+                return record::ProbeSet::compile(b, std::span<const record::ProbeDecl>{&d, 1});
+            } catch (const record::ProbeNameError& e) {
+                PyErr_SetObject(PyExc_LookupError, py::make_tuple(
+                    e.probe, e.part, e.token, e.valid, std::string(e.what())).ptr());
+                throw py::error_already_set();
+            }
+        },
+        py::arg("builder"), py::arg("device"), py::keep_alive<0, 1>(),
+        "The probe i(device) with the device name taken whole (no grammar): "
+        "what res.i(device) reads.");
     m.def("probe_compile",
         [](const builder::CircuitBuilder& b, const std::vector<std::string>& names) {
             try {

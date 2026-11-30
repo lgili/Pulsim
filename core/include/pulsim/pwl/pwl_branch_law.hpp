@@ -145,6 +145,15 @@ struct LinearBranchLaw {
         }
     }
 
+    /// The factor turning `i` into the current INTO `from`: the current
+    /// sources, VCCS and CCCS read OUT of n_pos (= from), the rest INTO it.
+    [[nodiscard]] Real into_from() const noexcept {
+        const bool out = kind == SK::CurrentSource || kind == SK::SineCurrentSource
+                         || kind == SK::PulseCurrentSource || kind == SK::PwlCurrentSource
+                         || kind == SK::VCCS || kind == SK::CCCS;
+        return out ? Real{-1} : Real{1};
+    }
+
     [[nodiscard]] bool waveform() const noexcept {
         return kind == SK::SineCurrentSource || kind == SK::PulseCurrentSource
             || kind == SK::PwlCurrentSource;

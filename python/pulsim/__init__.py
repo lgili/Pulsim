@@ -1300,10 +1300,9 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
     # branch unknown (inductor, transformer winding, the voltage-source
     # family, a branch-form switch) or the law the solver stamped (below).
     from . import _pulsim as _kmod
-    from ._probes import compile_probes as _compile_probes
     from ._result_views import recorded_unsolved as _uns
     states = _sa(self)
-    _ps = _compile_probes(builder, [f"i({name})"])
+    _ps = _kmod.probe_current(builder, name)   # the name whole: no grammar
 
     def _probe(closed=None, left_limits=False):
         # a switched branch's unsolved rows read the next solved row (the kernel's hold)
