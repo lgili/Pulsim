@@ -711,7 +711,7 @@ def test_trbdf2_rule_check_envelope_matches_the_full_read():
     st, t = views.states_as_array(r), views.times_as_array(r)
     ref = _diode_state._build(b, r, st, t)
     rng = np.random.default_rng(7)
-    shortcut = 0
+    shortcut = full = 0
     for bid, tr_ref in ref.items():
         i_ref = np.abs(tr_ref.current)
         closed = tr_ref.closed
@@ -725,8 +725,29 @@ def test_trbdf2_rule_check_envelope_matches_the_full_read():
                 rest = ~on_land
             rest &= ~on_land
             tr = _diode_state._build(b, r, st, t)[bid]   # fresh: law not read yet
-            got = _diode_state._on_landings_in_envelope(tr, on_land, rest)
+            got = _diode_state._on_landings_in_envelope(tr, on_land, rest, st, t)
             env = i_ref[rest].max() if rest.any() else 0.0
             np.testing.assert_array_equal(got, on_land & (i_ref <= env))
             shortcut += tr.i_law is None
-    assert shortcut > 0   # the bound settled some sets without the full read
+            full += tr.i_law is not None
+    assert shortcut > 0 and full > 0   # both the one-row bound and the full read ran
+
+
+def test_diode_traces_do_not_keep_their_result_alive():
+    """The traces cached on a result read its states lazily through a weak
+    reference: holding the states view (whose base is the result) made a
+    cycle through numpy arrays that no collection frees."""
+    import gc
+    import weakref
+    b = _bridge(0.7)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 0.005, engine="trbdf2")
+    traces = _diode_state.diode_state_traces(b, r)
+    assert traces and all(tr.i_law is None for tr in traces.values())
+    tr0 = next(iter(traces.values()))
+    assert np.isfinite(tr0.current).all()   # a lazy read gives the kernel's current
+    ref = weakref.ref(r)
+    del r, traces, tr0
+    gc.collect()
+    assert ref() is None
