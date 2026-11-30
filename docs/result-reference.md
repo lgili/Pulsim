@@ -19,6 +19,15 @@ tested the class name; see the CHANGELOG).
 
 On an `Accepted` grid a plain `.mean()` weights samples, not seconds. Use
 the time-weighted readers below or [`time_average`](api-reference.md#statistics-over-a-result-time-weighted).
+When the stored times are not uniform, `res.v(name)` returns a
+`pulsim.Signal`: an `ndarray` that carries `t` and offers `.avg()` /
+`.rms()` (time-weighted, over an optional `[t0, t1]`); its `.mean()` /
+`.std()` (and `np.mean` / `np.std` of it) emit `pulsim.GridWarning`.
+Indexing indexes `t` with it (`v[t > t0]` is still a `Signal`); elementwise
+arithmetic on the same grid keeps it; reductions, `np.*` functions and
+anything that would change the grid give a plain `ndarray`.
+`np.asarray(v)` is the plain array sharing memory. A uniform grid (pwl)
+returns a plain `ndarray`.
 
 ## Reading a probe
 

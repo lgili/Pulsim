@@ -76,7 +76,7 @@ states at equal times.
 - [ ] 8.5 Oracle: conformance matrix cells for `store_every` / `live_stream` updated in this PR only
 
 ## 9. Guard the unweighted mean
-- [ ] 9.1 (not started, DECISIONS 18) `Signal` (`ndarray` subclass with `t`, `avg`, `rms`) returned for non-uniform grids; `GridWarning` on `.mean()` / `.std()`
+- [ ] 9.1 (partial: `pulsim.Signal` / `pulsim.GridWarning` (`_signal.py`), returned by `res.v()` when the stored times are not uniform; rules for when `t` is kept in `_signal.py` and `docs/result-reference.md`; `test_signal.py`. NOT done: `res.i()` / `res.p()` / `res[...]` / recorder values still return plain arrays — `res.i` / `res.p` are being rewritten on another line; they should wrap with `_signal.signal_of(res, arr)`)
 - [ ] 9.2 Oracle: suite with `GridWarning` as error except in the tests that assert it; `np.asarray(signal)` is a plain array sharing memory
 
 ## 10. Remove the Python reconstruction

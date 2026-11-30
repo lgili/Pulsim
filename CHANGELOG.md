@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### `res.v()` on a non-uniform grid is a `pulsim.Signal`; `.mean()` warns
+
+On trbdf2 and exact-engine results (stored times not uniform) `res.v(name)` returns `pulsim.Signal`, an `ndarray` subclass with `t`, `.avg()` and `.rms()` (time-weighted, optional window). `.mean()` / `.std()` and `np.mean` / `np.std` of it emit `pulsim.GridWarning` naming `.avg()`: a sample mean over a grid packed at events once read 3.04 V for 6.33 V. Indexing indexes `t` with it while the times still increase; elementwise arithmetic on the same grid keeps it; reductions, `np.*` functions, reorderings and shape changes give a plain `ndarray`; `np.asarray(v)` shares memory; pickling keeps `t`. Uniform-grid results (pwl) still return a plain `ndarray`. `res.i()` / `res.p()` are unchanged here.
+
 ### Event rows: both limits of the whole state at every event (`res.events`)
 
 `simulate(recorders=[pulsim.Recorder("ev", [], event_rows=True)])` fills `res.events`, a `pulsim.EventRows`: the state vector and switch mask on both sides of every event the run reports, with the instant, where the right side was taken and how (`'exact'`, `'settled'`, `'within_dt'`). The exact engine maps its stored right limits; pwl and trbdf2 are fed in the loop by the recorders' own event placement, plus a bracket over any stored step whose mask changed with no reported event. The fixed engine without the restart rule gives brackets only (it never solves `x(t+)`), and a source jump that changes no mask has no row. A run that does not ask attaches nothing and runs the same code as before; stored arrays are unchanged.
