@@ -2386,6 +2386,15 @@ private:
                           "re-initialisation"}
             : "the settled diode mode violates the law of " + who
                   + " on its own trajectory (by " + sci_(worst) + " V)";
+        // A gauge mode (D10, DECISIONS F14): the repair's port problem, posed with every
+        // ideal ON diode open, is not built where that leaves a gauge island (it refused
+        // by name before): the settle's mode stands, the centred predicates locate its end.
+        if constexpr (requires(const MaskT& mm) { system_.mask_has_gauge(mm); }) {
+            MaskT posed = gates_prev;
+            for (const auto& d : diodes_)
+                if (d.var >= 0 && d.R_on == Real{0}) posed.set(d.switch_idx, false);
+            if (system_.mask_has_gauge(cur) || system_.mask_has_gauge(posed)) return;
+        }
         const MaskT bits_settled = diode_bits_;
         diode_bits_ = prev_bits;
         events::ModeSelection sel;

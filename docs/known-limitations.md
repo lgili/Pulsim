@@ -338,7 +338,7 @@ record with the energy the projection removed, when it moves a state by more tha
 1e-3 of its scale); on `pwl` without the rule, and on `trbdf2` with a
 Coss, Lauritzen, IGBT-tail, PMSM or saturable-inductor history, it is
 refused with `feature='dependent_states'`; a node bounded only by open ideal elements with
-`g_off = 0` is refused with `feature='floating_node'`, a loop of closed
+`g_off = 0` is refused with `feature='floating_node'` (on `dsed`, default mode selection, an island whose OFF diodes bound it from both sides runs at the centre of that interval), a loop of closed
 ideal elements and voltage sources with `feature='ideal_voltage_loop'`.
 
 <!-- branch-form-capabilities:begin -->

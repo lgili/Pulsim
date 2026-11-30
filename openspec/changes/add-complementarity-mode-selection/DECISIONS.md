@@ -1290,3 +1290,74 @@ F13. **Review of F11 / F12 (fresh context, read-only).** Confirmed no default
     longer step (pre-existing for `correct`; the bound inherits it); the
     test's exact 0 on the three-phase bridge is argued (reading / bound ≈
     0.1), not yet seen on Linux.
+
+## Gauge islands, ideal form (2026-11-30, feat/core-gauge-islands)
+
+F14. **D10's ideal form on the exact engine: pin + centred reconstruction.**
+    Detection: `BranchStructureChecker` (opt-in `allow_gauge`, set only by the
+    exact engine's cache, `PwlStateSpaceCache::enable_gauge_islands`) returns
+    a node set with no path to ground as a GAUGE ISLAND (`GaugeIsland`) instead
+    of throwing `floating_node` when (1) every element with one terminal on it
+    is an OFF branch-form ideal diode / switch whose other terminal is on the
+    grounded part, (2) the circuit holds only R, C, L, independent sources,
+    switches and ungated diodes, (3) its OFF diodes bound its common mode θ on
+    both sides. Otherwise the refusal stands (an island bounded by switches
+    only has no interval: still `floating_node`).
+    Interval: anode on the island, v_i + θ − v_o ≤ V_on (upper bound
+    U = v_o + V_on − v_i); cathode on it, θ ≥ v_o − V_on − v_i (lower L);
+    V_on = `SwitchedDiode::turn_on_voltage`. Convention θ* = (max L + min U)/2.
+    Engine entry (reduced system + reconstruction): a pin conductance at one
+    island node in the mode's G (and J): the island's KCL rows sum to g·v_r,
+    so the pin carries no current and moves no other unknown for any g > 0
+    (g = the island's largest |G_ii|, a pivot scale). dsed's state never holds
+    a node voltage: A, B are unchanged; the recovery map's island rows read
+    v_r = 0, and every recovery (outputs, `node_pair_voltage`, the scales)
+    shifts the island by θ* − θ computed from the recovered vector.
+    Predicates: on the centred vector a boundary diode's gap is U_d − θ* (or
+    θ* − L_d), determined quantities only; the binding pair's gaps are each
+    (U − L)/2, half the D10 pairwise sum, so the ordinary diode predicate
+    crosses exactly when the interval closes, both diodes of the pair at once.
+    Charge: no element crosses the boundary in the island mode; dsed's state
+    (capacitor voltages) is continuous across the mode change.
+    Not built: the LCP's port problem in a gauge mode (the port currents need
+    the island's KCL, Σ into the island = 0) — refused by name
+    (`floating_node`, "gauge island"); the default guard skips its repair when
+    the mode or its LCP pose (ideal ON diodes open) has a gauge island; pwl and
+    trbdf2 keep the refusal (their state vector carries node voltages: every
+    solve site would need the shift).
+    Measured (bridge 100 V / 50 Hz, R ∥ C = 100 Ω ∥ 1 mF on p–n, branch diodes
+    g_off = 0, R_on = 0.01 Ω, dsed default, 0.2 s): runs (refused before);
+    max |v(p) − (v(a) + v_C)/2| over every OFF sample 7.1e-15 V (closed form,
+    DESIGN.md hand case (a)); largest OFF-diode forward voltage 9.9e-14 V;
+    interval width at the located turn-on −1.8e-13 V; `gauge_nodes`
+    {'0b0000 N=4': ['p', 'n']}. With R_on = 0 the same bridge is still refused:
+    its conduction mode puts C across the sine source through two ideal diodes
+    (a capacitor loop through a time-varying source, a candidate refusal), the
+    settle hands that decision to the LCP, whose pose is the gauge mode.
+    No reference circuit of add-branch-form-ideal-switch MIGRATION_AUDIT.md
+    changes status (none is refused for a diode-bounded island on dsed; see
+    the report). Every run that works today never reaches a gauge mask (it
+    threw), so it reads the same code path.
+
+F15. **Review of F14 (fresh context, read-only).** Confirmed and fixed: (1) a run
+    whose first mode is the gauge mode (any user `switch_fn`: diode bits start
+    OFF) was still refused, because the Python dispatch builds the first mode
+    on its own cache before the native adapter enables the flag: the dispatch
+    now enables it on the dsed cache (`PwlStateSpaceCache.enable_gauge_islands`),
+    tested; (2) the guard's gauge skip ran a structural check at EVERY guard
+    check (a mask never checked before could throw, and a skipped check moved
+    the `mode_guard.checks` counter): the skip now sits right before the repair's
+    LCP (where a gauge pose threw before) and the query catches the pass's
+    refusals (a query, not a decision). Open, not changed: (3) recorders'
+    closed-form segment integrals (`segment_integrals.hpp`) and the periodic
+    steady state (`period_integrals.hpp`) read the recovery rows directly, so a
+    recorder / PSS average of an island node voltage integrates the pinned
+    potential, not the centred one (differences across the island are right);
+    tolerance scales (`port_scale`, `node_pair_voltage_scale` / `_forced`, the
+    output-defer check) read it too (sizes only); (4) the exact engine's root
+    scan treats a diode predicate as linear in the state over a step; centred,
+    a boundary predicate is piecewise linear (max / min over bounds): linear on
+    the single-phase bridge (max + min = sum), but an island with uneven bounds
+    (three-phase bridge) kinks inside a step and an event could be missed — not
+    tested; (5) the 7.1e-15 V reading is at t_end = 0.2 s; at 0.05 s it reads
+    1.42e-14 V (both far inside the test's 64·eps·scale bound).

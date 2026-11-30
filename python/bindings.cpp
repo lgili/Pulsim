@@ -3042,6 +3042,9 @@ void init_module(py::module_& m) {
               py::arg("graph"), py::arg("pool"),
               py::keep_alive<1, 2>(),
               py::keep_alive<1, 3>())
+        .def("enable_gauge_islands", &pwl::PwlStateSpaceCache::enable_gauge_islands,
+             "The exact engine's opt-in (add-complementarity-mode-selection D10): a mode "
+             "with a gauge island is pinned instead of refused.")
         .def("build",
               [](pwl::PwlStateSpaceCache& self, Real dt) {
                   self.build(dt);

@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added: floating DC rails behind ideal diodes run on the exact engine
+
+- `engine='dsed'`, default `mode_selection`: a mode that leaves nodes with no path to ground behind OFF branch-form diodes with `g_off = 0` (a bridge rectifier's DC side between conduction intervals) used to be refused (`floating_node`). It now runs when those diodes bound the nodes' common potential from both sides: the potential is reported at the centre of the interval in which every such diode stays OFF, and `result.diagnostics['gauge_nodes']` lists the nodes per mode. Islands bounded by switches only, `mode_selection='lcp'` / `'shadow'` on such a mode, and `pwl` / `trbdf2` are still refused by name. No run that worked before changes (add-complementarity-mode-selection D10, DECISIONS F14).
+
 ### Added: probes declared on the circuit, and keeping only selected probes
 
 - `builder.add_probe("i(L1)")` declares a probe on the circuit; the name is resolved when it is declared (an unknown node, device, pin or channel, or a name outside the grammar, raises `NetlistError` with the nearest valid names, and nothing is declared). `builder.probes()` lists them; they travel through `build()`, `Circuit.to_yaml()` / `from_yaml()` (a `probes:` list) and the netlist YAML key `circuit.probes:`. A declared `i(C)` / `p(C)` of a linear capacitor records its committed companion current exactly as `record_currents=["C"]` does (the same table; equal bit for bit); a probe that is a function of the stored row adds nothing to the run. A run that declares nothing is unchanged.
