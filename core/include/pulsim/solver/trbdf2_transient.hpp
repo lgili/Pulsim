@@ -713,13 +713,16 @@ inline SimulationResult run_transient_trbdf2(
         const auto& pre = resume_from->pre_edge_dev_state;
         if (hook_ds && resume_from->post_edge_derivatives
             && pre.size() == resume_from->dev_state.size() && !pre.empty()) {
-            // row 0 is the left-limit row: read from the pre-edge state (#68)
-            SolverSnapshot s0 = *resume_from;
-            s0.dev_state = pre;
-            pwl::HistoryState h0 = history;
-            auto hs0 = hs;
-            hs0.load(s0, h0, "run_transient_trbdf2");
-            hooks->device_state_at_start(opts.t_start, x, hs0, &h0);
+            // row 0 is the left-limit row: read from the pre-edge state (#68);
+            // out of line: its copies stay out of the run's main function
+            [&]() PULSIM_STEP_DRIVER {
+                SolverSnapshot s0 = *resume_from;
+                s0.dev_state = pre;
+                pwl::HistoryState h0 = history;
+                auto hs0 = hs;
+                hs0.load(s0, h0, "run_transient_trbdf2");
+                hooks->device_state_at_start(opts.t_start, x, hs0, &h0);
+            }();
         } else if (hook_ds) {
             hooks->device_state_at_start(opts.t_start, x, hs);
         }
@@ -1989,6 +1992,17 @@ inline SimulationResult run_transient_trbdf2(
     Real slots_only_t = std::numeric_limits<Real>::quiet_NaN();
     std::vector<Real> pre_edge_state;   // the device state before an unsampled edge moved the slots
     Real pre_edge_t = std::numeric_limits<Real>::quiet_NaN();
+    // the run ends on an edge with no right-limit row: its snapshot keeps the
+    // left side's state for a resume's row 0 (#68); out of line, as it runs at
+    // most once per run and its copies would weigh on the edge path
+    auto keep_pre_edge_state = [&]() PULSIM_STEP_DRIVER {
+        pwl::HistoryState h_pre = history;
+        if (lt) lt->retracted(h_pre);
+        SolverSnapshot tmp;
+        hs.save(h_pre, tmp);
+        pre_edge_state = std::move(tmp.dev_state);
+        pre_edge_t = t;
+    };
     Size sdirk_left = 0;       // SDIRK restart steps still owed (set below)
     const bool sdirk_ok = opts.sdirk_on_linear_circuits || nl_effective;
     bool sdirk_gate = false;   // the pending restart came from a gate edge
@@ -2221,17 +2235,8 @@ inline SimulationResult run_transient_trbdf2(
         const bool sampled = commit && t_plus < opts.t_end - h_min
             && t_plus < queue.next_of(events::Kind::ControlTick) - h_min;
         if (sampled) device_state_once(t, x);   // the left side's row, before the slots move
-        else if (t_plus >= opts.t_end - h_min) {
-            // the run ends on this edge with no right-limit row: its snapshot
-            // keeps the left side's state for a resume's row 0 (#68); at most
-            // once per run (a cancel or tick stop here reads the post-edge slots)
-            pwl::HistoryState h_pre = history;
-            if (lt) lt->retracted(h_pre);
-            SolverSnapshot tmp;
-            hs.save(h_pre, tmp);
-            pre_edge_state = std::move(tmp.dev_state);
-            pre_edge_t = t;
-        }
+        // at most once per run (a cancel or tick stop here reads the post-edge slots)
+        else if (t_plus >= opts.t_end - h_min) keep_pre_edge_state();
         if (sens.on()) [[unlikely]] {   // the slots move, x and t do not: mirrored
             sens.begin_step(t, x);
             sens_stage(0, step::psi_trapezoidal(dtp), m_probe, dtp, x_trial, t_plus);
