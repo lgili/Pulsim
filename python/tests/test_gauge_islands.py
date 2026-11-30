@@ -223,6 +223,32 @@ def test_two_crossings_inside_one_scan_interval_are_found():
     # against E - d at the end: +2.8e-7 V with the conduction, -4.0e-7 V when it is missed (decay)
     assert vc[-1] - (E - d) > 0
 
+@pytest.mark.parametrize(("d", "dt", "dvc"), [
+    (1e-6, 1e-3, -7.466144171e-7), (1e-7, 1e-5, -7.864616583e-7)])
+def test_turn_off_at_the_band_exit_passes_the_law_check(d, dt, dvc):
+    # DECISIONS F17 (2): v_C0 = VS - d with the sine's peak at 4.95 ms, R = 1 GOhm: a ~1 us
+    # conduction that starts inside the significance band, so its turn-off is the drift
+    # branch's band exit g = -B (B = 1.864e-11 A). The left limit stored there read
+    # -1.910e-11 A (the bracket's last move past -B) and the law check, judging it against
+    # the sample's own B, raised DiodeModeInconsistentError on D1 (then on D4, its series
+    # partner). Truth: the closed form (mpmath, 40 digits; R_on of two diodes = 0.02 Ohm):
+    # v_C(8 ms) - (VS - d) = dvc; measured within 2e-12 V. 5e-9 V: rounding of a 100 V
+    # state over the run is ~1e-12 V; a missed conduction (pure decay) reads -8.0e-7 V,
+    # 1.4e-8 V away at d = 1e-7.
+    phi = np.pi / 2 - 2 * np.pi * F * 4.95e-3
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("Vs", "a", "gnd", 0.0, VS, F, phi)
+    for n, a, k in (("D1", "a", "p"), ("D3", "gnd", "p"), ("D2", "n", "a"), ("D4", "n", "gnd")):
+        b.add_diode(n, a, k, g_off=0.0, form="branch", R_on=R_ON)
+    b.add_capacitor("C", "p", "n", C, VS - d)
+    b.add_resistor("R", "p", "n", 1e9)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=0.008, engine="dsed", dt=dt)
+    vc = np.asarray(r.v("p")) - np.asarray(r.v("n"))
+    assert abs((vc[-1] - (VS - d)) - dvc) <= 5e-9
+
+
 def test_recorder_of_the_island_potential_reads_the_centred_samples():
     # The recorders' closed-form segment integrals read the recovery rows, which PIN the island;
     # a probe of an island's potential takes the recorder's line of the (centred) samples instead,

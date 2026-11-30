@@ -15,7 +15,9 @@ conformance test of `add-engine-conformance-matrix`.
 ## 1. One detection in the binding
 - [ ] 1.1 `python/gate_source.hpp`: `to_gate_source(obj, num_switches, default_resolution)` covering `SwitchSchedule`, `NativePwm2Switch`, `NativeMultiMaskPwm`, any callable; built on the shared adapter of `add-engine-conformance-matrix`
 - [ ] 1.2 The fixed, TR-BDF2 and DSED bindings call it and convert the result to today's `switch_fn` + `next_edge_fn`; delete any of the three detections Phase 0 left (`bindings.cpp:2598-2636`, `:4016-4047`, `dsed_bindings.cpp:749-815` on this branch)
+  - partial (sweep 3, 1.1 + 1.2): the shared adapter is `python/switch_fn_adapter.hpp::adapt_switch_fn(obj[, num_switches])` (SwitchSchedule, NativePwm2Switch, NativeMultiMaskPwm, ChainPwmGate, ChainSignalGate, any callable → `fn` + `next_edge`), called by the fixed, TR-BDF2 and DSED bindings (`bindings.cpp:5362, 7448, 7567`, `dsed_bindings.cpp:1103`). Missing: it returns today's pair, not a `GateSource`, and takes no `default_resolution` (opaque callables are still sampled inside each engine); two detections remain — `dsed_bindings.cpp:1100-1110` (its own Python-callable polling, task 3.3) and `make_combined_switch_fn` (`bindings.cpp:4675-4703`). On dsed only the three native schedule types reach the adapter (`dsed_bindings.cpp:1100-1102`); `ChainPwmGate` / `ChainSignalGate` take the Python polling path there
 - [ ] 1.3 Oracle: goldens bit-identical; TR-BDF2 counters identical; `test_pwm_grid_edges.py`; matrix unchanged or improved (`NativeMultiMaskPwm` exact on every engine)
+  - partial (sweep 3): NativeMultiMaskPwm edges are tested on trbdf2 (`test_engine_conformance.py::test_multimask_narrow_window_lands_every_edge_on_trbdf2`), not on pwl / dsed
 
 ## 2. The queue, used by TR-BDF2
 - [x] 2.1 `events/time_event.hpp`, `events/event_queue.hpp`: `Kind`, `TimeEvent`, `TimeSource`, `EventQueue` (fixed-size heap, `next_landing`, `take_at`, `invalidate`, counters) — done as one header with three source shapes, a linear scan and `take_due` (DECISIONS 1; e06d5d2d)
@@ -50,10 +52,12 @@ conformance test of `add-engine-conformance-matrix`.
 - [x] 6.4 Oracle: closed-loop tests identical on pwl, within tolerance on trbdf2; analytic edges of `CarrierPwm` equal those of `make_pwm_switch_fn` for constant duty to 1 ulp — 57079368: `test_modulators.py` (mask and edges exactly equal at and beside every edge; a constant-duty run bit-identical to the helper on pwl/trbdf2), full Python set and goldens unchanged (DECISIONS 12)
 - [ ] 6.5 Measure the closed-loop buck ns/step before and after (estimate to verify: 1.3–2.5 µs → about 0.4 µs)
 - [ ] 6.6 Docs: closed-loop guide, `AI_GUIDE.md`, stubs
+  - partial (sweep 3): stubs (`_pulsim.pyi`: `DutyRegister`, `make_carrier_pwm_fn`, `make_edge_list_fn`) and CHANGELOG; no page under `docs/` and nothing in `AI_GUIDE.md` mentions them
 
 ## 7. Source breakpoints
 - [ ] 7.1 `next_breakpoint(t)` for the pulse and PWM voltage sources; registered as time sources (moving the table of `update-trbdf2-error-control` if present) — trbdf2 part done (corner table is a queue source, byte-identical); dsed's corners and gate edges are queue sources (re-asked every step, DECISIONS 9); the fixed engine's source jumps still read `next_source_jump_after` directly
 - [ ] 7.2 Oracle: pulse-driven RC on TR-BDF2: error below 1.8e-4 V and decreasing with `rtol`; fixed goldens bit-identical
+  - partial (sweep 3): `test_trbdf2_error_control.py::test_pulse_rc_error_at_rtol_1e_6` bounds the error at 1.9e-4 V at one rtol; "decreasing with rtol" is not tested; the fixed half waits on 7.1's fixed-engine part
 
 ## 8. State events
 - [x] 8.1 `events/locate.hpp`: Illinois over a trial evaluator; unit tests on analytic crossings — `core/tests/modes/test_locate.cpp` `[event_locate]` (DECISIONS 15)
