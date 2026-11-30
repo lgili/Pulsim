@@ -1418,3 +1418,88 @@ F16. **Gauge islands, follow-up: cost of the first line, uneven bounds, readers 
     output rule's chord bound covers the pinned rows, so linear interpolation of an
     island's potential between stored samples is not certified across a bound
     switch (the samples themselves are exact) — docs/known-limitations.md.
+
+F17. **Gauge islands: the no-crossing certificate of a gauge mode is per bounding pair.**
+    What decided before (measured, not the F16 premise): F16 said a centred boundary
+    predicate fails F-X-5's `affine()` gate, so the scan alone decides. It passes: the
+    gate probes the state only (capacitor / inductor directions) with the sources held
+    at t0, and on the bridges every bound of a side shares its island node and has a
+    source node outside, so a state probe moves them all by the same island-internal
+    difference and the binding diodes never change under it (a bound whose outer
+    terminal is a state node, e.g. an AC-side filter capacitor, breaks that condition). F-X-5 then certified with
+    the predicate's own rows, whose source share is `node_pair_osc` on the PINNED rows:
+    not the centred predicate's dependence on the phases (it is (v_a - v_b - v_C)/2 for
+    a top diode near a three-phase envelope peak, the pinned row reads v_a). That bound
+    has no derivation for a centred predicate.
+    Built: option (a). For a boundary diode p of island side ±, the certificate of a
+    scan interval is: for every opposite bound j of its island, the pair sum
+    P = g_p + g_j (θ enters the two with opposite signs and cancels exactly, so P is
+    affine in the state and its rows are q_p + q_j, the pinned osc rows included, which
+    are gauge-invariant in the sum) keeps the admissible sign at both ends and
+    min |P| > P's chord bound (the same E as F-X-5). Sound: then U_p > L on [a, b]
+    (resp. L_p < U), and the centred g_p = (U_p - U)/2 + (U_p - L)/2 > 0 throughout, so no
+    root of g_p, a double crossing included; if any pair is not clear the interval is
+    halved as F-X-5 does (same depth cap and budget), the root located on g_p itself.
+    Rows: P's rows are q_p + q_j only when both were probed at the same t0 (a probe can
+    change the binding bound where a bound's outer terminal is a state node, so a
+    boundary predicate's own rows depend on t0); both are re-probed once per step and
+    mode (fresh-context review). The interval ends' g_p are the scan's own values.
+    `scheduler.hpp`: `gauge_pairs_clear_`, `gauge_side_`; F-X-5's q probe moved into
+    `scan_q_build_` (same arithmetic; built once per mode and predicate, the check
+    inline), the pair's chord term in `scan_chord_`. A step whose mode has a gauge
+    island scans in `locate_event_exact_impl_<true>` (out of line); every other step
+    in `impl_<false>`, where the pair code is behind a compile-time false (cost: one test per step;
+    LTO, 7 rounds against the integration head, byte-copy control within ±0.03 %:
+    bridge3 −0.30 %, buck_ccm −0.11 %, active_clamp_forward −0.03 % per step; the
+    single-instantiation form cost +0.29 / +0.08 / +0.06 %). Option (b), bound changes as island events, was not built: a bound change
+    is a kink of U or L, i.e. a root of a difference U_k - U_k' that can itself cross twice
+    inside a scan interval, so it needs the same pair certificate on those differences,
+    plus extra event instants that split steps; (a) adds no instant and costs only in
+    gauge modes.
+    Evidence (three-phase ideal bridge, R_on = 0.01, g_off = 0, R = 1 GΩ ∥ C = 1 mF, phases
+    + π/2, v_C(T/12) = √3·100 − 1e-5 V, dsed, dt = 1e-3 so 100 µs poll steps, n_scan = 1):
+    the envelope exceeds v_C for 2.16 µs inside one scan interval, the boundary
+    predicates negative at neither end. Scan alone (F-X-5 disabled, A/B build): missed,
+    no conduction, v_C ends 4.0e-7 V below √3·100 − 1e-5. Pairs: turn-on 1.0e-11 s from
+    the closed form, v_C ends +2.8e-7 V (dt = 1e-6: 5.8e-12 s, same v_C within 2e-10 V);
+    the pair path runs in this case. The pre-F17 pinned-row certificate also found this
+    one (no counterexample to it was constructed; it is replaced because it has no
+    proof), so the test separates the certificate from the scan alone, not the new
+    certificate from the old one.
+    The single-phase bridge is not a test of either: max + min = sum, its centred
+    predicates are affine. Test: `test_two_crossings_inside_one_scan_interval_are_found`.
+    Seen, not changed (pre-existing or not gauge): (1) dsed, three-phase, dt = 4e-3,
+    v_C0 = 173.205 V just below the envelope at t = 0: v_C reaches 173.20508 V (the peak)
+    where dt ≤ 2e-4 turns off at 173.2050075 V after 3 µs; g_off = 1e-12 reads the same,
+    so not the gauge path. (2) single-phase ideal bridge, R = 1e9, dt = 1e-4, v_C0 just
+    below the peak: `DiodeModeInconsistentError` (D1 ON at −2e-11 A at its turn-off),
+    gauge path only (g_off = 1e-9 runs). Measured 2026-11-30 (the guesses were wrong):
+    (1) is the rule-off event projection, not the scan: without `output_rtol` the
+    parasitic cut is `dt_max / 100` (docs/solvers.md), 4e-5 s at dt = 4e-3, and the
+    bridge's charging mode (2·R_on·C = 2e-5 s) falls under it, so the start settle
+    moves v_C from 173.205 to its quasi-static target √3·100 at t = 0
+    (`diagnostics['event_projections']`: t = 0, amplitude 8.075e-5 V, tau 2e-5 s);
+    dt ≤ 1e-3 (cut ≤ 1e-5 s) records no projection and ends at the same v_C within
+    1e-9 V. Documented behaviour of the rule-off cut: not changed here (moving the
+    cut changes every rule-off run with a mode between the two scales). (2), R = 1e9,
+    v_C0 = 100 − 1e-6 V, dt = 1e-3 (also dt = 1e-5 with 1e-7 V): the 1.1 µs
+    conduction starts at a current inside the significance band (−9.1e-13 A), so its
+    turn-off is the drift branch's band exit, located where g = −B, B = 1.864e-11 A;
+    the stored left limit reads −1.910e-11 A (closed form at that instant: −2.37e-11
+    A, 8.9e-14 s after the closed-form zero) and the end-of-run law check judges it
+    against signal_bound_ at the sample (a different evaluation of the same function,
+    here also 1.864e-11 A): a margin of 2.4 % decided at
+    round-off. dt = 1e-4 locates the same turn-off on a sign change (−4.3e-13 s) and
+    passes. Not fixed: the check needs the locator's exit level at that sample. (3) three-phase, R = 1e12, excursion 1e-7 V, dt =
+    1e-3: the turn-on is located at the closed-form instant, then the settle hands the
+    decision to the LCP in the gauge mode, refused by name (item: the LCP's port problem).
+    Next (not built): the LCP's port problem in a gauge mode is the mixed LCP
+    v = u − Z e + S θ, Sᵀ e = 0 (S: ±1 per boundary port and island, u, Z from the pinned
+    factor, whose pin then carries no current); θ = θ⁺ − θ⁻ with slacks σ± = ∓Sᵀe turns it
+    into a standard LCP of matrix [[M, S, −S], [−Sᵀ, 0, 0], [Sᵀ, 0, 0]], PSD when M is
+    (Lemke covers it), but the selector's hybrid coordinates, ties and hysteresis hold
+    per-port DiodePort data that two θ ports do not have. pwl / trbdf2: the pin enters
+    the step matrix as on dsed; the stored node potentials of an island are re-centred
+    after every solve (a common-mode shift moves no capacitor voltage, so no charge),
+    and the history terms read only island-internal differences (the island's capacitors
+    have both ends on it), so a mode change needs no state change.

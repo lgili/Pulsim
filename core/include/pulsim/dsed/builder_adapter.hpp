@@ -1281,6 +1281,9 @@ public:
         }
     }
 
+    /// The circuit can have a gauge island (a branch-form diode with g_off = 0).
+    [[nodiscard]] bool gauge_capable() const noexcept { return cache_.gauge_islands_enabled(); }
+
     /// The current mode's gauge islands (empty: none). Readers of the recovery rows
     /// (recover_from_state / recover_const) see the PINNED island: they test this.
     [[nodiscard]] const std::vector<pwl::GaugeIsland>& current_gauges() const {
