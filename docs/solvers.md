@@ -287,6 +287,11 @@ keeps the step's own samples), so `dt` + `dt_out` + a valid `output_rtol` is the
 loop (its heat lands at each step's end), and a circuit that runs on
 another integrator than the event-driven one (pass `integrator='rk45'`).
 
+`integrator='rk45'` and `'bdf2'` on the exact engine are deprecated (a
+`DeprecationWarning`) and removed in the next release; leave `integrator`
+unset. Until then `'rk45'` remains the way to select the event-driven
+integrator on a diode-free circuit.
+
 ## The exact engine's output rule (`output_rtol`)
 
 !!! warning "A plain trapezoid over the stored rows reads a jump as a ramp"

@@ -211,12 +211,21 @@ def _validate_engine_kwargs(
             f"simulate(engine='dsed'): dt_init must be positive, "
             f"got {dt_init!r}"
         )
-    if integrator is not None and integrator not in _VALID_INTEGRATORS:
-        raise _options_error(
-            "integrator",
-            f"simulate(engine='dsed'): unknown integrator={integrator!r}; "
-            f"expected one of {_VALID_INTEGRATORS}"
-        )
+    if integrator is not None:
+        if integrator not in _VALID_INTEGRATORS:
+            raise _options_error(
+                "integrator",
+                f"simulate(engine='dsed'): unknown integrator={integrator!r}; "
+                f"expected one of {_VALID_INTEGRATORS}"
+            )
+        if integrator in ("rk45", "bdf2"):
+            # add-exact-propagator-strategy 12.1 (decided 2026-11-29)
+            _emit("deprecated_option",
+                  f"simulate(engine={engine!r}, integrator={integrator!r}) is "
+                  "deprecated and will be removed in the next release; leave "
+                  "`integrator` unset. Until then 'rk45' remains the way to "
+                  "select the event-driven integrator on a diode-free circuit "
+                  "(a Monitor there needs it).", DeprecationWarning, stacklevel=4)
     if stiffness_threshold is not None and stiffness_threshold <= 0:
         raise _options_error(
             "stiffness_threshold",
@@ -1125,8 +1134,14 @@ def run_dsed_from_builder(
     # is built (the Python adapter below would extract the LTI system
     # with every Newton device silently ABSENT). The native adapter
     # repeats the check for C++ callers.
-    _kern._require_supported(builder.graph, builder.pool, "dsed",
-                             loss_port=bool(_loss_names))
+    try:
+        _kern._require_supported(builder.graph, builder.pool, "dsed",
+                                 loss_port=bool(_loss_names))
+    except UnsupportedError as e:
+        # D11 rule 1 names its refusal 'device' (the kernel leaves feature empty)
+        if not e.feature:
+            e.feature = "device"
+        raise
     ticks = list(ticks or [])
     if ticks:
         if integrator not in (None, "auto", "rk45"):

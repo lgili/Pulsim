@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Deprecated: `integrator='rk45'` / `'bdf2'` on the exact engine
+`simulate(engine='exact'|'dsed', integrator='rk45'|'bdf2')` now emits a
+`DeprecationWarning`; both values are removed in the next release. Leave
+`integrator` unset. Until then `'rk45'` remains the way to select the
+event-driven integrator on a diode-free circuit (a `Monitor` there needs it).
+
+### Changed: the exact engine's device refusal names its rule
+A device the exact engine cannot simulate (a Shockley diode, a MOSFET, ...)
+is refused with `UnsupportedError.feature == 'device'` (D11 rule 1, as
+`pulsim.exact_route` already reported it) instead of an empty `feature`.
+The message, `engine`, `device` and `kind` are unchanged.
+
 ### Fixed: the exact engine no longer refuses a correct turn-off at its band exit
 
 - `engine='dsed'`: a conduction that starts inside a diode's significance band
