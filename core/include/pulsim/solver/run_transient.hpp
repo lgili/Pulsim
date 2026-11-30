@@ -4600,7 +4600,8 @@ inline SimulationResult run_transient(
         // combination of x0, x1, x_s with a zero-sum second difference, so every linear
         // invariant (a node set's charge, a loop's flux) and every linear algebraic row
         // with sources affine over the piece holds, and the commit from x1 books the
-        // piece as the kept backward-Euler stage. With the sensitivities on or a
+        // piece as the kept backward-Euler stage (unless a diode's signal changes sign
+        // between x_b and the mix: then x_b). With the sensitivities on or a
         // nonlinear device stamped, the backward-Euler stage itself is kept (its own
         // record; a mixed state is no solve there). shortcut: nonlinear capacitors and
         // saturable inductors are not in the norm; add them if one ever carries such a mode.
@@ -4637,8 +4638,16 @@ inline SimulationResult run_transient(
             }
             if (!(e_b < e_s)) return false;
             if (!sx.on && !nl_refresh_effective) {
-                x = rs_x2 - ((R - Rb) / det) *
-                                (kGamma * (rs_x2 - rs_x1) - (Real{1} - kGamma) * (rs_x1 - band_x0));
+                // the mix extrapolates (its weight on x1 is up to −1.78): kept only if every
+                // diode's signal keeps its sign at x_b (else x_b itself, in its mode)
+                Vector xm = rs_x2 - ((R - Rb) / det) *
+                                        (kGamma * (rs_x2 - rs_x1) - (Real{1} - kGamma) * (rs_x1 - band_x0));
+                bool same = true;
+                for (Size q = 0; same && q < diodes.entries().size(); ++q) {
+                    same = (events::crossing_signal(diodes, q, xm) > Real{0}) ==
+                           (events::crossing_signal(diodes, q, x) > Real{0});
+                }
+                if (same) x = std::move(xm);
             }
             return true;
         };
