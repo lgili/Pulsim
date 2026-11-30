@@ -1505,9 +1505,14 @@ says where the implementation departs from them or what it settled.
       (180 / 359 commutations against the default's 179 / 358);
       `bridge1_vf07` at 0.1537 s: diode landing 0000, then a diode event
       at the same t 0110. Two selections at one instant that disagree.
-    - The coincident boost under both forms matches the exact engine: peak
-      currents within 3.7e-13 A of 0.6 A over 40 periods, end current
-      within 1.5e-13 A (test below).
+    - The coincident boost under both forms matches the exact engine:
+      measured, peak currents within 3.7e-13 A of 0.6 A over 40 periods;
+      the test below asserts only the derived bound (14-16 steps per
+      half period x (atol + rtol 0.6 A), >= 8.4e-5 A), the exact engine's
+      turn-off within 1e-15 s of T, and lcps <= 2 per period (a total,
+      not per instant). The per-instant counts above are from the trace,
+      not asserted. Vout: 60 halvings of [23.99, 24.0] V on the exact
+      engine's first turn-off instant.
     Built (patch `.scratch/sel/once_per_instant_lcp.patch` of the p4
     worktree, not committed): under 'lcp' a site at the t and mask of the
     instant's last selection keeps it (as a quiet site, counted in

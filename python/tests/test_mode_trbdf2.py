@@ -134,9 +134,9 @@ def _bcm_boost():
 @pytest.mark.parametrize("mode", [None, "lcp"])
 def test_coincident_gate_edge_and_diode_turn_off_agree_with_the_exact_engine(mode):
     """event-queue 11.2 (trbdf2 part, partial): a gate turn-on and a diode turn-off at one instant.
-    Both forms match the exact engine; under 'lcp' no more LCPs run than there are event instants
-    (the step-boundary site after the diode landing finds the mode quiet). The default settles
-    that instant twice, in agreement (stepper DECISIONS 37)."""
+    Both forms match the exact engine within a bound derived from the step tolerances; under 'lcp'
+    no more LCPs run than there are event instants (a run total). Per-instant counts (traced, not
+    asserted here) are in stepper DECISIONS 37."""
     n = 40
     b, fn = _bcm_boost()
     ex = p.simulate(b, t_end=n * T, engine="exact", switch_fn=fn)
