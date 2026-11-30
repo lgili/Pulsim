@@ -1022,6 +1022,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../probes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Probes
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../errors/" class="md-nav__link">
         
   
@@ -2785,6 +2806,19 @@ built in the same circuit (°C is a node voltage, W a current):</p>
   (<code>cause</code>) as <code>device_energy(...)["E_impulse"]</code> and heats its junction;
   that step's conduction is its end power only, as <code>device_loss_summary</code>
   reads the pulse step.</li>
+<li>A switch turning on across its charged C_oss (a capacitor with no
+  resistance of its own): on <code>pwl</code> at its default options the discharge
+  collapses inside one step and its ½·C·v² is booked nowhere (numerical
+  damping; one edge at dt 1e-8: 3.3e-8 J of 7.98e-7 J). With
+  <code>discontinuity_restart=True</code> (and with the commutation split too) the
+  turn-on is a <code>capacitor_loop</code> record caused by the switch and its <code>dW</code>
+  is booked as <code>E_impulse</code> (1 nF at 48 V: 1.1520e-6 J for ½·C·v² =
+  1.1522e-6 J; the nonlinear C_oss 7.7634e-7 J for E_oss 7.7649e-7 J), so
+  the switch's heat agrees with <code>trbdf2</code> (3.94127e-3 J against 3.94121e-3
+  J). <code>device_loss_summary</code> reports it as <code>E_impulse_total</code> beside
+  <code>E_total</code>. <code>engine="trbdf2"</code> resolves the discharge in its steps (the
+  booked energy converges as <code>rtol</code> tightens: +5.8e-4 / +2.1e-4 / +1.2e-5
+  at the defaults / 1e-6 / 1e-8 for a linear 1 nF C_oss).</li>
 <li>A resumed run (<code>resume_from=</code>) continues the tracker: the heat in flight,
   the ledgers and the events travel in the snapshot (pickle field 17).</li>
 <li>Refusals by name (<code>UnsupportedError</code> / <code>ValueError</code>, naming the

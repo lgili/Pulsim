@@ -16,7 +16,7 @@
         <link rel="prev" href="../api-reference/">
       
       
-        <link rel="next" href="../errors/">
+        <link rel="next" href="../probes/">
       
       
       <link rel="icon" href="../assets/images/pulsim-logo.svg">
@@ -1104,6 +1104,27 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../probes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Probes
+  </span>
+  
+
+      </a>
     </li>
   
 
@@ -2226,7 +2247,16 @@ tested the class name; see the CHANGELOG).</p>
 </tbody>
 </table>
 <p>On an <code>Accepted</code> grid a plain <code>.mean()</code> weights samples, not seconds. Use
-the time-weighted readers below or <a href="../api-reference/#statistics-over-a-result-time-weighted"><code>time_average</code></a>.</p>
+the time-weighted readers below or <a href="../api-reference/#statistics-over-a-result-time-weighted"><code>time_average</code></a>.
+When the stored times are not uniform, <code>res.v(name)</code> returns a
+<code>pulsim.Signal</code>: an <code>ndarray</code> that carries <code>t</code> and offers <code>.avg()</code> /
+<code>.rms()</code> (time-weighted, over an optional <code>[t0, t1]</code>); its <code>.mean()</code> /
+<code>.std()</code> (and <code>np.mean</code> / <code>np.std</code> of it) emit <code>pulsim.GridWarning</code>.
+Indexing indexes <code>t</code> with it (<code>v[t &gt; t0]</code> is still a <code>Signal</code>); elementwise
+arithmetic on the same grid keeps it; reductions, <code>np.*</code> functions and
+anything that would change the grid give a plain <code>ndarray</code>.
+<code>np.asarray(v)</code> is the plain array sharing memory. A uniform grid (pwl)
+returns a plain <code>ndarray</code>.</p>
 <h2 id="reading-a-probe">Reading a probe<a class="headerlink" href="#reading-a-probe" title="Permanent link">&para;</a></h2>
 <p>A probe is a text such as <code>"v(out)"</code>, <code>"v(a,b)"</code>, <code>"i(L1)"</code>, <code>"p(R1)"</code>
 or an expression of them (<code>"v(out)*i(L1)"</code>).</p>
@@ -2343,11 +2373,30 @@ controller's memory, which <code>snap.controller_state</code> shows as
   <code>event_t</code>, <code>event_left[probe]</code>, <code>event_right[probe]</code>, <code>event_t_right</code>,
   <code>event_resolution</code> (<code>'exact'</code>, <code>'settled'</code>, <code>'within_dt'</code>), and
   <code>feeding</code>.</li>
-<li><code>res.recorder_feed</code> says which feed ran: <code>mode</code> (<code>'in-loop'</code> or
+<li>
+<p><code>res.recorder_feed</code> says which feed ran: <code>mode</code> (<code>'in-loop'</code> or
   <code>'stored-arrays'</code>); in the loop also <code>n_steps</code>, <code>n_events</code>, <code>n_jumps</code>,
   <code>n_dropped</code>; on the stored-array pass <code>why</code>; after
   <code>simulate(resume_from=...)</code> a <code>resume</code> note when the record did not
-  continue from the snapshot.</li>
+  continue from the snapshot.</p>
+</li>
+<li>
+<p><code>res.events</code> (a <code>pulsim.EventRows</code>, only when a recorder sets
+  <code>event_rows=True</code>; such a recorder may have no probes): the whole state
+  vector and switch mask on both sides of every event — <code>t</code>, <code>t_right</code>,
+  <code>resolution</code>, <code>left_states</code>, <code>right_states</code>, <code>left_masks</code>,
+  <code>right_masks</code>, <code>sample_index</code>. <code>'exact'</code> (exact engine) and <code>'settled'</code>
+  (trbdf2's settled post-event state, a restart-rule line's start) rows
+  hold the right limit at <code>t</code>. <code>'within_dt'</code> rows are brackets: the right
+  side is the end of the first step solved under the new mask, at
+  <code>t_right</code>; the fixed engine without <code>discontinuity_restart</code> never forms
+  <code>x(t+)</code>, so all of its rows are brackets. A stored step whose mask
+  changed with no reported event (a restart-rule line through a point
+  where nothing jumps) is a bracket over that step. A source jump that
+  changes no mask has no row. An instant can carry two rows (a restart's jump and the commutation there). Under <code>store_every &gt; 1</code> the rows added from stored masks span a stored interval. Runs that do not ask pay nothing: no feed
+  is attached. A pwl / trbdf2 route that cannot be fed in the loop is
+  refused (<code>UnsupportedError</code>, feature <code>event_rows</code>).</p>
+</li>
 </ul>
 <p>The arithmetic, window rules and feeding table are in
 <a href="../api-reference/#kernel-recorders-simulaterecorders">Kernel recorders</a>.</p>
@@ -2416,13 +2465,13 @@ its stream, if any, is re-attached).</p>
         
         
           
-          <a href="../errors/" class="md-footer__link md-footer__link--next" aria-label="Next: Error Reference">
+          <a href="../probes/" class="md-footer__link md-footer__link--next" aria-label="Next: Probes">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Error Reference
+                Probes
               </div>
             </div>
             <div class="md-footer__button md-icon">

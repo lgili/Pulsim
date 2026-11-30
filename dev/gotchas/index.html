@@ -1031,6 +1031,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../probes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Probes
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../errors/" class="md-nav__link">
         
   
@@ -2777,7 +2798,9 @@ so <code>v[t &gt; t0].mean()</code> over-weights them (an L–D–RC rectifier r
 3.04 V instead of 6.33 V on TR-BDF2). The circuit did not change; the
 metric did. Use <code>p.steady_state_stats(res, "out", t_from=t0)</code> or
 <code>p.time_average(res.times, v, t0)</code> — see
-<a href="../api-reference/#statistics-over-a-result-time-weighted">Statistics over a result</a>.</p>
+<a href="../api-reference/#statistics-over-a-result-time-weighted">Statistics over a result</a>.
+On such a grid <code>res.v(...)</code> is a <code>pulsim.Signal</code>: <code>v[t &gt; t0].avg()</code> is the
+time average, and <code>v[t &gt; t0].mean()</code> warns (<code>pulsim.GridWarning</code>).</p>
 <h2 id="builder-api-pitfalls">Builder / API pitfalls<a class="headerlink" href="#builder-api-pitfalls" title="Permanent link">&para;</a></h2>
 <h3 id="symptom-branch_id-n-is-not-a-resistor">Symptom: "branch_id N is not a Resistor"<a class="headerlink" href="#symptom-branch_id-n-is-not-a-resistor" title="Permanent link">&para;</a></h3>
 <p>You called the wrong typed accessor on <code>DevicePool</code>. The <code>kind_of(b_id)</code> casts the variant index directly to <code>StoredKind</code>.</p>

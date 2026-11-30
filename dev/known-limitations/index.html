@@ -1031,6 +1031,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../probes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Probes
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../errors/" class="md-nav__link">
         
   
@@ -2495,18 +2516,20 @@ The numbers are in the <code>Known limitations</code> part of the 2.1.0 entry of
   turn-offs inside one snap share one shift (the larger signal's); the
   other keeps at most its slope times the gap between the crossings. A
   fast relaxation integrated over the short rest of a cut step can
-  overshoot: the 24 V DCM buck stores V(sw) = 26.48 V 2 ns after a
+  overshoot: the restart's SDIRK step is L-stable but not monotone
+  (R(z) = −0.148 at z = −h/τ = −21.6 for the 0.094 ns L·2g_off mode of the
+  2.03 ns rest), so the 24 V DCM buck stores V(sw) = 26.48 V 2 ns after a
   turn-off (<code>trbdf2</code> at <code>rtol=1e-10</code> stays at 24.0 V), at every
   <code>split_snap</code>.</p>
 </li>
 <li>
-<p><strong>Restart rule with branch-form diodes</strong> (<code>discontinuity_restart=True</code>,
-  <code>form='branch'</code>, default mode selection): on the single-phase diode bridge
-  a last-bit change of C, R or the source amplitude moves the output by
-  4.55e-5 V (the number of cuts, 5 to 8, changes with it); the conductance
-  form and <code>mode_selection='auto'</code> stay within 2.5e-11 V. Expected failure in
-  <code>test_restart_rule_alone_last_bit_sweep_gives_one_bridge_voltage</code>; not
-  diagnosed.</p>
+<p><strong>Restart rule with branch-form diodes</strong> (<code>discontinuity_restart=True</code>):
+  an ON branch-form diode whose current stays inside the noise band
+  (about 1e-8 A) over the solved interval, or reads inside it at a solve of
+  a cut's pieces, keeps its state, so the sign of a leak-level current no
+  longer decides cuts. A crossing slower than the band per step is
+  therefore held until it leaves the band, with the reverse current bounded
+  by the band.</p>
 </li>
 <li>
 <p><strong>Restart rule</strong> (<code>discontinuity_restart=True</code>): the ideal-switch
@@ -2537,6 +2560,12 @@ The numbers are in the <code>Known limitations</code> part of the 2.1.0 entry of
   energy reads about −10 % of the exact truth (the C_oss collapse row;
   strict xfail in <code>python/tests/test_soft_switching_kpi.py</code>,
   <a href="../SOFT_SWITCHING/">Soft switching</a>).</li>
+<li><strong>Fixed engine without the restart rule, C_oss turn-on</strong>: a switch
+  closing across its charged C_oss discharges it inside one step and the
+  ½·C·v² is lost to numerical damping, booked to no device (−96 % of one
+  edge's energy at dt 1e-8). With <code>discontinuity_restart=True</code> it is a
+  <code>capacitor_loop</code> record booked to the switch as <code>E_impulse</code> (within
+  2e-4 of E_oss); see <a href="../losses-and-thermal/">Losses and thermal</a>.</li>
 <li><strong>Restart rule, recorders</strong> (finding F-Z-12): the in-loop feed and the
   stored-array pass agree bit for bit on every sample-type output (kept
   rows, <code>min</code> / <code>max</code> and their times) and on the event rows. The
@@ -2567,7 +2596,10 @@ The numbers are in the <code>Known limitations</code> part of the 2.1.0 entry of
   window after an event is located (turn-on and turn-off), except: a flip
   in the first stage of a sub-step that starts at an event (taken at the
   event), a second flip in the rest of an already cut restart step, and a
-  flip inside the run's first step (taken at the step end, up to 1·dt late;
+  flip the run's first step does not show at either stage (a start-up
+  transient faster than the step: <code>three_phase_diode_rectifier</code>'s first
+  turn-off, at 0.63·dt, is booked at 1.20·dt; the first step, 10 RC time
+  constants long, ends 0.66 V short of the charged capacitor;
   <code>python/tests/test_split_locator_reconduction.py</code>). The rule alone dates
   a diode flip inside a step at the step end (no locator): on
   <code>forward_converter</code> the D_fw hand-over after the switch turn-on costs the
@@ -3283,6 +3315,13 @@ engine accepts a keyword and ignores it. The defaults are
 <td>None</td>
 </tr>
 <tr>
+<td><code>record_currents</code></td>
+<td>yes</td>
+<td>yes</td>
+<td>refused</td>
+<td>None</td>
+</tr>
+<tr>
 <td><code>control_tick</code></td>
 <td>yes</td>
 <td>yes</td>
@@ -3452,6 +3491,16 @@ event where the signal jumps.</p>
 <td><strong><code>trbdf2</code> on the active-clamp forward converter (<code>ll13_active_clamp_forward</code>): every MOSFET turn-off edge costs hundreds of steps below 1e-11 s.</strong> The post-edge mode has a parasitic mode of tau ~ 2e-13 s; the committed edge probe is a trapezoidal step of dtp &gt;&gt; tau, which leaves that mode ringing (amplification ~ -0.99), and the step controller then resolves it, at nodes of up to 3.5e8 V.</td>
 <td>Up to 389 steps below 1e-11 s per turn-off at rtol 1e-8 (1806 at rtol 1e-10). The three aborts at those nodes ("Newton failed ... at h_min" at rtol 1e-6 / 1.6 us, 1e-8 / 3 us and 1e-10 / 100 us) are fixed: Newton's round-off acceptance now takes an iterate whose step is at the rounding propagated to each unknown. All 18 measured runs (rtol 1e-6 / 1e-8 / 1e-10, 1.6 to 100 us) complete on macOS arm64. A backward-Euler edge probe was measured and not adopted (one more abort).</td>
 <td>For fewer steps, use <code>engine='pwl'</code> with an explicit <code>dt</code>.</td>
+</tr>
+<tr>
+<td><strong>The exact engine's locator reads a step's predicates at its scan points; some crossings inside one long step are still not found.</strong> Fixed: a diode kept in its mode at exactly zero signal after a tie (its drift out of the significance band later in that step was skipped on steps of 10 µs or more); a sine-driven diode forward-biased only inside one step (both ends of the step read the blocking side: the no-crossing certificate now covers sine sources, the oscillator modes and the predicate's own source term included). Still open: a diode left at a nonzero value inside its band by a just-fired event whose mode was kept (the drift exclusion of the last-fired predicate, read from the code); two crossings within one scan interval on a mode without a tier-1 eigenbasis (no certificate: near-defective modes, e.g. a critically damped RLC, measured as tier 2, where the miss itself was not reproduced); a non-diode threshold predicate starting at exactly zero is skipped for the step (only C++ users that register their own predicates: the shipped engine registers diode predicates only). Explained, not a locator miss: <code>bridge1_vf07</code> (single-phase bridge, V_f = 0.7) places its sixth event, D2's turn-off, at 15.36798 ms on the default 1 µs poll and at <code>dt</code> = 1e-5 against 15.36602 ms at <code>dt</code> &lt;= 1e-6 (1.97 µs); the closed form puts it at 15.36632 ms. D2 then conducts alone and carries only the <code>g_off</code> leakage of the other three diodes (it holds the floating bus's common mode): its ON signal v_D − V_f = i/g_on is ~1e-13 V, a difference of ~100 V node voltages, moving at 5.2e-9 V/s. Both runs find a sign change between two values inside the significance band (B = 1.34e-13 V), which places the root within B/</td>
+<td>ġ</td>
+<td>= 25 µs of the true crossing; one ulp of the node voltages alone is 2.7 µs. The capacitor voltage does not depend on it (the modes differ by <code>g_off</code> terms: the two runs' v_C agree to 2e-12 relative at 15.45 ms, a round-off gap already there before the event); the floating nodes <code>p</code>, <code>n</code> move 0.18 V at the event, so they differ between the two runs for those 2 µs.</td>
+</tr>
+<tr>
+<td><strong><code>trbdf2</code> with junction loss ports: the femtosecond steps after a C_oss turn-on are mostly Newton solves accepted at round-off.</strong> At h = 4e-15 s a 1 mF C_th is a 5e11 S companion, so the ambient source's row sums 1.4e13 terms and its current cannot be resolved below about 1e-2 A; Newton stops at that floor and the solve is accepted at round-off (<code>result.newton_roundoff_accepts</code>).</td>
+<td>Two interleaved 48 V switches (1 nF C_oss, 1e-4 J edges, two 1 mF junctions on one ambient), 0.4 ms: 7728 accepts in 10174 samples, 0.47 s; heat 7.94834e-3 J against 7.94832e-3 J at <code>rtol=1e-8</code> (70746 accepts). It aborted at t = 50 us at h_min before this change.</td>
+<td>None needed; cross-check a thermal result at a tighter <code>rtol</code>.</td>
 </tr>
 <tr>
 <td><strong><code>dsed</code> can settle a zero-band diode into the wrong mode; two guards stop it being returned.</strong> The complementarity guard (default) judges each settled mode and repairs the wrong ones with the LCP; the stored-sample guard raises <code>DiodeModeInconsistentError</code> for what the kernel guard misses.</td>
@@ -3741,11 +3790,6 @@ event where the signal jumps.</p>
 </thead>
 <tbody>
 <tr>
-<td><strong><code>res.i()</code> and <code>device_loss_summary</code> do not cover the Lauritzen diode, the nonlinear capacitor or an IGBT with a tail.</strong> Their current needs a stored charge the states do not give the law. The static Newton kinds (Shockley, smooth diode, level-1 MOSFET, level-1 IGBT without a tail) and the saturable inductor are covered: against a 1 mΩ sense resistor within 2e-12 of the peak current and 4e-13 in energy on <code>pwl</code> and <code>trbdf2</code>.</td>
-<td><code>res.i("X")</code> raises <code>NotImplementedError</code> naming the recipe.</td>
-<td>Put a 1 mΩ resistor in series and read <code>res.i</code> of the resistor (guide trap 1).</td>
-</tr>
-<tr>
 <td><strong><code>device_loss_summary</code> and <code>device_thermal_summary</code> have no time window.</strong> Both average the whole record, start-up included.</td>
 <td>Bridge of trap 13 (<code>V_th = 0.7</code>, <code>dt = 1e-6</code>, 0.1 s): the conduction model (<code>V_f0 = 0.7</code>, <code>r_on = 0.02</code>) on <code>BR__D1</code> reads 2.338 W over the run and 0.136 W over 80-100 ms (17.2x).</td>
 <td>Apply the model to <code>res.i(name)</code> with <code>p.time_average(t, ..., t_from=...)</code> (guide 3.4).</td>
@@ -3773,9 +3817,9 @@ event where the signal jumps.</p>
 </thead>
 <tbody>
 <tr>
-<td><strong><code>add_power_mosfet</code> (default composite): no <code>res.i</code> of the device and no loss row.</strong></td>
-<td><code>res.i("Q1")</code> raises like <code>mosfet_level1</code>; <code>device_loss_summary</code> omits it.</td>
-<td><code>fq_device=True</code>, <code>p.double_pulse_test</code> (sense resistor), or a 1 mΩ resistor in series.</td>
+<td><strong><code>add_power_mosfet</code> (default composite) with <code>R_d = 0</code>: <code>res.i</code> needs its linear capacitors declared.</strong> Its drain current is the sum of its parts at the internal drain (channel + <code>C_ds</code> − <code>C_gd</code> − body diode); a linear capacitor's committed current is recorded only on request.</td>
+<td><code>res.i("Q1")</code> raises (<code>UnsupportedError</code>, also a <code>NotImplementedError</code>) naming <code>record_currents=</code>; <code>device_loss_summary</code> leaves it out with a warning. With <code>R_d &gt; 0</code> it is <code>R_d</code>'s current, no declaration needed.</td>
+<td><code>simulate(..., record_currents=["Q1"])</code> (the device's name declares its <code>C_gd</code> / <code>C_ds</code>).</td>
 </tr>
 <tr>
 <td><strong><code>add_power_mosfet(fq_device=True)</code>'s loss row is <code>v_DS · i_D</code> of the external drain / source pins.</strong> The gate-drive energy is not in it, and at a switch event elsewhere in the circuit the device current's right limit is taken as its sample (the device itself is continuous).</td>
@@ -3865,6 +3909,11 @@ event where the signal jumps.</p>
 <td>One ESR value (no frequency dependence), single-pair line (no coupled three-phase cable). The DC-bias capacitor is a Newton device (<code>pwl</code> / <code>trbdf2</code> and the AC sweep, linearised at the DC point; dsed and bdf1 refuse it by name) and integrates the small-signal curve: no hysteresis, no ageing, no temperature.</td>
 <td>—</td>
 <td>Read ESR at the switching frequency; fit <code>R_ac(f)</code> of windings with <code>fit_rac_ladder</code>; the MLCC curve with <code>fit_mlcc_dc_bias</code>.</td>
+</tr>
+<tr>
+<td><strong>A capacitor's <code>res.i</code> is the committed companion current, which the trapezoid can ring.</strong> <code>res.i(C)</code> (with <code>record_currents=[C]</code>) is the current the integrator committed: KCL holds at every row, but a capacitor whose time constant is far below <code>dt</code> (a small capacitor on a switching node behind an ideal switch) alternates sign step by step on <code>pwl</code>'s trapezoid; the voltage is right. A trbdf2 snapshot taken on a gate edge resumes with the post-edge rate at row 0 (the stored state is the left limit).</td>
+<td>Buck, 2 nF on the switching node, <code>dt</code> = 0.2 µs: rms 0.274 A on <code>pwl</code>, 2.4e-7 A with <code>discontinuity_restart=True</code>; <code>C·dv/dt</code> (<code>res.derived.i_smooth</code>) 0.024 A. Edge resume: row 0 −0.099 A against 0 A.</td>
+<td><code>discontinuity_restart=True</code> or <code>engine="trbdf2"</code>; <code>res.derived.i_smooth</code> for the smoothed derivative.</td>
 </tr>
 <tr>
 <td><strong>ESL resonance on the fixed step.</strong> <code>esl</code> in series with <code>C</code> resonates at <code>1/(2π√(esl·C))</code>; a fixed step that does not resolve it rings at the Nyquist rate.</td>

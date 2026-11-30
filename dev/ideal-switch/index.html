@@ -1149,6 +1149,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../probes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Probes
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../errors/" class="md-nav__link">
         
   
@@ -2557,7 +2578,33 @@ one step:</p>
   <code>add_ideal_switch</code> are supported) and falls back to <code>"legacy"</code> otherwise,
   recording the choice and reason in <code>res.diagnostics["mode_selection_auto"]</code>.
   (On <code>trbdf2</code>, explicit <code>mode_selection="lcp"</code> runs; <code>mode_selection="auto"</code>
-  currently logs fallback to <code>"legacy"</code>.)</li>
+  currently logs fallback to <code>"legacy"</code>. Under <code>"lcp"</code> on <code>trbdf2</code> each event
+  instant is one probe and one complementarity problem: no cascade round flips
+  a bit by sign. A settle by sign runs only as a counted fallback when the
+  selected mode fails its own probe (<code>inconsistent</code>) or its solve is singular
+  (<code>errors</code>); <code>settle_rounds_total</code> counts that fallback's flips and
+  <code>mask_cycles</code> the instants where the chatter guard gave up (also under
+  <code>"shadow"</code>).)</li>
+<li><strong>Consistency check resolution (<code>"lcp"</code>).</strong> The check that a selected mode
+  obeys each diode's law on its own solve allows an ON diode a reverse current
+  of <code>1e-9</code> of the circuit's current scale. Under <code>"lcp"</code> (and <code>"auto"</code> where it
+  resolves to it) a reading past that limit is judged again against the solve's
+  own round-off: <code>eps · (J⁻¹·(|J|·|x| + |b|) + |x|)</code> read through the diode
+  (times <code>g_on</code>, or its branch current). A reading inside it is not a violation.
+  On nanosecond probes of a stiff C filter that resolution is about 1e-6 A,
+  well above the fixed limit. The default guard and <code>"shadow"</code> keep the fixed
+  limit.</li>
+<li><strong>Gauge convention (<code>"lcp"</code>, conductance form).</strong> A node held only by OFF
+  devices has a potential that the leaks alone set, its <em>gauge</em>. The selector
+  does not keep a diode ON just to pin such a potential. A diode left ON is
+  released when, without it, its terminal is on an island linked to the rest
+  only by leaks (OFF devices, resistors at or below the largest <code>g_off</code>) and
+  the mode without it passes the consistency check. The island's potential is
+  then the one its leak divider sets; with equal <code>g_off</code> that is the centre of
+  the interval the OFF diodes allow. This runs on <code>pwl</code>, <code>trbdf2</code> and <code>dsed</code>.
+  Ideal diodes (<code>g_off = 0</code>) are not covered yet: a node held only by OFF
+  ideal diodes is refused by name (<code>floating_node</code>). <code>"auto"</code> resolves to
+  <code>"lcp"</code> on <code>pwl</code>, so it applies there too.</li>
 <li><strong><code>mode_selection="shadow"</code></strong>: runs the legacy settle untouched and evaluates
   the LCP alongside it (<code>res.diagnostics["mode_shadow"]</code>).</li>
 </ul>
