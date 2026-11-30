@@ -2,35 +2,44 @@
 
 ### Requirement: Single-Bit Gray-Code Partial Refactorization
 
-The `PwlStateSpaceCache::solve_rank1` method SHALL use path-based
-partial refactorisation (Chan/Brandwajn/Tinney 1986; Dinkelbach
-et al., *Energies* 14:7989, 2021; Chen et al., *IEEE Trans. Power
-Electron.*, 2024) to update the cached LU factor when:
-
-1. The new `mask` differs from the previously-solved mask by
-   exactly one bit (Hamming distance 1), AND
-2. The underlying solver returns `true` from
-   `supports_partial_refactor()`.
-
-The output `x` MUST match the result of the existing full
-`solve` path within tolerance $10^{-12}$. On success, the
+The `PwlStateSpaceCache::solve_rank1` method SHALL invoke
+`DirectSolver::partial_refactor` to update the cached LU factor when
+(a) the new `mask` differs from the previously-solved mask by
+exactly one bit (Hamming distance 1) AND (b) the underlying solver
+returns `true` from `supports_partial_refactor()`. The default backend
+(`PulsimSparseLuSolver`) implements `partial_refactor` via
+path-based re-elimination (Chan/Brandwajn/Tinney, *IEEE Trans.
+Power Syst.* 1, 1986; Dinkelbach et al., *Energies* 14:7989, 2021;
+Chen et al., *IEEE Trans. Power Electron.*, 2024).
+The output `x` MUST match the result of the existing full `solve`
+path within tolerance 1e-12, and the resulting L and U factor values
+MUST match a fresh full `factorize` within tolerance 1e-14 when the
+pivot order is preserved. On success, the
 `metrics().single_bit_rank1_hits` counter (renamed from
 `rank1_hits` per Part A.3 of `add-generalised-path-refactor`,
-with backward-compat alias) SHALL increment by 1.
+with backward-compat alias) SHALL increment by 1. A transition of
+Hamming distance 2 or more is governed by the requirement
+"Multi-Bit Transition via Path Union", not by this one.
 
-#### Scenario: Single-bit flip with PulsimSparseLuSolver backend
+#### Scenario: Single-bit flip uses path-based partial refactor
+
 - **GIVEN** the cache was built with a `PulsimSparseLuSolver` backend
 - **AND** the most recent `solve_rank1` was for `mask_prev`
 - **WHEN** `solve_rank1(mask_curr, b_extra, x)` is called with
   `popcount(mask_prev XOR mask_curr) == 1`
 - **THEN** the cache invokes `partial_refactor` on the changed
-  column only
+  columns only
+- **AND** the underlying operation is the path-based re-elimination
+  (NOT a fresh full factorize)
 - **AND** the `metrics().single_bit_rank1_hits` counter
   increments by 1
 - **AND** the output `x` matches the full-refactor result within
-  tolerance $10^{-12}$
+  tolerance 1e-12
+- **AND** the resulting L and U values match a fresh full
+  `factorize` within tolerance 1e-14 (pivot order preserved)
 
 #### Scenario: First-encounter mask (no previous)
+
 - **GIVEN** a freshly-constructed `PwlStateSpaceCache`
 - **WHEN** `solve_rank1(mask, b_extra, x)` is called for the first
   time

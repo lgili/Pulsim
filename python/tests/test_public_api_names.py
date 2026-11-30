@@ -19,10 +19,10 @@ import pytest
 
 import pulsim as p
 
-# Names in ``__all__`` that are deliberately submodules. Empty today:
-# every exported name is a function, class or constant. Add a name
-# here only if exporting a module is intended.
-_INTENDED_MODULE_EXPORTS: frozenset[str] = frozenset()
+# Names in ``__all__`` that are deliberately submodules: only the
+# schematic renderer package (add-schematic-renderer-v2 task 6.4). Add a
+# name here only if exporting a module is intended.
+_INTENDED_MODULE_EXPORTS: frozenset[str] = frozenset({"schematic"})
 
 _HAS_PYQTGRAPH = importlib.util.find_spec("pyqtgraph") is not None
 

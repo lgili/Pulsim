@@ -692,3 +692,62 @@ def test_villard_doubler_resolves_through_the_series_capacitor(engine):
     assert float(np.abs(i_rs).max()) > 5.0
     assert float(np.abs(i_rs + i1 - i2).max()) <= 1e-6 * float(
         np.abs(i_rs).max())
+
+
+def test_trbdf2_rule_check_envelope_matches_the_full_read():
+    """simulate()'s trbdf2 rule check reads the diode law only where a
+    verdict needs it (an ON landing that is reverse-biased; the law at
+    those rows and at the ON sample of the largest v_D first). That
+    shortcut must give the verdicts of the full read, ``|i| <=
+    max(|i[rest]|)``, for every landing set — including sets the one-row
+    bound cannot settle (the largest currents themselves), which take the
+    full read."""
+    from pulsim import _result_views as views
+    b = _bridge(0.7)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 0.02, engine="trbdf2")
+    assert r.engine_used == "trbdf2"
+    st, t = views.states_as_array(r), views.times_as_array(r)
+    ref = _diode_state._build(b, r, st, t)
+    rng = np.random.default_rng(7)
+    shortcut = full = 0
+    for bid, tr_ref in ref.items():
+        i_ref = np.abs(tr_ref.current)
+        closed = tr_ref.closed
+        top = np.argsort(np.where(closed, i_ref, -1.0))[-3:]
+        cases = [(np.isin(np.arange(t.size), top), None)]
+        for _ in range(4):
+            cases.append((closed & (rng.random(t.size) < 0.01), rng.random(t.size) < 0.5))
+        for on_land, rest in cases:
+            on_land &= closed
+            if rest is None:
+                rest = ~on_land
+            rest &= ~on_land
+            tr = _diode_state._build(b, r, st, t)[bid]   # fresh: law not read yet
+            got = _diode_state._on_landings_in_envelope(tr, on_land, rest, st, t)
+            env = i_ref[rest].max() if rest.any() else 0.0
+            np.testing.assert_array_equal(got, on_land & (i_ref <= env))
+            shortcut += tr.i_law is None
+            full += tr.i_law is not None
+    assert shortcut > 0 and full > 0   # both the one-row bound and the full read ran
+
+
+def test_diode_traces_do_not_keep_their_result_alive():
+    """The traces cached on a result read its states lazily through a weak
+    reference: holding the states view (whose base is the result) made a
+    cycle through numpy arrays that no collection frees."""
+    import gc
+    import weakref
+    b = _bridge(0.7)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 0.005, engine="trbdf2")
+    traces = _diode_state.diode_state_traces(b, r)
+    assert traces and all(tr.i_law is None for tr in traces.values())
+    tr0 = next(iter(traces.values()))
+    assert np.isfinite(tr0.current).all()   # a lazy read gives the kernel's current
+    ref = weakref.ref(r)
+    del r, traces, tr0
+    gc.collect()
+    assert ref() is None

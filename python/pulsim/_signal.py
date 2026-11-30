@@ -207,14 +207,17 @@ def signal_of(result, values):
     t = np.asarray(result.times, dtype=float)
     if t.shape != values.shape or t.size < 3:
         return values
-    # cached on the object (a view of a result has its own times: the key)
+    # cached on the object (a view of a result has its own times: the key).
+    # Never the times array itself: it is a view whose base is the result, and a
+    # result holding it is a cycle the collector cannot see (ndarray is not
+    # GC-tracked): every result read through res.v / res.i leaked whole
     key = (t.size, float(t[0]), float(t[-1]))
     memo = getattr(result, "_signal_grid", None)
     if memo is None or memo[0] != key:
         from ._result_views import grid_is_uniform
-        memo = (key, grid_is_uniform(t), t)
+        memo = (key, grid_is_uniform(t))
         try:
             result._signal_grid = memo
         except AttributeError:   # a result type without a __dict__
             pass
-    return values if memo[1] else Signal(values, memo[2])
+    return values if memo[1] else Signal(values, t)

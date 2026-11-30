@@ -1395,7 +1395,7 @@ void init_module(py::module_& m) {
            std::vector<Real> tick_origins,
            std::vector<std::uint64_t> tick_next_k,
            py::object loop_feed,
-           Real t_offset, std::size_t output_budget, bool fixed_step, bool trust_no_edge) {
+           Real t_offset, std::size_t output_budget, bool fixed_step, bool trust_no_edge, Real dt_out) {
             const pulsim::solver::SolverSnapshot* resume = snapshot_or_null(resume_arg);
             PySwitchFnSSM sf(std::move(switch_fn_obj));
             // add-unified-event-queue group 3: control ticks on the
@@ -1562,6 +1562,7 @@ void init_module(py::module_& m) {
             sim.set_diode_law_check(diode_law_rel);
             if (output_rtol > Real{0}) sim.set_output_rule(output_rtol, atol, output_cap, output_budget);
             sim.set_fixed_step(fixed_step);
+            sim.set_output_grid(dt_out);   // 17.1: 0 = off
             if (!tick_cbs.empty()) {
                 pulsim::events::TickPlan plan;
                 for (std::size_t j = 0; j < tick_periods.size(); ++j) {
@@ -1850,6 +1851,7 @@ void init_module(py::module_& m) {
         py::arg("output_budget") = std::size_t{2000000},
         py::arg("fixed_step") = false,
         py::arg("trust_no_edge") = false,
+        py::arg("dt_out") = Real{0},
         "Bridge.11 — native PEDSimulator (DOPRI5) over a "
         "NativeCircuitBuilderAdapter. RHS / b_vector / A_matrix all "
         "execute in C++ without GIL roundtrips; the only Python "

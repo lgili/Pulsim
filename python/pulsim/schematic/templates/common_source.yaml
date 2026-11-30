@@ -1,0 +1,12 @@
+name: common_source
+quality: draft
+canvas:
+  width:  180
+  height: 140
+slots:
+  supply:          { x: 0.85, y: 0.50, rotation: 0 }
+  input_source:    { x: 0.10, y: 0.60, rotation: 0 }
+  gate_resistor:   { x: 0.30, y: 0.50, rotation: 90 }
+  drain_resistor:  { x: 0.55, y: 0.22, rotation: 0 }
+  transistor:      { x: 0.55, y: 0.55, rotation: 0 }
+  source_resistor: { x: 0.55, y: 0.82, rotation: 0 }

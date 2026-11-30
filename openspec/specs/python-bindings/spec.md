@@ -469,3 +469,644 @@ expressible in YAML.
 - **THEN** the YAML contains
   `simulation.advanced.newton.max_iterations: 100`
 
+### Requirement: Fixed-Step Resolution Diagnostics in Python
+
+`pulsim.simulate` SHALL accept `resolution_diagnostics` (default
+`True`), and a fixed-step result SHALL expose `res.resolution` with the
+per-sample truncation trace aligned with `res.times`, the worst value
+with the name of its branch and its time, the number of branches the
+estimate covered, and the ringing records with node or branch names.
+`res.resolution` SHALL be `None` for the variable-step and exact
+engines and when the option is off. `simulate` SHALL emit exactly one
+`pulsim.ResolutionWarning` (a `UserWarning` subclass) per call when
+the worst relative truncation exceeds 1e-2 or a ringing record exists;
+the message SHALL name the variable and the time and SHALL offer a
+smaller `dt` or omitting `dt`.
+
+#### Scenario: Under-resolved run warns once
+- **GIVEN** a 10 V step into 1 kΩ and 1 nF (τ = 1 µs) with the
+  capacitor on node `a`
+- **WHEN** `simulate(b, t_end=100e-6, dt=1e-5)` is called
+- **THEN** exactly one `ResolutionWarning` is emitted and it names
+  node `a`
+- **AND** `res.resolution.lte_max > 0.1` and
+  `len(res.resolution.ringing) >= 1`
+
+#### Scenario: Resolved run is silent
+- **GIVEN** the same RC
+- **WHEN** `simulate(b, t_end=100e-6, dt=1e-8)` is called
+- **THEN** no `ResolutionWarning` is emitted and
+  `res.resolution.lte_max < 1e-5`
+
+#### Scenario: Trace is aligned with the samples
+- **GIVEN** a fixed-step run with `store_every=10`
+- **WHEN** the result is read
+- **THEN** `len(res.resolution.lte) == len(res.times)` and each entry
+  is the largest estimate of the ten steps before its sample
+
+#### Scenario: Option off and other engines
+- **GIVEN** `resolution_diagnostics=False`, or a run without `dt`
+- **WHEN** the result is read
+- **THEN** `res.resolution` is `None` and no `ResolutionWarning` is
+  emitted
+
+### Requirement: Initial Conditions via Builder
+
+The `CircuitBuilder` SHALL accept optional initial-condition kwargs on its passive helpers — `c0=None` on `add_capacitor(name, from, to, C, c0=…)` (capacitor voltage in volts) and `i0=None` on `add_inductor(name, from, to, L, i0=…)` (inductor current in amps). When set to a non-`None` value, the builder SHALL store the IC against the device's branch metadata.
+
+Additionally, `CircuitBuilder.set_initial(device_name, value)`
+SHALL be supported to attach or override an IC after the device
+has been added. The method SHALL raise `KeyError` if
+`device_name` doesn't match a registered capacitor or inductor.
+
+When `pulsim.simulate(builder, ..., initial_state=None)` is
+invoked with `initial_state=None` AND the builder has recorded
+one or more ICs, the simulator SHALL auto-synthesise the
+`initial_state` ndarray by populating each IC's slot from the
+builder record and zero elsewhere. When the caller passes an
+explicit `initial_state=array`, that array SHALL take precedence
+and the recorded ICs SHALL be ignored (no merging, no warning).
+
+#### Scenario: Capacitor IC via kwarg
+- **GIVEN** a builder with
+  `add_capacitor("C1", "v", "gnd", 1e-6, c0=5.0)`
+- **WHEN** Python calls
+  `pulsim.simulate(builder, t_end=1e-3, dt=1e-6)` (no
+  `initial_state`)
+- **THEN** the first sample voltage at node `"v"` equals `5.0` V
+  within `1e-9` floating-point tolerance.
+
+#### Scenario: Inductor IC via kwarg
+- **GIVEN** a builder with
+  `add_inductor("L1", "a", "b", 1e-3, i0=0.5)`
+- **WHEN** Python calls
+  `pulsim.simulate(builder, t_end=1e-3, dt=1e-6)`
+- **THEN** the first sample current through `"L1"` equals
+  `0.5` A within `1e-9` tolerance and the sign convention
+  matches `add_inductor(name, from, to, …)` (current positive
+  from `"a"` to `"b"`).
+
+#### Scenario: Override IC post-hoc
+- **GIVEN** a builder with `add_inductor("L1", "a", "b", 1e-3)`
+  (no IC) followed by `builder.set_initial("L1", 0.5)`
+- **WHEN** Python calls `pulsim.simulate(builder, t_end=1e-3,
+  dt=1e-6)`
+- **THEN** the first sample current through `"L1"` equals
+  `0.5` A within `1e-9` tolerance.
+
+#### Scenario: set_initial on unknown device
+- **GIVEN** a builder with no device named `"X1"`
+- **WHEN** Python calls `builder.set_initial("X1", 0.0)`
+- **THEN** the call raises `KeyError` with a message that
+  contains `"X1"`.
+
+#### Scenario: Explicit initial_state wins over builder ICs
+- **GIVEN** a builder with `c0=5.0` on `"C1"`
+- **WHEN** Python calls
+  `pulsim.simulate(builder, ..., initial_state=np.zeros(builder.state_size))`
+- **THEN** the first sample at node `"v"` equals `0.0` V, NOT
+  `5.0`.
+
+### Requirement: Builder Aliases for GUI Round-Tripping
+
+The `CircuitBuilder` SHALL expose `set_alias(human_name, *, node=None, branch=None)` to register a secondary name that resolves to the same canonical electrical entity as the underlying node or branch. Exactly one of `node=` or `branch=` SHALL be non-`None`; passing both, neither, or an empty string SHALL raise `ValueError`.
+
+The `human_name` SHALL NOT collide with an existing canonical
+node, branch, or device name; collision SHALL raise `ValueError`.
+
+`CircuitBuilder.aliases()` SHALL return a `dict[str, AliasTarget]`
+mapping each registered human name to its canonical target.
+`AliasTarget` is a named tuple
+`(kind: Literal["node", "branch"], name: str)`.
+
+`node_id_of` / `branch_index_of` / `switch_index_of` (when the
+named-lookup proposal lands) SHALL consult `aliases_` before
+raising `KeyError`. Alias lookups never override canonical
+lookups; canonical wins on collision (but the collision is
+rejected at `set_alias` time so this is dead code in practice).
+
+#### Scenario: Alias resolves through node_id_of
+- **GIVEN** a builder with
+  `add_voltage_source("V1", "node_42", "gnd", 12.0)` and a
+  subsequent `builder.set_alias("vin", node="node_42")`
+- **WHEN** Python calls `builder.node_id_of("vin")`
+- **THEN** the returned value equals
+  `builder.node_id_of("node_42")`.
+
+#### Scenario: Alias collision with canonical name is rejected
+- **GIVEN** a builder with a node named `"vout"`
+- **WHEN** Python calls `builder.set_alias("vout",
+  node="node_42")`
+- **THEN** `set_alias` raises `ValueError` because `"vout"` is
+  already a canonical name.
+
+#### Scenario: Setting both `node=` and `branch=` is rejected
+- **WHEN** Python calls `builder.set_alias("x", node="a",
+  branch="L1")`
+- **THEN** `set_alias` raises `ValueError`.
+
+#### Scenario: Setting neither `node=` nor `branch=` is rejected
+- **WHEN** Python calls `builder.set_alias("x")` (no kwargs)
+- **THEN** `set_alias` raises `ValueError`.
+
+#### Scenario: aliases() round-trips through GUI metadata
+- **GIVEN** a builder with
+  ```
+  builder.set_alias("vin",  node="node_42")
+  builder.set_alias("vout", node="node_43")
+  ```
+- **WHEN** Python calls `builder.aliases()`
+- **THEN** the returned dict equals
+  ```
+  {"vin":  AliasTarget(kind="node", name="node_42"),
+   "vout": AliasTarget(kind="node", name="node_43")}
+  ```.
+
+### Requirement: Cancellation on All Top-Level Analyses
+
+Every long-running top-level analysis SHALL accept a `should_continue: Callable[[], bool] | None = None` kwarg — concretely `pulsim.simulate`, `pulsim.compute_dc_op`, `pulsim.run_ac_sweep`, `pulsim.run_mna_sweep`, and `pulsim.compute_temperature`. When the callback is non-`None`, each function SHALL invoke it at well-defined checkpoints:
+
+- `simulate`: between accepted steps (existing behavior;
+  unchanged for backward compatibility).
+- `compute_dc_op`: between Newton iterations of the main solve.
+- `run_ac_sweep` / `run_mna_sweep`: after each frequency point /
+  sweep parameter completes.
+- `compute_temperature`: between Foster convolution chunks,
+  every 1000 samples or every 1 % of the trace (whichever is
+  more frequent).
+
+When the callback returns `False`, the function SHALL terminate
+promptly (within one checkpoint interval) with a
+`pulsim.Cancelled` exception (subclass of `RuntimeError`). The
+exception SHALL carry context attributes identifying where the
+cancellation occurred:
+- `iteration: int` for `compute_dc_op`
+- `point_index: int` for `run_ac_sweep` / `run_mna_sweep`
+- `chunk_index: int` for `compute_temperature`
+- `t: float` for `simulate`
+
+When the callback is `None` (default), behavior SHALL be
+bit-identical to the pre-change implementation (no perf
+overhead from the cancellation infrastructure).
+
+#### Scenario: Cancel DC OP mid-Newton
+- **GIVEN** a builder for which `compute_dc_op` takes 6 Newton
+  iterations to converge under default settings
+- **WHEN** Python passes a `should_continue` that returns
+  `True` for the first 3 calls and `False` thereafter
+- **THEN** the call raises `pulsim.Cancelled`
+- **AND** the exception's `iteration` attribute equals `3`.
+
+#### Scenario: Cancel AC sweep between points
+- **GIVEN** an `run_ac_sweep` configured for 50 frequency points
+- **WHEN** Python passes a `should_continue` that returns
+  `False` after the 10th point completes
+- **THEN** the call raises `pulsim.Cancelled` with
+  `point_index == 10`
+- **AND** any partial results are NOT silently returned (the
+  exception is the only failure mode; no half-populated
+  ndarray escapes).
+
+#### Scenario: Cancel thermal convolution
+- **GIVEN** a `compute_temperature` over a 1 s, 1 µs-step power
+  trace (10⁶ samples)
+- **WHEN** Python passes a `should_continue` that returns
+  `False` after the 5000-th sample
+- **THEN** the call raises `pulsim.Cancelled` with
+  `chunk_index ∈ [5, 6]` (the 5th or 6th 1000-sample chunk).
+
+#### Scenario: should_continue=None preserves prior behavior
+- **GIVEN** an existing script that calls
+  `pulsim.compute_dc_op(builder, ...)` without `should_continue`
+- **WHEN** the script runs on the post-change build
+- **THEN** behavior is identical to the pre-change
+  implementation (same iterations, same numeric result, no
+  Cancelled exception)
+- **AND** the wall-clock time is within ±2 % of the pre-change
+  baseline on the same fixture (the cancellation check
+  introduces no measurable overhead when disabled).
+
+### Requirement: PI-PWM Closed-Loop Binding Helper
+
+The `pulsim.control` module SHALL expose a
+`bind_pi_to_switch(builder, *, pi, measured, setpoint, switch,
+freq, t_start=0.0)` factory that packages a PI controller and a
+PWM-driven switch into a `ClosedLoop` dataclass exposing the
+`switch_fn`, `step_observer`, and per-tick history lists required
+by `pulsim.simulate(...)`.
+
+The factory SHALL:
+- accept `switch` as either a device name (resolved through
+  `CircuitBuilder.switch_index_of` when named lookups are
+  available) or an integer index,
+- throttle the controller's `update()` call to once per PWM
+  period (`T_PWM = 1.0 / freq`),
+- preserve the controller's existing semantics
+  (`pi.update(setpoint=…, measured=…, dt=T_PWM)`),
+- expose the resulting duty trace as a list of
+  `(t_seconds, duty_unit)` tuples on
+  `ClosedLoop.duty_history`,
+- expose the per-tick controller error as
+  `ClosedLoop.error_history`.
+
+`ClosedLoop` SHALL be a frozen dataclass with the following
+fields:
+- `switch_fn: Callable[[float], SwitchStateMask]`
+- `step_observer: Callable[[float, np.ndarray], None]`
+- `duty_history: list[tuple[float, float]]`
+- `error_history: list[tuple[float, float]]`
+
+#### Scenario: Wrap a buck closed-loop in one call
+- **GIVEN** a buck circuit built via `CircuitBuilder` with a
+  MOSFET `"Q1"`, an output node `"vout"`, and a
+  `PIController(Kp=0.08, Ki=40.0, output_min=0.05,
+  output_max=0.95)`
+- **WHEN** Python calls
+  ```
+  loop = pulsim.control.bind_pi_to_switch(
+      builder,
+      pi=pi,
+      measured=lambda x: x[builder.node_id_of("vout")],
+      setpoint=5.0,
+      switch="Q1",
+      freq=10e3,
+  )
+  res = pulsim.simulate(builder, t_end=20e-3, dt=2e-6,
+                        switch_fn=loop.switch_fn,
+                        step_observer=loop.step_observer)
+  ```
+- **THEN** the simulation completes successfully
+- **AND** `np.mean(res.v("vout")[-1000:])` is within ±5 % of
+  `5.0` V (V_in = 12 V → ideal duty ≈ 0.4167)
+- **AND** `loop.duty_history` has at least one entry per PWM
+  period in the simulated window
+- **AND** the final entry of `loop.duty_history[-1][1]` is
+  within ±10 % of the ideal duty `5.0 / 12.0`.
+
+#### Scenario: Composing multiple closed loops
+- **GIVEN** a dual-output buck with two independent PI loops
+  bound to switches `"Q1"` and `"Q2"` and setpoints `5.0` V
+  and `3.3` V respectively
+- **WHEN** Python calls
+  ```
+  res = pulsim.simulate(
+      builder, t_end=20e-3, dt=2e-6,
+      closed_loops=[loop_a, loop_b],
+  )
+  ```
+- **THEN** the simulation completes successfully
+- **AND** both rails reach steady-state within their respective
+  ±5 % tolerances over the last 2 ms of the run
+- **AND** `loop_a.duty_history` and `loop_b.duty_history` evolve
+  independently (each has its own entry per PWM period; no
+  entries are missed because of composition).
+
+#### Scenario: Rejecting conflicting callback wiring
+- **GIVEN** a caller that passes both `closed_loops=[loop]` and an
+  explicit `switch_fn=custom_fn` to `simulate(...)`
+- **WHEN** the call is made
+- **THEN** `simulate(...)` raises `ValueError`
+- **AND** the message explicitly mentions both `closed_loops` and
+  `switch_fn` (and `step_observer` if also set) as mutually
+  exclusive.
+
+#### Scenario: Histories track per-cycle updates
+- **GIVEN** a closed-loop run over `t ∈ [0, 10 ms]` with
+  `freq = 10 kHz` (i.e., 100 PWM cycles in the window)
+- **WHEN** the run completes
+- **THEN** `len(loop.duty_history)` is in `[99, 101]` (allowing
+  one cycle of throttle slack at start/end)
+- **AND** every entry's first element (timestamp) is
+  monotonically non-decreasing
+- **AND** the timestamps span at least `[0, 9.5 ms]`.
+
+#### Scenario: Duty callable variant for half-bridge complementary pair
+- **GIVEN** a half-bridge with switches `"Q_HIGH"` and `"Q_LOW"`
+  (no dead-time for this test) driven by a single PI controller
+- **WHEN** Python calls
+  ```
+  duty_get, observer, history = pulsim.control.bind_pi_to_duty_callable(
+      builder, pi=pi, measured=..., setpoint=..., freq=10e3,
+  )
+  def switch_fn(t):
+      mask = pulsim.SwitchStateMask(builder.num_switches)
+      phase = (t % 100e-6) / 100e-6
+      d = duty_get()
+      mask.set(builder.switch_index_of("Q_HIGH"), phase < d)
+      mask.set(builder.switch_index_of("Q_LOW"),  phase >= d)
+      return mask
+  res = pulsim.simulate(builder, t_end=10e-3, dt=1e-6,
+                        switch_fn=switch_fn, step_observer=observer)
+  ```
+- **THEN** the simulation completes successfully
+- **AND** `Q_HIGH` and `Q_LOW` are mutually exclusive bit-wise in
+  every step (their masks never both equal `True` at the same
+  `t`).
+
+### Requirement: Named Result Accessors
+
+`SimulationResult` SHALL expose `v(name, t=None)`,
+`i(name, t=None)`, and `power(device_name)` methods on the Python
+wrapper that resolve a human node, branch, or device name into the
+corresponding state-vector trace, without requiring the caller to
+compute `node_id_of` / `branch_index_of` offsets or apply the
+`num_nodes` shift for branch currents.
+
+The `name` argument SHALL accept either a node name passed to
+`CircuitBuilder.add_*` (resolved via `node_id_of` for `v`, or
+`branch_index_of` for `i`), or a registered alias when alias
+support lands separately. When `t=None` the method SHALL return
+the full per-sample trace as a contiguous `numpy.ndarray`. When
+`t` is an `int`, the method SHALL return a scalar `float64`. When
+`t` is a slice or boolean mask, the method SHALL return the
+corresponding subset with shape matching the slice semantics.
+
+#### Scenario: Read node voltage by name
+- **GIVEN** a transient run of a buck converter with a node named
+  `"vout"`
+- **WHEN** Python calls `result.v("vout")`
+- **THEN** the returned ndarray equals
+  `np.asarray(result.states)[:, builder.node_id_of("vout")]`
+  element-wise
+- **AND** has shape `(num_steps,)` and dtype `float64`.
+
+#### Scenario: Read branch current by name
+- **GIVEN** the same buck transient with an inductor named `"L1"`
+- **WHEN** Python calls `result.i("L1")`
+- **THEN** the returned ndarray equals
+  `np.asarray(result.states)[:, builder.graph.num_nodes +
+  builder.branch_index_of("L1")]` element-wise
+- **AND** the sign convention follows the
+  `add_inductor(name, from, to, …)` ordering: current is positive
+  when flowing from the `from` terminal toward the `to` terminal.
+
+#### Scenario: Single-step snapshot
+- **GIVEN** a transient with 10 000 samples
+- **WHEN** Python calls `result.v("vout", t=-1)`
+- **THEN** the returned value is a scalar `float64` (not a 0-d
+  ndarray)
+- **AND** equals `result.states[-1, builder.node_id_of("vout")]`.
+
+#### Scenario: Device power lookup
+- **GIVEN** a transient that exercised a MOSFET `"Q1"`
+- **WHEN** Python calls `result.power("Q1")`
+- **THEN** the returned float equals
+  `device_loss_summary(result, builder)["Q1"]["P_total"]`
+  within floating-point precision.
+
+#### Scenario: Unknown name produces typed error with suggestions
+- **GIVEN** a builder with nodes `["vin", "sw", "vout", "gnd"]`
+- **WHEN** Python calls `result.v("voutt")` (typo)
+- **THEN** the call raises `pulsim.NameNotFoundError` (a subclass
+  of `KeyError`)
+- **AND** the exception's `suggestions` attribute equals
+  `["vout"]`
+- **AND** the exception's `kind` attribute equals `"node"`
+- **AND** the exception's `name` attribute equals `"voutt"`.
+
+### Requirement: Builder Device-Name Index Lookups
+
+`CircuitBuilder` SHALL expose `branch_index_of(name)`,
+`switch_index_of(name)`, and `devices()` methods that let callers
+look up state-vector indices and enumerate registered devices
+without re-counting `add_*` call order.
+
+`branch_index_of(name)` SHALL return the zero-based offset of the
+named branch's current within the post-node section of the state
+vector (i.e., the value `i` such that `state_idx == num_nodes + i`
+holds for the branch's current variable).
+
+`switch_index_of(name)` SHALL return the zero-based bit position
+of the named switching device in the `SwitchStateMask` produced
+by `switch_fn(t)`. It SHALL raise `KeyError` if `name` refers to
+a non-switching device (resistor, capacitor, source, …), with a
+message that names the device's actual kind.
+
+`devices()` SHALL return an ordered list of
+`DeviceInfo(name, kind, terminals)` tuples covering every device
+the builder has accepted, in `add_*` call order. `kind` is a
+lowercase string identifying the device family
+(`"resistor" / "capacitor" / "inductor" / "diode" / "mosfet" /
+"igbt" / "switch" / "voltage_source" / "current_source" /
+"transformer" / …`). `terminals` is the ordered list of node
+names the device is wired to.
+
+#### Scenario: PWM lookup by device name
+- **GIVEN** a builder with `add_mosfet_with_body_diode("Q1", "vin", "sw", …)`
+  as the only switching branch
+- **WHEN** Python calls `builder.switch_index_of("Q1")`
+- **THEN** the returned value equals `0`.
+
+#### Scenario: Multiple switches enumerate in call order
+- **GIVEN** a builder with calls
+  ```
+  add_mosfet_with_body_diode("Q1", "vin", "sw", …)
+  add_mosfet_with_body_diode("Q2", "sw", "gnd", …)
+  ```
+- **WHEN** Python calls `builder.switch_index_of("Q1")` and
+  `builder.switch_index_of("Q2")`
+- **THEN** the values equal `0` and `1` respectively
+- **AND** `builder.graph.num_switches == 2`.
+
+#### Scenario: Non-switching device raises with kind info
+- **GIVEN** a builder with a resistor `"R1"` and a MOSFET `"Q1"`
+- **WHEN** Python calls `builder.switch_index_of("R1")`
+- **THEN** the call raises `KeyError`
+- **AND** the message contains both `"R1"` and the device's kind
+  string `"resistor"`.
+
+#### Scenario: Enumerate registered devices
+- **GIVEN** a builder with calls (in this order)
+  ```
+  add_voltage_source("V1", "vin", "gnd", 12.0)
+  add_mosfet_with_body_diode("Q1", "vin", "sw", …)
+  add_inductor("L1", "sw", "vout", 220e-6)
+  ```
+- **WHEN** Python calls `builder.devices()`
+- **THEN** the returned list equals
+  ```
+  [DeviceInfo("V1", "voltage_source", ["vin", "gnd"]),
+   DeviceInfo("Q1", "mosfet", ["vin", "sw"]),
+   DeviceInfo("L1", "inductor", ["sw", "vout"])]
+  ```
+- **AND** the list order matches the `add_*` call sequence.
+
+#### Scenario: Branch-index round-trip with state vector
+- **GIVEN** an inductor `"L1"` with
+  `builder.branch_index_of("L1") == 3` and
+  `builder.graph.num_nodes == 5`
+- **WHEN** Python computes
+  `np.asarray(result.states)[:, 5 + 3]`
+- **THEN** the resulting ndarray is element-wise equal to
+  `result.i("L1")`.
+
+### Requirement: Switched Diode Forward Drop Parameter
+
+`CircuitBuilder.add_diode` SHALL accept `V_f` (keyword, default 0.0),
+and `components()` SHALL report it in the diode's `params`. `res.i`,
+`device_loss_summary` and `device_thermal_summary` SHALL compute a PWL
+diode's current as `g_on·(v − V_f)` while ON and `g_off·v` while OFF;
+the loss summary SHALL report `V_f` and its `P_avg` SHALL include
+`V_f·i`. Loss windows SHALL still add up to the whole run.
+`add_bridge_rectifier` SHALL accept `V_f` (default 0.0) and pass it as
+each diode's drop, with its `V_th` default unchanged.
+
+#### Scenario: Loss includes the drop
+- **GIVEN** 10 A forced through `g_on = 20 S`, `V_f = 0.7 V`
+- **WHEN** `device_loss_summary` is evaluated
+- **THEN** the diode's `P_avg` is 12.0 W and `res.i` reads 10 A
+
+#### Scenario: Thermal and loss summaries agree
+- **WHEN** both summaries run on a `V_f > 0` circuit
+- **THEN** their conduction energies are equal
+
+### Requirement: Three-Phase VSI Freewheel Diode Drop
+
+`add_three_phase_vsi(V_f=0.7)` SHALL pass `V_f` to each freewheel diode
+as its forward drop (BREAKING: it was the turn-on threshold), with a new
+`V_th` keyword (default 0.0) as the threshold.
+
+#### Scenario: VSI diode loss contains V_f·I_avg
+- **GIVEN** the VSI with `R_d = 50 mΩ`, `V_f = 0.7`
+- **WHEN** the freewheel diode carries an inductor current
+- **THEN** its `P_avg` equals `V_f·i_avg + R_d·i_rms²` within 1e-4 on
+  `auto`, and within 1e-2 on pwl at `dt = 2 µs` (measured 4.5e-3: the
+  gate-edge flip steps are trapezoids of their end powers, while
+  `i_avg` and `i_rms` integrate them as a current ramp)
+
+#### Scenario: No sharing below V_f
+- **GIVEN** a half bridge with dead time, `R_on·|i| < V_f`
+- **WHEN** the diode's parallel switch is gated on
+- **THEN** the diode carries less than 1e-6 A and conducts only during
+  the dead time
+
+### Requirement: Engine-Independent Control Composition
+
+`simulate()` SHALL resolve `closed_loops`, `step_observer`,
+`controller_period` and `switch_fn` once, before choosing an engine,
+into one plan: a combined gate function, a list of tick sources with
+their periods, and a list of every-step observers. Both the fixed-step
+and the variable-step paths SHALL consume that plan. Gate functions
+SHALL be merged with `make_combined_switch_fn`. Any number of closed
+loops SHALL be accepted with or without a user `switch_fn`.
+
+#### Scenario: Two closed loops without dt
+- **GIVEN** two bucks sharing a source, each with a `ClosedLoop`
+  (20 kHz and 2 kHz)
+- **WHEN** `simulate(b, 10e-3, closed_loops=[la, lb])` is called
+- **THEN** it completes on the variable-step engine, the loops tick 200
+  and 20 times (it raised `TypeError` before)
+
+#### Scenario: A loop next to a user gate function
+- **WHEN** one closed loop drives one switch and a user `switch_fn`
+  drives another, with no `dt`
+- **THEN** the run completes and both switches follow their drivers
+
+### Requirement: Controller Period Honoured or Refused
+
+`simulate(controller_period=T)` SHALL schedule `step_observer` at the
+tick instants of period `T` on every engine that accepts observers, and
+SHALL raise on the engines that do not. It SHALL NOT be ignored. A
+`step_observer` without a period SHALL remain an every-step callback on
+the fixed-step engine and SHALL remain refused on the variable-step
+engine. `result.control_tick_counts` SHALL list the ticks fired per
+source in registration order.
+
+#### Scenario: Honoured on the fixed-step engine
+- **WHEN** `simulate(b, 2e-3, dt=1e-6, step_observer=obs,
+  controller_period=1e-4)` runs
+- **THEN** `obs` is called 20 times and
+  `result.control_tick_counts == [20]`
+
+#### Scenario: Every-step observer is unchanged
+- **WHEN** the same call is made without `controller_period`
+- **THEN** `obs` is called once per step, as before
+
+#### Scenario: Refused where observers are not supported
+- **WHEN** `controller_period` and `step_observer` are passed with
+  `engine='dsed'`
+- **THEN** the call raises and names `step_observer`
+
+### Requirement: SPICE Piecewise-Linear Diode Import
+
+The SPICE importer SHALL map a diode model that sets any of `Ron`,
+`Roff` or `Vfwd` to the PWL switched diode:
+`add_diode(g_on = area/Ron, g_off = area/Roff, V_th = 0, V_f = Vfwd)`.
+It SHALL NOT create a smooth Newton diode for such a model. The
+refusals for reverse breakdown (`Vrev`, `Rrev`, `Revilimit`) and for
+parameter sets that mix the piecewise-linear and the junction
+parameters SHALL remain.
+
+#### Scenario: Imported diode drops Vfwd plus Ron·i
+- **GIVEN** a netlist with `.model DX D(Ron=0.05 Roff=1Meg Vfwd=0.7)`
+  and a diode using it
+- **WHEN** it is imported and 10 A are forced through the diode
+- **THEN** the branch kind is `StoredKind.Diode`, its parameters are
+  `g_on = 20 S`, `g_off = 1e-6 S`, `V_f = 0.7 V`, the voltage is 1.2 V
+  and `device_loss_summary` reports 12.0 W
+
+#### Scenario: Area scales the conductances
+- **WHEN** the same diode is instantiated with `area = 2`
+- **THEN** `g_on = 40 S` and `g_off = 2e-6 S`
+
+#### Scenario: Breakdown is still refused
+- **WHEN** the model also sets `Vrev=50`
+- **THEN** the import raises an error naming the diode and `Vrev`
+
+### Requirement: Composite Device V_F Keyword Is a Conduction Drop
+
+`CircuitBuilder.add_mosfet` and `add_mosfet_with_body_diode` SHALL
+document and apply `V_F` as the body diode's conduction drop (BREAKING:
+it was the turn-on threshold). `add_mosfet_level1` and `add_igbt_level1`
+SHALL accept `V_F` (keyword, default 0.7) for their body and freewheel
+diodes. `components()` SHALL report `V_f = V_F` and `V_th = 0` for the
+`<name>_body` and `<name>_fwd` branches, and `res.i`,
+`device_loss_summary` and `device_thermal_summary` SHALL include the
+`V_F·i` term for them. The YAML device types `mosfet`,
+`mosfet_with_body_diode`, `mosfet_level1` and `igbt_level1` SHALL accept
+`V_F` with the same meaning.
+
+#### Scenario: Loss summary includes the drop
+- **GIVEN** `add_mosfet_with_body_diode("Q", d, s, V_F=0.7,
+  g_on_diode=20.0)` with the gate off and 10 A forced source to drain
+- **WHEN** `device_loss_summary` is evaluated
+- **THEN** `Q_body` reports `V_f = 0.7` and `P_avg = 12.0 W`, and
+  `res.i("Q_body")` reads 10 A
+
+#### Scenario: Level-1 keyword
+- **WHEN** `add_mosfet_level1("M", d, s, g, K, V_T, V_F=1.0)` is
+  called
+- **THEN** `components()` lists `M_body` with `V_f = 1.0` and
+  `V_th = 0.0`
+
+#### Scenario: YAML
+- **WHEN** a netlist declares `type: mosfet_with_body_diode` with
+  `V_F: 0.7` and is run with 10 A forced through the body diode
+- **THEN** the diode drops 0.710 V
+
+#### Scenario: Zero drop
+- **WHEN** `add_mosfet(..., V_F=0.0)` is used in the forced-current
+  circuit with the gate off
+- **THEN** `v_SD = 0.010 V`
+
+### Requirement: Unified Per-Component Electrothermal Telemetry in Python
+Python bindings SHALL expose a unified per-component electrothermal telemetry surface in `SimulationResult`.
+
+#### Scenario: Access per-component losses and temperatures
+- **WHEN** Python runs a transient simulation with electrothermal options
+- **THEN** `SimulationResult` exposes per-component entries keyed by component identity
+- **AND** each entry includes both loss and temperature fields with deterministic schema and ordering
+
+#### Scenario: Thermal-disabled entry shape remains stable
+- **WHEN** a component has no enabled thermal port
+- **THEN** the component entry still includes thermal fields
+- **AND** thermal status is explicit (`thermal_enabled=false`) with deterministic default values
+
+### Requirement: Backward-Compatible Summary Surfaces
+Python bindings SHALL keep existing `loss_summary` and `thermal_summary` surfaces while introducing unified per-component telemetry.
+
+#### Scenario: Existing tooling reads legacy summaries
+- **WHEN** Python tooling continues to consume `loss_summary` and `thermal_summary`
+- **THEN** behavior remains backward compatible
+- **AND** aggregate values remain consistent with reductions of the unified per-component telemetry
+

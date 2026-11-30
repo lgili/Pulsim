@@ -53,7 +53,9 @@ resolved inside one step, which is exactly why the record exists.
 """
 from __future__ import annotations
 
+import math
 import warnings
+import weakref
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -102,6 +104,12 @@ class DiodeStateTrace:
     # counts the dataclass __init__.
     i_law = None
     i_law_start = None
+    # (builder, name, branch_id, result ref, closed, states_s, closed_s): both
+    # laws are read on first use (simulate()'s trbdf2 rule check needs a few
+    # rows only). The result is held weakly: the kernel's states / times are
+    # views whose base is the result, and the result caches this trace, a
+    # cycle through numpy arrays the collector cannot see.
+    _law = None
     _messages: List[str] = field(default_factory=list, repr=False)
 
     def __post_init__(self) -> None:
@@ -121,7 +129,11 @@ class DiodeStateTrace:
 
     @property
     def current(self) -> np.ndarray:
-        return self.i_branch if self.i_branch is not None else self.i_law
+        if self.i_branch is not None:
+            return self.i_branch
+        if self.i_law is None and self._law is not None:
+            self.i_law = self._read_law(False)
+        return self.i_law
 
     @property
     def current_start(self) -> np.ndarray:
@@ -129,7 +141,19 @@ class DiodeStateTrace:
         if self.i_branch is not None:
             return (self.i_branch_start if self.i_branch_start is not None
                     else self.i_branch)
-        return self.i_law_start if self.i_law_start is not None else self.i_law
+        if self.i_law_start is None and self._law is not None and self._law[6] is not None:
+            self.i_law_start = self._read_law(True)
+        return self.i_law_start if self.i_law_start is not None else self.current
+
+    def _read_law(self, start: bool) -> np.ndarray:
+        b, name, bid, ref, closed, states_s, c_s = self._law
+        result = ref()
+        if result is None:
+            raise RuntimeError(f"diode {name!r}: its result was released before its "
+                               "current was read")
+        states = states_s if start else _views.states_as_array(result)
+        return law_current(b, name, bid, states, _views.times_as_array(result),
+                           c_s if start else closed)
 
     @property
     def conducting(self) -> np.ndarray:
@@ -339,6 +363,29 @@ def _exempt_edge_layer(result, times, v, closed, V_f, V_on, exempt, nodes) -> No
             j += 1
 
 
+def _on_landings_in_envelope(tr, on_land, rest, states, times) -> np.ndarray:
+    """The ON landings (``on_land``) whose |current| is at most the largest
+    on any other solved sample (``rest``). The kernel's law is read at those
+    rows plus the ON sample of the largest v_D first, and at every row only
+    when that one does not bound them (the law of a row depends on that row
+    alone, so a subset reads the same values): the same verdicts as
+    ``|i| <= max(|i[rest]|)`` (a NaN anywhere takes the full read)."""
+    rows = np.flatnonzero(on_land)
+    if (rows.size and tr._law is not None and tr.i_law is None
+            and math.isfinite(tr.g_on) and math.isfinite(tr.g_off)
+            and np.isfinite(states).all()):
+        k = int(np.where(rest & tr.closed, tr.v, -np.inf).argmax())
+        if rest[k] and tr.closed[k]:
+            b, name, bid = tr._law[:3]
+            rows = np.append(rows, k)
+            i = np.abs(law_current(b, name, bid, states[rows], times[rows], tr.closed[rows]))
+            if i[-1] >= i[:-1].max():
+                return on_land
+    i_abs = np.abs(tr.current)
+    i_env = float(i_abs[rest].max()) if rest.any() else 0.0
+    return on_land & (i_abs <= i_env)
+
+
 def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
     comps = list(builder.components())
     diodes = [c for c in comps if c.get("kind") == "diode"]
@@ -374,6 +421,10 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
     v_env = float(np.abs(states[rest][:, :n_nodes]).max()) \
         if n_nodes and rest.any() else 0.0
     engine = getattr(result, "engine_used", "?")
+    try:
+        ref = weakref.ref(result)
+    except TypeError:   # a duck-typed result without weakref support
+        ref = lambda: result  # noqa: E731
 
     out: Dict[int, DiodeStateTrace] = {}
     for d in diodes:
@@ -401,13 +452,15 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
                                  v_start=v_s, closed_start=c_s, V_f=V_f)
             if prm.get("branch_form") and not np.isfinite(g_on):
                 col = int(builder.pool.branch_var_id_for_switch(bid, builder.graph))
-                tr.i_branch = np.asarray(states[:, col], dtype=float)
+                # copies: a view's base is the result, and this trace is cached on it
+                # (a cycle through an ndarray the collector cannot see: the result leaked)
+                tr.i_branch = np.array(states[:, col], dtype=float)
                 if states_s is not states:
-                    tr.i_branch_start = np.asarray(states_s[:, col], dtype=float)
+                    tr.i_branch_start = np.array(states_s[:, col], dtype=float)
             else:
-                tr.i_law = law_current(builder, name, bid, states, times, closed)
-                if c_s is not None:
-                    tr.i_law_start = law_current(builder, name, bid, states_s, times, c_s)
+                # states_s only when it is its own (owned) array: else the view
+                tr._law = (builder, name, bid, ref, closed,
+                           None if c_s is None else states_s, c_s)
         else:
             reason = why if rec is None else (
                 "its mask bit could not be resolved from the builder")
@@ -423,7 +476,7 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
             tr = DiodeStateTrace(branch_id=bid, name=name, g_on=g_on,
                                  g_off=g_off, V_th=V_th, v=v,
                                  closed=closed, recorded=False, V_f=V_f)
-            tr.i_law = law_current(builder, name, bid, states, times, closed)
+            tr._law = (builder, name, bid, ref, closed, None, None)
             in_band = (v > V_f) & (v < V_on)
             tr._messages.append(
                 f"diode {name!r}: the result carries no record of the "
@@ -445,10 +498,12 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
             # Envelope of a landing: an ON stamp carries no more current
             # than the diode carries on any other solved sample; an OFF
             # stamp holds no more forward voltage than any node reaches.
-            i_abs = np.abs(tr.current)
-            i_env = float(i_abs[rest].max()) if rest.any() else 0.0
-            exempt = unsolved | (landing & np.where(closed, i_abs <= i_env,
-                                                    v <= v_env))
+            # An ON landing's exemption decides a verdict only where it is
+            # reverse-biased (on_rev below): the envelope is read there alone.
+            exempt = unsolved | (landing & ~closed & (v <= v_env))
+            need = landing & closed & (v - V_f < -1e-3)
+            if need.any():
+                exempt |= _on_landings_in_envelope(tr, need, rest, states, times)
             _exempt_edge_layer(result, times, v, closed, V_f, V_on, exempt,
                                (int(f), int(to)))
             # A gated device (IGBT, GTO, thyristor) blocks forward
