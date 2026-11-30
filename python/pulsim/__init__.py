@@ -1373,18 +1373,27 @@ def _result_i(self, name: str, t=None, *, port=None):
             col[k] = col[solved[j]] if j < solved.size else _np.nan
         return col
 
-    # ----------------------- resistor --------------------------------
-    if kind == "resistor":
-        try:
-            R_ohms = float(params["R_ohms"])
-        except (KeyError, TypeError, ValueError) as exc:
-            raise RuntimeError(
-                f"result.i({name!r}): resistor params missing "
-                f"`R_ohms` ({exc!r})") from None
-        if R_ohms <= 0.0:
-            raise ValueError(
-                f"result.i({name!r}): non-positive R_ohms={R_ohms}")
-        return _finalize(_v_branch() / R_ohms)
+    # ---- linear / PWL kinds: the law the solver stamped (9.2) ----------
+    # pwl::LinearBranchLaw at each stored row: resistor G·v, current
+    # sources at the row's time, VCCS / CCCS / gyrator, and a PWL switch /
+    # diode under the stored mask of that row (the mode it was solved in).
+    from . import _pulsim as _kmod
+
+    def _kernel_i(closed=None):
+        out = _kmod.linear_branch_currents(
+            builder.graph, builder.pool, states, _np.asarray(_ta(self), dtype=float),
+            None if closed is None else _np.asarray(closed, dtype=bool), int(b_id),
+            int(port) if port is not None else 2)
+        if out is None:
+            raise RuntimeError(f"result.i({name!r}): the kernel has no linear law for "
+                               f"this {kind!r} branch (binding drift)")
+        return _np.asarray(out, dtype=float)
+
+    def _finalize_k(col):
+        return _signal_of(self, col) if t is None else col[t]
+
+    if kind in ("resistor", "current_source", "vccs", "cccs", "gyrator"):
+        return _finalize_k(_kernel_i())
 
     # ----------------------- capacitor -------------------------------
     if kind == "capacitor":
@@ -1411,22 +1420,11 @@ def _result_i(self, name: str, t=None, *, port=None):
         col = C_F * _np.gradient(v_C, times_arr)
         return _finalize(col)
 
-    # ----------------------- current source --------------------------
-    if kind == "current_source":
-        try:
-            I_A = float(params["I"])
-        except (KeyError, TypeError, ValueError) as exc:
-            raise RuntimeError(
-                f"result.i({name!r}): current_source params missing "
-                f"`I` ({exc!r})") from None
-        return _finalize(_np.full(states.shape[0], I_A))
-
-    # ---------- add-controlled-source-set --------------------------
     if kind in ("sine_current_source", "pulse_current_source",
                 "pwl_current_source"):
         val = builder.pool.current_waveform_value
         tt_all = _np.asarray(_ta(self), dtype=float)
-        out = _np.array([val(b_id, float(tt)) for tt in tt_all], dtype=float)
+        out = _kernel_i()
         if getattr(self, "right_limit_index", None) is not None and out.size > 1:
             # A result that keeps event limits stores the LEFT limit at an
             # event (the restart rule and the exact engine solve the row at
@@ -1450,51 +1448,22 @@ def _result_i(self, name: str, t=None, *, port=None):
             jump = (dl > 1e3 * _np.abs(left2 - left)
                     + 1e-12 * (_np.abs(left) + _np.abs(out[1:])))
             out[1:] = _np.where(jump, left, out[1:])
-        return _finalize(out)
-    if kind == "vccs":
-        v_c = (_node_v(states, int(params["in_pos"]))
-               - _node_v(states, int(params["in_neg"])))
-        return _finalize(float(params["gm"]) * v_c)
-    if kind == "cccs":
-        col = int(builder.pool.control_column(b_id, builder.graph))
-        return _finalize(float(params["gain"]) * states[:, col])
-    if kind == "gyrator":
-        g = float(params["g"])
-        if port == 1:  # i_1 = g·v_2, v_2 across the branch
-            return _finalize(g * _v_branch())
-        v_1 = (_node_v(states, int(params["p1_pos"]))
-               - _node_v(states, int(params["p1_neg"])))
-        return _finalize(-g * v_1)
-
+        return _finalize_k(out)
     # ----------------------- diode -----------------------------------
     if kind == "diode":
         # PWL switched diode: g_on in series with the forward drop V_f
-        # while ON (v_D = V_f + i/g_on), plain g_off while OFF; V_th
-        # only gates OFF→ON. The per-sample state is the
-        # kernel's record of the stamped mask, read through the one
-        # helper shared with device_loss_summary and
-        # device_thermal_summary (`pulsim._diode_state`).
-        try:
-            float(params["g_on"])
-            float(params["g_off"])
-        except (KeyError, TypeError, ValueError) as exc:
-            raise RuntimeError(
-                f"result.i({name!r}): diode params missing "
-                f"`g_on`/`g_off` ({exc!r})") from None
+        # while ON (i = g_on·(v_D − V_f)), plain g_off while OFF; V_th only
+        # gates OFF→ON. The per-row mode is the kernel's record of the
+        # stamped mask, read through the one helper shared with
+        # device_loss_summary and device_thermal_summary
+        # (`pulsim._diode_state`); the current is the kernel's law under it.
         _need_nodes()
         from ._diode_state import diode_state_trace as _diode_trace
         tr = _diode_trace(builder, self, b_id, stacklevel=3)
-        return _finalize(_hold_unsolved(tr.current))
+        return _finalize_k(_hold_unsolved(_kernel_i(tr.closed)))
 
     # ----------------------- switch ----------------------------------
     if kind == "switch":
-        try:
-            g_on = float(params["g_on"])
-            g_off = float(params["g_off"])
-        except (KeyError, TypeError, ValueError) as exc:
-            raise RuntimeError(
-                f"result.i({name!r}): switch params missing "
-                f"`g_on`/`g_off` ({exc!r})") from None
         sf = getattr(self, "_switch_fn", None)
         try:
             seq_idx = int(builder.switch_index_of(name))
@@ -1514,14 +1483,12 @@ def _result_i(self, name: str, t=None, *, port=None):
                 f"`result._switch_fn = your_switch_fn` before calling "
                 f"`.i()`.")
         times_arr = _ta(self)
-        v_sw = _v_branch()
         # The kernel's record of the stamped mask; without one, a
         # recorder, else switch_fn re-evaluated under a
         # voltage-consistency guard (_result_views).
         closed = _resolve_switch_closed(
-            self, sf, times_arr, seq_idx, v_sw, name=name)
-        G_arr = _np.where(closed, g_on, g_off)
-        return _finalize(_hold_unsolved(v_sw * G_arr))
+            self, sf, times_arr, seq_idx, _v_branch(), name=name)
+        return _finalize_k(_hold_unsolved(_kernel_i(closed)))
 
     # ------------- static Newton kinds: the kernel's law ---------------
     if kind in ("mosfet_level1", "igbt_level1", "nonlinear_diode", "shockley_diode",

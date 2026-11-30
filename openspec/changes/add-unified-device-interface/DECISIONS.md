@@ -1361,3 +1361,34 @@ moves 2.000 V → 0.73096 V. Test: `test_dc_start_stateful_seed.py`
     (= the first half's last row and i(Rs)), nonlinear capacitor 0 ->
     -2.393191e-2 A, tailed IGBT 1.436250 -> 1.438033 A.
     Test: `test_stored_charge_row_zero_of_a_resumed_run` (6 cases).
+
+66. **9.2: the linear / PWL kinds read `pwl::LinearBranchLaw` (dev9b).**
+    One struct next to `PwlBranchLaw` (pwl/pwl_branch_law.hpp): resistor
+    v/R with R = 1/G (what the fields report, so the in-loop recorders'
+    v/R_ohms is matched bit for bit; G·v differed by an ulp on 31 % of a
+    buck's rows and broke the in-loop vs stored-arrays identity test),
+    switch / diode `PwlBranchLaw::i(x, on)`, constant and waveform current
+    sources, VCCS, CCCS, gyrator ports 1 / 2. Binding
+    `linear_branch_currents(graph, pool, states, times, closed, branch,
+    port)` evaluates it per stored row; Python keeps only the mode
+    resolution (recorded mask, else `switch_fn` under its voltage guard,
+    and the unsolved-row hold). Before / after on a 13-element circuit
+    (sine source, R, PWL diode, L, PWM switch, I, VCCS, CCCS, gyrator,
+    pulse current source), pwl and trbdf2: every res.i array identical.
+    KCL at the four shared nodes, every solved row: 1.5e-12 of the peak.
+    Not moved: the waveform sources' left-limit rule at event rows (still
+    Python, applied to the kernel's values) and the linear capacitor.
+    Capacitor design (add-probes-and-recorders 6.1, project decision of
+    2026-11-29): the companion current the integrator committed is
+    `HistoryState` entry `i_prev` at each commit; it is not recomputable
+    from the stored states after the run on trbdf2 (the stage values and
+    the rejected-step history are gone) and only by replaying the pwl
+    trapezoid recurrence i_k = 2C/h (v_k - v_{k-1}) - i_{k-1} from a known
+    i_0 (exact only on a store_every=1 grid with no event restarts). So:
+    `res.i('C')` reads the committed current from `OutputTrace` when the run
+    declared it (a `SK::Capacitor` entry added only for capacitors named by a
+    declared probe / `record_currents=` option: no per-row cost otherwise);
+    a run that did not declare it raises naming the option, and the old
+    finite difference stays as `res.derived.i_smooth`. Not implemented in
+    dev9b (budget); CHANGELOG before / after on the buck output capacitor
+    still to measure.

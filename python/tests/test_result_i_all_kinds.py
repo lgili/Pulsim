@@ -32,6 +32,7 @@ a clear migration hint at ``pulsim.losses.device_loss_summary``.
 from __future__ import annotations
 
 import math
+import warnings
 
 import numpy as np
 import pytest
@@ -297,3 +298,49 @@ def test_unsupported_kind_raises_with_pulsim_losses_hint():
     assert "power_mosfet" in msg.lower()
     assert "pulsim.losses" in msg or "device_loss_summary" in msg
     _ = math  # silence
+
+
+def _kcl_circuit():
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "in", "gnd", 0.0, 10.0, 1e3)
+    b.add_resistor("R1", "in", "a", 5.0)
+    b.add_diode("D", "a", "k", g_on=1e3, g_off=1e-9)
+    b.add_inductor("L", "k", "o", 1e-3)
+    b.add_resistor("RL", "o", "gnd", 10.0)
+    b.add_switch("S", "o", "s", g_on=1e3, g_off=1e-9)
+    b.add_resistor("Rs", "s", "gnd", 20.0)
+    b.add_current_source("I1", "a", "gnd", 0.05)
+    b.add_vccs("G1", "a", "gnd", "o", "gnd", 1e-3)
+    b.add_cccs("F1", "V", "o", "gnd", 0.01)
+    b.add_resistor("Rg", "g2", "gnd", 50.0)
+    b.add_gyrator("Y", "a", "gnd", "g2", "gnd", 1e-3)
+    b.add_pulse_current_source("IP", "o", "gnd", 0.0, 0.1, 1e-4, 2e-4, 5e-4, 1e-6, 1e-6)
+    return b
+
+
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
+def test_linear_and_pwl_kinds_read_the_kernel_law_and_satisfy_kcl(engine):
+    """9.2: resistor, switch, PWL diode, current sources, VCCS, CCCS and
+    gyrator read the law the solver stamped (`linear_branch_currents`; the
+    switch / diode under the stored mask of each row, event rows included).
+    KCL at the nodes they share holds on every solved row: a wrong mode at
+    a row would put g_on·v for g_off·v (6 decades) into it. Measured 1.5e-12
+    of the peak (the solve's residual); bound 1e-9. Row 0 of a zero start is
+    not a solved state (the 50 mA source into an unsolved zero node)."""
+    b = _kcl_circuit()
+    sf = p.make_pwm_switch_fn(frequency=2.5e3, duty=0.5, switch_idx=b.switch_index_of("S"),
+                              num_switches=b.graph.num_switches)
+    kw = {"dt": 1e-6} if engine == "pwl" else {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 2e-3, engine=engine, switch_fn=sf, **kw)
+    i = {n: np.asarray(r.i(n), float)[1:] for n in
+         ("R1", "D", "L", "RL", "S", "Rs", "I1", "G1", "F1", "IP", "Y")}
+    i["Y1"] = np.asarray(r.i("Y", port=1), float)[1:]
+    pk = max(float(np.max(np.abs(v))) for v in i.values())
+    assert float(np.max(np.abs(i["S"]))) > 0.1 and float(np.max(np.abs(i["D"]))) > 0.1  # both conduct
+    tol = 1e-9 * pk
+    assert np.max(np.abs(i["R1"] - i["D"] + i["I1"] - i["Y1"])) < tol          # node a
+    assert np.max(np.abs(i["D"] - i["L"])) < tol                               # node k
+    assert np.max(np.abs(i["L"] - i["RL"] - i["S"] + i["G1"] + i["F1"] + i["IP"])) < tol  # node o
+    assert np.max(np.abs(i["S"] - i["Rs"])) < tol                              # node s
