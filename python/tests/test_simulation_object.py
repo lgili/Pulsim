@@ -38,7 +38,7 @@ def test_the_table_covers_every_simulate_parameter():
 
 def test_option_capabilities_is_the_table():
     caps = p.option_capabilities()
-    assert caps["store_every"] == {"pwl": True, "trbdf2": False, "dsed": False}
+    assert caps["store_every"] == {"pwl": True, "trbdf2": True, "dsed": False}
     assert caps["rtol"] == {"pwl": False, "trbdf2": True, "dsed": True}
     assert all(set(v) == {"pwl", "trbdf2", "dsed"} for v in caps.values())
 
@@ -245,8 +245,8 @@ def test_simulation_object_refuses_before_running():
         p.Simulation(_rc().build(), p.RunOptions(t_end=1e-4, engine="exact"))
     assert e.value.engine == "dsed"
     o = p.RunOptions(t_end=1e-4, engine="trbdf2")
-    o.store_every = 2
-    with pytest.raises(p.UnsupportedError, match="store_every"):
+    o.max_dt_halvings = 2
+    with pytest.raises(p.UnsupportedError, match="max_dt_halvings"):
         p.Simulation(_rc().build(), o)
 
 
@@ -429,7 +429,7 @@ def test_the_trbdf2_route_rows_are_the_blockers_own():
     # 'auto' run, not routed; integrator is a trbdf2 row since 'esdirk43').
     vals = {"progress": True, "mode_selection": "lcp", "rtol": 1e-6,
             "store_every": 2, "integrator": "rk45", "h_bdf2": 1e-7}
-    assert set(ro.refused(ro.TRBDF2_ROUTE, vals)) == {"store_every", "progress"}
+    assert set(ro.refused(ro.TRBDF2_ROUTE, vals)) == {"progress"}   # store_every: 8.1
     assert set(ro.refused("trbdf2", vals)) > set(ro.refused(ro.TRBDF2_ROUTE, vals))
 
 

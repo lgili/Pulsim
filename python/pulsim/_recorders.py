@@ -43,6 +43,7 @@ right at ``event_t_right``, the end of the first step under the new mode).
 """
 from __future__ import annotations
 
+import numbers
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, Sequence
@@ -52,7 +53,7 @@ import numpy as np
 from . import _pulsim  # type: ignore[attr-defined]
 from ._refusal import UnsupportedError, unsupported
 
-__all__ = ["EventRows", "Probes", "RecordOptions", "Recorder", "Recording"]
+__all__ = ["Decimate", "EventRows", "Probes", "RecordOptions", "Recorder", "Recording"]
 
 _FIELDS = ("t0", "t1", "integral", "avg", "rms", "min", "t_min", "max",
            "t_max")
@@ -134,9 +135,25 @@ class RecordOptions:
     ``res.i``, ``res.avg``, ``res.at``) raise :class:`UnsupportedError`
     naming ``what``: read the kept columns with ``result[name]``. Event
     rows (``right_limit_states``, ``inner_events``) and the switch mode
-    record are kept."""
+    record are kept. ``when=Decimate(n)``: the sampling policy (task 8.1),
+    the same as ``store_every=n``."""
 
     what: Any = "all"
+    when: Any = None
+
+
+@dataclass(frozen=True)
+class Decimate:
+    """``RecordOptions.when``: keep every n-th row (task 8.1); the same as
+    ``simulate(store_every=n)``. Fixed grid: samples 0, n, 2n, ... (uniform).
+    trbdf2's accepted grid: rows 0, n, 2n, ... of the full record, its last
+    row, both rows on either side of every change of the recorded switch /
+    gate mask and every row a record points at, each bit-equal to the full
+    run's row (the trajectory is the same; only the quadrature between kept
+    rows changes); ``result.events`` is not decimated. trbdf2 decimates after
+    its run: peak memory is a full run's, the returned result the kept rows."""
+
+    n: int
 
 
 def _ring_of(r: "Recorder"):
@@ -1038,7 +1055,15 @@ def _simulate_selected(simulate, kw: dict, sel, rest) -> Any:
     from .errors import options_error
     if len(sel) > 1:
         raise options_error("recorders", "recorders: at most one RecordOptions per run")
-    what = sel[0].what
+    what, when = sel[0].what, sel[0].when
+    if when is not None:
+        if not isinstance(when, Decimate) or isinstance(when.n, bool) \
+                or not isinstance(when.n, numbers.Integral) or when.n < 1:
+            raise TypeError(f"RecordOptions(when={when!r}): None or pulsim.Decimate(n), n >= 1")
+        if kw.get("store_every") not in (None, when.n):
+            raise options_error("store_every", f"RecordOptions(when=Decimate({when.n})) "
+                                f"and store_every={kw['store_every']!r} disagree")
+        kw["store_every"] = int(when.n)
     if isinstance(what, str) and what == "all":
         return simulate_with_recorders(simulate, kw, rest) if rest \
             else _run_at_user_frame(simulate, kw)

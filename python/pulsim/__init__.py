@@ -221,7 +221,7 @@ from .periodic import (
     run_periodic_shooting,
 )
 from .stats import TimeStats, time_window, time_average, time_rms, steady_state_stats
-from ._recorders import EventRows, Probes, RecordOptions, Recorder, Recording
+from ._recorders import Decimate, EventRows, Probes, RecordOptions, Recorder, Recording
 from ._signal import GridWarning, Signal
 from ._signal import signal_of as _signal_of
 from ._result_views import with_event_limits
@@ -696,6 +696,7 @@ __all__ = [
     "Signal",
     "Probes",
     "RecordOptions",
+    "Decimate",
     "Recorder",
     "Recording",
     "time_rms",
@@ -3352,7 +3353,7 @@ def _route(
             "enable_newton_line_search": enable_newton_line_search,
             "enable_newton_lm": enable_newton_lm,
             "newton_roundoff_budget": newton_roundoff_budget,
-            "should_continue": should_continue,
+            "should_continue": should_continue, "store_every": store_every,
             "record_currents": record_currents})
         if _offending:
             raise _unsupported(
@@ -3754,7 +3755,7 @@ def _plan_run(
         "integrator": integrator, "stiffness_threshold": stiffness_threshold,
         "h_bdf2": h_bdf2, "start_from_dc_op": start_from_dc_op,
         "strict_event_iterations": strict_event_iterations,
-        "max_dt_halvings": max_dt_halvings, "store_every": store_every,
+        "max_dt_halvings": max_dt_halvings,
         "enable_substep_state_correction": enable_substep_state_correction,
         "discontinuity_restart": discontinuity_restart,
         "split_snap": split_snap,
@@ -4069,7 +4070,8 @@ def _plan_run(
             enable_newton_lm=enable_newton_lm,
             newton_roundoff_budget=newton_roundoff_budget,
             on_impulse=on_impulse, device_path=device_path,
-            mode_selection=mode_selection, integrator=integrator)
+            mode_selection=mode_selection, integrator=integrator,
+            store_every=store_every)   # Decimate{n} on the accepted grid (8.1)
         _n_sw = builder.graph.num_switches
         if switch_fn is None:
             switch_fn = (_undriven("trbdf2", builder) if _undriven_plan is None
@@ -4389,6 +4391,11 @@ def _run_trbdf2(plan):
             _stats = _sim.trbdf2_stats
             builder = _sim.builder  # the pool the run stamped state into
         else:
+            if (_tro.store_every or 1) > 1:   # decimated in the kernel object's run only
+                raise _unsupported("trbdf2", "store_every",
+                    "simulate(engine='trbdf2', store_every>1): this run does not go "
+                    "through the kernel Simulation object (a sweep replay or a circuit "
+                    "it cannot compile), where the accepted grid is decimated")
             _to = _pulsim_module._to_trbdf2_options(_tro)
             _h_max = _to["h_max"]
             cache = PwlStateSpaceCache(builder.graph, builder.pool)

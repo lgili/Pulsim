@@ -290,7 +290,7 @@ engine accepts a keyword and ignores it. The defaults are
 | `strict_event_iterations` | yes | refused | refused | False |
 | `max_dt_halvings` | yes | refused | refused | 6 |
 | `voltage_sanity_factor` | yes | yes | yes | 100 |
-| `store_every` | yes | refused | refused | 1 |
+| `store_every` | yes | yes | refused | 1 |
 | `auto_regularize` | yes | yes | yes | True |
 | `tol_newton_dx` | yes | yes | refused | 1e-9 |
 | `tol_newton_res` | yes | yes | refused | 1e-9 |
@@ -327,6 +327,8 @@ engine accepts a keyword and ignores it. The defaults are
 | `t_end` | yes | yes | yes | required |
 | `dt` | yes | yes | yes | None (pwl: required; trbdf2: kernel ceiling; exact: 1e-5) |
 <!-- option-capabilities:end -->
+
+`store_every` on trbdf2 decimates after the run (rows 0, n, 2n, ..., both rows of every mode change): peak memory is a full run's, the post-run missed-commutation warning reads the kept rows only, a failed run's partial result is not decimated, and the exact engine refuses it.
 
 The charge laws `ChargeLaw.table` / `.vdmos_cgd` are the
 NonlinearCapacitor row. `add_power_mosfet` is a composite of the

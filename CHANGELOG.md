@@ -39,6 +39,20 @@ is untouched.
 
 - `three_phase_diode_rectifier` charges its capacitor from 0 V with τ = C/g_on = 0.1·dt. SDIRK's stage 2 turned the diode off by its own overshoot (R(−10) = −0.20), the backward-Euler re-take was 0.66 V short and kept it on, and the turn-off was located at 1.2044·dt (truth 0.6299·dt: `trbdf2` at `rtol=1e-10` and the closed form agree). The restart now reads one fast mode from the diode's signal at four stages (the start's right limit, stage 1, SDIRK held in stage 1's mode, the re-take): z, its amplitude, and backward Euler's own fast error E_b. When |E_b| is at least the margin it keeps (two-sided), the step is re-taken as uniform sub-steps (the restart's own pieces, located turn-offs cut inside them), at most 2^`max_dt_halvings` per step and counted in `result.counters["restart_substeps"]` (new). Located turn-off at dt, dt/2, dt/4: 1.2044 / 1.1321 / 1.0014 → 0.6293 / 0.6207 / 0.6208·dt₀ (truth 0.6299). A source charging a capacitor through a diode, against its closed form: τ = dt/10 0.6299 → located 1.2044 → 0.6293·dt, the first step's V 0.66 V → 0.11 V off; τ = dt/7.5 +1.18 → −5.5e-4·dt. Still open: at dt/2 and dt/4 the step after the sub-stepped one confirms a real turn-off and locates it on single SDIRK trials (z = −5 / −2.5), early by 0.0185 / 0.0366 of its dt; with τ = dt/30 the turn-off falls inside stage 1 of a step that starts with the diode off, which is not judged. With the rule off nothing changes.
 
+### Added: decimation on the variable-step engine
+
+- `simulate(store_every=n)` now runs on `engine='trbdf2'` (and
+  `engine='auto'` without `dt` no longer refuses it): the result keeps
+  every n-th row of the accepted grid, its last row and both rows on
+  either side of every switch / diode mode change, each bit-equal to the
+  full run's; `result.events` and in-loop recorder statistics are the full
+  run's. Peak memory is still a full run's. `pulsim.Decimate(n)` in
+  `RecordOptions(when=...)` is the same request. The exact engine still
+  refuses `store_every`. A YAML `simulation: store_every` on a run that
+  lands on trbdf2 was dropped with a warning; it is now honoured (fewer
+  stored rows). The post-run missed-commutation warning reads the kept
+  rows only.
+
 ### Added: sensorless closed-loop motor showcases; two observer fixes
 
 - `examples/scripts/run_pmsm_foc_sensorless_smo.py`: PMSM FOC on the

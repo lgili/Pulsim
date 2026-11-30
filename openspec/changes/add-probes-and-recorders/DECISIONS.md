@@ -931,3 +931,50 @@ Not implemented in this pass.
   refusal named a non-existent `what=All`; 7.5 / 7.6 notes overclaimed
   (event rows kept, no capacitor in the bit-equality list); mental-model
   doc listed the old `to_yaml` keys.
+
+## 28. Decimation on the accepted grid, the DCM boost figure, step starts (8.1, 3.3, 3.2; 2026-11-30)
+
+- **8.1.** `Decimate(n)` (`RecordOptions(when=...)`) is `store_every = n`. On
+  the fixed grid nothing changes. On trbdf2 the option table now honours
+  `store_every`: the kernel object's run (`sim::Simulation::run`) calls
+  `solver::decimate_accepted` after the engine returns, so the trajectory,
+  the in-loop recorders and `res.events` are the full run's; kept: rows
+  0, n, 2n, ..., the last, both rows on either side of every change of the
+  stored switch / gate mask, every row a record points at (right limits,
+  re-initialisations, unsolved rows). Every dropped row has its neighbours'
+  mask, so each merged interval is one mode: decimation changes the
+  quadrature between kept rows, never a jump. Bound used by the test: over
+  a merged interval [a, b], |ΔI| ≤ (t_b − t_a)·max|y_k − chord(t_k)|.
+  Peak memory is a full run's (the rows exist before the pass); the
+  returned result holds the kept rows (capacity released). The trbdf2
+  route that bypasses the object (a sweep replay, an uncompilable circuit)
+  refuses `store_every > 1` by name. `engine='auto'` without `dt` and with
+  `store_every` now runs trbdf2 (it raised before), and a YAML
+  `simulation: store_every` on a trbdf2 run, dropped with a warning
+  before, is now honoured. Run on the decimated rows: the voltage sanity
+  check runs before the pass (every row); the Python missed-commutation
+  warning after a trbdf2 run reads the kept rows only. A run that fails
+  (`SimulationAborted`) returns its partial result undecimated. Not done: landing
+  (8.2), the C++ `Sampling` variant (7.1).
+- **3.3 amended.** The 0.0535 A figure is commit 194566bb (2026-11-06,
+  "0.05345 A from C·dVout + ∫Vout/RL", the exact engine's reading in that
+  build; it reads 0.053402 A today, −0.09 %, after the later exact-engine
+  fixes) on the boost of
+  `test_switch_state_record._boost(0.7, 500 Ω)`, steady-state window
+  t ≥ 2 ms (`test_switched_branch_charge_closes_in_steady_state`). Today
+  D1 reads 0.053366 (pwl, T/1000) / 0.053401 (trbdf2) / 0.053402 A
+  (exact), each equal to its load's KCL charge within 1e-4. The task is
+  amended to 0.0534 A and tested with event rows requested.
+- **3.2 kept as is.** Measured on that boost with event rows requested,
+  feeding `res.events` right limits (`settled` / `exact`, t_right = t) to
+  `step_start_states`: trbdf2 moves D1 / Q averages by ≤ 1.2e-6 relative;
+  pwl moves D1 0.0533664 → 0.053665 A (+0.56 %; the exact engine reads
+  0.053402) and Q 0.1499614 → 0.1496618 A (−0.20 %). On pwl the
+  trapezoidal step starts from the stored left state's history, so the
+  load's KCL charge closes with the left-limit line (to 1e-9) and the
+  right-limit line moves D1 away from both oracles. And pwl computes
+  right limits only when event rows are requested (a run that asks for
+  nothing pays nothing), so reading them would make every loss reading
+  depend on what a recorder asked for. The exact engine's
+  `step_start_states` already reads the right limits `res.events` is
+  mapped from.

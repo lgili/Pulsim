@@ -54,7 +54,8 @@ TEST_CASE("the option table covers every option once", "[sim][options]") {
         if (o.engines != sim::kEvery) REQUIRE(!o.why.empty());
     }
     REQUIRE(sim::find_option("store_every")->honoured_by(sim::Engine::FixedTrap));
-    REQUIRE(!sim::find_option("store_every")->honoured_by(sim::Engine::TrBdf2));
+    REQUIRE(sim::find_option("store_every")->honoured_by(sim::Engine::TrBdf2));   // 8.1
+    REQUIRE(!sim::find_option("discontinuity_restart")->honoured_by(sim::Engine::TrBdf2));
     REQUIRE(!sim::find_option("rtol")->honoured_by(sim::Engine::FixedTrap));
 }
 
@@ -162,7 +163,7 @@ TEST_CASE("Simulation refuses by name before running", "[sim][facade]") {
     sim::RunOptions o;
     o.t_end = 1e-4;
     o.engine = sim::EngineChoice::TrBdf2;
-    o.store_every = 2;
+    o.discontinuity_restart = true;
     o.max_dt_halvings = 3;
     try {
         sim::Simulation s{circuit, o};
@@ -171,12 +172,12 @@ TEST_CASE("Simulation refuses by name before running", "[sim][facade]") {
         REQUIRE(e.engine() == "trbdf2");
         REQUIRE(e.feature() == "max_dt_halvings");  // the first, in table order
         const std::string what = e.what();
-        REQUIRE(what.find("store_every") != std::string::npos);  // every one
+        REQUIRE(what.find("discontinuity_restart") != std::string::npos);  // every one
     }
     o.engine = sim::EngineChoice::Exact;
     REQUIRE_THROWS_AS((sim::Simulation{circuit, o}), UnsupportedError);
     o.engine = sim::EngineChoice::Pwl;  // pwl needs a step
-    o.store_every.reset();
+    o.discontinuity_restart.reset();
     o.max_dt_halvings.reset();
     REQUIRE_THROWS_AS((sim::Simulation{circuit, o}), sim::OptionsError);
     // 'auto' with a dt is the fixed step, and says why.
@@ -187,8 +188,23 @@ TEST_CASE("Simulation refuses by name before running", "[sim][facade]") {
     REQUIRE(!a.plan().route_reasons.empty());
     // 'auto' without one and an option only the fixed step honours.
     o.dt.reset();
-    o.store_every = 4;
+    o.discontinuity_restart = true;
     REQUIRE_THROWS_AS((sim::Simulation{circuit, o}), UnsupportedError);
+    // store_every on trbdf2 (8.1): the accepted grid decimated, rows the full run's
+    o.discontinuity_restart.reset();
+    o.engine = sim::EngineChoice::TrBdf2;
+    const auto full = sim::Simulation{circuit, o}.run();
+    o.store_every = 4;
+    const auto dec = sim::Simulation{circuit, o}.run();
+    REQUIRE(dec.times.size() < full.times.size());
+    REQUIRE(dec.times.back() == full.times.back());
+    Size j = 0;
+    for (Size k = 0; k < full.times.size() && j < dec.times.size(); ++k) {
+        if (full.times[k] != dec.times[j]) continue;
+        REQUIRE((full.states[k].array() == dec.states[j].array()).all());
+        ++j;
+    }
+    REQUIRE(j == dec.times.size());
 }
 
 TEST_CASE("the caller's circuit is never changed by the preflight",
