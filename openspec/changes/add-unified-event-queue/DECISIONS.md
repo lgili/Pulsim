@@ -706,6 +706,7 @@ bit-identity probe, which every slice of this change already ran against.
 
 ## 20. Task 0.1 struck (the owner, 2026-11-30)
 "Record its schedule × engine and feature × engine cells": the
-conformance test (`python/tests/test_engine_conformance.py`) asserts every
-cell of both matrices and is the record; a separate recording would
-restate it (same reason as 0.2, entry 19).
+conformance tests are the record: `python/tests/test_engine_conformance.py`
+(device x engine and feature x engine cells, the schedule adapters on each
+engine) with `test_pwm_grid_edges.py` / `test_gate_event_counts.py` for the
+schedules; a separate recording would restate them (same reason as 0.2, entry 19).

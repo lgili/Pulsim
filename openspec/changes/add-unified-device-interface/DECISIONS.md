@@ -1531,7 +1531,7 @@ moves 2.000 V → 0.73096 V. Test: `test_dc_start_stateful_seed.py`
 71. **Owner's decisions on the open boxes (the owner, 2026-11-30).**
     - **0.2 not doing.** Wall time cannot be measured on the shared
       machine (#38); instruction counts per step are the cost gate
-      (#46 – #48), as for stepper 6.5 and event-queue 0.2.
+      (#46 – #48).
     - **4.5 folded into 15.8.** The "a kind is never in both the legacy
       refresh and the registry's Newton list" `static_assert` is
       impossible while the dual path runs (#23) and is part of the

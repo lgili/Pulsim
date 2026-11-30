@@ -2560,7 +2560,7 @@ def simulate(
             rtol=1e-8, atol=1e-11,
         )
 
-    Variable-step forcing RK45-only (e.g. debug / repeatability)::
+    Variable-step forcing RK45-only (deprecated: warns, removed in the next release)::
 
         result = pulsim.simulate(
             b, t_end=5e-3, engine='dsed',

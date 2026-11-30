@@ -278,11 +278,12 @@ or during the run, by the first rule a segment fails (design D11):
 | `'extraction'` | the per-mask state extraction fails | the extractor rejects the circuit |
 | `'cost'` | the mask's propagator is outside its accuracy tiers | a stiff, near-defective mode (tier 3) |
 
-`allow_implicit_segments=True` turns the `'source'`, `'extraction'` and
-`'cost'` refusals into numeric segments, counted in `n_rk45_steps` /
-`n_bdf2_steps` and listed in `result.exact['segments']`; a `'device'`
-refusal stays. Options the engine does not honour are refused by their
-own name (`feature='store_every'`, ...); see `pulsim.engine_capabilities()`
+`allow_implicit_segments=True` turns a `'source'` or `'cost'` segment,
+and an `'extraction'` refusal of the native adapter, into numeric
+segments (counted in `n_rk45_steps` / `n_bdf2_steps`, listed in
+`result.exact['segments']`); a `'device'` refusal stays, and so does an
+`'extraction'` refusal when no adapter can take the circuit. Other refusals carry their own `feature` (`'floating_island'`,
+...), as do options the engine does not honour (`feature='store_every'`, ...); see `pulsim.engine_capabilities()`
 and [Known limitations](known-limitations.md).
 
 ## The exact engine's output grid (`dt_out`)
