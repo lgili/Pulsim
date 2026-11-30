@@ -1493,6 +1493,26 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
     passes. Not fixed: the check needs the locator's exit level at that sample. (3) three-phase, R = 1e12, excursion 1e-7 V, dt =
     1e-3: the turn-on is located at the closed-form instant, then the settle hands the
     decision to the LCP in the gauge mode, refused by name (item: the LCP's port problem).
+    Fixed 2026-11-30 (feat/core-exact-gauge-5): (2) is the drift exit read twice. The
+    locator records B_loc on the event (PredicateEvent::exit_band, set only by the drift
+    branch; logged per event by note_band_exit, never per step), and check_diode_law gives
+    that event's left limit the bound 2 B_loc + band. |g_row| <= |g_loc| + |g_row - g_loc|:
+    the located read is -B_loc plus the bracket's last move |g'| t_tol (measured 4.6e-13 A
+    against B_loc = 1.864e-11 A). That move is not bounded by B in general, so a steeper exit
+    is still refused, never hidden. The two reads of one instant each lie inside their own
+    bound. The bound applies to the fired diode and to every diode the event switches the
+    same way (same law unit, same pre- and post-event bits: D4, in series with D1, read the
+    same -1.910e-11 A and raised next). That is wider than the series partners the case
+    needs; the extra room is 2 B_loc, a rounding-level amount. Both cases above now match the closed
+    form (v_C(8 ms) within 2e-12 V). Tests: `test_turn_off_at_the_band_exit_passes_the_law_check`,
+    and the C++ control "The band-exit allowance covers its event row only". That control
+    shows the check still refuses a row past 2B + band, the same row at another instant,
+    and a diode the event does not switch (forward-biased at that left limit only).
+    LCP in a gauge mode, not built (2026-11-30): the θ unknowns of the mixed LCP below go
+    into `events/mode_selector.hpp`. pwl and trbdf2 share that selector, so the change
+    needs their dump identities, which need 6 GiB of free disk (3.2 GiB free). The θ
+    columns also have no DiodePort data (R, g_off, V_f, V_th) for the selector's hybrid
+    coordinates, ties and hysteresis, so they need their own design first.
     Next (not built): the LCP's port problem in a gauge mode is the mixed LCP
     v = u − Z e + S θ, Sᵀ e = 0 (S: ±1 per boundary port and island, u, Z from the pinned
     factor, whose pin then carries no current); θ = θ⁺ − θ⁻ with slacks σ± = ∓Sᵀe turns it
