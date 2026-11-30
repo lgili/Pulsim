@@ -2535,6 +2535,7 @@ inline SimulationResult run_transient_trbdf2(
         push_time(tp, "post-event");
         result.states.push_back(*xr);
         result.event_iteration_count.push_back(0);
+        if (hook_ds) hooks->device_state(tp, *xr, hs);   // a stored row: its device readings (as post-edge)
         // The bits the probe was solved under (a landing has already
         // reset gates_decided to its pre-commutation mask).
         // Pure overlay: a record must not re-apply the gates (combine

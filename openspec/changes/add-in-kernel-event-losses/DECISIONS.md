@@ -433,3 +433,8 @@ on an LTI segment is `g·∫(w·x)² − g·V_f·∫w·x`, which
 piecewise-constant source the propagator integrates exactly.
 Not measured: a hard-switched half-bridge with output capacitances (the
 requested energy-balance case); the capacitor loop is the balance test.
+
+## 19. The optional electrical feedback is in scope (2026-11-29, the owner's delegate, close-out pass 2026-11-29)
+Group 4 (the `V_on(i, T_j)` re-fit and the paralleled-device test) was
+optional / for a follow-up release; it counts as in scope for the coming
+release. Its header says so.

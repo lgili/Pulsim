@@ -8,8 +8,8 @@ Shockley diode keeps its Python form of the same law; the saturable inductor
 is its own state column. Each current, and the energy ∫v·i dt (trapezoid on
 the run's own grid: time-weighted), must match the sense resistor's on
 ``pwl`` and ``trbdf2``. Kinds whose current needs a stored charge the states
-do not hold (Lauritzen diode, IGBT tail, nonlinear capacitor) still raise
-``NotImplementedError`` naming the sense-resistor recipe.
+do not hold (Lauritzen diode, IGBT tail, nonlinear capacitor) read the
+kernel's per-row table (9.1).
 """
 
 from __future__ import annotations
@@ -130,20 +130,97 @@ def test_thermal_summary_warns_on_a_tailed_igbt():
     assert out == []
 
 
-@pytest.mark.parametrize("add", [
-    lambda b: b.add_lauritzen_diode("X", "a", "gnd"),
-    lambda b: b.add_nonlinear_capacitor("X", "a", "gnd", 1e-6, 1.0),
-    lambda b: (b.add_voltage_source("Vg", "g", "gnd", 15.0),
-               b.add_igbt_level1("X", "a", "gnd", "g", tau_tail=1e-6, k_tail=0.3)),
-])
-def test_kinds_with_a_stored_charge_still_name_the_recipe(add):
+_STORED = {
+    "lauritzen_diode": lambda b: b.add_lauritzen_diode("X", "a", "gnd"),
+    "nonlinear_capacitor": lambda b: b.add_nonlinear_capacitor("X", "a", "gnd", 1e-6, 20.0),
+    "igbt_tail": lambda b: (b.add_voltage_source("Vg", "g", "gnd", 15.0),
+                            b.add_igbt_level1("X", "a", "gnd", "g", tau_tail=1e-6, k_tail=0.3)),
+}
+
+
+@pytest.mark.parametrize("run", ["pwl", "pwl_store5", "trbdf2"])
+@pytest.mark.parametrize("kind", list(_STORED))
+def test_kinds_with_a_stored_charge_read_the_kernel_table(kind, run):
+    """9.1: their pin current needs the committed charge / rate, so the
+    kernel records it at every stored row. KCL through the sense resistor
+    (its current is (v_s - v_a)/1 mOhm: a 1e-12 V difference is 1e-9 A) and
+    p = v·i of the same row (``device_output``)."""
     b = _base()
-    add(b)
+    _STORED[kind](b)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        if run == "trbdf2":
+            r = p.simulate(b, 2e-3, engine="trbdf2")
+        else:
+            r = p.simulate(b, 2e-3, dt=1e-6, engine="pwl",
+                           store_every=5 if run == "pwl_store5" else 1)
+    i_dev = np.asarray(r.i("X"), float)
+    i_ref = np.asarray(r.i("Rs"), float)
+    scale = float(np.max(np.abs(i_ref)))
+    assert scale > 1e-2, "the device must conduct (control)"
+    assert i_dev.shape == i_ref.shape
+    np.testing.assert_allclose(i_dev, i_ref, rtol=0, atol=1e-6 * scale)
+    v = np.asarray(r.v("a"), float)
+    pw = np.asarray(r.device_output("X", "power"), float)
+    np.testing.assert_allclose(pw, v * i_dev, rtol=1e-9, atol=1e-12 * scale * np.max(np.abs(v)))
+
+
+def test_stored_charge_row_zero_of_a_seeded_run():
+    """Row 0 of a run started from a state: the histories seeded from it,
+    as the engine seeds them (the capacitor at rest carries no current)."""
+    b = _base()
+    b.add_nonlinear_capacitor("X", "a", "gnd", 1e-6, 1.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r0 = p.simulate(b, 1e-4, dt=1e-6, engine="pwl")
+        x0 = np.asarray(r0.states, float)[-1]
+        r = p.simulate(b, 1e-4, dt=1e-6, engine="pwl", initial_state=x0)
+    i = np.asarray(r.i("X"), float)
+    assert np.isfinite(i).all() and i[0] == 0.0
+
+
+def test_stored_charge_row_zero_of_a_dc_start():
+    """A DC start seeds the stored charge at the DC point: row 0 is the DC
+    current (review of dev9: it read 3x the resistor's current)."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 2.0)
+    b.add_resistor("R", "in", "a", 1.0)
+    b.add_lauritzen_diode("D", "a", "gnd", tau=1e-4, T_M=5e-5)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 1e-4, dt=1e-6, engine="pwl", start_from_dc_op=True)
+    i_r = np.asarray(r.i("R"), float)
+    np.testing.assert_allclose(r.i("D"), i_r, rtol=0, atol=1e-6 * np.abs(i_r).max())
+
+
+def test_stored_charge_rows_at_trbdf2_diode_events():
+    """trbdf2 stores a post-event row after a PWL diode commutes: the table
+    has it too (review of dev9: res.i refused 5 such rows)."""
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "in", "gnd", 0.0, 10.0, 1e3)
+    b.add_diode("D1", "in", "k", g_on=1e3, g_off=1e-9)
+    b.add_inductor("L", "k", "o", 1e-3)
+    b.add_resistor("RL", "o", "gnd", 10.0)
+    b.add_resistor("Rq", "in", "q", 100.0)
+    b.add_lauritzen_diode("DL", "q", "gnd", tau=1e-6, T_M=5e-7)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 2e-3, engine="trbdf2")
+    i_r = np.asarray(r.i("Rq"), float)
+    i_d = np.asarray(r.i("DL"), float)
+    assert i_d.shape == i_r.shape
+    # the post-event row reads the charge committed at the event (a probe
+    # step earlier): measured 8e-15 of the peak; bound as the sense tests
+    np.testing.assert_allclose(i_d, i_r, rtol=0, atol=1e-6 * np.abs(i_r).max())
+
+
+def test_no_kernel_table_without_a_stored_charge_kind():
+    """A circuit without such a kind attaches no table (no per-step work)."""
+    b, name, _ = _mosfet()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = p.simulate(b, 1e-4, dt=1e-6, engine="pwl")
-    with pytest.raises(NotImplementedError, match="1 mOhm"):
-        r.i("X")
+    assert getattr(r, "_xdev_trace", None) is None
 
 
 def _inductive(kind):

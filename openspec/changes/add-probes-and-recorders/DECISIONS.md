@@ -852,3 +852,9 @@ Slice 2 (this branch, after 2b18f11a):
   device-state law at the post-event probe) — both stepper-side;
   `pl_integral*` delegation; R5 (exact engine in the loop).
 - Full ctest NOT run on this tip.
+
+## 25. `res.i('C')` on a stored result (task 6.1; 2026-11-29, the owner's delegate, close-out pass 2026-11-29)
+Decided: in the coming release `res.i('C')` returns the companion-law
+current (BREAKING, migration note in the CHANGELOG when it lands); the
+previous derivative stays available as `res.derived.i_smooth(name)`.
+Not implemented in this pass.

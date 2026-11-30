@@ -310,3 +310,8 @@ conservative option was taken unless the design states a decision.
    T_j against trbdf2 rtol 1e-10 within 1e-4 of the rise, energy in =
    loss booked. Interaction with entry 10: a thermal capacitor is an
    entry row, not a q row, so the joining rule is not involved.
+
+13. **Tasks 4.1–4.5 struck (2026-11-29, the owner's delegate, close-out pass 2026-11-29).** The stiff filter (D2)
+    stays de-scoped: its requirement was removed from this change's spec
+    delta (entry 5) and no new change is opened for it; `h_chatter`
+    stays. Reverse: a new proposal for the filter.
