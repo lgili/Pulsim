@@ -979,6 +979,7 @@ inline SimulationResult run_transient(
     // the right-limit solve's scratch.
     bool ip_jump = false, ip_struct = false, ip_moved = false;
     bool ip_kink = false;   // consistent_start skipped the probe at a located V_f = 0 flip (F-Z-16)
+    bool ip_ev = false;     // the restart's interval starts at a time event (run_restart's ev)
     // the nonlinear capacitors consistent_start carried: (k, v0, q0) at x0
     std::vector<std::tuple<Size, Real, Real>> rl_nc0, rl_sl0;
     std::vector<Real> ip_hist_p, rl_hist, rl_hw, rl_hcur;
@@ -2034,9 +2035,6 @@ inline SimulationResult run_transient(
         // jump): a crossing landed on that grid point stays a continuity
         // point (event_right_limit)
         bool rs_trig_dio = false;
-        // ... and a gate bit changed there (a switch the gate closes: its jump is the
-        // model's instant, never sub-stepped in consistent_start)
-        bool rs_trig_gate = false;
         Real be_commit_h = kGamma * opts.dt;
         // Release group B: the lines of the step under the restart rule
         // (StepLines): stage 1 of the last restart (sub)step and how its
@@ -3274,13 +3272,12 @@ inline SimulationResult run_transient(
                 // 1/(1 + γh/τ) on the dominant capacitor, z = −h/τ, amplitude J, the
                 // state's noise band. (A τ below γ²h/n leaves the impulse in the first
                 // piece: the τ → 0 limit, its error O(τ·ln τ).)
-                // (and no gate edge at t_from: a switch closing anywhere in the loop,
-                // C1 -M- D - C2, keeps the impulse whichever side the diode sits, review;
-                // nor a located crossing: a turn-on at V_th > V_f shares charge across
-                // the law's own step, an instant of the model)
+                // (and not at a time event: a gate edge at the step start or inside it
+                // closing anywhere in the loop, C1 -M- D - C2, keeps the impulse whichever
+                // side the diode sits, review; nor a located crossing: a turn-on at
+                // V_th > V_f shares charge across the law's own step, an instant of the model)
                 bool sub = false, sub_want = false;
-                if (rs_sub.arm && !cut && !nl && !rec.devices.empty() &&
-                    !(rs_trig_gate && rs_trig_t == t_from) && !(t_from == rl_loc.t)) {
+                if (rs_sub.arm && !cut && !nl && !rec.devices.empty() && !ip_ev && !(t_from == rl_loc.t)) {
                     sub = true;
                     for (Index b = 0; b < graph.num_branches() && sub; ++b) {
                         const auto& br = graph.branch(b);
@@ -4907,6 +4904,7 @@ inline SimulationResult run_transient(
             if (breach_1 && has_diodes && !last_solved_bits.empty()) {
                 diodes.restore_on_bits(last_solved_bits);
             }
+            ip_ev = ev;
             const bool impulsive =
                 consistent_start(run_event_iteration, t_from, h_s, dt_eq, loc, iters_1, breach_1);
             const bool kink = ip_kink;
@@ -6162,8 +6160,6 @@ inline SimulationResult run_transient(
                 rs_trig_ev = stamped_known && (t_prev != opts.t_start || resume_snap != nullptr);
                 rs_trig_dio = stamped_known && !has_jump_sources && !has_b_jumps &&
                               combine_masks(mask_pre, stamped_mask, diode_owned_ungated) == stamped_mask;
-                rs_trig_gate = stamped_known &&
-                               !(combine_masks(mask_pre, stamped_mask, diode_owned_ungated) == stamped_mask);
                 // without the split a built-in source / b_extra jump inside
                 // the step is solved from t_prev: δt_loc is its offset
                 // (a stage reads it only up to t_prev + γh)

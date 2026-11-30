@@ -312,12 +312,16 @@ while applying it.
   pass (the pieces decide; a local flag, not the shared `rs_sub.want`, which a failed
   pass could leave set for the dt-retry ladder's unarmed re-run, review). Any switch or
   Newton device at the capacitor (a MOSFET and its body diode) keeps the impulse, and so
-  does a step a gate edge starts (`rs_trig_gate`: a non-diode bit changed at t_from) —
+  does a restart interval that starts at a time event (run_restart's `ev`: a gate edge at
+  the step start or inside it, a source jump; shortcut: a source edge into a diode-only
+  capacitor keeps its impulse, upgrade with defect C) —
   review: C1 −M− D − C2 has only D at the dominant capacitor and was sub-stepped (63
   pieces, no record) while C1 − D −M− C2 kept it; there the gate's instant is the model. Nor a located crossing (t_from = rl_loc.t):
   a turn-on at V_th > V_f shares charge across the PWL law's own step, the model's
   instant (`test_a_located_turn_on_across_a_loop_voltage_records_the_charge_sharing`,
-  which the first version of this rule sub-stepped: no record).
+  which the first version of this rule sub-stepped: no record). A gate ON from t = 0 is no event there (the start-up is a probed
+  jump only): C1 −M− D − C2 closed from t = 0 is sub-stepped, conduction energy on M and D
+  instead of a record (the same total).
 - **Sizing.** substep_run follows the mode over Ze = min(|z|, ln(|J|/tol)) ≈ 18.4 time
   constants in 63 pieces (the rest one piece), so a piece is Ze·τ/63 and its window
   γ²·Ze·τ/63 = 0.025·τ < τ for every τ: no second cliff at γ²h/64 (the brief's guess of

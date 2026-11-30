@@ -153,7 +153,7 @@ def test_without_the_split_the_fast_charge_stays_an_impulse():
     assert abs(out - _e_src_truth(g)) <= 2 * C * j * slope * _t_off(g)
 
 
-def _mosfet_rig(r_on, split, loop="M"):
+def _mosfet_rig(r_on, split, loop="M", t_gate=2 * DT):
     b = p.CircuitBuilder()
     b.add_capacitor("C1", "n1", "gnd", C, 10.0)
     b.add_capacitor("C2", "n2", "gnd", C, 0.0)
@@ -168,10 +168,16 @@ def _mosfet_rig(r_on, split, loop="M"):
     b.add_resistor("R", "n2", "gnd", 1e6)
     ns, k = b.graph.num_switches, b.switch_index_of("M")
 
-    def fn(t):
-        m = p.SwitchStateMask(ns)
-        m.set(k, t >= 2 * DT - 1e-15)
-        return m
+    class Gate:   # next_edge_after: an edge inside a step is the split's event there
+        def __call__(self, t):
+            m = p.SwitchStateMask(ns)
+            m.set(k, t >= t_gate - 1e-15)
+            return m
+
+        def next_edge_after(self, t):
+            return t_gate if t < t_gate else float("inf")
+
+    fn = Gate()
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -179,18 +185,22 @@ def _mosfet_rig(r_on, split, loop="M"):
                           enable_substep_state_correction=split)
 
 
+@pytest.mark.parametrize("t_gate", [2 * DT, 2.4 * DT])   # at a step start, inside a step
 @pytest.mark.parametrize("loop", ["M", "MD", "DM"])
 @pytest.mark.parametrize("split", [False, True])
 @pytest.mark.parametrize("r_on", [1e-3, 1 / 300])   # tau = C/2*R_on = dt/100000, dt/30
-def test_a_gate_closing_onto_a_charged_capacitor_keeps_its_impulse(r_on, split, loop):
+def test_a_gate_closing_onto_a_charged_capacitor_keeps_its_impulse(r_on, split, loop, t_gate):
     # the control: a switch the gate closes is the model's instant; its loop (the MOSFET
     # and its body diode) is not sub-stepped and books 1/2*C_eq*dV^2 = 25 mJ to M (the
     # same 0.0249999999675 / 0.0249999999383 J before and after the change). With a
     # diode in series the dominant capacitor sees only D: the gate edge keeps the impulse
-    # (review: C1 -M- D - C2 was sub-stepped, 63 pieces, no record)
-    r = _mosfet_rig(r_on, split, loop)
+    # (review: C1 -M- D - C2 was sub-stepped, 63 pieces, no record; at an edge inside a
+    # step, 126 pieces)
+    r = _mosfet_rig(r_on, split, loop, t_gate)
     (rec,) = r.reinit_records
-    assert rec.kind == "capacitor_loop" and rec.t == pytest.approx(2 * DT)
+    # (the rule alone takes an edge inside a step at that step's start)
+    t_rec = t_gate if split else np.floor(t_gate / DT + 1e-9) * DT
+    assert rec.kind == "capacitor_loop" and rec.t == pytest.approx(t_rec, rel=1e-9)
     assert rec.cause == "M" if loop == "M" else rec.cause in ("M", "D")
     assert rec.dW == pytest.approx(0.5 * (C / 2) * 10.0**2, rel=1e-6 if loop == "M" else 1e-2)
     assert r.counters["restart_substeps"] == 0
