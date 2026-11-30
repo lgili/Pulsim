@@ -4722,25 +4722,45 @@ inline SimulationResult run_transient(
         // backward Euler keeps by more than their O(h²s̈) difference. A smooth signal
         // reads u → 0, never there (its third-order terms move ρ by O(h·s⃛/s̈)). Leaves
         // every state as the re-take left it.
-        auto substep_judge = [&](auto& rei, Real t_from, Real h) PULSIM_STEP_DRIVER {
+        // t_cut (not NaN): the re-take flipped too, and restart_cut_at located the turn-off
+        // at θ = (t_cut − t_from)/h on single SDIRK trials of zθ. With one mode the signal
+        // is s0 + wθ + f(e^{zθ} − 1) and the trial's s0 + wθ + f(R(zθ) − 1): off by
+        // δs = f(R(zθ) − e^{zθ}), which moves the crossing by h·δs/(w + f·z·e^{zθ})
+        // (θ = 0.26 at z = −5, the rectifier at dt/2: c₃h·θ³z² = 0.018·h early). The
+        // readings are the same, with s_s the locator's own trial at h (rs_cut.x_end) and
+        // s_b a backward-Euler re-take held in stage 1's mode (one extra solve); sub-stepped
+        // when that move exceeds the snap and δs the signal's noise band. The caller puts
+        // the state back (the SDIRK stage 2, as after any located cut).
+        auto substep_judge = [&](auto& rei, Real t_from, Real h, Real t_cut) PULSIM_STEP_DRIVER {
             constexpr Real c = (Real{1} - kGamma) / kGamma;
+            const bool cut = !std::isnan(t_cut);
             const Real dt_eq = Real{2} * kGamma * h;
-            rk_x = x;   // the re-take as solved (rs_bits = stage 1's bits: kept)
-            rk_b = b_extra;
-            step::snapshot_into(history, hs, rk_h, rk_hs);
-            rk_lsb = last_solved_bits;
             const auto stamped_k = stamped_mask;
             const Size iters_k = iters;
             const bool flipped_k = flipped, cycle_k = mask_cycle;
+            if (!cut) {
+                rk_x = x;   // the re-take as solved (rs_bits = stage 1's bits: kept)
+                rk_b = b_extra;
+                step::snapshot_into(history, hs, rk_h, rk_hs);
+                rk_lsb = last_solved_bits;
+            }
             step::restore(history, hs, rs_hist, rs_hs);
             diodes.restore_on_bits(rs_bits);
             x = rs_x1;
-            history.extrapolate_previous(x, c);
-            hs.extrapolate_previous(x, c);
+            if (!cut) {
+                history.extrapolate_previous(x, c);
+                hs.extrapolate_previous(x, c);
+            }
             bool ok = true;
             try {
-                accumulate_b_extra(t_from + h, dt_eq, true);
-                rei(t_from + h, dt_eq, true, true);
+                if (cut) {   // backward Euler of (1 − γ)h from stage 1, held in its mode
+                    commit_backward_euler(kGamma * h);
+                    accumulate_b_extra(t_from + h, Real{2} * (h - kGamma * h), true);
+                    rei(t_from + h, Real{2} * (h - kGamma * h), true, true);
+                } else {
+                    accumulate_b_extra(t_from + h, dt_eq, true);
+                    rei(t_from + h, dt_eq, true, true);
+                }
             } catch (const pwl::NewtonRoundoffBudgetExceeded&) {
                 throw;
             } catch (const std::runtime_error&) {
@@ -4763,12 +4783,15 @@ inline SimulationResult run_transient(
             // without it, x0 must be in stage 1's mode: a window step whose stage 1 flipped a
             // diode reads that flip's algebraic jump in s1 − s0 as a fast mode (review)
             const bool x0_ok = (L && L->rl_ok && L->rl_x.size() == x.size()) || rs_bits == rs_bits0;
-            for (Size q = 0; ok && x0_ok && x.allFinite() && q < rs_bits.size(); ++q) {
+            const Vector& x_s = cut ? rs_cut.x_end : x;   // SDIRK's stage 2, held
+            const Vector& x_b = cut ? x : rk_x;           // backward Euler's, held
+            for (Size q = 0; ok && x0_ok && x.allFinite() && x_s.size() == x.size() && q < rs_bits.size(); ++q) {
                 if (rs_bits[q] == rs_bits2[q]) continue;
+                if (cut && rs_cut.bits[q] == rs_cut.pre[q]) continue;   // θ is the located group's
                 const Real s0 = events::crossing_signal(diodes, q, x0r);
                 const Real s1 = events::crossing_signal(diodes, q, rs_x1);
-                const Real ss = events::crossing_signal(diodes, q, x);
-                const Real sb = events::crossing_signal(diodes, q, rk_x);
+                const Real ss = events::crossing_signal(diodes, q, x_s);
+                const Real sb = events::crossing_signal(diodes, q, x_b);
                 const Real D = kGamma * (ss - s1) - (Real{1} - kGamma) * (s1 - s0);
                 const Real rho = (ss - sb) / D;
                 if (!(rho > rho_stiff && rho < Real{0})) continue;
@@ -4780,15 +4803,26 @@ inline SimulationResult run_transient(
                 const Real u = std::sqrt(lo * hi);
                 rho_of(u, Rb, det);
                 const Real z = -u / kGamma, f = D / det;
-                const Real e_b = (Rb - std::exp(z)) * f;
-                const Real tol = events::held_tolerance(diodes, q, rk_x);
+                const Real tol = events::held_tolerance(diodes, q, x_b);
                 // a mode inside the signal's noise band is no mode (and has nothing to follow)
-                if (!(std::abs(f) > tol) || std::abs(e_b) < std::abs(sb - e_b) || !(z < rs_sub.z)) continue;
+                if (!(std::abs(f) > tol) || !(z < rs_sub.z)) continue;
+                if (cut) {
+                    const Real zt = z * (t_cut - t_from) / h, ezt = std::exp(zt);
+                    const Real rt = (Real{1} + (Real{1} - Real{2} * kGamma) * zt) /
+                                    ((Real{1} - kGamma * zt) * (Real{1} - kGamma * zt));
+                    const Real ds = f * (rt - ezt);
+                    const Real w = (s1 - s0 - (Real{1} / (Real{1} + u) - Real{1}) * f) / kGamma;
+                    if (!(std::abs(ds) > tol && h * std::abs(ds) > snap * std::abs(w + f * z * ezt))) continue;
+                } else {
+                    const Real e_b = (Rb - std::exp(z)) * f;
+                    if (std::abs(e_b) < std::abs(sb - e_b)) continue;
+                }
                 rs_sub.want = true;
                 rs_sub.z = z;
                 rs_sub.f = f;
                 rs_sub.tol = tol;
             }
+            if (cut) return;
             x = rk_x;
             b_extra = rk_b;
             step::restore(history, hs, rk_h, rk_hs);
@@ -5073,7 +5107,7 @@ inline SimulationResult run_transient(
                 }
                 // A: the re-take's keep may itself be its error (restart_lined sub-steps)
                 if (on_to_off && keep_be && rs_sub.arm && !impulsive && !ip_jump && !ln_pre && !sx.on) [[unlikely]] {
-                    substep_judge(run_event_iteration, t_from, h);
+                    substep_judge(run_event_iteration, t_from, h, std::numeric_limits<Real>::quiet_NaN());
                 }
                 // a real turn-off inside stage 2: located, the caller
                 // (restart_lined) cuts the step there; the state below
@@ -5081,6 +5115,10 @@ inline SimulationResult run_transient(
                 if (on_to_off && !keep_be && be_ok && rs_cut.arm && !impulsive && !ip_jump && !ln_pre &&
                     !sx.on && !s1_flip) {
                     rs_cut.t = restart_cut_at(run_event_iteration, t_from, h);
+                    // A: located on trials that may not resolve the mode deciding it
+                    if (rs_sub.arm && !std::isnan(rs_cut.t)) [[unlikely]] {
+                        substep_judge(run_event_iteration, t_from, h, rs_cut.t);
+                    }
                 }
                 kept_be_2 = keep_be;
                 if (keep_be) {

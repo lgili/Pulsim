@@ -76,11 +76,16 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   capacitor charged from 0 V through a diode, τ = dt/10) is sub-stepped when
   the backward-Euler re-take's own fast error decides the sign it keeps
   (`result.counters["restart_substeps"]`, at most 2^`max_dt_halvings` pieces
-  per step): the turn-off lands within 6e-4·dt of the truth. Still open: a
-  later step that confirms a real turn-off locates it on single SDIRK trials
-  of the step (early by 0.02–0.04 of its dt at τ = dt/5 – dt/2.5 on the
-  `three_phase_diode_rectifier` start-up), and a turn-off inside stage 1 of a
-  step that starts with the diode off (τ = dt/30) is not judged.
+  per step): the turn-off lands within 6e-4·dt of the truth; a later step
+  whose turn-off is real but decided by such a mode is sub-stepped too (it
+  was located on single SDIRK trials, 0.02–0.04·dt early at τ = dt/5 –
+  dt/2.5; now within 3.1e-4·dt). A sub-stepped step keeps its ends only: no
+  `inner_events` row and no in-step loss lines for its turn-off (it is in
+  `commutation_events`). Still open: a turn-off inside stage 1 of a step that
+  starts with the diode off (τ = dt/30) is not judged; a mode of
+  −(1 + √2) < z < 0 is not judged at all; and past the restart window the
+  trapezoidal steps under-resolve the same tail (τ = 0.8·dt – 3.2·dt: the
+  turn-off 0.45 – 0.15·dt early, the method's own error, converging).
 
 * **Restart rule with branch-form diodes** (`discontinuity_restart=True`):
   an ON branch-form diode whose current stays inside the noise band
