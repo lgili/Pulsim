@@ -131,10 +131,13 @@ SCRIPTS = {
     ],
     "run_im_ifoc_closed_loop.py": [
         (r"i_d\s+= " + F, near(8.0, 0.05)),
-        (r"i_q\s+= " + F, near(6.0, 0.05)),
-        # 1.5·pp·(Lm²/Lr)·i_d·i_q = 11.607 Nm; 12.9 with the old
-        # forward-Euler rotor flux.
-        (r"T_em\s+= " + F, near(11.607, 0.12)),
+        # rated step (2026-11-30; was 6 A): T_rated / (1.5·pp·(Lm²/Lr)·i_d)
+        (r"i_q\s+= " + F, near(13.163, 0.05)),
+        # 1.5·pp·(Lm²/Lr)·i_d·i_q = T_rated = 25.465 Nm; band 1 % as before
+        # (11.607 ± 0.12 at 6 A; 12.9 with the old forward-Euler rotor flux)
+        (r"T_em\s+= " + F, near(25.465, 0.25)),
+        # the rated step must not run into the bus: |v_dq| below V_limit
+        (r"peak \|v_dq\| = " + F, below(326.6)),
         # torque step (MixedDomainBlockChain IFOC): first order at the
         # 100 Hz loop would be 3.50 ms; the commanded-slip feed-forward
         # makes it 3.05 (script docstring). Band: 4 steps of dt = 50 us.
@@ -142,10 +145,58 @@ SCRIPTS = {
         (r"At the step: \|ψ_r\| = " + F, near(0.695, 0.002)),  # 0.699 settled
         # the motor-models scenario "Indirect FOC torque step response" asks
         # 90 % of the torque within one electrical cycle and |ψ_r| within 5 %;
-        # here the step is to 6 A (not rated) at standstill, where one
-        # electrical cycle (the slip period) is 646 ms, so that bound is loose
+        # the step is to rated at standstill, where one electrical cycle
+        # (the slip period) is 295 ms, so that bound is loose
         (r"T_em at 90 % " + F, near(3.30, 0.2)),
         (r"max deviation " + F + " %", below(5.0)),
+    ],
+    # sensorless PMSM FOC (SMO): properties, bounds from physics or the spec
+    "run_pmsm_foc_sensorless_smo.py": [
+        # self-consistency: the script's ">10 ms after a hand-over" windows
+        # assume the estimate has converged by then
+        (F + r" ms after a hand-over \(worst", below(10.0)),
+        # field orientation: cos(err) >= 0.95 keeps 95 % of torque per amp
+        (r"every sensorless sample: max " + F, below(18.2)),
+        # motor-observers spec: angle error < 5°, speed within 1 % of ω
+        # (the proposal's 25-100 % rated range) once locked
+        (r">10 ms after a hand-over: max " + F + "°", below(5.0)),
+        (r"\|ω\| >= 25 % rated: max " + F, below(1.0)),
+        # the observer may lose the angle only below the hand-over speed
+        # (10 % rated = 31.4 rad/s), and never while the drive uses it
+        (r"only at \|ω\| <= " + F, below(31.4)),
+        (r"sensorless samples among them: " + F, near(0.0, 0.5)),
+        # i_q against the torque balance with the fitted dω/dt: the
+        # PMSM's torque law (1 % covers the slope fit of a settling speed)
+        (r"ratio " + F, near(1.0, 0.01)),
+        # speed loop: s² + ω_sp·s + ω_sp²/5 = 0 (PI zero at ω_sp/5), slowest
+        # pole 0.276·ω_sp = 17.4 rad/s; 1 % in ln(100)/17.4 = 265 ms
+        (r"within 1 % of ω\* " + F + " ms", below(265.0)),
+        # the hand-overs are not bumpless (docstring); the envelope is the
+        # current limits: |Δi_q| <= I_RATED + I_IF = 15 A -> 150 % rated
+        (r"mode change: .*\(max " + F, below(150.0)),
+        # motor-observers spec: steady speed error after the reversal < 1 %
+        (r"last 300 ms: max " + F, below(1.0)),
+        # low_speed_flag threshold = 5 % of rated EMF
+        (r"set on " + F + r" % of samples", above(99.9)),
+        (r"on " + F + r" % with \|ω\| > 10 %", below(0.1)),
+        (r"non-finite samples: " + F, near(0.0, 0.5)),
+    ],
+    # sensorless IM IFOC (flux MRAS), 10-100 % rated under a 50 % load
+    "run_im_ifoc_sensorless_mras.py": [
+        # motor-observers spec: |ω̂ − ω| < 2 % rated from 10 % to 100 %
+        (r"plateau windows 10-100 %: max " + F + " % rated", below(2.0)),
+        (r"speed-estimate error, every sensorless sample: max " + F, below(2.0)),
+        # field orientation: cos(err) >= 0.95 keeps 95 % of torque per amp
+        (r"flux-angle error, every sensorless sample: max " + F, below(18.2)),
+        # motor-observers spec (start-up): the switch-over moves the
+        # torque by less than 50 % rated and the speed reaches ω* within
+        # 200 ms (here: within 1 % rated)
+        (r"from the I-f torque " + F, below(50.0)),
+        (r"1 % rated of ω\* " + F + " ms", below(200.0)),
+        (r"peak \|v_dq\| " + F, below(326.6)),          # inside the bus
+        # the machine's torque (flux nodes) against T_load + J·dω/dt;
+        # 1 % covers the slope fit of a settling speed
+        (r"ratio " + F, near(1.0, 0.01)),
     ],
     "run_im_sensorless_mras.py": [(r"error .*\(" + F + r"%\)", near(0.0, 2.0))],
     "run_im_vf_open_loop.py": [(r"ω_final\s+= " + F, near(157.08, 0.1))],

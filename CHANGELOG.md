@@ -10,6 +10,37 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `three_phase_diode_rectifier` charges its capacitor from 0 V with τ = C/g_on = 0.1·dt. SDIRK's stage 2 turned the diode off by its own overshoot (R(−10) = −0.20), the backward-Euler re-take was 0.66 V short and kept it on, and the turn-off was located at 1.2044·dt (truth 0.6299·dt: `trbdf2` at `rtol=1e-10` and the closed form agree). The restart now reads one fast mode from the diode's signal at four stages (the start's right limit, stage 1, SDIRK held in stage 1's mode, the re-take): z, its amplitude, and backward Euler's own fast error E_b. When |E_b| is at least the margin it keeps (two-sided), the step is re-taken as uniform sub-steps (the restart's own pieces, located turn-offs cut inside them), at most 2^`max_dt_halvings` per step and counted in `result.counters["restart_substeps"]` (new). Located turn-off at dt, dt/2, dt/4: 1.2044 / 1.1321 / 1.0014 → 0.6293 / 0.6207 / 0.6208·dt₀ (truth 0.6299). A source charging a capacitor through a diode, against its closed form: τ = dt/10 0.6299 → located 1.2044 → 0.6293·dt, the first step's V 0.66 V → 0.11 V off; τ = dt/7.5 +1.18 → −5.5e-4·dt. Still open: at dt/2 and dt/4 the step after the sub-stepped one confirms a real turn-off and locates it on single SDIRK trials (z = −5 / −2.5), early by 0.0185 / 0.0366 of its dt; with τ = dt/30 the turn-off falls inside stage 1 of a step that starts with the diode off, which is not judged. With the rule off nothing changes.
 
+### Added: sensorless closed-loop motor showcases; two observer fixes
+
+- `examples/scripts/run_pmsm_foc_sensorless_smo.py`: PMSM FOC on the
+  `SlidingModeObserver` angle (I-f start-up and an I-f window below 10 %
+  rated, a load step, a +25 % → −25 % reversal).
+  `examples/scripts/run_im_ifoc_sensorless_mras.py`: IM indirect FOC on
+  the `FluxMRASObserver` speed, 10–100 % rated under a 50 % load. Their
+  claims are checked as properties in `test_examples_claims.py`.
+- `SlidingModeObserver`: the angle output was 180° off at negative speed
+  (the back-EMF changes sign with the speed); it now adds π when the PLL
+  frequency is negative. Outputs at positive frequency are unchanged.
+  New opt-in `compensate_lpf_lag` (default False: unchanged). Python
+  block only: the YAML chain's C++ adapter still has the defect
+  (`docs/known-limitations.md`).
+- `FluxMRASObserver`: new opt-in `filter_adaptive_model` (default False:
+  unchanged) puts the reference model's leaky-integrator filter on the
+  adaptive flux too; at 10 % speed the showcase's estimate error goes
+  from 3.7 % to 0.30 % rated. `from_motor` passes extra keywords on.
+- `pulsim.catalog()` lists both observers.
+
+### Changed: the IM indirect-FOC example steps to rated torque
+
+`examples/scripts/run_im_ifoc_closed_loop.py` steps i_q to the value that
+gives the nameplate model's rated torque (13.163 A, 25.465 Nm), as the
+motor-models scenario asks; it stepped to 6 A before. The bus has the
+headroom (peak |v_dq| 252.1 V of 326.6 V). Before → after: i_q 6.000 →
+13.164 A; T_em 11.659 → 25.559 Nm (expected 11.607 → 25.465, +0.45 % →
++0.37 %); max |ψ_r| deviation after the step 0.66 → 1.81 %; ω_m at the end
+57.2 → 125.2 rad/s; 10-90 % rise 3.05 ms and 90 % at 3.30 ms unchanged
+(a linear loop).
+
 ### Changed: the IM indirect-FOC example is a `MixedDomainBlockChain` with a torque step
 
 - `examples/scripts/run_im_ifoc_closed_loop.py` (add-induction-motor-squirrel-cage 4.3): the controller is now a `MixedDomainBlockChain` of kernel blocks (the encoder is the one Python block), and the run magnetises the machine at i_d = 8 A for 400 ms, then steps i_q 0 → 6 A (it used a V/f bootstrap and a hand-written Python controller, with no torque step). New readings: the T_em 10–90 % rise is 3.05 ms (3.50 ms for a first-order loop at the 100 Hz current bandwidth; the decoupling feeds the commanded slip forward at once), |ψ_r| at the step 0.695 Wb. Moved, because the operating point moved (ω_m 94.6 → 57.2 rad/s at the end of the run): steady T_em 11.685 → 11.659 Nm (textbook 11.607 Nm; the one-step-late observer EMF error scales with speed). i_d / i_q unchanged (8.000 / 6.000 A). No library code changed.
