@@ -91,8 +91,9 @@ def test_a_later_stiff_step_locates_on_resolved_substeps(dt):
     assert r.counters["restart_substeps"] >= 2 * 63   # the start-up step and the one after
 
 
-@pytest.mark.xfail(strict=True, reason="tau = dt/30: the turn-off falls inside stage 1 (0.25 dt < "
-                   "gamma*dt) of a step that starts with the diode off; stage 1's flips are not judged")
+@pytest.mark.xfail(strict=True, reason="tau = dt/30 < gamma^2*dt: the start's probe reads the charge as "
+                   "a jump (a capacitor_loop record at t = 0): no conduction interval, no turn-off "
+                   "(DECISIONS: a fast start-up charge read as an impulse)")
 def test_a_turn_off_inside_stage_one_is_located():
     r = _run(600.0, DT)
     assert any(not e.new_state for e in r.commutation_events)
@@ -102,3 +103,55 @@ def test_a_resolved_startup_is_not_substepped():
     # tau = 4*dt: the mode is resolved by the step, nothing is re-taken
     r = _run(200.0, DT / 40)
     assert r.counters["restart_substeps"] == 0
+
+
+def _rig(g, dt, losses=False):
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "in", "gnd", 0.0, A, F, PH)
+    b.add_diode("D", "in", "out", g, 1e-6)
+    b.add_capacitor("C", "out", "gnd", C, 0.0)
+    b.add_resistor("R", "out", "gnd", R)
+    if losses:
+        b.set_device_losses("D", Tj=25.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return p.simulate(b, t_end=8 * DT, dt=dt, engine="pwl", discontinuity_restart=True,
+                          enable_substep_state_correction=True)
+
+
+@pytest.mark.parametrize("g,dt", [(200.0, DT), (200.0, DT / 2), (200.0, DT / 4)])
+def test_a_substepped_turn_off_has_its_event_row(g, dt):
+    # the pieces are the step's lines: the located turn-off is an inner event row (it was
+    # missing: 64 pieces overflowed the 9-row store), at the time the sub-steps found, with
+    # a left limit in the ON law and a right limit in the OFF law (KCL at node "in":
+    # the source's branch current is -i_D)
+    r = _rig(g, dt)
+    t_off = [e.t_estimated for e in r.commutation_events if not e.new_state][0]
+    # every step up to the turn-off's own is sub-stepped (63 extra pieces each, the cap)
+    assert r.counters["restart_substeps"] >= 63 * int(np.ceil(t_off / dt))
+    ie = r.inner_events
+    (j,) = np.flatnonzero(np.asarray(ie["times"]) == t_off)
+    lft, rgt = np.asarray(ie["left_states"])[j], np.asarray(ie["right_states"])[j]
+    assert bool(np.asarray(ie["left_switch_states"])[j][0]) and not bool(np.asarray(ie["right_switch_states"])[j][0])
+    # (v_in, v_out, i_V): round-off of a 24 V difference read through g_on is 200*24*1e-15
+    assert abs(lft[2] + g * (lft[0] - lft[1])) <= 1e-6 * abs(lft[2]) + g * A * 1e-15
+    assert abs(rgt[2] + 1e-6 * (rgt[0] - rgt[1])) <= 1e-6 * abs(rgt[2]) + 1e-6 * A * 1e-15
+    assert rgt[1] == pytest.approx(lft[1], abs=1e-12 * A)   # the capacitor is continuous
+
+
+def _e_cond_truth(g, n=400001):
+    t = np.linspace(0.0, _t_off(g), n)
+    i = g * (A * np.sin(2 * np.pi * F * t + PH) - _truth(g, t))
+    return float(np.trapezoid(i * i / g, t))
+
+
+@pytest.mark.parametrize("g,dt", [(200.0, DT), (200.0, DT / 4), (600.0, DT / 4)])
+def test_a_substepped_step_books_its_losses_per_piece(g, dt):
+    # each piece's line carries its own quadrature: the conduction energy is the mode's
+    # i^2/g with SDIRK's log-amplitude error c3*z_s^2*|lambda|*t per piece; weighted by
+    # e^(2*lambda*t) that is c3*z_s^2 relative (2x: the slow content). Measured 9.5e-4 /
+    # 6.2e-5 / 5.4e-4 for 1.0e-3 / 6.4e-5 / 5.7e-4 predicted (the 0.2 J start-up charge)
+    r = _rig(g, dt, losses=True)
+    z_s = dt * (g + 1 / R) / C / 63
+    e = r.device_energy("D")["E_cond_electrical"]
+    assert e == pytest.approx(_e_cond_truth(g), rel=2 * C3 * z_s**2)

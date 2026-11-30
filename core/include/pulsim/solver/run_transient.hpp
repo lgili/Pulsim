@@ -5218,6 +5218,9 @@ inline SimulationResult run_transient(
             StepLines& lines = *L;   // restart steps exist under the rule only
             if (lines.owner != t_step) {   // the step's first: no per-step reset
                 lines.clear();
+                // a sub-stepped step's raised cap lasts that whole step (its first piece
+                // comes here too: restart_lined's restore put the owner back)
+                if (!rs_sub.in) lines.cap = StepLines::kMax;
                 lines.ok = true;
                 lines.owner = t_step;
             }
@@ -5231,7 +5234,7 @@ inline SimulationResult run_transient(
                        stamping::read_node_voltage(xv, e.to);
             };
             if (inner) {
-                if (j < StepLines::kMax) {
+                if (j < lines.cap) {
                     lines.t[j] = a;
                     lines.left[j] = x;
                     lines.m_left[j] = stamped_mask;
@@ -5261,7 +5264,7 @@ inline SimulationResult run_transient(
                 mode_ev_t = a;
                 std::swap(mode_ev_x, mode_ev_x_scratch);
             }
-            if (inner && j >= StepLines::kMax) return;
+            if (inner && j >= lines.cap) return;
             if (inner) {   // the event's right limit (state value)
                 lines.held[j] = false;
                 lines.rl_right_jump[j] = ip_jump;
@@ -5300,7 +5303,7 @@ inline SimulationResult run_transient(
                 const bool s1 = lines.m1.get(bit);
                 one_way = s1 == lines.m_a.get(bit) || s1 == stamped_mask.get(bit);
             }
-            if (mixed && (!one_way || lines.n >= StepLines::kMax ||
+            if (mixed && (!one_way || lines.n >= lines.cap ||
                           !(t_m > a && t_m < a + h))) {
                 // shortcut: after an ideal element's jump (ln_pre) these
                 // ends read the run's i_prev, which folds the jump in
@@ -5531,12 +5534,21 @@ inline SimulationResult run_transient(
                 return;
             }
             const Real hu = (rest ? h * (Ze / Z) : h) / n_u;
-            // shortcut: more than StepLines::kMax = 9 pieces (the usual case: the snap asks for
-            // the ladder's maximum) leaves the step its ends only (lines.ok = false, as the
-            // dt-retry ladder's steps): losses read from the ends, no right-limit row for a
-            // turn-off located in a piece past the ninth; upgrade with a per-piece line store
-            // if a start-up step's loss or event row matters
+            // The pieces are the step's lines: each piece start a quadrature row (held), a
+            // turn-off located in a piece its event row (left limit, right limit) as in any
+            // cut step, so the loss tracker books each piece on its own line. A piece adds at
+            // most four rows (its start, a cut, each side's mixed-stage held row): the store
+            // grows to that for the rest of this step (reset at the next step's first line; a
+            // later interval of the step adds its rows after the pieces'). shortcut: past 1024 pieces (max_dt_halvings > 10) the step
+            // keeps its ends only (lines.ok = false: losses from the ends, no event row)
             StepLines& lines = *L;
+            if (n <= Size{1024}) {
+                // on top of the rows already there: a second sub-stepped interval of the
+                // same step must not lower the cap below them (review)
+                const Size need = lines.n + StepLines::kMax + Size{4} * n;
+                lines.grow(need);
+                lines.cap = std::max(lines.cap, need);
+            }
             rs_sub.in = true;
             Real ta = a;
             try {
@@ -5546,7 +5558,7 @@ inline SimulationResult run_transient(
                     const Size j0 = lines.n;
                     lined(lined, rei, ta, hk, k == 0 ? loc : kGamma * hk, k == 0 && ev);
                     // a sub-step's start is quadrature only, no event row
-                    if (k > 0 && j0 < lines.n && j0 < StepLines::kMax && lines.t[j0] == ta) lines.held[j0] = true;
+                    if (k > 0 && j0 < lines.n && j0 < lines.cap && lines.t[j0] == ta) lines.held[j0] = true;
                     if (!last) commit_backward_euler(be_commit_h);
                     ta += hk;
                 }

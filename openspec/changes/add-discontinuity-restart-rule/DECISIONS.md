@@ -253,3 +253,43 @@ while applying it.
   turn-on (flyback dt/16: 2.1e-4); a physical re-turn-on of the forward
   rectifier (exact: ON again at 8.0067 µs) starts with −3e-4 A instead
   of −1e-5 A (forward dt/4: 1.2e-4).
+
+## A fast start-up charge read as an impulse (diagnosis only, 2026-11-30)
+
+- **Symptom.** A sine source (24 V, 100 Hz, phase 2π/3) charges C = 1 mF from 0 V
+  through a PWL diode (g_off = 1e-6), R = 200 Ω, `pwl` + rule + split, dt = 50 µs
+  (`test_restart_startup_substeps.py`, the strict xfail). At τ = C/g_on = dt/30 the run
+  has no commutation event at all and v_out(dt) reads 20.798 V for 20.687 V.
+- **Guess refuted.** The brief's guess (a turn-off inside stage 1 of a step that starts
+  OFF, not judged) is not the mechanism: no restart stage sees the conduction at all.
+  The start's `consistent_start` probe reads the charge as a JUMP: one
+  `capacitor_loop` reinit record at t = 0, cause D, dW = 0.2164 J (≈ ½CV², the
+  charge's loss in the limit τ → 0). The capacitor starts at the source voltage, the
+  diode is off from t = 0+, and the conduction interval [0, t_off] is collapsed onto
+  t = 0.
+- **Numbers.** A cliff at τ = γ²·dt = 0.0858·dt, the probe's window (the same one as
+  the "ramp shorter than γ²h stays an impulse" limitation):
+
+  | τ/dt | record | v_out(dt) error | true t_off/dt | events |
+  |---|---|---|---|---|
+  | 0.0909 | none | +0.0003 V | 0.58 | 1 |
+  | 0.0870 | none | +0.0003 V | 0.56 | 1 |
+  | 0.0833 | capacitor_loop | +0.243 V | 0.54 | 0 |
+  | 0.0667 | capacitor_loop | +0.201 V | 0.45 | 0 |
+  | 0.0333 | capacitor_loop | +0.111 V | 0.25 | 0 |
+  | 0.0100 | capacitor_loop | +0.041 V | 0.09 | 0 |
+
+  The impulse is the τ → 0 limit (the error falls with τ/dt), but just below the
+  window it is a 1.2 % step error and a missing turn-off ~0.5·dt into the step.
+- **Design (not built).** When the probe reads a jump whose path is a PWL diode's
+  conduction (a `capacitor_loop` through a diode that the jump's own post-state turns
+  off) and the split is on, the step is not collapsed: it is re-taken as `substep_run`
+  pieces, as a start-up the re-take cannot judge. A piece of h/n has a probe window of
+  γ²h/n, so the mode is resolved (no jump read) once n > γ²h/τ (n ≤ 64 resolves
+  τ ≥ 1.3e-3·dt; below that the impulse stands as the limit it approximates). The
+  mode's z for sizing is −h/τ with τ from the loop's g_on and its capacitance (the
+  probe's own fit). Where it belongs: `consistent_start`'s impulsive branch in
+  `run_restart`, before the reinit record is pushed (the record must not be booked
+  for a step that is sub-stepped). Risks: every rule-on + split cell with a
+  start-up `capacitor_loop` through a diode moves; the record's energy then becomes
+  conduction energy on lines (the same total in the limit).

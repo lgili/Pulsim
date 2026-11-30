@@ -79,10 +79,13 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   per step): the turn-off lands within 6e-4·dt of the truth; a later step
   whose turn-off is real but decided by such a mode is sub-stepped too (it
   was located on single SDIRK trials, 0.02–0.04·dt early at τ = dt/5 –
-  dt/2.5; now within 3.1e-4·dt). A sub-stepped step keeps its ends only: no
-  `inner_events` row and no in-step loss lines for its turn-off (it is in
-  `commutation_events`). Still open: a turn-off inside stage 1 of a step that
-  starts with the diode off (τ = dt/30) is not judged; a mode of
+  dt/2.5; now within 3.1e-4·dt). A sub-stepped step keeps every piece as a
+  line: its turn-off is an `inner_events` row and its losses are booked per
+  piece (above 1024 pieces, `max_dt_halvings` > 10, the step keeps its ends
+  only). Still open: a charge faster than γ²·dt (τ < 0.0858·dt) is read by
+  the start's probe as a jump (a `capacitor_loop` record at t = 0): no
+  turn-on or turn-off is booked and the first step's voltage is off by up to
+  0.24 V of 20.6 V just below that τ (0.04 V at τ = dt/100); a mode of
   −(1 + √2) < z < 0 is not judged at all; and past the restart window the
   trapezoidal steps under-resolve the same tail (τ = 0.8·dt – 3.2·dt: the
   turn-off 0.45 – 0.15·dt early, the method's own error, converging).
