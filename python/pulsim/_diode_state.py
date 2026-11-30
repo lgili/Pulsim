@@ -97,9 +97,11 @@ class DiodeStateTrace:
     i_branch: Optional[np.ndarray] = field(default=None, repr=False)
     i_branch_start: Optional[np.ndarray] = field(default=None, repr=False)
     # The kernel's reading of the conductance-form law under ``closed`` /
-    # ``closed_start`` (``_probes.law_current``, probes 10.2), set by _build.
-    i_law: Optional[np.ndarray] = field(default=None, repr=False)
-    i_law_start: Optional[np.ndarray] = field(default=None, repr=False)
+    # ``closed_start`` (``_probes.law_current``, probes 10.2), set by _build;
+    # plain class attributes, not fields: simulate()'s bytecode ratchet
+    # counts the dataclass __init__.
+    i_law = None
+    i_law_start = None
     _messages: List[str] = field(default_factory=list, repr=False)
 
     def __post_init__(self) -> None:
@@ -402,8 +404,10 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
                 tr.i_branch = np.asarray(states[:, col], dtype=float)
                 if states_s is not states:
                     tr.i_branch_start = np.asarray(states_s[:, col], dtype=float)
-            elif c_s is not None:
-                tr.i_law_start = law_current(builder, name, bid, states_s, times, c_s)
+            else:
+                tr.i_law = law_current(builder, name, bid, states, times, closed)
+                if c_s is not None:
+                    tr.i_law_start = law_current(builder, name, bid, states_s, times, c_s)
         else:
             reason = why if rec is None else (
                 "its mask bit could not be resolved from the builder")
@@ -419,6 +423,7 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
             tr = DiodeStateTrace(branch_id=bid, name=name, g_on=g_on,
                                  g_off=g_off, V_th=V_th, v=v,
                                  closed=closed, recorded=False, V_f=V_f)
+            tr.i_law = law_current(builder, name, bid, states, times, closed)
             in_band = (v > V_f) & (v < V_on)
             tr._messages.append(
                 f"diode {name!r}: the result carries no record of the "
@@ -432,8 +437,6 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
                 f"turn-on the solver resolved within one step; the "
                 f"reported current, duty and loss there may be wrong. "
                 f"To get the record, {_views.record_advice(result)}")
-        if tr.i_branch is None:
-            tr.i_law = law_current(builder, name, bid, states, times, tr.closed)
         # The kernel's own rule, checked against what it stamped. Not a
         # reporting problem — the current above is what the solver
         # carried — but a held-across-the-threshold state means the
