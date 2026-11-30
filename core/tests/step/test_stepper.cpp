@@ -414,3 +414,35 @@ TEST_CASE("Outer loop: an instant is armed for the attempt after the one that re
     CHECK(log == want);
     CHECK(next_instant == 2);
 }
+
+TEST_CASE("Outer loop: the end-of-landing slot runs between commit and on_step",
+          "[step][stepper]") {
+    // 14.1(1) (DECISIONS 31, 35): run_segments' end_instant runs after every
+    // accepted attempt's commit and before its on_step; a rejected attempt
+    // and the attempt that ends the run reach no commit, so no slot.
+    std::vector<std::string> log;
+    Real t = 0, t_end = 0.5;
+    pulsim::step::LteController mem;
+    mem.h = 0.25;
+    int attempt = 0;
+    auto live = [&] { return t < t_end; };
+    auto poll = [&] { log.push_back("poll"); return true; };
+    auto begin = [&] { ++attempt; };
+    auto clamp = [&] { return mem.h; };
+    auto ok = [&] { return step::Verdict::Accept; };
+    auto error = [&] { return attempt == 2 ? step::Verdict::Reject : step::Verdict::Accept; };
+    auto commit = [&] { log.push_back("commit"); t += mem.h; };
+    auto on_step = [&] { log.push_back("step"); };
+    auto body = step::phase_body(poll, begin, clamp, ok, error, ok, commit, on_step);
+    step::BodyClock clock{live, mem, t, t_end};
+    auto at_instant = [&] { return false; };
+    auto arm = [] {};
+    auto end_instant = [&] { log.push_back("end_instant"); };
+    CHECK(step::run_segments<step::TrBdf2>(clock, body, at_instant, arm, end_instant)
+          == step::StepStatus::Done);
+    const std::vector<std::string> want{
+        "poll", "commit", "end_instant", "step",
+        "poll",                                    // rejected
+        "poll", "commit", "end_instant", "step"};
+    CHECK(log == want);
+}

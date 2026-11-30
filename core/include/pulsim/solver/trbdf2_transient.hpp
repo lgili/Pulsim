@@ -5087,6 +5087,16 @@ inline SimulationResult run_transient_trbdf2(
                         ? std::min(st.h_post_event_min, h) : h;
                     post_event_pending = false;
                 }
+            }
+        };
+        // The end-of-landing instant (task 14.1, DECISIONS 31): the outer loop
+        // runs it after every accepted attempt's commit, before on_step — the
+        // program point where it ended tb_commit. The post-edge memory, the
+        // gate edge's tick / settle / committed restart, the next proposal and
+        // the source breakpoint's restart; a diode landing (after_solve
+        // committed it) has none.
+        auto tb_instant = [&]<bool kE = false>() PULSIM_STEP_PHASE {
+            if (!commutated) {
                 if (pending_gate_slot >= 0
                     && (landed_on_edge || !opts.refresh_after_event)) {
                     // The h that survived right after this gate
@@ -5275,15 +5285,19 @@ inline SimulationResult run_transient_trbdf2(
                 auto ed_commit_p = [&]() PULSIM_STEP_PHASE {
                     tb_commit.template operator()<true>();
                 };
+                auto ed_instant_p = [&]() PULSIM_STEP_PHASE {
+                    tb_instant.template operator()<true>();
+                };
                 auto ebody = step::phase_body(tb_poll, tw_begin, tb_clamp, ed_take_p,
                                               ed_error_p, ed_after_p, ed_commit_p, tw_on_step);
                 (void)step::run_segments<step::Esdirk43>(clock, ebody, seg_at_instant,
-                                                         seg_arm);
+                                                         seg_arm, ed_instant_p);
                 return;
             }
             auto body = step::phase_body(tb_poll, tw_begin, tb_clamp, tb_take, tb_error,
                                          tb_after, tb_commit, tw_on_step);
-            (void)step::run_segments<step::TrBdf2>(clock, body, seg_at_instant, seg_arm);
+            (void)step::run_segments<step::TrBdf2>(clock, body, seg_at_instant, seg_arm,
+                                                   tb_instant);
         };
         run_twin();
         if (sens.on()) sens.finish(t, x);

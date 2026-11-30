@@ -1393,3 +1393,82 @@ says where the implementation departs from them or what it settled.
     runner job is struck: the equality proof is the stored-baseline
     identity (`trbdf2_identity.py` 380/380, `pwl_identity.py` 399/399),
     run locally, and CI keeps the counter gate and the golden suites.
+
+35. **Task 14.1 (1) built (2026-11-30): the end-of-landing instant slot of
+    entry 31, on TR-BDF2 (both integrators).** `solver/step/stepper.hpp`:
+    the deciding branch of `step_once` is `step_attempt` (done … commit,
+    `Accepted` = commit ran) then `step_finish` (`on_step`, `advance`);
+    `step_once` is the two, so `step::run` and every other caller are
+    unchanged. `solver/step/outer_loop.hpp`: a `run_segments` overload
+    with a fifth argument `end_instant`, called after every accepted
+    attempt's `step_attempt` and before its `step_finish` (deciding bodies
+    only, `static_assert`); the four-argument overload (pwl with ticks)
+    is untouched. `trbdf2_transient.hpp`: the tail of `tb_commit` (the
+    post-edge memory `h_mem_gate`, the gate edge's tick / `learn_period`
+    / settle / `mode_site` / committed restart, the next proposal
+    `h *= fac` and the diode memory, the source breakpoint's restart,
+    `diode_slot = -1`) moved verbatim into `tb_instant`, guarded by the
+    same `!commutated` it sat under; `landed()` of entry 31 is the
+    always-true form, the branches keep their own guards. Nothing runs
+    between the end of `commit` and `on_step` but the slot, so every hook
+    keeps its arguments and order. pwl's twin still waits for S5 (entry
+    31). What stays inside the attempt is unchanged: a diode crossing
+    located in `tb_after` and the diode landing `tb_after` commits
+    (entry 31, "by necessity"). Test: `core/tests/step/test_stepper.cpp` "the
+    end-of-landing slot runs between commit and on_step". Identity vs an
+    LTO base built from 623c7634's own tree: pwl 388/388, TR-BDF2 380/380
+    (modes default / lcp / shadow), exact 36/36 on both profiles, rows
+    8/8, exact call dumps 513/513, every `simulate()` of nine TR-BDF2
+    hook / tick / loss / snapshot test files 321/323 (the two are a
+    threaded `sweep`'s call order: the base differs from itself there).
+    Cost (instructions per accepted step, LTO, 11 rounds, tip built in
+    the base's directory layout; a tip built in the worktree showed
+    +0.11 % on buck_pwl from the paths alone): buck_pwl −0.010 % (control
+    +0.007 %, range −0.026 … +0.033 %); buck_trbdf2 +0.092 % (range
+    +0.063 … +0.154 %; control +0.016 %, range −0.023 … +0.088 %): above
+    the control's spread by about 9 instructions per step, not yet
+    explained (the slot re-tests `commutated`; the frame is now
+    default-built then assigned). Open: find and remove that cost
+    before landing.
+
+36. **Tasks 15.1 / 15.2 / 15.3 and event-queue 11.1 / 11.2 after the end
+    slot (2026-11-30): not identity slices; not built.** Confirmed by
+    reading the code at 623c7634 + entry 35:
+    (a) TR-BDF2 runs a selection (an `events::settle` cascade, then
+    `mode_site`, the `pwl::select_site` hook) at five sites: the initial
+    settle, the step-boundary gate edge in `tb_begin`, the diode event
+    located in `tb_after`, the diode landing in `tb_after`, and the gate
+    edge landing (now in `tb_instant`). The source breakpoint restart
+    runs no selection. Only the last is in the end slot; the two diode
+    sites run before the commit's row and `hooks->accepted` (entry 31),
+    so moving them to the slot moves rows. The step-boundary and
+    gate-landing sites are one code shape (cascade on `mask_at(t_gates)`,
+    `mode_site`, `restart_after_gate_event`) with different `t_gates`,
+    probe step, message and `commit` flag; the initial and diode sites
+    are not (the initial site stops on a failed probe instead of
+    throwing; the diode sites probe on `mask_at(t)`).
+    (b) "Once per instant on every strategy" needs the pwl twin of the
+    slot (S5, not scheduled, entry 33) and the exact engine's scheduler
+    (`dsed/*`, another line's files).
+    (c) A gate edge and a diode crossing at one instant can be decided
+    twice on TR-BDF2 today (the landing cascade under `mask_at(t)`, then,
+    if the gates at the next begin still differ from `gates_decided`,
+    the step-boundary cascade). Whether the boost of event-queue 11.2
+    takes that path was not run. One selection there changes the
+    probe's mask and the rows: a number change.
+    (d) 15.2 renames the fixed engine's `RestartPolicy` into
+    `Sdirk22x3` and makes CDA a policy: that is the restart-rule code of
+    `run_transient.hpp`, owned by another line; at the flip it changes
+    numbers.
+    Options for 15.1: (A) a TR-BDF2-local `gate_instant` lambda shared
+    by the step-boundary and gate-landing sites — identity-preserving,
+    but three other copies stay (initial, two diode sites) and pwl /
+    exact keep theirs, so it is not "the single place"; (B) one service
+    for all five TR-BDF2 sites plus pwl's event iteration and the exact
+    scheduler, deciding once per instant — moves rows (c), so it belongs
+    behind an option or at the flip (group 17), with the 15.3 /
+    event-queue 11.2 tests as its oracle. Recommendation: (B), designed
+    with the owners of `dsed/*` and the restart rule, built as an
+    opt-in number-changing slice; (A) is not built because it adds a
+    name without removing the copies that can drift. Not measured: no
+    code was written for either.

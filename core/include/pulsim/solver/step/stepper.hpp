@@ -243,28 +243,45 @@ inline constexpr int kMaxResolves = 200;
 /// when C::uses_lte: Real error(const StepFrame&) (normalised, ≤ 1
 /// accepts). The next proposal comes from the step's full attempt, not
 /// from a sliver an event cut it to.
+/// A deciding body's attempt up to and including `commit` (task 14.1,
+/// DECISIONS 31): `Accepted` means `commit` ran and `step_finish` is due.
+/// The outer loop's end-of-landing slot runs between the two.
+template <Integrator I, StepController C, class Body>
+PULSIM_STEP_PHASE inline StepStatus step_attempt(C& ctrl, Body& body, StepFrame& f) {
+    static_assert(body_decides<Body>());
+    // One ATTEMPT (slice 3b, DECISIONS 15): begin and clamp re-run on
+    // every attempt; take, error and after_solve each return the
+    // verdict (after_solve may cut the step and commit at its landing).
+    if (ctrl.done()) return StepStatus::Done;
+    if (!body.poll()) return StepStatus::Stopped;
+    f = ctrl.frame();
+    body.begin(f);
+    f.resize(body.clamp(f, f.h));
+    Verdict v = body.take(f);
+    if (v == Verdict::Accept) v = body.error(f);
+    if (v == Verdict::Accept) v = body.after_solve(f);
+    if (v == Verdict::Reject) return StepStatus::Rejected;
+    if (v != Verdict::Accept) {
+        return v == Verdict::End ? StepStatus::Done : StepStatus::Aborted;
+    }
+    body.commit(f);
+    return StepStatus::Accepted;
+}
+
+/// The rest of an accepted deciding attempt: sampling, hooks, the clock.
+template <StepController C, class Body>
+PULSIM_STEP_PHASE inline void step_finish(C& ctrl, Body& body, const StepFrame& f) {
+    body.on_step(f);
+    ctrl.advance(f);
+}
+
 template <Integrator I, StepController C, class Body>
 PULSIM_STEP_PHASE inline StepStatus step_once(C& ctrl, Body& body) {
     if constexpr (body_decides<Body>()) {
-        // One ATTEMPT (slice 3b, DECISIONS 15): begin and clamp re-run on
-        // every attempt; take, error and after_solve each return the
-        // verdict (after_solve may cut the step and commit at its landing).
-        if (ctrl.done()) return StepStatus::Done;
-        if (!body.poll()) return StepStatus::Stopped;
-        StepFrame f = ctrl.frame();
-        body.begin(f);
-        f.resize(body.clamp(f, f.h));
-        Verdict v = body.take(f);
-        if (v == Verdict::Accept) v = body.error(f);
-        if (v == Verdict::Accept) v = body.after_solve(f);
-        if (v == Verdict::Reject) return StepStatus::Rejected;
-        if (v != Verdict::Accept) {
-            return v == Verdict::End ? StepStatus::Done : StepStatus::Aborted;
-        }
-        body.commit(f);
-        body.on_step(f);
-        ctrl.advance(f);
-        return StepStatus::Accepted;
+        StepFrame f;
+        const StepStatus s = step_attempt<I>(ctrl, body, f);
+        if (s == StepStatus::Accepted) step_finish(ctrl, body, f);
+        return s;
     } else {
         constexpr bool rollback = C::uses_lte || body_localizes<Body>();
         if (ctrl.done()) return StepStatus::Done;
