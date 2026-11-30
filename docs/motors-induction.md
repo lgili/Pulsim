@@ -145,7 +145,7 @@ rated torque, rated current, and per-phase impedance for sanity checks.
 | **DOL start** (direct-on-line) | ✅ — drives by 3 sine sources at nominal V/f | `run_im_direct_online_start.py` |
 | **V/f open-loop ramp** | ⚠️ partial — DOL serves as a proxy; explicit V/f ramp showcase deferred | n/a |
 | **IFOC closed-loop** | ✅ — sensored indirect FOC as a `MixedDomainBlockChain` (Clarke / Park / PI + dq decoupling / inverse Park / inverse Clarke) on ideal phase sources: magnetise at i_d = 8 A, then a step to rated torque, i_q 0 → 13.16 A (T_em 10–90 % rise 3.05 ms, |ψ_r| within 1.81 %, steady 25.56 Nm against 25.465 Nm; peak |v_dq| 252 V of 327 V) | `run_im_ifoc_closed_loop.py` |
-| **Sensorless MRAS speed observer** | ⚠️ observer present (`FluxMRASObserver`) with `Rr` + leaky-integrator parameters; bootstrap for low-speed operation needs more tuning | n/a |
+| **Sensorless MRAS speed observer** | ✅ — sensorless IFOC on the `FluxMRASObserver` speed (`filter_adaptive_model=True`), I-f start, hand-over at 5 % ± 1 % rated, 10–100 % rated under a 50 % load: speed-estimate error ≤ 0.834 % rated ([Sensorless observers](motors-sensorless.md)) | `run_im_ifoc_sensorless_mras.py` |
 
 ## Known limitations (v1.5)
 

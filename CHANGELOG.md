@@ -17,7 +17,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `SlidingModeObserver`: the angle output was 180° off at negative speed
   (the back-EMF changes sign with the speed); it now adds π when the PLL
   frequency is negative. Outputs at positive frequency are unchanged.
-  New opt-in `compensate_lpf_lag` (default False: unchanged).
+  New opt-in `compensate_lpf_lag` (default False: unchanged). Python
+  block only: the YAML chain's C++ adapter still has the defect
+  (`docs/known-limitations.md`).
 - `FluxMRASObserver`: new opt-in `filter_adaptive_model` (default False:
   unchanged) puts the reference model's leaky-integrator filter on the
   adaptive flux too; at 10 % speed the showcase's estimate error goes

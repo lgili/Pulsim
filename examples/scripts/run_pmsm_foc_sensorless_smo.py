@@ -39,7 +39,13 @@ reaches 179.9°. The drive never uses it there. The rule (supervisor):
   same sign: θ = θ̂ (SMO), i_q* from the speed PI on ω̂/pp.
 * sensorless -> I-f when |ω*| < 10 % rated: θ_IF starts at θ̂ + δ0 − 90°
   with I_IF·sin δ0 = i_q (the torque of that step is kept) and ω_IF at
-  ω̂/pp, so neither the angle nor the torque jumps.
+  ω̂/pp, so the commanded angle does not jump.
+
+The hand-overs are not bumpless in torque: the I-f vector has no damping,
+so the rotor swings about it (41.2 rad/s against ω* = 31.4 rad/s at the
+first hand-over) and the speed PI, starting from that error, moves the
+true torque by up to 55 % rated within 20 ms (I-f -> SMO), 15 % the
+other way (measured; printed as "largest change").
 
 Start-up: the rotor is parked at θ_e = 0 (``theta0 = 0``: as after a
 d-axis alignment, or a previous stop), and I-f starts with its vector
@@ -204,7 +210,7 @@ def main():
 
     wi, thi = b.node_id_of("w"), b.node_id_of("th")
     keys = ("t", "w", "th", "theta_hat", "omega_hat", "mode", "w_ref", "i_q", "i_d",
-            "low_speed")
+            "low_speed", "i_al", "i_be")
     log = {k: [] for k in keys}
 
     def step_observer(t, x):
@@ -250,6 +256,17 @@ def main():
           f"(ω = {', '.join(f'{np.interp(h, t, w):.1f}' for h in t_on)} rad/s)")
     print(f"    speed estimate within 1 % rated {max(conv)*1e3:.2f} ms after a hand-over "
           f"(worst of {len(t_on)})")
+    # the true torque K_t·i_q in the ROTOR frame (from the angle node)
+    th_e = PP * L["th"]
+    i_al, i_be = L["i_al"], L["i_be"]
+    T_true = KT * (-i_al * np.sin(th_e) + i_be * np.cos(th_e))
+    jumps = []
+    for e in edges:
+        pre = T_true[max(0, e - 200):e].mean()          # 2 ms before
+        post = T_true[e:e + 2000]                       # 20 ms after
+        jumps.append(np.max(np.abs(post - pre)) / T_RATED * 100.0)
+    print(f"    true torque, largest change within 20 ms of a mode change: "
+          f"{', '.join(f'{j:.0f}' for j in jumps)} % rated (max {max(jumps):.1f})")
     print("\n  sensorless mode (the angle the drive uses):")
     print(f"    angle error, every sensorless sample: max {np.max(np.abs(err[sl])):.2f}°")
     print(f"    angle error, >10 ms after a hand-over: max {np.max(np.abs(err[late])):.2f}°")

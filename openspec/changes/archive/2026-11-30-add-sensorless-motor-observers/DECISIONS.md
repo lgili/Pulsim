@@ -40,3 +40,15 @@
    start-up = I-f with the hand-over at 5 % ± 1 % rated. Each scenario
    is now checked by `test_examples_claims.py` or
    `test_sensorless_observers.py`.
+
+5. **Base spec `motor-observers` narrowed after the review (2026-11-30,
+   edited in `openspec/specs/` directly).** A fresh-context review found
+   three scenarios wider than the tests: SMO lock "25-100 %" (the
+   showcase peaks at 50 %: now 25-50 %); MRAS "unloaded and under 50 %
+   load" (only the 10 % plateau sees the unloaded part, through the load
+   step: now said so); the wiring scenario named `theta_hat` for the MRAS,
+   which has none (now each observer's own outputs). It also found the
+   negative-speed fix is in the Python block only: the YAML chain's C++
+   adapter (`core/include/pulsim/observers/sensorless.hpp`) still locks
+   180° off at negative speed and lacks the two new options (no C++ in
+   this line; recorded in `docs/known-limitations.md`).

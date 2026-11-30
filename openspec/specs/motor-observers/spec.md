@@ -9,7 +9,7 @@ The library SHALL provide a `SlidingModeObserver` block that estimates rotor ele
 
 #### Scenario: SMO locks onto rotor angle within startup window
 
-- **GIVEN** an MNA-native PMSM (`add_pmsm_mna`) running at 25 % to 100 % rated speed
+- **GIVEN** an MNA-native PMSM (`add_pmsm_mna`) running at 25 % to 50 % rated speed (the range the showcase holds)
 - **WHEN** the `SlidingModeObserver` is tuned per the documented guide (`K_sl` above the peak back-EMF, `compensate_lpf_lag=True`) and has run for at least 10 ms after it took over the angle
 - **THEN** the angle error `|theta_hat − theta_true|` is below 5 ° electrical
 - **AND** the estimated speed `omega_hat` is within 1 % of the true mechanical speed
@@ -35,7 +35,7 @@ The library SHALL provide a `FluxMRASObserver` block that estimates rotor speed 
 
 #### Scenario: MRAS tracks rotor speed within tolerance
 
-- **GIVEN** an MNA-native induction machine in a sensorless IFOC drive holding plateaus between 10 % and 100 % rated speed, unloaded and under 50 % rated load
+- **GIVEN** an MNA-native induction machine in a sensorless IFOC drive holding plateaus between 10 % and 100 % rated speed: at 10 % through a 50 % rated load step, and under that load at 25 % to 100 %
 - **WHEN** the `FluxMRASObserver` (with `filter_adaptive_model=True`) supplies the rotor speed after the start-up hand-over
 - **THEN** the speed error `|omega_hat − omega_true|` stays below 2 % of rated speed across the full operating window
 
@@ -48,12 +48,12 @@ The library SHALL provide a `FluxMRASObserver` block that estimates rotor speed 
 
 ### Requirement: Observer Wiring via BlockChain Conventions
 
-Both observers SHALL expose a constructor with motor parameters (Rs, Ls / Lr / Lm, pole_pairs) plus tuning gains, an `update(...)` method matching the existing `BlockChain` block convention, named input channels (`v_alpha`, `v_beta`, `i_alpha`, `i_beta`) and named output channels (`theta_hat`, `omega_hat`, plus observer-specific extras), and a `reset()` method that returns the internal state to the documented initial condition.
+Both observers SHALL expose a constructor with motor parameters (Rs, Ls / Lr / Lm, pole_pairs) plus tuning gains, an `update(...)` method matching the existing `BlockChain` block convention, named input channels (`v_alpha`, `v_beta`, `i_alpha`, `i_beta`) and named output channels (the SMO: `theta_hat`, `omega_hat`, the back-EMF estimate and `low_speed_flag`; the MRAS: `omega_hat` and its rotor-flux estimate), and a `reset()` method that returns the internal state to the documented initial condition.
 
 #### Scenario: Observer wired into a closed-loop chain
 
 - **GIVEN** an instance of either `SlidingModeObserver` or `FluxMRASObserver`
-- **WHEN** the user adds it to a `MixedDomainBlockChain` via `chain.add("obs", obs, inputs={"v_alpha":..., "v_beta":..., "i_alpha":..., "i_beta":...}, output="theta_hat")`
+- **WHEN** the user adds it to a `MixedDomainBlockChain` via `chain.add("obs", obs, inputs={"v_alpha":..., "v_beta":..., "i_alpha":..., "i_beta":..., "dt": "dt"}, output=(<one name per output>))`
 - **THEN** the chain validates successfully (no unresolved-input errors)
-- **AND** subsequent blocks can reference the observer outputs via the same `channel:theta_hat` mechanism used by every other chain block
+- **AND** subsequent blocks can reference the observer outputs via the same `channel:<name>` mechanism used by every other chain block (`channel:theta_hat` for the SMO, `channel:omega_hat` or the name given to it for the MRAS)
 

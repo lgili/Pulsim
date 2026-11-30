@@ -299,7 +299,7 @@ The benchmark suite SHALL support a `published` validation type that compares me
 #### Scenario: A value without metric and observable is refused
 - **GIVEN** a `published` case whose value is a bare number, or that has no `source`
 - **WHEN** the runner validates it
-- **THEN** the runner marks the case failed with a `published validation error` message (a missing `source`, no values, an unknown metric and a missing observable are named in it)
+- **THEN** `validate_published` raises, and the runner marks the case failed with a `published validation error` message (a missing `source`, no values, an unknown metric, a missing observable column and a zero value are named in it)
 
 ### Requirement: Textbook Citation Inline Documentation
 Every benchmark using the `published` validation type SHALL include an inline comment block citing the source (authors, title, edition, year and chapter) and writing out every formula with the operating point's numbers substituted, so readers can verify the reference independently. A section, equation or figure number SHALL be quoted only when it has been checked in the book itself; none is invented to fill the block.

@@ -1,8 +1,7 @@
 # Tasks — add-sensorless-motor-observers
 
-> Status (Phase 2.3 — v1.5.0 RC): SMO + MRAS implementation done and
-> validated. Showcase scripts (closed-loop PMSM + IM FOC) and the
-> sensorless docs page are deferred to the v1.5.0 final cut.
+> Status (2026-11-30): all tasks done, archived. Showcases:
+> `run_pmsm_foc_sensorless_smo.py`, `run_im_ifoc_sensorless_mras.py`.
 
 ## 1. Sliding-Mode Observer (PMSM)
 
@@ -37,7 +36,7 @@
   built-in blocks only (the MRAS is the library block); I-f start,
   hand-over at 5 % ± 1 % rated.)
 
-## 4. Documentation — deferred to v1.5.0 final
+## 4. Documentation
 
 - [x] 4.1 `docs/v2/motors-sensorless.md` covering SMO and MRAS algorithms, equations, default-gain derivation, failure-mode discussion.
   (Reconciled 2026-11: docs/motors-sensorless.md.)
@@ -58,6 +57,7 @@
 
 - [x] 6.1 `openspec validate add-sensorless-motor-observers --strict` clean.
 - [x] 6.2 Local pytest passes (4/4). Cross-platform CI pending PR.
+  (2026-11-30: the file now has 13 tests, all pass; CI runs them.)
 - [x] 6.3 Bundle in the same release as the IM proposal (1.5.0).
   (Reconciled 2026-11: the 1.5.0 CHANGELOG entry lists both observers
   (item 2.3).)

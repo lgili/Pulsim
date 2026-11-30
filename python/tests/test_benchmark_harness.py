@@ -520,6 +520,10 @@ def test_published_validation_checks_each_declared_value(tmp_path):
             br.validate_published(times, series, {**val, **broken})
     with pytest.raises(ValueError, match="unknown metric"):
         br.validate_published(times, series, {**val, "values": {"x": {"metric": "peak", "observable": "V(out)", "value": 1}}})
+    with pytest.raises(ValueError, match="missing observable"):
+        br.validate_published(times, series, {**val, "values": {"x": {"metric": "mean", "observable": "V(nope)", "value": 1}}})
+    with pytest.raises(ValueError, match="zero"):
+        br.validate_published(times, series, {**val, "values": {"x": {"metric": "mean", "observable": "V(out)", "value": 0}}})
     # benchmark-suite spec: a bare number (no metric / observable) is refused
     with pytest.raises(TypeError):
         br.validate_published(times, series, {**val, "values": {"v_out": 12.0}})

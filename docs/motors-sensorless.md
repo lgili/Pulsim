@@ -114,7 +114,10 @@ bumpless both ways; a small script block (the supervisor) holds that
 rule. Measured: angle error ≤ 4.51° on every sensorless sample (≤ 0.61°
 from 10 ms after a hand-over); the SMO's angle error exceeds 18.2° only
 at |ω| ≤ 7.5 % rated, inside the I-f window. The start assumes the rotor
-parked at θ_e = 0; from θ_e = 160° the I-f start fails (measured).
+parked at θ_e = 0; from θ_e = 160° the I-f start fails (measured). The
+hand-overs keep the angle but not the torque: the undamped I-f start
+leaves the rotor swinging (41.2 rad/s at a 31.4 rad/s reference at the
+first hand-over) and the true torque moves by up to 55 % rated.
 
 **`examples/scripts/run_im_ifoc_sensorless_mras.py`** — IM indirect FOC
 with the MRAS speed in place of the encoder (the slip still comes from
@@ -131,7 +134,23 @@ that. Measured limits and the rule each showcase uses:
 | | lost below | showcase rule |
 |---|---|---|
 | SMO (PMSM) | angle error > 18.2° at \|ω\| ≤ 7.5 % rated | I-f below 10 % rated |
-| MRAS (IM) | not measured: in the unloaded I-f start (0–6 %) it reads within 0.47 % rated, unused | I-f below 5 % ± 1 % rated |
+| MRAS (IM) | not measured below the hand-over | I-f below 5 % ± 1 % rated |
+
+## Default gains: where they come from
+
+- **SMO PLL.** The phase detector reads `E·sin(θ_e − θ̂)` with
+  `E = pp·ψ·|ω_m|` in volts, so the loop is `s² + E·Kp_pll·s + E·Ki_pll`:
+  `ω_n = √(E·Ki_pll)`, `ζ = Kp_pll·√E / (2·√Ki_pll)`. The defaults
+  (`Kp_pll = 200`, `Ki_pll = 1e4`) give ω_n = 100 rad/s, ζ = 1 at
+  E = 1 V; the bandwidth grows with √E, i.e. with the speed. `K_sl` must
+  exceed the peak back-EMF so the sliding surface is reached;
+  `omega_lpf` trades the angle lag `atan(ω_e/ω_lpf)` against chatter.
+- **MRAS.** With the normalised error `ε = sin δ` (δ the angle between
+  the two flux estimates) and `dδ/dt ≈ ω − ω̂` (the adaptive flux turns at
+  ω̂ plus the slip, the reference at ω plus the slip), the loop is
+  `s² + Kp_mras·s + Ki_mras`: `ω_n = √Ki_mras`, `ζ = Kp_mras/(2·√Ki_mras)`.
+  The defaults (50, 1e3) give 31.6 rad/s, ζ = 0.79; the IM showcase uses
+  (200, 1e4): 100 rad/s, ζ = 1.
 
 ## Tuning guide
 
@@ -165,7 +184,9 @@ that. Measured limits and the rule each showcase uses:
 - **SMO at negative speed (fixed 2026-11-30)** — the back-EMF
   `E = pp·ψ·ω` carries the speed's sign, and `(E, θ)` and `(−E, θ+π)`
   give the same estimate; the angle output was 180° off at negative
-  speed. It now adds π when the PLL frequency is negative.
+  speed. It now adds π when the PLL frequency is negative. This is the
+  Python block only: the YAML chain's C++ adapter
+  (`sliding_mode_observer`) still has the defect, and neither new option.
 - **MRAS at low speed** — voltage-model integration drifts because
   $R_s i_s$ becomes comparable to the integrand; the leaky-integrator
   mitigates but does not eliminate this.

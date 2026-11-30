@@ -168,9 +168,12 @@ SCRIPTS = {
         # i_q against the torque balance with the fitted dω/dt: the
         # PMSM's torque law (1 % covers the slope fit of a settling speed)
         (r"ratio " + F, near(1.0, 0.01)),
-        # speed loop: the slowest closed-loop pole sits near the PI zero
-        # Ki/Kp = ω_sp/5 = 12.6 rad/s (τ = 79.6 ms); 1 % = ln(100)·τ = 366 ms
-        (r"within 1 % of ω\* " + F + " ms", below(366.0)),
+        # speed loop: s² + ω_sp·s + ω_sp²/5 = 0 (PI zero at ω_sp/5), slowest
+        # pole 0.276·ω_sp = 17.4 rad/s; 1 % in ln(100)/17.4 = 265 ms
+        (r"within 1 % of ω\* " + F + " ms", below(265.0)),
+        # the hand-overs are not bumpless (docstring); the envelope is the
+        # current limits: |Δi_q| <= I_RATED + I_IF = 15 A -> 150 % rated
+        (r"mode change: .*\(max " + F, below(150.0)),
         # motor-observers spec: steady speed error after the reversal < 1 %
         (r"last 300 ms: max " + F, below(1.0)),
         # low_speed_flag threshold = 5 % of rated EMF
@@ -181,7 +184,7 @@ SCRIPTS = {
     # sensorless IM IFOC (flux MRAS), 10-100 % rated under a 50 % load
     "run_im_ifoc_sensorless_mras.py": [
         # motor-observers spec: |ω̂ − ω| < 2 % rated from 10 % to 100 %
-        (r"settled plateaus 10-100 %: max " + F + " % rated", below(2.0)),
+        (r"plateau windows 10-100 %: max " + F + " % rated", below(2.0)),
         (r"speed-estimate error, every sensorless sample: max " + F, below(2.0)),
         # field orientation: cos(err) >= 0.95 keeps 95 % of torque per amp
         (r"flux-angle error, every sensorless sample: max " + F, below(18.2)),
@@ -190,6 +193,7 @@ SCRIPTS = {
         # 200 ms (here: within 1 % rated)
         (r"from the I-f torque " + F, below(50.0)),
         (r"1 % rated of ω\* " + F + " ms", below(200.0)),
+        (r"peak \|v_dq\| " + F, below(326.6)),          # inside the bus
         # the machine's torque (flux nodes) against T_load + J·dω/dt;
         # 1 % covers the slope fit of a settling speed
         (r"ratio " + F, near(1.0, 0.01)),

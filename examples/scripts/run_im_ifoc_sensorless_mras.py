@@ -28,7 +28,7 @@ pulsim's own block (it runs in Python), the rest are kernel blocks.
 Low speed: the MRAS reference model integrates the stator EMF, which
 vanishes with the stator frequency; no EMF-based estimator works at
 standstill. Its leaky integrator (5 rad/s) also advances ψ_ref by
-atan(5/ω_e): 7.7° at the 10 % plateau under load (ω_e = 37 rad/s), which
+atan(5/ω_e): 6.8° at the 10 % plateau under load (ω_e ≈ 42 rad/s), which
 read as a 3.7 % rated speed error there. The showcase sets
 ``filter_adaptive_model=True`` (the same filter on the adaptive flux,
 the usual remedy), which cancels that phase: 0.30 % at 10 %.
@@ -48,12 +48,12 @@ Sequence: magnetise 0-0.4 s (i_d_ref = 8 A); ω* ramps to 10 % by 0.5 s
 2.2, 2.8, 3.4 s); end 4.0 s.
 
 Measured at dt = 50 µs: speed-estimate error <= 0.834 % rated on every
-sensorless sample (<= 0.756 % on the settled plateaus, worst at 100 %);
+sensorless sample (<= 0.756 % on the plateau windows, worst at 100 %);
 the rotor-flux angle (from the machine's flux nodes) stays within 9.41°
-of the commanded d axis (5.98° settled); at the hand-over the torque
+of the commanded d axis (5.98° on the plateau windows); at the hand-over the torque
 moves by 31.7 % rated and the speed is within 1 % rated of ω* 53 ms
-later. Inside the I-f window the MRAS reads within 0.47 % rated, but
-the drive does not use it. At 100 % the commanded-axis error (5.98°)
+later. (Inside the unloaded I-f start the MRAS reads within 0.47 %
+rated; the drive does not use it, and no test checks it.) At 100 % the commanded-axis error (5.98°)
 lowers |ψ_r| to 0.645 Wb (L_m·i_d_ref = 0.699). T_em from the flux
 nodes matches T_load + J·dω/dt to 0.2 %.
 
@@ -255,14 +255,15 @@ def main():
     rows = []
     for k, (t0, frac) in enumerate(STEPS):
         t1 = STEPS[k + 1][0] if k + 1 < len(STEPS) else T_END
-        m = (t >= t0 + RAMP + 0.3) & (t < t1)          # settled part of the plateau
+        # from 0.3 s after the ramp; the 10 % window holds the load step (1.0 s)
+        m = (t >= t0 + RAMP + 0.3) & (t < t1)
         rows.append((frac, np.max(w_err[m]), np.max(np.abs(flux_err[m]))))
         print(f"   {frac*100:5.0f} %   {frac*W_RATED:8.2f}  {np.mean(w[m]):8.2f}   "
               f"{np.max(w_err[m]):8.3f} % rated     {np.max(np.abs(flux_err[m])):8.2f}°"
               f"           {np.mean(psi[m]):.4f}")
-    print(f"\n  speed-estimate error, settled plateaus 10-100 %: max "
+    print(f"\n  speed-estimate error, plateau windows 10-100 %: max "
           f"{max(r[1] for r in rows):.3f} % rated")
-    print(f"  flux-angle error, settled plateaus 10-100 %: max "
+    print(f"  flux-angle error, plateau windows 10-100 %: max "
           f"{max(r[2] for r in rows):.2f}°")
     print(f"  flux-angle error, every sensorless sample: max {np.max(np.abs(flux_err[sl])):.2f}°")
     print(f"  speed-estimate error, every sensorless sample: max {np.max(w_err[sl]):.3f} % rated")
