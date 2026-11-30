@@ -1832,6 +1832,15 @@ inline SimulationResult run_transient_trbdf2(
     // stops at t_end - h_min) is a resumed run's first
     queue.start(opts.t_start, opts.t_end, h_min);
     std::size_t out_k = 0;   // the next output landing (opts.output_land_times)
+    const bool has_out_samples = !opts.output_land_times.empty();
+    // The earlier of the next output sample after t_now and a tick that is
+    // still ahead (a tick at or before t_now cannot land).
+    auto next_out_sample = [&](Real t_now, Real t_tick) PULSIM_STEP_DRIVER {
+        const auto& ot = opts.output_land_times;
+        while (out_k < ot.size() && !(ot[out_k] > t_now + Real{0.5} * h_min)) ++out_k;
+        const Real t_out = out_k < ot.size() ? ot[out_k] : std::numeric_limits<Real>::infinity();
+        return t_tick > t_now && !(t_out < t_tick) ? t_tick : t_out;
+    };
     TrBdf2Stats local_stats;
     TrBdf2Stats& st = stats_out ? *stats_out : local_stats;
     const pwl::CacheMetrics cache_m0 = cache.metrics();
@@ -3413,19 +3422,13 @@ inline SimulationResult run_transient_trbdf2(
                 t_land = at - t < h_min ? std::numeric_limits<Real>::quiet_NaN() : at;
                 return true;
             };
-            const Real t_next_tick =
-                queue.next_of(events::Kind::ControlTick);
+            // The next instant that ends the step only: a control tick or an
+            // output sample to land on (8.2), whichever is first. Merged into
+            // one value so a run without output samples pays one flag test
+            // (a second `lands` site here cost +0.26 % per step on every run).
+            Real t_next_tick = queue.next_of(events::Kind::ControlTick);
+            if (has_out_samples) [[unlikely]] t_next_tick = next_out_sample(t, t_next_tick);
             lands(t_next_tick);
-            // ---- output-sample landing (8.2): ends the step only ----
-            Real t_next_out = std::numeric_limits<Real>::infinity();
-            if (!opts.output_land_times.empty()) [[unlikely]] {
-                const auto& ot = opts.output_land_times;
-                while (out_k < ot.size() && !(ot[out_k] > t + Real{0.5} * h_min)) ++out_k;
-                if (out_k < ot.size()) {
-                    t_next_out = ot[out_k];
-                    lands(t_next_out);
-                }
-            }
             // ---- source-breakpoint landing ----
             landed_on_bp = false;
             bp_t = Real{0};
@@ -3503,7 +3506,6 @@ inline SimulationResult run_transient_trbdf2(
                 && t_stop - (t + h) <= Real{64} * h_min
                 && (!landed_on_bp || bp_t >= t_stop)
                 && !(t_next_tick > t && t_next_tick < t_stop - h_min)
-                && !(t_next_out < t_stop - h_min)
                 && (!lines || t_stop - t <= h_max)) {   // D18: never past tau
                 if (sens.on()) [[unlikely]] sens.edge_past_end(t + h, sw_now, switch_fn(t_stop));
                 h = t_stop - t;
