@@ -47,6 +47,19 @@ def test_templates_directory_populated():
     assert not missing, f"missing template files: {sorted(missing)}"
 
 
+def test_every_llm_topology_has_a_template_marked_by_quality():
+    """Every name the LLM tier can return ships a template; all but the
+    three polished ones (buck, boost, flyback) are marked ``draft``."""
+    from pulsim.schematic.llm_classifier import LLM_KNOWN_TOPOLOGIES
+    available = set(list_available_templates())
+    assert LLM_KNOWN_TOPOLOGIES <= available, sorted(LLM_KNOWN_TOPOLOGIES - available)
+    for name in LLM_KNOWN_TOPOLOGIES:
+        tpl = load_template(name)
+        assert tpl is not None and tpl.slots, name
+        want = "polished" if name in {"buck", "boost", "flyback"} else "draft"
+        assert tpl.quality == want, (name, tpl.quality)
+
+
 @pytest.mark.parametrize("name", [
     "buck", "boost", "buck_boost", "flyback", "forward",
     "half_bridge", "full_bridge",

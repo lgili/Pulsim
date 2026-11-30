@@ -21,6 +21,7 @@ them (for 2-terminal devices) or is centered around them (for 3+).
 from __future__ import annotations
 
 import math
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -676,7 +677,11 @@ def _is_connected(p: ComponentPlacement, terminal: int) -> bool:
 
 
 def _draw_component(p: ComponentPlacement) -> str:
-    drawer = _DRAWERS.get(p.kind, _draw_generic)
+    drawer = _DRAWERS.get(p.kind)
+    if drawer is None:
+        warnings.warn(f"schematic: no symbol for kind {p.kind!r} ({p.name}); "
+                      "drawn as a labeled box", UserWarning, stacklevel=2)
+        drawer = _draw_generic
     return drawer(p)
 
 
