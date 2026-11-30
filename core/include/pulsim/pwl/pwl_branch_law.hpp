@@ -18,13 +18,12 @@
 #include "pulsim/pwl/device_pool.hpp"
 #include "pulsim/stamping/branch_coord.hpp"
 #include "pulsim/topology/graph.hpp"
-
-#include <limits>
 #include "pulsim/topology/switch_state.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <tuple>
 
 namespace pulsim::pwl {

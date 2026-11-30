@@ -1295,42 +1295,26 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
         col = _np.asarray(_rec_mod.result_device_output(self, name, "i(d)"), dtype=float)
         return col if t is None else col[t]
 
-    # ---- Fast path: state-vector-native kinds (inductor, VS family) ----
-    # Try inductor first (most common case), then the source family
-    # (which also covers PWM / sine / pulse voltage sources — they
-    # all share ``branch_var_id_for_source``).
-    state_idx: "int | None" = None
-    for accessor in (
-        "branch_var_id_for_inductor",
-        "branch_var_id_for_source",
-    ):
-        fn = getattr(builder.pool, accessor, None)
-        if fn is None:
-            continue
-        try:
-            state_idx = int(fn(b_id, builder.graph))
-            break
-        except (IndexError, ValueError, TypeError):  # wrong device kind
-            continue
-    if state_idx is None:
-        # A branch-form switch or diode solves its own current i_s.
-        fn = getattr(builder.pool, "branch_var_id_for_switch", None)
-        try:
-            k = int(fn(b_id, builder.graph)) if fn else -1
-        except (IndexError, ValueError, TypeError):  # not a switched branch
-            k = -1
-        state_idx = k if k >= 0 else None
+    # ---- probes (add-probes-and-recorders 5.2): record::ProbeSet --------
+    # `i(name)` resolved by the kernel onto the reading it already has: a
+    # branch unknown (inductor, transformer winding, the voltage-source
+    # family, a branch-form switch) or the law the solver stamped (below).
+    from . import _pulsim as _kmod
+    from ._probes import compile_probes as _compile_probes
+    from ._result_views import recorded_unsolved as _uns
     states = _sa(self)
-    if state_idx is not None:
-        # Owned, writable copy of the single column — see the note
-        # in `_result_v`. Keeps `res.i(...)` writable regardless of
-        # whether the device is state-native (inductor branch var)
-        # or computed (resistor), so writability never depends on
-        # the device kind.
-        col = _np.array(states[:, state_idx], dtype=float)
-        if t is None:
-            return col
-        return col[t]
+    _ps = _compile_probes(builder, [f"i({name})"])
+
+    def _probe(closed=None, left_limits=False):
+        # a switched branch's unsolved rows read the next solved row (the kernel's hold)
+        return _ps.evaluate(
+            states, _np.asarray(_ta(self), dtype=float),
+            None if closed is None else _np.asarray(closed, dtype=bool),
+            None if closed is None else _uns(self, int(states.shape[0])), left_limits)[:, 0]
+
+    if _ps.entries[0]["source"] == "column":
+        col = _probe()
+        return col if t is None else col[t]
 
     # ---- Slow path: dispatch on `kind` from components() ----
     desc = None
@@ -1365,30 +1349,21 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
     def _finalize(col):
         return col if t is None else col[t]
 
-    # ---- linear / PWL kinds: the law the solver stamped (9.2) ----------
-    # pwl::LinearBranchLaw at each stored row: resistor v/R, current
-    # sources at the row's time, VCCS / CCCS / gyrator, and a PWL switch /
-    # diode under the stored mask of that row (the mode it was solved in).
-    from . import _pulsim as _kmod
-
-    def _kernel_i(closed=None, left_limits=False):
-        # a switched branch's unsolved rows read the next solved row (the kernel's hold)
-        from ._result_views import recorded_unsolved as _uns
-        out = _kmod.linear_branch_currents(
-            builder.graph, builder.pool, states, _np.asarray(_ta(self), dtype=float),
-            None if closed is None else _np.asarray(closed, dtype=bool), int(b_id),
-            int(port) if port is not None else 2, left_limits,
-            None if closed is None else _uns(self, int(states.shape[0])))
-        if out is None:
-            raise RuntimeError(f"result.i({name!r}): the kernel has no linear law for "
-                               f"this {kind!r} branch (binding drift)")
-        return _np.asarray(out, dtype=float)
-
+    # ---- linear / PWL kinds: the law the solver stamped (9.2, 5.2) -------
+    # pwl::LinearBranchLaw at each stored row, through the probe: resistor
+    # v/R, current sources at the row's time, VCCS / CCCS / gyrator, and a
+    # PWL switch / diode under the stored mask of that row (the mode it was
+    # solved in).
     def _finalize_k(col):
         return _signal_of(self, col) if t is None else col[t]
 
+    if kind == "gyrator" and port == 1:   # the probe reads the branch (port 2)
+        out = _kmod.linear_branch_currents(
+            builder.graph, builder.pool, states, _np.asarray(_ta(self), dtype=float),
+            None, int(b_id), 1, False)
+        return _finalize_k(_np.asarray(out, dtype=float))
     if kind in ("resistor", "current_source", "vccs", "cccs", "gyrator"):
-        return _finalize_k(_kernel_i())
+        return _finalize_k(_probe())
 
     # ----------------------- capacitor -------------------------------
     # add-probes-and-recorders 6.1 (BREAKING): the companion current
@@ -1433,7 +1408,7 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
                 "pwl_current_source"):
         # a result that keeps event limits reads a jump's left side at its
         # row (the kernel's rule, pwl::LinearBranchLaw::to_left_limits)
-        return _finalize_k(_kernel_i(
+        return _finalize_k(_probe(
             left_limits=getattr(self, "right_limit_index", None) is not None))
     # ----------------------- diode -----------------------------------
     if kind == "diode":
@@ -1446,7 +1421,7 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
         _need_nodes()
         from ._diode_state import diode_state_trace as _diode_trace
         tr = _diode_trace(builder, self, b_id, stacklevel=3)
-        return _finalize_k(_kernel_i(tr.closed))
+        return _finalize_k(_probe(tr.closed))
 
     # ----------------------- switch ----------------------------------
     if kind == "switch":
@@ -1474,7 +1449,7 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
         # voltage-consistency guard (_result_views).
         closed = _resolve_switch_closed(
             self, sf, times_arr, seq_idx, _v_branch(), name=name)
-        return _finalize_k(_kernel_i(closed))
+        return _finalize_k(_probe(closed))
 
     # ------------- static Newton kinds: the kernel's law ---------------
     if kind in ("mosfet_level1", "igbt_level1", "nonlinear_diode", "shockley_diode",
@@ -1731,6 +1706,9 @@ def _result_i(self, name: str, t=None, *, port=None):
 _result_i.__doc__ = _branch_current.__doc__
 SimulationResult.i = _result_i
 SimulationResult.power = _result_power  # type: ignore[attr-defined]
+from ._probes import result_getitem as _result_getitem, result_p as _result_p  # noqa: E402
+SimulationResult.__getitem__ = _result_getitem  # type: ignore[attr-defined]
+SimulationResult.p = _result_p  # type: ignore[attr-defined]
 SimulationResult.signal = _result_signal      # type: ignore[attr-defined]
 SimulationResult.signals = _result_signals    # type: ignore[attr-defined]
 SimulationResult.currents = _result_currents  # type: ignore[attr-defined]

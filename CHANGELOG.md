@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added: probe names on a result (`res["i(L1)"]`)
+
+- A result indexed by a probe name returns that reading at every stored sample: `v(n)`, `v(a,b)`, `i(dev)`, `i(dev.from)` / `i(dev.to)`, `p(dev)`, `sw.on` (the stamped mode) and `dev.channel` (a recorded device trace). The kernel resolves the name (`record::ProbeSet`, bound as `probe_compile`) onto the reading it already has; `res.i` of the inductor, transformer windings, voltage-source family, resistor, PWL switch / diode, current sources, VCCS, CCCS and gyrator now goes through it, bit-identical to before. An unknown name raises `NetlistError` with the nearest valid names; a capacitor's current or power without `record_currents=` raises `UnsupportedError` naming the declaration. See `docs/probes.md`.
+- A switched branch's unsolved rows (a seeded `initial_state`) are held at the next solved row by the kernel (`linear_branch_currents(unsolved=)`), not in Python; values unchanged.
+
 ### Added: a machine phase's absorbed power (PMSM, induction machine)
 
 - Each phase of `add_pmsm_mna` / `add_induction_machine_mna` (`M_a`, `M_b`, `M_c`) now has its absorbed power `(v_phase − v_neutral)·i` per stored row (`res.device_output("M_a", "power")`, also `"i(from)"` / `"i(to)"`), a `device_loss_summary` entry and `res.power("M_a")`. The phase current is a solved unknown, so the kernel evaluates the reading on demand from the stored state (`static_device_readings`); nothing is recorded per step and `res.i("M_a")` is unchanged. Power balance over a 50 ms start-up (terminal `Σ∫v·i` against copper loss + Δ magnetic energy + Δ kinetic energy + load work): 6.0e-6 (PMSM) and 6.1e-6 (induction machine) of the input energy at `dt = 2e-5`, falling 4.0× at `dt = 1e-5` (the trapezoidal method's second order).

@@ -8,7 +8,7 @@ lands). Any cross-engine comparison uses `res.avg` / `res.integral` or
 states at equal times.
 
 ## 0. Preconditions and baseline
-- [ ] 0.1 `add-unified-device-interface` section 9 merged (generic pin currents, power, `outputs()`)
+- [ ] 0.1 `add-unified-device-interface` section 9 merged (generic pin currents, power, `outputs()`) — partial (2026-11-30, DECISIONS 26): pin currents and power of every category are kernel readings (device-interface 9.1 ticked); its 9.2 is partial (`res.power` of a resistor / PWL switch / diode is still the loss summary's Python law); `outputs()` (design D7: the kind's own channels — charge, flux, torque) does not exist as an interface method: the only channels are the columns of the recorded trace (`res.device_output`: external devices, the per-row table kinds); section 9 is not yet in the integration branch
 - [ ] 0.2 Record: stored bytes per sample and ns/step for audit rows 1 and 20; `res.i('D1')` first-call time at 100k samples (43 ms); the count of result-attribute assignments in `__init__.py` (19)
 
 ## 0b. Kernel probes and recorders, stored-array feeding (track feat/core-p3-probes-recorders; see DECISIONS.md)
@@ -48,9 +48,9 @@ states at equal times.
 - [ ] 4.4 Docs: `AI_GUIDE.md` trap on `.mean()`; measurement page; examples use `res.avg`
 
 ## 5. Probe set and post-hoc evaluation
-- [ ] 5.1 (precondition 0.1, DECISIONS 18) `record/probe.hpp`: `ProbeKind`, `ProbeDecl`, `ProbeSet::compile`, `ProbeSet::evaluate`, name grammar (`v(n)`, `v(a,b)`, `i(dev)`, `i(dev.pin)`, `p(dev)`, `dev.channel`, `sw.on`)
-- [ ] 5.2 `res.i` / `res.p` / `res[...]` call `ProbeSet` for resistor, switch, PWL diode (with `V_f`), source branches, inductor and transformer windings; delete the corresponding rungs of `_result_i`
-- [ ] 5.3 Unknown probe name → `NetlistError` naming it and the nearest valid names; unrecordable-after-the-fact probe → `UnsupportedError` naming the probe to add
+- [x] 5.1 (precondition 0.1, DECISIONS 18) `record/probe.hpp`: `ProbeKind`, `ProbeDecl`, `ProbeSet::compile`, `ProbeSet::evaluate`, name grammar (`v(n)`, `v(a,b)`, `i(dev)`, `i(dev.pin)`, `p(dev)`, `dev.channel`, `sw.on`) — 2026-11-30 (DECISIONS 26): `ProbeSet::parse` (grammar), `compile` (name → kind, branch, pin / channel, the reading: branch unknown / `LinearBranchLaw` / `static_reading` / recorded; `ProbeNameError`), `evaluate` (one row; mode from the recorded mask) and `finish` (the kernel's left-limit and unsolved-hold rules); bound as `probe_compile` / `ProbeSet`; `dev.channel` resolves to a channel of the recorded trace (no generic `outputs()`, see 0.1); `python/tests/test_probe_set.py` (every form on pwl, trbdf2, exact)
+- [x] 5.2 `res.i` / `res.p` / `res[...]` call `ProbeSet` for resistor, switch, PWL diode (with `V_f`), source branches, inductor and transformer windings; delete the corresponding rungs of `_result_i` — 2026-11-30: `res.i` of the inductor, transformer windings, voltage-source family, branch-form switch (columns), resistor, PWL switch / diode (with `V_f`), current sources, VCCS, CCCS, gyrator port 2 go through `ProbeSet` (the state fast path and `_kernel_i` deleted; gyrator port 1 keeps `linear_branch_currents`); `res[...]` and `res.p(name)` (= `res["p(name)"]`, instantaneous; `res.power` stays the average) call it
+- [x] 5.3 Unknown probe name → `NetlistError` naming it and the nearest valid names; unrecordable-after-the-fact probe → `UnsupportedError` naming the probe to add — 2026-11-30: `NetlistError` "probe \"i(RL1)\": no device \"RL1\"; nearest: RL" (nodes, devices, pins with the valid list, channels, names outside the grammar); `UnsupportedError` naming `record_currents=['C']` for a capacitor's current / power not recorded; tested
 - [ ] 5.4 Oracle: `res.i` unchanged to 1e-12 for each ported kind on the harness; `test_device_loss_summary.py`, `test_loss_window.py` green
 
 ## 6. Capacitor current (own PR, **BREAKING**, pending the owner's answer)

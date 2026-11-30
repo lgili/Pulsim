@@ -36,6 +36,7 @@
 #include "pulsim/analysis/mna_sweep.hpp"
 #include "pulsim/pwl/device_readings.hpp"
 #include "pulsim/pwl/pwl_branch_law.hpp"
+#include "pulsim/record/probe.hpp"
 #include "pulsim/ir/fields.hpp"
 #include "pulsim/blockchain/blocks.hpp"
 #include "pulsim/blockchain/block_adapters.hpp"
@@ -5971,6 +5972,115 @@ void init_module(py::module_& m) {
         "`unsolved` (one flag per row, the recorded `switch_states_unsolved`): "
         "such a row reads the next solved row's value, NaN when none follows. "
         "None for any other kind.");
+
+    // add-probes-and-recorders 5.1: probe names resolved against the circuit
+    // onto the kernel's readings (record::ProbeSet)
+    py::class_<record::ProbeSet>(m, "ProbeSet",
+        "Probe names (v(n), v(a,b), i(dev), i(dev.from|to), p(dev), sw.on, "
+        "dev.channel) resolved against a circuit onto the kernel's readings.")
+        .def_property_readonly("entries", [](const record::ProbeSet& ps) {
+            static constexpr const char* kinds[] = {"unknown", "node_voltage", "diff_voltage",
+                "pin_current", "device_power", "device_output", "mode_bit"};
+            static constexpr const char* srcs[] = {"none", "column", "linear", "static", "recorded"};
+            py::list out;
+            for (const auto& e : ps.entries()) {
+                py::dict d;
+                d["name"] = e.decl.name;
+                d["kind"] = kinds[static_cast<int>(e.decl.kind)];
+                d["source"] = srcs[static_cast<int>(e.source)];
+                d["target"] = e.decl.target;
+                d["channel"] = e.decl.channel;
+                d["branch_id"] = e.branch;
+                d["bit"] = e.bit;
+                d["sign"] = e.sign;
+                out.append(std::move(d));
+            }
+            return out;
+        }, "One dict per probe: name, kind, source (column / linear / static: "
+           "evaluated from the stored rows; recorded: needs the run's trace), "
+           "target, channel, branch_id, bit (mode bit or -1), sign (the "
+           "current into `from` is sign * i(dev)).")
+        .def("evaluate",
+            [](const record::ProbeSet& ps,
+               py::array_t<double, py::array::c_style | py::array::forcecast> states,
+               py::array_t<double, py::array::c_style | py::array::forcecast> times,
+               py::object mask, py::object unsolved, bool left_limits) {
+                const auto s = states.unchecked<2>();
+                const auto tt = times.unchecked<1>();
+                const auto n_rows = s.shape(0), n_cols = s.shape(1);
+                const auto k = static_cast<py::ssize_t>(ps.entries().size());
+                if (tt.shape(0) != n_rows) {
+                    throw py::value_error("ProbeSet.evaluate: one time per row");
+                }
+                std::vector<char> m;
+                py::ssize_t m_cols = 0;
+                if (!mask.is_none()) {
+                    const auto a = mask.cast<py::array_t<bool, py::array::c_style | py::array::forcecast>>();
+                    if (a.ndim() < 1 || a.ndim() > 2 || a.shape(0) != n_rows) {
+                        throw py::value_error("ProbeSet.evaluate: mask needs one row per state row");
+                    }
+                    m_cols = a.ndim() == 2 ? a.shape(1) : 0;   // 1-D: the one mode device's flag
+                    m.assign(a.data(), a.data() + a.size());
+                } else if (ps.needs_mode()) {
+                    throw py::value_error("ProbeSet.evaluate: a mode device's probe needs the mask");
+                }
+                py::array_t<double> out({n_rows, k});
+                auto o = out.mutable_unchecked<2>();
+                for (py::ssize_t r = 0; r < n_rows; ++r) {
+                    for (py::ssize_t c = 0; c < k; ++c) o(r, c) = std::numeric_limits<double>::quiet_NaN();
+                }
+                Vector x(n_cols);
+                std::vector<double> row(static_cast<std::size_t>(k));
+                for (py::ssize_t r = 0; r < n_rows; ++r) {
+                    for (py::ssize_t c = 0; c < n_cols; ++c) x[c] = s(r, c);
+                    for (py::ssize_t c = 0; c < k; ++c) row[c] = o(r, c);
+                    ps.evaluate(x, tt(r), [&](std::size_t e) {
+                        const long bit = ps.entries()[e].bit;
+                        if (m_cols == 0) return m[static_cast<std::size_t>(r)] != 0;
+                        if (bit >= m_cols) throw py::value_error("ProbeSet.evaluate: mask has no column for the bit");
+                        return m[static_cast<std::size_t>(r * m_cols + bit)] != 0;
+                    }, row);
+                    for (py::ssize_t c = 0; c < k; ++c) o(r, c) = row[c];
+                }
+                std::vector<char> u;
+                if (!unsolved.is_none()) {
+                    const auto a = unsolved.cast<py::array_t<bool, py::array::c_style | py::array::forcecast>>();
+                    if (a.ndim() != 1 || a.shape(0) != n_rows) {
+                        throw py::value_error("ProbeSet.evaluate: unsolved needs one flag per row");
+                    }
+                    u.assign(a.data(), a.data() + n_rows);
+                }
+                std::vector<double> col(static_cast<std::size_t>(n_rows));
+                for (py::ssize_t c = 0; c < k; ++c) {
+                    for (py::ssize_t r = 0; r < n_rows; ++r) col[r] = o(r, c);
+                    ps.finish(static_cast<std::size_t>(c), tt.data(0), col.size(), left_limits,
+                              u.empty() ? nullptr : u.data(), col.data());
+                    for (py::ssize_t r = 0; r < n_rows; ++r) o(r, c) = col[r];
+                }
+                return out;
+            },
+            py::arg("states"), py::arg("times"), py::arg("mask") = py::none(),
+            py::arg("unsolved") = py::none(), py::arg("left_limits") = false,
+            "The probes at every stored row: an (n_rows, n_probes) array. "
+            "`mask`: the recorded switch_states (n_rows, n_switches), or one "
+            "flag per row for a single mode device; `unsolved`: rows whose "
+            "switched currents hold the next solved row; `left_limits`: a "
+            "waveform current source's jump rows read their left limit. "
+            "Probes with source 'recorded' are NaN (the caller reads the trace).");
+    m.def("probe_compile",
+        [](const builder::CircuitBuilder& b, const std::vector<std::string>& names) {
+            try {
+                return record::ProbeSet::compile(b, names);
+            } catch (const record::ProbeNameError& e) {
+                PyErr_SetObject(PyExc_LookupError, py::make_tuple(
+                    e.probe, e.part, e.token, e.valid, std::string(e.what())).ptr());
+                throw py::error_already_set();
+            }
+        },
+        py::arg("builder"), py::arg("names"), py::keep_alive<0, 1>(),
+        "Resolve probe names against the circuit (a ProbeSet). An unknown "
+        "node / device / pin / channel or a name outside the grammar raises "
+        "LookupError((probe, part, token, valid, message)).");
 
     // ---- Control blocks (Phase A.1 in kernel) ----------------------------
     //

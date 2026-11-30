@@ -858,3 +858,33 @@ Decided: in the coming release `res.i('C')` returns the companion-law
 current (BREAKING, migration note in the CHANGELOG when it lands); the
 previous derivative stays available as `res.derived.i_smooth(name)`.
 Not implemented in this pass.
+
+## 26. The probe set (group 5; 2026-11-30)
+
+- `ProbeSet` is a compile step plus a dispatcher, not a second law: a
+  name is parsed (`ProbeSet::parse`), resolved against the circuit
+  (`compile`: node ids, the branch, pin `from` / `to`, the mode bit) onto
+  the reading `res.i` already took — the branch unknown (inductor,
+  transformer windings, voltage-source family, branch-form switch),
+  `pwl::LinearBranchLaw` (resistor, PWL switch / diode under each row's
+  mode, current sources, VCCS, CCCS, gyrator) or `pwl::static_reading`
+  (static Newton kinds, machine phases) — and anything else (capacitor,
+  nonlinear capacitor, Lauritzen diode, tailed IGBT, `dev.channel`) is
+  `recorded`: Python reads the run's trace through `res.i` /
+  `res.device_output`, or refuses naming `record_currents=`.
+- `p(dev)` = v(from, to) · (current into `from`); a current source /
+  VCCS / CCCS reads OUT of `n_pos`, so its sign is −1 (entry `sign`).
+  Checked by Tellegen: Σ p over a capacitor-free circuit with every
+  reading kind ≤ 1e-9 of the source power at every solved row.
+- `i(dev.from|to)` on a result is `sign · res.i(dev)` (`res.i`'s routing
+  for every kind, the composite and the table included), and the kernel's
+  own evaluation of the pin forms equals it (tested).
+- The mode of a switch / diode for `res.i` is still resolved in Python
+  (the recorded mask, else `switch_fn`) and passed as data; `res[...]`
+  passes the recorded `switch_states` and refuses without one.
+- Nothing runs per step: the set is built and evaluated only when a
+  result is read (`res.i`, `res[...]`); the in-loop recorders keep their
+  own atoms (`record::Probe`).
+- Not done: `res[...]` takes one probe name, not an expression
+  (`v(a)*i(b)` is a recorder probe / `res.avg`); probes declared on the
+  circuit (`builder.add_probe`) are group 7.
