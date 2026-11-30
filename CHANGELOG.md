@@ -12,7 +12,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed: a result read through `res.v` / `res.i` was never freed
 
-- On a non-uniform grid (`trbdf2`, the exact engine) `res.v` / `res.i` cached the grid test on the result together with `res.times`, a view whose base is the result: a reference cycle the garbage collector cannot see, so the result, its arrays and its run's circuit copy stayed in memory for the life of the process. A loop of runs read that way grew without bound (the output-rule referee's `boost_pfc_open_loop`: ~2 MB per reference window, past 3 GB). The cache now keeps the test's answer only; values unchanged.
+- On a non-uniform grid (`trbdf2`, the exact engine) `res.v` / `res.i` cached the grid test on the result together with `res.times`, a view whose base is the result: a reference cycle the garbage collector cannot see, so the result, its arrays and its run's circuit copy stayed in memory for the life of the process. A loop of runs read that way grew without bound (the output-rule referee's `boost_pfc_open_loop`: ~2 MB per reference window, past 3 GB). The cache now keeps the test's answer only. The diode-state cache behind `res.i` of an ideal branch-form diode (and the loss and thermal summaries) held the same kind of view; its current is a copy now. Values unchanged.
 
 ### Added: floating DC rails behind ideal diodes run on the exact engine
 

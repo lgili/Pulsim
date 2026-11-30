@@ -280,7 +280,7 @@ the grid: its left limit, the right limit in `res.right_limit_states`
 reads the stored rows, so its peak normalisation reads the grid's). It
 composes with `dt` (the step cap) and with ticks. An explicit `dt` drops
 `output_rtol` before `dt_out` is read (the standing policy: an explicit `dt`
-keeps the step's own samples), so `dt` + `dt_out` + `output_rtol` is the run
+keeps the step's own samples), so `dt` + `dt_out` + a valid `output_rtol` is the run
 `dt` + `dt_out`, row for row. It is refused by name with
 `output_rtol` or `store_every` (each chooses the rows), `integrator='fixed'`,
 `resume_from`, sensitivities, a numeric segment, the junction temperature

@@ -153,3 +153,28 @@ def test_a_result_read_through_res_v_is_released(eng):
     del snap
     assert alive() == n0
     assert grown < max(size, 64 * 1024), (grown, size)
+
+
+@pytest.mark.parametrize("eng", ["pwl", "trbdf2", "exact"])
+def test_a_branch_form_diode_read_through_res_i_is_released(eng):
+    """The same cycle through the diode-state cache: an ideal branch-form diode's trace held a
+    view of res.states (base: the result) on the result. Its current is a copy now."""
+    import gc
+
+    def alive():
+        gc.collect()
+        return sum(type(o) is p.SimulationResult for o in gc.get_objects())
+
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 24.0)
+    b.add_mosfet("Q1", "vin", "sw")
+    b.add_diode("D1", "gnd", "sw", form="branch", R_on=0.0, g_off=0.0)
+    b.add_inductor("L", "sw", "vout", 100e-6)
+    b.add_capacitor("C", "vout", "gnd", 47e-6)
+    b.add_resistor("RL", "vout", "gnd", 10.0)
+    fn = p.make_pwm_switch_fn(100e3, 0.5, b.switch_index_of("Q1"), b.graph.num_switches)
+    n0 = alive()
+    res = p.simulate(b, 1e-4, engine=eng, switch_fn=fn, **({"dt": 1e-7} if eng == "pwl" else {}))
+    assert np.isfinite(np.asarray(res.i("D1"))).all()
+    del res
+    assert alive() == n0
