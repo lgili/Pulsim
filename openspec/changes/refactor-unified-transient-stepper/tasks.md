@@ -11,7 +11,7 @@ times, states, mode record and `n_accept` / `n_reject` / `n_solves` /
 at equal times or time-weighted measures, never sample means.
 
 ## 0. Preconditions and baseline
-- [ ] 0.1 (not doing: a precondition; every slice ran on the integration tree against a recorded base instead, DECISIONS 35) Merged: `restore-reference-benchmark-harness`, `add-engine-conformance-matrix`, `add-unified-device-interface` sections 1–3, `add-unified-event-queue` sections 2, 5 and 8
+- [ ] 0.1 (not doing: a precondition; every slice ran on the integration tree against a recorded base instead, DECISIONS 37) Merged: `restore-reference-benchmark-harness`, `add-engine-conformance-matrix`, `add-unified-device-interface` sections 1–3, `add-unified-event-queue` sections 2, 5 and 8
   - Open: `add-unified-event-queue` sections 5 and 8 are open (2 done); the harness change is 23/33. The slices ran on the integration tree instead
 - [x] 0.2 Record on `main`: goldens; TR-BDF2 step sequences of the harness; counter gate values; ns/step for audit rows 1–3 and 5–9; extension build time
   - Recorded at each slice's base commit on the integration tree instead (DECISIONS 2, 21); groups 1–3: `400011ee`, every compare suite, instructions per step (not ns/step), peak RSS of one `bindings.cpp` compile 3.76 GB / 60 s (not the whole build time)
@@ -100,7 +100,7 @@ at equal times or time-weighted measures, never sample means.
   - Open: goldens and counters byte-identical (DECISIONS 18, 20); cost measured as instructions per step (≤ 0.5 %), not ns/step; build time not measured
   - partial (sweep 3): missing only the build time (+10 % budget); ns/step is replaced by instructions per accepted step by DECISIONS 26
   - 2026-11-30 (closures line): build time still not measured: a +10 % wall-clock budget cannot be resolved on the shared machine with four lines building (the reason the owner struck device-interface 0.2); needs a quiet machine, or the owner's strike
-- [ ] 8.5 (not doing: the remainder — `docs/mental-model.md` and the AI guide's engine section; the refactor changed nothing a user sees; `docs/solvers.md` and the CHANGELOG are done, DECISIONS 35) Docs: `docs/mental-model.md`, `docs/solvers.md`, `AI_GUIDE.md` engine section, CHANGELOG
+- [ ] 8.5 (not doing: the remainder — `docs/mental-model.md` and the AI guide's engine section; the refactor changed nothing a user sees; `docs/solvers.md` and the CHANGELOG are done, DECISIONS 37) Docs: `docs/mental-model.md`, `docs/solvers.md`, `AI_GUIDE.md` engine section, CHANGELOG
   - Open: docs not written
   - partial (sweep 3): `docs/solvers.md` "For developers: where the stepper lives" and the CHANGELOG entry exist (task 6.6); `docs/mental-model.md` and the AI guide's engine section are not updated (the change moved no user-visible behaviour)
 
@@ -122,7 +122,7 @@ at equal times or time-weighted measures, never sample means.
 ## 11. Retire the dead integrators
 - [ ] 11.1 Move the tests of the V0 overload to the stepper; delete `run_transient.hpp:179-265`
 - [ ] 11.2 Deprecate `core/include/pulsim/integrators/`, `dopri5_solve`, `radau_iia3_solve`, `python/pulsim/integrators.py`, `python/pulsim/adaptive.py` (warning for one release), then delete (**BREAKING**)
-- [ ] 11.3 (not doing: the four recorded-only fields are named nowhere and the line reference is stale, DECISIONS 35) Remove the four recorded-only fields' consumers (`__init__.py:2391-2415`)
+- [ ] 11.3 (not doing: the four recorded-only fields are named nowhere and the line reference is stale, DECISIONS 37) Remove the four recorded-only fields' consumers (`__init__.py:2391-2415`)
   - For the owner (sweep 3): neither proposal nor design names the four fields and the line reference is stale (`__init__.py` has moved by thousands of lines); the task cannot be checked as written
 - [ ] 11.4 Oracle: suite; stub check; docs build
 - [ ] 11.5 Docs: `docs/solvers.md` (remove the Python RK section), CHANGELOG migration note
@@ -152,11 +152,14 @@ at equal times or time-weighted measures, never sample means.
 ## 14. Event-driven outer loop (re-centred scope, D8)
 - [ ] 14.1 Outer loop over queue events with `seg.advance(x, t, t_next, watch)`; the D4 step loop becomes the implicit segment's inner loop; `process_instant` moves to the outer loop
   - partial (2026-11-29, DECISIONS 33): slices S1, S4 and S7 built (DECISIONS 29, 30, 32). Of the tasks listed as waiting on 14.1 only event-queue 10.1 (done, S7) and exact 9.1 depend on it. What remains of 14.1: (1) the end-of-landing instant slot (DECISIONS 31, designed, not built); (2) a `Segment` concept (`advance(x, t, t_next, watch) -> t_hit`) with the exact scheduler loop under `run_segments` (S6; waits on `dsed/scheduler*.hpp` ownership), for exact 9.1; (3) TR-BDF2 as an advanceable segment, for exact 14.x (after exact 11.x). S2, S3 as planned and S5a–d serve no waiting task and are not scheduled. State before this pass: `step::run_segments` (`solver/step/outer_loop.hpp`) drives TR-BDF2 and owns its tick / monitor instant, and drives pwl (both paths) when the run has ticks, owning its tick instant. Missing: TR-BDF2 gate edges, source breakpoints (S2 stopped: the restart runs before `on_step` / `poll`, DECISIONS 30), the step-boundary settle and the diode landing still processed inside the landing attempt; pwl's event split still inside the grid step; the exact engine not on the outer loop; no `seg.advance` / `watch` interface yet
+  - 2026-11-30 (DECISIONS 35): (1) the end-of-landing instant slot is built on TR-BDF2 (both integrators): `run_segments(…, end_instant)` runs `tb_instant` (the commit's former tail, verbatim) between `commit` and `on_step`; identity and cost in DECISIONS 35's gate file. Still open: (2) the `Segment` concept with the exact loop (S6), (3) TR-BDF2 as an advanceable segment; pwl's twin of the slot waits for S5
 - [ ] 14.2 Oracle: with the legacy policies selected, the fixed engine stays bit-identical and the variable-step engine step-identical on the harness (the D7 proofs re-run)
 
 ## 15. Shared services (D10; needs `add-complementarity-mode-selection` group 6 and `add-branch-form-ideal-switch` group 5)
 - [ ] 15.1 `ModeSelector` and `ReinitService` called once per event instant by every strategy; `modes.settle` kept as the legacy policy
+  - partial (2026-11-30, DECISIONS 36): TR-BDF2's gate-edge landing selection now runs in the end slot (`tb_instant`); the other four TR-BDF2 sites, pwl's event iteration and the exact scheduler keep their own; one selection per instant moves rows (not an identity slice); design option (B) recommended, not built
 - [ ] 15.2 `RestartPolicy::Sdirk22x3` (three consecutive Alexander SDIRK(2,2) steps, `factor_dt = 2γh`); `Cda` kept only as a legacy policy
+  - not started (2026-11-30, DECISIONS 36 (d)): the fixed engine's restart rule is another line's code; number change at the flip
 - [ ] 15.3 Tests: the DCM buck, boost and bridges give the same mode sequence on the three strategies; the interrupted-inductor and capacitor-loop records are identical on the three strategies within 1e-9 relative
 
 ## 16. Strategy selectors (D11)
