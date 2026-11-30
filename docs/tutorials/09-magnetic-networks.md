@@ -193,7 +193,8 @@ damps the circuit. It appears in `p.device_loss_summary` with
 `category="core_loss"`. Its value is fitted, not predicted: Pulsim's
 core-loss model is not validated against measurement.
 `add_hysteretic_permeance(name, a, b, area, length, Ms, a, alpha, c, k)`
-puts a Jiles-Atherton segment in the network (its MMF is `res.i(name)`,
+puts a Jiles-Atherton segment in the network (the law, its accuracy and a
+loss-versus-drive loop family: [Magnetic models](../magnetic-models.md#the-law); its MMF is `res.i(name)`,
 its flux rate `res.v(name + ".e")`); `p.fit_core_loss_elements` turns
 sine loss data into `R_m` and the excess coefficient `c`, and
 `add_excess_loss(name, a, b, c, eps)` puts that excess term in series
