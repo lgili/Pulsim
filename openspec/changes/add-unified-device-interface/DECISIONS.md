@@ -1395,3 +1395,37 @@ moves 2.000 V → 0.73096 V. Test: `test_dc_start_stateful_seed.py`
     finite difference stays as `res.derived.i_smooth`. Not implemented in
     dev9b (budget); CHANGELOG before / after on the buck output capacitor
     still to measure.
+
+67. **`res.i('C')`: the committed companion current, declared (dev9c).**
+    `simulate(record_currents=[names])` (option-table row, pwl / trbdf2,
+    refused on dsed) puts the names in a thread-local the kernel's
+    `_XdevTrace.wanted` reads (no Python cost on a run without: the
+    simulate bytecode ratchet stays under its ceiling); `OutputTrace` gets
+    a `capacitor` entry per name: per stored row `i_prev` of its
+    `HistoryState` entry (read through `StepHooks::run_view().history`),
+    `-i_prev`, `v·i_prev`; row 0 from `on_start` (the history the run
+    starts from: 0 for a zero / initial-state start, which the trapezoid
+    assumes; a resume's loaded one). `res.i` reads it; undeclared ->
+    `UnsupportedError` (feature `record_currents`) naming the option and
+    `res.derived.i_smooth` (the old code path, unchanged). The exact replay
+    on pwl (#66) was not offered: the declared table is exact on both
+    engines, and the replay is refused after any restart or sub-sampling.
+    Evidence: buck + 2 nF switching-node capacitor, KCL at both nodes at
+    every row after the start, max residual / derived bound 0.007 (pwl),
+    0.045 (restart rule), 0.094 (trbdf2); numbers in the CHANGELOG.
+    #65's edge case built: a trbdf2 snapshot on a gate edge resumes with
+    the post-edge rate at row 0 for the linear and nonlinear capacitor
+    (-0.099 A vs the left-limit 0 A; Lauritzen and tailed IGBT agree to
+    round-off). Not fixed: the snapshot holds only the refreshed slots; the
+    fix is to carry the pre-edge rates (or the trace's last row) in it.
+    xfail test `test_capacitor_current_row_zero_of_a_resume_from_an_edge_snapshot`.
+    Review (fresh context, opus) confirmed and fixed: `record_currents=[]`
+    recursed; a simulate in a callback inherited the outer names (the trace
+    now takes them at attach; a route that never attaches refuses after the
+    run: C++ block chain, raw-driver control graph); aliases were refused;
+    trbdf2's post-event row (`record_post_event`) read the slot committed at
+    the event (probe / BE solve not committed): the row now reads that
+    solve's companion current (history refreshed for the call, restored;
+    rectifier KCL 9.8e-9 -> 1.0e-11 A); `i_smooth` returned inductor /
+    source currents (now refused first). Not changed: dsed's refusal uses
+    the generic exact-engine message.

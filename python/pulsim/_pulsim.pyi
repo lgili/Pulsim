@@ -317,6 +317,12 @@ class SimulationResult:
         Exact engine only: res.stats.cpu_time_seconds.
         """
     @property
+    def derived(self):
+        """
+        ``res.derived.i_smooth(name)``: readings computed from the stored
+        arrays after the run (a capacitor's ``C·dv/dt``).
+        """
+    @property
     def dt_retries(self) -> list[DtRetry]:
         """
         Steps that had to be re-taken at a reduced dt. Empty on a run that never needed one.
@@ -620,7 +626,9 @@ class SimulationResult:
         | ``sine_voltage_source``    | ditto                                   |
         | ``pulse_voltage_source``   | ditto                                   |
         | ``resistor``               | ``(V_from − V_to) / R_ohms``            |
-        | ``capacitor``              | ``C · d(V_from − V_to)/dt``             |
+        | ``capacitor``              | the committed companion current, with   |
+        |                            | ``record_currents=`` (refused without); |
+        |                            | ``C·dv/dt``: ``res.derived.i_smooth``   |
         | ``current_source``         | constant ``I`` from params              |
         | ``sine_current_source``,   | the source's value at each sample time  |
         | ``pulse_current_source``,  | (positive OUT of ``n_pos``, as for      |
@@ -778,7 +786,8 @@ class SimulationResult:
 
         Walks ``builder.components()`` and calls :meth:`i` on every branch
         whose kind has a reconstruction implementation (inductor,
-        voltage_source family, resistor, capacitor, current_source, diode,
+        voltage_source family, resistor, capacitor when the run named it in
+        ``record_currents=``, current_source, diode,
         shockley_diode, switch). When ``skip_unsupported`` is True (default), kinds without
         a Python-side reconstruction
         (``mosfet_level1``/``igbt_level1``/``nonlinear_diode``/``vcvs``/
@@ -4448,6 +4457,12 @@ class RunOptions:
         ...
 class _XdevTrace:
     @staticmethod
+    def _record_currents() -> list[str]:
+        ...
+    @staticmethod
+    def _swap_record_currents(names: collections.abc.Sequence[str]) -> list[str]:
+        ...
+    @staticmethod
     def wanted(builder: CircuitBuilder) -> bool:
         ...
     def __init__(self) -> None:
@@ -4456,6 +4471,10 @@ class _XdevTrace:
         ...
     def names(self) -> list[str]:
         ...
+    def record_capacitors(self, builder: CircuitBuilder, names: collections.abc.Sequence[str]) -> None:
+        """
+        Record the committed companion current of these linear capacitors.
+        """
     def start_row(self, name: str, x0: typing.Annotated[numpy.typing.ArrayLike, numpy.float64, "[m, 1]"], t0: float) -> list[float]:
         ...
     def values(self, name: str) -> typing.Annotated[numpy.typing.NDArray[numpy.float64], "[m, n]"]:

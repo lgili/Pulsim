@@ -64,8 +64,11 @@ def test_current_source_returns_constant_trace():
 # ---------------------------------------------------------------------------
 def test_capacitor_current_envelope_matches_analytical_rc():
     """RC: ``V_in = 5 V``, ``R = 1 kΩ``, ``C = 1 µF``. Analytical
-    ``i_C(t) = (V_in/R)·exp(−t/τ)``. The reconstruction should agree
-    on the interior of the trace."""
+    ``i_C(t) = (V_in/R)·exp(−t/τ)``. ``res.derived.i_smooth`` (C·dv/dt,
+    what ``res.i`` returned before add-probes-and-recorders 6.1) agrees on
+    the interior of the trace; ``res.i`` is now the committed companion
+    current (``record_currents=``): equal to the resistor's at every solved
+    row (KCL) and within the trapezoid's error of the analytical curve."""
     V_in = 5.0
     R = 1e3
     C = 1e-6
@@ -76,14 +79,23 @@ def test_capacitor_current_envelope_matches_analytical_rc():
     b.add_resistor("R1", "vin", "n1", R)
     b.add_capacitor("C1", "n1", "gnd", C)
 
-    res = p.simulate(b, t_end=5 * tau, dt=tau / 100)
+    res = p.simulate(b, t_end=5 * tau, dt=tau / 100, record_currents=["C1"])
     times = np.asarray(res.times)
-    i_C = res.i("C1")
     expected = (V_in / R) * np.exp(-times / tau)
     # Skip the endpoints (one-sided gradient drift) and the very first
     # warmup sample.
-    np.testing.assert_allclose(i_C[5:-5], expected[5:-5],
-                                  atol=5e-5, rtol=2e-2)
+    np.testing.assert_allclose(res.derived.i_smooth("C1")[5:-5], expected[5:-5],
+                               atol=5e-5, rtol=2e-2)
+    i_C, i_R = np.asarray(res.i("C1")), np.asarray(res.i("R1"))
+    # Row 0 is the zero start the trapezoid assumes (i_prev = 0), not a
+    # solve: KCL from row 1. Bound: 64 eps x (|terms| + (2C/dt + 1/R)|v|).
+    g = 2 * C / (tau / 100) + 1 / R
+    v = np.abs(np.asarray(res.v("n1"))) + V_in
+    bound = 64 * np.finfo(float).eps * (np.abs(i_C) + np.abs(i_R) + g * v)
+    assert i_C[0] == 0.0
+    assert np.all(np.abs(i_C - i_R)[1:] <= bound[1:])
+    # the trapezoid at dt = tau/100 from an inconsistent start: within 2 %
+    np.testing.assert_allclose(i_C[5:], expected[5:], atol=5e-5, rtol=2e-2)
 
 
 # ---------------------------------------------------------------------------
@@ -244,7 +256,10 @@ def test_currents_dict_returns_all_supported_branches():
     b.add_capacitor("C1", "n2", "gnd", 1e-6)
     b.add_diode("D1", "vin", "n1", g_on=1e3, g_off=1e-9, V_th=0.5)
 
-    res = p.simulate(b, t_end=1e-3, dt=1e-5)
+    # A capacitor's current is recorded only when the run names it
+    # (add-probes-and-recorders 6.1): without, currents() omits it.
+    assert "C1" not in p.simulate(b, t_end=1e-3, dt=1e-5).currents()
+    res = p.simulate(b, t_end=1e-3, dt=1e-5, record_currents=["C1"])
     currents = res.currents()
     # Every branch is reconstructible → 5 entries.
     expected = {"V1", "R1", "L1", "C1", "D1"}

@@ -1033,13 +1033,46 @@ def result_at(self, probe: str, t):
 
 # ---- external devices' readings (add-external-device-abi 3.4) -------------
 
+def simulate_recording_currents(simulate: Callable[..., Any], kw: dict, names) -> Any:
+    """simulate(record_currents=names): the names are the run's on this
+    thread until its trace takes them (the kernel's `_XdevTrace.wanted`
+    reads them: no cost without); a route that attaches no trace refuses."""
+    from ._refusal import unsupported
+    names = [names] if isinstance(names, str) else [str(n) for n in names]
+    if not names:   # asks for nothing
+        kw["record_currents"] = None
+        return _run_at_user_frame(simulate, kw)
+    caller = getattr(kw.get("builder"), "builder", kw.get("builder"))
+    if hasattr(caller, "_resolve_alias"):
+        for j, n in enumerate(names):
+            a = caller._resolve_alias(n)
+            if a is not None and a[0] == "branch":
+                names[j] = a[1]
+    prev = _pulsim._XdevTrace._swap_record_currents(names)
+    try:
+        res = _run_at_user_frame(simulate, kw)
+    finally:
+        left = _pulsim._XdevTrace._swap_record_currents(prev)
+    if left:
+        raise unsupported(
+            str(getattr(res, "engine_used", "") or ""), "record_currents",
+            f"simulate(record_currents={names!r}): this run's route (a C++ block "
+            "chain or a raw-driver control graph) records no capacitor current; "
+            "run it without them, or read res.derived.i_smooth")
+    return res
+
+
 def attach_xdev_trace(sim):
     """Called by simulate()'s Simulation routes after the recorders: trace
-    the external devices added with ``record=True``. Returns the trace or
-    None (no such device: nothing is attached)."""
+    the external devices added with ``record=True``, the stored-charge
+    kernel kinds and the capacitors ``record_currents=`` names. Returns the
+    trace or None (none of them: nothing is attached)."""
     if not _pulsim._XdevTrace.wanted(sim.builder):
         return None
     tr = _pulsim._XdevTrace()
+    caps = _pulsim._XdevTrace._swap_record_currents([])   # this run's: a nested run's are its own
+    if caps:
+        tr.record_capacitors(sim.builder, list(caps))
     sim.set_xdev_trace(tr)
     return tr
 
