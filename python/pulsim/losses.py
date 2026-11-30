@@ -49,7 +49,7 @@ from .loss_tables import (
     as_loss_table as _as_loss_table,
     resolve_tj as _resolve_tj,
 )
-from . import _diode_state, _refusal
+from . import _diode_state, _probes, _refusal
 from . import _result_views as _views
 from ._result_views import time_weighted_rms as _time_weighted_rms
 from . import magnetic as _magnetic
@@ -273,8 +273,8 @@ def _conduction_stats(v: np.ndarray,
                       v_start: "Optional[np.ndarray]" = None,
                       g_start: "Optional[Union[float, np.ndarray]]" = None,
                       *, branch: "Optional[tuple]" = None,
-                      v_off: "Optional[np.ndarray]" = None,
-                      v_off_start: "Optional[np.ndarray]" = None,
+                      i: "Optional[np.ndarray]" = None,
+                      i_start: "Optional[np.ndarray]" = None,
                       ) -> Dict[str, float]:
     """Compute (i_avg, i_rms, i_peak, P_avg, E_total) for a branch
     whose current trace is ``i = v · g`` and whose instantaneous
@@ -296,9 +296,9 @@ def _conduction_stats(v: np.ndarray,
     statistics then cover that window, and ``i_rms`` is ``sqrt(I2 / T)``
     (a flip step counted as the energy counts it).
 
-    ``v_off`` / ``v_off_start`` are a per-sample series offset (a
-    SwitchedDiode's forward drop ``V_f`` while ON): ``i = g·(v − v_off)``,
-    ``P = v·i``. ``None`` is the plain conductance.
+    ``i`` / ``i_start``: the kernel's current at each row and step start
+    (``_probes.law_current``); the energy keeps the per-step law of
+    :func:`_branch_energy` (add-probes-and-recorders 10.2).
     """
     def _arr(x, like):
         if isinstance(x, np.ndarray):
@@ -311,15 +311,9 @@ def _conduction_stats(v: np.ndarray,
     I2 = None
     if branch is not None:
         times, i, i_s, E, I2 = branch
-    elif v_off is None:
-        i = v * g_arr
-        i_s = vs * gs
-        E = _branch_energy(times, v, g_arr, vs, gs)
     else:
-        os_ = v_off if v_off_start is None else v_off_start
-        i = g_arr * (v - v_off)
-        i_s = gs * (vs - os_)
-        E = _branch_energy(times, v, g_arr, vs, gs, v_off, os_)
+        i_s = i if i_start is None else i_start
+        E = _branch_energy(times, v, g_arr, vs, gs)
     T = (times[-1] - times[0]) if times.size > 1 else 1.0
     if T <= 0:
         T = 1.0
@@ -440,7 +434,8 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
                         g: np.ndarray, v_start: np.ndarray,
                         g_start: np.ndarray,
                         v_off: "Optional[np.ndarray]" = None,
-                        v_off_start: "Optional[np.ndarray]" = None):
+                        v_off_start: "Optional[np.ndarray]" = None,
+                        *, i: np.ndarray, i_start: np.ndarray):
     """``(times, i, i_start, E, I2)`` of a conductance branch (``i = g·v``,
     whole-run per-sample arrays) restricted to ``win``: the window's
     times, the branch current at each windowed sample and step start,
@@ -477,11 +472,11 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
     g = np.asarray(g, dtype=float)
     vs = np.asarray(v_start, dtype=float)
     gs = np.asarray(g_start, dtype=float)
+    i, i_s = np.asarray(i, dtype=float), np.asarray(i_start, dtype=float)
     if v_off is not None:
         return _window_offset_branch(win, v, g, vs, gs, v_off,
                                      v_off if v_off_start is None
-                                     else v_off_start)
-    i, i_s = v * g, vs * gs
+                                     else v_off_start, i, i_s)
     same = np.ones(v.size, dtype=bool)
     same[1:] = gs[:-1] == g[1:]
     if win.whole:
@@ -504,11 +499,10 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
     return t, i_w, i_s_w, E, _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w)
 
 
-def _window_offset_branch(win, v, g, vs, gs, off, off_s):
+def _window_offset_branch(win, v, g, vs, gs, off, off_s, i, i_s):
     """:func:`_window_conductance` for ``i = g·(v − off)``."""
     off = np.asarray(off, dtype=float)
     off_s = np.asarray(off_s, dtype=float)
-    i, i_s = g * (v - off), gs * (vs - off_s)
     same = np.ones(v.size, dtype=bool)
     same[1:] = (gs[:-1] == g[1:]) & (off_s[:-1] == off[1:])
     if win.whole:
@@ -2434,8 +2428,11 @@ def device_loss_summary(
             nodes = desc.get("nodes", (None, None))
             if nodes[0] is None or nodes[1] is None:
                 continue
-            stats = _conduction_stats(_branch_v(states_w, nodes), 1.0 / R,
-                                      times_w, _branch_v(states_s_w, nodes))
+            stats = _conduction_stats(
+                _branch_v(states_w, nodes), 1.0 / R, times_w,
+                _branch_v(states_s_w, nodes),
+                i=_probes.law_current(builder, name, states_w, times_w),
+                i_start=_probes.law_current(builder, name, states_s_w, times_w))
             if name and name in magnetic_resistances:
                 # add-permeance-magnetic-domain: F = R_m*dPhi/dt, so the
                 # "current" statistics are the flux rate [V] and P_avg is
@@ -2639,7 +2636,8 @@ def device_loss_summary(
             o_D, o_D_s = ((d_trace.v_off, d_trace.v_off_start) if V_f
                           else (None, None))
             br = _window_conductance(win, v_D, g_D, d_trace.v_start,
-                                     g_D_s, o_D, o_D_s)
+                                     g_D_s, o_D, o_D_s, i=d_trace.current,
+                                     i_start=d_trace.current_start)
             _, i_D, i_D_s, _, _ = br
             stats = _conduction_stats(v_D, g_D, times, d_trace.v_start,
                                       g_D_s, branch=br)
@@ -2781,12 +2779,13 @@ def device_loss_summary(
                 closed_s = np.asarray(masks_s[:, sw_bit], dtype=bool)
             v_SW_s = _branch_v(states_s, nodes)
             # Whole run (edges are read on it) ...
-            i_SW = v_SW * np.where(closed, g_on, g_off)
-            i_SW_s = v_SW_s * np.where(closed_s, g_on, g_off)
+            i_SW = _probes.law_current(builder, name, states, times, closed)
+            i_SW_s = _probes.law_current(builder, name, states_s, times, closed_s)
             # ... and the window (every average, integral and peak).
             g_SW = np.where(closed, g_on, g_off)
             g_SW_s = np.where(closed_s, g_on, g_off)
-            br = _window_conductance(win, v_SW, g_SW, v_SW_s, g_SW_s)
+            br = _window_conductance(win, v_SW, g_SW, v_SW_s, g_SW_s,
+                                     i=i_SW, i_start=i_SW_s)
             _, i_w, i_s_w, _, _ = br
             stats = _conduction_stats(v_SW, g_SW, times, v_SW_s, g_SW_s,
                                       branch=br)

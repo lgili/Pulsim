@@ -53,7 +53,7 @@ from typing import Callable, Optional, Union
 
 import numpy as np
 
-from . import _diode_state
+from . import _diode_state, _probes
 from . import _result_views as _views
 from . import losses as _losses
 
@@ -958,14 +958,14 @@ def device_thermal_summary(
             P_cond_t = v_B * states[:, col]
             P_start_t = v_B_s * states_s[:, col]
         elif kind == "resistor":
-            R = float(desc["params"]["R_ohms"])
             from_id, to_id = desc["nodes"]
             v_R = (_views.node_voltage_trace(states, int(from_id))
                    - _views.node_voltage_trace(states, int(to_id)))
             v_R_s = (_views.node_voltage_trace(states_s, int(from_id))
                      - _views.node_voltage_trace(states_s, int(to_id)))
-            P_cond_t = v_R * v_R / R
-            P_start_t = v_R_s * v_R_s / R
+            # the kernel's current (probes 10.2); power = v·i
+            P_cond_t = v_R * _probes.law_current(builder, name, states, times)
+            P_start_t = v_R_s * _probes.law_current(builder, name, states_s, times)
         elif kind == "inductor":
             # Ideal inductor — conduction loss is zero. Any thermal
             # rise comes from P_core_avg above.
@@ -996,8 +996,6 @@ def device_thermal_summary(
             P_start_t = (_views.node_voltage_trace(states_s, int(from_id))
                          - _views.node_voltage_trace(states_s, int(to_id))) * i_D
         elif kind == "diode":
-            params = desc["params"]
-            g_on, g_off = float(params["g_on"]), float(params["g_off"])
             # Same recorded stamp as device_loss_summary / result.i()
             # (a PWL diode's ON drop is V_f + i/g_on, not V_th — see
             # pulsim._diode_state). The loss summary above already
@@ -1005,8 +1003,6 @@ def device_thermal_summary(
             d_trace = _diode_state.diode_state_trace(
                 builder, result, bid, switch_fn=switch_fn, warn=False)
             v_D = d_trace.v
-            g_arr = np.where(d_trace.closed, g_on, g_off)
-            g_arr_s = np.where(d_trace.closed_start, g_on, g_off)
             i_D, i_D_s = d_trace.current, d_trace.current_start
             c_spec = cond_by_bid.get(bid)
             if c_spec is not None:
@@ -1014,15 +1010,10 @@ def device_thermal_summary(
                     i_D, c_spec)
                 P_start_t = _losses._conduction_power_offset_slope(
                     i_D_s, c_spec)
-            elif d_trace.V_f:
+            else:
                 P_cond_t = v_D * i_D
                 P_start_t = d_trace.v_start * i_D_s
-            else:
-                P_cond_t = v_D * v_D * g_arr
-                P_start_t = d_trace.v_start * d_trace.v_start * g_arr_s
         else:  # switch
-            params = desc["params"]
-            g_on, g_off = float(params["g_on"]), float(params["g_off"])
             sidx = switch_seq_idx_by_bid[bid]
             from_id, to_id = desc["nodes"]
             v_SW = (_views.node_voltage_trace(states, int(from_id))
@@ -1038,17 +1029,15 @@ def device_thermal_summary(
                 closed_s = np.asarray(masks_s[:, sidx], dtype=bool)
             v_SW_s = (_views.node_voltage_trace(states_s, int(from_id))
                       - _views.node_voltage_trace(states_s, int(to_id)))
-            g_arr = np.where(closed, g_on, g_off)
-            g_arr_s = np.where(closed_s, g_on, g_off)
+            i_SW = _probes.law_current(builder, name, states, times, closed)
+            i_SW_s = _probes.law_current(builder, name, states_s, times, closed_s)
             c_spec = cond_by_bid.get(bid)
             if c_spec is not None:
-                P_cond_t = _losses._conduction_power_offset_slope(
-                    v_SW * g_arr, c_spec)
-                P_start_t = _losses._conduction_power_offset_slope(
-                    v_SW_s * g_arr_s, c_spec)
+                P_cond_t = _losses._conduction_power_offset_slope(i_SW, c_spec)
+                P_start_t = _losses._conduction_power_offset_slope(i_SW_s, c_spec)
             else:
-                P_cond_t = v_SW * v_SW * g_arr
-                P_start_t = v_SW_s * v_SW_s * g_arr_s
+                P_cond_t = v_SW * i_SW
+                P_start_t = v_SW_s * i_SW_s
 
         t_aug, p_aug = _with_step_starts(times, P_cond_t + P_constant,
                                          P_start_t + P_constant)
