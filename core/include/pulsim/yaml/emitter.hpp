@@ -30,6 +30,7 @@
 #include "pulsim/models/power_mosfet.hpp"
 #include "pulsim/models/power_mosfet_device.hpp"
 #include "pulsim/numeric/parse_real.hpp"
+#include "pulsim/record/probe.hpp"
 
 #include <yaml-cpp/yaml.h>
 
@@ -504,6 +505,10 @@ namespace yaml_detail {
                 .add(a.node ? "node" : "branch", quote(a.target)).str() + "\n";
         }
     }
+    if (!b.probes().empty()) {   // add-probes-and-recorders 7.4
+        o += "probes:\n";
+        for (const auto& p : b.probes()) o += "  - " + quote(p) + "\n";
+    }
     std::vector<Index> channels;
     for (Index bi = 0; bi < g.num_branches(); ++bi) {
         if (b.power_mosfet_record(bi)) channels.push_back(bi);
@@ -801,14 +806,14 @@ struct YamlIo {
                                 "branch_form", "scopes", "parameters", "bindings",
                                 "initial_conditions", "aliases", "power_mosfets",
                                 "controls", "magnetic_nodes", "magnetic_geometry",
-                                "composites"});
+                                "composites", "probes"});
         if (text(root["pulsim_circuit"], "document", "pulsim_circuit") != "1") {
             fail("document", "pulsim_circuit must be 1");
         }
         for (const auto* k : {"nodes", "devices", "couplings", "branch_form", "scopes", "parameters",
                               "bindings", "initial_conditions", "aliases",
                               "power_mosfets", "controls", "magnetic_nodes",
-                              "magnetic_geometry", "composites"}) {
+                              "magnetic_geometry", "composites", "probes"}) {
             if (root[k] && !root[k].IsSequence()) fail(k, "must be a list");
         }
         builder::CircuitBuilder b;
@@ -977,6 +982,13 @@ struct YamlIo {
                 fail("magnetic_geometry", std::format("\"{}\": area and length must be > 0", nm));
             }
             b.pool_.set_magnetic_geometry(bi, area, length);
+        }
+        for (const auto& pr : root["probes"]) {   // add-probes-and-recorders 7.4
+            try {
+                (void)record::declare_probe(b, text(pr, "probes", "probes"));
+            } catch (const record::ProbeNameError& e) {
+                fail("probes", e.what());
+            }
         }
         return Circuit::from_builder(b);
     }

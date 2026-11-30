@@ -253,6 +253,10 @@ class SimulationResult:
         """
         Adapter use only: set the grid kind and the run statistics.
         """
+    def _withhold_states(self, what: str) -> None:
+        """
+        what=Probes: release the state rows; `states` then refuses naming `what`.
+        """
     def at(self, probe: str, t):
         """
         ``probe`` at time(s) ``t``: linear on the step that holds it, the
@@ -1642,6 +1646,12 @@ class CircuitBuilder:
     """
     def __init__(self) -> None:
         ...
+    def _declare_probe(self, name: str) -> str:
+        """
+        builder.add_probe's kernel step: resolve `name` against the
+        circuit (LookupError((probe, part, token, valid, message))
+        when it does not) and declare it; returns the stored name.
+        """
     def _device_loss_names(self) -> list[str]:
         """
         Devices with a loss port, in set_device_losses order.
@@ -1845,6 +1855,19 @@ class CircuitBuilder:
     def add_power_mosfet(self, name: str, drain: str, source: str, gate: str, *, K: float, V_T: float, lambda_: float = 0.0, kappa: float = 15.0, R_d: float = 0.0, C_gs: float, C_gd: typing.Any, C_ds: typing.Any, R_g: float = 0.0, L_s: float = 0.0, body_diode: typing.Any = None, T_j: float = 25.0, rds_tc1: float = 0.0, rds_tc2: float = 0.0, vt_tc: float = 0.0, channel: ChannelTable | None = None, fq_device: bool = False) -> CircuitBuilder:
         """
         Datasheet power MOSFET as one call: Level-1 channel (K [A/V^2], V_T [V], third quadrant by terminal swap), drift resistance R_d [ohm], C_gs [F], C_gd and C_ds (float = linear farads, 0 = absent; or a ChargeTable / ChargeLaw), internal gate resistance R_g [ohm], common source inductance L_s [H], body_diode None or {'model': 'lauritzen'|'shockley', ...}. T_j [degC] is run-constant: R_d *= r, K /= r with r = 1 + rds_tc1*dT + rds_tc2*dT^2, V_T += vt_tc*dT (dT = T_j - 25). Default: a composite, sub-elements name (channel), name.rd/.rg/.ls/.cgs/.cgd/.cds, name_body. fq_device=True (opt-in): the channel (or channel= a ChannelTable, replacing K, V_T, lambda_, kappa), C_gd, C_ds and the body diode are ONE f/q device 'name' (sub-elements name.rd/.rg/.ls/.cgs); res.i(name) is then the drain-terminal current and device_loss_summary lists it. Runs on pwl (time step must resolve the gate transient: ~0.2 ns for a 60 ns plateau) and trbdf2. components() reports one 'power_mosfet' entry.
+        """
+    def add_probe(self, name: str) -> str:
+        """
+        Declare the probe ``name`` on this circuit (add-probes-and-recorders
+        7.4): ``"v(out)"``, ``"v(a,b)"``, ``"i(L1)"``, ``"i(R1.to)"``,
+        ``"p(D1)"``, ``"S1.on"``. It is resolved now, against the devices the
+        circuit already has: an unknown node, device, pin or channel, or a name
+        outside the grammar, raises :class:`NetlistError` naming the nearest
+        valid names, and nothing is declared. Declared probes travel with the
+        circuit (``probes()``, ``build()``, ``to_yaml()``, YAML ``probes:``); a
+        run records the ones that need the committed charge (``i(C)`` of a
+        capacitor, as ``record_currents=["C"]``) and ``what=Probes()`` keeps
+        exactly them. Returns the stored name (blanks removed).
         """
     def add_pulse_current_source(self, name: str, n_pos: str, n_neg: str, i_initial: float, i_pulsed: float, t_start: float, pulse_width: float, period: float = 0.0, rise_time: float = 0.0, fall_time: float = 0.0) -> CircuitBuilder:
         """
@@ -2076,6 +2099,11 @@ class CircuitBuilder:
     def position_hints(self) -> dict[typing.Any, typing.Any]:
         """
         Dict mapping every node_id used in the circuit to its current role hint.
+        """
+    def probes(self) -> list[str]:
+        """
+        The probes declared on this circuit (add_probe, YAML
+        `probes:`), in declaration order.
         """
     def record_composite(self, kind: str, name: str, anchor: str, members: collections.abc.Sequence[str]) -> CircuitBuilder:
         """
@@ -4491,7 +4519,7 @@ class _XdevTrace:
     def _swap_record_currents(names: collections.abc.Sequence[str]) -> list[str]:
         ...
     @staticmethod
-    def wanted(builder: CircuitBuilder) -> bool:
+    def wanted(builder: CircuitBuilder, declared: bool = True) -> bool:
         ...
     def __init__(self) -> None:
         ...

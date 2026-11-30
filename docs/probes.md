@@ -29,7 +29,8 @@ Two errors:
 - A reading the run did not record raises `UnsupportedError` naming what
   to declare. A capacitor's current and power are the companion current
   the integrator committed, recorded only when the run names it:
-  `simulate(..., record_currents=["C1"])` (pwl and trbdf2).
+  `simulate(..., record_currents=["C1"])` or `b.add_probe("i(C1)")`
+  (pwl and trbdf2).
 
 `S1.on` is the recorded bit of every row, an unsolved one included (a
 seeded `initial_state` row: `res.switch_states_unsolved`), whereas a
@@ -44,3 +45,57 @@ the sum over both ports (zero to round-off: it is lossless). A
 
 `res[...]` returns a plain NumPy array; on a variable-step grid average it
 with `res.avg(probe)` (time-weighted), not `.mean()`.
+
+## Declaring probes on the circuit
+
+```python
+b.add_probe("v(out)")     # resolved now: an unknown name raises NetlistError
+b.add_probe("i(C1)")      # the same recording as record_currents=["C1"]
+b.probes()                # ['v(out)', 'i(C1)']
+```
+
+Declared probes travel with the circuit: `b.build()`, `Circuit.to_yaml()` /
+`from_yaml()` (a top-level `probes:` list) and the netlist YAML key
+`circuit.probes:` (below). A name is resolved against the devices the
+circuit has when it is declared, so declare it after its device.
+
+What a declaration changes in a run:
+
+- A probe that is a function of the stored row and mode record (`v()`,
+  `i()` / `p()` of everything but a capacitor, `S1.on`) adds nothing: the
+  run is the run without it, and `res[...]` evaluates it from the rows.
+- `i(C)` / `p(C)` of a linear capacitor (or of a `power_mosfet`
+  composite's `C_gd` / `C_ds`) records the committed companion current at
+  every stored row: one mechanism with `record_currents=`, the same table
+  and law, equal bit for bit.
+- A Newton device whose current needs the committed charge (nonlinear
+  capacitor, Lauritzen diode, IGBT with a tail) is recorded on every run
+  that has one, declared or not.
+
+```yaml
+circuit:
+  devices:
+    - {type: resistor, name: R1, from: in, to: out, R: 1000.0}
+    - {type: capacitor, name: C1, from: out, to: gnd, C: 1.0e-6}
+  probes: ["v(out)", "i(C1)"]
+```
+
+## Keeping only the selected probes
+
+```python
+res = pulsim.simulate(b, t_end=1.0, dt=1e-7, switch_fn=sf, recorders=[
+    pulsim.RecordOptions(what=pulsim.Probes(["i(La)", "v(fa,fb)", "p(Ra)"]))])
+res["i(La)"]     # one column per selected probe, equal bit for bit to the full run's
+res.states       # UnsupportedError naming what=Probes([...])
+```
+
+`what=pulsim.Probes()` with no names keeps the circuit's declared probes.
+The result then holds one real per selected probe per row (plus `times`
+and the switch mode record); reading `states`, or a probe that was not
+selected, raises `UnsupportedError` (`feature == "what"`), and so does
+every accessor that reads the rows (`res.v`, `res.i`, `res.avg`, `res.at`):
+the kept columns are read with `res[name]`, under the name as written in
+`Probes([...])` (blanks removed). Event rows (`right_limit_states`,
+`inner_events`) are kept. The state rows
+are released after the run: during the run the engine still holds them,
+so the peak memory of the run is that of a full one.

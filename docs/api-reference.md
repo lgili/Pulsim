@@ -561,8 +561,10 @@ The YAML describes the circuit and run settings only — build any gate
 drive yourself (e.g. `make_pwm_switch_fn`) and pass it as `switch_fn=`.
 
 Key checks. The loader accepts only `circuit:` and `simulation:` at the
-top level and only `nodes:` / `devices:` under `circuit:`; anything else
-is ignored with a `UserWarning` naming the key (also listed in
+top level and only `nodes:` / `devices:` / `parameters:` / `subsystems:` /
+`probes:` under `circuit:` (`probes:` is a list of probe names, each
+resolved against the devices and refused when unknown: [Probes](probes.md));
+anything else is ignored with a `UserWarning` naming the key (also listed in
 `loaded.warnings`). A `simulation:` block indented
 under `circuit:` is refused with the fix spelled out (until 2.0.x it was
 ignored and the file loaded with `t_end = dt = 0`). A

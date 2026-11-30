@@ -59,6 +59,40 @@ def _unknown(builder, probe, part, token, valid, msg):
     return err
 
 
+def add_probe(self, name: str) -> str:
+    """Declare the probe ``name`` on this circuit (add-probes-and-recorders
+    7.4): ``"v(out)"``, ``"v(a,b)"``, ``"i(L1)"``, ``"i(R1.to)"``,
+    ``"p(D1)"``, ``"S1.on"``. It is resolved now, against the devices the
+    circuit already has: an unknown node, device, pin or channel, or a name
+    outside the grammar, raises :class:`NetlistError` naming the nearest
+    valid names, and nothing is declared. Declared probes travel with the
+    circuit (``probes()``, ``build()``, ``to_yaml()``, YAML ``probes:``); a
+    run records the ones that need the committed charge (``i(C)`` of a
+    capacitor, as ``record_currents=["C"]``) and ``what=Probes()`` keeps
+    exactly them. Returns the stored name (blanks removed)."""
+    try:
+        return self._declare_probe(str(name))
+    except LookupError as exc:
+        if len(exc.args) != 5:   # (probe, part, token, valid, message)
+            raise
+        probe, part, token, valid, msg = exc.args
+        raise _unknown(self, probe, part, token, list(valid), msg) from None
+
+
+add_probe._accepts_parameters = True  # type: ignore[attr-defined]  # no Parameter wrapper
+
+
+def declared_capacitors(builder, probes) -> "list[str]":
+    """The linear capacitors whose committed current the declared ``probes``
+    read (``i(C)``, ``i(C.to)``, ``p(C)``; a power_mosfet composite's
+    ``C_gd`` / ``C_ds``): the names ``record_currents=`` would take."""
+    from ._recorders import capacitor_names
+    ents = compile_probes(builder, probes).entries
+    targets = [e["target"] for e in ents if e["kind"] in ("pin_current", "device_power")]
+    kinds = {d.get("name"): d.get("kind") for d in builder.components()}
+    return [n for n in capacitor_names(builder, targets) if kinds.get(n) == "capacitor"]
+
+
 def law_current(builder, name: str, branch_id: int, states, times, closed=None) -> np.ndarray:
     """``i(name)`` as the kernel's stamped law reads it at every row of
     ``states`` (stored rows or step-start right limits) under ``closed``, the
@@ -85,6 +119,14 @@ def result_getitem(self, probe: str):
     stored sample (a NumPy array, see ``docs/probes.md``)."""
     if not isinstance(probe, str):
         raise TypeError(f"result[{probe!r}]: index a result by a probe name (a str)")
+    tab = getattr(self, "_probe_table", None)
+    if tab is not None:   # what=Probes: the kept columns only (7.5)
+        key = "".join(probe.split())
+        if key in tab:
+            return tab[key].copy()
+        raise unsupported("", "what", f'result["{probe}"]: this run kept only the probes '
+                          f"{list(tab)} (what=Probes); add it to Probes([...]) or run "
+                          "with what='all' (the default)")
     builder = getattr(self, "_builder", None)
     if builder is None:
         raise RuntimeError("result[...] needs the result's circuit; use pulsim.simulate(...)")

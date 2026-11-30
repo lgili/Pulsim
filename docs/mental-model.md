@@ -138,7 +138,7 @@ A built circuit also writes itself out: `circuit.to_yaml()` emits the
 lowered form (`pulsim_circuit: 1`, `nodes`, then one `devices` entry per
 registry kind instance with its pins and every stored field that differs
 from the kind's default, then `couplings`, `branch_form`, `parameters`,
-`bindings`, `initial_conditions`, `aliases`, `power_mosfets` and
+`bindings`, `initial_conditions`, `aliases`, `probes`, `power_mosfets` and
 `controls`), and `pulsim.Circuit.from_yaml(text)` reads it back with the
 same `structure_hash` / `value_hash`; the result simulates bit for bit
 like the original. Fields are the stored members (a resistor's `G`, not

@@ -22,6 +22,7 @@
 //                igbt | transformer
 //         name: <string, optional — used in error messages>
 //         <type-specific fields, see design.md>
+//     probes: [optional, probe names: "v(out)", "i(L1)", "p(D1)", "S1.on"]
 //
 //   simulation: [optional, TOP-LEVEL — a sibling of `circuit:`]
 //     t_start: <Real>
@@ -49,6 +50,7 @@
 #include "pulsim/builder/circuit_builder.hpp"
 #include "pulsim/models/jiles_atherton.hpp"
 #include "pulsim/numeric/types.hpp"
+#include "pulsim/record/probe.hpp"
 #include "pulsim/solver/options.hpp"
 
 #include <yaml-cpp/yaml.h>
@@ -2000,7 +2002,7 @@ namespace detail {
             "'circuit:' — dedent the block. As written, t_end and dt "
             "would not be read and would load as 0.");
     }
-    detail::warn_unknown_keys(circuit, {"nodes", "devices", "parameters", "subsystems"},
+    detail::warn_unknown_keys(circuit, {"nodes", "devices", "parameters", "subsystems", "probes"},
                               "circuit:", loaded.warnings);
     if (circuit["parameters"]) {
         detail::load_parameters(loaded.builder, circuit["parameters"]);
@@ -2029,6 +2031,24 @@ namespace detail {
     if (circuit["subsystems"]) {
         detail::load_subsystems(loaded.builder, circuit["subsystems"],
                                 detail::BlockNames{loaded.builder, {}}, loaded.warnings);
+    }
+    // add-probes-and-recorders 7.4: `probes: ["v(out)", "i(L1)"]`, each
+    // resolved against the devices above (an unknown name is refused here)
+    if (const YAML::Node pr = circuit["probes"]) {
+        if (!pr.IsSequence()) {
+            throw std::runtime_error("yaml::load_string: 'circuit.probes:' must be a list of probe names");
+        }
+        for (const auto& p : pr) {
+            if (!p.IsScalar()) {
+                throw std::runtime_error("yaml::load_string: 'circuit.probes:' entries are probe names "
+                                         "(strings such as \"v(out)\" or \"i(L1)\")");
+            }
+            try {
+                (void)record::declare_probe(loaded.builder, p.as<std::string>());
+            } catch (const std::invalid_argument& e) {
+                throw std::runtime_error(std::string{"yaml::load_string: circuit.probes: "} + e.what());
+            }
+        }
     }
 
     // Optional simulation block. Present-but-not-a-map (an empty
