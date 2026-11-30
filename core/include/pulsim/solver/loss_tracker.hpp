@@ -164,6 +164,7 @@ struct StepLines {
         rl_left_right.resize(m);
     }
     void clear() noexcept {
+        cap = kMax;   // a sub-stepped step's raised cap lasts for that step only
         start = false;
         n = 0;
         end_own = false;

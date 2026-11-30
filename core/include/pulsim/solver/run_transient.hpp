@@ -5534,13 +5534,14 @@ inline SimulationResult run_transient(
             // The pieces are the step's lines: each piece start a quadrature row (held), a
             // turn-off located in a piece its event row (left limit, right limit) as in any
             // cut step, so the loss tracker books each piece on its own line. A piece adds at
-            // most three rows (its start, a cut, a mixed stage's held row): the store grows to
-            // that for this step. shortcut: past 1024 pieces (max_dt_halvings > 10) the step
+            // most four rows (its start, a cut, each side's mixed-stage held row): the store
+            // grows to that for the rest of this step (StepLines::clear resets the cap; a
+            // later interval of the step adds its rows after the pieces'). shortcut: past 1024 pieces (max_dt_halvings > 10) the step
             // keeps its ends only (lines.ok = false: losses from the ends, no event row)
             StepLines& lines = *L;
             if (n <= Size{1024}) {
-                lines.cap = StepLines::kMax + Size{3} * n;
-                lines.grow(lines.cap);
+                lines.grow(StepLines::kMax + Size{4} * n);
+                lines.cap = StepLines::kMax + Size{4} * n;
             }
             rs_sub.in = true;
             Real ta = a;
@@ -5557,11 +5558,9 @@ inline SimulationResult run_transient(
                 }
             } catch (...) {
                 rs_sub.in = false;
-                lines.cap = StepLines::kMax;
                 throw;
             }
             rs_sub.in = false;
-            lines.cap = StepLines::kMax;
             result.restart_substeps += n - 1;
         };
         auto restart_lined = [&](auto& self, auto& run_event_iteration, Real a, Real h, Real loc, bool ev) {

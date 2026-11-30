@@ -126,8 +126,9 @@ def test_a_substepped_turn_off_has_its_event_row(g, dt):
     # a left limit in the ON law and a right limit in the OFF law (KCL at node "in":
     # the source's branch current is -i_D)
     r = _rig(g, dt)
-    assert r.counters["restart_substeps"] > 0
     t_off = [e.t_estimated for e in r.commutation_events if not e.new_state][0]
+    # every step up to the turn-off's own is sub-stepped (63 extra pieces each, the cap)
+    assert r.counters["restart_substeps"] >= 63 * int(np.ceil(t_off / dt))
     ie = r.inner_events
     (j,) = np.flatnonzero(np.asarray(ie["times"]) == t_off)
     lft, rgt = np.asarray(ie["left_states"])[j], np.asarray(ie["right_states"])[j]
