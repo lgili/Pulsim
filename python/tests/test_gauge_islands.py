@@ -126,3 +126,148 @@ def test_a_run_that_starts_in_the_gauge_mode_runs():
     assert off.any() and (~off).any()
     assert np.all(np.abs(v["p"] - 0.5 * (v["a"] + vc))[off]
                   <= 64 * EPS * (np.abs(v["a"]) + np.abs(vc))[off])
+
+
+# --- DECISIONS F16: uneven bounds (three-phase) and the readers of the pinned rows ---------
+
+PH3 = (0.0, -2 * np.pi / 3, 2 * np.pi / 3)
+R3, C3 = 100.0, 100e-6
+
+
+def _bridge3():
+    b = p.CircuitBuilder()
+    for x, ph in zip("abc", PH3):
+        b.add_sine_voltage_source("V" + x, x, "gnd", 0.0, VS, F, ph)
+        b.add_diode("Dt" + x, x, "p", g_off=0.0, form="branch", R_on=R_ON)
+        b.add_diode("Db" + x, "n", x, g_off=0.0, form="branch", R_on=R_ON)
+    b.add_capacitor("C", "p", "n", C3)
+    b.add_resistor("R", "p", "n", R3)
+    return b
+
+
+def _phases(t):
+    return np.stack([VS * np.sin(2 * np.pi * F * t + q) for q in PH3])
+
+
+def test_three_phase_turn_on_where_the_bound_switches_inside_the_off_interval():
+    # The island {p, n} is bounded below by the three top diodes (max of the phases) and above by
+    # the three bottom ones (min): the diode that sets each bound changes inside every OFF interval,
+    # so the centre (max + min + v_C)/2 has a kink there. The interval closes (turn-on) where
+    # v_C = max - min; from the run's own first OFF sample v_C decays as exp(-t/RC) (closed form).
+    from scipy.optimize import brentq
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(_bridge3(), t_end=0.02, engine="dsed")
+    t = np.asarray(r.times)
+    s = np.asarray(r.switch_states).reshape(len(t), -1)
+    vp, vn = np.asarray(r.v("p")), np.asarray(r.v("n"))
+    vc, vv = vp - vn, _phases(t)
+    off = s.sum(axis=1) == 0
+    centre = 0.5 * (vv.max(0) + vv.min(0) + vc)
+    assert np.all(np.abs(vp - centre)[off] <= (64 * EPS * (VS + np.abs(vc)))[off])
+
+    def env(tt):
+        v = _phases(np.atleast_1d(tt))
+        return (v.max(0) - v.min(0))[0]
+
+    starts = np.where(off[1:] & ~off[:-1])[0] + 1
+    n_checked = 0
+    for i0 in starts:
+        rest = np.where(~off[i0:])[0]
+        if not len(rest):
+            continue
+        i1 = i0 + rest[0]          # first sample after the OFF interval; i1 - 1 is the event
+        k = np.arange(i0, i1)
+        # a bound switch inside the interval: the phase holding the max (or the min) changes
+        assert len(set(np.argmax(vv[:, k], 0))) + len(set(np.argmin(vv[:, k], 0))) > 2
+        t0, v0 = t[i0], vc[i0]
+        f = lambda tt: v0 * np.exp(-(tt - t0) / (R3 * C3)) - env(tt)  # noqa: E731
+        grid = np.linspace(t0, t[i1], 4001)
+        neg = np.where(np.array([f(g) for g in grid]) < 0)[0]
+        ton = brentq(f, grid[neg[0] - 1], grid[neg[0]], xtol=1e-16)
+        # measured <= 2.4e-15 s (default and dt = 1e-6); 1e-10 s is 1e-4 of the 1 us sample gap
+        assert abs(t[i1 - 1] - ton) <= 1e-10
+        n_checked += 1
+    assert n_checked >= 5
+
+
+def test_recorder_of_the_island_potential_reads_the_centred_samples():
+    # The recorders' closed-form segment integrals read the recovery rows, which PIN the island;
+    # a probe of an island's potential takes the recorder's line of the (centred) samples instead,
+    # named; a difference across the island keeps its closed form.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r0 = p.simulate(_bridge(), t_end=0.05, engine="dsed")
+    t0 = np.asarray(r0.times)
+    off0 = np.asarray(r0.switch_states).reshape(len(t0), -1).sum(axis=1) == 0
+    i = np.where(off0[1:] & ~off0[:-1])[0][1] + 1
+    j = i + np.where(~off0[i:])[0][0] - 1
+    A, B = t0[i] + 0.1 * (t0[j] - t0[i]), t0[i] + 0.9 * (t0[j] - t0[i])
+    rec = p.Recorder("r", ["v(p)", "v(p,n)"], keep="every", windows=[(A, B)])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(_bridge(), t_end=0.05, engine="dsed", recorders=[rec])
+    t = np.asarray(r.times)
+    w = (t >= A) & (t <= B)
+    vp, vn = np.asarray(r.v("p")), np.asarray(r.v("n"))
+    assert np.all(np.asarray(r.switch_states).reshape(len(t), -1)[w].sum(axis=1) == 0)
+    cf = r.recorder_feed["closed_form"]
+    assert cf["n_line"] > 0 and "gauge island" in str(cf), cf
+    got = r.recorded["r"].windows["v(p)"]["integral"][0]
+    # the recorder's line over the stored centred samples (trapezoid; the window's ends
+    # fall inside steps: interpolated); the pinned rows would read 0 or -v_C here
+    tt = np.concatenate([[A], t[w], [B]])
+    yy = np.interp(tt, t, vp)
+    assert abs(got - np.trapezoid(yy, tt)) <= 1e-9 * np.trapezoid(np.abs(yy), tt)
+    # v(p, n) = v_C is gauge-free: closed form, against the exact RC decay
+    ta, va = t[w][0], (vp - vn)[w][0]
+    vc_int = va * R * C * (np.exp(-(A - ta) / (R * C)) - np.exp(-(B - ta) / (R * C)))
+    assert abs(r.recorded["r"].windows["v(p,n)"]["integral"][0] - vc_int) <= 1e-9 * abs(vc_int)
+
+
+def test_periodic_steady_state_of_a_gauge_mode_is_refused_by_name():
+    with pytest.raises(p.UnsupportedError, match="gauge island"):
+        p.periodic_steady_state(_bridge(), period=1.0 / F, engine="exact")
+
+
+def test_sensitivities_of_a_gauge_mode_are_refused_by_name():
+    # the sensitivity path takes DC sources only: a switched DC source behind the ideal bridge
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "vin", "gnd", 10.0)
+    b.add_switch("S", "vin", "a", 1e3, 1e-9)
+    b.add_resistor("Ra", "a", "gnd", 10.0)
+    for n, a, k in (("D1", "a", "p"), ("D3", "gnd", "p"), ("D2", "n", "a"), ("D4", "n", "gnd")):
+        b.add_diode(n, a, k, g_off=0.0, form="branch", R_on=R_ON)
+    b.add_capacitor("C", "p", "n", 1e-6)
+    b.add_resistor("R", "p", "n", 100.0)
+    fn = p.make_pwm_switch_fn(1e4, 0.5, b.switch_index_of("S"), b.graph.num_switches, 0.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with pytest.raises(p.UnsupportedError, match="gauge island"):
+            p.simulate(b, t_end=3e-4, engine="dsed", switch_fn=fn, sensitivities=["R.R"])
+
+
+def test_loss_port_runs_across_a_gauge_mode():
+    # review F16: a boundary diode's voltage reads the island's potential, but its current is
+    # identically 0 in the gauge mode, so its v*i (the only way the loss port reads v) is 0
+    def tab():
+        return p.LossTable(v_axis=[0.0, 10.0], i_axis=[0.0, 1.0], tj_axis=[25.0],
+                           energy=np.zeros((2, 2, 1)))
+
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "vin", "gnd", 10.0)
+    b.add_switch("S", "vin", "a", 1e3, 1e-9)
+    b.add_resistor("Ra", "a", "gnd", 10.0)
+    for n, a, k in (("D1", "a", "p"), ("D3", "gnd", "p"), ("D2", "n", "a"), ("D4", "n", "gnd")):
+        b.add_diode(n, a, k, g_off=0.0, form="branch", R_on=R_ON)
+    b.add_capacitor("C", "p", "n", 1e-6)
+    b.add_resistor("R", "p", "n", 100.0)
+    b.set_device_losses("D1", Tj=25.0, E_on=tab(), E_off=tab())
+    fn = p.make_pwm_switch_fn(1e4, 0.5, b.switch_index_of("S"), b.graph.num_switches, 0.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=3e-4, engine="dsed", switch_fn=fn)
+    assert r.diagnostics["gauge_nodes"]
+    (d1,) = [x for x in r._device_losses if x.device == "D1"]
+    assert np.isfinite(d1.E_cond_electrical) and d1.E_cond_electrical > 0

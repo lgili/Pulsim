@@ -773,6 +773,12 @@ private:
         }
         std::ranges::sort(d->aliases, {}, &Alias::name);
         for (const auto& a : d->aliases) { v.str(a.name); v.word(a.node); v.str(a.target); }
+        // declared probes (add-probes-and-recorders 7.4): values only (they
+        // change no matrix), hashed only when present so every other hash stays
+        if (const auto& pr = dd.lowered.probes(); !pr.empty()) {
+            v.word(pr.size());
+            for (const auto& name : pr) v.str(name);
+        }
 
         d->structure_hash = s.h;
         v.word(s.h);

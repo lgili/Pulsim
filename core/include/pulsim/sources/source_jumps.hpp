@@ -129,6 +129,21 @@ inline Real next_source_jump_after(const pwl::DevicePool& pool,
     return best;
 }
 
+/// Did a source jump enter (t_a, t_b] (the jumps a read at t_b sees and one
+/// at t_a does not; the snapped counts of the readers)?
+inline bool source_jump_entered(const pwl::DevicePool& pool, const topology::Graph& graph,
+                                Real t_a, Real t_b) {
+    bool hit = false;
+    for (Index b_id = 0; b_id < graph.num_branches() && !hit; ++b_id) {
+        if (graph.branch(b_id).kind != topology::BranchKind::Source) continue;
+        detail::for_each_family(pool, b_id, [&](Real off, Real T, Real th, bool all_n) {
+            hit = hit || detail::count_family(t_b, off, T, th, all_n).le >
+                             detail::count_family(t_a, off, T, th, all_n).le;
+        });
+    }
+    return hit;
+}
+
 /// Does the source on `branch_id` jump exactly at `t`?
 inline bool source_jumps_at(const pwl::DevicePool& pool, Index branch_id,
                             Real t) {

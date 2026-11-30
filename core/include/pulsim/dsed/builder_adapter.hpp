@@ -44,6 +44,7 @@
 #include "pulsim/pwl/cache.hpp"
 #include "pulsim/pwl/device_pool.hpp"
 #include "pulsim/solver/step/source_accumulator.hpp"
+#include "pulsim/solver/step/stepper.hpp"
 #include "pulsim/solver/unsupported.hpp"
 #include "pulsim/sources/pulse_b_extra.hpp"
 #include "pulsim/sources/current_waveform_b_extra.hpp"
@@ -233,6 +234,7 @@ public:
         current_mask_ = m;
         current_mask_set_ = true;
         current_entry_ = nullptr;   // invalidate hot pointer
+        plain_entry_ = nullptr;
     }
 
     // ----- Diagnostics -------------------------------------------
@@ -282,13 +284,16 @@ public:
                                            Real t,
                                            const Vector& x,
                                            Real left_by = Real{0}) const {
-        ensure_current_resolved_();
-        const LTIEntry& e = *current_entry_;
-        if (!e.gauges.empty()) {   // a node's potential may depend on the island's centre
-            Vector full(e.recover_from_state.rows());
-            recover_full_into(t, x, full, left_by);
-            return (from >= 0 ? full[from] : Real{0}) - (to >= 0 ? full[to] : Real{0});
+        // plain_entry_: the resolved entry of a mode without a gauge island, so the
+        // gauge test costs nothing beyond the resolution test it replaces
+        const LTIEntry* ep = plain_entry_;
+        if (ep == nullptr) [[unlikely]] {
+            ensure_current_resolved_();
+            // a node's potential may depend on the island's centre
+            if (!current_entry_->gauges.empty()) return gauge_pair_voltage_(from, to, t, x, left_by);
+            ep = current_entry_;
         }
+        const LTIEntry& e = *ep;
         const Vector* b_extra =
             has_dynamic_sources_ ? &build_time_varying_b_extra_(t, left_by) : nullptr;
         auto node_v = [&](Index n) -> Real {
@@ -1257,15 +1262,12 @@ public:
     /// The full MNA vector (recover_full) written into `out`.
     void recover_full_into(Real t, const Vector& x,
                            Eigen::Ref<Vector> out, Real left_by = Real{0}) const {
-        ensure_current_resolved_();
-        const LTIEntry& e = *current_entry_;
-        out.noalias() = e.recover_from_state * x;
-        out += e.recover_const;
-        if (has_dynamic_sources_) {
-            out.noalias() += e.recover_from_b *
-                             build_time_varying_b_extra_(t, left_by);
+        const LTIEntry* ep = plain_entry_;
+        if (ep == nullptr) [[unlikely]] {
+            recover_full_into_slow_(t, x, out, left_by);
+            return;
         }
-        if (!e.gauges.empty()) gauge_centre_(e, out);
+        recover_plain_into_(*ep, t, x, out, left_by);
     }
 
     /// `m` has a gauge island (D10, DECISIONS F14).
@@ -1277,6 +1279,13 @@ public:
         } catch (const UnsupportedError&) {
             return false;
         }
+    }
+
+    /// The current mode's gauge islands (empty: none). Readers of the recovery rows
+    /// (recover_from_state / recover_const) see the PINNED island: they test this.
+    [[nodiscard]] const std::vector<pwl::GaugeIsland>& current_gauges() const {
+        ensure_current_resolved_();
+        return current_entry_->gauges;
     }
 
     /// Mode string -> island node names, for every mode of the run that had
@@ -1344,14 +1353,20 @@ public:
     /// what makes `result.v('sw_node')` — the most-probed waveform
     /// in power electronics — recoverable from a dsed run.
     [[nodiscard]] Vector recover_full(Real t, const Vector& x) const {
-        ensure_current_resolved_();
-        const LTIEntry& e = *current_entry_;
+        const LTIEntry* ep = plain_entry_;
+        bool gauge = false;
+        if (ep == nullptr) [[unlikely]] {
+            ensure_current_resolved_();
+            ep = current_entry_;
+            gauge = !ep->gauges.empty();
+        }
+        const LTIEntry& e = *ep;
         Vector full = e.recover_from_state * x + e.recover_const;
         if (has_dynamic_sources_) {
             full += e.recover_from_b *
                     build_time_varying_b_extra_(t);
         }
-        if (!e.gauges.empty()) gauge_centre_(e, full);
+        if (gauge) gauge_centre_(e, full);
         return full;
     }
 
@@ -2190,8 +2205,34 @@ private:
     /// events/islands.hpp).
     mutable std::unordered_map<MaskT, std::vector<events::Island>> port_islands_;
 
+    void recover_plain_into_(const LTIEntry& e, Real t, const Vector& x,
+                             Eigen::Ref<Vector> out, Real left_by) const {
+        out.noalias() = e.recover_from_state * x;
+        out += e.recover_const;
+        if (has_dynamic_sources_) {
+            out.noalias() += e.recover_from_b *
+                             build_time_varying_b_extra_(t, left_by);
+        }
+    }
+
+    // unresolved, or a mode with a gauge island: resolve, recover, centre
+    PULSIM_STEP_DRIVER void recover_full_into_slow_(Real t, const Vector& x,
+                                                    Eigen::Ref<Vector> out, Real left_by) const {
+        ensure_current_resolved_();
+        recover_plain_into_(*current_entry_, t, x, out, left_by);
+        if (!current_entry_->gauges.empty()) gauge_centre_(*current_entry_, out);
+    }
+
+    // out of line: a circuit without an island keeps node_pair_voltage's own body
+    PULSIM_STEP_DRIVER Real gauge_pair_voltage_(Index from, Index to, Real t, const Vector& x,
+                                                Real left_by) const {
+        Vector full(current_entry_->recover_from_state.rows());
+        recover_full_into(t, x, full, left_by);
+        return (from >= 0 ? full[from] : Real{0}) - (to >= 0 ? full[to] : Real{0});
+    }
+
     template <class V>
-    void gauge_centre_(const LTIEntry& e, V& xf) const {
+    PULSIM_STEP_DRIVER void gauge_centre_(const LTIEntry& e, V& xf) const {
         for (const auto& g : e.gauges) {
             const Real d = pwl::gauge_centre_shift(g, xf);
             for (const Index v : g.nodes) xf[v] += d;
@@ -2375,6 +2416,7 @@ private:
         } else {
             current_entry_ = &it->second;
         }
+        plain_entry_ = current_entry_->gauges.empty() ? current_entry_ : nullptr;
     }
 
     // -----------------------------------------------------------------
@@ -2407,6 +2449,9 @@ private:
     // table backing mode_id(). Grows by #visited modes only.
     mutable std::unordered_map<MaskT, int> mode_ids_;
     mutable LTIEntry* current_entry_ = nullptr;
+    // current_entry_ when its mode has no gauge island, else null (the hot readers'
+    // one test: resolved and gauge-free)
+    mutable const LTIEntry* plain_entry_ = nullptr;
     Real h_max_ = Real{1e-5};
     Real horizon_ = Real{0};
     mutable std::size_t n_eig_ = 0;
