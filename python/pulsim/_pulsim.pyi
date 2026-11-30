@@ -576,8 +576,11 @@ class SimulationResult:
         t : int | slice | array-like, optional
             SAMPLE selection (an index into ``times``, not a time).
             ``None`` (default) returns the full per-sample trace as a
-            ``numpy.ndarray``. An ``int`` returns a scalar ``float``.
-            For the value at a time use
+            ``numpy.ndarray``; when the stored times are not a uniform
+            grid (trbdf2, the exact engine) a :class:`pulsim.Signal`, whose
+            ``.avg()`` / ``.rms()`` are time-weighted and whose ``.mean()``
+            / ``.std()`` warn (:class:`pulsim.GridWarning`). An ``int``
+            returns a scalar ``float``. For the value at a time use
             ``np.interp(t, res.times, res.v(name))``.
         """
         ...
