@@ -72,15 +72,23 @@ def test_the_startup_turn_off_is_located_on_resolved_substeps(g, dt):
     assert abs(v1 - _v_end_of_first_step(g, dt)) <= 1e-3 * A, v1   # was 0.66 / 1.02 V off
 
 
+def _bound_located(g, dt):
+    # every piece up to the turn-off is a sub-step of z_s = dt/(63*tau): SDIRK's log
+    # amplitude is off by C3*z_s^3 per piece, C3*z_s^2*t/tau by t, which moves the crossing
+    # by tau times that: C3*z_s^2*t_off (2x: the pieces' ceiling and the slow content)
+    return 2 * C3 * (dt * (g + 1 / R) / C / 63) ** 2 * _t_off(g)
+
+
 @pytest.mark.parametrize("dt", [DT / 2, DT / 4])
-def test_a_later_stiff_step_still_locates_on_one_sdirk_trial(dt):
+def test_a_later_stiff_step_locates_on_resolved_substeps(dt):
     # the first step (sub-stepped) and the step after it, whose turn-off is real (backward
-    # Euler confirms it) and located on SDIRK trials of z = -5 / -2.5: they overshoot the
-    # mode's remaining 0.14 V, early by 0.0185 / 0.0366 dt (open: the locator's trials are
-    # not sub-stepped). Was +1.00 / +1.49 dt.
+    # Euler confirms it): located on single SDIRK trials of z = -5 / -2.5 it was early by
+    # 0.0185 / 0.0366 dt (c3*dt*theta^3*z^2: the trial's R(z*theta) against e^(z*theta));
+    # that step is sub-stepped too now. Was +1.00 / +1.49 dt before any sub-stepping.
     r = _run(200.0, dt)
     t_off = [e.t_estimated for e in r.commutation_events if not e.new_state][0]
-    assert abs(t_off - _t_off(200.0)) <= 0.05 * dt
+    assert abs(t_off - _t_off(200.0)) <= _bound_located(200.0, dt), (t_off - _t_off(200.0)) / dt
+    assert r.counters["restart_substeps"] >= 2 * 63   # the start-up step and the one after
 
 
 @pytest.mark.xfail(strict=True, reason="tau = dt/30: the turn-off falls inside stage 1 (0.25 dt < "
