@@ -462,6 +462,7 @@ event where the signal jumps.
 
 | Limitation | Measured | Workaround |
 |---|---|---|
+| **A control graph with no `Rate` does not resume exactly.** A `MixedDomainBlockChain` whose blocks run on every solver step (`make_step_observer(b, dt=…)`), resumed with `resume_from`, evaluates the split step twice: its channel history has one extra sample and a Python-held block's state (a `PythonBlock` accumulator, `FluxMRASObserver`) continues from a different value. Found 2026-11-30; mechanism not traced. | `pwl`, `dt` = 1e-5, split at 0.0213 s of 0.04 s: 4002 samples against 4001, `ω̂` 0.45–9 rad/s off; with `rate=p.Rate(1e-5)` the resumed run is the uninterrupted one bit for bit (`test_mras_filter_state_capture.py`). | Give the chain a `Rate`. |
 | **`make_pwm_switch_fn` edges jitter by one `dt` step.** It compares a floating-point phase. Guide trap 10. | 100 kHz, D = 0.5, `dt = 1e-7`: 49, 50 or 51 on-steps per period, where 50 were asked. `make_dead_time_pwm_pair_fn` with 200 ns dead time gives the high side 48 or 49 on-steps, where 48 are expected. | Make `D/f_sw` a whole number of steps and compute the PWM in steps (`grid_pwm`, guide 3.2), or split the steps at the edges: `discontinuity_restart=True, enable_substep_state_correction=True` (the helpers carry `next_edge_after`). |
 
 ## Sources
