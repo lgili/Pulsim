@@ -634,6 +634,7 @@ public:
         horizon_x_ = s.horizon_x;
         horizon_t_ = s.horizon_t;
         has_horizon_x_ = s.has_horizon_x;
+        restored_ = true;
         sync_duties();
     }
 
@@ -645,15 +646,18 @@ public:
                 "BlockChain.dump_state: the state belongs to another graph");
         }
         const State live = save_state();
+        const bool was_restored = restored_;   // a dump is no restore
         restore_state(s);
         state_io::Writer w;
         try {
             io(w);
         } catch (...) {
             assign_state(live);
+            restored_ = was_restored;
             throw;
         }
         restore_state(live);
+        restored_ = was_restored;
         return std::move(w.buf);
     }
 
@@ -661,6 +665,7 @@ public:
     /// Throws std::invalid_argument for bytes of another graph.
     [[nodiscard]] State load_state(std::string_view bytes) {
         const State live = save_state();
+        const bool was_restored = restored_;   // a load is no restore
         try {
             state_io::Reader r{bytes};
             io(r);
@@ -670,9 +675,11 @@ public:
             }
             State s = save_state();
             restore_state(live);
+            restored_ = was_restored;
             return s;
         } catch (...) {
             assign_state(live);
+            restored_ = was_restored;
             throw;
         }
     }
@@ -796,13 +803,17 @@ public:
         if (has_horizon_x_ && n_calls_ > 0 && t == horizon_t_ && t == last_t_) {
             xp = &horizon_x_;
         }
+        // The kernel primes a resumed run at t_start, the label the saved
+        // run's last call already evaluated group 0 at: run its ticks only.
+        const bool served = restored_ && n_calls_ > 0 && t == last_t_;
+        restored_ = false;
         has_horizon_x_ = false;
         stash_ = false;
         last_t_ = t;
         ++n_calls_;
         fixed_label_pass_ = label_time_;
         fixed_queue_pass_ = queue_driven_;
-        run_pass(tx, xp, dt_group0, /*every_call=*/group0_used_,
+        run_pass(tx, xp, dt_group0, /*every_call=*/group0_used_ && !served,
                  /*record_t=*/has_rates() ? tx : t);
         fixed_label_pass_ = false;
         fixed_queue_pass_ = false;
@@ -824,9 +835,9 @@ public:
         queued_.assign(groups_.size(), 0);
     }
     [[nodiscard]] bool queue_driven() const noexcept { return queue_driven_; }
-    /// Forget the tick a horizon left out (a run that is not a resume of
-    /// the snapshot that holds it starts without it).
-    void drop_horizon_state() noexcept { has_horizon_x_ = false; }
+    /// Forget the tick a horizon left out and the resume mark (a run that is
+    /// not a resume of the snapshot that holds them starts without them).
+    void drop_horizon_state() noexcept { has_horizon_x_ = false; restored_ = false; }
     [[nodiscard]] Real last_call_t() const noexcept { return last_t_; }
     /// The grid's t0 (set by the first call) and group g's next tick index:
     /// a queue source registered for g ticks at t0 + offset + k*period.
@@ -867,6 +878,7 @@ public:
         // The first tick is the earliest group's tick 0, at t0 + its
         // offset (the kernel schedules t0 + offset + k*period).
         if (n_calls_ == 0) t0_ = t - min_group_offset();
+        restored_ = false;
         last_t_ = t;
         ++n_calls_;
         run_pass(t, &x, Real{0}, /*every_call=*/false, t);
@@ -961,6 +973,7 @@ public:
     /// Evaluate the graph once at (t, x) with block step `dt`.
     void step(Real t, const Vector* x, Real dt) {
         compile();
+        last_t_ = t;   // what a resume's prime compares (make_step_observer)
         ctx_.t = t;
         ctx_.dt = dt;
         ctx_.x = x;
@@ -1235,6 +1248,12 @@ public:
             };
         }
         return [this, dt](Real t, const Vector& x) {
+            if (restored_) [[unlikely]] {
+                // A resumed run's prime at t_start: the saved run's last call
+                // already evaluated this label (once, as the unsplit run did).
+                restored_ = false;
+                if (n_evals_ > 0 && t == last_t_) return;
+            }
             this->step(t, &x, dt);
         };
     }
@@ -1520,6 +1539,7 @@ private:
     Vector horizon_x_;
     Real horizon_t_ = Real{0};
     bool has_horizon_x_ = false;
+    bool restored_ = false;   // a restore_state since the last call
     bool stash_ = false;
     Real t_end_ = std::numeric_limits<Real>::infinity();
 };

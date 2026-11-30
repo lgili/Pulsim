@@ -25,7 +25,7 @@ import pulsim as p
 _MOTOR = dict(Rs=2.46, Ls=0.0948, Lr=0.0948, Lm=0.0874, Rr=1.23)
 
 
-def _build():
+def _build(rate=True):
     b = p.CircuitBuilder()
     # a rotating (v, i) pair at 30 Hz: only signals for the observer
     for name, amp, ph in (("va", 100.0, 0.0), ("vb", 100.0, -90.0),
@@ -39,12 +39,13 @@ def _build():
         ch.add("mras", mras,
                inputs=dict(v_alpha="node:va", v_beta="node:vb",
                            i_alpha="node:ia", i_beta="node:ib", dt="dt"),
-               output=("w_hat", "psi_a", "psi_b"), rate=p.Rate(1e-5))
+               output=("w_hat", "psi_a", "psi_b"),
+               **(dict(rate=p.Rate(1e-5)) if rate else {}))
     ch.record_channel("w_hat")
-    # A Rate, as in test_a_python_block_resumes_from_a_pickle: a chain with
-    # no Rate (every solver step) does not resume exactly even with a plain
-    # accumulator block (the split step is evaluated twice; known-limitations).
-    return b, ch, mras, ch.make_step_observer(b)
+    # With a Rate; a chain with no Rate resumes exactly too
+    # (test_a_chain_without_a_rate_resumes_exactly).
+    return b, ch, mras, (ch.make_step_observer(b) if rate
+                         else ch.make_step_observer(b, dt=1e-5))
 
 
 def _run(made, t_end, **kw):
@@ -54,13 +55,14 @@ def _run(made, t_end, **kw):
         return p.simulate(b, t_end, dt=1e-5, step_observer=obs, **kw)
 
 
-def test_resumed_run_with_the_mras_filter_is_the_uninterrupted_run():
-    full = _build()
+@pytest.mark.parametrize("rate", [True, False])
+def test_resumed_run_with_the_mras_filter_is_the_uninterrupted_run(rate):
+    full = _build(rate)
     _run(full, 0.04)
-    first = _build()
+    first = _build(rate)
     snap = pickle.loads(pickle.dumps(_run(first, 0.0213).final_snapshot))
     assert first[2]._psi_f_alpha != 0.0    # the filter state is live at the split
-    second = _build()
+    second = _build(rate)
     _run(second, 0.04, resume_from=snap)
     wf = full[1]._cxx_chain.get_channel_history("w_hat")
     ws = second[1]._cxx_chain.get_channel_history("w_hat")

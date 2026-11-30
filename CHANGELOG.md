@@ -18,6 +18,39 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The run now matches the closed form to within 2e-12 V. Every other row and
   diode keeps its bound. No stored value changes.
 
+### Fixed (numbers change): a control graph with no `Rate` resumes exactly
+
+- A `MixedDomainBlockChain` whose blocks run on every solver step, resumed
+  with `resume_from` on `pwl`, evaluated its blocks a second time at the
+  split instant: the engine primes a resumed run at `t_start`, the label
+  the first run's last observer call had already evaluated. The channel
+  history gained one row (402 against 401 rows in
+  `test_a_chain_without_a_rate_resumes_exactly`) and a Python-held block's
+  state moved (an accumulator: 301.72 against 300.85). The graph now
+  skips that one call; the split run equals the unsplit run bit for bit.
+  Unsplit runs and chains with a `Rate` (built through `MixedDomainBlockChain`)
+  are unchanged. A pickled
+  snapshot of a chain with no `Rate` now carries the instant of its last
+  evaluation.
+
+### Added: `Recorder(keep='times', land=True)` lands the requested times on trbdf2
+
+- trbdf2 ends a step on each requested time (no restart, no gate
+  re-sample), so the row there is a solved state (`interpolated` False);
+  the run's own grid gains those steps. Default `land=False`: unchanged
+  (rows interpolated on the step that holds them). The fixed grid keeps
+  its steps; the exact engine reads its stored rows.
+
+### Changed: every per-sample reader returns `pulsim.Signal` on a non-uniform grid
+
+- `res.i(name)`, `res.p(name)`, `res[probe]` and a recording's
+  `rec[probe]` now return a `pulsim.Signal` where `res.v` already did
+  (trbdf2, the exact engine: stored times not uniform); values are
+  unchanged and `np.asarray(...)` is the plain array. Their `.mean()` /
+  `.std()` now emit `pulsim.GridWarning` (an unweighted sample mean is
+  not the time average there; use `.avg()` / `.rms()`). `pwl` results
+  still return plain arrays.
+
 ### Fixed: the YAML chain's sensorless observers carry the Python fixes
 
 - YAML `sliding_mode_observer` (C++ adapter): the angle output was about

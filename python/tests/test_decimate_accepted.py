@@ -108,6 +108,23 @@ def test_fixed_grid_decimate_is_store_every():
     assert len(a.times) < 0.2 * (_T_END / (T / 200))
 
 
+def test_fixed_grid_store_every_rows_are_the_full_runs_rows():
+    # 8.4: store_every on the fixed engine keeps grid rows 0, n, 2n, ... of
+    # the run that stores every row, bit for bit (states and modes)
+    b, pwm, T = _boost(0.7, 500.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        full = p.simulate(b, _T_END, dt=T / 200, switch_fn=pwm, engine="pwl")
+        dec = p.simulate(b, _T_END, dt=T / 200, switch_fn=pwm, engine="pwl", store_every=7)
+    tf, td = np.asarray(full.times), np.asarray(dec.times)
+    idx = np.searchsorted(tf, td)
+    assert (tf[idx] == td).all()
+    every7 = set(range(0, tf.size, 7))
+    assert every7 <= set(idx.tolist()) <= every7 | {tf.size - 1}
+    assert np.asarray(dec.states).tobytes() == np.asarray(full.states)[idx].tobytes()
+    assert np.array_equal(np.asarray(dec.switch_states), np.asarray(full.switch_states)[idx])
+
+
 def test_decimate_option_checks():
     b, pwm, _ = _boost(0.7, 500.0)
     with pytest.raises(TypeError, match="Decimate"):

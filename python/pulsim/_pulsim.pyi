@@ -745,7 +745,8 @@ class SimulationResult:
         """
         ``res["v(out)"]``, ``res["i(L1)"]``, ``res["i(R1.to)"]``,
         ``res["p(D1)"]``, ``res["S1.on"]``, ``res["X1.q"]``: one probe at every
-        stored sample (a NumPy array, see ``docs/probes.md``).
+        stored sample (a NumPy array, see ``docs/probes.md``; a ``pulsim.Signal``
+        when the stored times are not uniform, as ``res.v``).
         """
         ...
     def p(self, name: str) -> numpy.ndarray[typing.Any, numpy.dtype[numpy.float64]]:
@@ -4571,6 +4572,10 @@ class Simulation:
         ...
     def set_loop_feed(self, feed: typing.Any) -> None:
         ...
+    def set_output_land_times(self, times: collections.abc.Sequence[float]) -> None:
+        """
+        trbdf2: instants each run ends a step on (strictly increasing; a recorder's keep='times' with land=True).
+        """
     def set_source_term(self, b_extra_fn: typing.Any) -> None:
         ...
     def set_step_observer(self, step_observer: typing.Any) -> None:

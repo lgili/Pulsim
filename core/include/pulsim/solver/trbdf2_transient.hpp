@@ -197,6 +197,11 @@ struct TrBdf2Options {
     /// With observer_origins: each source's first unfired index from the
     /// snapshot (`tick_next_k`), empty = recompute from t_start.
     std::vector<std::uint64_t> observer_next_k;
+    /// Output samples to land on (add-probes-and-recorders 8.2, a recorder's
+    /// `Times` with land = true), strictly increasing: each one inside the
+    /// run ends a step (the tick landing rule), with no restart and no
+    /// gate re-sample, so the state there is solved, not interpolated.
+    std::vector<Real> output_land_times;
     /// Newton settings, used only when the circuit has nonlinear
     /// devices. Same knobs and defaults as the fixed engine. The
     /// tolerances are absolute; loosening them is not a fix for an
@@ -1826,6 +1831,16 @@ inline SimulationResult run_transient_trbdf2(
     // h_min: a tick the previous run left out at its t_end (fire_due_ticks
     // stops at t_end - h_min) is a resumed run's first
     queue.start(opts.t_start, opts.t_end, h_min);
+    std::size_t out_k = 0;   // the next output landing (opts.output_land_times)
+    const bool has_out_samples = !opts.output_land_times.empty();
+    // The earlier of the next output sample after t_now and a tick that is
+    // still ahead (a tick at or before t_now cannot land).
+    auto next_out_sample = [&](Real t_now, Real t_tick) PULSIM_STEP_DRIVER {
+        const auto& ot = opts.output_land_times;
+        while (out_k < ot.size() && !(ot[out_k] > t_now + Real{0.5} * h_min)) ++out_k;
+        const Real t_out = out_k < ot.size() ? ot[out_k] : std::numeric_limits<Real>::infinity();
+        return t_tick > t_now && !(t_out < t_tick) ? t_tick : t_out;
+    };
     TrBdf2Stats local_stats;
     TrBdf2Stats& st = stats_out ? *stats_out : local_stats;
     const pwl::CacheMetrics cache_m0 = cache.metrics();
@@ -3407,8 +3422,12 @@ inline SimulationResult run_transient_trbdf2(
                 t_land = at - t < h_min ? std::numeric_limits<Real>::quiet_NaN() : at;
                 return true;
             };
-            const Real t_next_tick =
-                queue.next_of(events::Kind::ControlTick);
+            // The next instant that ends the step only: a control tick or an
+            // output sample to land on (8.2), whichever is first. Merged into
+            // one value so a run without output samples pays one flag test
+            // (a second `lands` site here cost +0.26 % per step on every run).
+            Real t_next_tick = queue.next_of(events::Kind::ControlTick);
+            if (has_out_samples) [[unlikely]] t_next_tick = next_out_sample(t, t_next_tick);
             lands(t_next_tick);
             // ---- source-breakpoint landing ----
             landed_on_bp = false;

@@ -178,3 +178,36 @@ def test_a_branch_form_diode_read_through_res_i_is_released(eng):
     assert np.isfinite(np.asarray(res.i("D1"))).all()
     del res
     assert alive() == n0
+
+
+@pytest.mark.parametrize("eng", ["pwl", "trbdf2"])
+def test_res_i_p_getitem_and_recorder_values_are_signals_too(eng):
+    """9.1: every per-sample reader returns what res.v does on the same
+    result: a Signal (carrying res.times) on a non-uniform grid, a plain
+    array on a uniform one; values unchanged. The result is still freed."""
+    import gc
+    import weakref
+
+    b, fn = _buck()
+    kw = dict(engine=eng, switch_fn=fn, **({"dt": 1e-7} if eng == "pwl" else {}))
+    res = p.simulate(b, t_end=2e-4, recorders=[p.Recorder("r", ["v(vout)", "i(L)"])], **kw)
+    kind = type(res.v("vout"))
+    assert kind is (np.ndarray if eng == "pwl" else Signal)
+    rec = res.recorded["r"]
+    reads = [res.i("L"), res.i("D1"), res.i("RL"), res.p("RL"), res["v(vout)"],
+             res["i(L)"], rec["v(vout)"], rec["i(L)"]]
+    for x in reads:
+        assert type(x) is kind
+    if kind is Signal:
+        for x in reads[:6]:
+            assert np.array_equal(x.t, res.times)
+        assert np.array_equal(reads[6].t, rec.times)
+        with pytest.warns(GridWarning):
+            reads[0].mean()
+    # the values are the plain readings
+    assert np.array_equal(np.asarray(res["v(vout)"]), np.asarray(res.v("vout")))
+    assert np.array_equal(np.asarray(rec["v(vout)"]), rec.values["v(vout)"])
+    ref = weakref.ref(res)
+    del res, rec, reads, x
+    gc.collect()
+    assert ref() is None

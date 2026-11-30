@@ -198,6 +198,8 @@ class GraphState:
                 "in separate processes, or give the block a capturable "
                 "state.")
         _cxx(obs).restore_state(self.cxx_state)
+        if why != "resume":   # a sweep point is a fresh run from its start
+            _cxx(obs).drop_horizon_state()
         for kind, _name, obj, saved in self.parts:
             _restore_part(kind, obj, saved)
 
