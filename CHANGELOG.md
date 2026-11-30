@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added: an output grid on the exact engine (`dt_out=`)
+
+- `simulate(..., engine='exact', dt_out=...)` stores rows at the run's start, every `t_start + k*dt_out` before `t_end`, and `t_end`, each read from the exact flow from the start of the step that holds it (add-exact-propagator-strategy 17.1, design D15). The rows are output only: the steps, events, ticks and states are those of the run without `dt_out`. A step end within rounding of a grid instant is that row; an event there stores its left limit (right limit in `res.right_limit_states`). Refused by name with `output_rtol`, `store_every`, `integrator='fixed'`, `resume_from`, sensitivities, a numeric segment, a circuit routed to another integrator than the event-driven one, and on `pwl` / `trbdf2`. Without `dt_out` nothing changes (bit-identical).
+
 ### Added: probe names on a result (`res["i(L1)"]`)
 
 - A result indexed by a probe name returns that reading at every stored sample: `v(n)`, `v(a,b)`, `i(dev)`, `i(dev.from)` / `i(dev.to)`, `p(dev)`, `sw.on` (the stamped mode) and `dev.channel` (a recorded device trace). The kernel resolves the name (`record::ProbeSet`, bound as `probe_compile`) onto the reading it already has; `res.i` of the inductor, transformer windings, voltage-source family, resistor, PWL switch / diode, current sources, VCCS, CCCS and gyrator now goes through it, bit-identical to before. An unknown name raises `NetlistError` with the nearest valid names; a capacitor's current or power without `record_currents=` raises `UnsupportedError` naming the declaration. See `docs/probes.md`.

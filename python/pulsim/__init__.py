@@ -2459,6 +2459,7 @@ def simulate(
     recorders=None,
     output_rtol: Optional[float] = None,
     record_currents: "Optional[Sequence[str]]" = None,
+    dt_out: Optional[float] = None,
 ) -> SimulationResult:
     """Build the cache and run a transient simulation.
 
@@ -2870,6 +2871,21 @@ def simulate(
         (see ``recorders``); refused by name on the other engines, with
         ``integrator='bdf2'``, sensitivities, and the non-native fallback.
 
+    dt_out
+        ``engine='exact'`` only, default ``None`` (the rows are the steps).
+        An output grid separate from the step: the stored rows are the run's
+        start, every ``t_start + k*dt_out`` before ``t_end``, and ``t_end``.
+        Each is the exact flow from the start of the step that holds it, so
+        the steps, events, ticks and states are those of the run without
+        it. A step end within rounding of a grid instant is that row; an
+        event there stores its left limit (the right limit in
+        ``res.right_limit_states``). Events between grid instants are not
+        rows (``res.events`` / recorders still see them). The event-driven
+        integrator only: refused by name with ``output_rtol``,
+        ``store_every``, ``integrator='fixed'``, a circuit routed to another
+        integrator (pass ``integrator='rk45'``), ``resume_from``,
+        sensitivities, and a numeric (non-exact) segment.
+
     Returns
     -------
     SimulationResult
@@ -2940,7 +2956,7 @@ def simulate(
             should_continue, closed_loops, live_stream, mmc_arms, on_cache,
             controller_period, resume_from, control_tick, solver, sensitivities,
             mode_selection, allow_implicit_segments, undriven, recorders, output_rtol,
-            record_currents)))
+            record_currents, dt_out)))
         res = (_step_sensitivities(plan, sensitivities)
                if sensitivities is not None
                else _finalize(_ENGINES[plan.engine](plan), plan))
@@ -3532,7 +3548,7 @@ def _plan_run(
     should_continue, closed_loops, live_stream, mmc_arms, on_cache,
     controller_period, resume_from, control_tick, solver, sensitivities,
     mode_selection, allow_implicit_segments, undriven, recorders, output_rtol,
-    record_currents,
+    record_currents, dt_out,
 ):
     """simulate()'s keywords resolved, above the engine dispatch
     (add-kernel-simulation-object Stage A): every statement here applies
@@ -3552,7 +3568,7 @@ def _plan_run(
         should_continue, closed_loops, live_stream, mmc_arms, on_cache,
         controller_period, resume_from, control_tick, solver, sensitivities,
         mode_selection, allow_implicit_segments, undriven, recorders, output_rtol,
-        record_currents))
+        record_currents, dt_out))
     # ---- LoadedCircuit (YAML) + the run window. ----
     # Above everything else, so every engine sees the same t_end / dt.
     # A YAML whose run settings did not load (no top-level
@@ -3740,7 +3756,7 @@ def _plan_run(
         "on_cache": on_cache, "sensitivities": sensitivities,
         "mode_selection": mode_selection,
         "allow_implicit_segments": allow_implicit_segments,
-        "output_rtol": output_rtol,
+        "output_rtol": output_rtol, "dt_out": dt_out,
     }
 
     # ---- Validate first — fail fast on user mistakes (DSED side). ----
@@ -3900,11 +3916,10 @@ def _plan_run(
     # tail current lost on resume when its load inductor had i0=).
     if initial_state is None and resume_from is None:
         try:
-            import numpy as _np_check
             candidate = builder.initial_state()
             # (the ndarray method: np.any's Python wrapper costs ~60
             # bytecodes per call)
-            if (_np_check.asarray(candidate) != 0.0).any():
+            if (_numpy.asarray(candidate) != 0.0).any():
                 initial_state = candidate
                 _ic_from_builder = True
         except ValueError:
@@ -4011,7 +4026,7 @@ def _plan_run(
                 output_rtol = None
         step = _planning.new(_planning.ExactStep, (
             dt, rtol, atol, dt_init, integrator, stiffness_threshold, h_bdf2,
-            sensitivities, allow_implicit_segments, output_rtol))
+            sensitivities, allow_implicit_segments, output_rtol, dt_out))
     elif engine == "trbdf2":
         # ---- v2.0 Phase 3: variable-step TR-BDF2 on the sparse
         #      MNA kernel. L-stable, LTE-controlled — no dt to
@@ -4258,6 +4273,11 @@ def _run_dsed(plan):
                     "dsed", "output_rtol",
                     "simulate(engine='exact', sensitivities=..., output_rtol=...): the "
                     "sensitivity run keeps its own grid. Drop output_rtol, or pass dt.")
+            if s.dt_out is not None:
+                raise _unsupported(
+                    "dsed", "dt_out",
+                    "simulate(engine='exact', sensitivities=..., dt_out=...): the "
+                    "sensitivity run keeps its own grid. Drop dt_out.")
             from .sensitivity import simulate_sensitivities
             if switch_fn is None and plan.undriven is not None:
                 from .sensitivity import _ConstSchedule  # an edge oracle (inf)
@@ -4302,6 +4322,7 @@ def _run_dsed(plan):
                 mode_selection=mode_selection,
                 allow_implicit_segments=bool(allow_implicit_segments),
                 output_rtol=s.output_rtol,
+                dt_out=s.dt_out,
                 ticks=[(f, p, o) for (f, p), o in zip(
                     _plan.ticks, _plan.tick_offsets or [0.0] * len(_plan.ticks))],
                 resume_from=i.resume_from,
@@ -5779,6 +5800,7 @@ def __getattr__(name: str):
 
 
 import sys as _sys  # noqa: E402
+import numpy as _numpy  # noqa: E402  (module-level: an import in _plan_run costs 4 bytecodes a call)
 import types as _types  # noqa: E402
 
 

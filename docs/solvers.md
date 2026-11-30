@@ -262,6 +262,26 @@ included, are checked byte for byte against stored baselines
 - `openspec/changes/add-adaptive-runge-kutta-solvers/` — proposal +
   design + delta spec.
 
+## The exact engine's output grid (`dt_out`)
+
+With `engine='exact'` the stored rows are, by default, the exact steps' ends
+(`dt` is the step cap; without it 10 µs). `dt_out` stores a grid separate from
+the step: the run's start, every `t_start + k*dt_out` before `t_end`, and
+`t_end`. Each row is the exact flow `x(t_k) = e^{A(t_k - t_s)} x(t_s)` from the
+start `t_s` of the step that holds `t_k` (the same propagator as the step; with
+sine sources the augmented one). It is not a step: the steps, the event
+instants and count, the control ticks and every state are those of the run
+without `dt_out` (`python/tests/test_exact_output_samples.py`: a DCM buck at
+`dt_out = T/7` has the same events and its rows equal runs that end at those
+instants to round-off). A step end within rounding of a grid instant is that
+row, at the step end's own time; an event there stores its left limit, the
+right limit in `res.right_limit_states`. Events between grid instants are not
+rows (`res.event_times`, the recorders and the loss port still see them). It
+composes with `dt` (the step cap) and with ticks; it is refused by name with
+`output_rtol` or `store_every` (each chooses the rows), `integrator='fixed'`,
+`resume_from`, sensitivities, a numeric segment, and a circuit that runs on
+another integrator than the event-driven one (pass `integrator='rk45'`).
+
 ## The exact engine's output rule (`output_rtol`)
 
 !!! warning "A plain trapezoid over the stored rows reads a jump as a ramp"

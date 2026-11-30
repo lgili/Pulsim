@@ -71,7 +71,7 @@ struct OptionSpec {
 /// the order refusals are listed in). Python reads it through
 /// `pulsim._pulsim.run_option_table()`; a test asserts its names equal
 /// simulate()'s parameters.
-inline constexpr std::array<OptionSpec, 54> kRunOptionTable{{
+inline constexpr std::array<OptionSpec, 55> kRunOptionTable{{
     {"engine", kEvery, Unset::Always, "'auto'", ""},
     {"rtol", kTrBdf2 | kExact, Unset::None, "1e-5 (trbdf2), 1e-6 (exact)",
      "rtol bounds a variable step's error estimate; a fixed step has none"},
@@ -177,6 +177,9 @@ inline constexpr std::array<OptionSpec, 54> kRunOptionTable{{
     // above the dispatch (pulsim._recorders); a resume_from continues the
     // record from the snapshot's recorder state (task 0b.7).
     {"recorders", kEvery, Unset::Always, "None", ""},
+    // add-exact-propagator-strategy 17.1: rows on a grid read from the exact flow
+    {"dt_out", kExact, Unset::None, "None (the steps are the rows)",
+     "dt_out is the exact engine's output grid, read from its exact flow"},
     // probes 6.1: the committed companion current of named capacitors
     {"record_currents", kPwl | kTrBdf2, Unset::None, "None",
      "record_currents reads the companion history of the fixed / variable-"

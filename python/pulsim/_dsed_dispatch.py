@@ -891,6 +891,20 @@ def _trust_no_edge(dt, rec, feed_slot, n_diodes) -> bool:
             and (rec._LOOP_PLAN.get() is None or feed_slot.feed is not None))
 
 
+def _check_dt_out(dt_out, output_rtol, store_every, fixed_step, resume_from) -> None:
+    """17.1: dt_out's value, and the options that choose the rows themselves."""
+    if isinstance(dt_out, bool) or not 0.0 < float(dt_out) < float("inf"):
+        raise _options_error("dt_out", f"simulate(dt_out={dt_out!r}): must be > 0 and finite")
+    why = ("output_rtol", "both choose the stored rows") if output_rtol else \
+        ("store_every", "both choose the stored rows") if (store_every or 1) != 1 else \
+        ("integrator", "integrator='fixed' stores its own grid k*dt") if fixed_step else \
+        ("resume_from", "a snapshot does not carry the grid") if resume_from is not None else None
+    if why:
+        raise unsupported(
+            "dsed", "dt_out", message=
+            f"simulate(engine='exact', dt_out=..., {why[0]}=...): {why[1]}. Drop one of them.")
+
+
 def run_dsed_from_builder(
     *,
     builder: Any,                          # pulsim.CircuitBuilder
@@ -918,8 +932,19 @@ def run_dsed_from_builder(
     tick_next_k: Optional[Any] = None,
     undriven: Optional[str] = None,
     mode_auto: Optional[dict] = None,
+    dt_out: Optional[float] = None,
 ):
     """Run a PED simulation from a :class:`pulsim.CircuitBuilder`.
+
+    ``dt_out`` (add-exact-propagator-strategy 17.1, D15): the stored rows are
+    the run's start, every ``t_start + k*dt_out`` (each the exact flow from
+    the start of the step that holds it) and ``t_end``; a step end within
+    rounding of a grid instant is that row (an event there: its left limit,
+    the right limit in ``right_limit_states``). Output only: the steps, the
+    events, the ticks and the state are those of the run without it. The
+    event-driven integrator's exact steps only; refused by name with
+    ``output_rtol``, ``store_every``, ``integrator='fixed'``, a route other
+    than the event-driven integrator, ``resume_from`` and a numeric segment.
 
     ``resume_from`` (a ``SolverSnapshot``): continue at its committed
     instant on the run's own clock (``t_end`` absolute). A snapshot of this
@@ -1060,6 +1085,8 @@ def run_dsed_from_builder(
                 "output-grid rule cuts the event-driven integrator's exact steps. "
                 "Drop integrator='bdf2', or drop output_rtol.")
         integrator = "rk45"
+    if dt_out is not None:
+        _check_dt_out(dt_out, output_rtol, store_every, fixed_step, resume_from)
     if resume_from is not None:
         if initial_state is not None:
             raise unsupported(
@@ -1127,6 +1154,13 @@ def run_dsed_from_builder(
         t_start=t_start, switch_fn=switch_fn,
         initial_state=initial_state, progress=progress,
     )
+    if dt_out is not None and opts.integrator != "rk45":
+        raise unsupported(
+            "dsed", "dt_out", message=
+            f"simulate(engine='exact', dt_out=...): this circuit runs on the "
+            f"integrator={opts.integrator!r} route, and the output grid reads the "
+            "event-driven integrator's exact flow (re-routing would change the run "
+            "the grid samples). Pass integrator='rk45', or drop dt_out.")
 
     # ---- Stage 1: build the cache + adapter ---------------------------
     try:
@@ -1383,6 +1417,7 @@ def run_dsed_from_builder(
                     loop_feed=feed_slot.feed,
                     t_offset=float(opts.t_start or 0.0) if resume_from is None else 0.0,
                     **({"fixed_step": True} if fixed_step else {}),
+                    **({"dt_out": float(dt_out)} if dt_out is not None else {}),
                     **shadow_kw,
                     **({"output_rtol": float(output_rtol), "output_budget": int(OUTPUT_BUDGET)}
                        if output_rtol else {}),
@@ -1477,6 +1512,12 @@ def run_dsed_from_builder(
             "simulate(engine='dsed'): control ticks run on the native adapter "
             "only, which is not available for this circuit. Use engine='pwl' "
             "or 'trbdf2'.")
+    if dt_out is not None:
+        raise unsupported(
+            "dsed", "dt_out", message=
+            "simulate(engine='exact', dt_out=...): the output grid runs on the "
+            "native adapter only, which is not available for this circuit. "
+            "Drop dt_out.")
     if output_rtol:
         raise unsupported(
             "dsed", "output_rtol", message=

@@ -594,6 +594,8 @@ public:
         ped_push_sample(result, t, x, system_.current_mask(),
                         landed ? m_left : system_.current_mask(),
                         landed ? &x_left : nullptr);
+        out_t0_ = t;   // 17.1: row 0 is the grid's first instant
+        out_k_ = 1;
         // Stamped-mask bookkeeping for the step being taken (see
         // PEDResult::step_masks). Captured after the zero-length
         // gate-edge branch, which fires without storing a sample.
@@ -710,6 +712,8 @@ public:
                         evt = locate_event_exact_(t, x, h_ex, x_new_,
                                                   result);
                     }
+                    if (dt_out_ > Real{0}) [[unlikely]]
+                        output_grid_inside_(t, x, evt ? evt->t_event : t + h_ex, mask_before, result);
                     // the output rule's samples inside the step, read from its start
                     // (the step itself is the rule-free one: F-6-7). F-X-4: the step's
                     // start may be a deferred end (output_pend_): when the chord from the
@@ -827,7 +831,7 @@ public:
                     // sample covers is not stored (stored later only if a chord needs it)
                     if (out_defer && out_transparent && !kicked && t < t_end && !near_time(t, t_end)) {
                         output_pend_ = true;
-                    } else if (step_idx % store_every_ == 0) {
+                    } else if (dt_out_ > Real{0} ? output_grid_row_(t) : step_idx % store_every_ == 0) {
                         output_pend_ = false;
                         ped_push_sample(result, t, x,
                                         system_.current_mask(), step_mask,
@@ -841,6 +845,7 @@ public:
                 }
             }
 
+            if (dt_out_ > Real{0}) [[unlikely]] output_grid_refuse_numeric_(t);
             if (output_pend_) output_flush_(t, x, result);   // a numeric step stores its own ends
             output_jump_ = false;
             // 3. Snapshot k1 BEFORE step (needed for Hermite backtrack
@@ -1171,6 +1176,15 @@ public:
     /// cache; an event between grid points is located as before and the
     /// rest of the cell is an exact (modal) sub-step to the next grid point.
     void set_fixed_step(bool on) noexcept { fixed_step_ = on; }
+    /// add-exact-propagator-strategy 17.1 (D15): an output grid separate from the
+    /// step. The stored rows are the run's start, every t0 + k·dt_out (each read
+    /// from its exact step's start: the flow, not a step), and the run's end; a
+    /// step end within rounding of a grid instant is that row (an event there
+    /// stores its left limit with the right limit beside it, as every event
+    /// row). Output only: no step, event, tick or state changes. 0 = off (every
+    /// step end is a row, as before). The exact steps only: a numeric segment
+    /// is refused by name.
+    void set_output_grid(Real dt_out) noexcept { dt_out_ = dt_out; }
     /// An oracle's infinite next edge is "no edge": no dt_max/10 poll (edge_oracle_knows).
     void set_trust_no_edge(bool on) noexcept { trust_no_edge_ = on; }
     void set_settle_round_cap(int n) noexcept { settle_round_cap_ = n < 1 ? 1 : n; }
@@ -3985,6 +3999,44 @@ private:
     }
 
     Vector output_x_;   // push_output_samples_: the sample being read
+    // 17.1: the output grid (dt_out_ = 0: off); the next instant is out_t0_ + out_k_·dt_out_
+    Real dt_out_ = Real{0};
+    Real out_t0_ = Real{0};
+    std::uint64_t out_k_ = 0;
+    [[nodiscard]] Real out_next_() const noexcept {
+        return out_t0_ + static_cast<Real>(out_k_) * dt_out_;
+    }
+    /// The grid instants strictly inside the exact step (t, t1) (one within
+    /// rounding of t1 is that end's row), each the flow from the step's start.
+    PULSIM_HOOKS_NOINLINE void output_grid_inside_(Real t, const Vector& x, Real t1,
+                                                   const MaskT& m, PEDResult<MaskT>& result)
+        requires HasExactStep<System> {
+        for (Real g = out_next_(); g < t1 && !near_time(g, t1); g = out_next_()) {
+            if (g > t && !near_time(g, t)) {
+                advance_(t, x, g - t, output_x_);
+                ped_push_sample(result, g, output_x_, m, m, nullptr);
+            }
+            ++out_k_;
+        }
+    }
+    /// A step end at t is a row when a grid instant is within rounding of it.
+    [[nodiscard]] bool output_grid_row_(Real t) noexcept {
+        bool row = false;
+        for (Real g = out_next_(); g <= t || near_time(g, t); g = out_next_()) {
+            row = true;
+            ++out_k_;
+        }
+        return row;
+    }
+    [[noreturn]] PULSIM_HOOKS_NOINLINE void output_grid_refuse_numeric_(Real t) const {
+        char tb[32];
+        std::snprintf(tb, sizeof tb, "%.9e", t);
+        throw UnsupportedError(
+            "dsed", "dt_out", "", "",
+            std::string{"engine='exact', dt_out=...: at t = "} + tb + " s this segment is "
+            "integrated numerically (no exact step), and the output grid reads the exact "
+            "flow only. Drop dt_out (the rows are then the steps), or make the segment exact.");
+    }
     bool output_certified_ = false;   // output_step_: the bound decided its step
     bool output_pend_ = false;   // the current step start is an end not stored (F-X-4)
     bool output_jump_ = false;   // the last stored sample is an event's left limit (F-X-7)
