@@ -404,7 +404,8 @@ def test_bridge1_vf07_events_agree_across_dt_within_the_band_window():
         t = np.asarray(r.times)
         i = int(np.searchsorted(t, 15.2e-3))              # inside the D2-alone mode
         t_star, gdot = _bridge1_turn_off_oracle(t[i], r.v("p")[i] - r.v("n")[i])
-        # bound on B at this event: 16 eps of the node scale (Vpk + 2 V_f), > the measured 6.0 eps*Vpk
+        # test margin, not an engine constant: 16 eps of the node scale (Vpk + 2 V_f), 2.7x the
+        # measured B = 6.0 eps*Vpk; no window here can see a one-step miss (B/|g'| = 25 us > dt)
         window = 16 * np.finfo(float).eps * (100.0 + 1.4) / gdot
         assert abs(ev[5][0] - t_star) <= window, (dt, ev[5][0], t_star, window)
         times[dt] = ev
