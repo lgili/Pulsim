@@ -321,3 +321,62 @@ def test_stored_charge_row_zero_of_a_resumed_run(kind, engine):
     # KCL through the sense resistor at the seam row too
     i_rs = float(np.asarray(r.i("Rs"), float)[0])
     assert abs(float(np.asarray(r.i("X"), float)[0]) - i_rs) < 1e-6 * scale
+
+
+def _composite(**kw):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 20.0)
+    b.add_resistor("RL", "in", "x", 5.0)
+    b.add_resistor("Rs", "x", "d", RS)
+    b.add_pwm_voltage_source("Vg", "g", "gnd", 10.0, 0.0, 2e5, 0.5)
+    kw.setdefault("C_gd", 1e-9)
+    kw.setdefault("C_ds", 2e-9)
+    b.add_power_mosfet("M", "d", "gnd", "g", K=5.0, V_T=3.0, C_gs=1e-9, R_g=2.0, **kw)
+    return b
+
+
+_COMPOSITES = {
+    "linear": {}, "r_d": {"R_d": 0.05}, "shockley_body": {"body_diode": {"model": "shockley"}},
+    "lauritzen_body": {"body_diode": {"model": "lauritzen"}},
+    "nonlinear_cds": {"C_ds": p.ChargeLaw.junction(2e-9, 20.0, 0.5)},
+}
+
+
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
+@pytest.mark.parametrize("case", list(_COMPOSITES))
+def test_power_mosfet_composite_drain_current(case, engine):
+    """9.2: the composite's res.i is its drain-pin current, KCL over its parts
+    at the internal drain (channel + C_ds - C_gd - body), or R_d's current;
+    record_currents=['M'] declares its linear C_gd / C_ds. Against the 1 mOhm
+    sense resistor in series with the drain pin (1e-12 V is 1e-9 A)."""
+    b = _composite(**_COMPOSITES[case])
+    kw = {"dt": 2e-9} if engine == "pwl" else {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 1e-5, engine=engine, record_currents=["M"], **kw)
+    i_ref = np.asarray(r.i("Rs"), float)
+    scale = float(np.abs(i_ref).max())
+    assert scale > 1.0, "the device must conduct (control)"
+    i_m = np.asarray(r.i("M"), float)
+    np.testing.assert_allclose(i_m, i_ref, rtol=0, atol=1e-6 * scale)
+    if case == "r_d":   # the sum of the parts is R_d's current too
+        parts = (np.asarray(p._pulsim.static_device_readings(
+            b.graph, b.pool, np.asarray(r.states, float), b.branch_index_of("M"))[0])
+            + r.i("M.cds") - r.i("M.cgd"))
+        # KCL at d' holds to the Newton residual of the row (measured 2.2e-8 of
+        # the peak at one trbdf2 row, 7e-12 elsewhere): the sense tests' bound
+        np.testing.assert_allclose(parts, i_m, rtol=0, atol=1e-6 * scale)
+    e = [d for d in p.device_loss_summary(b, r) if d["name"] == "M"]
+    assert len(e) == 1 and r.power("M") == pytest.approx(e[0]["P_avg"], rel=1e-12)
+    assert e[0]["P_avg"] > 0
+
+
+def test_power_mosfet_composite_needs_its_capacitors_declared():
+    b = _composite()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 2e-6, dt=2e-9, engine="pwl")
+    with pytest.raises(p.UnsupportedError, match=r"record_currents=\['M'\]"):
+        r.i("M")
+    with pytest.warns(UserWarning, match="left out"):
+        assert [d for d in p.device_loss_summary(b, r) if d["name"] == "M"] == []

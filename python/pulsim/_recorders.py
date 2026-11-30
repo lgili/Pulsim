@@ -1039,15 +1039,21 @@ def simulate_recording_currents(simulate: Callable[..., Any], kw: dict, names) -
     reads them: no cost without); a route that attaches no trace refuses."""
     from ._refusal import unsupported
     names = [names] if isinstance(names, str) else [str(n) for n in names]
-    if not names:   # asks for nothing
-        kw["record_currents"] = None
-        return _run_at_user_frame(simulate, kw)
     caller = getattr(kw.get("builder"), "builder", kw.get("builder"))
     if hasattr(caller, "_resolve_alias"):
         for j, n in enumerate(names):
             a = caller._resolve_alias(n)
             if a is not None and a[0] == "branch":
                 names[j] = a[1]
+    if hasattr(caller, "components"):
+        # a power_mosfet composite's name declares its linear C_gd / C_ds
+        kinds = {d.get("name"): d.get("kind") for d in caller.components()}
+        names = [m for n in names for m in (
+            [f"{n}{s}" for s in (".cgd", ".cds") if kinds.get(f"{n}{s}") == "capacitor"]
+            if kinds.get(n) == "power_mosfet" else [n])]
+    if not names:   # asks for nothing (or a composite without linear capacitors)
+        kw["record_currents"] = None
+        return _run_at_user_frame(simulate, kw)
     prev = _pulsim._XdevTrace._swap_record_currents(names)
     try:
         res = _run_at_user_frame(simulate, kw)

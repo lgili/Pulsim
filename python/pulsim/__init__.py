@@ -1222,10 +1222,11 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
     currents and power at every stored row (``engine='pwl'`` / ``'trbdf2'``,
     also ``res.device_output(name, 'i(from)' | 'power')``); row 0 reads the
     histories seeded from the start state, or on a resumed run the
-    histories loaded from the snapshot. Not yet supported: the
-    ``power_mosfet`` composite (without ``fq_device``), which raises
-    :class:`NotImplementedError` with the recipe that works: a small
-    series resistor (1 mOhm) whose ``res.i()`` is the device current.
+    histories loaded from the snapshot. The ``power_mosfet`` composite
+    (without ``fq_device``) reads its drain-pin current: ``R_d``'s current
+    when ``R_d > 0``, else the sum of its parts at the internal drain
+    (channel + ``C_ds`` − ``C_gd`` − body diode), whose linear ``C_gd`` /
+    ``C_ds`` need ``record_currents=[name]`` (refused without).
 
     Sign convention. Current is positive flowing from the ``from``
     terminal to the ``to`` terminal of the ``add_*`` call (matches
@@ -1499,6 +1500,34 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
         if rd is not None:
             return _finalize(_np.asarray(rd[0], dtype=float))
 
+    # ------ power_mosfet composite: the drain-pin current (9.2) ---------
+    # KCL at the internal drain d': channel + C_ds - C_gd - body diode, each
+    # its kernel reading; with R_d > 0 the whole drain current is R_d's.
+    if kind == "power_mosfet":
+        sub = {d.get("name"): d.get("kind") for d in builder.components()}
+        if sub.get(f"{name}.rd") == "resistor":
+            return self.i(f"{name}.rd", t)
+        parts = [(f"{name}.cds", 1.0), (f"{name}.cgd", -1.0), (f"{name}_body", -1.0)]
+        xtr = getattr(self, "_xdev_trace", None)
+        lin = [n for n, _ in parts if sub.get(n) == "capacitor"
+               and (xtr is None or n not in xtr.names())]
+        if lin:   # a NotImplementedError too: it raised that before (9.2)
+            from ._refusal import _UnsupportedNotImplemented, unsupported
+            raise unsupported(
+                "", "record_currents",
+                f"result.i({name!r}): the drain current of this power_mosfet "
+                f"(R_d = 0) includes its linear {', '.join(lin)}, whose current "
+                f"is recorded only when the run declares it: "
+                f"simulate(..., record_currents=[{name!r}]) on engine='pwl' or "
+                f"'trbdf2' (naming the device declares its capacitors)",
+                device=name, kind="power_mosfet", cls=_UnsupportedNotImplemented)
+        col = _np.asarray(_kmod.static_device_readings(
+            builder.graph, builder.pool, states, int(b_id))[0], dtype=float)
+        for n, sgn in parts:
+            if n in sub:
+                col = col + sgn * _np.asarray(self.i(n), dtype=float)
+        return _finalize(col)
+
     # ------ stored-charge kinds: the kernel's per-row table (9.1) ------
     # A nonlinear capacitor (f + the committed dq/dt), a Lauritzen diode and
     # an IGBT with a tail (their law at the committed charge, which the
@@ -1519,8 +1548,8 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
         f"sine / pulse / pwl), vccs, cccs, ccvs, gyrator, "
         f"diode, shockley_diode, switch, saturable_inductor, "
         f"nonlinear_diode, mosfet_level1, igbt_level1, excess_loss, "
-        f"and on engine='pwl' / 'trbdf2' lauritzen_diode and "
-        f"nonlinear_capacitor. To measure this device's "
+        f"and on engine='pwl' / 'trbdf2' lauritzen_diode, "
+        f"nonlinear_capacitor and power_mosfet. To measure this device's "
         f"current, put a small resistor in series with it (1 mOhm) "
         f"and read `res.i(<that resistor>)`; its loss is then the "
         f"time average of v_device * i over a window "

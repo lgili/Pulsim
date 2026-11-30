@@ -49,7 +49,7 @@ from .loss_tables import (
     as_loss_table as _as_loss_table,
     resolve_tj as _resolve_tj,
 )
-from . import _diode_state
+from . import _diode_state, _refusal
 from . import _result_views as _views
 from ._result_views import time_weighted_rms as _time_weighted_rms
 from . import magnetic as _magnetic
@@ -2491,7 +2491,7 @@ def device_loss_summary(
             continue
 
         xtr = getattr(result, "_xdev_trace", None)
-        fq_mos = kind == "power_mosfet" and desc.get("params", {}).get("fq_device")
+        fq_mos = kind == "power_mosfet"   # the f/q device or (9.2) the composite
         if fq_mos or (kind in ("lauritzen_diode", "nonlinear_capacitor", "igbt_level1")
                       and xtr is not None and name in xtr.names()):
             # add-power-mosfet-datasheet-device 5.3 (fq_device only): v_DS · i_D across the
@@ -2508,7 +2508,12 @@ def device_loss_summary(
                 nodes = (builder.node_id_of(pins[0]), builder.node_id_of(pins[1]))
             else:
                 nodes = tuple(desc.get("nodes", (None, None)))[:2]
-            i_full = np.asarray(result.i(name), float)
+            try:
+                i_full = np.asarray(result.i(name), float)
+            except _refusal.UnsupportedError as exc:   # a composite's undeclared linear C_gd / C_ds
+                warnings.warn(f"device_loss_summary: {name!r} (power_mosfet) is left "
+                              f"out: {exc}", UserWarning, stacklevel=2)
+                continue
             if i_full.shape[0] == states.shape[0] + 1:   # solved_part dropped row 0
                 i_full = i_full[1:]
             if i_full.shape[0] != states.shape[0]:
