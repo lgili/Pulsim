@@ -733,11 +733,15 @@ public:
     /// an attempt that was not committed, a final sliver: the snapshot must
     /// hold the committed slots, which a resume corrects again).
     void retract(pwl::HistoryState& hist) {
+        retracted(hist);
         for (auto& s : shares_) {
-            for (auto& m : s.members) {
-                hist.add_to_i_prev(m.entry, -m.applied);
-                m.applied = 0;
-            }
+            for (auto& m : s.members) m.applied = 0;
+        }
+    }
+    /// `hist` (a copy of the history) without this attempt's share.
+    void retracted(pwl::HistoryState& hist) const {
+        for (const auto& s : shares_) {
+            for (const auto& m : s.members) hist.add_to_i_prev(m.entry, -m.applied);
         }
     }
 

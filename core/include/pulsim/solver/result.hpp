@@ -348,6 +348,12 @@ public:
     /// pre-edge solve, the slots the post-edge ones. The fixed engine
     /// refuses to resume from it (it rings and fails at the next edge).
     bool post_edge_derivatives = false;
+    /// With post_edge_derivatives: the device state before the slots moved
+    /// (dev_state's layout), from which a resume reads its row 0, the
+    /// left-limit row at `t` (DECISIONS #68). Empty: none, or a snapshot
+    /// without it (pickle field 20's third value): row 0 then reads the
+    /// post-edge slots, as before.
+    std::vector<Real> pre_edge_dev_state;
     /// Restart steps still owed (discontinuity_restart): the rule takes
     /// the step of a discontinuity and the next two as SDIRK(2,2)
     /// steps, so a run stopped inside that window resumes it. 0 = none.

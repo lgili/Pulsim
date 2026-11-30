@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: row 0 of a `trbdf2` run resumed from a snapshot taken on a gate edge
+
+- A `trbdf2` run that ended exactly on a gate edge stored the pre-edge state with the post-edge derivative slots; a run resumed from that snapshot read its row 0 from the post-edge slots: `res.i` of a capacitor (`record_currents=`) and of a nonlinear capacitor gave -0.099 A where the unsplit run's row at that instant (the left limit) gives 0 A. The snapshot now also carries the device state from before the edge moved the slots, and row 0 is read from it (-1.9e-14 A). The resumed trajectory and every state array are unchanged. Snapshots written before this release (and their pickles) still load and resume as before.
+- Internal (add-unified-device-interface 9.2): the waveform current sources' left-limit rule at event rows now runs in the kernel (`linear_branch_currents(..., left_limits=True)`), bit-identical to the Python rule it replaces; the Shockley diode's loss-summary parameters are read from the device's own value fields (`_builder_ergonomics.shockley_params` removed).
+
 ### BREAKING: `res.i('C')` is the current the integrator committed (`record_currents=`)
 
 - A linear capacitor's `res.i(name)` is now the companion current the integrator committed at each stored row (the current the solve enforced, so KCL holds at the node with the other devices' `res.i`), recorded by the kernel's per-row table when the run names it: `simulate(..., record_currents=["C1"])` on `pwl` / `trbdf2` (refused by name on the exact engine). A run that does not name it raises `UnsupportedError` (feature `record_currents`) naming the option; `res.currents()` omits it. A run that names none attaches nothing (no per-step cost).

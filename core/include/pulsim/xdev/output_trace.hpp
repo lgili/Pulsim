@@ -27,6 +27,11 @@
 // companion current the integrator committed (`HistoryState` i_prev, the
 // current the solve enforced, so KCL holds at the row), its power v·i. Only
 // named capacitors: a run that names none reads no history per row.
+//
+// A trbdf2 snapshot taken on a gate edge holds the pre-edge x with the
+// post-edge slots; it also carries the pre-edge device state
+// (`SolverSnapshot::pre_edge_dev_state`), from which the resumed row 0 is
+// read (DECISIONS #68), as the unsplit run's left-limit row at that instant.
 
 #include "pulsim/events/step_hooks.hpp"
 #include "pulsim/pwl/device_readings.hpp"
@@ -55,11 +60,16 @@ public:
 
     void attach(events::StepHooks& h) {
         h.on_device_state([this, &h](Real t, const Vector& x, const pwl::StatefulHistories& hs) {
-            hist_ = h.run_view().history;
+            const pwl::HistoryState* lin = h.device_state_start_history();
+            hist_ = lin != nullptr ? lin : h.run_view().history;
+            if (lin != nullptr && cap_start_.empty()) {   // a snapshot on a gate edge
+                for (const Index br : caps_) cap_start_.push_back(cap_row_(br, x));
+            }
             on_state_(t, x, hs, h.device_state_row(), h.device_state_start());
         });
         if (caps_.empty()) return;
         h.on_start([this, &h](const Vector& x0, const topology::SwitchStateMask&) {
+            if (cap_start_.size() == caps_.size()) return;   // read at the resume's start
             // row 0: the history the run starts from (seeded, or the snapshot's)
             hist_ = h.run_view().history;
             cap_start_.clear();

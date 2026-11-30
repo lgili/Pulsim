@@ -284,27 +284,78 @@ def test_capacitor_current_row_zero_of_a_resumed_run(engine):
     assert r.i("C")[0] == pytest.approx(i_end, rel=1e-6)
 
 
-@pytest.mark.xfail(strict=False, reason=(
-    "DECISIONS #65/#67: a trbdf2 snapshot taken ON a gate edge holds the "
-    "pre-edge x with the post-edge rates (post_edge_derivatives); row 0 of "
-    "the resumed run reads the post-edge current (-0.099 A) against the "
-    "left-limit state (0 A). Fix: the snapshot must carry the pre-edge rates"))
-def test_capacitor_current_row_zero_of_a_resume_from_an_edge_snapshot():
+@pytest.mark.parametrize("kind", ["capacitor", "nonlinear_capacitor"])
+def test_capacitor_current_row_zero_of_a_resume_from_an_edge_snapshot(kind):
+    """DECISIONS #68: a trbdf2 snapshot taken ON a gate edge holds the
+    pre-edge x with the post-edge slots; it carries the pre-edge device
+    state too, so row 0 of the resumed run is the unsplit run's left-limit
+    row there (it read the post-edge -0.099 A against 0 before). The
+    pickled copy keeps it; a field-20 tuple without it loads as before."""
+    import pickle
     b = p.CircuitBuilder()
     b.add_voltage_source("V", "in", "gnd", 10.0)
     b.add_switch("S", "in", "a", g_on=1e3, g_off=1e-9)
     b.add_resistor("Rp", "a", "gnd", 100.0)
     b.add_resistor("Rs", "a", "x", 1.0)
-    b.add_capacitor("X", "x", "gnd", 1e-6)
+    if kind == "capacitor":
+        b.add_capacitor("X", "x", "gnd", 1e-6)
+        kw = dict(record_currents=["X"])
+    else:
+        b.add_nonlinear_capacitor("X", "x", "gnd", 1e-6, 5.0, 0.5)
+        kw = {}
     sw = p.make_pwm_switch_fn(frequency=10e3, duty=0.5,
                               switch_idx=b.switch_index_of("S"),
                               num_switches=b.graph.num_switches)
-    a = p.simulate(b, 1.5e-4, engine="trbdf2", switch_fn=sw, record_currents=["X"])
-    assert a.final_snapshot.post_edge_derivatives   # the case (control)
-    r = p.simulate(b, 3e-4, engine="trbdf2", switch_fn=sw, record_currents=["X"],
-                   t_start=float(a.times[-1]), resume_from=a.final_snapshot)
-    # KCL at the seam row with the sense resistor (both ~0 before the edge)
-    assert abs(float(r.i("X")[0]) - float(r.i("Rs")[0])) < 1e-6
+    u = p.simulate(b, 3e-4, engine="trbdf2", switch_fn=sw, **kw)
+    a = p.simulate(b, 1.5e-4, engine="trbdf2", switch_fn=sw, **kw)
+    snap = a.final_snapshot
+    assert snap.post_edge_derivatives   # the case (control)
+    te = float(a.times[-1])
+    left = float(u.i("X")[np.flatnonzero(abs(np.asarray(u.times) - te) < 1e-12)[0]])
+    assert abs(left) < 1e-9             # the unsplit run's left-limit row
+    for s in (snap, pickle.loads(pickle.dumps(snap))):
+        r = p.simulate(b, 3e-4, engine="trbdf2", switch_fn=sw, t_start=te,
+                       resume_from=s, **kw)
+        # the unsplit left limit and KCL at the seam row (both ~0 A against
+        # the 0.099 A post-edge current: 1e-9 is round-off of 10 V / 1 ohm)
+        assert abs(float(r.i("X")[0]) - left) < 1e-9
+        assert abs(float(r.i("X")[0]) - float(r.i("Rs")[0])) < 1e-9
+    state = list(snap.__getstate__())
+    assert len(state[20]) == 3          # (anchor, reason, pre-edge state)
+    state[20] = tuple(state[20][:2])    # a snapshot written before #68
+    old = type(snap).__new__(type(snap))
+    old.__setstate__(tuple(state))
+    r = p.simulate(b, 3e-4, engine="trbdf2", switch_fn=sw, t_start=te,
+                   resume_from=old, **kw)
+    assert abs(float(r.i("X")[0]) + 0.099) < 1e-3   # the post-edge slots, as before
+
+
+def test_capacitor_current_row_zero_of_a_pwl_resume_at_an_event_row():
+    """pwl: a snapshot at a row whose step a diode event split (DCM buck),
+    and one inside the restart window after it: row 0 of the resumed run
+    is the unsplit run's row there, bit for bit (event rows are on the grid)."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 24.0)
+    b.add_switch("S", "in", "sw", g_on=1e3, g_off=1e-9)
+    b.add_diode("D", "gnd", "sw", g_on=1e3, g_off=1e-9)
+    b.add_capacitor("Cs", "sw", "gnd", 2e-9)
+    b.add_inductor("L", "sw", "out", 10e-6)
+    b.add_capacitor("C", "out", "gnd", 47e-6)
+    b.add_resistor("R", "out", "gnd", 100.0)
+    sw = p.make_pwm_switch_fn(frequency=50e3, duty=0.2,
+                              switch_idx=b.switch_index_of("S"),
+                              num_switches=b.graph.num_switches)
+    kw = dict(engine="pwl", dt=3e-7, switch_fn=sw, record_currents=["C", "Cs"],
+              discontinuity_restart=True)
+    u = p.simulate(b, 2e-4, **kw)
+    m = np.asarray(u.switch_states)[:, 1]
+    k = int(np.flatnonzero(m[1:] != m[:-1])[-1]) + 1   # the last diode event row
+    for j in (k, k + 1):
+        a = p.simulate(b, float(u.times[j]), **kw)
+        r = p.simulate(b, 2e-4, t_start=float(a.times[-1]),
+                       resume_from=a.final_snapshot, **kw)
+        for n in ("C", "Cs"):
+            assert float(r.i(n)[0]) == float(u.i(n)[j])
 
 
 def test_record_currents_edges_empty_alias_nested():

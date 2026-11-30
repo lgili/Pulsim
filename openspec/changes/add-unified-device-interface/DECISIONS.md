@@ -1429,3 +1429,29 @@ moves 2.000 V → 0.73096 V. Test: `test_dc_start_stateful_seed.py`
     rectifier KCL 9.8e-9 -> 1.0e-11 A); `i_smooth` returned inductor /
     source currents (now refused first). Not changed: dsed's refusal uses
     the generic exact-engine message.
+
+68. **A snapshot on a gate edge carries the pre-edge device state (dev9d).**
+    A trbdf2 run that ends on a gate edge without a right-limit row (the
+    edge's probe reaches `t_end` or a control tick) keeps x at the pre-edge
+    solve and rewrites the slots to the probe's (`post_edge_derivatives`).
+    Row 0 of a run resumed from it read those post-edge slots: -0.099 A for
+    a linear and a nonlinear capacitor where the unsplit run's left-limit
+    row at that instant reads 0 (-4.5e-14 A). The engine now copies the
+    device state (linear companions + stateful histories, the loss
+    tracker's uncommitted share taken out, as at the run's end) just before
+    an unsampled edge moves the slots, and stores it in
+    `SolverSnapshot::pre_edge_dev_state` when the snapshot is taken before
+    any later commit (`t` unchanged). A resume reads row 0 from it (copies
+    of the histories; `StepHooks::device_state_at_start` passes the linear
+    companions); the run itself still steps from the post-edge slots, so
+    every state array is unchanged. Measured: row 0 -1.9e-14 A (linear),
+    -3.4e-14 A (nonlinear) against the unsplit left limit -4.5e-14 /
+    -1.3e-14 A. Cost: one copy per unsampled edge, none per step.
+    Format: pickle field 20 gains a third value only when the state is
+    present; a 2-value field 20 (every snapshot written before) loads with
+    it empty and resumes as before (row 0 from the post-edge slots). The
+    fixed engine still refuses such snapshots. pwl checked: snapshots at a
+    diode-event row of a DCM buck and inside the restart window after it
+    resume with row 0 equal to the unsplit row bit for bit (pwl stores
+    event rows on the grid; the sub-steps are no rows). Not covered: the
+    start probe's slots-only path (a run that ends at its own start).
