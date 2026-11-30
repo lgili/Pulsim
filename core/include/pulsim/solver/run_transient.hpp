@@ -2034,6 +2034,9 @@ inline SimulationResult run_transient(
         // jump): a crossing landed on that grid point stays a continuity
         // point (event_right_limit)
         bool rs_trig_dio = false;
+        // ... and a gate bit changed there (a switch the gate closes: its jump is the
+        // model's instant, never sub-stepped in consistent_start)
+        bool rs_trig_gate = false;
         Real be_commit_h = kGamma * opts.dt;
         // Release group B: the lines of the step under the restart rule
         // (StepLines): stage 1 of the last restart (sub)step and how its
@@ -3271,8 +3274,11 @@ inline SimulationResult run_transient(
                 // 1/(1 + γh/τ) on the dominant capacitor, z = −h/τ, amplitude J, the
                 // state's noise band. (A τ below γ²h/n leaves the impulse in the first
                 // piece: the τ → 0 limit, its error O(τ·ln τ).)
-                bool sub = false;
-                if (rs_sub.arm && !cut && !nl && !rec.devices.empty()) {
+                // (and no gate edge at t_from: a switch closing anywhere in the loop,
+                // C1 -M- D - C2, keeps the impulse whichever side the diode sits, review)
+                bool sub = false, sub_want = false;
+                if (rs_sub.arm && !cut && !nl && !rec.devices.empty() &&
+                    !(rs_trig_gate && rs_trig_t == t_from)) {
                     sub = true;
                     for (Index b = 0; b < graph.num_branches() && sub; ++b) {
                         const auto& br = graph.branch(b);
@@ -3291,13 +3297,13 @@ inline SimulationResult run_transient(
                     const Real tol = Real{1e-8} * (Real{1} + std::abs(e.v_prev) + std::abs(state(e, ip_x1))) +
                                      floor_of(e);
                     if (z < rs_sub.z && std::abs(ip_d[2 * dom]) > tol) {
-                        rs_sub.want = true;
+                        rs_sub.want = sub_want = true;
                         rs_sub.z = z;
                         rs_sub.f = ip_d[2 * dom];
                         rs_sub.tol = tol;
                     }
                 }
-                if (opts.on_impulse_error && !rs_sub.want) {
+                if (opts.on_impulse_error && !sub_want) {
                     std::string sts;
                     for (const auto& s : rec.states) sts += (sts.empty() ? "" : ", ") + s;
                     throw UnsupportedError(
@@ -5655,6 +5661,7 @@ inline SimulationResult run_transient(
             } catch (...) {
                 rs_cut.arm = false;   // the dt-retry ladder calls run_restart unarmed
                 rs_sub.arm = false;
+                rs_sub.want = false;
                 throw;
             }
             rs_cut.arm = false;
@@ -6153,6 +6160,8 @@ inline SimulationResult run_transient(
                 rs_trig_ev = stamped_known && (t_prev != opts.t_start || resume_snap != nullptr);
                 rs_trig_dio = stamped_known && !has_jump_sources && !has_b_jumps &&
                               combine_masks(mask_pre, stamped_mask, diode_owned_ungated) == stamped_mask;
+                rs_trig_gate = stamped_known &&
+                               !(combine_masks(mask_pre, stamped_mask, diode_owned_ungated) == stamped_mask);
                 // without the split a built-in source / b_extra jump inside
                 // the step is solved from t_prev: δt_loc is its offset
                 // (a stage reads it only up to t_prev + γh)

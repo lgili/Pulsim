@@ -309,8 +309,12 @@ while applying it.
   z = −(1/a − 1)/γ, a = Δ2/Δ1 of that capacitor (frozen reading; a ≤ 0 → z = −1e12),
   f = J, tol = the state's noise band. `restart_lined` discards the pass (its record, its
   rows) and `substep_run` re-takes the step; `on_impulse='error'` does not throw on that
-  pass (the pieces decide). Any switch or Newton device at the capacitor (a MOSFET and its
-  body diode) keeps the impulse: there the gate's instant is the model.
+  pass (the pieces decide; a local flag, not the shared `rs_sub.want`, which a failed
+  pass could leave set for the dt-retry ladder's unarmed re-run, review). Any switch or
+  Newton device at the capacitor (a MOSFET and its body diode) keeps the impulse, and so
+  does a step a gate edge starts (`rs_trig_gate`: a non-diode bit changed at t_from) —
+  review: C1 −M− D − C2 has only D at the dominant capacitor and was sub-stepped (63
+  pieces, no record) while C1 − D −M− C2 kept it; there the gate's instant is the model.
 - **Sizing.** substep_run follows the mode over Ze = min(|z|, ln(|J|/tol)) ≈ 18.4 time
   constants in 63 pieces (the rest one piece), so a piece is Ze·τ/63 and its window
   γ²·Ze·τ/63 = 0.025·τ < τ for every τ: no second cliff at γ²h/64 (the brief's guess of

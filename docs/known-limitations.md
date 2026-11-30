@@ -84,11 +84,11 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   piece (above 1024 pieces, `max_dt_halvings` > 10, the step keeps its ends
   only). A charge faster than γ²·dt (τ < 0.0858·dt), which the start's
   probe reads as a jump, is sub-stepped too when the capacitor's terminals
-  carry PWL diodes only (it was a `capacitor_loop` record at t = 0 with no
+  carry PWL diodes only and no gate edge starts the step (it was a `capacitor_loop` record at t = 0 with no
   turn-off: v(dt) off by 0.24 V of 20.6 V just below that τ, 0.04 V at
   τ = dt/100; now within 4e-4 V from τ = dt/5 to dt/1000, no record). A
-  switch closing onto a charged capacitor keeps its impulse, and so does
-  the rule without the split. Still open: a mode of
+  switch closing onto a charged capacitor keeps its impulse (also with a
+  diode in series), and so does the rule without the split. Still open: a mode of
   −(1 + √2) < z < 0 is not judged at all; and past the restart window the
   trapezoidal steps under-resolve the same tail (τ = 0.8·dt – 3.2·dt: the
   turn-off 0.45 – 0.15·dt early, the method's own error, converging).
