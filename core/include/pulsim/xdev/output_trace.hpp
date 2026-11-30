@@ -66,6 +66,7 @@ public:
                 for (const Index br : caps_) cap_start_.push_back(cap_row_(br, x));
             }
             on_state_(t, x, hs, h.device_state_row(), h.device_state_start());
+            if (lin != nullptr) hist_ = nullptr;   // the engine's copy dies after the call
         });
         if (caps_.empty()) return;
         h.on_start([this, &h](const Vector& x0, const topology::SwitchStateMask&) {

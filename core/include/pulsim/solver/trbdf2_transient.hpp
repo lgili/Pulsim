@@ -2221,7 +2221,10 @@ inline SimulationResult run_transient_trbdf2(
         const bool sampled = commit && t_plus < opts.t_end - h_min
             && t_plus < queue.next_of(events::Kind::ControlTick) - h_min;
         if (sampled) device_state_once(t, x);   // the left side's row, before the slots move
-        else {   // no right-limit row: a snapshot here keeps the left side's state (#68)
+        else if (t_plus >= opts.t_end - h_min) {
+            // the run ends on this edge with no right-limit row: its snapshot
+            // keeps the left side's state for a resume's row 0 (#68); at most
+            // once per run (a cancel or tick stop here reads the post-edge slots)
             pwl::HistoryState h_pre = history;
             if (lt) lt->retracted(h_pre);
             SolverSnapshot tmp;

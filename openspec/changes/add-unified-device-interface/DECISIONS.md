@@ -1446,12 +1446,20 @@ moves 2.000 V → 0.73096 V. Test: `test_dc_start_stateful_seed.py`
     companions); the run itself still steps from the post-edge slots, so
     every state array is unchanged. Measured: row 0 -1.9e-14 A (linear),
     -3.4e-14 A (nonlinear) against the unsplit left limit -4.5e-14 /
-    -1.3e-14 A. Cost: one copy per unsampled edge, none per step.
+    -1.3e-14 A; the review measured the Lauritzen diode and the tailed IGBT
+    at 1e-8 relative of the left row too. Cost: one copy at most per run
+    (only when the edge's probe reaches t_end), none per step. Not covered
+    (row 0 reads the post-edge slots, as before): a cancel or control-tick
+    stop on an unsampled edge, and the start probe's slots-only path. A
+    trbdf2 run split at a non-grid instant takes its own last adaptive step,
+    so its row 0 equals the first run's last row, not the unsplit run's row
+    there (7 % on a DCM buck's switching-node capacitor; trajectory, not
+    reading, and not changed here). An older build refuses the 3-value
+    field 20 by its count.
     Format: pickle field 20 gains a third value only when the state is
     present; a 2-value field 20 (every snapshot written before) loads with
     it empty and resumes as before (row 0 from the post-edge slots). The
     fixed engine still refuses such snapshots. pwl checked: snapshots at a
     diode-event row of a DCM buck and inside the restart window after it
     resume with row 0 equal to the unsplit row bit for bit (pwl stores
-    event rows on the grid; the sub-steps are no rows). Not covered: the
-    start probe's slots-only path (a run that ends at its own start).
+    event rows on the grid; the sub-steps are no rows).
