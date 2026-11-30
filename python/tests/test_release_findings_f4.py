@@ -399,10 +399,12 @@ def test_fy3_a_window_max_inside_one_exact_step_is_the_trajectory_peak():
     assert w["min"] == pytest.approx(0.0, abs=1e-9)        # from rest: the start
     cf = on.recorder_feed["closed_form"]
     assert cf["n_extrema_closed"] >= 1 and cf["n_extrema_ends"] == 0, cf
-    # the rule off keeps the step ends (byte-identical to the PR head), counted nowhere
+    # the rule off counts nothing; its maximum never exceeds the trajectory's peak. Without
+    # dt a diode-free run takes each step's exact extremum, so it can EQUAL the peak: the
+    # bound carries 1e-12 relative for libm (it read 1 ulp above on Linux and Windows).
     wo = {k: float(np.asarray(v)[0]) for k, v in off.recorded["r"].windows["v(c)"].items()}
     assert "n_extrema_closed" not in off.recorder_feed["closed_form"]
-    assert wo["max"] <= peak and vmin2 > 0
+    assert wo["max"] <= peak * (1 + 1e-12) and vmin2 > 0
 
 
 def test_f_r_1_the_referee_keeps_one_window_not_the_chain(monkeypatch):
