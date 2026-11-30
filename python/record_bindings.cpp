@@ -217,6 +217,18 @@ void init_module(py::module_& m) {
         .def_property_readonly("n_jumps", &rec::LoopFeed::n_jumps)
         .def_property_readonly("n_events", &rec::LoopFeed::n_events)
         .def_property_readonly("n_dropped", &rec::LoopFeed::n_dropped)
+        .def("take_right_limits", &rec::LoopFeed::take_right_limits, py::arg("reserve"),
+             "Task 3.1: also take the fixed engine's right limits (before arm()).")
+        .def("right_limits",
+             [](const rec::LoopFeed& f) {
+                 const auto& r = f.right_limit_rows();
+                 const Size n = f.n_right_limits();
+                 const Size stride = n ? r.size() / n : 0;
+                 py::array_t<Real> a({static_cast<py::ssize_t>(n), static_cast<py::ssize_t>(stride)});
+                 std::copy(r.begin(), r.end(), a.mutable_data());
+                 return a;
+             },
+             "Rows t, x_left, mask_left, x_right, mask_right (take_right_limits).")
         .def("result", [](const rec::LoopFeed& f, Size k) { return recording_dict(f.recorders().at(k)); },
              py::arg("k"));
 }
