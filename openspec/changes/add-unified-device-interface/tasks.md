@@ -55,6 +55,7 @@ machine (`-j2`, `nice`).
 - [x] 6.1 `LauritzenDiode` with `q_M` as an internal unknown appended after the existing unknowns; delete `lauritzen_diode_history.hpp` and its refresh — SKIPPED (slice 10): ported as a LOCAL condensed row, not an appended unknown (DECISIONS #28); deletion waits for 15.8 — CLOSED (2026-11-22): ported as a local condensed row (DECISIONS #28); the deletion is task 15.8
 - [x] 6.2 IGBT tail with its charge as an internal unknown; delete `igbt_tail_history.hpp` and its refresh — SKIPPED (slice 10): as 6.1 (local row, #28); deletion waits for 15.8 — CLOSED (2026-11-22): as 6.1; the deletion is task 15.8
 - [ ] 6.3 Oracle: `test_trbdf2_stateful_devices.py`, `test_trbdf2_stateful_with_diodes.py`, the tail-energy and recovery tests within their existing tolerances on pwl and trbdf2; pwl and trbdf2 agree on the double-pulse energies to 0.1 % — SKIPPED (slice 10): the existing tests run on both paths; the 0.1 % pwl/trbdf2 double-pulse claim is the release's (15.8)
+  - partial (sweep 3): `test_power_mosfet.py::test_double_pulse_engines_agree` (with and without a Lauritzen body diode) pins pwl vs trbdf2 E_on / E_off at 0.2 %, not 0.1 % (its docstring records 0.058 % / 0.079 %), and runs the default `device_path`, not `'interface'`
 - [x] 6.4 Docs: note that `res.states` gains one column per such device; name-based accessors unchanged — SKIPPED: moot under #28 (local rows add no `res.states` column) — CLOSED (2026-11-22): moot under DECISIONS #28: local rows add no `res.states` column
 
 ## 7. Port the flux family and the PMSM

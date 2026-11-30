@@ -28,7 +28,7 @@ at equal times or time-weighted measures, never sample means.
 ## 2. Extract the single solve point
 - [x] 2.1 `solver/step/stepper_core.hpp`: `StageSpec`, `StepperCore::solve_stage` (step context, history right-hand side, sources, linear or Newton dispatch)
   - Done as a free function (DECISIONS 22): `step::solve_stage` / `step::dispatch_solve` in `solver/step/stepper_core.hpp`; the history right-hand side and the sources stay the engines' (DECISIONS 7); byte-identical on every compare suite, cost within gate (DECISIONS 22a)
-- [ ] 2.2 TR-BDF2: `trap_solve`, `probe_solve`, the stage solves and the settle call `solve_stage`; fixed engine: `run_event_iteration`, the retry sub-steps and the sub-step correction call it
+- [ ] 2.2 (not doing: DECISIONS 22 / 22a — TR-BDF2's stage, record and ESDIRK solves call `dispatch_solve` with the context set at the stage start; the fixed engine's event-iteration solve is written out because its dispatch lambda (`solve_point`, over `mode_solve` and `dispatch_solve`) cost +0.8 … +1.1 % instructions per step; every direct call is tagged and checked by `test_single_solve_point.py`) TR-BDF2: `trap_solve`, `probe_solve`, the stage solves and the settle call `solve_stage`; fixed engine: `run_event_iteration`, the retry sub-steps and the sub-step correction call it
   - Partial: TR-BDF2 `trap_solve` → `solve_stage`, `solve_dispatch` → `dispatch_solve`; the stage solves keep setting their context at the stage start. Fixed engine: the event iteration's solve is written out (one Newton call, the inline linear branch), not `solve_stage` — a dispatch lambda cost +0.8 … +1.1 % instructions per step (DECISIONS 22a)
 - [x] 2.3 Test: a grep-based check that neither driver calls `cache.solve`, `cache.solve_at` or the Newton solver except through `solve_stage`
   - `python/tests/test_single_solve_point.py`: every direct call is tagged `solve-point` / `factor-reuse` / `solve-exempt` (DECISIONS 22)
@@ -98,13 +98,18 @@ at equal times or time-weighted measures, never sample means.
   - Cost gate closed (DECISIONS 18): the skeleton body is built outside the out-of-line driver and holds the loop's own phase callables (`step::IndexPhaseBody`); the clock counts the run's own step (`FixedClock::k0`). Deleting the legacy drivers alone did NOT close it (buck +1.6 %). New default vs 67fef260 on two builds per side: see DECISIONS 18 for the table; the skeleton driver costs nothing over the legacy loop inside one build. Owed before deletion (task 13): CI compile of the inline macros on GCC, Clang + libc++, MSVC
 - [ ] 8.4 Oracle: goldens bit-identical; counter gate equal; ns/step rows 1–3 not above 0.2; build time within +10 %
   - Open: goldens and counters byte-identical (DECISIONS 18, 20); cost measured as instructions per step (≤ 0.5 %), not ns/step; build time not measured
+  - partial (sweep 3): missing only the build time (+10 % budget); ns/step is replaced by instructions per accepted step by DECISIONS 26
 - [ ] 8.5 Docs: `docs/mental-model.md`, `docs/solvers.md`, `AI_GUIDE.md` engine section, CHANGELOG
   - Open: docs not written
+  - partial (sweep 3): `docs/solvers.md` "For developers: where the stepper lives" and the CHANGELOG entry exist (task 6.6); `docs/mental-model.md` and the AI guide's engine section are not updated (the change moved no user-visible behaviour)
 
 ## 9. Features on the LTE controller
 - [ ] 9.1 One PR each: `start_from_dc_op`, `strict_event_iterations`, inductor guards, `on_cache`, C blocks; each with a cross-engine agreement test at equal times
+  - partial (sweep 3): C blocks run on trbdf2 (`kRunOptionTable` `c_blocks` = pwl | trbdf2, `sim/options.hpp:199`; `test_c_block_engines.py::test_c_block_on_trbdf2_agrees_with_the_fixed_engine`); `start_from_dc_op`, `strict_event_iterations`, the two inductor guards and `on_cache` are still pwl-only and refused on trbdf2 (`sim/options.hpp:100-158`; `test_engine_conformance.py::test_fixed_step_feature_refused_by_name` covers all but `strict_event_iterations`)
 - [ ] 9.2 Structural refusals (`max_dt_halvings`, sub-step correction, observer without a cadence) raise `UnsupportedError` with the reason stated in the design
+  - partial (sweep 3): all three raise `UnsupportedError` on trbdf2 (`test_engine_conformance.py::test_fixed_step_feature_refused_by_name`; the cadence-less observer in `_trbdf2_blockers`), but with the option table's reasons ("re-solves at sub-dt against a full-dt companion", "the fixed-step commutation split", "a step_observer with no cadence …"), not D5's ("the LTE controller already retries with a smaller step", "events are localised", "no grid to ride")
 - [ ] 9.3 Recorder features on the LTE controller when `add-probes-and-recorders` has defined them
+  - partial (sweep 3): `store_every` is honoured on trbdf2 (`sim/options.hpp:119`); `progress` (pwl | exact) and `live_stream` (pwl) are refused on trbdf2
 - [ ] 9.4 Oracle: matrix updated cell by cell; no cell silent
 - [ ] 9.5 Docs: `docs/known-limitations.md`, the feature table in `AI_GUIDE.md`
 
@@ -117,6 +122,7 @@ at equal times or time-weighted measures, never sample means.
 - [ ] 11.1 Move the tests of the V0 overload to the stepper; delete `run_transient.hpp:179-265`
 - [ ] 11.2 Deprecate `core/include/pulsim/integrators/`, `dopri5_solve`, `radau_iia3_solve`, `python/pulsim/integrators.py`, `python/pulsim/adaptive.py` (warning for one release), then delete (**BREAKING**)
 - [ ] 11.3 Remove the four recorded-only fields' consumers (`__init__.py:2391-2415`)
+  - For the owner (sweep 3): neither proposal nor design names the four fields and the line reference is stale (`__init__.py` has moved by thousands of lines); the task cannot be checked as written
 - [ ] 11.4 Oracle: suite; stub check; docs build
 - [ ] 11.5 Docs: `docs/solvers.md` (remove the Python RK section), CHANGELOG migration note
 
