@@ -70,7 +70,9 @@ struct PwlBranchLaw {
     }
 };
 
-/// add-unified-device-interface 9.2: the current INTO `from` of a branch
+/// add-unified-device-interface 9.2: the branch current of `res.i` (INTO
+/// `from` for a resistor, switch, diode, gyrator port; OUT of `n_pos` for a
+/// current source, VCCS, CCCS, as their builders document) of a branch
 /// whose law is a function of the stored state, the stored mask and t alone
 /// (the stamp the solver used): PWL switch / diode (PwlBranchLaw), resistor
 /// v/R, constant / waveform current source, VCCS g_m·v_c, CCCS β·i_c,

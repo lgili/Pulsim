@@ -5936,7 +5936,9 @@ void init_module(py::module_& m) {
         },
         py::arg("graph"), py::arg("pool"), py::arg("states"), py::arg("times"),
         py::arg("closed"), py::arg("branch_id"), py::arg("port") = 2,
-        "The current INTO the first pin of a linear / PWL branch (switch, "
+        "The branch current `res.i` reads (INTO the first pin of a resistor, "
+        "switch, diode or gyrator port; OUT of n_pos of a current source, VCCS, "
+        "CCCS) of a linear / PWL branch (switch, "
         "PWL diode under `closed`, the stored mode per row; resistor; "
         "current sources at each row's time; VCCS; CCCS; gyrator `port` 1 "
         "or 2) at each row of `states`, from the law the solver stamped. "

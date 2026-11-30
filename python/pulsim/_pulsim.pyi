@@ -681,8 +681,8 @@ class SimulationResult:
         a stored charge the states do not hold: the kernel records its pin
         currents and power at every stored row (``engine='pwl'`` / ``'trbdf2'``,
         also ``res.device_output(name, 'i(from)' | 'power')``); row 0 reads the
-        histories seeded from the start state (a resumed run's row 0 does not
-        read the snapshot's charge). Not yet supported: the
+        histories seeded from the start state, or on a resumed run the
+        histories loaded from the snapshot. Not yet supported: the
         ``power_mosfet`` composite (without ``fq_device``), which raises
         :class:`NotImplementedError` with the recipe that works: a small
         series resistor (1 mOhm) whose ``res.i()`` is the device current.
@@ -4757,7 +4757,7 @@ def ja_replay(N: float, Ae: float, le: float, lg: float, Ms: float, a: float, al
     """
 def linear_branch_currents(graph: Graph, pool: DevicePool, states: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], times: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], closed: typing.Any, branch_id: int, port: int = 2) -> typing.Any:
     """
-    The current INTO the first pin of a linear / PWL branch (switch, PWL diode under `closed`, the stored mode per row; resistor; current sources at each row's time; VCCS; CCCS; gyrator `port` 1 or 2) at each row of `states`, from the law the solver stamped. None for any other kind.
+    The branch current `res.i` reads (INTO the first pin of a resistor, switch, diode or gyrator port; OUT of n_pos of a current source, VCCS, CCCS) of a linear / PWL branch (switch, PWL diode under `closed`, the stored mode per row; resistor; current sources at each row's time; VCCS; CCCS; gyrator `port` 1 or 2) at each row of `states`, from the law the solver stamped. None for any other kind.
     """
 def load_yaml_file(path: str, *, allow_native_code: typing.Any = None) -> LoadedCircuit:
     """

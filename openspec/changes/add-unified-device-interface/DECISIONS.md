@@ -1361,6 +1361,9 @@ moves 2.000 V → 0.73096 V. Test: `test_dc_start_stateful_seed.py`
     (= the first half's last row and i(Rs)), nonlinear capacitor 0 ->
     -2.393191e-2 A, tailed IGBT 1.436250 -> 1.438033 A.
     Test: `test_stored_charge_row_zero_of_a_resumed_run` (6 cases).
+    Not checked (review): a trbdf2 resume from a snapshot taken on an edge
+    (`post_edge_derivatives`, which pwl refuses) reads its pre-edge x with
+    the post-edge histories at row 0; no test covers that seam.
 
 66. **9.2: the linear / PWL kinds read `pwl::LinearBranchLaw` (dev9b).**
     One struct next to `PwlBranchLaw` (pwl/pwl_branch_law.hpp): resistor

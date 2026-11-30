@@ -1219,8 +1219,8 @@ def _result_i(self, name: str, t=None, *, port=None):
     a stored charge the states do not hold: the kernel records its pin
     currents and power at every stored row (``engine='pwl'`` / ``'trbdf2'``,
     also ``res.device_output(name, 'i(from)' | 'power')``); row 0 reads the
-    histories seeded from the start state (a resumed run's row 0 does not
-    read the snapshot's charge). Not yet supported: the
+    histories seeded from the start state, or on a resumed run the
+    histories loaded from the snapshot. Not yet supported: the
     ``power_mosfet`` composite (without ``fq_device``), which raises
     :class:`NotImplementedError` with the recipe that works: a small
     series resistor (1 mOhm) whose ``res.i()`` is the device current.
@@ -1374,7 +1374,7 @@ def _result_i(self, name: str, t=None, *, port=None):
         return col
 
     # ---- linear / PWL kinds: the law the solver stamped (9.2) ----------
-    # pwl::LinearBranchLaw at each stored row: resistor G·v, current
+    # pwl::LinearBranchLaw at each stored row: resistor v/R, current
     # sources at the row's time, VCCS / CCCS / gyrator, and a PWL switch /
     # diode under the stored mask of that row (the mode it was solved in).
     from . import _pulsim as _kmod
