@@ -1492,3 +1492,38 @@ moves 2.000 V → 0.73096 V. Test: `test_dc_start_stateful_seed.py`
     - The design Evaluator's "uncovered dissipator" refusal is reachable
       (a VCCS is in no loss summary row) and tested again
       (`test_an_uncovered_dissipator_refuses_the_efficiency`).
+
+70. **9.2: the event-aware energy integrals stay in Python (2026-11-30,
+    the owner's delegate; add-probes-and-recorders 10.2).**
+    - The loss and thermal summaries read every per-row and step-start
+      current of a resistor, PWL switch and PWL diode from the probe set
+      (`_probes.law_current` = `record::ProbeSet` under the mode the
+      summary resolved; `DiodeStateTrace.i_law`; an unnamed device, which
+      has no probe name, reads the same law by branch id through
+      `linear_branch_currents`; an ideal R_on = 0 branch form reads its
+      solved column, the probe's own source); the thermal powers are
+      `v·i` of those readings. Outside the per-step energy integrals below,
+      no per-kind current or instantaneous power formula is left in
+      `losses.py`, `thermal.py`, `_diode_state.py` or `__init__.py`.
+    - What stays, by decision: the per-STEP energy integrals behind
+      `P_avg` / `res.power` (`_branch_energy`, `_offset_step_power`,
+      `_window_conductance`): a same-stamp step is the exact integral
+      `g·h·(a² + ac + c²)/3` (current form with `V_f`) of the line from the
+      step's start (the right limit at an event) to its end; a step whose
+      ends carry different stamps keeps the trapezoid of its end powers;
+      a window bound inside a step cuts at the interpolated voltage /
+      power. They need the device law between rows, which no row reading
+      carries; a trapezoid over probe rows would drop the `h·(a − c)²/12`
+      term per step. Also kept: the mode classification of
+      `DiodeStateTrace.conducting` (the would-be ON current `g_on·(v − V_f)`
+      on every row, a duty decision, not a reading) and the replay rule
+      for a result without a mask record; a user's `conduction_specs`
+      model (`V_f0·|i| + r·i²`) is the user's law applied to the probe's
+      current.
+    - One value class moved: a branch-form switch / diode with `R_on > 0`
+      now reports the solved branch unknown (as `res.i`) instead of
+      `g_on·v` at the stored state, ≤ 3.2e-11 rel (the solve's residual);
+      a replayed (no mask record) ideal branch-form diode's
+      `DiodeStateTrace.current` is now its solved column (the loss summary
+      reads that column already, `_ideal_entry`).
+    - With this exception 9.2 is ticked.

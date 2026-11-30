@@ -244,8 +244,8 @@ run: Q1 cond 0.905 W, sw 5.034 W; D1 cond 2.453 W
 Q1: P = 5.86 W, T_j peak = 44.2 C at 5 ms; settles near 40 + 1.5 K/W * P = 48.8 C
 ```
 
-`P_avg` of a diode is `v^2 * g_on` only: the PWL diode has no forward
-drop (trap 1). Diode losses are only as good as the diode current;
+`P_avg` of a PWL diode is the mean of `v*i`; `V_f` is 0 unless set
+(trap 1). Diode losses are only as good as the diode current;
 check it with the charge balance of section 6.1 first.
 
 `diode_specs` (reverse recovery) charges `E_rr_ref * V_R / V_R_ref` per

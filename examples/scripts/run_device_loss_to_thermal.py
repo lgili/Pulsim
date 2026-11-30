@@ -147,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
         times = np.asarray(res.times)
         fig, (ax_p, ax_t) = plt.subplots(2, 1, sharex=True,
                                               figsize=(8, 5))
-        # P_cond reconstructed: switch v² · g_arr — pull from the
+        # P_cond reconstructed: switch v · i (probe current) — pull from the
         # summary's P_avg as a constant overlay just to anchor the
         # eye. The detailed P_cond(t) lives inside
         # device_thermal_summary; expose it via T_j(t) instead.
