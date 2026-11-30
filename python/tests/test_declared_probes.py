@@ -198,3 +198,19 @@ def test_selection_on_a_built_circuit_and_a_bare_name():
                      recorders=[p.RecordOptions(what=p.Probes("v(out)"))])
     assert list(one._probe_table) == ["v(out)"]
     assert np.array_equal(one["v(out)"], full["v(out)"])
+
+
+def test_declared_probes_enter_the_value_hash_only():
+    """Probes change no matrix: two circuits differing only in their declared
+    probes share structure_hash and differ in value_hash (the hashes of a
+    circuit without probes are compared to the base build in the gate)."""
+    plain, probed = _buck(), _buck()
+    probed.add_probe("v(out)")
+    other = _buck()
+    other.add_probe("i(C)")
+    c0, c1, c2 = plain.build(), probed.build(), other.build()
+    assert c0.structure_hash() == c1.structure_hash() == c2.structure_hash()
+    assert len({c0.value_hash(), c1.value_hash(), c2.value_hash()}) == 3
+    assert _buck().build().value_hash() == c0.value_hash()
+    back = p.Circuit.from_yaml(c1.to_yaml())
+    assert (back.structure_hash(), back.value_hash()) == (c1.structure_hash(), c1.value_hash())
