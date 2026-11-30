@@ -47,7 +47,6 @@
 #include "pulsim/motors/mechanical.hpp"
 #include "pulsim/integrators/dormand_prince5.hpp"
 #include "pulsim/integrators/radau_iia3.hpp"
-#include "pulsim/magnetics/hysteretic_inductor.hpp"
 #include "pulsim/motors/motor_adapters.hpp"
 #include "pulsim/observers/sensorless.hpp"
 #include "pulsim/solver/bdf1.hpp"
@@ -7056,28 +7055,21 @@ void init_module(py::module_& m) {
 
         // ---- Magnetics (Phase 2.2 / C++ port) ----
         .def("add_hysteretic_inductor",
-            [](BlockChain& self,
-                Real Ms, Real a, Real alpha, Real c, Real k,
-                int N_turns, Real l_m, Real A_core,
-                Index inductor_branch_var_idx,
-                Index bemf_source_idx,
-                std::string M_channel,
-                std::string B_channel,
-                std::string H_channel,
-                std::string vm_channel) {
-                pulsim::magnetics::JilesAthertonParams params;
-                params.Ms = Ms;
-                params.a = a;
-                params.alpha = alpha;
-                params.c = c;
-                params.k = k;
-                pulsim::magnetics::add_hysteretic_inductor_to_chain(
-                    self, params, N_turns, l_m, A_core,
-                    inductor_branch_var_idx, bemf_source_idx,
-                    std::move(M_channel),
-                    std::move(B_channel),
-                    std::move(H_channel),
-                    std::move(vm_channel));
+            // REMOVED (Phase 4 C.4): the block drove a dummy source with the
+            // magnetisation EMF one step late, sign inverted and unstable for
+            // every shipped use. The signature stays so old calls get this
+            // refusal by name rather than an unknown-attribute error.
+            [](BlockChain&, Real, Real, Real, Real, Real, int, Real, Real,
+                Index, Index, std::string, std::string, std::string,
+                std::string) {
+                throw std::runtime_error(
+                    "add_hysteretic_inductor_to_chain: removed. The Jiles-Atherton "
+                    "hysteretic inductor is solved INSIDE the Newton loop now "
+                    "(CircuitBuilder::add_hysteretic_core_inductor; YAML type "
+                    "'hysteretic_inductor' with Ms/a/alpha/c/k on the device). This "
+                    "block injected the magnetisation EMF one step late with an "
+                    "inverted sign and was numerically unstable for any magnetising "
+                    "branch with q = L_M/(dt(R + 2L0/dt)) > 0.5.");
             },
             py::arg("Ms"), py::arg("a"), py::arg("alpha"),
             py::arg("c"), py::arg("k"),

@@ -17,6 +17,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   round-off at positive and negative speed
   (`python/tests/test_yaml_observer_parity.py`).
 
+### Removed: the unreachable C++ Jiles-Atherton chain block
+
+`core/include/pulsim/magnetics/hysteretic_inductor.hpp` (a forward-Euler
+`magnetics::JilesAthertonModel` whose only entry threw "removed") is
+deleted. `CxxBlockChain.add_hysteretic_inductor` still refuses by name
+with the same message; the in-loop device (`models/jiles_atherton.hpp`)
+is untouched.
+
 ### Added: sensorless closed-loop motor showcases; two observer fixes
 
 - `examples/scripts/run_pmsm_foc_sensorless_smo.py`: PMSM FOC on the

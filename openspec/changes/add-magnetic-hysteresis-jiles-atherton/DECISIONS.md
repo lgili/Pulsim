@@ -46,3 +46,7 @@
    (`magnetics/hysteretic_inductor.hpp`, forward Euler) is NOT changed: it is unreachable —
    its only entry, `add_hysteretic_inductor_to_chain`, throws "removed", and nothing else
    includes or instantiates the class. Retiring it is a C++ change left for a gated pass.
+   Retired 2026-11-30 (fix/core-small-items): the header is deleted (nothing else lived there;
+   its only includer was python/bindings.cpp); `CxxBlockChain.add_hysteretic_inductor` keeps
+   its signature and throws the same "removed" message from the binding, so
+   test_hysteretic_inductor_cpp_adapter.py still sees the refusal by name.
