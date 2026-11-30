@@ -10,10 +10,10 @@
 // that connect in that mode find:
 //
 //   * an island with no path to ground whose boundary is open ideal elements
-//     -> UnsupportedError(engine, 'floating_node', <element>, 'Switch'|'Diode')
-//     (a boundary with an OFF diode is the gauge of
-//     add-complementarity-mode-selection D10, not implemented on the
-//     implicit route yet: refused by name with the same feature);
+//     -> UnsupportedError(engine, 'floating_node', <element>, 'Switch'|'Diode'),
+//     except, when the caller allows it (`allow_gauge`, the exact engine),
+//     a GAUGE ISLAND of add-complementarity-mode-selection D10: returned in
+//     `ModeStructure::gauges` (see `GaugeIsland`);
 //   * a loop of closed ideal elements and voltage sources
 //     -> UnsupportedError(engine, 'ideal_voltage_loop', <element>, kind);
 //   * transient only: a loop of capacitors closed by ideal elements and a
@@ -32,7 +32,9 @@
 #include <algorithm>
 #include <format>
 #include <map>
+#include <limits>
 #include <numeric>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -58,8 +60,46 @@ struct DependentStructure {
     std::vector<std::pair<Index, int>> sources;
 };
 
+/// An OFF ideal diode on a gauge island's boundary: v_d = v_a - v_k <= v_on
+/// bounds the island's common mode θ from above (s = +1, anode on the
+/// island) or below (s = -1, cathode on the island).
+struct GaugeBound {
+    Index node_in;    ///< its terminal on the island
+    Index node_out;   ///< its other terminal (-1 = ground), on the grounded part
+    int s;
+    Real v_on;        ///< SwitchedDiode::turn_on_voltage
+};
+
+/// add-complementarity-mode-selection D10 (DECISIONS F14): a node set with
+/// no path to ground in this mode whose boundary is OFF ideal (g_off = 0)
+/// diodes / switches only, every one to the grounded part, in a circuit of
+/// classified stamps, and whose OFF diodes bound its common mode on both
+/// sides. Its MNA matrix has exactly one null direction (1 on `nodes`);
+/// the reported potential is the centre of the interval the bounds allow.
+struct GaugeIsland {
+    std::vector<Index> nodes;   ///< ascending
+    std::vector<GaugeBound> bounds;
+};
+
+/// θ* − θ for a solution `x` (node voltage of node i at x[i]): the shift
+/// that puts the island at the centre of [max L_d, min U_d].
+template <class Vec>
+[[nodiscard]] Real gauge_centre_shift(const GaugeIsland& g, const Vec& x) {
+    Real lo = -std::numeric_limits<Real>::infinity();
+    Real hi = std::numeric_limits<Real>::infinity();
+    for (const auto& b : g.bounds) {
+        const Real vo = b.node_out >= 0 ? Real(x[b.node_out]) : Real{0};
+        const Real vi = Real(x[b.node_in]);
+        if (b.s > 0) hi = std::min(hi, vo + b.v_on - vi);
+        else         lo = std::max(lo, vo - b.v_on - vi);
+    }
+    return Real{0.5} * (lo + hi);
+}
+
 struct ModeStructure {
     std::vector<DependentStructure> dependent;
+    /// Gauge islands of this mode (only with `allow_gauge`).
+    std::vector<GaugeIsland> gauges;
     /// ON ideal diodes that close a loop of voltage sources and closed
     /// ideal elements (not refused here: the engine turns them OFF, the
     /// only consistent state for a diode across a stiff loop, and lets the
@@ -73,8 +113,10 @@ struct ModeStructure {
 class BranchStructureChecker {
 public:
     BranchStructureChecker(const topology::Graph& graph,
-                           const DevicePool& pool, std::string engine)
-        : graph_{graph}, pool_{pool}, engine_{std::move(engine)} {
+                           const DevicePool& pool, std::string engine,
+                           bool allow_gauge = false)
+        : graph_{graph}, pool_{pool}, engine_{std::move(engine)},
+          allow_gauge_{allow_gauge} {
         for (Index b = 0; b < graph.num_branches(); ++b) {
             if (!pool.is_registered(b) || !pool.is_branch_form(b)) continue;
             const Real g_off =
@@ -86,6 +128,27 @@ public:
             }
         }
         if (!active_) return;
+        // A gauge needs every stamp classified: a controlled source could
+        // read the island's potential against the outside.
+        if (allow_gauge_) {
+            using K = DevicePool::StoredKind;
+            for (Index b = 0; b < graph.num_branches() && allow_gauge_; ++b) {
+                if (!pool.is_registered(b)) { allow_gauge_ = false; break; }
+                switch (pool.kind_of(b)) {
+                case K::Resistor: case K::Capacitor: case K::Inductor:
+                case K::VoltageSource: case K::PWMVoltageSource:
+                case K::SineVoltageSource: case K::PulseVoltageSource:
+                case K::CurrentSource: case K::SineCurrentSource:
+                case K::PulseCurrentSource: case K::PwlCurrentSource:
+                case K::Switch: break;
+                case K::Diode:
+                    allow_gauge_ = pool.diode_params(b).gate ==
+                                   models::SwitchedDiode::Gate::None;
+                    break;
+                default: allow_gauge_ = false;
+                }
+            }
+        }
         // The pass and the D4 record model linear L and C only: a Newton
         // device's state would be missed in a cut-set or loop (review H3).
         using K = DevicePool::StoredKind;
@@ -189,6 +252,31 @@ private:
         default:
             return Role::Conduct;   // Newton devices stamp both ends
         }
+    }
+
+    template <class Edges>
+    std::optional<GaugeIsland> gauge_of_(auto& uf, Index root, Index gnd,
+                                         const Edges& edges) const {
+        GaugeIsland g;
+        const Index groot = uf.find(gnd);
+        bool lo = false, hi = false;
+        for (const auto& e : edges) {
+            const bool ia = uf.find(e.a) == root, ic = uf.find(e.c) == root;
+            if (ia == ic) continue;
+            // the other terminal must be on the grounded part (no coupled islands)
+            if (uf.find(ia ? e.c : e.a) != groot) return std::nullopt;
+            if (e.r != Role::Open || !pool_.is_branch_form(e.b)) return std::nullopt;
+            if (pool_.kind_of(e.b) != DevicePool::StoredKind::Diode) continue;   // a switch: no bound
+            const Index in = ia ? e.a : e.c, o = ia ? e.c : e.a;
+            const int s = ia ? 1 : -1;   // e.a is the anode (from)
+            (s > 0 ? hi : lo) = true;
+            g.bounds.push_back({in, o == gnd ? Index{-1} : o, s,
+                                models::SwitchedDiode::turn_on_voltage(pool_.diode_params(e.b))});
+        }
+        if (!lo || !hi) return std::nullopt;   // no centre: still refused
+        for (Index v = 0; v < gnd; ++v)
+            if (uf.find(v) == root) g.nodes.push_back(v);
+        return g;
     }
 
     [[nodiscard]] std::string kind_name_(Index b) const {
@@ -297,6 +385,12 @@ private:
                 }
             }
             for (auto& [root, elems] : boundary) {
+                if (allow_gauge_) {
+                    if (auto g = gauge_of_(uf, root, gnd, edges)) {
+                        out.gauges.push_back(std::move(*g));
+                        continue;
+                    }
+                }
                 std::string nodes;
                 for (Index v = 0; v < gnd; ++v) {
                     if (uf.find(v) != root) continue;
@@ -428,6 +522,7 @@ private:
     const DevicePool& pool_;
     std::string engine_;
     bool active_ = false;
+    bool allow_gauge_ = false;
     Size checks_ = 0;
     std::unordered_map<std::string, ModeStructure> dyn_, dc_;
     topology::SwitchStateMask last_mask_;

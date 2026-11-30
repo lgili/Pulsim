@@ -2398,6 +2398,10 @@ class PwlStateSpaceCache:
         """
     def dt(self) -> float:
         ...
+    def enable_gauge_islands(self) -> None:
+        """
+        The exact engine's opt-in (add-complementarity-mode-selection D10): a mode with a gauge island is pinned instead of refused.
+        """
     def metrics(self) -> CacheMetrics:
         """
         Snapshot the cache counters (evictions, event-solver hits/refactors/builds, rank-1 telemetry).

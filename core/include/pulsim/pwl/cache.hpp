@@ -36,6 +36,7 @@
 #include "pulsim/topology/switch_state.hpp"
 
 #include <algorithm>
+#include <memory>
 #include <cmath>
 #include <atomic>
 #include <bit>
@@ -704,7 +705,7 @@ public:
         // same names (floating_node, ideal_voltage_loop, dependent_states);
         // this extractor is the exact engine's
         if (pool_.num_branch_switches() > 0) {
-            BranchStructureChecker structure{graph_, pool_, "dsed"};
+            BranchStructureChecker structure{graph_, pool_, "dsed", gauge_islands_};
             if (structure.active()) {
                 const auto& ms = structure.check(mask, true);
                 // an ON ideal diode closing a loop of sources and closed ideal
@@ -737,6 +738,7 @@ public:
         Vector b_a;
         assemble_segment_split(graph_, pool_, mask,
                                 G_split, C_split, b_a);
+        if (gauge_islands_) gauge_pin_(mask, G_split);
 
         const int n_mna = static_cast<int>(G_split.rows());
         const Vector b_orig = b_a;    // the general reduction's input
@@ -1738,6 +1740,22 @@ public:
     /// Like `segment_cache_bytes()`, this reads a container that
     /// lazy builds and budget evictions mutate; sample it BETWEEN
     /// runs, not from a monitor thread during a GIL-released run.
+    /// add-complementarity-mode-selection D10 (DECISIONS F14): the exact
+    /// engine's opt-in. Masks with a gauge island (refused `floating_node`
+    /// without it) get a gauge pin; every other mask is untouched.
+    void enable_gauge_islands() { gauge_islands_ = true; }
+
+    /// The gauge islands of `mask` (empty unless enabled).
+    [[nodiscard]] const std::vector<GaugeIsland>&
+    gauge_islands(const topology::SwitchStateMask& mask) const {
+        static const std::vector<GaugeIsland> none;
+        if (!gauge_islands_ || pool_.num_branch_switches() == 0) return none;
+        if (!gauge_chk_)
+            gauge_chk_ = std::make_unique<BranchStructureChecker>(graph_, pool_, "dsed", true);
+        if (!gauge_chk_->active()) return none;
+        return gauge_chk_->check(mask, true).gauges;
+    }
+
     [[nodiscard]] Size num_built_segments() const noexcept {
         return segments_.size();
     }
@@ -2459,6 +2477,7 @@ private:
         sparse::Matrix J;
         Vector b;
         asm_.assemble(graph_, pool_, mask, dt, J, b);
+        if (gauge_islands_) gauge_pin_(mask, J);
 
         // v1.4.0: each segment's solver is the Pulsim in-house LU
         // (`Backend::Auto` → Pulsim since v1.3.0). This gives
@@ -2765,6 +2784,28 @@ private:
         segments_;
     Real dt_ = Real{0};   // 0 = static-only build (V0)
     bool lazy_mode_ = false;
+    bool gauge_islands_ = false;
+    mutable std::unique_ptr<BranchStructureChecker> gauge_chk_;
+
+    // The gauge pin: a conductance g from one island node r to ground.
+    // Summed over the island's KCL rows every other stamp cancels (none
+    // crosses the boundary), so g·v_r = 0: the pin carries no current, fixes
+    // the island's null direction at v_r = 0 and moves no other unknown, for
+    // any g > 0. g = the largest |diagonal| on the island (a scale for the
+    // factor's pivoting, not a threshold); r = the node holding it.
+    void gauge_pin_(const topology::SwitchStateMask& mask, sparse::Matrix& M) const {
+        for (const auto& g : gauge_islands(mask)) {
+            Index r = g.nodes.front();
+            Real gmax = Real{0};
+            for (const Index v : g.nodes) {
+                const Real d = std::abs(M.coeff(v, v));
+                if (d > gmax) { gmax = d; r = v; }
+            }
+            if (gmax == Real{0})   // an island of capacitors only: the matrix's own scale
+                for (Index v = 0; v < M.rows(); ++v) gmax = std::max(gmax, std::abs(M.coeff(v, v)));
+            M.coeffRef(r, r) += gmax > Real{0} ? gmax : Real{1};
+        }
+    }
 
     // -------------------------------------------------------------
     // v2.0 Phase 1 — event-dt solver entries (`solve_at`).

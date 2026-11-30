@@ -1777,6 +1777,7 @@ void init_module(py::module_& m) {
                 d["projection_records"] = a;
             }
             d["exact"] = exact_report_dict(adapter, res.n_predicate_evals);
+            if (!adapter.gauge_nodes().empty()) d["gauge_nodes"] = py::cast(adapter.gauge_nodes());
             if (mode_shadow_h_e > Real{0}) {
                 d["mode_shadow"] = mode_shadow_dict(res.mode_shadow, diode_names,
                                                     adapter.n_port_problems());
@@ -1996,6 +1997,7 @@ void init_module(py::module_& m) {
                 d["final_snapshot"] = py::cast(std::move(snap));
             }
             d["exact"] = exact_report_dict(adapter, 0);
+            if (!adapter.gauge_nodes().empty()) d["gauge_nodes"] = py::cast(adapter.gauge_nodes());
             d["states_full"] = reconstruct_full_states(adapter, res);
             reconstruct_right_limits(adapter, res, d);
             reinit_records_into(adapter, res, d);

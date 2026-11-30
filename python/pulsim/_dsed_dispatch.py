@@ -552,7 +552,7 @@ def _result_from_native(native_res, t_start: float):
                        else np.asarray(et) + float(t_start))
     res.event_types = native_res.get("event_types")
     res.diagnostics = {}
-    for key in ("mode_shadow", "mode_selection", "mode_guard"):
+    for key in ("mode_shadow", "mode_selection", "mode_guard", "gauge_nodes"):
         if key in native_res:
             res.diagnostics[key] = native_res[key]
     if "projection_records" in native_res:
@@ -1176,6 +1176,7 @@ def run_dsed_from_builder(
         ) from e
 
     cache = _PwlCache(builder.graph, builder.pool)
+    cache.enable_gauge_islands()   # D10: a gauge mode is pinned, not refused (DECISIONS F14)
     # Lazy build (review finding PY-3): the DSED adapter derives its
     # per-mask LTI entries via compute_lti_state_space and never reads
     # the pre-built trap segments, so the eager 2^N enumeration was
