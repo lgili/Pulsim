@@ -671,8 +671,10 @@ public:
     /// The event scan's no-crossing certificate data (F-X-5): the current mode's
     /// tier-1 propagator and z̈(0) = Λ(Λz + w + V⁻¹c0) + V⁻¹c1 at (t, x), z = V⁻¹x
     /// (exact_chord_step's modal second derivative; c0 / c1 the piecewise-linear
-    /// sources' level and slope at t). nullptr when the mode has no tier-1 basis or
-    /// sine sources (augmented state: the predicate's own source term is not affine).
+    /// sources' level and slope at t). nullptr when the mode has no tier-1 basis.
+    /// With sine sources the modes are the AUGMENTED system's (N = n + 2k, the
+    /// oscillator pairs u = (sin ωt, cos ωt) included): z = V⁻¹(x, u(t)); the
+    /// predicate's direct share of u is node_pair_osc's row (its source term).
     [[nodiscard]] const ExactLTI* exact_scan_modes(Real t, const Vector& x, Eigen::VectorXcd& z,
                                                    Eigen::VectorXcd& zdd) const {
         ensure_current_resolved_();
@@ -680,12 +682,27 @@ public:
         const LTIEntry& le = *current_entry_;
         const ExactLTI& e = le.exact;
         const auto n = x.size();
-        if (!e.valid || e.tier != 1 || !le.aug_omegas.empty() || e.V_re.rows() != n) return nullptr;
-        e.z_re.noalias() = e.Vinv_re * x;
-        e.z_im.noalias() = e.Vinv_im * x;
-        z.resize(n);
-        zdd.resize(n);
-        for (Index k = 0; k < n; ++k) {
+        const auto ka = static_cast<Index>(le.aug_omegas.size());
+        const Index N = n + 2 * ka;
+        if (!e.valid || e.tier != 1 || e.V_re.rows() != N) return nullptr;
+        if (ka == 0) {
+            e.z_re.noalias() = e.Vinv_re * x;
+            e.z_im.noalias() = e.Vinv_im * x;
+        } else {
+            Vector& xa = scan_xa_;
+            xa.resize(N);
+            xa.head(n) = x;
+            for (Index j = 0; j < ka; ++j) {
+                const Real w = le.aug_omegas[static_cast<Size>(j)];
+                xa[n + 2 * j] = std::sin(w * t);
+                xa[n + 2 * j + 1] = std::cos(w * t);
+            }
+            e.z_re.noalias() = e.Vinv_re * xa;
+            e.z_im.noalias() = e.Vinv_im * xa;
+        }
+        z.resize(N);
+        zdd.resize(N);
+        for (Index k = 0; k < N; ++k) {
             z[k] = std::complex<Real>{e.z_re[k], e.z_im[k]};
             zdd[k] = e.lambda[k] * z[k] + e.w[k];
         }
@@ -700,24 +717,41 @@ public:
                 v[j] = vj;
                 s[j] = sj;
             }
-            scan_c0_.noalias() = le.pwl_cols * v;
-            scan_c1_.noalias() = le.pwl_cols * s;
+            // the oscillator rows carry no source (exact_advance_state_into's padding)
+            scan_c0_.setZero(N);
+            scan_c1_.setZero(N);
+            scan_c0_.head(n).noalias() = le.pwl_cols * v;
+            scan_c1_.head(n).noalias() = le.pwl_cols * s;
             const Vector& c0 = scan_c0_;
             const Vector& c1 = scan_c1_;
             e.z_re.noalias() = e.Vinv_re * c0;
             e.z_im.noalias() = e.Vinv_im * c0;
-            for (Index k = 0; k < n; ++k) zdd[k] += std::complex<Real>{e.z_re[k], e.z_im[k]};
-            for (Index k = 0; k < n; ++k) zdd[k] *= e.lambda[k];
+            for (Index k = 0; k < N; ++k) zdd[k] += std::complex<Real>{e.z_re[k], e.z_im[k]};
+            for (Index k = 0; k < N; ++k) zdd[k] *= e.lambda[k];
             e.z_re.noalias() = e.Vinv_re * c1;
             e.z_im.noalias() = e.Vinv_im * c1;
-            for (Index k = 0; k < n; ++k) zdd[k] += std::complex<Real>{e.z_re[k], e.z_im[k]};
+            for (Index k = 0; k < N; ++k) zdd[k] += std::complex<Real>{e.z_re[k], e.z_im[k]};
             return &e;
         }
-        for (Index k = 0; k < n; ++k) zdd[k] *= e.lambda[k];
+        for (Index k = 0; k < N; ++k) zdd[k] *= e.lambda[k];
         return &e;
     }
 
-    mutable Vector scan_v_, scan_s_, scan_c0_, scan_c1_;   // exact_scan_modes' work
+    /// The sine sources' direct share of node_pair_voltage(from, to, t, ·) in the
+    /// current mode: v = R·x + … + o·u(t), u = (sin ωt, cos ωt) per oscillator pair
+    /// (recover_osc's rows; empty without sine sources).
+    [[nodiscard]] Vector node_pair_osc(Index from, Index to) const {
+        ensure_current_resolved_();
+        const LTIEntry& le = *current_entry_;
+        const auto m = le.recover_osc.cols();
+        Vector o = Vector::Zero(m);
+        if (m == 0 || le.recover_from_b.rows() != le.recover_osc.rows()) return o;
+        if (from >= 0) o += le.recover_osc.row(from).transpose();
+        if (to >= 0) o -= le.recover_osc.row(to).transpose();
+        return o;
+    }
+
+    mutable Vector scan_v_, scan_s_, scan_c0_, scan_c1_, scan_xa_;   // exact_scan_modes' work
 
     /// Output instants resolving the current mode's fast transient after
     /// an event at t_e (exact_fast_samples).
