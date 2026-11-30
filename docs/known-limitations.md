@@ -310,6 +310,7 @@ engine accepts a keyword and ignores it. The defaults are
 | `output_rtol` | refused | refused | yes | None (today's samples) |
 | `undriven` | yes | yes | yes | None (each engine's own) |
 | `recorders` | yes | yes | yes | None |
+| `dt_out` | refused | refused | yes | None (the steps are the rows) |
 | `record_currents` | yes | yes | refused | None |
 | `control_tick` | yes | yes | yes | 'label' |
 | `device_path` | yes | yes | refused | 'legacy' |
