@@ -147,6 +147,34 @@ SCRIPTS = {
         (r"T_em at 90 % " + F, near(3.30, 0.2)),
         (r"max deviation " + F + " %", below(5.0)),
     ],
+    # sensorless PMSM FOC (SMO): properties, bounds from physics or the spec
+    "run_pmsm_foc_sensorless_smo.py": [
+        # self-consistency: the script's ">10 ms after a hand-over" windows
+        # assume the estimate has converged by then
+        (F + r" ms after a hand-over \(worst", below(10.0)),
+        # field orientation: cos(err) >= 0.95 keeps 95 % of torque per amp
+        (r"every sensorless sample: max " + F, below(18.2)),
+        # motor-observers spec: angle error < 5°, speed within 1 % of ω
+        # (the proposal's 25-100 % rated range) once locked
+        (r">10 ms after a hand-over: max " + F + "°", below(5.0)),
+        (r"\|ω\| >= 25 % rated: max " + F, below(1.0)),
+        # the observer may lose the angle only below the hand-over speed
+        # (10 % rated = 31.4 rad/s), and never while the drive uses it
+        (r"only at \|ω\| <= " + F, below(31.4)),
+        (r"sensorless samples among them: " + F, near(0.0, 0.5)),
+        # i_q against the torque balance with the fitted dω/dt: the
+        # PMSM's torque law (1 % covers the slope fit of a settling speed)
+        (r"ratio " + F, near(1.0, 0.01)),
+        # speed loop: the slowest closed-loop pole sits near the PI zero
+        # Ki/Kp = ω_sp/5 = 12.6 rad/s (τ = 79.6 ms); 1 % = ln(100)·τ = 366 ms
+        (r"within 1 % of ω\* " + F + " ms", below(366.0)),
+        # motor-observers spec: steady speed error after the reversal < 1 %
+        (r"last 300 ms: max " + F, below(1.0)),
+        # low_speed_flag threshold = 5 % of rated EMF
+        (r"set on " + F + r" % of samples", above(99.9)),
+        (r"on " + F + r" % with \|ω\| > 10 %", below(0.1)),
+        (r"non-finite samples: " + F, near(0.0, 0.5)),
+    ],
     "run_im_sensorless_mras.py": [(r"error .*\(" + F + r"%\)", near(0.0, 2.0))],
     "run_im_vf_open_loop.py": [(r"ω_final\s+= " + F, near(157.08, 0.1))],
     "run_foc_motor_drive.py": [(r"i_q = " + F, near(5.0, 0.05))],

@@ -125,6 +125,12 @@ class SlidingModeObserver:
     """Back-EMF magnitude (V) below which the observer raises the
     ``low_speed_flag`` output. Default 0.05 V — appropriate for
     a small machine; scale with rated peak EMF."""
+    compensate_lpf_lag: bool = False
+    """Add the phase lag of the equivalent-control LPF,
+    ``atan(ω̂/ω_lpf)``, back to the angle OUTPUT (the PLL state is
+    unchanged). Without it the angle lags by that amount: 9.3° at
+    ω_e = 1025 rad/s with ω_lpf = 2π·1 kHz. Default False keeps the
+    original output."""
 
     # Live state — initialized inside __post_init__ / reset.
     i_hat_alpha: float = field(default=0.0, init=False, repr=False)
@@ -207,7 +213,21 @@ class SlidingModeObserver:
         e_mag = math.hypot(self.e_hat_alpha, self.e_hat_beta)
         low_speed_flag = 1.0 if e_mag < self.low_speed_threshold else 0.0
 
-        return (self.theta_hat, self.omega_hat,
+        # E = pp·ψ·ω_m carries the sign of the speed, and (E, θ_e) and
+        # (−E, θ_e + π) give the same ê: the loop above locks to the
+        # angle of the ê vector minus 90°, i.e. to θ_e + π at negative
+        # speed (a torque reversal if fed to a Park transform). The
+        # direction is the sign of the loop's frequency (its integral
+        # part, free of the proportional kick): add π when it is
+        # negative. No change while that frequency is >= 0.
+        theta_out = self.theta_hat
+        if 2.0 * math.pi * self.f_init_hz + self._pll_integ < 0.0:
+            theta_out = math.fmod(theta_out + math.pi, 2.0 * math.pi)
+        if self.compensate_lpf_lag:
+            theta_out = math.fmod(
+                theta_out + math.atan(self.omega_hat / self.omega_lpf)
+                + 2.0 * math.pi, 2.0 * math.pi)
+        return (theta_out, self.omega_hat,
                   self.e_hat_alpha, self.e_hat_beta,
                   low_speed_flag)
 

@@ -258,3 +258,54 @@ def test_mras_raw_eps_preserves_legacy_behavior():
         mras.update(v_alpha=1.0, v_beta=0.5,
                        i_alpha=0.1, i_beta=0.05, dt=1e-4)
     assert math.isfinite(mras.omega_hat)
+
+
+def _smo_through_reversal(**kw):
+    """Synthetic PMSM (i_d = 0, i_q = 2 A) at +78.5 rad/s, reversed to
+    −78.5 rad/s over 200 ms; returns (ω_m, wrapped angle error) per step."""
+    R, L, psi, pp, dt, W = 0.5, 2e-3, 0.05, 4, 1e-5, 78.54
+    smo = pulsim.SlidingModeObserver(Rs=R, Ls=L, K_sl=100.0, epsilon=1.0,
+                                     f_init_hz=0.0, omega_lpf=2 * math.pi * 1000,
+                                     Kp_pll=400.0, Ki_pll=4e4, **kw)
+    th, ia0, ib0, out = 0.0, 0.0, 0.0, []
+    for k in range(int(0.6 / dt)):
+        t = k * dt
+        wm = W if t < 0.2 else (W - 2 * W * (t - 0.2) / 0.2 if t < 0.4 else -W)
+        th += pp * wm * dt
+        ia, ib = -2.0 * math.sin(th), 2.0 * math.cos(th)
+        va = R * ia + L * (ia - ia0) / dt - pp * psi * wm * math.sin(th)
+        vb = R * ib + L * (ib - ib0) / dt + pp * psi * wm * math.cos(th)
+        ia0, ib0 = ia, ib
+        o = smo.update(v_alpha=va, v_beta=vb, i_alpha=ia, i_beta=ib, dt=dt)
+        out.append((wm, math.remainder(o[0] - th, 2 * math.pi)))
+    return np.asarray(out)
+
+
+def test_smo_locks_at_negative_speed():
+    """E = pp·ψ·ω carries the speed's sign, and (E, θ) and (−E, θ+π)
+    give the same back-EMF: before the fix the angle output was 180°
+    off at negative speed. After the reversal the angle must be right
+    (and it was right before it); near zero speed it may be lost."""
+    r = _smo_through_reversal()
+    pos = slice(10000, 20000)                             # 0.1-0.2 s, +78.5 rad/s
+    neg = r[:, 0] <= -0.4 * 78.54                         # 40 % of the way back
+    assert np.max(np.abs(r[pos, 1])) < math.radians(5.0)
+    assert np.max(np.abs(r[neg, 1])) < math.radians(5.0)
+
+
+def test_smo_lpf_lag_compensation():
+    """The equivalent-control LPF delays ê by atan(ω_e/ω_lpf) at
+    ω_e = 314 rad/s, ω_lpf = 2π·1 kHz: 2.86°. The compensated output
+    removes that lag; the default output keeps it (unchanged behaviour)."""
+    lag = math.atan(4 * 78.54 / (2 * math.pi * 1000))
+    plain = _smo_through_reversal()
+    comp = _smo_through_reversal(compensate_lpf_lag=True)
+    k = slice(15000, 20000)                               # settled, +78.5 rad/s
+    assert np.mean(plain[k, 1]) == pytest.approx(-lag, abs=math.radians(1.0))
+    assert abs(np.mean(comp[k, 1])) < math.radians(1.0)
+
+
+def test_catalog_lists_both_observers(capsys):
+    pulsim.catalog("sensorless")
+    out = capsys.readouterr().out
+    assert "p.SlidingModeObserver" in out and "p.FluxMRASObserver" in out

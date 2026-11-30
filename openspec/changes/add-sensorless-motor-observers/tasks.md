@@ -20,10 +20,12 @@
 
 ## 3. Showcase examples — in scope for the coming release (decided 2026-11-29, DECISIONS 1; was "deferred to v1.5.0 final")
 
-- [ ] 3.1 `examples/scripts/run_pmsm_foc_sensorless_smo.py` — PMSM-FOC closed loop using SMO for the Park angle. Startup ramp + load step + speed reversal.
-  (Reconciled 2026-11: examples/scripts/run_pmsm_smo_sensorless.py
-  exists but runs the SMO on a synthetic trace, not a closed FOC
-  loop.)
+- [x] 3.1 `examples/scripts/run_pmsm_foc_sensorless_smo.py` — PMSM-FOC closed loop using SMO for the Park angle. Startup ramp + load step + speed reversal.
+  (Done 2026-11-30, DECISIONS 2: MNA-native PMSM, built-in blocks + the
+  SMO; I-f start-up and an I-f window below 10 % rated, the only script
+  block is that supervisor. Start-up assumes the rotor parked at
+  θ_e = 0. Its claims are properties in `test_examples_claims.py`. The
+  SMO locked 180° off at negative speed; fixed, `test_smo_locks_at_negative_speed`.)
 - [ ] 3.2 `examples/scripts/run_im_ifoc_sensorless_mras.py` — IM-IFOC sensorless using MRAS for slip-frequency estimation.
   (Reconciled 2026-11: examples/scripts/run_im_sensorless_mras.py
   exists and calls itself PARTIAL: V/f-driven, not IFOC.)
@@ -37,8 +39,9 @@
 ## 5. Python API surface
 
 - [x] 5.1 Re-export `SlidingModeObserver` and `FluxMRASObserver` from `python/pulsim/__init__.py` (`__all__`).
-- [ ] 5.2 `pulsim.catalog()` discovery entry for both blocks (deferred with the showcases).
-  (Reconciled 2026-11: p.catalog() lists neither observer.)
+- [x] 5.2 `pulsim.catalog()` discovery entry for both blocks (deferred with the showcases).
+  (Done 2026-11-30: category "Sensorless motor observers";
+  `test_catalog_lists_both_observers`.)
 
 ## 6. Validation + release
 
