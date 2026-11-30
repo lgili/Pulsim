@@ -539,6 +539,8 @@ public:
         PEDResult<MaskT> result;
         law_settled_.clear();
         law_exit_.clear();
+        drift_exit_.assign(predictor_.size(),
+                           {std::numeric_limits<Real>::quiet_NaN(), Real{0}});
         // a run that threw inside fire_event_ must not leak its event context
         settle_decisions_ = false;
         start_decision_ = false;
@@ -795,8 +797,9 @@ public:
                         x = x_evt_;
                         x_pre_event = x;
                         step_fired = true;
-                        if (evt->exit_band > Real{0}) [[unlikely]]
-                            note_band_exit(t, evt->aux_index, evt->exit_band,
+                        if (evt->pred_index >= 0 && drift_exit_.size() > static_cast<std::size_t>(evt->pred_index)
+                            && drift_exit_[static_cast<std::size_t>(evt->pred_index)].first == t) [[unlikely]]
+                            note_band_exit(t, evt->aux_index, drift_exit_[static_cast<std::size_t>(evt->pred_index)].second,
                                            mask_before.get(static_cast<Size>(evt->aux_index)));
                         fire_event_(t, evt->name, evt->type, x,
                                      rk_state, result,
@@ -1209,7 +1212,6 @@ private:
         Vector x_at_event;
         int aux_index = -1;   // fired diode's switch index, or -1
         int pred_index = -1;  // index in predictor_.predicates()
-        Real exit_band = 0;   // a drift root's band-exit level B (locate_event_exact_), else 0
     };
 
     /// The sign of a diode predicate's signal on its admissible side
@@ -1670,7 +1672,6 @@ private:
                 return signal_bound_(*dio, tau, xx, s0, v0);
             };
             std::optional<Real> root;
-            Real root_band = Real{0};   // B of a drift root (the law check's event-row bound)
             // An exact zero that just fired here (the decision kept the mode) or that
             // leaves on its event side is no zero-length event, but its drift out of
             // the band later in the step still is one, at g = -s*B: what a step that
@@ -1751,11 +1752,13 @@ private:
                         const Real off = static_cast<Real>(s) * ba;
                         const Real ga_s = ga + off;
                         if (strict && !(ba > Real{0} && ga_s * (gb + off) < Real{0})) return;
-                        root_band = ba;
                         root = ga_s == Real{0} ? ta
                             : locate_root_bracket([&](Real tau) { return g_at(tau) + off; },
                                                   ta, tb, ga_s, gb + off, t_tol,
                                                   output_rtol_ == Real{0});
+                        // the law check's event-row bound, kept off the step's path: read
+                        // only when this root fires (same predicate, same instant)
+                        if (drift_exit_.size() > ip) drift_exit_[ip] = {*root, ba};
                     }
                 };
                 if (drift_only && k == scan_from) {
@@ -1820,7 +1823,6 @@ private:
                     .x_at_event = {},
                     .aux_index = p.aux_index,
                     .pred_index = static_cast<int>(ip),
-                    .exit_band = root_band,
                 };
                 best_priority = p.priority;
             }
@@ -2643,30 +2645,6 @@ public:
                 // broken inside it is one no decision of this engine can resolve
                 band[k * nd + j] = std::max(signal_bound_(d, t, x, Real{-1}, Real{0}),
                                             signal_bound_(d, t, x, Real{0}, Real{0}));
-                // The left limit of an event the locator placed at a band exit g = -B_loc
-                // (the drift branch; B_loc from the step's scale, not this sample's), read
-                // by the fired diode and by every diode the event switches the same way
-                // (same law unit, same pre- and post-event bits: D4, in series with D1,
-                // reads the same current). |g_row| <= |g_loc| + |g_row - g_loc|: the
-                // located read is -B_loc plus the bracket's last move |g'|·t_tol (4.6e-13 A
-                // against B = 1.86e-11 A on the bridge of DECISIONS F17; not bounded by B
-                // in general: a steeper exit is still refused, never hidden), and the
-                // stored read of that instant differs from it by at most the two reads'
-                // bounds, B_loc + band. Any other row or diode keeps its band.
-                if (k >= ns && !law_exit_.empty()) [[unlikely]]
-                    // notes in event (time) order: only those at t are read
-                    for (auto it = std::lower_bound(law_exit_.begin(), law_exit_.end(), t,
-                             [](const LawExit_& a, Real v) { return a.t < v; });
-                         it != law_exit_.end() && it->t == t; ++it) {
-                        const LawExit_& le = *it;
-                        if (m.get(static_cast<Size>(le.sw)) != le.on) continue;
-                        const MaskT& post = result.sample_masks[rows[k].k];
-                        const auto b = d.switch_idx, f = static_cast<Size>(le.sw);
-                        const SchedulerDiode* fd = diode_of_(le.sw);
-                        if (fd != nullptr && post.get(f) != le.on && (d.var >= 0) == (fd->var >= 0)
-                            && m.get(b) == le.on && post.get(b) != le.on)
-                            band[k * nd + j] += Real{2} * le.band;
-                    }
                 const bool on = m.get(d.switch_idx);
                 const Real i = on ? d.g_on * (vd - d.V_f) : d.g_off * vd;
                 ipk[j] = std::max(ipk[j], std::abs(i));
@@ -2674,6 +2652,37 @@ public:
             }
         }
         if (!(system_.current_mask() == m_end)) system_.set_mask(m_end);
+        // The left limit of an event the locator placed at a band exit g = -B_loc
+        // (the drift branch; B_loc from the step's scale, not this sample's), read
+        // by the fired diode and by every diode the event switches the same way
+        // (same law unit, same pre- and post-event bits: D4, in series with D1,
+        // reads the same current). |g_row| <= |g_loc| + |g_row - g_loc|: the
+        // located read is -B_loc plus the bracket's last move |g'|·t_tol (4.6e-13 A
+        // against B = 1.86e-11 A on the bridge of DECISIONS F17; not bounded by B
+        // in general: a steeper exit is still refused, never hidden), and the
+        // stored read of that instant differs from it by at most the two reads'
+        // bounds, B_loc + band. Any other row or diode keeps its band. (A pass of
+        // its own: inside the row loop it cost +0.37 % per step on bridge3, LTO.)
+        if (!law_exit_.empty()) [[unlikely]]
+            for (std::size_t k = ns; k < n; ++k) {
+                const Real t = result.times[rows[k].k];
+                const MaskT& m = *rows[k].m;
+                const MaskT& post = result.sample_masks[rows[k].k];
+                // notes in event (time) order: only those at t are read
+                for (auto it = std::lower_bound(law_exit_.begin(), law_exit_.end(), t,
+                         [](const LawExit_& a, Real v) { return a.t < v; });
+                     it != law_exit_.end() && it->t == t; ++it) {
+                    const auto f = static_cast<Size>(it->sw);
+                    const SchedulerDiode* fd = diode_of_(it->sw);
+                    if (fd == nullptr || m.get(f) != it->on || post.get(f) == it->on) continue;
+                    for (std::size_t j = 0; j < nd; ++j) {
+                        const auto& d = diodes_[j];
+                        if ((d.var >= 0) == (fd->var >= 0) && m.get(d.switch_idx) == it->on
+                            && post.get(d.switch_idx) != it->on)
+                            band[k * nd + j] += Real{2} * it->band;
+                    }
+                }
+            }
         for (std::size_t j = 0; j < nd; ++j) {
             const auto& d = diodes_[j];
             const Real thr = std::max(d.V_th, d.V_f);
@@ -4365,6 +4374,9 @@ private:
     // (t_event, switch, B) of every event the locator placed at a band exit (check_diode_law)
     struct LawExit_ { Real t; int sw; Real band; bool on; };
     std::vector<LawExit_> law_exit_;
+    // per predicate, its last drift root (t, B): a later root of the same predicate is
+    // at a later t, so a stale entry never matches a fired event
+    std::vector<std::pair<Real, Real>> drift_exit_;
     // The located root's time tolerance (locator) and the state error it
     // carries, x(t + t_tol) − x(t) in the pre-event mode (fire_event_).
     Real loc_t_tol_ = Real{0};
