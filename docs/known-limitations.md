@@ -320,7 +320,7 @@ engine accepts a keyword and ignores it. The defaults are
 | `dt` | yes | yes | yes | None (pwl: required; trbdf2: kernel ceiling; exact: 1e-5) |
 <!-- option-capabilities:end -->
 
-`store_every` on trbdf2 decimates after the run (rows 0, n, 2n, ..., both rows of every mode change): peak memory is a full run's, and the exact engine refuses it.
+`store_every` on trbdf2 decimates after the run (rows 0, n, 2n, ..., both rows of every mode change): peak memory is a full run's, the post-run missed-commutation warning reads the kept rows only, a failed run's partial result is not decimated, and the exact engine refuses it.
 
 The charge laws `ChargeLaw.table` / `.vdmos_cgd` are the
 NonlinearCapacitor row. `add_power_mosfet` is a composite of the

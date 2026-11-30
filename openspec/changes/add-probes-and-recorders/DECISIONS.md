@@ -949,10 +949,17 @@ Not implemented in this pass.
   returned result holds the kept rows (capacity released). The trbdf2
   route that bypasses the object (a sweep replay, an uncompilable circuit)
   refuses `store_every > 1` by name. `engine='auto'` without `dt` and with
-  `store_every` now runs trbdf2 (it raised before). Not done: landing
+  `store_every` now runs trbdf2 (it raised before), and a YAML
+  `simulation: store_every` on a trbdf2 run, dropped with a warning
+  before, is now honoured. Run on the decimated rows: the voltage sanity
+  check runs before the pass (every row); the Python missed-commutation
+  warning after a trbdf2 run reads the kept rows only. A run that fails
+  (`SimulationAborted`) returns its partial result undecimated. Not done: landing
   (8.2), the C++ `Sampling` variant (7.1).
 - **3.3 amended.** The 0.0535 A figure is commit 194566bb (2026-11-06,
-  "0.05345 A from C·dVout + ∫Vout/RL") on the boost of
+  "0.05345 A from C·dVout + ∫Vout/RL", the exact engine's reading in that
+  build; it reads 0.053402 A today, −0.09 %, after the later exact-engine
+  fixes) on the boost of
   `test_switch_state_record._boost(0.7, 500 Ω)`, steady-state window
   t ≥ 2 ms (`test_switched_branch_charge_closes_in_steady_state`). Today
   D1 reads 0.053366 (pwl, T/1000) / 0.053401 (trbdf2) / 0.053402 A
@@ -960,8 +967,8 @@ Not implemented in this pass.
   amended to 0.0534 A and tested with event rows requested.
 - **3.2 kept as is.** Measured on that boost with event rows requested,
   feeding `res.events` right limits (`settled` / `exact`, t_right = t) to
-  `step_start_states`: trbdf2 moves D1 / Q averages by ≤ 1.1e-6 relative;
-  pwl moves D1 0.0533664 → 0.0536660 A (+0.56 %; the exact engine reads
+  `step_start_states`: trbdf2 moves D1 / Q averages by ≤ 1.2e-6 relative;
+  pwl moves D1 0.0533664 → 0.053665 A (+0.56 %; the exact engine reads
   0.053402) and Q 0.1499614 → 0.1496618 A (−0.20 %). On pwl the
   trapezoidal step starts from the stored left state's history, so the
   load's KCL charge closes with the left-limit line (to 1e-9) and the

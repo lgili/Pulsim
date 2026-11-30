@@ -390,13 +390,15 @@ public:
             res = solver::run_transient_trbdf2(cache, g, p, to, switch_fn,
                     b_extra_, x0o, &stats_, next_edge_, cancel_, {}, refresh_,
                     resume, tick_fn, hooks_);
-            // Decimate{n} on the accepted grid (add-probes-and-recorders 8.1)
-            if (opts_.store_every.value_or(1) > 1) solver::decimate_accepted(res, *opts_.store_every);
         }
         ran_ = true;  // only a completed call: a retry after a throw starts over
         snapshot_ = res.final_snapshot;
         t_cursor_ = t;
-        check_voltage_(res);
+        check_voltage_(res);   // on every row, before a decimation drops some
+        // Decimate{n} on the accepted grid (add-probes-and-recorders 8.1)
+        if (plan_.engine == Engine::TrBdf2 && opts_.store_every.value_or(1) > 1) {
+            solver::decimate_accepted(res, *opts_.store_every);
+        }
         if (opts_.on_impulse == OnImpulse::Warn && !res.reinit_records.empty()) {
             const auto& r0 = res.reinit_records.front();
             diags_.push_back({Severity::Warning, "impulse", std::format(

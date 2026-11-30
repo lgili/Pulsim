@@ -15,7 +15,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   full run's; `result.events` and in-loop recorder statistics are the full
   run's. Peak memory is still a full run's. `pulsim.Decimate(n)` in
   `RecordOptions(when=...)` is the same request. The exact engine still
-  refuses `store_every`.
+  refuses `store_every`. A YAML `simulation: store_every` on a run that
+  lands on trbdf2 was dropped with a warning; it is now honoured (fewer
+  stored rows). The post-run missed-commutation warning reads the kept
+  rows only.
 
 ### Added: sensorless closed-loop motor showcases; two observer fixes
 

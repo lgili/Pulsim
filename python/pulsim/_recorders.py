@@ -43,6 +43,7 @@ right at ``event_t_right``, the end of the first step under the new mode).
 """
 from __future__ import annotations
 
+import numbers
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, Sequence
@@ -1057,12 +1058,12 @@ def _simulate_selected(simulate, kw: dict, sel, rest) -> Any:
     what, when = sel[0].what, sel[0].when
     if when is not None:
         if not isinstance(when, Decimate) or isinstance(when.n, bool) \
-                or not isinstance(when.n, int) or when.n < 1:
+                or not isinstance(when.n, numbers.Integral) or when.n < 1:
             raise TypeError(f"RecordOptions(when={when!r}): None or pulsim.Decimate(n), n >= 1")
         if kw.get("store_every") not in (None, when.n):
             raise options_error("store_every", f"RecordOptions(when=Decimate({when.n})) "
                                 f"and store_every={kw['store_every']!r} disagree")
-        kw["store_every"] = when.n
+        kw["store_every"] = int(when.n)
     if isinstance(what, str) and what == "all":
         return simulate_with_recorders(simulate, kw, rest) if rest \
             else _run_at_user_frame(simulate, kw)
