@@ -5906,7 +5906,8 @@ void init_module(py::module_& m) {
         "The current INTO the first pin and the absorbed power of a static "
         "Newton branch (smooth / Shockley diode, level-1 MOSFET / IGBT "
         "without the tail's delta) at each row of `states`, from its device "
-        "law. None when the branch is not a static Newton branch, or is an "
+        "law; of a PMSM / induction-machine phase, its solved current and "
+        "(v_phase - v_neutral)*i. None when the branch is not a static Newton branch, or is an "
         "IGBT with a tail (its delta needs the stored charge).");
 
     // add-unified-device-interface 9.2: a linear / PWL branch's current at

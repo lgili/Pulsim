@@ -690,11 +690,11 @@ class SimulationResult:
         currents and power at every stored row (``engine='pwl'`` / ``'trbdf2'``,
         also ``res.device_output(name, 'i(from)' | 'power')``); row 0 reads the
         histories seeded from the start state, or on a resumed run the
-        histories loaded from the snapshot. Not yet supported: the
-        ``power_mosfet`` composite (without ``fq_device``), which raises
-        :class:`NotImplementedError` with the recipe that works: a small
-        series resistor (1 mOhm) whose ``res.i()`` is the device current.
-        ``device_loss_summary`` does not report the stored-charge kinds.
+        histories loaded from the snapshot. The ``power_mosfet`` composite
+        (without ``fq_device``) reads its drain-pin current: ``R_d``'s current
+        when ``R_d > 0``, else the sum of its parts at the internal drain
+        (channel + ``C_ds`` − ``C_gd`` − body diode), whose linear ``C_gd`` /
+        ``C_ds`` need ``record_currents=[name]`` (refused without).
 
         Sign convention. Current is positive flowing from the ``from``
         terminal to the ``to`` terminal of the ``add_*`` call (matches
@@ -729,14 +729,12 @@ class SimulationResult:
         ...
     def power(self, device_name: str) -> float:
         """
-        Return the average dissipated power for ``device_name``,
-        sourced from :func:`device_loss_summary`.
-
-        Only resistors carry a meaningful ``P_avg`` today (inductors
-        are ideal — no loss; switches/diodes aren't in the summary
-        yet). For other device kinds the method raises
-        :class:`NotImplementedError` with the same migration hint as
-        :meth:`i`.
+        Return the average absorbed power ``(1/T)∫v·i dt`` of
+        ``device_name`` over the run, the ``P_avg`` of
+        :func:`device_loss_summary` (for a device that stores energy it
+        includes the stored-energy change over ``T``). A device the summary
+        lists without ``P_avg`` (an inductor) raises
+        :class:`NotImplementedError`.
         """
         ...
     def signal(self, name: str) -> numpy.ndarray[typing.Any, numpy.dtype[numpy.float64]]:
@@ -4898,7 +4896,7 @@ def shockley_voltage_for_current(i: float, I_S: float = 1e-12, n: float = 1.0, V
     """
 def static_device_readings(graph: Graph, pool: DevicePool, states: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], branch_id: int) -> typing.Any:
     """
-    The current INTO the first pin and the absorbed power of a static Newton branch (smooth / Shockley diode, level-1 MOSFET / IGBT without the tail's delta) at each row of `states`, from its device law. None when the branch is not a static Newton branch, or is an IGBT with a tail (its delta needs the stored charge).
+    The current INTO the first pin and the absorbed power of a static Newton branch (smooth / Shockley diode, level-1 MOSFET / IGBT without the tail's delta) at each row of `states`, from its device law; of a PMSM / induction-machine phase, its solved current and (v_phase - v_neutral)*i. None when the branch is not a static Newton branch, or is an IGBT with a tail (its delta needs the stored charge).
     """
 def thermal_voltage(T_kelvin: float) -> float:
     """
