@@ -1,0 +1,96 @@
+"""A start-up transient faster than the step (pwl + split): a sine source charges a
+capacitor from 0 V through a diode, tau = C/g_on = dt/10 (or dt/30). SDIRK's stage 2
+turned the diode off by its own overshoot (R(-10) = -0.20) and the backward-Euler
+re-take, 0.66 V short of the charge, kept it on: the turn-off was located at 1.2044*dt
+(three_phase_diode_rectifier) for a truth of 0.6299*dt. Neither one-step method
+resolves the mode; when the backward-Euler stage's own fast error (read from the
+stages, one mode) is at least the margin it keeps, the step is re-taken as sub-steps
+(counters["restart_substeps"]). Truth: the closed form of the linear ODE."""
+
+from __future__ import annotations
+
+import warnings
+
+import numpy as np
+import pytest
+
+import pulsim as p
+
+A, F, PH, C, R, DT = 24.0, 100.0, 2 * np.pi / 3, 1e-3, 200.0, 50e-6
+GAMMA = 1 - 1 / np.sqrt(2)
+C3 = ((1 - 2 * GAMMA) ** 3 + 2 * GAMMA**3) / 3   # SDIRK's log-amplitude error per z^3
+
+
+def _truth(g, t):
+    w = 2 * np.pi * F
+    al = (g + 1 / R) / C
+    k, th = g / C * A / np.hypot(al, w), np.arctan2(w, al)
+    vp = lambda tt: k * np.sin(w * tt + PH - th)   # noqa: E731
+    return vp(t) - vp(0.0) * np.exp(-al * t)
+
+
+def _t_off(g):
+    lo, hi = 1e-9, 4 * DT
+    for _ in range(200):
+        m = 0.5 * (lo + hi)
+        lo, hi = (m, hi) if A * np.sin(2 * np.pi * F * m + PH) > _truth(g, m) else (lo, m)
+    return lo
+
+
+def _run(g, dt):
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "in", "gnd", 0.0, A, F, PH)
+    b.add_diode("D", "in", "out", g, 1e-6)
+    b.add_capacitor("C", "out", "gnd", C, 0.0)
+    b.add_resistor("R", "out", "gnd", R)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return p.simulate(b, t_end=8 * DT, dt=dt, engine="pwl", discontinuity_restart=True,
+                          enable_substep_state_correction=True)
+
+
+def _v_end_of_first_step(g, dt):
+    # after the turn-off the capacitor discharges into R (g_off*V = 2e-5 A of 0.1 A: 1e-6 V)
+    te = _t_off(g)
+    return _truth(g, dt) if dt <= te else _truth(g, te) * np.exp(-(dt - te) / (R * C))
+
+
+def _bound(g, dt):
+    # up to 2^max_dt_halvings = 64 pieces, |z_s| <= z/63; the fast mode's log amplitude
+    # is off by C3*z*z_s^2, which moves the crossing by tau*C3*z*z_s^2 = C3*dt*z_s^2
+    # (2x: the slow content's own O(dt^2) and the pieces' ceiling)
+    return 2 * C3 * dt * (dt * (g + 1 / R) / C / 63) ** 2
+
+
+@pytest.mark.parametrize("g,dt", [(200.0, DT), (600.0, DT / 4)])   # tau = dt/10, dt/7.5
+def test_the_startup_turn_off_is_located_on_resolved_substeps(g, dt):
+    r = _run(g, dt)
+    t_off = [e.t_estimated for e in r.commutation_events if not e.new_state][0]
+    assert abs(t_off - _t_off(g)) <= _bound(g, dt), (t_off / dt, _t_off(g) / dt)   # was +0.57 / +1.18 dt
+    assert 0 < r.counters["restart_substeps"] <= 63 * 8   # at most 63 extra per step
+    v1 = float(np.asarray(r.v("out"))[1])
+    assert abs(v1 - _v_end_of_first_step(g, dt)) <= 1e-3 * A, v1   # was 0.66 / 1.02 V off
+
+
+@pytest.mark.parametrize("dt", [DT / 2, DT / 4])
+def test_a_later_stiff_step_still_locates_on_one_sdirk_trial(dt):
+    # the first step (sub-stepped) and the step after it, whose turn-off is real (backward
+    # Euler confirms it) and located on SDIRK trials of z = -5 / -2.5: they overshoot the
+    # mode's remaining 0.14 V, early by 0.0185 / 0.0366 dt (open: the locator's trials are
+    # not sub-stepped). Was +1.00 / +1.49 dt.
+    r = _run(200.0, dt)
+    t_off = [e.t_estimated for e in r.commutation_events if not e.new_state][0]
+    assert abs(t_off - _t_off(200.0)) <= 0.05 * dt
+
+
+@pytest.mark.xfail(strict=True, reason="tau = dt/30: the turn-off falls inside stage 1 (0.25 dt < "
+                   "gamma*dt) of a step that starts with the diode off; stage 1's flips are not judged")
+def test_a_turn_off_inside_stage_one_is_located():
+    r = _run(600.0, DT)
+    assert any(not e.new_state for e in r.commutation_events)
+
+
+def test_a_resolved_startup_is_not_substepped():
+    # tau = 4*dt: the mode is resolved by the step, nothing is re-taken
+    r = _run(200.0, DT / 40)
+    assert r.counters["restart_substeps"] == 0
