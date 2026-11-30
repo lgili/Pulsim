@@ -4774,9 +4774,9 @@ def ja_replay(N: float, Ae: float, le: float, lg: float, Ms: float, a: float, al
     """
     Replay the in-loop Jiles-Atherton device on a current trace with the kernel's own integrator; returns (H, M, B) arrays.
     """
-def linear_branch_currents(graph: Graph, pool: DevicePool, states: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], times: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], closed: typing.Any, branch_id: int, port: int = 2) -> typing.Any:
+def linear_branch_currents(graph: Graph, pool: DevicePool, states: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], times: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], closed: typing.Any, branch_id: int, port: int = 2, left_limits: bool = False) -> typing.Any:
     """
-    The branch current `res.i` reads (INTO the first pin of a resistor, switch, diode or gyrator port; OUT of n_pos of a current source, VCCS, CCCS) of a linear / PWL branch (switch, PWL diode under `closed`, the stored mode per row; resistor; current sources at each row's time; VCCS; CCCS; gyrator `port` 1 or 2) at each row of `states`, from the law the solver stamped. None for any other kind.
+    The branch current `res.i` reads (INTO the first pin of a resistor, switch, diode or gyrator port; OUT of n_pos of a current source, VCCS, CCCS) of a linear / PWL branch (switch, PWL diode under `closed`, the stored mode per row; resistor; current sources at each row's time; VCCS; CCCS; gyrator `port` 1 or 2) at each row of `states`, from the law the solver stamped. `left_limits`: a waveform source's jump rows read their left limit (a result that keeps event limits stores it there). None for any other kind.
     """
 def load_yaml_file(path: str, *, allow_native_code: typing.Any = None) -> LoadedCircuit:
     """

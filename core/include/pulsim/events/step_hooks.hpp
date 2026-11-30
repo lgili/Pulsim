@@ -316,12 +316,20 @@ public:
     [[nodiscard]] bool device_state_row() const noexcept { return device_state_row_; }
     /// A resumed run's start: the histories just loaded from the snapshot
     /// (not a commit, not a row); a listener reads `device_state_start()`.
-    void device_state_at_start(Real t, const Vector& x, const pwl::StatefulHistories& h) {
+    /// `lin`: the linear companions row 0 reads when they are not the
+    /// engine's (a snapshot on a gate edge: its pre-edge slots), else null.
+    void device_state_at_start(Real t, const Vector& x, const pwl::StatefulHistories& h,
+                               const pwl::HistoryState* lin = nullptr) {
         device_state_start_ = true;
+        start_history_ = lin;
         device_state(t, x, h, /*row=*/false);
         device_state_start_ = false;
+        start_history_ = nullptr;
     }
     [[nodiscard]] bool device_state_start() const noexcept { return device_state_start_; }
+    [[nodiscard]] const pwl::HistoryState* device_state_start_history() const noexcept {
+        return start_history_;
+    }
 
     [[nodiscard]] bool empty() const noexcept {
         return accept_.empty() && commut_.empty();
@@ -386,6 +394,7 @@ private:
     std::vector<DeviceStateFn> device_state_;
     bool device_state_row_ = true;
     bool device_state_start_ = false;
+    const pwl::HistoryState* start_history_ = nullptr;
     std::vector<SampleFn> sample_;
     std::vector<EventFn> event_;
     std::vector<StartFn> start_;

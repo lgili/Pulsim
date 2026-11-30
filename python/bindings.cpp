@@ -5034,11 +5034,19 @@ void init_module(py::module_& m) {
                 // when either is set (field 19 then written, maybe empty):
                 // without them a pickle is byte for byte as before, and an
                 // older pickle loads them as false / "" (their neutral values)
-                const bool extra = s.restart_anchor_at_end || !s.invalid_reason.empty();
+                // (DECISIONS #68) a third value, pre_edge_dev_state, only when
+                // set: a 2-value field 20 loads it empty (row 0 as before)
+                const bool extra = s.restart_anchor_at_end || !s.invalid_reason.empty()
+                    || !s.pre_edge_dev_state.empty();
                 if (s.line_state.empty() && !extra) return base;
                 py::list all(base);
                 all.append(py::cast(s.line_state));
-                if (extra) all.append(py::make_tuple(s.restart_anchor_at_end, s.invalid_reason));
+                if (extra && s.pre_edge_dev_state.empty()) {
+                    all.append(py::make_tuple(s.restart_anchor_at_end, s.invalid_reason));
+                } else if (extra) {
+                    all.append(py::make_tuple(s.restart_anchor_at_end, s.invalid_reason,
+                                              s.pre_edge_dev_state));
+                }
                 return py::tuple(all);
             },
             [](py::tuple t) {
@@ -5133,14 +5141,16 @@ void init_module(py::module_& m) {
                     }
                     if (ver == 5 && n == 21) {
                         const auto ex = t[20].cast<py::tuple>();
-                        if (ex.size() != 2) {
+                        if (ex.size() != 2 && ex.size() != 3) {
                             throw std::runtime_error(
                                 "SolverSnapshot: field 20 has "
                                 + std::to_string(ex.size())
-                                + " values, expected 2 (restart_anchor_at_end, invalid_reason)");
+                                + " values, expected 2 or 3 (restart_anchor_at_end, "
+                                  "invalid_reason[, pre_edge_dev_state])");
                         }
                         s.restart_anchor_at_end = ex[0].cast<bool>();
                         s.invalid_reason = ex[1].cast<std::string>();
+                        if (ex.size() == 3) s.pre_edge_dev_state = ex[2].cast<std::vector<Real>>();
                     }
                     if (ver == 5 && n >= 19 && !t[18].is_none()) {
                         const auto rs = t[18].cast<py::tuple>();
@@ -5905,7 +5915,7 @@ void init_module(py::module_& m) {
         [](const topology::Graph& graph, const pwl::DevicePool& pool,
            py::array_t<double, py::array::c_style | py::array::forcecast> states,
            py::array_t<double, py::array::c_style | py::array::forcecast> times,
-           py::object closed, Index branch_id, int port) -> py::object {
+           py::object closed, Index branch_id, int port, bool left_limits) -> py::object {
             pwl::LinearBranchLaw law;
             if (!pwl::LinearBranchLaw::of(graph, pool, branch_id, port, law)) return py::none();
             const auto s = states.unchecked<2>();
@@ -5932,16 +5942,22 @@ void init_module(py::module_& m) {
                 for (py::ssize_t k = 0; k < n_cols; ++k) x[k] = s(r, k);
                 o(r) = law.i(x, !on.empty() && on[static_cast<std::size_t>(r)] != 0, tt(r));
             }
+            if (left_limits) {
+                law.to_left_limits(tt.data(0), static_cast<std::size_t>(n_rows), cur.mutable_data());
+            }
             return cur;
         },
         py::arg("graph"), py::arg("pool"), py::arg("states"), py::arg("times"),
         py::arg("closed"), py::arg("branch_id"), py::arg("port") = 2,
+        py::arg("left_limits") = false,
         "The branch current `res.i` reads (INTO the first pin of a resistor, "
         "switch, diode or gyrator port; OUT of n_pos of a current source, VCCS, "
         "CCCS) of a linear / PWL branch (switch, "
         "PWL diode under `closed`, the stored mode per row; resistor; "
         "current sources at each row's time; VCCS; CCCS; gyrator `port` 1 "
         "or 2) at each row of `states`, from the law the solver stamped. "
+        "`left_limits`: a waveform source's jump rows read their left limit "
+        "(a result that keeps event limits stores it there). "
         "None for any other kind.");
 
     // ---- Control blocks (Phase A.1 in kernel) ----------------------------
