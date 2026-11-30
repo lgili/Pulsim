@@ -4602,8 +4602,13 @@ inline SimulationResult run_transient(
         // residual) in the same norm. An under-resolved oscillation (a complex pair) can
         // pass the ratio test and read e_b < e_s, but its real-mode fit misses x_b: an LC
         // ring after a DCM turn-off (ζ = 0.3, ωh 8–10) kept states up to 1.7× SDIRK's
-        // local error without this check; a NumPy sweep (ζ ≤ 0.3, ωh ≤ 20, every phase)
-        // keeps no worse state with it. Kept, the state is SDIRK's
+        // local error without this check. Two real modes on one piece can still pass
+        // it (a slower mode inflates x_s − x_b), so the residual is also taken as the
+        // misfit of every estimate: the state kept (mix: (R_b − e^z)f; x_b: its error)
+        // must beat SDIRK's with ‖δ‖ against it on both sides, e_kept + 2‖δ‖ < e_s. NumPy
+        // sweeps of the stages (160k random passive M x' = (−G + S)x + b, one stiff node
+        // or not; an LC ring at every phase, ζ ≤ 0.3, ωh ≤ 20) keep no worse state.
+        // Kept, the state is SDIRK's
         // slow content with backward Euler's fast mode, x_s − (R − R_b)f: an affine
         // combination of x0, x1, x_s with a zero-sum second difference, so every linear
         // invariant (a node set's charge, a loop's flux) and every linear algebraic row
@@ -4622,8 +4627,8 @@ inline SimulationResult run_transient(
             const Real det = kGamma * (R - a) - (Real{1} - kGamma) * (a - Real{1});
             const auto& es = history.entries();
             // per state: SDIRK's error, backward Euler's, the one-mode model's residual on the
-            // backward-Euler reading, and that reading's distance from SDIRK's
-            ip_d.resize(4 * es.size());
+            // backward-Euler reading, that reading's distance from SDIRK's, the mix's error
+            ip_d.resize(5 * es.size());
             for (Size k = 0; k < es.size(); ++k) {
                 const auto& e = es[k];
                 auto st = [&](const Vector& v) {
@@ -4634,23 +4639,27 @@ inline SimulationResult run_transient(
                 const Real s0 = st(band_x0), s1 = st(rs_x1), ss = st(rs_x2), sb = st(x);
                 const Real f = (kGamma * (ss - s1) - (Real{1} - kGamma) * (s1 - s0)) / det;
                 const Real sd = (ss - sb) - (R - Rb) * f;
-                ip_d[4 * k] = (R - ez) * f;
-                ip_d[4 * k + 1] = (Rb - ez) * f - sd;
-                ip_d[4 * k + 2] = sd;
-                ip_d[4 * k + 3] = ss - sb;
+                ip_d[5 * k] = (R - ez) * f;
+                ip_d[5 * k + 1] = (Rb - ez) * f - sd;
+                ip_d[5 * k + 2] = sd;
+                ip_d[5 * k + 3] = ss - sb;
+                ip_d[5 * k + 4] = (Rb - ez) * f;
             }
-            Real n[4] = {0, 0, 0, 0};   // the four in the energy norm
-            for (int j = 0; j < 4; ++j) {
-                for (Size k = 0; k < es.size(); ++k) n[j] += es[k].C_or_L * ip_d[4 * k + j] * ip_d[4 * k + j];
+            Real n[5] = {0, 0, 0, 0, 0};   // the five in the energy norm
+            for (int j = 0; j < 5; ++j) {
+                for (Size k = 0; k < es.size(); ++k) n[j] += es[k].C_or_L * ip_d[5 * k + j] * ip_d[5 * k + j];
                 for (const auto& tc : history.transformer_couplings()) {
                     n[j] += Real{2} * models::TwoWindingTransformer::mutual_inductance(tc.params) *
-                            ip_d[4 * tc.p_entry_idx + j] * ip_d[4 * tc.s_entry_idx + j];
+                            ip_d[5 * tc.p_entry_idx + j] * ip_d[5 * tc.s_entry_idx + j];
                 }
             }
             // the model must explain the backward-Euler reading (an independent one) better
             // than no fast mode does: one real mode leaves only the smooth O(h²ẍ) residual
             if (!(n[1] < n[0] && n[2] < n[3])) return false;
-            if (!sx.on && !nl_refresh_effective) {
+            // each estimate is off by up to the model's misfit ‖δ‖: the state kept must beat
+            // SDIRK with the misfit against it on both sides
+            const Real e_s = std::sqrt(n[0]), mf = Real{2} * std::sqrt(n[2]);
+            if (!sx.on && !nl_refresh_effective && std::sqrt(n[4]) + mf < e_s) {
                 // the mix extrapolates (its weight on x1 is up to −1.78): kept only if every
                 // diode's signal keeps its sign at x_b (else x_b itself, in its mode)
                 Vector xm = rs_x2 - ((R - Rb) / det) *
@@ -4660,9 +4669,12 @@ inline SimulationResult run_transient(
                     same = (events::crossing_signal(diodes, q, xm) > Real{0}) ==
                            (events::crossing_signal(diodes, q, x) > Real{0});
                 }
-                if (same) x = std::move(xm);
+                if (same) {
+                    x = std::move(xm);
+                    return true;
+                }
             }
-            return true;
+            return std::sqrt(n[1]) + mf < e_s;   // x_b itself
         };
         auto run_restart = [&](auto& run_event_iteration, Real t_from, Real h, Real loc, bool ev) {
             const Real h_s = kGamma * h;

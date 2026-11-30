@@ -64,7 +64,9 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   for z < −(1 + √2); the 24 V DCM buck stored V(sw) = 26.48 V 2 ns after a
   turn-off). When the flipped diode's signal reads a mode in that range and
   a backward-Euler re-take of the second stage has the smaller local error
-  in the stored-energy norm, the piece keeps SDIRK's slow content with the
+  in the stored-energy norm, with the one-mode fit's misfit on the re-take
+  counted against it (an under-resolved oscillation or a second mode on the
+  piece is left to SDIRK), the piece keeps SDIRK's slow content with the
   re-take's fast mode, counted in
   `result.counters["restart_monotone_pieces"]` (with the sensitivities on:
   the backward-Euler stage itself). Still open: when the piece is
