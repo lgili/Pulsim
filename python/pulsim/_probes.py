@@ -59,6 +59,19 @@ def _unknown(builder, probe, part, token, valid, msg):
     return err
 
 
+def law_current(builder, name: str, branch_id: int, states, times, closed=None) -> np.ndarray:
+    """``i(name)`` as the kernel's stamped law reads it at every row of
+    ``states`` (stored rows or step-start right limits) under ``closed``, the
+    device's per-row mode (a switch / diode); raw rows: no hold, no left limits.
+    The loss and thermal summaries' currents (add-probes-and-recorders 10.2)."""
+    # the bindings force-cast states / times to float and closed to bool
+    if name:
+        return _pulsim.probe_current(builder, name).evaluate(states, times, closed, None, False).ravel()
+    # an unnamed device has no probe name: the same law by branch id
+    return _pulsim.linear_branch_currents(builder.graph, builder.pool, states, times, closed,
+                                          int(branch_id))
+
+
 def _kind_of(builder, branch_id: int) -> str:
     for d in builder.components():
         if int(d.get("branch_id", -1)) == int(branch_id):

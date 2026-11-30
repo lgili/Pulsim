@@ -60,6 +60,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 
 from . import _result_views as _views
+from ._probes import law_current
 
 
 @dataclass
@@ -95,6 +96,12 @@ class DiodeStateTrace:
     # unknown: that column, and its step-start values, replace the law.
     i_branch: Optional[np.ndarray] = field(default=None, repr=False)
     i_branch_start: Optional[np.ndarray] = field(default=None, repr=False)
+    # The kernel's reading of the conductance-form law under ``closed`` /
+    # ``closed_start`` (``_probes.law_current``, probes 10.2), set by _build;
+    # plain class attributes, not fields: simulate()'s bytecode ratchet
+    # counts the dataclass __init__.
+    i_law = None
+    i_law_start = None
     _messages: List[str] = field(default_factory=list, repr=False)
 
     def __post_init__(self) -> None:
@@ -102,15 +109,6 @@ class DiodeStateTrace:
             self.v_start = self.v
         if self.closed_start is None:
             self.closed_start = self.closed
-
-    @property
-    def g(self) -> np.ndarray:
-        """Stamped conductance per sample."""
-        return np.where(self.closed, self.g_on, self.g_off)
-
-    @property
-    def g_start(self) -> np.ndarray:
-        return np.where(self.closed_start, self.g_on, self.g_off)
 
     @property
     def v_off(self) -> np.ndarray:
@@ -123,11 +121,7 @@ class DiodeStateTrace:
 
     @property
     def current(self) -> np.ndarray:
-        if self.i_branch is not None:
-            return self.i_branch
-        if not self.V_f:  # legacy expression: bit-identical at V_f = 0
-            return self.v * self.g
-        return self.g * (self.v - self.v_off)
+        return self.i_branch if self.i_branch is not None else self.i_law
 
     @property
     def current_start(self) -> np.ndarray:
@@ -135,9 +129,7 @@ class DiodeStateTrace:
         if self.i_branch is not None:
             return (self.i_branch_start if self.i_branch_start is not None
                     else self.i_branch)
-        if not self.V_f:
-            return self.v_start * self.g_start
-        return self.g_start * (self.v_start - self.v_off_start)
+        return self.i_law_start if self.i_law_start is not None else self.i_law
 
     @property
     def conducting(self) -> np.ndarray:
@@ -412,6 +404,10 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
                 tr.i_branch = np.asarray(states[:, col], dtype=float)
                 if states_s is not states:
                     tr.i_branch_start = np.asarray(states_s[:, col], dtype=float)
+            else:
+                tr.i_law = law_current(builder, name, bid, states, times, closed)
+                if c_s is not None:
+                    tr.i_law_start = law_current(builder, name, bid, states_s, times, c_s)
         else:
             reason = why if rec is None else (
                 "its mask bit could not be resolved from the builder")
@@ -427,6 +423,7 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
             tr = DiodeStateTrace(branch_id=bid, name=name, g_on=g_on,
                                  g_off=g_off, V_th=V_th, v=v,
                                  closed=closed, recorded=False, V_f=V_f)
+            tr.i_law = law_current(builder, name, bid, states, times, closed)
             in_band = (v > V_f) & (v < V_on)
             tr._messages.append(
                 f"diode {name!r}: the result carries no record of the "
