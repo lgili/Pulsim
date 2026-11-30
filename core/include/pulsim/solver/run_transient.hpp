@@ -6802,9 +6802,9 @@ inline SimulationResult run_transient(
             // Decimated recording (v2.0 Phase 1): uniform grid at
             // m·dt. Sample 0 (the IC, k = 0) is always recorded
             // above, keeping the parallel arrays aligned.
-            if (hook_ds) hooks->device_state(t, x, hs);   // #31: after the commit
             if (hook_acc) hooks->accepted(t_prev, t, x, stamped_mask);
             const bool sampled = take_sample(t);
+            if (hook_ds) hooks->device_state(t, x, hs, sampled);   // #31: after the commit
             if (sampled) {
                 result.times.push_back(t);
                 result.states.push_back(x);
