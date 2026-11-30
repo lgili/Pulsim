@@ -35,4 +35,31 @@ PULSIM_STEP_PHASE inline StepStatus run_segments(C& ctrl, Body& body,
     }
 }
 
+/// The same run with the end-of-landing slot (task 14.1, DECISIONS 31), for a
+/// deciding body: `end_instant()` runs after every accepted attempt's
+/// `commit` and before its `on_step`, so the instant an attempt landed on is
+/// processed by the outer loop at the program point the body's commit
+/// processed it before (the handler keeps its own guards).
+template <Integrator I, StepController C, class Body, class AtInstant, class Arm,
+          class EndInstant>
+PULSIM_STEP_PHASE inline StepStatus run_segments(C& ctrl, Body& body,
+                                                 AtInstant& at_instant, Arm& arm,
+                                                 EndInstant& end_instant) {
+    static_assert(body_decides<Body>());
+    for (;;) {
+        arm();
+        StepStatus s;
+        do {
+            StepFrame f;
+            s = step_attempt<I>(ctrl, body, f);
+            if (s == StepStatus::Accepted) {
+                end_instant();
+                step_finish(ctrl, body, f);
+            } else if (s != StepStatus::Rejected) {
+                return s;
+            }
+        } while (!at_instant());
+    }
+}
+
 }  // namespace pulsim::step
