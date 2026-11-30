@@ -187,6 +187,7 @@ nav:
   - Operations:
       - Build System: build-system.md
       - Performance Tuning: performance-tuning.md
+      - 'Adding Textbook Benchmarks': TEXTBOOK_BENCHES.md
       - Troubleshooting: troubleshooting.md
       - Migration Guide (2.0 → 2.1, legacy → 1.0): migration-guide.md
       - Docs Versioning and Release: versioning-and-release.md
