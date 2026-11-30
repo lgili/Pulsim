@@ -1361,3 +1361,54 @@ F15. **Review of F14 (fresh context, read-only).** Confirmed and fixed: (1) a ru
     (three-phase bridge) kinks inside a step and an event could be missed — not
     tested; (5) the 7.1e-15 V reading is at t_end = 0.2 s; at 0.05 s it reads
     1.42e-14 V (both far inside the test's 64·eps·scale bound).
+
+F16. **Gauge islands, follow-up: cost of the first line, uneven bounds, readers of
+    the pinned rows.**
+    Cost (measured, instructions per accepted step, LTO on both sides, medians of 7
+    interleaved rounds, control = a second copy of the base; base 5730a640 = the tree
+    before the gauge merge 090a99db; head = integration-7 bb795a3c):
+    buck_ccm 42311 → head 43066 +1.79 % → tip 42097 −0.51 %; bridge3 58082 → head
+    +4.50 % → tip −2.87 %; active_clamp_forward 201518 → head +0.71 % → tip −0.51 %
+    (control within ±0.10 %; the gauge merge alone, 090a99db, measured the same as
+    the head). Mechanism (A/B: removing only the two tests below restored the base):
+    the `gauge` test in node_pair_voltage (every diode predicate evaluation) and in
+    recover_full_into (every output sample). Now one hot pointer, `plain_entry_` =
+    the resolved entry of a mode without a gauge island, replaces the resolution
+    test those readers already made; a gauge mode (or an unresolved one) takes an
+    out-of-line path (PULSIM_STEP_DRIVER). The cache opts a circuit in only when it
+    has a branch-form diode with g_off = 0 (a leaky OFF diode is a path, so no island
+    can exist otherwise): the per-mode structural query and the per-event pin test
+    no longer run for any other circuit. The tip is cheaper than the base because
+    the hot pointer also drops the base's own double load of current_entry_.
+    Uneven bounds (three-phase ideal bridge on a floating rail, 100 V / 50 Hz,
+    100 Ω ∥ 100 µF, g_off = 0, R_on = 0.01 Ω, dsed default): every OFF interval
+    holds a bound switch (the phase setting max L or min U changes inside it). Each
+    turn-on instant against the closed form from the run's own first OFF sample
+    (v_C decays as e^{−t/RC} to max − min of the phases): within 2.0e-16 s (default
+    poll) and 2.4e-15 s (dt = 1e-6), 18 intervals each in 0.06 s; centre error on
+    OFF samples 1.4e-14 V. Why no event is lost at a bound switch: the interval
+    width U − L = min over pairs (k, j) of the smooth pair sums U_k − L_j, so its
+    kinks are concave (min of smooth functions): a kink is never a local minimum,
+    and a crossing missed by the scan is a dip of one smooth pair sum inside one
+    scan interval. That is the same miss class as any predicate; what a gauge mode
+    lacks is F-X-5's no-crossing certificate, which needs a predicate affine in the
+    state (its `affine()` gate: a centred boundary predicate is not, so the scan
+    alone decides, as for an ideal diode inside its band; a wrong certificate could
+    only skip a halving, never remove an event the scan finds). Not built: per-pair
+    certificates.
+    Readers of the recovery rows (pinned, not centred) and what each does now:
+    recorder closed-form segment integrals: a probe whose node weights over an
+    island do not sum to zero takes the recorder's line through the stored centred
+    samples, named in `recorder_closed_form['why']` (single-phase bridge, window
+    inside an OFF interval: ∫v(p) was 0.0 = the pinned node; now 0.27658585780620,
+    the samples' trapezoid; v(p, n) keeps its closed form); the C++ period map and
+    the Python periodic_steady_state (exact) refuse a mode with a gauge island by
+    name (its event Jacobian and observables read the pinned rows); the loss port
+    refuses an observable reading an island's potential (losses read currents and
+    differences: not expected); `sensitivities=` refuses a mode with a gauge island
+    (its rows were fitted on node_pair_voltage, which is piecewise affine there).
+    Size-only readers, left: the output-defer gap test and the tolerance scales
+    (port_scale, node_pair_voltage_scale / _forced) read the pinned rows; the
+    output rule's chord bound covers the pinned rows, so linear interpolation of an
+    island's potential between stored samples is not certified across a bound
+    switch (the samples themselves are exact) — docs/known-limitations.md.

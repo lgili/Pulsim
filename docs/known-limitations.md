@@ -338,7 +338,7 @@ record with the energy the projection removed, when it moves a state by more tha
 1e-3 of its scale); on `pwl` without the rule, and on `trbdf2` with a
 Coss, Lauritzen, IGBT-tail, PMSM or saturable-inductor history, it is
 refused with `feature='dependent_states'`; a node bounded only by open ideal elements with
-`g_off = 0` is refused with `feature='floating_node'` (on `dsed`, default mode selection, an island whose OFF diodes bound it from both sides runs at the centre of that interval), a loop of closed
+`g_off = 0` is refused with `feature='floating_node'` (on `dsed`, default mode selection, an island whose OFF diodes bound it from both sides runs at the centre of that interval; there its boundary diodes' predicates are min / max of smooth pair sums, so the locator's no-crossing certificate does not cover them (two crossings inside one scan interval rely on the scan alone), the output rule does not certify linear interpolation of the island's potential across an instant where the bounding diode changes (the stored samples are exact), and `periodic_steady_state` / `sensitivities=` refuse such a mode), a loop of closed
 ideal elements and voltage sources with `feature='ideal_voltage_loop'`.
 
 <!-- branch-form-capabilities:begin -->

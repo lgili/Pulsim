@@ -294,6 +294,12 @@ private:
             const MaskT keep = ad_.current_mask();
             auto e = detail::make_period_mode(ad_, m, obs_, true);
             ad_.set_mask(keep);
+            for (const char gv : e.gauge)
+                if (gv != 0)   // a loss reads currents and differences: not expected
+                    throw UnsupportedError(
+                        "dsed", "floating_node", "", "",
+                        "loss port: an observable of mode " + m.to_string() + " reads a "
+                        "gauge island's potential, which the recovery rows pin (DECISIONS F16)");
             it = modes_.emplace(m, std::move(e)).first;
         }
         return it->second;

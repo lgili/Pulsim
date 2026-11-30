@@ -404,6 +404,11 @@ undetermined (a **gauge**):
   `mode_selection="lcp"` / `"shadow"`, and a run whose settle hands a decision
   to the LCP on that mode (the `R_on = 0` bridge below: its conduction mode puts
   the capacitor across the source; give the diodes `R_on > 0`).
+  Readers that would see the island's pinned (not centred) potential refuse it
+  by name or fall back: `periodic_steady_state` and `sensitivities=` refuse a
+  mode with a gauge island; a recorder probe of the island's potential (not of
+  a difference inside it) takes the recorder's line through the stored centred
+  samples instead of its closed form (`recorder_closed_form['why']` says so).
 
 ```python
 import numpy as np
