@@ -888,3 +888,32 @@ Not implemented in this pass.
 - Not done: `res[...]` takes one probe name, not an expression
   (`v(a)*i(b)` is a recorder probe / `res.avg`); probes declared on the
   circuit (`builder.add_probe`) are group 7.
+
+## 27. Probes declared on the circuit, and `what = Probes` (group 7; 2026-11-30)
+
+- Storage: `CircuitBuilder::declare_probe` / `probes()` (a vector of
+  names on the builder, so `clone`, `ir::Circuit` and `to_builder` carry
+  it with no extra code); `record::declare_probe` resolves the name with
+  `ProbeSet::compile` first, so `builder.add_probe`, the netlist YAML
+  `circuit.probes:` and the IR `probes:` list all refuse an unknown name
+  with the probe set's own error (Python: `NetlistError` + nearest names).
+  A name is resolved against the devices present when it is declared.
+- Recording: a probe that is a function of the stored row and mode record
+  is NOT recorded per step (design D1: "record every device's current
+  always" was rejected; the row already has it) — `res[...]` evaluates it.
+  A declared `i(C)` / `p(C)` of a linear capacitor (or of a power_mosfet
+  composite's C_gd / C_ds) goes through the SAME path as
+  `record_currents=`: `attach_xdev_trace` adds its name to
+  `OutputTrace::record_capacitors` (one helper, `capacitor_names`, expands
+  both). `_XdevTrace.wanted` (C++) reads `probes()`, so a run without
+  declared probes executes no new Python (simulate's bytecode ratchet).
+  A run whose declared probes are all row functions attaches no trace.
+- `RecordOptions(what=Probes([...]))` is a Python dataclass passed in
+  `recorders=` (not a new `simulate` keyword: the bytecode ratchet). After
+  the run the selected columns are taken (`res[name]`, so bit-equal to the
+  full run's reading), the trace reference is dropped and the C++ state
+  buffer is released (`SimulationResult::states_withheld`; the `states`
+  getter refuses with `UnsupportedError(feature="what")`). The engines
+  still store the rows while they run (they read them: resume snapshots,
+  the trbdf2 post-run diode check), so the peak memory is a full run's;
+  storing only probe columns in the engine is not done.

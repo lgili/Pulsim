@@ -52,7 +52,7 @@ import numpy as np
 from . import _pulsim  # type: ignore[attr-defined]
 from ._refusal import UnsupportedError, unsupported
 
-__all__ = ["EventRows", "Recorder", "Recording"]
+__all__ = ["EventRows", "Probes", "RecordOptions", "Recorder", "Recording"]
 
 _FIELDS = ("t0", "t1", "integral", "avg", "rms", "min", "t_min", "max",
            "t_max")
@@ -112,6 +112,27 @@ class Recorder:
     times: Sequence[float] = ()
     stream: Any = None
     event_rows: bool = False
+
+
+@dataclass(frozen=True)
+class Probes:
+    """``RecordOptions.what``: keep only these probe columns (probe names, as
+    ``result[...]`` takes them); empty: the probes the circuit declares
+    (``builder.add_probe`` / YAML ``probes:``)."""
+
+    names: Sequence[str] = ()
+
+
+@dataclass(frozen=True)
+class RecordOptions:
+    """What the run's result table holds (add-probes-and-recorders 7.5),
+    passed in ``simulate(..., recorders=[...])``. ``what="all"`` (the
+    default): the state rows, as every run without it. ``what=Probes([...])``:
+    the result keeps one column per selected probe (``result[name]``) and
+    releases the state rows; ``result.states`` and every reading of an
+    unselected probe raise :class:`UnsupportedError` naming ``what``."""
+
+    what: Any = "all"
 
 
 def _ring_of(r: "Recorder"):
@@ -860,6 +881,11 @@ def _exact_rows(d: dict, exact: bool) -> dict:
 
 def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
                             recorders) -> Any:
+    many = recorders if isinstance(recorders, (list, tuple)) else [recorders]
+    sel = [r for r in many if isinstance(r, RecordOptions)]
+    if sel:
+        return _simulate_selected(simulate, kw, sel,
+                                  [r for r in many if not isinstance(r, RecordOptions)])
     recs = _normalise(recorders)
     t_end = kw.get("t_end")
     t_start = float(kw.get("t_start") or 0.0)
@@ -975,6 +1001,39 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
     return res
 
 
+def _simulate_selected(simulate, kw: dict, sel, rest) -> Any:
+    """``RecordOptions(what=Probes(...))``: run, take the selected columns,
+    release the state rows (7.5). A selected capacitor current is recorded
+    in the loop as ``record_currents=`` records it."""
+    from ._probes import compile_probes, declared_capacitors
+    from .errors import options_error
+    if len(sel) > 1:
+        raise options_error("recorders", "recorders: at most one RecordOptions per run")
+    what = sel[0].what
+    if isinstance(what, str) and what == "all":
+        return simulate_with_recorders(simulate, kw, rest) if rest \
+            else _run_at_user_frame(simulate, kw)
+    if not isinstance(what, Probes):
+        raise TypeError(f"RecordOptions(what={what!r}): 'all' or pulsim.Probes([...])")
+    caller = getattr(kw.get("builder"), "builder", kw.get("builder"))
+    names = [str(n) for n in what.names] or list(caller.probes())
+    if not names:
+        raise options_error("recorders", "RecordOptions(what=Probes()): no probe names given "
+                            "and the circuit declares none (builder.add_probe)")
+    keys = [e["name"] for e in compile_probes(caller, names).entries]   # refused here
+    caps = declared_capacitors(caller, names)
+    if caps:
+        prev = kw.get("record_currents") or []
+        prev = [prev] if isinstance(prev, str) else list(prev)
+        kw["record_currents"] = list(dict.fromkeys(prev + caps))
+    res = simulate_with_recorders(simulate, kw, rest) if rest else _run_at_user_frame(simulate, kw)
+    table = {k: np.array(res[n], dtype=float) for k, n in zip(keys, names)}
+    res._probe_table = table
+    res._xdev_trace = None   # its rows were read into the table
+    res._withhold_states(f"what=Probes({keys!r})")
+    return res
+
+
 # ---- measures on the result (add-probes-and-recorders D3, section 4) ----
 
 def _window(res, t0, t1):
@@ -1033,27 +1092,34 @@ def result_at(self, probe: str, t):
 
 # ---- external devices' readings (add-external-device-abi 3.4) -------------
 
-def simulate_recording_currents(simulate: Callable[..., Any], kw: dict, names) -> Any:
-    """simulate(record_currents=names): the names are the run's on this
-    thread until its trace takes them (the kernel's `_XdevTrace.wanted`
-    reads them: no cost without); a route that attaches no trace refuses."""
-    from ._refusal import unsupported
-    names = [names] if isinstance(names, str) else [str(n) for n in names]
-    caller = getattr(kw.get("builder"), "builder", kw.get("builder"))
+def capacitor_names(caller, names) -> "list[str]":
+    """``record_currents=names`` (or declared ``i(C)`` probes' devices) as
+    the trace takes them: aliases resolved, a power_mosfet composite's name
+    expanded to its linear C_gd / C_ds (its fq_device form has none: the
+    name stays, refused as before)."""
+    names = list(names)
     if hasattr(caller, "_resolve_alias"):
         for j, n in enumerate(names):
             a = caller._resolve_alias(n)
             if a is not None and a[0] == "branch":
                 names[j] = a[1]
     if hasattr(caller, "components"):
-        # a power_mosfet composite's name declares its linear C_gd / C_ds
-        # (the fq_device form has none: its name stays, refused as before)
         comps = {d.get("name"): d for d in caller.components()}
         names = list(dict.fromkeys(m for n in names for m in (
             [f"{n}{s}" for s in (".cgd", ".cds")
              if comps.get(f"{n}{s}", {}).get("kind") == "capacitor"]
             if comps.get(n, {}).get("kind") == "power_mosfet"
             and not comps[n].get("params", {}).get("fq_device") else [n])))
+    return names
+
+
+def simulate_recording_currents(simulate: Callable[..., Any], kw: dict, names) -> Any:
+    """simulate(record_currents=names): the names are the run's on this
+    thread until its trace takes them (the kernel's `_XdevTrace.wanted`
+    reads them: no cost without); a route that attaches no trace refuses."""
+    from ._refusal import unsupported
+    names = [names] if isinstance(names, str) else [str(n) for n in names]
+    names = capacitor_names(getattr(kw.get("builder"), "builder", kw.get("builder")), names)
     if not names:   # asks for nothing (or a composite without linear capacitors)
         kw["record_currents"] = None
         return _run_at_user_frame(simulate, kw)
@@ -1075,13 +1141,22 @@ def attach_xdev_trace(sim):
     """Called by simulate()'s Simulation routes after the recorders: trace
     the external devices added with ``record=True``, the stored-charge
     kernel kinds and the capacitors ``record_currents=`` names. Returns the
-    trace or None (none of them: nothing is attached)."""
-    if not _pulsim._XdevTrace.wanted(sim.builder):
+    trace or None (none of them: nothing is attached). A capacitor a declared
+    probe reads (``builder.add_probe("i(C)")``) is recorded exactly as
+    ``record_currents=["C"]`` records it."""
+    if not _pulsim._XdevTrace.wanted(sim.builder):   # no Python work on a run without
         return None
+    b = sim.builder
+    caps = list(_pulsim._XdevTrace._swap_record_currents([]))   # this run's: a nested run's are its own
+    if b.probes():
+        # probes 7.4: a declared i(C) is record_currents=["C"] (one table, one law)
+        from ._probes import declared_capacitors
+        caps += [n for n in declared_capacitors(b, b.probes()) if n not in caps]
+        if not caps and not _pulsim._XdevTrace.wanted(b, declared=False):
+            return None   # every declared probe is a function of the stored row
     tr = _pulsim._XdevTrace()
-    caps = _pulsim._XdevTrace._swap_record_currents([])   # this run's: a nested run's are its own
     if caps:
-        tr.record_capacitors(sim.builder, list(caps))
+        tr.record_capacitors(b, caps)
     sim.set_xdev_trace(tr)
     return tr
 

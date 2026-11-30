@@ -451,6 +451,10 @@ struct SimulationResult {
     /// Recorded state samples, contiguous (v2.0 Phase 1).
     /// `states[k]` is the state at `times[k]`.
     StateTrajectory states;
+    /// add-probes-and-recorders 7.5: non-empty when the run kept only
+    /// selected probe columns (`what = Probes`): `states` was released and
+    /// reading it refuses, naming this text (the option that withheld it).
+    std::string states_withheld;
 
     /// v2.0 Phase 2 — steps re-taken at a reduced dt. Empty on a run
     /// that never needed one.

@@ -221,7 +221,7 @@ from .periodic import (
     run_periodic_shooting,
 )
 from .stats import TimeStats, time_window, time_average, time_rms, steady_state_stats
-from ._recorders import EventRows, Recorder, Recording
+from ._recorders import EventRows, Probes, RecordOptions, Recorder, Recording
 from ._signal import GridWarning, Signal
 from ._signal import signal_of as _signal_of
 from ._result_views import with_event_limits
@@ -693,6 +693,8 @@ __all__ = [
     "EventRows",
     "GridWarning",
     "Signal",
+    "Probes",
+    "RecordOptions",
     "Recorder",
     "Recording",
     "time_rms",
@@ -1379,7 +1381,8 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
             "", "record_currents",
             f"result.i({name!r}): a capacitor's current is the companion "
             f"current the integrator committed, recorded only when the run "
-            f"declares it: simulate(..., record_currents=[{name!r}]) on "
+            f"declares it: simulate(..., record_currents=[{name!r}]) or "
+            f"builder.add_probe('i({name})') on "
             f"engine='pwl' or 'trbdf2'. The derivative C·dv/dt of the stored "
             f"voltage (the reading before this release) is res.derived.i_smooth({name!r})",
             device=name, kind="capacitor")
@@ -2805,7 +2808,11 @@ def simulate(
         grid); a piece without one (``res.recorder_feed["closed_form"]``)
         is the line between samples and warns. ``resume_from`` continues
         the record from the snapshot's recorder state. Without it nothing
-        changes.
+        changes. A :class:`pulsim.RecordOptions` in the list selects what
+        the result keeps: ``what=pulsim.Probes(["v(out)", "i(L1)"])``
+        stores one column per probe (``res["v(out)"]``) and releases the
+        state rows (``res.states`` raises naming ``what``); ``Probes()``
+        takes the circuit's declared probes (``builder.add_probe``).
 
     record_currents
         ``engine='pwl'`` / ``'trbdf2'``: names of linear capacitors whose
@@ -2814,6 +2821,8 @@ def simulate(
         ``res.i``). ``res.i(C)`` of a capacitor reads it and refuses on a run
         that did not name it; ``res.derived.i_smooth(C)`` is ``C·dv/dt`` of
         the stored voltage. A run that names none pays nothing per step.
+        ``builder.add_probe("i(C)")`` declares the same recording on the
+        circuit (one mechanism: the same table and law).
 
     output_rtol
         ``engine='exact'`` only, default ``None`` (today's samples: one per

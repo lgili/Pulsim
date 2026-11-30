@@ -1,0 +1,187 @@
+"""add-probes-and-recorders group 7: probes declared on the circuit
+(builder.add_probe, YAML ``probes:``), the declared i(C) as record_currents,
+and RecordOptions(what=Probes([...])): only the selected columns are kept."""
+
+import math
+
+import numpy as np
+import pytest
+
+import pulsim as p
+from pulsim._refusal import UnsupportedError
+
+pytestmark = pytest.mark.filterwarnings("ignore::RuntimeWarning")
+
+_SW = p.make_pwm_switch_fn(frequency=50e3, duty=0.4, switch_idx=0, num_switches=2)
+_ENGINES = [("pwl", {"dt": 1e-7}), ("trbdf2", {})]
+
+
+def _buck():
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 12.0)
+    b.add_switch("S", "in", "sw", 1e3, 1e-9)
+    b.add_diode("D", "gnd", "sw", 1e3, 1e-9)
+    b.add_inductor("L", "sw", "out", 100e-6)
+    b.add_capacitor("C", "out", "gnd", 10e-6)
+    b.add_resistor("R", "out", "gnd", 5.0)
+    return b
+
+
+def test_add_probe_resolves_at_declaration_and_names_the_nearest():
+    b = _buck()
+    with pytest.raises(p.NetlistError, match=r'no device "Lx"; nearest: L') as e:
+        b.add_probe("i(Lx)")
+    assert e.value.suggestions == ["L"]
+    with pytest.raises(p.NetlistError, match="not a probe name"):
+        b.add_probe("v(out")
+    with pytest.raises(p.NetlistError, match='no node "outt"; nearest: out'):
+        b.add_probe("v(outt)")
+    assert b.probes() == []   # a refused name declares nothing
+    assert b.add_probe("v( out )") == "v(out)"
+    b.add_probe("i(C)")
+    b.add_probe("v(out)")   # declared once
+    assert b.probes() == ["v(out)", "i(C)"]
+
+
+def test_declared_probes_travel_with_the_circuit():
+    b = _buck()
+    b.add_probe("v(out)")
+    b.add_probe("S.on")
+    c = b.build()
+    text = c.to_yaml()
+    assert 'probes:\n  - "v(out)"\n  - "S.on"\n' in text
+    assert p.Circuit.from_yaml(text).to_yaml() == text
+    with pytest.raises(Exception, match='no device "Q"'):
+        p.Circuit.from_yaml(text.replace('"S.on"', '"Q.on"'))
+
+
+_YAML = (
+    "circuit:\n  devices:\n"
+    "    - {type: voltage_source, name: V1, from: in, to: gnd, V: 5.0}\n"
+    "    - {type: resistor, name: R1, from: in, to: out, R: 1000.0}\n"
+    "    - {type: capacitor, name: C1, from: out, to: gnd, C: 1.0e-6}\n"
+    '  probes: ["v(out)", "i(C1)"]\n')
+
+
+def test_yaml_probes_key():
+    lc = p.load_yaml_string(_YAML)
+    b = getattr(lc, "builder", lc)
+    assert b.probes() == ["v(out)", "i(C1)"]
+    with pytest.raises(Exception, match=r'circuit\.probes: probe "i\(C9\)": no device "C9"'):
+        p.load_yaml_string(_YAML.replace('"i(C1)"', '"i(C9)"'))
+
+
+@pytest.mark.parametrize("engine,kw", _ENGINES)
+def test_declared_capacitor_current_is_record_currents(engine, kw):
+    """One mechanism: a declared i(C) records the committed companion current
+    exactly as record_currents=["C"]; the stored arrays do not move."""
+    ref = p.simulate(_buck(), 2e-4, switch_fn=_SW, record_currents=["C"], **kw)
+    b = _buck()
+    b.add_probe("i(C)")
+    res = p.simulate(b, 2e-4, switch_fn=_SW, **kw)
+    assert np.array_equal(res.times, ref.times) and np.array_equal(res.states, ref.states)
+    assert np.array_equal(res.i("C"), ref.i("C"))
+    assert np.array_equal(res["i(C)"], ref["i(C)"])
+    with pytest.raises(UnsupportedError, match=r"add_probe\('i\(C\)'\)"):
+        p.simulate(_buck(), 2e-4, switch_fn=_SW, **kw).i("C")
+
+
+def test_a_state_function_probe_attaches_no_trace():
+    b = _buck()
+    b.add_probe("v(out)")
+    b.add_probe("i(L)")
+    res = p.simulate(b, 2e-4, switch_fn=_SW, dt=1e-7)
+    ref = p.simulate(_buck(), 2e-4, switch_fn=_SW, dt=1e-7)
+    assert getattr(res, "_xdev_trace", None) is None
+    assert np.array_equal(res.states, ref.states)
+
+
+_RECOMPUTABLE = ["v(out)", "v(in,out)", "i(L)", "i(R)", "i(R.to)", "p(R)", "i(S)", "p(D)",
+                 "S.on", "D.on", "i(V)"]
+
+
+@pytest.mark.parametrize("engine,kw", _ENGINES)
+def test_selected_columns_equal_the_post_hoc_reading_bit_for_bit(engine, kw):
+    full = p.simulate(_buck(), 2e-4, switch_fn=_SW, **kw)
+    sel = p.simulate(_buck(), 2e-4, switch_fn=_SW, **kw,
+                     recorders=[p.RecordOptions(what=p.Probes(_RECOMPUTABLE))])
+    assert np.array_equal(sel.times, full.times)
+    for name in _RECOMPUTABLE:
+        assert np.array_equal(sel[name], full[name]), name
+    with pytest.raises(UnsupportedError, match="what=Probes") as e:
+        sel.states
+    assert e.value.feature == "what"
+    with pytest.raises(UnsupportedError, match="kept only the probes"):
+        sel["v(sw)"]
+
+
+def test_probes_without_names_takes_the_declared_ones():
+    b = _buck()
+    b.add_probe("v(out)")
+    b.add_probe("i(C)")
+    res = p.simulate(b, 2e-4, switch_fn=_SW, dt=1e-7,
+                     recorders=[p.RecordOptions(what=p.Probes())])
+    ref = p.simulate(_buck(), 2e-4, switch_fn=_SW, dt=1e-7, record_currents=["C"])
+    assert list(res._probe_table) == ["v(out)", "i(C)"]
+    assert np.array_equal(res["i(C)"], ref.i("C"))
+    assert np.array_equal(res["v(out)"], ref["v(out)"])
+    with pytest.raises(ValueError, match="declares none"):
+        p.simulate(_buck(), 2e-5, switch_fn=_SW, dt=1e-7,
+                   recorders=[p.RecordOptions(what=p.Probes())])
+
+
+@pytest.mark.parametrize("engine,kw", [("pwl", {"dt": 2e-8}), ("trbdf2", {})])
+def test_newton_device_current_against_a_1_milliohm_sense_resistor(engine, kw):
+    """i() of a Lauritzen diode (a q row: its current needs the committed
+    charge rate) equals the current of the 1 mOhm resistor in series with it
+    within 1e-6 A at every stored sample (KCL at the node between them)."""
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "in", "gnd", 0.0, 5.0, 100e3)
+    b.add_resistor("Rs", "in", "a", 1e-3)
+    b.add_lauritzen_diode("D1", "a", "k")
+    b.add_resistor("RL", "k", "gnd", 10.0)
+    res = p.simulate(b, 2e-5, engine=engine, **kw,
+                     recorders=[p.RecordOptions(what=p.Probes(["i(D1)", "i(Rs)", "v(k)"]))])
+    i_d, i_s = res["i(D1)"], res["i(Rs)"]
+    assert np.max(np.abs(i_s)) > 0.1   # it conducts
+    assert np.max(np.abs(i_d - i_s)) <= 1e-6
+
+
+def _inverter12():
+    """A three-phase inverter with an RL-C load: 12 non-ground nodes."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vdc", "dc", "gnd", 400.0)
+    for ph in "abc":
+        b.add_switch(f"S{ph}h", "dc", ph, 1e3, 1e-9)
+        b.add_switch(f"S{ph}l", ph, "gnd", 1e3, 1e-9)
+        b.add_resistor("R" + ph, ph, "m" + ph, 5.0)
+        b.add_inductor("L" + ph, "m" + ph, "f" + ph, 2e-3)
+        b.add_capacitor("C" + ph, "f" + ph, "star", 1e-6)
+    b.add_resistor("Rn", "star", "n", 1.0)
+    b.add_resistor("Rg", "n", "gnd", 1e3)
+    n = b.graph.num_switches
+
+    def fn(t):
+        m = p.SwitchStateMask(n)
+        carrier = 2 * abs((t * 10e3) % 1 - 0.5) * 2 - 1
+        for j, ph in enumerate("abc"):
+            up = 0.8 * math.sin(2 * math.pi * 50 * t - 2 * math.pi * j / 3) > carrier
+            m.set(2 * j, up)
+            m.set(2 * j + 1, not up)
+        return m
+    return b, fn
+
+
+def test_three_probes_store_three_reals_per_row():
+    b, fn = _inverter12()
+    assert b.graph.num_nodes == 12
+    probes = ["i(La)", "v(fa,fb)", "p(Ra)"]
+    full = p.simulate(b, 2e-4, dt=1e-7, switch_fn=fn)
+    sel = p.simulate(b, 2e-4, dt=1e-7, switch_fn=fn,
+                     recorders=[p.RecordOptions(what=p.Probes(probes))])
+    rows = len(sel.times)
+    assert rows == len(full.times) > 1000
+    assert sum(c.nbytes for c in sel._probe_table.values()) == 3 * 8 * rows
+    assert sel.states_bytes == 0 < full.states_bytes
+    for name in probes:
+        assert np.array_equal(sel[name], full[name]), name

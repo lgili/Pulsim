@@ -1614,6 +1614,24 @@ void init_module(py::module_& m) {
               "Return the registered `{human_name: (kind, target)}` map\n"
               "for round-tripping through GUI file formats. `kind` is\n"
               "the string \"node\" or \"branch\".")
+        .def("_declare_probe",
+              [](builder::CircuitBuilder& self, std::string_view name) {
+                  try {
+                      return record::declare_probe(self, name);
+                  } catch (const record::ProbeNameError& e) {
+                      PyErr_SetObject(PyExc_LookupError, py::make_tuple(
+                          e.probe, e.part, e.token, e.valid, std::string(e.what())).ptr());
+                      throw py::error_already_set();
+                  }
+              },
+              py::arg("name"),
+              "builder.add_probe's kernel step: resolve `name` against the\n"
+              "circuit (LookupError((probe, part, token, valid, message))\n"
+              "when it does not) and declare it; returns the stored name.")
+        .def("probes",
+              [](const builder::CircuitBuilder& self) { return self.probes(); },
+              "The probes declared on this circuit (add_probe, YAML\n"
+              "`probes:`), in declaration order.")
         .def("initial_state",
               &builder::CircuitBuilder::initial_state,
               py::call_guard<py::gil_scoped_release>(),
@@ -3712,6 +3730,12 @@ void init_module(py::module_& m) {
         .def_property_readonly("states",
             [](py::object self) -> py::object {
                 const auto& r = self.cast<const SimulationResult&>();
+                if (!r.states_withheld.empty()) [[unlikely]] {
+                    throw UnsupportedError("", "what", "", "", std::format(
+                        "result.states: this run stored only the probe columns it selected "
+                        "({}); read them with result[probe], or run with what=All "
+                        "(the default) to keep the state rows", r.states_withheld));
+                }
                 const auto& tr = r.states;
                 const auto rows = static_cast<py::ssize_t>(tr.rows());
                 const auto cols = static_cast<py::ssize_t>(tr.cols());
@@ -3742,6 +3766,12 @@ void init_module(py::module_& m) {
             "Estimated bytes held by the whole result: the "
             "contiguous sample buffer plus the parallel times and "
             "diagnostic vectors.")
+        .def("_withhold_states",
+            [](SimulationResult& r, std::string what) {
+                r.states = solver::StateTrajectory{};   // frees the buffer
+                r.states_withheld = std::move(what);
+            }, py::arg("what"),
+            "what=Probes: release the state rows; `states` then refuses naming `what`.")
         .def_property_readonly("states_bytes",
             [](const SimulationResult& r) { return r.states.bytes(); },
             "Bytes held by the contiguous sample buffer.")
