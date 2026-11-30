@@ -91,12 +91,98 @@ def test_a_later_stiff_step_locates_on_resolved_substeps(dt):
     assert r.counters["restart_substeps"] >= 2 * 63   # the start-up step and the one after
 
 
-@pytest.mark.xfail(strict=True, reason="tau = dt/30 < gamma^2*dt: the start's probe reads the charge as "
-                   "a jump (a capacitor_loop record at t = 0): no conduction interval, no turn-off "
-                   "(DECISIONS: a fast start-up charge read as an impulse)")
-def test_a_turn_off_inside_stage_one_is_located():
-    r = _run(600.0, DT)
-    assert any(not e.new_state for e in r.commutation_events)
+def _z_followed(g, dt):
+    # substep_run follows the mode over Ze = min(Z, ln(J/tol)) time constants in 63 pieces
+    # (the rest one piece): J the probe's jump (~ the source at t = 0), tol its noise band
+    z = dt * (g + 1 / R) / C
+    j = A * np.sin(PH)
+    return min(z, np.log(j / (1e-8 * (1 + 2 * j))))
+
+
+@pytest.mark.parametrize("k", [5, 10, 12, 15, 30, 100, 1000])   # tau = dt/k, gamma^2*dt = dt/11.66
+def test_a_startup_charge_faster_than_the_window_is_substepped_not_an_impulse(k):
+    # tau < gamma^2*dt was read by the start's probe as a jump (a capacitor_loop record at
+    # t = 0 booking ~1/2*C*V^2 to D, no turn-off): v(dt) +0.243 / +0.201 / +0.111 / +0.041 /
+    # +0.0097 V at k = 12 / 15 / 30 / 100 / 1000, a cliff at k = 11.66 (+2.8e-4 V at 11.5).
+    # A capacitor charged through PWL diodes only is sub-stepped instead: no cliff.
+    g = k * C / DT
+    r = _rig(g, DT, losses=True)
+    assert len(r.reinit_records) == 0
+    ze = _z_followed(g, DT)
+    z_s, tau = ze / 63, C / (g + 1 / R)
+    # inside the first step the crossing moves by tau*c3*Ze*z_s^2 (see _bound; 2x the slow
+    # content); k = 5 turns off in the second step (theta = 0.117 into it), located on a
+    # single SDIRK trial of z*theta: c3*dt*theta^3*z^2 (see substep_judge; 2x)
+    t_off = [e.t_estimated for e in r.commutation_events if not e.new_state][0]
+    th = _t_off(g) / DT - 1
+    bound = 2 * C3 * tau * ze * z_s**2 if th < 0 else 2 * C3 * DT * th**3 * (DT / tau) ** 2
+    assert abs(t_off - _t_off(g)) <= bound, (t_off - _t_off(g)) / DT
+    v1 = float(np.asarray(r.v("out"))[1])
+    assert abs(v1 - _v_end_of_first_step(g, DT)) <= 1e-3 * A, v1
+    # the conduction energy (see test_a_substepped_step_books_its_losses_per_piece) and
+    # the balance: source energy (closed form) = conduction + stored + resistor
+    e = r.device_energy("D")["E_cond_electrical"]
+    assert e == pytest.approx(_e_cond_truth(g), rel=2 * C3 * z_s**2)
+    t, v = np.asarray(r.times), np.asarray(r.v("out"))
+    out = e + 0.5 * C * v[-1] ** 2 + np.trapezoid(v * v / R, t)
+    assert out == pytest.approx(_e_src_truth(g), rel=2 * C3 * z_s**2)
+
+
+def test_without_the_split_the_fast_charge_stays_an_impulse():
+    # the rule alone keeps the record (unchanged): 1/2*C*J^2 booked to D, and the capacitor
+    # holds J while the truth follows the falling source to t_off: the stored energy is
+    # high by ~C*V*|dv_src/dt|*t_off (2x: the record's own excess over E_cond)
+    g = 30 * C / DT
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "in", "gnd", 0.0, A, F, PH)
+    b.add_diode("D", "in", "out", g, 1e-6)
+    b.add_capacitor("C", "out", "gnd", C, 0.0)
+    b.add_resistor("R", "out", "gnd", R)
+    b.set_device_losses("D", Tj=25.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=8 * DT, dt=DT, engine="pwl", discontinuity_restart=True,
+                       enable_substep_state_correction=False)
+    (rec,) = r.reinit_records
+    assert rec.kind == "capacitor_loop" and rec.cause == "D" and rec.t == 0.0
+    j = A * np.sin(PH)
+    assert rec.dW == pytest.approx(0.5 * C * j**2, rel=1e-2)
+    t, v = np.asarray(r.times), np.asarray(r.v("out"))
+    out = r.device_energy("D")["E_cond_electrical"] + rec.dW + 0.5 * C * v[-1] ** 2 + np.trapezoid(v * v / R, t)
+    slope = abs(A * 2 * np.pi * F * np.cos(PH))
+    assert abs(out - _e_src_truth(g)) <= 2 * C * j * slope * _t_off(g)
+
+
+def _mosfet_rig(r_on, split):
+    b = p.CircuitBuilder()
+    b.add_capacitor("C1", "n1", "gnd", C, 10.0)
+    b.add_capacitor("C2", "n2", "gnd", C, 0.0)
+    b.add_mosfet("M", "n1", "n2", r_on)
+    b.add_resistor("R", "n2", "gnd", 1e6)
+    ns, k = b.graph.num_switches, b.switch_index_of("M")
+
+    def fn(t):
+        m = p.SwitchStateMask(ns)
+        m.set(k, t >= 2 * DT - 1e-15)
+        return m
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return p.simulate(b, t_end=6 * DT, dt=DT, switch_fn=fn, engine="pwl", discontinuity_restart=True,
+                          enable_substep_state_correction=split)
+
+
+@pytest.mark.parametrize("split", [False, True])
+@pytest.mark.parametrize("r_on", [1e-3, 1 / 300])   # tau = C/2*R_on = dt/100000, dt/30
+def test_a_gate_closing_onto_a_charged_capacitor_keeps_its_impulse(r_on, split):
+    # the control: a switch the gate closes is the model's instant; its loop (the MOSFET
+    # and its body diode) is not sub-stepped and books 1/2*C_eq*dV^2 = 25 mJ to M (the
+    # same 0.0249999999675 / 0.0249999999383 J before and after the change)
+    r = _mosfet_rig(r_on, split)
+    (rec,) = r.reinit_records
+    assert rec.kind == "capacitor_loop" and rec.cause == "M" and rec.t == pytest.approx(2 * DT)
+    assert rec.dW == pytest.approx(0.5 * (C / 2) * 10.0**2, rel=1e-6)
+    assert r.counters["restart_substeps"] == 0
 
 
 def test_a_resolved_startup_is_not_substepped():
@@ -119,7 +205,7 @@ def _rig(g, dt, losses=False):
                           enable_substep_state_correction=True)
 
 
-@pytest.mark.parametrize("g,dt", [(200.0, DT), (200.0, DT / 2), (200.0, DT / 4)])
+@pytest.mark.parametrize("g,dt", [(200.0, DT), (200.0, DT / 2), (200.0, DT / 4), (600.0, DT), (20000.0, DT)])
 def test_a_substepped_turn_off_has_its_event_row(g, dt):
     # the pieces are the step's lines: the located turn-off is an inner event row (it was
     # missing: 64 pieces overflowed the 9-row store), at the time the sub-steps found, with
@@ -137,6 +223,12 @@ def test_a_substepped_turn_off_has_its_event_row(g, dt):
     assert abs(lft[2] + g * (lft[0] - lft[1])) <= 1e-6 * abs(lft[2]) + g * A * 1e-15
     assert abs(rgt[2] + 1e-6 * (rgt[0] - rgt[1])) <= 1e-6 * abs(rgt[2]) + 1e-6 * A * 1e-15
     assert rgt[1] == pytest.approx(lft[1], abs=1e-12 * A)   # the capacitor is continuous
+
+
+def _e_src_truth(g, n=400001):
+    t = np.linspace(0.0, _t_off(g), n)
+    vs = A * np.sin(2 * np.pi * F * t + PH)
+    return float(np.trapezoid(vs * g * (vs - _truth(g, t)), t))
 
 
 def _e_cond_truth(g, n=400001):

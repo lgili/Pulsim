@@ -3261,7 +3261,43 @@ inline SimulationResult run_transient(
                     rec.devices.emplace_back(graph.branch_name(b));
                 }
                 rec.cause = rec.devices.empty() ? std::string{} : rec.devices.front();
-                if (opts.on_impulse_error) {
+                // A capacitor charged through PWL diodes only (no switch, no Newton
+                // device at its terminals): the jump is a conduction faster than the
+                // probe's window γ²h, not an instant the model owns (a gate closing a
+                // switch onto a charged capacitor keeps its impulse). With the split the
+                // step is re-taken as sub-steps (restart_lined discards this pass and its
+                // record): a piece of h/n reads τ > γ²h/n as no jump, and a turn-off is
+                // located in its piece. Sized from the probe's own mode: a = Δ2/Δ1 =
+                // 1/(1 + γh/τ) on the dominant capacitor, z = −h/τ, amplitude J, the
+                // state's noise band. (A τ below γ²h/n leaves the impulse in the first
+                // piece: the τ → 0 limit, its error O(τ·ln τ).)
+                bool sub = false;
+                if (rs_sub.arm && !cut && !nl && !rec.devices.empty()) {
+                    sub = true;
+                    for (Index b = 0; b < graph.num_branches() && sub; ++b) {
+                        const auto& br = graph.branch(b);
+                        if (br.kind != topology::BranchKind::Switch && br.kind != topology::BranchKind::Nonlinear) continue;
+                        const bool at = (stamping::node_is_active(d_from) && (br.from == d_from || br.to == d_from)) ||
+                                        (stamping::node_is_active(d_to) && (br.from == d_to || br.to == d_to));
+                        sub = !at || (pool.is_registered(b) && pool.kind_of(b) == pwl::DevicePool::StoredKind::Diode);
+                    }
+                }
+                if (sub) [[unlikely]] {
+                    const auto& e = ents[dom];
+                    const Real d1 = state(e, ip_x1) - e.v_prev, d2 = state(e, ip_x2) - state(e, ip_x1);
+                    const Real a = d1 != Real{0} ? d2 / d1 : Real{0};
+                    // a ≤ 0: no mode the probe resolves, |z| = ∞ (the piece cap decides)
+                    const Real z = a > Real{0} ? -(Real{1} / a - Real{1}) / kGamma : -Real{1e12};
+                    const Real tol = Real{1e-8} * (Real{1} + std::abs(e.v_prev) + std::abs(state(e, ip_x1))) +
+                                     floor_of(e);
+                    if (z < rs_sub.z && std::abs(ip_d[2 * dom]) > tol) {
+                        rs_sub.want = true;
+                        rs_sub.z = z;
+                        rs_sub.f = ip_d[2 * dom];
+                        rs_sub.tol = tol;
+                    }
+                }
+                if (opts.on_impulse_error && !rs_sub.want) {
                     std::string sts;
                     for (const auto& s : rec.states) sts += (sts.empty() ? "" : ", ") + s;
                     throw UnsupportedError(
