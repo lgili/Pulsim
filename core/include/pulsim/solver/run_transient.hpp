@@ -978,6 +978,7 @@ inline SimulationResult run_transient(
     // x0), and
     // the right-limit solve's scratch.
     bool ip_jump = false, ip_struct = false, ip_moved = false;
+    bool ip_kink = false;   // consistent_start skipped the probe at a located V_f = 0 flip (F-Z-16)
     // the nonlinear capacitors consistent_start carried: (k, v0, q0) at x0
     std::vector<std::tuple<Size, Real, Real>> rl_nc0, rl_sl0;
     std::vector<Real> ip_hist_p, rl_hist, rl_hw, rl_hcur;
@@ -2236,6 +2237,7 @@ inline SimulationResult run_transient(
             const auto& ents = history.entries();
             ip_jump = false;
             ip_moved = false;
+            ip_kink = false;
             rl_nc0.clear();
             rl_dep_x.clear();
             rl_sl0.clear();
@@ -2254,7 +2256,10 @@ inline SimulationResult run_transient(
             if (split && has_diodes && t_from == rl_loc.t && rl_loc.pure && iters_1 == 1 && !breach_1 &&
                 !(rl_loc.at_b && rs_trig_t == t_from && !rs_trig_dio)) {
                 diodes.snapshot_on_bits_into(ip_bits1);
-                if (ip_bits1 == rl_loc.bits) return false;
+                if (ip_bits1 == rl_loc.bits) {
+                    ip_kink = true;
+                    return false;
+                }
             }
             // a stage-1 diode flip (iters_1 > 1: the event iteration changed
             // the bits; breach_1 alone is an unsettled iteration)
@@ -4612,6 +4617,7 @@ inline SimulationResult run_transient(
             }
             const bool impulsive =
                 consistent_start(run_event_iteration, t_from, h_s, dt_eq, loc, iters_1, breach_1);
+            const bool kink = ip_kink;
             if (impulsive && sx.on) [[unlikely]] {
                 // the histories moved to x0 + J (the jump's vector series, from
                 // the probe's stages) and stage 1 was solved again from there:
@@ -4776,7 +4782,34 @@ inline SimulationResult run_transient(
                 run_event_iteration(t_from + h, dt_eq, true, true);
                 on_to_off = false;
             }
-            if (on_to_off) {
+            // B (a stiff piece after a located flip): F-Z-16 integrates a located V_f = 0
+            // flip's piece without the probe, but the flip can excite a mode the piece does
+            // not resolve (the DCM buck's L·(g_off,S + g_off,D) = 0.094 ns on a 2.03 ns
+            // rest: z = −h/τ = −21.6). SDIRK's R(z) = (1 + (1 − 2γ)z)/(1 − γz)² is negative
+            // for z < −(1 + √2) (down to −0.207 at z ≈ −8.2): the mode overshoots its
+            // equilibrium (V(sw) 26.48 V on a 24 V buck; 7 µA of i_L through 1/(2·g_off)).
+            // Read on each flipped diode's crossing signal s from the stages (x0, x1, x2):
+            // for one mode d2/d1 = (a − R)/(1 − a), a = 1/(1 − γz), which falls
+            // monotonically from 1/γ − 1 = 1 + √2 (z → 0, a smooth signal) to √2 exactly
+            // where R(z) = 0. So 0 < d2/d1 < √2 (d1 above the signal's noise) means that
+            // signal is carried by a mode SDIRK overshoots: stage 2 is re-taken as backward
+            // Euler from x1 (R = 1/((1 − γz)(1 − (1 − γ)z)) ∈ (0, 1): no overshoot of any
+            // mode), kept only if it keeps the mode (else the SDIRK stage stands, as solved).
+            // A first-order piece once per located flip: the global order stays 2.
+            bool kink_be = false;
+            if (kink && !on_to_off && !piece1_roundoff && iters_2 == 1 && rl_loc.bits.size() == rs_bits.size() &&
+                rl_loc.pre.size() == rs_bits.size()) [[unlikely]] {
+                for (Size q = 0; !kink_be && q < rs_bits.size(); ++q) {
+                    if (rl_loc.bits[q] == rl_loc.pre[q]) continue;
+                    const Real s0 = events::crossing_signal(diodes, q, band_x0);
+                    const Real d1 = events::crossing_signal(diodes, q, rs_x1) - s0;
+                    const Real d2 = events::crossing_signal(diodes, q, x) - s0 - d1;
+                    kink_be = std::abs(d1) > events::held_tolerance(diodes, q, rs_x1) && d2 * d1 > Real{0} &&
+                              std::abs(d2) < std::sqrt(Real{2}) * std::abs(d1);
+                }
+            }
+            if (kink_be) diodes.snapshot_on_bits_into(rs_bits2);   // (stage 2 kept stage 1's bits)
+            if (on_to_off || kink_be) {
                 // Stage 2 changed the mode. Re-take it as backward
                 // Euler from x1 under stage 1's bits; if that keeps
                 // stage 1's mode, the change was SDIRK's own overshoot
@@ -4786,7 +4819,7 @@ inline SimulationResult run_transient(
                 // x0* is accurate when the slopes are continuous
                 // (DCM turn-off: −2.4e-4 V at T/50 with backward
                 // Euler kept, +2.9e-5 V without).
-                ++result.stage2_retries;
+                if (on_to_off) ++result.stage2_retries;
                 rs_x2 = x;
                 const bool flipped_2 = flipped;
                 const bool cycle_2 = mask_cycle;
@@ -4819,13 +4852,13 @@ inline SimulationResult run_transient(
                 // a real turn-off inside stage 2: located, the caller
                 // (restart_lined) cuts the step there; the state below
                 // is put back as before either way
-                if (!keep_be && be_ok && rs_cut.arm && !impulsive && !ip_jump && !ln_pre &&
+                if (on_to_off && !keep_be && be_ok && rs_cut.arm && !impulsive && !ip_jump && !ln_pre &&
                     !sx.on && !s1_flip) {
                     rs_cut.t = restart_cut_at(run_event_iteration, t_from, h);
                 }
                 kept_be_2 = keep_be;
                 if (keep_be) {
-                    ++result.stage2_be_kept;
+                    ++(on_to_off ? result.stage2_be_kept : result.restart_monotone_pieces);
                     if (L) L->be_kept = true;
                     be_commit_h = h_b;
                 } else {
@@ -4845,7 +4878,7 @@ inline SimulationResult run_transient(
                 }
                 if (keep_be) iters += iters_2 - 1;
                 if (sx.on) [[unlikely]] {
-                    if (!keep_be) {
+                    if (on_to_off && !keep_be) {
                         sx.s.refuse_step(t_from + h, "an SDIRK step whose second "
                                          "stage changed the diode mode (a "
                                          "commutation not located in time)");
@@ -5252,7 +5285,7 @@ inline SimulationResult run_transient(
             const bool unsettled_uncut = mask_cycle || flipped;
             // the counters keep the uncut pass's work (the pieces add theirs)
             const Size s2r = result.stage2_retries, s2k = result.stage2_be_kept,
-                       s2f = result.stage2_retry_failures,
+                       s2f = result.stage2_retry_failures, s2m = result.restart_monotone_pieces,
                        p1k = result.restart_piece1_flips_kept;
             auto restore0 = [&]() {
                 flipped = flipped0;
@@ -5370,6 +5403,7 @@ inline SimulationResult run_transient(
                 result.stage2_retries = s2r;   // the same pass again: counted once
                 result.stage2_be_kept = s2k;
                 result.stage2_retry_failures = s2f;
+                result.restart_monotone_pieces = s2m;
                 result.restart_piece1_flips_kept = p1k;   // a discarded cut's piece counts nothing
             }
         };

@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: no overshoot of a fast mode on the piece after a located diode flip (`discontinuity_restart=True` + `enable_substep_state_correction=True`)
+
+- The piece that starts at a located V_f = 0 diode flip is integrated by the restart's SDIRK step, which is L-stable but not monotone (R(z) < 0 for z < −(1 + √2)). A turn-off that hands a node to the off-conductances alone excites such a mode (DCM buck: L·(g_off,S + g_off,D) = 0.094 ns on a 2 ns piece): the 24 V `buck_dcm` stored V(sw) = 26.48 / 26.54 / 26.54 V at dt, dt/2, dt/4. When a flipped diode's signal reads a mode in that range from the stages (0 < d2/d1 < √2), the piece's second stage is backward Euler (monotone for every mode), counted in `result.counters["restart_monotone_pieces"]` (new). `buck_dcm`: max V(sw) 24.000 V at all three dt (34 such pieces); rms V(sw) against `trbdf2` at `rtol=1e-10` 6.34e-2 / 6.31e-2 / 5.31e-2 → 3.09e-3 / 3.58e-3 / 2.61e-3 V, rms V(out) 8.738e-6 → 8.735e-6 V at dt. With the rule off nothing changes.
+
 ### Added: probe names on a result (`res["i(L1)"]`)
 
 - A result indexed by a probe name returns that reading at every stored sample: `v(n)`, `v(a,b)`, `i(dev)`, `i(dev.from)` / `i(dev.to)`, `p(dev)`, `sw.on` (the stamped mode) and `dev.channel` (a recorded device trace). The kernel resolves the name (`record::ProbeSet`, bound as `probe_compile`) onto the reading it already has; `res.i` of the inductor, transformer windings, voltage-source family, resistor, PWL switch / diode, current sources, VCCS, CCCS and gyrator now goes through it, bit-identical to before. An unknown name raises `NetlistError` with the nearest valid names; a capacitor's current or power without `record_currents=` raises `UnsupportedError` naming the declaration. See `docs/probes.md`.

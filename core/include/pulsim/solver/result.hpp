@@ -505,6 +505,9 @@ struct SimulationResult {
     Size stage2_retries = 0;
     Size stage2_be_kept = 0;
     Size stage2_retry_failures = 0;
+    // A piece from a located V_f = 0 flip whose stage 2 was re-taken as backward
+    // Euler: the SDIRK stage overshot a fast mode the flip excited (R(z) < 0)
+    Size restart_monotone_pieces = 0;
     // Event splitting: gate changes of a switch_fn with no edge oracle
     // that were not bisected (more than kMaxStepEvents in one step), and
     // steps whose event list overflowed (kMaxStepEvents or the per-step

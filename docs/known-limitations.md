@@ -59,12 +59,15 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   Transmission-line and other line histories are not moved either. Two
   turn-offs inside one snap share one shift (the larger signal's); the
   other keeps at most its slope times the gap between the crossings. A
-  fast relaxation integrated over the short rest of a cut step can
-  overshoot: the restart's SDIRK step is L-stable but not monotone
-  (R(z) = −0.148 at z = −h/τ = −21.6 for the 0.094 ns L·2g_off mode of the
-  2.03 ns rest), so the 24 V DCM buck stores V(sw) = 26.48 V 2 ns after a
-  turn-off (`trbdf2` at `rtol=1e-10` stays at 24.0 V), at every
-  `split_snap`.
+  fast relaxation the flip excites is no longer overshot on the piece that
+  starts at it (fixed: the SDIRK step is L-stable but not monotone, R(z) < 0
+  for z < −(1 + √2); the 24 V DCM buck stored V(sw) = 26.48 V 2 ns after a
+  turn-off). When the flipped diode's signal reads a mode in that range, the
+  piece's second stage is backward Euler, counted in
+  `result.counters["restart_monotone_pieces"]`. Still open: when the piece is
+  too short for the mode (z > −(1 + √2) on it), the next restart step and the
+  trapezoidal steps after it overshoot and ring instead (the same buck at
+  dt = 2 ns stores 25.52 V).
 
 * **Restart rule with branch-form diodes** (`discontinuity_restart=True`):
   an ON branch-form diode whose current stays inside the noise band
@@ -137,10 +140,11 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   window after an event is located (turn-on and turn-off), except: a flip
   in the first stage of a sub-step that starts at an event (taken at the
   event), a second flip in the rest of an already cut restart step, and a
-  flip the run's first step does not show at either stage (a start-up
-  transient faster than the step: `three_phase_diode_rectifier`'s first
-  turn-off, at 0.63·dt, is booked at 1.20·dt; the first step, 10 RC time
-  constants long, ends 0.66 V short of the charged capacitor;
+  turn-off in the run's first step when its transient is faster than the
+  step (`three_phase_diode_rectifier`'s first turn-off, at 0.63·dt, is
+  booked at 1.20·dt: τ = R_on·C = 0.1·dt; SDIRK's stage 2 does turn the
+  diode off, but by its own 4 V overshoot, and the backward-Euler re-take,
+  0.66 V short, keeps it on, so the step reads it as an overshoot;
   `python/tests/test_split_locator_reconduction.py`). The rule alone dates
   a diode flip inside a step at the step end (no locator): on
   `forward_converter` the D_fw hand-over after the switch turn-on costs the
