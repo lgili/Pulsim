@@ -118,6 +118,25 @@ def test_the_lauritzen_diode_loss_closes_the_efficiency():
     assert k["p_out"] + k["p_loss"] == pytest.approx(k["p_in"], rel=1e-3)
 
 
+def _dcm_with_vccs(d):
+    """A VCCS load (gm·v_out into ground: it dissipates) that the loss
+    summary does not report."""
+    b, sf = dcm_buck(d)
+    b.add_vccs("G1", "vout", "gnd", "vout", "gnd", 1e-3)
+    return b, sf
+
+
+def test_an_uncovered_dissipator_refuses_the_efficiency():
+    """A device whose power is in neither the loss summary nor the
+    measured sources would leave the loss total short: refused by name
+    (the Lauritzen buck that pinned this before is covered since 9.2)."""
+    r = Evaluator(_dcm_with_vccs, period=T, loads=("RL",),
+                  output="vout").evaluate({})
+    assert r.status == "refused"
+    assert r.refusal == ("design.evaluate", "losses", "G1", "vccs")
+    assert r.kpis == {}
+
+
 def test_pss_failure_does_not_fall_back_to_a_transient():
     rec = _dcm(steady=SteadySpec(method="auto", max_period_runs=1)
                ).evaluate({})

@@ -1365,21 +1365,6 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
     def _finalize(col):
         return col if t is None else col[t]
 
-    def _hold_unsolved(col):
-        # A switched branch has no defined current on an unsolved row
-        # (switch_states_unsolved): it reads the next solved sample's
-        # value (NaN if there is none). See the docstring.
-        from ._result_views import recorded_unsolved as _uns
-        u = _uns(self, int(col.shape[0]))
-        if not u.any():
-            return col
-        col = _np.array(col, dtype=float, copy=True)
-        solved = _np.nonzero(~u)[0]
-        for k in _np.nonzero(u)[0].tolist():
-            j = _np.searchsorted(solved, k)
-            col[k] = col[solved[j]] if j < solved.size else _np.nan
-        return col
-
     # ---- linear / PWL kinds: the law the solver stamped (9.2) ----------
     # pwl::LinearBranchLaw at each stored row: resistor v/R, current
     # sources at the row's time, VCCS / CCCS / gyrator, and a PWL switch /
@@ -1387,10 +1372,13 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
     from . import _pulsim as _kmod
 
     def _kernel_i(closed=None, left_limits=False):
+        # a switched branch's unsolved rows read the next solved row (the kernel's hold)
+        from ._result_views import recorded_unsolved as _uns
         out = _kmod.linear_branch_currents(
             builder.graph, builder.pool, states, _np.asarray(_ta(self), dtype=float),
             None if closed is None else _np.asarray(closed, dtype=bool), int(b_id),
-            int(port) if port is not None else 2, left_limits)
+            int(port) if port is not None else 2, left_limits,
+            None if closed is None else _uns(self, int(states.shape[0])))
         if out is None:
             raise RuntimeError(f"result.i({name!r}): the kernel has no linear law for "
                                f"this {kind!r} branch (binding drift)")
@@ -1458,7 +1446,7 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
         _need_nodes()
         from ._diode_state import diode_state_trace as _diode_trace
         tr = _diode_trace(builder, self, b_id, stacklevel=3)
-        return _finalize_k(_hold_unsolved(_kernel_i(tr.closed)))
+        return _finalize_k(_kernel_i(tr.closed))
 
     # ----------------------- switch ----------------------------------
     if kind == "switch":
@@ -1486,7 +1474,7 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
         # voltage-consistency guard (_result_views).
         closed = _resolve_switch_closed(
             self, sf, times_arr, seq_idx, _v_branch(), name=name)
-        return _finalize_k(_hold_unsolved(_kernel_i(closed)))
+        return _finalize_k(_kernel_i(closed))
 
     # ------------- static Newton kinds: the kernel's law ---------------
     if kind in ("mosfet_level1", "igbt_level1", "nonlinear_diode", "shockley_diode",

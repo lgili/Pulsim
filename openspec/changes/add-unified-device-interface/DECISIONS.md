@@ -1463,3 +1463,32 @@ moves 2.000 V → 0.73096 V. Test: `test_dc_start_stateful_seed.py`
     diode-event row of a DCM buck and inside the restart window after it
     resume with row 0 equal to the unsplit row bit for bit (pwl stores
     event rows on the grid; the sub-steps are no rows).
+
+69. **9.1 / 9.2 amendments (2026-11-30, the owner's delegate).**
+    - 9.1: a linear capacitor's committed current is recorded only when
+      the run declares it (`record_currents=`): recording it for every
+      capacitor of every circuit would charge every run per row (#66).
+      A machine's phase currents are solved unknowns, so its pin currents
+      and absorbed power are evaluated on demand from the stored state
+      and need no table. With these two amendments 9.1 is ticked when
+      every other clause holds.
+    - 9.2: what may remain in Python is routing (which kernel call per
+      kind), reading the recorded mask as data (and `switch_fn` for a
+      result `simulate` did not build), and the composite's sum of its
+      parts. The unsolved-row hold rule is a computation: it is now the
+      kernel's (`LinearBranchLaw::hold_unsolved`,
+      `linear_branch_currents(unsolved=)`; `_hold_unsolved` deleted), bit
+      for bit the Python rule (`test_kernel_hold_of_unsolved_rows_is_the_
+      next_solved_row`: runs of unsolved rows and a trailing run, NaN).
+    - Found left in Python after the move (grep of `__init__.py`,
+      `losses.py`, `_recorders.py`): `res.power` is the loss summary's
+      `P_avg`, and the loss summary integrates the resistor's `v·G` and
+      the PWL switch / diode's `g·(v − v_off)` per step itself
+      (`_conduction_stats`, `_diode_state` — add-probes-and-recorders
+      10.2); `res.derived.i_smooth` is C·dv/dt of the stored voltage (a
+      named derivative, not `res.i`); a machine's `i(to)` is −`i(from)`.
+      So 9.2 stays partial: `res.i` reads the kernel for every kind, the
+      power of the linear / PWL kinds behind `res.power` does not.
+    - The design Evaluator's "uncovered dissipator" refusal is reachable
+      (a VCCS is in no loss summary row) and tested again
+      (`test_an_uncovered_dissipator_refuses_the_efficiency`).

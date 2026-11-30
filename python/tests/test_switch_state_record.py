@@ -167,6 +167,31 @@ def _rl_seeded(engine: str):
     return b2, r2
 
 
+def test_kernel_hold_of_unsolved_rows_is_the_next_solved_row():
+    """add-unified-device-interface 9.2: the hold rule is the kernel's
+    (`linear_branch_currents(unsolved=)`); it equals the rule Python
+    applied before, bit for bit, for runs of unsolved rows and a
+    trailing run (NaN: no solved row follows)."""
+    b, r = _rl_seeded("pwl")
+    st = np.asarray(r.states, dtype=float)
+    t = np.asarray(r.times, dtype=float)
+    bid = b.branch_index_of("D")
+    closed = np.asarray(r.switch_states[:, b.switch_index_of("D")], dtype=bool)
+    raw = np.asarray(p._pulsim.linear_branch_currents(b.graph, b.pool, st, t, closed, bid))
+    u = np.zeros(t.size, dtype=bool)
+    u[[0, 3, 4, 5, 9]] = True
+    u[-3:] = True
+    want = raw.copy()
+    solved = np.nonzero(~u)[0]
+    for k in np.nonzero(u)[0]:
+        j = np.searchsorted(solved, k)
+        want[k] = raw[solved[j]] if j < solved.size else np.nan
+    got = np.asarray(p._pulsim.linear_branch_currents(
+        b.graph, b.pool, st, t, closed, bid, unsolved=u))
+    np.testing.assert_array_equal(got, want)
+    assert np.isnan(got[-3:]).all() and np.isfinite(got[:-3]).all()
+
+
 @pytest.mark.parametrize("engine", ENGINES)
 def test_seeded_row_has_no_switched_current(engine):
     """initial_state carries no diode bits: row 0 records the diode

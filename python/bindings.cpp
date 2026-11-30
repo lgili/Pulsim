@@ -5916,7 +5916,8 @@ void init_module(py::module_& m) {
         [](const topology::Graph& graph, const pwl::DevicePool& pool,
            py::array_t<double, py::array::c_style | py::array::forcecast> states,
            py::array_t<double, py::array::c_style | py::array::forcecast> times,
-           py::object closed, Index branch_id, int port, bool left_limits) -> py::object {
+           py::object closed, Index branch_id, int port, bool left_limits,
+           py::object unsolved) -> py::object {
             pwl::LinearBranchLaw law;
             if (!pwl::LinearBranchLaw::of(graph, pool, branch_id, port, law)) return py::none();
             const auto s = states.unchecked<2>();
@@ -5946,11 +5947,19 @@ void init_module(py::module_& m) {
             if (left_limits) {
                 law.to_left_limits(tt.data(0), static_cast<std::size_t>(n_rows), cur.mutable_data());
             }
+            if (!unsolved.is_none()) {
+                const auto u = unsolved.cast<py::array_t<bool, py::array::c_style | py::array::forcecast>>();
+                if (u.ndim() != 1 || u.shape(0) != n_rows) {
+                    throw py::value_error("linear_branch_currents: unsolved needs one flag per row");
+                }
+                std::vector<char> uf(u.data(), u.data() + n_rows);
+                pwl::LinearBranchLaw::hold_unsolved(uf.data(), uf.size(), cur.mutable_data());
+            }
             return cur;
         },
         py::arg("graph"), py::arg("pool"), py::arg("states"), py::arg("times"),
         py::arg("closed"), py::arg("branch_id"), py::arg("port") = 2,
-        py::arg("left_limits") = false,
+        py::arg("left_limits") = false, py::arg("unsolved") = py::none(),
         "The branch current `res.i` reads (INTO the first pin of a resistor, "
         "switch, diode or gyrator port; OUT of n_pos of a current source, VCCS, "
         "CCCS) of a linear / PWL branch (switch, "
@@ -5959,6 +5968,8 @@ void init_module(py::module_& m) {
         "or 2) at each row of `states`, from the law the solver stamped. "
         "`left_limits`: a waveform source's jump rows read their left limit "
         "(a result that keeps event limits stores it there). "
+        "`unsolved` (one flag per row, the recorded `switch_states_unsolved`): "
+        "such a row reads the next solved row's value, NaN when none follows. "
         "None for any other kind.");
 
     // ---- Control blocks (Phase A.1 in kernel) ----------------------------

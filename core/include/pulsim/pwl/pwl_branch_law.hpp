@@ -18,6 +18,8 @@
 #include "pulsim/pwl/device_pool.hpp"
 #include "pulsim/stamping/branch_coord.hpp"
 #include "pulsim/topology/graph.hpp"
+
+#include <limits>
 #include "pulsim/topology/switch_state.hpp"
 
 #include <algorithm>
@@ -159,6 +161,17 @@ struct LinearBranchLaw {
     /// after a grid sample reads the spacing before that sample); a jump is
     /// where the step to it dwarfs the next step further left (a slope or a
     /// corner moves both alike, a jump only the first).
+    /// A switched branch has no defined current on a row its recorded mask
+    /// was not solved in (`switch_states_unsolved`): it reads the next
+    /// solved row's value, NaN when no solved row follows.
+    static void hold_unsolved(const char* unsolved, std::size_t n, Real* out) noexcept {
+        Real next = std::numeric_limits<Real>::quiet_NaN();
+        for (std::size_t r = n; r-- > 0;) {
+            if (unsolved[r] != 0) out[r] = next;
+            else next = out[r];
+        }
+    }
+
     void to_left_limits(const Real* t, std::size_t n, Real* out) const {
         if (!waveform() || n < 2) return;
         Real tmax = 0;
