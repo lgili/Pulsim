@@ -14,7 +14,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ideal single-phase bridge, R = 1 GOhm, v_C0 = 100 V - 1e-6 V, dt = 1e-3) as a
   wrong mode and raised `DiodeModeInconsistentError`. That row now gets the bound
   2B + band (the locator's read and the stored read of one instant, each inside
-  its own bound), for the fired diode and the diodes its event commutes with it.
+  its own bound), for the fired diode and the diodes its event switches the same way.
   The run now matches the closed form to within 2e-12 V. Every other row and
   diode keeps its bound. No stored value changes.
 

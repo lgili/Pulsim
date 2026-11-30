@@ -262,7 +262,7 @@ TEST_CASE("A stored sample breaking the diode law throws DiodeLawViolation",
 
 // An event the locator placed at its band exit g = -B (the drift branch) widens the
 // law check at that event's left limit only, for the fired diode and the diodes its
-// event commutes with it; a wrong mode elsewhere, of a diode that does not commute
+// event switches the same way; a wrong mode elsewhere, of a diode that does not switch
 // there, or past 2B + band, is still refused (the control of the allowance).
 TEST_CASE("The band-exit allowance covers its event row only", "[v2][dsed][diode_law]") {
     builder::CircuitBuilder b;
@@ -284,6 +284,7 @@ TEST_CASE("The band-exit allowance covers its event row only", "[v2][dsed][diode
                                         d.V_f, pwl::branch_label(ad.graph(), d.branch_id)});
     REQUIRE(diodes.size() == 2);
     const Size d1 = diodes[0].switch_idx, d2 = diodes[1].switch_idx;
+    const Index d2_from = diodes[1].from, d2_to = diodes[1].to;
     const auto n_sw = static_cast<Size>(ad.graph().num_switches());
     PEDSimulator<Adapter, ZeroMask> sim(ad, ZeroMask{n_sw}, PIController{1e-6, 1e-9},
                                         EventPredictor{}, Real{1e-9}, Real{1e-5}, 1);
@@ -292,10 +293,10 @@ TEST_CASE("The band-exit allowance covers its event row only", "[v2][dsed][diode
     ad.set_mask(topology::SwitchStateMask(n_sw));
     auto res = sim.simulate(Vector::Zero(ad.n_state()), 1e-5);   // both OFF under -10 V
     const std::size_t ns = res.times.size();
-    REQUIRE(ns >= 3);
+    REQUIRE(ns >= 2);
     REQUIRE_NOTHROW(sim.check_diode_law(res));
-    // a turn-off of D1 at the last sample whose left limit reads D1 ON against -10 V:
-    // i = 1e3·(-10 V) = -1e4 A, refused while 2B + band < 10 V (rel·i_pk = 10 A)
+    // a turn-off of D1 at the last sample whose left limit reads D1 ON at rest: the source
+    // drives -10 A back through it (v_a = -10/1001 V), refused while (2B + band)·g_on < 10 A
     const auto event_at = [&](std::size_t k, bool d2_step, bool d2_post) {
         auto r = res;
         r.pre_event_index.push_back(k);
@@ -308,15 +309,30 @@ TEST_CASE("The band-exit allowance covers its event row only", "[v2][dsed][diode
     };
     const Real t_ev = res.times[ns - 1];
     REQUIRE_THROWS_AS(sim.check_diode_law(event_at(ns - 1, false, false)), DiodeLawViolation);
-    sim.note_band_exit(t_ev, static_cast<int>(d1), 1.0);   // 2B + band ~ 2 V < 10 V
+    sim.note_band_exit(t_ev, static_cast<int>(d1), 1e-3, true);   // (2B + band)·g_on ~ 2 A
     REQUIRE_THROWS_AS(sim.check_diode_law(event_at(ns - 1, false, false)), DiodeLawViolation);
-    sim.note_band_exit(t_ev, static_cast<int>(d1), 1e3);
+    sim.note_band_exit(t_ev, static_cast<int>(d1), 1.0, true);    // ~ 2e3 A: covered
     REQUIRE_NOTHROW(sim.check_diode_law(event_at(ns - 1, false, false)));
     // D2 commuted with D1 by the same event: the same allowance
     REQUIRE_NOTHROW(sim.check_diode_law(event_at(ns - 1, true, false)));
-    // D2 ON across the event (no commutation there): its own band, refused
+    // D2 OFF across the event (no commutation there) and forward-biased by ~1 V at that
+    // left limit only (its capacitor at -1 V there; its sample row reads -10 V, lawful):
+    // refused on its own band (rel·v_pk = 0.01 V), though D1's allowance (~2 V) covers 1 V
+    auto m_ev = topology::SwitchStateMask(n_sw);
+    m_ev.set(d1, true);
+    ad.set_mask(m_ev);
+    Vector x_fwd = Vector::Zero(ad.n_state());
+    for (Index i = 0; i < x_fwd.size(); ++i) {
+        Vector xi = Vector::Zero(ad.n_state());
+        xi[i] = -1.0;
+        if (ad.node_pair_voltage(d2_from, d2_to, t_ev, xi) > 0.5) x_fwd = xi;
+    }
+    ad.set_mask(topology::SwitchStateMask(n_sw));
+    REQUIRE(x_fwd.minCoeff() == -1.0);
     try {
-        sim.check_diode_law(event_at(ns - 1, true, true));
+        auto r = event_at(ns - 1, false, false);
+        r.pre_event_states.back() = x_fwd;
+        sim.check_diode_law(r);
         FAIL("no DiodeLawViolation thrown");
     } catch (const DiodeLawViolation& e) {
         REQUIRE(e.diode().rfind("D2", 0) == 0);
