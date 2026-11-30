@@ -4747,6 +4747,8 @@ inline SimulationResult run_transient(
                 ok = false;
             }
             auto rho_of = [](Real u, Real& Rb, Real& det) {
+                // GCC rejects the enclosing function's constexpr local in a captureless lambda.
+                constexpr Real kGamma = step::RestartPolicy::kGamma;
                 const Real a = Real{1} / (Real{1} + u);
                 const Real R = (Real{1} - std::sqrt(Real{2}) * u) * a * a;
                 Rb = a / (Real{1} + (Real{1} + std::sqrt(Real{2})) * u);
