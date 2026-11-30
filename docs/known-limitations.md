@@ -60,7 +60,9 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   turn-offs inside one snap share one shift (the larger signal's); the
   other keeps at most its slope times the gap between the crossings. A
   fast relaxation integrated over the short rest of a cut step can
-  overshoot: the 24 V DCM buck stores V(sw) = 26.48 V 2 ns after a
+  overshoot: the restart's SDIRK step is L-stable but not monotone
+  (R(z) = −0.148 at z = −h/τ = −21.6 for the 0.094 ns L·2g_off mode of the
+  2.03 ns rest), so the 24 V DCM buck stores V(sw) = 26.48 V 2 ns after a
   turn-off (`trbdf2` at `rtol=1e-10` stays at 24.0 V), at every
   `split_snap`.
 
@@ -135,7 +137,10 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   window after an event is located (turn-on and turn-off), except: a flip
   in the first stage of a sub-step that starts at an event (taken at the
   event), a second flip in the rest of an already cut restart step, and a
-  flip inside the run's first step (taken at the step end, up to 1·dt late;
+  flip the run's first step does not show at either stage (a start-up
+  transient faster than the step: `three_phase_diode_rectifier`'s first
+  turn-off, at 0.63·dt, is booked at 1.20·dt; the first step, 10 RC time
+  constants long, ends 0.66 V short of the charged capacitor;
   `python/tests/test_split_locator_reconduction.py`). The rule alone dates
   a diode flip inside a step at the step end (no locator): on
   `forward_converter` the D_fw hand-over after the switch turn-on costs the
