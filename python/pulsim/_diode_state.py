@@ -452,9 +452,11 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
                                  v_start=v_s, closed_start=c_s, V_f=V_f)
             if prm.get("branch_form") and not np.isfinite(g_on):
                 col = int(builder.pool.branch_var_id_for_switch(bid, builder.graph))
-                tr.i_branch = np.asarray(states[:, col], dtype=float)
+                # copies: a view's base is the result, and this trace is cached on it
+                # (a cycle through an ndarray the collector cannot see: the result leaked)
+                tr.i_branch = np.array(states[:, col], dtype=float)
                 if states_s is not states:
-                    tr.i_branch_start = np.asarray(states_s[:, col], dtype=float)
+                    tr.i_branch_start = np.array(states_s[:, col], dtype=float)
             else:
                 # states_s only when it is its own (owned) array: else the view
                 tr._law = (builder, name, bid, ref, closed,

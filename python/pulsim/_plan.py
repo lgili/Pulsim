@@ -197,6 +197,7 @@ class ExactStep(NamedTuple):
     sensitivities: Any
     allow_implicit_segments: Optional[bool]
     output_rtol: Optional[float]     # the output-grid rule (None: today's samples)
+    dt_out: Optional[float] = None   # 17.1: the output grid (None: the steps are the rows)
 
 
 class Initial(NamedTuple):
