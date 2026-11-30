@@ -8,7 +8,7 @@ full suite plus the per-step hash test added in 0.2); "matrix" = the
 conformance test of `add-engine-conformance-matrix`.
 
 ## 0. Preconditions and baseline
-- [ ] 0.1 `add-engine-conformance-matrix` merged (it is); record its schedule × engine and feature × engine cells
+- [ ] 0.1 (not doing: the conformance test `test_engine_conformance.py` asserts every cell and is the record of the matrix cells, DECISIONS 20) `add-engine-conformance-matrix` merged (it is); record its schedule × engine and feature × engine cells
 - [x] 0.2 Record for the buck, the synchronous buck with dead time, the three-phase VSI and one closed-loop buck: fixed-engine state hash, TR-BDF2 `n_accept` / `n_reject` / `n_gate_events` / `n_ctrl_ticks` / `n_diode_events`, DSED event count, ns/step (audit rows 1, 2, 16–18) — STRUCK 2026-11-29 (DECISIONS 19): the golden recording is replaced by the identity tools `benchmarks/tools/pwl_identity.py` / `trbdf2_identity.py` and the exact bit-identity probe
 - [x] 0.3 Analytic edge counts for those circuits (edges per period × periods) written into the test as constants — `test_gate_event_counts.py` (PWM buck, pwl and trbdf2; DECISIONS 17)
 
@@ -18,6 +18,7 @@ conformance test of `add-engine-conformance-matrix`.
   - partial (sweep 3, 1.1 + 1.2): the shared adapter is `python/switch_fn_adapter.hpp::adapt_switch_fn(obj[, num_switches])` (SwitchSchedule, NativePwm2Switch, NativeMultiMaskPwm, ChainPwmGate, ChainSignalGate, any callable → `fn` + `next_edge`), called by the fixed, TR-BDF2 and DSED bindings (`bindings.cpp:5362, 7448, 7567`, `dsed_bindings.cpp:1103`). Missing: it returns today's pair, not a `GateSource`, and takes no `default_resolution` (opaque callables are still sampled inside each engine); two detections remain — `dsed_bindings.cpp:1100-1110` (its own Python-callable polling, task 3.3) and `make_combined_switch_fn` (`bindings.cpp:4675-4703`). On dsed only the three native schedule types reach the adapter (`dsed_bindings.cpp:1100-1102`); `ChainPwmGate` / `ChainSignalGate` take the Python polling path there
 - [ ] 1.3 Oracle: goldens bit-identical; TR-BDF2 counters identical; `test_pwm_grid_edges.py`; matrix unchanged or improved (`NativeMultiMaskPwm` exact on every engine)
   - partial (sweep 3): NativeMultiMaskPwm edges are tested on trbdf2 (`test_engine_conformance.py::test_multimask_narrow_window_lands_every_edge_on_trbdf2`), not on pwl / dsed
+  - partial (2026-11-30, closures line; a reviewer refuted the tick): `NativeMultiMaskPwm` with a 1 µs window in a 1 ms period on the other two engines — `test_engine_conformance.py::test_multimask_narrow_window_lands_every_edge_on_dsed` (every edge a sample time, worst distance 0.0 s, bound 1e-12 s) and `::test_multimask_window_is_grid_exact_on_pwl` (the fixed engine samples the gate on its grid, so "exact" there is grid-exact: a window with edges on grid points takes exactly its own steps every period, at five f / D / dt cells; a window narrower than `dt` between grid points is not seen by the fixed engine, measured: identical run with and without it at dt = T/7). Missing: the fixed engine's edge-landing mode (`enable_substep_state_correction=True` splits steps at `next_edge`) is not tested with this schedule, and 1.3 is the oracle of 1.1 / 1.2, still open
 
 ## 2. The queue, used by TR-BDF2
 - [x] 2.1 `events/time_event.hpp`, `events/event_queue.hpp`: `Kind`, `TimeEvent`, `TimeSource`, `EventQueue` (fixed-size heap, `next_landing`, `take_at`, `invalidate`, counters) — done as one header with three source shapes, a linear scan and `take_due` (DECISIONS 1; e06d5d2d)
@@ -53,11 +54,13 @@ conformance test of `add-engine-conformance-matrix`.
 - [ ] 6.5 Measure the closed-loop buck ns/step before and after (estimate to verify: 1.3–2.5 µs → about 0.4 µs)
 - [ ] 6.6 Docs: closed-loop guide, `AI_GUIDE.md`, stubs
   - partial (sweep 3): stubs (`_pulsim.pyi`: `DutyRegister`, `make_carrier_pwm_fn`, `make_edge_list_fn`) and CHANGELOG; no page under `docs/` and nothing in `AI_GUIDE.md` mentions them
+  - partial (2026-11-30, closures line): closed-loop guide section `docs/helpers.md` "Writing the duty yourself: `DutyRegister` + `make_carrier_pwm_fn`" (example run: tick-written register equals the edge list, 3.0432525 V both). Missing: the AI guide line (the guide is 10 bytes under its 32 KiB ceiling; a ~100-byte signature line needs an equal cut the owner picks)
 
 ## 7. Source breakpoints
 - [ ] 7.1 `next_breakpoint(t)` for the pulse and PWM voltage sources; registered as time sources (moving the table of `update-trbdf2-error-control` if present) — trbdf2 part done (corner table is a queue source, byte-identical); dsed's corners and gate edges are queue sources (re-asked every step, DECISIONS 9); the fixed engine's source jumps still read `next_source_jump_after` directly
 - [ ] 7.2 Oracle: pulse-driven RC on TR-BDF2: error below 1.8e-4 V and decreasing with `rtol`; fixed goldens bit-identical
   - partial (sweep 3): `test_trbdf2_error_control.py::test_pulse_rc_error_at_rtol_1e_6` bounds the error at 1.9e-4 V at one rtol; "decreasing with rtol" is not tested; the fixed half waits on 7.1's fixed-engine part
+  - partial (2026-11-30, closures line): the TR-BDF2 half is true — `test_trbdf2_error_control.py::test_pulse_rc_error_decreases_with_rtol`: 1.156e-4 V at rtol 1e-6 (< 1.8e-4), 5.15e-4 / 1.16e-4 / 2.53e-5 / 5.50e-6 V at rtol 1e-5 … 1e-8, ratio > 3 per decade (derived 10^(2/3) = 4.64 for a second-order step under a per-step controller; measured 4.45 / 4.58 / 4.59); above 1e-5 the step ceiling decides (1.50e-3 V at 1e-3 and 1e-4). The audit's 1.9e-4 is the older test's bound, not today's error. Missing: the fixed half waits on 7.1's fixed-engine source jumps
 
 ## 8. State events
 - [x] 8.1 `events/locate.hpp`: Illinois over a trial evaluator; unit tests on analytic crossings — `core/tests/modes/test_locate.cpp` `[event_locate]` (DECISIONS 15)

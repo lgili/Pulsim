@@ -262,6 +262,30 @@ included, are checked byte for byte against stored baselines
 - `openspec/changes/archive/2026-11-30-add-adaptive-runge-kutta-solvers/` — proposal +
   design + delta spec.
 
+## The exact engine: when it is selected, when it refuses
+
+**Selected** only when asked: `engine='exact'` (alias `'dsed'`).
+`engine='auto'` never routes to it in this release; `pulsim.exact_route`
+and `result.exact['segments']` report whether it would (report only).
+
+**Refused** with `UnsupportedError(engine='dsed', feature=<rule>)`, before
+or during the run, by the first rule a segment fails (design D11):
+
+| `feature` | Rule | Example |
+|---|---|---|
+| `'device'` | a device with no linear / PWL law (`device`, `kind` name it) | a Shockley diode, a level-1 MOSFET |
+| `'source'` | a source with no closed form | a user `b_extra_fn` |
+| `'extraction'` | the per-mask state extraction fails | the extractor rejects the circuit |
+| `'cost'` | the mask's propagator is outside its accuracy tiers | a stiff, near-defective mode (tier 3) |
+
+`allow_implicit_segments=True` turns a `'source'` or `'cost'` segment,
+and an `'extraction'` refusal of the native adapter, into numeric
+segments (counted in `n_rk45_steps` / `n_bdf2_steps`, listed in
+`result.exact['segments']`); a `'device'` refusal stays, and so does an
+`'extraction'` refusal when no adapter can take the circuit. Other refusals carry their own `feature` (`'floating_island'`,
+...), as do options the engine does not honour (`feature='store_every'`, ...); see `pulsim.engine_capabilities()`
+and [Known limitations](known-limitations.md).
+
 ## The exact engine's output grid (`dt_out`)
 
 With `engine='exact'` the stored rows are, by default, the exact steps' ends
@@ -286,6 +310,11 @@ keeps the step's own samples), so `dt` + `dt_out` + a valid `output_rtol` is the
 `resume_from`, sensitivities, a numeric segment, the junction temperature
 loop (its heat lands at each step's end), and a circuit that runs on
 another integrator than the event-driven one (pass `integrator='rk45'`).
+
+`integrator='rk45'` and `'bdf2'` on the exact engine are deprecated (a
+`DeprecationWarning`) and removed in the next release; leave `integrator`
+unset. Until then `'rk45'` remains the way to select the event-driven
+integrator on a diode-free circuit.
 
 ## The exact engine's output rule (`output_rtol`)
 

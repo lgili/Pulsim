@@ -195,7 +195,7 @@ def test_a_refusing_design_does_not_stop_the_batch():
     recs = ev.evaluate_many(ds, workers=4)
     assert [r.status for r in recs].count("refused") == 1
     assert recs[4].status == "refused"
-    assert recs[4].refusal == ("dsed", "", "D2", "ShockleyDiode")
+    assert recs[4].refusal == ("dsed", "device", "D2", "ShockleyDiode")
     assert all(r.status == "ok" for i, r in enumerate(recs) if i != 4)
 
 

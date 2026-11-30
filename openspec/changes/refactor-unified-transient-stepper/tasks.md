@@ -11,7 +11,7 @@ times, states, mode record and `n_accept` / `n_reject` / `n_solves` /
 at equal times or time-weighted measures, never sample means.
 
 ## 0. Preconditions and baseline
-- [ ] 0.1 Merged: `restore-reference-benchmark-harness`, `add-engine-conformance-matrix`, `add-unified-device-interface` sections 1–3, `add-unified-event-queue` sections 2, 5 and 8
+- [ ] 0.1 (not doing: a precondition; every slice ran on the integration tree against a recorded base instead, DECISIONS 37) Merged: `restore-reference-benchmark-harness`, `add-engine-conformance-matrix`, `add-unified-device-interface` sections 1–3, `add-unified-event-queue` sections 2, 5 and 8
   - Open: `add-unified-event-queue` sections 5 and 8 are open (2 done); the harness change is 23/33. The slices ran on the integration tree instead
 - [x] 0.2 Record on `main`: goldens; TR-BDF2 step sequences of the harness; counter gate values; ns/step for audit rows 1–3 and 5–9; extension build time
   - Recorded at each slice's base commit on the integration tree instead (DECISIONS 2, 21); groups 1–3: `400011ee`, every compare suite, instructions per step (not ns/step), peak RSS of one `bindings.cpp` compile 3.76 GB / 60 s (not the whole build time)
@@ -99,7 +99,8 @@ at equal times or time-weighted measures, never sample means.
 - [ ] 8.4 Oracle: goldens bit-identical; counter gate equal; ns/step rows 1–3 not above 0.2; build time within +10 %
   - Open: goldens and counters byte-identical (DECISIONS 18, 20); cost measured as instructions per step (≤ 0.5 %), not ns/step; build time not measured
   - partial (sweep 3): missing only the build time (+10 % budget); ns/step is replaced by instructions per accepted step by DECISIONS 26
-- [ ] 8.5 Docs: `docs/mental-model.md`, `docs/solvers.md`, `AI_GUIDE.md` engine section, CHANGELOG
+  - 2026-11-30 (closures line): build time still not measured: a +10 % wall-clock budget cannot be resolved on the shared machine with four lines building (the reason the owner struck device-interface 0.2); needs a quiet machine, or the owner's strike
+- [ ] 8.5 (not doing: the remainder — `docs/mental-model.md` and the AI guide's engine section; the refactor changed nothing a user sees; `docs/solvers.md` and the CHANGELOG are done, DECISIONS 37) Docs: `docs/mental-model.md`, `docs/solvers.md`, `AI_GUIDE.md` engine section, CHANGELOG
   - Open: docs not written
   - partial (sweep 3): `docs/solvers.md` "For developers: where the stepper lives" and the CHANGELOG entry exist (task 6.6); `docs/mental-model.md` and the AI guide's engine section are not updated (the change moved no user-visible behaviour)
 
@@ -121,7 +122,7 @@ at equal times or time-weighted measures, never sample means.
 ## 11. Retire the dead integrators
 - [ ] 11.1 Move the tests of the V0 overload to the stepper; delete `run_transient.hpp:179-265`
 - [ ] 11.2 Deprecate `core/include/pulsim/integrators/`, `dopri5_solve`, `radau_iia3_solve`, `python/pulsim/integrators.py`, `python/pulsim/adaptive.py` (warning for one release), then delete (**BREAKING**)
-- [ ] 11.3 Remove the four recorded-only fields' consumers (`__init__.py:2391-2415`)
+- [ ] 11.3 (not doing: the four recorded-only fields are named nowhere and the line reference is stale, DECISIONS 37) Remove the four recorded-only fields' consumers (`__init__.py:2391-2415`)
   - For the owner (sweep 3): neither proposal nor design names the four fields and the line reference is stale (`__init__.py` has moved by thousands of lines); the task cannot be checked as written
 - [ ] 11.4 Oracle: suite; stub check; docs build
 - [ ] 11.5 Docs: `docs/solvers.md` (remove the Python RK section), CHANGELOG migration note
@@ -144,6 +145,7 @@ at equal times or time-weighted measures, never sample means.
   - Slice 3d (DECISIONS 20): byte-identical to the PR head on goldens (with counters), stateful, engines, step sequences, the static path and the reference set; full pytest, `-m reference`; full ctest not run on this tip (integration tree)
 - [ ] 13.3 Final measurement table: lines of transient driver code before and after, ns/step rows 1–3 and 5–9, build time; update `openspec/CORE_ROADMAP.md`
   - Open: function sizes before / after in DECISIONS 20; file lines `run_transient.hpp` 3609 → 3573, `trbdf2_transient.hpp` 4061 → 4032 (the phases stay: only the second driver went); ns/step rows, build time and `openspec/CORE_ROADMAP.md` not done
+  - 2026-11-30 (closures line): not done; the build-time and ns/step rows need a quiet machine (see 8.4), and the roadmap update follows them
 
 <!-- Re-centred scope, 2026-11-13: groups 14–17 are appended; groups 1–13 are unchanged. -->
 

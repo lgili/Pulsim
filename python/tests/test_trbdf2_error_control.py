@@ -66,6 +66,23 @@ def test_pulse_rc_error_at_rtol_1e_6():
     assert np.abs(v - _pulse_rc_exact(t)).max() < 1.9e-4
 
 
+def test_pulse_rc_error_decreases_with_rtol():
+    """event-queue 7.2: below 1.8e-4 V at rtol 1e-6 (1.156e-4 measured) and
+    decreasing with rtol. A second-order step under an error-per-step
+    controller takes h ~ rtol^(1/3) and leaves a global error ~ h^2 ~
+    rtol^(2/3): 10^(2/3) = 4.64 per decade (measured 4.45, 4.58, 4.59); the
+    bound is 3. Above rtol 1e-5 the step ceiling (t_end/1000) decides
+    the step, so the error stops moving (1.50e-3 V at 1e-3 and 1e-4)."""
+    errs = []
+    for rt in (1e-5, 1e-6, 1e-7, 1e-8):
+        res = p.simulate(_pulse_rc(), t_end=100e-6, engine="trbdf2",
+                         rtol=rt, atol=1e-9)
+        t = np.asarray(res.times)
+        errs.append(float(np.abs(np.asarray(res.v("a")) - _pulse_rc_exact(t)).max()))
+    assert errs[1] < 1.8e-4
+    assert all(a > 3.0 * b for a, b in zip(errs, errs[1:])), errs
+
+
 def test_ramp_corners_are_sample_times():
     """A pulse with 100 ns rise and fall: all four corners are landed
     (before, only the corners a step happened to hit were samples)."""

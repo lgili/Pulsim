@@ -1034,3 +1034,25 @@ Not implemented in this pass.
   Each reads an unweighted mean of a variable-step trace: converting them
   (to `.avg()` or `np.asarray(...)` where a sample mean is meant) is the
   rest of 9.2.
+
+
+## 30. `Recorder(keep='times', land=...)` default (the owner, 2026-11-30)
+The default stays `land=False` on the integration branch (entry 29: a
+default `True` adds steps to every existing `keep='times'` trbdf2 run).
+Flipping it to the design's `True` is a release-branch item, with the
+other number-moving default flips.
+
+## 31. The "121 failures under `-W error::GridWarning`" are not GridWarnings (2026-11-30, closures line)
+Re-run of entry 29's 22 files with `-W error::pulsim._signal.GridWarning`
+on the command line: 121 failed again, but no failure is a
+`GridWarning`: the `E` lines are 71 `RetiredDeviceError` and 50
+`TypeError`. The command-line filter imports `pulsim` (to resolve the
+category) from `python/` before `python/tests/conftest.py` clears the
+modules and re-imports them through `build/python` (a symlink to the same
+source), so two copies of each module and exception class exist and
+`pytest.raises(<class>)` of one copy misses the other's raise. With the
+ini form (`-o filterwarnings=error::pulsim._signal.GridWarning`, resolved
+after conftest) `test_ac_linearize.py` fails 1 of 25 (a
+`RetiredDeviceError` despite `allow_non_passive=True`; not diagnosed).
+So the count of tests that really take a plain mean of a variable-step
+trace is not known yet; the filter stays out of `pyproject.toml`.

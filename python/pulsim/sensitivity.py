@@ -550,7 +550,12 @@ class _ConstSchedule:
 
 def _check_circuit(builder, switch_fn, b_extra_fn):
     from . import _pulsim
-    _pulsim._require_supported(builder.graph, builder.pool, "dsed")
+    try:
+        _pulsim._require_supported(builder.graph, builder.pool, "dsed")
+    except _pulsim.UnsupportedError as e:
+        if not e.feature:           # D11 rule 1, as simulate(engine='exact') names it
+            e.feature = "device"
+        raise
     if b_extra_fn is not None:
         raise _unsup("b_extra_fn", "sensitivities: a b_extra_fn is an "
                      "opaque callback between the parameters and the "

@@ -1527,3 +1527,21 @@ moves 2.000 V → 0.73096 V. Test: `test_dc_start_stateful_seed.py`
       `DiodeStateTrace.current` is now its solved column (the loss summary
       reads that column already, `_ideal_entry`).
     - With this exception 9.2 is ticked.
+
+71. **Owner's decisions on the open boxes (the owner, 2026-11-30).**
+    - **0.2 not doing.** Wall time cannot be measured on the shared
+      machine (#38); instruction counts per step are the cost gate
+      (#46 – #48).
+    - **4.5 folded into 15.8.** The "a kind is never in both the legacy
+      refresh and the registry's Newton list" `static_assert` is
+      impossible while the dual path runs (#23) and is part of the
+      release deletion: 15.8's text now lists it next to the hand stamps
+      of #25. 4.5 is struck with that reference.
+    - **8.3 stays open, BREAKING, release branch.** Removing the snapshot
+      views and the legacy pickle reader is done on the release branch
+      with the other breaking removals.
+    - **8.4 not doing.** A test-only kind needs a hook in the production
+      kind lists (#49); no test-only hooks go into production headers.
+    - **14.1 – 14.3 not doing.** The complementarity ports already exist
+      per decision site in `pwl/mode_ports.hpp`; a `ComplementarityDevice`
+      concept would restate them.

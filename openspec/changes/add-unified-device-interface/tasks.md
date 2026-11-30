@@ -9,7 +9,7 @@ machine (`-j2`, `nice`).
 
 ## 0. Preconditions
 - [x] 0.1 `add-engine-conformance-matrix` and `restore-reference-benchmark-harness` merged; record the golden hashes and the trbdf2 step counters (`n_accept`, `n_reject`, `n_solves`) of the current `main` — SKIPPED (slice 10): superseded by per-slice baselines; the dual path gates each tip against the previous tip's goldens (`golden_4aa`), and main's hashes are the integration batch's record, not this track's — CLOSED (2026-11-22): superseded as its own text says: per-slice baselines gate each tip against the previous tip's goldens
-- [ ] 0.2 Record the baseline: extension build time, ns/step of audit rows 10–13 (Shockley buck, MOSFET level 1), `grep -rn "StoredKind::" core/include python/*.cpp | wc -l` (123) — PARTIAL: `StoredKind::` sites 176 at slice 9 (123 when proposed); build time and rows 10–13 ns/step not recorded (wall time on the shared machine cannot resolve them, #38; the instruction counts of #46/#47/#48 stand in)
+- [ ] 0.2 (not doing: wall time cannot be measured on the shared machine; instruction counts are the cost gate, DECISIONS 71) Record the baseline: extension build time, ns/step of audit rows 10–13 (Shockley buck, MOSFET level 1), `grep -rn "StoredKind::" core/include python/*.cpp | wc -l` (123)
 
 ## 1. Fold the five history classes (no behaviour change)
 - [x] 1.1 `pwl/stateful_histories.hpp`: a tuple of the five history objects with `for_each(f)`, `init`, `seed_from_dc_op`, `commit(x, h, stage)`, `capture_gamma`, `snapshot_into`, `restore`, `to_flat`, `from_flat`
@@ -40,7 +40,7 @@ machine (`-j2`, `nice`).
 - [ ] 4.2 `device/device.hpp`: `Device`, `ModeDevice`, `SelfCommutated`, `StaticDevice`, `Formula`, `StepCtx`, `Out`, the optional-member detectors — PARTIAL (DECISIONS #19): `Device` (with `Params<S>` for sensitivities), `Formula`, `StepCtx`, `Out`, `seed_params`; `device::StatefulKind` for the shipped stateful kinds (`device/kind.hpp`); not `ModeDevice` / `SelfCommutated` / `StaticDevice` nor the optional-member detectors; the rest is group 11's (static and mode kinds), skipped there
 - [x] 4.3 `device/stamp_fq.hpp` with `history_term` for the four formulas; unit tests: a linear capacitor and a linear inductor written as `Device` reproduce the companion stamps of `stamping/` entry by entry for trapezoidal, backward Euler and the BDF2 stage — in `device/device.hpp` (dense `stamp_fq`, `commit_fq`); `J` is compared with `stamping/`, `F` with the companion's hand formula
 - [ ] 4.4 `device/registry.hpp`: `TypeList`, `Builtin`, `DeviceSet`, `Instance`, `for_each_newton_kind`; `StoredKind` derived from the list with the existing values asserted — PARTIAL (DECISIONS #14): `device::TypeList` and the stateful-kind list `pwl::StatefulKinds` with its compile-time checks (concept, block widths, each block claimed once, Newton row of `kKindCaps`); `StoredKind` is not derived from a list (group 11, skipped there)
-- [ ] 4.5 `static_assert`: a kind is never in both the legacy refresh and the registry's Newton list — SUPERSEDED by the dual path (DECISIONS #23): every ported kind is in both on purpose until the release (15.8); the assertion belongs to 15.8's deletion
+- [ ] 4.5 (not doing: folded into 15.8's list, DECISIONS 71) `static_assert`: a kind is never in both the legacy refresh and the registry's Newton list
 - [x] 4.6 Oracle: nothing uses it; goldens bit-identical; record the build time — SUPERSEDED: the interface is used behind `device_path='interface'` (15.x); goldens are byte-identical on the default path at every slice (#47 at this one); build time not recorded (0.2) — CLOSED (2026-11-22): superseded as its own text says: the interface is used behind `device_path='interface'` and the default path is byte-identical at every slice
 
 ## 5. Port the algebraic kinds and the charge-only kind
@@ -54,8 +54,9 @@ machine (`-j2`, `nice`).
 ## 6. Port the internal-charge kinds
 - [x] 6.1 `LauritzenDiode` with `q_M` as an internal unknown appended after the existing unknowns; delete `lauritzen_diode_history.hpp` and its refresh — SKIPPED (slice 10): ported as a LOCAL condensed row, not an appended unknown (DECISIONS #28); deletion waits for 15.8 — CLOSED (2026-11-22): ported as a local condensed row (DECISIONS #28); the deletion is task 15.8
 - [x] 6.2 IGBT tail with its charge as an internal unknown; delete `igbt_tail_history.hpp` and its refresh — SKIPPED (slice 10): as 6.1 (local row, #28); deletion waits for 15.8 — CLOSED (2026-11-22): as 6.1; the deletion is task 15.8
-- [ ] 6.3 Oracle: `test_trbdf2_stateful_devices.py`, `test_trbdf2_stateful_with_diodes.py`, the tail-energy and recovery tests within their existing tolerances on pwl and trbdf2; pwl and trbdf2 agree on the double-pulse energies to 0.1 % — SKIPPED (slice 10): the existing tests run on both paths; the 0.1 % pwl/trbdf2 double-pulse claim is the release's (15.8)
+- [ ] 6.3 Oracle: `test_trbdf2_stateful_devices.py`, `test_trbdf2_stateful_with_diodes.py`, the tail-energy and recovery tests within their existing tolerances on pwl and trbdf2; pwl and trbdf2 agree on the double-pulse energies to 0.1 %
   - partial (sweep 3): `test_power_mosfet.py::test_double_pulse_engines_agree` (with and without a Lauritzen body diode) pins pwl vs trbdf2 E_on / E_off at 0.2 %, not 0.1 % (its docstring records 0.058 % / 0.079 %), and runs the default `device_path`, not `'interface'`
+  - partial (2026-11-30, closures line; a reviewer refuted the tick): `test_power_mosfet.py::test_double_pulse_engines_agree_to_0p1_percent_on_the_interface_path` — pwl vs trbdf2 on `device_path='interface'`: E_on 0.029 %, E_off 0.059 % (bound 0.1 %, the task's; both bit-identical to the legacy path here). The listed files (`test_trbdf2_stateful_devices.py`, `test_trbdf2_stateful_with_diodes.py`, `test_igbt_tail.py`, `test_lauritzen_diode.py`, `test_power_mosfet.py`) pass on the default path in the suite and, forced onto `device_path='interface'` (a run-time default override, not committed), 115 passed / 1 xfailed with their existing tolerances. Missing: a committed run of those files on the interface path, and the 0.1 % double-pulse with a ported stateful kind (Lauritzen body diode / freewheel) on the interface path; the old test's 0.058 % / 0.079 % docstring is from 2026-11-12 (today 0.029 % / 0.059 % on both paths)
 - [x] 6.4 Docs: note that `res.states` gains one column per such device; name-based accessors unchanged — SKIPPED: moot under #28 (local rows add no `res.states` column) — CLOSED (2026-11-22): moot under DECISIONS #28: local rows add no `res.states` column
 
 ## 7. Port the flux family and the PMSM
@@ -68,8 +69,8 @@ machine (`-j2`, `nice`).
 ## 8. Delete the legacy plumbing
 - [ ] 8.1 Delete `NonlinearRefreshFn`, `nl_refresh`, `enable_nonlinear_refresh`, `has_nonlinear_devices()`, `nonlinear_refresh_device.hpp`, `models/device_model.hpp` — SKIPPED: deletion of the legacy path = the release (15.8)
 - [ ] 8.2 The conformance matrix's capability table is computed from the concept traits; delete the hand-kept table — SKIPPED: the capability table is read by the conformance matrix on both paths until 15.8
-- [ ] 8.3 Remove the snapshot views and the legacy pickle reader if the owner's answer to Open Question 4 allows (**BREAKING**) — SKIPPED: owner decision (Open Question 4), BREAKING
-- [ ] 8.4 Test-only kind `TestRcDevice` registered only in the test build: it stamps, integrates, snapshots and reports its current on every engine with no edit under `solver/`, `analysis/` or `python/` — SKIPPED (slice 10): needs a test-only kind in the production kind lists (`StatefulKinds`, `kPorted`; DECISIONS #49) — a design decision (a test-build hook in a production header), not taken here
+- [ ] 8.3 Remove the snapshot views and the legacy pickle reader if the owner's answer to Open Question 4 allows (**BREAKING**) — OPEN, release branch: the owner decided 2026-11-30 to do it there as a breaking change (DECISIONS 71)
+- [ ] 8.4 (not doing: no test-only hooks in production headers, DECISIONS 71) Test-only kind `TestRcDevice` registered only in the test build: it stamps, integrates, snapshots and reports its current on every engine with no edit under `solver/`, `analysis/` or `python/`
 - [ ] 8.5 `test_stateful_device_stamps_compose.py` extended to every pair of stateful kinds — SKIPPED: 2.4's pairwise test covers the 12 ordered pairs of the shipped kinds on both engines; extending it is 8.4's
 - [ ] 8.6 Oracle: goldens; matrix; record `StoredKind::` site count and build time (budget +15 %) — SKIPPED: the oracle of 8.1–8.5, at the release
 
@@ -105,9 +106,9 @@ machine (`-j2`, `nice`).
 <!-- Re-centred scope, 2026-11-13: group 14 is appended; groups 1–13 are unchanged. -->
 
 ## 14. Complementarity form on the PWL category (re-centred scope, D10)
-- [ ] 14.1 `ComplementarityPort` and the `ComplementarityDevice` concept; `SwitchedDiode` implements it in both forms — SKIPPED (slice 10): the complementarity form and the mode selector are the ideal-switch track's (`mode_ports.hpp`, phase0 worktree); this track would restate them
-- [ ] 14.2 The mode selector reads the ports from the registry; no device restates the law — SKIPPED: as 14.1
-- [ ] 14.3 Tests: the ports of a conductance-form diode (`g_on = 1e3`, `g_off = 1e-9`, `V_f = 0.7`) are `R_on = 1e-3`, `g_off = 1e-9`, `V_f = 0.7`; the sparsity pattern of every mask is unchanged by the concept — SKIPPED: as 14.1
+- [ ] 14.1 (not doing: the ports already exist in `pwl/mode_ports.hpp`; a device concept would restate them, DECISIONS 71) `ComplementarityPort` and the `ComplementarityDevice` concept; `SwitchedDiode` implements it in both forms
+- [ ] 14.2 (not doing: the ports already exist in `pwl/mode_ports.hpp`; a device concept would restate them, DECISIONS 71) The mode selector reads the ports from the registry; no device restates the law
+- [ ] 14.3 (not doing: the ports already exist in `pwl/mode_ports.hpp`; a device concept would restate them, DECISIONS 71) Tests: the ports of a conductance-form diode (`g_on = 1e3`, `g_off = 1e-9`, `V_f = 0.7`) are `R_on = 1e-3`, `g_off = 1e-9`, `V_f = 0.7`; the sparsity pattern of every mask is unchanged by the concept
 
 <!-- Slice 3, 2026-11-18: the dual path (DECISIONS #23). Steps 5–7 run
      behind device_path='interface'; the hand stamps stay the default and
@@ -128,6 +129,6 @@ machine (`-j2`, `nice`).
 - [x] 15.15 The default path's MOSFET cost of #44 (DECISIONS #47): shared logistic exponentials, value-decided exits, a proven half-ulp pre-test — bit-identical to 4aa3b15e (1.66e8-point sweep); legacy instructions per step +2.7 % (soft boost) / +4.2 % (AC) over before-#44, from +4.2 % / +11.8 % — the 1 % target is not reachable bit-identically (the correction is active there)
 - [x] 15.16 The induction machine off AD width 10 (DECISIONS #48): `eval_jac` / `eval_internal`; interface results byte-identical; 1.00–1.01× legacy (was 1.04–1.07×)
 - [ ] 15.17 Saturable inductor clearly under 1.02 (DECISIONS #50): hand Jacobian kept, 1.016–1.021× over three runs; the in-situ stamp cost is located, not removed; after the integration merge 1.019–1.026× (Python probe) vs 1.012× in the standalone C++ driver — half the gap is the extension TU's code generation (DECISIONS #54)
-- [ ] 15.8 At the release: flip the default, delete the hand stamps (list in DECISIONS #25)
+- [ ] 15.8 At the release: flip the default, delete the hand stamps (list in DECISIONS #25), and add the `static_assert` that a kind is never in both the legacy refresh and the registry's Newton list (former 4.5, DECISIONS 71)
 - [x] 15.9 MOSFET L1 law C¹ through V_DS = 0 on 'interface' (the model's leak f(a, 0)·e^{−κ|V_DS|} dropped; DECISIONS #39): derivative-continuity, monotonicity (to 1e-13 V) and law-minus-leak tests; the boost with 0.3 µs gate ramps is a recorded path difference, its 1 ns-edge control and an always-on AC reverse-conduction circuit gate at 1e-12; the sub-threshold band and the triode/saturation corner stay on the release list
 - [x] 15.10 Reviewer fixes (DECISIONS #40): the Tanh (permeance) law's tangent is the model's sech² (AD 1 − tanh² cancelled in saturation)

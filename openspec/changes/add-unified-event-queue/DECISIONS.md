@@ -702,3 +702,11 @@ The golden recording (state hashes, TR-BDF2 counters, DSED event counts,
 ns/step on four circuits) is replaced by the identity tools
 `benchmarks/tools/pwl_identity.py` / `trbdf2_identity.py` and the exact
 bit-identity probe, which every slice of this change already ran against.
+
+
+## 20. Task 0.1 struck (the owner, 2026-11-30)
+"Record its schedule × engine and feature × engine cells": the
+conformance tests are the record: `python/tests/test_engine_conformance.py`
+(device x engine and feature x engine cells, the schedule adapters on each
+engine) with `test_pwm_grid_edges.py` / `test_gate_event_counts.py` for the
+schedules; a separate recording would restate them (same reason as 0.2, entry 19).
