@@ -1555,3 +1555,74 @@ says where the implementation departs from them or what it settled.
     two cascades at one instant can disagree when the diode landing falls
     within h_min/2 before the edge (its cascade then reads the pre-edge
     gates); no circuit here put it there.
+
+39. **Task 15.1 / event-queue 11.1 on TR-BDF2 under 'lcp': a tie is decided on
+    the next step, a landing at the instant's resolution, then one selection
+    per instant (2026-11-30).** Entry 38's two disagreeing instants were
+    re-measured with the trace build first; they are two mechanisms, not one.
+    (a) Boost 50 Ω at t = 0 is a tie: pass 0 of the selector (the femtosecond
+    probe, 2e-17 s) reads v = i = 0 for D1, the complementarity spec's D5
+    widenings re-solve the SAME (Z, u) (F2: every pass is the site's own
+    system), so nothing new is seen and the remaining tie goes OFF; the next
+    step (2e-10 s) then reads D1 forward-biased by the switch's drop and the
+    diode-event path re-poses at t = 0 three times (OFF each time) until the
+    chatter guard gives up (`ties` 4, `mask_cycles` 1). The exact engine
+    conducts D1 from t = 0 (its first interval's mask has S and D1 ON).
+    (b) `bridge1_vf07` at 0.153704041277 s is not a tie: the landing is
+    2.2e-12 s short of the exact engine's turn-on (0.153704043488 s), its
+    probe (2e-9 s) reads the gap positive beyond tol_w, so the LCP keeps 0000
+    (Trivial); the next step finds the crossing less than dt_floor =
+    max(h_min, 1e-4·h) = 2e-8 s after t, which the diode-event path carries
+    as AT t, and its site, probed at dt_floor, reads 0110.
+    Design (consistent with D5: "the larger step carries the next terms of
+    the expansion"; F2 kept for pwl):
+    1. Tie, derivative level. Under 'lcp' on TR-BDF2 the tie passes (100·h,
+       1e4·h) are posed on the NEXT step itself — the site's mask, a trap step
+       of h_site from the committed state, sources at t + h_site
+       (`select_site(..., b_next)`) — with the decided ports fixed, the
+       selector's own rule. At a tie (w ≈ 0, i ≈ 0) the gap and current at
+       h_site are h·(dw/dt, di/dt) + O(h²): the LCP on the tied pairs over the
+       step is the derivative-level LCP in the step's own difference form, and
+       its answer is the mode whose end-of-step signals the crossing test
+       accepts. Second level: the 1e4 pass re-reads that pose with the
+       tighter current band (tol_w·C_max/h shrinks); the pose already carries
+       every order of the step, so no separate second-derivative pose is
+       built. Fallback: D5 unchanged (a remaining tie that pins an island is
+       judged, other ties OFF). Not reachable on pwl or dsed: only TR-BDF2's
+       'lcp' sites pass b_next (pwl's site step is its horizon, F2; dsed has
+       its own widenings at h_e).
+    2. Landing at the instant's resolution. Under 'lcp' the landing's site
+       probe is max(h_zero, dt_floor), the step the diode-event site already
+       uses: a crossing within dt_floor of t belongs to t on that path, so it
+       does at the landing too. The probe is not committed (x_sig only). A
+       first attempt re-probed every site at dt_floor; it moved the buck
+       family by +2.9e-5 V (the gate-edge sites commit their probe), so only
+       the landing changed.
+    3. One selection per instant (`.scratch/sel/once_per_instant_lcp.patch`
+       of entry 38): a site at the t and mask of the instant's last selection
+       keeps it (counted `cached_sites`); the two diode sites select under the
+       instant's gates `mask_at(t + h_min/2)`, as the step-boundary site.
+    Measured (trace build, every `mode_site` call): with 1–3 all 19 tests of
+    `test_mode_trbdf2.py` pass unchanged (entry 38's patch alone failed 5);
+    1 alone (no instant record) passes all 19 and removes case (a); 1 + 3
+    fails the two single-phase bridges (`mask_cycles` 2: case (b)). Survey (`.scratch/tie/survey.py`, 'lcp'):
+    no instant with two selections in the BCM boost (one landing + one cached
+    boundary site), the nine 6.2 cells, the boosts and the three bridges;
+    boost 50 / 500 Ω 179 / 358 commutations = the default's = the exact
+    engine's diode events; bridges: 39 / 40 / 120 commutations, 0 cached
+    sites, 0 mask cycles; bridge1_vf07's turn-on at 0.1537 s decided once
+    (0110) at 0.15370404174 s, the exact engine's at 0.15370404349 s (the
+    0110 interval follows on both). End values unchanged on the 6.2 cells
+    and the three-phase bridge; single-phase bridges 95.171116357 V
+    (default 95.171117105, trbdf2 rtol 1e-10 reference in `test_mode_pwl.py`)
+    and 93.838055084 V (default 93.838055808): within the default's error,
+    asserted by `test_lcp_bridges_on_trbdf2`. Default and 'shadow' paths:
+    unchanged by construction (every new branch tests `mode_selection == 2`;
+    `h_zero` takes a 0 floor otherwise). Not measured: whether a tie that
+    stays inside tol_w over the whole next step can still be seen by the
+    step's crossing test (its band `held_tolerance` is the diode's, not the
+    selector's); no survey circuit has one.
+    What remains for 15.1 / 11.1: pwl's twin (the end slot S5, entry 33), the
+    exact scheduler (`dsed/*`, another line), 15.2's re-initialisation
+    service, and the default path (still two agreeing cascades at the BCM
+    boost's instant and three at each single-phase bridge turn-off).
