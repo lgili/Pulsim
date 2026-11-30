@@ -1047,10 +1047,13 @@ def simulate_recording_currents(simulate: Callable[..., Any], kw: dict, names) -
                 names[j] = a[1]
     if hasattr(caller, "components"):
         # a power_mosfet composite's name declares its linear C_gd / C_ds
-        kinds = {d.get("name"): d.get("kind") for d in caller.components()}
-        names = [m for n in names for m in (
-            [f"{n}{s}" for s in (".cgd", ".cds") if kinds.get(f"{n}{s}") == "capacitor"]
-            if kinds.get(n) == "power_mosfet" else [n])]
+        # (the fq_device form has none: its name stays, refused as before)
+        comps = {d.get("name"): d for d in caller.components()}
+        names = list(dict.fromkeys(m for n in names for m in (
+            [f"{n}{s}" for s in (".cgd", ".cds")
+             if comps.get(f"{n}{s}", {}).get("kind") == "capacitor"]
+            if comps.get(n, {}).get("kind") == "power_mosfet"
+            and not comps[n].get("params", {}).get("fq_device") else [n])))
     if not names:   # asks for nothing (or a composite without linear capacitors)
         kw["record_currents"] = None
         return _run_at_user_frame(simulate, kw)

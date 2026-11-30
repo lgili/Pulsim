@@ -1937,8 +1937,18 @@ def device_loss_summary(
       **nonlinear_diode** — the current is the kernel's device law at
       each stored state (``static_device_readings``). Reports ``i_avg``,
       ``i_rms``, ``i_peak``, ``P_avg`` / ``E_total`` (``v · i`` across the
-      drain-source / collector-emitter / anode-cathode pins). A tailed
-      IGBT, a Lauritzen diode and a nonlinear capacitor are not listed.
+      drain-source / collector-emitter / anode-cathode pins).
+    * **lauritzen_diode**, **nonlinear_capacitor**, **igbt_level1** with a
+      tail (``pwl`` / ``trbdf2``) — the same fields from the kernel table's
+      committed pin current; ``P_avg`` is the absorbed ``(1/T)∫v·i`` (an
+      energy-storing device adds ΔW/T).
+    * **power_mosfet** — ``v_DS · i_D`` at the external pins, ``i_D =
+      res.i(name)``; the composite's row is the whole device, so it
+      OVERLAPS its own parts' rows (``name.rd``, ``name_body``): do not sum
+      both. Left out with a warning when ``res.i`` refuses (undeclared
+      linear C_gd / C_ds).
+    * **pmsm_mna**, **induction_machine_mna** phases (``M_a`` …) — the
+      solved phase current; ``P_avg`` is the phase's terminal power.
     * **excess_loss** (``add_excess_loss``) — the same kernel-law path:
       ``i_*`` are the MMF statistics, ``P_avg`` / ``E_total`` the in-loop
       excess core loss ``F·dΦ/dt``; ``category='core_loss'``, with the
@@ -2511,7 +2521,7 @@ def device_loss_summary(
             try:
                 i_full = np.asarray(result.i(name), float)
             except _refusal.UnsupportedError as exc:   # a composite's undeclared linear C_gd / C_ds
-                warnings.warn(f"device_loss_summary: {name!r} (power_mosfet) is left "
+                warnings.warn(f"device_loss_summary: {name!r} ({kind}) is left "
                               f"out: {exc}", UserWarning, stacklevel=2)
                 continue
             if i_full.shape[0] == states.shape[0] + 1:   # solved_part dropped row 0
@@ -2519,7 +2529,7 @@ def device_loss_summary(
             if i_full.shape[0] != states.shape[0]:
                 # shortcut: an inner-event row inserted by with_inner_events has no
                 # device reading; skip rather than guess (upgrade: read it there)
-                warnings.warn(f"device_loss_summary: {name!r} (power_mosfet) is left "
+                warnings.warn(f"device_loss_summary: {name!r} ({kind}) is left "
                               "out: the result carries inner-event rows the device "
                               "trace does not.", UserWarning, stacklevel=2)
                 continue

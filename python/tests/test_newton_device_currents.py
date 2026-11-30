@@ -380,3 +380,15 @@ def test_power_mosfet_composite_needs_its_capacitors_declared():
         r.i("M")
     with pytest.warns(UserWarning, match="left out"):
         assert [d for d in p.device_loss_summary(b, r) if d["name"] == "M"] == []
+
+
+def test_record_currents_of_an_fq_device_mosfet_is_still_refused():
+    # review: only the composite's name declares capacitors; the f/q device has none
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 10.0)
+    b.add_resistor("R", "in", "d", 5.0)
+    b.add_voltage_source("Vg", "g", "gnd", 10.0)
+    b.add_power_mosfet("M", "d", "gnd", "g", K=5.0, V_T=3.0, C_gs=1e-9, C_gd=1e-9,
+                       C_ds=1e-9, fq_device=True)
+    with pytest.raises(ValueError, match="not a linear capacitor"):
+        p.simulate(b, 1e-6, dt=1e-9, engine="pwl", record_currents=["M"])

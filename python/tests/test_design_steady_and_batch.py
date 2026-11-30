@@ -98,21 +98,24 @@ def test_auto_picks_pss_when_it_applies_and_transient_when_it_refuses():
     assert r.counters["route"] == "transient/trbdf2"
     assert r.counters["settle_error"] <= 1e-6
     assert r.counters["periods"] <= 2048          # 1024 today
-    # its power is not in the loss summary: no loss total is claimed
-    assert "p_loss" not in r.kpis and "efficiency" not in r.kpis
-    assert r.counters["losses_not_covered"] == "D1"
+    # 9.2: the Lauritzen diode is in the loss summary now (it was not, and
+    # no loss total was claimed): every dissipator is covered
+    assert "losses_not_covered" not in r.counters
+    assert r.kpis["p_loss"] == pytest.approx(r.kpis["p_in"], rel=1e-3)
     assert r.kpis["ripple_v"] > 0
 
 
-def test_an_uncovered_dissipator_refuses_the_efficiency():
-    """Summed without it, the efficiency read 0.99989: the diode's
-    1.36 W of the 28.4 W input was missing."""
+def test_the_lauritzen_diode_loss_closes_the_efficiency():
+    """Summed without it, the efficiency read 0.99989 (the diode's 1.3 W of
+    the 28.4 W input missing), so it was refused; 9.2 puts the diode in the
+    loss summary: p_out + p_loss = p_in to the quadrature of the adaptive
+    grid (measured 2.7e-5; bound 1e-3)."""
     r = Evaluator(lauritzen_buck, period=T, loads=("RL",),
                   output="vout").evaluate({})
-    assert r.status == "refused"
-    assert r.refusal == ("design.evaluate", "losses", "D1",
-                         "lauritzen_diode")
-    assert r.kpis == {}
+    assert r.status == "ok", r.reason
+    k = r.kpis
+    assert 1.0 < k["p_loss"] < 2.0 and 0.9 < k["efficiency"] < 0.99
+    assert k["p_out"] + k["p_loss"] == pytest.approx(k["p_in"], rel=1e-3)
 
 
 def test_pss_failure_does_not_fall_back_to_a_transient():
