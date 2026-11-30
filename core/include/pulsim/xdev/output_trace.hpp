@@ -42,11 +42,12 @@ public:
         std::size_t k = 0;          ///< index in ExternalDeviceHistory::devices()
         Index branch = -1;          ///< >= 0: a kernel kind's branch (9.1), not an external device
         std::vector<Real> rows;     ///< row-major, columns.size() per accepted step
+        std::vector<Real> start;    ///< a resumed run's row 0, read from the loaded snapshot
     };
 
     void attach(events::StepHooks& h) {
         h.on_device_state([this, &h](Real t, const Vector& x, const pwl::StatefulHistories& hs) {
-            on_state_(t, x, hs, h.device_state_row());
+            on_state_(t, x, hs, h.device_state_row(), h.device_state_start());
         });
     }
 
@@ -92,13 +93,15 @@ public:
     /// The readings at the run's start: x0 the stored initial state, t0 its time.
     /// A kernel kind's start: its histories seeded from x0, as the engines
     /// seed them from an initial state or a DC point (a zero start's seed
-    /// is its init state). shortcut: a resumed run's row 0 reads this
-    /// rule, not the snapshot's charge; upgrade when a resume keeps its start row.
+    /// is its init state); a resumed run's: the row read at its start from
+    /// the histories the engine loaded from the snapshot.
     [[nodiscard]] std::vector<Real> start_row(const std::string& name, const Vector& x0,
                                               Real t0) const {
         const Dev& d = device(name);
         std::vector<Real> row(d.columns.size());
-        if (d.branch >= 0) {
+        if (d.branch >= 0 && !d.start.empty()) {
+            row = d.start;
+        } else if (d.branch >= 0) {
             pwl::StatefulHistories h0;
             h0.init(*graph_, *pool_);
             h0.seed_from_dc_op(x0);
@@ -125,7 +128,8 @@ private:
         if (pwl::static_reading(*graph_, *pool_, x, d.branch, r)) add(r);
     }
 
-    void on_state_(Real t, const Vector& x, const pwl::StatefulHistories& hs, bool row) {
+    void on_state_(Real t, const Vector& x, const pwl::StatefulHistories& hs, bool row,
+                   bool at_start) {
         const auto& ext = hs.get<pwl::ExternalDeviceHistory>();
         if (!start_) {
             start_ = ext;   // the start cells are still the run's start here
@@ -158,7 +162,14 @@ private:
                 devs_.push_back(std::move(d));
             }
         }
-        if (!row) return;   // a sub-sampled step: not a stored row
+        if (at_start && t_.empty()) {   // a resume's start: the snapshot's charge
+            for (auto& d : devs_) {
+                if (d.branch < 0) continue;
+                d.start.resize(d.columns.size());
+                kernel_row_(d, x, hs, d.start.data());
+            }
+        }
+        if (!row) return;   // a sub-sampled step or a start: not a stored row
         // a row the engine stored and then dropped (a post-edge sample a
         // later commit did not lie after, release D3): superseded
         while (!t_.empty() && t_.back() >= t) {

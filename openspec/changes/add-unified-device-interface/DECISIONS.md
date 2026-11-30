@@ -1336,7 +1336,7 @@ moves 2.000 V → 0.73096 V. Test: `test_dc_start_stateful_seed.py`
     the stored ones). Row 0 is not a commit: the histories are rebuilt
     seeded from x0 (`init`, `seed_from_dc_op(x0)`: what an initial state
     and a DC start do; a zero start's seed is its init state). A resumed
-    run's row 0 reads that rule, not the snapshot's charge (left). Review
+    run's row 0 reads that rule, not the snapshot's charge (fixed: #65). Review
     (fresh context) fixes: trbdf2's `record_post_event` stored a row
     without a reading (now `device_state` there, as the post-edge sample;
     both read x at the row with the charge committed at the event, a
@@ -1348,3 +1348,50 @@ moves 2.000 V → 0.73096 V. Test: `test_dc_start_stateful_seed.py`
     row; with a declared probe (`add-probes-and-recorders` 6.1) its entry is
     the `HistoryState` `i_prev` the loop feed's Capacitor law already reads.
 
+65. **A resumed run's row 0 reads the snapshot's charge (dev9b).** Both
+    engines, right after `hs.load(snapshot)`, call
+    `StepHooks::device_state_at_start(t_start, x, hs)` when a device-state
+    listener exists (`has_device_state()`: the same run-invariant test as
+    the commit sites, so a run without the table does nothing more).
+    `OutputTrace` reads each kernel kind's row there into `Dev::start` and
+    `start_row` returns it; a run that did not resume keeps the seed rule
+    (#61), unchanged. Not a row (`row=false`), so no stored row is added.
+    Measured at the seam of a 0.33 ms / 0.6 ms split of the sense circuits
+    (pwl and trbdf2 alike): Lauritzen 1.607031 A (seed rule) -> 1.606483 A
+    (= the first half's last row and i(Rs)), nonlinear capacitor 0 ->
+    -2.393191e-2 A, tailed IGBT 1.436250 -> 1.438033 A.
+    Test: `test_stored_charge_row_zero_of_a_resumed_run` (6 cases).
+    Not checked (review): a trbdf2 resume from a snapshot taken on an edge
+    (`post_edge_derivatives`, which pwl refuses) reads its pre-edge x with
+    the post-edge histories at row 0; no test covers that seam.
+
+66. **9.2: the linear / PWL kinds read `pwl::LinearBranchLaw` (dev9b).**
+    One struct next to `PwlBranchLaw` (pwl/pwl_branch_law.hpp): resistor
+    v/R with R = 1/G (what the fields report, so the in-loop recorders'
+    v/R_ohms is matched bit for bit; G·v differed by an ulp on 31 % of a
+    buck's rows and broke the in-loop vs stored-arrays identity test),
+    switch / diode `PwlBranchLaw::i(x, on)`, constant and waveform current
+    sources, VCCS, CCCS, gyrator ports 1 / 2. Binding
+    `linear_branch_currents(graph, pool, states, times, closed, branch,
+    port)` evaluates it per stored row; Python keeps only the mode
+    resolution (recorded mask, else `switch_fn` under its voltage guard,
+    and the unsolved-row hold). Before / after on a 13-element circuit
+    (sine source, R, PWL diode, L, PWM switch, I, VCCS, CCCS, gyrator,
+    pulse current source), pwl and trbdf2: every res.i array identical.
+    KCL at the four shared nodes, every solved row: 1.5e-12 of the peak.
+    Not moved: the waveform sources' left-limit rule at event rows (still
+    Python, applied to the kernel's values) and the linear capacitor.
+    Capacitor design (add-probes-and-recorders 6.1, project decision of
+    2026-11-29): the companion current the integrator committed is
+    `HistoryState` entry `i_prev` at each commit; it is not recomputable
+    from the stored states after the run on trbdf2 (the stage values and
+    the rejected-step history are gone) and only by replaying the pwl
+    trapezoid recurrence i_k = 2C/h (v_k - v_{k-1}) - i_{k-1} from a known
+    i_0 (exact only on a store_every=1 grid with no event restarts). So:
+    `res.i('C')` reads the committed current from `OutputTrace` when the run
+    declared it (a `SK::Capacitor` entry added only for capacitors named by a
+    declared probe / `record_currents=` option: no per-row cost otherwise);
+    a run that did not declare it raises naming the option, and the old
+    finite difference stays as `res.derived.i_smooth`. Not implemented in
+    dev9b (budget); CHANGELOG before / after on the buck output capacitor
+    still to measure.

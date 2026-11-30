@@ -35,6 +35,7 @@
 #include "pulsim/analysis/cancellation.hpp"
 #include "pulsim/analysis/mna_sweep.hpp"
 #include "pulsim/pwl/device_readings.hpp"
+#include "pulsim/pwl/pwl_branch_law.hpp"
 #include "pulsim/ir/fields.hpp"
 #include "pulsim/blockchain/blocks.hpp"
 #include "pulsim/blockchain/block_adapters.hpp"
@@ -5897,6 +5898,51 @@ void init_module(py::module_& m) {
         "without the tail's delta) at each row of `states`, from its device "
         "law. None when the branch is not a static Newton branch, or is an "
         "IGBT with a tail (its delta needs the stored charge).");
+
+    // add-unified-device-interface 9.2: a linear / PWL branch's current at
+    // each stored row from the law the solver stamped (pwl::LinearBranchLaw)
+    m.def("linear_branch_currents",
+        [](const topology::Graph& graph, const pwl::DevicePool& pool,
+           py::array_t<double, py::array::c_style | py::array::forcecast> states,
+           py::array_t<double, py::array::c_style | py::array::forcecast> times,
+           py::object closed, Index branch_id, int port) -> py::object {
+            pwl::LinearBranchLaw law;
+            if (!pwl::LinearBranchLaw::of(graph, pool, branch_id, port, law)) return py::none();
+            const auto s = states.unchecked<2>();
+            const auto tt = times.unchecked<1>();
+            const auto n_rows = s.shape(0), n_cols = s.shape(1);
+            if (n_cols < static_cast<py::ssize_t>(pool.state_size(graph)) || tt.shape(0) != n_rows) {
+                throw py::value_error(std::format(
+                    "linear_branch_currents: states is {}x{}, times has {}; the circuit "
+                    "needs {} columns and one time per row", n_rows, n_cols, tt.shape(0),
+                    pool.state_size(graph)));
+            }
+            std::vector<char> on;
+            if (!closed.is_none()) {
+                const auto c = closed.cast<py::array_t<bool, py::array::c_style | py::array::forcecast>>();
+                if (c.ndim() != 1 || c.shape(0) != n_rows) {
+                    throw py::value_error("linear_branch_currents: closed needs one flag per row");
+                }
+                on.assign(c.data(), c.data() + n_rows);
+            }
+            py::array_t<double> cur(n_rows);
+            auto o = cur.mutable_unchecked<1>();
+            Vector x(n_cols);
+            for (py::ssize_t r = 0; r < n_rows; ++r) {
+                for (py::ssize_t k = 0; k < n_cols; ++k) x[k] = s(r, k);
+                o(r) = law.i(x, !on.empty() && on[static_cast<std::size_t>(r)] != 0, tt(r));
+            }
+            return cur;
+        },
+        py::arg("graph"), py::arg("pool"), py::arg("states"), py::arg("times"),
+        py::arg("closed"), py::arg("branch_id"), py::arg("port") = 2,
+        "The branch current `res.i` reads (INTO the first pin of a resistor, "
+        "switch, diode or gyrator port; OUT of n_pos of a current source, VCCS, "
+        "CCCS) of a linear / PWL branch (switch, "
+        "PWL diode under `closed`, the stored mode per row; resistor; "
+        "current sources at each row's time; VCCS; CCCS; gyrator `port` 1 "
+        "or 2) at each row of `states`, from the law the solver stamped. "
+        "None for any other kind.");
 
     // ---- Control blocks (Phase A.1 in kernel) ----------------------------
     //
