@@ -831,7 +831,8 @@ public:
                     // sample covers is not stored (stored later only if a chord needs it)
                     if (out_defer && out_transparent && !kicked && t < t_end && !near_time(t, t_end)) {
                         output_pend_ = true;
-                    } else if (dt_out_ > Real{0} ? output_grid_row_(t) : step_idx % store_every_ == 0) {
+                    } else if (dt_out_ > Real{0} ? output_grid_row_(t) || step_fired   // events stay rows
+                                                 : step_idx % store_every_ == 0) {
                         output_pend_ = false;
                         ped_push_sample(result, t, x,
                                         system_.current_mask(), step_mask,
@@ -845,7 +846,9 @@ public:
                 }
             }
 
-            if (dt_out_ > Real{0}) [[unlikely]] output_grid_refuse_numeric_(t);
+            if (dt_out_ > Real{0}) [[unlikely]]
+                output_grid_refuse_(t, "this segment is integrated numerically (no exact step), "
+                                       "and the output grid reads the exact flow only");
             if (output_pend_) output_flush_(t, x, result);   // a numeric step stores its own ends
             output_jump_ = false;
             // 3. Snapshot k1 BEFORE step (needed for Hermite backtrack
@@ -1178,12 +1181,13 @@ public:
     void set_fixed_step(bool on) noexcept { fixed_step_ = on; }
     /// add-exact-propagator-strategy 17.1 (D15): an output grid separate from the
     /// step. The stored rows are the run's start, every t0 + k·dt_out (each read
-    /// from its exact step's start: the flow, not a step), and the run's end; a
-    /// step end within rounding of a grid instant is that row (an event there
-    /// stores its left limit with the right limit beside it, as every event
-    /// row). Output only: no step, event, tick or state changes. 0 = off (every
-    /// step end is a row, as before). The exact steps only: a numeric segment
-    /// is refused by name.
+    /// from its exact step's start: the flow, not a step), every event instant
+    /// (its left limit with the right limit beside it, as without the grid: the
+    /// event rows, res.events and the end-of-run diode-law check keep every
+    /// event) and the run's end; a step end within rounding of a grid instant is
+    /// that row. Output only: no step, event, tick or state changes. 0 = off
+    /// (every step end is a row, as before). The exact steps only: a numeric
+    /// segment and the junction temperature loop are refused by name.
     void set_output_grid(Real dt_out) noexcept { dt_out_ = dt_out; }
     /// An oracle's infinite next edge is "no edge": no dt_max/10 poll (edge_oracle_knows).
     void set_trust_no_edge(bool on) noexcept { trust_no_edge_ = on; }
@@ -4011,6 +4015,9 @@ private:
     PULSIM_HOOKS_NOINLINE void output_grid_inside_(Real t, const Vector& x, Real t1,
                                                    const MaskT& m, PEDResult<MaskT>& result)
         requires HasExactStep<System> {
+        // the junction loop's heat lands at each step's end: a row inside a step would miss it
+        if (state_kick_) output_grid_refuse_(t, "the junction temperature loop adds its heat at "
+                                                "each step's end, which a row inside a step misses");
         for (Real g = out_next_(); g < t1 && !near_time(g, t1); g = out_next_()) {
             if (g > t && !near_time(g, t)) {
                 advance_(t, x, g - t, output_x_);
@@ -4028,14 +4035,13 @@ private:
         }
         return row;
     }
-    [[noreturn]] PULSIM_HOOKS_NOINLINE void output_grid_refuse_numeric_(Real t) const {
+    [[noreturn]] PULSIM_HOOKS_NOINLINE void output_grid_refuse_(Real t, const char* why) const {
         char tb[32];
         std::snprintf(tb, sizeof tb, "%.9e", t);
         throw UnsupportedError(
             "dsed", "dt_out", "", "",
-            std::string{"engine='exact', dt_out=...: at t = "} + tb + " s this segment is "
-            "integrated numerically (no exact step), and the output grid reads the exact "
-            "flow only. Drop dt_out (the rows are then the steps), or make the segment exact.");
+            std::string{"engine='exact', dt_out=...: at t = "} + tb + " s " + why +
+            ". Drop dt_out (the rows are then the steps).");
     }
     bool output_certified_ = false;   // output_step_: the bound decided its step
     bool output_pend_ = false;   // the current step start is an end not stored (F-X-4)

@@ -2874,17 +2874,16 @@ def simulate(
     dt_out
         ``engine='exact'`` only, default ``None`` (the rows are the steps).
         An output grid separate from the step: the stored rows are the run's
-        start, every ``t_start + k*dt_out`` before ``t_end``, and ``t_end``.
-        Each is the exact flow from the start of the step that holds it, so
-        the steps, events, ticks and states are those of the run without
-        it. A step end within rounding of a grid instant is that row; an
-        event there stores its left limit (the right limit in
-        ``res.right_limit_states``). Events between grid instants are not
-        rows (``res.events`` / recorders still see them). The event-driven
-        integrator only: refused by name with ``output_rtol``,
-        ``store_every``, ``integrator='fixed'``, a circuit routed to another
-        integrator (pass ``integrator='rk45'``), ``resume_from``,
-        sensitivities, and a numeric (non-exact) segment.
+        start, every ``t_start + k*dt_out`` before ``t_end``, every event
+        instant (its left limit; the right limit in ``res.right_limit_states``,
+        as without the grid) and ``t_end``. A grid row is the exact flow from
+        the start of the step that holds it, so the steps, events, ticks and
+        states are those of the run without it. A step end within rounding
+        of a grid instant is that row. The event-driven integrator only:
+        refused by name with ``output_rtol``, ``store_every``,
+        ``integrator='fixed'``, a circuit routed to another integrator (pass
+        ``integrator='rk45'``), ``resume_from``, sensitivities, a numeric
+        (non-exact) segment and the junction temperature loop.
 
     Returns
     -------

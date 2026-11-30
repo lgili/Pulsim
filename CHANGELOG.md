@@ -8,7 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added: an output grid on the exact engine (`dt_out=`)
 
-- `simulate(..., engine='exact', dt_out=...)` stores rows at the run's start, every `t_start + k*dt_out` before `t_end`, and `t_end`, each read from the exact flow from the start of the step that holds it (add-exact-propagator-strategy 17.1, design D15). The rows are output only: the steps, events, ticks and states are those of the run without `dt_out`. A step end within rounding of a grid instant is that row; an event there stores its left limit (right limit in `res.right_limit_states`). Refused by name with `output_rtol`, `store_every`, `integrator='fixed'`, `resume_from`, sensitivities, a numeric segment, a circuit routed to another integrator than the event-driven one, and on `pwl` / `trbdf2`. Without `dt_out` nothing changes (bit-identical).
+- `simulate(..., engine='exact', dt_out=...)` stores rows at the run's start, every `t_start + k*dt_out` before `t_end`, every event instant (as without the grid) and `t_end`, a grid row read from the exact flow from the start of the step that holds it (add-exact-propagator-strategy 17.1, design D15). The rows are output only: the steps, events, ticks and states are those of the run without `dt_out`. A step end within rounding of a grid instant is that row; an event row stores its left limit (right limit in `res.right_limit_states`). Refused by name with `output_rtol`, `store_every`, `integrator='fixed'`, `resume_from`, sensitivities, a numeric segment, the junction temperature loop, a circuit routed to another integrator than the event-driven one, and on `pwl` / `trbdf2`. Without `dt_out` nothing changes (bit-identical).
 
 ### Added: probe names on a result (`res["i(L1)"]`)
 

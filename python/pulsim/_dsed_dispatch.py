@@ -938,9 +938,9 @@ def run_dsed_from_builder(
 
     ``dt_out`` (add-exact-propagator-strategy 17.1, D15): the stored rows are
     the run's start, every ``t_start + k*dt_out`` (each the exact flow from
-    the start of the step that holds it) and ``t_end``; a step end within
-    rounding of a grid instant is that row (an event there: its left limit,
-    the right limit in ``right_limit_states``). Output only: the steps, the
+    the start of the step that holds it), every event instant (left limit,
+    the right limit in ``right_limit_states``) and ``t_end``; a step end
+    within rounding of a grid instant is that row. Output only: the steps, the
     events, the ticks and the state are those of the run without it. The
     event-driven integrator's exact steps only; refused by name with
     ``output_rtol``, ``store_every``, ``integrator='fixed'``, a route other

@@ -53,17 +53,26 @@ def test_dcm_buck_samples_are_the_exact_flow_and_move_no_event():
     for key in ("n_accept", "n_exact_steps"):
         assert _n(grid, key) == _n(base, key)
     np.testing.assert_array_equal(np.asarray(grid.event_times), np.asarray(base.event_times))
-    # the rows: start, every k*dt_out before t_end, t_end
+    # the rows: start, every k*dt_out before t_end, every event instant, t_end
     t = np.asarray(grid.times)
     want = np.array([k * dt_out for k in range(math.ceil(t_end / dt_out))] + [t_end])
-    assert t.shape == want.shape
+    assert np.all(np.diff(t) > 0)
     # a step end within rounding of a grid instant is that row (its own time)
-    assert np.max(np.abs(t - want)) <= 1e-12 * t_end
-    # rows that are also the base run's step ends are its rows, bit for bit
+    near = np.abs(t[:, None] - want[None, :]) <= 1e-12 * t_end
+    assert near.any(axis=0).all()
+    on_grid = near.any(axis=1)
+    # every other row is an event row of the run without the grid, bit for bit
     bt = np.asarray(base.times)
-    common = np.intersect1d(t, bt)
-    assert common.size >= 2
     gs, bs = np.asarray(grid.states), np.asarray(base.states)
+    ev = np.asarray(base.right_limit_index)
+    for i in np.flatnonzero(~on_grid):
+        j = int(np.searchsorted(bt, t[i]))
+        assert bt[j] == t[i] and j in ev
+        np.testing.assert_array_equal(gs[i], bs[j])
+    assert len(grid.right_limit_index) == len(ev)
+    np.testing.assert_array_equal(np.asarray(grid.right_limit_states),
+                                  np.asarray(base.right_limit_states))
+    common = np.intersect1d(t, bt)
     for tc in common:
         np.testing.assert_array_equal(gs[np.searchsorted(t, tc)], bs[np.searchsorted(bt, tc)])
     # each sample is the exact flow at its instant: a run that ENDS there takes
@@ -71,9 +80,11 @@ def test_dcm_buck_samples_are_the_exact_flow_and_move_no_event():
     # Both sides are one evaluation of the same closed form on one machine, so
     # the bound is round-off, not a cross-platform spread.
     scale = 1.0 + np.max(np.abs(gs), axis=0)
-    for k in (1, 3, 6, 7, 50, 100, 141, 222, 279):
-        ref = _run(want[k])
-        np.testing.assert_array_less(np.abs(gs[k] - np.asarray(ref.states)[-1]),
+    rows = np.flatnonzero(on_grid & ~np.isin(t, bt))   # samples inside a step
+    assert rows.size > 200
+    for i in rows[::25]:
+        ref = _run(t[i])
+        np.testing.assert_array_less(np.abs(gs[i] - np.asarray(ref.states)[-1]),
                                      1e-12 * scale + 1e-300)
 
 
@@ -89,10 +100,10 @@ def test_an_event_on_a_grid_instant_stores_its_left_limit():
     # right limit in right_limit_states
     base, r = _run(5 * T), _run(5 * T, dt_out=T)
     t, bt = np.asarray(r.times), np.asarray(base.times)
-    assert t.size == 6
     for k in range(1, 5):
+        k = int(np.argmin(np.abs(t - k * T)))
         j = int(np.argmin(np.abs(bt - t[k])))
-        assert bt[j] == t[k] and abs(t[k] - k * T) <= 1e-12 * T
+        assert bt[j] == t[k] and abs(t[k] - round(t[k] / T) * T) <= 1e-12 * T
         np.testing.assert_array_equal(np.asarray(r.states)[k], np.asarray(base.states)[j])
         # right limits are listed by row (right_limit_index)
         rk = int(np.flatnonzero(np.asarray(r.right_limit_index) == k)[0])
@@ -106,7 +117,7 @@ def test_an_event_on_a_grid_instant_stores_its_left_limit():
 def test_dt_out_refusals_name_the_option():
     b, f = _dcm_buck()
     for kw in ({"output_rtol": 1e-6}, {"store_every": 2}, {"engine": "pwl", "dt": 1e-7},
-               {"engine": "trbdf2"}):
+               {"engine": "trbdf2"}, {"integrator": "fixed", "dt": 1e-7}):
         kw = {"engine": "exact", **kw}
         with pytest.raises(UnsupportedError) as ei:
             p.simulate(b, 2 * T, switch_fn=f, dt_out=T / 7, **kw)
@@ -121,7 +132,7 @@ def test_dt_out_refusals_name_the_option():
     with pytest.raises(UnsupportedError, match="integrator='rk45'"):
         p.simulate(rc, 1e-5, engine="exact", dt_out=1e-6)
     r = p.simulate(rc, 1e-5, engine="exact", integrator="rk45", dt_out=1e-6)
-    assert len(r.times) == 11
+    assert len(r.times) == 11   # no event: the grid only
     v = np.asarray(r.v("b"))
     np.testing.assert_allclose(v, 1 - np.exp(-np.asarray(r.times) / 1e-6), rtol=1e-9, atol=1e-12)
 
