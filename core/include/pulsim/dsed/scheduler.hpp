@@ -539,6 +539,7 @@ public:
         PEDResult<MaskT> result;
         law_settled_.clear();
         law_exit_.clear();
+        drift_seen_ = false;
         drift_exit_.assign(predictor_.size(),
                            {std::numeric_limits<Real>::quiet_NaN(), Real{0}});
         // a run that threw inside fire_event_ must not leak its event context
@@ -797,10 +798,9 @@ public:
                         x = x_evt_;
                         x_pre_event = x;
                         step_fired = true;
-                        if (evt->pred_index >= 0 && drift_exit_.size() > static_cast<std::size_t>(evt->pred_index)
-                            && drift_exit_[static_cast<std::size_t>(evt->pred_index)].first == t) [[unlikely]]
-                            note_band_exit(t, evt->aux_index, drift_exit_[static_cast<std::size_t>(evt->pred_index)].second,
-                                           mask_before.get(static_cast<Size>(evt->aux_index)));
+                        // one flag test per event on a run with no band-exit root
+                        if (drift_seen_) [[unlikely]]
+                            note_fired_exit_(t, evt->pred_index, evt->aux_index, mask_before);
                         fire_event_(t, evt->name, evt->type, x,
                                      rk_state, result,
                                      evt->aux_index);
@@ -1758,7 +1758,7 @@ private:
                                                   output_rtol_ == Real{0});
                         // the law check's event-row bound, kept off the step's path: read
                         // only when this root fires (same predicate, same instant)
-                        if (drift_exit_.size() > ip) drift_exit_[ip] = {*root, ba};
+                        if (drift_exit_.size() > ip) { drift_exit_[ip] = {*root, ba}; drift_seen_ = true; }
                     }
                 };
                 if (drift_only && k == scan_from) {
@@ -2719,6 +2719,12 @@ public:
     /// (the drift branch), `on` its bit before the event: check_diode_law's
     /// event-row bound (cleared per run).
     void note_band_exit(Real t, int sw, Real band, bool on) { law_exit_.push_back({t, sw, band, on}); }
+    /// The fired event's predicate has a band-exit root at exactly t: log it.
+    PULSIM_HOOKS_NOINLINE void note_fired_exit_(Real t, int pred, int sw, const MaskT& before) {
+        const auto ip = static_cast<std::size_t>(pred);
+        if (pred >= 0 && ip < drift_exit_.size() && drift_exit_[ip].first == t)
+            note_band_exit(t, sw, drift_exit_[ip].second, before.get(static_cast<Size>(sw)));
+    }
 
 private:
     Real law_rel_ = Real{1e-3};
@@ -4377,6 +4383,7 @@ private:
     // per predicate, its last drift root (t, B): a later root of the same predicate is
     // at a later t, so a stale entry never matches a fired event
     std::vector<std::pair<Real, Real>> drift_exit_;
+    bool drift_seen_ = false;   // a band-exit root was located in this run
     // The located root's time tolerance (locator) and the state error it
     // carries, x(t + t_tol) − x(t) in the pre-event mode (fire_event_).
     Real loc_t_tol_ = Real{0};
