@@ -303,6 +303,19 @@ _CATEGORIES: dict[str, list[_Entry]] = {
                "rotor-angle estimation."),
     ],
 
+    "Sensorless motor observers": [
+        _Entry("SlidingModeObserver",
+               "PMSM rotor angle + speed from stator v_αβ, i_αβ "
+               "(sliding-mode current observer + PLL)",
+               "Sensorless PMSM FOC above ~10 % rated speed "
+               "(examples/scripts/run_pmsm_foc_sensorless_smo.py)."),
+        _Entry("FluxMRASObserver",
+               "Induction-motor rotor speed from stator v_αβ, i_αβ "
+               "(rotor-flux MRAS)",
+               "Sensorless IM IFOC above ~10 % rated speed "
+               "(examples/scripts/run_im_ifoc_sensorless_mras.py)."),
+    ],
+
     "Routing (v1 parity)": [
         _Entry("SignalMux",
                "Select one of N inputs based on a selector index",
