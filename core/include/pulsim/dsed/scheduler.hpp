@@ -71,6 +71,7 @@
 #include "pulsim/dsed/event_predictor.hpp"
 #include "pulsim/events/event_queue.hpp"
 #include "pulsim/events/mode_refusal.hpp"
+#include "pulsim/events/islands.hpp"
 #include "pulsim/events/mode_selector.hpp"
 #include "pulsim/events/step_hooks.hpp"
 #include "pulsim/models/switched_diode.hpp"
@@ -135,6 +136,7 @@ struct ModeShadowReport {
     std::size_t enumerations = 0;    // D3: non-passive ray, modes enumerated
     std::size_t nonunique_modes = 0; // D3: enumerations with several modes
     std::size_t released = 0;        // hysteresis ports released (D8)
+    std::size_t gauge_released = 0;  // ON ports that only pinned a gauge island (F9)
     std::size_t settle_rounds_total = 0;
     std::size_t errors = 0;          // port model or LCP failures (recorded)
     std::string last_error;
@@ -2104,6 +2106,7 @@ private:
         // test hook: the pre-F-Z-9 decision (a test shows the PSFB defect comes back without the floor)
         static const bool no_floor = std::getenv("PULSIM_TEST_LCP_NO_ROUNDING_FLOOR") != nullptr;
         if (no_floor) selector_.rounding_floor = false;
+        selector_.gauge_release = lcp_decides_;   // F9 on dsed ('lcp' only, task 7.1)
         const auto sel = selector_.select(
             shadow_ports_, prev,
             [&](Real h, const std::vector<char>& anchor, DenseMatrix& Z, Vector& u) {
@@ -2144,7 +2147,45 @@ private:
                 }
                 system_.set_mask(rec);
                 return d;
+            },
+            // F9: ON port j only pins a leak-bounded island (pwl::PwlModePorts::
+            // pins_island's rule) and the mode without it passes the judge
+            [&](const std::vector<char>& on, std::size_t j) -> bool {
+              if constexpr (!requires { system_.graph(); system_.pool(); }) {
+                return false;   // a system without a netlist: no island test
+              } else {
+                if (diodes_[j].var >= 0 && diodes_[j].R_on == Real{0}) return false;   // ideal
+                Real g_leak = Real{0};
+                for (const auto& pp : shadow_ports_) g_leak = std::max(g_leak, pp.g_off);
+                auto on_island = [&](const std::vector<char>& b) {
+                    auto m = gates_prev;
+                    for (std::size_t i = 0; i < diodes_.size(); ++i)
+                        m.set(diodes_[i].switch_idx, b[i] != 0);
+                    for (const auto& isl :
+                         events::find_islands(system_.graph(), system_.pool(), m, g_leak))
+                        for (const Index n : {shadow_nodes_[j].first, shadow_nodes_[j].second})
+                            if (n >= 0 && n < static_cast<Index>(isl.in.size()) && isl.in[n])
+                                return true;
+                    return false;
+                };
+                if (on_island(on)) return false;
+                std::vector<char> off = on;
+                off[j] = 0;
+                if (!on_island(off)) return false;
+                Real worst = Real{0};
+                int c = 0;
+                try {
+                    c = judge_(gates_prev, off, t, x_held, sc, worst);
+                } catch (const UnsupportedError& e) {
+                    if (!candidate_refusal_(e)) throw;
+                } catch (const std::runtime_error&) {
+                    c = 0;   // a released mode that cannot be solved is not released
+                }
+                system_.set_mask(rec);
+                return c == 1;
+              }
             });
+        rep.gauge_released += static_cast<std::size_t>(sel.gauge_released);
         rep.lcps += static_cast<std::size_t>(sel.lcps);
         rep.pivots_total += static_cast<std::size_t>(sel.pivots_total);
         rep.max_pivots_per_event = std::max(rep.max_pivots_per_event, sel.pivots);

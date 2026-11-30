@@ -1493,8 +1493,8 @@ inline SimulationResult run_transient_trbdf2(
             mode_ports->correct(m_site, dt_site, mode_bx, mode_xq);
             xj = &mode_xq;
         }
-        settled = pwl::judge_mode(diodes, mode_settled, *xj, mode_ports->scale(x),
-                                  mode_selector.tol) == 1;
+        settled = mode_ports->judge_resolved(diodes, mode_settled, m_site, dt_site, mode_bx,
+                                             *xj, mode_ports->scale(x), mode_selector.tol) == 1;
         if (!settled) {
             ++mode_rep.inconsistent;
             // F7: the LCP's mode fails its own probe (floating bridges, at the
