@@ -18,26 +18,31 @@ Sequence
 * 0 – 400 ms: magnetise. i_d_ref = 8 A, i_q_ref = 0, so ω_sl = 0 and the
   rotor flux builds along the commanded d axis with T_r = 77 ms
   (|ψ_r| → L_m·i_d_ref = 0.699 Wb; 5.2 T_r leave 0.6 % to go).
-* 400 ms: torque step, i_q_ref 0 → 6 A. With the flux held, the torque
-  follows i_q: T_em = 1.5·pp·(L_m²/L_r)·i_d_ref·i_q_ref = 11.607 Nm.
+* 400 ms: torque step to RATED torque, i_q_ref 0 → 13.163 A, the i_q
+  that gives the nameplate model's T_rated = P/ω_sync = 25.465 Nm at this
+  flux: T_em = 1.5·pp·(L_m²/L_r)·i_d_ref·i_q_ref. (|i_dq| = 15.4 A peak,
+  1.36× the model's rated 11.3 A peak: at i_d_ref = 8 A the flux is below
+  rated, so rated torque takes more q current.) The bus has the headroom:
+  peak |v_dq| = 252.1 V against the 326.6 V limit over the run.
   The PI zero cancels the plant pole R_s / (σL_s), so with exact dq
   decoupling the current loop is first order at ω_cl = 2π·100 rad/s:
   a 10–90 % rise of ln(9)/ω_cl = 3.50 ms. Measured: 3.05 ms. The
   decoupling feeds forward the COMMANDED slip ω_sl at once, while the
   real flux slip builds with i_q: an extra q-axis kick of
-  ω_sl·L_s·i_d = 7.4 V at the step. (Without ω_sl in the feed-forward
-  the rise is 4.60 ms; with the slip of the MEASURED i_q, 3.25 ms.)
-  T_em reaches 90 % 3.30 ms after the step (one electrical cycle there
-  is 646 ms) and |ψ_r| stays within 0.66 % of L_m·i_d_ref after it.
+  ω_sl·L_s·i_d = 16.2 V at the step. (At the earlier 6 A step: without
+  ω_sl in the feed-forward the rise was 4.60 ms; with the slip of the
+  MEASURED i_q, 3.25 ms.) T_em reaches 90 % 3.30 ms after the step (one
+  electrical cycle there is 295 ms) and |ψ_r| stays within 1.81 % of
+  L_m·i_d_ref after it (0.66 % for the 6 A step).
 
 Topology simplification: the controller's phase voltages drive three
 ideal sources (no inverter, no PWM), which isolates the control law.
 
-Measured here at dt = 50 µs (last 100 ms, ω_m = 57.2 rad/s): i_d =
-8.000 A, i_q = 6.000 A, T_em = 11.659 Nm (+0.45 % on 11.607 Nm: the
-observer's EMF reaches the circuit one step late; the earlier
-V/f-bootstrap version of this script read 11.685 Nm, +0.67 %, at
-94.6 rad/s). ``test_examples_claims.py`` pins these and the rise.
+Measured here at dt = 50 µs (last 100 ms, ω_m = 125.2 rad/s, still
+accelerating): i_d = 8.001 A, i_q = 13.164 A, T_em = 25.559 Nm (+0.37 %
+on 25.465 Nm: the observer's EMF reaches the circuit one step late; the
+6 A step of the previous version read 11.659 Nm, +0.45 % on 11.607).
+``test_examples_claims.py`` pins these and the rise.
 """
 
 from __future__ import annotations
@@ -50,7 +55,6 @@ import pulsim as p
 
 P_RATED, V_LL, F_NOM, PP = 4_000.0, 400.0, 50.0, 2
 I_D_REF = 8.0        # A — magnetising
-I_Q_REF = 6.0        # A — torque-producing, after the step
 T_STEP = 0.400       # s — torque step instant
 V_LIMIT = math.sqrt(2.0) * V_LL / math.sqrt(3.0)   # phase peak ≈ 326 V
 OMEGA_CL = 2.0 * math.pi * 100.0                    # current-loop bandwidth
@@ -66,7 +70,7 @@ def main():
         b.add_voltage_source(f"V{ph}", ph, "gnd", 0.0)
     kw = p.im_parameters_from_nameplate(
         P_rated_W=P_RATED, V_LL_V=V_LL, f_Hz=F_NOM, pole_pairs=PP)
-    kw.pop("_diagnostics")
+    diag = kw.pop("_diagnostics")
     # B = 0.1 N·m·s/rad: the speed settles at T_em / B instead of running away.
     motor = p.add_induction_motor(
         b, name="IM", phase_nodes=("a", "b", "c"), neutral_node="n",
@@ -76,6 +80,8 @@ def main():
     src_idx = [b.pool.branch_var_id_for_source(s, b.graph) for s in src_ids]
 
     L_s, L_r, L_m, R_s = kw["L_s"], kw["L_r"], kw["L_m"], kw["R_s"]
+    # rated torque (the nameplate model's P/ω_sync) at this flux
+    I_Q_REF = diag["T_rated_Nm"] / (1.5 * PP * (L_m * L_m / L_r) * I_D_REF)
     Tr = L_r / kw["R_r"]
     L_sigma_s = (1.0 - L_m * L_m / (L_s * L_r)) * L_s
     KP_I = L_sigma_s * OMEGA_CL           # PI zero on the plant pole
@@ -133,7 +139,7 @@ def main():
            output=("v_a", "v_b", "v_c"))
     chain_obs = ch.make_step_observer(b, dt=DT)
 
-    log = {k: [] for k in ("t", "i_d", "i_q", "omega", "T_em", "psi")}
+    log = {k: [] for k in ("t", "i_d", "i_q", "omega", "T_em", "psi", "vd", "vq")}
 
     def step_observer(t, x):
         im_obs(t, x)                      # rotor flux, EMF, mechanics
@@ -144,6 +150,8 @@ def main():
         log["omega"].append(motor.mech.omega_rad_s)
         log["T_em"].append(motor.last_T_em_Nm)
         log["psi"].append(math.hypot(motor.psi_r_alpha_Wb, motor.psi_r_beta_Wb))
+        log["vd"].append(ch.get("vd_ff"))      # before the limiter
+        log["vq"].append(ch.get("vq_ff"))
 
     def b_extra(t):
         out = list(im_b_extra(t))
@@ -155,7 +163,7 @@ def main():
     print("  IM indirect FOC, closed loop (MixedDomainBlockChain), torque step:")
     print(f"    Tr = {Tr*1e3:.2f} ms, L_σs = {L_sigma_s*1e3:.2f} mH, "
           f"Kp = {KP_I:.2f}, Ki = {KI_I:.0f}, ω_cl = {OMEGA_CL:.0f} rad/s")
-    print(f"    magnetise at i_d_ref {I_D_REF} A; i_q_ref 0 → {I_Q_REF} A at {T_STEP*1e3:.0f} ms")
+    print(f"    magnetise at i_d_ref {I_D_REF} A; i_q_ref 0 → {I_Q_REF:.3f} A at {T_STEP*1e3:.0f} ms")
 
     res = p.simulate(b, t_end=T_END, dt=DT, switch_fn=lambda t: p.SwitchStateMask(0),
                      step_observer=step_observer, b_extra_fn=b_extra)
@@ -183,12 +191,14 @@ def main():
     print(f"    |ψ_r| after the step: max deviation {psi_dev*100:.2f} % of L_m·i_d_ref")
     print("\n  KPI (steady-state, last 100 ms):")
     print(f"    i_d        = {mean('i_d'):+.3f} A   (target {I_D_REF})")
-    print(f"    i_q        = {mean('i_q'):+.3f} A   (target {I_Q_REF})")
+    print(f"    i_q        = {mean('i_q'):+.3f} A   (target {I_Q_REF:.3f})")
     print(f"    |ψ_r|      = {mean('psi'):.3f} Wb")
     print(f"    ω_m        = {mean('omega'):.2f} rad/s")
     print(f"    T_em       = {mean('T_em'):+.3f} Nm")
     print(f"    Expected T = {expected:+.3f} Nm (= 1.5·pp·(Lm²/Lr)·i_d_ref·i_q_ref)")
     print(f"    steps      = {res.num_steps():,}")
+    vdq = np.hypot(np.asarray(log["vd"]), np.asarray(log["vq"]))
+    print(f"    peak |v_dq| = {vdq.max():.1f} V (limit {V_LIMIT:.1f})")
 
 
 if __name__ == "__main__":

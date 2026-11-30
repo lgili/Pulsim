@@ -68,6 +68,14 @@ Landed on `feat/core-integration-7` on 2026-11-30 (CHANGELOG
   `replace-klu-with-pulsim-sparse-lu` and
   `add-adaptive-runge-kutta-solvers` (spec delta not applied). The
   status cells below carry each open change's task count of 2026-11-30.
+- Motor observers (`feat/core-motor-observers`): sensorless PMSM (SMO)
+  and IM (MRAS) closed-loop showcases; the SMO's negative-speed angle
+  fix; `add-sensorless-motor-observers` archived (new spec
+  `motor-observers`, its delta first amended to what the showcases test:
+  its DECISIONS 4). Base-spec text fixed directly, 2026-11-30 (these
+  changes were archived): `motor-models` (the "PMSM-FOC Template"
+  scenarios restored; the IFOC torque-step scenario), `textbook-
+  reference-cases` and `long-simulation-stress` (what the code enforces).
 
 ## The centre of the roadmap
 

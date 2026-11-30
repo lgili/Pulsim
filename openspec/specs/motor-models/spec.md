@@ -96,7 +96,19 @@ The library SHALL provide `AbcToDq` and `DqToAbc` Park/Clarke transformation blo
 
 ### Requirement: PMSM-FOC Template
 
-The library SHALL provide a closed-loop FOC drive template wiring a `PmsmDevice` to a three-phase VSI, current sensors, abc→dq transform, decoupled PI controllers, dq→abc transform, and SVM modulator.
+The library SHALL provide a `pmsm_foc_template` instantiating current loops, speed loop, and optional position loop with auto-tuned defaults from motor parameters.
+
+#### Scenario: FOC template current decoupling
+- **GIVEN** a `pmsm_foc_template` with id and iq references
+- **WHEN** simulation runs with step on iq
+- **THEN** id remains within 5% of its reference
+- **AND** iq settles to its reference within the designed current-loop time constant
+
+#### Scenario: FOC template speed step
+- **GIVEN** a `pmsm_foc_template` with speed reference step
+- **WHEN** simulation runs
+- **THEN** the speed reaches the reference within 20% of the designed bandwidth time constant
+- **AND** id, iq stay within compliance limits
 
 #### Scenario: PMSM-FOC current step
 
