@@ -282,3 +282,30 @@ def test_mosfet_current_on_esdirk43_and_the_exact_engine(route):
     scale = float(np.max(np.abs(i_ref)))
     assert scale > 1e-2, "the device must conduct (control)"
     np.testing.assert_allclose(i_dev[1:], i_ref[1:], rtol=0, atol=1e-6 * scale)
+
+
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
+@pytest.mark.parametrize("kind", list(_STORED))
+def test_stored_charge_row_zero_of_a_resumed_run(kind, engine):
+    """A resumed run's row 0 reads the charge the snapshot carries (it read
+    the seed rule before: the current of a capacitor at rest). The seam row
+    of the second half equals the first half's last row: the same state and
+    the same committed histories, so only round-off separates them."""
+    b = _base()
+    _STORED[kind](b)
+    kw = {"dt": 1e-6} if engine == "pwl" else {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        a = p.simulate(b, 3.3e-4, engine=engine, **kw)
+        r = p.simulate(b, 6e-4, engine=engine, t_start=3.3e-4,
+                       resume_from=a.final_snapshot, **kw)
+    scale = float(np.max(np.abs(np.asarray(a.i("Rs"), float))))
+    i_end = float(np.asarray(a.i("X"), float)[-1])
+    assert abs(i_end) > 1e-3 * scale, "the seam must carry a current (control)"
+    np.testing.assert_allclose(np.asarray(r.i("X"), float)[0], i_end, rtol=1e-6, atol=1e-9 * scale)
+    p_end = float(np.asarray(a.device_output("X", "power"), float)[-1])
+    np.testing.assert_allclose(np.asarray(r.device_output("X", "power"), float)[0], p_end,
+                               rtol=1e-6, atol=1e-9 * scale * 10.0)
+    # KCL through the sense resistor at the seam row too
+    i_rs = float(np.asarray(r.i("Rs"), float)[0])
+    assert abs(float(np.asarray(r.i("X"), float)[0]) - i_rs) < 1e-6 * scale

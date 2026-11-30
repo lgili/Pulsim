@@ -710,6 +710,7 @@ inline SimulationResult run_transient_trbdf2(
         x = resume_from->x;
         // the device-state layout check comes before the mode bits
         hs.load(*resume_from, history, "run_transient_trbdf2");
+        if (hook_ds) hooks->device_state_at_start(opts.t_start, x, hs);
         if (!resume_from->mask.empty()) {
             diodes.restore_on_bits(resume_from->mask);
         }

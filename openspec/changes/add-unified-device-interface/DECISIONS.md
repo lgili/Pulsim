@@ -1336,7 +1336,7 @@ moves 2.000 V → 0.73096 V. Test: `test_dc_start_stateful_seed.py`
     the stored ones). Row 0 is not a commit: the histories are rebuilt
     seeded from x0 (`init`, `seed_from_dc_op(x0)`: what an initial state
     and a DC start do; a zero start's seed is its init state). A resumed
-    run's row 0 reads that rule, not the snapshot's charge (left). Review
+    run's row 0 reads that rule, not the snapshot's charge (fixed: #65). Review
     (fresh context) fixes: trbdf2's `record_post_event` stored a row
     without a reading (now `device_state` there, as the post-edge sample;
     both read x at the row with the charge committed at the event, a
@@ -1348,3 +1348,16 @@ moves 2.000 V → 0.73096 V. Test: `test_dc_start_stateful_seed.py`
     row; with a declared probe (`add-probes-and-recorders` 6.1) its entry is
     the `HistoryState` `i_prev` the loop feed's Capacitor law already reads.
 
+65. **A resumed run's row 0 reads the snapshot's charge (dev9b).** Both
+    engines, right after `hs.load(snapshot)`, call
+    `StepHooks::device_state_at_start(t_start, x, hs)` when a device-state
+    listener exists (`has_device_state()`: the same run-invariant test as
+    the commit sites, so a run without the table does nothing more).
+    `OutputTrace` reads each kernel kind's row there into `Dev::start` and
+    `start_row` returns it; a run that did not resume keeps the seed rule
+    (#61), unchanged. Not a row (`row=false`), so no stored row is added.
+    Measured at the seam of a 0.33 ms / 0.6 ms split of the sense circuits
+    (pwl and trbdf2 alike): Lauritzen 1.607031 A (seed rule) -> 1.606483 A
+    (= the first half's last row and i(Rs)), nonlinear capacitor 0 ->
+    -2.393191e-2 A, tailed IGBT 1.436250 -> 1.438033 A.
+    Test: `test_stored_charge_row_zero_of_a_resumed_run` (6 cases).

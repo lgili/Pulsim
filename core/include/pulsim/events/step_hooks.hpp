@@ -314,6 +314,14 @@ public:
         for (const auto& f : device_state_) f(t, x, h);
     }
     [[nodiscard]] bool device_state_row() const noexcept { return device_state_row_; }
+    /// A resumed run's start: the histories just loaded from the snapshot
+    /// (not a commit, not a row); a listener reads `device_state_start()`.
+    void device_state_at_start(Real t, const Vector& x, const pwl::StatefulHistories& h) {
+        device_state_start_ = true;
+        device_state(t, x, h, /*row=*/false);
+        device_state_start_ = false;
+    }
+    [[nodiscard]] bool device_state_start() const noexcept { return device_state_start_; }
 
     [[nodiscard]] bool empty() const noexcept {
         return accept_.empty() && commut_.empty();
@@ -377,6 +385,7 @@ private:
     std::vector<StepFn> step_;
     std::vector<DeviceStateFn> device_state_;
     bool device_state_row_ = true;
+    bool device_state_start_ = false;
     std::vector<SampleFn> sample_;
     std::vector<EventFn> event_;
     std::vector<StartFn> start_;

@@ -634,7 +634,10 @@ inline SimulationResult run_transient(
     hs.init(graph, pool);
     hs.set_path(opts.device_path, graph, pool, "run_transient");
     if (initial_state != nullptr) hs.seed_from_dc_op(x);
-    if (resume_snap != nullptr) hs.load(*resume_snap, history, "run_transient");
+    if (resume_snap != nullptr) {
+        hs.load(*resume_snap, history, "run_transient");
+        if (hooks != nullptr && hooks->has_device_state()) hooks->device_state_at_start(opts.t_start, x, hs);
+    }
 
     // The step every stateful stamp of the next solve integrates over:
     // set at the one point every solve passes through
