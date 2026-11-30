@@ -5218,6 +5218,9 @@ inline SimulationResult run_transient(
             StepLines& lines = *L;   // restart steps exist under the rule only
             if (lines.owner != t_step) {   // the step's first: no per-step reset
                 lines.clear();
+                // a sub-stepped step's raised cap lasts that whole step (its first piece
+                // comes here too: restart_lined's restore put the owner back)
+                if (!rs_sub.in) lines.cap = StepLines::kMax;
                 lines.ok = true;
                 lines.owner = t_step;
             }
@@ -5535,7 +5538,7 @@ inline SimulationResult run_transient(
             // turn-off located in a piece its event row (left limit, right limit) as in any
             // cut step, so the loss tracker books each piece on its own line. A piece adds at
             // most four rows (its start, a cut, each side's mixed-stage held row): the store
-            // grows to that for the rest of this step (StepLines::clear resets the cap; a
+            // grows to that for the rest of this step (reset at the next step's first line; a
             // later interval of the step adds its rows after the pieces'). shortcut: past 1024 pieces (max_dt_halvings > 10) the step
             // keeps its ends only (lines.ok = false: losses from the ends, no event row)
             StepLines& lines = *L;
