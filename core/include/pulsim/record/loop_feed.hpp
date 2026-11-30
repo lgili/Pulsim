@@ -99,13 +99,17 @@ struct LinearReading {
 ///              IGBT tail: pwl::for_each_stateful_reading, committed rates);
 ///   Waveform / Constant   a current source's value at t.
 struct DeviceCurrent {
-    enum class Law : std::uint8_t { None, Pwl, Capacitor, Static, Stateful, Waveform, Constant };
+    // MaskBit: bit `bit` of the mask the state was solved under (1 / 0), the
+    // result's event rows' mask columns (add-probes-and-recorders 3.1)
+    enum class Law : std::uint8_t { None, Pwl, Capacitor, Static, Stateful, Waveform, Constant,
+                                    MaskBit };
     Law law = Law::None;
     Index branch = -1;
     bool power = false;     ///< p(): v(from, to)·i, or Σ v_pin·i_pin of a Newton law
     pwl::PwlBranchLaw pwl{};
     Real value = 0;         ///< unused (kept for the binding's tuple)
     Index entry = -1;       ///< Capacitor: its HistoryState entry (bound at the run's start)
+    Size bit = 0;           ///< MaskBit: the switch bit
 };
 
 struct StateReading {
@@ -140,10 +144,11 @@ public:
         // column) costs a load and a store; the rest keep the general path
         for (Size j = 0; j < readings_.size(); ++j) {
             const auto& r = readings_[j];
-            if (r.dev.branch < 0 && !r.product && r.a.cols.size() == 1 &&
+            const bool dev = r.dev.branch >= 0 || r.dev.law == DeviceCurrent::Law::MaskBit;
+            if (!dev && !r.product && r.a.cols.size() == 1 &&
                 r.a.coef[0] == Real{1} && r.a.div == Real{1}) {
                 unit_.push_back({r.a.cols[0], j});
-            } else if (r.dev.branch < 0 && !r.product) {
+            } else if (!dev && !r.product) {
                 // v(a,b), a resistor's current: one flat linear form
                 lin_.push_back({j, terms_.size(), terms_.size() + r.a.cols.size(), r.a.div});
                 for (Size k = 0; k < r.a.cols.size(); ++k) {
@@ -488,6 +493,7 @@ private:
         }
         case L::Waveform: i = pool_->current_waveform_value(d.branch, t); break;
         case L::Constant: i = pool_->current_source_params(d.branch).I; break;
+        case L::MaskBit: return d.bit < mask.size() && mask.get(d.bit) ? Real{1} : Real{0};
         case L::None: break;
         }
         return d.power ? r.a.eval(x) * i : i;

@@ -526,6 +526,9 @@ class SimulationResult:
     """``simulate(recorders=[...])`` only: the feed that ran (``mode``:
     ``'in-loop'`` with ``n_steps`` / ``n_events`` / ``n_jumps`` /
     ``n_dropped``, or ``'stored-arrays'`` with ``why``)."""
+    events: typing.Any
+    """``Recorder(..., event_rows=True)`` only: ``pulsim.EventRows``, the
+    state and switch mask on both sides of every event."""
     step_loop_python_callbacks: tuple[str, ...]
     """Names of the Python callables :func:`pulsim.simulate` installed in
     the engine's step loop (``"switch_fn"``, ``"b_extra_fn"``,
@@ -4528,7 +4531,7 @@ class _LoopFeed:
     """
     In-loop recorder feed (add-probes-and-recorders 0b.6); use pulsim.simulate(..., recorders=[...]).
     """
-    def __init__(self, reading_names: collections.abc.Sequence[str], readings: collections.abc.Sequence[tuple[collections.abc.Sequence[int], collections.abc.Sequence[float], float, bool, collections.abc.Sequence[int], collections.abc.Sequence[float], float, int, bool, float]], recorders: collections.abc.Sequence[tuple[collections.abc.Sequence[str], str, int, collections.abc.Sequence[tuple[float, float]], float, float, collections.abc.Sequence[float]]]) -> None:
+    def __init__(self, reading_names: collections.abc.Sequence[str], readings: collections.abc.Sequence[tuple[collections.abc.Sequence[int], collections.abc.Sequence[float], float, bool, collections.abc.Sequence[int], collections.abc.Sequence[float], float, int, bool, float, int]], recorders: collections.abc.Sequence[tuple[collections.abc.Sequence[str], str, int, collections.abc.Sequence[tuple[float, float]], float, float, collections.abc.Sequence[float]]]) -> None:
         ...
     def arm(self, bracket_events: bool) -> None:
         """

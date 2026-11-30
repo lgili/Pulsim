@@ -103,6 +103,22 @@ With `simulate(recorders=[pulsim.Recorder(...)])`:
   `simulate(resume_from=...)` a `resume` note when the record did not
   continue from the snapshot.
 
+- `res.events` (a `pulsim.EventRows`, only when a recorder sets
+  `event_rows=True`; such a recorder may have no probes): the whole state
+  vector and switch mask on both sides of every event — `t`, `t_right`,
+  `resolution`, `left_states`, `right_states`, `left_masks`,
+  `right_masks`, `sample_index`. `'exact'` (exact engine) and `'settled'`
+  (trbdf2's settled post-event state, a restart-rule line's start) rows
+  hold the right limit at `t`. `'within_dt'` rows are brackets: the right
+  side is the end of the first step solved under the new mask, at
+  `t_right`; the fixed engine without `discontinuity_restart` never forms
+  `x(t+)`, so all of its rows are brackets. A stored step whose mask
+  changed with no reported event (a restart-rule line through a point
+  where nothing jumps) is a bracket over that step. A source jump that
+  changes no mask has no row. Runs that do not ask pay nothing: no feed
+  is attached. A pwl / trbdf2 route that cannot be fed in the loop is
+  refused (`UnsupportedError`, feature `event_rows`).
+
 The arithmetic, window rules and feeding table are in
 [Kernel recorders](api-reference.md#kernel-recorders-simulaterecorders).
 

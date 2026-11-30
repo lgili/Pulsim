@@ -221,7 +221,7 @@ from .periodic import (
     run_periodic_shooting,
 )
 from .stats import TimeStats, time_window, time_average, time_rms, steady_state_stats
-from ._recorders import Recorder, Recording
+from ._recorders import EventRows, Recorder, Recording
 from ._result_views import with_event_limits
 from .kpi import (
     KpiGate,
@@ -688,6 +688,7 @@ __all__ = [
     "TimeStats",
     "time_window",
     "time_average",
+    "EventRows",
     "Recorder",
     "Recording",
     "time_rms",
