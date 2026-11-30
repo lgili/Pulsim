@@ -2,7 +2,7 @@
 // Benchmark — PWL cache rank-1 vs full-refactor (Layer 4 V8)
 // =============================================================================
 //
-// `openspec/changes/add-pwl-rank1-update` Section 6 — TPEL §VI data.
+// `openspec/changes/archive/2026-05-24-add-pwl-rank1-update` Section 6 — TPEL §VI data.
 //
 // Sweeps the number of switches N over {4, 8, 16, 24} and, for each N,
 // drives a long Gray-code mask sequence through both paths:

@@ -63,4 +63,4 @@ pulsim.guide` (also on the [AI assistants page](ai-guide.md)), and at the
 | `python/bindings.cpp` | pybind11 bindings |
 | `examples/*.yaml` | YAML showcases referenced from these tutorials |
 | `openspec/specs/pulsim-*` | Authoritative capability specs |
-| `openspec/changes/pulsim-*` | Historical change proposals |
+| `openspec/changes/archive/*-pulsim-*` | Historical change proposals |

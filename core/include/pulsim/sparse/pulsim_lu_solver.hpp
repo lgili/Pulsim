@@ -4,7 +4,7 @@
 // Pulsim — Layer 0: PulsimSparseLuSolver (in-house sparse LU)
 // =============================================================================
 //
-// `openspec/changes/replace-klu-with-pulsim-sparse-lu` Sections 2-5 (v1.3.0).
+// `openspec/changes/archive/2026-11-30-replace-klu-with-pulsim-sparse-lu` Sections 2-5 (v1.3.0).
 // Templatized on `Scalar` in v1.4.0 via
 // `openspec/changes/add-pulsim-complex-sparse-lu` so the same code path
 // drives both real-valued PWL state-space MNA and complex-valued AC sweeps.

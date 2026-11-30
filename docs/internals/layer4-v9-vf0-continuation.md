@@ -151,6 +151,6 @@ Four tests in
   (+ `make_vf0_override_refresh`, + `make_kappa_vf0_override_refresh`)
 - NEW `core/tests/v2/layer5_v4/test_vf0_continuation_rectifier.cpp`
   (4 cases)
-- NEW `openspec/changes/pulsim-v2-vf0-continuation/`
+- NEW `openspec/changes/archive/2026-05-22-pulsim-v2-vf0-continuation/`
 - MODIFIED `core/CMakeLists.txt` (test wired into
   `pulsim_v2_layer5_v4_tests`)

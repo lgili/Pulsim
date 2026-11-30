@@ -56,7 +56,7 @@
 namespace pulsim::pwl {
 
 /// Telemetry counters for the rank-1 cache update path
-/// (openspec/changes/add-pwl-rank1-update, extended by
+/// (openspec/changes/archive/2026-05-24-add-pwl-rank1-update, extended by
 /// openspec/changes/add-generalised-path-refactor Part A).
 /// Monotonically incremented from inside
 /// `PwlStateSpaceCache::solve_rank1`. Use
@@ -2010,7 +2010,7 @@ public:
 
     // -------------------------------------------------------------------------
     // Layer 4 V8 — rank-1 cache update fast path
-    // (openspec/changes/add-pwl-rank1-update)
+    // (openspec/changes/archive/2026-05-24-add-pwl-rank1-update)
     // -------------------------------------------------------------------------
     //
     // `solve_rank1` maintains its OWN sliding factorisation that is updated
@@ -2064,7 +2064,7 @@ public:
             // picked by the factory. Backend hint defaults to
             // Backend::Auto (which currently falls through to
             // SparseLuSolver — the Pulsim native LU lands in a
-            // follow-up, see openspec/changes/replace-klu-with-pulsim-sparse-lu/).
+            // follow-up, see openspec/changes/archive/2026-11-30-replace-klu-with-pulsim-sparse-lu/).
             // The caller may override via set_rank1_backend(...).
             rank1_solver_ = sparse::make_default_solver(
                 pool_.state_size(graph_), rank1_backend_hint_);
@@ -2196,7 +2196,7 @@ public:
     /// before the first `solve_rank1` to force a specific backend —
     /// e.g. `Backend::Pulsim` for benchmarks that want the path-based
     /// partial-refactor path (once
-    /// openspec/changes/replace-klu-with-pulsim-sparse-lu/ Sections 2-5
+    /// openspec/changes/archive/2026-11-30-replace-klu-with-pulsim-sparse-lu/ Sections 2-5
     /// land), or `Backend::Eigen` to force the Eigen::SparseLU
     /// fallback path for measurement.
     ///

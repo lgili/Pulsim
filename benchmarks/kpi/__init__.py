@@ -9,7 +9,7 @@ The functions are intentionally pure — no Pulsim runtime dependency — so the
 same module can score traces captured from anywhere (a `pulsim.csv`,
 a captured PSIM/PLECS run for cross-validation, a measured oscilloscope CSV).
 
-See `openspec/changes/add-kpi-measurement-suite/` for the spec scenarios that
+See `openspec/changes/archive/2026-05-22-add-kpi-measurement-suite/` for the spec scenarios that
 drive the API.
 """
 

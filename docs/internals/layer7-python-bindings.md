@@ -184,4 +184,4 @@ PYTHONPATH=build/python ./.venv/bin/python3 \
 - NEW `python/pulsim/v2.py`
 - NEW `python/tests/v2/__init__.py`
 - NEW `python/tests/v2/test_v2_python_bindings.py`
-- NEW `openspec/changes/pulsim-v2-python-bindings/`
+- NEW `openspec/changes/archive/2026-05-22-pulsim-v2-python-bindings/`

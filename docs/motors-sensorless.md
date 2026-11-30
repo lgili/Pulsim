@@ -208,4 +208,4 @@ that. Measured limits and the rule each showcase uses:
   BLDC and induction machines (`add_pmsm_mna`, `add_bldc_mna`,
   `add_induction_machine_mna`).
 - `python/pulsim/observers.py` — source.
-- `openspec/changes/add-sensorless-motor-observers/` — proposal + spec.
+- `openspec/changes/archive/2026-11-30-add-sensorless-motor-observers/` — proposal + spec.
