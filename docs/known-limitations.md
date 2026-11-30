@@ -62,9 +62,12 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   fast relaxation the flip excites is no longer overshot on the piece that
   starts at it (fixed: the SDIRK step is L-stable but not monotone, R(z) < 0
   for z < −(1 + √2); the 24 V DCM buck stored V(sw) = 26.48 V 2 ns after a
-  turn-off). When the flipped diode's signal reads a mode in that range, the
-  piece's second stage is backward Euler, counted in
-  `result.counters["restart_monotone_pieces"]`. Still open: when the piece is
+  turn-off). When the flipped diode's signal reads a mode in that range and
+  a backward-Euler re-take of the second stage has the smaller local error
+  in the stored-energy norm, the piece keeps SDIRK's slow content with the
+  re-take's fast mode, counted in
+  `result.counters["restart_monotone_pieces"]` (with the sensitivities on:
+  the backward-Euler stage itself). Still open: when the piece is
   too short for the mode (z > −(1 + √2) on it), the next restart step and the
   trapezoidal steps after it overshoot and ring instead (the same buck at
   dt = 2 ns stores 25.52 V).
