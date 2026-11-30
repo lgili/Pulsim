@@ -978,3 +978,48 @@ Not implemented in this pass.
   depend on what a recorder asked for. The exact engine's
   `step_start_states` already reads the right limits `res.events` is
   mapped from.
+
+## 29. A chain with no Rate resumes exactly; Times landing on trbdf2; Signal on every reader (8.2, 8.4, 9.1, 9.2; 2026-11-30)
+
+- **Resume of a chain with no `Rate` (known-limitations, found 2026-11-30).**
+  Mechanism, measured: the fixed engine calls a step observer at (t_start,
+  x_0) once, then (t_k, x_{k-1}) before step k. A run stopped at t_s made
+  its last call at (t_s, x_{s-1}); the resumed run primes at (t_s, x_s).
+  The unsplit run has no call at (t_s, x_s): the resumed graph evaluated
+  its every-step blocks twice at the label t_s (channel history
+  `[..., 2.04e-4, 2.05e-4, 2.05e-4, 2.06e-4]`, 402 rows against 401; an
+  accumulator 301.72 against 300.85). The earlier guess ("the step at the
+  split is evaluated twice") was right about the label; the second call
+  carries the resumed state, not the same one. Rate groups were already
+  exact: their tick at the horizon is left out by the first run and served
+  at the prime with the stored state (`horizon_x`). Fix in the graph, not
+  the engine (the prime is what serves that horizon tick, and a fresh
+  controller on a resume still needs its first call): after
+  `restore_state`, a call at the label of the graph's last evaluation
+  skips group 0 (no-rate observer: the whole call; `observe_fixed_step`:
+  group 0, the rate ticks still run). `step()` now keeps `last_t_` (the
+  no-rate path never set it), so a snapshot of a no-rate graph carries the
+  instant of its last evaluation; `dump_state` / `load_state` leave the
+  flag as they found it. A plain Python `step_observer` still sees the
+  extra call (known-limitations).
+- **8.2 landing.** trbdf2 has the queue and the landing rule (ticks,
+  source corners, gate edges in `tb_clamp`); `Recorder(keep='times',
+  land=True)` passes its times to `TrBdf2Options::output_land_times`
+  (through `Simulation::set_output_land_times`), and each one ends a step
+  by the tick landing rule: no restart, no gate re-sample, and the
+  "extend a step past an edge to t_end" shortcut does not skip one. The
+  recorder's existing rule (a requested time equal to a sample takes the
+  sample, `interpolated` False) then keeps the solved state. Oracle: with
+  times kT the landed run and a run with no-op controller ticks at period
+  T take the same steps and states bit for bit. Default `land=False`
+  (design D said `land = true`): landing adds steps, so a default `True`
+  would move every existing `keep='times'` trbdf2 run. Fixed grid: no
+  landing (the restart rule's split is the only sub-grid step and it is
+  being reworked on another line); a time on a grid point is a sample,
+  others interpolated and flagged. Exact engine: its stored rows (its
+  `dt_out` grid lands uniform outputs). `Period{T}` is not a separate
+  type: `times=offset + k·T`.
+- **9.1 / 9.2.** `res.i` (every kind), `res.p`, `res[...]` and
+  `Recording[probe]` return a `Signal` exactly where `res.v` does (the
+  result's memo of the grid answer; a recording caches its own answer, a
+  bool). The pytest configuration turns `GridWarning` into an error.

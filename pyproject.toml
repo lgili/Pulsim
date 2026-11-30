@@ -165,6 +165,9 @@ testpaths = ["python/tests"]
 python_files = ["test_*.py"]
 python_functions = ["test_*"]
 addopts = "-v --tb=short"
+# add-probes-and-recorders 9.2: an unweighted mean over a non-uniform grid
+# is an error in the suite (tests that assert the warning use pytest.warns)
+filterwarnings = ["error::pulsim._signal.GridWarning"]
 markers = [
     "doc_snippets: executes the python blocks of the user-facing docs (python/tests/test_doc_snippets.py)",
     "examples: runs every example script / audited notebook and checks its stated numbers; slow, needs PULSIM_RUN_EXAMPLES=1 (python/tests/test_examples_claims.py)",

@@ -101,6 +101,14 @@ class Recorder:
         gives ``result.events`` only and no ``result.recorded`` entry).
         pwl / trbdf2: fed in the loop (refused by name on a route that is
         not); the exact engine: its stored right limits.
+    land
+        With ``keep='times'`` (task 8.2): ``True`` makes trbdf2 end a step
+        on each requested time (no restart, no gate re-sample), so those
+        rows are solved states (``interpolated`` False) and the run's own
+        grid gains those steps. The fixed grid keeps its steps (a time on a
+        grid point is a sample, any other is interpolated and flagged); the
+        exact engine reads its stored rows. Default ``False``: the rows are
+        interpolated on the step that holds them and the run is unchanged.
     """
 
     name: str
@@ -113,6 +121,7 @@ class Recorder:
     times: Sequence[float] = ()
     stream: Any = None
     event_rows: bool = False
+    land: bool = False
 
 
 @dataclass(frozen=True)
@@ -219,7 +228,18 @@ class Recording:
                         for j, p in enumerate(names)}
 
     def __getitem__(self, probe: str) -> np.ndarray:
-        return self.values[probe]
+        # 9.1: a Signal when the kept times are not uniform (the answer is
+        # cached, a bool: the recording holds its own times, not a view)
+        v = self.values[probe]
+        uni = self.__dict__.get("_uniform")
+        if uni is None:
+            from ._result_views import grid_is_uniform
+            uni = self._uniform = self.times.size < 3 or bool(
+                grid_is_uniform(np.asarray(self.times, dtype=float)))
+        if uni or v.shape != self.times.shape:
+            return v
+        from ._signal import Signal
+        return Signal(v, self.times)
 
     def __repr__(self) -> str:
         return (f"Recording({self.spec.name!r}, probes={self.probes}, "
@@ -468,6 +488,10 @@ def _refuse(kw: dict, recs: "list[Recorder]", t_start: float,
             raise ValueError(
                 f"recorder {r.name!r}: times must be finite, strictly "
                 f"increasing and inside [{t_start!r}, {t_end!r}]")
+        if r.land and r.keep != "times":
+            raise ValueError(
+                f"recorder {r.name!r}: land=True lands the times of "
+                "keep='times'; this recorder has none")
         if int(r.every) < 1:
             raise ValueError(f"recorder {r.name!r}: every must be >= 1")
         if not r.probes and not r.event_rows:
@@ -845,6 +869,11 @@ def attach_loop_feed(sim, engine: str) -> None:
         return
     from . import _pulsim
     builder = sim.builder
+    if engine == "trbdf2":      # 8.2: the run ends a step on each landed time
+        land = [np.asarray(r.times, dtype=float).reshape(-1)
+                for r in plan.recs if r.land]
+        sim.set_output_land_times(
+            [float(x) for x in np.unique(np.concatenate(land))] if land else [])
     atoms = _atoms_of(plan.recs)
     specs = []
     for a in atoms:

@@ -1297,7 +1297,7 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
             d.get("kind") == "power_mosfet" and int(d.get("branch_id", -1)) == int(b_id)
             and d.get("params", {}).get("fq_device") for d in builder.components()):
         col = _np.asarray(_rec_mod.result_device_output(self, name, "i(d)"), dtype=float)
-        return col if t is None else col[t]
+        return _signal_of(self, col) if t is None else col[t]
 
     # ---- probes (add-probes-and-recorders 5.2): record::ProbeSet --------
     # `i(name)` resolved by the kernel onto the reading it already has: a
@@ -1317,7 +1317,7 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
 
     if _ps.entries[0]["source"] == "column":
         col = _probe()
-        return col if t is None else col[t]
+        return _signal_of(self, col) if t is None else col[t]   # 9.1, as res.v
 
     # ---- Slow path: dispatch on `kind` from components() ----
     desc = None
@@ -1349,8 +1349,8 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
         f, to = _need_nodes()
         return _node_v(states, f) - _node_v(states, to)
 
-    def _finalize(col):
-        return col if t is None else col[t]
+    def _finalize(col):   # 9.1: a Signal on a non-uniform grid, as res.v
+        return _signal_of(self, col) if t is None else col[t]
 
     # ---- linear / PWL kinds: the law the solver stamped (9.2, 5.2) -------
     # pwl::LinearBranchLaw at each stored row, through the probe: resistor

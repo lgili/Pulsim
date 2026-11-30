@@ -228,6 +228,8 @@ public:
     /// Accepted-step / event / device-state listeners for both engines (the
     /// recorders' in-loop feed). Not owned: it must outlive every run.
     void set_hooks(events::StepHooks* hooks) noexcept { hooks_ = hooks; }
+    /// trbdf2: output samples each run ends a step on (8.2, strictly increasing).
+    void set_output_land_times(std::vector<Real> ts) { land_times_ = std::move(ts); }
     void set_initial_state(Vector x) { x0_ = std::move(x); }
 
     // ---- Queries -----------------------------------------------------------
@@ -379,6 +381,7 @@ public:
             to.observer_monitors = tick_monitors_;
             to.observer_origins = std::move(origins);
             to.observer_next_k = std::move(next_k);
+            to.output_land_times = land_times_;
             std::function<void(Size, Real, const Vector&)> tick_fn;
             if (!ticks_.empty()) {
                 tick_fn = [this](Size j, Real tt, const Vector& x) {
@@ -546,6 +549,7 @@ private:
     solver::StepObserverFn observer_;
     solver::ShouldContinueFn cancel_;
     std::vector<Real> tick_periods_;
+    std::vector<Real> land_times_;
     std::vector<Real> tick_offsets_;
     std::vector<char> tick_monitors_;
     std::vector<TickFn> ticks_;
