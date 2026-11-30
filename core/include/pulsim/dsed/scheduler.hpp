@@ -2178,6 +2178,8 @@ private:
                     c = judge_(gates_prev, off, t, x_held, sc, worst);
                 } catch (const UnsupportedError& e) {
                     if (!candidate_refusal_(e)) throw;
+                } catch (const std::runtime_error&) {
+                    c = 0;   // a released mode that cannot be solved is not released
                 }
                 system_.set_mask(rec);
                 return c == 1;

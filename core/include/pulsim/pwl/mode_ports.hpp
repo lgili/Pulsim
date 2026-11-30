@@ -54,6 +54,7 @@
 #include "pulsim/topology/switch_state.hpp"
 
 #include <optional>
+#include <limits>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -514,6 +515,9 @@ inline int PwlModePorts::judge_resolved(const DiodeEventState& diodes,
                                         const Vector& b_extra, const Vector& x,
                                         const events::CircuitScale& sc, Real tol) {
     if (judge_mode(diodes, on, x, sc, tol) == 1) return 1;
+    // a floating island: the bare factor is conditioned by 1/g_off there and its
+    // estimate is no resolution (review); the fixed limit stands
+    if (has_islands(mask)) return 0;
     current_resolution(diodes, on, mask, dt, b_extra, x, res_);
     const int c = judge_mode(diodes, on, x, sc, tol, nullptr, nullptr, &res_);
     resolution_passes_ += static_cast<Size>(c == 1);

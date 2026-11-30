@@ -1267,3 +1267,26 @@ F12. **Gauge release wired on dsed ('lcp'); ideal-form gauge not built; 7.2 meas
     OFF diodes' interval, gauge-free predicates, `diagnostics['gauge_nodes']`
     (for the conductance form D10 reports the potential as solved, so the
     list would be empty everywhere until the ideal form runs).
+
+F13. **Review of F11 / F12 (fresh context, read-only).** Confirmed no default
+    or 'shadow' path reaches `judge_resolved` (pwl: `gauge_release` only for
+    mode_selection 2, and the default guard is off then; trbdf2 'shadow'
+    returns first; dsed assigns `gauge_release = lcp_decides_` at every
+    select). Risks it raised, and what changed: (1) on a mask with a floating
+    island the bare factor is conditioned by 1/g_off and its J⁻¹·r estimate
+    can be large, and the bound has no cap: `judge_resolved` now keeps the
+    fixed limit on such a mask (the measured instant has none: unchanged);
+    the bound is not capped otherwise (a cap would be a tuned constant), so
+    on an ill-conditioned island-free mask it widens with the solve's own
+    error, which is the intent; (2) dsed's release judged a mode whose solve
+    can throw a non-refusal error, which escaped `select` and skipped the
+    mask restore: such a mode is now not released (pwl's and trbdf2's
+    `releasable` let a SingularError through to the caller, as before F11:
+    trbdf2 counts it in `errors` and settles by sign); (3) open, not changed:
+    dsed's release judges the released mode with `judge_`, without the
+    islands' KCL correction pwl applies (0 releases measured on dsed, so no
+    number depends on it); trbdf2's 'lcp' check passes the site's
+    (dt_site, mode_bx) also when the probe ladder retook the probe at a
+    longer step (pre-existing for `correct`; the bound inherits it); the
+    test's exact 0 on the three-phase bridge is argued (reading / bound ≈
+    0.1), not yet seen on Linux.
