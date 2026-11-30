@@ -395,6 +395,15 @@ undetermined (a **gauge**):
   a small `g_off > 0` (e.g. `1e-9` S) or keep a `1e9` Ω reference tie from one
   bus node to ground (`auto_regularize=True` inserts one automatically at
   build time when the DC bus is statically isolated).
+- **On `dsed` (default `mode_selection`)** such an island runs when its OFF
+  diodes bound its potential from both sides: the island is reported at the
+  centre of the interval in which every boundary diode stays OFF (for the
+  bridge below, `v(p) + v(n) = v(ac)`), and `res.diagnostics["gauge_nodes"]`
+  names its nodes per mode. Diode events then read gauge-free quantities.
+  Still refused there: an island bounded only by switches (no interval),
+  `mode_selection="lcp"` / `"shadow"`, and a run whose settle hands a decision
+  to the LCP on that mode (the `R_on = 0` bridge below: its conduction mode puts
+  the capacitor across the source; give the diodes `R_on > 0`).
 
 ```python
 import numpy as np
