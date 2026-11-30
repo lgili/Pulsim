@@ -1241,3 +1241,29 @@ F11. **The check's ON-current limit from the probe solve's own resolution ('lcp'
     (v − V_on ≤ 1e-9 · vscale) is unchanged: 1e-9 relative is ~4.5e6 ulp,
     above the solve's resolution except on an undetermined potential,
     which the islands' KCL correction fixes before the check reads it.
+
+F12. **Gauge release wired on dsed ('lcp'); ideal-form gauge not built; 7.2 measured.**
+    `PEDScheduler`'s selection sets `gauge_release = lcp_decides_` and passes
+    the release predicate: pwl's `pins_island` rule on the adapter's netlist
+    (`events::find_islands` at the ports' largest g_off) and dsed's own
+    `judge_` of the mode without the port. The default guard, 'shadow' and
+    the default settle never set it (`lcp_decides_` is 'lcp' only); a system
+    without a netlist (no `graph()` / `pool()`) releases nothing.
+    `diagnostics['mode_selection']['gauge_released']` is now reported on
+    dsed. Measured (0.2 s, 'lcp', temporary trace): single-phase bridges
+    V_f = 0 / 0.7 — every ON port tried is refused at (b) (without it its
+    terminal is on no island: the dsed LCP keeps the series pair, never one
+    pin alone), 0 releases; three-phase — 60 D5 pins, each tried port
+    refused by the judge (worst 8.14 V forward without it), 0 releases. So
+    no dsed number moves on these; mask changes 59 / 60 / 120 (pwl 'lcp'
+    40 / 40 / 121) are not gauge pins.
+    7.2 measured: the single-phase bridge with ideal diodes (branch form,
+    R_on = 0, g_off = 0) is refused by name today on all three engines,
+    default and 'lcp' alike (`UnsupportedError` floating_node, mode 0000:
+    p, n have no path to ground, `pwl/branch_structure.hpp`). The task's
+    "1.9e-10 V against 47.586 V" are the conductance form's numbers
+    (`probes/today_dsed.out`). Nothing of D10's ideal form is built: the
+    gauge direction per mode, the island potential at the centre of its
+    OFF diodes' interval, gauge-free predicates, `diagnostics['gauge_nodes']`
+    (for the conductance form D10 reports the potential as solved, so the
+    list would be empty everywhere until the ideal form runs).

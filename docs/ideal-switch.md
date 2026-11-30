@@ -320,8 +320,10 @@ one step:
   only by leaks (OFF devices, resistors at or below the largest `g_off`) and
   the mode without it passes the consistency check. The island's potential is
   then the one its leak divider sets; with equal `g_off` that is the centre of
-  the interval the OFF diodes allow. Ideal diodes (`g_off = 0`) are not
-  covered yet. `"auto"` resolves to `"lcp"` on `pwl`, so it applies there too.
+  the interval the OFF diodes allow. This runs on `pwl`, `trbdf2` and `dsed`.
+  Ideal diodes (`g_off = 0`) are not covered yet: a node held only by OFF
+  ideal diodes is refused by name (`floating_node`). `"auto"` resolves to
+  `"lcp"` on `pwl`, so it applies there too.
 - **`mode_selection="shadow"`**: runs the legacy settle untouched and evaluates
   the LCP alongside it (`res.diagnostics["mode_shadow"]`).
 
