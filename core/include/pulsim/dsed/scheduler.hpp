@@ -1560,8 +1560,12 @@ private:
                         for (Eigen::Index k = 0; k < scan_zdd_.size(); ++k) scan_azdd_[k] = std::abs(scan_zdd_[k]);
                     }
                 }
-                if (cert == nullptr || !scan_q_build_(*cert, ip, t0, x0.size(), result)) return false;
+                if (cert == nullptr) return false;
                 const auto N = cert->V_re.cols();
+                // built once per mode and predicate: only the first read calls out
+                const auto nq = N > x0.size() ? 2 * N + 1 : N + 1;
+                if ((cert->scan_q.size() <= ip || cert->scan_q[ip].size() != nq)
+                    && !scan_q_build_(*cert, ip, t0, x0.size(), result)) return false;
                 const Vector& qa = cert->scan_qa[ip];
                 scan_aq_.resize(N);
                 for (Eigen::Index k = 0; k < N; ++k) scan_aq_[k] = qa[k] * scan_azdd_[k];
