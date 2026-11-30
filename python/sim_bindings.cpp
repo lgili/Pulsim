@@ -612,6 +612,10 @@ void init_module(py::module_& m) {
             py::arg("trace"))
         .def("set_live_ring", &sim::Simulation::set_live_ring,
              py::arg("ring"))
+        .def("set_output_land_times", &sim::Simulation::set_output_land_times,
+             py::arg("times"),
+             "trbdf2: instants each run ends a step on (strictly increasing; "
+             "a recorder's keep='times' with land=True).")
         .def_property_readonly("cache", &sim::Simulation::cache,
              py::return_value_policy::reference_internal,
              "The run's PWL cache (built on first use, kept across runs).")

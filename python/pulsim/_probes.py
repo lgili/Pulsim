@@ -14,6 +14,7 @@ import numpy as np
 
 from . import _pulsim
 from ._refusal import unsupported
+from ._signal import signal_of
 from .errors import netlist_error
 
 # kinds whose reading is not the kernel's ProbeSet entry: a composite (its
@@ -116,7 +117,12 @@ def _kind_of(builder, branch_id: int) -> str:
 def result_getitem(self, probe: str):
     """``res["v(out)"]``, ``res["i(L1)"]``, ``res["i(R1.to)"]``,
     ``res["p(D1)"]``, ``res["S1.on"]``, ``res["X1.q"]``: one probe at every
-    stored sample (a NumPy array, see ``docs/probes.md``)."""
+    stored sample (a NumPy array, see ``docs/probes.md``; a ``pulsim.Signal``
+    when the stored times are not uniform, as ``res.v``)."""
+    return signal_of(self, _getitem(self, probe))
+
+
+def _getitem(self, probe: str):
     if not isinstance(probe, str):
         raise TypeError(f"result[{probe!r}]: index a result by a probe name (a str)")
     tab = getattr(self, "_probe_table", None)
