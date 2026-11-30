@@ -21,12 +21,19 @@
 // summed). The fixed engine's sub-sampled steps add no row
 // (`StepHooks::device_state_row`). A circuit without such a device and
 // without a recorded external device attaches nothing.
+//
+// add-probes-and-recorders 6.1 (DECISIONS #66): a linear capacitor named by
+// `record_capacitors` (simulate's `record_currents=`) gets a row too: the
+// companion current the integrator committed (`HistoryState` i_prev, the
+// current the solve enforced, so KCL holds at the row), its power v·i. Only
+// named capacitors: a run that names none reads no history per row.
 
 #include "pulsim/events/step_hooks.hpp"
 #include "pulsim/pwl/device_readings.hpp"
 #include "pulsim/pwl/external_device_history.hpp"
 #include "pulsim/pwl/stateful_histories.hpp"
 
+#include <algorithm>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -43,12 +50,39 @@ public:
         Index branch = -1;          ///< >= 0: a kernel kind's branch (9.1), not an external device
         std::vector<Real> rows;     ///< row-major, columns.size() per accepted step
         std::vector<Real> start;    ///< a resumed run's row 0, read from the loaded snapshot
+        bool capacitor = false;     ///< a linear capacitor: its committed companion current
     };
 
     void attach(events::StepHooks& h) {
         h.on_device_state([this, &h](Real t, const Vector& x, const pwl::StatefulHistories& hs) {
+            hist_ = h.run_view().history;
             on_state_(t, x, hs, h.device_state_row(), h.device_state_start());
         });
+        if (caps_.empty()) return;
+        h.on_start([this, &h](const Vector& x0, const topology::SwitchStateMask&) {
+            // row 0: the history the run starts from (seeded, or the snapshot's)
+            hist_ = h.run_view().history;
+            cap_start_.clear();
+            for (const Index br : caps_) cap_start_.push_back(cap_row_(br, x0));
+        });
+    }
+
+    /// Record the committed current of these linear capacitors (by name).
+    void record_capacitors(const std::vector<std::string>& names) {
+        if (graph_ == nullptr) throw std::logic_error("record_capacitors: set_circuit first");
+        for (const auto& n : names) {
+            Index found = -1;
+            for (Index b = 0; b < graph_->num_branches(); ++b) {
+                const Index br = graph_->branch(b).id;
+                if (graph_->branch_name(br) == n) found = br;
+            }
+            if (found < 0 || !pool_->is_registered(found)
+                || pool_->kind_of(found) != pwl::DevicePool::StoredKind::Capacitor) {
+                throw std::invalid_argument("record_currents: '" + n
+                                            + "' is not a linear capacitor of this circuit");
+            }
+            caps_.push_back(found);
+        }
     }
 
     /// The kernel kinds whose pin currents need the committed charge / rate.
@@ -99,7 +133,14 @@ public:
                                               Real t0) const {
         const Dev& d = device(name);
         std::vector<Real> row(d.columns.size());
-        if (d.branch >= 0 && !d.start.empty()) {
+        if (d.capacitor) {
+            if (cap_start_.size() != caps_.size()) {
+                throw std::logic_error("device_output: the run did not start the trace");
+            }
+            for (std::size_t j = 0; j < caps_.size(); ++j) {
+                if (caps_[j] == d.branch) row = cap_start_[j];
+            }
+        } else if (d.branch >= 0 && !d.start.empty()) {
             row = d.start;
         } else if (d.branch >= 0) {
             pwl::StatefulHistories h0;
@@ -113,6 +154,18 @@ public:
     }
 
 private:
+    // i(from), i(to), power of a recorded capacitor: the committed i_prev
+    [[nodiscard]] std::vector<Real> cap_row_(Index br, const Vector& x) const {
+        if (hist_ == nullptr) throw std::logic_error("record_currents: the engine gave no history");
+        for (const auto& e : hist_->entries()) {
+            if (e.branch_id != br) continue;
+            const Real v = stamping::read_node_voltage(x, e.from)
+                           - stamping::read_node_voltage(x, e.to);
+            return {e.i_prev, -e.i_prev, v * e.i_prev};
+        }
+        throw std::logic_error("record_currents: capacitor not in the history");
+    }
+
     // i_pin..., power of a kernel kind's branch: the sum of its readings
     void kernel_row_(const Dev& d, const Vector& x, const pwl::StatefulHistories& hs,
                      Real* dst) const {
@@ -146,6 +199,14 @@ private:
                     d.columns.emplace_back("power");
                     devs_.push_back(std::move(d));
                 }
+                for (const Index br : caps_) {
+                    Dev d;
+                    d.name = std::string(graph_->branch_name(br));
+                    d.branch = br;
+                    d.capacitor = true;
+                    d.columns = {"i(from)", "i(to)", "power"};
+                    devs_.push_back(std::move(d));
+                }
             }
             const auto& ds = ext.devices();
             for (std::size_t k = 0; k < ds.size(); ++k) {
@@ -164,7 +225,7 @@ private:
         }
         if (at_start && t_.empty()) {   // a resume's start: the snapshot's charge
             for (auto& d : devs_) {
-                if (d.branch < 0) continue;
+                if (d.branch < 0 || d.capacitor) continue;
                 d.start.resize(d.columns.size());
                 kernel_row_(d, x, hs, d.start.data());
             }
@@ -181,7 +242,10 @@ private:
             const std::size_t w = d.columns.size();
             d.rows.resize(d.rows.size() + w);
             Real* dst = d.rows.data() + d.rows.size() - w;
-            if (d.branch >= 0) kernel_row_(d, x, hs, dst);
+            if (d.capacitor) {
+                const auto r = cap_row_(d.branch, x);
+                std::copy(r.begin(), r.end(), dst);
+            } else if (d.branch >= 0) kernel_row_(d, x, hs, dst);
             else ext.reading(d.k, x, t, /*at_start=*/false, dst);
         }
     }
@@ -192,6 +256,9 @@ private:
     std::vector<Dev> devs_;
     const topology::Graph* graph_ = nullptr;
     const pwl::DevicePool* pool_ = nullptr;
+    const pwl::HistoryState* hist_ = nullptr;   ///< the running engine's (valid in a callback)
+    std::vector<Index> caps_;                   ///< recorded linear capacitors' branches
+    std::vector<std::vector<Real>> cap_start_;  ///< their row 0 (on_start)
 };
 
 }  // namespace pulsim::xdev

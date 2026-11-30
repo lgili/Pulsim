@@ -1033,13 +1033,29 @@ def result_at(self, probe: str, t):
 
 # ---- external devices' readings (add-external-device-abi 3.4) -------------
 
+def simulate_recording_currents(simulate: Callable[..., Any], kw: dict, names) -> Any:
+    """simulate(record_currents=names): the names are the run's on this
+    thread (the kernel's `_XdevTrace.wanted` reads them: no cost without)."""
+    if isinstance(names, str):
+        names = [names]
+    prev = _pulsim._XdevTrace._swap_record_currents([str(n) for n in names])
+    try:
+        return _run_at_user_frame(simulate, kw)
+    finally:
+        _pulsim._XdevTrace._swap_record_currents(prev)
+
+
 def attach_xdev_trace(sim):
     """Called by simulate()'s Simulation routes after the recorders: trace
-    the external devices added with ``record=True``. Returns the trace or
-    None (no such device: nothing is attached)."""
+    the external devices added with ``record=True``, the stored-charge
+    kernel kinds and the capacitors ``record_currents=`` names. Returns the
+    trace or None (none of them: nothing is attached)."""
     if not _pulsim._XdevTrace.wanted(sim.builder):
         return None
     tr = _pulsim._XdevTrace()
+    caps = _pulsim._XdevTrace._record_currents()
+    if caps:
+        tr.record_capacitors(sim.builder, list(caps))
     sim.set_xdev_trace(tr)
     return tr
 

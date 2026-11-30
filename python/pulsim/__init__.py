@@ -1128,7 +1128,7 @@ def _result_v(self, name: str, t=None):
     return col[t]
 
 
-def _result_i(self, name: str, t=None, *, port=None):
+def _result_i(self, name: str, t=None, *, port=None, _smooth=False):
     """Return the branch-current trace for ``name``.
 
     A row stored at an event is its LEFT limit (every engine): a plain
@@ -1158,7 +1158,9 @@ def _result_i(self, name: str, t=None, *, port=None):
     | ``sine_voltage_source``    | ditto                                   |
     | ``pulse_voltage_source``   | ditto                                   |
     | ``resistor``               | ``(V_from − V_to) / R_ohms``            |
-    | ``capacitor``              | ``C · d(V_from − V_to)/dt``             |
+    | ``capacitor``              | the committed companion current, with   |
+    |                            | ``record_currents=`` (refused without); |
+    |                            | ``C·dv/dt``: ``res.derived.i_smooth``   |
     | ``current_source``         | constant ``I`` from params              |
     | ``sine_current_source``,   | the source's value at each sample time  |
     | ``pulse_current_source``,  | (positive OUT of ``n_pos``, as for      |
@@ -1343,6 +1345,9 @@ def _result_i(self, name: str, t=None, *, port=None):
     kind = desc.get("kind", "unknown")
     params = desc.get("params", {}) or {}
     from_id, to_id = desc.get("nodes", (None, None))
+    if _smooth and kind != "capacitor":
+        raise ValueError(f"result.derived.i_smooth({name!r}): a linear capacitor's "
+                         f"reading; this branch is {kind!r}")
 
     def _need_nodes() -> "tuple[int, int]":
         if from_id is None or to_id is None:
@@ -1396,7 +1401,25 @@ def _result_i(self, name: str, t=None, *, port=None):
         return _finalize_k(_kernel_i())
 
     # ----------------------- capacitor -------------------------------
-    if kind == "capacitor":
+    # add-probes-and-recorders 6.1 (BREAKING): the companion current
+    # the integrator committed at each stored row (KCL-consistent), read
+    # from the kernel's per-row table when the run declared it
+    # (record_currents=); C·dv/dt is res.derived.i_smooth(name).
+    if kind == "capacitor" and not _smooth:
+        xtr = getattr(self, "_xdev_trace", None)
+        if xtr is not None and name in xtr.names():
+            return _finalize(_np.asarray(
+                _rec_mod.result_device_output(self, name, "i(from)"), dtype=float))
+        from ._refusal import unsupported
+        raise unsupported(
+            "", "record_currents",
+            f"result.i({name!r}): a capacitor's current is the companion "
+            f"current the integrator committed, recorded only when the run "
+            f"declares it: simulate(..., record_currents=[{name!r}]) on "
+            f"engine='pwl' or 'trbdf2'. The derivative C·dv/dt of the stored "
+            f"voltage (the reading before this release) is res.derived.i_smooth({name!r})",
+            device=name, kind="capacitor")
+    if kind == "capacitor":   # res.derived.i_smooth: the reading before 6.1
         try:
             C_F = float(params["C_farads"])
         except (KeyError, TypeError, ValueError) as exc:
@@ -1408,13 +1431,9 @@ def _result_i(self, name: str, t=None, *, port=None):
                 f"result.i({name!r}): non-positive C_farads={C_F}")
         v_C = _v_branch()
         times_arr = _ta(self)
-        # Numerical derivative — uses second-order central differences
-        # at interior samples, one-sided at the endpoints. The kernel's
-        # trapezoidal scheme already produces a smooth v_C, so np.gradient
-        # gives results consistent with i_C = C·dv/dt to within solver
-        # tolerance (typically ≲ 1 % of peak |i_C|). For exact
-        # representations, the future kernel-side C matrix expansion
-        # would emit i_C directly during the solve.
+        # C·dv/dt of the stored voltage: second-order central differences
+        # at interior samples, one-sided at the ends. Not the current the
+        # solve enforced (no KCL at a row; across an edge it smears the jump).
         if times_arr.size < 2 or v_C.size < 2:
             return _finalize(_np.zeros_like(v_C))
         col = C_F * _np.gradient(v_C, times_arr)
@@ -1623,7 +1642,8 @@ def _result_currents(self, *, skip_unsupported: bool = True
 
     Walks ``builder.components()`` and calls :meth:`i` on every branch
     whose kind has a reconstruction implementation (inductor,
-    voltage_source family, resistor, capacitor, current_source, diode,
+    voltage_source family, resistor, capacitor when the run named it in
+    ``record_currents=``, current_source, diode,
     shockley_diode, switch). When ``skip_unsupported`` is True (default), kinds without
     a Python-side reconstruction
     (``mosfet_level1``/``igbt_level1``/``nonlinear_diode``/``vcvs``/
@@ -1753,6 +1773,31 @@ SimulationResult.integral = _rec_mod.result_integral  # type: ignore[attr-define
 SimulationResult.minmax = _rec_mod.result_minmax      # type: ignore[attr-defined]
 SimulationResult.at = _rec_mod.result_at              # type: ignore[attr-defined]
 SimulationResult.device_output = _rec_mod.result_device_output  # type: ignore[attr-defined]
+
+
+class DerivedReadings:
+    """``res.derived``: readings computed from the stored arrays after the
+    run, not values the engine committed."""
+
+    __slots__ = ("_res",)
+
+    def __init__(self, res):
+        self._res = res
+
+    def i_smooth(self, name: str, t=None):
+        """A linear capacitor's ``C·dv/dt`` of the stored voltage
+        (``numpy.gradient``): what ``res.i(name)`` returned before it became
+        the committed companion current. No KCL at a row; smears an edge."""
+        return _result_i(self._res, name, t, _smooth=True)
+
+
+def _result_derived(self):
+    """``res.derived.i_smooth(name)``: readings computed from the stored
+    arrays after the run (a capacitor's ``C·dv/dt``)."""
+    return DerivedReadings(self)
+
+
+SimulationResult.derived = property(_result_derived)  # type: ignore[attr-defined]
 
 
 def _result_plot(self, *signals, save=None, show=None, **kwargs):
@@ -2440,6 +2485,7 @@ def simulate(
     undriven: Optional[str] = None,
     recorders=None,
     output_rtol: Optional[float] = None,
+    record_currents: "Optional[Sequence[str]]" = None,
 ) -> SimulationResult:
     """Build the cache and run a transient simulation.
 
@@ -2788,6 +2834,14 @@ def simulate(
         the record from the snapshot's recorder state. Without it nothing
         changes.
 
+    record_currents
+        ``engine='pwl'`` / ``'trbdf2'``: names of linear capacitors whose
+        current the run records at every stored row, the companion current
+        the integrator committed (KCL holds there with the other devices'
+        ``res.i``). ``res.i(C)`` of a capacitor reads it and refuses on a run
+        that did not name it; ``res.derived.i_smooth(C)`` is ``C·dv/dt`` of
+        the stored voltage. A run that names none pays nothing per step.
+
     output_rtol
         ``engine='exact'`` only, default ``None`` (today's samples: one per
         step — the 10 us step cap without ``dt``, or its 1 us gate poll
@@ -2883,6 +2937,10 @@ def simulate(
         _kw = {k: v for k, v in locals().items() if k != "recorders"}
         from ._recorders import simulate_with_recorders as _with_rec
         return _with_rec(simulate, _kw, recorders)
+    if record_currents is not None and not _pulsim_module._XdevTrace._record_currents():
+        # probes 6.1: the capacitors whose committed current the run records
+        return _rec_mod.simulate_recording_currents(simulate, dict(locals()),
+                                                    record_currents)
     # add-kernel-simulation-object Stage A: plan -> engine table -> finalize.
     # Whatever applies to every engine is resolved in _plan_run, above the
     # dispatch; an engine runner reads only the plan (test_run_plan.py).
@@ -2908,7 +2966,8 @@ def simulate(
             inductor_freeze_di_max, inductor_abs_clamp, progress, initial_state,
             should_continue, closed_loops, live_stream, mmc_arms, on_cache,
             controller_period, resume_from, control_tick, solver, sensitivities,
-            mode_selection, allow_implicit_segments, undriven, recorders, output_rtol)))
+            mode_selection, allow_implicit_segments, undriven, recorders, output_rtol,
+            record_currents)))
         res = (_step_sensitivities(plan, sensitivities)
                if sensitivities is not None
                else _finalize(_ENGINES[plan.engine](plan), plan))
@@ -3261,7 +3320,7 @@ def _route(
     _engine_asked, device_path, enable_nonlinear_refresh,
     max_newton_iterations, tol_newton_dx, tol_newton_res,
     enable_newton_line_search, enable_newton_lm, newton_roundoff_budget,
-    should_continue, _undriven_plan,
+    should_continue, _undriven_plan, record_currents,
 ):
     """The route (add-kernel-simulation-object Stage A, task 4): the engine
     the run lands on and why, from the option x engine table
@@ -3295,7 +3354,8 @@ def _route(
             "enable_newton_line_search": enable_newton_line_search,
             "enable_newton_lm": enable_newton_lm,
             "newton_roundoff_budget": newton_roundoff_budget,
-            "should_continue": should_continue})
+            "should_continue": should_continue,
+            "record_currents": record_currents})
         if _offending:
             raise _unsupported(
                 "dsed", _offending[0],
@@ -3499,6 +3559,7 @@ def _plan_run(
     should_continue, closed_loops, live_stream, mmc_arms, on_cache,
     controller_period, resume_from, control_tick, solver, sensitivities,
     mode_selection, allow_implicit_segments, undriven, recorders, output_rtol,
+    record_currents,
 ):
     """simulate()'s keywords resolved, above the engine dispatch
     (add-kernel-simulation-object Stage A): every statement here applies
@@ -3517,7 +3578,8 @@ def _plan_run(
         inductor_freeze_di_max, inductor_abs_clamp, progress, initial_state,
         should_continue, closed_loops, live_stream, mmc_arms, on_cache,
         controller_period, resume_from, control_tick, solver, sensitivities,
-        mode_selection, allow_implicit_segments, undriven, recorders, output_rtol))
+        mode_selection, allow_implicit_segments, undriven, recorders, output_rtol,
+        record_currents))
     # ---- LoadedCircuit (YAML) + the run window. ----
     # Above everything else, so every engine sees the same t_end / dt.
     # A YAML whose run settings did not load (no top-level
@@ -3945,7 +4007,7 @@ def _plan_run(
         max_event_iterations, _engine_asked, device_path,
         enable_nonlinear_refresh, max_newton_iterations, tol_newton_dx,
         tol_newton_res, enable_newton_line_search, enable_newton_lm,
-        newton_roundoff_budget, should_continue, _undriven_plan)))
+        newton_roundoff_budget, should_continue, _undriven_plan, record_currents)))
     if _planning.UNIFORM_ENGINE_RULES:   # the release's uniform rules (DECISIONS 26)
         _uniform_checks(engine, store_every, max_event_iterations,
                         max_dt_halvings, on_impulse, integrator)
