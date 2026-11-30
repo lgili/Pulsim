@@ -72,7 +72,15 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   the backward-Euler stage itself). Still open: when the piece is
   too short for the mode (z > −(1 + √2) on it), the next restart step and the
   trapezoidal steps after it overshoot and ring instead (the same buck at
-  dt = 2 ns stores 25.52 V).
+  dt = 2 ns stores 25.52 V). A start-up transient faster than the step (a
+  capacitor charged from 0 V through a diode, τ = dt/10) is sub-stepped when
+  the backward-Euler re-take's own fast error decides the sign it keeps
+  (`result.counters["restart_substeps"]`, at most 2^`max_dt_halvings` pieces
+  per step): the turn-off lands within 6e-4·dt of the truth. Still open: a
+  later step that confirms a real turn-off locates it on single SDIRK trials
+  of the step (early by 0.02–0.04 of its dt at τ = dt/5 – dt/2.5 on the
+  `three_phase_diode_rectifier` start-up), and a turn-off inside stage 1 of a
+  step that starts with the diode off (τ = dt/30) is not judged.
 
 * **Restart rule with branch-form diodes** (`discontinuity_restart=True`):
   an ON branch-form diode whose current stays inside the noise band
