@@ -4758,7 +4758,10 @@ inline SimulationResult run_transient(
             // x0's right limit where the start is an event (an inconsistent start: the
             // algebraic states jump, the model reads the motion from x(t_from+))
             const Vector& x0r = L && L->rl_ok && !L->rl_left && L->rl_x.size() == x.size() ? L->rl_x : band_x0;
-            for (Size q = 0; ok && x.allFinite() && q < rs_bits.size(); ++q) {
+            // without it, x0 must be in stage 1's mode: a window step whose stage 1 flipped a
+            // diode reads that flip's algebraic jump in s1 − s0 as a fast mode (review)
+            const bool x0_ok = (L && L->rl_ok && L->rl_x.size() == x.size()) || rs_bits == rs_bits0;
+            for (Size q = 0; ok && x0_ok && x.allFinite() && q < rs_bits.size(); ++q) {
                 if (rs_bits[q] == rs_bits2[q]) continue;
                 const Real s0 = events::crossing_signal(diodes, q, x0r);
                 const Real s1 = events::crossing_signal(diodes, q, rs_x1);
@@ -4776,11 +4779,13 @@ inline SimulationResult run_transient(
                 rho_of(u, Rb, det);
                 const Real z = -u / kGamma, f = D / det;
                 const Real e_b = (Rb - std::exp(z)) * f;
-                if (std::abs(e_b) < std::abs(sb - e_b) || !(z < rs_sub.z)) continue;
+                const Real tol = events::held_tolerance(diodes, q, rk_x);
+                // a mode inside the signal's noise band is no mode (and has nothing to follow)
+                if (!(std::abs(f) > tol) || std::abs(e_b) < std::abs(sb - e_b) || !(z < rs_sub.z)) continue;
                 rs_sub.want = true;
                 rs_sub.z = z;
                 rs_sub.f = f;
-                rs_sub.tol = events::held_tolerance(diodes, q, rk_x);
+                rs_sub.tol = tol;
             }
             x = rk_x;
             b_extra = rk_b;
@@ -5474,11 +5479,23 @@ inline SimulationResult run_transient(
             const Real n_u = std::min(n_max - (rest ? Real{1} : Real{0}),
                                       std::max(Real{1}, std::ceil(Ze * std::sqrt(c3 / opts.split_snap))));
             const Size n = static_cast<Size>(n_u) + (rest ? 1 : 0);
-            if (!(Ze > Real{0}) || n < 2) {   // nothing to follow: the (sub)step as before
-                lined(lined, rei, a, h, loc, ev);
+            if (!(Ze > Real{0}) || n < 2) {   // nothing to follow: the (sub)step as before (unarmed)
+                rs_sub.in = true;
+                try {
+                    lined(lined, rei, a, h, loc, ev);
+                } catch (...) {
+                    rs_sub.in = false;
+                    throw;
+                }
+                rs_sub.in = false;
                 return;
             }
             const Real hu = (rest ? h * (Ze / Z) : h) / n_u;
+            // shortcut: more than StepLines::kMax = 9 pieces (the usual case: the snap asks for
+            // the ladder's maximum) leaves the step its ends only (lines.ok = false, as the
+            // dt-retry ladder's steps): losses read from the ends, no right-limit row for a
+            // turn-off located in a piece past the ninth; upgrade with a per-piece line store
+            // if a start-up step's loss or event row matters
             StepLines& lines = *L;
             rs_sub.in = true;
             Real ta = a;
