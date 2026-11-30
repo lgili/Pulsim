@@ -192,6 +192,37 @@ def test_three_phase_turn_on_where_the_bound_switches_inside_the_off_interval():
     assert n_checked >= 5
 
 
+
+def test_two_crossings_inside_one_scan_interval_are_found():
+    # DECISIONS F17: v_C a hair (1e-5 V) below the line-line peak E = sqrt(3) VS, no load to
+    # speak of: the envelope max - min exceeds v_C for 2.16 us around its peak at T/12, inside one
+    # 100 us poll interval (dt = 1 ms), both of its crossings of the boundary predicates between
+    # two scan points. The scan alone missed it (no conduction, v_C decays); the bounding pairs'
+    # no-crossing certificate (each pair sum is affine in the state) halves down to it.
+    E, d, rl, cl = np.sqrt(3) * VS, 1e-5, 1e9, 1e-3
+    t_pk = 1 / (12 * F)
+    b = p.CircuitBuilder()
+    for x, ph in zip("abc", PH3):
+        b.add_sine_voltage_source("V" + x, x, "gnd", 0.0, VS, F, ph + np.pi / 2)
+        b.add_diode("Dt" + x, x, "p", g_off=0.0, form="branch", R_on=R_ON)
+        b.add_diode("Db" + x, "n", x, g_off=0.0, form="branch", R_on=R_ON)
+    c0 = (E - d) * np.exp(t_pk / (rl * cl))   # v_C(t_pk) = E - d
+    b.add_capacitor("C", "p", "n", cl, c0)
+    b.add_resistor("R", "p", "n", rl)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=0.004, engine="dsed", dt=1e-3)
+    t = np.asarray(r.times)
+    s = np.asarray(r.switch_states).reshape(len(t), -1)
+    vc = np.asarray(r.v("p")) - np.asarray(r.v("n"))
+    ton = t_pk - np.arccos(1 - d / E) / (2 * np.pi * F)
+    k = int(np.argmin(np.abs(t - ton)))
+    # measured 1.0e-11 s from the closed form (dt = 1e-6: 5.8e-12 s); 1e-8 s is 0.5 % of the width
+    assert abs(t[k] - ton) <= 1e-8
+    assert s[k].sum() == 0 and s[k + 1].sum() == 2
+    # against E - d at the end: +2.8e-7 V with the conduction, -4.0e-7 V when it is missed (decay)
+    assert vc[-1] - (E - d) > 0
+
 def test_recorder_of_the_island_potential_reads_the_centred_samples():
     # The recorders' closed-form segment integrals read the recovery rows, which PIN the island;
     # a probe of an island's potential takes the recorder's line of the (centred) samples instead,

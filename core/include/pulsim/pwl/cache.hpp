@@ -1753,6 +1753,8 @@ public:
                              && pool_.is_branch_form(b) && pool_.diode_params(b).g_off == Real{0};
     }
 
+    [[nodiscard]] bool gauge_islands_enabled() const noexcept { return gauge_islands_; }
+
     /// The gauge islands of `mask` (empty unless enabled).
     [[nodiscard]] const std::vector<GaugeIsland>&
     gauge_islands(const topology::SwitchStateMask& mask) const {

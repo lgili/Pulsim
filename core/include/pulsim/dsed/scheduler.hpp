@@ -522,6 +522,7 @@ public:
         if constexpr (requires { system_.set_max_step(dt_max_); }) {
             system_.set_max_step(dt_max_);
         }
+        if constexpr (requires { system_.gauge_capable(); }) gauge_capable_ = system_.gauge_capable();
         if constexpr (requires { system_.set_horizon(t_end); }) {
             system_.set_horizon(t_end);
         }
@@ -1559,55 +1560,9 @@ private:
                         for (Eigen::Index k = 0; k < scan_zdd_.size(); ++k) scan_azdd_[k] = std::abs(scan_zdd_[k]);
                     }
                 }
-                if (cert == nullptr) return false;
-                const auto n = x0.size();
-                const auto N = cert->V_re.cols();   // n, or n + 2k with sine sources
-                // q: N mode rows, g(0) at the probe's t, and with sine sources the
-                // rows' share read on the oscillator part of V (the source term the
-                // probe at fixed t cannot see: g = v_law - const, slope 1 in v)
-                const auto nq = N > n ? 2 * N + 1 : N + 1;
-                if (N > n && !dio) return false;
-                if (cert->scan_q.size() < preds.size()) {
-                    cert->scan_q.resize(preds.size());
-                    cert->scan_qa.resize(preds.size());
-                }
-                Eigen::VectorXcd& q = cert->scan_q[ip];
-                Vector& qa = cert->scan_qa[ip];
-                if (q.size() != nq) {   // once per mode and predicate
-                    q.resize(nq);
-                    scan_probe_.setZero(n);
-                    const Real g0 = p.value(t0, scan_probe_);
-                    for (Eigen::Index k = 0; k < N; ++k) {
-                        scan_probe_ = cert->V_re.col(k).head(n);
-                        const Real re = p.value(t0, scan_probe_) - g0;
-                        scan_probe_ = cert->V_im.col(k).head(n);
-                        q[k] = {re, p.value(t0, scan_probe_) - g0};
-                    }
-                    q[N] = g0;
-                    result.n_predicate_evals += static_cast<Size>(2 * N + 1);
-                    if (N > n) {
-                        if constexpr (requires { system_.node_pair_osc(Index{}, Index{}); }) {
-                            const auto [a, c] = law_pair_(*dio);
-                            const Vector o = system_.node_pair_osc(a, c);
-                            if (o.size() != N - n) {
-                                q.resize(0);
-                                return false;
-                            }
-                            for (Eigen::Index k = 0; k < N; ++k) {
-                                const std::complex<Real> qo{
-                                    o.dot(cert->V_re.col(k).tail(N - n)),
-                                    o.dot(cert->V_im.col(k).tail(N - n))};
-                                q[N + 1 + k] = qo;
-                                q[k] += qo;
-                            }
-                        } else {
-                            q.resize(0);
-                            return false;
-                        }
-                    }
-                    qa.resize(N);
-                    for (Eigen::Index k = 0; k < N; ++k) qa[k] = std::abs(q[k]);
-                }
+                if (cert == nullptr || !scan_q_build_(*cert, ip, t0, x0.size(), result)) return false;
+                const auto N = cert->V_re.cols();
+                const Vector& qa = cert->scan_qa[ip];
                 scan_aq_.resize(N);
                 for (Eigen::Index k = 0; k < N; ++k) scan_aq_[k] = qa[k] * scan_azdd_[k];
                 aq_ready = true;
@@ -1640,15 +1595,8 @@ private:
             const auto certified = [&](Real a, Real g_a, Real b, Real g_b) {
                 const Real tau = a - t0, d = b - a;
                 Real e = Real{0};
-                for (Eigen::Index k = 0; k < scan_aq_.size(); ++k) {
-                    const std::complex<Real> lam = cert->lambda[k];
-                    const Real re = lam.real();
-                    Real c = d * d / Real{8};
-                    if (re > Real{0}) c *= std::exp(re * d);
-                    const Real r2 = std::norm(lam);
-                    if (re <= Real{0} && r2 > Real{0}) c = std::min(c, Real{2} / r2);
-                    e += (tau > Real{0} ? scan_aq_[k] * std::exp(re * tau) : scan_aq_[k]) * c;
-                }
+                for (Eigen::Index k = 0; k < scan_aq_.size(); ++k)
+                    e += scan_chord_(*cert, k, scan_aq_[k], tau, d);
                 return std::min(std::abs(g_a), std::abs(g_b)) > e;
             };
             Real ta0 = t0;
@@ -1666,6 +1614,19 @@ private:
             // where it leaves the band, g = -s*B.
             const int s = admissible_sign_(p.type);
             Real s0 = Real{-1}, v0 = Real{0};
+            // D10 (DECISIONS F17): a gauge island's boundary diode reads the centred
+            // potential, a min / max over the island's bounds, not affine in the state:
+            // its certificate is per bounding pair (gauge_pairs_clear_)
+            int gside = -2;
+            const auto gside_of = [&]() -> int {
+                if (gside == -2) gside = gauge_capable_ ? gauge_side_(*dio) : -1;
+                return gside;
+            };
+            const auto clear = [&](Real a, Real g_a, Real b, Real g_b) {
+                return gside_of() >= 0
+                    ? gauge_pairs_clear_(*cert, ip, gside, t0, x0, a, b, s, result)
+                    : certified(a, g_a, b, g_b);
+            };
             const auto bound_at = [&](Real tau, const Vector& xx) {
                 if (s0 < Real{0}) {
                     s0 = std::max(signal_scale_(*dio, t0, x0), signal_scale_(*dio, t1, x1));
@@ -1775,7 +1736,7 @@ private:
                            && !(static_cast<int>(ip) == last_fired_index_ && ta == last_fired_t_)) {
                     drift_out(false);
                 } else if (dio && ga * gb > Real{0} && static_cast<Real>(s) * ga > Real{0}
-                           && aq_of() && !certified(ta, ga, tb, gb) && affine()
+                           && aq_of() && !clear(ta, ga, tb, gb) && (gside >= 0 || affine())
                            && std::abs(ga) > bound_at(ta, xa())
                            && std::abs(gb) > bound_at(tb, x_at(k + 1))) {
                     // F-X-5: halve until each piece is certified or holds a significant
@@ -1787,7 +1748,7 @@ private:
                     st[static_cast<std::size_t>(sp++)] = Piece{ta, ga, tb, gb, 0};
                     while (sp > 0 && !root && budget-- > 0) {
                         const Piece v = st[static_cast<std::size_t>(--sp)];
-                        if (v.depth > 0 && certified(v.a, v.ga, v.b, v.gb)) continue;
+                        if (v.depth > 0 && clear(v.a, v.ga, v.b, v.gb)) continue;
                         if (v.depth >= 40 || !(v.b - v.a > t_tol)) continue;
                         const Real m = Real{0.5} * (v.a + v.b);
                         const Real gm = g_at(m);
@@ -3306,6 +3267,129 @@ private:
         return 0;
     }
 
+    /// F-X-5's chord bound of mode k over [a, a + d], tau = a - t0: |q_k z̈_k| = aq.
+    [[nodiscard]] static Real scan_chord_(const ExactLTI& cert, Eigen::Index k, Real aq,
+                                          Real tau, Real d) {
+        const std::complex<Real> lam = cert.lambda[k];
+        const Real re = lam.real();
+        Real c = d * d / Real{8};
+        if (re > Real{0}) c *= std::exp(re * d);
+        const Real r2 = std::norm(lam);
+        if (re <= Real{0} && r2 > Real{0}) c = std::min(c, Real{2} / r2);
+        return (tau > Real{0} ? aq * std::exp(re * tau) : aq) * c;
+    }
+
+    /// D10: the side of a gauge island diode `d` bounds in the current mode:
+    /// 2·island + 1 an upper bound (anode on the island), 2·island a lower one,
+    /// -1 none.
+    [[nodiscard]] int gauge_side_(const SchedulerDiode& d) const {
+        if constexpr (requires { system_.current_gauges(); }) {
+            const auto& gs = system_.current_gauges();
+            for (std::size_t i = 0; i < gs.size(); ++i)
+                for (const auto& b : gs[i].bounds)
+                    if (b.s > 0 ? b.node_in == d.from && b.node_out == d.to
+                                : b.node_in == d.to && b.node_out == d.from)
+                        return 2 * static_cast<int>(i) + (b.s > 0 ? 1 : 0);
+        }
+        return -1;
+    }
+
+    /// D10 (DECISIONS F17): predicate `ip` of a boundary diode on island side `side`
+    /// has no root on [a, b] when, for every opposite bound j of its island, the pair
+    /// sum P = g_ip + g_j (the common mode cancels: affine in the state, rows
+    /// q_ip + q_j) keeps the admissible sign at both ends with min |P| above P's chord
+    /// bound. Then U_ip > L (resp. L_ip < U) throughout and the centred
+    /// g_ip = (U_ip - U)/2 + (U_ip - L)/2 > 0: an interval where every pair of every
+    /// boundary predicate is clear holds no crossing, a double one included.
+    PULSIM_HOOKS_NOINLINE bool gauge_pairs_clear_(const ExactLTI& cert, std::size_t ip, int side,
+                                                  Real t0, const Vector& x0, Real a, Real b,
+                                                  int s, PEDResult<MaskT>& result) {
+        const auto& preds = predictor_.predicates();
+        const auto& p = preds[ip];
+        const auto N = cert.V_re.cols();
+        advance_(t0, x0, a - t0, gauge_xa_);
+        advance_(t0, x0, b - t0, gauge_xb_);
+        const Real pa = p.value(a, gauge_xa_), pb = p.value(b, gauge_xb_);
+        result.n_predicate_evals += 2;
+        const auto& qi = cert.scan_q[ip];
+        bool any = false;
+        for (std::size_t jp = 0; jp < preds.size(); ++jp) {
+            const auto& pj = preds[jp];
+            if (jp == ip || pj.type != p.type) continue;
+            if (pj.required_bit >= 0 && diode_bit_(pj.aux_index) != (pj.required_bit != 0)) continue;
+            const SchedulerDiode* dj = diode_of_(pj.aux_index);
+            if (dj == nullptr || gauge_side_(*dj) != (side ^ 1)) continue;
+            if (!scan_q_build_(cert, jp, t0, x0.size(), result)) return false;
+            const Real Pa = pa + pj.value(a, gauge_xa_), Pb = pb + pj.value(b, gauge_xb_);
+            result.n_predicate_evals += 2;
+            if (!(static_cast<Real>(s) * Pa > Real{0} && static_cast<Real>(s) * Pb > Real{0})) return false;
+            const auto& qj = cert.scan_q[jp];
+            Real e = Real{0};
+            for (Eigen::Index k = 0; k < N; ++k)
+                e += scan_chord_(cert, k, std::abs(qi[k] + qj[k]) * scan_azdd_[k], a - t0, b - a);
+            if (!(std::min(std::abs(Pa), std::abs(Pb)) > e)) return false;
+            any = true;
+        }
+        return any;
+    }
+
+    /// F-X-5: predicate `ip`'s mode rows q (cert.scan_q[ip], |q| in scan_qa), probed once
+    /// per mode and predicate: g's value on each eigenvector at t0 minus g(0). False: none.
+    bool scan_q_build_(const ExactLTI& cert, std::size_t ip, Real t0, Eigen::Index n,
+                       PEDResult<MaskT>& result) {
+        const auto& preds = predictor_.predicates();
+        const auto& p = preds[ip];
+        const SchedulerDiode* dio = admissible_sign_(p.type) != 0 ? diode_of_(p.aux_index) : nullptr;
+        const auto N = cert.V_re.cols();   // n, or n + 2k with sine sources
+        // q: N mode rows, g(0) at the probe's t, and with sine sources the
+        // rows' share read on the oscillator part of V (the source term the
+        // probe at fixed t cannot see: g = v_law - const, slope 1 in v)
+        const auto nq = N > n ? 2 * N + 1 : N + 1;
+        if (N > n && !dio) return false;
+        if (cert.scan_q.size() < preds.size()) {
+            cert.scan_q.resize(preds.size());
+            cert.scan_qa.resize(preds.size());
+        }
+        Eigen::VectorXcd& q = cert.scan_q[ip];
+        Vector& qa = cert.scan_qa[ip];
+        if (q.size() != nq) {   // once per mode and predicate
+            q.resize(nq);
+            scan_probe_.setZero(n);
+            const Real g0 = p.value(t0, scan_probe_);
+            for (Eigen::Index k = 0; k < N; ++k) {
+                scan_probe_ = cert.V_re.col(k).head(n);
+                const Real re = p.value(t0, scan_probe_) - g0;
+                scan_probe_ = cert.V_im.col(k).head(n);
+                q[k] = {re, p.value(t0, scan_probe_) - g0};
+            }
+            q[N] = g0;
+            result.n_predicate_evals += static_cast<Size>(2 * N + 1);
+            if (N > n) {
+                if constexpr (requires { system_.node_pair_osc(Index{}, Index{}); }) {
+                    const auto [a, c] = law_pair_(*dio);
+                    const Vector o = system_.node_pair_osc(a, c);
+                    if (o.size() != N - n) {
+                        q.resize(0);
+                        return false;
+                    }
+                    for (Eigen::Index k = 0; k < N; ++k) {
+                        const std::complex<Real> qo{
+                            o.dot(cert.V_re.col(k).tail(N - n)),
+                            o.dot(cert.V_im.col(k).tail(N - n))};
+                        q[N + 1 + k] = qo;
+                        q[k] += qo;
+                    }
+                } else {
+                    q.resize(0);
+                    return false;
+                }
+            }
+            qa.resize(N);
+            for (Eigen::Index k = 0; k < N; ++k) qa[k] = std::abs(q[k]);
+        }
+        return true;
+    }
+
     /// The node pair a diode's law reads in the system's CURRENT mode: an ideal
     /// (branch-form) diode reads its complementarity variable, the solved current
     /// (its MNA row, against ground) while ON and v_D while OFF; a conductance
@@ -4205,6 +4289,8 @@ private:
     Eigen::VectorXcd scan_z_;     // and z = V⁻¹x there
     Vector scan_probe_;           // the predicate row's probe state
     Vector scan_aq_;              // |q_k z̈_k(0)| of one predicate
+    Vector gauge_xa_, gauge_xb_;  // gauge_pairs_clear_'s states at the interval's ends
+    bool gauge_capable_ = false;  // the system can have a gauge island (D10)
     Vector scan_azdd_;            // |z̈_k(0)| of the step
 };
 
