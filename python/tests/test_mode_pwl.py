@@ -200,6 +200,24 @@ def test_lcp_banded_dcm_buck_equals_the_default():
         assert r1.diagnostics["mode_selection"]["settle_rounds_total"] == 0
 
 
+def test_lcp_hysteresis_half_wave_rectifier_on_pwl():
+    """6.4: V_th = 0.5 V, V_f = 0: the LCP holds the diode OFF inside the band and releases it at
+    V_th (25 releases in 0.04 s at dt = 1e-5); the run equals the default settle's."""
+    def make():
+        b = p.CircuitBuilder()
+        b.add_sine_voltage_source("V", "in", "gnd", 0.0, 10.0, 50.0)
+        b.add_diode("D", "in", "out", GON, GOFF, 0.5)
+        b.add_resistor("R", "out", "gnd", 100.0)
+        b.add_capacitor("C", "out", "gnd", 100e-6)
+        return b
+    r0 = p.simulate(make(), t_end=0.04, engine="pwl", dt=1e-5)
+    r1 = p.simulate(make(), t_end=0.04, engine="pwl", dt=1e-5, mode_selection="lcp")
+    ms = r1.diagnostics["mode_selection"]
+    assert ms["hysteresis_released"] > 0 and ms["inconsistent"] == 0 and ms["errors"] == 0
+    assert ms["settle_rounds_total"] == 0 and ms["mask_cycles"] == 0
+    assert np.max(np.abs(np.asarray(r1.states) - np.asarray(r0.states))) <= 1e-9
+
+
 # The dsed 'lcp' list (task 6.2) on pwl with the event split, at the converters' T/200 and the
 # bridges' 10 us, against trbdf2 rtol 1e-10. On the converters 'lcp' is also bit-identical to the
 # default run (the settle is right there: the survey found no disagreement).

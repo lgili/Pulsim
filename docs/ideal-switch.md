@@ -297,7 +297,22 @@ one step:
   `add_ideal_switch` are supported) and falls back to `"legacy"` otherwise,
   recording the choice and reason in `res.diagnostics["mode_selection_auto"]`.
   (On `trbdf2`, explicit `mode_selection="lcp"` runs; `mode_selection="auto"`
-  currently logs fallback to `"legacy"`.)
+  currently logs fallback to `"legacy"`. Under `"lcp"` on `trbdf2` each event
+  instant is one probe and one complementarity problem: no cascade round flips
+  a bit by sign. A settle by sign runs only as a counted fallback when the
+  selected mode fails its own probe (`inconsistent`) or its solve is singular
+  (`errors`); `settle_rounds_total` counts that fallback's flips and
+  `mask_cycles` the instants where the chatter guard gave up (also under
+  `"shadow"`).)
+- **Gauge convention (`"lcp"`, conductance form).** A node held only by OFF
+  devices has a potential that the leaks alone set, its *gauge*. The selector
+  does not keep a diode ON just to pin such a potential. A diode left ON is
+  released when, without it, its terminal is on an island linked to the rest
+  only by leaks (OFF devices, resistors at or below the largest `g_off`) and
+  the mode without it passes the consistency check. The island's potential is
+  then the one its leak divider sets; with equal `g_off` that is the centre of
+  the interval the OFF diodes allow. Ideal diodes (`g_off = 0`) are not
+  covered yet. `"auto"` resolves to `"lcp"` on `pwl`, so it applies there too.
 - **`mode_selection="shadow"`**: runs the legacy settle untouched and evaluates
   the LCP alongside it (`res.diagnostics["mode_shadow"]`).
 

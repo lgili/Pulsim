@@ -287,6 +287,7 @@ struct ModeSelection {
     int nonunique_modes = 0;  // enumerations that found several modes (fewest flips taken)
     int recoordinated = 0;    // first passes re-posed in OFF coordinates after a failure (F-4-2)
     int rounding_ties = 0;    // gaps above tol_w inside the posed network's rounding: kept tied (F-Z-9)
+    int gauge_released = 0;   // ON ports that only pinned a gauge island, released (F9, task 7.1)
     std::vector<char> tied;   // per port: left OFF as a remaining tie (not decided by any pass)
     std::vector<Real> tie_currents;   // |i| of each port tied at h_e (A)
 };
@@ -305,6 +306,9 @@ public:
     /// Structural passivity of the circuit (D3). False: a secondary ray
     /// proves nothing, the modes are enumerated up to kMaxEnumerated ports.
     bool passive = true;
+    /// F9's gauge release (task 7.1): 'lcp' only; the default's guard and
+    /// 'shadow' decide as before.
+    bool gauge_release = false;
     static constexpr Eigen::Index kMaxEnumerated = 12;
     /// Gaps inside the posed network's rounding stay ties (F-Z-9). False only to
     /// reproduce the pre-fix decision (a test hook).
@@ -397,13 +401,17 @@ public:
     /// three-phase bank behind line inductors lost 11 µs of conduction,
     /// 0.13 V; DECISIONS #24).
     template <class PortFn, class JudgeFn = int (*)(const std::vector<char>&),
-              class HorizonFn = Real (*)(const std::vector<char>&, const std::vector<char>&)>
+              class HorizonFn = Real (*)(const std::vector<char>&, const std::vector<char>&),
+              class GaugeFn = bool (*)(const std::vector<char>&, std::size_t)>
     ModeSelection select(const std::vector<DiodePort>& ports,
                          const std::vector<char>& prev_on, PortFn&& port_at,
                          Real h_e, const CircuitScale& sc,
                          JudgeFn&& judge = [](const std::vector<char>&) { return -1; },
                          HorizonFn&& horizon = [](const std::vector<char>&, const std::vector<char>&) {
                              return std::numeric_limits<Real>::infinity();
+                         },
+                         GaugeFn&& releasable = [](const std::vector<char>&, std::size_t) {
+                             return false;
                          }) {
         const auto k = static_cast<Eigen::Index>(ports.size());
         ModeSelection out;
@@ -558,6 +566,17 @@ public:
             if (st_[ju] >= 0) continue;
             if (pins_on && pin_[ju]) { out.on[ju] = 1; ++out.leak_pins; }
             else { ++out.ties; out.tied[ju] = 1; }
+        }
+        // F9 (task 7.1): a port ON only because it pins a gauge island is
+        // released. `releasable(on, j)` (the caller's topology and judge): j's
+        // release leaves its terminal on an island bounded by leaks alone, so
+        // by KCL j carries their leak current only, and the mode without j is
+        // consistent. Ports in order; each release is judged on the last mode.
+        for (std::size_t j = 0; j < out.on.size(); ++j) {
+            if (!gauge_release || !out.on[j] || !releasable(static_cast<const std::vector<char>&>(out.on), j))
+                continue;
+            out.on[j] = 0;
+            ++out.gauge_released;
         }
         return out;
     }
