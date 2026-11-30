@@ -1486,3 +1486,72 @@ says where the implementation departs from them or what it settled.
       in the proposal nor in the design, and its line reference
       (`__init__.py:2391-2415`) is stale; the task cannot be checked as
       written.
+
+38. **Task 15.1 / event-queue 11.1, the selection service on TR-BDF2
+    (2026-11-30): measured, built as an opt-in, refuted by its own tests,
+    not landed.** Sites (15496086, `solver/trbdf2_transient.hpp`): the
+    initial settle (`mode_site` call after the cascade at `opts.t_start`),
+    the step-boundary gate edge in `tb_begin` (`mask_at(t + h_min/2)`), the
+    diode event of the chatter-safe path in `tb_after` (`mask_at(t)`, up to
+    three times per instant: `chatter_n <= 3`), the diode landing in
+    `tb_after` (`mask_at(t)`) and the gate-edge landing in `tb_instant`
+    (`mask_at(t + h_probe)`); each is an `events::settle` cascade then
+    `mode_site` (which, under 'lcp', poses the LCP unless the cascade's mode
+    is quiet). Exclusive by construction: the diode landing and the gate
+    landing (`!commutated`), the gate landing and the boundary site (the
+    landing sets `gates_decided`). Can meet at one t: a diode landing or
+    diode event, then the boundary site (the landing resets
+    `gates_decided` to `mask_step`); any site, then a diode event at the
+    start of the next attempt (same t). Measured with a temporary trace
+    (every `mode_site` call: t, gates, bits before / after; patch not
+    kept) on the boundary-conduction boost (12 V, 100 µH, D = 0.5,
+    10 µs; output a source at 23.999399535051662 V, bisected on the exact
+    engine so the diode's turn-off is on the gate's turn-on at T; the
+    exact engine: turn-off at 1e-5 exactly), the 6.2 list and the
+    bridges of `test_mode_trbdf2.py`:
+    - default: the boost's coincident instant T runs two cascades (diode
+      landing, then step-boundary), both "diode OFF", in agreement with the
+      exact engine; at 2T the gate landing decides it alone (one cascade).
+      Single-phase floating bridges: 19 instants each with three diode-event
+      cascades, all agreeing (no flip). Other cells: one cascade per instant.
+    - 'lcp': boost 50 Ω and 500 Ω at t = 0: the initial LCP says D1 OFF,
+      then a diode event at the same t poses a second LCP that says ON
+      (180 / 359 commutations against the default's 179 / 358);
+      `bridge1_vf07` at 0.1537 s: diode landing 0000, then a diode event
+      at the same t 0110. Two selections at one instant that disagree.
+    - The coincident boost under both forms matches the exact engine:
+      measured, peak currents within 3.7e-13 A of 0.6 A over 40 periods;
+      the test below asserts only the derived bound (14-16 steps per
+      half period x (atol + rtol 0.6 A), >= 8.4e-5 A), the exact engine's
+      turn-off within 1e-15 s of T, and lcps <= 2 per period (a total,
+      not per instant). The per-instant counts above are from the trace,
+      not asserted. Vout: 60 halvings of [23.99, 24.0] V on the exact
+      engine's first turn-off instant.
+    Built (patch `.scratch/sel/once_per_instant_lcp.patch` of the p4
+    worktree, not committed): under 'lcp' a site at the t and mask of the
+    instant's last selection keeps it (as a quiet site, counted in
+    `cached_sites`), and the diode sites select under the instant's gates
+    `mask_at(t + h_min/2)`. It removed every two-LCP instant of the survey
+    and gave the boost the default's 179 / 358 commutations, but five
+    'lcp' tests failed: the chatter guard gave up (`mask_cycles` 1 on
+    boost 50 / 500) and both single-phase bridges and the hysteresis
+    rectifier failed `_one_lcp`. Mechanism: the second selection at a t is
+    not a duplicate. The first is posed at the tie the instant presents
+    (v_D = 0, i_D = 0: zero IC at t = 0; a bridge leg at its zero
+    crossing), where the position-level LCP has more than one solution and
+    picks one; the next step's crossing test then reads the trajectory's
+    direction and finds the picked mode on its forbidden side at t. Keeping
+    the first answer leaves the step to re-find the crossing until the
+    chatter guard stops it. Deciding once needs the selection to read that
+    direction itself (a derivative-level LCP at a degenerate pose, the
+    lexicographic form), so that its answer is the one the step accepts.
+    Nothing is landed in C++; the boost test
+    (`test_coincident_gate_edge_and_diode_turn_off_agree_with_the_exact_engine`,
+    default and 'lcp') is the oracle for that slice. What remains for 15.1 /
+    11.1: on TR-BDF2 the derivative-level pose, then the instant record
+    above; pwl's twin of the end slot (S5); the exact scheduler (`dsed/*`,
+    another line); 15.2's re-initialisation service (restart-rule code of
+    `run_transient.hpp`, another line). Not measured: whether the default's
+    two cascades at one instant can disagree when the diode landing falls
+    within h_min/2 before the edge (its cascade then reads the pre-edge
+    gates); no circuit here put it there.
