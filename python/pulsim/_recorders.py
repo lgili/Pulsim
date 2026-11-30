@@ -224,13 +224,17 @@ class EventRows:
     * ``'exact'`` — the exact engine's right limit at ``t`` (``t_right == t``);
     * ``'settled'`` — trbdf2's settled post-event state at ``t``, or a step
       that restarted from another state than it committed (a restart-rule
-      line on pwl): the right limit at ``t``;
+      line on pwl), or pwl's right limit at the grid point ``t`` where the
+      mask or a built-in source changed (the state there re-solved under the
+      new mask and the post-jump sources, capacitor voltages and inductor
+      currents held): the right limit at ``t``;
     * ``'within_dt'`` — a bracket: the end of the first step solved under
       the new mask, at ``t_right`` (one step after ``t``; one stored
-      interval for the rows added from the stored masks). The fixed
-      engine without the restart rule never forms ``x(t+)``; this row says
-      where the change happened and the first state that obeys the new
-      mode, not the right limit at ``t``.
+      interval for the rows added from the stored masks). pwl's rows where
+      its right-limit solve does not apply (a nonlinear mode, a
+      ``b_extra_fn``, devices with switching losses, or a solve that did
+      not hold the mode) are brackets: where the change happened and the
+      first state that obeys the new mode, not the right limit at ``t``.
 
     ``sample_index[k]``: the stored sample at ``t[k]`` (-1 when none, e.g.
     ``store_every > 1``). The masks have ``graph.num_switches`` columns, the
@@ -266,16 +270,31 @@ class EventRows:
         return f"EventRows(n={len(self)}, {kinds})"
 
     @classmethod
-    def from_feed(cls, d: dict, w: int, nb: int, result) -> "EventRows":
+    def from_feed(cls, d: dict, w: int, nb: int, result, rl=None) -> "EventRows":
         """The internal recorder's event rows, plus a bracket over each
         stored step whose mask differs from the previous sample's where the
         feed placed no row in it (a restart-rule line through a continuity
-        point: the state does not jump, so the feed sees no event)."""
+        point: the state does not jump, so the feed sees no event).
+        ``rl``: the fixed engine's right limits at grid points (rows t,
+        left state + mask, right state + mask): each replaces the bracket at
+        its t, or is a row of its own (a source jump with no mask change)."""
         left = np.asarray(d["event_left"], dtype=float).reshape(-1, w + nb)
         right = np.asarray(d["event_right"], dtype=float).reshape(-1, w + nb)
         t_ev = np.asarray(d["event_t"], dtype=float)
         t_r = np.asarray(d["event_t_right"], dtype=float)
         kind = np.asarray(d["event_resolution"], dtype=np.intp)
+        rl = None if rl is None else np.asarray(rl, dtype=float)
+        if rl is not None and rl.shape[0]:
+            t_rl = rl[:, 0]
+            keep = ~((kind == 2) & np.isin(t_ev, t_rl))
+            n = w + nb
+            left = np.vstack([left[keep], rl[:, 1:1 + n]])
+            right = np.vstack([right[keep], rl[:, 1 + n:1 + 2 * n]])
+            t_ev = np.concatenate([t_ev[keep], t_rl])
+            t_r = np.concatenate([t_r[keep], t_rl])
+            kind = np.concatenate([kind[keep], np.full(t_rl.size, 1, np.intp)])
+            o = np.argsort(t_ev, kind="stable")
+            left, right, t_ev, t_r, kind = left[o], right[o], t_ev[o], t_r[o], kind[o]
         times = np.asarray(result.times, dtype=float)
         sw = getattr(result, "switch_states", None)
         st = np.asarray(result.states, dtype=float)
@@ -867,6 +886,11 @@ def attach_loop_feed(sim, engine: str) -> None:
         ring = _ring_of(r)
         if ring is not None:
             feed.stream_to(k, ring)
+    if plan.event_rows and engine == "pwl":
+        # task 3.1: the right limit at each event's grid point (the engine
+        # computes it only for this listener); 256 rows reserved, geometric
+        # growth past them, once per event
+        feed.take_right_limits(256)
     feed.arm(engine == "pwl")
     plan.feed = feed
 
@@ -932,7 +956,8 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
         if plan.event_rows:
             res.events = (EventRows.from_result(res, "") if exact else
                           EventRows.from_feed(feed.result(len(recs)),
-                                              *plan.rows_shape, res))
+                                              *plan.rows_shape, res,
+                                              feed.right_limits()))
         res.recorder_feed = {
             "mode": "in-loop", "n_steps": int(feed.n_steps),
             "n_events": int(feed.n_events), "n_jumps": int(feed.n_jumps),

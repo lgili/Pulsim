@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed: `res.events` on `engine='pwl'` holds right limits
+
+- `Recorder(..., event_rows=True)` on the fixed engine without `discontinuity_restart`: each event row is now the right limit at the grid point where the step stamped with the new mask starts (the state re-solved under the new mask and the post-jump sources, capacitor voltages and inductor currents held; resolution `'settled'`, `t_right == t`) instead of a bracket to the end of that step (`'within_dt'`), and a PWM / pulse source edge that changes no mask now has a row. A buck at 100 kHz, dt = 1 us: 20 rows, all `'settled'` (were 20 `'within_dt'`). A gate edge at t_e is reported at the grid point one step before it (the step ending at t_e already runs under the new mask). Nonlinear modes, a `b_extra_fn` and circuits with device losses keep brackets. Nothing is computed, and no stored value changes, when event rows are not requested.
+- `Circuit.value_hash()` includes the declared probes (only when a circuit declares any: every other hash is unchanged); `structure_hash()` does not (probes change no matrix).
+
 ### Added: floating DC rails behind ideal diodes run on the exact engine
 
 - `engine='dsed'`, default `mode_selection`: a mode that leaves nodes with no path to ground behind OFF branch-form diodes with `g_off = 0` (a bridge rectifier's DC side between conduction intervals) used to be refused (`floating_node`). It now runs when those diodes bound the nodes' common potential from both sides: the potential is reported at the centre of the interval in which every such diode stays OFF, and `result.diagnostics['gauge_nodes']` lists the nodes per mode. Islands bounded by switches only, `mode_selection='lcp'` / `'shadow'` on such a mode, and `pwl` / `trbdf2` are still refused by name. No run that worked before changes (add-complementarity-mode-selection D10, DECISIONS F14).

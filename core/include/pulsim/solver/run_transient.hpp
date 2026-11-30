@@ -1075,6 +1075,13 @@ inline SimulationResult run_transient(
         return f;
     }();
     Real event_rl_t = std::numeric_limits<Real>::quiet_NaN();
+    // probes 3.1: the post side the fixed default path's right limit reads
+    // the sources on (a jump inside its step; NaN: event_right_limit's own)
+    Real rl_src_at = std::numeric_limits<Real>::quiet_NaN();
+    std::vector<Real> rlf_hist, rlf_c;
+    std::vector<bool> rlf_bits;
+    Vector rlf_x;
+    topology::SwitchStateMask rlf_m;
     std::vector<CommutationEvent> step_events;      // per-step event scratch
     std::vector<bool> post_event_bits;              // event-split scratch
     std::vector<bool> decided_bits;                 // the split's decided mode
@@ -2036,6 +2043,9 @@ inline SimulationResult run_transient(
         const bool hook_step = hooks != nullptr && hooks->has_step();
         const bool hook_event = hooks != nullptr && hooks->has_event();
         const bool hook_mask = hook_step || hook_event;
+        // probes 3.1: right limits on the default path (right_limit_feed)
+        const bool hook_rl = hook_event && hooks->has_right_limit() && !restart_rule &&
+                             !nl_refresh_effective && !b_extra_fn && lt == nullptr;
         // probes 0b.10: run-invariant flags, not the listener lists, per
         // step; each step starts from the previous one's committed end
         // (x_prev = x, mask_start = its stamp), so every step but the first
@@ -3473,7 +3483,8 @@ inline SimulationResult run_transient(
             // D6: the sources on the post side of the event's last edge,
             // t_from + loc (a split cluster's ev_s); without the split a
             // source edge inside the step is not landed (loc = 0)
-            const Real t_src = t_from + (ev && split && !at_loc ? loc : Real{0});
+            const Real t_src = !std::isnan(rl_src_at) ? rl_src_at
+                               : t_from + (ev && split && !at_loc ? loc : Real{0});
             Real e_src = -1;   // the ε rl_bs holds the sources of
             Real e_last = 0;   // the last solve's ε (refined)
             auto solve_eps = [&](Real e) {
@@ -6710,6 +6721,40 @@ inline SimulationResult run_transient(
             feed_states(t_prev, t);
             hooks->part(P::All);
         };
+        // probes 3.1: the right limit at a grid point where the stamp or a
+        // built-in source changed (the default path: no restart rule), for a
+        // listener that asks. The step [t_prev, t] ran under the new stamp
+        // from x_prev, so the event is taken at t_prev: event_right_limit's
+        // solve (states held at x_prev, the new stamp, the sources on the
+        // post side of a jump inside the step) with its histories put at
+        // x_prev and back. Linear modes with no b_extra_fn / loss part only
+        // (hook_rl); everything it touches is restored. Out of line.
+        auto right_limit_feed = [&](Real t_prev, Real t) PULSIM_STEP_DRIVER {
+            if (!mask_start_known) return;
+            // a jump the read at t sees and the one at t_prev did not; its
+            // post side: its time (t when its snapped time rounds past t)
+            const bool sj = (has_pwm || has_pulse || has_iwave) &&
+                            sources::source_jump_entered(pool, graph, t_prev, t);
+            const Real tj = sj ? std::min(t, sources::next_source_jump_after(pool, graph, t_prev))
+                               : t;
+            if (stamped_mask == mask_start && !sj) return;
+            history.snapshot_into(rlf_hist);
+            history.update_from_state_backward_euler(x_prev, t - t_prev);
+            if (has_diodes) {
+                rlf_bits = rs_bits;
+                diodes.snapshot_on_bits_into(rs_bits);
+            }
+            rl_src_at = sj ? tj : std::numeric_limits<Real>::quiet_NaN();
+            const Size nfb = result.n_right_limit_fallbacks;
+            auto no_rei = [](Real, Real, bool, bool) {};
+            const int ok = event_right_limit(no_rei, t_prev, t - t_prev, Real{0}, true,
+                                             rlf_x, rlf_m, rlf_c);
+            result.n_right_limit_fallbacks = nfb;
+            rl_src_at = std::numeric_limits<Real>::quiet_NaN();
+            history.restore(rlf_hist);
+            if (has_diodes) rs_bits = rlf_bits;
+            if (ok == 1) hooks->right_limit(t_prev, x_prev, mask_start, rlf_x, rlf_m);
+        };
         auto step_record = [&](Size /*k*/) PULSIM_STEP_PHASE {
             const Real t = t_step;
             const Real t_prev = t_prev_step;
@@ -6865,6 +6910,7 @@ inline SimulationResult run_transient(
                 if (hook_event && mask_start_known && !(stamped_mask == mask_start)) {
                     hooks->event(t_prev, x_prev, mask_start, x, stamped_mask);
                 }
+                if (hook_rl) right_limit_feed(t_prev, t);
                 if (hook_step) {
                     const bool lined = L && L->owner == t && L->ok && hooks->takes_lines();
                     if (lined && (!L->empty() || L->rl_start_ok)) [[unlikely]] {

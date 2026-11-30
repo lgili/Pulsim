@@ -257,6 +257,34 @@ public:
         attached_ = true;
     }
 
+    /// Task 3.1: also take the fixed engine's right limits (StepHooks::
+    /// on_right_limit) on the feed's own hooks. Row: t, x_left, mask_left
+    /// bits, x_right, mask_right bits (1 + 2·(w + nb) reals). `cap` rows are
+    /// reserved here; past it the vector grows geometrically in the event
+    /// hook (once per event, never per step).
+    void take_right_limits(Size cap) {
+        rl_rows_.clear();
+        rl_stride_ = 0;
+        rl_n_ = 0;
+        hooks_.on_right_limit([this, cap](Real t, const Vector& xl, const topology::SwitchStateMask& ml,
+                                          const Vector& xr, const topology::SwitchStateMask& mr) {
+            const auto w = static_cast<Size>(xl.size());
+            const Size nb = ml.size();
+            if (rl_stride_ == 0) {
+                rl_stride_ = 1 + 2 * (w + nb);
+                rl_rows_.reserve(cap * rl_stride_);
+            }
+            rl_rows_.push_back(t);
+            for (Size i = 0; i < w; ++i) rl_rows_.push_back(xl[static_cast<Index>(i)]);
+            for (Size b = 0; b < nb; ++b) rl_rows_.push_back(ml.get(b) ? Real{1} : Real{0});
+            for (Size i = 0; i < w; ++i) rl_rows_.push_back(xr[static_cast<Index>(i)]);
+            for (Size b = 0; b < nb; ++b) rl_rows_.push_back(b < mr.size() && mr.get(b) ? Real{1} : Real{0});
+            ++rl_n_;
+        });
+    }
+    [[nodiscard]] const std::vector<Real>& right_limit_rows() const noexcept { return rl_rows_; }
+    [[nodiscard]] Size n_right_limits() const noexcept { return rl_n_; }
+
     /// End of the run (`Keep::Times` rows at the last sample).
     void finish() {
         if (view_of_ != nullptr) view_of_->flush_steps();   // the engines flush at a run's end
@@ -391,6 +419,8 @@ private:
     events::StepHooks* view_of_ = nullptr;
     topology::SwitchStateMask mask_last_, mask_pending_, mask_seed_;
     bool started_ = false, has_pending_ = false, attached_ = false, settled_ = false;
+    std::vector<Real> rl_rows_;   // take_right_limits
+    Size rl_stride_ = 0, rl_n_ = 0;
     bool event_at_last_ = false;  // a settled event row at the last sample
     // on_part's copy of the line's state at a two-part step's start
     Vector part_x_;
