@@ -1029,6 +1029,15 @@ inline SimulationResult run_transient(
         std::vector<Real> h0;
         pwl::StatefulHistories::Snapshot hs0;
     } rs_cut;
+    // A diode sign a restart step cannot judge (substep_judge): armed by restart_lined's
+    // top-level pass only (never inside its own sub-steps: one level), the reading
+    // that sizes the sub-steps (substep_run)
+    struct RsSub {
+        bool arm = false, in = false, want = false;
+        Real z = 0;     // the fast mode's z = λh over the whole (sub)step
+        Real f = 0;     // its amplitude on the judged diode's crossing signal
+        Real tol = 0;   // that signal's noise band (events::held_tolerance)
+    } rs_sub;
     // event_right_limit's pin (Anderson): buffers sized once per run
     Vector rlp_u, rlp_r, rlp_g, rlp_r0, rlp_g0, rlp_sc, rlp_rs, rlp_gam, rlp_ua;
     DenseMatrix rlp_dr, rlp_dg;
@@ -4676,6 +4685,100 @@ inline SimulationResult run_transient(
             }
             return std::sqrt(n[1]) + mf < e_s;   // x_b itself
         };
+        // A: a turn-off the (sub)step cannot judge. SDIRK's stage 2 turned a diode off
+        // and the backward-Euler re-take kept it on (on_to_off, keep_be): the flip is
+        // read as SDIRK's overshoot and backward Euler is kept. That is right only if
+        // backward Euler's own error does not decide the sign it keeps. Readings of the
+        // diode's crossing signal s in stage 1's mode: s0 (x0, or its right limit x(t_from+)
+        // where the start is an event: an inconsistent start's algebraic states jump), s1
+        // (stage 1), s_s (SDIRK's
+        // stage 2 held in that mode, restart_cut_at's trial at h) and s_b (the re-take).
+        // One fast mode f of z = λh, u = −γz, on slow content w = h·ṡ (linear over the
+        // step): s1 − s0 = γw + (a − 1)f, s_s − s1 = (1 − γ)w + (R − a)f, s_s − s_b =
+        // (R − R_b)f (kink_keep_be's model). D = γ(s_s − s1) − (1 − γ)(s1 − s0) = det·f
+        // has no w, so ρ = (s_s − s_b)/D = (R − R_b)/det(u) depends on u alone: it rises
+        // monotonically from −(γ² − γ + ½)/(γ(½ − γ)) = −4.83 (u → 0: a smooth signal,
+        // D and s_s − s_b both O(h²s̈)) to 0 (u → ∞), and is inverted by bisection; then
+        // f = D/det and backward Euler's fast error on s is E_b = (R_b − e^z)f, its margin
+        // m = s_b − E_b. The kept state judged the sign, and hands the next step a state
+        // whose own error does not decide its next sign, only if m keeps its sign with
+        // that error counted on both sides (m ± E_b, B's two-sided rule): |E_b| < |m|.
+        // Else (the start-up: E_b = 0.656 V on m = −0.038 V; at dt/2 the first step keeps
+        // 1.83 V of which 1.72 V is error, which put the turn-off 0.26·dt late in the
+        // step after) the (sub)step is sub-stepped (substep_run). Only for a mode SDIRK overshoots, z < −(1 + √2) (R(z) < 0,
+        // u > 1/√2, the kink test's boundary): the only way SDIRK can flip a diode
+        // backward Euler keeps by more than their O(h²s̈) difference. A smooth signal
+        // reads u → 0, never there (its third-order terms move ρ by O(h·s⃛/s̈)). Leaves
+        // every state as the re-take left it.
+        auto substep_judge = [&](auto& rei, Real t_from, Real h) PULSIM_STEP_DRIVER {
+            constexpr Real c = (Real{1} - kGamma) / kGamma;
+            const Real dt_eq = Real{2} * kGamma * h;
+            rk_x = x;   // the re-take as solved (rs_bits = stage 1's bits: kept)
+            rk_b = b_extra;
+            step::snapshot_into(history, hs, rk_h, rk_hs);
+            rk_lsb = last_solved_bits;
+            const auto stamped_k = stamped_mask;
+            const Size iters_k = iters;
+            const bool flipped_k = flipped, cycle_k = mask_cycle;
+            step::restore(history, hs, rs_hist, rs_hs);
+            diodes.restore_on_bits(rs_bits);
+            x = rs_x1;
+            history.extrapolate_previous(x, c);
+            hs.extrapolate_previous(x, c);
+            bool ok = true;
+            try {
+                accumulate_b_extra(t_from + h, dt_eq, true);
+                rei(t_from + h, dt_eq, true, true);
+            } catch (const pwl::NewtonRoundoffBudgetExceeded&) {
+                throw;
+            } catch (const std::runtime_error&) {
+                ok = false;
+            }
+            auto rho_of = [](Real u, Real& Rb, Real& det) {
+                const Real a = Real{1} / (Real{1} + u);
+                const Real R = (Real{1} - std::sqrt(Real{2}) * u) * a * a;
+                Rb = a / (Real{1} + (Real{1} + std::sqrt(Real{2})) * u);
+                det = kGamma * (R - a) - (Real{1} - kGamma) * (a - Real{1});
+                return (R - Rb) / det;
+            };
+            Real Rb = 0, det = 0;
+            const Real rho_stiff = rho_of(Real{1} / std::sqrt(Real{2}), Rb, det);
+            // x0's right limit where the start is an event (an inconsistent start: the
+            // algebraic states jump, the model reads the motion from x(t_from+))
+            const Vector& x0r = L && L->rl_ok && !L->rl_left && L->rl_x.size() == x.size() ? L->rl_x : band_x0;
+            for (Size q = 0; ok && x.allFinite() && q < rs_bits.size(); ++q) {
+                if (rs_bits[q] == rs_bits2[q]) continue;
+                const Real s0 = events::crossing_signal(diodes, q, x0r);
+                const Real s1 = events::crossing_signal(diodes, q, rs_x1);
+                const Real ss = events::crossing_signal(diodes, q, x);
+                const Real sb = events::crossing_signal(diodes, q, rk_x);
+                const Real D = kGamma * (ss - s1) - (Real{1} - kGamma) * (s1 - s0);
+                const Real rho = (ss - sb) / D;
+                if (!(rho > rho_stiff && rho < Real{0})) continue;
+                Real lo = Real{1} / std::sqrt(Real{2}), hi = Real{1e12};
+                for (int it = 0; it < 100 && hi > lo * (Real{1} + Real{1e-12}); ++it) {
+                    const Real m = std::sqrt(lo * hi);
+                    (rho_of(m, Rb, det) < rho ? lo : hi) = m;
+                }
+                const Real u = std::sqrt(lo * hi);
+                rho_of(u, Rb, det);
+                const Real z = -u / kGamma, f = D / det;
+                const Real e_b = (Rb - std::exp(z)) * f;
+                if (std::abs(e_b) < std::abs(sb - e_b) || !(z < rs_sub.z)) continue;
+                rs_sub.want = true;
+                rs_sub.z = z;
+                rs_sub.f = f;
+                rs_sub.tol = events::held_tolerance(diodes, q, rk_x);
+            }
+            x = rk_x;
+            b_extra = rk_b;
+            step::restore(history, hs, rk_h, rk_hs);
+            last_solved_bits = rk_lsb;
+            stamped_mask = stamped_k;
+            iters = iters_k;
+            flipped = flipped_k;
+            mask_cycle = cycle_k;
+        };
         auto run_restart = [&](auto& run_event_iteration, Real t_from, Real h, Real loc, bool ev) {
             const Real h_s = kGamma * h;
             const Real dt_eq = Real{2} * h_s;
@@ -4948,6 +5051,10 @@ inline SimulationResult run_transient(
                 } catch (const std::runtime_error&) {
                     ++result.stage2_retry_failures;
                     be_ok = false;
+                }
+                // A: the re-take's keep may itself be its error (restart_lined sub-steps)
+                if (on_to_off && keep_be && rs_sub.arm && !impulsive && !ip_jump && !ln_pre && !sx.on) [[unlikely]] {
+                    substep_judge(run_event_iteration, t_from, h);
                 }
                 // a real turn-off inside stage 2: located, the caller
                 // (restart_lined) cuts the step there; the state below
@@ -5332,7 +5439,56 @@ inline SimulationResult run_transient(
             if (skipped) kept();   // the event's own diode is moved: still returns true
             return true;
         };
-        auto restart_lined = [&](auto& run_event_iteration, Real a, Real h, Real loc, bool ev) {
+        // A (substep_judge): the (sub)step [a, a + h] again as sub-steps, each a piece of
+        // restart_lined (armed: a crossing inside one is located and cut there, as in
+        // split_step's pieces), committed in between. Sized from the reading: SDIRK's
+        // error on the mode per sub-step of z_s is ln R(z_s) − z_s = c₃z_s³ + O(z_s⁴),
+        // c₃ = ((1 − 2γ)³ + 2γ³)/3 = 0.0404 (order 2), so over a span Z = |z|·span/h the
+        // mode's computed amplitude is off by c₃·Z·z_s² in the log; that moves the
+        // crossing it decides by τ·c₃·Z·z_s² <= c₃·h·z_s², inside the split's snap for
+        // z_s <= √(split_snap/c₃). The mode is followed while it can still matter: over
+        // Z = min(|z|, ln(|f|/tol)) (below the signal's noise band after that), the
+        // rest one piece. Bounded by the dt-retry ladder's own maximum, 2^max_dt_halvings
+        // pieces per (sub)step (z_s grows to Z/(that − 1) where the snap would need
+        // more); the extra pieces are counted in restart_substeps.
+        auto substep_run = [&](auto& lined, auto& rei, Real a, Real h, Real loc, bool ev) PULSIM_STEP_DRIVER {
+            constexpr Real g2 = Real{1} - Real{2} * kGamma;
+            constexpr Real c3 = (g2 * g2 * g2 + Real{2} * kGamma * kGamma * kGamma) / Real{3};
+            const Real n_max =
+                static_cast<Real>(step::HalvingLadder::n_sub(step::HalvingLadder::cap(opts.max_dt_halvings)));
+            const Real Z = std::abs(rs_sub.z);
+            const Real Ze = std::min(Z, std::log(std::abs(rs_sub.f) / rs_sub.tol));
+            const bool rest = Ze < Z;
+            const Real n_u = std::min(n_max - (rest ? Real{1} : Real{0}),
+                                      std::max(Real{1}, std::ceil(Ze * std::sqrt(c3 / opts.split_snap))));
+            const Size n = static_cast<Size>(n_u) + (rest ? 1 : 0);
+            if (!(Ze > Real{0}) || n < 2) {   // nothing to follow: the (sub)step as before
+                lined(lined, rei, a, h, loc, ev);
+                return;
+            }
+            const Real hu = (rest ? h * (Ze / Z) : h) / n_u;
+            StepLines& lines = *L;
+            rs_sub.in = true;
+            Real ta = a;
+            try {
+                for (Size k = 0; k < n; ++k) {
+                    const bool last = k + 1 == n;
+                    const Real hk = last ? (a + h) - ta : hu;
+                    const Size j0 = lines.n;
+                    lined(lined, rei, ta, hk, k == 0 ? loc : kGamma * hk, k == 0 && ev);
+                    // a sub-step's start is quadrature only, no event row
+                    if (k > 0 && j0 < lines.n && j0 < StepLines::kMax && lines.t[j0] == ta) lines.held[j0] = true;
+                    if (!last) commit_backward_euler(be_commit_h);
+                    ta += hk;
+                }
+            } catch (...) {
+                rs_sub.in = false;
+                throw;
+            }
+            rs_sub.in = false;
+            result.restart_substeps += n - 1;
+        };
+        auto restart_lined = [&](auto& self, auto& run_event_iteration, Real a, Real h, Real loc, bool ev) {
             // the split also cuts at a ramp's end (consistent_start), diodes or not. A
             // ramp ends inside a piece only at a jump of a state's rate there: a device's
             // mode (a PWL diode, a Newton device's region), a b_extra_fn's step, or a
@@ -5373,14 +5529,20 @@ inline SimulationResult run_transient(
             const Size n0 = lines.n;
             const bool eo0 = lines.end_own, st0 = lines.start, ok0 = lines.ok;
             const bool rso0 = lines.rl_start_ok, rsj0 = lines.rl_start_jump;
+            const Size bek0 = result.stage2_be_kept;
+            rs_sub.want = false;
+            rs_sub.z = 0;
+            rs_sub.arm = split && !rs_sub.in && opts.max_dt_halvings > 0;
             try {
                 restart_lined_once(run_event_iteration, a, h, loc, ev);
             } catch (...) {
                 rs_cut.arm = false;   // the dt-retry ladder calls run_restart unarmed
+                rs_sub.arm = false;
                 throw;
             }
             rs_cut.arm = false;
-            if (std::isnan(rs_cut.t)) return;
+            rs_sub.arm = false;
+            if (std::isnan(rs_cut.t) && !rs_sub.want) return;
             const Real td = rs_cut.t;
             const auto post = rs_cut.bits;
             const bool vf0 = rs_cut.vf0;
@@ -5420,6 +5582,11 @@ inline SimulationResult run_transient(
                 lines.rl_start_jump = rsj0;
             };
             restore0();
+            if (rs_sub.want) [[unlikely]] {   // A: sub-stepped instead (no cut, no kept re-take)
+                result.stage2_be_kept = bek0;
+                substep_run(self, run_event_iteration, a, h, loc, ev);
+                return;
+            }
             rs_cut.piece1 = true;
             try {
                 restart_lined_once(run_event_iteration, a, td - a, loc, ev);
@@ -5936,7 +6103,7 @@ inline SimulationResult run_transient(
                             if (be) {
                                 // a scheduled event (merged within snap) or the step's
                                 // trigger: time events; a window step: not located
-                                restart_lined(run_event_iteration, a, h,
+                                restart_lined(restart_lined, run_event_iteration, a, h,
                                             i > 0 ? ev_s[i - 1] - ev_t[i - 1]
                                             : rs_trig_t == t_prev ? rs_trig_loc
                                             : anchor_t == t_prev  ? Real{0}
@@ -6068,7 +6235,7 @@ inline SimulationResult run_transient(
                                         if (split && rl_loc.pure && rl_loc.off) {
                                             rl_loc.moved = move_to_crossing(x, x_first, b - a, diodes_snap, post_event_bits, a);
                                         }
-                                        restart_lined(run_event_iteration, a, h, snap, true);   // crossing within snap of a
+                                        restart_lined(restart_lined, run_event_iteration, a, h, snap, true);   // crossing within snap of a
                                     } else if (b - t_d < snap) {
                                         x = x_first;
                                         stamped_mask = mask_first;
@@ -6103,7 +6270,7 @@ inline SimulationResult run_transient(
                                         }
                                         diodes.restore_on_bits(post_event_bits);
                                         h = b - t_d;
-                                        restart_lined(run_event_iteration, t_d, h, snap, true);   // located to snap
+                                        restart_lined(restart_lined, run_event_iteration, t_d, h, snap, true);   // located to snap
                                         be = true;
                                         any_split = true;
                                     }
@@ -6173,7 +6340,7 @@ inline SimulationResult run_transient(
                     }
                 }
                 if (restart) {
-                    restart_lined(run_event_iteration, t_prev, opts.dt,
+                    restart_lined(restart_lined, run_event_iteration, t_prev, opts.dt,
                                 rs_trig_t == t_prev ? rs_trig_loc : kGamma * opts.dt,
                                 rs_trig_t == t_prev && rs_trig_ev);
                     committed_be = true;

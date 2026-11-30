@@ -3688,6 +3688,7 @@ void init_module(py::module_& m) {
                 d["stage2_be_kept"] = r.stage2_be_kept;
                 d["stage2_retry_failures"] = r.stage2_retry_failures;
                 d["restart_monotone_pieces"] = r.restart_monotone_pieces;
+                d["restart_substeps"] = r.restart_substeps;
                 d["unlocated_gate_steps"] = r.unlocated_gate_steps;
                 d["split_event_overflows"] = r.split_event_overflows;
                 d["n_gate_events"] = r.n_gate_events;
