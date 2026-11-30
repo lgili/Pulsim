@@ -2431,8 +2431,8 @@ def device_loss_summary(
             stats = _conduction_stats(
                 _branch_v(states_w, nodes), 1.0 / R, times_w,
                 _branch_v(states_s_w, nodes),
-                i=_probes.law_current(builder, name, states_w, times_w),
-                i_start=_probes.law_current(builder, name, states_s_w, times_w))
+                i=_probes.law_current(builder, name, bid, states_w, times_w),
+                i_start=_probes.law_current(builder, name, bid, states_s_w, times_w))
             if name and name in magnetic_resistances:
                 # add-permeance-magnetic-domain: F = R_m*dPhi/dt, so the
                 # "current" statistics are the flux rate [V] and P_avg is
@@ -2779,8 +2779,8 @@ def device_loss_summary(
                 closed_s = np.asarray(masks_s[:, sw_bit], dtype=bool)
             v_SW_s = _branch_v(states_s, nodes)
             # Whole run (edges are read on it) ...
-            i_SW = _probes.law_current(builder, name, states, times, closed)
-            i_SW_s = _probes.law_current(builder, name, states_s, times, closed_s)
+            i_SW = _probes.law_current(builder, name, bid, states, times, closed)
+            i_SW_s = _probes.law_current(builder, name, bid, states_s, times, closed_s)
             # ... and the window (every average, integral and peak).
             g_SW = np.where(closed, g_on, g_off)
             g_SW_s = np.where(closed_s, g_on, g_off)

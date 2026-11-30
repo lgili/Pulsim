@@ -403,7 +403,7 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
                 if states_s is not states:
                     tr.i_branch_start = np.asarray(states_s[:, col], dtype=float)
             elif c_s is not None:
-                tr.i_law_start = law_current(builder, name, states_s, times, c_s)
+                tr.i_law_start = law_current(builder, name, bid, states_s, times, c_s)
         else:
             reason = why if rec is None else (
                 "its mask bit could not be resolved from the builder")
@@ -433,7 +433,7 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
                 f"reported current, duty and loss there may be wrong. "
                 f"To get the record, {_views.record_advice(result)}")
         if tr.i_branch is None:
-            tr.i_law = law_current(builder, name, states, times, tr.closed)
+            tr.i_law = law_current(builder, name, bid, states, times, tr.closed)
         # The kernel's own rule, checked against what it stamped. Not a
         # reporting problem — the current above is what the solver
         # carried — but a held-across-the-threshold state means the

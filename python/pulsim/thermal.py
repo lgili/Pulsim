@@ -964,8 +964,8 @@ def device_thermal_summary(
             v_R_s = (_views.node_voltage_trace(states_s, int(from_id))
                      - _views.node_voltage_trace(states_s, int(to_id)))
             # the kernel's current (probes 10.2); power = v·i
-            P_cond_t = v_R * _probes.law_current(builder, name, states, times)
-            P_start_t = v_R_s * _probes.law_current(builder, name, states_s, times)
+            P_cond_t = v_R * _probes.law_current(builder, name, bid, states, times)
+            P_start_t = v_R_s * _probes.law_current(builder, name, bid, states_s, times)
         elif kind == "inductor":
             # Ideal inductor — conduction loss is zero. Any thermal
             # rise comes from P_core_avg above.
@@ -1029,8 +1029,8 @@ def device_thermal_summary(
                 closed_s = np.asarray(masks_s[:, sidx], dtype=bool)
             v_SW_s = (_views.node_voltage_trace(states_s, int(from_id))
                       - _views.node_voltage_trace(states_s, int(to_id)))
-            i_SW = _probes.law_current(builder, name, states, times, closed)
-            i_SW_s = _probes.law_current(builder, name, states_s, times, closed_s)
+            i_SW = _probes.law_current(builder, name, bid, states, times, closed)
+            i_SW_s = _probes.law_current(builder, name, bid, states_s, times, closed_s)
             c_spec = cond_by_bid.get(bid)
             if c_spec is not None:
                 P_cond_t = _losses._conduction_power_offset_slope(i_SW, c_spec)
