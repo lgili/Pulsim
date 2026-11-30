@@ -18,3 +18,11 @@
    ((E, θ) and (−E, θ+π) give the same ê); it now adds π when its PLL
    frequency is negative (no change at positive frequency). Added the
    opt-in `compensate_lpf_lag` (default False: outputs unchanged).
+
+3. **IM sensorless showcase: hand-over below the lowest plateau
+   (2026-11-30).** Task 2.4 asks the MRAS from 10 % rated, so the I-f
+   start hands over at 5 % ± 1 % rated (a comparator with a 2 % band),
+   not at 10 %. The leaky integrator's phase advance made the estimate
+   3.7 % rated off at 10 % under load; the new opt-in
+   `filter_adaptive_model` filters the adaptive flux alike and gives
+   0.30 %. Default left False so existing outputs do not move.

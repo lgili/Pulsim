@@ -175,6 +175,22 @@ SCRIPTS = {
         (r"on " + F + r" % with \|ω\| > 10 %", below(0.1)),
         (r"non-finite samples: " + F, near(0.0, 0.5)),
     ],
+    # sensorless IM IFOC (flux MRAS), 10-100 % rated under a 50 % load
+    "run_im_ifoc_sensorless_mras.py": [
+        # motor-observers spec: |ω̂ − ω| < 2 % rated from 10 % to 100 %
+        (r"settled plateaus 10-100 %: max " + F + " % rated", below(2.0)),
+        (r"speed-estimate error, every sensorless sample: max " + F, below(2.0)),
+        # field orientation: cos(err) >= 0.95 keeps 95 % of torque per amp
+        (r"flux-angle error, every sensorless sample: max " + F, below(18.2)),
+        # motor-observers spec (start-up): the switch-over moves the
+        # torque by less than 50 % rated and the speed reaches ω* within
+        # 200 ms (here: within 1 % rated)
+        (r"from the I-f torque " + F, below(50.0)),
+        (r"1 % rated of ω\* " + F + " ms", below(200.0)),
+        # the machine's torque (flux nodes) against T_load + J·dω/dt;
+        # 1 % covers the slope fit of a settling speed
+        (r"ratio " + F, near(1.0, 0.01)),
+    ],
     "run_im_sensorless_mras.py": [(r"error .*\(" + F + r"%\)", near(0.0, 2.0))],
     "run_im_vf_open_loop.py": [(r"ω_final\s+= " + F, near(157.08, 0.1))],
     "run_foc_motor_drive.py": [(r"i_q = " + F, near(5.0, 0.05))],

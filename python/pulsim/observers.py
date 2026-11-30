@@ -294,6 +294,15 @@ class FluxMRASObserver:
     drift while passing the fundamental. Default 5 rad/s ≈ 0.8 Hz,
     well below 50/60 Hz mains. Set to 0 to disable (pure
     integrator)."""
+    filter_adaptive_model: bool = False
+    """Pass the adaptive-model flux through the same filter the leaky
+    integrator puts on the reference model, ``s/(s + ω_hp)``, before
+    the comparison (both models filtered alike). The leaky
+    integrator alone advances ψ_ref by ``atan(ω_hp/ω_e)`` (7.7° at
+    ω_e = 37 rad/s, 5 rad/s cut-off), which the adaptation turns into a
+    speed error at low stator frequency; with the same filter on both
+    sides that phase cancels at every frequency. Default False keeps
+    the original comparison."""
     Kp_mras: float = 50.0
     """MRAS proportional gain — drives the cross-product error to
     zero. Higher = faster lock, but risk of oscillation."""
@@ -333,12 +342,15 @@ class FluxMRASObserver:
     psi_r_beta_adj:  float = field(default=0.0, init=False, repr=False)
     omega_hat:       float = field(default=0.0, init=False, repr=False)
     _mras_integ:     float = field(default=0.0, init=False, repr=False)
+    _psi_f_alpha:    float = field(default=0.0, init=False, repr=False)
+    _psi_f_beta:     float = field(default=0.0, init=False, repr=False)
     _i_alpha_prev:   float = field(default=0.0, init=False, repr=False)
     _i_beta_prev:    float = field(default=0.0, init=False, repr=False)
 
     @classmethod
     def from_motor(cls, motor, *, Kp_mras: float = 50.0,
-                       Ki_mras: float = 1e3) -> "FluxMRASObserver":
+                       Ki_mras: float = 1e3,
+                       **kwargs) -> "FluxMRASObserver":
         """Convenience constructor — pulls Rs / Ls / Lr / Lm / **Rr**
         from an existing :class:`pulsim.InductionMotor` handle. This
         keeps the observer's rotor time constant in lock-step with
@@ -351,6 +363,7 @@ class FluxMRASObserver:
             Rr=motor.R_r_ohm,
             Kp_mras=Kp_mras,
             Ki_mras=Ki_mras,
+            **kwargs,
         )
 
     def reset(self) -> None:
@@ -360,6 +373,8 @@ class FluxMRASObserver:
         self.psi_r_beta_adj = 0.0
         self.omega_hat = 0.0
         self._mras_integ = 0.0
+        self._psi_f_alpha = 0.0
+        self._psi_f_beta = 0.0
         self._i_alpha_prev = 0.0
         self._i_beta_prev = 0.0
 
@@ -411,21 +426,28 @@ class FluxMRASObserver:
                      + self.omega_hat * self.psi_r_alpha_adj)
         self.psi_r_alpha_adj += dpsi_a * dt
         self.psi_r_beta_adj  += dpsi_b * dt
+        # the reference model's filter, applied to the adaptive flux:
+        # same update as ψ_ref with dψ_adj/dt in place of (Lr/Lm)·e
+        self._psi_f_alpha += (dpsi_a - leak * self._psi_f_alpha) * dt
+        self._psi_f_beta  += (dpsi_b - leak * self._psi_f_beta) * dt
+        if self.filter_adaptive_model:
+            adj_a, adj_b = self._psi_f_alpha, self._psi_f_beta
+        else:
+            adj_a, adj_b = self.psi_r_alpha_adj, self.psi_r_beta_adj
 
         # ---- Adaptation loop -------------------------------------------
         # Schauder cross-product error: ε = ψ̂ × ψ (z-component).
         # With ψ̂ = adaptive, ψ = reference, the PI controller on
         # ε drives ω̂ to the value that aligns ψ̂ with ψ.
-        eps_raw = (self.psi_r_beta_ref  * self.psi_r_alpha_adj
-                      - self.psi_r_alpha_ref * self.psi_r_beta_adj)
+        eps_raw = (self.psi_r_beta_ref * adj_a
+                      - self.psi_r_alpha_ref * adj_b)
         if self.normalise_eps:
             # ε / (|ψ_ref|·|ψ_adj|) = sin(angle error). Pure angle
             # signal — survives the bootstrap regime where |ψ_adj|
             # is small.
             psi_ref_mag = math.sqrt(self.psi_r_alpha_ref ** 2
                                             + self.psi_r_beta_ref ** 2)
-            psi_adj_mag = math.sqrt(self.psi_r_alpha_adj ** 2
-                                            + self.psi_r_beta_adj ** 2)
+            psi_adj_mag = math.sqrt(adj_a ** 2 + adj_b ** 2)
             if (psi_ref_mag > self.eps_norm_floor and
                 psi_adj_mag > self.eps_norm_floor):
                 eps = eps_raw / (psi_ref_mag * psi_adj_mag)

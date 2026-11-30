@@ -16,7 +16,12 @@
 - [x] 2.1 Add `FluxMRASObserver` to the same observers module. Voltage-model + current-model rotor-flux estimators, error-driven speed adaptation loop.
 - [x] 2.2 Configurable Lyapunov-derived adaptation gains (`Kp_mras`, `Ki_mras`).
 - [x] 2.3 Block-interface conformance + `reset()`. Convenience constructor `FluxMRASObserver.from_motor(motor, ...)` pulls Rs / Ls / Lr / Lm from an existing `InductionMotor` handle.
-- [ ] 2.4 Functional MRAS test covering 10 %–100 % rated speed — deferred; needs the closed-loop IM-IFOC chain (task 3.2) to drive the motor at a controllable speed setpoint.
+- [x] 2.4 Functional MRAS test covering 10 %–100 % rated speed — deferred; needs the closed-loop IM-IFOC chain (task 3.2) to drive the motor at a controllable speed setpoint.
+  (Done 2026-11-30: `run_im_ifoc_sensorless_mras.py` holds plateaus at
+  10/25/50/75/100 % rated under a 50 % load; `test_examples_claims.py`
+  checks |ω̂ − ω| < 2 % rated on every plateau and on every sensorless
+  sample (measured 0.834 %). Needed the opt-in `filter_adaptive_model`
+  (3.7 % at 10 % without it); `test_mras_matched_filter_removes_low_frequency_bias`.)
 
 ## 3. Showcase examples — in scope for the coming release (decided 2026-11-29, DECISIONS 1; was "deferred to v1.5.0 final")
 
@@ -26,15 +31,21 @@
   block is that supervisor. Start-up assumes the rotor parked at
   θ_e = 0. Its claims are properties in `test_examples_claims.py`. The
   SMO locked 180° off at negative speed; fixed, `test_smo_locks_at_negative_speed`.)
-- [ ] 3.2 `examples/scripts/run_im_ifoc_sensorless_mras.py` — IM-IFOC sensorless using MRAS for slip-frequency estimation.
-  (Reconciled 2026-11: examples/scripts/run_im_sensorless_mras.py
-  exists and calls itself PARTIAL: V/f-driven, not IFOC.)
+- [x] 3.2 `examples/scripts/run_im_ifoc_sensorless_mras.py` — IM-IFOC sensorless using MRAS for slip-frequency estimation.
+  (Done 2026-11-30, DECISIONS 3: the MRAS speed replaces the encoder, the
+  slip comes from the current model, field frequency = ω̂_r + ω_sl;
+  built-in blocks only (the MRAS is the library block); I-f start,
+  hand-over at 5 % ± 1 % rated.)
 
 ## 4. Documentation — deferred to v1.5.0 final
 
 - [x] 4.1 `docs/v2/motors-sensorless.md` covering SMO and MRAS algorithms, equations, default-gain derivation, failure-mode discussion.
   (Reconciled 2026-11: docs/motors-sensorless.md.)
-- [ ] 4.2 Cross-link from existing motors index page.
+- [x] 4.2 Cross-link from existing motors index page.
+  (Done 2026-11-30: there is no separate motors index; the motors page
+  `docs/motors-induction.md` links it ("See also") and `docs/index.md`
+  now does; `docs/motors-sensorless.md` documents both showcases and the
+  low-speed limits.)
 
 ## 5. Python API surface
 

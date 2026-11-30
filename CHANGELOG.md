@@ -6,6 +6,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added: sensorless closed-loop motor showcases; two observer fixes
+
+- `examples/scripts/run_pmsm_foc_sensorless_smo.py`: PMSM FOC on the
+  `SlidingModeObserver` angle (I-f start-up and an I-f window below 10 %
+  rated, a load step, a +25 % → −25 % reversal).
+  `examples/scripts/run_im_ifoc_sensorless_mras.py`: IM indirect FOC on
+  the `FluxMRASObserver` speed, 10–100 % rated under a 50 % load. Their
+  claims are checked as properties in `test_examples_claims.py`.
+- `SlidingModeObserver`: the angle output was 180° off at negative speed
+  (the back-EMF changes sign with the speed); it now adds π when the PLL
+  frequency is negative. Outputs at positive frequency are unchanged.
+  New opt-in `compensate_lpf_lag` (default False: unchanged).
+- `FluxMRASObserver`: new opt-in `filter_adaptive_model` (default False:
+  unchanged) puts the reference model's leaky-integrator filter on the
+  adaptive flux too; at 10 % speed the showcase's estimate error goes
+  from 3.7 % to 0.30 % rated. `from_motor` passes extra keywords on.
+- `pulsim.catalog()` lists both observers.
+
 ### Changed: the IM indirect-FOC example is a `MixedDomainBlockChain` with a torque step
 
 - `examples/scripts/run_im_ifoc_closed_loop.py` (add-induction-motor-squirrel-cage 4.3): the controller is now a `MixedDomainBlockChain` of kernel blocks (the encoder is the one Python block), and the run magnetises the machine at i_d = 8 A for 400 ms, then steps i_q 0 → 6 A (it used a V/f bootstrap and a hand-written Python controller, with no torque step). New readings: the T_em 10–90 % rise is 3.05 ms (3.50 ms for a first-order loop at the 100 Hz current bandwidth; the decoupling feeds the commanded slip forward at once), |ψ_r| at the step 0.695 Wb. Moved, because the operating point moved (ω_m 94.6 → 57.2 rad/s at the end of the run): steady T_em 11.685 → 11.659 Nm (textbook 11.607 Nm; the one-step-late observer EMF error scales with speed). i_d / i_q unchanged (8.000 / 6.000 A). No library code changed.

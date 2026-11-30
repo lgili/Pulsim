@@ -99,6 +99,40 @@ omega_hat, psi_alpha_adj, psi_beta_adj = mras.update(
 )
 ```
 
+## Closed-loop showcases
+
+Both run a `MixedDomainBlockChain` of built-in blocks around an MNA-native
+machine fed by ideal voltage sources (no PWM); the controller reads only
+shunt drops and terminal voltages. Their printed claims are checked by
+`python/tests/test_examples_claims.py` (`PULSIM_RUN_EXAMPLES=1`).
+
+**`examples/scripts/run_pmsm_foc_sensorless_smo.py`** — PMSM FOC with the
+SMO angle in the Park transforms: start-up, a 50 % load step, a
++25 % → −25 % reversal. Below 10 % rated the drive runs I-f (a 5 A
+current vector turned at the reference) and hands over to the SMO above,
+bumpless both ways; a small script block (the supervisor) holds that
+rule. Measured: angle error ≤ 4.51° on every sensorless sample (≤ 0.61°
+from 10 ms after a hand-over); the SMO's angle error exceeds 18.2° only
+at |ω| ≤ 7.5 % rated, inside the I-f window. The start assumes the rotor
+parked at θ_e = 0; from θ_e = 160° the I-f start fails (measured).
+
+**`examples/scripts/run_im_ifoc_sensorless_mras.py`** — IM indirect FOC
+with the MRAS speed in place of the encoder (the slip still comes from
+the current model), an I-f start, a hand-over at 5 % ± 1 % rated (below
+the lowest plateau), a 50 % load, plateaus at 10/25/50/75/100 % rated.
+Measured: speed-estimate error ≤ 0.834 % rated on every sensorless
+sample; rotor-flux angle within 9.41° of the commanded d axis.
+
+## Low speed: what the observers cannot do
+
+Both read the back-EMF, which is zero at standstill: no setting fixes
+that. Measured limits and the rule each showcase uses:
+
+| | lost below | showcase rule |
+|---|---|---|
+| SMO (PMSM) | angle error > 18.2° at \|ω\| ≤ 7.5 % rated | I-f below 10 % rated |
+| MRAS (IM) | not measured: in the unloaded I-f start (0–6 %) it reads within 0.47 % rated, unused | I-f below 5 % ± 1 % rated |
+
 ## Tuning guide
 
 ### SMO (PMSM)
@@ -112,6 +146,7 @@ omega_hat, psi_alpha_adj, psi_beta_adj = mras.update(
 | `epsilon` | 0.5 A | Boundary-layer width for `tanh()`. Smaller = closer to bang-bang sign. |
 | `f_init_hz` | 50 Hz | Initial PLL frequency guess. Match to nominal motor frequency for faster lock. |
 | `low_speed_threshold` | 0.05 V | Back-EMF magnitude under which the `low_speed_flag` output goes True. |
+| `compensate_lpf_lag` | False | Add `atan(ω̂/ω_lpf)` back to the angle output (the LPF lag: 11.3° at 1257 rad/s with a 1 kHz filter). |
 
 ### MRAS (IM)
 
@@ -119,6 +154,7 @@ omega_hat, psi_alpha_adj, psi_beta_adj = mras.update(
 |---|---|---|
 | `Rr` | 0.0 → falls back to `0.5·Rs` heuristic | **Strongly recommended** to set explicitly via `from_motor()`. Wrong `Rr` → proportional speed offset. |
 | `voltage_model_hpf_omega` | 5 rad/s | Set to 0 for pure integrator (original Schauder). Increase if voltage-model drift dominates; decrease for cleaner low-frequency tracking. |
+| `filter_adaptive_model` | False | Apply the reference model's leaky-integrator filter to the adaptive flux too, so its phase cancels; needed at low stator frequency (3.7 % → 0.30 % rated speed error at 10 % speed in the showcase). |
 | `Kp_mras`, `Ki_mras` | 50, 1e3 | PI gains for the cross-product → $\hat{\omega}$ loop. Lyapunov-derived; retune per-machine if oscillation. |
 
 ## Failure modes (honest catalog)
@@ -126,6 +162,10 @@ omega_hat, psi_alpha_adj, psi_beta_adj = mras.update(
 - **SMO at very low speed** — back-EMF magnitude collapses toward `K_sl`,
   observer can lose lock. Use the `low_speed_flag` output to hand off to
   a V/f startup ramp (industry standard).
+- **SMO at negative speed (fixed 2026-11-30)** — the back-EMF
+  `E = pp·ψ·ω` carries the speed's sign, and `(E, θ)` and `(−E, θ+π)`
+  give the same estimate; the angle output was 180° off at negative
+  speed. It now adds π when the PLL frequency is negative.
 - **MRAS at low speed** — voltage-model integration drifts because
   $R_s i_s$ becomes comparable to the integrand; the leaky-integrator
   mitigates but does not eliminate this.

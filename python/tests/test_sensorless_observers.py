@@ -309,3 +309,38 @@ def test_catalog_lists_both_observers(capsys):
     pulsim.catalog("sensorless")
     out = capsys.readouterr().out
     assert "p.SlidingModeObserver" in out and "p.FluxMRASObserver" in out
+
+
+def _mras_steady_speed(**kw):
+    """Synthetic IM in steady state: rotor flux 0.7 Wb turning at
+    ω_e = 30 rad/s, rotor electrical speed ω_r = 20 rad/s (slip 10), the
+    stator current and voltage from the machine equations. Returns the
+    mean ω̂ over the last second of 3 s."""
+    Rs, Ls, Lr, Lm, Rr = 2.4565, 0.09475, 0.09475, 0.08739, 1.22825
+    Tr, sLs = Lr / Rr, (1.0 - Lm * Lm / (Ls * Lr)) * Ls
+    we, wr, Psi, dt = 30.0, 20.0, 0.7, 50e-6
+    mras = pulsim.FluxMRASObserver(Rs=Rs, Ls=Ls, Lr=Lr, Lm=Lm, Rr=Rr,
+                                   Kp_mras=200.0, Ki_mras=1e4, **kw)
+    out = []
+    n = int(3.0 / dt)
+    for k in range(n):
+        t = k * dt
+        psi = Psi * complex(math.cos(we * t), math.sin(we * t))
+        i = (Tr / Lm) * psi * complex(1.0 / Tr, we - wr)
+        v = Rs * i + sLs * 1j * we * i + (Lm / Lr) * 1j * we * psi
+        w_hat = mras.update(v_alpha=v.real, v_beta=v.imag,
+                            i_alpha=i.real, i_beta=i.imag, dt=dt)[0]
+        if k > 2 * n // 3:
+            out.append(w_hat)
+    return float(np.mean(out))
+
+
+def test_mras_matched_filter_removes_low_frequency_bias():
+    """The leaky integrator advances ψ_ref by atan(5/30) = 9.5° at
+    ω_e = 30 rad/s; compared with the unfiltered adaptive flux that
+    reads as a speed error. With the same filter on the adaptive flux
+    the steady estimate is the rotor speed."""
+    plain = _mras_steady_speed()
+    matched = _mras_steady_speed(filter_adaptive_model=True)
+    assert abs(matched - 20.0) < 0.1          # 0.5 % of ω_r
+    assert abs(plain - 20.0) > 10 * abs(matched - 20.0)
