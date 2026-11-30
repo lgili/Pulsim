@@ -888,4 +888,71 @@ private:
     bool singular_ = false;
 };
 
+/// add-probes-and-recorders 8.1, `Decimate{n}` on the accepted grid
+/// (`store_every = n` on trbdf2): after the run, keep stored rows 0, n,
+/// 2n, ..., the last row, both rows on either side of every change of the
+/// stored switch / gate mask, and every row a record points at (right
+/// limits, re-initialisations, unsolved rows); remap those indices. So
+/// every dropped row has the mask of both neighbours: the kept rows are
+/// the full run's rows bit for bit and each merged interval is one mode
+/// (only the quadrature between kept rows changes, never a jump). The run
+/// stores every row first: peak memory is a full run's; the retained
+/// result is the decimated size.
+inline void decimate_accepted(SimulationResult& r, Size n) {
+    const Size N = r.times.size();
+    if (n <= 1 || N < 3) return;
+    std::vector<std::uint8_t> keep(N, 0);
+    for (Size k = 0; k < N; k += n) keep[k] = 1;
+    keep[N - 1] = 1;
+    const Size sw = r.switch_state_stride;
+    auto mark_changes = [&](const std::vector<std::uint8_t>& bits) {
+        if (sw == 0 || bits.size() != N * sw) return;
+        for (Size k = 1; k < N; ++k) {
+            if (!std::equal(bits.begin() + static_cast<std::ptrdiff_t>((k - 1) * sw),
+                            bits.begin() + static_cast<std::ptrdiff_t>(k * sw),
+                            bits.begin() + static_cast<std::ptrdiff_t>(k * sw))) {
+                keep[k - 1] = keep[k] = 1;
+            }
+        }
+    };
+    mark_changes(r.switch_state_bits);
+    mark_changes(r.gate_state_bits);
+    for (const Size k : r.right_limit_index) if (k < N) keep[k] = 1;
+    for (const Size k : r.inner_event_after) if (k < N) keep[k] = 1;
+    for (const Size k : r.switch_state_unsolved) if (k < N) keep[k] = 1;
+    for (const auto& rr : r.reinit_records) {
+        if (rr.sample >= 0 && static_cast<Size>(rr.sample) < N) keep[static_cast<Size>(rr.sample)] = 1;
+    }
+    std::vector<Size> rows, new_of(N, 0);
+    for (Size k = 0; k < N; ++k) {
+        new_of[k] = rows.size();
+        if (keep[k]) rows.push_back(k);
+    }
+    auto take = [&](auto& v, Size w) {   // a per-row table of width w
+        if (w == 0 || v.size() != N * w) return;
+        Size out = 0;
+        for (const Size k : rows) {
+            std::copy_n(v.begin() + static_cast<std::ptrdiff_t>(k * w), w,
+                        v.begin() + static_cast<std::ptrdiff_t>(out * w));
+            ++out;
+        }
+        v.resize(out * w);
+        v.shrink_to_fit();
+    };
+    if (r.states.size() == N) r.states.keep_rows(rows);
+    take(r.event_iteration_count, 1);
+    take(r.resolution.lte, 1);
+    take(r.switch_state_bits, sw);
+    take(r.gate_state_bits, sw);
+    take(r.times, 1);
+    for (auto& k : r.right_limit_index) if (k < N) k = new_of[k];
+    for (auto& k : r.inner_event_after) if (k < N) k = new_of[k];
+    for (auto& k : r.switch_state_unsolved) if (k < N) k = new_of[k];
+    for (auto& rr : r.reinit_records) {
+        if (rr.sample >= 0 && static_cast<Size>(rr.sample) < N) {
+            rr.sample = static_cast<long>(new_of[static_cast<Size>(rr.sample)]);
+        }
+    }
+}
+
 }  // namespace pulsim::solver

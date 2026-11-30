@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added: decimation on the variable-step engine
+
+- `simulate(store_every=n)` now runs on `engine='trbdf2'` (and
+  `engine='auto'` without `dt` no longer refuses it): the result keeps
+  every n-th row of the accepted grid, its last row and both rows on
+  either side of every switch / diode mode change, each bit-equal to the
+  full run's; `result.events` and in-loop recorder statistics are the full
+  run's. Peak memory is still a full run's. `pulsim.Decimate(n)` in
+  `RecordOptions(when=...)` is the same request. The exact engine still
+  refuses `store_every`.
+
 ### Added: sensorless closed-loop motor showcases; two observer fixes
 
 - `examples/scripts/run_pmsm_foc_sensorless_smo.py`: PMSM FOC on the

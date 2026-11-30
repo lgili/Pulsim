@@ -114,7 +114,9 @@ inline constexpr std::array<OptionSpec, 55> kRunOptionTable{{
     {"max_dt_halvings", kPwl, Unset::NoneOrZero, "6",
      "max_dt_halvings re-solves at sub-dt against a full-dt companion"},
     {"voltage_sanity_factor", kEvery, Unset::Always, "100", ""},
-    {"store_every", kPwl, Unset::NoneOrOne, "1",
+    // trbdf2: Decimate{n} on the accepted grid (every n-th row, every
+    // mode change's two rows; solver::decimate_accepted).
+    {"store_every", kPwl | kTrBdf2, Unset::NoneOrOne, "1",
      "store_every decimates a uniform grid"},
     {"auto_regularize", kEvery, Unset::Always, "True", ""},
     {"tol_newton_dx", kPwl | kTrBdf2, Unset::None, "1e-9",
@@ -418,6 +420,10 @@ to_trbdf2_options(const RunOptions& o) {
     // 0 = the kernel picks (fastest periodic source, narrowest pulse).
     s.h_init = o.dt_init.value_or(Real{0});
     s.h_max = o.dt.value_or(Real{0});
+    if (o.store_every && *o.store_every < 1) {   // applied after the run (Simulation::run)
+        throw OptionsError("store_every",
+            "simulate(store_every=0): must be >= 1 (1 records every step)");
+    }
     if (o.max_event_iterations) {
         // 0 turns the fixed engine's diode iteration off; the variable
         // step's event localisation has no off switch (it used to be

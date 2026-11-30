@@ -677,7 +677,7 @@ class _CBlock:
 
 # keyword -> (kwargs, engines that refuse it)
 _REFUSED = {
-    "store_every": ({"store_every": 4}, ("trbdf2", "dsed")),
+    "store_every": ({"store_every": 4}, ("dsed",)),   # trbdf2: Decimate (8.1)
     "start_from_dc_op": ({"start_from_dc_op": True}, ("trbdf2", "dsed")),
     "max_dt_halvings": ({"max_dt_halvings": 2}, ("trbdf2", "dsed")),
     "on_cache": ({"on_cache": lambda *a: None}, ("trbdf2", "dsed")),
