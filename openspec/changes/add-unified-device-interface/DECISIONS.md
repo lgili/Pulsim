@@ -1498,10 +1498,13 @@ moves 2.000 V → 0.73096 V. Test: `test_dc_start_stateful_seed.py`
     - The loss and thermal summaries read every per-row and step-start
       current of a resistor, PWL switch and PWL diode from the probe set
       (`_probes.law_current` = `record::ProbeSet` under the mode the
-      summary resolved; `DiodeStateTrace.i_law`); the thermal powers are
-      `v·i` of those readings. No per-kind current or instantaneous power
-      formula is left in `losses.py`, `thermal.py`, `_diode_state.py` or
-      `__init__.py`.
+      summary resolved; `DiodeStateTrace.i_law`; an unnamed device, which
+      has no probe name, reads the same law by branch id through
+      `linear_branch_currents`; an ideal R_on = 0 branch form reads its
+      solved column, the probe's own source); the thermal powers are
+      `v·i` of those readings. Outside the per-step energy integrals below,
+      no per-kind current or instantaneous power formula is left in
+      `losses.py`, `thermal.py`, `_diode_state.py` or `__init__.py`.
     - What stays, by decision: the per-STEP energy integrals behind
       `P_avg` / `res.power` (`_branch_energy`, `_offset_step_power`,
       `_window_conductance`): a same-stamp step is the exact integral
@@ -1519,5 +1522,8 @@ moves 2.000 V → 0.73096 V. Test: `test_dc_start_stateful_seed.py`
       current.
     - One value class moved: a branch-form switch / diode with `R_on > 0`
       now reports the solved branch unknown (as `res.i`) instead of
-      `g_on·v` at the stored state, ≤ 3.2e-11 rel (the solve's residual).
+      `g_on·v` at the stored state, ≤ 3.2e-11 rel (the solve's residual);
+      a replayed (no mask record) ideal branch-form diode's
+      `DiodeStateTrace.current` is now its solved column (the loss summary
+      reads that column already, `_ideal_entry`).
     - With this exception 9.2 is ticked.
