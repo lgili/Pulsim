@@ -91,8 +91,9 @@ def test_a_later_stiff_step_locates_on_resolved_substeps(dt):
     assert r.counters["restart_substeps"] >= 2 * 63   # the start-up step and the one after
 
 
-@pytest.mark.xfail(strict=True, reason="tau = dt/30: the turn-off falls inside stage 1 (0.25 dt < "
-                   "gamma*dt) of a step that starts with the diode off; stage 1's flips are not judged")
+@pytest.mark.xfail(strict=True, reason="tau = dt/30 < gamma^2*dt: the start's probe reads the charge as "
+                   "a jump (a capacitor_loop record at t = 0): no conduction interval, no turn-off "
+                   "(DECISIONS: a fast start-up charge read as an impulse)")
 def test_a_turn_off_inside_stage_one_is_located():
     r = _run(600.0, DT)
     assert any(not e.new_state for e in r.commutation_events)
