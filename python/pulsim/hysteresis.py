@@ -237,14 +237,19 @@ class JilesAthertonModel:
     simulation step; query ``M``, ``B`` between calls.
 
     The law and integrator are the in-loop device's
-    (``core/include/pulsim/models/jiles_atherton.hpp``): dM/dH with
+    (``core/include/pulsim/models/jiles_atherton.hpp``), except that the
+    direction and sub-step count are each step's own (the device carries
+    them over from the previous step): dM/dH with
     Jiles' guard (the irreversible part only moves ``M`` toward the
     anhysteretic curve; dM/dH >= 0), integrated by RK4 in sub-steps of
-    at most ``a/4`` (at least 8 per step), direction ``sign(dH)`` of the
-    step. Until 2026-11 this class used forward Euler without the guard:
+    at most ``a/4`` (at least 8, at most 4096 per step), direction
+    ``sign(dH)`` of the step. Until 2026-11 this class used forward Euler
+    without the guard:
     on a 10a major loop at 400 steps per cycle its loop area was 64 %
     low (si_steel_m19) and on a 0.5a minor loop 19-73 % high, against a
-    fine-step reference that the RK4 law matches within 0.05 %
+    fine-step reference of the guarded law (Jiles 1992) that the RK4
+    law matches within 0.05 %; the minor-loop part of that gap is the
+    missing guard, not step error
     (CHANGELOG, add-magnetic-hysteresis-jiles-atherton DECISIONS 2).
 
     Parameters
@@ -652,8 +657,11 @@ def fit_ja_from_bh_curve(B_array,
 # Trade-offs vs a fully kernel-coupled implicit C++ device:
 #   * Pro: zero C++ changes, ships on every wheel that has motors.
 #   * Pro: stays within the proven observer pattern.
-#   * Con: M is integrated after each step (RK4 sub-steps of the
-#     device's law), so the EMF it injects lags one step.
+#   * Con: forward-Euler integration of M (the JA ODE is integrated
+#     at the simulation dt). For typical SMPS / mains-transformer
+#     work this is plenty — the JA dynamics live at the mains /
+#     switching scale, well above the simulator's dt.
+#   (This observer is retired: its factory refuses by name.)
 
 @dataclass
 class HystereticInductor:

@@ -32,14 +32,14 @@ loss). `alpha·Ms` must stay below `3a`. Four illustrative sets ship:
 
 ## Accuracy
 
-Against a fine-step reference of the ODE (sub-steps of `a/2000`,
+Against a fine-step reference of the guarded ODE above (sub-steps of `a/2000`,
 `probes/ja_integrator_convergence.py`), at 400 samples per cycle the loop
 area, remanence and coercivity agree to 0.05 % on a 10a major loop and a
 0.5a minor loop (si_steel_m19, ferrite_n87); at 100 samples per cycle to
 0.6 %. Until 2026-11 `JilesAthertonModel` and `compute_bh_loop` used forward
 Euler without the guard, which gave a loop area 24–64 % low on the major
-loop, 19–73 % high on the minor loop, and a negative area on some
-permalloy loops.
+loop (step error), 19–73 % high on the minor loop (the missing guard: a
+different law), and a negative area on some permalloy loops.
 
 ## A loop family
 
