@@ -78,6 +78,7 @@ conformance test of `add-engine-conformance-matrix`.
 
 ## 11. Mode selection at an instant (D10; needs `add-complementarity-mode-selection` group 6)
 - [ ] 11.1 One selection per instant after ticks, gate edges and breakpoints; re-initialisation after it; `settle` behind `mode_selection='legacy'`
+  - partial (2026-11-30, stepper DECISIONS 35 / 36): TR-BDF2 has the instant's call site (the end slot `tb_instant`, gate-edge landings); diode sites, pwl and dsed not on it; one selection per instant changes rows
 - [ ] 11.2 Tests: a gate edge and a diode crossing at the same instant in the boost give one selection; the three-phase bridge's simultaneous crossings give one selection per instant on every strategy
 
 ## 12. Default flip (in the single number-changing release)
