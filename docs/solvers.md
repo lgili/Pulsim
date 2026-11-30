@@ -347,7 +347,10 @@ the states AND the mode jumps at the mode's events and has no such bound. Two
 runs of one circuit (the rule on and off, or two `output_rtol`) can place
 one event a few ns apart (a diode turn-off inside its decision band is
 located on each run's own scan points: up to 5.8 ns on the conductance-form
-overlap bridge, 2.4 ns at 119 µs with its bus jumping 40.5 V there): read one run
+overlap bridge, 2.4 ns at 119 µs with its bus jumping 40.5 V there; in general
+within B/|ġ| of the true crossing, B the signal's significance band and ġ its rate: 25 µs
+on a single-phase bridge whose last ON diode carries only the OFF diodes' leakage, signal
+1e-13 V at 5.2e-9 V/s, where runs at `dt` = 1e-5 and 1e-6 differ by 2 µs): read one run
 against the other away from the events, or against its own flow at
 `output_rtol / 100`. A unit whose stored columns
 pass while such a column reads above the bound gets the verdict

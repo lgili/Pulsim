@@ -350,3 +350,67 @@ def test_a_sine_fed_diode_forward_only_inside_one_step_turns_on(f, R_load, t_end
     vd = np.asarray(r.v("a")) - np.asarray(r.v("o"))
     on = np.asarray(r.switch_states)[:, 0].astype(bool)
     assert vd[~on].max() < 1e-6      # never forward-biased while OFF (it reached 2 mV)
+
+
+def _bridge1_vf07():
+    """bit_identity.py's bridge1_vf07: single-phase diode bridge, g_on 1e3, g_off 1e-9, V_f 0.7."""
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("Vs", "a", "gnd", 0.0, 100.0, 50.0)
+    for nm, an, ka in (("D1", "a", "p"), ("D3", "gnd", "p"), ("D2", "n", "a"), ("D4", "n", "gnd")):
+        b.add_diode(nm, an, ka, 1e3, 1e-9, 0.0, 0.7)
+    b.add_capacitor("C", "p", "n", 1e-3)
+    b.add_resistor("R", "p", "n", 100.0)
+    return b
+
+
+def _bridge1_turn_off_oracle(t0, vc0):
+    """D2 ON alone (the others OFF at g_off): KCL gives i_D2 = g_off*(-2 v_a - 3 V_f - 2 v_C), so it
+    turns off where v_C = -v_a - 1.5 V_f, with C v_C' = -v_C/R - g_off*(v_a + 2 V_f + 2 v_C)
+    (closed form, the g_on terms are O(i/g_on) ~ 1e-12 V). Returns (t*, |d i_D2/dt| / g_on)."""
+    Cc, Rr, g, vf, w, vm = 1e-3, 100.0, 1e-9, 0.7, 2 * np.pi * 50.0, 100.0
+    a = (1 / Rr + 2 * g) / Cc
+    amp = -(g / Cc) * vm * a / (a * a + w * w)            # vc_p = amp sin + bmp cos + k
+    bmp, k = -amp * w / a, -(g / Cc) * 2 * vf / a
+    def vcp(t):
+        return amp * np.sin(w * t) + bmp * np.cos(w * t) + k
+
+    def f(t):                                          # v_C + v_a + 1.5 V_f
+        return vcp(t) + (vc0 - vcp(t0)) * np.exp(-a * (t - t0)) + vm * np.sin(w * t) + 1.5 * vf
+
+    lo, hi = 15.30e-3, 15.40e-3
+    assert f(lo) < 0 < f(hi)
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if f(mid) < 0 else (lo, mid)
+    ts = 0.5 * (lo + hi)
+    slope = (f(ts + 1e-7) - f(ts - 1e-7)) / 2e-7       # V/s of (v_C + v_a + 1.5 V_f)
+    return ts, 2 * g * abs(slope) / 1e3                # the ON signal v_D - V_f = i_D2 / g_on
+
+
+def test_bridge1_vf07_events_agree_across_dt_within_the_band_window():
+    """The sixth event (D2's turn-off) ends a conduction that carries only the g_off leakage: the
+    ON signal v_D - V_f = i/g_on is ~1e-13 V, read as a difference of ~100 V node voltages, and
+    moves at 5.2e-9 V/s. The locator decides a sign only beyond the significance band B, so the
+    root is placed within B/|g'| of the true crossing (measured B = 1.336e-13 V = 6.0 eps*Vpk:
+    25 us). Default poll and dt = 1e-5 read it at +1.66 us, dt <= 1e-6 at -0.31 us; one ulp of
+    the node voltages alone (1.4e-14 V) is 2.7 us. The other events have |g'| >= 1e3 V/s."""
+    times = {}
+    for dt in (None, 1e-5, 1e-6, 1e-7):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(_bridge1_vf07(), t_end=0.0155, engine="exact", **({} if dt is None else {"dt": dt}))
+        ev = list(zip(np.asarray(r.event_times), np.asarray(r.event_types)))
+        assert len(ev) == 6, (dt, ev)
+        t = np.asarray(r.times)
+        i = int(np.searchsorted(t, 15.2e-3))              # inside the D2-alone mode
+        t_star, gdot = _bridge1_turn_off_oracle(t[i], r.v("p")[i] - r.v("n")[i])
+        # bound on B at this event: 16 eps of the node scale (Vpk + 2 V_f), > the measured 6.0 eps*Vpk
+        window = 16 * np.finfo(float).eps * (100.0 + 1.4) / gdot
+        assert abs(ev[5][0] - t_star) <= window, (dt, ev[5][0], t_star, window)
+        times[dt] = ev
+    ref = times[1e-7]
+    for dt, ev in times.items():
+        assert [k for _, k in ev] == [k for _, k in ref], dt
+        # well-conditioned crossings: B/|g'| <= 1e-16 s; 1e-8 s is rel 6.5e-7 of t, the CI band
+        for (ta, _), (tb, _) in zip(ev[:5], ref[:5]):
+            assert abs(ta - tb) <= 1e-8, (dt, ta, tb)
