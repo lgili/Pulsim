@@ -1177,4 +1177,15 @@ TEST_CASE("exact engine run: no allocation per accepted step (contiguous sample 
         CHECK(c2 - c1 <= 8);
         CHECK(r2.n_alloc_steady - r1.n_alloc_steady <= 6);
     }
+    // a t_end before the start reserves nothing (the cast of a negative row
+    // estimate was undefined) and stores the start row only
+    PwlStateSpaceCache cache{b.graph(), b.pool()};
+    dsed::NativeCircuitBuilderAdapter<> ad{b.graph(), b.pool(), cache};
+    SyncPwm pwm{static_cast<Size>(b.graph().num_switches()), b.switch_index_of("Q1"),
+                b.switch_index_of("Q2"), T, 1.0, 1.0};
+    dsed::PEDSimulator<dsed::NativeCircuitBuilderAdapter<>, SyncPwm> sim(
+        ad, pwm, dsed::PIController{1e-6, 1e-9}, dsed::EventPredictor{}, Real{1e-9}, T, 1);
+    ad.set_mask(pwm(0.0));
+    const auto rn = sim.simulate(Vector::Zero(ad.n_state()), -T);
+    REQUIRE(rn.times.size() == 1);
 }

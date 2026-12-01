@@ -234,13 +234,16 @@ inline void ped_push_sample(ResultT& result, Real t, const Vector& x,
 
 /// Reserve a PED result's per-sample stores for `rows` samples of `n` states
 /// (3.3): an estimate from the output grid, so the stores grow geometrically
-/// past it and never per row. Capped at 2^20 rows; the state rows are capped
-/// again by StateTrajectory::kEagerReserveByteCap.
+/// past it and never per row (a mask wider than its inline words still copies
+/// its own heap words). Capped at 2^20 rows; the state rows are capped again by
+/// StateTrajectory::kEagerReserveByteCap.
 template <class ResultT>
 inline void ped_reserve(ResultT& result, Index n, Real span, Real dt_row) {
     constexpr Real kCap = Real{1 << 20};
     const Real est = dt_row > Real{0} ? span / dt_row + Real{2} : Real{2};
-    const auto rows = static_cast<std::size_t>(est < kCap ? est : kCap);   // NaN: 0
+    // a negative or NaN span (t_end before t: the runners do not refuse it) reserves nothing
+    const auto rows = est > Real{0} ? static_cast<std::size_t>(est < kCap ? est : kCap)
+                                    : std::size_t{0};
     result.states.set_state_size(n);
     result.pre_event_states.set_state_size(n);
     result.states.reserve(rows);
