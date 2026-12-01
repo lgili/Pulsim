@@ -822,10 +822,11 @@ inline SimulationResult run_transient_trbdf2(
             return s;
         }
     };
-    // On the heap, once per run: ~380 bytes in this frame cost the linear
-    // default path +0.26 % instructions per step (layout).
-    const auto newton_last_error_box = std::make_unique<NewtonLastError>();
-    NewtonLastError& newton_last_error = *newton_last_error_box;
+    // On the heap, once per run: ~380 bytes per copy in these frames cost
+    // the linear default path +0.1–0.27 % instructions per step.
+    // [0] the record, [1] / [2] the two probe sites' saved copies.
+    const auto newton_last_error_box = std::make_unique<NewtonLastError[]>(3);
+    NewtonLastError& newton_last_error = newton_last_error_box[0];
     // Roundoff acceptance (add-newton-roundoff-acceptance), on for every
     // transient solve here: stages, probes, landings. Copied to the
     // result at the end.
@@ -2459,8 +2460,8 @@ inline SimulationResult run_transient_trbdf2(
             const Size ro_n = ro_accepts, retries = n_probe_newton_retries;
             const Real ro_w = ro_omega_max;
             const Index ro_r = ro_row;
-            std::optional<NewtonLastError> err_keep;   // copied only when set (a linear run: never)
-            if (!newton_last_error.empty()) err_keep.emplace(newton_last_error);
+            const bool err_keep = !newton_last_error.empty();   // copied only when set
+            if (err_keep) newton_last_error_box[1] = newton_last_error;
             const pwl::StepCtx ctx_keep = step_ctx;
             try {
                 rl_ok = probe_solve(m_probe, t, dtp * Real{1e-3}, x_rl)
@@ -2476,7 +2477,7 @@ inline SimulationResult run_transient_trbdf2(
             n_probe_newton_retries = retries;
             ro_omega_max = ro_w;
             ro_row = ro_r;
-            if (err_keep) newton_last_error = *err_keep; else newton_last_error.clear();
+            if (err_keep) newton_last_error = newton_last_error_box[1]; else newton_last_error.clear();
             step_ctx = ctx_keep;
         }
         if (rl_ok) {   // the row's states: the last ones pushed
@@ -2854,8 +2855,8 @@ inline SimulationResult run_transient_trbdf2(
         const Size ro_n = ro_accepts, retries = n_probe_newton_retries;
         const Real ro_w = ro_omega_max;
         const Index ro_r = ro_row;
-        std::optional<NewtonLastError> err_keep;   // copied only when set (a linear run: never)
-        if (!newton_last_error.empty()) err_keep.emplace(newton_last_error);
+        const bool err_keep = !newton_last_error.empty();   // copied only when set
+        if (err_keep) newton_last_error_box[2] = newton_last_error;
         const pwl::StepCtx ctx_keep = step_ctx;
         const Size start_retries_keep = n_newton_start_retries;
         const Vector x_trial_keep = x_trial;   // the next probe's warm start
@@ -2900,7 +2901,7 @@ inline SimulationResult run_transient_trbdf2(
         n_probe_newton_retries = retries;
         ro_omega_max = ro_w;
         ro_row = ro_r;
-        if (err_keep) newton_last_error = *err_keep; else newton_last_error.clear();
+        if (err_keep) newton_last_error = newton_last_error_box[2]; else newton_last_error.clear();
         step_ctx = ctx_keep;
         n_newton_start_retries = start_retries_keep;
         if (refresh && commit) {
