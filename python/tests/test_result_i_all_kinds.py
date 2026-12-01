@@ -367,7 +367,7 @@ def test_branch_form_probe_rows_satisfy_kcl(mode):
     an edge or a source corner are steps of 1e-12 / 2e-15 s, where the
     inductor row carries 2L/h = 1e12 and partial pivoting picks it as the
     pivot of node o's column; KCL at o then held only to 3.4e-6 A (2e-15 s)
-    and 1.5e-8 A (1e-12 s). Each solve at a probe-sized step is refined once:
+    and 1.5-4.1e-8 A (1e-12 s). Each solve at a probe-sized step is refined once:
     measured 1.0e-10 A at o (the conductance form's level, set by the pulse
     source rows), bound 1e-9 of the peak (7.3e-10 A) as above."""
     b = _kcl_circuit(form="branch")

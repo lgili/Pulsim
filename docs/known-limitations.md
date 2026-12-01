@@ -23,6 +23,13 @@ These options default off; with default options none of this is reached.
 The numbers are in the `Known limitations` part of the 2.1.0 entry of the
 [changelog](https://github.com/lgili/Pulsim/blob/main/CHANGELOG.md).
 
+* **`engine='trbdf2'` rows at probe-sized steps in a circuit with no
+  branch-form device**: right after an edge the stored row is a step of
+  1e-12 s or less, where an inductor's 2L/h row can be taken as a node's
+  pivot and that node's KCL then holds only to about `eps·(2L/h)·|i_L|`:
+  3.1e-5 A on a 1.3e-13 s row of a conductance-form diode bridge with a
+  20 mH, 2.5 A load. Branch-form runs refine those solves (2026-12-01); the
+  conductance form is left bit-identical (not fixed).
 * **A located diode turn-off with the split** (`discontinuity_restart=True,
   enable_substep_state_correction=True`): the event is taken at the
   crossing by moving the current of each uncoupled linear inductor the

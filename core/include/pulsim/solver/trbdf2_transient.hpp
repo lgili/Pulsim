@@ -884,7 +884,7 @@ inline SimulationResult run_transient_trbdf2(
         }
     };
     // A branch-form switch / diode run refines each solve at a probe-sized
-    // step (h <= span·1e-6, the probe ladder's cap) once, on linear circuits:
+    // step (h <= span_ref·1e-6, the probe ladder's cap) once, on linear circuits:
     // there the inductor row carries 2L/h (1e12 at 2e-15 s) and a unit entry
     // on its nodes, so partial pivoting takes that row as the pivot of a node
     // column (|1| > the node row's 0.1 S) and the node's KCL comes back as a

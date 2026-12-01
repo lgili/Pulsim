@@ -13,12 +13,15 @@ variable-step engine stores right after an edge or a source corner are steps
 of 1e-12 s (2e-15 s at a corner inside one). At such a step the inductor row
 carries 2L/h (1e12) with a unit entry on its nodes, and partial pivoting
 picked that row as the pivot of a node's column: the node's KCL came back as
-a difference of 2L/h·i_L terms, 3.4e-6 A (2e-15 s) and 1.5e-8 A (1e-12 s) at
-the output node of a 1 mH, 0.6 A branch. Every linear solve at a step up to
-the probe ladder's cap (1e-6 of the span) is now refined once on its own
-factor in branch-form runs: 1.0e-10 A there, the conductance form's level
-(set by the pulse source's corner rows). Conductance-form runs are
-bit-identical; branch-form trbdf2 runs move at round-off on those rows.
+a difference of 2L/h·i_L terms, 3.4e-6 A (2e-15 s) and 1.5-4.1e-8 A (1e-12 s)
+at the output node of a 1 mH, 0.6 A branch (5.7e-4 A on a 20 mH diode bridge). Every linear solve at a step up to
+the probe ladder's cap (1e-6 of the span reference) is now refined once on its
+own factor in linear branch-form runs: below 2e-16 A on those rows (the
+run's largest, 1.0e-10 A, is the pulse source's corner rows). Runs with no
+branch-form device and Newton runs are bit-identical; a branch-form trbdf2
+run can take a slightly different step sequence (a bridge: 1039 -> 1034
+rows, end current 2e-9 relative). The same pivot loss in a conductance-form
+circuit is not refined (known limitations).
 
 ### Fixed: the post-run diode check on a branch-form diode with a finite R_on
 
