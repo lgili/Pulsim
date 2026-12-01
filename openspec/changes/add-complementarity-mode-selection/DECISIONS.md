@@ -1544,6 +1544,7 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
 - F19. Owner (2026-12-01): under `mode_selection='auto'` a decision whose port problem has a
   gauge island (`refuse_gauge_port_`) is the settle's, counted in `mode_shadow.gauge_settled`
   (`diagnostics['mode_selection']['gauge_settled']`, `gauge_settled_reason`); an explicit
-  `'lcp'` refuses by name as before. The settle starts from the event's own bits and mask, so
-  the decision is the settle path's: every circuit of `test_gauge_islands.py` is bit-identical
+  `'lcp'` refuses by name as before. The settle starts from the event's own bits and mask, with the
+  default's guard lent for that decision (the guard is off under 'lcp'; the reviewer found the
+  first version ran the settle unguarded), so the decision is the default path's: every circuit of `test_gauge_islands.py` is bit-identical
   to `'legacy'`. The full fix (an LCP with the island's potential as an unknown) stays open.

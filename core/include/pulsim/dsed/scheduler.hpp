@@ -2070,6 +2070,13 @@ private:
                             const MaskT& prev_bits, const MaskT& rec,
                             PEDResult<MaskT>& result) {
         if constexpr (HasNodePairVoltage<System>) {
+            // a gauge fallback's settle is today's default one, guarded: the guard is lent
+            // for that decision only
+            struct GuardLend_ {
+                bool& g;
+                bool lent = false;
+                ~GuardLend_() { if (lent) g = false; }
+            } lend{guard_};
             if (has_diodes_ && lcp_decides_) {
                 auto& rep = result.mode_shadow;
                 rep.enabled = rep.decides = true;
@@ -2091,6 +2098,7 @@ private:
                     system_.set_mask(mask);
                     rejected_loop_.reset();
                     ++rep.gauge_settled;
+                    if (!guard_) { guard_ = true; lend.lent = true; }
                 }
                 if (decided) {
                     ++rep.lcp_events;
