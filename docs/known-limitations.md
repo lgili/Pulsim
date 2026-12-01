@@ -207,12 +207,19 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   0.26 % over τ = dt/1000 … dt/30, tr = 0.01 … 0.3·dt).
   `python/tests/test_restart_pulse_ramp_corners.py`. A current waveform's
   corners are not landed (only its jumps), and no corner is landed in a
-  circuit with a Newton device: inside the ramp's piece a Newton IGBT
-  turns off through its channel and absorbs the inductor's energy there
-  (2.0 J of 5 J with a 1 ps gate fall, all but 5 mJ with a 100 ps one), but
-  a Newton device has no loss port, so that energy would be booked nowhere;
-  without corners the fall is the cut set's instant and its record holds
-  the 5 J.
+  circuit with a Newton law (Newton devices, saturable inductors, nonlinear
+  capacitors: any device with a Newton refresh). There the ramp's own
+  piece and the decay after its end are not sub-stepped (the rules that
+  do it read linear diode-only capacitors), so the ramp is one stiff piece:
+  an IGBT cutting 100 A in 1 mH with a 1 ps gate fall would book a 2.99 J
+  cut-set record, 1.51 J in its free-wheeling diode and 0.5 J nowhere (the
+  IGBT's own share), where a tight variable-step run puts 4.93 J in the
+  diode, 0.07 J in the IGBT and no record; a ramp into a diode and a
+  saturable inductor or nonlinear capacitor would lose its conduction
+  energy (−100 % at τ = dt/1000). Without corners the ramp stays a jump:
+  the cut set's record holds the 5 J, and a ramp into a diode-capacitor
+  books the ideal edge's ½CV² as a `capacitor_loop` record (50× the true
+  conduction energy at τ = dt/1000, tr = 0.1·dt).
   At a located turn-off under the rule, a diode left at a tie (|v_D| at
   the 1e-14 V level) can still add or remove one restart cut. On the
   single-phase bridge both outcomes agree to 2.3e-11 V (`n_restart_cuts`

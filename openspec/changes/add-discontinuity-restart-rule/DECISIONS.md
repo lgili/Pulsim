@@ -438,3 +438,60 @@ while applying it.
   IGBT, which has no loss port, so no reading books it. Landing corners there needs that loss
   port (or a Newton-region locator that keeps the instant): kept excluded (`has_ramps`),
   docs/known-limitations.md.
+
+## Newton laws and ramp corners: a loss port does not close it (feat/core-newton-loss-port)
+
+- **Question.** The exclusion of ramp corners on Newton runs (`has_ramps` needs
+  `!nl_refresh_effective`) was blamed on a missing Newton loss port: give Newton devices one and
+  (cut-set record + device loss) would be conserved. Diagnosed with the exclusion removed (a
+  local build, not committed); oracle: `engine='trbdf2'`, rtol 1e-8 / 1e-9, atol 1e-12.
+- **IGBT cut** (test_release_findings_a: 100 A in 1 mH, gate 15 -> 0 V from 1.02 ns, dt 1 ns,
+  FWD on). Energy 5 J. Columns: cut-set record / FWD (PWL, loss port, `E_cond_electrical`) /
+  IGBT (Newton, no port: rows of `p(QL)` see 1e-6 J) / unbooked.
+
+  | fall | run | record | FWD | IGBT | unbooked |
+  |---|---|---|---|---|---|
+  | 1 ps | pwl, corners excluded (now) | 5.000 | 0 | — | 0 |
+  | 1 ps | pwl, corners landed | 2.991 | 1.510 | — | 0.499 |
+  | 1 ps | trbdf2 rtol 1e-8 (1e-6 agrees to 1e-4) | 0 | 4.935 | 0.065 | 0 |
+  | 100 ps | pwl, corners excluded (now) | 5.000 | 0 | — | 0 |
+  | 100 ps | pwl, corners landed | 0.005 | 0.275 | — | 4.72 |
+  | 100 ps | trbdf2 rtol 1e-8 | 0 | 2.143 | 2.857 | 0 |
+
+  The voltages are physical for this model (trbdf2: |v_sw| up to 9.7e10 V at 1 ps, 3.3e10 V
+  at 100 ps: no capacitance at the node, the current is carried by off-state conductances).
+  The truth books the whole 5 J in the device (FWD + IGBT), no record.
+- **Mechanism.** Where the Newton law carries the ramp's fast mode, the corner is landed but
+  the ramp's piece is ONE stiff piece: `restart_substeps` = 0 (126 on the linear run). The
+  ramp-piece rule (`rs_sub`, the probe's frozen reading: `is_cap` and `diodes_only_at`) and the
+  after-end decay rule (`!nl`) read linear capacitors with only PWL diodes at their nodes; the
+  IGBT's fast mode (the inductor cut through its law at a node with no capacitor) is neither. So the
+  piece misplaces the energy: the record is 2.99 J where the truth has none, the FWD 1.51 J of
+  4.93 J. A loss port that books the IGBT's piece energy exactly would close the SUM (record +
+  FWD + IGBT = 5 J, which the exclusion already gives: the record, cause QL) but each device
+  would stay off the truth by up to 3.4 J; and an end-point quadrature over a piece whose
+  voltage goes 6.5 V -> ~1e10 V cannot book it (an estimate from the earlier line's ~2e10 V at
+  the piece end: the trapezoid on the ends gives ~0.8 J of the 2 J).
+- **Not the IGBT alone.** Same build, a 24 V ramp into a PWL diode and C = 1 mF || 200 Ohm
+  (test_restart_pulse_ramp_corners's circuit), E_D vs trbdf2:
+  - nonlinear capacitor (junction law C0 = 1 mF, V0 = 10 V) as C: tau = dt/1000, tr = 0.1 dt:
+    corners -100 % (E_D 2e-10 J, record 2e-6 J; truth E_D 2.9e-3 J); excluded: record 0.223 J
+    (the ideal edge's energy, 76x the truth's dissipation).
+  - saturable inductor at the capacitor's node (+ 50 Ohm): -100 % with corners; tau = dt/30,
+    ramp ending on the grid: sample 15.45 V vs 16.40 V (0.95 V, the linear run's number before
+    the ramp-piece rule) and the decay recorded as `capacitor_loop` 0.037 J.
+  - saturable inductor away from the capacitor (from the source node): corners work as on a
+    linear run (126 sub-steps): -73.6 % -> +2.4e-5, -12.9 % -> +8.9e-5, +2.3e-3 -> +6.0e-4.
+- **Decision.** The exclusion stays whole (no kind lifted): the defect is the corner rules'
+  reach on Newton runs, not a missing loss port. The code comment at `has_ramps` now says so
+  (comment only, same line count).
+- **Design for a follow-up** (two parts, both in the restart's piece rules, not the loss
+  tracker): (1) extend the ramp-piece and decay sub-step rules from linear diode-only
+  capacitors to any fast mode the probe reads on a Newton run (nonlinear capacitor: its charge
+  state; a Newton law at the node: read Delta2/Delta1 of the node voltage); (2) then lift per
+  kind with the tests above as gates (E_D within c3*(ln(V/1e-8)/63)^2 of trbdf2; the IGBT cut:
+  record ~0, FWD + IGBT = 5 J within the same bound, each device against trbdf2). Only then
+  does a Newton device need a port: its piece energy over sub-steps of z_k <= 0.34 is booked
+  by the existing stage-weighted quadrature if the device is given lines (StepLines). The one
+  sub-case proven safe now (a saturable inductor touching no capacitor) is too narrow to lift
+  alone: output chokes sit on their capacitor.
