@@ -101,12 +101,22 @@ counters:
   # = 4.6 / 6.5 / 6.0 per split step. The split also moves commutations off the grid:
   # event_hits, n_event_iterations and n_commutations fell (refrozen lower).
   # Open work: fewer locator trials per located event.
+  # Refrozen 2026-12-01 (owner decision, release/core-next-defaults-m858; the one sanctioned
+  # raise): buck_dcm refactors 144 -> 163, three_phase refactors 693 -> 708 and hits
+  # 1402 -> 1766, diode_bridge refactors 151 -> 160. Cause: the restart rule's backward-
+  # Euler re-take of a located flip's / kink piece's stage 2 factorises once per re-take,
+  # kept or not (main fa58cd60, refined by 86ccb08c / e687819e / 6de3c6f1). The rise equals
+  # the run's stage2_retries: +19 = 19 (buck_dcm), +9 = 9 (bridge), +15 vs 17 re-takes less
+  # 3 fewer locator trials (three-phase, +1 unexplained). The three-phase hits are its 63
+  # restart_substeps (main a866497e / 1a641cfe), each reusing the cached factor.
+  # Kept re-takes (restart_monotone_pieces): 1 of 19, 9 of 9, 8 of 17.
   buck_dcm:
     pwl:
       event_builds: 4
       event_hits: 1172
-      # was 75 (no split); split cost, see the block above
-      event_refactors: 144
+      # was 75 (no split); split cost, see the block above; 144 -> 163: the restart
+      # re-takes (19 stage2_retries), refrozen 2026-12-01, see the block above
+      event_refactors: 163
       rank1_hits: 0
       multi_bit_rank1_hits: 0
       full_refactor_hits: 0
@@ -247,9 +257,12 @@ counters:
   three_phase_diode_rectifier:
     pwl:
       event_builds: 12
-      event_hits: 1402
-      # was 249 (no split); split cost, see the block at buck_dcm
-      event_refactors: 693
+      # 1402 -> 1766: 63 restart_substeps reuse the cached factor (main a866497e /
+      # 1a641cfe), refrozen 2026-12-01, see the block at buck_dcm
+      event_hits: 1766
+      # was 249 (no split); split cost, see the block at buck_dcm; 693 -> 708: the
+      # restart re-takes (17 stage2_retries, 3 fewer locator trials), refrozen 2026-12-01
+      event_refactors: 708
       rank1_hits: 0
       multi_bit_rank1_hits: 0
       full_refactor_hits: 0
@@ -338,8 +351,9 @@ counters:
     pwl:
       event_builds: 3
       event_hits: 282
-      # was 56 (no split); split cost, see the block at buck_dcm
-      event_refactors: 151
+      # was 56 (no split); split cost, see the block at buck_dcm; 151 -> 160: the
+      # restart re-takes (9 stage2_retries), refrozen 2026-12-01, see the block at buck_dcm
+      event_refactors: 160
       rank1_hits: 0
       multi_bit_rank1_hits: 0
       full_refactor_hits: 0

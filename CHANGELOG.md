@@ -59,14 +59,18 @@ one factorisation per locator trial. Measured with the release defaults
 (`benchmarks/manifests/perf_counters.yaml`, refrozen; the old values were taken
 without the split):
 
-| circuit | `event_refactors` (no split → split) | split steps | refactorisations / split step | locator trials (per split step) |
-|---|---|---|---|---|
-| `buck_dcm` | 75 → 144 | 19 | 7.6 | 88 (4.6) |
-| `three_phase_diode_rectifier` | 249 → 693 | 79 | 8.8 | 517 (6.5) |
-| `diode_bridge_rectifier` | 56 → 151 | 19 | 7.9 | 114 (6.0) |
+| circuit | `event_refactors` (no split → split → with the restart re-takes) | split steps | refactorisations / split step | locator trials (per split step) | restart re-takes (`stage2_retries`) |
+|---|---|---|---|---|---|
+| `buck_dcm` | 75 → 144 → 163 | 19 | 7.6 | 88 (4.6) | 19 |
+| `three_phase_diode_rectifier` | 249 → 693 → 708 | 79 | 8.8 | 514 (6.5) | 17 |
+| `diode_bridge_rectifier` | 56 → 151 → 160 | 19 | 7.9 | 114 (6.0) | 9 |
 
-The same runs make fewer cache hits (1191 → 1172, 1576 → 1402, 336 → 282) and
-fewer commutations on the grid. Reducing the locator trials per located event
+The last step of each row is the restart rule's backward-Euler re-take of a
+located flip's / kink piece's stage 2 (one factorisation per re-take, kept or
+not; kept: 1 of 19, 8 of 17, 9 of 9). The same runs make fewer cache hits
+than without the split (1191 → 1172, 336 → 283); the three-phase rectifier
+makes more (1576 → 1766: its 63 restart sub-steps reuse the cached factor),
+and fewer commutations on the grid. Reducing the locator trials per located event
 is open work. With `enable_substep_state_correction=False` nothing changes.
 
 ### Fixed: the post-run diode check on a branch-form diode with a finite R_on

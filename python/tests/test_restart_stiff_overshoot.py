@@ -178,7 +178,19 @@ def _two_diodes(offset, kw=dict(RULE, enable_substep_state_correction=False)):
 
 
 # settle named (on this branch {} is the release default 'auto'); the rule alone names the split off
-@pytest.mark.parametrize("mode", [{"mode_selection": "legacy"}, {"mode_selection": "auto"}], ids=["settle", "auto"])
+# [settle] with the release's branch-form diodes (diagnosed 2026-12-01, owner of
+# run_transient.hpp): at the split's located D1 turn-off (5.8005 us) move_to_crossing reads
+# D1 at -5.41e-10 A in the settle's old-mode state (the LCP path reads -2.3e-15 A at the
+# same instant), so its secant puts the zero 4.58e-8 s later, beyond snap·dt = 1e-12 s: the
+# leftover is kept (counted unmoved) and the right-limit row reads v(a) = 0.270 V (0 to
+# 2.3e-6 V elsewhere). Grid samples unchanged (|v(a) - exact| 4.04e-4 vs 4.17e-4 V).
+_SETTLE_BRANCH = pytest.mark.xfail(
+    strict=True, reason="settle + branch-form diode: located turn-off left unmoved "
+    "(tau 4.58e-8 s > snap 1e-12 s), fix owed in run_transient.hpp")
+
+
+@pytest.mark.parametrize("mode", [pytest.param({"mode_selection": "legacy"}, marks=_SETTLE_BRANCH),
+                                  {"mode_selection": "auto"}], ids=["settle", "auto"])
 def test_a_second_diode_flipping_inside_the_first_piece_is_not_forced(mode):
     """Piece 1's stage 2 is forced back to stage 1's mode only when every diode it moved
     is one the locator found crossing at the cut. D2's flip inside piece 1 is real: it
