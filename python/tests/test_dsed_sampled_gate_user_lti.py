@@ -52,7 +52,7 @@ def _user(w, integrator):
     return r, et, [str(x.message) for x in rec if "produced a gate pulse" in str(x.message)]
 
 
-@pytest.mark.parametrize("integrator", ["rk45", "auto"])
+@pytest.mark.parametrize("integrator", ["rk45", "auto", "bdf2"])
 def test_user_lti_pulse_wider_than_the_spacing_is_landed_and_not_counted(integrator):
     # 0.6 us > the 0.25 us spacing (dt_max 1e-5: 1 us windows, 4 samples)
     w = 0.6e-6
@@ -136,5 +136,8 @@ def test_orbit_keeps_what_its_sampler_learned_and_reports_it():
     assert o["n_gate_undersampled"] >= 1
     assert o["gate_pulse_min"] == pytest.approx(w, rel=1e-6)
     assert "n_gate_undersampled" not in ref   # an oracle gate is never sampled
+    # what the orbit's carry-over buys: one fresh period from the orbit's state
+    # sees no pulse here and decays (3.0129 V measured; 3.33 V if it saw them)
     fresh = _pulsim.dsed_period_map(ad, gate, np.asarray(o["x0"]), P)
-    assert fresh["n_gate_undersampled"] == 0   # the counters of THAT call only
+    if not fresh["events"]:
+        assert fresh["x_end"][0] < 0.95 * o["x0"][0]

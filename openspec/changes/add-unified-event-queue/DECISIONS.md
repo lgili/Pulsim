@@ -736,8 +736,10 @@ schedules; a separate recording would restate them (same reason as 0.2, entry 19
   many period runs; the sampler's learned widths, walking-sample position and counters carry
   over between them, so one period run of an opaque gate can depend on the calls before it
   (the old search kept only a window cache). Gates with an oracle are unaffected.
-  **Decided (2026-12-01): kept, on purpose.** Measured (`test_dsed_sampled_gate_user_lti.py::
-  test_orbit_keeps_what_its_sampler_learned_and_reports_it`): ten 50 ns pulses per 10 us
+  **Decided (2026-12-01): kept, on purpose.** Measured (the test
+  `test_dsed_sampled_gate_user_lti.py::test_orbit_keeps_what_its_sampler_learned_and_reports_it`
+  asserts the orbit = the declared-edge orbit; the fresh-map figures are from a probe run):
+  ten 50 ns pulses per 10 us
   period, 0.25 us spacing. The orbit (17 period runs, one sampler) converges to 3.3297944 V
   with all 20 edges, the declared-edge orbit's value; ONE fresh period map from that state
   sees no pulse (x(T) = 3.0129 V), and 300 fresh maps iterated from 0 settle at the
