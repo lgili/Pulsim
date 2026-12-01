@@ -20,16 +20,23 @@ keeps the sample formulas bit for bit. Oracle: a trapezoidal PWM on a
 clustered grid (`test_scope_time_weighted.py`: sample mean 5.98 V, closed
 form and readout 3.60 V; sample duty 0.499, readout 0.300).
 
-### Fixed: the exact engine's Python-adapter fallback reports narrow gate pulses
+### BREAKING: the exact engine no longer re-runs a failed native run through the Python adapter
 
-`simulate(engine='dsed', allow_implicit_segments=True)` retries a run the
-native builder adapter raised on through the Python adapter. That path
-returned the gate sampler's counters but left `res.stats.n_gate_undersampled`
-at 0 and did not warn (`test_dsed_sampled_gate.py`, 50 ns pulses sampled at
-250 ns over 40 periods: native count 19, `res.stats` 0). It now fills `n_gate_events`, `n_gate_undersampled`,
-`gate_pulse_min`, `gate_sample_spacing_max` and warns. The narrow-pulse
-warning of the native path now names the line that called `simulate()` (it
-named a line inside `pulsim/__init__.py`).
+Before: `simulate(engine='dsed')` with `allow_implicit_segments=True`, or with
+`integrator='bdf2'`, on a circuit without diodes caught a `RuntimeError` /
+`ValueError` of the native run and ran the circuit again through the Python
+adapter, silently. That re-ran a `switch_fn` mask of the wrong width the native
+adapter had refused, and a run whose `switch_fn` raised once; the result held the
+reduced states only, so `res.v("o")` raised `IndexError` (one switch RC: native
+refusal "switch_fn returned a SwitchStateMask of width 2", fallback returned 206
+samples). After: the native error propagates unchanged (same type, same message),
+on every integrator. No valid circuit used that path: over the full test suite,
+`-m reference` and `reference_status.py` it was reached twice, by a NaN `b_extra_fn` on `bdf2` (which then failed again) and by
+a gate that raised once. An extension built without the native builder adapter is
+refused by name instead of falling back. The earlier unreleased entry that filled
+`res.stats` on that path is withdrawn with the path; its other half stays: the
+narrow-pulse warning of the native path names the line that called `simulate()`
+(it named a line inside `pulsim/__init__.py`).
 
 ### Added: the narrow-pulse warning on `pulsim.dsed.run_user_lti` and counters on the exact period kernels
 A plain `switch_fn` (no `next_edge_after`) given to `pulsim.dsed.run_user_lti` (all three

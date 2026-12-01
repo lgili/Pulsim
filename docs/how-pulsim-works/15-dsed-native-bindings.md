@@ -394,14 +394,14 @@ fallback:
                             installs without C++ recompile.)
 ```
 
-The fallback layers are useful for:
-
-- **Editable installs** without `pip install --no-build-isolation -e .`
-  rebuild: the C++ bindings might be stale; Bridge.5 still works.
-- **Nonlinear circuits** that Bridge.11's native adapter rejects:
-  the dispatcher catches the `RuntimeError`, falls through to
-  Bridge.10 which has slightly different semantics (Python adapter
-  can be subclassed/customised).
+This ladder is history: `simulate(engine='exact')` now runs Bridge.11
+only (an extension without it is refused by name): an error of the native run (a refused mask, a
+`switch_fn` that raised, a kernel failure) propagates as it is, with
+its own type and message. The silent re-run through Bridge.10 is gone:
+it re-ran inputs the native adapter had refused, and its results had
+reduced states only (`res.v(...)` raised `IndexError`). The Bridge.10
+runners (`run_ped_native`, `run_bdf2_native`, `run_auto_native`) stay
+available for hand-built systems.
 
 End-to-end behaviour is identical across all three bridges
 (`test_dsed_native_pwm_matches_python_pwm` asserts
