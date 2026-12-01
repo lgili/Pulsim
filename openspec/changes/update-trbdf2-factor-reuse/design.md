@@ -130,3 +130,112 @@ bounds and estimator belong to `update-trbdf2-error-control`.
   release after the default flips?
 - Is one byte budget applied to each table acceptable, or should the
   two tables share a single total?
+
+## Part 3 as a separate instantiation of the run (design 2026-12-01; tasks 4b, DECISIONS 15)
+
+**Status.** Part 3 was built on `origin/perf/core-trbdf2-factor-reuse` (ca199cd7 gated, e1539ef2
+not gated; hand-off `p4-mosfet/.scratch/fr/HANDOFF.md`) and parked on cost: identity held (trbdf2
+380/380, pwl 388/388, exact 36/36 × 2) but the default path, with the grid off, got slower
+(LTO, 7 rounds, control a byte copy): buck_trbdf2 +0.50 %, bridge_trbdf2 +0.36 %, vsi_trbdf2
++0.24 %. The owner's direction: the grid run is a separate instantiation chosen once per run, so
+the default instantiation is literally today's code.
+
+**What the variant packages located (11 interleaved rounds, % vs base, buck / bridge / vsi).**
+The cache change alone +0.35 / +0.17…0.25 / +0.20; the same with `solve_at`'s body reverted
++0.08 / +0.04 / +0.10, so about half is `solve_at`'s own changed out-of-line body (the grid test
+and an atomic counter on the build path: the fast path's disassembly was the same); an extra
+`EventEntry` member alone +0.08 / +0.01 / +0.08; the stepper change alone (the 4-argument solve
+lambda) +0.10 / −0.02 / +0.05; the hint as cache state instead of a parameter still +0.42 /
++0.25 / +0.25; a side table with `solve_at` byte-for-byte the base (`E`) +0.23 / +0.31…0.33 /
++0.04, of which +0.18 / +0.23 / +0.08 remain with the lambda plain (`E3`), i.e. in the stepper's
+and options' and the cache's new members. A member-function-pointer dispatch (`E2`) was worse
+(+0.39 / +0.50 / +0.10). These are the dead ends: any change to `solve_at`'s body, to
+`EventEntry`, to the cache's data members, or to locals of the run's frame costs on the default
+path.
+
+**Goals.** A grid run with factor slots, reachable by `step_grid_per_octave > 0`; the default run's
+machine code unchanged (checked by disassembly, not only by timing). **Non-goals.** The grid with
+`integrator='esdirk43'` (never hinted on the parked branch: refused by name); Newton circuits (a
+full Newton refactors every iteration: the parked survey measured 0.97× on the Shockley buck and
+1.00× on the saturable inductor; saving there needs a chord Newton, out of scope); flipping the
+default (DECISIONS 11: only if 5.1–5.5 pass).
+
+**What is templated on what.** The engine's integrator pattern (`trbdf2_transient.hpp:3623-3625`:
+`tb_take` and its siblings are generic lambdas `[&]<bool kE = false>`, instantiated twice inside
+`run_twin` at `:5385-5402`, chosen once per run) shares one frame: every `ed_*` local exists in
+both instantiations (the "captured outside kE (MSVC)" lines at `:3626`, `:3840`, `:4286`). That
+frame sharing is what the parked `E3` measured (+0.18…0.23 % from new locals and members), so the
+grid cannot be one more `bool` on the phases. It goes one level up:
+
+```cpp
+namespace detail_trbdf2 {
+struct ContinuousSteps { static constexpr bool kGrid = false; /* no data */ };
+struct GridSteps       { static constexpr bool kGrid = true;  /* m, slot table, hint, counters */ };
+template <class Steps>
+SimulationResult run_impl(/* run_transient_trbdf2's parameters */);   // today's body
+}
+inline SimulationResult run_transient_trbdf2(/* unchanged signature, trbdf2_transient.hpp:421 */) {
+    if (opts.step_grid_per_octave > 0) [[unlikely]]
+        return detail_trbdf2::run_impl<detail_trbdf2::GridSteps>(...);
+    return detail_trbdf2::run_impl<detail_trbdf2::ContinuousSteps>(...);
+}
+```
+
+Inside `run_impl`, every grid line is `if constexpr (Steps::kGrid)`: the quantisation after the
+clamp (the parked `step::grid_step`, exemptions for `h_max`, `h_lo` and the run's end), the
+per-step on-grid hint, and the one solve point (`solve_dispatch`, `:892-896`, whose
+`cache.solve_at(...)` call becomes `steps.solve(cache, ...)` only in the grid instantiation, so the
+single-solve-point test keeps one site). The grid's locals (`h_grid`, the hint, the slot table)
+are members of a `GridSteps` object constructed only in that instantiation, so
+`run_impl<ContinuousSteps>`'s frame holds exactly today's locals. The `esdirk` branch of
+`run_twin` is compiled out of the grid instantiation (`if constexpr (!Steps::kGrid)`).
+`TrBdf2Options::step_grid_per_octave` and `TrBdf2Stats::n_offgrid_steps` go at the END of their
+structs (no existing member's offset moves).
+
+**Where the slots live.** In `GridSteps`, a run-local table: per mask, up to four on-grid factors
+(LRU) as the parked branch had. The cache gains no data member and `solve_at`, `EventEntry` and
+the resident lookups are untouched. The cache gains one accessor (a member function template,
+emitted only where it is instantiated) that returns the event entry of a mask, so `GridSteps`
+can do what the parked `E` did inside the cache: before `solve_at(mask, dt)`, swap a slot's
+factor into the entry when the slot holds `dt` (then `solve_at` takes its hit path, unchanged);
+before an on-grid miss would refactor, move the entry's on-grid factor into a slot. So the factor a
+solve uses is always the entry's own. The event table is a `flat_map` (`pwl/cache.hpp:2922`), so
+an entry pointer is invalidated by any insert or eviction: `GridSteps` keeps the last mask's
+entry and slot set and re-finds them only when the mask changes or the cache's
+`event_builds + event_evictions` moved (one lookup per mask change, where `E` did two to three per
+solve and lost the buck's gain: 1.039× instead of 0.932×). Slot memory is `GridSteps`' own,
+bounded by 4 × the number of entries and reported in the stats (the parked gap: slots outside the
+byte budget).
+
+**Binary size and compile time.** The second instantiation duplicates the run function and its
+lambdas, minus the ESDIRK phases. Measured on today's development package
+(`p3-stepper/python/pulsim/_pulsim.cpython-313-darwin.so`, symbol address gaps): the TR-BDF2 run
+and its lambdas occupy about 229 KiB of 6.5 MiB of text (the fixed engine's 338 KiB), so the
+second copy adds up to ~3.5 % of the extension's code. Compile time of the binding translation
+unit grows by roughly the share of that function in it; not measured. Mitigation if it matters:
+an explicit instantiation of `run_impl<GridSteps>` in its own source file of the extension with
+`extern template` in the binding, so the grid copy compiles in parallel and is laid out apart.
+
+**Identity and cost gates.** (1) Codegen identity, before any timing: disassemble the default
+instantiation's run function, its lambdas and `solve_at` in the base and the tip package (both
+LTO, same `pkg.sh` layout), normalise addresses and symbol names, diff; validated first on base
+vs a byte copy (empty diff). An empty diff makes the default path's cost a layout question only.
+(2) The identity tools with the grid off (pwl every cell, trbdf2 380/380, exact 36/36 × 2). (3)
+The LTO cost table (≥ 7 interleaved rounds, control copy): the default instantiation inside the
+control's spread; the layout floor of this measurement is 0.17 % on `buck_pwl` and ~0.05 % on
+the trbdf2 cases (AGENT_RULES). (4) With the grid on: the accuracy and step-count gates of
+section 5.
+
+**Is the gain worth it (expected numbers, parked tables).** Instructions per run, grid on vs
+off, LTO tip: RLC ladder n = 1502 0.623× (0.621× on `E`), buck 0.932× (lost to 1.039× on `E`
+by its lookups), VSI 0.987×, transformer 1.024× (slower). Factorizations per accepted step,
+m = 4: buck 1.857 → 0.934, VSI 2.313 → 2.063, RLC 0.746 → 0.010, transformer 0.101 → 0.029;
+Newton circuits 12.10 → 11.64 (Shockley buck) and 7.72 → 7.72. `n_accept` +3 … +16 % (inside
+task 5.3's 1.20). Section 5's targets: 5.4 (buck ≤ 0.30, VSI ≤ 0.40 refactors per accepted
+step) and 5.5 (buck and VSI ≤ 0.5× wall) are out of reach on these numbers (the rest are off-grid
+landing and probe solves); 5.5's RLC ≤ 0.7× is met. So, by DECISIONS 11, the default would stay
+off, and the instantiation buys an opt-in ~0.62× for large linear networks and ~0.93× on a
+linear buck at the price of a second copy of the run (+~229 KiB, every future TR-BDF2 change
+compiled and gated twice). Recommendation: build slices 4b.1–4b.2 (they are cheap and settle the
+codegen-identity question); build the slots (4b.3) only if 4b.1 shows an empty default diff and
+the owner wants the large-linear-network case; otherwise close part 3 with these numbers.

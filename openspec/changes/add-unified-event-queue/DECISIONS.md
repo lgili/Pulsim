@@ -761,3 +761,28 @@ schedules; a separate recording would restate them (same reason as 0.2, entry 19
 - **Cost**: the schedules with an oracle never reach the sampler (`locate_` is out of line, behind the
   oracle test); a control graph's gates moved from the Python `next_edge_after` to the shared
   C++ adapter (1.2), same values.
+
+## 22. Graph ticks on pwl from the queue: the parked attempt and the design that follows (4.2 / 4.3, 2026-12-01)
+
+- **Parked** (`origin/wip/core-pwl-queue-ticks-4.2`, 5a8a9a59; hand-off
+  `p5-machines/.scratch/pq2/HANDOFF.md`): every pwl graph rate group a queue source under
+  `control_tick='label'` (`TickPlan::marks_from`, the chain's rearm keeps marks, counts from the
+  kernel). Reviewer refuted "behaviour-preserving": (1) such runs leave the `Simulation` route
+  (`_via_sim` needs `not _plan._queue_groups`), so closed-loop pwl runs refuse
+  `record_currents=[...]` and `Recorder(event_rows=True)`; (2) +0.64 … +1.00 % instructions per
+  step on a closed-loop buck; (3) `set_queue_driven(True)` outlives the run (0 ticks instead of 4
+  when the graph is then given to `run_transient`); (4) a reused loop after a forward gap ticks 10
+  times instead of 20 with its own index 10 behind; (5) pwl snapshots carry one origin per graph
+  group (order risk on a pwl → trbdf2 resume). Kept from it: the order split (`marks_from`:
+  graph groups before `before`; without it the loop's tick at a shared instant ran one call late)
+  and its oracle (`pq2/plug/simrec.py`: 617 `simulate()` calls digest-compared).
+- **Design** (design D11; tasks 4.2.1–4.2.7): a C++ `Simulation::add_graph_tick` carries the
+  group's grid (origin, k0, closed end, catch-up) so the runs stay on the `Simulation` route; the
+  graph's tick callable runs the group's pass with the queue's `TickInfo` (the queue replaces the
+  graph's per-call check rather than adding to it); a per-run RAII guard owns the queue-driven
+  flag; `Rate::catch_up` reproduces today's one-per-call catch-up after a forward gap, with the
+  graph's index taken from the queue; the snapshot's tick vectors keep the Python sources only.
+  Not decided here: whether the catch-up itself should go (a number change for the owner).
+- **Measure first** (4.2.1): how the parked +0.64…1.00 % splits between the segmented driver,
+  the per-call queue scan and the graph observer's own per-call work; the design's choice between
+  the plain and the segmented driver for graph-only plans follows that number.

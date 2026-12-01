@@ -1598,3 +1598,23 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   the trapezoid's undamped stiff-mode residue in those legs' currents (i_prev/g_off) into
   5e4..3e5 V; observed in 2 of 20 shifted runs at dt 5e-8 and 1 of 40 at 2.5e-8.
 
+
+## The LCP in a gauge mode: design (2026-12-01, docs/core-design-parked-items)
+
+- F20. **Design, not built: the gauge mode's port LCP is a mixed LCP reduced by one block pivot per
+  island (design D10b, task 7.3).** The objection recorded with F17 (θ columns without
+  `DiodePort` data) is answered by removing θ before the selector: per island one OFF boundary
+  port `r` exchanges `(i_r, θ)` for `(w_r, island KCL)`; the 2×2 pivot block
+  `[[M_rr, −s_r], [s_r, 0]]` has determinant 1, so the exchange always exists, and what is left is
+  an ordinary k-port LCP whose every coordinate is a real diode. A Schur complement on the free
+  block is not available (its diagonal block is zero). The split form θ = θ⁺ − θ⁻ stays the test
+  oracle. The selector's classification must read the CENTRED gaps (θ* of F14) or the pivot port
+  shows a false tie at the interval's end. Uniqueness comes from the quadratic programme's strict
+  convexity on `{i ≥ 0, Sᵀ i = 0}` plus the centring convention, not from a P-matrix (the
+  reduced matrix has a zero diagonal entry). Measured in NumPy only
+  (`probes/gauge_mlcp.py` / `.out`): mode and centred potential of the single-phase ideal bridge
+  equal the closed form to 1.4e-14 V (after the companion step's own 9.0e-7 V discharge), pin
+  value 1e-6…1e6 S moves `v(p)` by ≤ 1.4e-14 V, the conduction mode equals a direct solve to
+  2.8e-14 V, the closing instant reads as a tie (1e-12 A, `w = 0`). Not measured: the engine's
+  settle on the same instants, the three-phase bridge, cost. `'auto'` keeps F19 until the
+  number-changing release decides; first slice is explicit `'lcp'` / `'shadow'` on dsed.

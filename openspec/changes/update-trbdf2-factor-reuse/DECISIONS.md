@@ -60,3 +60,21 @@ Format: question → option taken → why → how to reverse.
 11. **Task 5.6 (2026-11-29, the owner's delegate, close-out pass 2026-11-29).** The quantised TR-BDF2 step grid
     becomes the default in this release only if 5.1–5.5 pass; no
     separate owner sign-off is needed. If any fails, the default stays.
+
+15. **Part 3 parked on default-path cost; redesigned as a separate instantiation (2026-12-01).**
+    Parked branch `origin/perf/core-trbdf2-factor-reuse` (ca199cd7 gated, e1539ef2 not), hand-off
+    `p4-mosfet/.scratch/fr/HANDOFF.md`. Identity held; the default path with the grid off cost
+    +0.50 / +0.36 / +0.24 % (buck / bridge / vsi trbdf2, LTO, 7 rounds). Variant packages
+    located it: about half is `solve_at`'s changed out-of-line body, ~0.08 an `EventEntry`
+    member, the rest stepper / options / cache members; a side table with `solve_at` byte-equal
+    still cost +0.18…0.23 and lost the buck's gain to per-solve lookups (1.039× instead of
+    0.932×). Design (design.md "Part 3 as a separate instantiation"): `run_impl<Steps>` with
+    `ContinuousSteps` (today's body) and `GridSteps` (quantisation, hint, slot table), chosen once
+    in `run_transient_trbdf2`; no cache data member, `solve_at` untouched, slots run-local, one
+    lookup per mask change; ESDIRK × grid refused. The integrator's in-frame `kE` pattern is not
+    reused because the grid needs its own frame locals. Gate order: codegen identity of the
+    default instantiation by disassembly first, then identity tools, then the LTO cost table.
+    Expected gain from the parked tables: RLC 1502 0.62×, buck 0.93×, VSI 0.99×, transformer
+    1.02×, Newton circuits none; 5.4 / 5.5 out of reach for buck and VSI, so the default stays
+    off (entry 11). Size: the run is ~229 KiB of the extension's 6.5 MiB text (development
+    package), the duplicate up to ~3.5 %.
