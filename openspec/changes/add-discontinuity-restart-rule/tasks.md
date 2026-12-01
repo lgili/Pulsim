@@ -46,7 +46,7 @@
 
 ## 7. Re-baselining and the default flip
 - [x] 7.1 Harness run flag off / flag on; table of error per reference circuit; no reference error may grow
-- [ ] 7.2 Flip the default; regenerate the fixed-engine goldens in one commit; re-pin fixed-step numbers in the Python tests, old and new value in the commit message
+- [ ] 7.2 Flip the default; regenerate the fixed-engine goldens in one commit; re-pin fixed-step numbers in the Python tests, old and new value in the commit message — 2026-12-01: release-branch-only, read on `origin/release/core-next-defaults-m858` 28f658b6: `discontinuity_restart` is flipped there and the pwl goldens regenerated (R1.5, `RELEASE_GOLDEN_DIFF.md`); the R2.5.A impulsive-event findings are still open there
 - [ ] 7.3 Measurement gate: solves per period on the buck at T/100 before and after (estimate +2 %); wall time of the perf harness's fixed-step cases within its gate
 
 ## 8. Documentation

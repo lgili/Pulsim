@@ -7,11 +7,11 @@ A missed threshold is reported to the owner with the new time split; it
 is not waived.
 
 ## 1. Baseline (before any change)
-- [ ] 1.1 Confirm the harness has `trbdf2` goldens (states and sample times) for the buck, the VSI and the RLC ladder, and an analytic reference set; add the three probe circuits from the pre-change build if missing
+- [x] 1.1 (2026-12-01: `buck_trbdf2`, `vsi_trbdf2`, `rlc1502_trbdf2` (states, times and stats digests) in `update-linear-time-assembly/probes/golden_baseline.py`, compared by `benchmarks/tools/trbdf2_identity.py --goldens` (the 2.3 / 3.4 gates); the analytic set per engine in `benchmarks/tools/reference_status.py` (`REFERENCE_STATUS.md` trbdf2 rows)) Confirm the harness has `trbdf2` goldens (states and sample times) for the buck, the VSI and the RLC ladder, and an analytic reference set; add the three probe circuits from the pre-change build if missing
 - [x] 1.2 Record (golden probe counters; VSI 20 ms 16,548 / 16,337 / 3,198 as expected) `event_hits`, `event_refactors`, `event_builds`, `n_accept`, `n_reject`, `n_solves` with `perf/p5_events.py`. Expected on this branch: buck 10 ms 20,885 / 25,115 / 5 / 20,413; VSI 20 ms 16,548 / 16,337 / 3,198 / 16,396; RLC n = 1502 2 ms 2,847 / 1,442 / 1 / 2,143
 - [x] 1.3 Record wall time per run, best of 3 (`perf/p1_basic.py` rows 5 and 7, `perf/p2_scale.py` row 8)
 - [x] 1.4 Record heap allocations per `solve_at` refactor with the `test_zero_alloc` harness
-- [ ] 1.5 Record the error of each analytic reference at the default tolerances
+- [ ] 1.5 Record the error of each analytic reference at the default tolerances — not recorded (DECISIONS 9: when part 3 starts); part 3 lives only on the parked branch `perf/core-trbdf2-factor-reuse`
 
 ## 2. Part 1 — byte-budgeted event table (bit-identical)
 - [x] 2.1 `EventEntry::approx_bytes()`; event table bounded by the segment byte budget; eviction after the throwing steps; counter `event_evictions`
@@ -28,25 +28,25 @@ is not waived.
 - [x] 3.5 Measure as in 1.3 (parts 1 + 2 only). Accept when the VSI wall time is ≤ 0.7 × baseline and no case is slower — measured vs the pre-track build: VSI 0.53×, buck 0.58×, RLC n = 1502 0.90×, all other cases 0.91–1.01× (DECISIONS.md 8)
 
 ## 4. Part 3 — grid and factor slots (BREAKING, off by default until 6)
-- [ ] 4.1 `quantise_down(h, m)` with `frexp`, a literal table and `ldexp`; unit tests: result ≤ h, result > h / 2^(1/m), idempotent, identical bits for a fixed list of inputs
-- [ ] 4.2 Option `step_grid_per_octave` (C++ options, binding, `simulate()` passthrough); 0 = continuous
-- [ ] 4.3 Single quantisation point after the clamp; exemptions for `h_max`, `h_lo` and landing steps; stat `n_offgrid_steps`
-- [ ] 4.4 Factor slots: four grid slots (LRU) and one scratch slot per entry; `solve_at` takes the on-grid hint; counters `event_slot_evictions`, `event_analyses`
-- [ ] 4.5 With `step_grid_per_octave = 0`: goldens identical to parts 1 + 2
-- [ ] 4.6 Counter test (structural): `event_builds + event_refactors` ≤ off-grid solves + distinct on-grid `(mask, dt)` pairs + `event_slot_evictions`
+- [ ] 4.1 `quantise_down(h, m)` with `frexp`, a literal table and `ldexp`; unit tests: result ≤ h, result > h / 2^(1/m), idempotent, identical bits for a fixed list of inputs — 2026-12-01: parked, unmerged branch `perf/core-trbdf2-factor-reuse` (e1539ef2, built, parked for default-path cost) has it (`step::quantise_down`, `test_controllers.cpp`); not on this tree
+- [ ] 4.2 Option `step_grid_per_octave` (C++ options, binding, `simulate()` passthrough); 0 = continuous — 2026-12-01: parked, unmerged branch `perf/core-trbdf2-factor-reuse` (e1539ef2, built, parked for default-path cost) has the C++ option and binding keyword, no `simulate()` passthrough (its DECISIONS 12); not on this tree
+- [ ] 4.3 Single quantisation point after the clamp; exemptions for `h_max`, `h_lo` and landing steps; stat `n_offgrid_steps` — 2026-12-01: parked, unmerged branch `perf/core-trbdf2-factor-reuse` (e1539ef2, built, parked for default-path cost) has the quantisation point, exemptions and `n_offgrid_steps`, no test pins the exemptions; not on this tree
+- [ ] 4.4 Factor slots: four grid slots (LRU) and one scratch slot per entry; `solve_at` takes the on-grid hint; counters `event_slot_evictions`, `event_analyses` — 2026-12-01: parked, unmerged branch `perf/core-trbdf2-factor-reuse` (e1539ef2, built, parked for default-path cost) has it (`GridSlot`, `test_multi_dt_cache.cpp` 'grid slots'); not on this tree
+- [ ] 4.5 With `step_grid_per_octave = 0`: goldens identical to parts 1 + 2 — 2026-12-01: parked, unmerged branch `perf/core-trbdf2-factor-reuse` (e1539ef2, built, parked for default-path cost) has it (trbdf2 identity 380/380 with the grid off); not on this tree
+- [ ] 4.6 Counter test (structural): `event_builds + event_refactors` ≤ off-grid solves + distinct on-grid `(mask, dt)` pairs + `event_slot_evictions` — 2026-12-01: parked, unmerged branch `perf/core-trbdf2-factor-reuse` (e1539ef2, built, parked for default-path cost) has it partial (the bound is false by one factorization per fresh build, its DECISIONS 13); not on this tree
 
 ## 5. Part 3 — measurement and accuracy gate
-- [ ] 5.1 Measure `m` ∈ {2, 4, 8} on the three probe circuits: `n_accept`, `event_refactors`, wall time, reference error; fix the default
-- [ ] 5.2 Accuracy: every analytic reference within 1.25 × its baseline error at the default tolerances, and inside the engine's stated tolerance; `n_forced_accepts`, `n_chatter_breaks` and `n_held_diode_redecided` not above baseline
-- [ ] 5.3 Step-count gate: `n_accept ≤ 1.20 × baseline` on each probe circuit
-- [ ] 5.4 Reuse targets: `event_refactors ≤ 0.30 × n_accept` on the buck (1.23 today), `≤ 0.40 × n_accept` on the VSI (1.00 today), `≤ 0.10 × n_accept` on the RLC ladder (0.67 today)
-- [ ] 5.5 Wall-time targets for the same `t_end`: buck ≤ 0.5 × baseline, VSI ≤ 0.5 × baseline, RLC n = 1502 ≤ 0.7 × baseline
+- [ ] 5.1 Measure `m` ∈ {2, 4, 8} on the three probe circuits: `n_accept`, `event_refactors`, wall time, reference error; fix the default — needs the parked branch `perf/core-trbdf2-factor-reuse` merged first (not on this tree)
+- [ ] 5.2 Accuracy: every analytic reference within 1.25 × its baseline error at the default tolerances, and inside the engine's stated tolerance; `n_forced_accepts`, `n_chatter_breaks` and `n_held_diode_redecided` not above baseline — needs the parked branch `perf/core-trbdf2-factor-reuse` merged first (not on this tree)
+- [ ] 5.3 Step-count gate: `n_accept ≤ 1.20 × baseline` on each probe circuit — needs the parked branch `perf/core-trbdf2-factor-reuse` merged first (not on this tree)
+- [ ] 5.4 Reuse targets: `event_refactors ≤ 0.30 × n_accept` on the buck (1.23 today), `≤ 0.40 × n_accept` on the VSI (1.00 today), `≤ 0.10 × n_accept` on the RLC ladder (0.67 today) — needs the parked branch `perf/core-trbdf2-factor-reuse` merged first (not on this tree)
+- [ ] 5.5 Wall-time targets for the same `t_end`: buck ≤ 0.5 × baseline, VSI ≤ 0.5 × baseline, RLC n = 1502 ≤ 0.7 × baseline — needs the parked branch `perf/core-trbdf2-factor-reuse` merged first (not on this tree)
 - [ ] 5.6 Hand 5.1–5.5 to the owner for the accuracy sign-off the review asked for — decided 2026-11-29 (DECISIONS 11): the TR-BDF2 step-grid default flips in this release only if 5.1–5.5 pass; no separate sign-off; open until they are measured
 
 ## 6. Default flip (after sign-off)
-- [ ] 6.1 Default `step_grid_per_octave = 4` (or the value fixed in 5.1)
-- [ ] 6.2 Sweep tests and docs that pin `n_accept`, sample counts or sample times on `trbdf2`; regenerate the `trbdf2` references
-- [ ] 6.3 Cross-engine agreement suites pass at their existing tolerances
+- [ ] 6.1 Default `step_grid_per_octave = 4` (or the value fixed in 5.1) — needs the parked branch `perf/core-trbdf2-factor-reuse` merged first (not on this tree)
+- [ ] 6.2 Sweep tests and docs that pin `n_accept`, sample counts or sample times on `trbdf2`; regenerate the `trbdf2` references — needs the parked branch `perf/core-trbdf2-factor-reuse` merged first (not on this tree)
+- [ ] 6.3 Cross-engine agreement suites pass at their existing tolerances — needs the parked branch `perf/core-trbdf2-factor-reuse` merged first (not on this tree)
 
 ## 7. Docs
 - [x] 7.1 (parts 1-2 entry only) CHANGELOG: parts 1–2 under performance, part 3 under numerical changes with the migration line

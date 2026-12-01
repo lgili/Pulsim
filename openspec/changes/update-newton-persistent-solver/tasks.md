@@ -6,7 +6,7 @@ Thresholds below are targets derived from the review's time split
 with the new time split; it is not waived.
 
 ## 1. Baseline (before any change)
-- [ ] 1.1 Confirm the reference goldens contain the four Newton probe circuits (Shockley buck, Shockley rectifier + ladder at n = 51 and n = 483, MOSFET Level-1) on `pwl` and `trbdf2`; add them from the pre-change build if missing
+- [ ] 1.1 Confirm the reference goldens contain the four Newton probe circuits (Shockley buck, Shockley rectifier + ladder at n = 51 and n = 483, MOSFET Level-1) on `pwl` and `trbdf2`; add them from the pre-change build if missing — partial (2026-12-01): `update-linear-time-assembly/probes/golden_baseline.py` has `shockbuck_pwl` / `_trbdf2`, `shockrect51_pwl` / `_trbdf2`, `shockrect483_pwl`, `mosl1_pwl` / `_trbdf2`; missing: the n = 483 rectifier on trbdf2
 - [x] 1.2 Add counters `newton_solves`, `newton_iterations`, `newton_analyses`, `newton_factorizations`, `newton_lm_attempts` (no behaviour change; goldens pass) — on `NewtonWorkspace`; surfaced as `SimulationResult.newton` in stage 2 (DECISIONS.md 11)
 - [x] 1.3 Record, best of 3: ns/step for `perf/p4_newton.py` (rows 10–12) and `perf/p10_mos.py` (row 13), and the five counters per circuit — golden probe `perf`, interleaved base / pre-A1 / A1, best of 3
 - [x] 1.4 Record heap allocations per Newton iteration with the `test_zero_alloc` harness (operator-new count and Eigen malloc guard) on the Shockley buck — probe: 47.7 Eigen mallocs per iteration, 15 `operator new` per call
