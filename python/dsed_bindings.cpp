@@ -316,6 +316,7 @@ public:
     /// Whether next_edge_after names real edges (the selector's probe
     /// horizon); the EdgeSearch fallback returns poll boundaries.
     [[nodiscard]] bool has_edge_oracle() const noexcept { return has_nea_; }
+    [[nodiscard]] bool inf_means_no_edge() const noexcept { return false; }   // a Python gate keeps the poll
 
 private:
     py::object fn_;
@@ -873,6 +874,7 @@ inline py::dict mode_shadow_dict(const pulsim::dsed::ModeShadowReport& r,
     d["ties"] = r.ties;
     d["widenings"] = r.widenings;
     d["leak_pins"] = r.leak_pins;
+    d["gauge_released"] = r.gauge_released;
     d["pin_judgements"] = r.pin_judgements;
     d["unfixed"] = r.unfixed;
     d["capped"] = r.capped;
@@ -1176,6 +1178,8 @@ void init_module(py::module_& m) {
                 || py::isinstance<pulsim::sources::NativeMultiMaskPwm>(fn_)) {
                 native_ = pulsim_bindings_common::adapt_switch_fn(fn_);
                 is_native_ = true;
+                inf_no_edge_ = !py::isinstance<pulsim::sources::SwitchSchedule>(fn_)
+                               || fn_.cast<const pulsim::sources::SwitchSchedule&>().inf_means_no_edge();
             } else if (py::hasattr(fn_, "next_edge_after")) {
                 // Generic Python callable: pre-resolve the attribute
                 // to avoid the hasattr cost per call.
@@ -1220,6 +1224,11 @@ void init_module(py::module_& m) {
         [[nodiscard]] bool has_edge_oracle() const noexcept {
             return (is_native_ && native_.next_edge) || has_nea_;
         }
+        /// +inf from a C++ schedule is "no edge"; from a Python callable it
+        /// is never trusted (edge_oracle_knows): a user's gate keeps the poll.
+        [[nodiscard]] bool inf_means_no_edge() const noexcept {
+            return is_native_ && inf_no_edge_ && static_cast<bool>(native_.next_edge);
+        }
 
         // dsed_period_map: Python calls of this schedule (owned by the
         // caller's frame; null elsewhere).
@@ -1227,6 +1236,7 @@ void init_module(py::module_& m) {
         py::object fn_;
         pulsim_bindings_common::SwitchFnAdapter native_;
         bool       is_native_ = false;
+        bool       inf_no_edge_ = false;   // a native oracle's +inf is "no edge" (not a control graph's)
         py::object nea_attr_;
         bool       has_nea_ = false;
         EdgeSearch<SSM> search_;
@@ -1310,7 +1320,17 @@ void init_module(py::module_& m) {
             "state `x` under the active mask (−1 is ground). The "
             "quantity a PWL diode predicate evaluates; affine in "
             "`x`, so its gradient is the predicate's recovery row "
-            "(used by pulsim.periodic_steady_state for saltation).")
+            "(used by pulsim.periodic_steady_state for saltation). "
+            "Not affine on a gauge island's nodes (see gauge_nodes).")
+        .def_property_readonly("gauge_nodes",
+            [](const NativeAdapter& self) {
+                std::vector<std::vector<pulsim::Index>> out;
+                for (const auto& g : self.current_gauges()) out.push_back(g.nodes);
+                return out;
+            },
+            "The active mask's gauge islands (node indices each; empty: none). "
+            "Their potential is reported at the centre of the interval their OFF "
+            "ideal diodes allow, a piecewise-affine function of the state.")
         .def_property_readonly("n_state",
             &NativeAdapter::n_state,
             "Number of continuous-time state variables for the "
@@ -1401,6 +1421,7 @@ void init_module(py::module_& m) {
                 d["ties"] = out.ties;
                 d["widenings"] = out.widenings;
                 d["leak_pins"] = out.leak_pins;
+                d["gauge_released"] = out.gauge_released;
                 d["pin_judgements"] = out.pin_judgements;
                 d["unfixed"] = out.unfixed;
                 d["capped"] = out.capped;
@@ -1450,7 +1471,7 @@ void init_module(py::module_& m) {
            std::vector<Real> tick_origins,
            std::vector<std::uint64_t> tick_next_k,
            py::object loop_feed,
-           Real t_offset, std::size_t output_budget, bool fixed_step) {
+           Real t_offset, std::size_t output_budget, bool fixed_step, bool trust_no_edge, Real dt_out) {
             const pulsim::solver::SolverSnapshot* resume = snapshot_or_null(resume_arg);
             PySwitchFnSSM sf(std::move(switch_fn_obj));
             // add-unified-event-queue group 3: control ticks on the
@@ -1617,6 +1638,7 @@ void init_module(py::module_& m) {
             sim.set_diode_law_check(diode_law_rel);
             if (output_rtol > Real{0}) sim.set_output_rule(output_rtol, atol, output_cap, output_budget);
             sim.set_fixed_step(fixed_step);
+            sim.set_output_grid(dt_out);   // 17.1: 0 = off
             if (!tick_cbs.empty()) {
                 pulsim::events::TickPlan plan;
                 for (std::size_t j = 0; j < tick_periods.size(); ++j) {
@@ -1694,12 +1716,15 @@ void init_module(py::module_& m) {
                     feed_ad->attach(loss_hooks);
                     sim.set_hooks(&loss_hooks);
                     seg_src.emplace(adapter, f);
-                    seg_src->set_extrema(output_rtol > Real{0});   // F-Y-3: rule on only
+                    // F-Y-3: the rule's long steps; without dt (trust_no_edge) the 10 us ceiling's
+                    seg_src->set_extrema(output_rtol > Real{0} || trust_no_edge);
                     f.set_segment_source(&*seg_src);
                     seg_guard.f = &f;
                     feed_ad->set_segment(&*seg_src);
                 }
             }
+            // a refused feed sends the recorders to the stored rows: keep their poll grid
+            sim.set_trust_no_edge(trust_no_edge && feed_refused.empty());
             // session 24: resume at a snapshot's committed instant
             using ResumeT = pulsim::dsed::ExactResumeState<pulsim::topology::SwitchStateMask>;
             std::optional<ResumeT> rs;
@@ -1838,6 +1863,7 @@ void init_module(py::module_& m) {
                 d["projection_records"] = a;
             }
             d["exact"] = exact_report_dict(adapter, res.n_predicate_evals);
+            if (!adapter.gauge_nodes().empty()) d["gauge_nodes"] = py::cast(adapter.gauge_nodes());
             if (mode_shadow_h_e > Real{0}) {
                 d["mode_shadow"] = mode_shadow_dict(res.mode_shadow, diode_names,
                                                     adapter.n_port_problems());
@@ -1900,6 +1926,8 @@ void init_module(py::module_& m) {
         py::arg("t_offset") = Real{0},
         py::arg("output_budget") = std::size_t{2000000},
         py::arg("fixed_step") = false,
+        py::arg("trust_no_edge") = false,
+        py::arg("dt_out") = Real{0},
         "Bridge.11 — native PEDSimulator (DOPRI5) over a "
         "NativeCircuitBuilderAdapter. RHS / b_vector / A_matrix all "
         "execute in C++ without GIL roundtrips; the only Python "
@@ -1959,7 +1987,7 @@ void init_module(py::module_& m) {
            std::size_t store_every,
            bool event_log,
            py::typing::Optional<pulsim::solver::SolverSnapshot> resume_arg,
-           py::object loop_feed) {
+           py::object loop_feed, bool trust_no_edge) {
             const pulsim::solver::SolverSnapshot* resume = snapshot_or_null(resume_arg);
             // no loss tracking here: an adapter built with loss_port refuses by name
             pulsim::refuse_device_losses(adapter.pool(), "dsed");
@@ -1972,6 +2000,7 @@ void init_module(py::module_& m) {
                 adapter, std::move(sf), std::move(ctrl),
                 std::move(det), dt_init, dt_max, h_bdf2,
                 store_every);
+            sim.set_trust_no_edge(trust_no_edge);
             // task 20.2 (session 26): snapshot / resume on this integrator too
             using AutoT = pulsim::dsed::AutoResumeState<pulsim::topology::SwitchStateMask>;
             const auto n_sw = static_cast<pulsim::Size>(adapter.graph().num_switches());
@@ -2022,6 +2051,7 @@ void init_module(py::module_& m) {
                 feed_ad->attach(hooks);
                 sim.set_hooks(&hooks);
                 seg_src.emplace(adapter, f);
+                seg_src->set_extrema(trust_no_edge);   // without dt: the 10 us ceiling's long steps
                 f.set_segment_source(&*seg_src);
                 seg_guard.f = &f;
                 feed_ad->set_segment(&*seg_src);
@@ -2053,6 +2083,7 @@ void init_module(py::module_& m) {
                 d["final_snapshot"] = py::cast(std::move(snap));
             }
             d["exact"] = exact_report_dict(adapter, 0);
+            if (!adapter.gauge_nodes().empty()) d["gauge_nodes"] = py::cast(adapter.gauge_nodes());
             d["states_full"] = reconstruct_full_states(adapter, res);
             reconstruct_right_limits(adapter, res, d);
             reinit_records_into(adapter, res, d);
@@ -2072,6 +2103,7 @@ void init_module(py::module_& m) {
         py::arg("event_log") = true,
         py::arg("resume") = py::none(),
         py::arg("loop_feed") = py::none(),
+        py::arg("trust_no_edge") = false,
         "Bridge.11 — native PEDSimulatorAuto over a "
         "NativeCircuitBuilderAdapter (per-mode RK45↔BDF2 dispatch).");
 

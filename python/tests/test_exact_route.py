@@ -186,6 +186,34 @@ def test_exact_refusals_name_the_engine_column():
         assert (ei.value.engine, ei.value.feature) == ("dsed", "store_every")
 
 
+@pytest.mark.parametrize("engine", ["exact", "dsed"])
+def test_a_non_pwl_device_is_refused_by_rule_device(engine):
+    # task 9.2: the run's refusal names D11 rule 1 as exact_route's row does
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "a", "gnd", 0.0, 10.0, 50.0)
+    b.add_shockley_diode("Dsh", "a", "o")
+    b.add_resistor("R", "o", "gnd", 100.0)
+    with pytest.raises(p.UnsupportedError) as ei:
+        p.simulate(b, t_end=1e-3, engine=engine)
+    e = ei.value
+    assert (e.engine, e.feature, e.device, e.kind) == ("dsed", "device", "Dsh", "ShockleyDiode")
+
+
+@pytest.mark.parametrize("integrator", ["rk45", "bdf2"])
+def test_rk45_and_bdf2_integrators_are_deprecated(integrator):
+    # task 12.1: deprecated in this release, removed in the next; attributed to the caller
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "a", "gnd", 1.0)
+    b.add_resistor("R", "a", "o", 1e3)
+    b.add_capacitor("C", "o", "gnd", 1e-6)
+    with pytest.warns(DeprecationWarning, match=f"integrator='{integrator}'") as rec:
+        p.simulate(b, t_end=1e-4, engine="exact", integrator=integrator)
+    assert any(w.filename == __file__ for w in rec if w.category is DeprecationWarning)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        p.simulate(b, t_end=1e-4, engine="exact")              # the default warns nothing
+
+
 def test_capability_check_takes_the_exact_name():
     # the kernel's per-engine device check accepts 'exact' as the dsed column
     from pulsim import _pulsim as k

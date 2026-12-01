@@ -68,6 +68,363 @@ without the split):
 The same runs make fewer cache hits (1191 → 1172, 1576 → 1402, 336 → 282) and
 fewer commutations on the grid. Reducing the locator trials per located event
 is open work. With `enable_substep_state_correction=False` nothing changes.
+
+### Fixed: a pulse ramp into a diode-only capacitor under the restart rule with the split
+With `discontinuity_restart=True, enable_substep_state_correction=True` on `engine='pwl'`, the
+corners of a pulse source's ramps (rise / fall start and end, non-zero rise or fall time) are
+now events of the split, so no SDIRK piece integrates across one. A corner alone is no time
+event: the piece after a ramp's end, whose fast decay the probe reads as a jump, is
+sub-stepped like a start-up charge instead of being booked as an impulse. Numbers that moved
+(24 V ramp into 1 mF through a PWL diode, dt = 50 us, closed-form truth): the diode's
+conduction energy, edge on the grid, was -41 % / -74 % / -58 % at tr = 0.03 / 0.1 / 0.3·dt,
+tau = dt/1000 (now +8.7e-5 / +2.4e-5 / +7.5e-6); edge at 10.37·dt it was -91 % .. -12 % with
+samples 0.08 - 2.5 V off. The ramp's own piece (from its first corner, whose fast mode the
+probe reads as no jump for z = -tr/tau above -1/gamma^2) is sub-stepped too, sized from the
+probe's reading of that mode: every cell of the grid (tau = dt/1000 .. dt/30, tr = 0.01 ..
+0.3·dt, edge on / off the grid) is now within 0.26 % (+2.6e-3 at tau = dt/30, tr = 0.01·dt,
+was +1.2e-3, and +1.9e-4 at tr = 0.3·dt, was +1.6e-5: the sub-step cap's method error in both,
++1.0e-5 / +7.6e-7 vs -6.7e-5 / +2.5e-6 at max_dt_halvings = 10),
+and a ramp ending on a grid point no longer overshoots in that sample (tau = dt/30: 1.1e-4 V,
+was 5.1 V). Every rule + split run
+with a ramped pulse now restarts at its corners: the `pwl+split` identity cells of the ramped
+benchmark circuits (`rc_step`, `rl_step`, `ll02_rc_pulse_charge`, `snubber_rc`,
+`diode_clamp_overvoltage`, ... 18 of 399) moved (see DECISIONS). Circuits with a Newton device or another stateful device law keep the previous behaviour
+(a Newton IGBT turning off inside a cut gate ramp absorbs 2 J of a 5 J cut-set record, which
+no loss port books). Rule off and the rule without the
+split are unchanged; an ideal edge (tr = 0) keeps its `capacitor_loop` record (½·C·V², within
+1e-4 of the closed-form conduction energy at tau = dt/1000). The corner bookkeeping runs out of
+line: the split path without ramps costs what it did before it (it was +0.09 .. +0.13 % per step).
+
+### Changed: `mode_selection='lcp'` on `engine='trbdf2'` decides each instant once
+Under `'lcp'` a diode that sits exactly at its boundary (voltage and current
+both zero, e.g. a boost's diode at a zero start) is decided from the step that
+follows, and a diode landing is probed at the resolution the diode-event path
+already uses; a second site at the same instant reuses the first answer
+(`diagnostics['mode_selection']['cached_sites']`). Numbers that moved
+(`'lcp'` only; the default and `'shadow'` are unchanged): boost 50 / 500 Ω
+180 / 359 commutations → 179 / 358 (the default's and the exact engine's);
+the single-phase bridges' end values within 1e-6 V of before, their turn-ons
+now decided at the landing, within 2e-8 s (the instant's resolution) of the exact
+engine's instants (1.7e-9 s at 0.1537 s).
+Reference-harness `'lcp'` cells: commutations back_to_back_diodes_sine 6 → 5,
+boost_classic and textbook_erickson_boost_ccm 43 → 42, two_phase_interleaved_boost
+93 → 92 (each now the default's count), psfb_full_bridge_zvs 33 → 32 (default 31);
+end states of five boost-family cells moved by at most 4.1e-8 relative; 27 other
+cells changed only factor-cache counters.
+Stepper DECISIONS 39.
+
+### Deprecated: `integrator='rk45'` / `'bdf2'` on the exact engine
+`simulate(engine='exact'|'dsed', integrator='rk45'|'bdf2')` now emits a
+`DeprecationWarning`; both values are removed in the next release. Leave
+`integrator` unset. Until then `'rk45'` remains the way to select the
+event-driven integrator on a diode-free circuit (a `Monitor` there needs it).
+
+### Changed: the exact engine's device refusal names its rule
+A device the exact engine cannot simulate (a Shockley diode, a MOSFET, ...)
+is refused with `UnsupportedError.feature == 'device'` (D11 rule 1, as
+`pulsim.exact_route` already reported it) instead of an empty `feature`.
+The message, `engine`, `device` and `kind` are unchanged. The same holds
+for the sensitivities path of the exact engine and for a design record's
+`refusal` tuple (`('dsed', 'device', 'D2', 'ShockleyDiode')`).
+
+### Fixed (numbers change): a start-up charge faster than the restart's window
+
+- `pwl` with `discontinuity_restart=True` and `enable_substep_state_correction=True`:
+  a capacitor charged through a PWL diode with τ = C/g_on below γ²·dt (0.0858·dt) was
+  read by the restart probe as an instantaneous jump: a `capacitor_loop` record at t = 0
+  (about ½CV² booked to the diode as an impulse), no turn-on or turn-off event, and the
+  first step's voltage off by 0.243 V of 20.6 V just below that τ (0.111 V at dt/30,
+  0.041 V at dt/100). When only PWL diodes sit at that capacitor's terminals and the step does not start
+  at a time event (a gate edge, a source jump) or a located diode crossing, it is now sub-stepped instead: no record, the turn-off located, v(dt) within 4e-4 V of the
+  closed form and the conduction energy within 3.2e-3 relative for τ = dt/12 .. dt/1000
+  (`result.counters["restart_substeps"]` counts the pieces). A switch the gate closes
+  onto a charged capacitor keeps its impulse and energy (also through a series diode); the rule without the split is unchanged.
+
+### Fixed: the exact engine no longer refuses a correct turn-off at its band exit
+
+- `engine='dsed'`: a conduction that starts inside a diode's significance band
+  turns off where its signal leaves the band, g = -B. The end-of-run law check
+  judged the stored left limit there (-1.910e-11 A against B = 1.864e-11 A on an
+  ideal single-phase bridge, R = 1 GOhm, v_C0 = 100 V - 1e-6 V, dt = 1e-3) as a
+  wrong mode and raised `DiodeModeInconsistentError`. That row now gets the bound
+  2B + band (the locator's read and the stored read of one instant, each inside
+  its own bound), for the fired diode and the diodes its event switches the same way.
+  The run now matches the closed form to within 2e-12 V. Every other row and
+  diode keeps its bound. No stored value changes.
+
+### Fixed (numbers change): a control graph with no `Rate` resumes exactly
+
+- A `MixedDomainBlockChain` whose blocks run on every solver step, resumed
+  with `resume_from` on `pwl`, evaluated its blocks a second time at the
+  split instant: the engine primes a resumed run at `t_start`, the label
+  the first run's last observer call had already evaluated. The channel
+  history gained one row (402 against 401 rows in
+  `test_a_chain_without_a_rate_resumes_exactly`) and a Python-held block's
+  state moved (an accumulator: 301.72 against 300.85). The graph now
+  skips that one call; the split run equals the unsplit run bit for bit.
+  Unsplit runs and chains with a `Rate` (built through `MixedDomainBlockChain`)
+  are unchanged. A pickled
+  snapshot of a chain with no `Rate` now carries the instant of its last
+  evaluation.
+
+### Added: `Recorder(keep='times', land=True)` lands the requested times on trbdf2
+
+- trbdf2 ends a step on each requested time (no restart, no gate
+  re-sample), so the row there is a solved state (`interpolated` False);
+  the run's own grid gains those steps. Default `land=False`: unchanged
+  (rows interpolated on the step that holds them). The fixed grid keeps
+  its steps; the exact engine reads its stored rows.
+
+### Changed: every per-sample reader returns `pulsim.Signal` on a non-uniform grid
+
+- `res.i(name)`, `res.p(name)`, `res[probe]` and a recording's
+  `rec[probe]` now return a `pulsim.Signal` where `res.v` already did
+  (trbdf2, the exact engine: stored times not uniform); values are
+  unchanged and `np.asarray(...)` is the plain array. Their `.mean()` /
+  `.std()` now emit `pulsim.GridWarning` (an unweighted sample mean is
+  not the time average there; use `.avg()` / `.rms()`). `pwl` results
+  still return plain arrays.
+
+### Fixed: the YAML chain's sensorless observers carry the Python fixes
+
+- YAML `sliding_mode_observer` (C++ adapter): the angle output was about
+  178° off at any negative speed; it now adds π when the PLL frequency is
+  negative, as the Python `SlidingModeObserver` does. Outputs at positive
+  frequency are unchanged. New key `compensate_lpf_lag` (default false).
+- YAML `flux_mras_observer`: new key `filter_adaptive_model` (default
+  false: unchanged). Both adapters agree with the Python blocks to
+  round-off at positive and negative speed
+  (`python/tests/test_yaml_observer_parity.py`).
+
+### Changed: the first `res.i` of a PWL diode is about twice as fast
+
+The diode's commutation-rule check read the run's voltage envelope (a
+copy of every solved row) for every result; it is needed only at a
+commutation landing, which a pwl run without event-iteration breaches
+does not have, and is now computed only when the run has one. First
+`res.i('D1')` on a pwl buck: 10k rows 0.33 → 0.17 ms, 100k 2.98 →
+1.40 ms, 1M 31.2 → 13.2 ms. Every current, verdict and warning is
+unchanged (bit-identical arrays).
+
+### Removed: the unreachable C++ Jiles-Atherton chain block
+
+`core/include/pulsim/magnetics/hysteretic_inductor.hpp` (a forward-Euler
+`magnetics::JilesAthertonModel` whose only entry threw "removed") is
+deleted. `CxxBlockChain.add_hysteretic_inductor` still refuses by name
+with the same message; the in-loop device (`models/jiles_atherton.hpp`)
+is untouched.
+
+### Fixed (numbers change): a sub-stepped restart step keeps its event row and books its losses per piece (`discontinuity_restart=True` + `enable_substep_state_correction=True`)
+
+- A restart step re-taken as sub-steps (up to 2^`max_dt_halvings` pieces) overflowed the step's 9-row line store and kept its ends only: the located turn-off had no `inner_events` row (it was in `commutation_events`) and the step's conduction energy was read from its two ends. The store now grows for such a step (each piece's start a quadrature row, the located turn-off its event row with its left limit in the ON law and its right limit in the OFF law). Sine-fed RC start-up through a diode (τ = dt/10), conduction energy against the closed form (0.2152 J): per piece +9.5e-4 / +2.4e-4 / +6.2e-5 relative at dt, dt/2, dt/4 (SDIRK's c₃·z_s² per piece, second order). Above 1024 pieces (`max_dt_halvings` > 10) the step still keeps its ends only.
+
+### Fixed (numbers change): a turn-off decided by an under-resolved fast mode is located on sub-steps (`discontinuity_restart=True` + `enable_substep_state_correction=True`)
+
+- A restart step whose stage 2 and backward-Euler re-take both turn a diode off located the instant on single SDIRK(2,2) trials of the step. When a fast mode decides the crossing (the tail of the start-up charge, z = λ·dt = −5 / −2.5), a trial of zθ is off by f·(R(zθ) − e^{zθ}) and the instant moved by c₃·dt·θ³·z² (predicted 0.0178 / 0.0355·dt, measured 0.0185 / 0.0366·dt early on `three_phase_diode_rectifier` at dt/2 and dt/4). The same one-mode reading as the start-up (the locator's trial at h and a backward-Euler re-take held in stage 1's mode, one extra solve per located stiff turn-off) now estimates that move; above the split's snap the step is sub-stepped. Located first turn-off at dt/2, dt/4: 0.6207 / 0.6208 → 0.62975 / 0.62987·dt₀ (truth 0.6299; dt unchanged at 0.62928); the sine-fed RC closed form: −0.0185 / −0.0366 → −3.1e-4 / −1.6e-4·dt (the pieces' own c₃·z_s²·t_off). `restart_substeps` 63 / 126 → 126 / 189. Identity set (388 cells): `pwl` and `pwl+restart` unchanged; of `pwl+split`, ten cells move only in `n_restart_factorizations` / `newton.factorizations` (the held solve), and `boost_pfc_open_loop` sub-steps 8 steps (`restart_substeps` 0 → 504): states up to 1.6e-3 relative, the sub-stepped turn-offs' worst error against a dt/16 run 2.6e-3 → 1.8e-4·dt (518 events move in all; the rest are downstream round-off, median 3e-7·dt from the dt/16 run either way). With the split off or the rule off nothing changes.
+
+### Fixed (numbers change): a start-up transient faster than the step no longer delays the first diode turn-off (`discontinuity_restart=True` + `enable_substep_state_correction=True`)
+
+- `three_phase_diode_rectifier` charges its capacitor from 0 V with τ = C/g_on = 0.1·dt. SDIRK's stage 2 turned the diode off by its own overshoot (R(−10) = −0.20), the backward-Euler re-take was 0.66 V short and kept it on, and the turn-off was located at 1.2044·dt (truth 0.6299·dt: `trbdf2` at `rtol=1e-10` and the closed form agree). The restart now reads one fast mode from the diode's signal at four stages (the start's right limit, stage 1, SDIRK held in stage 1's mode, the re-take): z, its amplitude, and backward Euler's own fast error E_b. When |E_b| is at least the margin it keeps (two-sided), the step is re-taken as uniform sub-steps (the restart's own pieces, located turn-offs cut inside them), at most 2^`max_dt_halvings` per step and counted in `result.counters["restart_substeps"]` (new). Located turn-off at dt, dt/2, dt/4: 1.2044 / 1.1321 / 1.0014 → 0.6293 / 0.6207 / 0.6208·dt₀ (truth 0.6299). A source charging a capacitor through a diode, against its closed form: τ = dt/10 0.6299 → located 1.2044 → 0.6293·dt, the first step's V 0.66 V → 0.11 V off; τ = dt/7.5 +1.18 → −5.5e-4·dt. Still open: a charge faster than γ²·dt (τ < 0.0858·dt) is read by the start's probe as a jump (a `capacitor_loop` record at t = 0), so no turn-off is booked (diagnosed in the restart rule's DECISIONS). With the rule off nothing changes.
+
+### Added: decimation on the variable-step engine
+
+- `simulate(store_every=n)` now runs on `engine='trbdf2'` (and
+  `engine='auto'` without `dt` no longer refuses it): the result keeps
+  every n-th row of the accepted grid, its last row and both rows on
+  either side of every switch / diode mode change, each bit-equal to the
+  full run's; `result.events` and in-loop recorder statistics are the full
+  run's. Peak memory is still a full run's. `pulsim.Decimate(n)` in
+  `RecordOptions(when=...)` is the same request. The exact engine still
+  refuses `store_every`. A YAML `simulation: store_every` on a run that
+  lands on trbdf2 was dropped with a warning; it is now honoured (fewer
+  stored rows). The post-run missed-commutation warning reads the kept
+  rows only.
+
+### Added: sensorless closed-loop motor showcases; two observer fixes
+
+- `examples/scripts/run_pmsm_foc_sensorless_smo.py`: PMSM FOC on the
+  `SlidingModeObserver` angle (I-f start-up and an I-f window below 10 %
+  rated, a load step, a +25 % → −25 % reversal).
+  `examples/scripts/run_im_ifoc_sensorless_mras.py`: IM indirect FOC on
+  the `FluxMRASObserver` speed, 10–100 % rated under a 50 % load. Their
+  claims are checked as properties in `test_examples_claims.py`.
+- `SlidingModeObserver`: the angle output was 180° off at negative speed
+  (the back-EMF changes sign with the speed); it now adds π when the PLL
+  frequency is negative. Outputs at positive frequency are unchanged.
+  New opt-in `compensate_lpf_lag` (default False: unchanged).
+- `FluxMRASObserver`: new opt-in `filter_adaptive_model` (default False:
+  unchanged) puts the reference model's leaky-integrator filter on the
+  adaptive flux too; at 10 % speed the showcase's estimate error goes
+  from 3.7 % to 0.30 % rated. `from_motor` passes extra keywords on.
+- `pulsim.catalog()` lists both observers.
+
+### Changed: the IM indirect-FOC example steps to rated torque
+
+`examples/scripts/run_im_ifoc_closed_loop.py` steps i_q to the value that
+gives the nameplate model's rated torque (13.163 A, 25.465 Nm), as the
+motor-models scenario asks; it stepped to 6 A before. The bus has the
+headroom (peak |v_dq| 252.1 V of 326.6 V). Before → after: i_q 6.000 →
+13.164 A; T_em 11.659 → 25.559 Nm (expected 11.607 → 25.465, +0.45 % →
++0.37 %); max |ψ_r| deviation after the step 0.66 → 1.81 %; ω_m at the end
+57.2 → 125.2 rad/s; 10-90 % rise 3.05 ms and 90 % at 3.30 ms unchanged
+(a linear loop).
+
+### Changed: the IM indirect-FOC example is a `MixedDomainBlockChain` with a torque step
+
+- `examples/scripts/run_im_ifoc_closed_loop.py` (add-induction-motor-squirrel-cage 4.3): the controller is now a `MixedDomainBlockChain` of kernel blocks (the encoder is the one Python block), and the run magnetises the machine at i_d = 8 A for 400 ms, then steps i_q 0 → 6 A (it used a V/f bootstrap and a hand-written Python controller, with no torque step). New readings: the T_em 10–90 % rise is 3.05 ms (3.50 ms for a first-order loop at the 100 Hz current bandwidth; the decoupling feeds the commanded slip forward at once), |ψ_r| at the step 0.695 Wb. Moved, because the operating point moved (ω_m 94.6 → 57.2 rad/s at the end of the run): steady T_em 11.685 → 11.659 Nm (textbook 11.607 Nm; the one-step-late observer EMF error scales with speed). i_d / i_q unchanged (8.000 / 6.000 A). No library code changed.
+
+### Fixed (numbers change): `JilesAthertonModel` / `compute_bh_loop` use the in-loop device's Jiles-Atherton law
+
+- `pulsim.JilesAthertonModel` (and through it `compute_bh_loop`, `core_loss_jiles_atherton`, `fit_ja_from_bh_curve`) integrated `M` by forward Euler without Jiles' guard; the in-loop device (`add_hysteretic_inductor`, replayed by `HystereticInductor.bh_loop`) uses RK4 with the guard. Against a fine-step reference of the guarded JA ODE (Jiles 1992; RK4, sub-step a/2000; `probes/ja_integrator_convergence.py`) on a 10a major loop at 400 steps per cycle the old model's loop area was −64 % (si_steel_m19) / −24 % (ferrite_n87) and its remanence and coercivity −66 % / −24 %; on a 0.5a minor loop the area was +19 % / +73 %, an error that did not shrink with smaller steps (that part is the missing guard: the unguarded law integrates to a different loop); at 100 steps per cycle the si_steel major-loop area was negative. The device law is within 0.05 % at 400 steps (0.6 % at 100). The Python model now uses that law (sub-steps of at most a/4, at least 8, the step's own direction). Moved: `probes/ja_negative_loop_area.py` permalloy 29.1 / −12.4 / −14.8 → 33.7 / 38.8 / 39.8 J/m³ (100 / 300 / 1000 A/m), ferrite_n87 42.8 / 28.8 / 13.9 → 49.5 / 58.0 / 60.0 J/m³ (the known limitation "negative loop area" is resolved and removed); `examples/scripts/run_psfb_ja_loss_analysis.py` ferrite_n87 B_JA peak 0.102 → 0.088 T (ratio 0.83 → 0.72), P_loss 18.05 → 13.48 W, permalloy 0.694 → 0.676 T. The in-loop device and every simulation result are unchanged.
+
+### Added: the schematic renderer (`pulsim.schematic`)
+
+- `pulsim.schematic.render(circuit, "out.svg")` draws a `CircuitBuilder` (or a `LoadedCircuit` from `load_yaml_file`) as an SVG (PNG when the cairo C library is installed). A deterministic recognizer matches 12 canonical topologies (buck, boost, buck-boost, flyback, forward, half / full bridge, RC / RL / RLC filters, half-wave and bridge rectifiers) and places them from a topology template; anything else gets a force-directed layout. An optional LLM tier (`[schematic]` extra, `ANTHROPIC_API_KEY`; `PULSIM_LLM_LAYOUT_HINTS=0` turns it off) can name 5 more (common source / emitter, inverting / non-inverting op-amp, voltage divider); every name has a template, buck / boost / flyback polished, the rest marked `quality: draft` (add-schematic-renderer-v2). `schematic` is now listed in `pulsim.__all__`. A component of a kind with no symbol is drawn as a labeled box and now raises a `UserWarning` naming the kind (the spec's scenario; it was silent). Drawing fixes found on the owner's review of buck / boost / flyback: a two-terminal part is turned end for end so each pin faces its own net (the freewheel and boost diodes were drawn reversed, and the switches and inductors back to front); the buck diode taps the node between Q and L instead of ending under the switch body; the flyback recognizer accepts a secondary returned to ground (it required the winding to avoid every switch node, ground included) and the template draws that return; a junction dot marks every point where three or more wires of one net meet (T-junctions were undotted). Transformer polarity dots now sit on each winding's first node, the end `add_inductor_coupling` / `add_transformer` dot (measured: with the primary charging, the secondary's first-minus-second voltage is +7.5 V for either winding order); they were drawn at the top of both coils whatever the netlist. Docs: `docs/schematic-rendering.md`. Simulation results are unaffected.
+
+### Changed: `res.events` on `engine='pwl'` holds right limits
+
+- `res.events` (requested with `Recorder(..., event_rows=True)`) on the fixed engine without `discontinuity_restart`: each row is now the right limit at the grid point where the step stamped with the new mask starts (the state re-solved under the new mask and the post-jump sources, capacitor voltages and inductor currents held; resolution `'settled'`, `t_right == t`) instead of a bracket to the end of that step (`'within_dt'`), and a PWM / pulse source edge that changes no mask now has a row. A buck at 100 kHz, dt = 1 us: 20 rows, all `'settled'` (were 20 `'within_dt'`). A gate edge at t_e is reported at the grid point one step before it (the step ending at t_e already runs under the new mask). Nonlinear modes, a `b_extra_fn`, device losses, transmission lines and a solve that does not hold the step's mask keep brackets (a source edge there has no row); a probe recorder's own event rows stay brackets. Nothing is computed, and no stored value changes, when event rows are not requested.
+- `Circuit.value_hash()` includes the declared probes (only when a circuit declares any: every other hash is unchanged); `structure_hash()` does not (probes change no matrix).
+
+### Fixed: no overshoot of a fast mode on the piece after a located diode flip (`discontinuity_restart=True` + `enable_substep_state_correction=True`)
+
+- The piece that starts at a located V_f = 0 diode flip is integrated by the restart's SDIRK step, which is L-stable but not monotone (R(z) < 0 for z < −(1 + √2)). A turn-off that hands a node to the off-conductances alone excites such a mode (DCM buck: L·(g_off,S + g_off,D) = 0.094 ns): the 24 V `buck_dcm` stored V(sw) = 26.48 / 26.54 / 26.54 V at dt, dt/2, dt/4. When a flipped diode's signal reads a mode in that range from the stages (0 < d2/d1 < √2, which gives z), the piece's stage 2 is re-taken as backward Euler (one solve per piece, counted in `stage2_retries`) and kept only when its local error, estimated per state from the stages, is the smaller in the stored-energy norm ½eᵀMe; a smooth piece never passes (derivation at `kink_keep_be` in `run_transient.hpp`), and only when the one-mode fit also predicts the backward-Euler stage better than no fast mode does and the state kept still wins with that fit's misfit counted against it on both sides (an under-resolved LC ring, ζ = 0.3 at ωh 8–10, passes the ratio test but fails these checks: without them 17 of its pieces were kept with local errors up to 1.71× SDIRK's against the closed form; two real modes on one piece could keep a mix 2.3× worse in a linear model; none of 12k kept pieces on 160k random passive linear models is worse now). `diode_bridge_rectifier`'s rendered pwl+split error moves 1.72e-4 → 1.87e-4 with 9 kept pieces, each closer to the truth (V(out) at the piece's end 5.22e-3 → 2.38e-3 V off `trbdf2` at `rtol=1e-10`, dt/100 and the exact engine alike; rms at the stored rows 6.89e-4 → 5.16e-4 V): the metric integrates the linear interpolation between rows across the turn-on kink, and a trace with every row exact reads 1.82e-4 there. The kept state is SDIRK's slow content with backward Euler's fast mode (an affine combination of the stages: charge, flux and the linear rows are kept), counted in `result.counters["restart_monotone_pieces"]` (new). `buck_dcm`: max V(sw) 24.000 V at all three dt (34 pieces); rms V(sw) against `trbdf2` at `rtol=1e-10` 6.34e-2 / 6.31e-2 / 5.31e-2 → 3.09e-3 / 3.58e-3 / 2.61e-3 V; rms V(out) unchanged (8.738e-6 V at dt). `forward_converter` (62 / 64 / 67 of 99 / 99 / 99 pieces kept): rms V(n_lo) off the switching edges against the exact engine 3.64e-2 / 2.59e-2 / 1.83e-2 → 3.55e-3 / 2.92e-3 / 2.63e-3 V, rms V(out) 5.2019e-6 / 2.1422e-6 / 2.0368e-6 V unchanged. With the sensitivities on (or a nonlinear device stamped) the backward-Euler stage itself is kept, with its own record; a rejected re-take records SDIRK's stage. With the rule off nothing changes.
+
+### Added: an output grid on the exact engine (`dt_out=`)
+
+- `simulate(..., engine='exact', dt_out=...)` stores rows at the run's start, every `t_start + k*dt_out` before `t_end`, every event instant (as without the grid) and `t_end`, a grid row read from the exact flow from the start of the step that holds it (add-exact-propagator-strategy 17.1, design D15). The rows are output only: the steps, events, ticks and states are those of the run without `dt_out`. A step end within rounding of a grid instant is that row; an event row stores its left limit (right limit in `res.right_limit_states`). Refused by name with `output_rtol`, `store_every`, `integrator='fixed'`, `resume_from`, sensitivities, a numeric segment, the junction temperature loop, a circuit routed to another integrator than the event-driven one, and on `pwl` / `trbdf2`. Without `dt_out` nothing changes (bit-identical).
+
+### Fixed: a result read through `res.v` / `res.i` was never freed
+
+- On a non-uniform grid (`trbdf2`, the exact engine) `res.v` / `res.i` cached the grid test on the result together with `res.times`, a view whose base is the result: a reference cycle the garbage collector cannot see, so the result, its arrays and its run's circuit copy stayed in memory for the life of the process. A loop of runs read that way grew without bound (the output-rule referee's `boost_pfc_open_loop`: ~2 MB per reference window, past 3 GB). The cache now keeps the test's answer only. The diode-state cache behind `res.i` of an ideal branch-form diode (and the loss and thermal summaries) held the same kind of view; its current is a copy now. Values unchanged.
+
+### Added: floating DC rails behind ideal diodes run on the exact engine
+
+- `engine='dsed'`, gauge islands: in a mode with a gauge island, the event scan's no-crossing check for a boundary diode now uses the sums of its bounding pairs. Each sum does not depend on the island's potential, so its bound is derived. The check it replaces used rows that read the pinned potential and had no derivation for the centred value. On the test case both checks find the event: a three-phase ideal bridge with `dt = 1e-3`, whose excursion (2.2 µs) lies inside one scan interval, turns on within 1e-11 s of the closed form. The scan alone misses that excursion (DECISIONS F17).
+- `engine='dsed'`, gauge islands (follow-up): `periodic_steady_state` and `sensitivities=` now refuse a mode with a gauge island by name (`floating_node`, "gauge island"): their rows read the island's pinned potential, not the reported centre. A recorder probe of an island's potential takes the recorder's line through the stored (centred) samples instead of its closed form, named in `recorder_closed_form['why']`; before, its closed-form integral read the pinned potential (single-phase ideal bridge: 0 V or −v_C instead of (v(a) + v_C)/2). Differences inside an island keep their closed form. The exact engine opts a circuit into the gauge check only when it has a branch-form diode with `g_off = 0`, which removes the per-mode and per-event check the first line added to every other circuit (DECISIONS F16).
+
+- `engine='dsed'`, default `mode_selection`: a mode that leaves nodes with no path to ground behind OFF branch-form diodes with `g_off = 0` (a bridge rectifier's DC side between conduction intervals) used to be refused (`floating_node`). It now runs when those diodes bound the nodes' common potential from both sides: the potential is reported at the centre of the interval in which every such diode stays OFF, and `result.diagnostics['gauge_nodes']` lists the nodes per mode. Islands bounded by switches only, `mode_selection='lcp'` / `'shadow'` on such a mode, and `pwl` / `trbdf2` are still refused by name. No run that worked before changes (add-complementarity-mode-selection D10, DECISIONS F14).
+
+### Added: probes declared on the circuit, and keeping only selected probes
+
+- `builder.add_probe("i(L1)")` declares a probe on the circuit; the name is resolved when it is declared (an unknown node, device, pin or channel, or a name outside the grammar, raises `NetlistError` with the nearest valid names, and nothing is declared). `builder.probes()` lists them; they travel through `build()`, `Circuit.to_yaml()` / `from_yaml()` (a `probes:` list) and the netlist YAML key `circuit.probes:`. A declared `i(C)` / `p(C)` of a linear capacitor records its committed companion current exactly as `record_currents=["C"]` does (the same table; equal bit for bit); a probe that is a function of the stored row adds nothing to the run. A run that declares nothing is unchanged.
+- `simulate(..., recorders=[pulsim.RecordOptions(what=pulsim.Probes([...]))])` keeps one column per selected probe (`res["i(L1)"]`, equal bit for bit to the full run's reading) and releases the state rows: `res.states` and an unselected probe raise `UnsupportedError` (`feature="what"`). `Probes()` takes the circuit's declared probes. Three probes on a 12-node inverter store 24 bytes per row instead of the state row. The engine still holds the state rows while it runs (the peak memory is a full run's). See `docs/probes.md`.
+
+### Added: probe names on a result (`res["i(L1)"]`)
+
+- A result indexed by a probe name returns that reading at every stored sample: `v(n)`, `v(a,b)`, `i(dev)`, `i(dev.from)` / `i(dev.to)`, `p(dev)`, `sw.on` (the stamped mode) and `dev.channel` (a recorded device trace). The kernel resolves the name (`record::ProbeSet`, bound as `probe_compile`) onto the reading it already has; `res.i` of the inductor, transformer windings, voltage-source family, resistor, PWL switch / diode, current sources, VCCS, CCCS and gyrator now goes through it, bit-identical to before. An unknown name raises `NetlistError` with the nearest valid names; a capacitor's current or power without `record_currents=` raises `UnsupportedError` naming the declaration. See `docs/probes.md`.
+- A switched branch's unsolved rows (a seeded `initial_state`) are held at the next solved row by the kernel (`linear_branch_currents(unsolved=)`), not in Python; values unchanged.
+
+### Added: a machine phase's absorbed power (PMSM, induction machine)
+
+- Each phase of `add_pmsm_mna` / `add_induction_machine_mna` (`M_a`, `M_b`, `M_c`) now has its absorbed power `(v_phase − v_neutral)·i` per stored row (`res.device_output("M_a", "power")`, also `"i(from)"` / `"i(to)"`), a `device_loss_summary` entry and `res.power("M_a")`. The phase current is a solved unknown, so the kernel evaluates the reading on demand from the stored state (`static_device_readings`); nothing is recorded per step and `res.i("M_a")` is unchanged. Power balance over a 50 ms start-up (terminal `Σ∫v·i` against copper loss + Δ magnetic energy + Δ kinetic energy + load work): 6.0e-6 (PMSM) and 6.1e-6 (induction machine) of the input energy at `dt = 2e-5`, falling 4.0× at `dt = 1e-5` (the trapezoidal method's second order).
+
+### Added: `res.i` of the `add_power_mosfet` composite
+
+- `res.i("M")` of the default composite (without `fq_device`) is its drain-pin current: `R_d`'s current when `R_d > 0`, else Kirchhoff's current law at the internal drain over its parts' kernel readings (channel + `C_ds` − `C_gd` − body diode). Its linear `C_gd` / `C_ds` are capacitors, whose committed current is recorded only when declared: `record_currents=["M"]` now declares the composite's linear capacitors, and without it `res.i("M")` raises `UnsupportedError` (still a `NotImplementedError`, what it raised before) naming the option. It raised `NotImplementedError` for every composite before. Against a 1 mOhm sense resistor in the drain lead: within 6.9e-12 A of a 4 A peak on `pwl`, 5.1e-10 A on `trbdf2` (linear, `R_d`, Shockley and Lauritzen body diodes, nonlinear `C_ds`). `device_loss_summary` and `res.power` list the composite (`v_DS · i_D` of the external pins, as for `fq_device=True`) when its current is available, and leave it out with a warning otherwise. That row is the whole device, so it overlaps the rows of its own parts (`M.rd`, `M_body`): do not add them. `res.currents()` now includes the composite's key `"M"` when its current is available. `record_currents=` on an `fq_device=True` MOSFET's name is still refused (it has no linear capacitors).
+
+### Added: losses and `res.power` of the stored-charge kinds
+
+- `device_loss_summary`, `device_thermal_summary` and `res.power` now report the Lauritzen diode, the nonlinear capacitor and the IGBT with a tail (`tau_tail`) on `engine='pwl'` / `'trbdf2'`: `P_avg` is the absorbed power `(1/T)∫v·i dt` with `i` the kernel's committed pin current, the definition every kind in the summary uses (for a device that stores energy it includes the stored-energy change over the window). Before, the summary left them out (the tailed IGBT with a warning) and `res.power` raised. Measured against a 1 mOhm sense resistor's `v·i` on the same quadrature: within 2.5e-10 of `∫|v·i|` (pwl and trbdf2). `device_thermal_summary` on a tailed IGBT returned `[]` with a warning; it now lists it. `pulsim.design.Evaluator` on a circuit with one of these kinds: the loss total and the efficiency are now computed (a Lauritzen-diode buck: efficiency 0.9540, `p_out + p_loss` within 2.7e-5 of `p_in`) where they were refused as incomplete.
+
+### Fixed: row 0 of a `trbdf2` run resumed from a snapshot taken on a gate edge
+
+- A `trbdf2` run that ended exactly on a gate edge stored the pre-edge state with the post-edge derivative slots; a run resumed from that snapshot read its row 0 from the post-edge slots: `res.i` of a capacitor (`record_currents=`) and of a nonlinear capacitor gave -0.099 A where the unsplit run's row at that instant (the left limit) gives 0 A. The snapshot now also carries the device state from before the edge moved the slots, and row 0 is read from it (-1.9e-14 A). The resumed trajectory and every state array are unchanged. Snapshots written before this release (and their pickles) still load and resume as before.
+- Internal (add-unified-device-interface 9.2): the waveform current sources' left-limit rule at event rows now runs in the kernel (`linear_branch_currents(..., left_limits=True)`), bit-identical to the Python rule it replaces; the Shockley diode's loss-summary parameters are read from the device's own value fields (`_builder_ergonomics.shockley_params` removed).
+
+### BREAKING: `res.i('C')` is the current the integrator committed (`record_currents=`)
+
+- A linear capacitor's `res.i(name)` is now the companion current the integrator committed at each stored row (the current the solve enforced, so KCL holds at the node with the other devices' `res.i`), recorded by the kernel's per-row table when the run names it: `simulate(..., record_currents=["C1"])` on `pwl` / `trbdf2` (refused by name on the exact engine). A run that does not name it raises `UnsupportedError` (feature `record_currents`) naming the option; `res.currents()` omits it. A run that names none attaches nothing (no per-step cost).
+- An alias names its capacitor; `record_currents=[]` asks for nothing; a `simulate` run inside a callback of the run takes only its own names; a route that keeps no per-row table (a C++ block chain, a raw-driver control graph) refuses `record_currents` by name after the run. On `trbdf2` a post-event sample row reads the companion current of the solve that made it (the probe or the backward-Euler record), not the slot committed at the event.
+- Migration: `res.i("C1")` → `res.derived.i_smooth("C1")` reproduces the previous reading (`C·dv/dt` of the stored voltage, `numpy.gradient`) bit for bit; or add `record_currents=["C1"]` for the committed current.
+- Measured on a buck (24 V, 50 kHz, D = 0.4, 100 µH, 47 µF, 5 Ω, 2 nF on the switching node; 2 ms; ripple over the last ms). Output capacitor rms / peak, new vs old: `pwl` (`dt` 0.2 µs) 0.356277 / 0.912834 A vs 0.355898 / 0.906834 A; `pwl` + `discontinuity_restart` 0.356761 / 0.925861 A vs 0.356441 / 0.914703 A; `trbdf2` 0.366814 / 0.920526 A vs 0.366723 / 0.920306 A. KCL at the output node: 1.7e-12 / 1.7e-11 / 8.6e-5 A (round-off of companion conductances up to 8C/h on steps down to 1e-13 s; at most 0.094 of the derived bound) against 1.6e-2 A for the old reading. The switching-node capacitor shows the trapezoid's ringing on `pwl`: rms 0.274 A (old 0.024 A), 2.4e-7 A with the restart rule (`docs/known-limitations.md`).
+- Open: a `trbdf2` snapshot taken on a gate edge resumes with the post-edge rate at row 0 for the recorded capacitors and the nonlinear capacitor (−0.099 A against 0 A on the test circuit; Lauritzen diode and tailed IGBT unaffected); `test_capacitor_current_row_zero_of_a_resume_from_an_edge_snapshot` (xfail).
+
+### Exact engine: the `bridge1_vf07` event-time spread is explained (docs + test)
+
+- The 1.97 µs spread of the sixth event of `bridge1_vf07` between the default poll / `dt` = 1e-5 and `dt` <= 1e-6 is not a locator miss: the turning-off diode carries only leakage (its ON signal is 1e-13 V moving at 5.2e-9 V/s, inside the 1.34e-13 V significance band), so the root is placed within B/|ġ| = 25 µs of the closed form's 15.36632 ms; both runs are within 1.7 µs of it. `docs/solvers.md` now states the general B/|ġ| bound; `test_exact_sources.py::test_bridge1_vf07_events_agree_across_dt_within_the_band_window` checks every `dt` against the closed form. No code change.
+
+### `mode_selection='lcp'`: gauge release; TR-BDF2 decides each event with one LCP
+
+Opt-in only; the default path is byte-identical (and `'shadow'` moves only the `mask_cycles` counter on trbdf2).
+
+- **Gauge release** (shared mode selector, conductance-form diodes): a diode the selection left ON is turned OFF when, without it, its terminal sits on an island linked to the rest of the circuit only by leaks (OFF devices, resistors at or below the largest `g_off`), so by KCL it carried only their leak current, and the mode without it passes the engine's consistency check. It applies under `'lcp'`, and under `'auto'` on pwl, where `'auto'` resolves to `'lcp'`. On floating diode bridges this removes the short "gauge pin" masks where one diode alone held the DC rail's common mode.
+- **TR-BDF2 under `'lcp'`**: no zero-time cascade flips a bit by sign any more; each event instant is one probe and one complementarity problem. A settle by sign runs only as a counted fallback, when the selected mode fails its own probe (`inconsistent`) or its solve is singular (`errors`; such an instant used to stay undecided). `settle_rounds_total` counts the fallback's flips, `mask_cycles` the chatter guard's give-ups.
+- **Numbers that move under `'lcp'` on trbdf2** (0.2 s): mask changes on the single-phase C-filter bridge go from 42 (default) to 40 with V_f = 0, and from 43 to 40 with V_f = 0.7, because the default's gauge pins are gone. The three-phase bridge keeps 121 with the same sequence. Settle rounds and chatter give-ups are 0 on all three. The three-phase bridge used to report one `inconsistent` instant at DCM entry: its two ON diodes read −1.4e-7 A and −1.9e-7 A on a 1.8e-10 s probe, which is the C filter's round-off, not a wrong mode. That instant then ran the fallback settle by sign: 0 rounds on macOS, 4 on Linux. Under `'lcp'` the consistency check now judges an ON diode's reverse current against its solve's own round-off, `eps · (J⁻¹·(|J|·|x| + |b|) + |x|)`, when the reading is past the fixed `1e-9 · iscale` limit. That bound is 1.7e-6 A there, 3.3e-7 of the circuit's 5 A current scale. The bridge now has 0 inconsistent instants and 0 settle rounds. The default guard and `'shadow'` keep the fixed limit.
+- **The exact engine (`dsed`) runs the gauge release under `'lcp'`** and reports `gauge_released`. On the test bridges it releases nothing: the single-phase bridges never hold a lone pin there, and the three-phase bridge's pins are all needed (without one a diode is about 8 V forward). The V_th = 0.5 V half-wave rectifier now has the LCP decide its band, with 2 `hysteresis_released` in 0.04 s where the settle decided it before. On pwl the same rectifier under `'lcp'` equals the default within 1e-9 V. Event-probe counters such as `n_factor_hits` drop because one probe per event is skipped.
+
+Tests: `python/tests/test_mode_trbdf2.py`, `python/tests/test_mode_pwl.py`.
+
+### `res.v()` on a non-uniform grid is a `pulsim.Signal`; `.mean()` warns
+
+On trbdf2 and exact-engine results (stored times not uniform) `res.v(name)` returns `pulsim.Signal`, an `ndarray` subclass with `t`, `.avg()` and `.rms()` (time-weighted, optional window). `.mean()` / `.std()` and `np.mean` / `np.std` of it emit `pulsim.GridWarning` naming `.avg()`: a sample mean over a grid packed at events once read 3.04 V for 6.33 V. Indexing indexes `t` with it while the times still increase; elementwise arithmetic on the same grid keeps it; reductions, `np.*` functions, reorderings and shape changes give a plain `ndarray`; `np.asarray(v)` shares memory; pickling keeps `t`. Uniform-grid results (pwl) still return a plain `ndarray`. `res.i()` / `res.p()` are unchanged here.
+
+### Event rows: both limits of the whole state at every event (`res.events`)
+
+`simulate(recorders=[pulsim.Recorder("ev", [], event_rows=True)])` fills `res.events`, a `pulsim.EventRows`: the state vector and switch mask on both sides of every event the run reports, with the instant, where the right side was taken and how (`'exact'`, `'settled'`, `'within_dt'`). The exact engine maps its stored right limits; pwl and trbdf2 are fed in the loop by the recorders' own event placement, plus a bracket over any stored step whose mask changed with no reported event. The fixed engine without the restart rule gives brackets only (it never solves `x(t+)`), and a source jump that changes no mask has no row. A run that does not ask attaches nothing and runs the same code as before; stored arrays are unchanged.
+
+### Fixed engine, event split: a diode flip inside the run's first step is located
+
+Under `discontinuity_restart=True` with `enable_substep_state_correction=True`, a diode flip that the run's first step's stages show was not located: the locator skipped the first step. It is now located like any other step's (a sine-fed diode's turn-on at 0.963·dt, missing from `commutation_events` before, is booked 1.0e-7·dt from its exact time). Outputs of the identity set are unchanged; one pwl + split cell (`interleaved_buck_3ph`) runs 8 locator trials in its first step that find no crossing (no cut). A flip the first step's stages do not show is still not located: the three-phase rectifier's start-up turn-off at 0.63·dt, where the first step of 10 RC time constants ends 0.66 V short of the charged capacitor, is still booked in the second step (`docs/known-limitations.md`).
+
+### Exact engine: a sine-fed diode forward-biased only inside one step is no longer skipped
+
+A lightly loaded rectifier is forward-biased only for a few microseconds near each peak. The OFF diode's signal rose through zero and back inside one step, both ends of the step read the blocking side, and the no-crossing certificate that halves such a step was not built for circuits with sine sources, so the turn-on was skipped without a warning: 100 µF into 1e8 Ω at 47 Hz with `dt=2e-3` gave 3 events against 19 (1e6 Ω: 9 against 19), and a 9.7 kHz source into 1e6 Ω on the default 1 µs poll gave 11 against 39. The certificate now reads the augmented system's modes (each source frequency's oscillator pair included) and adds the diode signal's direct share of the sine sources, so the same bound as for DC-driven circuits applies; the three runs now give the small-`dt` events, within 1e-11 s. Runs that found every event are unchanged; the sine-driven bridge `bridge3` costs about 4.5 % more instructions per step (the certificate is now computed on every step there).
+
+### Exact engine: a diode that leaves its zero band after a tie is no longer lost on long steps
+
+After a simultaneous event the settle can keep a diode in its mode at exactly zero signal (a tie: either mode is admissible). The exact engine's locator then skipped that diode's predicate for the whole next step, on the reading that a zero leaving on its event side is the mode decision's case. The diode's drift out of its significance band later in that step was only located when a new step started inside the band, so with an explicit `dt` of 1e-4 or 2e-4 the bridge behind an ideal transformer (`test_mode_passivity`) kept D1 ON in reverse from 6 ms to 30 ms (-3.19e-8 V against a -1e-10 V band) and showed a spurious turn-on at 10.000 ms, without a warning. The locator now reads that step for the drift out of the band (at g = -B, the same rule as a step starting inside the band): at `dt` = 2e-4, 1e-4, 5e-5 and 1e-5 the bridge gives the same nine events, the band exit at 5.98697 to 5.98709 ms (5.84 to 5.96 us after the tie: the band is read on the step's own scale), every other event within 1 ns. Runs whose steps already started inside the band (`dt` <= 5e-5 here, the default 1 us poll) are unchanged.
+
+### `res.i` of resistors, switches, PWL diodes and linear sources reads the kernel's law
+
+`res.i` of a resistor, switch, PWL diode, current source (constant, sine, pulse, PWL), VCCS, CCCS or gyrator is now computed by the kernel. It uses the law the solver stamped (`pwl::LinearBranchLaw`). For a switch or diode, the law is evaluated under the stored mode of each row. The Python copies of these laws are removed. The values do not change: on a test circuit with every one of these kinds, every array is bit-identical before and after, on `pwl` and `trbdf2`. KCL holds at the shared nodes to 1.5e-12 of the peak on every solved row. On a non-uniform grid (`trbdf2`), these readings are now a `pulsim.Signal`, like `res.v()`, so a plain `.mean()` warns. The capacitor still reads `C·dv/dt`.
+
+### `res.i` of a stored-charge kind on a resumed run: row 0 reads the snapshot
+
+On a run resumed with `resume_from=`, row 0 of `res.i` / `res.device_output` for a Lauritzen diode, a nonlinear capacitor or an IGBT with a tail read the charge an initial state would seed, not the charge in the snapshot. Nothing flagged the wrong value. Row 0 now reads the histories that the engine loads from the snapshot, on `pwl` and `trbdf2`. At the seam of a split sense-resistor run, row 0 now equals the first half's last row and the resistor's current. Values before → after: Lauritzen 1.607031 → 1.606483 A, nonlinear capacitor 0 → -0.02393191 A, tailed IGBT 1.436250 → 1.438033 A. A run that does not resume is unchanged.
+
+### `res.i` of a Lauritzen diode, a nonlinear capacitor and an IGBT with a tail
+
+These three kinds raised `NotImplementedError` (put a 1 mOhm resistor in series). Their current needs a charge or a rate that the stored states do not hold. On `engine='pwl'` and `'trbdf2'`, the kernel now records their pin currents and absorbed power at every stored row. `res.i(name)` reads that record, and so do `res.device_output(name, 'i(from)' | 'i(to)' | 'power')` and `'i(gate)'` for the IGBT. On the sense-resistor test circuits, the current matches the resistor's to 2e-10 of the peak on every row. The record exists only in a circuit that holds one of these kinds. Other runs do no extra work per step. The exact engine refuses these kinds, as before.
+
+`res.i` of a `shockley_diode` now reads the kernel's law at each stored state, the same reading as the MOSFET, IGBT and smooth diode. The Python copy of the law is removed. The two readings differ by round-off only: at most 1e-16 of the peak current on the sine test circuits, with and without breakdown. The KCL error against the series resistor is the same, and so are the loss and thermal summaries, up to that round-off.
+
+### TR-BDF2: two loss ports on one ambient no longer abort at a C_oss turn-on
+
+A circuit with two switches on the electro-thermal loss port (`set_device_losses(..., junction=)`), both junctions on one ambient source, aborted on `engine='trbdf2'` at t = 50 us with "Newton failed ... with h already at h_min" (||dx|| 6.104e-05 at the ambient source's current). The steps after a 1 nF C_oss turn-on are 4e-15 s (its discharge has tau = 1 ps); there 2 C_th/h = 5e11 S puts 1.4e13 terms in the ambient row, whose rounding leaves that current unresolvable below about 1e-2 A. Newton sat at a 6.1e-5 A step for 32 iterations with a 0.95 eps backward error, and the round-off acceptance declined it only because the step was above its cap of 1e-6 times the start state's largest entry (48 V). The cap now also passes an entry whose step is below the change an 8 eps perturbation of each row's start-state magnitudes makes in it (the propagated bound the own-scale test uses, taken at the smaller of each row's magnitudes at the start state and at the iterate, so neither an inflated start nor a runaway iterate can widen it, and the cap is not implied by the backward-error test); a well-scaled row's bound is below the cap and changes nothing, and DC solves never reach the test. The run completes: heat 7.94834e-3 J (7.94832e-3 J at `rtol=1e-8`), Tj max 28.581 / 28.652 °C. Against `engine='pwl'`, `dt=1e-8` (6.72268e-3 J, 28.029 / 28.112 °C) the difference is the 12 turn-off edges the fixed engine reads as zero-current at start-up (1.2e-3 J, about 0.55 K per junction) plus 1.29e-5 / 1.27e-5 J of conduction per device, the C_oss discharge trbdf2 resolves in the switch (bounded by 20 turn-ons x 7.8e-7 J of C_oss energy at 48 V; the one-device run shows the same 1.33e-5 J). The one-device run is unchanged (3.9549637079e-03 J, 5218 samples).
+
+### Fixed engine, restart rule: a branch-form diode at leak level no longer decides cuts on its sign
+
+Under `discontinuity_restart=True` with branch-form diodes, a single-phase bridge whose DC rail floats once the conducting pair turns off kept one diode ON at about 1e-12 A. The sign of that current decided extra cuts (5 to 8), mask cycles and what the next step's backward-Euler re-take kept, so a last-bit change of C or the source amplitude moved the output by 4.55e-5 V. An ON branch-form diode whose current is inside the noise band at both ends of the solved interval (or inside a cut's pieces, which start and end on the located crossing) now holds. A current that enters the band from outside it, such as a sine zero on a grid point, still turns off on that step. The sweep now gives at most 2.35e-11 V with 4 cuts in every run (bound 8.9e-11 V). The xfail in `test_mode_pwl.py` and its known-limitations entry are removed. With the rule off nothing changes.
+
+### Exact engine without `dt`: a constant gate is no longer polled every 1 µs
+
+A run given no `switch_fn` drives its switches with a constant mask, whose edge oracle answers "no edge" (+inf). The exact engine's integrators read that answer as "unknown" and polled the mask every `dt_max / 10` (`h_bdf2 / 10` on `integrator='bdf2'`), so without `dt` every such run stepped, and without the output rule stored, on a hidden 1 µs grid: 5 V across 1 Ω for 2 s returned 2,000,002 samples (release finding F-X-4). Without `dt`, on `integrator='rk45'` / `'auto'` (the default) and on a circuit with no diode, an engine-built oracle's +inf is now "no edge": that run steps on the documented 10 µs ceiling (200,001 samples without the rule, 2 with `output_rtol=1e-5`, the same values); a 5 V step into 1 Ω and 1 mF or 1 mH over 50 ms stores 5001 samples without the rule (was 50,001) and 430 with it (chord promise read at 0.94 of its bound). A `Monitor` changes no run, so it does not keep the poll: without `dt` it reads the first step end at or after its instant, now up to 10 µs late (was 1 µs). With an explicit `dt` nothing changes (the constant mask is still polled every `dt / 10`: 4002 samples for that resistor at `dt = 5e-3`). Only an oracle the engine built (the constant mask, the C++ schedules) is trusted on +inf: a Python `switch_fn`, with or without `next_edge_after`, and a control graph's gate (whose +inf is "unknown"), are polled as before, so a user gate that answers +inf and closes at 0.5 ms still closes. These keep the poll without `dt`: a circuit with a diode (on the longer steps a bridge behind an ideal transformer dropped D1's turn-off 5.9 µs after a tie at 5.981 ms and carried it ON in reverse to 30 ms, as every run with `dt` ≥ 1e-4 already does: until the locator finds that crossing inside a long step, the 1 µs landings stay part of a diode circuit's trajectory), `integrator='bdf2'` (its `h_bdf2 / 10` poll is its step: removing it would change the trajectory, not only the samples), a run whose recorders read the stored rows (no in-loop feed: `t_start` on a fresh run, a reading that is not a state function, the junction-temperature loop), `simulate(..., sensitivities=...)`, and a circuit the native adapter rejects (the Python-adapter fallback). Recorder integrals, averages and rms are each step's closed form, as before; without `dt` their min / max (and instants) are now also each piece's closed-form extremum, as with `output_rtol`, since the steps are up to 10 µs. With `output_rtol`, the rule's sample cap (4096 cuts) restarted at every 1 µs poll landing; where the poll is now skipped it still restarts every `dt_max / 10`, so the cap does not newly bite (the half-wave RLC test circuit at `output_rtol=1e-8`: 0 capped intervals, as before; counting per event interval instead capped 13). The stored arrays change only on diode-free runs without `dt` whose gate is constant or past its last announced edge: fewer samples on the same trajectory where the step is the exact (modal) one; `integrator='auto'`'s RK45 segments and an `allow_implicit_segments` numeric step take their own steps within their tolerance.
+
+### TR-BDF2: a C_oss turn-on at tight tolerance is resolved, not jumped
+
+At a gate edge whose SDIRK restart could not pass its error check down to the step floor, trbdf2 retook the restart as one L-stable "jump" step at the largest step whose estimate still read the jump (a rule for cut-sets double precision cannot track, release group D3). A switch closing across a linear 1 nF C_oss (τ = 1 ps) at `rtol=1e-8` met that test by a hair (estimate 1.27 at the floor) and was jumped: one 77 ps step that ended at v_S = −2.68 V (truth +3 mV) and booked −65 % of that turn-on's energy; the whole run's channel energy read −1.9 % / −2.1 % at `rtol` 1e-6 / 1e-8 (esdirk43 −1.5 %), worse as the tolerance tightened. The jump is now taken only when double precision cannot resolve the mode: some node of the floor solve is so large that Newton's own round-off allowance there (4·eps·|v|) exceeds its absolute step tolerance `tol_newton_dx`, i.e. above 1.1e6 V at the default 1e-9 (the cut-sets' nodes reach 1.8e8–1.9e9 V; the C_oss nodes stay at 48 V). The channel energy reads +5.8e-4 / +2.1e-4 / +1.2e-5 against esdirk43 at `rtol` 1e-9 at the defaults / 1e-6 / 1e-8, one turn-on +1.8e-4. The cut-set cases keep their jump (`g_off` 1e-9 and 1e-8 of release group D3 and the saturable cut-set of FS5 at `rtol` 1e-8 / 1e-9, same energies). The nonlinear C_oss reproducer is unchanged (3.9412e-3 J). On `pwl`, the restart rule (`discontinuity_restart=True`) already books a C_oss turn-on as a `capacitor_loop` impulse record of the switch; without it the energy is lost to numerical damping (documented in `docs/losses-and-thermal.md`).
+
+### Docs: what the exact engine's output rule promises for a node difference
+
+`docs/solvers.md` and `pulsim.with_event_limits` now state that a fixed combination of stored columns (a DC bus `v(p) - v(n)`) is bounded by the sum of its terms' bounds, not by `output_rtol` times its own range, and that two runs of one circuit (rule on and off) can place a diode turn-off a few ns apart (up to 5.8 ns on the conductance-form overlap bridge). Release finding F-X-7's 39.6 V bus error was a jump at a commutation read as a ramp; the stored sample 2 ps after each event already fixes it on this line. Its two parked tests are ported under `output_rtol=1e-5`, both device forms: the bridge's line currents within the rule-off band plus `output_rtol·range` (the parked 2e-5 A left out the rule's own allowance), and the boost's DCM recovery voltage read with the `interpolable` flag `device_loss_summary` passes (33.49 V; without it the private helper read 27.87 V). No engine code changed.
+
+### Docs: a plain trapezoid over the stored rows reads a jump as a ramp
+
+`docs/solvers.md`, `docs/losses-and-thermal.md` and the docstrings of `result.v()` / `result.i()` now warn, with the measured example, that a row stored at an event is its left limit on every engine, so averaging or integrating the stored trace with a plain trapezoid across an event draws the jump as a ramp to the next row (−0.21 % on a bridge rectifier's window-average diode current with `engine='exact'`, +0.19 % on the fixed engine). The right reads are the recorders, `device_loss_summary`, or a trapezoid over `pulsim.with_event_limits(res)`. A new test checks the bridge window on `engine='exact'` against that view (rel 1e-9).
+
+### `device_loss_summary`: every peak carries its instant
+
+Each entry's `i_peak` now comes with `t_i_peak` (and a core-loss inductor's `B_peak` with `t_B_peak`), on every engine. The peak is taken over the stored rows AND the event limits: a row at an event is its left limit, so a diode turning on into a capacitor peaks at its right limit, larger than every stored row (bridge rectifier, `engine='exact'`: `i_peak` 466.66420 A at t = 1.37117804e-05 s, the D1 turn-on; largest stored row 254 A). The value is attained: `pulsim.with_event_limits(res)` holds it in the right-limit row one ulp after that instant; `B_peak` is over the stored rows only. An inductor's `i_peak` now reads its step starts too, so it changes only where a right limit exceeds every stored row. No stored array changes.
+
+### Exact engine: an interrupted inductor current is an impulse record, not a silent loss
+
+When a switch opened an inductor's current into its off-conductance (a cut with τ = L·g_off far below any step: 48 V into 1 mH, g_off 1e-9, 2.4 A cut each period), the exact engine's event projection settled that transient at the event instant and the inductor's ½·L·i² (2.88 mJ per turn-off) left the state with no record: no stored sample or right limit held the voltage spike, so no warning either (release finding F-5-10, under the output rule `output_rtol`). Each such projection now writes an impulse record in the fixed engine's restart-rule terms (`result.reinit_records`: kind `cut_set` / `capacitor_loop` / `mixed`, the switches that changed at the event, the moved states, `lambda_`, `dW` = the state energy before minus after the projection, `sample` = the stored left limit), counted by `pulsim.losses.impulse_losses` / `device_loss_summary`, and honoured by `on_impulse='warn'` / `'error'` (after the run, as for the exact engine's other records; `'record'`, the default, stays silent as documented). Two events at one instant keep two records; the rounds of one event's settle keep one, and a trial mode the settle abandons keeps none. The in-loop loss port (`set_device_losses`) books each record's `dW` to the switch that opened, as `device_energy(...)["E_impulse"]` and its junction's heat, as the fixed engine's restart rule does (48 V / 1 mH / 10 kHz: 2.879856 mJ per turn-off to `S` on both engines, totals within 4e-8 relative); before, the exact port booked 0 J while `device_loss_summary` set `impulse_in_junction=True`. The run's energy ledger closes with it (source energy in = stored + dissipated + the records' `dW`; 7e-13 relative on that circuit, 100 % short without them). A projection that moves no state by more than 1e-3 of its scale (a DCM diode's located-zero residue) writes no record. The stored samples are unchanged on every run without a loss port; with one, the booked energy heats its junction node, whose stored temperature then changes.
+
+### `sweep` / `monte_carlo` with `backend="process"`: no worker outlives a raising call
+
+When a job raised a propagating error (e.g. `RetiredDeviceError`, `UnsupportedError`) or the call was interrupted, the process pool was shut down without waiting: its worker processes and pool thread kept running after the call had raised. On Python 3.10 (seen on macOS) the pool thread could then deadlock while the abandoned executor was garbage-collected, and the interpreter hung at exit after the program had finished. The call now cancels the queued jobs and waits for the running ones before it raises; results and the errors raised are unchanged.
+
 ### Fixed-step restart under `mode_selection='auto'`: a located turn-off no longer depends on the last bit
 
 With `discontinuity_restart=True` and `mode_selection='auto'` (or `'lcp'`; the default mode selection is unchanged):
@@ -1021,7 +1378,6 @@ checked identical (2.0 shoot-through there).
 | `run_boost_closed_loop.py`, `run_pfc_boost_closed_loop.py`, `run_adversarial_sweep.py` | printed values | — | last-digit changes (≤ 0.1 %) | — |
 
 The entries behind these numbers, and the other changes on default options:
-
 
 Behaviour that differs from 2.0.0. "Default: yes" = seen with default options.
 
@@ -2138,7 +2494,6 @@ unchanged.
   (one law over the scalar, `Params<S>` for parameter sensitivities),
   unused by the engines yet. Results bit-identical.
 
-
 #### Unified device interface, steps 1–3: one history fold, one kernel-built refresh, one device-state vector
 
 * **Changed** (internal) the five stateful-device histories (Coss,
@@ -2450,7 +2805,6 @@ unchanged.
   mode (a capacitor loop, an inductor cut-set) and failed with "I - M is
   singular"; it refuses it by name (`dependent_states`) like the Python
   map (`test_dependent_states_are_refused_by_name`).
-
 
 #### Control graph: the closed-loop gate declares its edges (G23)
 
@@ -5642,7 +5996,6 @@ of refusing.
   survives every dt halving it names the diode-mask chatter below and
   says a smaller `dt` makes it worse (see also `KNOWN_LIMITATIONS.md`).
 
-
 Pulsim 2.0 is a **breaking** release. It is the result of an audit that
 went device by device and engine by engine, and its rule throughout was
 that a named refusal beats a plausible wrong number. Most of what
@@ -5697,7 +6050,6 @@ strict xfail that names its mechanism and the fix that was tried and
 rejected: the fixed engine's first-order start, the TR-BDF2 stall at
 `h_min`, the diode-mask chatter inside Newton at a stiff step, and the
 femtosecond landing step after a diode turn-off.
-
 
 ### Phase 4 — fidelity and product
 

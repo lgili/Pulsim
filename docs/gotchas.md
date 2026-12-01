@@ -198,6 +198,8 @@ so `v[t > t0].mean()` over-weights them (an L–D–RC rectifier reads
 metric did. Use `p.steady_state_stats(res, "out", t_from=t0)` or
 `p.time_average(res.times, v, t0)` — see
 [Statistics over a result](api-reference.md#statistics-over-a-result-time-weighted).
+On such a grid `res.v(...)` is a `pulsim.Signal`: `v[t > t0].avg()` is the
+time average, and `v[t > t0].mean()` warns (`pulsim.GridWarning`).
 
 ## Builder / API pitfalls
 

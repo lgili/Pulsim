@@ -171,4 +171,4 @@ it to a voltage signal.
   (+ 2 cases)
 - MODIFIED `core/CMakeLists.txt`
   (transformer test added to layer5_v1 target)
-- NEW `openspec/changes/pulsim-v2-transformer/`
+- NEW `openspec/changes/archive/2026-05-22-pulsim-v2-transformer/`

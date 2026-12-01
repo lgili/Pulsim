@@ -325,6 +325,26 @@ def test_a_worker_that_cannot_load_its_job_raises_instead_of_hanging(how):
         assert "pulsim_tests_no_such_module" in str(e.value)
 
 
+# A raising process sweep used shutdown(wait=False): its workers and pool
+# thread outlived the call, and on macOS / 3.10 the interpreter then hung
+# at exit (the pool thread deadlocked collecting the abandoned executor).
+@pytest.mark.parametrize("factory,exc", [
+    (build_rc, None), (failing_rc, None),
+    (retired_rc, p.RetiredDeviceError)])
+def test_a_process_sweep_leaves_no_worker_or_thread(factory, exc):
+    import contextlib
+    import multiprocessing
+    import threading
+    before = set(threading.enumerate())
+    children = set(multiprocessing.active_children())
+    with pytest.raises(exc) if exc else contextlib.nullcontext():
+        p.sweep(factory, params={"R": LOADS}, kpi_fn=kpi, t_end=T_END,
+                dt=DT, parallel=True, n_workers=2, backend="process",
+                verbose=False)
+    assert set(multiprocessing.active_children()) <= children
+    assert set(threading.enumerate()) <= before
+
+
 def test_an_unpicklable_job_is_refused_before_any_worker_starts():
     from pulsim.sweep import _run_jobs
     with pytest.raises(TypeError, match="job 0 does not pickle"):

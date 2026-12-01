@@ -142,6 +142,8 @@ def _add_sliding_mode_observer_block(chain, builder, spec: Mapping[str, Any]):
                 "f_init_hz", "epsilon", "low_speed_threshold"):
         if opt in spec:
             kwargs[opt] = float(spec[opt])
+    if "compensate_lpf_lag" in spec:
+        kwargs["compensate_lpf_lag"] = bool(spec["compensate_lpf_lag"])
     for opt in ("e_alpha_hat_channel", "e_beta_hat_channel",
                 "low_speed_flag_channel"):
         if opt in spec:
@@ -173,6 +175,8 @@ def _add_flux_mras_observer_block(chain, builder, spec: Mapping[str, Any]):
             kwargs[opt] = float(spec[opt])
     if "normalise_eps" in spec:
         kwargs["normalise_eps"] = bool(spec["normalise_eps"])
+    if "filter_adaptive_model" in spec:
+        kwargs["filter_adaptive_model"] = bool(spec["filter_adaptive_model"])
     for opt in ("psi_adj_alpha_channel", "psi_adj_beta_channel",
                 "psi_ref_alpha_channel", "psi_ref_beta_channel"):
         if opt in spec:

@@ -44,6 +44,7 @@
 #include "pulsim/pwl/cache.hpp"
 #include "pulsim/pwl/device_pool.hpp"
 #include "pulsim/solver/step/source_accumulator.hpp"
+#include "pulsim/solver/step/stepper.hpp"
 #include "pulsim/solver/unsupported.hpp"
 #include "pulsim/sources/pulse_b_extra.hpp"
 #include "pulsim/sources/current_waveform_b_extra.hpp"
@@ -60,6 +61,7 @@
 #include <numbers>
 #include <functional>
 #include <limits>
+#include <map>
 #include <stdexcept>
 #include <cctype>
 #include <string>
@@ -135,6 +137,10 @@ public:
         DenseMatrix energy_weight;
         std::vector<std::string> constraint_devices;
         std::vector<std::string> state_labels;
+        // add-complementarity-mode-selection D10 (DECISIONS F14): the mode's
+        // gauge islands; the recovery map pins each at one node (v = 0),
+        // gauge_centre_ moves it to the centre of its OFF diodes' interval
+        std::vector<pwl::GaugeIsland> gauges;
     };
 
     /// One impulsive re-initialisation at a mode entry (dependent
@@ -170,6 +176,7 @@ public:
           has_dynamic_sources_{detect_dynamic_sources_()},
           has_sine_sources_{detect_sine_()} {
         collect_pwl_sources_();
+        cache_.enable_gauge_islands();
         // The LTI extraction drops Newton devices; refuse them here so
         // every caller (not only simulate()) gets the typed refusal.
         require_supported(graph, pool, pwl::Engine::Dsed, loss_port);
@@ -227,6 +234,7 @@ public:
         current_mask_ = m;
         current_mask_set_ = true;
         current_entry_ = nullptr;   // invalidate hot pointer
+        plain_entry_ = nullptr;
     }
 
     // ----- Diagnostics -------------------------------------------
@@ -276,8 +284,16 @@ public:
                                            Real t,
                                            const Vector& x,
                                            Real left_by = Real{0}) const {
-        ensure_current_resolved_();
-        const LTIEntry& e = *current_entry_;
+        // plain_entry_: the resolved entry of a mode without a gauge island, so the
+        // gauge test costs nothing beyond the resolution test it replaces
+        const LTIEntry* ep = plain_entry_;
+        if (ep == nullptr) [[unlikely]] {
+            ensure_current_resolved_();
+            // a node's potential may depend on the island's centre
+            if (!current_entry_->gauges.empty()) return gauge_pair_voltage_(from, to, t, x, left_by);
+            ep = current_entry_;
+        }
+        const LTIEntry& e = *ep;
         const Vector* b_extra =
             has_dynamic_sources_ ? &build_time_varying_b_extra_(t, left_by) : nullptr;
         auto node_v = [&](Index n) -> Real {
@@ -671,8 +687,10 @@ public:
     /// The event scan's no-crossing certificate data (F-X-5): the current mode's
     /// tier-1 propagator and z̈(0) = Λ(Λz + w + V⁻¹c0) + V⁻¹c1 at (t, x), z = V⁻¹x
     /// (exact_chord_step's modal second derivative; c0 / c1 the piecewise-linear
-    /// sources' level and slope at t). nullptr when the mode has no tier-1 basis or
-    /// sine sources (augmented state: the predicate's own source term is not affine).
+    /// sources' level and slope at t). nullptr when the mode has no tier-1 basis.
+    /// With sine sources the modes are the AUGMENTED system's (N = n + 2k, the
+    /// oscillator pairs u = (sin ωt, cos ωt) included): z = V⁻¹(x, u(t)); the
+    /// predicate's direct share of u is node_pair_osc's row (its source term).
     [[nodiscard]] const ExactLTI* exact_scan_modes(Real t, const Vector& x, Eigen::VectorXcd& z,
                                                    Eigen::VectorXcd& zdd) const {
         ensure_current_resolved_();
@@ -680,12 +698,27 @@ public:
         const LTIEntry& le = *current_entry_;
         const ExactLTI& e = le.exact;
         const auto n = x.size();
-        if (!e.valid || e.tier != 1 || !le.aug_omegas.empty() || e.V_re.rows() != n) return nullptr;
-        e.z_re.noalias() = e.Vinv_re * x;
-        e.z_im.noalias() = e.Vinv_im * x;
-        z.resize(n);
-        zdd.resize(n);
-        for (Index k = 0; k < n; ++k) {
+        const auto ka = static_cast<Index>(le.aug_omegas.size());
+        const Index N = n + 2 * ka;
+        if (!e.valid || e.tier != 1 || e.V_re.rows() != N) return nullptr;
+        if (ka == 0) {
+            e.z_re.noalias() = e.Vinv_re * x;
+            e.z_im.noalias() = e.Vinv_im * x;
+        } else {
+            Vector& xa = scan_xa_;
+            xa.resize(N);
+            xa.head(n) = x;
+            for (Index j = 0; j < ka; ++j) {
+                const Real w = le.aug_omegas[static_cast<Size>(j)];
+                xa[n + 2 * j] = std::sin(w * t);
+                xa[n + 2 * j + 1] = std::cos(w * t);
+            }
+            e.z_re.noalias() = e.Vinv_re * xa;
+            e.z_im.noalias() = e.Vinv_im * xa;
+        }
+        z.resize(N);
+        zdd.resize(N);
+        for (Index k = 0; k < N; ++k) {
             z[k] = std::complex<Real>{e.z_re[k], e.z_im[k]};
             zdd[k] = e.lambda[k] * z[k] + e.w[k];
         }
@@ -700,24 +733,41 @@ public:
                 v[j] = vj;
                 s[j] = sj;
             }
-            scan_c0_.noalias() = le.pwl_cols * v;
-            scan_c1_.noalias() = le.pwl_cols * s;
+            // the oscillator rows carry no source (exact_advance_state_into's padding)
+            scan_c0_.setZero(N);
+            scan_c1_.setZero(N);
+            scan_c0_.head(n).noalias() = le.pwl_cols * v;
+            scan_c1_.head(n).noalias() = le.pwl_cols * s;
             const Vector& c0 = scan_c0_;
             const Vector& c1 = scan_c1_;
             e.z_re.noalias() = e.Vinv_re * c0;
             e.z_im.noalias() = e.Vinv_im * c0;
-            for (Index k = 0; k < n; ++k) zdd[k] += std::complex<Real>{e.z_re[k], e.z_im[k]};
-            for (Index k = 0; k < n; ++k) zdd[k] *= e.lambda[k];
+            for (Index k = 0; k < N; ++k) zdd[k] += std::complex<Real>{e.z_re[k], e.z_im[k]};
+            for (Index k = 0; k < N; ++k) zdd[k] *= e.lambda[k];
             e.z_re.noalias() = e.Vinv_re * c1;
             e.z_im.noalias() = e.Vinv_im * c1;
-            for (Index k = 0; k < n; ++k) zdd[k] += std::complex<Real>{e.z_re[k], e.z_im[k]};
+            for (Index k = 0; k < N; ++k) zdd[k] += std::complex<Real>{e.z_re[k], e.z_im[k]};
             return &e;
         }
-        for (Index k = 0; k < n; ++k) zdd[k] *= e.lambda[k];
+        for (Index k = 0; k < N; ++k) zdd[k] *= e.lambda[k];
         return &e;
     }
 
-    mutable Vector scan_v_, scan_s_, scan_c0_, scan_c1_;   // exact_scan_modes' work
+    /// The sine sources' direct share of node_pair_voltage(from, to, t, ·) in the
+    /// current mode: v = R·x + … + o·u(t), u = (sin ωt, cos ωt) per oscillator pair
+    /// (recover_osc's rows; empty without sine sources).
+    [[nodiscard]] Vector node_pair_osc(Index from, Index to) const {
+        ensure_current_resolved_();
+        const LTIEntry& le = *current_entry_;
+        const auto m = le.recover_osc.cols();
+        Vector o = Vector::Zero(m);
+        if (m == 0 || le.recover_from_b.rows() != le.recover_osc.rows()) return o;
+        if (from >= 0) o += le.recover_osc.row(from).transpose();
+        if (to >= 0) o -= le.recover_osc.row(to).transpose();
+        return o;
+    }
+
+    mutable Vector scan_v_, scan_s_, scan_c0_, scan_c1_, scan_xa_;   // exact_scan_modes' work
 
     /// Output instants resolving the current mode's fast transient after
     /// an event at t_e (exact_fast_samples).
@@ -992,15 +1042,129 @@ public:
         reinit_log_.push_back(std::move(rec));
     }
 
+    /// An event's slow-manifold projection that collapsed a fast mode carrying a real
+    /// state (F-5-10: an inductor current interrupted into a switch's g_off, τ = L·g_off
+    /// far below any step): the same impulse record as the fixed engine's restart rule.
+    /// Kind by the moved states ("cut_set": inductors, "capacitor_loop": capacitors,
+    /// "mixed"); devices: the switches / diodes whose state differs from `from` (the
+    /// mask x was integrated in); dW = W(x0) − W(x), W = ½xᵀWx (the mode's energy
+    /// weight, else diag(C, L)): the energy the collapsed transient dissipated, so the
+    /// run's ledger closes with it; lambda: the largest-energy moved state's mass·(x − x0)
+    /// (V·s or C; shortcut: one state's, exact for a single-state cut or loop).
+    /// Significant: a state moved by more than 1e-3 of max(|x0_i|, the circuit's scale
+    /// of its kind) -- a DCM diode's located-zero residue (µA of an A-scale circuit) is
+    /// no interruption and writes none. Rounds of one event that project the previous
+    /// round's result add to its record; a round restarted from another state at that
+    /// instant replaces it (its earlier rounds are not physics).
+    void record_event_projection(Real t, const Vector& x0, const Vector& x, const MaskT& from) {
+        if (x0.size() != x.size()) return;
+        if (x0 == x) {   // the common identity projection: nothing moved (still closes a restarted round)
+            if (proj_rec_open_) {
+                const bool restart = proj_rec_idx_ + 1 == proj_log_.size() && proj_log_.back().t == t
+                                     && !(x0 == proj_rec_xout_);
+                if (restart) proj_log_.pop_back();
+                proj_rec_open_ = !restart && proj_log_.size() && proj_log_.back().t == t;
+            }
+            return;
+        }
+        ensure_current_resolved_();
+        const LTIEntry& e = *current_entry_;
+        const auto n = x.size();
+        const auto sc = port_scale_state(x0);
+        ReinitRecord rec;
+        rec.t = t;
+        bool caps = false, inds = false;
+        Real best = -1;
+        for (Index i = 0; i < n; ++i) {
+            const bool cap = static_cast<Size>(i) < e.state_is_cap.size() && e.state_is_cap[static_cast<Size>(i)];
+            const Real d = x[i] - x0[i];
+            if (!(std::abs(d) > Real{1e-3} * std::max(std::abs(x0[i]), cap ? sc.vscale : sc.iscale))) continue;
+            (cap ? caps : inds) = true;
+            rec.states.push_back(static_cast<Size>(i) < e.state_labels.size() ? e.state_labels[static_cast<Size>(i)]
+                                 : static_cast<Size>(i) < e.state_row_indices.size()
+                                     ? cache_.record_label_(e.state_row_indices[static_cast<Size>(i)])
+                                     : "x" + std::to_string(i));
+            const Real m = static_cast<Size>(i) < e.state_mass.size() ? e.state_mass[static_cast<Size>(i)] : Real{0};
+            if (m * d * d > best) { best = m * d * d; rec.lambda = m * d; }
+        }
+        const bool chain = proj_rec_open_ && proj_rec_idx_ + 1 == proj_log_.size()
+                           && proj_log_.back().t == t;
+        const bool restart = chain && !(x0 == proj_rec_xout_);
+        if (rec.states.empty()) {
+            if (restart) proj_log_.pop_back();   // a round restarted from the held state moved nothing
+            proj_rec_open_ = chain && !restart;
+            if (proj_rec_open_) proj_rec_xout_ = x;
+            return;
+        }
+        rec.kind = caps && !inds ? "capacitor_loop" : inds && !caps ? "cut_set" : "mixed";
+        Size k = 0;
+        for (Index b = 0; b < graph_.num_branches(); ++b) {
+            if (graph_.branch(b).kind != topology::BranchKind::Switch) continue;
+            if (k < from.size() && k < current_mask().size() && from.get(k) != current_mask().get(k))
+                rec.devices.emplace_back(graph_.branch_name(b));
+            ++k;
+        }
+        const auto W = [&](const Vector& y) {
+            if (e.energy_weight.rows() == n && e.energy_weight.cols() == n) return Real{0.5} * y.dot(e.energy_weight * y);
+            Real w = 0;
+            for (Index i = 0; i < n && static_cast<Size>(i) < e.state_mass.size(); ++i)
+                w += Real{0.5} * e.state_mass[static_cast<Size>(i)] * y[i] * y[i];
+            return w;
+        };
+        rec.dW = W(x0) - W(x);
+        rec.projection_gap = (x - x0).cwiseAbs().maxCoeff();
+        if (chain) {
+            ReinitRecord& last = proj_log_.back();
+            if (!restart) {   // the next round of the same event: one record
+                last.dW += rec.dW;
+                last.lambda += rec.lambda;
+                last.projection_gap = std::max(last.projection_gap, rec.projection_gap);
+                for (auto& s : rec.states)
+                    if (std::find(last.states.begin(), last.states.end(), s) == last.states.end())
+                        last.states.push_back(std::move(s));
+                for (auto& s : rec.devices)
+                    if (std::find(last.devices.begin(), last.devices.end(), s) == last.devices.end())
+                        last.devices.push_back(std::move(s));
+                if (last.kind != rec.kind) last.kind = "mixed";
+            } else {
+                last = std::move(rec);
+            }
+        } else {
+            proj_log_.push_back(std::move(rec));
+        }
+        proj_rec_open_ = true;
+        proj_rec_idx_ = proj_log_.size() - 1;
+        proj_rec_xout_ = x;
+    }
+
+    /// A new event's decision: its projection rounds start a record of their own.
+    void close_event_projection() noexcept { proj_rec_open_ = false; }
+
     /// Records so far, and dropping those of a projection the scheduler
     /// undid (it restored the pre-event state and projects again).
     [[nodiscard]] std::size_t reinit_log_size() const noexcept { return reinit_log_.size(); }
     [[nodiscard]] const std::vector<ReinitRecord>& reinit_log() const noexcept { return reinit_log_; }
-    void truncate_reinit_log(std::size_t n) { if (n < reinit_log_.size()) reinit_log_.resize(n); }
+    /// record_event_projection's records so far (the exact loss port books their dW).
+    [[nodiscard]] const std::vector<ReinitRecord>& projection_log() const noexcept { return proj_log_; }
+    void truncate_reinit_log(std::size_t n) {
+        if (n < reinit_log_.size()) reinit_log_.resize(n);
+    }
 
     /// The run's records, handed over (the log starts empty again).
     [[nodiscard]] std::vector<ReinitRecord> take_reinit_log() {
-        return std::exchange(reinit_log_, {});
+        // the projection records apart (their own log: the settle reads reinit_log_'s
+        // size as "this round wrote a dependent-state jump"), merged by time
+        proj_rec_open_ = false;
+        std::vector<ReinitRecord> out = std::exchange(reinit_log_, {});
+        if (!proj_log_.empty()) {
+            const auto mid = static_cast<std::ptrdiff_t>(out.size());
+            out.insert(out.end(), std::make_move_iterator(proj_log_.begin()),
+                       std::make_move_iterator(proj_log_.end()));
+            proj_log_.clear();
+            std::inplace_merge(out.begin(), out.begin() + mid, out.end(),
+                               [](const ReinitRecord& a, const ReinitRecord& b) { return a.t < b.t; });
+        }
+        return out;
     }
 
     /// D5 — builder initial conditions (`c0=` / `i0=` / set_initial,
@@ -1098,15 +1262,39 @@ public:
     /// The full MNA vector (recover_full) written into `out`.
     void recover_full_into(Real t, const Vector& x,
                            Eigen::Ref<Vector> out, Real left_by = Real{0}) const {
-        ensure_current_resolved_();
-        const LTIEntry& e = *current_entry_;
-        out.noalias() = e.recover_from_state * x;
-        out += e.recover_const;
-        if (has_dynamic_sources_) {
-            out.noalias() += e.recover_from_b *
-                             build_time_varying_b_extra_(t, left_by);
+        const LTIEntry* ep = plain_entry_;
+        if (ep == nullptr) [[unlikely]] {
+            recover_full_into_slow_(t, x, out, left_by);
+            return;
+        }
+        recover_plain_into_(*ep, t, x, out, left_by);
+    }
+
+    /// `m` has a gauge island (D10, DECISIONS F14).
+    /// A query: a mask the structural pass refuses has none (the caller's own
+    /// path meets that refusal where it did before).
+    [[nodiscard]] bool mask_has_gauge(const MaskT& m) const {
+        try {
+            return !cache_.gauge_islands(m).empty();
+        } catch (const UnsupportedError&) {
+            return false;
         }
     }
+
+    /// The circuit can have a gauge island (a branch-form diode with g_off = 0).
+    [[nodiscard]] bool gauge_capable() const noexcept { return cache_.gauge_islands_enabled(); }
+
+    /// The current mode's gauge islands (empty: none). Readers of the recovery rows
+    /// (recover_from_state / recover_const) see the PINNED island: they test this.
+    [[nodiscard]] const std::vector<pwl::GaugeIsland>& current_gauges() const {
+        ensure_current_resolved_();
+        return current_entry_->gauges;
+    }
+
+    /// Mode string -> island node names, for every mode of the run that had
+    /// a gauge island (diagnostics['gauge_nodes']).
+    [[nodiscard]] const std::map<std::string, std::vector<std::string>>&
+    gauge_nodes() const noexcept { return gauge_nodes_; }
 
     /// One row per visited mask: the propagator tier, κ₂ and the
     /// reason for any tier other than 1 (D10).
@@ -1168,13 +1356,20 @@ public:
     /// what makes `result.v('sw_node')` — the most-probed waveform
     /// in power electronics — recoverable from a dsed run.
     [[nodiscard]] Vector recover_full(Real t, const Vector& x) const {
-        ensure_current_resolved_();
-        const LTIEntry& e = *current_entry_;
+        const LTIEntry* ep = plain_entry_;
+        bool gauge = false;
+        if (ep == nullptr) [[unlikely]] {
+            ensure_current_resolved_();
+            ep = current_entry_;
+            gauge = !ep->gauges.empty();
+        }
+        const LTIEntry& e = *ep;
         Vector full = e.recover_from_state * x + e.recover_const;
         if (has_dynamic_sources_) {
             full += e.recover_from_b *
                     build_time_varying_b_extra_(t);
         }
+        if (gauge) gauge_centre_(e, full);
         return full;
     }
 
@@ -1722,6 +1917,7 @@ public:
         if (has_dynamic_sources_) {
             xf += e.recover_from_b * build_time_varying_b_extra_(t);
         }
+        if (!e.gauges.empty()) refuse_gauge_port_(current_mask_);
         diode_port_problem_full(mask, t, xf, h, ports, Z, u);
     }
 
@@ -1739,6 +1935,7 @@ public:
         const MaskT& mask, Real t, const Vector& xf, Real h,
         const std::vector<std::pair<Index, Index>>& ports, DenseMatrix& Z,
         Vector& u) const {
+        if (!cache_.gauge_islands(mask).empty()) refuse_gauge_port_(mask);
         auto it = port_gb_.find(mask);
         if (it == port_gb_.end()) {
             sparse::Matrix G, C;
@@ -2011,6 +2208,52 @@ private:
     /// events/islands.hpp).
     mutable std::unordered_map<MaskT, std::vector<events::Island>> port_islands_;
 
+    void recover_plain_into_(const LTIEntry& e, Real t, const Vector& x,
+                             Eigen::Ref<Vector> out, Real left_by) const {
+        out.noalias() = e.recover_from_state * x;
+        out += e.recover_const;
+        if (has_dynamic_sources_) {
+            out.noalias() += e.recover_from_b *
+                             build_time_varying_b_extra_(t, left_by);
+        }
+    }
+
+    // unresolved, or a mode with a gauge island: resolve, recover, centre
+    PULSIM_STEP_DRIVER void recover_full_into_slow_(Real t, const Vector& x,
+                                                    Eigen::Ref<Vector> out, Real left_by) const {
+        ensure_current_resolved_();
+        recover_plain_into_(*current_entry_, t, x, out, left_by);
+        if (!current_entry_->gauges.empty()) gauge_centre_(*current_entry_, out);
+    }
+
+    // out of line: a circuit without an island keeps node_pair_voltage's own body
+    PULSIM_STEP_DRIVER Real gauge_pair_voltage_(Index from, Index to, Real t, const Vector& x,
+                                                Real left_by) const {
+        Vector full(current_entry_->recover_from_state.rows());
+        recover_full_into(t, x, full, left_by);
+        return (from >= 0 ? full[from] : Real{0}) - (to >= 0 ? full[to] : Real{0});
+    }
+
+    template <class V>
+    PULSIM_STEP_DRIVER void gauge_centre_(const LTIEntry& e, V& xf) const {
+        for (const auto& g : e.gauges) {
+            const Real d = pwl::gauge_centre_shift(g, xf);
+            for (const Index v : g.nodes) xf[v] += d;
+        }
+    }
+
+    // shortcut: the LCP's port problem in a gauge mode needs the island's KCL on
+    // the port currents (their sum into the island is 0); not built, refused by name.
+    [[noreturn]] void refuse_gauge_port_(const MaskT& mask) const {
+        throw UnsupportedError(
+            "dsed", "floating_node", "", "Diode",
+            "engine 'dsed': mode " + mask.to_string() + " has a gauge island (nodes with no "
+            "path to ground behind OFF ideal diodes) and the diode law is posed as an LCP on it "
+            "(mode_selection='lcp' / 'shadow', or a settle that hands its decision to the LCP, "
+            "e.g. a candidate mode refused as a capacitor loop through a source): the port "
+            "problem of a gauge mode is not built. Give the diodes R_on > 0 or one g_off > 0.");
+    }
+
     /// `solve_at` of the port problem. Its factor numerically singular on a
     /// floating island is the bound of DECISIONS #27 exceeded (the
     /// cancellation on the island's pivot is above the tie tolerance): the
@@ -2155,6 +2398,15 @@ private:
             entry.energy_weight = std::move(lti.energy_weight);
             entry.constraint_devices = std::move(lti.constraint_devices);
             entry.state_labels = std::move(lti.state_labels);
+            entry.gauges = cache_.gauge_islands(current_mask_);
+            if (!entry.gauges.empty()) {
+                auto& names = gauge_nodes_[current_mask_.to_string()];
+                for (const auto& g : entry.gauges)
+                    for (const Index v : g.nodes) {
+                        const auto& nm = graph_.node(v).name;
+                        names.push_back(nm.empty() ? "n" + std::to_string(v) : std::string(nm));
+                    }
+            }
             // The exact stepper's eigendecomposition is built
             // LAZILY, on the first exact_advance_state call —
             // measured at N = 400 states it is 252 ms of the
@@ -2167,16 +2419,22 @@ private:
         } else {
             current_entry_ = &it->second;
         }
+        plain_entry_ = current_entry_->gauges.empty() ? current_entry_ : nullptr;
     }
 
     // -----------------------------------------------------------------
 
     const topology::Graph&    graph_;
     const pwl::DevicePool&    pool_;
+    mutable std::map<std::string, std::vector<std::string>> gauge_nodes_;
     // after graph_ / pool_: its initializer reads them
     mutable step::SourceAccumulator src_acc_{pool_, graph_};
     pwl::PwlStateSpaceCache&  cache_;
     std::vector<ReinitRecord> reinit_log_;
+    std::vector<ReinitRecord> proj_log_;   // record_event_projection's records
+    bool proj_rec_open_ = false;        // record_event_projection: its last record, extendable
+    std::size_t proj_rec_idx_ = 0;
+    Vector proj_rec_xout_;
     std::function<Vector(Real)> b_extra_fn_;
     bool refuse_implicit_ = false;     // 13.2: refuse a tier-3 segment
     bool                       has_dynamic_sources_;
@@ -2194,6 +2452,9 @@ private:
     // table backing mode_id(). Grows by #visited modes only.
     mutable std::unordered_map<MaskT, int> mode_ids_;
     mutable LTIEntry* current_entry_ = nullptr;
+    // current_entry_ when its mode has no gauge island, else null (the hot readers'
+    // one test: resolved and gauge-free)
+    mutable const LTIEntry* plain_entry_ = nullptr;
     Real h_max_ = Real{1e-5};
     Real horizon_ = Real{0};
     mutable std::size_t n_eig_ = 0;

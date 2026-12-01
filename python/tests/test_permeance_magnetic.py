@@ -88,6 +88,8 @@ def test_air_gap_permeance_is_mu0_area_over_length():
 def test_gapped_core_terminal_inductance(engine, tol):
     # A 1 V step across the winding: di/dt = V/L once the start is past.
     kw = dict(dt=1e-8) if engine == "pwl" else dict(rtol=1e-10, atol=1e-14)
+    if engine == "dsed":   # without dt the 4 us run is one 10 us-ceiling step: 2 rows, no midpoint
+        kw["dt"] = 1e-6
     res = p.simulate(gapped_inductor(), t_end=4e-6, engine=engine, **kw)
     L = 1.0 / slope(res, "W", k0=len(res.times) // 2, port=1)
     assert abs(L - L_GAPPED) / L_GAPPED < tol
@@ -446,7 +448,7 @@ def test_saturating_transformer_pwl_and_trbdf2_agree():
 
 
 # The saturating three-leg core against an independent RK4 solution
-# (openspec/changes/add-permeance-magnetic-domain/probes/
+# (openspec/changes/archive/2026-11-30-add-permeance-magnetic-domain/probes/
 # saturating_leg_reference.py; RK4 at 1e-7 and 5e-8 s differ by 3e-14 of
 # the span). Leg b saturates first; leg c then carries the flux.
 SAT3_REF = [  # t, i [A], Phi_b [Wb], Phi_c [Wb]

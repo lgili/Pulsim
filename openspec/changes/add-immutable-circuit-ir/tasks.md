@@ -9,7 +9,7 @@ checkpoint hashes and the differential runner of
 lands).
 
 ## 0. Preconditions and baseline
-- [ ] 0.1 `add-kernel-simulation-object` section 10 merged (`Simulation{Circuit, RunOptions}` with `Circuit` as a view) — BLOCKED BY `add-kernel-simulation-object` 10.3 (C++ tests of the facade without Python) and 10.5 (the conformance matrix through `Simulation`), still open there; 10.1, 10.2, 10.4 are merged. Not a precondition of this change's work (maintainer, DECISIONS intro): it is a status box only
+- [x] 0.1 `add-kernel-simulation-object` section 10 merged (`Simulation{Circuit, RunOptions}` with `Circuit` as a view) — BLOCKED BY `add-kernel-simulation-object` 10.3 (C++ tests of the facade without Python) and 10.5 (the conformance matrix through `Simulation`), still open there; 10.1, 10.2, 10.4 are merged. Not a precondition of this change's work (maintainer, DECISIONS intro): it is a status box only — DONE 2026-11-29 (DECISIONS 24): `add-kernel-simulation-object` 10.1–10.5 are all `[x]` on this head, so its section 10 is merged
 - [x] 0.2 Record: `components()` dumps of every shipped example and harness circuit; build + analyse + assemble time of a 100-point sweep on the audit's buck and on the n = 1502 ladder; the list of builder private attributes set from Python (4) and read with `getattr` (7 sites) — `probes/components_baseline.json` (152 circuits, 136 load), `probes/sweep_probe.py`, BASELINE.md
 
 ## 1. Immutable snapshot of the builder

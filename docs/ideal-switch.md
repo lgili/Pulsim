@@ -298,7 +298,33 @@ one step:
   `add_ideal_switch` are supported) and falls back to `"legacy"` otherwise,
   recording the choice and reason in `res.diagnostics["mode_selection_auto"]`.
   (On `trbdf2`, explicit `mode_selection="lcp"` runs; `mode_selection="auto"`
-  currently logs fallback to `"legacy"`.)
+  currently logs fallback to `"legacy"`. Under `"lcp"` on `trbdf2` each event
+  instant is one probe and one complementarity problem: no cascade round flips
+  a bit by sign. A settle by sign runs only as a counted fallback when the
+  selected mode fails its own probe (`inconsistent`) or its solve is singular
+  (`errors`); `settle_rounds_total` counts that fallback's flips and
+  `mask_cycles` the instants where the chatter guard gave up (also under
+  `"shadow"`).)
+- **Consistency check resolution (`"lcp"`).** The check that a selected mode
+  obeys each diode's law on its own solve allows an ON diode a reverse current
+  of `1e-9` of the circuit's current scale. Under `"lcp"` (and `"auto"` where it
+  resolves to it) a reading past that limit is judged again against the solve's
+  own round-off: `eps · (J⁻¹·(|J|·|x| + |b|) + |x|)` read through the diode
+  (times `g_on`, or its branch current). A reading inside it is not a violation.
+  On nanosecond probes of a stiff C filter that resolution is about 1e-6 A,
+  well above the fixed limit. The default guard and `"shadow"` keep the fixed
+  limit.
+- **Gauge convention (`"lcp"`, conductance form).** A node held only by OFF
+  devices has a potential that the leaks alone set, its *gauge*. The selector
+  does not keep a diode ON just to pin such a potential. A diode left ON is
+  released when, without it, its terminal is on an island linked to the rest
+  only by leaks (OFF devices, resistors at or below the largest `g_off`) and
+  the mode without it passes the consistency check. The island's potential is
+  then the one its leak divider sets; with equal `g_off` that is the centre of
+  the interval the OFF diodes allow. This runs on `pwl`, `trbdf2` and `dsed`.
+  Ideal diodes (`g_off = 0`) are not covered yet: a node held only by OFF
+  ideal diodes is refused by name (`floating_node`). `"auto"` resolves to
+  `"lcp"` on `pwl`, so it applies there too.
 - **`mode_selection="shadow"`**: runs the legacy settle untouched and evaluates
   the LCP alongside it (`res.diagnostics["mode_shadow"]`).
 
@@ -370,6 +396,20 @@ undetermined (a **gauge**):
   a small `g_off > 0` (e.g. `1e-9` S) or keep a `1e9` Ω reference tie from one
   bus node to ground (`auto_regularize=True` inserts one automatically at
   build time when the DC bus is statically isolated).
+- **On `dsed` (default `mode_selection`)** such an island runs when its OFF
+  diodes bound its potential from both sides: the island is reported at the
+  centre of the interval in which every boundary diode stays OFF (for the
+  bridge below, `v(p) + v(n) = v(ac)`), and `res.diagnostics["gauge_nodes"]`
+  names its nodes per mode. Diode events then read gauge-free quantities.
+  Still refused there: an island bounded only by switches (no interval),
+  `mode_selection="lcp"` / `"shadow"`, and a run whose settle hands a decision
+  to the LCP on that mode (the `R_on = 0` bridge below: its conduction mode puts
+  the capacitor across the source; give the diodes `R_on > 0`).
+  Readers that would see the island's pinned (not centred) potential refuse it
+  by name or fall back: `periodic_steady_state` and `sensitivities=` refuse a
+  mode with a gauge island; a recorder probe of the island's potential (not of
+  a difference inside it) takes the recorder's line through the stored centred
+  samples instead of its closed form (`recorder_closed_form['why']` says so).
 
 ```python
 import numpy as np

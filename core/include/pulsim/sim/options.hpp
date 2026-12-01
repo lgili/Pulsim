@@ -71,7 +71,7 @@ struct OptionSpec {
 /// the order refusals are listed in). Python reads it through
 /// `pulsim._pulsim.run_option_table()`; a test asserts its names equal
 /// simulate()'s parameters.
-inline constexpr std::array<OptionSpec, 53> kRunOptionTable{{
+inline constexpr std::array<OptionSpec, 55> kRunOptionTable{{
     // 'auto' (update-number-changing-release): with dt pwl; without dt the
     // exact engine when every device has an exact segment, else trbdf2.
     {"engine", kEvery, Unset::Always, "'auto'", ""},
@@ -116,7 +116,9 @@ inline constexpr std::array<OptionSpec, 53> kRunOptionTable{{
     {"max_dt_halvings", kPwl, Unset::NoneOrZero, "6",
      "max_dt_halvings re-solves at sub-dt against a full-dt companion"},
     {"voltage_sanity_factor", kEvery, Unset::Always, "100", ""},
-    {"store_every", kPwl, Unset::NoneOrOne, "1",
+    // trbdf2: Decimate{n} on the accepted grid (every n-th row, every
+    // mode change's two rows; solver::decimate_accepted).
+    {"store_every", kPwl | kTrBdf2, Unset::NoneOrOne, "1",
      "store_every decimates a uniform grid"},
     {"auto_regularize", kEvery, Unset::Always, "True", ""},
     {"tol_newton_dx", kPwl | kTrBdf2, Unset::None, "1e-9",
@@ -182,6 +184,13 @@ inline constexpr std::array<OptionSpec, 53> kRunOptionTable{{
     // 0 = off (the old samples): not a request, so no engine refuses it.
     {"output_rtol", kExact, Unset::Falsy, "None (1e-5 without dt; 0 = off)",
      "output_rtol is the exact engine's output-grid rule"},
+    // add-exact-propagator-strategy 17.1: rows on a grid read from the exact flow
+    {"dt_out", kExact, Unset::None, "None (the steps are the rows)",
+     "dt_out is the exact engine's output grid, read from its exact flow"},
+    // probes 6.1: the committed companion current of named capacitors
+    {"record_currents", kPwl | kTrBdf2, Unset::None, "None",
+     "record_currents reads the companion history of the fixed / variable-"
+     "step integrator, which the exact engine does not keep"},
     {"control_tick", kEvery, Unset::Always, "'state'", ""},
     {"device_path", kPwl | kTrBdf2, Unset::Legacy, "None ('interface')",
      "device_path selects which code stamps the Newton devices; the exact "
@@ -421,6 +430,10 @@ to_trbdf2_options(const RunOptions& o) {
     // 0 = the kernel picks (fastest periodic source, narrowest pulse).
     s.h_init = o.dt_init.value_or(Real{0});
     s.h_max = o.dt.value_or(Real{0});
+    if (o.store_every && *o.store_every < 1) {   // applied after the run (Simulation::run)
+        throw OptionsError("store_every",
+            "simulate(store_every=0): must be >= 1 (1 records every step)");
+    }
     if (o.max_event_iterations) {
         // 0 turns the fixed engine's diode iteration off; the variable
         // step's event localisation has no off switch (it used to be

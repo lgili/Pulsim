@@ -265,7 +265,11 @@ def _run_jobs(args_iter, *, parallel, backend, n_workers, verbose,
                     "spawned worker must import the same pulsim and every "
                     "function of the job") from exc
             except BaseException:
-                ex.shutdown(wait=False, cancel_futures=True)
+                # wait=True: with wait=False the `with` exit no longer joins
+                # the manager thread, so workers outlive the call; on 3.10 a
+                # GC of the abandoned executor on that thread then deadlocks
+                # it and the interpreter hangs at exit.
+                ex.shutdown(wait=True, cancel_futures=True)
                 raise
     failed.sort()
     return kpi_list, failed, backend

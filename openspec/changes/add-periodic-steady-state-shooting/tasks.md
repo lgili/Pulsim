@@ -62,7 +62,7 @@ grid inside the loop wait for the loop freeze to lift.
 
 ## 6. State events with a field jump (needs `add-unified-event-queue`, `add-unified-device-interface`)
 - [ ] 6.1 Saltation for comparator-driven gate edges, hysteresis-band diodes and reset maps; flat device-state vector in `x₀`
-- [ ] 6.2 Variational recurrence in the kernel for the implicit path (shared with `add-parameter-sensitivities`), replacing finite differences
+- [ ] 6.2 Variational recurrence in the kernel for the implicit path (shared with `add-parameter-sensitivities`), replacing finite differences — 2026-11-29 (stepper DECISIONS 33): not waiting on stepper 14.1; stage-level, shared with sensitivities 4.4 (LOOP FREEZE)
 - [ ] 6.3 Tests: peak-current-mode buck of the table — multipliers −1.267293 and 0.998949 within 1e-5, `stable = False`, and with `I_ref` lowered to give D < 0.5 `stable = True`; with saltation disabled in the test harness the multipliers are 0.9993 ± 0.0146j (the regression this guards); a rectifier with `V_th = V_f + 1e-3` has `M` equal to a finite difference of the map within 1e-6
 
 ## 7. Controller states (needs `add-compiled-control-graph`)

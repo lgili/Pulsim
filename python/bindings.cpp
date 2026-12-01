@@ -35,6 +35,8 @@
 #include "pulsim/analysis/cancellation.hpp"
 #include "pulsim/analysis/mna_sweep.hpp"
 #include "pulsim/pwl/device_readings.hpp"
+#include "pulsim/pwl/pwl_branch_law.hpp"
+#include "pulsim/record/probe.hpp"
 #include "pulsim/ir/fields.hpp"
 #include "pulsim/blockchain/blocks.hpp"
 #include "pulsim/blockchain/block_adapters.hpp"
@@ -45,7 +47,6 @@
 #include "pulsim/motors/mechanical.hpp"
 #include "pulsim/integrators/dormand_prince5.hpp"
 #include "pulsim/integrators/radau_iia3.hpp"
-#include "pulsim/magnetics/hysteretic_inductor.hpp"
 #include "pulsim/motors/motor_adapters.hpp"
 #include "pulsim/observers/sensorless.hpp"
 #include "pulsim/solver/bdf1.hpp"
@@ -1617,6 +1618,24 @@ void init_module(py::module_& m) {
               "Return the registered `{human_name: (kind, target)}` map\n"
               "for round-tripping through GUI file formats. `kind` is\n"
               "the string \"node\" or \"branch\".")
+        .def("_declare_probe",
+              [](builder::CircuitBuilder& self, std::string_view name) {
+                  try {
+                      return record::declare_probe(self, name);
+                  } catch (const record::ProbeNameError& e) {
+                      PyErr_SetObject(PyExc_LookupError, py::make_tuple(
+                          e.probe, e.part, e.token, e.valid, std::string(e.what())).ptr());
+                      throw py::error_already_set();
+                  }
+              },
+              py::arg("name"),
+              "builder.add_probe's kernel step: resolve `name` against the\n"
+              "circuit (LookupError((probe, part, token, valid, message))\n"
+              "when it does not) and declare it; returns the stored name.")
+        .def("probes",
+              [](const builder::CircuitBuilder& self) { return self.probes(); },
+              "The probes declared on this circuit (add_probe, YAML\n"
+              "`probes:`), in declaration order.")
         .def("initial_state",
               &builder::CircuitBuilder::initial_state,
               py::call_guard<py::gil_scoped_release>(),
@@ -3032,6 +3051,9 @@ void init_module(py::module_& m) {
               py::arg("graph"), py::arg("pool"),
               py::keep_alive<1, 2>(),
               py::keep_alive<1, 3>())
+        .def("enable_gauge_islands", &pwl::PwlStateSpaceCache::enable_gauge_islands,
+             "The exact engine's opt-in (add-complementarity-mode-selection D10): a mode "
+             "with a gauge island is pinned instead of refused.")
         .def("build",
               [](pwl::PwlStateSpaceCache& self, Real dt) {
                   self.build(dt);
@@ -3601,6 +3623,7 @@ void init_module(py::module_& m) {
                     d["widenings"] = m.widenings;
                     d["capped"] = m.capped;
                     d["leak_pins"] = m.leak_pins;
+                    d["gauge_released"] = m.gauge_released;
                     d["pin_judgements"] = m.pin_judgements;
                     d["unfixed"] = m.unfixed;
                     d["enumerations"] = m.enumerations;
@@ -3673,6 +3696,8 @@ void init_module(py::module_& m) {
                 d["stage2_retries"] = r.stage2_retries;
                 d["stage2_be_kept"] = r.stage2_be_kept;
                 d["stage2_retry_failures"] = r.stage2_retry_failures;
+                d["restart_monotone_pieces"] = r.restart_monotone_pieces;
+                d["restart_substeps"] = r.restart_substeps;
                 d["unlocated_gate_steps"] = r.unlocated_gate_steps;
                 d["split_event_overflows"] = r.split_event_overflows;
                 d["n_gate_events"] = r.n_gate_events;
@@ -3719,6 +3744,12 @@ void init_module(py::module_& m) {
         .def_property_readonly("states",
             [](py::object self) -> py::object {
                 const auto& r = self.cast<const SimulationResult&>();
+                if (!r.states_withheld.empty()) [[unlikely]] {
+                    throw UnsupportedError("", "what", "", "", std::format(
+                        "result.states: this run stored only the probe columns it selected "
+                        "({}); read them with result[probe], or run with what='all' "
+                        "(the default) to keep the state rows", r.states_withheld));
+                }
                 const auto& tr = r.states;
                 const auto rows = static_cast<py::ssize_t>(tr.rows());
                 const auto cols = static_cast<py::ssize_t>(tr.cols());
@@ -3749,6 +3780,12 @@ void init_module(py::module_& m) {
             "Estimated bytes held by the whole result: the "
             "contiguous sample buffer plus the parallel times and "
             "diagnostic vectors.")
+        .def("_withhold_states",
+            [](SimulationResult& r, std::string what) {
+                r.states = solver::StateTrajectory{};   // frees the buffer
+                r.states_withheld = std::move(what);
+            }, py::arg("what"),
+            "what=Probes: release the state rows; `states` then refuses naming `what`.")
         .def_property_readonly("states_bytes",
             [](const SimulationResult& r) { return r.states.bytes(); },
             "Bytes held by the contiguous sample buffer.")
@@ -5061,11 +5098,19 @@ void init_module(py::module_& m) {
                 // when either is set (field 19 then written, maybe empty):
                 // without them a pickle is byte for byte as before, and an
                 // older pickle loads them as false / "" (their neutral values)
-                const bool extra = s.restart_anchor_at_end || !s.invalid_reason.empty();
+                // (DECISIONS #68) a third value, pre_edge_dev_state, only when
+                // set: a 2-value field 20 loads it empty (row 0 as before)
+                const bool extra = s.restart_anchor_at_end || !s.invalid_reason.empty()
+                    || !s.pre_edge_dev_state.empty();
                 if (s.line_state.empty() && !extra) return base;
                 py::list all(base);
                 all.append(py::cast(s.line_state));
-                if (extra) all.append(py::make_tuple(s.restart_anchor_at_end, s.invalid_reason));
+                if (extra && s.pre_edge_dev_state.empty()) {
+                    all.append(py::make_tuple(s.restart_anchor_at_end, s.invalid_reason));
+                } else if (extra) {
+                    all.append(py::make_tuple(s.restart_anchor_at_end, s.invalid_reason,
+                                              s.pre_edge_dev_state));
+                }
                 return py::tuple(all);
             },
             [](py::tuple t) {
@@ -5160,14 +5205,16 @@ void init_module(py::module_& m) {
                     }
                     if (ver == 5 && n == 21) {
                         const auto ex = t[20].cast<py::tuple>();
-                        if (ex.size() != 2) {
+                        if (ex.size() != 2 && ex.size() != 3) {
                             throw std::runtime_error(
                                 "SolverSnapshot: field 20 has "
                                 + std::to_string(ex.size())
-                                + " values, expected 2 (restart_anchor_at_end, invalid_reason)");
+                                + " values, expected 2 or 3 (restart_anchor_at_end, "
+                                  "invalid_reason[, pre_edge_dev_state])");
                         }
                         s.restart_anchor_at_end = ex[0].cast<bool>();
                         s.invalid_reason = ex[1].cast<std::string>();
+                        if (ex.size() == 3) s.pre_edge_dev_state = ex[2].cast<std::vector<Real>>();
                     }
                     if (ver == 5 && n >= 19 && !t[18].is_none()) {
                         const auto rs = t[18].cast<py::tuple>();
@@ -5923,8 +5970,197 @@ void init_module(py::module_& m) {
         "The current INTO the first pin and the absorbed power of a static "
         "Newton branch (smooth / Shockley diode, level-1 MOSFET / IGBT "
         "without the tail's delta) at each row of `states`, from its device "
-        "law. None when the branch is not a static Newton branch, or is an "
+        "law; of a PMSM / induction-machine phase, its solved current and "
+        "(v_phase - v_neutral)*i. None when the branch is not a static Newton branch, or is an "
         "IGBT with a tail (its delta needs the stored charge).");
+
+    // add-unified-device-interface 9.2: a linear / PWL branch's current at
+    // each stored row from the law the solver stamped (pwl::LinearBranchLaw)
+    m.def("linear_branch_currents",
+        [](const topology::Graph& graph, const pwl::DevicePool& pool,
+           py::array_t<double, py::array::c_style | py::array::forcecast> states,
+           py::array_t<double, py::array::c_style | py::array::forcecast> times,
+           py::object closed, Index branch_id, int port, bool left_limits,
+           py::object unsolved) -> py::object {
+            pwl::LinearBranchLaw law;
+            if (!pwl::LinearBranchLaw::of(graph, pool, branch_id, port, law)) return py::none();
+            const auto s = states.unchecked<2>();
+            const auto tt = times.unchecked<1>();
+            const auto n_rows = s.shape(0), n_cols = s.shape(1);
+            if (n_cols < static_cast<py::ssize_t>(pool.state_size(graph)) || tt.shape(0) != n_rows) {
+                throw py::value_error(std::format(
+                    "linear_branch_currents: states is {}x{}, times has {}; the circuit "
+                    "needs {} columns and one time per row", n_rows, n_cols, tt.shape(0),
+                    pool.state_size(graph)));
+            }
+            std::vector<char> on;
+            if (!closed.is_none()) {
+                const auto c = closed.cast<py::array_t<bool, py::array::c_style | py::array::forcecast>>();
+                if (c.ndim() != 1 || c.shape(0) != n_rows) {
+                    throw py::value_error("linear_branch_currents: closed needs one flag per row");
+                }
+                on.assign(c.data(), c.data() + n_rows);
+            }
+            py::array_t<double> cur(n_rows);
+            auto o = cur.mutable_unchecked<1>();
+            Vector x(n_cols);
+            for (py::ssize_t r = 0; r < n_rows; ++r) {
+                for (py::ssize_t k = 0; k < n_cols; ++k) x[k] = s(r, k);
+                o(r) = law.i(x, !on.empty() && on[static_cast<std::size_t>(r)] != 0, tt(r));
+            }
+            if (left_limits) {
+                law.to_left_limits(tt.data(0), static_cast<std::size_t>(n_rows), cur.mutable_data());
+            }
+            if (!unsolved.is_none()) {
+                const auto u = unsolved.cast<py::array_t<bool, py::array::c_style | py::array::forcecast>>();
+                if (u.ndim() != 1 || u.shape(0) != n_rows) {
+                    throw py::value_error("linear_branch_currents: unsolved needs one flag per row");
+                }
+                std::vector<char> uf(u.data(), u.data() + n_rows);
+                pwl::LinearBranchLaw::hold_unsolved(uf.data(), uf.size(), cur.mutable_data());
+            }
+            return cur;
+        },
+        py::arg("graph"), py::arg("pool"), py::arg("states"), py::arg("times"),
+        py::arg("closed"), py::arg("branch_id"), py::arg("port") = 2,
+        py::arg("left_limits") = false, py::arg("unsolved") = py::none(),
+        "The branch current `res.i` reads (INTO the first pin of a resistor, "
+        "switch, diode or gyrator port; OUT of n_pos of a current source, VCCS, "
+        "CCCS) of a linear / PWL branch (switch, "
+        "PWL diode under `closed`, the stored mode per row; resistor; "
+        "current sources at each row's time; VCCS; CCCS; gyrator `port` 1 "
+        "or 2) at each row of `states`, from the law the solver stamped. "
+        "`left_limits`: a waveform source's jump rows read their left limit "
+        "(a result that keeps event limits stores it there). "
+        "`unsolved` (one flag per row, the recorded `switch_states_unsolved`): "
+        "such a row reads the next solved row's value, NaN when none follows. "
+        "None for any other kind.");
+
+    // add-probes-and-recorders 5.1: probe names resolved against the circuit
+    // onto the kernel's readings (record::ProbeSet)
+    py::class_<record::ProbeSet>(m, "ProbeSet",
+        "Probe names (v(n), v(a,b), i(dev), i(dev.from|to), p(dev), sw.on, "
+        "dev.channel) resolved against a circuit onto the kernel's readings.")
+        .def_property_readonly("entries", [](const record::ProbeSet& ps) {
+            static constexpr const char* kinds[] = {"unknown", "node_voltage", "diff_voltage",
+                "pin_current", "device_power", "device_output", "mode_bit"};
+            static constexpr const char* srcs[] = {"none", "column", "linear", "static", "recorded"};
+            py::list out;
+            for (const auto& e : ps.entries()) {
+                py::dict d;
+                d["name"] = e.decl.name;
+                d["kind"] = kinds[static_cast<int>(e.decl.kind)];
+                d["source"] = srcs[static_cast<int>(e.source)];
+                d["target"] = e.decl.target;
+                d["channel"] = e.decl.channel;
+                d["branch_id"] = e.branch;
+                d["bit"] = e.bit;
+                d["sign"] = e.sign;
+                out.append(std::move(d));
+            }
+            return out;
+        }, "One dict per probe: name, kind, source (column / linear / static: "
+           "evaluated from the stored rows; recorded: needs the run's trace), "
+           "target, channel, branch_id, bit (mode bit or -1), sign (the "
+           "current into `from` is sign * i(dev)).")
+        .def("evaluate",
+            [](const record::ProbeSet& ps,
+               py::array_t<double, py::array::c_style | py::array::forcecast> states,
+               py::array_t<double, py::array::c_style | py::array::forcecast> times,
+               py::object mask, py::object unsolved, bool left_limits) {
+                const auto s = states.unchecked<2>();
+                const auto tt = times.unchecked<1>();
+                const auto n_rows = s.shape(0), n_cols = s.shape(1);
+                const auto k = static_cast<py::ssize_t>(ps.entries().size());
+                if (tt.shape(0) != n_rows || n_cols < static_cast<py::ssize_t>(ps.state_size())) {
+                    throw py::value_error(std::format(
+                        "ProbeSet.evaluate: states is {}x{}, times has {}; the circuit needs {} "
+                        "columns and one time per row", n_rows, n_cols, tt.shape(0), ps.state_size()));
+                }
+                std::vector<char> m;
+                py::ssize_t m_cols = 0;
+                if (!mask.is_none()) {
+                    const auto a = mask.cast<py::array_t<bool, py::array::c_style | py::array::forcecast>>();
+                    if (a.ndim() < 1 || a.ndim() > 2 || a.shape(0) != n_rows) {
+                        throw py::value_error("ProbeSet.evaluate: mask needs one row per state row");
+                    }
+                    m_cols = a.ndim() == 2 ? a.shape(1) : 0;   // 1-D: the one mode device's flag
+                    m.assign(a.data(), a.data() + a.size());
+                } else if (ps.needs_mode()) {
+                    throw py::value_error("ProbeSet.evaluate: a mode device's probe needs the mask");
+                }
+                py::array_t<double> out({n_rows, k});
+                auto o = out.mutable_unchecked<2>();
+                for (py::ssize_t r = 0; r < n_rows; ++r) {
+                    for (py::ssize_t c = 0; c < k; ++c) o(r, c) = std::numeric_limits<double>::quiet_NaN();
+                }
+                Vector x(n_cols);
+                std::vector<double> row(static_cast<std::size_t>(k));
+                for (py::ssize_t r = 0; r < n_rows; ++r) {
+                    for (py::ssize_t c = 0; c < n_cols; ++c) x[c] = s(r, c);
+                    for (py::ssize_t c = 0; c < k; ++c) row[c] = o(r, c);
+                    ps.evaluate(x, tt(r), [&](std::size_t e) {
+                        const long bit = ps.entries()[e].bit;
+                        if (m_cols == 0) return m[static_cast<std::size_t>(r)] != 0;
+                        if (bit >= m_cols) throw py::value_error("ProbeSet.evaluate: mask has no column for the bit");
+                        return m[static_cast<std::size_t>(r * m_cols + bit)] != 0;
+                    }, row);
+                    for (py::ssize_t c = 0; c < k; ++c) o(r, c) = row[c];
+                }
+                std::vector<char> u;
+                if (!unsolved.is_none()) {
+                    const auto a = unsolved.cast<py::array_t<bool, py::array::c_style | py::array::forcecast>>();
+                    if (a.ndim() != 1 || a.shape(0) != n_rows) {
+                        throw py::value_error("ProbeSet.evaluate: unsolved needs one flag per row");
+                    }
+                    u.assign(a.data(), a.data() + n_rows);
+                }
+                std::vector<double> col(static_cast<std::size_t>(n_rows));
+                for (py::ssize_t c = 0; c < k; ++c) {
+                    for (py::ssize_t r = 0; r < n_rows; ++r) col[r] = o(r, c);
+                    ps.finish(static_cast<std::size_t>(c), tt.data(0), col.size(), left_limits,
+                              u.empty() ? nullptr : u.data(), col.data());
+                    for (py::ssize_t r = 0; r < n_rows; ++r) o(r, c) = col[r];
+                }
+                return out;
+            },
+            py::arg("states"), py::arg("times"), py::arg("mask") = py::none(),
+            py::arg("unsolved") = py::none(), py::arg("left_limits") = false,
+            "The probes at every stored row: an (n_rows, n_probes) array. "
+            "`mask`: the recorded switch_states (n_rows, n_switches), or one "
+            "flag per row for a single mode device; `unsolved`: rows whose "
+            "switched currents hold the next solved row; `left_limits`: a "
+            "waveform current source's jump rows read their left limit. "
+            "Probes with source 'recorded' are NaN (the caller reads the trace).");
+    m.def("probe_current",
+        [](const builder::CircuitBuilder& b, const std::string& device) {
+            const record::ProbeDecl d{std::format("i({})", device), record::ProbeKind::PinCurrent,
+                                      device, ""};
+            try {
+                return record::ProbeSet::compile(b, std::span<const record::ProbeDecl>{&d, 1});
+            } catch (const record::ProbeNameError& e) {
+                PyErr_SetObject(PyExc_LookupError, py::make_tuple(
+                    e.probe, e.part, e.token, e.valid, std::string(e.what())).ptr());
+                throw py::error_already_set();
+            }
+        },
+        py::arg("builder"), py::arg("device"), py::keep_alive<0, 1>(),
+        "The probe i(device) with the device name taken whole (no grammar): "
+        "what res.i(device) reads.");
+    m.def("probe_compile",
+        [](const builder::CircuitBuilder& b, const std::vector<std::string>& names) {
+            try {
+                return record::ProbeSet::compile(b, names);
+            } catch (const record::ProbeNameError& e) {
+                PyErr_SetObject(PyExc_LookupError, py::make_tuple(
+                    e.probe, e.part, e.token, e.valid, std::string(e.what())).ptr());
+                throw py::error_already_set();
+            }
+        },
+        py::arg("builder"), py::arg("names"), py::keep_alive<0, 1>(),
+        "Resolve probe names against the circuit (a ProbeSet). An unknown "
+        "node / device / pin / channel or a name outside the grammar raises "
+        "LookupError((probe, part, token, valid, message)).");
 
     // ---- Control blocks (Phase A.1 in kernel) ----------------------------
     //
@@ -6850,28 +7086,21 @@ void init_module(py::module_& m) {
 
         // ---- Magnetics (Phase 2.2 / C++ port) ----
         .def("add_hysteretic_inductor",
-            [](BlockChain& self,
-                Real Ms, Real a, Real alpha, Real c, Real k,
-                int N_turns, Real l_m, Real A_core,
-                Index inductor_branch_var_idx,
-                Index bemf_source_idx,
-                std::string M_channel,
-                std::string B_channel,
-                std::string H_channel,
-                std::string vm_channel) {
-                pulsim::magnetics::JilesAthertonParams params;
-                params.Ms = Ms;
-                params.a = a;
-                params.alpha = alpha;
-                params.c = c;
-                params.k = k;
-                pulsim::magnetics::add_hysteretic_inductor_to_chain(
-                    self, params, N_turns, l_m, A_core,
-                    inductor_branch_var_idx, bemf_source_idx,
-                    std::move(M_channel),
-                    std::move(B_channel),
-                    std::move(H_channel),
-                    std::move(vm_channel));
+            // REMOVED (Phase 4 C.4): the block drove a dummy source with the
+            // magnetisation EMF one step late, sign inverted and unstable for
+            // every shipped use. The signature stays so old calls get this
+            // refusal by name rather than an unknown-attribute error.
+            [](BlockChain&, Real, Real, Real, Real, Real, int, Real, Real,
+                Index, Index, std::string, std::string, std::string,
+                std::string) {
+                throw std::runtime_error(
+                    "add_hysteretic_inductor_to_chain: removed. The Jiles-Atherton "
+                    "hysteretic inductor is solved INSIDE the Newton loop now "
+                    "(CircuitBuilder::add_hysteretic_core_inductor; YAML type "
+                    "'hysteretic_inductor' with Ms/a/alpha/c/k on the device). This "
+                    "block injected the magnetisation EMF one step late with an "
+                    "inverted sign and was numerically unstable for any magnetising "
+                    "branch with q = L_M/(dt(R + 2L0/dt)) > 0.5.");
             },
             py::arg("Ms"), py::arg("a"), py::arg("alpha"),
             py::arg("c"), py::arg("k"),
@@ -6895,6 +7124,7 @@ void init_module(py::module_& m) {
                 Real Rs, Real Ls, Real K_sl, Real omega_lpf,
                 Real Kp_pll, Real Ki_pll, Real f_init_hz,
                 Real epsilon, Real low_speed_threshold,
+                bool compensate_lpf_lag,
                 std::string v_alpha_channel, std::string v_beta_channel,
                 std::string i_alpha_channel, std::string i_beta_channel,
                 std::string theta_hat_channel,
@@ -6909,6 +7139,7 @@ void init_module(py::module_& m) {
                 p.f_init_hz = f_init_hz;
                 p.epsilon = epsilon;
                 p.low_speed_threshold = low_speed_threshold;
+                p.compensate_lpf_lag = compensate_lpf_lag;
                 pulsim::observers::add_sliding_mode_observer_to_chain(
                     self, p,
                     std::move(v_alpha_channel),
@@ -6930,6 +7161,7 @@ void init_module(py::module_& m) {
             py::arg("f_init_hz") = Real{50.0},
             py::arg("epsilon") = Real{0.5},
             py::arg("low_speed_threshold") = Real{0.05},
+            py::arg("compensate_lpf_lag") = false,
             py::kw_only(),
             py::arg("v_alpha_channel"), py::arg("v_beta_channel"),
             py::arg("i_alpha_channel"), py::arg("i_beta_channel"),
@@ -6949,6 +7181,7 @@ void init_module(py::module_& m) {
                 Real voltage_model_hpf_omega,
                 Real Kp_mras, Real Ki_mras,
                 bool normalise_eps, Real eps_norm_floor,
+                bool filter_adaptive_model,
                 std::string v_alpha_channel, std::string v_beta_channel,
                 std::string i_alpha_channel, std::string i_beta_channel,
                 std::string omega_hat_channel,
@@ -6962,6 +7195,7 @@ void init_module(py::module_& m) {
                 p.Kp_mras = Kp_mras; p.Ki_mras = Ki_mras;
                 p.normalise_eps = normalise_eps;
                 p.eps_norm_floor = eps_norm_floor;
+                p.filter_adaptive_model = filter_adaptive_model;
                 pulsim::observers::add_flux_mras_observer_to_chain(
                     self, p,
                     std::move(v_alpha_channel),
@@ -6981,6 +7215,7 @@ void init_module(py::module_& m) {
             py::arg("Ki_mras") = Real{1e3},
             py::arg("normalise_eps") = true,
             py::arg("eps_norm_floor") = Real{1e-6},
+            py::arg("filter_adaptive_model") = false,
             py::kw_only(),
             py::arg("v_alpha_channel"), py::arg("v_beta_channel"),
             py::arg("i_alpha_channel"), py::arg("i_beta_channel"),

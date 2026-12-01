@@ -203,3 +203,8 @@ conservative option was taken.
    Not covered: a genuine Newton cycle at h_min (||dx|| 1.6e-4 V at
    5.6e6 V, 1.4e3 eps, dx above the cap) still aborts; it appeared on
    ll13 only under trace-build variants that are not shipped.
+
+13. **Task 1.4 struck (2026-11-29, the owner's delegate, close-out pass 2026-11-29).** The record was the reference
+    for 3.4; 3.4 is `[x]` (the five DC fall-through tests unchanged,
+    operating points bit-identical) and the DC callers never take the
+    acceptance (entry 4), so a separate record adds nothing.

@@ -107,8 +107,9 @@ struct ModeReport {
     Size capped = 0;               ///< tie passes shortened to the mode's next event (#24)
     Size unfixed = 0, enumerations = 0, nonunique_modes = 0, released = 0;
     Size shorted_held = 0, shorted_released = 0;   ///< ideal ports shorted by a loop (#34)
-    Size settle_rounds_total = 0;  ///< 'lcp': 0 (the settle never runs)
-    Size mask_cycles = 0;          ///< 'lcp': 0
+    Size gauge_released = 0;       ///< ON ports that only pinned a gauge island, released (F9)
+    Size settle_rounds_total = 0;  ///< 'lcp': 0 on pwl / dsed; trbdf2: its cascades' flipping rounds (settle-first)
+    Size mask_cycles = 0;          ///< 'lcp': 0 on pwl; trbdf2 ('lcp' / 'shadow'): chatter-guard give-ups
     Size inconsistent = 0;         ///< 'lcp': selected modes the site's solve violates (D6 step 4)
     Size port_solves = 0;
     Size port_matrices = 0;        ///< port matrices Z built (one per (mask, dt); reused after)
@@ -347,6 +348,12 @@ public:
     /// pre-edge solve, the slots the post-edge ones. The fixed engine
     /// refuses to resume from it (it rings and fails at the next edge).
     bool post_edge_derivatives = false;
+    /// With post_edge_derivatives: the device state before the slots moved
+    /// (dev_state's layout), from which a resume reads its row 0, the
+    /// left-limit row at `t` (DECISIONS #68). Empty: none, or a snapshot
+    /// without it (pickle field 20's third value): row 0 then reads the
+    /// post-edge slots, as before.
+    std::vector<Real> pre_edge_dev_state;
     /// Restart steps still owed (discontinuity_restart): the rule takes
     /// the step of a discontinuity and the next two as SDIRK(2,2)
     /// steps, so a run stopped inside that window resumes it. 0 = none.
@@ -444,6 +451,10 @@ struct SimulationResult {
     /// Recorded state samples, contiguous (v2.0 Phase 1).
     /// `states[k]` is the state at `times[k]`.
     StateTrajectory states;
+    /// add-probes-and-recorders 7.5: non-empty when the run kept only
+    /// selected probe columns (`what = Probes`): `states` was released and
+    /// reading it refuses, naming this text (the option that withheld it).
+    std::string states_withheld;
 
     /// v2.0 Phase 2 — steps re-taken at a reduced dt. Empty on a run
     /// that never needed one.
@@ -498,6 +509,12 @@ struct SimulationResult {
     Size stage2_retries = 0;
     Size stage2_be_kept = 0;
     Size stage2_retry_failures = 0;
+    // A piece from a located V_f = 0 flip whose stage 2 was re-taken as backward
+    // Euler: the SDIRK stage overshot a fast mode the flip excited (R(z) < 0)
+    Size restart_monotone_pieces = 0;
+    // Extra pieces of restart (sub)steps re-taken as sub-steps because neither SDIRK nor
+    // the backward-Euler re-take judged a diode's turn-off against a fast mode (A)
+    Size restart_substeps = 0;
     // Event splitting: gate changes of a switch_fn with no edge oracle
     // that were not bisected (more than kMaxStepEvents in one step), and
     // steps whose event list overflowed (kMaxStepEvents or the per-step
@@ -873,5 +890,72 @@ private:
     bool roundoff_budget_ = false;
     bool singular_ = false;
 };
+
+/// add-probes-and-recorders 8.1, `Decimate{n}` on the accepted grid
+/// (`store_every = n` on trbdf2): after the run, keep stored rows 0, n,
+/// 2n, ..., the last row, both rows on either side of every change of the
+/// stored switch / gate mask, and every row a record points at (right
+/// limits, re-initialisations, unsolved rows); remap those indices. So
+/// every dropped row has the mask of both neighbours: the kept rows are
+/// the full run's rows bit for bit and each merged interval is one mode
+/// (only the quadrature between kept rows changes, never a jump). The run
+/// stores every row first: peak memory is a full run's; the retained
+/// result is the decimated size.
+inline void decimate_accepted(SimulationResult& r, Size n) {
+    const Size N = r.times.size();
+    if (n <= 1 || N < 3) return;
+    std::vector<std::uint8_t> keep(N, 0);
+    for (Size k = 0; k < N; k += n) keep[k] = 1;
+    keep[N - 1] = 1;
+    const Size sw = r.switch_state_stride;
+    auto mark_changes = [&](const std::vector<std::uint8_t>& bits) {
+        if (sw == 0 || bits.size() != N * sw) return;
+        for (Size k = 1; k < N; ++k) {
+            if (!std::equal(bits.begin() + static_cast<std::ptrdiff_t>((k - 1) * sw),
+                            bits.begin() + static_cast<std::ptrdiff_t>(k * sw),
+                            bits.begin() + static_cast<std::ptrdiff_t>(k * sw))) {
+                keep[k - 1] = keep[k] = 1;
+            }
+        }
+    };
+    mark_changes(r.switch_state_bits);
+    mark_changes(r.gate_state_bits);
+    for (const Size k : r.right_limit_index) if (k < N) keep[k] = 1;
+    for (const Size k : r.inner_event_after) if (k < N) keep[k] = 1;
+    for (const Size k : r.switch_state_unsolved) if (k < N) keep[k] = 1;
+    for (const auto& rr : r.reinit_records) {
+        if (rr.sample >= 0 && static_cast<Size>(rr.sample) < N) keep[static_cast<Size>(rr.sample)] = 1;
+    }
+    std::vector<Size> rows, new_of(N, 0);
+    for (Size k = 0; k < N; ++k) {
+        new_of[k] = rows.size();
+        if (keep[k]) rows.push_back(k);
+    }
+    auto take = [&](auto& v, Size w) {   // a per-row table of width w
+        if (w == 0 || v.size() != N * w) return;
+        Size out = 0;
+        for (const Size k : rows) {
+            std::copy_n(v.begin() + static_cast<std::ptrdiff_t>(k * w), w,
+                        v.begin() + static_cast<std::ptrdiff_t>(out * w));
+            ++out;
+        }
+        v.resize(out * w);
+        v.shrink_to_fit();
+    };
+    if (r.states.size() == N) r.states.keep_rows(rows);
+    take(r.event_iteration_count, 1);
+    take(r.resolution.lte, 1);
+    take(r.switch_state_bits, sw);
+    take(r.gate_state_bits, sw);
+    take(r.times, 1);
+    for (auto& k : r.right_limit_index) if (k < N) k = new_of[k];
+    for (auto& k : r.inner_event_after) if (k < N) k = new_of[k];
+    for (auto& k : r.switch_state_unsolved) if (k < N) k = new_of[k];
+    for (auto& rr : r.reinit_records) {
+        if (rr.sample >= 0 && static_cast<Size>(rr.sample) < N) {
+            rr.sample = static_cast<long>(new_of[static_cast<Size>(rr.sample)]);
+        }
+    }
+}
 
 }  // namespace pulsim::solver

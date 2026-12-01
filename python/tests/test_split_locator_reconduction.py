@@ -119,12 +119,10 @@ def test_a_turn_off_soon_after_a_located_turn_on_is_located(dt):
     vis = int(sum(1 for a, b in zip(ON2, OFF2)
                   if b < T_END and math.floor(a / dt) != math.floor(b / dt)))
     assert len(off) == vis >= 8
-    # shortcut (F-Z-11): a flip inside the run's first step is not located (a
-    # zero start's round-off flips a diode there); at 37 us the first turn-on,
-    # 35.6 us, is in it: taken at the step end, so it is left out here
-    on = on[on >= dt]
+    # a flip inside the run's first step is located too: at 37 us the first
+    # turn-on, 35.6 us, is in it (it was missing from the events before)
     assert len(on) == sum(1 for a, b in zip(ON2, OFF2)
-                          if a >= dt and b < T_END and math.floor(a / dt) != math.floor(b / dt))
+                          if b < T_END and math.floor(a / dt) != math.floor(b / dt))
     assert _err_over_dt(on, ON2, dt).max() <= 2 * SNAP
     assert _err_over_dt(off, OFF2, dt).max() <= 2 * SNAP
     assert res.counters["split_locator_giveups"] == 0

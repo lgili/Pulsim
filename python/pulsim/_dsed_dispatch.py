@@ -220,12 +220,21 @@ def _validate_engine_kwargs(
             f"simulate(engine='dsed'): dt_init must be positive, "
             f"got {dt_init!r}"
         )
-    if integrator is not None and integrator not in _VALID_INTEGRATORS:
-        raise _options_error(
-            "integrator",
-            f"simulate(engine='dsed'): unknown integrator={integrator!r}; "
-            f"expected one of {_VALID_INTEGRATORS}"
-        )
+    if integrator is not None:
+        if integrator not in _VALID_INTEGRATORS:
+            raise _options_error(
+                "integrator",
+                f"simulate(engine='dsed'): unknown integrator={integrator!r}; "
+                f"expected one of {_VALID_INTEGRATORS}"
+            )
+        if integrator in ("rk45", "bdf2"):
+            # add-exact-propagator-strategy 12.1 (decided 2026-11-29)
+            _emit("deprecated_option",
+                  f"simulate(engine={engine!r}, integrator={integrator!r}) is "
+                  "deprecated and will be removed in the next release; leave "
+                  "`integrator` unset. Until then 'rk45' remains the way to "
+                  "select the event-driven integrator on a diode-free circuit "
+                  "(a Monitor there needs it).", DeprecationWarning, stacklevel=4)
     if stiffness_threshold is not None and stiffness_threshold <= 0:
         raise _options_error(
             "stiffness_threshold",
@@ -272,9 +281,18 @@ def _resolve_dsed_options(
 
     * **dt_max**: if user passed ``dt``, use it. Otherwise default to
       10 µs (covers typical PWM up to ~10 kHz; the PI controller
-      adapts down naturally for higher f_sw). A gate that names no edge
-      (no ``switch_fn``, or a plain callable without ``next_edge_after``)
-      is polled every ``dt_max / 10`` = 1 µs, so such a run steps at 1 µs.
+      adapts down naturally for higher f_sw). A plain callable without
+      ``next_edge_after`` is polled every ``dt_max / 10`` = 1 µs, so such
+      a run steps at 1 µs; so is one whose ``next_edge_after`` answers
+      +inf (a user's +inf is never "no edge"). The default constant mask
+      (no ``switch_fn``) has no edge: polled every ``dt / 10`` when ``dt``
+      is given (those samples are kept), never without it on the native
+      builder path (F-X-4: a 2 s DC resistor stored 2,000,002 samples on
+      that poll). Still polled without ``dt``: ``integrator='bdf2'`` (its
+      h/10 poll is its step), recorders fed from the stored rows
+      (``_trust_no_edge``), a circuit with a diode (its turn-off after a
+      tie was dropped on the longer steps), the Python-adapter fallback
+      below and the sensitivity run.
     * **h_bdf2**: default 1 µs (reasonable for stiff segments at
       typical power-electronics scales).
     * **dt_init**: default 1 ns (PI controller grows from here).
@@ -554,7 +572,7 @@ def _result_from_native(native_res, t_start: float):
                        else np.asarray(et) + float(t_start))
     res.event_types = native_res.get("event_types")
     res.diagnostics = {}
-    for key in ("mode_shadow", "mode_selection", "mode_guard"):
+    for key in ("mode_shadow", "mode_selection", "mode_guard", "gauge_nodes"):
         if key in native_res:
             res.diagnostics[key] = native_res[key]
     ncol = res.states.shape[1] if getattr(res, "has_full_states", False) else 0
@@ -864,6 +882,34 @@ def _shadow_h_e(builder: Any, switch_fn: Any, t_window: float) -> float:
     return H_E_REL * min(periods)
 
 
+def _trust_no_edge(dt, rec, feed_slot, n_diodes) -> bool:
+    """No dt: a constant gate is not polled (F-X-4), unless recorders read the
+    stored rows (no in-loop feed: their chords would span the longer steps) or
+    the circuit has a diode: there the 1 us landings are part of the trajectory.
+    Without them a bridge behind an ideal transformer kept D1 ON in reverse from
+    6.18 ms to 30 ms (its 5.987 ms turn-off after a tie was dropped), as any
+    run with dt >= 1e-4 already does; until the locator finds that crossing in a
+    long step, a diode circuit keeps the poll. A Monitor changes no run (it
+    ends no step), so it does not keep the poll: it reads the first step end
+    at or after its instant, up to dt_max late without dt (was dt_max / 10)."""
+    return (dt is None and n_diodes == 0
+            and (rec._LOOP_PLAN.get() is None or feed_slot.feed is not None))
+
+
+def _check_dt_out(dt_out, output_rtol, store_every, fixed_step, resume_from) -> None:
+    """17.1: dt_out's value, and the options that choose the rows themselves."""
+    if isinstance(dt_out, bool) or not 0.0 < float(dt_out) < float("inf"):
+        raise _options_error("dt_out", f"simulate(dt_out={dt_out!r}): must be > 0 and finite")
+    why = ("output_rtol", "both choose the stored rows") if output_rtol else \
+        ("store_every", "both choose the stored rows") if (store_every or 1) != 1 else \
+        ("integrator", "integrator='fixed' stores its own grid k*dt") if fixed_step else \
+        ("resume_from", "a snapshot does not carry the grid") if resume_from is not None else None
+    if why:
+        raise unsupported(
+            "dsed", "dt_out", message=
+            f"simulate(engine='exact', dt_out=..., {why[0]}=...): {why[1]}. Drop one of them.")
+
+
 def run_dsed_from_builder(
     *,
     builder: Any,                          # pulsim.CircuitBuilder
@@ -892,8 +938,19 @@ def run_dsed_from_builder(
     undriven: Optional[str] = None,
     mode_auto: Optional[dict] = None,
     output_rtol_explicit: bool = True,
+    dt_out: Optional[float] = None,
 ):
     """Run a PED simulation from a :class:`pulsim.CircuitBuilder`.
+
+    ``dt_out`` (add-exact-propagator-strategy 17.1, D15): the stored rows are
+    the run's start, every ``t_start + k*dt_out`` (each the exact flow from
+    the start of the step that holds it), every event instant (left limit,
+    the right limit in ``right_limit_states``) and ``t_end``; a step end
+    within rounding of a grid instant is that row. Output only: the steps, the
+    events, the ticks and the state are those of the run without it. The
+    event-driven integrator's exact steps only; refused by name with
+    ``output_rtol``, ``store_every``, ``integrator='fixed'``, a route other
+    than the event-driven integrator, ``resume_from`` and a numeric segment.
 
     ``resume_from`` (a ``SolverSnapshot``): continue at its committed
     instant on the run's own clock (``t_end`` absolute). A snapshot of this
@@ -1035,6 +1092,8 @@ def run_dsed_from_builder(
                 "output-grid rule cuts the event-driven integrator's exact steps. "
                 "Drop integrator='bdf2', or drop output_rtol.")
         integrator = "rk45"
+    if dt_out is not None:
+        _check_dt_out(dt_out, output_rtol, store_every, fixed_step, resume_from)
     if resume_from is not None:
         if initial_state is not None:
             raise unsupported(
@@ -1073,8 +1132,14 @@ def run_dsed_from_builder(
     # is built (the Python adapter below would extract the LTI system
     # with every Newton device silently ABSENT). The native adapter
     # repeats the check for C++ callers.
-    _kern._require_supported(builder.graph, builder.pool, "dsed",
-                             loss_port=bool(_loss_names))
+    try:
+        _kern._require_supported(builder.graph, builder.pool, "dsed",
+                                 loss_port=bool(_loss_names))
+    except UnsupportedError as e:
+        # D11 rule 1 names its refusal 'device' (the kernel leaves feature empty)
+        if not e.feature:
+            e.feature = "device"
+        raise
     ticks = list(ticks or [])
     if ticks:
         if integrator not in (None, "auto", "rk45"):
@@ -1102,6 +1167,13 @@ def run_dsed_from_builder(
         t_start=t_start, switch_fn=switch_fn,
         initial_state=initial_state, progress=progress,
     )
+    if dt_out is not None and opts.integrator != "rk45":
+        raise unsupported(
+            "dsed", "dt_out", message=
+            f"simulate(engine='exact', dt_out=...): this circuit runs on the "
+            f"integrator={opts.integrator!r} route, and the output grid reads the "
+            "event-driven integrator's exact flow (re-routing would change the run "
+            "the grid samples). Pass integrator='rk45', or drop dt_out.")
 
     # ---- Stage 1: build the cache + adapter ---------------------------
     try:
@@ -1117,6 +1189,7 @@ def run_dsed_from_builder(
         ) from e
 
     cache = _PwlCache(builder.graph, builder.pool)
+    cache.enable_gauge_islands()   # D10: a gauge mode is pinned, not refused (DECISIONS F14)
     # Lazy build (review finding PY-3): the DSED adapter derives its
     # per-mask LTI entries via compute_lti_state_space and never reads
     # the pre-built trap segments, so the eager 2^N enumeration was
@@ -1344,10 +1417,12 @@ def run_dsed_from_builder(
                     rtol=opts.rtol, atol=opts.atol,
                     dt_init=opts.dt_init, dt_max=opts.dt_max,
                     store_every=opts.store_every, event_log=False,
+                    trust_no_edge=_trust_no_edge(dt, _rec, feed_slot, _n_diodes),
                     settle_round_cap=SETTLE_ROUND_CAP, diode_law_rel=DIODE_LAW_REL,
                     loop_feed=feed_slot.feed,
                     t_offset=float(opts.t_start or 0.0) if resume_from is None else 0.0,
                     **({"fixed_step": True} if fixed_step else {}),
+                    **({"dt_out": float(dt_out)} if dt_out is not None else {}),
                     **shadow_kw,
                     **({"output_rtol": float(output_rtol), "output_budget": int(OUTPUT_BUDGET)}
                        if output_rtol else {}),
@@ -1378,7 +1453,7 @@ def run_dsed_from_builder(
                     h_bdf2=opts.h_bdf2,
                     stiffness_threshold=opts.stiffness_threshold,
                     store_every=opts.store_every, event_log=False,
-                    loop_feed=feed_slot.feed,
+                    loop_feed=feed_slot.feed, trust_no_edge=_trust_no_edge(dt, _rec, feed_slot, _n_diodes),
                     **({"resume": resume_from} if resume_from is not None else {}))
                 if "recorder_closed_form" in native_res:
                     _rec.exact_closed_form(native_res["recorder_closed_form"])
@@ -1442,6 +1517,12 @@ def run_dsed_from_builder(
             "simulate(engine='dsed'): control ticks run on the native adapter "
             "only, which is not available for this circuit. Use engine='pwl' "
             "or 'trbdf2'.")
+    if dt_out is not None:
+        raise unsupported(
+            "dsed", "dt_out", message=
+            "simulate(engine='exact', dt_out=...): the output grid runs on the "
+            "native adapter only, which is not available for this circuit. "
+            "Drop dt_out.")
     if output_rtol and output_rtol_explicit:
         raise unsupported(
             "dsed", "output_rtol", message=

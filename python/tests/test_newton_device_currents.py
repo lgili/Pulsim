@@ -8,8 +8,8 @@ Shockley diode keeps its Python form of the same law; the saturable inductor
 is its own state column. Each current, and the energy ∫v·i dt (trapezoid on
 the run's own grid: time-weighted), must match the sense resistor's on
 ``pwl`` and ``trbdf2``. Kinds whose current needs a stored charge the states
-do not hold (Lauritzen diode, IGBT tail, nonlinear capacitor) still raise
-``NotImplementedError`` naming the sense-resistor recipe.
+do not hold (Lauritzen diode, IGBT tail, nonlinear capacitor) read the
+kernel's per-row table (9.1).
 """
 
 from __future__ import annotations
@@ -117,7 +117,8 @@ def test_newton_current_and_energy_against_a_sense_resistor(kind, engine):
         assert th[0]["P_cond_avg"] == pytest.approx(P_avg, rel=1e-4, abs=1e-4 * e_abs / t[-1])
 
 
-def test_thermal_summary_warns_on_a_tailed_igbt():
+def test_thermal_summary_lists_a_tailed_igbt():
+    # 9.2: its current is the kernel table's (it warned and left it out before)
     b = _base()
     b.add_voltage_source("Vg", "g", "gnd", 15.0)
     b.add_igbt_level1("X", "a", "gnd", "g", tau_tail=1e-6, k_tail=0.3)
@@ -125,25 +126,113 @@ def test_thermal_summary_warns_on_a_tailed_igbt():
         warnings.simplefilter("ignore")
         r = p.simulate(b, 1e-4, dt=1e-6, engine="pwl")
     st = [p.FosterStage(R_th_K_per_W=0.5, tau_s=1e-4)]
-    with pytest.warns(UserWarning, match="stored charge"):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
         out = p.device_thermal_summary(b, r, thermal_specs={"X": {"stages": st}})
-    assert out == []
+    assert len(out) == 1 and out[0]["kind"] == "igbt_level1" and out[0]["P_cond_avg"] > 0
 
 
-@pytest.mark.parametrize("add", [
-    lambda b: b.add_lauritzen_diode("X", "a", "gnd"),
-    lambda b: b.add_nonlinear_capacitor("X", "a", "gnd", 1e-6, 1.0),
-    lambda b: (b.add_voltage_source("Vg", "g", "gnd", 15.0),
-               b.add_igbt_level1("X", "a", "gnd", "g", tau_tail=1e-6, k_tail=0.3)),
-])
-def test_kinds_with_a_stored_charge_still_name_the_recipe(add):
+_STORED = {
+    "lauritzen_diode": lambda b: b.add_lauritzen_diode("X", "a", "gnd"),
+    "nonlinear_capacitor": lambda b: b.add_nonlinear_capacitor("X", "a", "gnd", 1e-6, 20.0),
+    "igbt_tail": lambda b: (b.add_voltage_source("Vg", "g", "gnd", 15.0),
+                            b.add_igbt_level1("X", "a", "gnd", "g", tau_tail=1e-6, k_tail=0.3)),
+}
+
+
+@pytest.mark.parametrize("run", ["pwl", "pwl_store5", "trbdf2"])
+@pytest.mark.parametrize("kind", list(_STORED))
+def test_kinds_with_a_stored_charge_read_the_kernel_table(kind, run):
+    """9.1: their pin current needs the committed charge / rate, so the
+    kernel records it at every stored row. KCL through the sense resistor
+    (its current is (v_s - v_a)/1 mOhm: a 1e-12 V difference is 1e-9 A) and
+    p = v·i of the same row (``device_output``)."""
     b = _base()
-    add(b)
+    _STORED[kind](b)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        if run == "trbdf2":
+            r = p.simulate(b, 2e-3, engine="trbdf2")
+        else:
+            r = p.simulate(b, 2e-3, dt=1e-6, engine="pwl",
+                           store_every=5 if run == "pwl_store5" else 1)
+    i_dev = np.asarray(r.i("X"), float)
+    i_ref = np.asarray(r.i("Rs"), float)
+    scale = float(np.max(np.abs(i_ref)))
+    assert scale > 1e-2, "the device must conduct (control)"
+    assert i_dev.shape == i_ref.shape
+    np.testing.assert_allclose(i_dev, i_ref, rtol=0, atol=1e-6 * scale)
+    v = np.asarray(r.v("a"), float)
+    pw = np.asarray(r.device_output("X", "power"), float)
+    np.testing.assert_allclose(pw, v * i_dev, rtol=1e-9, atol=1e-12 * scale * np.max(np.abs(v)))
+    # 9.2: the loss summary and res.power read the same current: the absorbed
+    # energy is the sense resistor's product integral (same quadrature)
+    t = np.asarray(r.times, float)
+    v0, v1, i0, i1 = v[:-1], v[1:], i_ref[:-1], i_ref[1:]
+    e_pl = np.sum(np.diff(t) * (2 * v0 * i0 + 2 * v1 * i1 + v0 * i1 + v1 * i0) / 6)
+    e_abs = np.trapezoid(np.abs(v * i_ref), t)
+    e = [d for d in p.device_loss_summary(b, r) if d["name"] == "X"]
+    assert len(e) == 1 and e[0]["kind"] == ("igbt_level1" if kind == "igbt_tail" else kind)
+    assert abs(e[0]["E_total"] - e_pl) <= 1e-6 * e_abs, (e[0], e_pl, e_abs)
+    assert r.power("X") == pytest.approx(e[0]["E_total"] / (t[-1] - t[0]), rel=1e-9)
+
+
+def test_stored_charge_row_zero_of_a_seeded_run():
+    """Row 0 of a run started from a state: the histories seeded from it,
+    as the engine seeds them (the capacitor at rest carries no current)."""
+    b = _base()
+    b.add_nonlinear_capacitor("X", "a", "gnd", 1e-6, 1.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r0 = p.simulate(b, 1e-4, dt=1e-6, engine="pwl")
+        x0 = np.asarray(r0.states, float)[-1]
+        r = p.simulate(b, 1e-4, dt=1e-6, engine="pwl", initial_state=x0)
+    i = np.asarray(r.i("X"), float)
+    assert np.isfinite(i).all() and i[0] == 0.0
+
+
+def test_stored_charge_row_zero_of_a_dc_start():
+    """A DC start seeds the stored charge at the DC point: row 0 is the DC
+    current (review of dev9: it read 3x the resistor's current)."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 2.0)
+    b.add_resistor("R", "in", "a", 1.0)
+    b.add_lauritzen_diode("D", "a", "gnd", tau=1e-4, T_M=5e-5)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 1e-4, dt=1e-6, engine="pwl", start_from_dc_op=True)
+    i_r = np.asarray(r.i("R"), float)
+    np.testing.assert_allclose(r.i("D"), i_r, rtol=0, atol=1e-6 * np.abs(i_r).max())
+
+
+def test_stored_charge_rows_at_trbdf2_diode_events():
+    """trbdf2 stores a post-event row after a PWL diode commutes: the table
+    has it too (review of dev9: res.i refused 5 such rows)."""
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "in", "gnd", 0.0, 10.0, 1e3)
+    b.add_diode("D1", "in", "k", g_on=1e3, g_off=1e-9)
+    b.add_inductor("L", "k", "o", 1e-3)
+    b.add_resistor("RL", "o", "gnd", 10.0)
+    b.add_resistor("Rq", "in", "q", 100.0)
+    b.add_lauritzen_diode("DL", "q", "gnd", tau=1e-6, T_M=5e-7)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 2e-3, engine="trbdf2")
+    i_r = np.asarray(r.i("Rq"), float)
+    i_d = np.asarray(r.i("DL"), float)
+    assert i_d.shape == i_r.shape
+    # the post-event row reads the charge committed at the event (a probe
+    # step earlier): measured 8e-15 of the peak; bound as the sense tests
+    np.testing.assert_allclose(i_d, i_r, rtol=0, atol=1e-6 * np.abs(i_r).max())
+
+
+def test_no_kernel_table_without_a_stored_charge_kind():
+    """A circuit without such a kind attaches no table (no per-step work)."""
+    b, name, _ = _mosfet()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = p.simulate(b, 1e-4, dt=1e-6, engine="pwl")
-    with pytest.raises(NotImplementedError, match="1 mOhm"):
-        r.i("X")
+    assert getattr(r, "_xdev_trace", None) is None
 
 
 def _inductive(kind):
@@ -205,3 +294,101 @@ def test_mosfet_current_on_esdirk43_and_the_exact_engine(route):
     scale = float(np.max(np.abs(i_ref)))
     assert scale > 1e-2, "the device must conduct (control)"
     np.testing.assert_allclose(i_dev[1:], i_ref[1:], rtol=0, atol=1e-6 * scale)
+
+
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
+@pytest.mark.parametrize("kind", list(_STORED))
+def test_stored_charge_row_zero_of_a_resumed_run(kind, engine):
+    """A resumed run's row 0 reads the charge the snapshot carries (it read
+    the seed rule before: the current of a capacitor at rest). The seam row
+    of the second half equals the first half's last row: the same state and
+    the same committed histories, so only round-off separates them."""
+    b = _base()
+    _STORED[kind](b)
+    kw = {"dt": 1e-6} if engine == "pwl" else {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        a = p.simulate(b, 3.3e-4, engine=engine, **kw)
+        r = p.simulate(b, 6e-4, engine=engine, t_start=3.3e-4,
+                       resume_from=a.final_snapshot, **kw)
+    scale = float(np.max(np.abs(np.asarray(a.i("Rs"), float))))
+    i_end = float(np.asarray(a.i("X"), float)[-1])
+    assert abs(i_end) > 1e-3 * scale, "the seam must carry a current (control)"
+    np.testing.assert_allclose(np.asarray(r.i("X"), float)[0], i_end, rtol=1e-6, atol=1e-9 * scale)
+    p_end = float(np.asarray(a.device_output("X", "power"), float)[-1])
+    np.testing.assert_allclose(np.asarray(r.device_output("X", "power"), float)[0], p_end,
+                               rtol=1e-6, atol=1e-9 * scale * 10.0)
+    # KCL through the sense resistor at the seam row too
+    i_rs = float(np.asarray(r.i("Rs"), float)[0])
+    assert abs(float(np.asarray(r.i("X"), float)[0]) - i_rs) < 1e-6 * scale
+
+
+def _composite(**kw):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 20.0)
+    b.add_resistor("RL", "in", "x", 5.0)
+    b.add_resistor("Rs", "x", "d", RS)
+    b.add_pwm_voltage_source("Vg", "g", "gnd", 10.0, 0.0, 2e5, 0.5)
+    kw.setdefault("C_gd", 1e-9)
+    kw.setdefault("C_ds", 2e-9)
+    b.add_power_mosfet("M", "d", "gnd", "g", K=5.0, V_T=3.0, C_gs=1e-9, R_g=2.0, **kw)
+    return b
+
+
+_COMPOSITES = {
+    "linear": {}, "r_d": {"R_d": 0.05}, "shockley_body": {"body_diode": {"model": "shockley"}},
+    "lauritzen_body": {"body_diode": {"model": "lauritzen"}},
+    "nonlinear_cds": {"C_ds": p.ChargeLaw.junction(2e-9, 20.0, 0.5)},
+}
+
+
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
+@pytest.mark.parametrize("case", list(_COMPOSITES))
+def test_power_mosfet_composite_drain_current(case, engine):
+    """9.2: the composite's res.i is its drain-pin current, KCL over its parts
+    at the internal drain (channel + C_ds - C_gd - body), or R_d's current;
+    record_currents=['M'] declares its linear C_gd / C_ds. Against the 1 mOhm
+    sense resistor in series with the drain pin (1e-12 V is 1e-9 A)."""
+    b = _composite(**_COMPOSITES[case])
+    kw = {"dt": 2e-9} if engine == "pwl" else {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 1e-5, engine=engine, record_currents=["M"], **kw)
+    i_ref = np.asarray(r.i("Rs"), float)
+    scale = float(np.abs(i_ref).max())
+    assert scale > 1.0, "the device must conduct (control)"
+    i_m = np.asarray(r.i("M"), float)
+    np.testing.assert_allclose(i_m, i_ref, rtol=0, atol=1e-6 * scale)
+    if case == "r_d":   # the sum of the parts is R_d's current too
+        parts = (np.asarray(p._pulsim.static_device_readings(
+            b.graph, b.pool, np.asarray(r.states, float), b.branch_index_of("M"))[0])
+            + r.i("M.cds") - r.i("M.cgd"))
+        # KCL at d' holds to the Newton residual of the row (measured 2.2e-8 of
+        # the peak at one trbdf2 row, 7e-12 elsewhere): the sense tests' bound
+        np.testing.assert_allclose(parts, i_m, rtol=0, atol=1e-6 * scale)
+    e = [d for d in p.device_loss_summary(b, r) if d["name"] == "M"]
+    assert len(e) == 1 and r.power("M") == pytest.approx(e[0]["P_avg"], rel=1e-12)
+    assert e[0]["P_avg"] > 0
+
+
+def test_power_mosfet_composite_needs_its_capacitors_declared():
+    b = _composite()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 2e-6, dt=2e-9, engine="pwl")
+    with pytest.raises(p.UnsupportedError, match=r"record_currents=\['M'\]"):
+        r.i("M")
+    with pytest.warns(UserWarning, match="left out"):
+        assert [d for d in p.device_loss_summary(b, r) if d["name"] == "M"] == []
+
+
+def test_record_currents_of_an_fq_device_mosfet_is_still_refused():
+    # review: only the composite's name declares capacitors; the f/q device has none
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 10.0)
+    b.add_resistor("R", "in", "d", 5.0)
+    b.add_voltage_source("Vg", "g", "gnd", 10.0)
+    b.add_power_mosfet("M", "d", "gnd", "g", K=5.0, V_T=3.0, C_gs=1e-9, C_gd=1e-9,
+                       C_ds=1e-9, fq_device=True)
+    with pytest.raises(ValueError, match="not a linear capacitor"):
+        p.simulate(b, 1e-6, dt=1e-9, engine="pwl", record_currents=["M"])

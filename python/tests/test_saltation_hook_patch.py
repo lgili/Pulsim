@@ -11,7 +11,7 @@ whoever lands the hook applies it as measured."""
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-PROBES = ROOT / "openspec/changes/add-design-optimization-workflow/probes"
+PROBES = ROOT / "openspec/changes/archive/2026-11-30-add-design-optimization-workflow/probes"
 
 
 def _hunks(text):

@@ -192,3 +192,48 @@ def test_a_python_block_resumes_from_a_pickle():
     yf = full[1]._cxx_chain.get_channel_history("y")
     ys = second[1]._cxx_chain.get_channel_history("y")
     assert ys.tobytes() == yf.tobytes()
+
+
+def test_a_chain_without_a_rate_resumes_exactly():
+    # Every-step blocks (no Rate): the engine primes the resumed run at
+    # t_start, the label the first run's last call already evaluated; the
+    # graph serves that call's ticks only (it evaluated group 0 there), so
+    # the split run is the unsplit one call for call (it was 402 vs 401).
+    def build():
+        b = p.CircuitBuilder()
+        b.add_voltage_source("V", "a", "gnd", 1.0)
+        b.add_resistor("R", "a", "out", 1.0)
+        b.add_capacitor("C", "out", "gnd", 1e-4)
+        ch = p.MixedDomainBlockChain()
+        acc = _Acc()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            ch.add("acc", p.PythonBlock(acc), inputs=dict(x="node:out"), output="y")
+            ch.add("tt", p.PythonBlock(lambda t: t), inputs=dict(t="time"), output="tt")
+        ch.record_channel("y")
+        ch.record_channel("tt")
+        return b, ch, ch.make_step_observer(b, dt=1e-6), acc
+
+    def run(made, t_end, **kw):
+        return p.simulate(made[0], t_end, dt=1e-6, step_observer=made[2], **kw)
+
+    full = build()
+    rf = run(full, 4e-4)
+    first = build()
+    snap = pickle.loads(pickle.dumps(run(first, 2.05e-4).final_snapshot))
+    second = build()
+    rs = run(second, 4e-4, resume_from=snap)
+    for name in ("y", "tt"):
+        hf = full[1]._cxx_chain.get_channel_history(name)
+        hs = second[1]._cxx_chain.get_channel_history(name)
+        assert hf.size == 401
+        assert hs.tobytes() == hf.tobytes(), name
+    assert second[3].total == full[3].total
+    # the circuit's rows after the split are the unsplit run's
+    assert rs.states.tobytes() == rf.states[205:].tobytes()
+    # in-process resume (no pickle) is the same
+    third = build()
+    snap3 = run(third, 2.05e-4).final_snapshot
+    run(third, 4e-4, resume_from=snap3)
+    assert (third[1]._cxx_chain.get_channel_history("y").tobytes()
+            == full[1]._cxx_chain.get_channel_history("y").tobytes())

@@ -179,4 +179,4 @@ mid-step for ideal-switch circuits — future work.
 - NEW `core/tests/v2/layer5_v3/test_snapshot_restore.cpp`
 - NEW `core/tests/v2/layer5_v3/test_substep_correction.cpp`
 - MODIFIED `core/CMakeLists.txt` (V3 test target added)
-- NEW `openspec/changes/pulsim-v2-substep-state-correction/`
+- NEW `openspec/changes/archive/2026-05-22-pulsim-v2-substep-state-correction/`

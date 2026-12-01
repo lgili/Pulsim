@@ -272,7 +272,6 @@ def test_refusals_name_the_mechanism():
 
     for kwargs, match in (
         (dict(step_observer=lambda t, x: None), "step_observer"),
-        (dict(store_every=4), "store_every"),
         (dict(start_from_dc_op=True), "start_from_dc_op"),
         (dict(max_dt_halvings=3), "max_dt_halvings"),
     ):
@@ -490,7 +489,6 @@ def test_every_refusal_key_fires():
         (dict(strict_event_iterations=True),
          "strict_event_iterations"),
         (dict(max_dt_halvings=3), "max_dt_halvings"),
-        (dict(store_every=4), "store_every"),
         (dict(enable_substep_state_correction=True), "substep"),
         (dict(inductor_freeze_di_max=1.0),
          "inductor_freeze_di_max"),

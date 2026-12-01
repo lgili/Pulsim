@@ -167,7 +167,7 @@ revision and see if the RMSE stays acceptable.
 Gate 1A: ✅ PASS (RMSE 0.0057 % $\ll$ 0.1 % target).
 Gate 1B: ✅ PASS (wall-clock 0.61× $\ll$ 2× target).
 
-Per `openspec/changes/add-path-based-dsed-engine/tasks.md` line 78,
+Per `openspec/changes/archive/2026-11-29-add-path-based-dsed-engine/tasks.md` line 78,
 the user is the approver. With both criteria passing by large
 margins and the architecture validated, **proceed to Gate 2**
 (C++23 port + path-based LU integration).

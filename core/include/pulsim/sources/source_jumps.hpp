@@ -56,7 +56,9 @@ inline JumpCount count_family(Real t, Real offset, Real T, Real theta,
     return c;
 }
 
-template <class Fn>
+// Corners: also the rate jumps of a pulse's ramps (rise / fall start and end with a non-zero
+// rise / fall time), which the split lands as events (add-discontinuity-restart-rule, defect C).
+template <bool Corners = false, class Fn>
 void for_each_family(const pwl::DevicePool& pool, Index branch_id, Fn&& fn) {
     using K = pwl::DevicePool::StoredKind;
     const auto kind = pool.kind_of(branch_id);
@@ -77,9 +79,30 @@ void for_each_family(const pwl::DevicePool& pool, Index branch_id, Fn&& fn) {
             if (p.rise_time == Real{0}) fn(p.t_start, p.period, Real{0}, false);
             if (p.fall_time == Real{0} && fall_at < p.period)
                 fn(p.t_start, p.period, fall_at / p.period, false);
+            if constexpr (Corners) {
+                if (p.rise_time > Real{0}) {
+                    fn(p.t_start, p.period, Real{0}, false);
+                    if (p.rise_time < p.period) fn(p.t_start, p.period, p.rise_time / p.period, false);
+                }
+                if (p.fall_time > Real{0} && fall_at < p.period) {
+                    fn(p.t_start, p.period, fall_at / p.period, false);
+                    if (fall_at + p.fall_time < p.period)
+                        fn(p.t_start, p.period, (fall_at + p.fall_time) / p.period, false);
+                }
+            }
         } else {
             if (p.rise_time == Real{0}) fn(p.t_start, Real{0}, Real{0}, false);
             if (p.fall_time == Real{0}) fn(p.t_start + fall_at, Real{0}, Real{0}, false);
+            if constexpr (Corners) {
+                if (p.rise_time > Real{0}) {
+                    fn(p.t_start, Real{0}, Real{0}, false);
+                    fn(p.t_start + p.rise_time, Real{0}, Real{0}, false);
+                }
+                if (p.fall_time > Real{0}) {
+                    fn(p.t_start + fall_at, Real{0}, Real{0}, false);
+                    fn(p.t_start + fall_at + p.fall_time, Real{0}, Real{0}, false);
+                }
+            }
         }
     }
 }
@@ -88,13 +111,14 @@ void for_each_family(const pwl::DevicePool& pool, Index branch_id, Fn&& fn) {
 
 /// Does any built-in source jump at an instant tau with
 /// t_a <= tau < t_b (a jump AT t_b belongs to the next step)?
-inline bool source_jump_in(const pwl::DevicePool& pool,
+template <bool Corners = false>
+bool source_jump_in(const pwl::DevicePool& pool,
                            const topology::Graph& graph,
                            Real t_a, Real t_b) {
     for (Index b_id = 0; b_id < graph.num_branches(); ++b_id) {
         if (graph.branch(b_id).kind != topology::BranchKind::Source) continue;
         bool hit = false;
-        detail::for_each_family(pool, b_id,
+        detail::for_each_family<Corners>(pool, b_id,
             [&](Real off, Real T, Real th, bool all_n) {
                 const auto a = detail::count_family(t_a, off, T, th, all_n);
                 const auto b = detail::count_family(t_b, off, T, th, all_n);
@@ -108,12 +132,13 @@ inline bool source_jump_in(const pwl::DevicePool& pool,
 /// First jump of any built-in source strictly after `t` (snapped like
 /// `value_at`); +inf when none. add-fixed-step-event-splitting locates
 /// the jumps that fall inside a step with it.
-inline Real next_source_jump_after(const pwl::DevicePool& pool,
+template <bool Corners = false>
+Real next_source_jump_after(const pwl::DevicePool& pool,
                                    const topology::Graph& graph, Real t) {
     Real best = std::numeric_limits<Real>::infinity();
     for (Index b_id = 0; b_id < graph.num_branches(); ++b_id) {
         if (graph.branch(b_id).kind != topology::BranchKind::Source) continue;
-        detail::for_each_family(pool, b_id,
+        detail::for_each_family<Corners>(pool, b_id,
             [&](Real off, Real T, Real th, bool all_n) {
                 if (!(T > Real{0})) {
                     if (detail::count_family(t, off, T, th, all_n).le == Real{0})
@@ -127,6 +152,36 @@ inline Real next_source_jump_after(const pwl::DevicePool& pool,
             });
     }
     return best;
+}
+
+/// Does any pulse source have a ramp (a non-zero rise or fall time), whose corners
+/// `for_each_family<true>` adds?
+inline bool has_ramp_corners(const pwl::DevicePool& pool, const topology::Graph& graph) {
+    using K = pwl::DevicePool::StoredKind;
+    for (Index b_id = 0; b_id < graph.num_branches(); ++b_id) {
+        if (graph.branch(b_id).kind != topology::BranchKind::Source) continue;
+        const auto kind = pool.kind_of(b_id);
+        if (kind != K::PulseVoltageSource && kind != K::PulseCurrentSource) continue;
+        const auto& p = kind == K::PulseVoltageSource ? pool.pulse_voltage_source_params(b_id)
+                                                       : pool.pulse_current_source_params(b_id).w;
+        if (p.rise_time > Real{0} || p.fall_time > Real{0}) return true;
+    }
+    return false;
+}
+
+/// Did a source jump enter (t_a, t_b] (the jumps a read at t_b sees and one
+/// at t_a does not; the snapped counts of the readers)?
+inline bool source_jump_entered(const pwl::DevicePool& pool, const topology::Graph& graph,
+                                Real t_a, Real t_b) {
+    bool hit = false;
+    for (Index b_id = 0; b_id < graph.num_branches() && !hit; ++b_id) {
+        if (graph.branch(b_id).kind != topology::BranchKind::Source) continue;
+        detail::for_each_family(pool, b_id, [&](Real off, Real T, Real th, bool all_n) {
+            hit = hit || detail::count_family(t_b, off, T, th, all_n).le >
+                             detail::count_family(t_a, off, T, th, all_n).le;
+        });
+    }
+    return hit;
 }
 
 /// Does the source on `branch_id` jump exactly at `t`?

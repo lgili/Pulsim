@@ -841,13 +841,13 @@ without blocking the tag.
 
 | Proposal | What it adds |
 |---|---|
-| [`add-long-simulation-stress`](openspec/changes/add-long-simulation-stress/) | Multi-second / high-freq stress benches + drift-conservation KPI |
+| [`add-long-simulation-stress`](openspec/changes/archive/2026-11-30-add-long-simulation-stress/) | Multi-second / high-freq stress benches + drift-conservation KPI |
 | [`add-pulsim-complex-sparse-lu`](openspec/changes/add-pulsim-complex-sparse-lu/) | Templated `PulsimSparseLuSolver` for AC sweep |
 | [`add-schematic-renderer-v2`](openspec/changes/add-schematic-renderer-v2/) | Topology-aware renderer + LLM-augmented classifier |
-| [`add-soft-switching-validation`](openspec/changes/add-soft-switching-validation/) | ZVS / ZCS KPI helpers + LLC / PSFB benches |
-| [`add-textbook-reference-cases`](openspec/changes/add-textbook-reference-cases/) | Erickson / Mohan / Kassakian reference comparisons |
-| [`replace-klu-with-pulsim-sparse-lu`](openspec/changes/replace-klu-with-pulsim-sparse-lu/) | Already shipped via v1.3.0 — proposal kept as historical record |
-| [`update-electrothermal-component-observability`](openspec/changes/update-electrothermal-component-observability/) | Per-component electrothermal contract in `loss_summary` / `thermal_summary` |
+| [`add-soft-switching-validation`](openspec/changes/archive/2026-11-30-add-soft-switching-validation/) | ZVS / ZCS KPI helpers + LLC / PSFB benches |
+| [`add-textbook-reference-cases`](openspec/changes/archive/2026-11-30-add-textbook-reference-cases/) | Erickson / Mohan / Kassakian reference comparisons |
+| [`replace-klu-with-pulsim-sparse-lu`](openspec/changes/archive/2026-11-30-replace-klu-with-pulsim-sparse-lu/) | Already shipped via v1.3.0 — proposal kept as historical record |
+| [`update-electrothermal-component-observability`](openspec/changes/archive/2026-11-30-update-electrothermal-component-observability/) | Per-component electrothermal contract in `loss_summary` / `thermal_summary` |
 
 ---
 

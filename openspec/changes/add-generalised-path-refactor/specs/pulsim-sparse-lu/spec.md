@@ -77,7 +77,7 @@ floating-point drift from multiple updates).
 
 ## MODIFIED Requirements
 
-### Requirement: Path-Based Partial Refactorisation
+### Requirement: Path-Based Partial Refactor with Pivot-Fault Detection
 
 The solver SHALL implement path-based partial refactorisation in
 `partial_refactor(new_M, changed_cols)` following

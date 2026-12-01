@@ -124,3 +124,31 @@ def test_rectifier_fed_by_coupled_inductors_is_passive_reciprocal():
     v = np.asarray(r.v("o")) - np.asarray(r.v("r"))
     v_ref = np.interp(t, np.asarray(ref.times), np.asarray(ref.v("o")) - np.asarray(ref.v("r")))
     assert np.abs(v - v_ref).max() < 1e-3 * np.abs(v_ref).max()
+
+
+@pytest.mark.parametrize("dt", [2e-4, 1e-4, 5e-5])
+def test_bridge_behind_an_ideal_transformer_keeps_its_events_on_long_steps(dt):
+    # After the D1/D4 tie at 5.981 ms the settle keeps D1 ON at exactly zero current; it leaves
+    # its band 5.9 us later. A step that STARTS at that zero skipped D1's predicate for the whole
+    # step, so on >= 10 us steps D1 stayed ON in reverse to 30 ms (-3.2e-8 V) and a turn-on
+    # appeared at 10.000 ms. Property: the event list of a 10 us grid (dt = 1e-5) at any dt.
+    def events(**kw):
+        b = _bridge_behind_ideal_transformer()
+        r = _run(b, "dsed", t_end=0.03, **kw)
+        return b, r, np.asarray(r.event_times), np.asarray(r.event_types)
+
+    _, _, t_ref, k_ref = events(dt=1e-5)
+    b, r, t, k = events(dt=dt)
+    assert list(k) == list(k_ref)
+    for te, tr in zip(t, t_ref):
+        # a crossing is located to ~1e-12 of the step; a band exit after a tie (g = -B, g ~ c tau^2,
+        # tau = sqrt(B/c)) reads B from the step's end scales, which move with the 50 Hz trajectory
+        # by up to omega*h = 6.3 % at h = 200 us: tau within half of that, below 5 %
+        tie = t_ref[t_ref <= tr - 1e-12]
+        tau = tr - tie.max() if tie.size and tr - tie.max() < 1e-5 else 0.0
+        assert abs(te - tr) <= max(1e-9, 0.05 * tau)
+    band = 1e-12 * 100.0
+    for name, an, ca in (("D1", "s", "p"), ("D2", "n", "s"), ("D3", "r", "p"), ("D4", "n", "r")):
+        on = np.asarray(r.switch_states)[:, b.switch_index_of(name)].astype(bool)
+        vd = np.asarray(r.v(an)) - np.asarray(r.v(ca))
+        assert vd[on].min() > -band and vd[~on].max() < 1e-9

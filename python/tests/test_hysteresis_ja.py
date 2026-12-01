@@ -242,3 +242,45 @@ def test_hysteretic_inductor_runs_in_the_loop_without_an_observer():
     loop = hyst.bh_loop(res, period=0.02)
     assert float(abs(loop.M).max()) > 1e4, "magnetisation never built up"
     assert float(abs(loop.B).max()) > 0.1
+
+
+def _sine_loop_area(params, H_pk, steps=400, periods=5):
+    t = np.linspace(0.0, periods, periods * steps + 1)
+    r = pulsim.compute_bh_loop(H_pk * np.sin(2 * np.pi * t), t, params=params,
+                               N_turns=1, l_m=1.0, A_core=1.0, period=1.0)
+    return r.energy_per_cycle_per_m3
+
+
+def test_closed_loop_area_is_positive_and_grows_with_drive():
+    """The forward-Euler integrator (to 2026-11) gave permalloy a NEGATIVE
+    loop area above ~300 A/m (29.1 / -12.4 / -14.8 J/m^3) and made the
+    ferrite area fall with drive. With the device law (RK4, Jiles' guard):
+    33.7 / 38.8 / 39.8 and 49.5 / 58.0 / 60.0 J/m^3."""
+    for mat, drives in (("permalloy", (100, 300, 1000)),
+                        ("ferrite_n87", (300, 1000, 3000))):
+        areas = [_sine_loop_area(pulsim.reference_material(mat), h) for h in drives]
+        assert all(a > 0 for a in areas), (mat, areas)
+        assert areas[0] < areas[1] < areas[2], (mat, areas)
+
+
+def test_python_model_agrees_with_the_in_loop_device_law():
+    """JilesAthertonModel and the in-loop device's integrator
+    (``_pulsim.ja_replay``, N=1, l_m=1, no gap: H = i) give the same
+    major- and minor-loop M. They differ only in the step direction
+    (the device holds the previous step's), an O(dH) effect at the tips:
+    measured 0.02-0.6 % of the loop area at 100 steps per cycle; bound 2 %."""
+    from pulsim import _pulsim as K
+    par = pulsim.reference_material("si_steel_m19")
+    for H_pk in (10 * par.a, 0.5 * par.a):
+        t = np.arange(3 * 100 + 1) / 100.0
+        H = H_pk * np.sin(2 * np.pi * t)
+        m = pulsim.JilesAthertonModel(par)
+        M_py = np.array([(m.update(h, 1.0), m.M)[1] for h in H])
+        _, M_dev, _ = K.ja_replay(1.0, 1e-4, 1.0, 0.0, par.Ms, par.a, par.alpha,
+                                  par.c, par.k, 0.0, H)
+        B_py = 4e-7 * math.pi * (H + M_py)
+        B_dev = 4e-7 * math.pi * (H + np.asarray(M_dev))
+        last = slice(-101, None)
+        a_py = float(np.sum(0.5 * (H[last][:-1] + H[last][1:]) * np.diff(B_py[last])))
+        a_dev = float(np.sum(0.5 * (H[last][:-1] + H[last][1:]) * np.diff(B_dev[last])))
+        assert a_py > 0 and abs(a_py - a_dev) <= 0.02 * a_dev, (H_pk, a_py, a_dev)

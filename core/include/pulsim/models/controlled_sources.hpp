@@ -4,7 +4,7 @@
 // Pulsim — linear controlled sources and waveform current sources
 // =============================================================================
 //
-// Siblings of `models/vcvs.hpp` (`openspec/changes/add-controlled-source-set`):
+// Siblings of `models/vcvs.hpp` (`openspec/changes/archive/2026-11-30-add-controlled-source-set`):
 //
 //   VCCS     i = g_m·(v_cp − v_cn)      [S]   no extra unknown
 //   CCCS     i = β·i_c                  [–]   no extra unknown

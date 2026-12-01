@@ -99,13 +99,17 @@ struct LinearReading {
 ///              IGBT tail: pwl::for_each_stateful_reading, committed rates);
 ///   Waveform / Constant   a current source's value at t.
 struct DeviceCurrent {
-    enum class Law : std::uint8_t { None, Pwl, Capacitor, Static, Stateful, Waveform, Constant };
+    // MaskBit: bit `bit` of the mask the state was solved under (1 / 0), the
+    // result's event rows' mask columns (add-probes-and-recorders 3.1)
+    enum class Law : std::uint8_t { None, Pwl, Capacitor, Static, Stateful, Waveform, Constant,
+                                    MaskBit };
     Law law = Law::None;
     Index branch = -1;
     bool power = false;     ///< p(): v(from, to)·i, or Σ v_pin·i_pin of a Newton law
     pwl::PwlBranchLaw pwl{};
     Real value = 0;         ///< unused (kept for the binding's tuple)
     Index entry = -1;       ///< Capacitor: its HistoryState entry (bound at the run's start)
+    Size bit = 0;           ///< MaskBit: the switch bit
 };
 
 struct StateReading {
@@ -140,10 +144,11 @@ public:
         // column) costs a load and a store; the rest keep the general path
         for (Size j = 0; j < readings_.size(); ++j) {
             const auto& r = readings_[j];
-            if (r.dev.branch < 0 && !r.product && r.a.cols.size() == 1 &&
+            const bool dev = r.dev.branch >= 0 || r.dev.law == DeviceCurrent::Law::MaskBit;
+            if (!dev && !r.product && r.a.cols.size() == 1 &&
                 r.a.coef[0] == Real{1} && r.a.div == Real{1}) {
                 unit_.push_back({r.a.cols[0], j});
-            } else if (r.dev.branch < 0 && !r.product) {
+            } else if (!dev && !r.product) {
                 // v(a,b), a resistor's current: one flat linear form
                 lin_.push_back({j, terms_.size(), terms_.size() + r.a.cols.size(), r.a.div});
                 for (Size k = 0; k < r.a.cols.size(); ++k) {
@@ -251,6 +256,34 @@ public:
         held_.resize(names_.size());
         attached_ = true;
     }
+
+    /// Task 3.1: also take the fixed engine's right limits (StepHooks::
+    /// on_right_limit) on the feed's own hooks. Row: t, x_left, mask_left
+    /// bits, x_right, mask_right bits (1 + 2·(w + nb) reals). `cap` rows are
+    /// reserved at the first event (its width known then); past it the vector grows geometrically in the event
+    /// hook (once per event, never per step).
+    void take_right_limits(Size cap) {
+        rl_rows_.clear();
+        rl_stride_ = 0;
+        rl_n_ = 0;
+        hooks_.on_right_limit([this, cap](Real t, const Vector& xl, const topology::SwitchStateMask& ml,
+                                          const Vector& xr, const topology::SwitchStateMask& mr) {
+            const auto w = static_cast<Size>(xl.size());
+            const Size nb = ml.size();
+            if (rl_stride_ == 0) {
+                rl_stride_ = 1 + 2 * (w + nb);
+                rl_rows_.reserve(cap * rl_stride_);
+            }
+            rl_rows_.push_back(t);
+            for (Size i = 0; i < w; ++i) rl_rows_.push_back(xl[static_cast<Index>(i)]);
+            for (Size b = 0; b < nb; ++b) rl_rows_.push_back(ml.get(b) ? Real{1} : Real{0});
+            for (Size i = 0; i < w; ++i) rl_rows_.push_back(xr[static_cast<Index>(i)]);
+            for (Size b = 0; b < nb; ++b) rl_rows_.push_back(b < mr.size() && mr.get(b) ? Real{1} : Real{0});
+            ++rl_n_;
+        });
+    }
+    [[nodiscard]] const std::vector<Real>& right_limit_rows() const noexcept { return rl_rows_; }
+    [[nodiscard]] Size n_right_limits() const noexcept { return rl_n_; }
 
     /// End of the run (`Keep::Times` rows at the last sample).
     void finish() {
@@ -386,6 +419,8 @@ private:
     events::StepHooks* view_of_ = nullptr;
     topology::SwitchStateMask mask_last_, mask_pending_, mask_seed_;
     bool started_ = false, has_pending_ = false, attached_ = false, settled_ = false;
+    std::vector<Real> rl_rows_;   // take_right_limits
+    Size rl_stride_ = 0, rl_n_ = 0;
     bool event_at_last_ = false;  // a settled event row at the last sample
     // on_part's copy of the line's state at a two-part step's start
     Vector part_x_;
@@ -488,6 +523,7 @@ private:
         }
         case L::Waveform: i = pool_->current_waveform_value(d.branch, t); break;
         case L::Constant: i = pool_->current_source_params(d.branch).I; break;
+        case L::MaskBit: return d.bit < mask.size() && mask.get(d.bit) ? Real{1} : Real{0};
         case L::None: break;
         }
         return d.power ? r.a.eval(x) * i : i;

@@ -253,3 +253,188 @@ while applying it.
   turn-on (flyback dt/16: 2.1e-4); a physical re-turn-on of the forward
   rectifier (exact: ON again at 8.0067 µs) starts with −3e-4 A instead
   of −1e-5 A (forward dt/4: 1.2e-4).
+
+## A fast start-up charge read as an impulse (diagnosis 2026-11-30, built 2026-11-30)
+
+- **Symptom.** A sine source (24 V, 100 Hz, phase 2π/3) charges C = 1 mF from 0 V
+  through a PWL diode (g_off = 1e-6), R = 200 Ω, `pwl` + rule + split, dt = 50 µs
+  (`test_restart_startup_substeps.py`, the strict xfail). At τ = C/g_on = dt/30 the run
+  has no commutation event at all and v_out(dt) reads 20.798 V for 20.687 V.
+- **Guess refuted.** The brief's guess (a turn-off inside stage 1 of a step that starts
+  OFF, not judged) is not the mechanism: no restart stage sees the conduction at all.
+  The start's `consistent_start` probe reads the charge as a JUMP: one
+  `capacitor_loop` reinit record at t = 0, cause D, dW = 0.2164 J (≈ ½CV², the
+  charge's loss in the limit τ → 0). The capacitor starts at the source voltage, the
+  diode is off from t = 0+, and the conduction interval [0, t_off] is collapsed onto
+  t = 0.
+- **Numbers.** A cliff at τ = γ²·dt = 0.0858·dt, the probe's window (the same one as
+  the "ramp shorter than γ²h stays an impulse" limitation):
+
+  | τ/dt | record | v_out(dt) error | true t_off/dt | events |
+  |---|---|---|---|---|
+  | 0.0909 | none | +0.0003 V | 0.58 | 1 |
+  | 0.0870 | none | +0.0003 V | 0.56 | 1 |
+  | 0.0833 | capacitor_loop | +0.243 V | 0.54 | 0 |
+  | 0.0667 | capacitor_loop | +0.201 V | 0.45 | 0 |
+  | 0.0333 | capacitor_loop | +0.111 V | 0.25 | 0 |
+  | 0.0100 | capacitor_loop | +0.041 V | 0.09 | 0 |
+
+  The impulse is the τ → 0 limit (the error falls with τ/dt), but just below the
+  window it is a 1.2 % step error and a missing turn-off ~0.5·dt into the step.
+- **Design (not built).** When the probe reads a jump whose path is a PWL diode's
+  conduction (a `capacitor_loop` through a diode that the jump's own post-state turns
+  off) and the split is on, the step is not collapsed: it is re-taken as `substep_run`
+  pieces, as a start-up the re-take cannot judge. A piece of h/n has a probe window of
+  γ²h/n, so the mode is resolved (no jump read) once n > γ²h/τ (n ≤ 64 resolves
+  τ ≥ 1.3e-3·dt; below that the impulse stands as the limit it approximates). The
+  mode's z for sizing is −h/τ with τ from the loop's g_on and its capacitance (the
+  probe's own fit). Where it belongs: `consistent_start`'s impulsive branch in
+  `run_restart`, before the reinit record is pushed (the record must not be booked
+  for a step that is sub-stepped). Risks: every rule-on + split cell with a
+  start-up `capacitor_loop` through a diode moves; the record's energy then becomes
+  conduction energy on lines (the same total in the limit).
+
+### Built: a jump through PWL diodes only is sub-stepped (2026-11-30, second line)
+
+- **Mechanism confirmed** (base 7d619d1e, the test's rig, dt = 50 µs): the cliff sits
+  between τ = dt/11.5 (+2.8e-4 V, turn-off at 0.5594·dt for 0.5601) and dt/12 (+0.243 V,
+  record 0.2168 J to D, no event). The impulse's error is the collapse, not the energy:
+  the capacitor holds J while the truth follows the falling source until
+  t_off ≈ τ·ln(V/(τ·|v̇|)), so v(dt) is high by about |v̇|·t_off (O(τ·ln τ), → 0 with τ).
+  The record is ½CJ² booked to D (the right device): +0.7 % over the closed-form E_cond at
+  dt/12, +6e-4 at dt/1000 (the tracking conduction after the charge is in neither).
+- **Rule.** In `consistent_start`, a `capacitor_loop` whose dominant capacitor has only
+  registered PWL diodes among the switch / Newton branches at its terminals, on an armed
+  split pass (`rs_sub.arm`: top level, `max_dt_halvings` > 0), sets `rs_sub.want` with
+  z = −(1/a − 1)/γ, a = Δ2/Δ1 of that capacitor (frozen reading; a ≤ 0 → z = −1e12),
+  f = J, tol = the state's noise band. `restart_lined` discards the pass (its record, its
+  rows) and `substep_run` re-takes the step; `on_impulse='error'` does not throw on that
+  pass (the pieces decide; a local flag, not the shared `rs_sub.want`, which a failed
+  pass could leave set for the dt-retry ladder's unarmed re-run, review). Any switch or
+  Newton device at the capacitor (a MOSFET and its body diode) keeps the impulse, and so
+  does a restart interval that starts at a time event (run_restart's `ev`: a gate edge at
+  the step start or inside it, a source jump; shortcut: a source edge into a diode-only
+  capacitor keeps its impulse, upgrade with defect C) —
+  review: C1 −M− D − C2 has only D at the dominant capacitor and was sub-stepped (63
+  pieces, no record) while C1 − D −M− C2 kept it; there the gate's instant is the model. Nor a located crossing (t_from = rl_loc.t):
+  a turn-on at V_th > V_f shares charge across the PWL law's own step, the model's
+  instant (`test_a_located_turn_on_across_a_loop_voltage_records_the_charge_sharing`,
+  which the first version of this rule sub-stepped: no record). A gate ON from t = 0 is no event there (the start-up is a probed
+  jump only): C1 −M− D − C2 closed from t = 0 is sub-stepped, conduction energy on M and D
+  instead of a record (the same total).
+- **Sizing.** substep_run follows the mode over Ze = min(|z|, ln(|J|/tol)) ≈ 18.4 time
+  constants in 63 pieces (the rest one piece), so a piece is Ze·τ/63 and its window
+  γ²·Ze·τ/63 = 0.025·τ < τ for every τ: no second cliff at γ²h/64 (the brief's guess of
+  an impulse left below τ ≈ dt/750 does not happen; τ = dt/1000 is resolved).
+- **Numbers** (v(dt) error / turn-off error / E_cond rel / balance rel, after):
+  τ = dt/12: +3.0e-4 V / −8e-4·dt / +1.4e-3 / +6.1e-4; dt/15: +3.8e-4 / −1.0e-3 / +2.1e-3 /
+  +9.7e-4; dt/30: +3.3e-4 / −9e-4 / +3.2e-3 / +1.5e-3; dt/100: +1.1e-4 / −3e-4 / +3.2e-3 /
+  +1.5e-3; dt/1000: +1.4e-5 / <1e-4 / +3.2e-3 / +1.5e-3 (before: +0.243 / +0.201 / +0.111 /
+  +0.041 / +0.0097 V, no turn-off, E_cond −100 % with the record holding it). Bounds in
+  `test_restart_startup_substeps.py`: turn-off 2·c₃·τ·Ze·z_s², E_cond and the balance
+  2·c₃·z_s² (z_s = Ze/63). τ ≥ γ²dt unchanged.
+- **Control.** A MOSFET closing C1 (10 V) onto C2 (1 mF each), R_on = 1 mΩ and 1/300 Ω:
+  one record to M, 0.0249999999675 / 0.0249999999383 J before and after, no sub-steps.
+- **Cost.** Only rule + split runs whose probe reads a diode-only capacitor jump take the
+  pieces (64 per such step); the rule off never reaches `consistent_start`.
+
+## Limitations survey and the pulse ramp corners (2026-11-30, third line)
+
+- **Survey** (rule + split as it will ship; each against an independent oracle):
+
+  | item | circuit | what a user reads | rule + split | oracle / method level | verdict |
+  |---|---|---|---|---|---|
+  | 1 (defect C) | 24 V pulse, tr = 0.03–0.3·dt, PWL diode, 1 mF, τ = dt/1000–dt/30, dt = 50 µs | the diode's conduction energy | −41 % .. −74 % (edge on grid), −91 % .. −12 % and samples 0.08–2.5 V off (edge at 10.37·dt) | closed form; rule off −60 % .. +129 % at dt, dt/20 off by −38 % (not converging) | defect: fixed below |
+  | 2 (ll14 / ll15) | `ll15_boost_closed_loop`, `ll14_buck_closed_loop`, native dt | mean V(vout) over the last ms | ll15 47.80109 V, ll14 9.92665 V | trbdf2 rtol 1e-7: 47.80137 / 9.92807 (−2.8e-4 / −1.4e-3 V); split at dt/10: −1.6e-4 / −1.2e-4 V; rule off +0.088 / +0.184 V | ll15 at the method's level; ll14 1.4e-4 relative, first order in dt — the residual of item 2 (a short freewheel ramp) on a closed loop; not fixed |
+  | 3 (rule alone) | — | — | split locates it (half_bridge_transformer_dc exact grade 1.0e-6 vs 1.5e-4 without, known limitations) | — | not in the shipped configuration |
+  | 4 (τ ≈ dt) | sine start-up rig, τ = 0.8 / 1.6 / 3.2·dt | turn-off time, max sample error | −0.24 / −0.12 / −0.05·dt; 0.59 / 0.13 / 0.04 V | closed form; at dt/4: −0.023 / −0.009 / −0.004·dt (≈10x: second order); rule off +0.23 .. +0.40·dt, 2.8–6.8 V | the method's own error, converging: not a defect |
+
+- **Item 1, mechanism (confirmed).** A ramp corner is no jump (`source_jumps.hpp` lists zero
+  rise / fall times only), so it was no event. With an edge on the grid the step was
+  sub-stepped for the diode's fast mode (Ze·τ in 63 pieces) and its last piece spanned the
+  ramp's end: SDIRK integrated across the corner (dt/20 did not converge: −38 %). With the edge
+  off the grid the ramp's start sat inside a trapezoidal step (−92 %).
+- **Fix.** `for_each_family<Corners>` (template, default off: every existing caller compiles
+  as before) adds a pulse's ramp corners; the split pushes them as in-step events and its
+  step-start trigger counts them (`next_source_jump_after<true>`, `source_jump_in<true>`, split
+  branches only). A cluster of corners only (`ev_c`: no gate edge, jump or b_extra jump in it)
+  is no time event (`ev = false`; at a step start `rs_trig_ev = false`): the state is
+  continuous there, so the diode-only capacitor sub-step rule applies to the decay after the
+  ramp's end (first version kept `ev = true`: the decay became a `capacitor_loop` record and
+  the step lost its lines: E_cond ≈ 0).
+- **Numbers** (E_cond rel / max sample error, before → after, τ = dt/1000, tr = 0.03 / 0.1 /
+  0.3·dt): edge on grid −0.41 / −0.74 / −0.58 → −1.1e-2 / −4.4e-3 / −1.6e-3, samples ≤ 1.1e-4 →
+  ≤ 3.3e-9 V; edge at 10.37·dt −0.91 / −0.70 / −0.12, 0.082 V → −1.1e-2 / −4.4e-3 / −1.6e-3,
+  7e-9 V. Moved the other way: edge on grid, τ = dt/30, tr = 0.1·dt +2.3e-3 → −2.6e-2 (and
+  τ = dt/100, tr = 0.03·dt +2.7e-3 → −2.6e-2): the corner now ends the first piece, whose fast
+  mode (z = −tr/τ = −3) is one SDIRK piece; before, the whole step was sub-stepped from its
+  start (the probe's window over dt read the charge as a jump). Within the test's derived
+  bound 2·C·(sτ)².
+- **Left (open).** The ramp's first piece: z = −tr/τ between −1/γ² (−11.7, read as a jump and
+  sub-stepped) and −(1 + √2) is neither read nor judged (no sign is decided): E_cond up to
+  −2.6 %, and a ramp end on a grid point reads R(z)'s overshoot in that sample (τ = dt/30,
+  edge at 10.9·dt: 1.1 V, was 5.1 V). Upgrade: read the probe's mode on a corner-only start
+  without a jump (a = Δ2/Δ1 of the dominant capacitor) and sub-step for z < −(1 + √2).
+  A current waveform's corners are not landed.
+- **Controls.** tr = 0 (an ideal edge) keeps its `capacitor_loop` record, ½CV² (−7.6e-5 from the closed-form conduction energy at τ = dt/1000),
+  with and without the split; the rule alone keeps its ramp impulse;
+  `test_restart_startup_substeps.py` (switch onto a charged capacitor) and
+  `test_restart_ramp_end_cut.py` (inductor cut) unchanged.
+- **Review (fresh context) and fixes.** Confirmed and fixed: (a) a jump was marked hard by an
+  exact float compare with the jumps-only sequence; an ideal edge 1 ulp after another source's
+  corner was skipped and taken as a corner (no record, 63 sub-steps): hardness is now "a jump
+  within snap" (`test_a_jump_within_snap_of_another_sources_corner_stays_a_time_event`); (b) a
+  corner within snap of the step end set the end-of-step left-limit read: only jumps do;
+  (c) a fast ramped pulse could fill the 8 event slots and set `ev_overflow` (sensitivities
+  refuse such a step): a corner past the slots is dropped, never an overflow. Circuits without
+  a ramped pulse take the old loop (`has_ramps`, computed once).
+
+## The ramp's own piece; the split path's cost; Newton devices (fix/core-restart-ramp-piece)
+
+- **Cost (measured).** The corner change cost +0.13 % (buck) / +0.09..0.12 % (vsi) instructions
+  per step on split runs without any ramp. Not layout: executed instructions on every split
+  step (a store of the hard-event count, a second flag test before the jump-source block, the
+  per-cluster classification loop's flag test). Now: the corner block and the classification
+  are out-of-line `PULSIM_STEP_DRIVER` lambdas reading plain values; `push_ev` is as before;
+  the flag is tested inside `has_jump_sources` only (`has_ramps` implies it); a declared
+  b_extra jump records itself as hard only when `has_ramps`. LTO both sides, 7 rounds, base
+  b57bf691 (before the corners), final gate run: buck_pwl_split +0.104 % (head) -> -0.041 %
+  (control -0.022 % [-0.031..+0.002]), vsi_pwl_split +0.090 % -> -0.025 % (control +0.002 %);
+  rule off -0.007 % / +0.002 %; rule alone buck +0.044 % [+0.023..+0.073] vs control +0.008 %
+  [-0.018..+0.042] (head +0.029 %; the new consistent_start flag test runs on restart pieces;
+  within the 0.17 % floor of two byte-identical packages), vsi +0.010 %. (A first run: buck
+  split head +0.131 %, tip -0.046 %.)
+- **The ramp's own piece (mechanism, numbers).** From a ramp's first corner the piece to its
+  end is one SDIRK step of z = -tr/tau: the lag s*tau builds up over tau, the probe reads it as
+  no jump for z above -1/gamma^2 (moving = false, no record, no sub-step rule), so nothing
+  sub-stepped it. E_cond rel: -1.0e-2 at z = -1, -2.6e-2 at z = -3, -2.1e-2 at z = -10 (a
+  function of z alone across tau = dt/1000 .. dt/30); before the corners the whole step was
+  sub-stepped (63) and those cells read +6e-4 .. +2.7e-3. Fix (consistent_start, non-impulsive
+  branch, `has_ramps` only): at a piece a corner starts (no time event, not a located
+  crossing), each diode-only capacitor's frozen probe reading gives a = d2/d1 = 1/(1 + gamma
+  h/tau) and the mode's motion d1/(1 - a); the most negative z requests the sub-steps
+  (`rs_sub`, sized by substep_run's rule as for the decay after a jump).
+- **Grid (closed form; E rel, before the corners -> corners -> now), edge on the grid:**
+  tau = dt/30, tr = 0.1 dt +2.3e-3 -> -2.6e-2 -> +6.0e-4; tau = dt/100, tr = 0.03 dt +2.7e-3 ->
+  -2.6e-2 -> +6.0e-4; tau = dt/100, tr = 0.1 dt +6.0e-4 -> -2.1e-2 -> +1.8e-4; tau = dt/1000,
+  tr = 0.1 dt -0.74 -> -4.4e-3 -> +2.4e-5. Ramp ending on the grid point (10.9 dt, tau = dt/30,
+  tr = 0.1 dt): sample 5.1 V -> 0.95 V -> 1.1e-4 V off. Two cells off the test's grid are
+  worse than before the corners: tau = dt/30, tr = 0.01 dt +1.2e-3 -> +2.6e-3 and tr = 0.3 dt
+  +1.6e-5 -> +1.9e-4; both the sub-step cap's method error (max_dt_halvings 8 / 10: +1.7e-4 /
+  +1.0e-5 and +1.2e-5 / +7.6e-7, vs before +4.9e-4 / -6.7e-5 and +1.6e-5 / +2.5e-6): every grid
+  cell is within 0.26 %. Test bounds: c3*(ln(V/1e-8)/63)^2 = 4.8e-3 relative (the sizing rule's
+  per-piece error at the cap over the mode's span), sample c3*(z/63)^2*s*tau. Review: the
+  energy bound counts the integrator's error only, not the loss tracker's quadrature over pieces
+  of z_k ~ 0.34; it holds because the fast mode is a small share of the conduction energy
+  (margin 1.8x at the worst cell, off the test grid).
+- **Exclusion scope.** `!nl_refresh_effective` is set for any stateful device history
+  (device_refresh.hpp, `hs.any()`): saturable inductors and nonlinear capacitors are excluded
+  from corner events too, not only Newton devices (from the code, not a run).
+- **Newton devices (diagnosed, exclusion kept).** With corners landed (variant build), the IGBT
+  of test_release_findings_a (100 A in 1 mH, gate 15 -> 0 V in 1 ps at 1.02 ns, dt 1 ns): the
+  ramp's piece is solved with the IGBT turning off through its channel, i_L goes -100 -> -77 A
+  inside it (2.0 J at ~2e10 V), the cut set at the ramp end records 2.99 J; with a 100 ps fall
+  the record is 5.4 mJ. Nothing is lost by the solve: the energy is dissipated in the Newton
+  IGBT, which has no loss port, so no reading books it. Landing corners there needs that loss
+  port (or a Newton-region locator that keeps the instant): kept excluded (`has_ramps`),
+  docs/known-limitations.md.

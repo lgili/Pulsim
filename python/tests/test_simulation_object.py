@@ -38,7 +38,7 @@ def test_the_table_covers_every_simulate_parameter():
 
 def test_option_capabilities_is_the_table():
     caps = p.option_capabilities()
-    assert caps["store_every"] == {"pwl": True, "trbdf2": False, "dsed": False}
+    assert caps["store_every"] == {"pwl": True, "trbdf2": True, "dsed": False}
     assert caps["rtol"] == {"pwl": False, "trbdf2": True, "dsed": True}
     assert all(set(v) == {"pwl", "trbdf2", "dsed"} for v in caps.values())
 
@@ -103,7 +103,7 @@ _ASK = {
     "should_continue": lambda: True, "on_cache": lambda cache: None,
     "sensitivities": ["R.R"], "mode_selection": "lcp",
     "allow_implicit_segments": True, "device_path": "interface",
-    "output_rtol": 1e-4,
+    "output_rtol": 1e-4, "record_currents": ["C"], "dt_out": 1e-6,
 }
 # Cells exercised elsewhere (they need a controller, a stream, an MMC arm or
 # a snapshot to be built): test_closed_loop*, test_live*, test_mmc*,
@@ -213,13 +213,40 @@ def test_simulation_object_equals_simulate_bit_for_bit(engine, dt):
         ref.grid, ref.stats.engine, ref.stats.n_steps)
 
 
+@pytest.mark.parametrize("engine,kw,used", [
+    ("pwl", dict(dt=2e-7), "pwl"), ("trbdf2", {}, "trbdf2"),
+    ("exact", {}, "dsed")])
+def test_every_engine_carries_the_run_handles(engine, kw, used):
+    """add-probes-and-recorders 10.1: _finalize sets the builder, the
+    preflight report, the circuit plan and engine_used once for every
+    engine (they were three per-engine copies)."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "in", "gnd", 24.0)
+    b.add_switch("S", "in", "sw", 1e3, 1e-9)
+    b.add_diode("D", "gnd", "sw", 1e3, 1e-9)
+    b.add_inductor("L", "sw", "out", 100e-6)
+    b.add_capacitor("C", "out", "gnd", 10e-6)
+    b.add_resistor("R", "out", "gnd", 5.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        sw = p.make_pwm_switch_fn(frequency=50e3, duty=0.4, switch_idx=0,
+                                  num_switches=b.graph.num_switches)
+        res = p.simulate(b, t_end=1e-4, engine=engine, switch_fn=sw, **kw)
+    assert isinstance(res._builder, p.CircuitBuilder)   # the run's snapshot of b
+    assert res.i("L").shape == np.asarray(res.times).shape   # names resolve through it
+    assert res.engine_used == used
+    assert res._preflight is not None and res._run_plan is not None
+    assert {"_builder", "_preflight", "_run_plan", "engine_used",
+            "engine_route_reason", "step_loop_python_callbacks"} <= set(vars(res))
+
+
 def test_simulation_object_refuses_before_running():
     with pytest.raises(p.UnsupportedError) as e:
         p.Simulation(_rc().build(), p.RunOptions(t_end=1e-4, engine="exact"))
     assert e.value.engine == "dsed"
     o = p.RunOptions(t_end=1e-4, engine="trbdf2")
-    o.store_every = 2
-    with pytest.raises(p.UnsupportedError, match="store_every"):
+    o.max_dt_halvings = 2
+    with pytest.raises(p.UnsupportedError, match="max_dt_halvings"):
         p.Simulation(_rc().build(), o)
 
 
@@ -402,7 +429,7 @@ def test_the_trbdf2_route_rows_are_the_blockers_own():
     # 'auto' run, not routed; integrator is a trbdf2 row since 'esdirk43').
     vals = {"progress": True, "mode_selection": "lcp", "rtol": 1e-6,
             "store_every": 2, "integrator": "rk45", "h_bdf2": 1e-7}
-    assert set(ro.refused(ro.TRBDF2_ROUTE, vals)) == {"store_every", "progress"}
+    assert set(ro.refused(ro.TRBDF2_ROUTE, vals)) == {"progress"}   # store_every: 8.1
     assert set(ro.refused("trbdf2", vals)) > set(ro.refused(ro.TRBDF2_ROUTE, vals))
 
 

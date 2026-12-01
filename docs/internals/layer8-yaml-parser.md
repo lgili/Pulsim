@@ -45,7 +45,9 @@ simulation:
 `simulation:` is a top-level key, a sibling of `circuit:`. The loader
 refuses a `simulation:` block indented under `circuit:` (until 2.0.x
 that was ignored and the file loaded with `t_end = dt = 0`). Any other
-unknown key (top-level, under `circuit:` other than `nodes`/`devices`,
+unknown key (top-level, under `circuit:` other than `nodes`/`devices`/
+`parameters`/`subsystems`/`probes` — the last a list of probe names, each
+resolved and refused when unknown —
 or inside `simulation:`) is ignored but collected in
 `LoadedCircuit::warnings` and re-emitted by the Python binding as a
 `UserWarning`. `LoadedCircuit::source` records the path (or
@@ -232,4 +234,4 @@ the YAML, no recompile / reimport needed.
 - NEW `examples/half_wave_rectifier.yaml`
 - NEW `examples/buck.yaml`
 - NEW `examples/flyback.yaml`
-- NEW `openspec/changes/pulsim-v2-yaml-parser/`
+- NEW `openspec/changes/archive/2026-05-22-pulsim-v2-yaml-parser/`

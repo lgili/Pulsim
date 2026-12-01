@@ -61,7 +61,9 @@ struct SwitchSchedule {
         return mask_fn(t);
     }
 
-    /// First gate edge strictly after `t`; +inf when unknown. A
+    /// First gate edge strictly after `t`; +inf when there is none (a
+    /// schedule without next_edge_fn answers +inf too: has_edges() tells the
+    /// two apart, edge_oracle_knows reads it). A
     /// returned edge may be a no-op (the mask is equal on both sides),
     /// never a missed one.
     [[nodiscard]] Real next_edge_after(Real t) const {
@@ -71,6 +73,12 @@ struct SwitchSchedule {
 
     [[nodiscard]] bool has_edges() const noexcept {
         return static_cast<bool>(next_edge_fn);
+    }
+
+    /// +inf from next_edge_after is "no edge": a C++ schedule, not one that
+    /// follows a control graph (a label-time chain's +inf is "unknown").
+    [[nodiscard]] bool inf_means_no_edge() const noexcept {
+        return has_edges() && !follows_controller;
     }
 };
 

@@ -280,6 +280,7 @@ template <class AdapterT, class MaskT>
     e.As.topRightCorner(n, 1) = e.d.head(n).cwiseProduct(e.b);
     detail::modal_basis(e);
     detail::observable_rows(e, obs, mask);
+    detail::gauge_rows(e, ad, obs, mask);
     return e;
 }
 
@@ -292,6 +293,9 @@ class SegmentMode {
 public:
     /// `nx` ≥ 0: only the first nx states (and the constant) are the circuit's,
     /// the rest an exosystem's (make_exo_mode), which end_gap does not judge.
+    /// Per probe: it reads a gauge island's potential (no closed form here; the line).
+    std::vector<char> gauge_probe;
+
     SegmentMode(detail::PeriodMode e, const std::vector<SegForm>& forms, Index nx = -1)
         : e_{std::move(e)}, nx_{nx} {
         const Index n1 = e_.n + 1;
@@ -878,11 +882,20 @@ private:
                           : detail::make_period_mode(ad_, m_, obs_, true);
             const Index n1 = e.n + 1;
             std::vector<SegForm> rf(readings_.size());
+            std::vector<char> rg(readings_.size(), 0);   // reads a gauge island's potential
             for (std::size_t j = 0; j < readings_.size(); ++j) {
                 const auto& rd = readings_[j];
                 const auto row = [&](std::size_t o) -> Vector {
                     return e.C.row(static_cast<Index>(o)).transpose();
                 };
+                const auto pinned = [&](std::size_t o) {
+                    return rd.deg >= 1 && o < e.gauge.size() && e.gauge[o] != 0;
+                };
+                // a waveform's value replaces a (deg 2: b is its voltage)
+                if ((rd.wave < 0 && pinned(rd.a)) || (rd.deg == 2 && pinned(rd.b))) {
+                    rg[j] = 1;   // no closed form: the recorder's line of the centred samples
+                    continue;
+                }
                 if (rd.wave >= 0) {   // (0 on x, the source's row over (u, 1))
                     const Vector w = ad_.exo_current_row(rd.wave, ramp_);
                     if (w.size() == 0 || w.size() > n1) continue;
@@ -897,13 +910,19 @@ private:
             std::vector<SegForm> forms;
             forms.reserve(probes_.size());
             std::vector<SegForm> at;
-            for (const auto& pp : probes_) {
+            std::vector<char> pg(probes_.size(), 0);
+            for (std::size_t g = 0; g < probes_.size(); ++g) {
+                const auto& pp = probes_[g];
                 at.clear();
-                for (const Size j : pp.atoms) at.push_back(j < rf.size() ? rf[j] : SegForm{});
+                for (const Size j : pp.atoms) {
+                    at.push_back(j < rf.size() ? rf[j] : SegForm{});
+                    if (j < rg.size() && rg[j] != 0) pg[g] = 1;
+                }
                 forms.push_back(seg::compose(pp.prog, at, n1));
             }
             const Index nx = dyn_ ? e.n - ad_.exo_size(ramp_) : Index{-1};
             it = modes_.emplace(key, std::make_unique<SegmentMode>(std::move(e), forms, nx)).first;
+            it->second->gauge_probe = std::move(pg);
         }
         sm_ = it->second.get();
         if (x0_.size() != sm_->n()) throw std::runtime_error("state size");
@@ -931,6 +950,10 @@ private:
             const char* why = nullptr;
             ok_[g] = sm.integrate(g, Real{0}, t1_ - t0_, full_[g].data(), mag, &why) ? 1 : 0;
             pwhy_[g] = why;
+        }
+        if (g < sm.gauge_probe.size() && sm.gauge_probe[g] != 0) {
+            return line_(std::string("probe '") + probes_[g].text + "': it reads the potential "
+                         "of a gauge island (DECISIONS F16), whose closed form is not built");
         }
         if (!ok_[g]) {
             return line_(std::string("probe '") + probes_[g].text + "': " +

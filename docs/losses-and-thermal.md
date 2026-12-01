@@ -35,6 +35,7 @@ recognises. Common fields:
 |---|---|---|
 | `branch_id`, `kind`, `name` | int / str / str | every device |
 | `i_avg`, `i_rms`, `i_peak` | float | every device |
+| `t_i_peak` | float [s] | every device: the instant of `i_peak` |
 | `P_avg`, `E_total` | float | resistor / diode / switch |
 | `duty_conducting` | float ∈ [0, 1] | diode |
 | `duty_closed` | float ∈ [0, 1] | switch |
@@ -45,6 +46,16 @@ A Shockley diode (`add_shockley_diode`, kind `shockley_diode`) gets
 exponential law at the recorded `v_D` (the parameters are kept on the
 builder when the diode is added); `result.i()` returns the same current.
 Against a 1 mOhm sense resistor in series it agrees to 3e-12 A.
+
+**A peak is taken over the stored rows AND the event limits.** A row
+stored at an event is its left limit; when the right limit is larger (a
+diode turning on into the DC-link capacitor) that right limit is the
+peak, so `i_peak` can exceed the largest stored row. On a 325 V bridge
+rectifier with `engine='exact'`, `BR__D1` reports `i_peak = 466.66420 A`
+at `t_i_peak = 1.37117804e-05 s`, an event instant, while the largest
+stored row of `res.i("BR__D1")` is 254 A. The value is attained:
+`pulsim.with_event_limits(res)` holds it one ulp after `t_i_peak`. An
+inductor's `B_peak` carries `t_B_peak`, taken over its stored rows only.
 
 ### Steady state: `t_from` / `t_to`
 
@@ -122,6 +133,16 @@ DSED result keeps that error (first order in the step); read the summary,
 or start each step from the right limit. A step whose two ends carry
 different conductances (a fixed-step or TR-BDF2 commutation step, which
 has no stored right limit) keeps the trapezoid of its two end powers.
+
+!!! warning "A plain trapezoid over the stored rows reads a jump as a ramp"
+    Every engine stores the LEFT limit at an event, so averaging or
+    integrating `res.states` / `res.i(...)` / `res.v(...)` with a plain
+    trapezoid across an event draws the jump as a ramp to the next stored
+    row. Measured on a bridge rectifier's window-average diode current:
+    −0.21 % on `engine='exact'`, +0.19 % on the fixed engine. The right
+    ways are the recorders, `device_loss_summary`, or a trapezoid over
+    `pulsim.with_event_limits(res)` (`with_right_limits(with_inner_events(res))`),
+    which agrees with the summary to 3e-13.
 
 With `store_every > 1` a recorded row is the mask of the LAST solve
 before the sample, not of the whole stored interval, so duties and
@@ -503,6 +524,19 @@ res.device_energy("Q1")        # E_on, E_off, E_cond_electrical, E_cond_table, n
   (`cause`) as `device_energy(...)["E_impulse"]` and heats its junction;
   that step's conduction is its end power only, as `device_loss_summary`
   reads the pulse step.
+* A switch turning on across its charged C_oss (a capacitor with no
+  resistance of its own): on `pwl` at its default options the discharge
+  collapses inside one step and its ½·C·v² is booked nowhere (numerical
+  damping; one edge at dt 1e-8: 3.3e-8 J of 7.98e-7 J). With
+  `discontinuity_restart=True` (and with the commutation split too) the
+  turn-on is a `capacitor_loop` record caused by the switch and its `dW`
+  is booked as `E_impulse` (1 nF at 48 V: 1.1520e-6 J for ½·C·v² =
+  1.1522e-6 J; the nonlinear C_oss 7.7634e-7 J for E_oss 7.7649e-7 J), so
+  the switch's heat agrees with `trbdf2` (3.94127e-3 J against 3.94121e-3
+  J). `device_loss_summary` reports it as `E_impulse_total` beside
+  `E_total`. `engine="trbdf2"` resolves the discharge in its steps (the
+  booked energy converges as `rtol` tightens: +5.8e-4 / +2.1e-4 / +1.2e-5
+  at the defaults / 1e-6 / 1e-8 for a linear 1 nF C_oss).
 * A resumed run (`resume_from=`) continues the tracker: the heat in flight,
   the ledgers and the events travel in the snapshot (pickle field 17).
 * Refusals by name (`UnsupportedError` / `ValueError`, naming the

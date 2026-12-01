@@ -151,10 +151,11 @@ void init_module(py::module_& m) {
           "use pulsim.simulate(..., recorders=[...]).");
 
     // (a cols, a coef, a div, product, b cols, b coef, b div, device branch
-    // or -1, device power, constant source current)
+    // or -1, device power, constant source current, switch bit of a mask
+    // reading or -1)
     using ReadingSpec = std::tuple<std::vector<pulsim::Index>, std::vector<Real>, Real, bool,
                                    std::vector<pulsim::Index>, std::vector<Real>, Real,
-                                   pulsim::Index, bool, Real>;
+                                   pulsim::Index, bool, Real, pulsim::Index>;
     using RecSpec = std::tuple<std::vector<std::string>, std::string, Size,
                                std::vector<std::pair<Real, Real>>, Real, Real, std::vector<Real>>;
     py::class_<rec::LoopFeed>(m, "_LoopFeed",
@@ -164,7 +165,8 @@ void init_module(py::module_& m) {
                          const std::vector<ReadingSpec>& readings,
                          const std::vector<RecSpec>& specs) {
                  std::vector<rec::StateReading> rs;
-                 for (const auto& [ca, wa, da, prod, cb, wb, db, dev, dev_p, dev_v] : readings) {
+                 for (const auto& [ca, wa, da, prod, cb, wb, db, dev, dev_p, dev_v, bit] :
+                      readings) {
                      rec::StateReading r;
                      r.a = linear(ca, wa, da);
                      r.product = prod;
@@ -172,6 +174,10 @@ void init_module(py::module_& m) {
                      r.dev.branch = dev;
                      r.dev.power = dev_p;
                      r.dev.value = dev_v;
+                     if (bit >= 0) {
+                         r.dev.law = rec::DeviceCurrent::Law::MaskBit;
+                         r.dev.bit = static_cast<Size>(bit);
+                     }
                      rs.push_back(std::move(r));
                  }
                  std::vector<rec::Recorder> recs;
@@ -211,6 +217,18 @@ void init_module(py::module_& m) {
         .def_property_readonly("n_jumps", &rec::LoopFeed::n_jumps)
         .def_property_readonly("n_events", &rec::LoopFeed::n_events)
         .def_property_readonly("n_dropped", &rec::LoopFeed::n_dropped)
+        .def("take_right_limits", &rec::LoopFeed::take_right_limits, py::arg("reserve"),
+             "Task 3.1: also take the fixed engine's right limits (before arm()).")
+        .def("right_limits",
+             [](const rec::LoopFeed& f) {
+                 const auto& r = f.right_limit_rows();
+                 const Size n = f.n_right_limits();
+                 const Size stride = n ? r.size() / n : 0;
+                 py::array_t<Real> a({static_cast<py::ssize_t>(n), static_cast<py::ssize_t>(stride)});
+                 std::copy(r.begin(), r.end(), a.mutable_data());
+                 return a;
+             },
+             "Rows t, x_left, mask_left, x_right, mask_right (take_right_limits).")
         .def("result", [](const rec::LoopFeed& f, Size k) { return recording_dict(f.recorders().at(k)); },
              py::arg("k"));
 }

@@ -153,5 +153,5 @@ Three tests in
 - NEW `core/include/pulsim/pwl/pseudo_transient.hpp`
   (research-grade)
 - NEW `core/tests/v2/layer5_v4/test_pseudo_transient_rectifier.cpp`
-- NEW `openspec/changes/pulsim-v2-pseudo-transient/`
+- NEW `openspec/changes/archive/2026-05-22-pulsim-v2-pseudo-transient/`
 - MODIFIED `core/CMakeLists.txt` (test wired)

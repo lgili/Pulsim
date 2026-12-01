@@ -79,7 +79,8 @@ def _bridge(V_th: float) -> p.CircuitBuilder:
 @functools.lru_cache(maxsize=None)
 def _run_bridge(V_th: float, engine: str):
     b = _bridge(V_th)
-    kw = dict(engine="pwl", dt=1e-6) if engine == "pwl" else {}
+    kw = (dict(engine="pwl", dt=1e-6) if engine == "pwl"
+          else dict(engine=engine) if engine == "exact" else {})
     with warnings.catch_warnings():
         # The fixed engine's V_th=0 mask-cycle notice and the auto
         # engine's sliding-mode notice are about the SIMULATION, not
@@ -221,6 +222,50 @@ def test_auto_engine_v_th_threshold_landing_is_not_a_phantom():
     i_src_peak = float(np.abs(np.asarray(r.i("Vac"))).max())
     for name in ("BR__D1", "BR__D3"):
         assert _entry(summary, name)["i_peak"] <= i_src_peak * (1 + 1e-9)
+
+
+def test_exact_engine_v_th_threshold_landing_is_not_a_phantom():
+    """The release branch's parked test on engine='exact', judged against
+    the event-limit view: a row at the D1 turn-on is its left limit, the
+    peak (466.664 A) is the right limit, so the stored rows alone (254 A)
+    would refuse a current the source did deliver."""
+    _, r, summary, _, _ = _run_bridge(0.7, "exact")
+    i_src_peak = float(np.abs(np.asarray(
+        p.with_event_limits(r).i("Vac"))).max())
+    for name in ("BR__D1", "BR__D3"):
+        assert _entry(summary, name)["i_peak"] <= i_src_peak * (1 + 1e-9)
+
+
+def test_peak_is_attained_at_its_reported_instant():
+    """i_peak can be an event's right limit (larger than every stored row):
+    t_i_peak is then that event's instant and with_event_limits holds the
+    peak there."""
+    _, r, summary, _, _ = _run_bridge(0.7, "exact")
+    t_ev = np.asarray(r.times)[np.asarray(r.right_limit_index)]
+    view = p.with_event_limits(r)
+    vt = np.asarray(view.times)
+    for name in ("BR__D1", "BR__D3"):
+        e = _entry(summary, name)
+        assert e["i_peak"] > float(np.abs(np.asarray(r.i(name))).max())
+        assert e["t_i_peak"] in t_ev
+        # the right limit sits one ulp after the event in the view
+        at = np.abs(vt - e["t_i_peak"]) <= 2 * np.spacing(e["t_i_peak"])
+        got = float(np.abs(np.asarray(view.i(name)))[at].max())
+        assert got == pytest.approx(e["i_peak"], rel=1e-9, abs=0.0)
+
+
+def test_peak_without_events_is_the_stored_row_maximum():
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "s", "gnd", v_dc=0.0, v_amplitude=10.0,
+                              frequency=1e3, phase=0.0)
+    b.add_resistor("R", "s", "m", 2.0)
+    b.add_inductor("L", "m", "gnd", 1e-3)
+    r = p.simulate(b, 3e-3, engine="exact")
+    assert len(r.right_limit_index) == 0
+    i = np.abs(np.asarray(r.i("L")))
+    e = _entry(p.device_loss_summary(b, r), "L")
+    assert e["i_peak"] == float(i.max())
+    assert e["t_i_peak"] == float(np.asarray(r.times)[int(np.argmax(i))])
 
 
 def test_the_v_th_0_engine_defect_is_reported_not_hidden():
@@ -476,7 +521,7 @@ def test_time_fraction_weights_by_time_not_samples():
 # Boost: recovery voltage and duty on the adaptive grid
 # ---------------------------------------------------------------------
 
-def _boost(R_load: float, V_th: float):
+def _boost(R_load: float, V_th: float, form: str = "conductance"):
     """12 V → boost, 100 µH, 100 kHz at D = 0.5, 47 µF. R_load = 20 Ω
     is CCM in steady state (V_out ≈ 23 V); 500 Ω is DCM (≈ 45.4 V),
     where the diode turns off at its current zero and leaves the
@@ -484,8 +529,8 @@ def _boost(R_load: float, V_th: float):
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "vin", "gnd", 12.0)
     b.add_inductor("L1", "vin", "sw", 100e-6)
-    b.add_switch("Q1", "sw", "gnd", g_on=1e3, g_off=1e-9)
-    b.add_diode("D1", "sw", "out", 1e3, 1e-9, V_th=V_th)
+    b.add_switch("Q1", "sw", "gnd", g_on=1e3, g_off=1e-9, form=form)
+    b.add_diode("D1", "sw", "out", 1e3, 1e-9, V_th=V_th, form=form)
     b.add_capacitor("C1", "out", "gnd", 47e-6)
     b.add_resistor("RL", "out", "gnd", R_load)
     T = 1e-5
@@ -690,3 +735,62 @@ def test_villard_doubler_resolves_through_the_series_capacitor(engine):
     assert float(np.abs(i_rs).max()) > 5.0
     assert float(np.abs(i_rs + i1 - i2).max()) <= 1e-6 * float(
         np.abs(i_rs).max())
+
+
+def test_trbdf2_rule_check_envelope_matches_the_full_read():
+    """simulate()'s trbdf2 rule check reads the diode law only where a
+    verdict needs it (an ON landing that is reverse-biased; the law at
+    those rows and at the ON sample of the largest v_D first). That
+    shortcut must give the verdicts of the full read, ``|i| <=
+    max(|i[rest]|)``, for every landing set — including sets the one-row
+    bound cannot settle (the largest currents themselves), which take the
+    full read."""
+    from pulsim import _result_views as views
+    b = _bridge(0.7)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 0.02, engine="trbdf2")
+    assert r.engine_used == "trbdf2"
+    st, t = views.states_as_array(r), views.times_as_array(r)
+    ref = _diode_state._build(b, r, st, t)
+    rng = np.random.default_rng(7)
+    shortcut = full = 0
+    for bid, tr_ref in ref.items():
+        i_ref = np.abs(tr_ref.current)
+        closed = tr_ref.closed
+        top = np.argsort(np.where(closed, i_ref, -1.0))[-3:]
+        cases = [(np.isin(np.arange(t.size), top), None)]
+        for _ in range(4):
+            cases.append((closed & (rng.random(t.size) < 0.01), rng.random(t.size) < 0.5))
+        for on_land, rest in cases:
+            on_land &= closed
+            if rest is None:
+                rest = ~on_land
+            rest &= ~on_land
+            tr = _diode_state._build(b, r, st, t)[bid]   # fresh: law not read yet
+            got = _diode_state._on_landings_in_envelope(tr, on_land, rest, st, t)
+            env = i_ref[rest].max() if rest.any() else 0.0
+            np.testing.assert_array_equal(got, on_land & (i_ref <= env))
+            shortcut += tr.i_law is None
+            full += tr.i_law is not None
+    assert shortcut > 0 and full > 0   # both the one-row bound and the full read ran
+
+
+def test_diode_traces_do_not_keep_their_result_alive():
+    """The traces cached on a result read its states lazily through a weak
+    reference: holding the states view (whose base is the result) made a
+    cycle through numpy arrays that no collection frees."""
+    import gc
+    import weakref
+    b = _bridge(0.7)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 0.005, engine="trbdf2")
+    traces = _diode_state.diode_state_traces(b, r)
+    assert traces and all(tr.i_law is None for tr in traces.values())
+    tr0 = next(iter(traces.values()))
+    assert np.isfinite(tr0.current).all()   # a lazy read gives the kernel's current
+    ref = weakref.ref(r)
+    del r, traces, tr0
+    gc.collect()
+    assert ref() is None

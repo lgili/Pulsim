@@ -2,7 +2,7 @@
 // Layer 4 V8 — PwlStateSpaceCache::solve_rank1 (rank-1 fast-path) integration
 // =============================================================================
 //
-// `openspec/changes/add-pwl-rank1-update` Section 5 tasks.
+// `openspec/changes/archive/2026-05-24-add-pwl-rank1-update` Section 5 tasks.
 //
 // Locks in the rank-1 fast-path contract:
 //

@@ -897,3 +897,45 @@ full pytest 5873 passed / 110 skipped / 9 xfailed; `-m reference` 383; reference
 | F6: hand-over on `allow_implicit_segments=True` | intended (D11); the default keeps dense |
 | F7: a gate without a named edge is polled on the dt grid in the fixed form | intended (a dt/10 poll cut every cell) |
 | Test truths | clean: every new assertion is against a closed form, scipy expm from element values, or dense Padé; the tick test is a labelled self-consistency check that also meets the 50-digit reference |
+
+## Close-out decisions (2026-11-29, the owner's delegate, close-out pass 2026-11-29)
+- **Tasks 3.1 (the kept-`z` half) and 3.2 struck.** Measurement 1.2 (and
+  the notes of 3.1 / 3.2) show them worthless: a segment is one step on
+  the switching cases (3999 events in 4000 steps), so a kept `z` is
+  rebuilt every step, and a predicate costs 3.4 ns of a run spent in the
+  scan points' advances. 3.1's done half (`w` cached per mask, the per-`h`
+  caches) stays.
+- **Task 12.1 decided:** `integrator='rk45'|'bdf2'` on the exact engine is
+  deprecated in the coming release and removed one release later. Not
+  implemented in this pass.
+- **Tasks 9.x / 14.1 notes corrected** to the stepper's DECISIONS 33: only
+  9.1 and 14.x need stepper 14.1 (a `Segment` concept; TR-BDF2 advanceable).
+
+
+## Owner's decisions on the open boxes (the owner, 2026-11-30)
+1. **20.2, the `bdf2` half, not doing.** The `bdf2` scheduler is being
+   deprecated (12.1); a snapshot from it is not added. The `auto` half is
+   done (session 26).
+2. **12.2 not doing.** Design D13 (the cost-model scaling rule, calibrated
+   in 15.4) replaces the `n_state ≤ 64` placeholder measurement.
+3. **The `dt_max / 100` projection of fast modes stays documented
+   behaviour.** Without `output_rtol` the engine projects out, at an
+   event, every mode faster than `dt_max / 100`
+   (`docs/known-limitations.md`, `docs/solvers.md`); it is not changed in
+   this release.
+4. **Routing `auto` to the exact engine is a release-branch item** (a
+   default change; tasks 9.2's route part, 13.1, 13.3).
+
+## Task 1.5: conditioning census (2026-11-30, closures line)
+Probe `probes/census_1_5.py` (no engine code): every case of the analytic
+reference set (`benchmarks/analytic`) that runs on the exact engine, its
+masks' `kappa` (kappa2 of the eigenbasis in energy coordinates) and
+`norm_Ah` (||A*h||_1 at the run's step cap), and the D2 tier the kernel
+gave each mask. 16 cases, 22 masks: tier 1 = 22, tier 2 = 0, tier 3 = 0.
+kappa2 1.0 ... 2.53 (median 1.0; the largest, 2.53, two buck CCM
+masks); ||A*h||_1 0.008 ... 5e7 (one mask each of half-wave RL 1e7,
+hard-switched RC 1e7, buck CCM / DCM 5e7; tier 1 at kappa2 ~ 1 there). The cases with no exact-engine column
+(coupled inductors, ideal transformer, Shockley, IGBT, SCR, machines,
+...) are not in the census. So on this set the eigenbasis tier takes
+every mask; tier 2 (Pade) and tier 3 are reached only by the stress and
+unit cases (`core/tests/dsed/test_exact_lti.cpp`).

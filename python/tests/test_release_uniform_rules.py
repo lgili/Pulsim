@@ -72,7 +72,10 @@ def test_an_engine_that_does_not_read_a_count_refuses_it_by_name(monkeypatch, un
     with pytest.raises(p.UnsupportedError) as ei:
         p.simulate(_rc(), 1e-5, engine="exact", **{option: value})
     assert (ei.value.engine, ei.value.feature) == ("dsed", option)
-    if option != "max_event_iterations":   # trbdf2 does not read these two either
+    if option == "store_every":   # trbdf2 decimates its accepted grid (8.1): a count check
+        with pytest.raises(p.OptionsError, match="store_every"):
+            p.simulate(_rc(), 1e-5, engine="trbdf2", store_every=value)
+    elif option != "max_event_iterations":   # trbdf2 does not read max_dt_halvings either
         with pytest.raises(p.UnsupportedError) as ei:
             p.simulate(_rc(), 1e-5, engine="trbdf2", **{option: value})
         assert (ei.value.engine, ei.value.feature) == ("trbdf2", option)

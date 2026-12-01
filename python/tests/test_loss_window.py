@@ -38,7 +38,8 @@ def _bridge(V_th: float = 0.7) -> p.CircuitBuilder:
 @functools.lru_cache(maxsize=None)
 def _run_bridge(engine: str):
     b = _bridge()
-    kw = {"dt": 1e-6, "engine": "pwl"} if engine == "pwl" else {}
+    kw = ({"dt": 1e-6, "engine": "pwl"} if engine == "pwl"
+          else {"engine": engine} if engine == "exact" else {})
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         res = p.simulate(b, t_end=0.1, **kw)
@@ -102,6 +103,27 @@ def test_window_leaves_the_start_up_out(engine):
     win = _rows(b, res, conduction_specs=COND, t_from=0.08)["BR__D1"]
     t = np.asarray(res.times)
     i = np.asarray(res.i("BR__D1"))
+    ref = p.time_average(t, 0.7 * np.abs(i) + 0.02 * i * i, t_from=0.08)
+    assert run["P_cond_model_avg"] > 10 * win["P_cond_model_avg"]
+    assert win["P_cond_model_avg"] == pytest.approx(ref, rel=5e-3)
+    assert win["t_window_start"] == 0.08
+    assert win["t_window_end"] == pytest.approx(0.1, abs=1e-15)
+    assert win["i_avg"] == pytest.approx(
+        p.time_average(t, i, t_from=0.08), rel=1e-9, abs=1e-12)
+
+
+def test_window_leaves_the_start_up_out_exact():
+    """The test above on engine='exact', judged against the trace WITH each
+    event's right limit: the stored row at a diode turn-on is its left
+    limit, so a plain trapezoid of res.i draws the jump as a ramp to the
+    next row (-0.21 % on i_avg); over with_event_limits the time average is
+    the summary's i_avg (rel 1e-9, the tolerance of the release branch's
+    test_window_average_of_the_stored_trace_is_the_summary)."""
+    b, res = _run_bridge("exact")
+    run = _rows(b, res, conduction_specs=COND)["BR__D1"]
+    win = _rows(b, res, conduction_specs=COND, t_from=0.08)["BR__D1"]
+    rr = p.with_event_limits(res)
+    t, i = np.asarray(rr.times), np.asarray(rr.i("BR__D1"))
     ref = p.time_average(t, 0.7 * np.abs(i) + 0.02 * i * i, t_from=0.08)
     assert run["P_cond_model_avg"] > 10 * win["P_cond_model_avg"]
     assert win["P_cond_model_avg"] == pytest.approx(ref, rel=5e-3)
@@ -453,15 +475,18 @@ def test_shockley_current_matches_a_sense_resistor(kw):
         _rows(b, res, t_from=3e-3)["D"]["P_avg"], rel=1e-9)
 
 
-def test_unrecorded_shockley_and_unsupported_kinds_name_a_recipe():
+def test_a_lauritzen_diode_reads_the_kernel_table():
+    """add-unified-device-interface 9.1: no longer a recipe, the kernel's
+    recorded pin current (KCL with its series resistor)."""
     b = _shockley_circuit()
     b.add_lauritzen_diode("DL", "in", "q", I_S=1e-12)
     b.add_resistor("Rq", "q", "gnd", 100.0)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         res = p.simulate(b, t_end=2e-4, dt=1e-6)
-    with pytest.raises(NotImplementedError, match="resistor in series"):
-        res.i("DL")
+    i_r = np.asarray(res.i("Rq"))
+    # Newton's 1e-9 V step bound through 100 ohm: 1e-11 A
+    np.testing.assert_allclose(res.i("DL"), i_r, rtol=0, atol=1e-9 * np.abs(i_r).max() + 1e-11)
 
 
 # ---------------------------------------------------------------------

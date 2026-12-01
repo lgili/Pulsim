@@ -86,14 +86,16 @@ namespace pulsim::solver {
 /// step's ends only.
 struct StepLines {
     static constexpr Size kMax = 9;
+    // rows a step may hold: kMax, raised by a sub-stepped restart step (its pieces' rows)
+    Size cap = kMax;
     bool start = false;
     Vector x_start;
     topology::SwitchStateMask m_start;
     Size n = 0;
-    std::array<Real, kMax> t{};
-    std::array<Vector, kMax> left, right;
-    std::array<topology::SwitchStateMask, kMax> m_left, m_right;
-    std::array<bool, kMax> right_ok{};
+    std::vector<Real> t;
+    std::vector<Vector> left, right;
+    std::vector<topology::SwitchStateMask> m_left, m_right;
+    std::vector<bool> right_ok;
     // the run's bookkeeping (run_transient): stage 1 of the last restart
     // (sub)step, whether its stage 2 was the backward-Euler re-take, and
     // whether the step is representable (false: the dt-retry ladder)
@@ -111,7 +113,7 @@ struct StepLines {
     // a reading is KCL-consistent there and its trapezoid is the step's
     // charge; `v0` the capacitor voltages a restart (sub)step starts from
     std::vector<Real> c_start, v0;
-    std::array<std::vector<Real>, kMax> c_left, c_right;
+    std::vector<std::vector<Real>> c_left, c_right;
     // the last restart (sub)step's end currents when its stage 1 was re-taken
     // from x0+ for the lines (an ideal element's jump): not the run's i_prev
     std::vector<Real> c_end;
@@ -127,20 +129,40 @@ struct StepLines {
     // rl_left / rl_start_left: a continuity point (a located V_f = 0
     // crossing alone): the row is the left value
     bool rl_ok = false, rl_start_ok = false, rl_left = false, rl_start_left = false;
-    std::array<Vector, kMax> rl_right;
-    std::array<topology::SwitchStateMask, kMax> rl_m_right;
-    std::array<bool, kMax> rl_right_ok{}, held{};
+    std::vector<Vector> rl_right;
+    std::vector<topology::SwitchStateMask> rl_m_right;
+    std::vector<bool> rl_right_ok, held;
     // the event at the row carries a recorded jump: the row is x(t_e+) BEFORE
     // the collapse the record reports; the regular part (the loss tracker's
     // edge reading) starts after it, at the lines' start
     bool rl_start_jump = false;
-    std::array<bool, kMax> rl_right_jump{};
+    std::vector<bool> rl_right_jump;
     // F-Z-13: per history entry, a capacitor's current at each rl_* row: the
     // companion current of the right limit's own ε solve (the post-jump
     // network's KCL at t_e+), not the quadrature's c_start / c_right
     std::vector<Real> rl_c, rl_c_start;
-    std::array<std::vector<Real>, kMax> rl_c_right;
-    std::array<bool, kMax> rl_left_right{};   // rl_right[j] is the left (rl_left)
+    std::vector<std::vector<Real>> rl_c_right;
+    std::vector<bool> rl_left_right;   // rl_right[j] is the left (rl_left)
+    StepLines() { grow(kMax); }
+    // every per-row store holds at least m rows (never shrinks: a run's rows are reused)
+    void grow(Size m) {
+        if (t.size() >= m) return;
+        t.resize(m);
+        left.resize(m);
+        right.resize(m);
+        m_left.resize(m);
+        m_right.resize(m);
+        right_ok.resize(m);
+        c_left.resize(m);
+        c_right.resize(m);
+        rl_right.resize(m);
+        rl_m_right.resize(m);
+        rl_right_ok.resize(m);
+        held.resize(m);
+        rl_right_jump.resize(m);
+        rl_c_right.resize(m);
+        rl_left_right.resize(m);
+    }
     void clear() noexcept {
         start = false;
         n = 0;
@@ -733,11 +755,15 @@ public:
     /// an attempt that was not committed, a final sliver: the snapshot must
     /// hold the committed slots, which a resume corrects again).
     void retract(pwl::HistoryState& hist) {
+        retracted(hist);
         for (auto& s : shares_) {
-            for (auto& m : s.members) {
-                hist.add_to_i_prev(m.entry, -m.applied);
-                m.applied = 0;
-            }
+            for (auto& m : s.members) m.applied = 0;
+        }
+    }
+    /// `hist` (a copy of the history) without this attempt's share.
+    void retracted(pwl::HistoryState& hist) const {
+        for (const auto& s : shares_) {
+            for (const auto& m : s.members) hist.add_to_i_prev(m.entry, -m.applied);
         }
     }
 

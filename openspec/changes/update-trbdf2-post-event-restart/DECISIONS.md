@@ -736,3 +736,52 @@ The open questions of `design.md` had no answer and none was marked
     are about 20 time constants past the edge (ll13). A start whose slots
     already balance the circuit to tolerance takes no restart step.
     Details: `update-number-changing-release/fixes/group-d3.md`.
+
+23. **The stage-filtered estimate on Newton circuits does not shorten a
+    C_oss turn-on; the "pre-edge slivers" are edge probes (measured
+    2026-11-30 on a8282111, no engine change).** (a) Probe: the Hosea-
+    Shampine filter of 22 applied on Newton circuits with the stage-2
+    Newton factor already in the workspace (no extra factorisation,
+    temporary switch, not committed) on the C_oss turn-on (48 V, 1 mOhm,
+    1 nF, tau = 1.0 ps, saturable inductor): 7102 -> 6881 accepted steps
+    (-3 %), E_cond 4.784009e-5 -> 4.784304e-5 J. The plateau step moves
+    6.875e-14 -> 6.92e-14 s (err 0.729 at both): at h = 0.069 tau the
+    filter (I + gamma h/2 A)^-1 multiplies the mode by 1/1.02, because the
+    mode is resolved, not damped; the relative tolerance on a decaying
+    amplitude keeps err constant at fixed h/tau (handoff phase B), and no
+    filter of the committed stages changes that. The restart rejects stay
+    too: filtered err 16, 23, 120, 1.2e3, 1.1e4, 4.8e4, 1.2e4, 240, 2.6 at
+    h = 2.2e-7 ... 9.5e-15 s (raw 3.4e5 ... 0.82), so the step cannot grow
+    over the mode either. Option 1 is refuted; what remains is option 2
+    of the handoff (fit the mode, book its energy through the loss
+    tracker) or accepting ~175 steps per edge. (b) DCM buck
+    (`_buck(50, 0.3)`): the six intervals of 1.4e-14 ... 9.7e-14 s at
+    periods 162-167 start ON the gate edge (within the 1e-14 s the edge
+    sits before k T) and are each 1e-6 x the step before them: they are
+    the committed edge probe, `max(h_probe_floor, 1e-6 h)`, after a
+    landing step of 1.38e-8 ... 9.73e-8 s, the remainder of a constant
+    1.098e-6 s step grid before the edge. No step ends short of an edge.
+    The two other intervals below 1e-11 s are the run's first two steps
+    (t ~ 4e-13 s). (c) A split resumed from a snapshot (buck with a
+    100 pF switching-node capacitor, rtol default): the first run is the
+    unsplit run's rows bit for bit up to its end, except that its last
+    step may stop up to h_min short of `t_end` (2.6e-15 s with h_min
+    4e-15 s), so the resumed grid starts off the unsplit one; from a
+    bit-identical end row and the carried controller the resumed step
+    sizes agree to 2e-8 relative and drift at round-off from there
+    (first time difference above 1e-15 s at row 83). Off the grid, row 0
+    is the first run's last row: i(Csw) and i_L differ from the unsplit
+    run by 6e-5 relative there, against 5e-4 between the unsplit run and
+    an rtol 1e-10 reference; at the run's end 1e-6 against 6e-3. Splits
+    reproduce the trajectory to about 1/500 of the engine's own error;
+    bit-identity holds only where `test_split_rlc_run_is_bit_identical`
+    shows it (no switch). Not verified: whether the opaque gate's learned
+    period and pulse caps (`events::SampledGate`, not in the snapshot)
+    cause the round-off drift.
+
+
+24. **~175 accepted steps per C_oss turn-on on Newton circuits accepted
+    for this release (the owner, 2026-11-30).** Entry 23 measured it and refuted the
+    stage-filter option; the cost is documented, not fixed, in this
+    release. Fitting the mode and booking its energy through the loss
+    tracker (option 2 of the handoff) stays open for a later release.

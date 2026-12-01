@@ -432,9 +432,13 @@ def test_split_locates_independent_diodes_on_their_own_signals():
     d1 = [e.t_estimated for e in alone.commutation_events]
     b1 = [e.t_estimated for e in both.commutation_events if e.branch_id == 1]
     assert len(d1) == len(b1) >= 3
-    np.testing.assert_allclose(b1, d1, rtol=0, atol=1e-12)
-    o1, o1_alone = np.asarray(both.v("o1")), np.asarray(alone.v("o1"))
     dt, split_snap = 1e-4, 1e-6   # _two_rectifiers' dt; the default split_snap
+    # bound: the locator's time band split_snap*dt = 1e-10 s. A stiff piece after a located
+    # turn-off (the restart's kink re-take) is taken differently when D2's cut shares the
+    # step, so D1's later crossings move by that piece's truncation (2.0e-12 s measured on
+    # the third; 1e-12 pinned before the re-take existed)
+    np.testing.assert_allclose(b1, d1, rtol=0, atol=split_snap * dt)
+    o1, o1_alone = np.asarray(both.v("o1")), np.asarray(alone.v("o1"))
     band = np.abs(np.diff(o1_alone)).max() / dt * split_snap * dt   # max|dv1/dt|*snap*dt
     np.testing.assert_allclose(o1, o1_alone, rtol=1e-9, atol=band)
 

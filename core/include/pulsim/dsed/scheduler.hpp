@@ -71,6 +71,7 @@
 #include "pulsim/dsed/event_predictor.hpp"
 #include "pulsim/events/event_queue.hpp"
 #include "pulsim/events/mode_refusal.hpp"
+#include "pulsim/events/islands.hpp"
 #include "pulsim/events/mode_selector.hpp"
 #include "pulsim/events/step_hooks.hpp"
 #include "pulsim/models/switched_diode.hpp"
@@ -135,6 +136,7 @@ struct ModeShadowReport {
     std::size_t enumerations = 0;    // D3: non-passive ray, modes enumerated
     std::size_t nonunique_modes = 0; // D3: enumerations with several modes
     std::size_t released = 0;        // hysteresis ports released (D8)
+    std::size_t gauge_released = 0;  // ON ports that only pinned a gauge island (F9)
     std::size_t settle_rounds_total = 0;
     std::size_t errors = 0;          // port model or LCP failures (recorded)
     std::string last_error;
@@ -299,6 +301,20 @@ template <class SwitchFn>
 concept HasNextEdge = requires(const SwitchFn& fn, Real t) {
     { fn.next_edge_after(t) } -> std::convertible_to<Real>;
 };
+
+/// Whether an infinite `next_edge_after` from `fn` means "no edge" (an oracle
+/// the engine built: a constant schedule, a C++ schedule past its last edge,
+/// never a control graph's gate, SwitchSchedule::inf_means_no_edge)
+/// rather than "unknown" (the schedulers poll every dt_max/10). A user's
+/// Python `next_edge_after` is never trusted on +inf (has_edge_oracle() is
+/// not read here). Read only when the run asked for it (set_trust_no_edge:
+/// simulate() without dt): polling a constant mask placed a hidden 1 us step
+/// and sample grid on every run without dt.
+template <class SwitchFn>
+[[nodiscard]] bool edge_oracle_knows(const SwitchFn& fn) {
+    if constexpr (requires { fn.inf_means_no_edge(); }) return fn.inf_means_no_edge();
+    else return false;
+}
 
 /// Whether ``SwitchFn`` has a ``register_zcd_transition`` callback
 /// (for Gate 3 body-diode commutation bookkeeping).
@@ -506,6 +522,10 @@ public:
         if constexpr (requires { system_.set_max_step(dt_max_); }) {
             system_.set_max_step(dt_max_);
         }
+        if constexpr (requires { system_.gauge_capable(); }) {
+            gauge_capable_ = system_.gauge_capable();
+            gauge_q_t0_.clear();   // a rebuilt mode reuses its address: no rows from an earlier run
+        }
         if constexpr (requires { system_.set_horizon(t_end); }) {
             system_.set_horizon(t_end);
         }
@@ -518,6 +538,10 @@ public:
         RK45State rk_state;
         PEDResult<MaskT> result;
         law_settled_.clear();
+        law_exit_.clear();
+        drift_seen_ = false;
+        drift_exit_.assign(predictor_.size(),
+                           {std::numeric_limits<Real>::quiet_NaN(), Real{0}});
         // a run that threw inside fire_event_ must not leak its event context
         settle_decisions_ = false;
         start_decision_ = false;
@@ -578,6 +602,8 @@ public:
         ped_push_sample(result, t, x, system_.current_mask(),
                         landed ? m_left : system_.current_mask(),
                         landed ? &x_left : nullptr);
+        out_t0_ = t;   // 17.1: row 0 is the grid's first instant
+        out_k_ = 1;
         // Stamped-mask bookkeeping for the step being taken (see
         // PEDResult::step_masks). Captured after the zero-length
         // gate-edge branch, which fires without storing a sample.
@@ -694,6 +720,8 @@ public:
                         evt = locate_event_exact_(t, x, h_ex, x_new_,
                                                   result);
                     }
+                    if (dt_out_ > Real{0}) [[unlikely]]
+                        output_grid_inside_(t, x, evt ? evt->t_event : t + h_ex, mask_before, result);
                     // the output rule's samples inside the step, read from its start
                     // (the step itself is the rule-free one: F-6-7). F-X-4: the step's
                     // start may be a deferred end (output_pend_): when the chord from the
@@ -770,6 +798,9 @@ public:
                         x = x_evt_;
                         x_pre_event = x;
                         step_fired = true;
+                        // one flag test per event on a run with no band-exit root
+                        if (drift_seen_) [[unlikely]]
+                            note_fired_exit_(t, evt->pred_index, evt->aux_index, mask_before);
                         fire_event_(t, evt->name, evt->type, x,
                                      rk_state, result,
                                      evt->aux_index);
@@ -811,7 +842,8 @@ public:
                     // sample covers is not stored (stored later only if a chord needs it)
                     if (out_defer && out_transparent && !kicked && t < t_end && !near_time(t, t_end)) {
                         output_pend_ = true;
-                    } else if (step_idx % store_every_ == 0) {
+                    } else if (dt_out_ > Real{0} ? output_grid_row_(t) || step_fired   // events stay rows
+                                                 : step_idx % store_every_ == 0) {
                         output_pend_ = false;
                         ped_push_sample(result, t, x,
                                         system_.current_mask(), step_mask,
@@ -825,6 +857,9 @@ public:
                 }
             }
 
+            if (dt_out_ > Real{0}) [[unlikely]]
+                output_grid_refuse_(t, "this segment is integrated numerically (no exact step), "
+                                       "and the output grid reads the exact flow only");
             if (output_pend_) output_flush_(t, x, result);   // a numeric step stores its own ends
             output_jump_ = false;
             // 3. Snapshot k1 BEFORE step (needed for Hermite backtrack
@@ -1155,6 +1190,18 @@ public:
     /// cache; an event between grid points is located as before and the
     /// rest of the cell is an exact (modal) sub-step to the next grid point.
     void set_fixed_step(bool on) noexcept { fixed_step_ = on; }
+    /// add-exact-propagator-strategy 17.1 (D15): an output grid separate from the
+    /// step. The stored rows are the run's start, every t0 + k·dt_out (each read
+    /// from its exact step's start: the flow, not a step), every event instant
+    /// (its left limit with the right limit beside it, as without the grid: the
+    /// event rows, res.events and the end-of-run diode-law check keep every
+    /// event) and the run's end; a step end within rounding of a grid instant is
+    /// that row. Output only: no step, event, tick or state changes. 0 = off
+    /// (every step end is a row, as before). The exact steps only: a numeric
+    /// segment and the junction temperature loop are refused by name.
+    void set_output_grid(Real dt_out) noexcept { dt_out_ = dt_out; }
+    /// An oracle's infinite next edge is "no edge": no dt_max/10 poll (edge_oracle_knows).
+    void set_trust_no_edge(bool on) noexcept { trust_no_edge_ = on; }
     void set_settle_round_cap(int n) noexcept { settle_round_cap_ = n < 1 ? 1 : n; }
 
 private:
@@ -1238,11 +1285,14 @@ private:
         // an SPWM oracle's answer moves by an ulp with the query point
         // (DECISIONS 9), so a cached edge would move the trajectory.
         t_sw = t_end;
+        poll_skipped_ = false;
         if constexpr (HasNextEdge<SwitchFn>) {
             queue_.invalidate(gate_src_);
             const Real raw = queue_.next_after(gate_src_, t_now);
             if (std::isfinite(raw)) {
                 t_sw = std::min(raw, t_end);
+            } else if (trust_no_edge_ && edge_oracle_knows(switch_fn_)) {
+                poll_skipped_ = true;   // output_step_ keeps the poll's cap window
             } else {
                 // A gate that names no edge is sampled every dt_max/10 and
                 // re-read at each landing; without it a plain Python gate
@@ -1444,7 +1494,26 @@ private:
     /// eighth of the fastest under-damped period) so a double crossing
     /// is not skipped, and the root is located on the time bracket
     /// (locate_root_bracket). The event state is left in `x_evt_`.
+    /// D10 (DECISIONS F17): a mode with a gauge island scans in its own out-of-line
+    /// instantiation (Gauge: per-pair certificates); every other step runs the
+    /// instantiation without that code, so it pays one test per step.
     [[nodiscard]] std::optional<PredicateEvent> locate_event_exact_(
+        Real t0, const Vector& x0, Real h, const Vector& x1,
+        PEDResult<MaskT>& result)
+        requires HasExactStep<System> {
+        if constexpr (requires { system_.current_gauges(); })
+            if (gauge_capable_ && !system_.current_gauges().empty()) [[unlikely]]
+                return locate_event_gauge_(t0, x0, h, x1, result);
+        return locate_event_exact_impl_<false>(t0, x0, h, x1, result);
+    }
+    PULSIM_HOOKS_NOINLINE std::optional<PredicateEvent> locate_event_gauge_(
+        Real t0, const Vector& x0, Real h, const Vector& x1,
+        PEDResult<MaskT>& result)
+        requires HasExactStep<System> {
+        return locate_event_exact_impl_<true>(t0, x0, h, x1, result);
+    }
+    template <bool Gauge>
+    [[nodiscard]] std::optional<PredicateEvent> locate_event_exact_impl_(
         Real t0, const Vector& x0, Real h, const Vector& x1,
         PEDResult<MaskT>& result)
         requires HasExactStep<System> {
@@ -1491,7 +1560,9 @@ private:
         // term's amplitude). Ends of one sign with min(|g_a|, |g_b|) > E hold no
         // root; otherwise the interval is halved (a double crossing, two sign
         // changes, leaves the ends' signs equal: the D3 scan alone missed one in
-        // active_clamp_forward). Tier-1 modes without sine sources only.
+        // active_clamp_forward). Tier-1 modes; with sine sources the modes are the
+        // augmented system's and q carries the predicate's direct source term (a
+        // diode's: node_pair_osc), so g's sinusoids are bounded like any mode.
         const ExactLTI* cert = nullptr;
         bool cert_tried = false;
         for (std::size_t ip = 0; ip < preds.size(); ++ip) {
@@ -1503,6 +1574,7 @@ private:
             Real ga = p.value(t0, x0);
             ++result.n_predicate_evals;
             const Real ga0 = ga;
+            const SchedulerDiode* dio = admissible_sign_(p.type) != 0 ? diode_of_(p.aux_index) : nullptr;
             bool aq_ready = false, aq_none = false;
             const auto aq_of = [&]() -> bool {
                 if (aq_ready) return true;
@@ -1512,26 +1584,20 @@ private:
                     cert_tried = true;
                     if constexpr (requires { system_.exact_scan_modes(t0, x0, scan_z_, scan_zdd_); })
                         cert = system_.exact_scan_modes(t0, x0, scan_z_, scan_zdd_);
+                    if (cert != nullptr) {   // |z̈_k(0)| once per step, shared by the predicates
+                        scan_azdd_.resize(scan_zdd_.size());
+                        for (Eigen::Index k = 0; k < scan_zdd_.size(); ++k) scan_azdd_[k] = std::abs(scan_zdd_[k]);
+                    }
                 }
                 if (cert == nullptr) return false;
-                const auto n = x0.size();
-                if (cert->scan_q.size() < preds.size()) cert->scan_q.resize(preds.size());
-                Eigen::VectorXcd& q = cert->scan_q[ip];   // n row entries (and g(0) at the probe's t)
-                if (q.size() != n + 1) {   // once per mode and predicate
-                    q.resize(n + 1);
-                    scan_probe_.setZero(n);
-                    const Real g0 = p.value(t0, scan_probe_);
-                    for (Eigen::Index k = 0; k < n; ++k) {
-                        scan_probe_ = cert->V_re.col(k);
-                        const Real re = p.value(t0, scan_probe_) - g0;
-                        scan_probe_ = cert->V_im.col(k);
-                        q[k] = {re, p.value(t0, scan_probe_) - g0};
-                    }
-                    q[n] = g0;
-                    result.n_predicate_evals += static_cast<Size>(2 * n + 1);
-                }
-                scan_aq_.resize(n);
-                for (Eigen::Index k = 0; k < n; ++k) scan_aq_[k] = std::abs(q[k]) * std::abs(scan_zdd_[k]);
+                const auto N = cert->V_re.cols();
+                // built once per mode and predicate: only the first read calls out
+                const auto nq = N > x0.size() ? 2 * N + 1 : N + 1;
+                if ((cert->scan_q.size() <= ip || cert->scan_q[ip].size() != nq)
+                    && !scan_q_build_(*cert, ip, t0, x0.size(), result)) return false;
+                const Vector& qa = cert->scan_qa[ip];
+                scan_aq_.resize(N);
+                for (Eigen::Index k = 0; k < N; ++k) scan_aq_[k] = qa[k] * scan_azdd_[k];
                 aq_ready = true;
                 aq_none = false;
                 return true;
@@ -1544,12 +1610,14 @@ private:
             const auto affine = [&]() -> bool {
                 if (affine_ < 0) {
                     const Eigen::VectorXcd& q = cert->scan_q[ip];
-                    const auto n = q.size() - 1;
-                    scan_probe_.setZero(n);   // g(0) carries the sources: read at t0
+                    const auto N = cert->V_re.cols();
+                    const bool osc = q.size() > N + 1;
+                    scan_probe_.setZero(x0.size());   // g(0) carries the sources: read at t0
                     Real lin = p.value(t0, scan_probe_), mag = std::abs(lin);
                     ++result.n_predicate_evals;
-                    for (Eigen::Index k = 0; k < n; ++k) {
-                        const std::complex<Real> qz = q[k] * scan_z_[k];
+                    for (Eigen::Index k = 0; k < N; ++k) {
+                        // the source term is in g(0) already: the state's share only
+                        const std::complex<Real> qz = (osc ? q[k] - q[N + 1 + k] : q[k]) * scan_z_[k];
                         lin += qz.real();
                         mag += std::abs(qz);
                     }
@@ -1573,7 +1641,6 @@ private:
             };
             Real ta0 = t0;
             Size scan_from = 0;
-            const SchedulerDiode* dio = admissible_sign_(p.type) != 0 ? diode_of_(p.aux_index) : nullptr;
             // A diode predicate's value is information only beyond its own
             // significance bound B (signal_bound_). An exact zero is decided by
             // the ladder (ladder_sign_): leaving on its event side it is the mode
@@ -1587,6 +1654,16 @@ private:
             // where it leaves the band, g = -s*B.
             const int s = admissible_sign_(p.type);
             Real s0 = Real{-1}, v0 = Real{0};
+            // D10 (DECISIONS F17): a gauge island's boundary diode reads the centred
+            // potential, a min / max over the island's bounds, not affine in the state:
+            // its certificate is per bounding pair (gauge_pairs_clear_). A step of a
+            // mode without islands runs the instantiation without it (locate_event_exact_).
+            const int gside = Gauge && dio ? gauge_side_(*dio) : -1;
+            const auto clear = [&](Real a, Real g_a, Real b, Real g_b) {
+                return gside >= 0
+                    ? gauge_pairs_clear_(*cert, ip, gside, t0, x0, a, g_a, b, g_b, s, result)
+                    : certified(a, g_a, b, g_b);
+            };
             const auto bound_at = [&](Real tau, const Vector& xx) {
                 if (s0 < Real{0}) {
                     s0 = std::max(signal_scale_(*dio, t0, x0), signal_scale_(*dio, t1, x1));
@@ -1595,16 +1672,24 @@ private:
                 return signal_bound_(*dio, tau, xx, s0, v0);
             };
             std::optional<Real> root;
+            // An exact zero that just fired here (the decision kept the mode) or that
+            // leaves on its event side is no zero-length event, but its drift out of
+            // the band later in the step still is one, at g = -s*B: what a step that
+            // starts a moment later reads (the drift branch below). Skipping the whole
+            // step lost it whenever it fell inside that step (test_mode_passivity: D1
+            // leaves the band 5.84 us after the 5.981 ms tie; lost on >= 10 us steps).
+            bool drift_only = false;
             if (dio && ga == Real{0}) {
-                if (static_cast<int>(ip) == last_fired_index_ && t0 == last_fired_t_) continue;
                 Real dj = Real{0};
-                const int sg = ladder_sign_(t0, x0, *dio, decision_cap_(t0),
-                    [&](Real tau, const Vector& xx) {
-                        ++result.n_predicate_evals;
-                        return p.value(tau, xx);
-                    }, dj);
-                if (sg == -s) continue;
-                {
+                const int sg = static_cast<int>(ip) == last_fired_index_ && t0 == last_fired_t_
+                    ? -s
+                    : ladder_sign_(t0, x0, *dio, decision_cap_(t0),
+                        [&](Real tau, const Vector& xx) {
+                            ++result.n_predicate_evals;
+                            return p.value(tau, xx);
+                        }, dj);
+                if (sg == -s) drift_only = true;
+                else {
                     // the deciding rung, or the cap when undecided (nothing
                     // distinguishable from zero before it)
                     const Real tstart = t0 + dj;
@@ -1657,7 +1742,29 @@ private:
                             return p.value(tau, xx);
                         }, dj) == -s;
                 };
-                if (ga * gb < Real{0}) {
+                // a value going from insignificant to significantly past the threshold
+                // leaves the band at g = -s*B: the event is there
+                // `strict` (a zero start): only a real exit, g + s*B changing sign with
+                // B > 0, never the zero-length re-fire the last-fired rule excludes
+                const auto drift_out = [&](bool strict) {
+                    const Real ba = bound_at(ta, xa());
+                    if (std::abs(ga) <= ba && std::abs(gb) > bound_at(tb, x_at(k + 1))) {
+                        const Real off = static_cast<Real>(s) * ba;
+                        const Real ga_s = ga + off;
+                        if (strict && !(ba > Real{0} && ga_s * (gb + off) < Real{0})) return;
+                        root = ga_s == Real{0} ? ta
+                            : locate_root_bracket([&](Real tau) { return g_at(tau) + off; },
+                                                  ta, tb, ga_s, gb + off, t_tol,
+                                                  output_rtol_ == Real{0});
+                        // the law check's event-row bound, kept off the step's path: read
+                        // only when this root fires (same predicate, same instant)
+                        if (drift_exit_.size() > ip) { drift_exit_[ip] = {*root, ba}; drift_seen_ = true; }
+                    }
+                };
+                if (drift_only && k == scan_from) {
+                    // the zero start's interval: only its drift out of the band
+                    if (static_cast<Real>(s) * gb < Real{0}) drift_out(true);
+                } else if (ga * gb < Real{0}) {
                     // coming back from past the threshold is no event
                     if (starts_admissible_(p.type, ga) && confirmed())
                         root = locate_root_bracket(g_at, ta, tb, ga, gb, t_tol, output_rtol_ == Real{0});
@@ -1667,17 +1774,11 @@ private:
                         root = tb;
                 } else if (dio && static_cast<Real>(s) * gb < Real{0}
                            && !(static_cast<int>(ip) == last_fired_index_ && ta == last_fired_t_)) {
-                    const Real ba = bound_at(ta, xa());
-                    if (std::abs(ga) <= ba && std::abs(gb) > bound_at(tb, x_at(k + 1))) {
-                        const Real off = static_cast<Real>(s) * ba;
-                        const Real ga_s = ga + off;
-                        root = ga_s == Real{0} ? ta
-                            : locate_root_bracket([&](Real tau) { return g_at(tau) + off; },
-                                                  ta, tb, ga_s, gb + off, t_tol,
-                                                  output_rtol_ == Real{0});
-                    }
+                    drift_out(false);
                 } else if (dio && ga * gb > Real{0} && static_cast<Real>(s) * ga > Real{0}
-                           && aq_of() && !certified(ta, ga, tb, gb) && affine()
+                           && aq_of()
+                           && (Gauge ? !clear(ta, ga, tb, gb) && (gside >= 0 || affine())
+                                          : !certified(ta, ga, tb, gb) && affine())
                            && std::abs(ga) > bound_at(ta, xa())
                            && std::abs(gb) > bound_at(tb, x_at(k + 1))) {
                     // F-X-5: halve until each piece is certified or holds a significant
@@ -1689,7 +1790,8 @@ private:
                     st[static_cast<std::size_t>(sp++)] = Piece{ta, ga, tb, gb, 0};
                     while (sp > 0 && !root && budget-- > 0) {
                         const Piece v = st[static_cast<std::size_t>(--sp)];
-                        if (v.depth > 0 && certified(v.a, v.ga, v.b, v.gb)) continue;
+                        if (v.depth > 0 && (Gauge ? clear(v.a, v.ga, v.b, v.gb)
+                                                       : certified(v.a, v.ga, v.b, v.gb))) continue;
                         if (v.depth >= 40 || !(v.b - v.a > t_tol)) continue;
                         const Real m = Real{0.5} * (v.a + v.b);
                         const Real gm = g_at(m);
@@ -1810,6 +1912,10 @@ private:
                     // sources and a user's b_extra_fn), no allocation (the default path)
                     proj_xpre_ = x;
                     system_.project_slow(t, x, thr);
+                    // a collapsed transient that carried a real state (an interrupted
+                    // inductor current) is an impulse record with its energy (F-5-10)
+                    if constexpr (requires { system_.record_event_projection(t, x, x, proj_from_); })
+                        if (!start_decision_) system_.record_event_projection(t, proj_xpre_, x, proj_from_);
                     if (output_rtol_ > Real{0}) {
                         proj_y0_.resize(system_.recover_from_state().rows());
                         system_.recover_full_into(t, proj_xpre_, proj_y0_);
@@ -1858,6 +1964,8 @@ private:
         // admissible mode is refused by the loop's name: that loop is the cause
         rejected_loop_.reset();
         last_select_ray_ = false;
+        proj_from_ = rec;       // record_event_projection: the devices that switched
+        if constexpr (requires { system_.close_event_projection(); }) system_.close_event_projection();
         commit_projection_();   // the previous event's projection record
         try {
             decide_modes_impl_(t, x, mask, gates_prev, prev_bits, rec, result);
@@ -2020,6 +2128,7 @@ private:
         // test hook: the pre-F-Z-9 decision (a test shows the PSFB defect comes back without the floor)
         static const bool no_floor = std::getenv("PULSIM_TEST_LCP_NO_ROUNDING_FLOOR") != nullptr;
         if (no_floor) selector_.rounding_floor = false;
+        selector_.gauge_release = lcp_decides_;   // F9 on dsed ('lcp' only, task 7.1)
         const auto sel = selector_.select(
             shadow_ports_, prev,
             [&](Real h, const std::vector<char>& anchor, DenseMatrix& Z, Vector& u) {
@@ -2060,7 +2169,45 @@ private:
                 }
                 system_.set_mask(rec);
                 return d;
+            },
+            // F9: ON port j only pins a leak-bounded island (pwl::PwlModePorts::
+            // pins_island's rule) and the mode without it passes the judge
+            [&](const std::vector<char>& on, std::size_t j) -> bool {
+              if constexpr (!requires { system_.graph(); system_.pool(); }) {
+                return false;   // a system without a netlist: no island test
+              } else {
+                if (diodes_[j].var >= 0 && diodes_[j].R_on == Real{0}) return false;   // ideal
+                Real g_leak = Real{0};
+                for (const auto& pp : shadow_ports_) g_leak = std::max(g_leak, pp.g_off);
+                auto on_island = [&](const std::vector<char>& b) {
+                    auto m = gates_prev;
+                    for (std::size_t i = 0; i < diodes_.size(); ++i)
+                        m.set(diodes_[i].switch_idx, b[i] != 0);
+                    for (const auto& isl :
+                         events::find_islands(system_.graph(), system_.pool(), m, g_leak))
+                        for (const Index n : {shadow_nodes_[j].first, shadow_nodes_[j].second})
+                            if (n >= 0 && n < static_cast<Index>(isl.in.size()) && isl.in[n])
+                                return true;
+                    return false;
+                };
+                if (on_island(on)) return false;
+                std::vector<char> off = on;
+                off[j] = 0;
+                if (!on_island(off)) return false;
+                Real worst = Real{0};
+                int c = 0;
+                try {
+                    c = judge_(gates_prev, off, t, x_held, sc, worst);
+                } catch (const UnsupportedError& e) {
+                    if (!candidate_refusal_(e)) throw;
+                } catch (const std::runtime_error&) {
+                    c = 0;   // a released mode that cannot be solved is not released
+                }
+                system_.set_mask(rec);
+                return c == 1;
+              }
             });
+        rep.gauge_released += static_cast<std::size_t>(sel.gauge_released);
         rep.lcps += static_cast<std::size_t>(sel.lcps);
         rep.pivots_total += static_cast<std::size_t>(sel.pivots_total);
         rep.max_pivots_per_event = std::max(rep.max_pivots_per_event, sel.pivots);
@@ -2261,6 +2408,15 @@ private:
                           "re-initialisation"}
             : "the settled diode mode violates the law of " + who
                   + " on its own trajectory (by " + sci_(worst) + " V)";
+        // A gauge mode (D10, DECISIONS F14): the repair's port problem, posed with every
+        // ideal ON diode open, is not built where that leaves a gauge island (it refused
+        // by name before): the settle's mode stands, the centred predicates locate its end.
+        if constexpr (requires(const MaskT& mm) { system_.mask_has_gauge(mm); }) {
+            MaskT posed = gates_prev;
+            for (const auto& d : diodes_)
+                if (d.var >= 0 && d.R_on == Real{0}) posed.set(d.switch_idx, false);
+            if (system_.mask_has_gauge(cur) || system_.mask_has_gauge(posed)) return;
+        }
         const MaskT bits_settled = diode_bits_;
         diode_bits_ = prev_bits;
         events::ModeSelection sel;
@@ -2496,6 +2652,37 @@ public:
             }
         }
         if (!(system_.current_mask() == m_end)) system_.set_mask(m_end);
+        // The left limit of an event the locator placed at a band exit g = -B_loc
+        // (the drift branch; B_loc from the step's scale, not this sample's), read
+        // by the fired diode and by every diode the event switches the same way
+        // (same law unit, same pre- and post-event bits: D4, in series with D1,
+        // reads the same current). |g_row| <= |g_loc| + |g_row - g_loc|: the
+        // located read is -B_loc plus the bracket's last move |g'|·t_tol (4.6e-13 A
+        // against B = 1.86e-11 A on the bridge of DECISIONS F17; not bounded by B
+        // in general: a steeper exit is still refused, never hidden), and the
+        // stored read of that instant differs from it by at most the two reads'
+        // bounds, B_loc + band. Any other row or diode keeps its band. (A pass of
+        // its own: inside the row loop it cost +0.37 % per step on bridge3, LTO.)
+        if (!law_exit_.empty()) [[unlikely]]
+            for (std::size_t k = ns; k < n; ++k) {
+                const Real t = result.times[rows[k].k];
+                const MaskT& m = *rows[k].m;
+                const MaskT& post = result.sample_masks[rows[k].k];
+                // notes in event (time) order: only those at t are read
+                for (auto it = std::lower_bound(law_exit_.begin(), law_exit_.end(), t,
+                         [](const LawExit_& a, Real v) { return a.t < v; });
+                     it != law_exit_.end() && it->t == t; ++it) {
+                    const auto f = static_cast<Size>(it->sw);
+                    const SchedulerDiode* fd = diode_of_(it->sw);
+                    if (fd == nullptr || m.get(f) != it->on || post.get(f) == it->on) continue;
+                    for (std::size_t j = 0; j < nd; ++j) {
+                        const auto& d = diodes_[j];
+                        if ((d.var >= 0) == (fd->var >= 0) && m.get(d.switch_idx) == it->on
+                            && post.get(d.switch_idx) != it->on)
+                            band[k * nd + j] += Real{2} * it->band;
+                    }
+                }
+            }
         for (std::size_t j = 0; j < nd; ++j) {
             const auto& d = diodes_[j];
             const Real thr = std::max(d.V_th, d.V_f);
@@ -2526,6 +2713,17 @@ public:
                 "silently wrong. Give the diode a small threshold band (V_th = 1e-2 V), or use "
                 "engine='pwl' or 'trbdf2'.");
         }
+    }
+
+    /// The locator placed switch `sw`'s event at t on its band exit g = -band
+    /// (the drift branch), `on` its bit before the event: check_diode_law's
+    /// event-row bound (cleared per run).
+    void note_band_exit(Real t, int sw, Real band, bool on) { law_exit_.push_back({t, sw, band, on}); }
+    /// The fired event's predicate has a band-exit root at exactly t: log it.
+    PULSIM_HOOKS_NOINLINE void note_fired_exit_(Real t, int pred, int sw, const MaskT& before) {
+        const auto ip = static_cast<std::size_t>(pred);
+        if (pred >= 0 && ip < drift_exit_.size() && drift_exit_[ip].first == t)
+            note_band_exit(t, sw, drift_exit_[ip].second, before.get(static_cast<Size>(sw)));
     }
 
 private:
@@ -3154,6 +3352,146 @@ private:
         return 0;
     }
 
+    /// F-X-5's chord bound of mode k over [a, a + d], tau = a - t0: |q_k z̈_k| = aq.
+    [[nodiscard]] static Real scan_chord_(const ExactLTI& cert, Eigen::Index k, Real aq,
+                                          Real tau, Real d) {
+        const std::complex<Real> lam = cert.lambda[k];
+        const Real re = lam.real();
+        Real c = d * d / Real{8};
+        if (re > Real{0}) c *= std::exp(re * d);
+        const Real r2 = std::norm(lam);
+        if (re <= Real{0} && r2 > Real{0}) c = std::min(c, Real{2} / r2);
+        return (tau > Real{0} ? aq * std::exp(re * tau) : aq) * c;
+    }
+
+    /// D10: the side of a gauge island diode `d` bounds in the current mode:
+    /// 2·island + 1 an upper bound (anode on the island), 2·island a lower one,
+    /// -1 none.
+    [[nodiscard]] int gauge_side_(const SchedulerDiode& d) const {
+        if constexpr (requires { system_.current_gauges(); }) {
+            const auto& gs = system_.current_gauges();
+            for (std::size_t i = 0; i < gs.size(); ++i)
+                for (const auto& b : gs[i].bounds)
+                    if (b.s > 0 ? b.node_in == d.from && b.node_out == d.to
+                                : b.node_in == d.to && b.node_out == d.from)
+                        return 2 * static_cast<int>(i) + (b.s > 0 ? 1 : 0);
+        }
+        return -1;
+    }
+
+    /// D10 (DECISIONS F17): predicate `ip` of a boundary diode on island side `side`
+    /// has no root on [a, b] when, for every opposite bound j of its island, the pair
+    /// sum P = g_ip + g_j (the common mode cancels: affine in the state, rows
+    /// q_ip + q_j) keeps the admissible sign at both ends with min |P| above P's chord
+    /// bound. Then U_ip > L (resp. L_ip < U) throughout and the centred
+    /// g_ip = (U_ip - U)/2 + (U_ip - L)/2 > 0: an interval where every pair of every
+    /// boundary predicate is clear holds no crossing, a double one included.
+    ///
+    /// A boundary predicate's own rows are probes of the centred value, which depend on
+    /// the sources at the probe's t0 wherever a probe changes the binding bound (a bound
+    /// whose outer terminal is a state node): q_ip + q_j are P's rows only when both
+    /// were probed at the same t0, so both are re-probed once per step (review F17).
+    PULSIM_HOOKS_NOINLINE bool gauge_pairs_clear_(const ExactLTI& cert, std::size_t ip, int side,
+                                                  Real t0, const Vector& x0, Real a, Real pa,
+                                                  Real b, Real pb, int s,
+                                                  PEDResult<MaskT>& result) {
+        const auto& preds = predictor_.predicates();
+        const auto& p = preds[ip];
+        const auto N = cert.V_re.cols();
+        if (gauge_q_t0_.size() != preds.size()) {
+            gauge_q_t0_.assign(preds.size(), std::numeric_limits<Real>::quiet_NaN());
+            gauge_q_cert_.assign(preds.size(), nullptr);
+        }
+        const auto fresh = [&](std::size_t i) {
+            if (gauge_q_t0_[i] == t0 && gauge_q_cert_[i] == &cert) return true;
+            if (cert.scan_q.size() > i) cert.scan_q[i].resize(0);
+            if (!scan_q_build_(cert, i, t0, x0.size(), result)) return false;
+            gauge_q_t0_[i] = t0;
+            gauge_q_cert_[i] = &cert;
+            return true;
+        };
+        if (!fresh(ip)) return false;
+        advance_(t0, x0, a - t0, gauge_xa_);
+        advance_(t0, x0, b - t0, gauge_xb_);
+        bool any = false;
+        for (std::size_t jp = 0; jp < preds.size(); ++jp) {
+            const auto& pj = preds[jp];
+            if (jp == ip || pj.type != p.type) continue;
+            if (pj.required_bit >= 0 && diode_bit_(pj.aux_index) != (pj.required_bit != 0)) continue;
+            const SchedulerDiode* dj = diode_of_(pj.aux_index);
+            if (dj == nullptr || gauge_side_(*dj) != (side ^ 1)) continue;
+            if (!fresh(jp)) return false;
+            const Real Pa = pa + pj.value(a, gauge_xa_), Pb = pb + pj.value(b, gauge_xb_);
+            result.n_predicate_evals += 2;
+            if (!(static_cast<Real>(s) * Pa > Real{0} && static_cast<Real>(s) * Pb > Real{0})) return false;
+            const auto& qi = cert.scan_q[ip];   // after every build (scan_q may resize)
+            const auto& qj = cert.scan_q[jp];
+            Real e = Real{0};
+            for (Eigen::Index k = 0; k < N; ++k)
+                e += scan_chord_(cert, k, std::abs(qi[k] + qj[k]) * scan_azdd_[k], a - t0, b - a);
+            if (!(std::min(std::abs(Pa), std::abs(Pb)) > e)) return false;
+            any = true;
+        }
+        return any;
+    }
+
+    /// F-X-5: predicate `ip`'s mode rows q (cert.scan_q[ip], |q| in scan_qa), probed once
+    /// per mode and predicate: g's value on each eigenvector at t0 minus g(0). False: none.
+    bool scan_q_build_(const ExactLTI& cert, std::size_t ip, Real t0, Eigen::Index n,
+                       PEDResult<MaskT>& result) {
+        const auto& preds = predictor_.predicates();
+        const auto& p = preds[ip];
+        const SchedulerDiode* dio = admissible_sign_(p.type) != 0 ? diode_of_(p.aux_index) : nullptr;
+        const auto N = cert.V_re.cols();   // n, or n + 2k with sine sources
+        // q: N mode rows, g(0) at the probe's t, and with sine sources the
+        // rows' share read on the oscillator part of V (the source term the
+        // probe at fixed t cannot see: g = v_law - const, slope 1 in v)
+        const auto nq = N > n ? 2 * N + 1 : N + 1;
+        if (N > n && !dio) return false;
+        if (cert.scan_q.size() < preds.size()) {
+            cert.scan_q.resize(preds.size());
+            cert.scan_qa.resize(preds.size());
+        }
+        Eigen::VectorXcd& q = cert.scan_q[ip];
+        Vector& qa = cert.scan_qa[ip];
+        if (q.size() != nq) {   // once per mode and predicate
+            q.resize(nq);
+            scan_probe_.setZero(n);
+            const Real g0 = p.value(t0, scan_probe_);
+            for (Eigen::Index k = 0; k < N; ++k) {
+                scan_probe_ = cert.V_re.col(k).head(n);
+                const Real re = p.value(t0, scan_probe_) - g0;
+                scan_probe_ = cert.V_im.col(k).head(n);
+                q[k] = {re, p.value(t0, scan_probe_) - g0};
+            }
+            q[N] = g0;
+            result.n_predicate_evals += static_cast<Size>(2 * N + 1);
+            if (N > n) {
+                if constexpr (requires { system_.node_pair_osc(Index{}, Index{}); }) {
+                    const auto [a, c] = law_pair_(*dio);
+                    const Vector o = system_.node_pair_osc(a, c);
+                    if (o.size() != N - n) {
+                        q.resize(0);
+                        return false;
+                    }
+                    for (Eigen::Index k = 0; k < N; ++k) {
+                        const std::complex<Real> qo{
+                            o.dot(cert.V_re.col(k).tail(N - n)),
+                            o.dot(cert.V_im.col(k).tail(N - n))};
+                        q[N + 1 + k] = qo;
+                        q[k] += qo;
+                    }
+                } else {
+                    q.resize(0);
+                    return false;
+                }
+            }
+            qa.resize(N);
+            for (Eigen::Index k = 0; k < N; ++k) qa[k] = std::abs(q[k]);
+        }
+        return true;
+    }
+
     /// The node pair a diode's law reads in the system's CURRENT mode: an ideal
     /// (branch-form) diode reads its complementarity variable, the solved current
     /// (its MNA row, against ground) while ON and v_D while OFF; a conductance
@@ -3618,6 +3956,7 @@ private:
     // engine's run_transient does with DiodeEventState.
     MaskT diode_owned_{};
     MaskT diode_bits_{};
+    MaskT proj_from_{};   // decide_modes_: the mask the event's state was integrated in
     std::vector<SchedulerDiode> diodes_;
     bool has_diodes_ = false;
     // Chatter guard: per-diode burst counter. A diode that fires
@@ -3641,6 +3980,8 @@ private:
     Real output_atol_ = Real{0};
     std::size_t output_cap_ = 0, output_count_ = 0, output_events_ = 0;
     Real output_target_ = Real{0};   // the interval's next time event
+    Real output_win_ = Real{0};      // the skipped poll's dt_max/10 window (output_step_)
+    bool poll_skipped_ = false;      // next_gate_edge_ trusted a +inf (set_trust_no_edge)
     std::size_t n_output_capped_ = 0, n_output_unbounded_ = 0, n_output_floored_ = 0;
     std::size_t n_output_inconsistent_ = 0;
     Vector output_floor_row_;   // per bounded row (state, then recovered): the largest floor used
@@ -3657,9 +3998,13 @@ private:
         if constexpr (requires(bool& b, ChordWork& w) {
                           system_.exact_output_step(t, x, x, Real{}, h, b, w); }) {
             // a new interval: an event fired, or a time event (tick, edge, corner) passed
-            if (n_events != output_events_ || t_target != output_target_) {
+            // a skipped poll (set_trust_no_edge) restarted the cap at each dt_max/10 landing:
+            // the cap keeps that window, so the rule's promise holds where it held (F-X-4)
+            const Real win = poll_skipped_ ? std::floor(t / (dt_max_ * Real{0.1})) : Real{0};
+            if (n_events != output_events_ || t_target != output_target_ || win != output_win_) {
                 output_events_ = n_events;
                 output_target_ = t_target;
+                output_win_ = win;
                 output_count_ = 0;
                 output_work_.reset_flow();   // the inconsistency floor compares within one flow
             }
@@ -3853,6 +4198,46 @@ private:
     }
 
     Vector output_x_;   // push_output_samples_: the sample being read
+    // 17.1: the output grid (dt_out_ = 0: off); the next instant is out_t0_ + out_k_·dt_out_
+    Real dt_out_ = Real{0};
+    Real out_t0_ = Real{0};
+    std::uint64_t out_k_ = 0;
+    [[nodiscard]] Real out_next_() const noexcept {
+        return out_t0_ + static_cast<Real>(out_k_) * dt_out_;
+    }
+    /// The grid instants strictly inside the exact step (t, t1) (one within
+    /// rounding of t1 is that end's row), each the flow from the step's start.
+    PULSIM_HOOKS_NOINLINE void output_grid_inside_(Real t, const Vector& x, Real t1,
+                                                   const MaskT& m, PEDResult<MaskT>& result)
+        requires HasExactStep<System> {
+        // the junction loop's heat lands at each step's end: a row inside a step would miss it
+        if (state_kick_) output_grid_refuse_(t, "the junction temperature loop adds its heat at "
+                                                "each step's end, which a row inside a step misses");
+        for (Real g = out_next_(); g < t1 && !near_time(g, t1); g = out_next_()) {
+            if (g > t && !near_time(g, t)) {
+                advance_(t, x, g - t, output_x_);
+                ped_push_sample(result, g, output_x_, m, m, nullptr);
+            }
+            ++out_k_;
+        }
+    }
+    /// A step end at t is a row when a grid instant is within rounding of it.
+    [[nodiscard]] bool output_grid_row_(Real t) noexcept {
+        bool row = false;
+        for (Real g = out_next_(); g <= t || near_time(g, t); g = out_next_()) {
+            row = true;
+            ++out_k_;
+        }
+        return row;
+    }
+    [[noreturn]] PULSIM_HOOKS_NOINLINE void output_grid_refuse_(Real t, const char* why) const {
+        char tb[32];
+        std::snprintf(tb, sizeof tb, "%.9e", t);
+        throw UnsupportedError(
+            "dsed", "dt_out", "", "",
+            std::string{"engine='exact', dt_out=...: at t = "} + tb + " s " + why +
+            ". Drop dt_out (the rows are then the steps).");
+    }
     bool output_certified_ = false;   // output_step_: the bound decided its step
     bool output_pend_ = false;   // the current step start is an end not stored (F-X-4)
     bool output_jump_ = false;   // the last stored sample is an event's left limit (F-X-7)
@@ -3947,6 +4332,7 @@ private:
     int settle_round_cap_ = 64;
     std::size_t max_steps_ = 10'000'000;
     bool fixed_step_ = false;
+    bool trust_no_edge_ = false;   // set_trust_no_edge
     Real fixed_g_next_ = std::numeric_limits<Real>::infinity();   // the current cell's grid end
     /// The pair step of a whole cell into x_new_ (false: the caller takes the modal step).
     /// A start or end a few ulps off the grid (an edge or tick time computed another way)
@@ -3991,6 +4377,13 @@ private:
     Vector event_sample_;             // D1: the settled state stored at a located diode event
     bool has_event_sample_ = false;
     std::vector<std::pair<std::size_t, Vector>> law_settled_;   // D1: (sample, settled state)
+    // (t_event, switch, B) of every event the locator placed at a band exit (check_diode_law)
+    struct LawExit_ { Real t; int sw; Real band; bool on; };
+    std::vector<LawExit_> law_exit_;
+    // per predicate, its last drift root (t, B): a later root of the same predicate is
+    // at a later t, so a stale entry never matches a fired event
+    std::vector<std::pair<Real, Real>> drift_exit_;
+    bool drift_seen_ = false;   // a band-exit root was located in this run
     // The located root's time tolerance (locator) and the state error it
     // carries, x(t + t_tol) − x(t) in the pre-event mode (fire_event_).
     Real loc_t_tol_ = Real{0};
@@ -4005,6 +4398,12 @@ private:
     Eigen::VectorXcd scan_z_;     // and z = V⁻¹x there
     Vector scan_probe_;           // the predicate row's probe state
     Vector scan_aq_;              // |q_k z̈_k(0)| of one predicate
+    Vector gauge_xa_, gauge_xb_;  // gauge_pairs_clear_'s states at the interval's ends
+    bool gauge_capable_ = false;  // the system can have a gauge island (D10)
+    std::vector<Real> gauge_q_t0_;                 // t0 of each predicate's rows (gauge path)
+    std::vector<const ExactLTI*> gauge_q_cert_;    // and their mode
+    Vector scan_azdd_;            // |z̈_k(0)| of the step
 };
 
 }  // namespace pulsim::dsed
+

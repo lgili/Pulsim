@@ -172,3 +172,7 @@ gate`.
     That sensitivity belongs to the TR-BDF2 step-grid work, which is
     not this track's; tier 3 can land after it, with this patch
     (`probes/tier3_reciprocal_pivot_prototype.patch`).
+
+15. **Task 8.3 (2026-11-29, the owner's delegate, close-out pass 2026-11-29).** The goldens may be regenerated for
+    the reciprocal-pivot rounding change (tier 3), in the release
+    re-baseline. The 1e-9 relative gate on every golden still applies.

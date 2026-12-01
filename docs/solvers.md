@@ -259,13 +259,80 @@ included, are checked byte for byte against stored baselines
 - `python/pulsim/adaptive.py` — coarse-grain Python-level adaptive
   driver wrapping fixed-step `simulate()` segments. Useful when
   you need adaptive stepping today without waiting for v1.6.0.
-- `openspec/changes/add-adaptive-runge-kutta-solvers/` — proposal +
+- `openspec/changes/archive/2026-11-30-add-adaptive-runge-kutta-solvers/` — proposal +
   design + delta spec.
+
+## The exact engine: when it is selected, when it refuses
+
+**Selected** only when asked: `engine='exact'` (alias `'dsed'`).
+`engine='auto'` never routes to it in this release; `pulsim.exact_route`
+and `result.exact['segments']` report whether it would (report only).
+
+**Refused** with `UnsupportedError(engine='dsed', feature=<rule>)`, before
+or during the run, by the first rule a segment fails (design D11):
+
+| `feature` | Rule | Example |
+|---|---|---|
+| `'device'` | a device with no linear / PWL law (`device`, `kind` name it) | a Shockley diode, a level-1 MOSFET |
+| `'source'` | a source with no closed form | a user `b_extra_fn` |
+| `'extraction'` | the per-mask state extraction fails | the extractor rejects the circuit |
+| `'cost'` | the mask's propagator is outside its accuracy tiers | a stiff, near-defective mode (tier 3) |
+
+`allow_implicit_segments=True` turns a `'source'` or `'cost'` segment,
+and an `'extraction'` refusal of the native adapter, into numeric
+segments (counted in `n_rk45_steps` / `n_bdf2_steps`, listed in
+`result.exact['segments']`); a `'device'` refusal stays, and so does an
+`'extraction'` refusal when no adapter can take the circuit. Other refusals carry their own `feature` (`'floating_island'`,
+...), as do options the engine does not honour (`feature='store_every'`, ...); see `pulsim.engine_capabilities()`
+and [Known limitations](known-limitations.md).
+
+## The exact engine's output grid (`dt_out`)
+
+With `engine='exact'` the stored rows are, by default, the exact steps' ends
+(`dt` is the step cap; without it 10 µs). `dt_out` stores a grid separate from
+the step: the run's start, every `t_start + k*dt_out` before `t_end`, every
+event instant, and `t_end`. Each grid row is the exact flow `x(t_k) = e^{A(t_k - t_s)} x(t_s)` from the
+start `t_s` of the step that holds `t_k` (the same propagator as the step; with
+sine sources the augmented one). It is not a step: the steps, the event
+instants and count, the control ticks and every state are those of the run
+without `dt_out` (`python/tests/test_exact_output_samples.py`: a DCM buck at
+`dt_out = T/7` has the same events and its rows equal runs that end at those
+instants to round-off). A step end within rounding of a grid instant is that
+row, at the step end's own time. An event row is the run's own row without
+the grid: its left limit, the right limit in `res.right_limit_states`
+(`res.events` and the end-of-run diode-law check keep every event; that check
+reads the stored rows, so its peak normalisation reads the grid's). It
+composes with `dt` (the step cap) and with ticks. An explicit `dt` drops
+`output_rtol` before `dt_out` is read (the standing policy: an explicit `dt`
+keeps the step's own samples), so `dt` + `dt_out` + a valid `output_rtol` is the run
+`dt` + `dt_out`, row for row. It is refused by name with
+`output_rtol` or `store_every` (each chooses the rows), `integrator='fixed'`,
+`resume_from`, sensitivities, a numeric segment, the junction temperature
+loop (its heat lands at each step's end), and a circuit that runs on
+another integrator than the event-driven one (pass `integrator='rk45'`).
+
+`integrator='rk45'` and `'bdf2'` on the exact engine are deprecated (a
+`DeprecationWarning`) and removed in the next release; leave `integrator`
+unset. Until then `'rk45'` remains the way to select the event-driven
+integrator on a diode-free circuit.
 
 ## The exact engine's output rule (`output_rtol`)
 
+!!! warning "A plain trapezoid over the stored rows reads a jump as a ramp"
+    The row stored at an event is its left limit on every engine (the
+    right limit is `res.right_limit_states`). Averaging or integrating
+    `res.states` / `res.i(...)` / `res.v(...)` with a plain trapezoid
+    across an event draws the jump as a ramp to the next stored row:
+    −0.21 % on a bridge rectifier's window-average diode current with
+    `engine='exact'` and the output rule off (the next row is 1 µs after
+    the turn-on), +0.19 % on the fixed engine. Use the recorders,
+    `device_loss_summary`, or a trapezoid over
+    `pulsim.with_event_limits(res)` (`with_right_limits(with_inner_events(res))`).
+    With `output_rtol` set the next row is 2 ps after the event, so the
+    ramp is 2 ps long (4.3e-9 relative on the same average).
+
 With `engine='exact'`, no `dt`, `store_every` or recorders, `output_rtol`
-chooses the stored samples: every event instant (both limits of a jump),
+chooses the stored samples: every event instant (its left limit, and the solution 2 ps after it),
 and between events only the samples a tolerance needs. The promise: the
 straight line between two consecutive stored samples is within
 `max(output_rtol * range, atol, floor)` of the exact solution at every
@@ -323,7 +390,23 @@ a bound: a polynomial through the error at those points and the line's
 ends). A unit whose own flow cannot be read that way (the rule cuts the
 steps themselves, a state kick) is not decided by it. A declared observable that is not a stored
 column (a switch current, a node difference) is outside the promise: it is
-read and reported in `outside_promise`, and a unit whose stored columns
+read and reported in `outside_promise`. A fixed linear combination of stored
+columns, such as a DC bus `v(p) - v(n)`, is bounded by its terms: the line
+between two samples of `Σ c_j y_j` is `Σ c_j` times the lines of the `y_j`,
+so its distance to the flow is at most `Σ |c_j| · bound_j` (each `bound_j`
+on its own column's range), not `output_rtol` times the combination's own
+range; on the branch-form three-phase overlap bridge the bus reads 1.11 of its
+own-range bound and 0.96 of the sum of its two nodes'. A switch current recovered from
+the states AND the mode jumps at the mode's events and has no such bound. Two
+runs of one circuit (the rule on and off, or two `output_rtol`) can place
+one event a few ns apart (a diode turn-off inside its decision band is
+located on each run's own scan points: up to 5.8 ns on the conductance-form
+overlap bridge, 2.4 ns at 119 µs with its bus jumping 40.5 V there; in general
+within B/|ġ| of the true crossing, B the signal's significance band and ġ its rate: 25 µs
+on a single-phase bridge whose last ON diode carries only the OFF diodes' leakage, signal
+1e-13 V at 5.2e-9 V/s, where runs at `dt` = 1e-5 and 1e-6 differ by 2 µs): read one run
+against the other away from the events, or against its own flow at
+`output_rtol / 100`. A unit whose stored columns
 pass while such a column reads above the bound gets the verdict
 `outside_promise`, not `pass`. A unit the tool cannot compare says why in
 `not_comparable_reason`. A cut step is never shorter than 128 ulps of `t`

@@ -2,7 +2,7 @@
 // Layer 0 — PulsimSparseLuSolver: symbolic analysis (Section 2 of B1 rewrite)
 // =============================================================================
 //
-// `openspec/changes/replace-klu-with-pulsim-sparse-lu` Section 2 tests:
+// `openspec/changes/archive/2026-11-30-replace-klu-with-pulsim-sparse-lu` Section 2 tests:
 //
 //   * 2.8.1  analyze() on canonical SPD 3x3 succeeds, etree is plausible
 //   * 2.8.2  analyze() on buck-like 8x8 succeeds, fill within ±50% of
@@ -326,7 +326,7 @@ TEST_CASE("PulsimSparseLuSolver::factorize returns false on a structurally singu
 
 // Note: test 3.5.4 (zero-diagonal-but-non-singular-via-pivoting) is
 // deferred until partial pivoting is implemented in a follow-up commit.
-// Documented in openspec/changes/replace-klu-with-pulsim-sparse-lu/tasks.md
+// Documented in openspec/changes/archive/2026-11-30-replace-klu-with-pulsim-sparse-lu/tasks.md
 // §3.5 with the rationale (circuit MNA test fixtures are diagonal-
 // dominant; strict factorization works for them).
 

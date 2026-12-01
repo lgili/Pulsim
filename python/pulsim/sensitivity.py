@@ -335,6 +335,13 @@ def _snapshot(builder, masks, h_max, ic):
     out = {}
     for key, m in masks.items():
         ad.set_mask(m)
+        if ad.gauge_nodes:   # its node rows are piecewise affine (centred island): no row R
+            raise _unsup(
+                "floating_node",
+                f"sensitivity: mode {m} has a gauge island (nodes with no path to ground "
+                "behind OFF ideal diodes); its reported potential is not affine in the "
+                "state, so the recovery rows are not derived. Give the diodes one "
+                "g_off > 0.", kind="Diode")
         n = int(ad.n_state)
         Ab = np.zeros((n + 1, n + 1))
         Ab[:n, :n] = np.asarray(ad.A_matrix(), dtype=float)
@@ -543,7 +550,12 @@ class _ConstSchedule:
 
 def _check_circuit(builder, switch_fn, b_extra_fn):
     from . import _pulsim
-    _pulsim._require_supported(builder.graph, builder.pool, "dsed")
+    try:
+        _pulsim._require_supported(builder.graph, builder.pool, "dsed")
+    except _pulsim.UnsupportedError as e:
+        if not e.feature:           # D11 rule 1, as simulate(engine='exact') names it
+            e.feature = "device"
+        raise
     if b_extra_fn is not None:
         raise _unsup("b_extra_fn", "sensitivities: a b_extra_fn is an "
                      "opaque callback between the parameters and the "

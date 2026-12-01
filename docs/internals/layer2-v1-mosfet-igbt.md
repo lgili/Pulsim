@@ -177,4 +177,4 @@ cache.build(dt=1e-7)
   (+ 3 Python bindings)
 - MODIFIED `python/tests/v2/test_v2_python_bindings.py`
   (+ 5 cases)
-- NEW `openspec/changes/pulsim-v2-mosfet-igbt/`
+- NEW `openspec/changes/archive/2026-05-22-pulsim-v2-mosfet-igbt/`

@@ -89,7 +89,7 @@ print(refused.status, refused.refusal)
 
 ```text
 infeasible 30.40 mV over
-refused ('dsed', '', 'D2', 'ShockleyDiode')
+refused ('dsed', 'device', 'D2', 'ShockleyDiode')
 ```
 
 For an optimiser, map records to vectors. `refused` and `failed` get
