@@ -233,7 +233,7 @@
       `refactor_parametric([...], mode=AllActive)` call); only the
       Python wrapping layer + KPI extraction loop is missing.
       (Reconciled 2026-11: pulsim.sweep.monte_carlo_path_aware.)
-- [ ] 6.2 Comparative Monte Carlo benchmark vs legacy
+- [ ] 6.2 (not doing: shipped in v1.4.0 and in use since; correctness covered by its shipped tests, DECISIONS 'Task 6.2', the owner 2026-12-01) Comparative Monte Carlo benchmark vs legacy
       `monte_carlo` — DEFERRED. The parametric microbench captured
       above shows 3.0–3.7× per-sweep-point speedup at typical
       n_state (8–26); a 1000-sample MC at n_state ≈ 30 should
@@ -327,7 +327,7 @@
       user direction.
       (Reconciled 2026-11: shipped in PR #40 (release v1.4.0), merged
       2026-05-25.)
-- [ ] 9.5 Post-merge: archive both
+- [x] 9.5 (2026-12-01: `add-pulsim-complex-sparse-lu` archived 2026-12-01, this change archived with it the same day) Post-merge: archive both
       `add-pulsim-complex-sparse-lu` and
       `add-generalised-path-refactor` to
       `openspec/changes/archive/2026-05-24-...`.

@@ -354,6 +354,134 @@ This supersedes "a floating node is always an error" of the earlier
 island bounded only by open gated switches is still a floating-node
 error (its potential has no interval).
 
+### D10b. The port LCP in a gauge mode (design 2026-12-01, task 7.3; DECISIONS F20)
+
+**Status.** Today a mode whose port problem has a gauge island is decided by the settle: under
+`'auto'` on dsed (F19, counted `gauge_settled`), explicit `'lcp'` / `'shadow'` refuse by name
+(`dsed/builder_adapter.hpp:1920` and `:1938` call `refuse_gauge_port_`, `:2247`). The objection
+recorded when it was looked at (F17 follow-up): the island potential θ would be an extra unknown of
+`events/mode_selector.hpp`, shared by every engine, and θ carries none of the per-diode data
+(`DiodePort`, `mode_selector.hpp:262`: `R_on`, `g_off`, `V_f`, `V_th`) that the selector uses for
+its hybrid coordinates (`HybridFactor`, `:332`), its ties (D5) and its hysteresis (D8). The design
+below removes θ before the selector sees the problem, so that objection does not arise.
+
+**Goals.** `'lcp'` and `'shadow'` decide a gauge mode on the exact engine with the same selector,
+the same tie and hysteresis rules, and the island potential at the settle's convention (the centre
+of the interval, F14). **Non-goals.** pwl / trbdf2 (their ideal-form islands are refused before
+any mode decision, F12: they need task 7.1's pin and re-centring first); the conductance form
+(`g_off > 0`: no gauge, the leak sets θ); changing `'auto'` (F19 stays until the
+number-changing release decides).
+
+**The problem.** Pose the mode exactly as F14 does: the island is pinned by a conductance `g` at
+one of its nodes, and the mode's companion factor exists. Let `S` be the k × m matrix with
+`S_jI = s` for a boundary port `j` of island `I` (`GaugeBound::s`, `pwl/branch_structure.hpp:66`:
++1 anode on the island, −1 cathode on it), 0 otherwise. Every port current vector with
+`Sᵀ i = 0` (no net current into any island) makes the pin carry no current, because the island's KCL
+rows sum to `g·v_pin`. On that set the pinned k-port is exact up to the island's common mode:
+
+```
+v = u − Z i + S θ               (Z, u: the pinned factor's port solves, as today)
+w = M i + q − S θ,   M = Z + diag(R_on),   q = V_f − u
+0 ≤ i ⊥ w ≥ 0,   Sᵀ i = 0,   θ free                       (mixed LCP)
+```
+
+For a reciprocal network (`M` symmetric) this is the KKT system of the convex quadratic programme
+`min ½ iᵀ M i + qᵀ i` over `{i ≥ 0, Sᵀ i = 0}`: θ is the multiplier of the island's KCL.
+
+**Reduction: one block pivot per island, not a Schur complement.** θ cannot be eliminated by a
+Schur complement on the free block: its diagonal block is zero (the island's equation `Sᵀ i = 0`
+contains no θ). Instead, per island pick one boundary port `r` (always exists: F14 requires OFF
+diodes bounding θ on both sides) and exchange the pair `(i_r, θ)` with `(w_r, Sᵀ i)`. The pivot
+block `[[M_rr, −s_r], [s_r, 0]]` has determinant `s_r² = 1`, so the exchange always exists. With
+`z = (w_r, i_{−r})` and `ŵ = (i_r, w_{−r})`:
+
+```
+i_r = −s_r Σ_{j≠r} s_j z_j                     (the island's KCL)
+θ   =  s_r (M_r· i + q_r − z_r)               (port r's own gap)
+ŵ_j =  M_j· i + q_j − s_j θ        (j ≠ r)    → ŵ = H z + q̂, q̂_r = 0, q̂_j = q_j − s_j s_r q_r
+```
+
+The result is an ordinary k-port LCP with no free variable. Every coordinate is a real diode: port
+`r` only swaps which of its two complementary quantities is the independent one, exactly what the
+hybrid coordinates already do for ON ports (D2). So `DiodePort` data, ties, widenings, hysteresis
+and the judge apply unchanged; there are no θ columns to give data to. The ports of an island's
+boundary are open in the pose (that is why the island floats), so in the selector's hybrid
+coordinates they are current-controlled (`z_j = i_j`) and the pivot is applied to the `(H, q)` the
+`HybridFactor` already builds: one extra O(k²) step per island inside `select`
+(`mode_selector.hpp:403`), after `hybrid_memo_`. Two islands never share a port (F14's detection
+condition (1): every boundary element ends on the grounded part), so the per-island pivots commute.
+The alternative kept as the test oracle: θ = θ⁺ − θ⁻, a standard LCP of size k + 2m with matrix
+`[[M, −S, S], [Sᵀ, 0, 0], [−Sᵀ, 0, 0]]` (positive semidefinite whenever `M` is); it is not the
+engine route because its two extra rows have no diode data.
+
+**The gauge interval and its centre.** When no boundary port of an island conducts after the
+LCP, θ is not determined: the solutions form a segment (θ anywhere in F14's interval
+`[max L, min U]`), and Lemke returns an end of it, where the boundary port that binds that end
+reads `i = w = 0`, a false tie. Which end depends on the pivot port: on the probe's OFF instant
+`r` = D1 or D2 puts the false tie on D1 (`z_r` = 0 and 50 V), `r` = D3 or D4 on D4 (review,
+2026-12-01). The pose therefore
+re-centres before classifying: θ* = (max L + min U)/2, the boundary gaps recomputed from θ*, and the
+selector's per-port classification (D5 step 1) reads the centred gaps. A boundary pair is then a
+tie only when its interval has closed (`U − L ≤ 2·tol_w`, both gaps `(U − L)/2`: F14's predicate),
+which is the commutation instant itself.
+
+**Ties and the derivative-level rule.** At a closing interval the tie is the binding pair (one
+cathode-side, one anode-side diode). D5's widenings (dsed: 100·h_e, 1e4·h_e) and, on TR-BDF2 once
+it has a gauge pose, stepper DECISIONS 39's derivative-level pose (the tie passes posed on the next
+step with the decided ports fixed) are posed on the same reduction: "decided ports fixed" applies to
+diodes only (θ is not a port and is never fixed), and the pivot port `r` is re-chosen per pass
+among the island's boundary ports that are still open in that pass. Measured on the probe below:
+at the closing instant the reduced LCP returns 1e-12 A on the binding pair and `w = 0`, i.e. the
+tie path, and 1 µV either side gives all-OFF / the pair ON at 5.0e-5 A.
+
+**Existence and uniqueness (what replaces the P-matrix argument).** The reduced `H` is never a
+P-matrix (`H_rr = 0`; the probe measures the symmetric part's smallest eigenvalue at 0), so D3's
+"P-matrix ⇒ unique" does not apply and uniqueness must not be read from Lemke's termination.
+Instead: (i) existence, reciprocal network: the quadratic programme above is feasible (`i = 0`)
+and convex, and has a minimiser when `M` is positive definite on the cone `{d ≥ 0, Sᵀ d = 0}`.
+That holds whenever every `R_on > 0` (`M ⪰ R_on·I`). With `R_on = 0` it holds when every current
+path through an island crosses an element of positive companion resistance; on the bridges every
+such path crosses the DC side (`h_e/C ∥ R > 0`). This is argued for the bridge families, not
+proven in general; the engine reports a secondary ray by name, as D3 does. (ii) Uniqueness: the
+currents `i` are unique when `M` is positive definite on the null space of `Sᵀ` (the difference
+of two solutions has `Sᵀ d = 0` but free signs, so positivity on the cone is not enough: review
+counter-example `S = (1, −1, 0)`, `M = vvᵀ`, `v = (1, 0, 1)`). Every `R_on > 0` gives it
+(`M ⪰ R_on·I`). With `R_on = 0` the currents are unique only up to directions `d` with
+`M d = 0`, `Sᵀ d = 0`: on the bridge D1 and D2 have identical columns (both feed `p`), so
+`d = (1, −1, 0, 0)` is one; both conduct only at `v_a = 0`, a tie instant, and D3's minimum-norm
+split applies there; the voltages and θ are unaffected. θ is unique if some boundary port
+conducts or the interval has zero width (the closing instant), otherwise the convention picks the
+centre; the mode is unique except at a tie, which D5 / entry 39 decide. Non-reciprocal circuits (the ideal
+transformer, D3) keep Lemke on the split form as a copositive-plus LCP, but neither the
+quadratic-programme argument nor uniqueness holds there: refused by name in the first slice.
+
+**Cost.** No extra factorization: `port_at` solves the pinned factor exactly as it solves an
+ordinary mode (one solve for `u`, one per column of `Z`); the pivot is O(k²) per island and the
+centring O(k). The memo key of `hybrid_memo_` gains the pivot ports.
+
+**What stays refused.** An island bounded by switches only (no interval: `floating_node`, as
+today); a non-reciprocal circuit with a gauge island (named, first slice); the DC operating point
+in a gauge mode (the σ = 0 port model opens the capacitors and an island can split into parts with
+no bound); pwl / trbdf2 until task 7.1's ideal form lands there.
+
+**Numeric check (pure NumPy, `probes/gauge_mlcp.py` → `probes/gauge_mlcp.out`).** Single-phase
+ideal bridge, 100 Ω ∥ 1 mF, `V_f = 0.7`, `h_e = 1e-7·T_ref`, one instant posed three ways: the
+mixed LCP (split, Lemke), the reduced LCP (Lemke) and every complementary mode (enumeration).
+- OFF interval (`v_a` = 50 V, `v_C` = 90 V, `R_on` = 0.01 and 0): all three give the all-OFF mode;
+  centred `v(p)` = 69.999999100 V. The closed form `(v_a + v_C)/2` = 70 V differs by 9.0e-7 V,
+  which is the companion step's own discharge (`v_C·h_e/(2RC)`); against `v_C/(1 + h_e/RC)` the
+  difference is 1.4e-14 V. Moving the pin from `g` = 1 to 1e-6 and 1e6 S moves `v(p)` by
+  1.4e-14 V and 0.
+- Conduction (`v_a` = 95 V): D1 and D4 ON from both forms (4 and 2 pivots); against a direct
+  solve of that mode with no pin, `v(p)` within 2.8e-14 V and the current within 7.4e-13 A
+  (`R_on` = 0.01; with `R_on` = 0 the impulsive 1.8e6 A agrees to 4.5e-11 relative). θ alone
+  differs by 7.5e-9 V: it absorbs the pinned solution's own round-off at the pin node (a 1 S pin
+  against 5e5 S companion conductances; F14 pins at the island's largest |G_ii| for that reason),
+  and the node potential, pinned value plus θ, is what matches.
+- The closing instant: the tie described above.
+Not shown by the probe: the engine's own settle on the same instant (the comparison is with the
+closed form F14 measured the settle against, 7.1e-15 V), the three-phase bridge, cost.
+
 ### D11. One service, every engine
 
 ```cpp

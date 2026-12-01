@@ -19,10 +19,10 @@
 - [ ] 3.6 (not measured) Measure Newton iterations per step on the cases of 3.1 (expected: the full budget of 50 on every accepted solve) and the wall time of the stall reproducer; report whether early acceptance is worth a follow-up
 
 ## 4. Step floor
-- [ ] 4.1 (not done, DECISIONS 3 and 9) `h_roundoff` and `h_noise` from the committed inductor currents (linear and saturable); C++ test against `p7b_roundoff.py`: `h_roundoff` = 4.0e-11 s and 4.0e-9 s, `h_noise` = 4.0e-15 s and 4.0e-13 s
-- [ ] 4.2 (not done, DECISIONS 3) Variable-step engine: committed steps of a Newton circuit not below `max(h_min, h_noise)`; `TrBdf2Stats::n_roundoff_floor`; probes exempt
-- [ ] 4.3 (not done, DECISIONS 3) Fixed engine: the dt-retry ladder stops above `h_noise`; a user `dt` below it is refused by name (10 mH at 1e-13 s)
-- [ ] 4.4 (not done, DECISIONS 3) Test: two series 10 mH inductors and a Shockley diode on `engine='trbdf2'` — no committed step below 4e-13 s, the run completes, and a 1 H / 100 A / 400 V circuit keeps a floor below 2e-10 s
+- [ ] 4.1 (not doing: no step floor `h_noise`, maintainer decision 6, DECISIONS 9) `h_roundoff` and `h_noise` from the committed inductor currents (linear and saturable); C++ test against `p7b_roundoff.py`: `h_roundoff` = 4.0e-11 s and 4.0e-9 s, `h_noise` = 4.0e-15 s and 4.0e-13 s
+- [ ] 4.2 (not doing: no step floor `h_noise`, maintainer decision 6, DECISIONS 9) Variable-step engine: committed steps of a Newton circuit not below `max(h_min, h_noise)`; `TrBdf2Stats::n_roundoff_floor`; probes exempt
+- [ ] 4.3 (not doing: no step floor `h_noise`, maintainer decision 6, DECISIONS 9) Fixed engine: the dt-retry ladder stops above `h_noise`; a user `dt` below it is refused by name (10 mH at 1e-13 s)
+- [ ] 4.4 (not doing: no step floor `h_noise`, maintainer decision 6, DECISIONS 9) Test: two series 10 mH inductors and a Shockley diode on `engine='trbdf2'` — no committed step below 4e-13 s, the run completes, and a 1 H / 100 A / 400 V circuit keeps a floor below 2e-10 s
 
 ## 5. The documented stall (reported, not promised)
 - [x] 5.1 Re-run 1.3 with the change. If it completes: un-xfail `test_engines_agree_below_saturation`, delete the "TR-BDF2 stalls at `h_min`" row of `docs/known-limitations.md`, and update the abort message at `trbdf2_transient.hpp:1268-1280`. If it does not: leave all three and write down what was measured — does not complete: runs to 494 µs (213 accepts), then a roundoff limit cycle (DECISIONS 5); all three left; follow-up: completes once failed cascade probes are handled (DECISIONS 7) — 15.3104 V vs 15.31 V; xfail flipped, row deleted, message updated

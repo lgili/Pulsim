@@ -1103,3 +1103,12 @@ without the fixture (checked). Full suite with the fixture: 8175 passed, 0 faile
 passed. The example scripts that take means were
 run under the same filter (CI runs them in subprocesses, outside pytest's
 filters): see 4.4.
+
+## 33. Two task texts narrowed (the owner, 2026-12-01)
+- 6.2: the per-step `∫i dt = C·Δv` to 1e-12 holds by method only on pwl (trapezoid: 1.9e-19 of a
+  1.2e-6 C·Δv on a stored result); on TR-BDF2 the BDF2 stage is not the trapezoid (6.5e-10 of
+  1.2e-5), so the per-step clause is limited to pwl. The task stays open for that check.
+- 7.2: the `bdf1.hpp` push sites are dropped from the task: bdf1 is being retired
+  (`refactor-unified-transient-stepper` 10.x replaces it with the stepper's backward Euler; on the
+  release branch it refuses branch-form devices by name, `update-number-changing-release` 1.7), so a feed there would be
+  deleted with it. The rest of 7.2 stays open.

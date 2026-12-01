@@ -1633,7 +1633,7 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   pieces of 1.6e-11 s, r = 0.09): the restart's sub-steps following the OFF legs' 0.2 ps
   L·g_off mode swung the common mode 88 V inside one step, every OFF diode's decision flipped,
   two legs kept a 1.9 mA circulating current (L/R = 0.2 s) and the bus drifted to 5.2e-4 V.
-  kPieceR = 100 (r <= 1 %): SWEEP. A ratio of 1000 degrades the 0.1 F rectifier at dt 2e-7
+  kPieceR = 100 (r <= 1 %): 0 of 960 cells above 1e-4 V (shifts 0..39 and 0.5..39.5 × dt 1e-7, 7e-8, 5e-8, 4e-8, 3e-8, 2.5e-8; worst 4.9e-6 V; before: 10 of 120 on the integer shifts × 3 dt), and 0 of 240 with mode_selection='legacy', 0 of 120 with conductance-form diodes. A ratio of 1000 degrades the 0.1 F rectifier at dt 2e-7
   to its split-off reading (3.4e-4 V; 3.4e-8 at 30..300) and the 20 kHz one at dt 1e-7 already
   at 300 (7.2e-5 against 5.3e-5): the snap error of a crossing grows with the length.
 - **Nearest end; the trailing sub-step; scheduled events.** Within the length of both ends the
@@ -1642,3 +1642,31 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   edges, source jumps and ramp corners within the length of a step end are taken there (the
   restart trigger window widened to match): a pulse edge 3e-13 s after a grid point read
   0.706 V on five bridges (3.3e-7 V now).
+
+
+
+## The LCP in a gauge mode: design (2026-12-01, docs/core-design-parked-items)
+
+- F20. **Design, not built: the gauge mode's port LCP is a mixed LCP reduced by one block pivot per
+  island (design D10b, task 7.3).** The objection recorded with F17 (θ columns without
+  `DiodePort` data) is answered by removing θ before the selector: per island one OFF boundary
+  port `r` exchanges `(i_r, θ)` for `(w_r, island KCL)`; the 2×2 pivot block
+  `[[M_rr, −s_r], [s_r, 0]]` has determinant 1, so the exchange always exists, and what is left is
+  an ordinary k-port LCP whose every coordinate is a real diode. A Schur complement on the free
+  block is not available (its diagonal block is zero). The split form θ = θ⁺ − θ⁻ stays the test
+  oracle. The selector's classification must read the CENTRED gaps (θ* of F14) or the boundary port
+  that binds the end Lemke returns shows a false tie. Uniqueness of the currents needs `M`
+  positive definite on the null space of `Sᵀ` (every `R_on > 0`; with `R_on = 0` parallel ideal
+  ports split by D3's minimum-norm rule), plus the centring convention for θ, not a P-matrix (the
+  reduced matrix has a zero diagonal entry and a zero row in its symmetric part). Review
+  (fresh context, 2026-12-01) confirmed the derivation, the reduction's formulas and their
+  equivalence to the mixed LCP, the zero free block, the determinant-1 pivot, and every number
+  quoted from the probe; it refuted the first wording of the uniqueness step (cone instead of null
+  space), of θ's uniqueness (also unique when the interval has zero width) and of where the false
+  tie sits; all three corrected in D10b. Measured in NumPy only
+  (`probes/gauge_mlcp.py` / `.out`): mode and centred potential of the single-phase ideal bridge
+  equal the closed form to 1.4e-14 V (after the companion step's own 9.0e-7 V discharge), pin
+  value 1e-6…1e6 S moves `v(p)` by ≤ 1.4e-14 V, the conduction mode equals a direct solve to
+  2.8e-14 V, the closing instant reads as a tie (1e-12 A, `w = 0`). Not measured: the engine's
+  settle on the same instants, the three-phase bridge, cost. `'auto'` keeps F19 until the
+  number-changing release decides; first slice is explicit `'lcp'` / `'shadow'` on dsed.

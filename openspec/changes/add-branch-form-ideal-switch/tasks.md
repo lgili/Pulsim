@@ -64,8 +64,8 @@ Reference values.
 
 ## 9. Default flip (in the single number-changing release)
 - [ ] 9.1 Migration audit: every example, tutorial and test circuit built with the ideal default; every refusal listed with its remedy and fixed in the repository Audit written (`MIGRATION_AUDIT.md`, DECISIONS #44: the ideal twin of every reference circuit and its refusals by name); the fixes in the repository remain Slice 6: `form=` on every switch / ungated diode creator and YAML type (DECISIONS #51), the VSI `R_on = 0` fallback refused (BREAKING), the ideal ll10 / ll15 DC point refused by name (#53), the 101 worse ideal cells classified (audit 6a); the before-the-flip list is audit 6c
-- [ ] 9.2 Default form = branch, ideal (D6); `form='conductance'` warns; topology helpers follow the default
-- [ ] 9.3 Re-baseline through the reference harness together with the other number-changing defaults; CHANGELOG lists each changed number and its cause
+- [ ] 9.2 Default form = branch, ideal (D6); `form='conductance'` warns; topology helpers follow the default — 2026-12-01: release-branch-only, read on `origin/release/core-next-defaults-m858` 28f658b6: the default form is `branch` there (`kDefaultSwitchForm`, bindings and YAML); `form='conductance'` does not warn there
+- [ ] 9.3 Re-baseline through the reference harness together with the other number-changing defaults; CHANGELOG lists each changed number and its cause — 2026-12-01: release-branch-only, read on `origin/release/core-next-defaults-m858` 28f658b6: re-baselined there with the other flips (R1.5 / R1.6, `RELEASE_GOLDEN_DIFF.md`); R2.5 findings still open there
 
 ## 10. Docs and verification
 - [ ] 10.1 Device guide ("the ideal switch: what the new refusals and records mean"), PSIM / PLECS porting note, AI_GUIDE trap list, CHANGELOG

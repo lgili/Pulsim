@@ -22,8 +22,25 @@ open, switches and diodes OFF) and takes no piece shorter than
 `100·eps·C/(γ·g_hold)` (1.5e-10 s for that bus, 7.7e-9 s for a 0.1 F bus on 1 MΩ): an event
 closer to a step end is taken at it (the nearer end), and the sub-steps are no shorter.
 Sweep (branch-form diodes, `mode_selection='auto'`, five and ten bridges, sources shifted by
-round-off-sized phases): SWEEP. A pulse edge 3e-13 s after a grid point: 0.706 V → 3.3e-7 V.
+round-off-sized phases): 0 of 960 cells above 1e-4 V (shifts 0..39 and 0.5..39.5 × dt 1e-7, 7e-8, 5e-8, 4e-8, 3e-8, 2.5e-8; worst 4.9e-6 V; before: 10 of 120 on the integer shifts × 3 dt), and 0 of 240 with `mode_selection='legacy'`, 0 of 120 with conductance-form diodes. A pulse edge 3e-13 s after a grid point: 0.706 V → 3.3e-7 V.
 Circuits whose capacitors all reach ground through capacitors or sources are unchanged.
+
+### Fixed: KCL on `engine='trbdf2'`'s probe-sized rows with a branch-form switch
+
+With `add_switch(..., form='branch')` (or a branch-form diode) the rows the
+variable-step engine stores right after an edge or a source corner are steps
+of 1e-12 s (2e-15 s at a corner inside one). At such a step the inductor row
+carries 2L/h (1e12) with a unit entry on its nodes, and partial pivoting
+picked that row as the pivot of a node's column: the node's KCL came back as
+a difference of 2L/h·i_L terms, 3.4e-6 A (2e-15 s) and 1.5-4.1e-8 A (1e-12 s)
+at the output node of a 1 mH, 0.6 A branch (5.7e-4 A on a 20 mH diode bridge). Every linear solve at a step up to
+the probe ladder's cap (1e-6 of the span reference) is now refined once on its
+own factor in linear branch-form runs: below 2e-16 A on those rows (the
+run's largest, 1.0e-10 A, is the pulse source's corner rows). Runs with no
+branch-form device and Newton runs are bit-identical; a branch-form trbdf2
+run can take a slightly different step sequence (a bridge: 1039 -> 1034
+rows, end current 2e-9 relative). The same pivot loss in a conductance-form
+circuit is not refined (known limitations).
 
 ### Fixed: the post-run diode check on a branch-form diode with a finite R_on
 
@@ -135,9 +152,11 @@ without the split are unchanged (DECISIONS of `add-discontinuity-restart-rule`).
   the stream ends the run at a step boundary with the same rows in the
   result. `engine='auto'` without `dt` no longer routes such a run to pwl.
   `store_every > 1` with `live_stream` is refused on trbdf2 (its decimation
-  picks rows after the run); the stream's own `decimate=` thins the view.
-  A run that aborts (`SimulationAborted`) leaves the stream a prefix of
-  `.partial`: its last rows are not pushed (both engines).
+  picks rows after the run) and `engine='auto'` routes that pair to pwl
+  (without `dt` it asks for one, as for every routed run); the stream's own
+  `decimate=` thins the view. A run that aborts (`SimulationAborted`) has
+  streamed exactly the rows of `.partial` (trbdf2 used to keep its last
+  rows back; pwl already sent them).
 - `Recorder(keep='times', times=pulsim.Period(T, offset=0.0))`: one row at
   `offset + k*T` inside the run, the same recorder as the times written out
   (bit for bit; `land=True` lands them on trbdf2).

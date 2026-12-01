@@ -45,7 +45,7 @@ Status (closeout 2026-11-19): open boxes — 1 release (8.1), 4 blocked (4.3 by 
 - [x] 7.1 `AI_GUIDE.md` (device table, the freewheel-path trap, the stopgap series composite), `docs/losses-and-thermal.md` (IGBT conduction law), `docs/known-limitations.md` and `KNOWN_LIMITATIONS.md` (non-goals; the Python closure's `i_holding = 0` failure until removal), `CHANGELOG.md` (staged BREAKING)
 
 ## 8. Default flip (next release)
-- [ ] 8.1 `reverse_blocking=True` default; update helpers and examples that relied on reverse conduction — RELEASE: flips with the number-changing release (`update-number-changing-release` 3.6); until then an unset `reverse_blocking` keeps the bidirectional switch with a `FutureWarning` (DECISIONS 4)
+- [ ] 8.1 `reverse_blocking=True` default; update helpers and examples that relied on reverse conduction — RELEASE: flips with the number-changing release (`update-number-changing-release` 3.6); until then an unset `reverse_blocking` keeps the bidirectional switch with a `FutureWarning` (DECISIONS 4) — 2026-12-01: release-branch-only, read on `origin/release/core-next-defaults-m858` 28f658b6: not flipped there either (not in its `next_defaults.py` table)
 
 ## 9. Verification
 - [x] 9.1 `ruff check`, `pytest`, `ctest`, `openspec validate --all --strict`, stub check — BLOCKED BY the integration batch's full ctest (track rule: one full ctest, on the integration tree); everything else in the list is run at the closeout tip (see the commit) — CLOSED: seen on the PR head a90d84b8 (2026-11-22): ruff clean, ctest 1091/1091 (Eigen 5; 17 targets on Eigen 3.4.0), pytest 7079 passed with the one failure re-pinned and its files re-run, `openspec validate --all --strict` 79 passed, stubs `--check` up to date
