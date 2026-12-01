@@ -739,3 +739,29 @@ schedules; a separate recording would restate them (same reason as 0.2, entry 19
 - **Cost**: the schedules with an oracle never reach the sampler (`locate_` is out of line, behind the
   oracle test); a control graph's gates moved from the Python `next_edge_after` to the shared
   C++ adapter (1.2), same values.
+
+## 22. Every control graph's ticks from the fixed engine's queue (4.2, 2026-12-01)
+
+- `ControlPlan.for_fixed_step` makes every graph of the run queue-driven, whatever
+  `control_tick` is. A label-time group (closed-loop helpers, C blocks under `'label'`) is
+  registered at `origin = t0 + offset` with the half-open end: the queue's rule
+  (`t >= t_k - 1e-9*dt`, `t_k < t_end - 1e-9*dt`) is the rule the graph applied to itself,
+  and the instant `(t0 + offset) + k*T` is the same double. Any other group keeps
+  `control_tick='state'`'s registration (`+ dt`, closed end).
+- Order. The graph's group only marks itself due; the graph runs in `tick_before` (before the
+  Python tick sources) or in the observer. `TickPlan::marks_from` (additive, fixed engine
+  only): the sources from that id on are taken before `before` at an observer call, the rest
+  after it. Without it the loop's tick at a common instant ran one call late (the pwl 40 / 400
+  test fails that way). `take_due` now runs before `before`; it reads only t.
+- `rearm_if_restarted` no longer clears the marks: a reused helper's first tick at the new
+  `t_start` is marked by the same call that rearms it (a reused loop reported 19 of 20 ticks);
+  `set_queue_driven` clears stale marks at each run's start.
+- A lone user chain is composed (`compose_chain_observers`) instead of being passed as itself,
+  since the direct `run_transient` binding runs only a composed chain in C++; such runs also
+  leave the `Simulation` route, as `'state'` runs did.
+- Oracle: 617 `simulate()` calls of the 44 tick / closed-loop / control-graph / resume test
+  files digest-identical against the integration head (times, states, `control_tick_counts`,
+  `control_tick_jitter_max`); pwl / trbdf2 identity cells.
+- Not moved: a graph observer passed to `pulsim.Simulation` or `run_transient` directly still
+  ticks itself (no plan registers its groups there).
+
