@@ -82,9 +82,13 @@ def _reload_pulsim_if_needed(
 ) -> None:
     if "pulsim" in sys.modules:
         mod = sys.modules["pulsim"]
-        mod_file = os.path.abspath(getattr(mod, "__file__", ""))
+        # realpath: build/python/pulsim is a symlink to python/pulsim, and a
+        # pulsim imported early (by a ini filterwarnings that names a pulsim
+        # class) through python/ must not be re-imported: two copies of the
+        # package wrap CircuitBuilder methods twice (DECISIONS 31)
+        mod_file = os.path.realpath(getattr(mod, "__file__", ""))
         source_pkg_path = os.path.join(source_python_path, "pulsim")
-        build_pkg_path = os.path.join(build_path, "pulsim")
+        build_pkg_path = os.path.realpath(os.path.join(build_path, "pulsim"))
         is_build_mod = _is_within(mod_file, build_pkg_path)
         is_source_mod = _is_within(mod_file, source_pkg_path)
         if (prefer_build_tree and not is_build_mod) or (

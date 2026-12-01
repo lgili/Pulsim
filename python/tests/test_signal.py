@@ -95,6 +95,19 @@ def test_numpy_use_is_unaffected():
     assert float(s[10]) == y[10] and s.tolist() == y.tolist()
 
 
+def test_the_suite_runs_with_grid_warning_as_an_error():
+    """9.2: pyproject's filterwarnings makes a plain mean of an adaptive trace fail the
+    test that takes it; without the ini line these calls only warn."""
+    b, fn = _buck()
+    v = p.simulate(b, t_end=2e-4, engine="trbdf2", switch_fn=fn).v("vout")
+    assert type(v) is Signal
+    with pytest.raises(GridWarning):
+        v.mean()
+    with pytest.raises(GridWarning):
+        np.std(v)
+    np.asarray(v).mean()   # the deliberate sample statistic stays allowed
+
+
 @pytest.mark.parametrize("eng", ["pwl", "trbdf2", "exact"])
 def test_res_v_is_a_signal_on_non_uniform_grids_only(eng):
     b, fn = _buck()
