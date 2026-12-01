@@ -32,7 +32,8 @@ from scipy.optimize import brentq
 
 import pulsim as p
 
-ON = dict(discontinuity_restart=True)
+# the rule alone (this file's subject): the split, which follows the rule since the release, named off
+ON = dict(discontinuity_restart=True, enable_substep_state_correction=False)
 # The rule is the release default; every "without the rule" measurement below pins the legacy option.
 OFF = dict(discontinuity_restart=False)
 GON, GOFF = 1e3, 1e-9
@@ -526,7 +527,7 @@ def test_substep_correction_requires_the_restart_rule():
                    enable_substep_state_correction=True, **OFF)
     assert (ei.value.engine, ei.value.feature) == ("pwl", "enable_substep_state_correction")
     p.simulate(b, t_end=1e-5, dt=1e-6, engine="pwl",
-               enable_substep_state_correction=True, **ON)
+               **{**ON, "enable_substep_state_correction": True})
 
 
 # --- the step observer and the recorded mask --------------------------------------

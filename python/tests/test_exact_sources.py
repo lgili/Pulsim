@@ -399,7 +399,10 @@ def test_bridge1_vf07_events_agree_across_dt_within_the_band_window():
     for dt in (None, 1e-5, 1e-6, 1e-7):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            r = p.simulate(_bridge1_vf07(), t_end=0.0155, engine="exact", **({} if dt is None else {"dt": dt}))
+            # mode_selection='legacy': the settle enters the leak-level conduction this test is about;
+            # the release default 'auto' with branch-form diodes does not (4 events, no sixth)
+            r = p.simulate(_bridge1_vf07(), t_end=0.0155, engine="exact", mode_selection="legacy",
+                           **({} if dt is None else {"dt": dt}))
         ev = list(zip(np.asarray(r.event_times), np.asarray(r.event_types)))
         assert len(ev) == 6, (dt, ev)
         t = np.asarray(r.times)

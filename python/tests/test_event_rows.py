@@ -188,11 +188,13 @@ def test_pwl_right_limits_at_source_jumps_with_no_mask_change():
     assert np.array_equal(res.times, plain.times)
     ev = res.events
     col = {n: k for k, n in enumerate(b.state_var_names())}
-    # edges at 3, 10, 13, 20, 23, 30 us; each taken at the grid point where
-    # the step that reads the new value starts (one dt = 0.1 us before)
-    edges = np.array([3, 10, 13, 20, 23, 30]) * 1e-6
+    # under the restart rule (the release default) each edge is taken at its own
+    # instant: the start edge at 0 (left limit = the zero initial state), 3, 10,
+    # 13, 20, 23 us; the edge at t_end = 30 us is outside the run (before the
+    # release: one dt = 0.1 us early, 2.9 .. 29.9 us, no row at 0)
+    edges = np.array([0, 3, 10, 13, 20, 23]) * 1e-6
     assert len(ev) == edges.size, ev
-    assert np.all(np.abs(ev.t + 1e-7 - edges) <= 1e-12), ev.t
+    assert np.all(np.abs(ev.t - edges) <= 1e-12), ev.t
     assert np.all(ev.resolution == "settled") and np.array_equal(ev.t_right, ev.t)
     vin_l, vin_r = ev.left_states[:, col["V(in)"]], ev.right_states[:, col["V(in)"]]
     assert np.allclose(np.abs(vin_r - vin_l), 10.0, rtol=1e-9)

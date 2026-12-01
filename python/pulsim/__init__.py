@@ -3510,6 +3510,11 @@ def _route(
                 tol_newton_res, enable_newton_line_search, enable_newton_lm,
                 newton_roundoff_budget, should_continue, store_every,
                 record_currents)
+            if _exact_ok and getattr(builder, "probes", None) and builder.probes():
+                # a declared i(C) is record_currents=["C"] (probes 7.4), which
+                # the exact engine does not record: not taken by 'auto'
+                from ._probes import declared_capacitors
+                _exact_ok = not declared_capacitors(builder, builder.probes())
         except UnsupportedError:
             _exact_ok = False
         if _exact_ok:
