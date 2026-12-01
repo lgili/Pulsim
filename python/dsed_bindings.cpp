@@ -471,14 +471,17 @@ py::array_t<double> reconstruct_full_states(
         && res.pre_event_index.size() == res.pre_event_states.size();
     std::size_t next_pre = 0;
     bool pre = false;   // sample i is an event's LEFT limit
+    pulsim::Vector xbuf(res.states.cols());   // the row, copied into one reused buffer
     auto state_of = [&](std::size_t i) -> const pulsim::Vector& {
         pre = false;
         if (have_pre && next_pre < res.pre_event_index.size()
             && res.pre_event_index[next_pre] == i) {
             pre = true;
-            return res.pre_event_states[next_pre++];
+            xbuf = res.pre_event_states[next_pre++];
+            return xbuf;
         }
-        return res.states[i];
+        xbuf = res.states[i];
+        return xbuf;
     };
     // A left-limit sample reads its sources' left limit too: a source
     // corner is an event, and an instant edge there (PWM, pulse) would
@@ -591,6 +594,7 @@ void reconstruct_right_limits(AdapterT& adapter, const ResultT& res,
     const auto n = res.times.size();
     std::vector<std::size_t> idx;
     using MaskT = typename decltype(res.sample_masks)::value_type;
+    pulsim::Vector xs(res.states.cols());   // the post-event row, copied into a reused buffer
     if constexpr (!std::is_same_v<MaskT, PyMask>) {
         if (n > 0 && res.sample_masks.size() == n
             && res.step_masks.size() == n) {
@@ -609,8 +613,8 @@ void reconstruct_right_limits(AdapterT& adapter, const ResultT& res,
                 if (next_pre < res.pre_event_index.size()
                     && res.pre_event_index[next_pre] == i
                     && next_pre < res.pre_event_states.size()) {
-                    const auto& xp = res.pre_event_states[next_pre];
-                    const auto& xs = res.states[i];
+                    const auto xp = res.pre_event_states[next_pre];
+                    xs = res.states[i];
                     fired = xp.size() != xs.size()
                             || (xp.array() != xs.array()).any();
                     // A source corner leaves the reduced state alone but
@@ -659,8 +663,8 @@ void reconstruct_right_limits(AdapterT& adapter, const ResultT& res,
     if constexpr (!std::is_same_v<MaskT, PyMask>) {
         const auto& m0 = res.sample_masks[idx[0]];
         adapter.set_mask(m0);
-        const pulsim::Vector first =
-            adapter.recover_full(res.times[idx[0]], res.states[idx[0]]);
+        xs = res.states[idx[0]];
+        const pulsim::Vector first = adapter.recover_full(res.times[idx[0]], xs);
         const auto n_mna = static_cast<py::ssize_t>(first.size());
         const auto n_sw = static_cast<py::ssize_t>(m0.size());
         py::array_t<double> st(std::vector<py::ssize_t>{m, n_mna});
@@ -673,9 +677,10 @@ void reconstruct_right_limits(AdapterT& adapter, const ResultT& res,
             if (j > 0) {
                 adapter.set_mask(mask);
             }
+            if (j > 0) xs = res.states[i];
             const pulsim::Vector full = (j == 0)
                 ? first
-                : adapter.recover_full(res.times[i], res.states[i]);
+                : adapter.recover_full(res.times[i], xs);
             for (py::ssize_t c = 0; c < n_mna; ++c) {
                 sp[j * n_mna + c] = full[c];
             }
@@ -736,29 +741,34 @@ void event_arrays(const ResultT& res, py::dict& d) {
     d["event_types"] = std::move(ty);
 }
 
+/// add-exact-propagator-strategy 3.3: the reduced rows to NumPy without a copy.
+/// The contiguous buffer moves into a heap trajectory a capsule owns, the array's
+/// base: it outlives the simulator and the result struct, and pickles as data.
+/// Called last by every converter (`res.states` is empty afterwards).
+inline py::array take_rows(pulsim::solver::StateTrajectory& tr) {
+    const auto rows = static_cast<py::ssize_t>(tr.rows());
+    const auto cols = rows == 0 ? py::ssize_t{0} : static_cast<py::ssize_t>(tr.cols());
+    if (rows == 0 || cols == 0 || tr.data() == nullptr) {
+        return py::array_t<double>(std::vector<py::ssize_t>{rows, cols});
+    }
+    auto* owned = new pulsim::solver::StateTrajectory(std::move(tr));
+    py::capsule base(owned, [](void* p) {
+        delete static_cast<pulsim::solver::StateTrajectory*>(p);
+    });
+    return py::array_t<double>(
+        std::vector<py::ssize_t>{rows, cols},
+        std::vector<py::ssize_t>{cols * static_cast<py::ssize_t>(sizeof(double)),
+                                 static_cast<py::ssize_t>(sizeof(double))},
+        owned->data(), base);
+}
+
 template <class MaskT>
 py::dict ped_result_to_dict(
     const pulsim::dsed::PEDResult<MaskT>& res, bool event_log = true) {
-    // Convert times + states to numpy arrays
-    const auto n_steps = static_cast<py::ssize_t>(res.times.size());
-    const auto n_state = res.states.empty()
-        ? py::ssize_t{0}
-        : static_cast<py::ssize_t>(res.states[0].size());
-
-    py::array_t<double> times_arr(n_steps);
-    py::array_t<double> states_arr({n_steps, n_state});
-    auto* times_ptr = times_arr.mutable_data();
-    auto* states_ptr = states_arr.mutable_data();
-    for (py::ssize_t i = 0; i < n_steps; ++i) {
-        times_ptr[i] = res.times[i];
-        for (py::ssize_t j = 0; j < n_state; ++j) {
-            states_ptr[i * n_state + j] = res.states[i][j];
-        }
-    }
-
     py::dict d;
-    d["times"] = std::move(times_arr);
-    d["states"] = std::move(states_arr);
+    d["times"] = py::array_t<double>(static_cast<py::ssize_t>(res.times.size()),
+                                     res.times.data());
+    d["states"] = py::none();   // the caller's take_rows, last: the rows are read until then
     d["switch_states"] = sample_masks_to_array(res);
     d["n_accept"] = res.n_accept;
     d["n_reject"] = res.n_reject;
@@ -803,25 +813,10 @@ py::dict ped_result_to_dict(
 template <class MaskT>
 py::dict ped_result_auto_to_dict(
     const pulsim::dsed::PEDResultAuto<MaskT>& res, bool event_log = true) {
-    const auto n_steps = static_cast<py::ssize_t>(res.times.size());
-    const auto n_state = res.states.empty()
-        ? py::ssize_t{0}
-        : static_cast<py::ssize_t>(res.states[0].size());
-
-    py::array_t<double> times_arr(n_steps);
-    py::array_t<double> states_arr({n_steps, n_state});
-    auto* times_ptr = times_arr.mutable_data();
-    auto* states_ptr = states_arr.mutable_data();
-    for (py::ssize_t i = 0; i < n_steps; ++i) {
-        times_ptr[i] = res.times[i];
-        for (py::ssize_t j = 0; j < n_state; ++j) {
-            states_ptr[i * n_state + j] = res.states[i][j];
-        }
-    }
-
     py::dict d;
-    d["times"] = std::move(times_arr);
-    d["states"] = std::move(states_arr);
+    d["times"] = py::array_t<double>(static_cast<py::ssize_t>(res.times.size()),
+                                     res.times.data());
+    d["states"] = py::none();   // the caller's take_rows, last: the rows are read until then
     d["switch_states"] = sample_masks_to_array(res);
     d["n_accept"] = res.n_accept;
     d["n_reject"] = res.n_reject;
@@ -1074,6 +1069,7 @@ void init_module(py::module_& m) {
             auto d = ped_result_to_dict(res);
             d["n_rk45_steps"] = res.n_accept - res.n_exact_steps;   // its non-exact steps are DOPRI5 (F-3-6)
             gate_sampler_stats(sampler, d);
+            d["states"] = take_rows(res.states);   // last: the rows were read above
             return d;
         },
         py::arg("system"),
@@ -1108,6 +1104,7 @@ void init_module(py::module_& m) {
             auto res = sim.simulate(x0, t_end);
             auto d = ped_result_to_dict(res);
             gate_sampler_stats(sampler, d);
+            d["states"] = take_rows(res.states);   // last: the rows were read above
             return d;
         },
         py::arg("system"),
@@ -1144,6 +1141,7 @@ void init_module(py::module_& m) {
             auto res = sim.simulate(x0, t_end);
             auto d = ped_result_auto_to_dict(res);
             gate_sampler_stats(sampler, d);
+            d["states"] = take_rows(res.states);   // last: the rows were read above
             return d;
         },
         py::arg("system"),
@@ -1901,6 +1899,7 @@ void init_module(py::module_& m) {
                 d["projection_records"] = a;
             }
             d["exact"] = exact_report_dict(adapter, res.n_predicate_evals);
+            d["exact"].cast<py::dict>()["n_alloc_steady"] = res.n_alloc_steady;   // 3.3
             if (!adapter.gauge_nodes().empty()) d["gauge_nodes"] = py::cast(adapter.gauge_nodes());
             if (mode_shadow_h_e > Real{0}) {
                 d["mode_shadow"] = mode_shadow_dict(res.mode_shadow, diode_names,
@@ -1932,6 +1931,7 @@ void init_module(py::module_& m) {
             d["states_full"] = reconstruct_full_states(adapter, res);
             reconstruct_right_limits(adapter, res, d);
             reinit_records_into(adapter, res, d);
+            d["states"] = take_rows(res.states);   // last: the rows were read above
             return d;
         },
         py::arg("adapter"),
@@ -2001,6 +2001,7 @@ void init_module(py::module_& m) {
             d["states_full"] = reconstruct_full_states(adapter, res);
             reconstruct_right_limits(adapter, res, d);
             reinit_records_into(adapter, res, d);
+            d["states"] = take_rows(res.states);   // last: the rows were read above
             return d;
         },
         py::arg("adapter"),
@@ -2125,10 +2126,12 @@ void init_module(py::module_& m) {
                 d["final_snapshot"] = py::cast(std::move(snap));
             }
             d["exact"] = exact_report_dict(adapter, 0);
+            d["exact"].cast<py::dict>()["n_alloc_steady"] = res.n_alloc_steady;   // 3.3
             if (!adapter.gauge_nodes().empty()) d["gauge_nodes"] = py::cast(adapter.gauge_nodes());
             d["states_full"] = reconstruct_full_states(adapter, res);
             reconstruct_right_limits(adapter, res, d);
             reinit_records_into(adapter, res, d);
+            d["states"] = take_rows(res.states);   // last: the rows were read above
             return d;
         },
         py::arg("adapter"),

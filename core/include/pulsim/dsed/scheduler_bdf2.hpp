@@ -103,6 +103,8 @@ public:
 
         BDF2State bdf2_state;
         PEDResult<MaskT> result;
+        ped_reserve(result, static_cast<Index>(x.size()), t_end,
+                    h_fixed_ * static_cast<Real>(store_every_));
         ped_push_sample(result, t, x, system_.current_mask(),
                         system_.current_mask(), nullptr);
         std::size_t step_idx = 0;

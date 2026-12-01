@@ -153,7 +153,8 @@ TrapRun run_trap(BuckParams p, BuckPSCSwitchFn sf, Vector x0, Real t_end, Real d
     return r;
 }
 
-Real linear_interp_v(const std::vector<Real>& ts, const std::vector<Vector>& xs, Real t) {
+template <class Rows>   // std::vector<Vector> or a StateTrajectory
+Real linear_interp_v(const std::vector<Real>& ts, const Rows& xs, Real t) {
     auto it = std::lower_bound(ts.begin(), ts.end(), t);
     if (it == ts.begin()) return xs.front()(1);
     if (it == ts.end()) return xs.back()(1);

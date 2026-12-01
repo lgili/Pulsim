@@ -1100,3 +1100,81 @@ TEST_CASE("exact fixed step: zero allocations per step after the first visit",
     REQUIRE(ad.n_fixed_steps() == 1001);
     REQUIRE(ad.fixed_step_flops() == 1001 * (2 * 2 + 2));
 }
+
+// add-exact-propagator-strategy 3.3 / 3.5: the exact engine's whole run (variable
+// step, events at every gate edge) allocates nothing per accepted step once the
+// mask pair is built: the samples go into contiguous stores reserved from the
+// output grid and grown geometrically, never one heap block per row.
+#include "pulsim/dsed/scheduler.hpp"
+
+namespace {
+struct SyncPwm {   // complementary gates, D = 0.5, edges known in advance
+    Size n;
+    Index hi, lo;
+    Real T;
+    Real t_guard, t_free;   // Eigen's heap is forbidden in [t_guard, t_free) (steady state)
+    [[nodiscard]] SwitchStateMask operator()(Real t) const {
+        Eigen::internal::set_is_malloc_allowed(!(t >= t_guard && t < t_free));
+        SwitchStateMask m(n);
+        const bool on = t / T - std::floor(t / T) < Real{0.5};
+        m.set(static_cast<Size>(hi), on);
+        m.set(static_cast<Size>(lo), !on);
+        return m;
+    }
+    [[nodiscard]] Real next_edge_after(Real t) const {
+        const Real k = std::floor(t / T);
+        for (const Real c : {(k + Real{0.5}) * T, (k + 1) * T, (k + Real{1.5}) * T}) {
+            if (c > t) return c;
+        }
+        return (k + 2) * T;
+    }
+};
+}  // namespace
+
+TEST_CASE("exact engine run: no allocation per accepted step (contiguous sample store)",
+          "[v2][perf][zero_alloc][dsed]") {
+    // the sync buck of task 3.5 (perf/p9_dsed.py): 12 V, 100 kHz, two switches
+    builder::CircuitBuilder b;
+    b.add_voltage_source("Vin", "in", "gnd", 12.0);
+    b.add_switch("Q1", "in", "sw", 1e3, 1e-9);
+    b.add_switch("Q2", "sw", "gnd", 1e3, 1e-9);
+    b.add_inductor("L", "sw", "out", 22e-6);
+    b.add_capacitor("C", "out", "gnd", 100e-6);
+    b.add_resistor("R", "out", "gnd", 5.0);
+    constexpr Real T = 1e-5;
+    // (operator-new calls of the whole simulate(), the result)
+    auto run = [&](int periods) {
+        PwlStateSpaceCache cache{b.graph(), b.pool()};
+        dsed::NativeCircuitBuilderAdapter<> ad{b.graph(), b.pool(), cache};
+        const auto n_sw = static_cast<Size>(b.graph().num_switches());
+        SyncPwm pwm{n_sw, b.switch_index_of("Q1"), b.switch_index_of("Q2"), T, 10 * T, (periods - 10) * T};
+        dsed::PEDSimulator<dsed::NativeCircuitBuilderAdapter<>, SyncPwm> sim(
+            ad, pwm, dsed::PIController{1e-6, 1e-9}, dsed::EventPredictor{}, Real{1e-9}, T, 1);
+        ad.set_mask(pwm(0.0));
+        const Vector x0 = Vector::Zero(ad.n_state());
+        const std::size_t before = g_new_count.load();
+        auto res = sim.simulate(x0, periods * T);   // throws on an Eigen heap call in the window
+        const std::size_t calls = g_new_count.load() - before;
+        Eigen::internal::set_is_malloc_allowed(true);
+        return std::pair{calls, std::move(res)};
+    };
+    auto [c1, r1] = run(1000);
+    auto [c2, r2] = run(2000);
+    INFO("operator-new: 1000 periods " << c1 << " (" << r1.n_accept << " steps), 2000 periods "
+         << c2 << " (" << r2.n_accept << " steps); store growths " << r1.n_alloc_steady << ", "
+         << r2.n_alloc_steady);
+    REQUIRE(r2.n_accept >= 2 * r1.n_accept - 2);   // two steps per period
+    REQUIRE(r2.n_accept >= 3998);
+    // every row and left limit reads its own step's values
+    REQUIRE(r2.states.rows() == r2.times.size());
+    REQUIRE(r2.states.cols() == static_cast<Index>(2));
+    REQUIRE(r2.pre_event_states.rows() == r2.pre_event_index.size());
+    // Doubling the run adds no per-step allocation: only the geometric growths of
+    // the stores, at most one more per store (factor >= 1.5), each counted by
+    // n_alloc_steady. 6 stores; the event log is the 7th (not reserved). Bound 8:
+    // a per-step allocation would add ~4000.
+    if (kCountsMeaningful) {
+        CHECK(c2 - c1 <= 8);
+        CHECK(r2.n_alloc_steady - r1.n_alloc_steady <= 6);
+    }
+}
