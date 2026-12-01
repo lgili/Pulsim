@@ -58,7 +58,7 @@ conformance test of `add-engine-conformance-matrix`.
 - [ ] 6.3 C blocks and `BlockChain` register rates; delete the throttle in `c_block.py:387-390` and `BlockChain::make_step_observer`
 - [x] 6.4 Oracle: closed-loop tests identical on pwl, within tolerance on trbdf2; analytic edges of `CarrierPwm` equal those of `make_pwm_switch_fn` for constant duty to 1 ulp — 57079368: `test_modulators.py` (mask and edges exactly equal at and beside every edge; a constant-duty run bit-identical to the helper on pwl/trbdf2), full Python set and goldens unchanged (DECISIONS 12)
 - [ ] 6.5 Measure the closed-loop buck ns/step before and after (estimate to verify: 1.3–2.5 µs → about 0.4 µs)
-- [ ] 6.6 Docs: closed-loop guide, `AI_GUIDE.md`, stubs
+- [x] 6.6 Docs: closed-loop guide, `AI_GUIDE.md`, stubs — closed-loop guide `docs/helpers.md` 5.2 "Writing the duty yourself: `DutyRegister` + `make_carrier_pwm_fn`"; `AI_GUIDE.md` 3.2 names `p.make_carrier_pwm_fn` / `p.DutyRegister` (2026-12-01, guide 32750 -> 32734 bytes); stubs `_pulsim.pyi`
   - partial (sweep 3): stubs (`_pulsim.pyi`: `DutyRegister`, `make_carrier_pwm_fn`, `make_edge_list_fn`) and CHANGELOG; no page under `docs/` and nothing in `AI_GUIDE.md` mentions them
   - partial (2026-11-30, closures line): closed-loop guide section `docs/helpers.md` "Writing the duty yourself: `DutyRegister` + `make_carrier_pwm_fn`" (example run: tick-written register equals the edge list, 3.0432525 V both). Missing: the AI guide line (the guide is 10 bytes under its 32 KiB ceiling; a ~100-byte signature line needs an equal cut the owner picks)
 

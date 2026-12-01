@@ -42,6 +42,8 @@ def _run(w, **kw):
         warnings.simplefilter("always")
         r = p.simulate(b, t_end=N_PER * T, engine="dsed", switch_fn=gate, **kw)
     et = np.asarray(r.event_times)[np.asarray(r.event_types) == 0]
+    # every warning names the line that called simulate() (this file)
+    assert all(x.filename == __file__ for x in rec), [(x.filename, x.lineno) for x in rec]
     return r, et, [str(x.message) for x in rec]
 
 
@@ -77,3 +79,53 @@ def test_a_seen_pulse_narrower_than_the_spacing_is_counted_and_warned(integrator
     # from the first landed pulse on, every pulse is landed at its instant
     k0 = int(np.argmin(np.abs(an - et[0])))
     assert np.max(np.abs(et - an[k0:])) < 1e-12
+
+
+def test_the_python_adapter_fallback_counts_and_warns_narrow_pulses(monkeypatch):
+    # engine='dsed' with allow_implicit_segments=True retries a run the native
+    # builder adapter (Bridge.11) raised a RuntimeError / ValueError on through
+    # the Python adapter (Bridge.10). A gate that raises once is one way there:
+    # the native run calls it first and fails, the retry reads it cleanly. That
+    # path returned the sampler's counters but left res.stats at 0, silently.
+    # (an ideal switch: a circuit with a diode re-raises instead)
+    w = 50e-9
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "a", "gnd", 10.0)
+    b.add_switch("S", "a", "x", 1e-3, 1e9)
+    b.add_resistor("R", "x", "o", 100.0)
+    b.add_capacitor("C", "o", "gnd", 1e-6)
+    b.add_resistor("RL", "o", "gnd", 1e3)
+    n, i = b.graph.num_switches, b.switch_index_of("S")
+    raised = []
+
+    def gate(t):
+        if t > 1e-6 and not raised:
+            raised.append(t)
+            raise ValueError("gate glitch")
+        m = p.SwitchStateMask(n)
+        m.set(i, t >= PH and ((t - PH) % T) < w)
+        return m
+
+    seen = []
+    orig = p._pulsim.run_auto_native
+
+    def bridge10(*a, **k):
+        d = orig(*a, **k)
+        seen.append(d)
+        return d
+    monkeypatch.setattr(p._pulsim, "run_auto_native", bridge10)
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        r = p.simulate(b, t_end=N_PER * T, engine="dsed", switch_fn=gate,
+                       allow_implicit_segments=True)
+    assert raised and len(seen) == 1, "the run did not take the fallback path"
+    d = seen[0]
+    # the oracle is the native dict itself: >= 1 because the walking sample
+    # hits a 50 ns pulse (same mechanism as the test above)
+    assert d["n_gate_undersampled"] >= 1
+    assert r.stats.n_gate_undersampled == d["n_gate_undersampled"]
+    assert r.stats.gate_pulse_min == pytest.approx(w, rel=1e-6)
+    assert r.stats.gate_sample_spacing_max == d["gate_sample_spacing_max"]
+    narrow = [x for x in rec if "produced a gate pulse" in str(x.message)]
+    assert len(narrow) == 1
+    assert narrow[0].filename == __file__   # attributed to simulate()'s caller

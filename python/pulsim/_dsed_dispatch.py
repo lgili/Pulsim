@@ -511,7 +511,7 @@ class _EventProjections(Mapping):
         return repr(self._built())
 
 
-def _gate_stats(native_res) -> dict:
+def _gate_stats(native_res, stacklevel: int = 6) -> dict:
     """``res.stats`` gate counts (add-unified-event-queue 3.4 / 5.3): the gate
     edges the run landed (``GateEdge`` events; every declared edge is its own
     event unless another lies within the engine's time margin, >= 1e-15 s), and
@@ -526,7 +526,7 @@ def _gate_stats(native_res) -> dict:
         warn_gate_undersampled(native_res, "simulate(engine='dsed')",
                                "res.stats.n_gate_undersampled",
                                "Pass a smaller dt (samples are at most dt/10 apart) or ",
-                               stacklevel=5)
+                               stacklevel=stacklevel)
     return d
 
 
@@ -1671,6 +1671,8 @@ def run_dsed_from_builder(
             n_bdf2_steps=native_res.get("n_bdf2_steps", 0),
             n_exact_steps=native_res.get("n_exact_steps", 0),
             cpu_time_seconds=native_res.get("cpu_time_seconds", 0.0),
+            # one frame nearer simulate()'s caller than _result_from_native's
+            gate_stats=_gate_stats(native_res, stacklevel=5),
         )
         if mode_auto is not None:
             out.diagnostics = {"mode_selection_auto": mode_auto}

@@ -6,6 +6,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: `LiveScope` readouts average over time, not over samples
+
+The cursor and ripple mean / RMS, the duty readout and the math-channel
+`mean()` / `rms()` were sample statistics of whatever reached the scope. A
+stream is not always uniform: `Recorder(stream=NativeLiveStream)` on
+`engine='trbdf2'` or `'exact'` pushes the engine's own steps, clustered at
+events (a 50 Hz bridge rectifier on trbdf2: mean 63.41 V, now 63.66 V;
+closed form 63.66 V less the diode drops). On a non-uniform grid they now
+integrate the line between samples (the `Signal.avg()` / `.rms()` helpers),
+and the duty is the fraction of time above `(min + max) / 2`. A uniform grid
+keeps the sample formulas bit for bit. Oracle: a trapezoidal PWM on a
+clustered grid (`test_scope_time_weighted.py`: sample mean 5.98 V, closed
+form and readout 3.60 V; sample duty 0.499, readout 0.300).
+
+### Fixed: the exact engine's Python-adapter fallback reports narrow gate pulses
+
+`simulate(engine='dsed', allow_implicit_segments=True)` retries a run the
+native builder adapter raised on through the Python adapter. That path
+returned the gate sampler's counters but left `res.stats.n_gate_undersampled`
+at 0 and did not warn (a 50 ns pulse sampled at 250 ns: native count 2,
+`res.stats` 0). It now fills `n_gate_events`, `n_gate_undersampled`,
+`gate_pulse_min`, `gate_sample_spacing_max` and warns. The narrow-pulse
+warning of the native path now names the line that called `simulate()` (it
+named a line inside `pulsim/__init__.py`).
+
 ### Added: the narrow-pulse warning on `pulsim.dsed.run_user_lti` and counters on the exact period kernels
 A plain `switch_fn` (no `next_edge_after`) given to `pulsim.dsed.run_user_lti` (all three
 integrators) is sampled like the one of `simulate(engine='dsed')`; its masks are the user's own

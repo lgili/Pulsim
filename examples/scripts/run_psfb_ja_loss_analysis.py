@@ -112,7 +112,9 @@ def main():
     B_circ = lam / (N_PRIMARY * A_CORE)
     B_circ_pk = 0.5 * float(np.ptp(B_circ[last]))
 
-    print(f"  P_out (last period)      = {np.mean(v_out[last] ** 2) / 10.0:.1f} W")
+    # time-weighted RMS over the last period (10 ohm load)
+    v_rms = res.rms("v(vout,rect_neg)", t0=times[-1] - period)
+    print(f"  P_out (last period)      = {v_rms ** 2 / 10.0:.1f} W")
     print(f"  i_m peak (last period)   = {0.5 * np.ptp(i_m[last]):.3f} A")
     print(f"  circuit B peak, N = {N_PRIMARY}   = {B_circ_pk:.3f} T")
     P_igse = p.core_loss(B_circ[last], times[last], p.core_material("N87"), V_E)
