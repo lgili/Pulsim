@@ -1,7 +1,7 @@
 """Regression coverage for ``add-python-closed-loop-helper`` (v1.5).
 
 Each test maps to a Scenario block in
-``openspec/changes/add-python-closed-loop-helper/specs/python-bindings/spec.md``.
+``openspec/changes/archive/2026-11-30-add-python-closed-loop-helper/specs/python-bindings/spec.md``.
 """
 from __future__ import annotations
 

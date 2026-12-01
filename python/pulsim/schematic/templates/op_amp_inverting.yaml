@@ -1,0 +1,11 @@
+name: op_amp_inverting
+quality: draft
+canvas:
+  width:  180
+  height: 120
+slots:
+  input_source:      { x: 0.10, y: 0.55, rotation: 0 }
+  input_resistor:    { x: 0.32, y: 0.40, rotation: 90 }
+  feedback_resistor: { x: 0.58, y: 0.15, rotation: 90 }
+  op_amp:            { x: 0.60, y: 0.50, rotation: 0 }
+  load_resistor:     { x: 0.88, y: 0.65, rotation: 0 }

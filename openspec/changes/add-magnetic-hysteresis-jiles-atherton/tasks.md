@@ -16,13 +16,15 @@
 ## 1. Kernel device — in scope for the coming release (decided 2026-11-29, DECISIONS 1; was "deferred to a follow-up release")
 
 - [x] 1.1 Create `core/include/pulsim/magnetics/hysteretic_inductor.hpp` with `HystereticInductor` device.
-  (Reconciled 2026-11:
-  core/include/pulsim/magnetics/hysteretic_inductor.hpp; the device is
-  a Newton device, CircuitBuilder.add_hysteretic_core_inductor.)
+  (Reconciled 2026-11: the device is a Newton device,
+  CircuitBuilder.add_hysteretic_core_inductor; law in
+  core/include/pulsim/models/jiles_atherton.hpp. The old
+  magnetics/hysteretic_inductor.hpp chain block was deleted 2026-11-30,
+  DECISIONS 3.)
 - [x] 1.2 Implement simplified Jiles-Atherton `dM/dB` ODE with parameters `Ms`, `a`, `alpha`, `k`, `c`.
   (Reconciled 2026-11: JilesAthertonModel, parameters Ms, a, alpha, k,
   c.)
-- [ ] 1.3 Tustin integrator (default) + BDF1 path for stiff regimes near saturation. — partial (2026-11-29): the in-loop device's flux branch is integrated by the engine's own rule (trapezoidal on pwl, TR-BDF2) and `M` by sub-stepping on |dH| (the header says forward Euler, `HystereticInductor.bh_loop` says RK4); no separate BDF1 path near saturation
+- [ ] 1.3 Tustin integrator (default) + BDF1 path for stiff regimes near saturation. — partial (2026-11-29): the in-loop device's flux branch is integrated by the engine's own rule (trapezoidal on pwl, TR-BDF2) and `M` by RK4 sub-stepping on |dH| (DECISIONS 3, 2026-11-30: the device law is RK4 and the Python `JilesAthertonModel` now uses it; the unreachable forward-Euler C++ class in `magnetics/hysteretic_inductor.hpp` was deleted with that header on 2026-11-30); no separate BDF1 path near saturation (an engine change)
 - [x] 1.4 Stamp through the existing inductor branch — flux state already in MNA; magnetization `M` is the extra device state. — DONE (2026-11-29, DECISIONS 1): one Newton flux branch on the saturable-inductor history, JA state `(H, M)` kept per entry (`pwl/interface_stamps.hpp` `accept_ja` / `capture_ja`), no dummy source; `python/tests/test_hysteretic_core_in_loop.py` (`test_handle_and_topology`: `bemf_source_id == -1`) passes on this head
 - [ ] 1.5 Output channels: `M`, `B`, `H`, `dM/dH` (instantaneous permeability). — partial (2026-11-29): `H`, `M`, `B` come from `HystereticInductor.bh_loop(res)` (a replay of the kernel's integrator), not as result channels; `dM/dH` is not exposed
 - [ ] 1.6 GoogleTest unit tests: linear-regime equivalence vs plain `Inductor`, analytical major-loop match within 5 %.
@@ -65,8 +67,13 @@
 
 ## 5. Docs — deferred to v1.5.0 final
 
-- [ ] 5.1 Extend `docs/v2/magnetic-models.md` with a JA section.
-- [ ] 5.2 Update the "magnetics" tutorial index page to link to the new section.
+- [x] 5.1 Extend `docs/v2/magnetic-models.md` with a JA section.
+  (Done 2026-11-30: there is no `docs/v2/`; the page is `docs/magnetic-models.md` (in the mkdocs
+  nav): the law, parameters, accuracy against a fine-step reference, a loop family whose block
+  runs in test_doc_snippets.py with its expected output, limits.)
+- [x] 5.2 Update the "magnetics" tutorial index page to link to the new section.
+  (Done 2026-11-30: `docs/tutorials/09-magnetic-networks.md`, "Core loss in the loop", links
+  `../magnetic-models.md#the-law`.)
 
 ## 6. Validation + release
 

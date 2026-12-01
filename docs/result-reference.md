@@ -19,8 +19,9 @@ tested the class name; see the CHANGELOG).
 
 On an `Accepted` grid a plain `.mean()` weights samples, not seconds. Use
 the time-weighted readers below or [`time_average`](api-reference.md#statistics-over-a-result-time-weighted).
-When the stored times are not uniform, `res.v(name)` returns a
-`pulsim.Signal`: an `ndarray` that carries `t` and offers `.avg()` /
+When the stored times are not uniform, `res.v(name)`, `res.i(name)`,
+`res.p(name)`, `res[probe]` and a recording's `rec[probe]` (on its own
+times) return a `pulsim.Signal`: an `ndarray` that carries `t` and offers `.avg()` /
 `.rms()` (time-weighted, over an optional `[t0, t1]`); its `.mean()` /
 `.std()` (and `np.mean` / `np.std` of it) emit `pulsim.GridWarning`.
 Indexing indexes `t` with it (`v[t > t0]` is still a `Signal`); elementwise
@@ -117,14 +118,22 @@ With `simulate(recorders=[pulsim.Recorder(...)])`:
   vector and switch mask on both sides of every event — `t`, `t_right`,
   `resolution`, `left_states`, `right_states`, `left_masks`,
   `right_masks`, `sample_index`. `'exact'` (exact engine) and `'settled'`
-  (trbdf2's settled post-event state, a restart-rule line's start) rows
-  hold the right limit at `t`. `'within_dt'` rows are brackets: the right
-  side is the end of the first step solved under the new mask, at
-  `t_right`; the fixed engine without `discontinuity_restart` never forms
-  `x(t+)`, so all of its rows are brackets. A stored step whose mask
+  (trbdf2's settled post-event state, a restart-rule line's start, and the
+  fixed engine's right limit at the grid point where the step stamped with
+  the new mask starts — a gate edge at `t_e` is reported at `t_e - dt`,
+  since the step ending at `t_e` already runs under the new mask — re-solved under the new mask and the post-jump sources with the
+  capacitor voltages and inductor currents held) rows hold the right
+  limit at `t`. `'within_dt'` rows are brackets: the right side is the end
+  of the first step solved under the new mask, at `t_right` (the fixed
+  engine where its right-limit solve does not apply: a nonlinear mode, a
+  `b_extra_fn`, device losses, transmission lines, or a solve that did not
+  hold the step's mask). A stored step whose mask
   changed with no reported event (a restart-rule line through a point
-  where nothing jumps) is a bracket over that step. A source jump that
-  changes no mask has no row. An instant can carry two rows (a restart's jump and the commutation there). Under `store_every > 1` the rows added from stored masks span a stored interval. Runs that do not ask pay nothing: no feed
+  where nothing jumps) is a bracket over that step. On the fixed engine a
+  PWM / pulse source edge that changes no mask has a row where the solve
+  applies (no row otherwise); on trbdf2 it has none. Only `res.events`
+  holds these right limits: a probe recorder's own event rows stay
+  brackets on the fixed engine. An instant can carry two rows (a restart's jump and the commutation there). Under `store_every > 1` the rows added from stored masks span a stored interval. Runs that do not ask pay nothing: no feed
   is attached. A pwl / trbdf2 route that cannot be fed in the loop is
   refused (`UnsupportedError`, feature `event_rows`).
 

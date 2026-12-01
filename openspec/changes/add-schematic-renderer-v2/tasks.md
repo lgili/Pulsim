@@ -5,9 +5,11 @@
   `87dcd1e` (preserve the `skin/pulsim_analog.svg` skin asset).
   (Reconciled 2026-11: python/pulsim/schematic/ has these files and
   more, merged in 41f096df.)
-- [ ] 1.2 Restore `python/tests/test_schematic_render.py` and
+- [x] 1.2 Restore `python/tests/test_schematic_render.py` and
   `python/tests/test_schematic_native_backend.py` from the same commit.
-  (Reconciled 2026-11: neither test file exists.)
+  (Done 2026-11-30: both restored from 87dcd1e and ported to the 2.x API
+  — `CircuitBuilder`, `load_yaml_file`; the v1 `Circuit` / `YamlParser`
+  are gone. PNG tests skip when the cairo C library is missing.)
 - [x] 1.3 Restore `.github/workflows/schematic-smoke.yml`.
 - [x] 1.4 Add `python/bindings.cpp` bindings:
   `Graph.branches` → list of branch records with `id`,
@@ -32,7 +34,13 @@
   `import pulsim.schematic` succeeds.
 - [ ] 1.10 Run `pytest python/tests/test_schematic_*` and confirm all
   restored tests pass against the new bindings.
-  (Reconciled 2026-11: no python/tests/test_schematic_* file exists.)
+  (partial 2026-11-30: test_schematic_render.py 9 passed, 3 skipped (the
+  netlistsvg-only markup tests); test_schematic_native_backend.py 11
+  passed, 17 skipped: 12 need `elkjs` (never downloaded here), 5 need
+  `CircuitBuilder.set_position` (2.x has the V0 hint stub of 1.6), and
+  the half-bridge auto-hint test is skipped because the legacy
+  recognizer in templates.py matches 3-terminal switches only. Missing:
+  a run with elkjs installed, and placement hints in 2.x.)
 
 ## Phase 2 — Topology recognizer (deterministic tier)
 - [x] 2.1 Create `python/pulsim/schematic/topology_recognizer.py`
@@ -87,11 +95,15 @@
 - [x] 4.2 Polish `buck.yaml`, `boost.yaml`, `flyback.yaml` to visual
   quality (canvas-fraction slots, explicit wire paths, aspect
   ratio).
-- [ ] 4.3 Ship best-effort templates for the remaining 14 topologies;
+- [x] 4.3 Ship best-effort templates for the remaining 14 topologies;
   mark them in YAML with `quality: "draft"` so future passes can
   prioritize.
   (Reconciled 2026-11: 12 templates in all, so 9 drafts; the LLM tier
-  names 17 topologies.)
+  names 17 topologies.) Done 2026-11-30: the 5 LLM-only names
+  (common_source, common_emitter, op_amp_inverting,
+  op_amp_non_inverting, voltage_divider) got draft templates: 17 in
+  all, 14 marked `quality: draft`;
+  test_every_llm_topology_has_a_template_marked_by_quality.
 - [x] 4.4 Implement the template instantiator
   `template_layout(circuit, recognized) → SchematicLayout` in
   `layout.py`.
@@ -134,13 +146,24 @@
   (buck, boost, flyback) and visually confirm the SVG is publication-
   quality. Update golden fixtures if intentional adjustments are
   made.
+  (2026-11-30: rendered for the owner's sign-off from the recognizer
+  fixtures, script `.scratch/sweep/render_three.py` (not tracked). The
+  first versions had four defects (reversed diodes, the buck diode wire
+  ending under the switch body, the flyback secondary drawn as a loop
+  with no return — the fixture's netlist was wrong too —, no junction
+  dots); fixed in the renderer and asserted by test_template_layouts.py
+  (wire ends on their own net, a dot at every T, diode anode/cathode on
+  their nets, flyback secondary on two nets incl. ground). Re-rendered
+  versions await the owner's sign-off.)
 - [x] 6.3 Run `openspec validate add-schematic-renderer-v2 --strict`.
-- [ ] 6.4 Update `python/pulsim/__init__.py` `__all__` to include
+- [x] 6.4 Update `python/pulsim/__init__.py` `__all__` to include
   the schematic submodule.
-  (Reconciled 2026-11: 'schematic' is not in pulsim.__all__.)
-- [ ] 6.5 Add an entry to the user-facing `CHANGELOG.md` (or
+  (Done 2026-11-30: listed, and named in test_public_api_names.py's
+  intended module exports.)
+- [x] 6.5 Add an entry to the user-facing `CHANGELOG.md` (or
   equivalent) announcing the schematic renderer.
-  (Reconciled 2026-11: no CHANGELOG entry announces the renderer.)
+  (Done 2026-11-30: CHANGELOG [Unreleased] "Added: the schematic
+  renderer".)
 - [x] 6.6 Commit + push the implementation as one or more PRs
   referencing this change-id.
   (Reconciled 2026-11: merged to main in 41f096df (Phases 1-17).)

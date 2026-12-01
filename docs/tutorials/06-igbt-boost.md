@@ -151,4 +151,4 @@ Next steps for the curious reader:
 - [API reference](../api-reference.md) — Python surface in one page.
 - [Gotchas](../gotchas.md) — Newton convergence + body-diode + cache-size corner cases.
 - `core/include/pulsim/` — read the layer headers; they're written to be readable.
-- `openspec/changes/pulsim-*` — every design decision, in chronological order.
+- `openspec/changes/archive/*-pulsim-*` — every design decision, in chronological order.

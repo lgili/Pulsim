@@ -39,7 +39,7 @@ fails when its err_rms grows past 2x the frozen `known_err:`.
 | switching/boost/boost_pfc_open_loop.yaml | 0.02 | 0.0304 | 0.0191 | 1.05e-05 |
 | switching/boost/ll07_boost_vcswitch.yaml | 0.02 | 0.0983 | 0.0445 | 0.0445 |
 | switching/boost/ll12_pfc_boost_continuous.yaml | 0.02 | 0.083 | 0.0753 | 0.0753 |
-| switching/buck/ll06_buck_vcswitch.yaml | 0.02 | 0.0781 | 0.0792 | 0.0434 |
+| switching/buck/ll06_buck_vcswitch.yaml | 0.02 | 0.0781 | 0.0792 | 0.043 |
 | switching/buck/ll08_buck_mosfet.yaml | 0.02 | 0.227 | 0.0656 | 0.0652 |
 | switching/inverter/ll09_half_bridge_inverter_leg.yaml | 0.02 | 0.0707 | 0.0102 | 0.0102 |
 | switching/inverter/ll10_full_bridge_inverter_lc.yaml | 0.02 | 0.05 | 0.000127 | 0.000127 |
@@ -55,7 +55,7 @@ fails when its err_rms grows past 2x the frozen `known_err:`.
 | switching/multilevel/flying_capacitor_3level.yaml | 0.02 | 0.0466 | 3.74e-05 | 3.74e-05 |
 | switching/multilevel/mmc_4cell_chain.yaml | 0.02 | 0.0268 | 5.74e-05 | 5.74e-05 |
 | switching/multilevel/t_type_3level_halfbridge.yaml | 0.02 | 0.0782 | 4.24e-05 | 4.24e-05 |
-| three_phase/three_phase_diode_rectifier.yaml | 0.02 | 1.51 | 0.00765 | 0.00921 |
+| three_phase/three_phase_diode_rectifier.yaml | 0.02 | 1.51 | 0.00765 | 0.0006 |
 
 ### Every cell that differs from its frozen `known:` entry (every configuration)
 
@@ -124,10 +124,10 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | switching/boost/ll12_pfc_boost_continuous.yaml | pwl+split | 0.02 | 0.0753 | V(ctrl) | 1.29e-05 | 3.0% | 2.3e-07 | 0.92 |
 | switching/buck/ll06_buck_vcswitch.yaml | pwl | 0.02 | 0.0781 | V(ctrl) | 0.021 | 2.8% | 2e-05 | 99 |
 | switching/buck/ll06_buck_vcswitch.yaml | pwl+restart | 0.02 | 0.0792 | V(sw) | 0.0384 | 0.9% | 1.3e-07 | 0.64 |
-| switching/buck/ll06_buck_vcswitch.yaml | pwl+split | 0.02 | 0.0434 | V(sw) | 0.0068 | 1.9% | 2e-05 | 99 |
+| switching/buck/ll06_buck_vcswitch.yaml | pwl+split | 0.02 | 0.043 | V(sw) | 0.00574 | 1.9% | 2e-05 | 99 |
 | switching/buck/ll08_buck_mosfet.yaml | pwl | 0.02 | 0.227 | V(sw) | 0.155 | 3.2% | 3.9e-07 | 2 |
 | switching/buck/ll08_buck_mosfet.yaml | pwl+restart | 0.02 | 0.0656 | V(sw) | 0.0169 | 3.2% | 2.1e-07 | 1.1 |
-| switching/buck/ll08_buck_mosfet.yaml | pwl+split | 0.02 | 0.0652 | V(gate) | 0.00462 | 3.2% | 2e-07 | 1 |
+| switching/buck/ll08_buck_mosfet.yaml | pwl+split | 0.02 | 0.0652 | V(gate) | 0.00419 | 3.2% | 2e-07 | 1 |
 | switching/inverter/ll09_half_bridge_inverter_leg.yaml | pwl | 0.02 | 0.0707 | V(ctrl_hi) | 0.0104 | 2.0% | 2.3e-12 | 9.1e-06 |
 | switching/inverter/ll10_full_bridge_inverter_lc.yaml | pwl | 0.02 | 0.05 | V(ctrl_a_lo) | 0.000195 | 1.0% | 3e-12 | 1.2e-05 |
 | switching/isolated/flyback_converter.yaml | pwl | 0.02 | 0.949 | V(out) | chatter | 19.1% | 2e-05 | 2e+02 |
@@ -155,12 +155,12 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | closed_loop/ll15_boost_closed_loop.yaml | 0.22 | 0.0484 | 0.0279 | 0.000264 | refused |
 | closed_loop/ll16_flyback_closed_loop.yaml | 0.112 | 0.113 | 0.0942 | 0.000361 | refused |
 | diodes/back_to_back_diodes_sine.yaml | 1.14e-05 | 1.14e-05 | 1.14e-05 | 0 | 1.15e-05 |
-| diodes/diode_bridge_rectifier.yaml | 0.000216 | 0.000177 | 0.000172 | 3.22e-05 | 6.58e-06 |
+| diodes/diode_bridge_rectifier.yaml | 0.000216 | 0.000177 | 0.000187 | 3.22e-05 | 6.58e-06 |
 | diodes/diode_clamp_overvoltage.yaml | 0.00565 | 0.00565 | 0.00565 | 0 | 6.01e-12 |
-| diodes/diode_half_wave_rl_load.yaml | 0.0186 | 0.000586 | 0.000586 | 1.58e-05 | 6.92e-06 |
+| diodes/diode_half_wave_rl_load.yaml | 0.0186 | 0.000586 | 0.000555 | 1.58e-05 | 6.92e-06 |
 | diodes/diode_rectifier.yaml | 0.0139 | 0.00157 | 0.00133 | 0.000183 | 1.26e-05 |
 | diodes/half_wave_rectifier_sine.yaml | 0.000393 | 4.04e-05 | 4.11e-05 | 2.36e-05 | 4.6e-06 |
-| diodes/voltage_doubler.yaml | 0.000222 | 3e-05 | 3.02e-05 | 5.06e-06 | 6.01e-07 |
+| diodes/voltage_doubler.yaml | 0.000222 | 3e-05 | 3.03e-05 | 5.06e-06 | 6.01e-07 |
 | linear/bridge_resistive_pure.yaml | 0 | 0 | 0 | 0 | 1.33e-13 |
 | linear/capacitor_natural_discharge.yaml | 0.000798 | 7.52e-07 | 7.52e-07 | 5.63e-06 | 6.11e-07 |
 | linear/current_divider_3way.yaml | 0 | 0 | 0 | 0 | 0 |
@@ -168,21 +168,21 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | linear/current_source_rl_step.yaml | 0.00577 | 4e-05 | 4e-05 | 1.79e-06 | 6.24e-07 |
 | linear/lc_low_pass_sine.yaml | 3.26e-05 | 3.26e-05 | 3.26e-05 | 0.000118 | 1.14e-06 |
 | linear/ll01_resistive_divider_dc.yaml | 2.85e-10 | 3.41e-10 | 3.41e-10 | 0 | 1.08e-09 |
-| linear/ll02_rc_pulse_charge.yaml | 6.92e-08 | 6.97e-08 | 6.97e-08 | 1.48e-07 | 4.54e-07 |
+| linear/ll02_rc_pulse_charge.yaml | 6.92e-08 | 6.97e-08 | 7e-08 | 1.48e-07 | 4.54e-07 |
 | linear/ll03_rl_step.yaml | 0.00601 | 0.00601 | 0.00601 | 6.38e-06 | 5.61e-07 |
-| linear/pulse_voltage_rl.yaml | 0.0199 | 0.0199 | 0.0199 | 3.04e-05 | 5.12e-06 |
+| linear/pulse_voltage_rl.yaml | 0.0199 | 0.0199 | 0.02 | 3.04e-05 | 5.12e-06 |
 | linear/rc_dc.yaml | 0.000159 | 4.39e-07 | 4.39e-07 | 6.86e-07 | 4.29e-07 |
-| linear/rc_step.yaml | 0.000159 | 5.65e-07 | 5.65e-07 | 6.84e-07 | 4.29e-07 |
+| linear/rc_step.yaml | 0.000159 | 5.65e-07 | 4.39e-07 | 6.84e-07 | 4.29e-07 |
 | linear/rl_natural_response.yaml | 0.00577 | 3.98e-05 | 3.98e-05 | 6.66e-06 | 6.04e-07 |
-| linear/rl_step.yaml | 0.00112 | 1.8e-06 | 1.8e-06 | 1.75e-06 | 4.98e-07 |
+| linear/rl_step.yaml | 0.00112 | 1.8e-06 | 1.82e-06 | 1.75e-06 | 4.98e-07 |
 | linear/rlc_series_resonant.yaml | 0.00033 | 0.00033 | 0.00033 | 0.000354 | 3.41e-06 |
 | linear/sine_voltage_rc.yaml | 4.42e-05 | 4.42e-05 | 4.42e-05 | 0.000111 | 3.06e-06 |
-| linear/two_stage_rc_lowpass.yaml | 0.00145 | 1.01e-05 | 1.01e-05 | 3.44e-06 | 4.62e-07 |
+| linear/two_stage_rc_lowpass.yaml | 0.00145 | 1.01e-05 | 1.02e-05 | 3.44e-06 | 4.62e-07 |
 | linear/voltage_divider_3stage.yaml | 0 | 0 | 0 | 0 | 0 |
 | magnetics/core_loss_steinmetz_sine.yaml | 0.000228 | 0.000227 | 0.000227 | 0.000123 | 3.5e-06 |
-| magnetics/coupled_inductor_step.yaml | 0.00032 | 0.00032 | 0.00032 | 3.76e-06 | 6.72e-06 |
+| magnetics/coupled_inductor_step.yaml | 0.00032 | 0.00032 | 0.000266 | 3.76e-06 | 6.72e-06 |
 | magnetics/half_bridge_transformer_dc.yaml | 0.101 | 7.78e-06 | 7.7e-06 | 2.08e-05 | 1.22e-06 |
-| magnetics/inductor_chain_step.yaml | 0.00231 | 5.34e-06 | 5.34e-06 | 9.05e-07 | 4.89e-07 |
+| magnetics/inductor_chain_step.yaml | 0.00231 | 5.34e-06 | 5.56e-06 | 9.05e-07 | 4.89e-07 |
 | magnetics/transformer_leakage.yaml | 0.0041 | 0.00409 | 0.00409 | 0.000231 | 3.11e-05 |
 | magnetics/transformer_step_up.yaml | 4.64e-06 | 4.64e-06 | 4.64e-06 | 0 | 5.1e-06 |
 | motors/motor_dc_brush_step_load.yaml | 0.000289 | 4.53e-07 | 4.53e-07 | 6.06e-06 | 3.62e-07 |
@@ -190,22 +190,22 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | motors/motor_pmsm_dq_open_loop.yaml | 0.000177 | 4.8e-07 | 4.8e-07 | 6.51e-06 | 4.45e-07 |
 | resonance/bode_rlc_low_pass.yaml | 0 | 0 | 0 | 0 | 0 |
 | resonance/driven_lc_series_resonance.yaml | 0.000771 | 0.000771 | 0.000771 | 0.000217 | 2.13e-06 |
-| resonance/lc_resonant_tank.yaml | 0.00585 | 0.000312 | 0.000312 | 5.29e-05 | 4.29e-06 |
+| resonance/lc_resonant_tank.yaml | 0.00585 | 0.000312 | 0.000317 | 5.29e-05 | 4.29e-06 |
 | resonance/ll04_rlc_underdamped.yaml | 0.00592 | 0.00592 | 0.00592 | 2.99e-05 | 7.34e-07 |
 | resonance/rl_high_pass_sine.yaml | 0.000735 | 0.000736 | 0.000736 | 7.56e-05 | 7.54e-06 |
-| resonance/rlc_overdamped_step.yaml | 0.00179 | 1.12e-05 | 1.12e-05 | 5.77e-06 | 5.58e-07 |
-| resonance/rlc_parallel_step.yaml | 0.00778 | 0.000404 | 0.000404 | 1.61e-05 | 1.02e-05 |
-| resonance/rlc_step.yaml | 0.00043 | 9.23e-07 | 9.23e-07 | 1.31e-05 | 1.94e-07 |
+| resonance/rlc_overdamped_step.yaml | 0.00179 | 1.12e-05 | 1.14e-05 | 5.77e-06 | 5.58e-07 |
+| resonance/rlc_parallel_step.yaml | 0.00778 | 0.000404 | 0.000405 | 1.61e-05 | 1.02e-05 |
+| resonance/rlc_step.yaml | 0.00043 | 9.23e-07 | 1.09e-06 | 1.31e-05 | 1.94e-07 |
 | stress/high_q_rlc_ringdown.yaml | 0.0229 | 0.0149 | 0.0149 | 0.00566 | 5.58e-05 |
 | stress/periodic_rc_pwm.yaml | 0.0119 | 0.00378 | 0.000284 | 2.03e-07 | 4.39e-07 |
 | stress/stiff_rc_high_freq_switching.yaml | 0.00267 | 2.03e-05 | 2.03e-05 | 1.43e-05 | 1.1e-05 |
 | stress/stiff_rlc.yaml | 3.97e-09 | 3.72e-09 | 3.72e-09 | 0 | 3.56e-09 |
-| stress/stiff_two_timescale_rc.yaml | 7.85e-05 | 3.31e-06 | 3.31e-06 | 7.81e-07 | 4.64e-07 |
+| stress/stiff_two_timescale_rc.yaml | 7.85e-05 | 3.31e-06 | 4.73e-07 | 7.81e-07 | 4.64e-07 |
 | switching/basic/chopper_with_rc_snubber.yaml | 0.0188 | 0.000162 | 0.000162 | 3.75e-05 | 2.93e-05 |
 | switching/basic/mosfet_nmos_dc.yaml | 3.55e-15 | 0 | 0 | 0 | refused |
 | switching/basic/pwm_voltage_rc.yaml | 0.000883 | 7.52e-09 | 7.52e-09 | 9.15e-09 | 1.15e-07 |
 | switching/basic/pwm_voltage_rl_filter.yaml | 0.00429 | 6.93e-06 | 6.93e-06 | 6.53e-05 | 2.26e-06 |
-| switching/basic/snubber_rc.yaml | 0.000561 | 0.000561 | 0.000561 | 1.65e-07 | 1.73e-07 |
+| switching/basic/snubber_rc.yaml | 0.000561 | 0.000561 | 0.00028 | 1.65e-07 | 1.73e-07 |
 | switching/basic/vcswitch_resistor.yaml | 0.0332 | 0.005 | 0.0332 | 0 | 3.16e-06 |
 | switching/boost/boost_classic.yaml | 0.000313 | 5.89e-07 | 3.94e-07 | 9.52e-06 | 6.93e-07 |
 | switching/boost/boost_pfc_open_loop.yaml | 0.0304 | 0.0191 | 1.05e-05 | 1.7e-07 | 4.39e-07 |
@@ -223,7 +223,7 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | switching/buck/buck_with_current_sense.yaml | 0.00131 | 1.05e-06 | 1.05e-06 | 3.15e-06 | 1.33e-06 |
 | switching/buck/cascaded_buck_buck.yaml | 0.00126 | 1.16e-06 | 1.16e-06 | 1.42e-05 | 1.46e-06 |
 | switching/buck/high_freq_gan_buck.yaml | 0.00103 | 6.2e-06 | 6.2e-06 | 8.56e-05 | 5.1e-06 |
-| switching/buck/ll06_buck_vcswitch.yaml | 0.0781 | 0.0792 | 0.0434 | 7.94e-05 | 0.000171 |
+| switching/buck/ll06_buck_vcswitch.yaml | 0.0781 | 0.0792 | 0.043 | 7.94e-05 | 0.000171 |
 | switching/buck/ll08_buck_mosfet.yaml | 0.227 | 0.0656 | 0.0652 | 0.000102 | refused |
 | switching/buck/sync_buck_500khz.yaml | 0.00167 | 3.77e-06 | 3.77e-06 | 1.71e-05 | 1.98e-06 |
 | switching/buck/synchronous_buck.yaml | 0.00132 | 1.05e-06 | 1.05e-06 | 3.15e-06 | 1.35e-06 |
@@ -259,7 +259,7 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | thermal/long_run_drift_buck.yaml | 0.000603 | 1.12e-05 | 1.12e-05 | 2.58e-06 | 1.07e-05 |
 | three_phase/interleaved_buck_3ph.yaml | 0.00217 | 0.00245 | 1.72e-06 | 6.53e-08 | 2e-07 |
 | three_phase/three_phase_balanced_rl_load.yaml | 1.82e-06 | 1.83e-06 | 1.83e-06 | 4.22e-05 | 6.01e-07 |
-| three_phase/three_phase_diode_rectifier.yaml | 1.51 | 0.00765 | 0.00921 | 5.51e-05 | 0.00034 |
+| three_phase/three_phase_diode_rectifier.yaml | 1.51 | 0.00765 | 0.0006 | 5.51e-05 | 0.00034 |
 
 ## Analytic set (27 cases; agree = within the frozen ceiling, 1e-3 when none)
 
@@ -283,7 +283,7 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | sine_rc | 9.65e-07 | 9.65e-07 | 9.65e-07 | 5.85e-06 | 6.68e-15 |
 | sine_rl | 9.65e-07 | 9.65e-07 | 9.65e-07 | 6.3e-06 | 6.74e-15 |
 | wheatstone | 0 | 0 | 0 | 0 | 8.88e-17 |
-| pulse_rc | 3.25e-06 | 3.25e-06 | 3.25e-06 | 1.01e-06 | 7.51e-14 |
+| pulse_rc | 3.25e-06 | 3.25e-06 | 1.94e-06 | 1.01e-06 | 7.51e-14 |
 | coupled_k099 | 0.000765 | 8.27e-06 | 8.27e-06 | 8.13e-07 | 1.04e-14 |
 | ideal_transformer | 0 | 0 | 0 | 0 | 3.37e-17 |
 | vcvs_gain2 | 0 | 0 | 0 | 0 | 0 |

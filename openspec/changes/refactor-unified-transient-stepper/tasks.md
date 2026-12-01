@@ -11,7 +11,7 @@ times, states, mode record and `n_accept` / `n_reject` / `n_solves` /
 at equal times or time-weighted measures, never sample means.
 
 ## 0. Preconditions and baseline
-- [ ] 0.1 Merged: `restore-reference-benchmark-harness`, `add-engine-conformance-matrix`, `add-unified-device-interface` sections 1–3, `add-unified-event-queue` sections 2, 5 and 8
+- [ ] 0.1 (not doing: a precondition; every slice ran on the integration tree against a recorded base instead, DECISIONS 37) Merged: `restore-reference-benchmark-harness`, `add-engine-conformance-matrix`, `add-unified-device-interface` sections 1–3, `add-unified-event-queue` sections 2, 5 and 8
   - Open: `add-unified-event-queue` sections 5 and 8 are open (2 done); the harness change is 23/33. The slices ran on the integration tree instead
 - [x] 0.2 Record on `main`: goldens; TR-BDF2 step sequences of the harness; counter gate values; ns/step for audit rows 1–3 and 5–9; extension build time
   - Recorded at each slice's base commit on the integration tree instead (DECISIONS 2, 21); groups 1–3: `400011ee`, every compare suite, instructions per step (not ns/step), peak RSS of one `bindings.cpp` compile 3.76 GB / 60 s (not the whole build time)
@@ -28,7 +28,7 @@ at equal times or time-weighted measures, never sample means.
 ## 2. Extract the single solve point
 - [x] 2.1 `solver/step/stepper_core.hpp`: `StageSpec`, `StepperCore::solve_stage` (step context, history right-hand side, sources, linear or Newton dispatch)
   - Done as a free function (DECISIONS 22): `step::solve_stage` / `step::dispatch_solve` in `solver/step/stepper_core.hpp`; the history right-hand side and the sources stay the engines' (DECISIONS 7); byte-identical on every compare suite, cost within gate (DECISIONS 22a)
-- [ ] 2.2 TR-BDF2: `trap_solve`, `probe_solve`, the stage solves and the settle call `solve_stage`; fixed engine: `run_event_iteration`, the retry sub-steps and the sub-step correction call it
+- [ ] 2.2 (not doing: DECISIONS 22 / 22a — TR-BDF2's stage, record and ESDIRK solves call `dispatch_solve` with the context set at the stage start; the fixed engine's event-iteration solve is written out because its dispatch lambda (`solve_point`, over `mode_solve` and `dispatch_solve`) cost +0.8 … +1.1 % instructions per step; every direct call is tagged and checked by `test_single_solve_point.py`) TR-BDF2: `trap_solve`, `probe_solve`, the stage solves and the settle call `solve_stage`; fixed engine: `run_event_iteration`, the retry sub-steps and the sub-step correction call it
   - Partial: TR-BDF2 `trap_solve` → `solve_stage`, `solve_dispatch` → `dispatch_solve`; the stage solves keep setting their context at the stage start. Fixed engine: the event iteration's solve is written out (one Newton call, the inline linear branch), not `solve_stage` — a dispatch lambda cost +0.8 … +1.1 % instructions per step (DECISIONS 22a)
 - [x] 2.3 Test: a grep-based check that neither driver calls `cache.solve`, `cache.solve_at` or the Newton solver except through `solve_stage`
   - `python/tests/test_single_solve_point.py`: every direct call is tagged `solve-point` / `factor-reuse` / `solve-exempt` (DECISIONS 22)
@@ -98,13 +98,19 @@ at equal times or time-weighted measures, never sample means.
   - Cost gate closed (DECISIONS 18): the skeleton body is built outside the out-of-line driver and holds the loop's own phase callables (`step::IndexPhaseBody`); the clock counts the run's own step (`FixedClock::k0`). Deleting the legacy drivers alone did NOT close it (buck +1.6 %). New default vs 67fef260 on two builds per side: see DECISIONS 18 for the table; the skeleton driver costs nothing over the legacy loop inside one build. Owed before deletion (task 13): CI compile of the inline macros on GCC, Clang + libc++, MSVC
 - [ ] 8.4 Oracle: goldens bit-identical; counter gate equal; ns/step rows 1–3 not above 0.2; build time within +10 %
   - Open: goldens and counters byte-identical (DECISIONS 18, 20); cost measured as instructions per step (≤ 0.5 %), not ns/step; build time not measured
-- [ ] 8.5 Docs: `docs/mental-model.md`, `docs/solvers.md`, `AI_GUIDE.md` engine section, CHANGELOG
+  - partial (sweep 3): missing only the build time (+10 % budget); ns/step is replaced by instructions per accepted step by DECISIONS 26
+  - 2026-11-30 (closures line): build time still not measured: a +10 % wall-clock budget cannot be resolved on the shared machine with four lines building (the reason the owner struck device-interface 0.2); needs a quiet machine, or the owner's strike
+- [ ] 8.5 (not doing: the remainder — `docs/mental-model.md` and the AI guide's engine section; the refactor changed nothing a user sees; `docs/solvers.md` and the CHANGELOG are done, DECISIONS 37) Docs: `docs/mental-model.md`, `docs/solvers.md`, `AI_GUIDE.md` engine section, CHANGELOG
   - Open: docs not written
+  - partial (sweep 3): `docs/solvers.md` "For developers: where the stepper lives" and the CHANGELOG entry exist (task 6.6); `docs/mental-model.md` and the AI guide's engine section are not updated (the change moved no user-visible behaviour)
 
 ## 9. Features on the LTE controller
 - [ ] 9.1 One PR each: `start_from_dc_op`, `strict_event_iterations`, inductor guards, `on_cache`, C blocks; each with a cross-engine agreement test at equal times
+  - partial (sweep 3): C blocks run on trbdf2 (`kRunOptionTable` `c_blocks` = pwl | trbdf2, `sim/options.hpp:199`; `test_c_block_engines.py::test_c_block_on_trbdf2_agrees_with_the_fixed_engine`); `start_from_dc_op`, `strict_event_iterations`, the two inductor guards and `on_cache` are still pwl-only and refused on trbdf2 (`sim/options.hpp:100-158`; `test_engine_conformance.py::test_fixed_step_feature_refused_by_name` covers all but `strict_event_iterations`)
 - [ ] 9.2 Structural refusals (`max_dt_halvings`, sub-step correction, observer without a cadence) raise `UnsupportedError` with the reason stated in the design
+  - partial (sweep 3): all three raise `UnsupportedError` on trbdf2 (`test_engine_conformance.py::test_fixed_step_feature_refused_by_name`; the cadence-less observer in `_trbdf2_blockers`), but with the option table's reasons ("re-solves at sub-dt against a full-dt companion", "the fixed-step commutation split", "a step_observer with no cadence …"), not D5's ("the LTE controller already retries with a smaller step", "events are localised", "no grid to ride")
 - [ ] 9.3 Recorder features on the LTE controller when `add-probes-and-recorders` has defined them
+  - partial (sweep 3): `store_every` is honoured on trbdf2 (`sim/options.hpp:119`); `progress` (pwl | exact) and `live_stream` (pwl) are refused on trbdf2
 - [ ] 9.4 Oracle: matrix updated cell by cell; no cell silent
 - [ ] 9.5 Docs: `docs/known-limitations.md`, the feature table in `AI_GUIDE.md`
 
@@ -116,7 +122,8 @@ at equal times or time-weighted measures, never sample means.
 ## 11. Retire the dead integrators
 - [ ] 11.1 Move the tests of the V0 overload to the stepper; delete `run_transient.hpp:179-265`
 - [ ] 11.2 Deprecate `core/include/pulsim/integrators/`, `dopri5_solve`, `radau_iia3_solve`, `python/pulsim/integrators.py`, `python/pulsim/adaptive.py` (warning for one release), then delete (**BREAKING**)
-- [ ] 11.3 Remove the four recorded-only fields' consumers (`__init__.py:2391-2415`)
+- [ ] 11.3 (not doing: the four recorded-only fields are named nowhere and the line reference is stale, DECISIONS 37) Remove the four recorded-only fields' consumers (`__init__.py:2391-2415`)
+  - For the owner (sweep 3): neither proposal nor design names the four fields and the line reference is stale (`__init__.py` has moved by thousands of lines); the task cannot be checked as written
 - [ ] 11.4 Oracle: suite; stub check; docs build
 - [ ] 11.5 Docs: `docs/solvers.md` (remove the Python RK section), CHANGELOG migration note
 
@@ -138,17 +145,23 @@ at equal times or time-weighted measures, never sample means.
   - Slice 3d (DECISIONS 20): byte-identical to the PR head on goldens (with counters), stateful, engines, step sequences, the static path and the reference set; full pytest, `-m reference`; full ctest not run on this tip (integration tree)
 - [ ] 13.3 Final measurement table: lines of transient driver code before and after, ns/step rows 1–3 and 5–9, build time; update `openspec/CORE_ROADMAP.md`
   - Open: function sizes before / after in DECISIONS 20; file lines `run_transient.hpp` 3609 → 3573, `trbdf2_transient.hpp` 4061 → 4032 (the phases stay: only the second driver went); ns/step rows, build time and `openspec/CORE_ROADMAP.md` not done
+  - 2026-11-30 (closures line): not done; the build-time and ns/step rows need a quiet machine (see 8.4), and the roadmap update follows them
 
 <!-- Re-centred scope, 2026-11-13: groups 14–17 are appended; groups 1–13 are unchanged. -->
 
 ## 14. Event-driven outer loop (re-centred scope, D8)
 - [ ] 14.1 Outer loop over queue events with `seg.advance(x, t, t_next, watch)`; the D4 step loop becomes the implicit segment's inner loop; `process_instant` moves to the outer loop
   - partial (2026-11-29, DECISIONS 33): slices S1, S4 and S7 built (DECISIONS 29, 30, 32). Of the tasks listed as waiting on 14.1 only event-queue 10.1 (done, S7) and exact 9.1 depend on it. What remains of 14.1: (1) the end-of-landing instant slot (DECISIONS 31, designed, not built); (2) a `Segment` concept (`advance(x, t, t_next, watch) -> t_hit`) with the exact scheduler loop under `run_segments` (S6; waits on `dsed/scheduler*.hpp` ownership), for exact 9.1; (3) TR-BDF2 as an advanceable segment, for exact 14.x (after exact 11.x). S2, S3 as planned and S5a–d serve no waiting task and are not scheduled. State before this pass: `step::run_segments` (`solver/step/outer_loop.hpp`) drives TR-BDF2 and owns its tick / monitor instant, and drives pwl (both paths) when the run has ticks, owning its tick instant. Missing: TR-BDF2 gate edges, source breakpoints (S2 stopped: the restart runs before `on_step` / `poll`, DECISIONS 30), the step-boundary settle and the diode landing still processed inside the landing attempt; pwl's event split still inside the grid step; the exact engine not on the outer loop; no `seg.advance` / `watch` interface yet
+  - 2026-11-30 (DECISIONS 35): (1) the end-of-landing instant slot is built on TR-BDF2 (both integrators): `run_segments(…, end_instant)` runs `tb_instant` (the commit's former tail, verbatim) between `commit` and `on_step`; identity and cost in DECISIONS 35's gate file. Still open: (2) the `Segment` concept with the exact loop (S6), (3) TR-BDF2 as an advanceable segment; pwl's twin of the slot waits for S5
 - [ ] 14.2 Oracle: with the legacy policies selected, the fixed engine stays bit-identical and the variable-step engine step-identical on the harness (the D7 proofs re-run)
 
 ## 15. Shared services (D10; needs `add-complementarity-mode-selection` group 6 and `add-branch-form-ideal-switch` group 5)
 - [ ] 15.1 `ModeSelector` and `ReinitService` called once per event instant by every strategy; `modes.settle` kept as the legacy policy
+  - partial (2026-11-30, DECISIONS 36): TR-BDF2's gate-edge landing selection now runs in the end slot (`tb_instant`); the other four TR-BDF2 sites, pwl's event iteration and the exact scheduler keep their own; one selection per instant moves rows (not an identity slice); design option (B) recommended, not built
+  - 2026-11-30 (DECISIONS 38): measured on TR-BDF2 — under 'lcp' two LCPs at one instant disagree (boost t = 0, `bridge1_vf07`); an instant record under 'lcp' removed them but tripped the chatter guard (5 tests failed): the first LCP is posed at a tie the step then resolves. Needs a derivative-level pose first; not landed
+  - partial (2026-11-30, DECISIONS 39): TR-BDF2 under 'lcp' selects once per instant (a tie posed on the next step, the landing at the instant's resolution, later sites at the same t and mask reuse the answer; no two-selection instant in the survey). Missing: the default path on TR-BDF2 (still two or three agreeing cascades at some instants), pwl (end slot S5), the exact scheduler, `ReinitService` (15.2)
 - [ ] 15.2 `RestartPolicy::Sdirk22x3` (three consecutive Alexander SDIRK(2,2) steps, `factor_dt = 2γh`); `Cda` kept only as a legacy policy
+  - not started (2026-11-30, DECISIONS 36 (d)): the fixed engine's restart rule is another line's code; number change at the flip
 - [ ] 15.3 Tests: the DCM buck, boost and bridges give the same mode sequence on the three strategies; the interrupted-inductor and capacitor-loop records are identical on the three strategies within 1e-9 relative
 
 ## 16. Strategy selectors (D11)

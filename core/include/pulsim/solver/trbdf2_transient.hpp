@@ -197,6 +197,11 @@ struct TrBdf2Options {
     /// With observer_origins: each source's first unfired index from the
     /// snapshot (`tick_next_k`), empty = recompute from t_start.
     std::vector<std::uint64_t> observer_next_k;
+    /// Output samples to land on (add-probes-and-recorders 8.2, a recorder's
+    /// `Times` with land = true), strictly increasing: each one inside the
+    /// run ends a step (the tick landing rule), with no restart and no
+    /// gate re-sample, so the state there is solved, not interpolated.
+    std::vector<Real> output_land_times;
     /// Newton settings, used only when the circuit has nonlinear
     /// devices. Same knobs and defaults as the fixed engine. The
     /// tolerances are absolute; loosening them is not a fix for an
@@ -1278,7 +1283,7 @@ inline SimulationResult run_transient_trbdf2(
     events::PassivityClass mode_passivity;
     std::vector<std::string> mode_diode_names, mode_device_names;
     ModeReport mode_rep;
-    Vector mode_bx, mode_xj, mode_u, mode_xq;
+    Vector mode_bx, mode_bn, mode_xj, mode_u, mode_xq;
     DenseMatrix mode_Z;
     std::vector<char> mode_prev_on, mode_coords, mode_settled;
     if (opts.mode_selection < 0 || opts.mode_selection > 2) {
@@ -1400,6 +1405,11 @@ inline SimulationResult run_transient_trbdf2(
     // solve of the final bits); `h_site`: the step the next site is away.
     // Returns true when 'lcp' re-probed (x_trial / m_site: its mode; the
     // caller takes x_sig from it); `settled` is then true.
+    // 'lcp': the instant of the last selection and its mask (event-queue
+    // 11.1: an instant is selected once; a later site at the same t under
+    // the same mask keeps that answer, counted in cached_sites)
+    Real sel_t = std::numeric_limits<Real>::quiet_NaN();
+    SwitchStateMask sel_mask;
     auto mode_site = [&](Real t0, Real t_gates, const std::vector<bool>& bits0,
                          bool& settled, Real h_site, SwitchStateMask& m_site,
                          Size flips) -> bool {
@@ -1423,6 +1433,10 @@ inline SimulationResult run_transient_trbdf2(
         };
         if (!last_probe_ok) return false;   // every cascade's require_probe threw first
         ++mode_rep.sites_restart;
+        if (t0 == sel_t && m_site == sel_mask && opts.mode_selection == 2) {
+            ++mode_rep.cached_sites;
+            return false;   // as a quiet site: the cascade's probe of that mode
+        }
         const Real dt_site = last_probe_dt;
         mode_bx = b_stage;      // the last probe's b_extra (mode-independent)
         const auto bits_now = diodes.snapshot_on_bits();
@@ -1430,16 +1444,25 @@ inline SimulationResult run_transient_trbdf2(
         if (opts.mode_selection == 2 && settled &&
             mode_quiet(x_trial, mode_mask_at(m_site, mode_settled), dt_site, h_site, x)) {
             ++mode_rep.quiet_sites;
+            sel_t = t0;
+            sel_mask = m_site;
             return false;
         }
         mode_prev_on.assign(bits0.begin(), bits0.end());
         events::ModeSelection sel;
+        // 'lcp': a tie is re-posed on the next step h_site (stepper DECISIONS 39)
+        const bool next_pose = opts.mode_selection == 2 && h_site > dt_site;
+        if (next_pose) {
+            history.compute_b_extra(h_site, mode_bn);
+            accumulate_sources(t0 + h_site, b_src);
+            mode_bn += b_src;
+        }
         auto pose = [&] {
             return pwl::select_site(
                 mode_selector, *mode_ports, cache, diodes,
                 [&](const std::vector<char>& on) { return mode_mask_at(m_site, on); },
                 mode_prev_on, x, dt_site, h_site, mode_bx, mode_Z, mode_u, mode_xj,
-                mode_coords);
+                mode_coords, nullptr, next_pose ? &mode_bn : nullptr);
         };
         if (opts.mode_selection == 1) {
             try {
@@ -1488,6 +1511,8 @@ inline SimulationResult run_transient_trbdf2(
             ++mode_rep.errors;
             mode_rep.last_error = e.what();
             settled = settle_by_sign();
+            sel_t = t0;
+            sel_mask = m_site;
             return true;
         }
         mode_note(sel);
@@ -1516,6 +1541,8 @@ inline SimulationResult run_transient_trbdf2(
             // probe's femtoseconds): settle from it, every flip counted.
             settled = settle_by_sign();
         }
+        sel_t = t0;
+        sel_mask = m_site;
         return true;   // x_trial: the probe of the selected mode
     };
 
@@ -1826,6 +1853,16 @@ inline SimulationResult run_transient_trbdf2(
     // h_min: a tick the previous run left out at its t_end (fire_due_ticks
     // stops at t_end - h_min) is a resumed run's first
     queue.start(opts.t_start, opts.t_end, h_min);
+    std::size_t out_k = 0;   // the next output landing (opts.output_land_times)
+    const bool has_out_samples = !opts.output_land_times.empty();
+    // The earlier of the next output sample after t_now and a tick that is
+    // still ahead (a tick at or before t_now cannot land).
+    auto next_out_sample = [&](Real t_now, Real t_tick) PULSIM_STEP_DRIVER {
+        const auto& ot = opts.output_land_times;
+        while (out_k < ot.size() && !(ot[out_k] > t_now + Real{0.5} * h_min)) ++out_k;
+        const Real t_out = out_k < ot.size() ? ot[out_k] : std::numeric_limits<Real>::infinity();
+        return t_tick > t_now && !(t_out < t_tick) ? t_tick : t_out;
+    };
     TrBdf2Stats local_stats;
     TrBdf2Stats& st = stats_out ? *stats_out : local_stats;
     const pwl::CacheMetrics cache_m0 = cache.metrics();
@@ -3407,8 +3444,12 @@ inline SimulationResult run_transient_trbdf2(
                 t_land = at - t < h_min ? std::numeric_limits<Real>::quiet_NaN() : at;
                 return true;
             };
-            const Real t_next_tick =
-                queue.next_of(events::Kind::ControlTick);
+            // The next instant that ends the step only: a control tick or an
+            // output sample to land on (8.2), whichever is first. Merged into
+            // one value so a run without output samples pays one flag test
+            // (a second `lands` site here cost +0.26 % per step on every run).
+            Real t_next_tick = queue.next_of(events::Kind::ControlTick);
+            if (has_out_samples) [[unlikely]] t_next_tick = next_out_sample(t, t_next_tick);
             lands(t_next_tick);
             // ---- source-breakpoint landing ----
             landed_on_bp = false;
@@ -4367,6 +4408,8 @@ inline SimulationResult run_transient_trbdf2(
                             const std::vector<bool> bits0 =
                                 diodes.snapshot_on_bits();
                             const Vector x_sig0 = x_sig;
+                            // 'lcp': the instant's gates, as the step-boundary site's
+                            const Real t_sel_g = opts.mode_selection == 2 ? t + Real{0.5} * h_min : t;
                             bool settled = false;
                             Size flips = 0;
                             for (const Real h_first : {h_probe_floor, dt_floor}) {
@@ -4375,7 +4418,7 @@ inline SimulationResult run_transient_trbdf2(
                                 if (opts.mode_selection == 2 && h_first != dt_floor) continue;
                                 const auto sr = events::settle(opts.max_event_iterations, [&](Size it2) {
                                     // Probe, not a committed step.
-                                    gates_decided = mask_at(t);
+                                    gates_decided = mask_at(t_sel_g);
                                     require_probe(
                                         probe_solve(gates_decided, t,
                                                     it2 == 0 ? h_first
@@ -4393,7 +4436,7 @@ inline SimulationResult run_transient_trbdf2(
                                     break;
                                 }
                             }
-                            if (mode_site(t, t, bits0, settled, h,
+                            if (mode_site(t, t_sel_g, bits0, settled, h,
                                           gates_decided, flips)) {
                                 x_sig = x_trial;
                             }
@@ -4821,11 +4864,18 @@ inline SimulationResult run_transient_trbdf2(
                     // Zero-time cascade at t (fixed point over the
                     // remaining diodes, tiny-dt trap pins state).
                     if (flipped) {
-                        const Real h_zero =
-                            std::max(h_probe_floor,
-                                      dt_land * Real{1e-6});
+                        // 'lcp': the instant's gates, as the step-boundary site's
+                        const Real t_sel_g = opts.mode_selection == 2 ? t + Real{0.5} * h_min : t;
+                        // 'lcp': probed at the instant's resolution, as the diode
+                        // event's site (a crossing within dt_floor of t is carried
+                        // as at t): a landing short of its crossing by less read
+                        // the old mode and the next step found the crossing again
+                        // at the same t (stepper DECISIONS 39)
+                        const Real h_zero = std::max(
+                            std::max(h_probe_floor, dt_land * Real{1e-6}),
+                            opts.mode_selection == 2 ? std::max(h_min, h * Real{1e-4}) : Real{0});
                         const auto sr = events::settle(opts.max_event_iterations, [&](Size) {
-                            gates_decided = mask_at(t);
+                            gates_decided = mask_at(t_sel_g);
                             require_probe(
                                 probe_solve(gates_decided, t, h_zero,
                                             x_trial),
@@ -4836,7 +4886,7 @@ inline SimulationResult run_transient_trbdf2(
                             return flipped2 ? events::Round::Flipped : events::Round::Settled;
                         });
                         bool settled = sr.settled;
-                        if (mode_site(t, t, bits_land, settled, h,
+                        if (mode_site(t, t_sel_g, bits_land, settled, h,
                                       gates_decided, flips_of(sr) + land_flips)) {
                             x_sig = x_trial;
                         }
@@ -5068,6 +5118,16 @@ inline SimulationResult run_transient_trbdf2(
                         ? std::min(st.h_post_event_min, h) : h;
                     post_event_pending = false;
                 }
+            }
+        };
+        // The end-of-landing instant (task 14.1, DECISIONS 31): the outer loop
+        // runs it after every accepted attempt's commit, before on_step — the
+        // program point where it ended tb_commit. The post-edge memory, the
+        // gate edge's tick / settle / committed restart, the next proposal and
+        // the source breakpoint's restart; a diode landing (after_solve
+        // committed it) has none.
+        auto tb_instant = [&]<bool kE = false>() PULSIM_STEP_PHASE {
+            if (!commutated) {
                 if (pending_gate_slot >= 0
                     && (landed_on_edge || !opts.refresh_after_event)) {
                     // The h that survived right after this gate
@@ -5256,15 +5316,19 @@ inline SimulationResult run_transient_trbdf2(
                 auto ed_commit_p = [&]() PULSIM_STEP_PHASE {
                     tb_commit.template operator()<true>();
                 };
+                auto ed_instant_p = [&]() PULSIM_STEP_PHASE {
+                    tb_instant.template operator()<true>();
+                };
                 auto ebody = step::phase_body(tb_poll, tw_begin, tb_clamp, ed_take_p,
                                               ed_error_p, ed_after_p, ed_commit_p, tw_on_step);
                 (void)step::run_segments<step::Esdirk43>(clock, ebody, seg_at_instant,
-                                                         seg_arm);
+                                                         seg_arm, ed_instant_p);
                 return;
             }
             auto body = step::phase_body(tb_poll, tw_begin, tb_clamp, tb_take, tb_error,
                                          tb_after, tb_commit, tw_on_step);
-            (void)step::run_segments<step::TrBdf2>(clock, body, seg_at_instant, seg_arm);
+            (void)step::run_segments<step::TrBdf2>(clock, body, seg_at_instant, seg_arm,
+                                                   tb_instant);
         };
         run_twin();
         if (sens.on()) sens.finish(t, x);

@@ -5,13 +5,13 @@
 # Topology (single-switch flyback):
 #
 #     Primary:    Vin ──[Lp]── sw ──[Q]── gnd
-#     Secondary:  Ls in parallel with D (test netlist), feeding Cout ‖ Rload
-#                                       └──[Cout]── gnd
+#     Secondary:  gnd ──[Ls]── vsec ──[D]── vout ──┬──[Rload]── gnd
+#                                                  └──[Cout]── gnd
 #
-# Ls and D are drawn VERTICAL side-by-side so the vsec / vout nets each
-# become a single short horizontal wire across the tops/bottoms of the
-# two devices — no wires crossing through the body of either. The
-# transformer-coupling glyph (||) lands between Lp and Ls.
+# Ls is vertical (return at the ground rail), D horizontal above it from
+# the winding's top to the output. The transformer-coupling glyph (||)
+# lands between Lp and Ls. Which pin faces which way follows the netlist
+# (template_instantiator._orient_two_terminal).
 
 name: flyback
 quality: polished
@@ -37,8 +37,8 @@ slots:
     rotation: 0
   rectifier_diode:
     x: 0.70
-    y: 0.30
-    rotation: 0       # vertical, anode (top) at vsec, cathode (bottom) at vout
+    y: 0.12
+    rotation: 90      # horizontal, from the winding's top (vsec) to vout
   output_capacitor:
     x: 0.85
     y: 0.50

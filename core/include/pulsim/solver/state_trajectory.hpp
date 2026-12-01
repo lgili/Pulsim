@@ -40,6 +40,7 @@
 #include "pulsim/numeric/dense.hpp"
 #include "pulsim/numeric/types.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <format>
 #include <initializer_list>
@@ -124,6 +125,23 @@ public:
     void clear() noexcept {
         data_.clear();
         n_samples_ = 0;
+    }
+
+    /// Keep only the samples `rows` (strictly increasing, each < size()),
+    /// in place, and release the spare capacity (accepted-grid decimation).
+    void keep_rows(const std::vector<Size>& rows) {
+        const auto w = static_cast<std::size_t>(n_state_);
+        std::size_t out = 0;
+        for (const Size k : rows) {
+            if (k != out) {
+                std::copy_n(data_.begin() + static_cast<std::ptrdiff_t>(k * w), w,
+                            data_.begin() + static_cast<std::ptrdiff_t>(out * w));
+            }
+            ++out;
+        }
+        data_.resize(out * w);
+        data_.shrink_to_fit();
+        n_samples_ = rows.size();
     }
 
     /// Replace the trajectory with `samples` (all of which must

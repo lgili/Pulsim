@@ -171,4 +171,4 @@ add regression value, they're for measurement on demand.
 - NEW `core/tests/v2/benchmarks/test_main.cpp`
 - NEW `core/tests/v2/benchmarks/test_v1_vs_v2.cpp`
 - MODIFIED `core/CMakeLists.txt` (`pulsim_v2_benchmarks` target)
-- NEW `openspec/changes/pulsim-v2-benchmarks/`
+- NEW `openspec/changes/archive/2026-05-22-pulsim-v2-benchmarks/`

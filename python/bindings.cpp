@@ -47,7 +47,6 @@
 #include "pulsim/motors/mechanical.hpp"
 #include "pulsim/integrators/dormand_prince5.hpp"
 #include "pulsim/integrators/radau_iia3.hpp"
-#include "pulsim/magnetics/hysteretic_inductor.hpp"
 #include "pulsim/motors/motor_adapters.hpp"
 #include "pulsim/observers/sensorless.hpp"
 #include "pulsim/solver/bdf1.hpp"
@@ -1614,6 +1613,24 @@ void init_module(py::module_& m) {
               "Return the registered `{human_name: (kind, target)}` map\n"
               "for round-tripping through GUI file formats. `kind` is\n"
               "the string \"node\" or \"branch\".")
+        .def("_declare_probe",
+              [](builder::CircuitBuilder& self, std::string_view name) {
+                  try {
+                      return record::declare_probe(self, name);
+                  } catch (const record::ProbeNameError& e) {
+                      PyErr_SetObject(PyExc_LookupError, py::make_tuple(
+                          e.probe, e.part, e.token, e.valid, std::string(e.what())).ptr());
+                      throw py::error_already_set();
+                  }
+              },
+              py::arg("name"),
+              "builder.add_probe's kernel step: resolve `name` against the\n"
+              "circuit (LookupError((probe, part, token, valid, message))\n"
+              "when it does not) and declare it; returns the stored name.")
+        .def("probes",
+              [](const builder::CircuitBuilder& self) { return self.probes(); },
+              "The probes declared on this circuit (add_probe, YAML\n"
+              "`probes:`), in declaration order.")
         .def("initial_state",
               &builder::CircuitBuilder::initial_state,
               py::call_guard<py::gil_scoped_release>(),
@@ -3024,6 +3041,9 @@ void init_module(py::module_& m) {
               py::arg("graph"), py::arg("pool"),
               py::keep_alive<1, 2>(),
               py::keep_alive<1, 3>())
+        .def("enable_gauge_islands", &pwl::PwlStateSpaceCache::enable_gauge_islands,
+             "The exact engine's opt-in (add-complementarity-mode-selection D10): a mode "
+             "with a gauge island is pinned instead of refused.")
         .def("build",
               [](pwl::PwlStateSpaceCache& self, Real dt) {
                   self.build(dt);
@@ -3666,6 +3686,8 @@ void init_module(py::module_& m) {
                 d["stage2_retries"] = r.stage2_retries;
                 d["stage2_be_kept"] = r.stage2_be_kept;
                 d["stage2_retry_failures"] = r.stage2_retry_failures;
+                d["restart_monotone_pieces"] = r.restart_monotone_pieces;
+                d["restart_substeps"] = r.restart_substeps;
                 d["unlocated_gate_steps"] = r.unlocated_gate_steps;
                 d["split_event_overflows"] = r.split_event_overflows;
                 d["n_gate_events"] = r.n_gate_events;
@@ -3712,6 +3734,12 @@ void init_module(py::module_& m) {
         .def_property_readonly("states",
             [](py::object self) -> py::object {
                 const auto& r = self.cast<const SimulationResult&>();
+                if (!r.states_withheld.empty()) [[unlikely]] {
+                    throw UnsupportedError("", "what", "", "", std::format(
+                        "result.states: this run stored only the probe columns it selected "
+                        "({}); read them with result[probe], or run with what='all' "
+                        "(the default) to keep the state rows", r.states_withheld));
+                }
                 const auto& tr = r.states;
                 const auto rows = static_cast<py::ssize_t>(tr.rows());
                 const auto cols = static_cast<py::ssize_t>(tr.cols());
@@ -3742,6 +3770,12 @@ void init_module(py::module_& m) {
             "Estimated bytes held by the whole result: the "
             "contiguous sample buffer plus the parallel times and "
             "diagnostic vectors.")
+        .def("_withhold_states",
+            [](SimulationResult& r, std::string what) {
+                r.states = solver::StateTrajectory{};   // frees the buffer
+                r.states_withheld = std::move(what);
+            }, py::arg("what"),
+            "what=Probes: release the state rows; `states` then refuses naming `what`.")
         .def_property_readonly("states_bytes",
             [](const SimulationResult& r) { return r.states.bytes(); },
             "Bytes held by the contiguous sample buffer.")
@@ -7023,28 +7057,21 @@ void init_module(py::module_& m) {
 
         // ---- Magnetics (Phase 2.2 / C++ port) ----
         .def("add_hysteretic_inductor",
-            [](BlockChain& self,
-                Real Ms, Real a, Real alpha, Real c, Real k,
-                int N_turns, Real l_m, Real A_core,
-                Index inductor_branch_var_idx,
-                Index bemf_source_idx,
-                std::string M_channel,
-                std::string B_channel,
-                std::string H_channel,
-                std::string vm_channel) {
-                pulsim::magnetics::JilesAthertonParams params;
-                params.Ms = Ms;
-                params.a = a;
-                params.alpha = alpha;
-                params.c = c;
-                params.k = k;
-                pulsim::magnetics::add_hysteretic_inductor_to_chain(
-                    self, params, N_turns, l_m, A_core,
-                    inductor_branch_var_idx, bemf_source_idx,
-                    std::move(M_channel),
-                    std::move(B_channel),
-                    std::move(H_channel),
-                    std::move(vm_channel));
+            // REMOVED (Phase 4 C.4): the block drove a dummy source with the
+            // magnetisation EMF one step late, sign inverted and unstable for
+            // every shipped use. The signature stays so old calls get this
+            // refusal by name rather than an unknown-attribute error.
+            [](BlockChain&, Real, Real, Real, Real, Real, int, Real, Real,
+                Index, Index, std::string, std::string, std::string,
+                std::string) {
+                throw std::runtime_error(
+                    "add_hysteretic_inductor_to_chain: removed. The Jiles-Atherton "
+                    "hysteretic inductor is solved INSIDE the Newton loop now "
+                    "(CircuitBuilder::add_hysteretic_core_inductor; YAML type "
+                    "'hysteretic_inductor' with Ms/a/alpha/c/k on the device). This "
+                    "block injected the magnetisation EMF one step late with an "
+                    "inverted sign and was numerically unstable for any magnetising "
+                    "branch with q = L_M/(dt(R + 2L0/dt)) > 0.5.");
             },
             py::arg("Ms"), py::arg("a"), py::arg("alpha"),
             py::arg("c"), py::arg("k"),
@@ -7068,6 +7095,7 @@ void init_module(py::module_& m) {
                 Real Rs, Real Ls, Real K_sl, Real omega_lpf,
                 Real Kp_pll, Real Ki_pll, Real f_init_hz,
                 Real epsilon, Real low_speed_threshold,
+                bool compensate_lpf_lag,
                 std::string v_alpha_channel, std::string v_beta_channel,
                 std::string i_alpha_channel, std::string i_beta_channel,
                 std::string theta_hat_channel,
@@ -7082,6 +7110,7 @@ void init_module(py::module_& m) {
                 p.f_init_hz = f_init_hz;
                 p.epsilon = epsilon;
                 p.low_speed_threshold = low_speed_threshold;
+                p.compensate_lpf_lag = compensate_lpf_lag;
                 pulsim::observers::add_sliding_mode_observer_to_chain(
                     self, p,
                     std::move(v_alpha_channel),
@@ -7103,6 +7132,7 @@ void init_module(py::module_& m) {
             py::arg("f_init_hz") = Real{50.0},
             py::arg("epsilon") = Real{0.5},
             py::arg("low_speed_threshold") = Real{0.05},
+            py::arg("compensate_lpf_lag") = false,
             py::kw_only(),
             py::arg("v_alpha_channel"), py::arg("v_beta_channel"),
             py::arg("i_alpha_channel"), py::arg("i_beta_channel"),
@@ -7122,6 +7152,7 @@ void init_module(py::module_& m) {
                 Real voltage_model_hpf_omega,
                 Real Kp_mras, Real Ki_mras,
                 bool normalise_eps, Real eps_norm_floor,
+                bool filter_adaptive_model,
                 std::string v_alpha_channel, std::string v_beta_channel,
                 std::string i_alpha_channel, std::string i_beta_channel,
                 std::string omega_hat_channel,
@@ -7135,6 +7166,7 @@ void init_module(py::module_& m) {
                 p.Kp_mras = Kp_mras; p.Ki_mras = Ki_mras;
                 p.normalise_eps = normalise_eps;
                 p.eps_norm_floor = eps_norm_floor;
+                p.filter_adaptive_model = filter_adaptive_model;
                 pulsim::observers::add_flux_mras_observer_to_chain(
                     self, p,
                     std::move(v_alpha_channel),
@@ -7154,6 +7186,7 @@ void init_module(py::module_& m) {
             py::arg("Ki_mras") = Real{1e3},
             py::arg("normalise_eps") = true,
             py::arg("eps_norm_floor") = Real{1e-6},
+            py::arg("filter_adaptive_model") = false,
             py::kw_only(),
             py::arg("v_alpha_channel"), py::arg("v_beta_channel"),
             py::arg("i_alpha_channel"), py::arg("i_beta_channel"),

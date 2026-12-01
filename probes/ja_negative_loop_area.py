@@ -7,11 +7,11 @@ Reference (examples audit, 2026-11-13), J/m³ per cycle, 100 kHz, 400 steps
 per period, last of 5 periods (B closes to 1e-15 T):
   permalloy   H_pk 100 / 300 / 1000 A/m:  29.1 / -12.4 / -14.8
   ferrite_n87 H_pk 300 / 1000 / 3000 A/m: 42.8 / 28.8 / 13.9
-Owner: python/pulsim/hysteresis.py, JilesAthertonModel.update — the H-form
-irreversible slope (M_an − M)/(k·δ − α(M_an − M)) at line 336. Neither the
-δ_M guard (Jiles 1992) nor clamping that slope at ≥ 0 removes the negative
-permalloy area, so the sign flip of k·δ − α(M_an − M) is not the whole
-cause; not resolved."""
+RESOLVED 2026-11-30: JilesAthertonModel now uses the in-loop device's law
+(Jiles' guard + RK4 sub-steps of a/4, at least 8); the forward-Euler
+integration error was the rest of the cause. Now:
+  permalloy   33.7 / 38.8 / 39.8;  ferrite_n87 49.5 / 58.0 / 60.0
+(test_hysteresis_ja.py::test_closed_loop_area_is_positive_and_grows_with_drive)."""
 import numpy as np
 import pulsim as p
 f = 100e3

@@ -118,7 +118,7 @@ public:
 
     // -------------------------------------------------------------------------
     // Rank-1 / partial-refactor extension (Layer 4 V8 —
-    // openspec/changes/add-pwl-rank1-update). Subclasses that support an
+    // openspec/changes/archive/2026-05-24-add-pwl-rank1-update). Subclasses that support an
     // O(path) re-elimination on a small set of perturbed columns override
     // these; the default implementations announce "not supported" and let
     // the caller fall back to a full `factorize`.
@@ -236,7 +236,7 @@ public:
 using DirectSolver = DirectSolverT<Real>;
 
 // -----------------------------------------------------------------------------
-// Backend hint for the factory (Layer 4 V8 — openspec/changes/replace-klu-with-pulsim-sparse-lu).
+// Backend hint for the factory (Layer 4 V8 — openspec/changes/archive/2026-11-30-replace-klu-with-pulsim-sparse-lu).
 //
 // `Auto`   — `PulsimSparseLuSolver<Scalar>` (v1.3.0+ for Real; v1.4.0+ for
 //            std::complex<Real>).

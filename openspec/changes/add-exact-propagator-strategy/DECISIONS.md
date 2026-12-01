@@ -910,3 +910,32 @@ full pytest 5873 passed / 110 skipped / 9 xfailed; `-m reference` 383; reference
   implemented in this pass.
 - **Tasks 9.x / 14.1 notes corrected** to the stepper's DECISIONS 33: only
   9.1 and 14.x need stepper 14.1 (a `Segment` concept; TR-BDF2 advanceable).
+
+
+## Owner's decisions on the open boxes (the owner, 2026-11-30)
+1. **20.2, the `bdf2` half, not doing.** The `bdf2` scheduler is being
+   deprecated (12.1); a snapshot from it is not added. The `auto` half is
+   done (session 26).
+2. **12.2 not doing.** Design D13 (the cost-model scaling rule, calibrated
+   in 15.4) replaces the `n_state ≤ 64` placeholder measurement.
+3. **The `dt_max / 100` projection of fast modes stays documented
+   behaviour.** Without `output_rtol` the engine projects out, at an
+   event, every mode faster than `dt_max / 100`
+   (`docs/known-limitations.md`, `docs/solvers.md`); it is not changed in
+   this release.
+4. **Routing `auto` to the exact engine is a release-branch item** (a
+   default change; tasks 9.2's route part, 13.1, 13.3).
+
+## Task 1.5: conditioning census (2026-11-30, closures line)
+Probe `probes/census_1_5.py` (no engine code): every case of the analytic
+reference set (`benchmarks/analytic`) that runs on the exact engine, its
+masks' `kappa` (kappa2 of the eigenbasis in energy coordinates) and
+`norm_Ah` (||A*h||_1 at the run's step cap), and the D2 tier the kernel
+gave each mask. 16 cases, 22 masks: tier 1 = 22, tier 2 = 0, tier 3 = 0.
+kappa2 1.0 ... 2.53 (median 1.0; the largest, 2.53, two buck CCM
+masks); ||A*h||_1 0.008 ... 5e7 (one mask each of half-wave RL 1e7,
+hard-switched RC 1e7, buck CCM / DCM 5e7; tier 1 at kappa2 ~ 1 there). The cases with no exact-engine column
+(coupled inductors, ideal transformer, Shockley, IGBT, SCR, machines,
+...) are not in the census. So on this set the eigenbasis tier takes
+every mask; tier 2 (Pade) and tier 3 are reached only by the stress and
+unit cases (`core/tests/dsed/test_exact_lti.cpp`).

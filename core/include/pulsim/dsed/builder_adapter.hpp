@@ -44,6 +44,7 @@
 #include "pulsim/pwl/cache.hpp"
 #include "pulsim/pwl/device_pool.hpp"
 #include "pulsim/solver/step/source_accumulator.hpp"
+#include "pulsim/solver/step/stepper.hpp"
 #include "pulsim/solver/unsupported.hpp"
 #include "pulsim/sources/pulse_b_extra.hpp"
 #include "pulsim/sources/current_waveform_b_extra.hpp"
@@ -60,6 +61,7 @@
 #include <numbers>
 #include <functional>
 #include <limits>
+#include <map>
 #include <stdexcept>
 #include <cctype>
 #include <string>
@@ -135,6 +137,10 @@ public:
         DenseMatrix energy_weight;
         std::vector<std::string> constraint_devices;
         std::vector<std::string> state_labels;
+        // add-complementarity-mode-selection D10 (DECISIONS F14): the mode's
+        // gauge islands; the recovery map pins each at one node (v = 0),
+        // gauge_centre_ moves it to the centre of its OFF diodes' interval
+        std::vector<pwl::GaugeIsland> gauges;
     };
 
     /// One impulsive re-initialisation at a mode entry (dependent
@@ -170,6 +176,7 @@ public:
           has_dynamic_sources_{detect_dynamic_sources_()},
           has_sine_sources_{detect_sine_()} {
         collect_pwl_sources_();
+        cache_.enable_gauge_islands();
         // The LTI extraction drops Newton devices; refuse them here so
         // every caller (not only simulate()) gets the typed refusal.
         require_supported(graph, pool, pwl::Engine::Dsed, loss_port);
@@ -227,6 +234,7 @@ public:
         current_mask_ = m;
         current_mask_set_ = true;
         current_entry_ = nullptr;   // invalidate hot pointer
+        plain_entry_ = nullptr;
     }
 
     // ----- Diagnostics -------------------------------------------
@@ -276,8 +284,16 @@ public:
                                            Real t,
                                            const Vector& x,
                                            Real left_by = Real{0}) const {
-        ensure_current_resolved_();
-        const LTIEntry& e = *current_entry_;
+        // plain_entry_: the resolved entry of a mode without a gauge island, so the
+        // gauge test costs nothing beyond the resolution test it replaces
+        const LTIEntry* ep = plain_entry_;
+        if (ep == nullptr) [[unlikely]] {
+            ensure_current_resolved_();
+            // a node's potential may depend on the island's centre
+            if (!current_entry_->gauges.empty()) return gauge_pair_voltage_(from, to, t, x, left_by);
+            ep = current_entry_;
+        }
+        const LTIEntry& e = *ep;
         const Vector* b_extra =
             has_dynamic_sources_ ? &build_time_varying_b_extra_(t, left_by) : nullptr;
         auto node_v = [&](Index n) -> Real {
@@ -1246,15 +1262,39 @@ public:
     /// The full MNA vector (recover_full) written into `out`.
     void recover_full_into(Real t, const Vector& x,
                            Eigen::Ref<Vector> out, Real left_by = Real{0}) const {
-        ensure_current_resolved_();
-        const LTIEntry& e = *current_entry_;
-        out.noalias() = e.recover_from_state * x;
-        out += e.recover_const;
-        if (has_dynamic_sources_) {
-            out.noalias() += e.recover_from_b *
-                             build_time_varying_b_extra_(t, left_by);
+        const LTIEntry* ep = plain_entry_;
+        if (ep == nullptr) [[unlikely]] {
+            recover_full_into_slow_(t, x, out, left_by);
+            return;
+        }
+        recover_plain_into_(*ep, t, x, out, left_by);
+    }
+
+    /// `m` has a gauge island (D10, DECISIONS F14).
+    /// A query: a mask the structural pass refuses has none (the caller's own
+    /// path meets that refusal where it did before).
+    [[nodiscard]] bool mask_has_gauge(const MaskT& m) const {
+        try {
+            return !cache_.gauge_islands(m).empty();
+        } catch (const UnsupportedError&) {
+            return false;
         }
     }
+
+    /// The circuit can have a gauge island (a branch-form diode with g_off = 0).
+    [[nodiscard]] bool gauge_capable() const noexcept { return cache_.gauge_islands_enabled(); }
+
+    /// The current mode's gauge islands (empty: none). Readers of the recovery rows
+    /// (recover_from_state / recover_const) see the PINNED island: they test this.
+    [[nodiscard]] const std::vector<pwl::GaugeIsland>& current_gauges() const {
+        ensure_current_resolved_();
+        return current_entry_->gauges;
+    }
+
+    /// Mode string -> island node names, for every mode of the run that had
+    /// a gauge island (diagnostics['gauge_nodes']).
+    [[nodiscard]] const std::map<std::string, std::vector<std::string>>&
+    gauge_nodes() const noexcept { return gauge_nodes_; }
 
     /// One row per visited mask: the propagator tier, κ₂ and the
     /// reason for any tier other than 1 (D10).
@@ -1316,13 +1356,20 @@ public:
     /// what makes `result.v('sw_node')` — the most-probed waveform
     /// in power electronics — recoverable from a dsed run.
     [[nodiscard]] Vector recover_full(Real t, const Vector& x) const {
-        ensure_current_resolved_();
-        const LTIEntry& e = *current_entry_;
+        const LTIEntry* ep = plain_entry_;
+        bool gauge = false;
+        if (ep == nullptr) [[unlikely]] {
+            ensure_current_resolved_();
+            ep = current_entry_;
+            gauge = !ep->gauges.empty();
+        }
+        const LTIEntry& e = *ep;
         Vector full = e.recover_from_state * x + e.recover_const;
         if (has_dynamic_sources_) {
             full += e.recover_from_b *
                     build_time_varying_b_extra_(t);
         }
+        if (gauge) gauge_centre_(e, full);
         return full;
     }
 
@@ -1870,6 +1917,7 @@ public:
         if (has_dynamic_sources_) {
             xf += e.recover_from_b * build_time_varying_b_extra_(t);
         }
+        if (!e.gauges.empty()) refuse_gauge_port_(current_mask_);
         diode_port_problem_full(mask, t, xf, h, ports, Z, u);
     }
 
@@ -1887,6 +1935,7 @@ public:
         const MaskT& mask, Real t, const Vector& xf, Real h,
         const std::vector<std::pair<Index, Index>>& ports, DenseMatrix& Z,
         Vector& u) const {
+        if (!cache_.gauge_islands(mask).empty()) refuse_gauge_port_(mask);
         auto it = port_gb_.find(mask);
         if (it == port_gb_.end()) {
             sparse::Matrix G, C;
@@ -2159,6 +2208,52 @@ private:
     /// events/islands.hpp).
     mutable std::unordered_map<MaskT, std::vector<events::Island>> port_islands_;
 
+    void recover_plain_into_(const LTIEntry& e, Real t, const Vector& x,
+                             Eigen::Ref<Vector> out, Real left_by) const {
+        out.noalias() = e.recover_from_state * x;
+        out += e.recover_const;
+        if (has_dynamic_sources_) {
+            out.noalias() += e.recover_from_b *
+                             build_time_varying_b_extra_(t, left_by);
+        }
+    }
+
+    // unresolved, or a mode with a gauge island: resolve, recover, centre
+    PULSIM_STEP_DRIVER void recover_full_into_slow_(Real t, const Vector& x,
+                                                    Eigen::Ref<Vector> out, Real left_by) const {
+        ensure_current_resolved_();
+        recover_plain_into_(*current_entry_, t, x, out, left_by);
+        if (!current_entry_->gauges.empty()) gauge_centre_(*current_entry_, out);
+    }
+
+    // out of line: a circuit without an island keeps node_pair_voltage's own body
+    PULSIM_STEP_DRIVER Real gauge_pair_voltage_(Index from, Index to, Real t, const Vector& x,
+                                                Real left_by) const {
+        Vector full(current_entry_->recover_from_state.rows());
+        recover_full_into(t, x, full, left_by);
+        return (from >= 0 ? full[from] : Real{0}) - (to >= 0 ? full[to] : Real{0});
+    }
+
+    template <class V>
+    PULSIM_STEP_DRIVER void gauge_centre_(const LTIEntry& e, V& xf) const {
+        for (const auto& g : e.gauges) {
+            const Real d = pwl::gauge_centre_shift(g, xf);
+            for (const Index v : g.nodes) xf[v] += d;
+        }
+    }
+
+    // shortcut: the LCP's port problem in a gauge mode needs the island's KCL on
+    // the port currents (their sum into the island is 0); not built, refused by name.
+    [[noreturn]] void refuse_gauge_port_(const MaskT& mask) const {
+        throw UnsupportedError(
+            "dsed", "floating_node", "", "Diode",
+            "engine 'dsed': mode " + mask.to_string() + " has a gauge island (nodes with no "
+            "path to ground behind OFF ideal diodes) and the diode law is posed as an LCP on it "
+            "(mode_selection='lcp' / 'shadow', or a settle that hands its decision to the LCP, "
+            "e.g. a candidate mode refused as a capacitor loop through a source): the port "
+            "problem of a gauge mode is not built. Give the diodes R_on > 0 or one g_off > 0.");
+    }
+
     /// `solve_at` of the port problem. Its factor numerically singular on a
     /// floating island is the bound of DECISIONS #27 exceeded (the
     /// cancellation on the island's pivot is above the tie tolerance): the
@@ -2303,6 +2398,15 @@ private:
             entry.energy_weight = std::move(lti.energy_weight);
             entry.constraint_devices = std::move(lti.constraint_devices);
             entry.state_labels = std::move(lti.state_labels);
+            entry.gauges = cache_.gauge_islands(current_mask_);
+            if (!entry.gauges.empty()) {
+                auto& names = gauge_nodes_[current_mask_.to_string()];
+                for (const auto& g : entry.gauges)
+                    for (const Index v : g.nodes) {
+                        const auto& nm = graph_.node(v).name;
+                        names.push_back(nm.empty() ? "n" + std::to_string(v) : std::string(nm));
+                    }
+            }
             // The exact stepper's eigendecomposition is built
             // LAZILY, on the first exact_advance_state call —
             // measured at N = 400 states it is 252 ms of the
@@ -2315,12 +2419,14 @@ private:
         } else {
             current_entry_ = &it->second;
         }
+        plain_entry_ = current_entry_->gauges.empty() ? current_entry_ : nullptr;
     }
 
     // -----------------------------------------------------------------
 
     const topology::Graph&    graph_;
     const pwl::DevicePool&    pool_;
+    mutable std::map<std::string, std::vector<std::string>> gauge_nodes_;
     // after graph_ / pool_: its initializer reads them
     mutable step::SourceAccumulator src_acc_{pool_, graph_};
     pwl::PwlStateSpaceCache&  cache_;
@@ -2346,6 +2452,9 @@ private:
     // table backing mode_id(). Grows by #visited modes only.
     mutable std::unordered_map<MaskT, int> mode_ids_;
     mutable LTIEntry* current_entry_ = nullptr;
+    // current_entry_ when its mode has no gauge island, else null (the hot readers'
+    // one test: resolved and gauge-free)
+    mutable const LTIEntry* plain_entry_ = nullptr;
     Real h_max_ = Real{1e-5};
     Real horizon_ = Real{0};
     mutable std::size_t n_eig_ = 0;

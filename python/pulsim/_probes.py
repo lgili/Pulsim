@@ -14,6 +14,7 @@ import numpy as np
 
 from . import _pulsim
 from ._refusal import unsupported
+from ._signal import signal_of
 from .errors import netlist_error
 
 # kinds whose reading is not the kernel's ProbeSet entry: a composite (its
@@ -59,6 +60,53 @@ def _unknown(builder, probe, part, token, valid, msg):
     return err
 
 
+def add_probe(self, name: str) -> str:
+    """Declare the probe ``name`` on this circuit (add-probes-and-recorders
+    7.4): ``"v(out)"``, ``"v(a,b)"``, ``"i(L1)"``, ``"i(R1.to)"``,
+    ``"p(D1)"``, ``"S1.on"``. It is resolved now, against the devices the
+    circuit already has: an unknown node, device, pin or channel, or a name
+    outside the grammar, raises :class:`NetlistError` naming the nearest
+    valid names, and nothing is declared. Declared probes travel with the
+    circuit (``probes()``, ``build()``, ``to_yaml()``, YAML ``probes:``); a
+    run records the ones that need the committed charge (``i(C)`` of a
+    capacitor, as ``record_currents=["C"]``) and ``what=Probes()`` keeps
+    exactly them. Returns the stored name (blanks removed)."""
+    try:
+        return self._declare_probe(str(name))
+    except LookupError as exc:
+        if len(exc.args) != 5:   # (probe, part, token, valid, message)
+            raise
+        probe, part, token, valid, msg = exc.args
+        raise _unknown(self, probe, part, token, list(valid), msg) from None
+
+
+add_probe._accepts_parameters = True  # type: ignore[attr-defined]  # no Parameter wrapper
+
+
+def declared_capacitors(builder, probes) -> "list[str]":
+    """The linear capacitors whose committed current the declared ``probes``
+    read (``i(C)``, ``i(C.to)``, ``p(C)``; a power_mosfet composite's
+    ``C_gd`` / ``C_ds``): the names ``record_currents=`` would take."""
+    from ._recorders import capacitor_names
+    ents = compile_probes(builder, probes).entries
+    targets = [e["target"] for e in ents if e["kind"] in ("pin_current", "device_power")]
+    kinds = {d.get("name"): d.get("kind") for d in builder.components()}
+    return [n for n in capacitor_names(builder, targets) if kinds.get(n) == "capacitor"]
+
+
+def law_current(builder, name: str, branch_id: int, states, times, closed=None) -> np.ndarray:
+    """``i(name)`` as the kernel's stamped law reads it at every row of
+    ``states`` (stored rows or step-start right limits) under ``closed``, the
+    device's per-row mode (a switch / diode); raw rows: no hold, no left limits.
+    The loss and thermal summaries' currents (add-probes-and-recorders 10.2)."""
+    # the bindings force-cast states / times to float and closed to bool
+    if name:
+        return _pulsim.probe_current(builder, name).evaluate(states, times, closed, None, False).ravel()
+    # an unnamed device has no probe name: the same law by branch id
+    return _pulsim.linear_branch_currents(builder.graph, builder.pool, states, times, closed,
+                                          int(branch_id))
+
+
 def _kind_of(builder, branch_id: int) -> str:
     for d in builder.components():
         if int(d.get("branch_id", -1)) == int(branch_id):
@@ -69,9 +117,22 @@ def _kind_of(builder, branch_id: int) -> str:
 def result_getitem(self, probe: str):
     """``res["v(out)"]``, ``res["i(L1)"]``, ``res["i(R1.to)"]``,
     ``res["p(D1)"]``, ``res["S1.on"]``, ``res["X1.q"]``: one probe at every
-    stored sample (a NumPy array, see ``docs/probes.md``)."""
+    stored sample (a NumPy array, see ``docs/probes.md``; a ``pulsim.Signal``
+    when the stored times are not uniform, as ``res.v``)."""
+    return signal_of(self, _getitem(self, probe))
+
+
+def _getitem(self, probe: str):
     if not isinstance(probe, str):
         raise TypeError(f"result[{probe!r}]: index a result by a probe name (a str)")
+    tab = getattr(self, "_probe_table", None)
+    if tab is not None:   # what=Probes: the kept columns only (7.5)
+        key = "".join(probe.split())
+        if key in tab:
+            return tab[key].copy()
+        raise unsupported("", "what", f'result["{probe}"]: this run kept only the probes '
+                          f"{list(tab)} (what=Probes); add it to Probes([...]) or run "
+                          "with what='all' (the default)")
     builder = getattr(self, "_builder", None)
     if builder is None:
         raise RuntimeError("result[...] needs the result's circuit; use pulsim.simulate(...)")

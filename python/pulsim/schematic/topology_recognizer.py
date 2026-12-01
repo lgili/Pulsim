@@ -458,8 +458,10 @@ def detect_flyback(view: _CircuitView) -> tuple[float, dict[str, str]]:
     primary: Optional[_Comp] = None
     secondary: Optional[_Comp] = None
     for L in inductors:
-        sw_overlap = bool(set(L.nodes) & set(sw.nodes))
-        d_overlap  = bool(set(L.nodes) & set(d.nodes))
+        # Ground is shared by both sides (the secondary return): not a link.
+        L_nodes = set(L.nodes) - {view.ground}
+        sw_overlap = bool(L_nodes & set(sw.nodes))
+        d_overlap  = bool(L_nodes & set(d.nodes))
         if sw_overlap and not d_overlap:
             primary = L
         elif d_overlap and not sw_overlap:

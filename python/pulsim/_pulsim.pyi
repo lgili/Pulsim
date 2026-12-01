@@ -253,6 +253,10 @@ class SimulationResult:
         """
         Adapter use only: set the grid kind and the run statistics.
         """
+    def _withhold_states(self, what: str) -> None:
+        """
+        what=Probes: release the state rows; `states` then refuses naming `what`.
+        """
     def at(self, probe: str, t):
         """
         ``probe`` at time(s) ``t``: linear on the step that holds it, the
@@ -741,7 +745,8 @@ class SimulationResult:
         """
         ``res["v(out)"]``, ``res["i(L1)"]``, ``res["i(R1.to)"]``,
         ``res["p(D1)"]``, ``res["S1.on"]``, ``res["X1.q"]``: one probe at every
-        stored sample (a NumPy array, see ``docs/probes.md``).
+        stored sample (a NumPy array, see ``docs/probes.md``; a ``pulsim.Signal``
+        when the stored times are not uniform, as ``res.v``).
         """
         ...
     def p(self, name: str) -> numpy.ndarray[typing.Any, numpy.dtype[numpy.float64]]:
@@ -1642,6 +1647,12 @@ class CircuitBuilder:
     """
     def __init__(self) -> None:
         ...
+    def _declare_probe(self, name: str) -> str:
+        """
+        builder.add_probe's kernel step: resolve `name` against the
+        circuit (LookupError((probe, part, token, valid, message))
+        when it does not) and declare it; returns the stored name.
+        """
     def _device_loss_names(self) -> list[str]:
         """
         Devices with a loss port, in set_device_losses order.
@@ -1845,6 +1856,19 @@ class CircuitBuilder:
     def add_power_mosfet(self, name: str, drain: str, source: str, gate: str, *, K: float, V_T: float, lambda_: float = 0.0, kappa: float = 15.0, R_d: float = 0.0, C_gs: float, C_gd: typing.Any, C_ds: typing.Any, R_g: float = 0.0, L_s: float = 0.0, body_diode: typing.Any = None, T_j: float = 25.0, rds_tc1: float = 0.0, rds_tc2: float = 0.0, vt_tc: float = 0.0, channel: ChannelTable | None = None, fq_device: bool = False) -> CircuitBuilder:
         """
         Datasheet power MOSFET as one call: Level-1 channel (K [A/V^2], V_T [V], third quadrant by terminal swap), drift resistance R_d [ohm], C_gs [F], C_gd and C_ds (float = linear farads, 0 = absent; or a ChargeTable / ChargeLaw), internal gate resistance R_g [ohm], common source inductance L_s [H], body_diode None or {'model': 'lauritzen'|'shockley', ...}. T_j [degC] is run-constant: R_d *= r, K /= r with r = 1 + rds_tc1*dT + rds_tc2*dT^2, V_T += vt_tc*dT (dT = T_j - 25). Default: a composite, sub-elements name (channel), name.rd/.rg/.ls/.cgs/.cgd/.cds, name_body. fq_device=True (opt-in): the channel (or channel= a ChannelTable, replacing K, V_T, lambda_, kappa), C_gd, C_ds and the body diode are ONE f/q device 'name' (sub-elements name.rd/.rg/.ls/.cgs); res.i(name) is then the drain-terminal current and device_loss_summary lists it. Runs on pwl (time step must resolve the gate transient: ~0.2 ns for a 60 ns plateau) and trbdf2. components() reports one 'power_mosfet' entry.
+        """
+    def add_probe(self, name: str) -> str:
+        """
+        Declare the probe ``name`` on this circuit (add-probes-and-recorders
+        7.4): ``"v(out)"``, ``"v(a,b)"``, ``"i(L1)"``, ``"i(R1.to)"``,
+        ``"p(D1)"``, ``"S1.on"``. It is resolved now, against the devices the
+        circuit already has: an unknown node, device, pin or channel, or a name
+        outside the grammar, raises :class:`NetlistError` naming the nearest
+        valid names, and nothing is declared. Declared probes travel with the
+        circuit (``probes()``, ``build()``, ``to_yaml()``, YAML ``probes:``); a
+        run records the ones that need the committed charge (``i(C)`` of a
+        capacitor, as ``record_currents=["C"]``) and ``what=Probes()`` keeps
+        exactly them. Returns the stored name (blanks removed).
         """
     def add_pulse_current_source(self, name: str, n_pos: str, n_neg: str, i_initial: float, i_pulsed: float, t_start: float, pulse_width: float, period: float = 0.0, rise_time: float = 0.0, fall_time: float = 0.0) -> CircuitBuilder:
         """
@@ -2076,6 +2100,11 @@ class CircuitBuilder:
     def position_hints(self) -> dict[typing.Any, typing.Any]:
         """
         Dict mapping every node_id used in the circuit to its current role hint.
+        """
+    def probes(self) -> list[str]:
+        """
+        The probes declared on this circuit (add_probe, YAML
+        `probes:`), in declaration order.
         """
     def record_composite(self, kind: str, name: str, anchor: str, members: collections.abc.Sequence[str]) -> CircuitBuilder:
         """
@@ -2398,6 +2427,10 @@ class PwlStateSpaceCache:
         """
     def dt(self) -> float:
         ...
+    def enable_gauge_islands(self) -> None:
+        """
+        The exact engine's opt-in (add-complementarity-mode-selection D10): a mode with a gauge island is pinned instead of refused.
+        """
     def metrics(self) -> CacheMetrics:
         """
         Snapshot the cache counters (evictions, event-solver hits/refactors/builds, rank-1 telemetry).
@@ -3793,7 +3826,7 @@ class CxxBlockChain:
         ...
     def add_first_order_lpf(self, tau: float, input_value: CxxInputRef, dt: CxxInputRef, output: str) -> None:
         ...
-    def add_flux_mras_observer(self, Rs: float, Ls: float, Lr: float, Lm: float, Rr: float = 0.0, voltage_model_hpf_omega: float = 5.0, Kp_mras: float = 50.0, Ki_mras: float = 1000.0, normalise_eps: bool = True, eps_norm_floor: float = 1e-06, *, v_alpha_channel: str, v_beta_channel: str, i_alpha_channel: str, i_beta_channel: str, omega_hat_channel: str, psi_adj_alpha_channel: str = '', psi_adj_beta_channel: str = '', psi_ref_alpha_channel: str = '', psi_ref_beta_channel: str = '') -> None:
+    def add_flux_mras_observer(self, Rs: float, Ls: float, Lr: float, Lm: float, Rr: float = 0.0, voltage_model_hpf_omega: float = 5.0, Kp_mras: float = 50.0, Ki_mras: float = 1000.0, normalise_eps: bool = True, eps_norm_floor: float = 1e-06, filter_adaptive_model: bool = False, *, v_alpha_channel: str, v_beta_channel: str, i_alpha_channel: str, i_beta_channel: str, omega_hat_channel: str, psi_adj_alpha_channel: str = '', psi_adj_beta_channel: str = '', psi_ref_alpha_channel: str = '', psi_ref_beta_channel: str = '') -> None:
         """
         IM Flux-MRAS Observer (Phase 2.3 C++ port). Reads (v_alpha, v_beta, i_alpha, i_beta) channels and writes omega_hat. Default normalise_eps=True activates the bootstrap-fixed cross-product.
         """
@@ -3853,7 +3886,7 @@ class CxxBlockChain:
         """
         Convenience: P = R·I² with single current input. Typical use is a MOSFET conduction loss (R = R_DS_ON, i = inductor branch current).
         """
-    def add_sliding_mode_observer(self, Rs: float, Ls: float, K_sl: float = 50.0, omega_lpf: float = 3141.592653589793, Kp_pll: float = 200.0, Ki_pll: float = 10000.0, f_init_hz: float = 50.0, epsilon: float = 0.5, low_speed_threshold: float = 0.05, *, v_alpha_channel: str, v_beta_channel: str, i_alpha_channel: str, i_beta_channel: str, theta_hat_channel: str, omega_hat_channel: str, e_alpha_hat_channel: str = '', e_beta_hat_channel: str = '', low_speed_flag_channel: str = '') -> None:
+    def add_sliding_mode_observer(self, Rs: float, Ls: float, K_sl: float = 50.0, omega_lpf: float = 3141.592653589793, Kp_pll: float = 200.0, Ki_pll: float = 10000.0, f_init_hz: float = 50.0, epsilon: float = 0.5, low_speed_threshold: float = 0.05, compensate_lpf_lag: bool = False, *, v_alpha_channel: str, v_beta_channel: str, i_alpha_channel: str, i_beta_channel: str, theta_hat_channel: str, omega_hat_channel: str, e_alpha_hat_channel: str = '', e_beta_hat_channel: str = '', low_speed_flag_channel: str = '') -> None:
         """
         PMSM Sliding-Mode Observer (Phase 2.3 C++ port). Reads (v_alpha, v_beta, i_alpha, i_beta) channels and writes (theta_hat, omega_hat, optional e_alpha/beta_hat + low_speed_flag).
         """
@@ -4132,7 +4165,7 @@ class _NativeCircuitBuilderAdapter:
         """
     def node_pair_voltage(self, from_node: int, to_node: int, t: float, x: typing.Annotated[numpy.typing.ArrayLike, numpy.float64, "[m, 1]"]) -> float:
         """
-        v(from_node) − v(to_node) recovered from the reduced state `x` under the active mask (−1 is ground). The quantity a PWL diode predicate evaluates; affine in `x`, so its gradient is the predicate's recovery row (used by pulsim.periodic_steady_state for saltation).
+        v(from_node) − v(to_node) recovered from the reduced state `x` under the active mask (−1 is ground). The quantity a PWL diode predicate evaluates; affine in `x`, so its gradient is the predicate's recovery row (used by pulsim.periodic_steady_state for saltation). Not affine on a gauge island's nodes (see gauge_nodes).
         """
     def reduced_initial_state(self, builder: CircuitBuilder) -> tuple[typing.Annotated[numpy.typing.NDArray[numpy.float64], "[m, 1]"], float]:
         """
@@ -4153,6 +4186,11 @@ class _NativeCircuitBuilderAdapter:
     def set_refuse_implicit(self, on: bool) -> None:
         """
         add-exact-propagator-strategy 13.2: refuse a segment with no exact step (engine='exact' without allow_implicit_segments).
+        """
+    @property
+    def gauge_nodes(self) -> list[list[int]]:
+        """
+        The active mask's gauge islands (node indices each; empty: none). Their potential is reported at the centre of the interval their OFF ideal diodes allow, a piecewise-affine function of the state.
         """
     @property
     def has_dynamic_sources(self) -> bool:
@@ -4487,7 +4525,7 @@ class _XdevTrace:
     def _swap_record_currents(names: collections.abc.Sequence[str]) -> list[str]:
         ...
     @staticmethod
-    def wanted(builder: CircuitBuilder) -> bool:
+    def wanted(builder: CircuitBuilder, declared: bool = True) -> bool:
         ...
     def __init__(self) -> None:
         ...
@@ -4534,6 +4572,10 @@ class Simulation:
         ...
     def set_loop_feed(self, feed: typing.Any) -> None:
         ...
+    def set_output_land_times(self, times: collections.abc.Sequence[float]) -> None:
+        """
+        trbdf2: instants each run ends a step on (strictly increasing; a recorder's keep='times' with land=True).
+        """
     def set_source_term(self, b_extra_fn: typing.Any) -> None:
         ...
     def set_step_observer(self, step_observer: typing.Any) -> None:
@@ -4594,6 +4636,10 @@ class _LoopFeed:
         """
     def result(self, k: int) -> dict[typing.Any, typing.Any]:
         ...
+    def right_limits(self) -> numpy.typing.NDArray[numpy.float64]:
+        """
+        Rows t, x_left, mask_left, x_right, mask_right (take_right_limits).
+        """
     def save(self) -> list[float]:
         """
         The feed's run state (snapshot field 18).
@@ -4605,6 +4651,10 @@ class _LoopFeed:
     def stream_to(self, k: int, ring: LiveRingHandle) -> None:
         """
         Push recorder k's kept rows into a LiveRingHandle while the run goes.
+        """
+    def take_right_limits(self, reserve: int) -> None:
+        """
+        Task 3.1: also take the fixed engine's right limits (before arm()).
         """
     @property
     def armed(self) -> bool:
@@ -4900,7 +4950,7 @@ def run_ped_native(system: typing.Any, switch_fn: typing.Any, x0: typing.Annotat
     """
     Native PEDSimulator (DOPRI5 + adaptive PI + event scan) running the C++ scheduler inner loop. `system` and `switch_fn` are still invoked via Python callbacks per step (GIL overhead), but the scheduler control flow runs natively. Returns a dict with times, states, n_accept, n_reject, n_events, cpu_time_seconds, event_log.
     """
-def run_ped_native_builder(adapter: _NativeCircuitBuilderAdapter, switch_fn: typing.Any, x0: typing.Annotated[numpy.typing.ArrayLike, numpy.float64, "[m, 1]"], t_end: float, rtol: float = 1e-06, atol: float = 1e-09, dt_init: float = 1e-09, dt_max: float = 1e-05, store_every: int = 1, enable_event_projection: bool = True, event_log: bool = True, mode_shadow_h_e: float = 0.0, mode_lcp_h_e: float = 0.0, mode_guard_h_e: float = 0.0, mode_guard_refuse: bool = False, settle_round_cap: int = 64, diode_law_rel: float = 0.001, tick_periods: collections.abc.Sequence[float] = [], tick_offsets: collections.abc.Sequence[float] = [], tick_fns: collections.abc.Sequence[typing.Any] = [], tick_monitors: collections.abc.Sequence[bool] = [], output_rtol: float = 0.0, output_cap: int = 4096, resume: SolverSnapshot | None = None, tick_origins: collections.abc.Sequence[float] = [], tick_next_k: collections.abc.Sequence[int] = [], loop_feed: typing.Any = None, t_offset: float = 0.0, output_budget: int = 2000000, fixed_step: bool = False, trust_no_edge: bool = False) -> dict[typing.Any, typing.Any]:
+def run_ped_native_builder(adapter: _NativeCircuitBuilderAdapter, switch_fn: typing.Any, x0: typing.Annotated[numpy.typing.ArrayLike, numpy.float64, "[m, 1]"], t_end: float, rtol: float = 1e-06, atol: float = 1e-09, dt_init: float = 1e-09, dt_max: float = 1e-05, store_every: int = 1, enable_event_projection: bool = True, event_log: bool = True, mode_shadow_h_e: float = 0.0, mode_lcp_h_e: float = 0.0, mode_guard_h_e: float = 0.0, mode_guard_refuse: bool = False, settle_round_cap: int = 64, diode_law_rel: float = 0.001, tick_periods: collections.abc.Sequence[float] = [], tick_offsets: collections.abc.Sequence[float] = [], tick_fns: collections.abc.Sequence[typing.Any] = [], tick_monitors: collections.abc.Sequence[bool] = [], output_rtol: float = 0.0, output_cap: int = 4096, resume: SolverSnapshot | None = None, tick_origins: collections.abc.Sequence[float] = [], tick_next_k: collections.abc.Sequence[int] = [], loop_feed: typing.Any = None, t_offset: float = 0.0, output_budget: int = 2000000, fixed_step: bool = False, trust_no_edge: bool = False, dt_out: float = 0.0) -> dict[typing.Any, typing.Any]:
     """
     Bridge.11 — native PEDSimulator (DOPRI5) over a NativeCircuitBuilderAdapter. RHS / b_vector / A_matrix all execute in C++ without GIL roundtrips; the only Python callback is `switch_fn` at gate edges (rare). v2.0 Phase 3: PWL diodes are commutated by auto-derived event predicates on the reconstructed branch voltage, and every event projects the state onto the new mode's slow manifold (consistent reinitialization; pass enable_event_projection=False for the raw pre-projection behaviour).
     """

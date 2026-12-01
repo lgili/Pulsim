@@ -177,4 +177,4 @@ The same recipe — YAML → builder → cache → PWM switch_fn
 - NEW `examples/scripts/run_buck.py`
 - MODIFIED `python/bindings_v2_kernel.cpp`
   (+ `SwitchStateMask.set/get`, + `Graph.num_switches`)
-- NEW `openspec/changes/pulsim-v2-smps-showcase/`
+- NEW `openspec/changes/archive/2026-05-22-pulsim-v2-smps-showcase/`

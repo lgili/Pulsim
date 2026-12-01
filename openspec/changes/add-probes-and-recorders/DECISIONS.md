@@ -888,3 +888,171 @@ Not implemented in this pass.
 - Not done: `res[...]` takes one probe name, not an expression
   (`v(a)*i(b)` is a recorder probe / `res.avg`); probes declared on the
   circuit (`builder.add_probe`) are group 7.
+
+## 27. Probes declared on the circuit, and `what = Probes` (group 7; 2026-11-30)
+
+- Storage: `CircuitBuilder::declare_probe` / `probes()` (a vector of
+  names on the builder, so `clone`, `ir::Circuit` and `to_builder` carry
+  it with no extra code); `record::declare_probe` resolves the name with
+  `ProbeSet::compile` first, so `builder.add_probe`, the netlist YAML
+  `circuit.probes:` and the IR `probes:` list all refuse an unknown name
+  with the probe set's own error (Python: `NetlistError` + nearest names).
+  A name is resolved against the devices present when it is declared.
+- Recording: a probe that is a function of the stored row and mode record
+  is NOT recorded per step (design D1: "record every device's current
+  always" was rejected; the row already has it) — `res[...]` evaluates it.
+  A declared `i(C)` / `p(C)` of a linear capacitor (or of a power_mosfet
+  composite's C_gd / C_ds) goes through the SAME path as
+  `record_currents=`: `attach_xdev_trace` adds its name to
+  `OutputTrace::record_capacitors` (one helper, `capacitor_names`, expands
+  both). `_XdevTrace.wanted` (C++) reads `probes()`, so a run without
+  declared probes executes no new Python (simulate's bytecode ratchet).
+  A run whose declared probes are all row functions attaches no trace.
+- `RecordOptions(what=Probes([...]))` is a Python dataclass passed in
+  `recorders=` (not a new `simulate` keyword: the bytecode ratchet). After
+  the run the selected columns are taken (`res[name]`, so bit-equal to the
+  full run's reading), the trace reference is dropped and the C++ state
+  buffer is released (`SimulationResult::states_withheld`; the `states`
+  getter refuses with `UnsupportedError(feature="what")`). The engines
+  still store the rows while they run (they read them: resume snapshots,
+  the trbdf2 post-run diode check), so the peak memory is a full run's;
+  storing only probe columns in the engine is not done.
+- Kept on a `what = Probes` result: `times`, the switch mode record and the
+  event rows (`right_limit_states`, `inner_events`: per event, not per
+  row). The row accessors (`res.v`, `res.i`, `res.avg`, `res.at`) read the
+  rows and refuse with the same error; `res[name]` reads the kept columns
+  under the name as written (blanks removed; an alias is not mapped).
+- `structure_hash` / `value_hash` do not include the declared probes (a
+  probe observes the circuit, it does not change it); a cache keyed on them
+  (design.py's static cache) may hand back a circuit whose probes differ.
+- Fresh-context review (opus, medium): fixed — a built `Circuit` passed
+  with `what=Probes` crashed (`probe_compile` on the `Circuit`: now resolved
+  on its `to_builder()`); `Probes("v(out)")` iterated characters; the
+  refusal named a non-existent `what=All`; 7.5 / 7.6 notes overclaimed
+  (event rows kept, no capacitor in the bit-equality list); mental-model
+  doc listed the old `to_yaml` keys.
+
+## 28. Decimation on the accepted grid, the DCM boost figure, step starts (8.1, 3.3, 3.2; 2026-11-30)
+
+- **8.1.** `Decimate(n)` (`RecordOptions(when=...)`) is `store_every = n`. On
+  the fixed grid nothing changes. On trbdf2 the option table now honours
+  `store_every`: the kernel object's run (`sim::Simulation::run`) calls
+  `solver::decimate_accepted` after the engine returns, so the trajectory,
+  the in-loop recorders and `res.events` are the full run's; kept: rows
+  0, n, 2n, ..., the last, both rows on either side of every change of the
+  stored switch / gate mask, every row a record points at (right limits,
+  re-initialisations, unsolved rows). Every dropped row has its neighbours'
+  mask, so each merged interval is one mode: decimation changes the
+  quadrature between kept rows, never a jump. Bound used by the test: over
+  a merged interval [a, b], |ΔI| ≤ (t_b − t_a)·max|y_k − chord(t_k)|.
+  Peak memory is a full run's (the rows exist before the pass); the
+  returned result holds the kept rows (capacity released). The trbdf2
+  route that bypasses the object (a sweep replay, an uncompilable circuit)
+  refuses `store_every > 1` by name. `engine='auto'` without `dt` and with
+  `store_every` now runs trbdf2 (it raised before), and a YAML
+  `simulation: store_every` on a trbdf2 run, dropped with a warning
+  before, is now honoured. Run on the decimated rows: the voltage sanity
+  check runs before the pass (every row); the Python missed-commutation
+  warning after a trbdf2 run reads the kept rows only. A run that fails
+  (`SimulationAborted`) returns its partial result undecimated. Not done: landing
+  (8.2), the C++ `Sampling` variant (7.1).
+- **3.3 amended.** The 0.0535 A figure is commit 194566bb (2026-11-06,
+  "0.05345 A from C·dVout + ∫Vout/RL", the exact engine's reading in that
+  build; it reads 0.053402 A today, −0.09 %, after the later exact-engine
+  fixes) on the boost of
+  `test_switch_state_record._boost(0.7, 500 Ω)`, steady-state window
+  t ≥ 2 ms (`test_switched_branch_charge_closes_in_steady_state`). Today
+  D1 reads 0.053366 (pwl, T/1000) / 0.053401 (trbdf2) / 0.053402 A
+  (exact), each equal to its load's KCL charge within 1e-4. The task is
+  amended to 0.0534 A and tested with event rows requested.
+- **3.2 kept as is.** Measured on that boost with event rows requested,
+  feeding `res.events` right limits (`settled` / `exact`, t_right = t) to
+  `step_start_states`: trbdf2 moves D1 / Q averages by ≤ 1.2e-6 relative;
+  pwl moves D1 0.0533664 → 0.053665 A (+0.56 %; the exact engine reads
+  0.053402) and Q 0.1499614 → 0.1496618 A (−0.20 %). On pwl the
+  trapezoidal step starts from the stored left state's history, so the
+  load's KCL charge closes with the left-limit line (to 1e-9) and the
+  right-limit line moves D1 away from both oracles. And pwl computes
+  right limits only when event rows are requested (a run that asks for
+  nothing pays nothing), so reading them would make every loss reading
+  depend on what a recorder asked for. The exact engine's
+  `step_start_states` already reads the right limits `res.events` is
+  mapped from.
+
+## 29. A chain with no Rate resumes exactly; Times landing on trbdf2; Signal on every reader (8.2, 8.4, 9.1, 9.2; 2026-11-30)
+
+- **Resume of a chain with no `Rate` (known-limitations, found 2026-11-30).**
+  Mechanism, measured: the fixed engine calls a step observer at (t_start,
+  x_0) once, then (t_k, x_{k-1}) before step k. A run stopped at t_s made
+  its last call at (t_s, x_{s-1}); the resumed run primes at (t_s, x_s).
+  The unsplit run has no call at (t_s, x_s): the resumed graph evaluated
+  its every-step blocks twice at the label t_s (channel history
+  `[..., 2.04e-4, 2.05e-4, 2.05e-4, 2.06e-4]`, 402 rows against 401; an
+  accumulator 301.72 against 300.85). The earlier guess ("the step at the
+  split is evaluated twice") was right about the label; the second call
+  carries the resumed state, not the same one. Rate groups were already
+  exact: their tick at the horizon is left out by the first run and served
+  at the prime with the stored state (`horizon_x`). Fix in the graph, not
+  the engine (the prime is what serves that horizon tick, and a fresh
+  controller on a resume still needs its first call): after
+  `restore_state`, a call at the label of the graph's last evaluation
+  skips group 0 (no-rate observer: the whole call; `observe_fixed_step`:
+  group 0, the rate ticks still run). `step()` now keeps `last_t_` (the
+  no-rate path never set it), so a snapshot of a no-rate graph carries the
+  instant of its last evaluation; `dump_state` / `load_state` leave the
+  flag as they found it. A plain Python `step_observer` still sees the
+  extra call (known-limitations).
+- **8.2 landing.** trbdf2 has the queue and the landing rule (ticks,
+  source corners, gate edges in `tb_clamp`); `Recorder(keep='times',
+  land=True)` passes its times to `TrBdf2Options::output_land_times`
+  (through `Simulation::set_output_land_times`), and each one ends a step
+  by the tick landing rule: no restart, no gate re-sample, and the
+  "extend a step past an edge to t_end" shortcut does not skip one. The
+  recorder's existing rule (a requested time equal to a sample takes the
+  sample, `interpolated` False) then keeps the solved state. Oracle: with
+  times kT the landed run and a run with no-op controller ticks at period
+  T take the same steps and states bit for bit. Default `land=False`
+  (design D said `land = true`): landing adds steps, so a default `True`
+  would move every existing `keep='times'` trbdf2 run. Fixed grid: no
+  landing (the restart rule's split is the only sub-grid step and it is
+  being reworked on another line); a time on a grid point is a sample,
+  others interpolated and flagged. Exact engine: its stored rows (its
+  `dt_out` grid lands uniform outputs). `Period{T}` is not a separate
+  type: `times=offset + k·T`.
+- **9.1 / 9.2.** `res.i` (every kind), `res.p`, `res[...]` and
+  `Recording[probe]` return a `Signal` exactly where `res.v` does (the
+  result's memo of the grid answer; a recording caches its own answer, a
+  bool). The `GridWarning`-as-error filter is NOT committed: under it the
+  suite fails 121 tests (transmission_line 39, dc_operating_point 17,
+  engine_conformance 12, hostile_circuits 10, circuit_yaml 8,
+  partial_results 6, engine_auto 4, globalization_promotion 3, and 2 or 1
+  in stored_kind_coverage, simulation_object, sensitivity_step,
+  phase2_review_fixes, newton_device_currents, engine_default_routing,
+  dsed_refuses_wrong_answers, circuit_params, restart_rule_integration,
+  python_bindings, nonlinear_diode_retired, fixed_step_event_splitting,
+  device_path_equivalence, ac_linearize); every one passes without it.
+  Each reads an unweighted mean of a variable-step trace: converting them
+  (to `.avg()` or `np.asarray(...)` where a sample mean is meant) is the
+  rest of 9.2.
+
+
+## 30. `Recorder(keep='times', land=...)` default (the owner, 2026-11-30)
+The default stays `land=False` on the integration branch (entry 29: a
+default `True` adds steps to every existing `keep='times'` trbdf2 run).
+Flipping it to the design's `True` is a release-branch item, with the
+other number-moving default flips.
+
+## 31. The "121 failures under `-W error::GridWarning`" are not GridWarnings (2026-11-30, closures line)
+Re-run of entry 29's 22 files with `-W error::pulsim._signal.GridWarning`
+on the command line: 121 failed again, but no failure is a
+`GridWarning`: the `E` lines are 71 `RetiredDeviceError` and 50
+`TypeError`. The command-line filter imports `pulsim` (to resolve the
+category) from `python/` before `python/tests/conftest.py` clears the
+modules and re-imports them through `build/python` (a symlink to the same
+source), so two copies of each module and exception class exist and
+`pytest.raises(<class>)` of one copy misses the other's raise. With the
+ini form (`-o filterwarnings=error::pulsim._signal.GridWarning`, resolved
+after conftest) `test_ac_linearize.py` fails 1 of 25 (a
+`RetiredDeviceError` despite `allow_non_passive=True`; not diagnosed).
+So the count of tests that really take a plain mean of a variable-step
+trace is not known yet; the filter stays out of `pyproject.toml`.

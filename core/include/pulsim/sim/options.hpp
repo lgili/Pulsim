@@ -71,7 +71,7 @@ struct OptionSpec {
 /// the order refusals are listed in). Python reads it through
 /// `pulsim._pulsim.run_option_table()`; a test asserts its names equal
 /// simulate()'s parameters.
-inline constexpr std::array<OptionSpec, 54> kRunOptionTable{{
+inline constexpr std::array<OptionSpec, 55> kRunOptionTable{{
     {"engine", kEvery, Unset::Always, "'auto'", ""},
     {"rtol", kTrBdf2 | kExact, Unset::None, "1e-5 (trbdf2), 1e-6 (exact)",
      "rtol bounds a variable step's error estimate; a fixed step has none"},
@@ -114,7 +114,9 @@ inline constexpr std::array<OptionSpec, 54> kRunOptionTable{{
     {"max_dt_halvings", kPwl, Unset::NoneOrZero, "6",
      "max_dt_halvings re-solves at sub-dt against a full-dt companion"},
     {"voltage_sanity_factor", kEvery, Unset::Always, "100", ""},
-    {"store_every", kPwl, Unset::NoneOrOne, "1",
+    // trbdf2: Decimate{n} on the accepted grid (every n-th row, every
+    // mode change's two rows; solver::decimate_accepted).
+    {"store_every", kPwl | kTrBdf2, Unset::NoneOrOne, "1",
      "store_every decimates a uniform grid"},
     {"auto_regularize", kEvery, Unset::Always, "True", ""},
     {"tol_newton_dx", kPwl | kTrBdf2, Unset::None, "1e-9",
@@ -177,6 +179,9 @@ inline constexpr std::array<OptionSpec, 54> kRunOptionTable{{
     // above the dispatch (pulsim._recorders); a resume_from continues the
     // record from the snapshot's recorder state (task 0b.7).
     {"recorders", kEvery, Unset::Always, "None", ""},
+    // add-exact-propagator-strategy 17.1: rows on a grid read from the exact flow
+    {"dt_out", kExact, Unset::None, "None (the steps are the rows)",
+     "dt_out is the exact engine's output grid, read from its exact flow"},
     // probes 6.1: the committed companion current of named capacitors
     {"record_currents", kPwl | kTrBdf2, Unset::None, "None",
      "record_currents reads the companion history of the fixed / variable-"
@@ -415,6 +420,10 @@ to_trbdf2_options(const RunOptions& o) {
     // 0 = the kernel picks (fastest periodic source, narrowest pulse).
     s.h_init = o.dt_init.value_or(Real{0});
     s.h_max = o.dt.value_or(Real{0});
+    if (o.store_every && *o.store_every < 1) {   // applied after the run (Simulation::run)
+        throw OptionsError("store_every",
+            "simulate(store_every=0): must be >= 1 (1 records every step)");
+    }
     if (o.max_event_iterations) {
         // 0 turns the fixed engine's diode iteration off; the variable
         // step's event localisation has no off switch (it used to be

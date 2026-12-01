@@ -671,3 +671,28 @@ def test_switch_i_rms_counts_the_flip_step_as_the_energy_does():
     on, span = 147 * n_on - 0.5, 147 * N - 0.5
     assert i_rms(3 * N * dt + 0.5 * dt) == pytest.approx(
         I_on * np.sqrt(on / span), rel=1e-9)
+
+
+def test_unnamed_devices_read_the_same_law_by_branch_id():
+    """An unnamed resistor / diode has no probe name: the summaries read the same
+    kernel law by branch id (add-probes-and-recorders 10.2)."""
+    import warnings
+    import pulsim as p
+
+    def run(rn, dn):
+        b = p.CircuitBuilder()
+        b.add_sine_voltage_source("V", "a", "gnd", 0.0, 10.0, 1e3)
+        b.add_resistor(rn, "a", "m", 2.0)
+        b.add_diode(dn, "m", "o", 1e3, 1e-9, 0.0, 0.7)
+        b.add_resistor("RL", "o", "gnd", 5.0)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, 2e-3, dt=1e-6, engine="pwl")
+            return [(x["kind"], x["P_avg"], x["i_avg"]) for x in p.device_loss_summary(b, r)
+                    if x["kind"] in ("resistor", "diode")]
+
+    named, unnamed = run("R1", "D1"), run("", "")
+    assert [k for k, *_ in named] == [k for k, *_ in unnamed]
+    for (_, pa, ia), (_, pb, ib) in zip(named, unnamed):
+        assert pb == pytest.approx(pa, rel=1e-9) and pa > 0
+        assert ib == pytest.approx(ia, rel=1e-9, abs=1e-15)

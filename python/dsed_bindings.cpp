@@ -1244,7 +1244,17 @@ void init_module(py::module_& m) {
             "state `x` under the active mask (−1 is ground). The "
             "quantity a PWL diode predicate evaluates; affine in "
             "`x`, so its gradient is the predicate's recovery row "
-            "(used by pulsim.periodic_steady_state for saltation).")
+            "(used by pulsim.periodic_steady_state for saltation). "
+            "Not affine on a gauge island's nodes (see gauge_nodes).")
+        .def_property_readonly("gauge_nodes",
+            [](const NativeAdapter& self) {
+                std::vector<std::vector<pulsim::Index>> out;
+                for (const auto& g : self.current_gauges()) out.push_back(g.nodes);
+                return out;
+            },
+            "The active mask's gauge islands (node indices each; empty: none). "
+            "Their potential is reported at the centre of the interval their OFF "
+            "ideal diodes allow, a piecewise-affine function of the state.")
         .def_property_readonly("n_state",
             &NativeAdapter::n_state,
             "Number of continuous-time state variables for the "
@@ -1385,7 +1395,7 @@ void init_module(py::module_& m) {
            std::vector<Real> tick_origins,
            std::vector<std::uint64_t> tick_next_k,
            py::object loop_feed,
-           Real t_offset, std::size_t output_budget, bool fixed_step, bool trust_no_edge) {
+           Real t_offset, std::size_t output_budget, bool fixed_step, bool trust_no_edge, Real dt_out) {
             const pulsim::solver::SolverSnapshot* resume = snapshot_or_null(resume_arg);
             PySwitchFnSSM sf(std::move(switch_fn_obj));
             // add-unified-event-queue group 3: control ticks on the
@@ -1552,6 +1562,7 @@ void init_module(py::module_& m) {
             sim.set_diode_law_check(diode_law_rel);
             if (output_rtol > Real{0}) sim.set_output_rule(output_rtol, atol, output_cap, output_budget);
             sim.set_fixed_step(fixed_step);
+            sim.set_output_grid(dt_out);   // 17.1: 0 = off
             if (!tick_cbs.empty()) {
                 pulsim::events::TickPlan plan;
                 for (std::size_t j = 0; j < tick_periods.size(); ++j) {
@@ -1776,6 +1787,7 @@ void init_module(py::module_& m) {
                 d["projection_records"] = a;
             }
             d["exact"] = exact_report_dict(adapter, res.n_predicate_evals);
+            if (!adapter.gauge_nodes().empty()) d["gauge_nodes"] = py::cast(adapter.gauge_nodes());
             if (mode_shadow_h_e > Real{0}) {
                 d["mode_shadow"] = mode_shadow_dict(res.mode_shadow, diode_names,
                                                     adapter.n_port_problems());
@@ -1839,6 +1851,7 @@ void init_module(py::module_& m) {
         py::arg("output_budget") = std::size_t{2000000},
         py::arg("fixed_step") = false,
         py::arg("trust_no_edge") = false,
+        py::arg("dt_out") = Real{0},
         "Bridge.11 — native PEDSimulator (DOPRI5) over a "
         "NativeCircuitBuilderAdapter. RHS / b_vector / A_matrix all "
         "execute in C++ without GIL roundtrips; the only Python "
@@ -1994,6 +2007,7 @@ void init_module(py::module_& m) {
                 d["final_snapshot"] = py::cast(std::move(snap));
             }
             d["exact"] = exact_report_dict(adapter, 0);
+            if (!adapter.gauge_nodes().empty()) d["gauge_nodes"] = py::cast(adapter.gauge_nodes());
             d["states_full"] = reconstruct_full_states(adapter, res);
             reconstruct_right_limits(adapter, res, d);
             reinit_records_into(adapter, res, d);
