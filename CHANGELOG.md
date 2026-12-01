@@ -21,7 +21,8 @@ On the grid the energy moved the other way at tau = dt/30, tr = 0.1·dt (+0.23 %
 tau = dt/100, tr = 0.03·dt (+0.27 % -> -2.6 %): the first piece, below. Every rule + split run
 with a ramped pulse now restarts at its corners: the `pwl+split` identity cells of the ramped
 benchmark circuits (`rc_step`, `rl_step`, `ll02_rc_pulse_charge`, `snubber_rc`,
-`diode_clamp_overvoltage`, ... 18 of 399) moved (see DECISIONS). Rule off and the rule without the
+`diode_clamp_overvoltage`, ... 18 of 399) moved (see DECISIONS). Circuits with a Newton device keep the previous behaviour (an IGBT's gate ramp cut at its
+corner lost 2 J of a 5 J cut-set record). Rule off and the rule without the
 split are unchanged; an ideal edge (tr = 0) keeps its `capacitor_loop` record (½·C·V², within
 1e-4 of the closed-form conduction energy at tau = dt/1000). Still open: the ramp's own first piece (a fast mode of
 z = −tr/τ between −1/γ² and −(1 + √2), see known limitations).

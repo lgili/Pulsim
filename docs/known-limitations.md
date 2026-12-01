@@ -210,7 +210,9 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   sub-stepped), and a ramp ending on a grid point reads R(z)'s overshoot
   in that sample (1.1 V of 24 at τ = dt/30, was 5.1 V; τ = dt/100: 0.49 V).
   `python/tests/test_restart_pulse_ramp_corners.py`. A current waveform's
-  corners are not landed (only its jumps).
+  corners are not landed (only its jumps), and no corner is landed in a
+  circuit with a Newton device (an IGBT whose gate ramp was cut at its
+  corner lost 2 J of a 5 J cut-set record to the ramp's piece).
   At a located turn-off under the rule, a diode left at a tie (|v_D| at
   the 1e-14 V level) can still add or remove one restart cut. On the
   single-phase bridge both outcomes agree to 2.3e-11 V (`n_restart_cuts`

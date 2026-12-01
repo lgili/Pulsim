@@ -1929,7 +1929,11 @@ inline SimulationResult run_transient(
             : start_from_dc_op ? Size{0} : kRestartSteps;
         const bool has_jump_sources = restart_rule && (has_pwm || has_pulse || has_iwave);
         // the split lands a pulse ramp's corners too (source_jumps.hpp, for_each_family<true>)
-        const bool has_ramps = split && has_pulse && sources::has_ramp_corners(pool, graph);
+        // shortcut: not with a Newton device (an IGBT whose gate ramp is cut at its corner lost
+        // 2 J of a 5 J cut-set record to its piece, test_release_findings_a); upgrade with a
+        // locator for the region change inside the ramp piece
+        const bool has_ramps = split && has_pulse && !nl_refresh_effective &&
+                               sources::has_ramp_corners(pool, graph);
         // Both SDIRK stages solve on the trapezoidal factor of 2γ·dt: a
         // second FIXED step, kept by the cache's event table (one entry
         // per mask, the segment byte budget, the regime's shared
