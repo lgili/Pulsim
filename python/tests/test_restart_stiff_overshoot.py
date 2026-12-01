@@ -178,19 +178,7 @@ def _two_diodes(offset, kw=dict(RULE, enable_substep_state_correction=False)):
 
 
 # settle named (on this branch {} is the release default 'auto'); the rule alone names the split off
-# [settle] with the release's branch-form diodes (diagnosed 2026-12-01, owner of
-# run_transient.hpp): at the split's located D1 turn-off (5.8005 us) move_to_crossing reads
-# D1 at -5.41e-10 A in the settle's old-mode state (the LCP path reads -2.3e-15 A at the
-# same instant), so its secant puts the zero 4.58e-8 s later, beyond snap·dt = 1e-12 s: the
-# leftover is kept (counted unmoved) and the right-limit row reads v(a) = 0.270 V (0 to
-# 2.3e-6 V elsewhere). Grid samples unchanged (|v(a) - exact| 4.04e-4 vs 4.17e-4 V).
-_SETTLE_BRANCH = pytest.mark.xfail(
-    strict=True, reason="settle + branch-form diode: located turn-off left unmoved "
-    "(tau 4.58e-8 s > snap 1e-12 s), fix owed in run_transient.hpp")
-
-
-@pytest.mark.parametrize("mode", [pytest.param({"mode_selection": "legacy"}, marks=_SETTLE_BRANCH),
-                                  {"mode_selection": "auto"}], ids=["settle", "auto"])
+@pytest.mark.parametrize("mode", [{"mode_selection": "legacy"}, {"mode_selection": "auto"}], ids=["settle", "auto"])
 def test_a_second_diode_flipping_inside_the_first_piece_is_not_forced(mode):
     """Piece 1's stage 2 is forced back to stage 1's mode only when every diode it moved
     is one the locator found crossing at the cut. D2's flip inside piece 1 is real: it
@@ -212,4 +200,16 @@ def test_a_second_diode_flipping_inside_the_first_piece_is_not_forced(mode):
     s = _two_diodes(0.3, {**SPLIT, **mode})
     assert s.counters["restart_piece1_flips_kept"] == 1
     assert s.n_right_limit_fallbacks == 0
+    if mode["mode_selection"] == "legacy":
+        # Known defect (diagnosed 2026-12-01; fix owed in run_transient.hpp): with the
+        # release's branch-form diodes the settle's located D1 turn-off (5.8005 us) is left
+        # unmoved. move_to_crossing's secant pairs x0 (D1 ON, leftover -5.41e-10 A) with xo
+        # = the step start, a state before D1 turned on whose "ON signal" is g_off·(-10 V):
+        # slope 0.012 A/s instead of v_L/L = -8.6e3 A/s, so tau = 4.58e-8 s > snap·dt =
+        # 1e-12 s (the true slope gives 6.3e-14 s: moved). The right-limit row reads v(a)
+        # = 0.270 V (2.3e-6 V elsewhere); grid samples vs the exact engine are unchanged
+        # (4.04e-4 vs 4.17e-4 V). Strict: the count is 1 until the fix (then drop this).
+        assert s.counters["restart_crossings_unmoved"] == 1, "fixed: drop the xfail branch"
+        pytest.xfail("settle + branch-form diode: located turn-off left unmoved (secant "
+                     "end state xo precedes the turn-on), fix owed in run_transient.hpp")
     assert s.counters["restart_crossings_unmoved"] == 0

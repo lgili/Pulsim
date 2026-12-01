@@ -358,7 +358,8 @@ def test_linear_and_pwl_kinds_read_the_kernel_law_and_satisfy_kcl(engine):
     # node o under trbdf2 with the branch-form switch (the release default form): the
     # sample right after an edge / a source corner is a probe step of 1e-12 s (2e-15 s
     # at a corner inside it); its solve keeps KCL only to the rounding of the inductor
-    # companion's term, eps·(L/h)·|i_L| at that row (h = the row's own step), measured
+    # companion's term, eps·(L/h)·|i_L| at that row (h = the row's own step; the scale of
+    # the inductor row's round-off carried into node o's row, empirical, not proven), measured
     # 5-30 % of it (3.4e-6 A = 5 % at h = 2e-15 s; 4.1e-8 A = 30 % at h = 1.1e-12 s). docs/known-limitations.md, branch-form
     # switch on trbdf2. Every other row keeps the 1e-9-of-peak bound (max with it).
     tol_o = tol
