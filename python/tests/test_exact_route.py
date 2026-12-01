@@ -424,3 +424,22 @@ def test_auto_would_route_is_reported_and_read_by_nothing():
         warnings.simplefilter("ignore")
         r = p.simulate(b, t_end=1e-3, engine="exact", b_extra_fn=fx, allow_implicit_segments=True)
     assert r.exact["auto_would_route"] is False
+
+
+def test_exact_record_fills_its_route_rows_on_every_read_path():
+    """result.exact's route rows are built on first read (simulate()'s bytecode
+    ratchet): every dict read path sees the same filled record."""
+    from pulsim._exact_route import exact_record
+
+    def mk():
+        return exact_record({"masks": [{"tier": 1, "mask": [True, False]}]},
+                            np.array([[1, 0], [1, 0], [0, 1]], dtype=bool))
+
+    full = dict(mk().items())
+    assert full["auto_would_route"] is True and full["segments"][0]["n_segments"] == 1
+    assert mk() == full and not (mk() != full)
+    assert "segments" in mk() and mk().get("auto_would_route") is True
+    assert mk()["segments"] == full["segments"] and set(mk()) == set(full)
+    assert mk().pop("segments") == full["segments"]
+    r = mk()
+    assert r.setdefault("auto_would_route", "x") is True

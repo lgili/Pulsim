@@ -103,7 +103,16 @@ class ExactRecord(dict):
     def __eq__(self, other):
         return dict.__eq__(self._fill(), other)
 
-    __hash__ = None
+    def __ne__(self, other):
+        return dict.__ne__(self._fill(), other)
+
+    def pop(self, *a):
+        return dict.pop(self._fill(), *a)
+
+    def setdefault(self, *a):
+        return dict.setdefault(self._fill(), *a)
+
+    __hash__ = None   # (dict.get(rec, k) bypasses _fill: read through rec.get)
 
     def copy(self):
         return dict(self._fill())
