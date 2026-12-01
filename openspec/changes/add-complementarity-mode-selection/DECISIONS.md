@@ -1618,3 +1618,27 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   test `test_pwl_split_takes_a_crossing_too_near_a_step_end_at_that_end`. The F54/F55 bridge
   charge reading is unchanged (2.560e-5 / 7.617e-6 / 2.177e-6, ratio 3.4987): its order loss is
   the keep rule's, not this.
+- **The length's conductance (2026-12-01, review of af42751e).** Dividing by the total OFF
+  leakage was wrong both ways: a floating 0.1 F bus with g_off = 1e-12 S gave 1.9e-5 s > dt and
+  silently took every crossing at a step end (1.17e-3 V against 8.9e-7 V with the split), and
+  ten bridges at shift 8.5, dt 4e-8 still failed (5.15e-4 V). The quantity is per floating
+  island: tie every capacitor and source (over a short piece they are stiff), open every
+  inductor, and the island's common-mode pivot after eliminating its C/(γh) entries is its
+  driving-point conductance to ground `g_hold` (resistors, switches and diodes at g_off: the
+  worst case), with absolute round-off eps·C/(γh); r = eps·C/(γh·g_hold) is its relative error
+  and the common mode is off by ~r·v. Computed once per run (union-find, then one sparse LDLT
+  of the islands' Laplacian, a solve per floating island); an island ground does not reach
+  through weak links, or a device it does not model (counted as a tie), gives no floor.
+- **The ratio is measured, not derived.** Traced (ten bridges, shift 8.5, dt 4e-8, ratio 10:
+  pieces of 1.6e-11 s, r = 0.09): the restart's sub-steps following the OFF legs' 0.2 ps
+  L·g_off mode swung the common mode 88 V inside one step, every OFF diode's decision flipped,
+  two legs kept a 1.9 mA circulating current (L/R = 0.2 s) and the bus drifted to 5.2e-4 V.
+  kPieceR = 100 (r <= 1 %): SWEEP. A ratio of 1000 degrades the 0.1 F rectifier at dt 2e-7
+  to its split-off reading (3.4e-4 V; 3.4e-8 at 30..300) and the 20 kHz one at dt 1e-7 already
+  at 300 (7.2e-5 against 5.3e-5): the snap error of a crossing grows with the length.
+- **Nearest end; the trailing sub-step; scheduled events.** Within the length of both ends the
+  crossing goes to the nearer one (as before when the length is the old snap). substep_run's
+  trailing rest piece is folded into the followed pieces when shorter than the length. Gate
+  edges, source jumps and ramp corners within the length of a step end are taken there (the
+  restart trigger window widened to match): a pulse edge 3e-13 s after a grid point read
+  0.706 V on five bridges (3.3e-7 V now).

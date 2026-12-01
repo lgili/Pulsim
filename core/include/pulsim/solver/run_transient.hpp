@@ -82,6 +82,8 @@
 #include "pulsim/pwl/mode_ports.hpp"
 #include "pulsim/pwl/transmission_line_history.hpp"
 
+#include <Eigen/SparseCholesky>
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -1825,26 +1827,115 @@ inline SimulationResult run_transient(
     const bool split = opts.enable_substep_state_correction;
     // Events this close to a step boundary are taken at it (design D4).
     const Real snap = opts.dt * opts.split_snap;
-    // The shortest piece a located diode crossing may leave. A piece of h starts
-    // with a backward-Euler stage of γh: a floating capacitor stamps C/(γh) on two
-    // nodes, and the solve's round-off puts eps·C/(γh)·v into their common mode's
-    // KCL, which only the circuit's weak paths hold. Five paralleled bridges
-    // (2 mF bus, 1 MΩ to ground): at γh = 7.6e-14 s eps·C/(γh) = 5.8e-6 S
-    // exceeds the 1e-6 S holding the bus, the start solve moved the bus 3.4e5 V
-    // and every OFF diode turned on. Below the run's current resolution (the
-    // OFF leakage, g_leak·(1 + v): consistent_start's) the solve cannot tell a
-    // current, so a piece needs eps·C/(γh)·v <= g_leak·(1 + v), i.e.
-    // h >= eps·C_max/(γ·g_leak); a crossing closer to an end is taken at it.
-    const Real piece_min = [&]() PULSIM_STEP_DRIVER {
-        Real c = 0;
-        for (const auto& e : history.entries()) {
-            if (e.kind == pwl::DevicePool::StoredKind::Capacitor && e.from >= 0 && e.to >= 0) {
-                c = std::max(c, e.C_or_L);
+    // The shortest piece an event (a located diode crossing, a gate edge, a source
+    // jump) may leave. A piece of h starts with a backward-Euler stage of γh: a
+    // capacitor stamps C/(γh), and over a short piece every capacitor and source
+    // ties its nodes, every inductor is open. An island so tied that has no tie to
+    // ground (a floating bus) is held only through its weak links (resistors, OFF
+    // switches and diodes): eliminating the C/(γh) entries leaves its common-mode
+    // pivot g_hold (the island's driving-point conductance to ground) with an
+    // absolute round-off of eps·C/(γh), a relative one of r = eps·C/(γh·g_hold),
+    // and the common mode is off by r·v. Five paralleled bridges (2 mF bus, 1 MΩ to
+    // ground, g_hold = 1e-6 S): r = 5.8 at γh = 7.6e-14 s, the start solve moved
+    // the bus 3.4e5 V and every OFF diode turned on. A piece needs r <= 1/kPieceR,
+    // h >= kPieceR·eps·C/(γ·g_hold) over the floating islands (C: an island's
+    // largest); an event closer to a step end is taken at it. No floating island: 0.
+    // Worst case for g_hold: switches and diodes OFF. A device this does not model
+    // counts as a tie (its island is then held: the run as before).
+    const Real piece_min = [&]() PULSIM_STEP_DRIVER -> Real {
+        using K = pwl::DevicePool::StoredKind;
+        const Index nn = graph.num_nodes();
+        std::vector<Index> up(static_cast<Size>(nn) + 1);   // union-find, slot nn = ground
+        for (Index v = 0; v <= nn; ++v) up[static_cast<Size>(v)] = v;
+        auto find = [&](Index v) {
+            v = v >= 0 && v < nn ? v : nn;
+            while (up[static_cast<Size>(v)] != v) v = up[static_cast<Size>(v)] = up[static_cast<Size>(up[static_cast<Size>(v)])];
+            return v;
+        };
+        struct Link { Index a, b; Real g; };
+        std::vector<Link> weak;
+        bool any_cap = false;
+        for (Index bi = 0; bi < graph.num_branches(); ++bi) {
+            const auto& br = graph.branch(bi);
+            const K k = pool.is_registered(bi) ? pool.kind_of(bi) : K::VoltageSource;
+            if (k == K::Inductor || k == K::SaturableInductor || k == K::CurrentSource || k == K::Diode) continue;
+            if (k == K::Resistor) {
+                weak.push_back({br.from, br.to, pool.resistor_params(bi).G});
+            } else if (k == K::Switch) {
+                weak.push_back({br.from, br.to, pool.switch_g_off(bi)});
+            } else {
+                any_cap = any_cap || k == K::Capacitor;
+                up[static_cast<Size>(find(br.from))] = find(br.to);
             }
         }
-        return g_leak > Real{0}
-            ? std::numeric_limits<Real>::epsilon() * c / (step::RestartPolicy::kGamma * g_leak)
-            : Real{0};
+        if (!any_cap) return Real{0};
+        for (const auto& d : diodes.entries()) weak.push_back({d.from, d.to, d.g_off});
+        const Index g0 = find(nn);
+        // the floating islands' largest capacitor
+        std::vector<Real> cmax(static_cast<Size>(nn) + 1, Real{0});
+        bool any = false;
+        for (const auto& e : history.entries()) {
+            if (e.kind != K::Capacitor) continue;
+            const Index r = find(e.from);
+            if (r == g0) continue;
+            cmax[static_cast<Size>(r)] = std::max(cmax[static_cast<Size>(r)], e.C_or_L);
+            any = true;
+        }
+        if (!any) return Real{0};
+        // the weak network between islands; only islands it joins to ground are held
+        std::vector<Index> id(static_cast<Size>(nn) + 1, -1);
+        std::vector<std::vector<Index>> adj(static_cast<Size>(nn) + 1);
+        for (auto& l : weak) {
+            l.a = find(l.a);
+            l.b = find(l.b);
+            if (l.a == l.b || !(l.g > Real{0})) continue;
+            adj[static_cast<Size>(l.a)].push_back(l.b);
+            adj[static_cast<Size>(l.b)].push_back(l.a);
+        }
+        Index k = 0;
+        std::vector<Index> todo{g0};
+        id[static_cast<Size>(g0)] = nn;   // reached, not an unknown
+        while (!todo.empty()) {
+            const Index r = todo.back();
+            todo.pop_back();
+            for (const Index s : adj[static_cast<Size>(r)]) {
+                if (id[static_cast<Size>(s)] != -1) continue;
+                id[static_cast<Size>(s)] = k++;
+                todo.push_back(s);
+            }
+        }
+        if (k == 0) return Real{0};
+        // the islands' Laplacian with ground eliminated (SPD on the reached set)
+        std::vector<Eigen::Triplet<Real>> tr;
+        for (const auto& l : weak) {
+            if (l.a == l.b || !(l.g > Real{0})) continue;
+            const Index ia = id[static_cast<Size>(l.a)], ib = id[static_cast<Size>(l.b)];
+            if (ia == -1) continue;   // a component ground does not reach
+            if (ia != nn) tr.emplace_back(ia, ia, l.g);
+            if (ib != nn) tr.emplace_back(ib, ib, l.g);
+            if (ia != nn && ib != nn) {
+                tr.emplace_back(ia, ib, -l.g);
+                tr.emplace_back(ib, ia, -l.g);
+            }
+        }
+        Eigen::SparseMatrix<Real> lap(k, k);
+        lap.setFromTriplets(tr.begin(), tr.end());
+        Eigen::SimplicialLDLT<Eigen::SparseMatrix<Real>> ldlt(lap);
+        if (ldlt.info() != Eigen::Success) return Real{0};
+        Real worst = 0;   // max over held floating islands of C / g_hold
+        Vector e1 = Vector::Zero(k);
+        for (Index r = 0; r < nn; ++r) {
+            const Index i = id[static_cast<Size>(r)];
+            if (!(cmax[static_cast<Size>(r)] > Real{0}) || i < 0 || i == nn) continue;
+            e1.setZero();
+            e1[i] = Real{1};
+            const Real v = ldlt.solve(e1)[i];   // 1 / g_hold
+            if (v > Real{0} && std::isfinite(v)) worst = std::max(worst, cmax[static_cast<Size>(r)] * v);
+        }
+        // r <= 1 %: measured (DECISIONS); at r = 0.09 ten bridges' sub-steps swung the common
+        // mode 88 V in one step, at 1e-3 a 0.1 F rectifier's crossings snapped to its split-off reading
+        constexpr Real kPieceR = 100;
+        return kPieceR * std::numeric_limits<Real>::epsilon() * worst / step::RestartPolicy::kGamma;
     }();
     const Real snap_piece = std::max(snap, piece_min);
     // the restart rule's gate sample without the split (F-SB-2): just past
@@ -3410,7 +3501,7 @@ inline SimulationResult run_transient(
             }
             if (!impulsive) {
                 if (has_ramps && rs_sub.arm && solved && !ip_ev && !(t_from == rl_loc.t) &&
-                    sources::source_jump_in<true>(pool, graph, t_from - snap, t_from + snap)) [[unlikely]] {
+                    sources::source_jump_in<true>(pool, graph, t_from - snap_piece, t_from + snap_piece)) [[unlikely]] {
                     // A piece a pulse ramp's corner starts (no time event): a fast mode tracking
                     // the ramp builds its lag s·τ up over τ, which the probe reads as no jump
                     // for z = −h/τ above −1/γ² (and decides no diode sign), so one SDIRK piece
@@ -4461,13 +4552,13 @@ inline SimulationResult run_transient(
             for (Size q = 0; q < n_ev; ++q) ev_h[n_ev_h++] = ev_t[q];   // gate edges
             Real e = jump_after(corner_src, ta);
             for (Size q = 0; q < 4 * kMaxStepEvents && e < tb; ++q) {
-                const bool hard = sources::source_jump_in(pool, graph, e - snap, e + snap);
-                if (e >= tb - snap) {
+                const bool hard = sources::source_jump_in(pool, graph, e - snap_piece, e + snap_piece);
+                if (e >= tb - snap_piece) {
                     if (hard) {
                         src_end_at = tb;
                         src_end_read = e;
                     }
-                } else if (e >= ta + snap) {
+                } else if (e >= ta + snap_piece) {
                     if (n_ev < kMaxStepEvents) {
                         ev_t[n_ev++] = e;
                         if (hard) ev_h[n_ev_h++] = e;
@@ -4477,7 +4568,7 @@ inline SimulationResult run_transient(
                 }
                 e = jump_after(corner_src, e);
             }
-            ev_overflow = ev_overflow || (e < tb - snap && sources::source_jump_in(pool, graph, e, tb - snap));
+            ev_overflow = ev_overflow || (e < tb - snap_piece && sources::source_jump_in(pool, graph, e, tb - snap_piece));
         };
         // merged cluster q holds ramp corners only (no hard event of the step)
         auto ramp_corners_only = [&](Size q) PULSIM_STEP_DRIVER -> bool {
@@ -4574,7 +4665,7 @@ inline SimulationResult run_transient(
             }
             // ---- add-fixed-step-event-splitting: the step's events ----
             // Gate edges from the schedule's oracle and built-in source
-            // jumps inside [t_prev + snap, t - snap), in time order. One
+            // jumps inside [t_prev + snap_piece, t - snap_piece), in time order. One
             // before that is taken at t_prev (the gate is sampled at it;
             // a source jump triggers the restart below), one after it at
             // t (the next step's; a source jump is read at its left
@@ -4603,13 +4694,13 @@ inline SimulationResult run_transient(
                     if (e < t) {
                         topology::SwitchStateMask gate_mask = gate_at(t_prev);
                         for (Size q = 0; q < 4 * kMaxStepEvents && e < t; ++q) {
-                            if (e < t - snap) {
+                            if (e < t - snap_piece) {
                                 // A no-op edge (same mask both sides) is
                                 // not an event.
                                 const auto& m = gate_at(e);
                                 if (!(m == gate_mask)) {
                                     ++result.n_gate_events;
-                                    if (e < t_prev + snap) {
+                                    if (e < t_prev + snap_piece) {
                                         gate_t = e;
                                     } else {
                                         push_ev(e);
@@ -4625,7 +4716,7 @@ inline SimulationResult run_transient(
                             e = next_edge_fn(e);
                             edge_next = e;
                         }
-                        ev_overflow = ev_overflow || e < t - snap;
+                        ev_overflow = ev_overflow || e < t - snap_piece;
                     }
                     // an edge exactly on the grid point t: the next step's
                     // oracle query (strictly after t) skips it
@@ -4656,9 +4747,9 @@ inline SimulationResult run_transient(
                                 hi = mid;
                             }
                         }
-                        if (hi >= t - snap) break;   // taken at t
+                        if (hi >= t - snap_piece) break;   // taken at t
                         ++result.n_gate_events_bisected;
-                        if (hi < t_prev + snap) {
+                        if (hi < t_prev + snap_piece) {
                             gate_t = hi;
                         } else {
                             push_ev(hi);
@@ -4673,41 +4764,41 @@ inline SimulationResult run_transient(
                   } else {
                     Real e = jump_after(jump_src, t_prev);
                     for (Size q = 0; q < 4 * kMaxStepEvents && e < t; ++q) {
-                        if (e >= t - snap) {
+                        if (e >= t - snap_piece) {
                             src_end_at = t;
                             src_end_read = e;
-                        } else if (e >= t_prev + snap) {
+                        } else if (e >= t_prev + snap_piece) {
                             push_ev(e);
                         }
                         e = jump_after(jump_src, e);
                     }
-                    ev_overflow = ev_overflow || e < t - snap;
+                    ev_overflow = ev_overflow || e < t - snap_piece;
                   }
                 }
                 if (has_b_jumps) {
                     // Declared b_extra_fn jumps (review M4): the same
-                    // window; one within snap of t is taken at t and
+                    // window; one within snap_piece of t is taken at t and
                     // restarts the next step.
                     Real e = b_jump_after(t_prev);
-                    for (Size q = 0; q < 4 * kMaxStepEvents && e < t - snap; ++q) {
-                        if (e >= t_prev + snap) {
+                    for (Size q = 0; q < 4 * kMaxStepEvents && e < t - snap_piece; ++q) {
+                        if (e >= t_prev + snap_piece) {
                             const Size n0 = n_ev;
                             push_ev(e);
                             if (has_ramps && n_ev > n0) [[unlikely]] ev_h[n_ev_h++] = e;
                         }
                         e = b_jump_after(e);
                     }
-                    ev_overflow = ev_overflow || e < t - snap;
+                    ev_overflow = ev_overflow || e < t - snap_piece;
                 }
                 std::sort(ev_t.begin(), ev_t.begin() + n_ev);
-                // Events closer than `snap` merge into the earlier one,
+                // Events closer than `snap_piece` merge into the earlier one,
                 // which samples the gate at the cluster's last event (a
-                // dead-time pair < snap apart lands both edges). The
+                // dead-time pair < snap_piece apart lands both edges). The
                 // unresolved count is of every step event merged here:
                 // gate edges, source and declared b_extra_fn jumps alike.
                 Size m = 0;
                 for (Size q = 0; q < n_ev; ++q) {
-                    if (m == 0 || ev_t[q] - ev_t[m - 1] >= snap) {
+                    if (m == 0 || ev_t[q] - ev_t[m - 1] >= snap_piece) {
                         ev_t[m] = ev_s[m] = ev_t[q];
                         ++m;
                     } else {
@@ -5875,7 +5966,8 @@ inline SimulationResult run_transient(
             rs_sub.cap = false;
             const Real Z = cap ? Real{1} : std::abs(rs_sub.z);
             const Real Ze = cap ? Real{1} : std::min(Z, std::log(std::abs(rs_sub.f) / rs_sub.tol));
-            const bool rest = Ze < Z;
+            // the rest is one piece: none shorter than piece_min (else the pieces follow it too)
+            const bool rest = Ze < Z && h - h * (Ze / Z) >= piece_min;
             const Real h_f = rest ? h * (Ze / Z) : h;   // the part the pieces follow
             // no piece shorter than piece_min (its backward-Euler stage loses the circuit's
             // current resolution, see piece_min): ten bridges at dt 2.5e-8 followed a 0.2 ps
@@ -6485,11 +6577,11 @@ inline SimulationResult run_transient(
             if (restart_rule &&
                 (!stamped_known || !(mask_pre == stamped_mask) ||
                  (has_jump_sources &&
-                  (split ? (has_ramps ? sources::source_jump_in<true>(pool, graph, t_prev - snap, t_prev + snap)
-                                      : sources::source_jump_in(pool, graph, t_prev - snap, t_prev + snap))
+                  (split ? (has_ramps ? sources::source_jump_in<true>(pool, graph, t_prev - snap_piece, t_prev + snap_piece)
+                                      : sources::source_jump_in(pool, graph, t_prev - snap_piece, t_prev + snap_piece))
                          : sources::source_jump_in(pool, graph, t_prev, t))) ||
                  (has_b_jumps &&
-                  (split ? b_jump_after(t_prev - snap) < t_prev + snap
+                  (split ? b_jump_after(t_prev - snap_piece) < t_prev + snap_piece
                          : b_jump_after(t_prev - left_by) < t - left_by)))) {
                 restart_left = kRestartSteps;
                 rs_trig_t = t_prev;
@@ -6498,8 +6590,8 @@ inline SimulationResult run_transient(
                 // the split: a pulse ramp's corner alone is no time event (the state and the
                 // sources are continuous there)
                 if (has_ramps && rs_trig_ev && mask_pre == stamped_mask &&
-                    !sources::source_jump_in(pool, graph, t_prev - snap, t_prev + snap) &&
-                    !(has_b_jumps && b_jump_after(t_prev - snap) < t_prev + snap)) {
+                    !sources::source_jump_in(pool, graph, t_prev - snap_piece, t_prev + snap_piece) &&
+                    !(has_b_jumps && b_jump_after(t_prev - snap_piece) < t_prev + snap_piece)) {
                     rs_trig_ev = false;
                 }
                 rs_trig_dio = stamped_known && !has_jump_sources && !has_b_jumps &&
@@ -6659,6 +6751,10 @@ inline SimulationResult run_transient(
                                     // no trigger coincides: within snap of a, only at
                                     // the step start without a trigger there; at b,
                                     // checked by the next step (event_right_limit)
+                                    // within snap_piece of both ends (a piece under 2·piece_min): the
+                                    // nearer one (piece_min <= snap: a, as before)
+                                    const bool at_a = t_d - a < snap_piece &&
+                                                      (piece_min <= snap || t_d - a <= b - t_d);
                                     {
                                         auto& lc = rl_loc;
                                         lc.vf0 = true;
@@ -6681,18 +6777,18 @@ inline SimulationResult run_transient(
                                         }
                                         lc.bits = post_event_bits;
                                         lc.pre = diodes_snap;
-                                        lc.at_b = t_d - a >= snap_piece && b - t_d < snap_piece;
-                                        lc.t = t_d - a < snap_piece ? a
+                                        lc.at_b = !at_a && b - t_d < snap_piece;
+                                        lc.t = at_a ? a
                                                : !lc.at_b ? t_d
                                                : last ? b
                                                       : std::numeric_limits<Real>::quiet_NaN();
                                         loc_keep_a = lc.t;
                                         loc_keep_b = b;
                                         lc.pure = lc.vf0 &&
-                                                  (t_d - a >= snap_piece ||
+                                                  (!at_a ||
                                                    (a == t_prev && !(rs_trig_t == t_prev && rs_trig_ev)));
                                     }
-                                    if (t_d - a < snap_piece) {
+                                    if (at_a) {
                                         if (sx.on) [[unlikely]] sx.diode_events(a, h);
                                         split_events.clear();
                                         restart = true;

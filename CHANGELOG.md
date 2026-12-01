@@ -6,20 +6,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Fixed: the fixed engine's split no longer solves a piece too short for its own round-off
+### Fixed: the fixed engine no longer solves a piece too short for its own round-off
 
-With `discontinuity_restart=True` and the split, a diode crossing located a fraction of a
-picosecond before a step end left a second piece whose backward-Euler stage stamps `C/(γh)`
-for the bus capacitor. On paralleled diode bridges (2 mF bus held to ground by 1 MΩ) that
-round-off, eps·C/(γh) = 5.8e-6 S, exceeded the 1e-6 S holding the bus: the start solve moved
-the bus by 3.4e5 V, every OFF diode turned on and the bus lost its charge (0.15 to 0.86 V off
-the exact engine, one run 1.97e32 V; 10 of 120 runs whose sources were shifted by
-round-off-sized phases, branch-form diodes under `mode_selection='auto'`). A crossing closer
-to an end than eps·C_max/(γ·g_leak) — the length at which that round-off reaches the run's
-OFF-leakage current resolution, 5e-11 s with five bridges — is now taken at that end, and the
-restart's sub-steps are no shorter. After: 0 of 240 shifted runs above 1e-4 V (worst
-4.8e-6 V). Circuits without a capacitor between two non-ground nodes, or without OFF
-leakage, are unchanged.
+With `discontinuity_restart=True` (with or without the split), an event a fraction of a
+picosecond from a step end — a located diode crossing, a gate edge, a source jump — or the
+restart's sub-steps following the OFF legs' 0.2 ps `L·g_off` mode left a piece whose
+backward-Euler stage stamps `C/(γh)` on a capacitor between two non-ground nodes. When that
+capacitor's island is held to ground only through weak paths (a 2 mF bus behind diode bridges,
+1 MΩ to ground), the round-off of that stamp swamps the holding conductance: the start solve
+moved the bus by up to 3.4e5 V, OFF diodes turned on and the bus lost charge (0.15 to 0.86 V
+off the exact engine, one run 1.97e32 V; with the split off, ten bridges at dt 5e-8 read 0.39
+V). The fixed engine now computes, once per run, each floating island's holding conductance
+`g_hold` (its driving-point conductance to ground with capacitors and sources tied, inductors
+open, switches and diodes OFF) and takes no piece shorter than
+`100·eps·C/(γ·g_hold)` (1.5e-10 s for that bus, 7.7e-9 s for a 0.1 F bus on 1 MΩ): an event
+closer to a step end is taken at it (the nearer end), and the sub-steps are no shorter.
+Sweep (branch-form diodes, `mode_selection='auto'`, five and ten bridges, sources shifted by
+round-off-sized phases): SWEEP. A pulse edge 3e-13 s after a grid point: 0.706 V → 3.3e-7 V.
+Circuits whose capacitors all reach ground through capacitors or sources are unchanged.
 
 ### Fixed: the post-run diode check on a branch-form diode with a finite R_on
 

@@ -458,9 +458,9 @@ def test_pwl_split_takes_a_crossing_too_near_a_step_end_at_that_end(n, k):
     mode: the start solve moved the bus 3.4e5 V, every OFF diode turned on and the bus lost
     charge. Before: n = 5, k = 1 / 8 read 0.30 / 0.15 V at dt 5e-8; n = 10, k = 2 read 0.31 V
     (5e-8) and 1.97e32 V (2.5e-8), k = 3 0.86 V (5e-8). A crossing closer to an end than
-    eps*C/(gamma*g_leak) (5e-11 s / 2.5e-11 s here) is now taken at that end, and the
-    restart's sub-steps (63 pieces of 4.2e-14 s blew ten bridges up to 5e32 V at another
-    shift) are no shorter. Measured after, dt 1e-7 / 5e-8 / 2.5e-8: 2.2e-6 / 5.5e-7 / 1.6e-7
+    100*eps*C/(gamma*g_hold) (g_hold = 1e-6 S, the bus's driving-point conductance to ground:
+    1.5e-10 s here) is now taken at that end, and the restart's sub-steps (63 pieces of
+    4.2e-14 s blew ten bridges up to 5e32 V at another shift) are no shorter. Measured after, dt 1e-7 / 5e-8 / 2.5e-8: 2.2e-6 / 5.5e-7 / 1.6e-7
     (five), 4.7e-6 / 1.1e-6 / 2.0e-7 (ten); over 40 shifts x 3 dt x both sizes no cell above
     4.8e-6 (10 of 120 cells above 1e-4 before). Bound 1e-4 V, the keeps test's (a defect
     reads 1e3 times that or more); second order shows as a factor ~10 from 1e-7 to 2.5e-8,
@@ -482,6 +482,68 @@ def test_pwl_split_takes_a_crossing_too_near_a_step_end_at_that_end(n, k):
             err.append(float(np.abs(np.interp(te, r.times, bus(r)) - ve)[te > 1e-4].max()))
     assert max(err) <= 1e-4, err
     assert err[2] <= err[0] / 4, err
+
+
+def _bus_error(make, t_end, dt, split=True):
+    def bus(r):
+        return np.asarray(r.v("p")) - np.asarray(r.v("n"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex = p.simulate(make(), t_end=t_end, engine="dsed", mode_selection="auto")
+        te, ve = np.asarray(ex.times), bus(ex)
+        r = p.simulate(make(), t_end=t_end, engine="pwl", dt=dt, mode_selection="auto",
+                       discontinuity_restart=True, enable_substep_state_correction=split)
+    keep = (te > t_end * 0.01) & (te <= r.times[-1])
+    return float(np.abs(np.interp(te, r.times, bus(r)) - ve)[keep].max())
+
+
+def test_pwl_split_minimum_piece_holds_off_the_swept_grid():
+    """Ten bridges, shift 8.5 x 3.7e-9 rad, dt 4e-8 (a cell off the grid the length was first
+    swept on): with the length read from the total OFF leakage (2.5e-11 s) the restart's
+    sub-steps followed the OFF legs' 0.2 ps L*g_off mode with pieces whose common-mode pivot
+    was ~10 % round-off; the bus common mode swung ~90 V inside one step, two legs kept a
+    1.9 mA circulating current (L/R = 0.2 s) and the bus drifted: 5.15e-4 V (5.24e-4 V with
+    the holding-conductance length at a tenth of its ratio). Now the piece's pivot keeps 1 %
+    (kPieceR = 100: 1.5e-10 s): 7.2e-7 V. Bound 1e-4 V, the keeps test's."""
+    err = _bus_error(lambda: _paralleled_bank(10, "branch", 8.5 * 3.7e-9), 0.01, 4e-8)
+    assert err <= 1e-4, err
+
+
+def test_pwl_split_takes_a_source_edge_too_near_a_step_start_at_it():
+    """Five bridges plus an unrelated pulse source whose edge falls 3e-13 s after a grid point
+    (dt 4e-8): the split cut the step there, and the 3e-13 s piece stamped the floating 2 mF
+    bus past its round-off (the gate edge / source jump windows kept the old 4e-14 s snap):
+    0.706 V off the exact engine. The edge is now taken at the grid point (the piece length
+    floor applies to scheduled events too): 3.3e-7 V. Bound 1e-4 V (a defect reads 7e3 times
+    that)."""
+    def make():
+        b = _paralleled_bank(5, "branch")
+        b.add_pulse_voltage_source("Vp", "q", "gnd", 0.0, 1.0, 5.8144e-3 + 3e-13, 1e-3)
+        b.add_resistor("Rq", "q", "gnd", 1e3)
+        return b
+    err = _bus_error(make, 0.01, 4e-8)
+    assert err <= 1e-4, err
+
+
+def test_pwl_split_stays_on_for_a_large_well_held_floating_bus():
+    """A single-phase bridge onto a floating 0.1 F bus with g_off = 1e-12: the length divided by
+    the total OFF leakage (4e-12 S) was 1.9e-5 s, above dt, and silently took every crossing at
+    a step end: 1.17e-3 V, the split-off reading. The bus is held by its 1 MOhm resistor, so the
+    length is 100*eps*C/(gamma*1e-6) = 7.7e-9 s: 8.9e-7 V (split off 1.17e-3 V). Bound 1e-5 V,
+    100 times under the split-off reading."""
+    def make():
+        b = p.CircuitBuilder()
+        b.add_sine_voltage_source("Va", "a", "gnd", 0.0, 100.0, 50.0, 0.3)
+        b.add_inductor("L", "a", "x", 1e-3)
+        b.add_resistor("Rs", "gnd", "y", 1e-3)
+        for nm, an, ca in (("D1", "x", "p"), ("D2", "y", "p"), ("D3", "n", "x"), ("D4", "n", "y")):
+            b.add_diode(nm, an, ca, 1e3, 1e-12, 0.0, form="branch")
+        b.add_capacitor("C", "p", "n", 0.1)
+        b.add_resistor("R", "p", "n", 10.0)
+        b.add_resistor("Rg", "n", "gnd", 1e6)
+        return b
+    err = _bus_error(make, 0.04, 1e-6)
+    assert err <= 1e-5, err
 
 
 @pytest.mark.parametrize("cap", [64, 1])
