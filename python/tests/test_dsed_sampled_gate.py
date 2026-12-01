@@ -81,51 +81,65 @@ def test_a_seen_pulse_narrower_than_the_spacing_is_counted_and_warned(integrator
     assert np.max(np.abs(et - an[k0:])) < 1e-12
 
 
-def test_the_python_adapter_fallback_counts_and_warns_narrow_pulses(monkeypatch):
-    # engine='dsed' with allow_implicit_segments=True retries a run the native
-    # builder adapter (Bridge.11) raised a RuntimeError / ValueError on through
-    # the Python adapter (Bridge.10). A gate that raises once is one way there:
-    # the native run calls it first and fails, the retry reads it cleanly. That
-    # path returned the sampler's counters but left res.stats at 0, silently.
-    # (an ideal switch: a circuit with a diode re-raises instead)
-    w = 50e-9
+def _switch_rc():
     b = p.CircuitBuilder()
     b.add_voltage_source("V", "a", "gnd", 10.0)
     b.add_switch("S", "a", "x", 1e-3, 1e9)
     b.add_resistor("R", "x", "o", 100.0)
     b.add_capacitor("C", "o", "gnd", 1e-6)
     b.add_resistor("RL", "o", "gnd", 1e3)
-    n, i = b.graph.num_switches, b.switch_index_of("S")
+    return b
+
+
+def _wide_gate(t):   # two bits for a one-switch circuit
+    m = p.SwitchStateMask(2)
+    m.set(0, (t % T) < T / 2)
+    return m
+
+
+def _gate_raising_once():
     raised = []
 
     def gate(t):
         if t > 1e-6 and not raised:
             raised.append(t)
             raise ValueError("gate glitch")
-        m = p.SwitchStateMask(n)
-        m.set(i, t >= PH and ((t - PH) % T) < w)
+        m = p.SwitchStateMask(1)
+        m.set(0, (t % T) < T / 2)
         return m
+    return gate
 
-    seen = []
-    orig = p._pulsim.run_auto_native
 
-    def bridge10(*a, **k):
-        d = orig(*a, **k)
-        seen.append(d)
-        return d
-    monkeypatch.setattr(p._pulsim, "run_auto_native", bridge10)
-    with warnings.catch_warnings(record=True) as rec:
-        warnings.simplefilter("always")
-        r = p.simulate(b, t_end=N_PER * T, engine="dsed", switch_fn=gate,
-                       allow_implicit_segments=True)
-    assert raised and len(seen) == 1, "the run did not take the fallback path"
-    d = seen[0]
-    # the oracle is the native dict itself: >= 1 because the walking sample
-    # hits a 50 ns pulse (same mechanism as the test above)
-    assert d["n_gate_undersampled"] >= 1
-    assert r.stats.n_gate_undersampled == d["n_gate_undersampled"]
-    assert r.stats.gate_pulse_min == pytest.approx(w, rel=1e-6)
-    assert r.stats.gate_sample_spacing_max == d["gate_sample_spacing_max"]
-    narrow = [x for x in rec if "produced a gate pulse" in str(x.message)]
-    assert len(narrow) == 1
-    assert narrow[0].filename == __file__   # attributed to simulate()'s caller
+def _gate_raising_runtime(t):
+    if t > 1e-6:
+        raise RuntimeError("user callback failure")
+    m = p.SwitchStateMask(1)
+    m.set(0, True)
+    return m
+
+
+@pytest.mark.parametrize("kw", [{"allow_implicit_segments": True}, {"integrator": "bdf2"}],
+                         ids=["implicit", "bdf2"])
+@pytest.mark.parametrize("gate, exc, msg", [
+    (_wide_gate, ValueError, "SwitchStateMask of width 2; this circuit has 1 switch bits"),
+    (None, ValueError, "gate glitch"),
+    (_gate_raising_runtime, RuntimeError, "user callback failure"),
+], ids=["wrong-width", "raises-once", "raises-runtime"])
+def test_a_refused_or_failing_native_run_is_not_rerun(kw, gate, exc, msg, monkeypatch):
+    # engine='dsed' retried a native run that raised a RuntimeError / ValueError
+    # (allow_implicit_segments=True, or integrator='bdf2', on a diode-free circuit)
+    # through the Python adapter. That re-ran a mask of the wrong width the native
+    # adapter refused and a run whose switch_fn raised once, and returned a result
+    # whose res.v("o") raised IndexError. The native error now propagates as it
+    # is: same type, same message, and the Python-adapter runners are never called.
+    called = []
+    for name in ("ped", "bdf2", "auto"):
+        monkeypatch.setattr(p._pulsim, f"run_{name}_native",
+                            lambda *a, _n=name, **k: called.append(_n))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with pytest.raises(exc) as ei:
+            p.simulate(_switch_rc(), t_end=N_PER * T, engine="dsed",
+                       switch_fn=gate or _gate_raising_once(), **kw)
+    assert type(ei.value) is exc and msg in str(ei.value)
+    assert not called

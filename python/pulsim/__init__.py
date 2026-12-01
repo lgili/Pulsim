@@ -2606,9 +2606,8 @@ def simulate(
         polled only when ``dt`` is given, every ``dt / 10``, except on
         ``integrator='bdf2'`` (every ``h_bdf2 / 10``: its step), on a
         circuit with a diode, when recorders read the stored rows (no
-        in-loop feed), with
-        ``sensitivities=...`` and on a circuit the native adapter rejects
-        (the Python-adapter fallback): those still poll without ``dt``);
+        in-loop feed) and with
+        ``sensitivities=...``: those still poll without ``dt``);
         the grid is variable either way.
     engine
         ``'auto'`` (default), ``'trbdf2'``, ``'pwl'`` or ``'exact'`` —

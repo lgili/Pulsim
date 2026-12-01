@@ -45,7 +45,6 @@ from dataclasses import dataclass
 from typing import Any, Callable, Literal, Optional, cast
 
 from ._pulsim import (  # type: ignore[import-not-found]
-    ConvergenceError,
     NativeMultiMaskPwm,
     NativePwm2Switch,
     SwitchSchedule,
@@ -54,7 +53,7 @@ from ._pulsim import (  # type: ignore[import-not-found]
 from ._pulsim import run_option_defaults as _run_option_defaults  # type: ignore[import-not-found]
 from ._refusal import _UnsupportedNotImplemented, unsupported
 from ._plan import emit as _emit
-from .errors import NetlistError, OptionsError
+from .errors import OptionsError
 from .errors import options_error as _options_error
 
 
@@ -283,8 +282,7 @@ def _resolve_dsed_options(
       that poll). Still polled without ``dt``: ``integrator='bdf2'`` (its
       h/10 poll is its step), recorders fed from the stored rows
       (``_trust_no_edge``), a circuit with a diode (its turn-off after a
-      tie was dropped on the longer steps), the Python-adapter fallback
-      below and the sensitivity run.
+      tie was dropped on the longer steps) and the sensitivity run.
     * **h_bdf2**: default 1 µs (reasonable for stiff segments at
       typical power-electronics scales).
     * **dt_init**: default 1 ns (PI controller grows from here).
@@ -511,7 +509,7 @@ class _EventProjections(Mapping):
         return repr(self._built())
 
 
-def _gate_stats(native_res, stacklevel: int = 6) -> dict:
+def _gate_stats(native_res) -> dict:
     """``res.stats`` gate counts (add-unified-event-queue 3.4 / 5.3): the gate
     edges the run landed (``GateEdge`` events; every declared edge is its own
     event unless another lies within the engine's time margin, >= 1e-15 s), and
@@ -526,7 +524,7 @@ def _gate_stats(native_res, stacklevel: int = 6) -> dict:
         warn_gate_undersampled(native_res, "simulate(engine='dsed')",
                                "res.stats.n_gate_undersampled",
                                "Pass a smaller dt (samples are at most dt/10 apart) or ",
-                               stacklevel=stacklevel)
+                               stacklevel=6)
     return d
 
 
@@ -664,14 +662,11 @@ def _result_from_native(native_res, t_start: float):
 _EXACT_SNAPSHOT_KIND = 3
 
 
-def _mark_no_snapshot(res, integrator: str, t_start, bridge: str = "") -> None:
+def _mark_no_snapshot(res, integrator: str, t_start) -> None:
     """A run that keeps no snapshot says why: its final_snapshot stays invalid
     with the cause and the workaround, which resume_from refuses by name."""
     from . import _pulsim as _k
-    if bridge:
-        why = (f"engine='dsed' ran this circuit on the {bridge} (the native "
-               "adapter rejected it), which keeps no snapshot")
-    elif integrator == "bdf2":
+    if integrator == "bdf2":
         why = ("engine='dsed' ran this circuit on integrator='bdf2' (fixed-step "
                "BDF2), which keeps no snapshot; the event-driven and the 'auto' "
                "integrators write one. Run the first segment without "
@@ -1021,11 +1016,9 @@ def run_dsed_from_builder(
     and the largest capacitor-voltage adjustment is
     ``result.initial_condition_adjustment``.
 
-    Production path. Tries the native C++ adapter (Bridge.11) and
-    falls back to the Python adapter + native scheduler (Bridge.10)
-    when the C++ extractor rejects the circuit. If both reject,
-    raises :class:`NotImplementedError` with a pointer at the
-    user-supplied-LTI escape hatch (:func:`pulsim.dsed.run_user_lti`).
+    Production path: the native C++ adapter (Bridge.11) only. An error
+    of its run propagates unchanged; nothing is re-run through the
+    Python adapter (Bridge.10), which re-ran refused input silently.
 
     The implementation path forward (~3-5 days of focused work):
 
@@ -1067,8 +1060,7 @@ def run_dsed_from_builder(
     #     measured: a 5 V source through 1 kΩ into a nonlinear diode
     #     just charges the cap toward 5 V as if the diode were absent.
     #
-    # The fallback message further down claims the C++ extractor
-    # rejects nonlinear devices; it does not — extraction SUCCEEDS on
+    # The C++ extractor does not reject nonlinear devices — extraction SUCCEEDS on
     # the wrong circuit, which is why this check must be structural
     # rather than an exception handler. Same stance as
     # run_transient_bdf1's PWL-diode refusal (v2.0 Phase 2).
@@ -1287,8 +1279,8 @@ def run_dsed_from_builder(
         b_extra_fn=b_extra_fn)
 
     # Eagerly resolve the initial mask so any extractor failure
-    # (floating cap, nonlinear device, etc.) surfaces NOW with the
-    # bridge-fallback message rather than mid-simulation.
+    # (floating cap, nonlinear device, etc.) surfaces NOW rather than
+    # mid-simulation.
     initial_mask = sf(0.0)   # the engine's clock (simulate() shifts the gate)
     if resume_from is not None:
         initial_mask = SwitchStateMask(builder.graph.num_switches)
@@ -1376,9 +1368,7 @@ def run_dsed_from_builder(
             f"t_start ({opts.t_start})."
         )
 
-    # ---- Stage 4: prefer Bridge.11 (full-native adapter + scheduler),
-    # fall back to Bridge.10 (Python adapter + native scheduler),
-    # fall back to Bridge.5 (Python adapter + Python scheduler).
+    # ---- Stage 4: Bridge.11 (full-native adapter + scheduler).
     _native = None
     try:
         from . import _pulsim as _native_mod   # type: ignore[attr-defined]
@@ -1399,312 +1389,142 @@ def run_dsed_from_builder(
                    and run_bdf2_b11 is not None
                    and run_auto_b11 is not None)
 
-    adapter_rejected = False
-    if bridge11_ok:
-        try:
-            adapter_rejected = True
-            native_adapter = NativeAdapterCls(
-                builder, cache,
-                b_extra_fn if b_extra_fn is not None else None,
-                loss_port=bool(_loss_names))
-            adapter_rejected = False
-            # 13.2: engine='exact' refuses a segment with no exact step
-            native_adapter.set_refuse_implicit(not allow_implicit_segments)
-            ic_adjustment = None
-            if full_x0 is not None:
-                native_adapter.set_mask(initial_mask)
-                x0, adj = native_adapter.reduced_state_from_full(full_x0)
-                x0 = np.asarray(x0, dtype=float)
-                nn = builder.graph.num_nodes
-                scale = max(1.0, float(np.abs(full_x0[:nn]).max(initial=0.0)))
-                if ambiguous and not np.allclose(x0, full_x0, rtol=0.0, atol=1e-12 * scale):
-                    raise _InconsistentInitialState(
-                        f"simulate(engine='dsed'): initial_state has {n_state} entries, "
-                        "both the reduced state size and the full-MNA size of this "
-                        "circuit, and the two readings differ; pass the reduced states "
-                        "through the builder's c0= / i0= / set_initial instead.")
-                if adj > 1e-9 * scale:
-                    raise _InconsistentInitialState(
-                        f"simulate(engine='dsed'): initial_state is a full-MNA vector "
-                        f"whose capacitor voltages are not consistent with one reduced "
-                        f"state of the starting mode (largest adjustment {adj:.3g} V); "
-                        f"pass a consistent vector or the {n_state} reduced states.")
-            if builder_initial_state is not None:
-                native_adapter.set_mask(initial_mask)
-                x0, ic_adjustment = native_adapter.reduced_initial_state(
-                    builder)
-            resume_kw = {}
-            if resume_from is not None:
-                x0 = _resume_state(resume_from, native_adapter, initial_mask,
-                                   builder, n_state)
-                resume_kw = {"resume": resume_from,
-                             "tick_origins": list(tick_origins or []),
-                             "tick_next_k": list(tick_next_k or [])}
-            shadow_kw = {}
-            if mode_selection in ("shadow", "lcp") and (
-                    opts.integrator != "rk45" or _n_diodes == 0):
-                raise unsupported(
-                    "dsed", "mode_selection", message=
-                    f"simulate(engine='dsed', mode_selection="
-                    f"{mode_selection!r}): the complementarity selection "
-                    f"is wired into the event-driven integrator "
-                    f"only; integrator={opts.integrator!r} has no hook. "
-                    "Drop mode_selection, or run a circuit with diodes.")
-            if opts.integrator == "rk45" and _n_diodes > 0:
-                h_e = _shadow_h_e(builder, sf, t_window)
-                if mode_selection == "lcp":
-                    shadow_kw["mode_lcp_h_e"] = h_e
-                else:    # default and shadow: the settle, guarded (or judged, refusing)
-                    shadow_kw["mode_guard_h_e"] = h_e
-                    shadow_kw["mode_guard_refuse"] = not MODE_GUARD
-                if mode_selection == "shadow":
-                    shadow_kw["mode_shadow_h_e"] = h_e
-            if opts.integrator == "rk45":
-                # add-probes-and-recorders R5: the recorders in the loop
-                from . import _recorders as _rec
-                feed_slot = _rec.ExactFeedSlot(builder)
-                _rec.attach_loop_feed(feed_slot, "dsed")
-                native_res = run_ped_b11(
-                    native_adapter, sf, x0,
-                    float(t_end) if resume_from is not None else t_window,
-                    **resume_kw,
-                    rtol=opts.rtol, atol=opts.atol,
-                    dt_init=opts.dt_init, dt_max=opts.dt_max,
-                    store_every=opts.store_every, event_log=False,
-                    trust_no_edge=_trust_no_edge(dt, _rec, feed_slot, _n_diodes),
-                    settle_round_cap=SETTLE_ROUND_CAP, diode_law_rel=DIODE_LAW_REL,
-                    loop_feed=feed_slot.feed,
-                    t_offset=float(opts.t_start or 0.0) if resume_from is None else 0.0,
-                    **({"fixed_step": True} if fixed_step else {}),
-                    **({"dt_out": float(dt_out)} if dt_out is not None else {}),
-                    **shadow_kw,
-                    **({"output_rtol": float(output_rtol), "output_budget": int(OUTPUT_BUDGET)}
-                       if output_rtol else {}),
-                    **({"tick_fns": [f for f, _p, _o in ticks],
-                        "tick_periods": [float(p) for _f, p, _o in ticks],
-                        "tick_offsets": [float(o) for _f, _p, o in ticks],
-                        "tick_monitors": [bool(getattr(f, "_pulsim_monitor", False))
-                                          for f, _p, _o in ticks]}
-                       if ticks else {}))
-                if "loop_feed_refused" in native_res:
-                    _rec.exact_feed_refused(native_res["loop_feed_refused"])
-                if "recorder_closed_form" in native_res:
-                    _rec.exact_closed_form(native_res["recorder_closed_form"])
-            elif opts.integrator == "bdf2":
-                native_res = run_bdf2_b11(
-                    native_adapter, sf, x0, t_window,
-                    h_fixed=opts.h_bdf2,
-                    store_every=opts.store_every, event_log=False)
-            else:  # 'auto': the same in-loop feed (its hooks only observe)
-                from . import _recorders as _rec
-                feed_slot = _rec.ExactFeedSlot(builder)
-                _rec.attach_loop_feed(feed_slot, "dsed")
-                native_res = run_auto_b11(
-                    native_adapter, sf, x0,
-                    float(t_end) if resume_from is not None else t_window,
-                    rtol=opts.rtol, atol=opts.atol,
-                    dt_init=opts.dt_init, dt_max=opts.dt_max,
-                    h_bdf2=opts.h_bdf2,
-                    stiffness_threshold=opts.stiffness_threshold,
-                    store_every=opts.store_every, event_log=False,
-                    loop_feed=feed_slot.feed, trust_no_edge=_trust_no_edge(dt, _rec, feed_slot, _n_diodes),
-                    **({"resume": resume_from} if resume_from is not None else {}))
-                if "recorder_closed_form" in native_res:
-                    _rec.exact_closed_form(native_res["recorder_closed_form"])
-            res = _result_from_native(
-                native_res, 0.0 if resume_from is not None else opts.t_start)
-            if "final_snapshot" in native_res and (
-                    resume_from is not None or not opts.t_start):
-                # a fresh run with t_start runs on the engine's own clock from
-                # 0, not simulate()'s: its snapshot would carry the wrong time
-                res._set_final_snapshot(native_res["final_snapshot"])
-            elif resume_from is None:
-                _mark_no_snapshot(res, opts.integrator, opts.t_start)
-            if "device_losses" in native_res:
-                res._set_device_losses(native_res["device_losses"],
-                                       native_res["heat_injected"],
-                                       native_res["heat_pending"])
-            res.initial_condition_adjustment = ic_adjustment
-            res.control_tick_counts = [int(n) for n in native_res.get(
-                "control_tick_counts", ())]
-            if mode_auto is not None:
-                res.diagnostics["mode_selection_auto"] = mode_auto
-            return res
-        except (UnsupportedError, _InconsistentInitialState, ConvergenceError,
-                NetlistError):
-            # A refusal is an answer, not a reason to try the next
-            # bridge (which would run the circuit without the device);
-            # so is a give-up of the run the native adapter accepted
-            # (the next bridge would re-run it without the refusal of
-            # implicit segments).
-            raise
-        except (RuntimeError, ValueError) as e:
-            # Bridge.11 native adapter rejected the circuit (e.g. nonlinear
-            # device that the C++ extractor can't handle). Silently fall
-            # through to Bridge.10 — the Python adapter has identical
-            # semantics + the same error path on the same circuits.
-            #
-            # EXCEPT for diode circuits (v2.0 Phase 3): only the
-            # Bridge.11 path carries the auto-derived predicates, so
-            # falling through would freeze the diode bits and
-            # reintroduce the silent wrong answer. Re-raise instead.
-            #
-            # Nor once the native adapter accepted the circuit and the
-            # exact engine refuses implicit segments: the fallback would
-            # run it numerically (an untyped kernel error mid-run, e.g. a
-            # root finder that did not converge, would come back as a
-            # silent numeric run; integration batch 9 review).
-            if ticks:
-                raise unsupported(
-                    "dsed", "step_observer", message=
-                    "simulate(engine='dsed'): control ticks run on the native "
-                    f"adapter only, which rejected this circuit ({e}). Use "
-                    "engine='pwl' or 'trbdf2'.") from e
-            if _n_diodes > 0 or _loss_names or resume_from is not None or (
-                    not adapter_rejected and not allow_implicit_segments
-                    and opts.integrator != "bdf2"):
-                raise
-
-    if ticks:
+    if not bridge11_ok:
         raise unsupported(
-            "dsed", "step_observer", message=
-            "simulate(engine='dsed'): control ticks run on the native adapter "
-            "only, which is not available for this circuit. Use engine='pwl' "
-            "or 'trbdf2'.")
-    if dt_out is not None:
-        raise unsupported(
-            "dsed", "dt_out", message=
-            "simulate(engine='exact', dt_out=...): the output grid runs on the "
-            "native adapter only, which is not available for this circuit. "
-            "Drop dt_out.")
-    if output_rtol:
-        raise unsupported(
-            "dsed", "output_rtol", message=
-            "simulate(engine='dsed', output_rtol=...): the output-grid rule runs "
-            "on the native adapter only, which is not available for this circuit. "
-            "Drop output_rtol, or pass dt.")
+            "dsed", "extraction", cls=_UnsupportedNotImplemented, message=
+            "pulsim.simulate(engine='dsed'): this build of the extension has no "
+            "native builder adapter (Bridge.11: _NativeCircuitBuilderAdapter and "
+            "run_*_native_builder); rebuild it, or use engine='pwl' / 'trbdf2'.")
+    # An error of the native run (a refused mask, a switch_fn that raised, a
+    # kernel failure) propagates as it is, same type and message: the
+    # Python-adapter re-run that caught RuntimeError / ValueError here re-ran
+    # refused input silently and returned reduced states only (exact-queue-3).
+    native_adapter = NativeAdapterCls(
+        builder, cache,
+        b_extra_fn if b_extra_fn is not None else None,
+        loss_port=bool(_loss_names))
+    # 13.2: engine='exact' refuses a segment with no exact step
+    native_adapter.set_refuse_implicit(not allow_implicit_segments)
+    ic_adjustment = None
+    if full_x0 is not None:
+        native_adapter.set_mask(initial_mask)
+        x0, adj = native_adapter.reduced_state_from_full(full_x0)
+        x0 = np.asarray(x0, dtype=float)
+        nn = builder.graph.num_nodes
+        scale = max(1.0, float(np.abs(full_x0[:nn]).max(initial=0.0)))
+        if ambiguous and not np.allclose(x0, full_x0, rtol=0.0, atol=1e-12 * scale):
+            raise _InconsistentInitialState(
+                f"simulate(engine='dsed'): initial_state has {n_state} entries, "
+                "both the reduced state size and the full-MNA size of this "
+                "circuit, and the two readings differ; pass the reduced states "
+                "through the builder's c0= / i0= / set_initial instead.")
+        if adj > 1e-9 * scale:
+            raise _InconsistentInitialState(
+                f"simulate(engine='dsed'): initial_state is a full-MNA vector "
+                f"whose capacitor voltages are not consistent with one reduced "
+                f"state of the starting mode (largest adjustment {adj:.3g} V); "
+                f"pass a consistent vector or the {n_state} reduced states.")
+    if builder_initial_state is not None:
+        native_adapter.set_mask(initial_mask)
+        x0, ic_adjustment = native_adapter.reduced_initial_state(
+            builder)
+    resume_kw = {}
     if resume_from is not None:
-        raise unsupported(
-            "dsed", "resume_from", message=
-            "simulate(engine='dsed', resume_from=...): the snapshot is read by "
-            "the native adapter only, which rejected this circuit. Use "
-            "engine='pwl' or 'trbdf2'.")
-    if full_x0 is not None and ambiguous:
-        x0 = full_x0          # the non-native bridges read it as reduced, as before
-    elif full_x0 is not None:
-        raise _options_error(
-            "initial_state",
-            f"simulate(engine='dsed'): initial_state has shape {full_x0.shape}, "
-            f"expected ({n_state},); a full-MNA vector is accepted only on the "
-            "native adapter.")
-    if mode_selection in ("shadow", "lcp"):
+        x0 = _resume_state(resume_from, native_adapter, initial_mask,
+                           builder, n_state)
+        resume_kw = {"resume": resume_from,
+                     "tick_origins": list(tick_origins or []),
+                     "tick_next_k": list(tick_next_k or [])}
+    shadow_kw = {}
+    if mode_selection in ("shadow", "lcp") and (
+            opts.integrator != "rk45" or _n_diodes == 0):
         raise unsupported(
             "dsed", "mode_selection", message=
-            f"simulate(engine='dsed', mode_selection={mode_selection!r}): "
-            "the native adapter rejected this circuit and the fallback "
-            "path has no complementarity hook. Drop mode_selection.")
-
-    if not allow_implicit_segments and adapter_rejected and opts.integrator != "bdf2":
-        raise unsupported(
-            "dsed", "extraction", message=
-            "simulate(engine='exact'): the exact kernel's state extraction "
-            "rejected this circuit, so every segment would be numeric. Pass "
-            "allow_implicit_segments=True, or use engine='pwl' / 'trbdf2'.")
-
-    if builder_initial_state is not None:
-        raise unsupported(
-            "dsed", "initial_conditions", message=
-            "simulate(engine='dsed'): builder initial conditions "
-            "(c0= / i0= / set_initial) are mapped onto the reduced "
-            "state by the native adapter only, which rejected this "
-            "circuit. Use engine='pwl' or 'trbdf2'.")
-
-    # Bridge.10 path — Python adapter + native scheduler.
-    run_ped_native = (getattr(_native, "run_ped_native", None)
-                      if _native is not None else None)
-    run_bdf2_native = (getattr(_native, "run_bdf2_native", None)
-                       if _native is not None else None)
-    run_auto_native = (getattr(_native, "run_auto_native", None)
-                       if _native is not None else None)
-    bridge10_ok = (run_ped_native is not None
-                   and run_bdf2_native is not None
-                   and run_auto_native is not None)
-
-    if fixed_step:
-        raise unsupported(
-            "dsed", "integrator", message=
-            "simulate(engine='exact', integrator='fixed'): the native adapter "
-            "rejected this circuit and the fallback path has no fixed-step form. "
-            "Drop integrator='fixed'.")
-    if bridge10_ok:
-        if opts.integrator == "rk45":
-            native_res = run_ped_native(
-                adapter, sf, x0, t_window,
-                rtol=opts.rtol, atol=opts.atol,
-                dt_init=opts.dt_init, dt_max=opts.dt_max,
-                store_every=opts.store_every)
-        elif opts.integrator == "bdf2":
-            native_res = run_bdf2_native(
-                adapter, sf, x0, t_window,
-                h_fixed=opts.h_bdf2,
-                store_every=opts.store_every)
-        else:  # 'auto'
-            native_res = run_auto_native(
-                adapter, sf, x0, t_window,
-                rtol=opts.rtol, atol=opts.atol,
-                dt_init=opts.dt_init, dt_max=opts.dt_max,
-                h_bdf2=opts.h_bdf2,
-                stiffness_threshold=opts.stiffness_threshold,
-                store_every=opts.store_every)
-        times_arr = native_res["times"]
-        states_arr = native_res["states"]
-        times = [float(t) + float(opts.t_start) for t in times_arr]
-        states = [np.asarray(states_arr[i], dtype=float)
-                  for i in range(len(times))]
-        out = _exact_result(
-            times=times,
-            states=states,
-            n_accept=native_res.get("n_accept", 0),
-            n_reject=native_res.get("n_reject", 0),
-            n_events=native_res.get("n_events", 0),
-            n_rk45_steps=native_res.get("n_rk45_steps", 0),
-            n_bdf2_steps=native_res.get("n_bdf2_steps", 0),
-            n_exact_steps=native_res.get("n_exact_steps", 0),
-            cpu_time_seconds=native_res.get("cpu_time_seconds", 0.0),
-            # one frame nearer simulate()'s caller than _result_from_native's
-            gate_stats=_gate_stats(native_res, stacklevel=5),
-        )
-        if mode_auto is not None:
-            out.diagnostics = {"mode_selection_auto": mode_auto}
-        _mark_no_snapshot(out, opts.integrator, opts.t_start,
-                          bridge="Python adapter fallback")
-        return out
-
-    # ---- No fallback. ----
-    # The Bridge.11 native-builder path and the Bridge.10
-    # Python-adapter-+-native-scheduler path together cover every
-    # CircuitBuilder we currently know how to extract an (A, b)
-    # state-space from. If we reach this line, both rejected the
-    # circuit — typically due to a nonlinear device the C++
-    # extractor doesn't yet support. The pure-Python scheduler
-    # fallback that used to live here was demoted to the test
-    # tree in v1.6.3 (see `python/tests/_dsed_reference/`); the
-    # production path is C++-only.
-    raise unsupported(
-        "dsed", "extraction", cls=_UnsupportedNotImplemented, message=
-        "pulsim.simulate(engine='dsed'): both the native C++ "
-        "builder adapter (Bridge.11) and the Python builder "
-        "adapter (Bridge.10) rejected this circuit. This usually "
-        "means the circuit contains a nonlinear device or an "
-        "unsupported topology that the per-mask (A, b) extractor "
-        "can't handle. Two options: (a) switch to "
-        "engine='pwl' which handles the same circuits via the "
-        "trap-companion path; or (b) build a hand-rolled LTI "
-        "system that satisfies `pulsim.dsed.run_user_lti`'s "
-        "system protocol and drive the native scheduler "
-        "directly. Please open an issue describing the failing "
-        "circuit so we can extend the extractor."
-    )
+            f"simulate(engine='dsed', mode_selection="
+            f"{mode_selection!r}): the complementarity selection "
+            f"is wired into the event-driven integrator "
+            f"only; integrator={opts.integrator!r} has no hook. "
+            "Drop mode_selection, or run a circuit with diodes.")
+    if opts.integrator == "rk45" and _n_diodes > 0:
+        h_e = _shadow_h_e(builder, sf, t_window)
+        if mode_selection == "lcp":
+            shadow_kw["mode_lcp_h_e"] = h_e
+        else:    # default and shadow: the settle, guarded (or judged, refusing)
+            shadow_kw["mode_guard_h_e"] = h_e
+            shadow_kw["mode_guard_refuse"] = not MODE_GUARD
+        if mode_selection == "shadow":
+            shadow_kw["mode_shadow_h_e"] = h_e
+    if opts.integrator == "rk45":
+        # add-probes-and-recorders R5: the recorders in the loop
+        from . import _recorders as _rec
+        feed_slot = _rec.ExactFeedSlot(builder)
+        _rec.attach_loop_feed(feed_slot, "dsed")
+        native_res = run_ped_b11(
+            native_adapter, sf, x0,
+            float(t_end) if resume_from is not None else t_window,
+            **resume_kw,
+            rtol=opts.rtol, atol=opts.atol,
+            dt_init=opts.dt_init, dt_max=opts.dt_max,
+            store_every=opts.store_every, event_log=False,
+            trust_no_edge=_trust_no_edge(dt, _rec, feed_slot, _n_diodes),
+            settle_round_cap=SETTLE_ROUND_CAP, diode_law_rel=DIODE_LAW_REL,
+            loop_feed=feed_slot.feed,
+            t_offset=float(opts.t_start or 0.0) if resume_from is None else 0.0,
+            **({"fixed_step": True} if fixed_step else {}),
+            **({"dt_out": float(dt_out)} if dt_out is not None else {}),
+            **shadow_kw,
+            **({"output_rtol": float(output_rtol), "output_budget": int(OUTPUT_BUDGET)}
+               if output_rtol else {}),
+            **({"tick_fns": [f for f, _p, _o in ticks],
+                "tick_periods": [float(p) for _f, p, _o in ticks],
+                "tick_offsets": [float(o) for _f, _p, o in ticks],
+                "tick_monitors": [bool(getattr(f, "_pulsim_monitor", False))
+                                  for f, _p, _o in ticks]}
+               if ticks else {}))
+        if "loop_feed_refused" in native_res:
+            _rec.exact_feed_refused(native_res["loop_feed_refused"])
+        if "recorder_closed_form" in native_res:
+            _rec.exact_closed_form(native_res["recorder_closed_form"])
+    elif opts.integrator == "bdf2":
+        native_res = run_bdf2_b11(
+            native_adapter, sf, x0, t_window,
+            h_fixed=opts.h_bdf2,
+            store_every=opts.store_every, event_log=False)
+    else:  # 'auto': the same in-loop feed (its hooks only observe)
+        from . import _recorders as _rec
+        feed_slot = _rec.ExactFeedSlot(builder)
+        _rec.attach_loop_feed(feed_slot, "dsed")
+        native_res = run_auto_b11(
+            native_adapter, sf, x0,
+            float(t_end) if resume_from is not None else t_window,
+            rtol=opts.rtol, atol=opts.atol,
+            dt_init=opts.dt_init, dt_max=opts.dt_max,
+            h_bdf2=opts.h_bdf2,
+            stiffness_threshold=opts.stiffness_threshold,
+            store_every=opts.store_every, event_log=False,
+            loop_feed=feed_slot.feed, trust_no_edge=_trust_no_edge(dt, _rec, feed_slot, _n_diodes),
+            **({"resume": resume_from} if resume_from is not None else {}))
+        if "recorder_closed_form" in native_res:
+            _rec.exact_closed_form(native_res["recorder_closed_form"])
+    res = _result_from_native(
+        native_res, 0.0 if resume_from is not None else opts.t_start)
+    if "final_snapshot" in native_res and (
+            resume_from is not None or not opts.t_start):
+        # a fresh run with t_start runs on the engine's own clock from
+        # 0, not simulate()'s: its snapshot would carry the wrong time
+        res._set_final_snapshot(native_res["final_snapshot"])
+    elif resume_from is None:
+        _mark_no_snapshot(res, opts.integrator, opts.t_start)
+    if "device_losses" in native_res:
+        res._set_device_losses(native_res["device_losses"],
+                               native_res["heat_injected"],
+                               native_res["heat_pending"])
+    res.initial_condition_adjustment = ic_adjustment
+    res.control_tick_counts = [int(n) for n in native_res.get(
+        "control_tick_counts", ())]
+    if mode_auto is not None:
+        res.diagnostics["mode_selection_auto"] = mode_auto
+    return res
 
 
 __all__ = [
