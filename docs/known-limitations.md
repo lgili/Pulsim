@@ -206,29 +206,41 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   piece is sub-stepped from the probe's reading of its fast mode (within
   0.26 % over τ = dt/1000 … dt/30, tr = 0.01 … 0.3·dt).
   `python/tests/test_restart_pulse_ramp_corners.py`. A current waveform's
-  corners are not landed (only its jumps), and no corner is landed in a
-  circuit with a Newton law (Newton devices, saturable inductors, nonlinear
-  capacitors: any device with a Newton refresh). There the ramp's own
-  piece and the decay after its end are not sub-stepped (the rules that
-  do it read linear diode-only capacitors), so the ramp is one stiff piece:
-  an IGBT cutting 100 A in 1 mH with a 1 ps gate fall would book a 2.99 J
-  cut-set record, 1.51 J in its free-wheeling diode and 0.5 J nowhere (the
-  IGBT's own share), where a tight variable-step run puts 4.93 J in the
-  diode, 0.07 J in the IGBT and no record; a ramp through a diode into a
-  nonlinear capacitor, or into a capacitor with a saturable inductor at
-  its node, would lose its conduction energy (−100 % at τ = dt/1000).
-  Without corners the ramp stays a jump: the cut set's record holds the
-  5 J, and a ramp into such a diode-capacitor books the ideal edge's
-  energy as a `capacitor_loop` record (50–76× the true conduction energy
-  at τ = dt/1000, tr = 0.1·dt; ½CV² for a linear C), its sample at a ramp
-  end on the grid 3.4–5.2 V off (τ = dt/30, tr = 0.1·dt). With the rule
-  off these circuits are worse: the IGBT cut books 4.97 J of the 5 J
+  corners are not landed (only its jumps). In a circuit with a Newton law
+  corners are landed only when its Newton devices are level-1 MOSFETs /
+  IGBTs without a tail and every ramped pulse source drives their gates
+  (directly or through resistors), at `max_dt_halvings` ≥ 6 (fewer pieces
+  left up to 3.1 J of a 5 J cut booked nowhere): each piece inside such a ramp is
+  sub-stepped at the cap (`2^max_dt_halvings` pieces; the gate creates the
+  fast mode inside the ramp, so no probe reads its rate; counted in
+  `counters["restart_gate_ramp_caps"]`) and the decay after the ramp's end
+  is followed on the inductor's current. An IGBT or MOSFET cutting 100 A in
+  1 mH (5 J) with a 1 ps or 100 ps gate fall then books no record and puts
+  each device within 1e-3 of the 5 J of a tight variable-step run at
+  `max_dt_halvings=8` (`set_device_losses` on the MOSFET / IGBT reads its
+  ∫v·i). At the default cap (6) the residual is second order in the
+  pieces: the IGBT's share off by 0.8–2.1 %, the MOSFET's by 6.4 % (100 ps),
+  up to 1.2 % of the 5 J not conserved by the pieces; a mode faster than the pieces' probe window
+  (the MOSFET's 1 ps fall at the default cap) is the cut-set record,
+  caused by the device, as before. Only ramps inside the restart's steps
+  are sub-stepped (a gate ramp longer than the restart window's three
+  steps is integrated as before past them). Every other Newton law
+  (saturable inductors, nonlinear capacitors, Lauritzen diodes, an IGBT
+  tail, machines, external devices) keeps the corners unlanded: the ramp's
+  own piece and the decay after its end are not sub-stepped there (the
+  rules that do it read linear diode-only capacitors); a ramp through a
+  diode into a nonlinear capacitor, or into a capacitor with a saturable
+  inductor at its node, would lose its conduction energy (−100 % at
+  τ = dt/1000). Without corners the ramp stays a jump: a cut set's record
+  holds its energy, and a ramp into such a diode-capacitor books the ideal
+  edge's energy as a `capacitor_loop` record (50–76× the true conduction
+  energy at τ = dt/1000, tr = 0.1·dt; ½CV² for a linear C), its sample at a
+  ramp end on the grid 3.4–5.2 V off (τ = dt/30, tr = 0.1·dt). With the
+  rule off these circuits are worse: an IGBT cut books 4.97 J of the 5 J
   nowhere, and the diode-capacitor charges to 45–62 V from 24 V (samples
-  21–38 V off to the end of the run); the diode's conduction energy is
-  off with either setting. A sub-step design (measured on a diagnostic
-  build, not landed: it needs a Newton loss port) brings the IGBT cut's
-  diode within 1.4e-4 and the IGBT within 1.1e-2 (1.5e-3 at
-  `max_dt_halvings=10`): see DECISIONS of `add-discontinuity-restart-rule`.
+  21–38 V off to the end of the run); the diode's conduction energy is off
+  with either setting (DECISIONS of `add-discontinuity-restart-rule`,
+  `python/tests/test_restart_newton_gate_ramp.py`).
   At a located turn-off under the rule, a diode left at a tie (|v_D| at
   the 1e-14 V level) can still add or remove one restart cut. On the
   single-phase bridge both outcomes agree to 2.3e-11 V (`n_restart_cuts`

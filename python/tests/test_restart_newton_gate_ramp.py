@@ -1,0 +1,184 @@
+"""A Newton MOSFET / IGBT cut by its gate's ramp under the restart rule with the split.
+
+100 A in 1 mH (E = 5 J) through a level-1 IGBT (FWD on) or MOSFET (body diode), neither
+of whose diodes can carry that direction; the gate falls 15 -> 0 V at 1.02 ns in 1 ps or
+100 ps; dt = 1 ns. Oracle: trbdf2 at rtol 1e-8 (its loss ports agree with the trapezoid of
+its p(QL) rows to 2e-4). The current decays through the devices' off-state conductances,
+tau = L * 1.03e-9 S = 1.0 ps, so nothing is instantaneous at dt = 1 ns once the pieces are
+fine enough: the record is 0 and every joule is a device's.
+
+Bound (the ramp tests' derivation, test_restart_pulse_ramp_corners): a piece of z_k = h_k/tau
+is off by c3*z_k^2 of the energy moving through the mode, E. The ramp's piece is sub-stepped
+uniformly at the cap n = 2^max_dt_halvings (the gate creates the rate inside it: no probe reads
+it), z_k <= fall/(n*tau); the decay after the ramp's end follows the mode over
+Ze = ln(100 A / 1e-6 A) time constants in n - 1 pieces. B = c3*max(fall/(n tau), Ze/(n-1))^2,
+asserted as 2*B*E (two resolutions). A real miss is the whole 5 J recorded (before this change)
+or 2-3 J in the wrong device.
+"""
+
+import warnings
+
+import numpy as np
+import pytest
+
+import pulsim as p
+
+E = 5.0
+TAU = 1.0e-12   # L * 1.03e-9 S: the off-state conductances the decay runs through (the probe's a)
+C3 = ((1 - 2 * (1 - 2**-0.5)) ** 3 + 2 * (1 - 2**-0.5) ** 3) / 3
+SPLIT = dict(discontinuity_restart=True, enable_substep_state_correction=True)
+
+
+def _cut(kind, fall, ports=True):
+    b = p.CircuitBuilder()
+    b.add_pulse_voltage_source("Vg", "g", "gnd", 15.0, 0.0, t_start=1.02e-9, pulse_width=1.0,
+                               period=10.0, rise_time=fall, fall_time=0.0)
+    b.add_inductor("L", "sw", "gnd", 1e-3, i0=-100.0)
+    if kind == "igbt":
+        b.add_igbt_level1("Q", "sw", "gnd", "g", 1.5, 0.05, 5.0, with_fwd=True)
+        devs = ("Q", "Q_fwd")
+    else:
+        b.add_mosfet_level1("Q", "sw", "gnd", "g", 50.0, 4.0)
+        devs = ("Q", "Q_body")
+    if ports:
+        for d in devs:
+            b.set_device_losses(d, Tj=25.0)
+    return b, devs
+
+
+def _run(kind, fall, **kw):
+    b, devs = _cut(kind, fall)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=12e-9, dt=1e-9, **kw)
+    rec = sum(x.dW for x in r.reinit_records)
+    e = [r.device_energy(d)["E_cond_electrical"] for d in devs]
+    e_l = 0.5e-3 * float(np.asarray(r.i("L"))[-1]) ** 2
+    return r, rec, e, e_l
+
+
+_TRUTH = {}
+
+
+def _truth(kind, fall):
+    if (kind, fall) not in _TRUTH:
+        _TRUTH[kind, fall] = _run(kind, fall, engine="trbdf2", rtol=1e-8, atol=1e-12,
+                                  dt_init=1e-15)[2]
+    return _TRUTH[kind, fall]
+
+
+def _bound(fall, halvings):
+    n = 2 ** halvings
+    return 2 * C3 * max(fall / (n * TAU), np.log(100 / 1e-6) / (n - 1)) ** 2 * E
+
+
+@pytest.mark.parametrize("kind", ["igbt", "mosfet"])
+@pytest.mark.parametrize("fall", [1e-12, 1e-10])
+def test_the_gate_ramp_cut_books_every_joule_in_its_devices(kind, fall):
+    r, rec, e, e_l = _run(kind, fall, engine="pwl", max_dt_halvings=8, **SPLIT)
+    tol = _bound(fall, 8)
+    assert r.counters["restart_gate_ramp_caps"] >= 1
+    assert rec == pytest.approx(0.0, abs=1e-9), list(r.reinit_records)
+    for got, want in zip(e, _truth(kind, fall)):
+        assert abs(got - want) <= tol, (e, _truth(kind, fall), tol)
+    assert abs(E - rec - sum(e) - e_l) <= tol, (rec, e, e_l)
+
+
+def test_the_device_port_agrees_with_the_rows_on_trbdf2():
+    """The Newton port (its law's power at the integrator's stage points) against the
+    trapezoid of the p(Q) rows (3073 rows over the event)."""
+    b, _ = _cut("igbt", 1e-10)
+    r = p.simulate(b, t_end=12e-9, dt=1e-9, engine="trbdf2", rtol=1e-8, atol=1e-12,
+                   dt_init=1e-15)
+    rows = float(np.trapezoid(np.asarray(r["p(Q)"]), np.asarray(r.times)))
+    assert r.device_energy("Q")["E_cond_electrical"] == pytest.approx(rows, rel=1e-3)
+
+
+@pytest.mark.parametrize("fall", [1e-12, 1e-10])
+def test_at_the_default_cap_the_residual_is_second_order_and_named(fall):
+    """max_dt_halvings = 6 (64 pieces): measured IGBT share off by -7.6e-3 (1 ps) and -2.1e-2
+    (100 ps) of its value, 2e-3 / 9e-3 of E unbooked (the pieces' own integration error);
+    SDIRK's per-piece c3*z_k^2 makes it shrink ~16x per two halvings (measured 16.5x and 23x):
+    asserted > 4x (order > 1)."""
+    t = _truth("igbt", fall)
+    err = {}
+    for h in (6, 8):
+        r, rec, e, e_l = _run("igbt", fall, engine="pwl", max_dt_halvings=h, **SPLIT)
+        assert r.counters["restart_gate_ramp_caps"] >= 1
+        assert rec == pytest.approx(0.0, abs=1e-9)
+        err[h] = abs(e[0] - t[0])
+        assert abs(E - rec - sum(e) - e_l) <= 0.05 * E   # measured 9e-3 E at 6
+    assert err[6] > 4 * err[8], err
+
+
+def test_at_the_cap_a_mode_faster_than_its_pieces_is_recorded_not_lost():
+    """The MOSFET's 1 ps fall at the default cap: the mode outruns the 64 pieces' probe
+    window and the remainder is a cut-set record caused by the MOSFET (booked to its
+    E_impulse), as before this change; the balance closes on named readings."""
+    r, rec, e, e_l = _run("mosfet", 1e-12, engine="pwl", **SPLIT)
+    assert r.counters["restart_gate_ramp_caps"] >= 1
+    assert rec > 0.1 * E and r.reinit_records[0].cause == "Q", list(r.reinit_records)
+    assert r.device_energy("Q")["E_impulse"] == pytest.approx(rec, rel=1e-9)
+    assert abs(E - rec - sum(e) - e_l) <= 1e-3 * E
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_an_ideal_gate_edge_still_records_the_cut(split):
+    """No ramp (rise_time = 0): the gate's edge is an instant of the model; the whole
+    1/2 L i^2 is the record, as before (no gate-ramp piece)."""
+    b, _ = _cut("igbt", 0.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=12e-9, dt=1e-9, engine="pwl", discontinuity_restart=True,
+                       enable_substep_state_correction=split)
+    assert r.counters["restart_gate_ramp_caps"] == 0
+    assert sum(x.dW for x in r.reinit_records) == pytest.approx(E, rel=1e-5)
+
+
+def test_a_ramp_that_drives_no_gate_keeps_the_exclusion():
+    """A second ramped source into a resistor: not every ramp drives a gate, so the run keeps
+    the Newton exclusion (corners not landed): the cut is recorded whole, as before."""
+    b, _ = _cut("igbt", 1e-10)
+    b.add_pulse_voltage_source("Vx", "x", "gnd", 0.0, 1.0, t_start=0.5e-9, pulse_width=1.0,
+                               period=10.0, rise_time=1e-10, fall_time=0.0)
+    b.add_resistor("Rx", "x", "gnd", 1.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=12e-9, dt=1e-9, engine="pwl", **SPLIT)
+    assert r.counters["restart_gate_ramp_caps"] == 0
+    assert sum(x.dW for x in r.reinit_records) == pytest.approx(E, rel=1e-5)
+
+
+@pytest.mark.parametrize("halvings", [0, 3, 5])
+def test_below_the_default_cap_the_exclusion_stays(halvings):
+    """Fewer than 64 pieces left up to 3.1 J of the 5 J booked nowhere (measured at 2-5), so
+    the corners stay unlanded there: the cut is recorded whole, caused by the IGBT."""
+    r, rec, e, e_l = _run("igbt", 1e-10, engine="pwl", max_dt_halvings=halvings, **SPLIT)
+    assert r.counters["restart_gate_ramp_caps"] == 0
+    assert rec == pytest.approx(E, rel=1e-5) and r.reinit_records[0].cause == "Q"
+
+
+def test_a_periodic_gate_source_has_no_ramp_before_its_start():
+    """A buck leg whose gate (period 4 ns) starts at 8.95 ns: over [0, 3.5 ns] it holds its
+    initial 15 V, so no piece is taken for a ramp (review: the period wrap read a ramp at
+    t_start - 2 periods; 1 capped piece and 15 sub-steps on a constant gate)."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 100.0)
+    b.add_pulse_voltage_source("Vg", "g", "sw", 15.0, 0.0, t_start=8.95e-9, pulse_width=1.5e-9,
+                               period=4e-9, rise_time=1e-10, fall_time=1e-10)
+    b.add_igbt_level1("Q", "vin", "sw", "g", 1.5, 0.05, 5.0)
+    b.add_diode("D", "gnd", "sw", 1e3, 1e-6)
+    b.add_inductor("L", "sw", "out", 1e-6, i0=10.0)
+    b.add_resistor("R", "out", "gnd", 1.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=3.5e-9, dt=1e-9, engine="pwl", **SPLIT)
+    assert r.counters["restart_gate_ramp_caps"] == 0
+
+
+def test_a_newton_port_refuses_tables_and_heat_by_name():
+    b, _ = _cut("igbt", 1e-10, ports=False)
+    with pytest.raises(ValueError, match="electrical conduction energy only"):
+        b.set_device_losses("Q", Tj=25.0, conduction="table")
+    with pytest.raises(ValueError, match="electrical conduction energy only"):
+        b.set_device_losses("Q", Tj=25.0, heat_node="g")

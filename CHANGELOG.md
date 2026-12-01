@@ -21,6 +21,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `result.exact['n_alloc_steady']`: the heap blocks the sample stores took
   after the run's reservation (O(log rows), never one per row).
 
+### Changed: a Newton MOSFET / IGBT's gate ramp under the restart rule with the split; their loss port
+`discontinuity_restart=True, enable_substep_state_correction=True` now lands a pulse ramp's
+corners in a circuit whose Newton devices are level-1 MOSFETs / IGBTs (no tail) when every
+ramped pulse source drives their gates (directly or through resistors), at `max_dt_halvings`
+>= 6 (below, up to 3.1 J of a 5 J cut was booked nowhere: the exclusion stays). Each piece inside such
+a ramp is sub-stepped at the cap (`2^max_dt_halvings` pieces: the gate creates the fast mode
+inside the ramp and no probe reads it; `counters["restart_gate_ramp_caps"]`), and the decay
+after the ramp's end is followed on the inductor's current. `set_device_losses` takes these
+devices too (`E_cond_electrical` only: its law's absorbed power at the integrator's stage
+points; tables, `junction` and `heat_node` refused by name). Readings that move (an IGBT
+cutting 100 A in 1 mH, 5 J, dt = 1 ns; oracle `engine='trbdf2'` rtol 1e-8):
+1 ps gate fall, record 5.000 J -> 0, FWD 0 -> 4.9451 J (truth 4.9347), IGBT -> 0.0649 J
+(0.0654); 100 ps, record 5.000 -> 0, FWD 0 -> 2.1598 (2.1429), IGBT -> 2.7961 (2.8571) at the
+default `max_dt_halvings=6`; at 8: 4.9353 / 0.0654 and 2.1432 / 2.8545. Newton iterations
+on that 12-step run 44 -> 2046-2899 (6), 6562-10522 (8). A level-1 MOSFET's 1 ps fall at
+the default cap keeps its 5 J record (the mode outruns the pieces). Rule off and the rule
+without the split are unchanged (DECISIONS of `add-discontinuity-restart-rule`).
+
 ### Added: `live_stream` and `progress` on `engine='trbdf2'`; `pulsim.Period`
 
 - `simulate(engine='trbdf2', live_stream=...)` and `progress=` run instead
