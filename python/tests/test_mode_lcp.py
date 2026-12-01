@@ -349,15 +349,15 @@ def test_a_widened_pass_does_not_release_a_diode_before_its_own_turn_off(mode):
     assert sel["capped"] > 0
 
 
-def _paralleled_bank(n):
+def _paralleled_bank(n, form="conductance"):
     b = p.CircuitBuilder()
     for k in range(n):
         for ph, ang in (("a", 0.0), ("b", -120.0), ("c", 120.0)):
             b.add_sine_voltage_source(f"V{k}{ph}", f"s{k}{ph}", "gnd", 0.0, 100.0, 50.0,
                                       np.deg2rad(ang + 6.0 * k))
             b.add_inductor(f"L{k}{ph}", f"s{k}{ph}", f"x{k}{ph}", 0.2e-3)
-            b.add_diode(f"Dt{k}{ph}", f"x{k}{ph}", "p", 1e3, 1e-9, 0.0)
-            b.add_diode(f"Db{k}{ph}", "n", f"x{k}{ph}", 1e3, 1e-9, 0.0)
+            b.add_diode(f"Dt{k}{ph}", f"x{k}{ph}", "p", 1e3, 1e-9, 0.0, form=form)
+            b.add_diode(f"Db{k}{ph}", "n", f"x{k}{ph}", 1e3, 1e-9, 0.0, form=form)
     b.add_capacitor("C", "p", "n", 2e-3)
     b.add_resistor("R", "p", "n", 5.0)
     b.add_resistor("Rg", "n", "gnd", 1e6)
@@ -391,6 +391,43 @@ def test_paralleled_bridges_run_their_cluster_modes_on_the_pade_tier(n):
     assert all(m["defect"] <= 1e-10 for m in rows if m["tier"] == 1)
     assert all(m["pade_defect"] <= 1e-10 for m in rows if m["tier"] == 2)
     assert np.abs(bus(r) - bus(ref)).max() <= 1e-3
+
+
+@pytest.mark.parametrize("n", [1, 5, 10])
+def test_pwl_lcp_keeps_a_located_crossing_and_converges_on_branch_bridges(n):
+    """Paralleled bridges with branch-form diodes (R_on = 1e-3) on pwl under 'lcp'
+    with the restart rule and the split. The LCP read a located crossing's leftover
+    (-2.7e-13 V on the port, -2.6e-8 A with a partner's g_off*v_bus) as real and
+    reverted the flip; the restart's sub-steps then fell to 1e-13 s, below the OFF
+    legs' L*g_off = 0.2 ps pole, and read microamps of history as kilovolts. The bus
+    at 10 ms was 1.35 V (dt 1e-7) / 3.06 V (5e-8) off with five bridges, 0.23 V
+    (1e-7) / 2.6 V mid-run (2.5e-8) with ten, not converging. Now the start mode
+    stands where the selection only reverts located flips inside their band.
+    Against the exact engine on its own samples: measured 3.4e-7 / 3.2e-7 / 3.1e-7 V
+    (one bridge: the floor), 2.1e-6 / 5.5e-7 / 1.6e-7 (five) and 4.8e-6 / 1.2e-6 /
+    2.5e-7 (ten) at dt = 1e-7 / 5e-8 / 2.5e-8: second order (log2 ratios 1.8..2.2).
+    Bound 1e-4 V (20x the largest, 4 decades below the defect); with several bridges
+    the error must fall at least first order from 1e-7 to 2.5e-8 (a factor 4; the
+    measured factors are 14 and 19, the defect's rose)."""
+    t_end = 0.01
+
+    def bus(r):
+        return np.asarray(r.v("p")) - np.asarray(r.v("n"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex = p.simulate(_paralleled_bank(n, "branch"), t_end=t_end, engine="dsed",
+                        mode_selection="auto")
+        te, ve = np.asarray(ex.times), bus(ex)
+        keep = te > 1e-4
+        err = []
+        for dt in (1e-7, 5e-8, 2.5e-8):
+            r = p.simulate(_paralleled_bank(n, "branch"), t_end=t_end, engine="pwl", dt=dt,
+                           mode_selection="auto", discontinuity_restart=True,
+                           enable_substep_state_correction=True)
+            err.append(float(np.abs(np.interp(te, r.times, bus(r)) - ve)[keep].max()))
+    assert max(err) <= 1e-4, err
+    if n > 1:
+        assert err[2] <= err[0] / 4, err
 
 
 @pytest.mark.parametrize("cap", [64, 1])

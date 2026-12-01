@@ -3410,8 +3410,12 @@ void init_module(py::module_& m) {
                                 Eigen::RowMajor>& states, Real factor) {
             solver::SimulationResult r;
             r.times = times;
+            r.states.set_state_size(static_cast<Index>(states.cols()));
+            r.states.reserve(static_cast<Size>(states.rows()));
+            Vector row(states.cols());   // one buffer: no heap block per row
             for (Eigen::Index k = 0; k < states.rows(); ++k) {
-                r.states.push_back(states.row(k).transpose());
+                row = states.row(k).transpose();
+                r.states.push_back(row);
             }
             return solver::find_implausible_voltage(graph, pool, r, factor);
         },
@@ -3638,6 +3642,7 @@ void init_module(py::module_& m) {
                     d["port_matrices"] = m.port_matrices;
                     d["quiet_sites"] = m.quiet_sites;
                     d["cached_sites"] = m.cached_sites;
+                    d["crossings_kept"] = m.crossings_kept;
                     d["port_model_problems"] = m.lcps;
                     d["errors"] = m.errors;
                     d["last_error"] = m.last_error;
@@ -3698,6 +3703,7 @@ void init_module(py::module_& m) {
                 d["stage2_retry_failures"] = r.stage2_retry_failures;
                 d["restart_monotone_pieces"] = r.restart_monotone_pieces;
                 d["restart_substeps"] = r.restart_substeps;
+                d["restart_gate_ramp_caps"] = r.restart_gate_ramp_caps;
                 d["unlocated_gate_steps"] = r.unlocated_gate_steps;
                 d["split_event_overflows"] = r.split_event_overflows;
                 d["n_gate_events"] = r.n_gate_events;
@@ -4142,9 +4148,10 @@ void init_module(py::module_& m) {
                 r.times.assign(t.data(), t.data() + rows);
                 r.states.set_state_size(cols);
                 r.states.reserve(rows);
+                Vector row(cols);   // one buffer: a Map pushed directly is a heap block per row
                 for (Size k = 0; k < rows; ++k) {
-                    r.states.push_back(Eigen::Map<const Vector>(
-                        x.data() + k * static_cast<Size>(cols), cols));
+                    row = Eigen::Map<const Vector>(x.data() + k * static_cast<Size>(cols), cols);
+                    r.states.push_back(row);
                 }
                 if (!sw.is_none()) {
                     auto b = py::array_t<bool, py::array::c_style | py::array::forcecast>::ensure(sw);
@@ -5427,18 +5434,12 @@ void init_module(py::module_& m) {
             const ShouldContinueFn should_continue = should_continue_arg.value_or(nullptr);
             const auto live_ring = live_ring_arg.value_or(nullptr);
             ShouldContinueFn continue_eff = should_continue;
+            std::shared_ptr<pulsim::sim::RingRows> ring_rows;
             if (live_ring) {
                 auto ring = live_ring;  // shared_ptr copy into closure
-                auto user_obs = step_observer;
-                observer_eff = [ring, user_obs](Real t, const Vector& x) {
-                    if (user_obs) {
-                        user_obs(t, x);
-                    }
-                    if (ring->should_decimate()) {
-                        ring->push(t, x.data(),
-                                   static_cast<std::size_t>(x.size()));
-                    }
-                };
+                // the stored rows (store_every), as sim::Simulation pushes them
+                std::tie(observer_eff, ring_rows) = pulsim::sim::ring_observer(
+                    ring, step_observer, opts.store_every);
                 auto user_cont = should_continue;
                 continue_eff = [ring, user_cont]() {
                     if (ring->stopped()) {
@@ -5476,6 +5477,7 @@ void init_module(py::module_& m) {
                                           next_edge_fn,
                                           tick_periods.empty() ? nullptr
                                                                : &tick_plan);
+                if (ring_rows) ring_rows->finish(result);
             }
             return result;
         },
@@ -7614,18 +7616,11 @@ void init_module(py::module_& m) {
             const ShouldContinueFn should_continue = should_continue_arg.value_or(nullptr);
             const auto live_ring = live_ring_arg.value_or(nullptr);
             ShouldContinueFn continue_eff = should_continue;
+            std::shared_ptr<pulsim::sim::RingRows> ring_rows;
             if (live_ring) {
                 auto ring = live_ring;
-                auto chain_obs = step_observer;
-                observer_eff = [ring, chain_obs](Real t, const Vector& x) {
-                    if (chain_obs) {
-                        chain_obs(t, x);
-                    }
-                    if (ring->should_decimate()) {
-                        ring->push(t, x.data(),
-                                   static_cast<std::size_t>(x.size()));
-                    }
-                };
+                std::tie(observer_eff, ring_rows) = pulsim::sim::ring_observer(
+                    ring, step_observer, opts.store_every);
                 auto user_cont = should_continue;
                 continue_eff = [ring, user_cont]() {
                     if (ring->stopped()) {
@@ -7659,6 +7654,7 @@ void init_module(py::module_& m) {
                                           resume_ptr,
                                           b_extra_next_jump,
                                           next_edge_fn);
+                if (ring_rows) ring_rows->finish(result);
             }
             return result;
         },

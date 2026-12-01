@@ -2446,11 +2446,23 @@ public:
         }
         using K = pwl::DevicePool::StoredKind;
         const auto k = pool_.kind_of(hit->second);
-        if (k != K::Switch && k != K::Diode) {
+        // a level-1 MOSFET / IGBT without a tail (Newton law): its ∫v·i only
+        const bool newton = k == K::MosfetLevel1 ||
+                            (k == K::IgbtLevel1 && !pool_.igbt_has_tail(hit->second));
+        if (k != K::Switch && k != K::Diode && !newton) {
             throw std::invalid_argument(std::format(
                 "set_device_losses(\"{}\"): a {} has no loss port; it is "
                 "for PWL switches and diodes (add_switch, add_mosfet, "
-                "add_igbt, add_diode)", n, pwl::stored_kind_name(k)));
+                "add_igbt, add_diode) and level-1 MOSFETs / IGBTs without "
+                "a tail", n, pwl::stored_kind_name(k)));
+        }
+        if (newton && (spec.e_on || spec.e_off || spec.v_on || !spec.junction.empty() ||
+                       !spec.heat_node.empty() ||
+                       spec.conduction != thermal::ConductionHeat::Electrical)) {
+            throw std::invalid_argument(std::format(
+                "set_device_losses(\"{}\"): a {} (Newton law) has its electrical "
+                "conduction energy only: give Tj= and no E_on / E_off / V_on table, "
+                "junction or heat_node", n, pwl::stored_kind_name(k)));
         }
         const bool has_j = !spec.junction.empty();
         const bool has_t = !std::isnan(spec.tj);

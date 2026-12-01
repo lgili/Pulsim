@@ -86,3 +86,15 @@ def test_trbdf2_counts_every_declared_edge():
         warnings.simplefilter("ignore")
         r = p.simulate(b, t_end=T_END, engine="trbdf2", switch_fn=f)
     assert r._trbdf2_stats["n_gate_events"] == EDGES
+
+
+@pytest.mark.parametrize("duty, edges", [(0.3, EDGES), (0.002, EDGES_NARROW),
+                                         (1e-9, EDGES_NARROW)])
+def test_dsed_counts_every_declared_edge(duty, edges):
+    # the exact engine lands each declared edge as its own event (the 20 fs
+    # pulse too: its time margin is 1e-15 s), so no merge, no unresolved count
+    b, f = _buck(duty)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=T_END, engine="dsed", switch_fn=f)
+    assert r.stats.n_gate_events == edges

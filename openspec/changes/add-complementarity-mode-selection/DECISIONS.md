@@ -1523,3 +1523,62 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
     after every solve (a common-mode shift moves no capacitor voltage, so no charge),
     and the history terms read only island-internal differences (the island's capacitors
     have both ends on it), so a mode change needs no state change.
+
+## 'auto' on the exact engine (2026-12-01, fix/core-exact-auto-mode)
+
+- F18. A located crossing stands over the LCP (F5 (b) on the LCP). The locator finds a diode
+  crossing only to its signal's band B; the fired diode still carries the residual of that
+  time error. The LCP reads the port at the located instant and routes the residual: it kept
+  Dta ON on the conductance three-phase bridge (+1.99e-4 A at a root 2.5 ns early, B = 8.9e-6 V
+  of v_D = 8.9 mA), or turned the leg partner ON to carry it (six-pulse with an RL load). The
+  next event was then the drift out of the band at -B and the bridge chattered into a law
+  violation (-0.28 A / -1.36 A). Rule (`keep_located_crossing_`): when every diode on which the
+  selection departs from the crossing's mode (pre-event bits, fired diode flipped) is the fired
+  diode or one the selection turns ON, and the settle's test (`zero_band_on_`: the root's state
+  and time error) confirms the crossing's mode at each, the crossing's mode is taken; the
+  projection removes the residual. A selection that turns further diodes OFF is left to the LCP
+  (the boost PFC's bridge pair at the inductor's DCM zero: a tie at zero current whose floating
+  `ac_p` both choices miss trbdf2 by 0.5-1.2 V; taking the crossing there moved it by 1.16 V).
+  Not a regression: f05ae370 and the release branch before its merge (2a6ce5e5) abort the same
+  way (-0.2825 A at 126.37 us); the F-X-7 bridge test that exposed it came from main.
+- F19. Owner (2026-12-01): under `mode_selection='auto'` a decision whose port problem has a
+  gauge island (`refuse_gauge_port_`) is the settle's, counted in `mode_shadow.gauge_settled`
+  (`diagnostics['mode_selection']['gauge_settled']`, `gauge_settled_reason`); an explicit
+  `'lcp'` refuses by name as before. The settle starts from the event's own bits and mask, with the
+  default's guard lent for that decision (the guard is off under 'lcp'; the reviewer found the
+  first version ran the settle unguarded), so the decision is the default path's: every circuit of `test_gauge_islands.py` is bit-identical
+  to `'legacy'`. The full fix (an LCP with the island's potential as an unknown) stays open.
+
+## A located crossing under 'lcp' on pwl (2026-12-01, fix/core-branch-form-step-engines)
+
+- **Mechanism (measured).** Five paralleled bridges, branch-form diodes (R_on 1e-3), pwl with
+  the restart rule and the split, 'auto': at t = 7.93 ms the split located Db0c's turn-on and
+  restarted from the crossing in the crossing's mode. The LCP read the located diode's leftover
+  (-2.7e-13 V on its port, i.e. -2.7e-10 A; ten bridges: -2.6e-8 A, the partner's
+  g_off·v_bus flowing through it) as real and reverted the flip; the step end turned it ON
+  again; the restart then sub-stepped down to 1.25e-13 s, below the OFF legs' L·g_off = 0.2 ps
+  pole, where the legs' history mismatch (~1e-4 A) read as ±3.5e4 V; the LCP turned every
+  bottom diode ON, a 12 A leg lost its path (x0a at 1.3e5 V) and the bus lost charge. The
+  settle ('legacy') keeps the flip inside `events::held_tolerance`; the shadow recorded the
+  disagreement at that instant. Same family as the exact engine's `keep_located_crossing_`.
+- **Fix.** `keep_located_crossing` in `run_transient.hpp`: on an LCP site inside the interval
+  (a, b] that starts on a located crossing (`loc_keep_a/b`, set with `rl_loc` by the split and
+  by a cut's second piece), when every port where the selection departs from the start mode
+  is a located flip (`rl_loc.bits != rl_loc.pre`) reverted, with |signal| on the start solve
+  within `held_tolerance` or, ON, the run's current resolution `g_leak·vscale`, the start mode
+  stands (`crossings_kept`).
+- **Numbers.** Bus at 10 ms, five bridges: 199.69 / 201.40 V (dt 1e-7 / 5e-8) -> 198.3437 at
+  1e-7, 5e-8 and 2.5e-8 (exact 198.3437). Max error against the exact engine's samples:
+  1 / 5 / 10 bridges 3.4e-7, 3.2e-7, 3.1e-7 / 2.1e-6, 5.5e-7, 1.6e-7 / 4.8e-6, 1.2e-6,
+  2.5e-7 V at dt 1e-7 / 5e-8 / 2.5e-8 (order 1.8 to 2.2; one bridge sits on its floor).
+  Test: `test_pwl_lcp_keeps_a_located_crossing_and_converges_on_branch_bridges`.
+- **Review (fresh context).** Not refuted: default paths bit-identical (5 runs, base vs tip), the
+  convergence, the defect-4 diagnosis. Taken: the keep interval is restored with `rl_loc` when a
+  cut is discarded and cleared on a dt retry. Left: the ON band `g_leak·vscale` is the circuit's
+  total leakage, not the diode's neighbourhood; a diode turned ON at a located crossing that
+  really reverses by less than that within the interval is held to the interval's end (the
+  reviewer's attempts, a 0.1 S open switch and a DCM load, moved nothing).
+- **Not done.** trbdf2's 'lcp' has no such keep (its sites decide each instant once); the
+  rehearsal's trbdf2 KCL failure is not this family (known-limitations: branch-form switch,
+  probe rows of 1e-12 s keep KCL to eps·L/h·|i_L|).
+

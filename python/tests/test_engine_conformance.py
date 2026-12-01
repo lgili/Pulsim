@@ -728,7 +728,10 @@ _REFUSED = {
     "should_continue": ({"should_continue": lambda: True}, ("dsed",)),
     "step_observer": ({"step_observer": lambda t, x: None},
                       ("trbdf2", "dsed")),
-    "progress": ({"progress": 50}, ("trbdf2",)),
+    "strict_event_iterations": ({"strict_event_iterations": True},
+                                ("trbdf2", "dsed")),
+    # 9.3: pwl and trbdf2 stream the stored rows (test_live_stream_engines.py)
+    "live_stream": ({"live_stream": p.NativeLiveStream(capacity=16)}, ("dsed",)),
     "inductor_abs_clamp": ({"inductor_abs_clamp": 10.0},
                            ("trbdf2", "dsed")),
     "inductor_freeze_di_max": ({"inductor_freeze_di_max": 10.0},
@@ -771,8 +774,23 @@ def test_fixed_step_feature_refused_by_name(feature, engine):
     assert (ei.value.engine, ei.value.feature) == (engine, feature)
 
 
-@pytest.mark.parametrize("engine", (
-    "pwl", "trbdf2", "auto", "dsed"))
+@pytest.mark.parametrize("kw,reason", [
+    ({"max_dt_halvings": 2}, "the LTE controller already retries with a smaller step"),
+    ({"enable_substep_state_correction": True}, "events are localised"),
+])
+def test_structural_refusals_state_the_design_reason(kw, reason):
+    # refactor-unified-transient-stepper 9.2: design D5's reasons on the LTE
+    # controller (the exact engine's refusal keeps its own sentence)
+    with pytest.raises(p.UnsupportedError, match=reason):
+        _sim("trbdf2", **kw)
+
+
+def test_cadenceless_observer_refusal_states_the_design_reason():
+    with pytest.raises(p.UnsupportedError, match="no grid to ride"):
+        _sim("trbdf2", step_observer=lambda t, x: None)
+
+
+@pytest.mark.parametrize("engine", ("pwl", "trbdf2", "auto", "dsed"))
 def test_sensitivities_cell(engine):
     """add-parameter-sensitivities: honoured on the exact path and, by the
     stage recurrence (group 5), on pwl and trbdf2; 'auto' refuses the

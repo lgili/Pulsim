@@ -710,3 +710,54 @@ conformance tests are the record: `python/tests/test_engine_conformance.py`
 (device x engine and feature x engine cells, the schedule adapters on each
 engine) with `test_pwm_grid_edges.py` / `test_gate_event_counts.py` for the
 schedules; a separate recording would restate them (same reason as 0.2, entry 19).
+
+## 21. The exact engine samples an opaque gate with SampledGate (3.3 / 3.4 / 5.3, 2026-11-30)
+
+- **Where**: `python/dsed_bindings.cpp::GateSampler`, the `next_edge_after` of a switch_fn
+  with no oracle (both `PySwitchFnSSM`, the `simulate()` path, and `PySwitchFn`, the
+  `run_user_lti` path). Each poll window `(t, t + h]`, `h = min(dt_max/10, learned cap)`, goes
+  to `SampledGate::locate`; the first change is bisected to 1e-15 s; `learn_toggles` records it.
+  The window end is read at `advance_past(t + h)` (where the scheduler samples after landing;
+  that read is the next window's start mask). The cap (`pulse_cap`: 64 x the recent narrowest
+  pulse, 2 x the run's narrowest on a quiet bit) is floored at `h/1000` so a glitch cannot
+  stall the run. A non-bit mask (a user system's Python object) is sampled through one
+  indicator bit "differs from the window's start mask", with learning off.
+- **Why not keep the engine's own search**: it read only the window end, so a pulse that
+  began and ended inside one window was never seen and never reported. Now it is landed
+  whenever a sample hits it (always when wider than the spacing, h/4 before learning), and a
+  seen pulse narrower than its bit's spacing counts in `n_gate_undersampled` (3.4) and warns.
+- **Counts (5.3)**: `res.stats.n_gate_events` = `GateEdge` events, read from `event_types`
+  after the run (no per-step work). No `n_gate_events_unresolved` on dsed: it has no snap;
+  edges within its time margin (>= 1e-15 s) are one instant.
+- **Also sampled**: a `SwitchSchedule` with no edges (`make_combined_switch_fn` with a plain
+  Python part) has no oracle, so it reaches the sampler too (review: a 0.3 us pulse in such a
+  combination is now landed, 80 events in 40 periods).
+- **Known (review)**: `dsed_period_map` / `dsed_periodic_orbit` reuse one switch_fn object over
+  many period runs; the sampler's learned widths, walking-sample position and counters carry
+  over between them, so one period run of an opaque gate can depend on the calls before it
+  (the old search kept only a window cache). Gates with an oracle are unaffected.
+  **Decided (2026-12-01): kept, on purpose.** Measured (the test
+  `test_dsed_sampled_gate_user_lti.py::test_orbit_keeps_what_its_sampler_learned_and_reports_it`
+  asserts the orbit = the declared-edge orbit; the fresh-map figures are from a probe run):
+  ten 50 ns pulses per 10 us
+  period, 0.25 us spacing. The orbit (17 period runs, one sampler) converges to 3.3297944 V
+  with all 20 edges, the declared-edge orbit's value; ONE fresh period map from that state
+  sees no pulse (x(T) = 3.0129 V), and 300 fresh maps iterated from 0 settle at the
+  no-pulse orbit (2.0e-5 V, never an event). So the carry-over does change a result, toward
+  the right one: every run calls the gate on the same [0, T], so a width learned in one run
+  is the width in the next (a gate whose pulse widths differ between period runs is not a
+  function of t, which the window cache already assumes), and learning only adds samples.
+  Resetting per run would make the map reproducible but as blind as its first run.
+  `periodic_steady_state` refuses an opaque gate before any period run (not reproducible to
+  rounding), so this is the private kernel entry points' behaviour only.
+- **3.4 on run_user_lti and the period kernels (2026-12-01)**: a non-bit mask (a user
+  system's Python object) is sampled through the indicator bit with learning off; its
+  diagnostic is the dwell between two located changes, counted when narrower than the
+  window's spacing (poll / 4, 1 % margin, the SampledGate's glitch floor), so a dead time
+  narrower than the spacing between two different masks counts as well.
+  `run_ped_native` / `run_bdf2_native` / `run_auto_native` (so `run_user_lti`, which warns),
+  `dsed_period_map` and `dsed_periodic_orbit` (over all its runs) return
+  `n_gate_undersampled` / `gate_pulse_min` / `gate_sample_spacing_max` when a gate was sampled.
+- **Cost**: the schedules with an oracle never reach the sampler (`locate_` is out of line, behind the
+  oracle test); a control graph's gates moved from the Python `next_edge_after` to the shared
+  C++ adapter (1.2), same values.

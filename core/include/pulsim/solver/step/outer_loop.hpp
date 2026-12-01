@@ -50,14 +50,8 @@ PULSIM_STEP_PHASE inline StepStatus run_segments(C& ctrl, Body& body,
         arm();
         StepStatus s;
         do {
-            StepFrame f;
-            s = step_attempt<I>(ctrl, body, f);
-            if (s == StepStatus::Accepted) {
-                end_instant();
-                step_finish(ctrl, body, f);
-            } else if (s != StepStatus::Rejected) {
-                return s;
-            }
+            s = step_once<I>(ctrl, body, end_instant);
+            if (s != StepStatus::Accepted && s != StepStatus::Rejected) return s;
         } while (!at_instant());
     }
 }
