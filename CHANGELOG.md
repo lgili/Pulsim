@@ -6,6 +6,39 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added: `live_stream` and `progress` on `engine='trbdf2'`; `pulsim.Period`
+
+- `simulate(engine='trbdf2', live_stream=...)` and `progress=` run instead
+  of raising `UnsupportedError`. The stream receives the rows the result
+  holds, `(res.times[k], res.states[k])`, in order, during the run (each row
+  one step after it is stored; the last ones when the loop ends). Stopping
+  the stream ends the run at a step boundary with the same rows in the
+  result. `engine='auto'` without `dt` no longer routes such a run to pwl.
+  `store_every > 1` with `live_stream` is refused on trbdf2 (its decimation
+  picks rows after the run); the stream's own `decimate=` thins the view.
+- `Recorder(keep='times', times=pulsim.Period(T, offset=0.0))`: one row at
+  `offset + k*T` inside the run, the same recorder as the times written out
+  (bit for bit; `land=True` lands them on trbdf2).
+
+### Fixed: `live_stream` on the fixed-step engine paired each time with the previous step's state
+
+The fixed engine pushed `(t_k, x_{k-1})`: the state one step late, the end
+state never sent, and every step with `store_every > 1`. It now pushes the
+stored rows exactly (`(res.times[k], res.states[k])`). `progress=` prints
+its first line at the first multiple of the step (10 %, not 9 %).
+
+### Fixed: `LiveScope` FFT on a non-uniform stream
+
+The FFT read the samples as uniform. On a trbdf2 stream it now interpolates
+onto a uniform grid of the same span first (a 1 kHz sine of amplitude 2 on a
+non-uniform grid read 0.89, now 1.9999).
+
+### Changed: refusal reasons of `max_dt_halvings` and `enable_substep_state_correction`
+
+On trbdf2 they now say why, as the design states it:
+"the LTE controller already retries with a smaller step" and "events are
+localised here"; a `step_observer` without a cadence says "no grid to ride".
+
 ### Fixed: `LiveScope` readouts average over time, not over samples
 
 The cursor and ripple mean / RMS, the duty readout and the math-channel

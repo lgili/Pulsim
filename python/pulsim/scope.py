@@ -42,7 +42,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 import numpy as np
 
-from ._result_views import grid_is_uniform, pl_integral, time_weighted_rms
+from ._result_views import (grid_is_uniform, pl_integral, resample_uniform,
+                            time_weighted_rms)
 
 
 __all__ = ["LiveScope", "SignalDef"]
@@ -191,6 +192,22 @@ def _zero_crossings(t: np.ndarray, y: np.ndarray,
     denom = (y_b - y_a)
     frac = np.where(np.abs(denom) > 1e-30, -y_a / denom, 0.5)
     return t0 + frac * (t1 - t0)
+
+
+def _fft_spectrum(t: np.ndarray, y: np.ndarray) -> tuple:
+    """``(freqs, amplitude)``: Hann-windowed one-sided spectrum of ``y(t)``.
+    A non-uniform grid (the variable-step engine's stream) is first
+    interpolated linearly onto a uniform grid of the same span
+    (`resample_uniform`): the FFT needs one sample spacing, and reading the
+    samples as uniform would put every frequency in the wrong bin."""
+    if grid_is_uniform(t):
+        dt = float(t[-1] - t[0]) / max(1, y.size - 1)
+    else:
+        _, y, dt = resample_uniform(t, y)
+    n = y.size
+    win = np.hanning(n)
+    spec = np.abs(np.fft.rfft((y - float(np.mean(y))) * win)) * (2.0 / n / np.mean(win))
+    return np.fft.rfftfreq(n, d=dt), spec
 
 
 def _detect_period(t: np.ndarray, y: np.ndarray) -> Optional[float]:
@@ -2144,7 +2161,6 @@ class LiveScope:
             except Exception:  # noqa: BLE001
                 pass
 
-        # Compute FFT with Hann window.
         n_pts = y_full.size
         dt = (t_full[-1] - t_full[0]) / max(1, n_pts - 1)
         if dt <= 0:
@@ -2153,10 +2169,7 @@ class LiveScope:
                 "Sample spacing zero — cannot compute FFT.",
             )
             return
-        win = np.hanning(n_pts)
-        y_dc = y_full - float(np.mean(y_full))
-        spec = np.abs(np.fft.rfft(y_dc * win)) * (2.0 / n_pts / np.mean(win))
-        freqs = np.fft.rfftfreq(n_pts, d=dt)
+        freqs, spec = _fft_spectrum(t_full, y_full)
         # THD: take the highest bin (>0 Hz) as fundamental, sum next
         # 49 harmonics' powers vs fundamental power, sqrt + percentage.
         nonzero = spec.copy()

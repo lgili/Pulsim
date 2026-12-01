@@ -351,11 +351,11 @@ engine accepts a keyword and ignores it. The defaults are
 | `on_impulse` | yes | yes | yes | 'record' |
 | `inductor_freeze_di_max` | yes | refused | refused | None (off) |
 | `inductor_abs_clamp` | yes | refused | refused | None (off) |
-| `progress` | yes | refused | yes | False |
+| `progress` | yes | yes | yes | False |
 | `initial_state` | yes | yes | yes | None (the circuit's ICs) |
 | `should_continue` | yes | yes | refused | None |
 | `closed_loops` | yes | yes | yes | None |
-| `live_stream` | yes | refused | refused | None |
+| `live_stream` | yes | yes | refused | None |
 | `mmc_arms` | yes | refused | refused | None |
 | `on_cache` | yes | refused | refused | None |
 | `controller_period` | yes | yes | yes | None |

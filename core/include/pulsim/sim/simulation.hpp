@@ -34,10 +34,51 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 namespace pulsim::sim {
+
+/// The fixed engine's live_stream push of its stored rows. Its step observer
+/// fires before each step as (t_k, x_{k-1}), after (t_0, x_0), so the row
+/// stored at t_{k-1} goes out at call k (every `store_every`-th, as the run
+/// stores them); `finish` sends the result's rows after the last one sent
+/// (the end row, or the rows up to a cancel). Each through the ring's own
+/// decimate=; the user observer sees every call.
+struct RingRows {
+    std::shared_ptr<streaming::LiveRing> ring;
+    Size n = 1;
+    Size k = 0;
+    Real t_prev = Real{0};
+    Real t_sent = -std::numeric_limits<Real>::infinity();
+    void send(Real t, const Real* x, std::size_t w) {
+        if (ring->should_decimate()) ring->push(t, x, w);
+        t_sent = t;
+    }
+    void finish(const solver::SimulationResult& r) {
+        const Size w = static_cast<Size>(r.states.cols());
+        for (Size j = 0; j < r.times.size(); ++j) {
+            if (r.times[j] > t_sent) send(r.times[j], r.states.data() + j * w, w);
+        }
+    }
+};
+inline std::pair<solver::StepObserverFn, std::shared_ptr<RingRows>> ring_observer(
+        std::shared_ptr<streaming::LiveRing> ring, solver::StepObserverFn user,
+        Size store_every) {
+    auto rows = std::make_shared<RingRows>();
+    rows->ring = std::move(ring);
+    rows->n = store_every > 1 ? store_every : Size{1};
+    return {[rows, user = std::move(user)](Real t, const Vector& x) {
+                if (user) user(t, x);
+                if (rows->k > 0 && (rows->k - 1) % rows->n == 0) {
+                    rows->send(rows->t_prev, x.data(), static_cast<std::size_t>(x.size()));
+                }
+                rows->t_prev = t;
+                ++rows->k;
+            },
+            rows};
+}
 
 /// What the constructor decided.
 struct RunPlan {
@@ -220,10 +261,23 @@ public:
     /// pwl: runs on every tick instant before the ticks (a composed control
     /// graph's state update).
     void set_tick_before(solver::StepObserverFn fn) { tick_before_ = std::move(fn); }
-    /// pwl: push each step's (t, x) into a live ring; its stop flag cancels.
+    /// Push each stored row (t, x) into a live ring during the run (pwl: every
+    /// `store_every`-th step; trbdf2: the accepted grid's rows); its stop flag
+    /// cancels at a step boundary. trbdf2 picks `store_every` rows after the
+    /// run, so that pair is refused there.
     void set_live_ring(std::shared_ptr<streaming::LiveRing> ring) {
+        if (ring && plan_.engine == Engine::TrBdf2 && opts_.store_every.value_or(1) > 1) {
+            throw UnsupportedError("trbdf2", "live_stream", "", "",
+                "simulate(engine='trbdf2', store_every>1, live_stream=...): the "
+                "variable-step engine picks the decimated rows after the run, so "
+                "it cannot stream them live; drop store_every (the stream's own "
+                "decimate= thins the live view), or use engine='pwl'.");
+        }
         live_ring_ = std::move(ring);
     }
+    /// trbdf2 (simulate(progress=)): called with t of each stored row during
+    /// the run (pwl reports progress through its step observer).
+    void set_progress(std::function<void(Real)> fn) { progress_ = std::move(fn); }
     void set_cancel(solver::ShouldContinueFn fn) { cancel_ = std::move(fn); }
     /// Accepted-step / event / device-state listeners for both engines (the
     /// recorders' in-loop feed). Not owned: it must outlive every run.
@@ -356,14 +410,10 @@ public:
             tp.before = tick_before_;
             auto observer = observer_;
             auto cancel = cancel_;
+            std::shared_ptr<RingRows> ring_rows;
             if (live_ring_) {  // atomics only: no GIL in the ring's part
-                observer = [ring = live_ring_, user = observer_](
-                               Real tt, const Vector& x) {
-                    if (user) user(tt, x);
-                    if (ring->should_decimate()) {
-                        ring->push(tt, x.data(), static_cast<std::size_t>(x.size()));
-                    }
-                };
+                std::tie(observer, ring_rows) = ring_observer(live_ring_, observer_,
+                                                              so.store_every);
                 cancel = [ring = live_ring_, user = cancel_]() {
                     return !ring->stopped() && (!user || user());
                 };
@@ -371,6 +421,7 @@ public:
             res = solver::run_transient(cache, g, p, so, switch_fn, b_extra_,
                     dc_op, refresh_, observer, x0, cancel, resume, next_jump_,
                     next_edge_, ticks_.empty() ? nullptr : &tp, hooks_);
+            if (ring_rows) ring_rows->finish(res);
         } else {
             auto to = to_trbdf2_options(opts_);
             to.t_start = t_cursor_;
@@ -390,8 +441,21 @@ public:
             }
             std::optional<Vector> x0o;
             if (x0 != nullptr) x0o = *x0;
+            auto cancel = cancel_;
+            if (live_ring_ || progress_) {   // 9.3: the stored rows, as they are kept
+                to.row_sink = [ring = live_ring_, prog = progress_](
+                                  Real tt, const Real* x, Size w) {
+                    if (ring && ring->should_decimate()) ring->push(tt, x, w);
+                    if (prog) prog(tt);
+                };
+            }
+            if (live_ring_) {
+                cancel = [ring = live_ring_, user = cancel_]() {
+                    return !ring->stopped() && (!user || user());
+                };
+            }
             res = solver::run_transient_trbdf2(cache, g, p, to, switch_fn,
-                    b_extra_, x0o, &stats_, next_edge_, cancel_, {}, refresh_,
+                    b_extra_, x0o, &stats_, next_edge_, cancel, {}, refresh_,
                     resume, tick_fn, hooks_);
         }
         ran_ = true;  // only a completed call: a retry after a throw starts over
@@ -555,6 +619,7 @@ private:
     std::vector<TickFn> ticks_;
     solver::StepObserverFn tick_before_;
     std::shared_ptr<streaming::LiveRing> live_ring_;
+    std::function<void(Real)> progress_;
     events::StepHooks* hooks_ = nullptr;
     std::optional<pwl::PwlStateSpaceCache> cache_;
     bool ran_ = false;

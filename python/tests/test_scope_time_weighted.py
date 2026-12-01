@@ -117,3 +117,24 @@ def test_rows_at_one_instant_read_their_sample_statistics(scope_mod):
     # cursors A = B on an event time holding 3 rows: no span to weight by
     t, y = np.full(3, 1e-3), np.array([0.0, 1.0, 2.0])
     assert scope_mod._mean_rms(t, y) == (1.0, float(np.sqrt(5.0 / 3.0)))
+
+
+def test_fft_resamples_a_non_uniform_stream(scope_mod):
+    # a 1 kHz sine of amplitude 2 over 10 periods, sampled on a strongly
+    # non-uniform grid (t = span * u**2: 40x denser at the start). Closed
+    # form: the fundamental is the 1 kHz bin (span 10 ms, bins 100 Hz) with
+    # amplitude 2 (read 1.99991). Reading the samples as uniform (the old
+    # FFT) gave 0.89 there. The bound: the linear interpolation's
+    # h_max^2 w^2 / 8 (5e-4 relative here) plus the Hann window's O(1/n)
+    f0, a0, span, n = 1e3, 2.0, 10e-3, 4001
+    t = span * np.linspace(0.0, 1.0, n) ** 2
+    y = a0 * np.sin(2 * np.pi * f0 * t)
+    freqs, spec = scope_mod._fft_spectrum(t, y)
+    k = int(np.argmax(spec[1:])) + 1
+    assert freqs[k] == pytest.approx(f0, rel=1e-3)   # bins are 10 % apart
+    assert spec[k] == pytest.approx(a0, rel=2e-3)
+    # the uniform path is unchanged: the same sine on a uniform grid
+    tu = np.linspace(0.0, span, n)
+    fu, su = scope_mod._fft_spectrum(tu, a0 * np.sin(2 * np.pi * f0 * tu))
+    ku = int(np.argmax(su[1:])) + 1
+    assert fu[ku] == pytest.approx(f0, rel=1e-3) and su[ku] == pytest.approx(a0, rel=2e-3)
