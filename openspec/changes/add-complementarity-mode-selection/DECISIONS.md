@@ -1547,6 +1547,12 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   1 / 5 / 10 bridges 3.4e-7, 3.2e-7, 3.1e-7 / 2.1e-6, 5.5e-7, 1.6e-7 / 4.8e-6, 1.2e-6,
   2.5e-7 V at dt 1e-7 / 5e-8 / 2.5e-8 (order 1.8 to 2.2; one bridge sits on its floor).
   Test: `test_pwl_lcp_keeps_a_located_crossing_and_converges_on_branch_bridges`.
+- **Review (fresh context).** Not refuted: default paths bit-identical (5 runs, base vs tip), the
+  convergence, the defect-4 diagnosis. Taken: the keep interval is restored with `rl_loc` when a
+  cut is discarded and cleared on a dt retry. Left: the ON band `g_leak·vscale` is the circuit's
+  total leakage, not the diode's neighbourhood; a diode turned ON at a located crossing that
+  really reverses by less than that within the interval is held to the interval's end (the
+  reviewer's attempts, a 0.1 S open switch and a DCM load, moved nothing).
 - **Not done.** trbdf2's 'lcp' has no such keep (its sites decide each instant once); the
   rehearsal's trbdf2 KCL failure is not this family (known-limitations: branch-form switch,
   probe rows of 1e-12 s keep KCL to eps·L/h·|i_L|).

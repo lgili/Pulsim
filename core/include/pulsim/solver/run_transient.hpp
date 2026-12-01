@@ -1365,8 +1365,9 @@ inline SimulationResult run_transient(
     // factor (other bits than solve_at's).
     // The interval after a located diode crossing (the split's, a cut's second
     // piece) starts ON that crossing, known only to the signal's noise band:
-    // the located diode carries that time error's leftover (-2.6e-8 A on a
-    // branch-form diode turned ON, its partner's g_off·v_bus included), which
+    // the located diode carries that time error's leftover (-2.7e-10 A on a
+    // branch-form diode turned ON with five bridges, -2.6e-8 A with ten: its
+    // partner's g_off·v_bus included), which
     // the LCP read as real and reverted; the next site flipped it back, and
     // the restart's ever shorter sub-steps (1e-13 s, below the OFF legs'
     // L·g_off = 0.2 ps pole) read microamps of history as kilovolts: five
@@ -5939,6 +5940,7 @@ inline SimulationResult run_transient(
             // fallback and lost consistent_start's "nothing can jump" skip). The rule
             // alone writes those fields only here, read at td only: unchanged
             if (split) rl_loc0 = rl_loc;
+            const Real lka0 = loc_keep_a, lkb0 = loc_keep_b;   // a discarded cut's interval goes too
             const Real owner0 = lines.owner;
             const Size n0 = lines.n;
             const bool eo0 = lines.end_own, st0 = lines.start, ok0 = lines.ok;
@@ -5988,6 +5990,8 @@ inline SimulationResult run_transient(
                 } else {
                     rl_loc.t = rlt0;
                 }
+                loc_keep_a = lka0;
+                loc_keep_b = lkb0;
                 lines.owner = owner0;
                 lines.n = n0;
                 lines.end_own = eo0;
@@ -6799,6 +6803,7 @@ inline SimulationResult run_transient(
                     result.restart_crossing_unmoved_t = cut_try;
                     rl_loc.moved = false;   // the histories' move is undone
                 }
+                loc_keep_a = loc_keep_b = std::numeric_limits<Real>::quiet_NaN();   // its located interval
                 // `Size{1} << h` is undefined for h >= 64 and
                 // pointless long before that: 2^25 sub-steps of one
                 // outer step is not a recovery, it is a hang. The

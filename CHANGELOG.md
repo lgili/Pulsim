@@ -11,8 +11,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the fixed-step engine with the restart rule and the split
   (`discontinuity_restart=True, enable_substep_state_correction=True`), the
   LCP decided the interval that starts on a located diode crossing from the
-  locator's leftover (-2.6e-8 A on a branch-form diode just turned ON, its
-  partner's `g_off·v_bus` included) and reverted the flip; the next site
+  locator's leftover (-2.7e-10 A on a branch-form diode just turned ON with
+  five bridges, -2.6e-8 A with ten, its partner's `g_off·v_bus` included)
+  and reverted the flip; the next site
   flipped it back, and the restart's sub-steps fell to 1e-13 s, below the
   OFF legs' `L·g_off` pole (0.2 ps), where microamps of history read as
   kilovolts. Five paralleled three-phase bridges with branch-form diodes
@@ -25,7 +26,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   against the exact engine: 2.1e-6 / 5.5e-7 / 1.6e-7 V (five bridges) and
   4.8e-6 / 1.2e-6 / 2.5e-7 V (ten) at dt 1e-7 / 5e-8 / 2.5e-8, second order.
   `diagnostics['mode_selection']['crossings_kept']` counts the kept
-  crossings. Default options (the settle) do not reach this code.
+  crossings. Today's default (`mode_selection` unset: the settle) does not
+  reach this code; `'auto'` does.
 
 ### Changed: the exact engine stores its samples in contiguous buffers
 
