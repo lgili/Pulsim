@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added: the narrow-pulse warning on `pulsim.dsed.run_user_lti` and counters on the exact period kernels
+A plain `switch_fn` (no `next_edge_after`) given to `pulsim.dsed.run_user_lti` (all three
+integrators) is sampled like the one of `simulate(engine='dsed')`; its masks are the user's own
+objects, so a "pulse" there is the dwell between two located changes. A seen dwell narrower
+than the 4-sample spacing (`dt_max/40`, `h_bdf2/40` for `'bdf2'`) is now counted in the returned
+dict's `n_gate_undersampled` (with `gate_pulse_min`, `gate_sample_spacing_max`) and warned
+(`UserWarning`, same text as `simulate`'s, naming `run_user_lti`); a 0.6 us pulse at 0.25 us
+spacing is landed and not counted, a 50 ns one is counted. The private kernels
+`_pulsim.dsed_period_map` / `dsed_periodic_orbit` return the same three keys when they sampled
+a gate (`periodic_steady_state` still refuses an opaque gate before any period run). No result
+changes.
+
 ### Changed (BREAKING for a plain `switch_fn` on `engine='dsed'` / `'exact'`): one gate sampler
 A `switch_fn` without `next_edge_after(t)` is now sampled on the exact engine by the same
 sampler TR-BDF2 uses (`SampledGate`, add-unified-event-queue 3.3): each window of at most
