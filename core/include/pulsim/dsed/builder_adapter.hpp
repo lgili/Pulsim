@@ -141,6 +141,7 @@ public:
         // gauge islands; the recovery map pins each at one node (v = 0),
         // gauge_centre_ moves it to the centre of its OFF diodes' interval
         std::vector<pwl::GaugeIsland> gauges;
+        mutable SlowManifoldProjector slow_proj;   // project_slow's dense path (A is fixed per mode)
     };
 
     /// One impulsive re-initialisation at a mode entry (dependent
@@ -898,8 +899,13 @@ public:
             && exact_project_slow(e.exact, x, fast_threshold)) {
             return;
         }
-        x = project_onto_slow_manifold(e.A, b_vector(t), x,
-                                       fast_threshold);
+        if (!has_dynamic_sources_) {
+            e.slow_proj.project(e.A, e.b_constant, x, fast_threshold);
+            return;
+        }
+        // b_vector(t)'s sum, into reused storage
+        proj_b_.noalias() = e.b_constant + e.b_projection * build_time_varying_b_extra_(t);
+        e.slow_proj.project(e.A, proj_b_, x, fast_threshold);
     }
 
     /// The slowest time constant of the cluster project_slow removes
@@ -1364,13 +1370,19 @@ public:
             gauge = !ep->gauges.empty();
         }
         const LTIEntry& e = *ep;
-        Vector full = e.recover_from_state * x + e.recover_const;
-        if (has_dynamic_sources_) {
-            full += e.recover_from_b *
-                    build_time_varying_b_extra_(t);
-        }
+        Vector full(e.recover_from_state.rows());
+        recover_sums_(e, t, x, full);
         if (gauge) gauge_centre_(e, full);
         return full;
+    }
+
+    /// recover_full written into `out` (sized n_mna) with recover_full's own
+    /// sums, bit for bit: recover_full_into adds the source share inside its
+    /// product and so rounds differently on a circuit with time-varying sources.
+    void recover_full_as_into(Real t, const Vector& x, Eigen::Ref<Vector> out) const {
+        ensure_current_resolved_();
+        recover_sums_(*current_entry_, t, x, out);
+        if (!current_entry_->gauges.empty()) gauge_centre_(*current_entry_, out);
     }
 
     /// The current mask's recovery map (x_full = R·x + r, DC sources)
@@ -2006,11 +2018,9 @@ public:
                                                   const Vector& x) const {
         ensure_current_resolved_();
         const LTIEntry& e = *current_entry_;
-        Vector xf = e.recover_from_state * x + e.recover_const;
-        if (has_dynamic_sources_) {
-            xf += e.recover_from_b * build_time_varying_b_extra_(t);
-        }
-        return port_scale_full(xf);
+        scale_xf_.resize(e.recover_from_state.rows());   // reused: no heap block per event
+        recover_sums_(e, t, x, scale_xf_);
+        return port_scale_full(scale_xf_);
     }
 
     /// The scale of the state alone — its capacitor voltages and inductor
@@ -2207,6 +2217,20 @@ private:
     /// The floating islands of the port companion per mask (DECISIONS #30,
     /// events/islands.hpp).
     mutable std::unordered_map<MaskT, std::vector<events::Island>> port_islands_;
+
+    // R·x + r, then R_b·b_extra(t) evaluated on its own and added: the sums of
+    // `Vector f = R·x + r; f += R_b·b` (Eigen evaluates an aliased product into a
+    // temporary), into reused storage
+    void recover_sums_(const LTIEntry& e, Real t, const Vector& x, Eigen::Ref<Vector> out) const {
+        out.noalias() = e.recover_from_state * x;
+        out += e.recover_const;
+        if (has_dynamic_sources_) {
+            rf_tmp_.resize(out.size());
+            rf_tmp_.noalias() = e.recover_from_b * build_time_varying_b_extra_(t);
+            out += rf_tmp_;
+        }
+    }
+    mutable Vector scale_xf_, rf_tmp_, proj_b_;
 
     void recover_plain_into_(const LTIEntry& e, Real t, const Vector& x,
                              Eigen::Ref<Vector> out, Real left_by) const {

@@ -116,4 +116,57 @@ namespace pulsim::dsed {
     return out;
 }
 
+/// project_onto_slow_manifold for a mode whose A does not change: the
+/// eigenbasis (and its LU, built on the first projecting call) is kept and
+/// the work vectors are reused, so an event pays two LU solves and no
+/// eigendecomposition. The same operations on the same operands as the free
+/// function: the same bits.
+class SlowManifoldProjector {
+public:
+    /// Project `x` in place (left unchanged where the free function returns x).
+    void project(const DenseMatrix& A, const Vector& b, Vector& x, Real fast_threshold) {
+        const auto n = A.rows();
+        if (n == 0 || !(fast_threshold > Real{0})) return;
+        if (state_ == 0) {
+            Eigen::EigenSolver<DenseMatrix> es(A);
+            state_ = es.info() == Eigen::Success ? 2 : 1;
+            if (state_ == 2) {
+                lambda_ = es.eigenvalues();
+                V_ = es.eigenvectors();
+            }
+        }
+        if (state_ != 2) return;
+        bool any_fast = false;
+        for (Eigen::Index i = 0; i < n; ++i) {
+            if (lambda_[i].real() < -fast_threshold) {
+                any_fast = true;
+                break;
+            }
+        }
+        if (!any_fast) return;
+        if (lu_state_ == 0) {
+            lu_.compute(V_);
+            lu_state_ = lu_.isInvertible() ? 2 : 1;
+        }
+        if (lu_state_ != 2) return;
+        xc_ = x.cast<std::complex<Real>>();
+        z_ = lu_.solve(xc_);
+        xc_ = b.cast<std::complex<Real>>();
+        wb_ = lu_.solve(xc_);
+        for (Eigen::Index i = 0; i < n; ++i) {
+            if (lambda_[i].real() < -fast_threshold) z_[i] = -wb_[i] / lambda_[i];
+        }
+        y_.noalias() = V_ * z_;
+        if (!y_.real().allFinite()) return;
+        x = y_.real();
+    }
+
+private:
+    int state_ = 0, lu_state_ = 0;   // 0 not built, 1 unusable, 2 ready
+    Eigen::VectorXcd lambda_;
+    Eigen::MatrixXcd V_;
+    Eigen::FullPivLU<Eigen::MatrixXcd> lu_;
+    Eigen::VectorXcd xc_, z_, wb_, y_;
+};
+
 }  // namespace pulsim::dsed

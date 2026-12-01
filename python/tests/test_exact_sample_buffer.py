@@ -37,7 +37,19 @@ def test_store_growths_do_not_scale_with_the_run():
     (rows1, a1), (rows2, a2) = n
     assert rows2 - 1 >= 2 * (rows1 - 1) - 2
     assert 0 <= a2 - a1 <= 6
-    assert a2 < 64   # O(log rows): 30 at 4001 rows
+    assert a2 < 64   # one growth per store (6) since the left limits are reserved
+
+
+def test_an_oracle_gate_run_fits_its_reservation():
+    # A gate with an edge oracle (make_pwm_switch_fn): the reservation counts its
+    # edges (each splits a dt_max step), so no store grows. The estimate is
+    # ~3 rows per period against the 2 stored (not a round-off margin); the
+    # estimate from dt_max alone (one row per period) grew every store (28, 30).
+    for t_end in (2e-3, 4e-3):
+        b, fn = _buck(5.0, 1e-2)
+        r = _run(b, t_end=t_end, switch_fn=fn)
+        assert len(r.times) > 2 * round(t_end / 1e-5)
+        assert r.exact["n_alloc_steady"] == 0, (t_end, len(r.times))
 
 
 def _base_of(a):
