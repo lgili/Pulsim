@@ -69,6 +69,16 @@ The same runs make fewer cache hits (1191 → 1172, 1576 → 1402, 336 → 282) 
 fewer commutations on the grid. Reducing the locator trials per located event
 is open work. With `enable_substep_state_correction=False` nothing changes.
 
+### Fixed: the post-run diode check on a branch-form diode with a finite R_on
+
+A diode stored ON at a commutation landing is exempt from the rule check when
+its current stays inside the run's envelope. A branch-form diode's current is
+its solved branch unknown, so a landing row whose v_D that current does not
+explain (a planted -24 V: 0 violations) passed unseen; the check now also reads
+g_on*|v_D - V_f| on its ON rows. Conductance-form and ideal (R_on = 0) diodes
+are unchanged; the check runs only on reverse-biased ON landings (no cost on a
+run without one).
+
 ### Fixed: the exact engine under `mode_selection='auto'` / `'lcp'` (diode bridges, gauge islands)
 
 - A located diode turn-off fed by an inductor no longer chatters into a
