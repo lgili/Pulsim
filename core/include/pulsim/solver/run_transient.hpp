@@ -1108,9 +1108,8 @@ inline SimulationResult run_transient(
     // The gate sample of the interval that starts at ev_t[i]: the LAST
     // event of a cluster merged within `snap` (review M1).
     std::array<Real, kMaxStepEvents> ev_s{};
-    // a cluster of pulse-ramp corners only (no gate edge, no jump): not a time event, its
-    // interval starts from a continuous state (ev_h: the step's other events)
-    std::array<bool, kMaxStepEvents> ev_c{};
+    // the split with pulse ramps: the step's hard events (gate edges, jumps); a cluster of
+    // ramp corners only is not a time event, its interval starts from a continuous state
     std::array<Real, kMaxStepEvents> ev_h{};
     Size n_ev_h = 0;
     std::vector<CommutationEvent> split_events;
@@ -1929,9 +1928,9 @@ inline SimulationResult run_transient(
             : start_from_dc_op ? Size{0} : kRestartSteps;
         const bool has_jump_sources = restart_rule && (has_pwm || has_pulse || has_iwave);
         // the split lands a pulse ramp's corners too (source_jumps.hpp, for_each_family<true>)
-        // shortcut: not with a Newton device (an IGBT whose gate ramp is cut at its corner lost
-        // 2 J of a 5 J cut-set record to its piece, test_release_findings_a); upgrade with a
-        // locator for the region change inside the ramp piece
+        // shortcut: not with a Newton device: inside the ramp's piece a Newton IGBT turns off
+        // through its channel and absorbs an inductor's energy (2 J of a 5 J cut-set record,
+        // test_release_findings_a), which no loss port books; upgrade with a Newton loss port
         const bool has_ramps = split && has_pulse && !nl_refresh_effective &&
                                sources::has_ramp_corners(pool, graph);
         // Both SDIRK stages solve on the trapezoidal factor of 2γ·dt: a
@@ -2396,6 +2395,21 @@ inline SimulationResult run_transient(
             };
             auto is_cap = [](const pwl::HistoryEntry& e) {
                 return e.kind == pwl::DevicePool::StoredKind::Capacitor;
+            };
+            // the switching / Newton devices at a state's terminals are PWL diodes only, and
+            // there is one (the diode-only sub-step rule below)
+            auto diodes_only_at = [&](Index nf, Index nt) {
+                bool any = false;
+                for (Index b = 0; b < graph.num_branches(); ++b) {
+                    const auto& br = graph.branch(b);
+                    if (br.kind != topology::BranchKind::Switch && br.kind != topology::BranchKind::Nonlinear) continue;
+                    const bool at = (stamping::node_is_active(nf) && (br.from == nf || br.to == nf)) ||
+                                    (stamping::node_is_active(nt) && (br.from == nt || br.to == nt));
+                    if (!at) continue;
+                    if (!(pool.is_registered(b) && pool.kind_of(b) == pwl::DevicePool::StoredKind::Diode)) return false;
+                    any = true;
+                }
+                return any;
             };
             const Size ne = ents.size();
             const auto& sats = hs.get<pwl::SaturableInductorHistory>().entries();
@@ -3189,6 +3203,32 @@ inline SimulationResult run_transient(
                 if (has_diodes) diodes.restore_on_bits(ln_bits);
             }
             if (!impulsive) {
+                if (has_ramps && rs_sub.arm && solved && !ip_ev && !(t_from == rl_loc.t) &&
+                    sources::source_jump_in<true>(pool, graph, t_from - snap, t_from + snap)) [[unlikely]] {
+                    // A piece a pulse ramp's corner starts (no time event): a fast mode tracking
+                    // the ramp builds its lag s·τ up over τ, which the probe reads as no jump
+                    // for z = −h/τ above −1/γ² (and decides no diode sign), so one SDIRK piece
+                    // carried it (E_cond −2.6 % at z = −3, a 1 V sample off at a ramp ending on
+                    // the grid). Sub-stepped like the decay after a jump, sized from the probe's
+                    // frozen reading of the mode: a = Δ2/Δ1 = 1/(1 + γh/τ), its motion Δ1/(1 − a).
+                    for (Size k = 0; k < ne; ++k) {
+                        const auto& e = ents[k];
+                        if (!is_cap(e) || !diodes_only_at(e.from, e.to)) continue;
+                        const Real s1 = state(e, ip_x1);
+                        const Real d1 = s1 - e.v_prev, d2 = state(e, ip_x2) - s1;
+                        const Real a = d1 != Real{0} ? d2 / d1 : Real{0};
+                        if (!(a > Real{0} && a < Real{1})) continue;
+                        const Real z = -(Real{1} / a - Real{1}) / kGamma;
+                        const Real f = d1 / (Real{1} - a);
+                        const Real tol = Real{1e-8} * (Real{1} + std::abs(e.v_prev) + std::abs(s1)) + floor_of(e);
+                        if (z < rs_sub.z && std::abs(f) > tol) {
+                            rs_sub.want = true;
+                            rs_sub.z = z;
+                            rs_sub.f = f;
+                            rs_sub.tol = tol;
+                        }
+                    }
+                }
                 x = ip_x1;
                 b_extra = ip_b;
                 iters = iters_s;
@@ -3289,14 +3329,7 @@ inline SimulationResult run_transient(
                 // V_th > V_f shares charge across the law's own step, an instant of the model)
                 bool sub = false, sub_want = false;
                 if (rs_sub.arm && !cut && !nl && !rec.devices.empty() && !ip_ev && !(t_from == rl_loc.t)) {
-                    sub = true;
-                    for (Index b = 0; b < graph.num_branches() && sub; ++b) {
-                        const auto& br = graph.branch(b);
-                        if (br.kind != topology::BranchKind::Switch && br.kind != topology::BranchKind::Nonlinear) continue;
-                        const bool at = (stamping::node_is_active(d_from) && (br.from == d_from || br.to == d_from)) ||
-                                        (stamping::node_is_active(d_to) && (br.from == d_to || br.to == d_to));
-                        sub = !at || (pool.is_registered(b) && pool.kind_of(b) == pwl::DevicePool::StoredKind::Diode);
-                    }
+                    sub = diodes_only_at(d_from, d_to);
                 }
                 if (sub) [[unlikely]] {
                     const auto& e = ents[dom];
@@ -4204,6 +4237,43 @@ inline SimulationResult run_transient(
             return should_continue && !should_continue();
         };
 
+        // The split with pulse ramps (has_ramps): the step's events with the ramps' corners
+        // (a rate jump: a fast mode tracking the ramp ends with it; inside a piece SDIRK
+        // integrated across it, defect C). A time is a jump when one lies within snap of it
+        // (review: a jump 1 ulp after a corner is skipped by the corners' own sequence); the
+        // hard ones go to ev_h. Out of line, reading plain values only (inline, its branches
+        // cost +0.13 % per step on split runs without ramps).
+        auto ramp_events = [&](Real ta, Real tb) PULSIM_STEP_DRIVER {
+            n_ev_h = 0;
+            for (Size q = 0; q < n_ev; ++q) ev_h[n_ev_h++] = ev_t[q];   // gate edges
+            Real e = sources::next_source_jump_after<true>(pool, graph, ta);
+            for (Size q = 0; q < 4 * kMaxStepEvents && e < tb; ++q) {
+                const bool hard = sources::source_jump_in(pool, graph, e - snap, e + snap);
+                if (e >= tb - snap) {
+                    if (hard) {
+                        src_end_at = tb;
+                        src_end_read = e;
+                    }
+                } else if (e >= ta + snap) {
+                    if (n_ev < kMaxStepEvents) {
+                        ev_t[n_ev++] = e;
+                        if (hard) ev_h[n_ev_h++] = e;
+                    } else if (hard) {
+                        ev_overflow = true;
+                    }   // shortcut: a corner past the slots is not landed (as before corners), rare
+                }
+                e = sources::next_source_jump_after<true>(pool, graph, e);
+            }
+            ev_overflow = ev_overflow || (e < tb - snap && sources::source_jump_in(pool, graph, e, tb - snap));
+        };
+        // merged cluster q holds ramp corners only (no hard event of the step)
+        auto ramp_corners_only = [&](Size q) PULSIM_STEP_DRIVER -> bool {
+            for (Size j = 0; j < n_ev_h; ++j) {
+                if (ev_h[j] >= ev_t[q] && ev_h[j] <= ev_s[q]) return false;
+            }
+            return true;
+        };
+
         // The restart rule's noise-band hold, called by the settle after a redecide
         // that flipped; out of line and built once per run (as a closure inside the
         // settle it cost 0.4-0.7 % instructions per step with the rule off). The bits
@@ -4302,14 +4372,12 @@ inline SimulationResult run_transient(
             capture_first = false;   // keep the first solve (diode split)
             if (split) {
                 src_end_at = std::numeric_limits<Real>::quiet_NaN();
-                n_ev_h = 0;
-                auto push_ev = [&](Real e, bool hard = true) {
+                auto push_ev = [&](Real e) {
                     if (n_ev < kMaxStepEvents) {
                         ev_t[n_ev++] = e;
-                        if (hard) ev_h[n_ev_h++] = e;
-                    } else if (hard) {
+                    } else {
                         ev_overflow = true;
-                    }   // shortcut: a corner past the slots is not landed (as before corners), rare
+                    }
                 };
                 if (next_edge_fn) {
                     // The oracle's answer stays valid until the step
@@ -4386,26 +4454,10 @@ inline SimulationResult run_transient(
                         lo = hi;
                     }
                 }
-                if (has_ramps) [[unlikely]] {
-                    // a pulse ramp's corners too (a rate jump: a fast mode tracking the ramp
-                    // ends with it; inside a piece SDIRK integrated across it, defect C); a
-                    // time is a jump when one lies within snap of it (review: a jump 1 ulp
-                    // after a corner is skipped by the corners' own sequence)
-                    Real e = sources::next_source_jump_after<true>(pool, graph, t_prev);
-                    for (Size q = 0; q < 4 * kMaxStepEvents && e < t; ++q) {
-                        const bool hard = sources::source_jump_in(pool, graph, e - snap, e + snap);
-                        if (e >= t - snap) {
-                            if (hard) {
-                                src_end_at = t;
-                                src_end_read = e;
-                            }
-                        } else if (e >= t_prev + snap) {
-                            push_ev(e, hard);
-                        }
-                        e = sources::next_source_jump_after<true>(pool, graph, e);
-                    }
-                    ev_overflow = ev_overflow || (e < t - snap && sources::source_jump_in(pool, graph, e, t - snap));
-                } else if (has_jump_sources) {
+                if (has_jump_sources) {
+                  if (has_ramps) [[unlikely]] {
+                    ramp_events(t_prev, t);
+                  } else {
                     Real e = sources::next_source_jump_after(pool, graph, t_prev);
                     for (Size q = 0; q < 4 * kMaxStepEvents && e < t; ++q) {
                         if (e >= t - snap) {
@@ -4417,6 +4469,7 @@ inline SimulationResult run_transient(
                         e = sources::next_source_jump_after(pool, graph, e);
                     }
                     ev_overflow = ev_overflow || e < t - snap;
+                  }
                 }
                 if (has_b_jumps) {
                     // Declared b_extra_fn jumps (review M4): the same
@@ -4425,7 +4478,9 @@ inline SimulationResult run_transient(
                     Real e = b_jump_after(t_prev);
                     for (Size q = 0; q < 4 * kMaxStepEvents && e < t - snap; ++q) {
                         if (e >= t_prev + snap) {
+                            const Size n0 = n_ev;
                             push_ev(e);
+                            if (has_ramps && n_ev > n0) [[unlikely]] ev_h[n_ev_h++] = e;
                         }
                         e = b_jump_after(e);
                     }
@@ -4448,12 +4503,6 @@ inline SimulationResult run_transient(
                     }
                 }
                 n_ev = m;
-                for (Size q = 0; has_ramps && q < n_ev; ++q) {
-                    ev_c[q] = true;
-                    for (Size j = 0; j < n_ev_h; ++j) {
-                        if (ev_h[j] >= ev_t[q] && ev_h[j] <= ev_s[q]) ev_c[q] = false;
-                    }
-                }
             }
             gate_t0 = gate_t;
             // V3 snapshots — taken regardless of whether
@@ -6277,7 +6326,7 @@ inline SimulationResult run_transient(
                                             : rs_trig_t == t_prev ? rs_trig_loc
                                             : anchor_t == t_prev  ? Real{0}
                                                                   : kGamma * h,
-                                            i > 0 ? !(has_ramps && ev_c[i - 1]) : (rs_trig_t == t_prev && rs_trig_ev));
+                                            i > 0 ? !(has_ramps && ramp_corners_only(i - 1)) : (rs_trig_t == t_prev && rs_trig_ev));
                             } else {
                                 if (i > 0 || h != opts.dt) {
                                     accumulate_b_extra(b, h);

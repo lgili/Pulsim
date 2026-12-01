@@ -201,18 +201,18 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   fall start and end, a non-zero rise or fall time) are events of the split
   (not time events: the state is continuous there), so no piece integrates
   across one: a 24 V ramp into a diode-only 1 mF capacitor (τ = dt/1000,
-  tr = 0.1·dt) books its conduction energy within 0.44 % (was −74 %; −91 %
-  with the edge off the grid, its samples 0.08 V off). Still open: the
-  ramp's own first piece, whose fast mode the diode's turn-on excites with
-  z = −tr/τ between −1/γ² (a jump the probe reads, sub-stepped) and
-  −(1 + √2), is one SDIRK piece: the conduction energy up to 2.6 % low
-  (τ = dt/30, tr = 0.1·dt; +0.23 % before, when the whole step was
-  sub-stepped), and a ramp ending on a grid point reads R(z)'s overshoot
-  in that sample (1.1 V of 24 at τ = dt/30, was 5.1 V; τ = dt/100: 0.49 V).
+  tr = 0.1·dt) books its conduction energy within 2.4e-5 (was −74 %; −91 %
+  with the edge off the grid, its samples 0.08 V off); the ramp's own
+  piece is sub-stepped from the probe's reading of its fast mode (within
+  0.26 % over τ = dt/1000 … dt/30, tr = 0.01 … 0.3·dt).
   `python/tests/test_restart_pulse_ramp_corners.py`. A current waveform's
   corners are not landed (only its jumps), and no corner is landed in a
-  circuit with a Newton device (an IGBT whose gate ramp was cut at its
-  corner lost 2 J of a 5 J cut-set record to the ramp's piece).
+  circuit with a Newton device: inside the ramp's piece a Newton IGBT
+  turns off through its channel and absorbs the inductor's energy there
+  (2.0 J of 5 J with a 1 ps gate fall, all but 5 mJ with a 100 ps one), but
+  a Newton device has no loss port, so that energy would be booked nowhere;
+  without corners the fall is the cut set's instant and its record holds
+  the 5 J.
   At a located turn-off under the rule, a diode left at a tie (|v_D| at
   the 1e-14 V level) can still add or remove one restart cut. On the
   single-phase bridge both outcomes agree to 2.3e-11 V (`n_restart_cuts`
