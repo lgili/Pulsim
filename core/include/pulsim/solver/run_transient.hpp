@@ -1787,6 +1787,8 @@ inline SimulationResult run_transient(
     // nothing below changes a bit of the run).
     std::optional<LossTracker> loss_tracker;
     if (!pool.device_losses().empty()) loss_tracker.emplace(graph, pool, "pwl");
+    // a Newton device's loss port: the lines carry its stage powers (StepLines::p_start)
+    const bool lt_newton = loss_tracker && loss_tracker->has_newton();
     LossTracker* const lt = loss_tracker ? &*loss_tracker : nullptr;
     // add-realistic-passives D18: the Bergeron lines' committed past (none:
     // no object, nothing below reads or writes it).
@@ -5500,7 +5502,7 @@ inline SimulationResult run_transient(
                     lines.left[j] = x;
                     lines.m_left[j] = stamped_mask;
                     lines.right_ok[j] = false;
-                    lines.p_right_ok[j] = false;
+                    if (lt_newton) [[unlikely]] lines.p_right_ok[j] = false;
                     lines.n = j + 1;
                     if (caps) {   // the sub-step that ended at a, committed
                         lines.c_left[j].resize(es.size());
@@ -5580,14 +5582,15 @@ inline SimulationResult run_transient(
                 dst = (Real{2} * w1) * lines.x1 + (Real{1} - Real{2} * w1) * x;
             }
             // a Newton device's power there: the same combination of its stage powers
-            const bool p_syn = !mixed && loss_tracker && loss_tracker->has_newton();
-            if (p_syn) [[unlikely]] {
-                loss_tracker->newton_powers(lines.x1, x, Real{2} * w1, inner ? lines.p_right[j] : lines.p_start);
-            }
-            if (inner) {
-                lines.p_right_ok[j] = p_syn;
-            } else {
-                lines.p_start_ok = p_syn;
+            if (lt_newton) [[unlikely]] {
+                if (!mixed) {
+                    loss_tracker->newton_powers(lines.x1, x, Real{2} * w1, inner ? lines.p_right[j] : lines.p_start);
+                }
+                if (inner) {
+                    lines.p_right_ok[j] = !mixed;
+                } else {
+                    lines.p_start_ok = !mixed;
+                }
             }
             const auto& m_dst = mixed ? lines.m1 : stamped_mask;
             if (inner) {
@@ -5605,7 +5608,7 @@ inline SimulationResult run_transient(
                 lines.right[q] = x;
                 lines.m_right[q] = stamped_mask;
                 lines.right_ok[q] = true;
-                lines.p_right_ok[q] = false;
+                if (lt_newton) [[unlikely]] lines.p_right_ok[q] = false;
                 lines.held[q] = true;   // quadrature only: no inner event
                 lines.n = q + 1;
             }
