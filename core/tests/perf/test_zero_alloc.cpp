@@ -30,16 +30,27 @@
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <new>
 #include <stdexcept>
 #include <string>
 
 // ---- Eigen malloc guard (must precede all Eigen/pulsim includes) ----------
 #define EIGEN_RUNTIME_NO_MALLOC
+// g_eigen_count: an Eigen heap call in a forbidden window is counted (and a
+// free let through) instead of thrown, for the tests that bound a count
+namespace {
+bool g_eigen_count = false;
+std::size_t g_eigen_allocs = 0;
+}  // namespace
 #define eigen_assert(x)                                                  \
     do {                                                                  \
         if (!(x)) {                                                       \
-            throw std::runtime_error(std::string{"eigen_assert: "} + #x); \
+            if (g_eigen_count && std::strstr(#x, "heap allocation")) {    \
+                ++g_eigen_allocs;                                         \
+            } else if (!(g_eigen_count && std::strstr(#x, "heap deallocation"))) { \
+                throw std::runtime_error(std::string{"eigen_assert: "} + #x); \
+            }                                                             \
         }                                                                 \
     } while (false)
 
@@ -1188,4 +1199,126 @@ TEST_CASE("exact engine run: no allocation per accepted step (contiguous sample 
     ad.set_mask(pwm(0.0));
     const auto rn = sim.simulate(Vector::Zero(ad.n_state()), -T);
     REQUIRE(rn.times.size() == 1);
+}
+
+// add-exact-propagator-strategy 3.3: an EVENT row (a diode commutation, a gate
+// edge) allocates nothing once its modes are built: the located root, the mode
+// selection, the slow-manifold projection and the left limit reuse their storage.
+// Counted: operator new (std containers) and Eigen's heap calls (counted, not
+// thrown, in [t_on, t_off): the first periods build the modes). Doubling the run
+// adds >= 2 events per period; one more heap call per event would add as many.
+#include "pulsim/dsed/period_integrals.hpp"
+
+namespace {
+struct EigenCountWindow {   // set at every gate call: the engine calls it every step
+    Real t_on, t_off;
+    void at(Real t) const {
+        const bool in = t >= t_on && t < t_off;
+        g_eigen_count = in;
+        Eigen::internal::set_is_malloc_allowed(!in);
+    }
+};
+struct DiodesOnly {
+    Size n;
+    EigenCountWindow w;
+    [[nodiscard]] SwitchStateMask operator()(Real t) const {
+        w.at(t);
+        return SwitchStateMask(n);
+    }
+};
+struct BuckGate {   // switch 0 on for t mod T < D·T, edges known in advance
+    Size n;
+    Real T, D;
+    EigenCountWindow w;
+    [[nodiscard]] SwitchStateMask operator()(Real t) const {
+        w.at(t);
+        SwitchStateMask m(n);
+        m.set(0, t - T * std::floor(t / T) < D * T);
+        return m;
+    }
+    [[nodiscard]] Real next_edge_after(Real t) const {
+        const Real k = std::floor(t / T);
+        for (const Real c : {k * T + D * T, (k + 1) * T, (k + 1) * T + D * T}) {
+            if (c > t * (1 + 1e-15) + 1e-300) return c;
+        }
+        return (k + 2) * T;
+    }
+};
+
+struct EventRunCount {
+    std::size_t heap, eigen, events, rows, growths;   // heap: operator new + eigen
+};
+
+// one exact run as simulate(engine="exact") sets it up (diode predicates,
+// commutation, event projection on): heap calls (operator new over the whole
+// run + Eigen's in the window) and the events it fired
+template <class Fn>
+EventRunCount exact_event_run(builder::CircuitBuilder& b, const Fn& fn, Real t_end, Real dt_max) {
+    PwlStateSpaceCache cache{b.graph(), b.pool()};
+    dsed::NativeCircuitBuilderAdapter<> ad{b.graph(), b.pool(), cache};
+    dsed::EventPredictor pred;
+    auto diodes = dsed::add_diode_predicates(ad, pred);
+    dsed::PEDSimulator<dsed::NativeCircuitBuilderAdapter<>, Fn> sim(
+        ad, fn, dsed::PIController{1e-6, 1e-9}, std::move(pred), Real{1e-9}, dt_max, 1);
+    sim.enable_diode_commutation(diodes.owned, SwitchStateMask(b.graph().num_switches()), diodes.list);
+    sim.set_event_projection(true);
+    ad.set_mask(fn(0.0));
+    g_eigen_allocs = 0;
+    const std::size_t before = g_new_count.load();
+    auto res = sim.simulate(Vector::Zero(ad.n_state()), t_end);
+    const std::size_t calls = g_new_count.load() - before + g_eigen_allocs;
+    g_eigen_count = false;
+    Eigen::internal::set_is_malloc_allowed(true);
+    return {calls, g_eigen_allocs, res.n_events, res.times.size(), res.n_alloc_steady};
+}
+}  // namespace
+
+TEST_CASE("exact engine: no heap call per event row (diode events, gate events)",
+          "[v2][perf][zero_alloc][dsed]") {
+    const auto check = [](const char* name, const EventRunCount& a, const EventRunCount& c, std::size_t periods) {
+        INFO(name << ": heap calls " << a.heap << " -> " << c.heap << " (Eigen " << a.eigen << " -> " << c.eigen
+             << "), events " << a.events << " -> "
+             << c.events << ", rows " << a.rows << " -> " << c.rows << ", store growths " << a.growths
+             << " -> " << c.growths);
+        REQUIRE(c.events >= a.events + 2 * periods);   // the doubled run's extra events
+        // Eigen: nothing per event (the settled start's root error, the projection,
+        // the mode selection reuse their storage): 160 extra events add none.
+        CHECK(c.eigen <= a.eigen + 4);
+        // operator new: the stores' geometric growths (at most one more each: 7
+        // stores and the event log) and the log's own copy of each event's name
+        // (a diode's "D1 (branch #2) turns ON" is longer than any standard
+        // library's inline string: one block per logged event). One more heap call
+        // per event (2 per event in all) breaks this by >= 2 * periods - 12.
+        if (kCountsMeaningful) CHECK(c.heap <= a.heap + 12 + (c.events - a.events));
+    };
+    {   // single-phase diode bridge on a 50 Hz sine, C ∥ R load: diode events only
+        builder::CircuitBuilder b;
+        b.add_sine_voltage_source("V", "a", "gnd", 0.0, 100.0, 50.0);
+        b.add_diode("D1", "a", "p", 1e3, 1e-9);
+        b.add_diode("D2", "n", "a", 1e3, 1e-9);
+        b.add_diode("D3", "gnd", "p", 1e3, 1e-9);
+        b.add_diode("D4", "n", "gnd", 1e3, 1e-9);
+        b.add_capacitor("C", "p", "n", 1e-3);
+        b.add_resistor("R", "p", "n", 20.0);
+        constexpr Real T = 0.02;
+        const auto n = static_cast<Size>(b.graph().num_switches());
+        const auto a = exact_event_run(b, DiodesOnly{n, {3 * T, 1e9}}, 20 * T, T / 200);
+        const auto c = exact_event_run(b, DiodesOnly{n, {3 * T, 1e9}}, 40 * T, T / 200);
+        check("bridge", a, c, 20);
+    }
+    {   // buck with a freewheeling diode, CCM: a gate edge and a diode commutation per edge
+        builder::CircuitBuilder b;
+        b.add_voltage_source("Vin", "in", "gnd", 12.0);
+        b.add_switch("Q", "in", "sw", 1e3, 1e-9);
+        b.add_diode("D", "gnd", "sw", 1e3, 1e-9);
+        b.add_inductor("L", "sw", "out", 100e-6);
+        b.add_capacitor("C", "out", "gnd", 100e-6);
+        b.add_resistor("R", "out", "gnd", 2.0);
+        constexpr Real T = 1e-5;
+        const auto n = static_cast<Size>(b.graph().num_switches());
+        REQUIRE(b.switch_index_of("Q") == 0);
+        const auto a = exact_event_run(b, BuckGate{n, T, 0.5, {20 * T, 1e9}}, 500 * T, T);
+        const auto c = exact_event_run(b, BuckGate{n, T, 0.5, {20 * T, 1e9}}, 1000 * T, T);
+        check("buck", a, c, 500);
+    }
 }

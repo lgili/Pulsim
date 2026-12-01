@@ -2014,7 +2014,9 @@ public:
     /// current (inductors, sources) or vscale·G of a resistor, G capped at
     /// the largest ON conductance of a diode or switch, c_max = largest
     /// capacitance. State read under the CURRENT mask.
-    [[nodiscard]] events::CircuitScale port_scale(Real t,
+    /// Out of line: inlined into its scheduler callers it cost bridge3 +3.3 %
+    /// instructions per step (LTO; measured by variant packages).
+    [[nodiscard]] PULSIM_STEP_DRIVER events::CircuitScale port_scale(Real t,
                                                   const Vector& x) const {
         ensure_current_resolved_();
         const LTIEntry& e = *current_entry_;

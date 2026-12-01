@@ -3807,10 +3807,11 @@ private:
                 const Vector& x0 = settled_(t, x, x_off_, t0);
                 // at a located event the root's error, carried to the settled start
                 const Vector* dx0 = nullptr;
-                Vector dxs;
+                Vector& dxs = zb_dxs_;   // reused: no heap block per event
                 if (settle_decisions_ && loc_dx_on_ && loc_dx_.size() == x.size()) {
                     if (t0 > t) {
-                        advance_(t, x + loc_dx_, t0 - t, dxs);
+                        zb_xin_ = x + loc_dx_;
+                        advance_(t, zb_xin_, t0 - t, dxs);
                         dxs -= x0;
                     } else {
                         dxs = loc_dx_;
@@ -4546,6 +4547,7 @@ private:
     Vector loc_root_x_;           // its root state
     int corner_event_ = 0;   // the next fire_event_'s inputs: 2 a source corner, 1 a tick, 0 neither
     Vector loc_dx_, x_lad2_, x_offp_;
+    Vector zb_dxs_, zb_xin_;   // zero_band_on_'s root error carried to the settled start
     bool loc_dx_on_ = false;        // loc_dx_ holds this event's root error (its storage is kept)
     std::vector<char> sel_prev_;    // run_selector_'s previous diode mode
     std::vector<Vector> scan_x_;

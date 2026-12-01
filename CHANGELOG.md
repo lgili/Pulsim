@@ -15,6 +15,9 @@ the left-limit stores are reserved with the run's row estimate, which now counts
 an engine-built gate's edges. Results are bit-identical. Heap calls per stored
 row: bridge3 4.0 -> 0.004, buck_ccm 5.1 -> 1.05, active_clamp_forward 10.9 ->
 2.0; `result.exact['n_alloc_steady']` reads 0 on a PWM buck (28 before).
+A diode event's decision no longer allocates either (its root error's work
+vectors are reused); the log's copy of a diode event's name is the one heap
+block per diode event left.
 
 ### Fixed: the post-run diode check on a branch-form diode with a finite R_on
 
