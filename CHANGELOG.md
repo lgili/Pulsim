@@ -14,21 +14,23 @@ event: the piece after a ramp's end, whose fast decay the probe reads as a jump,
 sub-stepped like a start-up charge instead of being booked as an impulse. Numbers that moved
 (24 V ramp into 1 mF through a PWL diode, dt = 50 us, closed-form truth): the diode's
 conduction energy, edge on the grid, was -41 % / -74 % / -58 % at tr = 0.03 / 0.1 / 0.3·dt,
-tau = dt/1000 (now -1.1 % / -0.44 % / -0.16 %); edge at 10.37·dt it was -91 % .. -12 % with
+tau = dt/1000 (now +8.7e-5 / +2.4e-5 / +7.5e-6); edge at 10.37·dt it was -91 % .. -12 % with
 samples 0.08 - 2.5 V off. The ramp's own piece (from its first corner, whose fast mode the
 probe reads as no jump for z = -tr/tau above -1/gamma^2) is sub-stepped too, sized from the
 probe's reading of that mode: every cell of the grid (tau = dt/1000 .. dt/30, tr = 0.01 ..
 0.3·dt, edge on / off the grid) is now within 0.26 % (+2.6e-3 at tau = dt/30, tr = 0.01·dt,
-was +1.2e-3: both the sub-step cap's method error, 1.0e-5 vs -6.7e-5 at max_dt_halvings = 10),
+was +1.2e-3, and +1.9e-4 at tr = 0.3·dt, was +1.6e-5: the sub-step cap's method error in both,
++1.0e-5 / +7.6e-7 vs -6.7e-5 / +2.5e-6 at max_dt_halvings = 10),
 and a ramp ending on a grid point no longer overshoots in that sample (tau = dt/30: 1.1e-4 V,
 was 5.1 V). Every rule + split run
 with a ramped pulse now restarts at its corners: the `pwl+split` identity cells of the ramped
 benchmark circuits (`rc_step`, `rl_step`, `ll02_rc_pulse_charge`, `snubber_rc`,
-`diode_clamp_overvoltage`, ... 18 of 399) moved (see DECISIONS). Circuits with a Newton device keep the previous behaviour (an IGBT's gate ramp cut at its
-corner lost 2 J of a 5 J cut-set record). Rule off and the rule without the
+`diode_clamp_overvoltage`, ... 18 of 399) moved (see DECISIONS). Circuits with a Newton device or another stateful device law keep the previous behaviour
+(a Newton IGBT turning off inside a cut gate ramp absorbs 2 J of a 5 J cut-set record, which
+no loss port books). Rule off and the rule without the
 split are unchanged; an ideal edge (tr = 0) keeps its `capacitor_loop` record (½·C·V², within
 1e-4 of the closed-form conduction energy at tau = dt/1000). The corner bookkeeping runs out of
-line: the split path without ramps costs what it did before it (it was +0.13 % per step).
+line: the split path without ramps costs what it did before it (it was +0.09 .. +0.13 % per step).
 
 ### Changed: `mode_selection='lcp'` on `engine='trbdf2'` decides each instant once
 Under `'lcp'` a diode that sits exactly at its boundary (voltage and current

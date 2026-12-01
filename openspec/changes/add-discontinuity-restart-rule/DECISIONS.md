@@ -398,8 +398,12 @@ while applying it.
   are out-of-line `PULSIM_STEP_DRIVER` lambdas reading plain values; `push_ev` is as before;
   the flag is tested inside `has_jump_sources` only (`has_ramps` implies it); a declared
   b_extra jump records itself as hard only when `has_ramps`. LTO both sides, 7 rounds, base
-  b57bf691 (before the corners): buck_pwl_split +0.131 % -> -0.046 %, vsi_pwl_split +0.090 % ->
-  -0.035 % (control -0.017 % / +0.000 %).
+  b57bf691 (before the corners), final gate run: buck_pwl_split +0.104 % (head) -> -0.041 %
+  (control -0.022 % [-0.031..+0.002]), vsi_pwl_split +0.090 % -> -0.025 % (control +0.002 %);
+  rule off -0.007 % / +0.002 %; rule alone buck +0.044 % [+0.023..+0.073] vs control +0.008 %
+  [-0.018..+0.042] (head +0.029 %; the new consistent_start flag test runs on restart pieces;
+  within the 0.17 % floor of two byte-identical packages), vsi +0.010 %. (A first run: buck
+  split head +0.131 %, tip -0.046 %.)
 - **The ramp's own piece (mechanism, numbers).** From a ramp's first corner the piece to its
   end is one SDIRK step of z = -tr/tau: the lag s*tau builds up over tau, the probe reads it as
   no jump for z above -1/gamma^2 (moving = false, no record, no sub-step rule), so nothing
@@ -419,7 +423,13 @@ while applying it.
   +1.6e-5 -> +1.9e-4; both the sub-step cap's method error (max_dt_halvings 8 / 10: +1.7e-4 /
   +1.0e-5 and +1.2e-5 / +7.6e-7, vs before +4.9e-4 / -6.7e-5 and +1.6e-5 / +2.5e-6): every grid
   cell is within 0.26 %. Test bounds: c3*(ln(V/1e-8)/63)^2 = 4.8e-3 relative (the sizing rule's
-  per-piece error at the cap over the mode's span), sample c3*(z/63)^2*s*tau.
+  per-piece error at the cap over the mode's span), sample c3*(z/63)^2*s*tau. Review: the
+  energy bound counts the integrator's error only, not the loss tracker's quadrature over pieces
+  of z_k ~ 0.34; it holds because the fast mode is a small share of the conduction energy
+  (margin 1.8x at the worst cell, off the test grid).
+- **Exclusion scope.** `!nl_refresh_effective` is set for any stateful device history
+  (device_refresh.hpp, `hs.any()`): saturable inductors and nonlinear capacitors are excluded
+  from corner events too, not only Newton devices (from the code, not a run).
 - **Newton devices (diagnosed, exclusion kept).** With corners landed (variant build), the IGBT
   of test_release_findings_a (100 A in 1 mH, gate 15 -> 0 V in 1 ps at 1.02 ns, dt 1 ns): the
   ramp's piece is solved with the IGBT turning off through its channel, i_L goes -100 -> -77 A

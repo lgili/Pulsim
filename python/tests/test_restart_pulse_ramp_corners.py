@@ -19,7 +19,8 @@ ends on a grid point). That piece is sub-stepped too, sized from the probe's rea
 Bound (derived): every piece of the fast mode is sub-stepped by the split's sizing rule,
 c3*z_k^2 <= split_snap, capped at n_max - 1 = 63 pieces (max_dt_halvings = 6), over at most
 Ze = ln(V / 1e-8 V) time constants (the mode's amplitude over its tolerance): z_k <= Ze/63 and
-the energy is off by at most the per-piece relative error c3*z_k^2 = 4.8e-3. A sample at the
+the energy is off by at most the per-piece relative error c3*z_k^2 = 4.8e-3 (the integrator's
+error; the loss quadrature over those pieces adds less here, the fast mode being a small share). A sample at the
 ramp's end is off by at most that fraction of the lag s*tau, with z_k = (tr/tau)/63.
 """
 

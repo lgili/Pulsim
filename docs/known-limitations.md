@@ -201,7 +201,7 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   fall start and end, a non-zero rise or fall time) are events of the split
   (not time events: the state is continuous there), so no piece integrates
   across one: a 24 V ramp into a diode-only 1 mF capacitor (τ = dt/1000,
-  tr = 0.1·dt) books its conduction energy within 0.44 % (was −74 %; −91 %
+  tr = 0.1·dt) books its conduction energy within 2.4e-5 (was −74 %; −91 %
   with the edge off the grid, its samples 0.08 V off); the ramp's own
   piece is sub-stepped from the probe's reading of its fast mode (within
   0.26 % over τ = dt/1000 … dt/30, tr = 0.01 … 0.3·dt).
