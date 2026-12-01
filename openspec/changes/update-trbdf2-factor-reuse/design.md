@@ -163,9 +163,11 @@ default (DECISIONS 11: only if 5.1–5.5 pass).
 **What is templated on what.** The engine's integrator pattern (`trbdf2_transient.hpp:3623-3625`:
 `tb_take` and its siblings are generic lambdas `[&]<bool kE = false>`, instantiated twice inside
 `run_twin` at `:5385-5402`, chosen once per run) shares one frame: every `ed_*` local exists in
-both instantiations (the "captured outside kE (MSVC)" lines at `:3626`, `:3840`, `:4286`). That
-frame sharing is what the parked `E3` measured (+0.18…0.23 % from new locals and members), so the
-grid cannot be one more `bool` on the phases. It goes one level up:
+both instantiations (the "captured outside kE (MSVC)" lines at `:3626`, `:3840`, `:4286`). The
+parked `E3` still cost +0.18…0.23 % with `solve_at` byte-equal and the plain solve lambda; the
+hand-off places it in "the stepper / options / cache members" without localising it further. A
+grid `bool` on the phases would keep the grid's locals in the shared frame, the one of those
+sources this design can remove by construction, so the grid goes one level up:
 
 ```cpp
 namespace detail_trbdf2 {
@@ -190,7 +192,10 @@ are members of a `GridSteps` object constructed only in that instantiation, so
 `run_impl<ContinuousSteps>`'s frame holds exactly today's locals. The `esdirk` branch of
 `run_twin` is compiled out of the grid instantiation (`if constexpr (!Steps::kGrid)`).
 `TrBdf2Options::step_grid_per_octave` and `TrBdf2Stats::n_offgrid_steps` go at the END of their
-structs (no existing member's offset moves).
+structs (no existing member's offset moves); they are the part of `E3`'s unlocalised cost this
+design keeps, so 4b.1's behaviour-free split includes both and measures them. The option is
+validated where it is read, in the dispatch (0, 1, 2, 4 or 8, else `OptionsError`: the parked
+branch validated it in the binding only).
 
 **Where the slots live.** In `GridSteps`, a run-local table: per mask, up to four on-grid factors
 (LRU) as the parked branch had. The cache gains no data member and `solve_at`, `EventEntry` and
@@ -200,12 +205,14 @@ can do what the parked `E` did inside the cache: before `solve_at(mask, dt)`, sw
 factor into the entry when the slot holds `dt` (then `solve_at` takes its hit path, unchanged);
 before an on-grid miss would refactor, move the entry's on-grid factor into a slot. So the factor a
 solve uses is always the entry's own. The event table is a `flat_map` (`pwl/cache.hpp:2922`), so
-an entry pointer is invalidated by any insert or eviction: `GridSteps` keeps the last mask's
-entry and slot set and re-finds them only when the mask changes or the cache's
-`event_builds + event_evictions` moved (one lookup per mask change, where `E` did two to three per
-solve and lost the buck's gain: 1.039× instead of 0.932×). Slot memory is `GridSteps`' own,
-bounded by 4 × the number of entries and reported in the stats (the parked gap: slots outside the
-byte budget).
+an entry pointer is invalidated by any insert or erase: `GridSteps` keeps the last mask's entry
+and slot set and re-finds them when the mask changes, when the cache's
+`event_builds + event_evictions` moved, and after ANY exception out of `solve_at` (a singular
+refactor erases the entry and throws without moving a counter, `pwl/cache.hpp:1905-1906`, and
+TR-BDF2 retries the same mask at a smaller step, `trbdf2_transient.hpp:3709-3712` and `:929`;
+review, 2026-12-01). That is one lookup per mask change where `E` did two to three per solve.
+Slot bytes are counted with `EventEntry::approx_bytes()`'s rule against the segment byte budget,
+slots evicted before entries (the parked gap: slots outside the budget).
 
 **Binary size and compile time.** The second instantiation duplicates the run function and its
 lambdas, minus the ESDIRK phases. Measured on today's development package
@@ -227,15 +234,20 @@ the trbdf2 cases (AGENT_RULES). (4) With the grid on: the accuracy and step-coun
 section 5.
 
 **Is the gain worth it (expected numbers, parked tables).** Instructions per run, grid on vs
-off, LTO tip: RLC ladder n = 1502 0.623× (0.621× on `E`), buck 0.932× (lost to 1.039× on `E`
-by its lookups), VSI 0.987×, transformer 1.024× (slower). Factorizations per accepted step,
-m = 4: buck 1.857 → 0.934, VSI 2.313 → 2.063, RLC 0.746 → 0.010, transformer 0.101 → 0.029;
-Newton circuits 12.10 → 11.64 (Shockley buck) and 7.72 → 7.72. `n_accept` +3 … +16 % (inside
+off, LTO tip (slots inside the cache, `solve_at` changed: the mechanism this design forbids):
+RLC ladder n = 1502 0.623×, buck 0.932×, VSI 0.987×, transformer 1.024× (slower). With the
+swap-into-entry mechanism this design adopts (`E`): RLC 0.621× (kept), buck 1.039× instructions
+and 1.308 factorizations per accepted step (against 0.934 in the survey), so the buck's gain is
+NOT shown for this mechanism; the hand-off blames `E`'s per-solve lookups, which is not
+measured. Factorizations per accepted step, survey, m = 4: buck 1.857 → 0.934, VSI 2.313 →
+2.063, RLC 0.746 → 0.010, transformer 0.101 → 0.029; Newton circuits 12.10 → 11.64 (Shockley
+buck) and 7.72 → 7.72. `n_accept` +3 … +16 % (inside
 task 5.3's 1.20). Section 5's targets: 5.4 (buck ≤ 0.30, VSI ≤ 0.40 refactors per accepted
 step) and 5.5 (buck and VSI ≤ 0.5× wall) are out of reach on these numbers (the rest are off-grid
 landing and probe solves); 5.5's RLC ≤ 0.7× is met. So, by DECISIONS 11, the default would stay
-off, and the instantiation buys an opt-in ~0.62× for large linear networks and ~0.93× on a
-linear buck at the price of a second copy of the run (+~229 KiB, every future TR-BDF2 change
+off, and the instantiation buys an opt-in ~0.62× for large linear networks (measured on both
+mechanisms) and at best ~0.93× on a linear buck (measured only on the forbidden one) at the
+price of a second copy of the run (+~229 KiB, every future TR-BDF2 change
 compiled and gated twice). Recommendation: build slices 4b.1–4b.2 (they are cheap and settle the
 codegen-identity question); build the slots (4b.3) only if 4b.1 shows an empty default diff and
 the owner wants the large-linear-network case; otherwise close part 3 with these numbers.

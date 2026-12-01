@@ -442,7 +442,7 @@ their queues already).
 groups (`__init__.py:4216-4223`) because `Simulation::add_tick(period, fn, offset, monitor)`
 (`sim/simulation.hpp:250`) cannot carry a group's grid: the `TickPlan` it builds
 (`simulation.hpp:398-411`) has no per-rate `k0` except from a snapshot, no `closed_end`, no
-`marks_from`, and `_run_on_simulation` maps only `tick_periods` / `tick_fns`
+`marks_from`, and `_run_on_simulation` maps only `tick_periods` / `tick_fns` / `tick_before`
 (`__init__.py:2186-2197`, anything else is an `AssertionError`). The parked version therefore
 moved every closed-loop pwl run to the pre-object driver and lost `record_currents=[...]` and
 `Recorder(event_rows=True)` there. The design adds one C++ registration to `sim::Simulation`:
@@ -454,14 +454,18 @@ void add_graph_tick(blockchain::BlockChain& g, int group, Real period, Real orig
 ```
 
 registered after the Python ticks (so `TickPlan::marks_from` = the first graph id, set by the
-object, never by the caller). `ControlPlan` calls it through the binding instead of handing
-`tick_origins` / `tick_next_ks` / `tick_closed_ends` lists to `run_transient`; `_via_sim` loses
+object, never by the caller). On the `Simulation` route `ControlPlan` calls it through the
+binding; the runs that do not use the object (`sweep()` recipe replays, `_KERNEL_RUN`, no run
+circuit: the other conditions of `__init__.py:4221-4222`, which call `run_transient` with
+`fixed_tick_kwargs` at `:4739-4755` and store them in the recipe) keep today's list hand-off
+(`tick_origins` / `tick_next_ks` / `tick_closed_ends` / `tick_marks_from`), so both entry points
+register the same sources. `_via_sim` loses
 its `_plan._queue_groups` condition (a removed condition: `simulate()`'s bytecode ratchet only
 goes down); `_run_on_simulation` gains no keyword. Both label-time and `'state'` runs then take
 the `Simulation` route, so the two features return for `'state'` runs as well (that `'state'` runs
 refuse them today follows from the same `_via_sim` line; not re-run).
 
-**2. Cost: the queue replaces the graph's own check instead of adding to it.** Measured on the
+**2. Cost: make the graph's queue pass cheap; do not split it.** Measured on the
 parked branch (LTO, 7 rounds, control spread ≤ 0.15 %, `pq2/instr_tick.py`, 10 kHz closed-loop
 buck, dt = 1e-7): +1.00 % (`cl_off`), +0.84 % (`cl_rule`), +0.64 % (`cl_split`) instructions per
 step; the six standard cases inside the floor. Not measured: how that splits. Candidates, each
@@ -471,19 +475,31 @@ the static path) plus `take_due` and the observer wrapper at every call (`:511-5
 graph's observer still ran every step in its queue pass, rebuilding its `tau` vector
 (`chain.hpp:1379`, a heap allocation per call) to look for stashed instants (`:1388-1392`), on top
 of the queue's scan; (c) the parked runs also changed route (pre-object driver instead of
-`Simulation`), which this design removes as a confound. Design: the graph-group tick function is
-the C++ callable `add_graph_tick` builds; at a due instant it runs that group's pass itself with
-the `TickInfo` (instant and index); the graph's every-step observer stays only for a graph with a
-group 0 (every-call blocks). If 4.2.1 shows (a) above the floor, a plan whose ticks are all graph
-groups keeps the plain driver with the queue read in the observer (as the graph read its own grid
-before): graph ticks never needed a segment boundary, since the base ran them inside the
-observer.
+`Simulation`), which this design removes as a confound. Design: the group's tick callable only
+MARKS the group (with the queue's `TickInfo`), and the graph's every-step observer runs every
+marked group in ONE pass, as the parked branch did. Running a group's pass from the tick itself
+was considered and rejected (review): two groups due at one instant would become two passes
+(signal flow between groups, recording rows and `n_evals` change; `chain.hpp:1376-1435` steps all
+due groups' blocks in `order_`, then all updates), and the observer's per-call bookkeeping
+(`chain.hpp:786-824`: rearm, `n_calls_`, `last_t_`, `t0_`, horizon state, the resume's "served"
+rule; `:1369-1375` pending `Delay::Time` publications; `sync_duties`) would have no home, while
+`ControlPlan`'s continuation test reads `n_calls` / `last_call_t` / `grid_t0`
+(`_control_plan.py:206-207`). It would also move the C graph and `'state'` graphs (which run in
+the observer after the Python ticks, `run_transient.hpp:513-523`, `_control_plan.py:124-142`)
+ahead of the Python ticks. The cost answer is therefore inside the queue pass: no per-call
+`tau` allocation (a member scratch), and an early return when no group is marked and no
+publication is pending (bookkeeping only); plus (a): if 4.2.1 shows the segmented driver above
+the floor, a plan whose ticks are all graph groups keeps the plain driver with the queue read in
+the observer (the base ran graph ticks inside the observer, never at a segment boundary).
+Whether this reaches the base's cost is not known; 4.2.5's gate decides.
 
 **3. The queue-driven flag lives for one run.** Parked: `set_queue_driven(True)` was never reset
 (`_control_plan.py:130` sets it per plan), so a graph used by `simulate()` and then handed to
 `run_transient` directly ticked 0 times (4 before). Design: `ControlPlan` no longer calls
-`set_queue_driven`; `Simulation::run` marks each registered graph queue-driven for the duration of
-the kernel run with an RAII guard in C++ (reset on return and on throw). A graph outside any
+`set_queue_driven`; each kernel entry point marks the graphs whose groups it was given
+queue-driven for the duration of that run with an RAII guard in C++ (reset on return and on
+throw): `Simulation::run` for `add_graph_tick` registrations, the `run_transient` binding for the
+list hand-off (its `make_queue_tick` callables hold their chain, `bindings.cpp:6506-6513`). A graph outside any
 `Simulation` run is self-ticking, always. The same leak exists today for `'state'` plans (the
 flag set by a `'state'` run survives it); assumed from the code, checked by 4.2.4's test.
 
@@ -503,15 +519,24 @@ separate decision (owner): dropping the overdue instants is the queue's own rule
 those runs' numbers.
 
 **5. Snapshot order.** Parked: pwl snapshots carried one origin per graph group after the Python
-sources; a pwl → trbdf2 resume could match the vector by size with a different order. Design: a
-graph's grid stays in the graph (`grid_t0`, `group_next_k`), as it is for label-time graphs today;
-the kernel writes `final_snapshot.tick_origin` / `tick_next_k` only for the sources before
-`marks_from` (`run_transient.hpp:8138-8141` today writes every rate). The pwl reader already takes
-only the Python sources' entries (`_control_plan.py:196`, `origins[:n_py]`), so label-time
-snapshots stay as today; `'state'` snapshots lose their group entries (a visible change in the
-snapshot's content, listed in the CHANGELOG; no reader uses them on pwl, to be confirmed by a grep
-over `python/` and `core/` in 4.2.2). The parked branch's 18 pwl identity cells that differed only
-in those entries therefore do not move.
+sources; a pwl → trbdf2 resume could match the vector by size with a different order. The readers:
+pwl takes the vector only when its length is the Python sources plus the graph groups
+(`_control_plan.py:187-196`); trbdf2 takes it only when its length is its own source count,
+`_plan.ticks` + `rate_ticks` + the C graph's rate ticks (`__init__.py:3394-3397`,
+`_resume_tick_origins` exact length at `:5077`), and blocks a graph resumed off its grid
+(`_off_tick_grid`). Matching by length alone is the risk. Design: (i) the SET of entries a
+snapshot carries stays today's per plan (label-time graphs: none, their grid stays in the graph,
+`grid_t0` / `group_next_k`; `'state'` graphs: one per group), so the parked branch's 18 pwl
+identity cells that differed only in new entries do not move; (ii) their ORDER is the plan's
+canonical source order (the order `for_variable_step` registers on trbdf2), carried as a snapshot
+slot index on each registration (Python ticks and `add_graph_tick` alike), and the kernel writes
+`final_snapshot.tick_origin` / `tick_next_k` by that index instead of by queue id
+(`run_transient.hpp:8138-8141` writes every rate in queue order today); (iii) `Simulation::run`'s
+resume test (`simulation.hpp:387-393`, `size() == ticks_.size()`) counts the sources that carry
+snapshot entries, not every registered source, or every closed-loop resume on the route would
+restart its Python ticks at `t_start`; (iv) the pwl reader reads by the same index. Whether
+today's `'state'` order already equals the canonical order for every plan is not checked; the
+4.2.4 test covers a plan with a closed loop, a user rate graph and a Python observer.
 
 **Order at one instant** (kept from the parked version, DECISIONS 22 there): graph groups are
 taken before `TickPlan::before`, the Python sources after it; without that split the loop's tick
@@ -520,5 +545,6 @@ at a common instant ran one call late (the 40 / 400 test fails).
 **Measured vs assumed.** Measured (parked branch): the five failures, the cost numbers, 617
 `simulate()` calls of 44 tick / closed-loop / control-graph / resume test files digest-identical
 (times, states, `control_tick_counts`, jitter), the 1-call-late order defect without `marks_from`.
-Assumed: the split of the cost among (a)–(c); that a graph tick running its own pass is cheaper
-than the observer it replaces; that `'state'` runs refuse the two features today and leak the flag.
+Assumed: the split of the cost among (a)–(c); that a cheap queue pass (no allocation, early
+return) brings the cost back inside the floor; that `'state'` runs refuse the two features today
+and leak the flag.

@@ -1608,10 +1608,16 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   `[[M_rr, −s_r], [s_r, 0]]` has determinant 1, so the exchange always exists, and what is left is
   an ordinary k-port LCP whose every coordinate is a real diode. A Schur complement on the free
   block is not available (its diagonal block is zero). The split form θ = θ⁺ − θ⁻ stays the test
-  oracle. The selector's classification must read the CENTRED gaps (θ* of F14) or the pivot port
-  shows a false tie at the interval's end. Uniqueness comes from the quadratic programme's strict
-  convexity on `{i ≥ 0, Sᵀ i = 0}` plus the centring convention, not from a P-matrix (the
-  reduced matrix has a zero diagonal entry). Measured in NumPy only
+  oracle. The selector's classification must read the CENTRED gaps (θ* of F14) or the boundary port
+  that binds the end Lemke returns shows a false tie. Uniqueness of the currents needs `M`
+  positive definite on the null space of `Sᵀ` (every `R_on > 0`; with `R_on = 0` parallel ideal
+  ports split by D3's minimum-norm rule), plus the centring convention for θ, not a P-matrix (the
+  reduced matrix has a zero diagonal entry and a zero row in its symmetric part). Review
+  (fresh context, 2026-12-01) confirmed the derivation, the reduction's formulas and their
+  equivalence to the mixed LCP, the zero free block, the determinant-1 pivot, and every number
+  quoted from the probe; it refuted the first wording of the uniqueness step (cone instead of null
+  space), of θ's uniqueness (also unique when the interval has zero width) and of where the false
+  tie sits; all three corrected in D10b. Measured in NumPy only
   (`probes/gauge_mlcp.py` / `.out`): mode and centred potential of the single-phase ideal bridge
   equal the closed form to 1.4e-14 V (after the companion step's own 9.0e-7 V discharge), pin
   value 1e-6…1e6 S moves `v(p)` by ≤ 1.4e-14 V, the conduction mode equals a direct solve to

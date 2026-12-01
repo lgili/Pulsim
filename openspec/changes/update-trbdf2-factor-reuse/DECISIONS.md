@@ -67,14 +67,24 @@ Format: question → option taken → why → how to reverse.
     +0.50 / +0.36 / +0.24 % (buck / bridge / vsi trbdf2, LTO, 7 rounds). Variant packages
     located it: about half is `solve_at`'s changed out-of-line body, ~0.08 an `EventEntry`
     member, the rest stepper / options / cache members; a side table with `solve_at` byte-equal
-    still cost +0.18…0.23 and lost the buck's gain to per-solve lookups (1.039× instead of
-    0.932×). Design (design.md "Part 3 as a separate instantiation"): `run_impl<Steps>` with
+    (`E`) still cost +0.23 / +0.31…0.33 / +0.04 (+0.18 / +0.23 / +0.08 with the plain solve
+    lambda, `E3`) and lost the buck's gain (1.039× instructions, 1.308 factorizations per
+    accepted step instead of 0.934; the hand-off blames its per-solve lookups, not measured). Design (design.md "Part 3 as a separate instantiation"): `run_impl<Steps>` with
     `ContinuousSteps` (today's body) and `GridSteps` (quantisation, hint, slot table), chosen once
     in `run_transient_trbdf2`; no cache data member, `solve_at` untouched, slots run-local, one
-    lookup per mask change; ESDIRK × grid refused. The integrator's in-frame `kE` pattern is not
+    lookup per mask change, re-found after any `solve_at` exception (a singular refactor erases
+    the entry without moving a counter: review); ESDIRK × grid refused; slots inside the byte
+    budget; the option validated at the dispatch. The integrator's in-frame `kE` pattern is not
     reused because the grid needs its own frame locals. Gate order: codegen identity of the
     default instantiation by disassembly first, then identity tools, then the LTO cost table.
-    Expected gain from the parked tables: RLC 1502 0.62×, buck 0.93×, VSI 0.99×, transformer
-    1.02×, Newton circuits none; 5.4 / 5.5 out of reach for buck and VSI, so the default stays
+    Expected gain from the parked tables: RLC 1502 0.62× (both mechanisms), buck 0.93× only on
+    the forbidden in-cache mechanism (1.04× on `E`), VSI 0.99×, transformer 1.02×, Newton
+    circuits none; 5.4 / 5.5 out of reach for buck and VSI, so the default stays
     off (entry 11). Size: the run is ~229 KiB of the extension's 6.5 MiB text (development
     package), the duplicate up to ~3.5 %.
+    Review (fresh context, 2026-12-01): code references and every number quoted from the hand-off
+    confirmed; refuted and corrected: the entry-pointer re-find missed a singular refactor's
+    erase-and-throw, the buck's expected gain was quoted from the mechanism this design forbids
+    (the adopted swap mechanism measured 1.308 factorizations per accepted step and 1.039×), the
+    `E3` cost was over-attributed to frame sharing (options / stats members stay and are
+    measured in 4b.1), and the slot byte budget and option validation were unanswered.

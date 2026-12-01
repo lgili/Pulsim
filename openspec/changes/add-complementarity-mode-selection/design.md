@@ -415,8 +415,11 @@ The alternative kept as the test oracle: θ = θ⁺ − θ⁻, a standard LCP of
 engine route because its two extra rows have no diode data.
 
 **The gauge interval and its centre.** When no boundary port of an island conducts after the
-LCP, θ is not determined: the solutions form the segment `z_r ∈ [0, U − L]` (F14's interval), and
-Lemke returns an end of it (z_r = 0: port `r` reads `i = w = 0`, a false tie). The pose therefore
+LCP, θ is not determined: the solutions form a segment (θ anywhere in F14's interval
+`[max L, min U]`), and Lemke returns an end of it, where the boundary port that binds that end
+reads `i = w = 0`, a false tie. Which end depends on the pivot port: on the probe's OFF instant
+`r` = D1 or D2 puts the false tie on D1 (`z_r` = 0 and 50 V), `r` = D3 or D4 on D4 (review,
+2026-12-01). The pose therefore
 re-centres before classifying: θ* = (max L + min U)/2, the boundary gaps recomputed from θ*, and the
 selector's per-port classification (D5 step 1) reads the centred gaps. A boundary pair is then a
 tie only when its interval has closed (`U − L ≤ 2·tol_w`, both gaps `(U − L)/2`: F14's predicate),
@@ -440,9 +443,15 @@ That holds whenever every `R_on > 0` (`M ⪰ R_on·I`). With `R_on = 0` it holds
 path through an island crosses an element of positive companion resistance; on the bridges every
 such path crosses the DC side (`h_e/C ∥ R > 0`). This is argued for the bridge families, not
 proven in general; the engine reports a secondary ray by name, as D3 does. (ii) Uniqueness: the
-currents `i` are unique where `M` is positive definite on that cone (strict convexity); θ is
-unique if and only if some boundary port conducts, otherwise the convention picks the centre; the
-mode is unique except at a tie, which D5 / entry 39 decide. Non-reciprocal circuits (the ideal
+currents `i` are unique when `M` is positive definite on the null space of `Sᵀ` (the difference
+of two solutions has `Sᵀ d = 0` but free signs, so positivity on the cone is not enough: review
+counter-example `S = (1, −1, 0)`, `M = vvᵀ`, `v = (1, 0, 1)`). Every `R_on > 0` gives it
+(`M ⪰ R_on·I`). With `R_on = 0` the currents are unique only up to directions `d` with
+`M d = 0`, `Sᵀ d = 0`: on the bridge D1 and D2 have identical columns (both feed `p`), so
+`d = (1, −1, 0, 0)` is one; both conduct only at `v_a = 0`, a tie instant, and D3's minimum-norm
+split applies there; the voltages and θ are unaffected. θ is unique if some boundary port
+conducts or the interval has zero width (the closing instant), otherwise the convention picks the
+centre; the mode is unique except at a tie, which D5 / entry 39 decide. Non-reciprocal circuits (the ideal
 transformer, D3) keep Lemke on the split form as a copositive-plus LCP, but neither the
 quadratic-programme argument nor uniqueness holds there: refused by name in the first slice.
 

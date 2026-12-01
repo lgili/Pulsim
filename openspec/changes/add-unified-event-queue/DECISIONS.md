@@ -777,12 +777,24 @@ schedules; a separate recording would restate them (same reason as 0.2, entry 19
   graph groups before `before`; without it the loop's tick at a shared instant ran one call late)
   and its oracle (`pq2/plug/simrec.py`: 617 `simulate()` calls digest-compared).
 - **Design** (design D11; tasks 4.2.1–4.2.7): a C++ `Simulation::add_graph_tick` carries the
-  group's grid (origin, k0, closed end, catch-up) so the runs stay on the `Simulation` route; the
-  graph's tick callable runs the group's pass with the queue's `TickInfo` (the queue replaces the
-  graph's per-call check rather than adding to it); a per-run RAII guard owns the queue-driven
-  flag; `Rate::catch_up` reproduces today's one-per-call catch-up after a forward gap, with the
-  graph's index taken from the queue; the snapshot's tick vectors keep the Python sources only.
+  group's grid (origin, k0, closed end, catch-up) so the runs stay on the `Simulation` route (the
+  runs that never use the object, `sweep()` replays among them, keep the list hand-off to
+  `run_transient`); the group's tick callable marks it with the queue's `TickInfo` and the graph's
+  observer runs every marked group in one pass, as now (a pass per tick was rejected in review: it
+  splits a shared instant into two passes and reorders the C graph and `'state'` graphs ahead of
+  the Python ticks); the cost answer is a cheaper queue pass (no per-call allocation, early return)
+  and, if measured, the plain driver for graph-only plans; a per-run RAII guard in each kernel
+  entry point owns the queue-driven flag; `Rate::catch_up` reproduces today's one-per-call
+  catch-up after a forward gap, with the graph's index taken from the queue; snapshot entries keep
+  today's set per plan, written in the plan's canonical order by a per-registration slot index,
+  and `Simulation::run`'s resume test counts only the sources that carry entries.
   Not decided here: whether the catch-up itself should go (a number change for the owner).
 - **Measure first** (4.2.1): how the parked +0.64…1.00 % splits between the segmented driver,
   the per-call queue scan and the graph observer's own per-call work; the design's choice between
   the plain and the segmented driver for graph-only plans follows that number.
+- **Review** (fresh context, 2026-12-01): confirmed every code reference checked and the
+  catch-up mechanism against `EventQueue::start` / `take_due`; refuted the first draft's "the tick
+  runs the group's pass" (splits a shared instant, loses the observer's bookkeeping, reorders the
+  C graph and `'state'` graphs), its silence on the runs that never use `Simulation` (`sweep()`
+  replays), the resume size test of `Simulation::run`, and "no reader uses the `'state'` group
+  entries" (trbdf2 reads them by length). All four are answered in D11 as it stands.
