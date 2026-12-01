@@ -1939,7 +1939,13 @@ inline SimulationResult run_transient(
         // is read on the inductor's current (DECISIONS, Newton ramp)
         const std::vector<Index> gate_ramps = [&]() PULSIM_STEP_DRIVER {
             std::vector<Index> out;
-            if (!(split && has_pulse && nl_refresh_effective) || static_cast<bool>(nl_refresh)) return out;
+            // below 64 pieces a ramp's pieces left up to 3.1 J of a 5 J cut booked nowhere
+            // (max_dt_halvings 2-5, DECISIONS, Newton ramp): there the exclusion stays
+            constexpr Size kMinHalvings = 6;
+            if (!(split && has_pulse && nl_refresh_effective) || static_cast<bool>(nl_refresh) ||
+                opts.max_dt_halvings < kMinHalvings) {
+                return out;
+            }
             using SK = pwl::DevicePool::StoredKind;
             std::vector<char> gate(static_cast<Size>(graph.num_nodes()), 0);
             for (Index b = 0; b < graph.num_branches(); ++b) {
@@ -2002,6 +2008,7 @@ inline SimulationResult run_transient(
                 const auto& p = pool.pulse_voltage_source_params(b);
                 const Real fall_at = p.rise_time + p.pulse_width;
                 Real u = t - p.t_start;
+                if (u < -sn) continue;   // before its start: v_initial, no ramp
                 if (p.period > Real{0}) {
                     u -= std::floor((u + sn) / p.period) * p.period;
                 }

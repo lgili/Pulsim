@@ -643,6 +643,11 @@ while applying it.
   pieces' probe window gamma²·h·(Ze/Z)/(n − 1) = 0.34·18.2·tau/63 = 0.1 tau at the default cap.
 - **Cost.** Only runs with `gate_ramps` non-empty take the new paths; the price is bounded by the
   cap: n pieces per ramp piece, ~1-2 Newton iterations each, plus the decay's n − 1.
+- **Minimum cap (reviewer).** At `max_dt_halvings` 0-5 the landed ramp is too coarse: 5 J − all
+  measured −0.35 / +3.1 / −0.14 / −0.04 J (IGBT 1 ps / 100 ps at 2-5; 4.72 J at 0, the old "one
+  stiff piece"). The lift needs `max_dt_halvings >= 6` (the default); below, the exclusion stays
+  (the 5 J record, caused by the device). Also from the review: a periodic gate source read a
+  ramp before its `t_start` (the period wrap); fixed and tested.
 - **Not done.** A ramp past the restart window's three steps is integrated as before past them;
   the other Newton kinds (saturable inductor, nonlinear capacitor, Lauritzen, IGBT tail,
   machines, external devices) keep the exclusion (DECISIONS above: they need the ramp-piece

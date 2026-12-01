@@ -9,7 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed: a Newton MOSFET / IGBT's gate ramp under the restart rule with the split; their loss port
 `discontinuity_restart=True, enable_substep_state_correction=True` now lands a pulse ramp's
 corners in a circuit whose Newton devices are level-1 MOSFETs / IGBTs (no tail) when every
-ramped pulse source drives their gates (directly or through resistors). Each piece inside such
+ramped pulse source drives their gates (directly or through resistors), at `max_dt_halvings`
+>= 6 (below, up to 3.1 J of a 5 J cut was booked nowhere: the exclusion stays). Each piece inside such
 a ramp is sub-stepped at the cap (`2^max_dt_halvings` pieces: the gate creates the fast mode
 inside the ramp and no probe reads it; `counters["restart_gate_ramp_caps"]`), and the decay
 after the ramp's end is followed on the inductor's current. `set_device_losses` takes these

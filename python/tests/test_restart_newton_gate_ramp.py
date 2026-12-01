@@ -149,6 +149,33 @@ def test_a_ramp_that_drives_no_gate_keeps_the_exclusion():
     assert sum(x.dW for x in r.reinit_records) == pytest.approx(E, rel=1e-5)
 
 
+@pytest.mark.parametrize("halvings", [0, 3, 5])
+def test_below_the_default_cap_the_exclusion_stays(halvings):
+    """Fewer than 64 pieces left up to 3.1 J of the 5 J booked nowhere (measured at 2-5), so
+    the corners stay unlanded there: the cut is recorded whole, caused by the IGBT."""
+    r, rec, e, e_l = _run("igbt", 1e-10, engine="pwl", max_dt_halvings=halvings, **SPLIT)
+    assert r.counters["restart_gate_ramp_caps"] == 0
+    assert rec == pytest.approx(E, rel=1e-5) and r.reinit_records[0].cause == "Q"
+
+
+def test_a_periodic_gate_source_has_no_ramp_before_its_start():
+    """A buck leg whose gate (period 4 ns) starts at 8.95 ns: over [0, 3.5 ns] it holds its
+    initial 15 V, so no piece is taken for a ramp (review: the period wrap read a ramp at
+    t_start - 2 periods; 1 capped piece and 15 sub-steps on a constant gate)."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 100.0)
+    b.add_pulse_voltage_source("Vg", "g", "sw", 15.0, 0.0, t_start=8.95e-9, pulse_width=1.5e-9,
+                               period=4e-9, rise_time=1e-10, fall_time=1e-10)
+    b.add_igbt_level1("Q", "vin", "sw", "g", 1.5, 0.05, 5.0)
+    b.add_diode("D", "gnd", "sw", 1e3, 1e-6)
+    b.add_inductor("L", "sw", "out", 1e-6, i0=10.0)
+    b.add_resistor("R", "out", "gnd", 1.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=3.5e-9, dt=1e-9, engine="pwl", **SPLIT)
+    assert r.counters["restart_gate_ramp_caps"] == 0
+
+
 def test_a_newton_port_refuses_tables_and_heat_by_name():
     b, _ = _cut("igbt", 1e-10, ports=False)
     with pytest.raises(ValueError, match="electrical conduction energy only"):

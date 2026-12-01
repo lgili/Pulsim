@@ -209,7 +209,8 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   corners are not landed (only its jumps). In a circuit with a Newton law
   corners are landed only when its Newton devices are level-1 MOSFETs /
   IGBTs without a tail and every ramped pulse source drives their gates
-  (directly or through resistors): each piece inside such a ramp is
+  (directly or through resistors), at `max_dt_halvings` ≥ 6 (fewer pieces
+  left up to 3.1 J of a 5 J cut booked nowhere): each piece inside such a ramp is
   sub-stepped at the cap (`2^max_dt_halvings` pieces; the gate creates the
   fast mode inside the ramp, so no probe reads its rate; counted in
   `counters["restart_gate_ramp_caps"]`) and the decay after the ramp's end
@@ -218,8 +219,8 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   each device within 1e-3 of the 5 J of a tight variable-step run at
   `max_dt_halvings=8` (`set_device_losses` on the MOSFET / IGBT reads its
   ∫v·i). At the default cap (6) the residual is second order in the
-  pieces: the IGBT's share off by 0.8–2.1 %, up to 0.9 % of the 5 J not
-  conserved by the pieces; a mode faster than the pieces' probe window
+  pieces: the IGBT's share off by 0.8–2.1 %, the MOSFET's by 6.4 % (100 ps),
+  up to 1.2 % of the 5 J not conserved by the pieces; a mode faster than the pieces' probe window
   (the MOSFET's 1 ps fall at the default cap) is the cut-set record,
   caused by the device, as before. Only ramps inside the restart's steps
   are sub-stepped (a gate ramp longer than the restart window's three
