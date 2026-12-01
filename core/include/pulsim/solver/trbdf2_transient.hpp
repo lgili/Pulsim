@@ -805,7 +805,8 @@ inline SimulationResult run_transient_trbdf2(
         void set_retry(const char* what) {
             retry = {}; retry_text = what; retried = true;
         }
-        std::string str(const topology::Graph& g, const pwl::DevicePool& p) const {
+        PULSIM_STEP_DRIVER std::string str(const topology::Graph& g,
+                                           const pwl::DevicePool& p) const {   // abort only: out of line
             std::string s = first ? first.message(g, p) : first_text;
             if (retried) {
                 s += "; retried from the linear solve: ";
