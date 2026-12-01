@@ -5643,6 +5643,11 @@ def _trbdf2_blockers(builder, *, dt, step_observer, closed_loops,
             "live_stream": live_stream, "mmc_arms": mmc_arms,
             "on_cache": on_cache}):
         why.append(_blk(n, _ro.why(n)))
+    # each alone is served; the pair is not (Simulation::set_live_ring)
+    if live_stream is not None and (store_every or 1) > 1:
+        why.append(_blk("live_stream",
+            "store_every>1 with live_stream: the variable-step engine picks "
+            "the decimated rows after the run, so it cannot stream them live"))
     # A routing preference, not a capability: trbdf2 lands a C block's
     # ticks when asked by name (task 9.3), 'auto' keeps them on pwl.
     if _c_blocks_of(builder):

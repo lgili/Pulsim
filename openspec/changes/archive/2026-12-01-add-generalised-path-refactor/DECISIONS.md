@@ -21,3 +21,18 @@ read, with its intent kept:
   this delta's replacement text; whether to keep them is open for the implementer of this change.
 
 A dry-run `openspec archive` of this change on a copy of `openspec/` applied cleanly after the edit.
+
+## Task 6.2 (comparative Monte Carlo benchmark) is not done (the owner, 2026-12-01)
+The change shipped in v1.4.0 (PR #40, merged 2026-05-25) and has been in use since. The
+benchmark was a performance comparison, marked DEFERRED from the start, with no script in the
+repository behind the README's ~3.4x. Correctness of the path-aware code is covered by the tests
+that shipped with it: `core/tests/layer4/test_pwl_cache_rank1.cpp`,
+`core/tests/layer4/test_pwl_cache_parametric.cpp`, `core/tests/layer0/test_pulsim_lu_solver.cpp`,
+`core/tests/benchmarks/test_bench_multi_bit_rank1.cpp`,
+`core/tests/benchmarks/test_bench_parametric_sweep.cpp` and `python/tests/test_sweep_path_aware.py`
+(`python/tests/test_refactor_parametric.py`, named in task 5.4, is not in the tree).
+Correction to the reason as first stated (the old path is gone): the legacy
+`pulsim.sweep.monte_carlo` still exists (`python/pulsim/sweep.py:559`), so the comparison could
+still be run; the strike rests on the shipped state and the tests above, not on that.
+Reverse: write the benchmark script against `monte_carlo` and `monte_carlo_path_aware`.
+

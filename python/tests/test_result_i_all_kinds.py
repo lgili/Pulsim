@@ -313,14 +313,15 @@ def test_power_mosfet_composite_refusal_names_record_currents():
     _ = math  # silence
 
 
-def _kcl_circuit():
+def _kcl_circuit(form=None):
+    f = {} if form is None else {"form": form}
     b = p.CircuitBuilder()
     b.add_sine_voltage_source("V", "in", "gnd", 0.0, 10.0, 1e3)
     b.add_resistor("R1", "in", "a", 5.0)
-    b.add_diode("D", "a", "k", g_on=1e3, g_off=1e-9)
+    b.add_diode("D", "a", "k", g_on=1e3, g_off=1e-9, **f)
     b.add_inductor("L", "k", "o", 1e-3)
     b.add_resistor("RL", "o", "gnd", 10.0)
-    b.add_switch("S", "o", "s", g_on=1e3, g_off=1e-9)
+    b.add_switch("S", "o", "s", g_on=1e3, g_off=1e-9, **f)
     b.add_resistor("Rs", "s", "gnd", 20.0)
     b.add_current_source("I1", "a", "gnd", 0.05)
     b.add_vccs("G1", "a", "gnd", "o", "gnd", 1e-3)
@@ -367,4 +368,33 @@ def test_linear_and_pwl_kinds_read_the_kernel_law_and_satisfy_kcl(engine):
         h = np.diff(np.asarray(r.times, float))   # row k's step, aligned with the [1:] rows
         tol_o = np.maximum(tol, np.finfo(float).eps * (1e-3 / h) * np.abs(i["L"]))
     assert np.all(np.abs(i["L"] - i["RL"] - i["S"] + i["G1"] + i["F1"] + i["IP"]) < tol_o)  # node o
+    assert np.max(np.abs(i["S"] - i["Rs"])) < tol                              # node s
+
+
+@pytest.mark.parametrize("mode", [None, "auto"])
+def test_branch_form_probe_rows_satisfy_kcl(mode):
+    """trbdf2 with a branch-form switch and diode: the rows stored right after
+    an edge or a source corner are steps of 1e-12 / 2e-15 s, where the
+    inductor row carries 2L/h = 1e12 and partial pivoting picks it as the
+    pivot of node o's column; KCL at o then held only to 3.4e-6 A (2e-15 s)
+    and 1.5-4.1e-8 A (1e-12 s). Each solve at a probe-sized step is refined once:
+    measured 1.0e-10 A at o (the conductance form's level, set by the pulse
+    source rows), bound 1e-9 of the peak (7.3e-10 A) as above."""
+    b = _kcl_circuit(form="branch")
+    sf = p.make_pwm_switch_fn(frequency=2.5e3, duty=0.5, switch_idx=b.switch_index_of("S"),
+                              num_switches=b.graph.num_switches)
+    kw = {} if mode is None else {"mode_selection": mode}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 2e-3, engine="trbdf2", switch_fn=sf, **kw)
+    assert np.diff(np.asarray(r.times)).min() < 1e-11   # the probe-sized rows are there
+    i = {n: np.asarray(r.i(n), float)[1:] for n in
+         ("R1", "D", "L", "RL", "S", "Rs", "I1", "G1", "F1", "IP", "Y")}
+    i["Y1"] = np.asarray(r.i("Y", port=1), float)[1:]
+    pk = max(float(np.max(np.abs(v))) for v in i.values())
+    assert float(np.max(np.abs(i["S"]))) > 0.1 and float(np.max(np.abs(i["D"]))) > 0.1
+    tol = 1e-9 * pk
+    assert np.max(np.abs(i["R1"] - i["D"] + i["I1"] - i["Y1"])) < tol          # node a
+    assert np.max(np.abs(i["D"] - i["L"])) < tol                               # node k
+    assert np.max(np.abs(i["L"] - i["RL"] - i["S"] + i["G1"] + i["F1"] + i["IP"])) < tol  # node o
     assert np.max(np.abs(i["S"] - i["Rs"])) < tol                              # node s

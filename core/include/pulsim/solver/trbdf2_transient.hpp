@@ -883,6 +883,29 @@ inline SimulationResult run_transient_trbdf2(
             sens.stage(s, psi, m, X, tx, cache.resident_factor(m, fdt), nullptr);
         }
     };
+    // A branch-form switch / diode run refines each solve at a probe-sized
+    // step (h <= span_ref·1e-6, the probe ladder's cap) once, on linear circuits:
+    // there the inductor row carries 2L/h (1e12 at 2e-15 s) and a unit entry
+    // on its nodes, so partial pivoting takes that row as the pivot of a node
+    // column (|1| > the node row's 0.1 S) and the node's KCL comes back as a
+    // difference of 2L/h·i_L terms: 3.4e-6 A on a 0.59 A inductor (measured;
+    // row-equilibrated or refined: 4e-17 A). One step of refinement on the
+    // resident factor restores the node rows. Conductance-form runs: no change.
+    const Real h_refine = pool.num_branch_switches() > 0 && !nl_effective
+        ? span_ref * Real{1e-6} : Real{-1};   // -1: never (conductance form)
+    // such a run takes the out-of-line solve below: the default one keeps its code
+    const bool off_linear_path = static_cast<bool>(nl_effective) || h_refine > Real{0};
+    auto refine_probe = [&](const topology::SwitchStateMask& m, Real dt,
+                            const Vector& b_ex, Vector& xs) PULSIM_STEP_DRIVER {
+        const Vector* bc = nullptr;
+        const sparse::DirectSolver* f = nullptr;
+        const sparse::Matrix* J = cache.resident_event_matrix(m, dt, &bc, &f);
+        if (J == nullptr || f == nullptr) return;
+        const Vector r = -(*bc + b_ex) - *J * xs;
+        Vector dx(xs.size());
+        f->solve(r, dx);
+        if (dx.allFinite()) xs += dx;
+    };
     // Returns false when Newton did not converge. The caller
     // REJECTS the step and shrinks h — which is a thing only a
     // variable-step engine can do, and it is why this engine
@@ -892,9 +915,14 @@ inline SimulationResult run_transient_trbdf2(
     auto solve_dispatch = [&](const topology::SwitchStateMask& m,
                                Real dt_use, const Vector& b_ex,
                                Vector& out_x) -> bool {
-        return step::dispatch_solve(static_cast<bool>(nl_effective),
+        return step::dispatch_solve(off_linear_path,
             [&] { cache.solve_at(m, dt_use, b_ex, out_x); },   // solve-point
             [&]() PULSIM_STEP_DRIVER -> bool {   // out of line: the default path keeps its layout
+        if (!nl_effective) {   // a branch-form linear run (h_refine > 0)
+            cache.solve_at(m, dt_use, b_ex, out_x);   // solve-point
+            if (dt_use <= h_refine) refine_probe(m, dt_use, b_ex, out_x);
+            return true;
+        }
         if (!nl_seg_valid || nl_seg_dt != dt_use
             || !(nl_seg_mask == m)) {
             seg_asm.assemble(graph, pool, m, dt_use, nl_seg.J,
@@ -5450,6 +5478,7 @@ inline SimulationResult run_transient_trbdf2(
         result.newton_roundoff_accepts = ro_accepts;
         result.newton_roundoff_omega_max = ro_omega_max;
         result.newton_roundoff_row = ro_row;
+        if (rows_live) send_rows(result.times.size());   // the stream ends on .partial's rows
         throw SimulationAborted(e.what(), std::move(result), t,
                                 /*roundoff_budget=*/true);
     } catch (const std::runtime_error& e) {
@@ -5457,6 +5486,7 @@ inline SimulationResult run_transient_trbdf2(
         result.newton_roundoff_accepts = ro_accepts;
         result.newton_roundoff_omega_max = ro_omega_max;
         result.newton_roundoff_row = ro_row;
+        if (rows_live) send_rows(result.times.size());   // the stream ends on .partial's rows
         throw SimulationAborted(e.what(), std::move(result), t);
     }
     result.newton_roundoff_accepts = ro_accepts;
