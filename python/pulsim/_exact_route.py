@@ -57,6 +57,66 @@ def segments_from_exact(exact: dict, switch_states: Any) -> list[dict]:
     return rows
 
 
+class ExactRecord(dict):
+    """``result.exact``: the native record, whose route rows (``'segments'``,
+    ``'auto_would_route'``) are built on first read; simulate() made them on
+    every exact run (~250 bytecodes, test_simulate_overhead) and few read them."""
+
+    def _fill(self):
+        if self.__dict__.pop("_pending", False):
+            segs = segments_from_exact(self, self.__dict__.pop("_switch_states"))
+            dict.__setitem__(self, "segments", segs)
+            # 13.3, report only: would 'auto' route this run exact? (every segment exact)
+            dict.__setitem__(self, "auto_would_route",
+                             bool(segs) and all([seg["exact"] for seg in segs]))
+        return self
+
+    def __missing__(self, key):
+        if "_pending" not in self.__dict__:
+            raise KeyError(key)
+        return dict.__getitem__(self._fill(), key)
+
+    def get(self, key, default=None):
+        return dict.get(self._fill(), key, default)
+
+    def __contains__(self, key):
+        return dict.__contains__(self._fill(), key)
+
+    def __iter__(self):
+        return dict.__iter__(self._fill())
+
+    def __len__(self):
+        return dict.__len__(self._fill())
+
+    def keys(self):
+        return dict.keys(self._fill())
+
+    def items(self):
+        return dict.items(self._fill())
+
+    def values(self):
+        return dict.values(self._fill())
+
+    def __repr__(self):
+        return dict.__repr__(self._fill())
+
+    def __eq__(self, other):
+        return dict.__eq__(self._fill(), other)
+
+    __hash__ = None
+
+    def copy(self):
+        return dict(self._fill())
+
+
+def exact_record(exact: dict, switch_states: Any) -> ExactRecord:
+    """Wrap a native ``exact`` dict; its route rows come from ``switch_states`` lazily."""
+    rec = ExactRecord(exact)
+    rec._switch_states = switch_states
+    rec._pending = True
+    return rec
+
+
 def exact_route(builder, t_end: float, switch_fn=None, **simulate_kwargs) -> dict:
     """Classify every segment of the run ``simulate(builder, t_end, engine='exact', ...)`` as
     exact-eligible or not, with the reason (D11). Report only: nothing is refused here and the

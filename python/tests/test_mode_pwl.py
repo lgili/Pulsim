@@ -118,7 +118,8 @@ def test_shadow_is_bit_identical_and_poses_an_lcp_at_every_site(kw):
         assert r1.counters["n_restart_cuts"] > 0
         for d in ms["disagreements"]:
             assert d["settle_consistent"] == d["lcp_consistent"] == 1, d
-            assert d["settle_violation"] == 0.0 and d["lcp_violation"] < 1e-9, d
+            # both at round-off (branch form read 1.45e-15 here): the LCP's bound
+            assert d["settle_violation"] < 1e-9 and d["lcp_violation"] < 1e-9, d
     else:
         assert ms["disagreements"] == []             # DCM buck: the settle and the LCP agree
 

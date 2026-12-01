@@ -528,7 +528,7 @@ def _gate_stats(native_res) -> dict:
     for a switch_fn sampled without ``next_edge_after`` the pulses seen narrower
     than the spacing their bit was sampled at."""
     ety = native_res.get("event_types")
-    d = {"n_gate_events": 0 if ety is None else int(_np.count_nonzero(_np.asarray(ety) == 0))}
+    d = {"n_gate_events": 0 if ety is None else int((_np.asarray(ety) == 0).sum())}
     if "n_gate_undersampled" in native_res:
         d["n_gate_undersampled"] = int(native_res["n_gate_undersampled"])
         d["gate_pulse_min"] = float(native_res["gate_pulse_min"])
@@ -594,15 +594,10 @@ def _result_from_native(native_res, t_start: float):
         cpu_time_seconds=native_res.get("cpu_time_seconds", 0.0),
         gate_stats=_gate_stats(native_res),
     )
-    res.exact = native_res.get("exact")
-    if res.exact is not None:
-        # add-exact-propagator-strategy D11: the route record (report only)
-        res.exact["segments"] = _exact_route_mod.segments_from_exact(
-            res.exact, native_res.get("switch_states"))
-        # 13.3, report only: would 'auto' route this run exact? (every
-        # segment exact; the default route does not read it)
-        res.exact["auto_would_route"] = bool(res.exact["segments"]) and all(
-            [seg["exact"] for seg in res.exact["segments"]])
+    ex = native_res.get("exact")
+    # add-exact-propagator-strategy D11: the route record (report only), built on first read
+    res.exact = None if ex is None else _exact_route_mod.exact_record(
+        ex, native_res.get("switch_states"))
     et = native_res.get("event_times")
     res.event_times = (None if et is None
                        else np.asarray(et) + float(t_start))

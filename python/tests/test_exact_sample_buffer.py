@@ -32,7 +32,9 @@ def test_store_growths_do_not_scale_with_the_run():
     n = []
     for t_end in (10e-3, 20e-3):
         b, fn = _sync_buck()
-        r = _run(b, t_end=t_end, switch_fn=fn)
+        # output_rtol=0: two rows per period (the release's output rule adds its own
+        # samples, not proportional to the periods: 16134 / 32134 rows)
+        r = _run(b, t_end=t_end, switch_fn=fn, output_rtol=0)
         n.append((len(r.times), r.exact["n_alloc_steady"]))
     (rows1, a1), (rows2, a2) = n
     assert rows2 - 1 >= 2 * (rows1 - 1) - 2

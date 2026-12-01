@@ -663,8 +663,13 @@ def test_multimask_window_is_grid_exact_on_pwl(f, d, dt):
         warnings.simplefilter("ignore")
         r = p.simulate(b, 30 / f, engine="pwl", dt=dt, switch_fn=fn)
     S = np.asarray(r.switch_states, dtype=bool)
-    # row k holds the mask applied from times[k] on; the last row starts no step
-    per = S[:-1, 1].reshape(30, n_per)
+    # Row k holds the mask of the step ENDING at times[k] (its left limit,
+    # _result_views.step_start_states). Under the restart rule (the default since
+    # the number-changing release) an edge on grid point k is taken AT t_k, so the
+    # window's first row is k + 1; with the rule off (58d57628 pinned that) the
+    # step ending at the edge already ran the new mask: the edge one dt early.
+    # Re-pinned {k} -> {k + 1} (m858-2): the window covers [d, d + 0.1]·T exactly.
+    per = S[1:, 1].reshape(30, n_per)
     assert set(per.sum(axis=1).tolist()) == {want}
     assert set(np.argmax(per, axis=1).tolist()) == {round(d / (f * dt))}
 
