@@ -129,7 +129,10 @@ def _island():
 def _newton_stall():
     from . import test_partial_results as pr
     return pr.failing_rectifier(), 1.7e-2, dict(
-        engine="pwl", dt=2e-4, enable_nonlinear_refresh=True, max_dt_halvings=0)
+        engine="pwl", dt=2e-4, enable_nonlinear_refresh=True, max_dt_halvings=0,
+        # an abort is the subject: restart-less fixed step, as test_partial_results._fail
+        # (under the release default the restart rule converges here)
+        discontinuity_restart=False)
 
 
 @pytest.mark.parametrize("make", [_island, _newton_stall])
