@@ -458,13 +458,17 @@ the states over as one 2-D array. The same call now takes 2.8-3.2 ms.
 `n_phi_cache_hits`, `n_predicate_evals`, `n_alloc_steady`) and the
 per-mask tier table. The samples are stored in contiguous row-major
 buffers (`solver::StateTrajectory`), reserved from the output grid
-(`dt_out`, else `dt_max · store_every`) and grown geometrically:
+(`dt_out`, else `dt_max · store_every`, plus the rows an engine-built
+gate's edges split off, counted from its first 64 edges; the left-limit
+stores get the same estimate) and grown geometrically past it:
 `n_alloc_steady` counts the heap blocks those stores took after the
-reservation (O(log rows); 30 on the 4000-step sync buck). The reduced
-rows reach NumPy without a copy: the buffer moves into a capsule that
-is the array's base. Not counted there: per-event work outside the
-store (the circuit scale and the slow-manifold projection of a diode
-event, the right limits' reconstruction).
+reservation (0 on a PWM buck; one growth per store, 6, on the dead-time
+sync buck, whose schedule has no edge oracle). The reduced rows reach
+NumPy without a copy: the buffer moves into a capsule that is the
+array's base. The per-event work (the right limits, a diode decision's
+circuit scale, the slow-manifold projection, which keeps each mode's
+eigenbasis) reuses its storage; a projecting event still pays its two
+LU solves' internal blocks.
 
 ---
 

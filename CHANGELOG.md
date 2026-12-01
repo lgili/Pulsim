@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Performance: the exact engine's events no longer allocate per event
+
+The exact engine's per-event work (the right limits of the result, a diode
+decision's circuit scale, the slow-manifold projection, which now keeps each
+mode's eigenbasis instead of recomputing it per event) reuses its storage, and
+the left-limit stores are reserved with the run's row estimate, which now counts
+an engine-built gate's edges. Results are bit-identical. Heap calls per stored
+row: bridge3 4.0 -> 0.004, buck_ccm 5.1 -> 1.05, active_clamp_forward 10.9 ->
+2.0; `result.exact['n_alloc_steady']` reads 0 on a PWM buck (28 before).
+
 ### Fixed: the post-run diode check on a branch-form diode with a finite R_on
 
 A diode stored ON at a commutation landing is exempt from the rule check when
