@@ -6,6 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: KCL on `engine='trbdf2'`'s probe-sized rows with a branch-form switch
+
+With `add_switch(..., form='branch')` (or a branch-form diode) the rows the
+variable-step engine stores right after an edge or a source corner are steps
+of 1e-12 s (2e-15 s at a corner inside one). At such a step the inductor row
+carries 2L/h (1e12) with a unit entry on its nodes, and partial pivoting
+picked that row as the pivot of a node's column: the node's KCL came back as
+a difference of 2L/h·i_L terms, 3.4e-6 A (2e-15 s) and 1.5-4.1e-8 A (1e-12 s)
+at the output node of a 1 mH, 0.6 A branch (5.7e-4 A on a 20 mH diode bridge). Every linear solve at a step up to
+the probe ladder's cap (1e-6 of the span reference) is now refined once on its
+own factor in linear branch-form runs: below 2e-16 A on those rows (the
+run's largest, 1.0e-10 A, is the pulse source's corner rows). Runs with no
+branch-form device and Newton runs are bit-identical; a branch-form trbdf2
+run can take a slightly different step sequence (a bridge: 1039 -> 1034
+rows, end current 2e-9 relative). The same pivot loss in a conductance-form
+circuit is not refined (known limitations).
+
 ### Fixed: the post-run diode check on a branch-form diode with a finite R_on
 
 A diode stored ON at a commutation landing is exempt from the rule check when
@@ -116,9 +133,11 @@ without the split are unchanged (DECISIONS of `add-discontinuity-restart-rule`).
   the stream ends the run at a step boundary with the same rows in the
   result. `engine='auto'` without `dt` no longer routes such a run to pwl.
   `store_every > 1` with `live_stream` is refused on trbdf2 (its decimation
-  picks rows after the run); the stream's own `decimate=` thins the view.
-  A run that aborts (`SimulationAborted`) leaves the stream a prefix of
-  `.partial`: its last rows are not pushed (both engines).
+  picks rows after the run) and `engine='auto'` routes that pair to pwl
+  (without `dt` it asks for one, as for every routed run); the stream's own
+  `decimate=` thins the view. A run that aborts (`SimulationAborted`) has
+  streamed exactly the rows of `.partial` (trbdf2 used to keep its last
+  rows back; pwl already sent them).
 - `Recorder(keep='times', times=pulsim.Period(T, offset=0.0))`: one row at
   `offset + k*T` inside the run, the same recorder as the times written out
   (bit for bit; `land=True` lands them on trbdf2).

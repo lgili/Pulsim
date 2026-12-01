@@ -788,6 +788,25 @@ def test_cadenceless_observer_refusal_states_the_design_reason():
         _sim("trbdf2", step_observer=lambda t, x: None)
 
 
+@pytest.mark.parametrize("engine", ("pwl", "trbdf2", "auto"))
+def test_live_stream_with_store_every_cell(engine):
+    """The pair: pwl streams every store_every-th row; trbdf2 refuses it by
+    name (it picks those rows after the run); 'auto' routes it to pwl, so
+    without a dt it asks for one (pwl's step) instead of trbdf2's refusal."""
+    kw = {"live_stream": p.NativeLiveStream(capacity=1_000_000), "store_every": 4}
+    if engine == "pwl":
+        assert _sim(engine, **kw).times.size == 2000 // 4 + 1
+        return
+    with pytest.raises(p.UnsupportedError, match="after the run") as ei:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            p.simulate(_rc(), 2e-3, engine=engine, **kw)
+    assert (ei.value.engine, ei.value.feature) == ("trbdf2", "live_stream")
+    if engine == "auto":
+        assert "pass dt=" in str(ei.value)
+        assert _sim("auto", dt=1e-6, **kw).times.size == 2000 // 4 + 1
+
+
 @pytest.mark.parametrize("engine", ("pwl", "trbdf2", "auto", "dsed"))
 def test_sensitivities_cell(engine):
     """add-parameter-sensitivities: honoured on the exact path and, by the
