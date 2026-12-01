@@ -1928,9 +1928,9 @@ inline SimulationResult run_transient(
             : start_from_dc_op ? Size{0} : kRestartSteps;
         const bool has_jump_sources = restart_rule && (has_pwm || has_pulse || has_iwave);
         // the split lands a pulse ramp's corners too (source_jumps.hpp, for_each_family<true>)
-        // shortcut: not with a Newton device: inside the ramp's piece a Newton IGBT turns off
-        // through its channel and absorbs an inductor's energy (2 J of a 5 J cut-set record,
-        // test_release_findings_a), which no loss port books; upgrade with a Newton loss port
+        // shortcut: not with a Newton law: the ramp-piece / decay sub-steps miss a fast mode it
+        // carries, the ramp is one stiff piece (IGBT cut: 2.99 J record + 1.51 J FWD + 0.5 J
+        // unbooked vs 4.93 J FWD truth); a loss port alone cannot close it (DECISIONS, Newton)
         const bool has_ramps = split && has_pulse && !nl_refresh_effective &&
                                sources::has_ramp_corners(pool, graph);
         // add-unified-event-queue 7.1: the built-in sources' jumps (and, under the split, a pulse
