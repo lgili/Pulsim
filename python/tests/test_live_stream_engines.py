@@ -118,3 +118,41 @@ def test_trbdf2_progress_prints_each_quarter(capsys):
     pcts = [int(ln.split()[1].rstrip("%")) for ln in capsys.readouterr().out.splitlines()
             if ln.strip().startswith("progress:")]
     assert pcts == [25, 50, 75, 100], pcts
+
+
+def _island():
+    from . import test_trbdf2_robustness as rb
+    b, pwm, t_end = rb._buck_with_island(True, c_f=1e-3, g_off_island=1e-12)
+    return b, t_end, dict(engine="trbdf2", switch_fn=pwm)
+
+
+def _newton_stall():
+    from . import test_partial_results as pr
+    return pr.failing_rectifier(), 1.7e-2, dict(
+        engine="pwl", dt=2e-4, enable_nonlinear_refresh=True, max_dt_halvings=0)
+
+
+@pytest.mark.parametrize("make", [_island, _newton_stall])
+def test_an_aborted_run_streams_the_rows_of_partial(make):
+    # a SimulationAborted carries .partial; the consumer has read exactly
+    # those rows (trbdf2 used to keep the last one back: 1 of 2 on the island)
+    b, t_end, kw = make()
+    st = p.NativeLiveStream(capacity=1_000_000, decimate=1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with pytest.raises(p.SimulationAborted) as ei:
+            p.simulate(b, t_end, live_stream=st, **kw)
+    t, x = st.get_new_samples()
+    assert len(ei.value.partial.times) >= 2
+    _same_rows(ei.value.partial, t, x)
+
+
+def test_auto_routes_store_every_with_live_stream_to_the_fixed_step():
+    # trbdf2 cannot stream store_every rows (it picks them after the run):
+    # 'auto' routes the pair to pwl, which needs a dt like every routed run
+    st = p.NativeLiveStream(capacity=1_000_000, decimate=1)
+    with pytest.raises(p.UnsupportedError, match="pass dt="):
+        p.simulate(_rectifier(), 5e-3, live_stream=st, store_every=3)
+    res, t, x = _run(_rectifier, 5e-3, dict(dt=1e-6, store_every=3))
+    _same_rows(res, t, x)
+    assert res.times.size == 5000 // 3 + 1

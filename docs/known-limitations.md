@@ -23,15 +23,6 @@ These options default off; with default options none of this is reached.
 The numbers are in the `Known limitations` part of the 2.1.0 entry of the
 [changelog](https://github.com/lgili/Pulsim/blob/main/CHANGELOG.md).
 
-* **`engine='trbdf2'` with a branch-form switch**
-  (`add_switch(..., form='branch')`, any `mode_selection`): the sample the engine commits
-  right after an edge or a source corner is a probe step of 1e-12 s (2e-15 s
-  at a corner inside it). Its solve keeps KCL only to the rounding of the
-  inductor companion, 5-12 % of `eps·(L/h)·|i_L|`: 1.5e-8 A at 1e-12 s and
-  3.4e-6 A at 2e-15 s at the output node of a 1 mH, 0.6 A branch (the
-  conductance form keeps 4e-13 A on the same rows). The rows between edges
-  keep the conductance form's residual (at most 1e-10 A there, at the pulse
-  source's corners). Not fixed (2026-12-01).
 * **A located diode turn-off with the split** (`discontinuity_restart=True,
   enable_substep_state_correction=True`): the event is taken at the
   crossing by moving the current of each uncoupled linear inductor the
