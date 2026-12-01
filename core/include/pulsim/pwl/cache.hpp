@@ -1967,9 +1967,10 @@ public:
     /// counters exactly as its own solves make them. Call twice (in, out).
     void swap_aux_events() const {
         event_entries_.swap(aux_event_entries_);
-        std::atomic<std::uint64_t>* c[4] = {&event_hits_, &event_refactors_,
-                                            &event_builds_, &event_evictions_};
-        for (int i = 0; i < 4; ++i) {
+        std::atomic<std::uint64_t>* c[5] = {&event_hits_, &event_refactors_,
+                                            &event_builds_, &event_evictions_,
+                                            &event_analyses_};
+        for (int i = 0; i < 5; ++i) {
             const std::uint64_t v = c[i]->load(std::memory_order_relaxed);
             c[i]->store(aux_counters_[i], std::memory_order_relaxed);
             aux_counters_[i] = v;
@@ -3032,7 +3033,7 @@ private:
     // swap_aux_events: the out-of-band table and its counters
     mutable numeric::Dictionary<topology::SwitchStateMask,
                                  EventEntry> aux_event_entries_;
-    mutable std::uint64_t aux_counters_[4] = {0, 0, 0, 0};
+    mutable std::uint64_t aux_counters_[5] = {0, 0, 0, 0, 0};
 
     // Monotonic recency clock shared by the event-entry LRU and
     // the lazy segment LRU. `mutable` — bumped from const solve

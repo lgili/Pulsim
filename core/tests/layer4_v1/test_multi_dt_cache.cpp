@@ -469,8 +469,11 @@ TEST_CASE("solve_at grid slots: bit-equal to the one-slot table, bounded "
     }
     const auto ms = slots.metrics();
     const auto m1 = one.metrics();
+    // + event_builds: a fresh entry built by an on-grid solve holds that
+    // factor in its scratch slot, which the next off-grid solve re-keys
+    // (one extra factorization per build; DECISIONS 13)
     CHECK(ms.event_builds + ms.event_refactors
-          <= offgrid + pairs.size() + ms.event_slot_evictions);
+          <= offgrid + pairs.size() + ms.event_slot_evictions + ms.event_builds);
     CHECK(ms.event_slot_evictions > 0);   // six values cycle through four slots
     CHECK(ms.event_builds + ms.event_refactors < m1.event_builds + m1.event_refactors);
     // one solver per entry and one per grid slot set up (two masks)

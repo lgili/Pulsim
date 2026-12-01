@@ -78,6 +78,15 @@ Format: question → option taken → why → how to reverse.
     construction (identity 380/380). The engine's hint is `dt ==
     dt_grid`, the stage factor dt of a step whose h is the grid value
     chosen at the top of the step (h_max and h_lo count: they recur).
+    Known gaps (reviewer, 2026-12-01; grid on only): an entry first built
+    by an on-grid solve keeps that factor in its scratch slot, so the next
+    off-grid solve re-keys it (one extra factorization per mask, and the
+    spec's "an off-grid solve SHALL NOT evict an on-grid factor" holds
+    only from the second factor on); `integrator='esdirk43'` steps are
+    quantised but never hinted (its factor dt is 2·γ_E·h); grid slots are
+    not counted against the byte budget until the entry's next rebuild
+    (at most four per mask); `TrBdf2Options::step_grid_per_octave` is
+    validated by the binding only (a C++ caller's 3 hints every step).
 
 14. **Survey (2026-12-01, single run each, instructions = whole
     `simulate()` call / accepted step)**. Factorizations per accepted step

@@ -3409,7 +3409,8 @@ inline SimulationResult run_transient_trbdf2(
             // grid (dt_grid then misses: solve_at's scratch slot).
             h_grid = Real{-1};
             if (grid_m > 0 && h != t_stop - t) {
-                if (h < h_max) h = std::max(step::quantise_down(h, grid_m), h_lo);
+                // never up: a cap may sit below h_lo (chatter floor)
+                if (h < h_max && h > h_lo) h = std::max(step::quantise_down(h, grid_m), h_lo);
                 h_grid = h;   // h_max and h_lo recur as they are
             }
             // The step the controller and the caps chose; a landing below
