@@ -153,6 +153,11 @@ struct TrBdf2Options {
     /// capped at twice the narrowest pulse. 0 = auto (span / 1000,
     /// lowered by the circuit's own periodic sources).
     Real h_max   = Real{0};
+    /// update-trbdf2-factor-reuse part 3: levels per octave of the step
+    /// grid (step::quantise_down; 1, 2, 4 or 8). The controller's step is
+    /// rounded down to it once per step, after the clamp, so a
+    /// (mode, h) pair recurs and its factor is reused. 0 = continuous.
+    int step_grid_per_octave = 0;
     /// Accepted-step floor. 0 = auto (span · 1e-11).
     ///
     /// The value is measured, not chosen: a buck's freewheel
@@ -392,6 +397,10 @@ struct TrBdf2Stats {
     Size n_factor_builds = 0;
     Size n_factor_refactors = 0;
     Size n_factor_hits = 0;
+    /// With step_grid_per_octave > 0: step attempts whose stage factor dt
+    /// is off the step grid (a landing shortened them), solved on the
+    /// scratch slot.
+    Size n_offgrid_steps = 0;
     /// Steps retaken longer because their factorization was singular (a
     /// step below the matrix's conditioning floor), and the step floor
     /// that learned (0 = none).
@@ -825,6 +834,9 @@ inline SimulationResult run_transient_trbdf2(
         sens.start(opts.t_start, x);
     }
     Real nl_seg_dt = Real{-1};
+    // The factor dt of a stage on the step grid (4.4: solve_at's on-grid
+    // hint); -1 = this step is off the grid (or the grid is off).
+    Real dt_grid = Real{-1};
     topology::SwitchStateMask nl_seg_mask(
         static_cast<std::size_t>(graph.num_switches()));
     bool nl_seg_valid = false;
@@ -848,7 +860,7 @@ inline SimulationResult run_transient_trbdf2(
                                Real dt_use, const Vector& b_ex,
                                Vector& out_x) -> bool {
         return step::dispatch_solve(static_cast<bool>(nl_effective),
-            [&] { cache.solve_at(m, dt_use, b_ex, out_x); },   // solve-point
+            [&] { cache.solve_at(m, dt_use, b_ex, out_x, dt_use == dt_grid); },   // solve-point
             [&]() -> bool {
         if (!nl_seg_valid || nl_seg_dt != dt_use
             || !(nl_seg_mask == m)) {
@@ -3005,6 +3017,8 @@ inline SimulationResult run_transient_trbdf2(
         Real h_lo = Real{0};
         Real t_stop = Real{0};
         Real h_ctrl = Real{0};
+        Real h_grid = Real{-1};
+        const int grid_m = opts.step_grid_per_octave;
         Real bp_t = Real{0};
         Real h_pre_bp = Real{0};
         // The instant the clamp landed the step on (a tick, a source corner,
@@ -3390,6 +3404,14 @@ inline SimulationResult run_transient_trbdf2(
                     h = std::min(h, std::max({cap, h_min, h_cond}));
                 }
             }
+            // The one grid point (4.3): h_max, h_lo and the end of the
+            // run are exempt; a landing below shortens the step off the
+            // grid (dt_grid then misses: solve_at's scratch slot).
+            h_grid = Real{-1};
+            if (grid_m > 0 && h != t_stop - t) {
+                if (h < h_max) h = std::max(step::quantise_down(h, grid_m), h_lo);
+                h_grid = h;   // h_max and h_lo recur as they are
+            }
             // The step the controller and the caps chose; a landing below
             // shortens it (see the conditioning floor at stage 1).
             h_ctrl = h;
@@ -3570,6 +3592,8 @@ inline SimulationResult run_transient_trbdf2(
             // ---- stage 1: TR over γh (or SDIRK stage 1, BE over γ_s h) ----
             const step::StageSpec stage0 = step::TrBdf2::stage(h, 0);
             hg = stage0.factor_dt;   // gamma * h
+            dt_grid = h == h_grid ? hg : Real{-1};
+            if (grid_m > 0 && dt_grid < Real{0}) ++st.n_offgrid_steps;
             sdirk = (sdirk_left > 0 && restart_ok()) || reinit_step
                                || reinit_left > 0;
             // Where x_g sits in time (the crossing detector reads it).

@@ -28,12 +28,12 @@ is not waived.
 - [x] 3.5 Measure as in 1.3 (parts 1 + 2 only). Accept when the VSI wall time is ≤ 0.7 × baseline and no case is slower — measured vs the pre-track build: VSI 0.53×, buck 0.58×, RLC n = 1502 0.90×, all other cases 0.91–1.01× (DECISIONS.md 8)
 
 ## 4. Part 3 — grid and factor slots (BREAKING, off by default until 6)
-- [ ] 4.1 `quantise_down(h, m)` with `frexp`, a literal table and `ldexp`; unit tests: result ≤ h, result > h / 2^(1/m), idempotent, identical bits for a fixed list of inputs
-- [ ] 4.2 Option `step_grid_per_octave` (C++ options, binding, `simulate()` passthrough); 0 = continuous
-- [ ] 4.3 Single quantisation point after the clamp; exemptions for `h_max`, `h_lo` and landing steps; stat `n_offgrid_steps`
-- [ ] 4.4 Factor slots: four grid slots (LRU) and one scratch slot per entry; `solve_at` takes the on-grid hint; counters `event_slot_evictions`, `event_analyses`
-- [ ] 4.5 With `step_grid_per_octave = 0`: goldens identical to parts 1 + 2
-- [ ] 4.6 Counter test (structural): `event_builds + event_refactors` ≤ off-grid solves + distinct on-grid `(mask, dt)` pairs + `event_slot_evictions`
+- [x] 4.1 (`step::quantise_down`, test_controllers.cpp) `quantise_down(h, m)` with `frexp`, a literal table and `ldexp`; unit tests: result ≤ h, result > h / 2^(1/m), idempotent, identical bits for a fixed list of inputs
+- [ ] 4.2 partial: `TrBdf2Options::step_grid_per_octave` and the `run_transient_trbdf2` binding keyword (0/1/2/4/8, else ValueError) exist; the `simulate()` passthrough is missing (DECISIONS 12). Option `step_grid_per_octave` (C++ options, binding, `simulate()` passthrough); 0 = continuous
+- [ ] 4.3 partial: the single grid point after the clamp and caps, h_max / h_lo / end-of-run exempt, landings shorten it off the grid, stat `n_offgrid_steps` (counted per step attempt) exist; no test pins the exemptions. Single quantisation point after the clamp; exemptions for `h_max`, `h_lo` and landing steps; stat `n_offgrid_steps`
+- [x] 4.4 (`solve_at(..., on_grid)`, `GridSlot`; test_multi_dt_cache.cpp "grid slots") Factor slots: four grid slots (LRU) and one scratch slot per entry; `solve_at` takes the on-grid hint; counters `event_slot_evictions`, `event_analyses`
+- [x] 4.5 (trbdf2 identity 380/380 against the integration head, `.scratch/fr`) With `step_grid_per_octave = 0`: goldens identical to parts 1 + 2
+- [ ] 4.6 partial: asserted on the cache over a 400-solve sequence with off-grid landings and six grid values (test_multi_dt_cache.cpp); not on an engine run, whose off-grid solves are not counted. Counter test (structural): `event_builds + event_refactors` ≤ off-grid solves + distinct on-grid `(mask, dt)` pairs + `event_slot_evictions`
 
 ## 5. Part 3 — measurement and accuracy gate
 - [ ] 5.1 Measure `m` ∈ {2, 4, 8} on the three probe circuits: `n_accept`, `event_refactors`, wall time, reference error; fix the default

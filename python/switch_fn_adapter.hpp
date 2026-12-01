@@ -158,6 +158,7 @@ inline pybind11::dict trbdf2_stats_dict(const pulsim::solver::TrBdf2Stats& st) {
     d["n_factor_builds"] = st.n_factor_builds;
     d["n_factor_refactors"] = st.n_factor_refactors;
     d["n_factor_hits"] = st.n_factor_hits;
+    d["n_offgrid_steps"] = st.n_offgrid_steps;
     d["n_conditioning_rejects"] = st.n_conditioning_rejects;
     d["h_conditioning_floor"] = st.h_conditioning_floor;
     return d;

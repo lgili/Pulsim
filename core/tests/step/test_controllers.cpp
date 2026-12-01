@@ -3,6 +3,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -98,4 +99,35 @@ TEST_CASE("FixedClock: grid times from an integer counter", "[step]") {
     const step::FixedClock r{t0, dt, k0};
     CHECK(r.at(k - k0) == expect);
     CHECK(r.at(0) == c.at(k0));
+}
+
+// update-trbdf2-factor-reuse 4.1: the step grid.
+TEST_CASE("quantise_down: below h, above h / 2^(1/m), idempotent, fixed bits",
+          "[step]") {
+    const std::vector<Real> hs = {1e-12, 3.3e-9, 1e-7, 1.0 / 3.0, 0.5, 0.75,
+                                  1.0, 7.77e-6, 2.5e-3, 0.999999999};
+    for (const int m : {1, 2, 4, 8}) {
+        const Real r = std::exp2(Real{1} / m);
+        for (const Real h : hs) {
+            const Real q = step::quantise_down(h, m);
+            CHECK(q <= h);
+            CHECK(q * r > h * (Real{1} - Real{1e-15}));   // r is rounded
+            CHECK(step::quantise_down(q, m) == q);
+            // a level of m is a level of every denser grid
+            for (int m2 = m * 2; m2 <= 8; m2 *= 2) {
+                CHECK(step::quantise_down(q, m2) == q);
+            }
+        }
+    }
+    // Literal bits: the table, not libm, decides (same on every platform).
+    CHECK(step::quantise_down(1e-7, 4) == 0x1.6a09e667f3bccp-24);
+    CHECK(step::quantise_down(0.75, 4) == 0x1.6a09e667f3bccp-1);
+    CHECK(step::quantise_down(1.0, 8) == 0.5 * 2);
+    CHECK(step::quantise_down(0.5, 2) == 0.5);
+    // off / not a step: unchanged
+    CHECK(step::quantise_down(3.3e-9, 0) == 3.3e-9);
+    CHECK(step::quantise_down(3.3e-9, 3) == 3.3e-9);
+    CHECK(step::quantise_down(0.0, 4) == 0.0);
+    CHECK(step::quantise_down(std::numeric_limits<Real>::infinity(), 4)
+          == std::numeric_limits<Real>::infinity());
 }

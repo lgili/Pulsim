@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added: a TR-BDF2 step grid with factor slots (off by default)
+`run_transient_trbdf2(..., step_grid_per_octave=m)` (m in 1, 2, 4, 8; 0 = continuous, the
+default) rounds the controller's step down to `m` levels per octave, and the linear cache keeps
+up to four on-grid factors per switch state besides the one off-grid solves use, so a recurring
+(state, step) is solved without a refactor. Not yet a `simulate()` keyword; results with 0 are
+unchanged bit for bit. Measured with m = 4: factorizations per accepted step 1.86 -> 0.93
+(buck), 2.31 -> 2.06 (three-phase VSI), 0.75 -> 0.01 (1502-node RLC ladder, run 0.56x the
+instructions); Newton circuits unchanged (they refactor every iteration). New counters:
+`CacheMetrics.event_slot_evictions`, `event_analyses`; trbdf2 stat `n_offgrid_steps`.
+
 ### Fixed: a pulse ramp into a diode-only capacitor under the restart rule with the split
 With `discontinuity_restart=True, enable_substep_state_correction=True` on `engine='pwl'`, the
 corners of a pulse source's ramps (rise / fall start and end, non-zero rise or fall time) are

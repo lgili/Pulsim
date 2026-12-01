@@ -7,6 +7,7 @@ mask is built once, and a tight budget evicts without changing a bit.
 import warnings
 
 import numpy as np
+import pytest
 import pulsim
 
 
@@ -105,3 +106,51 @@ def test_opaque_gate_calls_per_period_on_the_buck():
     assert st["n_factor_builds"] >= 2
     _, dcm = _buck_calls(50.0, 0.3)
     assert dcm < 120  # 74.4 measured, 154.7 before
+
+
+def _grid_run(m):
+    """The buck of the factor-reuse probe on the low-level driver (the
+    step grid is not a simulate() keyword yet: off by default)."""
+    b = pulsim.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 24.0)
+    b.add_switch("Q1", "vin", "sw", 1e3, 1e-9)
+    b.add_diode("D1", "gnd", "sw", 1e3, 1e-9)
+    b.add_inductor("L", "sw", "vout", 100e-6)
+    b.add_capacitor("C", "vout", "gnd", 47e-6)
+    b.add_resistor("RL", "vout", "gnd", 10.0)
+    fn = pulsim.make_pwm_switch_fn(100e3, 0.5, b.switch_index_of("Q1"),
+                                   b.graph.num_switches)
+    cache = pulsim.PwlStateSpaceCache(b.graph, b.pool)
+    cache.build_lazy(1e-6)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res, st = pulsim.run_transient_trbdf2(
+            cache, b.graph, b.pool, t_start=0.0, t_end=1e-3, rtol=1e-4,
+            atol=1e-7, h_init=0.0, h_max=0.0, switch_fn=fn,
+            step_grid_per_octave=m)
+    return res, st, cache.metrics()
+
+
+def test_step_grid_reuses_factors_on_the_buck():
+    """update-trbdf2-factor-reuse 4.2-4.4: with 4 levels per octave the
+    stage factors recur (grid slots) and the off-grid landings use the
+    scratch slot. Measured over 1 ms (start-up included): refactors
+    1030 -> 796 (0.77x; 0.52x over 4 ms), accepted steps 1038 -> 1036.
+    The 0.9x bound leaves room for platform round-off in the step
+    sequence; a grid whose factors never recur reads ~1.0x. The rest are
+    off-grid solves (landings and probes, two edges per period)."""
+    r0, s0, _ = _grid_run(0)
+    r4, s4, m4 = _grid_run(4)
+    assert s0["n_offgrid_steps"] == 0
+    assert s4["n_offgrid_steps"] > 0
+    assert s4["n_factor_refactors"] < 0.9 * s0["n_factor_refactors"]
+    assert s4["n_accept"] <= 1.2 * s0["n_accept"]   # task 5.3's gate
+    assert m4.event_analyses >= m4.event_builds
+    # same answer to the engine's tolerance: the output at the end
+    v0, v4 = r0.states[-1], r4.states[-1]
+    assert np.allclose(v4, v0, rtol=1e-3, atol=1e-3)
+
+
+def test_step_grid_refuses_an_unsupported_density():
+    with pytest.raises(ValueError, match="step_grid_per_octave"):
+        _grid_run(3)

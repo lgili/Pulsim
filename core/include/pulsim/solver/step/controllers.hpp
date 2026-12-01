@@ -52,6 +52,30 @@ struct FixedClock {
     }
 };
 
+/// update-trbdf2-factor-reuse 4.1: the largest grid step `c_j · 2^e`
+/// (c_j = 2^(j/m) / 2, j < m) not above `h`, for m in {1, 2, 4, 8}
+/// levels per octave; any other m, or h not finite and positive,
+/// returns h. frexp, a literal table and ldexp are exact, so the grid is
+/// the same on every platform. Within an octave, m = 8's table holds
+/// m = 4's, m = 2's and m = 1's levels (stride 8 / m).
+[[nodiscard]] inline Real quantise_down(Real h, int m) noexcept {
+    // 2^(j/8) / 2 rounded down to a double, j = 0..7
+    static constexpr Real kLevel[8] = {
+        0.5, 0.5452538663326287, 0.5946035575013605, 0.6484197773255048,
+        0.7071067811865475, 0.7711054127039704, 0.8408964152537145,
+        0.9170040432046712};
+    if (!(m == 1 || m == 2 || m == 4 || m == 8) || !(h > Real{0})
+        || !std::isfinite(h)) {
+        return h;
+    }
+    int e = 0;
+    const Real f = std::frexp(h, &e);   // h = f · 2^e, f in [0.5, 1)
+    const int stride = 8 / m;
+    int j = 8 - stride;
+    while (kLevel[j] > f) j -= stride;   // kLevel[0] = 0.5 <= f ends it
+    return std::ldexp(kLevel[j], e);
+}
+
 /// The TR-BDF2 engine's step memory (moved from trbdf2_transient.hpp).
 struct LteController {
     /// The next step's proposal (before event clamping).

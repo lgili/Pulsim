@@ -14,6 +14,8 @@
 #include "pulsim/topology/graph.hpp"
 
 #include <memory>
+#include <set>
+#include <utility>
 
 using namespace pulsim;
 using namespace pulsim::pwl;
@@ -407,4 +409,81 @@ TEST_CASE("solve_at re-analyzes across a dynamic<->static dt regime change",
     // Each regime flip rebuilt (4 flips across the 5 dts above),
     // rather than silently refactorizing a mismatched analysis.
     REQUIRE(cache.metrics().event_builds >= 4);
+}
+
+TEST_CASE("solve_at grid slots: bit-equal to the one-slot table, bounded "
+          "factor count, never stale",
+          "[v2][layer4_v7][multi_dt]") {
+    // update-trbdf2-factor-reuse 4.4 / 4.6: on-grid solves keep up to
+    // kGridSlots factors per mask besides the scratch one. A factor is a
+    // pure function of (mask, dt), so the answer equals the same sequence
+    // solved with no hint (one slot) bit for bit, and a factor resident at
+    // one dt never serves another dt, mask or a changed parameter.
+    auto make = [](Graph& g, DevicePool& pool) {
+        g.add_node("n1");
+        g.add_node("n2");
+        g.add_branch(0, g.ground(), BranchKind::Source);
+        g.add_branch(0, 1, BranchKind::PassiveLinear);   // L
+        g.add_branch(1, g.ground(), BranchKind::PassiveLinear);   // C
+        g.add_branch(1, g.ground(), BranchKind::PassiveLinear);   // R
+        g.add_branch(1, g.ground(), BranchKind::Switch);
+        pool.add_voltage_source(0, {.V = 10.0});
+        pool.add_inductor(1, {.L = 1e-3});
+        pool.add_capacitor(2, {.C = 1e-6});
+        pool.add_resistor(3, {.G = 0.01});
+        pool.add_switch(4, /*g_on=*/1e3, /*g_off=*/1e-9);
+    };
+    Graph g, g1;
+    DevicePool pool, pool1;
+    make(g, pool);
+    make(g1, pool1);
+    PwlStateSpaceCache slots{g, pool};
+    PwlStateSpaceCache one{g1, pool1};
+    slots.build_lazy(Real{1e-3});
+    one.build_lazy(Real{1e-3});
+    const auto n = pool.state_size(g);
+    Vector b_extra = Vector::Zero(static_cast<Index>(n));
+    b_extra[0] = 0.25;
+    SwitchStateMask on(1), off(1);
+    on.set(0, true);
+    // Six grid values (more than the four slots) and off-grid landings.
+    const Real grid[6] = {1e-6, 7.0710678118654746e-7, 5e-7, 2e-6, 1.4e-6, 3e-7};
+    std::uint64_t offgrid = 0;
+    std::set<std::pair<bool, Real>> pairs;
+    Vector x, x1;
+    for (int k = 0; k < 400; ++k) {
+        const SwitchStateMask& m = (k / 3) % 2 ? on : off;
+        const bool on_grid = k % 5 != 4;
+        const Real dt = on_grid ? grid[(k * 7 / 5) % ((k / 50) % 2 ? 6 : 3)]
+                                : 1e-7 + 1e-10 * k;   // a landing: never recurs
+        if (on_grid) pairs.emplace(&m == &on, dt);
+        else ++offgrid;
+        slots.solve_at(m, dt, b_extra, x, on_grid);
+        one.solve_at(m, dt, b_extra, x1);
+        REQUIRE(x.size() == x1.size());
+        for (Eigen::Index i = 0; i < x.size(); ++i) REQUIRE(x[i] == x1[i]);
+        // resident lookups find the slot that served the solve
+        const Vector* bc = nullptr;
+        REQUIRE(slots.resident_event_matrix(m, dt, &bc) != nullptr);
+        (void)slots.resident_factor(m, dt);
+    }
+    const auto ms = slots.metrics();
+    const auto m1 = one.metrics();
+    CHECK(ms.event_builds + ms.event_refactors
+          <= offgrid + pairs.size() + ms.event_slot_evictions);
+    CHECK(ms.event_slot_evictions > 0);   // six values cycle through four slots
+    CHECK(ms.event_builds + ms.event_refactors < m1.event_builds + m1.event_refactors);
+    // one solver per entry and one per grid slot set up (two masks)
+    CHECK(ms.event_analyses
+          == ms.event_builds + 2 * PwlStateSpaceCache::kGridSlots);
+    CHECK(m1.event_analyses == m1.event_builds);
+    CHECK(ms.event_hits + ms.event_refactors + ms.event_builds == 400);
+
+    // A parameter change drops every slot: the next on-grid solve at a
+    // resident dt is the new circuit's answer, not the old factor's.
+    (void)slots.refactor_parametric(2, 2e-6);   // C: 1 µF -> 2 µF
+    (void)one.refactor_parametric(2, 2e-6);
+    slots.solve_at(on, grid[0], b_extra, x, true);
+    one.solve_at(on, grid[0], b_extra, x1);
+    for (Eigen::Index i = 0; i < x.size(); ++i) REQUIRE(x[i] == x1[i]);
 }

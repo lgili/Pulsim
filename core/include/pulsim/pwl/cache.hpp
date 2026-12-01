@@ -105,6 +105,12 @@ struct CacheMetrics {
     std::uint64_t event_builds          = 0;  // solve_at: fresh entry
     std::uint64_t event_evictions       = 0;  // solve_at: LRU evictions
                                               // under the byte budget
+    // update-trbdf2-factor-reuse 4.4: grid slots (on-grid solves only).
+    // A slot's first factorization and a slot reused for a new dt count
+    // in event_refactors; a hit on a slot in event_hits.
+    std::uint64_t event_slot_evictions  = 0;  // LRU grid slot re-keyed
+    std::uint64_t event_analyses        = 0;  // solvers set up (entries
+                                              // + grid slots)
 
     // ---- update-linear-time-assembly tier 1 ----
     std::uint64_t structure_builds      = 0;  // sparse-structure (template)
@@ -1795,10 +1801,17 @@ public:
     ///
     /// When `dt == this->dt()`, delegates to the primary
     /// `solve(mask, b_extra, x)` (same fast path, bit-identical).
+    ///
+    /// `on_grid` (update-trbdf2-factor-reuse 4.4) says `dt` is a step-grid
+    /// value that will recur: on a miss of a known mask it is factored in
+    /// one of `kGridSlots` grid slots (LRU), and the entry's own factor
+    /// (the scratch slot, the only one when `on_grid` is never set) is
+    /// left for the off-grid solves. A resident factor at `dt` in any slot
+    /// is a hit whatever the hint.
     void solve_at(const topology::SwitchStateMask& mask,
                    Real dt,
                    const Vector& b_extra,
-                   Vector& x) const {
+                   Vector& x, bool on_grid = false) const {
         if (dt == dt_) {
             solve(mask, b_extra, x);
             return;
@@ -1814,6 +1827,10 @@ public:
             // refactorizing onto a mismatched analysis.
             event_entries_.erase(it);
             it = event_entries_.end();
+        }
+        if (it != event_entries_.end() && it->second.current_dt != dt
+            && (on_grid || !it->second.grid.empty())) {
+            if (solve_on_grid_slot_(it, dt, on_grid, tick, b_extra, x)) return;
         }
         if (it == event_entries_.end()) {
             // Fresh mask. NOTE the ordering: eviction happens just
@@ -1857,6 +1874,7 @@ public:
             e.current_dt       = dt;
             e.touch(tick);
             e.analyzed_dynamic = (dt > Real{0});
+            event_analyses_.fetch_add(1, std::memory_order_relaxed);
             // Everything that can throw is behind us; NOW make room
             // (update-trbdf2-factor-reuse: the segment byte budget,
             // accounted separately for this table; the incoming entry
@@ -1916,6 +1934,9 @@ public:
         e.solver->solve_neg_sum(e.b_constant, b_extra, x);
     }
 
+    /// Grid slots per event entry (see `solve_at`'s `on_grid`).
+    static constexpr std::size_t kGridSlots = 4;
+
     /// The resident factor `solve_at(mask, dt, …)` just used, read-only: no
     /// build, no refactor, no LRU touch (add-parameter-sensitivities 5.5:
     /// the sensitivity solve adds no factorization and moves no eviction).
@@ -1930,6 +1951,9 @@ public:
             if (it != event_entries_.end() && it->second.current_dt == dt
                 && it->second.solver) {
                 return *it->second.solver;
+            }
+            if (it != event_entries_.end()) {
+                if (const auto* g = it->second.slot_at(dt)) return *g->solver;
             }
         }
         throw std::logic_error(std::format(
@@ -1987,13 +2011,18 @@ public:
         const Vector** b_constant,
         const sparse::DirectSolver** factor = nullptr) const noexcept {
         const auto it = event_entries_.find(mask);
-        if (dt == dt_ || it == event_entries_.end()
-            || it->second.current_dt != dt) {
-            return nullptr;
+        if (dt == dt_ || it == event_entries_.end()) return nullptr;
+        const sparse::Matrix* J = &it->second.J;
+        const sparse::DirectSolver* f = it->second.solver.get();
+        if (it->second.current_dt != dt) {
+            const auto* g = it->second.slot_at(dt);
+            if (g == nullptr) return nullptr;
+            J = &g->J;
+            f = g->solver.get();
         }
         *b_constant = &it->second.b_constant;
-        if (factor) *factor = it->second.solver.get();   // one lookup for both
-        return &it->second.J;
+        if (factor) *factor = f;   // one lookup for both
+        return J;
     }
 
     /// Number of DISTINCT dt values currently loaded across the
@@ -2246,6 +2275,10 @@ public:
             .event_builds = event_builds_.load(
                 std::memory_order_relaxed),
             .event_evictions = event_evictions_.load(
+                std::memory_order_relaxed),
+            .event_slot_evictions = event_slot_evictions_.load(
+                std::memory_order_relaxed),
+            .event_analyses = event_analyses_.load(
                 std::memory_order_relaxed),
             .structure_builds = asm_.structure_builds(),
             .symbolic_analyses = symbolic_analyses_.load(
@@ -2828,6 +2861,14 @@ private:
     // factorized segment per (mask, dt) pair forever.
     // `mutable` so `solve_at` (const) can populate on demand.
     // -------------------------------------------------------------
+    /// A grid slot: one more factor of the entry's mask, keyed by its
+    /// exact dt (update-trbdf2-factor-reuse 4.4).
+    struct GridSlot {
+        sparse::Matrix J;          // J at dt (the entry's pattern)
+        std::unique_ptr<sparse::DirectSolver> solver;
+        Real dt = Real{-1};
+        std::uint64_t tick = 0;    // LRU among the entry's slots
+    };
     struct EventEntry {
         sparse::Matrix J;          // J at current_dt (union pattern)
         std::vector<Real> gs;      // G on J's pattern (dt > 0 only)
@@ -2857,6 +2898,9 @@ private:
         /// and would silently corrupt `partial_refactor`. Track it
         /// and re-analyze on a regime change (Phase-1 audit F6).
         bool analyzed_dynamic = false;
+        /// On-grid factors besides `solver` (the scratch slot); empty
+        /// unless an on-grid solve missed on a known mask.
+        std::vector<GridSlot> grid;
 
         EventEntry() = default;
         EventEntry(EventEntry&& o) noexcept
@@ -2865,7 +2909,8 @@ private:
               solver{std::move(o.solver)},
               current_dt{o.current_dt},
               lru_tick{o.tick()},
-              analyzed_dynamic{o.analyzed_dynamic} {}
+              analyzed_dynamic{o.analyzed_dynamic},
+              grid{std::move(o.grid)} {}
         EventEntry& operator=(EventEntry&& o) noexcept {
             if (this != &o) {
                 J                = std::move(o.J);
@@ -2875,6 +2920,7 @@ private:
                 solver           = std::move(o.solver);
                 current_dt       = o.current_dt;
                 analyzed_dynamic = o.analyzed_dynamic;
+                grid             = std::move(o.grid);
                 touch(o.tick());
             }
             return *this;
@@ -2896,7 +2942,18 @@ private:
                 (gs.size() + cs.size()) * sizeof(Real) +
                 static_cast<std::size_t>(b_constant.size()) * sizeof(Real);
             if (solver) total += solver->factor_bytes();
+            for (const GridSlot& g : grid) {
+                total += nnz * sizeof(Real)
+                    + (nnz + cols + 1) * sizeof(sparse::Matrix::StorageIndex);
+                if (g.solver) total += g.solver->factor_bytes();
+            }
             return total;
+        }
+        [[nodiscard]] const GridSlot* slot_at(Real dt) const noexcept {
+            for (const GridSlot& g : grid) {
+                if (g.dt == dt) return &g;
+            }
+            return nullptr;
         }
         EventEntry(const EventEntry&) = delete;
         EventEntry& operator=(const EventEntry&) = delete;
@@ -2916,6 +2973,58 @@ private:
         const std::size_t bytes = victim->second.approx_bytes();
         event_entries_.erase(victim);
         return bytes;
+    }
+
+    /// solve_at on a known dynamic mask whose scratch factor is at
+    /// another dt: a hit on a grid slot, or (on_grid) a factor in a free
+    /// or the LRU grid slot. false = not handled (scratch path).
+    bool solve_on_grid_slot_(
+        numeric::Dictionary<topology::SwitchStateMask, EventEntry>::iterator it,
+        Real dt, bool on_grid, std::uint64_t tick, const Vector& b_extra,
+        Vector& x) const {
+        EventEntry& e = it->second;
+        for (GridSlot& g : e.grid) {
+            if (g.dt == dt) {
+                g.tick = tick;
+                e.touch(tick);
+                event_hits_.fetch_add(1, std::memory_order_relaxed);
+                g.solver->solve_neg_sum(e.b_constant, b_extra, x);
+                return true;
+            }
+        }
+        if (!on_grid || !(dt > Real{0}) || !e.analyzed_dynamic) return false;
+        GridSlot* g = nullptr;
+        if (e.grid.size() < kGridSlots) {
+            GridSlot fresh;
+            fresh.J = e.J;   // the pattern; values set below
+            fresh.solver = sparse::make_default_solver(
+                pool_.state_size(graph_), sparse::Backend::Auto);
+            if (!analyze_shared_(*fresh.solver, fresh.J, true)) return false;
+            event_analyses_.fetch_add(1, std::memory_order_relaxed);
+            g = &e.grid.emplace_back(std::move(fresh));
+        } else {
+            g = &e.grid.front();
+            for (GridSlot& o : e.grid) {
+                if (o.tick < g->tick) g = &o;
+            }
+            event_slot_evictions_.fetch_add(1, std::memory_order_relaxed);
+        }
+        SegmentAssembler::combine_scattered(e.gs, e.cs, dt, g->J);
+        if (!g->solver->factorize(g->J)) {
+            std::string msg = std::format(
+                "PwlStateSpaceCache::solve_at: refactorize failed "
+                "(numerically singular) for mask {} (dt={}){}",
+                it->first.to_string(), dt,
+                explain_singular(graph_, pool_, g->J, nullptr));
+            event_entries_.erase(it);
+            throw std::runtime_error(msg);
+        }
+        g->dt = dt;
+        g->tick = tick;
+        e.touch(tick);
+        event_refactors_.fetch_add(1, std::memory_order_relaxed);
+        g->solver->solve_neg_sum(e.b_constant, b_extra, x);
+        return true;
     }
 
     mutable numeric::Dictionary<topology::SwitchStateMask,
@@ -3001,6 +3110,8 @@ private:
     mutable std::atomic<std::uint64_t> event_refactors_{0};
     mutable std::atomic<std::uint64_t> event_builds_{0};
     mutable std::atomic<std::uint64_t> event_evictions_{0};
+    mutable std::atomic<std::uint64_t> event_slot_evictions_{0};
+    mutable std::atomic<std::uint64_t> event_analyses_{0};
 
     // v2.0 Phase 1 — lazy segment cache byte budget (audit finding
     // `no-mode-cache-eviction`). 0 disables eviction. The default

@@ -3011,6 +3011,13 @@ void init_module(py::module_& m) {
                        &pwl::CacheMetrics::event_evictions,
                        "solve_at entries evicted (LRU) under the byte "
                        "budget.")
+        .def_readonly("event_slot_evictions",
+                       &pwl::CacheMetrics::event_slot_evictions,
+                       "Grid slots re-keyed (LRU) to a new on-grid dt "
+                       "(TR-BDF2 step_grid_per_octave > 0).")
+        .def_readonly("event_analyses", &pwl::CacheMetrics::event_analyses,
+                       "Event solvers set up: one per entry and one per "
+                       "grid slot.")
         .def_readonly("structure_builds",
                        &pwl::CacheMetrics::structure_builds,
                        "Sparse-structure (template) builds of G/C/J: one "
@@ -7366,7 +7373,7 @@ void init_module(py::module_& m) {
            std::vector<Real> observer_origins,
            std::vector<std::uint64_t> observer_next_k,
            device::DevicePath device_path, int mode_selection, int integrator,
-           int roundoff_floor, bool trace_forced) {
+           int roundoff_floor, bool trace_forced, int step_grid_per_octave) {
             solver::BExtraFn b_extra_fn;
             std::function<Real(Real)> unused_next_jump;  // trbdf2 lands its ticks
             resolve_b_extra(b_extra_obj, b_extra_fn, unused_next_jump);
@@ -7378,6 +7385,15 @@ void init_module(py::module_& m) {
             o.atol    = atol;
             o.h_init  = h_init;
             o.h_max   = h_max;
+            if (step_grid_per_octave != 0 && step_grid_per_octave != 1
+                && step_grid_per_octave != 2 && step_grid_per_octave != 4
+                && step_grid_per_octave != 8) {
+                throw std::invalid_argument(
+                    "run_transient_trbdf2: step_grid_per_octave must be 0 "
+                    "(continuous), 1, 2, 4 or 8, got "
+                    + std::to_string(step_grid_per_octave));
+            }
+            o.step_grid_per_octave = step_grid_per_octave;
             // add-kernel-simulation-object: None keeps the kernel's
             // default (sim::Defaults); every value is a value. The variable
             // step has no off switch for its event localisation, so 0 is
@@ -7532,6 +7548,7 @@ void init_module(py::module_& m) {
         py::arg("integrator") = 0,
         py::arg("roundoff_floor") = 0,
         py::arg("trace_forced") = false,
+        py::arg("step_grid_per_octave") = 0,
         "Variable-step TR-BDF2 transient (engine='auto'): "
         "L-stable, 2nd order, LTE-controlled step, gate edges "
         "landed by bisection, diode crossings localized by "
