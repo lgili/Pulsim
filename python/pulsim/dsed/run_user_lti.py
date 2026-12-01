@@ -204,24 +204,31 @@ def run_user_lti(
     x0 = np.ascontiguousarray(x0, dtype=float)
 
     if integrator == "rk45":
-        return _k.run_ped_native(
+        res = _k.run_ped_native(
             system, switch_fn, x0, t_end,
             rtol=rtol, atol=atol,
             dt_init=dt_init, dt_max=dt_max,
             store_every=store_every,
         )
-    if integrator == "bdf2":
-        return _k.run_bdf2_native(
+    elif integrator == "bdf2":
+        res = _k.run_bdf2_native(
             system, switch_fn, x0, t_end,
             h_fixed=h_bdf2,
             store_every=store_every,
         )
-    # 'auto'
-    return _k.run_auto_native(
-        system, switch_fn, x0, t_end,
-        rtol=rtol, atol=atol,
-        dt_init=dt_init, dt_max=dt_max,
-        h_bdf2=h_bdf2,
-        stiffness_threshold=stiffness_threshold,
-        store_every=store_every,
-    )
+    else:   # 'auto'
+        res = _k.run_auto_native(
+            system, switch_fn, x0, t_end,
+            rtol=rtol, atol=atol,
+            dt_init=dt_init, dt_max=dt_max,
+            h_bdf2=h_bdf2,
+            stiffness_threshold=stiffness_threshold,
+            store_every=store_every,
+        )
+    # a pulse narrower than the sample spacing (add-unified-event-queue 3.4)
+    from .._dsed_dispatch import warn_gate_undersampled
+    warn_gate_undersampled(res, "pulsim.dsed.run_user_lti", "n_gate_undersampled",
+                           "Pass a smaller dt_max (h_bdf2 for 'bdf2'; samples are at most a "
+                           "fortieth of it apart) or ",
+                           stacklevel=2)
+    return res

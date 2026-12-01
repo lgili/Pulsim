@@ -227,7 +227,15 @@ private:
 // when called AT k * T. A bit mask (SwitchStateMask) is learned per bit
 // (pulse widths, periodic toggles); any other mask type (a user system's
 // Python object, run_user_lti) is sampled through one indicator bit, "differs
-// from the window's start mask", with learning off.
+// from the window's start mask", with learning off; its diagnostic (3.4) is
+// the dwell between two located changes: one narrower than the window's
+// sample spacing (poll/4) counts in `n_undersampled`.
+//
+// dsed_periodic_orbit keeps ONE sampler over its period runs, on purpose:
+// every run calls the gate over the same [0, T], so a width learned in one
+// run is the width in the next, and learning only adds samples; forgetting
+// it per run would make every run as blind as the first (DECISIONS 21).
+// periodic_steady_state refuses an opaque gate before any period run.
 // ---------------------------------------------------------------------------
 template <class MaskFn>
 class GateSampler {
@@ -242,6 +250,10 @@ class GateSampler {
         bool valid = false;           // [from, edge): first change at edge
         Real from = Real{0};
         Real edge = Real{0};
+        // the non-bit dwell rule (note_dwell_)
+        Real pulse_min = std::numeric_limits<Real>::infinity();
+        Real spacing_max = Real{0};
+        Real prev_edge = std::numeric_limits<Real>::quiet_NaN();
     };
 
 public:
@@ -251,12 +263,13 @@ public:
     [[nodiscard]] bool sampled() const noexcept { return st_->gate.has_value(); }
     [[nodiscard]] pulsim::Size n_undersampled() const noexcept { return st_->n_undersampled; }
     [[nodiscard]] Real pulse_min() const noexcept {
-        return st_->gate ? st_->gate->gate_pulse_min() : std::numeric_limits<Real>::infinity();
+        return st_->gate ? std::min(st_->pulse_min, st_->gate->gate_pulse_min())
+                         : std::numeric_limits<Real>::infinity();
     }
     [[nodiscard]] Real spacing_max() const noexcept {
-        return st_->gate ? st_->gate->gate_spacing_max() : Real{0};
+        return st_->gate ? std::max(st_->spacing_max, st_->gate->gate_spacing_max())
+                         : Real{0};
     }
-
     template <class Eval>
     [[nodiscard]] Real next_edge(Real t, Eval&& eval) const {
         if (!(poll_ > Real{0})) {
@@ -321,11 +334,29 @@ private:
         }
         if constexpr (kBits) {
             if (post) g.learn_toggles(*post, hi);
+        } else {
+            note_dwell_(hi, h);
         }
         s.from = t;
         s.edge = hi;
         s.valid = true;
         return hi;
+    }
+
+    // A non-bit mask: the dwell since the last located change, seen at the
+    // spacing h / kGateSamples (learning is off, so every window samples so).
+    PULSIM_HOOKS_NOINLINE void note_dwell_(Real edge, Real h) const {
+        State& s = *st_;
+        const Real spacing = h / static_cast<Real>(pulsim::events::SampledGate::kGateSamples);
+        s.spacing_max = std::max(s.spacing_max, spacing);
+        const Real w = edge - s.prev_edge;   // NaN before the first change
+        // the SampledGate's glitch floor and 1 % margin (learn_toggles)
+        const Real floor = std::max(Real{16e-15}, (span_ > Real{0} ? span_ : poll_) * Real{1e-9});
+        if (w > floor) {
+            s.pulse_min = std::min(s.pulse_min, w);
+            if (spacing > Real{1.01} * w) ++s.n_undersampled;
+        }
+        s.prev_edge = edge;
     }
 
     Real poll_ = Real{0};
@@ -373,6 +404,8 @@ public:
     }
 
     void set_poll(Real poll, Real span = Real{0}) noexcept { search_.set_poll(poll, span); }
+    /// The sampler of a gate with no oracle (its counters; task 3.4).
+    [[nodiscard]] const GateSampler<PyMask>& sampler() const noexcept { return search_; }
 
     /// Whether next_edge_after names real edges (the selector's probe
     /// horizon); the GateSampler fallback returns poll boundaries.
@@ -1030,6 +1063,7 @@ void init_module(py::module_& m) {
             PySystem sys(std::move(system_obj));
             PySwitchFn sf(std::move(switch_fn_obj));
             sf.set_poll(poll_window(dt_max), t_end);
+            const auto sampler = sf.sampler();   // shares its record with the moved copy
             PIController ctrl(rtol, atol);
             EventPredictor pred;
             PEDSimulator<PySystem, PySwitchFn> sim(
@@ -1039,6 +1073,7 @@ void init_module(py::module_& m) {
             auto res = sim.simulate(x0, t_end);
             auto d = ped_result_to_dict(res);
             d["n_rk45_steps"] = res.n_accept - res.n_exact_steps;   // its non-exact steps are DOPRI5 (F-3-6)
+            gate_sampler_stats(sampler, d);
             return d;
         },
         py::arg("system"),
@@ -1067,10 +1102,13 @@ void init_module(py::module_& m) {
             PySystem sys(std::move(system_obj));
             PySwitchFn sf(std::move(switch_fn_obj));
             sf.set_poll(poll_window(h_fixed), t_end);
+            const auto sampler = sf.sampler();
             PEDSimulatorBDF2<PySystem, PySwitchFn> sim(
                 sys, std::move(sf), h_fixed, store_every);
             auto res = sim.simulate(x0, t_end);
-            return ped_result_to_dict(res);
+            auto d = ped_result_to_dict(res);
+            gate_sampler_stats(sampler, d);
+            return d;
         },
         py::arg("system"),
         py::arg("switch_fn"),
@@ -1096,6 +1134,7 @@ void init_module(py::module_& m) {
             PySystem sys(std::move(system_obj));
             PySwitchFn sf(std::move(switch_fn_obj));
             sf.set_poll(poll_window(dt_max), t_end);
+            const auto sampler = sf.sampler();
             PIController ctrl(rtol, atol);
             StiffnessDetector det(stiffness_threshold);
             PEDSimulatorAuto<PySystem, PySwitchFn> sim(
@@ -1103,7 +1142,9 @@ void init_module(py::module_& m) {
                 std::move(det), dt_init, dt_max, h_bdf2,
                 store_every);
             auto res = sim.simulate(x0, t_end);
-            return ped_result_auto_to_dict(res);
+            auto d = ped_result_auto_to_dict(res);
+            gate_sampler_stats(sampler, d);
+            return d;
         },
         py::arg("system"),
         py::arg("switch_fn"),
@@ -2254,7 +2295,9 @@ void init_module(py::module_& m) {
                 r = period_run(adapter, sf, x0, period, obs, pairs,
                                monodromy, rtol, atol, mode_guard_h_e);
             }
-            return period_dict(r, n_python_calls, nogil);
+            auto d = period_dict(r, n_python_calls, nogil);
+            gate_sampler_stats(sf.sampler(), d);
+            return d;
         },
         py::arg("adapter"), py::arg("switch_fn"), py::arg("x0"),
         py::arg("period"), py::arg("observables") = py::list(),
@@ -2348,6 +2391,7 @@ void init_module(py::module_& m) {
             d["period"] = r.has_period
                 ? py::object(period_dict(r.period, n_python_calls, nogil))
                 : py::object(py::none());
+            gate_sampler_stats(sf.sampler(), d);   // over all its period runs
             return d;
         },
         py::arg("adapter"), py::arg("switch_fn"), py::arg("x0"),

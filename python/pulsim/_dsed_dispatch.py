@@ -523,16 +523,27 @@ def _gate_stats(native_res) -> dict:
         d["n_gate_undersampled"] = int(native_res["n_gate_undersampled"])
         d["gate_pulse_min"] = float(native_res["gate_pulse_min"])
         d["gate_sample_spacing_max"] = float(native_res["gate_sample_spacing_max"])
-        if d["n_gate_undersampled"]:
-            _emit("unlocated_edges",
-                f"simulate(engine='dsed'): the switch_fn (no next_edge_after) produced a "
-                f"gate pulse of {d['gate_pulse_min']:.3g} s, narrower than the spacing at "
-                f"which the engine had been sampling that gate (at most "
-                f"{d['gate_sample_spacing_max']:.3g} s), so pulses that narrow may have been "
-                "missed (res.stats.n_gate_undersampled). Pass a smaller dt (samples are at "
-                "most dt/10 apart) or give the callable a next_edge_after(t) method.",
-                UserWarning, stacklevel=5)
+        warn_gate_undersampled(native_res, "simulate(engine='dsed')",
+                               "res.stats.n_gate_undersampled",
+                               "Pass a smaller dt (samples are at most dt/10 apart) or ",
+                               stacklevel=5)
     return d
+
+
+def warn_gate_undersampled(native_res, who: str, where: str, remedy: str,
+                           stacklevel: int) -> None:
+    """The narrow-pulse warning (add-unified-event-queue 3.4) when a native
+    dict counts a pulse narrower than its sample spacing; ``remedy`` is the
+    sentence's start before "give the callable a next_edge_after(t) method"."""
+    if not native_res.get("n_gate_undersampled", 0):
+        return
+    _emit("unlocated_edges",
+        f"{who}: the switch_fn (no next_edge_after) produced a "
+        f"gate pulse of {float(native_res['gate_pulse_min']):.3g} s, narrower than the spacing at "
+        f"which the engine had been sampling that gate (at most "
+        f"{float(native_res['gate_sample_spacing_max']):.3g} s), so pulses that narrow may have been "
+        f"missed ({where}). {remedy}give the callable a next_edge_after(t) method.",
+        UserWarning, stacklevel=stacklevel + 1)
 
 
 def _result_from_native(native_res, t_start: float):
