@@ -16,6 +16,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   result. `engine='auto'` without `dt` no longer routes such a run to pwl.
   `store_every > 1` with `live_stream` is refused on trbdf2 (its decimation
   picks rows after the run); the stream's own `decimate=` thins the view.
+  A run that aborts (`SimulationAborted`) leaves the stream a prefix of
+  `.partial`: its last rows are not pushed (both engines).
 - `Recorder(keep='times', times=pulsim.Period(T, offset=0.0))`: one row at
   `offset + k*T` inside the run, the same recorder as the times written out
   (bit for bit; `land=True` lands them on trbdf2).
