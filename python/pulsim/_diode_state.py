@@ -390,7 +390,7 @@ def _on_landings_in_envelope(tr, on_land, rest, states, times,
     i_abs = np.abs(tr.current)
     if ohmic:
         # ON rows only: an OFF row's v_D is its blocking voltage, not a current
-        i_abs = np.where(tr.closed, np.maximum(
+        i_abs = np.where(tr.closed, np.fmax(
             i_abs, tr.g_on * np.abs(np.asarray(tr.v, dtype=float) - tr.V_f)), i_abs)
     i_env = float(i_abs[rest].max()) if rest.any() else 0.0
     return on_land & (i_abs <= i_env)
@@ -513,7 +513,9 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
             # reverse-biased (on_rev below): the envelope is read there alone.
             exempt = unsolved | (landing & ~closed & (v <= v_env))
             need = landing & closed & (v - V_f < -1e-3)
-            if need.any():
+            # an ideal branch-form diode (R_on = 0) sits AT V_f when ON: a reverse-biased
+            # ON row is no landing artefact, whatever its solved current reads
+            if need.any() and not (prm.get("branch_form") and not math.isfinite(g_on)):
                 exempt |= _on_landings_in_envelope(
                     tr, need, rest, states, times,
                     bool(prm.get("branch_form")) and math.isfinite(g_on))
