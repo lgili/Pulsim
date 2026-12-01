@@ -388,3 +388,43 @@ while applying it.
   (c) a fast ramped pulse could fill the 8 event slots and set `ev_overflow` (sensitivities
   refuse such a step): a corner past the slots is dropped, never an overflow. Circuits without
   a ramped pulse take the old loop (`has_ramps`, computed once).
+
+## The ramp's own piece; the split path's cost; Newton devices (fix/core-restart-ramp-piece)
+
+- **Cost (measured).** The corner change cost +0.13 % (buck) / +0.09..0.12 % (vsi) instructions
+  per step on split runs without any ramp. Not layout: executed instructions on every split
+  step (a store of the hard-event count, a second flag test before the jump-source block, the
+  per-cluster classification loop's flag test). Now: the corner block and the classification
+  are out-of-line `PULSIM_STEP_DRIVER` lambdas reading plain values; `push_ev` is as before;
+  the flag is tested inside `has_jump_sources` only (`has_ramps` implies it); a declared
+  b_extra jump records itself as hard only when `has_ramps`. LTO both sides, 7 rounds, base
+  b57bf691 (before the corners): buck_pwl_split +0.131 % -> -0.046 %, vsi_pwl_split +0.090 % ->
+  -0.035 % (control -0.017 % / +0.000 %).
+- **The ramp's own piece (mechanism, numbers).** From a ramp's first corner the piece to its
+  end is one SDIRK step of z = -tr/tau: the lag s*tau builds up over tau, the probe reads it as
+  no jump for z above -1/gamma^2 (moving = false, no record, no sub-step rule), so nothing
+  sub-stepped it. E_cond rel: -1.0e-2 at z = -1, -2.6e-2 at z = -3, -2.1e-2 at z = -10 (a
+  function of z alone across tau = dt/1000 .. dt/30); before the corners the whole step was
+  sub-stepped (63) and those cells read +6e-4 .. +2.7e-3. Fix (consistent_start, non-impulsive
+  branch, `has_ramps` only): at a piece a corner starts (no time event, not a located
+  crossing), each diode-only capacitor's frozen probe reading gives a = d2/d1 = 1/(1 + gamma
+  h/tau) and the mode's motion d1/(1 - a); the most negative z requests the sub-steps
+  (`rs_sub`, sized by substep_run's rule as for the decay after a jump).
+- **Grid (closed form; E rel, before the corners -> corners -> now), edge on the grid:**
+  tau = dt/30, tr = 0.1 dt +2.3e-3 -> -2.6e-2 -> +6.0e-4; tau = dt/100, tr = 0.03 dt +2.7e-3 ->
+  -2.6e-2 -> +6.0e-4; tau = dt/100, tr = 0.1 dt +6.0e-4 -> -2.1e-2 -> +1.8e-4; tau = dt/1000,
+  tr = 0.1 dt -0.74 -> -4.4e-3 -> +2.4e-5. Ramp ending on the grid point (10.9 dt, tau = dt/30,
+  tr = 0.1 dt): sample 5.1 V -> 0.95 V -> 1.1e-4 V off. Two cells off the test's grid are
+  worse than before the corners: tau = dt/30, tr = 0.01 dt +1.2e-3 -> +2.6e-3 and tr = 0.3 dt
+  +1.6e-5 -> +1.9e-4; both the sub-step cap's method error (max_dt_halvings 8 / 10: +1.7e-4 /
+  +1.0e-5 and +1.2e-5 / +7.6e-7, vs before +4.9e-4 / -6.7e-5 and +1.6e-5 / +2.5e-6): every grid
+  cell is within 0.26 %. Test bounds: c3*(ln(V/1e-8)/63)^2 = 4.8e-3 relative (the sizing rule's
+  per-piece error at the cap over the mode's span), sample c3*(z/63)^2*s*tau.
+- **Newton devices (diagnosed, exclusion kept).** With corners landed (variant build), the IGBT
+  of test_release_findings_a (100 A in 1 mH, gate 15 -> 0 V in 1 ps at 1.02 ns, dt 1 ns): the
+  ramp's piece is solved with the IGBT turning off through its channel, i_L goes -100 -> -77 A
+  inside it (2.0 J at ~2e10 V), the cut set at the ramp end records 2.99 J; with a 100 ps fall
+  the record is 5.4 mJ. Nothing is lost by the solve: the energy is dissipated in the Newton
+  IGBT, which has no loss port, so no reading books it. Landing corners there needs that loss
+  port (or a Newton-region locator that keeps the instant): kept excluded (`has_ramps`),
+  docs/known-limitations.md.
