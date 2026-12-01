@@ -1935,13 +1935,24 @@ inline SimulationResult run_transient(
                                sources::has_ramp_corners(pool, graph);
         // add-unified-event-queue 7.1: the built-in sources' jumps (and, under the split, a pulse
         // ramp's corners) are time sources of the run's queue, as on trbdf2; every instant below
-        // is the queue's. Its cached answer is the oracle's while the queries move forward
-        // (jump_after); one asked behind the last is asked of the oracle again.
+        // is the queue's. Its cached answer is reused only where it is the oracle's: a query
+        // ahead of the last one and more than the families' snap band (pwm_phase, kSnapUlps;
+        // doubled) before the cached instant, which a query inside that band reads as reached
+        // (review: diagnostics and right-limit rows moved at a grid-snapped PWM edge). Any
+        // other query asks the oracle again.
         events::EventQueue jump_queue;
         constexpr std::uint32_t jump_src = 0, corner_src = 1;
         Real jq_last[2] = {std::numeric_limits<Real>::infinity(), std::numeric_limits<Real>::infinity()};
+        Real jq_band = 0;   // band at t = 0 (|offset| + period, worst family); grows with |t|
+        const Real jq_band_t = Real{2} * pwm_phase::kSnapUlps * std::numeric_limits<Real>::epsilon();
         [&]() PULSIM_STEP_DRIVER {   // per run, out of line
             if (!(has_pwm || has_pulse || has_iwave)) return;
+            for (Index b_id = 0; b_id < graph.num_branches(); ++b_id) {
+                if (graph.branch(b_id).kind != topology::BranchKind::Source) continue;
+                sources::detail::for_each_family<true>(pool, b_id, [&](Real off, Real T, Real, bool) {
+                    jq_band = std::max(jq_band, jq_band_t * (std::abs(off) + T));
+                });
+            }
             jump_queue.add_function(events::Kind::SourceBreakpoint, [&pool, &graph](Real t) {
                 return sources::next_source_jump_after(pool, graph, t);
             });
@@ -1951,7 +1962,10 @@ inline SimulationResult run_transient(
             jump_queue.start(opts.t_start, opts.t_end);
         }();
         auto jump_after = [&](std::uint32_t id, Real t) {
-            if (!(t >= jq_last[id])) jump_queue.invalidate(id);
+            if (!(t >= jq_last[id]) ||
+                !(jump_queue.pending(id) - t > jq_band + jq_band_t * std::abs(t))) {
+                jump_queue.invalidate(id);
+            }
             jq_last[id] = t;
             return jump_queue.next_after(id, t);
         };
