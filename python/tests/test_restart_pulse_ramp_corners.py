@@ -11,11 +11,18 @@ The corners are now events of the split; a corner alone is no time event (the st
 sources are continuous there), so the piece after the ramp's end, whose decay the probe reads
 as a jump, is sub-stepped like a start-up charge (no record).
 
-Bound (derived): the ramp's own piece starts with the lag building up over tau; for
-tau > gamma^2 * tr the probe reads no jump there and one SDIRK piece of z = -tr/tau carries it
-(open: docs/known-limitations.md). Its error is in the build-up's energy, at most the build-up
-deficit itself, 1.5*tau*(C*s)^2/g = 1.5*C*(s*tau)^2, plus the decay's 1/2*C*(s*tau)^2: 2*C*(s*tau)^2.
+The ramp's own piece (from its first corner) builds the lag up over tau: for tau > gamma^2*tr
+the probe reads no jump there, and one SDIRK piece of z = -tr/tau carried it (E_cond -2.6 % at
+z = -3, worse than before the corners were events: +0.23 %; a 1 V sample off where the ramp
+ends on a grid point). That piece is sub-stepped too, sized from the probe's reading of the mode.
+
+Bound (derived): every piece of the fast mode is sub-stepped by the split's sizing rule,
+c3*z_k^2 <= split_snap, capped at n_max - 1 = 63 pieces (max_dt_halvings = 6), over at most
+Ze = ln(V / 1e-8 V) time constants (the mode's amplitude over its tolerance): z_k <= Ze/63 and
+the energy is off by at most the per-piece relative error c3*z_k^2 = 4.8e-3. A sample at the
+ramp's end is off by at most that fraction of the lag s*tau, with z_k = (tr/tau)/63.
 """
+
 
 from __future__ import annotations
 
@@ -27,6 +34,8 @@ import pytest
 import pulsim as p
 
 V, C, R, DT = 24.0, 1e-3, 200.0, 50e-6
+C3 = ((1 - 2 * (1 - 2**-0.5)) ** 3 + 2 * (1 - 2**-0.5) ** 3) / 3   # SDIRK's error constant
+N_PIECES = 63
 
 
 def _run(g, tr, t0, losses=True, split=True):
@@ -59,7 +68,8 @@ def _truth(g, tr, t0, ts):
 
 
 @pytest.mark.parametrize("t0", [10 * DT, 10.37 * DT])
-@pytest.mark.parametrize("k,trf", [(1000, 0.03), (1000, 0.1), (1000, 0.3), (100, 0.1), (100, 0.3)])
+@pytest.mark.parametrize("k,trf", [(1000, 0.03), (1000, 0.1), (1000, 0.3), (100, 0.03), (100, 0.1), (100, 0.3),
+                                   (30, 0.1)])
 def test_a_pulse_ramp_into_a_diode_capacitor_books_its_conduction(k, trf, t0):
     g, tr = C * k / DT, trf * DT
     r = _run(g, tr, t0)
@@ -70,9 +80,26 @@ def test_a_pulse_ramp_into_a_diode_capacitor_books_its_conduction(k, trf, t0):
     e = r.device_energy("D")["E_cond_electrical"]
     tau, s = C / g, V / tr
     assert not [x for x in r.reinit_records if x.t >= t0]   # no impulse: the conduction is resolved
-    assert abs(e - e_true) <= 2 * C * (s * tau) ** 2, (e, e_true)   # was -41 % .. -74 %
+    # was -41 % .. -74 % before the corners were events, -2.6 % with the ramp piece in one
+    assert abs(e - e_true) <= C3 * (np.log(V / 1e-8) / N_PIECES) ** 2 * e_true, (e, e_true)
     # the samples sit past the ramp: its lag has decayed (exp(-tr/tau) of s*tau at most)
     assert np.max(np.abs(v[m] - vt)) <= 1e-6 * V
+
+
+def test_a_ramp_ending_on_a_grid_point_has_no_overshoot_in_its_sample():
+    """tau = dt/30, tr = 0.1*dt from 10.9*dt: the ramp ends on the sample at 11*dt, the end of
+    its one piece (z = -3): R(z)'s overshoot showed there (0.95 V; 5.1 V before the corners)."""
+    k, trf, t0 = 30, 0.1, 10.9 * DT
+    g, tr = C * k / DT, trf * DT
+    r = _run(g, tr, t0)
+    t = np.asarray(r.times)
+    v = np.asarray(r.v("out"))
+    m = t > t0
+    vt, e_true = _truth(g, tr, t0, t[m])
+    tau, s = C / g, V / tr
+    assert np.max(np.abs(v[m] - vt)) <= C3 * (tr / tau / N_PIECES) ** 2 * s * tau
+    e = r.device_energy("D")["E_cond_electrical"]
+    assert abs(e - e_true) <= C3 * (np.log(V / 1e-8) / N_PIECES) ** 2 * e_true, (e, e_true)
 
 
 @pytest.mark.parametrize("split", [True, False])
