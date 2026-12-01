@@ -6,18 +6,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Changed: every control tick on `engine='pwl'` comes from the kernel's event queue
-The closed-loop helpers, C blocks and rated control graphs used to decide their own ticks on
-the fixed engine under the default `control_tick='label'`; they are now sources of the kernel's
-queue, as Python tick sources and `control_tick='state'` already were
-(add-unified-event-queue 4.2). Same instants, same order (a graph still runs before the Python
-tick sources at a common instant), same results: 617 `simulate()` calls of the 44 tick,
-closed-loop, control-graph and resume test files are bit-identical. What a reader can see:
-`SimulationResult.kernel_tick_counts` now lists those graphs' rate groups after the Python
-sources, `final_snapshot.tick_origin` / `tick_next_k` carry one entry per such group, and a
-too-short `Rate` of a user graph is refused before the run (same `ControlGraphBuildError`).
-A graph observer handed to `pulsim.Simulation` or `run_transient` directly still ticks itself.
-
 ### Changed (BREAKING for a plain `switch_fn` on `engine='dsed'` / `'exact'`): one gate sampler
 A `switch_fn` without `next_edge_after(t)` is now sampled on the exact engine by the same
 sampler TR-BDF2 uses (`SampledGate`, add-unified-event-queue 3.3): each window of at most
