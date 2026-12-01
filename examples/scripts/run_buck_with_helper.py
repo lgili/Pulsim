@@ -39,7 +39,9 @@ loop = p.bind_pi_to_switch(
 res = p.simulate(b, t_end=20e-3, dt=2e-6, closed_loops=[loop])
 
 # Inspect via named accessors — no `n_nodes + idx` arithmetic.
-v_out_ss = float(np.mean(res.v("vout")[-1000:]))
+# A TIME average over the last 2 ms (20 PWM periods): res.avg weights each
+# sample by the time it covers, so it stays right on a variable-step run too.
+v_out_ss = res.avg("v(vout)", t0=res.times[-1] - 2e-3)
 final_duty = loop.duty_history[-1][1]
 print(f"V_out steady-state: {v_out_ss:.4f} V  (target 5.0 V)")
 # 220 µH is below L_crit = (1−D)·R/(2·f) ≈ 233 µH, so the buck runs in DCM

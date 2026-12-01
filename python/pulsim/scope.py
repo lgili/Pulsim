@@ -42,6 +42,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 import numpy as np
 
+from ._result_views import grid_is_uniform, pl_integral, time_weighted_rms
+
 
 __all__ = ["LiveScope", "SignalDef"]
 
@@ -209,33 +211,52 @@ def _detect_period(t: np.ndarray, y: np.ndarray) -> Optional[float]:
     return float(np.median(np.diff(crosses)))
 
 
+def _mean_rms(t: np.ndarray, y: np.ndarray) -> tuple:
+    """``(mean, rms)`` of ``y(t)`` over time. A uniform grid keeps the
+    sample mean / RMS; a variable-step or event-landing stream (trbdf2,
+    the exact engine, a ``Recorder(stream=...)``) clusters samples at
+    events, so there the piecewise-linear waveform is integrated
+    (the ``Signal.avg()`` / ``.rms()`` helpers)."""
+    if grid_is_uniform(t) or not float(t[-1] - t[0]) > 0.0:   # no span: one instant
+        return float(np.mean(y)), float(np.sqrt(np.mean(y * y)))
+    return pl_integral(t, y) / float(t[-1] - t[0]), time_weighted_rms(y, t)
+
+
 def _detect_duty(t: np.ndarray, y: np.ndarray) -> Optional[float]:
-    """Estimate duty cycle of a switching signal: fraction of samples
-    above the median. Returns ``None`` when no switching is observed
-    (signal entirely above or below the median in the window)."""
+    """Estimate duty cycle of a switching signal. Uniform grid: fraction
+    of samples above the median. Non-uniform grid: fraction of TIME the
+    piecewise-linear waveform spends above the mid level
+    ``(min + max) / 2`` (a sample median there is decided by where the
+    engine clustered its samples). Returns ``None`` when no switching is
+    observed in the window."""
     if y.size < 8:
         return None
-    threshold = float(np.median(y))
+    uniform = grid_is_uniform(t)
+    threshold = float(np.median(y)) if uniform else 0.5 * float(y.min() + y.max())
     high = y > threshold
     if high.all() or (~high).all():
         return None
-    return float(np.mean(high))
+    if uniform:
+        return float(np.mean(high))
+    a, c, h = y[:-1] - threshold, y[1:] - threshold, np.diff(t)
+    # a step whose line crosses the level spends max(a, c) / (|a| + |c|) of it above
+    cross = (a > 0) != (c > 0)
+    frac = np.where(cross, np.maximum(a, c) / np.where(cross, np.abs(a) + np.abs(c), 1.0),
+                    (a > 0).astype(float))
+    return float(np.dot(h, frac) / (t[-1] - t[0]))
 
 
-def _ripple_stats(y: np.ndarray) -> dict:
-    """Min / max / mean / peak-to-peak / RMS over the array."""
+def _ripple_stats(t: np.ndarray, y: np.ndarray) -> dict:
+    """Min / max / peak-to-peak over the samples; mean / RMS over time
+    (:func:`_mean_rms`)."""
     if y.size == 0:
         return {"min": 0.0, "max": 0.0, "mean": 0.0,
                 "pp": 0.0, "rms": 0.0}
     y_min = float(np.min(y))
     y_max = float(np.max(y))
-    return {
-        "min":  y_min,
-        "max":  y_max,
-        "mean": float(np.mean(y)),
-        "pp":   y_max - y_min,
-        "rms":  float(np.sqrt(np.mean(y * y))),
-    }
+    mean, rms = _mean_rms(t, y)
+    return {"min": y_min, "max": y_max, "mean": mean,
+            "pp": y_max - y_min, "rms": rms}
 
 
 # ============================================================================
@@ -373,12 +394,14 @@ def _math_compile(expr: str) -> _ast.Expression:
 
 
 def _math_eval(tree: _ast.Expression,
-                ctx: Dict[str, np.ndarray]) -> np.ndarray:
+                ctx: Dict[str, np.ndarray],
+                t: Optional[np.ndarray] = None) -> np.ndarray:
     """Evaluate ``tree`` against the per-tick signal arrays in
     ``ctx``. Returns a numpy array broadcast to the input batch
     shape — scalars from reductions are broadcast back to the
     array shape of any sibling input so the result fits in a
-    ring buffer push."""
+    ring buffer push. With the batch's sample times ``t``, ``mean`` and
+    ``rms`` of a signal are taken over time (:func:`_mean_rms`)."""
     sample_shape = None
     for v in ctx.values():
         if isinstance(v, np.ndarray) and v.size > 0:
@@ -421,7 +444,12 @@ def _math_eval(tree: _ast.Expression,
             if fname in _MATH_AGGS:
                 # Aggregation produces a scalar; broadcast to batch
                 # shape so the result stacks into ring buffers.
-                scalar = float(_MATH_AGGS[fname](*args))
+                a0 = np.asarray(args[0]) if len(args) == 1 else None
+                if (fname in ("mean", "rms") and t is not None
+                        and a0 is not None and a0.shape == t.shape):
+                    scalar = _mean_rms(t, a0)[fname == "rms"]
+                else:
+                    scalar = float(_MATH_AGGS[fname](*args))
                 if sample_shape is None:
                     return scalar
                 return np.full(sample_shape, scalar, dtype=np.float64)
@@ -1731,7 +1759,7 @@ class LiveScope:
                 else:
                     ctx = {d: batch_signals[d] for d in sig.math_deps}
                     try:
-                        y_new = _math_eval(sig.math_tree, ctx)
+                        y_new = _math_eval(sig.math_tree, ctx, t_all)
                         if y_new.shape != t_all.shape:
                             y_new = np.broadcast_to(
                                 y_new, t_all.shape
@@ -1899,16 +1927,15 @@ class LiveScope:
             x_hi = max(self._cursor_a_pos, self._cursor_b_pos)
             mask = (t_full >= x_lo) & (t_full <= x_hi)
             if mask.any():
-                a = a_full[mask]
+                t, a = t_full[mask], a_full[mask]
                 scope_tag = "[A-B]"
             else:
-                a = a_full
+                t, a = t_full, a_full
         else:
-            a = a_full
+            t, a = t_full, a_full
         v_min = float(a.min())
         v_max = float(a.max())
-        v_mean = float(a.mean())
-        v_rms = float(np.sqrt(np.mean(a * a)))
+        v_mean, v_rms = _mean_rms(t, a)
         v_pp = v_max - v_min
         sig = next((s for s in self._signals if s.name == name), None)
         unit = sig.unit if sig else ""
@@ -2065,8 +2092,8 @@ class LiveScope:
         if window is None:
             self._smps_readout.setText("Ripple: no samples")
             return
-        _, y = window
-        s = _ripple_stats(y)
+        t, y = window
+        s = _ripple_stats(t, y)
         self._smps_readout.setText(
             f"mean={s['mean']:+.4g}  p-p={s['pp']:.4g}  "
             f"RMS={s['rms']:.4g}"
