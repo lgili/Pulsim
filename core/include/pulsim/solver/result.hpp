@@ -115,6 +115,7 @@ struct ModeReport {
     Size port_matrices = 0;        ///< port matrices Z built (one per (mask, dt); reused after)
     Size quiet_sites = 0;          ///< 'lcp': sites whose start mode was kept (its solve reused)
     Size cached_sites = 0;         ///< 'lcp': sites decided by the LCP's last answer from that start mask
+    Size crossings_kept = 0;       ///< 'lcp' (pwl): located crossings kept over a selection that reverted them inside the noise band
     Size errors = 0;
     std::string last_error;
     std::string passivity, passivity_device, passivity_kind;

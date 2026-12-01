@@ -1523,3 +1523,31 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
     after every solve (a common-mode shift moves no capacitor voltage, so no charge),
     and the history terms read only island-internal differences (the island's capacitors
     have both ends on it), so a mode change needs no state change.
+
+## A located crossing under 'lcp' on pwl (2026-12-01, fix/core-branch-form-step-engines)
+
+- **Mechanism (measured).** Five paralleled bridges, branch-form diodes (R_on 1e-3), pwl with
+  the restart rule and the split, 'auto': at t = 7.93 ms the split located Db0c's turn-on and
+  restarted from the crossing in the crossing's mode. The LCP read the located diode's leftover
+  (-2.7e-13 V on its port, i.e. -2.7e-10 A; ten bridges: -2.6e-8 A, the partner's
+  g_off·v_bus flowing through it) as real and reverted the flip; the step end turned it ON
+  again; the restart then sub-stepped down to 1.25e-13 s, below the OFF legs' L·g_off = 0.2 ps
+  pole, where the legs' history mismatch (~1e-4 A) read as ±3.5e4 V; the LCP turned every
+  bottom diode ON, a 12 A leg lost its path (x0a at 1.3e5 V) and the bus lost charge. The
+  settle ('legacy') keeps the flip inside `events::held_tolerance`; the shadow recorded the
+  disagreement at that instant. Same family as the exact engine's `keep_located_crossing_`.
+- **Fix.** `keep_located_crossing` in `run_transient.hpp`: on an LCP site inside the interval
+  (a, b] that starts on a located crossing (`loc_keep_a/b`, set with `rl_loc` by the split and
+  by a cut's second piece), when every port where the selection departs from the start mode
+  is a located flip (`rl_loc.bits != rl_loc.pre`) reverted, with |signal| on the start solve
+  within `held_tolerance` or, ON, the run's current resolution `g_leak·vscale`, the start mode
+  stands (`crossings_kept`).
+- **Numbers.** Bus at 10 ms, five bridges: 199.69 / 201.40 V (dt 1e-7 / 5e-8) -> 198.3437 at
+  1e-7, 5e-8 and 2.5e-8 (exact 198.3437). Max error against the exact engine's samples:
+  1 / 5 / 10 bridges 3.4e-7, 3.2e-7, 3.1e-7 / 2.1e-6, 5.5e-7, 1.6e-7 / 4.8e-6, 1.2e-6,
+  2.5e-7 V at dt 1e-7 / 5e-8 / 2.5e-8 (order 1.8 to 2.2; one bridge sits on its floor).
+  Test: `test_pwl_lcp_keeps_a_located_crossing_and_converges_on_branch_bridges`.
+- **Not done.** trbdf2's 'lcp' has no such keep (its sites decide each instant once); the
+  rehearsal's trbdf2 KCL failure is not this family (known-limitations: branch-form switch,
+  probe rows of 1e-12 s keep KCL to eps·L/h·|i_L|).
+

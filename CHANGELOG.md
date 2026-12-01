@@ -6,6 +6,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: `mode_selection='lcp'` / `'auto'` on `engine='pwl'` reverted a located diode crossing on its leftover
+
+- On the fixed-step engine with the restart rule and the split
+  (`discontinuity_restart=True, enable_substep_state_correction=True`), the
+  LCP decided the interval that starts on a located diode crossing from the
+  locator's leftover (-2.6e-8 A on a branch-form diode just turned ON, its
+  partner's `g_off·v_bus` included) and reverted the flip; the next site
+  flipped it back, and the restart's sub-steps fell to 1e-13 s, below the
+  OFF legs' `L·g_off` pole (0.2 ps), where microamps of history read as
+  kilovolts. Five paralleled three-phase bridges with branch-form diodes
+  (`R_on = 1e-3`) ended at 199.69 V (dt 1e-7) / 201.40 V (5e-8) against
+  198.344 V from the exact engine, not converging in dt; ten bridges were
+  0.23 V off at dt 1e-7 and 2.6 V mid-run at 2.5e-8. The start mode now
+  stands where the selection only reverts the located flips inside their
+  noise band (`events::held_tolerance`, and for an ON diode the run's
+  leakage current resolution), as the settle and the exact engine do. The bus
+  against the exact engine: 2.1e-6 / 5.5e-7 / 1.6e-7 V (five bridges) and
+  4.8e-6 / 1.2e-6 / 2.5e-7 V (ten) at dt 1e-7 / 5e-8 / 2.5e-8, second order.
+  `diagnostics['mode_selection']['crossings_kept']` counts the kept
+  crossings. Default options (the settle) do not reach this code.
+
 ### Changed: the exact engine stores its samples in contiguous buffers
 
 - `engine='exact'` / `'dsed'` kept one heap block per stored sample (and one
