@@ -939,7 +939,7 @@ TEST_CASE("stored-charge kinds (Lauritzen, IGBT tail): allocation count is "
 }
 
 TEST_CASE("variable-step stepper (TR-BDF2): allocation count is O(1) over "
-          "accepted and rejected steps; Newton-retried steps measured",
+          "accepted, rejected and Newton-retried steps",
           "[v2][perf][zero_alloc][stepper]") {
     // refactor-unified-transient-stepper 6.3: a 100 V pulse into an
     // inductor-fed Shockley diode on engine 'trbdf2'. The diode current at
@@ -986,13 +986,12 @@ TEST_CASE("variable-step stepper (TR-BDF2): allocation count is O(1) over "
             CHECK(d4 <= d1 + 32);
         }
     }
-    SECTION("budget 12: Newton-retried steps allocate a bounded amount each") {
-        // NOT zero (DECISIONS 27): a failed Newton solve is reported by a
-        // thrown std::runtime_error whose std::format message (row labels
-        // included) is built on every failure and copied into
-        // newton_last_error. Measured 1,397 -> 5,618 news for 81 -> 348
-        // retries (budget 20: 10/retry, 12: 16, 8: 14). This bound is a
-        // regression guard on that cost, not a zero-allocation claim.
+    SECTION("budget 12: Newton-retried steps allocate nothing") {
+        // A failed Newton solve is a status (pwl::NewtonFailure, DECISIONS
+        // 41): no throw, no message built until a run aborts on it. Before,
+        // each failure threw a std::format'ed std::runtime_error copied
+        // into newton_last_error: 1,397 -> 5,618 news for 81 -> 348
+        // retries (DECISIONS 27). The same O(1) bound as the default budget.
         o.max_newton_iterations = 12;
         solver::TrBdf2Stats warm, s1, s4;
         (void)run(2.5e-4, warm);
@@ -1006,7 +1005,7 @@ TEST_CASE("variable-step stepper (TR-BDF2): allocation count is O(1) over "
         CHECK(s4.n_newton_retries > s1.n_newton_retries + 200);
         if (kCountsMeaningful) {
             CHECK(d4 >= d1);
-            CHECK(d4 - d1 <= 24 * (s4.n_newton_retries - s1.n_newton_retries) + 32);
+            CHECK(d4 <= d1 + 32);
         }
     }
 }
