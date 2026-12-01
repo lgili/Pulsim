@@ -7,7 +7,7 @@ defaults, still checked under `next_defaults.legacy()`; new = the defaults), and
 against its truth under each. `FARTHER`: the new run is farther from its truth than the old;
 such a golden is not regenerated (the file keeps the pre-release value) and is reported.
 
-38 of 52 goldens changed; 0 worse against the truth.
+40 of 52 goldens changed; 0 worse against the truth.
 
 ## Farther from truth, accepted: below 1e-8 / at machine precision
 
@@ -16,7 +16,7 @@ moves, not defects; regenerated, and listed here with their numbers.
 
 | golden | truth | old error | new error | factor | why accepted |
 |---|---|---:|---:|---:|---|
-| stiff_rlc | mpmath truth (exact measure) | 3.15e-09 | 3.41e-08 | 10.8x | below 1e-8 |
+| stiff_rlc | mpmath truth (exact measure) | 3.15e-09 | 3.76e-09 | 1.19x | below 1e-8 |
 
 ## Every changed golden
 
@@ -26,11 +26,12 @@ moves, not defects; regenerated, and listed here with their numbers.
 | analytic__buck_dcm | t=0.0001 V(sw) | 23.9952946 | -0.00470258091 | closed form (err_rms) | 0.000538 | 1.87e-08 | new closer |
 | analytic__coupled_k099 | t=0.00175 V(p) | 0.000758414239 | 0.000758223681 | closed form (err_rms) | 0.000765 | 8.27e-06 | new closer |
 | analytic__gapped_core_rl | t=6.90447e-06 V(m2) | 10.7125727 | 10.7756127 | closed form (err_rms) | 0.00159 | 1.84e-06 | new closer |
-| analytic__halfwave_rl | t=0.003 V(a) | -4.820183e-08 | 6.29077077e-08 | closed form (err_rms) | 9.65e-06 | 1.44e-06 | new closer |
+| analytic__halfwave_rl | t=0.003 V(a) | -4.820183e-08 | 6.29077089e-08 | closed form (err_rms) | 9.65e-06 | 1.44e-06 | new closer |
 | analytic__hard_switched_rc | t=2.5e-05 V(sw) | 0.209559922 | 99.999999 | closed form (err_rms) | 0.01 | 1.13e-05 | new closer |
 | analytic__im_free_acceleration | t=0.125 V(nn) | 2.46624825e-13 | 8.02481701e-12 | closed form (err_rms) | 9.62e-05 | 6e-06 | new closer |
 | analytic__im_locked_rotor | t=0.0375 V(nn) | 8.40503165e-11 | -1.79694371e-11 | closed form (err_rms) | 1.35e-06 | 1.35e-06 | new closer |
 | analytic__lc_lossless | t=0.00125 I(L) | -0.0714130043 | -0.0664257044 | closed form (err_rms) | 0.00178 | 3.31e-05 | new closer |
+| analytic__pulse_rc | t=0.005 Is(V) | 0.000721604686 | 0.000721601682 | closed form (err_rms) | 3.25e-06 | 1.94e-06 | new closer |
 | analytic__rc_charge | t=0.00062 V(o) | 4.59355117 | 4.62058273 | closed form (err_rms) | 0.00159 | 1.84e-06 | new closer |
 | analytic__rc_discharge | t=0.00312 V(o) | 0.221889549 | 0.22078013 | closed form (err_rms) | 0.00159 | 1.84e-06 | new closer |
 | analytic__rc_esr_charge | t=0.000625 V(C.esr_n) | 3.93226647 | 3.93469356 | closed form (err_rms) | 0.000144 | 1.35e-08 | new closer |
@@ -40,23 +41,24 @@ moves, not defects; regenerated, and listed here with their numbers.
 | analytic__sine_rc | t=0.00125 V(o) | 0.691763824 | 0.691763827 | closed form (err_rms) | 9.65e-07 | 9.65e-07 | new closer |
 | analytic__sine_rl | t=0.00125 I(L) | 0.0691763824 | 0.0691763827 | closed form (err_rms) | 9.65e-07 | 9.65e-07 | new closer |
 | analytic__three_limb_zero_seq | t=0.00010299 V(x0) | 45.9355117 | 46.2058273 | closed form (err_rms) | 0.00159 | 1.84e-06 | new closer |
-| back_to_back_diodes_sine | t=0.0375 V(out) | -0.000176767856 | -0.000176767856 | mpmath truth (exact measure) | 0.00314 | 4.42e-08 | new closer |
-| boost_classic | t=0.0015 V(sw_node) | 0.00193821103 | 20.1006005 | mpmath truth (exact measure) | 0.00234 | 2.03e-06 | new closer |
-| buck_mosfet_nonlinear | t=0.000375 V(n_l) | 21.7215881 | -0.205743567 | trbdf2 rtol 1e-10 (not independent) | 0.00841 | 8.59e-08 | new closer |
-| buck_switching | t=0.0002188 Is(Vdc) | 8.87587577e-06 | -6.78504371e-06 | mpmath truth (exact measure) | 0.00452 | 1.14e-06 | new closer |
-| cuk_converter | t=0.002 V(sw_node) | 0.000230861777 | 9.76218472 | mpmath truth (exact measure) | 0.00481 | 1.57e-05 | new closer |
-| diode_bridge_rectifier | t=0.025 Is(Vac) | 3.04931861e-20 | 3.38813179e-20 | mpmath truth (exact measure) | 0.000633 | 0.000365 | new closer |
-| flyback_converter | t=0.0005 V(sw_drain) | 0.0162593732 | 23.9999966 | mpmath truth (exact measure) | 2.21 | 0.000127 | new closer |
+| back_to_back_diodes_sine | t=0.0375 V(out) | -0.000176767856 | -0.000176767856 | mpmath truth (exact measure) | 0.00314 | 9.2e-07 | new closer |
+| boost_classic | t=0.0015 V(sw_node) | 0.00193821103 | 20.1006005 | mpmath truth (exact measure) | 0.00234 | 1.02e-06 | new closer |
+| buck_mosfet_nonlinear | t=0.000375 V(n_l) | 21.7215881 | -0.205743567 | trbdf2 rtol 1e-10 (not independent) | 0.00841 | 8.53e-08 | new closer |
+| buck_switching | t=0.0002188 Is(Vdc) | 8.87587577e-06 | -6.78504373e-06 | mpmath truth (exact measure) | 0.00452 | 5.82e-07 | new closer |
+| coupled_inductor_step | t=0.000125 I(T1.p) | 1.33383457 | 1.33383687 | trbdf2 rtol 1e-10 (not independent) | 0.000319 | 0.000266 | new closer |
+| cuk_converter | t=0.002 V(sw_node) | 0.000230861777 | 9.76218467 | mpmath truth (exact measure) | 0.00481 | 1.5e-05 | new closer |
+| diode_bridge_rectifier | t=0.025 Is(Vac) | 3.04931861e-20 | 2.71050543e-20 | mpmath truth (exact measure) | 0.000633 | 1.69e-05 | new closer |
+| flyback_converter | t=0.0005 V(sw_drain) | 0.0162593732 | 24.0000027 | mpmath truth (exact measure) | 2.21 | 3.24e-06 | new closer |
 | flying_capacitor_3level | t=0.0001 V(g_al) | -0 | 10 | mpmath truth (exact measure) | 0.0717 | 5.1e-06 | new closer |
-| half_bridge_inverter | t=0.00025 V(gate_h) | -0 | 10 | mpmath truth (exact measure) | 0.00116 | 1.8e-07 | new closer |
-| half_bridge_transformer_dc | t=0.0015 V(g_l) | -0 | 10 | mpmath truth (exact measure) | 0.123 | 1.86e-05 | new closer |
-| motor_dc_brush_step_load | t=0.00375 V(n_l) | 5.94784621 | 5.94595052 | mpmath truth (exact measure) | 0.000288 | 1.37e-06 | new closer |
-| motor_pmsm_dq_open_loop | t=0.0125 Is(V_emf_q) | 7.64806518 | 7.6485051 | mpmath truth (exact measure) | 0.000177 | 5.35e-07 | new closer |
-| periodic_rc_pwm | t=0.0002 Is(Vpwm) | -0.0294236614 | 0.0201055148 | mpmath truth (exact measure) | 0.0118 | 4.79e-06 | new closer |
-| rc_step | t=0.000625 V(out) | 2.32235417 | 2.323693 | trbdf2 rtol 1e-10 (not independent) | 0.000159 | 1.77e-07 | new closer |
+| half_bridge_inverter | t=0.00025 V(gate_h) | -0 | 10 | mpmath truth (exact measure) | 0.00116 | 1.34e-07 | new closer |
+| half_bridge_transformer_dc | t=0.0015 V(g_l) | -0 | 10 | mpmath truth (exact measure) | 0.123 | 5.41e-06 | new closer |
+| motor_dc_brush_step_load | t=0.00375 V(n_l) | 5.94784621 | 5.94595052 | mpmath truth (exact measure) | 0.000288 | 1.35e-07 | new closer |
+| motor_pmsm_dq_open_loop | t=0.0125 Is(V_emf_q) | 7.64806518 | 7.6485051 | mpmath truth (exact measure) | 0.000177 | 5.19e-08 | new closer |
+| periodic_rc_pwm | t=0.0002 Is(Vpwm) | -0.0294236614 | 0.0201055148 | mpmath truth (exact measure) | 0.0118 | 8.58e-07 | new closer |
+| rc_step | t=0.000625 V(out) | 2.32235417 | 2.32369166 | trbdf2 rtol 1e-10 (not independent) | 0.000159 | 4.98e-08 | new closer |
 | rlc_series_resonant | t=0.000625 V(n_l) | 0.158793173 | 0.158793052 | mpmath truth (exact measure) | 0.00033 | 0.00033 | new closer |
-| stiff_rlc | t=1.875e-05 Is(Vdc) | 8.8817842e-16 | -1.15463195e-14 | mpmath truth (exact measure) | 3.15e-09 | 3.41e-08 | farther (10.8x), accepted: below 1e-8 |
-| synchronous_buck | t=0.00025 V(gate_h) | -0 | 10 | mpmath truth (exact measure) | 0.00367 | 1.87e-06 | new closer |
-| three_phase_diode_rectifier | t=0.01 Is(Vb) | -9.22101029e-06 | -1.76683671e-05 | mpmath truth (exact measure) | 0.541 | 0.0163 | new closer |
-| two_stage_rc_lowpass | t=0.000625 Is(Vp) | -0.000335600444 | -0.000332396036 | trbdf2 rtol 1e-10 (not independent) | 0.00145 | 8.64e-06 | new closer |
-| voltage_doubler | t=0.0375 Is(Vac) | 1.13117038e-05 | 0.000233466263 | mpmath truth (exact measure) | 0.000447 | 4.16e-05 | new closer |
+| stiff_rlc | t=1.875e-05 Is(Vdc) | 8.8817842e-16 | -1.15463195e-14 | mpmath truth (exact measure) | 3.15e-09 | 3.76e-09 | farther (1.19x), accepted: below 1e-8 |
+| synchronous_buck | t=0.00025 V(gate_h) | -0 | 10 | mpmath truth (exact measure) | 0.00367 | 1.45e-06 | new closer |
+| three_phase_diode_rectifier | t=0.01 Is(Vb) | -9.22101029e-06 | -1.76683774e-05 | mpmath truth (exact measure) | 0.541 | 1.01e-05 | new closer |
+| two_stage_rc_lowpass | t=0.004375 Is(Vp) | -2.01798716e-10 | -1.99872263e-10 | trbdf2 rtol 1e-10 (not independent) | 0.00145 | 1.01e-05 | new closer |
+| voltage_doubler | t=0.0375 Is(Vac) | 1.13117038e-05 | 0.00025043161 | mpmath truth (exact measure) | 0.000447 | 9.32e-07 | new closer |
