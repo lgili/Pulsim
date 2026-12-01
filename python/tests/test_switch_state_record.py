@@ -469,7 +469,8 @@ def test_landing_outside_the_envelope_is_checked():
     assert any("commutation landing" in m for m in tr._messages)
 
 
-def test_branch_form_landing_outside_the_envelope_is_checked():
+@pytest.mark.parametrize("r_on", [1e-3, 0.0])
+def test_branch_form_landing_outside_the_envelope_is_checked(r_on):
     """The same planted landing on a branch-form diode (R_on = 1e-3 Ohm): its law
     reads the solved branch current (~1e-14 A here), not v_D, so the -24 V row
     passed as "inside the envelope" (0 violations); the check now also reads
@@ -480,7 +481,8 @@ def test_branch_form_landing_outside_the_envelope_is_checked():
     b = p.CircuitBuilder()
     b.add_sine_voltage_source("V", "a", "gnd", v_dc=0.0, v_amplitude=50.0,
                               frequency=60.0, phase=0.0)
-    b.add_diode("D", "a", "k", 1e3, 1e-9, V_th=0.7, form="branch")
+    b.add_diode("D", "a", "k", 1 / r_on if r_on else float("inf"), 1e-9, V_th=0.7,
+                form="branch")
     b.add_resistor("R", "k", "m", 5.0)
     b.add_inductor("L", "m", "gnd", 20e-3)
     with warnings.catch_warnings():
@@ -501,7 +503,9 @@ def test_branch_form_landing_outside_the_envelope_is_checked():
         return diode_state_traces(b, E)[d].n_rule_violations
 
     assert check(S[k, a] - S[k, kn]) == 0
-    assert check(-0.005) == 0
+    # 5 mV reverse: 5 A through R_on = 1e-3 (inside the envelope); an ideal diode
+    # (R_on = 0) is AT V_f when ON, so any reverse bias beyond 1 mV is named
+    assert check(-0.005) == (0 if r_on else 1)
     assert check(-24.0) == 1
 
 
