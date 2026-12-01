@@ -1035,6 +1035,7 @@ inline SimulationResult run_transient(
     // that sizes the sub-steps (substep_run)
     struct RsSub {
         bool arm = false, in = false, want = false;
+        bool cap = false;   // the next substep_run takes 2^max_dt_halvings pieces (gate ramp)
         Real z = 0;     // the fast mode's z = λh over the whole (sub)step
         Real f = 0;     // its amplitude on the judged diode's crossing signal
         Real tol = 0;   // that signal's noise band (events::held_tolerance)
@@ -1931,8 +1932,88 @@ inline SimulationResult run_transient(
         // shortcut: not with a Newton law: the ramp-piece / decay sub-steps miss a fast mode it
         // carries, the ramp is one stiff piece (IGBT cut: 2.99 J record + 1.51 J FWD + 0.5 J
         // unbooked vs 4.93 J FWD truth); a loss port alone cannot close it (DECISIONS, Newton)
-        const bool has_ramps = split && has_pulse && !nl_refresh_effective &&
+        // except a run whose Newton devices are level-1 MOSFETs / IGBTs (no tail) and whose
+        // every ramped pulse source drives their gates (directly or through resistors): the
+        // gate creates the fast mode inside the ramp, which no probe at its start reads, so
+        // those pieces sub-step at the cap (gate_ramp_at) and the decay after the ramp's end
+        // is read on the inductor's current (DECISIONS, Newton ramp)
+        const std::vector<Index> gate_ramps = [&]() PULSIM_STEP_DRIVER {
+            std::vector<Index> out;
+            if (!(split && has_pulse && nl_refresh_effective) || static_cast<bool>(nl_refresh)) return out;
+            using SK = pwl::DevicePool::StoredKind;
+            std::vector<char> gate(static_cast<Size>(graph.num_nodes()), 0);
+            for (Index b = 0; b < graph.num_branches(); ++b) {
+                const auto& br = graph.branch(b);
+                if (!pool.is_registered(br.id)) {
+                    if (br.kind == topology::BranchKind::Nonlinear) return out;
+                    continue;
+                }
+                const auto k = pool.kind_of(br.id);
+                Index g = -1;
+                if (k == SK::MosfetLevel1) g = pool.mosfet_level1_gate_node(br.id);
+                else if (k == SK::IgbtLevel1 && !pool.igbt_has_tail(br.id)) g = pool.igbt_level1_gate_node(br.id);
+                else if (br.kind == topology::BranchKind::Nonlinear || k == SK::SaturableInductor ||
+                         k == SK::NonlinearCapacitor || k == SK::LauritzenDiode || k == SK::IgbtLevel1 ||
+                         k == SK::ExternalDevice || k == SK::PmsmMna || k == SK::InductionMachineMna) {
+                    return out;   // another Newton kind: the exclusion stays whole
+                }
+                if (stamping::node_is_active(g)) gate[static_cast<Size>(g)] = 1;
+            }
+            // the gates' resistor-connected nodes
+            for (bool grew = true; grew;) {
+                grew = false;
+                for (Index b = 0; b < graph.num_branches(); ++b) {
+                    const auto& br = graph.branch(b);
+                    if (!pool.is_registered(br.id) || pool.kind_of(br.id) != SK::Resistor) continue;
+                    if (!stamping::node_is_active(br.from) || !stamping::node_is_active(br.to)) continue;
+                    auto& gf = gate[static_cast<Size>(br.from)];
+                    auto& gt = gate[static_cast<Size>(br.to)];
+                    if (gf != gt) {
+                        gf = gt = 1;
+                        grew = true;
+                    }
+                }
+            }
+            for (Index b = 0; b < graph.num_branches(); ++b) {
+                const auto& br = graph.branch(b);
+                if (br.kind != topology::BranchKind::Source || pool.kind_of(b) != SK::PulseVoltageSource) continue;
+                const auto& p = pool.pulse_voltage_source_params(b);
+                if (!(p.rise_time > Real{0} || p.fall_time > Real{0})) continue;
+                const auto at = [&](Index n) { return stamping::node_is_active(n) && gate[static_cast<Size>(n)]; };
+                if (!at(br.from) && !at(br.to)) return std::vector<Index>{};   // a ramp elsewhere
+                out.push_back(b);
+            }
+            for (Index b = 0; b < graph.num_branches(); ++b) {   // a ramped current source
+                if (graph.branch(b).kind == topology::BranchKind::Source &&
+                    pool.kind_of(b) == SK::PulseCurrentSource) {
+                    const auto& p = pool.pulse_current_source_params(b).w;
+                    if (p.rise_time > Real{0} || p.fall_time > Real{0}) return std::vector<Index>{};
+                }
+            }
+            return out;
+        }();
+        const bool has_ramps = split && has_pulse && (!nl_refresh_effective || !gate_ramps.empty()) &&
                                sources::has_ramp_corners(pool, graph);
+        const bool nl_gate = has_ramps && nl_refresh_effective;   // gate_ramps non-empty
+        // t inside a gate source's ramp (corner = false: a ramp's start up to its end) or at one
+        // of its corners (corner = true), within snap
+        auto gate_ramp_at = [&](Real t, Real sn, bool corner) PULSIM_STEP_DRIVER -> bool {
+            for (const Index b : gate_ramps) {
+                const auto& p = pool.pulse_voltage_source_params(b);
+                const Real fall_at = p.rise_time + p.pulse_width;
+                Real u = t - p.t_start;
+                if (p.period > Real{0}) {
+                    u -= std::floor((u + sn) / p.period) * p.period;
+                }
+                const Real r0[2] = {Real{0}, fall_at}, r1[2] = {p.rise_time, fall_at + p.fall_time};
+                for (int j = 0; j < 2; ++j) {
+                    if (!(r1[j] > r0[j])) continue;
+                    if (corner ? (std::abs(u - r0[j]) <= sn || std::abs(u - r1[j]) <= sn)
+                               : (u >= r0[j] - sn && u < r1[j] - sn)) return true;
+                }
+            }
+            return false;
+        };
         // add-unified-event-queue 7.1: the built-in sources' jumps (and, under the split, a pulse
         // ramp's corners) are time sources of the run's queue, as on trbdf2; every instant below
         // is the queue's. Its cached answer is reused only where it is the oracle's: a query
@@ -3364,18 +3445,25 @@ inline SimulationResult run_transient(
                 // closing anywhere in the loop, C1 -M- D - C2, keeps the impulse whichever
                 // side the diode sits, review; nor a located crossing: a turn-on at
                 // V_th > V_f shares charge across the law's own step, an instant of the model)
+                // (also an inductor cut at a gate ramp's corner of a Newton MOSFET / IGBT: the
+                // decay after the ramp's end, carried by its off-state conductances, so the
+                // jump is no instant of the model; read on the current, without the current
+                // floor tol_i = g_leak·(1 + v_max): it IS the carried current there, 773 A
+                // against an 84 A jump in the IGBT cut — DECISIONS, Newton ramp)
                 bool sub = false, sub_want = false;
-                if (rs_sub.arm && !cut && !nl && !rec.devices.empty() && !ip_ev && !(t_from == rl_loc.t)) {
-                    sub = diodes_only_at(d_from, d_to);
+                const bool gate_dec = nl_gate && cut && !nl && dom < ne && !is_cap(ents[dom]) && gate_ramp_at(t_from, snap, true);
+                if (rs_sub.arm && (!cut || gate_dec) && !nl && !rec.devices.empty() && !ip_ev && !(t_from == rl_loc.t)) {
+                    sub = gate_dec || diodes_only_at(d_from, d_to);
                 }
                 if (sub) [[unlikely]] {
                     const auto& e = ents[dom];
-                    const Real d1 = state(e, ip_x1) - e.v_prev, d2 = state(e, ip_x2) - state(e, ip_x1);
+                    const Real s0 = is_cap(e) ? e.v_prev : e.i_prev;
+                    const Real d1 = state(e, ip_x1) - s0, d2 = state(e, ip_x2) - state(e, ip_x1);
                     const Real a = d1 != Real{0} ? d2 / d1 : Real{0};
                     // a ≤ 0: no mode the probe resolves, |z| = ∞ (the piece cap decides)
                     const Real z = a > Real{0} ? -(Real{1} / a - Real{1}) / kGamma : -Real{1e12};
-                    const Real tol = Real{1e-8} * (Real{1} + std::abs(e.v_prev) + std::abs(state(e, ip_x1))) +
-                                     floor_of(e);
+                    const Real tol = Real{1e-8} * (Real{1} + std::abs(s0) + std::abs(state(e, ip_x1))) +
+                                     (gate_dec ? Real{0} : floor_of(e));
                     if (z < rs_sub.z && std::abs(ip_d[2 * dom]) > tol) {
                         rs_sub.want = sub_want = true;
                         rs_sub.z = z;
@@ -5405,6 +5493,7 @@ inline SimulationResult run_transient(
                     lines.left[j] = x;
                     lines.m_left[j] = stamped_mask;
                     lines.right_ok[j] = false;
+                    lines.p_right_ok[j] = false;
                     lines.n = j + 1;
                     if (caps) {   // the sub-step that ended at a, committed
                         lines.c_left[j].resize(es.size());
@@ -5483,6 +5572,16 @@ inline SimulationResult run_transient(
             } else {
                 dst = (Real{2} * w1) * lines.x1 + (Real{1} - Real{2} * w1) * x;
             }
+            // a Newton device's power there: the same combination of its stage powers
+            const bool p_syn = !mixed && loss_tracker && loss_tracker->has_newton();
+            if (p_syn) [[unlikely]] {
+                loss_tracker->newton_powers(lines.x1, x, Real{2} * w1, inner ? lines.p_right[j] : lines.p_start);
+            }
+            if (inner) {
+                lines.p_right_ok[j] = p_syn;
+            } else {
+                lines.p_start_ok = p_syn;
+            }
             const auto& m_dst = mixed ? lines.m1 : stamped_mask;
             if (inner) {
                 lines.m_right[j] = m_dst;
@@ -5499,6 +5598,7 @@ inline SimulationResult run_transient(
                 lines.right[q] = x;
                 lines.m_right[q] = stamped_mask;
                 lines.right_ok[q] = true;
+                lines.p_right_ok[q] = false;
                 lines.held[q] = true;   // quadrature only: no inner event
                 lines.n = q + 1;
             }
@@ -5682,11 +5782,14 @@ inline SimulationResult run_transient(
             constexpr Real c3 = (g2 * g2 * g2 + Real{2} * kGamma * kGamma * kGamma) / Real{3};
             const Real n_max =
                 static_cast<Real>(step::HalvingLadder::n_sub(step::HalvingLadder::cap(opts.max_dt_halvings)));
-            const Real Z = std::abs(rs_sub.z);
-            const Real Ze = std::min(Z, std::log(std::abs(rs_sub.f) / rs_sub.tol));
+            const bool cap = rs_sub.cap;   // n_max uniform pieces
+            rs_sub.cap = false;
+            const Real Z = cap ? Real{1} : std::abs(rs_sub.z);
+            const Real Ze = cap ? Real{1} : std::min(Z, std::log(std::abs(rs_sub.f) / rs_sub.tol));
             const bool rest = Ze < Z;
-            const Real n_u = std::min(n_max - (rest ? Real{1} : Real{0}),
-                                      std::max(Real{1}, std::ceil(Ze * std::sqrt(c3 / opts.split_snap))));
+            const Real n_u = cap ? n_max
+                                 : std::min(n_max - (rest ? Real{1} : Real{0}),
+                                            std::max(Real{1}, std::ceil(Ze * std::sqrt(c3 / opts.split_snap))));
             const Size n = static_cast<Size>(n_u) + (rest ? 1 : 0);
             if (!(Ze > Real{0}) || n < 2) {   // nothing to follow: the (sub)step as before (unarmed)
                 rs_sub.in = true;
@@ -5734,8 +5837,19 @@ inline SimulationResult run_transient(
             }
             rs_sub.in = false;
             result.restart_substeps += n - 1;
+            if (cap) ++result.restart_gate_ramp_caps;
         };
-        auto restart_lined = [&](auto& self, auto& run_event_iteration, Real a, Real h, Real loc, bool ev) {
+        auto restart_lined = [&](auto& self, auto& run_event_iteration, Real a, Real h, Real loc, bool ev) -> void {
+            // a piece inside a ramp of a Newton device's gate source: the fast mode the gate
+            // creates inside it has a rate no probe at its start reads (z = −h/τ with τ going
+            // from L·G_on to L·G_off over the ramp): sub-stepped at the cap, the fallback
+            // when the rate cannot be read (substep_run); at the cap, a τ below γ²·h/n_max is
+            // left to its piece (DECISIONS, Newton ramp: the residual measured)
+            if (nl_gate && !rs_sub.in && opts.max_dt_halvings > 0 && gate_ramp_at(a, snap, false)) [[unlikely]] {
+                rs_sub.cap = true;
+                substep_run(self, run_event_iteration, a, h, loc, ev);
+                return;
+            }
             // the split also cuts at a ramp's end (consistent_start), diodes or not. A
             // ramp ends inside a piece only at a jump of a state's rate there: a device's
             // mode (a PWL diode, a Newton device's region), a b_extra_fn's step, or a

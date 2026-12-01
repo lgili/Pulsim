@@ -592,13 +592,20 @@ def test_a_gate_fall_inside_a_restart_window_step_is_an_impulse(split):
     """The 1 ps gate fall lands at 1.02 ns, inside window step 2 of the first step's
     restart (no trigger, no diode bit): it was not probed and i_L went -100 -> +140.6 A
     through the FWD. Truth: no path for i_L < 0, so i_L -> 0 by an impulse of
-    1/2 L i^2 = 5 J (the IGBT's drop moves i by < 1e-5 A before the fall)."""
+    1/2 L i^2 = 5 J (the IGBT's drop moves i by < 1e-5 A before the fall).
+    With the split the fall's ramp is landed and sub-stepped (the gate-ramp trigger): the
+    current decays through the devices' off-state conductances (tau = 1 ps, resolved by the
+    decay's sub-steps), so nothing is instantaneous at this dt and nothing is recorded; the
+    energy is the devices' (test_restart_newton_gate_ramp, against trbdf2)."""
     r = _igbt_gate_fall(1.02e-9, 1e-12, split)
     t, i = np.asarray(r.times), np.asarray(r.i("L"))
     recs = list(r.reinit_records)
-    assert len(recs) == 1 and list(recs[0].states) == ["L"], recs
-    assert 1e-9 <= recs[0].t <= 1.02e-9
-    assert recs[0].dW == pytest.approx(5.0, rel=1e-5)
+    if split:
+        assert recs == [] and r.counters["restart_gate_ramp_caps"] >= 1, recs
+    else:
+        assert len(recs) == 1 and list(recs[0].states) == ["L"], recs
+        assert 1e-9 <= recs[0].t <= 1.02e-9
+        assert recs[0].dW == pytest.approx(5.0, rel=1e-5)
     assert np.max(np.abs(i[t > 2e-9])) < 1e-2, i
 
 
