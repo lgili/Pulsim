@@ -813,7 +813,11 @@ inline SimulationResult run_transient_trbdf2(
             }
             return s;
         }
-    } newton_last_error;
+    };
+    // On the heap, once per run: ~380 bytes in this frame cost the linear
+    // default path +0.26 % instructions per step (layout).
+    const auto newton_last_error_box = std::make_unique<NewtonLastError>();
+    NewtonLastError& newton_last_error = *newton_last_error_box;
     // Roundoff acceptance (add-newton-roundoff-acceptance), on for every
     // transient solve here: stages, probes, landings. Copied to the
     // result at the end.
