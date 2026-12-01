@@ -793,6 +793,13 @@ inline SimulationResult run_transient_trbdf2(
         pwl::NewtonFailure first, retry;
         std::string first_text, retry_text;
         bool retried = false;   // "; retried from the linear solve: " + retry
+        [[nodiscard]] bool empty() const {
+            return !first && first_text.empty() && !retried;
+        }
+        void clear() {
+            first.kind = retry.kind = pwl::NewtonFailure::Kind::None;
+            first_text.clear(); retry_text.clear(); retried = false;
+        }
         void set(const pwl::NewtonFailure& f) {
             first = f; first_text.clear(); retried = false;
         }
@@ -2452,7 +2459,8 @@ inline SimulationResult run_transient_trbdf2(
             const Size ro_n = ro_accepts, retries = n_probe_newton_retries;
             const Real ro_w = ro_omega_max;
             const Index ro_r = ro_row;
-            const auto err_keep = newton_last_error;
+            std::optional<NewtonLastError> err_keep;   // copied only when set (a linear run: never)
+            if (!newton_last_error.empty()) err_keep.emplace(newton_last_error);
             const pwl::StepCtx ctx_keep = step_ctx;
             try {
                 rl_ok = probe_solve(m_probe, t, dtp * Real{1e-3}, x_rl)
@@ -2468,7 +2476,7 @@ inline SimulationResult run_transient_trbdf2(
             n_probe_newton_retries = retries;
             ro_omega_max = ro_w;
             ro_row = ro_r;
-            newton_last_error = err_keep;
+            if (err_keep) newton_last_error = *err_keep; else newton_last_error.clear();
             step_ctx = ctx_keep;
         }
         if (rl_ok) {   // the row's states: the last ones pushed
@@ -2846,7 +2854,8 @@ inline SimulationResult run_transient_trbdf2(
         const Size ro_n = ro_accepts, retries = n_probe_newton_retries;
         const Real ro_w = ro_omega_max;
         const Index ro_r = ro_row;
-        const auto err_keep = newton_last_error;
+        std::optional<NewtonLastError> err_keep;   // copied only when set (a linear run: never)
+        if (!newton_last_error.empty()) err_keep.emplace(newton_last_error);
         const pwl::StepCtx ctx_keep = step_ctx;
         const Size start_retries_keep = n_newton_start_retries;
         const Vector x_trial_keep = x_trial;   // the next probe's warm start
@@ -2891,7 +2900,7 @@ inline SimulationResult run_transient_trbdf2(
         n_probe_newton_retries = retries;
         ro_omega_max = ro_w;
         ro_row = ro_r;
-        newton_last_error = err_keep;
+        if (err_keep) newton_last_error = *err_keep; else newton_last_error.clear();
         step_ctx = ctx_keep;
         n_newton_start_retries = start_retries_keep;
         if (refresh && commit) {
