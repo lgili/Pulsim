@@ -53,8 +53,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   crossings. Today's default (`mode_selection` unset: the settle) does not
   reach this code; `'auto'` does.
 
-  The interval in which the located crossing stands now runs on while a site at
-  its end still keeps it. Near a grazing turn-on the real current grows only
+  The interval in which the located crossing stands is now extended once, by
+  one more grid step, when the site at its end still keeps it. Near a grazing turn-on the real current grows only
   as (dv/dt)·τ²/(2L) and stayed below the leftover one step after the crossing
   (-7.8e-8 A at 1.3 dt, band 3e-6 A); that step's LCP reverted the flip and
   the bus ended 0.318 V off (five bridges, dt 2.5e-8: the Linux CI reading,

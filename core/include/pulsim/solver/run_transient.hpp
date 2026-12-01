@@ -1376,13 +1376,14 @@ inline SimulationResult run_transient(
     // engine (keep_located_crossing_): when every port where the selection
     // departs from the start mode is a located flip reverted inside its band
     // on the start solve, the start mode stands. Returns whether it did.
-    // The interval runs on while a site at or past its end keeps: near a grazing
+    // The site at the interval's end, when it keeps, extends it once by 1.5 dt
+    // (shortcut: one more grid step, not until the signal leaves the band; a
+    // grazing turn-on slower than that at a finer dt is reverted as before): near a grazing
     // turn-on (v_D tangent to 0) the real current grows as (dv_D/dt)·τ²/(2L) and
     // outgrows the leftover only τ = sqrt(2L|i_left|/(dv_D/dt)) after the crossing,
     // more than one step at a fine dt (five bridges, dt 2.5e-8: -7.8e-8 A still at
     // 1.3 dt; the next step's LCP reverted it and the restart fell to 2.5e-14 s,
-    // the bus 0.318 V off). It lapses a step after the last site that kept, once
-    // the signal left the band either way (a real reversal leaves it on its side).
+    // the bus 0.318 V off).
     auto keep_located_crossing = [&](std::vector<char>& on, const Vector& xs) PULSIM_STEP_DRIVER {
         const Size nd = diodes.entries().size();
         if (rl_loc.bits.size() != nd || rl_loc.pre.size() != nd || mode_bits0.size() != nd) return false;
@@ -1472,9 +1473,9 @@ inline SimulationResult run_transient(
         if (at_t > loc_keep_a && at_t <= loc_keep_b && x_start && !mode_failed(sel) &&
             keep_located_crossing(sel.on, *x_start)) {
             ++r.crossings_kept;
-            // kept at the interval's end: the next site (at most a grid step on)
-            // judges it again (the half step: grid times are t_start + k·dt, not
-            // at_t + dt to the ulp)
+            // kept at the interval's end: the next grid site (at most a step on)
+            // is judged again, once (the half step: grid times are t_start + k·dt,
+            // not at_t + dt to the ulp; the site after that lies past it)
             if (at_t >= loc_keep_b) loc_keep_b = at_t + Real{1.5} * opts.dt;
         }
         r.port_solves = mode_ports->solves();

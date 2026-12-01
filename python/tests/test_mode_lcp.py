@@ -432,7 +432,8 @@ def test_pwl_lcp_holds_a_located_turn_on_until_its_leftover_leaves_the_band(phas
     still sat below its leftover (-7.8e-8 A, band 3e-6 A) one step after the crossing; the
     keep interval ended there, the next step's LCP reverted the flip and the restart fell
     to 2.5e-14 s: the bus 0.318 V off the exact engine at these three shifts (macOS, before).
-    The interval now runs on while a site at its end keeps. Measured after: 1.55e-7 V each.
+    The site at the interval's end, when it keeps, now extends it once by a grid step.
+    Measured after: 1.55e-7 V each.
     Bound 1e-4 V, the test above's (a defect reads 3e3 times that)."""
     def bus(r):
         return np.asarray(r.v("p")) - np.asarray(r.v("n"))
