@@ -1429,7 +1429,8 @@ says where the implementation departs from them or what it settled.
     the control's spread by about 9 instructions per step, not yet
     explained (the slot re-tests `commutated`; the frame is now
     default-built then assigned). Open: find and remove that cost
-    before landing.
+    before landing. (Entry 40: 7–8 of the 11 were the frame, removed;
+    3–6 remain, not located.)
 
 36. **Tasks 15.1 / 15.2 / 15.3 and event-queue 11.1 / 11.2 after the end
     slot (2026-11-30): not identity slices; not built.** Confirmed by
@@ -1647,3 +1648,67 @@ says where the implementation departs from them or what it settled.
     exact scheduler (`dsed/*`, another line), 15.2's re-initialisation
     service, and the default path (still two agreeing cascades at the BCM
     boost's instant and three at each single-phase bridge turn-off).
+40. **The end-of-landing slot's cost, and the 'lcp' tie pose next to a decided
+    crossing (2026-11-30).**
+    (a) Cost of entry 35. Variant packages, each an LTO build of a git
+    archive in the base's layout, measured in one interleaved run (15
+    rounds; base 72ebffed, the tree before the slot's merge; control a byte
+    copy of it): the head 6d343900 read +11 instructions per accepted step
+    on buck_trbdf2 (+0.100 %) and +12 on bridge_trbdf2; the head with the
+    slot's diff reverse-applied read +0.0 (so the later merges cost
+    nothing and the +11 was the slot). Most of it (7–8 of 11) was the
+    slot's frame:
+    `step_once` declared `StepFrame f;` (zero-built) and `step_attempt`
+    assigned it through a reference, where it had been built once from
+    `ctrl.frame()`. Fixed by giving `step_once` the slot as a parameter
+    (`end_instant`, default `NoInstant`, called between `commit` and
+    `on_step`) and deleting `step_attempt` / `step_finish`; the five-argument
+    `run_segments` calls it. Four interleaved runs of this form against the
+    same base: buck_trbdf2 +0.031 / +0.041 / +0.030 / +0.028 % (+3 to +4.5
+    instructions; control medians −0.016 … +0.005 %, control ranges up to
+    +0.032 %), bridge_trbdf2 +0.004 … +0.058 % (control ranges ±0.15 %:
+    noise), buck_pwl / vsi_pwl ±0.01 %. Two other suspects measured and
+    refuted: the second `commutated` test (a `commit` that returns whether
+    it committed, so the slot shares its test: +4.3, no better), a separate
+    closure for the slot (the slot as the commit closure's second
+    instantiation: +3.8, no better); a `Verdict::Landed` that skips commit
+    and slot was worse (+7.2, bridge +15). A residual of 3–6 instructions
+    remains (+0.03 … +0.055 % over five runs, one-signed, at or above the
+    control's maximum: real, not noise); it is not located, and every form
+    that keeps the slot a separate call site after `commit` reads it. The
+    gate run against the integration head 6d343900 (11 rounds): buck_trbdf2
+    −0.048 % (control −0.003 %), bridge_trbdf2 −0.106 % (control −0.011 %),
+    buck_pwl +0.020 % (control +0.007 %), vsi_pwl +0.054 % (control
+    +0.067 %).
+    (b) The open risk of entry 39 (reviewer of 2d540697): the tie passes
+    pose the next step with the decided ports fixed and no horizon cap, so a
+    decided port that really crosses inside that step reads as a
+    contradiction and is freed. Smallest circuit
+    (`test_lcp_tie_next_to_a_decided_crossing_keeps_the_exact_engines_instant`):
+    D_A behind a sine from 0 (v = i = 0 at t = 0: a tie, forward over the
+    step) and D_B decided at t = 0 with its own crossing at tau = 5e-9 s,
+    inside the first step (2e-8 s); both polarities (D_B ON turning off,
+    OFF turning on). It happens: `unfixed` 1 and the LCP's answer turns D_B
+    early. It does not reach the run: `mode_site` (trbdf2_transient.hpp,
+    after `pose()`) restores the selected bits, re-probes the site at
+    dt_site and judges them with `judge_resolved`; D_B early violates its own
+    probe by its full pre-crossing current (ON → OFF: the gap at the probe
+    is that current through the port's driving-point resistance) or gap (OFF
+    → ON: a reverse current), so the selection is counted `inconsistent`
+    and `settle_by_sign` re-decides from it. The judge can pass an early D_B
+    only when that violation is inside its tolerance tol·vscale (volts, the
+    whole circuit's scale), the band in which the selector itself calls a
+    port a tie; that band is not a time resolution (reviewer: the same
+    circuit with VA = 1000 V, VB = 1 V, tau = 2e-9 s keeps D_B OFF from
+    t = 0 under 'lcp' with `unfixed` 0, through the site's own pass, not the
+    tie pose: D_B's 6e-8 A is a tie at that scale; the missed charge is
+    ~1e-16 C). Measured on the test circuit: D_B's event at the exact engine's instant
+    (turn-off 0 s, turn-on 8.4e-13 s away; asserted ≤ 4e-12 s, two
+    resolutions of the 2e-8 s step; an early decision would be 5e-9 s off),
+    identical to the default's events. Cost of the guard path: that
+    instant's tie is then settled by sign at the probe, not at the
+    derivative level of entry 39 (D_A by its probe sign here; a boost-at-zero
+    tie next to a decided crossing would fall back to entry 39's case (a)),
+    counted in `inconsistent`. No horizon cap added: a cap would need the
+    decided ports' crossing times inside the pose, which is what the step's
+    crossing test computes after the selection.

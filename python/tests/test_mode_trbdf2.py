@@ -200,3 +200,46 @@ def test_lcp_bridge_turn_ons_are_decided_once_at_the_exact_engines_instants(fam)
     # (2.153e-8 s; 1.75e-9 s on macOS: which side of r a landing falls on is decided at round-off).
     # A turn-on decided one step late would be 2e-4 s away, 5000 times this bound.
     assert max(np.min(np.abs(t_ev - t)) for t in t_on) <= 4e-8
+
+
+def _tie_and_crossing(tau, turn_on):
+    # D_A: a sine from 0 behind R, v = i = 0 at t = 0 (a tie, forward over the next step).
+    # D_B: decided at t = 0 (ON for a turn-off, reverse-biased for a turn-on), its own crossing at
+    # tau, inside the first step (h = 2e-8 s at t_end = 2e-3 s).
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("VA", "a", "gnd", 0.0, 10.0, 50.0, 0.0)
+    b.add_diode("DA", "a", "ra", GON, GOFF, 0.0)
+    b.add_resistor("RA", "ra", "gnd", 10.0)
+    b.add_sine_voltage_source("VB", "b", "gnd", 0.0, 10.0, 50.0, -2 * np.pi * 50.0 * tau)
+    b.add_diode("DB", *(("b", "rb") if turn_on else ("rb", "b")), GON, GOFF, 0.0)
+    b.add_resistor("RB", "rb", "gnd", 10.0)
+    return b
+
+
+@pytest.mark.parametrize("turn_on", [False, True], ids=["turn_off", "turn_on"])
+def test_lcp_tie_next_to_a_decided_crossing_keeps_the_exact_engines_instant(turn_on):
+    """stepper DECISIONS 40: a tie at t = 0 is re-posed on the next step with the decided ports
+    fixed, and that pose has no horizon cap, so D_B (decided, crossing at tau inside that step) reads
+    as a contradiction and is freed (`unfixed`), and the LCP re-decides it early. The site's own
+    probe judges the selected mode (`judge_resolved` at dt_site): D_B early fails it (its gap or
+    current at the probe is the full pre-crossing value), the selection is counted inconsistent and
+    settled by sign from it, and D_B commutates at tau, as on the exact engine."""
+    tau, te = 5e-9, 2e-3
+    ex = p.simulate(_tie_and_crossing(tau, turn_on), t_end=te, engine="exact")
+    r = _run(_tie_and_crossing(tau, turn_on), te, mode_selection="lcp")
+    d = _run(_tie_and_crossing(tau, turn_on), te)
+    t_ex = [float(t) for t, k in zip(ex.event_times, ex.event_types) if k == (1 if turn_on else 2)]
+    assert abs(t_ex[0] - tau) <= 1e-12 * te
+    # the first interval's mode is the exact engine's: D_A ON (the tie), D_B as decided at t = 0
+    assert np.ravel(r.switch_states[1]).tolist() == np.ravel(ex.switch_states[0]).tolist()
+    # D_B's commutation: the engine locates it at the resolution of its step, dt_floor = 1e-4 h =
+    # 2e-12 s at h = 2e-8 s; bound two resolutions (measured 0 and 8.4e-13 s on macOS, as the default). An
+    # early decision at t = 0 would be tau = 5e-9 s away, 1250 times the bound.
+    t_ev = [e.t_estimated for e in r.commutation_events]
+    t_def = [e.t_estimated for e in d.commutation_events]
+    assert t_ev and t_def and abs(t_ev[0] - t_ex[0]) <= 4e-12 and abs(t_def[0] - t_ex[0]) <= 4e-12
+    ms = r.diagnostics["mode_selection"]
+    # the path this test is for: D_B freed in the tie pass (its current / gap at the end of the
+    # 2e-8 s pose is ~5e-6 of full scale past zero, far beyond the selector's band) and the early
+    # mode refused by the probe's judge
+    assert ms["unfixed"] >= 1 and ms["inconsistent"] >= 1 and ms["mask_cycles"] == 0

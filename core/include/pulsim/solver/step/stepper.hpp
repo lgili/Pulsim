@@ -243,45 +243,38 @@ inline constexpr int kMaxResolves = 200;
 /// when C::uses_lte: Real error(const StepFrame&) (normalised, ≤ 1
 /// accepts). The next proposal comes from the step's full attempt, not
 /// from a sliver an event cut it to.
-/// A deciding body's attempt up to and including `commit` (task 14.1,
-/// DECISIONS 31): `Accepted` means `commit` ran and `step_finish` is due.
-/// The outer loop's end-of-landing slot runs between the two.
-template <Integrator I, StepController C, class Body>
-PULSIM_STEP_PHASE inline StepStatus step_attempt(C& ctrl, Body& body, StepFrame& f) {
-    static_assert(body_decides<Body>());
-    // One ATTEMPT (slice 3b, DECISIONS 15): begin and clamp re-run on
-    // every attempt; take, error and after_solve each return the
-    // verdict (after_solve may cut the step and commit at its landing).
-    if (ctrl.done()) return StepStatus::Done;
-    if (!body.poll()) return StepStatus::Stopped;
-    f = ctrl.frame();
-    body.begin(f);
-    f.resize(body.clamp(f, f.h));
-    Verdict v = body.take(f);
-    if (v == Verdict::Accept) v = body.error(f);
-    if (v == Verdict::Accept) v = body.after_solve(f);
-    if (v == Verdict::Reject) return StepStatus::Rejected;
-    if (v != Verdict::Accept) {
-        return v == Verdict::End ? StepStatus::Done : StepStatus::Aborted;
-    }
-    body.commit(f);
-    return StepStatus::Accepted;
-}
+/// The end-of-landing slot of a run without one (task 14.1).
+struct NoInstant {
+    PULSIM_STEP_PHASE void operator()() const noexcept {}
+};
 
-/// The rest of an accepted deciding attempt: sampling, hooks, the clock.
-template <StepController C, class Body>
-PULSIM_STEP_PHASE inline void step_finish(C& ctrl, Body& body, const StepFrame& f) {
-    body.on_step(f);
-    ctrl.advance(f);
-}
-
-template <Integrator I, StepController C, class Body>
-PULSIM_STEP_PHASE inline StepStatus step_once(C& ctrl, Body& body) {
+/// `end_instant` (a deciding body only; task 14.1, DECISIONS 31): the
+/// outer loop's end-of-landing slot, run after an accepted attempt's
+/// `commit` and before its `on_step`.
+template <Integrator I, StepController C, class Body, class EndInstant = NoInstant>
+PULSIM_STEP_PHASE inline StepStatus step_once(C& ctrl, Body& body,
+                                              [[maybe_unused]] EndInstant&& end_instant = {}) {
     if constexpr (body_decides<Body>()) {
-        StepFrame f;
-        const StepStatus s = step_attempt<I>(ctrl, body, f);
-        if (s == StepStatus::Accepted) step_finish(ctrl, body, f);
-        return s;
+        // One ATTEMPT (slice 3b, DECISIONS 15): begin and clamp re-run on
+        // every attempt; take, error and after_solve each return the
+        // verdict (after_solve may cut the step and commit at its landing).
+        if (ctrl.done()) return StepStatus::Done;
+        if (!body.poll()) return StepStatus::Stopped;
+        StepFrame f = ctrl.frame();
+        body.begin(f);
+        f.resize(body.clamp(f, f.h));
+        Verdict v = body.take(f);
+        if (v == Verdict::Accept) v = body.error(f);
+        if (v == Verdict::Accept) v = body.after_solve(f);
+        if (v == Verdict::Reject) return StepStatus::Rejected;
+        if (v != Verdict::Accept) {
+            return v == Verdict::End ? StepStatus::Done : StepStatus::Aborted;
+        }
+        body.commit(f);
+        end_instant();
+        body.on_step(f);
+        ctrl.advance(f);
+        return StepStatus::Accepted;
     } else {
         constexpr bool rollback = C::uses_lte || body_localizes<Body>();
         if (ctrl.done()) return StepStatus::Done;
