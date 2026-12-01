@@ -2396,6 +2396,21 @@ inline SimulationResult run_transient(
             auto is_cap = [](const pwl::HistoryEntry& e) {
                 return e.kind == pwl::DevicePool::StoredKind::Capacitor;
             };
+            // the switching / Newton devices at a state's terminals are PWL diodes only, and
+            // there is one (the diode-only sub-step rule below)
+            auto diodes_only_at = [&](Index nf, Index nt) {
+                bool any = false;
+                for (Index b = 0; b < graph.num_branches(); ++b) {
+                    const auto& br = graph.branch(b);
+                    if (br.kind != topology::BranchKind::Switch && br.kind != topology::BranchKind::Nonlinear) continue;
+                    const bool at = (stamping::node_is_active(nf) && (br.from == nf || br.to == nf)) ||
+                                    (stamping::node_is_active(nt) && (br.from == nt || br.to == nt));
+                    if (!at) continue;
+                    if (!(pool.is_registered(b) && pool.kind_of(b) == pwl::DevicePool::StoredKind::Diode)) return false;
+                    any = true;
+                }
+                return any;
+            };
             const Size ne = ents.size();
             const auto& sats = hs.get<pwl::SaturableInductorHistory>().entries();
             const auto& ncs = hs.get<pwl::NonlinearCapacitorHistory>().entries();
@@ -3188,6 +3203,32 @@ inline SimulationResult run_transient(
                 if (has_diodes) diodes.restore_on_bits(ln_bits);
             }
             if (!impulsive) {
+                if (has_ramps && rs_sub.arm && solved && !ip_ev && !(t_from == rl_loc.t) &&
+                    sources::source_jump_in<true>(pool, graph, t_from - snap, t_from + snap)) [[unlikely]] {
+                    // A piece a pulse ramp's corner starts (no time event): a fast mode tracking
+                    // the ramp builds its lag s·τ up over τ, which the probe reads as no jump
+                    // for z = −h/τ above −1/γ² (and decides no diode sign), so one SDIRK piece
+                    // carried it (E_cond −2.6 % at z = −3, a 1 V sample off at a ramp ending on
+                    // the grid). Sub-stepped like the decay after a jump, sized from the probe's
+                    // frozen reading of the mode: a = Δ2/Δ1 = 1/(1 + γh/τ), its motion Δ1/(1 − a).
+                    for (Size k = 0; k < ne; ++k) {
+                        const auto& e = ents[k];
+                        if (!is_cap(e) || !diodes_only_at(e.from, e.to)) continue;
+                        const Real s1 = state(e, ip_x1);
+                        const Real d1 = s1 - e.v_prev, d2 = state(e, ip_x2) - s1;
+                        const Real a = d1 != Real{0} ? d2 / d1 : Real{0};
+                        if (!(a > Real{0} && a < Real{1})) continue;
+                        const Real z = -(Real{1} / a - Real{1}) / kGamma;
+                        const Real f = d1 / (Real{1} - a);
+                        const Real tol = Real{1e-8} * (Real{1} + std::abs(e.v_prev) + std::abs(s1)) + floor_of(e);
+                        if (z < rs_sub.z && std::abs(f) > tol) {
+                            rs_sub.want = true;
+                            rs_sub.z = z;
+                            rs_sub.f = f;
+                            rs_sub.tol = tol;
+                        }
+                    }
+                }
                 x = ip_x1;
                 b_extra = ip_b;
                 iters = iters_s;
@@ -3288,14 +3329,7 @@ inline SimulationResult run_transient(
                 // V_th > V_f shares charge across the law's own step, an instant of the model)
                 bool sub = false, sub_want = false;
                 if (rs_sub.arm && !cut && !nl && !rec.devices.empty() && !ip_ev && !(t_from == rl_loc.t)) {
-                    sub = true;
-                    for (Index b = 0; b < graph.num_branches() && sub; ++b) {
-                        const auto& br = graph.branch(b);
-                        if (br.kind != topology::BranchKind::Switch && br.kind != topology::BranchKind::Nonlinear) continue;
-                        const bool at = (stamping::node_is_active(d_from) && (br.from == d_from || br.to == d_from)) ||
-                                        (stamping::node_is_active(d_to) && (br.from == d_to || br.to == d_to));
-                        sub = !at || (pool.is_registered(b) && pool.kind_of(b) == pwl::DevicePool::StoredKind::Diode);
-                    }
+                    sub = diodes_only_at(d_from, d_to);
                 }
                 if (sub) [[unlikely]] {
                     const auto& e = ents[dom];
