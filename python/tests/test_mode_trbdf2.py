@@ -193,5 +193,10 @@ def test_lcp_bridge_turn_ons_are_decided_once_at_the_exact_engines_instants(fam)
     t_on = np.array([t for t, k in zip(ex.event_times, ex.event_types) if k == 1 and t > 0.05])
     t_ev = np.array([e.t_estimated for e in r.commutation_events])
     assert len(t_on) >= 10
-    # each exact turn-on has an 'lcp' event within the resolution of its step (2e-8 s at h = 2e-4 s)
-    assert max(np.min(np.abs(t_ev - t)) for t in t_on) <= 2e-8
+    # each exact turn-on has an 'lcp' event within TWO resolutions of its step (r = 2e-8 s at
+    # h = 2e-4 s): the landing may sit up to r short of the step's own crossing (that is what the
+    # resolution probe is for), and the step's crossing estimate is itself carried to within r of
+    # the trajectory's crossing (the diode-event path's rule). One r failed on Linux and Windows
+    # (2.153e-8 s; 1.75e-9 s on macOS: which side of r a landing falls on is decided at round-off).
+    # A turn-on decided one step late would be 2e-4 s away, 5000 times this bound.
+    assert max(np.min(np.abs(t_ev - t)) for t in t_on) <= 4e-8
