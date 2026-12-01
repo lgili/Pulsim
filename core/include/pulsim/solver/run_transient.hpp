@@ -1928,11 +1928,47 @@ inline SimulationResult run_transient(
             : start_from_dc_op ? Size{0} : kRestartSteps;
         const bool has_jump_sources = restart_rule && (has_pwm || has_pulse || has_iwave);
         // the split lands a pulse ramp's corners too (source_jumps.hpp, for_each_family<true>)
-        // shortcut: not with a Newton device: inside the ramp's piece a Newton IGBT turns off
-        // through its channel and absorbs an inductor's energy (2 J of a 5 J cut-set record,
-        // test_release_findings_a), which no loss port books; upgrade with a Newton loss port
+        // shortcut: not with a Newton law: the ramp-piece / decay sub-steps miss a fast mode it
+        // carries, the ramp is one stiff piece (IGBT cut: 2.99 J record + 1.51 J FWD + 0.5 J
+        // unbooked vs 4.93 J FWD truth); a loss port alone cannot close it (DECISIONS, Newton)
         const bool has_ramps = split && has_pulse && !nl_refresh_effective &&
                                sources::has_ramp_corners(pool, graph);
+        // add-unified-event-queue 7.1: the built-in sources' jumps (and, under the split, a pulse
+        // ramp's corners) are time sources of the run's queue, as on trbdf2; every instant below
+        // is the queue's. Its cached answer is reused only where it is the oracle's: a query
+        // ahead of the last one and more than the families' snap band (pwm_phase, kSnapUlps;
+        // doubled) before the cached instant, which a query inside that band reads as reached
+        // (review: diagnostics and right-limit rows moved at a grid-snapped PWM edge). Any
+        // other query asks the oracle again.
+        events::EventQueue jump_queue;
+        constexpr std::uint32_t jump_src = 0, corner_src = 1;
+        Real jq_last[2] = {std::numeric_limits<Real>::infinity(), std::numeric_limits<Real>::infinity()};
+        Real jq_band = 0;   // band at t = 0 (|offset| + period, worst family); grows with |t|
+        const Real jq_band_t = Real{2} * pwm_phase::kSnapUlps * std::numeric_limits<Real>::epsilon();
+        [&]() PULSIM_STEP_DRIVER {   // per run, out of line
+            if (!(has_pwm || has_pulse || has_iwave)) return;
+            for (Index b_id = 0; b_id < graph.num_branches(); ++b_id) {
+                if (graph.branch(b_id).kind != topology::BranchKind::Source) continue;
+                sources::detail::for_each_family<true>(pool, b_id, [&](Real off, Real T, Real, bool) {
+                    jq_band = std::max(jq_band, jq_band_t * (std::abs(off) + T));
+                });
+            }
+            jump_queue.add_function(events::Kind::SourceBreakpoint, [&pool, &graph](Real t) {
+                return sources::next_source_jump_after(pool, graph, t);
+            });
+            jump_queue.add_function(events::Kind::SourceBreakpoint, [&pool, &graph](Real t) {
+                return sources::next_source_jump_after<true>(pool, graph, t);
+            });
+            jump_queue.start(opts.t_start, opts.t_end);
+        }();
+        auto jump_after = [&](std::uint32_t id, Real t) {
+            if (!(t >= jq_last[id]) ||
+                !(jump_queue.pending(id) - t > jq_band + jq_band_t * std::abs(t))) {
+                jump_queue.invalidate(id);
+            }
+            jq_last[id] = t;
+            return jump_queue.next_after(id, t);
+        };
         // Both SDIRK stages solve on the trapezoidal factor of 2γ·dt: a
         // second FIXED step, kept by the cache's event table (one entry
         // per mask, the segment byte budget, the regime's shared
@@ -2325,9 +2361,10 @@ inline SimulationResult run_transient(
                 Real at = at_t;
                 if (has_jump_sources && sources::source_jump_in(pool, graph, t1, at_t)) {
                     // (source_jump_in counts [t1, at_t))
-                    at = sources::next_source_jump_after(pool, graph, t1);
-                    if (!(at < at_t) ||
-                        sources::next_source_jump_after(pool, graph, at) <= at_t) {
+                    // asked of the oracle (t1 lies inside a step the queue has passed)
+                    jq_last[jump_src] = std::numeric_limits<Real>::infinity();
+                    at = jump_after(jump_src, t1);
+                    if (!(at < at_t) || jump_after(jump_src, at) <= at_t) {
                         return false;
                     }
                 }
@@ -4246,7 +4283,7 @@ inline SimulationResult run_transient(
         auto ramp_events = [&](Real ta, Real tb) PULSIM_STEP_DRIVER {
             n_ev_h = 0;
             for (Size q = 0; q < n_ev; ++q) ev_h[n_ev_h++] = ev_t[q];   // gate edges
-            Real e = sources::next_source_jump_after<true>(pool, graph, ta);
+            Real e = jump_after(corner_src, ta);
             for (Size q = 0; q < 4 * kMaxStepEvents && e < tb; ++q) {
                 const bool hard = sources::source_jump_in(pool, graph, e - snap, e + snap);
                 if (e >= tb - snap) {
@@ -4262,7 +4299,7 @@ inline SimulationResult run_transient(
                         ev_overflow = true;
                     }   // shortcut: a corner past the slots is not landed (as before corners), rare
                 }
-                e = sources::next_source_jump_after<true>(pool, graph, e);
+                e = jump_after(corner_src, e);
             }
             ev_overflow = ev_overflow || (e < tb - snap && sources::source_jump_in(pool, graph, e, tb - snap));
         };
@@ -4458,7 +4495,7 @@ inline SimulationResult run_transient(
                   if (has_ramps) [[unlikely]] {
                     ramp_events(t_prev, t);
                   } else {
-                    Real e = sources::next_source_jump_after(pool, graph, t_prev);
+                    Real e = jump_after(jump_src, t_prev);
                     for (Size q = 0; q < 4 * kMaxStepEvents && e < t; ++q) {
                         if (e >= t - snap) {
                             src_end_at = t;
@@ -4466,7 +4503,7 @@ inline SimulationResult run_transient(
                         } else if (e >= t_prev + snap) {
                             push_ev(e);
                         }
-                        e = sources::next_source_jump_after(pool, graph, e);
+                        e = jump_after(jump_src, e);
                     }
                     ev_overflow = ev_overflow || e < t - snap;
                   }
@@ -6261,8 +6298,7 @@ inline SimulationResult run_transient(
                 if (!split) {
                     Real tj = t;
                     if (has_jump_sources) {
-                        tj = std::min(tj, sources::next_source_jump_after(
-                                              pool, graph, t_prev - left_by));
+                        tj = std::min(tj, jump_after(jump_src, t_prev - left_by));
                     }
                     if (has_b_jumps) tj = std::min(tj, b_jump_after(t_prev - left_by));
                     if (tj < t) {
@@ -7245,8 +7281,7 @@ inline SimulationResult run_transient(
             // post side: its time (t when its snapped time rounds past t)
             const bool sj = (has_pwm || has_pulse || has_iwave) &&
                             sources::source_jump_entered(pool, graph, t_prev, t);
-            const Real tj = sj ? std::min(t, sources::next_source_jump_after(pool, graph, t_prev))
-                               : t;
+            const Real tj = sj ? std::min(t, jump_after(jump_src, t_prev)) : t;
             if (stamped_mask == mask_start && !sj) return;
             history.snapshot_into(rlf_hist);
             history.update_from_state_backward_euler(x_prev, t - t_prev);
@@ -7274,7 +7309,7 @@ inline SimulationResult run_transient(
             const Real t_prev = t_prev_step;
             if (diag) {
                 const bool src_jump = (has_pwm || has_pulse || has_iwave) &&
-                    sources::next_source_jump_after(pool, graph, t_prev) <= t;
+                    jump_after(jump_src, t_prev) <= t;
                 const bool plain = !restart && !step_retried && n_ev == 0 &&
                     committed_dt == opts.dt && !src_jump;
                 rd_run = !plain ? 0

@@ -16,6 +16,44 @@ unchanged bit for bit. Measured with m = 4: factorizations per accepted step 1.8
 instructions); Newton circuits unchanged (they refactor every iteration). New counters:
 `CacheMetrics.event_slot_evictions`, `event_analyses`; trbdf2 stat `n_offgrid_steps`.
 
+### Added: the narrow-pulse warning on `pulsim.dsed.run_user_lti` and counters on the exact period kernels
+A plain `switch_fn` (no `next_edge_after`) given to `pulsim.dsed.run_user_lti` (all three
+integrators) is sampled like the one of `simulate(engine='dsed')`; its masks are the user's own
+objects, so a "pulse" there is the dwell between two located changes. A seen dwell narrower
+than the 4-sample spacing (`dt_max/40`, `h_bdf2/40` for `'bdf2'`) is now counted in the returned
+dict's `n_gate_undersampled` (with `gate_pulse_min`, `gate_sample_spacing_max`) and warned
+(`UserWarning`, same text as `simulate`'s, naming `run_user_lti`); a 0.6 us pulse at 0.25 us
+spacing is landed and not counted, a 50 ns one is counted. The private kernels
+`_pulsim.dsed_period_map` / `dsed_periodic_orbit` return the same three keys when they sampled
+a gate (`periodic_steady_state` still refuses an opaque gate before any period run). No result
+changes.
+
+### Changed (BREAKING for a plain `switch_fn` on `engine='dsed'` / `'exact'`): one gate sampler
+A `switch_fn` without `next_edge_after(t)` is now sampled on the exact engine by the same
+sampler TR-BDF2 uses (`SampledGate`, add-unified-event-queue 3.3): each window of at most
+`dt_max/10` gets 4 samples plus a walking one (half the gate's recent narrowest pulse apart
+once that is known; the learned cap shortens the window), and each change is bisected to the
+edge. Before, only the window end was read, so a pulse that began and ended inside one window
+was never seen: a 0.6 us or 0.3 us pulse every 10 us at the default `dt_max` gave
+0 / 0 gate events in 40 periods (no pulse was seen), now 80 / 80, each within 1e-12 s of
+its instant; a 50 ns pulse: 0 before, now 38 (seen once by the walking sample, warned, then
+every later pulse landed). A seen pulse narrower than the spacing it was sampled at is counted in
+`res.stats.n_gate_undersampled` (with `gate_pulse_min`, `gate_sample_spacing_max`) and warned,
+as on TR-BDF2. Runs of such a gate move at the rounding of the located edges (the synchronous
+buck of `test_pwm_grid_edges.py`: 11.412245424 -> 11.412245428 V; the DCM boost of
+`test_release_findings_b.py`: D1 duty 0.22266217260916 -> 0.22266217260768) and call the gate
+fewer times (30801 -> 13394 on that buck). The polling `UserWarning` text changed (it now says "A pulse no sample
+hits is missed"). `res.stats.n_gate_events` is now filled on the exact engine (its gate-edge
+events; it read 0). A control graph's gate (`ChainPwmGate`, `ChainSignalGate`) on the exact
+engine is now called in C++ instead of through Python.
+
+### Decided: a cost hand-over under `engine='exact'` keeps the dense kernel
+When the exact engine's cost model would hand a mode to the implicit integrator and
+`allow_implicit_segments` is False, the mode keeps the dense (exact) propagator and
+`result.exact['routes']` gives the reason `'cost (dense kept: implicit segments not allowed)'`;
+`UnsupportedError(feature='cost')` is raised only for a mode with no exact kernel. (Behaviour
+unchanged; the design text and task 9.2 of add-exact-propagator-strategy now say so.)
+
 ### Fixed: a pulse ramp into a diode-only capacitor under the restart rule with the split
 With `discontinuity_restart=True, enable_substep_state_correction=True` on `engine='pwl'`, the
 corners of a pulse source's ramps (rise / fall start and end, non-zero rise or fall time) are

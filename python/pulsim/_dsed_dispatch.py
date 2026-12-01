@@ -273,8 +273,9 @@ def _resolve_dsed_options(
     * **dt_max**: if user passed ``dt``, use it. Otherwise default to
       10 µs (covers typical PWM up to ~10 kHz; the PI controller
       adapts down naturally for higher f_sw). A plain callable without
-      ``next_edge_after`` is polled every ``dt_max / 10`` = 1 µs, so such
-      a run steps at 1 µs; so is one whose ``next_edge_after`` answers
+      ``next_edge_after`` is sampled in windows of ``dt_max / 10`` = 1 µs
+      (4 samples each until its pulse widths are learned), so such a run
+      steps at most 1 µs; so is one whose ``next_edge_after`` answers
       +inf (a user's +inf is never "no edge"). The default constant mask
       (no ``switch_fn``) has no edge: polled every ``dt / 10`` when ``dt``
       is given (those samples are kept), never without it on the native
@@ -359,6 +360,7 @@ def _exact_result(
     n_bdf2_steps: int = 0,
     n_exact_steps: int = 0,
     cpu_time_seconds: float = 0.0,
+    gate_stats=None,
 ):
     """The exact engine's run as a :class:`pulsim.SimulationResult`
     (add-probes-and-recorders D3: one result type on every engine).
@@ -428,7 +430,7 @@ def _exact_result(
         "n_reject": int(n_reject), "n_mode_events": int(n_events),
         "n_rk45_steps": int(n_rk45_steps), "n_bdf2_steps": int(n_bdf2_steps),
         "n_exact_steps": int(n_exact_steps),
-        "cpu_time_seconds": float(cpu_time_seconds)})
+        "cpu_time_seconds": float(cpu_time_seconds), **(gate_stats or {})})
     res.states_reduced = arr
     res.has_full_states = full is not None
     # add-exact-propagator-strategy D10: per visited mask the
@@ -509,6 +511,41 @@ class _EventProjections(Mapping):
         return repr(self._built())
 
 
+def _gate_stats(native_res) -> dict:
+    """``res.stats`` gate counts (add-unified-event-queue 3.4 / 5.3): the gate
+    edges the run landed (``GateEdge`` events; every declared edge is its own
+    event unless another lies within the engine's time margin, >= 1e-15 s), and
+    for a switch_fn sampled without ``next_edge_after`` the pulses seen narrower
+    than the spacing their bit was sampled at."""
+    ety = native_res.get("event_types")
+    d = {"n_gate_events": 0 if ety is None else int(_np.count_nonzero(_np.asarray(ety) == 0))}
+    if "n_gate_undersampled" in native_res:
+        d["n_gate_undersampled"] = int(native_res["n_gate_undersampled"])
+        d["gate_pulse_min"] = float(native_res["gate_pulse_min"])
+        d["gate_sample_spacing_max"] = float(native_res["gate_sample_spacing_max"])
+        warn_gate_undersampled(native_res, "simulate(engine='dsed')",
+                               "res.stats.n_gate_undersampled",
+                               "Pass a smaller dt (samples are at most dt/10 apart) or ",
+                               stacklevel=5)
+    return d
+
+
+def warn_gate_undersampled(native_res, who: str, where: str, remedy: str,
+                           stacklevel: int) -> None:
+    """The narrow-pulse warning (add-unified-event-queue 3.4) when a native
+    dict counts a pulse narrower than its sample spacing; ``remedy`` is the
+    sentence's start before "give the callable a next_edge_after(t) method"."""
+    if not native_res.get("n_gate_undersampled", 0):
+        return
+    _emit("unlocated_edges",
+        f"{who}: the switch_fn (no next_edge_after) produced a "
+        f"gate pulse of {float(native_res['gate_pulse_min']):.3g} s, narrower than the spacing at "
+        f"which the engine had been sampling that gate (at most "
+        f"{float(native_res['gate_sample_spacing_max']):.3g} s), so pulses that narrow may have been "
+        f"missed ({where}). {remedy}give the callable a next_edge_after(t) method.",
+        UserWarning, stacklevel=stacklevel + 1)
+
+
 def _result_from_native(native_res, t_start: float):
     """The result of a Bridge.11 run (``run_*_native_builder``). ``t_start``:
     the engine ran on its own clock from 0; every time it reports is
@@ -545,6 +582,7 @@ def _result_from_native(native_res, t_start: float):
         n_bdf2_steps=native_res.get("n_bdf2_steps", 0),
         n_exact_steps=native_res.get("n_exact_steps", 0),
         cpu_time_seconds=native_res.get("cpu_time_seconds", 0.0),
+        gate_stats=_gate_stats(native_res),
     )
     res.exact = native_res.get("exact")
     if res.exact is not None:
@@ -1211,24 +1249,29 @@ def run_dsed_from_builder(
         builder=builder, cache=cache, switch_fn=sf,
         b_extra_fn=b_extra_fn)
 
-    # A switch_fn that cannot name its next edge is sampled every
-    # dt_max/10 (the "poll"), and each change found is bisected to the
-    # edge (dsed_bindings.cpp::EdgeSearch). Before the bisection every
-    # edge moved onto the poll grid: at the default dt_max a 100 ns
-    # dead time vanished (a synchronous buck's body diodes never
-    # conducted) and D = 0.25 ran as 0.30 (14.28 V against 11.49 V).
-    # A pulse that starts and ends between two polls is still missed,
-    # so say so. The built-in helpers return a SwitchSchedule, whose
-    # edges the scheduler lands on directly. The default all-closed
-    # mask (no switch_fn given) is constant: nothing to warn about.
+    # A switch_fn that cannot name its next edge is sampled in windows
+    # of at most dt_max/10 (the "poll") by TR-BDF2's SampledGate
+    # (add-unified-event-queue 3.3, dsed_bindings.cpp::GateSampler): 4
+    # samples per window plus a walking one, half the gate's recent
+    # narrowest pulse apart once it is known, and each change found is
+    # bisected to the edge. Before the bisection every edge moved onto
+    # the poll grid (a synchronous buck's 100 ns dead time vanished, D =
+    # 0.25 ran as 0.30: 14.28 V against 11.49 V); before 3.3 only the
+    # window end was read, so a pulse inside one window was missed. A
+    # pulse no sample hits is still missed, so say so. The built-in
+    # helpers return a SwitchSchedule, whose edges the scheduler lands on
+    # directly. The default all-closed mask (no switch_fn given) is
+    # constant: nothing to warn about.
     if opts.switch_fn is not None and not _has_edge_oracle(sf):
         poll = opts.dt_max / 10
         _emit("unlocated_edges",
             "simulate(engine='dsed'): this switch_fn has no "
-            "next_edge_after(t), so the scheduler samples it every "
-            f"{poll:.3g} s (= dt_max/10) and bisects each change it "
-            "finds to the edge. A pulse that starts and ends between "
-            f"two samples (shorter than {poll:.3g} s) is missed. The "
+            "next_edge_after(t), so the scheduler samples it (windows of "
+            f"at most {poll:.3g} s = dt_max/10, 4 samples each until its "
+            "pulse widths are learned) and bisects each change it finds "
+            "to the edge. A pulse no sample hits is missed (one narrower "
+            f"than {poll / 4:.3g} s can be); a seen pulse narrower than "
+            "the spacing is counted in res.stats.n_gate_undersampled. The "
             "built-in helpers (make_pwm_switch_fn, "
             "make_dead_time_pwm_pair_fn, make_spwm_pair_fn, "
             "make_phase_shift_full_bridge_fn, make_three_phase_spwm_fn) "

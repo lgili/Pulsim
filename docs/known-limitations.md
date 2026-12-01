@@ -207,12 +207,21 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   0.26 % over τ = dt/1000 … dt/30, tr = 0.01 … 0.3·dt).
   `python/tests/test_restart_pulse_ramp_corners.py`. A current waveform's
   corners are not landed (only its jumps), and no corner is landed in a
-  circuit with a Newton device: inside the ramp's piece a Newton IGBT
-  turns off through its channel and absorbs the inductor's energy there
-  (2.0 J of 5 J with a 1 ps gate fall, all but 5 mJ with a 100 ps one), but
-  a Newton device has no loss port, so that energy would be booked nowhere;
-  without corners the fall is the cut set's instant and its record holds
-  the 5 J.
+  circuit with a Newton law (Newton devices, saturable inductors, nonlinear
+  capacitors: any device with a Newton refresh). There the ramp's own
+  piece and the decay after its end are not sub-stepped (the rules that
+  do it read linear diode-only capacitors), so the ramp is one stiff piece:
+  an IGBT cutting 100 A in 1 mH with a 1 ps gate fall would book a 2.99 J
+  cut-set record, 1.51 J in its free-wheeling diode and 0.5 J nowhere (the
+  IGBT's own share), where a tight variable-step run puts 4.93 J in the
+  diode, 0.07 J in the IGBT and no record; a ramp through a diode into a
+  nonlinear capacitor, or into a capacitor with a saturable inductor at
+  its node, would lose its conduction energy (−100 % at τ = dt/1000).
+  Without corners the ramp stays a jump: the cut set's record holds the
+  5 J, and a ramp into such a diode-capacitor books the ideal edge's
+  energy as a `capacitor_loop` record (50–76× the true conduction energy
+  at τ = dt/1000, tr = 0.1·dt; ½CV² for a linear C), its sample at a ramp
+  end on the grid 3.4–5.2 V off (τ = dt/30, tr = 0.1·dt).
   At a located turn-off under the rule, a diode left at a tie (|v_D| at
   the 1e-14 V level) can still add or remove one restart cut. On the
   single-phase bridge both outcomes agree to 2.3e-11 V (`n_restart_cuts`
@@ -459,7 +468,7 @@ event where the signal jumps.
 | **`trbdf2` and `auto` can crash the Python process.** | The saturable-primary PSFB of the mask-chatter row, with no `dt`. With `t_end = 0.2 ms` it raises `SimulationAborted` at t = 0 (`h_min`). With `t_end = 2 ms` the process dies with a segmentation fault (exit code 139). | Pass `dt`. Run variable-step jobs you cannot vet in a subprocess. |
 | **A rectifier whose DC side floats cannot start on `engine='auto'`.** Guide trap 8. | 100 V bridge with the DC rails not connected to ground. It aborts with `factorize failed (numerically singular) ... (dt=6e-14) ... node dcn`. A 1 MΩ or 1 GΩ resistor from `dcn` to ground does not help. | Ground one DC rail (92.83 V on TR-BDF2), or pass `dt` (92.54 V at `dt=1e-5`). |
 | **TR-BDF2 can step over the first pulse of a Python `switch_fn`.** Before a gate bit has closed a pulse the engine samples it at 4 equal points of each step plus one walking point, at most `h_max/4` apart, and more coarsely while another bit toggles with wider pulses. Once it has closed a pulse, no later pulse at least half as wide as the bit's narrower recent width (quiet: the run's narrowest pulse) is stepped over (`simulate` docstring, `switch_fn`). Pinned by `test_trbdf2_post_event_restart.py`. | Tick buck, 100 ns pulses every 30 µs, then every 10 µs, 1 ms run (h_max = 1 µs): the four regular samples are 250 ns apart and phase-locked to the 10 µs period, so only the walking sample can hit a pulse before one is seen. Both device forms stepped over the 30 µs pulse; the branch form stepped over the 60 µs one too, and saw every pulse from 90 µs on. | Pass `dt` of at most 4x the first pulse's width (one gate bit), start that pulse on a source breakpoint or a controller tick, or declare the edges (`p.NativePwm2Switch`, `next_edge_after`). |
-| **DSED polls a Python `switch_fn`, so it misses gate intervals shorter than the polling period.** The poll runs every `dt_max/10` (1 µs on a 2 ms run). The warning calls this "correct but slower". | 48 V synchronous buck, 100 kHz, D = 0.4, 200 ns dead time, 50 Ω. With no `dt`, the body diodes are never ON in the record over 1-2 ms (31 % of the samples on `pwl`). V_out over that window is 19.73 V against 20.35 V on `pwl` (-3.1 %). With `dt=1e-7` DSED gives 20.350 V. | Pass a `dt` of at most half the shortest gate interval, or use `engine='pwl'`. |
+| **DSED samples a Python `switch_fn` without `next_edge_after`, so a pulse no sample hits is missed.** Windows of at most `dt_max/10` (1 µs by default), 4 samples each until the gate's pulse widths are learned (TR-BDF2's `SampledGate`), each change bisected to the edge. Before 2026-11-30 only the window end was read and a pulse inside one window was never seen. | A 50 ns pulse every 10 µs at the default `dt_max`: seen only when the walking sample hits one (counted in `res.stats.n_gate_undersampled` and warned), every pulse after it landed (`test_dsed_sampled_gate.py`). 0.3 µs and 0.6 µs pulses: all landed within 1e-12 s. | Give the callable `next_edge_after(t)`, use a built-in schedule helper, or pass a `dt` of at most 4x the narrowest pulse. |
 | `simulate(engine='dsed')` with no `switch_fn` warns that it will poll "this plain Python switch_fn". | RC plus diode, no `switch_fn`: the run is correct but prints that warning. | Ignore it. |
 | `start_from_dc_op=True` works only on the fixed engine. | Without `dt` it raises `ValueError: ... start_from_dc_op is a fixed-step entry point`. | Pass `dt`. |
 

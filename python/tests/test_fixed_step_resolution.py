@@ -213,3 +213,41 @@ def test_store_every_keeps_the_maximum_between_samples():
     assert len(ld) == len(dec.times) == 6
     for m in range(1, len(ld)):
         assert ld[m] == np.max(lf[4 * m - 3:4 * m + 1])
+
+
+def _pwm_rl(two_in_step):
+    """100 kHz, duty 0.3 PWM source at dt = 1 us: both edges of every
+    period lie on grid points. With `two_in_step`, a 0.3 us pulse inside
+    one step is added (two jumps in one step, at 2.1 us + k*7 us)."""
+    b = p.CircuitBuilder()
+    if two_in_step:
+        b.add_pulse_voltage_source("V", "in", "gnd", 0.0, 24.0, 2.1e-6, 0.3e-6, 7e-6)
+        b.add_pwm_voltage_source("V2", "in2", "gnd", 5.0, 0.0, 1e5, 0.3, 0.0)
+        b.add_resistor("R2", "in2", "out", 50.0)
+        b.add_diode("D", "in", "out", 1e3, 1e-6)
+        b.add_capacitor("C", "out", "gnd", 1e-6, 0.0)
+        b.add_resistor("R", "out", "gnd", 20.0)
+        return b
+    b.add_pwm_voltage_source("V", "in", "gnd", 24.0, 0.0, 1e5, 0.3, 0.0)
+    b.add_resistor("R1", "in", "a", 1.0)
+    b.add_inductor("L", "a", "out", 1e-4, 0.0)
+    b.add_diode("D", "gnd", "a", 1e3, 1e-6)
+    b.add_capacitor("C", "out", "gnd", 1e-5, 0.0)
+    b.add_resistor("R", "out", "gnd", 5.0)
+    return b
+
+
+@pytest.mark.parametrize("two_in_step, n_unestimated", [(False, 131), (True, 142)])
+def test_a_step_starting_on_a_grid_edge_does_not_contain_it(two_in_step, n_unestimated):
+    """add-unified-event-queue 7.1 (fixed engine): the source-jump queue
+    reuses its cached instant only for a query clearly before it. A step
+    whose start t_prev lies a few ulp below an edge on the grid reads that
+    edge as reached (the direct oracle's snap band) and must be told the
+    NEXT edge. Reusing the cached one there (commit b57407dc) marked those
+    steps as containing a jump: 203 (two_in_step: 219) of the 300 steps
+    unestimated instead of 131 (142), the run without the queue's count.
+    Bound: 3 steps (a grid edge decided at round-off may move a step or
+    two); the defect moves 72 (77)."""
+    res, _ = _sim(_pwm_rl(two_in_step), t_end=3e-4, dt=1e-6)
+    n = res.resolution.unestimated_fraction * 300
+    assert abs(n - n_unestimated) <= 3, n
