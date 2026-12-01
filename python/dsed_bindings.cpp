@@ -334,6 +334,16 @@ private:
     std::shared_ptr<State> st_ = std::make_shared<State>();
 };
 
+/// A sampled gate's counters into a native result dict (task 3.4); nothing
+/// when the gate has an edge oracle (the sampler never ran).
+template <class Sampler>
+void gate_sampler_stats(const Sampler& g, py::dict& d) {
+    if (!g.sampled()) return;
+    d["n_gate_undersampled"] = g.n_undersampled();
+    d["gate_pulse_min"] = g.pulse_min();
+    d["gate_sample_spacing_max"] = g.spacing_max();
+}
+
 // ---------------------------------------------------------------------------
 // PySwitchFn: adapter that holds a Python `switch_fn` callable and an
 // optional `next_edge_after(t)` method. Returns PyMask from operator().
@@ -1768,11 +1778,7 @@ void init_module(py::module_& m) {
             py::gil_scoped_acquire acquire;
             auto d = ped_result_to_dict(res, event_log);
             d["n_rk45_steps"] = res.n_accept - res.n_exact_steps;   // its non-exact steps are DOPRI5 (F-3-6)
-            if (gate_sampler.sampled()) {   // a gate with no edge oracle (task 3.4)
-                d["n_gate_undersampled"] = gate_sampler.n_undersampled();
-                d["gate_pulse_min"] = gate_sampler.pulse_min();
-                d["gate_sample_spacing_max"] = gate_sampler.spacing_max();
-            }
+            gate_sampler_stats(gate_sampler, d);
             {   // the end instant as a snapshot (pickle version 5; field 14 kind Exact)
                 const auto& f = sim.final_state();
                 pulsim::solver::SolverSnapshot snap;
@@ -1941,6 +1947,7 @@ void init_module(py::module_& m) {
             // no loss tracking here: an adapter built with loss_port refuses by name
             pulsim::refuse_device_losses(adapter.pool(), "dsed");
             PySwitchFnSSM sf(std::move(switch_fn_obj));
+            const auto gate_sampler = sf.sampler();   // shares its record with sf
             sf.set_width(static_cast<pulsim::Size>(adapter.graph().num_switches()));
             sf.set_poll(poll_window(h_fixed), t_end);
             PEDSimulatorBDF2<NativeAdapter, PySwitchFnSSM> sim(
@@ -1949,6 +1956,7 @@ void init_module(py::module_& m) {
             auto res = sim.simulate(x0, t_end);
             py::gil_scoped_acquire acquire;
             auto d = ped_result_to_dict(res, event_log);
+            gate_sampler_stats(gate_sampler, d);
             d["states_full"] = reconstruct_full_states(adapter, res);
             reconstruct_right_limits(adapter, res, d);
             reinit_records_into(adapter, res, d);
@@ -1983,6 +1991,7 @@ void init_module(py::module_& m) {
             // no loss tracking here: an adapter built with loss_port refuses by name
             pulsim::refuse_device_losses(adapter.pool(), "dsed");
             PySwitchFnSSM sf(std::move(switch_fn_obj));
+            const auto gate_sampler = sf.sampler();   // shares its record with sf
             sf.set_width(static_cast<pulsim::Size>(adapter.graph().num_switches()));
             sf.set_poll(poll_window(dt_max), t_end);
             PIController ctrl(rtol, atol);
@@ -2051,6 +2060,7 @@ void init_module(py::module_& m) {
             auto res = sim.simulate(x0, t_end, rs ? &*rs : nullptr);
             py::gil_scoped_acquire acquire;
             auto d = ped_result_auto_to_dict(res, event_log);
+            gate_sampler_stats(gate_sampler, d);
             if (seg_src) {
                 py::dict cf;
                 cf["n_closed"] = seg_src->n_closed();

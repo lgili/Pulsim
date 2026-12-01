@@ -729,6 +729,13 @@ schedules; a separate recording would restate them (same reason as 0.2, entry 19
 - **Counts (5.3)**: `res.stats.n_gate_events` = `GateEdge` events, read from `event_types`
   after the run (no per-step work). No `n_gate_events_unresolved` on dsed: it has no snap;
   edges within its time margin (>= 1e-15 s) are one instant.
-- **Cost**: the native schedules never reach the sampler (`locate_` is out of line, behind the
+- **Also sampled**: a `SwitchSchedule` with no edges (`make_combined_switch_fn` with a plain
+  Python part) has no oracle, so it reaches the sampler too (review: a 0.3 us pulse in such a
+  combination is now landed, 80 events in 40 periods).
+- **Known (review)**: `dsed_period_map` / `dsed_periodic_orbit` reuse one switch_fn object over
+  many period runs; the sampler's learned widths, walking-sample position and counters carry
+  over between them, so one period run of an opaque gate can depend on the calls before it
+  (the old search kept only a window cache). Gates with an oracle are unaffected.
+- **Cost**: the schedules with an oracle never reach the sampler (`locate_` is out of line, behind the
   oracle test); a control graph's gates moved from the Python `next_edge_after` to the shared
   C++ adapter (1.2), same values.

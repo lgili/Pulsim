@@ -29,7 +29,7 @@ def _rc():
     return b
 
 
-def _run(w):
+def _run(w, **kw):
     b = _rc()
     n, i = b.graph.num_switches, b.switch_index_of("M")
 
@@ -40,7 +40,7 @@ def _run(w):
 
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always")
-        r = p.simulate(b, t_end=N_PER * T, engine="dsed", switch_fn=gate)
+        r = p.simulate(b, t_end=N_PER * T, engine="dsed", switch_fn=gate, **kw)
     et = np.asarray(r.event_times)[np.asarray(r.event_types) == 0]
     return r, et, [str(x.message) for x in rec]
 
@@ -62,11 +62,13 @@ def test_a_pulse_inside_one_window_is_landed(w):
     assert not [m for m in msgs if "produced a gate pulse" in m]
 
 
-def test_a_seen_pulse_narrower_than_the_spacing_is_counted_and_warned():
+@pytest.mark.parametrize("integrator", [None, "auto"])
+def test_a_seen_pulse_narrower_than_the_spacing_is_counted_and_warned(integrator):
     # 50 ns < 0.25 us: seen only when the walking sample hits one; then the
     # window is capped at 2 x that width and every later pulse is landed.
+    # A miss after that would put the nearest landing >= 10 us - 50 ns away.
     w = 50e-9
-    r, et, msgs = _run(w)
+    r, et, msgs = _run(w, **({} if integrator is None else {"integrator": integrator}))
     assert r.stats.n_gate_undersampled >= 1
     assert r.stats.gate_pulse_min == pytest.approx(w, rel=1e-6)
     assert [m for m in msgs if "produced a gate pulse" in m]
