@@ -68,6 +68,7 @@
 #include <vector>
 
 #include "pulsim/errors/convergence.hpp"
+#include "pulsim/solver/state_trajectory.hpp"
 #include "pulsim/dsed/event_predictor.hpp"
 #include "pulsim/events/event_queue.hpp"
 #include "pulsim/events/mode_refusal.hpp"
@@ -165,7 +166,9 @@ struct ModeGuardReport {
 template <class MaskT>
 struct PEDResult {
     std::vector<Real> times;
-    std::vector<Vector> states;
+    // add-exact-propagator-strategy 3.3: one contiguous row-major buffer (no heap
+    // block per sample); `states[k]` is a read-only Map of row k
+    solver::StateTrajectory states;
     // v2.0 Phase 3 item 5 — the mask each sample was recorded
     // under. What lets a post-pass reconstruct the FULL MNA vector
     // (node voltages, source and inductor currents) from the
@@ -186,7 +189,7 @@ struct PEDResult {
     // (pre_event_states[j] belongs to sample pre_event_index[j]).
     // That is the left limit, the state step_masks[k] produced.
     std::vector<std::size_t> pre_event_index;
-    std::vector<Vector> pre_event_states;
+    solver::StateTrajectory pre_event_states;
     std::vector<EventRecord<MaskT>> event_log;
     std::size_t n_accept = 0;
     std::size_t n_reject = 0;
@@ -194,6 +197,9 @@ struct PEDResult {
     std::size_t n_exact_steps = 0;   // closed-form LTI propagator
     std::size_t n_output_samples = 0;   // the output rule's samples (no step)
     std::size_t n_predicate_evals = 0;  // exact path (D10)
+    // 3.3 / D10: heap blocks the sample stores (times, states, both masks, the
+    // left limits and their index) allocated after the run's reservation
+    std::size_t n_alloc_steady = 0;
     Real cpu_time_seconds = Real{0};
     ModeShadowReport mode_shadow;      // mode_selection='shadow' / 'lcp'
     ModeGuardReport mode_guard;        // default mode with the guard on
@@ -208,14 +214,42 @@ inline void ped_push_sample(ResultT& result, Real t, const Vector& x,
                             const MaskT& post_mask,
                             const MaskT& step_mask,
                             const Vector* x_pre) {
+    // 3.3: a full store reallocates at this push (n_alloc_steady counts it)
+    result.n_alloc_steady += (result.times.size() == result.times.capacity())
+                             + (result.states.rows() == result.states.capacity())
+                             + (result.sample_masks.size() == result.sample_masks.capacity())
+                             + (result.step_masks.size() == result.step_masks.capacity());
     result.times.push_back(t);
     result.states.push_back(x);
     result.sample_masks.push_back(post_mask);
     result.step_masks.push_back(step_mask);
     if (x_pre != nullptr) {
+        result.n_alloc_steady +=
+            (result.pre_event_index.size() == result.pre_event_index.capacity())
+            + (result.pre_event_states.rows() == result.pre_event_states.capacity());
         result.pre_event_index.push_back(result.times.size() - 1);
         result.pre_event_states.push_back(*x_pre);
     }
+}
+
+/// Reserve a PED result's per-sample stores for `rows` samples of `n` states
+/// (3.3): an estimate from the output grid, so the stores grow geometrically
+/// past it and never per row (a mask wider than its inline words still copies
+/// its own heap words). Capped at 2^20 rows; the state rows are capped again by
+/// StateTrajectory::kEagerReserveByteCap.
+template <class ResultT>
+inline void ped_reserve(ResultT& result, Index n, Real span, Real dt_row) {
+    constexpr Real kCap = Real{1 << 20};
+    const Real est = dt_row > Real{0} ? span / dt_row + Real{2} : Real{2};
+    // a negative or NaN span (t_end before t: the runners do not refuse it) reserves nothing
+    const auto rows = est > Real{0} ? static_cast<std::size_t>(est < kCap ? est : kCap)
+                                    : std::size_t{0};
+    result.states.set_state_size(n);
+    result.pre_event_states.set_state_size(n);
+    result.states.reserve(rows);
+    result.times.reserve(rows);
+    result.sample_masks.reserve(rows);
+    result.step_masks.reserve(rows);
 }
 
 /// v2.0 Phase 3 — diode commutation support.
@@ -537,6 +571,8 @@ public:
         // step rather than integrating an inconsistent mode.
         RK45State rk_state;
         PEDResult<MaskT> result;
+        ped_reserve(result, static_cast<Index>(x.size()), t_end - t,
+                    dt_out_ > Real{0} ? dt_out_ : dt_max_ * static_cast<Real>(store_every_));
         law_settled_.clear();
         law_exit_.clear();
         drift_seen_ = false;
@@ -759,13 +795,14 @@ public:
                         if (output_pend_) {
                             if (!evt) {
                                 const Real ts = result.times.back();
-                                const Real d = output_step_(ts, result.states.back(), t1 - ts,
+                                output_from_ = result.states.back();   // a reused buffer
+                                const Real d = output_step_(ts, output_from_, t1 - ts,
                                                             result.n_events, t_target, false);
                                 out_defer = output_certified_ && !(d < t1 - ts);
                                 // the chord ends at the run's chained state, not at the flow
                                 // from ts the bound saw: their gap must stay at rounding level
                                 if (out_defer) {
-                                    advance_(ts, result.states.back(), t1 - ts, output_end_);
+                                    advance_(ts, output_from_, t1 - ts, output_end_);
                                     out_defer = ((x_new_ - output_end_).cwiseAbs().array()
                                                  <= Real{1e-3} * output_tol_.array()).all();
                                     // and on the recovered rows (a high-impedance node reads
@@ -2601,7 +2638,7 @@ public:
         // a left limit reads its sources' left limit too (a PWM corner at t),
         // value_at(t − left_by) with left_by half the step that ended there,
         // as the stored outputs do; the last sample is the left limit of t_end
-        struct Row { std::size_t k; const Vector* x; const MaskT* m; Real left_by; };
+        struct Row { std::size_t k; const Real* x; const MaskT* m; Real left_by; };   // x: a stored row
         const std::size_t ns = result.times.size();
         const auto half_step = [&](std::size_t k) {
             return k > 0 ? Real{0.5} * (result.times[k] - result.times[k - 1]) : Real{0};
@@ -2612,10 +2649,10 @@ public:
                                    && result.pre_event_index.back() + 1 == ns;
         std::vector<Row> rows;
         rows.reserve(result.times.size() + result.pre_event_states.size());
-        std::vector<const Vector*> xk(ns, nullptr);
-        for (std::size_t k = 0; k < ns; ++k) xk[k] = &result.states[k];
+        std::vector<const Real*> xk(ns, nullptr);
+        for (std::size_t k = 0; k < ns; ++k) xk[k] = result.states[k].data();
         for (const auto& [k, xs] : law_settled_)   // D1: the state the decision read
-            if (k < ns) xk[k] = &xs;
+            if (k < ns) xk[k] = xs.data();
         for (std::size_t k = 0; k < result.times.size(); ++k)
             rows.push_back({k, xk[k], &result.sample_masks[k],
                             k + 1 == ns && !last_has_left ? half_step(k) : Real{0}});
@@ -2623,7 +2660,7 @@ public:
                                 && j < result.pre_event_index.size(); ++j) {
             const std::size_t k = result.pre_event_index[j];
             if (k < result.step_masks.size())
-                rows.push_back({k, &result.pre_event_states[j], &result.step_masks[k], half_step(k)});
+                rows.push_back({k, result.pre_event_states[j].data(), &result.step_masks[k], half_step(k)});
         }
         const std::size_t n = rows.size(), nd = diodes_.size();
         std::vector<Real> v(n * nd), band(n * nd);
@@ -2631,11 +2668,12 @@ public:
         // there the significance band band[k·nd + j] is the larger term and decides
         std::vector<Real> ipk(nd, Real{1e-12}), vpk(nd, Real{0});
         const MaskT m_end = system_.current_mask();
+        Vector x(result.states.cols());   // one buffer, refilled per row
         for (std::size_t k = 0; k < n; ++k) {
             const MaskT& m = *rows[k].m;
             if (!(system_.current_mask() == m)) system_.set_mask(m);
             const Real t = result.times[rows[k].k];
-            const Vector& x = *rows[k].x;
+            x = Eigen::Map<const Vector>(rows[k].x, x.size());
             for (std::size_t j = 0; j < nd; ++j) {
                 const auto& d = diodes_[j];
                 Real vd;
@@ -3988,6 +4026,7 @@ private:
     std::size_t output_budget_ = 0, output_total_ = 0;   // cut steps allowed / taken in the run
     Real output_budget_t_ = std::numeric_limits<Real>::quiet_NaN();
     Vector output_lo_, output_hi_, output_tol_, output_end_;   // range of each state so far
+    Vector output_from_;   // the last stored row, as output_step_ / advance_ read it
     Vector output_y_, output_ylo_, output_yhi_;   // the stored (recovered) vector: its range so far
     ChordWork output_work_;
 

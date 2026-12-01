@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed: the exact engine stores its samples in contiguous buffers
+
+- `engine='exact'` / `'dsed'` kept one heap block per stored sample (and one
+  per event left limit); the rows now go into one row-major buffer per store,
+  reserved from the output grid and grown geometrically. The reduced rows
+  (`result.states_reduced`) are handed to NumPy without a copy, and the
+  result's full-state rows no longer take a heap block each on their way into
+  the result. Heap calls per stored row of a whole `simulate()` call: 7.0 ->
+  4.0 (`bridge3`), 9.1 -> 5.1 (`buck_ccm`), 13.6 -> 10.9
+  (`active_clamp_forward`); the rest is per-event work (right limits, the
+  event's circuit scale and projection), listed in
+  `docs/how-pulsim-works/15-dsed-native-bindings.md`. Results bit-identical.
+- `result.exact['n_alloc_steady']`: the heap blocks the sample stores took
+  after the run's reservation (O(log rows), never one per row).
+
 ### Added: `live_stream` and `progress` on `engine='trbdf2'`; `pulsim.Period`
 
 - `simulate(engine='trbdf2', live_stream=...)` and `progress=` run instead

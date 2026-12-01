@@ -331,7 +331,8 @@ TEST_CASE("The band-exit allowance covers its event row only", "[v2][dsed][diode
     REQUIRE(x_fwd.minCoeff() == -1.0);
     try {
         auto r = event_at(ns - 1, false, false);
-        r.pre_event_states.back() = x_fwd;
+        r.pre_event_states.pop_back();   // the last left limit, replaced
+        r.pre_event_states.push_back(x_fwd);
         sim.check_diode_law(r);
         FAIL("no DiodeLawViolation thrown");
     } catch (const DiodeLawViolation& e) {

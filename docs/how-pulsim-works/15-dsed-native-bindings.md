@@ -455,7 +455,16 @@ building one dict with two pybind mask objects per event and one
 `event_types` arrays; `simulate()` passes `event_log=False` and hands
 the states over as one 2-D array. The same call now takes 2.8-3.2 ms.
 `result.exact` carries the counters (`n_eig`, `n_pade`,
-`n_phi_cache_hits`, `n_predicate_evals`) and the per-mask tier table.
+`n_phi_cache_hits`, `n_predicate_evals`, `n_alloc_steady`) and the
+per-mask tier table. The samples are stored in contiguous row-major
+buffers (`solver::StateTrajectory`), reserved from the output grid
+(`dt_out`, else `dt_max · store_every`) and grown geometrically:
+`n_alloc_steady` counts the heap blocks those stores took after the
+reservation (O(log rows); 30 on the 4000-step sync buck). The reduced
+rows reach NumPy without a copy: the buffer moves into a capsule that
+is the array's base. Not counted there: per-event work outside the
+store (the circuit scale and the slow-manifold projection of a diode
+event, the right limits' reconstruction).
 
 ---
 

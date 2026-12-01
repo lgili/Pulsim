@@ -163,7 +163,7 @@ TrapResult run_trapezoidal_reference(BuckParams p,
 
 // Hermite interpolation onto a target time grid
 Vector interpolate_vout(const std::vector<Real>& times,
-                          const std::vector<Vector>& states,
+                          const pulsim::solver::StateTrajectory& states,
                           const Vector& target_times) {
     Vector vout(target_times.size());
     std::size_t idx = 0;

@@ -88,7 +88,7 @@ struct AutoDispatchEventRecord {
 template <class MaskT>
 struct PEDResultAuto {
     std::vector<Real> times;
-    std::vector<Vector> states;
+    solver::StateTrajectory states;   // see PEDResult::states
     // v2.0 Phase 3 item 5 — see PEDResult::sample_masks.
     std::vector<MaskT> sample_masks;
     // See PEDResult::step_masks / pre_event_states. A gate event
@@ -96,10 +96,11 @@ struct PEDResultAuto {
     // records x as its pre-event state (the sources' left limit).
     std::vector<MaskT> step_masks;
     std::vector<std::size_t> pre_event_index;
-    std::vector<Vector> pre_event_states;
+    solver::StateTrajectory pre_event_states;
     std::vector<AutoDispatchEventRecord<MaskT>> event_log;
     std::size_t n_accept = 0;
     std::size_t n_reject = 0;
+    std::size_t n_alloc_steady = 0;   // see PEDResult::n_alloc_steady
     std::size_t n_events = 0;
     std::size_t n_rk45_steps = 0;
     std::size_t n_bdf2_steps = 0;
@@ -294,6 +295,8 @@ public:
         RK45State rk_state;
         BDF2State bdf2_state;
         PEDResultAuto<MaskT> result;
+        ped_reserve(result, static_cast<Index>(x.size()), t_end - t,
+                    dt_max_ * static_cast<Real>(store_every_));
         std::size_t step_idx = 0;
         bool last_exact = true;
         // a resume's row 0 is the landing's row of the uninterrupted run

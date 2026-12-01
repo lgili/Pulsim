@@ -3400,8 +3400,12 @@ void init_module(py::module_& m) {
                                 Eigen::RowMajor>& states, Real factor) {
             solver::SimulationResult r;
             r.times = times;
+            r.states.set_state_size(static_cast<Index>(states.cols()));
+            r.states.reserve(static_cast<Size>(states.rows()));
+            Vector row(states.cols());   // one buffer: no heap block per row
             for (Eigen::Index k = 0; k < states.rows(); ++k) {
-                r.states.push_back(states.row(k).transpose());
+                row = states.row(k).transpose();
+                r.states.push_back(row);
             }
             return solver::find_implausible_voltage(graph, pool, r, factor);
         },
@@ -4132,9 +4136,10 @@ void init_module(py::module_& m) {
                 r.times.assign(t.data(), t.data() + rows);
                 r.states.set_state_size(cols);
                 r.states.reserve(rows);
+                Vector row(cols);   // one buffer: a Map pushed directly is a heap block per row
                 for (Size k = 0; k < rows; ++k) {
-                    r.states.push_back(Eigen::Map<const Vector>(
-                        x.data() + k * static_cast<Size>(cols), cols));
+                    row = Eigen::Map<const Vector>(x.data() + k * static_cast<Size>(cols), cols);
+                    r.states.push_back(row);
                 }
                 if (!sw.is_none()) {
                     auto b = py::array_t<bool, py::array::c_style | py::array::forcecast>::ensure(sw);
