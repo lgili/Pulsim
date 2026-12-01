@@ -1523,3 +1523,28 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
     after every solve (a common-mode shift moves no capacitor voltage, so no charge),
     and the history terms read only island-internal differences (the island's capacitors
     have both ends on it), so a mode change needs no state change.
+
+## 'auto' on the exact engine (2026-12-01, fix/core-exact-auto-mode)
+
+- F18. A located crossing stands over the LCP (F5 (b) on the LCP). The locator finds a diode
+  crossing only to its signal's band B; the fired diode still carries the residual of that
+  time error. The LCP reads the port at the located instant and routes the residual: it kept
+  Dta ON on the conductance three-phase bridge (+1.99e-4 A at a root 2.5 ns early, B = 8.9e-6 V
+  of v_D = 8.9 mA), or turned the leg partner ON to carry it (six-pulse with an RL load). The
+  next event was then the drift out of the band at -B and the bridge chattered into a law
+  violation (-0.28 A / -1.36 A). Rule (`keep_located_crossing_`): when every diode on which the
+  selection departs from the crossing's mode (pre-event bits, fired diode flipped) is the fired
+  diode or one the selection turns ON, and the settle's test (`zero_band_on_`: the root's state
+  and time error) confirms the crossing's mode at each, the crossing's mode is taken; the
+  projection removes the residual. A selection that turns further diodes OFF is left to the LCP
+  (the boost PFC's bridge pair at the inductor's DCM zero: a tie at zero current whose floating
+  `ac_p` both choices miss trbdf2 by 0.5-1.2 V; taking the crossing there moved it by 1.16 V).
+  Not a regression: f05ae370 and the release branch before its merge (2a6ce5e5) abort the same
+  way (-0.2825 A at 126.37 us); the F-X-7 bridge test that exposed it came from main.
+- F19. Owner (2026-12-01): under `mode_selection='auto'` a decision whose port problem has a
+  gauge island (`refuse_gauge_port_`) is the settle's, counted in `mode_shadow.gauge_settled`
+  (`diagnostics['mode_selection']['gauge_settled']`, `gauge_settled_reason`); an explicit
+  `'lcp'` refuses by name as before. The settle starts from the event's own bits and mask, with the
+  default's guard lent for that decision (the guard is off under 'lcp'; the reviewer found the
+  first version ran the settle unguarded), so the decision is the default path's: every circuit of `test_gauge_islands.py` is bit-identical
+  to `'legacy'`. The full fix (an LCP with the island's potential as an unknown) stays open.

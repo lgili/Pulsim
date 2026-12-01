@@ -6,6 +6,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: the exact engine under `mode_selection='auto'` / `'lcp'` (diode bridges, gauge islands)
+
+- A located diode turn-off fed by an inductor no longer chatters into a
+  `DiodeModeInconsistentError`. The locator finds a crossing only to its signal's
+  band (on the conductance three-phase bridge, B = 8.9e-6 V of v_D = 8.9 mA), so
+  the fired diode still carries a residual (+1.99e-4 A, 2.5 ns before the true
+  zero). The LCP read that residual as a real current and kept the diode ON (or
+  turned its leg partner ON to carry it); the next event came only at -B, and the
+  bridge aborted at -0.28 A (`bridge3_overlap`, 126 us) and -1.36 A (six-pulse
+  with an RL load). The located crossing now stands when the settle's own test
+  (the root's state and time error) confirms it at every diode the selection
+  departs on, and the selection only keeps the fired diode or turns another ON;
+  counted in `diagnostics['mode_selection']['crossings_kept']`. Not a regression
+  of main: the merge-base f05ae370 and the release branch before its merge abort
+  the same way (-0.2825 A at 126.37 us). The six-pulse / single-phase bridges
+  with RL loads agree with trbdf2 at rtol 1e-10 within the reference's own
+  interpolation bound. Today's default (the settle) is not touched.
+- Under `mode_selection='auto'` a decision whose port problem has a gauge island
+  (branch-form diodes with `g_off = 0`) is the settle's instead of a refusal, bit
+  for bit the settle's run on every circuit of `test_gauge_islands.py`; counted
+  in `diagnostics['mode_selection']['gauge_settled']` with
+  `gauge_settled_reason`. An explicit `mode_selection='lcp'` still refuses by
+  name.
+
 ### Changed: the exact engine stores its samples in contiguous buffers
 
 - `engine='exact'` / `'dsed'` kept one heap block per stored sample (and one
