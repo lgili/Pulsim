@@ -25,8 +25,8 @@ form and readout 3.60 V; sample duty 0.499, readout 0.300).
 `simulate(engine='dsed', allow_implicit_segments=True)` retries a run the
 native builder adapter raised on through the Python adapter. That path
 returned the gate sampler's counters but left `res.stats.n_gate_undersampled`
-at 0 and did not warn (a 50 ns pulse sampled at 250 ns: native count 2,
-`res.stats` 0). It now fills `n_gate_events`, `n_gate_undersampled`,
+at 0 and did not warn (`test_dsed_sampled_gate.py`, 50 ns pulses sampled at
+250 ns over 40 periods: native count 19, `res.stats` 0). It now fills `n_gate_events`, `n_gate_undersampled`,
 `gate_pulse_min`, `gate_sample_spacing_max` and warns. The narrow-pulse
 warning of the native path now names the line that called `simulate()` (it
 named a line inside `pulsim/__init__.py`).

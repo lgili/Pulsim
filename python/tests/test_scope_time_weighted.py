@@ -111,3 +111,9 @@ def test_uniform_grid_readings_are_unchanged(scope_mod):
     # without times (a caller that has none) the sample reduction stays
     out = scope_mod._math_eval(scope_mod._math_compile("mean(v)"), {"v": y})
     assert out[0] == float(np.mean(y))
+
+
+def test_rows_at_one_instant_read_their_sample_statistics(scope_mod):
+    # cursors A = B on an event time holding 3 rows: no span to weight by
+    t, y = np.full(3, 1e-3), np.array([0.0, 1.0, 2.0])
+    assert scope_mod._mean_rms(t, y) == (1.0, float(np.sqrt(5.0 / 3.0)))

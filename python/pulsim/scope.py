@@ -217,7 +217,7 @@ def _mean_rms(t: np.ndarray, y: np.ndarray) -> tuple:
     the exact engine, a ``Recorder(stream=...)``) clusters samples at
     events, so there the piecewise-linear waveform is integrated
     (the ``Signal.avg()`` / ``.rms()`` helpers)."""
-    if grid_is_uniform(t):
+    if grid_is_uniform(t) or not float(t[-1] - t[0]) > 0.0:   # no span: one instant
         return float(np.mean(y)), float(np.sqrt(np.mean(y * y)))
     return pl_integral(t, y) / float(t[-1] - t[0]), time_weighted_rms(y, t)
 
