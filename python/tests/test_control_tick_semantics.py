@@ -105,6 +105,25 @@ def test_each_source_ticks_at_its_own_rate_on_trbdf2():
     assert v_mon == pytest.approx(v_alone, abs=0.01)         # was 12.091
 
 
+def test_each_source_ticks_at_its_own_rate_on_the_fixed_engine_queue():
+    """add-unified-event-queue 4.2 / 4.3 on pwl: the 2 kHz loop (a
+    label-time graph) and the 20 kHz monitor (a Python source) are both
+    sources of the kernel's queue. At a common instant the loop's tick
+    runs before the monitor, as when the graph ticked itself: the monitor
+    at k * 500 us already sees the loop's tick k."""
+    b = _buck()
+    lp = _loop(b, "out", "Q", 2e3)
+    seen = []
+    r = _sim(b, 20e-3, closed_loops=[lp], engine="pwl", dt=1e-6,
+             step_observer=lambda t, x: seen.append((t, len(lp.duty_history))),
+             controller_period=50e-6)
+    assert (len(lp.duty_history), len(seen)) == (40, 400)
+    assert list(r.control_tick_counts) == [40, 400]
+    # registration order: the Python source, then the graph's rate group
+    assert list(r.kernel_tick_counts) == [400, 40]
+    assert [n for _t, n in seen[::10]] == list(range(1, 41))
+
+
 @pytest.mark.parametrize("engine", ("pwl", "trbdf2"))
 def test_controller_period_is_honoured_on_both_engines(engine):
     calls = []

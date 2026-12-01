@@ -5307,7 +5307,8 @@ void init_module(py::module_& m) {
            Real tick_origin,
            std::vector<Real> tick_origins,
            std::vector<std::uint64_t> tick_next_ks,
-           std::vector<bool> tick_closed_ends) {
+           std::vector<bool> tick_closed_ends,
+           std::int64_t tick_marks_from) {
             // add-unified-event-queue group 5: Python tick sources, which
             // the kernel's queue schedules (source j calls tick_fns[j]).
             // a graph's queue tick (CxxChainTick) runs in C++, no GIL
@@ -5337,6 +5338,10 @@ void init_module(py::module_& m) {
                         ? tick_next_ks[j]
                         : std::numeric_limits<std::uint64_t>::max(),
                     j < tick_closed_ends.size() && tick_closed_ends[j]});
+            }
+            // queue-driven graph groups (tick_fns from here on) mark before tick_before
+            if (tick_marks_from >= 0) {
+                tick_plan.marks_from = static_cast<std::uint32_t>(tick_marks_from);
             }
             tick_plan.fn = [&tick_fns](std::uint32_t j, const pulsim::events::TickInfo&,
                                        Real t, const Vector& xs) {
@@ -5467,6 +5472,7 @@ void init_module(py::module_& m) {
         py::arg("tick_origins") = std::vector<Real>{},
         py::arg("tick_next_ks") = std::vector<std::uint64_t>{},
         py::arg("tick_closed_ends") = std::vector<bool>{},
+        py::arg("tick_marks_from") = std::int64_t{-1},
         "Run a fixed-dt transient simulation. switch_fn(t) "
         "→ SwitchStateMask; b_extra_fn(t) → Vector adds "
         "to b_constant at each step. `step_observer(t, x)` "

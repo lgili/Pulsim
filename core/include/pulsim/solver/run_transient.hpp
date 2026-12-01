@@ -510,16 +510,24 @@ inline SimulationResult run_transient(
     bool tick_armed = true;
     const StepObserverFn step_observer = !has_ticks ? StepObserverFn{} :
         StepObserverFn([&](Real t, const Vector& xs) {
+            // the queue only reads t: taking before `before` moves nothing
+            const auto due = tick_armed
+                ? tick_queue.take_due(t, tick_tol,
+                                      events::kind_bit(events::Kind::ControlTick))
+                : std::span<const events::TimeEvent>{};
+            auto fire = [&](bool marks) {
+                for (const auto& ev : due) {
+                    if ((ev.source >= ticks->marks_from) != marks) continue;
+                    ++result.control_tick_counts[ev.source];
+                    result.control_tick_jitter_max =
+                        std::max(result.control_tick_jitter_max, t - ev.t);
+                    ticks->fn(ev.source, events::TickInfo{ev.t, ev.ordinal}, t,
+                              xs);
+                }
+            };
+            fire(true);
             if (ticks->before) ticks->before(t, xs);
-            if (tick_armed) for (const auto& ev : tick_queue.take_due(
-                     t, tick_tol,
-                     events::kind_bit(events::Kind::ControlTick))) {
-                ++result.control_tick_counts[ev.source];
-                result.control_tick_jitter_max =
-                    std::max(result.control_tick_jitter_max, t - ev.t);
-                ticks->fn(ev.source, events::TickInfo{ev.t, ev.ordinal}, t,
-                          xs);
-            }
+            fire(false);
             if (step_observer_in) step_observer_in(t, xs);
         });
     result.begin_switch_state_record(
