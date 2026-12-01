@@ -7508,6 +7508,8 @@ void init_module(py::module_& m) {
                 // wall-clock (measured: a background thread ran at
                 // 0.6% of baseline).
                 py::gil_scoped_release release;
+                // a reused cache: no grid hint left by an earlier grid run
+                cache.set_grid_dt(-1.0);
                 res = solver::run_transient_trbdf2(
                     cache, graph, pool, o, switch_fn, b_extra_fn,
                     x0, &st, next_edge_fn, should_continue.value_or(nullptr),

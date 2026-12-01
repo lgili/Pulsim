@@ -458,7 +458,8 @@ TEST_CASE("solve_at grid slots: bit-equal to the one-slot table, bounded "
                                 : 1e-7 + 1e-10 * k;   // a landing: never recurs
         if (on_grid) pairs.emplace(&m == &on, dt);
         else ++offgrid;
-        slots.solve_at(m, dt, b_extra, x, on_grid);
+        slots.set_grid_dt(on_grid ? dt : Real{-1});
+        slots.solve_at_grid(m, dt, b_extra, x);
         one.solve_at(m, dt, b_extra, x1);
         REQUIRE(x.size() == x1.size());
         for (Eigen::Index i = 0; i < x.size(); ++i) REQUIRE(x[i] == x1[i]);
@@ -486,7 +487,8 @@ TEST_CASE("solve_at grid slots: bit-equal to the one-slot table, bounded "
     // resident dt is the new circuit's answer, not the old factor's.
     (void)slots.refactor_parametric(2, 2e-6);   // C: 1 µF -> 2 µF
     (void)one.refactor_parametric(2, 2e-6);
-    slots.solve_at(on, grid[0], b_extra, x, true);
+    slots.set_grid_dt(grid[0]);
+    slots.solve_at_grid(on, grid[0], b_extra, x);
     one.solve_at(on, grid[0], b_extra, x1);
     for (Eigen::Index i = 0; i < x.size(); ++i) REQUIRE(x[i] == x1[i]);
 }

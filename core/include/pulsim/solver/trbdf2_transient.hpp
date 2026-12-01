@@ -834,9 +834,8 @@ inline SimulationResult run_transient_trbdf2(
         sens.start(opts.t_start, x);
     }
     Real nl_seg_dt = Real{-1};
-    // The factor dt of a stage on the step grid (4.4: solve_at's on-grid
-    // hint); -1 = this step is off the grid (or the grid is off).
-    Real dt_grid = Real{-1};
+    // 4.4: a step-grid run sends every stage solve through solve_at_grid
+    const bool grid_on = opts.step_grid_per_octave > 0;
     topology::SwitchStateMask nl_seg_mask(
         static_cast<std::size_t>(graph.num_switches()));
     bool nl_seg_valid = false;
@@ -860,7 +859,7 @@ inline SimulationResult run_transient_trbdf2(
                                Real dt_use, const Vector& b_ex,
                                Vector& out_x) -> bool {
         return step::dispatch_solve(static_cast<bool>(nl_effective),
-            [&] { cache.solve_at(m, dt_use, b_ex, out_x, dt_use == dt_grid); },   // solve-point
+            [&] { if (grid_on) cache.solve_at_grid(m, dt_use, b_ex, out_x); else cache.solve_at(m, dt_use, b_ex, out_x); },   // solve-point
             [&]() -> bool {
         if (!nl_seg_valid || nl_seg_dt != dt_use
             || !(nl_seg_mask == m)) {
@@ -3406,12 +3405,10 @@ inline SimulationResult run_transient_trbdf2(
             }
             // The one grid point (4.3): h_max, h_lo and the end of the
             // run are exempt; a landing below shortens the step off the
-            // grid (dt_grid then misses: solve_at's scratch slot).
-            if (grid_m > 0) h_grid = Real{-1};
-            if (grid_m > 0 && h != t_stop - t) {
-                // never up: a cap may sit below h_lo (chatter floor)
-                if (h < h_max && h > h_lo) h = std::max(step::quantise_down(h, grid_m), h_lo);
-                h_grid = h;   // h_max and h_lo recur as they are
+            // grid (the cache's grid dt then misses: solve_at's scratch slot).
+            if (grid_m > 0) {   // out of line: the default path pays one test
+                h_grid = step::grid_step(h, h_max, h_lo, t_stop - t, grid_m);
+                if (h_grid > Real{0}) h = h_grid;
             }
             // The step the controller and the caps chose; a landing below
             // shortens it (see the conditioning floor at stage 1).
@@ -3593,8 +3590,11 @@ inline SimulationResult run_transient_trbdf2(
             // ---- stage 1: TR over γh (or SDIRK stage 1, BE over γ_s h) ----
             const step::StageSpec stage0 = step::TrBdf2::stage(h, 0);
             hg = stage0.factor_dt;   // gamma * h
-            if (grid_m > 0) {   // off: dt_grid stays -1
-                dt_grid = h == h_grid ? hg : Real{-1};
+            if (grid_m > 0) {   // off: the cache's grid dt stays -1
+                // 4.4: the on-grid hint is cache state set here, once per
+                // step, so the solve lambda and solve_at keep their old code.
+                const Real dt_grid = h == h_grid ? hg : Real{-1};
+                cache.set_grid_dt(dt_grid);
                 if (dt_grid < Real{0}) ++st.n_offgrid_steps;
             }
             sdirk = (sdirk_left > 0 && restart_ok()) || reinit_step

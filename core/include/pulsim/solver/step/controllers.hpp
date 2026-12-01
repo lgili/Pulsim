@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "pulsim/events/step_hooks.hpp"   // PULSIM_HOOKS_NOINLINE
 #include "pulsim/numeric/types.hpp"
 
 namespace pulsim::step {
@@ -74,6 +75,17 @@ struct FixedClock {
     int j = 8 - stride;
     while (kLevel[j] > f) j -= stride;   // kLevel[0] = 0.5 <= f ends it
     return std::ldexp(kLevel[j], e);
+}
+
+/// The step-grid point for the step `h` (4.3): `quantise_down` when
+/// h_lo < h < h_max (never below h_lo: a cap may sit below the chatter
+/// floor), h itself at h_max or h_lo (they recur as they are), and -1 (off
+/// the grid) when `h == to_end` (the end of the run is exempt).
+PULSIM_HOOKS_NOINLINE inline Real grid_step(Real h, Real h_max, Real h_lo,
+                                            Real to_end, int m) noexcept {
+    if (h == to_end) return Real{-1};
+    if (h < h_max && h > h_lo) h = std::max(quantise_down(h, m), h_lo);
+    return h;
 }
 
 /// The TR-BDF2 engine's step memory (moved from trbdf2_transient.hpp).
