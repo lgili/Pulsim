@@ -447,13 +447,14 @@ while applying it.
   local build, not committed); oracle: `engine='trbdf2'`, rtol 1e-8 / 1e-9, atol 1e-12.
 - **IGBT cut** (test_release_findings_a: 100 A in 1 mH, gate 15 -> 0 V from 1.02 ns, dt 1 ns,
   FWD on). Energy 5 J. Columns: cut-set record / FWD (PWL, loss port, `E_cond_electrical`) /
-  IGBT (Newton, no port: rows of `p(QL)` see 1e-6 J) / unbooked.
+  IGBT (Newton, no port: rows of `p(QL)` see 1e-6 J) / unbooked (5 J minus the rest: inferred,
+  not measured). The corners-landed rows are from the local build (not re-runnable).
 
   | fall | run | record | FWD | IGBT | unbooked |
   |---|---|---|---|---|---|
   | 1 ps | pwl, corners excluded (now) | 5.000 | 0 | — | 0 |
   | 1 ps | pwl, corners landed | 2.991 | 1.510 | — | 0.499 |
-  | 1 ps | trbdf2 rtol 1e-8 (1e-6 agrees to 1e-4) | 0 | 4.935 | 0.065 | 0 |
+  | 1 ps | trbdf2 rtol 1e-8 (1e-6: FWD 1.7e-4, IGBT 9e-4 rel.) | 0 | 4.935 | 0.065 | 0 |
   | 100 ps | pwl, corners excluded (now) | 5.000 | 0 | — | 0 |
   | 100 ps | pwl, corners landed | 0.005 | 0.275 | — | 4.72 |
   | 100 ps | trbdf2 rtol 1e-8 | 0 | 2.143 | 2.857 | 0 |
@@ -464,8 +465,11 @@ while applying it.
 - **Mechanism.** Where the Newton law carries the ramp's fast mode, the corner is landed but
   the ramp's piece is ONE stiff piece: `restart_substeps` = 0 (126 on the linear run). The
   ramp-piece rule (`rs_sub`, the probe's frozen reading: `is_cap` and `diodes_only_at`) and the
-  after-end decay rule (`!nl`) read linear capacitors with only PWL diodes at their nodes; the
-  IGBT's fast mode (the inductor cut through its law at a node with no capacitor) is neither. So the
+  after-end decay rule (`!cut && !nl`, `nl`: the dominant state is a nonlinear capacitor) read
+  linear capacitors with only PWL diodes at their nodes; the IGBT's fast mode (the inductor cut
+  through its law at a node with no capacitor) is neither (the decay rule fails on `!cut`). The
+  third sub-step trigger, `substep_judge` (a PWL diode flipping on -> off in stage 2 with a stiff
+  mode), is not gated on Newton but does not apply here (the FWD and D turn on). So the
   piece misplaces the energy: the record is 2.99 J where the truth has none, the FWD 1.51 J of
   4.93 J. A loss port that books the IGBT's piece energy exactly would close the SUM (record +
   FWD + IGBT = 5 J, which the exclusion already gives: the record, cause QL) but each device

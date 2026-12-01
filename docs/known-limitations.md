@@ -214,12 +214,14 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   an IGBT cutting 100 A in 1 mH with a 1 ps gate fall would book a 2.99 J
   cut-set record, 1.51 J in its free-wheeling diode and 0.5 J nowhere (the
   IGBT's own share), where a tight variable-step run puts 4.93 J in the
-  diode, 0.07 J in the IGBT and no record; a ramp into a diode and a
-  saturable inductor or nonlinear capacitor would lose its conduction
-  energy (−100 % at τ = dt/1000). Without corners the ramp stays a jump:
-  the cut set's record holds the 5 J, and a ramp into a diode-capacitor
-  books the ideal edge's ½CV² as a `capacitor_loop` record (50× the true
-  conduction energy at τ = dt/1000, tr = 0.1·dt).
+  diode, 0.07 J in the IGBT and no record; a ramp through a diode into a
+  nonlinear capacitor, or into a capacitor with a saturable inductor at
+  its node, would lose its conduction energy (−100 % at τ = dt/1000).
+  Without corners the ramp stays a jump: the cut set's record holds the
+  5 J, and a ramp into such a diode-capacitor books the ideal edge's
+  energy as a `capacitor_loop` record (50–76× the true conduction energy
+  at τ = dt/1000, tr = 0.1·dt; ½CV² for a linear C), its sample at a ramp
+  end on the grid 3.4–5.2 V off (τ = dt/30, tr = 0.1·dt).
   At a located turn-off under the rule, a diode left at a tie (|v_D| at
   the 1e-14 V level) can still add or remove one restart cut. On the
   single-phase bridge both outcomes agree to 2.3e-11 V (`n_restart_cuts`
