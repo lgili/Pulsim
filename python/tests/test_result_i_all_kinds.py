@@ -446,6 +446,9 @@ def test_newton_branch_form_probe_rows_keep_kcl():
     h = np.diff(np.asarray(r.times))
     tiny = h <= 2e-3 * 1e-6
     assert tiny.sum() > 10 and h.min() < 1e-14   # the probe rows are there
+    # every solve went through Newton: the linear refinement never ran
+    st = r._trbdf2_stats   # the engine's stats dict (RunStats does not carry these keys)
+    assert st["n_probe_refine_applied"] == 0 and st["n_probe_refine_rejected"] == 0
     i = {n: np.asarray(r.i(n), float)[1:] for n in ("L", "RL", "S", "G1", "F1", "IP")}
     pk = max(float(np.max(np.abs(v))) for v in i.values())
     ko = i["L"] - i["RL"] - i["S"] + i["G1"] + i["F1"] + i["IP"]

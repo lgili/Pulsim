@@ -16,7 +16,7 @@ rounding (at most 64 eps) as it is; `stats['n_probe_refine_applied']` /
 take a slightly different step sequence than with the unconditional step.
 `TrBdf2Options::refine_probe_solves` (C++; low-level `run_transient_trbdf2`
 keyword; default off) applies the same refinement to every linear run: on the
-trbdf2 identity set it moves 53 of 380 cells (22 circuits; largest output
+trbdf2 identity set it moves 52 to 72 of 380 cells (about 22 circuits; largest output
 change 5.7e-4 V on `active_clamp_forward`; against the exact engine 8
 observables move farther, by at most 1.2 %, and 1 closer: a perturbation of
 the switching sequence, not an accuracy gain the waveforms can show; it fixes

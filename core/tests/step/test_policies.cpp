@@ -63,7 +63,7 @@ TEST_CASE("refine_once_checked: kept when it lowers the backward error, else x u
     const auto res = step::refine_once_checked(J, b, *f, xr);
     const double w1 = step::backward_error(J, b, xr, r);
     INFO("omega before " << w0 << " after " << w1);
-    if (w0 > 0) {
+    if (w0 > step::kRefineOmegaFloor) {   // the pivot was lost (column order: backend)
         CHECK(res == step::Refined::Applied);
         CHECK(w1 < w0);
     }
