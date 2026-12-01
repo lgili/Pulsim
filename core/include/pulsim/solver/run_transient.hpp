@@ -1844,6 +1844,11 @@ inline SimulationResult run_transient(
     // counts as a tie (its island is then held: the run as before).
     const Real piece_min = [&]() PULSIM_STEP_DRIVER -> Real {
         using K = pwl::DevicePool::StoredKind;
+        // no capacitor between two non-ground nodes: no floating island (and no allocation:
+        // test_zero_alloc counts this run's one-off news)
+        bool cand = false;
+        for (const auto& e : history.entries()) cand = cand || (e.kind == K::Capacitor && e.from >= 0 && e.to >= 0);
+        if (!cand) return Real{0};
         const Index nn = graph.num_nodes();
         std::vector<Index> up(static_cast<Size>(nn) + 1);   // union-find, slot nn = ground
         for (Index v = 0; v <= nn; ++v) up[static_cast<Size>(v)] = v;
@@ -1854,7 +1859,6 @@ inline SimulationResult run_transient(
         };
         struct Link { Index a, b; Real g; };
         std::vector<Link> weak;
-        bool any_cap = false;
         for (Index bi = 0; bi < graph.num_branches(); ++bi) {
             const auto& br = graph.branch(bi);
             const K k = pool.is_registered(bi) ? pool.kind_of(bi) : K::VoltageSource;
@@ -1864,11 +1868,9 @@ inline SimulationResult run_transient(
             } else if (k == K::Switch) {
                 weak.push_back({br.from, br.to, pool.switch_g_off(bi)});
             } else {
-                any_cap = any_cap || k == K::Capacitor;
                 up[static_cast<Size>(find(br.from))] = find(br.to);
             }
         }
-        if (!any_cap) return Real{0};
         for (const auto& d : diodes.entries()) weak.push_back({d.from, d.to, d.g_off});
         const Index g0 = find(nn);
         // the floating islands' largest capacitor
