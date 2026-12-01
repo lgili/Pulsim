@@ -110,6 +110,8 @@ counters:
   # 3 fewer locator trials (three-phase, +1 unexplained). The three-phase hits are its 63
   # restart_substeps (main a866497e / 1a641cfe), each reusing the cached factor.
   # Kept re-takes (restart_monotone_pieces): 1 of 19, 9 of 9, 8 of 17.
+  # Bridge event_hits 282 -> 283 refrozen the same day (owner): it rises with the re-takes
+  # (one more cached-factor reuse), a hit, not a refactor.
   buck_dcm:
     pwl:
       event_builds: 4
@@ -350,7 +352,9 @@ counters:
   diode_bridge_rectifier:
     pwl:
       event_builds: 3
-      event_hits: 282
+      # 282 -> 283: rises with the restart re-takes (a cache hit, not a refactor),
+      # refrozen 2026-12-01 (owner decision), see the block at buck_dcm
+      event_hits: 283
       # was 56 (no split); split cost, see the block at buck_dcm; 151 -> 160: the
       # restart re-takes (9 stage2_retries), refrozen 2026-12-01, see the block at buck_dcm
       event_refactors: 160

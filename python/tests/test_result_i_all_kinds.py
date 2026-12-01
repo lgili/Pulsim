@@ -356,18 +356,7 @@ def test_linear_and_pwl_kinds_read_the_kernel_law_and_satisfy_kcl(engine):
     tol = 1e-9 * pk
     assert np.max(np.abs(i["R1"] - i["D"] + i["I1"] - i["Y1"])) < tol          # node a
     assert np.max(np.abs(i["D"] - i["L"])) < tol                               # node k
-    # node o under trbdf2 with the branch-form switch (the release default form): the
-    # sample right after an edge / a source corner is a probe step of 1e-12 s (2e-15 s
-    # at a corner inside it); its solve keeps KCL only to the rounding of the inductor
-    # companion's term, eps·(L/h)·|i_L| at that row (h = the row's own step; the scale of
-    # the inductor row's round-off carried into node o's row, empirical, not proven), measured
-    # 5-30 % of it (3.4e-6 A = 5 % at h = 2e-15 s; 4.1e-8 A = 30 % at h = 1.1e-12 s). docs/known-limitations.md, branch-form
-    # switch on trbdf2. Every other row keeps the 1e-9-of-peak bound (max with it).
-    tol_o = tol
-    if engine == "trbdf2":
-        h = np.diff(np.asarray(r.times, float))   # row k's step, aligned with the [1:] rows
-        tol_o = np.maximum(tol, np.finfo(float).eps * (1e-3 / h) * np.abs(i["L"]))
-    assert np.all(np.abs(i["L"] - i["RL"] - i["S"] + i["G1"] + i["F1"] + i["IP"]) < tol_o)  # node o
+    assert np.max(np.abs(i["L"] - i["RL"] - i["S"] + i["G1"] + i["F1"] + i["IP"])) < tol  # node o
     assert np.max(np.abs(i["S"] - i["Rs"])) < tol                              # node s
 
 
