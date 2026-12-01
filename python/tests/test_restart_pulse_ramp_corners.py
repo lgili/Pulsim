@@ -78,7 +78,6 @@ def test_a_pulse_ramp_into_a_diode_capacitor_books_its_conduction(k, trf, t0):
     m = t > t0
     vt, e_true = _truth(g, tr, t0, t[m])
     e = r.device_energy("D")["E_cond_electrical"]
-    tau, s = C / g, V / tr
     assert not [x for x in r.reinit_records if x.t >= t0]   # no impulse: the conduction is resolved
     # was -41 % .. -74 % before the corners were events, -2.6 % with the ramp piece in one
     assert abs(e - e_true) <= C3 * (np.log(V / 1e-8) / N_PIECES) ** 2 * e_true, (e, e_true)
