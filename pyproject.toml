@@ -165,10 +165,6 @@ testpaths = ["python/tests"]
 python_files = ["test_*.py"]
 python_functions = ["test_*"]
 addopts = "-v --tb=short"
-# A plain .mean() / .std() of a non-uniform Signal is an error in the suite
-# (add-probes-and-recorders 9.2). The class path is resolved after
-# python/tests/conftest.py imports pulsim (its realpath check keeps one copy).
-filterwarnings = ["error::pulsim._signal.GridWarning"]
 markers = [
     "doc_snippets: executes the python blocks of the user-facing docs (python/tests/test_doc_snippets.py)",
     "examples: runs every example script / audited notebook and checks its stated numbers; slow, needs PULSIM_RUN_EXAMPLES=1 (python/tests/test_examples_claims.py)",

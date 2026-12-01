@@ -96,8 +96,8 @@ def test_numpy_use_is_unaffected():
 
 
 def test_the_suite_runs_with_grid_warning_as_an_error():
-    """9.2: pyproject's filterwarnings makes a plain mean of an adaptive trace fail the
-    test that takes it; without the ini line these calls only warn."""
+    """9.2: conftest's _grid_warning_is_an_error makes a plain mean of an adaptive trace
+    fail the test that takes it; without that fixture these calls only warn."""
     b, fn = _buck()
     v = p.simulate(b, t_end=2e-4, engine="trbdf2", switch_fn=fn).v("vout")
     assert type(v) is Signal

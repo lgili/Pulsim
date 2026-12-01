@@ -5,6 +5,7 @@ import hashlib
 import importlib
 import os
 import sys
+import warnings
 
 import pytest
 
@@ -83,11 +84,11 @@ def _reload_pulsim_if_needed(
     if "pulsim" in sys.modules:
         mod = sys.modules["pulsim"]
         # realpath: build/python/pulsim is a symlink to python/pulsim, and a
-        # pulsim imported early (by a ini filterwarnings that names a pulsim
+        # pulsim imported early (by a -W or ini filterwarnings naming a pulsim
         # class) through python/ must not be re-imported: two copies of the
         # package wrap CircuitBuilder methods twice (DECISIONS 31)
         mod_file = os.path.realpath(getattr(mod, "__file__", ""))
-        source_pkg_path = os.path.join(source_python_path, "pulsim")
+        source_pkg_path = os.path.realpath(os.path.join(source_python_path, "pulsim"))
         build_pkg_path = os.path.realpath(os.path.join(build_path, "pulsim"))
         is_build_mod = _is_within(mod_file, build_pkg_path)
         is_source_mod = _is_within(mod_file, source_pkg_path)
@@ -159,3 +160,14 @@ def _source_tree_after_installed_pulsim():
     # or package; a process-backend worker must not see it first
     if not _is_within(sys.modules["pulsim"].__file__, _source_python_path):
         _demote_path(_source_python_path)
+
+
+@pytest.fixture(autouse=True)
+def _grid_warning_is_an_error():
+    # add-probes-and-recorders 9.2: a plain .mean() / .std() of a non-uniform
+    # Signal fails the test (time average: .avg() / .rms(); a deliberate sample
+    # statistic: np.asarray(sig)). A fixture, not ini filterwarnings: an ini
+    # category is imported before this conftest sets the path (a stale or
+    # absent pulsim then stops pytest), and filterwarnings marks such as
+    # ignore::UserWarning would outrank it; this runs after the marks.
+    warnings.filterwarnings("error", category=sys.modules["pulsim"].GridWarning)

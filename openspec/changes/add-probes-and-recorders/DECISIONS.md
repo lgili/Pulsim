@@ -1085,8 +1085,21 @@ ripple mean / RMS, duty as a fraction of samples) are sample statistics of
 whatever grid is streamed into the ring buffer: a defect candidate on a
 variable-step stream, not a `Signal` path, left for its own change.
 
-`filterwarnings = ["error::pulsim._signal.GridWarning"]` is in
-`pyproject.toml`; `test_signal.py::test_the_suite_runs_with_grid_warning_as_an_error`
-fails if it is removed (checked). The example scripts that take means were
+The filter is an autouse fixture in `python/tests/conftest.py`
+(`_grid_warning_is_an_error`), not ini `filterwarnings` (the reviewer
+refuted the ini form): an ini category is imported before the conftest sets
+the path, so a checkout run without `PYTHONPATH` stopped at startup on the
+stale site-packages pulsim (no `pulsim._signal`) instead of reaching the
+conftest's own redirect / stale-install check; and `filterwarnings` marks
+are applied after the ini filters, so `ignore::UserWarning` on two tests
+(`GridWarning` is a `UserWarning`) would have hidden a plain mean there.
+The fixture runs after the marks (a planted `np.mean` under that mark
+fails) and imports nothing early. Tests that silence warnings with
+`warnings.catch_warnings()` + `simplefilter("ignore")` inside their body
+still hide it: the reviewer's AST scan found no mean / std inside such a
+block (helpers they call are not covered by that scan).
+`test_signal.py::test_the_suite_runs_with_grid_warning_as_an_error` fails
+without the fixture (checked). Full suite with the fixture: 8175 passed, 0 failed; `-m reference` 415
+passed. The example scripts that take means were
 run under the same filter (CI runs them in subprocesses, outside pytest's
 filters): see 4.4.
