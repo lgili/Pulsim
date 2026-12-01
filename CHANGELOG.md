@@ -29,8 +29,10 @@ adapter, silently. That re-ran a `switch_fn` mask of the wrong width the native
 adapter had refused, and a run whose `switch_fn` raised once; the result held the
 reduced states only, so `res.v("o")` raised `IndexError` (one switch RC: native
 refusal "switch_fn returned a SwitchStateMask of width 2", fallback returned 206
-samples). After: the native error propagates unchanged (same type, same message),
-on every integrator. No valid circuit used that path: over the full test suite,
+samples). Also before: such an error of a run with control ticks became an
+`UnsupportedError('step_observer')` saying the native adapter rejected the
+circuit, on any integrator. After: the native error propagates unchanged (same
+type, same message), on every integrator. No valid circuit used that path: over the full test suite,
 `-m reference` and `reference_status.py` it was reached twice, by a NaN `b_extra_fn` on `bdf2` (which then failed again) and by
 a gate that raised once. An extension built without the native builder adapter is
 refused by name instead of falling back. The earlier unreleased entry that filled
