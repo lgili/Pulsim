@@ -555,3 +555,77 @@ TEST_CASE("Roundoff acceptance: a fixed point at the rounding propagated to a "
         REQUIRE_FALSE(ro.accepted);
     }
 }
+
+TEST_CASE("A Newton failure reported as a status carries the thrown text",
+          "[v2][newton][roundoff][status]") {
+    // refactor-unified-transient-stepper 6.3 (DECISIONS 41): with a
+    // NewtonFailure given, the solver returns instead of throwing; the
+    // message it formats later is the thrown what() byte for byte, and the
+    // iterate left in x is the same. Every kind and both round-off notes.
+    Graph g;
+    g.add_node("n0");
+    g.add_branch(0, g.ground(), BranchKind::Source);
+    g.add_branch(0, g.ground(), BranchKind::PassiveLinear);
+    DevicePool pool;
+    pool.add_voltage_source(0, {.V = 1e9});
+    pool.add_resistor(1, {.G = 1.0});
+    PwlStateSpaceCache cache(g, pool);
+    cache.build();
+    const auto& seg = cache.lookup(SwitchStateMask(0));
+    const Vector zero = Vector::Zero(seg.state_size);
+    std::vector<long> s;
+    for (int k = 0; k < 40; ++k) {
+        s.push_back(std::lround(65536.0 * std::pow(0.7, k)) + 1);
+    }
+    const Path slow(s);
+    const Grow grow;
+    const Cycle cycle;
+    const auto nan_refresh = [](const Vector&, sparse::Matrix& J, Vector& f,
+                                const Graph&, const DevicePool&) {
+        J.setZero();
+        f.setZero();
+        f[0] = std::numeric_limits<Real>::quiet_NaN();
+        return 0.0;
+    };
+    Vector x_nan = x_start(seg);
+    x_nan[0] = std::numeric_limits<Real>::quiet_NaN();
+    const auto same = [&](const NonlinearRefreshFn& rf, const Vector& x0, Size iters,
+                          bool ro_on, NewtonFailure::Kind kind, const char* part) {
+        NewtonRoundoffAcceptance ro_a, ro_b;
+        ro_a.enabled = ro_b.enabled = ro_on;
+        Vector xa = x0, xb = x0;
+        std::string thrown;
+        try {
+            solve_with_newton_in_place(seg, rf, g, pool, xa, zero, iters, 1e-9,
+                                       1e-9, false, false, nullptr, &ro_a);
+        } catch (const std::runtime_error& e) {
+            thrown = e.what();
+        }
+        NewtonFailure nf;
+        REQUIRE_NOTHROW(solve_with_newton_in_place(seg, rf, g, pool, xb, zero,
+                                                   iters, 1e-9, 1e-9, false, false,
+                                                   nullptr, &ro_b, &nf));
+        INFO(thrown);
+        REQUIRE(nf.kind == kind);
+        REQUIRE(thrown.find(part) != std::string::npos);
+        REQUIRE(nf.message(g, pool) == thrown);
+        REQUIRE(((xa.array() == xb.array()) || (xa.array().isNaN() && xb.array().isNaN())).all());
+    };
+    using K = NewtonFailure::Kind;
+    same(slow, x_start(seg), 20, true, K::NotConverged, "still contracting");
+    same(grow, x_start(seg), 12, true, K::NotConverged, "growing");
+    same(slow, x_start(seg), 3, true, K::NotConverged, "too few for two windows");
+    same(slow, x_start(seg), 20, false, K::NotConverged, "came from TR-BDF2 or 'auto').");
+    same(cycle, x_start(seg), 40, false, K::NotConverged, "failed to converge after 40");
+    same(slow, x_nan, 20, true, K::NonFiniteState, "non-finite state vector at iter 0");
+    same(nan_refresh, x_start(seg), 20, true, K::NonFiniteResidual, "non-finite residual at iter 0");
+    // a converged solve leaves the status cleared
+    NewtonFailure nf;
+    nf.kind = K::NotConverged;
+    Vector x = x_start(seg);
+    const auto none = [](const Vector&, sparse::Matrix& J, Vector& f, const Graph&,
+                         const DevicePool&) { J.setZero(); f.setZero(); return 0.0; };
+    solve_with_newton_in_place(seg, none, g, pool, x, zero, 20, 1e-9, 1e-9, false,
+                               false, nullptr, nullptr, &nf);
+    REQUIRE_FALSE(nf);
+}
