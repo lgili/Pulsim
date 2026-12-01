@@ -65,6 +65,8 @@
 #include "pulsim/solver/result.hpp"
 #include "pulsim/dsed/time_eps.hpp"
 #include "pulsim/events/mode_selector.hpp"
+#include "pulsim/events/sampled_gate.hpp"
+#include "pulsim/events/step_hooks.hpp"
 #include "pulsim/sources/native_pwm_switch_fn.hpp"
 #include "pulsim/sources/switch_schedule.hpp"
 #include "pulsim/topology/switch_state.hpp"
@@ -203,90 +205,150 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// Gate-edge search for a switch_fn with no `next_edge_after`.
+// Gate sampling for a switch_fn with no `next_edge_after`
+// (add-unified-event-queue 3.3: the variable-step engine's SampledGate).
 //
-// The schedulers fall back to landing every dt_max/10 (the "poll") when
-// the switch_fn cannot name its next edge, and used to take whatever
-// mask they found there: every gate edge moved onto the poll grid. At
-// the default dt_max = 1e-5 that is a 1 us grid, which deleted a 100 ns
-// dead time outright (a synchronous buck's body diodes never conducted)
-// and quantised the duty (D = 0.25 at 100 kHz ran as 0.30: 14.28 V
-// against 11.49 V).
+// The schedulers land every dt_max/10 (the "poll") when the switch_fn
+// cannot name its next edge. Each poll window is handed to
+// events::SampledGate::locate, TR-BDF2's opaque-gate sampler: kGateSamples
+// samples over the window (h/4 apart, or half the gate's recent narrowest
+// pulse once that is known, plus a golden-ratio walking sample), and the
+// first sub-interval whose end differs is bisected; the located instant
+// already carries the new mask. Before 3.3 the exact engine had its own
+// search that read only the window end, so a pulse that began and ended
+// inside one window was never seen; it is now seen when a sample hits it
+// (always when it is wider than the sample spacing), and a seen pulse
+// narrower than the spacing its bit was sampled at counts in
+// `n_undersampled` (task 3.4; the dispatch warns).
 //
-// The search below samples the mask at the end of the poll window and,
-// when it changed, bisects (mask evaluations only, no solves) down to
-// the time resolution of `time_margin`, returning the first instant
-// that already carries the new mask. A pulse that begins AND ends
-// inside one poll window is still invisible to it; the dispatch warns
-// about that.
+// The window end is read just past it (advance_past), where the scheduler
+// samples after landing: that read is reused as the next window's start
+// mask, and a `(t % T) < D * T` switch_fn reads the wrong side of k * T
+// when called AT k * T. A bit mask (SwitchStateMask) is learned per bit
+// (pulse widths, periodic toggles); any other mask type (a user system's
+// Python object, run_user_lti) is sampled through one indicator bit, "differs
+// from the window's start mask", with learning off.
 // ---------------------------------------------------------------------------
 template <class MaskFn>
-class EdgeSearch {
+class GateSampler {
+    using SSM = pulsim::topology::SwitchStateMask;
+    static constexpr bool kBits = std::is_same_v<MaskFn, SSM>;
+
+    struct State {
+        pulsim::Size n_undersampled = 0;
+        std::optional<pulsim::events::SampledGate> gate;
+        std::optional<MaskFn> last;   // the read just past last_hi
+        Real last_hi = Real{0};
+        bool valid = false;           // [from, edge): first change at edge
+        Real from = Real{0};
+        Real edge = Real{0};
+    };
+
 public:
-    void set_poll(Real poll) noexcept { poll_ = poll; }
+    /// `span`: the run's length (the sampler's glitch floor is 1e-9 of it).
+    void set_poll(Real poll, Real span = Real{0}) noexcept { poll_ = poll; span_ = span; }
+    /// Whether a window was sampled (a gate with no edge oracle ran).
+    [[nodiscard]] bool sampled() const noexcept { return st_->gate.has_value(); }
+    [[nodiscard]] pulsim::Size n_undersampled() const noexcept { return st_->n_undersampled; }
+    [[nodiscard]] Real pulse_min() const noexcept {
+        return st_->gate ? st_->gate->gate_pulse_min() : std::numeric_limits<Real>::infinity();
+    }
+    [[nodiscard]] Real spacing_max() const noexcept {
+        return st_->gate ? st_->gate->gate_spacing_max() : Real{0};
+    }
 
     template <class Eval>
     [[nodiscard]] Real next_edge(Real t, Eval&& eval) const {
         if (!(poll_ > Real{0})) {
             return std::numeric_limits<Real>::infinity();
         }
+        State& s = *st_;
         // The mask is a function of t: the first change after any
-        // t' in [from_, edge_) is still edge_.
-        if (valid_ && t >= from_ && t < edge_) return edge_;
-        // The scheduler sampled the mask just past its last event;
-        // match it so an edge-inclusive-left switch_fn is not seen
-        // as changing again at t itself.
-        // The window end is probed where the scheduler samples after
-        // landing, advance_past(hi): landing there next (the usual
-        // case), that probe IS m0, one Python call per window less.
-        // (Probing AT hi instead broke the common `(t % T) < D * T`
-        // switch_fn, whose fmod reads the wrong side at k * T.)
-        const MaskFn m0 = (last_ && t == last_hi_)
-            ? *last_ : eval(pulsim::dsed::advance_past(t));
-        Real lo = t;
-        Real hi = t + poll_;
-        last_hi_ = hi;
-        last_ = eval(pulsim::dsed::advance_past(hi));
-        // No change in the window: the plain poll boundary, uncached,
-        // exactly as before the search existed (a constant switch_fn,
-        // e.g. the default all-closed mask, keeps its step grid).
-        if (*last_ == m0) return hi;
-        // An edge ON the poll boundary (a PWM whose edges sit on the
-        // poll grid) costs one evaluation instead of ~50: the search
-        // made the 100 kHz buck of test_dsed_without_scipy 3.5x
-        // slower (19 -> 68 ms) without it.
-        if (!(eval(hi - pulsim::dsed::time_margin(hi)) == m0)) {
-            for (int it = 0; it < 200; ++it) {
-                if (hi - lo <= pulsim::dsed::time_margin(hi)) break;
-                const Real mid = lo + Real{0.5} * (hi - lo);
-                if (!(mid > lo && mid < hi)) break;
-                if (eval(mid) == m0) {
-                    lo = mid;
-                } else {
-                    hi = mid;
-                }
-            }
-        }
-        from_ = t;
-        edge_ = hi;
-        valid_ = true;
-        return hi;
+        // t' in [from, edge) is still edge.
+        if (s.valid && t >= s.from && t < s.edge) return s.edge;
+        return locate_(t, std::function<MaskFn(Real)>(std::forward<Eval>(eval)));
     }
 
 private:
+    // Out of line: only a gate without an edge oracle gets here.
+    PULSIM_HOOKS_NOINLINE Real locate_(Real t, const std::function<MaskFn(Real)>& eval) const {
+        State& s = *st_;
+        const MaskFn m0 = (s.last && t == s.last_hi) ? *s.last
+                                                     : eval(pulsim::dsed::advance_past(t));
+        if (!s.gate) {
+            // h_min: the bisection's stop and 1/16 of the glitch floor; the
+            // engine's own time margin at t = 0 (time_eps.hpp).
+            pulsim::Size n = 1;
+            if constexpr (kBits) n = static_cast<pulsim::Size>(m0.size());
+            SSM first(n);
+            if constexpr (kBits) first = m0;
+            s.gate.emplace(n, SSM(n), first, Real{1e-15}, poll_,
+                           span_ > Real{0} ? span_ : poll_, kBits, s.n_undersampled);
+        }
+        auto& g = *s.gate;
+        SSM now(1);
+        Real h = poll_;
+        if constexpr (kBits) {
+            now = m0;
+            // The learned cap (kCapPulses x the recent narrowest pulse, 2 x the
+            // run's narrowest on a quiet bit) bounds the window as it bounds a
+            // TR-BDF2 step (DECISIONS 16); it also sets the window's sample spacing.
+            // shortcut: floored at poll/1000 so a glitch-width pulse cannot stall
+            // the run; a narrower pulse is then only seen by chance (and counted).
+            h = std::min(h, std::max(g.pulse_cap(t), poll_ * Real{1e-3}));
+        }
+        const Real hi_w = t + h;
+        std::optional<MaskFn> post;   // the last read that differed from m0
+        const auto probe = [&](Real tau) -> SSM {
+            const bool at_end = tau >= hi_w;
+            MaskFn m = eval(at_end ? pulsim::dsed::advance_past(hi_w) : tau);
+            const bool same = (m == m0);
+            if (at_end) { s.last = m; s.last_hi = hi_w; }
+            if (!same) post = m;
+            if constexpr (kBits) {
+                return m;
+            } else {
+                SSM ind(1);
+                ind.set(0, !same);
+                return ind;
+            }
+        };
+        Real hi = hi_w;
+        if (!g.locate(probe, now, t, h, hi)) {
+            // No change in the window: the plain poll boundary, uncached.
+            s.valid = false;
+            return hi_w;
+        }
+        if constexpr (kBits) {
+            if (post) g.learn_toggles(*post, hi);
+        }
+        s.from = t;
+        s.edge = hi;
+        s.valid = true;
+        return hi;
+    }
+
     Real poll_ = Real{0};
-    mutable std::optional<MaskFn> last_;
-    mutable Real last_hi_ = Real{0};
-    mutable bool valid_ = false;
-    mutable Real from_ = Real{0};
-    mutable Real edge_ = Real{0};
+    Real span_ = Real{0};
+    // Shared, so the scheduler's moved copy and the binding read one record.
+    std::shared_ptr<State> st_ = std::make_shared<State>();
 };
+
+/// A sampled gate's counters into a native result dict (task 3.4); nothing
+/// when the gate has an edge oracle (the sampler never ran).
+template <class Sampler>
+void gate_sampler_stats(const Sampler& g, py::dict& d) {
+    if (!g.sampled()) return;
+    d["n_gate_undersampled"] = g.n_undersampled();
+    d["gate_pulse_min"] = g.pulse_min();
+    d["gate_sample_spacing_max"] = g.spacing_max();
+}
 
 // ---------------------------------------------------------------------------
 // PySwitchFn: adapter that holds a Python `switch_fn` callable and an
 // optional `next_edge_after(t)` method. Returns PyMask from operator().
 // Without `next_edge_after`, edges are bisected inside each poll
-// window once `set_poll` was called (see EdgeSearch).
+// window once `set_poll` was called (see GateSampler).
 // ---------------------------------------------------------------------------
 class PySwitchFn {
 public:
@@ -310,10 +372,10 @@ public:
             t, [this](Real tau) { return (*this)(tau); });
     }
 
-    void set_poll(Real poll) noexcept { search_.set_poll(poll); }
+    void set_poll(Real poll, Real span = Real{0}) noexcept { search_.set_poll(poll, span); }
 
     /// Whether next_edge_after names real edges (the selector's probe
-    /// horizon); the EdgeSearch fallback returns poll boundaries.
+    /// horizon); the GateSampler fallback returns poll boundaries.
     [[nodiscard]] bool has_edge_oracle() const noexcept { return has_nea_; }
     [[nodiscard]] bool inf_means_no_edge() const noexcept { return false; }   // a Python gate keeps the poll
 
@@ -321,7 +383,7 @@ private:
     py::object fn_;
     py::object nea_attr_;
     bool has_nea_ = false;
-    EdgeSearch<PyMask> search_;
+    GateSampler<PyMask> search_;
 };
 
 /// The poll window the schedulers use for a switch_fn without an edge
@@ -967,7 +1029,7 @@ void init_module(py::module_& m) {
            std::size_t store_every) {
             PySystem sys(std::move(system_obj));
             PySwitchFn sf(std::move(switch_fn_obj));
-            sf.set_poll(poll_window(dt_max));
+            sf.set_poll(poll_window(dt_max), t_end);
             PIController ctrl(rtol, atol);
             EventPredictor pred;
             PEDSimulator<PySystem, PySwitchFn> sim(
@@ -1004,7 +1066,7 @@ void init_module(py::module_& m) {
            std::size_t store_every) {
             PySystem sys(std::move(system_obj));
             PySwitchFn sf(std::move(switch_fn_obj));
-            sf.set_poll(poll_window(h_fixed));
+            sf.set_poll(poll_window(h_fixed), t_end);
             PEDSimulatorBDF2<PySystem, PySwitchFn> sim(
                 sys, std::move(sf), h_fixed, store_every);
             auto res = sim.simulate(x0, t_end);
@@ -1033,7 +1095,7 @@ void init_module(py::module_& m) {
            std::size_t store_every) {
             PySystem sys(std::move(system_obj));
             PySwitchFn sf(std::move(switch_fn_obj));
-            sf.set_poll(poll_window(dt_max));
+            sf.set_poll(poll_window(dt_max), t_end);
             PIController ctrl(rtol, atol);
             StiffnessDetector det(stiffness_threshold);
             PEDSimulatorAuto<PySystem, PySwitchFn> sim(
@@ -1095,15 +1157,22 @@ void init_module(py::module_& m) {
         explicit PySwitchFnSSM(py::object fn)
             : fn_{std::move(fn)} {
             // The native schedules (SwitchSchedule, NativePwm2Switch,
-            // NativeMultiMaskPwm) are recognised by the adapter every
-            // engine binding shares; they run without the GIL.
-            if (py::isinstance<pulsim::sources::SwitchSchedule>(fn_)
+            // NativeMultiMaskPwm) and a control graph's gates (ChainPwmGate,
+            // ChainSignalGate) are recognised by the adapter every engine
+            // binding shares (add-unified-event-queue 1.2); they run
+            // without the GIL. A control graph's +inf is not "no edge"
+            // (a tick may write a duty), as on its Python call path before.
+            const bool chain = py::isinstance<pulsim::blockchain::ChainPwmGate>(fn_)
+                               || py::isinstance<pulsim::blockchain::ChainSignalGate>(fn_);
+            if (chain
+                || py::isinstance<pulsim::sources::SwitchSchedule>(fn_)
                 || py::isinstance<pulsim::sources::NativePwm2Switch>(fn_)
                 || py::isinstance<pulsim::sources::NativeMultiMaskPwm>(fn_)) {
                 native_ = pulsim_bindings_common::adapt_switch_fn(fn_);
                 is_native_ = true;
-                inf_no_edge_ = !py::isinstance<pulsim::sources::SwitchSchedule>(fn_)
-                               || fn_.cast<const pulsim::sources::SwitchSchedule&>().inf_means_no_edge();
+                inf_no_edge_ = !chain
+                               && (!py::isinstance<pulsim::sources::SwitchSchedule>(fn_)
+                                   || fn_.cast<const pulsim::sources::SwitchSchedule&>().inf_means_no_edge());
             } else if (py::hasattr(fn_, "next_edge_after")) {
                 // Generic Python callable: pre-resolve the attribute
                 // to avoid the hasattr cost per call.
@@ -1136,15 +1205,17 @@ void init_module(py::module_& m) {
                 if (n_python_calls) ++*n_python_calls;
                 return nea_attr_(t).cast<Real>();
             }
-            // No oracle: bisect inside the poll window (EdgeSearch).
+            // No oracle: sample the poll window (GateSampler).
             return search_.next_edge(
                 t, [this](Real tau) { return (*this)(tau); });
         }
 
-        void set_poll(Real poll) noexcept { search_.set_poll(poll); }
+        void set_poll(Real poll, Real span = Real{0}) noexcept { search_.set_poll(poll, span); }
+        /// The sampler of a gate with no oracle (its counters; task 3.4).
+        [[nodiscard]] const GateSampler<SSM>& sampler() const noexcept { return search_; }
 
         /// Whether next_edge_after names real edges (the selector's probe
-        /// horizon); the EdgeSearch fallback returns poll boundaries.
+        /// horizon); the GateSampler fallback returns poll boundaries.
         [[nodiscard]] bool has_edge_oracle() const noexcept {
             return (is_native_ && native_.next_edge) || has_nea_;
         }
@@ -1163,7 +1234,7 @@ void init_module(py::module_& m) {
         bool       inf_no_edge_ = false;   // a native oracle's +inf is "no edge" (not a control graph's)
         py::object nea_attr_;
         bool       has_nea_ = false;
-        EdgeSearch<SSM> search_;
+        GateSampler<SSM> search_;
         bool check_width_ = false;
         pulsim::Size width_ = 0;
     };
@@ -1415,9 +1486,10 @@ void init_module(py::module_& m) {
                 }
             }
             sf.set_width(static_cast<pulsim::Size>(adapter.graph().num_switches()));
-            sf.set_poll(poll_window(dt_max));
+            sf.set_poll(poll_window(dt_max), t_end);
             PIController ctrl(rtol, atol);
             EventPredictor pred;
+            const auto gate_sampler = sf.sampler();   // shares its record with sf
 
             // ---- v2.0 Phase 3: auto-derive diode predicates ------
             //
@@ -1706,6 +1778,7 @@ void init_module(py::module_& m) {
             py::gil_scoped_acquire acquire;
             auto d = ped_result_to_dict(res, event_log);
             d["n_rk45_steps"] = res.n_accept - res.n_exact_steps;   // its non-exact steps are DOPRI5 (F-3-6)
+            gate_sampler_stats(gate_sampler, d);
             {   // the end instant as a snapshot (pickle version 5; field 14 kind Exact)
                 const auto& f = sim.final_state();
                 pulsim::solver::SolverSnapshot snap;
@@ -1874,14 +1947,16 @@ void init_module(py::module_& m) {
             // no loss tracking here: an adapter built with loss_port refuses by name
             pulsim::refuse_device_losses(adapter.pool(), "dsed");
             PySwitchFnSSM sf(std::move(switch_fn_obj));
+            const auto gate_sampler = sf.sampler();   // shares its record with sf
             sf.set_width(static_cast<pulsim::Size>(adapter.graph().num_switches()));
-            sf.set_poll(poll_window(h_fixed));
+            sf.set_poll(poll_window(h_fixed), t_end);
             PEDSimulatorBDF2<NativeAdapter, PySwitchFnSSM> sim(
                 adapter, std::move(sf), h_fixed, store_every);
             py::gil_scoped_release release;
             auto res = sim.simulate(x0, t_end);
             py::gil_scoped_acquire acquire;
             auto d = ped_result_to_dict(res, event_log);
+            gate_sampler_stats(gate_sampler, d);
             d["states_full"] = reconstruct_full_states(adapter, res);
             reconstruct_right_limits(adapter, res, d);
             reinit_records_into(adapter, res, d);
@@ -1916,8 +1991,9 @@ void init_module(py::module_& m) {
             // no loss tracking here: an adapter built with loss_port refuses by name
             pulsim::refuse_device_losses(adapter.pool(), "dsed");
             PySwitchFnSSM sf(std::move(switch_fn_obj));
+            const auto gate_sampler = sf.sampler();   // shares its record with sf
             sf.set_width(static_cast<pulsim::Size>(adapter.graph().num_switches()));
-            sf.set_poll(poll_window(dt_max));
+            sf.set_poll(poll_window(dt_max), t_end);
             PIController ctrl(rtol, atol);
             StiffnessDetector det(stiffness_threshold);
             PEDSimulatorAuto<NativeAdapter, PySwitchFnSSM> sim(
@@ -1984,6 +2060,7 @@ void init_module(py::module_& m) {
             auto res = sim.simulate(x0, t_end, rs ? &*rs : nullptr);
             py::gil_scoped_acquire acquire;
             auto d = ped_result_auto_to_dict(res, event_log);
+            gate_sampler_stats(gate_sampler, d);
             if (seg_src) {
                 py::dict cf;
                 cf["n_closed"] = seg_src->n_closed();

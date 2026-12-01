@@ -221,13 +221,13 @@ def test_dsed_sync_buck_matches_pwl_with_a_schedule(pwl_reference):
 
 
 def test_dsed_bisects_the_edges_of_a_plain_callable(pwl_reference):
-    """A plain callable (no next_edge_after) is polled every 1 us and
-    each change is bisected to the edge: the 100 ns dead time
-    survives."""
+    """A plain callable (no next_edge_after) is sampled in 1 us windows
+    (4 samples each until learned) and each change is bisected to the
+    edge: the 100 ns dead time survives."""
     b = _sync_buck()
     sched = _pwm(b)
     plain = lambda t: sched(t)  # noqa: E731
-    with pytest.warns(UserWarning, match="shorter than 1e-06 s"):
+    with pytest.warns(UserWarning, match="narrower than 2.5e-07 s"):
         res = p.simulate(b, t_end=T_END, switch_fn=plain, engine="dsed")
     _check_against_reference(_summary(b, res), pwl_reference)
 

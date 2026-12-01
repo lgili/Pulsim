@@ -158,3 +158,26 @@ def test_double_crossing_inside_one_step_is_found_on_an_action_mode():
     ev = np.asarray(r.event_times)
     assert len(ev) >= 1
     assert abs(ev[0] - 0.5 * (lo + hi)) <= 1e-12, ev[0] - 0.5 * (lo + hi)
+
+
+def test_a_cost_hand_over_keeps_the_dense_kernel_unless_implicit_is_allowed():
+    """add-exact-propagator-strategy 9.2 / D13 rule 3: at h = 1 ms the ladder's action needs
+    ~1e4 matvecs per step (> m_max) and 4 steps do not repay the dense setup, so the cost
+    model hands the mode over. Under engine='exact' without allow_implicit_segments the mode
+    keeps the dense (exact) kernel and the route says why, rather than refusing a run it can
+    step exactly; with allow_implicit_segments=True it is integrated numerically."""
+    dt, t_end = 1e-3, 4e-3
+    ref = expm(_aug(1 / RLOAD) * t_end) @ _x0()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(_ladder(False), t_end=t_end, engine="exact", dt=dt, integrator="rk45")
+        ri = p.simulate(_ladder(False), t_end=t_end, engine="exact", dt=dt, integrator="rk45",
+                        allow_implicit_segments=True)
+    rt = r.exact["routes"]
+    assert [(q["kernel"], q["reason"]) for q in rt] == [
+        ("dense", "cost (dense kept: implicit segments not allowed)")]
+    assert rt[0]["matvecs_planned"] > 200
+    # exact: measured 4.9e-12 V on a 10 V state; the numeric hand-over below is 9.6e-4 off
+    assert np.abs(_states(r) - ref[:-1]).max() <= 1e-9
+    assert [q["kernel"] for q in ri.exact["routes"]] == ["implicit"]
+    assert np.abs(_states(ri) - ref[:-1]).max() > 1e-6   # it did hand over
