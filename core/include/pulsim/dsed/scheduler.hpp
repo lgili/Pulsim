@@ -138,6 +138,8 @@ struct ModeShadowReport {
     std::size_t nonunique_modes = 0; // D3: enumerations with several modes
     std::size_t released = 0;        // hysteresis ports released (D8)
     std::size_t gauge_released = 0;  // ON ports that only pinned a gauge island (F9)
+    std::size_t gauge_settled = 0;   // 'auto': decisions whose port problem had a gauge island, settled
+    std::size_t crossings_kept = 0;  // located crossings kept over the selection (F5 (b): keep_located_crossing_)
     std::size_t settle_rounds_total = 0;
     std::size_t errors = 0;          // port model or LCP failures (recorded)
     std::string last_error;
@@ -1164,6 +1166,10 @@ public:
         passivity_ = std::move(cls);
     }
 
+    /// mode_selection='auto' on 'lcp': a decision whose port problem has a gauge
+    /// island falls back to the settle (counted in mode_shadow.gauge_settled).
+    void set_lcp_gauge_settle(bool on) noexcept { lcp_gauge_settle_ = on; }
+
     /// Slice 2, task 4: the settle still decides; a settled mode that
     /// violates its own law on its exact trajectory is replaced by the
     /// LCP's (counted in `PEDResult::mode_guard`).
@@ -2068,14 +2074,34 @@ private:
                 auto& rep = result.mode_shadow;
                 rep.enabled = rep.decides = true;
                 rep.h_e = shadow_.h_e;
-                ++rep.lcp_events;
+                const MaskT bits_in = diode_bits_;
                 diode_bits_ = prev_bits;
-                mask = lcp_apply_(t, x, gates_prev, prev_bits, rec, rep);
-                const std::size_t mk = reinit_log_size_();
-                held_x_ = x;
-                project_(t, x);
-                resettle_projected_(t, x, mask, held_x_, mk);
-                return;
+                bool decided = true;
+                try {
+                    mask = lcp_apply_(t, x, gates_prev, prev_bits, rec, rep);
+                } catch (const UnsupportedError& e) {
+                    // mode_selection='auto' (owner, 2026-12-01): a decision whose port
+                    // problem has a gauge island (not built: DECISIONS F14) is the
+                    // settle's, counted; an explicit 'lcp' keeps the refusal by name
+                    if (!lcp_gauge_settle_ || e.feature() != "floating_node" || e.kind() != "Diode"
+                        || !e.device().empty())
+                        throw;
+                    decided = false;
+                    diode_bits_ = bits_in;   // the settle's entry: the event's bits and mask
+                    system_.set_mask(mask);
+                    rejected_loop_.reset();
+                    ++rep.gauge_settled;
+                }
+                if (decided) {
+                    ++rep.lcp_events;
+                    if (settle_decisions_ && loc_fired_ >= 0)
+                        keep_located_crossing_(t, x, gates_prev, prev_bits, mask, rep);
+                    const std::size_t mk = reinit_log_size_();
+                    held_x_ = x;
+                    project_(t, x);
+                    resettle_projected_(t, x, mask, held_x_, mk);
+                    return;
+                }
             }
             if (shadow_.enabled || guard_) shadow_x_ = x;
             reinit_mark_ = reinit_log_size_();
@@ -2279,6 +2305,52 @@ private:
         release_band_ties_(t, x_held, m, sel.tied);
         pose_or_open_loops_(t, x_held, gates_prev, m);
         return m;
+    }
+
+    /// F5 (b) on the LCP. A located root is known only to its signal's band B: the
+    /// fired diode still carries the residual of that time error, and the LCP, which
+    /// reads the port at the located instant, routes it (keeps the fired diode, or
+    /// turns its leg partner ON to carry it). The settle reads the same instant with
+    /// the root's state and time error (zero_band_on_). When that test confirms the
+    /// crossing's mode (the pre-event bits with the fired diode flipped) at every
+    /// diode where the selection departs from it (the fired diode, or one the selection
+    /// turns ON), the crossing's mode stands; the
+    /// projection then takes the residual. bridge3_overlap (conductance): Dta's
+    /// turn-off was located 2.5 ns early with +1.99e-4 A left (B = 8.9e-6 V on v_D,
+    /// 8.9 mA); kept ON, its next event was the drift out of the band at -B, and the
+    /// bridge chattered into -0.28 A (DiodeModeInconsistentError).
+    PULSIM_HOOKS_NOINLINE void keep_located_crossing_(Real t, const Vector& x, const MaskT& gates_prev,
+                                                      const MaskT& prev_bits, MaskT& mask,
+                                                      ModeShadowReport& rep)
+        requires HasNodePairVoltage<System> {
+        const SchedulerDiode* f = diode_of_(loc_fired_);
+        if (f == nullptr || loc_dx_.size() != x.size()) return;
+        const MaskT sel_bits = diode_bits_;
+        diode_bits_ = prev_bits;
+        diode_bits_.set(f->switch_idx, !loc_root_mask_.get(f->switch_idx));
+        const MaskT cross = gates_prev.overlay(diode_bits_, diode_owned_);
+        bool departs = false, confirmed = true;
+        for (const auto& d : diodes_) {
+            const bool c = cross.get(d.switch_idx);
+            if (mask.get(d.switch_idx) == c) continue;
+            departs = true;
+            // only a selection that routes the residual: the fired diode kept, or another
+            // turned ON to carry it. One that turns further diodes OFF (a boost PFC's
+            // bridge pair at its inductor's DCM zero, a tie at zero current) is the LCP's.
+            if ((c && &d != f) || zero_band_on_(t, x, d, cross, tie_band_(t, x), !c) != c) {
+                confirmed = false;
+                break;
+            }
+        }
+        if (!departs || !confirmed) {
+            diode_bits_ = sel_bits;
+            system_.set_mask(mask);
+            return;
+        }
+        mask = cross;
+        system_.set_mask(mask);
+        pose_or_open_loops_(t, x, gates_prev, mask);
+        ++rep.crossings_kept;
     }
 
     /// A selected mode whose ON ideal diode closes a loop of sources and closed
@@ -4357,6 +4429,7 @@ private:
     // add-complementarity-mode-selection — the shadow LCP (stage 1).
     struct { bool enabled = false; Real h_e = Real{0}; } shadow_;
     bool lcp_decides_ = false;   // mode_selection='lcp'
+    bool lcp_gauge_settle_ = false;   // 'auto': a gauge-island port problem is the settle's
     bool guard_ = false;         // default-mode guard
     bool guard_refuses_ = false; // guard off: refuse what it would repair
     events::PassivityClass passivity_;

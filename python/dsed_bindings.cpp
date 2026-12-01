@@ -964,6 +964,11 @@ inline py::dict mode_shadow_dict(const pulsim::dsed::ModeShadowReport& r,
     d["widenings"] = r.widenings;
     d["leak_pins"] = r.leak_pins;
     d["gauge_released"] = r.gauge_released;
+    d["crossings_kept"] = r.crossings_kept;
+    d["gauge_settled"] = r.gauge_settled;
+    d["gauge_settled_reason"] = r.gauge_settled == 0 ? "" :
+        "the decision's port problem has a gauge island (not built, DECISIONS F14): "
+        "mode_selection='auto' let the settle decide it";
     d["pin_judgements"] = r.pin_judgements;
     d["unfixed"] = r.unfixed;
     d["capped"] = r.capped;
@@ -1493,6 +1498,7 @@ void init_module(py::module_& m) {
            bool event_log,
            Real mode_shadow_h_e,
            Real mode_lcp_h_e,
+           bool mode_lcp_gauge_settle,
            Real mode_guard_h_e,
            bool mode_guard_refuse,
            int settle_round_cap, Real diode_law_rel,
@@ -1703,6 +1709,7 @@ void init_module(py::module_& m) {
             const bool any_diode = diode_owned.count() > 0;
             if (any_diode && mode_lcp_h_e > Real{0}) {
                 sim.enable_mode_lcp(mode_lcp_h_e, adapter.passivity());
+                sim.set_lcp_gauge_settle(mode_lcp_gauge_settle);
             } else if (any_diode && mode_guard_h_e > Real{0}) {
                 sim.enable_mode_guard(mode_guard_h_e, adapter.passivity(), mode_guard_refuse);
             }
@@ -1947,6 +1954,7 @@ void init_module(py::module_& m) {
         py::arg("event_log") = true,
         py::arg("mode_shadow_h_e") = Real{0},
         py::arg("mode_lcp_h_e") = Real{0},
+        py::arg("mode_lcp_gauge_settle") = false,
         py::arg("mode_guard_h_e") = Real{0},
         py::arg("mode_guard_refuse") = false,
         py::arg("settle_round_cap") = 64,

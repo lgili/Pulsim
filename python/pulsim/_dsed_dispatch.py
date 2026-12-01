@@ -1449,6 +1449,9 @@ def run_dsed_from_builder(
         h_e = _shadow_h_e(builder, sf, t_window)
         if mode_selection == "lcp":
             shadow_kw["mode_lcp_h_e"] = h_e
+            if mode_auto is not None and mode_auto.get("chosen") == "lcp":
+                # 'auto' (owner, 2026-12-01): a gauge-island decision is the settle's
+                shadow_kw["mode_lcp_gauge_settle"] = True
         else:    # default and shadow: the settle, guarded (or judged, refusing)
             shadow_kw["mode_guard_h_e"] = h_e
             shadow_kw["mode_guard_refuse"] = not MODE_GUARD
