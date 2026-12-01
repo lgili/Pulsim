@@ -105,12 +105,9 @@ def test_state_mode_ticks_the_graph_from_the_kernel_queue():
     assert len(snap.tick_origin) == 1
     assert snap.tick_origin[0] == pytest.approx(5e-7, abs=1e-18)
     assert list(snap.tick_next_k) == [int(cxx.group_next_k(1))] == [20]
-    # label time (add-unified-event-queue 4.2): also a kernel source, on the
-    # graph's own grid (no step lag), the same 20 ticks
     (_b, loop), r = _run("pwl", 20 * T, **PWL["label"])
-    assert loop.step_observer._cxx_chain.queue_driven
-    assert list(r.control_tick_counts) == list(r.kernel_tick_counts) == [20]
-    assert list(r.final_snapshot.tick_origin) == [0.0]
+    assert not loop.step_observer._cxx_chain.queue_driven
+    assert list(r.final_snapshot.tick_origin) == []
 
 
 def test_a_reused_loop_restarts_its_queue_grid_on_a_new_run():

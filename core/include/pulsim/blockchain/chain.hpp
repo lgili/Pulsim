@@ -944,8 +944,7 @@ public:
         n_calls_ = 0;
         if (!dt_given_) solver_dt_ = Real{0};
         for (auto& g : groups_) { g.k = 0; g.pending = false; }
-        // queued_ is kept: a label-time group's tick at the new t_start was
-        // marked by this very call (set_queue_driven clears stale marks)
+        std::fill(queued_.begin(), queued_.end(), 0);
         has_horizon_x_ = false;
     }
 

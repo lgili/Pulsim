@@ -139,10 +139,6 @@ struct TickPlan {
     /// engine's label-time graphs and internal drivers, which ran before
     /// the Python tick sources when those were part of the observer).
     std::function<void(Real t, const Vector& x)> before;
-    /// Fixed engine: the sources from this id on are taken BEFORE `before`
-    /// at an observer call (a queue-driven control graph's group only marks
-    /// itself due there; the graph runs in `before` or the observer).
-    std::uint32_t marks_from = std::numeric_limits<std::uint32_t>::max();
     /// Optional, per rate: true registers it as a `Kind::Monitor` (empty =
     /// every rate is a ControlTick). Engines without landings ignore it.
     std::vector<bool> monitor;
