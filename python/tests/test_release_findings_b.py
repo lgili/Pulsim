@@ -147,14 +147,16 @@ def test_f54_f55_bridge_charge_closes_at_second_order_under_the_lcp():
     ideal bridge's ties are decided by the LCP, not the settle. The charge
     error is asserted per 100 us window, because the run's total mixes two
     terms of opposite sign that converge at different rates (owner decision
-    2026-12-01; measurements .scratch/m858/m3/f54e.py, f54ce.py):
+    2026-12-01; per-window measurements on the release branch m858):
 
     - the five turn-on windows (0.0143 ... 0.0543 s): -2.114e-7 / -3.621e-8 /
       -5.385e-9 C each at dt 1 / 0.5 / 0.25 us, ratios 5.84 and 6.72 (the
       located turn-on converges faster than second order). Asserted per window
       >= 4, second order's ratio per halving. With the LCP's keep rule
       disabled the located turn-on is reverted at 0.0243 and 0.0443 s: a
-      first-order error, ratios 3.50 and 2.92 there -- that fails;
+      first-order error, ratios 3.50 and 2.92 there -- that fails. A smaller
+      first-order leak (below ~13 % of the 1 us window error) would still pass:
+      the located turn-on's faster-than-second order leaves that headroom;
     - the t = 0 window, where all four diodes are tied as the sine starts:
       5.406e-6 / 1.475e-6 / 3.968e-7 / 1.041e-7 C at dt 1 / 0.5 / 0.25 /
       0.125 us, ratios 3.67, 3.72, 3.81, rising toward 4 (3.89, 3.94 down to
@@ -162,7 +164,8 @@ def test_f54_f55_bridge_charge_closes_at_second_order_under_the_lcp():
       Asserted >= 3.5 on each pair (a first-order start reads 2) and rising.
       The 0.125 us run serves this window only: there the turn-on windows at
       0.0243 / 0.0443 s read -1.46e-8 C (ratio 0.37, the keep-rule sites; the
-      others 7.3), an open finding of RELEASE_MAP_4, not asserted here.
+      others 7.3), an open finding pinned by
+      test_f54_keep_sites_hold_their_order_at_the_finest_step below.
 
     The total's ratio (3.4987 at 0.5 / 0.25 us) is the positive start term
     combined with the faster-shrinking negative turn-on terms; it is not an
@@ -183,6 +186,26 @@ def test_f54_f55_bridge_charge_closes_at_second_order_under_the_lcp():
         assert r12 >= 4.0 and r23 >= 4.0, (k, r12, r23)
     s = [q[j][0] / q[j + 1][0] for j in range(3)]
     assert min(s) >= 3.5 and s == sorted(s), s
+
+
+@pytest.mark.xfail(strict=False, reason=(
+    "OPEN (found 2026-12-01, release branch m858): at dt 0.125 us the bridge's turn-on "
+    "windows at the LCP keep-rule sites (0.0243 / 0.0443 s) read -1.46e-8 C against "
+    "-5.38e-9 C at 0.25 us (ratio 0.37; the other three windows 7.3): the located "
+    "turn-on is lost there, as with the keep rule disabled. Not diagnosed. strict=False: "
+    "which step loses it may be decided at round-off."))
+def test_f54_keep_sites_hold_their_order_at_the_finest_step():
+    """The turn-on windows of the test above, one halving further (0.25 -> 0.125 us):
+    every window must still shrink by >= 4 (second order)."""
+    q, tons = [], []
+    for dt in (2.5e-7, 1.25e-7):
+        r = _quiet(p.simulate, _bridge(0.0), 0.06, **dict(PWL_REL, dt=dt))
+        qw, tw = _window_charge_errors(p.with_event_limits(r))
+        q.append(qw)
+        tons.append(tw)
+    assert tons[0] == tons[1] and len(tons[0]) == 5, tons
+    ratios = {k: q[0][k] / q[1][k] for k in tons[0]}
+    assert min(ratios.values()) >= 4.0, ratios
 
 
 # ---------------------------------------------------------------------------
