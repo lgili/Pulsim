@@ -1712,3 +1712,56 @@ says where the implementation departs from them or what it settled.
     counted in `inconsistent`. No horizon cap added: a cap would need the
     decided ports' crossing times inside the pose, which is what the step's
     crossing test computes after the selection.
+
+41. **Task 6.3: a failed Newton solve is a status on TR-BDF2; the message is
+    built only when a run aborts on it (2026-12-01).**
+    Present state (read, then measured on a4275e09). `pwl::
+    solve_with_newton_in_place` threw a `std::runtime_error` from seven
+    sites: three of plain Newton (non-finite state, non-finite residual,
+    budget exhausted), which become the status, and four that stay
+    throws (the three Levenberg-Marquardt ones and "structurally
+    singular": an LM attempt copies the Jacobian and builds a solver,
+    and a structural failure needs the factor's diagnosis, so those
+    paths allocate anyway; LM runs only when asked or after a singular
+    factor). TR-BDF2's
+    `solve_dispatch` caught every one and copied `what()` into
+    `newton_last_error`, read only by five abort messages (h_min, probe,
+    landing, ESDIRK). The budget-exhausted message formats two row labels
+    and, under the round-off acceptance, a decline note: 10–16 operator
+    news per failure (entry 27) plus the unwind. How often: at default
+    options on the benchmark circuits that run Newton on TR-BDF2 (ll08,
+    ll12–ll16, buck_mosfet_nonlinear, mosfet_nmos_dc) only ll08 fails,
+    6 solves in 1,993 accepted steps; the 6.3 circuit at a Newton budget
+    of 12 fails on 348 retries in 11,963 accepted steps, and the two
+    benchmark circuits that abort at h_min (buck_igbt, ll11) fail at
+    every retry down the ladder. The fixed engine's dt-retry ladder
+    retried no step on any of these circuits at their netlist dt.
+    Design. `pwl::NewtonFailure` holds what those messages name (kind,
+    iteration or budget, both norms and rows, both scales, both
+    tolerances, the decline note's fields) and `message(graph, pool)`
+    formats it with the format strings moved verbatim. The solver takes
+    an optional `NewtonFailure*` (last parameter, default null): given,
+    a non-convergence or non-finite iterate is written there and the
+    solver returns with the last iterate in `x` (what a throw left);
+    null, it throws `std::runtime_error(f.message(...))` as before, so
+    the fixed engine, the DC cascade and every other caller are
+    unchanged. TR-BDF2 passes one and keeps the last failure as data
+    (`NewtonLastError`: the failure, the linear-solve retry's failure,
+    or the text of a failure that still throws), formatted at the abort
+    as `first + "; retried from the linear solve: " + retry`, as before.
+    Not done: the fixed engine still throws. Its Newton failures cross
+    the restart-rule code (`run_event_iteration`, `restart_lined`,
+    `split_step`, owned by another line tonight) to the dt-retry ladder,
+    and every retried step stores the message in the result
+    (`DtRetry::reason`), so a retry there needs the string anyway; the
+    one-iteration Newton of `decide_edge_mode` (restart rule only) also
+    still throws "not converged" per call.
+    Results: identical (no arithmetic changed; the retry takes the same
+    branch). Text: `test_newton_roundoff_acceptance.cpp` "A Newton
+    failure reported as a status carries the thrown text" compares the
+    status's message with the thrown `what()` for every kind and both
+    decline notes; the abort texts of ten failing runs were compared
+    byte for byte against the base package (below). Allocation:
+    `test_zero_alloc.cpp`'s retried section now holds the default
+    section's O(1) bound: 124 -> 135 news for 81 -> 348 retries
+    (before: 1,397 -> 5,618).

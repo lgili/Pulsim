@@ -876,7 +876,7 @@ inline SimulationResult run_transient_trbdf2(
                                Vector& out_x) -> bool {
         return step::dispatch_solve(static_cast<bool>(nl_effective),
             [&] { cache.solve_at(m, dt_use, b_ex, out_x); },   // solve-point
-            [&]() -> bool {
+            [&]() PULSIM_STEP_DRIVER -> bool {   // out of line: the default path keeps its layout
         if (!nl_seg_valid || nl_seg_dt != dt_use
             || !(nl_seg_mask == m)) {
             seg_asm.assemble(graph, pool, m, dt_use, nl_seg.J,
