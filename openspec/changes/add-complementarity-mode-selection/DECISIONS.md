@@ -1581,4 +1581,20 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
 - **Not done.** trbdf2's 'lcp' has no such keep (its sites decide each instant once); the
   rehearsal's trbdf2 KCL failure is not this family (known-limitations: branch-form switch,
   probe rows of 1e-12 s keep KCL to eps·L/h·|i_L|).
+- **Follow-up (2026-12-01, fix/core-located-crossing-robust).** Linux CI read 0.318 V at dt
+  2.5e-8 (five bridges). Reproduced on macOS by shifting every source 1.3e-8 / 2.2e-8 /
+  2.4e-8 rad (0.318 V each). Not the band: over 40 shifted runs the kept leftovers reach
+  0.086 of their band (0.69 with the change below, real slow reversals held). The interval
+  (a, b] ended one step after the crossing while the leftover still dominated: near a
+  grazing turn-on the real current grows as (dv/dt)·τ²/(2L) (-7.8e-8 A at 1.3 dt); the next
+  step's LCP reverted the flip, the restart fell to 2.5e-14 s. Fix: the site at b, when it
+  keeps, extends b once by 1.5 dt (the next grid time, rounding-safe; the following grid site
+  lies past it). Review: this is one extra step, not "until the signal leaves the band"; a
+  grazing turn-on slower than that at a finer dt would be reverted as before. Making it run on
+  needs a cap (a diode conducting only leakage would stay inside its 3e-6 A band
+  indefinitely); not done. Separate and open: a crossing
+  located 2.6e-13 / 7e-13 s before b (snap 1e-6·dt is 2.5e-14 s) leaves a second piece whose
+  backward-Euler start solve at h ~ 1.5e-13 s, near the OFF legs' L·g_off = 0.2 ps pole, turns
+  the trapezoid's undamped stiff-mode residue in those legs' currents (i_prev/g_off) into
+  5e4..3e5 V; observed in 2 of 20 shifted runs at dt 5e-8 and 1 of 40 at 2.5e-8.
 

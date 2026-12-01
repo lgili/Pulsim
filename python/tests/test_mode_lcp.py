@@ -349,12 +349,12 @@ def test_a_widened_pass_does_not_release_a_diode_before_its_own_turn_off(mode):
     assert sel["capped"] > 0
 
 
-def _paralleled_bank(n, form="conductance"):
+def _paralleled_bank(n, form="conductance", phase=0.0):
     b = p.CircuitBuilder()
     for k in range(n):
         for ph, ang in (("a", 0.0), ("b", -120.0), ("c", 120.0)):
             b.add_sine_voltage_source(f"V{k}{ph}", f"s{k}{ph}", "gnd", 0.0, 100.0, 50.0,
-                                      np.deg2rad(ang + 6.0 * k))
+                                      np.deg2rad(ang + 6.0 * k) + phase)
             b.add_inductor(f"L{k}{ph}", f"s{k}{ph}", f"x{k}{ph}", 0.2e-3)
             b.add_diode(f"Dt{k}{ph}", f"x{k}{ph}", "p", 1e3, 1e-9, 0.0, form=form)
             b.add_diode(f"Db{k}{ph}", "n", f"x{k}{ph}", 1e3, 1e-9, 0.0, form=form)
@@ -428,6 +428,31 @@ def test_pwl_lcp_keeps_a_located_crossing_and_converges_on_branch_bridges(n):
     assert max(err) <= 1e-4, err
     if n > 1:
         assert err[2] <= err[0] / 4, err
+
+
+@pytest.mark.parametrize("phase", [1.3e-8, 2.2e-8, 2.4e-8])
+def test_pwl_lcp_holds_a_located_turn_on_until_its_leftover_leaves_the_band(phase):
+    """The test above's five bridges at dt = 2.5e-8, every source shifted by `phase` rad
+    (a round-off-sized change of the trajectory: on Linux the unshifted run read 0.318 V).
+    Near a grazing turn-on the located diode's real current grows as (dv/dt)*tau^2/(2L) and
+    still sat below its leftover (-7.8e-8 A, band 3e-6 A) one step after the crossing; the
+    keep interval ended there, the next step's LCP reverted the flip and the restart fell
+    to 2.5e-14 s: the bus 0.318 V off the exact engine at these three shifts (macOS, before).
+    The site at the interval's end, when it keeps, now extends it once by a grid step.
+    Measured after: 1.55e-7 V each.
+    Bound 1e-4 V, the test above's (a defect reads 3e3 times that)."""
+    def bus(r):
+        return np.asarray(r.v("p")) - np.asarray(r.v("n"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex = p.simulate(_paralleled_bank(5, "branch", phase), t_end=0.01, engine="dsed",
+                        mode_selection="auto")
+        r = p.simulate(_paralleled_bank(5, "branch", phase), t_end=0.01, engine="pwl", dt=2.5e-8,
+                       mode_selection="auto", discontinuity_restart=True,
+                       enable_substep_state_correction=True)
+    te = np.asarray(ex.times)
+    err = np.abs(np.interp(te, r.times, bus(r)) - bus(ex))[te > 1e-4].max()
+    assert err <= 1e-4, err
 
 
 @pytest.mark.parametrize("cap", [64, 1])
