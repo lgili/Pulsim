@@ -221,7 +221,14 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   5 J, and a ramp into such a diode-capacitor books the ideal edge's
   energy as a `capacitor_loop` record (50–76× the true conduction energy
   at τ = dt/1000, tr = 0.1·dt; ½CV² for a linear C), its sample at a ramp
-  end on the grid 3.4–5.2 V off (τ = dt/30, tr = 0.1·dt).
+  end on the grid 3.4–5.2 V off (τ = dt/30, tr = 0.1·dt). With the rule
+  off these circuits are worse: the IGBT cut books 4.97 J of the 5 J
+  nowhere, and the diode-capacitor charges to 45–62 V from 24 V (samples
+  21–38 V off to the end of the run); the diode's conduction energy is
+  off with either setting. A sub-step design (measured on a diagnostic
+  build, not landed: it needs a Newton loss port) brings the IGBT cut's
+  diode within 1.4e-4 and the IGBT within 1.1e-2 (1.5e-3 at
+  `max_dt_halvings=10`): see DECISIONS of `add-discontinuity-restart-rule`.
   At a located turn-off under the rule, a diode left at a tie (|v_D| at
   the 1e-14 V level) can still add or remove one restart cut. On the
   single-phase bridge both outcomes agree to 2.3e-11 V (`n_restart_cuts`
