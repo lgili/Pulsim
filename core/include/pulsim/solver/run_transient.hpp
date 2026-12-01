@@ -1000,6 +1000,9 @@ inline SimulationResult run_transient(
         Real lo = 0;          // the leftover current move_to_crossing took off the diode
         std::vector<bool> bits, pre;   // pre: the bits before the located flips
     } rl_loc, rl_loc0;        // rl_loc0: restart_lined's copy (a discarded cut restores it)
+    // the interval (a, b] that starts ON rl_loc's located crossing: 'lcp' keeps
+    // its located flips there (keep_located_crossing)
+    Real loc_keep_a = std::numeric_limits<Real>::quiet_NaN(), loc_keep_b = loc_keep_a;
     Size cu_try = 0;          // the unmoved counters at a split step's start (dt retry)
     Real cut_try = 0;
     // The states a located V_f = 0 turn-off moves to its crossing
@@ -1360,6 +1363,44 @@ inline SimulationResult run_transient(
     //     when it keeps the start mode, the start solve is the step.
     // Not on a static site whose nominal segment is not the cache's static
     // factor (other bits than solve_at's).
+    // The interval after a located diode crossing (the split's, a cut's second
+    // piece) starts ON that crossing, known only to the signal's noise band:
+    // the located diode carries that time error's leftover (-2.7e-10 A on a
+    // branch-form diode turned ON with five bridges, -2.6e-8 A with ten: its
+    // partner's g_off·v_bus included), which
+    // the LCP read as real and reverted; the next site flipped it back, and
+    // the restart's ever shorter sub-steps (1e-13 s, below the OFF legs'
+    // L·g_off = 0.2 ps pole) read microamps of history as kilovolts: five
+    // paralleled bridges ended 1.35 V (dt 1e-7) / 3.06 V (5e-8) off, not
+    // converging. As the settle (events::held_tolerance) and the exact
+    // engine (keep_located_crossing_): when every port where the selection
+    // departs from the start mode is a located flip reverted inside its band
+    // on the start solve, the start mode stands. Returns whether it did.
+    auto keep_located_crossing = [&](std::vector<char>& on, const Vector& xs) PULSIM_STEP_DRIVER {
+        const Size nd = diodes.entries().size();
+        if (rl_loc.bits.size() != nd || rl_loc.pre.size() != nd || mode_bits0.size() != nd) return false;
+        // an ON diode's band: also the run's current resolution, the total OFF
+        // leakage at the circuit's voltage (consistent_start's): its partner's
+        // g_off·v_bus flows through it (1.85e-7 A per OFF diode at 185 V)
+        diodes.restore_on_bits(mode_bits0);   // the signals and bands of the start mode
+        const Real band_i = g_leak * mode_ports->scale(mode_x0).vscale;
+        bool departs = false;
+        for (Size j = 0; j < nd; ++j) {
+            if ((on[j] != 0) == mode_bits0[j]) continue;
+            departs = true;
+            const auto& e = diodes.entries()[j];
+            const Real band = std::max(events::held_tolerance(diodes, j, xs),
+                                       !e.is_on ? Real{0} : e.var >= 0 ? band_i
+                                       : e.g_on > Real{0} ? band_i / e.g_on : Real{0});
+            if (rl_loc.bits[j] == rl_loc.pre[j] || mode_bits0[j] != rl_loc.bits[j] ||
+                !(std::abs(events::crossing_signal(diodes, j, xs)) <= band)) {
+                return false;
+            }
+        }
+        if (!departs) return false;
+        for (Size j = 0; j < nd; ++j) on[j] = mode_bits0[j] ? 1 : 0;
+        return true;
+    };
     auto mode_lcp_site = [&](Real at_t, const char* kind,
                              const topology::SwitchStateMask& gates, Real for_dt,
                              bool be, const Vector& bx, auto&& solve,
@@ -1419,8 +1460,11 @@ inline SimulationResult run_transient(
             }
         }
         if (ideal_on) x_start = nullptr;
-        const auto sel = mode_select(gates, for_dt, be, bx, x_start);
+        auto sel = mode_select(gates, for_dt, be, bx, x_start);
         mode_note(r, sel);
+        if (at_t > loc_keep_a && at_t <= loc_keep_b && x_start && !mode_failed(sel) &&
+            keep_located_crossing(sel.on, *x_start))
+            ++r.crossings_kept;
         r.port_solves = mode_ports->solves();
         r.port_matrices = mode_ports->port_builds();
         if (mode_failed(sel) && mode_Z.rows() == static_cast<Index>(mode_diode_names.size())) {
@@ -5896,6 +5940,7 @@ inline SimulationResult run_transient(
             // fallback and lost consistent_start's "nothing can jump" skip). The rule
             // alone writes those fields only here, read at td only: unchanged
             if (split) rl_loc0 = rl_loc;
+            const Real lka0 = loc_keep_a, lkb0 = loc_keep_b;   // a discarded cut's interval goes too
             const Real owner0 = lines.owner;
             const Size n0 = lines.n;
             const bool eo0 = lines.end_own, st0 = lines.start, ok0 = lines.ok;
@@ -5945,6 +5990,8 @@ inline SimulationResult run_transient(
                 } else {
                     rl_loc.t = rlt0;
                 }
+                loc_keep_a = lka0;
+                loc_keep_b = lkb0;
                 lines.owner = owner0;
                 lines.n = n0;
                 lines.end_own = eo0;
@@ -5989,6 +6036,8 @@ inline SimulationResult run_transient(
             diodes.restore_on_bits(post_run);
             // the event's right limit: a located turn-off (split_step's rl_loc)
             rl_loc.t = td;
+            loc_keep_a = td;
+            loc_keep_b = a + h;
             rl_loc.at_b = false;
             rl_loc.off = rs_cut.off;
             rl_loc.vf0 = vf0;
@@ -6597,6 +6646,8 @@ inline SimulationResult run_transient(
                                                : !lc.at_b ? t_d
                                                : last ? b
                                                       : std::numeric_limits<Real>::quiet_NaN();
+                                        loc_keep_a = lc.t;
+                                        loc_keep_b = b;
                                         lc.pure = lc.vf0 &&
                                                   (t_d - a >= snap ||
                                                    (a == t_prev && !(rs_trig_t == t_prev && rs_trig_ev)));
@@ -6752,6 +6803,7 @@ inline SimulationResult run_transient(
                     result.restart_crossing_unmoved_t = cut_try;
                     rl_loc.moved = false;   // the histories' move is undone
                 }
+                loc_keep_a = loc_keep_b = std::numeric_limits<Real>::quiet_NaN();   // its located interval
                 // `Size{1} << h` is undefined for h >= 64 and
                 // pointless long before that: 2^25 sub-steps of one
                 // outer step is not a recovery, it is a hang. The
