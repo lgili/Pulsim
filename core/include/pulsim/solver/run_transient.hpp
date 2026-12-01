@@ -1376,6 +1376,13 @@ inline SimulationResult run_transient(
     // engine (keep_located_crossing_): when every port where the selection
     // departs from the start mode is a located flip reverted inside its band
     // on the start solve, the start mode stands. Returns whether it did.
+    // The interval runs on while a site at or past its end keeps: near a grazing
+    // turn-on (v_D tangent to 0) the real current grows as (dv_D/dt)·τ²/(2L) and
+    // outgrows the leftover only τ = sqrt(2L|i_left|/(dv_D/dt)) after the crossing,
+    // more than one step at a fine dt (five bridges, dt 2.5e-8: -7.8e-8 A still at
+    // 1.3 dt; the next step's LCP reverted it and the restart fell to 2.5e-14 s,
+    // the bus 0.318 V off). It lapses a step after the last site that kept, once
+    // the signal left the band either way (a real reversal leaves it on its side).
     auto keep_located_crossing = [&](std::vector<char>& on, const Vector& xs) PULSIM_STEP_DRIVER {
         const Size nd = diodes.entries().size();
         if (rl_loc.bits.size() != nd || rl_loc.pre.size() != nd || mode_bits0.size() != nd) return false;
@@ -1463,8 +1470,13 @@ inline SimulationResult run_transient(
         auto sel = mode_select(gates, for_dt, be, bx, x_start);
         mode_note(r, sel);
         if (at_t > loc_keep_a && at_t <= loc_keep_b && x_start && !mode_failed(sel) &&
-            keep_located_crossing(sel.on, *x_start))
+            keep_located_crossing(sel.on, *x_start)) {
             ++r.crossings_kept;
+            // kept at the interval's end: the next site (at most a grid step on)
+            // judges it again (the half step: grid times are t_start + k·dt, not
+            // at_t + dt to the ulp)
+            if (at_t >= loc_keep_b) loc_keep_b = at_t + Real{1.5} * opts.dt;
+        }
         r.port_solves = mode_ports->solves();
         r.port_matrices = mode_ports->port_builds();
         if (mode_failed(sel) && mode_Z.rows() == static_cast<Index>(mode_diode_names.size())) {
