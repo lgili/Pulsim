@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: the fixed engine's split no longer solves a piece too short for its own round-off
+
+With `discontinuity_restart=True` and the split, a diode crossing located a fraction of a
+picosecond before a step end left a second piece whose backward-Euler stage stamps `C/(γh)`
+for the bus capacitor. On paralleled diode bridges (2 mF bus held to ground by 1 MΩ) that
+round-off, eps·C/(γh) = 5.8e-6 S, exceeded the 1e-6 S holding the bus: the start solve moved
+the bus by 3.4e5 V, every OFF diode turned on and the bus lost its charge (0.15 to 0.86 V off
+the exact engine, one run 1.97e32 V; 10 of 120 runs whose sources were shifted by
+round-off-sized phases, branch-form diodes under `mode_selection='auto'`). A crossing closer
+to an end than eps·C_max/(γ·g_leak) — the length at which that round-off reaches the run's
+OFF-leakage current resolution, 5e-11 s with five bridges — is now taken at that end, and the
+restart's sub-steps are no shorter. After: 0 of 240 shifted runs above 1e-4 V (worst
+4.8e-6 V). Circuits without a capacitor between two non-ground nodes, or without OFF
+leakage, are unchanged.
+
 ### Fixed: the post-run diode check on a branch-form diode with a finite R_on
 
 A diode stored ON at a commutation landing is exempt from the rule check when

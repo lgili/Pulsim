@@ -1825,6 +1825,28 @@ inline SimulationResult run_transient(
     const bool split = opts.enable_substep_state_correction;
     // Events this close to a step boundary are taken at it (design D4).
     const Real snap = opts.dt * opts.split_snap;
+    // The shortest piece a located diode crossing may leave. A piece of h starts
+    // with a backward-Euler stage of γh: a floating capacitor stamps C/(γh) on two
+    // nodes, and the solve's round-off puts eps·C/(γh)·v into their common mode's
+    // KCL, which only the circuit's weak paths hold. Five paralleled bridges
+    // (2 mF bus, 1 MΩ to ground): at γh = 7.6e-14 s eps·C/(γh) = 5.8e-6 S
+    // exceeds the 1e-6 S holding the bus, the start solve moved the bus 3.4e5 V
+    // and every OFF diode turned on. Below the run's current resolution (the
+    // OFF leakage, g_leak·(1 + v): consistent_start's) the solve cannot tell a
+    // current, so a piece needs eps·C/(γh)·v <= g_leak·(1 + v), i.e.
+    // h >= eps·C_max/(γ·g_leak); a crossing closer to an end is taken at it.
+    const Real piece_min = [&]() PULSIM_STEP_DRIVER {
+        Real c = 0;
+        for (const auto& e : history.entries()) {
+            if (e.kind == pwl::DevicePool::StoredKind::Capacitor && e.from >= 0 && e.to >= 0) {
+                c = std::max(c, e.C_or_L);
+            }
+        }
+        return g_leak > Real{0}
+            ? std::numeric_limits<Real>::epsilon() * c / (step::RestartPolicy::kGamma * g_leak)
+            : Real{0};
+    }();
+    const Real snap_piece = std::max(snap, piece_min);
     // the restart rule's gate sample without the split (F-SB-2): just past
     // mid-step back from its end, so an edge inside the step takes effect at
     // the nearer boundary (a tie at mid-step: the end). 0.5 + 1e-4, not 0.51:
@@ -4878,7 +4900,7 @@ inline SimulationResult run_transient(
                 : br.sb_raw == Real{0} ? br.tb
                 : std::clamp(br.ta - br.sa_raw * (br.tb - br.ta) / (br.sb_raw - br.sa_raw),
                              br.ta, br.tb);
-            if (!(t_new - t_from >= snap && t2 - t_new >= snap)) return nan;
+            if (!(t_new - t_from >= snap_piece && t2 - t_new >= snap_piece)) return nan;
             rs_cut.pre = pre;
             rs_cut.bits = pre;
             rs_cut.vf0 = true;
@@ -5854,10 +5876,15 @@ inline SimulationResult run_transient(
             const Real Z = cap ? Real{1} : std::abs(rs_sub.z);
             const Real Ze = cap ? Real{1} : std::min(Z, std::log(std::abs(rs_sub.f) / rs_sub.tol));
             const bool rest = Ze < Z;
-            const Real n_u = cap ? n_max
-                                 : std::min(n_max - (rest ? Real{1} : Real{0}),
-                                            std::max(Real{1}, std::ceil(Ze * std::sqrt(c3 / opts.split_snap))));
-            const Size n = static_cast<Size>(n_u) + (rest ? 1 : 0);
+            const Real h_f = rest ? h * (Ze / Z) : h;   // the part the pieces follow
+            // no piece shorter than piece_min (its backward-Euler stage loses the circuit's
+            // current resolution, see piece_min): ten bridges at dt 2.5e-8 followed a 0.2 ps
+            // mode with 63 pieces of 4.2e-14 s, and the bus blew up to 5e32 V
+            const Real n_u = std::min(cap ? n_max
+                                          : std::min(n_max - (rest ? Real{1} : Real{0}),
+                                                     std::max(Real{1}, std::ceil(Ze * std::sqrt(c3 / opts.split_snap)))),
+                                      piece_min > Real{0} ? std::floor(h_f / piece_min) : n_max);
+            const Size n = n_u >= Real{1} ? static_cast<Size>(n_u) + (rest ? 1 : 0) : 0;
             if (!(Ze > Real{0}) || n < 2) {   // nothing to follow: the (sub)step as before (unarmed)
                 rs_sub.in = true;
                 try {
@@ -5869,7 +5896,7 @@ inline SimulationResult run_transient(
                 rs_sub.in = false;
                 return;
             }
-            const Real hu = (rest ? h * (Ze / Z) : h) / n_u;
+            const Real hu = h_f / n_u;
             // The pieces are the step's lines: each piece start a quadrature row (held), a
             // turn-off located in a piece its event row (left limit, right limit) as in any
             // cut step, so the loss tracker books each piece on its own line. A piece adds at
@@ -6654,18 +6681,18 @@ inline SimulationResult run_transient(
                                         }
                                         lc.bits = post_event_bits;
                                         lc.pre = diodes_snap;
-                                        lc.at_b = t_d - a >= snap && b - t_d < snap;
-                                        lc.t = t_d - a < snap ? a
+                                        lc.at_b = t_d - a >= snap_piece && b - t_d < snap_piece;
+                                        lc.t = t_d - a < snap_piece ? a
                                                : !lc.at_b ? t_d
                                                : last ? b
                                                       : std::numeric_limits<Real>::quiet_NaN();
                                         loc_keep_a = lc.t;
                                         loc_keep_b = b;
                                         lc.pure = lc.vf0 &&
-                                                  (t_d - a >= snap ||
+                                                  (t_d - a >= snap_piece ||
                                                    (a == t_prev && !(rs_trig_t == t_prev && rs_trig_ev)));
                                     }
-                                    if (t_d - a < snap) {
+                                    if (t_d - a < snap_piece) {
                                         if (sx.on) [[unlikely]] sx.diode_events(a, h);
                                         split_events.clear();
                                         restart = true;
@@ -6677,8 +6704,8 @@ inline SimulationResult run_transient(
                                         if (split && rl_loc.pure && rl_loc.off) {
                                             rl_loc.moved = move_to_crossing(x, x_first, b - a, diodes_snap, post_event_bits, a);
                                         }
-                                        restart_lined(restart_lined, run_event_iteration, a, h, snap, true);   // crossing within snap of a
-                                    } else if (b - t_d < snap) {
+                                        restart_lined(restart_lined, run_event_iteration, a, h, snap_piece, true);   // crossing within snap_piece of a
+                                    } else if (b - t_d < snap_piece) {
                                         x = x_first;
                                         stamped_mask = mask_first;
                                         stamped_known = true;

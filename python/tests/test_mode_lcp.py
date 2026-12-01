@@ -449,6 +449,41 @@ def test_pwl_lcp_holds_a_located_turn_on_until_its_leftover_leaves_the_band(phas
     assert err <= 1e-4, err
 
 
+@pytest.mark.parametrize(("n", "k"), [(5, 1), (5, 8), (10, 2), (10, 3)])
+def test_pwl_split_takes_a_crossing_too_near_a_step_end_at_that_end(n, k):
+    """The keeps test's bridges with every source shifted by k*3.7e-9 rad (a round-off-sized
+    change of the trajectory). A diode crossing located 7e-14..1.3e-12 s before a step end
+    left a second piece whose backward-Euler stage (gamma*h) stamped C/(gamma*h) = 5.8e-6 S
+    of round-off onto the 2 mF bus's two nodes, above the 1e-6 S that holds their common
+    mode: the start solve moved the bus 3.4e5 V, every OFF diode turned on and the bus lost
+    charge. Before: n = 5, k = 1 / 8 read 0.30 / 0.15 V at dt 5e-8; n = 10, k = 2 read 0.31 V
+    (5e-8) and 1.97e32 V (2.5e-8), k = 3 0.86 V (5e-8). A crossing closer to an end than
+    eps*C/(gamma*g_leak) (5e-11 s / 2.5e-11 s here) is now taken at that end, and the
+    restart's sub-steps (63 pieces of 4.2e-14 s blew ten bridges up to 5e32 V at another
+    shift) are no shorter. Measured after, dt 1e-7 / 5e-8 / 2.5e-8: 2.2e-6 / 5.5e-7 / 1.6e-7
+    (five), 4.7e-6 / 1.1e-6 / 2.0e-7 (ten); over 40 shifts x 3 dt x both sizes no cell above
+    4.8e-6 (10 of 120 cells above 1e-4 before). Bound 1e-4 V, the keeps test's (a defect
+    reads 1e3 times that or more); second order shows as a factor ~10 from 1e-7 to 2.5e-8,
+    asserted at 4 (first order)."""
+    phase = k * 3.7e-9
+
+    def bus(r):
+        return np.asarray(r.v("p")) - np.asarray(r.v("n"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex = p.simulate(_paralleled_bank(n, "branch", phase), t_end=0.01, engine="dsed",
+                        mode_selection="auto")
+        te, ve = np.asarray(ex.times), bus(ex)
+        err = []
+        for dt in (1e-7, 5e-8, 2.5e-8):
+            r = p.simulate(_paralleled_bank(n, "branch", phase), t_end=0.01, engine="pwl", dt=dt,
+                           mode_selection="auto", discontinuity_restart=True,
+                           enable_substep_state_correction=True)
+            err.append(float(np.abs(np.interp(te, r.times, bus(r)) - ve)[te > 1e-4].max()))
+    assert max(err) <= 1e-4, err
+    assert err[2] <= err[0] / 4, err
+
+
 @pytest.mark.parametrize("cap", [64, 1])
 def test_a_settle_that_hits_its_round_cap_is_decided_by_the_lcp(cap, monkeypatch):
     """DECISIONS #25. Bridges paralleled on one 2 mF || 5 ohm bus: at rest every diode

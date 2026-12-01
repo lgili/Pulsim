@@ -1597,4 +1597,24 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   backward-Euler start solve at h ~ 1.5e-13 s, near the OFF legs' L·g_off = 0.2 ps pole, turns
   the trapezoid's undamped stiff-mode residue in those legs' currents (i_prev/g_off) into
   5e4..3e5 V; observed in 2 of 20 shifted runs at dt 5e-8 and 1 of 40 at 2.5e-8.
-
+- **Second cause (2026-12-01, fix/core-split-short-piece): not the L·g_off pole.** Traced
+  (five bridges, shift 3.7e-9 rad, dt 5e-8, piece of 2.6e-13 s at 7.9308 ms): the piece's
+  start state is consistent (OFF legs' i_L − g_off·v_D = 6e-19 A, histories equal to x; the
+  bus's Σi_L = v_n/Rg to 2e-9 A), yet its start solve in the start mode put the bus's common
+  mode at +3.4e5 V. The stage-1 factor at γh = 7.6e-14 s stamps C/(γh) = 2.6e10 S across p, n;
+  the common mode is held only by Rg (1e-6 S) and the ON legs' γh/L, and eps·C/(γh) = 5.8e-6
+  S of round-off is larger (LAPACK reports that nodal matrix singular). Every failing cell of
+  the sweep (10 of 120 branch-form, 'auto'; 20 shifts × 3 dt × 5 / 10 bridges) had such a
+  piece (7e-14..1.3e-12 s, start solve 3e4..2e10 V); the 1.97e32 V cell was 63 restart
+  sub-steps of 4.2e-14 s (substep_run following a 0.2 ps mode). 'legacy' and conductance-form
+  runs fail nowhere (they meet such pieces too; the settle recovered from them).
+- **Fix.** `piece_min = eps·C_max/(γ·g_leak)` (C_max: the largest capacitor between two
+  non-ground nodes; g_leak: the run's total OFF conductance): the stage's round-off current
+  eps·C/(γh)·v stays below the run's current resolution g_leak·(1 + v) (consistent_start's)
+  only for h >= piece_min. A crossing closer to an end than max(snap, piece_min) is taken at
+  that end (split_step and the restart cut's locator), and substep_run takes no piece shorter.
+  Five / ten bridges: 5.0e-11 / 2.5e-11 s. Re-initialising the OFF legs would not help: they
+  were consistent. After: 0 of 120 (and 0 of 120 more shifts) above 1e-4 V, worst 4.8e-6 V;
+  test `test_pwl_split_takes_a_crossing_too_near_a_step_end_at_that_end`. The F54/F55 bridge
+  charge reading is unchanged (2.560e-5 / 7.617e-6 / 2.177e-6, ratio 3.4987): its order loss is
+  the keep rule's, not this.
