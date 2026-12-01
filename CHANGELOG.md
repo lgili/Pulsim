@@ -53,6 +53,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   crossings. Today's default (`mode_selection` unset: the settle) does not
   reach this code; `'auto'` does.
 
+  The interval in which the located crossing stands is now extended once, by
+  one more grid step, when the site at its end still keeps it. Near a grazing turn-on the real current grows only
+  as (dv/dt)·τ²/(2L) and stayed below the leftover one step after the crossing
+  (-7.8e-8 A at 1.3 dt, band 3e-6 A); that step's LCP reverted the flip and
+  the bus ended 0.318 V off (five bridges, dt 2.5e-8: the Linux CI reading,
+  and on macOS with the sources shifted by 1.3e-8 / 2.2e-8 / 2.4e-8 rad). Now
+  1.55e-7 V there. Still open: a crossing located within ~1e-12 s of the step
+  end leaves a second piece whose start solve reads the OFF legs' trapezoid
+  history as tens of kV (2 of 20 shifted five-bridge runs at dt 5e-8, one of
+  40 at 2.5e-8; see known limitations).
+
 ### Changed: the exact engine stores its samples in contiguous buffers
 
 - `engine='exact'` / `'dsed'` kept one heap block per stored sample (and one
