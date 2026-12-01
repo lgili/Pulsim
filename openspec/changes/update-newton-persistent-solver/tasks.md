@@ -6,7 +6,7 @@ Thresholds below are targets derived from the review's time split
 with the new time split; it is not waived.
 
 ## 1. Baseline (before any change)
-- [ ] 1.1 Confirm the reference goldens contain the four Newton probe circuits (Shockley buck, Shockley rectifier + ladder at n = 51 and n = 483, MOSFET Level-1) on `pwl` and `trbdf2`; add them from the pre-change build if missing
+- [ ] 1.1 Confirm the reference goldens contain the four Newton probe circuits (Shockley buck, Shockley rectifier + ladder at n = 51 and n = 483, MOSFET Level-1) on `pwl` and `trbdf2`; add them from the pre-change build if missing — partial (2026-12-01): `update-linear-time-assembly/probes/golden_baseline.py` has `shockbuck_pwl` / `_trbdf2`, `shockrect51_pwl` / `_trbdf2`, `shockrect483_pwl`, `mosl1_pwl` / `_trbdf2`; missing: the n = 483 rectifier on trbdf2
 - [x] 1.2 Add counters `newton_solves`, `newton_iterations`, `newton_analyses`, `newton_factorizations`, `newton_lm_attempts` (no behaviour change; goldens pass) — on `NewtonWorkspace`; surfaced as `SimulationResult.newton` in stage 2 (DECISIONS.md 11)
 - [x] 1.3 Record, best of 3: ns/step for `perf/p4_newton.py` (rows 10–12) and `perf/p10_mos.py` (row 13), and the five counters per circuit — golden probe `perf`, interleaved base / pre-A1 / A1, best of 3
 - [x] 1.4 Record heap allocations per Newton iteration with the `test_zero_alloc` harness (operator-new count and Eigen malloc guard) on the Shockley buck — probe: 47.7 Eigen mallocs per iteration, 15 `operator new` per call
@@ -27,7 +27,7 @@ with the new time split; it is not waived.
 - [x] 3.4 Goldens: states, switch states, iteration counts `np.array_equal` on `pwl` and `trbdf2` — states and switch states; iteration counts via the C++ workspace test
 - [x] 3.5 Counter test: `newton_analyses ≤ 2` per run and `newton_iterations` equal to baseline on every Newton golden — `python/tests/test_newton_persistent_solver.py` (`analyses == 1`); the golden gate compares the iteration count of every Newton call
 - [x] 3.6 Allocation test: zero allocations per iteration outside `Eigen::SparseLU::factorize` after the first step — met with A2: zero allocations per iteration, factorisation included (`test_zero_alloc`, DECISIONS.md 14)
-- [ ] 3.7 Measure as in 1.3. Accept A1 when the Shockley buck is ≤ 0.5 × baseline ns/step and the n = 1503 rectifier ≤ 0.75 × baseline — measured vs baseline: Shockley buck pwl 0.57×, trbdf2 0.57× (target 0.5×, missed); rectifier n = 483 0.56× (n = 1503 not measured; target 0.75×); MOSFET L1 0.58×, saturable inductor 0.55×
+- [ ] 3.7 (not doing: superseded — A1's miss was reported and A2 taken as the next lever (DECISIONS 10); the shipped A1 + A2 build measures Shockley buck 0.14× and the n = 483 rectifier 0.24× of baseline (DECISIONS 16, task 4.5), inside both A1 targets; n = 1503 is not in the golden set, n = 483 stands in for it (DECISIONS 10)) Measure as in 1.3. Accept A1 when the Shockley buck is ≤ 0.5 × baseline ns/step and the n = 1503 rectifier ≤ 0.75 × baseline — measured vs baseline: Shockley buck pwl 0.57×, trbdf2 0.57× (target 0.5×, missed); rectifier n = 483 0.56× (n = 1503 not measured; target 0.75×); MOSFET L1 0.58×, saturable inductor 0.55×
 
 ## 4. Stage A2 — in-house LU (gated: owner sign-off on the tolerance gate)
 - [x] 4.1 Workspace backend hint `Pulsim`; analysis reuse through the same pattern check
