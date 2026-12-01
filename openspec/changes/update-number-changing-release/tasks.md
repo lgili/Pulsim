@@ -23,6 +23,8 @@ Rehearsal at fe75ee01 (the regenerated report's header names the runs its sectio
 - [x] 2.5 The exact route's output grid without `dt` (rehearsal section "engine='auto' under the profile")
   - Decided (orchestrator, DECISIONS 2): every event instant plus a rule grid, `output_rtol = 1e-5` in the profile; explicit dt / store_every / recorders keep today's samples (simulate() has no t_eval)
 
+- Note (2026-12-01, `fix/core-tiny-step-refinement`; a candidate, not a flip): `TrBdf2Options::refine_probe_solves` refines every linear trbdf2 solve at a probe-sized step (today only branch-form runs). Survey of the trbdf2 identity set on today's defaults: 129 linear circuits have such solves; 7 lose node KCL beyond 1e-9 of their peak current there (worst `vsi_trbdf2` 1.1e-4 A of 24 A; the reviewer's 20 mH bridge 3.1e-5 A -> 5e-10 A with it on), 6 more between 1e-12 and 1e-9, 111 at rounding. On: 53 of 380 cells move (22 circuits); against the exact engine 8 observables farther (<= 1.2 %), 1 closer, the rest equal to 7 digits. Newton runs do not show the loss. Test: `test_refine_probe_solves_option` (test_result_i_all_kinds.py).
+
 ## 3. The flip
 - [ ] 3.1 Defaults in `simulate()` and `sim::kRunOptionTable` take the values of `benchmarks/tools/next_defaults.py` (`--list`) — 2026-12-01, read on `origin/release/core-next-defaults-m858` 28f658b6 (release-branch-only; not on this tree): ticked there (R1, DECISIONS 5: every old value restorable, `next_defaults.legacy()` byte-identical to a32b97ed)
   - Includes the `PLAN` section: `pulsim._plan.DEFAULT_UNDRIVEN = 'refuse'`, `pulsim._plan.UNIFORM_ENGINE_RULES = True` (then delete the switch and the today-branches it guards).

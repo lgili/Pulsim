@@ -388,3 +388,65 @@ def test_branch_form_probe_rows_satisfy_kcl(mode):
     assert np.max(np.abs(i["D"] - i["L"])) < tol                               # node k
     assert np.max(np.abs(i["L"] - i["RL"] - i["S"] + i["G1"] + i["F1"] + i["IP"])) < tol  # node o
     assert np.max(np.abs(i["S"] - i["Rs"])) < tol                              # node s
+
+
+def _bridge_rl():
+    """A conductance-form full-wave bridge into 20 mH + 5 ohm (a switch across
+    the resistor): on a 1.3e-13 s probe row node o's KCL read 3.1e-5 A of 2.5 A
+    by default (the inductor row taken as o's pivot)."""
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "a", "c", 0.0, 50.0, 1e3)
+    b.add_resistor("Rg", "c", "gnd", 1e6)
+    for n, an, ca in (("D1", "a", "p"), ("D2", "c", "p"), ("D3", "n", "a"), ("D4", "n", "c")):
+        b.add_diode(n, an, ca, g_on=1e3, g_off=1e-9)
+    b.add_inductor("L", "p", "o", 20e-3)
+    b.add_resistor("R", "o", "n", 5.0)
+    b.add_switch("S", "o", "n", g_on=1e3, g_off=1e-9)
+    return b
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_refine_probe_solves_option(on):
+    """TrBdf2Options::refine_probe_solves (low-level keyword, default off): off,
+    a conductance-form run takes no refinement step at all (today's bits); on,
+    probe-sized solves are refined and the step is kept only when it lowers the
+    backward error. Measured on this run: 18 applied, 0 rejected; through
+    simulate() with the option forced on (a dev build), node o's worst KCL
+    went 3.1e-5 A -> 5e-10 A (a regular row's level)."""
+    b = _bridge_rl()
+    sf = p.make_pwm_switch_fn(frequency=2e3, duty=0.5, switch_idx=b.switch_index_of("S"),
+                              num_switches=b.graph.num_switches)
+    cache = p.PwlStateSpaceCache(b.graph, b.pool)
+    cache.build_lazy(1e-6)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        _, st = p.run_transient_trbdf2(cache, b.graph, b.pool, t_start=0.0, t_end=2e-3,
+                                       rtol=1e-5, atol=1e-8, h_init=1e-7, h_max=2e-5,
+                                       switch_fn=sf, refine_probe_solves=on)
+    if on:
+        assert st["n_probe_refine_applied"] > 0
+    else:
+        assert st["n_probe_refine_applied"] == 0 and st["n_probe_refine_rejected"] == 0
+
+
+def test_newton_branch_form_probe_rows_keep_kcl():
+    """The probe-row pivot loss does not reach a Newton run: _kcl_circuit in
+    branch form plus a Shockley diode on its own node (so every solve is a
+    Newton solve, which the refinement never touches). Newton's own iteration
+    corrects the node rows: measured 1.6e-16 A at o on the 56 probe rows
+    (3.4e-6 A on the linear run before the refinement); bound 1e-9 of the peak."""
+    b = _kcl_circuit(form="branch")
+    b.add_resistor("Rx", "in", "x", 1e3)
+    b.add_shockley_diode("DX", "x", "gnd")
+    sf = p.make_pwm_switch_fn(frequency=2.5e3, duty=0.5, switch_idx=b.switch_index_of("S"),
+                              num_switches=b.graph.num_switches)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 2e-3, engine="trbdf2", switch_fn=sf)
+    h = np.diff(np.asarray(r.times))
+    tiny = h <= 2e-3 * 1e-6
+    assert tiny.sum() > 10 and h.min() < 1e-14   # the probe rows are there
+    i = {n: np.asarray(r.i(n), float)[1:] for n in ("L", "RL", "S", "G1", "F1", "IP")}
+    pk = max(float(np.max(np.abs(v))) for v in i.values())
+    ko = i["L"] - i["RL"] - i["S"] + i["G1"] + i["F1"] + i["IP"]
+    assert np.max(np.abs(ko[tiny])) < 1e-9 * pk

@@ -6,6 +6,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added: `refine_probe_solves` (trbdf2, opt-in) and a residual check on the probe-row refinement
+
+The refinement of probe-sized solves (h <= 1e-6 of the span reference) now
+keeps its step only when it lowers the solution's componentwise backward error
+`max_i |b - J·x|_i / (|J|·|x| + |b|)_i`, and leaves a solve already at its
+rounding (at most 64 eps) as it is; `stats['n_probe_refine_applied']` /
+`['n_probe_refine_rejected']` count them. A branch-form trbdf2 run can therefore
+take a slightly different step sequence than with the unconditional step.
+`TrBdf2Options::refine_probe_solves` (C++; low-level `run_transient_trbdf2`
+keyword; default off) applies the same refinement to every linear run: on the
+trbdf2 identity set it moves 53 of 380 cells (22 circuits; largest output
+change 5.7e-4 V on `active_clamp_forward`; against the exact engine 8
+observables move farther, by at most 1.2 %, and 1 closer: a perturbation of
+the switching sequence, not an accuracy gain the waveforms can show; it fixes
+node KCL on the probe rows), so it stays off until a release decides it. Default runs without a branch-form device are bit-identical.
+
 ### Fixed: KCL on `engine='trbdf2'`'s probe-sized rows with a branch-form switch
 
 With `add_switch(..., form='branch')` (or a branch-form diode) the rows the

@@ -29,7 +29,13 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   pivot and that node's KCL then holds only to about `eps·(2L/h)·|i_L|`:
   3.1e-5 A on a 1.3e-13 s row of a conductance-form diode bridge with a
   20 mH, 2.5 A load. Branch-form runs refine those solves (2026-12-01); the
-  conductance form is left bit-identical (not fixed).
+  conductance form is left bit-identical by default. Of the 129 linear
+  circuits of the trbdf2 identity set with such rows, 7 lose more than 1e-9
+  of their peak current there (worst 4.5e-6). The C++ option
+  `TrBdf2Options::refine_probe_solves` (low-level
+  `run_transient_trbdf2(..., refine_probe_solves=True)`) refines them too:
+  3.1e-5 A -> 5e-10 A on the bridge above. Newton runs do not show the loss
+  (Newton's own iteration corrects it: 1.6e-16 A on the same rows).
 * **A located diode turn-off with the split** (`discontinuity_restart=True,
   enable_substep_state_correction=True`): the event is taken at the
   crossing by moving the current of each uncoupled linear inductor the

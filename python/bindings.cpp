@@ -7368,7 +7368,7 @@ void init_module(py::module_& m) {
            std::vector<Real> observer_origins,
            std::vector<std::uint64_t> observer_next_k,
            device::DevicePath device_path, int mode_selection, int integrator,
-           int roundoff_floor, bool trace_forced) {
+           int roundoff_floor, bool trace_forced, bool refine_probe_solves) {
             solver::BExtraFn b_extra_fn;
             std::function<Real(Real)> unused_next_jump;  // trbdf2 lands its ticks
             resolve_b_extra(b_extra_obj, b_extra_fn, unused_next_jump);
@@ -7437,6 +7437,7 @@ void init_module(py::module_& m) {
             o.integrator = integrator;
             o.roundoff_floor = roundoff_floor;   // C++-level handle (DECISIONS 17)
             o.trace_forced = trace_forced;       // diagnostic (update-trbdf2-error-control)
+            o.refine_probe_solves = refine_probe_solves;   // a candidate default flip
             const pwl::NonlinearRefreshFn nl_refresh = transient_refresh(
                 graph, pool, enable_nonlinear_refresh, "trbdf2");
             std::optional<Vector> x0;
@@ -7534,6 +7535,7 @@ void init_module(py::module_& m) {
         py::arg("integrator") = 0,
         py::arg("roundoff_floor") = 0,
         py::arg("trace_forced") = false,
+        py::arg("refine_probe_solves") = false,
         "Variable-step TR-BDF2 transient (engine='auto'): "
         "L-stable, 2nd order, LTE-controlled step, gate edges "
         "landed by bisection, diode crossings localized by "
