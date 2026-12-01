@@ -13,12 +13,14 @@ sampler TR-BDF2 uses (`SampledGate`, add-unified-event-queue 3.3): each window o
 once that is known; the learned cap shortens the window), and each change is bisected to the
 edge. Before, only the window end was read, so a pulse that began and ended inside one window
 was never seen: a 0.6 us or 0.3 us pulse every 10 us at the default `dt_max` gave
-BEFORE_06 / BEFORE_03 gate events in 40 periods, now 80 / 80, each within 1e-12 s of its
-instant. A seen pulse narrower than the spacing it was sampled at is counted in
+0 / 0 gate events in 40 periods (no pulse was seen), now 80 / 80, each within 1e-12 s of
+its instant; a 50 ns pulse: 0 before, now 38 (seen once by the walking sample, warned, then
+every later pulse landed). A seen pulse narrower than the spacing it was sampled at is counted in
 `res.stats.n_gate_undersampled` (with `gate_pulse_min`, `gate_sample_spacing_max`) and warned,
 as on TR-BDF2. Runs of such a gate move at the rounding of the located edges (the synchronous
-buck of `test_pwm_grid_edges.py`: 11.412245424 -> 11.412245428 V) and call the gate fewer
-times (30801 -> 13394). The polling `UserWarning` text changed (it now says "A pulse no sample
+buck of `test_pwm_grid_edges.py`: 11.412245424 -> 11.412245428 V; the DCM boost of
+`test_release_findings_b.py`: D1 duty 0.22266217260916 -> 0.22266217260768) and call the gate
+fewer times (30801 -> 13394 on that buck). The polling `UserWarning` text changed (it now says "A pulse no sample
 hits is missed"). `res.stats.n_gate_events` is now filled on the exact engine (its gate-edge
 events; it read 0). A control graph's gate (`ChainPwmGate`, `ChainSignalGate`) on the exact
 engine is now called in C++ instead of through Python.
