@@ -371,6 +371,9 @@ def test_doc_snippets_run(doc: Path, tmp_path, agg_backend, monkeypatch):
             # Snippets may legitimately warn (that is part of what some
             # of them teach); a warning is not a doc failure.
             warnings.simplefilter("ignore")
+            # but not a plain mean of a non-uniform Signal: the suite's rule
+            # (conftest) holds inside the snippets too
+            warnings.simplefilter("error", pulsim.GridWarning)
             report = run_markdown(doc.read_text(encoding="utf-8"), rel,
                                   str(doc), tmp_path)
     except SnippetFailure as exc:

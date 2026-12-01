@@ -573,7 +573,7 @@ for r in (fixed, var):
     t = np.asarray(r.times)
     v = r.v("o")
     print(f"{r.engine_used:6s} time-weighted {p.time_average(t, v, t_from=2e-3):.3f} V, "
-          f"sample mean {v[t >= 2e-3].mean():.3f} V")
+          f"sample mean {np.asarray(v)[t >= 2e-3].mean():.3f} V")
 ```
 
 ```text
