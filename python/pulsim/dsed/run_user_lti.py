@@ -183,6 +183,10 @@ def run_user_lti(
         * ``cpu_time_seconds`` — wall-clock of the scheduler loop.
         * (for ``'auto'``) ``n_rk45_steps``, ``n_bdf2_steps`` and
           ``event_log`` — per-mask integrator history.
+        * when ``switch_fn`` has no ``next_edge_after(t)``:
+          ``n_gate_undersampled`` (dwells between two located mask changes
+          narrower than the sample spacing; warned), ``gate_pulse_min``,
+          ``gate_sample_spacing_max``.
 
     Raises
     ------
