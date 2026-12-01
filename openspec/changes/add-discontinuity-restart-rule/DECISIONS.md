@@ -499,3 +499,86 @@ while applying it.
   by the existing stage-weighted quadrature if the device is given lines (StepLines). The one
   sub-case proven safe now (a saturable inductor touching no capacitor) is too narrow to lift
   alone: output chokes sit on their capacitor.
+
+## Newton-carried fast modes: release table and the sub-step design (fix/core-restart-newton-substeps)
+
+- **Release table (today's code, 7f47c6d7 + docs; `.scratch/nss/base.py`).** Oracle `engine='trbdf2'`
+  (IGBT: rtol 1e-8, atol 1e-12; diode-C: rtol 1e-9). "off" is today's default (no rule), "rule" the
+  rule alone, "split" rule + split (the candidate default). IGBT cut, 100 A in 1 mH (5 J), dt 1 ns;
+  columns record / FWD (`E_cond_electrical`) / IGBT (rows of `p(QL)`; no loss port) / booked nowhere:
+
+  | fall | truth | off | rule | split |
+  |---|---|---|---|---|
+  | 1 ps | 0 / 4.935 / 0.065 / 0 | 0 / 0.033 / 0 / **4.967** | 5.000 / 0 / 0 / 0 | 5.000 / 0 / 0 / 0 |
+  | 100 ps | 0 / 2.143 / 2.857 / 0 | 0 / 0.033 / 0 / **4.967** | 5.000 / 0 / 0 / 0 | 5.000 / 0 / 0 / 0 |
+
+  24 V pulse ramp through a PWL diode into C = 1 mF || 200 Ohm (+ the kind), dt = 50 us, edge at
+  10 dt unless noted. E_D relative to the truth; worst sample |dv| over 6 dt after the edge:
+
+  | kind, tau, tr | off | rule | split |
+  |---|---|---|---|
+  | nonlinear C, dt/1000, 0.1 dt | -61 %, 38 V | -100 % (rec 0.223 J), 3.5e-10 V | same as rule |
+  | nonlinear C, dt/100, 0.3 dt, edge 10.37 dt | +16 %, 37 V | -16 %, 0.57 V | -15 %, 0.57 V |
+  | nonlinear C, dt/30, 0.1 dt | -55 %, 35 V | -100 % (rec 0.223 J), 1.9e-4 V | same as rule |
+  | nonlinear C, dt/30, ramp ends on 11 dt | -55 %, 35 V | -69 %, 3.4 V | -68 %, 3.4 V |
+  | saturable L at C, dt/1000 | -60 %, 24 V | -100 % (rec 0.288 J), 8e-12 V | same as rule |
+  | saturable L at C, dt/100, 10.37 dt | +19 %, 23 V | -15 %, 0.79 V | -13 %, 0.79 V |
+  | saturable L at C, dt/30, ends on 11 dt | -49 %, 21 V | -65 %, 5.2 V | -63 %, 5.2 V |
+  | linear C (control), dt/1000 | -60 %, 24 V | -100 % (rec 0.288 J) | +2.4e-5, 2.6e-9 V |
+  | linear C, dt/30, ends on 11 dt | -49 %, 21 V | -65 %, 5.2 V | +6.0e-4, 1.1e-4 V |
+
+  Reading: with the rule off these circuits are worse on every sample (the trapezoid charges the
+  capacitor through the diode to ~45 V from 24 V and holds it there: 21-38 V off to the end of the
+  run) and the IGBT cut books 4.97 J nowhere. Rule + split closes the IGBT's balance (the 5 J as one
+  cut-set record, the split between devices wrong) and holds every sample to 3.4-5.2 V at worst
+  (the ramp ending on the grid); its conduction energy is off by 13-100 % (the ideal edge's energy
+  goes to the record). Split is never worse than the rule alone. So these circuits are not a
+  blocker for flipping the default: they are wrong today and less wrong with the flip; the
+  per-device loss on them stays wrong either way (known-limitations).
+- **Mechanism with the exclusion lifted (diagnostic build, env-gated, not committed:
+  `.scratch/nss/diag.patch`, `dig.py`).** Two rules miss, for different reasons:
+  1. *The ramp's piece.* The probe at the piece's start reads nothing: d1 = d2 = 1.9e-7 A, a =
+     Delta2/Delta1 = 1 (100 ps fall, window gamma^2 h = 29 ps; the gate is still at 10.6 V, the
+     channel fully on). The rate is not a lag at a fixed tau that the start can see (the diode-C
+     case): the gate CREATES it inside the piece (the IGBT's alpha_on goes 1 -> 2e-22 over the
+     ramp; tau = L*G goes 20 ms -> ~1 ps). Neither Delta2/Delta1 nor the linearised conductance
+     at the piece start (20 S) can size it. (Also: `source_jump_in<true>` returned false at the
+     piece starting at the 1.02 ns corner, so the rule was not even consulted there.)
+  2. *The decay after the ramp's end.* Recorded as a cut set and the decay rule's `!cut` stops
+     it. Forcing it shows two more defects for an inductor state: its d1 is read against
+     `v_prev` (an inductor's slot holds a voltage, ~1e9 V here, not `i_prev`), and its floor
+     `tol_i = g_leak (1 + v_max)` is 773 A at v_max ~ 1e11 V, above the 84 A jump: in a cut
+     carried by off-state conductances the floor equals the carried current by construction.
+     With `i_prev` and no floor the probe reads the mode correctly: a = 0.0035, z = -979 per
+     ns step (tau = 1.0 ps = L * 1.03e-9 S, the FWD's off-state conductance).
+- **What fixes it (measured on the diagnostic build, inferred IGBT = 5 J - record - FWD - L's end
+  energy, since the IGBT has no port):** the ramp's piece sub-stepped at the cap
+  (2^max_dt_halvings pieces; the documented fallback when the rate cannot be read) and the decay
+  rule with i_prev and without the floor:
+
+  | fall | max_dt_halvings | record | FWD | IGBT (inferred) | truth FWD / IGBT |
+  |---|---|---|---|---|---|
+  | 1 ps | 8 | 0 | 4.9353 (+1.2e-4) | 0.0647 | 4.9347 / 0.0654 |
+  | 1 ps | 10 | 0 | 4.9347 | 0.0653 | |
+  | 100 ps | 8 | 0 | 2.1432 (+1.4e-4) | 2.8568 (-1.1e-4) | 2.1429 / 2.8571 |
+  | 100 ps | 10 | 0 | 2.1429 | 2.8571 | |
+
+  The ramp piece alone (no decay fix): 100 ps closes (record 0, 2.1432 / 2.8568); 1 ps gives the
+  IGBT's ramp share right (0.0655) but the post-ramp decay goes 3.52 J record + 1.41 J FWD. The
+  record that is truly instantaneous at dt = 1 ns is 0: the decay's tau (1 ps) is above the
+  finest piece's probe window gamma^2 * 0.98 ns / 256 = 0.33 ps, so the sub-steps resolve it.
+  (A pwl run at a uniform dt = 1e-14 agrees: FWD 4.931 / IGBT 0.065 at 1 ps; 2.143 / 2.857 at
+  100 ps.) Cost: Newton iterations on the 3-step run 77 -> 3229 (factorizations 72 -> 3088): ~255
+  pieces per ramp piece and per decay, each one or two Newton iterations; bounded by the cap.
+- **Why not landed in this line.** Three parts remain, none done: (a) a trigger for the ramp
+  piece's cap that does not depend on the probe (a corner of a source that drives a Newton
+  device's control terminal: the gate node of a Newton MOSFET / IGBT), plus the missed
+  `source_jump_in<true>` at a sub-dt corner; (b) the decay rule for an inductor state with a
+  Newton device at its node (`i_prev`, and a floor that does not scale with v_max); (c) a loss
+  port for Newton devices: without it the IGBT's share (up to 2.86 J here) is booked nowhere a
+  user can read, so the balance cannot be checked by a test and the exclusion must stay.
+  Gates for the follow-up: the four rows above within c3*(ln(V/1e-8)/63)^2 = 4.8e-3 relative (the
+  existing ramp test's bound; measured 1.4e-4 at the cap 8), record 0 within the same bound,
+  balance (record + FWD + IGBT port) = 5 J within 2x that bound; the controls listed in the brief
+  (ideal-edge PWL cut 5 J record, 0.025 J switch onto a charged C, linear ramp cells) unchanged.
+  Exclusion (`has_ramps` needs `!nl_refresh_effective`) kept whole.
