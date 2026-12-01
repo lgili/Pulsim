@@ -19,6 +19,7 @@
 // Switch). Capacitor/Inductor (trapezoidal companion + history) and
 // nonlinear devices (per-segment Newton) are V1+ extensions.
 
+#include "pulsim/events/step_hooks.hpp"   // PULSIM_HOOKS_NOINLINE
 #include "pulsim/sim/error.hpp"   // SingularError
 #include "pulsim/numeric/dense.hpp"
 #include "pulsim/numeric/dictionary.hpp"
@@ -2979,7 +2980,7 @@ private:
     /// solve_at on a known dynamic mask whose scratch factor is at
     /// another dt: a hit on a grid slot, or (on_grid) a factor in a free
     /// or the LRU grid slot. false = not handled (scratch path).
-    bool solve_on_grid_slot_(
+    PULSIM_HOOKS_NOINLINE bool solve_on_grid_slot_(
         numeric::Dictionary<topology::SwitchStateMask, EventEntry>::iterator it,
         Real dt, bool on_grid, std::uint64_t tick, const Vector& b_extra,
         Vector& x) const {

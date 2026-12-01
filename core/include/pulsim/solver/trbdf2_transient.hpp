@@ -3407,7 +3407,7 @@ inline SimulationResult run_transient_trbdf2(
             // The one grid point (4.3): h_max, h_lo and the end of the
             // run are exempt; a landing below shortens the step off the
             // grid (dt_grid then misses: solve_at's scratch slot).
-            h_grid = Real{-1};
+            if (grid_m > 0) h_grid = Real{-1};
             if (grid_m > 0 && h != t_stop - t) {
                 // never up: a cap may sit below h_lo (chatter floor)
                 if (h < h_max && h > h_lo) h = std::max(step::quantise_down(h, grid_m), h_lo);
@@ -3593,8 +3593,10 @@ inline SimulationResult run_transient_trbdf2(
             // ---- stage 1: TR over γh (or SDIRK stage 1, BE over γ_s h) ----
             const step::StageSpec stage0 = step::TrBdf2::stage(h, 0);
             hg = stage0.factor_dt;   // gamma * h
-            dt_grid = h == h_grid ? hg : Real{-1};
-            if (grid_m > 0 && dt_grid < Real{0}) ++st.n_offgrid_steps;
+            if (grid_m > 0) {   // off: dt_grid stays -1
+                dt_grid = h == h_grid ? hg : Real{-1};
+                if (dt_grid < Real{0}) ++st.n_offgrid_steps;
+            }
             sdirk = (sdirk_left > 0 && restart_ok()) || reinit_step
                                || reinit_left > 0;
             // Where x_g sits in time (the crossing detector reads it).
