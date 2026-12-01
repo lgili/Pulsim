@@ -728,6 +728,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../magnetic-models/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Magnetic models: Jiles-Atherton
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../tutorials/10-power-mosfet-datasheet/" class="md-nav__link">
         
   
@@ -1946,6 +1967,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../TEXTBOOK_BENCHES/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Adding Textbook Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../troubleshooting/" class="md-nav__link">
         
   
@@ -2279,7 +2321,13 @@ cache directory with <code>PULSIM_TOPOLOGY_CACHE_DIR=/some/path</code>.</p>
 <code>python/pulsim/schematic/templates/&lt;name&gt;.yaml</code> and places every
 recognised role at the canvas-fraction slot defined in the template.
 The buck, boost, and flyback templates are visually polished; the
-remaining nine ship as drafts and may be refined in follow-up changes.</p>
+remaining fourteen (the other nine Tier-1 topologies and the five the LLM
+tier adds: <code>common_source</code>, <code>common_emitter</code>, <code>op_amp_inverting</code>,
+<code>op_amp_non_inverting</code>, <code>voltage_divider</code>) ship as drafts and may be
+refined in follow-up changes. A draft template places only the roles the
+LLM names with the template's slot names; the other components are
+placed along the right margin. A component whose kind has no symbol is drawn as a
+labeled box with a <code>UserWarning</code> naming the kind.</p>
 <h3 id="fallback-force-directed">Fallback — Force-directed<a class="headerlink" href="#fallback-force-directed" title="Permanent link">&para;</a></h3>
 <p>If every tier above misses (no template, low confidence, empty
 role_map, parsing error), the legacy force-directed layout runs. It

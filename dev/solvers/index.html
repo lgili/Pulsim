@@ -737,6 +737,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../magnetic-models/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Magnetic models: Jiles-Atherton
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../tutorials/10-power-mosfet-datasheet/" class="md-nav__link">
         
   
@@ -1152,6 +1173,24 @@
   <a href="#see-also" class="md-nav__link">
     <span class="md-ellipsis">
       See also
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-exact-engine-when-it-is-selected-when-it-refuses" class="md-nav__link">
+    <span class="md-ellipsis">
+      The exact engine: when it is selected, when it refuses
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-exact-engines-output-grid-dt_out" class="md-nav__link">
+    <span class="md-ellipsis">
+      The exact engine's output grid (dt_out)
     </span>
   </a>
   
@@ -2148,6 +2187,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../TEXTBOOK_BENCHES/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Adding Textbook Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../troubleshooting/" class="md-nav__link">
         
   
@@ -2376,6 +2436,24 @@
   <a href="#see-also" class="md-nav__link">
     <span class="md-ellipsis">
       See also
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-exact-engine-when-it-is-selected-when-it-refuses" class="md-nav__link">
+    <span class="md-ellipsis">
+      The exact engine: when it is selected, when it refuses
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-exact-engines-output-grid-dt_out" class="md-nav__link">
+    <span class="md-ellipsis">
+      The exact engine's output grid (dt_out)
     </span>
   </a>
   
@@ -2792,9 +2870,80 @@ included, are checked byte for byte against stored baselines
 <li><code>python/pulsim/adaptive.py</code> — coarse-grain Python-level adaptive
   driver wrapping fixed-step <code>simulate()</code> segments. Useful when
   you need adaptive stepping today without waiting for v1.6.0.</li>
-<li><code>openspec/changes/add-adaptive-runge-kutta-solvers/</code> — proposal +
+<li><code>openspec/changes/archive/2026-11-30-add-adaptive-runge-kutta-solvers/</code> — proposal +
   design + delta spec.</li>
 </ul>
+<h2 id="the-exact-engine-when-it-is-selected-when-it-refuses">The exact engine: when it is selected, when it refuses<a class="headerlink" href="#the-exact-engine-when-it-is-selected-when-it-refuses" title="Permanent link">&para;</a></h2>
+<p><strong>Selected</strong> only when asked: <code>engine='exact'</code> (alias <code>'dsed'</code>).
+<code>engine='auto'</code> never routes to it in this release; <code>pulsim.exact_route</code>
+and <code>result.exact['segments']</code> report whether it would (report only).</p>
+<p><strong>Refused</strong> with <code>UnsupportedError(engine='dsed', feature=&lt;rule&gt;)</code>, before
+or during the run, by the first rule a segment fails (design D11):</p>
+<table>
+<thead>
+<tr>
+<th><code>feature</code></th>
+<th>Rule</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>'device'</code></td>
+<td>a device with no linear / PWL law (<code>device</code>, <code>kind</code> name it)</td>
+<td>a Shockley diode, a level-1 MOSFET</td>
+</tr>
+<tr>
+<td><code>'source'</code></td>
+<td>a source with no closed form</td>
+<td>a user <code>b_extra_fn</code></td>
+</tr>
+<tr>
+<td><code>'extraction'</code></td>
+<td>the per-mask state extraction fails</td>
+<td>the extractor rejects the circuit</td>
+</tr>
+<tr>
+<td><code>'cost'</code></td>
+<td>the mask's propagator is outside its accuracy tiers</td>
+<td>a stiff, near-defective mode (tier 3)</td>
+</tr>
+</tbody>
+</table>
+<p><code>allow_implicit_segments=True</code> turns a <code>'source'</code> or <code>'cost'</code> segment,
+and an <code>'extraction'</code> refusal of the native adapter, into numeric
+segments (counted in <code>n_rk45_steps</code> / <code>n_bdf2_steps</code>, listed in
+<code>result.exact['segments']</code>); a <code>'device'</code> refusal stays, and so does an
+<code>'extraction'</code> refusal when no adapter can take the circuit. Other refusals carry their own <code>feature</code> (<code>'floating_island'</code>,
+...), as do options the engine does not honour (<code>feature='store_every'</code>, ...); see <code>pulsim.engine_capabilities()</code>
+and <a href="../known-limitations/">Known limitations</a>.</p>
+<h2 id="the-exact-engines-output-grid-dt_out">The exact engine's output grid (<code>dt_out</code>)<a class="headerlink" href="#the-exact-engines-output-grid-dt_out" title="Permanent link">&para;</a></h2>
+<p>With <code>engine='exact'</code> the stored rows are, by default, the exact steps' ends
+(<code>dt</code> is the step cap; without it 10 µs). <code>dt_out</code> stores a grid separate from
+the step: the run's start, every <code>t_start + k*dt_out</code> before <code>t_end</code>, every
+event instant, and <code>t_end</code>. Each grid row is the exact flow <code>x(t_k) = e^{A(t_k - t_s)} x(t_s)</code> from the
+start <code>t_s</code> of the step that holds <code>t_k</code> (the same propagator as the step; with
+sine sources the augmented one). It is not a step: the steps, the event
+instants and count, the control ticks and every state are those of the run
+without <code>dt_out</code> (<code>python/tests/test_exact_output_samples.py</code>: a DCM buck at
+<code>dt_out = T/7</code> has the same events and its rows equal runs that end at those
+instants to round-off). A step end within rounding of a grid instant is that
+row, at the step end's own time. An event row is the run's own row without
+the grid: its left limit, the right limit in <code>res.right_limit_states</code>
+(<code>res.events</code> and the end-of-run diode-law check keep every event; that check
+reads the stored rows, so its peak normalisation reads the grid's). It
+composes with <code>dt</code> (the step cap) and with ticks. An explicit <code>dt</code> drops
+<code>output_rtol</code> before <code>dt_out</code> is read (the standing policy: an explicit <code>dt</code>
+keeps the step's own samples), so <code>dt</code> + <code>dt_out</code> + a valid <code>output_rtol</code> is the run
+<code>dt</code> + <code>dt_out</code>, row for row. It is refused by name with
+<code>output_rtol</code> or <code>store_every</code> (each chooses the rows), <code>integrator='fixed'</code>,
+<code>resume_from</code>, sensitivities, a numeric segment, the junction temperature
+loop (its heat lands at each step's end), and a circuit that runs on
+another integrator than the event-driven one (pass <code>integrator='rk45'</code>).</p>
+<p><code>integrator='rk45'</code> and <code>'bdf2'</code> on the exact engine are deprecated (a
+<code>DeprecationWarning</code>) and removed in the next release; leave <code>integrator</code>
+unset. Until then <code>'rk45'</code> remains the way to select the event-driven
+integrator on a diode-free circuit.</p>
 <h2 id="the-exact-engines-output-rule-output_rtol">The exact engine's output rule (<code>output_rtol</code>)<a class="headerlink" href="#the-exact-engines-output-rule-output_rtol" title="Permanent link">&para;</a></h2>
 <div class="admonition warning">
 <p class="admonition-title">A plain trapezoid over the stored rows reads a jump as a ramp</p>

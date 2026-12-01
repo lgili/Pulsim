@@ -737,6 +737,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../magnetic-models/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Magnetic models: Jiles-Atherton
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../tutorials/10-power-mosfet-datasheet/" class="md-nav__link">
         
   
@@ -1302,6 +1323,21 @@
       5.2 PI + PWM closed-loop helper (add-python-closed-loop-helper)
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="5.2 PI + PWM closed-loop helper (add-python-closed-loop-helper)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#writing-the-duty-yourself-dutyregister-make_carrier_pwm_fn" class="md-nav__link">
+    <span class="md-ellipsis">
+      Writing the duty yourself: DutyRegister + make_carrier_pwm_fn
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
         
@@ -2208,6 +2244,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../TEXTBOOK_BENCHES/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Adding Textbook Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../troubleshooting/" class="md-nav__link">
         
   
@@ -2460,6 +2517,21 @@
       5.2 PI + PWM closed-loop helper (add-python-closed-loop-helper)
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="5.2 PI + PWM closed-loop helper (add-python-closed-loop-helper)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#writing-the-duty-yourself-dutyregister-make_carrier_pwm_fn" class="md-nav__link">
+    <span class="md-ellipsis">
+      Writing the duty yourself: DutyRegister + make_carrier_pwm_fn
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
         
@@ -2739,6 +2811,34 @@ fans out the <code>step_observer</code>s automatically.</p>
 complementary pair), use <code>p.bind_pi_to_duty_callable(...)</code> instead:
 it returns <code>(duty_get, step_observer, history)</code> so the caller
 composes the switch_fn manually with both bits.</p>
+<h4 id="writing-the-duty-yourself-dutyregister-make_carrier_pwm_fn">Writing the duty yourself: <code>DutyRegister</code> + <code>make_carrier_pwm_fn</code><a class="headerlink" href="#writing-the-duty-yourself-dutyregister-make_carrier_pwm_fn" title="Permanent link">&para;</a></h4>
+<p>The carrier and the duty register behind <code>bind_pi_to_switch</code> are also
+available directly, for a controller that is your own code. A <code>p.DutyRegister</code> holds the duty;
+<code>p.make_carrier_pwm_fn</code> compares it with a sawtooth carrier and returns
+a <code>SwitchSchedule</code>, so every engine knows the next edge of the duty in
+force and re-asks it after each controller tick:</p>
+<div class="highlight"><pre><span></span><code><span class="n">T</span> <span class="o">=</span> <span class="mf">1e-5</span>                                     <span class="c1"># carrier period (100 kHz)</span>
+<span class="n">duty</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">DutyRegister</span><span class="p">(</span><span class="mf">0.3</span><span class="p">)</span>                   <span class="c1"># latch='immediate' (default)</span>
+<span class="n">gate</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">make_carrier_pwm_fn</span><span class="p">(</span><span class="n">T</span><span class="p">,</span> <span class="n">duty</span><span class="p">,</span> <span class="n">b</span><span class="o">.</span><span class="n">switch_index_of</span><span class="p">(</span><span class="s2">"Q"</span><span class="p">),</span> <span class="n">b</span><span class="o">.</span><span class="n">graph</span><span class="o">.</span><span class="n">num_switches</span><span class="p">)</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">control</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">x</span><span class="p">):</span>                           <span class="c1"># one tick per carrier period</span>
+    <span class="n">duty</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="mf">0.3</span> <span class="k">if</span> <span class="n">t</span> <span class="o">&lt;</span> <span class="mf">1e-4</span> <span class="k">else</span> <span class="mf">0.5</span><span class="p">,</span> <span class="n">t</span><span class="p">)</span>  <span class="c1"># a real loop computes this</span>
+
+<span class="n">res</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">simulate</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="n">t_end</span><span class="o">=</span><span class="mf">2e-4</span><span class="p">,</span> <span class="n">engine</span><span class="o">=</span><span class="s2">"trbdf2"</span><span class="p">,</span> <span class="n">switch_fn</span><span class="o">=</span><span class="n">gate</span><span class="p">,</span>
+                 <span class="n">step_observer</span><span class="o">=</span><span class="n">control</span><span class="p">,</span> <span class="n">controller_period</span><span class="o">=</span><span class="n">T</span><span class="p">)</span>
+</code></pre></div>
+<ul>
+<li><code>latch="carrier_start"</code> (with <code>period=</code> equal to the carrier's) holds a
+  write until the carrier's next start instead of applying it at once:
+  a write AT a carrier start then applies one period later.</li>
+<li><code>low_side=</code>, <code>dead_time=</code> give a complementary leg; for a constant duty
+  the schedule equals <code>make_pwm_switch_fn</code> / <code>make_dead_time_pwm_pair_fn</code>
+  exactly (bit-identical runs).</li>
+<li><code>p.make_edge_list_fn([(t, switch_idx, on), ...], num_switches)</code> is the
+  open-loop form: explicit gate edges. The loop
+  above equals the edge list <code>[(k*T, q, True), ((k + d_k)*T, q, False)]</code>
+  (<code>python/tests/test_modulators.py</code>).</li>
+</ul>
 <p>A complete buck closed-loop in ~25 lines lives at
 <a href="https://github.com/lgili/Pulsim/blob/main/examples/scripts/run_buck_with_helper.py"><code>examples/scripts/run_buck_with_helper.py</code></a>.</p>
 <h3 id="53-builder-ergonomics-add-python-builder-ergonomics">5.3 Builder ergonomics (<code>add-python-builder-ergonomics</code>)<a class="headerlink" href="#53-builder-ergonomics-add-python-builder-ergonomics" title="Permanent link">&para;</a></h3>

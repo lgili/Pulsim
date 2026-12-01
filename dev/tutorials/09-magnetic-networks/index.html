@@ -16,7 +16,7 @@
         <link rel="prev" href="../08-design-optimisation/">
       
       
-        <link rel="next" href="../10-power-mosfet-datasheet/">
+        <link rel="next" href="../../magnetic-models/">
       
       
       <link rel="icon" href="../../assets/images/pulsim-logo.svg">
@@ -825,6 +825,27 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../magnetic-models/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Magnetic models: Jiles-Atherton
+  </span>
+  
+
+      </a>
     </li>
   
 
@@ -2055,6 +2076,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../../TEXTBOOK_BENCHES/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Adding Textbook Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../troubleshooting/" class="md-nav__link">
         
   
@@ -2423,7 +2465,8 @@ damps the circuit. It appears in <code>p.device_loss_summary</code> with
 <code>category="core_loss"</code>. Its value is fitted, not predicted: Pulsim's
 core-loss model is not validated against measurement.
 <code>add_hysteretic_permeance(name, a, b, area, length, Ms, a, alpha, c, k)</code>
-puts a Jiles-Atherton segment in the network (its MMF is <code>res.i(name)</code>,
+puts a Jiles-Atherton segment in the network (the law, its accuracy and a
+loss-versus-drive loop family: <a href="../../magnetic-models/#the-law">Magnetic models</a>; its MMF is <code>res.i(name)</code>,
 its flux rate <code>res.v(name + ".e")</code>); <code>p.fit_core_loss_elements</code> turns
 sine loss data into <code>R_m</code> and the excess coefficient <code>c</code>, and
 <code>add_excess_loss(name, a, b, c, eps)</code> puts that excess term in series
@@ -2491,13 +2534,13 @@ sine loss data into <code>R_m</code> and the excess coefficient <code>c</code>, 
         
         
           
-          <a href="../10-power-mosfet-datasheet/" class="md-footer__link md-footer__link--next" aria-label="Next: Tutorial 10 — Datasheet to double pulse">
+          <a href="../../magnetic-models/" class="md-footer__link md-footer__link--next" aria-label="Next: Magnetic models: Jiles-Atherton">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Tutorial 10 — Datasheet to double pulse
+                Magnetic models: Jiles-Atherton
               </div>
             </div>
             <div class="md-footer__button md-icon">

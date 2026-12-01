@@ -737,6 +737,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../magnetic-models/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Magnetic models: Jiles-Atherton
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../tutorials/10-power-mosfet-datasheet/" class="md-nav__link">
         
   
@@ -1040,6 +1061,17 @@
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  <span class="md-ellipsis">
+    Probes
+  </span>
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="./" class="md-nav__link md-nav__link--active">
         
   
@@ -1049,6 +1081,43 @@
   
 
       </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#declaring-probes-on-the-circuit" class="md-nav__link">
+    <span class="md-ellipsis">
+      Declaring probes on the circuit
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#keeping-only-the-selected-probes" class="md-nav__link">
+    <span class="md-ellipsis">
+      Keeping only the selected probes
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -1965,6 +2034,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../TEXTBOOK_BENCHES/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Adding Textbook Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../troubleshooting/" class="md-nav__link">
         
   
@@ -2048,6 +2138,32 @@
     
   
   
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#declaring-probes-on-the-circuit" class="md-nav__link">
+    <span class="md-ellipsis">
+      Declaring probes on the circuit
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#keeping-only-the-selected-probes" class="md-nav__link">
+    <span class="md-ellipsis">
+      Keeping only the selected probes
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
 </nav>
                   </div>
                 </div>
@@ -2103,7 +2219,8 @@ same readings, so <code>res["i(X)"]</code> and <code>res.i("X")</code> are equal
 <li>A reading the run did not record raises <code>UnsupportedError</code> naming what
   to declare. A capacitor's current and power are the companion current
   the integrator committed, recorded only when the run names it:
-  <code>simulate(..., record_currents=["C1"])</code> (pwl and trbdf2).</li>
+  <code>simulate(..., record_currents=["C1"])</code> or <code>b.add_probe("i(C1)")</code>
+  (pwl and trbdf2).</li>
 </ul>
 <p><code>S1.on</code> is the recorded bit of every row, an unsolved one included (a
 seeded <code>initial_state</code> row: <code>res.switch_states_unsolved</code>), whereas a
@@ -2116,6 +2233,50 @@ the sum over both ports (zero to round-off: it is lossless). A
 <code>power_mosfet</code> composite reads <code>i(M)</code> (its drain) and refuses pin forms.</p>
 <p><code>res[...]</code> returns a plain NumPy array; on a variable-step grid average it
 with <code>res.avg(probe)</code> (time-weighted), not <code>.mean()</code>.</p>
+<h2 id="declaring-probes-on-the-circuit">Declaring probes on the circuit<a class="headerlink" href="#declaring-probes-on-the-circuit" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="n">b</span><span class="o">.</span><span class="n">add_probe</span><span class="p">(</span><span class="s2">"v(out)"</span><span class="p">)</span>     <span class="c1"># resolved now: an unknown name raises NetlistError</span>
+<span class="n">b</span><span class="o">.</span><span class="n">add_probe</span><span class="p">(</span><span class="s2">"i(C1)"</span><span class="p">)</span>      <span class="c1"># the same recording as record_currents=["C1"]</span>
+<span class="n">b</span><span class="o">.</span><span class="n">probes</span><span class="p">()</span>                <span class="c1"># ['v(out)', 'i(C1)']</span>
+</code></pre></div>
+<p>Declared probes travel with the circuit: <code>b.build()</code>, <code>Circuit.to_yaml()</code> /
+<code>from_yaml()</code> (a top-level <code>probes:</code> list) and the netlist YAML key
+<code>circuit.probes:</code> (below). A name is resolved against the devices the
+circuit has when it is declared, so declare it after its device.</p>
+<p>What a declaration changes in a run:</p>
+<ul>
+<li>A probe that is a function of the stored row and mode record (<code>v()</code>,
+  <code>i()</code> / <code>p()</code> of everything but a capacitor, <code>S1.on</code>) adds nothing: the
+  run is the run without it, and <code>res[...]</code> evaluates it from the rows.</li>
+<li><code>i(C)</code> / <code>p(C)</code> of a linear capacitor (or of a <code>power_mosfet</code>
+  composite's <code>C_gd</code> / <code>C_ds</code>) records the committed companion current at
+  every stored row: one mechanism with <code>record_currents=</code>, the same table
+  and law, equal bit for bit.</li>
+<li>A Newton device whose current needs the committed charge (nonlinear
+  capacitor, Lauritzen diode, IGBT with a tail) is recorded on every run
+  that has one, declared or not.</li>
+</ul>
+<div class="highlight"><pre><span></span><code><span class="nt">circuit</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">devices</span><span class="p">:</span>
+<span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="nv">resistor</span><span class="p p-Indicator">,</span><span class="nt"> name</span><span class="p">:</span><span class="w"> </span><span class="nv">R1</span><span class="p p-Indicator">,</span><span class="nt"> from</span><span class="p">:</span><span class="w"> </span><span class="nv">in</span><span class="p p-Indicator">,</span><span class="nt"> to</span><span class="p">:</span><span class="w"> </span><span class="nv">out</span><span class="p p-Indicator">,</span><span class="nt"> R</span><span class="p">:</span><span class="w"> </span><span class="nv">1000.0</span><span class="p p-Indicator">}</span>
+<span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="nv">capacitor</span><span class="p p-Indicator">,</span><span class="nt"> name</span><span class="p">:</span><span class="w"> </span><span class="nv">C1</span><span class="p p-Indicator">,</span><span class="nt"> from</span><span class="p">:</span><span class="w"> </span><span class="nv">out</span><span class="p p-Indicator">,</span><span class="nt"> to</span><span class="p">:</span><span class="w"> </span><span class="nv">gnd</span><span class="p p-Indicator">,</span><span class="nt"> C</span><span class="p">:</span><span class="w"> </span><span class="nv">1.0e-6</span><span class="p p-Indicator">}</span>
+<span class="w">  </span><span class="nt">probes</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">"v(out)"</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">"i(C1)"</span><span class="p p-Indicator">]</span>
+</code></pre></div>
+<h2 id="keeping-only-the-selected-probes">Keeping only the selected probes<a class="headerlink" href="#keeping-only-the-selected-probes" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="n">res</span> <span class="o">=</span> <span class="n">pulsim</span><span class="o">.</span><span class="n">simulate</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="n">t_end</span><span class="o">=</span><span class="mf">1.0</span><span class="p">,</span> <span class="n">dt</span><span class="o">=</span><span class="mf">1e-7</span><span class="p">,</span> <span class="n">switch_fn</span><span class="o">=</span><span class="n">sf</span><span class="p">,</span> <span class="n">recorders</span><span class="o">=</span><span class="p">[</span>
+    <span class="n">pulsim</span><span class="o">.</span><span class="n">RecordOptions</span><span class="p">(</span><span class="n">what</span><span class="o">=</span><span class="n">pulsim</span><span class="o">.</span><span class="n">Probes</span><span class="p">([</span><span class="s2">"i(La)"</span><span class="p">,</span> <span class="s2">"v(fa,fb)"</span><span class="p">,</span> <span class="s2">"p(Ra)"</span><span class="p">]))])</span>
+<span class="n">res</span><span class="p">[</span><span class="s2">"i(La)"</span><span class="p">]</span>     <span class="c1"># one column per selected probe, equal bit for bit to the full run's</span>
+<span class="n">res</span><span class="o">.</span><span class="n">states</span>       <span class="c1"># UnsupportedError naming what=Probes([...])</span>
+</code></pre></div>
+<p><code>what=pulsim.Probes()</code> with no names keeps the circuit's declared probes.
+The result then holds one real per selected probe per row (plus <code>times</code>
+and the switch mode record); reading <code>states</code>, or a probe that was not
+selected, raises <code>UnsupportedError</code> (<code>feature == "what"</code>), and so does
+every accessor that reads the rows (<code>res.v</code>, <code>res.i</code>, <code>res.avg</code>, <code>res.at</code>):
+the kept columns are read with <code>res[name]</code>, under the name as written in
+<code>Probes([...])</code> (blanks removed). Event rows (<code>right_limit_states</code>,
+<code>inner_events</code>) are kept. The state rows
+are released after the run: during the run the engine still holds them,
+so the peak memory of the run is that of a full one.</p>
 
 
 

@@ -728,6 +728,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../../magnetic-models/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Magnetic models: Jiles-Atherton
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../tutorials/10-power-mosfet-datasheet/" class="md-nav__link">
         
   
@@ -1946,6 +1967,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../../TEXTBOOK_BENCHES/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Adding Textbook Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../troubleshooting/" class="md-nav__link">
         
   
@@ -2205,7 +2247,9 @@ ready to feed into <code>PwlStateSpaceCache</code> and <code>run_transient</code
 <p><code>simulation:</code> is a top-level key, a sibling of <code>circuit:</code>. The loader
 refuses a <code>simulation:</code> block indented under <code>circuit:</code> (until 2.0.x
 that was ignored and the file loaded with <code>t_end = dt = 0</code>). Any other
-unknown key (top-level, under <code>circuit:</code> other than <code>nodes</code>/<code>devices</code>,
+unknown key (top-level, under <code>circuit:</code> other than <code>nodes</code>/<code>devices</code>/
+<code>parameters</code>/<code>subsystems</code>/<code>probes</code> — the last a list of probe names, each
+resolved and refused when unknown —
 or inside <code>simulation:</code>) is ignored but collected in
 <code>LoadedCircuit::warnings</code> and re-emitted by the Python binding as a
 <code>UserWarning</code>. <code>LoadedCircuit::source</code> records the path (or
@@ -2427,7 +2471,7 @@ the YAML, no recompile / reimport needed.</p>
 <li>NEW <code>examples/half_wave_rectifier.yaml</code></li>
 <li>NEW <code>examples/buck.yaml</code></li>
 <li>NEW <code>examples/flyback.yaml</code></li>
-<li>NEW <code>openspec/changes/pulsim-v2-yaml-parser/</code></li>
+<li>NEW <code>openspec/changes/archive/2026-05-22-pulsim-v2-yaml-parser/</code></li>
 </ul>
 
 

@@ -737,6 +737,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../magnetic-models/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Magnetic models: Jiles-Atherton
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../tutorials/10-power-mosfet-datasheet/" class="md-nav__link">
         
   
@@ -963,6 +984,33 @@
   <a href="#quick-start-im-mras" class="md-nav__link">
     <span class="md-ellipsis">
       Quick start — IM MRAS
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#closed-loop-showcases" class="md-nav__link">
+    <span class="md-ellipsis">
+      Closed-loop showcases
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#low-speed-what-the-observers-cannot-do" class="md-nav__link">
+    <span class="md-ellipsis">
+      Low speed: what the observers cannot do
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#default-gains-where-they-come-from" class="md-nav__link">
+    <span class="md-ellipsis">
+      Default gains: where they come from
     </span>
   </a>
   
@@ -2106,6 +2154,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../TEXTBOOK_BENCHES/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Adding Textbook Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../troubleshooting/" class="md-nav__link">
         
   
@@ -2250,6 +2319,33 @@
   <a href="#quick-start-im-mras" class="md-nav__link">
     <span class="md-ellipsis">
       Quick start — IM MRAS
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#closed-loop-showcases" class="md-nav__link">
+    <span class="md-ellipsis">
+      Closed-loop showcases
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#low-speed-what-the-observers-cannot-do" class="md-nav__link">
+    <span class="md-ellipsis">
+      Low speed: what the observers cannot do
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#default-gains-where-they-come-from" class="md-nav__link">
+    <span class="md-ellipsis">
+      Default gains: where they come from
     </span>
   </a>
   
@@ -2431,6 +2527,69 @@ the angle within <strong>4.2° peak / 4.2° RMS</strong> after a 50 ms lock-in w
     <span class="n">dt</span><span class="o">=</span><span class="n">DT</span><span class="p">,</span>
 <span class="p">)</span>
 </code></pre></div>
+<h2 id="closed-loop-showcases">Closed-loop showcases<a class="headerlink" href="#closed-loop-showcases" title="Permanent link">&para;</a></h2>
+<p>Both run a <code>MixedDomainBlockChain</code> of built-in blocks around an MNA-native
+machine fed by ideal voltage sources (no PWM); the controller reads only
+shunt drops and terminal voltages. Their printed claims are checked by
+<code>python/tests/test_examples_claims.py</code> (<code>PULSIM_RUN_EXAMPLES=1</code>).</p>
+<p><strong><code>examples/scripts/run_pmsm_foc_sensorless_smo.py</code></strong> — PMSM FOC with the
+SMO angle in the Park transforms: start-up, a 50 % load step, a
++25 % → −25 % reversal. Below 10 % rated the drive runs I-f (a 5 A
+current vector turned at the reference) and hands over to the SMO above,
+bumpless both ways; a small script block (the supervisor) holds that
+rule. Measured: angle error ≤ 4.51° on every sensorless sample (≤ 0.61°
+from 10 ms after a hand-over); the SMO's angle error exceeds 18.2° only
+at |ω| ≤ 7.5 % rated, inside the I-f window. The start assumes the rotor
+parked at θ_e = 0; from θ_e = 160° the I-f start fails (measured). The
+hand-overs keep the angle but not the torque: the undamped I-f start
+leaves the rotor swinging (41.2 rad/s at a 31.4 rad/s reference at the
+first hand-over) and the true torque moves by up to 55 % rated.</p>
+<p><strong><code>examples/scripts/run_im_ifoc_sensorless_mras.py</code></strong> — IM indirect FOC
+with the MRAS speed in place of the encoder (the slip still comes from
+the current model), an I-f start, a hand-over at 5 % ± 1 % rated (below
+the lowest plateau), a 50 % load, plateaus at 10/25/50/75/100 % rated.
+Measured: speed-estimate error ≤ 0.834 % rated on every sensorless
+sample; rotor-flux angle within 9.41° of the commanded d axis.</p>
+<h2 id="low-speed-what-the-observers-cannot-do">Low speed: what the observers cannot do<a class="headerlink" href="#low-speed-what-the-observers-cannot-do" title="Permanent link">&para;</a></h2>
+<p>Both read the back-EMF, which is zero at standstill: no setting fixes
+that. Measured limits and the rule each showcase uses:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>lost below</th>
+<th>showcase rule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SMO (PMSM)</td>
+<td>angle error &gt; 18.2° at |ω| ≤ 7.5 % rated</td>
+<td>I-f below 10 % rated</td>
+</tr>
+<tr>
+<td>MRAS (IM)</td>
+<td>not measured below the hand-over</td>
+<td>I-f below 5 % ± 1 % rated</td>
+</tr>
+</tbody>
+</table>
+<h2 id="default-gains-where-they-come-from">Default gains: where they come from<a class="headerlink" href="#default-gains-where-they-come-from" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>SMO PLL.</strong> The phase detector reads <code>E·sin(θ_e − θ̂)</code> with
+  <code>E = pp·ψ·|ω_m|</code> in volts, so the loop is <code>s² + E·Kp_pll·s + E·Ki_pll</code>:
+  <code>ω_n = √(E·Ki_pll)</code>, <code>ζ = Kp_pll·√E / (2·√Ki_pll)</code>. The defaults
+  (<code>Kp_pll = 200</code>, <code>Ki_pll = 1e4</code>) give ω_n = 100 rad/s, ζ = 1 at
+  E = 1 V; the bandwidth grows with √E, i.e. with the speed. <code>K_sl</code> must
+  exceed the peak back-EMF so the sliding surface is reached;
+  <code>omega_lpf</code> trades the angle lag <code>atan(ω_e/ω_lpf)</code> against chatter.</li>
+<li><strong>MRAS.</strong> With the normalised error <code>ε = sin δ</code> (δ the angle between
+  the two flux estimates) and <code>dδ/dt ≈ ω − ω̂</code> (the adaptive flux turns at
+  ω̂ plus the slip, the reference at ω plus the slip), the loop is
+  <code>s² + Kp_mras·s + Ki_mras</code>: <code>ω_n = √Ki_mras</code>, <code>ζ = Kp_mras/(2·√Ki_mras)</code>.
+  The defaults (50, 1e3) give 31.6 rad/s, ζ = 0.79; the IM showcase uses
+  (200, 1e4): 100 rad/s, ζ = 1.</li>
+</ul>
 <h2 id="tuning-guide">Tuning guide<a class="headerlink" href="#tuning-guide" title="Permanent link">&para;</a></h2>
 <h3 id="smo-pmsm">SMO (PMSM)<a class="headerlink" href="#smo-pmsm" title="Permanent link">&para;</a></h3>
 <table>
@@ -2477,6 +2636,11 @@ the angle within <strong>4.2° peak / 4.2° RMS</strong> after a 50 ms lock-in w
 <td>0.05 V</td>
 <td>Back-EMF magnitude under which the <code>low_speed_flag</code> output goes True.</td>
 </tr>
+<tr>
+<td><code>compensate_lpf_lag</code></td>
+<td>False</td>
+<td>Add <code>atan(ω̂/ω_lpf)</code> back to the angle output (the LPF lag: 11.3° at 1257 rad/s with a 1 kHz filter).</td>
+</tr>
 </tbody>
 </table>
 <h3 id="mras-im">MRAS (IM)<a class="headerlink" href="#mras-im" title="Permanent link">&para;</a></h3>
@@ -2500,6 +2664,11 @@ the angle within <strong>4.2° peak / 4.2° RMS</strong> after a 50 ms lock-in w
 <td>Set to 0 for pure integrator (original Schauder). Increase if voltage-model drift dominates; decrease for cleaner low-frequency tracking.</td>
 </tr>
 <tr>
+<td><code>filter_adaptive_model</code></td>
+<td>False</td>
+<td>Apply the reference model's leaky-integrator filter to the adaptive flux too, so its phase cancels; needed at low stator frequency (3.7 % → 0.30 % rated speed error at 10 % speed in the showcase).</td>
+</tr>
+<tr>
 <td><code>Kp_mras</code>, <code>Ki_mras</code></td>
 <td>50, 1e3</td>
 <td>PI gains for the cross-product → <span class="arithmatex">\(\hat{\omega}\)</span> loop. Lyapunov-derived; retune per-machine if oscillation.</td>
@@ -2511,6 +2680,12 @@ the angle within <strong>4.2° peak / 4.2° RMS</strong> after a 50 ms lock-in w
 <li><strong>SMO at very low speed</strong> — back-EMF magnitude collapses toward <code>K_sl</code>,
   observer can lose lock. Use the <code>low_speed_flag</code> output to hand off to
   a V/f startup ramp (industry standard).</li>
+<li><strong>SMO at negative speed (fixed 2026-11-30)</strong> — the back-EMF
+  <code>E = pp·ψ·ω</code> carries the speed's sign, and <code>(E, θ)</code> and <code>(−E, θ+π)</code>
+  give the same estimate; the angle output was 180° off at negative
+  speed. It now adds π when the PLL frequency is negative, in the Python
+  block and in the YAML chain's C++ adapter (<code>sliding_mode_observer</code>),
+  which also takes the <code>compensate_lpf_lag</code> / <code>filter_adaptive_model</code> keys.</li>
 <li><strong>MRAS at low speed</strong> — voltage-model integration drifts because
   <span class="arithmatex">\(R_s i_s\)</span> becomes comparable to the integrand; the leaky-integrator
   mitigates but does not eliminate this.</li>
@@ -2532,7 +2707,7 @@ the angle within <strong>4.2° peak / 4.2° RMS</strong> after a 50 ms lock-in w
   BLDC and induction machines (<code>add_pmsm_mna</code>, <code>add_bldc_mna</code>,
   <code>add_induction_machine_mna</code>).</li>
 <li><code>python/pulsim/observers.py</code> — source.</li>
-<li><code>openspec/changes/add-sensorless-motor-observers/</code> — proposal + spec.</li>
+<li><code>openspec/changes/archive/2026-11-30-add-sensorless-motor-observers/</code> — proposal + spec.</li>
 </ul>
 
 

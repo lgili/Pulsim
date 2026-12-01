@@ -737,6 +737,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../magnetic-models/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Magnetic models: Jiles-Atherton
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../tutorials/10-power-mosfet-datasheet/" class="md-nav__link">
         
   
@@ -2256,6 +2277,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../TEXTBOOK_BENCHES/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Adding Textbook Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../troubleshooting/" class="md-nav__link">
         
   
@@ -3438,8 +3480,10 @@ the device.</p>
 <p>The YAML describes the circuit and run settings only — build any gate
 drive yourself (e.g. <code>make_pwm_switch_fn</code>) and pass it as <code>switch_fn=</code>.</p>
 <p>Key checks. The loader accepts only <code>circuit:</code> and <code>simulation:</code> at the
-top level and only <code>nodes:</code> / <code>devices:</code> under <code>circuit:</code>; anything else
-is ignored with a <code>UserWarning</code> naming the key (also listed in
+top level and only <code>nodes:</code> / <code>devices:</code> / <code>parameters:</code> / <code>subsystems:</code> /
+<code>probes:</code> under <code>circuit:</code> (<code>probes:</code> is a list of probe names, each
+resolved against the devices and refused when unknown: <a href="../probes/">Probes</a>);
+anything else is ignored with a <code>UserWarning</code> naming the key (also listed in
 <code>loaded.warnings</code>). A <code>simulation:</code> block indented
 under <code>circuit:</code> is refused with the fix spelled out (until 2.0.x it was
 ignored and the file loaded with <code>t_end = dt = 0</code>). A

@@ -728,6 +728,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../magnetic-models/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Magnetic models: Jiles-Atherton
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../tutorials/10-power-mosfet-datasheet/" class="md-nav__link">
         
   
@@ -1946,6 +1967,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../TEXTBOOK_BENCHES/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Adding Textbook Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../troubleshooting/" class="md-nav__link">
         
   
@@ -2310,7 +2352,9 @@ a Python list of dicts:</p>
 αβ voltages and currents from the chain channel bus and write
 estimated angle/speed back, without needing topology-resolved
 branch indices. Wire them as standalone blocks alongside the IM
-or PMSM that produces the αβ inputs.</p>
+or PMSM that produces the αβ inputs.
+Optional keys mirror the Python blocks: <code>compensate_lpf_lag</code>
+(SMO) and <code>filter_adaptive_model</code> (MRAS), both false by default.</p>
 <h3 id="unknown-block-types">Unknown block types<a class="headerlink" href="#unknown-block-types" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="n">pulsim</span><span class="o">.</span><span class="n">wire_chain_from_yaml</span><span class="p">(</span><span class="n">loaded</span><span class="p">,</span> <span class="p">[</span>
     <span class="p">{</span><span class="s2">"type"</span><span class="p">:</span> <span class="s2">"not_a_real_block"</span><span class="p">,</span> <span class="s2">"device"</span><span class="p">:</span> <span class="s2">"IM"</span><span class="p">}</span>

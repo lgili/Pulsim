@@ -737,6 +737,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../magnetic-models/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Magnetic models: Jiles-Atherton
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../tutorials/10-power-mosfet-datasheet/" class="md-nav__link">
         
   
@@ -2067,6 +2088,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../TEXTBOOK_BENCHES/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Adding Textbook Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../troubleshooting/" class="md-nav__link">
         
   
@@ -2425,13 +2467,13 @@ rated torque, rated current, and per-phase impedance for sanity checks.</p>
 </tr>
 <tr>
 <td><strong>IFOC closed-loop</strong></td>
-<td>⚠️ planned for v1.5.2 — needs the BlockChain wiring with Park/Clarke/PI/SVM</td>
-<td>n/a</td>
+<td>✅ — sensored indirect FOC as a <code>MixedDomainBlockChain</code> (Clarke / Park / PI + dq decoupling / inverse Park / inverse Clarke) on ideal phase sources: magnetise at i_d = 8 A, then a step to rated torque, i_q 0 → 13.16 A (T_em 10–90 % rise 3.05 ms,</td>
+<td>ψ_r</td>
 </tr>
 <tr>
 <td><strong>Sensorless MRAS speed observer</strong></td>
-<td>⚠️ observer present (<code>FluxMRASObserver</code>) with <code>Rr</code> + leaky-integrator parameters; bootstrap for low-speed operation needs more tuning</td>
-<td>n/a</td>
+<td>✅ — sensorless IFOC on the <code>FluxMRASObserver</code> speed (<code>filter_adaptive_model=True</code>), I-f start, hand-over at 5 % ± 1 % rated, 10–100 % rated under a 50 % load: speed-estimate error ≤ 0.834 % rated (<a href="../motors-sensorless/">Sensorless observers</a>)</td>
+<td><code>run_im_ifoc_sensorless_mras.py</code></td>
 </tr>
 </tbody>
 </table>
@@ -2470,7 +2512,7 @@ rated torque, rated current, and per-phase impedance for sanity checks.</p>
 <p><a href="../motors-sensorless/">Motors — Sensorless Observers</a></p>
 </li>
 <li><code>python/pulsim/motors.py</code> — source.</li>
-<li><code>openspec/changes/add-induction-motor-squirrel-cage/</code> — proposal + spec.</li>
+<li><code>openspec/changes/archive/2026-11-30-add-induction-motor-squirrel-cage/</code> — proposal + spec.</li>
 </ul>
 
 

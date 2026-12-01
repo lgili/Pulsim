@@ -737,6 +737,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../magnetic-models/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Magnetic models: Jiles-Atherton
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../tutorials/10-power-mosfet-datasheet/" class="md-nav__link">
         
   
@@ -2073,6 +2094,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../TEXTBOOK_BENCHES/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Adding Textbook Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../troubleshooting/" class="md-nav__link">
         
   
@@ -2667,6 +2709,20 @@ undetermined (a <strong>gauge</strong>):</p>
   a small <code>g_off &gt; 0</code> (e.g. <code>1e-9</code> S) or keep a <code>1e9</code> Ω reference tie from one
   bus node to ground (<code>auto_regularize=True</code> inserts one automatically at
   build time when the DC bus is statically isolated).</li>
+<li><strong>On <code>dsed</code> (default <code>mode_selection</code>)</strong> such an island runs when its OFF
+  diodes bound its potential from both sides: the island is reported at the
+  centre of the interval in which every boundary diode stays OFF (for the
+  bridge below, <code>v(p) + v(n) = v(ac)</code>), and <code>res.diagnostics["gauge_nodes"]</code>
+  names its nodes per mode. Diode events then read gauge-free quantities.
+  Still refused there: an island bounded only by switches (no interval),
+  <code>mode_selection="lcp"</code> / <code>"shadow"</code>, and a run whose settle hands a decision
+  to the LCP on that mode (the <code>R_on = 0</code> bridge below: its conduction mode puts
+  the capacitor across the source; give the diodes <code>R_on &gt; 0</code>).
+  Readers that would see the island's pinned (not centred) potential refuse it
+  by name or fall back: <code>periodic_steady_state</code> and <code>sensitivities=</code> refuse a
+  mode with a gauge island; a recorder probe of the island's potential (not of
+  a difference inside it) takes the recorder's line through the stored centred
+  samples instead of its closed form (<code>recorder_closed_form['why']</code> says so).</li>
 </ul>
 <div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">pulsim</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">p</span>

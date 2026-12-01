@@ -969,6 +969,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../magnetic-models/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Magnetic models: Jiles-Atherton
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../tutorials/10-power-mosfet-datasheet/" class="md-nav__link">
         
   
@@ -2187,6 +2208,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../TEXTBOOK_BENCHES/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Adding Textbook Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../troubleshooting/" class="md-nav__link">
         
   
@@ -2735,8 +2777,8 @@ heats <code>tj</code> (a capacitor on it) per edge; <code>Tj=125</code>: fixed.<
 3-5 ms: Q1 cond 0.878 W, sw 4.987 W; D1 cond 2.422 W
 Q1: P = 5.86 W, T_j peak = 44.2 C at 5 ms; settles near 40 + 1.5 K/W * P = 48.8 C
 </code></pre></div>
-<p><code>P_avg</code> of a diode is <code>v^2 * g_on</code> only: the PWL diode has no forward
-drop (trap 1). Diode losses are only as good as the diode current;
+<p><code>P_avg</code> of a PWL diode is the mean of <code>v*i</code>; <code>V_f</code> is 0 unless set
+(trap 1). Diode losses are only as good as the diode current;
 check it with the charge balance of section 6.1 first.</p>
 <p><code>diode_specs</code> (reverse recovery) charges <code>E_rr_ref * V_R / V_R_ref</code> per
 turn-off, with <code>V_R</code> read one <code>t_rr</code> (default 100 ns) after it:</p>
