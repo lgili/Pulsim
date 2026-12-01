@@ -528,13 +528,16 @@ while applying it.
   | linear C, dt/30, ends on 11 dt | -49 %, 21 V | -65 %, 5.2 V | +6.0e-4, 1.1e-4 V |
 
   Reading: with the rule off these circuits are worse on every sample (the trapezoid charges the
-  capacitor through the diode to ~45 V from 24 V and holds it there: 21-38 V off to the end of the
-  run) and the IGBT cut books 4.97 J nowhere. Rule + split closes the IGBT's balance (the 5 J as one
+  capacitor through the diode to 45-62 V from 24 V and holds it there: 21-38 V off to the end of
+  the run) and the IGBT cut books 4.97 J nowhere. Rule + split closes the IGBT's balance (the 5 J as one
   cut-set record, the split between devices wrong) and holds every sample to 3.4-5.2 V at worst
   (the ramp ending on the grid); its conduction energy is off by 13-100 % (the ideal edge's energy
   goes to the record). Split is never worse than the rule alone. So these circuits are not a
-  blocker for flipping the default: they are wrong today and less wrong with the flip; the
-  per-device loss on them stays wrong either way (known-limitations).
+  blocker for flipping the default: they are wrong today and, on samples and on the energy
+  balance, less wrong with the flip. The diode's conduction energy is NOT less wrong: it gets
+  worse in 5 of the 9 rows (e.g. -61 % -> -100 %, -49 % -> -63 %; better only in the two
+  dt/100 rows and the linear-C control), so the per-device loss on them stays wrong either way
+  (known-limitations).
 - **Mechanism with the exclusion lifted (diagnostic build, env-gated, not committed:
   `.scratch/nss/diag.patch`, `dig.py`).** Two rules miss, for different reasons:
   1. *The ramp's piece.* The probe at the piece's start reads nothing: d1 = d2 = 1.9e-7 A, a =
@@ -547,19 +550,24 @@ while applying it.
   2. *The decay after the ramp's end.* Recorded as a cut set and the decay rule's `!cut` stops
      it. Forcing it shows two more defects for an inductor state: its d1 is read against
      `v_prev` (an inductor's slot holds a voltage, ~1e9 V here, not `i_prev`), and its floor
-     `tol_i = g_leak (1 + v_max)` is 773 A at v_max ~ 1e11 V, above the 84 A jump: in a cut
+     `tol_i = g_leak (1 + v_max)` is 773 A (g_leak ~ 1e-9 S, v_max ~ 7.5e11 V in the probe), above the 84 A jump: in a cut
      carried by off-state conductances the floor equals the carried current by construction.
      With `i_prev` and no floor the probe reads the mode correctly: a = 0.0035, z = -979 per
      ns step (tau = 1.0 ps = L * 1.03e-9 S, the FWD's off-state conductance).
 - **What fixes it (measured on the diagnostic build, inferred IGBT = 5 J - record - FWD - L's end
-  energy, since the IGBT has no port):** the ramp's piece sub-stepped at the cap
-  (2^max_dt_halvings pieces; the documented fallback when the rate cannot be read) and the decay
-  rule with i_prev and without the floor:
+  energy, since the IGBT has no port; the inference folds the pwl run's own energy error into the
+  IGBT, so its agreement with trbdf2 is the evidence, not the balance):** the ramp's piece
+  sub-stepped at the cap (2^max_dt_halvings pieces; the documented fallback when the rate cannot
+  be read) and the decay rule with i_prev and without the floor. Diagnostic only: the cap was
+  forced by `NSS_CAP` at the hard-coded corner time 1.02e-9 (z = -50, f = 1, tol = 1e-30, so
+  n = n_max); the patch's `NSS_RP` path alone does not size the piece correctly (its z = -1e12
+  takes the sizer's remainder branch) and runs on every non-impulsive piece; `dig.py` runs the
+  default max_dt_halvings 6, the rows below set 8 and 10 explicitly:
 
   | fall | max_dt_halvings | record | FWD | IGBT (inferred) | truth FWD / IGBT |
   |---|---|---|---|---|---|
-  | 1 ps | 8 | 0 | 4.9353 (+1.2e-4) | 0.0647 | 4.9347 / 0.0654 |
-  | 1 ps | 10 | 0 | 4.9347 | 0.0653 | |
+  | 1 ps | 8 | 0 | 4.9353 (+1.2e-4) | 0.0647 (-1.1e-2) | 4.9347 / 0.0654 |
+  | 1 ps | 10 | 0 | 4.9347 | 0.0653 (-1.5e-3) | |
   | 100 ps | 8 | 0 | 2.1432 (+1.4e-4) | 2.8568 (-1.1e-4) | 2.1429 / 2.8571 |
   | 100 ps | 10 | 0 | 2.1429 | 2.8571 | |
 
@@ -579,6 +587,7 @@ while applying it.
   user can read, so the balance cannot be checked by a test and the exclusion must stay.
   Gates for the follow-up: the four rows above within c3*(ln(V/1e-8)/63)^2 = 4.8e-3 relative (the
   existing ramp test's bound; measured 1.4e-4 at the cap 8), record 0 within the same bound,
-  balance (record + FWD + IGBT port) = 5 J within 2x that bound; the controls listed in the brief
+  balance (record + FWD + IGBT port) = 5 J within 2x that bound (the 1 ps IGBT share at the cap 8,
+  -1.1e-2, fails it: the follow-up needs the cap 10 there, or a finer reading of that piece); the controls listed in the brief
   (ideal-edge PWL cut 5 J record, 0.025 J switch onto a charged C, linear ramp cells) unchanged.
   Exclusion (`has_ramps` needs `!nl_refresh_effective`) kept whole.
