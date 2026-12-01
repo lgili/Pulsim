@@ -53,6 +53,7 @@ import numpy as np
 
 from . import _pulsim  # type: ignore[attr-defined]
 from ._refusal import UnsupportedError, unsupported
+from .errors import options_error
 
 __all__ = ["Decimate", "EventRows", "Probes", "RecordOptions", "Recorder", "Recording"]
 
@@ -181,7 +182,7 @@ class Period:
     def instants(self, t_start: float, t_end: float) -> tuple:
         T, off = float(self.T), float(self.offset)
         if not (T > 0.0 and math.isfinite(T) and math.isfinite(off)):
-            raise ValueError(f"Period: T must be positive and finite, got {self.T!r}")
+            raise options_error("times", f"Period: T must be positive and finite, got {self.T!r}")
         k0 = math.ceil((t_start - off) / T) - 1   # one either side: round-off
         k1 = math.floor((t_end - off) / T) + 1
         return tuple(t for t in (off + k * T for k in range(k0, k1 + 1))
@@ -194,7 +195,7 @@ def _resolve_periods(recs: "list[Recorder]", t_start: float, t_end) -> "list[Rec
     for r in recs:
         if isinstance(r.times, Period):
             if t_end is None:
-                raise ValueError(
+                raise options_error("times",
                     f"recorder {r.name!r}: times=Period(...) needs the run's "
                     "t_end; pass t_end to simulate()")
             r = replace(r, times=r.times.instants(t_start, float(t_end)))

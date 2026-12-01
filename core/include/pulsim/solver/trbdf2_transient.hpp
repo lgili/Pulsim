@@ -2060,6 +2060,16 @@ inline SimulationResult run_transient_trbdf2(
             opts.row_sink(result.times[rows_sent], d + rows_sent * w, w);
         }
     };
+    // The sink rides the cancellation poll (one per attempt): a run without
+    // one polls `should_continue` itself, as before.
+    std::function<bool()> poll_rows;
+    if (rows_live) {
+        poll_rows = [&]() {
+            send_rows(result.times.size() - 1);
+            return !should_continue || should_continue();
+        };
+    }
+    const std::function<bool()>& poll_fn = rows_live ? poll_rows : should_continue;
 
     // ---- post-gate-edge restart ----
     // A gate edge leaves the companion history holding the PRE-edge
@@ -3384,8 +3394,7 @@ inline SimulationResult run_transient_trbdf2(
                    && steps < opts.max_steps;
         };
         auto tb_poll = [&]() PULSIM_STEP_PHASE {
-            if (rows_live) [[unlikely]] send_rows(result.times.size() - 1);
-            return !(should_continue && !should_continue());
+            return !(poll_fn && !poll_fn());
         };
         // The outer loop (14.1 slice S1, DECISIONS 29): a segment ends at an
         // attempt after which a tick or a monitor is due (implied by each of
