@@ -2905,7 +2905,7 @@ def simulate(
         (``pulsim._plan.DEFAULT_OUTPUT_RTOL``) where the rule can act, since
         the number-changing release; ``0`` turns the rule off (the old
         samples: one per step — the 10 us step cap without ``dt``, or its
-        1 us gate poll (``dt_max / 10``) when the gate names no edge). Without
+        1 us gate poll (``dt_max / 10``) when a plain-callable gate names no edge). Without
         ``dt``, ``store_every`` or sensitivities (and not with
         ``integrator='bdf2'``), the exact engine returns every event instant (both
         limits where the state jumps) and between events samples spaced so
