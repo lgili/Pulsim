@@ -893,6 +893,8 @@ inline SimulationResult run_transient_trbdf2(
     // resident factor restores the node rows. Conductance-form runs: no change.
     const Real h_refine = pool.num_branch_switches() > 0 && !nl_effective
         ? span_ref * Real{1e-6} : Real{-1};   // -1: never (conductance form)
+    // such a run takes the out-of-line solve below: the default one keeps its code
+    const bool off_linear_path = static_cast<bool>(nl_effective) || h_refine > Real{0};
     auto refine_probe = [&](const topology::SwitchStateMask& m, Real dt,
                             const Vector& b_ex, Vector& xs) PULSIM_STEP_DRIVER {
         const Vector* bc = nullptr;
@@ -913,14 +915,14 @@ inline SimulationResult run_transient_trbdf2(
     auto solve_dispatch = [&](const topology::SwitchStateMask& m,
                                Real dt_use, const Vector& b_ex,
                                Vector& out_x) -> bool {
-        return step::dispatch_solve(static_cast<bool>(nl_effective),
-            [&] {
-                cache.solve_at(m, dt_use, b_ex, out_x);   // solve-point
-                if (dt_use <= h_refine) [[unlikely]] {
-                    refine_probe(m, dt_use, b_ex, out_x);
-                }
-            },
+        return step::dispatch_solve(off_linear_path,
+            [&] { cache.solve_at(m, dt_use, b_ex, out_x); },   // solve-point
             [&]() PULSIM_STEP_DRIVER -> bool {   // out of line: the default path keeps its layout
+        if (!nl_effective) {   // a branch-form linear run (h_refine > 0)
+            cache.solve_at(m, dt_use, b_ex, out_x);   // solve-point
+            if (dt_use <= h_refine) refine_probe(m, dt_use, b_ex, out_x);
+            return true;
+        }
         if (!nl_seg_valid || nl_seg_dt != dt_use
             || !(nl_seg_mask == m)) {
             seg_asm.assemble(graph, pool, m, dt_use, nl_seg.J,
