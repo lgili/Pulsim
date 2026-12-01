@@ -279,6 +279,11 @@ struct TrBdf2Options {
     int integrator = 0;
     /// add-parameter-sensitivities group 5 (see SimulationOptions).
     std::vector<std::string> sensitivities;
+    /// live_stream / progress (refactor-unified-transient-stepper 9.3): each
+    /// stored row (t, x, width) once, in order, during the run. A row goes
+    /// out when the next attempt starts (the last row may still be replaced
+    /// by the committed step), the rest when the loop ends. Empty: none.
+    std::function<void(Real, const Real*, Size)> row_sink;
 };
 
 struct TrBdf2Stats {
@@ -2043,6 +2048,28 @@ inline SimulationResult run_transient_trbdf2(
         }
         result.times.push_back(ts);
     };
+    // opts.row_sink (9.3): the stored rows below `upto`, each once. Rows
+    // before the last are final (drop_superseded_event_sample pops only the
+    // last one), so a lag of one row streams exactly what the result keeps.
+    Size rows_sent = 0;
+    const bool rows_live = static_cast<bool>(opts.row_sink);
+    auto send_rows = [&](Size upto) PULSIM_STEP_DRIVER {
+        const Real* d = result.states.data();
+        const Size w = static_cast<Size>(result.states.cols());
+        for (; rows_sent < upto; ++rows_sent) {
+            opts.row_sink(result.times[rows_sent], d + rows_sent * w, w);
+        }
+    };
+    // The sink rides the cancellation poll (one per attempt): a run without
+    // one polls `should_continue` itself, as before.
+    std::function<bool()> poll_rows;
+    if (rows_live) {
+        poll_rows = [&]() {
+            send_rows(result.times.size() - 1);
+            return !should_continue || should_continue();
+        };
+    }
+    const std::function<bool()>& poll_fn = rows_live ? poll_rows : should_continue;
 
     // ---- post-gate-edge restart ----
     // A gate edge leaves the companion history holding the PRE-edge
@@ -3367,7 +3394,7 @@ inline SimulationResult run_transient_trbdf2(
                    && steps < opts.max_steps;
         };
         auto tb_poll = [&]() PULSIM_STEP_PHASE {
-            return !(should_continue && !should_continue());
+            return !(poll_fn && !poll_fn());
         };
         // The outer loop (14.1 slice S1, DECISIONS 29): a segment ends at an
         // attempt after which a tick or a monitor is due (implied by each of
@@ -5391,6 +5418,7 @@ inline SimulationResult run_transient_trbdf2(
         // A run stopped by should_continue right after an event: the
         // record ends on the committed state, as the snapshot does.
         drop_superseded_event_sample(-std::numeric_limits<Real>::infinity());
+        if (rows_live) send_rows(result.times.size());
         fire_due_monitors();   // instants inside the last step
         if (steps >= opts.max_steps) {
             throw std::runtime_error(

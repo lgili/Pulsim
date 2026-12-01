@@ -612,6 +612,8 @@ void init_module(py::module_& m) {
             py::arg("trace"))
         .def("set_live_ring", &sim::Simulation::set_live_ring,
              py::arg("ring"))
+        .def("set_progress", &sim::Simulation::set_progress, py::arg("fn"),
+             "trbdf2: fn(t) for each stored row during the run (simulate(progress=)).")
         .def("set_output_land_times", &sim::Simulation::set_output_land_times,
              py::arg("times"),
              "trbdf2: instants each run ends a step on (strictly increasing; "

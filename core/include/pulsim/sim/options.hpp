@@ -111,8 +111,10 @@ inline constexpr std::array<OptionSpec, 55> kRunOptionTable{{
      "does not run"},
     {"strict_event_iterations", kPwl, Unset::Falsy, "False",
      "strict_event_iterations belongs to the fixed-step diode iteration"},
+    // refactor-unified-transient-stepper 9.2: the reasons of design D5
     {"max_dt_halvings", kPwl, Unset::NoneOrZero, "6",
-     "max_dt_halvings re-solves at sub-dt against a full-dt companion"},
+     "max_dt_halvings is the fixed step's halving ladder; the LTE "
+     "controller already retries with a smaller step"},
     {"voltage_sanity_factor", kEvery, Unset::Always, "100", ""},
     // trbdf2: Decimate{n} on the accepted grid (every n-th row, every
     // mode change's two rows; solver::decimate_accepted).
@@ -132,7 +134,8 @@ inline constexpr std::array<OptionSpec, 55> kRunOptionTable{{
      "newton_roundoff_budget bounds a Newton roundoff acceptance the exact "
      "engine does not make"},
     {"enable_substep_state_correction", kPwl, Unset::Falsy, "False",
-     "enable_substep_state_correction is the fixed-step commutation split"},
+     "enable_substep_state_correction is the fixed-step commutation split; "
+     "events are localised here"},
     {"discontinuity_restart", kPwl, Unset::Falsy, "False",
      "discontinuity_restart is the fixed-step engine's restart rule"},
     {"split_snap", kPwl, Unset::None, "1e-6 (2.1.0: 0.01)",
@@ -144,14 +147,15 @@ inline constexpr std::array<OptionSpec, 55> kRunOptionTable{{
      "inductor_freeze_di_max is a fixed-step post-solve guard"},
     {"inductor_abs_clamp", kPwl, Unset::None, "None (off)",
      "inductor_abs_clamp is a fixed-step post-solve guard"},
-    {"progress", kPwl | kExact, Unset::Falsy, "False",
-     "progress has no per-step hook here"},
+    // trbdf2: per stored row, through TrBdf2Options::row_sink (9.3)
+    {"progress", kEvery, Unset::Falsy, "False", ""},
     {"initial_state", kEvery, Unset::Always, "None (the circuit's ICs)", ""},
     {"should_continue", kPwl | kTrBdf2, Unset::None, "None",
      "should_continue is a cancellation hook the exact engine does not poll"},
     {"closed_loops", kEvery, Unset::Always, "None", ""},
-    {"live_stream", kPwl, Unset::None, "None",
-     "live_stream needs the fixed-step kernel's per-step ring push"},
+    // trbdf2: the stored rows, through TrBdf2Options::row_sink (9.3)
+    {"live_stream", kPwl | kTrBdf2, Unset::None, "None",
+     "live_stream pushes a time-stepping engine's stored rows as it runs"},
     {"mmc_arms", kPwl, Unset::Falsy, "None",
      "mmc_arms drives the fixed-step observer/b_extra pair"},
     {"on_cache", kPwl, Unset::None, "None",

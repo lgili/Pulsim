@@ -43,15 +43,17 @@ right at ``event_t_right``, the end of the first step under the new mode).
 """
 from __future__ import annotations
 
+import math
 import numbers
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Optional, Sequence
 
 import numpy as np
 
 from . import _pulsim  # type: ignore[attr-defined]
 from ._refusal import UnsupportedError, unsupported
+from .errors import options_error
 
 __all__ = ["Decimate", "EventRows", "Probes", "RecordOptions", "Recorder", "Recording"]
 
@@ -163,6 +165,42 @@ class Decimate:
     its run: peak memory is a full run's, the returned result the kept rows."""
 
     n: int
+
+
+@dataclass(frozen=True)
+class Period:
+    """``Recorder(keep='times', times=Period(T, offset))``: one row every
+    ``T`` (add-probes-and-recorders 8.2), at ``offset + k*T`` for every
+    integer k with the instant inside the run's ``[t_start, t_end]``. The
+    same recorder as ``times=[offset + k*T ...]`` written out (bit for bit;
+    ``land=True`` lands them on trbdf2, otherwise each row is interpolated
+    and flagged as ``keep='times'`` does). Needs the run's ``t_end``."""
+
+    T: float
+    offset: float = 0.0
+
+    def instants(self, t_start: float, t_end: float) -> tuple:
+        T, off = float(self.T), float(self.offset)
+        if not (T > 0.0 and math.isfinite(T) and math.isfinite(off)):
+            raise options_error("times", f"Period: T must be positive and finite, got {self.T!r}")
+        k0 = math.ceil((t_start - off) / T) - 1   # one either side: round-off
+        k1 = math.floor((t_end - off) / T) + 1
+        return tuple(t for t in (off + k * T for k in range(k0, k1 + 1))
+                     if t_start <= t <= t_end)
+
+
+def _resolve_periods(recs: "list[Recorder]", t_start: float, t_end) -> "list[Recorder]":
+    """Each ``times=Period(...)`` written out for this run's window."""
+    out = []
+    for r in recs:
+        if isinstance(r.times, Period):
+            if t_end is None:
+                raise options_error("times",
+                    f"recorder {r.name!r}: times=Period(...) needs the run's "
+                    "t_end; pass t_end to simulate()")
+            r = replace(r, times=r.times.instants(t_start, float(t_end)))
+        out.append(r)
+    return out
 
 
 def _ring_of(r: "Recorder"):
@@ -956,9 +994,9 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
     if sel:
         return _simulate_selected(simulate, kw, sel,
                                   [r for r in many if not isinstance(r, RecordOptions)])
-    recs = _normalise(recorders)
     t_end = kw.get("t_end")
     t_start = float(kw.get("t_start") or 0.0)
+    recs = _resolve_periods(_normalise(recorders), t_start, t_end)
     if t_end is not None:
         _refuse(kw, recs, t_start, float(t_end))
     want_rows = any(r.event_rows for r in recs)
