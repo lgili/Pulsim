@@ -205,7 +205,13 @@ def test_fx1_ten_branch_form_bridges_run_under_the_rule(gate):
     # F-X-8: the rule's cost is not the last bit's (Windows: 454 capped intervals, 2185 s)
     assert on.diagnostics["output_grid"]["n_output_capped"] == 0
     assert len(eon) == len(eoff) == 111
-    assert np.abs(eon - eoff).max() <= 1e-12
+    # 1e-11 s, not 1e-12: the two runs take different parasitic cuts and the 1e8 spread of time
+    # constants amplifies last-bit differences (see the end-state bound below), so their event
+    # times agree to round-off of the trajectory, not of the locator: measured < 1e-12 s on macOS
+    # and Linux, 1.0066e-12 s on one Windows job (Python 3.11; the other three passed). What this
+    # test guards against changes the COUNT (asserted above) or moves an event by the parasitic
+    # time constant L/R_g = 2e-10 s or more, 20 times this bound.
+    assert np.abs(eon - eoff).max() <= 1e-11
     scale = np.abs(np.asarray(off.states)).max(axis=0) + 1e-12
     assert (np.abs(fon - foff) / scale).max() <= 1e-9
 

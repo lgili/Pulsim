@@ -4576,6 +4576,10 @@ class Simulation:
         """
         trbdf2: instants each run ends a step on (strictly increasing; a recorder's keep='times' with land=True).
         """
+    def set_progress(self, fn: collections.abc.Callable[[float], None]) -> None:
+        """
+        trbdf2: fn(t) for each stored row during the run (simulate(progress=)).
+        """
     def set_source_term(self, b_extra_fn: typing.Any) -> None:
         ...
     def set_step_observer(self, step_observer: typing.Any) -> None:

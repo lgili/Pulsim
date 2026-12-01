@@ -427,9 +427,10 @@ def test_the_trbdf2_route_rows_are_the_blockers_own():
     # simulate() hands _trbdf2_blockers its _opt_values: the pseudo-engine
     # must judge only the 14 routing rows (h_bdf2 is refused on a dt-less
     # 'auto' run, not routed; integrator is a trbdf2 row since 'esdirk43').
-    vals = {"progress": True, "mode_selection": "lcp", "rtol": 1e-6,
-            "store_every": 2, "integrator": "rk45", "h_bdf2": 1e-7}
-    assert set(ro.refused(ro.TRBDF2_ROUTE, vals)) == {"progress"}   # store_every: 8.1
+    # store_every: 8.1; progress: 9.3 (both honoured on trbdf2 now)
+    vals = {"progress": True, "start_from_dc_op": True, "mode_selection": "lcp",
+            "rtol": 1e-6, "store_every": 2, "integrator": "rk45", "h_bdf2": 1e-7}
+    assert set(ro.refused(ro.TRBDF2_ROUTE, vals)) == {"start_from_dc_op"}
     assert set(ro.refused("trbdf2", vals)) > set(ro.refused(ro.TRBDF2_ROUTE, vals))
 
 

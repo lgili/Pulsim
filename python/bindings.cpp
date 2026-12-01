@@ -5399,18 +5399,12 @@ void init_module(py::module_& m) {
             const ShouldContinueFn should_continue = should_continue_arg.value_or(nullptr);
             const auto live_ring = live_ring_arg.value_or(nullptr);
             ShouldContinueFn continue_eff = should_continue;
+            std::shared_ptr<pulsim::sim::RingRows> ring_rows;
             if (live_ring) {
                 auto ring = live_ring;  // shared_ptr copy into closure
-                auto user_obs = step_observer;
-                observer_eff = [ring, user_obs](Real t, const Vector& x) {
-                    if (user_obs) {
-                        user_obs(t, x);
-                    }
-                    if (ring->should_decimate()) {
-                        ring->push(t, x.data(),
-                                   static_cast<std::size_t>(x.size()));
-                    }
-                };
+                // the stored rows (store_every), as sim::Simulation pushes them
+                std::tie(observer_eff, ring_rows) = pulsim::sim::ring_observer(
+                    ring, step_observer, opts.store_every);
                 auto user_cont = should_continue;
                 continue_eff = [ring, user_cont]() {
                     if (ring->stopped()) {
@@ -5448,6 +5442,7 @@ void init_module(py::module_& m) {
                                           next_edge_fn,
                                           tick_periods.empty() ? nullptr
                                                                : &tick_plan);
+                if (ring_rows) ring_rows->finish(result);
             }
             return result;
         },
@@ -7586,18 +7581,11 @@ void init_module(py::module_& m) {
             const ShouldContinueFn should_continue = should_continue_arg.value_or(nullptr);
             const auto live_ring = live_ring_arg.value_or(nullptr);
             ShouldContinueFn continue_eff = should_continue;
+            std::shared_ptr<pulsim::sim::RingRows> ring_rows;
             if (live_ring) {
                 auto ring = live_ring;
-                auto chain_obs = step_observer;
-                observer_eff = [ring, chain_obs](Real t, const Vector& x) {
-                    if (chain_obs) {
-                        chain_obs(t, x);
-                    }
-                    if (ring->should_decimate()) {
-                        ring->push(t, x.data(),
-                                   static_cast<std::size_t>(x.size()));
-                    }
-                };
+                std::tie(observer_eff, ring_rows) = pulsim::sim::ring_observer(
+                    ring, step_observer, opts.store_every);
                 auto user_cont = should_continue;
                 continue_eff = [ring, user_cont]() {
                     if (ring->stopped()) {
@@ -7631,6 +7619,7 @@ void init_module(py::module_& m) {
                                           resume_ptr,
                                           b_extra_next_jump,
                                           next_edge_fn);
+                if (ring_rows) ring_rows->finish(result);
             }
             return result;
         },

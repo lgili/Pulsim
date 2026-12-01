@@ -279,6 +279,11 @@ struct TrBdf2Options {
     int integrator = 0;
     /// add-parameter-sensitivities group 5 (see SimulationOptions).
     std::vector<std::string> sensitivities;
+    /// live_stream / progress (refactor-unified-transient-stepper 9.3): each
+    /// stored row (t, x, width) once, in order, during the run. A row goes
+    /// out when the next attempt starts (the last row may still be replaced
+    /// by the committed step), the rest when the loop ends. Empty: none.
+    std::function<void(Real, const Real*, Size)> row_sink;
 };
 
 struct TrBdf2Stats {
@@ -786,7 +791,47 @@ inline SimulationResult run_transient_trbdf2(
     const pwl::NonlinearRefreshFn nl_effective = pwl::build_device_refresh(
         nl_static, hs, step_ctx, /*sat_increment_form=*/true);
 
-    std::string newton_last_error;
+    // The last failed Newton solve, formatted only when a run aborts on it
+    // (6.3, DECISIONS 41): the plain failures as data, a thrown one (LM,
+    // structural singularity, a device refresh) as its text.
+    struct NewtonLastError {
+        pwl::NewtonFailure first, retry;
+        std::string first_text, retry_text;
+        bool retried = false;   // "; retried from the linear solve: " + retry
+        [[nodiscard]] bool empty() const {
+            return !first && first_text.empty() && !retried;
+        }
+        void clear() {
+            first.kind = retry.kind = pwl::NewtonFailure::Kind::None;
+            first_text.clear(); retry_text.clear(); retried = false;
+        }
+        void set(const pwl::NewtonFailure& f) {
+            first = f; first_text.clear(); retried = false;
+        }
+        void set(const char* what) {
+            first = {}; first_text = what; retried = false;
+        }
+        void set_retry(const pwl::NewtonFailure& f) {
+            retry = f; retry_text.clear(); retried = true;
+        }
+        void set_retry(const char* what) {
+            retry = {}; retry_text = what; retried = true;
+        }
+        PULSIM_STEP_DRIVER std::string str(const topology::Graph& g,
+                                           const pwl::DevicePool& p) const {   // abort only: out of line
+            std::string s = first ? first.message(g, p) : first_text;
+            if (retried) {
+                s += "; retried from the linear solve: ";
+                s += retry ? retry.message(g, p) : retry_text;
+            }
+            return s;
+        }
+    };
+    // On the heap, once per run: ~380 bytes per copy in these frames cost
+    // the linear default path +0.1–0.27 % instructions per step.
+    // [0] the record, [1] / [2] the two probe sites' saved copies.
+    const auto newton_last_error_box = std::make_unique<NewtonLastError[]>(3);
+    NewtonLastError& newton_last_error = newton_last_error_box[0];
     // Roundoff acceptance (add-newton-roundoff-acceptance), on for every
     // transient solve here: stages, probes, landings. Copied to the
     // result at the end.
@@ -849,7 +894,7 @@ inline SimulationResult run_transient_trbdf2(
                                Vector& out_x) -> bool {
         return step::dispatch_solve(static_cast<bool>(nl_effective),
             [&] { cache.solve_at(m, dt_use, b_ex, out_x); },   // solve-point
-            [&]() -> bool {
+            [&]() PULSIM_STEP_DRIVER -> bool {   // out of line: the default path keeps its layout
         if (!nl_seg_valid || nl_seg_dt != dt_use
             || !(nl_seg_mask == m)) {
             seg_asm.assemble(graph, pool, m, dt_use, nl_seg.J,
@@ -859,67 +904,80 @@ inline SimulationResult run_transient_trbdf2(
             nl_seg_mask = m;
             nl_seg_valid = true;
         }
+        pwl::NewtonFailure nf;   // a failed solve: data, no throw (6.3)
         try {
-            out_x = pwl::solve_with_newton_b_extra(   // solve-point
+            Vector xr = pwl::solve_with_newton_b_extra(   // solve-point
                 nl_seg, nl_effective, graph, pool, /*x_init=*/out_x,
                 b_ex, opts.max_newton_iterations,
                 opts.tol_newton_dx, opts.tol_newton_res,
                 opts.enable_newton_line_search,
-                opts.enable_newton_lm, &newton_ws, &newton_roundoff);
-            if (newton_roundoff.accepted) {
-                ++ro_accepts;
-                if (newton_roundoff.omega >= ro_omega_max) {
-                    ro_omega_max = newton_roundoff.omega;
-                    ro_row = newton_roundoff.row;
+                opts.enable_newton_lm, &newton_ws, &newton_roundoff, &nf);
+            if (!nf) {
+                out_x = std::move(xr);
+                if (newton_roundoff.accepted) {
+                    ++ro_accepts;
+                    if (newton_roundoff.omega >= ro_omega_max) {
+                        ro_omega_max = newton_roundoff.omega;
+                        ro_row = newton_roundoff.row;
+                    }
                 }
+                return true;
             }
+            newton_last_error.set(nf);
         } catch (const pwl::NewtonRoundoffBudgetExceeded&) {
             throw;   // a run budget: never retried at a smaller h
         } catch (const std::runtime_error& e) {
-            newton_last_error = e.what();
-            if (!newton_at_start) return false;
-            // From the run's start state the round-off acceptance measures
-            // each row against the magnitudes it sums AT THAT STATE: a zero
-            // start has none of the 2C/h·v terms whose round-off the
-            // residual is (48 V behind 1 µF at h_min: 4.8e-6 A against a
-            // scale of 48), so a solve converged in dx to 7e-16 V was
-            // refused at every h. Retried once from the step's linear solve
-            // (the nonlinear laws left out): a start whose terms are the
-            // residual's. That start can still be far off (a diode law at
-            // 48 V scales its row to 1e9 A), so a round-off acceptance from
-            // it is re-measured by one more solve from the converged state.
-            const std::string first_error = newton_last_error;
-            try {
-                cache.solve_at(m, dt_use, b_ex, nl_start_x);   // solve-point
-                if (!nl_start_x.allFinite()) return false;
-                out_x = pwl::solve_with_newton_b_extra(   // solve-point
+            newton_last_error.set(e.what());
+        }
+        if (!newton_at_start) return false;
+        // From the run's start state the round-off acceptance measures
+        // each row against the magnitudes it sums AT THAT STATE: a zero
+        // start has none of the 2C/h·v terms whose round-off the
+        // residual is (48 V behind 1 µF at h_min: 4.8e-6 A against a
+        // scale of 48), so a solve converged in dx to 7e-16 V was
+        // refused at every h. Retried once from the step's linear solve
+        // (the nonlinear laws left out): a start whose terms are the
+        // residual's. That start can still be far off (a diode law at
+        // 48 V scales its row to 1e9 A), so a round-off acceptance from
+        // it is re-measured by one more solve from the converged state.
+        try {
+            cache.solve_at(m, dt_use, b_ex, nl_start_x);   // solve-point
+            if (!nl_start_x.allFinite()) return false;
+            Vector xr = pwl::solve_with_newton_b_extra(   // solve-point
+                nl_seg, nl_effective, graph, pool, nl_start_x, b_ex,
+                opts.max_newton_iterations, opts.tol_newton_dx,
+                opts.tol_newton_res, opts.enable_newton_line_search,
+                opts.enable_newton_lm, &newton_ws, &newton_roundoff, &nf);
+            if (nf) {
+                newton_last_error.set_retry(nf);
+                return false;
+            }
+            out_x = std::move(xr);
+            if (newton_roundoff.accepted) {
+                nl_start_x = out_x;
+                xr = pwl::solve_with_newton_b_extra(   // solve-point
                     nl_seg, nl_effective, graph, pool, nl_start_x, b_ex,
                     opts.max_newton_iterations, opts.tol_newton_dx,
                     opts.tol_newton_res, opts.enable_newton_line_search,
-                    opts.enable_newton_lm, &newton_ws, &newton_roundoff);
-                if (newton_roundoff.accepted) {
-                    nl_start_x = out_x;
-                    out_x = pwl::solve_with_newton_b_extra(   // solve-point
-                        nl_seg, nl_effective, graph, pool, nl_start_x, b_ex,
-                        opts.max_newton_iterations, opts.tol_newton_dx,
-                        opts.tol_newton_res, opts.enable_newton_line_search,
-                        opts.enable_newton_lm, &newton_ws, &newton_roundoff);
+                    opts.enable_newton_lm, &newton_ws, &newton_roundoff, &nf);
+                if (nf) {
+                    newton_last_error.set_retry(nf);
+                    return false;
                 }
-            } catch (const pwl::NewtonRoundoffBudgetExceeded&) {
-                throw;
-            } catch (const std::runtime_error& e2) {
-                newton_last_error =
-                    first_error + "; retried from the linear solve: " + e2.what();
-                return false;
+                out_x = std::move(xr);
             }
-            newton_last_error = first_error;
-            ++n_newton_start_retries;
-            if (newton_roundoff.accepted) {
-                ++ro_accepts;
-                if (newton_roundoff.omega >= ro_omega_max) {
-                    ro_omega_max = newton_roundoff.omega;
-                    ro_row = newton_roundoff.row;
-                }
+        } catch (const pwl::NewtonRoundoffBudgetExceeded&) {
+            throw;
+        } catch (const std::runtime_error& e2) {
+            newton_last_error.set_retry(e2.what());
+            return false;
+        }
+        ++n_newton_start_retries;
+        if (newton_roundoff.accepted) {
+            ++ro_accepts;
+            if (newton_roundoff.omega >= ro_omega_max) {
+                ro_omega_max = newton_roundoff.omega;
+                ro_row = newton_roundoff.row;
             }
         }
         return true;
@@ -1127,7 +1185,7 @@ inline SimulationResult run_transient_trbdf2(
                         "at ") + where + " t = " + std::to_string(at_t)
             + " has no converged probe solve (Newton failed at every "
               "probe step up to " + std::to_string(last_probe_dt)
-            + " s): " + newton_last_error
+            + " s): " + newton_last_error.str(graph, pool)
             + " The diode bits cannot be decided at this event; run "
               "this circuit on engine='pwl' with an explicit dt.");
     };
@@ -1990,6 +2048,28 @@ inline SimulationResult run_transient_trbdf2(
         }
         result.times.push_back(ts);
     };
+    // opts.row_sink (9.3): the stored rows below `upto`, each once. Rows
+    // before the last are final (drop_superseded_event_sample pops only the
+    // last one), so a lag of one row streams exactly what the result keeps.
+    Size rows_sent = 0;
+    const bool rows_live = static_cast<bool>(opts.row_sink);
+    auto send_rows = [&](Size upto) PULSIM_STEP_DRIVER {
+        const Real* d = result.states.data();
+        const Size w = static_cast<Size>(result.states.cols());
+        for (; rows_sent < upto; ++rows_sent) {
+            opts.row_sink(result.times[rows_sent], d + rows_sent * w, w);
+        }
+    };
+    // The sink rides the cancellation poll (one per attempt): a run without
+    // one polls `should_continue` itself, as before.
+    std::function<bool()> poll_rows;
+    if (rows_live) {
+        poll_rows = [&]() {
+            send_rows(result.times.size() - 1);
+            return !should_continue || should_continue();
+        };
+    }
+    const std::function<bool()>& poll_fn = rows_live ? poll_rows : should_continue;
 
     // ---- post-gate-edge restart ----
     // A gate edge leaves the companion history holding the PRE-edge
@@ -2407,7 +2487,8 @@ inline SimulationResult run_transient_trbdf2(
             const Size ro_n = ro_accepts, retries = n_probe_newton_retries;
             const Real ro_w = ro_omega_max;
             const Index ro_r = ro_row;
-            const std::string err_keep = newton_last_error;
+            const bool err_keep = !newton_last_error.empty();   // copied only when set
+            if (err_keep) newton_last_error_box[1] = newton_last_error;
             const pwl::StepCtx ctx_keep = step_ctx;
             try {
                 rl_ok = probe_solve(m_probe, t, dtp * Real{1e-3}, x_rl)
@@ -2423,7 +2504,7 @@ inline SimulationResult run_transient_trbdf2(
             n_probe_newton_retries = retries;
             ro_omega_max = ro_w;
             ro_row = ro_r;
-            newton_last_error = err_keep;
+            if (err_keep) newton_last_error = newton_last_error_box[1]; else newton_last_error.clear();
             step_ctx = ctx_keep;
         }
         if (rl_ok) {   // the row's states: the last ones pushed
@@ -2801,7 +2882,8 @@ inline SimulationResult run_transient_trbdf2(
         const Size ro_n = ro_accepts, retries = n_probe_newton_retries;
         const Real ro_w = ro_omega_max;
         const Index ro_r = ro_row;
-        const std::string err_keep = newton_last_error;
+        const bool err_keep = !newton_last_error.empty();   // copied only when set
+        if (err_keep) newton_last_error_box[2] = newton_last_error;
         const pwl::StepCtx ctx_keep = step_ctx;
         const Size start_retries_keep = n_newton_start_retries;
         const Vector x_trial_keep = x_trial;   // the next probe's warm start
@@ -2846,7 +2928,7 @@ inline SimulationResult run_transient_trbdf2(
         n_probe_newton_retries = retries;
         ro_omega_max = ro_w;
         ro_row = ro_r;
-        newton_last_error = err_keep;
+        if (err_keep) newton_last_error = newton_last_error_box[2]; else newton_last_error.clear();
         step_ctx = ctx_keep;
         n_newton_start_retries = start_retries_keep;
         if (refresh && commit) {
@@ -3284,7 +3366,7 @@ inline SimulationResult run_transient_trbdf2(
                     throw std::runtime_error(
                         "run_transient_trbdf2: Newton failed at t = "
                         + std::to_string(t) + " with h already at h_min (integrator "
-                          "'esdirk43') — " + newton_last_error);
+                          "'esdirk43') — " + newton_last_error.str(graph, pool));
                 }
                 h = std::max(h * Real{0.25}, h_min);
                 return step::Verdict::Reject;
@@ -3312,7 +3394,7 @@ inline SimulationResult run_transient_trbdf2(
                    && steps < opts.max_steps;
         };
         auto tb_poll = [&]() PULSIM_STEP_PHASE {
-            return !(should_continue && !should_continue());
+            return !(poll_fn && !poll_fn());
         };
         // The outer loop (14.1 slice S1, DECISIONS 29): a segment ends at an
         // attempt after which a tick or a monitor is due (implied by each of
@@ -3743,7 +3825,7 @@ inline SimulationResult run_transient_trbdf2(
                         "run_transient_trbdf2: Newton failed at t = "
                         + std::to_string(t)
                         + " with h already at h_min — "
-                        + newton_last_error
+                        + newton_last_error.str(graph, pool)
                         + " Newton did not converge even at the "
                           "smallest step; cross-check this circuit on "
                           "engine='pwl' with an explicit dt.");
@@ -4722,7 +4804,7 @@ inline SimulationResult run_transient_trbdf2(
                                 "the diode-event landing at t = "
                                 + std::to_string(t + dt_land)
                                 + " with h already at h_min — "
-                                + newton_last_error);
+                                + newton_last_error.str(graph, pool));
                         }
                         h = std::max(Real{0.5} * dt_land, h_min);
                         return step::Verdict::Reject;
@@ -5336,6 +5418,7 @@ inline SimulationResult run_transient_trbdf2(
         // A run stopped by should_continue right after an event: the
         // record ends on the committed state, as the snapshot does.
         drop_superseded_event_sample(-std::numeric_limits<Real>::infinity());
+        if (rows_live) send_rows(result.times.size());
         fire_due_monitors();   // instants inside the last step
         if (steps >= opts.max_steps) {
             throw std::runtime_error(

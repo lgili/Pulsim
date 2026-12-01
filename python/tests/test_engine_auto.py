@@ -478,8 +478,8 @@ def test_every_refusal_key_fires():
     # step_observer and closed_loops are SUPPORTED here now (with
     # a scheduled cadence — see test_engine_auto_closed_loop.py);
     # an observer with no cadence still refuses, pinned there.
+    # live_stream and progress run here too now (test_live_stream_engines.py).
     cases = [
-        (dict(live_stream=object()), "live_stream"),
         (dict(start_from_dc_op=True), "start_from_dc_op"),
         (dict(strict_event_iterations=True),
          "strict_event_iterations"),
@@ -488,7 +488,6 @@ def test_every_refusal_key_fires():
         (dict(inductor_freeze_di_max=1.0),
          "inductor_freeze_di_max"),
         (dict(inductor_abs_clamp=100.0), "inductor_abs_clamp"),
-        (dict(progress=True), "progress"),
     ]
     for kwargs, match in cases:
         with pytest.raises(ValueError, match=match):

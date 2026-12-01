@@ -24,6 +24,75 @@ on that 12-step run 44 -> 2046-2899 (6), 6562-10522 (8). A level-1 MOSFET's 1 ps
 the default cap keeps its 5 J record (the mode outruns the pieces). Rule off and the rule
 without the split are unchanged (DECISIONS of `add-discontinuity-restart-rule`).
 
+### Added: `live_stream` and `progress` on `engine='trbdf2'`; `pulsim.Period`
+
+- `simulate(engine='trbdf2', live_stream=...)` and `progress=` run instead
+  of raising `UnsupportedError`. The stream receives the rows the result
+  holds, `(res.times[k], res.states[k])`, in order, during the run (each row
+  one step after it is stored; the last ones when the loop ends). Stopping
+  the stream ends the run at a step boundary with the same rows in the
+  result. `engine='auto'` without `dt` no longer routes such a run to pwl.
+  `store_every > 1` with `live_stream` is refused on trbdf2 (its decimation
+  picks rows after the run); the stream's own `decimate=` thins the view.
+  A run that aborts (`SimulationAborted`) leaves the stream a prefix of
+  `.partial`: its last rows are not pushed (both engines).
+- `Recorder(keep='times', times=pulsim.Period(T, offset=0.0))`: one row at
+  `offset + k*T` inside the run, the same recorder as the times written out
+  (bit for bit; `land=True` lands them on trbdf2).
+
+### Fixed: `live_stream` on the fixed-step engine paired each time with the previous step's state
+
+The fixed engine pushed `(t_k, x_{k-1})`: the state one step late, the end
+state never sent, and every step with `store_every > 1`. It now pushes the
+stored rows exactly (`(res.times[k], res.states[k])`). `progress=` prints
+its first line at the first multiple of the step (10 %, not 9 %).
+
+### Fixed: `LiveScope` FFT on a non-uniform stream
+
+The FFT read the samples as uniform. On a trbdf2 stream it now interpolates
+onto a uniform grid of the same span first (a 1 kHz sine of amplitude 2 on a
+non-uniform grid read 0.89, now 1.9999).
+
+### Changed: refusal reasons of `max_dt_halvings` and `enable_substep_state_correction`
+
+On trbdf2 they now say why, as the design states it:
+"the LTE controller already retries with a smaller step" and "events are
+localised here"; a `step_observer` without a cadence says "no grid to ride".
+
+### Fixed: `LiveScope` readouts average over time, not over samples
+
+The cursor and ripple mean / RMS, the duty readout and the math-channel
+`mean()` / `rms()` were sample statistics of whatever reached the scope. A
+stream is not always uniform: `Recorder(stream=NativeLiveStream)` on
+`engine='trbdf2'` or `'exact'` pushes the engine's own steps, clustered at
+events (a 50 Hz bridge rectifier on trbdf2: mean 63.41 V, now 63.66 V;
+closed form 63.66 V less the diode drops). On a non-uniform grid they now
+integrate the line between samples (the `Signal.avg()` / `.rms()` helpers),
+and the duty is the fraction of time above `(min + max) / 2`. A uniform grid
+keeps the sample formulas bit for bit. Oracle: a trapezoidal PWM on a
+clustered grid (`test_scope_time_weighted.py`: sample mean 5.98 V, closed
+form and readout 3.60 V; sample duty 0.499, readout 0.300).
+
+### BREAKING: the exact engine no longer re-runs a failed native run through the Python adapter
+
+Before: `simulate(engine='dsed')` with `allow_implicit_segments=True`, or with
+`integrator='bdf2'`, on a circuit without diodes caught a `RuntimeError` /
+`ValueError` of the native run and ran the circuit again through the Python
+adapter, silently. That re-ran a `switch_fn` mask of the wrong width the native
+adapter had refused, and a run whose `switch_fn` raised once; the result held the
+reduced states only, so `res.v("o")` raised `IndexError` (one switch RC: native
+refusal "switch_fn returned a SwitchStateMask of width 2", fallback returned 206
+samples). Also before: such an error of a run with control ticks became an
+`UnsupportedError('step_observer')` saying the native adapter rejected the
+circuit, on any integrator. After: the native error propagates unchanged (same
+type, same message), on every integrator. No valid circuit used that path: over the full test suite,
+`-m reference` and `reference_status.py` it was reached twice, by a NaN `b_extra_fn` on `bdf2` (which then failed again) and by
+a gate that raised once. An extension built without the native builder adapter is
+refused by name instead of falling back. The earlier unreleased entry that filled
+`res.stats` on that path is withdrawn with the path; its other half stays: the
+narrow-pulse warning of the native path names the line that called `simulate()`
+(it named a line inside `pulsim/__init__.py`).
+
 ### Added: the narrow-pulse warning on `pulsim.dsed.run_user_lti` and counters on the exact period kernels
 A plain `switch_fn` (no `next_edge_after`) given to `pulsim.dsed.run_user_lti` (all three
 integrators) is sampled like the one of `simulate(engine='dsed')`; its masks are the user's own
