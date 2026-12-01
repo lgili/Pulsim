@@ -6,6 +6,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: a pulse ramp into a diode-only capacitor under the restart rule with the split
+With `discontinuity_restart=True, enable_substep_state_correction=True` on `engine='pwl'`, the
+corners of a pulse source's ramps (rise / fall start and end, non-zero rise or fall time) are
+now events of the split, so no SDIRK piece integrates across one. A corner alone is no time
+event: the piece after a ramp's end, whose fast decay the probe reads as a jump, is
+sub-stepped like a start-up charge instead of being booked as an impulse. Numbers that moved
+(24 V ramp into 1 mF through a PWL diode, dt = 50 us, closed-form truth): the diode's
+conduction energy, edge on the grid, was -41 % / -74 % / -58 % at tr = 0.03 / 0.1 / 0.3·dt,
+tau = dt/1000 (now -1.1 % / -0.44 % / -0.16 %); edge at 10.37·dt it was -91 % .. -12 % with
+samples 0.08 - 2.5 V off (now within 2.6 % and 2.6e-5 V); a ramp that ends on a grid
+point still shows its first piece's error in that sample (1.1 V at tau = dt/30, was 5.1 V).
+On the grid the energy moved the other way at tau = dt/30, tr = 0.1·dt (+0.23 % -> -2.6 %) and
+tau = dt/100, tr = 0.03·dt (+0.27 % -> -2.6 %): the first piece, below. Every rule + split run
+with a ramped pulse now restarts at its corners: the `pwl+split` identity cells of the ramped
+benchmark circuits (`rc_step`, `rl_step`, `ll02_rc_pulse_charge`, `snubber_rc`,
+`diode_clamp_overvoltage`, ... 18 of 399) moved (see DECISIONS). Circuits with a Newton device keep the previous behaviour (an IGBT's gate ramp cut at its
+corner lost 2 J of a 5 J cut-set record). Rule off and the rule without the
+split are unchanged; an ideal edge (tr = 0) keeps its `capacitor_loop` record (½·C·V², within
+1e-4 of the closed-form conduction energy at tau = dt/1000). Still open: the ramp's own first piece (a fast mode of
+z = −tr/τ between −1/γ² and −(1 + √2), see known limitations).
+
 ### Changed: `mode_selection='lcp'` on `engine='trbdf2'` decides each instant once
 Under `'lcp'` a diode that sits exactly at its boundary (voltage and current
 both zero, e.g. a boost's diode at a zero start) is decided from the step that
