@@ -1717,7 +1717,7 @@ says where the implementation departs from them or what it settled.
     built only when a run aborts on it (2026-12-01).**
     Present state (read, then measured on a4275e09). `pwl::
     solve_with_newton_in_place` threw a `std::runtime_error` from seven
-    sites: three of plain Newton (non-finite state, non-finite residual,
+    sites (plus `NewtonRoundoffBudgetExceeded`, a run budget, unchanged): three of plain Newton (non-finite state, non-finite residual,
     budget exhausted), which become the status, and four that stay
     throws (the three Levenberg-Marquardt ones and "structurally
     singular": an LM attempt copies the Jacobian and builds a solver,
@@ -1760,8 +1760,32 @@ says where the implementation departs from them or what it settled.
     branch). Text: `test_newton_roundoff_acceptance.cpp` "A Newton
     failure reported as a status carries the thrown text" compares the
     status's message with the thrown `what()` for every kind and both
-    decline notes; the abort texts of ten failing runs were compared
+    decline notes; the abort texts of nine failing runs were compared
     byte for byte against the base package (below). Allocation:
     `test_zero_alloc.cpp`'s retried section now holds the default
-    section's O(1) bound: 124 -> 135 news for 81 -> 348 retries
+    section's O(1) bound on operator new (Eigen's per-solve copy of the
+    start vector in `solve_with_newton_b_extra` mallocs, as before, on
+    every solve): 124 -> 135 news for 81 -> 348 retries
     (before: 1,397 -> 5,618).
+    Abort texts: nine failing runs (buck_igbt and ll11 at h_min on
+    TR-BDF2, buck_igbt and the 6.3 circuit through the fixed engine's
+    halving ladder, the snubbed flyback at a Newton budget of 2 on both
+    engines and of 5 on TR-BDF2 (the probe-cascade abort), the 6.3
+    circuit at budgets 2 and 3) print the same exception type and text,
+    byte for byte, on the base and tip packages; nine carry the
+    round-off decline note. Not covered by a run: the "retried from the
+    linear solve" composition (covered by reading: same concatenation).
+    Cost (LTO packages of a git archive in the base's layout, 7
+    interleaved rounds, base a4275e09, control a byte copy; instructions
+    per accepted step): buck_pwl -0.017 % (control -0.003 %), vsi_pwl
+    -0.004 % (-0.002 %), buck_trbdf2 +0.068 % (-0.007 %), bridge_trbdf2
+    +0.079 % (-0.041 %), ll08_trbdf2 -0.314 % (-0.002 %), the 6.3 circuit
+    at budget 12 -16.24 % (+0.001 %): about 330k instructions saved per
+    failed solve there. The first form (the record and its two saved
+    copies in the engine's frames) read +0.27 / +0.32 % on the two linear
+    TR-BDF2 cases; moving the three records to one heap block per run
+    and copying a saved one only when a failure is set brought it to
+    +0.07 / +0.08 % (+0.075 / +0.12 % against this run's control, 8–15
+    instructions per step). That is NOT inside the control's spread: like
+    entry 40's +9, it is open, to find and remove before landing (byte-
+    identical packages were measured up to ~0.05 % apart on these cases).
