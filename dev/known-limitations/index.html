@@ -2526,7 +2526,16 @@ The numbers are in the <code>Known limitations</code> part of the 2.1.0 entry of
   pivot and that node's KCL then holds only to about <code>eps·(2L/h)·|i_L|</code>:
   3.1e-5 A on a 1.3e-13 s row of a conductance-form diode bridge with a
   20 mH, 2.5 A load. Branch-form runs refine those solves (2026-12-01); the
-  conductance form is left bit-identical (not fixed).</li>
+  conductance form is left bit-identical by default. Of the 129 linear
+  circuits of the trbdf2 identity set with such rows, at least 7 lose more
+  than 1e-9 of their peak current there (worst 4.5e-6; a lower bound: two
+  more, <code>active_clamp_forward</code> and <code>half_bridge_transformer_dc</code>, are
+  undecided by the survey's metric). The C++ option
+  <code>TrBdf2Options::refine_probe_solves</code> (low-level
+  <code>run_transient_trbdf2(..., refine_probe_solves=True)</code>) refines them too:
+  3.1e-5 A -&gt; 5e-10 A on the bridge above. Newton runs do not show the loss
+  on the circuit measured (Newton's own iteration corrects it: 1.6e-16 A
+  on the same rows).</li>
 <li>
 <p><strong>A located diode turn-off with the split</strong> (<code>discontinuity_restart=True,
   enable_substep_state_correction=True</code>): the event is taken at the
@@ -2676,13 +2685,10 @@ The numbers are in the <code>Known limitations</code> part of the 2.1.0 entry of
   <code>switch_fn</code> inside one step is not seen. A diode flip in the restart
   window after an event is located (turn-on and turn-off), except: a flip
   in the first stage of a sub-step that starts at an event (taken at the
-  event), a second flip in the rest of an already cut restart step, and a
-  turn-off in the run's first step when its transient is faster than the
-  step (<code>three_phase_diode_rectifier</code>'s first turn-off, at 0.63·dt, is
-  booked at 1.20·dt: τ = R_on·C = 0.1·dt; SDIRK's stage 2 does turn the
-  diode off, but by its own 4 V overshoot, and the backward-Euler re-take,
-  0.66 V short, keeps it on, so the step reads it as an overshoot;
-  <code>python/tests/test_split_locator_reconduction.py</code>). The rule alone dates
+  event), and a second flip in the rest of an already cut restart step (a
+  turn-off in the run's first step whose transient is faster than the step,
+  such as <code>three_phase_diode_rectifier</code>'s at 0.63·dt, is located on
+  sub-steps: <code>python/tests/test_restart_startup_substeps.py</code>). The rule alone dates
   a diode flip inside a step at the step end (no locator): on
   <code>forward_converter</code> the D_fw hand-over after the switch turn-on costs the
   exact grade 1.5e-4 / 3.3e-5 / 3.5e-5 at dt = 100 / 50 / 25 ns (first
@@ -3641,7 +3647,7 @@ event where the signal jumps.</p>
 <td>None needed; cross-check a thermal result at a tighter <code>rtol</code>.</td>
 </tr>
 <tr>
-<td><strong>The fixed engine takes an event closer than <code>100·eps·C/(γ·g_hold)</code> to a step end at that end, not inside the step.</strong> <code>C</code> is a capacitor between two non-ground nodes whose island (capacitors and sources tied, inductors open) has no tie to ground, <code>g_hold</code> that island's driving-point conductance to ground through resistors and OFF switches / diodes, γ = 1 − 1/√2. A shorter piece's backward-Euler stage stamps <code>C/(γh)</code> with a round-off above 1 % of <code>g_hold</code>: the island's common mode then swings by tens of volts inside the piece, and on paralleled bridges a floating bus lost its charge (fixed). The event's time error is at most that length; with a large floating capacitor held by very little conductance it can reach a step, and the event is then first order (the split acts as the restart rule alone there; <code>res.counters['split_piece_min_dt']</code> gives the length in steps). The length is reckoned with every diode OFF, so it is conservative (a 0.1 F bus on 1 GΩ read 2e-6 V with the old 4e-14 s snap, 1.17e-3 V now). Only islands a diode touches count. Applies to located diode crossings, gate edges, source jumps and the restart's sub-steps, with or without the split. A device the estimate does not model (MOSFET, IGBT, transformer, machine) counts as a tie, so its island is not floor-limited.</td>
+<td><strong>The fixed engine takes an event closer than <code>100·eps·C/(γ·g_hold)</code> to a step end at that end, not inside the step.</strong> <code>C</code> is a capacitor between two non-ground nodes whose island (capacitors and sources tied, inductors open) has no tie to ground, <code>g_hold</code> that island's driving-point conductance to ground through resistors and OFF switches / diodes, γ = 1 − 1/√2. A shorter piece's backward-Euler stage stamps <code>C/(γh)</code> with a round-off above 1 % of <code>g_hold</code>: the island's common mode then swings by tens of volts inside the piece, and on paralleled bridges a floating bus lost its charge (fixed). The event's time error is at most that length; with a large floating capacitor held by very little conductance it can reach a step, and the event is then first order (the split acts as the restart rule alone there; <code>res.counters['split_piece_min_dt']</code> gives the length in steps). The length is reckoned with every diode OFF, so it is conservative (a 0.1 F bus on 1 GΩ read 2e-6 V with the old 4e-14 s snap, 1.17e-3 V now). Only islands a diode touches count. A diode-free floating island's common mode is set again after every piece of a cut step from the island's summed KCL (2 mF on 1 MΩ, a 3 ps piece: the stored sample read 2.0 V off for 50 V, now 1.46e-5 V, the step's own error), but only when the island is held by resistors alone and the run has no device that reads a node besides its two terminals (MOSFET / IGBT gate, controlled source, machine); on any other diode-free floating island (an inductor or transformer winding, a switch or a current source on it: 0.104 V with a 1 mH inductor on the test island; and any run with a <code>b_extra_fn</code>, device losses, or a device with a gate / control node) a sample stored at the end of a piece shorter than that length still reads the common mode off (the next sample is right again). The correction shifts node voltages only: parameter sensitivities with the split are not shifted with them. Applies to located diode crossings, gate edges, source jumps and the restart's sub-steps, with or without the split. A device the estimate does not model (MOSFET, IGBT, transformer, machine) counts as a tie, so its island is not floor-limited.</td>
 <td>Paralleled bridges, 2 mF bus on 1 MΩ: 1.5e-10 s (0.6 % of dt 2.5e-8). Bridge onto 0.1 F on 1 MΩ: 7.7e-9 s (7.7 % of dt 1e-7).</td>
 <td>A capacitor to ground, or a lower-valued resistor holding the island.</td>
 </tr>
@@ -3684,6 +3690,11 @@ event where the signal jumps.</p>
 <td><strong>A floating diode bridge has an undetermined common mode on TR-BDF2.</strong> A V_th = 0 bridge whose DC bus is tied to ground only through 1 MΩ has no defined common mode once every diode is off.</td>
 <td>325 V, 1 mH line, 470 µF, 100 Ω: v(dp) − v(dn) agrees with <code>pwl</code> (<code>dt = 1e-6</code>) to 0.017 V at rtol 1e-5, 0.007 V at 1e-6 and 0.0015 V at 1e-7, but v(dp) alone differs by up to 41 V, 265 V and 32 V. (It ground to <code>max_steps</code> at rtol 1e-6 and 1e-7 before the TR-BDF2 roundoff-floor fix.)</td>
 <td>Measure the bus as v(dp) − v(dn), or ground one DC rail.</td>
+</tr>
+<tr>
+<td><strong>A floating diode bridge under the fixed engine's split with a <code>b_extra_fn</code> or device losses: a diode that turns on alone can be a step late.</strong> With <code>discontinuity_restart=True</code> and the split, when the event iteration turns ON one diode of a pair alone (D1 without D3) on a floating bridge's AC side, that diode's own voltage is a round-off of the island's common mode. The turn-on is located on the pair's summed voltage (in the split step, inside a restart window and in the pieces after a gate edge, for any number of floating bridges), and the cut row's common mode is set from the OFF diodes' leakage KCL. That KCL step does not see a current injected into a node row, so a run with a <code>b_extra_fn</code> (even a zero one) or device losses keeps the diode's own voltage and the pair can turn on a step late. Not covered either: a gated device on the island, a diode with both ends inside it, a turn-on whose pair sum has no sign change over the step, a diode between two floating islands inside a restart window (an isolated bridge whose output side also floats; the window's locator does not join them as the split step does; untested), and a controlled source that senses an island node (the KCL shift moves the island under it).</td>
+<td>One bridge, 470 µF ‖ 1 kΩ, <code>dt</code> = 1.25e-7, a zero <code>b_extra_fn</code>: charge residual per D1 / D3 window −1.46e-8 C against −7.40e-10 C without it.</td>
+<td>A smaller <code>dt</code>: the late turn-on's charge error is first order in it (1.39e-8 C at 1.25e-7, 6.83e-9 C at 6.25e-8).</td>
 </tr>
 <tr>
 <td><strong>TR-BDF2 can miss PWL-diode commutations.</strong> Guide trap 13.</td>
