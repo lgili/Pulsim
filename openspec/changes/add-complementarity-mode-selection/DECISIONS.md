@@ -2049,6 +2049,13 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
 - **Numbers**: device_loss_summary violations, base → tip: settle 1 µs 1 → 0 (13.5 mV),
   0.5 µs 2 → 0; `'auto'` 1 µs 3 → 0, 0.5 µs 4 → 0; 2 µs 0 → 0 both. Test
   `test_split_floating_island_rows.py` (4 cases, all fail on 84d6d9b3).
+- **Review (fresh context)**: over 56 runs (C 47 µF–1 mF, dt 0.25–2 µs, both selections)
+  held-diode warnings 107 → 22 (≤ 6.8 mV, base up to 645 mV). The 22 are cuts whose left-limit
+  row lies past the pair's crossing (pair sum 1.40846 V, auto, 470 µF, 0.6 µs; 1.41128 V, settle,
+  1 mF ‖ 330 Ω, 1.5 µs): a location error; the KCL step splits the excess over the pair, so the
+  partner is now named too (base named one diode, larger). Not fixed here (the cut's location).
+  A DC-grounded bridge (AC side floating) runs the new code: event rows move ≤ 1.69 mV, grid
+  samples identical. Without the split: 16 runs bit-identical (states, events, counters).
 - **(a) Diagnosis only** (100 V bridge, 1000 µF ‖ 100 Ω, Rg = 1 MΩ, dt = 10 µs). First
   difference at the D1 / D4 turn-on step (23.69 → 23.70 ms). D1's chord crosses at 0.5437 h in
   both forms; D4's voltage is v_n, the DC side's potential held by Rg against C/h = 100 S

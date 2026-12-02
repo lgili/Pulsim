@@ -18,10 +18,16 @@ is set by their 1e-9 S leakage against the capacitor's C/h stamp, i.e. by the so
 end (the D1 + D3 pair read 1.383 V, below 2·V_th, but D1 alone 0.7135 V) and a cut's first piece,
 stored as the event's left-limit row. Both rows now take the island's OFF-diode KCL (one exact
 step, the same correction a lone turn-on's cut already took): D1 reads 0.6915 V there, and no
-diode is stored outside the check's band at either resolution or selection. Only runs with the
-split and a floating island bounded by diodes (no `b_extra_fn`, no device losses) change; the
-shift moves the island's node voltages uniformly (no branch voltage or current inside it
-changes). Runs without the split, and bridges with a grounded side, are unchanged.
+diode of this circuit is stored outside the check's band at dt = 1 µs or 0.5 µs, under either
+selection. Over 56 runs (C = 47 µF to 1 mF, dt = 0.25 to 2 µs, both selections) the held-diode
+warnings fall from 107 to 22 (from up to 645 mV to at most 6.8 mV). Still open: a cut whose
+left-limit row lies past the pair's crossing (pair sum up to 1.411 V against 2·V_th = 1.4 V, e.g.
+470 µF at dt = 0.6 µs): a location error the common-mode step does not touch, which now reads
+on both diodes of the pair instead of on one. Only runs with the split and a floating island
+bounded by diodes (no `b_extra_fn`, no device losses) change; the shift moves the island's node
+voltages uniformly (no branch voltage or current inside it changes). A bridge whose AC side
+floats (DC side grounded) is such a run: its stored event rows move by up to 1.69 mV at 1 µs,
+its grid samples do not. Runs without the split are unchanged.
 
 ### Fixed (numbers change under the restart rule): a current ramp ending late in a restart piece is cut there
 
