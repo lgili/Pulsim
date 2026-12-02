@@ -76,7 +76,7 @@ print(f"v_C(1τ) = {np.interp(1e-3, res_auto.times, res_auto.v('vc')):.3f} V"
 ```
 
 ```
-v_C(1τ) = 3.161 V  [dsed]
+v_C(1τ) = 3.161 V  [trbdf2]
 ```
 
 `res.engine_used` says which engine ran and `res.engine_route_reason`

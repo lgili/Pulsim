@@ -9,8 +9,7 @@ Short version:
   read with `res.v("node")`, `res.i("branch")`, `res.times`.
 - Pass `dt` for PWM-driven converters (fixed-step `pwl`), with every
   gate edge on the `dt` grid (3.2). Without `dt` the default
-  `engine='auto'` picks the exact engine for a piecewise-linear circuit,
-  the variable-step TR-BDF2 for Newton devices.
+  `engine='auto'` usually picks the variable-step TR-BDF2.
 - Never `.mean()` a waveform. Use `p.steady_state_stats`, `p.time_average`,
   `p.time_rms` or `np.trapezoid`; pulsed-current RMS: trap 14.
 - Switch bits come from `b.switch_index_of(name)`; mask size from
@@ -67,10 +66,10 @@ That union is pybind11's `float`, as in the stub.
 
 | engine | step | use it for |
 |---|---|---|
-| `'auto'` (default) | routes: `dt` given -> `pwl`; no `dt` -> the exact engine for a piecewise-linear circuit, TR-BDF2 for Newton devices | most runs |
+| `'auto'` (default) | `dt` -> `pwl`; else TR-BDF2 if the circuit qualifies | most runs |
 | `'pwl'` | fixed `dt` (required), trapezoidal, cached factorisation per switch state | PWM converters, bit-exact reruns |
 | `'trbdf2'` | variable, error-controlled; `dt` is a ceiling | accuracy on smooth or diode-commutated circuits |
-| `'exact'` (alias `'dsed'`) | event-driven; refuses Newton devices, a `b_extra_fn` (unless `allow_implicit_segments=True`), floating subnets (tie a star neutral, 1 MOhm) | cross-checks of PWL circuits |
+| `'exact'` (alias `'dsed'`) | event-driven, only when asked (`auto` never picks it); refuses Newton devices, a `b_extra_fn` (unless `allow_implicit_segments=True`), floating subnets (tie a star neutral, 1 MOhm) | cross-checks of PWL circuits |
 
 - `res.engine_used` says which engine ran; `res.engine_route_reason`
   says why `auto` routed to `pwl`.
@@ -102,7 +101,7 @@ print(f"v_C(tau) = {v_tau:.3f} V [{res.engine_used}], "
 ```
 
 ```text
-v_C(tau) = 3.161 V [dsed], exact 3.161 V
+v_C(tau) = 3.161 V [trbdf2], exact 3.161 V
 ```
 
 ### 3.2 Buck converter with a PWM `switch_fn`
@@ -184,7 +183,7 @@ print(f"{br.diode_names}; V_dc = {v_dc:.2f} V [{rect.engine_used}]")
 ```
 
 ```text
-['BR__D1', 'BR__D2', 'BR__D3', 'BR__D4']; V_dc = 92.83 V [dsed]
+['BR__D1', 'BR__D2', 'BR__D3', 'BR__D4']; V_dc = 92.83 V [trbdf2]
 ```
 
 It may warn of a step accepted above tolerance at an event; run the
@@ -421,8 +420,8 @@ p.time_average(t, y, t_from=None, t_to=None)
 p.time_rms(t, y, t_from=None, t_to=None)
 p.add_bridge_rectifier(builder, name, *, ac_a, ac_b, dc_pos, dc_neg, g_on=1000.0, g_off=1e-09, V_th=0.7, V_f=0.0, ...)
 p.add_three_phase_vsi(builder, name, *, vdc_pos, vdc_neg, out_a, out_b, out_c, R_on=0.001, R_off=1000000000.0, with_freewheel_diodes=True, V_f=0.7, R_d=0.05, V_th=0.0, ...)
-p.load_yaml_string(yaml_text, *, allow_native_code=None, switch_form='branch')
-p.load_yaml_file(path, *, allow_native_code=None, switch_form='branch')
+p.load_yaml_string(yaml_text, *, allow_native_code=None, switch_form='conductance')
+p.load_yaml_file(path, *, allow_native_code=None, switch_form='conductance')
 p.sweep(builder_factory, *, params, kpi_fn, parallel=False, n_workers=None, backend='auto', verbose=True, **simulate_kwargs)
 p.device_loss_summary(builder, result, *, switch_fn=None, core_loss_specs=None, diode_specs=None, switch_specs=None, conduction_specs=None, t_from=None, t_to=None)
 p.device_thermal_summary(builder, result, *, thermal_specs, T_ambient_C=25.0, switch_fn=None, ...)
@@ -578,8 +577,8 @@ for r in (fixed, var):
 ```
 
 ```text
-pwl    time-weighted 6.330 V, sample mean 6.3 V
-dsed   time-weighted 6.330 V, sample mean 6.0 V
+pwl    time-weighted 6.330 V, sample mean 6.329 V
+trbdf2 time-weighted 6.330 V, sample mean 4.607 V
 ```
 
 The engines agree; the sample mean on the variable grid does not.
@@ -633,7 +632,7 @@ pre-1.0; the `v2` sub-namespace of 0.10). Same names, new results:
 | `Circuit()` + device objects | `p.CircuitBuilder()` + `b.add_*` methods |
 | `Simulator(...).run_transient(...)` | `p.simulate(b, t_end, dt=None, ...)` |
 | `YamlParser(...).load(path)` | `p.load_yaml_file(path)` / `p.load_yaml_string(text)` |
-| `simulate` implied the fixed-step engine | `engine='auto'`: `dt` gives a fixed step; no `dt` gives the exact engine (piecewise-linear) or TR-BDF2 (Newton devices) |
+| `simulate` implied the fixed-step engine | `engine='auto'`: `dt` gives a fixed step; no `dt` usually gives TR-BDF2 |
 | `add_mosfet` was one switch bit | it is two (`<name>_body`); use `b.switch_index_of` |
 | an IGBT conducted in reverse | `b.add_igbt(..., V_ce0=0.9, reverse_blocking=True)` blocks it; unset it is the old two-way switch (FutureWarning). SCR: `b.add_thyristor` |
 | `add_three_phase_vsi` built six bare switches | it adds six freewheel diodes (`with_freewheel_diodes=True`) |
