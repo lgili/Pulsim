@@ -401,14 +401,14 @@ the new defaults is most likely to meet:
   <!-- src: CHANGELOG "Fixed: mode_selection='lcp' / 'auto' on engine='pwl' reverted a located diode crossing on its leftover", "Still open" -->
 - **Open on the release branch** (the split is on; each passes with the
   restart rule off, as on 2.x; pinned as non-strict expected failures):
-  a split-object run (`run_until` stopped at 7 controller periods) ends
-  5.07e-4 V away from the uninterrupted run (3.510740 V against 3.511247 V);
-  a bridge rectifier whose DC side floats holds one diode OFF 13.5 mV above
-  `V_th` on one sample (t = 24.437 ms); the conductance and branch forms of
-  the same bridge differ by 1.86e-4 V at t = 23.7 ms; the phase-shifted full
-  bridge with every gate off warns of a diode mask cycle on 200 of 201
-  steps while its waveforms equal the restart-off run to 2.4e-20 V.
-  <!-- src: test_control_graph_pwl_queue.py, test_diode_state_reconstruction.py, test_branch_form_switch.py, test_shipped_yaml_examples.py xfail reasons -->
+  the conductance and branch forms of the same bridge differ by 1.86e-4 V at
+  t = 23.7 ms; a bridge rectifier whose DC side floats reads its D2 / D4 peak
+  current 0.46 % below the DC-referenced bridge's at dt = 1 µs (464.5 A
+  against 466.7 A; 0.16 % at dt = 0.1 µs). Closed before the release: the
+  split-object run stopped at 7 controller periods (was 5.07e-4 V off), the
+  floating bridge's diode held OFF 13.5 mV above `V_th`, and the phase-shifted
+  full bridge's spurious mask-cycle warning with every gate off.
+  <!-- src: test_branch_form_switch.py, test_diode_state_reconstruction.py xfail reasons -->
 
 ## Cost
 

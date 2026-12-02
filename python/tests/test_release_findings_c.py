@@ -57,11 +57,10 @@ def _forward_biased_off(b, r):
     # F-2-3 (closed, merge 0261b7dc): BR__D1 was stored OFF forward-biased by 0.0299 V on
     # 1 sample (the start); raw max v_D over OFF samples now 6.5e-4 V (< the 1 mV law band)
     pytest.param(False, id="F-2-3"),
-    pytest.param(True, id="F-5-9", marks=pytest.mark.xfail(strict=True, reason=(
-        "release finding F-5-9: with event splitting (the release default) BR__D2 is stored OFF "
-        "forward-biased above V_th = 0.7 V by 3.95 mV on 1 sample (t = 14.4373 ms) and BR__D3 by "
-        "13.1 mV on 2 samples (24.4377, 44.4377 ms); no sample with "
-        "enable_substep_state_correction=False"))),
+    # F-5-9 (closed by the split's floating-island rows, integration-10 c3c4e1e4): under the
+    # split BR__D2 was stored OFF forward-biased by 3.95 mV on 1 sample (14.4373 ms) and BR__D3
+    # by 13.1 mV on 2 samples (24.4377, 44.4377 ms); now no sample
+    pytest.param(True, id="F-5-9"),
     # release: the fix's guards, on the configurations the two reasons name as clean
     pytest.param((False, dict(discontinuity_restart=False)), id="F-2-3-restart-less"),
     pytest.param((True, dict(enable_substep_state_correction=False)), id="F-5-9-unsplit"),

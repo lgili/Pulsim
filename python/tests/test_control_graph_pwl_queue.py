@@ -272,20 +272,15 @@ def _object_run(splits, origin, catch, closed, t_end=20 * T):
                                            (False, True)])
 @pytest.mark.parametrize("splits", [[7 * T], [7.3 * T], [7 * T, 13.3 * T]])
 def test_a_split_object_run_ticks_the_graph_as_one_run(origin, catch, closed,
-                                                       splits, request):
+                                                       splits):
     """Simulation.run_until continuations keep a graph group's grid (an
     origin NaN = the first call's t0) and take the graph's own next index:
     the registered k0 / catch_up serve the first call only. Before, a NaN
     origin restarted the grid at each split (21 ticks, at 7.3T, 8.3T, ..)
-    and catch_up re-fired every instant from k0 at each split (27 / 41)."""
-    if 7 * T in splits and not closed:
-        request.applymarker(pytest.mark.xfail(strict=False, reason=(
-            "OPEN (found 2026-12-02 on the release branch, decided defaults): with the "
-            "split on (the release default) a run_until split AT a tick / PWM-edge instant "
-            "(7T) ends at V(out) 3.510740 V against 3.511247 V for the uninterrupted run "
-            "(5.07e-4 V); with the restart rule alone, or both off, the two agree exactly. "
-            "Passed on main (split off); RunOptions.enable_substep_state_correction=False "
-            "makes this test pass.")))
+    and catch_up re-fired every instant from k0 at each split (27 / 41).
+    Under the split (release default) a stop at 7T, an ulp above the grid point,
+    read 3.510740 V against 3.511247 V until the cursor took the snapshot time
+    (integration-10, test_simulation_object.py::test_split_run_until_off_grid_*)."""
     full_t, full_x = _object_run([], origin, catch, closed)
     t, x = _object_run(splits, origin, catch, closed)
     assert len(full_t) == len(t) == 20 + closed  # closed: the one at t_end

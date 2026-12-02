@@ -654,12 +654,12 @@ def test_v_th_zero_chatter_is_not_conduction_or_recovery():
 # ---------------------------------------------------------------------
 
 @pytest.mark.xfail(strict=False, reason=(
-    "OPEN (release finding F-5-9, re-measured 2026-12-02 under the decided defaults): on the "
-    "floating-DC bridge, pwl dt = 1 us, the split holds BR__D1 OFF while forward-biased 13.5 mV "
-    "above V_th on 1 sample (t = 24.437 ms; missed commutation, RuntimeWarning). Quiet with "
-    "enable_substep_state_correction=False or discontinuity_restart=False (main: passed); "
-    "mode_selection='auto' misses 3 samples. strict=False: which step misses it is decided "
-    "at round-off."))
+    "OPEN (re-measured 2026-12-02 evening, release defaults): the held-OFF warning is gone "
+    "(floating-island rows, integration-10 c3c4e1e4: 0 warnings), but the floating-DC bridge's "
+    "BR__D2/D4 i_peak reads 464.515 A against the DC-referenced bridge's 466.668 A (-0.46 %, "
+    "bound 0.1 %; D1/D3 agree, 466.677). dt = 1e-7: 465.934 vs 466.667 (-0.16 %). With the "
+    "restart rule off both bridges read 344.878 A (main: passed). strict=False: the located "
+    "event that sets the peak sample is decided at round-off."))
 def test_bridge_with_floating_dc_side_resolves_through_ground():
     """AC side grounded, DC side floating: D3/D4 meet the source only
     at ground. The KCL inference first needed a ground balance here
