@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: a floating bridge's lone diode turn-on is located inside the step
+
+With `discontinuity_restart=True` and the split (`enable_substep_state_correction=True`)
+on the fixed engine, a floating diode bridge (its AC side an island bounded only by OFF
+diodes) whose event iteration turned ON one diode of a pair alone (D1 without D3) placed
+that turn-on on the diode's own voltage, a round-off of the island's common mode: the event
+collapsed onto the step start and the pair turned on one step late. It is now located on
+the pair's summed voltage (v_ab − v_p), as a pair turning on together already was, and the
+island's common mode at the cut is set from its OFF diodes' leakage KCL. On a 325 V / 50 Hz
+bridge into 470 µF ‖ 1 kΩ the D1 / D3 turn-on windows' charge residual moves from
+−1.4629e-8 C to −7.40e-10 C at dt 1.25e-7 and from −6.93e-9 C to −1.01e-10 C at dt 6.25e-8,
+equal to the D2 / D4 windows'. This applies only to a circuit with exactly one such floating
+island and no `b_extra_fn` or device losses; two floating bridges on one bus keep the earlier
+behaviour (see `docs/known-limitations.md`). Runs without the split are unchanged.
+
 ### Fixed: a floating capacitor island's stored sample after a very short split piece
 
 With `discontinuity_restart=True` and the split (`enable_substep_state_correction=True`),
