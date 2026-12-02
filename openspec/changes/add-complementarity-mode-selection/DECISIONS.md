@@ -1821,3 +1821,49 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   recorded current off by about g_hold·α, 2 µA on the test island; not measured); a branch
   not registered in the device pool (raw C++ graphs) counts as a tie; no C++ zero-allocation
   test reaches this path; the stale-resistor return has no test.
+
+## A lone turn-on on a floating island (2026-12-02, fix/core-island-lone-flipper)
+
+- **Diagnosis** (floating 325 V / 50 Hz bridge, 470 µF ‖ 1 kΩ, `pwl` + restart + split,
+  `mode_selection='auto'`, dt 1.25e-7; instrumented `locate_islands`). On 3812daf1 the two
+  D1 / D3 turn-on steps (a = 0.024366875 and 0.044366875 s) are bit-identical: the first
+  solve decides D1 ON alone (bits 1000), so the island grouping (≥ 2 flippers) does not
+  apply; D1's own OFF voltage reads −9.77e-4 V at x_prev and +7.07e-4 V on a trial solve at
+  t → a (the trials carry a 3.37 mV common-mode offset, vD1 − vD3 = v_a + v_b − v_p, which
+  the step-end solves do not: it is the round-off of the island's common mode, ~eps·325 V
+  through Rs = 1 mΩ against g_off); Illinois ran 8 trials and collapsed onto a (t_new = a), so
+  the pair turned on a step late (−1.4629e-8 C per window against −7.40e-10 C for D2 / D4).
+  The pair's sum (crossing signals of D1 + D3 = v_ab − v_p) read on the same trials is
+  −1.955e-3 V at a, −1.102e-3 V at 0.327 h, +6.51e-4 V at b: linear, root at 0.750 h, in the
+  mode the trials use, in both windows.
+- **Why the earlier attempt fixed one window only**: once window 243 moved, the trajectory into
+  443 differed at round-off and its first solve decided **D3** ON alone (bits 0010). D3's own
+  signal at the first solve is −1.359e-3 V, so it had no own crossing (`cross_scratch` = b +
+  h), `flips()` was false and the attempt (which started from a flipper with a crossing) never
+  ran; D1's own chord placed the event at 0.327 h and the step ended with D1 OFF at +0.65 mV.
+  Which diode the first solve picks is round-off: the fix must not depend on it.
+- **Why the attempt warned**: its cut's pre-event solve (stored as the left-limit row) carried
+  the trial's common-mode offset: vD1 = +1.6846e-3 V, vD3 = −1.6846e-3 V (sum 0), past the
+  post-run check's 1 mV band. Not a decision problem: the settle and the cut were right.
+- **Fix** (`locate_islands`, `lone_island_kcl`): a decided OFF→ON diode alone on its floating
+  island (no other decided flip there; with or without its own crossing) is located on its sum
+  with an OFF, undecided partner on the same island whose forward current re-enters it, the
+  partner whose summed chord crosses earliest (q(x_prev) < 0 < q(x_first)); the partner keeps
+  its decided bit (the next piece turned it ON in every window measured). At the cut, when that
+  diode flips there, its island's common mode is set by one exact step of the OFF diodes'
+  leakage KCL (α = −Σ±g_off·v / Σ g_off; the OFF laws are linear and no branch inside the island
+  sees a uniform shift): the cut row then reads vD1 = 0, vD3 = −4.7e-15 V. Without that step
+  (measured) the test warns at both windows.
+- **Numbers** (residual per 0.1 ms window, D1 / D3 windows 243 / 443 against D2 / D4 143 / 343):
+  dt 2.5e-7: −5.3847e-9 everywhere, before and after (the base already located it there);
+  dt 1.25e-7: −1.4629e-8 / −1.4629e-8 → −7.4015e-10 / −7.4015e-10 (D2 / D4 −7.4014e-10);
+  dt 6.25e-8: −6.9264e-9 / −6.9264e-9 → −1.0110e-10 / −1.0110e-10 (D2 / D4 −1.0110e-10). The cut
+  lands at a + 0.7500 h in both windows, as the D2 / D4 one. No post-run warning.
+- **Scope**: the code runs inside `split_step` only (the split), and only when the decided mode
+  turns on a diode on a floating island (a node set with no path to ground but through OFF
+  diodes): a circuit without such an island never sets `lone_j`, and the correction runs only
+  at a cut where that diode flips. Test:
+  `test_split_locates_a_lone_turn_on_on_a_floating_bridge_on_the_pair_sum` (dt 1.25e-7 and
+  6.25e-8, bound derived from the locator's band; fails on 3812daf1). Not done: an island with
+  two lone turn-ons in one step keeps the last one's correction only; a non-diode coupling into
+  the island (a controlled source sensing it) is not checked by the KCL step.

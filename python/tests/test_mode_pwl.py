@@ -306,3 +306,60 @@ def test_lcp_with_frozen_modes_is_refused():
     with pytest.raises(p.UnsupportedError) as e:
         _sim(b, 4 * T, T / 200, fn, mode_selection="lcp", max_event_iterations=0)
     assert e.value.engine == "pwl" and e.value.feature == "mode_selection"
+
+
+def _floating_bridge_c():
+    """A floating 325 V / 50 Hz bridge into 470 uF || 1 kOhm: the AC side {s, a, b} is an island
+    bounded by the four OFF diodes between conduction windows."""
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("Vac", "s", "b", v_dc=0.0, v_amplitude=325.0, frequency=50.0, phase=0.0)
+    b.add_resistor("Rs", "s", "a", 1e-3)
+    p.topology.add_bridge_rectifier(b, "BR", ac_a="a", ac_b="b", dc_pos="p", dc_neg="gnd", V_th=0.0)
+    b.add_capacitor("C", "p", "gnd", 470e-6)
+    b.add_resistor("RL", "p", "gnd", 1000.0)
+    return b
+
+
+@pytest.mark.parametrize("dt", [1.25e-7, 6.25e-8])
+def test_split_locates_a_lone_turn_on_on_a_floating_bridge_on_the_pair_sum(dt):
+    """The split's first solve decides ONE of D1 / D3 ON (which one is the round-off of the
+    island's common mode, ±1.7 mV at 325 V through Rs = 1 mOhm against g_off); its own voltage
+    carries that round-off and its chord collapsed onto the step start, so the pair turned on one
+    step late. locate_islands now refines it on the pair's sum (v_ab - v_p, the circuit's), as it
+    does for the D2 / D4 pair that the first solve decides together.
+
+    The half-wave symmetry makes each D1 / D3 window the mirror of the D2 / D4 window 10 ms
+    before it, so their charge residuals (in - C dv - load, per 0.1 ms window) agree up to the
+    locator's band. Each located turn-on is within 2 snap of its crossing (the chord's root
+    within snap of the last trial, that root within snap of the crossing), so the two cuts differ
+    by delta <= 4 snap = 4e-6 dt. A residual is a sum over the restart's pieces of (piece/2) x
+    (the change of the current over it); moving the cut by delta moves each by at most
+    delta * (dt * max|di/dt| + max|i|) (the slope over whole steps). Bound: that, doubled (CI
+    rule: two resolutions): 1.0e-11 C (dt 1.25e-7), 5.0e-12 C (6.25e-8). Measured on 3812daf1:
+    |diff| = 1.39e-8 C and 6.83e-9 C, > 1000 x the bound; with the fix <= 4e-15 C. A held-OFF row
+    (an earlier attempt's cut left D1 at +1.68 mV in its pre-event solve) warns."""
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        r = p.simulate(_floating_bridge_c(), 0.06, engine="pwl", mode_selection="auto", dt=dt, **SPLIT)
+        v = p.with_event_limits(r)
+        t = np.asarray(v.times)
+        i1, i2 = np.asarray(v.i("BR__D1")), np.asarray(v.i("BR__D2"))
+        vp = np.asarray(v.v("p"))
+    assert not [x for x in w if "held the diode" in str(x.message)]
+    i_in = i1 + i2
+    dq = 0.5 * (i_in[1:] + i_in[:-1]) * np.diff(t) - (
+        0.5 * (vp[1:] + vp[:-1]) / 1000.0 * np.diff(t) + 470e-6 * np.diff(vp))
+    win = np.floor(t[:-1] / 1e-4).astype(int)
+    q = np.bincount(win, weights=dq)
+    pk = float(np.abs(i_in).max())
+    off = np.abs(i_in) <= 1e-7 * pk
+    starts = sorted({int(k) for k in win[off[:-1] & ~off[1:]]} - {0})
+    pair13 = [k for k in starts if i1[1:][win == k].max() > 1e-3 * pk]
+    pair24 = [k for k in starts if i2[1:][win == k].max() > 1e-3 * pk]
+    assert len(pair13) == 2 and len(pair24) == 3
+    delta = 4 * 1e-6 * dt
+    for k in pair13:
+        m = (win == k) | (win == k - 100)
+        full = m & (np.diff(t) >= 0.5 * dt)   # the slope over whole steps (a cut's rows share t)
+        sens = dt * float(np.max(np.abs(np.diff(i_in)[full]) / np.diff(t)[full])) + float(np.abs(i_in[1:][m]).max())
+        assert abs(q[k] - q[k - 100]) <= 2 * delta * sens, (k, q[k], q[k - 100])
