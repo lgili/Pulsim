@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import functools
 import sys
+import tempfile
 import warnings
 from pathlib import Path
 
@@ -79,9 +80,16 @@ CASES = {
                                       [("SH", "V(gate)", "V(vcc,sw)")], 1e-6, 1.0),
 }
 ENGINES = {"pwl": "runner default", "trbdf2": "runner variable",
-           "pwl_restart": dict(engine="pwl", discontinuity_restart=True), "dsed": dict(engine="dsed")}
-V_TOL = {"dsed": 1e-9, "trbdf2": 1e-4, "pwl_restart": 1e-3}
-E_TOL = {"dsed": 3e-5, "trbdf2": 1e-3, "pwl_restart": 1e-2, "pwl": 1e-2}
+           "pwl_restart": dict(engine="pwl", discontinuity_restart=True), "dsed": dict(engine="dsed"),
+           # the next release's runner default (restart rule + event split), read back from the
+           # CSV the runner writes (br.write_trace_csv): before it wrote the bare grid rows, and the
+           # trapezoid held each turn-on's pre-collapse row over the next step (PSFB S3 +67 %, LLC
+           # S_hi +6.0 % of the truth's trapezoid)
+           "pwl_release": dict(engine="pwl", discontinuity_restart=True,
+                               enable_substep_state_correction=True, control_tick="state",
+                               device_path="interface")}
+V_TOL = {"dsed": 1e-9, "trbdf2": 1e-4, "pwl_restart": 1e-3, "pwl_release": 1e-3}
+E_TOL = {"dsed": 3e-5, "trbdf2": 1e-3, "pwl_restart": 1e-2, "pwl_release": 1e-2, "pwl": 1e-2}
 TRAP9 = ("known: trap 9 -- the plain fixed engine books each commutation one step early and rings on "
          "the switch node; measured: {}")
 KNOWN_PWL = {   # (ZVS / turn-on voltage, switching energy): the first assertion each fails
@@ -136,8 +144,15 @@ def _engine_trace(case, engine):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = v1_reader.load(path).run(kw.pop("engine"), **kw)
-        # a reinit record's collapse at t_e+, as the engine ran the step (not a line from x(t_e+))
-        r = rv.with_right_limits(rv.with_inner_events(r), collapse=True)
+    if engine == "pwl_release":   # the runner's own CSV
+        cols = [c for s, g, v in sws for c in (g, v, f"I({s})")]
+        with tempfile.TemporaryDirectory() as d:
+            br.write_trace_csv(r, cols, Path(d) / "pulsim.csv")
+            t, s_ = br.load_csv_series(Path(d) / "pulsim.csv")
+        col = lambda c: np.asarray(s_[c][1:], dtype=float)  # noqa: E731
+        return np.asarray(t[1:], dtype=float), {s: (col(g) > 0.5, col(v), col(f"I({s})")) for s, g, v in sws}
+    # a reinit record's collapse at t_e+, as the engine ran the step (not a line from x(t_e+))
+    r = rv.with_right_limits(rv.with_inner_events(r), collapse=True)
     obs = lambda c: np.asarray(v1_reader.observable(r, c), dtype=float)[1:]  # noqa: E731
     return (np.asarray(r.times, dtype=float)[1:],
             {s: (obs(g) > 0.5, obs(v), obs(f"I({s})")) for s, g, v in sws})

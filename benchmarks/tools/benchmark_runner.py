@@ -244,6 +244,19 @@ def run_pulsim(
     for c in case.observables + [case.validation.get("observable")] + wanted:
         if isinstance(c, str) and c and c not in cols:
             cols.append(c)
+    write_trace_csv(res, cols, output_path)
+    return PulsimRunResult(runtime_s=runtime, steps=len(res.times), mode=engine, telemetry={})
+
+
+def write_trace_csv(res: Any, cols: List[str], output_path: Path) -> None:
+    """``time`` plus ``cols`` of ``res`` as the engine took the run: under the
+    fixed engine's restart rule the rows the result keeps beside its samples
+    (events inside a step, each jump's right limit, a record's collapse) are
+    written as rows one ulp after their sample; a result without them is
+    written sample for sample, as before."""
+    from pulsim._result_views import with_inner_events, with_right_limits
+
+    res = with_right_limits(with_inner_events(res), collapse=True)
     data = [v1_reader.observable(res, c) for c in cols]
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with open(output_path, "w", newline="", encoding="utf-8") as handle:
@@ -251,7 +264,6 @@ def run_pulsim(
         w.writerow(["time"] + cols)
         for k, t in enumerate(res.times):
             w.writerow([repr(float(t))] + [repr(float(d[k])) for d in data])
-    return PulsimRunResult(runtime_s=runtime, steps=len(res.times), mode=engine, telemetry={})
 
 
 def resolve_baseline_path(path: Path) -> Path:

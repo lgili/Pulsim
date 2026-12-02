@@ -281,7 +281,8 @@ def with_right_limits(result, collapse: bool = False):
     sides: after every sample in ``result.right_limit_index`` a sample
     at the next representable time, ``nextafter(t[k], +inf)``, holding
     the right limit (state and switch row). The original result is
-    returned unchanged when it carries no right limits (pwl, trbdf2).
+    returned unchanged when it carries no right limits (pwl without the
+    restart rule; trbdf2 except at a gate edge on a Newton circuit).
 
     Why: a stored sample at an event is the LEFT limit, so linear
     interpolation spread every jump as a ramp over the following step.
