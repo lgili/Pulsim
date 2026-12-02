@@ -553,3 +553,57 @@ def test_conformance_matrix_through_the_object_equals_simulate(engine):
         else:
             assert np.array_equal(a[0], o[0]), kind
             assert np.array_equal(a[1], o[1]), kind
+
+
+def _pwl_buck(closed, t_end, T, DT, cut_times=()):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 10.0)
+    b.add_switch("SH", "vin", "sw", 100.0, 1e-6)
+    b.add_diode("D", "gnd", "sw", 100.0, 1e-6)
+    b.add_inductor("L1", "sw", "out", 10e-6)
+    b.add_capacitor("C1", "out", "gnd", 100e-6)
+    b.add_resistor("R", "out", "gnd", 10.0)
+    o = p.RunOptions(t_end, DT, "pwl")
+    o.discontinuity_restart = True
+    o.enable_substep_state_correction = True
+    sim = p.Simulation(b.build(), o, True)
+    if closed:
+        pi = p.PIController(Kp=0.05, Ki=200.0, output_min=0.0, output_max=1.0)
+        lp = p.bind_pi_to_switch(b, pi=pi, measured="out", setpoint=5.0, switch="SH",
+                                 freq=1.0 / T)
+        sim.set_switch_fn(lp.switch_fn)
+        cxx = lp.step_observer._cxx_chain
+        cxx.set_solver_dt(DT)
+        cxx.set_horizon(t_end)
+        sim.set_step_observer(lp.step_observer)
+        sim.add_graph_tick(cxx, 1, T, float("nan"), 2 ** 64 - 1, False, False)
+    else:
+        sim.set_switch_fn(p.make_pwm_switch_fn(1 / T, 0.37, b.switch_index_of("SH"),
+                                               b.graph.num_switches, 0.0))
+    return sim
+
+
+@pytest.mark.parametrize("closed", [True, False], ids=["closed_loop", "open_loop"])
+@pytest.mark.parametrize("stop", [7.0, 6.95, 7.05, 7.1, 3.0, 7.35, 0.05],
+                         ids=["edge", "step_before", "step_after", "two_after", "3T",
+                              "mid_on", "first_step"])
+def test_split_run_until_off_grid_by_a_rounding_is_the_uninterrupted_run(closed, stop):
+    """run_until(7 * T) with T = 1e-5, dt = 5e-7: 7 * T is an ulp above the grid point the
+    fixed engine stops on (140 * dt). The continuation restarted the grid from 7 * T, an ulp
+    off, and with the restart rule + split the edge at the stop instant was taken on the other
+    side: -5.07e-4 V (closed loop), 6e-14 V (open loop). It now continues from the point
+    reached, as restore() does: the same rows, bit for bit."""
+    T, DT, t_end = 1e-5, 5e-7, 20e-5
+    whole = _pwl_buck(closed, t_end, T, DT)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        full = whole.run()
+        cut = _pwl_buck(closed, t_end, T, DT)
+        first = cut.run_until(stop * T)
+        with pytest.raises(p.OptionsError):   # the same instant again: nothing to run
+            cut.run_until(stop * T)
+        rest = cut.run_until(t_end)
+    xs = np.vstack([np.asarray(first.states), np.asarray(rest.states)[1:]])
+    ts = np.concatenate([np.asarray(first.times), np.asarray(rest.times)[1:]])
+    assert np.array_equal(ts, np.asarray(full.times))
+    assert np.array_equal(xs, np.asarray(full.states))

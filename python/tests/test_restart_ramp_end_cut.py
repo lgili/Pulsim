@@ -30,29 +30,31 @@ DT, TE, TB = 0.5e-6, 10.25e-6, 10.5e-6
 IPK = VIN * 0.25e-6 / L
 
 
-def _run(v0, k, diode=True):
+def _run(v0, k, diode=True, dt=DT, sign=1):
+    """sign = -1: the mirror cell (-12 V, the diode reversed, v0 < 0: the current ramps
+    up from -i_pk to rest)."""
     b = p.CircuitBuilder()
-    b.add_voltage_source("Vin", "vin", "gnd", VIN)
+    b.add_voltage_source("Vin", "vin", "gnd", sign * VIN)
     b.add_inductor("L", "vin", "sw", L)
     b.add_switch("S", "sw", "gnd", 50.0, 1e-7)
     if diode:
-        b.add_shockley_diode("D", "sw", "out", I_S=IS, n=N)
-    b.add_capacitor("C", "out", "gnd", C, v0)
+        b.add_shockley_diode("D", *(("sw", "out") if sign > 0 else ("out", "sw")), I_S=IS, n=N)
+    b.add_capacitor("C", "out", "gnd", C, sign * v0)
     b.add_resistor("R", "out", "gnd", R)
     fn = p.make_pwm_switch_fn(100e3, 0.025, b.switch_index_of("S"), b.graph.num_switches)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return p.simulate(b, 11e-6, engine="pwl", dt=DT / k, switch_fn=fn,
+        return p.simulate(b, 10e-6 + 2 * dt, engine="pwl", dt=dt / k, switch_fn=fn,
                           discontinuity_restart=True, enable_substep_state_correction=True)
 
 
-def _edge(r):
+def _edge(r, tb=TB, sign=1):
     t = np.asarray(r.times)
-    v = np.asarray(r.v("out"))
-    m = (t >= TE - 0.25e-6 - 1e-13) & (t <= TB + 1e-13)
-    q = C * (v[m][-1] - v[m][0]) + np.trapezoid(v[m], t[m]) / R   # into C || R over [10, 10.5]
-    cs = [rec for rec in r.reinit_records if rec.kind == "cut_set" and TE - 0.3e-6 < rec.t < TB]
-    return q, float(np.interp(TB, t, v)), cs
+    v = sign * np.asarray(r.v("out"))
+    m = (t >= TE - 0.25e-6 - 1e-13) & (t <= tb + 1e-13)
+    q = C * (v[m][-1] - v[m][0]) + np.trapezoid(v[m], t[m]) / R   # into C || R over [10, tb]
+    cs = [rec for rec in r.reinit_records if rec.kind == "cut_set" and TE - 0.3e-6 < rec.t < tb]
+    return q, float(np.interp(tb, t, v)), cs
 
 
 def _bound(v0):
@@ -73,14 +75,34 @@ def test_a_ramp_ending_at_0p3_h_is_cut_not_dropped():
     assert abs(vb - vb_f) <= bq / C
 
 
-@pytest.mark.xfail(strict=True, reason="a ramp ending at 0.72 h is outside the jump test's window: "
-                   "SDIRK integrates across the kink, +17 % charge (docs/known-limitations.md)")
-def test_a_ramp_ending_at_0p7_h_is_integrated_within_the_bound():
-    v0 = 28.4
-    q, _, cs = _edge(_run(v0, 1))
-    q_f, _, _ = _edge(_run(v0, 200))
-    assert not cs
-    assert abs(q - q_f) <= _bound(v0)[0]
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize("dt", [0.5e-6, 1e-6, 2e-6])
+@pytest.mark.parametrize("f", [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.86, 0.9, 0.95])
+def test_a_ramp_ending_anywhere_in_the_piece_is_within_the_bound(f, dt, sign):
+    """The ramp ends at theta = f*h of the restart piece h = dt - 0.25 us (the gate edge at
+    10.25 us splits the step [10, 10 + dt]). The probe's jump test reads theta < 1.185*gamma*h
+    (0.35 h); a later end up to 3*gamma*h (0.88 h) is read from the probe's stages and cut
+    there; one after 0.88 h is integrated across. Before the late read the base was outside
+    the bound from 0.36 h to 0.80 h (+17 % charge at 0.70 h, -24 % at 0.36 h; 2.8 bounds at
+    0.5 h). A cut that lands short of theta leaves the rest of the current to piece B's
+    probe, an impulse of at most 1/2*L*i_r^2, i_r the curvature's share of i_pk (the bound's
+    own factor): a cut missed altogether books 1/2*L*i_pk^2. The bound grows with theta/|v_L|:
+    at h = 0.75 and 1.75 us the base's +20 % stays inside it, so there the cut count is the
+    check; it is not decided at round-off (the probe's rest test reads |D3| <= 3e-5 of the
+    move against its 1e-2, the kink test 4.3 times its threshold or more up to 0.8 h)."""
+    h = dt - 0.25e-6
+    v0 = VIN - 0.7 + IPK * L / (f * h)
+    tb = 10e-6 + dt
+    r = _run(v0, 1, dt=dt, sign=sign)
+    q, _, cs = _edge(r, tb, sign)
+    q_f, _, _ = _edge(_run(v0, 200, dt=dt, sign=sign), tb, sign)
+    bq, theta = _bound(v0)
+    assert abs(theta - f * h) < 1e-3 * h
+    assert abs(q - q_f) <= bq
+    i_r = 2 * (N * 0.02585 * math.log(IPK / IS) / (v0 + 0.7 - VIN)) * IPK
+    assert all(rec.dW <= 0.5 * L * i_r**2 for rec in cs)
+    if 0.4 <= f <= 0.8:   # the late window this read closes: cut (2 = both periods' edges)
+        assert r.counters["n_restart_cuts"] == 2
 
 
 def test_a_ramp_shorter_than_gamma2_h_stays_an_impulse():

@@ -313,3 +313,21 @@ def test_branch_form_reproduces_the_conductance_bridge_without_the_split():
     vc = np.asarray(rc.v(pn)) - np.asarray(rc.v(nn))
     vb = np.asarray(rb.v(pn)) - np.asarray(rb.v(nn))
     assert np.max(np.abs(vb - vc)) <= 1e-10 * max(1.0, np.max(np.abs(vc)))
+
+
+@pytest.mark.xfail(strict=False, reason=(
+    "open (RELEASE_OPEN_DEFECTS (a)): under the restart rule + split the D1/D4 pair's "
+    "turn-on is located on whichever diode's own chord crosses first; D4 reads the DC "
+    "island's potential, held by Rg = 1 MOhm against C/h and resolved only to ~2e-6 V of "
+    "a 2.6e-4 V swing per step, so round-off picks D1 in one form and D4 in the other "
+    "(cuts 9.8e-8 s apart, the bus 1.86e-4 V apart at 23.7 ms, inside the 2.2e-3 V "
+    "integration error of either form)"))
+def test_branch_form_reproduces_the_conductance_bridge_under_the_split():
+    rule_split = dict(discontinuity_restart=True, enable_substep_state_correction=True,
+                      control_tick="state", device_path="interface")
+    bc, kw, (pn, nn) = _bridge(False)
+    bb, _, _ = _bridge(True)
+    rc, rb = _sim(bc, **kw, **rule_split), _sim(bb, **kw, **rule_split)
+    vc = np.asarray(rc.v(pn)) - np.asarray(rc.v(nn))
+    vb = np.asarray(rb.v(pn)) - np.asarray(rb.v(nn))
+    assert np.max(np.abs(vb - vc)) <= 1e-10 * np.max(np.abs(vc))

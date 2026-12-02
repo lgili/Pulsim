@@ -73,6 +73,83 @@ than without the split (1191 → 1172, 336 → 283); the three-phase rectifier
 makes more (1576 → 1766: its 63 restart sub-steps reuse the cached factor),
 and fewer commutations on the grid. Reducing the locator trials per located event
 is open work. With `enable_substep_state_correction=False` nothing changes.
+### Fixed (numbers change under the split): a floating island's common mode on the split's stored pre-event rows
+
+With `discontinuity_restart=True, enable_substep_state_correction=True` on `engine='pwl'`, a
+bridge whose DC side floats (AC side grounded, 470 µF ‖ 1 kΩ, V_th = 0.7 V) stored a diode OFF
+above its threshold: `device_loss_summary` warned "held the diode … OFF while forward-biased"
+on 1–3 samples at dt = 1 µs and 0.5 µs, by up to 13.5 mV (settle) and 7.9 mV
+(`mode_selection='auto'`). The island {p, n} is bounded by OFF diodes only, so its common mode
+is set by their 1e-9 S leakage against the capacitor's C/h stamp, i.e. by the solve's round-off
+(a median 30 mV at dt = 1 µs). Two split paths stored that raw solve: a crossing kept at the step
+end (the D1 + D3 pair read 1.383 V, below 2·V_th, but D1 alone 0.7135 V) and a cut's first piece,
+stored as the event's left-limit row. Both rows now take the island's OFF-diode KCL (one exact
+step, the same correction a lone turn-on's cut already took): D1 reads 0.6915 V there, and no
+diode of this circuit is stored outside the check's band at dt = 1 µs or 0.5 µs, under either
+selection. Over 56 runs (C = 47 µF to 1 mF, dt = 0.25 to 2 µs, both selections) the held-diode
+warnings fall from 107 to 22 (from up to 645 mV to at most 6.8 mV). Still open: a cut whose
+left-limit row lies past the pair's crossing (pair sum up to 1.411 V against 2·V_th = 1.4 V, e.g.
+470 µF at dt = 0.6 µs): a location error the common-mode step does not touch, which now reads
+on both diodes of the pair instead of on one. Only runs with the split and a floating island
+bounded by diodes (no `b_extra_fn`, no device losses) change; the shift moves the island's node
+voltages uniformly (no branch voltage or current inside it changes). A bridge whose AC side
+floats (DC side grounded) is such a run: its stored event rows move by up to 1.69 mV at 1 µs,
+its grid samples do not. Runs without the split are unchanged.
+
+### Fixed (numbers change under the restart rule): a current ramp ending late in a restart piece is cut there
+
+With `discontinuity_restart=True, enable_substep_state_correction=True` on `engine='pwl'`, a state
+that ramps to rest inside a restart piece (a freewheel diode's current reaching zero after a gate
+turn-off) between 1.185·γh and 3γh ≈ 0.88·h of the piece h (γ = 1 − 1/√2) was integrated across
+by SDIRK: the restart probe's jump test does not fire there, so the ramp-end cut (until now only
+for ends before 1.185·γh) was never armed. On a boost cell (12 V, 50 µH, 60 mA freewheel, h =
+0.25 µs) the charge delivered over the edge step read −24 % at 0.36·h, +18 % at 0.5·h, +17 % at
+0.70·h, +11 % at 0.80·h against a 200× refined run; it now reads within 0.5 % across that window
+(both current directions, h = 0.25 and 0.75 µs). The probe's three stages read the ramp (at rest
+by the third, or a kink in the third), and one more probe stage, solved only on those shapes,
+confirms the rest before the piece is cut at the ramp's end. The same read runs when the jump
+test fired on another state and found no ramp end of its own: at h = 1.5 µs the output
+capacitor the ramp feeds (its rate reverses at θ ≈ 2γh) passed the jump test by 0.4 % and the
+step booked a `capacitor_loop` impulse of the whole ½·L·i² (−50 % charge at 0.58·h); it is now
+cut (+0.3 %). A ramp ending after 0.88·h is still integrated across (+6.5 % of its charge at
+0.88·h, +2.1 % at 0.95·h). The rule alone (split off) and runs without the rule are
+unchanged. Two reference circuits move with the split (every other `pwl+split` cell is
+identical; `ll13_active_clamp_forward` only counts the extra probe stage's factorizations), both
+closer to a dt/20 run of themselves (L1 error over the run):
+- `ll15_boost_closed_loop`: 563 restart cuts (was 476; impulse records unchanged, 413); from
+  4.5655 ms on V(vout) moves by up to 2.2e-4 V, I(L) by 4.2e-6 A, a V(sw) sample by up to 42 V
+  at an edge; V(sw) 1.33e-2 → 1.20e-2, V(vout) 2.34e-6 → 2.27e-6.
+- `ll14_buck_closed_loop`: 148 restart cuts (was 27), 18 impulse records (was 7: the short
+  residues of cut pieces; total `dW` 1.408e-8 → 1.411e-8 J); a V(sw) sample moves by up to
+  31 V at an edge (12 µs); V(sw) 1.39e-2 → 1.30e-2, V(vout) 5.72e-6 → 4.61e-6, I(L1)
+  8.25e-6 → 7.36e-6.
+
+### Fixed: `Simulation.run_until(t)` with `t` a rounding off the fixed-step grid
+
+On `engine='pwl'` a run stops on its grid (the last point at or below `t`, padded by 1e-9·dt),
+but `Simulation` recorded `t` itself as the next call's start: `run_until(7 * T)` with
+T = 1e-5 s and dt = 5e-7 s stops at 140·dt = 7e-05 s, one ulp below 7 * T, and the next call
+restarted the grid from 7 * T. With `discontinuity_restart=True` and the split, the gate edge
+at the stop instant was then taken on the other side: a closed PI buck ended 5.07e-4 V off the
+uninterrupted run at 20 T (−2.7e-3 V stopping at 3 * T; an open-loop PWM moved by 6e-14 V). A
+`t` within 1e-9·dt of the point reached now continues from that point, as `restore()` does,
+and the split run equals the uninterrupted one bit for bit. A `t` between grid points (more
+than 1e-9·dt off) behaves as before. A `run_until(t)` or a `simulate(..., resume_from=)` whose
+target is within that window of the point the run already stands on is refused like an equal
+one (`OptionsError`, saying so); it reached the engine before.
+
+### Fixed: no mask-cycle warning for diodes sitting at exactly zero under the restart rule
+
+With `discontinuity_restart=True` on `engine='pwl'`, an idle diode rectifier at exactly 0 V
+(the phase-shifted full bridge example with every gate off) cycled ON (v = V_on = 0) and OFF
+(i = 0) in every settle and raised "diode event iteration failed to settle on 200 of 201 steps
+(... mask cycle)", with waveforms equal to the rule-off run to 2.4e-20 V. A settle cycle whose
+every flip was decided on an exact zero of the diode's law is now handled as before (the bits
+of the last solve kept) but is no longer recorded in `result.event_iteration_breaches`, warned,
+or raised under `strict_event_iterations=True`. Waveforms do not change. Cycles on nonzero
+signals stay reported (the floating V_f = 0 bridge: 55 / 60 cycle breaches → 35 / 45, rule /
+rule + split, the rest exact-zero ties). The guard's own counters
+(`diagnostics["mode_guard"]["mask_cycles"]`, `settle_caps`) still count every cycle.
 
 ### Changed: fixed-step control-graph ticks come from the run's event queue
 

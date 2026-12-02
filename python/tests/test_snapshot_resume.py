@@ -127,5 +127,10 @@ def test_snapshot_from_another_circuit_is_refused():
     b.add_voltage_source("V", "in", "gnd", 5.0)
     b.add_resistor("R", "in", "gnd", 1e3)
     with pytest.raises(Exception, match="different circuit"):
-        p.simulate(b, t_end=1e-5, dt=DT, engine="pwl",
+        # a later t_end: one equal to the snapshot's time is refused before the engine
+        # looks at the circuit (1e-5 is an ulp above 100·DT and used to slip through)
+        p.simulate(b, t_end=2e-5, dt=DT, engine="pwl",
+                    resume_from=small.final_snapshot)
+    with pytest.raises(p.OptionsError, match="already stands on the grid point"):
+        p.simulate(_rlc(), t_end=1e-5, dt=DT, engine="pwl",
                     resume_from=small.final_snapshot)
