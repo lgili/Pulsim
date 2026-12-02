@@ -86,3 +86,10 @@ implementation had to make; each says how to reverse it.
   fixed it.
 - Reverse: `pickle.dumps` the job arguments before job 0 when the
   backend is `"auto"` and send the snapshot to the pool.
+
+## 8. Task 6.3 (the wall-time acceptance) is not done (the owner, 2026-12-01)
+- The 8-job native sweep's ratio to serial swung 0.41–1.48× (best 0.53×) between runs on the
+  shared Mac (load ~9 on 10 cores): a wall-time gate of 0.5× cannot be judged there.
+- Instruction counts are the project's cost gate (as `add-unified-device-interface`
+  DECISIONS 71 records for wall time); the threading change adds no per-step work to judge.
+- Reverse: measure 1.1's sweep on a quiet machine or a CI runner and restore the gate.

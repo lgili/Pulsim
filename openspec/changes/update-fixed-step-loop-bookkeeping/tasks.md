@@ -42,7 +42,7 @@ with the new time split; it is not waived.
 
 ## 7. Source and history passes
 - [x] 7.1 Per-run index lists for sine, PWM and pulse sources; rows written directly into `b_extra`
-- [ ] 7.2 Cached `2C/dt`, `dt/2L`, `2L/dt` per history entry, keyed on `dt` — not done (DECISIONS.md)
+- [ ] 7.2 (not doing: two divisions per branch per step, the dt-keyed cache a retry or split invalidates is not worth it, DECISIONS.md 'Cached companion coefficients', the owner 2026-12-01) Cached `2C/dt`, `dt/2L`, `2L/dt` per history entry, keyed on `dt`
 - [x] 7.3 Goldens identical by value and by byte hash (signed zeros), including a dt-retry case
 
 ## 8. Result plumbing

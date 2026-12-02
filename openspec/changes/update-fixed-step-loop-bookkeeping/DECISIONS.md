@@ -79,3 +79,9 @@ The buck misses the 0.75 target by 0.01 (reported, not waived); task
 Counters, buck 2000 steps, Python `switch_fn`: Python calls 4041 →
 2001 (restart rule 4160 → 2001); segment lookups one per solve
 (≥ 2000) → 81; rollback snapshots 2000 (0 with `max_dt_halvings=0`).
+
+- **Cached companion coefficients (task 7.2): not doing (the owner, 2026-12-01).** Two divisions
+  per dynamic branch per step; the A/B gain did not need it (the buck misses the 0.75 target
+  by 0.01, reported above), and each of the four history kinds (capacitor, inductor, BE stage,
+  coupling) would need a dt-keyed cache that a retry or a split invalidates. Reverse: store
+  `2C/dt`, `1/g_eq_inv` per entry keyed on `dt` in `HistoryState`.

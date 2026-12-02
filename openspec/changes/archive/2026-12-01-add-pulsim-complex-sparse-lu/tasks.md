@@ -178,10 +178,10 @@
 
 ## 7. Update spec deltas + finalize
 
-- [ ] 7.1 Update `specs/pulsim-sparse-lu/spec.md` in `openspec/specs/`
+- [x] 7.1 (2026-12-01: applied by `openspec archive` — the ADDED requirements 'Complex Scalar Specialization' and 'No Third-Party LU in Production Paths' land in `openspec/specs/pulsim-sparse-lu/spec.md`) Update `specs/pulsim-sparse-lu/spec.md` in `openspec/specs/`
       (post-archive of `replace-klu-with-pulsim-sparse-lu`) so the
       Complex Scalar Specialization requirement lands.
-- [ ] 7.2 Update `specs/ac-analysis/spec.md` so the new
+- [x] 7.2 (2026-12-01: applied by `openspec archive` — 'AC Sweep Uses In-House Complex Sparse Solver' lands in `openspec/specs/ac-analysis/spec.md`) Update `specs/ac-analysis/spec.md` so the new
       "in-house complex solver" requirement lands.
 - [x] 7.3 `openspec validate add-pulsim-complex-sparse-lu --strict`
       — passes (`Change 'add-pulsim-complex-sparse-lu' is valid`).
@@ -197,7 +197,7 @@
       explicitly as the paper baseline), 5 new complex unit tests
       + 2 integration tests + 1 AC-sweep microbench, regression
       485/485 C++ tests pass.
-- [ ] 7.6 Post-merge: archive the change under
+- [x] 7.6 (2026-12-01, the owner: archived; shipped in v1.4.0, PR #40) Post-merge: archive the change under
       `openspec/changes/archive/YYYY-MM-DD-add-pulsim-complex-sparse-lu/`.
 
 ## Out of scope (future proposals)

@@ -41,4 +41,4 @@
 - [x] 8.2 One q block in the shared error phase for both integrators (TR-BDF2: Bank's estimate on the stage-implied derivatives; esdirk43: the embedded difference); the esdirk43 floor `1e-3·max|q|` and `ed_sqmax` removed; joined to the entries by max of the two RMS; TR-BDF2 rows from the first committed step
 - [x] 8.3 Proof per kind against its truth over rtol 1e-4 … 1e-10 (`probes/q_rows_order.py`); `test_trbdf2_stateful_error_norm.py`
 - [x] 8.4 An idle stateful device takes the same steps (both integrators)
-- [ ] 8.5 Every moved case listed with its truth; circuits without a stateful kind byte-identical; cost within 0.5 %
+- [ ] 8.5 Every moved case listed with its truth; circuits without a stateful kind byte-identical; cost within 0.5 % — partial (2026-12-01): the moved cases are listed with their truths in DECISIONS 10 ('THE LIST': 14 rows) and circuits without a stateful kind are byte-identical there (every golden, pwl_identity 390/390, trbdf2_identity 367/371 with the four moved rows stateful, the exact scoreboard 81/81); NOT done: no cost measurement (instructions per step with LTO on both sides) is recorded, so 'cost within 0.5 %' is unproven

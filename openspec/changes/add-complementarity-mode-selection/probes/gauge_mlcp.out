@@ -1,0 +1,64 @@
+1. OFF interval (the settle's case): every diode OFF, the island floats
+--- R_on = 0.01: v_a = 50.0 V, v_C = 90.0 V, R_on = 0.01, pin g = 1.0 at n
+  (A) mixed LCP, Lemke: trivial, 0 pivots, mode [0 0 0 0], i = [0. 0. 0. 0.], min w = 7.000e-01
+  (B) reduced LCP, Lemke: trivial, 0 pivots, mode [0 0 0 0], i = [0. 0. 0. 0.], min w = 0.000e+00, |S^T i| = 0.0e+00
+      H's symmetric part: min eigenvalue 0.000e+00 (scale 1.000e+00); diag H[r, r] = 0.0
+  every complementary mode (enumeration of (A)): [(0, 0, 0, 0)]
+  theta interval [-40.699998193, 0.700000007] V, centre -19.999999093 V; v(p) = 69.999999100 V, closed form (v_a + v_C)/2 = 70.000000000 V, diff -9.00e-07; with v_C at the end of the companion step (v_C / (1 + h_e/RC)): diff -1.42e-14; centred gaps min 20.699999 V
+--- R_on = 0 (ideal): v_a = 50.0 V, v_C = 90.0 V, R_on = 0.0, pin g = 1.0 at n
+  (A) mixed LCP, Lemke: trivial, 0 pivots, mode [0 0 0 0], i = [0. 0. 0. 0.], min w = 7.000e-01
+  (B) reduced LCP, Lemke: trivial, 0 pivots, mode [0 0 0 0], i = [0. 0. 0. 0.], min w = 0.000e+00, |S^T i| = 0.0e+00
+      H's symmetric part: min eigenvalue 0.000e+00 (scale 1.000e+00); diag H[r, r] = 0.0
+  every complementary mode (enumeration of (A)): [(0, 0, 0, 0)]
+  theta interval [-40.699998193, 0.700000007] V, centre -19.999999093 V; v(p) = 69.999999100 V, closed form (v_a + v_C)/2 = 70.000000000 V, diff -9.00e-07; with v_C at the end of the companion step (v_C / (1 + h_e/RC)): diff -1.42e-14; centred gaps min 20.699999 V
+   pin invariance (the reduced problem must not depend on the pin):
+--- g = 1e-06: v_a = 50.0 V, v_C = 90.0 V, R_on = 0.01, pin g = 1e-06 at n
+  (A) mixed LCP, Lemke: trivial, 0 pivots, mode [0 0 0 0], i = [0. 0. 0. 0.], min w = 7.075e-01
+  (B) reduced LCP, Lemke: trivial, 0 pivots, mode [0 0 0 0], i = [0. 0. 0. 0.], min w = 0.000e+00, |S^T i| = 0.0e+00
+      H's symmetric part: min eigenvalue 0.000e+00 (scale 1.000e+00); diag H[r, r] = 0.0
+  every complementary mode (enumeration of (A)): [(0, 0, 0, 0)]
+  theta interval [-40.692548110, 0.707450090] V, centre -19.992549010 V; v(p) = 69.999999100 V, closed form (v_a + v_C)/2 = 70.000000000 V, diff -9.00e-07; with v_C at the end of the companion step (v_C / (1 + h_e/RC)): diff 0.00e+00; centred gaps min 20.699999 V
+   -> v(p) moved by 1.42e-14 V
+--- g = 1000000.0: v_a = 50.0 V, v_C = 90.0 V, R_on = 0.01, pin g = 1000000.0 at n
+  (A) mixed LCP, Lemke: trivial, 0 pivots, mode [0 0 0 0], i = [0. 0. 0. 0.], min w = 7.000e-01
+  (B) reduced LCP, Lemke: trivial, 0 pivots, mode [0 0 0 0], i = [0. 0. 0. 0.], min w = 0.000e+00, |S^T i| = 0.0e+00
+      H's symmetric part: min eigenvalue 0.000e+00 (scale 1.000e+00); diag H[r, r] = 0.0
+  every complementary mode (enumeration of (A)): [(0, 0, 0, 0)]
+  theta interval [-40.699998200, 0.700000000] V, centre -19.999999100 V; v(p) = 69.999999100 V, closed form (v_a + v_C)/2 = 70.000000000 V, diff -9.00e-07; with v_C at the end of the companion step (v_C / (1 + h_e/RC)): diff -1.42e-14; centred gaps min 20.699999 V
+   -> v(p) moved by 0.00e+00 V
+
+2. conduction (D1 and D4 ON): theta is determined by the conducting ports
+--- R_on = 0.01: v_a = 95.0 V, v_C = 90.0 V, R_on = 0.01, pin g = 1.0 at n
+  (A) mixed LCP, Lemke: solution, 4 pivots, mode [1 0 0 1], i = [179.982092   0.         0.       179.982092], min w = 1.066e-14
+  (B) reduced LCP, Lemke: solution, 2 pivots, mode [1 0 0 1], i = [179.982092   0.         0.       179.982092], min w = -1.421e-14, |S^T i| = 0.0e+00
+      H's symmetric part: min eigenvalue 0.000e+00 (scale 1.000e+00); diag H[r, r] = 0.0
+  every complementary mode (enumeration of (A)): [(1, 0, 0, 1)]
+  theta determined: 2.499820925 V (a boundary port conducts); v(p) = 92.500179082 V
+   direct mode solve (no pin): V_n = 2.499820918 V, V_p = 92.500179082, i = 179.982092 A; diff theta 7.45e-09 V, v(p) 2.84e-14 V, i1 -7.39e-13 A
+--- R_on = 0 (ideal): v_a = 95.0 V, v_C = 90.0 V, R_on = 0.0, pin g = 1.0 at n
+  (A) mixed LCP, Lemke: solution, 4 pivots, mode [1 0 0 1], i = [1800000.935682       0.             0.       1800000.935682], min w = -2.540e-10
+  (B) reduced LCP, Lemke: solution, 2 pivots, mode [1 0 0 1], i = [1800000.935919       0.             0.       1800000.935919], min w = 3.299e-11, |S^T i| = 0.0e+00
+      H's symmetric part: min eigenvalue 0.000e+00 (scale 1.000e+00); diag H[r, r] = 0.0
+  every complementary mode (enumeration of (A)): [(1, 0, 0, 1)]
+  theta determined: 0.700000008 V (a boundary port conducts); v(p) = 94.300000000 V
+   direct mode solve (no pin): V_n = 0.700000000, i = 1800000.936000 A; diff theta 7.65e-09 V, i1 -8.05e-05 A
+
+3. the closing instant: v_a = 2 V_F + v_C / (1 + h_e/RC), the interval has zero width (a tie: i = 0 and w = 0 on the binding pair D1, D4)
+--- R_on = 0.01, at the closing instant: v_a = 91.39999820000003 V, v_C = 90.0 V, R_on = 0.01, pin g = 1.0 at n
+  (A) mixed LCP, Lemke: solution, 3 pivots, mode [0 0 0 0], i = [0. 0. 0. 0.], min w = -1.998e-14
+  (B) reduced LCP, Lemke: solution, 2 pivots, mode [0 0 0 0], i = [9.991008e-13 0.000000e+00 0.000000e+00 9.991008e-13], min w = 0.000e+00, |S^T i| = 0.0e+00
+      H's symmetric part: min eigenvalue 0.000e+00 (scale 1.000e+00); diag H[r, r] = 0.0
+  every complementary mode (enumeration of (A)): [(0, 0, 0, 0)]
+  theta interval [0.700000007, 0.700000007] V, centre 0.700000007 V; v(p) = 90.699998200 V, closed form (v_a + v_C)/2 = 90.699999100 V, diff -9.00e-07; with v_C at the end of the companion step (v_C / (1 + h_e/RC)): diff -1.42e-14; centred gaps min 0.000000 V
+--- 1 uV before it: v_a = 91.39999720000003 V, v_C = 90.0 V, R_on = 0.01, pin g = 1.0 at n
+  (A) mixed LCP, Lemke: solution, 3 pivots, mode [0 0 0 0], i = [0. 0. 0. 0.], min w = 0.000e+00
+  (B) reduced LCP, Lemke: trivial, 0 pivots, mode [0 0 0 0], i = [0. 0. 0. 0.], min w = 0.000e+00, |S^T i| = 0.0e+00
+      H's symmetric part: min eigenvalue 0.000e+00 (scale 1.000e+00); diag H[r, r] = 0.0
+  every complementary mode (enumeration of (A)): [(0, 0, 0, 0)]
+  theta interval [0.699999007, 0.700000007] V, centre 0.699999507 V; v(p) = 90.699997700 V, closed form (v_a + v_C)/2 = 90.699998600 V, diff -9.00e-07; with v_C at the end of the companion step (v_C / (1 + h_e/RC)): diff -1.42e-14; centred gaps min 0.000000 V
+--- 1 uV after it: v_a = 91.39999920000002 V, v_C = 90.0 V, R_on = 0.01, pin g = 1.0 at n
+  (A) mixed LCP, Lemke: solution, 4 pivots, mode [1 0 0 1], i = [4.9995e-05 0.0000e+00 0.0000e+00 4.9995e-05], min w = 0.000e+00
+  (B) reduced LCP, Lemke: solution, 2 pivots, mode [1 0 0 1], i = [4.9995e-05 0.0000e+00 0.0000e+00 4.9995e-05], min w = 0.000e+00, |S^T i| = 0.0e+00
+      H's symmetric part: min eigenvalue 0.000e+00 (scale 1.000e+00); diag H[r, r] = 0.0
+  every complementary mode (enumeration of (A)): [(1, 0, 0, 1)]
+  theta determined: 0.700000507 V (a boundary port conducts); v(p) = 90.699998700 V

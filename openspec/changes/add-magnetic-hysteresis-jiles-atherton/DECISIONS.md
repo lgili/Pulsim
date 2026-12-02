@@ -50,3 +50,10 @@
    its only includer was python/bindings.cpp); `CxxBlockChain.add_hysteretic_inductor` keeps
    its signature and throws the same "removed" message from the binding, so
    test_hysteretic_inductor_cpp_adapter.py still sees the refusal by name.
+
+4. **Task 1.3's separate BDF1 path near saturation is not done (the owner, 2026-12-01).** The
+   flux branch is integrated by the engine's own rule (trapezoidal on pwl, TR-BDF2 on the
+   variable-step engine) and `M` by RK4 sub-stepping on |dH|, which decision 3 measured at
+   ≤ 0.04 % of a fine-step reference on major and minor loops of two materials; a second
+   integrator near saturation would be an engine change with no measured error to fix.
+   Reverse: a case where the RK4 law misses its reference near saturation.

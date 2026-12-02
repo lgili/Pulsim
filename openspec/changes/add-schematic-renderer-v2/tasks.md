@@ -140,8 +140,10 @@
   python/tests/test_llm_classifier.py
   python/tests/test_template_layouts.py` — all green.
   (Reconciled 2026-11: the three named files pass: 63 passed, 1
-  skipped (the gated real-API test). The test_schematic_* files of
-  1.10 were never restored, so this waits on 1.10.)
+  skipped (the gated real-API test). 2026-12-01: the three
+  test_schematic_* files exist and run (30 passed, 22 skipped: elkjs
+  not installed, cairo not installed, netlistsvg-only markup), so this
+  waits on 1.10's skips.)
 - [ ] 6.2 Render the three benchmark circuits the user cares about
   (buck, boost, flyback) and visually confirm the SVG is publication-
   quality. Update golden fixtures if intentional adjustments are
