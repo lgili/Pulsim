@@ -549,15 +549,30 @@ void init_module(py::module_& m) {
             py::arg("step_observer"))
         .def("add_tick",
             [](sim::Simulation& s, Real period, py::object fn, Real offset,
-               bool monitor) {
+               bool monitor, int slot) {
                 s.add_tick(period, pulsim_bindings_common::step_fn(fn), offset,
-                           monitor);
+                           monitor, slot);
             },
             py::arg("period"), py::arg("fn"), py::arg("offset") = 0.0,
-            py::arg("monitor") = false, py::keep_alive<1, 3>(),
+            py::arg("monitor") = false, py::arg("slot") = -1,
+            py::keep_alive<1, 3>(),
             "A tick at t_start + offset + k*period. monitor=True: a "
             "Kind::Monitor (trbdf2 neither lands on it nor re-samples the "
-            "gate after it; pwl ticks it on its grid as any tick).")
+            "gate after it; pwl ticks it on its grid as any tick). slot "
+            "(pwl): its entry in the snapshot's tick_origin / tick_next_k "
+            "(-1: its registration index).")
+        .def("add_graph_tick", &sim::Simulation::add_graph_tick,
+            py::arg("graph"), py::arg("group"), py::arg("period"),
+            py::arg("origin"), py::arg("k0"), py::arg("closed_end"),
+            py::arg("catch_up"), py::arg("slot") = -1, py::keep_alive<1, 2>(),
+            "pwl: control graph `graph`'s rate group `group` as a source of the "
+            "run's event queue, on the graph's grid origin + k*period (origin "
+            "NaN = the run's t0) from index k0 (2**64-1 = from t0); closed_end: "
+            "an instant at t_end fires too; catch_up: k0 is taken even when its "
+            "instants are before t0 (one per step). The tick marks the group; the "
+            "graph's observer runs the marked groups in one pass, before the "
+            "add_tick sources at a shared instant. slot: its snapshot entry "
+            "(-1: none). The graph is queue-driven during each run call only.")
         .def("set_tick_before",
             [](py::object self, py::object fn) {
                 // Holds the callable (replacing the previous one): the

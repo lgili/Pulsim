@@ -845,9 +845,13 @@ public:
     [[nodiscard]] std::uint64_t group_next_k(int g) const {
         return groups_.at(static_cast<Size>(g)).k;
     }
-    void mark_queued(int g) {
+    /// `k`: the queue's index of the tick (TickInfo::k), which becomes the
+    /// group's own (one source of truth: a catch-up after a forward gap
+    /// keeps the graph's index on the queue's; design D11 4.).
+    void mark_queued(int g, std::uint64_t k) {
         if (queued_.size() != groups_.size()) queued_.assign(groups_.size(), 0);
         queued_.at(static_cast<Size>(g)) = 1;
+        groups_[static_cast<Size>(g)].k = k;
     }
 
     /// Label-time mode (the protocol of the closed-loop helpers and C
@@ -944,7 +948,8 @@ public:
         n_calls_ = 0;
         if (!dt_given_) solver_dt_ = Real{0};
         for (auto& g : groups_) { g.k = 0; g.pending = false; }
-        std::fill(queued_.begin(), queued_.end(), 0);
+        // queued_ is kept: a queue-driven group's tick at the new t_start
+        // was marked by this very call (a run's guard clears stale marks)
         has_horizon_x_ = false;
     }
 
@@ -1376,7 +1381,8 @@ private:
         due_.assign(groups_.size(), 0);
         due_[0] = every_call ? 1 : 0;
         bool any = every_call;
-        std::vector<Real> tau(groups_.size(), Real{0});
+        auto& tau = tau_;   // a member scratch: no allocation per call
+        tau.assign(groups_.size(), Real{0});
         for (Size gi = 1; gi < groups_.size(); ++gi) {
             auto& g = groups_[gi];
             tau[gi] = t0_ + g.offset + static_cast<Real>(g.k) * g.period;
@@ -1536,6 +1542,7 @@ private:
     bool queue_driven_ = false;
     bool fixed_queue_pass_ = false;
     std::vector<char> queued_;
+    std::vector<Real> tau_;
     Vector horizon_x_;
     Real horizon_t_ = Real{0};
     bool has_horizon_x_ = false;
@@ -1557,6 +1564,28 @@ struct ChainBExtra {
 struct ChainTick {
     BlockChain* chain = nullptr;
     std::function<void(Real, const Vector&)> fn;
+    /// make_queue_tick: the rate group it marks (0: not a queue tick).
+    int group = 0;
+};
+
+/// design D11 3.: a kernel entry point marks the graphs whose rate groups
+/// it was given queue-driven for that run only (reset on return and on a
+/// throw); outside such a run a graph ticks itself.
+class QueueDrivenGuard {
+public:
+    QueueDrivenGuard() = default;
+    QueueDrivenGuard(const QueueDrivenGuard&) = delete;
+    QueueDrivenGuard& operator=(const QueueDrivenGuard&) = delete;
+    ~QueueDrivenGuard() {
+        for (auto* c : on_) c->set_queue_driven(false);
+    }
+    void drive(BlockChain& c) {
+        for (auto* o : on_) if (o == &c) return;
+        c.set_queue_driven(true);
+        on_.push_back(&c);
+    }
+private:
+    std::vector<BlockChain*> on_;
 };
 
 

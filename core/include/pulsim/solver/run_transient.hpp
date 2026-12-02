@@ -507,21 +507,36 @@ inline SimulationResult run_transient(
                          opts.t_end + tick_tol);
         result.control_tick_counts.assign(ticks->rates.size(), 0);
     }
+    // design D11 2. (a): a plan whose ticks are all control-graph groups
+    // keeps the plain driver, the queue read at every observer call, where
+    // the graph ticked itself before (the segmented one cost +1.1..1.8 % per
+    // step on a closed-loop buck, add-unified-event-queue 4.2.1)
+    const bool seg_ticks = has_ticks && ticks->marks_from != 0;
     // stepper 14.1 S4: the ticks are the outer loop's instant; false only
     // between a segment's first begin and its end (step::run_segments).
     bool tick_armed = true;
     const StepObserverFn step_observer = !has_ticks ? StepObserverFn{} :
         StepObserverFn([&](Real t, const Vector& xs) {
+            // the queue only reads t: taking before `before` moves nothing
+            const auto due = tick_armed
+                ? tick_queue.take_due(t, tick_tol,
+                                      events::kind_bit(events::Kind::ControlTick))
+                : std::span<const events::TimeEvent>{};
+            // design D11: a graph group's tick only marks it, before `before`
+            // (which may hold the graph); the Python sources after it
+            auto fire = [&](bool marks) {
+                for (const auto& ev : due) {
+                    if ((ev.source >= ticks->marks_from) != marks) continue;
+                    ++result.control_tick_counts[ev.source];
+                    result.control_tick_jitter_max =
+                        std::max(result.control_tick_jitter_max, t - ev.t);
+                    ticks->fn(ev.source, events::TickInfo{ev.t, ev.ordinal}, t,
+                              xs);
+                }
+            };
+            fire(true);
             if (ticks->before) ticks->before(t, xs);
-            if (tick_armed) for (const auto& ev : tick_queue.take_due(
-                     t, tick_tol,
-                     events::kind_bit(events::Kind::ControlTick))) {
-                ++result.control_tick_counts[ev.source];
-                result.control_tick_jitter_max =
-                    std::max(result.control_tick_jitter_max, t - ev.t);
-                ticks->fn(ev.source, events::TickInfo{ev.t, ev.ordinal}, t,
-                          xs);
-            }
+            fire(false);
             if (step_observer_in) step_observer_in(t, xs);
         });
     result.begin_switch_state_record(
@@ -8210,7 +8225,7 @@ inline SimulationResult run_transient(
             (void)step::run_segments<step::Trapezoidal>(clock, seg_body, at_instant, arm);
             tick_armed = true;
         };
-        if (has_ticks) {
+        if (seg_ticks) {
             run_twin_ticks();
         } else {
             run_twin();
@@ -8579,7 +8594,7 @@ inline SimulationResult run_transient(
             step::FixedController clock{.clock = {fixed_grid.t0, fixed_grid.dt, k_off},
                                         .k = 1,
                                         .n_steps = n_steps};
-            if (has_ticks) {   // stepper 14.1 S4, as the dynamic path's run_twin_ticks
+            if (seg_ticks) {   // stepper 14.1 S4, as the dynamic path's run_twin_ticks
                 auto sk_seg_begin = [&](const step::StepFrame& f) PULSIM_STEP_PHASE {
                     st_begin(f.k);
                     tick_armed = false;
@@ -8645,9 +8660,26 @@ inline SimulationResult run_transient(
     result.final_snapshot.stamped_mask =
         stamped_known ? mask_bits(stamped_mask) : std::vector<bool>{};
     if (has_ticks) {   // the tick sources are ids 0..n-1
-        for (std::uint32_t j = 0; j < ticks->rates.size(); ++j) {
-            result.final_snapshot.tick_origin.push_back(tick_queue.grid_origin(j));
-            result.final_snapshot.tick_next_k.push_back(tick_queue.next_k(j));
+        if (ticks->slot.empty()) {
+            for (std::uint32_t j = 0; j < ticks->rates.size(); ++j) {
+                result.final_snapshot.tick_origin.push_back(tick_queue.grid_origin(j));
+                result.final_snapshot.tick_next_k.push_back(tick_queue.next_k(j));
+            }
+        } else {   // design D11 5.: each source's entry by its slot (-1: none)
+            [&]() PULSIM_STEP_DRIVER {
+                std::size_t n = 0;
+                for (const auto sl : ticks->slot) n += sl >= 0 ? 1 : 0;
+                auto& so = result.final_snapshot.tick_origin;
+                auto& sk = result.final_snapshot.tick_next_k;
+                so.assign(n, std::numeric_limits<Real>::quiet_NaN());
+                sk.assign(n, std::numeric_limits<std::uint64_t>::max());
+                for (std::uint32_t j = 0; j < ticks->rates.size(); ++j) {
+                    const auto sl = ticks->slot[j];
+                    if (sl < 0) continue;
+                    so.at(static_cast<std::size_t>(sl)) = tick_queue.grid_origin(j);
+                    sk.at(static_cast<std::size_t>(sl)) = tick_queue.next_k(j);
+                }
+            }();
         }
     }
     result.final_snapshot.valid = true;
