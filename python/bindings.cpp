@@ -4006,6 +4006,41 @@ void init_module(py::module_& m) {
             "mask of the sub-step that ended there) and its right limit "
             "(a NaN row: none). None: no record. "
             "pulsim.with_event_limits(res) inserts them as rows.")
+        .def_property_readonly("quadrature_starts",
+            [](const SimulationResult& r) -> py::object {
+                if (!r.has_event_limits) return py::none();
+                const auto m = static_cast<py::ssize_t>(r.quadrature_after.size());
+                const auto w = static_cast<py::ssize_t>(r.event_limit_width);
+                const auto nb = static_cast<py::ssize_t>(r.event_limit_switches);
+                if (r.quadrature_states.size() != static_cast<std::size_t>(m * w) ||
+                    r.quadrature_switch_bits.size() != static_cast<std::size_t>(m * nb))
+                    throw std::logic_error("SimulationResult.quadrature_starts: row size");
+                py::array_t<std::int64_t> after(m);
+                py::array_t<double> times(m);
+                py::array_t<bool> held(m);
+                py::array_t<double> states(std::vector<py::ssize_t>{m, w});
+                py::array_t<bool> sw(std::vector<py::ssize_t>{m, nb});
+                for (py::ssize_t j = 0; j < m; ++j) {
+                    after.mutable_data()[j] = static_cast<std::int64_t>(r.quadrature_after[j]);
+                    times.mutable_data()[j] = r.quadrature_times[j];
+                    held.mutable_data()[j] = r.quadrature_held[j] != 0;
+                }
+                if (m * w > 0) std::copy_n(r.quadrature_states.data(), m * w, states.mutable_data());
+                for (py::ssize_t k = 0; k < m * nb; ++k) sw.mutable_data()[k] = r.quadrature_switch_bits[k] != 0;
+                py::dict d;
+                d["after"] = after;
+                d["times"] = times;
+                d["states"] = states;
+                d["switch_states"] = sw;
+                d["held"] = held;
+                return std::move(d);
+            },
+            "The restart rule's integration starts (what an in-loop "
+            "recorder's integrals take, not state values): dict of arrays, "
+            "per line start the sample its step follows ('after'), its time "
+            "(the sample's, an inner event's, or a held-pieces time: 'held', "
+            "the line before it held at its start), its row and mask. None: "
+            "no record; empty without the restart rule.")
         .def_property_readonly("switch_states_unsolved",
             [](const SimulationResult& r) -> py::object {
                 if (!r.switch_states_complete()) {

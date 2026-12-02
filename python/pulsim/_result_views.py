@@ -223,6 +223,65 @@ def step_start_states(result, states: np.ndarray,
     return _reinit_step_starts(result, states, masks, into=(st, mk))
 
 
+def _quadrature_rows(result, n: int):
+    """``(rows, states, masks)``: the rows of ``result`` (``n`` of them; a
+    :func:`with_inner_events` view's inner rows matched by time, a
+    :func:`solved_part`'s offset applied) whose step the restart rule
+    integrated from a quadrature start (``result.quadrature_starts``), and
+    those starts. None: no such row."""
+    qs = getattr(result, "quadrature_starts", None)
+    if qs is None or len(qs["after"]) == 0:
+        return None
+    k0 = int(getattr(result, "_k0", 0))   # a _SolvedPart's rows start there
+    keep = getattr(result, "_inner_keep", None)
+    orig = np.arange(n + k0) if keep is None else np.flatnonzero(np.asarray(keep))
+    t = np.asarray(result.times, dtype=float)
+    after = np.asarray(qs["after"], dtype=np.int64)
+    tq = np.asarray(qs["times"], dtype=float)
+    held = np.asarray(qs["held"], dtype=bool)
+    # shortcut: a line that ends at a held-pieces row (a mixed-mode step:
+    # stage 1 held, then stage 2) is no line between stored rows; it and the
+    # line after it keep the default start. Upgrade: per-reading weights.
+    to_held = np.zeros_like(held)
+    to_held[:-1] = held[1:] & (after[1:] == after[:-1])
+    rows, sel = [], []
+    for j in np.flatnonzero(~held & ~to_held):
+        a = int(after[j])
+        if not 0 <= a < orig.size - 1 or orig[a] - k0 < 0:
+            continue
+        lo, hi = int(orig[a]) - k0, min(int(orig[a + 1]) - k0, n)
+        r = lo + int(np.searchsorted(t[lo:hi], tq[j]))
+        if r < hi and t[r] == tq[j]:
+            rows.append(r)
+            sel.append(j)
+    if not rows:
+        return None
+    return (np.asarray(rows, dtype=np.int64), np.asarray(qs["states"], dtype=float)[sel],
+            np.asarray(qs["switch_states"], dtype=bool)[sel])
+
+
+def quadrature_overlay(result, st: np.ndarray, mk: "np.ndarray | None"):
+    """``(st, mk)``, the output of :func:`step_start_states`, for TIME
+    INTEGRALS: where the fixed engine's restart rule integrated a (sub)step
+    from a quadrature start (the SDIRK stage combination
+    ``result.quadrature_starts`` stores, what an in-loop recorder's
+    integrals take), the step starts there instead (copies), so a line per
+    step is the method's own quadrature and ``∫i_C dt = C·Δv`` holds on the
+    stored rows. The inputs themselves when the result stores none.
+    Sample-type readings (peaks, edges) keep the inputs: these rows are not
+    states of the trajectory."""
+    qr = None if st.ndim != 2 else _quadrature_rows(result, st.shape[0])
+    if qr is None or qr[1].shape[1] != st.shape[1]:
+        return st, mk
+    rows, q_st, q_sw = qr
+    st = np.array(st, dtype=float, copy=True)
+    st[rows] = q_st
+    if mk is not None and q_sw.shape[1] == mk.shape[1]:
+        mk = np.array(mk, dtype=bool, copy=True)
+        mk[rows] = q_sw
+    return st, mk
+
+
 class _ResultView:
     """``result`` with some attributes replaced on the view: everything
     else is read from ``result``, and the result type's Python methods
@@ -332,6 +391,7 @@ def with_right_limits(result, collapse: bool = False):
             out.switch_states = np.insert(out.switch_states, at, np.asarray(sw)[ks], axis=0)
             if getattr(out, "switch_states_unsolved", None) is not None:
                 out.switch_states_unsolved = np.insert(out.switch_states_unsolved, at, False)
+    out.quadrature_starts = None   # keyed to the result's rows, not the view's
     out.right_limit_index = np.zeros(0, dtype=np.int64)
     out.right_limit_states = np.zeros((0, out.states.shape[1]))
     out.right_limit_switch_states = None if rl_sw is None else np.zeros(

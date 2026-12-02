@@ -6,6 +6,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (readings change under the restart rule): stored-array integrals take the restart steps' quadrature
+
+With `discontinuity_restart=True` a restart (sub)step is integrated from a mix of its two SDIRK
+stage solutions, not from a state value. The engine handed that start only to in-loop recorders,
+so `device_loss_summary`, `device_thermal_summary` and `res.avg` / `res.integral` / `res.rms`
+integrated those steps from the right limit: a diode's charge against `C·Δv + ∫i(RL)` read
++1.46e-4 on the transformer rectifier (`dt` = 2 µs; +2.2e-5 at 1 µs), +3.13e-4 on the 325 V
+bridge (`dt` = 1 µs; +5.6e-5 at 0.5 µs) and −2.2e-8 on the half-wave rectifier, where an in-loop
+`Recorder` closes it to 1e-11. The result now keeps those starts beside the right limits
+(`result.quadrature_starts`: per line start the sample its step follows, its time, its row and
+mask, and whether it is a mixed step's held-pieces row; `None` without the rule), and those
+readers start their integrals there. Now −2.9e-12, −4.0e-12, −2.9e-12, −5.9e-12, −2.7e-12, equal
+to the in-loop record; `res.integral("i(D)")` equals the in-loop window integral. Peaks, switching
+edges, `with_event_limits` and the other summary kinds (resistors, inductors, branch-form ideal
+elements, Newton devices) still read the state values; a line ending at a held-pieces row keeps
+its old start. Without the rule nothing is stored and every reading is unchanged. Still open: on a
+snubbed boost (1 nF across the diode, `dt` = T/400) the summary's diode charge moved from −2.2e-3
+to +1.88e-4, the in-loop record's own error: a diode turn-on 15–40 ns after a gate edge is not
+always located inside the step.
+
 ### Fixed (readings change under the restart rule): the benchmark runner's CSV carries the event rows
 
 `benchmarks/tools/benchmark_runner.py` wrote each scenario's `pulsim.csv` from the stored samples

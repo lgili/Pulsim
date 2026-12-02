@@ -8030,6 +8030,30 @@ inline SimulationResult run_transient(
                     put_mask(lines.m_left[j], result.inner_event_right_bits);
                 }
             }
+            // the lines' starts, as feed_quadrature takes them (integrals only)
+            auto put_q = [&](Real tq, const Vector& v, const topology::SwitchStateMask* m, bool h) {
+                result.quadrature_after.push_back(before);
+                result.quadrature_times.push_back(tq);
+                put_x(v, result.quadrature_states);
+                if (m) {
+                    put_mask(*m, result.quadrature_switch_bits);
+                } else {   // the stored sample's recorded mask (byte-packed there)
+                    const Size sw = result.switch_state_stride;
+                    for (Size b = 0; b < nb; ++b) {
+                        result.quadrature_switch_bits.push_back(
+                            sw > 0 ? (result.switch_state_bits[before * sw + b / 8] >> (b % 8)) & 1 : 0);
+                    }
+                }
+                result.quadrature_held.push_back(h ? 1 : 0);
+            };
+            // no quadrature start: the line starts at x_prev, the stored sample
+            put_q(result.times[before], lines.start ? lines.x_start : x_prev,
+                  lines.start ? &lines.m_start : nullptr, false);
+            for (Size j = 0; j < lines.n; ++j) {
+                const bool r = lines.right_ok[j];
+                put_q(lines.t[j], r ? lines.right[j] : lines.left[j],
+                      r ? &lines.m_right[j] : &lines.m_left[j], lines.held[j]);
+            }
         };
         // F-4-4: a step taken on lines to the in-loop recorder line by line
         // (StepHooks::line), each point with its capacitor currents; the
