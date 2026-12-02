@@ -76,7 +76,7 @@ def test_a_ramp_ending_at_0p3_h_is_cut_not_dropped():
 
 
 @pytest.mark.parametrize("sign", [1, -1])
-@pytest.mark.parametrize("dt", [0.5e-6, 1e-6])
+@pytest.mark.parametrize("dt", [0.5e-6, 1e-6, 2e-6])
 @pytest.mark.parametrize("f", [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.86, 0.9, 0.95])
 def test_a_ramp_ending_anywhere_in_the_piece_is_within_the_bound(f, dt, sign):
     """The ramp ends at theta = f*h of the restart piece h = dt - 0.25 us (the gate edge at
@@ -86,7 +86,10 @@ def test_a_ramp_ending_anywhere_in_the_piece_is_within_the_bound(f, dt, sign):
     the bound from 0.36 h to 0.80 h (+17 % charge at 0.70 h, -24 % at 0.36 h; 2.8 bounds at
     0.5 h). A cut that lands short of theta leaves the rest of the current to piece B's
     probe, an impulse of at most 1/2*L*i_r^2, i_r the curvature's share of i_pk (the bound's
-    own factor): a cut missed altogether books 1/2*L*i_pk^2."""
+    own factor): a cut missed altogether books 1/2*L*i_pk^2. The bound grows with theta/|v_L|:
+    at h = 0.75 and 1.75 us the base's +20 % stays inside it, so there the cut count is the
+    check; it is not decided at round-off (the probe's rest test reads |D3| <= 3e-5 of the
+    move against its 1e-2, the kink test 4.3 times its threshold or more up to 0.8 h)."""
     h = dt - 0.25e-6
     v0 = VIN - 0.7 + IPK * L / (f * h)
     tb = 10e-6 + dt
@@ -98,7 +101,7 @@ def test_a_ramp_ending_anywhere_in_the_piece_is_within_the_bound(f, dt, sign):
     assert abs(q - q_f) <= bq
     i_r = 2 * (N * 0.02585 * math.log(IPK / IS) / (v0 + 0.7 - VIN)) * IPK
     assert all(rec.dW <= 0.5 * L * i_r**2 for rec in cs)
-    if 0.4 <= f <= 0.86:   # the late window this read closes: cut (2 = both periods' edges)
+    if 0.4 <= f <= 0.8:   # the late window this read closes: cut (2 = both periods' edges)
         assert r.counters["n_restart_cuts"] == 2
 
 

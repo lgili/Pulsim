@@ -3239,8 +3239,14 @@ inline SimulationResult run_transient(
                 // across: +6.5 % of its charge at 0.88·h, +2.1 % at 0.95·h); nor are
                 // nonlinear capacitors and saturable cores. Upgrade with stages past 3γh
                 // on every steady ramp if one matters (solves on every restart piece).
-                if (!jumped) {
+                // Also when the test fired but read no ramp end above (its flag on a
+                // capacitor the ramp feeds: the cap's rate reverses at θ ≈ 2γh, |Δ1 − Δ2|
+                // passing |Δ2|/γ by 0.4 %; a −50 % charge impulse at h = 1.5 µs), on the
+                // unflagged states only (a flagged one's decay after its jump reads as a
+                // ramp to rest).
+                if (!(all && tk < ne)) {
                     bool have4 = false, ok4 = false;
+                    Vector x4;   // the fourth stage's solution (assigned on the shapes only)
                     // one reading's shape: 0 none, 1 at rest by stage 3, 2 the stage-3 kink
                     auto shape = [&](Real s0, Real s1, Real s2, Real s3, Real tol) {
                         const Real d1 = s1 - s0, d2 = s2 - s1, d3 = s3 - s2, tot = s3 - s0;
@@ -3252,6 +3258,7 @@ inline SimulationResult run_transient(
                         return std::abs(d2 - d3) > (Real{1} + Real{1} / kGamma) * std::abs(d1 - d2) + tol ? 2 : 0;
                     };
                     for (Size k = 0; k < ne; ++k) {
+                        if (ip_d[2 * k + 1] != Real{0}) continue;   // (a flagged state: its jump's decay)
                         const auto& e = ents[k];
                         const Real s0 = is_cap(e) ? e.v_prev : e.i_prev;
                         const Real s1 = state(e, ip_x1), s3 = state(e, ip_x3f);
@@ -3265,14 +3272,36 @@ inline SimulationResult run_transient(
                         const bool rest3 = sh == 1;
                         if (!have4) {   // the fourth stage, from x3 (the probe's frozen reading)
                             have4 = true;
-                            const bool sv = solved;
-                            stage_from(ip_x3f, nullptr, t1);
-                            ok4 = solved;
+                            const Vector x_k = x, b_k = b_extra;   // (as the ε solve: this shape only)
+                            const Size it_k = iters;
+                            const bool fl_k = flipped, cy_k = mask_cycle, sv = solved;
+                            const auto st_k = stamped_mask;
+                            const auto nr_s = newton_roundoff_run;
+                            const auto nr_n = result.newton_roundoff_accepts;
+                            const auto nr_w = result.newton_roundoff_omega_max;
+                            const auto nr_r = result.newton_roundoff_row;
+                            try {   // (a round-off budget too: the probe's, not the run's)
+                                stage_from(ip_x3f, nullptr, t1);
+                                ok4 = solved;
+                            } catch (const std::runtime_error&) {
+                                ok4 = false;
+                            }
+                            if (ok4) x4 = x;
                             solved = sv;
+                            newton_roundoff_run = nr_s;
+                            result.newton_roundoff_accepts = nr_n;
+                            result.newton_roundoff_omega_max = nr_w;
+                            result.newton_roundoff_row = nr_r;
                             step::restore(history, hs, ip_hist, ip_hs);
                             if (has_diodes) diodes.restore_on_bits(ip_bits1);
+                            x = x_k;
+                            b_extra = b_k;
+                            iters = it_k;
+                            flipped = fl_k;
+                            mask_cycle = cy_k;
+                            stamped_mask = st_k;
                         }
-                        if (!(ok4 && std::abs(state(e, x) - s3) <= Real{1e-2} * std::abs(tot))) continue;
+                        if (!(ok4 && std::abs(state(e, x4) - s3) <= Real{1e-2} * std::abs(tot))) continue;
                         const Real r = rest3 ? d1 / h_s : (d1 + d2) / (Real{2} * h_s);   // the slope's mean rate
                         const Real tk_ = tot / r;
                         if (tk_ < th) {
@@ -3282,7 +3311,6 @@ inline SimulationResult run_transient(
                             ts = s3;
                         }
                     }
-                    if (have4) x = ip_x3m;   // (the later stages read x)
                     all = true;
                 }
                 if (all && tk < ne) {

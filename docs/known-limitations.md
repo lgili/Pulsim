@@ -212,7 +212,8 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   0.5 %); one ending after 0.88·h is still integrated across by SDIRK
   (+6.5 % of its charge at 0.88·h, +2.1 % at 0.95·h,
   `python/tests/test_restart_ramp_end_cut.py`). The rule alone keeps the
-  impulse and the late window (+17.8 % at 0.5·h). The probe runs only where a rate can jump inside a piece (a PWL
+  impulse and the late window (an edge on the grid: +17.8 % at 0.5·h; an
+  edge off the grid is sampled at the step start, so its pulse is lost). The probe runs only where a rate can jump inside a piece (a PWL
   diode, a Newton device or stateful history, a `b_extra_fn`, a pulse,
   PWM or current-waveform source). A pulse source's ramp corners (rise and
   fall start and end, a non-zero rise or fall time) are events of the split

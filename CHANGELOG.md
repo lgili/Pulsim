@@ -17,9 +17,16 @@ for ends before 1.185·γh) was never armed. On a boost cell (12 V, 50 µH, 60 m
 0.70·h, +11 % at 0.80·h against a 200× refined run; it now reads within 0.5 % across that window
 (both current directions, h = 0.25 and 0.75 µs). The probe's three stages read the ramp (at rest
 by the third, or a kink in the third), and one more probe stage, solved only on those shapes,
-confirms the rest before the piece is cut at the ramp's end. A ramp ending after 0.88·h is still
-integrated across (+6.5 % of its charge at 0.88·h, +2.1 % at 0.95·h). The rule alone (split
-off) and runs without the rule are unchanged.
+confirms the rest before the piece is cut at the ramp's end. The same read runs when the jump
+test fired on another state and found no ramp end of its own: at h = 1.5 µs the output
+capacitor the ramp feeds (its rate reverses at θ ≈ 2γh) passed the jump test by 0.4 % and the
+step booked a `capacitor_loop` impulse of the whole ½·L·i² (−50 % charge at 0.58·h); it is now
+cut (+0.3 %). A ramp ending after 0.88·h is still integrated across (+6.5 % of its charge at
+0.88·h, +2.1 % at 0.95·h). The rule alone (split off) and runs without the rule are
+unchanged. `ll15_boost_closed_loop` (split on) now cuts 563 restart pieces (was 476; impulse
+records unchanged, 413) and moves from 4.5655 ms on: V(vout) by up to 2.2e-4 V, I(L) by
+4.2e-6 A, a V(sw) sample by up to 42 V at an edge; against a dt/20 run its L1 error goes 1.33e-2
+→ 1.20e-2 on V(sw) and 2.34e-6 → 2.27e-6 on V(vout).
 
 ### Changed: fixed-step control-graph ticks come from the run's event queue
 
