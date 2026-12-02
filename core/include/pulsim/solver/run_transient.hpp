@@ -7638,7 +7638,7 @@ inline SimulationResult run_transient(
 
         // the step left unsettled (a mask cycle or a spent budget): out of line, the
         // default path never runs it
-        auto step_breach = [&](Real t) PULSIM_STEP_DRIVER {
+        auto step_breach = [&](Real t) PULSIM_STEP_PHASE {
             // only exact-zero ties cycled (note_real_cycle): handled as a breach, not reported
             // (a cycle breaks out with flipped set; a spent budget leaves iters at max_iters)
             const bool tie_only = restart_rule && mask_cycle && !(cycle_real_t == t) &&
