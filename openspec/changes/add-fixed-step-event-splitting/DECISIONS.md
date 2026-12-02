@@ -179,6 +179,15 @@ was read for what it learned and ported, not applied.
   refuted: seven reference circuits (buck_dcm, boost_classic, flyback, rlc_step, bridge
   rectifier, lc_resonant_tank, rl_natural_response) bit-identical with the split, every circuit
   bit-identical without the rule and with the rule alone; no NaN; no allocation per step.
+- **Gate (d24298da → tip).** pwl identity 385/388: `ll14` / `ll15` pwl+split move (cuts 27 →
+  148 / 476 → 563), `ll13_active_clamp_forward` pwl+split only counts more factorizations (the
+  fourth stage; states identical); every `pwl` and `pwl+restart` cell identical; trbdf2 380/380;
+  exact 36/36. REFERENCE_STATUS (regenerated): ll14 pwl+split err_rms 0.126 → 0.111 (its edge
+  err 0.0441 → 0.0561), ll15 0.0279 → 0.027 (edge err 0.00568 → 0.00501); the dsed column of
+  half_bridge_transformer_dc / flyback_converter moves with the base itself (the same on a run
+  of d24298da). Cost (LTO, 9 rounds, medians vs a byte copy of the base): fwd_restart −0.015 %
+  (control −0.002 %), hbt_restart +0.037 % (+0.018 %), buck_pwl +0.017 % (+0.003 %), vsi_pwl
+  +0.002 % (−0.043 %): inside the control's spread.
 - **Cost.** The new reading runs only with the split, on a restart piece the cut is armed for,
   when the jump test did not fire: a few flops per linear state, and one stage solve on the two
   shapes only. `fwd_restart` / `hbt_restart` (rule alone) do not execute it.
