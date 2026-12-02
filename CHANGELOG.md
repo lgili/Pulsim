@@ -6,6 +6,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: no mask-cycle warning for diodes sitting at exactly zero under the restart rule
+
+With `discontinuity_restart=True` on `engine='pwl'`, an idle diode rectifier at exactly 0 V
+(the phase-shifted full bridge example with every gate off) cycled ON (v = V_on = 0) and OFF
+(i = 0) in every settle and raised "diode event iteration failed to settle on 200 of 201 steps
+(... mask cycle)", with waveforms equal to the rule-off run to 2.4e-20 V. A settle cycle whose
+every flip was decided on an exact zero of the diode's law is now handled as before (the bits
+of the last solve kept) but is no longer recorded in `result.event_iteration_breaches`, warned,
+or raised under `strict_event_iterations=True`. Waveforms do not change. Cycles on nonzero
+signals stay reported (the floating V_f = 0 bridge: 55 / 60 cycle breaches → 35 / 45, rule /
+rule + split, the rest exact-zero ties). The guard's own counters
+(`diagnostics["mode_guard"]["mask_cycles"]`, `settle_caps`) still count every cycle.
+
 ### Changed: fixed-step control-graph ticks come from the run's event queue
 
 On `engine='pwl'` every control graph's rate group (closed-loop helpers, C blocks, a chain with

@@ -652,3 +652,32 @@ while applying it.
   the other Newton kinds (saturable inductor, nonlinear capacitor, Lauritzen, IGBT tail,
   machines, external devices) keep the exclusion (DECISIONS above: they need the ramp-piece
   and decay rules extended to their states); no E_on / E_off / V_on tables for a Newton port.
+
+## A mask cycle on exact-zero ties is no breach (fix/core-rule-mask-cycle-and-split-resume)
+
+- **Symptom.** `examples/phase_shift_full_bridge.yaml`, every gate OFF, dt 2e-8, 200 steps, rule
+  on (split on or off): 200 event-iteration breaches (`cycle_detected`, 3 solves, first at 2e-8)
+  and the settle warning; rule off: 0. Waveforms equal the rule-off run to 2.38e-20 V.
+- **Mechanism (measured with prints).** The four rectifier diodes (conductance form,
+  V_th = V_f = 0) read exactly 0.0 V in both modes at every restart stage (backward-Euler
+  stages: the secondary is exactly 0; the rule-off trapezoidal step reads ±1.3e-20 V and
+  decides on its sign, without a cycle). `decide` turns an OFF diode ON at v ≥ V_on and an ON
+  one OFF at i ≤ 0, so 0.0 flips them every round: OFF → ON → OFF, the mask repeats, a cycle.
+  The write-up's guess (a degenerate tie at exact zero) held; the cycle check itself is
+  shared with the rule-off path, there is no separate tie-break there.
+- **Tried and dropped.** Holding the tie in `band_hold` (ON at i = 0 stays ON, or OFF at
+  v = V_on stays OFF) moves state: the ramp test's capacitor-loop record vanished (ON hold)
+  and the V_f = 0 bridge's last-bit sweep moved 3.0e-5 V (OFF hold): which side an exact zero
+  falls on is round-off there, and the sweep pins one answer to it.
+- **Fix.** Report only: at a cycle under the rule, `real_cycle()` (out of line) checks whether
+  any diode that flipped after the last solve has a nonzero crossing signal in the solved
+  mode; if so the step time is kept in `cycle_real_t`. At the step's end a breach that is
+  cycles only, none real, and not a spent budget, takes the breach path's state handling (the
+  last solve's bits) without the record, the warning or the strict throw. No state moves: the
+  V_f = 0 bridge ends at 95.17111915440569 / 95.17111709146783 V (rule / rule + split) as on
+  d24298da, with 55 / 60 → 35 / 45 recorded cycles. The guard's counters and its repair
+  attempt still see every cycle (unchanged).
+- **Cost.** A run without the rule executes the new code only on a breach (one flag test); under
+  the rule, `real_cycle` runs only when a cycle is detected.
+- **Not done.** The static path (no capacitor or inductor) keeps reporting every cycle.
+
