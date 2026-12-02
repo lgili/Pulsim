@@ -20,8 +20,10 @@ same runs read 1.46e-5 V off, the split-off runs' own error. This is fixed for i
 by resistors only: an island an inductor or a transformer winding touches keeps the old
 behaviour (0.104 V on the test circuit with a 1 mH inductor), as does any run with a
 device that reads a node besides its two terminals (MOSFET, IGBT, controlled source,
-machine); see `docs/known-limitations.md`. Runs without the split, and steps the split
-does not cut, are unchanged.
+machine), any run with a `b_extra_fn` or with device losses (their injected currents are
+not in that sum), and an island whose resistor a hook changes mid-run; see
+`docs/known-limitations.md`. Runs without the split, and steps the split does not cut, are
+unchanged.
 
 ### Fixed: a restart cut's located diode turn-off is moved on its own piece's slope
 

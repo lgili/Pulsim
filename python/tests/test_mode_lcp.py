@@ -759,6 +759,34 @@ def test_an_island_an_inductor_touches_is_not_shifted(case):
     assert all(np.array_equal(a, b) for a, b in zip(rows[0], rows[1]))
 
 
+@pytest.mark.parametrize("off", [3e-12, 0.5e-6], ids=["short", "long"])
+def test_an_island_with_an_injected_current_is_not_shifted(off):
+    """Second review: a current a `b_extra_fn` injects into an island node is not in the
+    resistors' sum, so the correction removed the common mode it sets: 10 uA into p (1 MOhm
+    per node: v(p) + v(n) = 10 V) read v(p) = 50 V for 55 V on every cut step, long pieces
+    included. A run with a `b_extra_fn` is not corrected: on the long piece (nothing lost)
+    the split run's sample equals the split-off run's to the integration error; on the 3 ps
+    piece it keeps the uncorrected, round-off-decided sample (size not asserted), and the
+    next sample is right again."""
+    rows = []
+    for split in (False, True):
+        b = _floating_island(off)
+        n, kp = b.pool.state_size(b.graph), b.node_id_of("p")
+
+        def bx(_t, n=n, kp=kp):
+            o = [0.0] * n
+            o[kp] = -1e-5
+            return o
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, t_end=4e-6, dt=1e-6, engine="pwl", discontinuity_restart=True,
+                           enable_substep_state_correction=split, b_extra_fn=bx)
+        rows.append(np.asarray(r.v("p")) + np.asarray(r.v("n")))
+    k = 2 if off > 1e-9 else 3   # the cut step's sample (long piece); the one after (short)
+    assert abs(rows[1][k] - 10.0) <= 1e-3, rows[1]   # the defect read 0.0
+    assert abs(rows[1][k] - rows[0][k]) <= 1e-3
+
+
 def test_a_floating_island_common_mode_jumps_with_a_source_inside_it():
     """The common mode is algebraic, so it may legitimately jump inside a piece: a 10 V edge of
     a source INSIDE the island (in series with the 2 mF), 3 ps before the step end, held by

@@ -1805,5 +1805,19 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   error; a miss measures 3.6e4–6.8e4× the bound),
   `test_a_floating_island_common_mode_jumps_with_a_source_inside_it`,
   `test_an_island_an_inductor_touches_is_not_shifted` (the four inductor / winding circuits:
-  bit-identical to the probe-disabled run, which 028303ff fails, and the round-off-decided
-  uncorrected error within 1.5× its macOS value).
+  bit-identical to the probe-disabled run, which 028303ff fails; the round-off-decided
+  uncorrected error's size is not asserted).
+  Second review (fresh context, tip 75e21669), measured: a current injected into a node row
+  is not in the resistors' sum, so the shift removed the common mode it sets — 10 µA into p
+  through a `b_extra_fn` read v(p) = 50 V for 55 V at every cut step, a 0.5 µs piece
+  included. Read from the code, not run: a loss port's heat into a thermal island (a Foster
+  stage to a source-held ambient), and a resistor a hook changes mid-run
+  (`refactor_parametric`) against the inverse computed at setup. Now `cm_on` is false with a
+  `b_extra_fn` or any device losses, and `island_cm` returns without a shift once a crossing
+  resistor's conductance differs from its setup value. "Σ crossing currents = 0 in any
+  integrator" above holds only without such injections. Test:
+  `test_an_island_with_an_injected_current_is_not_shifted` (short and long piece). Known and
+  left: a voltage source INSIDE a corrected island keeps the lost solve's branch current (a
+  recorded current off by about g_hold·α, 2 µA on the test island; not measured); a branch
+  not registered in the device pool (raw C++ graphs) counts as a tie; no C++ zero-allocation
+  test reaches this path; the stale-resistor return has no test.

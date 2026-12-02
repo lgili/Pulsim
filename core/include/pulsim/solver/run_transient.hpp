@@ -1953,7 +1953,8 @@ inline SimulationResult run_transient(
     // C/(γh) stamps lose its common mode at assembly (2 mF held by 2 µS, a 3 ps piece: the
     // stored sample 2.0 V off). The common mode is algebraic: summed over an island, its
     // capacitor and tie stamps cancel exactly and what is left, Σ crossing currents = 0,
-    // holds at any h in any integrator. After each piece of a cut step island_cm solves
+    // holds at any h in any integrator when no current is injected into a node row (cm_on
+    // refuses b_extra_fn and loss ports). After each piece of a cut step island_cm solves
     // that sum for the islands' uniform shifts α (L·α = R, L the Laplacian of the weak links:
     // one exact Newton step, the links being linear) and removes them. Only a weak component
     // (islands joined by resistors, ground excluded) that holds a floating capacitor, reaches
@@ -1965,12 +1966,16 @@ inline SimulationResult run_transient(
     struct CmFix {
         std::vector<Index> sn;                    // node -> shifted unknown, -1: none
         std::vector<std::array<Index, 2>> rn;     // resistors with a shifted end
-        std::vector<Real> rg;
+        std::vector<Index> rb;                    // their branches
+        std::vector<Real> rg;                     // and conductances at setup
         DenseMatrix inv;                          // their Laplacian's inverse, once (no per-piece allocation)
         Vector r, a;
     } cm;
     const bool cm_on = [&]() PULSIM_STEP_DRIVER -> bool {
-        if (!split) return false;
+        // a current injected into a node row (b_extra_fn; a loss port's heat into a thermal
+        // node) is not in the resistors' sum: the shift would remove the common mode it
+        // sets (review: 10 uA into p read 50 V for 55 V on every cut step)
+        if (!split || b_extra_fn || !pool.device_losses().empty()) return false;
         using K = pwl::DevicePool::StoredKind;
         bool cand = false;
         for (const auto& e : history.entries()) cand = cand || (e.kind == K::Capacitor && e.from >= 0 && e.to >= 0);
@@ -2059,6 +2064,7 @@ inline SimulationResult run_transient(
                 lap(sb, sa) -= g;
             }
             cm.rn.push_back({a, b});
+            cm.rb.push_back(bi);
             cm.rg.push_back(g);
         }
         Eigen::LDLT<DenseMatrix> f(lap);   // SPD: every component reaches ground
@@ -2078,6 +2084,8 @@ inline SimulationResult run_transient(
             if (sn_of(b) >= 0) cm.r[sn_of(b)] -= i;
         };
         for (Size j = 0; j < cm.rg.size(); ++j) {
+            // a hook changed the resistor (refactor_parametric): the inverse is stale, no shift
+            if (pool.resistor_params(cm.rb[j]).G != cm.rg[j]) return;
             const Index a = cm.rn[j][0], b = cm.rn[j][1];
             add(a, b, cm.rg[j] * (stamping::read_node_voltage(x, a) - stamping::read_node_voltage(x, b)));
         }
