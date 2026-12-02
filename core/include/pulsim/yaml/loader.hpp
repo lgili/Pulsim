@@ -76,10 +76,10 @@
 
 namespace pulsim::yaml {
 
-/// update-number-changing-release: the `form` of a `switch` / `diode` that
-/// names none (the branch form; `form: conductance` builds the pre-release
-/// element). MOSFET / IGBT types keep their own default.
-inline constexpr const char* kDefaultSwitchForm = "branch";
+/// The `form` of a `switch` / `diode` that names none: the conductance form
+/// (`form: branch` builds the branch form; owner decision 2026-12-02 keeps
+/// it opt-in). MOSFET / IGBT types keep their own default.
+inline constexpr const char* kDefaultSwitchForm = "conductance";
 
 /// Result type: a populated builder + simulation options.
 struct LoadedCircuit {
@@ -110,9 +110,8 @@ struct LoadOptions {
     /// Where a relative `lib:` is taken from (the YAML file's folder for
     /// `load_file`; the working directory for `load_string`).
     std::string base_dir;
-    /// The `form` of a `switch` / `diode` that names none: "branch" (the
-    /// default since the number-changing release) or "conductance" (the
-    /// pre-release netlist meaning, for the legacy period).
+    /// The `form` of a `switch` / `diode` that names none: "conductance"
+    /// (the default) or "branch".
     std::string default_switch_form{kDefaultSwitchForm};
 };
 

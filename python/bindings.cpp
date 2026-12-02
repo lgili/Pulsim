@@ -97,10 +97,10 @@ using namespace pybind11::literals;  // for "name"_a kwarg shorthand
 
 namespace pulsim_kernel_bindings {
 
-// update-number-changing-release: THE default `form` of add_switch /
-// add_diode (the YAML loader's is yaml::kDefaultSwitchForm). The branch form
-// since the release; form='conductance' builds the pre-release element.
-inline constexpr const char* kDefaultSwitchForm = "branch";
+// THE default `form` of add_switch / add_diode (the YAML loader's is
+// yaml::kDefaultSwitchForm): the conductance form; form='branch' is opt-in
+// (owner decision 2026-12-02: the branch form is not a release default).
+inline constexpr const char* kDefaultSwitchForm = "conductance";
 
 using pulsim_bindings_common::resolve_b_extra;
 
@@ -1800,11 +1800,10 @@ void init_module(py::module_& m) {
               py::arg("R_on") = py::none(),
               py::return_value_policy::reference,
               "Add a binary switched diode (V2's "
-              "SwitchedDiode). form='branch' (default since the "
-              "number-changing release): R_on (default 0; a given g_on "
-              "means R_on = 1/g_on) and g_off (default 0); "
-              "form='conductance' (the pre-release default): g_on/g_off "
-              "in siemens, both required. "
+              "SwitchedDiode). form='conductance' (default): g_on/g_off "
+              "in siemens, both required; form='branch' (opt-in): R_on "
+              "(default 0; a given g_on means R_on = 1/g_on) and g_off "
+              "(default 0). "
               "V_f: forward drop while ON (PSIM's diode voltage "
               "drop), in volts: v = V_f + i/g_on; must be finite "
               "and >= 0. V_th: turn-on threshold in volts, "
@@ -1866,12 +1865,11 @@ void init_module(py::module_& m) {
               py::arg("R_on") = py::none(),
               py::return_value_policy::reference,
               "Add a controlled switch (driven by switch_fn at simulation "
-              "time). form='branch' (default since the number-changing "
-              "release): its own current unknown, R_on >= 0 in series when "
-              "closed (default 0 = ideal; a given g_on means R_on = 1/g_on), "
-              "g_off >= 0 when open (default 0) — the same element as "
-              "add_ideal_switch. form='conductance' (the pre-release "
-              "default): g_on/g_off in siemens, both required.")
+              "time). form='conductance' (default): g_on/g_off in siemens, "
+              "both required. form='branch': its own current unknown, "
+              "R_on >= 0 in series when closed (default 0 = ideal; a given "
+              "g_on means R_on = 1/g_on), g_off >= 0 when open (default 0) "
+              "— the same element as add_ideal_switch.")
         // ---- Layer 2 V1: power-device helpers ----
         .def("add_mosfet",
               &builder::CircuitBuilder::add_mosfet,
@@ -4387,9 +4385,8 @@ void init_module(py::module_& m) {
         for (const auto& e : a) o.allow_native_code.push_back(os.attr("fspath")(e).cast<std::string>());
         return o;
     };
-    // update-number-changing-release: `switch_form` is the form of a
-    // `switch` / `diode` that names none ('conductance' = the pre-release
-    // netlist meaning, for the legacy period).
+    // `switch_form` is the form of a `switch` / `diode` that names none
+    // ('conductance', the default; 'branch' builds the branch form).
     auto load_options = [native_allow](const py::object& allow_native_code,
                                        const std::string& switch_form) {
         if (switch_form != "branch" && switch_form != "conductance") {
@@ -4417,8 +4414,8 @@ void init_module(py::module_& m) {
         "symlinks followed) an `external_device` entry may load; without "
         "it every such entry is refused (a relative `lib:` is taken from "
         "the working directory). `switch_form`: the form of a `switch` / "
-        "`diode` that names none ('branch', the default; 'conductance' "
-        "restores the pre-release meaning).");
+        "`diode` that names none ('conductance', the default; 'branch' "
+        "builds the branch form).");
     m.def("load_yaml_file",
         [emit_load_warnings, load_options](const std::string& path,
                                            const py::object& allow_native_code,

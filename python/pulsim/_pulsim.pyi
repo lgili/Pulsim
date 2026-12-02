@@ -1714,9 +1714,9 @@ class CircuitBuilder:
         ``{name}.th`` from the speed node into a 1 F capacitor ``{name}.ct``,
         so ``v(theta_node) = ∫ω dt`` (starting at 0).
         """
-    def add_diode(self, name: str, anode: str, cathode: str, g_on: float | None = None, g_off: float | None = None, V_th: float = 0.0, V_f: float = 0.0, *, form: str = 'branch', R_on: float | None = None) -> CircuitBuilder:
+    def add_diode(self, name: str, anode: str, cathode: str, g_on: float | None = None, g_off: float | None = None, V_th: float = 0.0, V_f: float = 0.0, *, form: str = 'conductance', R_on: float | None = None) -> CircuitBuilder:
         """
-        Add a binary switched diode (V2's SwitchedDiode). form='branch' (default since the number-changing release): R_on (default 0; a given g_on means R_on = 1/g_on) and g_off (default 0); form='conductance' (the pre-release default): g_on/g_off in siemens, both required. V_f: forward drop while ON (PSIM's diode voltage drop), in volts: v = V_f + i/g_on; must be finite and >= 0. V_th: turn-on threshold in volts, effectively max(V_th, V_f) when V_f > 0; V_th > V_f is a hysteresis band. OFF is plain g_off.
+        Add a binary switched diode (V2's SwitchedDiode). form='conductance' (default): g_on/g_off in siemens, both required; form='branch' (opt-in): R_on (default 0; a given g_on means R_on = 1/g_on) and g_off (default 0). V_f: forward drop while ON (PSIM's diode voltage drop), in volts: v = V_f + i/g_on; must be finite and >= 0. V_th: turn-on threshold in volts, effectively max(V_th, V_f) when V_f > 0; V_th > V_f is a hysteresis band. OFF is plain g_off.
         """
     def add_excess_loss(self, name: str, m_a: str, m_b: str, c: float, eps: float) -> CircuitBuilder:
         """
@@ -1917,9 +1917,9 @@ class CircuitBuilder:
         """
         Add a sinusoidal AC voltage source. Output is v_dc + v_amplitude·sin(2π·f·t + φ). `phase` is in RADIANS. The time-varying value is automatically overlaid by run_transient — no b_extra_fn lambda needed. Used for AC mains analysis, rectifier studies, audio-amp testing.
         """
-    def add_switch(self, name: str, n_pos: str, n_neg: str, g_on: float | None = None, g_off: float | None = None, *, form: str = 'branch', R_on: float | None = None) -> CircuitBuilder:
+    def add_switch(self, name: str, n_pos: str, n_neg: str, g_on: float | None = None, g_off: float | None = None, *, form: str = 'conductance', R_on: float | None = None) -> CircuitBuilder:
         """
-        Add a controlled switch (driven by switch_fn at simulation time). form='branch' (default since the number-changing release): its own current unknown, R_on >= 0 in series when closed (default 0 = ideal; a given g_on means R_on = 1/g_on), g_off >= 0 when open (default 0) — the same element as add_ideal_switch. form='conductance' (the pre-release default): g_on/g_off in siemens, both required.
+        Add a controlled switch (driven by switch_fn at simulation time). form='conductance' (default): g_on/g_off in siemens, both required. form='branch': its own current unknown, R_on >= 0 in series when closed (default 0 = ideal; a given g_on means R_on = 1/g_on), g_off >= 0 when open (default 0) — the same element as add_ideal_switch.
         """
     def add_thyristor(self, name: str, anode: str, cathode: str, R_on: float = 0.001, R_off: float = 1000000000.0, *, V_f: float = 0.0, I_H: float = 0.0, V_th: float = 0.0) -> CircuitBuilder:
         """
@@ -4859,13 +4859,13 @@ def linear_branch_currents(graph: Graph, pool: DevicePool, states: typing.Annota
     """
     The branch current `res.i` reads (INTO the first pin of a resistor, switch, diode or gyrator port; OUT of n_pos of a current source, VCCS, CCCS) of a linear / PWL branch (switch, PWL diode under `closed`, the stored mode per row; resistor; current sources at each row's time; VCCS; CCCS; gyrator `port` 1 or 2) at each row of `states`, from the law the solver stamped. `left_limits`: a waveform source's jump rows read their left limit (a result that keeps event limits stores it there). `unsolved` (one flag per row, the recorded `switch_states_unsolved`): such a row reads the next solved row's value, NaN when none follows. None for any other kind.
     """
-def load_yaml_file(path: str, *, allow_native_code: typing.Any = None, switch_form: str = 'branch') -> LoadedCircuit:
+def load_yaml_file(path: str, *, allow_native_code: typing.Any = None, switch_form: str = 'conductance') -> LoadedCircuit:
     """
     Parse a YAML circuit description from disk. Returns LoadedCircuit(builder, options); errors and warnings name the path. Same key checks as `load_yaml_string`; a relative `lib:` of an `external_device` is taken from the file's folder.
     """
-def load_yaml_string(yaml_text: str, *, allow_native_code: typing.Any = None, switch_form: str = 'branch') -> LoadedCircuit:
+def load_yaml_string(yaml_text: str, *, allow_native_code: typing.Any = None, switch_form: str = 'conductance') -> LoadedCircuit:
     """
-    Parse a YAML circuit description from an in-memory string. Returns LoadedCircuit(builder, options). Warns on unknown top-level / `circuit:` / `simulation:` keys; refuses a `simulation:` block indented under `circuit:`. `allow_native_code`: the shared libraries (paths or directories, symlinks followed) an `external_device` entry may load; without it every such entry is refused (a relative `lib:` is taken from the working directory). `switch_form`: the form of a `switch` / `diode` that names none ('branch', the default; 'conductance' restores the pre-release meaning).
+    Parse a YAML circuit description from an in-memory string. Returns LoadedCircuit(builder, options). Warns on unknown top-level / `circuit:` / `simulation:` keys; refuses a `simulation:` block indented under `circuit:`. `allow_native_code`: the shared libraries (paths or directories, symlinks followed) an `external_device` entry may load; without it every such entry is refused (a relative `lib:` is taken from the working directory). `switch_form`: the form of a `switch` / `diode` that names none ('conductance', the default; 'branch' builds the branch form).
     """
 def make_carrier_pwm_fn(period: float, duty: DutyRegister, switch_idx: int, num_switches: int, low_side: int = -1, dead_time: float = 0.0, phase: float = 0.0) -> SwitchSchedule:
     """

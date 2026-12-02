@@ -3,22 +3,24 @@
 
     next_defaults.py --list        # print the table (option, current, legacy, engine, owner)
 
-Since the release (update-number-changing-release R1) ``PROFILE`` / ``PLAN`` /
-``BUILDER`` / ``ROUTE`` are the LIBRARY DEFAULTS (``check_current()`` proves it:
-an empty list); each entry names the OpenSpec change and decision that owns it
-and the explicit value that restores the pre-release behaviour (``legacy``).
+Since the release (update-number-changing-release R1) ``PROFILE`` / ``PLAN``
+are the LIBRARY DEFAULTS (``check_current()`` proves it: an empty list); each
+entry names the OpenSpec change and decision that owns it and the explicit
+value that restores the pre-release behaviour (``legacy``). ``BUILDER`` is
+empty and ``ROUTE`` is None: the owner's decision of 2026-12-02 keeps
+``mode_selection='auto'``, the branch form and the exact ``engine='auto'``
+route OPT-IN (``OPT_IN``, listed, never applied by the profile).
 
 ``LEGACY`` is the harness profile of the legacy period: the explicit options
 that reproduce the pre-release numbers (``legacy_kwargs`` / ``install_legacy``:
-every ``simulate()`` call gets them where it did not set the keyword,
-``engine='auto'`` becomes the pre-release route, ``add_switch`` /
-``add_diode`` build the conductance form). The old goldens stay checkable
-with it. Before the release ``apply_profile`` / ``builder_form`` /
+every ``simulate()`` call gets them where it did not set the keyword;
+``engine='auto'`` is resolved first so that the engine's entries apply). The
+old goldens stay checkable with it. Before the release ``apply_profile`` / ``builder_form`` /
 ``plan_defaults`` injected the then-candidate profile; they still do (now
 redundant with the defaults, kept for the rehearsal tool).
 
-``form='branch'`` is not a ``simulate()`` keyword: it is a builder-time choice.
-The harness applies it by patching ``CircuitBuilder.add_switch`` /
+``form='branch'`` (opt-in) is not a ``simulate()`` keyword: it is a builder-time
+choice. ``builder_form()`` applies it by patching ``CircuitBuilder.add_switch`` /
 ``add_diode`` for the duration of a build so that a netlist that gives
 ``g_on`` / ``g_off`` builds the branch form with ``R_on = 1/g_on`` and the same
 ``g_off`` (design D6 of add-branch-form-ideal-switch; the same patch as
@@ -55,9 +57,6 @@ PROFILE = {
         "enable_substep_state_correction": Entry(
             True, "add-fixed-step-event-splitting",
             "DECISIONS 1 (flips with the restart rule, maintainer's); refused without the rule", "split"),
-        "mode_selection": Entry(
-            "auto", "add-complementarity-mode-selection",
-            "DECISIONS F5 ('auto' is the value the release flips to)", "mode_auto"),
         "control_tick": Entry(
             "state", "add-compiled-control-graph",
             "DECISIONS G30 (default 'label' until the release; G32 queue ticks)", "tick_state"),
@@ -67,17 +66,11 @@ PROFILE = {
             "dev_interface"),
     },
     "trbdf2": {
-        "mode_selection": Entry(
-            "auto", "add-complementarity-mode-selection",
-            "DECISIONS F5 (on trbdf2 'auto' resolves to the settle: no 'auto' rule there yet)",
-            "mode_auto"),
         "control_tick": Entry("state", "add-compiled-control-graph", "DECISIONS G30", "tick_state"),
         "device_path": Entry("interface", "add-unified-device-interface", "DECISIONS 23/25",
                              "dev_interface"),
     },
     "dsed": {
-        "mode_selection": Entry("auto", "add-complementarity-mode-selection", "DECISIONS F5",
-                                "mode_auto"),
         "control_tick": Entry("state", "add-compiled-control-graph", "DECISIONS G30", "tick_state"),
         # without dt only (an explicit dt / store_every / recorders keep today's samples)
         "output_rtol": Entry(
@@ -109,20 +102,31 @@ PLAN = {
         "uniform_rules"),
 }
 
-# Builder-time choice, every engine (applied by builder_form()).
-BUILDER = {"form": Entry("branch", "add-branch-form-ideal-switch",
-                         "DECISIONS 23 (measurement gate: flip allowed on pwl), 39 (flip "
-                         "evidence); CORE_ROADMAP decision 3 (the default switch model)",
-                         "branch")}
+# Builder-time defaults the release flips (applied by builder_form()): none.
+BUILDER: dict = {}
 
-# engine='auto' under the profile: the route the release gives (not a keyword).
-ROUTE = Entry(
-    "without dt: exact if the kernel's exact capability table takes every device, no "
-    "b_extra_fn and no keyword the exact engine refuses, else trbdf2 (and trbdf2 when the "
-    "exact run refuses by name); an explicit dt -> pwl",
-    "add-exact-propagator-strategy",
-    "D11 + 'Route report and the default-flip gate' (2026-11-18); task 19.1 (open)",
-    "auto")
+# engine='auto' under the profile: the route stays the pre-release one (no flip).
+ROUTE = None
+
+# Candidates the owner kept OPT-IN (2026-12-02): reachable by an explicit
+# option, never applied by the profile, listed by --list.
+_OWNER = "owner decision 2026-12-02: stays opt-in"
+OPT_IN = {
+    "mode_selection": Entry(
+        "auto", "add-complementarity-mode-selection",
+        f"DECISIONS F5; {_OWNER} (simulate(mode_selection='auto'))", "mode_auto"),
+    "form": Entry(
+        "branch", "add-branch-form-ideal-switch",
+        f"DECISIONS 23, 39; {_OWNER} (add_switch / add_diode form='branch'; YAML "
+        "`form: branch` or load_yaml_*(switch_form='branch'))", "branch"),
+    "route": Entry(
+        "without dt: exact if the kernel's exact capability table takes every device, no "
+        "b_extra_fn and no keyword the exact engine refuses, else trbdf2 (and trbdf2 when the "
+        "exact run refuses by name); an explicit dt -> pwl",
+        "add-exact-propagator-strategy",
+        f"D11; {_OWNER} (pulsim._plan.AUTO_EXACT_ROUTE = True; engine='exact' by name)",
+        "auto"),
+}
 
 # Opt-in, not a default: an extra column only.
 EXTRA = {"esdirk43": ("trbdf2", {"integrator": "esdirk43"},
@@ -151,15 +155,12 @@ NOT_APPLIED = (
 # warning, trbdf2 refused); output_rtol=0 is the rule's explicit off.
 LEGACY = {
     "pwl": {"discontinuity_restart": False, "enable_substep_state_correction": False,
-            "mode_selection": "legacy",
             "control_tick": "label", "device_path": "legacy", "undriven": "closed"},
-    "trbdf2": {"mode_selection": "legacy", "control_tick": "label",
-               "device_path": "legacy", "undriven": "refuse"},
-    "dsed": {"mode_selection": "legacy", "control_tick": "label", "output_rtol": 0,
-             "undriven": "closed"},
+    "trbdf2": {"control_tick": "label", "device_path": "legacy", "undriven": "refuse"},
+    "dsed": {"control_tick": "label", "output_rtol": 0, "undriven": "closed"},
 }
-LEGACY_BUILDER = {"form": "conductance"}        # add_switch / add_diode (YAML: `form: conductance`)
-LEGACY_YAML = {"switch_form": "conductance"}    # load_yaml_file / load_yaml_string: a netlist's default
+LEGACY_BUILDER: dict = {}   # the builder's defaults did not flip (the conductance form)
+LEGACY_YAML: dict = {}      # nor the YAML loader's
 # 2.1.0's event-split snap band (now simulate(split_snap=...), default 1e-6): a legacy pwl
 # call that turns the split on gets it; with the split off simulate() refuses the keyword.
 LEGACY_SPLIT_SNAP = 0.01
@@ -180,9 +181,9 @@ def legacy_kwargs(engine: str) -> dict:
 def legacy():
     """The legacy profile for the duration: every ``pulsim.simulate`` call takes
     ``LEGACY`` for its engine where it did not set the keyword (``engine='auto'``
-    first takes ``legacy_route``; a ``solver=`` bundle's set fields count as
-    set), ``add_switch`` / ``add_diode`` without ``form`` build the conductance
-    form, YAML netlists load with ``LEGACY_YAML``, ``LEGACY_PLAN`` is set.
+    first takes ``legacy_route``, the library's own route; a ``solver=`` bundle's
+    set fields count as set), ``LEGACY_BUILDER`` / ``LEGACY_YAML`` (empty: no
+    builder default flipped) apply where given, ``LEGACY_PLAN`` is set.
     Restored after."""
     import pulsim
     from pulsim import _plan
@@ -207,12 +208,10 @@ def legacy():
         return orig(*args, **add, **kw)
 
     def add_switch(self, *a, **k):
-        k.setdefault("form", LEGACY_BUILDER["form"])
-        return sw(self, *a, **k)
+        return sw(self, *a, **{**LEGACY_BUILDER, **k})
 
     def add_diode(self, *a, **k):
-        k.setdefault("form", LEGACY_BUILDER["form"])
-        return di(self, *a, **k)
+        return di(self, *a, **{**LEGACY_BUILDER, **k})
     yf, ys = pulsim.load_yaml_file, pulsim.load_yaml_string
 
     def load_yaml_file(*a, **k):
@@ -234,8 +233,9 @@ def legacy():
 
 
 def check_current() -> list:
-    """The release is the profile: every PROFILE / PLAN / BUILDER entry is the
-    library's default. Returns the mismatches (empty = the flip is the profile)."""
+    """The release is the profile: every PROFILE / PLAN entry is the library's
+    default, and no OPT_IN entry is. Returns the mismatches (empty = the flip
+    is the profile)."""
     import inspect
 
     import pulsim
@@ -244,7 +244,6 @@ def check_current() -> list:
     resolved = {  # keyword -> the value simulate() runs with when the call leaves it unset
         "discontinuity_restart": _plan.DEFAULT_DISCONTINUITY_RESTART,
         "enable_substep_state_correction": _plan.DEFAULT_SUBSTEP_STATE_CORRECTION,
-        "mode_selection": _plan.DEFAULT_MODE_SELECTION,
         "device_path": _plan.DEFAULT_DEVICE_PATH,
         "output_rtol": _plan.DEFAULT_OUTPUT_RTOL,
         "control_tick": sig["control_tick"].default,
@@ -253,10 +252,14 @@ def check_current() -> list:
            for eng, rows in PROFILE.items() for k, e in rows.items() if resolved.get(k) != e.value]
     bad += [f"_plan.{k}: library {getattr(_plan, k)!r} != profile {e.value!r}"
             for k, e in PLAN.items() if getattr(_plan, k) != e.value]
+    if sig["mode_selection"].default is not None:
+        bad.append(f"simulate: mode_selection default {sig['mode_selection'].default!r} is not None")
+    if _plan.AUTO_EXACT_ROUTE:
+        bad.append("_plan.AUTO_EXACT_ROUTE is on (the exact route is opt-in)")
     for meth in ("add_switch", "add_diode"):
         doc = getattr(pulsim.CircuitBuilder, meth).__doc__ or ""
-        if f"form: str = '{BUILDER['form'].value}'" not in doc:
-            bad.append(f"CircuitBuilder.{meth}: default form is not {BUILDER['form'].value!r}")
+        if "form: str = 'conductance'" not in doc:
+            bad.append(f"CircuitBuilder.{meth}: default form is not 'conductance'")
     return bad
 
 
@@ -306,7 +309,7 @@ def table() -> list:
     rows = [(eng, k, e) for eng, d in PROFILE.items() for k, e in d.items()]
     rows += [("all", k, e) for k, e in BUILDER.items()]
     rows += [("all", f"_plan.{k}", e) for k, e in PLAN.items()]
-    rows += [("auto", "route", ROUTE)]
+    rows += [("auto", "route", ROUTE)] if ROUTE is not None else []
     rows += [(eng, "integrator (extra column)", e) for eng, _, e in EXTRA.values()]
     return rows
 
@@ -327,6 +330,9 @@ def main(argv=None) -> int:
         if k == "_plan.DEFAULT_UNDRIVEN":
             old = "undriven= per engine (LEGACY)"
         print(f"| {eng} | `{k}` | `{e.value!r}` | `{old!r}` | `{e.change}` | {e.decision} |")
+    print("\nOpt-in (not defaults; owner decision 2026-12-02):\n")
+    for k, e in OPT_IN.items():
+        print(f"- `{k}` = `{e.value!r}` (`{e.change}`): {e.decision}")
     print("\nNot applied by the harness:\n")
     for eng, what, ch, why in NOT_APPLIED:
         print(f"- {eng}: {what} (`{ch}`): {why}")

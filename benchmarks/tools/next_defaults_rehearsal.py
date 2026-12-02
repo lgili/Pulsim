@@ -12,9 +12,11 @@ Configurations: (a) the five of ``reference_status.CONFIGS``, unchanged;
 (``pwl:restart`` is the (a) cell ``pwl+restart``, the same run; ``pwl:split`` is
 ``pwl+split``: the split alone is refused, it requires the restart rule); (c)
 ``<engine>+next`` = the whole profile for that engine; (d) ``auto`` (today) and
-``auto+next`` (the release route: ``pulsim.exact_route`` says every segment is
-exact -> the exact engine, otherwise trbdf2; both without ``dt``, as a script
-that passes none; with a ``dt`` the route is pwl and the cell is ``pwl+next``);
+``auto+next`` (without ``dt``, as a script that passes none: the library's route
+under the profile; only when ``next_defaults.ROUTE`` is set -- the owner kept it
+opt-in on 2026-12-02 -- the exact route: ``pulsim.exact_route`` says every segment
+is exact -> the exact engine, otherwise trbdf2; with a ``dt`` the route is pwl and
+the cell is ``pwl+next``);
 extra: ``trbdf2+esdirk43`` and ``trbdf2+next+esdirk43`` (opt-in, not a default).
 
 Each cell is graded exactly as ``reference_status.py`` grades it (one reference
@@ -85,16 +87,21 @@ def configs() -> dict:
         for k, e in {**nd.PROFILE[eng], **nd.BUILDER}.items():
             C[f"{eng}:{e.short}"] = dict(engine=eng, kw={} if k == "form" else {k: e.value},
                                          form=k == "form", group="b", option=k)
-        C[f"{eng}+next"] = dict(engine=eng, kw=nd.profile_kwargs(eng), form=True, group="c", plan=True)
+        C[f"{eng}+next"] = dict(engine=eng, kw=nd.profile_kwargs(eng), form=bool(nd.BUILDER), group="c",
+                                plan=True)
     _, kw, _ = nd.EXTRA["esdirk43"]
     C["trbdf2+esdirk43"] = dict(engine="trbdf2", kw=dict(kw), form=False, group="extra")
     C["trbdf2+next+esdirk43"] = dict(engine="trbdf2", kw={**nd.profile_kwargs("trbdf2"), **kw},
-                                     form=True, group="extra", plan=True)
+                                     form=bool(nd.BUILDER), group="extra", plan=True)
     C["auto"] = dict(engine="auto", kw={}, form=False, group="d")
-    # the release route alone (today's options) isolates the route from the options
-    C["auto:route"] = dict(engine="auto", kw={}, form=False, group="b", option="route", route=True)
-    C["auto+next"] = dict(engine="auto", kw={}, form=True, group="d", route=True, profile=True,
-                        plan=True)
+    # the release route alone (today's options) isolates the route from the options; the
+    # owner kept the route opt-in (2026-12-02: nd.ROUTE is None): 'auto+next' is then the
+    # library's own route under the profile
+    route = nd.ROUTE is not None
+    if route:
+        C["auto:route"] = dict(engine="auto", kw={}, form=False, group="b", option="route", route=True)
+    C["auto+next"] = dict(engine="auto", kw={}, form=bool(nd.BUILDER), group="d", route=route,
+                          profile=route, plan=True)
     return C
 
 
@@ -742,7 +749,7 @@ def blockers(allu, rows):
                      f"({_err(a)}) -> {b['outcome']} ({_err(b)}); responsible: {route}. {_why(b)} "
                      f"Repro: {repro}")
             continue
-        opts = {CONFIGS[n]["option"] for n in resp} or set(nd.profile_kwargs(e)) | {"form"}
+        opts = {CONFIGS[n]["option"] for n in resp} or set(nd.profile_kwargs(e)) | set(nd.BUILDER)
         L.append(f"{i}. `{u.removeprefix('circuits/')}` on {e}: {a['outcome']} ({_err(a)}) -> "
                  f"{b['outcome']} ({_err(b)}); responsible: {', '.join(resp) or 'combination'}. "
                  f"{_why(b)} Repro: {_repro(u, e, opts)}")

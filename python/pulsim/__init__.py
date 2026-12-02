@@ -2705,14 +2705,9 @@ def simulate(
         the grid is variable either way.
     engine
         ``'auto'`` (default), ``'trbdf2'``, ``'pwl'`` or ``'exact'`` —
-        see above. Since the number-changing release ``'auto'`` without
-        ``dt`` runs a circuit whose every device has an exact segment
-        (switches, PWL diodes, linear devices; no ``b_extra_fn``; no
-        keyword the exact engine refuses) on the exact engine, and on
-        ``'trbdf2'`` when the exact engine refuses it by name (before or
-        during the run) or when a Newton device is present; with ``dt`` it
-        is ``'pwl'``. Pass an explicit ``engine=`` for the old route
-        (``'trbdf2'`` without ``dt``). ``'exact'`` is the canonical name of the event-driven
+        see above. ``'auto'`` without ``dt`` is ``'trbdf2'``, with ``dt``
+        ``'pwl'`` (the route to the exact engine is not a default: pass
+        ``engine='exact'``). ``'exact'`` is the canonical name of the event-driven
         exact engine; ``'dsed'`` is its alias (one engine: the result's
         ``engine_used`` and refusals name ``'dsed'``).
         :func:`pulsim.exact_route` reports which segments of a run are
@@ -2841,10 +2836,8 @@ def simulate(
         a finite difference: see :mod:`pulsim.sensitivity`.
 
     mode_selection
-        How PWL diodes are decided at an event. ``None`` (default):
-        ``'auto'`` since the number-changing release
-        (``pulsim._plan.DEFAULT_MODE_SELECTION``). ``'legacy'``: the
-        settle; on ``engine='dsed'`` a guard judges
+        How PWL diodes are decided at an event. ``None`` / ``'legacy'``
+        (default): the settle; on ``engine='dsed'`` a guard judges
         each settled mode on its own exact trajectory and re-decides an
         event whose mode violates a diode's law with the complementarity
         problem (LCP) — counted in ``result.diagnostics['mode_guard']``.
@@ -3521,8 +3514,9 @@ def _route(
     engine landed on. Returns ``(engine, route_reasons, mode_selection,
     mode_auto)``."""
     _auto_exact = []
-    if engine == "auto" and (dt is None or dt <= 0) and not _AUTO_EXACT_OFF.get():
-        # update-number-changing-release (add-exact-propagator-strategy D11,
+    if engine == "auto" and _planning.AUTO_EXACT_ROUTE and (dt is None or dt <= 0) \
+            and not _AUTO_EXACT_OFF.get():
+        # opt-in (_plan.AUTO_EXACT_ROUTE; add-exact-propagator-strategy D11,
         # the rule of benchmarks/tools/next_defaults.py ROUTE): without dt,
         # 'auto' takes the exact engine when every device has an exact
         # segment (the kernel's exact capability table: no Newton device), no
@@ -3554,9 +3548,9 @@ def _route(
         raise _unsupported(
             "auto", "resume_from",
             "simulate(engine='auto', resume_from=...): " + _EXACT_SNAPSHOT_WHY
-            + " (This call does not take the exact route: it passes dt or a "
-            "keyword the exact engine refuses. Resume with the options of the "
-            "run that wrote the snapshot.)")
+            + (" (This call does not take the exact route: it passes dt or a "
+               "keyword the exact engine refuses. Resume with the options of the "
+               "run that wrote the snapshot.)" if _planning.AUTO_EXACT_ROUTE else ""))
     if engine == "dsed":
         # Hard-fail on kwargs the DSED path cannot honor. Silently
         # dropping these is the worst failure mode a simulator can
@@ -3971,9 +3965,6 @@ def _plan_run(
     # locals(): simulate() has ~150 locals and pays on every call. The rows
     # only the exact engine refuses are read in its branch, below.
     # test_simulation_object keeps both literals equal to the table.
-    # The release defaults the plan resolves (_plan.py, one place).
-    if mode_selection is None:
-        mode_selection = _planning.DEFAULT_MODE_SELECTION
     _opt_values = {
         "rtol": rtol, "atol": atol, "dt_init": dt_init,
         "integrator": integrator, "stiffness_threshold": stiffness_threshold,

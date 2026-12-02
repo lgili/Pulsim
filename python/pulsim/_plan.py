@@ -47,15 +47,20 @@ DEFAULT_SUBSTEP_STATE_CORRECTION = True
 
 # THE run defaults the number-changing release flipped that simulate()
 # resolves when the call leaves the keyword None (one place: the plan).
-# mode_selection: 'auto' on every engine (mode_selection='legacy' restores
-# the settle); device_path: 'interface' on pwl / trbdf2 (device_path=
-# 'legacy' restores the hand stamps; the exact engine stamps its own);
-# output_rtol: the exact engine's output-grid rule where the engine picks
-# the samples (no dt / store_every / recorders / sensitivities, not
-# integrator='bdf2'); output_rtol=0 restores the 10 us default grid.
-DEFAULT_MODE_SELECTION = "auto"
+# device_path: 'interface' on pwl / trbdf2 (device_path='legacy' restores
+# the hand stamps; the exact engine stamps its own); output_rtol: the exact
+# engine's output-grid rule where the engine picks the samples (no dt /
+# store_every / recorders / sensitivities, not integrator='bdf2');
+# output_rtol=0 restores the 10 us default grid. mode_selection is NOT
+# flipped (owner decision 2026-12-02): None is the settle, 'auto' opt-in.
 DEFAULT_DEVICE_PATH = "interface"
 DEFAULT_OUTPUT_RTOL = 1e-5
+
+# engine='auto' without dt: False (the default) routes to trbdf2, as before
+# the release; True takes the exact engine where every device has an exact
+# segment (add-exact-propagator-strategy D11). Not flipped (owner decision
+# 2026-12-02): opt-in, no keyword (engine='dsed' asks for the exact engine).
+AUTO_EXACT_ROUTE = False
 
 # simulate(undriven=None): the policy for controlled switches nothing drives
 # (no switch_fn, no closed loop's gate), read only when the call leaves it

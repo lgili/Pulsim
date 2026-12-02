@@ -40,8 +40,8 @@ struct Defaults {
     // update-number-changing-release: the flipped defaults of a run (the
     // old value of each stays reachable by an explicit option: RunOptions
     // discontinuity_restart = false, control_tick_state = false,
-    // device_path = Legacy). mode_selection 'auto' is resolved by simulate()
-    // (the kernel has no 'auto' rule: RunOptions keeps Legacy = the settle).
+    // device_path = Legacy). mode_selection stays the settle (Legacy); 'auto'
+    // is opt-in, resolved by simulate() (owner decision 2026-12-02).
     static constexpr bool discontinuity_restart = true;
     static constexpr bool substep_state_correction = true;
     static constexpr bool control_tick_state = true;

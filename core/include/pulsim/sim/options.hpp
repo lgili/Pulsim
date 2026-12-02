@@ -72,8 +72,8 @@ struct OptionSpec {
 /// `pulsim._pulsim.run_option_table()`; a test asserts its names equal
 /// simulate()'s parameters.
 inline constexpr std::array<OptionSpec, 55> kRunOptionTable{{
-    // 'auto' (update-number-changing-release): with dt pwl; without dt the
-    // exact engine when every device has an exact segment, else trbdf2.
+    // 'auto': with dt pwl; without dt trbdf2 (the exact route stays opt-in:
+    // engine='dsed'; owner decision 2026-12-02).
     {"engine", kEvery, Unset::Always, "'auto'", ""},
     {"rtol", kTrBdf2 | kExact, Unset::None, "1e-5 (trbdf2), 1e-6 (exact)",
      "rtol bounds a variable step's error estimate; a fixed step has none"},
@@ -173,7 +173,7 @@ inline constexpr std::array<OptionSpec, 55> kRunOptionTable{{
     // pwl / trbdf2: the stage recurrence (add-parameter-sensitivities
     // group 5), a run that meets an event refused by name there
     {"sensitivities", kEvery, Unset::None, "None", ""},
-    {"mode_selection", kEvery, Unset::Legacy, "None ('auto')", ""},
+    {"mode_selection", kEvery, Unset::Legacy, "None ('legacy')", ""},
     {"allow_implicit_segments", kExact, Unset::None, "None",
      "allow_implicit_segments governs the exact engine's numeric segments"},
     // Every engine: the policy for controlled switches nothing drives,
