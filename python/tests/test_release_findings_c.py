@@ -261,8 +261,8 @@ def test_the_flyback_gate_off_hands_the_magnetising_current_to_the_secondary():
     from .test_saturable_transformer import N
     r = _flyback_run("dsed", 6e-6, dt_out=1e-9)
     t = np.asarray(r.times)
-    k = int(np.searchsorted(t, 5e-6))
-    assert t[k] == pytest.approx(5e-6, abs=1e-15)
+    k = int(np.searchsorted(t, 5e-6, side="right")) - 1   # the gate-off row (left limit)
+    assert t[k] == pytest.approx(5e-6, abs=1e-12) and 0 < t[k + 1] - t[k] <= 1.5e-9
     i_p = float(np.asarray(r.i("T1.p"))[k])
     i_s = float(np.asarray(r.i("T1.s"))[k + 1])
     assert i_p > 2.0

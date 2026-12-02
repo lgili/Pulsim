@@ -13,15 +13,20 @@ every turn-off: the secondary diode read its on-interval reverse bias (−24 V) 
 stayed OFF, and the event's projection collapsed the 2.06 A magnetising current through the
 switch's `R_off` in 0.26 ps; the forward bias existed only inside that collapsed transient,
 which the complementarity guard did not look at. The guard now samples the settled mode inside
-an event projection that removed more than half of a state (at τ, τ/10, τ/100, τ/1000 of the
-collapsed cluster) and hands a diode that breaks its law there to the LCP, as it already did
+an event projection that removed more than half of a state larger than 1e-6 of the largest
+one (at τ, τ/10, τ/100, τ/1000 of the collapsed cluster) and hands a diode that breaks its law there to the LCP, as it already did
 for an impulsive re-initialisation. `_flyback(False, 1.0)` of `test_saturable_transformer.py`,
 1 ms: v_out over 0.8–1 ms 0.000 V → 16.3650910 V on a 10 ns output grid (fixed engine with the
 restart rule: 16.3650913–16.3650918 V at dt 2.5 / 5 / 10 ns); `mode_selection='auto'` gives the same bits.
 Default exact-engine results change only where such a collapse hides a forward bias:
 `EXACT_SCOREBOARD` cells (dsed, default) `flyback_converter.yaml` 1.37e-6 → 2.77e-7 and
-`half_bridge_transformer_dc.yaml` 2.99e-6 → 2.61e-6 against the exact truth; `'lcp'`, `'auto'`
-and the 36 bit-identity arrays (default and `'shadow'`) are unchanged.
+`half_bridge_transformer_dc.yaml` 2.99e-6 → 2.61e-6 against the exact truth. `'shadow'` and
+`'legacy'` run the default selector and change with it; `'lcp'` and `'auto'` are unchanged, and
+so are the 36 bit-identity arrays (default and `'shadow'`: buck, boost, bridges). Measured by a
+review on other circuits: a forward converter with a reset winding 0.770 V → 9.1466 V (fixed
+engine 9.1466 V), a two-output flyback 0 / 0 V → 18.913 / 9.212 V, and the flyback at 10× and
+0.1× magnetising inductance; a flyback with an RC or RCD snubber and a coupled pair whose diode
+stays reverse-biased are bit-identical.
 
 ### Fixed: a floating bridge's turn-on inside a restart window, and two floating bridges
 
