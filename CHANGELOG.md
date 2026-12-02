@@ -32,6 +32,9 @@ every step. What a user sees:
 - A closed loop reused under `control_tick='state'` by a run that starts later than the last
   one ended: same ticks, counts and states, but `control_tick_jitter_max` is the ticks' own
   lateness (0 on the grid) instead of the gap (the graph's index lagged the queue's before).
+- `result.kernel_tick_counts` / `kernel_tick_jitter_max` of a pwl run with a control graph now
+  include the graph's rate groups (after the Python sources); they were empty / 0 for graphs.
+  `control_tick_counts` and `control_tick_jitter_max` are unchanged.
 - **BREAKING:** a control graph `Rate` shorter than the fixed `dt` beside another controller
   under `control_tick='label'` now raises `ControlGraphBuildError` (a `ValueError`) before the
   run, as under `'state'`; it raised `SimulationAborted` from inside the run before. Catch
