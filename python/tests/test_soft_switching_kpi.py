@@ -100,15 +100,11 @@ KNOWN_PWL = {   # (ZVS / turn-on voltage, switching energy): the first assertion
 # The restart rule's right-limit row at a turn-on is the model's own x(t_e+) (C_oss voltage continuous,
 # the ~0.3 ps collapse recorded); _engine_trace adds the record's post-collapse row one ulp later
 # (with_right_limits(collapse=True)), so the trapezoid no longer carries the pre-collapse row over the next step (LLC S_hi was +12 %,
-# PSFB S1 +29 %; now -0.34 % / -0.03 %). The PSFB's lagging leg: see the xfail's numbers.
-KNOWN_RESTART = {
-    "psfb_full_bridge_zvs": ("known: the restart rule's lagging-leg energy reads low; measured: S3 energy "
-                             "3.051e-11 J vs the truth's trapezoid 3.380e-11 J (-10 %; exact 3.178e-11, -4 %). "
-                             "The engine's grid rows meet the truth to <= 5 uV; the reader's collapse row "
-                             "holds the step's END state (-3.63e-4 V at 8.00 us+, truth's post-collapse "
-                             "~-5.6e-4 V) over the first step after each turn-on: S3 turn-ons -2.8 / -4.1 / "
-                             "-8.6 % per event at 8 / 18 / 28 us; the post-collapse x(t_e+) + J is not exported"),
-}
+# PSFB S1 +29 %; then -0.34 % / -0.03 %). That row held the step's END state until 2026-12 (the PSFB's S3:
+# -3.63e-4 V at 8 us+ for the truth's post-collapse -5.60e-4 V, the energy -10 % of the truth's trapezoid);
+# it is now the post-collapse state x(t_e+) (test_restart_s3_energy_at_two_step_sizes): LLC S_hi +0.005 %,
+# PSFB S1 -0.014 %.
+KNOWN_RESTART: dict = {}
 
 
 @functools.lru_cache(maxsize=None)
@@ -308,8 +304,10 @@ def test_trbdf2_keeps_the_psfb_consistent_start():
 
 def test_collapse_rows_follow_each_record_step():
     """with_right_limits(collapse=True): after a record's step start (with or
-    without a right-limit row there) one row holding the step's end sample;
-    times strictly increasing, every per-row array the same length."""
+    without a right-limit row there) one row holding the post-collapse state:
+    the step's end sample where the next step is another motion (here: another
+    mode, no next step), else that sample carried back along the next step's
+    line; times strictly increasing, every per-row array the same length."""
     import types
     from pulsim._result_views import with_right_limits
     t = np.array([0.0, 1.0, 2.0, 3.0, 4.0])
@@ -327,6 +325,48 @@ def test_collapse_rows_follow_each_record_step():
     assert v.times[6] == np.nextafter(3.0, np.inf) and v.states[6].tolist() == st[4].tolist()
     assert v.switch_states[3].tolist() == sw[2].tolist()
     assert len(with_right_limits(r).times) == 6   # without collapse: one row per right limit
+    # the next step in the same mode, no event at the record step's end: the post-collapse row is
+    # the end row carried back along that step's line (rows 2 and 3 on x = (t, 10 t): x(1+) = (1, 10))
+    lin = np.stack([t, 10 * t], axis=1)
+    r2 = types.SimpleNamespace(times=t, states=lin, switch_states=np.zeros((5, 1), dtype=bool),
+                               right_limit_index=np.array([1]), right_limit_states=np.array([[9.0, 9.0]]),
+                               right_limit_switch_states=np.array([[0]], dtype=bool), reinit_records=[rec(2)])
+    v2 = with_right_limits(r2, collapse=True)
+    assert v2.times[3] == np.nextafter(v2.times[2], np.inf)
+    assert v2.states[3] == pytest.approx([1.0, 10.0], rel=1e-12)
+
+
+@pytest.mark.parametrize("dt", [10e-9, 5e-9])
+def test_restart_s3_energy_at_two_step_sizes(dt):
+    """The PSFB's switching energy on the fixed engine with the restart rule,
+    every switch, at the netlist's dt and half of it, against the exact truth
+    (mpmath) integrated by the same trapezoid on the engine's own grid. The
+    trapezoid's first point after a turn-on is the post-collapse x(t_e+): the
+    reader's collapse row, the end row carried back along the next step's line
+    (O(h^2 v'') off it), against the truth's linear extrapolation over the
+    collapse. Bound 1e-2 of the exact energy, the restart cell's (module
+    docstring), here a measured ceiling, not one derived from the state error:
+    the ON window integrates g_on v^2, so a state error dv costs 2 dv/v of it,
+    and with the rows' <= 3 uV (seen) against a post-collapse |v| down to
+    ~0.3 mV one edge could read 2e-2; the errors seen are far below that.
+    Seen (got - trapz) / exact at 10 / 5 ns:
+    S3 -1.8e-3 / -4.4e-4, S4 -3.1e-3 / -1.0e-3, S1 and S2 >= -1.4e-4. The END
+    row held over the first step after each turn-on (the reader until 2026-12)
+    measured S3 -0.103 / -0.028 and S4 -0.094 / -0.026: a miss 10 times the
+    bound at the netlist's dt, 2.8 times it at half."""
+    path, sws, w, thr = CASES["psfb_full_bridge_zvs"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = v1_reader.load(path).run("pwl", dt=dt, discontinuity_restart=True)
+        r = rv.with_right_limits(rv.with_inner_events(r), collapse=True)
+    obs = lambda c: np.asarray(v1_reader.observable(r, c), dtype=float)[1:]  # noqa: E731
+    t = np.asarray(r.times, dtype=float)[1:]
+    for sw, g, v in sws:
+        got = compute_switching_loss_per_event(list(obs(g) > 0.5), list(obs(v)), list(obs(f"I({sw})")),
+                                               list(t), w)["switching_energy_j"]
+        tr = _truth("psfb_full_bridge_zvs", sw, tuple(t))
+        exact, trapz = tr["switching_energy_j"], tr["switching_energy_trapz_j"]
+        assert abs(got - trapz) <= 1e-2 * exact, (sw, dt, got, trapz, exact)
 
 
 # ---- F-Z-9: the LCP on branch-form rectifier diodes ------------------------------------------

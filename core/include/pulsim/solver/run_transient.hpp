@@ -5020,19 +5020,22 @@ inline SimulationResult run_transient(
         // the solved mode satisfies: an idle bridge rectifier at 0 V cycled ON/OFF on 200 of
         // 200 steps and warned, its waveforms the rule-off run's to 2.4e-20 V. A step whose
         // only breach is such ties is handled as before (the last solve's bits) but not
-        // reported; cycle_real_t is the step time of the last real cycle.
+        // reported; cycle_real_t is the step time of the last real cycle, stored by the
+        // helper itself: the rule test and the store at the call site cost ~0.1 % per step.
         Real cycle_real_t = std::numeric_limits<Real>::quiet_NaN();
-        auto real_cycle = [&]() PULSIM_STEP_DRIVER -> bool {
+        auto note_real_cycle = [&]() PULSIM_STEP_DRIVER {
+            if (!restart_rule) return;
             const auto ents = diodes.entries();
             for (Size q = 0; q < ents.size() && q < last_solved_bits.size(); ++q) {
                 const auto& e = ents[q];
                 const bool on = last_solved_bits[q];
                 if (e.is_on != on &&
                     models::SwitchedDiode::crossing_signal(on, e.law_voltage(x, on), e.params()) !=
-                        Real{0})
-                    return true;
+                        Real{0}) {
+                    cycle_real_t = t_step;
+                    return;
+                }
             }
-            return false;
         };
         auto step_begin = [&](Size k) PULSIM_STEP_PHASE {
             const Real t = t_step = fixed_grid.at(k_off + k);
@@ -6920,7 +6923,7 @@ inline SimulationResult run_transient(
                 // committed as this one).
                 if (!nl_refresh_effective && masks_seen.repeat(mask)) {
                     mask_cycle = true;
-                    if (restart_rule && real_cycle()) [[unlikely]] cycle_real_t = t_step;
+                    note_real_cycle();
                     break;
                 }
                 // The solve point of the event iteration (refactor-unified-
@@ -7638,7 +7641,7 @@ inline SimulationResult run_transient(
             const Real t_prev = t_prev_step;
             const bool edge_restart = edge_restart_step;
             if (flipped || mask_cycle) {
-                // only exact-zero ties cycled (real_cycle): handled as a breach, not reported
+                // only exact-zero ties cycled (note_real_cycle): handled as a breach, not reported
                 // (a cycle breaks out with flipped set; a spent budget leaves iters at max_iters)
                 const bool tie_only = restart_rule && mask_cycle && !(cycle_real_t == t) &&
                                       !(flipped && iters >= max_iters);

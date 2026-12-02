@@ -250,6 +250,32 @@ class _ResultView:
         return len(self.times) == 0
 
 
+def _collapse_rows(result, st: np.ndarray, t: np.ndarray, ks, idx) -> np.ndarray:
+    """The post-collapse rows x(t_e+) of the record steps (t[k-1], t[k]]: the
+    end row k carried back to t[k-1] along the line through rows k and k + 1.
+    After the collapse every unknown is on the mode's slow motion, which the
+    engine's rows k and k + 1 meet to second order, so the line misses
+    x(t_e+) by O(h^2 x''). The end row k itself (h·x' off: the PSFB's S3 at
+    8 us read -3.63e-4 V for the truth's -5.60e-4 V) where that line is not
+    the same motion: no row k + 1, an event at t[k] (a right limit) or a
+    record on step k + 1, another mode on it, an event inside step k or k + 1
+    (``result.inner_events`` not yet rows), or a step k + 1 under half of
+    step k (the line's error grows by their ratio)."""
+    rows = np.array(st[ks], dtype=float, copy=True)
+    sw = getattr(result, "switch_states", None)
+    sw = None if sw is None else np.asarray(sw)
+    ie = getattr(result, "inner_events", None)
+    inner = set() if ie is None else set(np.asarray(ie["after"]).tolist())
+    ev, rec = set(np.asarray(idx).tolist()), set(ks)
+    for j, k in enumerate(ks):
+        if (k + 1 >= t.shape[0] or k in ev or k + 1 in rec or k in inner or k - 1 in inner
+                or not t[k + 1] - t[k] >= 0.5 * (t[k] - t[k - 1])
+                or (sw is not None and sw.shape[0] == t.shape[0] and np.any(sw[k + 1] != sw[k]))):
+            continue
+        rows[j] = st[k] - (t[k] - t[k - 1]) / (t[k + 1] - t[k]) * (st[k + 1] - st[k])
+    return rows
+
+
 def with_right_limits(result, collapse: bool = False):
     """A shallow copy of ``result`` whose trace shows each jump on both
     sides: after every sample in ``result.right_limit_index`` a sample
@@ -267,10 +293,12 @@ def with_right_limits(result, collapse: bool = False):
     the right limit one tiny step later).
 
     ``collapse``: also a row one ulp after that, at each re-initialisation
-    record's step, holding the step's end sample: the state the step ran
-    from (:func:`step_start_states`, the record wins), the record's fast
-    collapse taken at t_e+ as the engine took it, not spread over the step
-    as a ramp from the pre-collapse row. Only on a result that has right
+    record's step, holding the post-collapse state x(t_e+): the record's
+    fast collapse taken at t_e+ as the engine took it, not spread over the
+    step as a ramp from the pre-collapse row, and the step's slow motion
+    after it (the end row carried back along the next step's line, see
+    :func:`_collapse_rows`; the end row itself where that line is another
+    motion). Only on a result that has right
     limits (the restart rule's rows; dsed's own records are dicts)."""
     idx = getattr(result, "right_limit_index", None)
     rl = getattr(result, "right_limit_states", None)
@@ -298,7 +326,7 @@ def with_right_limits(result, collapse: bool = False):
         at = np.asarray(ks) + np.searchsorted(idx, ks)   # row k's index in the view
         tc = np.nextafter(out.times[at - 1], np.inf)
         out.times = np.insert(out.times, at, tc)
-        out.states = np.insert(out.states, at, st[ks], axis=0)
+        out.states = np.insert(out.states, at, _collapse_rows(result, st, t, ks, idx), axis=0)
         if sw is not None and rl_sw is not None:
             out.switch_states = np.insert(out.switch_states, at, np.asarray(sw)[ks], axis=0)
             if getattr(out, "switch_states_unsolved", None) is not None:

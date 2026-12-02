@@ -141,10 +141,13 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   discontinuous at a rounded edge is the pre-edge value: `scr_halfwave_r`
   on `pwl` with the rule reads 0.0271 against its analytic truth (1.47e-16
   with the rule off).
-* **Restart rule, switching energy**: the PSFB reference's S3 switching
-  energy reads about −10 % of the exact truth (the C_oss collapse row;
-  strict xfail in `python/tests/test_soft_switching_kpi.py`,
-  [Soft switching](SOFT_SWITCHING.md)).
+* **Restart rule, the step after a C_oss collapse**: `with_right_limits(result,
+  collapse=True)` rebuilds the post-collapse row x(t_e+) from the next step's
+  line (the engine does not export it); where that step has an event, a
+  record or another mode, the row is the step's end state, h·x' off. The
+  loss readers (`step_start_states`) still read that step as its end power
+  times h. The PSFB reference's switching energies meet the exact truth's
+  trapezoid within 3.2e-3 at dt = 10 ns ([Soft switching](SOFT_SWITCHING.md)).
 * **Fixed engine without the restart rule, C_oss turn-on**: a switch
   closing across its charged C_oss discharges it inside one step and the
   ½·C·v² is lost to numerical damping, booked to no device (−96 % of one
