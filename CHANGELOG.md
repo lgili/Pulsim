@@ -19,6 +19,31 @@ A diode event's decision no longer allocates either (its root error's work
 vectors are reused); the log's copy of a diode event's name is the one heap
 block per diode event left.
 
+### Fixed: the fixed engine no longer solves a piece too short for its own round-off
+
+With `discontinuity_restart=True` (with or without the split), an event a fraction of a
+picosecond from a step end — a located diode crossing, a gate edge, a source jump — or the
+restart's sub-steps following the OFF legs' 0.2 ps `L·g_off` mode left a piece whose
+backward-Euler stage stamps `C/(γh)` on a capacitor between two non-ground nodes. When that
+capacitor's island is held to ground only through weak paths (a 2 mF bus behind diode bridges,
+1 MΩ to ground), the round-off of that stamp swamps the holding conductance: the start solve
+moved the bus by up to 3.4e5 V, OFF diodes turned on and the bus lost charge (0.15 to 0.86 V
+off the exact engine, one run 1.97e32 V; with the split off, ten bridges at dt 5e-8 read 0.39
+V). The fixed engine now computes, once per run, each floating island's holding conductance
+`g_hold` (its driving-point conductance to ground with capacitors and sources tied, inductors
+open, switches and diodes OFF) and takes no piece shorter than
+`100·eps·C/(γ·g_hold)` (1.5e-10 s for that bus, 7.7e-9 s for a 0.1 F bus on 1 MΩ): an event
+closer to a step end is taken at it (the nearer end), and the sub-steps are no shorter.
+Sweep (branch-form diodes, `mode_selection='auto'`, five and ten bridges, sources shifted by
+round-off-sized phases): 0 of 960 cells above 1e-4 V (shifts 0..39 and 0.5..39.5 × dt 1e-7, 7e-8, 5e-8, 4e-8, 3e-8, 2.5e-8; worst 4.9e-6 V; before: 10 of 120 on the integer shifts × 3 dt), and 0 of 240 with `mode_selection='legacy'`, 0 of 120 with conductance-form diodes. A pulse edge 3e-13 s after a grid point: 0.706 V → 3.3e-7 V.
+Circuits whose capacitors all reach ground through capacitors or sources are unchanged, and so
+are floating islands no diode touches (their common mode is algebraic: its round-off in one
+piece is gone at the next solve unless a diode reads it). The length, in steps, is
+`res.counters['split_piece_min_dt']`; events that close to a step end are taken at it (no
+warning: check it when the split reads like the split off; a 0.1 F bus held by 1 GΩ: 7.6 steps at dt 1e-6, the split-off
+reading 1.17e-3 V where the old 4e-14 s snap read 2e-6 V: the length is reckoned with every
+diode OFF and is conservative).
+
 ### Fixed: KCL on `engine='trbdf2'`'s probe-sized rows with a branch-form switch
 
 With `add_switch(..., form='branch')` (or a branch-form diode) the rows the

@@ -1597,6 +1597,67 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   backward-Euler start solve at h ~ 1.5e-13 s, near the OFF legs' L·g_off = 0.2 ps pole, turns
   the trapezoid's undamped stiff-mode residue in those legs' currents (i_prev/g_off) into
   5e4..3e5 V; observed in 2 of 20 shifted runs at dt 5e-8 and 1 of 40 at 2.5e-8.
+- **Second cause (2026-12-01, fix/core-split-short-piece): not the L·g_off pole.** Traced
+  (five bridges, shift 3.7e-9 rad, dt 5e-8, piece of 2.6e-13 s at 7.9308 ms): the piece's
+  start state is consistent (OFF legs' i_L − g_off·v_D = 6e-19 A, histories equal to x; the
+  bus's Σi_L = v_n/Rg to 2e-9 A), yet its start solve in the start mode put the bus's common
+  mode at +3.4e5 V. The stage-1 factor at γh = 7.6e-14 s stamps C/(γh) = 2.6e10 S across p, n;
+  the common mode is held only by Rg (1e-6 S) and the ON legs' γh/L, and eps·C/(γh) = 5.8e-6
+  S of round-off is larger (LAPACK reports that nodal matrix singular). Every failing cell of
+  the sweep (10 of 120 branch-form, 'auto'; 20 shifts × 3 dt × 5 / 10 bridges) had such a
+  piece (7e-14..1.3e-12 s, start solve 3e4..2e10 V); the 1.97e32 V cell was 63 restart
+  sub-steps of 4.2e-14 s (substep_run following a 0.2 ps mode). 'legacy' and conductance-form
+  runs fail nowhere (they meet such pieces too; the settle recovered from them).
+- **Fix.** `piece_min = eps·C_max/(γ·g_leak)` (C_max: the largest capacitor between two
+  non-ground nodes; g_leak: the run's total OFF conductance): the stage's round-off current
+  eps·C/(γh)·v stays below the run's current resolution g_leak·(1 + v) (consistent_start's)
+  only for h >= piece_min. A crossing closer to an end than max(snap, piece_min) is taken at
+  that end (split_step and the restart cut's locator), and substep_run takes no piece shorter.
+  Five / ten bridges: 5.0e-11 / 2.5e-11 s. Re-initialising the OFF legs would not help: they
+  were consistent. After: 0 of 120 (and 0 of 120 more shifts) above 1e-4 V, worst 4.8e-6 V;
+  test `test_pwl_split_takes_a_crossing_too_near_a_step_end_at_that_end`. The F54/F55 bridge
+  charge reading is unchanged (2.560e-5 / 7.617e-6 / 2.177e-6, ratio 3.4987): its order loss is
+  the keep rule's, not this.
+- **The length's conductance (2026-12-01, review of af42751e).** Dividing by the total OFF
+  leakage was wrong both ways: a floating 0.1 F bus with g_off = 1e-12 S gave 1.9e-5 s > dt and
+  silently took every crossing at a step end (1.17e-3 V against 8.9e-7 V with the split), and
+  ten bridges at shift 8.5, dt 4e-8 still failed (5.15e-4 V). The quantity is per floating
+  island: tie every capacitor and source (over a short piece they are stiff), open every
+  inductor, and the island's common-mode pivot after eliminating its C/(γh) entries is its
+  driving-point conductance to ground `g_hold` (resistors, switches and diodes at g_off: the
+  worst case), with absolute round-off eps·C/(γh); r = eps·C/(γh·g_hold) is its relative error
+  and the common mode is off by ~r·v. Computed once per run (union-find, then one sparse LDLT
+  of the islands' Laplacian, a solve per floating island); an island ground does not reach
+  through weak links, or a device it does not model (counted as a tie), gives no floor.
+- **The ratio is measured, not derived.** Traced (ten bridges, shift 8.5, dt 4e-8, ratio 10:
+  pieces of 1.6e-11 s, r = 0.09): the restart's sub-steps following the OFF legs' 0.2 ps
+  L·g_off mode swung the common mode 88 V inside one step, every OFF diode's decision flipped,
+  two legs kept a 1.9 mA circulating current (L/R = 0.2 s) and the bus drifted to 5.2e-4 V.
+  kPieceR = 100 (r <= 1 %): 0 of 960 cells above 1e-4 V (shifts 0..39 and 0.5..39.5 × dt 1e-7, 7e-8, 5e-8, 4e-8, 3e-8, 2.5e-8; worst 4.9e-6 V; before: 10 of 120 on the integer shifts × 3 dt), and 0 of 240 with mode_selection='legacy', 0 of 120 with conductance-form diodes. A ratio of 1000 degrades the 0.1 F rectifier at dt 2e-7
+  to its split-off reading (3.4e-4 V; 3.4e-8 at 30..300) and the 20 kHz one at dt 1e-7 already
+  at 300 (7.2e-5 against 5.3e-5): the snap error of a crossing grows with the length.
+- **Nearest end; the trailing sub-step; scheduled events.** Within the length of both ends the
+  crossing goes to the nearer one (as before when the length is the old snap). substep_run's
+  trailing rest piece is folded into the followed pieces when shorter than the length. Gate
+  edges, source jumps and ramp corners within the length of a step end are taken there (the
+  restart trigger window widened to match): a pulse edge 3e-13 s after a grid point read
+  0.706 V on five bridges (3.3e-7 V now).
+- **Only islands a diode touches; the length is reported (2026-12-01, fresh review of 462ee641).**
+  The reviewer refuted "the floor never costs accuracy where the base was accurate": one idle
+  island anywhere (10 mF on 1 GΩ, no device on it) set the length for the whole run (7.6e-7 s
+  at dt 1e-6) and a diode charger pulsed 0.3 µs per 10 µs read 2.13 V off (base 1.24e-4 V).
+  The length must stay global in time (any piece stamps every capacitor), but the harm is not:
+  the island's common mode is algebraic (no state holds it), so a round-off error in one piece
+  is gone at the next solve unless a diode decides its state from it. An island no diode
+  touches now sets no length (charger: 1.24e-4 V again; every measured cell above has a
+  diode-touched bus, so its length is unchanged). Second refutation, kept: a 0.1 F bus on
+  1 GΩ gets 7.6 steps at dt 1e-6 and reads the split-off 1.17e-3 V where the old 4e-14 s
+  snap read 2e-6 V: the length is reckoned with every diode OFF (the bus truly floating),
+  while in that rectifier a conducting pair holds the bus at most crossings. Not fixed (a
+  per-crossing g_hold with the post-event mode would need a factorisation per event); made
+  visible instead: res.counters['split_piece_min_dt'] (the length in steps; a warning would
+  break simulate's bytecode ratchet, 2894 > 2890). Bounds on the ratio from both sides stay the measured ones above.
+
 
 
 ## The LCP in a gauge mode: design (2026-12-01, docs/core-design-parked-items)
