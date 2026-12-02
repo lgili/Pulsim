@@ -178,15 +178,16 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   diode charge matches `C·Δv + ∫v/R` to 3.1e-4 at V_th = 0.7 (5.6e-5 at
   0.5 µs, 8.7e-6 at 0.25 µs) and 1.3e-5 at V_th = 0. Trapezoids of the
   raw `res.i` samples, which miss the right limits, read 4.9e-3 and
-  1.0e-5. The in-loop record closes it to 3e-12. Without the rule every
+  1.0e-5. The in-loop record closes it to 1e-11 or better. Without the rule every
   reader reads 3e-12, because the trapezoid is then the method. To close
   it, the engine would have to store the quadrature start of each restart
   (sub)step and of each split event (`StepLines::x_start`, `right[j]`,
   the held row) beside the right limits, and the integral readers would
-  have to start their lines there. On a snubbed boost (1 nF across the
-  diode), a diode turn-on about C·v / i_L ≈ 1.5 ns after a gate edge is not located inside
-  the restart step, so the right limit holds the diode OFF; the summary
-  then reads its charge −2.2e-3 off at `dt` = T/400.
+  have to start their lines there. A snubbed boost (1 nF across the
+  diode, `dt` = T/400) is not closed by that alone: the summary reads the
+  diode charge −2.2e-3 off and the in-loop record 1.9e-4. After a gate
+  edge the right limit holds the diode OFF while it turns on later in the
+  step (C·v / i_L), and the split does not locate every such turn-on.
 * **Event splitting** (with the restart rule): a retried step is re-taken
   without its interior events; an even number of edges of an opaque
   `switch_fn` inside one step is not seen. A diode flip in the restart

@@ -14,8 +14,9 @@ located inside a step, each jump's right limit and a record's collapse. The KPIs
 CSV then held each turn-on's pre-collapse row over the next step. With the next release's
 defaults (restart rule, split, `control_tick="state"`, `device_path="interface"`) the PSFB's S3
 switching energy read 5.672e-11 J against the exact truth's trapezoid of 3.396e-11 J (+67 %);
-the LLC's S_hi read 7.444e-11 J against 7.025e-11 J (+6.0 %). The CSV now has these rows, each
-one ulp after its sample (`with_right_limits(with_inner_events(r), collapse=True)`). Now S3 −0.16 %, S4
+S4 +79 %; the LLC's S_hi read 7.444e-11 J against 7.025e-11 J (+6.0 %). The CSV now has these
+rows (`with_right_limits(with_inner_events(r), collapse=True)`: an inner event at its time, a
+right limit or a collapse one or two ulps after its sample). Now S3 −0.16 %, S4
 −0.25 %, S_hi −0.02 % (`pwl_release` cells in `test_soft_switching_kpi.py`). A result without
 these rows (the fixed engine without the rule) is written as before. A `trbdf2` run gets a
 right-limit row where it stores one (a gate edge on a Newton circuit). Simulation results are
@@ -24,7 +25,7 @@ unchanged.
 Still open, and not a reader defect: on a restart step the stored states are not the method's
 quadrature. Read through `pulsim.with_event_limits`, the diode charge on the 325 V bridge
 (`dt` = 1 µs) matches `C·Δv + ∫v/R` to 3.1e-4 (raw samples 4.9e-3); at `dt` 0.5 / 0.25 µs this
-falls to 5.6e-5 / 8.7e-6. An in-loop `Recorder` closes it to 3e-12, because it integrates the
+falls to 5.6e-5 / 8.7e-6. An in-loop `Recorder` closes it to 1e-11 or better, because it integrates the
 SDIRK stage combination that the engine passes only to recorders. The release's 1e-9 charge
 identities need that row stored (see `docs/known-limitations.md`).
 
