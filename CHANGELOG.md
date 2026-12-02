@@ -23,10 +23,16 @@ capacitor the ramp feeds (its rate reverses at θ ≈ 2γh) passed the jump test
 step booked a `capacitor_loop` impulse of the whole ½·L·i² (−50 % charge at 0.58·h); it is now
 cut (+0.3 %). A ramp ending after 0.88·h is still integrated across (+6.5 % of its charge at
 0.88·h, +2.1 % at 0.95·h). The rule alone (split off) and runs without the rule are
-unchanged. `ll15_boost_closed_loop` (split on) now cuts 563 restart pieces (was 476; impulse
-records unchanged, 413) and moves from 4.5655 ms on: V(vout) by up to 2.2e-4 V, I(L) by
-4.2e-6 A, a V(sw) sample by up to 42 V at an edge; against a dt/20 run its L1 error goes 1.33e-2
-→ 1.20e-2 on V(sw) and 2.34e-6 → 2.27e-6 on V(vout).
+unchanged. Two reference circuits move with the split (every other `pwl+split` cell is
+identical; `ll13_active_clamp_forward` only counts the extra probe stage's factorizations), both
+closer to a dt/20 run of themselves (L1 error over the run):
+- `ll15_boost_closed_loop`: 563 restart cuts (was 476; impulse records unchanged, 413); from
+  4.5655 ms on V(vout) moves by up to 2.2e-4 V, I(L) by 4.2e-6 A, a V(sw) sample by up to 42 V
+  at an edge; V(sw) 1.33e-2 → 1.20e-2, V(vout) 2.34e-6 → 2.27e-6.
+- `ll14_buck_closed_loop`: 148 restart cuts (was 27), 18 impulse records (was 7: the short
+  residues of cut pieces; total `dW` 1.408e-8 → 1.411e-8 J); a V(sw) sample moves by up to
+  31 V at an edge (12 µs); V(sw) 1.39e-2 → 1.30e-2, V(vout) 5.72e-6 → 4.61e-6, I(L1)
+  8.25e-6 → 7.36e-6.
 
 ### Changed: fixed-step control-graph ticks come from the run's event queue
 
