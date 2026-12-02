@@ -121,3 +121,48 @@ was read for what it learned and ported, not applied.
   with a moving duty, and with a fixed one they repeat only up to an
   ulp. Keying on a rounded `dt2` would change numbers at 1e-16
   relative; not done.
+
+## A ramp ending late in a restart piece (2026-12-02)
+
+- **Symptom.** `test_restart_ramp_end_cut.py`'s strict xfail: a freewheel diode's current ending
+  at 0.72·h of a restart piece read +17 % charge against a 200× refined run; the known-limitations
+  row placed the window at 1.185·γh … h.
+- **Mechanism (measured).** The probe reads three backward-Euler stages of γh from x0 (s1, s2, s3
+  at γh, 2γh, 3γh) and arms the ramp-end cut only inside the jump branch. For a ramp to rest at θ
+  in (γh, 2γh): Δ1 = rγh, Δ2 = r(θ − γh), Δ3 = 0, so the test's d' term (1 + 1/γ)|Δ2 − Δ3|
+  exceeds |Δ1 − Δ2| once θ > γh·(2 + 1/γ + 1)/(2 + 1/γ) = 1.185·γh = 0.347·h: no jump, no cut,
+  SDIRK across the end. Measured at h = 0.25 µs: θ = 0.34·h fires (Δ = −0.0578, −0.0022, 0),
+  θ = 0.36·h does not (Δ = −0.0482, −0.0118, 0). Past 3γh = 0.879·h the probe never reaches the
+  end. (The brief's guess — readings at γh and h compared against a first-stage threshold — was
+  not the mechanism: the gate is the jump test itself, with three stages.)
+- **Fix.** Not jumped: a linear state whose two readings (frozen and moved sources, as the test)
+  are both at rest by stage 3 (|Δ3| ≤ 1e-2·|s3 − s0|) or both kinked in stage 3 (|Δ2 − Δ3| >
+  (1 + 1/γ)|Δ1 − Δ2| + tol, the test mirrored; a mode gives ρ|Δ1 − Δ2|, a constant curvature
+  equal ones) is cut at θ = (s3 − s0)/r (r = Δ1/γh, or the mean of Δ1, Δ2 for the kink) once a
+  fourth frozen stage from s3 reads it at rest (|Δ4| ≤ 1e-2·|s3 − s0|). Two shapes the first
+  version cut wrongly: a rectifier's capacitor tracking the sine rests in the frozen reading only
+  (cut at 0.29·h; a dt-retry appeared at 6 ms) — hence both readings; an LC at its peak reads Δ =
+  (2, 1, 0)·c — hence the fourth stage (it reverses there).
+- **Sweep** (charge over the edge step vs 200×, error / the test's derived bound; both current
+  directions identical):
+
+  | θ/h | base h=0.25 µs | tip h=0.25 µs | tip h=0.75 µs |
+  |---|---|---|---|
+  | 0.10–0.34 | ≤ 0.06 % (cut) | ≤ 0.06 % | ≤ 0.17 % |
+  | 0.36 | −23.6 % (5.2 b) | +0.09 % | +0.25 % |
+  | 0.50 | +17.8 % (2.8 b) | +0.11 % | +0.28 % |
+  | 0.60 | +20.6 % (2.7 b) | +0.17 % | +0.44 % |
+  | 0.70 | +17.1 % (1.9 b) | +0.17 % | +0.41 % |
+  | 0.80 | +11.4 % (1.1 b) | +0.18 % | +0.44 % |
+  | 0.86 | +7.7 % (0.7 b) | +0.19 % | +0.36 % |
+  | 0.88 | — | +6.5 % (0.58 b) | +6.2 % (0.19 b) |
+  | 0.90 / 0.95 | +5.2 % / +2.1 % | same (not read) | +5.0 % / +1.9 % |
+
+  A cut that lands a little short of θ (r read on the diode's slowing slope) leaves piece B a
+  residue it books as a `cut_set` of ≤ 8.7e-12 J (1e-4 of ½·L·i_pk²).
+- **Cost.** The new reading runs only with the split, on a restart piece the cut is armed for,
+  when the jump test did not fire: a few flops per linear state, and one stage solve on the two
+  shapes only. `fwd_restart` / `hbt_restart` (rule alone) do not execute it.
+- **Left open.** Ends after 3γh (reading them needs stages past 3γh on every steady ramp: a solve
+  per restart piece); nonlinear capacitors and saturable cores; the rule alone.
+
