@@ -65,9 +65,8 @@ starts from an all-zero state, so the 5 V source switches on at `t = 0`;
 the engine restarts at that discontinuity, and what is left is the
 trapezoidal rule's own error (1.5e-5 V here, shrinking with `dt²`).
 
-Leave `dt` out and the default `engine='auto'` picks the engine — here,
-a piecewise-linear circuit, the exact event-driven engine, which lands
-on the analytical value:
+Leave `dt` out and the default `engine='auto'` picks the engine — here
+the variable-step TR-BDF2 engine, which lands on the analytical value:
 
 ```python
 res_auto = p.simulate(b, t_end=5e-3)

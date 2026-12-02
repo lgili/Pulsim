@@ -30,7 +30,9 @@ Rehearsal at fe75ee01 (the regenerated report's header names the runs its sectio
   - Includes the `PLAN` section: `pulsim._plan.DEFAULT_UNDRIVEN = 'refuse'`, `pulsim._plan.UNIFORM_ENGINE_RULES = True` (R1: flipped; deleting the switch and the today-branches it guards is R3).
   - Done in R1 (DECISIONS 5): every old value restorable by an explicit keyword; `next_defaults.legacy()` reproduces the pre-release numbers (goldens, stateful, engines, steps, pwl_identity, trbdf2_identity byte-identical to a32b97ed).
 - [x] 3.2 `add_switch` / `add_diode` default to `form='branch'` (design D6 of `add-branch-form-ideal-switch`); YAML loader the same
+  - Reverted by the owner decision of 2026-12-02: the branch form stays opt-in (`kDefaultSwitchForm = "conductance"`; `next_defaults.OPT_IN`). `mode_selection='auto'` (in 3.1's profile until then) stays opt-in too.
 - [x] 3.3 `engine='auto'` route as `add-exact-propagator-strategy` D11 (task 19.1 there) once its default-flip gate holds
+  - Reverted by the owner decision of 2026-12-02: the route stays opt-in (`pulsim._plan.AUTO_EXACT_ROUTE = False`; without dt `auto` is trbdf2).
 - [ ] 3.4 Delete what the owning changes list at the flip (device-interface DECISIONS 25: the hand stamps) — R3
 - [ ] 3.5 Re-run the rehearsal on the release tree: configuration (a) is then the new default and must equal the regenerated `REFERENCE_STATUS.md`
 - [ ] 3.6 `add_igbt(reverse_blocking=...)` defaults to `True` (YAML `igbt` the same); update helpers and examples that relied on reverse conduction (`add-pwl-igbt-and-thyristor` 8.1, DECISIONS 4 there)

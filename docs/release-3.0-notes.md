@@ -3,8 +3,7 @@
 !!! warning "Draft"
     These notes describe the release branch `release/core-next-defaults-m858`
     (proposed version 3.0.0). The full test suite, the identity gates and the
-    rehearsal batch on that branch are still owed; the cost table's per-option
-    split is still being measured. Every number below carries an HTML comment
+    rehearsal batch on that branch are still owed. Every number below carries an HTML comment
     naming its source (a `CHANGELOG.md` `[Unreleased]` heading, or a release
     map file and section).
 
@@ -13,37 +12,32 @@
 Pulsim 3.0 is the release in which the improvements built behind options
 that defaulted off become the defaults, all at once. The fixed-step engine
 now restarts at discontinuities and locates diode commutations inside a step;
-switches and diodes are ideal branch elements; diode modes are chosen by a
-complementarity solve; the exact engine picks its own output samples;
-switches that nothing drives are refused instead of silently closed; and
-`engine='auto'` without `dt` takes the exact engine when it can. **Most
-numbers move.** Every old behaviour stays reachable for one release by an
+the exact engine picks its own output samples; switches that nothing drives
+are refused instead of silently closed; controller ticks sample the state at
+their own instant. **Most numbers move.** Every old behaviour stays reachable for one release by an
 explicit keyword (listed in the next section); the
 [migration guide](migration-3.0.md) says how to tell whether your project is
 affected and what to change.
 
 ## What changes if you do nothing
 
-The ten defaults below changed. "Restore" is the keyword that gives back the
+The seven defaults below changed. "Restore" is the keyword that gives back the
 2.x behaviour of that one default for this release.
-<!-- src: RELEASE_MAP_2026-12-01.md section 1 "Default flips"; CHANGELOG "Defaults changed (the number-changing release)" -->
+<!-- src: RELEASE_MAP_2026-12-01.md section 1 "Default flips"; CHANGELOG "Defaults changed (the number-changing release)"; owner decision 2026-12-02 (NEXT_LINES_2026-12-02.md section 3) -->
 
 | # | Default | 2.x | 3.0 | What you will see | Restore |
 |---|---|---|---|---|---|
 | 1 | Fixed-step (`pwl`) restart rule | `discontinuity_restart=False` | `True` (not under `mmc_arms`; a route reason says so) | Fixed-step results move, mostly toward the truth. A PWM edge is taken at its own instant, not one `dt` early (edges at 0, 3, 10, 13, 20, 23 µs instead of 2.9 .. 29.9 µs on the event-row test). An instantaneous current cut becomes an impulse record (`result.reinit_records`) and can warn (`impulse_energy`). Each run costs more instructions per step (see [Cost](#cost)). <!-- src: RELEASE_MAP_2026-12-01.md section 4 (a), test_event_rows row --> | `discontinuity_restart=False` |
 | 2 | Fixed-step event split | `enable_substep_state_correction=False` | follows the restart rule (on with it) | Diode commutations are located inside the step: more factorisations per run (`event_refactors` on `buck_dcm` 75 without the split → 163 with the split and the restart re-takes), and the split's snap band is `split_snap=1e-6` (2.1 moved edges by up to `dt/100`). <!-- src: CHANGELOG "Cost of event splitting (declared)"; "Fixed engine: simulate(split_snap=...)" --> | `enable_substep_state_correction=False` (or `discontinuity_restart=False`, which turns both off) |
-| 3 | Diode mode selection | `mode_selection=None` (the settle) | `'auto'`: the complementarity solve (`'lcp'`) on `pwl` and the exact engine where it applies; the settle elsewhere, and on `trbdf2` for now ("no 'auto' rule there yet"); the reason is in `result.diagnostics['mode_selection_auto']` | Event counts can change where a diode sits at leak level (the exact engine's `bridge1_vf07`: 6 events → 4, the missing pair inside the noise band; this flip or the branch form, either one restored, gives back 6). Counters under `result.diagnostics['mode_selection']`. <!-- src: RELEASE_MAP_2026-12-01.md section 4 (a), test_bridge1_vf07 row; python/pulsim/__init__.py _resolve_mode_auto --> | `mode_selection='legacy'` |
-| 4 | Device stamping path (`pwl`, `trbdf2`) | `device_path='legacy'` (hand stamps) | `'interface'` (the unified device interface) | Intended to give the same numbers; none of the failing tests of the release branch's full pytest run (before its fixes) was traced to this flip. <!-- src: RELEASE_MAP_2026-12-01.md section 4 "Per default flip": device_path none attributed --> | `device_path='legacy'` |
-| 5 | Controller tick time on the fixed engine | `control_tick='label'` | `'state'` | A control graph's tick k samples `x(kT)` and holds from `kT`. Under `'label'` every tick after tick 0 ran one solver step early (it sampled `x(kT - dt)`). Closed-loop numbers on `pwl` move by up to one step of controller timing; `trbdf2` ticks on the exact instants in both modes. <!-- src: docs/control-graph.md "The law" --> | `control_tick='label'` |
-| 6 | Exact engine output samples (no `dt`, `dt_out`, `store_every` or sensitivities, not `integrator='bdf2'`; recorders do not turn it off) | one sample per step, steps capped at 10 µs | `output_rtol=1e-5`: every event instant plus a grid on which linear interpolation stays within 1e-5 of each state's range | A different number of rows: fewer on slow circuits, many more on fast ones (`buck_ccm` 410 → 3557 rows, `bridge3` 40009 → 4652, `active_clamp_forward` 1950 → 63444). Between events, a closed-form error at round-off (`hard_switched_rc` 1.1e-13) becomes the rule's interpolation error (2.5e-10). The integrator `'auto'` becomes `'rk45'` under the rule. Not applied when `dt_out=` is given. <!-- src: RELEASE_MAP_4_2026-12-01.md section 4 (rows); CHANGELOG "Defaults changed" (hard_switched_rc); RELEASE_MAP_2026-12-01.md section 1 row 6 (dt_out) --> | `output_rtol=0` |
-| 7 | Controlled switches nothing drives <!-- src: CHANGELOG "Defaults changed" table --> | `pwl` / exact: all CLOSED with a warning; `trbdf2`: refused | `undriven='refuse'` on every engine | `UnsupportedError` (`feature='switch_fn'`) naming every undriven switch, instead of a run with them closed. | `undriven='closed'` (the old fixed-step / exact behaviour, without its warning); `undriven='open'` also exists |
-| 8 | Uniform engine rules <!-- src: CHANGELOG "Defaults changed" table; python/pulsim/_plan.py UNIFORM_ENGINE_RULES --> | per engine | one rule | Count checks (`store_every`, `max_event_iterations`, `max_dt_halvings`) give one message on every engine; `on_impulse='warn'`/`'error'` is refused by name with the exact engine's `integrator='bdf2'`. Refusal order and messages only: no number depends on it. | none (no keyword) |
-| 9 | `engine='auto'` without `dt` | `trbdf2` | the exact engine when every device has an exact segment, there is no `b_extra_fn` and no keyword it refuses; `trbdf2` otherwise, or when the exact run refuses by name (that refusal becomes the first reason in `result.engine_route_reason`) | `result.engine_used` reads `'dsed'` for many diode / switch circuits that ran on `trbdf2`; results, row counts and cost change accordingly. With `dt`, `'auto'` still picks `pwl`. | `engine='trbdf2'` |
-| 10 <!-- src: CHANGELOG "Defaults changed" table; python/bindings.cpp kDefaultSwitchForm --> | Switch and diode model (`add_switch`, `add_diode`, YAML `switch` / `diode`) | `form='conductance'` (`g_on` / `g_off` required) | `form='branch'` (`R_on` default 0, `g_off` default 0; a given `g_on` means `R_on = 1/g_on`) | An ideal switch / diode is a branch with its own current unknown: the matrix size, `res.i` of the device and leakage-level readings change. | `form='conductance'` on the builder call; YAML `form: conductance` per device, or `load_yaml_file(..., switch_form='conductance')` / `load_yaml_string(..., switch_form='conductance')` for a whole netlist |
+| 3 | Device stamping path (`pwl`, `trbdf2`) | `device_path='legacy'` (hand stamps) | `'interface'` (the unified device interface) | Intended to give the same numbers; none of the failing tests of the release branch's full pytest run (before its fixes) was traced to this flip. <!-- src: RELEASE_MAP_2026-12-01.md section 4 "Per default flip": device_path none attributed --> | `device_path='legacy'` |
+| 4 | Controller tick time on the fixed engine | `control_tick='label'` | `'state'` | A control graph's tick k samples `x(kT)` and holds from `kT`. Under `'label'` every tick after tick 0 ran one solver step early (it sampled `x(kT - dt)`). Closed-loop numbers on `pwl` move by up to one step of controller timing; `trbdf2` ticks on the exact instants in both modes. <!-- src: docs/control-graph.md "The law" --> | `control_tick='label'` |
+| 5 | Exact engine output samples (no `dt`, `dt_out`, `store_every` or sensitivities, not `integrator='bdf2'`; recorders do not turn it off) | one sample per step, steps capped at 10 µs | `output_rtol=1e-5`: every event instant plus a grid on which linear interpolation stays within 1e-5 of each state's range | A different number of rows: fewer on slow circuits, many more on fast ones (`buck_ccm` 410 → 3557 rows, `bridge3` 40009 → 4652, `active_clamp_forward` 1950 → 63444). Between events, a closed-form error at round-off (`hard_switched_rc` 1.1e-13) becomes the rule's interpolation error (2.5e-10). The integrator `'auto'` becomes `'rk45'` under the rule. Not applied when `dt_out=` is given. <!-- src: RELEASE_MAP_4_2026-12-01.md section 4 (rows); CHANGELOG "Defaults changed" (hard_switched_rc); RELEASE_MAP_2026-12-01.md section 1 row 6 (dt_out) --> | `output_rtol=0` |
+| 6 | Controlled switches nothing drives <!-- src: CHANGELOG "Defaults changed" table --> | `pwl` / exact: all CLOSED with a warning; `trbdf2`: refused | `undriven='refuse'` on every engine | `UnsupportedError` (`feature='switch_fn'`) naming every undriven switch, instead of a run with them closed. | `undriven='closed'` (the old fixed-step / exact behaviour, without its warning); `undriven='open'` also exists |
+| 7 | Uniform engine rules <!-- src: CHANGELOG "Defaults changed" table; python/pulsim/_plan.py UNIFORM_ENGINE_RULES --> | per engine | one rule | Count checks (`store_every`, `max_event_iterations`, `max_dt_halvings`) give one message on every engine; `on_impulse='warn'`/`'error'` is refused by name with the exact engine's `integrator='bdf2'`. Refusal order and messages only: no number depends on it. | none (no keyword) |
 
 The C++ kernel's `sim::RunOptions` follows: restart on (split follows),
 `control_tick_state = true`, `device_path` unset = Interface. Its
-`mode_selection` stays the settle (`'auto'` is resolved by `simulate()`).
+`mode_selection` stays the settle, as in Python.
 C++ users restore the old values by setting the fields explicitly.
 <!-- src: CHANGELOG "Defaults changed (the number-changing release)", last table row and "Not flipped" -->
 
@@ -51,6 +45,22 @@ Not changed by this release: `integrator='esdirk43'` stays opt-in; the
 MOSFET / IGBT helpers keep their own `form`; `compute_dc_op` keeps
 `device_path='legacy'`.
 <!-- src: RELEASE_MAP_2026-12-01.md section 1 "Not flipped" -->
+
+### Available as an option, not a default
+
+Three candidates were rehearsed as defaults and stay opt-in (owner decision
+2026-12-02). Each is a keyword you pass; nothing changes if you do not.
+Costs are from the per-option split (one LTO build, 5 interleaved rounds,
+instructions; "alone" = on top of the 2.x defaults; "removed" = the saving
+when it was taken out of the rehearsed set, which still held the other one).
+<!-- src: RELEASE_COST_SPLIT_2026-12-01.md, tables "Fixed engine", "trbdf2", "Exact engine", "Not measured" -->
+
+| Option | What it does | Cost | Measured benefit |
+|---|---|---|---|
+| `mode_selection='auto'` | The complementarity solve (`'lcp'`) on `pwl` and the exact engine where it applies; the settle elsewhere and on `trbdf2`; the reason is in `result.diagnostics['mode_selection_auto']` | `pwl` per step: +11.2 % (buck) / +8.9 % (vsi) alone, −12.2 % / −11.0 % removed; `trbdf2`: within ±0.4 % (it resolves to the settle); exact per run: +26 % (`buck_ccm`), 0.0 % (`bridge3`), +10.6 % (`active_clamp_forward`) alone | Nothing measurable on these cases; on `vsi_pwl` with the restart rule and the split it raises the largest error from 1.3e-8 A to 1.4e-6 A. What it buys on stuck-mode circuits was not measured. |
+| `form='branch'` (`add_switch`, `add_diode`; YAML `form: branch`; `switch_form='branch'` on `load_yaml_*`) | An ideal switch / diode is a branch with its own current unknown (`R_on` default 0) | `pwl` per step: +0.7 % (buck) / +25.5 % (vsi) alone, −7.9 % / −26.5 % removed; `trbdf2` per step: +22.5 % (buck) / +20.2 % (bridge) alone; exact per run: +22 % / +41 % / +6.2 % alone | Every measured error identical with and without it (to 3 digits). |
+| `engine='exact'` instead of `engine='auto'` without `dt` | `'auto'` without `dt` stays on `trbdf2`; pass `engine='exact'` (or call `pulsim.exact_route`) for the exact engine | not measured (every case of the split names its engine) | not measured |
+
 
 ## What is new
 
@@ -123,7 +133,7 @@ MOSFET / IGBT helpers keep their own `form`; `compute_dc_op` keeps
 
 ### Mode selection
 
-- `mode_selection='auto'` (the new default) resolves to the complementarity
+- `mode_selection='auto'` (opt-in; the default stays the settle) resolves to the complementarity
   solve (`'lcp'`) where it applies and to the settle elsewhere, with the reason
   in `result.diagnostics['mode_selection_auto']`.
 - `'auto'` resolves to the settle on `trbdf2` for now; an explicit
@@ -286,9 +296,8 @@ reading from its changelog entry.
 
 ## Breaking changes
 
-- [ ] **The ten default flips** above: numbers move, some calls refuse
-      (undriven switches), `engine='auto'` without `dt` can land on the exact
-      engine.
+- [ ] **The seven default flips** above: numbers move, some calls refuse
+      (undriven switches).
 - [ ] **`split_snap` default 0.01 → 1e-6** (fixed engine with the split): a
       PWM edge is no longer moved by up to `dt/100`. Restore with
       `split_snap=0.01`. <!-- src: CHANGELOG "Fixed engine: simulate(split_snap=...)" -->
@@ -358,7 +367,7 @@ the new defaults is most likely to meet:
 
 - **`trbdf2` rows at probe-sized steps with conductance-form devices**: KCL at a
   node can hold only to about `eps·(2L/h)·|i_L|` (3.1e-5 A on a 1.3e-13 s row of
-  a 20 mH, 2.5 A diode bridge). Branch-form runs (the new default) are refined.
+  a 20 mH, 2.5 A diode bridge). Branch-form runs (`form='branch'`, opt-in) are refined.
   <!-- src: docs/known-limitations.md, first bullet -->
 - **Restart rule, switching energy**: the PSFB reference's S3 switching energy
   reads about −10 % of the exact truth.
@@ -378,7 +387,7 @@ the new defaults is most likely to meet:
 - **Exact engine**: twelve paralleled bridges are refused by name; the
   phase-shifted full bridge does not run with device capacitances nor in
   ideal form. <!-- src: docs/known-limitations.md "Exact engine" bullet -->
-- **Fixed engine, `'auto'`, paralleled bridges**: a crossing located within
+- **Fixed engine, `mode_selection='auto'` (opt-in), paralleled bridges**: a crossing located within
   about 1e-12 s of the step end can still leave a bad second piece (2 of 20
   shifted five-bridge runs at dt 5e-8).
   <!-- src: CHANGELOG "Fixed: mode_selection='lcp' / 'auto' on engine='pwl' reverted a located diode crossing on its leftover", "Still open" -->
@@ -391,48 +400,53 @@ the new defaults is most likely to meet:
 
 ## Cost
 
-The new defaults cost more. Measured on one LTO build, the 2.x behaviour
-(`next_defaults.legacy()`) against the new defaults, medians of 7 interleaved
-rounds. <!-- src: RELEASE_MAP_4_2026-12-01.md section 4 -->
+The new defaults cost more. Measured on one LTO build (instructions around
+`simulate()`, min over 3 calls per process, medians of 5 interleaved
+rounds): the 2.x defaults against the release defaults. The release set was
+measured as the rehearsed set minus `mode_selection='auto'` and minus the
+branch form, which stay opt-in.
+<!-- src: RELEASE_COST_SPLIT_2026-12-01.md "Method" and "Plain-language summary", last bullet -->
 
-Per accepted step (fixed and variable step; the step counts are unchanged or
-nearly so, 1203 → 1204 on `bridge_trbdf2`, so the per-run cost moves by about
-the same fraction):
-
-| Case | 2.x instructions / step | 3.0 instructions / step | Change | Steps (2.x = 3.0) |
+| Case | Engine | 2.x | Change | Steps |
 |---|---|---|---|---|
-| `buck_pwl` | 3036 | 4919 | **+62.0 %** | 20000 = 20000 |
-| `vsi_pwl` | 4636 | 8484 | **+83.0 %** | 100000 = 100000 |
-| `buck_trbdf2` | 11052 | 13577 | **+22.8 %** | 3291 = 3291 |
-| `bridge_trbdf2` | 12863 | 15552 | **+20.9 %** | 1203 → 1204 |
+| `buck_pwl` | `pwl`, per step | 3030 instructions | **+36.6 %** | 20000 (unchanged) |
+| `vsi_pwl` | `pwl`, per step | 4631 instructions | **+22.8 %** | 100000 (unchanged) |
+| `buck_trbdf2` | `trbdf2`, per step | 11052 instructions | +0.3 to +0.4 % | 3291 (unchanged) |
+| `bridge_trbdf2` | `trbdf2`, per step | 12863 instructions | +0.3 to +0.4 % | 1203 → 1204 |
+| `buck_ccm` | exact, per run | 14.8 M | **+497 %** | 410 (rows 411 → 3558) |
+| `bridge3` | exact, per run | 2209 M | **−37 %** | 40009 (rows 40010 → 3669) |
+| `active_clamp_forward` | exact, per run | 384 M | **+1311 %** | 1950 (rows 1951 → 63340) |
 
-The exact engine is compared per whole run, because the output rule changes
-the stored rows, not the steps:
+<!-- src: RELEASE_COST_SPLIT_2026-12-01.md "Fixed engine" totals line (2.x per step), "Plain-language summary" (changes), "Exact engine" output-rule row (rows); RELEASE_MAP_4_2026-12-01.md section 4 (trbdf2 and exact 2.x values) -->
 
-| Case | 2.x instructions / run | 3.0 instructions / run | Change | Stored rows 2.x → 3.0 |
-|---|---|---|---|---|
-| `buck_ccm` | 14.8 M | 101.9 M | **+588 %** | 410 → 3557 |
-| `bridge3` | 2209 M | 1611 M | **−27 %** | 40009 → 4652 |
-| `active_clamp_forward` | 384 M | 6412 M | **+1570 %** | 1950 → 63444 |
-
-In plain terms: a fixed-step run takes about 1.6 to 1.8 times the
-instructions it took; a variable-step run about 1.2 times; an exact-engine run
-anywhere from about a quarter less to about 16.7 times the instructions
-(+1570 %), following the number of rows
-the output rule stores. `output_rtol=0` gives back the exact engine's 2.x rows
-and cost.
+In plain terms: a fixed-step run takes about 1.2 to 1.4 times the
+instructions it took; a variable-step run about the same; an exact-engine run
+anywhere from about a third less to about 14 times the instructions,
+following the number of rows the output rule stores. `output_rtol=0` gives
+back the exact engine's 2.x rows and cost.
 
 ### Cost by option
 
-**To be filled from RELEASE_COST_SPLIT** (measurement in progress). Do not
-read numbers into the empty cells.
+Each default alone on top of the 2.x defaults (per step on `pwl` and
+`trbdf2`, per run on the exact engine). Within ±1 % is the measurement
+floor. The options that stay opt-in are costed in
+[Available as an option](#available-as-an-option-not-a-default).
+<!-- src: RELEASE_COST_SPLIT_2026-12-01.md tables "Fixed engine", "trbdf2", "Exact engine" -->
 
-| Case | restart rule | event split | `mode_selection='auto'` | `device_path='interface'` | `control_tick='state'` | branch form | output rule |
+| Case | restart rule | restart rule + split | `device_path='interface'` | `control_tick='state'` | `undriven='refuse'` | uniform rules | output rule |
 |---|---|---|---|---|---|---|---|
-| `buck_pwl` | TBD | TBD | TBD | TBD | TBD | TBD | n/a |
-| `vsi_pwl` | TBD | TBD | TBD | TBD | TBD | TBD | n/a |
-| `buck_trbdf2` | n/a | n/a | TBD | TBD | TBD | TBD | n/a |
-| `bridge_trbdf2` | n/a | n/a | TBD | TBD | TBD | TBD | n/a |
-| `buck_ccm` (exact) | n/a | n/a | TBD | n/a | TBD | TBD | TBD |
-| `bridge3` (exact) | n/a | n/a | TBD | n/a | TBD | TBD | TBD |
-| `active_clamp_forward` (exact) | n/a | n/a | TBD | n/a | TBD | TBD | TBD |
+| `buck_pwl` | +27.4 % | +36.9 % | −0.8 % | +0.1 % | +0.1 % | −0.2 % | n/a |
+| `vsi_pwl` | +9.3 % | +23.2 % | −0.6 % | −0.1 % | −0.2 % | −0.1 % | n/a |
+| `buck_trbdf2` | n/a | n/a | within ±0.4 % | within ±0.4 % | n/a (2.x refuses too) | within ±0.4 % | n/a |
+| `bridge_trbdf2` | n/a | n/a | within ±0.4 % | within ±0.4 % | n/a (2.x refuses too) | within ±0.4 % | n/a |
+| `buck_ccm` (exact) | n/a | n/a | n/a (refused on exact) | within ±0.3 % | within ±0.3 % | within ±0.3 % | +496 % |
+| `bridge3` (exact) | n/a | n/a | n/a (refused on exact) | within ±0.3 % | within ±0.3 % | within ±0.3 % | −37 % |
+| `active_clamp_forward` (exact) | n/a | n/a | n/a (refused on exact) | within ±0.3 % | within ±0.3 % | within ±0.3 % | +1311 % |
+
+What they buy: the restart rule and the split carry the fixed engine's
+accuracy (`buck_pwl` v(out) max error 2.4e-2 → 3.1e-6 V; `vsi_pwl` i(La)
+1.5e-2 → 1.3e-8 A; the rule alone fixes buck, the split fixes vsi). The
+output rule turns switched nodes drawn wrong by up to their full swing (24 V
+on `buck_ccm` v(sw), 122 V on `active_clamp_forward`) into plots within 1e-5
+of range. The other four change no measured number.
+<!-- src: RELEASE_COST_SPLIT_2026-12-01.md "Fixed engine" table last column, "What the output rule buys" -->

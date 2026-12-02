@@ -1,6 +1,6 @@
 # Migration guide: 2.x to 3.0 (draft)
 
-Pulsim 3.0 changes ten defaults at once and carries a few breaking API
+Pulsim 3.0 changes seven defaults at once and carries a few breaking API
 changes. This page says, for each one, how to tell whether your project is
 affected, the smallest edit, and how to keep the 2.x behaviour for one
 release. What changed and why is in the [release notes](release-3.0-notes.md).
@@ -18,25 +18,19 @@ import pulsim as p
 
 LEGACY_2X = {
     "pwl":    dict(discontinuity_restart=False, enable_substep_state_correction=False,
-                   mode_selection="legacy", control_tick="label",
-                   device_path="legacy", undriven="closed"),
-    "trbdf2": dict(mode_selection="legacy", control_tick="label",
-                   device_path="legacy", undriven="refuse"),
-    "exact":  dict(mode_selection="legacy", control_tick="label",
-                   output_rtol=0, undriven="closed"),
+                   control_tick="label", device_path="legacy", undriven="closed"),
+    "trbdf2": dict(control_tick="label", device_path="legacy", undriven="refuse"),
+    "exact":  dict(control_tick="label", output_rtol=0, undriven="closed"),
 }
 
-# engine='auto' changed too: name the engine 2.x would have picked
-# (pwl with a dt, trbdf2 without).
 res = p.simulate(b, t_end, dt, engine="pwl", **LEGACY_2X["pwl"])
 res = p.simulate(b, t_end, engine="trbdf2", **LEGACY_2X["trbdf2"])
-
-# The device model is a build-time choice, not a simulate() keyword:
-b.add_switch("S1", "a", "b", g_on=1e3, g_off=1e-9, form="conductance")
-b.add_diode("D1", "a", "k", g_on=1e3, g_off=1e-9, form="conductance")
-lc = p.load_yaml_file("circuit.yaml", switch_form="conductance")
 ```
-<!-- src: benchmarks/tools/next_defaults.py LEGACY, LEGACY_BUILDER, LEGACY_YAML, legacy_route -->
+<!-- src: benchmarks/tools/next_defaults.py LEGACY -->
+
+`mode_selection`, the switch / diode `form` and the `engine='auto'` route did
+not change (they stay the settle, `form='conductance'` and `trbdf2` without
+`dt`); see [Options you can turn on](#options-you-can-turn-on).
 
 If you turn the event split on yourself in legacy mode
 (`enable_substep_state_correction=True`), add `split_snap=0.01` for 2.1's
@@ -59,7 +53,8 @@ not a library feature:
   `CircuitBuilder.add_switch` / `add_diode` and `pulsim.load_yaml_file` /
   `load_yaml_string` with wrappers that add the keywords above where the call
   did not set them (a `solver=` bundle's set fields count as set); it routes
-  `engine='auto'` to `pwl` with a `dt` and `trbdf2` without; it adds
+  `engine='auto'` to `pwl` with a `dt` and `trbdf2` without (the library's own
+  route); it adds
   `split_snap=0.01` to a `pwl` call that turns the split on; and it sets the
   private `pulsim._plan.UNIFORM_ENGINE_RULES` to `False`. Everything is put
   back on exit.
@@ -98,16 +93,6 @@ and a reader of the call sees them.
 - **Keep 2.x:** `split_snap=0.01`. Passing `split_snap` with the split off is
   an `OptionsError`; `trbdf2` and the exact engine refuse it.
 
-### `mode_selection='auto'`
-
-- **Affected if** the circuit has PWL diodes and runs on `pwl` or the exact
-  engine (`'auto'` resolves to the settle on `trbdf2` for now). Read
-  `result.diagnostics['mode_selection_auto']` for what `'auto'` resolved to
-  and why; counters in `result.diagnostics['mode_selection']`.
-- **What you see:** event counts can differ where a diode carries only leakage;
-  on floating bridges, short "gauge pin" masks disappear.
-- **Keep 2.x:** `mode_selection='legacy'` (the settle).
-
 ### `device_path='interface'` (`pwl`, `trbdf2`)
 
 - **Affected:** every `pwl` / `trbdf2` run. None of the failing tests of the
@@ -128,7 +113,7 @@ and a reader of the call sees them.
 ### Exact engine output rule (`output_rtol=1e-5`)
 
 - **Affected if** a run lands on the exact engine (`engine='exact'` /
-  `'dsed'`, or `engine='auto'` without `dt`, see below) without `dt`,
+  `'dsed'`) without `dt`,
   `dt_out`, `store_every` or sensitivities, and not on `integrator='bdf2'`.
   Recorders do not turn the rule off.
 - **What you see:** a different `len(res.times)` (fewer rows on slow
@@ -150,33 +135,42 @@ and a reader of the call sees them.
 - **Keep 2.x:** `undriven='closed'` on `pwl` / exact (without the old
   warning); `trbdf2` already refused.
 
-### `engine='auto'` without `dt`
-
-- **Affected if** you call `simulate()` without `engine` and without `dt`.
-  Check `result.engine_used`: `'dsed'` means the exact engine ran; when it
-  refused, the run fell back to `trbdf2` and the refusal is the first reason
-  in `result.engine_route_reason` (reasons joined by `; `).
-- **Keep 2.x:** `engine='trbdf2'`.
-
-### Branch-form switches and diodes
-
-- **Affected if** the circuit uses `add_switch` / `add_diode` without `form=`,
-  or a YAML `switch` / `diode` without `form:`. Grep: `add_switch(`,
-  `add_diode(`, `type: switch`, `type: diode`.
-- **What you see:** the device is a branch with its own current unknown.
-  Existing parameters still work: a given `g_on` becomes `R_on = 1/g_on`;
-  `R_on` and `g_off` default to 0. Readings at leakage level and the matrix
-  size change.
-- **Keep 2.x:** `form='conductance'` per call; in YAML `form: conductance` per
-  device, or `load_yaml_file(path, switch_form='conductance')` /
-  `load_yaml_string(text, switch_form='conductance')` for a whole netlist.
-
 ### C++ kernel (`sim::RunOptions`, `pulsim.RunOptions`)
 
 - **Affected if** you drive the kernel directly. Its defaults now follow the
   flips (restart on with the split, `control_tick_state = true`,
   `device_path` unset = Interface); `mode_selection` keeps the settle.
 - **Keep 2.x:** set those fields explicitly.
+
+## Options you can turn on
+
+Three candidates were rehearsed as defaults and stay opt-in (owner decision
+2026-12-02). Nothing changes unless you pass them; costs are in the release
+notes, [Available as an option](release-3.0-notes.md#available-as-an-option-not-a-default).
+
+### `mode_selection='auto'`
+
+- **What it does:** the complementarity solve (`'lcp'`) where it applies on
+  `pwl` and the exact engine, the settle elsewhere (and on `trbdf2` for now).
+  Read `result.diagnostics['mode_selection_auto']` for what it resolved to and
+  why; counters in `result.diagnostics['mode_selection']`.
+- **What you see:** event counts can differ where a diode carries only leakage;
+  on floating bridges, short "gauge pin" masks disappear.
+
+### The exact engine for a run without `dt`
+
+- `engine='auto'` without `dt` stays on `trbdf2`. Pass `engine='exact'` to run
+  the exact engine; `pulsim.exact_route(...)` says whether every segment of a
+  circuit is exact.
+
+### Branch-form switches and diodes (`form='branch'`)
+
+- **How:** `form='branch'` on `add_switch` / `add_diode`; in YAML
+  `form: branch` per device, or `load_yaml_file(path, switch_form='branch')` /
+  `load_yaml_string(text, switch_form='branch')` for a whole netlist.
+- **What you see:** the device is a branch with its own current unknown
+  (`R_on` default 0; a given `g_on` means `R_on = 1/g_on`). Readings at
+  leakage level and the matrix size change.
 
 ## Breaking API changes
 
