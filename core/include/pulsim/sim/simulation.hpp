@@ -28,6 +28,7 @@
 #include "pulsim/solver/voltage_sanity.hpp"
 #include "pulsim/streaming/live_ring.hpp"
 
+#include <cmath>
 #include <format>
 #include <functional>
 #include <limits>
@@ -464,8 +465,18 @@ public:
             if (!graph_ticks_.empty()) {
                 tp.marks_from = static_cast<std::uint32_t>(ticks_.size());
                 for (const auto& gt : graph_ticks_) {
-                    tp.rates.push_back(events::Rate{gt.period, Real{0},
-                        gt.origin, gt.k0, gt.closed_end, gt.catch_up});
+                    // a continuation (run_until after run_until) keeps the
+                    // grid of the first call and the graph's own next index
+                    // (it is the queue's: mark_queued); the registered k0 /
+                    // catch_up serve the first call only
+                    events::Rate r{gt.period, Real{0},
+                        std::isnan(gt.origin) ? origin : gt.origin, gt.k0,
+                        gt.closed_end, gt.catch_up};
+                    if (ran_) {
+                        r.k0 = gt.g->group_next_k(gt.group);
+                        r.catch_up = false;
+                    }
+                    tp.rates.push_back(r);
                     tp.slot.push_back(gt.slot);
                     queue_guard.drive(*gt.g);
                 }

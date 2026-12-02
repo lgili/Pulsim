@@ -225,3 +225,37 @@ def test_a_state_sweep_still_ticks_its_graphs_from_the_queue():
                     dt=DT, engine="pwl", verbose=False, **STATE, **kw())
     assert set(s.kpis["n"]) == {20.0}
     assert set(s.kpis["k"]) == {1.0}
+
+
+def _object_run(splits, origin, catch, closed, t_end=20 * T):
+    b, loop = _loop()
+    sim = p.Simulation(b.build(), p.RunOptions(t_end, DT, "pwl"), True)
+    sim.set_switch_fn(loop.switch_fn)
+    cxx = loop.step_observer._cxx_chain
+    cxx.set_solver_dt(DT)
+    cxx.set_horizon(t_end)
+    sim.set_step_observer(loop.step_observer)
+    sim.add_graph_tick(cxx, 1, T, origin, 0 if catch else 2 ** 64 - 1,
+                       closed, catch)
+    for t in [*splits, t_end]:
+        r = sim.run_until(t)
+    return np.asarray([d[0] for d in loop.duty_history]), \
+        np.asarray(r.states)[-1]
+
+
+@pytest.mark.parametrize("origin", [float("nan"), 0.0])
+@pytest.mark.parametrize("catch, closed", [(False, False), (True, False),
+                                           (False, True)])
+@pytest.mark.parametrize("splits", [[7 * T], [7.3 * T], [7 * T, 13.3 * T]])
+def test_a_split_object_run_ticks_the_graph_as_one_run(origin, catch, closed,
+                                                       splits):
+    """Simulation.run_until continuations keep a graph group's grid (an
+    origin NaN = the first call's t0) and take the graph's own next index:
+    the registered k0 / catch_up serve the first call only. Before, a NaN
+    origin restarted the grid at each split (21 ticks, at 7.3T, 8.3T, ..)
+    and catch_up re-fired every instant from k0 at each split (27 / 41)."""
+    full_t, full_x = _object_run([], origin, catch, closed)
+    t, x = _object_run(splits, origin, catch, closed)
+    assert len(full_t) == len(t) == 20 + closed  # closed: the one at t_end
+    np.testing.assert_allclose(t, full_t, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(x, full_x, rtol=1e-9, atol=1e-12)

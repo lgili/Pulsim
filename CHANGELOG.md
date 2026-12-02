@@ -30,7 +30,9 @@ every step. What a user sees:
   the fixed engine's one-step state-time lag (`docs/known-limitations.md`).
 - New: `Simulation.add_graph_tick(graph, group, period, origin, k0, closed_end, catch_up,
   slot=-1)`, `Simulation.add_tick(..., slot=-1)`, and `run_transient(tick_marks_from=,
-  tick_catch_ups=, tick_slots=)` (add-unified-event-queue design D11).
+  tick_catch_ups=, tick_slots=)` (add-unified-event-queue design D11). A `run_until`
+  continuation keeps a graph group's grid (an `origin` of NaN is the first call's start) and
+  takes the graph's own next index; `k0` and `catch_up` apply to the first call only.
 
 ### Fixed: a floating bridge's turn-on inside a restart window, and two floating bridges
 
