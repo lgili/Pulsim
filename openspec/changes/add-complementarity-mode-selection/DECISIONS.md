@@ -1752,17 +1752,32 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   12 V on the test island). What is exact: summed over an island S (capacitors and voltage
   sources tied, inductors open), every capacitor and tie stamp cancels, so Σ currents crossing
   S = 0 holds at the piece's end in any integrator (resistors and sources are algebraic at the
-  end point, an inductor's current is an unknown in x). Fix: after each piece of a cut step
-  (`n_ev > 0` or a located split), R_S = Σ crossing currents is evaluated from the weak links
-  alone (conductance-sized terms, round-off ~eps·|v|), and the islands' uniform error α
-  solves L·α = R (L: the weak Laplacian over the islands of the component, ground fixed,
-  inductor links h/L); x −= α on the island nodes. For linear links this is one exact Newton
-  step: R(x* + Σ α_s u_s) = L·α. The inductor link h/L is at least the integrator's own
-  incremental conductance (γh/L in the BE stage, h/2L trapezoidal, (1−γ)/(2−γ)·h/L in
-  stage 2), so the step never overshoots (|α − α_true| ≤ α_true) and where that link
-  dominates α_true is itself small (∝ 1/(G + g_L)).
+  end point). Fix: after each piece of a cut step (`n_ev > 0` or a located split, and the
+  located cut's first sub-piece before its commit), R_S = Σ resistor currents crossing S is
+  evaluated from the resistors alone (conductance-sized terms, round-off ~eps·|v|), and the
+  islands' uniform error α solves L·α = R (L: the resistors' Laplacian over the islands of
+  the component, ground fixed; its inverse formed once per run, so a piece allocates
+  nothing); x −= α on the island nodes. For resistor links this is one exact Newton step:
+  R(x* + Σ α_s u_s) = L·α.
+- **Inductors: refuted by review, now excluded.** 028303ff also corrected islands an
+  inductor touches (its current an injection from x, its link h/L in L, with the claim "the
+  step never overshoots"). That claim was false: the shift moves node voltages but leaves the
+  inductor current, which carries the earlier stage's error; a coupled winding's mutual term
+  is not in L; and the history is then committed from a mismatched pair. Measured by the
+  reviewer (the 3 ps island plus a winding L2 from p to ground, L1 shorted by a 0 V source,
+  v(p) at 2 µs, exact ≈ 0, split off ~1e-19 V): k = 0, L2 = 1 µH: uncorrected −0.723 V,
+  028303ff +0.979 V; k = 0.999, 1 µH: −8.6e-3 V → −3.49 V; k = 0.999, 1 mH: −2.40 V →
+  +1.79 V. Decision (coordinator): an inductor or winding with an end on an island group
+  disables the correction for that group (only resistor links, where it is exact), and a run
+  with any device that reads a node other than its two ends (a MOSFET / IGBT gate, a
+  controlled source, a machine, an external device, a transmission line, a transformer) is
+  not corrected at all. Now those three circuits and the 1 mH-on-the-island one read exactly
+  their uncorrected values (−0.7234, −8.64e-3, −2.4000, 0.1039 V), bit-identical to the same
+  circuit made ineligible by a 0 A probe source.
 - Answers to the brief's open questions. (1) The wrong common mode is algebraic: the next
-  piece re-solves it and the capacitor histories carry only differences, so the stored row
+  piece re-solves it (true for the resistor-only islands now corrected; not for an inductor
+  link, whose current carries the stage's error) and the capacitor histories carry only
+  differences, so the stored row
   and what reads x at the step end (hooks, losses, ringing check, controllers sampling the
   step end) were the consumers; no diode reads an island this fix touches (a diode on its
   component disables it, and such islands have the piece minimum). Probe stages inside a
@@ -1772,19 +1787,23 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   summed KCL at the piece's end, it does not restore the start's common mode — a 10 V edge
   of a source in series with the 2 mF, held 1 MΩ / 3 MΩ, reads v(p) = 27.5 V after the edge
   (closed form (v_C + 10)/4; 25 V before) to 1e-8 V. A switch closing to ground is not
-  covered: a component with a switch, a diode, a current source or any device other than
-  ties / resistors / inductors is left alone, and a run with a controlled source is left
-  alone entirely (its output may read an island node against ground and would keep the
-  unshifted reading). (3) The piece's output, not only the stored sample: every reader of x
+  covered: a component with a switch, a diode, a current source, an inductor or any device
+  other than ties / resistors is left alone, and a run with a device reading a node other
+  than its ends is left alone entirely (its output would keep the unshifted reading). (3) The piece's output, not only the stored sample: every reader of x
   at the step end then agrees, and the next piece starts from the corrected state.
-- Cost: `cm_on` is computed once per run (false without the split, and without a capacitor
-  between two non-ground nodes: no allocation then, test_zero_alloc); per step only a
-  branch on cut steps. Uncut steps and runs without an eligible island are unchanged.
+- Cost: `cm_on` is computed once per run, out of line (false without the split, and false
+  without a capacitor between two non-ground nodes, before any allocation); per step only a
+  branch on cut steps; a corrected piece is a mat-vec into preallocated vectors (no
+  zero-allocation test covers this path: none was added). Uncut steps and runs without an
+  eligible island are unchanged. Parameter sensitivities are not shifted.
 - Numbers (isl.py, dt 1 µs, max |v − dsed| over p, n): 3e-12 s piece 2.0 V → 1.460e-5 V;
-  1e-11 s 2.0 V → 1.460e-5 V; 5e-11 s 1.06 V → 1.460e-5 V; inductor variant 0.104 V →
-  4.164e-5 V — each equal to its split-off run's error. Tests:
+  1e-11 s 2.0 V → 1.460e-5 V; 5e-11 s 1.06 V → 1.460e-5 V — each equal to its split-off
+  run's error; the inductor variant stays 0.104 V (not corrected). Tests:
   `test_a_diode_free_floating_island_keeps_its_stored_sample_after_a_short_piece` (strict),
   `test_a_floating_island_common_mode_is_set_by_its_summed_kcl_after_a_short_piece`
   (bound 2× the split-off error: the remaining error is the differential's integration
-  error; a miss measures 2500–1.4e5× the bound),
-  `test_a_floating_island_common_mode_jumps_with_a_source_inside_it`.
+  error; a miss measures 3.6e4–6.8e4× the bound),
+  `test_a_floating_island_common_mode_jumps_with_a_source_inside_it`,
+  `test_an_island_an_inductor_touches_is_not_shifted` (the four inductor / winding circuits:
+  bit-identical to the probe-disabled run, which 028303ff fails, and the round-off-decided
+  uncorrected error within 1.5× its macOS value).

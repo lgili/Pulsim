@@ -667,10 +667,12 @@ def test_dsed_lcp_runs_the_gauge_release():
     assert ms["gauge_released"] == 0 and ms["leak_pins"] > 0 and ms["errors"] == 0
 
 
-def _floating_island(off, variant="plain"):
+def _floating_island(off, variant="plain", probe=False):
     """2 mF between p and n charged to 100 V, held to ground by 1 MOhm per node, no diode
     on it; a pulse edge `off` s before the step end at 2 us elsewhere (into an RC). "L": a
-    1 mH inductor from p through 1 kOhm back to n (its current crosses the island's edge)."""
+    1 mH inductor from p through 1 kOhm back to n (its current crosses the island's edge).
+    probe: a 0 A current source p -> n, which stamps no matrix entry and makes the island
+    ineligible for the common-mode correction (the uncorrected run, bit for bit)."""
     b = p.CircuitBuilder()
     b.add_capacitor("Ci", "p", "n", 2e-3, 100.0)
     b.add_resistor("Rp", "p", "gnd", 1e6)
@@ -681,6 +683,8 @@ def _floating_island(off, variant="plain"):
     b.add_pulse_voltage_source("Vp", "u", "gnd", 0.0, 10.0, t_start=2e-6 - off, pulse_width=1.0)
     b.add_resistor("Ru", "u", "w", 10.0)
     b.add_capacitor("Cw", "w", "gnd", 1e-7)
+    if probe:
+        b.add_current_source("I0", "p", "n", 0.0)
     return b
 
 
@@ -710,16 +714,55 @@ def test_a_diode_free_floating_island_keeps_its_stored_sample_after_a_short_piec
     assert on <= 1e-3, (on, off)
 
 
-@pytest.mark.parametrize("off_t,variant", [(1e-11, "plain"), (5e-11, "plain"), (3e-12, "L")])
-def test_a_floating_island_common_mode_is_set_by_its_summed_kcl_after_a_short_piece(off_t, variant):
-    """The measured variants (before the fix: 2.0 V at 1e-11 s, 1.06 V at 5e-11 s, 0.104 V with
-    the inductor, whose current enters the island's sum as an injection). Bound, derived: the
-    fix leaves the common mode solving an equation of conductance-sized terms (round-off
-    ~eps*100 V), so what is left is the differential's integration error, the split-off run's
-    (1.46e-5 V / 4.16e-5 V; the 3e-12..5e-11 s piece adds O(h) of it); 2x that (two resolutions,
-    AGENT_RULES). A miss measures 2500-1.4e5 x the bound."""
-    off, on = _island_errors(off_t, variant)
+@pytest.mark.parametrize("off_t", [1e-11, 5e-11])
+def test_a_floating_island_common_mode_is_set_by_its_summed_kcl_after_a_short_piece(off_t):
+    """The measured short pieces (before the fix: 2.0 V at 1e-11 s, 1.06 V at 5e-11 s). Bound,
+    derived: the fix leaves the common mode solving an equation of conductance-sized terms
+    (round-off ~eps*100 V), so what is left is the differential's integration error, the
+    split-off run's (1.46e-5 V; the 1e-11..5e-11 s piece adds O(h) of it); 2x that (two
+    resolutions, AGENT_RULES). A miss measures 3.6e4-6.8e4 x the bound."""
+    off, on = _island_errors(off_t, "plain")
     assert on <= 2 * off, (on, off)
+
+
+def _winding_island(k, L2, probe):
+    """The 3 ps test island plus a winding L2 from p to ground, coupled (k) to a winding L1
+    shorted by a 0 V source (exact v(p) at 2 us: ~0)."""
+    b = _floating_island(3e-12, probe=probe)
+    b.add_inductor("L2", "p", "gnd", L2)
+    b.add_inductor("L1", "a", "gnd", L2)
+    b.add_voltage_source("Va", "a", "gnd", 0.0)
+    if k > 0:
+        b.add_inductor_coupling("L1", "L2", k)
+    return b
+
+
+@pytest.mark.parametrize("case,bound", [
+    ("L", 0.104), (("w", 0.0, 1e-6), 0.723), (("w", 0.999, 1e-6), 8.6e-3), (("w", 0.999, 1e-3), 2.40)])
+def test_an_island_an_inductor_touches_is_not_shifted(case, bound):
+    """Review of 028303ff: shifting an island's nodes leaves an inductor's current, which
+    carries the stage's error, and a coupled winding's mutual term is not in the shift, so
+    the correction made these worse (v(p) at 2 us, uncorrected -> 028303ff: L 0.104 V ->
+    4.2e-5 V, but k = 0 / 1 uH -0.723 -> +0.979 V, k = 0.999 / 1 uH -8.6e-3 -> -3.49 V,
+    k = 0.999 / 1 mH -2.40 -> +1.79 V). An inductor or winding on the island now disables
+    it: the run equals, bit for bit, the same circuit with a 0 A probe source that makes the
+    island ineligible (028303ff differs there), and the error stays the uncorrected one,
+    which is decided at round-off (the common mode lost at assembly): bound 1.5x its macOS
+    value, not a property of the engine but a guard that nothing larger appears."""
+    def build(probe):
+        return _floating_island(3e-12, "L", probe) if case == "L" else _winding_island(case[1], case[2], probe)
+    rows = []
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for probe in (False, True):
+            r = p.simulate(build(probe), t_end=4e-6, dt=1e-6, engine="pwl", discontinuity_restart=True,
+                           enable_substep_state_correction=True)
+            rows.append((np.asarray(r.times), np.asarray(r.v("p")), np.asarray(r.v("n"))))
+    assert all(np.array_equal(a, b) for a, b in zip(rows[0], rows[1]))
+    t, vp = rows[0][0], rows[0][1]
+    k = int(np.argmin(np.abs(t - 2e-6)))
+    exact = 50.0 if case == "L" else 0.0
+    assert abs(vp[k] - exact) <= 1.5 * bound, vp[k]
 
 
 def test_a_floating_island_common_mode_jumps_with_a_source_inside_it():
