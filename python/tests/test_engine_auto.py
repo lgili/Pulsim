@@ -7,9 +7,6 @@ commutation treatment (L-stable crossing of the snubber ring).
 Wall-clock is NOT asserted here (CI machines vary) — the gate
 numbers live in the PR/CHANGELOG measurements.
 
-Since the release ``engine='auto'`` without dt sends a piecewise-linear
-circuit to the exact engine; the tests whose subject is the TR-BDF2
-engine (its stats, step ceiling, chatter decisions) name it.
 """
 
 import warnings
@@ -63,8 +60,7 @@ def test_no_dt_needed_and_result_surface():
     # name-based accessors work off the full MNA layout
     assert np.isfinite(res.v("n1")).all()
     assert np.isfinite(res.i("R")).all()
-    # the release route: a piecewise-linear circuit without dt runs exact
-    assert res.engine_used == "dsed" and res.n_exact_steps > 0
+    assert res._trbdf2_stats["n_accept"] > 0
 
 
 def test_buck_matches_fixed_dt_reference():
@@ -516,10 +512,6 @@ def test_newton_kwargs_reach_the_variable_engine():
     assert np.isfinite(res.v("n1")).all()
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "release finding F-5-10: auto now runs this on the exact engine, which drops the "
-    "interrupted inductor current 2.4 A -> 4.8e-8 A at each turn-off (2.88 mJ gone) with "
-    "no reinit record and no warning; v_sw stays 48 V"))
 def test_voltage_sanity_detector_runs_under_auto():
     """The detector is engine-independent and this engine's
     all-OPEN default makes the inductor-open case MORE likely."""

@@ -331,7 +331,6 @@ def test_two_ideal_diodes_in_parallel_split_by_an_admissible_mode(mode_selection
     assert min(i1.min(), i2.min()) > -1e-9
 
 
-@pytest.mark.xfail(strict=True, reason="release finding F-4-1: mode_selection='auto' (lcp) refuses an ideal voltage loop as consistent_mode with a missing-path hint; the legacy settle names ideal_voltage_loop")
 def test_an_ideal_clamp_onto_a_lower_source_is_refused_by_name():
     """D1 from the sine and D2 clamping onto 3 V: above 3 V no mode is admissible
     (both ON short the two sources; either OFF breaks its law)."""
@@ -400,7 +399,7 @@ def test_an_ideal_body_diode_across_its_closed_switch_does_not_chatter(tmp_path)
 def _psfb_ideal(tmp_path, g_on=None):
     """examples/phase_shift_full_bridge.yaml with every switch and diode ideal (branch,
     R_on = 0, g_off = 1e-9 kept), or its conductance twin at g_on (form: conductance
-    explicit: since the release a netlist switch without form: is branch)."""
+    explicit)."""
     from pathlib import Path
     root = Path(__file__).resolve().parents[2]
     s = (root / "examples" / "phase_shift_full_bridge.yaml").read_text(encoding="utf-8")

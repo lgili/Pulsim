@@ -109,13 +109,11 @@ def test_dsed_auto():
     assert np.array_equal(np.asarray(ra.states), np.asarray(rl.states))
 
 
-def test_auto_is_validated_and_the_default():
+def test_auto_is_validated_and_not_the_default():
     with pytest.raises(ValueError, match="'auto'"):
         p.simulate(_rect(), t_end=1e-5, dt=1e-6, engine="pwl", mode_selection="Auto")
-    # the release default (DECISIONS F5); 'legacy' is the settle, no auto record
+    # owner decision 2026-12-02: 'auto' stays opt-in; the default is the settle
     r = p.simulate(_rect(), t_end=1e-5, dt=1e-6, engine="pwl")
-    assert _auto(r) == {"requested": "auto", "chosen": "lcp", "reason": None}
-    r = p.simulate(_rect(), t_end=1e-5, dt=1e-6, engine="pwl", mode_selection="legacy")
     assert "mode_selection_auto" not in r.diagnostics
 
 

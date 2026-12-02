@@ -104,9 +104,8 @@ def test_inductor_cut_set_runs_and_agrees_with_pwl():
     with pwl+split at dt 1e-7 over 20 ms (pwl itself moves 6.3e-3 V from dt 2e-7 to 1e-7)."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        # the release default form (the bridge builds the conductance form unless told)
-        r = p.simulate(B.FAMILIES["bridge3_overlap"].builder(0.0, form="branch"), t_end=0.02, engine="exact")
-        q = p.simulate(B.FAMILIES["bridge3_overlap"].builder(0.0, form="branch"), t_end=0.02, engine="pwl", dt=1e-7,
+        r = p.simulate(B.FAMILIES["bridge3_overlap"].builder(0.0), t_end=0.02, engine="exact")
+        q = p.simulate(B.FAMILIES["bridge3_overlap"].builder(0.0), t_end=0.02, engine="pwl", dt=1e-7,
                        discontinuity_restart=True, enable_substep_state_correction=True)
     tg = np.linspace(0.0, 0.02, 4001)
 
@@ -391,24 +390,19 @@ def _rc():
 
 
 @pytest.mark.parametrize("engine,kw", [("pwl", {"dt": 1e-5}), ("trbdf2", {}),
-                                       ("auto", {"dt": 1e-5})])   # auto with dt: pwl
+                                       ("auto", {}),                # auto without dt: trbdf2
+                                       ("auto", {"dt": 1e-5})])     # auto with dt: pwl
 def test_allow_implicit_segments_refused_off_the_exact_engine(engine, kw):
     with pytest.raises(p.UnsupportedError) as ei:
         p.simulate(_rc(), t_end=1e-4, engine=engine, allow_implicit_segments=True, **kw)
     assert ei.value.feature == "allow_implicit_segments"
 
 
-def test_auto_without_dt_takes_allow_implicit_segments_on_the_exact_engine():
-    # since the release engine='auto' without dt routes a PWL circuit to the exact engine
-    r = p.simulate(_rc(), t_end=1e-4, engine="auto", allow_implicit_segments=True)
-    assert r.engine_used == "dsed"
-
-
 def test_auto_would_route_is_reported_and_read_by_nothing():
     """Task 13.3, report only: result.exact['auto_would_route'] is True when every segment is
     exact (the buck), False with a numeric segment (a b_extra_fn, allowed); 'exact' and 'dsed'
-    agree, and engine='auto' routes the buck to the exact engine (since the release, by the
-    kernel's capability table, not by this field)."""
+    agree, and engine='auto' still routes the buck to the fixed / TR-BDF2 engines (the exact
+    route stays opt-in: _plan.AUTO_EXACT_ROUTE)."""
     b, fn, t_end = _buck()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -418,7 +412,7 @@ def test_auto_would_route_is_reported_and_read_by_nothing():
         b3, fn3, _ = _buck()
         ra = p.simulate(b3, t_end=t_end, switch_fn=fn3)
     assert r.exact["auto_would_route"] is True and r2.exact["auto_would_route"] is True
-    assert ra.engine_used == "dsed"
+    assert ra.engine_used != "dsed"
     b, fx = _rc_with_b_extra()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

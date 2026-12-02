@@ -1745,18 +1745,13 @@ def test_exact_engine_cells_are_identical_under_both_names(cell):
     assert np.array_equal(out["dsed"][1], out["exact"][1])
 
 
-@pytest.mark.parametrize("engine", ("pwl", "trbdf2", "auto_dt"))
+@pytest.mark.parametrize("engine", ("pwl", "trbdf2", "auto", "auto_dt"))
 def test_allow_implicit_segments_is_refused_off_the_exact_engine(engine):
+    # 'auto' without dt is trbdf2 (the exact route stays opt-in), with dt pwl
     kw = dict(engine="auto", dt=1e-6) if engine == "auto_dt" else dict(engine=engine)
     with pytest.raises(p.UnsupportedError) as ei:
         _sim(allow_implicit_segments=True, **kw)
     assert ei.value.feature == "allow_implicit_segments"
-
-
-def test_allow_implicit_segments_takes_auto_to_the_exact_engine():
-    # since the release 'auto' without dt routes a piecewise-linear circuit to the exact
-    # engine, which honours the keyword (with dt it is the fixed engine: refused above)
-    assert _sim("auto", allow_implicit_segments=True).engine_used == "dsed"
 
 
 # add-in-kernel-event-losses: a device loss port is honoured on the

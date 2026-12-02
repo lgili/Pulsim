@@ -87,11 +87,7 @@ SW = {"Q1": {"E_on_ref": 20e-6, "E_off_ref": 30e-6, "V_ref": 24.0,
     strict=True, reason="release finding F-6-2 on the fixed engine too (since the restart rule "
     "stores a jump's right limit and the split's located events beside the samples): "
     "time_average(res.i) over 80-100 ms is 0.161315 A against 0.161026 A from the summary "
-    "(pwl dt=1e-7: 0.161005)")), pytest.param("auto", marks=pytest.mark.xfail(
-    strict=True, reason="release finding F-6-2: the exact engine stores one sample at a "
-    "diode turn-on, the pre-event value, so res.i misses the 13.6 A jump's right limit; "
-    "time_average(res.i) over 80-100 ms is 0.160684 A against 0.161027 A from the summary "
-    "(pwl dt=1e-7: 0.161005)"))])
+    "(pwl dt=1e-7: 0.161005)")), "auto"])
 def test_window_leaves_the_start_up_out(engine):
     """Measured: 2.3384 W over the run, 0.1358 W (pwl) / 0.1360 W
     (auto) over 80-100 ms. The windowed figure is the same conduction

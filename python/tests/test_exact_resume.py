@@ -321,11 +321,14 @@ def test_what_depends_on_the_runs_end_time_today(make):
     np.testing.assert_allclose(xh[ih], xu[iu], rtol=0, atol=1e-12 * np.abs(xu).max())
 
 
-def test_auto_resumes_an_exact_snapshot_on_the_route_that_wrote_it():
-    """release: engine='auto' without dt runs the exact engine, so the resume
+def test_auto_resumes_an_exact_snapshot_on_the_route_that_wrote_it(monkeypatch):
+    """The opt-in exact route (_plan.AUTO_EXACT_ROUTE; owner 2026-12-02: not a
+    default): engine='auto' without dt runs the exact engine, so the resume
     leg of the same call takes the route that wrote the snapshot (it was
     refused by name while 'auto' never routed there). A call that leaves the
     exact route (a dt: the fixed step) is still refused by name."""
+    monkeypatch.setattr(p._plan, "AUTO_EXACT_ROUTE", True)
+
     def leg(t_end, **kw):
         b, fn = _ccm()
         with warnings.catch_warnings():
@@ -349,12 +352,13 @@ def test_auto_resumes_an_exact_snapshot_on_the_route_that_wrote_it():
     assert "written by the exact engine" not in str(ei.value)
 
 
-def test_auto_falls_back_when_the_exact_routes_plan_refuses():
-    """release: 'auto' without dt takes the exact engine; a refusal by name in
+def test_auto_falls_back_when_the_exact_routes_plan_refuses(monkeypatch):
+    """The opt-in exact route: 'auto' without dt takes the exact engine; a refusal by name in
     its PLAN (controllers with t_start) lands the run on the variable step, as
     a refusal in the run does — the same samples as engine='trbdf2' asked by
     name."""
     from .test_tstart_time_base import _buck as tick_buck
+    monkeypatch.setattr(p._plan, "AUTO_EXACT_ROUTE", True)
 
     def run(engine):
         b, kw, _ = tick_buck()

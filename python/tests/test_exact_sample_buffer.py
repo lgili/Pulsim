@@ -50,7 +50,9 @@ def test_an_oracle_gate_run_fits_its_reservation():
     # estimate from dt_max alone (one row per period) grew every store (28, 30).
     for t_end in (2e-3, 4e-3):
         b, fn = _buck(5.0, 1e-2)
-        r = _run(b, t_end=t_end, switch_fn=fn)
+        # output_rtol=0: the reservation's subject is the step rows (the release's
+        # output rule adds rows the reservation does not count: 12 growths with it)
+        r = _run(b, t_end=t_end, switch_fn=fn, output_rtol=0)
         assert len(r.times) > 2 * round(t_end / 1e-5)
         assert r.exact["n_alloc_steady"] == 0, (t_end, len(r.times))
 

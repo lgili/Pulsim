@@ -64,11 +64,10 @@ def _rl_ideal():
 
 def test_h4_auto_routes_an_ideal_switch_like_any_circuit():
     """Task 5.5: trbdf2 runs the branch form, so engine='auto' routes an ideal-switch
-    circuit like any other (design D7): no dt -> the exact engine (since the release;
-    trbdf2 before), dt -> pwl."""
+    circuit like any other (design D7): no dt -> trbdf2, dt -> pwl."""
     fn = lambda t: _mask(True)  # noqa: E731
     r = _quiet(lambda: p.simulate(_rl_ideal(), 1e-4, engine="auto", switch_fn=fn))
-    assert r.engine_used == "dsed"
+    assert r.engine_used == "trbdf2"
     r = _quiet(lambda: p.simulate(_rl_ideal(), 1e-4, dt=1e-6, engine="auto", switch_fn=fn))
     assert r.engine_used == "pwl"
 

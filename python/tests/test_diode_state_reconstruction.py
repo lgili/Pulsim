@@ -52,8 +52,6 @@ F4 = ("release finding F-5-4: a current that jumps at an event (V_th = 0.7 turn-
 F5 = ("release finding F-5-5: the restart puts V_th = 0 commutations between grid samples; "
       "the trapezoid of the diode trace closes the charge to 2.6e-5 (O(dt^2)), was the "
       "trapezoid-integrator identity 3e-12")
-F6 = ("release finding F-5-6: on the exact engine device_loss_summary reports the turn-on "
-      "right limit 466.66 A that no stored sample of result.i() / the source has (463.81 A)")
 
 
 def _finding(request, reason):
@@ -111,9 +109,7 @@ def test_bridge_diode_charge_closes_against_the_dc_side(V_th, engine, request):
     ∫ v_p/R_L dt + C·Δv_p — computed from node voltages alone; the
     return pair D3 + D4 must carry the same charge back. Fixed engine
     measured at 3e-12 relative; the auto engine's coarse adaptive grid
-    integrates to 1.6e-4 (trapezoid over 1.1k samples), hence 1e-3. On the
-    exact engine ('auto') the V_th = 0.7 cell closes since the output-rule line
-    stores the flow 2 ps past each event (F-X-7's sample; R5, 2026-11-25)."""
+    integrates to 1.6e-4 (trapezoid over 1.1k samples), hence 1e-3."""
     if V_th > 0 and engine == "pwl":
         _finding(request, F4)
     elif engine == "pwl":
@@ -211,7 +207,6 @@ def test_bridge_duty_agrees_across_engines_or_warns(V_th):
                 name, d_pwl, d_auto, msgs)
 
 
-@pytest.mark.xfail(strict=True, reason=F6)
 def test_auto_engine_v_th_threshold_landing_is_not_a_phantom():
     """82c567b1 reported i_peak = 700.0017 A (= g_on · V_th) for
     BR__D1 on engine='auto' while result.i() said 0.0017 A: an OFF→ON
@@ -487,7 +482,7 @@ def test_trbdf2_switch_mask_is_sampled_at_the_step_midpoint():
     b, pwm, _ = _buck(0.0)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        # the subject is the TR-BDF2 mask (auto now routes this circuit to the exact engine)
+        # the subject is the TR-BDF2 mask, named
         r = p.simulate(b, 2e-3, switch_fn=pwm, engine="trbdf2")
     assert r.engine_used == "trbdf2"
     with warnings.catch_warnings():
@@ -544,11 +539,9 @@ def _boost(R_load: float, V_th: float, form: str = "conductance"):
 
 
 @functools.lru_cache(maxsize=None)
-def _run_boost(R_load: float, V_th: float, engine: str, step_ends: bool = False):
+def _run_boost(R_load: float, V_th: float, engine: str):
     b, pwm, T = _boost(R_load, V_th)
     kw = dict(engine="pwl", dt=T / 100) if engine == "pwl" else {}
-    if step_ends:   # the exact route with the output rule off
-        kw["output_rtol"] = 0
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = p.simulate(b, 3e-3, switch_fn=pwm, **kw)
@@ -580,23 +573,14 @@ def test_boost_recovery_energy_agrees_across_engines(R_load, V_th):
                                                  rel=0.02)
 
 
-@pytest.mark.parametrize("engine", [*ENGINES, "auto-step-ends"])
-def test_boost_dcm_recovery_voltage_is_v_out_minus_v_in(engine, request):
+@pytest.mark.parametrize("engine", ENGINES)
+def test_boost_dcm_recovery_voltage_is_v_out_minus_v_in(engine):
     """In DCM the switch node settles at V_in once the inductor current
     is zero, so the diode blocks V_out − V_in. Every steady-state
     turn-off must report that (measured 34.66 V pwl, 34.74 V auto),
     not a transient sample."""
     from pulsim.losses import _diode_turn_offs
-    if engine == "auto":
-        _finding(request, (
-            "release finding F-X-7: under the default output rule (no dt -> the exact engine) "
-            "the loss summary's V_R at a DCM turn-off reads 28.67 V (R5, after the output-rule line; "
-            "39.49 V before); V_out - V_in is 34.302 V "
-            "(the step-end run: the 'auto-step-ends' cell reads 34.301 V; this run's own sparse "
-            "v(out) interpolates to 33.49 V there). 101 turn-offs after 2 ms, 2289 samples: "
-            "v(sw) is not a state and is a chord between two stored samples"))
-    b, pwm, r, _, _ = _run_boost(500.0, 0.0, engine.partition("-")[0],
-                                 engine == "auto-step-ends")
+    b, pwm, r, _, _ = _run_boost(500.0, 0.0, engine)
     bid = next(c["branch_id"] for c in b.components() if c["name"] == "D1")
     tr = _diode_state.diode_state_traces(b, r, switch_fn=pwm)[bid]
     t = np.asarray(r.times)
@@ -669,10 +653,13 @@ def test_v_th_zero_chatter_is_not_conduction_or_recovery():
 # KCL reach: the ground node and series capacitors
 # ---------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason=(
-    "release finding F-5-9: on the floating-DC bridge pwl dt = 1 us with "
-    "mode_selection='auto' holds BR__D1 OFF while forward-biased up to 0.229 V above "
-    "V_th on 3 samples (missed commutation, RuntimeWarning); quiet with 'legacy'"))
+@pytest.mark.xfail(strict=False, reason=(
+    "OPEN (release finding F-5-9, re-measured 2026-12-02 under the decided defaults): on the "
+    "floating-DC bridge, pwl dt = 1 us, the split holds BR__D1 OFF while forward-biased 13.5 mV "
+    "above V_th on 1 sample (t = 24.437 ms; missed commutation, RuntimeWarning). Quiet with "
+    "enable_substep_state_correction=False or discontinuity_restart=False (main: passed); "
+    "mode_selection='auto' misses 3 samples. strict=False: which step misses it is decided "
+    "at round-off."))
 def test_bridge_with_floating_dc_side_resolves_through_ground():
     """AC side grounded, DC side floating: D3/D4 meet the source only
     at ground. The KCL inference first needed a ground balance here

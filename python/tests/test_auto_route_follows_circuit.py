@@ -1,6 +1,8 @@
 """update-number-changing-release group H: the 'auto' route without dt is
 decided on every call from the circuit as it is NOW (no cached route): a
 builder mutated between two calls moves the next call off the exact engine.
+The exact route is opt-in (owner decision 2026-12-02: _plan.AUTO_EXACT_ROUTE,
+off by default), switched on here.
 """
 
 import warnings
@@ -8,6 +10,11 @@ import warnings
 import pytest
 
 import pulsim as p
+
+
+@pytest.fixture(autouse=True)
+def _exact_route(monkeypatch):
+    monkeypatch.setattr(p._plan, "AUTO_EXACT_ROUTE", True)
 
 
 def _rc():
@@ -38,3 +45,8 @@ def test_a_c_block_added_between_calls_leaves_the_exact_route():
     # 'auto' routes a C block to the fixed step, which needs dt
     with pytest.raises(ValueError, match="variable-step engine"):
         p.simulate(b, 1e-4)
+
+
+def test_the_exact_route_is_off_by_default(monkeypatch):
+    monkeypatch.setattr(p._plan, "AUTO_EXACT_ROUTE", False)
+    assert p.simulate(_rc(), 1e-4).engine_used == "trbdf2"

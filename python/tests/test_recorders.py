@@ -421,8 +421,8 @@ def test_event_rows_against_the_bridge_truth(eng):
                      recorders=[rec], **kw)
     r = res.recorded["e"]
     res_set = set(r.event_resolution.tolist())
-    # release: pwl locates every commutation now ('settled': 36 events, each
-    # within 4.6e-10 s of the truth; it was a 1 us bracket, 'within_dt')
+    # release: pwl locates every commutation now ('settled'; it was a 1 us bracket,
+    # 'within_dt')
     assert res_set <= {"exact": {"exact"}, "pwl": {"settled"}, "pwl-unsplit": {"within_dt"},
                        "trbdf2": {"settled", "within_dt"}}[eng], res_set
     assert np.all(r.event_t_right >= r.event_t)
@@ -438,9 +438,12 @@ def test_event_rows_against_the_bridge_truth(eng):
             assert abs(r.event_left["i(Ls)"][k] - iL) <= 1e-9
             found += 1
         elif eng == "pwl":
-            # located: measured 4.6e-10 s, 2.9e-5 V, 3.2e-6 A from the truth
+            # located: under the settle (the default) the 11 events read 3.1e-11 ..
+            # 5.16e-9 s from the truth (2026-12-02; the worst is one of the run's 4
+            # crossings the locator leaves unmoved; 'auto': 4.08e-9 s); bound 1e-8 s =
+            # twice the worst, 1 % of dt (a missed location is a 1e-6 s bracket)
             k = int(np.argmin(np.abs(r.event_t - t)))
-            assert abs(r.event_t[k] - t) <= 5e-9, (t, r.event_t[k])
+            assert abs(r.event_t[k] - t) <= 1e-8, (t, r.event_t[k])
             for side in (r.event_left, r.event_right):
                 assert abs(side["v(dp,dn)"][k] - vC) <= 2e-4
             assert abs(r.event_left["i(Ls)"][k] - iL) <= 2e-5

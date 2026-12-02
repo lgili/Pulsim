@@ -188,15 +188,11 @@ def test_f54_f55_bridge_charge_closes_at_second_order_under_the_lcp():
     assert min(s) >= 3.5 and s == sorted(s), s
 
 
-@pytest.mark.xfail(strict=False, reason=(
-    "OPEN (found 2026-12-01, release branch m858): at dt 0.125 us the bridge's turn-on "
-    "windows at the LCP keep-rule sites (0.0243 / 0.0443 s) read -1.46e-8 C against "
-    "-5.38e-9 C at 0.25 us (ratio 0.37; the other three windows 7.3): the located "
-    "turn-on is lost there, as with the keep rule disabled. Not diagnosed. strict=False: "
-    "which step loses it may be decided at round-off."))
 def test_f54_keep_sites_hold_their_order_at_the_finest_step():
     """The turn-on windows of the test above, one halving further (0.25 -> 0.125 us):
-    every window must still shrink by >= 4 (second order)."""
+    every window must still shrink by >= 4 (second order). (Was a strict=False xfail on
+    the release branch: the lone turn-on lost at the keep-rule sites, fixed on main in
+    the integration batches 47 / 49.)"""
     q, tons = [], []
     for dt in (2.5e-7, 1.25e-7):
         r = _quiet(p.simulate, _bridge(0.0), 0.06, **dict(PWL_REL, dt=dt))
