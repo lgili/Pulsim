@@ -37,6 +37,7 @@ Rehearsal at fe75ee01 (the regenerated report's header names the runs its sectio
 - [ ] 3.5 Re-run the rehearsal on the release tree: configuration (a) is then the new default and must equal the regenerated `REFERENCE_STATUS.md`
 - [ ] 3.6 `add_igbt(reverse_blocking=...)` defaults to `True` (YAML `igbt` the same); update helpers and examples that relied on reverse conduction (`add-pwl-igbt-and-thyristor` 8.1, DECISIONS 4 there)
 - [ ] 3.7 YAML `induction_motor` defaults to `model: mna` (BREAKING, CHANGELOG) (`add-mna-native-machines` 5.3)
+  - 3.6 and 3.7: not flipped in this release (owner decision 2026-12-02: nothing measured); both stay at their 2.x defaults.
 
 ## 4. Regeneration (one re-baseline)
 - [x] 4.1 Goldens (R1: `benchmarks/goldens/pwl` regenerated, `pwl_legacy` kept, `RELEASE_GOLDEN_DIFF.md`; `stiff_rlc` and `back_to_back_diodes_sine` kept at their old golden: the new run is farther from the truth), `pwl_identity` / `trbdf2_identity` baselines (unchanged: they pin explicit configurations, compared under the legacy profile)

@@ -43,8 +43,10 @@ C++ users restore the old values by setting the fields explicitly.
 
 Not changed by this release: `integrator='esdirk43'` stays opt-in; the
 MOSFET / IGBT helpers keep their own `form`; `compute_dc_op` keeps
-`device_path='legacy'`.
-<!-- src: RELEASE_MAP_2026-12-01.md section 1 "Not flipped" -->
+`device_path='legacy'`; `add_igbt(reverse_blocking=...)` keeps its 2.x default
+(False, with a `FutureWarning`, unless `V_ce0 > 0`), and the YAML
+`induction_motor` keeps `model: observer` (`model: mna` is opt-in).
+<!-- src: RELEASE_MAP_2026-12-01.md section 1 "Not flipped"; owner decision 2026-12-02 (number-changing tasks 3.6 / 3.7 not flipped) -->
 
 ### Available as an option, not a default
 
@@ -264,6 +266,12 @@ reading from its changelog entry.
 
 ### Silent wrong answers, silent re-runs and leaks
 
+- Exact engine, default mode selection (the settle): a flyback lost its
+  magnetising energy at every turn-off (the secondary diode stayed OFF;
+  v_out 0.000 V). It now reads 16.3650910 V against 16.3650913 V from the
+  fixed engine with the restart rule; `mode_selection='auto'` gives the same
+  bits. <!-- src: CHANGELOG "Fixed (numbers change): the exact engine's default selector kept a flyback's secondary diode OFF at the gate-off" -->
+
 - Exact engine: a failed native run was re-run through the Python adapter,
   silently (one switch RC: 206 samples whose `res.v("o")` raised
   `IndexError`); the native error now propagates.
@@ -453,4 +461,13 @@ accuracy (`buck_pwl` v(out) max error 2.4e-2 → 3.1e-6 V; `vsi_pwl` i(La)
 output rule turns switched nodes drawn wrong by up to their full swing (24 V
 on `buck_ccm` v(sw), 122 V on `active_clamp_forward`) into plots within 1e-5
 of range. The other four change no measured number.
+
+On diode bridges the settle (the default mode selection) with the conductance
+form costs a few more event factorisations than the rehearsed set with
+`mode_selection='auto'` and the branch form: the single-phase bridge 5 event
+builds / 298 cache hits / 176 refactorisations instead of 3 / 283 / 160, the
+three-phase rectifier 13 event builds instead of 12. Its 96 counted
+commutations equal the exact engine's event count on the same run (2.x
+counted 54, missing most commutations of three diodes).
+<!-- src: benchmarks/manifests/perf_counters.yaml diode_bridge_rectifier / three_phase_diode_rectifier pwl notes (2026-12-02) -->
 <!-- src: RELEASE_COST_SPLIT_2026-12-01.md "Fixed engine" table last column, "What the output rule buys" -->

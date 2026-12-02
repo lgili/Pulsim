@@ -200,7 +200,7 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | linear/voltage_divider_3stage.yaml | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | magnetics/core_loss_steinmetz_sine.yaml | 0.000227 | 0.000123 | 3.5e-06 | 0.000123 | 0.000228 | 0.000227 | 0.000227 | 0.000123 | 3.5e-06 |
 | magnetics/coupled_inductor_step.yaml | 0.000266 | 3.76e-06 | 6.72e-06 | 3.76e-06 | 0.00032 | 0.00032 | 0.000266 | 3.76e-06 | 6.72e-06 |
-| magnetics/half_bridge_transformer_dc.yaml | 7.7e-06 | 2.08e-05 | 1.22e-06 | 2.08e-05 | 0.101 | 7.78e-06 | 7.7e-06 | 2.08e-05 | 1.22e-06 |
+| magnetics/half_bridge_transformer_dc.yaml | 7.7e-06 | 2.08e-05 | 1.18e-06 | 2.08e-05 | 0.101 | 7.78e-06 | 7.7e-06 | 2.08e-05 | 1.18e-06 |
 | magnetics/inductor_chain_step.yaml | 5.56e-06 | 9.05e-07 | 4.89e-07 | 9.05e-07 | 0.00231 | 5.34e-06 | 5.34e-06 | 9.05e-07 | 4.89e-07 |
 | magnetics/transformer_leakage.yaml | 0.00409 | 0.000231 | 3.11e-05 | 0.000231 | 0.0041 | 0.00409 | 0.00409 | 0.000231 | 3.11e-05 |
 | magnetics/transformer_step_up.yaml | 4.64e-06 | 0 | 5.1e-06 | 0 | 4.64e-06 | 4.64e-06 | 4.64e-06 | 0 | 5.1e-06 |
@@ -261,7 +261,7 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | switching/inverter/ll10_full_bridge_inverter_lc.yaml | 0.000127 | 9.15e-05 | 0.000127 | 9.15e-05 | 0.05 | 0.000127 | 0.000127 | 9.15e-05 | 0.000127 |
 | switching/isolated/active_clamp_forward.yaml | 0.00376 | 0.000117 | 1.25e-06 | 0.000117 | 0.00425 | 0.00378 | 0.00376 | 0.000117 | 1.25e-06 |
 | switching/isolated/dual_active_bridge.yaml | 2.4e-06 | 3.49e-05 | 1.86e-06 | 3.49e-05 | 0.000265 | 2.4e-06 | 2.4e-06 | 3.49e-05 | 1.86e-06 |
-| switching/isolated/flyback_converter.yaml | 9.03e-06 | 4.3e-05 | 1.13e-06 | 4.3e-05 | 0.949 | 9.03e-06 | 9.03e-06 | 4.3e-05 | 1.13e-06 |
+| switching/isolated/flyback_converter.yaml | 9.03e-06 | 4.3e-05 | 9.47e-07 | 4.3e-05 | 0.949 | 9.03e-06 | 9.03e-06 | 4.3e-05 | 9.47e-07 |
 | switching/isolated/forward_converter.yaml | 9.62e-06 | 2.17e-05 | 1.12e-06 | 2.17e-05 | 0.707 | 9.61e-06 | 9.62e-06 | 2.17e-05 | 1.12e-06 |
 | switching/isolated/full_bridge_dc.yaml | 2.72e-05 | 0.000141 | 2.72e-05 | 0.000141 | 0.0829 | 2.72e-05 | 2.72e-05 | 0.000141 | 2.72e-05 |
 | switching/isolated/ll11_llc_resonant_converter.yaml | error | error | refused | error | error | error | error | error | refused |
