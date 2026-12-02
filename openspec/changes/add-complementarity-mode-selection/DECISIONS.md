@@ -1703,6 +1703,17 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   Measured: branch settle τ = -6.27e-14 s, row 1.6e-11 V, counter 0; ideal (R_on = 0) τ =
   2.1e-22 s, row ≤ 5.3e-12 V; the other three rows unchanged (2.3e-6 V). The other four call
   sites pair two old-mode states of a trapezoidal interval (x_first / x_prev): unchanged.
+  Review amendment (fresh-context reviewer, same day): the first version set `rl_loc.moved`
+  true when ANY located turn-off was already OFF, without a move: (a) `held_off` then read
+  `rl_loc.lo` of an earlier crossing as its band; (b) with two located turn-offs, one OFF and
+  one still ON, the ON one was neither moved nor counted (the base moved or counted it). Now
+  the move's candidates are the located turn-offs still ON (`rs_cut.on`, the pre bits with the
+  already-OFF ones cleared); with none, no move, no count, `rl_loc.moved` false (the row
+  re-decides on the real signs). Measured against the base on the six form / mode runs:
+  counters and cut rows as above (ideal settle -9.1e-10 V -> -5.2e-12 V), stored samples
+  bit-identical except branch settle (v(a) 1.3e-5 V, i_L 2.6e-14 A: the move is new there).
+  Not tested: the mixed case itself (no circuit found that decides one of two simultaneous
+  turn-offs OFF in piece 1).
 - **Kept crossings at dt 0.125 us (diagnosed, not fixed).** The guess (the keep interval too
   short in absolute time) is wrong. At the 0.0243 / 0.0443 s turn-ons (D1/D3, the pair whose
   OFF currents read -1e-11 A: the floating AC side's common mode leaves them near 0 V) the

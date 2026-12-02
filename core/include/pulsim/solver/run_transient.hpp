@@ -1031,7 +1031,7 @@ inline SimulationResult run_transient(
         Real kink_r = 0;                 // and its starting rate ẋ(0+)
         Real kink_s = 0;                 // and the value it comes to rest at
         Real t = std::numeric_limits<Real>::quiet_NaN();
-        std::vector<bool> bits, b0, lsb0, pre, live;   // pre: the bits before the cut's flips; live: scratch
+        std::vector<bool> bits, b0, lsb0, pre, live, on;   // pre: the bits before the cut's flips; live, on: scratch
         Vector x0, x_end;
         std::vector<Real> h0;
         pwl::StatefulHistories::Snapshot hs0;
@@ -6175,18 +6175,26 @@ inline SimulationResult run_transient(
                 // unmoved by 4.6e-8 s). The start state stays the fallback (the |τ| <=
                 // snap check bounds it: counted unmoved, never moved beyond the snap)
                 // A located turn-off piece 1 already solved OFF (its stage 2 decided it;
-                // rs_cut.live) carries the OFF law's g_off·v at x: no leftover to move, not
-                // counted (its ON-law signal read there is no current: 2.3e-6 V conductance).
+                // rs_cut.live) carries the OFF law's g_off·v at x: no leftover, and its
+                // ON-law signal read there is no current (2.3e-6 V conductance). The move
+                // reads only the located turn-offs still ON (rs_cut.on); with none there
+                // is no move and no count, and the row re-decides without held_off
+                // (rl_loc.moved false: rl_loc.lo would be an earlier crossing's).
                 diodes.snapshot_on_bits_into(rs_cut.live);
                 if (vf0 && rs_cut.off) {
-                    bool own = a < rs_t1 && rs_t1 < td, held = true;
+                    rs_cut.on = rs_cut.pre;
+                    bool own = a < rs_t1 && rs_t1 < td, any = false;
                     for (Size j = 0; j < post.size(); ++j) {
                         if (!rs_cut.pre[j] || post[j]) continue;
+                        rs_cut.on[j] = rs_cut.live[j];
+                        if (!rs_cut.live[j]) continue;
+                        any = true;
                         own = own && rs_bits[j];
-                        held = held && rs_cut.live[j];
                     }
-                    moved_cut = !held || (own ? move_to_crossing(x, rs_x1, rs_t1 - td, rs_cut.pre, post, td)
-                                              : move_to_crossing(x, rs_cut.x0, a - td, rs_cut.pre, post, td));
+                    if (any) {
+                        moved_cut = own ? move_to_crossing(x, rs_x1, rs_t1 - td, rs_cut.on, post, td)
+                                        : move_to_crossing(x, rs_cut.x0, a - td, rs_cut.on, post, td);
+                    }
                 }
                 for (Size j = 0; j < post_run.size(); ++j) {
                     if (post[j] == rs_cut.pre[j]) post_run[j] = rs_cut.live[j];
