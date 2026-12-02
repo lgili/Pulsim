@@ -366,7 +366,9 @@ counters:
       num_built_segments: 3
       n_steps: 1001
       n_dt_retries: 0
-      n_event_iterations: 1
+      # 1 was frozen under mode_selection='auto' (not a default: owner 2026-12-02); the
+      # settle under the decided defaults measures 11 (main, without the split: 20)
+      n_event_iterations: 11
       n_commutations: 38
     trbdf2:
       n_accept: 1144
