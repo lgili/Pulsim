@@ -240,11 +240,12 @@ inline void ped_push_sample(ResultT& result, Real t, const Vector& x,
 /// its own heap words). Capped at 2^20 rows; the state rows are capped again by
 /// StateTrajectory::kEagerReserveByteCap.
 /// `edge_rows`: the rows the gate's edges add (each splits a step), from
-/// ped_edge_rows. The left-limit stores reserve those edge rows only (at most
-/// `rows`): every gate edge is an event row (a sync buck at dt_max = T stores a
-/// left limit on every row); diode events are not estimated, their left limits
-/// grow geometrically — a reservation is committed memory on Windows, so a
-/// circuit with few events must not reserve a left limit per row.
+/// ped_edge_rows. The left-limit stores reserve twice those edge rows plus 64
+/// (at most `rows`): every gate edge is an event row (a sync buck at dt_max = T
+/// stores a left limit on every row) and may bring a diode commutation of its
+/// own; other diode events are not estimated and grow geometrically — a
+/// reservation is committed memory on Windows, so a circuit with few events
+/// must not reserve a left limit per row.
 template <class ResultT>
 inline void ped_reserve(ResultT& result, Index n, Real span, Real dt_row,
                         Real edge_rows = Real{0}) {
@@ -259,7 +260,7 @@ inline void ped_reserve(ResultT& result, Index n, Real span, Real dt_row,
     result.times.reserve(rows);
     result.sample_masks.reserve(rows);
     result.step_masks.reserve(rows);
-    const Real pre = edge_rows > Real{0} ? edge_rows + Real{2} : Real{0};
+    const Real pre = Real{2} * edge_rows + Real{64};
     const auto pre_rows = std::min(rows, static_cast<std::size_t>(pre < kCap ? pre : kCap));
     result.pre_event_states.reserve(pre_rows);
     result.pre_event_index.reserve(pre_rows);

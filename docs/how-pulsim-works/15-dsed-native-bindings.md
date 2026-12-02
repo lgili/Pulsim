@@ -460,8 +460,8 @@ per-mask tier table. The samples are stored in contiguous row-major
 buffers (`solver::StateTrajectory`), reserved from the output grid
 (`dt_out`, else `dt_max · store_every`, plus the rows an engine-built
 gate's edges split off, counted from its first 64 edges; the left-limit
-stores reserve those edge rows only, so a diode event's left limit grows
-its store geometrically) and grown geometrically past it:
+stores reserve twice those edge rows plus 64, so other diode events' left
+limits grow their store geometrically) and grown geometrically past it:
 `n_alloc_steady` counts the heap blocks those stores took after the
 reservation (0 on a PWM buck; one growth per store, 6, on the dead-time
 sync buck, whose schedule has no edge oracle). The reduced rows reach

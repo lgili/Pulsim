@@ -11,8 +11,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 The exact engine's per-event work (the right limits of the result, a diode
 decision's circuit scale, the slow-manifold projection, which now keeps each
 mode's eigenbasis instead of recomputing it per event) reuses its storage, and
-the left-limit stores reserve the rows an engine-built gate's edges add (the
-run's row estimate counts them too; diode events' left limits still grow). Results are bit-identical. Heap calls per stored
+the left-limit stores reserve twice the rows an engine-built gate's edges add
+(the run's row estimate counts them too; other diode events' left limits grow). Results are bit-identical. Heap calls per stored
 row: bridge3 4.0 -> 0.004, buck_ccm 5.1 -> 1.05, active_clamp_forward 10.9 ->
 2.0; `result.exact['n_alloc_steady']` reads 0 on a PWM buck (28 before).
 A diode event's decision no longer allocates either (its root error's work
