@@ -6,6 +6,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: `simulate()` without `dt` looped forever on the saturable-primary PSFB
+
+On `trbdf2` (the default route), once the diode chatter guard gives up at an instant it sets a
+step floor of 1e-7 of the span for the next steps. A Newton failure at that floor shrank the step
+by 4, and the next attempt clamped it back up to the floor: the same failed solve, forever. The
+saturable-primary PSFB of `test_newton_stall_and_mask_chatter.py`, no `dt`, `t_end = 10 µs`: the
+guard gave up at t = 2.4e-14 s, then about 44,000 identical attempts a second at h = 1e-12 s
+(killed after 3 min). A Newton failure at the floor now retakes the step shorter, down to h_min,
+so the run ends in the existing "Newton failed ... with h already at h_min" refusal (1.1 s). The
+floor still bounds the error control. Runs whose Newton never fails at the floor are unchanged:
+the new branch fired in none of the 275 tests of `test_trbdf2_*.py`, `test_mode_trbdf2.py`,
+`test_branch_form_trbdf2.py`, `test_saturable_transformer.py`, `test_hostile_circuits.py`,
+`test_floating_island_rounding.py`, `test_newton_stall_and_mask_chatter.py`,
+`test_bridge_ground_truth.py` and `test_engine_auto.py` (counted with a temporary probe).
+Still open: that PSFB is refused at t = 0 at every `t_end` tried (the mask chatter inside Newton;
+pass `dt`). `docs/known-limitations.md`: the crash row's exit 139 and the floating-rectifier start
+abort no longer reproduce, nor do the half-wave bridge, the 24.64 V boost and the kilovolt
+landing-step rows; the floating-bridge common-mode row was measured against `pwl` at
+`dt = 1e-6`, itself up to 29.7 V off the exact engine. Each row now carries 2026-12-02 numbers.
+
 ### Fixed (readings change under the restart rule): the post-collapse row of `with_right_limits(collapse=True)`
 
 With `discontinuity_restart=True` on `engine='pwl'`, a switch turning on across its charged C_oss
