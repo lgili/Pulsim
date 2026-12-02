@@ -261,7 +261,8 @@ counters:
       n_bdf2_steps: 0
   three_phase_diode_rectifier:
     pwl:
-      event_builds: 12
+      # decided default set (2026-12-02): see n_commutations below (was 12 under 'auto' + branch)
+      event_builds: 13
       # 1402 -> 1766: 63 restart_substeps reuse the cached factor (main a866497e /
       # 1a641cfe), refrozen 2026-12-01, see the block at buck_dcm
       event_hits: 1766
@@ -277,7 +278,12 @@ counters:
       n_steps: 1601
       n_dt_retries: 0
       n_event_iterations: 13
-      n_commutations: 89
+      # decided default set (2026-12-02): the settle and the conductance form; with
+      # mode_selection='auto' AND form='branch' this cell reads 12 builds / 89 commutations (measured
+      # on 4a5a6b28; 'auto' alone 12 / 96, branch alone 13 / 96). 96 = the exact engine's event count on
+      # the same run (dsed n_events 96, 16 per diode over 4 line cycles); main's 54 (restart off)
+      # misses most commutations of three diodes (2-3 each instead of 16). Owner sanction 2026-12-02.
+      n_commutations: 96
     trbdf2:
       n_accept: 1251
       n_reject: 79
@@ -356,13 +362,19 @@ counters:
       n_bdf2_steps: 0
   diode_bridge_rectifier:
     pwl:
-      event_builds: 3
+      # decided default set (2026-12-02): see event_refactors below (was 3 under 'auto' + branch)
+      event_builds: 5
       # 282 -> 283: rises with the restart re-takes (a cache hit, not a refactor),
       # refrozen 2026-12-01 (owner decision), see the block at buck_dcm
-      event_hits: 283
+      # decided default set (2026-12-02): see event_refactors below (was 283 under 'auto' + branch)
+      event_hits: 298
       # was 56 (no split); split cost, see the block at buck_dcm; 151 -> 160: the
       # restart re-takes (9 stage2_retries), refrozen 2026-12-01, see the block at buck_dcm
-      event_refactors: 160
+      # decided default set (2026-12-02): the settle, not 'auto', and the conductance form, not
+      # the branch form; with mode_selection='auto' AND form='branch' this cell reads 3 / 283 / 160
+      # (builds / hits / refactors; measured on 4a5a6b28); 'auto' alone 5 / 323 / 176, the branch form
+      # alone 3 / 266 / 160. Owner sanction 2026-12-02.
+      event_refactors: 176
       rank1_hits: 0
       multi_bit_rank1_hits: 0
       full_refactor_hits: 0
