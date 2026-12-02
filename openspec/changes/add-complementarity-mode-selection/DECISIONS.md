@@ -2018,3 +2018,51 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   `half_bridge_transformer_dc.yaml`); scoreboard (dsed, default)
   flyback_converter 1.37e-6 → 2.77e-7, half_bridge_transformer_dc 2.99e-6 → 2.61e-6.
 
+
+## A floating island's stored pre-event rows; the bridge's two forms (2026-12-02, fix/core-split-bridge-held-diode)
+
+- **(c) Diagnosis** (325 V / 50 Hz bridge, AC side grounded through 1 mΩ, DC side floating,
+  470 µF ‖ 1 kΩ, V_th = 0.7 V, `pwl` + restart + split, dt = 1 µs; instrumented split_step).
+  The step to t = 24.437 ms is not a cut: the first solve flips D1 alone (0.7135 V), the
+  settle decides D1 + D3 ON, `locate_islands` finds no group (D3 has no crossing of its own)
+  and no lone turn-on (D3 also moves), the located time lands within `snap_piece` of b, and
+  the step keeps its pre-event solve x_first, OFF, as the stored row. That solve's island
+  {p, n} common mode is round-off: the island KCL residual v_D1 + v_D2 − v_D3 − v_D4 has a
+  median of 30 mV at dt = 1 µs on every all-OFF row (63 mV at 0.5 µs, also with the split off
+  and with the rule off: C/h = 470 S against 4e-9 S of leakage); the pair's sum 1.383 V is below
+  2·V_th, so OFF is right and KCL puts D1 at 0.6915 V. Under `'auto'` the same at-b row
+  (24.438 ms, D1 0.70304 raw, 0.70076 corrected) plus two cut first-piece rows (44.4379,
+  54.4376 ms: the event's left-limit row, x after the cut's first piece), which took the KCL
+  only for a lone turn-on. Split off: no such rows (same round-off, never above V_th by luck:
+  0.6949 V max).
+- **Bisect over the recently landed mechanisms**: none is the cause. `island_cm` is off here
+  (diodes touch the island); `lone_pair` / `lone_island_kcl` did not act (not a lone flip);
+  `keep_located_crossing` sits in the LCP site and the settle row is not from it;
+  `split_piece_min_dt`, `move_to_crossing`, the restart cut and its ramp-end probe did not run
+  in that step. The guess (the split's right-limit mode store, F-5-9 family) held in kind: a
+  raw solve stored on a floating island, as F-2-3 / F-5-9 and the lone flipper's cut row.
+- **Fix**: the kept-at-b branch and the cut's first piece of `split_step` call
+  `lone_island_kcl(diodes_snap)` whenever the run has a floating island (`float_islands > 0`,
+  which already excludes `b_extra_fn` and device losses); the cut piece called it only for a
+  located lone turn-on (a subset). `island` is the one `locate_islands` built for the step.
+  The restart cut (`restart_cut_at`) is unchanged.
+- **Numbers**: device_loss_summary violations, base → tip: settle 1 µs 1 → 0 (13.5 mV),
+  0.5 µs 2 → 0; `'auto'` 1 µs 3 → 0, 0.5 µs 4 → 0; 2 µs 0 → 0 both. Test
+  `test_split_floating_island_rows.py` (4 cases, all fail on 84d6d9b3).
+- **(a) Diagnosis only** (100 V bridge, 1000 µF ‖ 100 Ω, Rg = 1 MΩ, dt = 10 µs). First
+  difference at the D1 / D4 turn-on step (23.69 → 23.70 ms). D1's chord crosses at 0.5437 h in
+  both forms; D4's voltage is v_n, the DC side's potential held by Rg against C/h = 100 S
+  (resolved to ~2e-6 V of a 2.6e-4 V swing per step): its chord crosses at 0.5472 h
+  (conductance) and 0.5414 h (branch). The F-SB-4 locator refines the earliest crosser's own
+  signal: D1 in one form, D4 in the other; cuts at 0.5428 h and 0.5330 h (9.8e-8 s apart), the
+  bus 1.861e-4 V apart at 23.70 ms, 7e-9 V at 23.80 ms, identical at 30 ms. Against dt = 1e-7
+  (91.751372533 V at 23.70 ms): conductance −2.22e-3, branch −2.40e-3; at dt = 5 µs the roles
+  swap (−2.92e-3, −2.22e-3): neither form is right, round-off picks. The counter: all four
+  turn-offs are unmoved in both forms, by different paths: branch's located residual is 1e-20 to 1.6e-11 A
+  and the row's re-decision turns the diode back ON (back_on) every time; conductance's
+  locator stops 6.5e-11 s early (6.4e-10 V on g_on = 1e3, τ > snap = 1e-11 s:
+  `move_to_crossing` counts it) and at 20 / 40 ms the row also counts back_on, so one crossing
+  is counted twice (6 against 4; 3 / 4 at 5 µs, 2 / 4 at 1 µs). A root fix locates a pair that
+  turns on together on its sum on a resistor-held island too (the floating-island grouping
+  generalised): a change to which crossings the locator groups, not attempted here; pinned by
+  a non-strict xfail in `test_branch_form_switch.py` and a known-limitations row.

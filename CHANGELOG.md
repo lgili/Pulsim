@@ -6,6 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (numbers change under the split): a floating island's common mode on the split's stored pre-event rows
+
+With `discontinuity_restart=True, enable_substep_state_correction=True` on `engine='pwl'`, a
+bridge whose DC side floats (AC side grounded, 470 µF ‖ 1 kΩ, V_th = 0.7 V) stored a diode OFF
+above its threshold: `device_loss_summary` warned "held the diode … OFF while forward-biased"
+on 1–3 samples at dt = 1 µs and 0.5 µs, by up to 13.5 mV (settle) and 7.9 mV
+(`mode_selection='auto'`). The island {p, n} is bounded by OFF diodes only, so its common mode
+is set by their 1e-9 S leakage against the capacitor's C/h stamp, i.e. by the solve's round-off
+(a median 30 mV at dt = 1 µs). Two split paths stored that raw solve: a crossing kept at the step
+end (the D1 + D3 pair read 1.383 V, below 2·V_th, but D1 alone 0.7135 V) and a cut's first piece,
+stored as the event's left-limit row. Both rows now take the island's OFF-diode KCL (one exact
+step, the same correction a lone turn-on's cut already took): D1 reads 0.6915 V there, and no
+diode is stored outside the check's band at either resolution or selection. Only runs with the
+split and a floating island bounded by diodes (no `b_extra_fn`, no device losses) change; the
+shift moves the island's node voltages uniformly (no branch voltage or current inside it
+changes). Runs without the split, and bridges with a grounded side, are unchanged.
+
 ### Fixed (numbers change under the restart rule): a current ramp ending late in a restart piece is cut there
 
 With `discontinuity_restart=True, enable_substep_state_correction=True` on `engine='pwl'`, a state

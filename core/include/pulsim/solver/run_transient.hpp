@@ -7290,6 +7290,10 @@ inline SimulationResult run_transient(
                                         restart_lined(restart_lined, run_event_iteration, a, h, snap_piece, true);   // crossing within snap_piece of a
                                     } else if (b - t_d < snap_piece) {
                                         x = x_first;
+                                        // the kept pre-event row: its floating islands' common mode
+                                        // is the solve's round-off (a bridge's D1 stored OFF 13.5 mV
+                                        // above V_th, its pair's sum below 2·V_th): their OFF-diode KCL
+                                        if (float_islands > 0) [[unlikely]] lone_island_kcl(diodes_snap);
                                         stamped_mask = mask_first;
                                         stamped_known = true;
                                         if (sx.on) [[unlikely]] {
@@ -7316,9 +7320,9 @@ inline SimulationResult run_transient(
                                             sx.diode_events(t_d, h1);
                                         }
                                         if (cm_on) [[unlikely]] island_cm();   // the cut's first piece
-                                        if (lone_j >= 0 && lone_cut(diodes_snap, post_event_bits)) [[unlikely]] {
-                                            lone_island_kcl(diodes_snap);
-                                        }
+                                        // the cut's pre-event row (stored as the event's left limit):
+                                        // every floating island's common mode, not only a lone turn-on's
+                                        if (float_islands > 0) [[unlikely]] lone_island_kcl(diodes_snap);
                                         commit_trap(h1);
                                         // a located V_f = 0 turn-off (move_to_crossing)
                                         if (split && rl_loc.pure && rl_loc.off) {
