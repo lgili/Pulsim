@@ -6,6 +6,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: a floating bridge's turn-on inside a restart window, and two floating bridges
+
+With `discontinuity_restart=True` and the split (`enable_substep_state_correction=True`)
+on the fixed engine, a floating diode bridge's turn-on that fell inside a restart window (the
+three steps after a cut, a gate edge or a source jump, and the pieces after a gate edge) was
+still placed on the turning-on diode's own voltage, a round-off of the island's common mode:
+the pair turned on one step late. The restart window's locator now takes the same treatment
+as the split step's (the pair's summed voltage; two diodes of the island turned on by the two
+stages are located on their sum), and the cut row's common mode is set from the OFF diodes'
+leakage KCL on every floating island. The restriction to circuits with exactly one floating
+diode island is lifted (circuits with a `b_extra_fn` or device losses still keep the earlier
+behaviour). Charge residual per D1 / D3 turn-on window against its D2 / D4 mirror: one
+bridge with a 100 kHz pulse stage whose edge falls 0.3 or 1.3 steps before each turn-on,
+−1.461e-8 C → −7.23e-10 C (mirror −7.23e-10 C) at dt 1.25e-7 and −6.913e-9 C → −8.79e-11 C at
+6.25e-8; two bridges on one bus (470 µF ‖ 1 kΩ, dt 1.25e-7, second source 0 / 0.3 / 0.6 / 2.0
+steps later), +9.44e-9 / +3.38e-9 / −4.79e-8 / −1.70e-8 C → −1.33e-9 / −3.47e-9 / −2.70e-9 /
+−2.93e-9 C, equal to the mirror windows', and the post-run warning that BS__D1 was held OFF
+1.5 mV forward (offset 0.6) is gone. A single bridge outside restart windows is unchanged.
+
 ### Fixed: a floating bridge's lone diode turn-on is located inside the step
 
 With `discontinuity_restart=True` and the split (`enable_substep_state_correction=True`)
@@ -17,9 +36,9 @@ the pair's summed voltage (v_ab − v_p), as a pair turning on together already 
 island's common mode at the cut is set from its OFF diodes' leakage KCL. On a 325 V / 50 Hz
 bridge into 470 µF ‖ 1 kΩ the D1 / D3 turn-on windows' charge residual moves from
 −1.4629e-8 C to −7.40e-10 C at dt 1.25e-7 and from −6.93e-9 C to −1.01e-10 C at dt 6.25e-8,
-equal to the D2 / D4 windows'. This applies only to a circuit with exactly one such floating
-island and no `b_extra_fn` or device losses; two floating bridges on one bus keep the earlier
-behaviour (see `docs/known-limitations.md`). Runs without the split are unchanged.
+equal to the D2 / D4 windows'. This applies only to a circuit with no `b_extra_fn` or device
+losses (at first also only to one floating island: lifted, see the entry above). Runs without
+the split are unchanged.
 
 ### Fixed: a floating capacitor island's stored sample after a very short split piece
 

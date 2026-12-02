@@ -1125,9 +1125,9 @@ inline SimulationResult run_transient(
     std::vector<Index> island;          // the split's floating islands
     std::vector<char> off_branch;
     std::vector<Index> partner;         // locate_islands: a lone turn-on's partner -> that diode
-    Index lone_root = -1;               // and its island (root in `island`), -1: none
     Index lone_j = -1;                  // that diode
     int float_islands = -1;             // floating islands with every diode OFF (-1: not counted yet)
+    std::vector<Real> kcl_i, kcl_g;     // lone_island_kcl: per island root, its OFF diodes' current and g_off
     Real edge_from = std::numeric_limits<Real>::infinity();   // oracle memo:
     Real edge_next = -std::numeric_limits<Real>::infinity();  // first edge after edge_from
     // The mask of the LAST solve that produced x — recorded with
@@ -4468,7 +4468,9 @@ inline SimulationResult run_transient(
         // D3 −1.68 mV, at a cut where their sum is 0: a stored OFF row past the 1 mV
         // post-run check). One exact step of that KCL (the OFF laws are linear) shifts
         // the island's nodes uniformly: no branch inside it sees the shift.
-        auto lone_island_kcl = [&]() PULSIM_STEP_DRIVER {
+        // `on`: the bits the island was built from (split_step: the step start's; a restart
+        // cut: its pre-side bits)
+        auto lone_island_kcl = [&](const std::vector<bool>& on) PULSIM_STEP_DRIVER {
             const auto ents = diodes.entries();
             const Index nn = graph.num_nodes();
             auto root = [&](Index n) {
@@ -4476,34 +4478,49 @@ inline SimulationResult run_transient(
                 while (island[n] != n) n = island[n];
                 return n;
             };
-            Real i_out = 0, g = 0;
+            // every floating island (the lone diode's, and one another bridge left OFF:
+            // its D1 read +9.9 mV at the first bridge's cut, a stored OFF row past the check)
+            const Index g0 = root(nn);
+            kcl_i.assign(static_cast<Size>(nn) + 1, Real{0});
+            kcl_g.assign(static_cast<Size>(nn) + 1, Real{0});
             for (Size k = 0; k < ents.size(); ++k) {
-                const bool f = root(ents[k].from) == lone_root, t = root(ents[k].to) == lone_root;
-                if (diodes_snap[k] || f == t) continue;
-                i_out += (f ? ents[k].g_off : -ents[k].g_off) * ents[k].law_voltage(x, false);
-                g += ents[k].g_off;
+                const Index f = root(ents[k].from), t = root(ents[k].to);
+                if (on[k] || f == t) continue;
+                const Real i = ents[k].g_off * ents[k].law_voltage(x, false);
+                if (f != g0) {
+                    kcl_i[static_cast<Size>(f)] += i;
+                    kcl_g[static_cast<Size>(f)] += ents[k].g_off;
+                }
+                if (t != g0) {
+                    kcl_i[static_cast<Size>(t)] -= i;
+                    kcl_g[static_cast<Size>(t)] += ents[k].g_off;
+                }
             }
-            if (!(g > Real{0})) return;
-            const Real alpha = -i_out / g;
             for (Index n = 0; n < nn; ++n) {
-                if (root(n) == lone_root) x[n] += alpha;
+                const Size r = static_cast<Size>(root(n));
+                if (kcl_g[r] > Real{0} && static_cast<Index>(r) != g0) x[n] -= kcl_i[r] / kcl_g[r];
             }
         };
-        // F-3-1's location of the decided mode's commutation (split_step);
-        // built once per run, out of line (see consistent_start).
-        auto locate_islands = [&](auto& run_event_iteration, Real a, Real b,
-                                  Real h, Real& t_d) PULSIM_STEP_DRIVER {
+        // The floating islands (`island`, union-find; ground: slot nn) of the bits `on`:
+        // the node sets joined by every branch but the OFF diodes.
+        auto isl_find = [&](Index n) {
+            n = n < 0 ? graph.num_nodes() : n;
+            while (island[n] != n) n = island[n] = island[island[n]];
+            return n;
+        };
+        auto island_of = [&](Size j) {
             const auto ents = diodes.entries();
-            diodes.snapshot_on_bits_into(decided_bits);
+            const Index g = isl_find(-1);
+            const Index rf = isl_find(ents[j].from);
+            const Index rt = isl_find(ents[j].to);
+            return rf != g ? rf : (rt != g ? rt : kInvalidIndex);
+        };
+        auto build_islands = [&](const std::vector<bool>& on) PULSIM_STEP_DRIVER {
+            const auto ents = diodes.entries();
             {
                 const Index nn = graph.num_nodes();
                 island.resize(static_cast<Size>(nn) + 1);
                 for (Index n = 0; n <= nn; ++n) island[n] = n;
-                auto find = [&](Index n) {
-                    n = n < 0 ? nn : n;   // ground: slot nn
-                    while (island[n] != n) n = island[n] = island[island[n]];
-                    return n;
-                };
                 if (float_islands < 0) {
                     // once per run: the floating islands with every diode OFF (the lone
                     // turn-on below acts only when there is exactly one, and no current is
@@ -4513,12 +4530,12 @@ inline SimulationResult run_transient(
                         off_branch.assign(static_cast<Size>(graph.num_branches()), 0);
                         for (const auto& e : ents) off_branch[e.branch_id] = 1;
                         for (Index bi = 0; bi < graph.num_branches(); ++bi) {
-                            if (!off_branch[bi]) island[find(graph.branch(bi).from)] = find(graph.branch(bi).to);
+                            if (!off_branch[bi]) island[isl_find(graph.branch(bi).from)] = isl_find(graph.branch(bi).to);
                         }
                         std::vector<Index> roots;   // once per run
                         for (const auto& e : ents) {
-                            for (const Index r : {find(e.from), find(e.to)}) {
-                                if (r != find(-1) && std::find(roots.begin(), roots.end(), r) == roots.end()) roots.push_back(r);
+                            for (const Index r : {isl_find(e.from), isl_find(e.to)}) {
+                                if (r != isl_find(-1) && std::find(roots.begin(), roots.end(), r) == roots.end()) roots.push_back(r);
                             }
                         }
                         float_islands = static_cast<int>(roots.size());
@@ -4527,19 +4544,92 @@ inline SimulationResult run_transient(
                 }
                 off_branch.assign(static_cast<Size>(graph.num_branches()), 0);
                 for (Size j = 0; j < ents.size(); ++j) {
-                    if (!diodes_snap[j]) off_branch[ents[j].branch_id] = 1;
+                    if (!on[j]) off_branch[ents[j].branch_id] = 1;
                 }
                 for (Index bi = 0; bi < graph.num_branches(); ++bi) {
                     if (off_branch[bi]) continue;
                     const auto& br = graph.branch(bi);
-                    island[find(br.from)] = find(br.to);
+                    island[isl_find(br.from)] = isl_find(br.to);
                 }
-                auto island_of = [&](Size j) {
-                    const Index g = find(-1);
-                    const Index rf = find(ents[j].from);
-                    const Index rt = find(ents[j].to);
-                    return rf != g ? rf : (rt != g ? rt : kInvalidIndex);
-                };
+            }
+        };
+        // A lone decided turn-on on a floating island (an isolated bridge's D1 or D3,
+        // whichever the round-off of the island's common mode picks): its own voltage, and
+        // its partner's, carry that round-off (±1.7 mV at 325 V through Rs = 1 mΩ against
+        // g_off) and its own chord collapsed onto the step start (the pair turned on a step
+        // late). Its current comes back into the island through an OFF diode the decided
+        // mode leaves OFF: the pair's sum (D1 + D3: v_ab − v_p) is the circuit's and crosses
+        // cleanly, so the diode is located on the sum with the partner whose sum crosses
+        // earliest (its chord from x0 at a to x1 at b). The partner keeps its decided bit
+        // (the next piece decides it). `on`: the bits `island` was built from; `dec` (and
+        // `also`): the decided mode(s). Sets partner, lone_j, cross_scratch[lone_j].
+        auto lone_pair = [&](const std::vector<bool>& on, const std::vector<bool>& dec,
+                             const std::vector<bool>* also, const Vector& x0, const Vector& x1,
+                             Real a, Real b) PULSIM_STEP_DRIVER -> bool {
+            const auto ents = diodes.entries();
+            auto moved = [&](Size k) { return dec[k] != on[k] || (also && (*also)[k] != on[k]); };
+            partner.assign(ents.size(), -1);
+            lone_j = -1;
+            bool found = false;
+            using G = models::SwitchedDiode::Gate;
+            for (Size j = 0; float_islands > 0 && j < ents.size(); ++j) {
+                if (on[j] || !moved(j) || ents[j].gate != G::None) continue;
+                const Index r = island_of(j);
+                if (r == kInvalidIndex) continue;
+                // one end on the island: a diode inside it (a clamp across a series
+                // element) has its own voltage, the pair sum is not its crossing
+                if ((isl_find(ents[j].from) == r) == (isl_find(ents[j].to) == r)) continue;
+                bool lone = true;
+                for (Size k = 0; k < ents.size(); ++k) {
+                    lone = lone && (k == j || !moved(k) || island_of(k) != r);
+                }
+                if (!lone) continue;
+                const auto& ej = ents[j];
+                const bool out = isl_find(ej.from) == r;   // j's forward current leaves the island
+                const Real sj0 = models::SwitchedDiode::crossing_signal(false, ej.law_voltage(x0, false), ej.params());
+                const Real sj1 = models::SwitchedDiode::crossing_signal(false, ej.law_voltage(x1, false), ej.params());
+                Size best = ents.size();
+                Real t_best = b;
+                for (Size k = 0; k < ents.size(); ++k) {
+                    const auto& ek = ents[k];
+                    // an OFF partner with exactly one end on the island, its forward
+                    // current entering it where j's leaves (and the reverse); a gated
+                    // device's signal is a sentinel while its gate is off, not a voltage
+                    if (k == j || on[k] || moved(k) || ek.gate != G::None ||
+                        isl_find(out ? ek.to : ek.from) != r || isl_find(out ? ek.from : ek.to) == r) continue;
+                    const Real q0 = sj0 + models::SwitchedDiode::crossing_signal(false, ek.law_voltage(x0, false), ek.params());
+                    const Real q1 = sj1 + models::SwitchedDiode::crossing_signal(false, ek.law_voltage(x1, false), ek.params());
+                    if (!(q0 < Real{0} && q1 > Real{0})) continue;
+                    const Real tk = interp_commutation_time(a, b, q0, q1);
+                    if (best == ents.size() || tk < t_best) {
+                        best = k;
+                        t_best = tk;
+                    }
+                }
+                if (best == ents.size()) continue;
+                partner[best] = static_cast<Index>(j);
+                cross_scratch[j] = t_best;
+                lone_j = static_cast<Index>(j);
+                found = true;
+            }
+            return found;
+        };
+        // a located lone (or grouped) turn-on flips from `from` to `to` (at a cut)
+        auto lone_cut = [&](const std::vector<bool>& from, const std::vector<bool>& to) {
+            for (Size k = 0; k < partner.size(); ++k) {
+                const Index j = partner[k];
+                if (j >= 0 && !from[static_cast<Size>(j)] && to[static_cast<Size>(j)]) return true;
+            }
+            return false;
+        };
+        // F-3-1's location of the decided mode's commutation (split_step);
+        // built once per run, out of line (see consistent_start).
+        auto locate_islands = [&](auto& run_event_iteration, Real a, Real b,
+                                  Real h, Real& t_d) PULSIM_STEP_DRIVER {
+            const auto ents = diodes.entries();
+            diodes.snapshot_on_bits_into(decided_bits);
+            build_islands(diodes_snap);
+            {
                 auto flips = [&](Size j) {
                     return cross_scratch[j] <= b &&
                            decided_bits[j] != diodes_snap[j];
@@ -4549,9 +4639,9 @@ inline SimulationResult run_transient(
                 // output side conduct together).
                 for (Size j = 0; j < ents.size(); ++j) {
                     if (!flips(j)) continue;
-                    const Index g = find(-1);
-                    const Index rf = find(ents[j].from);
-                    const Index rt = find(ents[j].to);
+                    const Index g = isl_find(-1);
+                    const Index rf = isl_find(ents[j].from);
+                    const Index rt = isl_find(ents[j].to);
                     if (rf != g && rt != g) island[rf] = rt;
                 }
                 bool grouped = false;
@@ -4587,60 +4677,8 @@ inline SimulationResult run_transient(
                     }
                     grouped = true;
                 }
-                // A lone decided turn-on on a floating island (an isolated bridge's D1 or
-                // D3, whichever the round-off of the island's common mode picks): its own
-                // voltage, and its partner's, carry that round-off (±1.7 mV at 325 V through
-                // Rs = 1 mΩ against g_off) and its own chord collapsed onto the step start
-                // (the pair turned on a step late). Its current comes back into the island
-                // through an OFF diode the decided mode leaves OFF: the pair's sum (D1 + D3:
-                // v_ab − v_p) is the circuit's and crosses cleanly, so the diode is located
-                // on the sum with the partner whose sum crosses earliest. The partner keeps
-                // its decided bit (the next piece decides it).
-                partner.assign(ents.size(), -1);
-                lone_root = -1;
-                lone_j = -1;
-                using G = models::SwitchedDiode::Gate;
-                for (Size j = 0; float_islands == 1 && j < ents.size(); ++j) {
-                    if (diodes_snap[j] || !decided_bits[j] || ents[j].gate != G::None) continue;
-                    const Index r = island_of(j);
-                    if (r == kInvalidIndex) continue;
-                    // one end on the island: a diode inside it (a clamp across a series
-                    // element) has its own voltage, the pair sum is not its crossing
-                    if ((find(ents[j].from) == r) == (find(ents[j].to) == r)) continue;
-                    bool lone = true;
-                    for (Size k = 0; k < ents.size(); ++k) {
-                        lone = lone && (k == j || decided_bits[k] == diodes_snap[k] || island_of(k) != r);
-                    }
-                    if (!lone) continue;
-                    const auto& ej = ents[j];
-                    const bool out = find(ej.from) == r;   // j's forward current leaves the island
-                    const Real sj0 = models::SwitchedDiode::crossing_signal(false, ej.law_voltage(x_prev, false), ej.params());
-                    const Real sj1 = models::SwitchedDiode::crossing_signal(false, ej.law_voltage(x_first, false), ej.params());
-                    Size best = ents.size();
-                    Real t_best = b;
-                    for (Size k = 0; k < ents.size(); ++k) {
-                        const auto& ek = ents[k];
-                        // an OFF partner with exactly one end on the island, its forward
-                        // current entering it where j's leaves (and the reverse); a gated
-                        // device's signal is a sentinel while its gate is off, not a voltage
-                        if (k == j || diodes_snap[k] || decided_bits[k] || ek.gate != G::None ||
-                            find(out ? ek.to : ek.from) != r || find(out ? ek.from : ek.to) == r) continue;
-                        const Real q0 = sj0 + models::SwitchedDiode::crossing_signal(false, ek.law_voltage(x_prev, false), ek.params());
-                        const Real q1 = sj1 + models::SwitchedDiode::crossing_signal(false, ek.law_voltage(x_first, false), ek.params());
-                        if (!(q0 < Real{0} && q1 > Real{0})) continue;
-                        const Real tk = interp_commutation_time(a, b, q0, q1);
-                        if (best == ents.size() || tk < t_best) {
-                            best = k;
-                            t_best = tk;
-                        }
-                    }
-                    if (best == ents.size()) continue;
-                    partner[best] = static_cast<Index>(j);
-                    cross_scratch[j] = t_best;
-                    lone_root = r;
-                    lone_j = static_cast<Index>(j);
-                    grouped = true;
-                }
+                // a lone turn-on on a floating island: located on its pair's sum (lone_pair)
+                if (lone_pair(diodes_snap, decided_bits, nullptr, x_prev, x_first, a, b)) grouped = true;
                 if (grouped) {
                     // the crossers the decided mode does not flip
                     // are not events of this step
@@ -5175,6 +5213,51 @@ inline SimulationResult run_transient(
                 cross_scratch[j] = interp_commutation_time(t1, t2, s1, s2);
                 t_c = std::min(t_c, cross_scratch[j]);
             }
+            // a turn-on on a floating island, as split_step's: a lone one (lone_pair) located
+            // on its pair's sum, two or more (a bridge's D1 in stage 1, D3 in stage 2) on
+            // theirs (locate_islands' grouping, without its own-crossing condition: their own
+            // voltages carry the island's common-mode round-off, +1.24e-2 / -1.24e-2 V on the
+            // trials); the cut row takes the islands' KCL step (restart_lined)
+            if (split) {
+                lone_j = -1;
+                bool turn_on = false;
+                for (Size j = 0; j < ents.size(); ++j) turn_on = turn_on || (!pre[j] && (post[j] || (also && (*also)[j])));
+                if (turn_on && float_islands != 0) {
+                    build_islands(pre);
+                    bool located = lone_pair(pre, post, also, x_a, rs_cut.x_end, t1, t2);
+                    auto moved = [&](Size k) { return pre[k] != post[k] || (also && pre[k] != (*also)[k]); };
+                    for (Size j = 0; float_islands > 0 && j < ents.size(); ++j) {
+                        if (pre[j] || !moved(j)) continue;
+                        const Index r = island_of(j);
+                        if (r == kInvalidIndex) continue;
+                        Real q0 = 0, q1 = 0;
+                        Size n_g = 0;
+                        bool ok = true;
+                        for (Size k = 0; k < ents.size(); ++k) {
+                            if (!moved(k) || island_of(k) != r) continue;
+                            // all turn-ons, ungated, each with one end on the island (lone_pair's)
+                            ok = ok && k >= j && !pre[k] && ents[k].gate == models::SwitchedDiode::Gate::None &&
+                                 (isl_find(ents[k].from) == r) != (isl_find(ents[k].to) == r);
+                            q0 += models::SwitchedDiode::crossing_signal(false, ents[k].law_voltage(x_a, false), ents[k].params());
+                            q1 += models::SwitchedDiode::crossing_signal(false, ents[k].law_voltage(rs_cut.x_end, false), ents[k].params());
+                            ++n_g;
+                        }
+                        if (!ok || n_g < 2 || !(q0 < Real{0} && q1 > Real{0})) continue;
+                        const Real t_g = interp_commutation_time(t1, t2, q0, q1);
+                        for (Size k = 0; k < ents.size(); ++k) {
+                            if (!moved(k) || island_of(k) != r) continue;
+                            cross_scratch[k] = t_g;
+                            if (k != j) partner[k] = static_cast<Index>(j);   // (for lone_cut)
+                        }
+                        lone_j = static_cast<Index>(j);
+                        located = true;
+                    }
+                    if (located) {
+                        t_c = t2;
+                        for (Size j = 0; j < ents.size(); ++j) t_c = std::min(t_c, cross_scratch[j]);
+                    }
+                }
+            }
             // 'lcp': a bridge pair crosses at one instant, and the selector's mode
             // turns off one diode of it or both, decided at round-off (F-Z-20 under
             // mode_selection='auto': the cut located D2 alone or D2 and D3, and piece
@@ -5193,7 +5276,9 @@ inline SimulationResult run_transient(
             auto signal = [&](const Vector& xv) {
                 Real s = 0;
                 for (Size j = 0; j < ents.size(); ++j) {
-                    if (cross_scratch[j] - t_c < snap) s += sig(j, xv);
+                    if (cross_scratch[j] - t_c < snap ||
+                        (lone_j >= 0 && partner[j] >= 0 && cross_scratch[static_cast<Size>(partner[j])] - t_c < snap))
+                        s += sig(j, xv);
                 }
                 return s;
             };
@@ -6316,6 +6401,7 @@ inline SimulationResult run_transient(
                                                    has_pwm || has_iwave))) && !sx.on;
             rs_cut.kink = false;
             rs_cut.t = std::numeric_limits<Real>::quiet_NaN();
+            lone_j = -1;   // set by this (sub)step's restart_cut_at only
             if (!rs_cut.arm) {
                 restart_lined_once(run_event_iteration, a, h, loc, ev);
                 return;
@@ -6416,6 +6502,9 @@ inline SimulationResult run_transient(
             }
             rs_cut.piece1 = false;
             const bool flipped_1 = flipped;
+            // a located lone turn-on on a floating island (restart_cut_at): the cut row's
+            // common mode, one exact step of the island's OFF-diode KCL (split_step's)
+            if (split && lone_j >= 0 && lone_cut(rs_cut.pre, post)) [[unlikely]] lone_island_kcl(rs_cut.pre);
             commit_backward_euler(be_commit_h);
             // the split: the located bits flip at the cut (the locator's record,
             // rs_cut.pre -> post); every other diode keeps piece 1's bit (a real
@@ -7121,8 +7210,8 @@ inline SimulationResult run_transient(
                                             sx.diode_events(t_d, h1);
                                         }
                                         if (cm_on) [[unlikely]] island_cm();   // the cut's first piece
-                                        if (lone_j >= 0 && post_event_bits[static_cast<Size>(lone_j)]) [[unlikely]] {
-                                            lone_island_kcl();
+                                        if (lone_j >= 0 && lone_cut(diodes_snap, post_event_bits)) [[unlikely]] {
+                                            lone_island_kcl(diodes_snap);
                                         }
                                         commit_trap(h1);
                                         // a located V_f = 0 turn-off (move_to_crossing)
