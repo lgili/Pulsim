@@ -390,7 +390,10 @@ public:
     /// fixed engine the continuation is the exact snapshot resume, so a
     /// split run equals a continuous one when `t` is on the step grid.
     solver::SimulationResult run_until(Real t) {
-        if (!(t > t_cursor_) || t > opts_.t_end) {
+        // (a t within the stop's rounding window of the grid point reached is that point)
+        if (!(t > t_cursor_) || t > opts_.t_end ||
+            (plan_.engine == Engine::FixedTrap && snapshot_.valid && snapshot_.t == t_cursor_ &&
+             std::abs(t - t_cursor_) <= Real{1e-9} * snapshot_.grid_dt)) {
             throw OptionsError("t", std::format(
                 "Simulation.run_until({}): must be after {} and not after "
                 "t_end = {}", t, t_cursor_, opts_.t_end));
@@ -544,7 +547,14 @@ public:
         }
         ran_ = true;  // only a completed call: a retry after a throw starts over
         snapshot_ = res.final_snapshot;
-        t_cursor_ = t;
+        // The fixed engine stops on its grid (the last point <= t, padded by 1e-9·dt): a t
+        // a rounding off that point (7·T vs 140·dt) continues from the point reached, as
+        // restore() does. From t itself the next call restarted the grid an ulp off and
+        // the event split took the edge at t on the other side (-5.07e-4 V).
+        t_cursor_ = plan_.engine == Engine::FixedTrap && snapshot_.valid && t < opts_.t_end &&
+                            std::abs(snapshot_.t - t) <= Real{1e-9} * snapshot_.grid_dt
+                        ? snapshot_.t
+                        : t;
         check_voltage_(res);   // on every row, before a decimation drops some
         // Decimate{n} on the accepted grid (add-probes-and-recorders 8.1)
         if (plan_.engine == Engine::TrBdf2 && opts_.store_every.value_or(1) > 1) {

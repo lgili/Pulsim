@@ -34,6 +34,31 @@ closer to a dt/20 run of themselves (L1 error over the run):
   31 V at an edge (12 µs); V(sw) 1.39e-2 → 1.30e-2, V(vout) 5.72e-6 → 4.61e-6, I(L1)
   8.25e-6 → 7.36e-6.
 
+### Fixed: `Simulation.run_until(t)` with `t` a rounding off the fixed-step grid
+
+On `engine='pwl'` a run stops on its grid (the last point at or below `t`, padded by 1e-9·dt),
+but `Simulation` recorded `t` itself as the next call's start: `run_until(7 * T)` with
+T = 1e-5 s and dt = 5e-7 s stops at 140·dt = 7e-05 s, one ulp below 7 * T, and the next call
+restarted the grid from 7 * T. With `discontinuity_restart=True` and the split, the gate edge
+at the stop instant was then taken on the other side: a closed PI buck ended 5.07e-4 V off the
+uninterrupted run at 20 T (−2.7e-3 V stopping at 3 * T; an open-loop PWM moved by 6e-14 V). A
+`t` within 1e-9·dt of the point reached now continues from that point, as `restore()` does,
+and the split run equals the uninterrupted one bit for bit. A `t` between grid points (more
+than 1e-9·dt off) behaves as before.
+
+### Fixed: no mask-cycle warning for diodes sitting at exactly zero under the restart rule
+
+With `discontinuity_restart=True` on `engine='pwl'`, an idle diode rectifier at exactly 0 V
+(the phase-shifted full bridge example with every gate off) cycled ON (v = V_on = 0) and OFF
+(i = 0) in every settle and raised "diode event iteration failed to settle on 200 of 201 steps
+(... mask cycle)", with waveforms equal to the rule-off run to 2.4e-20 V. A settle cycle whose
+every flip was decided on an exact zero of the diode's law is now handled as before (the bits
+of the last solve kept) but is no longer recorded in `result.event_iteration_breaches`, warned,
+or raised under `strict_event_iterations=True`. Waveforms do not change. Cycles on nonzero
+signals stay reported (the floating V_f = 0 bridge: 55 / 60 cycle breaches → 35 / 45, rule /
+rule + split, the rest exact-zero ties). The guard's own counters
+(`diagnostics["mode_guard"]["mask_cycles"]`, `settle_caps`) still count every cycle.
+
 ### Changed: fixed-step control-graph ticks come from the run's event queue
 
 On `engine='pwl'` every control graph's rate group (closed-loop helpers, C blocks, a chain with

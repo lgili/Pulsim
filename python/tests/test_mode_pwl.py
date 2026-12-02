@@ -453,3 +453,43 @@ def test_the_lone_turn_on_pair_sum_is_refused_with_an_injection():
         t0, x0 = run(make(), False)
         t1, x1 = run(make(), True)
         assert not (np.array_equal(t0, t1) and np.array_equal(x0, x1))
+
+
+# ---- the restart rule on a diode at exactly zero current (no false mask cycle) ---------------
+_PSFB = __import__("pathlib").Path(__file__).resolve().parents[2] / "examples" / "phase_shift_full_bridge.yaml"
+
+
+@pytest.mark.skipif(not _PSFB.exists(), reason="examples/ not shipped")
+@pytest.mark.parametrize("split", [False, True], ids=["restart", "split"])
+def test_restart_rule_idle_rectifier_at_exact_zero_is_no_mask_cycle(split):
+    """Every gate OFF: the rectifier diodes sit at exactly 0 V / 0 A. The rule's settle turned
+    them ON (v = V_on = 0), then OFF (i = 0), then saw the mask again: a breach and a warning on
+    200 of 201 steps, waveforms equal to the rule-off run (2.4e-20 V). A cycle whose every flip
+    was decided on an exact zero is a tie the solved mode satisfies: handled as before (the last
+    solve's bits), not reported."""
+    lc = p.load_yaml_file(str(_PSFB))
+    off = p.SwitchStateMask(lc.builder.graph.num_switches)
+    t_end = lc.t_start + 200 * lc.dt
+
+    def run(**kw):
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            r = p.simulate(p.load_yaml_file(str(_PSFB)), t_end=t_end, engine="pwl",
+                           switch_fn=lambda t: off, **kw)
+        return r, [x for x in w if "failed to settle" in str(x.message)]
+
+    on, w_on = run(discontinuity_restart=True, enable_substep_state_correction=split)
+    ref, _ = run()
+    assert len(on.event_iteration_breaches) == 0 and not w_on
+    # the rule-off run's waveforms (a real mode error would move the bus by volts)
+    for n in lc.node_names:
+        assert np.max(np.abs(np.asarray(on.v(n)) - np.asarray(ref.v(n)))) <= 1e-9
+
+
+@pytest.mark.parametrize("kw", [RESTART, SPLIT], ids=["restart", "split"])
+def test_restart_rule_still_reports_a_real_mask_cycle(kw):
+    """The floating single-phase bridge (V_f = 0) cycles on nonzero signals under the rule: those
+    stay reported (35 / 45 cycle breaches measured; 55 / 60 before, 20 / 15 of them exact-zero
+    ties), and its waveform is unchanged by the tie rule, which moves no state."""
+    r = _sim(B.FAMILIES["bridge1_vf0"].builder(0.0), 0.2, 1e-5, guard=False, **kw)
+    assert sum(1 for b in r.event_iteration_breaches if b.cycle_detected) >= 5

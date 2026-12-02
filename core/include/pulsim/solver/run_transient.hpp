@@ -5015,6 +5015,25 @@ inline SimulationResult run_transient(
             diodes.restore_on_bits(rs_bits_band);
             return !(rs_bits_band == last_solved_bits);
         };
+        // The restart rule's settle hit a mask cycle: false when every diode that flipped
+        // after the last solve did so on EXACTLY zero (OFF at v = V_on, ON at i = 0), a tie
+        // the solved mode satisfies: an idle bridge rectifier at 0 V cycled ON/OFF on 200 of
+        // 200 steps and warned, its waveforms the rule-off run's to 2.4e-20 V. A step whose
+        // only breach is such ties is handled as before (the last solve's bits) but not
+        // reported; cycle_real_t is the step time of the last real cycle.
+        Real cycle_real_t = std::numeric_limits<Real>::quiet_NaN();
+        auto real_cycle = [&]() PULSIM_STEP_DRIVER -> bool {
+            const auto ents = diodes.entries();
+            for (Size q = 0; q < ents.size() && q < last_solved_bits.size(); ++q) {
+                const auto& e = ents[q];
+                const bool on = last_solved_bits[q];
+                if (e.is_on != on &&
+                    models::SwitchedDiode::crossing_signal(on, e.law_voltage(x, on), e.params()) !=
+                        Real{0})
+                    return true;
+            }
+            return false;
+        };
         auto step_begin = [&](Size k) PULSIM_STEP_PHASE {
             const Real t = t_step = fixed_grid.at(k_off + k);
             t_reached = t;
@@ -6901,6 +6920,7 @@ inline SimulationResult run_transient(
                 // committed as this one).
                 if (!nl_refresh_effective && masks_seen.repeat(mask)) {
                     mask_cycle = true;
+                    if (restart_rule && real_cycle()) [[unlikely]] cycle_real_t = t_step;
                     break;
                 }
                 // The solve point of the event iteration (refactor-unified-
@@ -7614,7 +7634,11 @@ inline SimulationResult run_transient(
             const Real t_prev = t_prev_step;
             const bool edge_restart = edge_restart_step;
             if (flipped || mask_cycle) {
-                if (opts.strict_event_iterations) {
+                // only exact-zero ties cycled (real_cycle): handled as a breach, not reported
+                // (a cycle breaks out with flipped set; a spent budget leaves iters at max_iters)
+                const bool tie_only = restart_rule && mask_cycle && !(cycle_real_t == t) &&
+                                      !(flipped && iters >= max_iters);
+                if (opts.strict_event_iterations && !tie_only) {
                     // v2.0 Phase 1: name the diodes that were still
                     // flipping. "iteration hit a mask cycle at
                     // t=3.7e-3" tells a user nothing about WHICH pair
@@ -7658,9 +7682,10 @@ inline SimulationResult run_transient(
                 if (has_diodes && !last_solved_bits.empty()) {
                     diodes.restore_on_bits(last_solved_bits);
                 }
-                result.event_iteration_breaches.push_back(
-                    {.t = t, .iterations = iters,
-                     .cycle_detected = mask_cycle});
+                if (!tie_only)
+                    result.event_iteration_breaches.push_back(
+                        {.t = t, .iterations = iters,
+                         .cycle_detected = mask_cycle});
             }
 
             // 4. Commutation records (Layer 5 V2.2). With the event
