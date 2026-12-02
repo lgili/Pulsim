@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: a floating capacitor island's stored sample after a very short split piece
+
+With `discontinuity_restart=True` and the split (`enable_substep_state_correction=True`),
+the fixed engine cuts a step at an event; when the cut leaves a piece of a few picoseconds,
+a capacitor between two nodes that no capacitor or source ties to ground (an island held
+only by resistors) lost its common-mode voltage to round-off in that piece, and the sample
+stored at its end read it off: 2 mF on 1 MΩ per node, a 3 ps piece, v(p) = 52.0 V for
+50.0 V (1.06 V at a 50 ps piece, 0.104 V with an inductor on the island). After every piece
+of a cut step the engine now sets such an island's common mode from its summed KCL (the
+currents through the resistors and inductors leaving it), which the capacitor stamps
+cannot round: the same runs read 1.46e-5 V / 4.16e-5 V off, the split-off runs' own error.
+Only islands whose links are resistors and inductors, in runs without controlled sources,
+are corrected (`docs/known-limitations.md`). Runs without the split, and steps the split
+does not cut, are unchanged.
+
 ### Fixed: a restart cut's located diode turn-off is moved on its own piece's slope
 
 With `discontinuity_restart=True` and the split (`enable_substep_state_correction=True`),

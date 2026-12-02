@@ -1949,6 +1949,160 @@ inline SimulationResult run_transient(
         return m;
     }();
     const Real snap_piece = std::max(snap, piece_min);
+    // A floating island no diode touches sets no piece minimum (above), so a short piece's
+    // C/(γh) stamps lose its common mode at assembly (2 mF held by 2 µS, a 3 ps piece: the
+    // stored sample 2.0 V off). The common mode is algebraic: summed over an island, its
+    // capacitor and tie stamps cancel exactly and what is left, Σ crossing currents = 0,
+    // holds at any h in any integrator. After each piece of a cut step island_cm solves
+    // that sum for the islands' uniform shifts α (L·α = R, L the Laplacian of the weak links:
+    // one exact Newton step, the links being linear) and removes them. Only a weak component
+    // (islands joined by resistors, ground excluded) that holds a floating capacitor, reaches
+    // ground and has on it only ties (capacitors, voltage sources), resistors and inductors,
+    // in a run with no controlled source. An inductor's current is an injection read from x;
+    // its link in L is h/L, at least the integrator's own (γh/L, h/2L, ...) so the step never
+    // overshoots: |α − α_true| <= α_true, and α_true is small where that link dominates.
+    struct CmFix {
+        std::vector<Index> sn;                    // node -> shifted unknown, -1: none
+        std::vector<std::array<Index, 2>> rn;     // resistors with a shifted end
+        std::vector<Real> rg;
+        std::vector<std::array<Index, 3>> ind;    // inductors with a shifted end: var, from, to
+        std::vector<Real> il;                     // their 1/L
+        DenseMatrix lap0, lap_h;                  // the resistors' Laplacian; + the inductors' h/L
+        Eigen::LDLT<DenseMatrix> lap;
+        Vector r;
+    } cm;
+    const bool cm_on = [&]() PULSIM_STEP_DRIVER -> bool {
+        if (!split) return false;
+        using K = pwl::DevicePool::StoredKind;
+        bool cand = false;
+        for (const auto& e : history.entries()) cand = cand || (e.kind == K::Capacitor && e.from >= 0 && e.to >= 0);
+        if (!cand) return false;
+        const Index nn = graph.num_nodes();
+        std::vector<Index> up(static_cast<Size>(nn) + 1);   // union-find, slot nn = ground
+        for (Index v = 0; v <= nn; ++v) up[static_cast<Size>(v)] = v;
+        auto find = [&](Index v) {
+            v = v >= 0 && v < nn ? v : nn;
+            while (up[static_cast<Size>(v)] != v) v = up[static_cast<Size>(v)] = up[static_cast<Size>(up[static_cast<Size>(v)])];
+            return v;
+        };
+        std::vector<Index> rb, bad;   // resistor branches; ends of a device the fix does not model
+        for (Index bi = 0; bi < graph.num_branches(); ++bi) {
+            const auto& br = graph.branch(bi);
+            const K k = pool.is_registered(bi) ? pool.kind_of(bi) : K::VoltageSource;
+            // a controlled source may read an island node against ground: its output would
+            // keep the unshifted reading
+            if (k == K::VCVS || k == K::VCCS || k == K::CCCS || k == K::CCVS || k == K::Gyrator) return false;
+            if (k == K::Resistor) {
+                rb.push_back(bi);
+            } else if (k == K::Capacitor || k == K::VoltageSource || k == K::PWMVoltageSource ||
+                       k == K::SineVoltageSource || k == K::PulseVoltageSource) {
+                up[static_cast<Size>(find(br.from))] = find(br.to);   // a tie
+            } else if (k != K::Inductor) {
+                bad.push_back(br.from);   // any other device: its island is not shifted
+                bad.push_back(br.to);
+            }
+        }
+        for (const auto& d : diodes.entries()) {
+            bad.push_back(d.from);
+            bad.push_back(d.to);
+        }
+        const Index g0 = find(nn);
+        // weak components: the islands joined by resistors, ground left out
+        std::vector<Index> cu(static_cast<Size>(nn) + 1);
+        for (Index v = 0; v <= nn; ++v) cu[static_cast<Size>(v)] = v;
+        auto cfind = [&](Index v) {
+            while (cu[static_cast<Size>(v)] != v) v = cu[static_cast<Size>(v)] = cu[static_cast<Size>(cu[static_cast<Size>(v)])];
+            return v;
+        };
+        for (const Index bi : rb) {
+            const Index a = find(graph.branch(bi).from), b = find(graph.branch(bi).to);
+            if (a != g0 && b != g0) cu[static_cast<Size>(cfind(a))] = cfind(b);
+        }
+        // per component: 1 floating capacitor, 2 a resistor to ground, 4 a device not modelled
+        std::vector<char> fl(static_cast<Size>(nn) + 1, 0);
+        for (const auto& e : history.entries()) {
+            const Index r = find(e.from);
+            if (e.kind == K::Capacitor && r != g0) fl[static_cast<Size>(cfind(r))] |= 1;
+        }
+        for (const Index bi : rb) {
+            const Index a = find(graph.branch(bi).from), b = find(graph.branch(bi).to);
+            if ((a == g0) != (b == g0)) fl[static_cast<Size>(cfind(a == g0 ? b : a))] |= 2;
+        }
+        for (const Index v : bad) {
+            const Index r = find(v);
+            if (r != g0) fl[static_cast<Size>(cfind(r))] |= 4;
+        }
+        std::vector<Index> id(static_cast<Size>(nn) + 1, -1);   // island root -> unknown
+        Index k = 0;
+        cm.sn.assign(static_cast<Size>(nn), -1);
+        for (Index v = 0; v < nn; ++v) {
+            const Index r = find(v);
+            if (r == g0 || fl[static_cast<Size>(cfind(r))] != 3) continue;
+            if (id[static_cast<Size>(r)] == -1) id[static_cast<Size>(r)] = k++;
+            cm.sn[static_cast<Size>(v)] = id[static_cast<Size>(r)];
+        }
+        if (k == 0) return false;
+        auto sn_of = [&](Index v) { return v >= 0 && v < nn ? cm.sn[static_cast<Size>(v)] : Index{-1}; };
+        DenseMatrix lap = DenseMatrix::Zero(k, k);
+        for (const Index bi : rb) {
+            const Index a = graph.branch(bi).from, b = graph.branch(bi).to;
+            const Index sa = sn_of(a), sb = sn_of(b);
+            if (sa == sb) continue;   // ground to ground, or inside one island: cancels
+            const Real g = pool.resistor_params(bi).G;
+            if (sa >= 0) lap(sa, sa) += g;
+            if (sb >= 0) lap(sb, sb) += g;
+            if (sa >= 0 && sb >= 0) {
+                lap(sa, sb) -= g;
+                lap(sb, sa) -= g;
+            }
+            cm.rn.push_back({a, b});
+            cm.rg.push_back(g);
+        }
+        for (const auto& e : history.entries()) {
+            if (e.kind == K::Inductor && sn_of(e.from) != sn_of(e.to)) {
+                cm.ind.push_back({e.inductor_branch_var_id, e.from, e.to});
+                cm.il.push_back(Real{1} / e.C_or_L);
+            }
+        }
+        cm.lap.compute(lap);   // sizes the factor; SPD: every component reaches ground
+        cm.lap0 = std::move(lap);
+        cm.lap_h = cm.lap0;
+        cm.r.resize(k);
+        return cm.lap.info() == Eigen::Success;
+    }();
+    // the islands' summed KCL at x after a piece of h, then their shifts (see CmFix)
+    auto island_cm = [&](Real h) PULSIM_STEP_DRIVER {
+        cm.r.setZero();
+        const Index nn = static_cast<Index>(cm.sn.size());
+        auto sn_of = [&](Index v) { return v >= 0 && v < nn ? cm.sn[static_cast<Size>(v)] : Index{-1}; };
+        if (!cm.ind.empty()) {
+            cm.lap_h = cm.lap0;
+            for (Size j = 0; j < cm.ind.size(); ++j) {
+                const Index sa = sn_of(cm.ind[j][1]), sb = sn_of(cm.ind[j][2]);
+                const Real g = h * cm.il[j];
+                if (sa >= 0) cm.lap_h(sa, sa) += g;
+                if (sb >= 0) cm.lap_h(sb, sb) += g;
+                if (sa >= 0 && sb >= 0) {
+                    cm.lap_h(sa, sb) -= g;
+                    cm.lap_h(sb, sa) -= g;
+                }
+            }
+            cm.lap.compute(cm.lap_h);
+        }
+        auto add = [&](Index a, Index b, Real i) {   // i leaves a, enters b
+            if (sn_of(a) >= 0) cm.r[sn_of(a)] += i;
+            if (sn_of(b) >= 0) cm.r[sn_of(b)] -= i;
+        };
+        for (Size j = 0; j < cm.rg.size(); ++j) {
+            const Index a = cm.rn[j][0], b = cm.rn[j][1];
+            add(a, b, cm.rg[j] * (stamping::read_node_voltage(x, a) - stamping::read_node_voltage(x, b)));
+        }
+        for (const auto& l : cm.ind) add(l[1], l[2], x[l[0]]);
+        cm.lap.solveInPlace(cm.r);   // r -> α
+        for (Index v = 0; v < nn; ++v) {
+            if (cm.sn[static_cast<Size>(v)] >= 0) x[v] -= cm.r[cm.sn[static_cast<Size>(v)]];
+        }
+    };
     // the restart rule's gate sample without the split (F-SB-2): just past
     // mid-step back from its end, so an edge inside the step takes effect at
     // the nearer boundary (a tie at mid-step: the end). 0.5 + 1e-4, not 0.51:
@@ -6876,6 +7030,7 @@ inline SimulationResult run_transient(
                                     }
                                 }
                             }
+                            if (cm_on && (n_ev > 0 || any_split)) [[unlikely]] island_cm(h);   // a piece of a cut step
                             breach = breach || flipped;
                             if (!last && sx.on) [[unlikely]] sx.s.commit(b, false);
                             if (!last) {
