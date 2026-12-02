@@ -250,10 +250,12 @@ def test_a_run_keeps_the_warnings_it_emitted():
     assert _plan.RUN_MESSAGES.get() is None
 
 
-def test_a_warning_is_recorded_once_after_an_auto_fallback():
+def test_a_warning_is_recorded_once_after_an_auto_fallback(monkeypatch):
     """'auto' took the exact engine, which refused the run by name: the call is
     planned and run again on trbdf2, and the planning warning both attempts
-    emit is recorded once (it was recorded twice)."""
+    emit is recorded once (it was recorded twice). The exact route is opt-in
+    (owner decision 2026-12-02), so the test turns it on."""
+    monkeypatch.setattr(p._plan, "AUTO_EXACT_ROUTE", True)
     b = p.CircuitBuilder()   # a PWL buck: 'auto' without dt routes it to the exact engine
     b.add_voltage_source("V", "in", "gnd", 12.0)
     b.add_switch("S", "in", "sw", 1e3, 1e-9)

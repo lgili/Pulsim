@@ -34,9 +34,8 @@ import pytest
 import pulsim as p
 
 T_SW = 1e-5    # 100 kHz
-# The subject here is the variable-step engine: since the release, engine='auto'
-# without dt sends these piecewise-linear circuits to the exact engine, so the
-# tests name engine='trbdf2' (TRB below).
+# The subject here is the variable-step engine, so the tests name engine='trbdf2'
+# (TRB below; engine='auto' without dt is trbdf2 too, its exact route is opt-in).
 TRB = {"engine": "trbdf2"}
 
 
@@ -298,13 +297,13 @@ def _snubbed_boost():
     return b, _py_pwm(b.switch_index_of("Q1"), b.graph.num_switches, 0.5)
 
 
-@pytest.mark.parametrize("engine, used", [("auto", "dsed"), ("trbdf2", "trbdf2")])
+@pytest.mark.parametrize("engine, used", [("auto", "trbdf2"), ("trbdf2", "trbdf2")])
 def test_snubbed_boost_tracks_the_fixed_engine(engine, used):
     """The task's headline E2c case. engine='auto' without dt ended at
     27.59 V at 3 ms on the base of this change; engine='pwl' at
-    dt = 1e-8 ends at 54.48 V (measured; too slow to rerun here). Since
-    the release 'auto' routes it to the exact engine (54.4820 V);
-    trbdf2 by name gives 54.4829 V."""
+    dt = 1e-8 ends at 54.48 V (measured; too slow to rerun here). 'auto'
+    without dt is trbdf2 (the exact route is opt-in; on the exact engine
+    54.4820 V); trbdf2 gives 54.4829 V."""
     b, pwm = _snubbed_boost()
     r, _ = _run(b, 3e-3, switch_fn=pwm, engine=engine)
     assert r.engine_used == used
@@ -365,9 +364,9 @@ def test_floating_dc_side_runs_without_dt():
         return p.time_average(t, res.v("dp") - res.v("dn"), t_from=0.04)
 
     assert vdc(r) == pytest.approx(vdc(ref), abs=0.01)
-    # the release route: 'auto' without dt runs it on the exact engine (321.8520 V)
+    # 'auto' without dt is the same trbdf2 run (the exact route is opt-in)
     auto, _ = _run(_floating_dc_bridge(), 0.06)
-    assert auto.engine_used == "dsed"
+    assert auto.engine_used == "trbdf2"
     assert vdc(auto) == pytest.approx(vdc(ref), abs=0.01)
 
 
