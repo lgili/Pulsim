@@ -665,3 +665,37 @@ def test_dsed_lcp_runs_the_gauge_release():
                        mode_selection="lcp")
     ms = r.diagnostics["mode_selection"]
     assert ms["gauge_released"] == 0 and ms["leak_pins"] > 0 and ms["errors"] == 0
+
+
+@pytest.mark.xfail(strict=False, reason=(
+    "OPEN (2026-12-02): the minimum piece length counts only floating islands a diode "
+    "touches; a diode-free floating island's stored sample at the end of a 3 ps trailing "
+    "piece reads its common mode off by 2.0 V (1.46e-5 V without the split). Extending the "
+    "floor to every floating island moves events by up to a step (the idle 0.01 F / 1 GOhm "
+    "island: 7.6e-7 s); the fix belongs to the stored sample, not the event (DECISIONS)."))
+def test_a_diode_free_floating_island_keeps_its_stored_sample_after_a_short_piece():
+    """2 mF between p and n charged to 100 V, held to ground by 1 MOhm per node, no diode
+    on it; a pulse edge 3 ps before the step end at 2 us elsewhere (into an RC). The split
+    cuts the step there: the trailing piece's backward-Euler stage stamps C/(gamma*h)
+    with a round-off of eps*C/(gamma*h*g_hold) = 0.25 of the island's 2e-6 S hold, and
+    the sample stored at its end (2 us) reads v(p) = 52.0 V for 50.0 V. The next step
+    solves the common mode again (the samples after it equal the split-off run's)."""
+    def build():
+        b = p.CircuitBuilder()
+        b.add_capacitor("Ci", "p", "n", 2e-3, 100.0)
+        b.add_resistor("Rp", "p", "gnd", 1e6)
+        b.add_resistor("Rn", "n", "gnd", 1e6)
+        b.add_pulse_voltage_source("Vp", "u", "gnd", 0.0, 10.0, t_start=2e-6 - 3e-12, pulse_width=1.0)
+        b.add_resistor("Ru", "u", "w", 10.0)
+        b.add_capacitor("Cw", "w", "gnd", 1e-7)
+        return b
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex = p.simulate(build(), t_end=4e-6, engine="dsed")
+        r = p.simulate(build(), t_end=4e-6, dt=1e-6, engine="pwl", discontinuity_restart=True,
+                       enable_substep_state_correction=True)
+    t = np.asarray(r.times)
+    err = max(np.max(np.abs(np.asarray(r.v(n)) - np.interp(t, ex.times, ex.v(n)))[1:]) for n in ("p", "n"))
+    # split off: 1.46e-5 V (the step's own error); bound 1e-5 of the 100 V span: 1e-3 V
+    assert err <= 1e-3, err

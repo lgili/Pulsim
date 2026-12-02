@@ -147,7 +147,7 @@ def test_half_bridge_turn_off_cut_keeps_its_located_crossing(monkeypatch):
     assert r.counters["restart_piece1_flips_kept"] == 0   # every iteration: the crossing's round-off
 
 
-def _two_diodes(offset, kw=RULE):
+def _two_diodes(offset, kw=RULE, form="conductance"):
     """D1 freewheels a 6.9 mA inductor current that ramps to zero 0.8 dt after the gate
     edge at 5 us (the located cut); D2, an independent loop on a 2.5 MHz sine, conducts
     while V2 > 0. With offset 0.3 V the sine dips below zero at piece 1's end but not at
@@ -156,13 +156,15 @@ def _two_diodes(offset, kw=RULE):
 
     b = p.CircuitBuilder()
     b.add_voltage_source("V", "in", "gnd", 10.0)
-    b.add_switch("S", "in", "a", 1e3, 1e-9)
-    b.add_diode("D1", "gnd", "a", 1e3, 1e-9)
+    # form 'ideal': branch form with R_on = 0
+    g_on, fk = (None, "branch") if form == "ideal" else (1e3, form)
+    b.add_switch("S", "in", "a", g_on, 1e-9, form=fk)
+    b.add_diode("D1", "gnd", "a", g_on, 1e-9, form=fk)
     b.add_inductor("L", "a", "m", 1e-3)
     b.add_voltage_source("Vo", "m", "gnd", 8.62)   # ramp down (10-8.62)/8.62 x 5 us = 0.8 us
     b.add_sine_voltage_source("V2", "s", "gnd", offset, 1.0, 2.5e6, 0.79)
     b.add_resistor("R2", "s", "k", 10.0)
-    b.add_diode("D2", "k", "gnd", 1e3, 1e-9)
+    b.add_diode("D2", "k", "gnd", g_on, 1e-9, form=fk)
     n, k = b.graph.num_switches, b.switch_index_of("S")
 
     def fn(t):
@@ -197,3 +199,28 @@ def test_a_second_diode_flipping_inside_the_first_piece_is_not_forced(mode):
     assert s.counters["restart_piece1_flips_kept"] == 1
     assert s.n_right_limit_fallbacks == 0
     assert s.counters["restart_crossings_unmoved"] == 0
+
+
+@pytest.mark.parametrize("form", ["conductance", "branch", "ideal"])
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+def test_a_cut_turn_off_is_moved_on_its_own_pieces_slope(form, mode):
+    """The restart cut's located D1 turn-off (5.8005 us, 0.8 us after the gate edge that
+    turned D1 on) is moved onto its crossing with the slope of piece 1's OWN mode: the
+    secant's second point is piece 1's stage-1 state (D1 ON), not the piece's start (the
+    pre-edge solve, D1 OFF: its ON signal g_off·(-10 V) gave 0.012 A/s for the inductor's
+    -8.6e3 A/s, tau 4.6e-8 s > snap·dt = 1e-12 s, so the settle's branch-form turn-off was
+    left unmoved and its right-limit row read v(a) = 0.270 V). Where piece 1 already solved
+    D1 OFF (the LCP, the conductance settle) there is no leftover: nothing moves."""
+    import pulsim as p
+
+    s = _two_diodes(0.3, {**SPLIT, "mode_selection": mode}, form=form)
+    assert s.counters["restart_crossings_unmoved"] == 0   # tau 6.3e-14 s vs 1e-12 s: 16x inside
+    assert s.n_right_limit_fallbacks == 0
+    v = p.with_event_limits(s)
+    t = np.asarray(v.times)
+    k = np.flatnonzero((t[1:] == np.nextafter(t[:-1], np.inf)) & (np.abs(t[:-1] - 5.8005e-6) < 1e-9))
+    assert len(k) == 1
+    # exact: v(a) = 0 at the crossing (i_D = 0, v_D = 0). Measured 1.6e-11 (branch settle),
+    # 2.3e-6 (conductance; piece 1's OFF solve), <= 5.3e-12 (ideal). Bound 1e-6 of the
+    # 10 V span; the defect read 0.270 V (27000x)
+    assert abs(np.asarray(v.v("a"))[k[0] + 1]) <= 1e-5
