@@ -5024,6 +5024,7 @@ inline SimulationResult run_transient(
         // here, read only in the cold breach block: inline, the pair cost ~0.15 % per step).
         Real cycle_real_t = std::numeric_limits<Real>::quiet_NaN();
         auto note_real_cycle = [&]() PULSIM_STEP_DRIVER {
+            if (!restart_rule) return;
             const auto ents = diodes.entries();
             for (Size q = 0; q < ents.size() && q < last_solved_bits.size(); ++q) {
                 const auto& e = ents[q];
@@ -6922,7 +6923,7 @@ inline SimulationResult run_transient(
                 // committed as this one).
                 if (!nl_refresh_effective && masks_seen.repeat(mask)) {
                     mask_cycle = true;
-                    if (restart_rule) [[unlikely]] note_real_cycle();
+                    note_real_cycle();
                     break;
                 }
                 // The solve point of the event iteration (refactor-unified-
