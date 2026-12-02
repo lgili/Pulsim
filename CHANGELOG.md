@@ -35,6 +35,26 @@ switch +5.9e-3 high at dt = 1e-7; `p.time_rms` of `p.with_event_limits(res)` rea
 taken: starting the loss readers' first step after a C_oss collapse at the post-collapse row moves
 the PSFB / LLC readings by at most 9e-5 (the PSFB's D3 / D4 up to 5.9e-3), not consistently closer
 to the exact engine (see the restart-rule notes in `docs/known-limitations.md`).
+### Fixed: `simulate()` without `dt` stalled for minutes on the saturable-primary PSFB
+
+On `trbdf2` (the default route), once the diode chatter guard gives up at an instant it sets a
+step floor of 1e-7 of the span for the next steps. A Newton failure at that floor shrank the step
+by 4, and the next attempt clamped it back up to the floor: the same failed solve until
+`max_steps` (10 M attempts) ran out. The
+saturable-primary PSFB of `test_newton_stall_and_mask_chatter.py`, no `dt`, `t_end = 10 µs`: the
+guard gave up at t = 2.4e-14 s, then about 44,000 identical attempts a second at h = 1e-12 s
+(killed after 3 min; by the code it ends at `max_steps` after about 4 min). A Newton failure at the floor now retakes the step shorter, down to h_min,
+so the run ends in the existing "Newton failed ... with h already at h_min" refusal (1.1 s). The
+floor still bounds the error control. Runs whose Newton never fails at the floor are unchanged:
+the new branch fired in none of the 275 tests of `test_trbdf2_*.py`, `test_mode_trbdf2.py`,
+`test_branch_form_trbdf2.py`, `test_saturable_transformer.py`, `test_hostile_circuits.py`,
+`test_floating_island_rounding.py`, `test_newton_stall_and_mask_chatter.py`,
+`test_bridge_ground_truth.py` and `test_engine_auto.py` (counted with a temporary probe).
+Still open: that PSFB is refused at t = 0 at every `t_end` tried (likely the mask chatter inside
+Newton of the fixed engine's row, not measured on this engine; pass `dt`). `docs/known-limitations.md`: the crash row's exit 139 and the floating-rectifier start
+abort no longer reproduce, nor do the half-wave bridge, the 24.64 V boost and the kilovolt
+landing-step rows; the floating-bridge common-mode row was measured against `pwl` at
+`dt = 1e-6`, itself up to 29.7 V off the exact engine. Each row now carries 2026-12-02 numbers.
 
 ### Fixed (readings change under the restart rule): the post-collapse row of `with_right_limits(collapse=True)`
 

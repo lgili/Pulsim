@@ -234,3 +234,51 @@ def test_the_fixed_engine_abort_does_not_send_the_user_to_a_smaller_dt():
     assert "a smaller dt makes it worse" in msg, msg
     assert "add_shockley_diode" in msg, msg
     assert "KNOWN_LIMITATIONS.md" in msg, msg
+
+
+# ---------------------------------------------------------------------------
+# The default route on the saturable primary must END: refuse or finish.
+#
+# Without dt, t_end = 10 us: the chatter guard gave up at t = 2.4e-14 s and
+# set the step floor h_lo = 1e-7 of the span (1e-12 s); Newton failed at that
+# floor, the retry shrank h to 2.5e-13 and the next attempt clamped it back to
+# 1e-12: the same failed solve, about 44,000 times a second, until max_steps
+# (10 M attempts, about 4 min; killed after 3). A Newton failure at the floor now retakes the step shorter
+# and the run reaches the h_min refusal in about a second. In a child process
+# so a regression is a timeout here, not a hung suite.
+
+_CHILD = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import pulsim as p
+from test_newton_stall_and_mask_chatter import _psfb, F_PWM, PHASE
+b = _psfb("saturable")
+sw = p.make_phase_shift_full_bridge_fn(
+    switching_frequency=F_PWM, phase_shift=PHASE, leg_a_hs_idx=0, leg_a_ls_idx=1,
+    leg_b_hs_idx=2, leg_b_ls_idx=3, num_switches=b.graph.num_switches,
+    dead_time=100e-9)
+try:
+    p.simulate(b, t_end=1e-5, switch_fn=sw)
+    print("FINISHED")
+except p.SimulationAborted as e:
+    print("REFUSED max_steps" if "max_steps" in str(e) else "REFUSED")
+"""
+
+
+def test_a_newton_failure_at_the_chatter_floor_does_not_loop():
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    env = dict(os.environ)
+    env["PYTHONPATH"] = (str(Path(p.__file__).parents[1]) + os.pathsep
+                         + env.get("PYTHONPATH", ""))
+    here = str(Path(__file__).parent)
+    out = subprocess.run([sys.executable, "-c", _CHILD, here], env=env,
+                         capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr[-2000:]
+    last = out.stdout.strip().splitlines()[-1]
+    # Any refusal but the max_steps one: which refusal ends this run is
+    # decided at round-off; the stall ended (if at all) at max_steps.
+    assert last in ("FINISHED", "REFUSED"), out.stdout

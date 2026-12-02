@@ -3130,6 +3130,10 @@ inline SimulationResult run_transient_trbdf2(
         SwitchStateMask mask_step;
         std::vector<const pwl::DependentStructure*> reinit_new;
         Real h_lo = Real{0};
+        // A Newton failure at h_lo retakes the step shorter: the floor holds
+        // the LTE only (see tb_begin), and a retry clamped back to it is the
+        // same failed solve until max_steps.
+        bool newton_below_floor = false;
         Real t_stop = Real{0};
         Real h_ctrl = Real{0};
         Real bp_t = Real{0};
@@ -3413,6 +3417,7 @@ inline SimulationResult run_transient_trbdf2(
                         + std::to_string(t) + " with h already at h_min (integrator "
                           "'esdirk43') — " + newton_last_error.str(graph, pool));
                 }
+                newton_below_floor = h <= h_lo * Real{1.0001};
                 h = std::max(h * Real{0.25}, h_min);
                 return step::Verdict::Reject;
             }
@@ -3504,8 +3509,10 @@ inline SimulationResult run_transient_trbdf2(
             // The proposal the end of the run cut short is what a resume
             // continues from (the snapshot's controller block).
             end_cut_h = t_stop - t < h ? h : Real{0};
-            h = std::clamp(h, std::min(h_lo, t_stop - t),
+            h = std::clamp(h, std::min(newton_below_floor ? std::max(h_min, h_cond)
+                                                          : h_lo, t_stop - t),
                            std::min(h_max, t_stop - t));
+            newton_below_floor = false;
             gate.learn_period(sw_now, t);
             if (has_ticks && !(opts.h_max > Real{0})) {
                 h = std::min(h, std::max(gate.period_cap(), h_lo));
@@ -3875,6 +3882,7 @@ inline SimulationResult run_transient_trbdf2(
                           "smallest step; cross-check this circuit on "
                           "engine='pwl' with an explicit dt.");
                 }
+                newton_below_floor = h <= h_lo * Real{1.0001};
                 h = std::max(h * Real{0.25}, h_min);
                 return step::Verdict::Reject;
             }
