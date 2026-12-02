@@ -363,3 +363,47 @@ def test_split_locates_a_lone_turn_on_on_a_floating_bridge_on_the_pair_sum(dt):
         full = m & (np.diff(t) >= 0.5 * dt)   # the slope over whole steps (a cut's rows share t)
         sens = dt * float(np.max(np.abs(np.diff(i_in)[full]) / np.diff(t)[full])) + float(np.abs(i_in[1:][m]).max())
         assert abs(q[k] - q[k - 100]) <= 2 * delta * sens, (k, q[k], q[k - 100])
+
+
+def _two_floating_bridges(ofs, dt):
+    """Two floating bridges on the one bus, the second source ofs*dt later: two diode islands."""
+    b = _floating_bridge_c()
+    b.add_sine_voltage_source("Vac2", "s2", "b2", v_dc=0.0, v_amplitude=325.0, frequency=50.0,
+                              phase=-2 * np.pi * 50.0 * ofs * dt)
+    b.add_resistor("Rs2", "s2", "a2", 1e-3)
+    p.topology.add_bridge_rectifier(b, "BS", ac_a="a2", ac_b="b2", dc_pos="p", dc_neg="gnd", V_th=0.0)
+    return b
+
+
+def test_the_lone_turn_on_pair_sum_is_scoped_to_one_floating_island_and_no_injection():
+    """The lone turn-on's pair sum and its KCL step act only when the circuit has exactly one
+    floating diode island (every diode OFF) and nothing injects a current into a node row
+    (`b_extra_fn`, device losses: the KCL step does not see it). With two floating bridges on
+    one bus (bde430e0 applied it to both: the second bridge's turn-on then fell in the first
+    one's restart window, located there on its own round-off voltage, and BS__D1 was stored OFF
+    12 mV / 9.9 mV forward at offsets 0.3 / 2.0 dt; the 1 mV post-run check warned) the run is
+    the pre-fix path bit for bit, which is what a zero `b_extra_fn` also selects. Measured on the
+    scoped tip: BS__D1's largest OFF forward voltage 7.5e-8 V at offset 0.3 dt, far inside the
+    check's 1 mV. A zero `b_extra_fn` on the single bridge leaves the late turn-on in place."""
+    dt = 1.25e-7
+    kw = dict(engine="pwl", mode_selection="auto", dt=dt, **SPLIT)
+
+    def run(b, zero_injection, two=False):
+        z = np.zeros(b.pool.state_size(b.graph))
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            r = p.simulate(b, 0.06, b_extra_fn=(lambda t: z) if zero_injection else None, **kw)
+            if two:   # each diode's post-run check runs on its first read (the cut rows too)
+                p.with_event_limits(r).i("BS__D1")
+            held = [str(x.message) for x in w if "held the diode" in str(x.message)]
+            return np.asarray(r.times), np.asarray(r.states), held
+
+    for ofs in (0.3, 2.0):
+        t0, x0, held = run(_two_floating_bridges(ofs, dt), False, two=True)
+        t1, x1, _ = run(_two_floating_bridges(ofs, dt), True)
+        assert np.array_equal(t0, t1) and np.array_equal(x0, x1), ofs
+        if ofs == 0.3:
+            assert not [m for m in held if "BS__D1" in m]
+    t0, x0, _ = run(_floating_bridge_c(), False)
+    t1, x1, _ = run(_floating_bridge_c(), True)
+    assert not (np.array_equal(t0, t1) and np.array_equal(x0, x1))

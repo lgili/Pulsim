@@ -1127,6 +1127,7 @@ inline SimulationResult run_transient(
     std::vector<Index> partner;         // locate_islands: a lone turn-on's partner -> that diode
     Index lone_root = -1;               // and its island (root in `island`), -1: none
     Index lone_j = -1;                  // that diode
+    int float_islands = -1;             // floating islands with every diode OFF (-1: not counted yet)
     Real edge_from = std::numeric_limits<Real>::infinity();   // oracle memo:
     Real edge_next = -std::numeric_limits<Real>::infinity();  // first edge after edge_from
     // The mask of the LAST solve that produced x — recorded with
@@ -4503,6 +4504,27 @@ inline SimulationResult run_transient(
                     while (island[n] != n) n = island[n] = island[island[n]];
                     return n;
                 };
+                if (float_islands < 0) {
+                    // once per run: the floating islands with every diode OFF (the lone
+                    // turn-on below acts only when there is exactly one, and no current is
+                    // injected into a node row, which its KCL step does not see)
+                    float_islands = 0;
+                    if (!b_extra_fn && pool.device_losses().empty()) {
+                        off_branch.assign(static_cast<Size>(graph.num_branches()), 0);
+                        for (const auto& e : ents) off_branch[e.branch_id] = 1;
+                        for (Index bi = 0; bi < graph.num_branches(); ++bi) {
+                            if (!off_branch[bi]) island[find(graph.branch(bi).from)] = find(graph.branch(bi).to);
+                        }
+                        std::vector<Index> roots;   // once per run
+                        for (const auto& e : ents) {
+                            for (const Index r : {find(e.from), find(e.to)}) {
+                                if (r != find(-1) && std::find(roots.begin(), roots.end(), r) == roots.end()) roots.push_back(r);
+                            }
+                        }
+                        float_islands = static_cast<int>(roots.size());
+                        for (Index n = 0; n <= nn; ++n) island[n] = n;
+                    }
+                }
                 off_branch.assign(static_cast<Size>(graph.num_branches()), 0);
                 for (Size j = 0; j < ents.size(); ++j) {
                     if (!diodes_snap[j]) off_branch[ents[j].branch_id] = 1;
@@ -4577,8 +4599,9 @@ inline SimulationResult run_transient(
                 partner.assign(ents.size(), -1);
                 lone_root = -1;
                 lone_j = -1;
-                for (Size j = 0; j < ents.size(); ++j) {
-                    if (diodes_snap[j] || !decided_bits[j]) continue;
+                using G = models::SwitchedDiode::Gate;
+                for (Size j = 0; float_islands == 1 && j < ents.size(); ++j) {
+                    if (diodes_snap[j] || !decided_bits[j] || ents[j].gate != G::None) continue;
                     const Index r = island_of(j);
                     if (r == kInvalidIndex) continue;
                     bool lone = true;
@@ -4594,8 +4617,11 @@ inline SimulationResult run_transient(
                     Real t_best = b;
                     for (Size k = 0; k < ents.size(); ++k) {
                         const auto& ek = ents[k];
-                        if (k == j || diodes_snap[k] || decided_bits[k] || island_of(k) != r ||
-                            find(out ? ek.to : ek.from) != r) continue;
+                        // an OFF partner with exactly one end on the island, its forward
+                        // current entering it where j's leaves (and the reverse); a gated
+                        // device's signal is a sentinel while its gate is off, not a voltage
+                        if (k == j || diodes_snap[k] || decided_bits[k] || ek.gate != G::None ||
+                            find(out ? ek.to : ek.from) != r || find(out ? ek.from : ek.to) == r) continue;
                         const Real q0 = sj0 + models::SwitchedDiode::crossing_signal(false, ek.law_voltage(x_prev, false), ek.params());
                         const Real q1 = sj1 + models::SwitchedDiode::crossing_signal(false, ek.law_voltage(x_first, false), ek.params());
                         if (!(q0 < Real{0} && q1 > Real{0})) continue;
@@ -4751,10 +4777,15 @@ inline SimulationResult run_transient(
                 for (Size j = 0; j < ents.size(); ++j) {
                     if (!(cross_scratch[j] > t_new && cross_scratch[j] <= b)) continue;
                     const bool on = diodes_snap[j];
-                    const Real s0 = models::SwitchedDiode::crossing_signal(
+                    Real s0 = models::SwitchedDiode::crossing_signal(
                         on, ents[j].law_voltage(x_prev, on), ents[j].params());
-                    const Real s1 = models::SwitchedDiode::crossing_signal(
+                    Real s1 = models::SwitchedDiode::crossing_signal(
                         on, ents[j].law_voltage(loc_xt, on), ents[j].params());
+                    for (Size k = 0; lone_j >= 0 && k < ents.size(); ++k) {   // a lone turn-on: its pair's sum
+                        if (partner[k] != static_cast<Index>(j)) continue;
+                        s0 += models::SwitchedDiode::crossing_signal(false, ents[k].law_voltage(x_prev, false), ents[k].params());
+                        s1 += models::SwitchedDiode::crossing_signal(false, ents[k].law_voltage(loc_xt, false), ents[k].params());
+                    }
                     if (on ? s1 <= Real{0} && s0 > Real{0} : s1 >= Real{0} && s0 < Real{0}) {
                         cross_scratch[j] = interp_commutation_time(a, t_new, s0, s1);
                         earlier = true;

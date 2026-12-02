@@ -1864,6 +1864,41 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   diodes): a circuit without such an island never sets `lone_j`, and the correction runs only
   at a cut where that diode flips. Test:
   `test_split_locates_a_lone_turn_on_on_a_floating_bridge_on_the_pair_sum` (dt 1.25e-7 and
-  6.25e-8, bound derived from the locator's band; fails on 3812daf1). Not done: an island with
-  two lone turn-ons in one step keeps the last one's correction only; a non-diode coupling into
-  the island (a controlled source sensing it) is not checked by the KCL step.
+  6.25e-8, bound derived from the locator's band; fails on 3812daf1). (A first version of this
+  entry said "an island with two lone turn-ons keeps the last one's correction": impossible, two
+  decided turn-ons on one island make neither lone; the real gap was two ISLANDS, below.) A
+  non-diode coupling into the island (a controlled source sensing it) is not checked by the KCL
+  step.
+- **Review of bde430e0: two floating bridges on one bus regressed; scoped to one island.**
+  Two bridges (BR, BS) on the 470 µF ‖ 1 kΩ bus, BS's source OFS·dt later, dt 1.25e-7.
+  Diagnosis (instrumented, D1 / D3 windows; diodes 0-3 BR, 4-7 BS): at OFS 0.3 the split step
+  decides BR's D3 alone (bits 00100000), the pair sum locates it at 0.7629 h (D2 / D4 window:
+  the same at 0.7629 h); BS's pair crosses 0.3 h later, in the NEXT step, inside the restart
+  window the cut opened, where `restart_cut_at` locates stage 1's lone BS D1 (s1 = 10101000) on
+  its own round-off voltage: no crossing, `cut = nan`, the pair ends late and BS__D1 is stored
+  OFF 12 mV forward. In the D2 / D4 window the same locator found BS D2 alone at 0.057 h (that
+  pair's own voltages carry no offset). OFS 2.0: BR located at 0.8134 h, BS's turn-on two steps
+  later is again a `restart_cut_at` lone turn-on (stage 2 decides BS D3 alone, `cut = nan` on
+  two successive steps; 9.9 mV forward). So the reviewer's E, not A / B / C: each split step had
+  one lone island, the partner was the right one, no "others" re-test ran. On the base the
+  first bridge's cut sat at the step start, which moved the second bridge's turn-on out of a
+  restart sub-step. Locating E needs the island structure, the pair sum and the KCL step inside
+  `restart_cut_at` (stage-1 / stage-2 / from_start brackets): estimated well over 100 lines, so
+  not done. Scope instead: the lone path acts only when the run has exactly ONE floating
+  diode island with every diode OFF (counted once per run), and never with a `b_extra_fn` or
+  device losses (the KCL step does not see an injected current: review finding D). Also, cheap
+  and needed regardless: a partner must have exactly one end on the island and neither diode
+  may be gated (a gated device's OFF signal is a sentinel, finding C); the "others" re-test of
+  a lone diode that is not the earliest crosser uses its pair sum (finding B). Finding A is
+  moot under the scope (one island: one lone diode at most).
+- Two-bridge table (residual in C per D1 / D3 window; reference = D2 / D4 window; held = post-run
+  warnings): OFS 0: base +9.44e-9 (ref −2.65e-9), held 1; OFS 0.3: +3.38e-9 (ref −3.47e-9),
+  held 1; OFS 0.6: −4.79e-8 (ref −2.70e-9), held 2; OFS 2.0: −1.70e-8 (ref −2.93e-9), held 1.
+  bde430e0: −1.33e-9 / +1.62e-8 / −3.53e-8 / −6.75e-9, held 1 / 2 / 2 / 2. Scoped tip: the base
+  at all four offsets, bit for bit (sha of times + states equal). None reaches its reference:
+  the two-bridge case stays as before the fix (`docs/known-limitations.md`). The single bridge is
+  unchanged by the scoping (−7.40e-10 / −1.01e-10 C at dt 1.25e-7 / 6.25e-8, as bde430e0).
+  Test: `test_the_lone_turn_on_pair_sum_is_scoped_to_one_floating_island_and_no_injection`
+  (two bridges at OFS 0.3 / 2.0 bit-identical to the zero-`b_extra_fn` run, no BS__D1 warning at
+  0.3 — largest OFF forward 7.5e-8 V against the 1 mV check, 12 mV on bde430e0; a zero
+  `b_extra_fn` on the single bridge leaves the late turn-on). It fails on bde430e0.
