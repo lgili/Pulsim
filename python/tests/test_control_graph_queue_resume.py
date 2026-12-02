@@ -99,15 +99,19 @@ def test_trbdf2_resume_from_a_pickle_is_the_in_memory_resume(split):
 def test_state_mode_ticks_the_graph_from_the_kernel_queue():
     (_b, loop), r = _run("pwl", 20 * T, **PWL["state"])
     cxx = loop.step_observer._cxx_chain
-    assert cxx.queue_driven
-    assert list(r.control_tick_counts) == [20]
+    # queue-driven for the run only (design D11 3.): ticks itself after it
+    assert not cxx.queue_driven
+    assert list(r.control_tick_counts) == list(r.kernel_tick_counts) == [20]
     snap = r.final_snapshot
     # one kernel source for the helper's rate group, one step behind its grid
     assert len(snap.tick_origin) == 1
     assert snap.tick_origin[0] == pytest.approx(5e-7, abs=1e-18)
     assert list(snap.tick_next_k) == [int(cxx.group_next_k(1))] == [20]
+    # label time: also a kernel source (design D11), on the graph's own
+    # grid (no step lag), the same 20 ticks, no snapshot entry
     (_b, loop), r = _run("pwl", 20 * T, **PWL["label"])
     assert not loop.step_observer._cxx_chain.queue_driven
+    assert list(r.control_tick_counts) == list(r.kernel_tick_counts) == [20]
     assert list(r.final_snapshot.tick_origin) == []
 
 

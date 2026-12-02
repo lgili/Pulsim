@@ -516,6 +516,9 @@ struct SimulationResult {
     // Extra pieces of restart (sub)steps re-taken as sub-steps because neither SDIRK nor
     // the backward-Euler re-take judged a diode's turn-off against a fast mode (A)
     Size restart_substeps = 0;
+    // The split's / restart rule's shortest piece next to a floating island a diode touches
+    // (run_transient's piece_min), in steps: events this close to a step end are taken at it
+    Real split_piece_min_dt = 0;
     // Of those, the (sub)steps inside a ramp of a Newton MOSFET / IGBT's gate source,
     // sub-stepped at the cap (2^max_dt_halvings pieces: the rate the gate creates is read
     // by no probe); a fast mode below γ²·h/2^max_dt_halvings stays in its piece

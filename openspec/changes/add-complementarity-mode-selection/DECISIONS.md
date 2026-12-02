@@ -1597,4 +1597,389 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   backward-Euler start solve at h ~ 1.5e-13 s, near the OFF legs' L·g_off = 0.2 ps pole, turns
   the trapezoid's undamped stiff-mode residue in those legs' currents (i_prev/g_off) into
   5e4..3e5 V; observed in 2 of 20 shifted runs at dt 5e-8 and 1 of 40 at 2.5e-8.
+- **Second cause (2026-12-01, fix/core-split-short-piece): not the L·g_off pole.** Traced
+  (five bridges, shift 3.7e-9 rad, dt 5e-8, piece of 2.6e-13 s at 7.9308 ms): the piece's
+  start state is consistent (OFF legs' i_L − g_off·v_D = 6e-19 A, histories equal to x; the
+  bus's Σi_L = v_n/Rg to 2e-9 A), yet its start solve in the start mode put the bus's common
+  mode at +3.4e5 V. The stage-1 factor at γh = 7.6e-14 s stamps C/(γh) = 2.6e10 S across p, n;
+  the common mode is held only by Rg (1e-6 S) and the ON legs' γh/L, and eps·C/(γh) = 5.8e-6
+  S of round-off is larger (LAPACK reports that nodal matrix singular). Every failing cell of
+  the sweep (10 of 120 branch-form, 'auto'; 20 shifts × 3 dt × 5 / 10 bridges) had such a
+  piece (7e-14..1.3e-12 s, start solve 3e4..2e10 V); the 1.97e32 V cell was 63 restart
+  sub-steps of 4.2e-14 s (substep_run following a 0.2 ps mode). 'legacy' and conductance-form
+  runs fail nowhere (they meet such pieces too; the settle recovered from them).
+- **Fix.** `piece_min = eps·C_max/(γ·g_leak)` (C_max: the largest capacitor between two
+  non-ground nodes; g_leak: the run's total OFF conductance): the stage's round-off current
+  eps·C/(γh)·v stays below the run's current resolution g_leak·(1 + v) (consistent_start's)
+  only for h >= piece_min. A crossing closer to an end than max(snap, piece_min) is taken at
+  that end (split_step and the restart cut's locator), and substep_run takes no piece shorter.
+  Five / ten bridges: 5.0e-11 / 2.5e-11 s. Re-initialising the OFF legs would not help: they
+  were consistent. After: 0 of 120 (and 0 of 120 more shifts) above 1e-4 V, worst 4.8e-6 V;
+  test `test_pwl_split_takes_a_crossing_too_near_a_step_end_at_that_end`. The F54/F55 bridge
+  charge reading is unchanged (2.560e-5 / 7.617e-6 / 2.177e-6, ratio 3.4987): its order loss is
+  the keep rule's, not this.
+- **The length's conductance (2026-12-01, review of af42751e).** Dividing by the total OFF
+  leakage was wrong both ways: a floating 0.1 F bus with g_off = 1e-12 S gave 1.9e-5 s > dt and
+  silently took every crossing at a step end (1.17e-3 V against 8.9e-7 V with the split), and
+  ten bridges at shift 8.5, dt 4e-8 still failed (5.15e-4 V). The quantity is per floating
+  island: tie every capacitor and source (over a short piece they are stiff), open every
+  inductor, and the island's common-mode pivot after eliminating its C/(γh) entries is its
+  driving-point conductance to ground `g_hold` (resistors, switches and diodes at g_off: the
+  worst case), with absolute round-off eps·C/(γh); r = eps·C/(γh·g_hold) is its relative error
+  and the common mode is off by ~r·v. Computed once per run (union-find, then one sparse LDLT
+  of the islands' Laplacian, a solve per floating island); an island ground does not reach
+  through weak links, or a device it does not model (counted as a tie), gives no floor.
+- **The ratio is measured, not derived.** Traced (ten bridges, shift 8.5, dt 4e-8, ratio 10:
+  pieces of 1.6e-11 s, r = 0.09): the restart's sub-steps following the OFF legs' 0.2 ps
+  L·g_off mode swung the common mode 88 V inside one step, every OFF diode's decision flipped,
+  two legs kept a 1.9 mA circulating current (L/R = 0.2 s) and the bus drifted to 5.2e-4 V.
+  kPieceR = 100 (r <= 1 %): 0 of 960 cells above 1e-4 V (shifts 0..39 and 0.5..39.5 × dt 1e-7, 7e-8, 5e-8, 4e-8, 3e-8, 2.5e-8; worst 4.9e-6 V; before: 10 of 120 on the integer shifts × 3 dt), and 0 of 240 with mode_selection='legacy', 0 of 120 with conductance-form diodes. A ratio of 1000 degrades the 0.1 F rectifier at dt 2e-7
+  to its split-off reading (3.4e-4 V; 3.4e-8 at 30..300) and the 20 kHz one at dt 1e-7 already
+  at 300 (7.2e-5 against 5.3e-5): the snap error of a crossing grows with the length.
+- **Nearest end; the trailing sub-step; scheduled events.** Within the length of both ends the
+  crossing goes to the nearer one (as before when the length is the old snap). substep_run's
+  trailing rest piece is folded into the followed pieces when shorter than the length. Gate
+  edges, source jumps and ramp corners within the length of a step end are taken there (the
+  restart trigger window widened to match): a pulse edge 3e-13 s after a grid point read
+  0.706 V on five bridges (3.3e-7 V now).
+- **Only islands a diode touches; the length is reported (2026-12-01, fresh review of 462ee641).**
+  The reviewer refuted "the floor never costs accuracy where the base was accurate": one idle
+  island anywhere (10 mF on 1 GΩ, no device on it) set the length for the whole run (7.6e-7 s
+  at dt 1e-6) and a diode charger pulsed 0.3 µs per 10 µs read 2.13 V off (base 1.24e-4 V).
+  The length must stay global in time (any piece stamps every capacitor), but the harm is not:
+  the island's common mode is algebraic (no state holds it), so a round-off error in one piece
+  is gone at the next solve unless a diode decides its state from it. An island no diode
+  touches now sets no length (charger: 1.24e-4 V again; every measured cell above has a
+  diode-touched bus, so its length is unchanged). Second refutation, kept: a 0.1 F bus on
+  1 GΩ gets 7.6 steps at dt 1e-6 and reads the split-off 1.17e-3 V where the old 4e-14 s
+  snap read 2e-6 V: the length is reckoned with every diode OFF (the bus truly floating),
+  while in that rectifier a conducting pair holds the bus at most crossings. Not fixed (a
+  per-crossing g_hold with the post-event mode would need a factorisation per event); made
+  visible instead: res.counters['split_piece_min_dt'] (the length in steps; a warning would
+  break simulate's bytecode ratchet, 2894 > 2890). Bounds on the ratio from both sides stay the measured ones above.
 
+
+
+## The LCP in a gauge mode: design (2026-12-01, docs/core-design-parked-items)
+
+- F20. **Design, not built: the gauge mode's port LCP is a mixed LCP reduced by one block pivot per
+  island (design D10b, task 7.3).** The objection recorded with F17 (θ columns without
+  `DiodePort` data) is answered by removing θ before the selector: per island one OFF boundary
+  port `r` exchanges `(i_r, θ)` for `(w_r, island KCL)`; the 2×2 pivot block
+  `[[M_rr, −s_r], [s_r, 0]]` has determinant 1, so the exchange always exists, and what is left is
+  an ordinary k-port LCP whose every coordinate is a real diode. A Schur complement on the free
+  block is not available (its diagonal block is zero). The split form θ = θ⁺ − θ⁻ stays the test
+  oracle. The selector's classification must read the CENTRED gaps (θ* of F14) or the boundary port
+  that binds the end Lemke returns shows a false tie. Uniqueness of the currents needs `M`
+  positive definite on the null space of `Sᵀ` (every `R_on > 0`; with `R_on = 0` parallel ideal
+  ports split by D3's minimum-norm rule), plus the centring convention for θ, not a P-matrix (the
+  reduced matrix has a zero diagonal entry and a zero row in its symmetric part). Review
+  (fresh context, 2026-12-01) confirmed the derivation, the reduction's formulas and their
+  equivalence to the mixed LCP, the zero free block, the determinant-1 pivot, and every number
+  quoted from the probe; it refuted the first wording of the uniqueness step (cone instead of null
+  space), of θ's uniqueness (also unique when the interval has zero width) and of where the false
+  tie sits; all three corrected in D10b. Measured in NumPy only
+  (`probes/gauge_mlcp.py` / `.out`): mode and centred potential of the single-phase ideal bridge
+  equal the closed form to 1.4e-14 V (after the companion step's own 9.0e-7 V discharge), pin
+  value 1e-6…1e6 S moves `v(p)` by ≤ 1.4e-14 V, the conduction mode equals a direct solve to
+  2.8e-14 V, the closing instant reads as a tie (1e-12 A, `w = 0`). Not measured: the engine's
+  settle on the same instants, the three-phase bridge, cost. `'auto'` keeps F19 until the
+  number-changing release decides; first slice is explicit `'lcp'` / `'shadow'` on dsed.
+
+## Restart follow-ups (2026-12-02, fix/core-restart-followups)
+
+- **A restart cut's turn-off slope (fixed).** `restart_lined`'s cut at a located V_f = 0
+  turn-off called `move_to_crossing(x, rs_cut.x0, a - td, …)`: the secant's second point was
+  the piece's START state, the left-limit solve before the gate edge at 5 us that turned D1
+  on. Its ON signal there is g_off·(-10 V): slope 0.012 A/s for the inductor's -8.6e3 A/s,
+  τ = 4.58e-8 s > snap·dt = 1e-12 s, so the settle + branch-form turn-off at 5.8005 us was
+  left unmoved (row v(a) = 0.270 V, `restart_crossings_unmoved` 1). Instrumented: in the
+  three other configurations (LCP either form, settle conductance form) piece 1's own stage 2
+  had already solved D1 OFF (live bit 0), and the "moved" verdict came from a meaningless
+  ON-law reading (conductance: -2.3e-6 V, i.e. -2.3 mA through g_on, against 1e-8 A of
+  inductor current). Now: the second point is piece 1's stage-1 state (`rs_x1` at
+  `rs_t1 = t_from + γh`, D1 ON) when it holds every located turn-off ON, else the start state
+  as before; a located turn-off piece 1 already solved OFF moves nothing and is not counted.
+  Measured: branch settle τ = -6.27e-14 s, row 1.6e-11 V, counter 0; ideal (R_on = 0) τ =
+  2.1e-22 s, row ≤ 5.3e-12 V; the other three rows unchanged (2.3e-6 V). The other four call
+  sites pair two old-mode states of a trapezoidal interval (x_first / x_prev): unchanged.
+  Review amendment (fresh-context reviewer, same day): the first version set `rl_loc.moved`
+  true when ANY located turn-off was already OFF, without a move: (a) `held_off` then read
+  `rl_loc.lo` of an earlier crossing as its band; (b) with two located turn-offs, one OFF and
+  one still ON, the ON one was neither moved nor counted (the base moved or counted it). Now
+  the move's candidates are the located turn-offs still ON (`rs_cut.on`, the pre bits with the
+  already-OFF ones cleared); with none, no move, no count, `rl_loc.moved` false (the row
+  re-decides on the real signs). Measured against the base on the six form / mode runs:
+  counters and cut rows as above (ideal settle -9.1e-10 V -> -5.2e-12 V), stored samples
+  bit-identical except branch settle (v(a) 1.3e-5 V, i_L 2.6e-14 A: the move is new there).
+  Not tested: the mixed case itself (no circuit found that decides one of two simultaneous
+  turn-offs OFF in piece 1).
+- **Kept crossings at dt 0.125 us (diagnosed, not fixed).** The guess (the keep interval too
+  short in absolute time) is wrong. At the 0.0243 / 0.0443 s turn-ons (D1/D3, the pair whose
+  OFF currents read -1e-11 A: the floating AC side's common mode leaves them near 0 V) the
+  event iteration's first solve decides D1 ON alone (bits 1000; D3 stays OFF), so the island
+  grouping (`locate_islands`, ≥ 2 flippers) does not apply and the illinois refinement runs on
+  D1's own OFF voltage, a leakage ratio: -9.78e-4 V at the step start, +7.07e-4 V on the
+  trials closing in on it. The bracket collapses to a (t_new = a = 0.024366875 s, 8 trials), the
+  crossing is taken at the step start with the pair still reverse-biased by 1.95 mV, the
+  real crossing (0.75 h later, 0.02436696876 s as on the D2/D4 windows) is never located,
+  and the pair ends the step OFF with 0.65 mV forward: turned on one step late (first order,
+  ratio 0.37). The keep interval is not the cause: the crossing is misplaced before any
+  LCP site reads it. The fix belongs to the
+  locator: a single flipper on a floating island must be refined on the island's sum signal
+  around the conducting path (its series partners that the decided mode has not flipped yet),
+  not on its own leakage-ratio voltage. Open; the release test stays strict=False.
+- **Diode-free floating islands (measured: a thrown sample).** 2 mF between p and n at
+  100 V, 1 MΩ per node to ground, no diode, a pulse edge 3 ps before the 2 us step end into
+  an RC elsewhere: with the split the 2 us sample reads v(p) = 52.0 V (exact 50.0; split off
+  1.46e-5 V); 1e-11 s: 2.0 V, 5e-11 s: 1.06 V; with a 1 mH inductor on the island 0.104 V.
+  The next sample equals the split-off run's (the error is not carried by any state). So
+  recording alone is enough: extending the floor to islands an inductor or a controlled
+  source touches would not cover it, and extending it to every floating island moves events
+  by up to a step (the idle 0.01 F / 1 GΩ island, 7.6e-7 s). The right fix is the stored
+  sample at the end of a piece shorter than the island's length (store the next solve's
+  common mode, or no sample from such a piece), an owner decision. Pinned by
+  `test_a_diode_free_floating_island_keeps_its_stored_sample_after_a_short_piece`
+  (strict=False expected failure); known-limitations row amended.
+
+## Floating-island follow-ups (2026-12-02, fix/core-floating-island-followups)
+
+- **A diode-free floating island's common mode after a short piece: fixed.** Mechanism
+  (confirmed against the code): a piece of h stamps C/(γh) on the island's rows; the stored
+  matrix entry G + C/(γh) already carries an absolute round-off eps·C/(γh), so the stamped
+  system itself has a different common mode (iterative refinement cannot recover it, and the
+  summed residual b − Ax computed in floating point carries the same eps·C/(γh)·|v| noise:
+  12 V on the test island). What is exact: summed over an island S (capacitors and voltage
+  sources tied, inductors open), every capacitor and tie stamp cancels, so Σ currents crossing
+  S = 0 holds at the piece's end in any integrator (resistors and sources are algebraic at the
+  end point). Fix: after each piece of a cut step (`n_ev > 0` or a located split, and the
+  located cut's first sub-piece before its commit), R_S = Σ resistor currents crossing S is
+  evaluated from the resistors alone (conductance-sized terms, round-off ~eps·|v|), and the
+  islands' uniform error α solves L·α = R (L: the resistors' Laplacian over the islands of
+  the component, ground fixed; its inverse formed once per run, so a piece allocates
+  nothing); x −= α on the island nodes. For resistor links this is one exact Newton step:
+  R(x* + Σ α_s u_s) = L·α.
+- **Inductors: refuted by review, now excluded.** 028303ff also corrected islands an
+  inductor touches (its current an injection from x, its link h/L in L, with the claim "the
+  step never overshoots"). That claim was false: the shift moves node voltages but leaves the
+  inductor current, which carries the earlier stage's error; a coupled winding's mutual term
+  is not in L; and the history is then committed from a mismatched pair. Measured by the
+  reviewer (the 3 ps island plus a winding L2 from p to ground, L1 shorted by a 0 V source,
+  v(p) at 2 µs, exact ≈ 0, split off ~1e-19 V): k = 0, L2 = 1 µH: uncorrected −0.723 V,
+  028303ff +0.979 V; k = 0.999, 1 µH: −8.6e-3 V → −3.49 V; k = 0.999, 1 mH: −2.40 V →
+  +1.79 V. Decision (coordinator): an inductor or winding with an end on an island group
+  disables the correction for that group (only resistor links, where it is exact), and a run
+  with any device that reads a node other than its two ends (a MOSFET / IGBT gate, a
+  controlled source, a machine, an external device, a transmission line, a transformer) is
+  not corrected at all. Now those three circuits and the 1 mH-on-the-island one read exactly
+  their uncorrected values (−0.7234, −8.64e-3, −2.4000, 0.1039 V), bit-identical to the same
+  circuit made ineligible by a 0 A probe source.
+- Answers to the brief's open questions. (1) The wrong common mode is algebraic: the next
+  piece re-solves it (true for the resistor-only islands now corrected; not for an inductor
+  link, whose current carries the stage's error) and the capacitor histories carry only
+  differences, so the stored row
+  and what reads x at the step end (hooks, losses, ringing check, controllers sampling the
+  step end) were the consumers; no diode reads an island this fix touches (a diode on its
+  component disables it, and such islands have the piece minimum). Probe stages inside a
+  restart piece still see the unshifted state (no measured effect: the rows after the cut
+  equal the split-off run's). (2) The common mode may legitimately jump inside a piece (a
+  source inside the island steps, the weak links divide differently): the fix solves the
+  summed KCL at the piece's end, it does not restore the start's common mode — a 10 V edge
+  of a source in series with the 2 mF, held 1 MΩ / 3 MΩ, reads v(p) = 27.5 V after the edge
+  (closed form (v_C + 10)/4; 25 V before) to 1e-8 V. A switch closing to ground is not
+  covered: a component with a switch, a diode, a current source, an inductor or any device
+  other than ties / resistors is left alone, and a run with a device reading a node other
+  than its ends is left alone entirely (its output would keep the unshifted reading). (3) The piece's output, not only the stored sample: every reader of x
+  at the step end then agrees, and the next piece starts from the corrected state.
+- Cost: `cm_on` is computed once per run, out of line (false without the split, and false
+  without a capacitor between two non-ground nodes, before any allocation); per step only a
+  branch on cut steps; a corrected piece is a mat-vec into preallocated vectors (no
+  zero-allocation test covers this path: none was added). Uncut steps and runs without an
+  eligible island are unchanged. Parameter sensitivities are not shifted.
+- Numbers (isl.py, dt 1 µs, max |v − dsed| over p, n): 3e-12 s piece 2.0 V → 1.460e-5 V;
+  1e-11 s 2.0 V → 1.460e-5 V; 5e-11 s 1.06 V → 1.460e-5 V — each equal to its split-off
+  run's error; the inductor variant stays 0.104 V (not corrected). Tests:
+  `test_a_diode_free_floating_island_keeps_its_stored_sample_after_a_short_piece` (strict),
+  `test_a_floating_island_common_mode_is_set_by_its_summed_kcl_after_a_short_piece`
+  (bound 2× the split-off error: the remaining error is the differential's integration
+  error; a miss measures 3.6e4–6.8e4× the bound),
+  `test_a_floating_island_common_mode_jumps_with_a_source_inside_it`,
+  `test_an_island_an_inductor_touches_is_not_shifted` (the four inductor / winding circuits:
+  bit-identical to the probe-disabled run, which 028303ff fails; the round-off-decided
+  uncorrected error's size is not asserted).
+  Second review (fresh context, tip 75e21669), measured: a current injected into a node row
+  is not in the resistors' sum, so the shift removed the common mode it sets — 10 µA into p
+  through a `b_extra_fn` read v(p) = 50 V for 55 V at every cut step, a 0.5 µs piece
+  included. Read from the code, not run: a loss port's heat into a thermal island (a Foster
+  stage to a source-held ambient), and a resistor a hook changes mid-run
+  (`refactor_parametric`) against the inverse computed at setup. Now `cm_on` is false with a
+  `b_extra_fn` or any device losses, and `island_cm` returns without a shift once a crossing
+  resistor's conductance differs from its setup value. "Σ crossing currents = 0 in any
+  integrator" above holds only without such injections. Test:
+  `test_an_island_with_an_injected_current_is_not_shifted` (short and long piece). Known and
+  left: a voltage source INSIDE a corrected island keeps the lost solve's branch current (a
+  recorded current off by about g_hold·α, 2 µA on the test island; not measured); a branch
+  not registered in the device pool (raw C++ graphs) counts as a tie; no C++ zero-allocation
+  test reaches this path; the stale-resistor return has no test.
+
+## A lone turn-on on a floating island (2026-12-02, fix/core-island-lone-flipper)
+
+- **Diagnosis** (floating 325 V / 50 Hz bridge, 470 µF ‖ 1 kΩ, `pwl` + restart + split,
+  `mode_selection='auto'`, dt 1.25e-7; instrumented `locate_islands`). On 3812daf1 the two
+  D1 / D3 turn-on steps (a = 0.024366875 and 0.044366875 s) are bit-identical: the first
+  solve decides D1 ON alone (bits 1000), so the island grouping (≥ 2 flippers) does not
+  apply; D1's own OFF voltage reads −9.77e-4 V at x_prev and +7.07e-4 V on a trial solve at
+  t → a (the trials carry a 3.37 mV common-mode offset, vD1 − vD3 = v_a + v_b − v_p, which
+  the step-end solves do not: it is the round-off of the island's common mode, ~eps·325 V
+  through Rs = 1 mΩ against g_off); Illinois ran 8 trials and collapsed onto a (t_new = a), so
+  the pair turned on a step late (−1.4629e-8 C per window against −7.40e-10 C for D2 / D4).
+  The pair's sum (crossing signals of D1 + D3 = v_ab − v_p) read on the same trials is
+  −1.955e-3 V at a, −1.102e-3 V at 0.327 h, +6.51e-4 V at b: linear, root at 0.750 h, in the
+  mode the trials use, in both windows.
+- **Why the earlier attempt fixed one window only**: once window 243 moved, the trajectory into
+  443 differed at round-off and its first solve decided **D3** ON alone (bits 0010). D3's own
+  signal at the first solve is −1.359e-3 V, so it had no own crossing (`cross_scratch` = b +
+  h), `flips()` was false and the attempt (which started from a flipper with a crossing) never
+  ran; D1's own chord placed the event at 0.327 h and the step ended with D1 OFF at +0.65 mV.
+  Which diode the first solve picks is round-off: the fix must not depend on it.
+- **Why the attempt warned**: its cut's pre-event solve (stored as the left-limit row) carried
+  the trial's common-mode offset: vD1 = +1.6846e-3 V, vD3 = −1.6846e-3 V (sum 0), past the
+  post-run check's 1 mV band. Not a decision problem: the settle and the cut were right.
+- **Fix** (`locate_islands`, `lone_island_kcl`): a decided OFF→ON diode alone on its floating
+  island (no other decided flip there; with or without its own crossing) is located on its sum
+  with an OFF, undecided partner on the same island whose forward current re-enters it, the
+  partner whose summed chord crosses earliest (q(x_prev) < 0 < q(x_first)); the partner keeps
+  its decided bit (the next piece turned it ON in every window measured). At the cut, when that
+  diode flips there, its island's common mode is set by one exact step of the OFF diodes'
+  leakage KCL (α = −Σ±g_off·v / Σ g_off; the OFF laws are linear and no branch inside the island
+  sees a uniform shift): the cut row then reads vD1 = 0, vD3 = −4.7e-15 V. Without that step
+  (measured) the test warns at both windows.
+- **Numbers** (residual per 0.1 ms window, D1 / D3 windows 243 / 443 against D2 / D4 143 / 343):
+  dt 2.5e-7: −5.3847e-9 everywhere, before and after (the base already located it there);
+  dt 1.25e-7: −1.4629e-8 / −1.4629e-8 → −7.4015e-10 / −7.4015e-10 (D2 / D4 −7.4014e-10);
+  dt 6.25e-8: −6.9264e-9 / −6.9264e-9 → −1.0110e-10 / −1.0110e-10 (D2 / D4 −1.0110e-10). The cut
+  lands at a + 0.7500 h in both windows, as the D2 / D4 one. No post-run warning.
+- **Scope**: the code runs inside `split_step` only (the split), and only when the decided mode
+  turns on a diode on a floating island (a node set with no path to ground but through OFF
+  diodes): a circuit without such an island never sets `lone_j`, and the correction runs only
+  at a cut where that diode flips. Test:
+  `test_split_locates_a_lone_turn_on_on_a_floating_bridge_on_the_pair_sum` (dt 1.25e-7 and
+  6.25e-8, bound derived from the locator's band; fails on 3812daf1). (A first version of this
+  entry said "an island with two lone turn-ons keeps the last one's correction": impossible, two
+  decided turn-ons on one island make neither lone; the real gap was two ISLANDS, below.) A
+  non-diode coupling into the island (a controlled source sensing it) is not checked by the KCL
+  step.
+- **Review of bde430e0: two floating bridges on one bus regressed; scoped to one island.**
+  Two bridges (BR, BS) on the 470 µF ‖ 1 kΩ bus, BS's source OFS·dt later, dt 1.25e-7.
+  Diagnosis (instrumented, D1 / D3 windows; diodes 0-3 BR, 4-7 BS): at OFS 0.3 the split step
+  decides BR's D3 alone (bits 00100000), the pair sum locates it at 0.7629 h (D2 / D4 window:
+  the same at 0.7629 h); BS's pair crosses 0.3 h later, in the NEXT step, inside the restart
+  window the cut opened, where `restart_cut_at` locates stage 1's lone BS D1 (s1 = 10101000) on
+  its own round-off voltage: no crossing, `cut = nan`, the pair ends late and BS__D1 is stored
+  OFF 12 mV forward. In the D2 / D4 window the same locator found BS D2 alone at 0.057 h (that
+  pair's own voltages carry no offset). OFS 2.0: BR located at 0.8134 h, BS's turn-on two steps
+  later is again a `restart_cut_at` lone turn-on (stage 2 decides BS D3 alone, `cut = nan` on
+  two successive steps; 9.9 mV forward). So the reviewer's E, not A / B / C: each split step had
+  one lone island, the partner was the right one, no "others" re-test ran. On the base the
+  first bridge's cut sat at the step start, which moved the second bridge's turn-on out of a
+  restart sub-step. Locating E needs the island structure, the pair sum and the KCL step inside
+  `restart_cut_at` (stage-1 / stage-2 / from_start brackets): estimated well over 100 lines, so
+  not done. Scope instead: the lone path acts only when the run has exactly ONE floating
+  diode island with every diode OFF (counted once per run), and never with a `b_extra_fn` or
+  device losses (the KCL step does not see an injected current: review finding D). Also, cheap
+  and needed regardless: a partner must have exactly one end on the island and neither diode
+  may be gated (a gated device's OFF signal is a sentinel, finding C); the "others" re-test of
+  a lone diode that is not the earliest crosser uses its pair sum (finding B). Finding A is
+  moot under the scope (one island: one lone diode at most).
+- Two-bridge table (residual in C per D1 / D3 window; reference = D2 / D4 window; held = post-run
+  warnings): OFS 0: base +9.44e-9 (ref −2.65e-9), held 1; OFS 0.3: +3.38e-9 (ref −3.47e-9),
+  held 1; OFS 0.6: −4.79e-8 (ref −2.70e-9), held 2; OFS 2.0: −1.70e-8 (ref −2.93e-9), held 1.
+  bde430e0: −1.33e-9 / +1.62e-8 / −3.53e-8 / −6.75e-9, held 1 / 2 / 2 / 2. Scoped tip: the base
+  at all four offsets, bit for bit (sha of times + states equal). None reaches its reference:
+  the two-bridge case stays as before the fix (`docs/known-limitations.md`). The single bridge is
+  unchanged by the scoping (−7.40e-10 / −1.01e-10 C at dt 1.25e-7 / 6.25e-8, as bde430e0).
+  Test: `test_the_lone_turn_on_pair_sum_is_scoped_to_one_floating_island_and_no_injection`
+  (two bridges at OFS 0.3 / 2.0 bit-identical to the zero-`b_extra_fn` run, no BS__D1 warning at
+  0.3 — largest OFF forward 7.5e-8 V against the 1 mV check, 12 mV on bde430e0; a zero
+  `b_extra_fn` on the single bridge leaves the late turn-on). It fails on bde430e0.
+  Third review (fresh context, code reading, tip 9b807967): (1) the lone test accepted a
+  diode with BOTH ends inside the island (a clamp across a series element on the AC side):
+  it would be located at a pair-sum instant that is not its crossing — now the lone diode
+  must have exactly one end on the island. (2) Known and left: a lone turn-on in a restart
+  window opened by a gate edge or a source jump, and in the pieces after a gate edge, goes
+  through `restart_cut_at` (own signal, no pair sum, no KCL step) as before — about 5–8 % of
+  the steps of a 100 kHz stage at dt 1.25e-7; known-limitations says so. (3) An OFF
+  branch-form diode's current unknown is not shifted with the island (off by g_off·α, about
+  1e-12 A). (4) Scope is wider than "a floating bridge": with every gated device counted
+  OFF, an H-bridge whose load sits between its two midpoints is one floating island, so the
+  path can act on its antiparallel diodes (the sum is the loop voltage; untested); it also
+  acts under every `mode_selection`, not only 'auto'. (5) The two-bridge test asserts
+  bit-identity with a zero `b_extra_fn` only; a no-warning assertion on that pre-fix path was
+  dropped (its lone location is decided at round-off).
+
+## A lone turn-on inside a restart window; several floating islands (2026-12-02, fix/core-restart-window-lone-turn-on)
+
+- **Diagnosis** (instrumented `restart_cut_at`, scope gate lifted in a scratch build; two
+  bridges BR (diodes 0-3) and BS (4-7) on 470 µF ‖ 1 kΩ, dt 1.25e-7, D1 / D3 window 243).
+  OFS 0.3: BR's turn-on is located by the split step; BS's falls in the next step, a restart
+  step, where the call is `from_start` with stage 1's bits deciding BS D1 alone (post
+  10101000) and stage 2's adding D3 (also 10101010). So it is NOT a lone turn-on there: two
+  decided turn-ons on one island, which `restart_cut_at` located each on its own voltage. Those
+  carry the island's common-mode round-off: at the step start D1 = D3 = −7.25e-5 V, at the
+  SDIRK trial ends D1 +1.357e-2 / D3 −1.128e-2 V, on the trials (f = 0.05, 0.0025, …)
+  D1 ≈ +1.24e-2, D3 ≈ −1.24e-2 V. D1's own chord crossed at 0.0053 h and Illinois collapsed
+  onto the step start (t_new = t_from); the second call (stage 2 alone, D3) had D3 already
+  positive at stage 1: `nan`. The pair's sum on the same states: −1.45e-4 V at the start,
+  −1.8e-5 V at 0.05 h, +2.30e-3 V at h: root ≈ 0.057 h, where the D2 / D4 window's cut lands
+  (0.056980 h, both diodes crossing on their own voltages, no offset there). OFS 2.0: BS's
+  turn-on two steps later is a true lone one in a restart step (stage 2 decides D3 alone, its
+  own signal has no crossing: `cut = nan`); its pair sum crosses at 0.9355 h, where the D2 / D4
+  window's cut lands (0.935546 h). With the lone path in `restart_cut_at` alone, OFS 0 / 0.6 /
+  2.0 reached their references but BS__D1 still warned (9.9 mV at OFS 2.0): the stored row was
+  the left limit of BR's split cut, where BS's island (all OFF) read D1 +9.9 mV / D3 −15 mV —
+  BR's KCL step corrected only BR's island.
+- **Fix** (`run_transient.hpp`, about 90 net new lines; the lone search moved unchanged into a
+  shared `lone_pair`, islands into `build_islands`). (1) `restart_cut_at` (the restart
+  window's and the post-edge pieces' locator), split only: a lone turn-on is located by
+  `lone_pair` on the stage brackets (x_a at t1, the trial at h); two or more turn-ons decided
+  on one floating island by the two stages (all turn-ons, ungated, one end each on the island)
+  share one signal, their sum (`locate_islands`' grouping without its own-crossing condition).
+  (2) `lone_island_kcl` applies the OFF-diode leakage KCL step to EVERY floating island of the
+  pre-side bits (on one island: the same operations as before, bit for bit), at the split
+  step's cut and now also at a restart cut, after piece 1 and before its commit, when a
+  located lone / grouped turn-on flips there (`lone_cut`).
+- **Scope decision: lifted** to any number of floating islands (still none with a
+  `b_extra_fn` or device losses, gated diodes, or a diode not with exactly one end on the
+  island). Two-bridge table (D1 / D3 window, its D2 / D4 mirror = reference; held = post-run
+  warnings): OFS 0: base +9.438e-9 → tip −1.328e-9 / −1.332e-9 (ref −1.332e-9), held 1 → 1;
+  OFS 0.3: +3.383e-9 → −3.465e-9 (ref −3.465e-9), 1 → 1; OFS 0.6: −4.788e-8 → −2.704e-9 (ref
+  −2.704e-9), 2 → 1 (BS__D1 1.5 mV gone); OFS 2.0: −1.695e-8 → −2.928e-9 (ref −2.928e-9),
+  1 → 1. The remaining warning is BR__D1's at the start-up (and at its turn-off near 45 ms at
+  0.6 / 2.0), the same text on base and tip. Over all 600 windows of each run no window's
+  |residual| grew by more than 1e-12 C except 243 / 443 at OFS 0.3, whose magnitude goes
+  3.383e-9 → 3.465e-9: the base's value had the wrong sign (error against the mirror 6.85e-9
+  C), the tip's equals the mirror (error 1.0e-13 C). That is the one reading of "no worse"
+  that does not hold literally; lifted on the error against the reference.
+- **Limitation (2) repro**: one bridge plus a 100 kHz pulse source into 10 Ω (own loop to
+  ground), an edge d·dt before every turn-on (phase-locked: 10 ms = 1000 periods, so all 5
+  turn-ons of the 60 ms run are inside a window). Base, D1 / D3 window: d = 0.3 / 0.6 / 1.3 /
+  2.3 → −1.461e-8 C (mirror −7.0e-10 … −7.3e-10); d = 3.3 (outside the 3-step window) and
+  d = 20 → equal to the mirror. Tip: every d equal to the mirror (|diff| ≤ 6e-15 C); at
+  dt 6.25e-8: −6.913e-9 → −8.79e-11 C. In those windows the D2 / D4 turn-on also went through
+  the new path (lone D2 or D4 decided alone); its residual moved by ≤ 1e-15 C.
+- Tests (`test_mode_pwl.py`, bound: `_mirror_windows`, the existing derivation, times the
+  cuts per window): the restart-window case at dt 1.25e-7 / 6.25e-8 and d 0.3 / 1.3 (ratio to
+  bound ≤ 1.3e-3; base 1.3e3), with a check that each turn-on lies within 3 steps after an
+  edge; two bridges at OFS 0.3 / 0.6 / 2.0 (ratio ≤ 5e-3; base 298 to 1950) and no warning
+  naming BS. OFS 0 is not tested: two identical bridges, which one takes the start-up warning
+  is a round-off tie (BS__D1 at OFS 1e-6), and one window there reads 4e-12 C (ratio 0.18).
+- Review (fresh context, measured base vs tip): claims (a)-(g) not refuted (bit-identical
+  without the split / restart / a floating island, single bridge bit-identical, zero
+  `b_extra_fn` gives the base's bytes, KCL before the commit, bounds derived). Fixed: the OFS 0
+  test case (round-off tie, above) and three wording slips. Left, documented: `restart_cut_at`
+  does not join two floating islands through a flipping diode as `locate_islands` does (an
+  isolated bridge whose output side also floats; untested); the restart cut's KCL step uses the
+  pre-side bits, so a diode piece 1 itself turned on counts as OFF (as the split step's). The old scope test is restated as
+  `test_the_lone_turn_on_pair_sum_is_refused_with_an_injection` (a zero `b_extra_fn` changes
+  both the one- and the two-bridge run; its "two bridges bit-identical to a zero injection"
+  assertion was the scope this change lifts).

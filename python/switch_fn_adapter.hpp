@@ -147,6 +147,8 @@ inline pybind11::dict trbdf2_stats_dict(const pulsim::solver::TrBdf2Stats& st) {
     d["h_post_event_min"] = st.h_post_event_min;
     d["n_probe_newton_retries"] = st.n_probe_newton_retries;
     d["n_newton_start_retries"] = st.n_newton_start_retries;
+    d["n_probe_refine_applied"] = st.n_probe_refine_applied;
+    d["n_probe_refine_rejected"] = st.n_probe_refine_rejected;
     d["n_sdirk_steps"] = st.n_sdirk_steps;
     d["n_reinit_steps"] = st.n_reinit_steps;
     d["n_filtered_estimates"] = st.n_filtered_estimates;

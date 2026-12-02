@@ -761,3 +761,81 @@ schedules; a separate recording would restate them (same reason as 0.2, entry 19
 - **Cost**: the schedules with an oracle never reach the sampler (`locate_` is out of line, behind the
   oracle test); a control graph's gates moved from the Python `next_edge_after` to the shared
   C++ adapter (1.2), same values.
+
+## 22. Graph ticks on pwl from the queue: the parked attempt and the design that follows (4.2 / 4.3, 2026-12-01)
+
+- **Parked** (`origin/wip/core-pwl-queue-ticks-4.2`, 5a8a9a59; hand-off
+  `p5-machines/.scratch/pq2/HANDOFF.md`): every pwl graph rate group a queue source under
+  `control_tick='label'` (`TickPlan::marks_from`, the chain's rearm keeps marks, counts from the
+  kernel). Reviewer refuted "behaviour-preserving": (1) such runs leave the `Simulation` route
+  (`_via_sim` needs `not _plan._queue_groups`), so closed-loop pwl runs refuse
+  `record_currents=[...]` and `Recorder(event_rows=True)`; (2) +0.64 … +1.00 % instructions per
+  step on a closed-loop buck; (3) `set_queue_driven(True)` outlives the run (0 ticks instead of 4
+  when the graph is then given to `run_transient`); (4) a reused loop after a forward gap ticks 10
+  times instead of 20 with its own index 10 behind; (5) pwl snapshots carry one origin per graph
+  group (order risk on a pwl → trbdf2 resume). Kept from it: the order split (`marks_from`:
+  graph groups before `before`; without it the loop's tick at a shared instant ran one call late)
+  and its oracle (`pq2/plug/simrec.py`: 617 `simulate()` calls digest-compared).
+- **Design** (design D11; tasks 4.2.1–4.2.7): a C++ `Simulation::add_graph_tick` carries the
+  group's grid (origin, k0, closed end, catch-up) so the runs stay on the `Simulation` route (the
+  runs that never use the object, `sweep()` replays among them, keep the list hand-off to
+  `run_transient`); the group's tick callable marks it with the queue's `TickInfo` and the graph's
+  observer runs every marked group in one pass, as now (a pass per tick was rejected in review: it
+  splits a shared instant into two passes and reorders the C graph and `'state'` graphs ahead of
+  the Python ticks); the cost answer is a cheaper queue pass (no per-call allocation, early return)
+  and, if measured, the plain driver for graph-only plans; a per-run RAII guard in each kernel
+  entry point owns the queue-driven flag; `Rate::catch_up` reproduces today's one-per-call
+  catch-up after a forward gap, with the graph's index taken from the queue; snapshot entries keep
+  today's set per plan, written in the plan's canonical order by a per-registration slot index,
+  and `Simulation::run`'s resume test counts only the sources that carry entries.
+  Not decided here: whether the catch-up itself should go (a number change for the owner).
+- **Measure first** (4.2.1): how the parked +0.64…1.00 % splits between the segmented driver,
+  the per-call queue scan and the graph observer's own per-call work; the design's choice between
+  the plain and the segmented driver for graph-only plans follows that number.
+- **Review** (fresh context, 2026-12-01): confirmed every code reference checked and the
+  catch-up mechanism against `EventQueue::start` / `take_due`; refuted the first draft's "the tick
+  runs the group's pass" (splits a shared instant, loses the observer's bookkeeping, reorders the
+  C graph and `'state'` graphs), its silence on the runs that never use `Simulation` (`sweep()`
+  replays), the resume size test of `Simulation::run`, and "no reader uses the `'state'` group
+  entries" (trbdf2 reads them by length). All four are answered in D11 as it stands.
+- **Implemented** (2026-12-02, `feat/core-pwl-queue-ticks-d11` on `feat/core-integration-9`
+  5c9b08be). Measured, LTO both sides, 7 interleaved rounds, control copy spread <= 0.15 %:
+  - 4.2.1 split. (a) The base with a dummy Python tick (period 1 s: the segmented driver,
+    `take_due` and the observer wrapper, the graph still ticking itself): +1.81 / +1.59 /
+    +1.14 % per step (`cl_off` / `cl_rule` / `cl_split`). (b) The parked tip against its own
+    base caaf69a9: +1.03 / +0.98 / +0.63 % (the design's numbers). The graph observer's
+    per-call `tau` vector was the larger item the other way: with it a member scratch, the plain
+    driver for graph-only plans and the queue read at every observer call, this branch reads
+    −6.99 / −6.77 / −6.08 % against 5c9b08be. Choice: graph-only plans (`marks_from == 0`) keep
+    the plain driver; a plan with a Python tick keeps the segmented one.
+  - Identity: 619 `simulate()` calls of the 44 tick / closed-loop / control-graph / resume test
+    files (`pq2/plug/simrec.py`, the base's own test files against both packages)
+    digest-identical (one call needed the base test's leaked-flag assertion removed to be
+    reached).
+  - Readings of the design where it was silent or contradicted itself, each taken to keep
+    today's results: (1) the lone user chain under `'label'` with no other controller keeps the
+    chain entry point and registers no group (4.2.7's non-goal); (2) 4.2.6's "the `'state'`
+    snapshot's group entries removed" contradicts D11 5.(i) (the set stays): the set stays, and
+    the order is the canonical one; (3) on a resume the fixed engine reads only the Python
+    sources' entries (by slot), a graph group's grid comes from the graph, as before; (4)
+    `catch_up` is set for every continued graph under `'label'` (`ControlPlan`'s `cont`; the
+    graph caught up when it ticked itself), never under `'state'` (its groups were queue sources
+    before, which drop the overdue instants) and never for a Python source. Under `'state'` the
+    graph's index now follows the queue's, so after a forward gap `control_tick_jitter_max`
+    reads the ticks' own lateness (0) instead of the gap (5T in the review's probe; ticks,
+    counts and states identical).
+  - Found, not fixed: a `'state'` group's snapshot entry is its queue origin `t0 + offset + dt`
+    (the state-time lag), and trbdf2 schedules the group there after a pwl → trbdf2 resume:
+    the graphs tick one fixed step late (24.05T, 25.05T, ... for a resume at 24T, before and
+    after this change; the Python sources now tick on their grid, 24T, 26T, where they read the
+    loop's lagged entry before). Writing the unlagged origin would change every `'state'`
+    snapshot's values: an owner decision, xfail in `test_control_graph_pwl_queue.py`,
+    `docs/known-limitations.md`.
+- **Review of the implementation** (fresh context, 2026-12-02) and its fixes: (1) `catch_up` was
+  also set for `'state'` continuations (15 ticks instead of the base's 10 after a forward gap):
+  now `'label'` only; (2) `Simulation.run_until` continuations re-applied the first call's `k0` /
+  `catch_up` / NaN origin (21 to 41 ticks instead of 20 on a split run): a continuation now takes
+  the graph's own next index on the first call's grid; (3) a `Rate` shorter than `dt` beside
+  another controller under `'label'` is refused before the run (`ControlGraphBuildError`), where
+  the run raised `SimulationAborted` before: CHANGELOG BREAKING. Not built: the observer's early
+  return when nothing is marked (design D11 2.); the member scratch alone measured below the base.

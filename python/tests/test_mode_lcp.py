@@ -403,28 +403,16 @@ def test_pwl_lcp_keeps_a_located_crossing_and_converges_on_branch_bridges(n):
     at 10 ms was 1.35 V (dt 1e-7) / 3.06 V (5e-8) off with five bridges, 0.23 V
     (1e-7) / 2.6 V mid-run (2.5e-8) with ten, not converging. Now the start mode
     stands where the selection only reverts located flips inside their band.
-    Against the exact engine on its own samples: measured 3.4e-7 / 3.2e-7 / 3.1e-7 V
+    Against the exact engine on its own samples (the tests now compare on a 1e-5 s grid, see
+    _EVERY): measured 3.4e-7 / 3.2e-7 / 3.1e-7 V
     (one bridge: the floor), 2.1e-6 / 5.5e-7 / 1.6e-7 (five) and 4.8e-6 / 1.2e-6 /
     2.5e-7 (ten) at dt = 1e-7 / 5e-8 / 2.5e-8: second order (log2 ratios 1.8..2.2).
     Bound 1e-4 V (20x the largest, 4 decades below the defect); with several bridges
     the error must fall at least first order from 1e-7 to 2.5e-8 (a factor 4; the
     measured factors are 14 and 19, the defect's rose)."""
-    t_end = 0.01
-
-    def bus(r):
-        return np.asarray(r.v("p")) - np.asarray(r.v("n"))
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        ex = p.simulate(_paralleled_bank(n, "branch"), t_end=t_end, engine="dsed",
-                        mode_selection="auto")
-        te, ve = np.asarray(ex.times), bus(ex)
-        keep = te > 1e-4
-        err = []
-        for dt in (1e-7, 5e-8, 2.5e-8):
-            r = p.simulate(_paralleled_bank(n, "branch"), t_end=t_end, engine="pwl", dt=dt,
-                           mode_selection="auto", discontinuity_restart=True,
-                           enable_substep_state_correction=True)
-            err.append(float(np.abs(np.interp(te, r.times, bus(r)) - ve)[keep].max()))
+    make = lambda: _paralleled_bank(n, "branch")  # noqa: E731
+    exact = _exact_bus(make, 0.01)
+    err = [_bus_error(make, 0.01, dt, exact=exact) for dt in (1e-7, 5e-8, 2.5e-8)]
     assert max(err) <= 1e-4, err
     if n > 1:
         assert err[2] <= err[0] / 4, err
@@ -441,18 +429,166 @@ def test_pwl_lcp_holds_a_located_turn_on_until_its_leftover_leaves_the_band(phas
     The site at the interval's end, when it keeps, now extends it once by a grid step.
     Measured after: 1.55e-7 V each.
     Bound 1e-4 V, the test above's (a defect reads 3e3 times that)."""
-    def bus(r):
-        return np.asarray(r.v("p")) - np.asarray(r.v("n"))
+    err = _bus_error(lambda: _paralleled_bank(5, "branch", phase), 0.01, 2.5e-8)
+    assert err <= 1e-4, err
+
+
+@pytest.mark.parametrize(("n", "k"), [(5, 1), (5, 8), (10, 2), (10, 3)])
+def test_pwl_split_takes_a_crossing_too_near_a_step_end_at_that_end(n, k):
+    """The keeps test's bridges with every source shifted by k*3.7e-9 rad (a round-off-sized
+    change of the trajectory). A diode crossing located 7e-14..1.3e-12 s before a step end
+    left a second piece whose backward-Euler stage (gamma*h) stamped C/(gamma*h) = 5.8e-6 S
+    of round-off onto the 2 mF bus's two nodes, above the 1e-6 S that holds their common
+    mode: the start solve moved the bus 3.4e5 V, every OFF diode turned on and the bus lost
+    charge. Before: n = 5, k = 1 / 8 read 0.30 / 0.15 V at dt 5e-8; n = 10, k = 2 read 0.31 V
+    (5e-8) and 1.97e32 V (2.5e-8), k = 3 0.86 V (5e-8). A crossing closer to an end than
+    100*eps*C/(gamma*g_hold) (g_hold = 1e-6 S, the bus's driving-point conductance to ground:
+    1.5e-10 s here) is now taken at that end, and the restart's sub-steps (63 pieces of
+    4.2e-14 s blew ten bridges up to 5e32 V at another shift) are no shorter. Measured after
+    on the 1e-5 s grid, dt 1e-7 / 5e-8 / 2.5e-8: 1.7e-6 / 3.9e-7 / 1.6e-7 (five), 3.4e-6 /
+    7.9e-7 / 1.4e-7 (ten, k = 2); on the exact engine's own samples over 40 shifts x 3 dt x both sizes no cell above
+    4.8e-6 (10 of 120 cells above 1e-4 before). Bound 1e-4 V, the keeps test's (a defect
+    reads 1e3 times that or more); second order shows as a factor ~10 from 1e-7 to 2.5e-8,
+    asserted at 4 (first order)."""
+    make = lambda: _paralleled_bank(n, "branch", k * 3.7e-9)  # noqa: E731
+    exact = _exact_bus(make, 0.01)
+    err = [_bus_error(make, 0.01, dt, exact=exact) for dt in (1e-7, 5e-8, 2.5e-8)]
+    assert max(err) <= 1e-4, err
+    assert err[2] <= err[0] / 4, err
+
+
+# Both engines are compared on a 1e-5 s output grid: the exact engine's dt_out rows (its
+# steps unchanged) against every (1e-5/dt)-th pwl row (store_every keeps those rows
+# bit-equal). Keeping every pwl row cost one result 2.7x its states array (ten bridges at
+# dt 2.5e-8: 400001 x 182 states, 1.5 GB peak); the lost charge a defect leaves on the bus
+# shows at every later grid row.
+_EVERY = 1e-5
+
+
+def _bus(r):
+    return np.asarray(r.v("p")) - np.asarray(r.v("n"))
+
+
+def _exact_bus(make, t_end):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        ex = p.simulate(_paralleled_bank(5, "branch", phase), t_end=0.01, engine="dsed",
-                        mode_selection="auto")
-        r = p.simulate(_paralleled_bank(5, "branch", phase), t_end=0.01, engine="pwl", dt=2.5e-8,
-                       mode_selection="auto", discontinuity_restart=True,
-                       enable_substep_state_correction=True)
-    te = np.asarray(ex.times)
-    err = np.abs(np.interp(te, r.times, bus(r)) - bus(ex))[te > 1e-4].max()
+        ex = p.simulate(make(), t_end=t_end, engine="dsed", mode_selection="auto",
+                        dt_out=_EVERY)
+    return np.asarray(ex.times), _bus(ex)
+
+
+def _bus_error(make, t_end, dt, split=True, exact=None):
+    te, ve = exact if exact is not None else _exact_bus(make, t_end)
+    every = round(_EVERY / dt)
+    assert abs(every * dt - _EVERY) <= 1e-9 * _EVERY
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(make(), t_end=t_end, engine="pwl", dt=dt, mode_selection="auto",
+                       discontinuity_restart=True, enable_substep_state_correction=split,
+                       store_every=every)
+    tr, vr = np.asarray(r.times), _bus(r)
+    # the exact engine's grid rows (its event rows fall between them)
+    kk = np.rint(te / _EVERY).astype(int)
+    on = (np.abs(te - kk * _EVERY) <= 1e-6 * dt) & (kk < len(tr)) & (te > t_end * 0.01)
+    assert on.sum() >= 0.9 * t_end / _EVERY
+    assert np.abs(tr[kk[on]] - te[on]).max() <= 1e-6 * dt
+    return float(np.abs(vr[kk[on]] - ve[on]).max())
+
+
+def test_pwl_split_minimum_piece_holds_off_the_swept_grid():
+    """Ten bridges, shift 8.5 x 3.7e-9 rad, dt 4e-8 (a cell off the grid the length was first
+    swept on): with the length read from the total OFF leakage (2.5e-11 s) the restart's
+    sub-steps followed the OFF legs' 0.2 ps L*g_off mode with pieces whose common-mode pivot
+    was ~10 % round-off; the bus common mode swung ~90 V inside one step, two legs kept a
+    1.9 mA circulating current (L/R = 0.2 s) and the bus drifted: 5.15e-4 V (5.24e-4 V with
+    the holding-conductance length at a tenth of its ratio). Now the piece's pivot keeps 1 %
+    (kPieceR = 100: 1.5e-10 s): 4.9e-7 V on the 1e-5 s grid. Bound 1e-4 V, the keeps test's."""
+    err = _bus_error(lambda: _paralleled_bank(10, "branch", 8.5 * 3.7e-9), 0.01, 4e-8)
     assert err <= 1e-4, err
+
+
+def test_pwl_split_takes_a_source_edge_too_near_a_step_start_at_it():
+    """Five bridges plus an unrelated pulse source whose edge falls 3e-13 s after a grid point
+    (dt 4e-8): the split cut the step there, and the 3e-13 s piece stamped the floating 2 mF
+    bus past its round-off (the gate edge / source jump windows kept the old 4e-14 s snap):
+    0.706 V off the exact engine. The edge is now taken at the grid point (the piece length
+    floor applies to scheduled events too): 2.4e-7 V on the 1e-5 s grid. Bound 1e-4 V (a defect reads 7e3 times
+    that)."""
+    def make():
+        b = _paralleled_bank(5, "branch")
+        b.add_pulse_voltage_source("Vp", "q", "gnd", 0.0, 1.0, 5.8144e-3 + 3e-13, 1e-3)
+        b.add_resistor("Rq", "q", "gnd", 1e3)
+        return b
+    err = _bus_error(make, 0.01, 4e-8)
+    assert err <= 1e-4, err
+
+
+def test_pwl_split_stays_on_for_a_large_well_held_floating_bus():
+    """A single-phase bridge onto a floating 0.1 F bus with g_off = 1e-12: the length divided by
+    the total OFF leakage (4e-12 S) was 1.9e-5 s, above dt, and silently took every crossing at
+    a step end: 1.17e-3 V, the split-off reading. The bus is held by its 1 MOhm resistor, so the
+    length is 100*eps*C/(gamma*1e-6) = 7.7e-9 s: 8.0e-7 V on the 1e-5 s grid (split off 1.17e-3 V). Bound 1e-5 V,
+    100 times under the split-off reading."""
+    err = _bus_error(_held_rectifier, 0.04, 1e-6)
+    assert err <= 1e-5, err
+
+
+def _held_rectifier(rg=1e6):
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("Va", "a", "gnd", 0.0, 100.0, 50.0, 0.3)
+    b.add_inductor("L", "a", "x", 1e-3)
+    b.add_resistor("Rs", "gnd", "y", 1e-3)
+    for nm, an, ca in (("D1", "x", "p"), ("D2", "y", "p"), ("D3", "n", "x"), ("D4", "n", "y")):
+        b.add_diode(nm, an, ca, 1e3, 1e-12, 0.0, form="branch")
+    b.add_capacitor("C", "p", "n", 0.1)
+    b.add_resistor("R", "p", "n", 10.0)
+    b.add_resistor("Rg", "n", "gnd", rg)
+    return b
+
+
+def test_pwl_split_minimum_piece_is_reported_when_it_reaches_the_step():
+    """The same rectifier with its bus held by 1 GOhm: the minimum piece is 7.6e-6 s, 7.6 steps
+    of 1e-6 s, so every crossing is taken at a step end (the split-off reading, 1.17e-3 V; the
+    old 4e-14 s snap read 2e-6 V here: the floor is reckoned with every diode OFF and is
+    conservative). Not silent: res.counters['split_piece_min_dt'] states it (7.7e-3 with
+    1 MOhm; no warning: simulate's bytecode ratchet has no room for one)."""
+    def run(rg):
+        return p.simulate(_held_rectifier(rg), t_end=2e-3, engine="pwl", dt=1e-6,
+                          mode_selection="auto", discontinuity_restart=True,
+                          enable_substep_state_correction=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        held = run(1e6).counters["split_piece_min_dt"]
+        weak = run(1e9).counters["split_piece_min_dt"]
+    assert 1e-3 < held < 0.1, held
+    assert weak > 1, weak
+
+
+def test_pwl_split_minimum_piece_ignores_an_island_no_diode_touches():
+    """A 10 V pulse 0.3 us wide every 10 us charges 1 uF through a diode (each conduction is
+    shorter than the 1e-6 s step), next to an idle 10 mF capacitor held by 1 GOhm that no
+    diode touches. Counting that island set the minimum piece to 7.6e-7 s for the whole run:
+    every conduction was cut short and the output read 6.25 V against 7.34 V (2.13 V off,
+    review 2026-12-01). The common mode is algebraic, so its round-off in a piece only harms
+    an island whose diodes read it: the island now sets no minimum (counter 0) and the run
+    reads what it reads without the island (1.24e-4 V on the 1e-5 s grid). Bound: 2x that."""
+    def make(island):
+        b = p.CircuitBuilder()
+        b.add_pulse_voltage_source("Vp", "s", "gnd", 0.0, 10.0, 1.3e-6, 3e-7, 1e-5)
+        b.add_resistor("Rs", "s", "a", 10.0)
+        b.add_diode("D", "a", "p", 1e3, 1e-12, 0.0, form="branch")
+        b.add_capacitor("C1", "p", "gnd", 1e-6)
+        b.add_resistor("RL", "p", "gnd", 1e3)
+        b.add_resistor("Rn", "n", "gnd", 1.0)   # _bus reads p - n
+        if island:
+            b.add_capacitor("C2", "u", "w", 0.01)
+            b.add_resistor("R2", "u", "w", 1e3)
+            b.add_resistor("Rg2", "w", "gnd", 1e9)
+        return b
+    exact = _exact_bus(lambda: make(False), 1e-3)
+    plain = _bus_error(lambda: make(False), 1e-3, 1e-6, exact=exact)
+    err = _bus_error(lambda: make(True), 1e-3, 1e-6, exact=exact)
+    assert err <= 2 * plain, (err, plain)
 
 
 @pytest.mark.parametrize("cap", [64, 1])
@@ -536,3 +672,148 @@ def test_dsed_lcp_runs_the_gauge_release():
                        mode_selection="lcp")
     ms = r.diagnostics["mode_selection"]
     assert ms["gauge_released"] == 0 and ms["leak_pins"] > 0 and ms["errors"] == 0
+
+
+def _floating_island(off, variant="plain", probe=False):
+    """2 mF between p and n charged to 100 V, held to ground by 1 MOhm per node, no diode
+    on it; a pulse edge `off` s before the step end at 2 us elsewhere (into an RC). "L": a
+    1 mH inductor from p through 1 kOhm back to n (its current crosses the island's edge).
+    probe: a 0 A current source p -> n, which stamps no matrix entry and makes the island
+    ineligible for the common-mode correction (the uncorrected run, bit for bit)."""
+    b = p.CircuitBuilder()
+    b.add_capacitor("Ci", "p", "n", 2e-3, 100.0)
+    b.add_resistor("Rp", "p", "gnd", 1e6)
+    b.add_resistor("Rn", "n", "gnd", 1e6)
+    if variant == "L":
+        b.add_inductor("Li", "p", "q", 1e-3)
+        b.add_resistor("Rq", "q", "n", 1e3)
+    b.add_pulse_voltage_source("Vp", "u", "gnd", 0.0, 10.0, t_start=2e-6 - off, pulse_width=1.0)
+    b.add_resistor("Ru", "u", "w", 10.0)
+    b.add_capacitor("Cw", "w", "gnd", 1e-7)
+    if probe:
+        b.add_current_source("I0", "p", "n", 0.0)
+    return b
+
+
+def _island_errors(off, variant):
+    """max |v - exact| over p and n, rows after t = 0, split off and on (exact: dsed)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex = p.simulate(_floating_island(off, variant), t_end=4e-6, engine="dsed")
+        out = []
+        for split in (False, True):
+            r = p.simulate(_floating_island(off, variant), t_end=4e-6, dt=1e-6, engine="pwl",
+                           discontinuity_restart=True, enable_substep_state_correction=split)
+            t = np.asarray(r.times)
+            out.append(max(np.max(np.abs(np.asarray(r.v(n)) - np.interp(t, ex.times, ex.v(n)))[1:])
+                           for n in ("p", "n")))
+    return out
+
+
+def test_a_diode_free_floating_island_keeps_its_stored_sample_after_a_short_piece():
+    """The split cuts the step 3 ps before its end: the trailing piece's backward-Euler stage
+    stamps C/(gamma*h) with a round-off of eps*C/(gamma*h*g_hold) = 0.25 of the island's 2e-6 S
+    hold, and the sample stored at 2 us read v(p) = 52.0 V for 50.0 V. After each piece of a
+    cut step the islands' summed KCL (Rp, Rn: no capacitor term) sets their common mode
+    again: the run reads what the split-off run reads (1.46e-5 V, the step's own error)."""
+    off, on = _island_errors(3e-12, "plain")
+    # bound 1e-5 of the 100 V span: 1e-3 V (a miss: 2.0 V)
+    assert on <= 1e-3, (on, off)
+
+
+@pytest.mark.parametrize("off_t", [1e-11, 5e-11])
+def test_a_floating_island_common_mode_is_set_by_its_summed_kcl_after_a_short_piece(off_t):
+    """The measured short pieces (before the fix: 2.0 V at 1e-11 s, 1.06 V at 5e-11 s). Bound,
+    derived: the fix leaves the common mode solving an equation of conductance-sized terms
+    (round-off ~eps*100 V), so what is left is the differential's integration error, the
+    split-off run's (1.46e-5 V; the 1e-11..5e-11 s piece adds O(h) of it); 2x that (two
+    resolutions, AGENT_RULES). A miss measures 3.6e4-6.8e4 x the bound."""
+    off, on = _island_errors(off_t, "plain")
+    assert on <= 2 * off, (on, off)
+
+
+def _winding_island(k, L2, probe):
+    """The 3 ps test island plus a winding L2 from p to ground, coupled (k) to a winding L1
+    shorted by a 0 V source (exact v(p) at 2 us: ~0)."""
+    b = _floating_island(3e-12, probe=probe)
+    b.add_inductor("L2", "p", "gnd", L2)
+    b.add_inductor("L1", "a", "gnd", L2)
+    b.add_voltage_source("Va", "a", "gnd", 0.0)
+    if k > 0:
+        b.add_inductor_coupling("L1", "L2", k)
+    return b
+
+
+@pytest.mark.parametrize("case", ["L", ("w", 0.0, 1e-6), ("w", 0.999, 1e-6), ("w", 0.999, 1e-3)])
+def test_an_island_an_inductor_touches_is_not_shifted(case):
+    """Review of 028303ff: shifting an island's nodes leaves an inductor's current, which
+    carries the stage's error, and a coupled winding's mutual term is not in the shift, so
+    the correction made these worse (v(p) at 2 us, uncorrected -> 028303ff: L 0.104 V ->
+    4.2e-5 V, but k = 0 / 1 uH -0.723 -> +0.979 V, k = 0.999 / 1 uH -8.6e-3 -> -3.49 V,
+    k = 0.999 / 1 mH -2.40 -> +1.79 V). An inductor or winding on the island now disables
+    it: the run equals, bit for bit, the same circuit with a 0 A probe source that makes the
+    island ineligible (028303ff differs there). The uncorrected error itself is decided at
+    round-off (the common mode lost at assembly), so its size is not asserted."""
+    def build(probe):
+        return _floating_island(3e-12, "L", probe) if case == "L" else _winding_island(case[1], case[2], probe)
+    rows = []
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for probe in (False, True):
+            r = p.simulate(build(probe), t_end=4e-6, dt=1e-6, engine="pwl", discontinuity_restart=True,
+                           enable_substep_state_correction=True)
+            rows.append((np.asarray(r.times), np.asarray(r.v("p")), np.asarray(r.v("n"))))
+    assert all(np.array_equal(a, b) for a, b in zip(rows[0], rows[1]))
+
+
+@pytest.mark.parametrize("off", [3e-12, 0.5e-6], ids=["short", "long"])
+def test_an_island_with_an_injected_current_is_not_shifted(off):
+    """Second review: a current a `b_extra_fn` injects into an island node is not in the
+    resistors' sum, so the correction removed the common mode it sets: 10 uA into p (1 MOhm
+    per node: v(p) + v(n) = 10 V) read v(p) = 50 V for 55 V on every cut step, long pieces
+    included. A run with a `b_extra_fn` is not corrected: on the long piece (nothing lost)
+    the split run's sample equals the split-off run's to the integration error; on the 3 ps
+    piece it keeps the uncorrected, round-off-decided sample (size not asserted), and the
+    next sample is right again."""
+    rows = []
+    for split in (False, True):
+        b = _floating_island(off)
+        n, kp = b.pool.state_size(b.graph), b.node_id_of("p")
+
+        def bx(_t, n=n, kp=kp):
+            o = [0.0] * n
+            o[kp] = -1e-5
+            return o
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, t_end=4e-6, dt=1e-6, engine="pwl", discontinuity_restart=True,
+                           enable_substep_state_correction=split, b_extra_fn=bx)
+        rows.append(np.asarray(r.v("p")) + np.asarray(r.v("n")))
+    k = 2 if off > 1e-9 else 3   # the cut step's sample (long piece); the one after (short)
+    assert abs(rows[1][k] - 10.0) <= 1e-3, rows[1]   # the defect read 0.0
+    assert abs(rows[1][k] - rows[0][k]) <= 1e-3
+
+
+def test_a_floating_island_common_mode_jumps_with_a_source_inside_it():
+    """The common mode is algebraic, so it may legitimately jump inside a piece: a 10 V edge of
+    a source INSIDE the island (in series with the 2 mF), 3 ps before the step end, held by
+    1 MOhm (p) and 3 MOhm (n). KCL: v(p) = (v_C + 10)/4 = 27.5 V after the edge (25 V before);
+    the fix solves the summed KCL at the piece's end, it does not hold the start's common
+    mode. Bound: 2x the split-off row's error at 2 us (2.9e-5 V, the inconsistent 100 V start)."""
+    def build():
+        b = p.CircuitBuilder()
+        b.add_capacitor("Ci", "p", "m", 2e-3, 100.0)
+        b.add_pulse_voltage_source("Vf", "m", "n", 0.0, 10.0, t_start=2e-6 - 3e-12, pulse_width=1.0)
+        b.add_resistor("Rp", "p", "gnd", 1e6)
+        b.add_resistor("Rn", "n", "gnd", 3e6)
+        return b
+    err = []
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for split in (False, True):
+            r = p.simulate(build(), t_end=4e-6, dt=1e-6, engine="pwl", discontinuity_restart=True,
+                           enable_substep_state_correction=split)
+            k = int(np.argmin(np.abs(np.asarray(r.times) - 2e-6)))
+            vc = 100.0 * np.exp(-2e-6 / (2e-3 * 4e6))
+            err.append(abs(r.v("p")[k] - (vc + 10.0) / 4.0))
+    assert err[1] <= 2 * err[0], err

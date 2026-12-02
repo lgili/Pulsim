@@ -355,3 +355,150 @@ def test_lcp_with_frozen_modes_is_refused():
     with pytest.raises(p.UnsupportedError) as e:
         _sim(b, 4 * T, T / 200, fn, mode_selection="lcp", max_event_iterations=0)
     assert e.value.engine == "pwl" and e.value.feature == "mode_selection"
+
+
+def _floating_bridge_c():
+    """A floating 325 V / 50 Hz bridge into 470 uF || 1 kOhm: the AC side {s, a, b} is an island
+    bounded by the four OFF diodes between conduction windows."""
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("Vac", "s", "b", v_dc=0.0, v_amplitude=325.0, frequency=50.0, phase=0.0)
+    b.add_resistor("Rs", "s", "a", 1e-3)
+    p.topology.add_bridge_rectifier(b, "BR", ac_a="a", ac_b="b", dc_pos="p", dc_neg="gnd", V_th=0.0)
+    b.add_capacitor("C", "p", "gnd", 470e-6)
+    b.add_resistor("RL", "p", "gnd", 1000.0)
+    return b
+
+
+@pytest.mark.parametrize("dt", [1.25e-7, 6.25e-8])
+def _mirror_windows(r, dt, d1, d2, n13, n24, n_cuts=1):
+    """Charge residual (in - C dv - load, per 0.1 ms window) of each D1 / D3 turn-on window
+    against the D2 / D4 window 10 ms before it (its half-wave mirror). Each located turn-on is
+    within 2 snap of its crossing (the chord's root within snap of the last trial, that root
+    within snap of the crossing), so two cuts differ by delta <= 4 snap = 4e-6 dt. A residual is
+    a sum over the pieces of (piece/2) x (the change of the current over it); moving a cut by
+    delta moves it by at most delta * (dt * max|di/dt| + max|i|) (the slope over whole steps).
+    Bound: that, times the cuts per window (n_cuts), doubled (CI rule: two resolutions). A
+    turn-on one step late measures 1e-8 C (dt 1.25e-7), > 1000 x the bound."""
+    v = p.with_event_limits(r)
+    t = np.asarray(v.times)
+    i1 = sum(np.asarray(v.i(n)) for n in d1)
+    i2 = sum(np.asarray(v.i(n)) for n in d2)
+    vp = np.asarray(v.v("p"))
+    i_in = i1 + i2
+    dq = 0.5 * (i_in[1:] + i_in[:-1]) * np.diff(t) - (
+        0.5 * (vp[1:] + vp[:-1]) / 1000.0 * np.diff(t) + 470e-6 * np.diff(vp))
+    win = np.floor(t[:-1] / 1e-4).astype(int)
+    q = np.bincount(win, weights=dq)
+    pk = float(np.abs(i_in).max())
+    off = np.abs(i_in) <= 1e-7 * pk
+    starts = sorted({int(k) for k in win[off[:-1] & ~off[1:]]} - {0})
+    pair13 = [k for k in starts if i1[1:][win == k].max() > 1e-3 * pk]
+    pair24 = [k for k in starts if i2[1:][win == k].max() > 1e-3 * pk]
+    assert len(pair13) == n13 and len(pair24) == n24
+    delta = 4 * 1e-6 * dt
+    for k in pair13:
+        m = (win == k) | (win == k - 100)
+        full = m & (np.diff(t) >= 0.5 * dt)   # the slope over whole steps (a cut's rows share t)
+        sens = dt * float(np.max(np.abs(np.diff(i_in)[full]) / np.diff(t)[full])) + float(np.abs(i_in[1:][m]).max())
+        assert abs(q[k] - q[k - 100]) <= n_cuts * 2 * delta * sens, (k, q[k], q[k - 100])
+    return t, i_in, pair13
+
+
+@pytest.mark.parametrize("dt", [1.25e-7, 6.25e-8])
+def test_split_locates_a_lone_turn_on_on_a_floating_bridge_on_the_pair_sum(dt):
+    """The split's first solve decides ONE of D1 / D3 ON (which one is the round-off of the
+    island's common mode, ±1.7 mV at 325 V through Rs = 1 mOhm against g_off); its own voltage
+    carries that round-off and its chord collapsed onto the step start, so the pair turned on one
+    step late. locate_islands now refines it on the pair's sum (v_ab - v_p, the circuit's), as it
+    does for the D2 / D4 pair that the first solve decides together.
+
+    The half-wave symmetry makes each D1 / D3 window the mirror of the D2 / D4 window 10 ms
+    before it (_mirror_windows: bound 1.0e-11 C at dt 1.25e-7, 5.0e-12 C at 6.25e-8). Measured on
+    3812daf1: |diff| = 1.39e-8 C and 6.83e-9 C, > 1000 x the bound; with the fix <= 4e-15 C. A
+    held-OFF row (an earlier attempt's cut left D1 at +1.68 mV in its pre-event solve) warns."""
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        r = p.simulate(_floating_bridge_c(), 0.06, engine="pwl", mode_selection="auto", dt=dt, **SPLIT)
+        _mirror_windows(r, dt, ["BR__D1"], ["BR__D2"], 2, 3)
+    assert not [x for x in w if "held the diode" in str(x.message)]
+
+
+@pytest.mark.parametrize("dt", [1.25e-7, 6.25e-8])
+@pytest.mark.parametrize("d", [0.3, 1.3])
+def test_split_locates_a_lone_turn_on_inside_a_restart_window_on_the_pair_sum(dt, d):
+    """A pulse stage elsewhere (100 kHz, its own loop to ground) puts an edge d*dt before every
+    turn-on of the floating bridge: d = 0.3, the turn-on is in the piece after the edge; d =
+    1.3, in the restart window's next step. There the locator is restart_cut_at, which refined
+    the lone D1 / D3 on its own round-off voltage: the pair turned on a step late (da1a7d35:
+    -1.461e-8 C per D1 / D3 window at dt 1.25e-7, -6.913e-9 C at 6.25e-8, against -7.2e-10 /
+    -8.8e-11 C for their D2 / D4 mirrors, > 1000 x the bound). Now it takes split_step's pair sum
+    and KCL step (bound and its derivation: _mirror_windows)."""
+    T = 1e-5
+    t_on = 0.024366875 + 0.75 * 1.25e-7   # the bridge's turn-on (mod 10 ms = 1000 T)
+    t_start = (t_on - d * dt) % T
+    b = _floating_bridge_c()
+    b.add_pulse_voltage_source("Vg", "g", "gnd", v_initial=0.0, v_pulsed=10.0, t_start=t_start,
+                               pulse_width=T / 2, period=T)
+    b.add_resistor("Rg", "g", "gnd", 10.0)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        r = p.simulate(b, 0.06, engine="pwl", mode_selection="auto", dt=dt, **SPLIT)
+        t, i_in, pair13 = _mirror_windows(r, dt, ["BR__D1"], ["BR__D2"], 2, 3)
+    assert not [x for x in w if "held the diode" in str(x.message)]
+    for k in pair13:   # the turn-on lies within 3 steps after an edge: inside a restart window
+        m = (np.floor(t / 1e-4).astype(int) == k) & (np.abs(i_in) > 1e-7 * np.abs(i_in).max())
+        t1 = float(t[np.argmax(m)])
+        edge = t_start + np.floor((t1 - t_start) / T) * T
+        assert 0 < t1 - edge < 3 * dt, (k, t1, edge)
+
+
+def _two_floating_bridges(ofs, dt):
+    """Two floating bridges on the one bus, the second source ofs*dt later: two diode islands."""
+    b = _floating_bridge_c()
+    b.add_sine_voltage_source("Vac2", "s2", "b2", v_dc=0.0, v_amplitude=325.0, frequency=50.0,
+                              phase=-2 * np.pi * 50.0 * ofs * dt)
+    b.add_resistor("Rs2", "s2", "a2", 1e-3)
+    p.topology.add_bridge_rectifier(b, "BS", ac_a="a2", ac_b="b2", dc_pos="p", dc_neg="gnd", V_th=0.0)
+    return b
+
+
+@pytest.mark.parametrize("ofs", [0.3, 0.6, 2.0])
+def test_split_locates_turn_ons_on_two_floating_bridges_on_their_pair_sums(ofs):
+    """Two floating bridges on one bus (two diode islands), the second source ofs*dt later. Its
+    turn-on falls in the restart window the first one's cut opened (or in the first one's step),
+    where restart_cut_at located it on its own voltage, which carries the island's common-mode
+    round-off: the pair turned on late (da1a7d35, D1 / D3 window against its D2 / D4 mirror:
+    +3.38e-9 / -4.79e-8 / -1.70e-8 C against -3.47e-9 / -2.70e-9 / -2.93e-9 C at ofs 0.3 / 0.6 /
+    2.0; at 0.6 BS__D1 was stored OFF 1.5 mV forward, a warning). restart_cut_at now
+    takes the pair sum (lone, or both decided by stages 1 and 2: their sum), and every floating
+    island takes the KCL step at the cut. Bound: _mirror_windows with two cuts per window (one
+    per bridge). Measured: <= 1.1e-13 C. Warnings on BR__D1 at the start-up (and its turn-off near
+    45 ms) are the base's, unchanged. Not ofs 0: two identical bridges, which one takes the
+    start-up warning (and one window's path) is a round-off tie (BS__D1 at ofs 1e-6)."""
+    dt = 1.25e-7
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        r = p.simulate(_two_floating_bridges(ofs, dt), 0.06, engine="pwl", mode_selection="auto", dt=dt, **SPLIT)
+        _mirror_windows(r, dt, ["BR__D1", "BS__D1"], ["BR__D2", "BS__D2"], 2, 3, n_cuts=2)
+    assert not [x for x in w if "held the diode" in str(x.message) and "BS__" in str(x.message)]
+
+
+def test_the_lone_turn_on_pair_sum_is_refused_with_an_injection():
+    """The lone turn-on's pair sum and its KCL step do not act when a current is injected into a
+    node row (`b_extra_fn`, device losses: the KCL step does not see it): a zero `b_extra_fn`
+    selects the pre-fix path, which leaves the late turn-on on the single bridge and on two
+    bridges (both runs differ from the plain ones)."""
+    dt = 1.25e-7
+    kw = dict(engine="pwl", mode_selection="auto", dt=dt, **SPLIT)
+
+    def run(b, zero_injection):
+        z = np.zeros(b.pool.state_size(b.graph))
+        with warnings.catch_warnings(record=True):
+            warnings.simplefilter("always")
+            r = p.simulate(b, 0.06, b_extra_fn=(lambda t: z) if zero_injection else None, **kw)
+            return np.asarray(r.times), np.asarray(r.states)
+
+    for make in (_floating_bridge_c, lambda: _two_floating_bridges(0.3, dt)):
+        t0, x0 = run(make(), False)
+        t1, x1 = run(make(), True)
+        assert not (np.array_equal(t0, t1) and np.array_equal(x0, x1))

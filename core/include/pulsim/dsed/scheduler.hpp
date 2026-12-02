@@ -239,10 +239,18 @@ inline void ped_push_sample(ResultT& result, Real t, const Vector& x,
 /// past it and never per row (a mask wider than its inline words still copies
 /// its own heap words). Capped at 2^20 rows; the state rows are capped again by
 /// StateTrajectory::kEagerReserveByteCap.
+/// `edge_rows`: the rows the gate's edges add (each splits a step), from
+/// ped_edge_rows. The left-limit stores reserve twice those edge rows plus 64
+/// (at most `rows`): every gate edge is an event row (a sync buck at dt_max = T
+/// stores a left limit on every row) and may bring a diode commutation of its
+/// own; other diode events are not estimated and grow geometrically — a
+/// reservation is committed memory on Windows, so a circuit with few events
+/// must not reserve a left limit per row.
 template <class ResultT>
-inline void ped_reserve(ResultT& result, Index n, Real span, Real dt_row) {
+inline void ped_reserve(ResultT& result, Index n, Real span, Real dt_row,
+                        Real edge_rows = Real{0}) {
     constexpr Real kCap = Real{1 << 20};
-    const Real est = dt_row > Real{0} ? span / dt_row + Real{2} : Real{2};
+    const Real est = (dt_row > Real{0} ? span / dt_row + Real{2} : Real{2}) + edge_rows;
     // a negative or NaN span (t_end before t: the runners do not refuse it) reserves nothing
     const auto rows = est > Real{0} ? static_cast<std::size_t>(est < kCap ? est : kCap)
                                     : std::size_t{0};
@@ -252,6 +260,10 @@ inline void ped_reserve(ResultT& result, Index n, Real span, Real dt_row) {
     result.times.reserve(rows);
     result.sample_masks.reserve(rows);
     result.step_masks.reserve(rows);
+    const Real pre = Real{2} * edge_rows + Real{64};
+    const auto pre_rows = std::min(rows, static_cast<std::size_t>(pre < kCap ? pre : kCap));
+    result.pre_event_states.reserve(pre_rows);
+    result.pre_event_index.reserve(pre_rows);
 }
 
 /// v2.0 Phase 3 — diode commutation support.
@@ -350,6 +362,28 @@ template <class SwitchFn>
 [[nodiscard]] bool edge_oracle_knows(const SwitchFn& fn) {
     if constexpr (requires { fn.inf_means_no_edge(); }) return fn.inf_means_no_edge();
     else return false;
+}
+
+/// The rows an engine-built gate schedule's edges add over `span` from `t`:
+/// its first 64 edges, scaled to the span (0 for a gate the engine did not
+/// build: a user's Python oracle is never called for an estimate).
+template <class SwitchFn>
+[[nodiscard]] Real ped_edge_rows(const SwitchFn& fn, Real t, Real span) {
+    if constexpr (HasNextEdge<SwitchFn>) {
+        if (!(span > Real{0}) || !edge_oracle_knows(fn)) return Real{0};
+        Real e = t;
+        int k = 0;
+        for (; k < 64; ++k) {
+            const Real nx = fn.next_edge_after(e);
+            if (!std::isfinite(nx) || !(nx > e) || nx >= t + span) break;
+            e = nx;
+        }
+        if (k == 0) return Real{0};
+        return k < 64 ? Real(k) : Real(k) * span / (e - t);
+    } else {
+        (void)fn; (void)t; (void)span;
+        return Real{0};
+    }
 }
 
 /// Whether ``SwitchFn`` has a ``register_zcd_transition`` callback
@@ -574,7 +608,8 @@ public:
         RK45State rk_state;
         PEDResult<MaskT> result;
         ped_reserve(result, static_cast<Index>(x.size()), t_end - t,
-                    dt_out_ > Real{0} ? dt_out_ : dt_max_ * static_cast<Real>(store_every_));
+                    dt_out_ > Real{0} ? dt_out_ : dt_max_ * static_cast<Real>(store_every_),
+                    ped_edge_rows(switch_fn_, t, t_end - t));
         law_settled_.clear();
         law_exit_.clear();
         drift_seen_ = false;
@@ -584,7 +619,7 @@ public:
         settle_decisions_ = false;
         start_decision_ = false;
         has_event_sample_ = false;
-        loc_dx_.resize(0);
+        loc_dx_on_ = false;
         // the output rule's state is per run: a resumed run rebuilds it (its
         // state range restarts at the snapshot instant), nothing is carried
         output_lo_.resize(0);
@@ -840,7 +875,7 @@ public:
                         // one flag test per event on a run with no band-exit root
                         if (drift_seen_) [[unlikely]]
                             note_fired_exit_(t, evt->pred_index, evt->aux_index, mask_before);
-                        fire_event_(t, evt->name, evt->type, x,
+                        fire_event_(t, *evt->name, evt->type, x,
                                      rk_state, result,
                                      evt->aux_index);
                         plan_fast_samples_(t, !(system_.current_mask() == mask_before));
@@ -1013,7 +1048,7 @@ public:
             // 6. Post-step predicate scan for diode/ZCD events.
             // rk_state.k1 now holds k7 of the just-taken step (FSAL).
             std::optional<Real> t_pred;
-            std::string p_name;
+            const std::string* p_name = nullptr;
             PredicateType p_type = PredicateType::Custom;
             Vector x_pred;
             int p_aux = -1;
@@ -1024,7 +1059,7 @@ public:
                                                     k1_pre, k7, h_use);
                 if (evt.has_value()) {
                     t_pred = evt->t_event;
-                    p_name = std::move(evt->name);
+                    p_name = evt->name;
                     p_type = evt->type;
                     x_pred = std::move(evt->x_at_event);
                     p_aux = evt->aux_index;
@@ -1047,7 +1082,7 @@ public:
                 x = std::move(x_pred);
                 x_pre_event = x;
                 step_fired = true;
-                fire_event_(t, p_name, p_type, x, rk_state, result,
+                fire_event_(t, *p_name, p_type, x, rk_state, result,
                              p_aux);
                 // After event: PI is reset, FSAL invalid. Pick a small h
                 // to restart the new mask's dynamics safely.
@@ -1250,7 +1285,7 @@ public:
 private:
     struct PredicateEvent {
         Real t_event;
-        std::string name;
+        const std::string* name;   // the predicate's own (fixed for the run): no copy per root
         PredicateType type;
         Vector x_at_event;
         int aux_index = -1;   // fired diode's switch index, or -1
@@ -1861,7 +1896,7 @@ private:
                     && p.priority < best_priority)) {
                 best = PredicateEvent{
                     .t_event = *root,
-                    .name = p.name,
+                    .name = &p.name,
                     .type = p.type,
                     .x_at_event = {},
                     .aux_index = p.aux_index,
@@ -2183,7 +2218,8 @@ private:
                 shadow_names_.push_back(cut == std::string::npos ? d.label : d.label.substr(0, cut));
             }
         }
-        std::vector<char> prev(diodes_.size());
+        auto& prev = sel_prev_;   // reused (run_selector_ is not re-entrant): no heap block per event
+        prev.resize(diodes_.size());
         for (std::size_t j = 0; j < diodes_.size(); ++j)
             prev[j] = prev_bits.get(diodes_[j].switch_idx) ? 1 : 0;
         system_.set_mask(rec);
@@ -2332,7 +2368,7 @@ private:
                                                       ModeShadowReport& rep)
         requires HasNodePairVoltage<System> {
         const SchedulerDiode* f = diode_of_(loc_fired_);
-        if (f == nullptr || loc_dx_.size() != x.size()) return;
+        if (f == nullptr || !loc_dx_on_ || loc_dx_.size() != x.size()) return;
         const MaskT sel_bits = diode_bits_;
         diode_bits_ = prev_bits;
         diode_bits_.set(f->switch_idx, !loc_root_mask_.get(f->switch_idx));
@@ -2972,7 +3008,7 @@ private:
                 Vector x_root = hermite_interp(x0, x1, k1, k7, h, theta);
                 return PredicateEvent{
                     .t_event = t_root,
-                    .name = p.name,
+                    .name = &p.name,
                     .type = p.type,
                     .x_at_event = std::move(x_root),
                     .aux_index = p.aux_index,
@@ -3024,12 +3060,13 @@ private:
 
         // The root's error as a state error (x along the pre-event mode over
         // the locator's tolerance): the decisions' significance includes it.
-        loc_dx_.resize(0);
+        loc_dx_on_ = false;
         if constexpr (HasExactStep<System>) {
             if ((ptype == PredicateType::DiodeOn || ptype == PredicateType::DiodeOff)
                 && loc_t_tol_ > Real{0} && system_.has_exact_step()) {
                 advance_(t_event, x, loc_t_tol_, loc_dx_);
                 loc_dx_ -= x;
+                loc_dx_on_ = true;
                 // the root, kept for root_time_error_ (computed only if a decision
                 // would revert this crossing: zero_band_on_)
                 loc_root_x_ = x;
@@ -3129,7 +3166,7 @@ private:
                         // drop is V_f in both: its current in volts of v_D)
                         const Real pre = law_signal_(d, on, t_event, x, was_on);
                         Real err = signal_bound_(d, t_event, x, Real{0}, Real{0});
-                        if (loc_dx_.size() == x.size()) {
+                        if (loc_dx_on_ && loc_dx_.size() == x.size()) {
                             x_tmp_ = x + loc_dx_;
                             err += std::abs(law_signal_(d, on, t_event, x_tmp_, was_on) - pre);
                         }
@@ -3141,7 +3178,7 @@ private:
             }
         }
         settle_decisions_ = false;
-        loc_dx_.resize(0);
+        loc_dx_on_ = false;
         loc_fired_ = -1;
         loc_dt_ = std::numeric_limits<Real>::quiet_NaN();
 
@@ -3774,10 +3811,11 @@ private:
                 const Vector& x0 = settled_(t, x, x_off_, t0);
                 // at a located event the root's error, carried to the settled start
                 const Vector* dx0 = nullptr;
-                Vector dxs;
-                if (settle_decisions_ && loc_dx_.size() == x.size()) {
+                Vector& dxs = zb_dxs_;   // reused: no heap block per event
+                if (settle_decisions_ && loc_dx_on_ && loc_dx_.size() == x.size()) {
                     if (t0 > t) {
-                        advance_(t, x + loc_dx_, t0 - t, dxs);
+                        zb_xin_ = x + loc_dx_;
+                        advance_(t, zb_xin_, t0 - t, dxs);
                         dxs -= x0;
                     } else {
                         dxs = loc_dx_;
@@ -4513,6 +4551,9 @@ private:
     Vector loc_root_x_;           // its root state
     int corner_event_ = 0;   // the next fire_event_'s inputs: 2 a source corner, 1 a tick, 0 neither
     Vector loc_dx_, x_lad2_, x_offp_;
+    Vector zb_dxs_, zb_xin_;   // zero_band_on_'s root error carried to the settled start
+    bool loc_dx_on_ = false;        // loc_dx_ holds this event's root error (its storage is kept)
+    std::vector<char> sel_prev_;    // run_selector_'s previous diode mode
     std::vector<Vector> scan_x_;
     Eigen::VectorXcd scan_zdd_;   // locate_event_exact_'s certificate: z̈ at the step start
     Eigen::VectorXcd scan_z_;     // and z = V⁻¹x there
