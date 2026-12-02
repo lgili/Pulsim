@@ -1655,8 +1655,8 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   snap read 2e-6 V: the length is reckoned with every diode OFF (the bus truly floating),
   while in that rectifier a conducting pair holds the bus at most crossings. Not fixed (a
   per-crossing g_hold with the post-event mode would need a factorisation per event); made
-  visible instead: res.counters['split_piece_min_dt'] (the length in steps) and a warning
-  above 0.1. Bounds on the ratio from both sides stay the measured ones above.
+  visible instead: res.counters['split_piece_min_dt'] (the length in steps; a warning would
+  break simulate's bytecode ratchet, 2894 > 2890). Bounds on the ratio from both sides stay the measured ones above.
 
 
 

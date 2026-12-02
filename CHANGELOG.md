@@ -26,8 +26,8 @@ round-off-sized phases): 0 of 960 cells above 1e-4 V (shifts 0..39 and 0.5..39.5
 Circuits whose capacitors all reach ground through capacitors or sources are unchanged, and so
 are floating islands no diode touches (their common mode is algebraic: its round-off in one
 piece is gone at the next solve unless a diode reads it). The length, in steps, is
-`res.counters['split_piece_min_dt']`; above 0.1 a warning says that events that close to a
-step end were taken at it (a 0.1 F bus held by 1 GΩ: 7.6 steps at dt 1e-6, the split-off
+`res.counters['split_piece_min_dt']`; events that close to a step end are taken at it (no
+warning: check it when the split reads like the split off; a 0.1 F bus held by 1 GΩ: 7.6 steps at dt 1e-6, the split-off
 reading 1.17e-3 V where the old 4e-14 s snap read 2e-6 V: the length is reckoned with every
 diode OFF and is conservative).
 

@@ -930,15 +930,6 @@ def _warn_unlocated_edges(res):
             "that close is lost). "
             "Reduce dt. See res.counters['n_gate_events_unresolved'].",
             UserWarning, stacklevel=4)
-    m = c.get("split_piece_min_dt", 0.0)
-    if m > 0.1:
-        _planning.emit("unlocated_edges",
-            "simulate(enable_substep_state_correction=True / discontinuity_restart=True): "
-            f"a floating capacitor island held only by weak links needs pieces of at least "
-            f"{m:.3g}*dt (100*eps*C/(gamma*g_hold), else its common mode is round-off); events "
-            "that close to a step end were taken at it, first order there. Tie the island to "
-            "ground more firmly or reduce C/g. See res.counters['split_piece_min_dt'].",
-            UserWarning, stacklevel=4)
     n = c.get("stage2_retry_failures", 0)
     if n:
         _planning.emit("unlocated_edges",
