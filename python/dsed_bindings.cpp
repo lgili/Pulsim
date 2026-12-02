@@ -588,6 +588,20 @@ void reinit_records_into(AdapterT& adapter, const ResultT& res, py::dict& d) {
     d["reinit_records"] = std::move(out);
 }
 
+// recover_full(t, x) into `out` (sized n_mna): bit for bit, without a heap block
+// where the adapter can (recover_full_as_into)
+template <class AdapterT, class OutT>
+void recover_as_full_(AdapterT& adapter, Real t, const pulsim::Vector& x, OutT&& out) {
+    if constexpr (requires { adapter.recover_full_as_into(t, x, out); }) {
+        if constexpr (std::is_same_v<std::remove_cvref_t<OutT>, pulsim::Vector>) {
+            out.resize(adapter.recover_from_state().rows());   // no-op once sized
+        }
+        adapter.recover_full_as_into(t, x, out);
+    } else {
+        out = adapter.recover_full(t, x);
+    }
+}
+
 template <class AdapterT, class ResultT>
 void reconstruct_right_limits(AdapterT& adapter, const ResultT& res,
                               py::dict& d) {
@@ -595,9 +609,11 @@ void reconstruct_right_limits(AdapterT& adapter, const ResultT& res,
     std::vector<std::size_t> idx;
     using MaskT = typename decltype(res.sample_masks)::value_type;
     pulsim::Vector xs(res.states.cols());   // the post-event row, copied into a reused buffer
+    pulsim::Vector rbuf, lbuf;              // a source corner's two limits, reused
     if constexpr (!std::is_same_v<MaskT, PyMask>) {
         if (n > 0 && res.sample_masks.size() == n
             && res.step_masks.size() == n) {
+            idx.reserve(res.pre_event_index.size());
             std::size_t next_pre = 0;
             for (std::size_t i = 0; i < n; ++i) {
                 bool fired = false;
@@ -630,13 +646,12 @@ void reconstruct_right_limits(AdapterT& adapter, const ResultT& res,
                         if (!fired && i > 0
                             && res.step_masks[i] == res.sample_masks[i]) {
                             adapter.set_mask(res.sample_masks[i]);
-                            const pulsim::Vector r =
-                                adapter.recover_full(res.times[i], xs);
-                            pulsim::Vector l(r.size());
+                            recover_as_full_(adapter, res.times[i], xs, rbuf);
+                            lbuf.resize(rbuf.size());
                             adapter.recover_full_into(
-                                res.times[i], xs, l,
+                                res.times[i], xs, lbuf,
                                 Real{0.5} * (res.times[i] - res.times[i - 1]));
-                            fired = (l.array() != r.array()).any();
+                            fired = (lbuf.array() != rbuf.array()).any();
                         }
                     }
                 }
@@ -677,12 +692,13 @@ void reconstruct_right_limits(AdapterT& adapter, const ResultT& res,
             if (j > 0) {
                 adapter.set_mask(mask);
             }
-            if (j > 0) xs = res.states[i];
-            const pulsim::Vector full = (j == 0)
-                ? first
-                : adapter.recover_full(res.times[i], xs);
-            for (py::ssize_t c = 0; c < n_mna; ++c) {
-                sp[j * n_mna + c] = full[c];
+            if (j == 0) {
+                for (py::ssize_t c = 0; c < n_mna; ++c) sp[c] = first[c];
+            } else {
+                xs = res.states[i];
+                // recover_full's values, written into the row
+                recover_as_full_(adapter, res.times[i], xs,
+                                 Eigen::Map<pulsim::Vector>(sp + j * n_mna, n_mna));
             }
             for (py::ssize_t c = 0; c < n_sw; ++c) {
                 wp[j * n_sw + c] = mask.get(static_cast<pulsim::Size>(c));
