@@ -6,6 +6,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (readings change under the restart rule): the post-collapse row of `with_right_limits(collapse=True)`
+
+With `discontinuity_restart=True` on `engine='pwl'`, a switch turning on across its charged C_oss
+gets a re-initialisation record, and `pulsim._result_views.with_right_limits(result, collapse=True)`
+adds a row just after the edge for the collapse. That row held the step's END state, so a
+trapezoid over the trace held the end value over the whole first step after the edge. On the
+PSFB reference (`psfb_full_bridge_zvs`) the S3 v_DS at 8 µs+ read −3.63e-4 V; the exact truth
+after the collapse is −5.60e-4 V. The S3 switching energy read −10.3 % of the exact truth's
+trapezoid at dt = 10 ns and −2.8 % at 5 ns (S4: −9.4 % / −2.6 %). The engine's grid rows
+were right (within 2.4 µV). The row is now the end row carried back to the edge along the
+next step's line, x_k − (h_k / h_{k+1})(x_{k+1} − x_k). After the collapse every unknown follows
+the mode's slow motion, so the line is O(h²) off it. S3 now reads −0.18 % / −0.04 %, S4
+−0.31 % / −0.10 % (S1 and S2 move from −0.03 % to −0.01 %). The strict xfail in
+`test_soft_switching_kpi.py` is now a passing cell, and the new
+`test_restart_s3_energy_at_two_step_sizes` checks both step sizes. Still open: where the next
+step has an event, a record or another mode, the row stays the end state. The engine does not
+export x(t_e+) after the collapse, and the loss readers (`step_start_states`) still read that
+step as its end power times h. Only this reader changes; simulation results are unchanged.
+
 ### Fixed (numbers change under the split): a floating island's common mode on the split's stored pre-event rows
 
 With `discontinuity_restart=True, enable_substep_state_correction=True` on `engine='pwl'`, a
