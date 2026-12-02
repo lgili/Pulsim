@@ -7695,7 +7695,7 @@ inline SimulationResult run_transient(
             const Real t = t_step;
             const Real t_prev = t_prev_step;
             const bool edge_restart = edge_restart_step;
-            if (flipped || mask_cycle) [[unlikely]] step_breach(t);
+            if (flipped || mask_cycle) step_breach(t);
 
             // 4. Commutation records (Layer 5 V2.2). With the event
             //    split the diode crossings it located come first, at the
