@@ -3693,6 +3693,7 @@ void init_module(py::module_& m) {
                 d["stage2_retry_failures"] = r.stage2_retry_failures;
                 d["restart_monotone_pieces"] = r.restart_monotone_pieces;
                 d["restart_substeps"] = r.restart_substeps;
+                d["split_piece_min_dt"] = r.split_piece_min_dt;
                 d["restart_gate_ramp_caps"] = r.restart_gate_ramp_caps;
                 d["unlocated_gate_steps"] = r.unlocated_gate_steps;
                 d["split_event_overflows"] = r.split_event_overflows;

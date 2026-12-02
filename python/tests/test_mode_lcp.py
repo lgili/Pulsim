@@ -523,19 +523,68 @@ def test_pwl_split_stays_on_for_a_large_well_held_floating_bus():
     a step end: 1.17e-3 V, the split-off reading. The bus is held by its 1 MOhm resistor, so the
     length is 100*eps*C/(gamma*1e-6) = 7.7e-9 s: 8.0e-7 V on the 1e-5 s grid (split off 1.17e-3 V). Bound 1e-5 V,
     100 times under the split-off reading."""
-    def make():
-        b = p.CircuitBuilder()
-        b.add_sine_voltage_source("Va", "a", "gnd", 0.0, 100.0, 50.0, 0.3)
-        b.add_inductor("L", "a", "x", 1e-3)
-        b.add_resistor("Rs", "gnd", "y", 1e-3)
-        for nm, an, ca in (("D1", "x", "p"), ("D2", "y", "p"), ("D3", "n", "x"), ("D4", "n", "y")):
-            b.add_diode(nm, an, ca, 1e3, 1e-12, 0.0, form="branch")
-        b.add_capacitor("C", "p", "n", 0.1)
-        b.add_resistor("R", "p", "n", 10.0)
-        b.add_resistor("Rg", "n", "gnd", 1e6)
-        return b
-    err = _bus_error(make, 0.04, 1e-6)
+    err = _bus_error(_held_rectifier, 0.04, 1e-6)
     assert err <= 1e-5, err
+
+
+def _held_rectifier(rg=1e6):
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("Va", "a", "gnd", 0.0, 100.0, 50.0, 0.3)
+    b.add_inductor("L", "a", "x", 1e-3)
+    b.add_resistor("Rs", "gnd", "y", 1e-3)
+    for nm, an, ca in (("D1", "x", "p"), ("D2", "y", "p"), ("D3", "n", "x"), ("D4", "n", "y")):
+        b.add_diode(nm, an, ca, 1e3, 1e-12, 0.0, form="branch")
+    b.add_capacitor("C", "p", "n", 0.1)
+    b.add_resistor("R", "p", "n", 10.0)
+    b.add_resistor("Rg", "n", "gnd", rg)
+    return b
+
+
+def test_pwl_split_minimum_piece_is_reported_and_warned_when_it_reaches_the_step():
+    """The same rectifier with its bus held by 1 GOhm: the minimum piece is 7.6e-6 s, 7.6 steps
+    of 1e-6 s, so every crossing is taken at a step end (the split-off reading, 1.17e-3 V; the
+    old 4e-14 s snap read 2e-6 V here: the floor is reckoned with every diode OFF and is
+    conservative). Not silent: res.counters['split_piece_min_dt'] states it (7.7e-3 with
+    1 MOhm, no warning) and a warning names it above 0.1."""
+    def run(rg):
+        return p.simulate(_held_rectifier(rg), t_end=2e-3, engine="pwl", dt=1e-6,
+                          mode_selection="auto", discontinuity_restart=True,
+                          enable_substep_state_correction=True)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        held = run(1e6).counters["split_piece_min_dt"]
+    assert 1e-3 < held < 0.1, held
+    assert not [x for x in w if "split_piece_min_dt" in str(x.message)]
+    with pytest.warns(UserWarning, match="split_piece_min_dt"):
+        weak = run(1e9).counters["split_piece_min_dt"]
+    assert weak > 1, weak
+
+
+def test_pwl_split_minimum_piece_ignores_an_island_no_diode_touches():
+    """A 10 V pulse 0.3 us wide every 10 us charges 1 uF through a diode (each conduction is
+    shorter than the 1e-6 s step), next to an idle 10 mF capacitor held by 1 GOhm that no
+    diode touches. Counting that island set the minimum piece to 7.6e-7 s for the whole run:
+    every conduction was cut short and the output read 6.25 V against 7.34 V (2.13 V off,
+    review 2026-12-01). The common mode is algebraic, so its round-off in a piece only harms
+    an island whose diodes read it: the island now sets no minimum (counter 0) and the run
+    reads what it reads without the island (1.24e-4 V on the 1e-5 s grid). Bound: 2x that."""
+    def make(island):
+        b = p.CircuitBuilder()
+        b.add_pulse_voltage_source("Vp", "s", "gnd", 0.0, 10.0, 1.3e-6, 3e-7, 1e-5)
+        b.add_resistor("Rs", "s", "a", 10.0)
+        b.add_diode("D", "a", "p", 1e3, 1e-12, 0.0, form="branch")
+        b.add_capacitor("C1", "p", "gnd", 1e-6)
+        b.add_resistor("RL", "p", "gnd", 1e3)
+        b.add_resistor("Rn", "n", "gnd", 1.0)   # _bus reads p - n
+        if island:
+            b.add_capacitor("C2", "u", "w", 0.01)
+            b.add_resistor("R2", "u", "w", 1e3)
+            b.add_resistor("Rg2", "w", "gnd", 1e9)
+        return b
+    exact = _exact_bus(lambda: make(False), 1e-3)
+    plain = _bus_error(lambda: make(False), 1e-3, 1e-6, exact=exact)
+    err = _bus_error(lambda: make(True), 1e-3, 1e-6, exact=exact)
+    assert err <= 2 * plain, (err, plain)
 
 
 @pytest.mark.parametrize("cap", [64, 1])

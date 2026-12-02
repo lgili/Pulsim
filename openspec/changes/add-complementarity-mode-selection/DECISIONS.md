@@ -1642,6 +1642,21 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   edges, source jumps and ramp corners within the length of a step end are taken there (the
   restart trigger window widened to match): a pulse edge 3e-13 s after a grid point read
   0.706 V on five bridges (3.3e-7 V now).
+- **Only islands a diode touches; the length is reported (2026-12-01, fresh review of 462ee641).**
+  The reviewer refuted "the floor never costs accuracy where the base was accurate": one idle
+  island anywhere (10 mF on 1 GΩ, no device on it) set the length for the whole run (7.6e-7 s
+  at dt 1e-6) and a diode charger pulsed 0.3 µs per 10 µs read 2.13 V off (base 1.24e-4 V).
+  The length must stay global in time (any piece stamps every capacitor), but the harm is not:
+  the island's common mode is algebraic (no state holds it), so a round-off error in one piece
+  is gone at the next solve unless a diode decides its state from it. An island no diode
+  touches now sets no length (charger: 1.24e-4 V again; every measured cell above has a
+  diode-touched bus, so its length is unchanged). Second refutation, kept: a 0.1 F bus on
+  1 GΩ gets 7.6 steps at dt 1e-6 and reads the split-off 1.17e-3 V where the old 4e-14 s
+  snap read 2e-6 V: the length is reckoned with every diode OFF (the bus truly floating),
+  while in that rectifier a conducting pair holds the bus at most crossings. Not fixed (a
+  per-crossing g_hold with the post-event mode would need a factorisation per event); made
+  visible instead: res.counters['split_piece_min_dt'] (the length in steps) and a warning
+  above 0.1. Bounds on the ratio from both sides stay the measured ones above.
 
 
 

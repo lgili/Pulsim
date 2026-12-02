@@ -23,7 +23,13 @@ open, switches and diodes OFF) and takes no piece shorter than
 closer to a step end is taken at it (the nearer end), and the sub-steps are no shorter.
 Sweep (branch-form diodes, `mode_selection='auto'`, five and ten bridges, sources shifted by
 round-off-sized phases): 0 of 960 cells above 1e-4 V (shifts 0..39 and 0.5..39.5 × dt 1e-7, 7e-8, 5e-8, 4e-8, 3e-8, 2.5e-8; worst 4.9e-6 V; before: 10 of 120 on the integer shifts × 3 dt), and 0 of 240 with `mode_selection='legacy'`, 0 of 120 with conductance-form diodes. A pulse edge 3e-13 s after a grid point: 0.706 V → 3.3e-7 V.
-Circuits whose capacitors all reach ground through capacitors or sources are unchanged.
+Circuits whose capacitors all reach ground through capacitors or sources are unchanged, and so
+are floating islands no diode touches (their common mode is algebraic: its round-off in one
+piece is gone at the next solve unless a diode reads it). The length, in steps, is
+`res.counters['split_piece_min_dt']`; above 0.1 a warning says that events that close to a
+step end were taken at it (a 0.1 F bus held by 1 GΩ: 7.6 steps at dt 1e-6, the split-off
+reading 1.17e-3 V where the old 4e-14 s snap read 2e-6 V: the length is reckoned with every
+diode OFF and is conservative).
 
 ### Fixed: KCL on `engine='trbdf2'`'s probe-sized rows with a branch-form switch
 

@@ -1841,7 +1841,11 @@ inline SimulationResult run_transient(
     // h >= kPieceR·eps·C/(γ·g_hold) over the floating islands (C: an island's
     // largest); an event closer to a step end is taken at it. No floating island: 0.
     // Worst case for g_hold: switches and diodes OFF. A device this does not model
-    // counts as a tie (its island is then held: the run as before).
+    // counts as a tie (its island is then held: the run as before). Only islands a
+    // diode touches count: the common mode is algebraic (no state holds it), so its
+    // round-off in one piece is gone at the next solve unless a diode reads it and
+    // flips; an idle island (a 0.01 F / 1 GΩ one next to a pulsed rectifier) would
+    // otherwise move every event by its 7.6e-7 s (2.13 V off, review 2026-12-01).
     const Real piece_min = [&]() PULSIM_STEP_DRIVER -> Real {
         using K = pwl::DevicePool::StoredKind;
         // no capacitor between two non-ground nodes: no floating island (and no allocation:
@@ -1873,13 +1877,15 @@ inline SimulationResult run_transient(
         }
         for (const auto& d : diodes.entries()) weak.push_back({d.from, d.to, d.g_off});
         const Index g0 = find(nn);
+        std::vector<char> read(static_cast<Size>(nn) + 1, 0);   // islands a diode touches
+        for (const auto& d : diodes.entries()) read[static_cast<Size>(find(d.from))] = read[static_cast<Size>(find(d.to))] = 1;
         // the floating islands' largest capacitor
         std::vector<Real> cmax(static_cast<Size>(nn) + 1, Real{0});
         bool any = false;
         for (const auto& e : history.entries()) {
             if (e.kind != K::Capacitor) continue;
             const Index r = find(e.from);
-            if (r == g0) continue;
+            if (r == g0 || !read[static_cast<Size>(r)]) continue;
             cmax[static_cast<Size>(r)] = std::max(cmax[static_cast<Size>(r)], e.C_or_L);
             any = true;
         }
@@ -1937,7 +1943,9 @@ inline SimulationResult run_transient(
         // r <= 1 %: measured (DECISIONS); at r = 0.09 ten bridges' sub-steps swung the common
         // mode 88 V in one step, at 1e-3 a 0.1 F rectifier's crossings snapped to its split-off reading
         constexpr Real kPieceR = 100;
-        return kPieceR * std::numeric_limits<Real>::epsilon() * worst / step::RestartPolicy::kGamma;
+        const Real m = kPieceR * std::numeric_limits<Real>::epsilon() * worst / step::RestartPolicy::kGamma;
+        if (split || restart_rule) result.split_piece_min_dt = m / opts.dt;
+        return m;
     }();
     const Real snap_piece = std::max(snap, piece_min);
     // the restart rule's gate sample without the split (F-SB-2): just past
