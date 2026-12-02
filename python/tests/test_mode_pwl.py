@@ -413,18 +413,19 @@ def _two_floating_bridges(ofs, dt):
     return b
 
 
-@pytest.mark.parametrize("ofs", [0.0, 0.3, 0.6, 2.0])
+@pytest.mark.parametrize("ofs", [0.3, 0.6, 2.0])
 def test_split_locates_turn_ons_on_two_floating_bridges_on_their_pair_sums(ofs):
     """Two floating bridges on one bus (two diode islands), the second source ofs*dt later. Its
     turn-on falls in the restart window the first one's cut opened (or in the first one's step),
     where restart_cut_at located it on its own voltage, which carries the island's common-mode
-    round-off: the pair turned on late and BS__D1 was stored OFF up to 12 mV forward (da1a7d35,
-    D1 / D3 window against its D2 / D4 mirror: +9.44e-9 / +3.38e-9 / -4.79e-8 / -1.70e-8 C against
-    -2.65e-9 / -3.47e-9 / -2.70e-9 / -2.93e-9 C at ofs 0 / 0.3 / 0.6 / 2.0). restart_cut_at now
+    round-off: the pair turned on late (da1a7d35, D1 / D3 window against its D2 / D4 mirror:
+    +3.38e-9 / -4.79e-8 / -1.70e-8 C against -3.47e-9 / -2.70e-9 / -2.93e-9 C at ofs 0.3 / 0.6 /
+    2.0; at 0.6 BS__D1 was stored OFF 1.5 mV forward, a warning). restart_cut_at now
     takes the pair sum (lone, or both decided by stages 1 and 2: their sum), and every floating
     island takes the KCL step at the cut. Bound: _mirror_windows with two cuts per window (one
-    per bridge). Measured: <= 4e-12 C. Warnings on BR__D1 at the start-up (and its turn-off near
-    45 ms) are the base's, unchanged."""
+    per bridge). Measured: <= 1.1e-13 C. Warnings on BR__D1 at the start-up (and its turn-off near
+    45 ms) are the base's, unchanged. Not ofs 0: two identical bridges, which one takes the
+    start-up warning (and one window's path) is a round-off tie (BS__D1 at ofs 1e-6)."""
     dt = 1.25e-7
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")

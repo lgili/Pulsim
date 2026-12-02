@@ -22,7 +22,7 @@ bridge with a 100 kHz pulse stage whose edge falls 0.3 or 1.3 steps before each 
 −1.461e-8 C → −7.23e-10 C (mirror −7.23e-10 C) at dt 1.25e-7 and −6.913e-9 C → −8.79e-11 C at
 6.25e-8; two bridges on one bus (470 µF ‖ 1 kΩ, dt 1.25e-7, second source 0 / 0.3 / 0.6 / 2.0
 steps later), +9.44e-9 / +3.38e-9 / −4.79e-8 / −1.70e-8 C → −1.33e-9 / −3.47e-9 / −2.70e-9 /
-−2.93e-9 C, equal to the mirror windows', and the post-run warning that BS__D1 was held OFF
+−2.93e-9 C, equal to the mirror windows' within 4e-12 C, and the post-run warning that BS__D1 was held OFF
 1.5 mV forward (offset 0.6) is gone. A single bridge outside restart windows is unchanged.
 
 ### Fixed: a floating bridge's lone diode turn-on is located inside the step

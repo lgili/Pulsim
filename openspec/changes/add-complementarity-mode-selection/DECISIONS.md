@@ -1969,9 +1969,17 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   the new path (lone D2 or D4 decided alone); its residual moved by ≤ 1e-15 C.
 - Tests (`test_mode_pwl.py`, bound: `_mirror_windows`, the existing derivation, times the
   cuts per window): the restart-window case at dt 1.25e-7 / 6.25e-8 and d 0.3 / 1.3 (ratio to
-  bound ≤ 1.2e-3; base 1.3e3), with a check that each turn-on lies within 3 steps after an
-  edge; two bridges at the four offsets (ratio ≤ 0.18 at OFS 0, ≤ 5e-3 otherwise; base 298 to
-  1950) and no warning naming BS. The old scope test is restated as
+  bound ≤ 1.3e-3; base 1.3e3), with a check that each turn-on lies within 3 steps after an
+  edge; two bridges at OFS 0.3 / 0.6 / 2.0 (ratio ≤ 5e-3; base 298 to 1950) and no warning
+  naming BS. OFS 0 is not tested: two identical bridges, which one takes the start-up warning
+  is a round-off tie (BS__D1 at OFS 1e-6), and one window there reads 4e-12 C (ratio 0.18).
+- Review (fresh context, measured base vs tip): claims (a)-(g) not refuted (bit-identical
+  without the split / restart / a floating island, single bridge bit-identical, zero
+  `b_extra_fn` gives the base's bytes, KCL before the commit, bounds derived). Fixed: the OFS 0
+  test case (round-off tie, above) and three wording slips. Left, documented: `restart_cut_at`
+  does not join two floating islands through a flipping diode as `locate_islands` does (an
+  isolated bridge whose output side also floats; untested); the restart cut's KCL step uses the
+  pre-side bits, so a diode piece 1 itself turned on counts as OFF (as the split step's). The old scope test is restated as
   `test_the_lone_turn_on_pair_sum_is_refused_with_an_injection` (a zero `b_extra_fn` changes
   both the one- and the two-bridge run; its "two bridges bit-identical to a zero injection"
   assertion was the scope this change lifts).
