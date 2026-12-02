@@ -105,6 +105,28 @@ def test_a_reused_loop_after_a_forward_gap_catches_up_one_tick_per_step():
     assert r.control_tick_jitter_max == pytest.approx(5 * T, rel=1e-6)
 
 
+def test_a_reused_state_loop_after_a_forward_gap_drops_the_overdue_ticks():
+    """design D11 4. under 'state': the groups were queue sources before
+    D11 and the queue drops the overdue instants (no catch-up): run [0, 5T),
+    then [10T, 20T): 10 ticks labelled 10T..19T, as before. The graph's
+    index is now the queue's (20 after the run; it stayed 15 before), so
+    the reported lateness is the ticks' own (on the grid: 0), not the gap
+    (5T before, read from the stale index)."""
+    b, loop = _loop()
+    _sim(b, 5 * T, dt=DT, engine="pwl", switch_fn=loop.switch_fn,
+         closed_loops=[loop], **STATE)
+    n1 = len(loop.duty_history)
+    r = _sim(b, 20 * T, t_start=10 * T, dt=DT, engine="pwl",
+             switch_fn=loop.switch_fn, closed_loops=[loop], **STATE)
+    assert list(r.control_tick_counts) == [10]
+    t = np.asarray(list(loop.duty_history))[n1:, 0]
+    np.testing.assert_allclose(t, np.arange(10, 20) * T, rtol=0,
+                               atol=1e-9 * DT)
+    assert loop.step_observer._cxx_chain.group_next_k(1) == 20
+    # a stale index reads the gap, 5T
+    assert r.control_tick_jitter_max < 2 * DT
+
+
 def _observer(seen):
     def obs(t, x):
         seen.append(t)

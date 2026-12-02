@@ -218,8 +218,9 @@ class ControlPlan:
         for cxx, gi in self._queue_groups:
             # the graph continues its grid unless time goes back (it then
             # rearms at t_start: rearm_if_restarted); a continued grid
-            # catches up its overdue instants one per call, as the graph
-            # did when it ticked itself (design D11 4.)
+            # catches up its overdue instants one per call under 'label', as
+            # the graph did when it ticked itself (design D11 4.); a 'state'
+            # group was a queue source before, which drops them
             cont = bool(cxx.n_calls) and float(t_start) >= float(cxx.last_call_t)
             t0 = float(cxx.grid_t0) if cont else float(t_start)
             lag = 0.0 if cxx.label_time else float(dt)
@@ -229,7 +230,7 @@ class ControlPlan:
             kw["tick_fns"].append(tick)
             kw["tick_origins"].append(t0 + float(cxx.group_offset(gi)) + lag)
             kw["tick_next_ks"].append(int(cxx.group_next_k(gi)) if cont else 0)
-            kw["tick_catch_ups"].append(cont)
+            kw["tick_catch_ups"].append(cont and not state)
         return kw
 
     def _snapshot_slots(self, n_py: int) -> list:

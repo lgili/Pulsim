@@ -300,9 +300,10 @@ ticks itself (the chain entry point).
 A chain you pass keeps its tick counters and block states across
 `simulate()` calls on the same builder: a run that goes on from the
 previous `t_end` (`resume_from=`) continues the tick grid; a run that
-starts earlier restarts it; one that starts later continues it and fires
-the overdue ticks one per step (late by up to the gap,
-`control_tick_jitter_max`). A circuit's C-block graph restarts at every
+starts earlier restarts it; one that starts later continues it, and under
+`control_tick='label'` fires the overdue ticks one per step (late by up to
+the gap, `control_tick_jitter_max`); under `'state'` the overdue ticks are
+dropped and the grid goes on from the new `t_start`. A circuit's C-block graph restarts at every
 run without `resume_from` (G22); with it, it continues the state the
 *last* run left (resume from that run's snapshot). The C-block graph is compiled once per circuit layout.
 `control_tick_counts` and `CBlockHandle.n_fires` count the last run's

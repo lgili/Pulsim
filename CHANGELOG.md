@@ -11,8 +11,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 On `engine='pwl'` every control graph's rate group (closed-loop helpers, C blocks, a chain with
 `Rate`s run beside another controller) is now a source of the run's event queue, under both
 `control_tick='label'` and `'state'`; the graph runs its due groups in one pass where it ran
-before. Results, `control_tick_counts`, jitter and snapshots are unchanged (619 `simulate()`
-calls of 44 tick / closed-loop / control-graph / resume test files digest-identical), and a
+before. Results, `control_tick_counts`, jitter and snapshots are unchanged except where listed
+below (619 `simulate()` calls of 44 tick / closed-loop / control-graph / resume test files
+digest-identical), and a
 closed-loop pwl run costs 6 to 7 % fewer instructions per step (10 kHz buck: −7.0 % plain,
 −6.8 % with `discontinuity_restart`, −6.1 % with the split): the graph no longer allocates at
 every step. What a user sees:
@@ -28,6 +29,13 @@ every step. What a user sees:
   source: a Python loop resumed beside a closed loop ticked one fixed step late on trbdf2
   (24T + dt, 26T + dt, ...); it ticks on its grid now. The graph groups' own entries still carry
   the fixed engine's one-step state-time lag (`docs/known-limitations.md`).
+- A closed loop reused under `control_tick='state'` by a run that starts later than the last
+  one ended: same ticks, counts and states, but `control_tick_jitter_max` is the ticks' own
+  lateness (0 on the grid) instead of the gap (the graph's index lagged the queue's before).
+- **BREAKING:** a control graph `Rate` shorter than the fixed `dt` beside another controller
+  under `control_tick='label'` now raises `ControlGraphBuildError` (a `ValueError`) before the
+  run, as under `'state'`; it raised `SimulationAborted` from inside the run before. Catch
+  `ControlGraphBuildError`, or make the period at least `dt`.
 - New: `Simulation.add_graph_tick(graph, group, period, origin, k0, closed_end, catch_up,
   slot=-1)`, `Simulation.add_tick(..., slot=-1)`, and `run_transient(tick_marks_from=,
   tick_catch_ups=, tick_slots=)` (add-unified-event-queue design D11). A `run_until`

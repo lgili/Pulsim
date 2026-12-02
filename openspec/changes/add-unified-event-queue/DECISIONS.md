@@ -818,8 +818,12 @@ schedules; a separate recording would restate them (same reason as 0.2, entry 19
     snapshot's group entries removed" contradicts D11 5.(i) (the set stays): the set stays, and
     the order is the canonical one; (3) on a resume the fixed engine reads only the Python
     sources' entries (by slot), a graph group's grid comes from the graph, as before; (4)
-    `catch_up` is set for every continued graph (`ControlPlan`'s `cont`), never for a Python
-    source.
+    `catch_up` is set for every continued graph under `'label'` (`ControlPlan`'s `cont`; the
+    graph caught up when it ticked itself), never under `'state'` (its groups were queue sources
+    before, which drop the overdue instants) and never for a Python source. Under `'state'` the
+    graph's index now follows the queue's, so after a forward gap `control_tick_jitter_max`
+    reads the ticks' own lateness (0) instead of the gap (5T in the review's probe; ticks,
+    counts and states identical).
   - Found, not fixed: a `'state'` group's snapshot entry is its queue origin `t0 + offset + dt`
     (the state-time lag), and trbdf2 schedules the group there after a pwl → trbdf2 resume:
     the graphs tick one fixed step late (24.05T, 25.05T, ... for a resume at 24T, before and
@@ -827,3 +831,11 @@ schedules; a separate recording would restate them (same reason as 0.2, entry 19
     loop's lagged entry before). Writing the unlagged origin would change every `'state'`
     snapshot's values: an owner decision, xfail in `test_control_graph_pwl_queue.py`,
     `docs/known-limitations.md`.
+- **Review of the implementation** (fresh context, 2026-12-02) and its fixes: (1) `catch_up` was
+  also set for `'state'` continuations (15 ticks instead of the base's 10 after a forward gap):
+  now `'label'` only; (2) `Simulation.run_until` continuations re-applied the first call's `k0` /
+  `catch_up` / NaN origin (21 to 41 ticks instead of 20 on a split run): a continuation now takes
+  the graph's own next index on the first call's grid; (3) a `Rate` shorter than `dt` beside
+  another controller under `'label'` is refused before the run (`ControlGraphBuildError`), where
+  the run raised `SimulationAborted` before: CHANGELOG BREAKING. Not built: the observer's early
+  return when nothing is marked (design D11 2.); the member scratch alone measured below the base.
