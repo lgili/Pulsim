@@ -238,26 +238,47 @@ def test_f_5_3_a_short_pulse_is_not_dropped_by_the_lcp(d):
 # Side observation (from group A): the F-3-3 flyback on the exact engine
 # ---------------------------------------------------------------------------
 
-def _flyback_vout(mode):
+def _flyback_run(engine, t_end, **kw):
     from .test_saturable_transformer import _flyback
     b = _flyback(False, 1.0)
     pwm = p.make_pwm_switch_fn(frequency=100e3, duty=0.5, switch_idx=0,
                                num_switches=b.graph.num_switches, phase=0.0)
-    r = _quiet(lambda: p.simulate(b, 1e-3, engine="dsed", switch_fn=pwm, mode_selection=mode))
+    return _quiet(lambda: p.simulate(b, t_end, engine=engine, switch_fn=pwm, **kw))
+
+
+def _flyback_vout(r):
     t = np.asarray(r.times)
     return p.time_average(t, np.asarray(r.v("vout")) - np.asarray(r.v("sec_neg")), t_from=8e-4)
 
 
-@pytest.mark.parametrize("mode", [
-    "auto",
-    pytest.param("legacy", marks=pytest.mark.xfail(strict=True, reason=(
-        "default-path defect of today's default selector, fixed by the release's flip "
-        "to 'auto': at every gate-off the settle keeps the secondary diode OFF (v_D = 0 at "
-        "t+: the secondary current is a state at 0) and the forward bias exists only inside "
-        "the 1e-14 s R_off transient that collapses the magnetising current, which no "
-        "settle decision reads (i_p 2.06 A -> 1e-7 A, v_out 0 V; guard: 0 repairs)"))),
-])
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
 def test_the_flyback_secondary_conducts_on_the_exact_engine(mode):
-    """Truth: the restart fixed step (group A's fix) and the exact engine under 'auto'
-    agree on the mean output 16.36 V (bucket-3 F-3-3: 16.365 V over 0.8..1 ms)."""
-    assert _flyback_vout(mode) == pytest.approx(16.36, rel=2e-3)
+    """Truth: the fixed engine with the restart rule, 16.3650913..16.3650918 V over
+    0.8..1 ms at dt 2.5 / 5 / 10 ns (spread 5.5e-7 V, 3.4e-8 relative). The exact engine on a
+    10 ns output grid read 16.3650910 V on macOS. Bound: rel 2e-6, twice the
+    cross-platform floor of a long run (1e-6), 60x the fixed engine's dt spread.
+    A real miss: the default selector read 0.000 V before the guard looked inside
+    the collapsed transient (and the 300 event samples alone read 16.357 V: a
+    trapezoid over three samples per period, not the engine)."""
+    truth = _flyback_vout(_flyback_run("pwl", 1e-3, dt=5e-9, discontinuity_restart=True))
+    exact = _flyback_vout(_flyback_run("dsed", 1e-3, dt_out=1e-8, mode_selection=mode))
+    assert exact == pytest.approx(truth, rel=2e-6)
+
+
+def test_the_flyback_gate_off_hands_the_magnetising_current_to_the_secondary():
+    """Closed form of the gate-off on the default selector: the secondary flux
+    linkage M·i_p + L_s·i_s is continuous through the switch's R_off transient,
+    so with i_s(0-) = 0 (the g_off leakage, 2.4e-8 A) i_s(0+) = (M / L_s)·i_p(0-)
+    = i_p(0-) / N. Read one 1 ns sample later: -8.6e-8 relative on macOS (that
+    nanosecond's ramp, ~1.3e-7 A of 3.96 A); bound rel 1e-5. A real miss is the
+    whole current: before, i_s(0+) read -2.4e-8 A (the 2.06 A dissipated in R_off
+    and g_off)."""
+    from .test_saturable_transformer import N
+    r = _flyback_run("dsed", 6e-6, dt_out=1e-9)
+    t = np.asarray(r.times)
+    k = int(np.searchsorted(t, 5e-6, side="right")) - 1   # the gate-off row (left limit)
+    assert t[k] == pytest.approx(5e-6, abs=1e-12) and 0 < t[k + 1] - t[k] <= 1.5e-9
+    i_p = float(np.asarray(r.i("T1.p"))[k])
+    i_s = float(np.asarray(r.i("T1.s"))[k + 1])
+    assert i_p > 2.0
+    assert i_s / i_p == pytest.approx(1.0 / N, rel=1e-5)

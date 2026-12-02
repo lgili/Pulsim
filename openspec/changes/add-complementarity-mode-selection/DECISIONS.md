@@ -1983,3 +1983,38 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   `test_the_lone_turn_on_pair_sum_is_refused_with_an_injection` (a zero `b_extra_fn` changes
   both the one- and the two-bridge run; its "two bridges bit-identical to a zero injection"
   assertion was the scope this change lifts).
+
+## The guard looks inside a collapsed transient (2026-12-02, fix/core-exact-flyback-settle)
+
+- **Finding** (group C side observation F-3-3): `_flyback(False, 1.0)`, `engine='dsed'`, default
+  selector, 1 ms: v_out 0.000 V; i_p 2.06141 A → 9.6e-8 A at every gate-off.
+- **Mechanism, read with the settle instrumented** (the earlier hypothesis, "v_D1 = 0 at t+, a
+  tie", does not hold): at t = 5 µs the held state is (v_C, i_p, i_s) = (−1.2e-9 V, 2.06141 A,
+  −2.39e-8 A). D1 reads v_D = −23.88 V (the on-interval reverse bias, held by i_s through
+  g_off = 1e-9 S): OFF by value, 24 V from V_th, no ladder. The projection of the mode
+  (Q1 OFF, D1 OFF) collapses its fast cluster (τ = 2.62e-13 s, amplitude 2.06141 A) to
+  (2.9e-11 V, 9.6e-8 A, −2.9e-20 A); the second cascade reads −2.9e-11 V: OFF. Guard: the judge
+  from the projected state and from the held state (constraint re-initialised, no projection)
+  at 100·h_e = 1e-10 s and 1e4·h_e = 1e-8 s: consistent (the transient is over), no reinit
+  record (no ideal cut-set), no projection record either (its significance, 1e-3 of
+  max(|x0|, iscale = 48 kA), misses 2.06 A): 4 checks, 0 repairs. Inside the transient D1's
+  OFF signal reaches ~1.7e8 V (di_s/dt = −v_p/(N·L_lk) ≈ 7.7e14 A/s at t+).
+- **Decision**: in `guard_check_`, after both judges confirm, a non-located event whose
+  pending projection is at t (`proj_pending_ && proj_t_ == t`) calls
+  `off_forward_in_collapse_` (out of line): when the projection removed more than half of a
+  state above 1e-6 of the held state's largest entry, the settled mode is advanced from the held
+  state to τ, τ/10, τ/100, τ/1000 (τ = the collapsed cluster's `fast_cluster_tau`) and an OFF
+  diode breaking its law there (`breaks_law_`, the judge's test, with the ideal-path hold) makes
+  the mode inconsistent: the LCP confirms or repairs, as for an impulsive re-initialisation. The
+  settle, the judge and the LCP are unchanged; `'lcp'` / `'auto'` never reach the guard.
+- **Numbers**: default = 'auto' bit for bit on the flyback (2 repairs in 20 µs, D1, 1.69e8 V and
+  3.29e8 V); 10 ns output grid 16.3650910 V, fixed engine 16.3650913 / 16.3650914 / 16.3650918 V
+  at dt 2.5 / 5 / 10 ns. The 16.357 V quoted for 'auto' was the trapezoid over the 300 event
+  samples. i_s(0+)/i_p(0−) = 1/N within −8.6e-8 one 1 ns sample later.
+- **Reach and cost**: bit-identity probe (36 arrays, default and 'shadow'): identical; its 1203
+  confirmed non-located decisions called the new function once and never advanced. Exact test
+  files: 45341 such decisions, 2349 calls, 409 past the significance test, 241 sent to the LCP,
+  all in two circuits (`flyback_converter.yaml`, run by two tests, and
+  `half_bridge_transformer_dc.yaml`); scoreboard (dsed, default)
+  flyback_converter 1.37e-6 → 2.77e-7, half_bridge_transformer_dc 2.99e-6 → 2.61e-6.
+
