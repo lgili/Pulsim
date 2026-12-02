@@ -171,7 +171,22 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   quadratures are equally far from the truth with opposite signs (sum
   −1.14e-4 in the loop, +1.10e-4 stored, over 160 such steps); the stored
   sign happens to cancel the other steps' −7.8e-5. The feeds' agreement is
-  asserted in `python/tests/test_release_findings_b2.py`.
+  asserted in `python/tests/test_release_findings_b2.py`. Every reader of
+  the stored arrays (`device_loss_summary`, `res.avg`, a trapezoid over
+  `with_event_limits`) has this gap. With the restart rule and the split,
+  on the 325 V / 1 mΩ bridge (470 µF ‖ 1 kΩ, `dt` = 1 µs, 60 ms), the
+  diode charge matches `C·Δv + ∫v/R` to 3.1e-4 at V_th = 0.7 (5.6e-5 at
+  0.5 µs, 8.7e-6 at 0.25 µs) and 1.3e-5 at V_th = 0. Trapezoids of the
+  raw `res.i` samples, which miss the right limits, read 4.9e-3 and
+  1.0e-5. The in-loop record closes it to 3e-12. Without the rule every
+  reader reads 3e-12, because the trapezoid is then the method. To close
+  it, the engine would have to store the quadrature start of each restart
+  (sub)step and of each split event (`StepLines::x_start`, `right[j]`,
+  the held row) beside the right limits, and the integral readers would
+  have to start their lines there. On a snubbed boost (1 nF across the
+  diode), a diode turn-on about C·v / i_L ≈ 1.5 ns after a gate edge is not located inside
+  the restart step, so the right limit holds the diode OFF; the summary
+  then reads its charge −2.2e-3 off at `dt` = T/400.
 * **Event splitting** (with the restart rule): a retried step is re-taken
   without its interior events; an even number of edges of an opaque
   `switch_fn` inside one step is not seen. A diode flip in the restart
