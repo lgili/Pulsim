@@ -16,6 +16,7 @@
 // default and the voltage-sanity check. The exact (event-driven) engine is
 // composed in Python today; `Simulation` refuses it by name.
 
+#include "pulsim/blockchain/chain.hpp"
 #include "pulsim/ir/circuit.hpp"
 #include "pulsim/pwl/cache.hpp"
 #include "pulsim/pwl/diode_event_state.hpp"
@@ -27,6 +28,7 @@
 #include "pulsim/solver/voltage_sanity.hpp"
 #include "pulsim/streaming/live_ring.hpp"
 
+#include <cmath>
 #include <format>
 #include <functional>
 #include <limits>
@@ -247,8 +249,10 @@ public:
     /// `offset` shifts the grid: ticks at t_start + offset + k*period.
     /// `monitor`: a `Kind::Monitor` (trbdf2 neither lands on it nor
     /// re-samples the gate after it; pwl ticks it on its grid as any tick).
+    /// `slot` (pwl): its entry in the run's snapshot `tick_origin` /
+    /// `tick_next_k` (-1: its registration index, as before graph ticks).
     void add_tick(Real period, TickFn fn, Real offset = Real{0},
-                  bool monitor = false) {
+                  bool monitor = false, int slot = -1) {
         if (!(period > Real{0})) {
             throw OptionsError("tick", std::format(
                 "Simulation.add_tick: period must be positive, got {}", period));
@@ -256,7 +260,42 @@ public:
         tick_periods_.push_back(period);
         tick_offsets_.push_back(offset);
         tick_monitors_.push_back(monitor ? 1 : 0);
+        tick_slots_.push_back(slot < 0 ? static_cast<int>(ticks_.size()) : slot);
         ticks_.push_back(std::move(fn));
+    }
+    /// pwl (design D11): a control graph's rate group `group` as a source of
+    /// the run's queue, on the graph's own grid: instants `origin` + k*period
+    /// (origin NaN = the run's t0), from index `k0` (max = from t0),
+    /// `closed_end` = an instant at t_end fires too, `catch_up` = `k0` is
+    /// taken even when its instants are before t0 (one per observer call).
+    /// The tick marks the group with the queue's index (C++, no GIL); the
+    /// graph's every-step observer (step observer or tick_before) runs the
+    /// marked groups in one pass. At one instant the graph ticks are taken
+    /// before tick_before, the add_tick sources after it. `slot`: its
+    /// snapshot entry (-1: none). The graph is queue-driven during each run
+    /// call only (reset on return and on a throw).
+    void add_graph_tick(blockchain::BlockChain& g, int group, Real period,
+                        Real origin, std::uint64_t k0, bool closed_end,
+                        bool catch_up, int slot = -1) {
+        if (plan_.engine != Engine::FixedTrap) {
+            throw UnsupportedError(std::string(pwl::engine_name(plan_.engine)),
+                "add_graph_tick", "", "",
+                "Simulation.add_graph_tick: the fixed engine only; the "
+                "variable-step engine ticks a graph with add_tick and the "
+                "graph's tick observer.");
+        }
+        if (group < 1 || static_cast<Size>(group) >= g.n_groups()) {
+            throw OptionsError("group", std::format(
+                "Simulation.add_graph_tick: no rate group {} (the graph has "
+                "{} groups, group 0 is the every-step one)", group, g.n_groups()));
+        }
+        if (!(period > Real{0})) {
+            throw OptionsError("tick", std::format(
+                "Simulation.add_graph_tick: period must be positive, got {}",
+                period));
+        }
+        graph_ticks_.push_back({&g, group, period, origin, k0, closed_end,
+                                catch_up, slot});
     }
     /// pwl: runs on every tick instant before the ticks (a composed control
     /// graph's state update).
@@ -382,13 +421,27 @@ public:
         // A snapshot with one tick grid per tick source (the run that wrote
         // it had the same ticks) keeps that grid and its next index:
         // simulate()'s _resume_tick_origins / _resume_tick_next_k rule.
+        // design D11 5.: the sources that carry snapshot entries count (a
+        // graph group without one keeps its grid in the graph), each read
+        // at its slot.
+        std::size_t n_entries = ticks_.size();
+        for (const auto& gt : graph_ticks_) n_entries += gt.slot >= 0 ? 1 : 0;
+        bool custom_slots = !graph_ticks_.empty();
+        for (std::size_t j = 0; j < tick_slots_.size(); ++j) {
+            custom_slots = custom_slots || tick_slots_[j] != static_cast<int>(j);
+        }
+        if (custom_slots) check_tick_slots_(n_entries);
         std::vector<Real> origins;
         std::vector<std::uint64_t> next_k;
         if (resume != nullptr && !ticks_.empty()
-            && resume->tick_origin.size() == ticks_.size()) {
-            origins = resume->tick_origin;
-            if (resume->tick_next_k.size() == ticks_.size()) {
-                next_k = resume->tick_next_k;
+            && resume->tick_origin.size() == n_entries) {
+            for (const int sl : tick_slots_) {
+                origins.push_back(resume->tick_origin.at(static_cast<Size>(sl)));
+            }
+            if (resume->tick_next_k.size() == n_entries) {
+                for (const int sl : tick_slots_) {
+                    next_k.push_back(resume->tick_next_k.at(static_cast<Size>(sl)));
+                }
             }
         }
         const bool dc_op = opts_.start_from_dc_op && !ran_
@@ -405,8 +458,39 @@ public:
                 if (!next_k.empty()) r.k0 = next_k[j];
                 tp.rates.push_back(r);
             }
-            tp.fn = [this](std::uint32_t j, const events::TickInfo&, Real tt,
-                           const Vector& x) { ticks_[j](tt, x); };
+            // design D11: the graph groups after the Python ticks; they
+            // mark (before tick_before), the graph runs them in one pass
+            blockchain::QueueDrivenGuard queue_guard;
+            if (custom_slots) tp.slot.assign(tick_slots_.begin(), tick_slots_.end());
+            if (!graph_ticks_.empty()) {
+                tp.marks_from = static_cast<std::uint32_t>(ticks_.size());
+                for (const auto& gt : graph_ticks_) {
+                    // a continuation (run_until after run_until) keeps the
+                    // grid of the first call and the graph's own next index
+                    // (it is the queue's: mark_queued); the registered k0 /
+                    // catch_up serve the first call only
+                    events::Rate r{gt.period, Real{0},
+                        std::isnan(gt.origin) ? origin : gt.origin, gt.k0,
+                        gt.closed_end, gt.catch_up};
+                    if (ran_) {
+                        r.k0 = gt.g->group_next_k(gt.group);
+                        r.catch_up = false;
+                    }
+                    tp.rates.push_back(r);
+                    tp.slot.push_back(gt.slot);
+                    queue_guard.drive(*gt.g);
+                }
+            }
+            const auto n_py = static_cast<std::uint32_t>(ticks_.size());
+            tp.fn = [this, n_py](std::uint32_t j, const events::TickInfo& info,
+                                 Real tt, const Vector& x) {
+                if (j < n_py) {
+                    ticks_[j](tt, x);
+                } else {
+                    const auto& gt = graph_ticks_[j - n_py];
+                    gt.g->mark_queued(gt.group, info.k);
+                }
+            };
             tp.before = tick_before_;
             auto observer = observer_;
             auto cancel = cancel_;
@@ -420,7 +504,7 @@ public:
             }
             res = solver::run_transient(cache, g, p, so, switch_fn, b_extra_,
                     dc_op, refresh_, observer, x0, cancel, resume, next_jump_,
-                    next_edge_, ticks_.empty() ? nullptr : &tp, hooks_);
+                    next_edge_, tp.rates.empty() ? nullptr : &tp, hooks_);
             if (ring_rows) ring_rows->finish(res);
         } else {
             auto to = to_trbdf2_options(opts_);
@@ -617,6 +701,34 @@ private:
     std::vector<Real> tick_offsets_;
     std::vector<char> tick_monitors_;
     std::vector<TickFn> ticks_;
+    std::vector<int> tick_slots_;
+    struct GraphTick {
+        blockchain::BlockChain* g;
+        int group;
+        Real period;
+        Real origin;
+        std::uint64_t k0;
+        bool closed_end;
+        bool catch_up;
+        int slot;
+    };
+    std::vector<GraphTick> graph_ticks_;
+    /// The snapshot slots of the sources that carry one: 0..n-1, once each.
+    void check_tick_slots_(std::size_t n) const {
+        std::vector<char> seen(n, 0);
+        auto take = [&](int sl) {
+            if (sl < 0) return;
+            if (static_cast<std::size_t>(sl) >= n || seen[static_cast<Size>(sl)]) {
+                throw OptionsError("slot", std::format(
+                    "Simulation: tick snapshot slots must number the {} sources "
+                    "that carry one 0..{} once each (slot {} repeats or is out "
+                    "of range)", n, n - 1, sl));
+            }
+            seen[static_cast<Size>(sl)] = 1;
+        };
+        for (const int sl : tick_slots_) take(sl);
+        for (const auto& gt : graph_ticks_) take(gt.slot);
+    }
     solver::StepObserverFn tick_before_;
     std::shared_ptr<streaming::LiveRing> live_ring_;
     std::function<void(Real)> progress_;

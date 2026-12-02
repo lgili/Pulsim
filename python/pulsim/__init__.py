@@ -2183,21 +2183,49 @@ def _run_on_simulation(circuit, run_opts, kw, sim=None):
     if get("resume_from") is not None:
         sim.restore(kw["resume_from"], False)  # simulate()'s t_start wins
     if get("tick_periods"):
-        for period, fn in zip(kw["tick_periods"], kw["tick_fns"]):
-            sim.add_tick(period, fn)
+        _graphs = get("tick_marks_from", -1)
+        if _graphs < 0:
+            for period, fn in zip(kw["tick_periods"], kw["tick_fns"]):
+                sim.add_tick(period, fn)
+        else:  # design D11: the control graphs' rate groups after them
+            _register_graph_ticks(sim, kw, _graphs)
     if get("tick_before") is not None:
         sim.set_tick_before(kw["tick_before"])
     # A resume's tick grid: the kernel re-derives it from the snapshot (the
     # _resume_tick_origins rule); any other key here would be dropped.
     _left = kw.keys() - _SIM_RUN_KW
-    if _left and not (get("resume_from") is not None
-                      and _left <= {"tick_origins", "tick_next_ks"}):
+    if _left and not (get("tick_marks_from", -1) >= 0
+                      and _left <= _SIM_GRAPH_TICK_KW) \
+            and not (get("resume_from") is not None
+                     and _left <= {"tick_origins", "tick_next_ks"}):
         raise AssertionError(
             f"simulate(): run keyword(s) {sorted(_left)} have no "
             "Simulation setter (a kernel defect, please report it)")
     # simulate() attaches the handles; the result reads the builder whose
     # pool the run stamped device state into.
     return _with_trace(_pulsim_module._run_simulation(sim), trace), sim.builder
+
+
+# The list hand-off of graph rate groups (ControlPlan.fixed_tick_kwargs).
+_SIM_GRAPH_TICK_KW = frozenset((
+    "tick_origins", "tick_next_ks", "tick_closed_ends", "tick_marks_from",
+    "tick_catch_ups", "tick_slots"))
+
+
+def _register_graph_ticks(sim, kw, n_py):
+    """The tick sources of a plan with control graphs on the object: the
+    Python ones (add_tick, each at its snapshot slot; a resume's grid is
+    re-derived by the kernel), then each graph rate group (add_graph_tick,
+    on the graph's grid as fixed_tick_kwargs computed it)."""
+    slots = kw["tick_slots"]
+    for j, (period, fn) in enumerate(zip(kw["tick_periods"], kw["tick_fns"])):
+        if j < n_py:
+            sim.add_tick(period, fn, 0.0, False, slots[j])
+            continue
+        cxx, gi = fn._graph_group
+        sim.add_graph_tick(cxx, gi, period, kw["tick_origins"][j],
+                           kw["tick_next_ks"][j], kw["tick_closed_ends"][j],
+                           kw["tick_catch_ups"][j], slots[j])
 
 
 def _with_trace(res, trace):
@@ -4212,14 +4240,12 @@ def _plan_run(
         # a recipe. The hooks (mmc_arms, on_cache) take the OBJECT's cache, so
         # their refactors reach the pool the run solves; the object is built
         # first for them, on the same RunOptions.
-        # control_tick='state' graphs tick as kernel queue sources on their own
-        # grid (an origin and next k per group, continued across reruns), which
-        # Simulation.add_tick cannot carry yet: those runs take the pre-object
-        # driver, explicitly.
+        # A control graph's rate groups reach the object through
+        # Simulation.add_graph_tick (design D11 of add-unified-event-queue).
         # (an if, not a boolean expression: simulate() pays on every call)
         _via_sim = False
         if _run_circuit is not None and _kernel_run is None \
-                and _PWL_RECIPE.get() is None and not _plan._queue_groups:
+                and _PWL_RECIPE.get() is None:
             _via_sim = True
         step = _planning.new(_planning.FixedStep, (
             dt, store_every, max_dt_halvings, _run_opts, _via_sim))

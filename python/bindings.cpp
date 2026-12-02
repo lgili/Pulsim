@@ -5315,7 +5315,10 @@ void init_module(py::module_& m) {
            Real tick_origin,
            std::vector<Real> tick_origins,
            std::vector<std::uint64_t> tick_next_ks,
-           std::vector<bool> tick_closed_ends) {
+           std::vector<bool> tick_closed_ends,
+           std::int64_t tick_marks_from,
+           std::vector<bool> tick_catch_ups,
+           std::vector<std::int32_t> tick_slots) {
             // add-unified-event-queue group 5: Python tick sources, which
             // the kernel's queue schedules (source j calls tick_fns[j]).
             // a graph's queue tick (CxxChainTick) runs in C++, no GIL
@@ -5344,11 +5347,46 @@ void init_module(py::module_& m) {
                     tick_next_ks.size() == tick_periods.size() && !tick_origins.empty()
                         ? tick_next_ks[j]
                         : std::numeric_limits<std::uint64_t>::max(),
-                    j < tick_closed_ends.size() && tick_closed_ends[j]});
+                    j < tick_closed_ends.size() && tick_closed_ends[j],
+                    j < tick_catch_ups.size() && tick_catch_ups[j]});
             }
-            tick_plan.fn = [&tick_fns](std::uint32_t j, const pulsim::events::TickInfo&,
-                                       Real t, const Vector& xs) {
-                tick_fns[j](t, xs);
+            // design D11: the sources from tick_marks_from on are control-graph
+            // rate groups (make_queue_tick); each marks its group with the
+            // queue's index, before tick_before, and the graph is queue-driven
+            // for this run only (the guard resets it on return and on a throw)
+            pulsim::blockchain::QueueDrivenGuard queue_guard;
+            std::vector<pulsim::blockchain::ChainTick*> graph_ticks(tick_fn_objs.size(), nullptr);
+            if (tick_marks_from >= 0) {
+                tick_plan.marks_from = static_cast<std::uint32_t>(tick_marks_from);
+                for (std::size_t j = static_cast<std::size_t>(tick_marks_from);
+                     j < tick_fn_objs.size(); ++j) {
+                    auto* ct = py::isinstance<pulsim::blockchain::ChainTick>(tick_fn_objs[j])
+                        ? &tick_fn_objs[j].cast<pulsim::blockchain::ChainTick&>() : nullptr;
+                    if (ct == nullptr || ct->chain == nullptr || ct->group < 1) {
+                        throw std::invalid_argument(
+                            "run_transient: tick_fns from tick_marks_from on must be "
+                            "BlockChain.make_queue_tick(group) sources");
+                    }
+                    graph_ticks[j] = ct;
+                    queue_guard.drive(*ct->chain);
+                }
+            }
+            if (!tick_slots.empty()) {
+                if (tick_slots.size() != tick_periods.size()) {
+                    throw std::invalid_argument(
+                        "run_transient: tick_slots must be empty or as long as "
+                        "tick_periods");
+                }
+                tick_plan.slot = tick_slots;
+            }
+            tick_plan.fn = [&tick_fns, &graph_ticks](
+                               std::uint32_t j, const pulsim::events::TickInfo& info,
+                               Real t, const Vector& xs) {
+                if (auto* ct = graph_ticks[j]) {
+                    ct->chain->mark_queued(ct->group, info.k);
+                } else {
+                    tick_fns[j](t, xs);
+                }
             };
             if (py::isinstance<pulsim::blockchain::ChainTick>(tick_before_obj)) {
                 tick_plan.before =
@@ -5470,6 +5508,9 @@ void init_module(py::module_& m) {
         py::arg("tick_origins") = std::vector<Real>{},
         py::arg("tick_next_ks") = std::vector<std::uint64_t>{},
         py::arg("tick_closed_ends") = std::vector<bool>{},
+        py::arg("tick_marks_from") = std::int64_t{-1},
+        py::arg("tick_catch_ups") = std::vector<bool>{},
+        py::arg("tick_slots") = std::vector<std::int32_t>{},
         "Run a fixed-dt transient simulation. switch_fn(t) "
         "→ SwitchStateMask; b_extra_fn(t) → Vector adds "
         "to b_constant at each step. `step_observer(t, x)` "
@@ -6510,8 +6551,8 @@ void init_module(py::module_& m) {
                 }
                 BlockChain* ch = &self;
                 return ChainTick{ch, [ch, group](Real, const Vector&) {
-                    ch->mark_queued(group);
-                }};
+                    ch->mark_queued(group, ch->group_next_k(group));
+                }, group};
             }, py::arg("group"), py::keep_alive<0, 1>(),
             "The kernel tick source of rate group `group` (C++, no GIL): "
             "marks it due for the graph's next fixed-step pass.")
