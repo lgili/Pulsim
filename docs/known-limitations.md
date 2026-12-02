@@ -175,13 +175,10 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   `switch_fn` inside one step is not seen. A diode flip in the restart
   window after an event is located (turn-on and turn-off), except: a flip
   in the first stage of a sub-step that starts at an event (taken at the
-  event), a second flip in the rest of an already cut restart step, and a
-  turn-off in the run's first step when its transient is faster than the
-  step (`three_phase_diode_rectifier`'s first turn-off, at 0.63·dt, is
-  booked at 1.20·dt: τ = R_on·C = 0.1·dt; SDIRK's stage 2 does turn the
-  diode off, but by its own 4 V overshoot, and the backward-Euler re-take,
-  0.66 V short, keeps it on, so the step reads it as an overshoot;
-  `python/tests/test_split_locator_reconduction.py`). The rule alone dates
+  event), and a second flip in the rest of an already cut restart step (a
+  turn-off in the run's first step whose transient is faster than the step,
+  such as `three_phase_diode_rectifier`'s at 0.63·dt, is located on
+  sub-steps: `python/tests/test_restart_startup_substeps.py`). The rule alone dates
   a diode flip inside a step at the step end (no locator): on
   `forward_converter` the D_fw hand-over after the switch turn-on costs the
   exact grade 1.5e-4 / 3.3e-5 / 3.5e-5 at dt = 100 / 50 / 25 ns (first
