@@ -4665,9 +4665,10 @@ inline SimulationResult run_transient(
         // its OFF diodes' leakage alone, so the solve leaves it at round-off (C/h against
         // g_off: about 10 mV at dt = 1 us, 0.1 V at 0.1 us), and each diode's own voltage
         // with it. The settle decided a bridge pair's turn-on on one diode's voltage while
-        // their sum was 1.120 V, not 2 V_th (a 0.28 V early cut). One exact step of that KCL
-        // (lone_island_kcl) puts the common mode where the circuit sets it before any
-        // diode reads it. Its own islands: `island` holds the locator's between its calls.
+        // their sum was 1.120 V, not 2 V_th (a 0.28 V early cut). One step of that KCL
+        // (lone_island_kcl; exact when the island's OFF diodes end on grounded nodes, each
+        // island on its own sum otherwise) puts the common mode where the circuit sets it
+        // before any diode reads it. Its own islands: `island` holds the locator's between calls.
         auto solve_island_kcl = [&]() PULSIM_STEP_DRIVER {
             std::swap(island, island_kcl);
             diodes.snapshot_on_bits_into(kcl_bits);
