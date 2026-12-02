@@ -5020,19 +5020,21 @@ inline SimulationResult run_transient(
         // the solved mode satisfies: an idle bridge rectifier at 0 V cycled ON/OFF on 200 of
         // 200 steps and warned, its waveforms the rule-off run's to 2.4e-20 V. A step whose
         // only breach is such ties is handled as before (the last solve's bits) but not
-        // reported; cycle_real_t is the step time of the last real cycle.
+        // reported; cycle_real_t is the step time of the last real cycle (set out of line
+        // here, read only in the cold breach block: inline, the pair cost ~0.15 % per step).
         Real cycle_real_t = std::numeric_limits<Real>::quiet_NaN();
-        auto real_cycle = [&]() PULSIM_STEP_DRIVER -> bool {
+        auto note_real_cycle = [&]() PULSIM_STEP_DRIVER {
             const auto ents = diodes.entries();
             for (Size q = 0; q < ents.size() && q < last_solved_bits.size(); ++q) {
                 const auto& e = ents[q];
                 const bool on = last_solved_bits[q];
                 if (e.is_on != on &&
                     models::SwitchedDiode::crossing_signal(on, e.law_voltage(x, on), e.params()) !=
-                        Real{0})
-                    return true;
+                        Real{0}) {
+                    cycle_real_t = t_step;
+                    return;
+                }
             }
-            return false;
         };
         auto step_begin = [&](Size k) PULSIM_STEP_PHASE {
             const Real t = t_step = fixed_grid.at(k_off + k);
@@ -6920,7 +6922,7 @@ inline SimulationResult run_transient(
                 // committed as this one).
                 if (!nl_refresh_effective && masks_seen.repeat(mask)) {
                     mask_cycle = true;
-                    if (restart_rule && real_cycle()) [[unlikely]] cycle_real_t = t_step;
+                    if (restart_rule) [[unlikely]] note_real_cycle();
                     break;
                 }
                 // The solve point of the event iteration (refactor-unified-
@@ -7633,64 +7635,67 @@ inline SimulationResult run_transient(
             }
         };  // step_take
 
+        // the step left unsettled (a mask cycle or a spent budget): out of line, the
+        // default path never runs it
+        auto step_breach = [&](Real t) PULSIM_STEP_DRIVER {
+            // only exact-zero ties cycled (note_real_cycle): handled as a breach, not reported
+            // (a cycle breaks out with flipped set; a spent budget leaves iters at max_iters)
+            const bool tie_only = restart_rule && mask_cycle && !(cycle_real_t == t) &&
+                                  !(flipped && iters >= max_iters);
+            if (opts.strict_event_iterations && !tie_only) {
+                // v2.0 Phase 1: name the diodes that were still
+                // flipping. "iteration hit a mask cycle at
+                // t=3.7e-3" tells a user nothing about WHICH pair
+                // is chattering; on a 200-diode rectifier bank
+                // that is the whole question.
+                std::string culprits;
+                if (has_diodes && !last_solved_bits.empty()) {
+                    const auto& entries = diodes.entries();
+                    for (Size i = 0; i < entries.size() &&
+                                      i < last_solved_bits.size(); ++i) {
+                        if (entries[i].is_on == last_solved_bits[i]) {
+                            continue;   // stable across the last solve
+                        }
+                        if (!culprits.empty()) culprits += ", ";
+                        culprits += pwl::branch_label(
+                            graph, entries[i].branch_id);
+                    }
+                }
+                throw std::runtime_error(std::format(
+                    "run_transient: diode event iteration {} at "
+                    "t = {} after {} solves "
+                    "(strict_event_iterations=true){}; raise "
+                    "max_event_iterations, reduce dt, or give the "
+                    "offending device(s) a small hysteresis band",
+                    mask_cycle ? "hit a mask cycle"
+                                : "exhausted its budget",
+                    t, iters,
+                    culprits.empty()
+                        ? std::string{}
+                        : std::format(" — still flipping: {}",
+                                       culprits)));
+            }
+            // Accept the last consistent solve, flag the step,
+            // keep going — losing the whole run was the greater
+            // wrong (audit: event-iteration-throws-away-
+            // simulation, CONFIRMED). Re-sync the diode bits to
+            // the state x was actually solved under, so the
+            // commutation records, trap history and the next
+            // step all start from a CONSISTENT (x, diode) pair
+            // (adversarial-review finding P0-R1).
+            if (has_diodes && !last_solved_bits.empty()) {
+                diodes.restore_on_bits(last_solved_bits);
+            }
+            if (!tie_only)
+                result.event_iteration_breaches.push_back(
+                    {.t = t, .iterations = iters,
+                     .cycle_detected = mask_cycle});
+        };
         auto step_after_solve = [&]() PULSIM_STEP_PHASE {
             const Real t = t_step;
             const Real t_prev = t_prev_step;
             const bool edge_restart = edge_restart_step;
-            if (flipped || mask_cycle) {
-                // only exact-zero ties cycled (real_cycle): handled as a breach, not reported
-                // (a cycle breaks out with flipped set; a spent budget leaves iters at max_iters)
-                const bool tie_only = restart_rule && mask_cycle && !(cycle_real_t == t) &&
-                                      !(flipped && iters >= max_iters);
-                if (opts.strict_event_iterations && !tie_only) {
-                    // v2.0 Phase 1: name the diodes that were still
-                    // flipping. "iteration hit a mask cycle at
-                    // t=3.7e-3" tells a user nothing about WHICH pair
-                    // is chattering; on a 200-diode rectifier bank
-                    // that is the whole question.
-                    std::string culprits;
-                    if (has_diodes && !last_solved_bits.empty()) {
-                        const auto& entries = diodes.entries();
-                        for (Size i = 0; i < entries.size() &&
-                                          i < last_solved_bits.size(); ++i) {
-                            if (entries[i].is_on == last_solved_bits[i]) {
-                                continue;   // stable across the last solve
-                            }
-                            if (!culprits.empty()) culprits += ", ";
-                            culprits += pwl::branch_label(
-                                graph, entries[i].branch_id);
-                        }
-                    }
-                    throw std::runtime_error(std::format(
-                        "run_transient: diode event iteration {} at "
-                        "t = {} after {} solves "
-                        "(strict_event_iterations=true){}; raise "
-                        "max_event_iterations, reduce dt, or give the "
-                        "offending device(s) a small hysteresis band",
-                        mask_cycle ? "hit a mask cycle"
-                                    : "exhausted its budget",
-                        t, iters,
-                        culprits.empty()
-                            ? std::string{}
-                            : std::format(" — still flipping: {}",
-                                           culprits)));
-                }
-                // Accept the last consistent solve, flag the step,
-                // keep going — losing the whole run was the greater
-                // wrong (audit: event-iteration-throws-away-
-                // simulation, CONFIRMED). Re-sync the diode bits to
-                // the state x was actually solved under, so the
-                // commutation records, trap history and the next
-                // step all start from a CONSISTENT (x, diode) pair
-                // (adversarial-review finding P0-R1).
-                if (has_diodes && !last_solved_bits.empty()) {
-                    diodes.restore_on_bits(last_solved_bits);
-                }
-                if (!tie_only)
-                    result.event_iteration_breaches.push_back(
-                        {.t = t, .iterations = iters,
-                         .cycle_detected = mask_cycle});
-            }
+            if (flipped || mask_cycle) [[unlikely]] step_breach(t);
 
             // 4. Commutation records (Layer 5 V2.2). With the event
             //    split the diode crossings it located come first, at the
