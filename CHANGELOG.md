@@ -6,6 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (numbers change): the exact engine's default selector kept a flyback's secondary diode OFF at the gate-off
+
+With `engine='dsed'` and the default mode selection, a flyback lost its magnetising energy at
+every turn-off: the secondary diode read its on-interval reverse bias (−24 V) at the gate-off,
+stayed OFF, and the event's projection collapsed the 2.06 A magnetising current through the
+switch's `R_off` in 0.26 ps; the forward bias existed only inside that collapsed transient,
+which the complementarity guard did not look at. The guard now samples the settled mode inside
+an event projection that removed more than half of a state (at τ, τ/10, τ/100, τ/1000 of the
+collapsed cluster) and hands a diode that breaks its law there to the LCP, as it already did
+for an impulsive re-initialisation. `_flyback(False, 1.0)` of `test_saturable_transformer.py`,
+1 ms: v_out over 0.8–1 ms 0.000 V → 16.3650910 V on a 10 ns output grid (fixed engine with the
+restart rule: 16.3650913–16.3650918 V at dt 2.5 / 5 / 10 ns); `mode_selection='auto'` gives the same bits.
+Default exact-engine results change only where such a collapse hides a forward bias:
+`EXACT_SCOREBOARD` cells (dsed, default) `flyback_converter.yaml` 1.37e-6 → 2.77e-7 and
+`half_bridge_transformer_dc.yaml` 2.99e-6 → 2.61e-6 against the exact truth; `'lcp'`, `'auto'`
+and the 36 bit-identity arrays (default and `'shadow'`) are unchanged.
+
 ### Fixed: a floating bridge's turn-on inside a restart window, and two floating bridges
 
 With `discontinuity_restart=True` and the split (`enable_substep_state_correction=True`)
