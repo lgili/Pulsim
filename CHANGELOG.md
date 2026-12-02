@@ -6,6 +6,34 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (numbers change under the restart rule): a current ramp ending late in a restart piece is cut there
+
+With `discontinuity_restart=True, enable_substep_state_correction=True` on `engine='pwl'`, a state
+that ramps to rest inside a restart piece (a freewheel diode's current reaching zero after a gate
+turn-off) between 1.185·γh and 3γh ≈ 0.88·h of the piece h (γ = 1 − 1/√2) was integrated across
+by SDIRK: the restart probe's jump test does not fire there, so the ramp-end cut (until now only
+for ends before 1.185·γh) was never armed. On a boost cell (12 V, 50 µH, 60 mA freewheel, h =
+0.25 µs) the charge delivered over the edge step read −24 % at 0.36·h, +18 % at 0.5·h, +17 % at
+0.70·h, +11 % at 0.80·h against a 200× refined run; it now reads within 0.5 % across that window
+(both current directions, h = 0.25 and 0.75 µs). The probe's three stages read the ramp (at rest
+by the third, or a kink in the third), and one more probe stage, solved only on those shapes,
+confirms the rest before the piece is cut at the ramp's end. The same read runs when the jump
+test fired on another state and found no ramp end of its own: at h = 1.5 µs the output
+capacitor the ramp feeds (its rate reverses at θ ≈ 2γh) passed the jump test by 0.4 % and the
+step booked a `capacitor_loop` impulse of the whole ½·L·i² (−50 % charge at 0.58·h); it is now
+cut (+0.3 %). A ramp ending after 0.88·h is still integrated across (+6.5 % of its charge at
+0.88·h, +2.1 % at 0.95·h). The rule alone (split off) and runs without the rule are
+unchanged. Two reference circuits move with the split (every other `pwl+split` cell is
+identical; `ll13_active_clamp_forward` only counts the extra probe stage's factorizations), both
+closer to a dt/20 run of themselves (L1 error over the run):
+- `ll15_boost_closed_loop`: 563 restart cuts (was 476; impulse records unchanged, 413); from
+  4.5655 ms on V(vout) moves by up to 2.2e-4 V, I(L) by 4.2e-6 A, a V(sw) sample by up to 42 V
+  at an edge; V(sw) 1.33e-2 → 1.20e-2, V(vout) 2.34e-6 → 2.27e-6.
+- `ll14_buck_closed_loop`: 148 restart cuts (was 27), 18 impulse records (was 7: the short
+  residues of cut pieces; total `dW` 1.408e-8 → 1.411e-8 J); a V(sw) sample moves by up to
+  31 V at an edge (12 µs); V(sw) 1.39e-2 → 1.30e-2, V(vout) 5.72e-6 → 4.61e-6, I(L1)
+  8.25e-6 → 7.36e-6.
+
 ### Changed: fixed-step control-graph ticks come from the run's event queue
 
 On `engine='pwl'` every control graph's rate group (closed-loop helpers, C blocks, a chain with

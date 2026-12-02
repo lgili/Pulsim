@@ -205,10 +205,15 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   cut where the ramp ends (fixed: ll15 V(vout) offset 2.2e-4 V, the charge
   over the edge step 0.52 -> 2.51 nC). Still open: a ramp shorter than
   γ²h ≈ 0.086·h stays an impulse (the probe cannot tell it from a fast
-  mode; ll15's start-up edges, 413 records); one ending between 1.185·γh
-  and the step end is integrated across by SDIRK (+17 % charge at 0.72·h,
-  `python/tests/test_restart_ramp_end_cut.py`); the rule alone keeps the
-  impulse. The probe runs only where a rate can jump inside a piece (a PWL
+  mode; ll15's start-up edges, 413 records). One ending between 1.185·γh
+  and 3γh ≈ 0.88·h is read from the probe's stages (at rest by its third,
+  or a kink in its third confirmed at rest by one more stage) and cut
+  there too (fixed: +17 % charge at 0.70·h, −24 % at 0.36·h, now within
+  0.5 %); one ending after 0.88·h is still integrated across by SDIRK
+  (+6.5 % of its charge at 0.88·h, +2.1 % at 0.95·h,
+  `python/tests/test_restart_ramp_end_cut.py`). The rule alone keeps the
+  impulse and the late window (an edge on the grid: +17.8 % at 0.5·h; an
+  edge off the grid is sampled at the step start, so its pulse is lost). The probe runs only where a rate can jump inside a piece (a PWL
   diode, a Newton device or stateful history, a `b_extra_fn`, a pulse,
   PWM or current-waveform source). A pulse source's ramp corners (rise and
   fall start and end, a non-zero rise or fall time) are events of the split

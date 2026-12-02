@@ -27,8 +27,8 @@ fails when its err_rms grows past 2x the frozen `known_err:`.
 | circuit | tol | pwl | pwl+restart | pwl+split |
 |---|---:|---:|---:|---:|
 | closed_loop/cl_boost_pi.yaml | 0.02 | 0.0582 | 0.0511 | 7.22e-05 |
-| closed_loop/ll14_buck_closed_loop.yaml | 0.02 | 0.249 | 0.144 | 0.126 |
-| closed_loop/ll15_boost_closed_loop.yaml | 0.02 | 0.22 | 0.0484 | 0.0279 |
+| closed_loop/ll14_buck_closed_loop.yaml | 0.02 | 0.249 | 0.144 | 0.111 |
+| closed_loop/ll15_boost_closed_loop.yaml | 0.02 | 0.22 | 0.0484 | 0.027 |
 | closed_loop/ll16_flyback_closed_loop.yaml | 0.02 | 0.112 | 0.113 | 0.0942 |
 | linear/current_source_rl_step.yaml | 0.001 | 0.00577 | 4e-05 | 4e-05 |
 | linear/rl_natural_response.yaml | 0.001 | 0.00577 | 3.98e-05 | 3.98e-05 |
@@ -98,10 +98,10 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | closed_loop/cl_boost_pi.yaml | pwl+restart | 0.02 | 0.0511 | V(out) | 0.0459 | 1.8% | 0.0013 | 2.6e+03 |
 | closed_loop/ll14_buck_closed_loop.yaml | pwl | 0.02 | 0.249 | V(sw) | undersampled | 10.0% | 4.9e-07 | 0.98 |
 | closed_loop/ll14_buck_closed_loop.yaml | pwl+restart | 0.02 | 0.144 | I(L1) | 0.135 | 0.0% | 3.5e-07 | 0.7 |
-| closed_loop/ll14_buck_closed_loop.yaml | pwl+split | 0.02 | 0.126 | V(sw) | 0.0441 | 2.8% | 5e-07 | 1 |
+| closed_loop/ll14_buck_closed_loop.yaml | pwl+split | 0.02 | 0.111 | V(sw) | 0.0561 | 2.8% | 5e-07 | 1 |
 | closed_loop/ll15_boost_closed_loop.yaml | pwl | 0.02 | 0.22 | V(sw) | undersampled | 20.0% | 2.5e-07 | 0.5 |
 | closed_loop/ll15_boost_closed_loop.yaml | pwl+restart | 0.02 | 0.0484 | V(sw) | 0.0453 | 0.0% | 2.5e-07 | 0.5 |
-| closed_loop/ll15_boost_closed_loop.yaml | pwl+split | 0.02 | 0.0279 | V(sw) | 0.00568 | 10.0% | 2.5e-07 | 0.5 |
+| closed_loop/ll15_boost_closed_loop.yaml | pwl+split | 0.02 | 0.027 | V(sw) | 0.00501 | 10.0% | 2.5e-07 | 0.5 |
 | closed_loop/ll16_flyback_closed_loop.yaml | pwl | 0.02 | 0.112 | V(drain) | 0.0403 | 7.5% | 2.4e-07 | 0.96 |
 | closed_loop/ll16_flyback_closed_loop.yaml | pwl+restart | 0.02 | 0.113 | V(drain) | 0.113 | 0.0% | 1.3e-07 | 0.5 |
 | closed_loop/ll16_flyback_closed_loop.yaml | pwl+split | 0.02 | 0.0942 | V(drain) | 0.00645 | 6.3% | 2.5e-07 | 1 |
@@ -151,8 +151,8 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | closed_loop/cl_boost_pi.yaml | 0.0582 | 0.0511 | 7.22e-05 | 1.32e-06 | 1.29e-06 |
 | closed_loop/cl_buck_aggressive_pi.yaml | 0.00662 | 0.00619 | 0.00404 | 3.72e-05 | 3.24e-05 |
 | closed_loop/cl_buck_pi.yaml | 0.0121 | 0.0044 | 0.00049 | 1.88e-05 | 1.77e-05 |
-| closed_loop/ll14_buck_closed_loop.yaml | 0.249 | 0.144 | 0.126 | 0.000543 | refused |
-| closed_loop/ll15_boost_closed_loop.yaml | 0.22 | 0.0484 | 0.0279 | 0.000264 | refused |
+| closed_loop/ll14_buck_closed_loop.yaml | 0.249 | 0.144 | 0.111 | 0.000543 | refused |
+| closed_loop/ll15_boost_closed_loop.yaml | 0.22 | 0.0484 | 0.027 | 0.000264 | refused |
 | closed_loop/ll16_flyback_closed_loop.yaml | 0.112 | 0.113 | 0.0942 | 0.000361 | refused |
 | diodes/back_to_back_diodes_sine.yaml | 1.14e-05 | 1.14e-05 | 1.14e-05 | 0 | 1.15e-05 |
 | diodes/diode_bridge_rectifier.yaml | 0.000216 | 0.000177 | 0.000187 | 3.22e-05 | 6.58e-06 |
@@ -181,7 +181,7 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | linear/voltage_divider_3stage.yaml | 0 | 0 | 0 | 0 | 0 |
 | magnetics/core_loss_steinmetz_sine.yaml | 0.000228 | 0.000227 | 0.000227 | 0.000123 | 3.5e-06 |
 | magnetics/coupled_inductor_step.yaml | 0.00032 | 0.00032 | 0.000266 | 3.76e-06 | 6.72e-06 |
-| magnetics/half_bridge_transformer_dc.yaml | 0.101 | 7.78e-06 | 7.7e-06 | 2.08e-05 | 1.22e-06 |
+| magnetics/half_bridge_transformer_dc.yaml | 0.101 | 7.78e-06 | 7.7e-06 | 2.08e-05 | 1.18e-06 |
 | magnetics/inductor_chain_step.yaml | 0.00231 | 5.34e-06 | 5.56e-06 | 9.05e-07 | 4.89e-07 |
 | magnetics/transformer_leakage.yaml | 0.0041 | 0.00409 | 0.00409 | 0.000231 | 3.11e-05 |
 | magnetics/transformer_step_up.yaml | 4.64e-06 | 4.64e-06 | 4.64e-06 | 0 | 5.1e-06 |
@@ -242,7 +242,7 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | switching/inverter/ll10_full_bridge_inverter_lc.yaml | 0.05 | 0.000127 | 0.000127 | 9.15e-05 | 0.000127 |
 | switching/isolated/active_clamp_forward.yaml | 0.00425 | 0.00378 | 0.00376 | 0.000117 | 1.25e-06 |
 | switching/isolated/dual_active_bridge.yaml | 0.000265 | 2.4e-06 | 2.4e-06 | 3.49e-05 | 1.86e-06 |
-| switching/isolated/flyback_converter.yaml | 0.949 | 9.03e-06 | 9.03e-06 | 4.3e-05 | 1.13e-06 |
+| switching/isolated/flyback_converter.yaml | 0.949 | 9.03e-06 | 9.03e-06 | 4.3e-05 | 9.47e-07 |
 | switching/isolated/forward_converter.yaml | 0.707 | 9.61e-06 | 9.62e-06 | 2.17e-05 | 1.12e-06 |
 | switching/isolated/full_bridge_dc.yaml | 0.0829 | 2.72e-05 | 2.72e-05 | 0.000141 | 2.72e-05 |
 | switching/isolated/ll11_llc_resonant_converter.yaml | error | error | error | error | refused |

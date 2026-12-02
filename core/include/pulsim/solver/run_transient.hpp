@@ -3156,9 +3156,9 @@ inline SimulationResult run_transient(
             // stays an impulse; upgrade with a two-slope θ if one matters.
             // (a stage 1 that turned a PWL diode keeps the impulse: piece B would
             // start from the pre-event bits, rs_cut.bits below)
-            if (split && jumped && solved && rs_cut.arm && std::isnan(rs_cut.t) &&
+            if (split && solved && rs_cut.arm && std::isnan(rs_cut.t) &&
                 (!has_diodes || (diodes.snapshot_on_bits_into(ip_bits1), ip_bits1 == rs_bits0))) {
-                bool all = true;
+                bool all = jumped;   // (not jumped: the late ramp end below)
                 for (Size k = 0; k < nn; ++k) all = all && ip_nc[3 * k + 2] == Real{0};
                 for (Size k = 0; k < nsat; ++k) all = all && ip_sl[3 * k + 2] == Real{0};
                 for (Size k = 0; k < ne; ++k) all = all && ip_d[2 * k + 1] != Real{2};
@@ -3221,6 +3221,97 @@ inline SimulationResult run_transient(
                     flipped = fl_k;
                     mask_cycle = cy_k;
                     stamped_mask = st_k;
+                }
+                // A ramp that ends after 1.185γh: the test does not fire there (with Δ3 = 0
+                // its d' term (1 + 1/γ)|Δ2| passes |Δ1 − Δ2| at θ = 1.185γh) and SDIRK
+                // integrated across the end (+17 % charge at θ = 2.46γh). Stage 1 lies on
+                // the slope (BE is exact on a ramp: no ε solve) and the state rests at
+                // s0 + rθ, θ = (s3 − s0)/r. Read in both readings, as the test is (a
+                // capacitor tracking a sine rests in the frozen one only): θ ≤ 2γh: |Δ3| ≤
+                // 1e-2·|s3 − s0|, r = Δ1/γh; 2γh < θ < 3γh: Δ3 short of Δ2 by more than
+                // (1 + 1/γ)|Δ1 − Δ2| (the test mirrored: a mode gives |Δ2 − Δ3| =
+                // ρ|Δ1 − Δ2|, a constant curvature equal ones), r the mean of Δ1, Δ2 (a
+                // diode's log-law drop slows the slope's end: Δ1 = Δ2 + 1.2 %). Then one
+                // more frozen stage from s3 must read the rest (|Δ4| ≤ 1e-2·|s3 − s0|): an
+                // extremum also reads Δ = (2, 1, 0)·c (an LC's peak) and reverses there.
+                // That solve is paid only on these shapes.
+                // shortcut: a ramp ending after 3γh (0.88·h) is not read (integrated
+                // across: +6.5 % of its charge at 0.88·h, +2.1 % at 0.95·h); nor are
+                // nonlinear capacitors and saturable cores. Upgrade with stages past 3γh
+                // on every steady ramp if one matters (solves on every restart piece).
+                // Also when the test fired but read no ramp end above (its flag on a
+                // capacitor the ramp feeds: the cap's rate reverses at θ ≈ 2γh, |Δ1 − Δ2|
+                // passing |Δ2|/γ by 0.4 %; a −50 % charge impulse at h = 1.5 µs), on the
+                // unflagged states only (a flagged one's decay after its jump reads as a
+                // ramp to rest).
+                if (!(all && tk < ne)) {
+                    bool have4 = false, ok4 = false;
+                    Vector x4;   // the fourth stage's solution (assigned on the shapes only)
+                    // one reading's shape: 0 none, 1 at rest by stage 3, 2 the stage-3 kink
+                    auto shape = [&](Real s0, Real s1, Real s2, Real s3, Real tol) {
+                        const Real d1 = s1 - s0, d2 = s2 - s1, d3 = s3 - s2, tot = s3 - s0;
+                        if (!(std::abs(tot) > Real{100} * tol && std::abs(d1) > tol && d1 * d2 >= Real{0} &&
+                              d1 * d3 >= Real{0} && std::abs(d2) <= std::abs(d1))) {
+                            return 0;
+                        }
+                        if (std::abs(d3) <= Real{1e-2} * std::abs(tot)) return 1;
+                        return std::abs(d2 - d3) > (Real{1} + Real{1} / kGamma) * std::abs(d1 - d2) + tol ? 2 : 0;
+                    };
+                    for (Size k = 0; k < ne; ++k) {
+                        if (ip_d[2 * k + 1] != Real{0}) continue;   // (a flagged state: its jump's decay)
+                        const auto& e = ents[k];
+                        const Real s0 = is_cap(e) ? e.v_prev : e.i_prev;
+                        const Real s1 = state(e, ip_x1), s3 = state(e, ip_x3f);
+                        const Real d1 = s1 - s0, d2 = state(e, ip_x2) - s1;
+                        const Real tot = s3 - s0;
+                        const Real tol = Real{1e-8} * (Real{1} + std::abs(s0) + std::abs(s1)) + floor_of(e);
+                        // both readings, as the test's: a state tracking a moving source
+                        // rests in the frozen one only (a rectifier's capacitor at a sine)
+                        const int sh = shape(s0, s1, state(e, ip_x2), s3, tol);
+                        if (sh == 0 || shape(s0, s1, state(e, ip_x2m), state(e, ip_x3m), tol) != sh) continue;
+                        const bool rest3 = sh == 1;
+                        if (!have4) {   // the fourth stage, from x3 (the probe's frozen reading)
+                            have4 = true;
+                            const Vector x_k = x, b_k = b_extra;   // (as the ε solve: this shape only)
+                            const Size it_k = iters;
+                            const bool fl_k = flipped, cy_k = mask_cycle, sv = solved;
+                            const auto st_k = stamped_mask;
+                            const auto nr_s = newton_roundoff_run;
+                            const auto nr_n = result.newton_roundoff_accepts;
+                            const auto nr_w = result.newton_roundoff_omega_max;
+                            const auto nr_r = result.newton_roundoff_row;
+                            try {   // (a round-off budget too: the probe's, not the run's)
+                                stage_from(ip_x3f, nullptr, t1);
+                                ok4 = solved;
+                            } catch (const std::runtime_error&) {
+                                ok4 = false;
+                            }
+                            if (ok4) x4 = x;
+                            solved = sv;
+                            newton_roundoff_run = nr_s;
+                            result.newton_roundoff_accepts = nr_n;
+                            result.newton_roundoff_omega_max = nr_w;
+                            result.newton_roundoff_row = nr_r;
+                            step::restore(history, hs, ip_hist, ip_hs);
+                            if (has_diodes) diodes.restore_on_bits(ip_bits1);
+                            x = x_k;
+                            b_extra = b_k;
+                            iters = it_k;
+                            flipped = fl_k;
+                            mask_cycle = cy_k;
+                            stamped_mask = st_k;
+                        }
+                        if (!(ok4 && std::abs(state(e, x4) - s3) <= Real{1e-2} * std::abs(tot))) continue;
+                        const Real r = rest3 ? d1 / h_s : (d1 + d2) / (Real{2} * h_s);   // the slope's mean rate
+                        const Real tk_ = tot / r;
+                        if (tk_ < th) {
+                            th = tk_;
+                            tr = r;
+                            tk = k;
+                            ts = s3;
+                        }
+                    }
+                    all = true;
                 }
                 if (all && tk < ne) {
                     // the uncut pass goes on as before (an impulse); restart_lined
