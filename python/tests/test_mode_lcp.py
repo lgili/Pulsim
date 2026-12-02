@@ -665,3 +665,148 @@ def test_dsed_lcp_runs_the_gauge_release():
                        mode_selection="lcp")
     ms = r.diagnostics["mode_selection"]
     assert ms["gauge_released"] == 0 and ms["leak_pins"] > 0 and ms["errors"] == 0
+
+
+def _floating_island(off, variant="plain", probe=False):
+    """2 mF between p and n charged to 100 V, held to ground by 1 MOhm per node, no diode
+    on it; a pulse edge `off` s before the step end at 2 us elsewhere (into an RC). "L": a
+    1 mH inductor from p through 1 kOhm back to n (its current crosses the island's edge).
+    probe: a 0 A current source p -> n, which stamps no matrix entry and makes the island
+    ineligible for the common-mode correction (the uncorrected run, bit for bit)."""
+    b = p.CircuitBuilder()
+    b.add_capacitor("Ci", "p", "n", 2e-3, 100.0)
+    b.add_resistor("Rp", "p", "gnd", 1e6)
+    b.add_resistor("Rn", "n", "gnd", 1e6)
+    if variant == "L":
+        b.add_inductor("Li", "p", "q", 1e-3)
+        b.add_resistor("Rq", "q", "n", 1e3)
+    b.add_pulse_voltage_source("Vp", "u", "gnd", 0.0, 10.0, t_start=2e-6 - off, pulse_width=1.0)
+    b.add_resistor("Ru", "u", "w", 10.0)
+    b.add_capacitor("Cw", "w", "gnd", 1e-7)
+    if probe:
+        b.add_current_source("I0", "p", "n", 0.0)
+    return b
+
+
+def _island_errors(off, variant):
+    """max |v - exact| over p and n, rows after t = 0, split off and on (exact: dsed)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex = p.simulate(_floating_island(off, variant), t_end=4e-6, engine="dsed")
+        out = []
+        for split in (False, True):
+            r = p.simulate(_floating_island(off, variant), t_end=4e-6, dt=1e-6, engine="pwl",
+                           discontinuity_restart=True, enable_substep_state_correction=split)
+            t = np.asarray(r.times)
+            out.append(max(np.max(np.abs(np.asarray(r.v(n)) - np.interp(t, ex.times, ex.v(n)))[1:])
+                           for n in ("p", "n")))
+    return out
+
+
+def test_a_diode_free_floating_island_keeps_its_stored_sample_after_a_short_piece():
+    """The split cuts the step 3 ps before its end: the trailing piece's backward-Euler stage
+    stamps C/(gamma*h) with a round-off of eps*C/(gamma*h*g_hold) = 0.25 of the island's 2e-6 S
+    hold, and the sample stored at 2 us read v(p) = 52.0 V for 50.0 V. After each piece of a
+    cut step the islands' summed KCL (Rp, Rn: no capacitor term) sets their common mode
+    again: the run reads what the split-off run reads (1.46e-5 V, the step's own error)."""
+    off, on = _island_errors(3e-12, "plain")
+    # bound 1e-5 of the 100 V span: 1e-3 V (a miss: 2.0 V)
+    assert on <= 1e-3, (on, off)
+
+
+@pytest.mark.parametrize("off_t", [1e-11, 5e-11])
+def test_a_floating_island_common_mode_is_set_by_its_summed_kcl_after_a_short_piece(off_t):
+    """The measured short pieces (before the fix: 2.0 V at 1e-11 s, 1.06 V at 5e-11 s). Bound,
+    derived: the fix leaves the common mode solving an equation of conductance-sized terms
+    (round-off ~eps*100 V), so what is left is the differential's integration error, the
+    split-off run's (1.46e-5 V; the 1e-11..5e-11 s piece adds O(h) of it); 2x that (two
+    resolutions, AGENT_RULES). A miss measures 3.6e4-6.8e4 x the bound."""
+    off, on = _island_errors(off_t, "plain")
+    assert on <= 2 * off, (on, off)
+
+
+def _winding_island(k, L2, probe):
+    """The 3 ps test island plus a winding L2 from p to ground, coupled (k) to a winding L1
+    shorted by a 0 V source (exact v(p) at 2 us: ~0)."""
+    b = _floating_island(3e-12, probe=probe)
+    b.add_inductor("L2", "p", "gnd", L2)
+    b.add_inductor("L1", "a", "gnd", L2)
+    b.add_voltage_source("Va", "a", "gnd", 0.0)
+    if k > 0:
+        b.add_inductor_coupling("L1", "L2", k)
+    return b
+
+
+@pytest.mark.parametrize("case", ["L", ("w", 0.0, 1e-6), ("w", 0.999, 1e-6), ("w", 0.999, 1e-3)])
+def test_an_island_an_inductor_touches_is_not_shifted(case):
+    """Review of 028303ff: shifting an island's nodes leaves an inductor's current, which
+    carries the stage's error, and a coupled winding's mutual term is not in the shift, so
+    the correction made these worse (v(p) at 2 us, uncorrected -> 028303ff: L 0.104 V ->
+    4.2e-5 V, but k = 0 / 1 uH -0.723 -> +0.979 V, k = 0.999 / 1 uH -8.6e-3 -> -3.49 V,
+    k = 0.999 / 1 mH -2.40 -> +1.79 V). An inductor or winding on the island now disables
+    it: the run equals, bit for bit, the same circuit with a 0 A probe source that makes the
+    island ineligible (028303ff differs there). The uncorrected error itself is decided at
+    round-off (the common mode lost at assembly), so its size is not asserted."""
+    def build(probe):
+        return _floating_island(3e-12, "L", probe) if case == "L" else _winding_island(case[1], case[2], probe)
+    rows = []
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for probe in (False, True):
+            r = p.simulate(build(probe), t_end=4e-6, dt=1e-6, engine="pwl", discontinuity_restart=True,
+                           enable_substep_state_correction=True)
+            rows.append((np.asarray(r.times), np.asarray(r.v("p")), np.asarray(r.v("n"))))
+    assert all(np.array_equal(a, b) for a, b in zip(rows[0], rows[1]))
+
+
+@pytest.mark.parametrize("off", [3e-12, 0.5e-6], ids=["short", "long"])
+def test_an_island_with_an_injected_current_is_not_shifted(off):
+    """Second review: a current a `b_extra_fn` injects into an island node is not in the
+    resistors' sum, so the correction removed the common mode it sets: 10 uA into p (1 MOhm
+    per node: v(p) + v(n) = 10 V) read v(p) = 50 V for 55 V on every cut step, long pieces
+    included. A run with a `b_extra_fn` is not corrected: on the long piece (nothing lost)
+    the split run's sample equals the split-off run's to the integration error; on the 3 ps
+    piece it keeps the uncorrected, round-off-decided sample (size not asserted), and the
+    next sample is right again."""
+    rows = []
+    for split in (False, True):
+        b = _floating_island(off)
+        n, kp = b.pool.state_size(b.graph), b.node_id_of("p")
+
+        def bx(_t, n=n, kp=kp):
+            o = [0.0] * n
+            o[kp] = -1e-5
+            return o
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, t_end=4e-6, dt=1e-6, engine="pwl", discontinuity_restart=True,
+                           enable_substep_state_correction=split, b_extra_fn=bx)
+        rows.append(np.asarray(r.v("p")) + np.asarray(r.v("n")))
+    k = 2 if off > 1e-9 else 3   # the cut step's sample (long piece); the one after (short)
+    assert abs(rows[1][k] - 10.0) <= 1e-3, rows[1]   # the defect read 0.0
+    assert abs(rows[1][k] - rows[0][k]) <= 1e-3
+
+
+def test_a_floating_island_common_mode_jumps_with_a_source_inside_it():
+    """The common mode is algebraic, so it may legitimately jump inside a piece: a 10 V edge of
+    a source INSIDE the island (in series with the 2 mF), 3 ps before the step end, held by
+    1 MOhm (p) and 3 MOhm (n). KCL: v(p) = (v_C + 10)/4 = 27.5 V after the edge (25 V before);
+    the fix solves the summed KCL at the piece's end, it does not hold the start's common
+    mode. Bound: 2x the split-off row's error at 2 us (2.9e-5 V, the inconsistent 100 V start)."""
+    def build():
+        b = p.CircuitBuilder()
+        b.add_capacitor("Ci", "p", "m", 2e-3, 100.0)
+        b.add_pulse_voltage_source("Vf", "m", "n", 0.0, 10.0, t_start=2e-6 - 3e-12, pulse_width=1.0)
+        b.add_resistor("Rp", "p", "gnd", 1e6)
+        b.add_resistor("Rn", "n", "gnd", 3e6)
+        return b
+    err = []
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for split in (False, True):
+            r = p.simulate(build(), t_end=4e-6, dt=1e-6, engine="pwl", discontinuity_restart=True,
+                           enable_substep_state_correction=split)
+            k = int(np.argmin(np.abs(np.asarray(r.times) - 2e-6)))
+            vc = 100.0 * np.exp(-2e-6 / (2e-3 * 4e6))
+            err.append(abs(r.v("p")[k] - (vc + 10.0) / 4.0))
+    assert err[1] <= 2 * err[0], err
