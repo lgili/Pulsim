@@ -4604,6 +4604,9 @@ inline SimulationResult run_transient(
                     if (diodes_snap[j] || !decided_bits[j] || ents[j].gate != G::None) continue;
                     const Index r = island_of(j);
                     if (r == kInvalidIndex) continue;
+                    // one end on the island: a diode inside it (a clamp across a series
+                    // element) has its own voltage, the pair sum is not its crossing
+                    if ((find(ents[j].from) == r) == (find(ents[j].to) == r)) continue;
                     bool lone = true;
                     for (Size k = 0; k < ents.size(); ++k) {
                         lone = lone && (k == j || decided_bits[k] == diodes_snap[k] || island_of(k) != r);

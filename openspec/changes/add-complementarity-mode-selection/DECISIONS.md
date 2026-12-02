@@ -1902,3 +1902,17 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   (two bridges at OFS 0.3 / 2.0 bit-identical to the zero-`b_extra_fn` run, no BS__D1 warning at
   0.3 — largest OFF forward 7.5e-8 V against the 1 mV check, 12 mV on bde430e0; a zero
   `b_extra_fn` on the single bridge leaves the late turn-on). It fails on bde430e0.
+  Third review (fresh context, code reading, tip 9b807967): (1) the lone test accepted a
+  diode with BOTH ends inside the island (a clamp across a series element on the AC side):
+  it would be located at a pair-sum instant that is not its crossing — now the lone diode
+  must have exactly one end on the island. (2) Known and left: a lone turn-on in a restart
+  window opened by a gate edge or a source jump, and in the pieces after a gate edge, goes
+  through `restart_cut_at` (own signal, no pair sum, no KCL step) as before — about 5–8 % of
+  the steps of a 100 kHz stage at dt 1.25e-7; known-limitations says so. (3) An OFF
+  branch-form diode's current unknown is not shifted with the island (off by g_off·α, about
+  1e-12 A). (4) Scope is wider than "a floating bridge": with every gated device counted
+  OFF, an H-bridge whose load sits between its two midpoints is one floating island, so the
+  path can act on its antiparallel diodes (the sum is the loop voltage; untested); it also
+  acts under every `mode_selection`, not only 'auto'. (5) The two-bridge test asserts
+  bit-identity with a zero `b_extra_fn` only; a no-warning assertion on that pre-fix path was
+  dropped (its lone location is decided at round-off).
