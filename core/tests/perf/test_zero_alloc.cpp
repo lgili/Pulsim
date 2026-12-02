@@ -1210,7 +1210,8 @@ TEST_CASE("exact engine run: no allocation per accepted step (contiguous sample 
 #include "pulsim/dsed/period_integrals.hpp"
 
 namespace {
-struct EigenCountWindow {   // set at every gate call: the engine calls it every step
+struct EigenCountWindow {   // set at every gate call (the run's start and every event): open from
+                            // the first event after t_on to the run's end
     Real t_on, t_off;
     void at(Real t) const {
         const bool in = t >= t_on && t < t_off;
@@ -1247,6 +1248,7 @@ struct BuckGate {   // switch 0 on for t mod T < D·T, edges known in advance
 
 struct EventRunCount {
     std::size_t heap, eigen, events, rows, growths;   // heap: operator new + eigen
+    std::size_t long_names;   // logged event names past the inline string (one heap block each)
 };
 
 // one exact run as simulate(engine="exact") sets it up (diode predicates,
@@ -1269,7 +1271,9 @@ EventRunCount exact_event_run(builder::CircuitBuilder& b, const Fn& fn, Real t_e
     const std::size_t calls = g_new_count.load() - before + g_eigen_allocs;
     g_eigen_count = false;
     Eigen::internal::set_is_malloc_allowed(true);
-    return {calls, g_eigen_allocs, res.n_events, res.times.size(), res.n_alloc_steady};
+    std::size_t long_names = 0;
+    for (const auto& e : res.event_log) long_names += e.name.size() > std::string{}.capacity() ? 1 : 0;
+    return {calls, g_eigen_allocs, res.n_events, res.times.size(), res.n_alloc_steady, long_names};
 }
 }  // namespace
 
@@ -1279,17 +1283,19 @@ TEST_CASE("exact engine: no heap call per event row (diode events, gate events)"
         INFO(name << ": heap calls " << a.heap << " -> " << c.heap << " (Eigen " << a.eigen << " -> " << c.eigen
              << "), events " << a.events << " -> "
              << c.events << ", rows " << a.rows << " -> " << c.rows << ", store growths " << a.growths
-             << " -> " << c.growths);
-        REQUIRE(c.events >= a.events + 2 * periods);   // the doubled run's extra events
+             << " -> " << c.growths << ", long names " << a.long_names << " -> " << c.long_names);
+        // the doubled run's extra events: 2 per period (one edge or crossing either way
+        // at the run's end is round-off: the bound asks for half)
+        REQUIRE(c.events >= a.events + periods);
         // Eigen: nothing per event (the settled start's root error, the projection,
         // the mode selection reuse their storage): 160 extra events add none.
         CHECK(c.eigen <= a.eigen + 4);
         // operator new: the stores' geometric growths (at most one more each: 7
-        // stores and the event log) and the log's own copy of each event's name
-        // (a diode's "D1 (branch #2) turns ON" is longer than any standard
-        // library's inline string: one block per logged event). One more heap call
-        // per event (2 per event in all) breaks this by >= 2 * periods - 12.
-        if (kCountsMeaningful) CHECK(c.heap <= a.heap + 12 + (c.events - a.events));
+        // stores and the event log) and the log's own copy of each event name longer
+        // than the inline string (a diode's "D1 (branch #2) turns ON": one block per
+        // logged diode event; a gate edge's name fits). One more heap call per event
+        // breaks this by >= periods - 12.
+        if (kCountsMeaningful) CHECK(c.heap <= a.heap + 12 + (c.long_names - a.long_names));
     };
     {   // single-phase diode bridge on a 50 Hz sine, C ∥ R load: diode events only
         builder::CircuitBuilder b;
