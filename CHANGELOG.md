@@ -67,7 +67,9 @@ at the stop instant was then taken on the other side: a closed PI buck ended 5.0
 uninterrupted run at 20 T (−2.7e-3 V stopping at 3 * T; an open-loop PWM moved by 6e-14 V). A
 `t` within 1e-9·dt of the point reached now continues from that point, as `restore()` does,
 and the split run equals the uninterrupted one bit for bit. A `t` between grid points (more
-than 1e-9·dt off) behaves as before.
+than 1e-9·dt off) behaves as before. A `run_until(t)` or a `simulate(..., resume_from=)` whose
+target is within that window of the point the run already stands on is refused like an equal
+one (`OptionsError`, saying so); it reached the engine before.
 
 ### Fixed: no mask-cycle warning for diodes sitting at exactly zero under the restart rule
 
