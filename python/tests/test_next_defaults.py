@@ -22,7 +22,7 @@ def test_apply_profile_fills_only_what_the_caller_left_unset():
     assert kw["discontinuity_restart"] is False          # the caller's value wins
     assert kw["dt"] == 1e-6
     assert kw["enable_substep_state_correction"] is True
-    assert kw["mode_selection"] == "auto"
+    assert "mode_selection" not in kw                      # opt-in (owner 2026-12-02)
     assert nd.apply_profile("exact", {}) == nd.apply_profile("dsed", {})
     assert "device_path" not in nd.profile_kwargs("dsed")   # the exact engine refuses the keyword
     assert nd.profile_kwargs("auto") == {}                  # auto routes first
@@ -48,9 +48,17 @@ def test_one_single_per_option_and_the_full_profile():
     for eng in ndr.ENGINES:
         singles = {c["option"] for c in ndr.CONFIGS.values()
                    if c["group"] == "b" and c["engine"] == eng}
-        assert singles == set(nd.PROFILE[eng]) | {"form"}
+        assert singles == set(nd.PROFILE[eng]) | set(nd.BUILDER)
         full = ndr.CONFIGS[f"{eng}+next"]
-        assert full["kw"] == nd.profile_kwargs(eng) and full["form"] is True
+        assert full["kw"] == nd.profile_kwargs(eng) and full["form"] is bool(nd.BUILDER)
+
+
+def test_the_owner_s_opt_in_candidates_are_not_in_the_profile():
+    # owner decision 2026-12-02: 'auto', the branch form and the exact route stay opt-in
+    assert set(nd.OPT_IN) == {"mode_selection", "form", "route"}
+    assert all("mode_selection" not in rows for rows in nd.PROFILE.values())
+    assert nd.BUILDER == {} and nd.ROUTE is None
+    assert "auto:route" not in ndr.CONFIGS and ndr.CONFIGS["auto+next"]["route"] is False
 
 
 def test_the_library_defaults_are_the_profile():

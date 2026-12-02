@@ -1,6 +1,6 @@
 """Property check of the exact engine's output rule (group F, session 4).
 
-For each circuit: the auto+next run (the rule on, no dt) and the SAME route with a
+For each circuit: the rule cell (next_defaults_rehearsal.RULE_CELL: the rule on, no dt) and the SAME route with a
 ``dt`` grid (the rule off: every stored sample is the exact flow at k·dt). At up to
 ``--points`` random grid instants strictly inside a rule chord that holds no event,
 the chord's linear interpolation must be within the promise (``--truth``: also
@@ -36,7 +36,7 @@ def check(unit: str, points: int = 200, dt_factor: float = 100.0, max_grid: int 
     warnings.simplefilter("ignore")
     case = v1_reader.load(R.ROOT / unit)
     cols = dr.observables_of(case)
-    kind, res, _, msg, info = R.run_cell(case, "auto+next")
+    kind, res, _, msg, info = R.run_cell(case, R.RULE_CELL)
     rt = R._rule_rtol(res) if kind == "ran" else None
     if not rt:
         return dict(unit=unit, comparable=False, why=f"no rule cell ({kind}: {msg})")

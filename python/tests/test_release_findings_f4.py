@@ -426,7 +426,7 @@ def test_f_r_1_the_referee_keeps_one_window_not_the_chain(monkeypatch):
     warnings.simplefilter("ignore")
     case = v1_reader.load(R.ROOT / unit)
     cols = dr.observables_of(case)
-    kind, res, _, _, info = R.run_cell(case, "auto+next")
+    kind, res, _, _, info = R.run_cell(case, R.RULE_CELL)
     assert kind == "ran"
     sizes, orig = [], p.simulate
 
@@ -437,7 +437,7 @@ def test_f_r_1_the_referee_keeps_one_window_not_the_chain(monkeypatch):
     monkeypatch.setattr(p, "simulate", spy)
     tracemalloc.start()
     try:
-        fr = F.referee(case, res, info, cols, R._rule_rtol(res), "auto+next")
+        fr = F.referee(case, res, info, cols, R._rule_rtol(res), R.RULE_CELL)
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
@@ -482,6 +482,7 @@ def test_f_r_2_the_closed_loop_buck_is_judged_on_every_column_against_a_fine_ref
     places it (<= 2 ps), so a cut first line is sub-ps and counted in ``n_lines_at_event``."""
     import tracemalloc
 
+    import next_defaults as nd
     import output_rule_referee as F
 
     unit = "circuits/closed_loop/cl_buck_pi.yaml"
@@ -493,7 +494,8 @@ def test_f_r_2_the_closed_loop_buck_is_judged_on_every_column_against_a_fine_ref
     finally:
         tracemalloc.stop()
     assert fr["comparable"], fr
-    assert fr["n_columns"] == 13 and fr["ratio_stored_columns"] is not None
+    # 11 under the decided defaults (conductance form); the branch form adds I(S1), I(D1): 13
+    assert fr["n_columns"] == (13 if nd.BUILDER else 11) and fr["ratio_stored_columns"] is not None
     assert 0.8 < fr["ratio"] < 1.3, fr["ratio"]                 # measured 1.0818 (not 4.4e4)
     pf = fr["not_in_ratio"]["post_event_first_line"]
     # 1491 events: the 2 ps lines the rule left uncut are read apart (999 measured, 1.5e-5),

@@ -17,7 +17,9 @@ under the profile; only when ``next_defaults.ROUTE`` is set -- the owner kept it
 opt-in on 2026-12-02 -- the exact route: ``pulsim.exact_route`` says every segment
 is exact -> the exact engine, otherwise trbdf2; with a ``dt`` the route is pwl and
 the cell is ``pwl+next``);
-extra: ``trbdf2+esdirk43`` and ``trbdf2+next+esdirk43`` (opt-in, not a default).
+extra: ``trbdf2+esdirk43`` and ``trbdf2+next+esdirk43`` (opt-in, not a default), and
+``exact+rule`` (``RULE_CELL``: the exact engine without dt under the profile, the output
+rule's cell that ``output_rule_referee`` and ``output_rule_property`` judge).
 
 Each cell is graded exactly as ``reference_status.py`` grades it (one reference
 per circuit computed with today's defaults, the strict gate, the harness's own
@@ -77,6 +79,11 @@ def expected_a(section: str) -> dict:
 ENGINES = ("pwl", "trbdf2", "dsed")
 
 
+# The cell whose run is the exact engine's output rule (no dt, the profile): until
+# 2026-12-02 'auto+next' was that run (the exact route, now opt-in).
+RULE_CELL = "exact+rule"
+
+
 def configs() -> dict:
     """name -> dict(engine, kw, form, group, option, route, profile, plan).
 
@@ -102,6 +109,10 @@ def configs() -> dict:
         C["auto:route"] = dict(engine="auto", kw={}, form=False, group="b", option="route", route=True)
     C["auto+next"] = dict(engine="auto", kw={}, form=bool(nd.BUILDER), group="d", route=route,
                           profile=route, plan=True)
+    # the exact engine without dt under the profile (the cell the exact route would run): the
+    # output rule's cell, which the referee and the property check judge (RULE_CELL)
+    C[RULE_CELL] = dict(engine="auto", kw={}, form=bool(nd.BUILDER), group="extra", route=True,
+                        profile=True, plan=True)
     return C
 
 
@@ -660,9 +671,9 @@ def render():
                 L.append(f"| {unit.removeprefix('circuits/')} | {e} | {a['outcome']} {_err(a)} | "
                          f"{b['outcome']} {_err(b)} | {', '.join(resp) or 'combination'} | {basis} |")
     L += ["", "## engine='auto' under the profile", "",
-          "`auto` = today (no dt: trbdf2, or a refusal naming the blocker); `auto+next` = the",
-          "release route (no dt). The exact engine without dt samples at its 10 us default ceiling (1 us when the gate names no edge),",
-          "so its strict cell can disagree where `dsed+next` (netlist dt as the output grid) agrees.", "",
+          "`auto` = today (no dt: trbdf2, or a refusal naming the blocker); `auto+next` = `auto` under",
+          "the release profile (no dt). The route to the exact engine stays opt-in (owner decision",
+          "2026-12-02); its run is the `" + RULE_CELL + "` cell in the last table.", "",
           "| circuit | today: engine / outcome | next: engine / outcome | route reason |", "|---|---|---|---|"]
     moved = 0
     for unit, u in sorted(diff.items()):
