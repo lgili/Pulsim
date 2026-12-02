@@ -2142,7 +2142,7 @@ class CircuitBuilder:
         Record or override an initial condition for a named
         capacitor (volts) or inductor (amps). Raises
         out_of_range if the name doesn't match a registered
-        branch.
+        branch, ValueError for any other kind of device.
         """
     def set_param(self, name: str, value: float) -> None:
         """

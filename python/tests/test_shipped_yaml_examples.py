@@ -133,6 +133,10 @@ def test_nested_simulation_in_a_file_names_the_path(tmp_path):
     ("circuit:\n" + _DEVICES + "simulaton:\n  t_end: 1.0e-3\n", "simulaton"),
     ("circuit:\n" + _DEVICES + "chain: []\n", "chain"),
     ("circuit:\n" + _DEVICES + "  device:\n    - {}\n", "device"),
+    # an older device type used to drop an unread key without a word
+    ("circuit:\n" + _DEVICES +
+     "    - {type: resistor, name: R2, from: b, to: gnd, R: 1.0, tol: 0.05}\n",
+     "tol"),
 ])
 def test_unknown_top_level_or_circuit_key_warns(text, key):
     with pytest.warns(UserWarning, match=f"unknown .* key '{key}'"):

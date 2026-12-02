@@ -55,6 +55,19 @@ class TestInitialConditions:
         with pytest.raises((IndexError, KeyError), match="X1"):
             b.set_initial("X1", 0.5)
 
+    def test_set_initial_refuses_a_device_it_cannot_place(self):
+        # initial_state() has no slot for these: the value used to be
+        # recorded and then dropped without a word.
+        b = ps.CircuitBuilder()
+        b.add_saturable_permeance("Pc", "m1", "gnd", area=1e-4,
+                                  length=0.05, mu_r=2000.0, B_sat=0.3)
+        b.add_resistor("R1", "a", "gnd", 1.0)
+        for name in ("Pc", "R1"):
+            with pytest.raises(ValueError, match=name):
+                b.set_initial(name, 1.0)
+        b.add_permeance("Pg", "m1", "gnd", 1e-6)   # a linear one is a capacitor
+        b.set_initial("Pg", 2.0)
+
     def test_explicit_initial_state_wins(self):
         # Spec scenario: "Explicit initial_state wins over builder ICs"
         # — passing initial_state=zeros should override the recorded IC.

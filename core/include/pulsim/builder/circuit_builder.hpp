@@ -1904,11 +1904,21 @@ public:
     /// from a GUI's right-click menu after the device is dropped).
     ///
     /// Throws `std::out_of_range` if `name` doesn't match a
-    /// registered branch. Does NOT validate the kind — passing a
-    /// resistor's name is accepted but silently ignored at
-    /// :meth:`initial_state` synthesis time.
+    /// registered branch, and `std::invalid_argument` for a branch
+    /// `initial_state()` has no slot for (a resistor, a saturable
+    /// permeance or any other nonlinear capacitor, ...), which it
+    /// would otherwise drop without a word.
     void set_initial(std::string_view name, Real value) {
         const Index b_id = branch_id_of(name);  // throws if unknown
+        if (!pool_.is_capacitor(b_id) && !pool_.is_inductor(b_id) &&
+            !pool_.is_voltage_source(b_id)) {
+            throw std::invalid_argument(std::format(
+                "set_initial(\"{}\"): only a linear capacitor (or "
+                "permeance), an inductor or a voltage source takes an "
+                "initial value here; write this device's state into "
+                "simulate(initial_state=...) at its node instead.",
+                name));
+        }
         initial_conditions_[b_id] = value;
     }
 

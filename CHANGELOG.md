@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed: two silent ignores now say so by name
+
+- `CircuitBuilder.set_initial(name, value)` raises `ValueError` naming the device when it is not a
+  linear capacitor (or linear permeance), an inductor or a voltage source. It used to record the
+  value and `initial_state()` dropped it without a word: a saturable permeance (or any other
+  nonlinear capacitor) or a resistor started from zero. Write such a state into
+  `simulate(initial_state=...)` instead.
+- The YAML loader's older device types (`resistor`, `capacitor`, `inductor`, `diode`, `switch`,
+  `mosfet`, the sources, the transformers, ...) ignored a key they do not read. Each such key is
+  now reported as a `UserWarning` naming the device and the key (in `LoadedCircuit.warnings`, as
+  for the other unknown keys); the device still loads. One shipped example carried one:
+  `examples/induction_motor_dol.yaml` set `pole_pairs` on the observer-model `induction_motor`,
+  which does not read it (the chain block does); it is now a comment. Keys inside `windings:` /
+  `secondaries:` entries are not checked. Simulation results are unchanged.
+
 ### Fixed (numbers change on `engine='pwl'` without the restart rule): `device_loss_summary`'s resistor across a gate edge
 
 Without the restart rule the fixed engine stores no right limit at a gate edge: the step after it
