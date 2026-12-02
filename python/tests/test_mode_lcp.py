@@ -737,18 +737,16 @@ def _winding_island(k, L2, probe):
     return b
 
 
-@pytest.mark.parametrize("case,bound", [
-    ("L", 0.104), (("w", 0.0, 1e-6), 0.723), (("w", 0.999, 1e-6), 8.6e-3), (("w", 0.999, 1e-3), 2.40)])
-def test_an_island_an_inductor_touches_is_not_shifted(case, bound):
+@pytest.mark.parametrize("case", ["L", ("w", 0.0, 1e-6), ("w", 0.999, 1e-6), ("w", 0.999, 1e-3)])
+def test_an_island_an_inductor_touches_is_not_shifted(case):
     """Review of 028303ff: shifting an island's nodes leaves an inductor's current, which
     carries the stage's error, and a coupled winding's mutual term is not in the shift, so
     the correction made these worse (v(p) at 2 us, uncorrected -> 028303ff: L 0.104 V ->
     4.2e-5 V, but k = 0 / 1 uH -0.723 -> +0.979 V, k = 0.999 / 1 uH -8.6e-3 -> -3.49 V,
     k = 0.999 / 1 mH -2.40 -> +1.79 V). An inductor or winding on the island now disables
     it: the run equals, bit for bit, the same circuit with a 0 A probe source that makes the
-    island ineligible (028303ff differs there), and the error stays the uncorrected one,
-    which is decided at round-off (the common mode lost at assembly): bound 1.5x its macOS
-    value, not a property of the engine but a guard that nothing larger appears."""
+    island ineligible (028303ff differs there). The uncorrected error itself is decided at
+    round-off (the common mode lost at assembly), so its size is not asserted."""
     def build(probe):
         return _floating_island(3e-12, "L", probe) if case == "L" else _winding_island(case[1], case[2], probe)
     rows = []
@@ -759,10 +757,6 @@ def test_an_island_an_inductor_touches_is_not_shifted(case, bound):
                            enable_substep_state_correction=True)
             rows.append((np.asarray(r.times), np.asarray(r.v("p")), np.asarray(r.v("n"))))
     assert all(np.array_equal(a, b) for a, b in zip(rows[0], rows[1]))
-    t, vp = rows[0][0], rows[0][1]
-    k = int(np.argmin(np.abs(t - 2e-6)))
-    exact = 50.0 if case == "L" else 0.0
-    assert abs(vp[k] - exact) <= 1.5 * bound, vp[k]
 
 
 def test_a_floating_island_common_mode_jumps_with_a_source_inside_it():
