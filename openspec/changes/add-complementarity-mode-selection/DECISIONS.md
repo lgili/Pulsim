@@ -1916,3 +1916,70 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   acts under every `mode_selection`, not only 'auto'. (5) The two-bridge test asserts
   bit-identity with a zero `b_extra_fn` only; a no-warning assertion on that pre-fix path was
   dropped (its lone location is decided at round-off).
+
+## A lone turn-on inside a restart window; several floating islands (2026-12-02, fix/core-restart-window-lone-turn-on)
+
+- **Diagnosis** (instrumented `restart_cut_at`, scope gate lifted in a scratch build; two
+  bridges BR (diodes 0-3) and BS (4-7) on 470 µF ‖ 1 kΩ, dt 1.25e-7, D1 / D3 window 243).
+  OFS 0.3: BR's turn-on is located by the split step; BS's falls in the next step, a restart
+  step, where the call is `from_start` with stage 1's bits deciding BS D1 alone (post
+  10101000) and stage 2's adding D3 (also 10101010). So it is NOT a lone turn-on there: two
+  decided turn-ons on one island, which `restart_cut_at` located each on its own voltage. Those
+  carry the island's common-mode round-off: at the step start D1 = D3 = −7.25e-5 V, at the
+  SDIRK trial ends D1 +1.357e-2 / D3 −1.128e-2 V, on the trials (f = 0.05, 0.0025, …)
+  D1 ≈ +1.24e-2, D3 ≈ −1.24e-2 V. D1's own chord crossed at 0.0053 h and Illinois collapsed
+  onto the step start (t_new = t_from); the second call (stage 2 alone, D3) had D3 already
+  positive at stage 1: `nan`. The pair's sum on the same states: −1.45e-4 V at the start,
+  −1.8e-5 V at 0.05 h, +2.30e-3 V at h: root ≈ 0.057 h, where the D2 / D4 window's cut lands
+  (0.056980 h, both diodes crossing on their own voltages, no offset there). OFS 2.0: BS's
+  turn-on two steps later is a true lone one in a restart step (stage 2 decides D3 alone, its
+  own signal has no crossing: `cut = nan`); its pair sum crosses at 0.9355 h, where the D2 / D4
+  window's cut lands (0.935546 h). With the lone path in `restart_cut_at` alone, OFS 0 / 0.6 /
+  2.0 reached their references but BS__D1 still warned (9.9 mV at OFS 2.0): the stored row was
+  the left limit of BR's split cut, where BS's island (all OFF) read D1 +9.9 mV / D3 −15 mV —
+  BR's KCL step corrected only BR's island.
+- **Fix** (`run_transient.hpp`, about 90 net new lines; the lone search moved unchanged into a
+  shared `lone_pair`, islands into `build_islands`). (1) `restart_cut_at` (the restart
+  window's and the post-edge pieces' locator), split only: a lone turn-on is located by
+  `lone_pair` on the stage brackets (x_a at t1, the trial at h); two or more turn-ons decided
+  on one floating island by the two stages (all turn-ons, ungated, one end each on the island)
+  share one signal, their sum (`locate_islands`' grouping without its own-crossing condition).
+  (2) `lone_island_kcl` applies the OFF-diode leakage KCL step to EVERY floating island of the
+  pre-side bits (on one island: the same operations as before, bit for bit), at the split
+  step's cut and now also at a restart cut, after piece 1 and before its commit, when a
+  located lone / grouped turn-on flips there (`lone_cut`).
+- **Scope decision: lifted** to any number of floating islands (still none with a
+  `b_extra_fn` or device losses, gated diodes, or a diode not with exactly one end on the
+  island). Two-bridge table (D1 / D3 window, its D2 / D4 mirror = reference; held = post-run
+  warnings): OFS 0: base +9.438e-9 → tip −1.328e-9 / −1.332e-9 (ref −1.332e-9), held 1 → 1;
+  OFS 0.3: +3.383e-9 → −3.465e-9 (ref −3.465e-9), 1 → 1; OFS 0.6: −4.788e-8 → −2.704e-9 (ref
+  −2.704e-9), 2 → 1 (BS__D1 1.5 mV gone); OFS 2.0: −1.695e-8 → −2.928e-9 (ref −2.928e-9),
+  1 → 1. The remaining warning is BR__D1's at the start-up (and at its turn-off near 45 ms at
+  0.6 / 2.0), the same text on base and tip. Over all 600 windows of each run no window's
+  |residual| grew by more than 1e-12 C except 243 / 443 at OFS 0.3, whose magnitude goes
+  3.383e-9 → 3.465e-9: the base's value had the wrong sign (error against the mirror 6.85e-9
+  C), the tip's equals the mirror (error 1.0e-13 C). That is the one reading of "no worse"
+  that does not hold literally; lifted on the error against the reference.
+- **Limitation (2) repro**: one bridge plus a 100 kHz pulse source into 10 Ω (own loop to
+  ground), an edge d·dt before every turn-on (phase-locked: 10 ms = 1000 periods, so all 5
+  turn-ons of the 60 ms run are inside a window). Base, D1 / D3 window: d = 0.3 / 0.6 / 1.3 /
+  2.3 → −1.461e-8 C (mirror −7.0e-10 … −7.3e-10); d = 3.3 (outside the 3-step window) and
+  d = 20 → equal to the mirror. Tip: every d equal to the mirror (|diff| ≤ 6e-15 C); at
+  dt 6.25e-8: −6.913e-9 → −8.79e-11 C. In those windows the D2 / D4 turn-on also went through
+  the new path (lone D2 or D4 decided alone); its residual moved by ≤ 1e-15 C.
+- Tests (`test_mode_pwl.py`, bound: `_mirror_windows`, the existing derivation, times the
+  cuts per window): the restart-window case at dt 1.25e-7 / 6.25e-8 and d 0.3 / 1.3 (ratio to
+  bound ≤ 1.3e-3; base 1.3e3), with a check that each turn-on lies within 3 steps after an
+  edge; two bridges at OFS 0.3 / 0.6 / 2.0 (ratio ≤ 5e-3; base 298 to 1950) and no warning
+  naming BS. OFS 0 is not tested: two identical bridges, which one takes the start-up warning
+  is a round-off tie (BS__D1 at OFS 1e-6), and one window there reads 4e-12 C (ratio 0.18).
+- Review (fresh context, measured base vs tip): claims (a)-(g) not refuted (bit-identical
+  without the split / restart / a floating island, single bridge bit-identical, zero
+  `b_extra_fn` gives the base's bytes, KCL before the commit, bounds derived). Fixed: the OFS 0
+  test case (round-off tie, above) and three wording slips. Left, documented: `restart_cut_at`
+  does not join two floating islands through a flipping diode as `locate_islands` does (an
+  isolated bridge whose output side also floats; untested); the restart cut's KCL step uses the
+  pre-side bits, so a diode piece 1 itself turned on counts as OFF (as the split step's). The old scope test is restated as
+  `test_the_lone_turn_on_pair_sum_is_refused_with_an_injection` (a zero `b_extra_fn` changes
+  both the one- and the two-bridge run; its "two bridges bit-identical to a zero injection"
+  assertion was the scope this change lifts).
