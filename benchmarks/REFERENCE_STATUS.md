@@ -32,7 +32,7 @@ fails when its err_rms grows past 2x the frozen `known_err:`.
 | closed_loop/ll16_flyback_closed_loop.yaml | 0.02 | 0.112 | 0.113 | 0.0942 |
 | linear/current_source_rl_step.yaml | 0.001 | 0.00577 | 4e-05 | 4e-05 |
 | linear/rl_natural_response.yaml | 0.001 | 0.00577 | 3.98e-05 | 3.98e-05 |
-| magnetics/half_bridge_transformer_dc.yaml | 0.02 | 0.101 | 7.78e-06 | 7.7e-06 |
+| magnetics/half_bridge_transformer_dc.yaml | 0.02 | 0.101 | 3.35e-06 | 3.12e-06 |
 | magnetics/transformer_leakage.yaml | 0.001 | 0.0041 | 0.00409 | 0.00409 |
 | stress/high_q_rlc_ringdown.yaml | 0.02 | 0.0229 | 0.0149 | 0.0149 |
 | switching/basic/vcswitch_resistor.yaml | 0.02 | 0.0332 | 0.005 | 0.0332 |
@@ -43,14 +43,14 @@ fails when its err_rms grows past 2x the frozen `known_err:`.
 | switching/buck/ll08_buck_mosfet.yaml | 0.02 | 0.227 | 0.0656 | 0.0652 |
 | switching/inverter/ll09_half_bridge_inverter_leg.yaml | 0.02 | 0.0707 | 0.0102 | 0.0102 |
 | switching/inverter/ll10_full_bridge_inverter_lc.yaml | 0.02 | 0.05 | 0.000127 | 0.000127 |
-| switching/isolated/flyback_converter.yaml | 0.02 | 0.949 | 9.03e-06 | 9.03e-06 |
-| switching/isolated/forward_converter.yaml | 0.02 | 0.707 | 9.61e-06 | 9.62e-06 |
+| switching/isolated/flyback_converter.yaml | 0.02 | 0.949 | 2.44e-06 | 2.44e-06 |
+| switching/isolated/forward_converter.yaml | 0.02 | 0.707 | 1.4e-06 | 1.43e-06 |
 | switching/isolated/full_bridge_dc.yaml | 0.02 | 0.0829 | 2.72e-05 | 2.72e-05 |
 | switching/isolated/ll11_llc_resonant_converter.yaml | 0.02 | error | error | error |
 | switching/isolated/ll13_active_clamp_forward.yaml | 0.02 | 4.51 | 0.00207 | 0.00207 |
 | switching/isolated/llc_half_bridge_zvs.yaml | 0.02 | 0.021 | 0.00059 | 0.00059 |
 | switching/isolated/psfb_full_bridge_zvs.yaml | 0.02 | 0.0211 | 0.0017 | 0.0017 |
-| switching/isolated/synchronous_flyback.yaml | 0.02 | 0.207 | 1.62e-05 | 1.62e-05 |
+| switching/isolated/synchronous_flyback.yaml | 0.02 | 0.207 | 1.29e-06 | 1.29e-06 |
 | switching/multilevel/cascaded_h_bridge_5level.yaml | 0.02 | 0.0274 | 5.69e-05 | 5.69e-05 |
 | switching/multilevel/flying_capacitor_3level.yaml | 0.02 | 0.0466 | 3.74e-05 | 3.74e-05 |
 | switching/multilevel/mmc_4cell_chain.yaml | 0.02 | 0.0268 | 5.74e-05 | 5.74e-05 |
@@ -181,7 +181,7 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | linear/voltage_divider_3stage.yaml | 0 | 0 | 0 | 0 | 0 |
 | magnetics/core_loss_steinmetz_sine.yaml | 0.000228 | 0.000227 | 0.000227 | 0.000123 | 3.5e-06 |
 | magnetics/coupled_inductor_step.yaml | 0.00032 | 0.00032 | 0.000266 | 3.76e-06 | 6.72e-06 |
-| magnetics/half_bridge_transformer_dc.yaml | 0.101 | 7.78e-06 | 7.7e-06 | 2.08e-05 | 1.18e-06 |
+| magnetics/half_bridge_transformer_dc.yaml | 0.101 | 3.35e-06 | 3.12e-06 | 2.08e-05 | 1.18e-06 |
 | magnetics/inductor_chain_step.yaml | 0.00231 | 5.34e-06 | 5.56e-06 | 9.05e-07 | 4.89e-07 |
 | magnetics/transformer_leakage.yaml | 0.0041 | 0.00409 | 0.00409 | 0.000231 | 3.11e-05 |
 | magnetics/transformer_step_up.yaml | 4.64e-06 | 4.64e-06 | 4.64e-06 | 0 | 5.1e-06 |
@@ -200,7 +200,7 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | stress/periodic_rc_pwm.yaml | 0.0119 | 0.00378 | 0.000284 | 2.03e-07 | 4.39e-07 |
 | stress/stiff_rc_high_freq_switching.yaml | 0.00267 | 2.03e-05 | 2.03e-05 | 1.43e-05 | 1.1e-05 |
 | stress/stiff_rlc.yaml | 3.97e-09 | 3.72e-09 | 3.72e-09 | 0 | 3.56e-09 |
-| stress/stiff_two_timescale_rc.yaml | 7.85e-05 | 3.31e-06 | 4.73e-07 | 7.81e-07 | 4.64e-07 |
+| stress/stiff_two_timescale_rc.yaml | 7.85e-05 | 1.2e-06 | 4.73e-07 | 7.81e-07 | 4.64e-07 |
 | switching/basic/chopper_with_rc_snubber.yaml | 0.0188 | 0.000162 | 0.000162 | 3.75e-05 | 2.93e-05 |
 | switching/basic/mosfet_nmos_dc.yaml | 3.55e-15 | 0 | 0 | 0 | refused |
 | switching/basic/pwm_voltage_rc.yaml | 0.000883 | 7.52e-09 | 7.52e-09 | 9.15e-09 | 1.15e-07 |
@@ -242,14 +242,14 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | switching/inverter/ll10_full_bridge_inverter_lc.yaml | 0.05 | 0.000127 | 0.000127 | 9.15e-05 | 0.000127 |
 | switching/isolated/active_clamp_forward.yaml | 0.00425 | 0.00378 | 0.00376 | 0.000117 | 1.25e-06 |
 | switching/isolated/dual_active_bridge.yaml | 0.000265 | 2.4e-06 | 2.4e-06 | 3.49e-05 | 1.86e-06 |
-| switching/isolated/flyback_converter.yaml | 0.949 | 9.03e-06 | 9.03e-06 | 4.3e-05 | 9.47e-07 |
-| switching/isolated/forward_converter.yaml | 0.707 | 9.61e-06 | 9.62e-06 | 2.17e-05 | 1.12e-06 |
+| switching/isolated/flyback_converter.yaml | 0.949 | 2.44e-06 | 2.44e-06 | 4.3e-05 | 9.47e-07 |
+| switching/isolated/forward_converter.yaml | 0.707 | 1.4e-06 | 1.43e-06 | 2.17e-05 | 1.12e-06 |
 | switching/isolated/full_bridge_dc.yaml | 0.0829 | 2.72e-05 | 2.72e-05 | 0.000141 | 2.72e-05 |
 | switching/isolated/ll11_llc_resonant_converter.yaml | error | error | error | error | refused |
 | switching/isolated/ll13_active_clamp_forward.yaml | 4.51 | 0.00207 | 0.00207 | 0.00123 | refused |
 | switching/isolated/llc_half_bridge_zvs.yaml | 0.021 | 0.00059 | 0.00059 | 2.9e-05 | 2.98e-05 |
 | switching/isolated/psfb_full_bridge_zvs.yaml | 0.0211 | 0.0017 | 0.0017 | 1.62e-05 | 0.000127 |
-| switching/isolated/synchronous_flyback.yaml | 0.207 | 1.62e-05 | 1.62e-05 | 9.15e-06 | 1.02e-06 |
+| switching/isolated/synchronous_flyback.yaml | 0.207 | 1.29e-06 | 1.29e-06 | 9.15e-06 | 1.02e-06 |
 | switching/multilevel/cascaded_h_bridge_5level.yaml | 0.0274 | 5.69e-05 | 5.69e-05 | 0 | 5.69e-05 |
 | switching/multilevel/flying_capacitor_3level.yaml | 0.0466 | 3.74e-05 | 3.74e-05 | 6.75e-05 | 3.74e-05 |
 | switching/multilevel/mmc_4cell_chain.yaml | 0.0268 | 5.74e-05 | 5.74e-05 | 0 | 5.74e-05 |

@@ -27,8 +27,9 @@ export x(t_e+) after the collapse, and the loss readers (`step_start_states`) st
 step as its end power times h. Only this reader changes; simulation results are unchanged. The
 reference harness reads its traces through it (`differential_runner.traces`): its `err_rms` on the
 transformer converters under the restart rule falls (synchronous flyback 1.62e-5 → 1.29e-6, flyback
-9.03e-6 → 2.44e-6, forward 9.61e-6 → 1.40e-6, half bridge with transformer 7.78e-6 → 3.35e-6); no
-pass / fail verdict moves, and the exact scoreboard's `exact` column does not read these rows.
+9.03e-6 → 2.44e-6, forward 9.61e-6 → 1.40e-6, half bridge with transformer 7.78e-6 → 3.35e-6, `stiff_two_timescale_rc` 3.31e-6 → 1.2e-6;
+`benchmarks/REFERENCE_STATUS.md` regenerated, 9 lines, every one lower). No pass / fail verdict
+moves, and the exact scoreboard's `exact` column does not read these rows.
 
 ### Fixed (numbers change under the split): a floating island's common mode on the split's stored pre-event rows
 
