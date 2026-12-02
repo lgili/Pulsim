@@ -11,6 +11,9 @@
 #include "pulsim/sim/simulation.hpp"
 
 #include <algorithm>
+#include <limits>
+#include <stdexcept>
+#include <vector>
 #include <cmath>
 #include <set>
 #include <string>
@@ -339,4 +342,94 @@ TEST_CASE("a singular step aborts as singular through the engine's wrap",
             REQUIRE(std::string(e.what()).find("singular") != std::string::npos);
         }
     }
+}
+
+namespace {
+
+// One rate group (period 8 dt) whose block counts its evaluations.
+struct OneGroupGraph {
+    blockchain::BlockChain g;
+    int evals = 0;
+    OneGroupGraph() {
+        const int grp = g.add_group(8 * kDt, Real{0}, 0, Real{0});
+        g.add([this](blockchain::ChainContext&) { ++evals; });
+        g.set_block_group(0, grp);
+        g.set_label_time(true);
+        g.set_solver_dt(kDt);
+    }
+};
+
+sim::Simulation graph_sim(const ir::Circuit& circuit, Real t_start) {
+    sim::RunOptions o;
+    o.engine = sim::EngineChoice::Pwl;
+    o.t_start = t_start;
+    o.t_end = 64 * kDt;
+    o.dt = kDt;
+    return sim::Simulation{circuit, o};
+}
+
+}  // namespace
+
+TEST_CASE("add_graph_tick: a continued grid catches up one tick per step",
+          "[sim][facade][ticks]") {
+    // add-unified-event-queue D11 4.: grid k*8dt from 0, the graph's next k =
+    // 2, the run from 32 dt. catch_up: k = 2..7 fire (the overdue 2, 3, 4
+    // one per step); without it the queue's rule drops 2 and 3: k = 4..7.
+    const auto circuit = ir::Circuit::from_builder(shockley_buck());
+    for (const bool catch_up : {true, false}) {
+        OneGroupGraph gg;
+        auto s = graph_sim(circuit, 32 * kDt);
+        s.set_switch_fn(gate);
+        s.set_step_observer(gg.g.make_step_observer(kDt));
+        s.add_graph_tick(gg.g, 1, 8 * kDt, Real{0}, 2, false, catch_up);
+        (void)s.run();
+        REQUIRE(gg.evals == (catch_up ? 6 : 4));
+        REQUIRE(gg.g.group_next_k(1) == 8);   // the queue's index
+        REQUIRE_FALSE(gg.g.queue_driven());   // for the run only
+    }
+}
+
+TEST_CASE("add_graph_tick: the queue-driven flag is reset when the run throws",
+          "[sim][facade][ticks]") {
+    const auto circuit = ir::Circuit::from_builder(shockley_buck());
+    OneGroupGraph gg;
+    auto s = graph_sim(circuit, Real{0});
+    s.set_switch_fn(gate);
+    bool seen_driven = false;
+    s.set_step_observer([&](Real t, const Vector& x) {
+        seen_driven = seen_driven || gg.g.queue_driven();
+        gg.g.observe_fixed_step(t, x, kDt);
+        if (t > 20 * kDt) throw std::runtime_error("observer failed");
+    });
+    s.add_graph_tick(gg.g, 1, 8 * kDt, std::numeric_limits<Real>::quiet_NaN(),
+                     std::numeric_limits<std::uint64_t>::max(), false, false);
+    REQUIRE_THROWS(s.run());
+    REQUIRE(seen_driven);
+    REQUIRE_FALSE(gg.g.queue_driven());
+}
+
+TEST_CASE("add_graph_tick: snapshot entries are written by slot",
+          "[sim][facade][ticks]") {
+    // D11 5.: a graph group with slot 0 and a tick with slot 1; a group
+    // without a slot carries no entry.
+    const auto circuit = ir::Circuit::from_builder(shockley_buck());
+    OneGroupGraph a, b;
+    auto s = graph_sim(circuit, Real{0});
+    s.set_switch_fn(gate);
+    s.set_step_observer([&](Real t, const Vector& x) {
+        a.g.observe_fixed_step(t, x, kDt);
+        b.g.observe_fixed_step(t, x, kDt);
+    });
+    s.add_tick(16 * kDt, [](Real, const Vector&) {}, Real{0}, false, 1);
+    s.add_graph_tick(a.g, 1, 8 * kDt, 3 * kDt, 0, false, false, 0);
+    s.add_graph_tick(b.g, 1, 8 * kDt, std::numeric_limits<Real>::quiet_NaN(),
+                     std::numeric_limits<std::uint64_t>::max(), false, false);
+    const auto res = s.run();
+    const auto& snap = res.final_snapshot;
+    REQUIRE(snap.tick_origin == std::vector<Real>{3 * kDt, Real{0}});
+    // a: 3, 11, .., 59 dt (8 ticks); the tick: 0, 16, 32, 48 dt (4)
+    REQUIRE(snap.tick_next_k == std::vector<std::uint64_t>{8, 4});
+    REQUIRE(res.control_tick_counts == std::vector<std::uint64_t>{4, 8, 8});
+    REQUIRE(a.evals == 8);
+    REQUIRE(b.evals == 8);
 }

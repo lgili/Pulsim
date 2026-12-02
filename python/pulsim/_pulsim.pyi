@@ -4552,9 +4552,13 @@ class Simulation:
         """
         controls_composed=True: the caller drives the circuit's C blocks / graph-driven sources through the attachments (as pulsim.simulate() does); otherwise they are refused.
         """
-    def add_tick(self, period: float, fn: typing.Any, offset: float = 0.0, monitor: bool = False) -> None:
+    def add_graph_tick(self, graph: CxxBlockChain, group: int, period: float, origin: float, k0: int, closed_end: bool, catch_up: bool, slot: int = -1) -> None:
         """
-        A tick at t_start + offset + k*period. monitor=True: a Kind::Monitor (trbdf2 neither lands on it nor re-samples the gate after it; pwl ticks it on its grid as any tick).
+        pwl: control graph `graph`'s rate group `group` as a source of the run's event queue, on the graph's grid origin + k*period (origin NaN = the run's t0) from index k0 (2**64-1 = from t0); closed_end: an instant at t_end fires too; catch_up: k0 is taken even when its instants are before t0 (one per step). The tick marks the group; the graph's observer runs the marked groups in one pass, before the add_tick sources at a shared instant. slot: its snapshot entry (-1: none). The graph is queue-driven during each run call only.
+        """
+    def add_tick(self, period: float, fn: typing.Any, offset: float = 0.0, monitor: bool = False, slot: int = -1) -> None:
+        """
+        A tick at t_start + offset + k*period. monitor=True: a Kind::Monitor (trbdf2 neither lands on it nor re-samples the gate after it; pwl ticks it on its grid as any tick). slot (pwl): its entry in the snapshot's tick_origin / tick_next_k (-1: its registration index).
         """
     def clear_loop_feed(self) -> None:
         ...
@@ -4958,7 +4962,7 @@ def run_ped_native_builder(adapter: _NativeCircuitBuilderAdapter, switch_fn: typ
     """
     Bridge.11 — native PEDSimulator (DOPRI5) over a NativeCircuitBuilderAdapter. RHS / b_vector / A_matrix all execute in C++ without GIL roundtrips; the only Python callback is `switch_fn` at gate edges (rare). v2.0 Phase 3: PWL diodes are commutated by auto-derived event predicates on the reconstructed branch voltage, and every event projects the state onto the new mode's slow manifold (consistent reinitialization; pass enable_event_projection=False for the raw pre-projection behaviour).
     """
-def run_transient(cache: PwlStateSpaceCache, graph: Graph, pool: DevicePool, opts: SimulationOptions, switch_fn: typing.Any, b_extra_fn: typing.Any = None, start_from_dc_op: bool = False, enable_nonlinear_refresh: bool | None = None, step_observer: typing.Any = None, initial_state: typing.Any = None, should_continue: collections.abc.Callable[[], bool] | None = None, live_ring: LiveRingHandle | None = None, resume_from: typing.Any = None, tick_periods: collections.abc.Sequence[float] = [], tick_fns: collections.abc.Sequence[typing.Any] = [], tick_before: typing.Any = None, tick_origin: float = ..., tick_origins: collections.abc.Sequence[float] = [], tick_next_ks: collections.abc.Sequence[int] = [], tick_closed_ends: collections.abc.Sequence[bool] = []) -> SimulationResult:
+def run_transient(cache: PwlStateSpaceCache, graph: Graph, pool: DevicePool, opts: SimulationOptions, switch_fn: typing.Any, b_extra_fn: typing.Any = None, start_from_dc_op: bool = False, enable_nonlinear_refresh: bool | None = None, step_observer: typing.Any = None, initial_state: typing.Any = None, should_continue: collections.abc.Callable[[], bool] | None = None, live_ring: LiveRingHandle | None = None, resume_from: typing.Any = None, tick_periods: collections.abc.Sequence[float] = [], tick_fns: collections.abc.Sequence[typing.Any] = [], tick_before: typing.Any = None, tick_origin: float = ..., tick_origins: collections.abc.Sequence[float] = [], tick_next_ks: collections.abc.Sequence[int] = [], tick_closed_ends: collections.abc.Sequence[bool] = [], tick_marks_from: int = -1, tick_catch_ups: collections.abc.Sequence[bool] = [], tick_slots: collections.abc.Sequence[int] = []) -> SimulationResult:
     """
     Run a fixed-dt transient simulation. switch_fn(t) → SwitchStateMask; b_extra_fn(t) → Vector adds to b_constant at each step. `step_observer(t, x)` (optional) is a void callback fired at the start of every step BEFORE switch_fn/b_extra_fn evaluate — use it to update Python-side controller state (PI, comparator, etc.) so the next switch_fn call reads the new duty. A `b_extra_fn` may declare its jump instants with a `next_jump_after(t)` attribute (first jump strictly after t, inf when none): with discontinuity_restart they restart the step and are read at their left limit; an undeclared jump is not restarted. `enable_nonlinear_refresh`: None (default) lets the kernel stamp the Newton devices (smooth / Shockley diode, MOSFET, IGBT) when the circuit has any; True is the same (deprecated); False with such devices raises UnsupportedError.
     """

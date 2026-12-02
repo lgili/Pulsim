@@ -798,3 +798,32 @@ schedules; a separate recording would restate them (same reason as 0.2, entry 19
   C graph and `'state'` graphs), its silence on the runs that never use `Simulation` (`sweep()`
   replays), the resume size test of `Simulation::run`, and "no reader uses the `'state'` group
   entries" (trbdf2 reads them by length). All four are answered in D11 as it stands.
+- **Implemented** (2026-12-02, `feat/core-pwl-queue-ticks-d11` on `feat/core-integration-9`
+  5c9b08be). Measured, LTO both sides, 7 interleaved rounds, control copy spread <= 0.15 %:
+  - 4.2.1 split. (a) The base with a dummy Python tick (period 1 s: the segmented driver,
+    `take_due` and the observer wrapper, the graph still ticking itself): +1.81 / +1.59 /
+    +1.14 % per step (`cl_off` / `cl_rule` / `cl_split`). (b) The parked tip against its own
+    base caaf69a9: +1.03 / +0.98 / +0.63 % (the design's numbers). The graph observer's
+    per-call `tau` vector was the larger item the other way: with it a member scratch, the plain
+    driver for graph-only plans and the queue read at every observer call, this branch reads
+    −6.99 / −6.77 / −6.08 % against 5c9b08be. Choice: graph-only plans (`marks_from == 0`) keep
+    the plain driver; a plan with a Python tick keeps the segmented one.
+  - Identity: 619 `simulate()` calls of the 44 tick / closed-loop / control-graph / resume test
+    files (`pq2/plug/simrec.py`, the base's own test files against both packages)
+    digest-identical (one call needed the base test's leaked-flag assertion removed to be
+    reached).
+  - Readings of the design where it was silent or contradicted itself, each taken to keep
+    today's results: (1) the lone user chain under `'label'` with no other controller keeps the
+    chain entry point and registers no group (4.2.7's non-goal); (2) 4.2.6's "the `'state'`
+    snapshot's group entries removed" contradicts D11 5.(i) (the set stays): the set stays, and
+    the order is the canonical one; (3) on a resume the fixed engine reads only the Python
+    sources' entries (by slot), a graph group's grid comes from the graph, as before; (4)
+    `catch_up` is set for every continued graph (`ControlPlan`'s `cont`), never for a Python
+    source.
+  - Found, not fixed: a `'state'` group's snapshot entry is its queue origin `t0 + offset + dt`
+    (the state-time lag), and trbdf2 schedules the group there after a pwl → trbdf2 resume:
+    the graphs tick one fixed step late (24.05T, 25.05T, ... for a resume at 24T, before and
+    after this change; the Python sources now tick on their grid, 24T, 26T, where they read the
+    loop's lagged entry before). Writing the unlagged origin would change every `'state'`
+    snapshot's values: an owner decision, xfail in `test_control_graph_pwl_queue.py`,
+    `docs/known-limitations.md`.

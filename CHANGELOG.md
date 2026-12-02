@@ -6,6 +6,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed: fixed-step control-graph ticks come from the run's event queue
+
+On `engine='pwl'` every control graph's rate group (closed-loop helpers, C blocks, a chain with
+`Rate`s run beside another controller) is now a source of the run's event queue, under both
+`control_tick='label'` and `'state'`; the graph runs its due groups in one pass where it ran
+before. Results, `control_tick_counts`, jitter and snapshots are unchanged (619 `simulate()`
+calls of 44 tick / closed-loop / control-graph / resume test files digest-identical), and a
+closed-loop pwl run costs 6 to 7 % fewer instructions per step (10 kHz buck: −7.0 % plain,
+−6.8 % with `discontinuity_restart`, −6.1 % with the split): the graph no longer allocates at
+every step. What a user sees:
+- `control_tick='state'` runs with a closed loop or a rated chain now take the kernel object's
+  route, so `record_currents=[...]` and `Recorder(event_rows=True)` run there (they raised
+  `UnsupportedError` before).
+- A graph is queue-driven only during a run: after a `control_tick='state'` run it was left
+  queue-driven and then ticked 0 times when given to `run_transient` as a plain step observer;
+  it now ticks itself there.
+- A `control_tick='state'` pwl snapshot lists its tick sources in the order the variable-step
+  engine registers them (each closed loop at its place among the controllers, then the user
+  graph's groups, then the C blocks'), so a pwl → trbdf2 resume reads each entry as its own
+  source: a Python loop resumed beside a closed loop ticked one fixed step late on trbdf2
+  (24T + dt, 26T + dt, ...); it ticks on its grid now. The graph groups' own entries still carry
+  the fixed engine's one-step state-time lag (`docs/known-limitations.md`).
+- New: `Simulation.add_graph_tick(graph, group, period, origin, k0, closed_end, catch_up,
+  slot=-1)`, `Simulation.add_tick(..., slot=-1)`, and `run_transient(tick_marks_from=,
+  tick_catch_ups=, tick_slots=)` (add-unified-event-queue design D11).
+
 ### Fixed: a floating bridge's turn-on inside a restart window, and two floating bridges
 
 With `discontinuity_restart=True` and the split (`enable_substep_state_correction=True`)
