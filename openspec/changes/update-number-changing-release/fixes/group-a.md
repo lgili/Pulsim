@@ -200,7 +200,8 @@ shown by a trace.
 
 Side observation (NOT group A, group C): the F-3-3 flyback on `engine='dsed'` with the PR line's
 default `mode_selection` (legacy settle) gives v_out = 6e-13 V, peak i_p 2.06 A — the secondary diode
-never conducts. With `mode_selection='auto'` it is right.
+never conducts. With `mode_selection='auto'` it is right. (Fixed on the default path 2026-12-02,
+fix/core-exact-flyback-settle: see group-c.md.)
 
 ## Where things happen [R]
 
