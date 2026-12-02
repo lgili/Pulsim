@@ -6,6 +6,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed: two silent ignores now say so by name
+
+- `CircuitBuilder.set_initial(name, value)` raises `ValueError` naming the device when it is not a
+  linear capacitor (or linear permeance), an inductor or a voltage source. It used to record the
+  value and `initial_state()` dropped it without a word: a saturable permeance (or any other
+  nonlinear capacitor) or a resistor started from zero. Write such a state into
+  `simulate(initial_state=...)` instead.
+- The YAML loader's older device types (`resistor`, `capacitor`, `inductor`, `diode`, `switch`,
+  `mosfet`, the sources, the transformers, ...) ignored a key they do not read. Each such key is
+  now reported as a `UserWarning` naming the device and the key (in `LoadedCircuit.warnings`, as
+  for the other unknown keys); the device still loads. Keys a type reads in one form only are
+  reported in the other (`R_on` of a conductance-form `diode` / `switch`, `g_on` next to a
+  branch-form `R_on`, the two-winding keys of a `saturable_transformer` with `secondaries:`).
+  Shipped files that carried such keys: `examples/induction_motor_dol.yaml` and
+  `docs/yaml-chain.md` set `pole_pairs` on the observer-model `induction_motor`, which does not
+  read it (the chain block does); notebook 15 set `gate` on a `mosfet` and a
+  `mosfet_with_body_diode`, which have no gate pin. All three are fixed. Keys inside `windings:` /
+  `secondaries:` entries, and a scalar `k` of a `multi_winding_transformer`, are not checked.
+  Simulation results are unchanged.
+
 ### Fixed (numbers change on `engine='pwl'` without the restart rule): `device_loss_summary`'s resistor across a gate edge
 
 Without the restart rule the fixed engine stores no right limit at a gate edge: the step after it

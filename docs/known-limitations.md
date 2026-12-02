@@ -23,22 +23,6 @@ These options default off; with default options none of this is reached.
 The numbers are in the `Known limitations` part of the 2.1.0 entry of the
 [changelog](https://github.com/lgili/Pulsim/blob/main/CHANGELOG.md).
 
-* **`engine='trbdf2'` rows at probe-sized steps in a circuit with no
-  branch-form device**: right after an edge the stored row is a step of
-  1e-12 s or less, where an inductor's 2L/h row can be taken as a node's
-  pivot and that node's KCL then holds only to about `eps·(2L/h)·|i_L|`:
-  3.1e-5 A on a 1.3e-13 s row of a conductance-form diode bridge with a
-  20 mH, 2.5 A load. Branch-form runs refine those solves (2026-12-01); the
-  conductance form is left bit-identical by default. Of the 129 linear
-  circuits of the trbdf2 identity set with such rows, at least 7 lose more
-  than 1e-9 of their peak current there (worst 4.5e-6; a lower bound: two
-  more, `active_clamp_forward` and `half_bridge_transformer_dc`, are
-  undecided by the survey's metric). The C++ option
-  `TrBdf2Options::refine_probe_solves` (low-level
-  `run_transient_trbdf2(..., refine_probe_solves=True)`) refines them too:
-  3.1e-5 A -> 5e-10 A on the bridge above. Newton runs do not show the loss
-  on the circuit measured (Newton's own iteration corrects it: 1.6e-16 A
-  on the same rows).
 * **A located diode turn-off with the split** (`discontinuity_restart=True,
   enable_substep_state_correction=True`): the event is taken at the
   crossing by moving the current of each uncoupled linear inductor the
@@ -284,6 +268,25 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   phase-shifted full bridge does not run with device capacitances nor in
   ideal form.
 
+## On default options: probe-sized rows on the variable-step engine
+
+In a circuit with no branch-form device, `engine='trbdf2'` (and `auto`
+without `dt` when nothing routes it to `pwl`) stores probe-sized rows: right after an edge the stored row is a step of
+1e-12 s or less, where an inductor's 2L/h row can be taken as a node's
+pivot and that node's KCL then holds only to about `eps·(2L/h)·|i_L|`:
+3.1e-5 A on a 1.3e-13 s row of a conductance-form diode bridge with a
+20 mH, 2.5 A load. Branch-form runs refine those solves (2026-12-01); the
+conductance form is left bit-identical by default. Of the 129 linear
+circuits of the trbdf2 identity set with such rows, at least 7 lose more
+than 1e-9 of their peak current there (worst 4.5e-6; a lower bound: two
+more, `active_clamp_forward` and `half_bridge_transformer_dc`, are
+undecided by the survey's metric). The C++ option
+`TrBdf2Options::refine_probe_solves` (low-level
+`run_transient_trbdf2(..., refine_probe_solves=True)`) refines them too:
+3.1e-5 A -> 5e-10 A on the bridge above. Newton runs do not show the loss
+on the circuit measured (Newton's own iteration corrects it: 1.6e-16 A
+on the same rows).
+
 ## On default options: nonlinear output capacitance on the variable-step engine
 
 A MOSFET with a nonlinear output capacitance on `engine='trbdf2'` (and on
@@ -514,12 +517,10 @@ event where the signal jumps.
 | **TR-BDF2 can miss PWL-diode commutations.** Guide trap 13. The two measured cases below no longer reproduce (re-measured 2026-12-02); the row stays for the warnings, which still fire on other circuits (the floating-rectifier row below). | 230 V rms bridge (source between the two AC nodes, DC− grounded), 0.1 Ω, 470 µF, 1 kΩ, `V_th = 0`, 80-100 ms: 322.057 V and 6.375 V pp without `dt`, against 322.058 V and 6.376 V pp with `dt=1e-6` (it ran half-wave before: 318.79 V and 12.91 V pp). Snubbed boost (24 V, 220 µH, 50 kHz, D = 0.5, 1 nF across D1, 100 µF, 30 Ω), V_out over 2-3 ms without `dt`: 54.878 V with `V_th = 0` and 54.886 V with `V_th = 0.7`, against 54.886 V and 54.893 V with `dt = 1e-8` (before: 24.64 V and 56.18 V). Both boost runs warn of 127 and 150 steps forced-accepted at the step floor. | Pass `dt`. Rerun with `dt` whenever `simulate` warns that a diode "rode its conduction boundary", or `res.i` warns that one was held "in a state its commutation rule forbids". |
 | **TR-BDF2 does not converge on a converter with no capacitance at its switch / rectifier nodes and a leakage inductance in series with a winding.** Each OFF device in series with an inductance leaves a femtosecond mode, and the node between the leakage inductance and the winding carries only inductors, so its voltage is solved to round-off at the smallest steps. It shows as many forced-accept warnings and a result that does not settle as `rtol` tightens. Every forced accept is blamed on a current of the primary's inductor cut-set (`L_leak`, `T1.p`, `T1.s`), at a gate edge (h = 2e-14 s) or inside the 100 ns dead time that follows it (h = 2e-10 s, the body diodes' zero-current commutation), with the estimate 20 to 3000 times its tolerance: the femtosecond mode makes that current change within any step, so the error estimate is right and cannot be fixed there. Record: DECISIONS #21 of `update-trbdf2-post-event-restart`, DECISIONS 11 of `update-trbdf2-error-control`. | `examples/phase_shift_full_bridge.yaml`, V_out averaged over 1.8-2.0 ms (2026-11-19): 23.975, 23.991 and 23.964 V at `rtol` 1e-5, 1e-6 and 1e-8, with 2.3 k to 6.6 k forced accepts; `integrator='esdirk43'` gives 23.964, 23.966 and 23.961 V. `engine='exact'` gives 24.0661693 V. | Model the devices' output / junction capacitance and the winding capacitance (with both, the run settles as `rtol` tightens), or use `engine='exact'`, which handles the capacitance-free circuit. |
 | **TR-BDF2 allocates on a step whose Newton solve is retried.** Accepted and rejected steps do not allocate; the retry builds the failure's error message (DECISIONS 27 of `refactor-unified-transient-stepper`). | About 10 to 16 allocations per retried step, held by a test as a bound. | None needed for results; it costs time only on runs with many Newton retries. |
-| The sliding-mode warning says `engine='auto'` even when `engine='trbdf2'` was requested. | Seen on the `V_th = 0` bridge above. | None needed: the warning describes the TR-BDF2 run. |
 | **`trbdf2` and `auto` refuse the saturable-primary PSFB of the mask-chatter row at t = 0.** Newton does not converge on the first step even at h_min; the likely cause, not measured on this engine, is the mask chatter of that row (with a Newton device the PWL diodes are re-decided inside Newton). A linear primary runs. The crash this row recorded (exit code 139 at `t_end = 2 ms`) does not reproduce (re-measured 2026-12-02 at 18 values of `t_end` from 10 µs to 10 ms). At `t_end = 10 µs` the run stalled instead (killed after 3 min; by the code it ends at `max_steps`, about 4 min): a Newton failure at the step floor the chatter guard sets (1e-7 of the span) was retaken at that floor, the same failed solve each time; it now retakes shorter and reaches the refusal. | Every `t_end` tried, without `dt`: `SimulationAborted` ("Newton failed ... with h already at h_min") within about a second. | Pass `dt` (the mask-chatter row: 50 ns runs). |
 | **A rectifier whose DC side floats starts on `engine='auto'` but warns.** Guide trap 8. The abort this row recorded (`factorize failed (numerically singular) ... node dcn`) does not reproduce (re-measured 2026-12-02). | 100 V / 50 Hz bridge, 1 Ω, 100 µF, 100 Ω, DC rails not connected to ground, 80-100 ms: 77.765 V without `dt`, against 77.768 V on `dsed` and with `dt = 1e-6`. It warns that a diode rode its conduction boundary on 6 steps, that the zero-time probe could not factor the floating rails' common mode, and that D3 was held in a forbidden state on 3 samples by up to 0.044 V. | Ground one DC rail, or pass `dt`. |
 | **TR-BDF2 can step over the first pulse of a Python `switch_fn`.** Before a gate bit has closed a pulse the engine samples it at 4 equal points of each step plus one walking point, at most `h_max/4` apart, and more coarsely while another bit toggles with wider pulses. Once it has closed a pulse, no later pulse at least half as wide as the bit's narrower recent width (quiet: the run's narrowest pulse) is stepped over (`simulate` docstring, `switch_fn`). Pinned by `test_trbdf2_post_event_restart.py`. | Tick buck, 100 ns pulses every 30 µs, then every 10 µs, 1 ms run (h_max = 1 µs): the four regular samples are 250 ns apart and phase-locked to the 10 µs period, so only the walking sample can hit a pulse before one is seen. Both device forms stepped over the 30 µs pulse; the branch form stepped over the 60 µs one too, and saw every pulse from 90 µs on. | Pass `dt` of at most 4x the first pulse's width (one gate bit), start that pulse on a source breakpoint or a controller tick, or declare the edges (`p.NativePwm2Switch`, `next_edge_after`). |
 | **DSED samples a Python `switch_fn` without `next_edge_after`, so a pulse no sample hits is missed.** Windows of at most `dt_max/10` (1 µs by default), 4 samples each until the gate's pulse widths are learned (TR-BDF2's `SampledGate`), each change bisected to the edge. Before 2026-11-30 only the window end was read and a pulse inside one window was never seen. | A 50 ns pulse every 10 µs at the default `dt_max`: seen only when the walking sample hits one (counted in `res.stats.n_gate_undersampled` and warned), every pulse after it landed (`test_dsed_sampled_gate.py`). 0.3 µs and 0.6 µs pulses: all landed within 1e-12 s. | Give the callable `next_edge_after(t)`, use a built-in schedule helper, or pass a `dt` of at most 4x the narrowest pulse. |
-| `simulate(engine='dsed')` with no `switch_fn` warns that it will poll "this plain Python switch_fn". | RC plus diode, no `switch_fn`: the run is correct but prints that warning. | Ignore it. |
 | `start_from_dc_op=True` works only on the fixed engine. | Without `dt` it raises `ValueError: ... start_from_dc_op is a fixed-step entry point`. | Pass `dt`. |
 
 ## AC analysis
@@ -573,7 +574,6 @@ event where the signal jumps.
 | Limitation | Measured | Workaround |
 |---|---|---|
 | **A plain Python `step_observer` sees the split instant twice on a `pwl` resume.** The fixed engine primes a resumed run at `t_start` with the resumed state, the label the first run's last call already had (with the state one step earlier). A `MixedDomainBlockChain` skips that call and resumes bit for bit (`test_a_chain_without_a_rate_resumes_exactly`); a bare Python function cannot tell. | One extra call at `t_start`. | Ignore a call whose `t` equals the last one you saw, or wrap the logic in a `PythonBlock`. |
-| **`make_pwm_switch_fn` edges jitter by one `dt` step.** It compares a floating-point phase. Guide trap 10. | 100 kHz, D = 0.5, `dt = 1e-7`: 49, 50 or 51 on-steps per period, where 50 were asked. `make_dead_time_pwm_pair_fn` with 200 ns dead time gives the high side 48 or 49 on-steps, where 48 are expected. | Make `D/f_sw` a whole number of steps and compute the PWM in steps (`grid_pwm`, guide 3.2), or split the steps at the edges: `discontinuity_restart=True, enable_substep_state_correction=True` (the helpers carry `next_edge_after`). |
 
 ## Sources
 
@@ -618,7 +618,7 @@ event where the signal jumps.
 |---|---|---|
 | **The π-section line overshoots an ideal step by 27 % at any section count.** `b.add_transmission_line(model="pi")` (the default) is a lumped ladder. `model="bergeron"` is the exact travelling-wave line ([Transmission line](transmission-line.md)). | 50 Ω, 100 ns, source-matched, open end: far-end peak 1.271 V with 50 sections (exact 1.000 V). With a 20 ns edge and `recommend_line_sections` (55) the peak is 1.046 V. | `model="bergeron"`. |
 | **Bergeron line: the variable step does not estimate the line's interpolation error.** On `trbdf2` the step is capped at τ and set by the reactive states; a feature recorded at one end is landed a delay later at the other, but nothing refines a smooth wave below the step that first recorded it. `esdirk43`, the exact engine, dsed, bdf1 and `periodic_steady_state` refuse the line by name. | A resistive circuit with a 100 ns line driven by a 3.3 MHz sine: 6.6 mV error on 0.5 V at any `rtol`. | Set `dt=` (the step ceiling) to resolve the waves, or use `pwl` with τ a multiple of `dt`. |
-| **`rac:` takes ladder cells only.** YAML `transmission_line` is the Bergeron line (`model="pi"` is Python only). `rac: {R_dc, L_hf, R: [...], L: [...]}` is read; an `(f, R_ac)` curve is refused by name (fitting needs Python). `nonlinear_capacitor` takes `law:` or `dc_bias: {v, C}` (no residual check: `dc_bias` points become knots as given). Other unknown per-device keys of the older types are still ignored without a warning. | — | Fit with `p.passives.fit_rac_ladder` / `fit_mlcc_dc_bias` in Python and write the cells or the table. |
+| **`rac:` takes ladder cells only.** YAML `transmission_line` is the Bergeron line (`model="pi"` is Python only). `rac: {R_dc, L_hf, R: [...], L: [...]}` is read; an `(f, R_ac)` curve is refused by name (fitting needs Python). `nonlinear_capacitor` takes `law:` or `dc_bias: {v, C}` (no residual check: `dc_bias` points become knots as given). An unknown key of an older type is ignored with a `UserWarning` naming the device and the key; keys inside its `windings:` / `secondaries:` entries are not checked. | — | Fit with `p.passives.fit_rac_ladder` / `fit_mlcc_dc_bias` in Python and write the cells or the table. |
 | One ESR value (no frequency dependence), single-pair line (no coupled three-phase cable). The DC-bias capacitor is a Newton device (`pwl` / `trbdf2` and the AC sweep, linearised at the DC point; dsed and bdf1 refuse it by name) and integrates the small-signal curve: no hysteresis, no ageing, no temperature. | — | Read ESR at the switching frequency; fit `R_ac(f)` of windings with `fit_rac_ladder`; the MLCC curve with `fit_mlcc_dc_bias`. |
 | **A capacitor's `res.i` is the committed companion current, which the trapezoid can ring.** `res.i(C)` (with `record_currents=[C]`) is the current the integrator committed: KCL holds at every row, but a capacitor whose time constant is far below `dt` (a small capacitor on a switching node behind an ideal switch) alternates sign step by step on `pwl`'s trapezoid; the voltage is right. A trbdf2 snapshot taken on a gate edge resumes with the post-edge rate at row 0 (the stored state is the left limit). | Buck, 2 nF on the switching node, `dt` = 0.2 µs: rms 0.274 A on `pwl`, 2.4e-7 A with `discontinuity_restart=True`; `C·dv/dt` (`res.derived.i_smooth`) 0.024 A. Edge resume: row 0 −0.099 A against 0 A. | `discontinuity_restart=True` or `engine="trbdf2"`; `res.derived.i_smooth` for the smoothed derivative. |
 | **ESL resonance on the fixed step.** `esl` in series with `C` resonates at `1/(2π√(esl·C))`; a fixed step that does not resolve it rings at the Nyquist rate. | — | `dt <= 1/(20·f_res)`, or `engine="trbdf2"`. |
@@ -631,7 +631,7 @@ event where the signal jumps.
 | **No fringing and no core-shape library.** `add_air_gap` is `P = μ₀·A/l` on the given area; every section takes its own area, length and permeability. Shipped parameters are synthetic. | — | Enlarge the gap area by your fringing factor; enter the sections of the core yourself. |
 | **Rate-dependent loss is eddy loss only, and not validated against measurement.** `add_magnetic_resistance` gives `R_m·(dΦ/dt)²`, `add_hysteretic_permeance` the Jiles-Atherton loop and `add_excess_loss` Bertotti's `c·sign(u)·|u|^½`, linear below the flux rate `eps` (sine loss (3/4)·(eps/Û)² below the square-root law; the exact engine refuses it by name). `fit_core_loss_elements` maps loss data to `R_m` and `c`; a fit is not a validation. | — | `add_hysteretic_core_inductor` for one flux path; Steinmetz / iGSE after the run. |
 | **DC operating point: a saturable permeance on a node reached only through permeances is refused by name** (its flux row needs the Newton DC refresh). Linear permeances get flux rows (per node, or per group joined by magnetic resistances and winding ports); the DC flux is solved from zero. | — | Start the transient from zero or from `initial_state=` (tutorial 09). |
-| `set_initial` ignores a saturable permeance (it records capacitor and inductor values only), without a warning. | — | Write its MMF into `initial_state` at its node. |
+| `set_initial` takes a linear capacitor or permeance, an inductor or a voltage source only; any other device (a saturable permeance, a resistor) raises `ValueError` naming it. | — | Write a saturable permeance's MMF into `initial_state` at its node. |
 | A saturable permeance runs on `pwl` and `trbdf2` only; `dsed`, `bdf1` and the AC sweep refuse it by name. | — | Linear permeances run on every engine. |
 
 ## Found by the examples audit (2026-11-13)

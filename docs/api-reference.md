@@ -555,7 +555,8 @@ Controlled and waveform-current-source types: `vccs` (`in_pos`,
 `t` and `i` lists, or `file:` a two-column comma- or space-separated
 table relative to the working directory, `#` comments allowed;
 `periodic`). These types are strict: an unknown key is an error naming
-the device.
+the device. The older types ignore an unknown key with a `UserWarning`
+naming the device and the key.
 
 The YAML describes the circuit and run settings only — build any gate
 drive yourself (e.g. `make_pwm_switch_fn`) and pass it as `switch_fn=`.
