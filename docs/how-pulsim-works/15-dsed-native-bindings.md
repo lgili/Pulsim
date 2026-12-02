@@ -463,8 +463,9 @@ gate's edges split off, counted from its first 64 edges; the left-limit
 stores reserve twice those edge rows plus 64, so other diode events' left
 limits grow their store geometrically) and grown geometrically past it:
 `n_alloc_steady` counts the heap blocks those stores took after the
-reservation (0 on a PWM buck; one growth per store, 6, on the dead-time
-sync buck, whose schedule has no edge oracle). The reduced rows reach
+reservation (0 on a PWM buck; 14 / 16 at 2000 / 4000 steps on the
+dead-time sync buck, whose schedule has no edge oracle: its left-limit
+stores grow O(log rows) times from their 64-row reservation). The reduced rows reach
 NumPy without a copy: the buffer moves into a capsule that is the
 array's base. The per-event work (the right limits, a diode decision's
 circuit scale, the slow-manifold projection, which keeps each mode's

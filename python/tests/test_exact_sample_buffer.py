@@ -27,7 +27,8 @@ def _run(b, **kw):
 
 def test_store_growths_do_not_scale_with_the_run():
     # 1000 and 2000 periods: two rows per period, every row an event (left limit).
-    # Doubling the run adds at most one growth per store (6 stores); one heap
+    # Doubling the run adds at most one growth per store (6 stores; measured 14 -> 16:
+    # no edge oracle, so the left-limit stores grow O(log rows) from 64 rows); one heap
     # block per row would add 2000 or more.
     n = []
     for t_end in (10e-3, 20e-3):
@@ -37,7 +38,7 @@ def test_store_growths_do_not_scale_with_the_run():
     (rows1, a1), (rows2, a2) = n
     assert rows2 - 1 >= 2 * (rows1 - 1) - 2
     assert 0 <= a2 - a1 <= 6
-    assert a2 < 64   # one growth per store (6) since the left limits are reserved
+    assert a2 < 64   # O(log rows) growths per store (16 measured), not one per row
 
 
 def test_an_oracle_gate_run_fits_its_reservation():
