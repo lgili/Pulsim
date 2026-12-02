@@ -728,5 +728,9 @@
   grid restart. Fix: when the snapshot's `t` is within 1e-9·dt of the requested `t` (the
   step count's own pad) and the run is not at `t_end`, the cursor takes the snapshot's `t`,
   as `restore()` does. No saved-state change (the snapshot already held `t`, `grid_origin`,
-  `grid_step`); a pickled snapshot resumes through `restore()` as before.
+  `grid_step`); a pickled snapshot resumes through `restore()` as before. A repeated
+  `run_until(t)` (or a `t` within that window of the cursor) still refuses (review: with the
+  cursor an ulp below `t` it ran a zero-length call instead). Reviewer sweep: every k·dt
+  (k = 1..399) and (k/20)·T, k·T and a multi-stop, rule + split, closed and open loop: 818 / 818
+  bit-identical each.
 

@@ -390,7 +390,10 @@ public:
     /// fixed engine the continuation is the exact snapshot resume, so a
     /// split run equals a continuous one when `t` is on the step grid.
     solver::SimulationResult run_until(Real t) {
-        if (!(t > t_cursor_) || t > opts_.t_end) {
+        // (a t within the stop's rounding window of the grid point reached is that point)
+        if (!(t > t_cursor_) || t > opts_.t_end ||
+            (plan_.engine == Engine::FixedTrap && snapshot_.valid && snapshot_.t == t_cursor_ &&
+             std::abs(t - t_cursor_) <= Real{1e-9} * snapshot_.grid_dt)) {
             throw OptionsError("t", std::format(
                 "Simulation.run_until({}): must be after {} and not after "
                 "t_end = {}", t, t_cursor_, opts_.t_end));

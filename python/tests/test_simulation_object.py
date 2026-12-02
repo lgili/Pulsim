@@ -600,6 +600,8 @@ def test_split_run_until_off_grid_by_a_rounding_is_the_uninterrupted_run(closed,
         full = whole.run()
         cut = _pwl_buck(closed, t_end, T, DT)
         first = cut.run_until(stop * T)
+        with pytest.raises(p.OptionsError):   # the same instant again: nothing to run
+            cut.run_until(stop * T)
         rest = cut.run_until(t_end)
     xs = np.vstack([np.asarray(first.states), np.asarray(rest.states)[1:]])
     ts = np.concatenate([np.asarray(first.times), np.asarray(rest.times)[1:]])
