@@ -2520,6 +2520,13 @@ their messages are covered in <a href="../gotchas/">Gotchas</a>.</p>
 The numbers are in the <code>Known limitations</code> part of the 2.1.0 entry of the
 <a href="https://github.com/lgili/Pulsim/blob/main/CHANGELOG.md">changelog</a>.</p>
 <ul>
+<li><strong><code>engine='trbdf2'</code> rows at probe-sized steps in a circuit with no
+  branch-form device</strong>: right after an edge the stored row is a step of
+  1e-12 s or less, where an inductor's 2L/h row can be taken as a node's
+  pivot and that node's KCL then holds only to about <code>eps·(2L/h)·|i_L|</code>:
+  3.1e-5 A on a 1.3e-13 s row of a conductance-form diode bridge with a
+  20 mH, 2.5 A load. Branch-form runs refine those solves (2026-12-01); the
+  conductance form is left bit-identical (not fixed).</li>
 <li>
 <p><strong>A located diode turn-off with the split</strong> (<code>discontinuity_restart=True,
   enable_substep_state_correction=True</code>): the event is taken at the
@@ -2707,13 +2714,41 @@ The numbers are in the <code>Known limitations</code> part of the 2.1.0 entry of
   piece is sub-stepped from the probe's reading of its fast mode (within
   0.26 % over τ = dt/1000 … dt/30, tr = 0.01 … 0.3·dt).
   <code>python/tests/test_restart_pulse_ramp_corners.py</code>. A current waveform's
-  corners are not landed (only its jumps), and no corner is landed in a
-  circuit with a Newton device: inside the ramp's piece a Newton IGBT
-  turns off through its channel and absorbs the inductor's energy there
-  (2.0 J of 5 J with a 1 ps gate fall, all but 5 mJ with a 100 ps one), but
-  a Newton device has no loss port, so that energy would be booked nowhere;
-  without corners the fall is the cut set's instant and its record holds
-  the 5 J.
+  corners are not landed (only its jumps). In a circuit with a Newton law
+  corners are landed only when its Newton devices are level-1 MOSFETs /
+  IGBTs without a tail and every ramped pulse source drives their gates
+  (directly or through resistors), at <code>max_dt_halvings</code> ≥ 6 (fewer pieces
+  left up to 3.1 J of a 5 J cut booked nowhere): each piece inside such a ramp is
+  sub-stepped at the cap (<code>2^max_dt_halvings</code> pieces; the gate creates the
+  fast mode inside the ramp, so no probe reads its rate; counted in
+  <code>counters["restart_gate_ramp_caps"]</code>) and the decay after the ramp's end
+  is followed on the inductor's current. An IGBT or MOSFET cutting 100 A in
+  1 mH (5 J) with a 1 ps or 100 ps gate fall then books no record and puts
+  each device within 1e-3 of the 5 J of a tight variable-step run at
+  <code>max_dt_halvings=8</code> (<code>set_device_losses</code> on the MOSFET / IGBT reads its
+  ∫v·i). At the default cap (6) the residual is second order in the
+  pieces: the IGBT's share off by 0.8–2.1 %, the MOSFET's by 6.4 % (100 ps),
+  up to 1.2 % of the 5 J not conserved by the pieces; a mode faster than the pieces' probe window
+  (the MOSFET's 1 ps fall at the default cap) is the cut-set record,
+  caused by the device, as before. Only ramps inside the restart's steps
+  are sub-stepped (a gate ramp longer than the restart window's three
+  steps is integrated as before past them). Every other Newton law
+  (saturable inductors, nonlinear capacitors, Lauritzen diodes, an IGBT
+  tail, machines, external devices) keeps the corners unlanded: the ramp's
+  own piece and the decay after its end are not sub-stepped there (the
+  rules that do it read linear diode-only capacitors); a ramp through a
+  diode into a nonlinear capacitor, or into a capacitor with a saturable
+  inductor at its node, would lose its conduction energy (−100 % at
+  τ = dt/1000). Without corners the ramp stays a jump: a cut set's record
+  holds its energy, and a ramp into such a diode-capacitor books the ideal
+  edge's energy as a <code>capacitor_loop</code> record (50–76× the true conduction
+  energy at τ = dt/1000, tr = 0.1·dt; ½CV² for a linear C), its sample at a
+  ramp end on the grid 3.4–5.2 V off (τ = dt/30, tr = 0.1·dt). With the
+  rule off these circuits are worse: an IGBT cut books 4.97 J of the 5 J
+  nowhere, and the diode-capacitor charges to 45–62 V from 24 V (samples
+  21–38 V off to the end of the run); the diode's conduction energy is off
+  with either setting (DECISIONS of <code>add-discontinuity-restart-rule</code>,
+  <code>python/tests/test_restart_newton_gate_ramp.py</code>).
   At a located turn-off under the rule, a diode left at a tie (|v_D| at
   the 1e-14 V level) can still add or remove one restart cut. On the
   single-phase bridge both outcomes agree to 2.3e-11 V (<code>n_restart_cuts</code>
@@ -3295,7 +3330,7 @@ engine accepts a keyword and ignores it. The defaults are
 <tr>
 <td><code>progress</code></td>
 <td>yes</td>
-<td>refused</td>
+<td>yes</td>
 <td>yes</td>
 <td>False</td>
 </tr>
@@ -3323,7 +3358,7 @@ engine accepts a keyword and ignores it. The defaults are
 <tr>
 <td><code>live_stream</code></td>
 <td>yes</td>
-<td>refused</td>
+<td>yes</td>
 <td>refused</td>
 <td>None</td>
 </tr>
@@ -3606,6 +3641,16 @@ event where the signal jumps.</p>
 <td>None needed; cross-check a thermal result at a tighter <code>rtol</code>.</td>
 </tr>
 <tr>
+<td><strong>The fixed engine takes an event closer than <code>100·eps·C/(γ·g_hold)</code> to a step end at that end, not inside the step.</strong> <code>C</code> is a capacitor between two non-ground nodes whose island (capacitors and sources tied, inductors open) has no tie to ground, <code>g_hold</code> that island's driving-point conductance to ground through resistors and OFF switches / diodes, γ = 1 − 1/√2. A shorter piece's backward-Euler stage stamps <code>C/(γh)</code> with a round-off above 1 % of <code>g_hold</code>: the island's common mode then swings by tens of volts inside the piece, and on paralleled bridges a floating bus lost its charge (fixed). The event's time error is at most that length; with a large floating capacitor held by very little conductance it can reach a step, and the event is then first order (the split acts as the restart rule alone there; <code>res.counters['split_piece_min_dt']</code> gives the length in steps). The length is reckoned with every diode OFF, so it is conservative (a 0.1 F bus on 1 GΩ read 2e-6 V with the old 4e-14 s snap, 1.17e-3 V now). Only islands a diode touches count. Applies to located diode crossings, gate edges, source jumps and the restart's sub-steps, with or without the split. A device the estimate does not model (MOSFET, IGBT, transformer, machine) counts as a tie, so its island is not floor-limited.</td>
+<td>Paralleled bridges, 2 mF bus on 1 MΩ: 1.5e-10 s (0.6 % of dt 2.5e-8). Bridge onto 0.1 F on 1 MΩ: 7.7e-9 s (7.7 % of dt 1e-7).</td>
+<td>A capacitor to ground, or a lower-valued resistor holding the island.</td>
+</tr>
+<tr>
+<td><strong>The exact engine's LCP (<code>mode_selection='lcp'</code>, and <code>'auto'</code> which resolves to it) does not pose a mode with a gauge island.</strong> The island's KCL on the port currents is not built. Under <code>'auto'</code> such a decision is the settle's (counted: <code>diagnostics['mode_selection']['gauge_settled']</code>, with the reason); an explicit <code>'lcp'</code> refuses by name.</td>
+<td>Every circuit of <code>test_gauge_islands.py</code> under <code>'auto'</code>: bit-identical to <code>mode_selection='legacy'</code>, no decision by the LCP.</td>
+<td><code>mode_selection='auto'</code> or <code>'legacy'</code>; or <code>R_on &gt; 0</code> with one <code>g_off &gt; 0</code>.</td>
+</tr>
+<tr>
 <td><strong><code>dsed</code> can settle a zero-band diode into the wrong mode; two guards stop it being returned.</strong> The complementarity guard (default) judges each settled mode and repairs the wrong ones with the LCP; the stored-sample guard raises <code>DiodeModeInconsistentError</code> for what the kernel guard misses.</td>
 <td>Boost 12 V, 100 µH, 47 µF, 100 kHz, D = 0.5, V_th = 0 at 20 / 50 / 500 Ω: repaired (7 / 16 / 23 events), ends on trbdf2 rtol 1e-10. LC tank into a series diode with V_th = 0 (a double crossing inside one step): the kernel guard returns v = -5.18 V at 10 µs (trbdf2 9.50 V); the stored-sample guard raises.</td>
 <td><code>V_th = 1e-3</code> for the double crossing, or <code>pwl</code> / <code>trbdf2</code>.</td>
@@ -3676,9 +3721,9 @@ event where the signal jumps.</p>
 <td>Pass <code>dt</code> of at most 4x the first pulse's width (one gate bit), start that pulse on a source breakpoint or a controller tick, or declare the edges (<code>p.NativePwm2Switch</code>, <code>next_edge_after</code>).</td>
 </tr>
 <tr>
-<td><strong>DSED polls a Python <code>switch_fn</code>, so it misses gate intervals shorter than the polling period.</strong> The poll runs every <code>dt_max/10</code> (1 µs on a 2 ms run). The warning calls this "correct but slower".</td>
-<td>48 V synchronous buck, 100 kHz, D = 0.4, 200 ns dead time, 50 Ω. With no <code>dt</code>, the body diodes are never ON in the record over 1-2 ms (31 % of the samples on <code>pwl</code>). V_out over that window is 19.73 V against 20.35 V on <code>pwl</code> (-3.1 %). With <code>dt=1e-7</code> DSED gives 20.350 V.</td>
-<td>Pass a <code>dt</code> of at most half the shortest gate interval, or use <code>engine='pwl'</code>.</td>
+<td><strong>DSED samples a Python <code>switch_fn</code> without <code>next_edge_after</code>, so a pulse no sample hits is missed.</strong> Windows of at most <code>dt_max/10</code> (1 µs by default), 4 samples each until the gate's pulse widths are learned (TR-BDF2's <code>SampledGate</code>), each change bisected to the edge. Before 2026-11-30 only the window end was read and a pulse inside one window was never seen.</td>
+<td>A 50 ns pulse every 10 µs at the default <code>dt_max</code>: seen only when the walking sample hits one (counted in <code>res.stats.n_gate_undersampled</code> and warned), every pulse after it landed (<code>test_dsed_sampled_gate.py</code>). 0.3 µs and 0.6 µs pulses: all landed within 1e-12 s.</td>
+<td>Give the callable <code>next_edge_after(t)</code>, use a built-in schedule helper, or pass a <code>dt</code> of at most 4x the narrowest pulse.</td>
 </tr>
 <tr>
 <td><code>simulate(engine='dsed')</code> with no <code>switch_fn</code> warns that it will poll "this plain Python switch_fn".</td>

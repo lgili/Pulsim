@@ -2563,20 +2563,19 @@ the package (`python -m pulsim.guide`). Edit that file, not this one. -->
 <li>Loss and thermal summaries average the WHOLE run, start-up too (3.4).</li>
 <li><code>run_mna_sweep(freqs=)</code> linearises at the DC point (switches at <code>mask=</code>).</li>
 <li>Check every result physically (6) before reporting it.</li>
-<li>A Pulsim exception is a refusal with a reason. Read it; do not catch
-  it, and do not loosen <code>tol_newton_dx</code> / <code>tol_newton_res</code> to get past it.</li>
+<li>A Pulsim exception is a refusal with a reason: read it (traps 5, 12).</li>
 </ul>
 <h2 id="1-ask-the-installed-package-first">1. Ask the installed package first<a class="headerlink" href="#1-ask-the-installed-package-first" title="Permanent link">&para;</a></h2>
 <ul>
-<li><code>python -m pulsim.guide</code> (this text) and <code>python -m pulsim.guide --path</code>.</li>
+<li><code>python -m pulsim.guide [--path]</code>: this text (its file).</li>
 <li>Native classes are pybind11 builtins (<code>inspect.signature</code> fails): read
   <code>__doc__</code> or the stubs (<code>pulsim/_pulsim.pyi</code>).</li>
 <li><code>p.catalog()</code> lists every builder method and helper by category;
   <code>p.example("buck")</code> prints a runnable snippet (<code>"rc"</code>, <code>"boost"</code>,
   <code>"yaml"</code>, <code>"bode"</code>, ...).</li>
-<li><code>res.v(name)</code> / <code>res.i(name)</code> with a misspelled name raise
-  <code>p.NameNotFoundError</code> with close matches. A missing <code>pulsim</code> attribute
-  raises <code>AttributeError</code> with a 1.x migration hint.</li>
+<li>A misspelled <code>res.v</code> / <code>res.i</code> name raises <code>p.NameNotFoundError</code>
+  (close matches); a missing <code>pulsim</code> attribute, <code>AttributeError</code> with a
+  1.x migration hint.</li>
 </ul>
 <div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">pulsim</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">p</span>
 
@@ -2587,9 +2586,8 @@ the package (`python -m pulsim.guide`). Edit that file, not this one. -->
 <p>That union is pybind11's <code>float</code>, as in the stub.</p>
 <h2 id="2-mental-model">2. Mental model<a class="headerlink" href="#2-mental-model" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>Netlist by name.</strong> Nodes are strings; <code>"gnd"</code>, <code>"GND"</code> and <code>"0"</code> are
-  ground. Each <code>b.add_*</code> adds a branch; its first argument is the name
-  <code>res.i(name)</code> takes.</li>
+<li><strong>Netlist by name.</strong> Nodes are strings (<code>"gnd"</code>, <code>"GND"</code>, <code>"0"</code> are
+  ground). Each <code>b.add_*</code> adds a branch named by its first argument.</li>
 <li><strong>Piecewise-linear switching.</strong> <code>add_switch</code>, <code>add_mosfet</code>, <code>add_igbt</code>
   and <code>add_diode</code> are two-state branches: conductance <code>g_on</code> (or
   <code>1/R_on</code>) on, <code>g_off</code> off; <code>add_diode(V_f=)</code> adds a series drop
@@ -2616,7 +2614,7 @@ the package (`python -m pulsim.guide`). Edit that file, not this one. -->
 <tbody>
 <tr>
 <td><code>'auto'</code> (default)</td>
-<td>routes: <code>dt</code> given -&gt; <code>pwl</code>; no <code>dt</code> -&gt; TR-BDF2 when the circuit qualifies</td>
+<td><code>dt</code> -&gt; <code>pwl</code>; else TR-BDF2 if the circuit qualifies</td>
 <td>most runs</td>
 </tr>
 <tr>
@@ -2631,7 +2629,7 @@ the package (`python -m pulsim.guide`). Edit that file, not this one. -->
 </tr>
 <tr>
 <td><code>'exact'</code> (alias <code>'dsed'</code>)</td>
-<td>variable, event-driven; refuses Newton devices and floating subnets (tie a star neutral, 1 MOhm)</td>
+<td>event-driven, only when asked (<code>auto</code> never picks it); refuses Newton devices, a <code>b_extra_fn</code> (unless <code>allow_implicit_segments=True</code>), floating subnets (tie a star neutral, 1 MOhm)</td>
 <td>cross-checks of PWL circuits</td>
 </tr>
 </tbody>
@@ -2703,15 +2701,16 @@ takes effect at that point, so the on-time is the same in every period:</p>
 <div class="highlight"><pre><span></span><code>on-steps per period: [50]
 </code></pre></div>
 <p>For a half bridge, <code>p.make_dead_time_pwm_pair_fn</code> drives the high- and
-low-side bits with a dead time; for a three-phase bridge see 3.7.
+low-side bits with a dead time; three-phase: 3.7; a duty a controller
+writes: <code>p.make_carrier_pwm_fn(T, duty, i, n)</code>, <code>duty = p.DutyRegister(d)</code>.
 Helpers name their edges (<code>pwm.next_edge_after(t)</code>); variable-step
 engines land on them. A plain callable has none: <code>trbdf2</code> samples it
 (trap 13); <code>dsed</code> bisects only changes seen at its <code>dt_max / 10</code> polls
 (and warns). Use a helper or pass <code>dt</code>. Both call it out of time
 order: keep it a pure function of <code>t</code>.</p>
 <h3 id="33-bridge-rectifier-from-pulsimtopology">3.3 Bridge rectifier from <code>pulsim.topology</code><a class="headerlink" href="#33-bridge-rectifier-from-pulsimtopology" title="Permanent link">&para;</a></h3>
-<p>Topology helpers are module-level functions that take the builder first
-and keyword-only node names. The diodes are named <code>&lt;name&gt;__D1</code> ...
+<p>Topology helpers are functions taking the builder first, then
+keyword-only node names. The diodes are named <code>&lt;name&gt;__D1</code> ...
 <code>&lt;name&gt;__D4</code>. Ground one DC rail (trap 8).</p>
 <div class="highlight"><pre><span></span><code><span class="n">b</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">CircuitBuilder</span><span class="p">()</span>
 <span class="n">b</span><span class="o">.</span><span class="n">add_sine_voltage_source</span><span class="p">(</span><span class="s2">"Vac"</span><span class="p">,</span> <span class="s2">"ac1"</span><span class="p">,</span> <span class="s2">"ac2"</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">100.0</span><span class="p">,</span> <span class="mf">50.0</span><span class="p">)</span>
@@ -2975,7 +2974,7 @@ Other <code>simulate</code> keywords: <code>switch_fn</code>, <code>t_start</cod
 <td>2</td>
 <td><code>v.mean()</code> over a result is the average</td>
 <td>The default grid is variable-step, clustered at events. Rectifier of 6.2: <code>.mean()</code> 4.607 V vs 6.330 V (-27 %)</td>
-<td><code>p.steady_state_stats</code>, <code>p.time_average</code>, <code>p.time_rms</code>, <code>np.trapezoid(y, t) / (t[-1] - t[0])</code>; exact engine (10 us chords): <code>p.Recorder(windows=)</code></td>
+<td><code>v.avg()</code> / <code>v.rms()</code> (<code>res.v</code> is a <code>Signal</code> there; <code>.mean()</code> warns <code>GridWarning</code>), <code>p.time_average</code>; exact engine: <code>p.Recorder(windows=)</code></td>
 </tr>
 <tr>
 <td>3</td>
@@ -3140,7 +3139,7 @@ and compare time-weighted statistics, never sample means:</p>
     <span class="n">t</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">r</span><span class="o">.</span><span class="n">times</span><span class="p">)</span>
     <span class="n">v</span> <span class="o">=</span> <span class="n">r</span><span class="o">.</span><span class="n">v</span><span class="p">(</span><span class="s2">"o"</span><span class="p">)</span>
     <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">r</span><span class="o">.</span><span class="n">engine_used</span><span class="si">:</span><span class="s2">6s</span><span class="si">}</span><span class="s2"> time-weighted </span><span class="si">{</span><span class="n">p</span><span class="o">.</span><span class="n">time_average</span><span class="p">(</span><span class="n">t</span><span class="p">,</span><span class="w"> </span><span class="n">v</span><span class="p">,</span><span class="w"> </span><span class="n">t_from</span><span class="o">=</span><span class="mf">2e-3</span><span class="p">)</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> V, "</span>
-          <span class="sa">f</span><span class="s2">"sample mean </span><span class="si">{</span><span class="n">v</span><span class="p">[</span><span class="n">t</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="mf">2e-3</span><span class="p">]</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> V"</span><span class="p">)</span>
+          <span class="sa">f</span><span class="s2">"sample mean </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">v</span><span class="p">)[</span><span class="n">t</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="mf">2e-3</span><span class="p">]</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> V"</span><span class="p">)</span>
 </code></pre></div>
 <div class="highlight"><pre><span></span><code>pwl    time-weighted 6.331 V, sample mean 6.330 V
 trbdf2 time-weighted 6.330 V, sample mean 4.607 V
