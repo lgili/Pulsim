@@ -111,6 +111,7 @@
 #include "pulsim/solver/step/esdirk43.hpp"
 #include "pulsim/solver/step/integrators.hpp"
 #include "pulsim/solver/step/outer_loop.hpp"
+#include "pulsim/solver/step/refine.hpp"
 #include "pulsim/solver/step/sensitivity.hpp"
 #include "pulsim/solver/step/source_accumulator.hpp"
 #include "pulsim/solver/step/stepper.hpp"
@@ -252,6 +253,14 @@ struct TrBdf2Options {
     /// only). C++-only, off: it lets the bridge rectifier take steps that
     /// chatter a diode 4334 times in 2 ms (DECISIONS item 10).
     bool filter_error_estimate = false;
+    /// One step of iterative refinement on every linear solve at a probe-
+    /// sized step (h <= span·1e-6), kept only if it lowers the solution's
+    /// componentwise backward error (step/refine.hpp). Off: only runs with
+    /// a branch-form switch / diode refine (2026-12-01); on: conductance-
+    /// form runs too, whose node KCL at such a step otherwise holds only to
+    /// eps·(2L/h)·|i_L| (the inductor row taken as a node's pivot). A
+    /// candidate default flip: on, it moves default results.
+    bool refine_probe_solves = false;
     /// One SDIRK(2,2) step, its estimate filtered, after a turn-off of a
     /// diode with g_off > 0 on a linear circuit (add-branch-form-ideal-switch
     /// DECISIONS 24). C++-only; false restores the previous run.
@@ -365,6 +374,10 @@ struct TrBdf2Stats {
     /// Newton solves before the first accepted step that failed from the
     /// start state and converged from the step's linear solve.
     Size n_newton_start_retries = 0;
+    /// Probe-sized solves whose one refinement step was kept / discarded
+    /// because it did not lower the backward error (refine_probe_solves).
+    Size n_probe_refine_applied = 0;
+    Size n_probe_refine_rejected = 0;
     /// Accepted SDIRK(2,2) restart steps (see TrBdf2Options).
     Size n_sdirk_steps = 0;
     /// Of those, the re-initialisation steps after entering a mode with
@@ -891,20 +904,24 @@ inline SimulationResult run_transient_trbdf2(
     // difference of 2L/h·i_L terms: 3.4e-6 A on a 0.59 A inductor (measured;
     // row-equilibrated or refined: 4e-17 A). One step of refinement on the
     // resident factor restores the node rows. Conductance-form runs: no change.
-    const Real h_refine = pool.num_branch_switches() > 0 && !nl_effective
-        ? span_ref * Real{1e-6} : Real{-1};   // -1: never (conductance form)
+    // opts.refine_probe_solves extends it to every linear run (a candidate
+    // default flip). A step is kept only if it lowers the backward error.
+    const Real h_refine = (pool.num_branch_switches() > 0 || opts.refine_probe_solves)
+                          && !nl_effective
+        ? span_ref * Real{1e-6} : Real{-1};   // -1: never
     // such a run takes the out-of-line solve below: the default one keeps its code
     const bool off_linear_path = static_cast<bool>(nl_effective) || h_refine > Real{0};
+    Size n_refine_applied = 0, n_refine_rejected = 0;
     auto refine_probe = [&](const topology::SwitchStateMask& m, Real dt,
                             const Vector& b_ex, Vector& xs) PULSIM_STEP_DRIVER {
         const Vector* bc = nullptr;
         const sparse::DirectSolver* f = nullptr;
         const sparse::Matrix* J = cache.resident_event_matrix(m, dt, &bc, &f);
         if (J == nullptr || f == nullptr) return;
-        const Vector r = -(*bc + b_ex) - *J * xs;
-        Vector dx(xs.size());
-        f->solve(r, dx);
-        if (dx.allFinite()) xs += dx;
+        const Vector b = -(*bc + b_ex);
+        const auto res = step::refine_once_checked(*J, b, *f, xs);
+        if (res == step::Refined::Applied) ++n_refine_applied;
+        if (res == step::Refined::Rejected) ++n_refine_rejected;
     };
     // Returns false when Newton did not converge. The caller
     // REJECTS the step and shrinks h — which is a thing only a
@@ -5466,6 +5483,8 @@ inline SimulationResult run_transient_trbdf2(
         st.n_probe_noise_retakes = n_probe_noise_retakes;
         st.n_probe_newton_retries = n_probe_newton_retries;
         st.n_newton_start_retries = n_newton_start_retries;
+        st.n_probe_refine_applied = n_refine_applied;
+        st.n_probe_refine_rejected = n_refine_rejected;
         result.mode_structure_checks = structure.checks_run();
         result.ideal_loop_releases = n_loop_releases;
         result.mode_report = std::move(mode_rep);
