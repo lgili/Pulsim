@@ -431,6 +431,14 @@ branch form, which stay opt-in.
 
 <!-- src: RELEASE_COST_SPLIT_2026-12-01.md "Fixed engine" totals line (2.x per step), "Plain-language summary" (changes), "Exact engine" output-rule row (rows); RELEASE_MAP_4_2026-12-01.md section 4 (trbdf2 and exact 2.x values) -->
 
+Re-measured on 2026-12-02 against the final integration head (9ca6e8f5, its
+own defaults) with LTO packages on both sides, medians of 9 interleaved
+rounds, a byte copy of the base as control (control within ±0.05 %):
+`buck_pwl` +36.7 %, `vsi_pwl` +22.9 %, `buck_trbdf2` +0.37 %,
+`bridge_trbdf2` +0.45 %; with the restart rule already on in the base
+(`fwd_restart`, `hbt_restart`) the other flips add +14.6 % and +14.0 %.
+<!-- src: p4-mosfet/.scratch/fu/summary16.txt, cost_raw.txt (release tip 41f22320) -->
+
 In plain terms: a fixed-step run takes about 1.2 to 1.4 times the
 instructions it took; a variable-step run about the same; an exact-engine run
 anywhere from about a third less to about 14 times the instructions,
