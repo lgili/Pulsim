@@ -15,15 +15,20 @@ trapezoid over the trace held the end value over the whole first step after the 
 PSFB reference (`psfb_full_bridge_zvs`) the S3 v_DS at 8 µs+ read −3.63e-4 V; the exact truth
 after the collapse is −5.60e-4 V. The S3 switching energy read −10.3 % of the exact truth's
 trapezoid at dt = 10 ns and −2.8 % at 5 ns (S4: −9.4 % / −2.6 %). The engine's grid rows
-were right (within 2.4 µV). The row is now the end row carried back to the edge along the
+were right (within 3 µV of the truth after every collapse). The row is now the end row carried back to the edge along the
 next step's line, x_k − (h_k / h_{k+1})(x_{k+1} − x_k). After the collapse every unknown follows
 the mode's slow motion, so the line is O(h²) off it. S3 now reads −0.18 % / −0.04 %, S4
-−0.31 % / −0.10 % (S1 and S2 move from −0.03 % to −0.01 %). The strict xfail in
+−0.31 % / −0.10 % (S1 and S2 move from −0.03 % to −0.01 %; the LLC's S_hi / S_lo from −0.34 % /
+−0.40 % to +0.005 % / −0.0005 %). The strict xfail in
 `test_soft_switching_kpi.py` is now a passing cell, and the new
 `test_restart_s3_energy_at_two_step_sizes` checks both step sizes. Still open: where the next
 step has an event, a record or another mode, the row stays the end state. The engine does not
 export x(t_e+) after the collapse, and the loss readers (`step_start_states`) still read that
-step as its end power times h. Only this reader changes; simulation results are unchanged.
+step as its end power times h. Only this reader changes; simulation results are unchanged. The
+reference harness reads its traces through it (`differential_runner.traces`): its `err_rms` on the
+transformer converters under the restart rule falls (synchronous flyback 1.62e-5 → 1.29e-6, flyback
+9.03e-6 → 2.44e-6, forward 9.61e-6 → 1.40e-6, half bridge with transformer 7.78e-6 → 3.35e-6); no
+pass / fail verdict moves, and the exact scoreboard's `exact` column does not read these rows.
 
 ### Fixed (numbers change under the split): a floating island's common mode on the split's stored pre-event rows
 
@@ -1506,8 +1511,8 @@ Benchmark tooling only: the wheel's API and results do not change.
   (ZVS fraction, switching energy per switch); `python/tests/test_soft_switching_kpi.py`
   holds each column to the truth, the energy to the truth's trapezoid on the
   engine's own grid. Published numbers and known disagreements (strict xfails:
-  plain `pwl` on the LLC/PSFB/buck, the PSFB S3 energy about −10 % under the
-  restart rule, `trbdf2`'s PSFB start): `docs/SOFT_SWITCHING.md`.
+  plain `pwl` on the LLC/PSFB/buck, `trbdf2`'s PSFB start; the PSFB S3 energy
+  under the restart rule, about −10 %, is fixed by the collapse-row entry above): `docs/SOFT_SWITCHING.md`.
 - **Changed** `buck_hard_switching_reference`: its baseline is now the exact truth
   (mpmath; it was a Pulsim run), so the bench is graded against the truth (plain
   `pwl` 0.051 V on V(out), `trbdf2` 5.05e-5 V, threshold 0.1 V unchanged). Its KPIs

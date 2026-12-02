@@ -98,9 +98,10 @@ KNOWN_PWL = {   # (ZVS / turn-on voltage, switching energy): the first assertion
 # The restart rule's right-limit row at a turn-on is the model's own x(t_e+) (C_oss voltage continuous,
 # the ~0.3 ps collapse recorded); _engine_trace adds the record's post-collapse row one ulp later
 # (with_right_limits(collapse=True)), so the trapezoid no longer carries the pre-collapse row over the next step (LLC S_hi was +12 %,
-# PSFB S1 +29 %; now -0.34 % / -0.03 %). That row held the step's END state until 2026-12 (the PSFB's S3:
+# PSFB S1 +29 %; then -0.34 % / -0.03 %). That row held the step's END state until 2026-12 (the PSFB's S3:
 # -3.63e-4 V at 8 us+ for the truth's post-collapse -5.60e-4 V, the energy -10 % of the truth's trapezoid);
-# it is now the post-collapse state x(t_e+) (test_restart_s3_energy_at_two_step_sizes).
+# it is now the post-collapse state x(t_e+) (test_restart_s3_energy_at_two_step_sizes): LLC S_hi +0.005 %,
+# PSFB S1 -0.014 %.
 KNOWN_RESTART: dict = {}
 
 
@@ -282,8 +283,10 @@ def test_trbdf2_keeps_the_psfb_consistent_start():
 
 def test_collapse_rows_follow_each_record_step():
     """with_right_limits(collapse=True): after a record's step start (with or
-    without a right-limit row there) one row holding the step's end sample;
-    times strictly increasing, every per-row array the same length."""
+    without a right-limit row there) one row holding the post-collapse state:
+    the step's end sample where the next step is another motion (here: another
+    mode, no next step), else that sample carried back along the next step's
+    line; times strictly increasing, every per-row array the same length."""
     import types
     from pulsim._result_views import with_right_limits
     t = np.array([0.0, 1.0, 2.0, 3.0, 4.0])
@@ -320,10 +323,12 @@ def test_restart_s3_energy_at_two_step_sizes(dt):
     trapezoid's first point after a turn-on is the post-collapse x(t_e+): the
     reader's collapse row, the end row carried back along the next step's line
     (O(h^2 v'') off it), against the truth's linear extrapolation over the
-    collapse. Bound 1e-2 of the exact energy, as the restart cell above: the ON
-    window integrates g_on v^2 with |v| <= 1.5 mV, so a state error dv costs
-    2 dv/v of it; the engine's rows meet the truth to <= 5 uV here (2.4 uV seen
-    at 8 us), 2 x 5 uV / 1 mV = 1e-2. Seen (got - trapz) / exact at 10 / 5 ns:
+    collapse. Bound 1e-2 of the exact energy, the restart cell's (module
+    docstring), here a measured ceiling, not one derived from the state error:
+    the ON window integrates g_on v^2, so a state error dv costs 2 dv/v of it,
+    and with the rows' <= 3 uV (seen) against a post-collapse |v| down to
+    ~0.3 mV one edge could read 2e-2; the errors seen are far below that.
+    Seen (got - trapz) / exact at 10 / 5 ns:
     S3 -1.8e-3 / -4.4e-4, S4 -3.1e-3 / -1.0e-3, S1 and S2 >= -1.4e-4. The END
     row held over the first step after each turn-on (the reader until 2026-12)
     measured S3 -0.103 / -0.028 and S4 -0.094 / -0.026: a miss 10 times the

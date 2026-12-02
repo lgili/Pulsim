@@ -258,13 +258,18 @@ def _collapse_rows(result, st: np.ndarray, t: np.ndarray, ks, idx) -> np.ndarray
     x(t_e+) by O(h^2 x''). The end row k itself (h·x' off: the PSFB's S3 at
     8 us read -3.63e-4 V for the truth's -5.60e-4 V) where that line is not
     the same motion: no row k + 1, an event at t[k] (a right limit) or a
-    record on step k + 1, or another mode on it."""
+    record on step k + 1, another mode on it, an event inside step k or k + 1
+    (``result.inner_events`` not yet rows), or a step k + 1 under half of
+    step k (the line's error grows by their ratio)."""
     rows = np.array(st[ks], dtype=float, copy=True)
     sw = getattr(result, "switch_states", None)
     sw = None if sw is None else np.asarray(sw)
+    ie = getattr(result, "inner_events", None)
+    inner = set() if ie is None else set(np.asarray(ie["after"]).tolist())
     ev, rec = set(np.asarray(idx).tolist()), set(ks)
     for j, k in enumerate(ks):
-        if (k + 1 >= t.shape[0] or k in ev or k + 1 in rec or not t[k + 1] > t[k]
+        if (k + 1 >= t.shape[0] or k in ev or k + 1 in rec or k in inner or k - 1 in inner
+                or not t[k + 1] - t[k] >= 0.5 * (t[k] - t[k - 1])
                 or (sw is not None and sw.shape[0] == t.shape[0] and np.any(sw[k + 1] != sw[k]))):
             continue
         rows[j] = st[k] - (t[k] - t[k - 1]) / (t[k + 1] - t[k]) * (st[k + 1] - st[k])

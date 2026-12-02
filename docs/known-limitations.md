@@ -147,7 +147,7 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   record or another mode, the row is the step's end state, h·x' off. The
   loss readers (`step_start_states`) still read that step as its end power
   times h. The PSFB reference's switching energies meet the exact truth's
-  trapezoid within 3.1e-3 at dt = 10 ns ([Soft switching](SOFT_SWITCHING.md)).
+  trapezoid within 3.2e-3 at dt = 10 ns ([Soft switching](SOFT_SWITCHING.md)).
 * **Fixed engine without the restart rule, C_oss turn-on**: a switch
   closing across its charged C_oss discharges it inside one step and the
   ½·C·v² is lost to numerical damping, booked to no device (−96 % of one
