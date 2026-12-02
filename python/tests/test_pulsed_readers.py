@@ -86,13 +86,14 @@ def test_buck_series_resistor_converges_at_second_order():
     (``engine='dsed'``, exact trajectory, its right limits read at every
     edge). Expected: second order -- the fixed engine is second order away
     from the edges and its flip step's midpoint jump is read exactly -- so
-    the error falls about 4x per halving; asserted: below 1e-4 and falling
-    more than 2.5x (first order would be 2x). Seen: -3.5e-5 / -9.0e-6.
-    Before: -1.35e-2 / -6.8e-3 (the one-step ramp, first order).
+    the error falls at least about 4x per halving; asserted: below 1e-4 and
+    falling more than 2.5x (first order would be 2x). Seen: -2.4e-5 /
+    -1.4e-6. Before: -1.35e-2 / -6.8e-3 (the one-step ramp, first order).
 
     TR-BDF2 keeps the line: its step after an edge starts at the edge, so
-    the trapezoid there is a first-order error (+3.1e-3 at 5e-8, the switch's
-    own reading's); its line reading stays within 5e-4 (seen -3.8e-4)."""
+    the trapezoid there is a first-order error (+3.1e-3 at 5e-8 over 4-6 ms,
+    the switch's own reading's); its line reading stays within 5e-4 (seen
+    -3.2e-4)."""
     exact = _buck_rs("dsed", 1e-8)
     e1 = abs(_buck_rs("pwl", 1e-7) / exact - 1.0)
     e2 = abs(_buck_rs("pwl", 5e-8) / exact - 1.0)
