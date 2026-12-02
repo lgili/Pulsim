@@ -365,7 +365,8 @@ def _peak_at(times: np.ndarray, i: np.ndarray,
 def _branch_energy(times: np.ndarray, v: np.ndarray, g: np.ndarray,
                    v_start: np.ndarray, g_start: np.ndarray,
                    v_off: "Optional[np.ndarray]" = None,
-                   v_off_start: "Optional[np.ndarray]" = None) -> float:
+                   v_off_start: "Optional[np.ndarray]" = None,
+                   same: "Optional[np.ndarray]" = None) -> float:
     """``∫ v·i dt`` of a conductance branch (``i = g·v``), per step.
 
     A step whose two ends carry the same conductance (one stamp over
@@ -382,7 +383,11 @@ def _branch_energy(times: np.ndarray, v: np.ndarray, g: np.ndarray,
     With a series offset ``v_off`` (a SwitchedDiode's ``V_f`` while ON,
     ``i = g·(v − v_off)``) a same-stamp step is ``p = o·i + i²/g`` of a
     linear current, integrated in current form (no ``g·v²`` cancellation):
-    ``h·[o·(i_a + i_c)/2 + (i_a² + i_a·i_c + i_c²)/(3·g)]``."""
+    ``h·[o·(i_a + i_c)/2 + (i_a² + i_a·i_c + i_c²)/(3·g)]``.
+
+    ``same`` (per step, without an offset): the one-stamp steps, when the
+    caller knows them better than ``ga == gc`` (a resistor, see
+    :func:`_window_conductance`'s ``flip``)."""
     t = np.asarray(times, dtype=float)
     if t.size < 2:
         return 0.0
@@ -390,7 +395,8 @@ def _branch_energy(times: np.ndarray, v: np.ndarray, g: np.ndarray,
     a, c = v_start[:-1], v[1:]
     ga, gc = g_start[:-1], g[1:]
     if v_off is None:
-        same = ga == gc
+        if same is None:
+            same = ga == gc
         lin = gc * (a * a + a * c + c * c) / 3.0
         trap = 0.5 * (ga * a * a + gc * c * c)
         return float(np.dot(h, np.where(same, lin, trap)))
@@ -435,7 +441,8 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
                         g_start: np.ndarray,
                         v_off: "Optional[np.ndarray]" = None,
                         v_off_start: "Optional[np.ndarray]" = None,
-                        *, i: np.ndarray, i_start: np.ndarray):
+                        *, i: np.ndarray, i_start: np.ndarray,
+                        flip: "Optional[np.ndarray]" = None):
     """``(times, i, i_start, E, I2)`` of a conductance branch (``i = g·v``,
     whole-run per-sample arrays) restricted to ``win``: the window's
     times, the branch current at each windowed sample and step start,
@@ -467,7 +474,15 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
     affine inside a same-stamp step, so the current-form energy of
     :func:`_branch_energy` splits at the interpolated current and the
     window parts still add up to the whole; a flip step splits at the
-    interpolated power ``v·i``."""
+    interpolated power ``v·i``.
+
+    ``flip`` (per sample ``k``, for the step ``(t[k-1], t[k]]``): steps
+    that flip a stamp ELSEWHERE in the circuit, read as flip steps of this
+    branch too. A resistor in series with a switch carries the switch's
+    current, which jumps there; its one stamp made the step a line from
+    the pre-edge sample, a one-step ramp that read its ``P_avg`` low by
+    about ``h / (3 t_on)`` (first order in ``dt``) while the switch's was
+    exact."""
     v = np.asarray(v, dtype=float)
     g = np.asarray(g, dtype=float)
     vs = np.asarray(v_start, dtype=float)
@@ -479,9 +494,11 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
                                      else v_off_start, i, i_s)
     same = np.ones(v.size, dtype=bool)
     same[1:] = gs[:-1] == g[1:]
+    if flip is not None:
+        same &= ~flip
     if win.whole:
         return (win.times, i, i_s,
-                _branch_energy(win.times, v, g, vs, gs),
+                _branch_energy(win.times, v, g, vs, gs, same=same[1:]),
                 _branch_i2(win.times, i, i_s, i * i, i_s * i_s, same[1:]))
     t = win.times
     i_w, i_s_w = win.cont(i, i_s)
@@ -2274,6 +2291,19 @@ def device_loss_summary(
     # integral below runs each step from there to its end sample.
     states_s, masks_s = _views.step_start_states(result, states,
                                                  kernel_masks)
+    # The fixed engine's steps that start from a sample solved under another
+    # mask (no right limit stored there): its trapezoidal rule takes such a
+    # step half under each mask, so every current in it jumps at the step's
+    # midpoint (a buck's inductor current lags h/2 * di/dt: 3.4101 A against
+    # the exact 3.4280 A at dt = 1e-7), and the trapezoid of the end powers
+    # is that jump; a resistor reads them as a switch does. Not TR-BDF2: its
+    # step after an edge starts at the edge (3.4280 A), and the trapezoid
+    # read a series resistor +3.1e-3 high there.
+    flip = None
+    if (getattr(result, "engine_used", None) == "pwl" and kernel_masks is not None
+            and masks_s is not None and masks_s.shape == kernel_masks.shape):
+        flip = np.zeros(kernel_masks.shape[0], dtype=bool)
+        flip[1:] = np.any(masks_s[:-1] != kernel_masks[1:], axis=1)
     # The same, restricted to the window (bounds interpolated). States
     # and masks are read on the WHOLE run first: a diode's recorded
     # state, its turn-offs and a switch's edges need the samples
@@ -2428,11 +2458,14 @@ def device_loss_summary(
             nodes = desc.get("nodes", (None, None))
             if nodes[0] is None or nodes[1] is None:
                 continue
-            stats = _conduction_stats(
-                _branch_v(states_w, nodes), 1.0 / R, times_w,
-                _branch_v(states_s_w, nodes),
-                i=_probes.law_current(builder, name, bid, states_w, times_w),
-                i_start=_probes.law_current(builder, name, bid, states_s_w, times_w))
+            v_R, v_R_s = _branch_v(states, nodes), _branch_v(states_s, nodes)
+            g_R = np.full_like(v_R, 1.0 / R)
+            br = _window_conductance(
+                win, v_R, g_R, v_R_s, g_R,
+                i=_probes.law_current(builder, name, bid, states, times),
+                i_start=_probes.law_current(builder, name, bid, states_s, times),
+                flip=flip)
+            stats = _conduction_stats(v_R, g_R, times, v_R_s, g_R, branch=br)
             if name and name in magnetic_resistances:
                 # add-permeance-magnetic-domain: F = R_m*dPhi/dt, so the
                 # "current" statistics are the flux rate [V] and P_avg is

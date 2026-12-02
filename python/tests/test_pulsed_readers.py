@@ -1,0 +1,128 @@
+"""Readers of a pulsed current on the fixed engine (``engine='pwl'``).
+
+Without the restart rule the fixed engine stores no right limit at a gate
+edge: the step that flips the mask starts from the pre-edge sample, and its
+trapezoidal rule takes that step half under each mask, so every current in
+it jumps at the step's MIDPOINT (a buck's inductor current lags the exact one
+by h/2 * di/dt). ``device_loss_summary`` read a resistor in series with the
+switch as a line from the pre-edge sample, a one-step ramp, low by about
+h / (3 t_on) (first order in dt), while the switch in the same branch was
+exact. It now reads the resistor's flip steps as the switch's: the trapezoid
+of the end powers, which is that midpoint jump.
+
+With the restart rule the right limits are stored, and
+``pulsim.with_event_limits`` puts them in the trace: ``time_rms`` of that
+trace is exact at every dt."""
+import warnings
+
+import numpy as np
+import pytest
+
+import pulsim as p
+
+T_PWM = 5e-5
+
+
+def _pwm(t):
+    m = p.SwitchStateMask(1)
+    m.set(0, (t % T_PWM) < 0.5 * T_PWM)
+    return m
+
+
+@pytest.mark.parametrize("n", [50, 100])
+def test_series_resistor_reads_the_switch_pulse(n):
+    """48 V, R = 1 Ohm in series with a switch (R_on = 10 mOhm), 50 % PWM at
+    20 kHz, ``n`` steps per period, edges on the grid. The current is flat in
+    each phase, so the exact P_avg is 0.5 * R * (48 / 1.01)^2 = 1129.30 W (the
+    off state's 4.8e-8 A adds 1e-15 W). Expected order: exact at every dt (the
+    on edge's flip step reads h*P/2 for h*P, the off edge's h*P/2 for 0: per
+    flat pulse they cancel). Window from the 10th period (the run's first
+    step starts from an unsolved row). Before: 1114.24 / 1121.77 W
+    (-1.33e-2 / -6.7e-3, first order) while M1 read exact."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 48.0)
+    b.add_resistor("R_line", "vin", "ds", 1.0)
+    b.add_switch("M1", "ds", "gnd", g_on=100.0, g_off=1e-9)
+    r = p.simulate(b, t_end=20 * T_PWM, dt=T_PWM / n, switch_fn=_pwm)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        rows = {e["name"]: e for e in p.device_loss_summary(b, r, t_from=10 * T_PWM)}
+    i_pk = 48.0 / 1.01
+    assert rows["R_line"]["P_avg"] == pytest.approx(0.5 * i_pk**2, rel=1e-6)
+    assert rows["R_line"]["i_rms"] == pytest.approx(i_pk * np.sqrt(0.5), rel=1e-6)
+    # the same current as the switch's, read by the same rule
+    assert rows["R_line"]["i_rms"] == pytest.approx(rows["M1"]["i_rms"], rel=1e-6)
+
+
+T_BUCK = 1e-5
+
+
+def _buck_pwm(t):
+    m = p.SwitchStateMask(2)
+    m.set(0, (t % T_BUCK) < 0.25 * T_BUCK)
+    return m
+
+
+def _buck_rs(engine, dt):
+    """48 V -> 12 V buck, D = 0.25, 100 kHz, 100 uH, 47 uF, 4 Ohm, with a
+    0.1 Ohm resistor Rs in series with the switch: Rs's P_avg over 1-2 ms."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 48.0)
+    b.add_resistor("Rs", "vin", "d", 0.1)
+    b.add_switch("Q1", "d", "sw", g_on=1e3, g_off=1e-9)
+    b.add_diode("D1", "gnd", "sw", g_on=1e3, g_off=1e-9)
+    b.add_inductor("L1", "sw", "out", 100e-6)
+    b.add_capacitor("C1", "out", "gnd", 47e-6)
+    b.add_resistor("RL", "out", "gnd", 4.0)
+    r = p.simulate(b, t_end=2e-3, dt=dt, switch_fn=_buck_pwm, engine=engine)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        rows = {e["name"]: e for e in p.device_loss_summary(b, r, t_from=1e-3)}
+    return rows["Rs"]["P_avg"]
+
+
+def test_buck_series_resistor_converges_at_second_order():
+    """Rs on the fixed engine at dt = 1e-7 and 5e-8 against the exact engine
+    (``engine='dsed'``, exact trajectory, its right limits read at every
+    edge). Expected: second order -- the fixed engine is second order away
+    from the edges and its flip step's midpoint jump is read exactly -- so
+    the error falls at least about 4x per halving; asserted: below 1e-4 and
+    falling more than 2.5x (first order would be 2x). Seen: -2.4e-5 /
+    -1.4e-6. Before: -1.35e-2 / -6.8e-3 (the one-step ramp, first order).
+
+    TR-BDF2 keeps the line: its step after an edge starts at the edge, so
+    the trapezoid there is a first-order error (+3.1e-3 at 5e-8 over 4-6 ms,
+    the switch's own reading's); its line reading stays within 5e-4 (seen
+    -3.2e-4)."""
+    exact = _buck_rs("dsed", 1e-8)
+    e1 = abs(_buck_rs("pwl", 1e-7) / exact - 1.0)
+    e2 = abs(_buck_rs("pwl", 5e-8) / exact - 1.0)
+    assert e1 < 1e-4 and e2 < e1 / 2.5, (e1, e2)
+    assert abs(_buck_rs("trbdf2", 5e-8) / exact - 1.0) < 5e-4
+
+
+@pytest.mark.parametrize("dt", [1e-7, 5e-8])
+def test_time_rms_of_the_event_limits_trace_is_exact_with_the_restart_rule(dt):
+    """``time_rms`` joins samples with lines. With the restart rule the
+    right limit at each gate edge is stored, and ``with_event_limits`` puts
+    it one ulp after the edge: the switch's RMS current then meets the exact
+    engine's at both dt. Expected: second order (seen +2.8e-8 / +6.9e-9);
+    bound 1e-6, 36x the larger. The plain samples read it low (-9.3e-4 /
+    -4.5e-4), and the trapezoid of i**2 -- the right workaround without the
+    rule (+1.9e-6 there) -- reads it high (+5.9e-3 / +3.0e-3): both first
+    order. This pins the documented recipe; no code changed for it."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 48.0)
+    b.add_switch("Q1", "vin", "sw", g_on=1e3, g_off=1e-9)
+    b.add_diode("D1", "gnd", "sw", g_on=1e3, g_off=1e-9)
+    b.add_inductor("L1", "sw", "out", 100e-6)
+    b.add_capacitor("C1", "out", "gnd", 47e-6)
+    b.add_resistor("RL", "out", "gnd", 4.0)
+    ref = p.simulate(b, t_end=2e-3, dt=1e-8, switch_fn=_buck_pwm, engine="dsed")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        exact = {e["name"]: e for e in p.device_loss_summary(b, ref, t_from=1e-3)}["Q1"]["i_rms"]
+    r = p.simulate(b, t_end=2e-3, dt=dt, switch_fn=_buck_pwm, discontinuity_restart=True,
+                   enable_substep_state_correction=True)
+    v = p.with_event_limits(r)
+    assert p.time_rms(v.times, v.i("Q1"), t_from=1e-3) == pytest.approx(exact, rel=1e-6)

@@ -146,7 +146,13 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   line (the engine does not export it); where that step has an event, a
   record or another mode, the row is the step's end state, h·x' off. The
   loss readers (`step_start_states`) still read that step as its end power
-  times h. The PSFB reference's switching energies meet the exact truth's
+  times h. Starting it at the post-collapse row instead was measured and not
+  taken: on the PSFB and LLC references (dt = 10 ns, both restart options)
+  it moves `device_loss_summary`'s `P_avg` / `i_rms` by at most 9e-5
+  relative (the PSFB's lightly loaded D3 / D4: 1.1e-3 / 5.9e-3), and
+  against the exact engine (1 ns) it is closer for S1, S3, D1 and D3 but
+  farther for D5, each by at most a fifth of the run's own error (D3
+  `i_rms` −9.4e-2 → −8.9e-2). The PSFB reference's switching energies meet the exact truth's
   trapezoid within 3.2e-3 at dt = 10 ns ([Soft switching](SOFT_SWITCHING.md)).
 * **Fixed engine without the restart rule, C_oss turn-on**: a switch
   closing across its charged C_oss discharges it inside one step and the
@@ -582,7 +588,7 @@ event where the signal jumps.
 | Limitation | Measured | Workaround |
 |---|---|---|
 | **`device_loss_summary` and `device_thermal_summary` have no time window.** Both average the whole record, start-up included. | Bridge of trap 13 (`V_th = 0.7`, `dt = 1e-6`, 0.1 s): the conduction model (`V_f0 = 0.7`, `r_on = 0.02`) on `BR__D1` reads 2.338 W over the run and 0.136 W over 80-100 ms (17.2x). | Apply the model to `res.i(name)` with `p.time_average(t, ..., t_from=...)` (guide 3.4). |
-| **`p.time_rms` reads pulsed currents low on a fixed grid.** `time_rms` joins the samples with straight lines, so each hard edge becomes a one-step ramp. Guide trap 14. | Buck 48 V to 12 V, D = 0.25, 100 kHz, 4 Ω. MOSFET RMS over 4-6 ms: 1.4905, 1.4956 and 1.4981 A at `dt` = 1e-7, 5e-8 and 2.5e-8, against 1.5007 A from `sqrt(time_average(i**2))` at all three. The `i_rms` that `device_loss_summary` gives a switch or a PWL diode integrates `i**2` exactly in each step (1.50522 A at `dt` = 1e-7, 4 Ω, 47 µF). | `np.sqrt(p.time_average(t, i**2, t_from=...))`. |
+| **`p.time_rms` reads pulsed currents low on a fixed grid.** `time_rms(t, y)` joins the samples with straight lines and sees no edge, so each hard edge becomes a one-step ramp. Without the restart rule the fixed engine takes the step after a gate edge half under each mask (the edge sits at its midpoint), and nothing in the trace marks it. With `discontinuity_restart=True` the right limits are stored, but `res.i` / `res.v` hold the left limits only. Guide trap 14. | Buck 48 V to 12 V, D = 0.25, 100 kHz, 100 µH, 47 µF, 4 Ω, switch and diode with `g_on` = 1e3 S. Switch RMS over 1-2 ms against the exact engine: −6.79e-3 / −3.39e-3 at `dt` = 1e-7 / 5e-8; with the restart rule −9.3e-4 / −4.5e-4. `device_loss_summary`'s switch / PWL diode `i_rms` is within 1e-5 on both (`python/tests/test_pulsed_readers.py`). | With the restart rule: `v = p.with_event_limits(res)` then `p.time_rms(v.times, v.i(name), t_from=...)` (+2.8e-8 / +6.9e-9). Without it: `np.sqrt(p.time_average(t, i**2, t_from=...))` (+1.9e-6 / −1.6e-6); with the rule this trapezoid reads +5.9e-3 / +3.0e-3. |
 | **The missed-commutation warning of `res.i` repeats once per call site.** Python's default filter keys on the calling line. | Six reads of one diode from four lines print it four times. | `warnings.filterwarnings("once", message=".*commutation rule forbids")` prints it once. It matches both the "OFF while forward-biased" and the "ON while reverse-biased" form. |
 
 ## Importers
@@ -640,7 +646,7 @@ and the moving `branch_var_id_for_*` index are contracts, documented in
 
 | Limitation | Measured | Workaround |
 |---|---|---|
-| **`device_loss_summary`'s resistor `P_avg` is first order in `dt` on PWM currents** (each edge becomes a one-step ramp in the stored samples; the switch `P_avg` is exact). Owner: `python/pulsim/losses.py`, `device_loss_summary` (line 1556). Probe: `probes/loss_resistor_first_order_edges.py`. | R in series with a PWM switch: 1114.24 / 1121.77 / 1125.54 W at 50 / 100 / 200 steps per period against the exact 1129.30 W; M1 11.2926 W against 11.2930 W. | `p.time_average(t, R * i**2)` with `i` from `res.i`, or halve `dt`. |
+| **`device_loss_summary` on `engine='trbdf2'`: a switch's or PWL diode's step that flips its stamp is the trapezoid of its end powers, first order in `dt` where that step is a full step.** TR-BDF2 stores no right limit at a gate edge, but its step after the edge starts at the edge, so the trapezoid counts half a step of the other state. A resistor in series keeps the line between the samples. Owner: `python/pulsim/losses.py`, `_branch_energy` / `_branch_i2`. | The buck above with 0.1 Ω in series with the switch, over 4-6 ms, against the exact engine: switch `i_rms` +1.54e-3 / +7.0e-4 at `dt` = 5e-8 / 2.5e-8 (at 1e-7 TR-BDF2 takes a 1e-13 s step after each edge: within 1e-7); the series resistor's `P_avg` −3.8e-4 / −2.5e-4. On `engine='pwl'` the trapezoid is that engine's own step (resistor −9.0e-6 at 5e-8, second order). | `engine='pwl'`, or `p.with_event_limits` on a restart-rule run. |
 | **Tightly coupled half bridge: `trbdf2` aborted and a coarse fixed step read low without warning** (audit report). Owner: `core/include/pulsim/solver/trbdf2_transient.hpp`. Probe: `probes/half_bridge_tight_coupling.py`. | Audit: `refactorize failed (numerically singular)` at h ≈ 5e-14 s for k = 0.999 / 0.99999; at k = 0.99999 `dt` = 2e-8 gave 4.17 V against 4.99 V at 1e-8. NOT reproduced on this tree with the project's half bridge (3 ms, mean over 2–3 ms): k = 0.99999 reads 4.869 / 4.870 V at `dt` = 2e-8 / 1e-8 and `trbdf2` runs (4.924 V); k = 0.999: 4.685 / 4.688 / 4.695 V. The configuration behind the audit's numbers was not recorded. | `engine='pwl'`; halve `dt` and compare. |
 
 ## Older entries

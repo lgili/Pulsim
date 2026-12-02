@@ -1,6 +1,9 @@
-"""device_loss_summary: a RESISTOR's P_avg in a hard-switched branch reads low by
-~h/(3·t_on) (edges joined by a one-step ramp, AI_GUIDE trap 14), while the
-SWITCH's P_avg in the same branch is exact. 48 V, R = 1 Ω, switch R_on = 10 mΩ,
+"""device_loss_summary: a RESISTOR's P_avg in a hard-switched branch read low by
+~h/(3·t_on) (edges joined by a one-step ramp) while the SWITCH's P_avg in the
+same branch was exact. Fixed 2026-12: on engine='pwl' a resistor reads the
+steps that flip a mask bit as the switch does; this now prints
+1129.26 / 1129.28 / 1129.29 W, the switch's figures (the rest of the gap is
+the run's first step, from an unsolved row). 48 V, R = 1 Ω, switch R_on = 10 mΩ,
 50 % PWM at 20 kHz.
 
 Reference (examples audit, 2026-11-13): R_line 1114.24 / 1121.77 / 1125.54 W

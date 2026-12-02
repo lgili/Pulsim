@@ -6,6 +6,36 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (numbers change on `engine='pwl'` without the restart rule): `device_loss_summary`'s resistor across a gate edge
+
+Without the restart rule the fixed engine stores no right limit at a gate edge: the step after it
+starts from the pre-edge sample, and its trapezoidal rule takes that step half under each mask, so
+every current in it jumps at the step's midpoint (a buck's inductor current lags the exact one by
+h/2 · di/dt: 3.4101 A against 3.4280 A at dt = 1e-7). A switch's own `P_avg` / `i_rms` read that
+step as the trapezoid of its end powers, which is that jump; a resistor in series with it, which
+has one stamp, read it as the line from the pre-edge sample, a one-step ramp. Its `P_avg` was low
+by about h / (3 t_on), first order in dt. A resistor now reads the fixed engine's steps that flip
+any mask bit without a stored right limit as the switch does. Measured: 48 V, 1 Ω in series with a
+10 mΩ switch, 50 % PWM at 20 kHz, whole run: 1114.24 / 1121.77 / 1125.54 W at 50 / 100 / 200 steps
+per period → 1129.26 / 1129.28 / 1129.29 W, the switch's own figures (exact 1129.30 W; the rest is
+the run's first step, from an unsolved row: from the 10th period on, 1129.30 W).
+A 48 V → 12 V buck with 0.1 Ω in series with the switch, against the exact engine: −1.35e-2 /
+−6.8e-3 / −3.4e-3 at dt = 1e-7 / 5e-8 / 2.5e-8 → −3.5e-5 / −9.0e-6 / −2.2e-6 (second order). A
+resistor whose current is continuous barely moves (the buck's load: 2e-11 relative). `engine='trbdf2'` keeps the line (its
+step after an edge starts at the edge: the trapezoid read the series resistor +3.1e-3 high
+there); results with right limits (the restart rule, `engine='dsed'`) have no such step and are
+unchanged. Simulation results are unchanged. Still open, now in `docs/known-limitations.md`: on
+`engine='trbdf2'` the switch's own flip-step trapezoid is first order where TR-BDF2 takes a full
+step after the edge (buck switch `i_rms` +1.54e-3 at dt = 5e-8).
+
+Documentation: the recipe for a pulsed current's RMS (AI guide trap 14) was right only without the
+restart rule. With `discontinuity_restart=True`, `np.sqrt(p.time_average(t, i**2))` reads the buck
+switch +5.9e-3 high at dt = 1e-7; `p.time_rms` of `p.with_event_limits(res)` reads it within 3e-8
+(`time_rms(t, y)` itself takes arrays and sees no edge, so it is unchanged). Measured and not
+taken: starting the loss readers' first step after a C_oss collapse at the post-collapse row moves
+the PSFB / LLC readings by at most 9e-5 (the PSFB's D3 / D4 up to 5.9e-3), not consistently closer
+to the exact engine (see the restart-rule notes in `docs/known-limitations.md`).
+
 ### Fixed (readings change under the restart rule): the post-collapse row of `with_right_limits(collapse=True)`
 
 With `discontinuity_restart=True` on `engine='pwl'`, a switch turning on across its charged C_oss
