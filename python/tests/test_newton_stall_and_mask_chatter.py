@@ -242,8 +242,8 @@ def test_the_fixed_engine_abort_does_not_send_the_user_to_a_smaller_dt():
 # Without dt, t_end = 10 us: the chatter guard gave up at t = 2.4e-14 s and
 # set the step floor h_lo = 1e-7 of the span (1e-12 s); Newton failed at that
 # floor, the retry shrank h to 2.5e-13 and the next attempt clamped it back to
-# 1e-12: the same failed solve, about 44,000 times a second, forever (killed
-# after 3 min). A Newton failure at the floor now retakes the step shorter
+# 1e-12: the same failed solve, about 44,000 times a second, until max_steps
+# (10 M attempts, about 4 min; killed after 3). A Newton failure at the floor now retakes the step shorter
 # and the run reaches the h_min refusal in about a second. In a child process
 # so a regression is a timeout here, not a hung suite.
 
@@ -261,7 +261,7 @@ try:
     p.simulate(b, t_end=1e-5, switch_fn=sw)
     print("FINISHED")
 except p.SimulationAborted as e:
-    print("REFUSED", "h already at h_min" in str(e))
+    print("REFUSED max_steps" if "max_steps" in str(e) else "REFUSED")
 """
 
 
@@ -279,4 +279,6 @@ def test_a_newton_failure_at_the_chatter_floor_does_not_loop():
                          capture_output=True, text=True, timeout=120)
     assert out.returncode == 0, out.stderr[-2000:]
     last = out.stdout.strip().splitlines()[-1]
-    assert last in ("FINISHED", "REFUSED True"), out.stdout
+    # Any refusal but the max_steps one: which refusal ends this run is
+    # decided at round-off; the stall ended (if at all) at max_steps.
+    assert last in ("FINISHED", "REFUSED"), out.stdout

@@ -3132,7 +3132,7 @@ inline SimulationResult run_transient_trbdf2(
         Real h_lo = Real{0};
         // A Newton failure at h_lo retakes the step shorter: the floor holds
         // the LTE only (see tb_begin), and a retry clamped back to it is the
-        // same failed solve forever.
+        // same failed solve until max_steps.
         bool newton_below_floor = false;
         Real t_stop = Real{0};
         Real h_ctrl = Real{0};
