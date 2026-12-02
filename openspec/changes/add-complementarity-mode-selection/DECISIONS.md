@@ -2073,3 +2073,51 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   turns on together on its sum on a resistor-held island too (the floating-island grouping
   generalised): a change to which crossings the locator groups, not attempted here; pinned by
   a non-strict xfail in `test_branch_form_switch.py` and a known-limitations row.
+
+## The split's every solve takes a floating island's KCL common mode (2026-12-02, fix/core-rule-floating-bridge-peak)
+
+- **Symptom** (rule + split + `control_tick='state'`, `device_path='interface'`): the bridge
+  whose DC side floats (325 V, 1 mΩ, 470 µF ‖ 1 kΩ) read D2 / D4 `i_peak` 464.515 A at
+  dt = 1 µs and 465.934 A at 0.1 µs against 466.668 / 466.667 A on the DC-referenced bridge.
+  Truth for a turn-on located at the pair's crossing: 2 V_th / (Rs + 2/g_on) = 466.667 A (the
+  zero-drop ON law closes 1.4 V onto 3 mΩ; the peak is that event's right limit).
+- **Mechanism** (instrumented build): at the 14.437 ms step (1 µs) the settle's decided mode
+  turned on D2 and D4, but over that step D2's own voltage rose 0.6875 → 0.7172 V while D4's
+  FELL 0.6954 → 0.6843 V (their sum 1.3829 → 1.4015 V): the island's common mode, set by
+  4 nS of leakage against C/h = 470 S, drifts at the solve's round-off (≈ 10 mV at 1 µs,
+  0.1 V at 0.1 µs). Only D2 crossed on its own chord, so `locate_islands`' grouping (it needs
+  each member's own crossing) and `lone_pair` (it needs one moved diode) both stood aside and
+  the cut was refined on D2's own voltage: 0.347 µs early, left-limit pair sum 1.3935 V,
+  right limit 464.515 A. At 0.1 µs the settle itself turned pairs on early: D2 / D4 at a
+  sum of 1.3978 V (no sum crossing in the step), D1 / D3 at 1.120 V (each diode swung
+  0.23 V in one step). D1 / D3 were not spared: their later turn-ons were as wrong (sum
+  1.3817 V at 44.437 ms), but their peak is the start's turn-on, where the island starts
+  at an exact zero. The DC-referenced bridge's floating AC side had the same error (D1 / D3
+  at a sum of 1.3966 V at 24.437 ms), hidden the same way. The brief's guess (a per-event
+  location error of the pair) held; the cause is the common mode in the settle's reading,
+  not the cut location.
+- **Fix**: every solve of the split's settle (not the LCP site, not Newton) on a run with a
+  floating island (`float_islands`: no `b_extra_fn`, no device losses) applies the island's
+  OFF-diode KCL step (`lone_island_kcl`) before any diode reads `x`, on its own island
+  scratch (`solve_island_kcl`; `island` stays the locator's between its calls). Each diode
+  of a pair then reads half the pair's sum, so the pair crosses together and the existing
+  grouping locates it on the sum. A grouping of decided turn-ons without their own crossings
+  (restart_cut_at's, shared with `locate_islands`) was tried first: it fixed 1 µs but not the
+  premature turn-ons at 0.1 µs, and is not needed with this fix (not kept).
+- **Numbers**: i_peak, all four diodes, both bridges: 466.667–466.677 A at 1 µs and 0.1 µs
+  (before 464.515 / 465.934 on the floating bridge, 463.967 at 0.5 µs, 465.447 at 0.5 µs
+  under `'auto'`, D1 / D3 467.176 at 1 µs `'auto'`). Every turn-on's left-limit pair sum
+  1.400000 V; event times 4e-13 s apart between the two bridges. The bus v_p − v_n is
+  unchanged (321.568218 V at the end); the floating island's potentials move to their KCL
+  value (v_p + v_n = v_a on every all-OFF row, ≤ 1e-6 V; before up to 1.86 V).
+  Item (a): over a 56-run reconstruction of the sweep (C 47 / 100 / 470 µF ‖ 1 kΩ and
+  1 mF ‖ 330 Ω; dt 0.25, 0.5, 0.6, 1, 1.25, 1.5, 2 µs; settle and `'auto'`) held-diode
+  warnings 18 → 0. Item (b) (the resistor-held bridge) is not a floating island: bit-identical,
+  its xfail stays. The V_f = 0 floating bridge (`bridge1_vf0`, 10 µs) under the split: 45
+  mask-cycle breaches → 0; at the rule's cycle steps the pair's sum is −0.4 to −4 mV (OFF)
+  and the common-mode error ±2 mV, which at V_f = 0 alone forward-biased one diode; the bus
+  stays within 1.4e-3 V of the rule-only run (`test_mode_pwl.py` split case rewritten to that).
+- **Identity**: 70-run survey (two bridges, boost CCM / DCM, half-wave RL, Villard, the
+  resistor-held bridge; five option sets; two dt): every split-off run (42) and every split
+  run without a floating island (20) bit-identical in times, states, inner events, right
+  limits and summaries; the 8 that moved are the two bridges' split runs, each toward 466.667 A.

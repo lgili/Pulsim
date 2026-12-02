@@ -1143,6 +1143,8 @@ inline SimulationResult run_transient(
     Index lone_j = -1;                  // that diode
     int float_islands = -1;             // floating islands with every diode OFF (-1: not counted yet)
     std::vector<Real> kcl_i, kcl_g;     // lone_island_kcl: per island root, its OFF diodes' current and g_off
+    std::vector<Index> island_kcl;      // solve_island_kcl: its own islands (`island` is the locator's)
+    std::vector<bool> kcl_bits;         // and the bits it builds them from
     Real edge_from = std::numeric_limits<Real>::infinity();   // oracle memo:
     Real edge_next = -std::numeric_limits<Real>::infinity();  // first edge after edge_from
     // The mask of the LAST solve that produced x — recorded with
@@ -4659,6 +4661,20 @@ inline SimulationResult run_transient(
                 }
             }
         };
+        // Every solve of the split on a floating island: the island's common mode is set by
+        // its OFF diodes' leakage alone, so the solve leaves it at round-off (C/h against
+        // g_off: about 10 mV at dt = 1 us, 0.1 V at 0.1 us), and each diode's own voltage
+        // with it. The settle decided a bridge pair's turn-on on one diode's voltage while
+        // their sum was 1.120 V, not 2 V_th (a 0.28 V early cut). One exact step of that KCL
+        // (lone_island_kcl) puts the common mode where the circuit sets it before any
+        // diode reads it. Its own islands: `island` holds the locator's between its calls.
+        auto solve_island_kcl = [&]() PULSIM_STEP_DRIVER {
+            std::swap(island, island_kcl);
+            diodes.snapshot_on_bits_into(kcl_bits);
+            build_islands(kcl_bits);
+            if (float_islands > 0) lone_island_kcl(kcl_bits);
+            std::swap(island, island_kcl);
+        };
         // A lone decided turn-on on a floating island (an isolated bridge's D1 or D3,
         // whichever the round-off of the island's common mode picks): its own voltage, and
         // its partner's, carry that round-off (±1.7 mV at 325 V through Rs = 1 mΩ against
@@ -6982,6 +6998,7 @@ inline SimulationResult run_transient(
                 // BEFORE re-solving, so this stays the last solve).
                 stamped_mask = mask;
                 stamped_known = true;
+                if (split && float_islands != 0 && !nl_refresh_effective) [[unlikely]] solve_island_kcl();
                 if (capture_first && iters == 0) {
                     x_first = x;
                     mask_first = mask;

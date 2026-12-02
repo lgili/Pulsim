@@ -6,6 +6,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: a floating diode bridge's turn-ons under the fixed engine's event split
+
+- With `discontinuity_restart=True` and `enable_substep_state_correction=True`, a bridge whose
+  DC side (or AC side) floats, bounded only by its diodes, turned a pair on at one diode's own
+  voltage. That voltage carries the island's common mode, which the solve leaves at round-off
+  (about 10 mV at `dt` = 1 µs, 0.1 V at 0.1 µs): the 325 V / 470 µF bridge's D2 / D4 peak read
+  464.515 A at 1 µs and 465.934 A at 0.1 µs against 466.667 A (2·V_th over the 3 mΩ loop, which
+  the DC-referenced bridge reads), one turn-on fired at a pair sum of 1.120 V instead of 1.4 V.
+  Every solve of the split's settle now takes the island's OFF-diode KCL before a diode reads it:
+  all four diodes read 466.667–466.677 A on both bridges at both steps, every turn-on at a pair
+  sum of 1.400000 V. The floating nodes' stored potentials move to that KCL (v_p + v_n = v_a on a
+  floating DC side; before up to 1.86 V off; the bus v_p − v_n is unchanged). Over 56 runs of such
+  bridges the post-run check's held-diode warnings went 18 → 0, and the V_f = 0 floating bridge's
+  mask-cycle breaches under the split 45 → 0 (they were that common mode). Runs without the split,
+  and split runs without a floating island, are bit-identical.
+
 ### Changed: two silent ignores now say so by name
 
 - `CircuitBuilder.set_initial(name, value)` raises `ValueError` naming the device when it is not a
