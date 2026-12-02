@@ -1685,3 +1685,48 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   2.8e-14 V, the closing instant reads as a tie (1e-12 A, `w = 0`). Not measured: the engine's
   settle on the same instants, the three-phase bridge, cost. `'auto'` keeps F19 until the
   number-changing release decides; first slice is explicit `'lcp'` / `'shadow'` on dsed.
+
+## Restart follow-ups (2026-12-02, fix/core-restart-followups)
+
+- **A restart cut's turn-off slope (fixed).** `restart_lined`'s cut at a located V_f = 0
+  turn-off called `move_to_crossing(x, rs_cut.x0, a - td, …)`: the secant's second point was
+  the piece's START state, the left-limit solve before the gate edge at 5 us that turned D1
+  on. Its ON signal there is g_off·(-10 V): slope 0.012 A/s for the inductor's -8.6e3 A/s,
+  τ = 4.58e-8 s > snap·dt = 1e-12 s, so the settle + branch-form turn-off at 5.8005 us was
+  left unmoved (row v(a) = 0.270 V, `restart_crossings_unmoved` 1). Instrumented: in the
+  three other configurations (LCP either form, settle conductance form) piece 1's own stage 2
+  had already solved D1 OFF (live bit 0), and the "moved" verdict came from a meaningless
+  ON-law reading (conductance: -2.3e-6 V, i.e. -2.3 mA through g_on, against 1e-8 A of
+  inductor current). Now: the second point is piece 1's stage-1 state (`rs_x1` at
+  `rs_t1 = t_from + γh`, D1 ON) when it holds every located turn-off ON, else the start state
+  as before; a located turn-off piece 1 already solved OFF moves nothing and is not counted.
+  Measured: branch settle τ = -6.27e-14 s, row 1.6e-11 V, counter 0; ideal (R_on = 0) τ =
+  2.1e-22 s, row ≤ 5.3e-12 V; the other three rows unchanged (2.3e-6 V). The other four call
+  sites pair two old-mode states of a trapezoidal interval (x_first / x_prev): unchanged.
+- **Kept crossings at dt 0.125 us (diagnosed, not fixed).** The guess (the keep interval too
+  short in absolute time) is wrong. At the 0.0243 / 0.0443 s turn-ons (D1/D3, the pair whose
+  OFF currents read -1e-11 A: the floating AC side's common mode leaves them near 0 V) the
+  event iteration's first solve decides D1 ON alone (bits 1000; D3 stays OFF), so the island
+  grouping (`locate_islands`, ≥ 2 flippers) does not apply and the illinois refinement runs on
+  D1's own OFF voltage, a leakage ratio: -9.78e-4 V at the step start, +7.07e-4 V on the
+  trials closing in on it. The bracket collapses to a (t_new = a = 0.024366875 s, 8 trials), the
+  crossing is taken at the step start with the pair still reverse-biased by 1.95 mV, the
+  real crossing (0.75 h later, 0.02436696876 s as on the D2/D4 windows) is never located,
+  and the pair ends the step OFF with 0.65 mV forward: turned on one step late (first order,
+  ratio 0.37). The keep interval is not the cause: the crossing is misplaced before any
+  LCP site reads it. The fix belongs to the
+  locator: a single flipper on a floating island must be refined on the island's sum signal
+  around the conducting path (its series partners that the decided mode has not flipped yet),
+  not on its own leakage-ratio voltage. Open; the release test stays strict=False.
+- **Diode-free floating islands (measured: a thrown sample).** 2 mF between p and n at
+  100 V, 1 MΩ per node to ground, no diode, a pulse edge 3 ps before the 2 us step end into
+  an RC elsewhere: with the split the 2 us sample reads v(p) = 52.0 V (exact 50.0; split off
+  1.46e-5 V); 1e-11 s: 2.0 V, 5e-11 s: 1.06 V; with a 1 mH inductor on the island 0.104 V.
+  The next sample equals the split-off run's (the error is not carried by any state). So
+  recording alone is enough: extending the floor to islands an inductor or a controlled
+  source touches would not cover it, and extending it to every floating island moves events
+  by up to a step (the idle 0.01 F / 1 GΩ island, 7.6e-7 s). The right fix is the stored
+  sample at the end of a piece shorter than the island's length (store the next solve's
+  common mode, or no sample from such a piece), an owner decision. Pinned by
+  `test_a_diode_free_floating_island_keeps_its_stored_sample_after_a_short_piece`
+  (strict=False expected failure); known-limitations row amended.

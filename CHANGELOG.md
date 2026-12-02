@@ -6,6 +6,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: a restart cut's located diode turn-off is moved on its own piece's slope
+
+With `discontinuity_restart=True` and the split (`enable_substep_state_correction=True`),
+the fixed engine moves a located V_f = 0 turn-off inside a restart step onto its crossing
+using the slope of the diode's signal. That slope was taken from the piece's START state,
+the solve before the gate edge that turned the diode on (its "ON signal" is the OFF
+leakage there), so with the settle (`mode_selection='legacy'`) and branch-form diodes the
+turn-off was left unmoved: a freewheeling diode's right-limit row read v = 0.270 V for 0
+(now 1.6e-11 V) and `restart_crossings_unmoved` read 1 (now 0). The slope now comes from
+the piece's own first stage (the diode ON); a turn-off the piece already solved OFF has
+nothing to move and is no longer counted. Only right-limit rows of those runs change; the
+grid samples and today's defaults (no restart rule) are unchanged.
+
 ### Performance: the exact engine's events no longer allocate per event
 
 The exact engine's per-event work (the right limits of the result, a diode

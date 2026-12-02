@@ -925,6 +925,7 @@ inline SimulationResult run_transient(
     // Restart stage-1 state, kept for the stage-2 fallback (see
     // run_restart): x1, its diode bits and the histories at x0.
     Vector rs_x1, rs_x2;
+    Real rs_t1 = 0;   // rs_x1's time (t_from + γh)
     // F-Z-11: the uncut restart (sub)step, kept while its other flips are located
     Vector rk_x, rk_b;
     std::vector<Real> rk_h;
@@ -5355,6 +5356,7 @@ inline SimulationResult run_transient(
             }
             if (has_diodes) {
                 rs_x1 = x;
+                rs_t1 = t_from + h_s;
                 if (!L) diodes.snapshot_on_bits_into(rs_bits);   // (with L: taken above)
                 if (!rs_first_valid) {   // the attempt's first stage: from t_prev
                     rs_bits_first = rs_bits;   // (word copy; assign() walks bits)
@@ -6164,13 +6166,28 @@ inline SimulationResult run_transient(
             auto post_run = post;
             bool moved_cut = false;
             if (split) {   // (the rule alone: unchanged)
-                // the secant's second point rs_cut.x0 is the piece's START state (the
-                // left-limit solve of the mode before that start's event, if one is
-                // there: a split, a gate edge, an at-a / at-b move), not a state of
-                // piece 1's own mode; the |τ| <= snap check bounds the effect (a bad
-                // secant is counted unmoved, never moved beyond the snap)
-                if (vf0 && rs_cut.off) moved_cut = move_to_crossing(x, rs_cut.x0, a - td, rs_cut.pre, post, td);
+                // the secant's second point: piece 1's own stage-1 state (rs_x1 at
+                // rs_t1, in piece 1's mode, after the start's event) when it holds every
+                // located turn-off ON. The piece's START state rs_cut.x0 is the left-limit
+                // solve of the mode before that start's event (a gate edge, a split, an
+                // at-a / at-b move): its "ON signal" of a diode the edge turned on is
+                // g_off·v (branch form: 0.012 A/s for -8.6e3 A/s, a turn-off left
+                // unmoved by 4.6e-8 s). The start state stays the fallback (the |τ| <=
+                // snap check bounds it: counted unmoved, never moved beyond the snap)
+                // A located turn-off piece 1 already solved OFF (its stage 2 decided it;
+                // rs_cut.live) carries the OFF law's g_off·v at x: no leftover to move, not
+                // counted (its ON-law signal read there is no current: 2.3e-6 V conductance).
                 diodes.snapshot_on_bits_into(rs_cut.live);
+                if (vf0 && rs_cut.off) {
+                    bool own = a < rs_t1 && rs_t1 < td, held = true;
+                    for (Size j = 0; j < post.size(); ++j) {
+                        if (!rs_cut.pre[j] || post[j]) continue;
+                        own = own && rs_bits[j];
+                        held = held && rs_cut.live[j];
+                    }
+                    moved_cut = !held || (own ? move_to_crossing(x, rs_x1, rs_t1 - td, rs_cut.pre, post, td)
+                                              : move_to_crossing(x, rs_cut.x0, a - td, rs_cut.pre, post, td));
+                }
                 for (Size j = 0; j < post_run.size(); ++j) {
                     if (post[j] == rs_cut.pre[j]) post_run[j] = rs_cut.live[j];
                 }
