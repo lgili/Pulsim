@@ -135,16 +135,16 @@ Real max_abs(const PEDResult<Mask>& r) {
 // The states at the sample instants both runs hold after t_split: their
 // largest difference, and how many instants there were.
 std::pair<Real, Size> compare(const Out& u, const Out& r, Real t_split) {
-    std::map<Real, const Vector*> at;
+    std::map<Real, std::size_t> at;   // the sample's row in u
     for (std::size_t i = 0; i < u.res.times.size(); ++i) {
-        if (u.res.times[i] >= t_split) at[u.res.times[i]] = &u.res.states[i];
+        if (u.res.times[i] >= t_split) at[u.res.times[i]] = i;
     }
     Real d = 0;
     Size n = 0;
     for (std::size_t i = 0; i < r.res.times.size(); ++i) {
         const auto it = at.find(r.res.times[i]);
         if (it == at.end()) continue;
-        d = std::max(d, (*it->second - r.res.states[i]).cwiseAbs().maxCoeff());
+        d = std::max(d, (u.res.states[it->second] - r.res.states[i]).cwiseAbs().maxCoeff());
         ++n;
     }
     return {d, n};

@@ -37,5 +37,5 @@ threshold is reported to the owner; it is not waived.
 ## 6. Verification and acceptance
 - [x] 6.1 `ruff`, `pytest`, `ctest`, `openspec validate --all --strict`, stub check
 - [x] 6.2 CI regression tests are the deterministic ones of 2.3, 3.5 and 4.3; no wall-clock assertion
-- [ ] 6.3 (measured, not accepted: the shared Mac ran at load ~9 on 10 cores and the 8-job native ratio swung 0.41–1.48 × serial, best 0.53 ×; the Python-`switch_fn` sweep runs on processes as before) Re-run 1.1 through `pulsim.sweep(..., parallel=True, n_workers=4)`. Accept when the 8-job native sweep takes ≤ 0.5 × the sequential time and the Python-`switch_fn` sweep is not slower than its baseline
+- [ ] 6.3 (not doing: wall time cannot be measured on the shared machine (0.41–1.48× swing); instruction counts are the cost gate, DECISIONS 8) (measured, not accepted: the shared Mac ran at load ~9 on 10 cores and the 8-job native ratio swung 0.41–1.48 × serial, best 0.53 ×; the Python-`switch_fn` sweep runs on processes as before) Re-run 1.1 through `pulsim.sweep(..., parallel=True, n_workers=4)`. Accept when the 8-job native sweep takes ≤ 0.5 × the sequential time and the Python-`switch_fn` sweep is not slower than its baseline
 - [x] 6.4 Re-run 1.2. Accept when `import pulsim` takes ≤ 0.6 × baseline with a warm file cache and `pulsim.scope` no longer appears in the `importtime` output

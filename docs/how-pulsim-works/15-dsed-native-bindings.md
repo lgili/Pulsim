@@ -394,14 +394,14 @@ fallback:
                             installs without C++ recompile.)
 ```
 
-The fallback layers are useful for:
-
-- **Editable installs** without `pip install --no-build-isolation -e .`
-  rebuild: the C++ bindings might be stale; Bridge.5 still works.
-- **Nonlinear circuits** that Bridge.11's native adapter rejects:
-  the dispatcher catches the `RuntimeError`, falls through to
-  Bridge.10 which has slightly different semantics (Python adapter
-  can be subclassed/customised).
+This ladder is history: `simulate(engine='exact')` now runs Bridge.11
+only (an extension without it is refused by name): an error of the native run (a refused mask, a
+`switch_fn` that raised, a kernel failure) propagates as it is, with
+its own type and message. The silent re-run through Bridge.10 is gone:
+it re-ran inputs the native adapter had refused, and its results had
+reduced states only (`res.v(...)` raised `IndexError`). The Bridge.10
+runners (`run_ped_native`, `run_bdf2_native`, `run_auto_native`) stay
+available for hand-built systems.
 
 End-to-end behaviour is identical across all three bridges
 (`test_dsed_native_pwm_matches_python_pwm` asserts
@@ -455,7 +455,22 @@ building one dict with two pybind mask objects per event and one
 `event_types` arrays; `simulate()` passes `event_log=False` and hands
 the states over as one 2-D array. The same call now takes 2.8-3.2 ms.
 `result.exact` carries the counters (`n_eig`, `n_pade`,
-`n_phi_cache_hits`, `n_predicate_evals`) and the per-mask tier table.
+`n_phi_cache_hits`, `n_predicate_evals`, `n_alloc_steady`) and the
+per-mask tier table. The samples are stored in contiguous row-major
+buffers (`solver::StateTrajectory`), reserved from the output grid
+(`dt_out`, else `dt_max · store_every`, plus the rows an engine-built
+gate's edges split off, counted from its first 64 edges; the left-limit
+stores reserve twice those edge rows plus 64, so other diode events' left
+limits grow their store geometrically) and grown geometrically past it:
+`n_alloc_steady` counts the heap blocks those stores took after the
+reservation (0 on a PWM buck; 14 / 16 at 2000 / 4000 steps on the
+dead-time sync buck, whose schedule has no edge oracle: its left-limit
+stores grow O(log rows) times from their 64-row reservation). The reduced rows reach
+NumPy without a copy: the buffer moves into a capsule that is the
+array's base. The per-event work (the right limits, a diode decision's
+circuit scale, the slow-manifold projection, which keeps each mode's
+eigenbasis) reuses its storage; a projecting event still pays its two
+LU solves' internal blocks.
 
 ---
 

@@ -176,3 +176,14 @@ gate`.
 15. **Task 8.3 (2026-11-29, the owner's delegate, close-out pass 2026-11-29).** The goldens may be regenerated for
     the reciprocal-pivot rounding change (tier 3), in the release
     re-baseline. The 1e-9 relative gate on every golden still applies.
+
+16. **Tier 2 (tasks 7.1–7.5) is not done (the owner, 2026-12-01).** The prototype of entry 13
+    (`probes/tier2_flip_refactor_prototype.patch`, `probes/flip_first_visit_bench.cpp`) failed
+    both of its gates: first visit flag on ÷ off 0.88–1.31 on the switched ladder n = 310
+    (31 partial refactors, 224 fallbacks) and 1.07–1.25 at n = 3008 (15 partial, 48 fallbacks),
+    against ≤ 0.5× (7.5); fallbacks 224 / 31 and 48 / 15 against `flip_fallbacks ≤ 0.5 ×
+    flip_partial_refactors` (7.4). A switch column early in the elimination order drags the
+    chain after it, so a flip's path exceeds 0.6·n. Making it pay needs a path estimate before
+    the clone and an ordering with switch columns last, which this proposal does not contain.
+    Consequence: 6.1's "first visit on the VSI ≤ 0.5 × baseline" stays unmet (measured 0.62×).
+    Reverse: a new proposal with that ordering.

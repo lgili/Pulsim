@@ -6,6 +6,271 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Performance: the exact engine's events no longer allocate per event
+
+The exact engine's per-event work (the right limits of the result, a diode
+decision's circuit scale, the slow-manifold projection, which now keeps each
+mode's eigenbasis instead of recomputing it per event) reuses its storage, and
+the left-limit stores reserve twice the rows an engine-built gate's edges add
+(the run's row estimate counts them too; other diode events' left limits grow). Results are bit-identical. Heap calls per stored
+row: bridge3 4.0 -> 0.004, buck_ccm 5.1 -> 1.05, active_clamp_forward 10.9 ->
+2.0; `result.exact['n_alloc_steady']` reads 0 on a PWM buck (28 before).
+A diode event's decision no longer allocates either (its root error's work
+vectors are reused); the log's copy of a diode event's name is the one heap
+block per diode event left.
+
+### Fixed: the fixed engine no longer solves a piece too short for its own round-off
+
+With `discontinuity_restart=True` (with or without the split), an event a fraction of a
+picosecond from a step end — a located diode crossing, a gate edge, a source jump — or the
+restart's sub-steps following the OFF legs' 0.2 ps `L·g_off` mode left a piece whose
+backward-Euler stage stamps `C/(γh)` on a capacitor between two non-ground nodes. When that
+capacitor's island is held to ground only through weak paths (a 2 mF bus behind diode bridges,
+1 MΩ to ground), the round-off of that stamp swamps the holding conductance: the start solve
+moved the bus by up to 3.4e5 V, OFF diodes turned on and the bus lost charge (0.15 to 0.86 V
+off the exact engine, one run 1.97e32 V; with the split off, ten bridges at dt 5e-8 read 0.39
+V). The fixed engine now computes, once per run, each floating island's holding conductance
+`g_hold` (its driving-point conductance to ground with capacitors and sources tied, inductors
+open, switches and diodes OFF) and takes no piece shorter than
+`100·eps·C/(γ·g_hold)` (1.5e-10 s for that bus, 7.7e-9 s for a 0.1 F bus on 1 MΩ): an event
+closer to a step end is taken at it (the nearer end), and the sub-steps are no shorter.
+Sweep (branch-form diodes, `mode_selection='auto'`, five and ten bridges, sources shifted by
+round-off-sized phases): 0 of 960 cells above 1e-4 V (shifts 0..39 and 0.5..39.5 × dt 1e-7, 7e-8, 5e-8, 4e-8, 3e-8, 2.5e-8; worst 4.9e-6 V; before: 10 of 120 on the integer shifts × 3 dt), and 0 of 240 with `mode_selection='legacy'`, 0 of 120 with conductance-form diodes. A pulse edge 3e-13 s after a grid point: 0.706 V → 3.3e-7 V.
+Circuits whose capacitors all reach ground through capacitors or sources are unchanged, and so
+are floating islands no diode touches (their common mode is algebraic: its round-off in one
+piece is gone at the next solve unless a diode reads it). The length, in steps, is
+`res.counters['split_piece_min_dt']`; events that close to a step end are taken at it (no
+warning: check it when the split reads like the split off; a 0.1 F bus held by 1 GΩ: 7.6 steps at dt 1e-6, the split-off
+reading 1.17e-3 V where the old 4e-14 s snap read 2e-6 V: the length is reckoned with every
+diode OFF and is conservative).
+
+### Fixed: KCL on `engine='trbdf2'`'s probe-sized rows with a branch-form switch
+
+With `add_switch(..., form='branch')` (or a branch-form diode) the rows the
+variable-step engine stores right after an edge or a source corner are steps
+of 1e-12 s (2e-15 s at a corner inside one). At such a step the inductor row
+carries 2L/h (1e12) with a unit entry on its nodes, and partial pivoting
+picked that row as the pivot of a node's column: the node's KCL came back as
+a difference of 2L/h·i_L terms, 3.4e-6 A (2e-15 s) and 1.5-4.1e-8 A (1e-12 s)
+at the output node of a 1 mH, 0.6 A branch (5.7e-4 A on a 20 mH diode bridge). Every linear solve at a step up to
+the probe ladder's cap (1e-6 of the span reference) is now refined once on its
+own factor in linear branch-form runs: below 2e-16 A on those rows (the
+run's largest, 1.0e-10 A, is the pulse source's corner rows). Runs with no
+branch-form device and Newton runs are bit-identical; a branch-form trbdf2
+run can take a slightly different step sequence (a bridge: 1039 -> 1034
+rows, end current 2e-9 relative). The same pivot loss in a conductance-form
+circuit is not refined (known limitations).
+
+### Fixed: the post-run diode check on a branch-form diode with a finite R_on
+
+A diode stored ON at a commutation landing is exempt from the rule check when
+its current stays inside the run's envelope. A branch-form diode's current is
+its solved branch unknown, so a landing row whose v_D that current does not
+explain (a planted -24 V: 0 violations) passed unseen; the check now also reads
+g_on*|v_D - V_f| on its ON rows. Conductance-form and ideal (R_on = 0) diodes
+are unchanged; the check runs only on reverse-biased ON landings (no cost on a
+run without one).
+
+### Fixed: the exact engine under `mode_selection='auto'` / `'lcp'` (diode bridges, gauge islands)
+
+- A located diode turn-off fed by an inductor no longer chatters into a
+  `DiodeModeInconsistentError`. The locator finds a crossing only to its signal's
+  band (on the conductance three-phase bridge, B = 8.9e-6 V of v_D = 8.9 mA), so
+  the fired diode still carries a residual (+1.99e-4 A, 2.5 ns before the true
+  zero). The LCP read that residual as a real current and kept the diode ON (or
+  turned its leg partner ON to carry it); the next event came only at -B, and the
+  bridge aborted at -0.28 A (`bridge3_overlap`, 126 us) and -1.36 A (six-pulse
+  with an RL load). The located crossing now stands when the settle's own test
+  (the root's state and time error) confirms it at every diode the selection
+  departs on, and the selection only keeps the fired diode or turns another ON;
+  counted in `diagnostics['mode_selection']['crossings_kept']`. Not a regression
+  of main: the merge-base f05ae370 and the release branch before its merge abort
+  the same way (-0.2825 A at 126.37 us). The six-pulse / single-phase bridges
+  with RL loads agree with trbdf2 at rtol 1e-10 within the reference's own
+  interpolation bound. Today's default (the settle) is not touched.
+- Under `mode_selection='auto'` a decision whose port problem has a gauge island
+  (branch-form diodes with `g_off = 0`) is the settle's instead of a refusal, bit
+  for bit the settle's run on every circuit of `test_gauge_islands.py`; counted
+  in `diagnostics['mode_selection']['gauge_settled']` with
+  `gauge_settled_reason`. An explicit `mode_selection='lcp'` still refuses by
+  name.
+
+### Fixed: `mode_selection='lcp'` / `'auto'` on `engine='pwl'` reverted a located diode crossing on its leftover
+
+- On the fixed-step engine with the restart rule and the split
+  (`discontinuity_restart=True, enable_substep_state_correction=True`), the
+  LCP decided the interval that starts on a located diode crossing from the
+  locator's leftover (-2.7e-10 A on a branch-form diode just turned ON with
+  five bridges, -2.6e-8 A with ten, its partner's `g_off·v_bus` included)
+  and reverted the flip; the next site
+  flipped it back, and the restart's sub-steps fell to 1e-13 s, below the
+  OFF legs' `L·g_off` pole (0.2 ps), where microamps of history read as
+  kilovolts. Five paralleled three-phase bridges with branch-form diodes
+  (`R_on = 1e-3`) ended at 199.69 V (dt 1e-7) / 201.40 V (5e-8) against
+  198.344 V from the exact engine, not converging in dt; ten bridges were
+  0.23 V off at dt 1e-7 and 2.6 V mid-run at 2.5e-8. The start mode now
+  stands where the selection only reverts the located flips inside their
+  noise band (`events::held_tolerance`, and for an ON diode the run's
+  leakage current resolution), as the settle and the exact engine do. The bus
+  against the exact engine: 2.1e-6 / 5.5e-7 / 1.6e-7 V (five bridges) and
+  4.8e-6 / 1.2e-6 / 2.5e-7 V (ten) at dt 1e-7 / 5e-8 / 2.5e-8, second order.
+  `diagnostics['mode_selection']['crossings_kept']` counts the kept
+  crossings. Today's default (`mode_selection` unset: the settle) does not
+  reach this code; `'auto'` does.
+
+  The interval in which the located crossing stands is now extended once, by
+  one more grid step, when the site at its end still keeps it. Near a grazing turn-on the real current grows only
+  as (dv/dt)·τ²/(2L) and stayed below the leftover one step after the crossing
+  (-7.8e-8 A at 1.3 dt, band 3e-6 A); that step's LCP reverted the flip and
+  the bus ended 0.318 V off (five bridges, dt 2.5e-8: the Linux CI reading,
+  and on macOS with the sources shifted by 1.3e-8 / 2.2e-8 / 2.4e-8 rad). Now
+  1.55e-7 V there. Still open: a crossing located within ~1e-12 s of the step
+  end leaves a second piece whose start solve reads the OFF legs' trapezoid
+  history as tens of kV (2 of 20 shifted five-bridge runs at dt 5e-8, one of
+  40 at 2.5e-8; see known limitations).
+
+### Changed: the exact engine stores its samples in contiguous buffers
+
+- `engine='exact'` / `'dsed'` kept one heap block per stored sample (and one
+  per event left limit); the rows now go into one row-major buffer per store,
+  reserved from the output grid and grown geometrically. The reduced rows
+  (`result.states_reduced`) are handed to NumPy without a copy, and the
+  result's full-state rows no longer take a heap block each on their way into
+  the result. Heap calls per stored row of a whole `simulate()` call: 7.0 ->
+  4.0 (`bridge3`), 9.1 -> 5.1 (`buck_ccm`), 13.6 -> 10.9
+  (`active_clamp_forward`); the rest is per-event work (right limits, the
+  event's circuit scale and projection), listed in
+  `docs/how-pulsim-works/15-dsed-native-bindings.md`. Results bit-identical.
+- `result.exact['n_alloc_steady']`: the heap blocks the sample stores took
+  after the run's reservation (O(log rows), never one per row).
+
+### Changed: a Newton MOSFET / IGBT's gate ramp under the restart rule with the split; their loss port
+`discontinuity_restart=True, enable_substep_state_correction=True` now lands a pulse ramp's
+corners in a circuit whose Newton devices are level-1 MOSFETs / IGBTs (no tail) when every
+ramped pulse source drives their gates (directly or through resistors), at `max_dt_halvings`
+>= 6 (below, up to 3.1 J of a 5 J cut was booked nowhere: the exclusion stays). Each piece inside such
+a ramp is sub-stepped at the cap (`2^max_dt_halvings` pieces: the gate creates the fast mode
+inside the ramp and no probe reads it; `counters["restart_gate_ramp_caps"]`), and the decay
+after the ramp's end is followed on the inductor's current. `set_device_losses` takes these
+devices too (`E_cond_electrical` only: its law's absorbed power at the integrator's stage
+points; tables, `junction` and `heat_node` refused by name). Readings that move (an IGBT
+cutting 100 A in 1 mH, 5 J, dt = 1 ns; oracle `engine='trbdf2'` rtol 1e-8):
+1 ps gate fall, record 5.000 J -> 0, FWD 0 -> 4.9451 J (truth 4.9347), IGBT -> 0.0649 J
+(0.0654); 100 ps, record 5.000 -> 0, FWD 0 -> 2.1598 (2.1429), IGBT -> 2.7961 (2.8571) at the
+default `max_dt_halvings=6`; at 8: 4.9353 / 0.0654 and 2.1432 / 2.8545. Newton iterations
+on that 12-step run 44 -> 2046-2899 (6), 6562-10522 (8). A level-1 MOSFET's 1 ps fall at
+the default cap keeps its 5 J record (the mode outruns the pieces). Rule off and the rule
+without the split are unchanged (DECISIONS of `add-discontinuity-restart-rule`).
+
+### Added: `live_stream` and `progress` on `engine='trbdf2'`; `pulsim.Period`
+
+- `simulate(engine='trbdf2', live_stream=...)` and `progress=` run instead
+  of raising `UnsupportedError`. The stream receives the rows the result
+  holds, `(res.times[k], res.states[k])`, in order, during the run (each row
+  one step after it is stored; the last ones when the loop ends). Stopping
+  the stream ends the run at a step boundary with the same rows in the
+  result. `engine='auto'` without `dt` no longer routes such a run to pwl.
+  `store_every > 1` with `live_stream` is refused on trbdf2 (its decimation
+  picks rows after the run) and `engine='auto'` routes that pair to pwl
+  (without `dt` it asks for one, as for every routed run); the stream's own
+  `decimate=` thins the view. A run that aborts (`SimulationAborted`) has
+  streamed exactly the rows of `.partial` (trbdf2 used to keep its last
+  rows back; pwl already sent them).
+- `Recorder(keep='times', times=pulsim.Period(T, offset=0.0))`: one row at
+  `offset + k*T` inside the run, the same recorder as the times written out
+  (bit for bit; `land=True` lands them on trbdf2).
+
+### Fixed: `live_stream` on the fixed-step engine paired each time with the previous step's state
+
+The fixed engine pushed `(t_k, x_{k-1})`: the state one step late, the end
+state never sent, and every step with `store_every > 1`. It now pushes the
+stored rows exactly (`(res.times[k], res.states[k])`). `progress=` prints
+its first line at the first multiple of the step (10 %, not 9 %).
+
+### Fixed: `LiveScope` FFT on a non-uniform stream
+
+The FFT read the samples as uniform. On a trbdf2 stream it now interpolates
+onto a uniform grid of the same span first (a 1 kHz sine of amplitude 2 on a
+non-uniform grid read 0.89, now 1.9999).
+
+### Changed: refusal reasons of `max_dt_halvings` and `enable_substep_state_correction`
+
+On trbdf2 they now say why, as the design states it:
+"the LTE controller already retries with a smaller step" and "events are
+localised here"; a `step_observer` without a cadence says "no grid to ride".
+
+### Fixed: `LiveScope` readouts average over time, not over samples
+
+The cursor and ripple mean / RMS, the duty readout and the math-channel
+`mean()` / `rms()` were sample statistics of whatever reached the scope. A
+stream is not always uniform: `Recorder(stream=NativeLiveStream)` on
+`engine='trbdf2'` or `'exact'` pushes the engine's own steps, clustered at
+events (a 50 Hz bridge rectifier on trbdf2: mean 63.41 V, now 63.66 V;
+closed form 63.66 V less the diode drops). On a non-uniform grid they now
+integrate the line between samples (the `Signal.avg()` / `.rms()` helpers),
+and the duty is the fraction of time above `(min + max) / 2`. A uniform grid
+keeps the sample formulas bit for bit. Oracle: a trapezoidal PWM on a
+clustered grid (`test_scope_time_weighted.py`: sample mean 5.98 V, closed
+form and readout 3.60 V; sample duty 0.499, readout 0.300).
+
+### BREAKING: the exact engine no longer re-runs a failed native run through the Python adapter
+
+Before: `simulate(engine='dsed')` with `allow_implicit_segments=True`, or with
+`integrator='bdf2'`, on a circuit without diodes caught a `RuntimeError` /
+`ValueError` of the native run and ran the circuit again through the Python
+adapter, silently. That re-ran a `switch_fn` mask of the wrong width the native
+adapter had refused, and a run whose `switch_fn` raised once; the result held the
+reduced states only, so `res.v("o")` raised `IndexError` (one switch RC: native
+refusal "switch_fn returned a SwitchStateMask of width 2", fallback returned 206
+samples). Also before: such an error of a run with control ticks became an
+`UnsupportedError('step_observer')` saying the native adapter rejected the
+circuit, on any integrator. After: the native error propagates unchanged (same
+type, same message), on every integrator. No valid circuit used that path: over the full test suite,
+`-m reference` and `reference_status.py` it was reached twice, by a NaN `b_extra_fn` on `bdf2` (which then failed again) and by
+a gate that raised once. An extension built without the native builder adapter is
+refused by name instead of falling back. The earlier unreleased entry that filled
+`res.stats` on that path is withdrawn with the path; its other half stays: the
+narrow-pulse warning of the native path names the line that called `simulate()`
+(it named a line inside `pulsim/__init__.py`).
+
+### Added: the narrow-pulse warning on `pulsim.dsed.run_user_lti` and counters on the exact period kernels
+A plain `switch_fn` (no `next_edge_after`) given to `pulsim.dsed.run_user_lti` (all three
+integrators) is sampled like the one of `simulate(engine='dsed')`; its masks are the user's own
+objects, so a "pulse" there is the dwell between two located changes. A seen dwell narrower
+than the 4-sample spacing (`dt_max/40`, `h_bdf2/40` for `'bdf2'`) is now counted in the returned
+dict's `n_gate_undersampled` (with `gate_pulse_min`, `gate_sample_spacing_max`) and warned
+(`UserWarning`, same text as `simulate`'s, naming `run_user_lti`); a 0.6 us pulse at 0.25 us
+spacing is landed and not counted, a 50 ns one is counted. The private kernels
+`_pulsim.dsed_period_map` / `dsed_periodic_orbit` return the same three keys when they sampled
+a gate (`periodic_steady_state` still refuses an opaque gate before any period run). No result
+changes.
+
+### Changed (BREAKING for a plain `switch_fn` on `engine='dsed'` / `'exact'`): one gate sampler
+A `switch_fn` without `next_edge_after(t)` is now sampled on the exact engine by the same
+sampler TR-BDF2 uses (`SampledGate`, add-unified-event-queue 3.3): each window of at most
+`dt_max/10` gets 4 samples plus a walking one (half the gate's recent narrowest pulse apart
+once that is known; the learned cap shortens the window), and each change is bisected to the
+edge. Before, only the window end was read, so a pulse that began and ended inside one window
+was never seen: a 0.6 us or 0.3 us pulse every 10 us at the default `dt_max` gave
+0 / 0 gate events in 40 periods (no pulse was seen), now 80 / 80, each within 1e-12 s of
+its instant; a 50 ns pulse: 0 before, now 38 (seen once by the walking sample, warned, then
+every later pulse landed). A seen pulse narrower than the spacing it was sampled at is counted in
+`res.stats.n_gate_undersampled` (with `gate_pulse_min`, `gate_sample_spacing_max`) and warned,
+as on TR-BDF2. Runs of such a gate move at the rounding of the located edges (the synchronous
+buck of `test_pwm_grid_edges.py`: 11.412245424 -> 11.412245428 V; the DCM boost of
+`test_release_findings_b.py`: D1 duty 0.22266217260916 -> 0.22266217260768) and call the gate
+fewer times (30801 -> 13394 on that buck). The polling `UserWarning` text changed (it now says "A pulse no sample
+hits is missed"). `res.stats.n_gate_events` is now filled on the exact engine (its gate-edge
+events; it read 0). A control graph's gate (`ChainPwmGate`, `ChainSignalGate`) on the exact
+engine is now called in C++ instead of through Python.
+
+### Decided: a cost hand-over under `engine='exact'` keeps the dense kernel
+When the exact engine's cost model would hand a mode to the implicit integrator and
+`allow_implicit_segments` is False, the mode keeps the dense (exact) propagator and
+`result.exact['routes']` gives the reason `'cost (dense kept: implicit segments not allowed)'`;
+`UnsupportedError(feature='cost')` is raised only for a mode with no exact kernel. (Behaviour
+unchanged; the design text and task 9.2 of add-exact-propagator-strategy now say so.)
+
 ### Fixed: a pulse ramp into a diode-only capacitor under the restart rule with the split
 With `discontinuity_restart=True, enable_substep_state_correction=True` on `engine='pwl'`, the
 corners of a pulse source's ramps (rise / fall start and end, non-zero rise or fall time) are

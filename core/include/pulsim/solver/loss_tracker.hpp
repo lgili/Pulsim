@@ -53,6 +53,7 @@
 #include "pulsim/numeric/dense.hpp"
 #include "pulsim/numeric/types.hpp"
 #include "pulsim/pwl/device_pool.hpp"
+#include "pulsim/pwl/device_readings.hpp"
 #include "pulsim/pwl/history_state.hpp"
 #include "pulsim/pwl/pwl_branch_law.hpp"
 #include "pulsim/stamping/branch_coord.hpp"
@@ -143,6 +144,13 @@ struct StepLines {
     std::vector<Real> rl_c, rl_c_start;
     std::vector<std::vector<Real>> rl_c_right;
     std::vector<bool> rl_left_right;   // rl_right[j] is the left (rl_left)
+    // a Newton device's power at a synthetic start (x_start, right[j] when not a
+    // solved state): the same combination of its stage POWERS, per tracked device
+    // (LossTracker::newton_powers); p(combination) is no quadrature of a nonlinear law
+    std::vector<Real> p_start;
+    std::vector<std::vector<Real>> p_right;
+    std::vector<bool> p_right_ok;
+    bool p_start_ok = false;
     StepLines() { grow(kMax); }
     // every per-row store holds at least m rows (never shrinks: a run's rows are reused)
     void grow(Size m) {
@@ -162,9 +170,12 @@ struct StepLines {
         rl_right_jump.resize(m);
         rl_c_right.resize(m);
         rl_left_right.resize(m);
+        p_right.resize(m);
+        p_right_ok.resize(m);
     }
     void clear() noexcept {
         start = false;
+        p_start_ok = false;
         n = 0;
         end_own = false;
         rl_start_ok = false;
@@ -190,13 +201,31 @@ public:
             }
             using K = pwl::DevicePool::StoredKind;
             const auto k = pool.kind_of(d.branch);
-            if (k != K::Switch && k != K::Diode) {
+            // a level-1 MOSFET / IGBT (no tail): its law's absorbed power Σ v·i at
+            // each quadrature point (device_readings), electrical only: no mask
+            // bit, so no commutation, tables or deposit (add-discontinuity-restart-rule,
+            // Newton ramp: the IGBT's share of a cut was booked nowhere)
+            d.newton = k == K::MosfetLevel1 || (k == K::IgbtLevel1 && !pool.igbt_has_tail(d.branch));
+            if (d.newton) {
+                if (s.e_on || s.e_off || s.v_on || !s.deposit_node().empty() ||
+                    s.conduction != thermal::ConductionHeat::Electrical) {
+                    throw std::invalid_argument(std::format(
+                        "device losses: '{}' is a {} (Newton law): only its electrical "
+                        "conduction energy is read (no E_on / E_off / V_on table, no "
+                        "junction or heat node)", s.device, pwl::stored_kind_name(k)));
+                }
+                d.graph = &graph;
+                d.pool = &pool;
+                has_newton_ = true;
+            } else if (k != K::Switch && k != K::Diode) {
                 throw std::invalid_argument(std::format(
-                    "device losses: '{}' is a {}, not a PWL switch or diode",
+                    "device losses: '{}' is a {}, not a PWL switch or diode "
+                    "or a level-1 MOSFET / IGBT without a tail",
                     s.device, pwl::stored_kind_name(k)));
+            } else {
+                d.law = pwl::PwlBranchLaw::of(graph, pool, d.branch);
+                d.edge = {k == K::Switch, d.law.g_on, d.law.g_off};
             }
-            d.law = pwl::PwlBranchLaw::of(graph, pool, d.branch);
-            d.edge = {k == K::Switch, d.law.g_on, d.law.g_off};
             const auto& node_name = s.deposit_node();
             if (!node_name.empty()) {
                 d.node = find_node_(graph, node_name);
@@ -220,11 +249,19 @@ public:
     }
 
     [[nodiscard]] bool active() const noexcept { return !devs_.empty(); }
+    [[nodiscard]] bool has_newton() const noexcept { return has_newton_; }
+    /// Per tracked device: a Newton device's c·p(xa) + (1 − c)·p(xb) (StepLines::p_start).
+    void newton_powers(const Vector& xa, const Vector& xb, Real c, std::vector<Real>& out) const {
+        out.assign(devs_.size(), Real{0});
+        for (Size k = 0; k < devs_.size(); ++k) {
+            if (devs_[k].newton) out[k] = c * v_of_(devs_[k], xa) + (Real{1} - c) * v_of_(devs_[k], xb);
+        }
+    }
 
     /// The state the run starts from and the mask it was stamped under.
     void begin(const Vector& x0, const topology::SwitchStateMask& m0) {
         for (auto& d : devs_) {
-            d.on = m0.get(static_cast<Size>(d.law.bit));
+            d.on = on_(d, m0);
             d.v = v_of_(d, x0);
             d.i = i_of_(d, x0, d.on);
             if (d.node >= 0 && d.spec.closed_loop()) {
@@ -256,7 +293,7 @@ public:
         for (const auto& n : now_) injected_.add(n.e);
         now_.clear();
         for (auto& d : devs_) {
-            const bool on1 = mask.get(static_cast<Size>(d.law.bit));
+            const bool on1 = on_(d, mask);
             const Real v1 = v_of_(d, x1);
             const Real i1 = i_of_(d, x1, on1);
             const Real tj0 = tj_of_(d);   // T_j(x⁻): before this step's state
@@ -308,7 +345,7 @@ private:
         for (const auto& n : now_) injected_.add(n.e);
         now_.clear();
         for (auto& d : devs_) {
-            const bool on1 = mask.get(static_cast<Size>(d.law.bit));
+            const bool on1 = on_(d, mask);
             const Real v1 = v_of_(d, x1);
             const Real i1 = i_of_(d, x1, on1);
             const Real tj0 = tj_of_(d);
@@ -332,22 +369,22 @@ private:
             // the first line's start: the step's right limit, else the last end
             Real ta = t0, va = d.v, ia = d.i, tja = tj0;
             bool oa = d.on;
+            const Size di = static_cast<Size>(&d - devs_.data());
             if (L.start) {
-                oa = L.m_start.get(static_cast<Size>(d.law.bit));
-                va = v_of_(d, L.x_start);
+                oa = on_(d, L.m_start);
+                va = d.newton && L.p_start_ok ? L.p_start[di] : v_of_(d, L.x_start);
                 ia = i_of_(d, L.x_start, oa);
                 tja = tj_at(L.x_start);
             }
             for (Size j = 0; j < L.n; ++j) {
-                const bool ol = L.m_left[j].get(static_cast<Size>(d.law.bit));
+                const bool ol = on_(d, L.m_left[j]);
                 const Real vl = v_of_(d, L.left[j]);
                 const Real il = i_of_(d, L.left[j], ol);
                 line(L.t[j] - ta, va, ia, oa, tja, vl, il, ol, tj_at(L.left[j]));
                 ta = L.t[j];
                 const Vector& xr = L.right_ok[j] ? L.right[j] : L.left[j];
-                oa = (L.right_ok[j] ? L.m_right[j] : L.m_left[j])
-                         .get(static_cast<Size>(d.law.bit));
-                va = v_of_(d, xr);
+                oa = on_(d, L.right_ok[j] ? L.m_right[j] : L.m_left[j]);
+                va = d.newton && L.right_ok[j] && L.p_right_ok[j] ? L.p_right[j][di] : v_of_(d, xr);
                 ia = i_of_(d, xr, oa);
                 tja = tj_at(xr);
             }
@@ -470,7 +507,7 @@ private:
         }
         for (std::size_t di = 0; di < devs_.size(); ++di) {
             auto& d = devs_[di];
-            const bool on1 = mask.get(static_cast<Size>(d.law.bit));
+            const bool on1 = on_(d, mask);
             if (d.rl_pending && t0 >= d.rl_t) {   // an unflipped device's right limit
                 d.v = d.rl_v;
                 d.i = d.rl_i;
@@ -570,8 +607,7 @@ public:
                const Vector& x_r, const topology::SwitchStateMask& m_r,
                bool projected = false) {
         for (auto& d : devs_) {
-            const auto bit = static_cast<Size>(d.law.bit);
-            const bool on_l = m_l.get(bit), on_r = m_r.get(bit);
+            const bool on_l = on_(d, m_l), on_r = on_(d, m_r);
             if (on_l == on_r) {
                 // not flipped, but its readings jump with the circuit's (an
                 // off switch's v when its leg commutes): the next step starts
@@ -901,6 +937,9 @@ private:
         thermal::DeviceLossSpec spec;   // a copy: the pool may grow mid-run
         Index branch = -1, node = -1;
         pwl::PwlBranchLaw law;   // v and i under the stamped mode (one law)
+        bool newton = false;     // a level-1 MOSFET / IGBT: power from its law (v_of_)
+        const topology::Graph* graph = nullptr;
+        const pwl::DevicePool* pool = nullptr;
         thermal::EdgeLaw edge;   // commutation_point's soft edges
         bool on = false;     // state at the last accepted step
         Real v = 0, i = 0;   // device voltage / current there
@@ -1001,9 +1040,21 @@ private:
         Real e;   // J
     };
 
-    [[nodiscard]] static Real v_of_(const Dev& d, const Vector& x) { return d.law.v(x); }
+    // a Newton device: v reads its absorbed power and i = 1, so every quadrature
+    // of v·i above (line products, stage weights) is that of the power
+    [[nodiscard]] static Real v_of_(const Dev& d, const Vector& x) {
+        if (d.newton) [[unlikely]] {
+            pwl::DeviceReading r;
+            return pwl::static_reading(*d.graph, *d.pool, x, d.branch, r) ? r.power : Real{0};
+        }
+        return d.law.v(x);
+    }
     [[nodiscard]] static Real i_of_(const Dev& d, const Vector& x, bool on) {
-        return d.law.i(x, on);
+        return d.newton ? Real{1} : d.law.i(x, on);
+    }
+    // the stamped mode's bit (a Newton device has none: always on)
+    [[nodiscard]] static bool on_(const Dev& d, const topology::SwitchStateMask& m) {
+        return d.newton || m.get(static_cast<Size>(d.law.bit));
     }
     [[nodiscard]] static Real tj_of_(const Dev& d) {
         return d.spec.closed_loop() ? d.x_tj : d.spec.tj;
@@ -1062,6 +1113,7 @@ private:
     }
 
     std::vector<Dev> devs_;
+    bool has_newton_ = false;
     std::vector<Heat> queue_, now_;   // energy owed next step / this step
     std::vector<Heat> left_;          // power (W) the last commit was solved under
     std::vector<Heat> pred_;          // conduction power (W) delivered over this step

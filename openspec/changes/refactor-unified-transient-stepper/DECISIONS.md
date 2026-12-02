@@ -1429,7 +1429,8 @@ says where the implementation departs from them or what it settled.
     the control's spread by about 9 instructions per step, not yet
     explained (the slot re-tests `commutated`; the frame is now
     default-built then assigned). Open: find and remove that cost
-    before landing.
+    before landing. (Entry 40: 7–8 of the 11 were the frame, removed;
+    3–6 remain, not located.)
 
 36. **Tasks 15.1 / 15.2 / 15.3 and event-queue 11.1 / 11.2 after the end
     slot (2026-11-30): not identity slices; not built.** Confirmed by
@@ -1647,3 +1648,144 @@ says where the implementation departs from them or what it settled.
     exact scheduler (`dsed/*`, another line), 15.2's re-initialisation
     service, and the default path (still two agreeing cascades at the BCM
     boost's instant and three at each single-phase bridge turn-off).
+40. **The end-of-landing slot's cost, and the 'lcp' tie pose next to a decided
+    crossing (2026-11-30).**
+    (a) Cost of entry 35. Variant packages, each an LTO build of a git
+    archive in the base's layout, measured in one interleaved run (15
+    rounds; base 72ebffed, the tree before the slot's merge; control a byte
+    copy of it): the head 6d343900 read +11 instructions per accepted step
+    on buck_trbdf2 (+0.100 %) and +12 on bridge_trbdf2; the head with the
+    slot's diff reverse-applied read +0.0 (so the later merges cost
+    nothing and the +11 was the slot). Most of it (7–8 of 11) was the
+    slot's frame:
+    `step_once` declared `StepFrame f;` (zero-built) and `step_attempt`
+    assigned it through a reference, where it had been built once from
+    `ctrl.frame()`. Fixed by giving `step_once` the slot as a parameter
+    (`end_instant`, default `NoInstant`, called between `commit` and
+    `on_step`) and deleting `step_attempt` / `step_finish`; the five-argument
+    `run_segments` calls it. Four interleaved runs of this form against the
+    same base: buck_trbdf2 +0.031 / +0.041 / +0.030 / +0.028 % (+3 to +4.5
+    instructions; control medians −0.016 … +0.005 %, control ranges up to
+    +0.032 %), bridge_trbdf2 +0.004 … +0.058 % (control ranges ±0.15 %:
+    noise), buck_pwl / vsi_pwl ±0.01 %. Two other suspects measured and
+    refuted: the second `commutated` test (a `commit` that returns whether
+    it committed, so the slot shares its test: +4.3, no better), a separate
+    closure for the slot (the slot as the commit closure's second
+    instantiation: +3.8, no better); a `Verdict::Landed` that skips commit
+    and slot was worse (+7.2, bridge +15). A residual of 3–6 instructions
+    remains (+0.03 … +0.055 % over five runs, one-signed, at or above the
+    control's maximum: real, not noise); it is not located, and every form
+    that keeps the slot a separate call site after `commit` reads it. The
+    gate run against the integration head 6d343900 (11 rounds): buck_trbdf2
+    −0.048 % (control −0.003 %), bridge_trbdf2 −0.106 % (control −0.011 %),
+    buck_pwl +0.020 % (control +0.007 %), vsi_pwl +0.054 % (control
+    +0.067 %).
+    (b) The open risk of entry 39 (reviewer of 2d540697): the tie passes
+    pose the next step with the decided ports fixed and no horizon cap, so a
+    decided port that really crosses inside that step reads as a
+    contradiction and is freed. Smallest circuit
+    (`test_lcp_tie_next_to_a_decided_crossing_keeps_the_exact_engines_instant`):
+    D_A behind a sine from 0 (v = i = 0 at t = 0: a tie, forward over the
+    step) and D_B decided at t = 0 with its own crossing at tau = 5e-9 s,
+    inside the first step (2e-8 s); both polarities (D_B ON turning off,
+    OFF turning on). It happens: `unfixed` 1 and the LCP's answer turns D_B
+    early. It does not reach the run: `mode_site` (trbdf2_transient.hpp,
+    after `pose()`) restores the selected bits, re-probes the site at
+    dt_site and judges them with `judge_resolved`; D_B early violates its own
+    probe by its full pre-crossing current (ON → OFF: the gap at the probe
+    is that current through the port's driving-point resistance) or gap (OFF
+    → ON: a reverse current), so the selection is counted `inconsistent`
+    and `settle_by_sign` re-decides from it. The judge can pass an early D_B
+    only when that violation is inside its tolerance tol·vscale (volts, the
+    whole circuit's scale), the band in which the selector itself calls a
+    port a tie; that band is not a time resolution (reviewer: the same
+    circuit with VA = 1000 V, VB = 1 V, tau = 2e-9 s keeps D_B OFF from
+    t = 0 under 'lcp' with `unfixed` 0, through the site's own pass, not the
+    tie pose: D_B's 6e-8 A is a tie at that scale; the missed charge is
+    ~1e-16 C). Measured on the test circuit: D_B's event at the exact engine's instant
+    (turn-off 0 s, turn-on 8.4e-13 s away; asserted ≤ 4e-12 s, two
+    resolutions of the 2e-8 s step; an early decision would be 5e-9 s off),
+    identical to the default's events. Cost of the guard path: that
+    instant's tie is then settled by sign at the probe, not at the
+    derivative level of entry 39 (D_A by its probe sign here; a boost-at-zero
+    tie next to a decided crossing would fall back to entry 39's case (a)),
+    counted in `inconsistent`. No horizon cap added: a cap would need the
+    decided ports' crossing times inside the pose, which is what the step's
+    crossing test computes after the selection.
+
+41. **Task 6.3: a failed Newton solve is a status on TR-BDF2; the message is
+    built only when a run aborts on it (2026-12-01).**
+    Present state (read, then measured on a4275e09). `pwl::
+    solve_with_newton_in_place` threw a `std::runtime_error` from seven
+    sites (plus `NewtonRoundoffBudgetExceeded`, a run budget, unchanged): three of plain Newton (non-finite state, non-finite residual,
+    budget exhausted), which become the status, and four that stay
+    throws (the three Levenberg-Marquardt ones and "structurally
+    singular": an LM attempt copies the Jacobian and builds a solver,
+    and a structural failure needs the factor's diagnosis, so those
+    paths allocate anyway; LM runs only when asked or after a singular
+    factor). TR-BDF2's
+    `solve_dispatch` caught every one and copied `what()` into
+    `newton_last_error`, read only by five abort messages (h_min, probe,
+    landing, ESDIRK). The budget-exhausted message formats two row labels
+    and, under the round-off acceptance, a decline note: 10–16 operator
+    news per failure (entry 27) plus the unwind. How often: at default
+    options on the benchmark circuits that run Newton on TR-BDF2 (ll08,
+    ll12–ll16, buck_mosfet_nonlinear, mosfet_nmos_dc) only ll08 fails,
+    6 solves in 1,993 accepted steps; the 6.3 circuit at a Newton budget
+    of 12 fails on 348 retries in 11,963 accepted steps, and the two
+    benchmark circuits that abort at h_min (buck_igbt, ll11) fail at
+    every retry down the ladder. The fixed engine's dt-retry ladder
+    retried no step on any of these circuits at their netlist dt.
+    Design. `pwl::NewtonFailure` holds what those messages name (kind,
+    iteration or budget, both norms and rows, both scales, both
+    tolerances, the decline note's fields) and `message(graph, pool)`
+    formats it with the format strings moved verbatim. The solver takes
+    an optional `NewtonFailure*` (last parameter, default null): given,
+    a non-convergence or non-finite iterate is written there and the
+    solver returns with the last iterate in `x` (what a throw left);
+    null, it throws `std::runtime_error(f.message(...))` as before, so
+    the fixed engine, the DC cascade and every other caller are
+    unchanged. TR-BDF2 passes one and keeps the last failure as data
+    (`NewtonLastError`: the failure, the linear-solve retry's failure,
+    or the text of a failure that still throws), formatted at the abort
+    as `first + "; retried from the linear solve: " + retry`, as before.
+    Not done: the fixed engine still throws. Its Newton failures cross
+    the restart-rule code (`run_event_iteration`, `restart_lined`,
+    `split_step`, owned by another line tonight) to the dt-retry ladder,
+    and every retried step stores the message in the result
+    (`DtRetry::reason`), so a retry there needs the string anyway; the
+    one-iteration Newton of `decide_edge_mode` (restart rule only) also
+    still throws "not converged" per call.
+    Results: identical (no arithmetic changed; the retry takes the same
+    branch). Text: `test_newton_roundoff_acceptance.cpp` "A Newton
+    failure reported as a status carries the thrown text" compares the
+    status's message with the thrown `what()` for every kind and both
+    decline notes; the abort texts of nine failing runs were compared
+    byte for byte against the base package (below). Allocation:
+    `test_zero_alloc.cpp`'s retried section now holds the default
+    section's O(1) bound on operator new (Eigen's per-solve copy of the
+    start vector in `solve_with_newton_b_extra` mallocs, as before, on
+    every solve): 124 -> 135 news for 81 -> 348 retries
+    (before: 1,397 -> 5,618).
+    Abort texts: nine failing runs (buck_igbt and ll11 at h_min on
+    TR-BDF2, buck_igbt and the 6.3 circuit through the fixed engine's
+    halving ladder, the snubbed flyback at a Newton budget of 2 on both
+    engines and of 5 on TR-BDF2 (the probe-cascade abort), the 6.3
+    circuit at budgets 2 and 3) print the same exception type and text,
+    byte for byte, on the base and tip packages; nine carry the
+    round-off decline note. Not covered by a run: the "retried from the
+    linear solve" composition (covered by reading: same concatenation).
+    Cost (LTO packages of a git archive in the base's layout, 7
+    interleaved rounds, base a4275e09, control a byte copy; instructions
+    per accepted step): buck_pwl -0.017 % (control -0.003 %), vsi_pwl
+    -0.004 % (-0.002 %), buck_trbdf2 +0.068 % (-0.007 %), bridge_trbdf2
+    +0.079 % (-0.041 %), ll08_trbdf2 -0.314 % (-0.002 %), the 6.3 circuit
+    at budget 12 -16.24 % (+0.001 %): about 330k instructions saved per
+    failed solve there. The first form (the record and its two saved
+    copies in the engine's frames) read +0.27 / +0.32 % on the two linear
+    TR-BDF2 cases; moving the three records to one heap block per run
+    and copying a saved one only when a failure is set brought it to
+    +0.07 / +0.08 % (+0.075 / +0.12 % against this run's control, 8–15
+    instructions per step). That is NOT inside the control's spread: like
+    entry 40's +9, it is open, to find and remove before landing (byte-
+    identical packages were measured up to ~0.05 % apart on these cases).

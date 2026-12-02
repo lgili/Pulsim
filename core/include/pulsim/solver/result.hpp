@@ -115,6 +115,7 @@ struct ModeReport {
     Size port_matrices = 0;        ///< port matrices Z built (one per (mask, dt); reused after)
     Size quiet_sites = 0;          ///< 'lcp': sites whose start mode was kept (its solve reused)
     Size cached_sites = 0;         ///< 'lcp': sites decided by the LCP's last answer from that start mask
+    Size crossings_kept = 0;       ///< 'lcp' (pwl): located crossings kept over a selection that reverted them inside the noise band
     Size errors = 0;
     std::string last_error;
     std::string passivity, passivity_device, passivity_kind;
@@ -515,6 +516,13 @@ struct SimulationResult {
     // Extra pieces of restart (sub)steps re-taken as sub-steps because neither SDIRK nor
     // the backward-Euler re-take judged a diode's turn-off against a fast mode (A)
     Size restart_substeps = 0;
+    // The split's / restart rule's shortest piece next to a floating island a diode touches
+    // (run_transient's piece_min), in steps: events this close to a step end are taken at it
+    Real split_piece_min_dt = 0;
+    // Of those, the (sub)steps inside a ramp of a Newton MOSFET / IGBT's gate source,
+    // sub-stepped at the cap (2^max_dt_halvings pieces: the rate the gate creates is read
+    // by no probe); a fast mode below γ²·h/2^max_dt_halvings stays in its piece
+    Size restart_gate_ramp_caps = 0;
     // Event splitting: gate changes of a switch_fn with no edge oracle
     // that were not bisected (more than kMaxStepEvents in one step), and
     // steps whose event list overflowed (kMaxStepEvents or the per-step

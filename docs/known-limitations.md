@@ -23,6 +23,13 @@ These options default off; with default options none of this is reached.
 The numbers are in the `Known limitations` part of the 2.1.0 entry of the
 [changelog](https://github.com/lgili/Pulsim/blob/main/CHANGELOG.md).
 
+* **`engine='trbdf2'` rows at probe-sized steps in a circuit with no
+  branch-form device**: right after an edge the stored row is a step of
+  1e-12 s or less, where an inductor's 2L/h row can be taken as a node's
+  pivot and that node's KCL then holds only to about `eps·(2L/h)·|i_L|`:
+  3.1e-5 A on a 1.3e-13 s row of a conductance-form diode bridge with a
+  20 mH, 2.5 A load. Branch-form runs refine those solves (2026-12-01); the
+  conductance form is left bit-identical (not fixed).
 * **A located diode turn-off with the split** (`discontinuity_restart=True,
   enable_substep_state_correction=True`): the event is taken at the
   crossing by moving the current of each uncoupled linear inductor the
@@ -206,13 +213,41 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   piece is sub-stepped from the probe's reading of its fast mode (within
   0.26 % over τ = dt/1000 … dt/30, tr = 0.01 … 0.3·dt).
   `python/tests/test_restart_pulse_ramp_corners.py`. A current waveform's
-  corners are not landed (only its jumps), and no corner is landed in a
-  circuit with a Newton device: inside the ramp's piece a Newton IGBT
-  turns off through its channel and absorbs the inductor's energy there
-  (2.0 J of 5 J with a 1 ps gate fall, all but 5 mJ with a 100 ps one), but
-  a Newton device has no loss port, so that energy would be booked nowhere;
-  without corners the fall is the cut set's instant and its record holds
-  the 5 J.
+  corners are not landed (only its jumps). In a circuit with a Newton law
+  corners are landed only when its Newton devices are level-1 MOSFETs /
+  IGBTs without a tail and every ramped pulse source drives their gates
+  (directly or through resistors), at `max_dt_halvings` ≥ 6 (fewer pieces
+  left up to 3.1 J of a 5 J cut booked nowhere): each piece inside such a ramp is
+  sub-stepped at the cap (`2^max_dt_halvings` pieces; the gate creates the
+  fast mode inside the ramp, so no probe reads its rate; counted in
+  `counters["restart_gate_ramp_caps"]`) and the decay after the ramp's end
+  is followed on the inductor's current. An IGBT or MOSFET cutting 100 A in
+  1 mH (5 J) with a 1 ps or 100 ps gate fall then books no record and puts
+  each device within 1e-3 of the 5 J of a tight variable-step run at
+  `max_dt_halvings=8` (`set_device_losses` on the MOSFET / IGBT reads its
+  ∫v·i). At the default cap (6) the residual is second order in the
+  pieces: the IGBT's share off by 0.8–2.1 %, the MOSFET's by 6.4 % (100 ps),
+  up to 1.2 % of the 5 J not conserved by the pieces; a mode faster than the pieces' probe window
+  (the MOSFET's 1 ps fall at the default cap) is the cut-set record,
+  caused by the device, as before. Only ramps inside the restart's steps
+  are sub-stepped (a gate ramp longer than the restart window's three
+  steps is integrated as before past them). Every other Newton law
+  (saturable inductors, nonlinear capacitors, Lauritzen diodes, an IGBT
+  tail, machines, external devices) keeps the corners unlanded: the ramp's
+  own piece and the decay after its end are not sub-stepped there (the
+  rules that do it read linear diode-only capacitors); a ramp through a
+  diode into a nonlinear capacitor, or into a capacitor with a saturable
+  inductor at its node, would lose its conduction energy (−100 % at
+  τ = dt/1000). Without corners the ramp stays a jump: a cut set's record
+  holds its energy, and a ramp into such a diode-capacitor books the ideal
+  edge's energy as a `capacitor_loop` record (50–76× the true conduction
+  energy at τ = dt/1000, tr = 0.1·dt; ½CV² for a linear C), its sample at a
+  ramp end on the grid 3.4–5.2 V off (τ = dt/30, tr = 0.1·dt). With the
+  rule off these circuits are worse: an IGBT cut books 4.97 J of the 5 J
+  nowhere, and the diode-capacitor charges to 45–62 V from 24 V (samples
+  21–38 V off to the end of the run); the diode's conduction energy is off
+  with either setting (DECISIONS of `add-discontinuity-restart-rule`,
+  `python/tests/test_restart_newton_gate_ramp.py`).
   At a located turn-off under the rule, a diode left at a tie (|v_D| at
   the 1e-14 V level) can still add or remove one restart cut. On the
   single-phase bridge both outcomes agree to 2.3e-11 V (`n_restart_cuts`
@@ -335,11 +370,11 @@ engine accepts a keyword and ignores it. The defaults are
 | `on_impulse` | yes | yes | yes | 'record' |
 | `inductor_freeze_di_max` | yes | refused | refused | None (off) |
 | `inductor_abs_clamp` | yes | refused | refused | None (off) |
-| `progress` | yes | refused | yes | False |
+| `progress` | yes | yes | yes | False |
 | `initial_state` | yes | yes | yes | None (the circuit's ICs) |
 | `should_continue` | yes | yes | refused | None |
 | `closed_loops` | yes | yes | yes | None |
-| `live_stream` | yes | refused | refused | None |
+| `live_stream` | yes | yes | refused | None |
 | `mmc_arms` | yes | refused | refused | None |
 | `on_cache` | yes | refused | refused | None |
 | `controller_period` | yes | yes | yes | None |
@@ -445,6 +480,8 @@ event where the signal jumps.
 | **The exact engine's locator reads a step's predicates at its scan points; some crossings inside one long step are still not found.** Fixed: a diode kept in its mode at exactly zero signal after a tie (its drift out of the significance band later in that step was skipped on steps of 10 µs or more); a sine-driven diode forward-biased only inside one step (both ends of the step read the blocking side: the no-crossing certificate now covers sine sources, the oscillator modes and the predicate's own source term included). Still open: a diode left at a nonzero value inside its band by a just-fired event whose mode was kept (the drift exclusion of the last-fired predicate, read from the code); two crossings within one scan interval on a mode without a tier-1 eigenbasis (no certificate: near-defective modes, e.g. a critically damped RLC, measured as tier 2, where the miss itself was not reproduced); a non-diode threshold predicate starting at exactly zero is skipped for the step (only C++ users that register their own predicates: the shipped engine registers diode predicates only). Explained, not a locator miss: `bridge1_vf07` (single-phase bridge, V_f = 0.7) places its sixth event, D2's turn-off, at 15.36798 ms on the default 1 µs poll and at `dt` = 1e-5 against 15.36602 ms at `dt` <= 1e-6 (1.97 µs); the closed form puts it at 15.36632 ms. D2 then conducts alone and carries only the `g_off` leakage of the other three diodes (it holds the floating bus's common mode): its ON signal v_D − V_f = i/g_on is ~1e-13 V, a difference of ~100 V node voltages, moving at 5.2e-9 V/s. Both runs find a sign change between two values inside the significance band (B = 1.34e-13 V), which places the root within B/|ġ| = 25 µs of the true crossing; one ulp of the node voltages alone is 2.7 µs. The capacitor voltage does not depend on it (the modes differ by `g_off` terms: the two runs' v_C agree to 2e-12 relative at 15.45 ms, a round-off gap already there before the event); the floating nodes `p`, `n` move 0.18 V at the event, so they differ between the two runs for those 2 µs. | Bridge behind an ideal transformer (`test_mode_passivity`): before the fix D1 stayed ON in reverse from 6 to 30 ms (-3.19e-8 V against a -1e-10 V band) at `dt` = 1e-4 / 2e-4; now nine events at `dt` = 2e-4 to 1e-5. Sine rectifier, 100 µF into 1e8 / 1e6 Ω at 47 Hz, `dt` = 2e-3: 3 / 9 events against 19 before; 9.7 kHz into 1e6 Ω on the default poll: 11 against 39 (`test_exact_sources`); now the small-`dt` events within 1e-11 s. | Without `dt` a diode circuit keeps the 1 µs poll; with `dt`, compare with `dt` / 10. |
 | **Without `output_rtol`, the exact engine projects out at an event every mode faster than `dt_max / 100`, including a real one when `dt` is coarse.** This is the documented parasitic-mode rule; each projection is listed in `diagnostics['event_projections']`. | Three-phase ideal bridge, R_on = 0.01, C = 1 mF (charging mode 2·R_on·C = 2e-5 s), `dt = 4e-3`: the cut is 4e-5 s, so the start moves v_C from 173.205 V to √3·100 V at t = 0 (`event_projections`: amplitude 8.1e-5 V, tau 2e-5 s). `dt ≤ 1e-3` records no projection. | Use `dt ≤ 100·tau` of the fastest real mode, or read `event_projections`. |
 | **`trbdf2` with junction loss ports: the femtosecond steps after a C_oss turn-on are mostly Newton solves accepted at round-off.** At h = 4e-15 s a 1 mF C_th is a 5e11 S companion, so the ambient source's row sums 1.4e13 terms and its current cannot be resolved below about 1e-2 A; Newton stops at that floor and the solve is accepted at round-off (`result.newton_roundoff_accepts`). | Two interleaved 48 V switches (1 nF C_oss, 1e-4 J edges, two 1 mF junctions on one ambient), 0.4 ms: 7728 accepts in 10174 samples, 0.47 s; heat 7.94834e-3 J against 7.94832e-3 J at `rtol=1e-8` (70746 accepts). It aborted at t = 50 us at h_min before this change. | None needed; cross-check a thermal result at a tighter `rtol`. |
+| **The fixed engine takes an event closer than `100·eps·C/(γ·g_hold)` to a step end at that end, not inside the step.** `C` is a capacitor between two non-ground nodes whose island (capacitors and sources tied, inductors open) has no tie to ground, `g_hold` that island's driving-point conductance to ground through resistors and OFF switches / diodes, γ = 1 − 1/√2. A shorter piece's backward-Euler stage stamps `C/(γh)` with a round-off above 1 % of `g_hold`: the island's common mode then swings by tens of volts inside the piece, and on paralleled bridges a floating bus lost its charge (fixed). The event's time error is at most that length; with a large floating capacitor held by very little conductance it can reach a step, and the event is then first order (the split acts as the restart rule alone there; `res.counters['split_piece_min_dt']` gives the length in steps). The length is reckoned with every diode OFF, so it is conservative (a 0.1 F bus on 1 GΩ read 2e-6 V with the old 4e-14 s snap, 1.17e-3 V now). Only islands a diode touches count. Applies to located diode crossings, gate edges, source jumps and the restart's sub-steps, with or without the split. A device the estimate does not model (MOSFET, IGBT, transformer, machine) counts as a tie, so its island is not floor-limited. | Paralleled bridges, 2 mF bus on 1 MΩ: 1.5e-10 s (0.6 % of dt 2.5e-8). Bridge onto 0.1 F on 1 MΩ: 7.7e-9 s (7.7 % of dt 1e-7). | A capacitor to ground, or a lower-valued resistor holding the island. |
+| **The exact engine's LCP (`mode_selection='lcp'`, and `'auto'` which resolves to it) does not pose a mode with a gauge island.** The island's KCL on the port currents is not built. Under `'auto'` such a decision is the settle's (counted: `diagnostics['mode_selection']['gauge_settled']`, with the reason); an explicit `'lcp'` refuses by name. | Every circuit of `test_gauge_islands.py` under `'auto'`: bit-identical to `mode_selection='legacy'`, no decision by the LCP. | `mode_selection='auto'` or `'legacy'`; or `R_on > 0` with one `g_off > 0`. |
 | **`dsed` can settle a zero-band diode into the wrong mode; two guards stop it being returned.** The complementarity guard (default) judges each settled mode and repairs the wrong ones with the LCP; the stored-sample guard raises `DiodeModeInconsistentError` for what the kernel guard misses. | Boost 12 V, 100 µH, 47 µF, 100 kHz, D = 0.5, V_th = 0 at 20 / 50 / 500 Ω: repaired (7 / 16 / 23 events), ends on trbdf2 rtol 1e-10. LC tank into a series diode with V_th = 0 (a double crossing inside one step): the kernel guard returns v = -5.18 V at 10 µs (trbdf2 9.50 V); the stored-sample guard raises. | `V_th = 1e-3` for the double crossing, or `pwl` / `trbdf2`. |
 | **The exact engine with the default mode selection loses a flyback's magnetising energy at every turn-off.** At the gate-off the secondary diode's current is a state at 0, so the settle reads its voltage as 0 and keeps it OFF; the forward bias exists only inside the 1e-14 s `R_off` transient in which the coupling would carry the current over, and the guard's judge (horizons past that transient) confirms the mode. A default-path defect; `mode_selection='auto'` (the next defaults) does not have it. Pinned as a strict xfail: `test_release_findings_c.py::test_the_flyback_secondary_conducts_on_the_exact_engine[legacy]`; notes: `openspec/changes/update-number-changing-release/fixes/group-c.md` (F-3-3 side observation). | `_flyback(False, 1.0)` of `test_saturable_transformer.py` (100 kHz, D = 0.5, `engine='dsed'`, 1 ms): v_out over 0.8-1 ms is 0.000 V (also at `rtol=1e-9`); the primary current drops from 2.06 A to 1e-7 A at each gate-off. `mode_selection='auto'` gives 16.357 V; truth 16.365 V (the fixed engine with the restart rule at dt 10 / 5 / 2.5 ns, and the exact engine under `'auto'`). | `mode_selection='auto'` or `'lcp'` on the exact engine, or `engine='pwl'` with `dt` and `discontinuity_restart=True`. |
 | **Fixed-step controller ticks land on the `dt` grid.** Source j ticks at `t_start + k*T_j` on both engines; `trbdf2` lands each instant, `pwl` delivers it at the first grid point at or after it. | `T = 2.5*dt` over 100 µs at `dt` = 1 µs: 40 ticks, each late by less than `dt` (`result.control_tick_jitter_max`), with a warning; `T < dt` raises. | `dt = T/n`, or omit `dt` (`trbdf2`). |
@@ -459,7 +496,7 @@ event where the signal jumps.
 | **`trbdf2` and `auto` can crash the Python process.** | The saturable-primary PSFB of the mask-chatter row, with no `dt`. With `t_end = 0.2 ms` it raises `SimulationAborted` at t = 0 (`h_min`). With `t_end = 2 ms` the process dies with a segmentation fault (exit code 139). | Pass `dt`. Run variable-step jobs you cannot vet in a subprocess. |
 | **A rectifier whose DC side floats cannot start on `engine='auto'`.** Guide trap 8. | 100 V bridge with the DC rails not connected to ground. It aborts with `factorize failed (numerically singular) ... (dt=6e-14) ... node dcn`. A 1 MΩ or 1 GΩ resistor from `dcn` to ground does not help. | Ground one DC rail (92.83 V on TR-BDF2), or pass `dt` (92.54 V at `dt=1e-5`). |
 | **TR-BDF2 can step over the first pulse of a Python `switch_fn`.** Before a gate bit has closed a pulse the engine samples it at 4 equal points of each step plus one walking point, at most `h_max/4` apart, and more coarsely while another bit toggles with wider pulses. Once it has closed a pulse, no later pulse at least half as wide as the bit's narrower recent width (quiet: the run's narrowest pulse) is stepped over (`simulate` docstring, `switch_fn`). Pinned by `test_trbdf2_post_event_restart.py`. | Tick buck, 100 ns pulses every 30 µs, then every 10 µs, 1 ms run (h_max = 1 µs): the four regular samples are 250 ns apart and phase-locked to the 10 µs period, so only the walking sample can hit a pulse before one is seen. Both device forms stepped over the 30 µs pulse; the branch form stepped over the 60 µs one too, and saw every pulse from 90 µs on. | Pass `dt` of at most 4x the first pulse's width (one gate bit), start that pulse on a source breakpoint or a controller tick, or declare the edges (`p.NativePwm2Switch`, `next_edge_after`). |
-| **DSED polls a Python `switch_fn`, so it misses gate intervals shorter than the polling period.** The poll runs every `dt_max/10` (1 µs on a 2 ms run). The warning calls this "correct but slower". | 48 V synchronous buck, 100 kHz, D = 0.4, 200 ns dead time, 50 Ω. With no `dt`, the body diodes are never ON in the record over 1-2 ms (31 % of the samples on `pwl`). V_out over that window is 19.73 V against 20.35 V on `pwl` (-3.1 %). With `dt=1e-7` DSED gives 20.350 V. | Pass a `dt` of at most half the shortest gate interval, or use `engine='pwl'`. |
+| **DSED samples a Python `switch_fn` without `next_edge_after`, so a pulse no sample hits is missed.** Windows of at most `dt_max/10` (1 µs by default), 4 samples each until the gate's pulse widths are learned (TR-BDF2's `SampledGate`), each change bisected to the edge. Before 2026-11-30 only the window end was read and a pulse inside one window was never seen. | A 50 ns pulse every 10 µs at the default `dt_max`: seen only when the walking sample hits one (counted in `res.stats.n_gate_undersampled` and warned), every pulse after it landed (`test_dsed_sampled_gate.py`). 0.3 µs and 0.6 µs pulses: all landed within 1e-12 s. | Give the callable `next_edge_after(t)`, use a built-in schedule helper, or pass a `dt` of at most 4x the narrowest pulse. |
 | `simulate(engine='dsed')` with no `switch_fn` warns that it will poll "this plain Python switch_fn". | RC plus diode, no `switch_fn`: the run is correct but prints that warning. | Ignore it. |
 | `start_from_dc_op=True` works only on the fixed engine. | Without `dt` it raises `ValueError: ... start_from_dc_op is a fixed-step entry point`. | Pass `dt`. |
 

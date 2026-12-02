@@ -30,16 +30,27 @@
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <new>
 #include <stdexcept>
 #include <string>
 
 // ---- Eigen malloc guard (must precede all Eigen/pulsim includes) ----------
 #define EIGEN_RUNTIME_NO_MALLOC
+// g_eigen_count: an Eigen heap call in a forbidden window is counted (and a
+// free let through) instead of thrown, for the tests that bound a count
+namespace {
+bool g_eigen_count = false;
+std::size_t g_eigen_allocs = 0;
+}  // namespace
 #define eigen_assert(x)                                                  \
     do {                                                                  \
         if (!(x)) {                                                       \
-            throw std::runtime_error(std::string{"eigen_assert: "} + #x); \
+            if (g_eigen_count && std::strstr(#x, "heap allocation")) {    \
+                ++g_eigen_allocs;                                         \
+            } else if (!(g_eigen_count && std::strstr(#x, "heap deallocation"))) { \
+                throw std::runtime_error(std::string{"eigen_assert: "} + #x); \
+            }                                                             \
         }                                                                 \
     } while (false)
 
@@ -939,7 +950,7 @@ TEST_CASE("stored-charge kinds (Lauritzen, IGBT tail): allocation count is "
 }
 
 TEST_CASE("variable-step stepper (TR-BDF2): allocation count is O(1) over "
-          "accepted and rejected steps; Newton-retried steps measured",
+          "accepted, rejected and Newton-retried steps",
           "[v2][perf][zero_alloc][stepper]") {
     // refactor-unified-transient-stepper 6.3: a 100 V pulse into an
     // inductor-fed Shockley diode on engine 'trbdf2'. The diode current at
@@ -986,13 +997,12 @@ TEST_CASE("variable-step stepper (TR-BDF2): allocation count is O(1) over "
             CHECK(d4 <= d1 + 32);
         }
     }
-    SECTION("budget 12: Newton-retried steps allocate a bounded amount each") {
-        // NOT zero (DECISIONS 27): a failed Newton solve is reported by a
-        // thrown std::runtime_error whose std::format message (row labels
-        // included) is built on every failure and copied into
-        // newton_last_error. Measured 1,397 -> 5,618 news for 81 -> 348
-        // retries (budget 20: 10/retry, 12: 16, 8: 14). This bound is a
-        // regression guard on that cost, not a zero-allocation claim.
+    SECTION("budget 12: Newton-retried steps allocate nothing") {
+        // A failed Newton solve is a status (pwl::NewtonFailure, DECISIONS
+        // 41): no throw, no message built until a run aborts on it. Before,
+        // each failure threw a std::format'ed std::runtime_error copied
+        // into newton_last_error: 1,397 -> 5,618 news for 81 -> 348
+        // retries (DECISIONS 27). The same O(1) bound as the default budget.
         o.max_newton_iterations = 12;
         solver::TrBdf2Stats warm, s1, s4;
         (void)run(2.5e-4, warm);
@@ -1006,7 +1016,7 @@ TEST_CASE("variable-step stepper (TR-BDF2): allocation count is O(1) over "
         CHECK(s4.n_newton_retries > s1.n_newton_retries + 200);
         if (kCountsMeaningful) {
             CHECK(d4 >= d1);
-            CHECK(d4 - d1 <= 24 * (s4.n_newton_retries - s1.n_newton_retries) + 32);
+            CHECK(d4 <= d1 + 32);
         }
     }
 }
@@ -1100,4 +1110,221 @@ TEST_CASE("exact fixed step: zero allocations per step after the first visit",
     REQUIRE(ad.n_eig() == eig0);
     REQUIRE(ad.n_fixed_steps() == 1001);
     REQUIRE(ad.fixed_step_flops() == 1001 * (2 * 2 + 2));
+}
+
+// add-exact-propagator-strategy 3.3 / 3.5: the exact engine's whole run (variable
+// step, events at every gate edge) allocates nothing per accepted step once the
+// mask pair is built: the samples go into contiguous stores reserved from the
+// output grid and grown geometrically, never one heap block per row.
+#include "pulsim/dsed/scheduler.hpp"
+
+namespace {
+struct SyncPwm {   // complementary gates, D = 0.5, edges known in advance
+    Size n;
+    Index hi, lo;
+    Real T;
+    Real t_guard, t_free;   // Eigen's heap is forbidden in [t_guard, t_free) (steady state)
+    [[nodiscard]] SwitchStateMask operator()(Real t) const {
+        Eigen::internal::set_is_malloc_allowed(!(t >= t_guard && t < t_free));
+        SwitchStateMask m(n);
+        const bool on = t / T - std::floor(t / T) < Real{0.5};
+        m.set(static_cast<Size>(hi), on);
+        m.set(static_cast<Size>(lo), !on);
+        return m;
+    }
+    [[nodiscard]] Real next_edge_after(Real t) const {
+        const Real k = std::floor(t / T);
+        for (const Real c : {(k + Real{0.5}) * T, (k + 1) * T, (k + Real{1.5}) * T}) {
+            if (c > t) return c;
+        }
+        return (k + 2) * T;
+    }
+};
+}  // namespace
+
+TEST_CASE("exact engine run: no allocation per accepted step (contiguous sample store)",
+          "[v2][perf][zero_alloc][dsed]") {
+    // the sync buck of task 3.5 (perf/p9_dsed.py): 12 V, 100 kHz, two switches
+    builder::CircuitBuilder b;
+    b.add_voltage_source("Vin", "in", "gnd", 12.0);
+    b.add_switch("Q1", "in", "sw", 1e3, 1e-9);
+    b.add_switch("Q2", "sw", "gnd", 1e3, 1e-9);
+    b.add_inductor("L", "sw", "out", 22e-6);
+    b.add_capacitor("C", "out", "gnd", 100e-6);
+    b.add_resistor("R", "out", "gnd", 5.0);
+    constexpr Real T = 1e-5;
+    // (operator-new calls of the whole simulate(), the result)
+    auto run = [&](int periods) {
+        PwlStateSpaceCache cache{b.graph(), b.pool()};
+        dsed::NativeCircuitBuilderAdapter<> ad{b.graph(), b.pool(), cache};
+        const auto n_sw = static_cast<Size>(b.graph().num_switches());
+        SyncPwm pwm{n_sw, b.switch_index_of("Q1"), b.switch_index_of("Q2"), T, 10 * T, (periods - 10) * T};
+        dsed::PEDSimulator<dsed::NativeCircuitBuilderAdapter<>, SyncPwm> sim(
+            ad, pwm, dsed::PIController{1e-6, 1e-9}, dsed::EventPredictor{}, Real{1e-9}, T, 1);
+        ad.set_mask(pwm(0.0));
+        const Vector x0 = Vector::Zero(ad.n_state());
+        const std::size_t before = g_new_count.load();
+        auto res = sim.simulate(x0, periods * T);   // throws on an Eigen heap call in the window
+        const std::size_t calls = g_new_count.load() - before;
+        Eigen::internal::set_is_malloc_allowed(true);
+        return std::pair{calls, std::move(res)};
+    };
+    auto [c1, r1] = run(1000);
+    auto [c2, r2] = run(2000);
+    INFO("operator-new: 1000 periods " << c1 << " (" << r1.n_accept << " steps), 2000 periods "
+         << c2 << " (" << r2.n_accept << " steps); store growths " << r1.n_alloc_steady << ", "
+         << r2.n_alloc_steady);
+    REQUIRE(r2.n_accept >= 2 * r1.n_accept - 2);   // two steps per period
+    REQUIRE(r2.n_accept >= 3998);
+    // every row and left limit reads its own step's values
+    REQUIRE(r2.states.rows() == r2.times.size());
+    REQUIRE(r2.states.cols() == static_cast<Index>(2));
+    REQUIRE(r2.pre_event_states.rows() == r2.pre_event_index.size());
+    // Doubling the run adds no per-step allocation: only the geometric growths of
+    // the stores, at most one more per store (factor >= 1.5), each counted by
+    // n_alloc_steady. 6 stores; the event log is the 7th (not reserved). Bound 8:
+    // a per-step allocation would add ~4000.
+    if (kCountsMeaningful) {
+        CHECK(c2 - c1 <= 8);
+        CHECK(r2.n_alloc_steady - r1.n_alloc_steady <= 6);
+    }
+    // a t_end before the start reserves nothing (the cast of a negative row
+    // estimate was undefined) and stores the start row only
+    PwlStateSpaceCache cache{b.graph(), b.pool()};
+    dsed::NativeCircuitBuilderAdapter<> ad{b.graph(), b.pool(), cache};
+    SyncPwm pwm{static_cast<Size>(b.graph().num_switches()), b.switch_index_of("Q1"),
+                b.switch_index_of("Q2"), T, 1.0, 1.0};
+    dsed::PEDSimulator<dsed::NativeCircuitBuilderAdapter<>, SyncPwm> sim(
+        ad, pwm, dsed::PIController{1e-6, 1e-9}, dsed::EventPredictor{}, Real{1e-9}, T, 1);
+    ad.set_mask(pwm(0.0));
+    const auto rn = sim.simulate(Vector::Zero(ad.n_state()), -T);
+    REQUIRE(rn.times.size() == 1);
+}
+
+// add-exact-propagator-strategy 3.3: an EVENT row (a diode commutation, a gate
+// edge) allocates nothing once its modes are built: the located root, the mode
+// selection, the slow-manifold projection and the left limit reuse their storage.
+// Counted: operator new (std containers) and Eigen's heap calls (counted, not
+// thrown, in [t_on, t_off): the first periods build the modes). Doubling the run
+// adds >= 2 events per period; one more heap call per event would add as many.
+#include "pulsim/dsed/period_integrals.hpp"
+
+namespace {
+struct EigenCountWindow {   // set at every gate call (the run's start and every event): open from
+                            // the first event after t_on to the run's end
+    Real t_on, t_off;
+    void at(Real t) const {
+        const bool in = t >= t_on && t < t_off;
+        g_eigen_count = in;
+        Eigen::internal::set_is_malloc_allowed(!in);
+    }
+};
+struct DiodesOnly {
+    Size n;
+    EigenCountWindow w;
+    [[nodiscard]] SwitchStateMask operator()(Real t) const {
+        w.at(t);
+        return SwitchStateMask(n);
+    }
+};
+struct BuckGate {   // switch 0 on for t mod T < D·T, edges known in advance
+    Size n;
+    Real T, D;
+    EigenCountWindow w;
+    [[nodiscard]] SwitchStateMask operator()(Real t) const {
+        w.at(t);
+        SwitchStateMask m(n);
+        m.set(0, t - T * std::floor(t / T) < D * T);
+        return m;
+    }
+    [[nodiscard]] Real next_edge_after(Real t) const {
+        const Real k = std::floor(t / T);
+        for (const Real c : {k * T + D * T, (k + 1) * T, (k + 1) * T + D * T}) {
+            if (c > t * (1 + 1e-15) + 1e-300) return c;
+        }
+        return (k + 2) * T;
+    }
+};
+
+struct EventRunCount {
+    std::size_t heap, eigen, events, rows, growths;   // heap: operator new + eigen
+    std::size_t long_names;   // logged event names past the inline string (one heap block each)
+};
+
+// one exact run as simulate(engine="exact") sets it up (diode predicates,
+// commutation, event projection on): heap calls (operator new over the whole
+// run + Eigen's in the window) and the events it fired
+template <class Fn>
+EventRunCount exact_event_run(builder::CircuitBuilder& b, const Fn& fn, Real t_end, Real dt_max) {
+    PwlStateSpaceCache cache{b.graph(), b.pool()};
+    dsed::NativeCircuitBuilderAdapter<> ad{b.graph(), b.pool(), cache};
+    dsed::EventPredictor pred;
+    auto diodes = dsed::add_diode_predicates(ad, pred);
+    dsed::PEDSimulator<dsed::NativeCircuitBuilderAdapter<>, Fn> sim(
+        ad, fn, dsed::PIController{1e-6, 1e-9}, std::move(pred), Real{1e-9}, dt_max, 1);
+    sim.enable_diode_commutation(diodes.owned, SwitchStateMask(b.graph().num_switches()), diodes.list);
+    sim.set_event_projection(true);
+    ad.set_mask(fn(0.0));
+    g_eigen_allocs = 0;
+    const std::size_t before = g_new_count.load();
+    auto res = sim.simulate(Vector::Zero(ad.n_state()), t_end);
+    const std::size_t calls = g_new_count.load() - before + g_eigen_allocs;
+    g_eigen_count = false;
+    Eigen::internal::set_is_malloc_allowed(true);
+    std::size_t long_names = 0;
+    for (const auto& e : res.event_log) long_names += e.name.size() > std::string{}.capacity() ? 1 : 0;
+    return {calls, g_eigen_allocs, res.n_events, res.times.size(), res.n_alloc_steady, long_names};
+}
+}  // namespace
+
+TEST_CASE("exact engine: no heap call per event row (diode events, gate events)",
+          "[v2][perf][zero_alloc][dsed]") {
+    const auto check = [](const char* name, const EventRunCount& a, const EventRunCount& c, std::size_t periods) {
+        INFO(name << ": heap calls " << a.heap << " -> " << c.heap << " (Eigen " << a.eigen << " -> " << c.eigen
+             << "), events " << a.events << " -> "
+             << c.events << ", rows " << a.rows << " -> " << c.rows << ", store growths " << a.growths
+             << " -> " << c.growths << ", long names " << a.long_names << " -> " << c.long_names);
+        // the doubled run's extra events: 2 per period (one edge or crossing either way
+        // at the run's end is round-off: the bound asks for half)
+        REQUIRE(c.events >= a.events + periods);
+        // Eigen: nothing per event (the settled start's root error, the projection,
+        // the mode selection reuse their storage): 160 extra events add none.
+        CHECK(c.eigen <= a.eigen + 4);
+        // operator new: the stores' geometric growths (at most one more each: 7
+        // stores and the event log) and the log's own copy of each event name longer
+        // than the inline string (a diode's "D1 (branch #2) turns ON": one block per
+        // logged diode event; a gate edge's name fits). One more heap call per event
+        // breaks this by >= periods - 12.
+        if (kCountsMeaningful) CHECK(c.heap <= a.heap + 12 + (c.long_names - a.long_names));
+    };
+    {   // single-phase diode bridge on a 50 Hz sine, C ∥ R load: diode events only
+        builder::CircuitBuilder b;
+        b.add_sine_voltage_source("V", "a", "gnd", 0.0, 100.0, 50.0);
+        b.add_diode("D1", "a", "p", 1e3, 1e-9);
+        b.add_diode("D2", "n", "a", 1e3, 1e-9);
+        b.add_diode("D3", "gnd", "p", 1e3, 1e-9);
+        b.add_diode("D4", "n", "gnd", 1e3, 1e-9);
+        b.add_capacitor("C", "p", "n", 1e-3);
+        b.add_resistor("R", "p", "n", 20.0);
+        constexpr Real T = 0.02;
+        const auto n = static_cast<Size>(b.graph().num_switches());
+        const auto a = exact_event_run(b, DiodesOnly{n, {3 * T, 1e9}}, 20 * T, T / 200);
+        const auto c = exact_event_run(b, DiodesOnly{n, {3 * T, 1e9}}, 40 * T, T / 200);
+        check("bridge", a, c, 20);
+    }
+    {   // buck with a freewheeling diode, CCM: a gate edge and a diode commutation per edge
+        builder::CircuitBuilder b;
+        b.add_voltage_source("Vin", "in", "gnd", 12.0);
+        b.add_switch("Q", "in", "sw", 1e3, 1e-9);
+        b.add_diode("D", "gnd", "sw", 1e3, 1e-9);
+        b.add_inductor("L", "sw", "out", 100e-6);
+        b.add_capacitor("C", "out", "gnd", 100e-6);
+        b.add_resistor("R", "out", "gnd", 2.0);
+        constexpr Real T = 1e-5;
+        const auto n = static_cast<Size>(b.graph().num_switches());
+        REQUIRE(b.switch_index_of("Q") == 0);
+        const auto a = exact_event_run(b, BuckGate{n, T, 0.5, {20 * T, 1e9}}, 500 * T, T);
+        const auto c = exact_event_run(b, BuckGate{n, T, 0.5, {20 * T, 1e9}}, 1000 * T, T);
+        check("buck", a, c, 500);
+    }
 }

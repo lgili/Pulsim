@@ -174,7 +174,7 @@ FixedRun run_dopri5_switching(System& sys, SwitchFn sf,
 }
 
 [[nodiscard]] Real linear_interp(const std::vector<Real>& ts,
-                                    const std::vector<Vector>& xs,
+                                    const pulsim::solver::StateTrajectory& xs,
                                     Real t, Eigen::Index component) {
     auto it = std::lower_bound(ts.begin(), ts.end(), t);
     if (it == ts.begin()) return xs.front()(component);

@@ -515,20 +515,21 @@ template <class AdapterT, class MaskT>
     };
 
     // Left limit at sample k: the pre-event state where an event fired.
-    std::vector<const Vector*> left(N);
+    std::vector<const Real*> left(N);   // rows of the contiguous stores
     for (std::size_t k = 0; k < N; ++k) {
-        left[k] = &res.states[k];
+        left[k] = res.states[k].data();
     }
     for (std::size_t j = 0;
          j < res.pre_event_index.size() && j < res.pre_event_states.size();
          ++j) {
-        left[res.pre_event_index[j]] = &res.pre_event_states[j];
+        left[res.pre_event_index[j]] = res.pre_event_states[j].data();
     }
     const Index n = res.states.front().size();
+    const auto left_at = [&](std::size_t k) { return Eigen::Map<const Vector>(left[k], n); };
     out.scale = Vector::Zero(n);
     for (std::size_t k = 0; k < N; ++k) {
         out.scale = out.scale.cwiseMax(res.states[k].cwiseAbs());
-        out.scale = out.scale.cwiseMax(left[k]->cwiseAbs());
+        out.scale = out.scale.cwiseMax(left_at(k).cwiseAbs());
     }
     out.x_end = res.states.back();
     out.first_mask = res.step_masks[N > 1 ? 1 : 0];
@@ -574,7 +575,7 @@ template <class AdapterT, class MaskT>
                     "period map: event '" + er.name + "' at t = "
                     + std::to_string(er.t) + " has no sample of its own");
             }
-            const Vector& x = *left[k];
+            const Vector& x = left_at(k);
             const PeriodMode& eo = mode_of(er.old_mask);
             const PeriodMode& en = mode_of(er.new_mask);
             out.events.push_back(PeriodEvent<MaskT>{
@@ -658,7 +659,7 @@ template <class AdapterT, class MaskT>
             const Eigen::VectorXcd ex = (e.mu * h).array().exp().matrix();
             const Vector xe = (e.V * ex.cwiseProduct(z)).real()
                                   .cwiseQuotient(e.d).head(n);
-            const Vector& xr = *left[k + 1];
+            const Vector& xr = left_at(k + 1);
             for (Index i = 0; i < n; ++i) {
                 if (std::abs(xe[i] - xr[i])
                     > Real{1e-9} * (out.scale[i] + std::abs(xr[i]))
@@ -701,7 +702,7 @@ template <class AdapterT, class MaskT>
             Real{16}, std::ceil(h * wmax * Real{8}
                                 / (Real{2} * std::numbers::pi_v<Real>))));
         const Vector y0 = y_of(e, res.states[k]);
-        const Vector y1 = y_of(e, *left[k + 1]);
+        const Vector y1 = y_of(e, left_at(k + 1));
         std::vector<Real> grid;   // built on the first observable searched
         for (Index j = 0; j < n_obs; ++j) {
             if (!obs[static_cast<std::size_t>(j)].extrema) {
@@ -772,7 +773,7 @@ template <class AdapterT, class MaskT>
         const PeriodMode& e0 = mode_of(out.first_mask);
         out.y_start = y_of(e0, res.states.front());
         const PeriodMode& e1 = mode_of(out.last_mask);
-        out.y_end = y_of(e1, *left[N - 1]);
+        out.y_end = y_of(e1, left_at(N - 1));
         out.y_left.resize(static_cast<Index>(yl.size()), n_obs);
         out.y_right.resize(static_cast<Index>(yr.size()), n_obs);
         for (std::size_t i = 0; i < yl.size(); ++i) {

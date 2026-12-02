@@ -1523,3 +1523,165 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
     after every solve (a common-mode shift moves no capacitor voltage, so no charge),
     and the history terms read only island-internal differences (the island's capacitors
     have both ends on it), so a mode change needs no state change.
+
+## 'auto' on the exact engine (2026-12-01, fix/core-exact-auto-mode)
+
+- F18. A located crossing stands over the LCP (F5 (b) on the LCP). The locator finds a diode
+  crossing only to its signal's band B; the fired diode still carries the residual of that
+  time error. The LCP reads the port at the located instant and routes the residual: it kept
+  Dta ON on the conductance three-phase bridge (+1.99e-4 A at a root 2.5 ns early, B = 8.9e-6 V
+  of v_D = 8.9 mA), or turned the leg partner ON to carry it (six-pulse with an RL load). The
+  next event was then the drift out of the band at -B and the bridge chattered into a law
+  violation (-0.28 A / -1.36 A). Rule (`keep_located_crossing_`): when every diode on which the
+  selection departs from the crossing's mode (pre-event bits, fired diode flipped) is the fired
+  diode or one the selection turns ON, and the settle's test (`zero_band_on_`: the root's state
+  and time error) confirms the crossing's mode at each, the crossing's mode is taken; the
+  projection removes the residual. A selection that turns further diodes OFF is left to the LCP
+  (the boost PFC's bridge pair at the inductor's DCM zero: a tie at zero current whose floating
+  `ac_p` both choices miss trbdf2 by 0.5-1.2 V; taking the crossing there moved it by 1.16 V).
+  Not a regression: f05ae370 and the release branch before its merge (2a6ce5e5) abort the same
+  way (-0.2825 A at 126.37 us); the F-X-7 bridge test that exposed it came from main.
+- F19. Owner (2026-12-01): under `mode_selection='auto'` a decision whose port problem has a
+  gauge island (`refuse_gauge_port_`) is the settle's, counted in `mode_shadow.gauge_settled`
+  (`diagnostics['mode_selection']['gauge_settled']`, `gauge_settled_reason`); an explicit
+  `'lcp'` refuses by name as before. The settle starts from the event's own bits and mask, with the
+  default's guard lent for that decision (the guard is off under 'lcp'; the reviewer found the
+  first version ran the settle unguarded), so the decision is the default path's: every circuit of `test_gauge_islands.py` is bit-identical
+  to `'legacy'`. The full fix (an LCP with the island's potential as an unknown) stays open.
+
+## A located crossing under 'lcp' on pwl (2026-12-01, fix/core-branch-form-step-engines)
+
+- **Mechanism (measured).** Five paralleled bridges, branch-form diodes (R_on 1e-3), pwl with
+  the restart rule and the split, 'auto': at t = 7.93 ms the split located Db0c's turn-on and
+  restarted from the crossing in the crossing's mode. The LCP read the located diode's leftover
+  (-2.7e-13 V on its port, i.e. -2.7e-10 A; ten bridges: -2.6e-8 A, the partner's
+  g_off·v_bus flowing through it) as real and reverted the flip; the step end turned it ON
+  again; the restart then sub-stepped down to 1.25e-13 s, below the OFF legs' L·g_off = 0.2 ps
+  pole, where the legs' history mismatch (~1e-4 A) read as ±3.5e4 V; the LCP turned every
+  bottom diode ON, a 12 A leg lost its path (x0a at 1.3e5 V) and the bus lost charge. The
+  settle ('legacy') keeps the flip inside `events::held_tolerance`; the shadow recorded the
+  disagreement at that instant. Same family as the exact engine's `keep_located_crossing_`.
+- **Fix.** `keep_located_crossing` in `run_transient.hpp`: on an LCP site inside the interval
+  (a, b] that starts on a located crossing (`loc_keep_a/b`, set with `rl_loc` by the split and
+  by a cut's second piece), when every port where the selection departs from the start mode
+  is a located flip (`rl_loc.bits != rl_loc.pre`) reverted, with |signal| on the start solve
+  within `held_tolerance` or, ON, the run's current resolution `g_leak·vscale`, the start mode
+  stands (`crossings_kept`).
+- **Numbers.** Bus at 10 ms, five bridges: 199.69 / 201.40 V (dt 1e-7 / 5e-8) -> 198.3437 at
+  1e-7, 5e-8 and 2.5e-8 (exact 198.3437). Max error against the exact engine's samples:
+  1 / 5 / 10 bridges 3.4e-7, 3.2e-7, 3.1e-7 / 2.1e-6, 5.5e-7, 1.6e-7 / 4.8e-6, 1.2e-6,
+  2.5e-7 V at dt 1e-7 / 5e-8 / 2.5e-8 (order 1.8 to 2.2; one bridge sits on its floor).
+  Test: `test_pwl_lcp_keeps_a_located_crossing_and_converges_on_branch_bridges`.
+- **Review (fresh context).** Not refuted: default paths bit-identical (5 runs, base vs tip), the
+  convergence, the defect-4 diagnosis. Taken: the keep interval is restored with `rl_loc` when a
+  cut is discarded and cleared on a dt retry. Left: the ON band `g_leak·vscale` is the circuit's
+  total leakage, not the diode's neighbourhood; a diode turned ON at a located crossing that
+  really reverses by less than that within the interval is held to the interval's end (the
+  reviewer's attempts, a 0.1 S open switch and a DCM load, moved nothing).
+- **Not done.** trbdf2's 'lcp' has no such keep (its sites decide each instant once); the
+  rehearsal's trbdf2 KCL failure is not this family (known-limitations: branch-form switch,
+  probe rows of 1e-12 s keep KCL to eps·L/h·|i_L|).
+- **Follow-up (2026-12-01, fix/core-located-crossing-robust).** Linux CI read 0.318 V at dt
+  2.5e-8 (five bridges). Reproduced on macOS by shifting every source 1.3e-8 / 2.2e-8 /
+  2.4e-8 rad (0.318 V each). Not the band: over 40 shifted runs the kept leftovers reach
+  0.086 of their band (0.69 with the change below, real slow reversals held). The interval
+  (a, b] ended one step after the crossing while the leftover still dominated: near a
+  grazing turn-on the real current grows as (dv/dt)·τ²/(2L) (-7.8e-8 A at 1.3 dt); the next
+  step's LCP reverted the flip, the restart fell to 2.5e-14 s. Fix: the site at b, when it
+  keeps, extends b once by 1.5 dt (the next grid time, rounding-safe; the following grid site
+  lies past it). Review: this is one extra step, not "until the signal leaves the band"; a
+  grazing turn-on slower than that at a finer dt would be reverted as before. Making it run on
+  needs a cap (a diode conducting only leakage would stay inside its 3e-6 A band
+  indefinitely); not done. Separate and open: a crossing
+  located 2.6e-13 / 7e-13 s before b (snap 1e-6·dt is 2.5e-14 s) leaves a second piece whose
+  backward-Euler start solve at h ~ 1.5e-13 s, near the OFF legs' L·g_off = 0.2 ps pole, turns
+  the trapezoid's undamped stiff-mode residue in those legs' currents (i_prev/g_off) into
+  5e4..3e5 V; observed in 2 of 20 shifted runs at dt 5e-8 and 1 of 40 at 2.5e-8.
+- **Second cause (2026-12-01, fix/core-split-short-piece): not the L·g_off pole.** Traced
+  (five bridges, shift 3.7e-9 rad, dt 5e-8, piece of 2.6e-13 s at 7.9308 ms): the piece's
+  start state is consistent (OFF legs' i_L − g_off·v_D = 6e-19 A, histories equal to x; the
+  bus's Σi_L = v_n/Rg to 2e-9 A), yet its start solve in the start mode put the bus's common
+  mode at +3.4e5 V. The stage-1 factor at γh = 7.6e-14 s stamps C/(γh) = 2.6e10 S across p, n;
+  the common mode is held only by Rg (1e-6 S) and the ON legs' γh/L, and eps·C/(γh) = 5.8e-6
+  S of round-off is larger (LAPACK reports that nodal matrix singular). Every failing cell of
+  the sweep (10 of 120 branch-form, 'auto'; 20 shifts × 3 dt × 5 / 10 bridges) had such a
+  piece (7e-14..1.3e-12 s, start solve 3e4..2e10 V); the 1.97e32 V cell was 63 restart
+  sub-steps of 4.2e-14 s (substep_run following a 0.2 ps mode). 'legacy' and conductance-form
+  runs fail nowhere (they meet such pieces too; the settle recovered from them).
+- **Fix.** `piece_min = eps·C_max/(γ·g_leak)` (C_max: the largest capacitor between two
+  non-ground nodes; g_leak: the run's total OFF conductance): the stage's round-off current
+  eps·C/(γh)·v stays below the run's current resolution g_leak·(1 + v) (consistent_start's)
+  only for h >= piece_min. A crossing closer to an end than max(snap, piece_min) is taken at
+  that end (split_step and the restart cut's locator), and substep_run takes no piece shorter.
+  Five / ten bridges: 5.0e-11 / 2.5e-11 s. Re-initialising the OFF legs would not help: they
+  were consistent. After: 0 of 120 (and 0 of 120 more shifts) above 1e-4 V, worst 4.8e-6 V;
+  test `test_pwl_split_takes_a_crossing_too_near_a_step_end_at_that_end`. The F54/F55 bridge
+  charge reading is unchanged (2.560e-5 / 7.617e-6 / 2.177e-6, ratio 3.4987): its order loss is
+  the keep rule's, not this.
+- **The length's conductance (2026-12-01, review of af42751e).** Dividing by the total OFF
+  leakage was wrong both ways: a floating 0.1 F bus with g_off = 1e-12 S gave 1.9e-5 s > dt and
+  silently took every crossing at a step end (1.17e-3 V against 8.9e-7 V with the split), and
+  ten bridges at shift 8.5, dt 4e-8 still failed (5.15e-4 V). The quantity is per floating
+  island: tie every capacitor and source (over a short piece they are stiff), open every
+  inductor, and the island's common-mode pivot after eliminating its C/(γh) entries is its
+  driving-point conductance to ground `g_hold` (resistors, switches and diodes at g_off: the
+  worst case), with absolute round-off eps·C/(γh); r = eps·C/(γh·g_hold) is its relative error
+  and the common mode is off by ~r·v. Computed once per run (union-find, then one sparse LDLT
+  of the islands' Laplacian, a solve per floating island); an island ground does not reach
+  through weak links, or a device it does not model (counted as a tie), gives no floor.
+- **The ratio is measured, not derived.** Traced (ten bridges, shift 8.5, dt 4e-8, ratio 10:
+  pieces of 1.6e-11 s, r = 0.09): the restart's sub-steps following the OFF legs' 0.2 ps
+  L·g_off mode swung the common mode 88 V inside one step, every OFF diode's decision flipped,
+  two legs kept a 1.9 mA circulating current (L/R = 0.2 s) and the bus drifted to 5.2e-4 V.
+  kPieceR = 100 (r <= 1 %): 0 of 960 cells above 1e-4 V (shifts 0..39 and 0.5..39.5 × dt 1e-7, 7e-8, 5e-8, 4e-8, 3e-8, 2.5e-8; worst 4.9e-6 V; before: 10 of 120 on the integer shifts × 3 dt), and 0 of 240 with mode_selection='legacy', 0 of 120 with conductance-form diodes. A ratio of 1000 degrades the 0.1 F rectifier at dt 2e-7
+  to its split-off reading (3.4e-4 V; 3.4e-8 at 30..300) and the 20 kHz one at dt 1e-7 already
+  at 300 (7.2e-5 against 5.3e-5): the snap error of a crossing grows with the length.
+- **Nearest end; the trailing sub-step; scheduled events.** Within the length of both ends the
+  crossing goes to the nearer one (as before when the length is the old snap). substep_run's
+  trailing rest piece is folded into the followed pieces when shorter than the length. Gate
+  edges, source jumps and ramp corners within the length of a step end are taken there (the
+  restart trigger window widened to match): a pulse edge 3e-13 s after a grid point read
+  0.706 V on five bridges (3.3e-7 V now).
+- **Only islands a diode touches; the length is reported (2026-12-01, fresh review of 462ee641).**
+  The reviewer refuted "the floor never costs accuracy where the base was accurate": one idle
+  island anywhere (10 mF on 1 GΩ, no device on it) set the length for the whole run (7.6e-7 s
+  at dt 1e-6) and a diode charger pulsed 0.3 µs per 10 µs read 2.13 V off (base 1.24e-4 V).
+  The length must stay global in time (any piece stamps every capacitor), but the harm is not:
+  the island's common mode is algebraic (no state holds it), so a round-off error in one piece
+  is gone at the next solve unless a diode decides its state from it. An island no diode
+  touches now sets no length (charger: 1.24e-4 V again; every measured cell above has a
+  diode-touched bus, so its length is unchanged). Second refutation, kept: a 0.1 F bus on
+  1 GΩ gets 7.6 steps at dt 1e-6 and reads the split-off 1.17e-3 V where the old 4e-14 s
+  snap read 2e-6 V: the length is reckoned with every diode OFF (the bus truly floating),
+  while in that rectifier a conducting pair holds the bus at most crossings. Not fixed (a
+  per-crossing g_hold with the post-event mode would need a factorisation per event); made
+  visible instead: res.counters['split_piece_min_dt'] (the length in steps; a warning would
+  break simulate's bytecode ratchet, 2894 > 2890). Bounds on the ratio from both sides stay the measured ones above.
+
+
+
+## The LCP in a gauge mode: design (2026-12-01, docs/core-design-parked-items)
+
+- F20. **Design, not built: the gauge mode's port LCP is a mixed LCP reduced by one block pivot per
+  island (design D10b, task 7.3).** The objection recorded with F17 (θ columns without
+  `DiodePort` data) is answered by removing θ before the selector: per island one OFF boundary
+  port `r` exchanges `(i_r, θ)` for `(w_r, island KCL)`; the 2×2 pivot block
+  `[[M_rr, −s_r], [s_r, 0]]` has determinant 1, so the exchange always exists, and what is left is
+  an ordinary k-port LCP whose every coordinate is a real diode. A Schur complement on the free
+  block is not available (its diagonal block is zero). The split form θ = θ⁺ − θ⁻ stays the test
+  oracle. The selector's classification must read the CENTRED gaps (θ* of F14) or the boundary port
+  that binds the end Lemke returns shows a false tie. Uniqueness of the currents needs `M`
+  positive definite on the null space of `Sᵀ` (every `R_on > 0`; with `R_on = 0` parallel ideal
+  ports split by D3's minimum-norm rule), plus the centring convention for θ, not a P-matrix (the
+  reduced matrix has a zero diagonal entry and a zero row in its symmetric part). Review
+  (fresh context, 2026-12-01) confirmed the derivation, the reduction's formulas and their
+  equivalence to the mixed LCP, the zero free block, the determinant-1 pivot, and every number
+  quoted from the probe; it refuted the first wording of the uniqueness step (cone instead of null
+  space), of θ's uniqueness (also unique when the interval has zero width) and of where the false
+  tie sits; all three corrected in D10b. Measured in NumPy only
+  (`probes/gauge_mlcp.py` / `.out`): mode and centred potential of the single-phase ideal bridge
+  equal the closed form to 1.4e-14 V (after the companion step's own 9.0e-7 V discharge), pin
+  value 1e-6…1e6 S moves `v(p)` by ≤ 1.4e-14 V, the conduction mode equals a direct solve to
+  2.8e-14 V, the closing instant reads as a tie (1e-12 A, `w = 0`). Not measured: the engine's
+  settle on the same instants, the three-phase bridge, cost. `'auto'` keeps F19 until the
+  number-changing release decides; first slice is explicit `'lcp'` / `'shadow'` on dsed.

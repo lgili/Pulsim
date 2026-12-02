@@ -221,7 +221,8 @@ from .periodic import (
     run_periodic_shooting,
 )
 from .stats import TimeStats, time_window, time_average, time_rms, steady_state_stats
-from ._recorders import Decimate, EventRows, Probes, RecordOptions, Recorder, Recording
+from ._recorders import (Decimate, EventRows, Period, Probes, RecordOptions, Recorder,
+                         Recording)
 from ._signal import GridWarning, Signal
 from ._signal import signal_of as _signal_of
 from ._result_views import with_event_limits
@@ -697,6 +698,7 @@ __all__ = [
     "Probes",
     "RecordOptions",
     "Decimate",
+    "Period",
     "Recorder",
     "Recording",
     "time_rms",
@@ -2606,9 +2608,8 @@ def simulate(
         polled only when ``dt`` is given, every ``dt / 10``, except on
         ``integrator='bdf2'`` (every ``h_bdf2 / 10``: its step), on a
         circuit with a diode, when recorders read the stored rows (no
-        in-loop feed), with
-        ``sensitivities=...`` and on a circuit the native adapter rejects
-        (the Python-adapter fallback): those still poll without ``dt``);
+        in-loop feed) and with
+        ``sensitivities=...``: those still poll without ``dt``);
         the grid is variable either way.
     engine
         ``'auto'`` (default), ``'trbdf2'``, ``'pwl'`` or ``'exact'`` —
@@ -3354,7 +3355,7 @@ def _route(
             "enable_newton_lm": enable_newton_lm,
             "newton_roundoff_budget": newton_roundoff_budget,
             "should_continue": should_continue, "store_every": store_every,
-            "record_currents": record_currents})
+            "record_currents": record_currents, "live_stream": live_stream})
         if _offending:
             raise _unsupported(
                 "dsed", _offending[0],
@@ -3762,7 +3763,7 @@ def _plan_run(
         "resolution_diagnostics": resolution_diagnostics,
         "inductor_freeze_di_max": inductor_freeze_di_max,
         "inductor_abs_clamp": inductor_abs_clamp, "progress": progress,
-        "live_stream": live_stream, "mmc_arms": mmc_arms,
+        "mmc_arms": mmc_arms,
         "on_cache": on_cache, "sensitivities": sensitivities,
         "mode_selection": mode_selection,
         "allow_implicit_segments": allow_implicit_segments,
@@ -4378,6 +4379,13 @@ def _run_trbdf2(plan):
                 _sim.set_source_term(b_extra_fn)
             if initial_state is not None:
                 _sim.set_initial_state(initial_state)
+            if d.live_stream is not None:   # the stored rows, during the run (9.3)
+                _live_ring, should_continue = _attach_live_stream(
+                    d.live_stream, _sim.builder, should_continue)
+                _sim.set_live_ring(_live_ring)
+            if d.progress is not False and d.progress is not None:
+                _sim.set_progress(_progress_printer(d.progress, float(t_start),
+                                                    float(t_end)))
             if should_continue is not None:
                 _sim.set_cancel(should_continue)
             if resume_from is not None:
@@ -4391,6 +4399,12 @@ def _run_trbdf2(plan):
             _stats = _sim.trbdf2_stats
             builder = _sim.builder  # the pool the run stamped state into
         else:
+            for _kw in ("live_stream", "progress"):   # streamed by the kernel object only
+                if getattr(d, _kw) not in (None, False):
+                    raise _unsupported("trbdf2", _kw,
+                        f"simulate(engine='trbdf2', {_kw}=...): this run does not go "
+                        "through the kernel Simulation object (a sweep replay or a "
+                        "circuit it cannot compile), which streams the stored rows")
             if (_tro.store_every or 1) > 1:   # decimated in the kernel object's run only
                 raise _unsupported("trbdf2", "store_every",
                     "simulate(engine='trbdf2', store_every>1): this run does not go "
@@ -4466,6 +4480,76 @@ def _run_trbdf2(plan):
     return _planning.new(_planning.RunOutcome, (
         res, builder, switch_fn, b_extra_fn, d.step_observer, should_continue,
         _stats, None, None))
+
+
+def _attach_live_stream(live_stream, builder, should_continue):
+    """Attach simulate(live_stream=) to the run's state layout. Returns the
+    native ring and the cancellation hook (the stream's pause / stop unless
+    the caller passed one)."""
+    state_size = builder.pool.state_size(builder.graph)
+    # ``builder.state_var_names()`` returns a labelled list of
+    # the same length as the kernel state vector — passes it
+    # along so live-scope GUIs (``pulsim.LiveScope`` /
+    # PulsimGUI) can resolve names → state indices without
+    # re-computing the layout themselves.
+    names = None
+    try:
+        names = list(builder.state_var_names())
+    except AttributeError:  # older binaries lack it
+        names = None
+    live_stream.attach(state_size, names=names)
+    live_ring = live_stream.native_ring
+    # Auto-wire pause/stop into ``should_continue`` so the GUI's
+    # pause button actually halts the kernel (instead of letting
+    # samples accumulate during a "display-only" pause). Only when
+    # the caller didn't pass their own should_continue — we don't
+    # want to override a user-supplied cancellation hook.
+    if should_continue is None \
+            and hasattr(live_stream, "should_continue"):
+        should_continue = live_stream.should_continue
+    return live_ring, should_continue
+
+
+def _progress_printer(progress, t_start, t_end):
+    """simulate(progress=): fn(t) printing the share of [t_start, t_end]
+    done. True: every 10 %; an int: every N %; "bar": an ASCII bar."""
+    bar_mode = isinstance(progress, str) and progress.lower() == "bar"
+    if bar_mode:
+        print_every_pct = 1
+    elif isinstance(progress, int) and progress is not True:
+        print_every_pct = max(1, min(100, progress))
+    else:
+        print_every_pct = 10
+    import sys as _sys
+    import time as _time
+    _start = _time.perf_counter()
+    _last_pct_printed = [0]   # the first line at print_every_pct, not one below it
+    _t_total = t_end - t_start
+
+    def _progress(t):
+        if _t_total <= 0:
+            return
+        pct = int(100.0 * (t - t_start) / _t_total)
+        # once per multiple of print_every_pct (it is called every step)
+        if pct >= _last_pct_printed[0] + print_every_pct:
+            _last_pct_printed[0] = pct - (pct % print_every_pct)
+            elapsed = _time.perf_counter() - _start
+            if bar_mode:
+                barw = 40
+                filled = int(barw * pct / 100)
+                bar = "\u2588" * filled + "\u2591" * (barw - filled)
+                _sys.stdout.write(
+                    f"\r  [{bar}] {pct:3d}% "
+                    f"  t={t*1e3:.2f} ms  ({elapsed:5.1f}s)"
+                )
+            else:
+                _sys.stdout.write(
+                    f"  progress: {pct:3d}%  "
+                    f"t={t*1e3:.2f} ms  "
+                    f"({elapsed:.1f}s)\n"
+                )
+            _sys.stdout.flush()
+    return _progress
 
 
 def _run_pwl(plan):
@@ -4572,55 +4656,13 @@ def _run_pwl(plan):
     #   progress="bar"              — full ASCII progress bar
     # If the user also supplied a step_observer, we wrap it.
     if progress is not False and progress is not None:
-        if progress is True:
-            print_every_pct = 10
-            bar_mode = False
-        elif isinstance(progress, int):
-            print_every_pct = max(1, min(100, progress))
-            bar_mode = False
-        elif isinstance(progress, str) and progress.lower() == "bar":
-            print_every_pct = 1
-            bar_mode = True
-        else:
-            print_every_pct = 10
-            bar_mode = False
-
-        import sys as _sys
-        import time as _time
-        _start = _time.perf_counter()
-        # Mutable state for closure.
-        _last_pct_printed = [-1]
-        _t_total = float(plan.t_end - t_start)
+        _progress_t = _progress_printer(progress, float(t_start), float(plan.t_end))
         _user_observer = step_observer
 
         def _progress_observer(t, x):
             if _user_observer is not None:
                 _user_observer(t, x)
-            if _t_total <= 0:
-                return
-            pct = int(100.0 * (t - t_start) / _t_total)
-            # Only print on multiples of print_every_pct, and only
-            # once per multiple (to handle the per-dt observer
-            # cadence).
-            if pct >= _last_pct_printed[0] + print_every_pct:
-                _last_pct_printed[0] = pct - (pct % print_every_pct)
-                elapsed = _time.perf_counter() - _start
-                if bar_mode:
-                    barw = 40
-                    filled = int(barw * pct / 100)
-                    bar = "█" * filled + "░" * (barw - filled)
-                    _sys.stdout.write(
-                        f"\r  [{bar}] {pct:3d}% "
-                        f"  t={t*1e3:.2f} ms  ({elapsed:5.1f}s)"
-                    )
-                    _sys.stdout.flush()
-                else:
-                    _sys.stdout.write(
-                        f"  progress: {pct:3d}%  "
-                        f"t={t*1e3:.2f} ms  "
-                        f"({elapsed:.1f}s)\n"
-                    )
-                    _sys.stdout.flush()
+            _progress_t(t)
 
         step_observer = _progress_observer
 
@@ -4632,27 +4674,8 @@ def _run_pwl(plan):
     # that polls ``stream.get_new_samples()``.
     live_ring = None
     if live_stream is not None:
-        state_size = builder.pool.state_size(builder.graph)
-        # ``builder.state_var_names()`` returns a labelled list of
-        # the same length as the kernel state vector — passes it
-        # along so live-scope GUIs (``pulsim.LiveScope`` /
-        # PulsimGUI) can resolve names → state indices without
-        # re-computing the layout themselves.
-        names = None
-        try:
-            names = list(builder.state_var_names())
-        except AttributeError:  # older binaries lack it
-            names = None
-        live_stream.attach(state_size, names=names)
-        live_ring = live_stream.native_ring
-        # Auto-wire pause/stop into ``should_continue`` so the GUI's
-        # pause button actually halts the kernel (instead of letting
-        # samples accumulate during a "display-only" pause). Only when
-        # the caller didn't pass their own should_continue — we don't
-        # want to override a user-supplied cancellation hook.
-        if should_continue is None \
-                and hasattr(live_stream, "should_continue"):
-            should_continue = live_stream.should_continue
+        live_ring, should_continue = _attach_live_stream(
+            live_stream, builder, should_continue)
 
     # Fast-path: if step_observer carries an attached `_cxx_chain`
     # attribute (set by `MixedDomainBlockChain.make_step_observer`),
@@ -5390,6 +5413,11 @@ def _trbdf2_blockers(builder, *, dt, step_observer, closed_loops,
             "live_stream": live_stream, "mmc_arms": mmc_arms,
             "on_cache": on_cache}):
         why.append(_blk(n, _ro.why(n)))
+    # each alone is served; the pair is not (Simulation::set_live_ring)
+    if live_stream is not None and (store_every or 1) > 1:
+        why.append(_blk("live_stream",
+            "store_every>1 with live_stream: the variable-step engine picks "
+            "the decimated rows after the run, so it cannot stream them live"))
     # A routing preference, not a capability: trbdf2 lands a C block's
     # ticks when asked by name (task 9.3), 'auto' keeps them on pwl.
     if _c_blocks_of(builder):
@@ -5401,7 +5429,7 @@ def _trbdf2_blockers(builder, *, dt, step_observer, closed_loops,
             and getattr(step_observer, "period", None) is None \
             and not getattr(step_observer, "_rate_ticks", None):
         why.append(_blk("step_observer",
-            "a step_observer with no cadence (pass "
+            "a step_observer with no cadence: no grid to ride (pass "
             "controller_period=<T_ctrl>, or use a ClosedLoop, "
             "which carries its own)"))
     if closed_loops and any(

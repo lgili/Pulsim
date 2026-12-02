@@ -1056,3 +1056,59 @@ after conftest) `test_ac_linearize.py` fails 1 of 25 (a
 `RetiredDeviceError` despite `allow_non_passive=True`; not diagnosed).
 So the count of tests that really take a plain mean of a variable-step
 trace is not known yet; the filter stays out of `pyproject.toml`.
+
+## 32. `GridWarning` is an error in the suite; the 121 failures were one double import (9.2, 4.4; 2026-12-01, grid-warning line)
+Entry 31 is corrected: the ini form does NOT resolve the class after
+conftest. pytest 8.4 wraps `pytest_load_initial_conftests` in
+`catch_warnings_for_item`, whose `apply_warning_filters` imports the
+category's module for the ini and the `-W` spelling alike, so `pulsim` is
+imported from `python/` before `python/tests/conftest.py` runs. The conftest
+then saw a module outside `build/python/pulsim` (a symlink to the same
+source), cleared `sys.modules` and imported a second copy, which wrapped the
+shared native `CircuitBuilder` methods a second time: the outer
+`add_nonlinear_diode` wrapper drops `allow_non_passive`, hence the
+`RetiredDeviceError`s, and the outer `_circuit_ir` wrapper the `TypeError`s.
+A full run with the ini form on the old conftest: 121 failed, none of them a
+`GridWarning`. Fix: the conftest compares real paths, so a pulsim that is
+already the build tree's source is kept (`-W` then works too:
+`test_ac_linearize.py` 25 passed; it failed 1 before).
+
+With that fix the full suite under the filter: 8174 passed, 0 failed. No
+test and no library path takes a plain `.mean()` / `.std()` / `np.mean` /
+`np.std` of a non-uniform `Signal`; nothing was converted and no asserted
+number moved. The library sites that do take plain means were read: each is
+on a uniform grid (a fixed `dt`, or resampled first: `ac_analysis`,
+`plot.scope_fft`, the B-H spectrum in `losses`), a one-sample fallback after
+the time-weighted branch (`losses`, `_result_views.fraction`), or on plain
+state arrays. The live `Scope` readouts (`scope.py`: cursor mean / RMS,
+ripple mean / RMS, duty as a fraction of samples) are sample statistics of
+whatever grid is streamed into the ring buffer: a defect candidate on a
+variable-step stream, not a `Signal` path, left for its own change.
+
+The filter is an autouse fixture in `python/tests/conftest.py`
+(`_grid_warning_is_an_error`), not ini `filterwarnings` (the reviewer
+refuted the ini form): an ini category is imported before the conftest sets
+the path, so a checkout run without `PYTHONPATH` stopped at startup on the
+stale site-packages pulsim (no `pulsim._signal`) instead of reaching the
+conftest's own redirect / stale-install check; and `filterwarnings` marks
+are applied after the ini filters, so `ignore::UserWarning` on two tests
+(`GridWarning` is a `UserWarning`) would have hidden a plain mean there.
+The fixture runs after the marks (a planted `np.mean` under that mark
+fails) and imports nothing early. Tests that silence warnings with
+`warnings.catch_warnings()` + `simplefilter("ignore")` inside their body
+still hide it: the reviewer's AST scan found no mean / std inside such a
+block (helpers they call are not covered by that scan).
+`test_signal.py::test_the_suite_runs_with_grid_warning_as_an_error` fails
+without the fixture (checked). Full suite with the fixture: 8175 passed, 0 failed; `-m reference` 415
+passed. The example scripts that take means were
+run under the same filter (CI runs them in subprocesses, outside pytest's
+filters): see 4.4.
+
+## 33. Two task texts narrowed (the owner, 2026-12-01)
+- 6.2: the per-step `∫i dt = C·Δv` to 1e-12 holds by method only on pwl (trapezoid: 1.9e-19 of a
+  1.2e-6 C·Δv on a stored result); on TR-BDF2 the BDF2 stage is not the trapezoid (6.5e-10 of
+  1.2e-5), so the per-step clause is limited to pwl. The task stays open for that check.
+- 7.2: the `bdf1.hpp` push sites are dropped from the task: bdf1 is being retired
+  (`refactor-unified-transient-stepper` 10.x replaces it with the stepper's backward Euler; on the
+  release branch it refuses branch-form devices by name, `update-number-changing-release` 1.7), so a feed there would be
+  deleted with it. The rest of 7.2 stays open.

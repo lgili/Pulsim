@@ -353,7 +353,14 @@ eligible is refused with `UnsupportedError(engine, feature, device,
 kind)` naming the failed rule in `feature` (`'device'`, `'source'`,
 `'extraction'`, `'cost'`) and the offending device and its kind where
 there is one (`device = ''`, `kind = ''` for `'cost'` and for a source
-function), unless `allow_implicit_segments=True`.
+function), unless `allow_implicit_segments=True`. `'cost'` is raised for a mode
+with no exact kernel at all (tier 3). A mode that rule 3 of D13 would hand
+over for cost alone keeps the dense kernel when implicit segments are not
+allowed, and its route says so (`result.exact['routes']` reason `'cost
+(dense kept: implicit segments not allowed)'`): it is still stepped
+exactly, so a refusal there would refuse a run the engine computes exactly
+(decided 2026-11-30, exact-queue line; test
+`test_exact_action_route.py::test_a_cost_hand_over_keeps_the_dense_kernel_unless_implicit_is_allowed`).
 This supersedes Applicability rule 3 (`n_state ≤ 64`) and task 12.2's
 placeholder: size is a cost question, answered by D13. The spec
 requirement "Applicability Limit" keeps its form (a limit, a route
@@ -414,7 +421,9 @@ factor 4):
 2. Else, if `m ≤ m_max` (`m_max = 200` matvecs, an estimate to be
    measured), use the action.
 3. Else hand over to the implicit strategy for this mode, with reason
-   `'cost'`.
+   `'cost'` — when implicit segments are allowed; otherwise the mode keeps
+   the dense kernel with the reason `'cost (dense kept: implicit segments
+   not allowed)'` (D11).
 
 Measured basis (`probes/expm_action_ladder.out`, flop model; wall time
 in the probe is dominated by scipy's per-call overhead of about 300 µs

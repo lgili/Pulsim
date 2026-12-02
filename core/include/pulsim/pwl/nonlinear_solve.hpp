@@ -228,6 +228,94 @@ struct NewtonRoundoffBudgetExceeded : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+/// A plain-Newton failure as data (refactor-unified-transient-stepper 6.3,
+/// DECISIONS 41): what the thrown message names, with no string built.
+/// A caller that passes one to the solver gets the failure here instead
+/// of a throw; `message()` formats the text the throw carries, byte for
+/// byte, only when a run really ends in it. The LM and structural-
+/// singularity failures still throw (their solves allocate anyway).
+struct NewtonFailure {
+    enum class Kind : std::uint8_t { None, NonFiniteState, NonFiniteResidual, NotConverged };
+    Kind kind = Kind::None;
+    Size iter = 0;                   // the iteration, or the budget (NotConverged)
+    Index row_dx = kInvalidIndex;    // worst ||dx|| row
+    Index row_res = kInvalidIndex;   // worst residual row (the bad one: NonFiniteResidual)
+    Real dx = 0, res = 0, x_scale = 0, rhs_scale = 0, tol_dx = 0, tol_res = 0;
+    // the round-off acceptance's decline note (ro_note): 0 none, 1 short, 2 windows
+    int ro = 0;
+    Index ro_row = kInvalidIndex;
+    Real ro_omega = 0, ro_omega_max = 0, ro_b_new = 0, ro_m_new = 0, ro_b_old = 0, ro_m_old = 0;
+    bool ro_dx_capped = false, ro_stagnated = false, ro_growing = false;
+    int ro_n = 0, ro_kmin = 0, ro_kw = 0;
+
+    explicit operator bool() const { return kind != Kind::None; }
+
+    [[nodiscard]] std::string message(const topology::Graph& graph,
+                                      const DevicePool& pool) const {
+        constexpr Real eps = std::numeric_limits<Real>::epsilon();
+        switch (kind) {
+        case Kind::None: return {};
+        case Kind::NonFiniteState:
+            return std::format(
+                "solve_with_newton: non-finite state vector at iter {} — a "
+                "NaN/Inf propagated into the solution (check device "
+                "parameters and matrix conditioning)",
+                iter);
+        case Kind::NonFiniteResidual:
+            return std::format(
+                "solve_with_newton: non-finite residual at iter {}, "
+                "first at {} — the nonlinear refresh or b_extra "
+                "produced a NaN/Inf (check device parameters and "
+                "matrix conditioning)",
+                iter, row_equation_label(graph, pool, row_res));
+        case Kind::NotConverged: break;
+        }
+        std::string ro_note;
+        if (ro == 1) {
+            ro_note = std::format(
+                " Roundoff acceptance declined: row backward error {:.2g} eps "
+                "at {} (limit {:.2g} eps), ||dx|| {} 1e-6·|x_0|, {} "
+                "iterations: too few for two windows.",
+                ro_omega / eps, row_equation_label(graph, pool, ro_row),
+                ro_omega_max / eps, ro_dx_capped ? "within" : "above", ro_n);
+        } else if (ro == 2) {
+            ro_note = std::format(
+                " Roundoff acceptance declined: row backward error {:.2g} eps "
+                "at {} (limit {:.2g} eps), ||dx|| {} 1e-6·|x_0|, {} over "
+                "windows of {} to {} iterations (last {}: ||dx|| min {:.3e} "
+                "max {:.3e}; the {} before: min {:.3e} max {:.3e}).",
+                ro_omega / eps, row_equation_label(graph, pool, ro_row),
+                ro_omega_max / eps, ro_dx_capped ? "within" : "above",
+                ro_stagnated ? "stagnated"
+                             : (ro_growing ? "growing" : "still contracting"),
+                ro_kmin, ro_kw, ro_kw, ro_b_new, ro_m_new, ro_kw, ro_b_old,
+                ro_m_old);
+        }
+        return std::format(
+            "solve_with_newton: failed to converge after {} iterations "
+            "(||dx||_inf = {:.3e} worst at {}, ||residual||_inf = {:.3e} "
+            "worst at {}). Relative to this circuit's own scale that is "
+            "dx/|x| = {:.2e} (|x| up to {:.3g}) and res/|b| = {:.2e} "
+            "(|b| up to {:.3g}), against absolute tolerances of {:.1e} and "
+            "{:.1e}. Do not loosen tol_newton_dx / tol_newton_res to get "
+            "past this, even if the relative figures look converged: the "
+            "absolute step test is what keeps Newton off a spurious root, "
+            "and loosening it has produced silently wrong operating points "
+            "(a flyback that aborted this way, re-run with loosened "
+            "tolerances, reported 3.5 V instead of 15.3 V). Instead, look "
+            "at the device named above, and cross-check on the other "
+            "transient engine (engine='pwl' with an explicit dt, if this "
+            "came from TR-BDF2 or 'auto').{}",
+            iter,
+            dx, row_label(graph, pool, row_dx),
+            res,
+            row_equation_label(graph, pool, row_res),
+            dx / x_scale, x_scale,
+            res / rhs_scale, rhs_scale,
+            tol_dx, tol_res, ro_note);
+    }
+};
+
 /// Newton-iterated solve on top of a cached PwlSegment, with an
 /// explicit `b_extra` vector. This overload composes with the
 /// trap-companion history contributions from Layer 4 V1: at
@@ -238,10 +326,13 @@ struct NewtonRoundoffBudgetExceeded : std::runtime_error {
 /// nothing), the loop exits after 1 iteration with a result
 /// identical to `cache.solve(mask, b_extra, x)`.
 ///
-/// Throws `std::runtime_error` on non-convergence.
+/// Throws `std::runtime_error` on non-convergence; with `fail` given, a
+/// non-convergence or a non-finite iterate is written there instead (no
+/// throw, no string) and `*fail` is reset on every other exit.
 ///
 /// In-place form (task 2.4): `x` is the initial iterate on entry and the
-/// solution on return; on a throw it holds the last iterate.
+/// solution on return; on a throw (or a `fail` report) it holds the last
+/// iterate.
 inline void solve_with_newton_in_place(
     const PwlSegment& seg,
     const NonlinearRefreshFn& refresh,
@@ -255,8 +346,15 @@ inline void solve_with_newton_in_place(
     bool enable_line_search = false,
     bool enable_lm = false,
     NewtonWorkspace* ws = nullptr,
-    NewtonRoundoffAcceptance* roundoff = nullptr) {
+    NewtonRoundoffAcceptance* roundoff = nullptr,
+    NewtonFailure* fail = nullptr) {
     const Size n = seg.state_size;
+    if (fail != nullptr) fail->kind = NewtonFailure::Kind::None;
+    // Hands a failure to the caller's `fail`, or throws its message.
+    const auto report = [&](const NewtonFailure& f) {
+        if (fail == nullptr) throw std::runtime_error(f.message(graph, pool));
+        *fail = f;
+    };
     const bool ro_on = roundoff != nullptr && roundoff->enabled;
     if (roundoff != nullptr) {
         roundoff->accepted = false;
@@ -362,11 +460,11 @@ inline void solve_with_newton_in_place(
         // the loop would silently burn to max_iters (or grow LM's λ to the
         // limit) and report a misleading error. Fail loudly and diagnosably.
         if (!x.allFinite()) {
-            throw std::runtime_error(std::format(
-                "solve_with_newton: non-finite state vector at iter {} — a "
-                "NaN/Inf propagated into the solution (check device "
-                "parameters and matrix conditioning)",
-                iter));
+            NewtonFailure f;
+            f.kind = NewtonFailure::Kind::NonFiniteState;
+            f.iter = iter;
+            report(f);
+            return;
         }
 
         ++w.iterations;
@@ -408,12 +506,12 @@ inline void solve_with_newton_in_place(
                  ++i) {
                 if (!std::isfinite(f_combined[i])) { bad = i; break; }
             }
-            throw std::runtime_error(std::format(
-                "solve_with_newton: non-finite residual at iter {}, "
-                "first at {} — the nonlinear refresh or b_extra "
-                "produced a NaN/Inf (check device parameters and "
-                "matrix conditioning)",
-                iter, row_equation_label(graph, pool, bad)));
+            NewtonFailure f;
+            f.kind = NewtonFailure::Kind::NonFiniteResidual;
+            f.iter = iter;
+            f.row_res = bad;
+            report(f);
+            return;
         }
 
         (void)nl_residual_norm;   // diagnostic only
@@ -738,7 +836,8 @@ inline void solve_with_newton_in_place(
     // error against the call's own scale). Nothing taken from the iterate
     // can make the test easier as the iterate diverges. The absolute
     // tol_dx stays the test everywhere else.
-    std::string ro_note;
+    NewtonFailure nf;   // the failure, its round-off note filled below
+    nf.kind = NewtonFailure::Kind::NotConverged;
     if (ro_on && ro_set && ro_scaled) {
         const Vector& ro_f = w.ro_f;
         // No improvement, judged over two WINDOWS of k steps (DECISIONS
@@ -939,28 +1038,20 @@ inline void solve_with_newton_in_place(
                                          roundoff->consecutive);
             return;
         }
-        ro_note = kw < 2
-            ? std::format(
-                " Roundoff acceptance declined: row backward error {:.2g} eps "
-                "at {} (limit {:.2g} eps), ||dx|| {} 1e-6·|x_0|, {} "
-                "iterations: too few for two windows.",
-                omega / std::numeric_limits<Real>::epsilon(),
-                row_equation_label(graph, pool, row),
-                roundoff->omega_max / std::numeric_limits<Real>::epsilon(),
-                dx_capped ? "within" : "above", ro_n)
-            : std::format(
-                " Roundoff acceptance declined: row backward error {:.2g} eps "
-                "at {} (limit {:.2g} eps), ||dx|| {} 1e-6·|x_0|, {} over "
-                "windows of {} to {} iterations (last {}: ||dx|| min {:.3e} "
-                "max {:.3e}; the {} before: min {:.3e} max {:.3e}).",
-                omega / std::numeric_limits<Real>::epsilon(),
-                row_equation_label(graph, pool, row),
-                roundoff->omega_max / std::numeric_limits<Real>::epsilon(),
-                dx_capped ? "within" : "above",
-                stagnated ? "stagnated"
-                          : (growing ? "growing" : "still contracting"),
-                std::min(kRoMinSplit, kw), kw, kw, b_new, m_new, kw, b_old,
-                m_old);
+        nf.ro = kw < 2 ? 1 : 2;
+        nf.ro_omega = omega;
+        nf.ro_row = row;
+        nf.ro_omega_max = roundoff->omega_max;
+        nf.ro_dx_capped = dx_capped;
+        nf.ro_n = ro_n;
+        nf.ro_stagnated = stagnated;
+        nf.ro_growing = growing;
+        nf.ro_kmin = std::min(kRoMinSplit, kw);
+        nf.ro_kw = kw;
+        nf.ro_b_new = b_new;
+        nf.ro_m_new = m_new;
+        nf.ro_b_old = b_old;
+        nf.ro_m_old = m_old;
     }
 
     // Report the norms RELATIVE to the circuit's own scale as well as
@@ -990,32 +1081,20 @@ inline void solve_with_newton_in_place(
         seg.b_constant.size() == 0 ? Real{0}
                                    : seg.b_constant.cwiseAbs().maxCoeff(),
         b_extra.size() == 0 ? Real{0} : b_extra.cwiseAbs().maxCoeff()});
-    throw std::runtime_error(std::format(
-        "solve_with_newton: failed to converge after {} iterations "
-        "(||dx||_inf = {:.3e} worst at {}, ||residual||_inf = {:.3e} "
-        "worst at {}). Relative to this circuit's own scale that is "
-        "dx/|x| = {:.2e} (|x| up to {:.3g}) and res/|b| = {:.2e} "
-        "(|b| up to {:.3g}), against absolute tolerances of {:.1e} and "
-        "{:.1e}. Do not loosen tol_newton_dx / tol_newton_res to get "
-        "past this, even if the relative figures look converged: the "
-        "absolute step test is what keeps Newton off a spurious root, "
-        "and loosening it has produced silently wrong operating points "
-        "(a flyback that aborted this way, re-run with loosened "
-        "tolerances, reported 3.5 V instead of 15.3 V). Instead, look "
-        "at the device named above, and cross-check on the other "
-        "transient engine (engine='pwl' with an explicit dt, if this "
-        "came from TR-BDF2 or 'auto').{}",
-        max_iters,
-        last_dx_norm, row_label(graph, pool, worst_dx_row),
-        last_res_norm,
-        row_equation_label(graph, pool, worst_res_row),
-        last_dx_norm / x_scale, x_scale,
-        last_res_norm / rhs_scale, rhs_scale,
-        tol_dx, tol_res, ro_note));
+    nf.iter = max_iters;
+    nf.dx = last_dx_norm;
+    nf.row_dx = worst_dx_row;
+    nf.res = last_res_norm;
+    nf.row_res = worst_res_row;
+    nf.x_scale = x_scale;
+    nf.rhs_scale = rhs_scale;
+    nf.tol_dx = tol_dx;
+    nf.tol_res = tol_res;
+    report(nf);
 }
 
 /// By-value form of `solve_with_newton_in_place`: `x_init` is left
-/// untouched when the solve throws.
+/// untouched when the solve throws (or reports to `fail`).
 [[nodiscard]] inline Vector solve_with_newton_b_extra(
     const PwlSegment& seg,
     const NonlinearRefreshFn& refresh,
@@ -1029,11 +1108,12 @@ inline void solve_with_newton_in_place(
     bool enable_line_search = false,
     bool enable_lm = false,
     NewtonWorkspace* ws = nullptr,
-    NewtonRoundoffAcceptance* roundoff = nullptr) {
+    NewtonRoundoffAcceptance* roundoff = nullptr,
+    NewtonFailure* fail = nullptr) {
     Vector x = x_init;
     solve_with_newton_in_place(seg, refresh, graph, pool, x, b_extra,
                                max_iters, tol_dx, tol_res,
-                               enable_line_search, enable_lm, ws, roundoff);
+                               enable_line_search, enable_lm, ws, roundoff, fail);
     return x;
 }
 

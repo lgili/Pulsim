@@ -12,7 +12,7 @@ cryptic pybind11 dispatch error.
 
 The submodule also exposes :class:`CircuitBuilderAdapter` for
 advanced users who want the same `(A, b)` extraction logic the
-dispatcher uses internally (Bridge.10 path) — most users should
+dispatcher uses for its start-mask check (it no longer runs it) — most users should
 prefer :func:`pulsim.simulate` instead.
 
 **Removed in v1.6.3:** the pure-Python schedulers (``PEDSimulator``,

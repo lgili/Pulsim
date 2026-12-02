@@ -363,15 +363,21 @@ def _exempt_edge_layer(result, times, v, closed, V_f, V_on, exempt, nodes) -> No
             j += 1
 
 
-def _on_landings_in_envelope(tr, on_land, rest, states, times) -> np.ndarray:
+def _on_landings_in_envelope(tr, on_land, rest, states, times,
+                             ohmic: bool = False) -> np.ndarray:
     """The ON landings (``on_land``) whose |current| is at most the largest
     on any other solved sample (``rest``). The kernel's law is read at those
     rows plus the ON sample of the largest v_D first, and at every row only
     when that one does not bound them (the law of a row depends on that row
     alone, so a subset reads the same values): the same verdicts as
-    ``|i| <= max(|i[rest]|)`` (a NaN anywhere takes the full read)."""
+    ``|i| <= max(|i[rest]|)`` (a NaN anywhere takes the full read).
+
+    ``ohmic``: a branch-form diode with a finite ``R_on``, whose law reads its
+    SOLVED branch current, not ``v_D``: a stored ``v_D`` that current does not
+    explain (``g_on·|v_D − V_f|`` above it) would pass unseen, so ``|i|`` is
+    the larger of the two on its ON rows."""
     rows = np.flatnonzero(on_land)
-    if (rows.size and tr._law is not None and tr.i_law is None
+    if (rows.size and not ohmic and tr._law is not None and tr.i_law is None
             and math.isfinite(tr.g_on) and math.isfinite(tr.g_off)
             and np.isfinite(states).all()):
         k = int(np.where(rest & tr.closed, tr.v, -np.inf).argmax())
@@ -382,6 +388,10 @@ def _on_landings_in_envelope(tr, on_land, rest, states, times) -> np.ndarray:
             if i[-1] >= i[:-1].max():
                 return on_land
     i_abs = np.abs(tr.current)
+    if ohmic:
+        # ON rows only: an OFF row's v_D is its blocking voltage, not a current
+        i_abs = np.where(tr.closed, np.fmax(
+            i_abs, tr.g_on * np.abs(np.asarray(tr.v, dtype=float) - tr.V_f)), i_abs)
     i_env = float(i_abs[rest].max()) if rest.any() else 0.0
     return on_land & (i_abs <= i_env)
 
@@ -503,8 +513,12 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
             # reverse-biased (on_rev below): the envelope is read there alone.
             exempt = unsolved | (landing & ~closed & (v <= v_env))
             need = landing & closed & (v - V_f < -1e-3)
-            if need.any():
-                exempt |= _on_landings_in_envelope(tr, need, rest, states, times)
+            # an ideal branch-form diode (R_on = 0) sits AT V_f when ON: a reverse-biased
+            # ON row is no landing artefact, whatever its solved current reads
+            if need.any() and not (prm.get("branch_form") and not math.isfinite(g_on)):
+                exempt |= _on_landings_in_envelope(
+                    tr, need, rest, states, times,
+                    bool(prm.get("branch_form")) and math.isfinite(g_on))
             _exempt_edge_layer(result, times, v, closed, V_f, V_on, exempt,
                                (int(f), int(to)))
             # A gated device (IGBT, GTO, thyristor) blocks forward

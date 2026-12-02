@@ -19,20 +19,19 @@ Short version:
 - Loss and thermal summaries average the WHOLE run, start-up too (3.4).
 - `run_mna_sweep(freqs=)` linearises at the DC point (switches at `mask=`).
 - Check every result physically (6) before reporting it.
-- A Pulsim exception is a refusal with a reason. Read it; do not catch
-  it, and do not loosen `tol_newton_dx` / `tol_newton_res` to get past it.
+- A Pulsim exception is a refusal with a reason: read it (traps 5, 12).
 
 ## 1. Ask the installed package first
 
-- `python -m pulsim.guide` (this text) and `python -m pulsim.guide --path`.
+- `python -m pulsim.guide [--path]`: this text (its file).
 - Native classes are pybind11 builtins (`inspect.signature` fails): read
   `__doc__` or the stubs (`pulsim/_pulsim.pyi`).
 - `p.catalog()` lists every builder method and helper by category;
   `p.example("buck")` prints a runnable snippet (`"rc"`, `"boost"`,
   `"yaml"`, `"bode"`, ...).
-- `res.v(name)` / `res.i(name)` with a misspelled name raise
-  `p.NameNotFoundError` with close matches. A missing `pulsim` attribute
-  raises `AttributeError` with a 1.x migration hint.
+- A misspelled `res.v` / `res.i` name raises `p.NameNotFoundError`
+  (close matches); a missing `pulsim` attribute, `AttributeError` with a
+  1.x migration hint.
 
 ```python
 import pulsim as p
@@ -48,9 +47,8 @@ That union is pybind11's `float`, as in the stub.
 
 ## 2. Mental model
 
-- **Netlist by name.** Nodes are strings; `"gnd"`, `"GND"` and `"0"` are
-  ground. Each `b.add_*` adds a branch; its first argument is the name
-  `res.i(name)` takes.
+- **Netlist by name.** Nodes are strings (`"gnd"`, `"GND"`, `"0"` are
+  ground). Each `b.add_*` adds a branch named by its first argument.
 - **Piecewise-linear switching.** `add_switch`, `add_mosfet`, `add_igbt`
   and `add_diode` are two-state branches: conductance `g_on` (or
   `1/R_on`) on, `g_off` off; `add_diode(V_f=)` adds a series drop
@@ -68,10 +66,10 @@ That union is pybind11's `float`, as in the stub.
 
 | engine | step | use it for |
 |---|---|---|
-| `'auto'` (default) | routes: `dt` given -> `pwl`; no `dt` -> TR-BDF2 when the circuit qualifies | most runs |
+| `'auto'` (default) | `dt` -> `pwl`; else TR-BDF2 if the circuit qualifies | most runs |
 | `'pwl'` | fixed `dt` (required), trapezoidal, cached factorisation per switch state | PWM converters, bit-exact reruns |
 | `'trbdf2'` | variable, error-controlled; `dt` is a ceiling | accuracy on smooth or diode-commutated circuits |
-| `'exact'` (alias `'dsed'`) | variable, event-driven; refuses Newton devices and floating subnets (tie a star neutral, 1 MOhm) | cross-checks of PWL circuits |
+| `'exact'` (alias `'dsed'`) | event-driven, only when asked (`auto` never picks it); refuses Newton devices, a `b_extra_fn` (unless `allow_implicit_segments=True`), floating subnets (tie a star neutral, 1 MOhm) | cross-checks of PWL circuits |
 
 - `res.engine_used` says which engine ran; `res.engine_route_reason`
   says why `auto` routed to `pwl`.
@@ -156,7 +154,8 @@ on-steps per period: [50]
 ```
 
 For a half bridge, `p.make_dead_time_pwm_pair_fn` drives the high- and
-low-side bits with a dead time; for a three-phase bridge see 3.7.
+low-side bits with a dead time; three-phase: 3.7; a duty a controller
+writes: `p.make_carrier_pwm_fn(T, duty, i, n)`, `duty = p.DutyRegister(d)`.
 Helpers name their edges (`pwm.next_edge_after(t)`); variable-step
 engines land on them. A plain callable has none: `trbdf2` samples it
 (trap 13); `dsed` bisects only changes seen at its `dt_max / 10` polls
@@ -165,8 +164,8 @@ order: keep it a pure function of `t`.
 
 ### 3.3 Bridge rectifier from `pulsim.topology`
 
-Topology helpers are module-level functions that take the builder first
-and keyword-only node names. The diodes are named `<name>__D1` ...
+Topology helpers are functions taking the builder first, then
+keyword-only node names. The diodes are named `<name>__D1` ...
 `<name>__D4`. Ground one DC rail (trap 8).
 
 ```python
@@ -458,7 +457,7 @@ Measured on this version; the last column is the fix.
 | # | Wrong assumption | What actually happens | Do this instead |
 |---|---|---|---|
 | 1 | `V_th` of `add_diode` / `add_bridge_rectifier` is a forward drop | It is the turn-on threshold. On-state is `V_f + I/g_on`: 10 A into `g_on = 20 S` gives 0.500 V for `V_th = 0` and `0.7` alike, 1.200 V with `V_f = 0.7`. `add_three_phase_vsi(V_f=)` and the MOSFET/IGBT diode `V_F` ARE drops | Pass `V_f` (losses include `V_f*I`), or `b.add_shockley_diode`. Never also a `conduction_specs` `V_f0` |
-| 2 | `v.mean()` over a result is the average | The default grid is variable-step, clustered at events. Rectifier of 6.2: `.mean()` 4.607 V vs 6.330 V (-27 %) | `p.steady_state_stats`, `p.time_average`, `p.time_rms`, `np.trapezoid(y, t) / (t[-1] - t[0])`; exact engine (10 us chords): `p.Recorder(windows=)` |
+| 2 | `v.mean()` over a result is the average | The default grid is variable-step, clustered at events. Rectifier of 6.2: `.mean()` 4.607 V vs 6.330 V (-27 %) | `v.avg()` / `v.rms()` (`res.v` is a `Signal` there; `.mean()` warns `GridWarning`), `p.time_average`; exact engine: `p.Recorder(windows=)` |
 | 3 | `p.SwitchStateMask(1)` sets bit 0 | It is a mask of SIZE 1, all OFF | `m = p.SwitchStateMask(b.graph.num_switches); m.set(i, True)` |
 | 4 | MOSFET k is switch bit k | `add_mosfet` adds `<name>_body`, so bits interleave with diodes (below) | `b.switch_index_of(name)` |
 | 5 | Loosening `tol_newton_dx` / `tol_newton_res` fixes a Newton abort | Both are absolute on purpose. Snubbed flyback, `tol_newton_dx=1e-5, tol_newton_res=1e-4`: `auto` 3.53 V, fixed engine 15.31 V, silently | Keep the defaults; read the abort; run `engine='pwl'` with `dt`; fix gate edges, body diodes, initial state |
@@ -574,7 +573,7 @@ for r in (fixed, var):
     t = np.asarray(r.times)
     v = r.v("o")
     print(f"{r.engine_used:6s} time-weighted {p.time_average(t, v, t_from=2e-3):.3f} V, "
-          f"sample mean {v[t >= 2e-3].mean():.3f} V")
+          f"sample mean {np.asarray(v)[t >= 2e-3].mean():.3f} V")
 ```
 
 ```text

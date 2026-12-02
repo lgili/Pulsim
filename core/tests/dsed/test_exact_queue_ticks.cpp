@@ -144,7 +144,7 @@ bool same_bytes(const std::vector<Real>& a, const std::vector<Real>& b) {
         && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(Real)) == 0);
 }
 
-bool same_states(const std::vector<Vector>& a, const std::vector<Vector>& b) {
+bool same_states(const solver::StateTrajectory& a, const solver::StateTrajectory& b) {
     if (a.size() != b.size()) return false;
     for (std::size_t i = 0; i < a.size(); ++i) {
         if (a[i].size() != b[i].size()

@@ -102,3 +102,33 @@ def test_landed_rows_equal_a_run_with_gate_edges_there():
             assert v[i[0]] == r[0]
         else:
             assert v[i[0]] == pytest.approx(r[k], rel=1e-6)
+
+
+@pytest.mark.parametrize("engine,land", [("trbdf2", True), ("trbdf2", False),
+                                         ("pwl", False)])
+def test_period_is_keep_times_at_kT(engine, land):
+    # Recorder(times=Period(T)) = keep='times' with the times k*T written
+    # out, bit for bit: the run (its steps, landed or not) and the rows
+    T = 1e-4
+    kw = dict(dt=1e-6) if engine == "pwl" else {}
+    ts = tuple(k * T for k in range(0, 21))          # 0 .. T_END inclusive
+    per = p.simulate(_rc(), T_END, engine=engine, **kw,
+                     recorders=[_rec(land, p.Period(T))])
+    lst = p.simulate(_rc(), T_END, engine=engine, **kw, recorders=[_rec(land, ts)])
+    a, b = per.recorded["s"], lst.recorded["s"]
+    assert a.times.tobytes() == np.asarray(ts).tobytes()
+    assert a.times.tobytes() == b.times.tobytes()
+    assert a["v(out)"].tobytes() == b["v(out)"].tobytes()
+    assert (a.interpolated == b.interpolated).all()
+    assert np.asarray(per.times).tobytes() == np.asarray(lst.times).tobytes()
+    assert np.asarray(per.states).tobytes() == np.asarray(lst.states).tobytes()
+    if land:
+        assert not a.interpolated.any()
+
+
+def test_period_offset_and_window():
+    # offset + k*T inside [t_start, t_end] only (k may be negative)
+    got = p.Period(1e-4, offset=0.5e-4).instants(1e-4, 4e-4)
+    assert got == tuple(0.5e-4 + k * 1e-4 for k in (1, 2, 3))
+    with pytest.raises(ValueError, match="positive"):
+        p.Period(0.0).instants(0.0, 1.0)
