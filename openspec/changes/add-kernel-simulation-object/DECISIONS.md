@@ -711,3 +711,22 @@
       its keys). Routed: the 24 `warnings.warn` sites of `__init__.py`
       (test: none left). Not routed: other modules' warnings
       (`_dsed_dispatch`, `_control_plan`, analysis modules).
+
+- **run_until's cursor on the fixed engine (fix/core-rule-mask-cycle-and-split-resume).** A
+  closed PI buck (T = 1e-5, dt = 5e-7, 20 T) stopped at `run_until(7 * T)` and continued ended at
+  3.510740 V against 3.511247 V (−5.068e-4 V) with the restart rule + split; 0 with the split
+  off or the rule off. Mechanism (measured): 7 * T = 7.000000000000001e-05 is one ulp above
+  the grid point 140·dt = 7e-05 where the run stops (`expected_step_count` floors with a 1e-9
+  pad); `final_snapshot.t` = 7e-05 but `t_cursor_` = 7 * T, so the next call's
+  `t_start != snapshot.t` and `run_transient` restarted the grid from 7 * T instead of
+  continuing it. The split then took the edge at the stop instant on the other side of an
+  ulp. Stops at the grid's own times (`times[k]`) were already exact for every k tried (1, 2,
+  60, 139-150, 399, closed and open loop); 3 * T (2 ulps off) read −2.69e-3 V. Not tied to the
+  D11 control-tick line: the open-loop PWM moves too (6.0e-14 V), and it is the cursor, not the
+  tick queue (not measured on the pre-D11 tree). The write-up's guess (an event at the
+  continuation's start taken on the grid instead of located) is the effect; the cause is the
+  grid restart. Fix: when the snapshot's `t` is within 1e-9·dt of the requested `t` (the
+  step count's own pad) and the run is not at `t_end`, the cursor takes the snapshot's `t`,
+  as `restore()` does. No saved-state change (the snapshot already held `t`, `grid_origin`,
+  `grid_step`); a pickled snapshot resumes through `restore()` as before.
+

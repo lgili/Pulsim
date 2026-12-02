@@ -544,7 +544,14 @@ public:
         }
         ran_ = true;  // only a completed call: a retry after a throw starts over
         snapshot_ = res.final_snapshot;
-        t_cursor_ = t;
+        // The fixed engine stops on its grid (the last point <= t, padded by 1e-9·dt): a t
+        // a rounding off that point (7·T vs 140·dt) continues from the point reached, as
+        // restore() does. From t itself the next call restarted the grid an ulp off and
+        // the event split took the edge at t on the other side (-5.07e-4 V).
+        t_cursor_ = plan_.engine == Engine::FixedTrap && snapshot_.valid && t < opts_.t_end &&
+                            std::abs(snapshot_.t - t) <= Real{1e-9} * snapshot_.grid_dt
+                        ? snapshot_.t
+                        : t;
         check_voltage_(res);   // on every row, before a decimation drops some
         // Decimate{n} on the accepted grid (add-probes-and-recorders 8.1)
         if (plan_.engine == Engine::TrBdf2 && opts_.store_every.value_or(1) > 1) {

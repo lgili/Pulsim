@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: `Simulation.run_until(t)` with `t` a rounding off the fixed-step grid
+
+On `engine='pwl'` a run stops on its grid (the last point at or below `t`, padded by 1e-9·dt),
+but `Simulation` recorded `t` itself as the next call's start: `run_until(7 * T)` with
+T = 1e-5 s and dt = 5e-7 s stops at 140·dt = 7e-05 s, one ulp below 7 * T, and the next call
+restarted the grid from 7 * T. With `discontinuity_restart=True` and the split, the gate edge
+at the stop instant was then taken on the other side: a closed PI buck ended 5.07e-4 V off the
+uninterrupted run at 20 T (−2.7e-3 V stopping at 3 * T; an open-loop PWM moved by 6e-14 V). A
+`t` within 1e-9·dt of the point reached now continues from that point, as `restore()` does,
+and the split run equals the uninterrupted one bit for bit. A `t` between grid points (more
+than 1e-9·dt off) behaves as before.
+
 ### Fixed: no mask-cycle warning for diodes sitting at exactly zero under the restart rule
 
 With `discontinuity_restart=True` on `engine='pwl'`, an idle diode rectifier at exactly 0 V
