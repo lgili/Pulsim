@@ -3,6 +3,9 @@
 # below 0.95 x frozen prints a re-freeze reminder. Wall time is never gated.
 # `refused` records an engine that refuses the circuit today.
 # Re-freeze with `benchmarks/tools/counters.py --freeze`; review the diff.
+# pwl event_builds / event_hits are 0 on main (2.x defaults): the restart rule's event
+# factor cache is used only with the rule on, a decided default of this release; the
+# values below are measured under it (re-checked 2026-12-02, equal or lower).
 counters:
   rc_charge:
     pwl:
@@ -344,6 +347,8 @@ counters:
       n_chatter_breaks: 0
       n_forced_accepts: 0
     dsed:
+      # main: 1500 / 199. The output rule (output_rtol=1e-5, a decided default) adds 97 event
+      # stops; with output_rtol=0 the run measures 1500 / 199 (2026-12-02).
       n_accept: 1597
       n_reject: 0
       n_events: 296

@@ -213,7 +213,8 @@ cases:
       ceiling: 9.83e-05
       measured: 4.916e-05
       # was known: disagree (trapezoidal ringing, tau_on = R_on*C = 1 ps << dt = 1 ns);
-      # agrees under the number-changing release defaults (restart rule + branch form)
+      # agrees under the number-changing release defaults (the restart rule; 1.13e-5 in the
+      # conductance form on 2026-12-02, the branch form being opt-in)
     trbdf2:
       ceiling: 2.5e-06
       measured: 2.224e-06

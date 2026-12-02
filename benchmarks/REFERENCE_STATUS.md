@@ -74,7 +74,6 @@ fails when its err_rms grows past 2x the frozen `known_err:`.
 | switching/isolated/full_bridge_dc.yaml | pwl | disagree (0.0815) | agree | 2.72e-05 | now agree: drop the freeze |
 | switching/isolated/full_bridge_dc.yaml | pwl+restart@legacy | disagree (0.0815) | agree | 2.72e-05 | now agree: drop the freeze |
 | switching/isolated/full_bridge_dc.yaml | pwl+split@legacy | disagree (0.0815) | agree | 2.72e-05 | now agree: drop the freeze |
-| switching/isolated/ll13_active_clamp_forward.yaml | pwl | disagree (0.335) | agree | 0.00207 | now agree: drop the freeze |
 | switching/multilevel/cascaded_h_bridge_5level.yaml | pwl | disagree (0.0269) | agree | 5.69e-05 | now agree: drop the freeze |
 | switching/multilevel/cascaded_h_bridge_5level.yaml | pwl+restart@legacy | disagree (0.0269) | agree | 5.69e-05 | now agree: drop the freeze |
 | switching/multilevel/cascaded_h_bridge_5level.yaml | pwl+split@legacy | disagree (0.0269) | agree | 5.69e-05 | now agree: drop the freeze |
@@ -87,7 +86,6 @@ fails when its err_rms grows past 2x the frozen `known_err:`.
 | switching/multilevel/t_type_3level_halfbridge.yaml | pwl | disagree (0.0738) | agree | 4.24e-05 | now agree: drop the freeze |
 | switching/multilevel/t_type_3level_halfbridge.yaml | pwl+restart@legacy | disagree (0.0738) | agree | 4.24e-05 | now agree: drop the freeze |
 | switching/multilevel/t_type_3level_halfbridge.yaml | pwl+split@legacy | disagree (0.0738) | agree | 4.24e-05 | now agree: drop the freeze |
-| thermal/electrothermal_resistor_self_heating.yaml | auto | disagree (0.00178) | agree | 0 | now agree: drop the freeze |
 
 ### Edge diagnostic of every cell that disagrees on the gate
 

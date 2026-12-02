@@ -50,7 +50,8 @@ DEFAULT_SUBSTEP_STATE_CORRECTION = True
 # device_path: 'interface' on pwl / trbdf2 (device_path='legacy' restores
 # the hand stamps; the exact engine stamps its own); output_rtol: the exact
 # engine's output-grid rule where the engine picks the samples (no dt /
-# store_every / recorders / sensitivities, not integrator='bdf2');
+# dt_out / store_every / sensitivities, not integrator='bdf2'; recorders do
+# not turn it off);
 # output_rtol=0 restores the 10 us default grid. mode_selection is NOT
 # flipped (owner decision 2026-12-02): None is the settle, 'auto' opt-in.
 DEFAULT_DEVICE_PATH = "interface"
