@@ -1580,7 +1580,7 @@ void init_module(py::module_& m) {
               &builder::CircuitBuilder::set_initial,
               py::arg("name"), py::arg("value"),
               "Record or override an initial condition for a named\n"
-              "capacitor (volts) or inductor (amps). Raises\n"
+              "capacitor (volts), inductor or voltage source (amps). Raises\n"
               "out_of_range if the name doesn't match a registered\n"
               "branch, ValueError for any other kind of device.")
         .def("set_alias",

@@ -29,7 +29,6 @@ circuit:
       R_r: 1.22825
       L_r: 0.09475
       L_m: 0.087392
-      pole_pairs: 2
     - type: resistor
       name: R_leak
       from: n
@@ -69,7 +68,6 @@ circuit:
       R_r: 1.0
       L_r: 0.1
       L_m: 0.5
-      pole_pairs: 2
 """
     with pytest.raises(Exception, match="unphysical leakage|L_m"):
         pulsim.load_yaml_string(bad_yaml)
@@ -89,7 +87,6 @@ circuit:
       R_r: 1.0
       L_r: 0.1
       L_m: 0.05
-      pole_pairs: 2
 """
     with pytest.raises(Exception, match="phase_nodes"):
         pulsim.load_yaml_string(bad_yaml)

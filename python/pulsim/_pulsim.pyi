@@ -2140,7 +2140,7 @@ class CircuitBuilder:
     def set_initial(self, name: str, value: float) -> None:
         """
         Record or override an initial condition for a named
-        capacitor (volts) or inductor (amps). Raises
+        capacitor (volts), inductor or voltage source (amps). Raises
         out_of_range if the name doesn't match a registered
         branch, ValueError for any other kind of device.
         """

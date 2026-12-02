@@ -1306,8 +1306,8 @@ inline void load_device(
         //   {name}_Rs_{a,b,c}    — per-phase stator resistance
         //   {name}_Lsig_{a,b,c}  — per-phase stator leakage inductor
         //   {name}_E_{a,b,c}     — per-phase back-EMF dummy V source
-        // J / B / T_load are accepted for documentation but NOT
-        // consumed at load time (they go to the chain helper).
+        // J / B / T_load / pole_pairs are not read here (an unknown-key
+        // warning names them): give them to the chain block.
         if (!dev["phase_nodes"] || !dev["phase_nodes"].IsSequence() ||
             dev["phase_nodes"].size() != 3) {
             throw std::runtime_error(std::format(
@@ -1711,12 +1711,21 @@ inline void load_device_expr(builder::CircuitBuilder& b, const YAML::Node& dev,
     load_device(b, d, idx);
     if (dev.IsMap() && dev["type"] && dev["type"].IsScalar()) {
         // Not fatal (as the other unknown keys): a user YAML may carry
-        // metadata keys. Only R_on of a branch-form diode / switch is read.
+        // metadata keys. Some keys are read only in one form of a type.
         const auto type = dev["type"].as<std::string>();
         auto keys = legacy_device_keys(type);
-        if ((type == "diode" || type == "switch") &&
-            string_or(dev, "form", "conductance") != "branch") {
-            std::erase(keys, std::string_view{"R_on"});
+        if (type == "diode" || type == "switch") {
+            if (string_or(dev, "form", "conductance") != "branch") {
+                std::erase(keys, std::string_view{"R_on"});
+            } else if (dev["R_on"]) {
+                std::erase(keys, std::string_view{"g_on"});   // R_on wins
+            }
+        }
+        if (type == "saturable_transformer" && dev["secondaries"] &&
+            dev["secondaries"].IsSequence()) {
+            for (const std::string_view k : {"s_from", "s_to", "N_s", "L_leak_s"}) {
+                std::erase(keys, k);
+            }
         }
         if (type == "induction_motor" && string_or(dev, "model", "observer") == "mna") {
             keys.clear();   // checked strictly with the induction_machine keys

@@ -271,7 +271,7 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
 ## On default options: probe-sized rows on the variable-step engine
 
 In a circuit with no branch-form device, `engine='trbdf2'` (and `auto`
-without `dt`) stores probe-sized rows: right after an edge the stored row is a step of
+without `dt` when nothing routes it to `pwl`) stores probe-sized rows: right after an edge the stored row is a step of
 1e-12 s or less, where an inductor's 2L/h row can be taken as a node's
 pivot and that node's KCL then holds only to about `eps·(2L/h)·|i_L|`:
 3.1e-5 A on a 1.3e-13 s row of a conductance-form diode bridge with a

@@ -137,6 +137,9 @@ def test_nested_simulation_in_a_file_names_the_path(tmp_path):
     ("circuit:\n" + _DEVICES +
      "    - {type: resistor, name: R2, from: b, to: gnd, R: 1.0, tol: 0.05}\n",
      "tol"),
+    # R_on is read by the branch form only
+    ("circuit:\n" + _DEVICES + "    - {type: diode, name: D2, anode: b, cathode: gnd, "
+     "g_on: 1.0e3, g_off: 1.0e-9, R_on: 0.01}\n", "R_on"),
 ])
 def test_unknown_top_level_or_circuit_key_warns(text, key):
     with pytest.warns(UserWarning, match=f"unknown .* key '{key}'"):
