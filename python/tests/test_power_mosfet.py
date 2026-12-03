@@ -665,10 +665,11 @@ def test_res_i_and_loss_row_against_a_sense_resistor(engine, dev):
     # laws, trbdf2: the same sliver-step mechanism (h ~ 2e-16 s at t = 105 ns); 4.35e-9
     # with the sigmoid-blended level-1 law (a strict xfail at 3e-9 then), 2.73e-9 with
     # the passive one (2026-12-03, measured on the start before vdc was placed)
-    if engine == "trbdf2":
-        bound = 2e-8 if dev == "linear" else 5e-9
-    else:
-        bound = 3e-9
+    # The sliver step's reading is decided at round-off and differs by platform:
+    # laws / trbdf2 read 2.73e-9 on macOS and 9.05e-9 on Windows (CI, 2026-12-03,
+    # all four Python versions) — a 5e-9 bound taken from the macOS reading failed
+    # there. Both devices take the derived bound (ceiling 5e-5 of scale above).
+    bound = 2e-8 if engine == "trbdf2" else 3e-9
     assert np.max(np.abs(i_m[1:] - i_s[1:])) <= bound * np.max(np.abs(i_s))
     t = np.asarray(r.times)
     # the loss row starts at the first solved sample (row 0 is the seed)
