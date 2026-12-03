@@ -189,15 +189,20 @@ def test_pwl_right_limits_at_source_jumps_with_no_mask_change():
     ev = res.events
     col = {n: k for k, n in enumerate(b.state_var_names())}
     # under the restart rule (the release default) each edge is taken at its own
-    # instant: the start edge at 0 (left limit = the zero initial state), 3, 10,
-    # 13, 20, 23 us; the edge at t_end = 30 us is outside the run (before the
-    # release: one dt = 0.1 us early, 2.9 .. 29.9 us, no row at 0)
+    # instant: the start edge at 0, 3, 10, 13, 20, 23 us; the edge at t_end =
+    # 30 us is outside the run (before the release: one dt = 0.1 us early,
+    # 2.9 .. 29.9 us, no row at 0). The start edge's left limit is row 0, the
+    # start solved at t_start (V(in) = the source's 10 V there, test_consistent_
+    # row_zero), so it shows no jump; it read the zero given vector before row 0
+    # was solved.
     edges = np.array([0, 3, 10, 13, 20, 23]) * 1e-6
     assert len(ev) == edges.size, ev
     assert np.all(np.abs(ev.t - edges) <= 1e-12), ev.t
     assert np.all(ev.resolution == "settled") and np.array_equal(ev.t_right, ev.t)
+    assert np.array_equal(ev.left_states[0], np.asarray(res.states)[0])
     vin_l, vin_r = ev.left_states[:, col["V(in)"]], ev.right_states[:, col["V(in)"]]
-    assert np.allclose(np.abs(vin_r - vin_l), 10.0, rtol=1e-9)
+    assert vin_l[0] == pytest.approx(10.0, rel=1e-9) and vin_r[0] == pytest.approx(10.0, rel=1e-9)
+    assert np.allclose(np.abs(vin_r - vin_l)[1:], 10.0, rtol=1e-9)
     for name in ("V(out)", "I(L1)"):
         lv, rv = ev.left_states[:, col[name]], ev.right_states[:, col[name]]
         assert np.all(np.abs(rv - lv) <= 1e-8 * np.max(np.abs(lv)) + 1e-15), name

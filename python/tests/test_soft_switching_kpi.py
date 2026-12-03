@@ -10,9 +10,13 @@ runner compares with (``benchmarks/baselines/<id>.csv.gz``) are the same
 truth on the netlist grid.
 
 Measured: the runner's ``kpi__*`` columns (``benchmark_runner.run_benchmarks``
-on ``benchmarks/manifests/soft_switching.yaml``: ``default`` = the plain
-fixed engine, ``variable`` = trbdf2) and the same KPI functions on the fixed
-engine with the restart rule and on the exact engine, read through
+on ``benchmarks/manifests/soft_switching.yaml``: ``default`` = the fixed
+engine at the release defaults (restart rule + event split), cell ``pwl``;
+``variable`` = trbdf2) and the same KPI functions on the fixed engine with the
+restart rule (``pwl_restart``; on this branch the split follows it, so it is
+the default's configuration), on the plain fixed engine (``pwl_plain``,
+restart rule off), on the release options read back from the CSV the runner
+writes (``pwl_release``) and on the exact engine, read through
 ``pulsim.with_event_limits`` (both limits of every event).
 
 Bounds:
@@ -40,10 +44,11 @@ Bounds:
   (its rtol; 1.6e-4 seen), pwl+restart 1e-2 (the ON window integrates
   g_on v^2 with v ~ 1 mV: 2 dv/v at the 5.4e-6 V second-order state error
   seen = 1e-2; 3.7e-3 seen); the
+  runner default (``pwl``) takes the same 1e-2 (2.5e-3 seen, PSFB S4); the
   plain fixed engine is held to the restart rule's 1e-2 (the buck meets it,
   3.1e-3; LLC and PSFB do not).
-The plain fixed engine (no restart rule) is trap 9: strict xfails with the
-numbers it gives.
+The plain fixed engine (``pwl_plain``, no restart rule) is trap 9: strict
+xfails with the numbers it gives.
 """
 from __future__ import annotations
 
@@ -90,7 +95,7 @@ ENGINES = {"pwl": "runner default", "trbdf2": "runner variable",
            "pwl_release": dict(engine="pwl", discontinuity_restart=True,
                                enable_substep_state_correction=True, control_tick="state",
                                device_path="interface")}
-V_TOL = {"dsed": 1e-9, "trbdf2": 1e-4, "pwl_restart": 1e-3, "pwl_release": 1e-3}
+V_TOL = {"dsed": 1e-9, "trbdf2": 1e-4, "pwl": 1e-3, "pwl_restart": 1e-3, "pwl_release": 1e-3}
 E_TOL = {"dsed": 3e-5, "trbdf2": 1e-3, "pwl_restart": 1e-2, "pwl_release": 1e-2, "pwl": 1e-2, "pwl_plain": 1e-2}
 TRAP9 = ("known: trap 9 -- the plain fixed engine books each commutation one step early and rings on "
          "the switch node; measured: {}")
@@ -183,16 +188,11 @@ def _measured(runner, case, engine):
     return t, tr, k
 
 
-# The runner default under the release (restart rule + event split). Its CSV carries the grid rows
-# only, no record collapse row, so the trapezoid holds each turn-on's pre-collapse row over the next
-# step (the engine itself, read with collapse rows as _engine_trace reads it: LLC S_hi -0.4 %, PSFB S3
-# -9.7 %, S1 -0.0 %: the restart cell's numbers). Measured on the runner's rows:
-_CSV = "known: the runner's CSV has no collapse rows (with_right_limits(collapse=True)); measured: {}"
-KNOWN_DEFAULT = {
-    "llc_half_bridge_zvs": (None, _CSV.format("S_hi energy 7.444e-11 J vs the truth's trapezoid 7.025e-11 J (+6.0 %)")),
-    "psfb_full_bridge_zvs": (None, _CSV.format("S3 energy 5.672e-11 J vs the truth's trapezoid 3.396e-11 J (+67 %)")),
-}
-
+# The runner default under the release (restart rule + event split), cell ``pwl``: its CSV
+# (br.write_trace_csv) now carries each record's collapse row, so the trapezoid no longer holds a
+# turn-on's pre-collapse row over the next step (before: LLC S_hi +6.0 %, PSFB S3 +67 % of the
+# truth's trapezoid, strict xfails here); measured -1.7e-4 / -1.6e-3 of the exact energy, the
+# restart cell's numbers (worst PSFB S4 -2.5e-3).
 
 # F-Z-9 closed (R15, e2d82ed5 rounding ties): the release default gives -7.329e-11 / -1.615e-10 V
 KNOWN_DSED: dict = {}
@@ -202,7 +202,6 @@ def _cells(which):
     for case in CASES:
         for eng in ENGINES:
             why = (KNOWN_PWL[case][which] if eng == "pwl_plain"
-                   else KNOWN_DEFAULT.get(case, (None, None))[which] if eng == "pwl"
                    else KNOWN_RESTART.get(case) if eng == "pwl_restart" and which == 1
                    else KNOWN_DSED.get(case) if eng == "dsed" and which == 0 else None)
             marks = [pytest.mark.xfail(strict=True, reason=why)] if why else []

@@ -66,7 +66,8 @@ def _run(kind: str, dt: float, rule: bool = True):
     b, t_end, node, c, diodes = CIRCUITS[kind](kind)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        r = p.simulate(b, t_end, dt=dt, **(REL if rule else {"engine": "pwl"}),
+        r = p.simulate(b, t_end, dt=dt,
+                       **(REL if rule else {"engine": "pwl", "discontinuity_restart": False}),
                        recorders=[p.Recorder("q", [f"i({d})" for d in diodes],
                                              keep="none", windows=[(0.0, t_end)])])
         s = p.device_loss_summary(b, r)

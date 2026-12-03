@@ -133,13 +133,17 @@ def test_window_leaves_the_start_up_out_exact():
 def test_window_average_of_the_stored_trace_is_the_summary(engine):
     """The same window read on the trace as the engine took it — the events
     located inside a step and each jump's right limit, which the result
-    stores beside the samples (F-6-2 is the raw samples missing them): the
-    time average of that trace is the summary's i_avg (measured 0.161026332649
-    on both for pwl)."""
-    from pulsim._result_views import with_inner_events, with_right_limits
+    stores beside the samples (F-6-2 is the raw samples missing them), and
+    where the restart rule (the release default) integrated a step from a
+    quadrature start (``result.quadrature_starts``) that start, as the
+    summary's time integrals take it: the time average of that trace is the
+    summary's i_avg (measured 0.161026332653 on both for pwl, 2.7e-14 apart;
+    over the right limits alone 4.3e-8 apart)."""
+    from pulsim._result_views import quadrature_limits_view, with_inner_events, with_right_limits
     b, res = _run_bridge(engine)
     win = _rows(b, res, conduction_specs=COND, t_from=0.08)["BR__D1"]
-    rr = with_right_limits(with_inner_events(res))
+    wi = with_inner_events(res)
+    rr = with_right_limits(quadrature_limits_view(wi, len(wi.times)) or wi)
     t, i = np.asarray(rr.times), np.asarray(rr.i("BR__D1"))
     assert win["i_avg"] == pytest.approx(p.time_average(t, i, t_from=0.08), rel=1e-9, abs=1e-12)
 

@@ -100,12 +100,22 @@ def test_held_entries_and_a_consistent_start_keep_their_bits(engine):
 
 
 def test_the_integration_still_starts_from_the_given_vector():
-    # pwl's first trapezoid step reads the stale v_L(0) = 0 of the given
-    # vector (the known first-order start): i1 = i0 / (1 + h·R/(2L)). Starting
-    # from the solved row (v_L = -5 V) would give i0·(1 - a)/(1 + a), 2.5e-3 A off.
-    _, r = _run(_rl, "pwl")
+    # Legacy subject (restart rule off, the 2.x default): pwl's first trapezoid
+    # step reads the stale v_L(0) = 0 of the given vector (the known
+    # first-order start): i1 = i0 / (1 + h·R/(2L)). Starting from the solved
+    # row (v_L = -5 V) would give i0·(1 - a)/(1 + a), 2.5e-4 A off.
+    _, r = _run(_rl, "pwl", discontinuity_restart=False)
     a = 1e-7 * 1.0 / (2 * 1e-3)
     assert abs(float(r.i("L")[1]) - 5.0 / (1 + a)) <= 1e-6 * 5.0
+    # The release default restarts at the start: the first step is an SDIRK(2,2)
+    # step from the given i0 (it reads no v_L history), i1 = i0·s with
+    # s = (1 + c(1/(1 + g) - 1))/(1 + g), g = γhR/L, c = (1 - γ)/γ (measured
+    # equal to the bit); the restart-less value above is 2.5e-4 A from it.
+    _, r = _run(_rl, "pwl")
+    gamma = 1.0 - 1.0 / np.sqrt(2.0)
+    g, c = gamma * 1e-7 * 1.0 / 1e-3, (1.0 - gamma) / gamma
+    s = (1.0 + c * (1.0 / (1.0 + g) - 1.0)) / (1.0 + g)
+    assert abs(float(r.i("L")[1]) - 5.0 * s) <= 1e-6 * 5.0
 
 
 @pytest.mark.parametrize("engine", ENGINES)

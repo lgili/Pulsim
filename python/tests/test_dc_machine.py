@@ -132,12 +132,14 @@ def test_power_is_conserved_through_the_coupling():
     # of pwl / trbdf2). The interval-average products are the trapezoidal
     # rule's own discrete energy identity; the release restart rule takes the
     # first three steps as SDIRK steps (not trapezoidal), and past them the
-    # identity holds to round-off.
+    # identity holds to round-off: measured 7.7e-15 from row 3 (1.06e-10 over
+    # the whole run, the three SDIRK steps; restart rule off: 8.7e-15 from
+    # row 1, 7.9e-8 over the whole run).
     assert r.v("a")[0] == pytest.approx(2.0, rel=1e-6)
-    assert r.n_restart_steps == 3
+    assert r.n_restart_steps == 3      # one restart (the start), three steps
     assert _energy_residual(r, B, T_load, first=3) <= 1e-11
-    # the start's steps included: it stays watched
-    assert _energy_residual(r, B, T_load) <= 1e-6
+    # the start's steps included: it stays watched (10x the measured 1.06e-10)
+    assert _energy_residual(r, B, T_load) <= 1e-9
     # TR-BDF2's BDF2 stage does not satisfy that identity exactly;
     # measured 5.5e-6 (the design asked 1e-6; see DECISIONS.md D8).
     var = p.simulate(b, t_end=T_END, engine="trbdf2")

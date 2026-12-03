@@ -55,8 +55,10 @@ def test_measures_equal_time_average_on_the_same_samples(eng):
     res = p.simulate(_rectifier(), t_end=40e-3, **RUNS[eng])
     a, b = 7.3e-3, 33.1e-3
     got = res.avg("v(dp,dn)", a, b)
-    from pulsim._result_views import with_right_limits
-    w = with_right_limits(res)
+    from pulsim._result_views import quadrature_limits_view, with_right_limits
+    # the measures integrate a restart step from its quadrature start where the
+    # rule stores one (pwl's default; over the right limits alone 9.1e-12 apart)
+    w = with_right_limits(quadrature_limits_view(res, len(res.times)) or res)
     t = np.asarray(w.times)
     v = np.asarray(w.v("dp")) - np.asarray(w.v("dn"))
     assert got == pytest.approx(p.time_average(t, v, a, b), rel=1e-12)
