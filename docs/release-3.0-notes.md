@@ -377,9 +377,12 @@ the new defaults is most likely to meet:
   node can hold only to about `eps·(2L/h)·|i_L|` (3.1e-5 A on a 1.3e-13 s row of
   a 20 mH, 2.5 A diode bridge). Branch-form runs (`form='branch'`, opt-in) are refined.
   <!-- src: docs/known-limitations.md, first bullet -->
-- **Restart rule, switching energy**: the PSFB reference's S3 switching energy
-  reads about −10 % of the exact truth.
-  <!-- src: docs/known-limitations.md "Restart rule, switching energy" -->
+- **Restart rule, the step after a C_oss collapse**: the reader rebuilds the
+  post-collapse row (the engine does not export it); where the next step has an
+  event the row is that step's end state. The PSFB reference's switching
+  energies meet the exact truth's trapezoid within 3.2e-3 at `dt` = 10 ns (S3
+  read about −10 % before the fix that is in this release).
+  <!-- src: docs/known-limitations.md "Restart rule, the step after a C_oss collapse"; re-measured 2026-12-03 on main: S3 −1.8e-3 at 10 ns, −4.4e-4 at 5 ns -->
 - **A fast relaxation on a piece too short for its mode**: the DCM buck at
   `dt = 2 ns` still stores 25.52 V (24 V input) after a turn-off.
   <!-- src: docs/known-limitations.md, "A located diode turn-off with the split", "Still open" -->
