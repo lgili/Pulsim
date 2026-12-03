@@ -101,6 +101,9 @@ struct StepRunView {
     /// by `start` for the readers of the run's first row (a recorder's
     /// first sample, the live ring); the integration starts from x0.
     const Vector* row0 = nullptr;
+    /// The mode `row0` is solved under when it is not the start's mask (a
+    /// diode re-decided for the row alone); nullptr: the start's mask.
+    const topology::SwitchStateMask* row0_mask = nullptr;
 };
 
 class StepHooks {

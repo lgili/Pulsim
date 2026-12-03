@@ -358,14 +358,19 @@ def test_power_mosfet_composite_drain_current(case, engine):
     scale = float(np.abs(i_ref).max())
     assert scale > 1.0, "the device must conduct (control)"
     i_m = np.asarray(r.i("M"), float)
-    np.testing.assert_allclose(i_m, i_ref, rtol=0, atol=1e-6 * scale)
+    # From row 1: a start row solved through static laws (the linear, R_d and
+    # Shockley-body cases, since 2026-12-03) carries the source's current into
+    # C_ds (i(Rs) = 20 / 5.001 A at row 0), while a capacitor's reading at row 0
+    # is its start companion (0 A at the zero start): KCL through a capacitor
+    # holds from row 1 there (docs/known-limitations.md, a capacitor's res.i).
+    np.testing.assert_allclose(i_m[1:], i_ref[1:], rtol=0, atol=1e-6 * scale)
     if case == "r_d":   # the sum of the parts is R_d's current too
         parts = (np.asarray(p._pulsim.static_device_readings(
             b.graph, b.pool, np.asarray(r.states, float), b.branch_index_of("M"))[0])
             + r.i("M.cds") - r.i("M.cgd"))
         # KCL at d' holds to the Newton residual of the row (measured 2.2e-8 of
         # the peak at one trbdf2 row, 7e-12 elsewhere): the sense tests' bound
-        np.testing.assert_allclose(parts, i_m, rtol=0, atol=1e-6 * scale)
+        np.testing.assert_allclose(parts[1:], i_m[1:], rtol=0, atol=1e-6 * scale)
     e = [d for d in p.device_loss_summary(b, r) if d["name"] == "M"]
     assert len(e) == 1 and r.power("M") == pytest.approx(e[0]["P_avg"], rel=1e-12)
     assert e[0]["P_avg"] > 0
