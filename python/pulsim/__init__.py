@@ -3419,8 +3419,9 @@ def _route(
             switch_fn=switch_fn, opt_values=_opt_values,
             undriven=_undriven_plan)
         # the tick sources trbdf2 registers (for_variable_step's count)
-        _tick_origins = _resume_tick_origins(resume_from, len(_plan.ticks) + len(
-            _plan.rate_ticks) + len(getattr(_plan.c_graph, "_rate_ticks", None) or []))
+        _tick_origins = [] if resume_from is None else _plan.resume_tick_origins(
+            resume_from, len(_plan.ticks) + len(_plan.rate_ticks)
+            + len(getattr(_plan.c_graph, "_rate_ticks", None) or []))
         if resume_from is not None and any(
                 _off_tick_grid(_g._cxx_chain, t_start, _tick_origins)
                 for _g in _plan.graphs):
@@ -4364,7 +4365,7 @@ def _run_dsed(plan):
                 ticks=[(f, p, o) for (f, p), o in zip(
                     _plan.ticks, _plan.tick_offsets or [0.0] * len(_plan.ticks))],
                 resume_from=i.resume_from,
-                tick_origins=_resume_tick_origins(i.resume_from, len(_plan.ticks)),
+                tick_origins=_plan.resume_tick_origins(i.resume_from),
                 tick_next_k=_resume_tick_next_k(i.resume_from, len(_plan.ticks)),
                 undriven=plan.undriven[0] if plan.undriven is not None else None,
                 mode_auto=_mode_auto,
@@ -4414,8 +4415,8 @@ def _run_trbdf2(plan):
                                                     float(t_end)))
             if should_continue is not None:
                 _sim.set_cancel(should_continue)
-            if resume_from is not None:
-                _sim.restore(resume_from, False)  # simulate()'s t_start wins
+            if resume_from is not None:   # simulate()'s t_start wins
+                _plan.restore_resume(_sim, resume_from)
             for (_f, _p), _o, _m in zip(
                     _plan.ticks,
                     _plan.tick_offsets or [0.0] * len(_plan.ticks),
@@ -4460,8 +4461,7 @@ def _run_trbdf2(plan):
                 observers=[_f for _f, _ in _plan.ticks],
                 observer_offsets=list(_plan.tick_offsets),
                 observer_monitors=_monitor_flags(_plan.ticks),
-                observer_origins=_resume_tick_origins(resume_from,
-                                                      len(_plan.ticks)),
+                observer_origins=_plan.resume_tick_origins(resume_from),
                 observer_next_k=_resume_tick_next_k(resume_from,
                                                     len(_plan.ticks)),
                 # None: the kernel stamps the Newton devices itself.

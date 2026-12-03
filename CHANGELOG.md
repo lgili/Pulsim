@@ -6,6 +6,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: a run resumed on the other engine ticks its controllers where the uninterrupted run does; an edge at `t_end` is booked by the run that starts at it
+
+- **`control_tick='state'`, pwl snapshot resumed on `trbdf2`.** A control-graph group's snapshot entry
+  is the fixed engine's queue origin, `t0 + offset + dt` (the call labelled `tau + dt` serves `tau`);
+  `trbdf2` scheduled the group there and added the offset again. Closed loop at T = 10 µs, user graph
+  at 4T, dt = T/20, split at 24T: the loop and the graph ticked at 24.05T, 25.05T, ... (dt late); with
+  a Rate offset of T the graph ticked 2.1T late; split off a tick (24.3T) the resume was refused by
+  name. The variable-step readers now take the group's grid origin from the graph, as the fixed engine
+  does (`ControlPlan.resume_tick_origins`): every tick at the uninterrupted `trbdf2` run's instant (to
+  0 s). The snapshot format is unchanged, so snapshots pickled before this change read the same way.
+- **trbdf2 then pwl.** A user graph (no `label_time`) that ran on `trbdf2` never inferred the fixed
+  step on the next pwl run and labelled its ticks dt late (28.05T for 28T): the step is now inferred
+  from two consecutive fixed-step calls (`BlockChain::observe_fixed_step`).
+- **A gate edge exactly at `t_end` on `trbdf2`.** Its kernel counter, `E_on` / `E_off` and junction
+  heat booked the edge in the run that lands it (C_oss buck to 0.4 ms: 20 turn-ons, `E_on` 2.0e-3 J,
+  while its `device_loss_summary` read 19), the fixed engine in the next run. Every run now reports
+  the edges of its half-open window `[t_start, t_end)`: 19 and 1.9e-3 J; the edge stays in the loss
+  state the snapshot carries, so a resume to 0.41 ms reads 20, as the uninterrupted run, on every
+  engine pair. Two pins move for this reason only: the C_oss buck's `n_on` 20 → 19
+  (`test_release_findings_de.py`) and the two-port run's S1 `E_on` 2.0e-3 → 1.9e-3 J
+  (`test_device_losses_variable_step.py`); the trajectories do not change.
+
 ### Changed (every level-1 IGBT result moves: the current by a constant, 3.3e-4 A at the default parameters; a Shockley diode with `BV > 0` by ≤ `I_S`): both laws are passive
 
 `add_igbt_level1` (YAML `igbt_level1`, the benchmark reader's v1 `igbt`): the collector law was

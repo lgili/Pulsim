@@ -5557,7 +5557,7 @@ inline SimulationResult run_transient_trbdf2(
     result.newton = newton_ws.take_counters();
     if (sens.on()) result.sensitivity = sens.take_trace();
     result.gate_mask_fn = nullptr;   // it reads this frame's diode state
-    if (lt) lt->write(result);
+    if (lt) lt->write(result, t);   // an edge landed at t: the next run's
     return result;
 }
 
