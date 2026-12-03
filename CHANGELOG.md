@@ -133,6 +133,42 @@ pwl, −9.0e-5 on trbdf2. No pinned test number moved.
   engine pair. Two pins move for this reason only: the C_oss buck's `n_on` 20 → 19
   (`test_release_findings_de.py`) and the two-port run's S1 `E_on` 2.0e-3 → 1.9e-3 J
   (`test_device_losses_variable_step.py`); the trajectories do not change.
+### Changed (no default result moves): the probe-row refinement allocates nothing per solve; `refine_probe_solves` refines a conductance-form solve only above a backward error of 1e-9, and stays off by default
+
+The refinement of probe-sized trbdf2 solves (h <= 1e-6 of the span reference;
+branch-form runs by default, every linear run with
+`TrBdf2Options::refine_probe_solves`) keeps its buffers across solves (it
+allocated its work vectors on every probe-sized solve), and a linear solve
+above that size no longer takes the out-of-line path. Its sums run in the
+order of the expressions they replace, so default runs are bit-identical
+(base against tip: the 145 benchmark circuits that run on trbdf2, and the
+branch-form circuit of `test_result_i_all_kinds.py`, 26 refinements kept).
+With the option on, a conductance-form run now refines only a solve whose componentwise backward error is above
+1e-9 (`step::kRefineOmegaLoss`; branch-form runs keep 64 eps).
+
+Measured for a default flip (2026-12-03; 145 benchmark circuits that run on
+trbdf2, the option off against on; accuracy is the time-weighted RMS against
+the exact engine at dt/4, worst observable, over the observable's span):
+
+| | refining above 64 eps (the option before) | above 1e-9 (now) |
+|---|---|---|
+| circuits that move | 25 | 12 (none of the 17 Newton circuits: the refinement never runs there) |
+| largest state change on an unchanged grid | 0.48 (`cascaded_h_bridge_5level`, a state at 1e-17) | 1.8e-3 (`ll10_full_bridge_inverter_lc`) |
+| accuracy | `ll10_full_bridge_inverter_lc` 6.5e-5 -> 6.2e-6, `boost_pfc_open_loop` 4.1e-7 -> 3.8e-7; `cl_boost_pi` 3.42e-7 -> 3.49e-7 (under 3x the exact engine's own floor, 1.4e-7), `synchronous_flyback` 6.033e-6 -> 6.041e-6 (difference 8e-9, floor 5.9e-7), `cascaded_h_bridge_5level` 3.7e-17 -> 8.2e-17 (rounding); the rest within 0.01 % | `ll10` 6.5e-5 -> 6.2e-6; `ll07_boost_vcswitch` 1.56e-4 -> 1.55e-4; `synchronous_flyback` 6.033e-6 -> 6.041e-6 (difference 8e-9, floor 5.9e-7); the rest within 0.01 % |
+| steps (accepted + rejected) | `psfb_full_bridge_zvs` 2486 -> 2509, `llc_half_bridge_zvs` +1, the rest equal or fewer | `synchronous_flyback` 35179 -> 35190, `llc_half_bridge_zvs` 2591 -> 2590, the rest equal |
+| node KCL on probe rows (nodes joined only by R, L, diode, switch) | `ll04_rlc_underdamped` 5.0e-7 -> 1.2e-15 A, `chopper_with_rc_snubber` 5.9e-7 -> 2.2e-16 A, `full_bridge_dc` 1.2e-8 -> 6.7e-16 A | 5.0e-7 -> 1.9e-9 A, 5.9e-7 -> 9.4e-10 A, 1.2e-8 -> 7.0e-9 A; the 20 mH bridge of `test_result_i_all_kinds.py` 3.1e-5 -> 9e-16 A |
+| refinements kept / rejected (of 1.95e6 solves) | 96652 / 0 | 2102 / 0 |
+| wall time, worst (min of 7 runs per process, median of 5 to 7 interleaved processes) | x1.36 allocation-free, x1.89 before (`synchronous_flyback`) | x1.21 `synchronous_flyback`; x1.19 `flyback_converter`, `forward_converter`, `ll09_half_bridge_inverter_leg`; x1.16 `half_bridge_transformer_dc` |
+
+`ll10`'s gain is against the exact engine only: against a trbdf2 run at rtol
+1e-8 it reads 2.06e-3 -> 2.05e-3 (that metric side-matches each run's own
+grid near edges), and its nodes are not ones the KCL column can read; the
+mechanism is not diagnosed. A capacitor node's KCL reads its companion current, whose own rounding is
+`eps·2C/h·|v|`: within 20 times of it on and off. The cost is the residual
+check on every probe-sized solve, and those five circuits solve nearly all
+their steps at that size (the synchronous flyback: 65k of 71k solves). So the
+default stays off. The refinement still never applies a step that does not
+lower the backward error.
 
 ### Changed (every level-1 IGBT result moves: the current by a constant, 3.3e-4 A at the default parameters; a Shockley diode with `BV > 0` by ≤ `I_S`): both laws are passive
 

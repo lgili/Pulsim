@@ -395,10 +395,21 @@ than 1e-9 of their peak current there (worst 4.5e-6; a lower bound: two
 more, `active_clamp_forward` and `half_bridge_transformer_dc`, are
 undecided by the survey's metric). The C++ option
 `TrBdf2Options::refine_probe_solves` (low-level
-`run_transient_trbdf2(..., refine_probe_solves=True)`) refines them too:
-3.1e-5 A -> 5e-10 A on the bridge above. Newton runs do not show the loss
-on the circuit measured (Newton's own iteration corrects it: 1.6e-16 A
-on the same rows).
+`run_transient_trbdf2(..., refine_probe_solves=True)`) refines them too,
+where a solve's componentwise backward error is above 1e-9: 3.1e-5 A ->
+9e-16 A on the bridge above (a smaller loss can remain: `full_bridge_dc`
+1.2e-8 A -> 7.0e-9 A). Newton runs do not show the loss (Newton's own
+iteration corrects it: 1.6e-16 A on the same rows; with the option on, none
+of the 17 Newton circuits measured moved). It stays off by default
+(measured 2026-12-03 on the 145 benchmark circuits that run on trbdf2): on,
+12 circuits move, none resolvably less accurate against the exact engine
+(`ll10_full_bridge_inverter_lc` 6.5e-5 -> 6.2e-6 against it; unchanged
+against a tight trbdf2 run), but
+the residual check on every probe-sized solve costs +16 to +21 % wall time
+on the circuits whose solves are nearly all probe-sized (`flyback_converter`,
+`forward_converter`, `synchronous_flyback`, `ll09_half_bridge_inverter_leg`,
+`half_bridge_transformer_dc`), and `synchronous_flyback` takes 11 more
+steps (+0.03 %). Numbers: CHANGELOG [Unreleased].
 
 ## On default options: nonlinear output capacitance on the variable-step engine
 
