@@ -459,7 +459,8 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
                         v_off: "Optional[np.ndarray]" = None,
                         v_off_start: "Optional[np.ndarray]" = None,
                         *, i: np.ndarray, i_start: np.ndarray,
-                        flip: "Optional[np.ndarray]" = None):
+                        flip: "Optional[np.ndarray]" = None,
+                        at_end: "Optional[np.ndarray]" = None):
     """``(times, i, i_start, E, I2)`` of a conductance branch (``i = g·v``,
     whole-run per-sample arrays) restricted to ``win``: the window's
     times, the branch current at each windowed sample and step start,
@@ -499,12 +500,28 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
     current, which jumps there; its one stamp made the step a line from
     the pre-edge sample, a one-step ramp that read its ``P_avg`` low by
     about ``h / (3 t_on)`` (first order in ``dt``) while the switch's was
-    exact."""
+    exact.
+
+    ``at_end`` (per sample ``k``, TR-BDF2): steps integrated wholly under
+    their END gate mask from a start row solved under another one (the
+    step after a gate edge starts AT it). Such a step starts
+    from its own end values: the rectangle of the end power and ``i²``, an
+    O(h²) error per edge where the trapezoid's half step of the other
+    state is O(h) (a switch's ``i_rms`` +1.54e-3 / +7.0e-4 at dt = 5e-8 /
+    2.5e-8 against the exact engine)."""
     v = np.asarray(v, dtype=float)
     g = np.asarray(g, dtype=float)
     vs = np.asarray(v_start, dtype=float)
     gs = np.asarray(g_start, dtype=float)
     i, i_s = np.asarray(i, dtype=float), np.asarray(i_start, dtype=float)
+    if at_end is not None and at_end.any():
+        k = np.flatnonzero(at_end)
+        vs, gs, i_s = vs.copy(), gs.copy(), i_s.copy()
+        vs[k - 1], gs[k - 1], i_s[k - 1] = v[k], g[k], i[k]
+        if v_off is not None:
+            v_off_start = np.array(v_off if v_off_start is None else v_off_start,
+                                   dtype=float)
+            v_off_start[k - 1] = np.asarray(v_off, dtype=float)[k]
     if v_off is not None:
         return _window_offset_branch(win, v, g, vs, gs, v_off,
                                      v_off if v_off_start is None
@@ -2318,14 +2335,30 @@ def device_loss_summary(
     # step half under each mask, so every current in it jumps at the step's
     # midpoint (a buck's inductor current lags h/2 * di/dt: 3.4101 A against
     # the exact 3.4280 A at dt = 1e-7), and the trapezoid of the end powers
-    # is that jump; a resistor reads them as a switch does. Not TR-BDF2: its
-    # step after an edge starts at the edge (3.4280 A), and the trapezoid
-    # read a series resistor +3.1e-3 high there.
-    flip = None
-    if (getattr(result, "engine_used", None) == "pwl" and kernel_masks is not None
+    # is that jump; a resistor reads them as a switch does. TR-BDF2's step
+    # after an edge starts AT the edge (3.4280 A) under the end mask: every
+    # conductance branch reads it from its end values (`at_end`).
+    flip = at_end = None
+    engine = getattr(result, "engine_used", None)
+    if (engine in ("pwl", "trbdf2") and kernel_masks is not None
             and masks_s is not None and masks_s.shape == kernel_masks.shape):
+        cols = slice(None)
+        if engine == "trbdf2":
+            # gate edges only: at a diode's own event the stored row is at
+            # the crossing and the trapezoid of r.i stays the reading
+            # (rectifier charge within 9e-5 of the load's; the rectangle
+            # read it up to 2.0e-4 off)
+            try:
+                gated = {int(c.get("branch_id", -1)) for c in builder.components()
+                         if c.get("kind") == "switch"}
+            except Exception:  # noqa: BLE001 — a duck-typed builder
+                gated = set()
+            cols = [b for bid, b in switch_bits.items()
+                    if bid in gated and 0 <= b < kernel_masks.shape[1]]
         flip = np.zeros(kernel_masks.shape[0], dtype=bool)
-        flip[1:] = np.any(masks_s[:-1] != kernel_masks[1:], axis=1)
+        flip[1:] = np.any(masks_s[:-1, cols] != kernel_masks[1:, cols], axis=1)
+        if engine == "trbdf2":
+            flip, at_end = None, flip
     # The same, restricted to the window (bounds interpolated). States
     # and masks are read on the WHOLE run first: a diode's recorded
     # state, its turn-offs and a switch's edges need the samples
@@ -2488,7 +2521,7 @@ def device_loss_summary(
             br = _window_conductance(
                 win, v_R, g_R, v_R_s, g_R, i=i_R,
                 i_start=_probes.law_current(builder, name, bid, states_q, times),
-                flip=flip)
+                flip=flip, at_end=at_end)
             stats = _conduction_stats(v_R, g_R, times, v_R_s, g_R, branch=br)
             if states_q is not states_s:   # the peak: state values only
                 stats.update(_peak_at(br[0], *win.cont(i_R, _probes.law_current(
@@ -2700,7 +2733,7 @@ def device_loss_summary(
                           else (None, None))
             br = _window_conductance(win, v_D, g_D, v_q,
                                      g_D_s, o_D, o_D_s, i=d_trace.current,
-                                     i_start=i_q)
+                                     i_start=i_q, at_end=at_end)
             _, i_D, i_D_s, _, _ = br
             stats = _conduction_stats(v_D, g_D, times, v_q,
                                       g_D_s, branch=br)
@@ -2856,7 +2889,7 @@ def device_loss_summary(
                 v_q, g_q = _branch_v(states_q, nodes), np.where(c_q, g_on, g_off)
                 i_q = _probes.law_current(builder, name, bid, states_q, times, c_q)
             br = _window_conductance(win, v_SW, g_SW, v_q, g_q,
-                                     i=i_SW, i_start=i_q)
+                                     i=i_SW, i_start=i_q, at_end=at_end)
             _, i_w, i_s_w, _, _ = br
             stats = _conduction_stats(v_SW, g_SW, times, v_q, g_q,
                                       branch=br)

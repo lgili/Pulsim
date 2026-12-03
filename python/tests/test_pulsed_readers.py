@@ -66,6 +66,11 @@ def _buck_pwm(t):
 def _buck_rs(engine, dt):
     """48 V -> 12 V buck, D = 0.25, 100 kHz, 100 uH, 47 uF, 4 Ohm, with a
     0.1 Ohm resistor Rs in series with the switch: Rs's P_avg over 1-2 ms."""
+    return _buck_rows(engine, dt)["Rs"]["P_avg"]
+
+
+def _buck_rows(engine, dt):
+    """The loss summary rows of :func:`_buck_rs`'s buck over 1-2 ms."""
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "vin", "gnd", 48.0)
     b.add_resistor("Rs", "vin", "d", 0.1)
@@ -77,8 +82,7 @@ def _buck_rs(engine, dt):
     r = p.simulate(b, t_end=2e-3, dt=dt, switch_fn=_buck_pwm, engine=engine)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        rows = {e["name"]: e for e in p.device_loss_summary(b, r, t_from=1e-3)}
-    return rows["Rs"]["P_avg"]
+        return {e["name"]: e for e in p.device_loss_summary(b, r, t_from=1e-3)}
 
 
 def test_buck_series_resistor_converges_at_second_order():
@@ -90,15 +94,34 @@ def test_buck_series_resistor_converges_at_second_order():
     falling more than 2.5x (first order would be 2x). Seen: -2.4e-5 /
     -1.4e-6. Before: -1.35e-2 / -6.8e-3 (the one-step ramp, first order).
 
-    TR-BDF2 keeps the line: its step after an edge starts at the edge, so
-    the trapezoid there is a first-order error (+3.1e-3 at 5e-8 over 4-6 ms,
-    the switch's own reading's); its line reading stays within 5e-4 (seen
-    -3.2e-4)."""
+    TR-BDF2: see the next test."""
     exact = _buck_rs("dsed", 1e-8)
     e1 = abs(_buck_rs("pwl", 1e-7) / exact - 1.0)
     e2 = abs(_buck_rs("pwl", 5e-8) / exact - 1.0)
     assert e1 < 1e-4 and e2 < e1 / 2.5, (e1, e2)
     assert abs(_buck_rs("trbdf2", 5e-8) / exact - 1.0) < 5e-4
+
+
+def test_trbdf2_reads_the_step_after_an_edge_under_its_own_mask():
+    """TR-BDF2 lands a gate edge and integrates the next step wholly under
+    the post-edge mask, from a start row solved under the pre-edge one.
+    The trapezoid of that step's end powers counted half a step of the
+    other state: first order (base, over 1-2 ms at dt = 5e-8: switch i_rms
+    +1.44e-3, diode -4.8e-4, Rs P_avg -3.2e-4, switch P_avg +2.9e-3; at
+    2.5e-8 TR-BDF2 lands more edges with a tiny post-event step and reads
+    +6.3e-5, diode -2.1e-5, Rs -2.8e-5). It now reads the step from its end
+    values: an O(h^2) error per full edge step (seen: switch i_rms
+    +2.3e-5 / +3.9e-7, every reading within 4.7e-5 / 7.8e-7). How many
+    edges get a full step depends on the grid, so no order is asserted.
+    Bounds: 2e-4 at 5e-8 (every base error is above 3.2e-4 there) and
+    2e-5 at 2.5e-8 (base: up to 1.3e-4), 4x / 25x above the seen."""
+    exact = _buck_rows("dsed", 1e-8)
+    e = {dt: _buck_rows("trbdf2", dt) for dt in (5e-8, 2.5e-8)}
+    for name, key in (("Q1", "i_rms"), ("D1", "i_rms"), ("Rs", "P_avg"),
+                      ("Q1", "P_avg")):
+        e1, e2 = (abs(e[dt][name][key] / exact[name][key] - 1.0)
+                  for dt in (5e-8, 2.5e-8))
+        assert e1 < 2e-4 and e2 < 2e-5, (name, key, e1, e2)
 
 
 @pytest.mark.parametrize("dt", [1e-7, 5e-8])

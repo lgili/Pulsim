@@ -6,6 +6,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (loss readings change on `engine='trbdf2'`): `device_loss_summary` reads the step after a gate edge under its own mask
+
+TR-BDF2 lands a gate edge and integrates the next step wholly under the post-edge mask, from a
+stored row solved under the pre-edge one. The loss summary read that step
+as the trapezoid of its end powers (and `i²`), which counts half a step of the other state: first
+order in `dt`. Every conductance branch (switch, PWL diode, resistor) now reads it from its end
+values (the rectangle of the end power): O(h²) per edge instead of O(h). A diode's own events keep
+the trapezoid (the stored row is at the crossing). 48 V → 12 V buck,
+0.1 Ω in series with the switch, over 4–6 ms against the exact engine, at `dt` = 5e-8 / 2.5e-8:
+switch `i_rms` +1.53e-3 / +6.96e-4 → +2.5e-5 / +5.7e-6, switch `P_avg` +3.07e-3 / +1.39e-3 →
++4.9e-5 / +1.1e-5, diode `i_rms` −5.1e-4 / −2.3e-4 → −5.0e-6 / −1.4e-6, series resistor `P_avg`
+−3.8e-4 / −2.5e-4 → +4.9e-5 / +1.1e-5. At 1e-7, where TR-BDF2 stores a 1e-13 s post-event row
+after each edge, the switch moves from −6.9e-8 to −7.5e-8. `engine='pwl'` and `engine='dsed'`
+readings and every simulation result are unchanged (new test in
+`python/tests/test_pulsed_readers.py`). Still open (`docs/known-limitations.md`): the Newton
+devices' and branch-form ideal elements' rows on `trbdf2` still read that step as the trapezoid.
+
+Documentation (`docs/known-limitations.md`, re-measured 2026-12-02): the ringing capacitor current
+on `pwl` and the ESL resonance on the fixed step are properties of the trapezoidal rule (A-stable,
+not L-stable), with today's numbers (the capacitor row's figures hold in steady state; with the
+release options 1.3e-5 A; over the start-up they are larger, 0.69 / 0.049 / 0.011 A); the π-section line's 27 % overshoot is the lumped
+ladder's own response (every engine and step size gives 1.2713 V); the DC motor observer's 13.6 %
+is first order and unchanged by the release options; the level-1 MOSFET's −0.29 mW near threshold
+is a defect of the law (not passive there), not of the integration.
+
 ### Fixed (recorder readings change under the restart rule): a nonlinear capacitor's or Lauritzen diode's current in a recorder no longer changes the other probes' readings
 
 On the fixed engine with `discontinuity_restart=True`, the current of a nonlinear capacitor or a
