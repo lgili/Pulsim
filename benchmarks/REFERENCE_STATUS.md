@@ -16,7 +16,7 @@ fails when its err_rms grows past 2x the frozen `known_err:`.
 
 | configuration | agree | disagree | error | refused | unverified |
 |---|---:|---:|---:|---:|---:|
-| pwl | 82 | 29 | 1 | 0 | 0 |
+| pwl | 83 | 28 | 1 | 0 | 0 |
 | pwl+restart | 102 | 9 | 1 | 0 | 0 |
 | pwl+split | 102 | 9 | 1 | 0 | 0 |
 | trbdf2 | 109 | 2 | 1 | 0 | 0 |
@@ -32,7 +32,7 @@ fails when its err_rms grows past 2x the frozen `known_err:`.
 | closed_loop/ll16_flyback_closed_loop.yaml | 0.02 | 0.112 | 0.113 | 0.0942 |
 | linear/current_source_rl_step.yaml | 0.001 | 0.00577 | 4e-05 | 4e-05 |
 | linear/rl_natural_response.yaml | 0.001 | 0.00577 | 3.98e-05 | 3.98e-05 |
-| magnetics/half_bridge_transformer_dc.yaml | 0.02 | 0.101 | 3.35e-06 | 3.12e-06 |
+| magnetics/half_bridge_transformer_dc.yaml | 0.02 | 0.101 | 3.35e-06 | 2.97e-06 |
 | magnetics/transformer_leakage.yaml | 0.001 | 0.0041 | 0.00409 | 0.00409 |
 | stress/high_q_rlc_ringdown.yaml | 0.02 | 0.0229 | 0.0149 | 0.0149 |
 | switching/basic/vcswitch_resistor.yaml | 0.02 | 0.0332 | 0.005 | 0.0332 |
@@ -49,7 +49,6 @@ fails when its err_rms grows past 2x the frozen `known_err:`.
 | switching/isolated/ll11_llc_resonant_converter.yaml | 0.02 | error | error | error |
 | switching/isolated/ll13_active_clamp_forward.yaml | 0.02 | 4.51 | 0.00207 | 0.00207 |
 | switching/isolated/llc_half_bridge_zvs.yaml | 0.02 | 0.021 | 0.00059 | 0.00059 |
-| switching/isolated/psfb_full_bridge_zvs.yaml | 0.02 | 0.0211 | 0.0017 | 0.0017 |
 | switching/isolated/synchronous_flyback.yaml | 0.02 | 0.207 | 1.29e-06 | 1.29e-06 |
 | switching/multilevel/cascaded_h_bridge_5level.yaml | 0.02 | 0.0274 | 5.69e-05 | 5.69e-05 |
 | switching/multilevel/flying_capacitor_3level.yaml | 0.02 | 0.0466 | 3.74e-05 | 3.74e-05 |
@@ -136,7 +135,6 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | switching/isolated/ll13_active_clamp_forward.yaml | pwl | 0.02 | 4.51 | V(clamp_node) | 0.642 | 5.0% | 5e-11 | 0.001 |
 | switching/isolated/ll13_active_clamp_forward.yaml | trbdf2 | 0.001 | 0.00123 | V(ctrl_main) | 3.32e-05 | 0.0% | 5e-11 |  |
 | switching/isolated/llc_half_bridge_zvs.yaml | pwl | 0.02 | 0.021 | V(mid) | chatter | 18.8% | 8.5e-06 | 8.5e+02 |
-| switching/isolated/psfb_full_bridge_zvs.yaml | pwl | 0.02 | 0.0211 | V(b) | chatter | 39.2% | 7e-06 | 7e+02 |
 | switching/isolated/synchronous_flyback.yaml | pwl | 0.02 | 0.207 | V(out) | 0.143 | 1.0% | 1e-12 | 1e-05 |
 | switching/multilevel/cascaded_h_bridge_5level.yaml | pwl | 0.02 | 0.0274 | V(out) | 1.43e-08 | 0.4% | 1e-12 | 5e-06 |
 | switching/multilevel/flying_capacitor_3level.yaml | pwl | 0.02 | 0.0466 | V(out) | 0.00528 | 2.0% | 3.2e-13 | 1.6e-06 |
@@ -181,7 +179,7 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | linear/voltage_divider_3stage.yaml | 0 | 0 | 0 | 0 | 0 |
 | magnetics/core_loss_steinmetz_sine.yaml | 0.000228 | 0.000227 | 0.000227 | 0.000123 | 3.5e-06 |
 | magnetics/coupled_inductor_step.yaml | 0.00032 | 0.00032 | 0.000266 | 3.76e-06 | 6.72e-06 |
-| magnetics/half_bridge_transformer_dc.yaml | 0.101 | 3.35e-06 | 3.12e-06 | 2.08e-05 | 1.18e-06 |
+| magnetics/half_bridge_transformer_dc.yaml | 0.101 | 3.35e-06 | 2.97e-06 | 2.08e-05 | 1.18e-06 |
 | magnetics/inductor_chain_step.yaml | 0.00231 | 5.34e-06 | 5.56e-06 | 9.05e-07 | 4.89e-07 |
 | magnetics/transformer_leakage.yaml | 0.0041 | 0.00409 | 0.00409 | 0.000231 | 3.11e-05 |
 | magnetics/transformer_step_up.yaml | 4.64e-06 | 4.64e-06 | 4.64e-06 | 0 | 5.1e-06 |
@@ -248,7 +246,7 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | switching/isolated/ll11_llc_resonant_converter.yaml | error | error | error | error | refused |
 | switching/isolated/ll13_active_clamp_forward.yaml | 4.51 | 0.00207 | 0.00207 | 0.00123 | refused |
 | switching/isolated/llc_half_bridge_zvs.yaml | 0.021 | 0.00059 | 0.00059 | 2.9e-05 | 2.98e-05 |
-| switching/isolated/psfb_full_bridge_zvs.yaml | 0.0211 | 0.0017 | 0.0017 | 1.62e-05 | 0.000127 |
+| switching/isolated/psfb_full_bridge_zvs.yaml | 0.00802 | 0.00169 | 0.00169 | 1.61e-05 | 0.000127 |
 | switching/isolated/synchronous_flyback.yaml | 0.207 | 1.29e-06 | 1.29e-06 | 9.15e-06 | 1.02e-06 |
 | switching/multilevel/cascaded_h_bridge_5level.yaml | 0.0274 | 5.69e-05 | 5.69e-05 | 0 | 5.69e-05 |
 | switching/multilevel/flying_capacitor_3level.yaml | 0.0466 | 3.74e-05 | 3.74e-05 | 6.75e-05 | 3.74e-05 |
