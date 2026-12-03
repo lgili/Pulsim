@@ -258,12 +258,12 @@ struct TrBdf2Options {
     /// step (h <= span·1e-6), kept only if it lowers the solution's
     /// componentwise backward error (step/refine.hpp). At such a step a
     /// node's KCL otherwise holds only to eps·(2L/h)·|i_L| (the inductor row
-    /// taken as the node's pivot). Always refined: every trapezoidal probe /
-    /// landing solve of a linear run (the post-edge samples and landings it
-    /// stores; above a backward error of 1e-9, step::kRefineOmegaLoss, in
-    /// conductance form), and every probe-sized solve of a branch-form run
-    /// (above 64 eps). This option adds the two TR-BDF2 stage solves of a
-    /// conductance-form run: measured 2026-12-03 their backward error never
+    /// taken as the node's pivot). Always refined, above a backward error of
+    /// 64 eps (step::kRefineOmegaFloor): every trapezoidal probe / landing
+    /// solve of a linear run (the post-edge samples and landings it stores),
+    /// and every probe-sized solve of a branch-form run. This option adds the
+    /// two TR-BDF2 stage solves of a conductance-form run, above 1e-9
+    /// (step::kRefineOmegaLoss): measured 2026-12-03 their backward error never
     /// exceeded 3.4e-9 on the benchmark circuits, and checking them cost
     /// +16..21 % on the five circuits whose steps are nearly all probe-sized
     /// (CHANGELOG).
@@ -911,7 +911,8 @@ inline SimulationResult run_transient_trbdf2(
     // difference of 2L/h·i_L terms: 3.4e-6 A on a 0.59 A inductor (measured;
     // row-equilibrated or refined: 4e-17 A). One step of refinement on the
     // resident factor restores the node rows. A conductance-form run refines
-    // its trapezoidal probe / landing solves (h_refine_trap): the post-edge
+    // its trapezoidal probe / landing solves (h_refine_trap; above 64 eps, few
+    // per edge, so cheap where nearly every step is probe-sized): the post-edge
     // samples and landings it stores carried the loss (3.1e-5 A on a 20 mH
     // bridge; a 67 V common-mode error on a dead-time leg held by 2e-6 S),
     // while its stage solves read at most 3.4e-9 of backward error, and
@@ -933,14 +934,14 @@ inline SimulationResult run_transient_trbdf2(
     const Real refine_floor = pool.num_branch_switches() > 0
         ? step::kRefineOmegaFloor : step::kRefineOmegaLoss;
     auto refine_probe = [&](const topology::SwitchStateMask& m, Real dt,
-                            const Vector& b_ex, Vector& xs) PULSIM_STEP_DRIVER {
+                            const Vector& b_ex, Vector& xs, Real floor) PULSIM_STEP_DRIVER {
         const Vector* bc = nullptr;
         const sparse::DirectSolver* f = nullptr;
         const sparse::Matrix* J = cache.resident_event_matrix(m, dt, &bc, &f);
         if (J == nullptr || f == nullptr) return;
         refine_b = -(*bc + b_ex);
         const auto res = step::refine_once_checked(*J, refine_b, *f, xs, refine_work,
-                                                    refine_floor);
+                                                    floor);
         if (res == step::Refined::Applied) ++n_refine_applied;
         if (res == step::Refined::Rejected) ++n_refine_rejected;
     };
@@ -952,13 +953,14 @@ inline SimulationResult run_transient_trbdf2(
     // fixed engine cannot take even split into 64 sub-steps).
     auto solve_dispatch = [&](const topology::SwitchStateMask& m,
                                Real dt_use, const Vector& b_ex,
-                               Vector& out_x, Real h_ref) -> bool {
-        return step::dispatch_solve(nl_path || dt_use <= h_ref,
+                               Vector& out_x, bool trap) -> bool {
+        return step::dispatch_solve(nl_path || dt_use <= (trap ? h_refine_trap : h_refine),
             [&] { cache.solve_at(m, dt_use, b_ex, out_x); },   // solve-point
             [&]() PULSIM_STEP_DRIVER -> bool {   // out of line: the default path keeps its layout
-        if (!nl_effective) {   // a probe-sized linear solve (dt_use <= h_ref)
+        if (!nl_effective) {   // a probe-sized linear solve
             cache.solve_at(m, dt_use, b_ex, out_x);   // solve-point
-            refine_probe(m, dt_use, b_ex, out_x);
+            refine_probe(m, dt_use, b_ex, out_x,
+                         trap ? step::kRefineOmegaFloor : refine_floor);
             return true;
         }
         if (!nl_seg_valid || nl_seg_dt != dt_use
@@ -1134,7 +1136,7 @@ inline SimulationResult run_transient_trbdf2(
                 history.compute_b_extra(dt, b_stage);
                 accumulate_sources(t0 + dt, b_src);
                 b_stage += b_src;
-                return solve_dispatch(m, dt, b_stage, out_x, h_refine_trap);
+                return solve_dispatch(m, dt, b_stage, out_x, /*trap=*/true);
             });
         if (stats_out) { ++stats_out->n_solves; }
         return ok;
@@ -2748,7 +2750,7 @@ inline SimulationResult run_transient_trbdf2(
         b_rec += b_rec_src;
         out = x;
         try {
-            return solve_dispatch(m, Real{2} * dt, b_rec, out, h_refine)
+            return solve_dispatch(m, Real{2} * dt, b_rec, out, /*trap=*/false)
                 && out.allFinite();
         } catch (const std::runtime_error&) {
             return false;   // no record rather than a wrong one
@@ -3411,7 +3413,7 @@ inline SimulationResult run_transient_trbdf2(
                     ys = s == 0 ? x : ed_y[si - 1];   // warm start: the previous stage
                     step_ctx = spec.ctx();
                     step_ctx.t = t + spec.t_off;   // ctx->t (external devices)
-                    ok = solve_dispatch(m, fdt, b_stage, ys, h_refine);
+                    ok = solve_dispatch(m, fdt, b_stage, ys, /*trap=*/false);
                     ++st.n_solves;
                     if (!ok) break;
                     if (sens.on()) [[unlikely]] {
@@ -3869,7 +3871,7 @@ inline SimulationResult run_transient_trbdf2(
             bool stage_singular = false;
             bool stage_ok = false;
             try {
-                stage_ok = solve_dispatch(mask_step, hg, b_stage, x_g, h_refine);
+                stage_ok = solve_dispatch(mask_step, hg, b_stage, x_g, /*trap=*/false);
             } catch (const std::runtime_error& e) {
                 if (!is_singular_error(e) || nl_effective) throw;
                 // A final sliver (an edge landed a few h_min before t_end)
@@ -3950,7 +3952,7 @@ inline SimulationResult run_transient_trbdf2(
                 }
                 x_1 = x_g;           // Newton warm start
                 stage_ok =
-                    solve_dispatch(mask_step, hg, b_stage, x_1, h_refine);
+                    solve_dispatch(mask_step, hg, b_stage, x_1, /*trap=*/false);
                 ++st.n_solves;
                 if (sens.on() && stage_ok) [[unlikely]] {
                     sens_stage(1, sdirk ? step::psi_sdirk_stage2(hg, (Real{1} - gs) / gs)
