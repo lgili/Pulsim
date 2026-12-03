@@ -49,7 +49,24 @@ What does not change, checked on 141 benchmark units at default options (the 2 t
 Readers that now see the diode-event right limits, as they already saw gate-edge ones:
 
 - `res.at`, `res.avg` / `rms` / `integral` / `minmax`, `steady_state_stats` and `pulsim.with_event_limits`;
-- the harness (`benchmark_runner`, `differential_runner`, `exact_scoreboard`).
+- the harness (`benchmark_runner`, `differential_runner`, `exact_scoreboard`);
+- the peaks of `device_loss_summary` (`i_peak` / `t_i_peak` of a resistor, diode or switch, and the design
+  evaluator's `i_peak.<device>` read from them), and only the peaks: a peak is an attained value, and before
+  this the summary's peak and `res.minmax` of the same result disagreed. Every other field, the thermal
+  summaries and the diode-state checks stay on the rows and are bit-identical on the 31 diode benchmarks under
+  `trbdf2`, `pwl` with and without the split, and `dsed`. No peak moved on those 31 (no diode-event right
+  limit exceeds a row there). The peaks moved on these circuits, against `engine='dsed'`:
+
+  | circuit | device | before | after | exact engine |
+  |---|---|---|---|---|
+  | 325 V bridge, V_th = 0.7, 1 mΩ, 470 µF ‖ 1 kΩ | `BR__D2`, `BR__D4` | 462.2837 A | 466.6565 A | 466.6642 A |
+  | 325 V three-phase bridge, V_th = 0.7, 1 MΩ tie | `Dta`, `Dba`, `Dtb`, `Dbc`, `Ra` | 169.44 A | 175.007 A | 175.000 A |
+  | 100 V half-wave, 50 mΩ, 220 µF ‖ 200 Ω | `D1`, `Rs` | 13.72558568 A | 13.72558591 A | 13.7254902 A |
+
+  On the half-wave rectifier, the right limit and the row are equally far from the exact engine (7.0e-6 relative).
+  The change of 1.7e-8 is below that error. The extra reading costs 11 to 17 µs per `device_loss_summary` call
+  (3 to 4 % of its Python time on `diode_bridge_rectifier`, a buck and the bridge above). It does not run inside
+  `simulate()`.
 
 On the 31 diode benchmarks, the reference-status cells moved by at most 1.5e-6 relative, except two:
 `diode_half_wave_rl_load` trbdf2 moved from 1.5765e-5 to 1.5753e-5, and `diode_clamp_overvoltage` dsed (whose

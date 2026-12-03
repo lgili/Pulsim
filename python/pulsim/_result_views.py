@@ -192,6 +192,31 @@ def step_start_limits(result, idx: np.ndarray) -> "np.ndarray | None":
     return te[np.minimum(np.searchsorted(te, tr), te.size - 1)] != tr
 
 
+def diode_event_limits(result, times: np.ndarray):
+    """``(times, states, masks)`` of the right limits :func:`step_start_limits`
+    leaves out (trbdf2's diode events), or None; ``times``: the result's.
+    No step starts there, but each is an attained value
+    (:func:`with_right_limits` shows it), so a peak reads them; ``masks``
+    None when the result stores none."""
+    idx = getattr(result, "right_limit_index", None)
+    rl = getattr(result, "right_limit_states", None)
+    if idx is None or rl is None or len(idx) == 0:
+        return None
+    if getattr(result, "engine_used", None) != "trbdf2":
+        return None
+    idx = np.asarray(idx, dtype=np.int64)
+    if getattr(result, "gate_edge_right_limits", -1) == 0:
+        drop = slice(None)   # diode events' right limits only (no event list rebuilt)
+    else:
+        use = step_start_limits(result, idx)
+        if use is None or use.all():
+            return None
+        drop = ~use
+    sw = getattr(result, "right_limit_switch_states", None)
+    return (times[idx[drop]], np.asarray(rl, dtype=float)[drop],
+            None if sw is None else np.asarray(sw, dtype=bool)[drop])
+
+
 def step_start_states(result, states: np.ndarray,
                       masks: "np.ndarray | None" = None):
     """``(states_start, masks_start)``: per sample ``k``, the state and
