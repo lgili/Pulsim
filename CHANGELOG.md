@@ -6,6 +6,39 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: a saturable-primary PSFB with PWL rectifier diodes runs at 20, 10 and 5 ns on the fixed engine (it aborted below 50 ns)
+
+The cause was not the diode-mask chatter this was filed as: the diode mask is fixed during a Newton
+solve. The rectifier side of an isolated transformer is held to ground only by the preflight's 1 GOhm
+tie (and, with the rectifier off, the output by 1e-9 S OFF diodes), so its potential is a near-null
+direction of the Jacobian. Newton's step `J dx = -f` turned the residual's rounding (1e-11 A) into
+0.01-8 V of that potential every iteration, and the absolute `dx` test never passed.
+
+On the fixed engine, a step whose Newton failure survives every dt halving (the run would abort) now
+walks the halvings once more, with each failed solve retried in Newton's direct form, which solves
+for `x` itself and reaches a bit-for-bit fixed point there. It passes only the delta form's own
+tests (the absolute `dx` and the absolute or scale-relative residual); no tolerance changed. A run
+that completed before never takes that second walk and is bit-identical; `trbdf2` and the DC
+operating point never take it.
+
+The PSFB of `test_newton_stall_and_mask_chatter.py`, `v(vout) - v(rect_neg)` time-averaged over
+1.5-2 ms, saturable primary:
+
+| `dt` | before | after | linear primary (no Newton) |
+|---|---|---|---|
+| 50 ns | 6.9839 V | 6.9839 V | 6.9819 V |
+| 20 ns | aborts at 1.5 µs | 6.9694 V | 6.9790 V |
+| 10 ns | aborts at 1.5 µs | 6.9732 V | 6.9790 V |
+| 5 ns | aborts at 1.5 µs | 6.9568 V | 6.9571 V |
+| 2 ns | aborts at 1.5 µs | aborts at 41.5 µs | 6.9442 V |
+
+Still open: at 2 ns (the direct form cycles), and with a hysteretic primary at 10, 5 and 2 ns, the
+run aborts; `trbdf2` and `auto` still refuse this circuit at t = 0. With `discontinuity_restart=True`
+every step from 50 to 2 ns ran before and runs the same. The fixed engine's abort note now names the
+floating subnet and a measured workaround: a resistor from the floating output to ground, which as
+the subnet's only path to ground carries no current in exact arithmetic (with 1 kOhm from
+`rect_neg`: at most 6e-5 A; 6.9493 V at 2 ns, 6.9472 V on `trbdf2`).
+
 ### Performance (no result moves): part of the TR-BDF2 per-step cost drift recovered
 
 The variable-step engine had grown more expensive per step since `9ca6e8f5` while its results stayed

@@ -7587,6 +7587,14 @@ inline SimulationResult run_transient(
                 // of use.
                 const Size halving_cap =
                     step::HalvingLadder::cap(opts.max_dt_halvings);
+                // A Newton failure that survives the whole ladder walks it
+                // once more with the failed solves retried in Newton's
+                // direct form (nonlinear_solve.hpp): only a step that would
+                // abort the run takes the second pass, so a run that
+                // completed before is bit-identical.
+                for (int pass = 0; pass < 2 && !step_retried; ++pass) {
+                if (pass == 1 && why.find("solve_with_newton") == std::string::npos) break;
+                newton_roundoff_run.direct_form = pass == 1;
                 for (Size h = 1; h <= halving_cap; ++h) {
                     // Back to the state at t_prev. Note what is NOT
                     // restored: `sat_history`, which this step has
@@ -7694,6 +7702,8 @@ inline SimulationResult run_transient(
                         break;
                     }
                 }
+                }
+                newton_roundoff_run.direct_form = false;
                 if (!step_retried) {
                     // A Newton failure that survived every halving on
                     // this engine is, in the one case characterised
@@ -7734,7 +7744,7 @@ inline SimulationResult run_transient(
                               "5 ns), or a resistor from the floating "
                               "output (its negative rail) to ground: as "
                               "the subnet's only path to ground it "
-                              "carries no current."
+                              "carries no current in exact arithmetic."
                             : "");
                     // a singular matrix stays typed through the retries
                     if (why_singular) throw SingularError(failure);

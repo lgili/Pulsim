@@ -210,6 +210,12 @@ struct NewtonRoundoffAcceptance {
     /// (see the cap below). The variable-step engine only; the fixed
     /// engine's right-limit rule keeps its own test.
     bool cap_by_row_rounding = false;
+    /// Retry a solve the delta form cannot finish in the direct form
+    /// (newton_direct_form_retry). Off by default: the fixed engine turns
+    /// it on only for a second walk of its dt-halving ladder, after the
+    /// first walk failed and the run would abort, so a run that completed
+    /// before is bit-identical.
+    bool direct_form = false;
     bool accepted = false;
     /// The accepted iterate passed only at its own magnitudes (the
     /// floating-point fixed point of DECISIONS 12), not at the start's.
@@ -333,7 +339,8 @@ struct NewtonFailure {
 /// term: it reached a bit-for-bit fixed point (dx = 0) in two iterations
 /// there. The acceptance tests are the delta form's, unchanged; DC
 /// callers (no round-off object) never get here, so the cascade still
-/// relies on the absolute dx test failing.
+/// relies on the absolute dx test failing. Only where the caller asks
+/// (NewtonRoundoffAcceptance::direct_form).
 PULSIM_HOOKS_NOINLINE inline bool newton_direct_form_retry(
     const PwlSegment& seg,
     const NonlinearRefreshFn& refresh,
@@ -467,7 +474,7 @@ inline void solve_with_newton_in_place(
     // A transient solve whose delta form exhausts its budget gets the direct
     // form (newton_direct_form_retry) before it fails; a pass is a converged solve.
     const auto direct_retry = [&]() -> bool {
-        if (!ro_on || !newton_direct_form_retry(seg, refresh, graph, pool, x, b_extra,
+        if (!ro_on || !roundoff->direct_form || !newton_direct_form_retry(seg, refresh, graph, pool, x, b_extra,
                                                 max_iters, tol_dx, tol_res, w))
             return false;
         roundoff->consecutive = 0;

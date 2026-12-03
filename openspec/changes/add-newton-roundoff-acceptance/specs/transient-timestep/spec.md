@@ -36,10 +36,12 @@ returned before.
 
 #### Scenario: A bouncing iterate is still refused
 - **GIVEN** the phase-shifted full bridge with PWL rectifier diodes and
-  a saturable primary at dt = 10 ns, whose Newton iterate bounces by
-  0.76 V at a residual of 5.4e-10
+  a saturable primary at dt = 2 ns, whose Newton iterate bounces by
+  volts at the floating output at a residual near its rounding (at
+  10 ns the direct-form retry of a failed solve now converges)
 - **WHEN** it runs
-- **THEN** it still aborts with the diode-mask chatter diagnostic
+- **THEN** the roundoff acceptance does not accept it and the run
+  aborts with the floating-subnet diagnostic
 
 ### Requirement: DC Cascade Keeps The Absolute Step Test
 

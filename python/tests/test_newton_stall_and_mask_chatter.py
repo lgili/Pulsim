@@ -72,14 +72,16 @@ An explicit 10 MOhm tie from rect_neg to ground made the same circuit run
 at 10 and 2 ns. A linear primary never runs Newton, so it never checks
 dx.
 
-The cure: a transient solve whose delta form exhausts its budget is
-retried in Newton's direct form (x solved from a right-hand side with no
-cancelling J x term), which reached a bit-for-bit fixed point in two
-iterations; its acceptance tests are the delta form's. The saturable
-primary now runs at 20, 10 and 5 ns and reads the linear primary's value
-at each step plus the same 0.07 % as at 50 ns. Still open: at 2 ns (and
-for the hysteretic primary at 10 ns) the direct form cycles with period 2
-by 1-15 V, and that abort is pinned below.
+The cure: a step whose Newton failure survives the whole dt-halving
+ladder walks the ladder once more with each failed solve retried in
+Newton's direct form (x solved from a right-hand side with no cancelling
+J x term), which reached a bit-for-bit fixed point in two iterations;
+its acceptance tests are the delta form's. A run that completed before
+never takes that second walk. The saturable primary now runs at 20, 10
+and 5 ns and reads the linear primary's value within 0.14 % at each step
+(1.5-2 ms averages: -0.14, -0.08 and -0.004 %). Still open: at 2 ns, and
+for the hysteretic primary at 10, 5 and 2 ns, the run still aborts (at
+2 ns the direct form cycles with period 2 by 1-15 V), pinned below.
 """
 
 from __future__ import annotations
@@ -150,8 +152,8 @@ def test_at_a_moderate_step_every_primary_agrees():
 @pytest.mark.parametrize("dt", [10e-9, 5e-9])
 def test_a_saturable_primary_survives_a_stiff_step(dt):
     """Aborted at 1.5 us before the direct-form retry; now runs and lands
-    within 0.2 % of the linear primary at the same step (measured: +0.14 %
-    at 10 ns, +0.10 % at 5 ns, the saturable law's own offset)."""
+    on the linear primary at the same step (measured: +0.004 % at 10 ns,
+    +0.04 % at 5 ns; the bound is 1 %)."""
     v = _run("saturable", dt)
     assert v == pytest.approx(_run("linear", dt), rel=0.01), v
 
@@ -163,7 +165,8 @@ def test_a_saturable_primary_survives_a_stiff_step(dt):
                           "direct form cycles with period 2 by 1-15 V at "
                           "the floating output); see the module docstring")
 @pytest.mark.parametrize("primary,dt", [("saturable", 2e-9),
-                                        ("hysteretic", 10e-9)])
+                                        ("hysteretic", 10e-9),
+                                        ("hysteretic", 5e-9)])
 def test_a_newton_device_survives_a_stiffer_step(primary, dt):
     v = _run(primary, dt)
     assert v == pytest.approx(_run("linear", dt), rel=0.05), v

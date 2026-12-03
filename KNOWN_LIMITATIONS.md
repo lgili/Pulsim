@@ -619,22 +619,26 @@ volts on that subnet every iteration, and the absolute `dx` test never
 passes. This was first filed as diode-mask chatter; it is not: the
 diode mask is fixed during the solve.
 
-Since this release a transient solve that ends that way is retried in
-Newton's direct form, which reaches a bit-for-bit fixed point there.
+Since this release, on the fixed engine, a step whose Newton failure
+survives every dt halving walks the halvings once more with each failed
+solve retried in Newton's direct form, which reaches a bit-for-bit fixed
+point there; a run that completed before never takes that walk.
 Reproducer: the PSFB rectifier in
 `python/tests/test_newton_stall_and_mask_chatter.py`. With a saturable
 primary it now runs at `dt` = 20, 10 and 5 ns (it aborted near
-t = 1.5 µs below 50 ns). Still open: at 2 ns, and with a hysteretic
-primary at 10 ns, the direct form cycles and the run aborts; `trbdf2`
-and `auto` refuse that circuit at t = 0.
+t = 1.5 µs below 50 ns). Still open: at 2 ns (the direct form cycles),
+and with a hysteretic primary at 10, 5 and 2 ns, the run aborts;
+`trbdf2` and `auto` refuse that circuit at t = 0 (they do not take the
+retry).
 
 **A smaller `dt` makes it worse, not better.** Loosening the Newton
 tolerances is not the remedy either (see the section above).
 
 **Workaround.** Tie the floating output to ground with a resistor (for
 the PSFB, `rect_neg` to ground): as the subnet's only path to ground it
-carries no current, and it replaces the preflight's 1 GOhm tie. With
-1 kOhm the PSFB runs at 10 ns (6.9835 V, as without it), at 2 ns
+carries no current in exact arithmetic (measured: at most 1e-10 A on
+the fixed engine, 6e-5 A on `trbdf2`), and it replaces the preflight's
+1 GOhm tie. With 1 kOhm the PSFB runs at 10 ns (6.9835 V), at 2 ns
 (6.9493 V) and on `trbdf2` (6.9472 V); `v(vout) - v(rect_neg)` over
 1.5-2 ms.
 
