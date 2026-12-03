@@ -38,6 +38,7 @@
 #include <string_view>
 #include <tuple>
 #include <type_traits>
+#include <vector>
 
 namespace pulsim::pwl {
 
@@ -77,6 +78,35 @@ DeviceReading make(std::string_view kind, std::size_t idx, Index branch,
     }
     return d;
 }
+// One kind's readings at x from its committed entries (for_each_stateful_reading's
+// blocks; stateful_line_currents reads committed copies with them)
+template <class Fn>
+void coss_readings(const NonlinearCapacitorHistory& k, const Vector& x, Fn&& fn) {
+    const auto nm = device::kStateBlocks[static_cast<std::size_t>(k.kBlock)].name;
+    std::size_t i = 0;
+    for (const auto& e : k.entries()) {
+        const std::array<Index, 2> at{e.from, e.to};
+        fn(make<iface::CossLaw, 2>(
+            nm, i++, e.branch_id, iface::CossLaw::aux_from(e.params),
+            iface::CossLaw::from(e.params), iface::gather<2>(x, at, 2),
+            {e.i_prev, -e.i_prev}));
+    }
+}
+template <class H, class Fn>
+void local_readings(const H& k, const Vector& x, Fn&& fn) {
+    using Law = typename iface::LocalLawOf<H>::type;
+    const auto nm = device::kStateBlocks[static_cast<std::size_t>(k.kBlock)].name;
+    std::size_t i = 0;
+    for (const auto& e : k.entries()) {
+        const auto at = iface::pins_of(e);
+        constexpr std::size_t NP = std::tuple_size_v<decltype(at)>;
+        std::array<Real, NP + 1> xl{};
+        const auto v = iface::gather<NP>(x, at, NP);
+        for (std::size_t r = 0; r < NP; ++r) xl[r] = v[r];
+        xl[NP] = iface::q_of(e);   // the committed stored charge
+        fn(make<Law, NP + 1>(nm, i++, e.branch_id, {}, Law::from(e.params), xl, {}));
+    }
+}
 }  // namespace readings_detail
 
 /// Visit every instance of the PORTED stateful kinds at the committed
@@ -84,48 +114,76 @@ DeviceReading make(std::string_view kind, std::size_t idx, Index branch,
 template <class Fn>
 void for_each_stateful_reading(const StatefulHistories& hs, const Vector& x, Fn&& fn) {
     namespace rd = readings_detail;
-    const auto name = [](device::StateBlock b) {
-        return device::kStateBlocks[static_cast<std::size_t>(b)].name;
-    };
-    {
-        const auto& k = hs.get<NonlinearCapacitorHistory>();
-        std::size_t i = 0;
-        for (const auto& e : k.entries()) {
-            const std::array<Index, 2> at{e.from, e.to};
-            fn(rd::make<iface::CossLaw, 2>(
-                name(k.kBlock), i++, e.branch_id, iface::CossLaw::aux_from(e.params),
-                iface::CossLaw::from(e.params), iface::gather<2>(x, at, 2),
-                {e.i_prev, -e.i_prev}));
-        }
-    }
+    rd::coss_readings(hs.get<NonlinearCapacitorHistory>(), x, fn);
     {
         const auto& k = hs.get<SaturableInductorHistory>();
         std::size_t i = 0;
         for (const auto& e : k.entries()) {
             const std::array<Index, 3> at{e.from, e.to, e.branch_var_id};
             fn(rd::make<iface::SatLaw, 3>(
-                name(k.kBlock), i++, e.branch_id,
+                device::kStateBlocks[static_cast<std::size_t>(k.kBlock)].name, i++, e.branch_id,
                 iface::sat_aux(e, TrBdf2Stage::Trapezoidal), iface::SatLaw::from(e.params),
                 iface::gather<3>(x, at, 2), {}));
         }
     }
-    const auto local = [&](const auto& k) {
-        using H = std::remove_cvref_t<decltype(k)>;
-        using Law = typename iface::LocalLawOf<H>::type;
-        std::size_t i = 0;
-        for (const auto& e : k.entries()) {
-            const auto at = iface::pins_of(e);
-            constexpr std::size_t NP = std::tuple_size_v<decltype(at)>;
-            std::array<Real, NP + 1> xl{};
-            const auto v = iface::gather<NP>(x, at, NP);
-            for (std::size_t r = 0; r < NP; ++r) xl[r] = v[r];
-            xl[NP] = iface::q_of(e);   // the committed stored charge
-            fn(rd::make<Law, NP + 1>(name(k.kBlock), i++, e.branch_id, {},
-                                     Law::from(e.params), xl, {}));
-        }
-    };
-    local(hs.get<LauritzenDiodeHistory>());
-    local(hs.get<IgbtTailHistory>());
+    rd::local_readings(hs.get<LauritzenDiodeHistory>(), x, fn);
+    rd::local_readings(hs.get<IgbtTailHistory>(), x, fn);
+}
+
+/// The stateful readings that read the committed histories, not the state
+/// alone (a nonlinear capacitor's companion current, a Lauritzen diode's
+/// stored charge), so they have no value at a point inside a step: the
+/// restart rule's line points get them from the engine (StepLines::s_*), one
+/// value per entry in this order: the nonlinear capacitors, then the
+/// Lauritzen diodes. `scratch` holds the committed copies (it keeps its
+/// capacity: no allocation once a run has sized it).
+struct StatefulLineScratch {
+    NonlinearCapacitorHistory nc;
+    LauritzenDiodeHistory ld;
+};
+/// The index of branch `b` in that order, or -1 (a reading of the state alone).
+[[nodiscard]] inline Index stateful_line_index(const StatefulHistories& hs, Index b) {
+    Index k = 0;
+    for (const auto& e : hs.get<NonlinearCapacitorHistory>().entries()) {
+        if (e.branch_id == b) return k;
+        ++k;
+    }
+    for (const auto& e : hs.get<LauritzenDiodeHistory>().entries()) {
+        if (e.branch_id == b) return k;
+        ++k;
+    }
+    return -1;
+}
+/// Each such device's pin-0 current at x as the histories `hs` would read
+/// after a backward-Euler commit of `h` at x (the restart stages' rule, the
+/// same call StatefulHistories::commit makes; `fresh`: the charge kinds'
+/// K0/K1 of that base and h first, as stage_commit; else the last stamp's,
+/// as the engine's own commit); h <= 0: as committed (no commit).
+inline void stateful_line_currents(const StatefulHistories& hs, StatefulLineScratch& s,
+                                   const Vector& x, Real h, bool fresh, std::vector<Real>& out) {
+    namespace rd = readings_detail;
+    const auto& nc0 = hs.get<NonlinearCapacitorHistory>();
+    const auto& ld0 = hs.get<LauritzenDiodeHistory>();
+    out.resize(nc0.entries().size() + ld0.entries().size());
+    Real* o = out.data();
+    const auto put = [&o](const DeviceReading& d) { *o++ = d.i_pin[0]; };
+    if (!(h > Real{0})) {
+        rd::coss_readings(nc0, x, put);
+        rd::local_readings(ld0, x, put);
+        return;
+    }
+    s.nc = nc0;   // copy-assignment: the vectors keep their capacity
+    s.ld = ld0;
+    if (hs.interface()) {
+        iface::commit(s.nc, x, h, TrBdf2Stage::BackwardEuler);
+        iface::commit(s.ld, x, h, TrBdf2Stage::BackwardEuler);
+    } else {
+        s.nc.commit(x, h, TrBdf2Stage::BackwardEuler);
+        if (fresh) s.ld.begin_step(h, TrBdf2Stage::BackwardEuler);
+        s.ld.commit(x, h, TrBdf2Stage::BackwardEuler);
+    }
+    rd::coss_readings(s.nc, x, put);
+    rd::local_readings(s.ld, x, put);
 }
 
 namespace readings_detail {

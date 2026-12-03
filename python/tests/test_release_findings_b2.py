@@ -244,18 +244,31 @@ def test_window_integrals_converge_second_order():
     assert np.all(errs[0] / np.maximum(errs[1], 1e-300) > 3.0), errs
 
 
-def test_stateful_reading_takes_restart_steps_whole():
+@pytest.mark.parametrize("kind", ["nonlinear_capacitor", "lauritzen_diode"])
+def test_stateful_reading_takes_restart_steps_as_lines(kind):
     """A stateful device's reading reads the committed histories (no value
-    inside a step): its feed takes restart steps whole (no line jumps), and
-    KCL against the series resistor holds at every sample (the reviewer's
-    finding: line points read end-of-step histories)."""
-    b = m._NEWTON["nonlinear_capacitor"]()
+    inside a step from them alone): the engine gives its current at the
+    restart lines' points (StepLines::s_*), so its feed takes restart steps
+    line by line like every other (it took them whole before, and every other
+    probe of the run lost its lines), and KCL against the series resistor
+    holds at every sample and on both sides of every event row (the
+    reviewer's finding: line points read end-of-step histories), and the two
+    window integrals agree."""
+    b = m._NEWTON[kind]()
     res = _quiet(p.simulate, b, 2e-3, dt=2e-6, **RULE,
-                 recorders=[p.Recorder("r", ["i(Rs)", "i(X)"])])
+                 recorders=[p.Recorder("r", ["i(Rs)", "i(X)"], windows=[(1e-4, 1.9e-3)])])
     assert res.recorder_feed["mode"] == "in-loop", res.recorder_feed
-    assert res.recorder_feed["n_jumps"] == 0, res.recorder_feed
+    assert res.recorder_feed["n_jumps"] > 0, res.recorder_feed
     assert res.n_restart_steps > 0
     a = res.recorded["r"]
     scale = np.max(np.abs(a["i(Rs)"]))
-    floor = 8 * 1e-6 * m.EPS * 5.0 / np.diff(a.times)
+    # the companion's floor at a nonlinear capacitor: 8·C·eps·|v|/h (C = 1 uF,
+    # |v| <= 5 V), h the step or, at an event row, the shortest line
+    h = np.diff(a.times)
+    floor = 8 * 1e-6 * m.EPS * 5.0 / h if kind == "nonlinear_capacitor" else 0.0
     assert np.all(np.abs(a["i(Rs)"] - a["i(X)"])[1:] <= 1e-6 * scale + floor)
+    ev_floor = 8 * 1e-6 * m.EPS * 5.0 / np.min(h) if kind == "nonlinear_capacitor" else 0.0
+    for side in (a.event_left, a.event_right):
+        assert np.all(np.abs(side["i(Rs)"] - side["i(X)"]) <= 1e-6 * scale + ev_floor)
+    w = a.windows
+    assert w["i(X)"]["integral"][0] == pytest.approx(w["i(Rs)"]["integral"][0], rel=1e-6)
