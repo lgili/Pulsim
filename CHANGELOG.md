@@ -10,7 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 With `discontinuity_restart=True, enable_substep_state_correction=True`, a turn-off edge of a boost
 switch with a capacitance across its diode (1 nF) lets the inductor charge that capacitance to the
-diode's threshold in C·v_out/i_L, 0.3–6 ns during the start-up, inside the restart step's first
+diode's threshold in C·v_out/i_L, up to 12 ns during the start-up, inside the restart step's first
 stage (γ·dt = 15 ns at dt = T/400). Stage 1 already ended with the diode ON, and the start probe
 carried the ramp as a state move that no integral and no record holds: C·v_out of charge per
 edge was missing from ∫i(C) and booked on ∫i(D). That crossing is now located from the step
@@ -22,7 +22,7 @@ capacitor from V_th, now recorded in `reinit_records` at each located turn-on (w
 added: −2.2e-7). The trajectory moves too (`V_th = 0`): v_out(3 ms) was 5.9 mV (T/400) and 5.2 mV (T/800)
 below a T/20000 run, now 0.47 mV and 0.12 mV above. Also moved: `half_bridge_transformer_dc`
 (a secondary diode's turn-off 27.5 ns after an edge, located at 0.6710275305 ms against 0.6710275322
-ms at dt = 2 ns; before, at the edge; V(out) within 1.7e-6 V either way) and the current-source
+ms at dt = 2 ns; before, at the edge; V(out)'s largest error over the run 8.6e-6 V → 7.2e-6 V) and the current-source
 clamp of `test_restart_jump_conservation.py` (the turn-on located at 138 ps, its 2 ps R_on
 settling recorded: 1e-13 J). Every other cell of the `pwl` identity set (387/388) and 19 of 20
 switching circuits under the release options are bit-identical; without the split nothing

@@ -164,7 +164,7 @@ def _snubbed_boost(V_th: float):
 
 
 # At each turn-off the inductor charges Cs from -v_out to D1's threshold in
-# Cs·v_out/i_L (0.3-6 ns during the start-up, inside the restart's first
+# Cs·v_out/i_L (up to 12 ns during the start-up, inside the restart's first
 # stage of γ·dt = 15 ns): stage 1 already ends with D1 on and the probe
 # carried that ramp as an unrecorded move, so Cs·v_out of charge left ∫i(Cs)
 # and stayed on ∫i(D1) (47 edges: +1.95e-4 at dt = T/400, +1.70e-4 at T/800;

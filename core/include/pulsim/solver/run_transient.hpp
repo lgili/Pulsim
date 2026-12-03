@@ -6097,7 +6097,7 @@ inline SimulationResult run_transient(
                                  iters_2 > 1 && !(rs_bits2 == rs_bits);
             // A stage-1 flip at an event whose state motion the probe carried as a
             // move (flag 2, no jump: a switch-node capacitance charged at a finite
-            // rate until the diode clamps it, 1-6 ns into a 50 ns step): the move is
+            // rate until the diode clamps it, 0.04-12 ns into a 50 ns step): the move is
             // in no integral and no record (C·Δv of it missing from ∫i_C, put on
             // ∫i_D). Located from the start state like s1_flip, the histories at x0.
             const bool s1_move = split && rs_cut.arm && has_diodes && !s1_flip && impulsive &&
@@ -6120,7 +6120,7 @@ inline SimulationResult run_transient(
                 }
                 rs_cut.t = restart_cut_at(run_event_iteration, t_from, h, s1,
                                           s1 && s2_moved ? &rs_bits2 : nullptr);
-                if (s1 && std::isnan(rs_cut.t) && s2_moved) {
+                if (s1_flip && std::isnan(rs_cut.t) && s2_moved) {   // (s1_move: rs_hist is x0's now)
                     // none from the start: stage 2's own change, as without stage 1's
                     rs_cut.t = restart_cut_at(run_event_iteration, t_from, h);
                 }
