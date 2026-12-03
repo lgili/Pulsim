@@ -1144,6 +1144,8 @@ inline SimulationResult run_transient(
     Index lone_j = -1;                  // that diode
     int float_islands = -1;             // floating islands with every diode OFF (-1: not counted yet)
     std::vector<Real> kcl_i, kcl_g;     // lone_island_kcl: per island root, its OFF diodes' current and g_off
+    Vector be_user;                     // the last b_extra_fn value (lone_island_kcl's injected current)
+    Vector kcl_b;                       // lone_island_kcl: the node rows' injected currents
     std::vector<Index> island_kcl;      // solve_island_kcl: its own islands (`island` is the locator's)
     std::vector<bool> kcl_bits;         // and the bits it builds them from
     Real edge_from = std::numeric_limits<Real>::infinity();   // oracle memo:
@@ -2167,6 +2169,11 @@ inline SimulationResult run_transient(
         }
     }
     pwl::LineHistory* const lines = line_history ? &*line_history : nullptr;
+    // the user's injection, kept for lone_island_kcl (out of line: the default path has none)
+    auto add_user_b = [&](Real at_t) PULSIM_STEP_DRIVER {
+        be_user = b_extra_fn(b_read_t(at_t));
+        b_extra += be_user;
+    };
     // `backward_euler`: a restart stage (no stored derivative), the
     // BE-like solve of size for_dt/2 on the factor of for_dt.
     auto accumulate_b_extra = [&](Real at_t, Real for_dt,
@@ -2178,9 +2185,7 @@ inline SimulationResult run_transient(
         } else {
             history.compute_b_extra(for_dt, b_extra);
         }
-        if (b_extra_fn) {
-            b_extra += b_extra_fn(b_read_t(at_t));
-        }
+        if (b_extra_fn) add_user_b(at_t);
         add_source_rows(b_extra, src_t, at_t, left_by);
         if (has_iwave) {
             // src_t: a pulse current jump snapped to the step end reads
@@ -4655,6 +4660,24 @@ inline SimulationResult run_transient(
                     kcl_g[static_cast<Size>(t)] += ents[k].g_off;
                 }
             }
+            // a current injected into an island's node rows (b_extra_fn; a loss port's heat)
+            // leaves it through its OFF diodes: their KCL's right-hand side (a node row's
+            // +b draws its current out of the node: b_extra_fn's 10 mA at p reads as a
+            // 10 mA current source from p to ground)
+            if (b_extra_fn || lt) [[unlikely]] {
+                kcl_b.setZero(static_cast<Index>(state_size));
+                // shortcut: be_user is the LAST b_extra_fn call's value; at the split's kept
+                // pre-event row (x = x_first, solved at the step end) a locator trial may have
+                // read it up to a snap-piece earlier, so a time-varying current into the island
+                // shifts that row by its change over the gap / Σ g_off (≈ 1 mV for 0.1 µA at
+                // 50 Hz over a whole step). Upgrade: keep the value with x_first if it matters.
+                if (be_user.size() == kcl_b.size()) kcl_b = be_user;   // (none before the first call)
+                if (lt) lt->inject(kcl_b);
+                for (Index n = 0; n < nn; ++n) {
+                    const Index r = root(n);
+                    if (r != g0) kcl_i[static_cast<Size>(r)] += kcl_b[n];
+                }
+            }
             for (Index n = 0; n < nn; ++n) {
                 const Size r = static_cast<Size>(root(n));
                 if (kcl_g[r] > Real{0} && static_cast<Index>(r) != g0) x[n] -= kcl_i[r] / kcl_g[r];
@@ -4681,11 +4704,11 @@ inline SimulationResult run_transient(
                 island.resize(static_cast<Size>(nn) + 1);
                 for (Index n = 0; n <= nn; ++n) island[n] = n;
                 if (float_islands < 0) {
-                    // once per run: the floating islands with every diode OFF (the lone
-                    // turn-on below acts only when there is exactly one, and no current is
-                    // injected into a node row, which its KCL step does not see)
+                    // once per run: the floating islands with every diode OFF (a current
+                    // injected into a node row, b_extra_fn or a loss port, is in their KCL
+                    // step's sum: lone_island_kcl)
                     float_islands = 0;
-                    if (!b_extra_fn && pool.device_losses().empty()) {
+                    {
                         off_branch.assign(static_cast<Size>(graph.num_branches()), 0);
                         for (const auto& e : ents) off_branch[e.branch_id] = 1;
                         for (Index bi = 0; bi < graph.num_branches(); ++bi) {
