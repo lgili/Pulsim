@@ -1774,7 +1774,7 @@ inline SimulationResult run_transient_trbdf2(
     result.event_iteration_count.push_back(0);
     result.record_switch_state(initial_mask, !initial_seeded);
     if (hooks) {
-        hooks->start(x, initial_mask, {&history, &hs, &last_probe_dt, nullptr, nullptr, false,
+        hooks->start(x, initial_mask, {&history, &hs, &last_probe_dt, nullptr, nullptr, nullptr, nullptr, false,
                                        row0.size() > 0 ? &row0 : nullptr});
     }
     if (lt) {
