@@ -280,7 +280,17 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   located), and a second flip in the rest of an already cut restart step (a
   turn-off in the run's first step whose transient is faster than the step,
   such as `three_phase_diode_rectifier`'s at 0.63·dt, is located on
-  sub-steps: `python/tests/test_restart_startup_substeps.py`). The rule alone dates
+  sub-steps: `python/tests/test_restart_startup_substeps.py`). A current that
+  stops inside stage 1 of the run's first step (an inductor freewheeling from its
+  initial current through a diode row 0 turns on) is not a jump (fixed 2026-12-03:
+  3.125 µJ `cut_set` → none); the fix reads row 0's v_L only for an inductor at
+  that diode and only up to 2·Σ|v| of the sources and capacitors + 1 V, so one
+  whose row-0 voltage is above that (an inductor into an OFF switch's g_off of
+  1e-3 S: 1000 V) keeps the old record, ½·L·i0² of the freewheel included
+  (3.785 µJ where the exact engine books 0.5 µJ). Not this rule's: two
+  inductors at different currents in series beside that freewheel grow on
+  `pwl` (3 → 10.5 A over three steps, 2.0 A on the exact engine), and a VCVS
+  making the freewheel's voltage aborts with a singular step. The rule alone dates
   a diode flip inside a step at the step end (no locator): on
   `forward_converter` the D_fw hand-over after the switch turn-on costs the
   exact grade 1.5e-4 / 3.3e-5 / 3.5e-5 at dt = 100 / 50 / 25 ns (first

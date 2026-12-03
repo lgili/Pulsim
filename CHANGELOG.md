@@ -6,6 +6,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (records change under the restart rule, split on or off): a current that stops inside stage 1 of the run's first step is no longer booked as an impulse
+
+An inductor freewheeling through a diode from an initial current, stopping at 0.1–0.29 of the first step
+(inside its first stage, γh = 0.293·h), was recorded as a `cut_set` re-initialisation of ½·L·i0² at sample 1
+(1 µH from 2.5 A into 100 V at dt = 0.1 µs: 3.125 µJ, with `enable_substep_state_correction` on or off). It is a
+current that ramps to zero (closed form i = (i0 + V/R)e^(−Rt/L) − V/R), not a jump. Two readings of the
+event-time allowance δt·|ẋ(0−)| were wrong at the start: the rate came from the history slots, which hold 0 at
+a start (no trajectory before it; a 1e8 A/s ramp read as 0), and the window was 0 (a time event) because the
+step's own event iteration never turned the diode: the first step starts in the given vector's mode (D OFF),
+while the start's consistent mode, which row 0 solves, has D ON. Now, at the first step from a row 0 that
+re-decided a diode, the window is the stage-1 one (γh, as a diode stage 1 flips already got), and an inductor
+or saturable core at that diode takes row 0's voltage as its rate. Capacitors and every other state keep the
+history slots: row 0 holds the capacitors, so their current there can be a fast mode's (1 µF at 10 V into 3 µF
+at 2 V through a 1 mΩ switch reads 8000 A at row 0; taken as the rate, it hid that real 24 µJ dump, and with a
+3 V clamp diode beside it the run ended at 2.67 V instead of 3 V; pinned by a test). So does an inductor whose
+row-0 voltage is above what the sources and capacitors impose (2·Σ|v| + 1 V): a second inductor at 1 A from the
+diode node to an OFF switch reads ~1e9 V through g_off at row 0, and its real 0.5 µJ cut stays recorded
+(split on: 5.0e-7 J, the exact engine's value; pinned).
+No record now on the freewheel for stops at 0.1, 0.25, 0.28, 0.29 and 0.292 of the step; the rows away from the
+stop stay within 1e-7 A of the closed form. Next to that freewheel, the 24 µJ dump with the split now records
+2.4000e-5 J (the exact engine's value; it was 2.7125e-5 J, the freewheel's 3.125 µJ added), and through 1 Ω
+(no jump) nothing (it was a 3.125 µJ record, and C1's first row read 9.2431 V where the closed form gives
+9.2510 V; now 9.2505 V, 9.2508 V with the split).
+
 ### Fixed (behaviour change: row 0 of `pwl` / `trbdf2` with a saturable or hysteretic inductor): the start row is solved
 
 Row 0 (the stored start, which in-loop recorders, the live stream and a loss port's tracker take as their
