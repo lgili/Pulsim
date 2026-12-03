@@ -119,7 +119,7 @@ F_SB_3 = pytest.mark.xfail(strict=True, reason=(
 # continuous (the row is the state value x(t_e+), F-SB-1). From 1.76 ms ll06 is in continuous
 # conduction: each D1 turn-off there is FORCED by S1's turn-on at the gate edge and V(sw) truly jumps from -i_L/120 V to
 # (5760 - i_L)/120.0001 V (no state moves, so no record): the exact engine has the same jumps,
-# pwl+split 47.99978 V vs dsed 47.99978 V at 1.76 ms (3.3e-6 V apart; a wrong row misses by >= 24 V).
+# pwl+split 47.99978 V vs dsed 47.99978 V at 1.76 ms (3.3e-6 V apart; the bound is 0.048 V).
 # These forced turn-offs were what the earlier F-SB-3 mark on ll06-restart saw at 2 ms: not a defect
 @pytest.mark.parametrize("rel,engine,kw,t_end,col,scale", [
     ("circuits/switching/buck/ll06_buck_vcswitch.yaml", "pwl", RESTART, 2e-3, "sw", 48.0),
@@ -133,6 +133,7 @@ def test_a_collapsed_transient_at_a_turn_off_is_recorded(rel, engine, kw, t_end,
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = case.run(engine, **kw)
+    # a turn-off with no right-limit row is not checked (restart alone stores 72 of ll06's 99)
     offs = [f for f in _flips(r, "D1", k, lambda v: v.v(col)) if not f[3] and f[2] is not None]
     assert offs
     recs = np.array([rec.t for rec in (r.reinit_records or [])])
@@ -142,7 +143,8 @@ def test_a_collapsed_transient_at_a_turn_off_is_recorded(rel, engine, kw, t_end,
             if exact is None:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
-                    exact = [f for f in _flips(case.run("dsed"), "D1", k, lambda v: v.v(col)) if not f[3]]
+                    exact = [f for f in _flips(case.run("dsed"), "D1", k, lambda v: v.v(col))
+                             if not f[3] and f[2] is not None]
             (ref,) = [f[2] for f in exact if abs(f[0] - te) <= 2 * case.dt]   # two resolutions
             assert abs(right - ref) <= 1e-3 * scale, (te, right, ref)
             continue
