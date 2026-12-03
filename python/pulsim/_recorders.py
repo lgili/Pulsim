@@ -626,7 +626,7 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True) -> dict:
         cols = [_reading(res, a) for a in atoms]
         left = np.column_stack(cols) if cols else np.zeros((t.size, 0))
         right = np.zeros((0, len(atoms)))
-    q = _quadrature_pass(res, atoms, t, idx) if any(
+    q = _quadrature_pass(res, atoms, t) if any(
         r.windows or r.period for r in recs) else None
     out = {}
     for r in recs:
@@ -648,31 +648,17 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True) -> dict:
     return out
 
 
-def _quadrature_pass(res, atoms, t, idx):
+def _quadrature_pass(res, atoms, t):
     """``(left, event_rows, right)`` for a pass whose steps start from the
     restart rule's quadrature starts where the result stores one
     (``_result_views.quadrature_overlay``), else as the sample pass;
     None when it stores none."""
     import warnings
-    from ._result_views import _ResultView, _quadrature_rows, with_right_limits
-    qr = _quadrature_rows(res, t.size)
-    if qr is None:
+    from ._result_views import quadrature_limits_view, with_right_limits
+    qv = quadrature_limits_view(res, t.size)
+    if qv is None:
         return None
-    rows, q_st, q_sw = qr
-    w = q_st.shape[1]
-    rl_s = getattr(res, "right_limit_states", None)
-    rl_m = getattr(res, "right_limit_switch_states", None)
-    old = ~np.isin(idx, rows)
-    st = np.concatenate([np.asarray(rl_s, dtype=float).reshape(-1, w)[old], q_st]) \
-        if rl_s is not None and idx.size else q_st
-    mk = np.concatenate([np.asarray(rl_m, dtype=bool)[old], q_sw]) \
-        if rl_m is not None and idx.size else q_sw
-    qi = np.concatenate([idx[old], rows]) if idx.size else rows
-    o = np.argsort(qi, kind="stable")
-    qv = _ResultView(res)
-    qv.right_limit_index = qi[o]
-    qv.right_limit_states = st[o]
-    qv.right_limit_switch_states = mk[o] if mk.shape[0] == qi.size else None
+    qi = qv.right_limit_index
     wr = with_right_limits(qv)
     pos = qv.right_limit_index + 1 + np.arange(qi.size)
     keep = np.ones(t.size + qi.size, dtype=bool)

@@ -184,20 +184,17 @@ def _w_sat(i, l0=100e-6, i_sat=6.0, l_res=1e-6):
 
 def _turn_on_balance(dt, t0=1.9e-5, t1=2.5e-5):
     """Source energy − stored-energy change − every booked loss (RL, D, S's
-    conduction and impulse) over [t0, t1], which holds one turn-on (2e-5)
-    and no turn-off, all read by the library's per-step lines."""
-    from pulsim._result_views import _ResultView, pl_integral, step_start_states
+    conduction and impulse) over [t0, t1], all read by the library's per-step
+    lines (the source through res.integral: the restart steps' quadrature
+    starts)."""
     b, fn = _coss_buck()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = p.simulate(b, 4e-5, switch_fn=fn, engine="pwl", dt=dt, **_RULE)
         s = {e["name"]: e for e in p.device_loss_summary(b, r, switch_fn=fn, t_from=t0, t_to=t1)}
     t = np.asarray(r.times)
-    start = _ResultView(r)
-    object.__setattr__(start, "states", step_start_states(r, np.asarray(r.states))[0])
     k0, k1 = (int(np.searchsorted(t, x - 1e-12)) for x in (t0, t1))
-    w = slice(k0, k1 + 1)
-    e_src = -48.0 * pl_integral(t[w], np.asarray(r.i("Vin"))[w], np.asarray(start.i("Vin"))[w])
+    e_src = -48.0 * r.integral("i(Vin)", t[k0], t[k1])
     i_l, v_c = np.asarray(r.i("L")), np.asarray(r.v("out"))
     v_s = np.asarray(r.v("vin")) - np.asarray(r.v("sw"))
 
@@ -211,16 +208,31 @@ def _turn_on_balance(dt, t0=1.9e-5, t1=2.5e-5):
 def test_coss_turn_on_energy_is_booked_once_in_the_run_balance():
     """The run's energy balance over one turn-on under the release options:
     a C_oss energy booked nowhere or twice moves it by about E_oss (7.76e-7 J)
-    whatever the step (the rule-off run reads -1.09·E_oss at every dt). Measured residual +0.260·E_oss at dt =
-    1e-7 and +0.065·E_oss at 5e-8 (1.045 at 2e-7, 0.0166 at 2.5e-8: the
-    lines' second-order truncation, ratio 4 per halving), so the bounds
-    are that series with a 1.5x margin and the ratio is held to 3..5; the
-    window's source energy is 1.56e-3 J, round-off is 1e-12 of it."""
+    whatever the step (the rule-off run reads -1.09·E_oss at every dt).
+    Measured residual +0.0424·E_oss at dt = 1e-7 and +0.0110·E_oss at 5e-8
+    (0.164 at 2e-7, 0.0031 at 2.5e-8: the lines' second-order truncation,
+    ratio 4 per halving), so the bounds are that series with a 1.5x margin
+    and the ratio is held to 3..5; the window's source energy is 1.56e-3 J,
+    round-off is 1e-12 of it. The source read from the state starts (the
+    right limit, a line from the pre-edge current) read +0.261 / +0.065."""
     eo = _e_oss(48.0)
     (r1, imp1), (r2, imp2) = _turn_on_balance(1e-7), _turn_on_balance(5e-8)
     assert imp1 == pytest.approx(eo, rel=2e-3) and imp2 == pytest.approx(eo, rel=2e-3)
-    assert abs(r1) < 0.4 * eo and abs(r2) < 0.1 * eo, (r1 / eo, r2 / eo)
+    assert abs(r1) < 0.065 * eo and abs(r2) < 0.017 * eo, (r1 / eo, r2 / eo)
     assert 3.0 < r1 / r2 < 5.0, (r1, r2)
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "engine (C++): under the restart rule the turn-off step collapses the 3 ns "
+    "C_oss charge-up into its quadrature start: the source's charge C_oss takes "
+    "(48 V x Q_oss = 2.19 E_oss) lies on no stored line or in-loop line, and the "
+    "re-initialisation that moves it has no reinit record (its loss, 1.19 E_oss, "
+    "is booked nowhere): the balance over one turn-off reads -0.96 E_oss at dt = "
+    "1e-7 and -1.00 at 2.5e-8, not shrinking with dt"))
+def test_coss_turn_off_energy_closes_in_the_run_balance():
+    eo = _e_oss(48.0)
+    r1, _ = _turn_on_balance(1e-7, 2.7e-5, 3.2e-5)   # the turn-off at 2.8e-5 only
+    assert abs(r1) < 0.1 * eo, r1 / eo
 
 
 # ---- F-4-7: control_tick='state' and the run's last tick ---------------------

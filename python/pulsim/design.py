@@ -523,7 +523,7 @@ def _build_hash() -> str:
 # traces
 # ----------------------------------------------------------------------
 
-def _with_right_limits(res, y_of_states, edges=None):
+def _with_right_limits(res, y_of_states, edges=None, quadrature=False):
     """``(t, y)`` with each event's right limit inserted after its left
     limit (repeated instant), so a jump is integrated as a jump.
 
@@ -533,10 +533,17 @@ def _with_right_limits(res, y_of_states, edges=None):
     step of the old value to the new mask's step (``p_in`` 1 % high on a
     DCM buck at T/200, O(h), DECISIONS 29). Each side is integrated
     separately: the right limit at the edge is extrapolated from the two
-    samples after it (exact for a quantity linear there; O(h^2))."""
-    from ._result_views import states_as_array, with_inner_events
+    samples after it (exact for a quantity linear there; O(h^2)).
+
+    ``quadrature`` (a time integral): where the restart rule stored a
+    step's quadrature start, the step starts there instead of at the right
+    limit (``_result_views.quadrature_limits_view``), as ``res.avg`` does."""
+    from ._result_views import quadrature_limits_view, states_as_array, with_inner_events
     res = with_inner_events(res)   # events inside fixed steps as rows
     t = np.asarray(res.times, dtype=float)
+    if quadrature:
+        qv = quadrature_limits_view(res, t.size)
+        res = res if qv is None else qv
     y = np.asarray(y_of_states(states_as_array(res)), dtype=float)
     idx = getattr(res, "right_limit_index", None)
     rl = getattr(res, "right_limit_states", None)
@@ -1959,7 +1966,7 @@ class Evaluator:
                 continue
             col = int(b.pool.branch_var_id_for_source(c["branch_id"], b.graph))
             t, i = _with_right_limits(run, lambda st, col=col: st[:, col],
-                                      edges=gates)
+                                      edges=gates, quadrature=True)
             p_in -= float(c["params"]["V"]) * _mean(t, i, a, z)
         if p_in is not None:
             kpis["p_in"] = p_in
