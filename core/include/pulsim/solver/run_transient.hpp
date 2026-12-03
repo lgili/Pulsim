@@ -4551,6 +4551,10 @@ inline SimulationResult run_transient(
                                (stamping::read_node_voltage(out, e.from) -
                                 stamping::read_node_voltage(out, e.to) - e.v_prev);
                 }
+                // the stateful devices' likewise (the restart lines' rows only)
+                if (L && hook_step && hooks->wants_stateful_lines()) [[unlikely]] {
+                    pwl::stateful_line_currents(hs, L->st_scratch, out, e_last, false, L->rl_s);
+                }
             }
             history.restore(rl_hcur);
             if (!lin) {
@@ -5818,6 +5822,11 @@ inline SimulationResult run_transient(
                 L->x1 = ln_pre ? ln_x1 : x;
                 L->m1 = stamped_mask;
                 L->be_kept = false;
+                if (hook_step && hooks->wants_stateful_lines()) [[unlikely]] {
+                    // stage 1's stateful currents (StepLines::s1): backward Euler of h_s
+                    // from the (sub)step start's histories, as the stage solved
+                    pwl::stateful_line_currents(hs, L->st_scratch, L->x1, h_s, true, L->s1);
+                }
                 if (has_diodes) diodes.snapshot_on_bits_into(rs_bits);   // (event_right_limit's too)
                 // F-SB-1: the right limit, only where something happens
                 // (the caller's event, a probed jump)
@@ -6176,6 +6185,7 @@ inline SimulationResult run_transient(
             // in-loop recorder only (StepLines::c_*)
             const auto& es = history.entries();
             const bool caps = hook_step && !es.empty();
+            const bool st = hook_step && hooks->wants_stateful_lines();   // (StepLines::s_*)
             auto v_cap = [](const Vector& xv, const pwl::HistoryEntry& e) {
                 return stamping::read_node_voltage(xv, e.from) -
                        stamping::read_node_voltage(xv, e.to);
@@ -6193,6 +6203,10 @@ inline SimulationResult run_transient(
                         for (Size k = 0; k < es.size(); ++k) {
                             lines.c_left[j][k] = lines.end_own ? lines.c_end[k] : es[k].i_prev;
                         }
+                    }
+                    if (st) [[unlikely]] {   // likewise: the committed histories at x
+                        pwl::stateful_line_currents(hs, lines.st_scratch, x, Real{0}, false,
+                                                    lines.s_left[j]);
                     }
                 } else {
                     lines.ok = false;
@@ -6224,6 +6238,7 @@ inline SimulationResult run_transient(
                     } else {
                         std::swap(lines.rl_right[j], lines.rl_x);
                         std::swap(lines.rl_c_right[j], lines.rl_c);
+                        std::swap(lines.rl_s_right[j], lines.rl_s);
                     }
                     lines.rl_m_right[j] = lines.rl_m;
                 }
@@ -6234,6 +6249,7 @@ inline SimulationResult run_transient(
                 if (lines.rl_ok) {
                     std::swap(lines.rl_start, lines.rl_x);
                     std::swap(lines.rl_c_start, lines.rl_c);
+                    std::swap(lines.rl_s_start, lines.rl_s);
                     lines.rl_m_start = lines.rl_m;
                 }
             }
@@ -6331,6 +6347,30 @@ inline SimulationResult run_transient(
                         lines.c_right[q][k] = i2;
                     } else {
                         c[k] = (Real{2} * w1) * i1 + (Real{1} - Real{2} * w1) * i2;
+                    }
+                }
+            }
+            if (st) [[unlikely]] {
+                // the stateful devices' stage currents, combined as the capacitors':
+                // stage 1's (s1, run_restart) and stage 2's, the commit's own
+                // (backward Euler of be_commit_h from the histories' base, which
+                // they hold until the commit; after an ideal element's jump the
+                // run's base, not the lines' x0+*)
+                pwl::stateful_line_currents(hs, lines.st_scratch, x, be_commit_h, false, lines.s2);
+                std::vector<Real>& sv = inner ? lines.s_right[j] : lines.s_start;
+                const Size ns = lines.s2.size();
+                sv.resize(ns);
+                if (mixed) {
+                    lines.s_left[q].resize(ns);
+                    lines.s_right[q].resize(ns);
+                }
+                for (Size k = 0; k < ns; ++k) {
+                    const Real i1 = lines.s1[k], i2 = lines.s2[k];
+                    if (mixed) {
+                        sv[k] = lines.s_left[q][k] = i1;
+                        lines.s_right[q][k] = i2;
+                    } else {
+                        sv[k] = (Real{2} * w1) * i1 + (Real{1} - Real{2} * w1) * i2;
                     }
                 }
             }
@@ -8104,17 +8144,19 @@ inline SimulationResult run_transient(
             const Vector* xa = lines.start ? &lines.x_start : &x_prev;
             const topology::SwitchStateMask* ma = lines.start ? &lines.m_start : &mask_start;
             const Real* ca = lines.start ? cap(lines.c_start) : nullptr;
+            const Real* sa = lines.start ? cap(lines.s_start) : nullptr;
             for (Size j = 0; j < lines.n; ++j) {
                 hooks->line(ta, *xa, *ma, lines.t[j], lines.left[j], lines.m_left[j], ca,
-                            cap(lines.c_left[j]));
+                            cap(lines.c_left[j]), sa, cap(lines.s_left[j]));
                 ta = lines.t[j];
                 const bool r = lines.right_ok[j];
                 xa = r ? &lines.right[j] : &lines.left[j];
                 ma = r ? &lines.m_right[j] : &lines.m_left[j];
                 ca = cap(r ? lines.c_right[j] : lines.c_left[j]);
+                sa = cap(r ? lines.s_right[j] : lines.s_left[j]);
             }
             hooks->line(ta, *xa, *ma, t, x, stamped_mask, ca,
-                        lines.end_own ? cap(lines.c_end) : nullptr);
+                        lines.end_own ? cap(lines.c_end) : nullptr, sa);
         };
         auto feed_states = [&](Real t_prev, Real t) {
             const StepLines& lines = *L;
@@ -8128,19 +8170,21 @@ inline SimulationResult run_transient(
             // no right limit, the committed i_prev at x_prev — never the
             // quadrature's (c_start / c_right: feed_quadrature's)
             const Real* ca = s_rl ? cap(lines.rl_c_start) : nullptr;
+            const Real* sa = s_rl ? cap(lines.rl_s_start) : nullptr;
             for (Size j = 0; j < lines.n; ++j) {
                 if (lines.held[j]) continue;
                 hooks->line(ta, *xa, *ma, lines.t[j], lines.left[j], lines.m_left[j], ca,
-                            cap(lines.c_left[j]));
+                            cap(lines.c_left[j]), sa, cap(lines.s_left[j]));
                 ta = lines.t[j];
                 const bool r = lines.rl_right_ok[j];
                 const bool own = r && !lines.rl_left_right[j];
                 xa = r ? &lines.rl_right[j] : &lines.left[j];
                 ma = r ? &lines.rl_m_right[j] : &lines.m_left[j];
                 ca = cap(own ? lines.rl_c_right[j] : lines.c_left[j]);
+                sa = cap(own ? lines.rl_s_right[j] : lines.s_left[j]);
             }
             hooks->line(ta, *xa, *ma, t, x, stamped_mask, ca,
-                        lines.end_own ? cap(lines.c_end) : nullptr);
+                        lines.end_own ? cap(lines.c_end) : nullptr, sa);
         };
         auto feed_lines = [&](Real t_prev, Real t) {
             using P = events::FeedPart;

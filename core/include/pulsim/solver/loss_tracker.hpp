@@ -119,6 +119,12 @@ struct StepLines {
     // from x0+ for the lines (an ideal element's jump): not the run's i_prev
     std::vector<Real> c_end;
     bool end_own = false;
+    // the same for the stateful devices a recorder reads (pwl::stateful_line_currents'
+    // order), filled only when the sink asks (StepHooks::wants_stateful_lines): `s1`
+    // stage 1's currents, `s2` stage 2's (scratch), `s_*` / `rl_s*` as c_* / rl_c*
+    std::vector<Real> s1, s2, s_start, rl_s, rl_s_start;
+    std::vector<std::vector<Real>> s_left, s_right, rl_s_right;
+    pwl::StatefulLineScratch st_scratch;
     // F-SB-1: the RIGHT LIMIT of an event as a state value, x(t_e+) (the
     // result's right_limit_* / inner_events), apart from the quadrature
     // starts above (x_start, right[]: the lines' business, never a limit).
@@ -163,6 +169,9 @@ struct StepLines {
         right_ok.resize(m);
         c_left.resize(m);
         c_right.resize(m);
+        s_left.resize(m);
+        s_right.resize(m);
+        rl_s_right.resize(m);
         rl_right.resize(m);
         rl_m_right.resize(m);
         rl_right_ok.resize(m);

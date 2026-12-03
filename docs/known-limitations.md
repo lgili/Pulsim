@@ -205,27 +205,20 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   carried as a move that no integral holds (the rule alone: +1.95e-4 of
   the diode charge at `V_th` = 0 and 0.7).
 * **Restart rule, a stateful device's current in a recorder** (fixed
-  engine, restart rule): the current of a nonlinear capacitor or a
-  Lauritzen diode (`i(Coss)`, `p(Coss)` in `Recorder.probes`) is read from
-  the committed histories and has no value inside a step, so a recorder
-  holding one takes the restart steps whole instead of line by line, and
-  EVERY probe of that run's recorders loses its lines (the recorders of
-  one run share one feed). On the 48 V C_oss buck of
-  `python/tests/test_release_findings_de.py` (turn-off at 28 µs, window
-  [27, 32] µs) adding `i(Coss)` moves the same recorder's `i(Vin)` window
-  integral by −8.18e-7 C at `dt` = 100 ns (rule, no split; −7.83e-7 with the
-  split, −1.69e-7 at 25 ns): about half a step of the 16.4 A load current,
-  the whole-step trapezoid across the turn-off. With the split the recorder
-  also keeps two rows and three event rows fewer, and `i(Coss)`'s own window integral
-  reads ~0 C instead of the turn-off's Q_oss = 3.54e-8 C. The run's stored
-  arrays do not move, and every other probe kind (node voltages, state
-  columns, resistors, sources, PWL switches and diodes, linear capacitors,
-  Newton devices, products) leaves the other probes bit-identical
-  (`python/tests/test_recorder_probe_interference.py`). Without the rule
-  there are no line-split steps and a stateful probe changes nothing.
-  Workaround: record a stateful device's probe in a run of its own.
-  The fix needs the engine to give each stateful device's current at the
-  restart lines' points, as it does the linear capacitors'.
+  engine): the current of a nonlinear capacitor or a Lauritzen diode
+  (`i(Coss)`, `p(X)`) is given by the engine at the restart lines' points
+  like a linear capacitor's, and its window integral is the device's charge
+  change (C_oss turn-off on the 48 V buck of
+  `python/tests/test_release_findings_de.py`: 3.5436e-8 C, equal to
+  q(v) at the window ends to 4e-16 relative). Two things remain. Without the
+  event split the turn-off's charge-up is carried as a move that no line
+  holds, so `i(Coss)` over that window reads 2.4e-12 C, not 3.54e-8 C (the
+  run's trajectory, not the recorder). At an event's right limit, solved by
+  Newton for such a circuit, KCL across the event row holds to that solve's
+  own tolerance (1e-9 V times the node's conductance, C/ε for a capacitor at
+  the node: 1.7e-9 A beside a 1 A capacitor current on the Lauritzen
+  recovery of `python/tests/test_recorder_probe_interference.py`), not to
+  round-off.
 * **Restart rule, a capacitor loop closed at the start** (finding F-Y-7):
   two charged capacitors closed by a 0 V source at t = 0 get a
   `reinit_records` entry with the right `|lambda_|` and `dW` on both

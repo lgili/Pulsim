@@ -28,7 +28,9 @@
 // (`StepHooks::line`, release F-4-4): a line's start right limit is such a
 // jump (an event row; at the run's first step after the start sample), an
 // event inside the step a sample (its left limit) and a jump; a capacitor
-// reads the engine's current at each line point (StepRunView::cap_*).
+// reads the engine's current at each line point (StepRunView::cap_*), and so
+// does a nonlinear capacitor or a Lauritzen diode (StepRunView::st_*: the
+// engine computes them for a feed that reads one).
 // Commutations (`StepHooks::on_event`):
 //   * fixed engine (`Events::Bracket`): the pair brackets the commutation
 //     within one step; recorded with `event_bracket` (left at the step's
@@ -96,7 +98,8 @@ struct LinearReading {
 ///              IGBT level 1: pwl::static_reading);
 ///   Stateful   the summed readings of a stateful device's branch
 ///              (saturable inductor, nonlinear capacitor, Lauritzen diode,
-///              IGBT tail: pwl::for_each_stateful_reading, committed rates);
+///              IGBT tail: pwl::for_each_stateful_reading, committed rates;
+///              at a restart line's point the engine's StepRunView::st_*);
 ///   Waveform / Constant   a current source's value at t.
 struct DeviceCurrent {
     // MaskBit: bit `bit` of the mask the state was solved under (1 / 0), the
@@ -384,11 +387,12 @@ public:
 
 private:
     // A stateful reading reads the committed histories: no value at a point
-    // inside a step, so such a feed takes restart steps whole.
+    // inside a step, so the engine computes it at a restart step's line
+    // points for such a feed (StepRunView::st_*), for it only.
     void set_lines_(events::StepHooks& hooks) const noexcept {
-        bool lines = true;
-        for (const auto& r : readings_) lines = lines && r.dev.law != DeviceCurrent::Law::Stateful;
-        hooks.set_sink_takes_lines(lines);
+        bool st = false;
+        for (const auto& r : readings_) st = st || r.dev.law == DeviceCurrent::Law::Stateful;
+        hooks.set_sink_stateful_lines(st);
     }
     std::vector<std::string> names_;
     std::vector<StateReading> readings_;
@@ -443,9 +447,10 @@ private:
     // `cap`: the capacitors' companion currents at x, per history entry
     // (a restart step's line point, StepRunView::cap_*; nullptr: i_prev).
     void eval(Real t, const Vector& x, const topology::SwitchStateMask& mask,
-              std::vector<Real>& out, bool probe_right = false, const Real* cap = nullptr) {
+              std::vector<Real>& out, bool probe_right = false, const Real* cap = nullptr,
+              const Real* st = nullptr) {
         eval_state(x.data(), out.data());
-        eval_general(t, x, mask, out, probe_right, cap);
+        eval_general(t, x, mask, out, probe_right, cap, st);
     }
     // The unit and linear readings of a state (all of them when general_
     // is empty)
@@ -464,18 +469,19 @@ private:
         }
     }
     void eval_general(Real t, const Vector& x, const topology::SwitchStateMask& mask,
-                      std::vector<Real>& out, bool probe_right, const Real* cap = nullptr) {
+                      std::vector<Real>& out, bool probe_right, const Real* cap = nullptr,
+                      const Real* st = nullptr) {
         Real* const o = out.data();
         for (const Size j : general_) {
             const auto& r = readings_[j];
             o[j] = r.dev.law == DeviceCurrent::Law::None
                        ? r.eval(x)
-                       : device(readings_[j], t, x, mask, probe_right, cap);
+                       : device(readings_[j], t, x, mask, probe_right, cap, st);
         }
     }
 
     Real device(StateReading& r, Real t, const Vector& x, const topology::SwitchStateMask& mask,
-                bool probe_right, const Real* cap) {
+                bool probe_right, const Real* cap, const Real* st = nullptr) {
         using L = DeviceCurrent::Law;
         auto& d = r.dev;
         const auto& view = view_of_->run_view();
@@ -514,6 +520,16 @@ private:
         case L::Stateful: {
             if (view.stateful == nullptr) {
                 throw std::logic_error("LoopFeed: the engine gave no stateful histories");
+            }
+            if (st != nullptr) {   // a line point: the engine's current there
+                if (d.entry == -1) {   // resolved once (-2: a reading of the state alone)
+                    d.entry = pwl::stateful_line_index(*view.stateful, d.branch);
+                    if (d.entry < 0) d.entry = -2;
+                }
+                if (d.entry >= 0) {
+                    i = st[d.entry];
+                    break;
+                }
             }
             Real sum = 0;
             pwl::for_each_stateful_reading(*view.stateful, x, [&](const pwl::DeviceReading& dr) {
@@ -751,7 +767,8 @@ private:
             {
                 eval_state(xe.data(), row_.data());
                 if (!general_.empty()) [[unlikely]] {
-                    eval_general(t, xe, me, row_, false, view_of_->run_view().cap_end);
+                    const auto& v = view_of_->run_view();
+                    eval_general(t, xe, me, row_, false, v.cap_end, v.st_end);
                 }
             }
             for (auto& r : recs_) r.sample_row(t, row_.data());
@@ -836,7 +853,7 @@ private:
             t_last_ = t0;
             started_ = true;
             if (line0) {
-                eval(t0, xs, ms, row_, false, view.cap_start);
+                eval(t0, xs, ms, row_, false, view.cap_start, view.st_start);
                 for (auto& r : recs_) r.event(row_, Recorder::Resolution::Settled);
                 ++n_jumps_;
             }
@@ -852,13 +869,13 @@ private:
         } else if (!event_at_last_ && (!(ms == mask_last_) || !same(xs, x_last_))) {
             // the engine restarted from another state than it committed
             // (a restart step's line: its start right limit)
-            eval(t0, xs, ms, row_, false, view.cap_start);
+            eval(t0, xs, ms, row_, false, view.cap_start, view.st_start);
             for (auto& r : recs_) r.event(row_, Recorder::Resolution::Settled);
             ++n_jumps_;
         }
         const bool had_event = event_at_last_;
         event_at_last_ = false;
-        eval(t, xe, me, row_, false, view.cap_end);
+        eval(t, xe, me, row_, false, view.cap_end, view.st_end);
         if (has_pending_ && !settled_ && view.line) {
             // a step fed as lines: its jump rows place the commutation (a
             // bracket would end on the first line, a left limit)
