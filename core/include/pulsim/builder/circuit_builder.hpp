@@ -43,6 +43,7 @@
 #include "pulsim/ir/fields.hpp"
 #include "pulsim/numeric/dense.hpp"
 #include "pulsim/numeric/types.hpp"
+#include "pulsim/pwl/charge_projection.hpp"
 #include "pulsim/pwl/device_pool.hpp"
 #include "pulsim/xdev/checks.hpp"
 #include "pulsim/pwl/preflight.hpp"
@@ -2089,6 +2090,35 @@ public:
                         if (f == known.end()) known[br.from] = t->second;
                         else known[br.to] = f->second;
                         grew = true;
+                    }
+                }
+                // An undeclared capacitor reads 0 V on the exact engine (its
+                // minimum-norm value) before the sources' charge is shared:
+                // where the placement above leaves one at another voltage
+                // than that charge gives (400 V onto C_top undeclared + C_bot
+                // at 300 V: C_top 100 V, the exact engine 50 V), the nodes
+                // take the charge's (a start the walk already places so keeps
+                // its bits).
+                std::vector<Index> caps;
+                for (Index b = 0; b < graph_.num_branches(); ++b) {
+                    if (pool_.is_capacitor(b)) caps.push_back(b);
+                }
+                pulsim::Vector target = pulsim::Vector::Zero(static_cast<int>(caps.size()));
+                for (Size k = 0; k < caps.size(); ++k) {
+                    if (const auto it = initial_conditions_.find(caps[k]);
+                        it != initial_conditions_.end()) {
+                        target[static_cast<Index>(k)] = it->second;
+                    }
+                }
+                pulsim::Vector xn = pulsim::Vector::Zero(static_cast<int>(n_nodes));
+                for (const auto& [node, v] : known) {
+                    if (node >= 0 && node < n_nodes) xn(node) = v;
+                }
+                if (const auto y = pwl::charge_projected_nodes(graph_, pool_, caps, target, xn,
+                                                               Real{0}, true)) {
+                    const Real s = std::max(xn.lpNorm<Eigen::Infinity>(), Real{1});
+                    for (Index nd = 0; nd < n_nodes; ++nd) {
+                        if (std::abs((*y)[nd] - xn[nd]) > Real{1e-9} * s) known[nd] = (*y)[nd];
                     }
                 }
             }
