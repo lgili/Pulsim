@@ -232,10 +232,11 @@ def test_coss_turn_off_energy_closes_in_the_run_balance():
     the window read -0.96 / -0.99 / -1.00 E_oss at dt = 1e-7 / 5e-8 /
     2.5e-8. The step is now cut where the diode clamps (2.164 ns, as the
     truth). Measured +0.0596 / +0.0236 / +0.0146: the ON interval's
-    second-order truncation (+0.0423 at 1e-7, ratio 4) plus the ramp
-    piece's own (+0.0117, one 2.164 ns step whatever dt; 0.0023 at dt = 1e-9
-    once dt resolves it). Bounds: that series with a 1.5x margin; a booked-
-    nowhere or twice E_oss moves it by about 1."""
+    second-order truncation (+0.0423 at 1e-7, ratio 4) plus the edge's
+    (0.2 us around it: +0.0175 / +0.0120 at 1e-7 / 2.5e-8, tending to
+    +0.0117, the ramp piece's own: one 2.164 ns step whatever dt; 0.0023 at
+    dt = 1e-9 once dt resolves it). Bounds: that series with a 1.5x margin;
+    a booked-nowhere or twice E_oss moves it by about 1."""
     eo = _e_oss(48.0)
     r1, _ = _turn_on_balance(1e-7, 2.7e-5, 3.2e-5)   # the turn-off at 2.8e-5 only
     r2, _ = _turn_on_balance(2.5e-8, 2.7e-5, 3.2e-5)
@@ -245,7 +246,7 @@ def test_coss_turn_off_energy_closes_in_the_run_balance():
 def test_coss_turn_off_ramp_reaches_the_inductor():
     """The turn-off's i_L step (row after the edge minus row at it) against a
     trbdf2 rtol 1e-9 run read at the same instants: the ramp's ∫v_sw·dt / L
-    = +4.4e-3 A missing before at every dt; measured -4.2e-5 A off now at
+    = +4.4e-3 A missing before at every dt; measured -4.1e-5 A off now at
     1e-7 and 2.5e-8 (the ramp piece's truncation). Bound 10x either way."""
     b, fn = _coss_buck()
     with warnings.catch_warnings():
