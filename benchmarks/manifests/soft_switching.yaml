@@ -1,6 +1,7 @@
 # Soft-switching references (OpenSpec add-soft-switching-validation): ZVS fraction and
 # switching-energy KPI columns, reference validation against the exact-truth baselines.
-# default = the plain fixed engine (LLC / PSFB: known trap-9 disagreements), variable = trbdf2.
+# default = the fixed engine at the release defaults (restart rule + event split; the plain
+# engine's trap-9 disagreements on LLC / PSFB are the test's pwl_plain cells), variable = trbdf2.
 # Checked by python/tests/test_soft_switching_kpi.py.
 benchmarks:
   - path: circuits/switching/buck/buck_hard_switching_reference.yaml

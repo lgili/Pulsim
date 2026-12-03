@@ -114,7 +114,8 @@ def test_the_fwd_carries_the_freewheeling_current():
 
 # release: F-5-1 closed. Under the restart rule the cut is an impulse record
 # (0.1 V*s, 5 J = L i^2 / 2 less the device's reverse leakage; i_L 100 A ->
-# 3.0e-4 A, the leakage, at the next row; it read -141.4 A) and the
+# 3.0e-4 A at the next row, below the 3.3e-4 A leakage and decaying; it read
+# -141.4 A) and the
 # voltage check reads it: "'QL' cut the current of 'L' ... 1.000e+08 V".
 def test_without_the_fwd_the_solver_says_so():
     """The trade this model makes on purpose. A device that
