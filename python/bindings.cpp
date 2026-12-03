@@ -760,9 +760,11 @@ void init_module(py::module_& m) {
     py::class_<models::ChannelTable>(m, "ChannelTable",
         "Tabulated MOSFET channel I_D(V_GS, V_DS) for add_power_mosfet(channel=): "
         "a rectilinear grid, V_DS from 0, I_D(V_GS, 0) = 0, non-decreasing in "
-        "both arguments (refused by name otherwise, pulsim.NetlistError); "
-        "bicubic Hermite with monotone per-axis tangents (C1); third quadrant "
-        "by terminal swap i(V_GS, V_DS < 0) = -I(V_GS - V_DS, -V_DS).")
+        "both arguments (refused by name otherwise, pulsim.NetlistError). "
+        "Interpolation: C1, exact at the nodes, non-decreasing in V_GS and V_DS "
+        "everywhere (so i * V_DS >= 0); below the lowest row the current falls "
+        "to 0 at v_off, above the top row it saturates; third quadrant by "
+        "terminal swap i(V_GS, V_DS < 0) = -I(V_GS - V_DS, -V_DS).")
         .def(py::init<std::vector<Real>, std::vector<Real>, std::vector<std::vector<Real>>>(),
              py::arg("v_gs"), py::arg("v_ds"), py::arg("I"),
              "I[i][j] = I_D at (v_gs[i], v_ds[j]) [A].")
@@ -773,7 +775,11 @@ void init_module(py::module_& m) {
              "(i, di/dv_gs, di/dv_ds) at one bias point, either sign of v_ds.")
         .def_property_readonly("v_gs", &models::ChannelTable::v_gs)
         .def_property_readonly("v_ds", &models::ChannelTable::v_ds)
-        .def_property_readonly("I", &models::ChannelTable::current_grid);
+        .def_property_readonly("I", &models::ChannelTable::current_grid)
+        .def_property_readonly("v_off", &models::ChannelTable::v_off,
+             "V_GS at and below which the channel is off [V]: the square law "
+             "through the two lowest rows at the last V_DS point (not below 0 V "
+             "for a lowest row above 0 V); the lowest row itself when it is all zero.");
 
     py::class_<models::ChargeTable>(m, "ChargeTable",
         "Monotone charge law Q(v) for a nonlinear capacitor: knots "
@@ -1639,9 +1645,10 @@ void init_module(py::module_& m) {
               py::call_guard<py::gil_scoped_release>(),
               "Synthesise the flat initial-state vector from recorded\n"
               "ICs. Returns a numpy array of size num_nodes +\n"
-              "num_state_branches with each IC slot populated and zero\n"
-              "elsewhere. Consumed by `pulsim.simulate` when\n"
-              "`initial_state=None`.")
+              "num_state_branches with each IC slot populated (when a\n"
+              "declared value is nonzero, the nodes DC voltage sources\n"
+              "hold placed with them) and zero elsewhere. Consumed by\n"
+              "`pulsim.simulate` when `initial_state=None`.")
         .def("state_var_names",
               &builder::CircuitBuilder::state_var_names,
               "Human-readable name for every entry of the state vector\n"
@@ -5490,11 +5497,13 @@ void init_module(py::module_& m) {
             const auto live_ring = live_ring_arg.value_or(nullptr);
             ShouldContinueFn continue_eff = should_continue;
             std::shared_ptr<pulsim::sim::RingRows> ring_rows;
+            pulsim::events::StepHooks ring_hooks;   // no listener: the run view's row 0 for the ring
             if (live_ring) {
                 auto ring = live_ring;  // shared_ptr copy into closure
                 // the stored rows (store_every), as sim::Simulation pushes them
                 std::tie(observer_eff, ring_rows) = pulsim::sim::ring_observer(
                     ring, step_observer, opts.store_every);
+                ring_rows->hooks = &ring_hooks;
                 auto user_cont = should_continue;
                 continue_eff = [ring, user_cont]() {
                     if (ring->stopped()) {
@@ -5531,7 +5540,8 @@ void init_module(py::module_& m) {
                                           b_extra_next_jump,
                                           next_edge_fn,
                                           tick_periods.empty() ? nullptr
-                                                               : &tick_plan);
+                                                               : &tick_plan,
+                                          ring_rows ? &ring_hooks : nullptr);
                 if (ring_rows) ring_rows->finish(result);
             }
             return result;
@@ -7677,10 +7687,12 @@ void init_module(py::module_& m) {
             const auto live_ring = live_ring_arg.value_or(nullptr);
             ShouldContinueFn continue_eff = should_continue;
             std::shared_ptr<pulsim::sim::RingRows> ring_rows;
+            pulsim::events::StepHooks ring_hooks;   // no listener: the run view's row 0 for the ring
             if (live_ring) {
                 auto ring = live_ring;
                 std::tie(observer_eff, ring_rows) = pulsim::sim::ring_observer(
                     ring, step_observer, opts.store_every);
+                ring_rows->hooks = &ring_hooks;
                 auto user_cont = should_continue;
                 continue_eff = [ring, user_cont]() {
                     if (ring->stopped()) {
@@ -7713,7 +7725,8 @@ void init_module(py::module_& m) {
                                           continue_eff,
                                           resume_ptr,
                                           b_extra_next_jump,
-                                          next_edge_fn);
+                                          next_edge_fn, nullptr,
+                                          ring_rows ? &ring_hooks : nullptr);
                 if (ring_rows) ring_rows->finish(result);
             }
             return result;

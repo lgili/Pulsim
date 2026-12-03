@@ -2227,13 +2227,13 @@ def _f_y_7_runs():
 
 
 def test_f_y_7_the_start_record_points_at_each_engines_first_post_pulse_row():
-    """Release finding F-Y-7, the sample: a record's ``sample`` is the first stored row
-    that holds the post-pulse state. pwl stores the pre-pulse start (8 V, 0 V) as row 0
-    and the pulse step [0, dt] ends at row 1 (sample 1, rec.t = t[0]: what
-    _reinit_samples, _collapse_rows and losses' cause lookup read); the exact engine
-    stores the right limit itself as row 0 (sample 0, rec.t = t[0]). The finding's
-    "sample 0 on pwl" would point at the pre-pulse row. Both engines: |lambda| and dW
-    to the closed form."""
+    """Release finding F-Y-7, the sample: a record's ``sample`` is the stored row that
+    ends the pulse. pwl's pulse step [0, dt] ends at row 1 (sample 1, rec.t = t[0]: what
+    _reinit_samples, _collapse_rows and losses' cause lookup read); its row 0 is the
+    start solved, which shares the 0 V source's charge as the exact engine's row 0 does
+    (4 V, 4 V; it stored the pre-pulse 8 V / 0 V while that row was kept as given). The
+    exact engine stores the right limit itself as row 0 (sample 0, rec.t = t[0]). Both
+    engines: |lambda| and dW to the closed form."""
     (ra, a), (re, e) = _f_y_7_runs()
     for r, rec, k_pre in ((ra, a, 0), (re, e, None)):
         assert abs(rec.lambda_) == pytest.approx(6e-6, rel=1e-6)
@@ -2244,7 +2244,7 @@ def test_f_y_7_the_start_record_points_at_each_engines_first_post_pulse_row():
         assert abs(va[k] - 4.0) < 0.01                        # the shared charge, 4 V
         if k_pre is not None:                                  # pwl: the step's start row
             assert k - 1 == k_pre
-            assert (va[k - 1], vb[k - 1]) == pytest.approx((8.0, 0.0), abs=1e-6 * 8.0)
+            assert (va[k - 1], vb[k - 1]) == pytest.approx((4.0, 4.0), abs=1e-6 * 8.0)
             assert t[k - 1] == rec.t
         else:
             assert (k, t[k]) == (0, rec.t)

@@ -24,6 +24,7 @@ below pins that ordering, since getting it backwards sizes the
 vector for a different circuit.
 """
 
+import warnings
 import numpy as np
 import pytest
 
@@ -112,9 +113,18 @@ def test_preflight_ties_do_not_desync_the_state_vector():
     b.add_capacitor("Cout", "m", "gnd", 1e-6, c0=2.0)
     with pytest.warns(UserWarning, match="regulariz"):
         res = p.simulate(b, t_end=1e-4, dt=1e-7, engine="pwl")
-    # It ran, and the declared 2 V is there — not silently dropped
-    # because the vector was sized for the pre-tie circuit.
-    assert float(np.asarray(res.v("m"))[0]) == pytest.approx(2.0, rel=1e-3)
+    # It ran, and the declared 2 V is in the start — not silently dropped
+    # because the vector was sized for the pre-tie circuit. Cin declares
+    # nothing, so it reads 0 V and the 10 V source's step onto the pair
+    # (10 - 2 = 8 V) is shared by charge: 2 + 8 * Cin / (Cin + Cout) = 6 V,
+    # the exact engine's row 0 (a dropped IC would read 5 V; the start
+    # vector as given, before the source's node was placed, read 2 V at
+    # row 0 and 7 V at row 1).
+    assert float(np.asarray(res.v("m"))[0]) == pytest.approx(6.0, rel=1e-6)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        exact = p.simulate(b, t_end=1e-4, dt=1e-7, engine="dsed")
+    assert float(np.asarray(exact.v("m"))[0]) == pytest.approx(6.0, rel=1e-6)
 
 
 def test_dsed_honours_builder_ics():

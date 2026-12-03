@@ -785,3 +785,38 @@ The open questions of `design.md` had no answer and none was marked
     stage-filter option; the cost is documented, not fixed, in this
     release. Fitting the mode and booking its energy through the loss
     tracker (option 2 of the handoff) stays open for a later release.
+
+25. **The post-edge step count is the requested tolerance, not the
+    estimator (re-measured 2026-12-03 on d6038007, no engine change).**
+    Per-step trace (estimate, scale, dominating row) on a 48 V switch with
+    1 nF across it into 5 Ohm, 50 kHz, defaults: 172 rows within 10 tau
+    of each turn-on with the nonlinear C_oss (dominated by its charge
+    row), 163 with a LINEAR capacitor (the stage filter is off by default
+    and does not run there: linear circuits pay the same cost). After 7
+    tenfold rejects and one smaller one (first edge of each parity only;
+    later edges start from the remembered post-edge step) the step sits
+    at h ~ 0.057 tau with estimate / tolerance 0.729 = 0.9^3, the
+    controller's fixed point, while the scale atol + rtol·|y| falls by
+    e^(-h/tau) per step: the state IS the decaying mode. TR-BDF2's exact
+    local error on y' = -y/tau at h = 0.0571 tau is 0.715 of that
+    tolerance, so the estimate is right to 2 %; at h = tau it is 1745x.
+    The stage-matrix filter is 1/(1 + gamma h / 2 tau) = 0.98 there
+    (entry 23). Rows per edge: 82 / 172 / 355 at rtol 1e-4 / 1e-5 / 1e-6
+    (~rtol^(-1/3)); 1092 at 1e-8, where the default atol floors the scale
+    at 1 V (1630 with atol 1e-11); 146 / 77 / 24 at atol 1e-6 / 1e-4 /
+    1e-2; `esdirk43` 26 (91 at rtol 1e-8; 1.4x the linear solves per run).
+    Fewer steps at the same promise need a higher order, not a filter.
+    Under the same norm steps above ~6.6e5 tau meet the tolerance again
+    (L-stability: true error ~4.8 tau/h |y_n|), but neither the raw nor
+    the filtered estimate sees that (the filtered one levels off at
+    1.6e5x the tolerance), the error grows as h shrinks there, and
+    stepping over drops the edge's energy. ll13 (rtol 1e-8, 50 us):
+    67-343 steps below 1e-11 s per edge, 2788 in the run (406 at the
+    defaults). The committed trapezoidal edge probe (dtp 34 to 1.2e4 tau,
+    amplification -0.89 to -0.9998) carries the L/R_off mode (tau ~
+    2e-13 s) past the edge with one sign flip; TR-BDF2 then resolves its
+    decay without oscillation, the step growing from 1.8 fs to 25 fs
+    over 1.4 ps, about 3 tau / h_0 steps. Two-phase loss ports: 10174
+    rows, 7728 round-off accepts, 7.94834e-3 J (as documented); the step
+    there is set by the C_oss charge rows, the round-off accepts follow
+    from it.

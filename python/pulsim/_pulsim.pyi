@@ -1560,7 +1560,7 @@ class FluxMapDQ:
         ...
 class ChannelTable:
     """
-    Tabulated MOSFET channel I_D(V_GS, V_DS) for add_power_mosfet(channel=): a rectilinear grid, V_DS from 0, I_D(V_GS, 0) = 0, non-decreasing in both arguments (refused by name otherwise, pulsim.NetlistError); bicubic Hermite with monotone per-axis tangents (C1); third quadrant by terminal swap i(V_GS, V_DS < 0) = -I(V_GS - V_DS, -V_DS).
+    Tabulated MOSFET channel I_D(V_GS, V_DS) for add_power_mosfet(channel=): a rectilinear grid, V_DS from 0, I_D(V_GS, 0) = 0, non-decreasing in both arguments (refused by name otherwise, pulsim.NetlistError). Interpolation: C1, exact at the nodes, non-decreasing in V_GS and V_DS everywhere (so i * V_DS >= 0); below the lowest row the current falls to 0 at v_off, above the top row it saturates; third quadrant by terminal swap i(V_GS, V_DS < 0) = -I(V_GS - V_DS, -V_DS).
     """
     def __init__(self, v_gs: collections.abc.Sequence[float], v_ds: collections.abc.Sequence[float], I: collections.abc.Sequence[collections.abc.Sequence[float]]) -> None:
         """
@@ -1579,6 +1579,11 @@ class ChannelTable:
     @property
     def v_gs(self) -> list[float]:
         ...
+    @property
+    def v_off(self) -> float:
+        """
+        V_GS at and below which the channel is off [V]: the square law through the two lowest rows at the last V_DS point (not below 0 V for a lowest row above 0 V); the lowest row itself when it is all zero.
+        """
 class ChargeTable:
     """
     Monotone charge law Q(v) for a nonlinear capacitor: knots (v, Q, C), cubic Hermite with C as exact tangents, so C(v) is the exact derivative of Q(v). Not odd; linear tails at the end-knot slopes; one knot must sit at v = 0 with Q = 0. Fritsch-Carlson monotonicity is checked and a violating tangent clamped.
@@ -2061,9 +2066,10 @@ class CircuitBuilder:
         """
         Synthesise the flat initial-state vector from recorded
         ICs. Returns a numpy array of size num_nodes +
-        num_state_branches with each IC slot populated and zero
-        elsewhere. Consumed by `pulsim.simulate` when
-        `initial_state=None`.
+        num_state_branches with each IC slot populated (when a
+        declared value is nonzero, the nodes DC voltage sources
+        hold placed with them) and zero elsewhere. Consumed by
+        `pulsim.simulate` when `initial_state=None`.
         """
     def magnetic_element(self, name: str) -> dict[typing.Any, typing.Any]:
         """

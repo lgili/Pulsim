@@ -127,7 +127,10 @@ def test_parity_all_in_all_out_square():
     # The explicit chain leaks through g_off = 1e-9 S; that is the
     # honest parity floor, far below any coupling/timing bug (which
     # shows up in volts, not microvolts).
-    assert np.max(np.abs(va_t - va_e)) < 1e-6
+    # Row 0: the explicit chain's is solved at t_start (pwl/consistent_row.hpp); the
+    # Thevenin arm's coupling is a b_extra_fn, outside that solve, so its row 0 keeps
+    # the start vector. The runs integrate from the same start: compare from row 1.
+    assert np.max(np.abs(va_t[1:] - va_e[1:])) < 1e-6
 
     v_c_thev = arm.v_c
     for i in range(N_SM):
@@ -173,7 +176,10 @@ def test_parity_partial_insertion_with_balancer_replay():
 
     va_t = np.asarray(res_t.v("a"))
     va_e = np.asarray(res_e.v("a"))
-    assert np.max(np.abs(va_t - va_e)) < 1e-6
+    # Row 0: the explicit chain's is solved at t_start (pwl/consistent_row.hpp); the
+    # Thevenin arm's coupling is a b_extra_fn, outside that solve, so its row 0 keeps
+    # the start vector. The runs integrate from the same start: compare from row 1.
+    assert np.max(np.abs(va_t[1:] - va_e[1:])) < 1e-6
 
     v_c_thev = arm.v_c
     for i in range(N_SM):
@@ -381,9 +387,12 @@ def test_parity_two_floating_arms():
 
     res_e = p.simulate(be, t_end=t_end, dt=DT, switch_fn=switch_fn)
 
+    # Row 0: the explicit chain's is solved at t_start (pwl/consistent_row.hpp); the
+    # Thevenin arm's coupling is a b_extra_fn, outside that solve, so its row 0 keeps
+    # the start vector. The runs integrate from the same start: compare from row 1.
     for node in ("a", "mid", "b2"):
-        d = np.max(np.abs(np.asarray(res_t.v(node))
-                           - np.asarray(res_e.v(node))))
+        d = np.max(np.abs(np.asarray(res_t.v(node))[1:]
+                           - np.asarray(res_e.v(node))[1:]))
         assert d < 1e-6, f"node {node}: {d}"
     for tag, arm in (("u", arm_u), ("l", arm_l)):
         chain = chains[tag]

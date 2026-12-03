@@ -218,14 +218,78 @@ def test_a_state_pwl_snapshot_lists_its_sources_in_the_trbdf2_order():
                                atol=1e-12)
 
 
-@pytest.mark.xfail(strict=False, reason=(
-    "a 'state' pwl group's snapshot origin is its queue origin, one step "
-    "behind the graph's grid (t0 + dt), and trbdf2 schedules the group "
-    "there: the graphs tick dt late after the resume (as before D11)"))
 def test_a_state_pwl_snapshot_resumes_the_graphs_on_their_grid_on_trbdf2():
+    """A 'state' pwl graph group's snapshot entry is its queue origin,
+    t0 + offset + dt (the call labelled tau + dt serves tau); trbdf2 now
+    reads the group's t0 from the graph (ControlPlan.resume_tick_origins).
+    Before, it scheduled the group there: every tick dt late (24.05T, ..)."""
     _r1, _r2, tl, _tp, ty = _state_pwl_then_trbdf2()
     np.testing.assert_allclose(tl, np.arange(24, 44) * T, rtol=0, atol=1e-12)
     np.testing.assert_allclose(ty, np.arange(6, 11) * 4 * T, rtol=0, atol=1e-12)
+
+
+def _ticks_after(e1, e2, split, offset, pickled=False):
+    """The loop's, the Python loop's and the user graph's (Rate 4T, its
+    offset) tick times after `split`: resumed from an `e1` 'state' run on
+    `e2`, or (e1 None) one uninterrupted `e2` run."""
+    import pickle
+
+    def kw(engine):
+        return dict(dt=DT, engine="pwl", **STATE) if engine == "pwl" \
+            else dict(engine="trbdf2", control_tick="state")
+
+    def parts():
+        b, _ = _loop()
+        _b, loop = _loop(b)
+        ch = p.MixedDomainBlockChain()
+        ch.add("g", p.Gain(k=2.0), inputs=dict(x="node:out"), output="y",
+               rate=p.Rate(4 * T, offset=offset * T))
+        ch.record_channel("y")
+        seen = []
+        py = types.SimpleNamespace(step_observer=_observer(seen), period=2 * T,
+                                   switch_fn=None)
+        return b, loop, ch, ch.make_step_observer(b), seen, py
+
+    b, loop, ch, obs, seen, py = parts()
+    loops = [loop] if pickled else [loop, py]
+    common = lambda: dict(switch_fn=loop.switch_fn, closed_loops=loops,  # noqa: E731
+                          step_observer=obs)
+    if e1 is None:
+        _sim(b, 44 * T, **kw(e2), **common())
+    else:
+        snap = _sim(b, split * T, **kw(e1), **common()).final_snapshot
+        if pickled:   # a fresh process: the graphs come back from the snapshot
+            snap = pickle.loads(pickle.dumps(snap))
+            b, loop, ch, obs, seen, py = parts()
+            loops = [loop]
+        _sim(b, 44 * T, t_start=split * T, resume_from=snap, **kw(e2), **common())
+    out = [np.asarray([d[0] for d in loop.duty_history]), np.asarray(seen),
+           np.asarray(ch._cxx_chain.get_recording_times())]
+    return [a[a > split * T + 1e-12] for a in out]
+
+
+@pytest.mark.parametrize("e1, e2, split, offset, pickled", [
+    ("pwl", "trbdf2", 24.0, 0.0, False),
+    ("pwl", "trbdf2", 24.3, 1.0, False),
+    ("pwl", "trbdf2", 24.3, 1.0, True),
+    ("trbdf2", "pwl", 24.3, 0.0, False),
+    ("trbdf2", "pwl", 24.3, 1.0, False),
+])
+def test_a_cross_engine_state_resume_ticks_where_the_uninterrupted_run_does(
+        e1, e2, split, offset, pickled):
+    """control_tick='state' resumed on the other engine: every source ticks
+    at the uninterrupted `e2` run's instants (trbdf2 lands them exactly, pwl
+    on its grid: round-off only; a late tick is dt = 5e-7 s off). Before:
+    pwl -> trbdf2 ticked the graphs dt late (an offset counted twice: 1.05T
+    late at offset T; off a tick the resume was refused by name), and a
+    user graph after a trbdf2 run labelled its pwl ticks dt late (its step
+    was never inferred: BlockChain::observe_fixed_step). trbdf2 -> pwl on a
+    gate edge (24T here) is refused by name."""
+    got = _ticks_after(e1, e2, split, offset, pickled)
+    want = _ticks_after(None, e2, split, offset, pickled)
+    for g, w in zip(got, want):
+        assert len(g) == len(w)
+        np.testing.assert_allclose(g, w, rtol=0, atol=1e-12)
 
 
 def test_a_state_sweep_still_ticks_its_graphs_from_the_queue():

@@ -584,7 +584,9 @@ drain-terminal current and `device_loss_summary` lists it (`kind =
 "power_mosfet"`, `v_DS · i_D` of the external pins, gate drive
 excluded). A measured output characteristic replaces the Level-1 law
 with `channel=p.ChannelTable(v_gs, v_ds, I)` (needs `fq_device=True`) (monotone, `I(V_GS, 0) =
-0`, third quadrant by terminal swap).
+0`, third quadrant by terminal swap). The interpolation reproduces the nodes, is non-decreasing in
+`V_GS` and `V_DS` everywhere (never generates power), falls to 0 at `t.v_off` below the lowest row
+and saturates above the top row.
 
 ## What's *not* covered
 

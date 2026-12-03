@@ -415,7 +415,8 @@ private:
     std::vector<Term> terms_;
     std::vector<Size> general_;    // the others (products, devices)
     std::vector<Real> row_, pending_, pending_left_, blk_;
-    Vector x_last_, x_seed_, x_row_;
+    Vector x_last_, x_seed_, x_row_, x_row0_;
+    bool has_row0_ = false;
     std::vector<Real> seed_;
     bool seeded_ = false, restored_ = false;
     const topology::Graph* graph_ = nullptr;
@@ -566,10 +567,15 @@ private:
                 throw std::logic_error("LoopFeed: device readings need set_circuit() first");
             }
         }
+        // the stored row 0 when the engine solved it (StepRunView::row0):
+        // the first sample reads it, as the stored-array pass does
+        const Vector* r0 = view_of_ != nullptr ? view_of_->run_view().row0 : nullptr;
+        has_row0_ = r0 != nullptr && !same(*r0, x0);
+        if (has_row0_) x_row0_ = *r0;
         // the histories at the start (a capacitor's starting companion
         // current): the first step's start reading when it starts from x0
         seed_.resize(names_.size());
-        eval(0, x0, m0, seed_);
+        eval(0, has_row0_ ? x_row0_ : x0, m0, seed_);
         x_seed_ = x0;
         mask_seed_ = m0;
         x_row_.resize(x0.size());   // a batched row the general path takes
@@ -838,8 +844,10 @@ private:
             // limit: the run's start is the first sample, the line's start
             // a jump from it
             const bool line0 = view.line && seeded_ && !same(xs, x_seed_);
-            eval(t0, line0 ? x_seed_ : xs, line0 ? mask_seed_ : ms, row_);
-            if (seeded_ && (line0 || same(xs, x_seed_))) {
+            const bool at_seed = seeded_ && (line0 || same(xs, x_seed_));
+            eval(t0, at_seed && has_row0_ ? x_row0_ : line0 ? x_seed_ : xs,
+                 line0 ? mask_seed_ : ms, row_);
+            if (at_seed) {
                 // a reading of the histories at the run's start
                 for (Size j = 0; j < readings_.size(); ++j) {
                     const auto law = readings_[j].dev.law;

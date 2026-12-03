@@ -1242,7 +1242,7 @@ public:
 
     /// Move the records into a result.
     template <typename Result>
-    void write(Result& out) {
+    void write(Result& out, Real t_end = std::numeric_limits<Real>::infinity()) {
         settle_deferred_();
         out.device_losses.clear();
         // queued, or owed to a step that was not accepted (an abort)
@@ -1251,8 +1251,19 @@ public:
         for (const auto& n : now_) pending += n.e;
         for (const auto& d : devs_) {
             auto r = d.rec;
-            r.E_on = d.e_on.value();
-            r.E_off = d.e_off.value();
+            auto e_on = d.e_on, e_off = d.e_off;
+            // The half-open window [t_start, t_end): an edge booked AT t_end
+            // (landed there) belongs to the run that starts at it. It stays
+            // in the state (save() ran first), so a resume reports it.
+            while (!r.events.empty() && !(r.events.back().t < t_end)) {
+                const auto& ev = r.events.back();
+                (ev.turn_on ? e_on : e_off).add(-ev.e);
+                --(ev.turn_on ? r.n_on : r.n_off);
+                if (d.node >= 0) pending -= ev.e;
+                r.events.pop_back();
+            }
+            r.E_on = e_on.value();
+            r.E_off = e_off.value();
             r.E_cond_electrical = d.e_el.value();
             r.E_cond_table = d.e_tab.value();
             r.E_impulse = d.e_imp.value();
