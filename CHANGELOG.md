@@ -6,6 +6,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: a floating diode bridge with a `b_extra_fn` or device losses no longer turns on a step late (fixed engine, restart rule + split)
+
+With `discontinuity_restart=True` and `enable_substep_state_correction=True`, a run that passed a
+`b_extra_fn` (even one that returns zeros) or set device losses (`set_device_losses`, even with the heat
+only recorded) switched off, for the whole run, the step that locates a diode turning on alone on a
+floating bridge (on the pair's summed voltage) and sets the island's common mode from its OFF diodes'
+leakage. That diode then turned on at the step end. The island's leakage balance now includes any current
+injected into its node rows, and these runs take the same path as runs without them.
+
+One bridge, 325 V / 50 Hz into 470 µF ‖ 1 kΩ, `dt` = 1.25e-7 (charge residual per D1 / D3 window against
+its D2 / D4 mirror; D1 turn-on near 24.367 ms, `engine='dsed'`: 24.36696876 ms):
+
+| run | before | after |
+|---|---|---|
+| no injection | −3.3e-15 C, 24.36696876 ms | unchanged (bit-identical) |
+| zero `b_extra_fn` | −1.389e-8 C, 24.36700000 ms | −3.3e-15 C, 24.36696876 ms (bit-identical to no injection) |
+| losses recorded (`Tj=`) | −1.389e-8 C, 24.36700000 ms | as no injection (bit-identical) |
+| losses into a thermal node | −1.389e-8 C, 24.36700000 ms | +4.6e-15 C, 24.36696876 ms |
+| 10 mA `b_extra_fn` at the bus | 24.35762500 ms | 24.35760196 ms (same as a 10 mA current source, and as `dt` / 10) |
+
+At `dt` = 6.25e-8 the error was −6.825e-9 C (first order in `dt`); now −3.6e-15 C. Runs without a
+`b_extra_fn` and without device losses are bit-identical.
+
 ### Performance (no result moves): part of the TR-BDF2 per-step cost drift recovered
 
 The variable-step engine had grown more expensive per step since `9ca6e8f5` while its results stayed

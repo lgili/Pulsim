@@ -434,25 +434,71 @@ def test_split_locates_turn_ons_on_two_floating_bridges_on_their_pair_sums(ofs):
     assert not [x for x in w if "held the diode" in str(x.message) and "BS__" in str(x.message)]
 
 
-def test_the_lone_turn_on_pair_sum_is_refused_with_an_injection():
-    """The lone turn-on's pair sum and its KCL step do not act when a current is injected into a
-    node row (`b_extra_fn`, device losses: the KCL step does not see it): a zero `b_extra_fn`
-    selects the pre-fix path, which leaves the late turn-on on the single bridge and on two
-    bridges (both runs differ from the plain ones)."""
+@pytest.mark.parametrize("case", ["zero", "losses", "losses_heat", "at_p"])
+def test_the_lone_turn_on_pair_sum_holds_with_an_injection(case):
+    """A `b_extra_fn` (even a zero one) or device losses switched the lone turn-on's pair sum and
+    its KCL step off for the whole run (a run-wide guard), so the pair turned on one step late:
+    -1.389e-8 C per D1 / D3 window against its D2 / D4 mirror at dt 1.25e-7 (b44020c4), the
+    same with a zero `b_extra_fn`, losses only recorded (Tj=) and losses heating a thermal node.
+    The KCL step now takes the current injected into the island's node rows on its right-hand side.
+
+    Each case has an oracle without the injection that must give the same waveform: the plain run
+    (zero injection; losses, which inject nothing into the bridge's rows) or the same 10 mA as a
+    current source (at_p: +b at p draws it out of p). Bound rel 1e-6 of each row's peak (cross-platform band; the runs
+    agree to round-off). A late turn-on measures about 1e-2 of the peak on the input current
+    near each turn-on. The mirror windows also hold (bound and derivation: _mirror_windows)."""
     dt = 1.25e-7
     kw = dict(engine="pwl", mode_selection="auto", dt=dt, **SPLIT)
 
-    def run(b, zero_injection):
-        z = np.zeros(b.pool.state_size(b.graph))
+    def run(b, **extra):
         with warnings.catch_warnings(record=True):
             warnings.simplefilter("always")
-            r = p.simulate(b, 0.06, b_extra_fn=(lambda t: z) if zero_injection else None, **kw)
-            return np.asarray(r.times), np.asarray(r.states)
+            return p.simulate(b, 0.06, **kw, **extra)
 
-    for make in (_floating_bridge_c, lambda: _two_floating_bridges(0.3, dt)):
-        t0, x0 = run(make(), False)
-        t1, x1 = run(make(), True)
-        assert not (np.array_equal(t0, t1) and np.array_equal(x0, x1))
+    b = _floating_bridge_c()
+    ref = _floating_bridge_c()
+    extra = {}
+    if case == "zero":
+        z = np.zeros(b.pool.state_size(b.graph))
+        extra["b_extra_fn"] = lambda t: z
+    elif case == "at_p":
+        v = np.zeros(b.pool.state_size(b.graph))
+        v[b.node_id_of("p")] = 10e-3
+        extra["b_extra_fn"] = lambda t: v
+        ref.add_current_source("Ip", "gnd", "p", 10e-3)   # the same 10 mA (+b draws it out of p)
+    else:
+        if case == "losses_heat":
+            for c in (b, ref):
+                c.add_capacitor("Cth", "tj", "gnd", 1e-3)
+                c.add_resistor("Rth", "tj", "gnd", 10.0)
+        for d in ("D1", "D2", "D3", "D4"):
+            if case == "losses":
+                b.set_device_losses("BR__" + d, Tj=25.0)
+            else:
+                b.set_device_losses("BR__" + d, junction="tj")
+    r = run(b, **extra)
+    r0 = run(ref)
+    names = ["BR__D1", "BR__D2", "BR__D3", "BR__D4"]
+    for n in names:
+        i, i0 = np.asarray(r.i(n)), np.asarray(r0.i(n))
+        assert i.shape == i0.shape
+        assert np.max(np.abs(i - i0)) <= 1e-6 * np.max(np.abs(i0)), n
+    vp, vp0 = np.asarray(r.v("p")), np.asarray(r0.v("p"))
+    assert np.max(np.abs(vp - vp0)) <= 1e-6 * np.max(np.abs(vp0))
+    if case != "at_p":   # at_p: its bus is still charging (no half-wave mirror)
+        _mirror_windows(r, dt, ["BR__D1"], ["BR__D2"], 2, 3)
+
+
+def test_the_lone_turn_on_pair_sum_holds_on_two_bridges_with_a_zero_injection():
+    """Two floating bridges (two diode islands) with a zero `b_extra_fn`: the run of
+    test_split_locates_turn_ons_on_two_floating_bridges_on_their_pair_sums, same bound."""
+    dt = 1.25e-7
+    b = _two_floating_bridges(0.3, dt)
+    z = np.zeros(b.pool.state_size(b.graph))
+    with warnings.catch_warnings(record=True):
+        warnings.simplefilter("always")
+        r = p.simulate(b, 0.06, engine="pwl", mode_selection="auto", dt=dt, b_extra_fn=lambda t: z, **SPLIT)
+        _mirror_windows(r, dt, ["BR__D1", "BS__D1"], ["BR__D2", "BS__D2"], 2, 3, n_cuts=2)
 
 
 # ---- the restart rule on a diode at exactly zero current (no false mask cycle) ---------------
