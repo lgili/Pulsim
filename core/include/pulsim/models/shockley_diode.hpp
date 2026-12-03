@@ -209,10 +209,18 @@ struct ShockleyDiode {
         S i = limited_exp_branch_(vd, p);
 
         // Reverse breakdown, mirrored through the same limiter so
-        // it cannot overflow either. Disabled at BV = 0.
+        // it cannot overflow either. Disabled at BV = 0. Its value at
+        // vd = 0, I_S·(e^{−BV/nV_T} − 1), is taken off so the branch
+        // passes through the origin: without it the diode carried
+        // +I_S at 0 V and generated power (up to I_S·nV_T/e) for
+        // −BV/2 < vd < 0. Both branches are increasing in vd and
+        // vanish at 0, so i·vd ≥ 0; the change is that constant,
+        // |Δi| ≤ I_S, so the reverse leakage now reads −I_S.
         if (p.BV > Real{0}) {
             const S over = S{-p.BV} - vd;   // > 0 past the knee
-            i = i - limited_exp_branch_(over, p);
+            const S zero = S{-p.BV};
+            i = i - (limited_exp_branch_(over, p)
+                     - limited_exp_branch_(zero, p));
         }
 
         return i + vd * p.G_min;

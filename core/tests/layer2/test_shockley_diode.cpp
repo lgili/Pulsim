@@ -153,6 +153,23 @@ TEST_CASE("ShockleyDiode — blocks in reverse, breaks down on demand",
     REQUIRE(std::isfinite(iD(z, -500.0)));     // and still finite
 }
 
+TEST_CASE("ShockleyDiode — the breakdown branch is passive through 0 V",
+          "[v2][layer2][shockley_diode][unit]") {
+    // It used to carry +I_S at 0 V and generate for −BV/2 < v < 0.
+    ShockleyDiode::Params z;
+    z.I_S = 1e-9; z.n = 1.8; z.BV = 100.0;
+    REQUIRE(iD(z, 0.0) == 0.0);
+    Real prev = -1e300;
+    for (Real v = -110.0; v <= 1.0; v += 1e-3) {
+        const Real i = iD(z, v);
+        REQUIRE(i * v >= 0.0);
+        REQUIRE(i >= prev);
+        prev = i;
+    }
+    // reverse, between the knees: the textbook leakage −I_S + G_min·v
+    REQUIRE(iD(z, -50.0) == Approx(-1e-9 - 50.0 * z.G_min).epsilon(1e-6));
+}
+
 TEST_CASE("ShockleyDiode — the tempco needs I_S, not just kT/q",
           "[v2][layer2][shockley_diode][unit]") {
     // Raising V_T alone RAISES the drop — the opposite of the
