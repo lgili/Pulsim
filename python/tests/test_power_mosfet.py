@@ -543,19 +543,15 @@ def _threshold_case():
     cmax, cmin, a = 1e-9, 50e-12, 0.5
     s_ = (cmax - cmin) / (1 + math.pi / 2)
 
-    def lg(z):
-        return 0.5 * (1 + math.tanh(0.5 * z))
-
-    def fwd(vov, vds):
-        al, be = lg(KAP * vov), lg(KAP * (vov - vds))
-        return al * (be * K * (2 * vov * vds - vds * vds) + (1 - be) * K * vov * vov)
+    def sp(x):   # the law's softplus, ln(1 + e^{κx})/κ (models/mosfet_level1.hpp)
+        return max(x, 0.0) + math.log1p(math.exp(-KAP * abs(x))) / KAP
 
     def rhs(t, y):
         vg, vd = y
         u = vg - vd
         c = cmax - s_ + s_ * (math.tanh(a * u) if u > 0 else math.atan(a * u))
         vov = vg - VT
-        i = (-fwd(vov - vd, -vd) + 2 * fwd(vov - 0.5 * vd, 0.0)) if vd < 0 else fwd(vov, vd)
+        i = K * (sp(vov) ** 2 - sp(vov - vd) ** 2)   # λ = 0
         drv = 6 - 6 * math.cos(2 * math.pi * F * t)
         return np.linalg.solve([[CGS + c, -c], [-c, c]], [(drv - vg) / RG, (VDD - vd) / RL - i])
 
@@ -655,7 +651,9 @@ def test_res_i_and_loss_row_against_a_sense_resistor(engine, dev, request):
         # lines, absent from this test's base 785d604e): 4.35e-9 of scale at the
         # h = 2.1e-16 s sliver step that ends the gate edge (t = 105 ns), the
         # Newton charge tolerance over h, as the "linear" case below; open item
-        request.applymarker(pytest.mark.xfail(strict=True, reason="trbdf2 sliver step "
+        # Passive level-1 law (2026-12-03): 2.73e-9 at the same sliver (h = 2.1e-16 s,
+        # t = 105 ns), so it passes; decided at that step's round-off, hence not strict.
+        request.applymarker(pytest.mark.xfail(strict=False, reason="trbdf2 sliver step "
                                               "4.35e-9 of scale > 3e-9 (batch 7)"))
     d = DEV if dev == "linear" else _pm_laws()
     b, r = _p4_sense(d, engine)

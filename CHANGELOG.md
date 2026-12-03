@@ -6,6 +6,50 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed (every level-1 MOSFET result moves): the level-1 MOSFET law is passive
+
+`add_mosfet_level1` (YAML `mosfet_level1`), the channel of `add_power_mosfet`, the SPICE LEVEL 1 /
+VDMOS import and the benchmark reader's v1 `mosfet` (`kp`/`vth`) share one law, now
+`i = K·[s(V_GS − V_T)² − s(V_GD − V_T)²]·(1 + λ·|V_DS|)` with the softplus
+`s(x) = ln(1 + e^{κx})/κ`: the classic Shichman-Hodges law in its drain/source-symmetric form with
+`max(x, 0)` smoothed. Same parameters, same meaning (`kappa` is now the softplus sharpness;
+`s'(x)` is the old logistic). It replaces the logistic blend of the triode polynomial, which was not
+passive near threshold. Because `s` is increasing and `V_GS − V_GD = V_DS`, the bracket has the sign
+of `V_DS`, so `i·V_DS ≥ 0` everywhere for `λ ≥ 0` and `∂i/∂V_DS ≥ 0`; the law is odd under a
+terminal swap, zero at `V_DS = 0` and C¹ there (C^∞ elsewhere). K = 1.43, κ = 15: worst `i·V_DS`
+−0.290 mW (V_OV = −0.20 V, V_DS = −0.21 V) → ≥ 0 (0 only at `V_DS = 0`); worst slope `∂i/∂V_DS`
+−0.040 S → ≥ 0. A gate ramped 2.5 → 3.5 V through threshold with −0.25 V behind 1 Ω on the drain:
+the device's power −0.276 mW at 0.26 ms → never negative, on `pwl` and `trbdf2`.
+Size of the change: everywhere `|Δi| ≤ 1.46·K/κ²·(1 + λ|V_DS|)` (9.2 mA for K = 1.43, κ = 15),
+reached at the saturation knee `V_DS ≈ V_OV` and at threshold; away from the knee the relative change
+is 3.8e-3 / 7.0e-4 (triode V_DS = 0.1·V_OV / saturation V_DS = 3·V_OV) at V_OV = 0.5 V, 5.8e-6 /
+3.5e-7 at 1 V, 8.5e-12 / 1.0e-13 at 2 V and 0 at 5 V. Against the ideal (unsmoothed) law the new one
+is closer: sup error 0.73·K/κ² instead of 0.93·K/κ², and below 2·e^{−κm} relative where both
+overdrives are at least m ≫ 1/κ in size.
+Numbers that moved (base = `land/batch-74` 4dc0c313, both built the same way):
+- ngspice output curves (`test_power_mosfet_ngspice.py`): closer everywhere except AT the knee
+  `V_DS = V_OV`, where the old blend was exact by construction and the softplus reads
+  `(ln2/κ)²/V_OV²` low (2.37e-4 / 5.9e-5 / 2.6e-5 at V_OV = 3 / 6 / 9 V); |V_OV − V_DS| ≥ 1 V
+  3.8e-8 → 5.1e-9, at 0.5 V 1.6e-5 → 4.2e-6, transfer curve at V_OV = 1 V 3.1e-7 → 4.1e-8. The
+  knee points' tolerance is now that derived value plus 10 % (1e-4 before: looser at V_OV = 3 V,
+  tighter at 6 and 9 V).
+- The gate-ramp cut at the default cap (`test_restart_newton_gate_ramp.py`, 1 ps MOSFET fall,
+  64 pieces): the whole 5 J used to leave as a cut-set record caused by the MOSFET; now the pieces
+  book it in Q / Q_body (0.0289 / 4.9802 J against the trbdf2 truth 0.0221 / 4.9779 J, balance
+  −9.1e-3 J, inside the file's own per-piece bound 0.035 J). The truth itself moved
+  0.0485 / 4.9515 → 0.0221 / 4.9779 J (the channel now turns off as `e^{2κV_OV}` below threshold).
+- The power-MOSFET sense-resistor check on `trbdf2` (laws): 4.35e-9 → 2.73e-9 of scale at the same
+  2e-16 s sliver step; its expected failure is now `strict=False` (decided at round-off).
+- Threshold-crossing order (`test_power_mosfet.py`, reference law in the test updated to the new
+  one): pwl 2.00 / 2.00 per halving, trbdf2 2.06.
+- Benchmarks (no frozen value moves past its freeze): `ll08_buck_mosfet` pwl 0.2274 → 0.2269
+  (frozen 0.227), pwl+restart 0.0656 → 0.0655 and pwl+split 0.06516 → 0.06517 (frozen 0.0842),
+  trbdf2 1.020e-4 → 1.062e-4; `buck_mosfet_nonlinear` within 2e-8 relative; `mosfet_nmos_dc` pwl
+  3.5e-15 → 0.
+- Newton iterations, base → new (pwl / trbdf2): common-source amplifier 710 → 665 / 4524 → 4284,
+  slow threshold ramp 435 → 423 / 4021 → 3787, double pulse 16838 → 16837 / 7198 → 7027,
+  synchronous freewheel, `mosfet_nmos_dc` and `buck_mosfet_nonlinear` unchanged, `ll08_buck_mosfet`
+  6813 → 6811 / 22356 → 22663 (+1.4 %, 2153 → 2155 steps).
 ### Fixed (loss readings change on `engine='trbdf2'`): `device_loss_summary` reads the step after a gate edge under its own mask
 
 TR-BDF2 lands a gate edge and integrates the next step wholly under the post-edge mask, from a
@@ -29,7 +73,8 @@ not L-stable), with today's numbers (the capacitor row's figures hold in steady 
 release options 1.3e-5 A; over the start-up they are larger, 0.69 / 0.049 / 0.011 A); the π-section line's 27 % overshoot is the lumped
 ladder's own response (every engine and step size gives 1.2713 V); the DC motor observer's 13.6 %
 is first order and unchanged by the release options; the level-1 MOSFET's −0.29 mW near threshold
-is a defect of the law (not passive there), not of the integration.
+was a defect of the law (not passive there), not of the integration (fixed: see the passive
+level-1 law above).
 
 ### Fixed (recorder readings change under the restart rule): a nonlinear capacitor's or Lauritzen diode's current in a recorder no longer changes the other probes' readings
 

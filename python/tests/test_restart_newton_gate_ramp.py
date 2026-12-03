@@ -111,15 +111,20 @@ def test_at_the_default_cap_the_residual_is_second_order_and_named(fall):
     assert err[6] > 4 * err[8], err
 
 
-def test_at_the_cap_a_mode_faster_than_its_pieces_is_recorded_not_lost():
-    """The MOSFET's 1 ps fall at the default cap: the mode outruns the 64 pieces' probe
-    window and the remainder is a cut-set record caused by the MOSFET (booked to its
-    E_impulse), as before this change; the balance closes on named readings."""
+def test_at_the_default_cap_the_mosfet_fall_is_booked_in_its_devices():
+    """The MOSFET's 1 ps fall at the default cap (64 pieces). With the sigmoid-blended
+    level-1 law the whole 5 J left as a cut-set record caused by Q (its E_impulse); with
+    the passive softplus law (2026-12-03) the pieces integrate it and book it in Q and
+    Q_body. Measured against the trbdf2 truth of the same law: Q 0.0289 vs 0.0221 J,
+    Q_body 4.9802 vs 4.9779 J, balance −9.1e-3 J; inside the SDIRK per-piece bound
+    _bound(fall, 6) = 0.035 J that the 8-halvings test applies at its own cap."""
     r, rec, e, e_l = _run("mosfet", 1e-12, engine="pwl", **SPLIT)
+    tol = _bound(1e-12, 6)
     assert r.counters["restart_gate_ramp_caps"] >= 1
-    assert rec > 0.1 * E and r.reinit_records[0].cause == "Q", list(r.reinit_records)
-    assert r.device_energy("Q")["E_impulse"] == pytest.approx(rec, rel=1e-9)
-    assert abs(E - rec - sum(e) - e_l) <= 1e-3 * E
+    assert rec == pytest.approx(0.0, abs=1e-9), list(r.reinit_records)
+    for got, want in zip(e, _truth("mosfet", 1e-12)):
+        assert abs(got - want) <= tol, (e, _truth("mosfet", 1e-12), tol)
+    assert abs(E - rec - sum(e) - e_l) <= tol, (rec, e, e_l)
 
 
 @pytest.mark.parametrize("split", [False, True])
