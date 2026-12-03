@@ -1771,16 +1771,27 @@ inline SimulationResult run_transient_trbdf2(
         result.gate_mask_fn = [&diodes] { return diodes.gate_mask(); };
     }
     result.times.push_back(opts.t_start);
-    Vector row0;   // empty: row 0 is x (read by the hooks' first sample)
-    // the mode row 0 is solved under when it re-decides a diode (run_transient)
-    topology::SwitchStateMask row0_mask = initial_mask;
-    bool row0_redecided = false;
-    Vector row0_cap_b;               // per branch: a capacitor's current at the solved row
-    std::vector<Real> row0_cap;      // the same per history entry (StepRunView::row0_cap)
-    if (resume_from == nullptr) {
-        // the stored row 0: the start's algebraic part solved under the
-        // mask it records (pwl/consistent_row.hpp); x stays the start
-        [&]() PULSIM_STEP_DRIVER {
+    // Row 0 and what the start's readers take from it; it outlives the start
+    // (the hooks' run view points into it). One object and one out-of-line
+    // call: per-run setup kept out of the step loop's frame and registers.
+    struct StartRow {
+        Vector row;   // empty: row 0 is x (read by the hooks' first sample)
+        // the mode row 0 is solved under when it re-decides a diode (run_transient)
+        topology::SwitchStateMask mask;
+        bool redecided = false;
+        Vector cap_b;              // per branch: a capacitor's current at the solved row
+        std::vector<Real> cap;     // the same per history entry (StepRunView::row0_cap)
+    } row0s;
+    [&]() PULSIM_STEP_DRIVER {
+        Vector& row0 = row0s.row;
+        topology::SwitchStateMask& row0_mask = row0s.mask;
+        bool& row0_redecided = row0s.redecided;
+        std::vector<Real>& row0_cap = row0s.cap;
+        row0_mask = initial_mask;
+        if (resume_from == nullptr) {
+            // the stored row 0: the start's algebraic part solved under the
+            // mask it records (pwl/consistent_row.hpp); x stays the start
+            Vector& row0_cap_b = row0s.cap_b;
             row0 = pwl::consistent_start_row(graph, pool, initial_mask, opts.t_start, x,
                                              static_cast<bool>(b_extra_fn), &row0_mask,
                                              nl_refresh ? nullptr : &nl_static,   // a caller's override: not called an extra time
@@ -1793,26 +1804,26 @@ inline SimulationResult run_transient_trbdf2(
                     row0_cap.push_back(std::isnan(ic) ? e.i_prev : ic);
                 }
             }
-        }();
-    } else {
-        result.states.push_back(x);
-    }
-    result.event_iteration_count.push_back(0);
-    result.record_switch_state(row0_redecided ? row0_mask : initial_mask, !initial_seeded);
-    if (hooks) {
-        hooks->start(x, initial_mask, {&history, &hs, &last_probe_dt, nullptr, nullptr, nullptr, nullptr, false,
-                                       row0.size() > 0 ? &row0 : nullptr,
-                                       row0_redecided ? &row0_mask : nullptr,
-                                       row0_cap.empty() ? nullptr : row0_cap.data()});
-    }
-    if (lt) {
-        if (resume_from != nullptr && !resume_from->loss_state.empty()) {
-            lt->restore(resume_from->loss_state);   // the heat in flight too
         } else {
-            // the solved row and its mode (run_transient)
-            lt->begin(row0.size() > 0 ? row0 : x, row0_redecided ? row0_mask : initial_mask);
+            result.states.push_back(x);
         }
-    }
+        result.event_iteration_count.push_back(0);
+        result.record_switch_state(row0_redecided ? row0_mask : initial_mask, !initial_seeded);
+        if (hooks) {
+            hooks->start(x, initial_mask, {&history, &hs, &last_probe_dt, nullptr, nullptr, nullptr, nullptr, false,
+                                           row0.size() > 0 ? &row0 : nullptr,
+                                           row0_redecided ? &row0_mask : nullptr,
+                                           row0_cap.empty() ? nullptr : row0_cap.data()});
+        }
+        if (lt) {
+            if (resume_from != nullptr && !resume_from->loss_state.empty()) {
+                lt->restore(resume_from->loss_state);   // the heat in flight too
+            } else {
+                // the solved row and its mode (run_transient)
+                lt->begin(row0.size() > 0 ? row0 : x, row0_redecided ? row0_mask : initial_mask);
+            }
+        }
+    }();
 
     // Coupling-aware inductor di/dt for the LTE (a coupled winding's
     // v = L·di/dt + M·di_other/dt, so f ≠ v/L there). Resolved once.
@@ -3598,10 +3609,12 @@ inline SimulationResult run_transient_trbdf2(
             // The proposal the end of the run cut short is what a resume
             // continues from (the snapshot's controller block).
             end_cut_h = t_stop - t < h ? h : Real{0};
-            h = std::clamp(h, std::min(newton_below_floor ? std::max(h_min, h_cond)
-                                                          : h_lo, t_stop - t),
-                           std::min(h_max, t_stop - t));
-            newton_below_floor = false;
+            Real h_floor = h_lo;
+            if (newton_below_floor) [[unlikely]] {   // cleared here only: no store per step
+                h_floor = std::max(h_min, h_cond);
+                newton_below_floor = false;
+            }
+            h = std::clamp(h, std::min(h_floor, t_stop - t), std::min(h_max, t_stop - t));
             gate.learn_period(sw_now, t);
             if (has_ticks && !(opts.h_max > Real{0})) {
                 h = std::min(h, std::max(gate.period_cap(), h_lo));
