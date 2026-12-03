@@ -42,27 +42,48 @@
 // the model is wrong.
 //
 // The clamp is a smooth max, so Newton keeps a continuous
-// derivative:
+// derivative, shifted so that it passes through the origin:
 //
-//     I_C = α(V_GE) · smoothmax0(V_CE − V_CE_sat) / R_CE_sat
-//     smoothmax0(x) = (x + sqrt(x² + v_knee²)) / 2
+//     I_C = α(V_GE) · [s(V_CE − V_CE_sat) − s(−V_CE_sat)] / R_CE_sat
+//     s(x) = (x + sqrt(x² + v_knee²)) / 2
 //
-// which is C^∞, strictly monotone and strictly positive, tends to
-// x for x >> v_knee and to 0 for x << −v_knee.
+// s is C^∞, strictly increasing and positive, tends to x for
+// x >> v_knee and to 0 for x << −v_knee.
+//
+// PASSIVE (fix/core-level1-igbt-passive). The unshifted
+// α·s(V_CE − V_CE_sat)/R was positive at every V_CE, so with the
+// gate on it pushed 3.3e-4 A through V_CE = 0 and generated up to
+// α·v_knee²/(4·R_CE_sat) = 0.50 mW for V_CE < 0 (defaults). Now
+// f(V_CE) = s(V_CE − V_CE_sat) − s(−V_CE_sat) is strictly
+// increasing with f(0) = 0, so f has the sign of V_CE:
+// I_C·V_CE ≥ 0 for every (V_GE, V_CE), and ∂I_C/∂V_CE = α·s'/R > 0.
+// It is evaluated as the exact identity
+//     f = V_CE · (s(a) + s(b)) / (r(a) + r(b)),
+//     a = V_CE − V_CE_sat, b = −V_CE_sat, r(x) = sqrt(x² + v_knee²)
+// (s(a) − s(b) = ((a − b) + (r(a) − r(b)))/2 and
+// r(a) − r(b) = (a − b)(a + b)/(r(a) + r(b))), whose second factor
+// is a ratio of positive numbers, so the sign holds in floating
+// point too and f(0) = 0 exactly; s(x < 0) is v_knee²/(2(r − x)),
+// free of the cancellation in x + r. The Jacobian is this body under
+// forward AD. AGAINST THE PREVIOUS LAW the current moved by the
+// constant α·s(−V_CE_sat)/R_CE_sat at every V_CE, which for
+// V_CE_sat > 0 is below α·v_knee²/(4·V_CE_sat·R_CE_sat):
+// 3.3e-4 A at the defaults (1e-4 A at V_CE_sat = 2.5 V, R = 0.1 Ω).
 //
 // `v_knee` is set from the ACCURACY side, not the smoothing side.
 // Widening it rounds the corner more but costs forward accuracy
 // exactly where a lightly-loaded device sits — measured relative
-// error on (V_CE − V_CE_sat):
+// error on (V_CE − V_CE_sat) of the unshifted s (the shift lowers
+// each by s(−V_CE_sat)/x):
 //
-//   v_knee    at 0.112 V    at 1.5 V    at 3.5 V    I_C at V_CE=0
-//    0.1       17 %         0.11 %      0.02 %       3.3e-2 A
-//    0.01      0.2 %        0.001 %     0.0002 %     3.3e-4 A
+//   v_knee    at 0.112 V    at 1.5 V    at 3.5 V    reverse floor
+//    0.1       17 %         0.11 %      0.02 %       −3.3e-2 A
+//    0.01      0.2 %        0.001 %     0.0002 %     −3.3e-4 A
 //
 // so 0.01 V blocks just as well (30 A of reverse conduction
-// becomes a third of a milliamp) while leaving conduction alone.
-// 0.1 V would have moved an existing 2.24 A operating point by
-// 17 %, which is why it is not the default.
+// becomes a third of a milliamp of leakage) while leaving
+// conduction alone. 0.1 V would have moved an existing 2.24 A
+// operating point by 17 %, which is why it is not the default.
 //
 // CONSEQUENCE FOR EXISTING CIRCUITS. A circuit that was silently
 // freewheeling through the IGBT now has no path for that current,
@@ -100,9 +121,9 @@ struct IgbtLevel1 {
         Real V_T      = Real{5.0};   // [V] gate threshold
         Real kappa    = Real{10.0};  // [1/V] sigmoid sharpness
         /// [V] width of the collector knee. Rounds the corner at
-        /// V_CE = V_CE_sat and enforces I_C >= 0 below it. Also
-        /// the model's only non-monotone-free knob: it must stay
-        /// positive, and 0 would restore reverse conduction.
+        /// V_CE = V_CE_sat; below it the device blocks, leaking at
+        /// most α·v_knee²/(4·V_CE_sat·R_CE_sat) in reverse. It must
+        /// stay positive.
         Real v_knee   = Real{0.01};
 
         // ---- Turn-off tail (v2.0, audit C.1) ----------------
@@ -168,16 +189,18 @@ struct IgbtLevel1 {
         const S alpha_on =
             numeric::logistic(S{p.kappa * (V_GE - p.V_T)});
 
-        // Linear conduction above the knee, blocking below it.
-        // smoothmax0(x) = (x + sqrt(x² + v_knee²))/2 — see the
-        // header: an IGBT has no reverse channel, so the raw
-        // (V_CE − V_CE_sat) form conducting backwards was wrong
-        // by the whole load current during freewheeling.
+        // Linear conduction above the knee, blocking below it:
+        // [s(a) − s(b)]/R with s(x) = (x + r(x))/2, written as the
+        // identity V_CE·(s(a) + s(b))/(r(a) + r(b)) — see the header
+        // (passive in floating point; no cancellation).
         using std::sqrt;
-        const S x  = V_CE - p.V_CE_sat;
+        const S a = V_CE - p.V_CE_sat;
+        const S b = S{0} - p.V_CE_sat;
         const S eps2 = S{p.v_knee * p.v_knee};
-        const S i_on = (x + sqrt(x * x + eps2))
-                       / (Real{2} * p.R_CE_sat);
+        const S ra = sqrt(a * a + eps2), rb = sqrt(b * b + eps2);
+        const S i_on = V_CE * (half_sum_<S>(a, ra, eps2)
+                               + half_sum_<S>(b, rb, eps2))
+                       / ((ra + rb) * p.R_CE_sat);
 
         return alpha_on * i_on;
     }
@@ -192,6 +215,15 @@ struct IgbtLevel1 {
     [[nodiscard]] static S current(
         const S* v, const P& p) noexcept {
         return steady_state_current<S>(v, p);
+    }
+
+    /// s(x) = (x + r)/2 with r = sqrt(x² + ε²); below 0 as
+    /// ε²/(2(r − x)), the same number without the cancellation.
+    template <numeric::FloatingPoint S>
+    [[nodiscard]] static S half_sum_(const S& x, const S& r,
+                                     const S& eps2) noexcept {
+        if (x >= Real{0}) return (x + r) / Real{2};
+        return eps2 / (Real{2} * (r - x));
     }
 
     /// True when this IGBT carries a turn-off tail.

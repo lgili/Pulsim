@@ -83,6 +83,55 @@ TEST_CASE("IgbtLevel1 — Jacobian finite + physically correct",
     REQUIRE(partials[2] >= 0);  // raising V_g → α saturates above V_T (small dα/dV_g)
 }
 
+TEST_CASE("IgbtLevel1 — passive: I_C·V_CE >= 0, I_C(0) = 0, monotone in V_CE",
+          "[v2][layer2_v14][igbt_level1][unit]") {
+    // The unshifted smooth max sourced 3.3e-4 A at V_CE = 0 and up to
+    // α·v_knee²/(4·R_CE_sat) = 0.5 mW for V_CE < 0 with the gate on.
+    for (const Real vk : {0.01, 0.1}) {
+        IgbtLevel1::Params p{.V_CE_sat = 1.5, .R_CE_sat = 0.05,
+                             .V_T = 5.0, .kappa = 10.0, .v_knee = vk};
+        for (const Real g : {-10.0, 0.0, 4.5, 5.0, 5.5, 15.0}) {
+            REQUIRE(iC(p, g, 0.0) == 0.0);
+            Real prev = -1e300;
+            for (Real v = -20.0; v <= 20.0; v += 1e-3) {
+                const Real i = iC(p, g, v);
+                REQUIRE(i * v >= 0.0);
+                REQUIRE(i >= prev);
+                prev = i;
+            }
+            for (const Real v : {-1e3, -1e-9, 1e-9, 1e3}) REQUIRE(iC(p, g, v) * v >= 0.0);
+        }
+        // the shift is the constant α·s(−V_CE_sat)/R ≤ α·v_knee²/(4·V_CE_sat·R)
+        const Real s_b = vk * vk / (2.0 * (std::sqrt(1.5 * 1.5 + vk * vk) + 1.5));
+        const Real x = 5.0 - 1.5;
+        const Real s_a = 0.5 * (x + std::sqrt(x * x + vk * vk));
+        const Real a = 1.0 / (1.0 + std::exp(-10.0 * (15.0 - 5.0)));
+        REQUIRE(iC(p, 15.0, 5.0) == Approx(a * (s_a - s_b) / 0.05).epsilon(1e-9));
+        REQUIRE(s_b <= vk * vk / (4.0 * 1.5));
+    }
+}
+
+TEST_CASE("IgbtLevel1 — AD Jacobian matches central differences",
+          "[v2][layer2_v14][igbt_level1][unit]") {
+    IgbtLevel1::Params p{.V_CE_sat = 1.5, .R_CE_sat = 0.05,
+                         .V_T = 5.0, .kappa = 10.0};
+    for (const Real g : {4.5, 5.0, 15.0}) {
+        for (const Real vce : {-5.0, -0.3, 0.0, 0.5, 1.45, 1.5, 1.55, 3.0, 50.0}) {
+            ModelInputs<IgbtLevel1> v{vce, 0.0, g};
+            const auto [i, d] = evaluate_current_and_jacobian<IgbtLevel1>(v, p);
+            for (int k = 0; k < 3; ++k) {
+                const Real h = 1e-6 * std::max(Real{1}, std::abs(v[k]));
+                auto vp = v, vm = v;
+                vp[k] += h; vm[k] -= h;
+                const Real fd = (IgbtLevel1::current<Real>(vp.data(), p)
+                                 - IgbtLevel1::current<Real>(vm.data(), p)) / (2 * h);
+                // FD rounding floor: 1e-16·|i|/h
+                REQUIRE(std::abs(fd - d[k]) <= 1e-6 * std::abs(d[k]) + 1e-9 * std::abs(i) / h + 1e-15);
+            }
+        }
+    }
+}
+
 TEST_CASE("IgbtLevel1 — V_GE sweep: monotonic I_C",
           "[v2][layer2_v14][igbt_level1][unit]") {
     IgbtLevel1::Params p{

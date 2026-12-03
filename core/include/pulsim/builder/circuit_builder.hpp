@@ -1386,9 +1386,9 @@ public:
         if (!(v_knee > Real{0})) {
             throw std::invalid_argument(std::format(
                 "add_igbt_level1(\"{}\"): v_knee must be > 0 (got {}); it is "
-                "the width of the collector knee that enforces I_C >= 0, and "
-                "at zero the model conducts in reverse — which a "
-                "minority-carrier device cannot do.", name, v_knee));
+                "the width of the collector knee below which the device "
+                "blocks, and at zero the law has a corner where Newton's "
+                "Jacobian jumps.", name, v_knee));
         }
         const Index c_idx = resolve_node_(collector);
         const Index e_idx = resolve_node_(emitter);
