@@ -20,7 +20,7 @@ import pulsim as p
 VIN, G_ON, G_OFF = 24.0, 200.0, 1e-6
 
 
-def _buck(dt, form="conductance", g_off=G_OFF, R=200.0, t_end=8e-4, **kw):
+def _buck(dt, form="conductance", g_off=G_OFF, R=200.0, t_end=8e-4, engine="pwl", **kw):
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "vin", "gnd", VIN)
     if form == "conductance":
@@ -40,20 +40,40 @@ def _buck(dt, form="conductance", g_off=G_OFF, R=200.0, t_end=8e-4, **kw):
         return m
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
+        if engine != "pwl":
+            return p.simulate(b, t_end=t_end, dt=dt, engine=engine, switch_fn=fn, **kw)
         return p.simulate(b, t_end=t_end, dt=dt, engine="pwl", switch_fn=fn,
                           discontinuity_restart=True, enable_substep_state_correction=True, **kw)
 
 
-@pytest.mark.parametrize("dt", [2e-7, 1e-7, 5e-8])
+# 1-4 ns: the located turn-off's piece is shorter than the mode (z ~ -1 on it at 210.104 us),
+# so the full step after it met the mode at -8 V from rest: SDIRK's R(-21.3) = -0.149 stored
+# 24.47 V there (25.52 V at 350.2 us; 26.37 / 24.18 / 24.75 / 28.03 V at dt 1 / 2.5 / 3.25 / 0.7 ns).
+# That step is judged too now. (Some other dt still exceed the bound on the piece's own row: SDIRK
+# kept there at z just below -(1 + sqrt2), where its local error is the smaller; docs/known-limitations.md)
+@pytest.mark.parametrize("dt", [2e-7, 1e-7, 5e-8, 4e-9, 3.25e-9, 2.5e-9, 2e-9, 1e-9, 7e-10])
 def test_the_switch_node_stays_inside_its_physical_range(dt):
     r = _buck(dt)
     v = np.asarray(r.v("sw"))
     # bound: an ON device adds at most |i_L|/g_on beyond the rails (V_f = 0); OFF, the
     # node is a conductance divider of the rails plus i_L/(2 g_off) relaxing to V(out)
     eps = np.max(np.abs(np.asarray(r.i("L")))) / G_ON
-    assert v.max() <= VIN + eps, v.max()        # was 26.48 / 26.54 / 26.54 V
+    assert v.max() <= VIN + eps, v.max()        # was 26.48 / 26.54 / 26.54 V (and 25.52 / 26.37 V at 2 / 1 ns)
     assert v.min() >= -eps, v.min()
-    assert r.counters["restart_monotone_pieces"] > 0   # measured 34 at each dt
+    assert r.counters["restart_monotone_pieces"] > 0   # 34 at 0.05-0.2 us; 58-67 at 1-4 ns
+
+
+def test_the_step_after_a_short_piece_follows_the_exact_engine():
+    # dt 2 ns, the turn-off at 210.1039 us: its piece is 0.096 ns (z = -1.0 on it, not judged)
+    # and the full step after it met -8.0 V of the mode. SDIRK stored V(sw) 1.19 V above the
+    # exact engine there; judged, it keeps backward Euler's lag, 8 V * R_b(-21.3) = 0.07 V
+    r, ex = _buck(2e-9, t_end=2.12e-4), _buck(2e-9, t_end=2.12e-4, engine="dsed")
+    t, v = np.asarray(r.times), np.asarray(r.v("sw"))
+    te, ve = np.asarray(ex.times), np.asarray(ex.v("sw"))
+    k = np.searchsorted(t, 210.1039e-6)     # the piece's end row (its own error is the piece's)
+    err = np.abs(v[k + 1:k + 4] - np.interp(t[k + 1:k + 4], te, ve))
+    # measured 0.069 / 0.010 / 0.009 V; 0.2 V is 3x the lag and 1/6 of the miss
+    assert err.max() < 0.2, err             # was 1.19 / 0.18 / 0.15 V
 
 
 def test_no_stiff_piece_no_retake():

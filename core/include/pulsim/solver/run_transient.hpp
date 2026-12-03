@@ -1019,6 +1019,10 @@ inline SimulationResult run_transient(
         Real lo = 0;          // the leftover current move_to_crossing took off the diode
         std::vector<bool> bits, pre;   // pre: the bits before the located flips
     } rl_loc, rl_loc0;        // rl_loc0: restart_lined's copy (a discarded cut restores it)
+    // the (sub)step that starts where a located flip's piece ended (run_restart's B):
+    // that flip's bits, for the kink test there too
+    Real kink_next_t = std::numeric_limits<Real>::quiet_NaN();
+    std::vector<bool> kink_bits, kink_pre;
     // the interval (a, b] that starts ON rl_loc's located crossing: 'lcp' keeps
     // its located flips there (keep_located_crossing)
     Real loc_keep_a = std::numeric_limits<Real>::quiet_NaN(), loc_keep_b = loc_keep_a;
@@ -5847,7 +5851,20 @@ inline SimulationResult run_transient(
             ip_ev = ev;
             const bool impulsive =
                 consistent_start(run_event_iteration, t_from, h_s, dt_eq, loc, iters_1, breach_1);
-            const bool kink = ip_kink;
+            // a piece too short for its flip's mode (z > −(1 + √2) on it: the kink test
+            // reads it as resolved) leaves that mode unsettled for the (sub)step after it,
+            // which SDIRK overshoots (the DCM buck at dt = 2 ns: −8.0 V of V(sw) left at
+            // the piece's end, R(−21.3) = −0.149 stored 24.47 V on a 24 V buck): that
+            // step runs the same test on the same flip's signals, under the piece's own
+            // start conditions (no event at its start, stage 1 in the located bits: else a
+            // jump or another flip reads as the mode)
+            const bool kink_c = !ip_kink && !impulsive && !ev && iters_1 == 1 && !breach_1 &&
+                                std::abs(t_from - kink_next_t) <=   // (a + (b − a) need not be b)
+                                    Real{16} * std::numeric_limits<Real>::epsilon() * std::abs(kink_next_t) &&
+                                rs_bits0 == kink_bits;
+            const bool kink = ip_kink || kink_c;
+            const auto& kink_b = kink_c ? kink_bits : rl_loc.bits;
+            const auto& kink_p = kink_c ? kink_pre : rl_loc.pre;
             if (impulsive && sx.on) [[unlikely]] {
                 // the histories moved to x0 + J (the jump's vector series, from
                 // the probe's stages) and stage 1 was solved again from there:
@@ -6034,10 +6051,10 @@ inline SimulationResult run_transient(
             // A first-order piece once per located flip: the global order stays 2.
             bool kink_be = false;
             Real kink_r = 0;   // that signal's d2/d1
-            if (kink && !on_to_off && !piece1_roundoff && iters_2 == 1 && rl_loc.bits.size() == rs_bits.size() &&
-                rl_loc.pre.size() == rs_bits.size()) [[unlikely]] {
+            if (kink && !on_to_off && !piece1_roundoff && iters_2 == 1 && kink_b.size() == rs_bits.size() &&
+                kink_p.size() == rs_bits.size()) [[unlikely]] {
                 for (Size q = 0; !kink_be && q < rs_bits.size(); ++q) {
-                    if (rl_loc.bits[q] == rl_loc.pre[q]) continue;
+                    if (kink_b[q] == kink_p[q]) continue;
                     const Real s0 = events::crossing_signal(diodes, q, band_x0);
                     const Real d1 = events::crossing_signal(diodes, q, rs_x1) - s0;
                     const Real d2 = events::crossing_signal(diodes, q, x) - s0 - d1;
@@ -6045,6 +6062,14 @@ inline SimulationResult run_transient(
                               std::abs(d2) < std::sqrt(Real{2}) * std::abs(d1);
                     kink_r = d2 / d1;
                 }
+            }
+            // the step after the piece judges what the piece leaves of the mode (kink_c): all
+            // of it when the piece was too short, or backward Euler's own lag when it was
+            // re-taken (R_b(−5.3) = 0.083: 1.76 V left, overshot to +0.29 V by the next step)
+            if (ip_kink) [[unlikely]] {   // (a re-run of the piece, e.g. a discarded cut's, rewrites it)
+                kink_next_t = t_from + h;
+                kink_bits = rl_loc.bits;
+                kink_pre = rl_loc.pre;
             }
             if (kink_be) diodes.snapshot_on_bits_into(rs_bits2);   // (stage 2 kept stage 1's bits)
             if (on_to_off || kink_be) {
