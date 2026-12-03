@@ -67,3 +67,95 @@ def test_no_reverse_current_after_the_landed_turn_off():
     # OFF it carries g_off * v_D only (a step taken ON past the zero would
     # carry half the inductor's reverse current, ~-1e-2 A on the next row)
     assert i_d.min() >= -2.0 * G_OFF * v_max, (i_d.min(), G_OFF * v_max)
+
+
+# ---- the stored result shows each diode event at its located time ----
+# Every diode event of the variable-step engine stores a right limit
+# (result.right_limit_*): the cascade's settled post-event state and its
+# mask, beside the landing row (the left limit). Before, the new state first
+# showed on the next row, one accepted step later (1.35e-7 s on
+# full_bridge_dc; 1.5e-6 s median on diode_bridge_rectifier).
+
+def _rectifier():
+    # half-wave, capacitor input: a turn-on (current jumps) and a turn-off
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("Vac", "s", "gnd", 0.0, 10.0, 1e3)
+    b.add_resistor("Rs", "s", "a", 1.0)
+    b.add_inductor("Ls", "a", "k", 10e-6)
+    b.add_diode("D", "k", "out", 1e3, 1e-9)
+    b.add_capacitor("C", "out", "gnd", 100e-6)
+    b.add_resistor("RL", "out", "gnd", 20.0)
+    return b
+
+
+def _bridge():
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("Vac", "s", "gnd", 0.0, 325.0, 50.0)
+    b.add_resistor("Rs", "s", "a", 0.5)
+    b.add_inductor("Ls", "a", "ac1", 1e-3)
+    for nm, a, c in (("D1", "ac1", "dp"), ("D2", "gnd", "dp"),
+                     ("D3", "dn", "ac1"), ("D4", "dn", "gnd")):
+        b.add_diode(nm, a, c, 1e3, 1e-9)
+    b.add_capacitor("C", "dp", "dn", 470e-6)
+    b.add_resistor("RL", "dp", "dn", 100.0)
+    b.add_resistor("Rtie", "dn", "gnd", 1e6)
+    return b
+
+
+def _full_bridge_dc():
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path[:0] = [str(root / "tools"), str(root)]
+    pytest.importorskip("yaml")
+    import v1_reader
+    return v1_reader.load(root / "circuits/switching/isolated/full_bridge_dc.yaml").run("trbdf2")
+
+
+RUNS = {
+    "closed_form_turn_off": lambda: p.simulate(_circuit(), t_end=10e-6, engine="trbdf2", dt=1e-6),
+    "rectifier": lambda: p.simulate(_rectifier(), t_end=3e-3, engine="trbdf2"),
+    "floating_bridge": lambda: p.simulate(_bridge(), t_end=20e-3, engine="trbdf2"),
+    "full_bridge_dc": _full_bridge_dc,
+}
+
+
+@pytest.mark.parametrize("name", list(RUNS))
+def test_rows_show_each_diode_event_at_its_located_time(name):
+    from pulsim._result_views import with_right_limits
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = RUNS[name]()
+    t = np.asarray(r.times)
+    S = np.asarray(r.switch_states, dtype=bool)
+    assert r.right_limit_index is not None, "no right limit stored at the diode events"
+    v = with_right_limits(r)
+    tv = np.asarray(v.times)
+    Sv = np.asarray(v.switch_states, dtype=bool)
+    # the view only inserts rows: minus them it is the stored result
+    ins = np.zeros(tv.size, dtype=bool)
+    ins[np.asarray(r.right_limit_index) + 1 + np.arange(len(r.right_limit_index))] = True
+    assert np.array_equal(tv[~ins], t)
+    assert np.array_equal(np.asarray(v.states)[~ins], np.asarray(r.states))
+    kinds = set()
+    n = 0
+    for e in r.commutation_events:
+        k = int(np.searchsorted(t, e.t_estimated))
+        if k >= t.size - 1 or t[k] != e.t_estimated:
+            continue   # an event not at a stored row (none measured)
+        n += 1
+        kinds.add(bool(e.new_state))
+        j = int(np.searchsorted(tv, e.t_estimated))
+        # the row after the event's row is its right limit, one ulp later,
+        # in the new mode: the event reads at its located time
+        assert tv[j + 1] == np.nextafter(e.t_estimated, np.inf), (e.t_estimated, tv[j + 1])
+        assert not np.array_equal(Sv[j + 1], Sv[j]), e.t_estimated
+    assert n == len(r.commutation_events) and n > 0
+    if name in ("rectifier", "floating_bridge"):
+        assert kinds == {True, False}   # turn-ons and turn-offs
+    # the step after each right limit was solved in the right limit's mode
+    rl_sw = np.asarray(r.right_limit_switch_states, dtype=bool)
+    for jj, k in enumerate(np.asarray(r.right_limit_index)):
+        if k + 1 < t.size:
+            assert np.array_equal(rl_sw[jj], S[k + 1]), (t[k], rl_sw[jj], S[k + 1])

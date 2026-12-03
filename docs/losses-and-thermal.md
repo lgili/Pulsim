@@ -131,8 +131,14 @@ The same right limit gives a switch's `E_on` its current AT the edge.
 Integrating `np.trapezoid(result.i(name), result.times)` yourself on a
 DSED result keeps that error (first order in the step); read the summary,
 or start each step from the right limit. A step whose two ends carry
-different conductances (a fixed-step or TR-BDF2 commutation step, which
-has no stored right limit) keeps the trapezoid of its two end powers.
+different conductances (a fixed-step commutation step, which has no
+stored right limit) keeps the trapezoid of its two end powers. So does
+the step after a TR-BDF2 diode event: that engine stores the event's
+right limit for the trace (`pulsim.with_event_limits`, `res.at`), but the loss,
+thermal and diode-state readers keep starting the step from its stored
+row. Started from the right limit, `diode_bridge_rectifier`'s D1 `P_avg`
+moved from 1.1e-5 to 6.4e-5 relative to the exact engine. Right limits stored at TR-BDF2 gate edges
+are still used as step starts.
 
 !!! warning "A plain trapezoid over the stored rows reads a jump as a ramp"
     Every engine stores the LEFT limit at an event, so averaging or

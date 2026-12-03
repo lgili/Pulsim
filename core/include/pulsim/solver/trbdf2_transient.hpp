@@ -2752,6 +2752,34 @@ inline SimulationResult run_transient_trbdf2(
                          : switch_fn(t));
         event_sample_t = tp;
     };
+    // A diode event's RIGHT limit (result.right_limit_*, as the gate edge's):
+    // the cascade's settled probe x_sig under the mask it was solved under.
+    // The row at t is the left limit (the pre-event mask); without this the
+    // new state first showed on the next row, one step late (1.35e-7 s on
+    // full_bridge_dc, the turn-off located within 6.5e-11 s). Recorded, not
+    // committed: no solve, the integration is unchanged.
+    auto record_diode_right_limit = [&](const SwitchStateMask& m) PULSIM_STEP_DRIVER {
+        if (result.times.empty() || result.times.back() != t
+            || event_sample_t == t || !x_sig.allFinite()) {
+            return;
+        }
+        const Size nb = static_cast<Size>(graph.num_switches());
+        result.has_event_limits = true;
+        result.event_limit_width = static_cast<Size>(x_sig.size());
+        result.event_limit_switches = nb;
+        const Size k = result.times.size() - 1;
+        if (!result.right_limit_index.empty() && result.right_limit_index.back() == k) {
+            result.right_limit_index.pop_back();   // a later event at t: the last one
+            result.right_limit_states.resize(result.right_limit_states.size() - x_sig.size());
+            result.right_limit_switch_bits.resize(result.right_limit_switch_bits.size() - nb);
+        }
+        result.right_limit_index.push_back(k);
+        result.right_limit_states.insert(result.right_limit_states.end(),
+                                         x_sig.data(), x_sig.data() + x_sig.size());
+        for (Size b = 0; b < nb; ++b) {
+            result.right_limit_switch_bits.push_back(m.get(b) ? 1 : 0);
+        }
+    };
     sdirk_left = has_diodes ? opts.sdirk_after_settle : Size{0};
     // A run start with a stateful kind is an SDIRK restart step: the kinds'
     // derivative slots are init's zeros, not the current they carry (a
@@ -4583,6 +4611,7 @@ inline SimulationResult run_transient_trbdf2(
                                      diodes.entries()[cross_idx]
                                          .is_on});
                                 ++st.n_diode_events;
+                                record_diode_right_limit(gates_decided);
                                 sdirk_event = sdirk_off_lin
                                     && turned_off(bits0);
                                 sdirk_left = n_sdirk_diode;
@@ -5093,6 +5122,7 @@ inline SimulationResult run_transient_trbdf2(
                     // current the solver carried, with no phantom
                     // g_on·(v − V_f) from the post-flip bits.
                     result.record_switch_state(mask_step);
+                    if (net_flip) record_diode_right_limit(gates_decided);
                     device_state_once(t, x);   // #31: the landing committed them
                     if (hooks) hooks->accepted(t_hook0, t, x, mask_step);
                     // the landing is a trapezoidal sub-step

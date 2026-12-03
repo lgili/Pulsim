@@ -6,21 +6,54 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Documentation: TR-BDF2 diode event times and what `rtol` bounds (no result changes)
+### Changed (TR-BDF2: every diode event stores a right limit; stored rows, steps and solves unchanged)
 
-A finding that TR-BDF2 places every diode turn-off of `full_bridge_dc` about 1.2e-7 s late against the exact
-engine (esdirk43 within 1e-9 s) was re-measured: the engine locates each turn-off within 6.5e-11 s of the exact
-engine (6.4e-13 s at `rtol` 1e-7). The late reading came from `res.switch_states`: the landing row is the
-left limit, and where no post-event row is stored (a piecewise-linear circuit's turn-on, a turn-off with no
-jump) the new state first shows on the next row, one step later; esdirk43's next step there is ~1e-9 s.
-That step was solved in the new mode (no reverse current: the diodes read `g_off`·24 V after every landing).
-Where a located time differs from the exact engine (a floating V_th = 0 bridge: 2.5e-7 to 4.8e-7 s at the
-default `rtol`), it equals the trajectory's own current error over the current's slope to two or three digits.
-`docs/known-limitations.md` has the row and the reading to use (`res.commutation_events`), and
-`docs/solvers.md` now says what `rtol` bounds: each step's error (0.71 of its tolerance, median, in the controller's
-RMS norm on a Q = 316 RLC; at most 1.00), so an oscillation's phase error grows by about 8e-4 rad per period at the default
-(1.3 % of the swing after 50 periods), close to ∝ `rtol`^(2/3). New: `python/tests/test_trbdf2_diode_turn_off_time.py`
-(the located turn-off against its closed form at two tolerances, no reverse current after it).
+`engine='trbdf2'` now stores a right limit (`result.right_limit_index` / `right_limit_states` /
+`right_limit_switch_states`) at every diode landing. It holds the post-event state the commutation cascade
+already settled and the mask it was solved under. This is the same kind of record that the engine already
+stored at gate edges on Newton circuits. A diode landing makes no new solve: the stored state is the
+cascade's last probe, kept rather than discarded. Several events at one instant keep one right limit, the
+last.
+
+What changes: reading the rows through `pulsim.with_event_limits(res)` (or `res.at(probe, t_e)`) now shows
+each diode event at its located time, where `res.switch_states` alone showed it one accepted step later.
+The table below gives the event-time offset against `engine='dsed'`, every switch column's instants matched
+to the nearest, at default options.
+
+| circuit | before (rows only) | after (with right limits) |
+|---|---|---|
+| `full_bridge_dc` (worst) | 1.4e-7 s | 6.5e-11 s |
+| `diode_bridge_rectifier` (median) | 1.5e-6 s | 4.5e-10 s |
+| `three_phase_diode_rectifier` (median) | 2.5e-6 s | 1.3e-10 s |
+| `diode_clamp_overvoltage` (worst) | 4e-6 s | 8.7e-18 s |
+| `chopper_with_rc_snubber` (median) | 5.6e-8 s | 8.6e-13 s |
+| `half_wave_rectifier_sine` (median) | 5.9e-7 s | 2.1e-9 s |
+| `diode_half_wave_rl_load` (median) | 7.7e-7 s | 1.3e-9 s |
+| `voltage_doubler` (median) | 9.2e-8 s | 1.7e-9 s |
+| `back_to_back_diodes_sine` (median) | 6e-9 s | 8.7e-18 s |
+| `ll06_buck_vcswitch` (median) | 1.1e-9 s | 2.6e-11 s |
+
+What does not change, checked on 141 benchmark units at default options (the 2 that abort still abort):
+
+- `res.times`, `res.states` and `res.switch_states` are bit-identical (hashes);
+- step, reject and solve counts are unchanged, as are the right limits already stored at gate edges;
+- `device_loss_summary` (`P_avg`, `i_rms`, `i_peak`), the thermal summaries and the diode-state checks are
+  identical on the 31 diode benchmarks. These readers keep starting the step after a TR-BDF2 diode event from
+  its stored row (`_result_views.step_start_limits`). Started from the right limit, `diode_bridge_rectifier`
+  D1 `P_avg` moved from 1.1e-5 to 6.4e-5 relative to the exact engine. Gate-edge right limits are still used
+  as step starts.
+
+The underlying finding was that TR-BDF2 placed `full_bridge_dc`'s diode turn-offs about 1.2e-7 s late
+against the exact engine. The engine locates each one within 6.5e-11 s (6.4e-13 s at `rtol` 1e-7); the late
+reading came from the rows. Where a located time differs from the exact engine (a floating V_th = 0 bridge:
+2.5e-7 to 4.8e-7 s at the default `rtol`), it equals the trajectory's own current error over the current's
+slope to two or three digits. `docs/solvers.md` now says what `rtol` bounds. Each step's error is 0.71 of its
+tolerance (median, in the controller's RMS norm, on a Q = 316 RLC) and at most 1.00 of it. An oscillation's
+phase error therefore grows by about 8e-4 rad per period at the default `rtol` (1.3 % of the swing after
+50 periods), close to ∝ `rtol`^(2/3). `docs/known-limitations.md` describes what is stored. New tests:
+`python/tests/test_trbdf2_diode_turn_off_time.py` checks the located turn-off against its closed form, that no
+reverse current flows after it, and that every event row reads at its located time on a rectifier, a floating
+bridge and `full_bridge_dc`, covering turn-ons and turn-offs.
 
 ### Changed (every level-1 IGBT result moves: the current by a constant, 3.3e-4 A at the default parameters; a Shockley diode with `BV > 0` by ≤ `I_S`): both laws are passive
 

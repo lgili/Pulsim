@@ -166,6 +166,31 @@ def _reinit_step_starts(result, states: np.ndarray, masks, into=None):
     return st, mk
 
 
+def step_start_limits(result, idx: np.ndarray) -> "np.ndarray | None":
+    """Which right limits (``result.right_limit_index`` entries ``idx``) a
+    step STARTS from: all of them, except trbdf2's diode-event right limits
+    (a row whose time is a ``commutation_events`` time). Those show the
+    event in the trace (:func:`with_right_limits`), but the step after a
+    diode's own event keeps its stored row as its start: there the
+    trapezoid of the end values stays the reading (rectifier conduction
+    loss 1.1e-5 of the exact engine's, 6.4e-5 from the right limit). None:
+    keep all."""
+    if getattr(result, "engine_used", None) != "trbdf2":
+        return None
+    ev = getattr(result, "commutation_events", None)
+    if not ev:
+        return None
+    t = np.asarray(result.times, dtype=float)
+    if idx.size == 0 or idx.max() >= t.size:
+        return None
+    # shortcut: a gate-edge right limit at a diode event's exact time would be
+    # dropped too (none on the dev:coss / twophase / gated_coss runs, 0 of
+    # 157); tag the right limits' origin in the result if one appears.
+    te = np.sort(np.fromiter((e.t_estimated for e in ev), float, len(ev)))
+    tr = t[idx]
+    return te[np.minimum(np.searchsorted(te, tr), te.size - 1)] != tr
+
+
 def step_start_states(result, states: np.ndarray,
                       masks: "np.ndarray | None" = None):
     """``(states_start, masks_start)``: per sample ``k``, the state and
@@ -211,10 +236,17 @@ def step_start_states(result, states: np.ndarray,
             or rl_st.shape != (idx.size, states.shape[1])
             or idx.min() < 0 or idx.max() >= n):
         return _reinit_step_starts(result, states, masks)
+    rl_sw = getattr(result, "right_limit_switch_states", None)
+    use = step_start_limits(result, idx)
+    if use is not None:
+        if not use.any():
+            return _reinit_step_starts(result, states, masks)
+        if rl_sw is not None and np.shape(rl_sw)[0] == idx.size:
+            rl_sw = np.asarray(rl_sw)[use]
+        idx, rl_st = idx[use], rl_st[use]
     st = np.array(states, dtype=float, copy=True)
     st[idx] = rl_st
     mk = masks
-    rl_sw = getattr(result, "right_limit_switch_states", None)
     if masks is not None and rl_sw is not None:
         rl_sw = np.asarray(rl_sw, dtype=bool)
         if rl_sw.shape == (idx.size, masks.shape[1]):
