@@ -92,4 +92,26 @@ TEST_CASE("refine_once_checked: kept when it lowers the backward error, else x u
     // the same start on the right factor: applied, and the error shrinks
     CHECK(step::refine_once_checked(J, b, *f, xw) == step::Refined::Applied);
     CHECK(std::abs(xw[0] - x_true[0]) < 1e-6);
+
+    // the caller-held workspace gives the same bits as the one-shot call, and
+    // a floor above the start's omega leaves x untouched (the conductance-form
+    // default's kRefineOmegaLoss)
+    step::RefineWork work;
+    Vector xa = x_true, xb = x_true;
+    xa[0] += 1e-3;
+    xb[0] += 1e-3;
+    const auto ra = step::refine_once_checked(J, b, *f, xa);
+    const auto rb = step::refine_once_checked(J, b, *f, xb, work);
+    CHECK(ra == rb);
+    CHECK(xa == xb);
+    Vector xc = x_true;
+    xc[0] += 1e-12;   // omega ~ 1e-13 on the node row: under 1e-9
+    Vector rr;
+    const double wc = step::backward_error(J, b, xc, rr);
+    REQUIRE(wc > step::kRefineOmegaFloor);
+    REQUIRE(wc < step::kRefineOmegaLoss);
+    const Vector xc0 = xc;
+    CHECK(step::refine_once_checked(J, b, *f, xc, work, step::kRefineOmegaLoss)
+          == step::Refined::NotTried);
+    CHECK(xc == xc0);
 }

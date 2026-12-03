@@ -256,10 +256,14 @@ struct TrBdf2Options {
     /// One step of iterative refinement on every linear solve at a probe-
     /// sized step (h <= span·1e-6), kept only if it lowers the solution's
     /// componentwise backward error (step/refine.hpp). Off: only runs with
-    /// a branch-form switch / diode refine (2026-12-01); on: conductance-
-    /// form runs too, whose node KCL at such a step otherwise holds only to
-    /// eps·(2L/h)·|i_L| (the inductor row taken as a node's pivot). A
-    /// candidate default flip: on, it moves default results.
+    /// a branch-form switch / diode refine (2026-12-01; above 64 eps); on:
+    /// conductance-form runs too, whose node KCL at such a step otherwise
+    /// holds only to eps·(2L/h)·|i_L| (the inductor row taken as a node's
+    /// pivot), there a solve whose backward error is above 1e-9
+    /// (step::kRefineOmegaLoss). Stays off by default: measured 2026-12-03 on
+    /// 145 trbdf2 circuits it made none less accurate, but the check on
+    /// every probe-sized solve cost +19..21 % wall time on the four circuits
+    /// whose solves are nearly all probe-sized (CHANGELOG).
     bool refine_probe_solves = false;
     /// One SDIRK(2,2) step, its estimate filtered, after a turn-off of a
     /// diode with g_off > 0 on a linear circuit (add-branch-form-ideal-switch
@@ -903,23 +907,31 @@ inline SimulationResult run_transient_trbdf2(
     // column (|1| > the node row's 0.1 S) and the node's KCL comes back as a
     // difference of 2L/h·i_L terms: 3.4e-6 A on a 0.59 A inductor (measured;
     // row-equilibrated or refined: 4e-17 A). One step of refinement on the
-    // resident factor restores the node rows. Conductance-form runs: no change.
-    // opts.refine_probe_solves extends it to every linear run (a candidate
-    // default flip). A step is kept only if it lowers the backward error.
+    // resident factor restores the node rows. opts.refine_probe_solves (off by
+    // default) extends it to every linear run, conductance form included. A
+    // step is kept only if it lowers the backward error.
     const Real h_refine = (pool.num_branch_switches() > 0 || opts.refine_probe_solves)
                           && !nl_effective
         ? span_ref * Real{1e-6} : Real{-1};   // -1: never
-    // such a run takes the out-of-line solve below: the default one keeps its code
-    const bool off_linear_path = static_cast<bool>(nl_effective) || h_refine > Real{0};
+    // only a probe-sized linear solve takes the out-of-line path below: every
+    // other linear solve keeps the inline one
+    const bool nl_path = static_cast<bool>(nl_effective);
     Size n_refine_applied = 0, n_refine_rejected = 0;
+    step::RefineWork refine_work;   // sized on the first probe solve, reused
+    Vector refine_b;
+    // a branch-form run refines every pivot loss above rounding (its 2026-12-01
+    // bits); a conductance-form run (the option) only a loss above 1e-9
+    const Real refine_floor = pool.num_branch_switches() > 0
+        ? step::kRefineOmegaFloor : step::kRefineOmegaLoss;
     auto refine_probe = [&](const topology::SwitchStateMask& m, Real dt,
                             const Vector& b_ex, Vector& xs) PULSIM_STEP_DRIVER {
         const Vector* bc = nullptr;
         const sparse::DirectSolver* f = nullptr;
         const sparse::Matrix* J = cache.resident_event_matrix(m, dt, &bc, &f);
         if (J == nullptr || f == nullptr) return;
-        const Vector b = -(*bc + b_ex);
-        const auto res = step::refine_once_checked(*J, b, *f, xs);
+        refine_b = -(*bc + b_ex);
+        const auto res = step::refine_once_checked(*J, refine_b, *f, xs, refine_work,
+                                                    refine_floor);
         if (res == step::Refined::Applied) ++n_refine_applied;
         if (res == step::Refined::Rejected) ++n_refine_rejected;
     };
@@ -932,12 +944,12 @@ inline SimulationResult run_transient_trbdf2(
     auto solve_dispatch = [&](const topology::SwitchStateMask& m,
                                Real dt_use, const Vector& b_ex,
                                Vector& out_x) -> bool {
-        return step::dispatch_solve(off_linear_path,
+        return step::dispatch_solve(nl_path || dt_use <= h_refine,
             [&] { cache.solve_at(m, dt_use, b_ex, out_x); },   // solve-point
             [&]() PULSIM_STEP_DRIVER -> bool {   // out of line: the default path keeps its layout
-        if (!nl_effective) {   // a branch-form linear run (h_refine > 0)
+        if (!nl_effective) {   // a probe-sized linear solve (dt_use <= h_refine)
             cache.solve_at(m, dt_use, b_ex, out_x);   // solve-point
-            if (dt_use <= h_refine) refine_probe(m, dt_use, b_ex, out_x);
+            refine_probe(m, dt_use, b_ex, out_x);
             return true;
         }
         if (!nl_seg_valid || nl_seg_dt != dt_use

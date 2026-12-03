@@ -409,10 +409,11 @@ def _bridge_rl():
 def test_refine_probe_solves_option(on):
     """TrBdf2Options::refine_probe_solves (low-level keyword, default off): off,
     a conductance-form run takes no refinement step at all (today's bits); on,
-    probe-sized solves are refined and the step is kept only when it lowers the
-    backward error. Measured on this run: 18 applied, 0 rejected; through
-    simulate() with the option forced on (a dev build), node o's worst KCL
-    went 3.1e-5 A -> 5e-10 A (a regular row's level)."""
+    probe-sized solves whose backward error is above 1e-9 are refined and the
+    step is kept only when it lowers the backward error. Measured on this run:
+    10 applied, 0 rejected (18 when every solve above 64 eps was refined);
+    through simulate() with the option forced on (a dev build, 2026-12-03),
+    node o's KCL on the 11 probe rows went 3.1e-5 A -> 9e-16 A."""
     b = _bridge_rl()
     sf = p.make_pwm_switch_fn(frequency=2e3, duty=0.5, switch_idx=b.switch_index_of("S"),
                               num_switches=b.graph.num_switches)
