@@ -2121,3 +2121,29 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   resistor-held bridge; five option sets; two dt): every split-off run (42) and every split
   run without a floating island (20) bit-identical in times, states, inner events, right
   limits and summaries; the 8 that moved are the two bridges' split runs, each toward 466.667 A.
+
+## The three-phase floating bridge's peak: not a defect (2026-12-02, fix/core-three-phase-floating-bridge)
+
+- **Report**: a three-phase bridge with a floating DC side "reads 131 / 111 / 155 A against
+  about 174 A at dt = 1e-8, with or without the fix". Reconstructed: 325 V star (phases 0,
+  ∓120°), 1 mΩ per phase, six PWL diodes (g_on 1e3, g_off 1e-9, V_th 0.7, no ON drop),
+  470 µF ‖ 1 kΩ, DC side floating; twin tied to ground through 1 MΩ.
+- **Truth**: in steady state one diode of the charging pair turns on first and alone carries
+  only leakage (the tied twin: the 1 MΩ tie's 0.3 mA); the second turns on at its own V_th, closing 0.7 V onto 2 Rs + 2/g_on: 175 A.
+  The exact engine's `i_peak` reads 175.000 A on the four diodes that are not in the start-up
+  inrush (Dtc / Dbb: 140.7 kA, the capacitor charged from 0 V), on both circuits.
+- **Readings** (`i_peak`, dt 1 / 0.1 / 0.01 µs): default 141.8 / 170.8 / 174.57 A; rule alone
+  153.8 / 172.5 / 174.76; rule + split 175.000–175.017 (`'auto'` at 1 / 0.1 µs: the same). Floating
+  and 1 MΩ-tied read the same to 1e-3 A. Every exact conduction onset above 1 A (36 per run,
+  inrush included) lies inside the rule + split run's bracketing step at 1 and 0.1 µs; the bus at 60 ms agrees to 4e-12 V.
+- **The reported numbers** are `max(res.i)` of the rule + split run at dt = 1 µs (131.0,
+  154.8, and 110.8 A over 20–30 ms), not at 0.01 µs (174.1–174.8 A there). After the jump the
+  current decays on 2 Rs + 2/g_on against 470 µF (τ 1.9 µs), so a row 0–1 µs after the event
+  reads 106–175 A depending on where the event falls; those rows equal the 0.1 µs run's
+  waveform at the same instants within 0.76 A (0.01 µs run: 0.82 A). The exact engine's own
+  rows peak at 106.5 A. The peak is the event's right limit, which `i_peak` takes
+  (`docs/losses-and-thermal.md`). The guess (three-diode islands break the pair invariant)
+  did not hold: no fixed-engine decision departs from the exact engine's here.
+- **What is wrong**: only the options without the split, whose turn-on is first order in dt
+  (a known property, now with this bridge's numbers in `docs/known-limitations.md`). No code
+  change; pinned by `test_split_floating_island_rows.py::test_three_phase_bridge_peak_is_the_second_diode_turn_on`.
