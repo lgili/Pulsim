@@ -280,7 +280,7 @@ def test_a_cross_engine_state_resume_ticks_where_the_uninterrupted_run_does(
     """control_tick='state' resumed on the other engine: every source ticks
     at the uninterrupted `e2` run's instants (trbdf2 lands them exactly, pwl
     on its grid: round-off only; a late tick is dt = 5e-7 s off). Before:
-    pwl -> trbdf2 ticked the graphs dt late (an offset counted twice: 2.1T
+    pwl -> trbdf2 ticked the graphs dt late (an offset counted twice: 1.05T
     late at offset T; off a tick the resume was refused by name), and a
     user graph after a trbdf2 run labelled its pwl ticks dt late (its step
     was never inferred: BlockChain::observe_fixed_step). trbdf2 -> pwl on a

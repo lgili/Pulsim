@@ -891,7 +891,8 @@ public:
         // The first tick is the earliest group's tick 0, at t0 + its
         // offset (the kernel schedules t0 + offset + k*period).
         if (n_calls_ == 0) t0_ = t - min_group_offset();
-        after_ticks_ = true;
+        after_ticks_ = true;   // a later fixed-step run infers its own step
+        if (!dt_given_) solver_dt_ = Real{0};
         restored_ = false;
         last_t_ = t;
         ++n_calls_;
