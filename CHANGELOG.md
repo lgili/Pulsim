@@ -6,6 +6,34 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Steady-state shooting on `trbdf2` accepts an explicit `rtol`; ripple KPIs no longer overshoot at corners
+
+- `periodic_steady_state(..., engine="trbdf2", options={"rtol": ...})` (and `pulsim.design` with
+  `method="pss"`, `engine="trbdf2"`) failed with "I - M is singular" for any `rtol` above about 1e-8. The
+  shooting decides whether a Floquet multiplier is too close to 1 to trust from the difference Jacobian's
+  noise, and it took that noise to be the requested `rtol`. At 1e-5 that gave a band of 10 around 1, so every
+  orbit was called singular, while the Jacobian's multipliers were in fact 3e-6 from the exact ones. When
+  that bound is wider than the default route's band (1e-4), the band is now measured from the run (the
+  Jacobian at ten times the step against the normal one, once per solve, n extra period runs). On the DCM,
+  CCM and `pin_quadrature` bucks, `rtol` 1e-5 and 1e-6 now converge, with `p_out` within 2e-7 of the exact
+  orbit on the DCM bucks and 7e-5 on the CCM buck. An `rtol` too loose to resolve the orbit (1e-3 on the DCM
+  buck: measured band 0.086, multiplier 0.989) now says so instead of blaming a floating capacitor. Without
+  `rtol` nothing changes (the route runs at 1e-10). `options={"rtol": None}` now means unset there too.
+- `ripple_v`, `ripple_i.<L>` (and `Kpi.ripple`) on the sampled routes refined each extremum with the vertex
+  of a parabola through three samples, also across a corner, where it overshoots. The sample itself is now
+  read when a switch or diode changes state within those three samples, or when one spacing is under 1e-3 of
+  the other (the engine's restart step after a landed edge). Smooth extrema keep the vertex. Readings that
+  move, against the exact orbit: PWM voltage source on `trbdf2`, `ripple_i.L` 1.0e-3 high → 2.3e-6; DCM
+  buck `ripple_i.L` on `trbdf2` 7.6e-3 → 9.1e-6, on `pss`/`trbdf2` 1.2e-4 → 7.5e-9, on `pss`/`pwl` T/200
+  1.4e-3 → 3.1e-8, on the exact engine's transient 2.1e-5 → 8.5e-11; `pin_quadrature` buck on `trbdf2`
+  4.1e-2 → 2.8e-6. Smooth cases unchanged (sine into RC, `ripple_v` 7.2e-5 on `trbdf2`, 5.0e-5 on `pwl`
+  T/200; series RLC near resonance, `ripple_i.L` 8.9e-4 and 8.5e-4). One family moves away: `ripple_i.L` on
+  the fixed-step transient without `discontinuity_restart`, e.g. CCM buck at T/200 7.5e-3 → 1.0e-2 and the
+  `pin_quadrature` buck at T/800 3.6e-4 → 8.4e-4. There the engine's own sample at the gate edge is first
+  order off, and the parabola's overshoot happened to cancel part of it. With `discontinuity_restart`, the
+  same readings go from 1.4e-3 to 3.1e-8 (DCM buck, T/200). The exact route's KPIs (kernel batch), peaks and
+  averages do not move, and no design id changes.
+
 ### `pulsim.design`: the transient route no longer implies an accuracy it does not have (no KPI moves)
 
 Only `steady=SteadySpec(method="pss")` on the exact engine reads the circuit's own periodic orbit. The
@@ -29,9 +57,8 @@ another, `pwl` at T/200 read 1.8e-9 while `p_out` was 0.87 % low. What changed:
   except one case: the efficiency on `trbdf2` read 28 times low, for a true error of only 3.4e-10. A peak
   can be off by far more than its estimate (130 times on a `trbdf2` `i_peak`); the record's sentence says so.
   Halving `dt` alone had missed the `pwl` gate-edge error by 150 times at T/800. If the refined evaluation
-  does not finish, the record says "not estimated" and gives the reason, never a number. `pss` on `trbdf2` is
-  not refined at all: that route fails with any explicit `rtol` (the default value included), a separate
-  defect; its record says so.
+  does not finish, the record says "not estimated" and gives the reason, never a number. `pss` on `trbdf2`
+  refines its own `rtol` (1e-10 when unset) to 1e-11.
 - A transient that cannot reach `tol` says why when its estimate stops shrinking geometrically. Example: a DCM
   buck on `pwl` at T/200 went from 2.8e-5 to 1.6e-5 over the last doubling. The reason now names an engine
   noise floor and no longer advises raising `max_periods`.

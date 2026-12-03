@@ -140,8 +140,8 @@ refused [1.e+30 1.e+30] [1.e+30]
   times on a CCM buck (except an efficiency error of 3.4e-10 on `trbdf2`,
   28 times the estimate). A peak can be off by far more (130 times on a
   `trbdf2` `i_peak`), and an error the refinement does not reduce is not
-  seen. `pss` on `trbdf2` is not refined (it fails with an explicit
-  `rtol`); the record says so (see the [known limitations](../known-limitations.md#design-evaluation-pulsimdesign)).
+  seen. `pss` on `trbdf2` runs at `rtol` 1e-10 unless `options` say
+  otherwise, and is refined from there (see the [known limitations](../known-limitations.md#design-evaluation-pulsimdesign)).
 * `ThermalSpec(r_th={"S": 2.0}, t_amb=40)` closes `T_j`. On the exact
   `pss` route it is solved in the kernel (`mode="kernel"`, the default
   there): the switching tables are re-read at every commutation of the

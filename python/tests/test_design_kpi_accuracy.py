@@ -127,12 +127,30 @@ def test_the_fixed_step_pss_route_estimate():
 
 
 def test_a_refined_run_that_does_not_finish_is_said_not_estimated():
-    # pss/trbdf2 with any explicit rtol stops at "I - M is singular"
-    # (measured 2026-12-03, a separate defect): the record keeps its
-    # KPIs and says the estimate is missing, never a number
-    r = _ev(dcm_buck, "trbdf2", "pss", True).evaluate({})
+    # settles at 1024 periods to tol 1e-4 (1.2e-5); the refined run needs
+    # tol 1e-6, ~2048 periods: not within max_periods. A missing estimate
+    # is said, never a number; the record keeps its KPIs
+    r = Evaluator(dcm_buck, period=T, loads=("RL",), engine="dsed",
+                  steady=SteadySpec(method="transient", tol=1e-4,
+                                    max_periods=1024,
+                                    error_estimate=True)).evaluate({})
     assert r.status == "ok" and "kpi_error" not in r.counters
     assert r.counters["kpi_accuracy"].startswith("not estimated")
+    assert "not_settled" in r.counters["kpi_accuracy"]
+
+
+def test_the_trbdf2_pss_route_is_refined_from_its_own_tolerance():
+    """pss on trbdf2 runs at rtol 1e-10 when unset (not simulate's 1e-5);
+    the note names it and the estimate refines it to 1e-11. Measured
+    ripple_v: true 1.1e-7, estimated 1.2e-7 (relative)."""
+    truth = _ev(dcm_buck).evaluate({})
+    plain = _ev(dcm_buck, "trbdf2", "pss").evaluate({})
+    assert "rtol 1e-10, atol 1e-13" in plain.counters["kpi_accuracy"]
+    r = _ev(dcm_buck, "trbdf2", "pss", True).evaluate({})
+    assert r.status == "ok" and r.kpis == plain.kpis
+    assert "rtol 1e-11, atol 1e-14" in r.counters["kpi_accuracy"]
+    true = abs(r.kpis["ripple_v"] - truth.kpis["ripple_v"])
+    assert true / 3 <= r.counters["kpi_error"]["ripple_v"] <= 3 * true
 
 
 def test_the_exact_engine_transient_estimate_reads_the_settle_part():

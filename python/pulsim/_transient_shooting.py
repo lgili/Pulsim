@@ -41,6 +41,10 @@ import numpy as np
 # step sequence changes), so it takes a larger step (DECISIONS 20).
 _FD_REL = {"pwl": 1e-6, "trbdf2": 1e-4}
 _RUN_NOISE_PWL = 1e-14
+# The band at the route's own trbdf2 rtol (1e-10): 100 x 1e-10 / 1e-4.
+# An explicit, looser rtol takes a band measured from the Jacobian
+# itself, never below this one (_measured_band).
+_BAND_TRBDF2 = 1e-4
 _SLOW = 0.1             # residual ratio above which M is refreshed
 
 
@@ -162,8 +166,9 @@ class TransientMap:
                         "step_observer",
                         "a step_observer without a Rate or controller_period "
                         "has no cadence on engine='trbdf2'.")
-            opts.setdefault("rtol", 1e-10)
-            opts.setdefault("atol", 1e-13)
+            for k, v in (("rtol", 1e-10), ("atol", 1e-13)):
+                if opts.get(k) is None:     # None is unset, as in simulate
+                    opts[k] = v
             opts["dt"] = float(dt) if dt is not None else self.T / 100.0
         self.kw = opts
         # |mu| within `marginal` of 1 cannot be told from 1 by a difference
@@ -172,6 +177,12 @@ class TransientMap:
         noise = (_RUN_NOISE_PWL if engine == "pwl"
                  else float(opts.get("rtol", 1e-10)))
         self.marginal = max(1e-10, 100.0 * noise / self.fd_rel)
+        # rtol as the run noise is a bound, not a measurement: at rtol 1e-5
+        # it gives a band of 10, so every orbit read "I - M is singular",
+        # while the multipliers were 3e-6 from the exact ones (DCM / CCM
+        # buck, T/100 step ceiling). Such a band is measured instead.
+        self.band_pending = engine == "trbdf2" and \
+            self.marginal > _BAND_TRBDF2
         from . import _pulsim
         controlled = _pulsim._switch_census(builder.graph, builder.pool)[2]
         if self.sf is None and len(controlled):
@@ -325,6 +336,19 @@ class TransientMap:
         return _Solver.name_states(self, v, scale)
 
 
+def _measured_band(m, M, M10, scale, x):
+    """The marginal band of an explicit trbdf2 rtol, from the run itself:
+    ``100 x |M(10h) - M(h)|`` (the Jacobian's noise ``noise / h`` plus the
+    truncation of the larger step, both overestimating), scaled to the
+    states (``D^-1 dM D``, the eigenvalues' frame); never above the rtol
+    bound, never below the default route's band. Measured once (n runs)."""
+    m.band_pending = False
+    d = np.maximum(scale + np.abs(x), 1e-300)
+    eps = float(np.abs((M10 - M) * d[None, :] / d[:, None]).max())
+    m.band_measured = eps
+    return min(m.marginal, max(_BAND_TRBDF2, 100.0 * eps))
+
+
 def solve(m, x, *, rtol, max_period_runs, n_relax):
     """Newton shooting on ``m`` from ``x``: ``(x0, M, mu, history,
     full_state, residual, last run)`` or a ``ConvergenceError``."""
@@ -353,11 +377,11 @@ def solve(m, x, *, rtol, max_period_runs, n_relax):
                 f"{max_period_runs}{extra} on engine={m.engine!r}. Residual "
                 f"history max|P(x)-x|: {[f'{h:.3e}' for h in history]}.")
 
-    def jac(x0, xe):
+    def jac(x0, xe, step=1.0):
         """Forward differences of P at x0 (n runs)."""
         M = np.empty((n, n))
         for j in range(n):
-            h = m.fd_rel * max(scale[j] + abs(x0[j]), 1e-12)
+            h = step * m.fd_rel * max(scale[j] + abs(x0[j]), 1e-12)
             xj = x0.copy()
             xj[j] += h
             budget(" (computing M by finite differences)")
@@ -386,14 +410,22 @@ def solve(m, x, *, rtol, max_period_runs, n_relax):
             M, fresh = jac(x, xe), True
         IM = I_n - M
         sig = np.linalg.svd(IM, compute_uv=False)
-        if m.n_ctrl > 0:   # controller scaling makes sigma_min small with every multiplier far from 1
-            eig_im = np.linalg.eigvals(IM)
-            # cond(I - M) >= 1e10 times the FD noise (>= marginal >= 1e-10
-            # relative) is a relative error >= 1 in the Newton step: no digit
-            singular = (sig[-1] <= 1e-10 * max(1.0, sig[0])
+        eig_im = np.linalg.eigvals(IM) if m.n_ctrl > 0 else None
+
+        def is_singular():
+            if m.n_ctrl > 0:   # controller scaling makes sigma_min small with every multiplier far from 1
+                # cond(I - M) >= 1e10 times the FD noise (>= marginal >= 1e-10
+                # relative) is a relative error >= 1 in the Newton step: no digit
+                return (sig[-1] <= 1e-10 * max(1.0, sig[0])
                         or float(np.min(np.abs(eig_im))) <= m.marginal)
-        else:              # the open-loop rule, unchanged
-            singular = sig[-1] <= m.marginal * max(1.0, sig[0])
+            # the open-loop rule, unchanged
+            return sig[-1] <= m.marginal * max(1.0, sig[0])
+
+        singular = is_singular()
+        if singular and getattr(m, "band_pending", False) and fresh:
+            # the rtol bound calls it singular: measure the band, once
+            m.marginal = _measured_band(m, M, jac(x, xe, 10.0), scale, x)
+            singular = is_singular()
         if r <= 1.0:
             # stop on the orbit error estimate (I - M)^-1 G, the next
             # correction (|G| / (1 - |mu|) with a slow mode), not on |G|
@@ -432,6 +464,15 @@ def solve(m, x, *, rtol, max_period_runs, n_relax):
                 M, fresh = jac(x, xe), True
                 continue
             _, _, Vt = np.linalg.svd(IM)
+            if getattr(m, "band_measured", None) is not None:
+                raise _conv(
+                    f"I - M cannot be told from singular at rtol="
+                    f"{m.kw['rtol']:g} on engine='trbdf2': the difference "
+                    f"Jacobian's measured noise gives a band of "
+                    f"{m.marginal:.1e} around multiplier 1, wider than this "
+                    "orbit's distance to it. Tighten rtol (or omit it: the "
+                    "route runs at 1e-10). States of the marginal "
+                    f"direction: {m.name_states(Vt[-1], scale)}.")
             raise _conv(
                 "I - M is singular: a Floquet multiplier equals 1, so the "
                 "orbit is not isolated (a floating capacitor, an inductor "
