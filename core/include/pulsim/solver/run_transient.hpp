@@ -7697,12 +7697,12 @@ inline SimulationResult run_transient(
                 if (!step_retried) {
                     // A Newton failure that survived every halving on
                     // this engine is, in the one case characterised
-                    // (CHANGELOG 2.0.0, test_newton_stall_and_mask_
-                    // chatter.py), PWL diode-mask chatter inside the
-                    // Newton loop, and it gets WORSE with a smaller
-                    // dt: the PSFB reproducer aborts at 10, 5 and
-                    // 2 ns and runs at 50 ns. Say so, rather than let
-                    // the user reach for a smaller dt.
+                    // (test_newton_stall_and_mask_chatter.py), a nearly
+                    // floating subnet whose potential the step cannot
+                    // resolve, and it gets WORSE with a smaller dt: the
+                    // PSFB reproducer aborts at 2 ns and runs at 5 ns
+                    // and above. Say so, rather than let the user reach
+                    // for a smaller dt.
                     const bool newton_failed =
                         why.find("solve_with_newton")
                         != std::string::npos;
@@ -7719,18 +7719,22 @@ inline SimulationResult run_transient(
                         step::HalvingLadder::sub_dt(opts.dt, halving_cap),
                         step::HalvingLadder::n_sub(halving_cap), why,
                         newton_failed
-                            ? "\nIf PWL diodes (add_diode) share the "
-                              "circuit with a Newton device (saturable "
-                              "or hysteretic magnetics, a smooth "
-                              "junction), this is likely the known "
-                              "diode-mask chatter inside Newton "
-                              "(CHANGELOG 2.0.0; KNOWN_LIMITATIONS.md), "
-                              "and a smaller dt makes it worse, not "
-                              "better. Measured workarounds: a coarser "
-                              "dt (the PSFB reproducer aborts at 10 ns "
-                              "and runs at 50 ns), or smooth Shockley "
-                              "junctions (add_shockley_diode) for "
-                              "those diodes."
+                            ? "\nIf the node named above sits in a "
+                              "nearly floating subnet (a transformer "
+                              "secondary held to ground only by the "
+                              "preflight's 1 GOhm tie and by OFF diodes) "
+                              "and the circuit has a Newton device "
+                              "(saturable or hysteretic magnetics, a "
+                              "smooth junction), its potential is below "
+                              "what this step resolves "
+                              "(KNOWN_LIMITATIONS.md), and a smaller dt "
+                              "makes it worse, not better. Measured "
+                              "workarounds: a coarser dt (the PSFB "
+                              "reproducer aborts at 2 ns and runs at "
+                              "5 ns), or a resistor from the floating "
+                              "output (its negative rail) to ground: as "
+                              "the subnet's only path to ground it "
+                              "carries no current."
                             : "");
                     // a singular matrix stays typed through the retries
                     if (why_singular) throw SingularError(failure);

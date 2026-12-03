@@ -109,11 +109,12 @@ step ceiling, whether `||dx||` stagnated).
 
 **Fix:** look at the device the message names, and cross-check on the
 other engine (`engine='pwl'` with an explicit `dt`). On the fixed
-engine, do NOT reach for a smaller `dt`: a Newton abort there with PWL
-diodes next to a Newton device is the known diode-mask chatter, which
-gets worse as `dt` shrinks (the PSFB reproducer aborts at 10 ns and
-runs at 50 ns). Use a coarser `dt`, or smooth Shockley junctions
-(`add_shockley_diode`) for those diodes.
+engine, do NOT reach for a smaller `dt`: a Newton abort there at a node
+of a nearly floating subnet (a secondary held to ground only by the
+preflight's 1 GOhm tie) gets worse as `dt` shrinks (the PSFB reproducer
+aborts at 2 ns and runs at 5 ns). Use a coarser `dt`, or tie the
+floating output to ground with a resistor: as the subnet's only path to
+ground it carries no current.
 
 ### Symptom: residual oscillates but doesn't shrink
 
