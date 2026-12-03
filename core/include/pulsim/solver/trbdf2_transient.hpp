@@ -262,8 +262,10 @@ struct TrBdf2Options {
     /// 64 eps (step::kRefineOmegaFloor): every trapezoidal probe / landing
     /// solve of a linear run (the post-edge samples and landings it stores),
     /// and every probe-sized solve of a branch-form run. This option adds the
-    /// two TR-BDF2 stage solves of a conductance-form run, above 1e-9
-    /// (step::kRefineOmegaLoss): measured 2026-12-03 their backward error never
+    /// other probe-sized solves of a conductance-form run (the two TR-BDF2 or
+    /// the ESDIRK stage solves, the backward-Euler post-event solves), above
+    /// 1e-9 (step::kRefineOmegaLoss): measured 2026-12-03 the stage solves'
+    /// backward error never
     /// exceeded 3.4e-9 on the benchmark circuits, and checking them cost
     /// +16..21 % on the five circuits whose steps are nearly all probe-sized
     /// (CHANGELOG).
@@ -930,7 +932,8 @@ inline SimulationResult run_transient_trbdf2(
     step::RefineWork refine_work;   // sized on the first probe solve, reused
     Vector refine_b;
     // a branch-form run refines every pivot loss above rounding (its 2026-12-01
-    // bits); a conductance-form run (the option) only a loss above 1e-9
+    // bits); a conductance-form run's non-trapezoidal solves (the option) only a
+    // loss above 1e-9; trapezoidal ones always above 64 eps (refine_probe)
     const Real refine_floor = pool.num_branch_switches() > 0
         ? step::kRefineOmegaFloor : step::kRefineOmegaLoss;
     auto refine_probe = [&](const topology::SwitchStateMask& m, Real dt,

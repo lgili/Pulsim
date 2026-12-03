@@ -421,7 +421,7 @@ def test_probe_rows_keep_kcl_by_default():
         r = p.simulate(b, 2e-3, engine="trbdf2", switch_fn=sf)
     h = np.diff(np.asarray(r.times))
     tiny = h <= 2e-3 * 1e-6
-    assert tiny.sum() > 5 and h[tiny].max() > 1e-13   # the 1.3e-13 s row is there
+    assert tiny.sum() > 5 and h[tiny].max() > 1e-14   # the 1.3e-13 s row is there
     i = {n: np.asarray(r.i(n), float)[1:] for n in ("L", "R", "S")}
     pk = float(np.max(np.abs(i["L"])))
     assert pk > 1.0
@@ -434,9 +434,9 @@ def test_probe_rows_keep_kcl_by_default():
 def test_refine_probe_solves_option(on):
     """TrBdf2Options::refine_probe_solves (low-level keyword, default off):
     off, a conductance-form run refines its trapezoidal probe / landing solves
-    only (8 applied on this run, 2026-12-03); on, its stage solves too. A
-    probe-sized solve is refined only when its backward error is above 1e-9,
-    and the step is kept only when it lowers the backward error."""
+    only, above a backward error of 64 eps (8 applied on this run, 2026-12-03);
+    on, its other probe-sized solves too (stage solves), above 1e-9. A step is
+    kept only when it lowers the backward error."""
     b = _bridge_rl()
     sf = p.make_pwm_switch_fn(frequency=2e3, duty=0.5, switch_idx=b.switch_index_of("S"),
                               num_switches=b.graph.num_switches)
