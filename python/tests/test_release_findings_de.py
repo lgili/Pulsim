@@ -134,16 +134,93 @@ def test_coss_turn_on_energy_on_one_edge_is_e_oss():
 
 
 @pytest.mark.xfail(strict=True, reason=(
-    "release finding F-4-5 (fixed-engine part): the fixed engine at dt = 1e-7 "
-    "collapses the 0.6 ps channel / C_oss discharge inside one step; the energy "
-    "C_oss held (E_oss, 29 % of the channel's conduction energy here) is "
-    "dissipated by the step's numerical damping and booked nowhere (2.92e-5 J "
-    "against 4.17e-5 J). Needs an impulsive booking of an unresolved RC "
-    "collapse (the restart rule's ReinitRecord covers ideal devices only)"))
+    "release finding F-4-5 (fixed engine, restart rule OFF: today's default, an "
+    "opt-out after the release): at dt = 1e-7 the 0.6 ps channel / C_oss "
+    "discharge collapses inside one step; the energy C_oss held (E_oss, 29 % of "
+    "the channel's conduction energy here) is dissipated by the step's numerical "
+    "damping and booked nowhere (2.92e-5 J against 4.17e-5 J). Without the rule "
+    "there is no impulse probe to see it; with the rule it is the switch's "
+    "E_impulse (test below)"))
 def test_coss_turn_on_energy_on_the_fixed_engine():
     r = _run_coss(engine="pwl", dt=1e-7)
-    assert r._device_losses[0].E_cond_electrical == pytest.approx(
-        _conduction_truth(r), rel=5e-2)
+    d = r._device_losses[0]
+    assert d.E_cond_electrical + d.E_impulse == pytest.approx(_conduction_truth(r), rel=5e-2)
+
+
+_RULE = dict(discontinuity_restart=True, enable_substep_state_correction=True,
+             control_tick="state", device_path="interface")   # the release's pwl options
+
+
+@pytest.mark.parametrize("dt", [1e-7, 5e-8])
+def test_coss_turn_on_energy_is_the_switchs_impulse_under_the_restart_rule(dt):
+    """F-4-5 under the release options: the restart's probe reports each
+    unresolved C_oss collapse as a capacitor_loop record caused by S, and
+    the loss port books its dW to S as E_impulse (not E_cond: the
+    regular part starts after the collapse). Measured: each record within
+    8e-4 of E_oss(v at the edge's left row); E_cond + E_impulse +0.58 %
+    (1e-7) / +0.25 % (5e-8) of the truth, whose E_oss reads the row one
+    step before the edge (off where the off-state rings); without E_impulse
+    -28 %."""
+    r = _run_coss(engine="pwl", dt=dt, **_RULE)
+    d = r._device_losses[0]
+    t = np.asarray(r.times)
+    v = np.asarray(r.v("vin")) - np.asarray(r.v("sw"))
+    recs = list(r.reinit_records)
+    assert len(recs) == 19 and {x.cause for x in recs} == {"S"}
+    e_oss = [_e_oss(v[np.searchsorted(t, x.t - 1e-12)]) for x in recs]
+    for x, e in zip(recs, e_oss):
+        assert x.dW == pytest.approx(e, rel=2e-3)
+    assert d.E_impulse == pytest.approx(sum(x.dW for x in recs), rel=1e-12)
+    assert d.E_cond_electrical + d.E_impulse == pytest.approx(_conduction_truth(r), rel=2e-2)
+    # booked to the junction once: the heat is the four categories' sum
+    assert r.heat_injected + r.heat_pending == pytest.approx(
+        d.E_on + d.E_off + d.E_cond_electrical + d.E_impulse, rel=1e-9)
+
+
+def _w_sat(i, l0=100e-6, i_sat=6.0, l_res=1e-6):
+    """∫ i dλ of the atan law λ = L_res·i + (L0 − L_res)·I_sat·atan(i/I_sat)."""
+    return 0.5 * l_res * i * i + 0.5 * (l0 - l_res) * i_sat ** 2 * np.log1p((i / i_sat) ** 2)
+
+
+def _turn_on_balance(dt, t0=1.9e-5, t1=2.5e-5):
+    """Source energy − stored-energy change − every booked loss (RL, D, S's
+    conduction and impulse) over [t0, t1], which holds one turn-on (2e-5)
+    and no turn-off, all read by the library's per-step lines."""
+    from pulsim._result_views import _ResultView, pl_integral, step_start_states
+    b, fn = _coss_buck()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 4e-5, switch_fn=fn, engine="pwl", dt=dt, **_RULE)
+        s = {e["name"]: e for e in p.device_loss_summary(b, r, switch_fn=fn, t_from=t0, t_to=t1)}
+    t = np.asarray(r.times)
+    start = _ResultView(r)
+    object.__setattr__(start, "states", step_start_states(r, np.asarray(r.states))[0])
+    k0, k1 = (int(np.searchsorted(t, x - 1e-12)) for x in (t0, t1))
+    w = slice(k0, k1 + 1)
+    e_src = -48.0 * pl_integral(t[w], np.asarray(r.i("Vin"))[w], np.asarray(start.i("Vin"))[w])
+    i_l, v_c = np.asarray(r.i("L")), np.asarray(r.v("out"))
+    v_s = np.asarray(r.v("vin")) - np.asarray(r.v("sw"))
+
+    def stored(k):
+        return _w_sat(i_l[k]) + 0.5 * 47e-6 * v_c[k] ** 2 + _e_oss(v_s[k])
+
+    loss = sum(s[n]["E_total"] + s[n].get("E_impulse_total", 0.0) for n in ("RL", "D", "S"))
+    return e_src - (stored(k1) - stored(k0)) - loss, s["S"].get("E_impulse_total", 0.0)
+
+
+def test_coss_turn_on_energy_is_booked_once_in_the_run_balance():
+    """The run's energy balance over one turn-on under the release options:
+    a C_oss energy booked nowhere or twice moves it by about E_oss (7.76e-7 J)
+    whatever the step (the rule-off run reads -1.09·E_oss at every dt). Measured residual +0.260·E_oss at dt =
+    1e-7 and +0.065·E_oss at 5e-8 (1.045 at 2e-7, 0.0166 at 2.5e-8: the
+    lines' second-order truncation, ratio 4 per halving), so the bounds
+    are that series with a 1.5x margin and the ratio is held to 3..5; the
+    window's source energy is 1.56e-3 J, round-off is 1e-12 of it."""
+    eo = _e_oss(48.0)
+    (r1, imp1), (r2, imp2) = _turn_on_balance(1e-7), _turn_on_balance(5e-8)
+    assert imp1 == pytest.approx(eo, rel=2e-3) and imp2 == pytest.approx(eo, rel=2e-3)
+    assert abs(r1) < 0.4 * eo and abs(r2) < 0.1 * eo, (r1 / eo, r2 / eo)
+    assert 3.0 < r1 / r2 < 5.0, (r1, r2)
 
 
 # ---- F-4-7: control_tick='state' and the run's last tick ---------------------

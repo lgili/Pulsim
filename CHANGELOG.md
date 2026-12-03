@@ -26,6 +26,22 @@ starts from its stored quadrature start (not its end sample) where it has one. W
 snubbed boost (1 nF across the diode, `dt` = T/400) the summary's diode charge moved from −2.2e-3
 to +1.88e-4, the in-loop record's own error: a diode turn-on 15–40 ns after a gate edge is not
 always located inside the step.
+### Tests and docs (no number changes): the C_oss turn-on energy and the in-step IGBT gate fall under the release options
+
+Two expected failures named release defects that the release options already handle; both are now
+measured on those options and the failures are kept only for the option sets that still show them.
+
+- A switch turning on across its charged output capacitance (the 48 V C_oss buck, dt 1e-7 and
+  5e-8): with `discontinuity_restart=True` every one of the 19 edges is a `capacitor_loop` record
+  caused by the switch, booked once as its `E_impulse` (each within 8e-4 of ∫v dq); conduction +
+  impulse is within 0.6 % of the closed form, and the run's energy balance over a turn-on closes to
+  second order in dt. Without the rule (today's default) the 1.2e-5 J is still booked nowhere
+  (`E_cond_electrical` 2.92e-5 J against 4.17e-5 J): that test stays an expected failure.
+- A 1 ps or 100 ps IGBT gate fall inside a restart step with event splitting on (the release):
+  the current is cut (below 1e-14 A), there is no record, and the 5 J is the IGBT's and its
+  free-wheeling diode's conduction energy (within 0.9 % of a tight variable-step run). With the
+  rule but splitting off, 0.478 A stays in the inductor and 4.97 J is booked nowhere: that case
+  stays an expected failure and is now in `docs/known-limitations.md`.
 
 ### Fixed (readings change under the restart rule): the benchmark runner's CSV carries the event rows
 
