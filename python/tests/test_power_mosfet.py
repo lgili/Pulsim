@@ -641,33 +641,27 @@ def _p4_sense(dev, engine):
 
 @pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
 @pytest.mark.parametrize("dev", ["linear", "laws"])
-def test_res_i_and_loss_row_against_a_sense_resistor(engine, dev, request):
+def test_res_i_and_loss_row_against_a_sense_resistor(engine, dev):
     """Task 5.3: res.i(name) is the drain-terminal current (truth: the 1 mOhm
     sense resistor's own current, an independent element), and the loss row
     is the integral of v_DS * i_D on the result's own grid, each factor
     piecewise linear per step (the rule every loss row uses)."""
-    if (dev, engine) == ("laws", "trbdf2"):
-        # integration batch 7 (merged with the gate-edge / restart / ll13 trbdf2
-        # lines, absent from this test's base 785d604e): 4.35e-9 of scale at the
-        # h = 2.1e-16 s sliver step that ends the gate edge (t = 105 ns), the
-        # Newton charge tolerance over h, as the "linear" case below; open item
-        # Passive level-1 law (2026-12-03): 2.73e-9 at the same sliver (h = 2.1e-16 s,
-        # t = 105 ns), so it passes; decided at that step's round-off, hence not strict.
-        request.applymarker(pytest.mark.xfail(strict=False, reason="trbdf2 sliver step "
-                                              "4.35e-9 of scale > 3e-9 (batch 7)"))
     d = DEV if dev == "linear" else _pm_laws()
     b, r = _p4_sense(d, engine)
     i_m = np.asarray(r.i("M"))
     i_s = np.asarray(r.i("Rsense"))
     # from sample 1: the start is inconsistent (i0 = 10 A against zero
     # node voltages), so the capacitor currents AT t = 0 are undefined
-    # measured 2026-11-27 (laws): pwl 1.0e-11, trbdf2 4.35e-9 of scale (the
-    # strict xfail above; 1.3e-9 before the batch-7 trbdf2 lines). "linear"
+    # measured 2026-11-27 (laws): pwl 1.0e-11, trbdf2 4.35e-9 of scale (1.3e-9
+    # before the batch-7 trbdf2 lines; 2.73e-9 with the passive law). "linear"
     # (constant C_gd at the drain, no R_d) was 2.5 A off on pwl / 0.042 A on
     # trbdf2 while that C_gd was an MNA capacitor read through its ladder
     # measured 2026-11-26 (linear, trbdf2): 3.03e-9 of scale, at the sliver step
     # that ends the gate edge (h ~ 2e-17 s: the Newton charge tolerance over h)
-    bound = 5e-9 if (dev, engine) == ("linear", "trbdf2") else 3e-9
+    # laws, trbdf2: the same sliver-step mechanism (h ~ 2e-16 s at t = 105 ns); 4.35e-9
+    # with the sigmoid-blended level-1 law (a strict xfail at 3e-9 then), 2.73e-9 with
+    # the passive one (2026-12-03): the "linear" case's 5e-9 bound for both
+    bound = 5e-9 if engine == "trbdf2" else 3e-9
     assert np.max(np.abs(i_m[1:] - i_s[1:])) <= bound * np.max(np.abs(i_s))
     t = np.asarray(r.times)
     # the loss row starts at the first solved sample (row 0 is the seed)

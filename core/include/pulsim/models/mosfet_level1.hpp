@@ -25,7 +25,8 @@
 // strictly increasing and ≥ 0, and V_GS − V_T − (V_GD − V_T) = V_DS,
 // so s(V_GS − V_T) − s(V_GD − V_T) has the sign of V_DS and the
 // bracket s² − s² = (s_a − s_u)(s_a + s_u) does too: i·V_DS ≥ 0
-// for every (V_GS, V_DS) when λ ≥ 0, with equality only at V_DS = 0.
+// for every (V_GS, V_DS) when λ ≥ 0, with equality only at V_DS = 0
+// (and, in floating point, where both softplus values underflow).
 // ∂i/∂V_DS = K·[2·s(u)·σ(κu)·(1+λ|d|) + λ·sgn(d)·(s_a² − s_u²)] ≥ 0
 // (both terms ≥ 0). The sigmoid-blended triode polynomial it
 // replaces was neither near threshold: −0.29 mW at V_OV = −0.20 V,
@@ -37,7 +38,8 @@
 // Every exp has a non-positive argument and expm1 one ≤ 30 (no
 // overflow). Where s_u ≤ s_a/2 the bracket is s_a·s_a − s_u·s_u
 // (no cancellation; every operation monotone, so i(V_DS) does not
-// wobble by ulps where it is flat). Elsewhere s_a − s_u is evaluated
+// wobble by ulps where it is flat; at the switch to the other form it
+// may step back by ~2 ulp). Elsewhere s_a − s_u is evaluated
 // as log1p(σ(κu)·expm1(κd))/κ (exact identity) for κd ≤ 30, so it has
 // no cancellation as V_DS → 0 and is exactly 0 at V_DS = 0.
 //

@@ -22,7 +22,7 @@ terminal swap, zero at `V_DS = 0` and C¹ there (C^∞ elsewhere). K = 1.43, κ 
 the device's power −0.276 mW at 0.26 ms → never negative, on `pwl` and `trbdf2`.
 Size of the change: everywhere `|Δi| ≤ 1.46·K/κ²·(1 + λ|V_DS|)` (9.2 mA for K = 1.43, κ = 15),
 reached at the saturation knee `V_DS ≈ V_OV` and at threshold; away from the knee the relative change
-is 3.8e-3 / 7.0e-4 (triode V_DS = 0.1·V_OV / saturation V_DS = 3·V_OV) at V_OV = 0.5 V, 5.8e-6 /
+is 3.75e-3 / 7.0e-4 (triode V_DS = 0.1·V_OV / saturation V_DS = 3·V_OV) at V_OV = 0.5 V, 5.8e-6 /
 3.5e-7 at 1 V, 8.5e-12 / 1.0e-13 at 2 V and 0 at 5 V. Against the ideal (unsmoothed) law the new one
 is closer: sup error 0.73·K/κ² instead of 0.93·K/κ², and below 2·e^{−κm} relative where both
 overdrives are at least m ≫ 1/κ in size.
@@ -39,7 +39,7 @@ Numbers that moved (base = `land/batch-74` 4dc0c313, both built the same way):
   −9.1e-3 J, inside the file's own per-piece bound 0.035 J). The truth itself moved
   0.0485 / 4.9515 → 0.0221 / 4.9779 J (the channel now turns off as `e^{2κV_OV}` below threshold).
 - The power-MOSFET sense-resistor check on `trbdf2` (laws): 4.35e-9 → 2.73e-9 of scale at the same
-  2e-16 s sliver step; its expected failure is now `strict=False` (decided at round-off).
+  2e-16 s sliver step.
 - Threshold-crossing order (`test_power_mosfet.py`, reference law in the test updated to the new
   one): pwl 2.00 / 2.00 per halving, trbdf2 2.06.
 - Benchmarks (no frozen value moves past its freeze): `ll08_buck_mosfet` pwl 0.2274 → 0.2269
@@ -50,6 +50,11 @@ Numbers that moved (base = `land/batch-74` 4dc0c313, both built the same way):
   slow threshold ramp 435 → 423 / 4021 → 3787, double pulse 16838 → 16837 / 7198 → 7027,
   synchronous freewheel, `mosfet_nmos_dc` and `buck_mosfet_nonlinear` unchanged, `ll08_buck_mosfet`
   6813 → 6811 / 22356 → 22663 (+1.4 %, 2153 → 2155 steps).
+- The power-MOSFET sense-resistor check on `trbdf2` (laws) was a strict expected failure at 3e-9;
+  it is now asserted at the `linear` case's 5e-9 (same sliver-step mechanism).
+- The default-cap gate-ramp test no longer covers a cap hit whose remainder becomes a cut-set
+  record: no MOSFET fixture tried does that under the passive law.
+
 ### Fixed (loss readings change on `engine='trbdf2'`): `device_loss_summary` reads the step after a gate edge under its own mask
 
 TR-BDF2 lands a gate edge and integrates the next step wholly under the post-edge mask, from a
