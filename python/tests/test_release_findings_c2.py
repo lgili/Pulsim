@@ -56,14 +56,40 @@ def test_a_gate_jump_inside_a_restart_step_without_the_split(t_off):
 
 
 @pytest.mark.xfail(strict=True, reason=(
-    "release group C2, task 3 (open): a CONTINUOUS 1 ps gate fall in (t1, t] of a restart "
-    "step (here window step 2 of the zero start) turns the IGBT level 1 off inside the step; "
-    "a smooth Newton device's region change is not an event of the fixed engine, and the ramp's "
-    "corners are not landings (only zero-rise jumps are split events): no record, "
-    "i_L -> +0.478 A (truth 0, 5 J). Needs the source ramps' corners as split landings "
-    "(a breakpoint class kept out of the restart trigger; moves every ramped source of the "
-    "reference set) or a state event on the device's region change"))
-@pytest.mark.parametrize("split", [False, True])
-def test_a_continuous_gate_fall_inside_a_restart_step_is_an_impulse(split):
-    _assert_cut_recorded(_igbt_gate(1.5e-9, 1e-12, enable_substep_state_correction=split),
+    "release group C2, task 3, split OFF (an opt-out of the release profile): a CONTINUOUS "
+    "1 ps gate fall in (t1, t] of a restart step (here window step 2 of the zero start) turns "
+    "the IGBT level 1 off inside the step; without the split the gate ramp is not sub-stepped "
+    "and a smooth Newton device's region change is no event: no record, i_L -> +0.478 A "
+    "(truth 0), 4.97 J of the 5 J booked nowhere. With the split the cut is resolved in the "
+    "devices (test below)"))
+def test_a_continuous_gate_fall_inside_a_restart_step_without_the_split():
+    _assert_cut_recorded(_igbt_gate(1.5e-9, 1e-12, enable_substep_state_correction=False),
                          1.5e-9, tol=1e-9)
+
+
+@pytest.mark.parametrize("t_off,fall", [(1.5e-9, 1e-12), (1.5e-9, 1e-10), (5.6e-9, 1e-12)])
+def test_a_continuous_gate_fall_inside_a_restart_step_is_cut_in_the_devices(t_off, fall):
+    """The same fall with the split (the release): the gate ramp's pieces are sub-stepped
+    (test_restart_newton_gate_ramp.py), the IGBT and its FWD's off-state conductance carry
+    the cut, so there is no record and the 5 J is their conduction energy. Truth: trbdf2 at
+    rtol 1e-8 (Q 0.06536 / 2.85714 J, FWD 4.93465 / 2.14286 J at 1 ps / 100 ps). Measured at
+    the default cap (6 halvings): i_L 1e-15 A, 5 J - booked = -0.010 J (1 ps) / +0.044 J
+    (100 ps); the IGBT's share -0.8 % / -2.1 % (that file's second-order residual of the
+    pieces). Bounds: 2x those."""
+    b = p.CircuitBuilder()
+    b.add_pulse_voltage_source("Vg", "g", "gnd", 15.0, 0.0, t_start=t_off, pulse_width=1.0,
+                               period=10.0, rise_time=fall, fall_time=0.0)
+    b.add_inductor("L", "sw", "gnd", 1e-3, i0=-100.0)
+    b.add_igbt_level1("QL", "sw", "gnd", "g", 1.5, 0.05, 5.0, with_fwd=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for d in ("QL", "QL_fwd"):
+            b.set_device_losses(d, Tj=25.0)
+        r = p.simulate(b, t_end=12e-9, dt=1e-9, engine="pwl", discontinuity_restart=True,
+                       enable_substep_state_correction=True)
+    e_q, e_d = (r.device_energy(d)["E_cond_electrical"] for d in ("QL", "QL_fwd"))
+    q_truth = 0.06536 if fall == 1e-12 else 2.85714
+    assert list(r.reinit_records) == []
+    assert abs(float(np.asarray(r.i("L"))[-1])) < 1e-9
+    assert abs(5.0 - e_q - e_d) < 0.09
+    assert e_q == pytest.approx(q_truth, rel=0.045)

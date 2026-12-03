@@ -142,8 +142,10 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   closing across its charged C_oss discharges it inside one step and the
   ½·C·v² is lost to numerical damping, booked to no device (−96 % of one
   edge's energy at dt 1e-8). With `discontinuity_restart=True` it is a
-  `capacitor_loop` record booked to the switch as `E_impulse` (within
-  2e-4 of E_oss); see [Losses and thermal](losses-and-thermal.md).
+  `capacitor_loop` record booked to the switch as `E_impulse`, not
+  `E_cond_electrical` (each record within 8e-4 of E_oss on the 48 V C_oss
+  buck at dt 1e-7 / 5e-8, the run's energy balance over a turn-on closed to
+  second order in dt); see [Losses and thermal](losses-and-thermal.md).
 * **TR-BDF2, C_oss turn-on on a Newton circuit, cost**: the step resolves
   the discharge mode (tau about 1 ps at 1 mOhm, 1 nF) instead of stepping
   over it: about 175 accepted steps per turn-on edge. Accepted as the
@@ -264,7 +266,9 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   energy at τ = dt/1000, tr = 0.1·dt; ½CV² for a linear C), its sample at a
   ramp end on the grid 3.4–5.2 V off (τ = dt/30, tr = 0.1·dt). With the
   rule off these circuits are worse: an IGBT cut books 4.97 J of the 5 J
-  nowhere, and the diode-capacitor charges to 45–62 V from 24 V (samples
+  nowhere (so does the rule with `enable_substep_state_correction=False`:
+  a 1 ps gate fall inside a restart step leaves 0.478 A in the inductor and
+  books no record, `test_release_findings_c2.py`), and the diode-capacitor charges to 45–62 V from 24 V (samples
   21–38 V off to the end of the run); the diode's conduction energy is off
   with either setting (DECISIONS of `add-discontinuity-restart-rule`,
   `python/tests/test_restart_newton_gate_ramp.py`).

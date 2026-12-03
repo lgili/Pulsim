@@ -6,6 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Tests and docs (no number changes): the C_oss turn-on energy and the in-step IGBT gate fall under the release options
+
+Two expected failures named release defects that the release options already handle; both are now
+measured on those options and the failures are kept only for the option sets that still show them.
+
+- A switch turning on across its charged output capacitance (the 48 V C_oss buck, dt 1e-7 and
+  5e-8): with `discontinuity_restart=True` every one of the 19 edges is a `capacitor_loop` record
+  caused by the switch, booked once as its `E_impulse` (each within 8e-4 of ½·∫v dq); conduction +
+  impulse is within 0.6 % of the closed form, and the run's energy balance over a turn-on closes to
+  second order in dt. Without the rule (today's default) the 1.2e-5 J is still booked nowhere
+  (`E_cond_electrical` 2.92e-5 J against 4.17e-5 J): that test stays an expected failure.
+- A 1 ps or 100 ps IGBT gate fall inside a restart step with event splitting on (the release):
+  the current is cut (1e-15 A left), there is no record, and the 5 J is the IGBT's and its
+  free-wheeling diode's conduction energy (within 0.9 % of a tight variable-step run). With the
+  rule but splitting off, 0.478 A stays in the inductor and 4.97 J is booked nowhere: that case
+  stays an expected failure and is now in `docs/known-limitations.md`.
+
 ### Fixed (readings change under the restart rule): the benchmark runner's CSV carries the event rows
 
 `benchmarks/tools/benchmark_runner.py` wrote each scenario's `pulsim.csv` from the stored samples
