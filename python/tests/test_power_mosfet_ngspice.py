@@ -12,6 +12,7 @@ margin; none of the model parameters was tuned on these numbers.
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -59,18 +60,23 @@ def _level1(V_DS, V_GS):
 
 
 def test_level1_output_curves_match_ngspice_per_region():
-    """Task 7.1: SPICE's hard triode/saturation boundary against the kappa
-    sigmoid blend. Measured: 3.8e-8 at |V_OV − V_DS| >= 1 V, 1.6e-5 within
-    0.5 V of the boundary (the blend's width is a few 1/kappa = 67 mV)."""
+    """Task 7.1: SPICE's hard triode/saturation boundary against the softplus
+    law. Measured (passive law, 2026-12-03): 5.1e-9 at |V_OV − V_DS| >= 1 V,
+    4.2e-6 at 0.5 V (the sigmoid blend before it: 3.8e-8, 1.6e-5). AT the
+    knee V_DS = V_OV the law is K·[V_OV² − s(0)²] with s(0) = ln2/κ, so it
+    reads (ln2/κ)²/V_OV² low: 2.37e-4 / 5.9e-5 / 2.6e-5 at V_OV = 3 / 6 / 9 V
+    (the blend was exact there, both of its branches being K·V_OV²)."""
     for vg, curve in REF["level1"]["output"].items():
         V_ov = float(vg) - V_T
         for v, i_ng in zip(curve["V_DS"], curve["I_D"]):
             tol = 1e-6 if abs(V_ov - v) >= 1.0 else 1e-4
+            if abs(V_ov - v) < 0.1:   # the knee: the softplus's own s(0)², plus 10 %
+                tol = 1.1 * (math.log(2) / KAPPA) ** 2 / V_ov ** 2
             assert _level1(v, float(vg)) == pytest.approx(i_ng, rel=tol), (vg, v)
 
 
 def test_level1_transfer_curve_matches_ngspice():
-    """Measured 3.1e-7 at V_OV = 1 V (the cut-off sigmoid), 3e-12 above 2 V."""
+    """Measured 4.1e-8 at V_OV = 1 V (the softplus; 3.1e-7 with the sigmoid blend), 3e-12 above 2 V."""
     tr = REF["level1"]["transfer_V_DS_20"]
     for vg, i_ng in zip(tr["V_GS"], tr["I_D"]):
         assert _level1(20.0, vg) == pytest.approx(i_ng, rel=1e-5), vg

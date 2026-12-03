@@ -543,19 +543,15 @@ def _threshold_case():
     cmax, cmin, a = 1e-9, 50e-12, 0.5
     s_ = (cmax - cmin) / (1 + math.pi / 2)
 
-    def lg(z):
-        return 0.5 * (1 + math.tanh(0.5 * z))
-
-    def fwd(vov, vds):
-        al, be = lg(KAP * vov), lg(KAP * (vov - vds))
-        return al * (be * K * (2 * vov * vds - vds * vds) + (1 - be) * K * vov * vov)
+    def sp(x):   # the law's softplus, ln(1 + e^{κx})/κ (models/mosfet_level1.hpp)
+        return max(x, 0.0) + math.log1p(math.exp(-KAP * abs(x))) / KAP
 
     def rhs(t, y):
         vg, vd = y
         u = vg - vd
         c = cmax - s_ + s_ * (math.tanh(a * u) if u > 0 else math.atan(a * u))
         vov = vg - VT
-        i = (-fwd(vov - vd, -vd) + 2 * fwd(vov - 0.5 * vd, 0.0)) if vd < 0 else fwd(vov, vd)
+        i = K * (sp(vov) ** 2 - sp(vov - vd) ** 2)   # λ = 0
         drv = 6 - 6 * math.cos(2 * math.pi * F * t)
         return np.linalg.solve([[CGS + c, -c], [-c, c]], [(drv - vg) / RG, (VDD - vd) / RL - i])
 
@@ -645,35 +641,34 @@ def _p4_sense(dev, engine):
 
 @pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
 @pytest.mark.parametrize("dev", ["linear", "laws"])
-def test_res_i_and_loss_row_against_a_sense_resistor(engine, dev, request):
+def test_res_i_and_loss_row_against_a_sense_resistor(engine, dev):
     """Task 5.3: res.i(name) is the drain-terminal current (truth: the 1 mOhm
     sense resistor's own current, an independent element), and the loss row
     is the integral of v_DS * i_D on the result's own grid, each factor
     piecewise linear per step (the rule every loss row uses)."""
-    if (dev, engine) == ("laws", "trbdf2"):
-        # integration batch 7 (merged with the gate-edge / restart / ll13 trbdf2
-        # lines, absent from this test's base 785d604e): 4.35e-9 of scale at the
-        # h = 2.1e-16 s sliver step that ends the gate edge (t = 105 ns), the
-        # Newton charge tolerance over h, as the "linear" case below; open item
-        request.applymarker(pytest.mark.xfail(strict=True, reason="trbdf2 sliver step "
-                                              "4.35e-9 of scale > 3e-9 (batch 7)"))
     d = DEV if dev == "linear" else _pm_laws()
     b, r = _p4_sense(d, engine)
     i_m = np.asarray(r.i("M"))
     i_s = np.asarray(r.i("Rsense"))
     # from sample 1: the start is inconsistent (i0 = 10 A against unsolved
     # node voltages), so the capacitor currents AT t = 0 are undefined
-    # measured 2026-11-27 (laws): pwl 1.0e-11, trbdf2 4.35e-9 of scale (the
-    # strict xfail above; 1.3e-9 before the batch-7 trbdf2 lines). "linear"
+    # measured 2026-11-27 (laws): pwl 1.0e-11, trbdf2 4.35e-9 of scale (1.3e-9
+    # before the batch-7 trbdf2 lines; 2.73e-9 with the passive law). "linear"
     # (constant C_gd at the drain, no R_d) was 2.5 A off on pwl / 0.042 A on
     # trbdf2 while that C_gd was an MNA capacitor read through its ladder
     # measured 2026-11-26 (linear, trbdf2): 3.03e-9 of scale, at the sliver step
     # that ends the gate edge (h = 1.8e-16 s: the Newton charge tolerance over h);
-    # 8.67e-9 at the same step since the start places vdc at 400 V (was 0 V:
+    # "linear": 8.67e-9 at the same step since the start places vdc at 400 V (was 0 V:
     # the states before that sliver moved by up to 5e-7 V). Derived ceiling
     # there: C_gd * tol_newton_dx / h = 1e-10 * 1e-9 / 1.8e-16 s = 5.5e-4 A
     # (5e-5 of scale); 2e-8 keeps the 0.042 A defect ~2e5 x above the bound.
-    bound = 2e-8 if (dev, engine) == ("linear", "trbdf2") else 3e-9
+    # laws, trbdf2: the same sliver-step mechanism (h ~ 2e-16 s at t = 105 ns); 4.35e-9
+    # with the sigmoid-blended level-1 law (a strict xfail at 3e-9 then), 2.73e-9 with
+    # the passive one (2026-12-03, measured on the start before vdc was placed)
+    if engine == "trbdf2":
+        bound = 2e-8 if dev == "linear" else 5e-9
+    else:
+        bound = 3e-9
     assert np.max(np.abs(i_m[1:] - i_s[1:])) <= bound * np.max(np.abs(i_s))
     t = np.asarray(r.times)
     # the loss row starts at the first solved sample (row 0 is the seed)
