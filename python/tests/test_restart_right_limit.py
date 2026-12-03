@@ -1145,18 +1145,17 @@ def _rl_from_source():
     return b
 
 
-def test_an_inconsistent_start_publishes_its_right_limit_row():
-    """F-Z-10: from the zero state with the source on, row 0 is the user's state
-    (all zeros, not a solution) and x(0+) is a right-limit row: i_L = 0 is
-    continuous, so v_in = v_a = 10 V (no current through R)."""
+def test_a_zero_start_stores_its_solved_row_and_no_start_row():
+    """F-Z-10, now on row 0 itself: from the zero state with the source on, row 0
+    is the start solved (i_L = 0 held, so v_in = v_a = 10 V: no current through R),
+    which the restart rule's x(0+) equals within its noise band, so no right-limit
+    row is published at t = 0 (it was before, when row 0 stored the zeros)."""
     r = _quiet(p.simulate, _rl_from_source(), t_end=5e-6, dt=DT, **RULE)
-    v, t, kk = _limits(r, start=True)
-    assert [float(t[j]) for j in kk] == [0.0]
-    assert np.asarray(v.v("a"))[0] == 0.0 and np.asarray(v.v("vin"))[0] == 0.0
-    assert np.asarray(v.v("vin"))[1] == pytest.approx(10.0, rel=1e-9)
-    assert np.asarray(v.v("a"))[1] == pytest.approx(10.0, rel=1e-9)
-    assert abs(float(np.asarray(v.i("L"))[1])) <= 1e-9 * 5.0   # the pin's 1e-9 of scale
-    # plain rows are unchanged by the record
+    idx = r.right_limit_index
+    assert idx is None or 0 not in list(idx)
+    assert np.asarray(r.v("vin"))[0] == pytest.approx(10.0, rel=1e-9)
+    assert np.asarray(r.v("a"))[0] == pytest.approx(10.0, rel=1e-9)
+    assert abs(float(np.asarray(r.i("L"))[0])) <= 1e-9 * 5.0   # the pin's 1e-9 of scale
     assert np.asarray(r.times)[0] == 0.0 and np.asarray(r.times)[1] == DT
 
 

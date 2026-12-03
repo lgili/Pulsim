@@ -6,6 +6,34 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed (behaviour change: row 0 of `pwl` and `trbdf2` results): the start row is solved, not stored as given
+
+Row 0 of a fixed-step (`pwl`) or variable-step (`trbdf2`) run stored the start vector as given
+(the builder's ICs, the zero start, or `initial_state=`): node voltages that no capacitor holds and
+source currents read whatever that vector held, usually 0. Row 0 is now the start solved at
+`t_start`, as the exact engine's row 0: each capacitor's voltage and each inductor's current are
+kept, sources take their `t_start` value, every switch and diode sits in the state row 0 records,
+and the other node voltages and branch currents are solved (`pwl/consistent_row.hpp`, one dense
+solve per run). This applies to an explicit `initial_state=` too: its capacitor voltages and
+inductor currents are kept (to round-off; an inductor current exactly), its other entries are
+solved. The integration still starts from the given vector, so every later row is unchanged:
+on the 103 benchmark circuits the exact engine also runs, on `pwl` (default and release options)
+and `trbdf2` (309 runs), rows 1.. are bit-identical to before. A start that was already consistent
+keeps its row 0 bit for bit. Untouched: `resume_from` (row 0 is the snapshot's state),
+`start_from_dc_op=True` (the DC point) and `dsed`.
+Row 0 differed from the exact engine's on 63 of those 103 circuits; it now matches on 54 of them
+(within 1e-6 of scale, both engines). Before → after: `rl_natural_response` v(node) 0 → -10 V;
+`voltage_divider_3stage` vcc / n_mid / n_low 0 / 0 / 0 → 12 / 10 / 6 V and the source current
+0 → -0.02 A; `cuk_converter` sw_node 24 V → 1.2e-7 V (the switch conducts at `t_start`) and mid
+0 → -24 V (the coupling capacitor keeps its 24 V). The 9 that remain, and what still reads the given
+vector, are in `docs/known-limitations.md`. Readers that start from row 0 move with it: the
+first trapezoid of an average or integral, `res.v(...)[0]`, plots. One pin moved:
+`test_diode_forward_drop.py` buck `pwl` diode P_avg 0.00533789852559 → 0.00533789856399 W (rel
+7.2e-9: the first interval reads the reverse-biased diode at 24 V instead of 0 V). In-loop
+recorders and the live stream take the solved row as their first sample, as the stored-array pass
+does. Under the restart rule, 53 of those runs no longer publish a right-limit row at t = 0: the
+rule's own x(0+) equals the new row 0 within its 1e-8 noise band (largest gap 1.4e-9 of scale).
+
 ### Fixed (results change under the restart rule + event split): a switch-node capacitance's charge-up at a turn-off edge is located when the edge's mode decision turns the diode on
 
 With `discontinuity_restart=True, enable_substep_state_correction=True`, a circuit with a nonlinear

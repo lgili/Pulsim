@@ -470,6 +470,10 @@ _CIRCUITS = {
 # 1.46e-7 -> 1.44e-7 / 1.50e-7 (rel 7.5e-5; the two half-cycles no longer
 # agree to the last digit because their decisions are no longer read
 # from round-off the same way).
+# buck pwl D re-pinned by the solved row 0 (pwl/consistent_row.hpp): the first
+# trapezoid of P_avg reads the diode at the start solved (v_sw = 24 V behind the
+# ON switch, reverse-biased) instead of the zero vector: 0.00533789852559 ->
+# 0.00533789856399 (rel 7.2e-9; every later row bit-identical).
 _V_F0_REF = {
     ("boost_dcm", "auto"): {"S": 0.0452787560282, "D": 0.0649630799915},
     ("boost_dcm", "dsed"): {"S": 0.0452721300653, "D": 0.0641693129544},
@@ -485,7 +489,7 @@ _V_F0_REF = {
                            "BR__D3": 0.000138554749381, "BR__D4": 5.67850519110e-05},
     ("buck", "auto"): {"S": 0.00355077782274, "D": 0.00533935149256},
     ("buck", "dsed"): {"S": 0.00354982022022, "D": 0.00533604800703},
-    ("buck", "pwl"): {"S": 0.00354999944119, "D": 0.00533789852559},
+    ("buck", "pwl"): {"S": 0.00354999944119, "D": 0.00533789856399},
     ("buck", "trbdf2"): {"S": 0.00355077782274, "D": 0.00533935149256},
 }
 

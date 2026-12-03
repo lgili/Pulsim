@@ -33,6 +33,7 @@
 #include "pulsim/pwl/cache.hpp"
 #include "pulsim/pwl/row_names.hpp"
 #include "pulsim/pwl/dc_assemble.hpp"
+#include "pulsim/pwl/consistent_row.hpp"
 #include "pulsim/pwl/dc_operating_point.hpp"
 #include "pulsim/pwl/preflight.hpp"
 #include "pulsim/pwl/dc_strategy.hpp"
@@ -2237,6 +2238,18 @@ inline SimulationResult run_transient(
             result.record_switch_state(stamped_mask,
                                        /*solved=*/!seeded);
         }
+        // The stored row 0: the start's algebraic part solved under the
+        // mask just recorded (pwl/consistent_row.hpp); x stays the
+        // integration's start. A resume / DC point is its own solve.
+        Vector row0;   // empty: row 0 is x (read by the hooks' first sample)
+        if (resume_snap == nullptr && !start_from_dc_op) {
+            [&]() PULSIM_STEP_DRIVER {
+                row0 = pwl::consistent_start_row(graph, pool, stamped_mask, opts.t_start,
+                                                 x, static_cast<bool>(b_extra_fn));
+                result.states.pop_back();
+                result.states.push_back(row0);
+            }();
+        }
 
         // Prime the observer with the initial condition so a
         // discrete-time PI / sampler / lookup-table sees the
@@ -2252,7 +2265,10 @@ inline SimulationResult run_transient(
             }
         }
 
-        if (hooks) hooks->start(x, stamped_mask, {&history, &hs, nullptr});
+        if (hooks) {
+            hooks->start(x, stamped_mask, {&history, &hs, nullptr, nullptr, nullptr, false,
+                                           row0.size() > 0 ? &row0 : nullptr});
+        }
         if (sens.on()) {
             sens.refuse_setup(lt != nullptr, static_cast<bool>(nl_refresh),
                               opts.enable_newton_lm);
