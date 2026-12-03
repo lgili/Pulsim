@@ -398,9 +398,8 @@ def test_a_plecs_part_reaches_the_kernel_uncollapsed(tmp_path, current, t_amb):
     assert junction == "Tj_D1"
     res = p.simulate(b, 0.02, dt=1e-5)
     e = res.device_energy("D1")
-    # release: under the restart rule the start is a jump (0 -> the source's current at
-    # t = 0+); the kernel integrates from its right limit (inner events read with their
-    # right-limit rows; the start's own right limit is added below)
+    # release: the kernel integrates from the right limits (inner events read with
+    # their right-limit rows)
     from pulsim._result_views import with_inner_events, with_right_limits
     rr = with_right_limits(with_inner_events(res))
     t = np.asarray(rr.times)
@@ -409,13 +408,12 @@ def test_a_plecs_part_reaches_the_kernel_uncollapsed(tmp_path, current, t_amb):
     i_ax, tj_ax, v = part.conduction["v_on"]
     p_tab = np.where(on, _bilinear(i_ax, tj_ax, v, i, rr.v(junction)) * i, 0.0)
     want = math.fsum(np.diff(t) * 0.5 * (p_tab[:-1] + p_tab[1:]))
-    # the t = 0 start jump has no right-limit row (F-Z-10): the kernel integrates the first
-    # step from t = 0+, where the source's current flows at the ambient junction (the
-    # thermal chain is continuous), so the samples' trapezoid lacks h/2 x p(0+)
-    assert not on[0] and on[1]
-    i0 = np.array([current])
-    p0 = float(_bilinear(i_ax, tj_ax, v, i0, np.array([t_amb]))[0] * current)
-    want += 0.5 * (t[1] - t[0]) * p0
+    # row 0 is the start solved with its diodes re-decided: D1 ON, the source's
+    # current at the ambient junction, so the samples' trapezoid is the kernel's
+    # (4e-12 / 3.8e-11 measured). Before, row 0 kept D1 OFF at 0 A and the
+    # trapezoid lacked h/2 x p(0+) (F-Z-10).
+    assert on[0]
+    assert i[0] == pytest.approx(current, rel=1e-9)
     assert e["E_cond_table"] == pytest.approx(want, rel=1e-9)
     # the junction really heats: the chain carries the table power
     assert res.v(junction)[-1] > t_amb + 1.0

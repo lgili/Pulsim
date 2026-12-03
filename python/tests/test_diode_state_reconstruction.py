@@ -149,8 +149,16 @@ def test_bridge_summary_reports_conduction_and_agrees_with_result_i(
     # release: the peak is the right limit of a located turn-on, which the
     # trace as the engine took it holds (V_th = 0.7: 465.33 A on pwl, 467.79 A
     # on the exact route); the raw samples miss it (398.95 A / 463.81 A: the
-    # parked F-6-2 / F-5-6 below).
-    took = with_right_limits(with_inner_events(r))
+    # parked F-6-2 / F-5-6 below). trbdf2 (auto) stores a right limit at each
+    # diode event for the trace only: its readers take the stored rows, the
+    # summary's peak too (V_th = 0.7: 462.28 A on D2 / D4, the right limit
+    # 466.656 A, the exact engine 466.664 A; the rows' 0.94 % low peak is the
+    # engine's own sampling, as before the right limits were stored).
+    took = with_inner_events(r)
+    if r.engine_used != "trbdf2":
+        took = with_right_limits(took)
+    else:
+        assert r.gate_edge_right_limits == 0      # no gate edge in a bridge
     for name in DIODES:
         e = _entry(summary, name)
         assert e["duty_conducting"] > 0.02, (name, e)

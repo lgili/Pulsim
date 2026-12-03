@@ -138,12 +138,21 @@ def test_window_average_of_the_stored_trace_is_the_summary(engine):
     quadrature start (``result.quadrature_starts``) that start, as the
     summary's time integrals take it: the time average of that trace is the
     summary's i_avg (measured 0.161026332653 on both for pwl, 2.7e-14 apart;
-    over the right limits alone 4.3e-8 apart)."""
+    over the right limits alone 4.3e-8 apart). trbdf2 (``auto``) stores a
+    right limit at each diode event too, but the step after the event starts
+    from its stored row (``_result_views.step_start_limits``): against the
+    exact engine's 0.1610306 the rows read 0.1611056 (the summary), a line
+    from the right limits 0.1613684, 4.4x farther. A gate-edge right limit
+    would be a step start: this circuit has none."""
     from pulsim._result_views import quadrature_limits_view, with_inner_events, with_right_limits
     b, res = _run_bridge(engine)
     win = _rows(b, res, conduction_specs=COND, t_from=0.08)["BR__D1"]
     wi = with_inner_events(res)
-    rr = with_right_limits(quadrature_limits_view(wi, len(wi.times)) or wi)
+    if res.engine_used == "trbdf2":
+        assert res.gate_edge_right_limits == 0
+        rr = wi
+    else:
+        rr = with_right_limits(quadrature_limits_view(wi, len(wi.times)) or wi)
     t, i = np.asarray(rr.times), np.asarray(rr.i("BR__D1"))
     assert win["i_avg"] == pytest.approx(p.time_average(t, i, t_from=0.08), rel=1e-9, abs=1e-12)
 

@@ -255,10 +255,10 @@ def _bus_divider(src, cb=100.0, ct=None):
     return b
 
 
-def _bus_run(b, engine, t_start=0.0):
+def _bus_run(b, engine, t_start=0.0, **kw):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return p.simulate(b, t_start=t_start, t_end=t_start + 1e-9, dt=1e-13, engine=engine)
+        return p.simulate(b, t_start=t_start, t_end=t_start + 1e-9, dt=1e-13, engine=engine, **kw)
 
 
 @pytest.mark.parametrize("engine", ("pwl", "trbdf2", "dsed"))
@@ -406,7 +406,10 @@ def test_a_device_off_the_capacitor_loop_keeps_the_charge_share(kind, engine):
         pytest.skip("trbdf2 needs a schedule for the switch")
     b = _elsewhere(kind)
     assert abs(float(np.asarray(b.initial_state())[b.node_id_of("a")]) - 250.0) <= 1e-6 * 400.0
-    a = np.asarray(_bus_run(b, engine).v("a"))
+    # the switch's state is not the subject: run it closed, as pwl / exact did
+    # with an undriven switch before the release's undriven='refuse'
+    kw = {"undriven": "closed"} if kind == "branch_switch" else {}
+    a = np.asarray(_bus_run(b, engine, **kw).v("a"))
     assert abs(a[0] - 250.0) <= 1e-6 * 400.0 and abs(a[1] - 250.0) <= 1e-6 * 400.0
 
 
