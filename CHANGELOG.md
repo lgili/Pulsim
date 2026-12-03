@@ -6,6 +6,37 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Performance (no result moves): part of the TR-BDF2 per-step cost drift recovered
+
+The variable-step engine had grown more expensive per step since `9ca6e8f5` while its results stayed
+identical. Its step loop is inlined into one large function, so code added to that function's run setup
+also changed the code generated for the loop. Two changes, both with the same operations in the same order:
+the row-0 setup (solve, record, hooks start, loss-tracker begin) now runs in one out-of-line call over a
+single object, and the Newton stall flag of the step-size clamp is cleared on its own branch instead of on
+every step. Instructions per accepted step (LTO packages, medians of 9 interleaved rounds; control = a byte
+copy of the `33b688ae` package):
+
+| case | `9ca6e8f5` | `33b688ae` | control (copy of `33b688ae`) | this change | this change − control |
+|---|---|---|---|---|---|
+| `buck_trbdf2` | 11001.5 | 11064.8 | −2.2 | 11051.0 (−13.8) | −11.6 |
+| `bridge_trbdf2` | 12808.6 | 12905.8 | −13.1 | 12881.2 (−24.6) | −11.5 |
+| `buck_pwl` | 3028.4 | 3037.1 | −0.6 | −0.3 | +0.3 |
+| `vsi_pwl` | 4617.0 | 4624.4 | 0.0 | 0.0 | 0.0 |
+| `hbt_restart` | 7823.1 | 7867.1 | −1.6 | +0.1 | +1.7 |
+| `fwd_restart` | 6469.0 | 6495.1 | −0.5 | −1.1 | −0.6 |
+
+The bridge reading is noisy (an earlier 7-round run read −22 against its control); the gain is about −12 per
+step on the buck and −12 to −22 on the bridge, mostly from the row-0 change (the clamp change measured −4.6 on the buck, noise on the bridge).
+
+What remains above `9ca6e8f5` on the two TR-BDF2 cases (about +50 and +70 per step) is not recovered: the
+Newton stall flag (+13 / +10 when it landed), the first solved start row (+21 / +43, the bridge's part mostly
+one-time work per run), the start row's extension (+21..26 / +29..44, of which a one-time share is within the
+noise on the buck) and the diode right limits (+16 / +21: a state stored at every diode event, new work, offset
+by the allocation-free probe refinement −15 / −23). Apart from the stored right limits this is register
+allocation in the engine function that holds the inlined step loop; moving the step loop itself out of line
+measured +57 / +72 and was dropped. pwl 388/388 and trbdf2 380/380 cells and the 36 bit-identity arrays (default and
+`shadow`) are identical to `33b688ae`.
+
 ### Changed (TR-BDF2: every diode event stores a right limit; stored rows, steps and solves unchanged)
 
 `engine='trbdf2'` now stores a right limit (`result.right_limit_index` / `right_limit_states` /
