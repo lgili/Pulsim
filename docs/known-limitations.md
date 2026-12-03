@@ -171,21 +171,29 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   quadratures are equally far from the truth with opposite signs (sum
   −1.14e-4 in the loop, +1.10e-4 stored, over 160 such steps); the stored
   sign happens to cancel the other steps' −7.8e-5. The feeds' agreement is
-  asserted in `python/tests/test_release_findings_b2.py`. Every reader of
-  the stored arrays (`device_loss_summary`, `res.avg`, a trapezoid over
-  `with_event_limits`) has this gap. With the restart rule and the split,
-  on the 325 V / 1 mΩ bridge (470 µF ‖ 1 kΩ, `dt` = 1 µs, 60 ms), the
-  diode charge matches `C·Δv + ∫v/R` to 3.1e-4 at V_th = 0.7 (5.6e-5 at
-  0.5 µs, 8.7e-6 at 0.25 µs) and 1.3e-5 at V_th = 0. Trapezoids of the
-  raw `res.i` samples, which miss the right limits, read 4.9e-3 and
-  1.0e-5. The in-loop record closes it to 1e-11 or better. Without the rule every
-  reader reads 3e-12, because the trapezoid is then the method. To close
-  it, the engine would have to store the quadrature start of each restart
-  (sub)step and of each split event (`StepLines::x_start`, `right[j]`,
-  the held row) beside the right limits, and the integral readers would
-  have to start their lines there. A snubbed boost (1 nF across the
-  diode, `dt` = T/400) is not closed by that alone: the summary reads the
-  diode charge −2.2e-3 off and the in-loop record 1.9e-4. After a gate
+  asserted in `python/tests/test_release_findings_b2.py`. The result now
+  stores each restart (sub)step's quadrature start
+  (`result.quadrature_starts`), and the time integrals of
+  `device_loss_summary` (PWL diodes and switches), the thermal summary's
+  power of those devices and the stored-array recorder pass (`res.avg`,
+  `res.integral`, `res.rms`) start their lines there: they equal the
+  in-loop record except on the held lines named below. With the restart rule and the split, on the 325 V / 1 mΩ
+  bridge (470 µF ‖ 1 kΩ, `dt` = 1 µs, 60 ms) the summary's diode charge
+  against `C·Δv + ∫i(RL)` moved from 3.1e-4 to 2.9e-12 (5.6e-5 → 5.9e-12
+  at 0.5 µs; transformer rectifier at 2 µs 1.46e-4 → 2.9e-12). Still from
+  the state values: a trapezoid over `with_event_limits` (it shows the
+  trajectory), the summary's other kinds (resistors, inductors,
+  branch-form ideal elements, Newton devices) and `pulsim.design`'s
+  readings; a line that ends at a
+  mixed-mode step's held-pieces row (`quadrature_starts["held"]`) keeps
+  its old start too (63 such rows on the boost below with 100 nF: its
+  diode charge reads −7.98e-4, the in-loop record −8.08e-4). A step that
+  carries a re-initialisation record starts from its stored quadrature
+  start where it has one, not from its end sample. Without
+  the rule nothing is stored and every reader reads 3e-12, because the
+  trapezoid is then the method. A snubbed boost (1 nF across the diode,
+  `dt` = T/400) is not closed by this: the summary's diode charge moved
+  from −2.2e-3 to +1.88e-4, the in-loop record's own error. After a gate
   edge the right limit holds the diode OFF while it turns on later in the
   step (C·v / i_L), and the split does not locate every such turn-on.
 * **Event splitting** (with the restart rule): a retried step is re-taken

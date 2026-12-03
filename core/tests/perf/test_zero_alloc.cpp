@@ -502,6 +502,37 @@ TEST_CASE("substep event correction path is allocation-free per event",
         // ... and emphatically NOT proportional to the step count.
         REQUIRE(delta < 5000 / 10);
     }
+    // The lines' starts (record_lines), stored beside the right limits with
+    // their growth policy: one start per lined step at its own sample's time,
+    // then one row per line point (each inner event at its time).
+    const Size nq = res.quadrature_after.size();
+    REQUIRE(nq > 0);
+    REQUIRE(res.quadrature_times.size() == nq);
+    REQUIRE(res.quadrature_held.size() == nq);
+    REQUIRE(res.quadrature_states.size() == nq * res.event_limit_width);
+    REQUIRE(res.quadrature_switch_bits.size() == nq * res.event_limit_switches);
+    Size n_steps = 0, n_held = 0;
+    for (Size j = 0; j < nq; ++j) {
+        const Size a = res.quadrature_after[j];
+        REQUIRE(a + 1 < res.times.size());
+        if (j == 0 || res.quadrature_after[j - 1] != a) {
+            ++n_steps;
+            REQUIRE(res.quadrature_times[j] == res.times[a]);
+        }
+        n_held += res.quadrature_held[j];
+    }
+    REQUIRE(nq == n_steps + res.inner_event_after.size() + n_held);
+
+    // Without the rule nothing is stored and nothing is allocated for it.
+    solver::SimulationOptions plain = opts;
+    plain.discontinuity_restart = false;
+    plain.enable_substep_state_correction = false;
+    const auto r0 = solver::run_transient(cache, g, pool, plain, switch_fn);
+    REQUIRE(r0.quadrature_after.capacity() == 0);
+    REQUIRE(r0.quadrature_times.capacity() == 0);
+    REQUIRE(r0.quadrature_states.capacity() == 0);
+    REQUIRE(r0.quadrature_switch_bits.capacity() == 0);
+    REQUIRE(r0.quadrature_held.capacity() == 0);
 }
 
 TEST_CASE("Newton iteration on a run workspace is allocation-free",

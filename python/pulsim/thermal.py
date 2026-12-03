@@ -897,6 +897,9 @@ def device_thermal_summary(
     # integrates the same per-step waveform as device_loss_summary.
     states_s, masks_s = _views.step_start_states(result, states,
                                                  kernel_masks)
+    # a PWL diode's / switch's power: from the restart rule's quadrature
+    # starts where stored, as device_loss_summary integrates it
+    states_q, masks_q = _views.quadrature_overlay(result, states_s, masks_s)
 
     out = []
     for bid, t_spec in sorted(thermal_by_bid.items()):
@@ -1003,7 +1006,10 @@ def device_thermal_summary(
             d_trace = _diode_state.diode_state_trace(
                 builder, result, bid, switch_fn=switch_fn, warn=False)
             v_D = d_trace.v
-            i_D, i_D_s = d_trace.current, d_trace.current_start
+            v_D_s, _, i_D_s = _losses._diode_integral_starts(
+                builder, result, d_trace, int(bid), desc["nodes"],
+                switch_seq_idx_by_bid.get(bid, -1), states_q, masks_q, times)
+            i_D = d_trace.current
             c_spec = cond_by_bid.get(bid)
             if c_spec is not None:
                 P_cond_t = _losses._conduction_power_offset_slope(
@@ -1012,7 +1018,7 @@ def device_thermal_summary(
                     i_D_s, c_spec)
             else:
                 P_cond_t = v_D * i_D
-                P_start_t = d_trace.v_start * i_D_s
+                P_start_t = v_D_s * i_D_s
         else:  # switch
             sidx = switch_seq_idx_by_bid[bid]
             from_id, to_id = desc["nodes"]
@@ -1024,13 +1030,13 @@ def device_thermal_summary(
             closed = _views.resolve_switch_closed_trace(
                 result, switch_fn, times, sidx, v_SW, name=name)
             closed_s = closed
-            if (masks_s is not None and masks_s is not kernel_masks
-                    and 0 <= sidx < masks_s.shape[1]):
-                closed_s = np.asarray(masks_s[:, sidx], dtype=bool)
-            v_SW_s = (_views.node_voltage_trace(states_s, int(from_id))
-                      - _views.node_voltage_trace(states_s, int(to_id)))
+            if (masks_q is not None and masks_q is not kernel_masks
+                    and 0 <= sidx < masks_q.shape[1]):
+                closed_s = np.asarray(masks_q[:, sidx], dtype=bool)
+            v_SW_s = (_views.node_voltage_trace(states_q, int(from_id))
+                      - _views.node_voltage_trace(states_q, int(to_id)))
             i_SW = _probes.law_current(builder, name, bid, states, times, closed)
-            i_SW_s = _probes.law_current(builder, name, bid, states_s, times, closed_s)
+            i_SW_s = _probes.law_current(builder, name, bid, states_q, times, closed_s)
             c_spec = cond_by_bid.get(bid)
             if c_spec is not None:
                 P_cond_t = _losses._conduction_power_offset_slope(i_SW, c_spec)
