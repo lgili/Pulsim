@@ -148,28 +148,78 @@ def test_bridge_summary_reports_conduction_and_agrees_with_result_i(
     _, r, summary, _, _ = _run_bridge(V_th, engine)
     # release: the peak is the right limit of a located turn-on, which the
     # trace as the engine took it holds (V_th = 0.7: 465.33 A on pwl, 466.664 A
-    # on the exact engine, re-measured; 467.79 A read earlier); the raw samples miss it (398.95 A / 463.81 A: the
-    # parked F-6-2 / F-5-6 below). trbdf2 (auto) stores a right limit at each
-    # diode event for the trace only: its readers take the stored rows, the
-    # summary's peak too (V_th = 0.7: 462.28 A on D2 / D4, the right limit
-    # 466.656 A, the exact engine 466.664 A; the rows' 0.94 % low peak is the
-    # engine's own sampling, as before the right limits were stored).
-    took = with_inner_events(r)
-    if r.engine_used != "trbdf2":
-        took = with_right_limits(took)
-    else:
-        assert r.gate_edge_right_limits == 0      # no gate edge in a bridge
+    # on the exact engine, 466.656 A on trbdf2 (auto), whose summary reads the
+    # diode-event right limits for the peak since 2026-12-03 — 462.28 A from
+    # its rows before); the raw samples miss it (398.95 A / 463.81 A: the
+    # parked F-6-2 / F-5-6 below).
+    took = with_right_limits(with_inner_events(r))
     for name in DIODES:
         e = _entry(summary, name)
         assert e["duty_conducting"] > 0.02, (name, e)
         assert e["P_avg"] > 1e-3, (name, e)
         assert e["i_avg"] > 0.05, (name, e)
-        # result.i() and the summary come from one reconstruction.
+        # result.i() and the summary come from one reconstruction; the peak
+        # also reads the stored right limits (a turn-on's jump), as
+        # with_event_limits shows them (the rows alone on pwl).
         assert e["i_peak"] == pytest.approx(
             float(np.abs(np.asarray(took.i(name))).max()), rel=1e-12)
     for e in summary:
         if "i_rms" in e:
             assert e["i_rms"] <= e["i_peak"] * (1 + 1e-12), e
+
+
+def test_bridge_peak_is_the_turn_on_right_limit(monkeypatch):
+    """On trbdf2 ('auto') a turn-on's jump peaks at its stored right limit:
+    V_th = 0.7 lets each pair's 1.4 V drive 1.4 / (Rs + 2/g_on) = 466.7 A
+    into the 3 mOhm loop. Measured 2026-12-03: D2 / D4 read 462.2837 A from
+    the rows, 466.6565 A at the right limit (`with_event_limits`), the
+    exact engine 466.6642 A. Bound: the right limit is that loop's current,
+    so a local error of rtol·V_C (1e-5 · 325 V) on the capacitor reads
+    1.08 A; doubled, 2.17 A. The rows' 4.38 A miss on D2 is twice that, and
+    the test above holds the right-limit view exactly.
+
+    Only the peak reads them: every other field equals the rows-only
+    reading (the right limits start no step, step_start_limits)."""
+    import pulsim.losses as losses
+    b, r, s, cur, _ = _run_bridge(0.7, "auto")
+    _, _, sx, _, _ = _run_bridge(0.7, "exact")
+    for name in DIODES:
+        assert abs(_entry(s, name)["i_peak"] - _entry(sx, name)["i_peak"]) <= 2.17
+    assert _entry(s, "BR__D2")["i_peak"] > float(np.abs(cur["BR__D2"]).max()) + 1.0
+    # a window: the largest |i| of both limits of each event inside it; an
+    # event AT t_to is outside (its left limit ends the window)
+    t_e = _entry(s, "BR__D2")["t_i_peak"]
+    for a, z in ((0.03, 0.05), (t_e - 2e-3, t_e), (t_e, t_e + 2e-3)):
+        sw = {e["name"]: e for e in p.device_loss_summary(b, r, t_from=a, t_to=z)}
+        for name in DIODES:
+            lo, hi = r.minmax(f"i({name})", a, z)
+            assert sw[name]["i_peak"] == pytest.approx(max(-lo, hi), rel=1e-12)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        monkeypatch.setattr(losses, "_event_limit_peaks", lambda *a: None)
+        rows = p.device_loss_summary(b, r)
+    moved = 0
+    for e, e0 in zip(s, rows):
+        assert e.keys() == e0.keys()
+        for k, v0 in e0.items():
+            if k == "i_peak":
+                assert e[k] >= v0, (e["name"], e[k], v0)
+                moved += e[k] > v0
+            elif k != "t_i_peak":
+                assert e[k] == v0 or (v0 != v0 and e[k] != e[k]), (e["name"], k)
+    assert moved >= 2   # D2, D4
+    # origins unknown (set from Python): the time filter picks the same ones
+    b2 = _bridge(0.7)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r2 = p.simulate(b2, T_END)
+        r2.right_limit_index = r2.right_limit_index
+        r2._diode_state_cache = None
+        assert r2.gate_edge_right_limits == -1
+        monkeypatch.undo()
+        s2 = p.device_loss_summary(b2, r2)
+    assert [(e["i_peak"], e["t_i_peak"]) for e in s2 if "i_peak" in e] == [
+        (e["i_peak"], e["t_i_peak"]) for e in s if "i_peak" in e]
 
 
 @pytest.mark.parametrize("engine", ENGINES)

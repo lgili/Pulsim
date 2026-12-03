@@ -73,6 +73,37 @@ than without the split (1191 → 1172, 336 → 283); the three-phase rectifier
 makes more (1576 → 1766: its 63 restart sub-steps reuse the cached factor),
 and fewer commutations on the grid. Reducing the locator trials per located event
 is open work. With `enable_substep_state_correction=False` nothing changes.
+### Performance (no result moves): part of the TR-BDF2 per-step cost drift recovered
+
+The variable-step engine had grown more expensive per step since `9ca6e8f5` while its results stayed
+identical. Its step loop is inlined into one large function, so code added to that function's run setup
+also changed the code generated for the loop. Two changes, both with the same operations in the same order:
+the row-0 setup (solve, record, hooks start, loss-tracker begin) now runs in one out-of-line call over a
+single object, and the Newton stall flag of the step-size clamp is cleared on its own branch instead of on
+every step. Instructions per accepted step (LTO packages, medians of 9 interleaved rounds; control = a byte
+copy of the `33b688ae` package):
+
+| case | `9ca6e8f5` | `33b688ae` | control (copy of `33b688ae`) | this change | this change − control |
+|---|---|---|---|---|---|
+| `buck_trbdf2` | 11001.5 | 11064.8 | −2.2 | 11051.0 (−13.8) | −11.6 |
+| `bridge_trbdf2` | 12808.6 | 12905.8 | −13.1 | 12881.2 (−24.6) | −11.5 |
+| `buck_pwl` | 3028.4 | 3037.1 | −0.6 | −0.3 | +0.3 |
+| `vsi_pwl` | 4617.0 | 4624.4 | 0.0 | 0.0 | 0.0 |
+| `hbt_restart` | 7823.1 | 7867.1 | −1.6 | +0.1 | +1.7 |
+| `fwd_restart` | 6469.0 | 6495.1 | −0.5 | −1.1 | −0.6 |
+
+The bridge reading is noisy (an earlier 7-round run read −22 against its control); the gain is about −12 per
+step on the buck and −12 to −22 on the bridge, mostly from the row-0 change (the clamp change measured −4.6 on the buck, noise on the bridge).
+
+What remains above `9ca6e8f5` on the two TR-BDF2 cases (about +50 and +70 per step) is not recovered: the
+Newton stall flag (+13 / +10 when it landed), the first solved start row (+21 / +43, the bridge's part mostly
+one-time work per run), the start row's extension (+21..26 / +29..44, of which a one-time share is within the
+noise on the buck) and the diode right limits (+16 / +21: a state stored at every diode event, new work, offset
+by the allocation-free probe refinement −15 / −23). Apart from the stored right limits this is register
+allocation in the engine function that holds the inlined step loop; moving the step loop itself out of line
+measured +57 / +72 and was dropped. pwl 388/388 and trbdf2 380/380 cells and the 36 bit-identity arrays (default and
+`shadow`) are identical to `33b688ae`.
+
 ### Changed (TR-BDF2: every diode event stores a right limit; stored rows, steps and solves unchanged)
 
 `engine='trbdf2'` now stores a right limit (`result.right_limit_index` / `right_limit_states` /
@@ -116,7 +147,25 @@ What does not change, checked on 141 benchmark units at default options (the 2 t
 Readers that now see the diode-event right limits, as they already saw gate-edge ones:
 
 - `res.at`, `res.avg` / `rms` / `integral` / `minmax`, `steady_state_stats` and `pulsim.with_event_limits`;
-- the harness (`benchmark_runner`, `differential_runner`, `exact_scoreboard`).
+- the harness (`benchmark_runner`, `differential_runner`, `exact_scoreboard`);
+- the peaks of `device_loss_summary` (`i_peak` / `t_i_peak` of a resistor, diode or switch, and the design
+  evaluator's `i_peak.<device>` read from them), and only the peaks: a peak is an attained value, and before
+  this the summary's peak and `res.minmax` of the same result disagreed. Every other field, the thermal
+  summaries and the diode-state checks stay on the rows and are bit-identical on the 31 diode benchmarks under
+  `trbdf2`, `pwl` with and without the split, and `dsed`. No peak moved on those 31 (no diode-event right
+  limit exceeds a row there). The peaks moved on these circuits, against `engine='dsed'`:
+
+  | circuit | device | before | after | exact engine |
+  |---|---|---|---|---|
+  | 325 V bridge, V_th = 0.7, 1 mΩ, 470 µF ‖ 1 kΩ | `BR__D2`, `BR__D4` | 462.2837 A | 466.6565 A | 466.6642 A |
+  | 325 V three-phase bridge, V_th = 0.7, 1 MΩ tie | `Dta`, `Dba`, `Dtb`, `Dbc`, `Ra` | 169.44 A | 175.007 A | 175.000 A |
+  | 100 V half-wave, 50 mΩ, 220 µF ‖ 200 Ω | `D1`, `Rs` | 13.72558568 A | 13.72558591 A | 13.7254902 A |
+
+  On the half-wave rectifier, the right limit is not the better peak. It is 1.7e-8 relative farther from the exact
+  engine than the row was (6.97e-6 against 6.96e-6). It is kept so that the summary agrees with `res.minmax`.
+  A right limit at a window's `t_to` belongs to the next window. The extra reading costs 11 to 17 µs per `device_loss_summary` call
+  (3 to 4 % of its Python time on `diode_bridge_rectifier`, a buck and the bridge above). It does not run inside
+  `simulate()`.
 
 On the 31 diode benchmarks, the reference-status cells moved by at most 1.5e-6 relative, except two:
 `diode_half_wave_rl_load` trbdf2 moved from 1.5765e-5 to 1.5753e-5, and `diode_clamp_overvoltage` dsed (whose

@@ -54,8 +54,14 @@ peak, so `i_peak` can exceed the largest stored row. On a 325 V bridge
 rectifier with `engine='exact'`, `BR__D1` reports `i_peak = 466.66420 A`
 at `t_i_peak = 1.37117804e-05 s`, an event instant, while the largest
 stored row of `res.i("BR__D1")` is 254 A. The value is attained:
-`pulsim.with_event_limits(res)` holds it one ulp after `t_i_peak`. An
-inductor's `B_peak` carries `t_B_peak`, taken over its stored rows only.
+`pulsim.with_event_limits(res)` holds it one ulp after `t_i_peak`. On
+`engine='trbdf2'` the peak of a resistor, diode or switch also reads the
+right limits stored at diode events, which start no step (see below):
+on the V_th = 0.7 bridge, `BR__D2` read 462.28 A from the rows and now
+reads 466.656 A, the value `with_event_limits` holds (the exact engine:
+466.664 A). On a 325 V three-phase bridge the change was 169.44 → 175.007 A
+(the exact engine: 175.000 A). An inductor's `B_peak` carries `t_B_peak`,
+taken over its stored rows only.
 
 ### Steady state: `t_from` / `t_to`
 
@@ -138,7 +144,8 @@ right limit for the trace (`pulsim.with_event_limits`, `res.at`), but the loss,
 thermal and diode-state readers keep starting the step from its stored
 row. Started from the right limit, `diode_bridge_rectifier`'s D1 `P_avg`
 moved from 2.2e-5 to 7.6e-5 relative to the exact engine at its defaults. Right limits stored at TR-BDF2 gate edges
-are still used as step starts.
+are still used as step starts. The peaks (`i_peak`, `t_i_peak`) are the one
+exception: they read the diode-event right limits too.
 
 !!! warning "A plain trapezoid over the stored rows reads a jump as a ramp"
     Every engine stores the LEFT limit at an event, so averaging or
