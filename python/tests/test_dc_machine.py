@@ -102,14 +102,15 @@ def test_start_up_settles_to_the_analytic_speed_and_current():
     assert r.i("M.la")[-1] == pytest.approx(i_ss, rel=1e-6)
 
 
-def _energy_residual(r, B, T_load):
+def _energy_residual(r, B, T_load, first=0):
     """Electrical energy in minus (copper + friction + load + stored),
-    relative to the energy in. Products are taken of interval averages:
-    for the trapezoidal rule that is the discrete energy identity."""
-    t = np.asarray(r.times)
+    relative to the energy in, over the samples from ``first`` on.
+    Products are taken of interval averages: for the trapezoidal rule
+    that is the discrete energy identity."""
+    t = np.asarray(r.times)[first:]
     h = np.diff(t)
     avg = lambda y: 0.5 * (np.asarray(y)[1:] + np.asarray(y)[:-1])  # noqa: E731
-    i, w, v = r.i("M.la"), r.v("w"), r.v("a")
+    i, w, v = (np.asarray(y)[first:] for y in (r.i("M.la"), r.v("w"), r.v("a")))
     ia, wa = avg(i), avg(w)
     e_in = np.sum(h * avg(v) * ia)
     e_out = (np.sum(h * R * ia ** 2) + np.sum(h * B * wa ** 2)
@@ -126,9 +127,17 @@ def test_power_is_conserved_through_the_coupling():
     b.add_dc_machine("M", "a", "gnd", "w", R_a=R, L_a=L, K=K, J=J,
                      B=B, T_load=T_load)
     r = p.simulate(b, t_end=T_END, dt=12.5e-6, engine="pwl")
-    # Measured 4.2e-9 (roundoff over 1600 steps): the interval-average
-    # products are the trapezoidal rule's own discrete energy identity.
-    assert _energy_residual(r, B, T_load) <= 1e-8
+    # Row 0 is the start solved at t = 0 (v(a) = the source's 2 V), not a
+    # state the integration stepped from (docs/known-limitations.md, row 0
+    # of pwl / trbdf2): the run is bit-identical with that row given as
+    # initial_state. The identity holds between integrated rows: measured
+    # 8.7e-15 from row 1 (roundoff over 1599 steps). The first interval is
+    # the start's step, outside the identity: 4.2e-9 when row 0 stored
+    # v(a) = 0, 7.9e-8 with the solved 2 V; the coupling is the same.
+    assert r.v("a")[0] == pytest.approx(2.0, rel=1e-6)
+    assert _energy_residual(r, B, T_load, first=1) <= 1e-8
+    # the start's step included (measured 7.9e-8): it stays watched
+    assert _energy_residual(r, B, T_load) <= 1e-6
     # TR-BDF2's BDF2 stage does not satisfy that identity exactly;
     # measured 5.5e-6 (the design asked 1e-6; see DECISIONS.md D8).
     var = p.simulate(b, t_end=T_END, engine="trbdf2")

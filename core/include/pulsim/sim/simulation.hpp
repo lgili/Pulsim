@@ -54,6 +54,9 @@ struct RingRows {
     Size k = 0;
     Real t_prev = Real{0};
     Real t_sent = -std::numeric_limits<Real>::infinity();
+    // the run's hooks: a solved row 0 (StepRunView::row0) is the row stored
+    // at t_start, where the observer's call carries the integration's start
+    const events::StepHooks* hooks = nullptr;
     void send(Real t, const Real* x, std::size_t w) {
         if (ring->should_decimate()) ring->push(t, x, w);
         t_sent = t;
@@ -74,7 +77,10 @@ inline std::pair<solver::StepObserverFn, std::shared_ptr<RingRows>> ring_observe
     return {[rows, user = std::move(user)](Real t, const Vector& x) {
                 if (user) user(t, x);
                 if (rows->k > 0 && (rows->k - 1) % rows->n == 0) {
-                    rows->send(rows->t_prev, x.data(), static_cast<std::size_t>(x.size()));
+                    const Vector* r0 = rows->k == 1 && rows->hooks != nullptr
+                                           ? rows->hooks->run_view().row0 : nullptr;
+                    rows->send(rows->t_prev, (r0 != nullptr ? *r0 : x).data(),
+                               static_cast<std::size_t>(x.size()));
                 }
                 rows->t_prev = t;
                 ++rows->k;
@@ -501,16 +507,20 @@ public:
             auto observer = observer_;
             auto cancel = cancel_;
             std::shared_ptr<RingRows> ring_rows;
+            events::StepHooks* hooks = hooks_;
+            events::StepHooks ring_hooks;   // no listener: carries the run view's row 0
             if (live_ring_) {  // atomics only: no GIL in the ring's part
                 std::tie(observer, ring_rows) = ring_observer(live_ring_, observer_,
                                                               so.store_every);
+                if (hooks == nullptr) hooks = &ring_hooks;
+                ring_rows->hooks = hooks;
                 cancel = [ring = live_ring_, user = cancel_]() {
                     return !ring->stopped() && (!user || user());
                 };
             }
             res = solver::run_transient(cache, g, p, so, switch_fn, b_extra_,
                     dc_op, refresh_, observer, x0, cancel, resume, next_jump_,
-                    next_edge_, tp.rates.empty() ? nullptr : &tp, hooks_);
+                    next_edge_, tp.rates.empty() ? nullptr : &tp, hooks);
             if (ring_rows) ring_rows->finish(res);
         } else {
             auto to = to_trbdf2_options(opts_);

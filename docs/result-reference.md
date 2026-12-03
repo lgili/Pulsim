@@ -17,6 +17,16 @@ tested the class name; see the CHANGELOG).
 | `switch_states`, `switch_states_unsolved` | per-row switch / diode mask the solve stamped; rows not produced by a solve under it |
 | `engine_used`, `engine_route_reason` | the engine that ran and why `engine='auto'` chose it |
 
+Row 0 of a `pwl` or `trbdf2` run is the start solved at `t_start`: the capacitor voltages and
+inductor currents of the start vector (builder ICs, the zero start or an explicit
+`initial_state=`) are kept, the other node voltages and the source currents are solved under the
+mode row 0 records, as the exact engine's row 0 (in-loop recorders, the live stream and a loss
+port's tracker take it as their start). The integration still starts from the vector as given, and controllers primed
+at `t_start` and `step_observer`'s calls up to the first step read that vector. Row 0 keeps the given vector when the circuit has a Newton / stateful device, a
+machine, a line, a flux node or a `b_extra_fn`, when the declarations contradict the circuit, when
+a diode's recorded state does not hold on the solved row, or above 512 unknowns plus capacitors (`docs/known-limitations.md`). A
+resumed run's row 0 is the snapshot's state; a `start_from_dc_op=True` row 0 is the DC point.
+
 On an `Accepted` grid a plain `.mean()` weights samples, not seconds. Use
 the time-weighted readers below or [`time_average`](api-reference.md#statistics-over-a-result-time-weighted).
 When the stored times are not uniform, `res.v(name)`, `res.i(name)`,

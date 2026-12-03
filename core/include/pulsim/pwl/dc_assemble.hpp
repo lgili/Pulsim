@@ -389,6 +389,10 @@ inline void dc_assemble(const topology::Graph& graph,
     if (state_size == 0) {
         return;
     }
+    // room for a few entries per column up front: coeffRef into an empty
+    // matrix otherwise regrows the storage several times (each regrowth a
+    // new[] pair on Eigen 3.4); the entries and their values are unchanged
+    J.reserve(Eigen::VectorX<Index>::Constant(static_cast<Index>(state_size), 4));
 
     const Vector x = Vector::Zero(static_cast<Index>(state_size));
     Size switch_idx = 0;

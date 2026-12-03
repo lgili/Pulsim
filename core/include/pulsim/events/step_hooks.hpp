@@ -96,6 +96,11 @@ struct StepRunView {
     const Real* st_start = nullptr;
     const Real* st_end = nullptr;
     bool line = false;
+    /// The stored row 0 when the engine solved it from the start vector
+    /// (pwl/consistent_row.hpp; nullptr: row 0 is the start vector). Set
+    /// by `start` for the readers of the run's first row (a recorder's
+    /// first sample, the live ring); the integration starts from x0.
+    const Vector* row0 = nullptr;
 };
 
 class StepHooks {
