@@ -6,6 +6,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (results change under the restart rule + event split): a switch-node capacitance's charge-up at a turn-off edge is located when the edge's mode decision turns the diode on
+
+With `discontinuity_restart=True, enable_substep_state_correction=True`, a circuit with a nonlinear
+device (a nonlinear C_oss, a saturable inductor) decides the diodes' mode at a gate edge before the
+restart step's first stage. At a turn-off that decision turned the freewheel diode on at once, and
+the start probe carried the load current's charge-up of the switch capacitance (2.164 ns on the 48 V
+C_oss buck of `python/tests/test_release_findings_de.py`, `dt` = 25–100 ns) as a move: the inductor
+never received the ramp's ∫v·dt (i_L 4.4e-3 A low after every turn-off at any `dt`) and the source's
+charge for it (48 V·Q_oss = 2.19·E_oss) lay on no line, so the energy balance missed about one
+`E_oss` per turn-off whatever the step. The ramp is lossless (C_oss keeps 1.00·E_oss, the inductor
+gets 1.19·E_oss: a fine `trbdf2` run), so nothing was missing from the records: the trajectory was
+wrong. The step is now cut where the diode clamps (located from the start state, as the split
+already did when no edge decision flipped the diode), at 2.164 ns as the fine run. Balance over one
+turn-off, before → after: −0.96 / −0.99 / −1.00 → +0.060 / +0.024 / +0.015·E_oss at `dt` = 100 / 50 /
+25 ns; over [0, 40 µs] −1.85 / −1.96 → +0.178 / +0.062·E_oss at 100 / 50 ns; over 0.4 ms
+−3.05e-4 / −1.67e-4 → +1.87e-5 / +7.6e-6 of the source energy. What remains per turn-off
+(+0.0117·E_oss) is the ramp piece's own truncation: one piece of 2.164 ns whatever `dt`
+(`docs/known-limitations.md`). Turn-on windows are unchanged in kind (+0.042 / +0.011·E_oss). Runs
+without the split, and steps whose probe reads no such move, are bit-identical.
+
 ### Fixed (benchmark harness; one reference circuit's start changes): the v1 reader passes a capacitor's stated `ic: 0`
 
 `benchmarks/tools/v1_reader.py` dropped every `ic: 0.0`, so a capacitor that the netlist starts at
@@ -47,9 +67,9 @@ limits (the test helper's old reading, and what `design` did) was +1.19e-2 of th
 (+5.65e-3 at `dt` = 50 ns); `res.integral` already read the source from the quadrature starts:
 −3.04e-4 before this change, −3.05e-4 after (the load resistor's reading moved by 1e-6 toward the
 in-loop record). That test's turn-on window now reads the source through `res.integral`: +0.042
-`E_oss` (was +0.26 through the helper). What is left on that circuit is the engine's turn-off move
-of the charge across the switch (`docs/known-limitations.md`), about one `E_oss` per turn-off
-whatever the step. Without the rule nothing is stored and every reading is unchanged. Newton
+`E_oss` (was +0.26 through the helper). What was left on that circuit was the engine's turn-off move
+of the charge across the switch, about one `E_oss` per turn-off
+whatever the step (located since: the entry above). Without the rule nothing is stored and every reading is unchanged. Newton
 devices and `design`'s other averages still read the state values.
 
 ### Fixed (results change under the restart rule + event split): a diode turn-on inside the first stage of a gate-edge restart step is located

@@ -204,23 +204,25 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   nothing locates it: the capacitance's charging ramp up to the turn-on is
   carried as a move that no integral holds (the rule alone: +1.95e-4 of
   the diode charge at `V_th` = 0 and 0.7).
-* **A capacitance across a switch at its turn-off** (restart rule),
-  measured on the 48 V buck with a nonlinear C_oss and a branch-form
-  diode: a charge-up faster than the step (3 ns, `dt` = 100 ns) is
-  taken into the turn-off step's quadrature start. The source's charge
-  for it (V·Q_oss, 2.19·E_oss on the 48 V C_oss buck of
-  `python/tests/test_release_findings_de.py`) lies on no stored or
-  in-loop line, and the move has no `reinit_records` entry, so its loss
-  (1.19·E_oss) is booked nowhere: the run's energy balance misses about
-  one E_oss per turn-off whatever the step (−0.96·E_oss at 100 ns,
-  −1.00 at 25 ns; −3.05e-4 of the source energy over 0.4 ms). Reading
-  the source from the right limit instead (a line from the pre-edge
-  current) read +1.19e-2. On a 24 V buck with a linear 1 nF and a
-  conductance diode a turn-off window closes. Closing it needs the engine
-  to record that move (its charge per element and its dW) as it does a
-  turn-on's collapse. `pulsim.design`'s energy balance books no
-  `E_impulse`: on that 1 nF buck it reads +1.0e-3 of `p_in`, the turn-on
-  collapse (C·V²/2 per period).
+* **A capacitance across a switch at its turn-off** (restart rule +
+  split), measured on the 48 V buck with a nonlinear C_oss and a
+  branch-form diode of `python/tests/test_release_findings_de.py`: the
+  load current charges C_oss to 48 V in 2.164 ns, a lossless transfer
+  (the source gives V·Q_oss = 2.19·E_oss, C_oss keeps 1.00, the inductor
+  gets 1.19). The restart step is cut where the diode clamps that ramp
+  (at 2.164 ns, as a fine `trbdf2` run), and the ramp is integrated as
+  ONE piece of that length whatever `dt`: its own truncation leaves
+  about +0.0117·E_oss per turn-off in the energy balance (0.2 µs around
+  the edge: +0.0175 / +0.0120 / +0.0117·E_oss at `dt` = 100 / 25 /
+  12.5 ns, +0.0023 at 1 ns once `dt` resolves the ramp; 5 µs from 1 µs
+  before it, with the ON interval's second-order line: +0.060 / +0.024 /
+  +0.015 at 100 / 50 / 25 ns; over 0.4 ms +1.87e-5 / +7.6e-6 of the
+  source energy at 100 / 50 ns). Without the split nothing locates that ramp:
+  the turn-off step carries it as a move that no integral and no record
+  holds, about −1·E_oss per turn-off whatever the step (the inductor
+  misses the ramp's ∫v·dt). `pulsim.design`'s energy balance books no
+  `E_impulse`: on a 100 kHz buck with 1 nF across its switch it reads
+  +1.0e-3 of `p_in`, the turn-on collapse (C·V²/2 per period).
 * **A gate edge exactly at `t_end`**: the stored last row is its left
   limit on `trbdf2` and on the fixed engine under the restart rule, and
   the loss port's half-open window (`t_from <= t < t_to`) leaves the edge
