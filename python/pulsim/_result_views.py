@@ -166,6 +166,57 @@ def _reinit_step_starts(result, states: np.ndarray, masks, into=None):
     return st, mk
 
 
+def step_start_limits(result, idx: np.ndarray) -> "np.ndarray | None":
+    """Which right limits (``result.right_limit_index`` entries ``idx``) a
+    step STARTS from: all of them, except trbdf2's diode-event right limits
+    (a row whose time is a ``commutation_events`` time). Those show the
+    event in the trace (:func:`with_right_limits`), but the step after a
+    diode's own event keeps its stored row as its start: there the
+    trapezoid of the end values stays the reading (rectifier conduction
+    ``diode_bridge_rectifier`` D1 P_avg 2.2e-5 of the exact engine's, 7.6e-5
+    from the right limit; pinned by test_trbdf2_diode_turn_off_time). None:
+    keep all."""
+    if getattr(result, "engine_used", None) != "trbdf2":
+        return None
+    ev = getattr(result, "commutation_events", None)
+    if not ev:
+        return None
+    t = np.asarray(result.times, dtype=float)
+    if idx.size == 0 or idx.max() >= t.size:
+        return None
+    # shortcut: a gate-edge right limit at a diode event's exact time would be
+    # dropped too (none on the dev:coss / twophase / gated_coss runs, 0 of
+    # 157); tag the right limits' origin in the result if one appears.
+    te = np.sort(np.fromiter((e.t_estimated for e in ev), float, len(ev)))
+    tr = t[idx]
+    return te[np.minimum(np.searchsorted(te, tr), te.size - 1)] != tr
+
+
+def diode_event_limits(result, times: np.ndarray):
+    """``(times, states, masks)`` of the right limits :func:`step_start_limits`
+    leaves out (trbdf2's diode events), or None; ``times``: the result's.
+    No step starts there, but each is an attained value
+    (:func:`with_right_limits` shows it), so a peak reads them; ``masks``
+    None when the result stores none."""
+    idx = getattr(result, "right_limit_index", None)
+    rl = getattr(result, "right_limit_states", None)
+    if idx is None or rl is None or len(idx) == 0:
+        return None
+    if getattr(result, "engine_used", None) != "trbdf2":
+        return None
+    idx = np.asarray(idx, dtype=np.int64)
+    if getattr(result, "gate_edge_right_limits", -1) == 0:
+        drop = slice(None)   # diode events' right limits only (no event list rebuilt)
+    else:
+        use = step_start_limits(result, idx)
+        if use is None or use.all():
+            return None
+        drop = ~use
+    sw = getattr(result, "right_limit_switch_states", None)
+    return (times[idx[drop]], np.asarray(rl, dtype=float)[drop],
+            None if sw is None else np.asarray(sw, dtype=bool)[drop])
+
+
 def step_start_states(result, states: np.ndarray,
                       masks: "np.ndarray | None" = None):
     """``(states_start, masks_start)``: per sample ``k``, the state and
@@ -200,6 +251,9 @@ def step_start_states(result, states: np.ndarray,
     x(t_e+), continuous where a fast mode the step does not resolve
     collapses just after it (the record reports that collapse), so a line
     from the row would integrate the collapse again (restart line, item 0)."""
+    if (getattr(result, "gate_edge_right_limits", -1) == 0
+            and getattr(result, "engine_used", None) == "trbdf2"):
+        return _reinit_step_starts(result, states, masks)   # diode events' right limits only
     idx = getattr(result, "right_limit_index", None)
     rl_st = getattr(result, "right_limit_states", None)
     if idx is None or rl_st is None:
@@ -211,16 +265,110 @@ def step_start_states(result, states: np.ndarray,
             or rl_st.shape != (idx.size, states.shape[1])
             or idx.min() < 0 or idx.max() >= n):
         return _reinit_step_starts(result, states, masks)
+    rl_sw = getattr(result, "right_limit_switch_states", None)
+    use = step_start_limits(result, idx)
+    if use is not None:
+        if not use.any():
+            return _reinit_step_starts(result, states, masks)
+        if rl_sw is not None and np.shape(rl_sw)[0] == idx.size:
+            rl_sw = np.asarray(rl_sw)[use]
+        idx, rl_st = idx[use], rl_st[use]
     st = np.array(states, dtype=float, copy=True)
     st[idx] = rl_st
     mk = masks
-    rl_sw = getattr(result, "right_limit_switch_states", None)
     if masks is not None and rl_sw is not None:
         rl_sw = np.asarray(rl_sw, dtype=bool)
         if rl_sw.shape == (idx.size, masks.shape[1]):
             mk = np.array(masks, dtype=bool, copy=True)
             mk[idx] = rl_sw
     return _reinit_step_starts(result, states, masks, into=(st, mk))
+
+
+def _quadrature_rows(result, n: int):
+    """``(rows, states, masks)``: the rows of ``result`` (``n`` of them; a
+    :func:`with_inner_events` view's inner rows matched by time, a
+    :func:`solved_part`'s offset applied) whose step the restart rule
+    integrated from a quadrature start (``result.quadrature_starts``), and
+    those starts. None: no such row."""
+    qs = getattr(result, "quadrature_starts", None)
+    if qs is None or len(qs["after"]) == 0:
+        return None
+    k0 = int(getattr(result, "_k0", 0))   # a _SolvedPart's rows start there
+    keep = getattr(result, "_inner_keep", None)
+    orig = np.arange(n + k0) if keep is None else np.flatnonzero(np.asarray(keep))
+    t = np.asarray(result.times, dtype=float)
+    after = np.asarray(qs["after"], dtype=np.int64)
+    tq = np.asarray(qs["times"], dtype=float)
+    held = np.asarray(qs["held"], dtype=bool)
+    # shortcut: a line that ends at a held-pieces row (a mixed-mode step:
+    # stage 1 held, then stage 2) is no line between stored rows; it and the
+    # line after it keep the default start. Upgrade: per-reading weights.
+    to_held = np.zeros_like(held)
+    to_held[:-1] = held[1:] & (after[1:] == after[:-1])
+    rows, sel = [], []
+    for j in np.flatnonzero(~held & ~to_held):
+        a = int(after[j])
+        if not 0 <= a < orig.size - 1 or orig[a] - k0 < 0:
+            continue
+        lo, hi = int(orig[a]) - k0, min(int(orig[a + 1]) - k0, n)
+        r = lo + int(np.searchsorted(t[lo:hi], tq[j]))
+        if r < hi and t[r] == tq[j]:
+            rows.append(r)
+            sel.append(j)
+    if not rows:
+        return None
+    return (np.asarray(rows, dtype=np.int64), np.asarray(qs["states"], dtype=float)[sel],
+            np.asarray(qs["switch_states"], dtype=bool)[sel])
+
+
+def quadrature_limits_view(result, n: int):
+    """A view of ``result`` (``n`` rows) whose right limits are the restart
+    rule's quadrature starts where it stores one (:func:`_quadrature_rows`;
+    an added right limit where the row had none), for TIME INTEGRALS over
+    :func:`with_right_limits`. None when it stores none."""
+    qr = _quadrature_rows(result, n)
+    if qr is None:
+        return None
+    rows, q_st, q_sw = qr
+    w = q_st.shape[1]
+    idx = getattr(result, "right_limit_index", None)
+    idx = np.zeros(0, dtype=np.int64) if idx is None else np.asarray(idx, dtype=np.int64)
+    rl_s = getattr(result, "right_limit_states", None)
+    rl_m = getattr(result, "right_limit_switch_states", None)
+    old = ~np.isin(idx, rows)
+    st = np.concatenate([np.asarray(rl_s, dtype=float).reshape(-1, w)[old], q_st]) \
+        if rl_s is not None and idx.size else q_st
+    mk = np.concatenate([np.asarray(rl_m, dtype=bool)[old], q_sw]) \
+        if rl_m is not None and idx.size else q_sw
+    qi = np.concatenate([idx[old], rows]) if idx.size else rows
+    o = np.argsort(qi, kind="stable")
+    qv = _ResultView(result)
+    qv.right_limit_index = qi[o]
+    qv.right_limit_states = st[o]
+    qv.right_limit_switch_states = mk[o] if mk.shape[0] == qi.size else None
+    return qv
+
+
+def quadrature_overlay(result, st: np.ndarray, mk: "np.ndarray | None"):
+    """``(st, mk)``, the output of :func:`step_start_states`, for TIME
+    INTEGRALS: where the fixed engine's restart rule integrated a (sub)step
+    from a quadrature start (the SDIRK stage combination
+    ``result.quadrature_starts`` stores, what an in-loop recorder's
+    integrals take), the step starts there instead (copies), so a line per
+    step is the method's own quadrature and ``∫i_C dt = C·Δv`` holds on the
+    stored rows. The inputs themselves when the result stores none.
+    Sample-type readings (peaks, edges) keep the inputs: these rows are not
+    states of the trajectory."""
+    qr = None if st.ndim != 2 else _quadrature_rows(result, st.shape[0])
+    if qr is None or qr[1].shape[1] != st.shape[1]:
+        return st, mk
+    rows, q_st, q_sw = qr
+    st = np.array(st, dtype=float, copy=True)
+    st[rows] = q_st
+    if mk is not None and q_sw.shape[1] == mk.shape[1]:
+        mk = np.array(mk, dtype=bool, copy=True)
+        mk[rows] = q_sw
+    return st, mk
 
 
 class _ResultView:
@@ -250,12 +398,40 @@ class _ResultView:
         return len(self.times) == 0
 
 
+def _collapse_rows(result, st: np.ndarray, t: np.ndarray, ks, idx) -> np.ndarray:
+    """The post-collapse rows x(t_e+) of the record steps (t[k-1], t[k]]: the
+    end row k carried back to t[k-1] along the line through rows k and k + 1.
+    After the collapse every unknown is on the mode's slow motion, which the
+    engine's rows k and k + 1 meet to second order, so the line misses
+    x(t_e+) by O(h^2 x''). The end row k itself (h·x' off: the PSFB's S3 at
+    8 us read -3.63e-4 V for the truth's -5.60e-4 V) where that line is not
+    the same motion: no row k + 1, an event at t[k] (a right limit) or a
+    record on step k + 1, another mode on it, an event inside step k or k + 1
+    (``result.inner_events`` not yet rows), or a step k + 1 under half of
+    step k (the line's error grows by their ratio)."""
+    rows = np.array(st[ks], dtype=float, copy=True)
+    sw = getattr(result, "switch_states", None)
+    sw = None if sw is None else np.asarray(sw)
+    ie = getattr(result, "inner_events", None)
+    inner = set() if ie is None else set(np.asarray(ie["after"]).tolist())
+    ev, rec = set(np.asarray(idx).tolist()), set(ks)
+    for j, k in enumerate(ks):
+        if (k + 1 >= t.shape[0] or k in ev or k + 1 in rec or k in inner or k - 1 in inner
+                or not t[k + 1] - t[k] >= 0.5 * (t[k] - t[k - 1])
+                or (sw is not None and sw.shape[0] == t.shape[0] and np.any(sw[k + 1] != sw[k]))):
+            continue
+        rows[j] = st[k] - (t[k] - t[k - 1]) / (t[k + 1] - t[k]) * (st[k + 1] - st[k])
+    return rows
+
+
 def with_right_limits(result, collapse: bool = False):
     """A shallow copy of ``result`` whose trace shows each jump on both
     sides: after every sample in ``result.right_limit_index`` a sample
     at the next representable time, ``nextafter(t[k], +inf)``, holding
     the right limit (state and switch row). The original result is
-    returned unchanged when it carries no right limits (pwl, trbdf2).
+    returned unchanged when it carries no right limits (pwl without the
+    restart rule; trbdf2 with neither a diode event nor a gate-edge
+    restart of a stateful device).
 
     Why: a stored sample at an event is the LEFT limit, so linear
     interpolation spread every jump as a ramp over the following step.
@@ -267,10 +443,12 @@ def with_right_limits(result, collapse: bool = False):
     the right limit one tiny step later).
 
     ``collapse``: also a row one ulp after that, at each re-initialisation
-    record's step, holding the step's end sample: the state the step ran
-    from (:func:`step_start_states`, the record wins), the record's fast
-    collapse taken at t_e+ as the engine took it, not spread over the step
-    as a ramp from the pre-collapse row. Only on a result that has right
+    record's step, holding the post-collapse state x(t_e+): the record's
+    fast collapse taken at t_e+ as the engine took it, not spread over the
+    step as a ramp from the pre-collapse row, and the step's slow motion
+    after it (the end row carried back along the next step's line, see
+    :func:`_collapse_rows`; the end row itself where that line is another
+    motion). Only on a result that has right
     limits (the restart rule's rows; dsed's own records are dicts)."""
     idx = getattr(result, "right_limit_index", None)
     rl = getattr(result, "right_limit_states", None)
@@ -298,11 +476,12 @@ def with_right_limits(result, collapse: bool = False):
         at = np.asarray(ks) + np.searchsorted(idx, ks)   # row k's index in the view
         tc = np.nextafter(out.times[at - 1], np.inf)
         out.times = np.insert(out.times, at, tc)
-        out.states = np.insert(out.states, at, st[ks], axis=0)
+        out.states = np.insert(out.states, at, _collapse_rows(result, st, t, ks, idx), axis=0)
         if sw is not None and rl_sw is not None:
             out.switch_states = np.insert(out.switch_states, at, np.asarray(sw)[ks], axis=0)
             if getattr(out, "switch_states_unsolved", None) is not None:
                 out.switch_states_unsolved = np.insert(out.switch_states_unsolved, at, False)
+    out.quadrature_starts = None   # keyed to the result's rows, not the view's
     out.right_limit_index = np.zeros(0, dtype=np.int64)
     out.right_limit_states = np.zeros((0, out.states.shape[1]))
     out.right_limit_switch_states = None if rl_sw is None else np.zeros(

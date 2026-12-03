@@ -327,9 +327,36 @@ TEST_CASE("run_transient hot loop: zero std-container allocations",
     // vectors. The point is O(1), not O(n_steps): the pre-fix code
     // was ~4 std-container allocations PER STEP (~8000 here), and
     // recording alone was one more per step until the waveform
-    // buffer became contiguous. Measured: 5.
+    // buffer became contiguous. Measured: 13 with Eigen 5, 15 with
+    // Eigen 3.4.0, whose sparse storage allocates through new[] (counted
+    // here): the stored start row's one dc_assemble (pwl/consistent_row.hpp).
+    // The per-run budget also differs by standard library: 16 with Eigen
+    // 3.4.0 on Linux GCC 13 (CI of 71a04e8e failed at the former `< 16`).
+    // The budget is a ceiling on one-off costs; the property this test is
+    // named for is asserted below: the count does not grow with the steps.
     if (kCountsMeaningful) {
-        REQUIRE(delta < 16);
+        REQUIRE(delta < 24);
+    }
+    {
+        solver::SimulationOptions opts2 = opts;
+        opts2.t_end = 4e-3;   // 4000 steps
+        {
+            auto warm2 = solver::run_transient(*f.cache, f.g, f.pool,
+                                                 opts2, switch_fn);
+            REQUIRE(warm2.states.size() == 4001);
+        }
+        const std::size_t before2 = g_new_count.load();
+        auto res2 = solver::run_transient(*f.cache, f.g, f.pool,
+                                            opts2, switch_fn);
+        const std::size_t delta2 = g_new_count.load() - before2;
+        REQUIRE(res2.states.size() == 4001);
+        INFO("operator-new count for 4000-step run: " << delta2
+             << " (2000-step run: " << delta << ")");
+        // twice the steps, the same allocations (+2: one amortised
+        // doubling of a per-event buffer would be O(log n), not O(n))
+        if (kCountsMeaningful) {
+            REQUIRE(delta2 <= delta + 2);
+        }
     }
 
     // add-fixed-step-resolution-diagnostics: on, it adds one-off
@@ -502,6 +529,37 @@ TEST_CASE("substep event correction path is allocation-free per event",
         // ... and emphatically NOT proportional to the step count.
         REQUIRE(delta < 5000 / 10);
     }
+    // The lines' starts (record_lines), stored beside the right limits with
+    // their growth policy: one start per lined step at its own sample's time,
+    // then one row per line point (each inner event at its time).
+    const Size nq = res.quadrature_after.size();
+    REQUIRE(nq > 0);
+    REQUIRE(res.quadrature_times.size() == nq);
+    REQUIRE(res.quadrature_held.size() == nq);
+    REQUIRE(res.quadrature_states.size() == nq * res.event_limit_width);
+    REQUIRE(res.quadrature_switch_bits.size() == nq * res.event_limit_switches);
+    Size n_steps = 0, n_held = 0;
+    for (Size j = 0; j < nq; ++j) {
+        const Size a = res.quadrature_after[j];
+        REQUIRE(a + 1 < res.times.size());
+        if (j == 0 || res.quadrature_after[j - 1] != a) {
+            ++n_steps;
+            REQUIRE(res.quadrature_times[j] == res.times[a]);
+        }
+        n_held += res.quadrature_held[j];
+    }
+    REQUIRE(nq == n_steps + res.inner_event_after.size() + n_held);
+
+    // Without the rule nothing is stored and nothing is allocated for it.
+    solver::SimulationOptions plain = opts;
+    plain.discontinuity_restart = false;
+    plain.enable_substep_state_correction = false;
+    const auto r0 = solver::run_transient(cache, g, pool, plain, switch_fn);
+    REQUIRE(r0.quadrature_after.capacity() == 0);
+    REQUIRE(r0.quadrature_times.capacity() == 0);
+    REQUIRE(r0.quadrature_states.capacity() == 0);
+    REQUIRE(r0.quadrature_switch_bits.capacity() == 0);
+    REQUIRE(r0.quadrature_held.capacity() == 0);
 }
 
 TEST_CASE("Newton iteration on a run workspace is allocation-free",

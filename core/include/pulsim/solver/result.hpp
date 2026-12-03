@@ -475,6 +475,10 @@ struct SimulationResult {
     /// row is stored), or a located turn-off solved through g_off (the row
     /// is stored). 0 off.
     Size n_right_limit_fallbacks = 0;
+    /// Row 0 (pwl / trbdf2) kept the start vector because the Newton solve
+    /// of the circuit's static laws (Shockley / PWL-Newton diode, level-1
+    /// MOSFET / IGBT) at t_start did not converge (pwl/consistent_row.hpp).
+    bool start_row_newton_failed = false;
     /// update-fixed-step-loop-bookkeeping loop counters (`res.counters`):
     /// `switch_fn` evaluations in the step loop, segment lookups the
     /// last-segment memo did not absorb, and rollback snapshots taken.
@@ -698,10 +702,26 @@ struct SimulationResult {
     std::vector<Size> right_limit_index;
     std::vector<Real> right_limit_states;
     std::vector<std::uint8_t> right_limit_switch_bits;
+    /// trbdf2: how many right limits a gate edge stored (the rest are diode
+    /// landings'). -1: not known (another engine, or the arrays were set).
+    std::int64_t gate_edge_right_limits = -1;
     std::vector<Size> inner_event_after;
     std::vector<Real> inner_event_times;
     std::vector<Real> inner_event_left, inner_event_right;
     std::vector<std::uint8_t> inner_event_left_bits, inner_event_right_bits;
+    /// The lines a restart (sub)step is integrated on (StepLines in
+    /// loss_tracker.hpp, what an in-loop recorder's integrals take): per
+    /// line start after sample `quadrature_after[j]`, at
+    /// `quadrature_times[j]` (the sample's own time, an inner event's, or a
+    /// mixed step's held-pieces time), the row the line starts from
+    /// (`quadrature_states`, width `event_limit_width`; mask
+    /// `quadrature_switch_bits`). `quadrature_held[j]`: a held-pieces row
+    /// (the line before it is held at its start, no event there). Not state
+    /// values (the right limits above are): integration starts only. Empty
+    /// without the restart rule.
+    std::vector<Size> quadrature_after;
+    std::vector<Real> quadrature_times, quadrature_states;
+    std::vector<std::uint8_t> quadrature_switch_bits, quadrature_held;
 
     /// add-pwl-igbt-and-thyristor 2.2: per sample, the gate bit `g` each
     /// gated device was decided under (the COMMANDED state; the stamped
@@ -755,6 +775,14 @@ struct SimulationResult {
             // after pushing onto `times`).
             switch_state_unsolved.push_back(times.size() - 1);
         }
+    }
+
+    /// Replace the mask of the last recorded sample (row 0 solved under a
+    /// start mode re-decided from the recorded one, pwl/consistent_row.hpp).
+    void restamp_last_switch_state(const topology::SwitchStateMask& m) {
+        if (!has_switch_states || switch_state_bits.size() < switch_state_stride) return;
+        switch_state_bits.resize(switch_state_bits.size() - switch_state_stride);
+        pack_mask_(m, switch_state_bits);
     }
 
     void pack_mask_(const topology::SwitchStateMask& m,
@@ -958,6 +986,27 @@ inline void decimate_accepted(SimulationResult& r, Size n) {
     take(r.times, 1);
     for (auto& k : r.right_limit_index) if (k < N) k = new_of[k];
     for (auto& k : r.inner_event_after) if (k < N) k = new_of[k];
+    if (!r.quadrature_after.empty()) {   // a line start only where its step stays whole
+        const Size w = r.event_limit_width, nb = r.event_limit_switches;
+        Size out = 0;
+        for (Size j = 0; j < r.quadrature_after.size(); ++j) {
+            const Size k = r.quadrature_after[j];
+            if (k + 1 >= N || !keep[k] || !keep[k + 1]) continue;
+            r.quadrature_after[out] = new_of[k];
+            r.quadrature_times[out] = r.quadrature_times[j];
+            r.quadrature_held[out] = r.quadrature_held[j];
+            std::copy_n(r.quadrature_states.begin() + static_cast<std::ptrdiff_t>(j * w), w,
+                        r.quadrature_states.begin() + static_cast<std::ptrdiff_t>(out * w));
+            std::copy_n(r.quadrature_switch_bits.begin() + static_cast<std::ptrdiff_t>(j * nb), nb,
+                        r.quadrature_switch_bits.begin() + static_cast<std::ptrdiff_t>(out * nb));
+            ++out;
+        }
+        r.quadrature_after.resize(out);
+        r.quadrature_times.resize(out);
+        r.quadrature_held.resize(out);
+        r.quadrature_states.resize(out * w);
+        r.quadrature_switch_bits.resize(out * nb);
+    }
     for (auto& k : r.switch_state_unsolved) if (k < N) k = new_of[k];
     for (auto& rr : r.reinit_records) {
         if (rr.sample >= 0 && static_cast<Size>(rr.sample) < N) {

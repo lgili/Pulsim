@@ -2550,6 +2550,13 @@ private:
                 c = 0;
                 worst_j = -1;
             }
+            // The projection's collapse is the same blind spot without a constraint:
+            // the flyback's D1 read −24 V at t+ and its forward bias lived only inside the
+            // 2.6e-13 s transient that cut the 2.06 A magnetising current (v_out 0 V).
+            else if (!settle_decisions_ && proj_pending_ && proj_t_ == t
+                     && off_forward_in_collapse_(t, x, cur, settled, sc, worst, worst_j)) {
+                c = 0;
+            }
         }
         if (c < 0) { ++g.unchecked; return; }
         ++g.checks;
@@ -2617,6 +2624,50 @@ private:
         const std::size_t mk = reinit_log_size_();
         project_(t, x);
         resettle_projected_(t, x, mask, shadow_x_, mk);
+    }
+
+    /// The guard's look inside the fast transient this event's projection collapsed
+    /// (time constant proj_tau_), from the held state held_x_ along the settled mode
+    /// `cur`: true when a diode OFF in `mode` breaks its law there (the judge's test, at
+    /// τ, τ/10, τ/100, τ/1000). Only where the projection (held shadow_x_ → settled `xs`)
+    /// removed a significant part of a state (|Δx_i| > ½|x_i| with |x_i| > 1e-6·max|x|:
+    /// an interrupted current, not a leakage-level relaxation). Leaves the mask at `cur`.
+    PULSIM_HOOKS_NOINLINE bool off_forward_in_collapse_(Real t, const Vector& xs, const MaskT& cur,
+                                                        const std::vector<char>& mode,
+                                                        const events::CircuitScale& sc,
+                                                        Real& worst, int& worst_j)
+        requires HasNodePairVoltage<System> {
+        if constexpr (HasExactStep<System>) {
+            if (!(proj_tau_ > Real{0}) || xs.size() != shadow_x_.size()
+                || held_x_.size() != shadow_x_.size())
+                return false;
+            const Real floor = Real{1e-6} * shadow_x_.cwiseAbs().maxCoeff();
+            bool cut = false;
+            for (Eigen::Index i = 0; i < shadow_x_.size() && !cut; ++i)
+                cut = std::abs(shadow_x_[i]) > floor
+                      && std::abs(xs[i] - shadow_x_[i]) > Real{0.5} * std::abs(shadow_x_[i]);
+            if (!cut) return false;
+            Real d = proj_tau_;
+            for (int k = 0; k < 4; ++k, d *= Real{0.1}) {
+                system_.set_mask(cur);
+                advance_(t, held_x_, d, x_tmp_);
+                for (std::size_t j = 0; j < diodes_.size(); ++j) {
+                    if (mode[j]) continue;
+                    system_.set_mask(cur);
+                    if (breaks_law_(diodes_[j], false, t + d, x_tmp_)
+                        && !held_across_ideal_path_(diodes_[j], cur, t + d, x_tmp_, sc)) {
+                        system_.set_mask(cur);
+                        worst = law_signal_(diodes_[j], false, t + d, x_tmp_);
+                        worst_j = static_cast<int>(j);
+                        return true;
+                    }
+                }
+            }
+            system_.set_mask(cur);
+        } else {
+            (void)t; (void)xs; (void)cur; (void)mode; (void)sc; (void)worst; (void)worst_j;
+        }
+        return false;
     }
 
     /// After the LCP's mode is projected: the projection jumps over the mode's

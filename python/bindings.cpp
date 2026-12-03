@@ -760,9 +760,11 @@ void init_module(py::module_& m) {
     py::class_<models::ChannelTable>(m, "ChannelTable",
         "Tabulated MOSFET channel I_D(V_GS, V_DS) for add_power_mosfet(channel=): "
         "a rectilinear grid, V_DS from 0, I_D(V_GS, 0) = 0, non-decreasing in "
-        "both arguments (refused by name otherwise, pulsim.NetlistError); "
-        "bicubic Hermite with monotone per-axis tangents (C1); third quadrant "
-        "by terminal swap i(V_GS, V_DS < 0) = -I(V_GS - V_DS, -V_DS).")
+        "both arguments (refused by name otherwise, pulsim.NetlistError). "
+        "Interpolation: C1, exact at the nodes, non-decreasing in V_GS and V_DS "
+        "everywhere (so i * V_DS >= 0); below the lowest row the current falls "
+        "to 0 at v_off, above the top row it saturates; third quadrant by "
+        "terminal swap i(V_GS, V_DS < 0) = -I(V_GS - V_DS, -V_DS).")
         .def(py::init<std::vector<Real>, std::vector<Real>, std::vector<std::vector<Real>>>(),
              py::arg("v_gs"), py::arg("v_ds"), py::arg("I"),
              "I[i][j] = I_D at (v_gs[i], v_ds[j]) [A].")
@@ -773,7 +775,11 @@ void init_module(py::module_& m) {
              "(i, di/dv_gs, di/dv_ds) at one bias point, either sign of v_ds.")
         .def_property_readonly("v_gs", &models::ChannelTable::v_gs)
         .def_property_readonly("v_ds", &models::ChannelTable::v_ds)
-        .def_property_readonly("I", &models::ChannelTable::current_grid);
+        .def_property_readonly("I", &models::ChannelTable::current_grid)
+        .def_property_readonly("v_off", &models::ChannelTable::v_off,
+             "V_GS at and below which the channel is off [V]: the square law "
+             "through the two lowest rows at the last V_DS point (not below 0 V "
+             "for a lowest row above 0 V); the lowest row itself when it is all zero.");
 
     py::class_<models::ChargeTable>(m, "ChargeTable",
         "Monotone charge law Q(v) for a nonlinear capacitor: knots "
@@ -1482,9 +1488,12 @@ void init_module(py::module_& m) {
               "Collector-emitter is a Nonlinear branch; "
               "gate is an ideal voltage reference (no gate "
               "current). On-state I_C = (V_CE-V_CE_sat) / "
-              "R_CE_sat, clamped to I_C >= 0 with a knee of "
+              "R_CE_sat, blocking below V_CE_sat with a knee of "
               "width `v_knee` — an IGBT is a minority-carrier "
-              "device and cannot conduct in reverse. Pass "
+              "device and cannot conduct in reverse (only a "
+              "passive leakage that follows V_CE, at most "
+              "v_knee^2/(4 V_CE_sat R_CE_sat) for V_CE_sat > 0: "
+              "3.3e-4 A at the defaults). Pass "
               "`with_fwd=True` for the co-packaged anti-"
               "parallel freewheeling diode, which an inductive "
               "load needs: without it there is no path for the "
@@ -1580,9 +1589,9 @@ void init_module(py::module_& m) {
               &builder::CircuitBuilder::set_initial,
               py::arg("name"), py::arg("value"),
               "Record or override an initial condition for a named\n"
-              "capacitor (volts) or inductor (amps). Raises\n"
+              "capacitor (volts), inductor or voltage source (amps). Raises\n"
               "out_of_range if the name doesn't match a registered\n"
-              "branch.")
+              "branch, ValueError for any other kind of device.")
         .def("set_alias",
               [](builder::CircuitBuilder& self,
                   std::string_view human_name,
@@ -1636,9 +1645,10 @@ void init_module(py::module_& m) {
               py::call_guard<py::gil_scoped_release>(),
               "Synthesise the flat initial-state vector from recorded\n"
               "ICs. Returns a numpy array of size num_nodes +\n"
-              "num_state_branches with each IC slot populated and zero\n"
-              "elsewhere. Consumed by `pulsim.simulate` when\n"
-              "`initial_state=None`.")
+              "num_state_branches with each IC slot populated (when a\n"
+              "declared value is nonzero, the nodes DC voltage sources\n"
+              "hold placed with them) and zero elsewhere. Consumed by\n"
+              "`pulsim.simulate` when `initial_state=None`.")
         .def("state_var_names",
               &builder::CircuitBuilder::state_var_names,
               "Human-readable name for every entry of the state vector\n"
@@ -3901,6 +3911,7 @@ void init_module(py::module_& m) {
             },
             [](SimulationResult& r, py::object v) {
                 r.right_limit_index.clear();
+                r.gate_edge_right_limits = -1;   // origins no longer known
                 if (v.is_none()) {
                     r.has_event_limits = false;
                     return;
@@ -3914,6 +3925,11 @@ void init_module(py::module_& m) {
             "stored sample at an event is its left limit, the next step "
             "starts from right_limit_states[j]. pulsim.with_event_limits(res) "
             "is the trace with both. None: the result keeps no event limits.")
+        .def_readonly("gate_edge_right_limits",
+                      &SimulationResult::gate_edge_right_limits,
+            "trbdf2: how many of the right limits a gate edge stored (the "
+            "others are diode landings'). -1: not known (another engine, or "
+            "right_limit_index was set from Python).")
         .def_property("right_limit_states",
             [](const SimulationResult& r) -> py::object {
                 if (!r.has_event_limits) return py::none();
@@ -4006,6 +4022,42 @@ void init_module(py::module_& m) {
             "mask of the sub-step that ended there) and its right limit "
             "(a NaN row: none). None: no record. "
             "pulsim.with_event_limits(res) inserts them as rows.")
+        .def_property_readonly("quadrature_starts",
+            [](const SimulationResult& r) -> py::object {
+                if (!r.has_event_limits) return py::none();
+                const auto m = static_cast<py::ssize_t>(r.quadrature_after.size());
+                const auto w = static_cast<py::ssize_t>(r.event_limit_width);
+                const auto nb = static_cast<py::ssize_t>(r.event_limit_switches);
+                if (r.quadrature_states.size() != static_cast<std::size_t>(m * w) ||
+                    r.quadrature_switch_bits.size() != static_cast<std::size_t>(m * nb))
+                    throw std::logic_error("SimulationResult.quadrature_starts: row size");
+                py::array_t<std::int64_t> after(m);
+                py::array_t<double> times(m);
+                py::array_t<bool> held(m);
+                py::array_t<double> states(std::vector<py::ssize_t>{m, w});
+                py::array_t<bool> sw(std::vector<py::ssize_t>{m, nb});
+                for (py::ssize_t j = 0; j < m; ++j) {
+                    after.mutable_data()[j] = static_cast<std::int64_t>(r.quadrature_after[j]);
+                    times.mutable_data()[j] = r.quadrature_times[j];
+                    held.mutable_data()[j] = r.quadrature_held[j] != 0;
+                }
+                if (m * w > 0) std::copy_n(r.quadrature_states.data(), m * w, states.mutable_data());
+                for (py::ssize_t k = 0; k < m * nb; ++k) sw.mutable_data()[k] = r.quadrature_switch_bits[k] != 0;
+                py::dict d;
+                d["after"] = after;
+                d["times"] = times;
+                d["states"] = states;
+                d["switch_states"] = sw;
+                d["held"] = held;
+                return std::move(d);
+            },
+            "The restart rule's integration starts (what an in-loop "
+            "recorder's integrals take, not state values): dict of arrays, "
+            "per line start the sample its step follows ('after'), its time "
+            "(the sample's, an inner event's, or a held-pieces time: 'held', "
+            "the line before it held at its start), its row and mask. None: "
+            "no event-limit record (the fixed engine without the restart "
+            "rule); empty: no restart step.")
         .def_property_readonly("switch_states_unsolved",
             [](const SimulationResult& r) -> py::object {
                 if (!r.switch_states_complete()) {
@@ -4104,6 +4156,12 @@ void init_module(py::module_& m) {
                        "whose diode mode does not hold at t_e+ (no row is "
                        "stored), or a located turn-off solved through g_off "
                        "(the row is stored). 0 with the rule off.")
+        .def_readonly("start_row_newton_failed",
+                       &SimulationResult::start_row_newton_failed,
+                       "pwl / trbdf2: row 0 is the start vector as given "
+                       "because the Newton solve of the static device laws "
+                       "at t_start (the differential states held) did not "
+                       "converge. False when it converged or was not needed.")
         .def_readonly("event_iteration_breaches",
                        &SimulationResult::event_iteration_breaches)
         .def_readonly("newton_roundoff_accepts",
@@ -5315,7 +5373,10 @@ void init_module(py::module_& m) {
            Real tick_origin,
            std::vector<Real> tick_origins,
            std::vector<std::uint64_t> tick_next_ks,
-           std::vector<bool> tick_closed_ends) {
+           std::vector<bool> tick_closed_ends,
+           std::int64_t tick_marks_from,
+           std::vector<bool> tick_catch_ups,
+           std::vector<std::int32_t> tick_slots) {
             // add-unified-event-queue group 5: Python tick sources, which
             // the kernel's queue schedules (source j calls tick_fns[j]).
             // a graph's queue tick (CxxChainTick) runs in C++, no GIL
@@ -5344,11 +5405,46 @@ void init_module(py::module_& m) {
                     tick_next_ks.size() == tick_periods.size() && !tick_origins.empty()
                         ? tick_next_ks[j]
                         : std::numeric_limits<std::uint64_t>::max(),
-                    j < tick_closed_ends.size() && tick_closed_ends[j]});
+                    j < tick_closed_ends.size() && tick_closed_ends[j],
+                    j < tick_catch_ups.size() && tick_catch_ups[j]});
             }
-            tick_plan.fn = [&tick_fns](std::uint32_t j, const pulsim::events::TickInfo&,
-                                       Real t, const Vector& xs) {
-                tick_fns[j](t, xs);
+            // design D11: the sources from tick_marks_from on are control-graph
+            // rate groups (make_queue_tick); each marks its group with the
+            // queue's index, before tick_before, and the graph is queue-driven
+            // for this run only (the guard resets it on return and on a throw)
+            pulsim::blockchain::QueueDrivenGuard queue_guard;
+            std::vector<pulsim::blockchain::ChainTick*> graph_ticks(tick_fn_objs.size(), nullptr);
+            if (tick_marks_from >= 0) {
+                tick_plan.marks_from = static_cast<std::uint32_t>(tick_marks_from);
+                for (std::size_t j = static_cast<std::size_t>(tick_marks_from);
+                     j < tick_fn_objs.size(); ++j) {
+                    auto* ct = py::isinstance<pulsim::blockchain::ChainTick>(tick_fn_objs[j])
+                        ? &tick_fn_objs[j].cast<pulsim::blockchain::ChainTick&>() : nullptr;
+                    if (ct == nullptr || ct->chain == nullptr || ct->group < 1) {
+                        throw std::invalid_argument(
+                            "run_transient: tick_fns from tick_marks_from on must be "
+                            "BlockChain.make_queue_tick(group) sources");
+                    }
+                    graph_ticks[j] = ct;
+                    queue_guard.drive(*ct->chain);
+                }
+            }
+            if (!tick_slots.empty()) {
+                if (tick_slots.size() != tick_periods.size()) {
+                    throw std::invalid_argument(
+                        "run_transient: tick_slots must be empty or as long as "
+                        "tick_periods");
+                }
+                tick_plan.slot = tick_slots;
+            }
+            tick_plan.fn = [&tick_fns, &graph_ticks](
+                               std::uint32_t j, const pulsim::events::TickInfo& info,
+                               Real t, const Vector& xs) {
+                if (auto* ct = graph_ticks[j]) {
+                    ct->chain->mark_queued(ct->group, info.k);
+                } else {
+                    tick_fns[j](t, xs);
+                }
             };
             if (py::isinstance<pulsim::blockchain::ChainTick>(tick_before_obj)) {
                 tick_plan.before =
@@ -5407,11 +5503,13 @@ void init_module(py::module_& m) {
             const auto live_ring = live_ring_arg.value_or(nullptr);
             ShouldContinueFn continue_eff = should_continue;
             std::shared_ptr<pulsim::sim::RingRows> ring_rows;
+            pulsim::events::StepHooks ring_hooks;   // no listener: the run view's row 0 for the ring
             if (live_ring) {
                 auto ring = live_ring;  // shared_ptr copy into closure
                 // the stored rows (store_every), as sim::Simulation pushes them
                 std::tie(observer_eff, ring_rows) = pulsim::sim::ring_observer(
                     ring, step_observer, opts.store_every);
+                ring_rows->hooks = &ring_hooks;
                 auto user_cont = should_continue;
                 continue_eff = [ring, user_cont]() {
                     if (ring->stopped()) {
@@ -5448,7 +5546,8 @@ void init_module(py::module_& m) {
                                           b_extra_next_jump,
                                           next_edge_fn,
                                           tick_periods.empty() ? nullptr
-                                                               : &tick_plan);
+                                                               : &tick_plan,
+                                          ring_rows ? &ring_hooks : nullptr);
                 if (ring_rows) ring_rows->finish(result);
             }
             return result;
@@ -5470,6 +5569,9 @@ void init_module(py::module_& m) {
         py::arg("tick_origins") = std::vector<Real>{},
         py::arg("tick_next_ks") = std::vector<std::uint64_t>{},
         py::arg("tick_closed_ends") = std::vector<bool>{},
+        py::arg("tick_marks_from") = std::int64_t{-1},
+        py::arg("tick_catch_ups") = std::vector<bool>{},
+        py::arg("tick_slots") = std::vector<std::int32_t>{},
         "Run a fixed-dt transient simulation. switch_fn(t) "
         "→ SwitchStateMask; b_extra_fn(t) → Vector adds "
         "to b_constant at each step. `step_observer(t, x)` "
@@ -6510,8 +6612,8 @@ void init_module(py::module_& m) {
                 }
                 BlockChain* ch = &self;
                 return ChainTick{ch, [ch, group](Real, const Vector&) {
-                    ch->mark_queued(group);
-                }};
+                    ch->mark_queued(group, ch->group_next_k(group));
+                }, group};
             }, py::arg("group"), py::keep_alive<0, 1>(),
             "The kernel tick source of rate group `group` (C++, no GIL): "
             "marks it due for the graph's next fixed-step pass.")
@@ -7591,10 +7693,12 @@ void init_module(py::module_& m) {
             const auto live_ring = live_ring_arg.value_or(nullptr);
             ShouldContinueFn continue_eff = should_continue;
             std::shared_ptr<pulsim::sim::RingRows> ring_rows;
+            pulsim::events::StepHooks ring_hooks;   // no listener: the run view's row 0 for the ring
             if (live_ring) {
                 auto ring = live_ring;
                 std::tie(observer_eff, ring_rows) = pulsim::sim::ring_observer(
                     ring, step_observer, opts.store_every);
+                ring_rows->hooks = &ring_hooks;
                 auto user_cont = should_continue;
                 continue_eff = [ring, user_cont]() {
                     if (ring->stopped()) {
@@ -7627,7 +7731,8 @@ void init_module(py::module_& m) {
                                           continue_eff,
                                           resume_ptr,
                                           b_extra_next_jump,
-                                          next_edge_fn);
+                                          next_edge_fn, nullptr,
+                                          ring_rows ? &ring_hooks : nullptr);
                 if (ring_rows) ring_rows->finish(result);
             }
             return result;

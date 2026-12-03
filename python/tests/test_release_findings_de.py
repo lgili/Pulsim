@@ -84,8 +84,10 @@ def test_coss_turn_on_energy_is_e_oss_on_the_variable_step_engine(kw):
     discharge and the port books E_oss."""
     r = _run_coss(engine="trbdf2", **kw)
     d = r._device_losses[0]
-    assert d.n_on == 20 and d.n_off == 20
-    assert d.E_on == pytest.approx(20 * 1e-4, rel=1e-12)
+    # the turn-on AT t_end = 0.4 ms belongs to the run that starts there
+    # (the half-open window; it read 20 before, see test_an_edge_at_t_end_*)
+    assert d.n_on == 19 and d.n_off == 20
+    assert d.E_on == pytest.approx(19 * 1e-4, rel=1e-12)
     assert d.E_off == pytest.approx(20 * 1e-4, rel=1e-12)
     truth = _conduction_truth(r)
     # E_oss is 29 % of it (the finding was +1.7e5). Within 0.14 % at these
@@ -133,17 +135,189 @@ def test_coss_turn_on_energy_on_one_edge_is_e_oss():
     assert de == pytest.approx(truth, rel=3e-2)
 
 
+_ENGINES = {"pwl": dict(engine="pwl", dt=1e-7, discontinuity_restart=True),
+            "trbdf2": dict(engine="trbdf2")}
+
+
+def _switch_row(b, r, t_from, t_to):
+    d = r._device_losses[0]
+    s = [e for e in p.device_loss_summary(b, r, t_from=t_from, t_to=t_to)
+         if e.get("name") == "S"][0]
+    return d.n_on, d.E_on, r.heat_injected + r.heat_pending, s["n_turn_on_events"]
+
+
+@pytest.mark.parametrize("first, second", [
+    ("trbdf2", "trbdf2"), ("pwl", "trbdf2"), ("pwl", "pwl")])
+def test_an_edge_at_t_end_is_booked_once_by_the_run_that_starts_at_it(first, second):
+    """A turn-on exactly at t_end = 0.4 ms (50 kHz): each run books the
+    edges of its half-open window [t_start, t_end), its kernel counter, E_on
+    and junction heat as its loss summary. Before, trbdf2's kernel booked
+    the edge in the run that lands it (20 turn-ons, E_on 2.0e-3; its summary
+    19) and the fixed engine (restart rule) in the next one. The edge is in
+    the snapshot (the tracker's state), so the resumed run's cumulative
+    counter books it once: 20 at 0.41 ms, as the uninterrupted run.
+    (trbdf2 -> pwl on that edge is refused by name.)"""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        b, fn = _coss_buck()
+        r1 = p.simulate(b, 4e-4, switch_fn=fn, **_ENGINES[first])
+        n1, e1, h1, s1 = _switch_row(b, r1, 0.0, 4e-4)
+        r2 = p.simulate(b, 4.1e-4, t_start=4e-4, resume_from=r1.final_snapshot,
+                        switch_fn=fn, **_ENGINES[second])
+        n2, e2, h2, s2 = _switch_row(b, r2, 4e-4, 4.1e-4)
+        b0, fn0 = _coss_buck()
+        r0 = p.simulate(b0, 4.1e-4, switch_fn=fn0, **_ENGINES[second])
+        n0, e0, h0, s0 = _switch_row(b0, r0, 0.0, 4.1e-4)
+    assert (n1, s1) == (19, 19)                  # [0, 0.4 ms): 19 turn-ons
+    assert e1 == pytest.approx(19e-4, rel=1e-12)
+    assert (n2, s2) == (20, 1) and (n0, s0) == (20, 20)
+    assert e2 == pytest.approx(e0, rel=1e-12)
+    # heat: a lost or doubled edge moves it by E_on = 1e-4 J (2.4 % of it);
+    # the trbdf2 seam (its step controller restarts) moved it 1.7e-5 rel
+    assert h2 == pytest.approx(h0, rel=1e-3)
+    if first == "trbdf2":   # its heat is its window's (the identity above)
+        d = r1._device_losses[0]
+        assert h1 == pytest.approx(d.E_on + d.E_off + d.E_cond_electrical,
+                                   rel=1e-9)
+
+
 @pytest.mark.xfail(strict=True, reason=(
-    "release finding F-4-5 (fixed-engine part): the fixed engine at dt = 1e-7 "
-    "collapses the 0.6 ps channel / C_oss discharge inside one step; the energy "
-    "C_oss held (E_oss, 29 % of the channel's conduction energy here) is "
-    "dissipated by the step's numerical damping and booked nowhere (2.92e-5 J "
-    "against 4.17e-5 J). Needs an impulsive booking of an unresolved RC "
-    "collapse (the restart rule's ReinitRecord covers ideal devices only)"))
+    "release finding F-4-5 (fixed engine, restart rule OFF: today's default, an "
+    "opt-out after the release): at dt = 1e-7 the 0.6 ps channel / C_oss "
+    "discharge collapses inside one step; the energy C_oss held (E_oss, 29 % of "
+    "the channel's conduction energy here) is dissipated by the step's numerical "
+    "damping and booked nowhere (2.92e-5 J against 4.17e-5 J). Without the rule "
+    "there is no impulse probe to see it; with the rule it is the switch's "
+    "E_impulse (test below)"))
 def test_coss_turn_on_energy_on_the_fixed_engine():
     r = _run_coss(engine="pwl", dt=1e-7)
-    assert r._device_losses[0].E_cond_electrical == pytest.approx(
-        _conduction_truth(r), rel=5e-2)
+    d = r._device_losses[0]
+    assert d.E_cond_electrical + d.E_impulse == pytest.approx(_conduction_truth(r), rel=5e-2)
+
+
+_RULE = dict(discontinuity_restart=True, enable_substep_state_correction=True,
+             control_tick="state", device_path="interface")   # the release's pwl options
+
+
+@pytest.mark.parametrize("dt", [1e-7, 5e-8])
+def test_coss_turn_on_energy_is_the_switchs_impulse_under_the_restart_rule(dt):
+    """F-4-5 under the release options: the restart's probe reports each
+    unresolved C_oss collapse as a capacitor_loop record caused by S, and
+    the loss port books its dW to S as E_impulse (not E_cond: the
+    regular part starts after the collapse). Measured: each record within
+    8e-4 of E_oss(v at the edge's left row); E_cond + E_impulse +0.58 %
+    (1e-7) / +0.25 % (5e-8) of the truth, whose E_oss reads the row one
+    step before the edge (off where the off-state rings); without E_impulse
+    -28 %."""
+    r = _run_coss(engine="pwl", dt=dt, **_RULE)
+    d = r._device_losses[0]
+    t = np.asarray(r.times)
+    v = np.asarray(r.v("vin")) - np.asarray(r.v("sw"))
+    recs = list(r.reinit_records)
+    assert len(recs) == 19 and {x.cause for x in recs} == {"S"}
+    e_oss = [_e_oss(v[np.searchsorted(t, x.t - 1e-12)]) for x in recs]
+    for x, e in zip(recs, e_oss):
+        assert x.dW == pytest.approx(e, rel=2e-3)
+    assert d.E_impulse == pytest.approx(sum(x.dW for x in recs), rel=1e-12)
+    assert d.E_cond_electrical + d.E_impulse == pytest.approx(_conduction_truth(r), rel=2e-2)
+    # booked to the junction once: the heat is the four categories' sum
+    assert r.heat_injected + r.heat_pending == pytest.approx(
+        d.E_on + d.E_off + d.E_cond_electrical + d.E_impulse, rel=1e-9)
+
+
+def _w_sat(i, l0=100e-6, i_sat=6.0, l_res=1e-6):
+    """∫ i dλ of the atan law λ = L_res·i + (L0 − L_res)·I_sat·atan(i/I_sat)."""
+    return 0.5 * l_res * i * i + 0.5 * (l0 - l_res) * i_sat ** 2 * np.log1p((i / i_sat) ** 2)
+
+
+def _turn_on_balance(dt, t0=1.9e-5, t1=2.5e-5):
+    """Source energy − stored-energy change − every booked loss (RL, D, S's
+    conduction and impulse) over [t0, t1], all read by the library's per-step
+    lines (the source through res.integral: the restart steps' quadrature
+    starts)."""
+    b, fn = _coss_buck()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 4e-5, switch_fn=fn, engine="pwl", dt=dt, **_RULE)
+        s = {e["name"]: e for e in p.device_loss_summary(b, r, switch_fn=fn, t_from=t0, t_to=t1)}
+    t = np.asarray(r.times)
+    k0, k1 = (int(np.searchsorted(t, x - 1e-12)) for x in (t0, t1))
+    e_src = -48.0 * r.integral("i(Vin)", t[k0], t[k1])
+    i_l, v_c = np.asarray(r.i("L")), np.asarray(r.v("out"))
+    v_s = np.asarray(r.v("vin")) - np.asarray(r.v("sw"))
+
+    def stored(k):
+        return _w_sat(i_l[k]) + 0.5 * 47e-6 * v_c[k] ** 2 + _e_oss(v_s[k])
+
+    loss = sum(s[n]["E_total"] + s[n].get("E_impulse_total", 0.0) for n in ("RL", "D", "S"))
+    return e_src - (stored(k1) - stored(k0)) - loss, s["S"].get("E_impulse_total", 0.0)
+
+
+def test_coss_turn_on_energy_is_booked_once_in_the_run_balance():
+    """The run's energy balance over one turn-on under the release options:
+    a C_oss energy booked nowhere or twice moves it by about E_oss (7.76e-7 J)
+    whatever the step (the rule-off run reads -1.09·E_oss at every dt).
+    Measured residual +0.0424·E_oss at dt = 1e-7 and +0.0110·E_oss at 5e-8
+    (0.164 at 2e-7, 0.0031 at 2.5e-8: the lines' second-order truncation,
+    ratio 4 per halving), so the bounds are that series with a 1.5x margin
+    and the ratio is held to 3..5; the window's source energy is 1.56e-3 J,
+    round-off is 1e-12 of it. The source read from the state starts (the
+    right limit, a line from the pre-edge current) read +0.261 / +0.065."""
+    eo = _e_oss(48.0)
+    (r1, imp1), (r2, imp2) = _turn_on_balance(1e-7), _turn_on_balance(5e-8)
+    assert imp1 == pytest.approx(eo, rel=2e-3) and imp2 == pytest.approx(eo, rel=2e-3)
+    assert abs(r1) < 0.065 * eo and abs(r2) < 0.017 * eo, (r1 / eo, r2 / eo)
+    assert 3.0 < r1 / r2 < 5.0, (r1, r2)
+
+
+def test_coss_turn_off_energy_closes_in_the_run_balance():
+    """One turn-off (2.8e-5, i_L = 16.4 A): the load current charges C_oss to
+    48 V in 2.164 ns (a fine trbdf2 run), losslessly: the source gives
+    48·Q_oss = 2.19 E_oss, C_oss keeps 1.00 and ∫v_sw·i_L = 1.19 goes to the
+    inductor. The edge's mode decision turned the diode on at once and the
+    probe carried the ramp as a move: the inductor never got its ∫v_sw·dt
+    (i_L 4.4e-3 A low per edge) and the source's charge sat on no line, so
+    the window read -0.96 / -0.99 / -1.00 E_oss at dt = 1e-7 / 5e-8 /
+    2.5e-8. The step is now cut where the diode clamps (2.164 ns, as the
+    truth). Measured +0.0596 / +0.0236 / +0.0146: the ON interval's
+    second-order truncation (+0.0423 at 1e-7, ratio 4) plus the edge's
+    (0.2 us around it: +0.0175 / +0.0120 at 1e-7 / 2.5e-8, tending to
+    +0.0117, the ramp piece's own: one 2.164 ns step whatever dt; 0.0023 at
+    dt = 1e-9 once dt resolves it). Bounds: that series with a 1.5x margin;
+    a booked-nowhere or twice E_oss moves it by about 1."""
+    eo = _e_oss(48.0)
+    r1, _ = _turn_on_balance(1e-7, 2.7e-5, 3.2e-5)   # the turn-off at 2.8e-5 only
+    r2, _ = _turn_on_balance(2.5e-8, 2.7e-5, 3.2e-5)
+    assert abs(r1) < 0.09 * eo and abs(r2) < 0.022 * eo, (r1 / eo, r2 / eo)
+
+
+def test_coss_turn_off_ramp_reaches_the_inductor():
+    """The turn-off's i_L step (row after the edge minus row at it) against a
+    trbdf2 rtol 1e-9 run read at the same instants: the ramp's ∫v_sw·dt / L
+    = +4.4e-3 A missing before at every dt; measured -4.1e-5 A off now at
+    1e-7 and 2.5e-8 (the ramp piece's truncation). Bound 10x either way."""
+    b, fn = _coss_buck()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        tr = p.simulate(b, 2.82e-5, switch_fn=fn, engine="trbdf2", rtol=1e-9, atol=1e-12)
+        for dt in (1e-7, 2.5e-8):
+            r = p.simulate(b, 2.82e-5, switch_fn=fn, engine="pwl", dt=dt, **_RULE)
+            t, i_l = np.asarray(r.times), np.asarray(r.i("L"))
+            k = int(np.searchsorted(t, 2.8e-5 - 1e-12))
+            ref = np.interp(t[k:k + 2], np.asarray(tr.times), np.asarray(tr.i("L")))
+            assert abs(np.diff(i_l[k:k + 2])[0] - np.diff(ref)[0]) < 4.4e-4, dt
+
+
+def test_coss_whole_run_energy_closes_in_the_run_balance():
+    """[0, 40 us]: the first step, two turn-offs, one turn-on. Measured
+    +0.178 / +0.0623 E_oss at dt = 1e-7 / 5e-8 (+0.0333 at 2.5e-8, toward
+    the two ramp pieces' 2 x 0.0117); it was -1.85 / -1.96 (a turn-off's
+    -1 each). Bounds: 1.5x the measured; source energy 4.1e-3 J, round-off
+    1e-12 of it."""
+    eo = _e_oss(48.0)
+    r1, _ = _turn_on_balance(1e-7, 0.0, 4e-5)
+    r2, _ = _turn_on_balance(5e-8, 0.0, 4e-5)
+    assert abs(r1) < 0.27 * eo and abs(r2) < 0.094 * eo, (r1 / eo, r2 / eo)
 
 
 # ---- F-4-7: control_tick='state' and the run's last tick ---------------------

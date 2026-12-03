@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import math
 import warnings
-from typing import Any, Callable, Dict, List, Mapping, Optional, Union
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
 import numpy as np
 
@@ -362,10 +362,44 @@ def _peak_at(times: np.ndarray, i: np.ndarray,
     return {key: float(pk), "t_" + key: float(times[k])}
 
 
+def _event_limit_peaks(summary, builder, ev, win, switch_bits) -> None:
+    """Raise ``i_peak`` / ``t_i_peak`` of each resistor, diode and switch
+    entry to the largest ``|i|`` at the right limits ``ev``
+    (``_result_views.diode_event_limits``) inside the window, where larger.
+    Integrals stay on the rows: these right limits start no step. A diode
+    turning on into a capacitor peaks there (bridge D2, V_th = 0.7: 462.28 A
+    from the rows, 466.656 A here, 466.664 A on the exact engine)."""
+    if ev is None:
+        return
+    t, st, ms = ev
+    if not win.whole:
+        keep = (t >= win.a) & (t < win.b)   # at t_to the left limit ends the window
+        if not keep.any():
+            return
+        t, st = t[keep], st[keep]
+        ms = None if ms is None else ms[keep]
+    for e in summary:
+        kind = e.get("kind")
+        if kind not in ("resistor", "diode", "switch") or "i_peak" not in e:
+            continue
+        closed = None
+        if kind != "resistor":
+            bit = switch_bits.get(int(e["branch_id"]), -1)
+            if ms is None or not 0 <= bit < ms.shape[1]:
+                continue
+            closed = ms[:, bit]
+        a = np.abs(_probes.law_current(builder, e["name"], e["branch_id"],
+                                       st, t, closed))
+        k = int(np.argmax(a))
+        if a[k] > e["i_peak"]:   # a tie keeps the row (as _peak_at)
+            e["i_peak"], e["t_i_peak"] = float(a[k]), float(t[k])
+
+
 def _branch_energy(times: np.ndarray, v: np.ndarray, g: np.ndarray,
                    v_start: np.ndarray, g_start: np.ndarray,
                    v_off: "Optional[np.ndarray]" = None,
-                   v_off_start: "Optional[np.ndarray]" = None) -> float:
+                   v_off_start: "Optional[np.ndarray]" = None,
+                   same: "Optional[np.ndarray]" = None) -> float:
     """``∫ v·i dt`` of a conductance branch (``i = g·v``), per step.
 
     A step whose two ends carry the same conductance (one stamp over
@@ -382,7 +416,11 @@ def _branch_energy(times: np.ndarray, v: np.ndarray, g: np.ndarray,
     With a series offset ``v_off`` (a SwitchedDiode's ``V_f`` while ON,
     ``i = g·(v − v_off)``) a same-stamp step is ``p = o·i + i²/g`` of a
     linear current, integrated in current form (no ``g·v²`` cancellation):
-    ``h·[o·(i_a + i_c)/2 + (i_a² + i_a·i_c + i_c²)/(3·g)]``."""
+    ``h·[o·(i_a + i_c)/2 + (i_a² + i_a·i_c + i_c²)/(3·g)]``.
+
+    ``same`` (per step, without an offset): the one-stamp steps, when the
+    caller knows them better than ``ga == gc`` (a resistor, see
+    :func:`_window_conductance`'s ``flip``)."""
     t = np.asarray(times, dtype=float)
     if t.size < 2:
         return 0.0
@@ -390,7 +428,8 @@ def _branch_energy(times: np.ndarray, v: np.ndarray, g: np.ndarray,
     a, c = v_start[:-1], v[1:]
     ga, gc = g_start[:-1], g[1:]
     if v_off is None:
-        same = ga == gc
+        if same is None:
+            same = ga == gc
         lin = gc * (a * a + a * c + c * c) / 3.0
         trap = 0.5 * (ga * a * a + gc * c * c)
         return float(np.dot(h, np.where(same, lin, trap)))
@@ -430,12 +469,31 @@ def _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w) -> float:
     return float(np.dot(np.diff(t), np.where(same_w, lin, trap)))
 
 
+def _diode_integral_starts(builder, result, trace, bid: int, nodes, bit: int,
+                           states_s, masks_s, times):
+    """``(v_start, closed_start, current_start)`` a PWL diode's time
+    integrals run each step from: the trace's (state values), or on a
+    restart-rule run (``result.quadrature_starts``) the rows of
+    ``states_s`` / ``masks_s`` (:func:`_result_views.quadrature_overlay`),
+    the method's quadrature starts."""
+    qs = getattr(result, "quadrature_starts", None)
+    if (qs is None or len(qs["after"]) == 0 or masks_s is None or bit < 0
+            or masks_s.shape[0] != states_s.shape[0]):
+        return trace.v_start, trace.closed_start, trace.current_start
+    v_s = (_views.node_voltage_trace(states_s, int(nodes[0]))
+           - _views.node_voltage_trace(states_s, int(nodes[1])))
+    c_s = np.asarray(masks_s[:, bit], dtype=bool)
+    return v_s, c_s, _probes.law_current(builder, trace.name, bid, states_s, times, c_s)
+
+
 def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
                         g: np.ndarray, v_start: np.ndarray,
                         g_start: np.ndarray,
                         v_off: "Optional[np.ndarray]" = None,
                         v_off_start: "Optional[np.ndarray]" = None,
-                        *, i: np.ndarray, i_start: np.ndarray):
+                        *, i: np.ndarray, i_start: np.ndarray,
+                        flip: "Optional[np.ndarray]" = None,
+                        at_end: "Optional[np.ndarray]" = None):
     """``(times, i, i_start, E, I2)`` of a conductance branch (``i = g·v``,
     whole-run per-sample arrays) restricted to ``win``: the window's
     times, the branch current at each windowed sample and step start,
@@ -467,21 +525,47 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
     affine inside a same-stamp step, so the current-form energy of
     :func:`_branch_energy` splits at the interpolated current and the
     window parts still add up to the whole; a flip step splits at the
-    interpolated power ``v·i``."""
+    interpolated power ``v·i``.
+
+    ``flip`` (per sample ``k``, for the step ``(t[k-1], t[k]]``): steps
+    that flip a stamp ELSEWHERE in the circuit, read as flip steps of this
+    branch too. A resistor in series with a switch carries the switch's
+    current, which jumps there; its one stamp made the step a line from
+    the pre-edge sample, a one-step ramp that read its ``P_avg`` low by
+    about ``h / (3 t_on)`` (first order in ``dt``) while the switch's was
+    exact.
+
+    ``at_end`` (per sample ``k``, TR-BDF2): steps integrated wholly under
+    their END gate mask from a start row solved under another one (the
+    step after a gate edge starts AT it). Such a step starts
+    from its own end values: the rectangle of the end power and ``i²``, an
+    O(h²) error per edge where the trapezoid's half step of the other
+    state is O(h) (a switch's ``i_rms`` +1.54e-3 / +7.0e-4 at dt = 5e-8 /
+    2.5e-8 against the exact engine)."""
     v = np.asarray(v, dtype=float)
     g = np.asarray(g, dtype=float)
     vs = np.asarray(v_start, dtype=float)
     gs = np.asarray(g_start, dtype=float)
     i, i_s = np.asarray(i, dtype=float), np.asarray(i_start, dtype=float)
+    if at_end is not None and at_end.any():
+        k = np.flatnonzero(at_end)
+        vs, gs, i_s = vs.copy(), gs.copy(), i_s.copy()
+        vs[k - 1], gs[k - 1], i_s[k - 1] = v[k], g[k], i[k]
+        if v_off is not None:
+            v_off_start = np.array(v_off if v_off_start is None else v_off_start,
+                                   dtype=float)
+            v_off_start[k - 1] = np.asarray(v_off, dtype=float)[k]
     if v_off is not None:
         return _window_offset_branch(win, v, g, vs, gs, v_off,
                                      v_off if v_off_start is None
                                      else v_off_start, i, i_s)
     same = np.ones(v.size, dtype=bool)
     same[1:] = gs[:-1] == g[1:]
+    if flip is not None:
+        same &= ~flip
     if win.whole:
         return (win.times, i, i_s,
-                _branch_energy(win.times, v, g, vs, gs),
+                _branch_energy(win.times, v, g, vs, gs, same=same[1:]),
                 _branch_i2(win.times, i, i_s, i * i, i_s * i_s, same[1:]))
     t = win.times
     i_w, i_s_w = win.cont(i, i_s)
@@ -2274,11 +2358,65 @@ def device_loss_summary(
     # integral below runs each step from there to its end sample.
     states_s, masks_s = _views.step_start_states(result, states,
                                                  kernel_masks)
+    # every time integral (i_avg, i_rms, E) of the PWL diodes, switches,
+    # resistors, inductors and branch-form ideal elements: from the restart
+    # rule's quadrature starts where stored (the same arrays otherwise);
+    # edges and peaks keep the state values above
+    states_q, masks_q = _views.quadrature_overlay(result, states_s, masks_s)
+    # The fixed engine's steps that start from a sample solved under another
+    # mask (no right limit stored there): its trapezoidal rule takes such a
+    # step half under each mask, so every current in it jumps at the step's
+    # midpoint (a buck's inductor current lags h/2 * di/dt: 3.4101 A against
+    # the exact 3.4280 A at dt = 1e-7), and the trapezoid of the end powers
+    # is that jump; a resistor reads them as a switch does. TR-BDF2's step
+    # after an edge starts AT the edge (3.4280 A) under the end mask: every
+    # conductance branch reads it from its end values (`at_end`).
+    flip = at_end = None
+    engine = getattr(result, "engine_used", None)
+    if (engine in ("pwl", "trbdf2") and kernel_masks is not None
+            and masks_s is not None and masks_s.shape == kernel_masks.shape):
+        cols = slice(None)
+        if engine == "trbdf2":
+            # gate edges only: at a diode's own event the stored row is at
+            # the crossing and the trapezoid of r.i stays the reading
+            # (rectifier charge within 9e-5 of the load's; the rectangle
+            # read it up to 2.0e-4 off)
+            try:
+                gated = {int(c.get("branch_id", -1)) for c in builder.components()
+                         if c.get("kind") == "switch"}
+            except Exception:  # noqa: BLE001 — a duck-typed builder
+                gated = set()
+            cols = [b for bid, b in switch_bits.items()
+                    if bid in gated and 0 <= b < kernel_masks.shape[1]]
+        flip = np.zeros(kernel_masks.shape[0], dtype=bool)
+        flip[1:] = np.any(masks_s[:-1, cols] != kernel_masks[1:, cols], axis=1)
+        if engine == "trbdf2":
+            flip, at_end = None, flip
     # The same, restricted to the window (bounds interpolated). States
     # and masks are read on the WHOLE run first: a diode's recorded
     # state, its turn-offs and a switch's edges need the samples
     # around the window bounds too.
     states_w, states_s_w = win.cont(states, states_s)
+    states_q_w = states_s_w if states_q is states_s else win.cont(states, states_q)[1]
+    # The readers that integrate the solved state itself (Newton devices,
+    # branch-form ideal elements) start TR-BDF2's step after a gate edge
+    # from its end row, as `_window_conductance` does with `at_end`: their
+    # current jumps there too (a Shockley diode in series with the buck's
+    # switch read i_rms -1.35e-4 at dt = 5e-8 against the restart-rule
+    # reference, the switch +2.3e-5). Peaks do not move: an end row is a sample.
+    # Built on first use (two copies of the states), by those readers only.
+    _edge_cache: Dict[str, np.ndarray] = {}
+
+    def _edge_starts() -> "Tuple[np.ndarray, np.ndarray, np.ndarray]":
+        if not _edge_cache:
+            e, q, q_w = states_s, states_q, states_q_w
+            if at_end is not None and at_end.any():
+                k = np.flatnonzero(at_end)
+                e, q = states_s.copy(), states_q.copy()
+                e[k - 1] = q[k - 1] = states[k]
+                q_w = win.cont(states, q)[1]
+            _edge_cache.update(e=e, q=q, q_w=q_w)
+        return _edge_cache["e"], _edge_cache["q"], _edge_cache["q_w"]
 
     def _branch_v(st: np.ndarray, desc_nodes) -> np.ndarray:
         f, to = desc_nodes
@@ -2315,11 +2453,12 @@ def device_loss_summary(
         nodes = desc.get("nodes", (None, None))
         if col < 0 or nodes[0] is None or nodes[1] is None:
             return None
-        i_w, i_ws = states_w[:, col], states_s_w[:, col]
+        _, states_qe, states_qe_w = _edge_starts()
+        i_w, i_ws, i_wq = states_w[:, col], states_s_w[:, col], states_qe_w[:, col]
         p_w, p_ws = win.cont(_branch_v(states, nodes) * states[:, col],
-                             _branch_v(states_s, nodes) * states_s[:, col])
+                             _branch_v(states_qe, nodes) * states_qe[:, col])
         if times_w.size > 1 and T > 0:
-            i_avg = _views.pl_integral(times_w, i_w, i_ws) / T
+            i_avg = _views.pl_integral(times_w, i_w, i_wq) / T
             E = _views.pl_integral(times_w, p_w, p_ws)
             P = E / T
         else:
@@ -2329,7 +2468,7 @@ def device_loss_summary(
             "branch_id": int(bid), "kind": kind, "name": desc.get("name", ""),
             "form": "branch",
             "i_avg": float(i_avg),
-            "i_rms": _time_weighted_rms(i_w, times_w, i_ws),
+            "i_rms": _time_weighted_rms(i_w, times_w, i_wq),
             **_peak_at(times_w, i_w, i_ws),
             "P_avg": float(P), "E_total": float(E),
         }
@@ -2400,14 +2539,15 @@ def device_loss_summary(
                 continue
             i_arr = states_w[:, i_idx]
             i_arr_s = states_s_w[:, i_idx]
+            i_arr_q = states_q_w[:, i_idx]
             entry: Dict[str, Any] = {
                 "branch_id": int(bid),
                 "kind": "inductor",
                 "name": name,
-                "i_avg": (_views.pl_integral(times_w, i_arr, i_arr_s) / T
+                "i_avg": (_views.pl_integral(times_w, i_arr, i_arr_q) / T
                           if T > 0 and times.size > 1
                           else float(i_arr.mean())),
-                "i_rms": _time_weighted_rms(i_arr, times_w, i_arr_s),
+                "i_rms": _time_weighted_rms(i_arr, times_w, i_arr_q),
                 **_peak_at(times_w, i_arr, i_arr_s),
             }
             # Optional Steinmetz / iGSE core loss.
@@ -2428,11 +2568,17 @@ def device_loss_summary(
             nodes = desc.get("nodes", (None, None))
             if nodes[0] is None or nodes[1] is None:
                 continue
-            stats = _conduction_stats(
-                _branch_v(states_w, nodes), 1.0 / R, times_w,
-                _branch_v(states_s_w, nodes),
-                i=_probes.law_current(builder, name, bid, states_w, times_w),
-                i_start=_probes.law_current(builder, name, bid, states_s_w, times_w))
+            v_R, v_R_s = _branch_v(states, nodes), _branch_v(states_q, nodes)
+            g_R = np.full_like(v_R, 1.0 / R)
+            i_R = _probes.law_current(builder, name, bid, states, times)
+            br = _window_conductance(
+                win, v_R, g_R, v_R_s, g_R, i=i_R,
+                i_start=_probes.law_current(builder, name, bid, states_q, times),
+                flip=flip, at_end=at_end)
+            stats = _conduction_stats(v_R, g_R, times, v_R_s, g_R, branch=br)
+            if states_q is not states_s:   # the peak: state values only
+                stats.update(_peak_at(br[0], *win.cont(i_R, _probes.law_current(
+                    builder, name, bid, states_s, times))))
             if name and name in magnetic_resistances:
                 # add-permeance-magnetic-domain: F = R_m*dPhi/dt, so the
                 # "current" statistics are the flux rate [V] and P_avg is
@@ -2465,7 +2611,8 @@ def device_loss_summary(
             if nodes[0] is None or nodes[1] is None:
                 continue
             v_full = _branch_v(states, nodes)
-            v_full_s = _branch_v(states_s, nodes)
+            states_e = _edge_starts()[0]
+            v_full_s = _branch_v(states_e, nodes)
             # Each step is a line in v_D AND in i_D (the per-step model
             # every integral here uses), so a window bound inside a step
             # interpolates the current too, not the law at a voltage.
@@ -2476,7 +2623,7 @@ def device_loss_summary(
                 np.asarray(_kmod.static_device_readings(
                     builder.graph, builder.pool, states, int(bid))[0], float),
                 np.asarray(_kmod.static_device_readings(
-                    builder.graph, builder.pool, states_s, int(bid))[0], float))
+                    builder.graph, builder.pool, states_e, int(bid))[0], float))
             if times.size > 1 and T > 0:
                 i_avg = _views.pl_integral(times_w, i_D, i_D_s) / T
                 E = _views.pl_integral_product(times_w, v_D, i_D,
@@ -2560,8 +2707,9 @@ def device_loss_summary(
             nodes = desc.get("nodes", (None, None))
             rd = _kmod.static_device_readings(builder.graph, builder.pool,
                                               states, int(bid))
+            states_e = _edge_starts()[0]
             rd_s = _kmod.static_device_readings(builder.graph, builder.pool,
-                                                states_s, int(bid))
+                                                states_e, int(bid))
             if rd is None or rd_s is None or nodes[0] is None or nodes[1] is None:
                 warnings.warn(
                     f"device_loss_summary: {name!r} ({kind}) is left out: its "
@@ -2569,7 +2717,7 @@ def device_loss_summary(
                     "resistor in series and read its v*i.", UserWarning,
                     stacklevel=2)
                 continue
-            v_D, v_D_s = win.cont(_branch_v(states, nodes), _branch_v(states_s, nodes))
+            v_D, v_D_s = win.cont(_branch_v(states, nodes), _branch_v(states_e, nodes))
             i_D, i_D_s = win.cont(np.asarray(rd[0], float), np.asarray(rd_s[0], float))
             if times.size > 1 and T > 0:
                 i_avg = _views.pl_integral(times_w, i_D, i_D_s) / T
@@ -2631,16 +2779,22 @@ def device_loss_summary(
             # on a step that flips the stamp, power; _window_conductance).
             v_D = np.asarray(d_trace.v, dtype=float)
             g_D = np.where(d_trace.closed, g_on, g_off)
-            g_D_s = np.where(d_trace.closed_start, g_on, g_off)
+            v_q, c_q, i_q = _diode_integral_starts(
+                builder, result, d_trace, int(bid), (from_id, to_id),
+                switch_bits.get(int(bid), -1), states_q, masks_q, times)
+            g_D_s = np.where(c_q, g_on, g_off)
             # i = g·(v − V_f) while ON; None keeps V_f = 0 bit-identical.
-            o_D, o_D_s = ((d_trace.v_off, d_trace.v_off_start) if V_f
+            o_D, o_D_s = ((d_trace.v_off, np.where(c_q, V_f, 0.0)) if V_f
                           else (None, None))
-            br = _window_conductance(win, v_D, g_D, d_trace.v_start,
+            br = _window_conductance(win, v_D, g_D, v_q,
                                      g_D_s, o_D, o_D_s, i=d_trace.current,
-                                     i_start=d_trace.current_start)
+                                     i_start=i_q, at_end=at_end)
             _, i_D, i_D_s, _, _ = br
-            stats = _conduction_stats(v_D, g_D, times, d_trace.v_start,
+            stats = _conduction_stats(v_D, g_D, times, v_q,
                                       g_D_s, branch=br)
+            if states_q is not states_s:   # the peak: state values only
+                stats.update(_peak_at(br[0], *win.cont(d_trace.current,
+                                                       d_trace.current_start)))
             cond_d = np.asarray(d_trace.conducting, dtype=bool)
             entry: Dict[str, Any] = {
                 "branch_id": int(bid),
@@ -2784,11 +2938,18 @@ def device_loss_summary(
             # ... and the window (every average, integral and peak).
             g_SW = np.where(closed, g_on, g_off)
             g_SW_s = np.where(closed_s, g_on, g_off)
-            br = _window_conductance(win, v_SW, g_SW, v_SW_s, g_SW_s,
-                                     i=i_SW, i_start=i_SW_s)
+            v_q, g_q, i_q = v_SW_s, g_SW_s, i_SW_s
+            if states_q is not states_s and masks_q is not None and 0 <= sw_bit < masks_q.shape[1]:
+                c_q = np.asarray(masks_q[:, sw_bit], dtype=bool)
+                v_q, g_q = _branch_v(states_q, nodes), np.where(c_q, g_on, g_off)
+                i_q = _probes.law_current(builder, name, bid, states_q, times, c_q)
+            br = _window_conductance(win, v_SW, g_SW, v_q, g_q,
+                                     i=i_SW, i_start=i_q, at_end=at_end)
             _, i_w, i_s_w, _, _ = br
-            stats = _conduction_stats(v_SW, g_SW, times, v_SW_s, g_SW_s,
+            stats = _conduction_stats(v_SW, g_SW, times, v_q, g_q,
                                       branch=br)
+            if i_q is not i_SW_s:   # the peak: state values only
+                stats.update(_peak_at(br[0], *win.cont(i_SW, i_SW_s)))
             entry: Dict[str, Any] = {
                 "branch_id": int(bid),
                 "kind": "switch",
@@ -2863,6 +3024,9 @@ def device_loss_summary(
                 f"device_loss_summary: {imp['E_impulse_total']:.6g} J of impulsive "
                 f"re-initialisation booked to {name!r}, which has no entry here.",
                 RuntimeWarning, stacklevel=2)
+
+    _event_limit_peaks(summary, builder,
+                       _views.diode_event_limits(result, times), win, switch_bits)
 
     # The window every statistic above was taken over: from the first
     # SOLVED sample (t[1] on a run seeded with initial_state / i0= /

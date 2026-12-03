@@ -630,6 +630,8 @@ public:
         last_t_ = s.last_t;
         t0_ = s.t0;
         solver_dt_ = s.solver_dt;
+        // calls made and no step inferred: they were variable-step ticks
+        after_ticks_ = n_calls_ > 0 && !(solver_dt_ > Real{0});
         queued_ = s.queued;
         horizon_x_ = s.horizon_x;
         horizon_t_ = s.horizon_t;
@@ -788,9 +790,16 @@ public:
         if (n_calls_ == 0) {
             t0_ = t;
         } else {
-            if (n_calls_ == 1) {
-                if (!(solver_dt_ > Real{0})) solver_dt_ = t - t0_;
-                check_periods();
+            // dt is inferred from two consecutive fixed-step calls: after a
+            // variable-step run (observe_tick) the gap to its last tick is not
+            // the step, so the first fixed call only re-arms the inference
+            if (n_calls_ == 1 || !(solver_dt_ > Real{0})) [[unlikely]] {
+                if (after_ticks_) {
+                    after_ticks_ = false;
+                } else {
+                    if (!(solver_dt_ > Real{0})) solver_dt_ = t - last_t_;
+                    check_periods();
+                }
             }
             // Label time: the tick runs at the call's label t_n with the
             // state x_{n-1} (the closed-loop helpers' protocol).
@@ -845,9 +854,13 @@ public:
     [[nodiscard]] std::uint64_t group_next_k(int g) const {
         return groups_.at(static_cast<Size>(g)).k;
     }
-    void mark_queued(int g) {
+    /// `k`: the queue's index of the tick (TickInfo::k), which becomes the
+    /// group's own (one source of truth: a catch-up after a forward gap
+    /// keeps the graph's index on the queue's; design D11 4.).
+    void mark_queued(int g, std::uint64_t k) {
         if (queued_.size() != groups_.size()) queued_.assign(groups_.size(), 0);
         queued_.at(static_cast<Size>(g)) = 1;
+        groups_[static_cast<Size>(g)].k = k;
     }
 
     /// Label-time mode (the protocol of the closed-loop helpers and C
@@ -878,6 +891,8 @@ public:
         // The first tick is the earliest group's tick 0, at t0 + its
         // offset (the kernel schedules t0 + offset + k*period).
         if (n_calls_ == 0) t0_ = t - min_group_offset();
+        after_ticks_ = true;   // a later fixed-step run infers its own step
+        if (!dt_given_) solver_dt_ = Real{0};
         restored_ = false;
         last_t_ = t;
         ++n_calls_;
@@ -942,9 +957,11 @@ public:
     void rearm_if_restarted(Real t) {
         if (n_calls_ == 0 || !(t < last_t_)) return;
         n_calls_ = 0;
+        after_ticks_ = false;
         if (!dt_given_) solver_dt_ = Real{0};
         for (auto& g : groups_) { g.k = 0; g.pending = false; }
-        std::fill(queued_.begin(), queued_.end(), 0);
+        // queued_ is kept: a queue-driven group's tick at the new t_start
+        // was marked by this very call (a run's guard clears stale marks)
         has_horizon_x_ = false;
     }
 
@@ -964,6 +981,7 @@ public:
         }
         std::fill(pub_.begin(), pub_.end(), Real{0});
         n_calls_ = 0;
+        after_ticks_ = false;
         if (!dt_given_) solver_dt_ = Real{0};
         std::fill(queued_.begin(), queued_.end(), 0);
         has_horizon_x_ = false;
@@ -1376,7 +1394,8 @@ private:
         due_.assign(groups_.size(), 0);
         due_[0] = every_call ? 1 : 0;
         bool any = every_call;
-        std::vector<Real> tau(groups_.size(), Real{0});
+        auto& tau = tau_;   // a member scratch: no allocation per call
+        tau.assign(groups_.size(), Real{0});
         for (Size gi = 1; gi < groups_.size(); ++gi) {
             auto& g = groups_[gi];
             tau[gi] = t0_ + g.offset + static_cast<Real>(g.k) * g.period;
@@ -1531,11 +1550,13 @@ private:
     bool group0_used_ = true;
     Real t0_ = Real{0};
     Real solver_dt_ = Real{0};
+    bool after_ticks_ = false;   // the last call was a variable-step tick
     bool label_time_ = false;
     bool fixed_label_pass_ = false;
     bool queue_driven_ = false;
     bool fixed_queue_pass_ = false;
     std::vector<char> queued_;
+    std::vector<Real> tau_;
     Vector horizon_x_;
     Real horizon_t_ = Real{0};
     bool has_horizon_x_ = false;
@@ -1557,6 +1578,28 @@ struct ChainBExtra {
 struct ChainTick {
     BlockChain* chain = nullptr;
     std::function<void(Real, const Vector&)> fn;
+    /// make_queue_tick: the rate group it marks (0: not a queue tick).
+    int group = 0;
+};
+
+/// design D11 3.: a kernel entry point marks the graphs whose rate groups
+/// it was given queue-driven for that run only (reset on return and on a
+/// throw); outside such a run a graph ticks itself.
+class QueueDrivenGuard {
+public:
+    QueueDrivenGuard() = default;
+    QueueDrivenGuard(const QueueDrivenGuard&) = delete;
+    QueueDrivenGuard& operator=(const QueueDrivenGuard&) = delete;
+    ~QueueDrivenGuard() {
+        for (auto* c : on_) c->set_queue_driven(false);
+    }
+    void drive(BlockChain& c) {
+        for (auto* o : on_) if (o == &c) return;
+        c.set_queue_driven(true);
+        on_.push_back(&c);
+    }
+private:
+    std::vector<BlockChain*> on_;
 };
 
 

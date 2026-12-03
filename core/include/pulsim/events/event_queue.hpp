@@ -114,6 +114,11 @@ struct Rate {
     /// false: the half-open rule of fix-control-tick-semantics. A resumed
     /// run does not fire it again (its `k0` is past it).
     bool closed_end = false;
+    /// With `k0`: take it unconditionally (not only as the start
+    /// tolerance's neighbour), so instants before t0 still fire, one per
+    /// `take_due` call (a reused fixed-step control graph after a forward
+    /// gap catches up as it did when it ticked itself; design D11 4.).
+    bool catch_up = false;
 };
 
 /// What a tick handler is told (task 4.1): the instant the tick was
@@ -142,6 +147,14 @@ struct TickPlan {
     /// Optional, per rate: true registers it as a `Kind::Monitor` (empty =
     /// every rate is a ControlTick). Engines without landings ignore it.
     std::vector<bool> monitor;
+    /// Fixed engine: the sources from this id on (a control graph's rate
+    /// groups, which only mark themselves due) are taken BEFORE `before` at
+    /// an observer call; the graph runs its marked groups in one pass, in
+    /// `before` or the observer (design D11).
+    std::uint32_t marks_from = std::numeric_limits<std::uint32_t>::max();
+    /// Optional, per rate: its entry in the run's snapshot `tick_origin` /
+    /// `tick_next_k` (-1: none). Empty = entry j for source j.
+    std::vector<std::int32_t> slot;
 };
 
 class EventQueue {
@@ -222,7 +235,8 @@ public:
                     // the snapshot's index, when it is the tolerance gap's
                     // neighbour (anything else is a different split)
                     if (s.rate.k0 != std::numeric_limits<std::uint64_t>::max()
-                        && s.rate.k0 + 1 >= s.k && s.rate.k0 <= s.k + 1) {
+                        && (s.rate.catch_up
+                            || (s.rate.k0 + 1 >= s.k && s.rate.k0 <= s.k + 1))) {
                         s.k = s.rate.k0;
                     }
                 }

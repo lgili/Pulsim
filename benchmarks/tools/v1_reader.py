@@ -242,8 +242,11 @@ def _build(comps: List[dict], notes: List[str]):
             v = value(c.get("value", c.get("capacitance", c.get("inductance"))))
             ic = value(c.get("ic", 0.0))
             add = b.add_capacitor if t == "capacitor" else b.add_inductor
-            # an explicit 0 IC is the default; passing it makes dsed refuse
-            add(name, *nodes, v, ic) if ic != 0.0 else add(name, *nodes, v)
+            # an inductor's explicit 0 IC is the default (passing it made dsed refuse). A capacitor's
+            # stated 0 is passed: unstated, the start state leaves a node it fixes at 0 V (the PSFB's
+            # vin: its upper C_oss started at -400 V and the first step put the bridge at 600 V)
+            stated = ic != 0.0 or (t == "capacitor" and "ic" in c)
+            add(name, *nodes, v, ic) if stated else add(name, *nodes, v)
         elif t == "voltage_source":
             w = c["waveform"]
             kind = w.get("type")
@@ -324,7 +327,7 @@ def _build(comps: List[dict], notes: List[str]):
             b.add_resistor(f"{name}__R", nodes[0], mid, value(c["resistance"]))
             ic = value(c.get("ic", 0.0))
             args = (f"{name}__C", mid, nodes[1], value(c["capacitance"]))
-            b.add_capacitor(*args, ic) if ic != 0.0 else b.add_capacitor(*args)
+            b.add_capacitor(*args, ic) if "ic" in c else b.add_capacitor(*args)
         elif t == "saturable_inductor":
             raise Unmapped("saturable_inductor (v1 exponent law has no 2.0 equivalent)")
         elif t in CONTROL_TYPES:

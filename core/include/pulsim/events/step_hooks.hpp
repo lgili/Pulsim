@@ -90,7 +90,24 @@ struct StepRunView {
     /// the line's start / end (nullptr: the committed `i_prev`).
     const Real* cap_start = nullptr;
     const Real* cap_end = nullptr;
+    /// Likewise the stateful devices' currents (pwl::stateful_line_currents'
+    /// order), only for a sink that asked (`set_sink_stateful_lines`;
+    /// nullptr: the committed histories').
+    const Real* st_start = nullptr;
+    const Real* st_end = nullptr;
     bool line = false;
+    /// The stored row 0 when the engine solved it from the start vector
+    /// (pwl/consistent_row.hpp; nullptr: row 0 is the start vector). Set
+    /// by `start` for the readers of the run's first row (a recorder's
+    /// first sample, the live ring); the integration starts from x0.
+    const Vector* row0 = nullptr;
+    /// The mode `row0` is solved under when it is not the start's mask (a
+    /// diode re-decided for the row alone); nullptr: the start's mask.
+    const topology::SwitchStateMask* row0_mask = nullptr;
+    /// With `row0`: per history entry, a capacitor's current at the solved
+    /// row (the one that closes KCL there; the start companion's i_prev
+    /// otherwise). nullptr: the companion's i_prev.
+    const Real* row0_cap = nullptr;
 };
 
 class StepHooks {
@@ -208,6 +225,7 @@ public:
         }
         sink_ = f;
         sink_ctx_ = ctx;
+        sink_st_ = false;   // the new sink says (set_sink_stateful_lines)
         batch_fn_ = f != nullptr ? batch : nullptr;
         part_fn_ = f != nullptr ? part : nullptr;
     }
@@ -293,20 +311,27 @@ public:
                   Real t, const Vector& x_end, const topology::SwitchStateMask& mask_end) const {
         for (const auto& f : step_) f(t_prev, x_start, mask_start, t, x_end, mask_end);
     }
-    /// The sink takes lines (default); false: `takes_lines()` tells the
-    /// engine to hand it whole steps.
-    void set_sink_takes_lines(bool v) noexcept { sink_lines_ = v; }
-    [[nodiscard]] bool takes_lines() const noexcept { return sink_ != nullptr && sink_lines_; }
+    /// The sink takes lines.
+    [[nodiscard]] bool takes_lines() const noexcept { return sink_ != nullptr; }
+    /// The sink reads a stateful device's current (no value inside a step
+    /// from the histories alone): the engine computes them at the line
+    /// points (`StepRunView::st_*`) for it only.
+    void set_sink_stateful_lines(bool v) noexcept { sink_st_ = v; }
+    [[nodiscard]] bool wants_stateful_lines() const noexcept { return sink_ != nullptr && sink_st_; }
     void line(Real t0, const Vector& xs, const topology::SwitchStateMask& ms, Real t,
               const Vector& xe, const topology::SwitchStateMask& me, const Real* cap_start,
-              const Real* cap_end) {
+              const Real* cap_end, const Real* st_start = nullptr,
+              const Real* st_end = nullptr) {
         if (sink_ == nullptr) return;
         flush_steps();
         view_.cap_start = cap_start;
         view_.cap_end = cap_end;
+        view_.st_start = st_start;
+        view_.st_end = st_end;
         view_.line = true;
         sink_(sink_ctx_, t0, &xs, &ms, t, xe, me);
         view_.cap_start = view_.cap_end = nullptr;
+        view_.st_start = view_.st_end = nullptr;
         view_.line = false;
     }
     /// Hand the batched steps to the sink (no-op when none are held).
@@ -415,7 +440,7 @@ private:
     void* sink_ctx_ = nullptr;
     StepBatchFn batch_fn_ = nullptr;
     StepPartFn part_fn_ = nullptr;
-    bool sink_lines_ = true;
+    bool sink_st_ = false;
     static constexpr Size kBatchRows = 128;
     std::vector<Real> batch_;
     Size batch_cap_ = 0, batch_n_ = 0, batch_stride_ = 0;   // rows

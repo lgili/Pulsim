@@ -120,6 +120,78 @@ TEST_CASE("ChannelTable refuses a non-monotone table naming the point",
 }
 
 namespace {
+// A datasheet-style curve set: the lowest row (4 V) already conducts.
+ChannelTable datasheet_table() {
+    return ChannelTable({4, 5, 6, 8, 10}, {0, 0.5, 1, 2, 5, 10},
+                        {{0, 1, 1.5, 2, 2.2, 2.3}, {0, 4, 6, 8, 9, 9.5}, {0, 8, 14, 20, 24, 25},
+                         {0, 15, 28, 45, 60, 62}, {0, 20, 38, 65, 90, 95}});
+}
+}  // namespace
+
+TEST_CASE("ChannelTable is passive and non-decreasing in V_DS on the whole plane",
+          "[power_mosfet][channel_table]") {
+    // Before: below a conducting lowest row the table extrapolated linearly in
+    // V_GS (i = -9.9 A at V_GS = 0, V_DS = 400 V on the datasheet table: 3.96 kW
+    // generated; -3.1 MW at -1000 V), and between rows / past V_DS's range the
+    // slope went negative (-1.6e-3 S inside, -60 S in the third quadrant of the
+    // square-law table). Bound: round-off, 1e-12 of the local magnitude.
+    std::vector<ChannelTable> tabs{
+        datasheet_table(), square_law_table(),
+        ChannelTable({2, 3, 4}, {0, 1, 10}, {{0, 0, 0}, {0, 1, 2}, {0, 2, 4}}),   // one zero row
+        ChannelTable({3, 3.1, 7, 7.5}, {0, 0.1, 0.2, 30},                          // non-uniform, flat spans
+                     {{0, 0.5, 0.5, 0.5}, {0, 0.5, 0.6, 0.7}, {0, 10, 10, 10}, {0, 10, 20, 100}}),
+        ChannelTable({4, 6}, {0, 5}, {{0, 1}, {0, 3}})};                          // one cell
+    std::vector<Real> vds{0.0};
+    for (int k = 0; k <= 150; ++k) {
+        const Real m = std::pow(10.0, -9.0 + 12.0 * k / 150.0);   // 1 nV .. 1 kV, both signs
+        vds.push_back(m);
+        vds.push_back(-m);
+    }
+    for (const auto& t : tabs) {
+        int bad = 0;
+        for (int g = -400; g <= 400; ++g) {
+            const Real vgs = g < -200 ? 5.0 * g : 0.05 * g;   // -2 kV .. 20 V
+            for (const Real v : vds) {
+                const auto e = t.current(vgs, v);
+                const Real tol = 1e-12 * (std::abs(e.i) + 1.0);
+                bad += e.i * v < -tol * std::abs(v);
+                bad += e.di_dvds < -tol;
+                bad += v >= 0 && e.di_dvgs < -tol;
+            }
+        }
+        CHECK(bad == 0);
+    }
+    const auto t = datasheet_table();
+    CHECK(t.current(0.0, 400.0).i == 0.0);                  // was -9.9 A
+    CHECK(t.current(t.v_off(), 400.0).i == 0.0);            // off at and below V_off
+    CHECK(t.current(t.v_off() + 0.05, 400.0).i > 0.0);
+    // V_off from the square law through the two lowest rows at V_DS = 10 V
+    const Real s0 = std::sqrt(2.3), s1 = std::sqrt(9.5);
+    CHECK(std::abs(t.v_off() - (4.0 - s0 / (s1 - s0))) <= 1e-12);
+}
+
+TEST_CASE("ChannelTable gradient = central differences in and around a conducting-row table",
+          "[power_mosfet][channel_table]") {
+    const auto t = datasheet_table();
+    for (const Real vgs : {-1.0, 3.2, 3.9, 4.3, 5.5, 7.1, 9.7, 10.4, 14.0}) {
+        for (const Real vds : {-30.0, -3.3, -0.7, 0.3, 1.7, 3.0, 7.5, 12.0, 60.0}) {
+            const auto e = t.current(vgs, vds);
+            const Real h = 1e-6;
+            const Real fg = (t.current(vgs + h, vds).i - t.current(vgs - h, vds).i) / (2 * h);
+            const Real fd = (t.current(vgs, vds + h).i - t.current(vgs, vds - h).i) / (2 * h);
+            const Real sc = 1.0 + std::abs(e.di_dvgs) + std::abs(e.di_dvds);
+            CHECK(std::abs(e.di_dvgs - fg) <= 1e-6 * sc);
+            CHECK(std::abs(e.di_dvds - fd) <= 1e-6 * sc);
+        }
+    }
+    for (std::size_t i = 0; i < t.v_gs().size(); ++i) {
+        for (std::size_t j = 0; j < t.v_ds().size(); ++j) {
+            CHECK(t.current(t.v_gs()[i], t.v_ds()[j]).i == t.current_grid()[i][j]);
+        }
+    }
+}
+
+namespace {
 pmd::Core full_core(bool table) {
     pmd::Core c;
     c.ch = {1.43, 3.0, 0.01, 15.0};

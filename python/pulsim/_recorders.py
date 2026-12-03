@@ -626,18 +626,49 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True) -> dict:
         cols = [_reading(res, a) for a in atoms]
         left = np.column_stack(cols) if cols else np.zeros((t.size, 0))
         right = np.zeros((0, len(atoms)))
+    q = _quadrature_pass(res, atoms, t) if any(
+        r.windows or r.period for r in recs) else None
     out = {}
     for r in recs:
+        args = (list(r.probes), r.keep, int(r.every),
+                [(float(a), float(b)) for a, b in r.windows],
+                float(r.period or 0.0), float(r.offset), atoms, t)
+        times = [float(x) for x in np.asarray(r.times, dtype=float).reshape(-1)]
         d = _pulsim._record_pass(
-            list(r.probes), r.keep, int(r.every),
-            [(float(a), float(b)) for a, b in r.windows],
-            float(r.period or 0.0), float(r.offset), atoms, t,
-            np.ascontiguousarray(left), [int(k) for k in idx],
-            np.ascontiguousarray(right),
-            [float(x) for x in np.asarray(r.times, dtype=float).reshape(-1)],
-            _ring_of(r) if stream else None)
+            *args, np.ascontiguousarray(left), [int(k) for k in idx],
+            np.ascontiguousarray(right), times, _ring_of(r) if stream else None)
+        if q is not None:
+            # integral-type fields from the restart rule's quadrature starts
+            # (the in-loop Integrals feed); samples stay the states'
+            dq = _pulsim._record_pass(*args, *q, times, None)
+            for kind in ("windows", "periods"):
+                for f in ("integral", "avg", "rms"):
+                    d[kind][f] = dq[kind][f]
         out[r.name] = _checked(r, d, t[0], t[-1], "stored-arrays")
     return out
+
+
+def _quadrature_pass(res, atoms, t):
+    """``(left, event_rows, right)`` for a pass whose steps start from the
+    restart rule's quadrature starts where the result stores one
+    (``_result_views.quadrature_overlay``), else as the sample pass;
+    None when it stores none."""
+    import warnings
+    from ._result_views import quadrature_limits_view, with_right_limits
+    qv = quadrature_limits_view(res, t.size)
+    if qv is None:
+        return None
+    qi = qv.right_limit_index
+    wr = with_right_limits(qv)
+    pos = qv.right_limit_index + 1 + np.arange(qi.size)
+    keep = np.ones(t.size + qi.size, dtype=bool)
+    keep[pos] = False
+    with warnings.catch_warnings():   # not states: the sample pass checked those
+        warnings.simplefilter("ignore")
+        cols = [_reading(wr, a) for a in atoms]
+    full = np.column_stack(cols) if cols else np.zeros((keep.size, 0))
+    return (np.ascontiguousarray(full[keep]), [int(k) for k in qv.right_limit_index],
+            np.ascontiguousarray(full[pos]))
 
 
 def _checked(r: "Recorder", d: dict, t0, t1, feeding: str) -> "Recording":

@@ -298,3 +298,21 @@ def test_inductor_core_loss_bad_geometry_raises() -> None:
                                          "A_core": 1e-4,
                                          "V_core": 5e-6}},
         )
+
+
+def test_exact_engine_step_midpoint_gives_the_lines_exact_integral():
+    """The mid-step point of thermal._with_step_starts: the piecewise-linear power
+    then integrates, per step, what P_cond_avg integrates (the product of two lines;
+    V_f0·|i| + r_on·i² of a current line, |i| exact where it crosses zero)."""
+    from pulsim import _result_views as V
+    from pulsim import thermal as T
+    t = np.array([0.0, 1.0, 3.0])
+    v, i = np.array([1.0, 3.0, -2.0]), np.array([2.0, -1.0, 4.0])
+    pw = v * i
+    tt, pp = T._with_step_starts(t, pw, pw, T._step_mid(v, v) * T._step_mid(i, i))
+    assert np.trapezoid(pp, tt) == pytest.approx(V.pl_integral_product(t, v, i), rel=1e-12)
+    spec = {"V_f0": 0.7, "r_on": 0.05}
+    po = 0.7 * np.abs(i) + 0.05 * i * i
+    tt, pp = T._with_step_starts(t, po, po, T._offset_slope_mid(i, i, spec))
+    exact = 0.7 * V.pl_integral_abs(t, i) + 0.05 * V.pl_integral_product(t, i, i)
+    assert np.trapezoid(pp, tt) == pytest.approx(exact, rel=1e-12)

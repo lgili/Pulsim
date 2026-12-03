@@ -69,10 +69,10 @@ class ControlPlan:
     # The static-state C libraries this run holds (G27; released with
     # the plan).
     static_hold: Any = None
-    _ticks0: dict = field(default_factory=dict)
-    # control_tick='state' on the fixed engine: the graphs' rate groups are
-    # kernel queue sources (chain, group) after the Python ones, and the
-    # (origin, next k) of each on the graph's own grid.
+    # The fixed engine (design D11 of add-unified-event-queue): every graph's
+    # rate groups are kernel queue sources (chain, group) after the Python
+    # ones, each on the graph's own grid (one lone user chain under 'label'
+    # excepted: the chain entry point, which ticks itself).
     control_tick: str = "label"
     _queue_groups: List[Tuple[Any, int]] = field(default_factory=list)
 
@@ -110,41 +110,41 @@ class ControlPlan:
         graphs = list(self.loop_graphs)
         if self.c_graph is not None:
             graphs.append(self.c_graph)
-        self._ticks0 = {}
         for obs in graphs + list(self.every_step):
             cxx = getattr(obs, "_cxx_chain", None)
             if cxx is not None and _helper(obs):
                 cxx.set_solver_dt(float(dt))
                 cxx.set_horizon(float(t_end))
-                # a reused helper graph keeps counting: report this run's
-                self._ticks0[id(cxx)] = int(sum(cxx.tick_counts()[1:]))
         self._kernel_ticks = [(f, p) for (f, p), g
                               in zip(self.ticks, self.tick_graph) if g is None]
         _check_fixed_periods([p for _f, p in self._kernel_ticks], float(dt))
         post = list(self.every_step) \
             + ([self.c_graph] if self.c_graph is not None else [])
+        state = self.control_tick == "state"
+        parts = list(self.loop_graphs) + post
         self._queue_groups = []
-        queue = self.control_tick == "state"
+        if not state and not self._kernel_ticks and len(parts) == 1 \
+                and getattr(parts[0], "_cxx_chain", None) is not None \
+                and not parts[0]._cxx_chain.label_time:
+            self.tick_before = None
+            return parts[0]          # one user chain: the chain fast path
+        # Every graph's rate groups are kernel queue sources (design D11):
+        # the queue decides each tick, the group's source only marks it, and
+        # the graph runs its marked groups in one pass where it ran before
+        # (tick_before or the observer); the kernel run owns the flag.
         for obs in self.graphs:
             cxx = obs._cxx_chain
-            cxx.set_queue_driven(queue)
-            if queue:
-                groups = range(1, len(cxx.tick_counts()))
-                _check_graph_periods(cxx, groups, float(dt))
-                self._queue_groups += [(cxx, gi) for gi in groups]
-        if self._queue_groups:
+            groups = range(1, len(cxx.tick_counts()))
+            _check_graph_periods(cxx, groups, float(dt))
+            self._queue_groups += [(cxx, gi) for gi in groups]
+        if state and self._queue_groups:
             # the graphs run after the queue's ticks, in one pass each
-            post = list(self.loop_graphs) + post
             self.tick_before = None
-            return self._compose(post)
+            return self._compose(parts)
         if self._kernel_ticks:
             self.tick_before = self._compose(list(self.loop_graphs))
             return self._compose(post)
         self.tick_before = None
-        parts = list(self.loop_graphs) + post
-        if len(parts) == 1 and getattr(parts[0], "_cxx_chain", None) is not None \
-                and not parts[0]._cxx_chain.label_time:
-            return parts[0]          # one user chain: the chain fast path
         return self._compose(parts)
 
     def _compose(self, parts):
@@ -172,11 +172,15 @@ class ControlPlan:
     def fixed_tick_kwargs(self, dt: float = 0.0, t_start: float = 0.0,
                           resume_from=None) -> dict:
         """run_transient's tick sources: empty without Python ticks or
-        queue-driven graphs. A resume keeps the Python sources' grids (the
-        snapshot's origins); a graph group ticks on the graph's own grid,
-        one step late: the pwl observer call labelled t_n carries
-        x(t_{n-1}), so the group's tick at tau is taken at the call whose
-        t_{n-1} >= tau (state time)."""
+        graph rate groups. A resume keeps the Python sources' grids (the
+        snapshot's origins); a graph group ticks on the graph's own grid.
+        A label-time group (closed-loop helpers, C blocks under 'label') is
+        taken at the first call whose label t_n >= tau, as a Python source;
+        any other group one step late: the pwl observer call labelled t_n
+        carries x(t_{n-1}), so the group's tick at tau is taken at the call
+        whose t_{n-1} >= tau (state time). The graph groups only mark
+        themselves; they are taken before `tick_before` (tick_marks_from),
+        which may hold the graphs."""
         if not self._kernel_ticks and not self._queue_groups:
             return {}
         n_py = len(self._kernel_ticks)
@@ -184,7 +188,11 @@ class ControlPlan:
               "tick_fns": [f for f, _p in self._kernel_ticks]}
         if self.tick_before is not None:
             kw["tick_before"] = self.tick_before
-        n = n_py + len(self._queue_groups)
+        state = self.control_tick == "state"
+        # the snapshot carries the Python sources, and the groups of a
+        # 'state' run, in the plan's canonical order (for_variable_step's)
+        slots = self._snapshot_slots(n_py) if self._queue_groups else None
+        n = n_py + (len(self._queue_groups) if state else 0)
         from . import _resume_tick_next_k, _resume_tick_origins
         origins = _resume_tick_origins(resume_from, n)
         ks = _resume_tick_next_k(resume_from, len(origins))
@@ -193,44 +201,89 @@ class ControlPlan:
                 kw["tick_origins"], kw["tick_next_ks"] = origins, ks
             return kw
         nan, unknown = float("nan"), 2 ** 64 - 1
-        kw["tick_origins"] = origins[:n_py] if origins else [nan] * n_py
-        kw["tick_next_ks"] = ks[:n_py] if ks else [unknown] * n_py
-        # A group's instant tau is queued at tau + dt, so the last one the
-        # run can serve (tau = t_end - dt, at the call labelled t_end) sits
-        # AT t_end: the queue's run end is closed for them (release finding
-        # F-4-7: the half-open end dropped it, n steps -> n - 1 fires).
-        kw["tick_closed_ends"] = [False] * n_py + [True] * len(self._queue_groups)
+        kw["tick_origins"] = [origins[slots[j]] for j in range(n_py)] \
+            if origins else [nan] * n_py
+        kw["tick_next_ks"] = [ks[slots[j]] for j in range(n_py)] \
+            if ks else [unknown] * n_py
+        # A state-time group's instant tau is queued at tau + dt, so the
+        # last one the run can serve (tau = t_end - dt, at the call labelled
+        # t_end) sits AT t_end: the queue's run end is closed for them
+        # (release finding F-4-7: the half-open end dropped it, n steps ->
+        # n - 1 fires). A label-time group keeps the half-open end.
+        kw["tick_closed_ends"] = [False] * n_py + [
+            not cxx.label_time for cxx, _gi in self._queue_groups]
+        kw["tick_marks_from"] = n_py
+        kw["tick_catch_ups"] = [False] * n_py
+        kw["tick_slots"] = slots
         for cxx, gi in self._queue_groups:
             # the graph continues its grid unless time goes back (it then
-            # rearms at t_start: rearm_if_restarted)
+            # rearms at t_start: rearm_if_restarted); a continued grid
+            # catches up its overdue instants one per call under 'label', as
+            # the graph did when it ticked itself (design D11 4.); a 'state'
+            # group was a queue source before, which drops them
             cont = bool(cxx.n_calls) and float(t_start) >= float(cxx.last_call_t)
             t0 = float(cxx.grid_t0) if cont else float(t_start)
+            lag = 0.0 if cxx.label_time else float(dt)
+            tick = cxx.make_queue_tick(gi)
+            tick._graph_group = (cxx, gi)
             kw["tick_periods"].append(float(cxx.group_period(gi)))
-            kw["tick_fns"].append(cxx.make_queue_tick(gi))
-            kw["tick_origins"].append(t0 + float(cxx.group_offset(gi)) + float(dt))
+            kw["tick_fns"].append(tick)
+            kw["tick_origins"].append(t0 + float(cxx.group_offset(gi)) + lag)
             kw["tick_next_ks"].append(int(cxx.group_next_k(gi)) if cont else 0)
+            kw["tick_catch_ups"].append(cont and not state)
         return kw
 
+    def _snapshot_slots(self, n_py: int) -> list:
+        """Per kernel source (the Python ones, then the graph groups): its
+        snapshot entry, -1 for none. 'label': the Python sources only, in
+        their order. 'state': every source, in the order the variable-step
+        engine registers them (the plan's ticks with each closed-loop graph
+        at its place, the user graph's groups, the C graph's), so a pwl ->
+        trbdf2 resume reads each entry as its own source (design D11 5.)."""
+        if self.control_tick != "state":
+            return list(range(n_py)) + [-1] * len(self._queue_groups)
+        keys, j = [], 0
+        for _ft, g in zip(self.ticks, self.tick_graph):
+            if g is None:
+                keys.append(("py", j))
+                j += 1
+            else:
+                keys.append((id(g._cxx_chain), 1))
+        for obs in (self.rate_observer, self.c_graph):
+            cxx = getattr(obs, "_cxx_chain", None)
+            if cxx is not None:
+                keys += [(id(cxx), gi) for gi in range(1, len(cxx.tick_counts()))]
+        mine = [("py", j) for j in range(n_py)] \
+            + [(id(cxx), gi) for cxx, gi in self._queue_groups]
+        have = set(mine)
+        order = [k for k in dict.fromkeys(keys) if k in have]
+        order += [k for k in mine if k not in set(order)]
+        pos = {k: i for i, k in enumerate(order)}
+        return [pos[k] for k in mine]
+
     def fixed_tick_counts(self, res):
-        """Per tick source in registration order (graphs read their own
-        counters, the Python sources the kernel's) and the largest
+        """Per tick source in registration order, counted by the kernel's
+        queue (a graph: the sum over its rate groups), and the largest
         lateness, after a fixed-step run."""
-        counts, jitter, j = [], 0.0, 0
+        counts, jitter = [], 0.0
         kcounts = list(getattr(res, "kernel_tick_counts", ()))
+        n_py = len(self._kernel_ticks)
+        per_graph: dict = {}
+        for i, (cxx, _gi) in enumerate(self._queue_groups):
+            per_graph[id(cxx)] = per_graph.get(id(cxx), 0) + int(kcounts[n_py + i])
+        j = 0
         for g in self.tick_graph:
             if g is None:
                 counts.append(int(kcounts[j]))
                 j += 1
             else:
                 cxx = g._cxx_chain
-                counts.append(int(sum(cxx.tick_counts()[1:]))
-                              - self._ticks0.get(id(cxx), 0))
+                counts.append(per_graph.get(id(cxx), 0))
                 jitter = max(jitter, float(cxx.tick_jitter_max))
         for obs in self.every_step:      # a helper graph passed as step_observer
             cxx = getattr(obs, "_cxx_chain", None)
             if cxx is not None and _helper(obs):
-                counts.append(int(sum(cxx.tick_counts()[1:]))
-                              - self._ticks0.get(id(cxx), 0))
+                counts.append(per_graph.get(id(cxx), 0))
                 jitter = max(jitter, float(cxx.tick_jitter_max))
         if self._kernel_ticks:
             jitter = max(jitter, float(res.kernel_tick_jitter_max))
@@ -268,6 +321,66 @@ class ControlPlan:
             b_extra_fn=self.b_extra_fn,
             graphs=self.graphs,
             static_hold=self.static_hold)
+
+    def _variable_step_groups(self) -> list:
+        """Per tick source of the variable-step engine (the plan's ticks,
+        then, before for_variable_step, the user graph's and the C graph's
+        rate ticks): its graph rate group (chain, group), None for a Python
+        source. A graph's tick callback is shared by its groups, which
+        follow in group order (as _snapshot_slots reads them)."""
+        owner = {}
+        for obs in (*self.graphs, self.rate_observer, self.c_graph):
+            for f, _p in getattr(obs, "_rate_ticks", None) or ():
+                owner[id(f)] = obs._cxx_chain
+        seen: dict = {}
+        out = []
+        for f, _p in (*self.ticks, *self.rate_ticks,
+                      *(getattr(self.c_graph, "_rate_ticks", None) or ())):
+            cxx = owner.get(id(f))
+            if cxx is not None:
+                seen[id(cxx)] = seen.get(id(cxx), 0) + 1
+            out.append(None if cxx is None else (cxx, seen[id(cxx)]))
+        return out
+
+    def restore_resume(self, sim, resume_from) -> None:
+        """sim.restore(resume_from, False) for a variable-step run: the
+        kernel object re-derives the tick grid from the snapshot's
+        tick_origin, so it reads them as resume_tick_origins does (the
+        caller's snapshot is left as it was)."""
+        old = list(resume_from.tick_origin)
+        origins = self.resume_tick_origins(resume_from)
+        if not origins or origins == old:
+            sim.restore(resume_from, False)
+            return
+        resume_from.tick_origin = origins
+        try:
+            sim.restore(resume_from, False)
+        finally:
+            resume_from.tick_origin = old
+
+    def resume_tick_origins(self, resume_from, n: Optional[int] = None) -> list:
+        """A variable-step resume's tick origins (_resume_tick_origins over
+        the n = len(ticks) sources). A fixed-step snapshot (grid_dt > 0)
+        holds each control-graph group's QUEUE origin there, t0 + offset +
+        dt under 'state' (the call labelled tau + dt serves tau), where the
+        variable-step engines read the grid's t0 and add the offset: read
+        the group's t0 as the fixed engine does, from the graph (its own
+        grid_t0), or undo the shift when the graph never ran."""
+        if resume_from is None:
+            return []
+        from . import _resume_tick_origins
+        origins = _resume_tick_origins(
+            resume_from, len(self.ticks) if n is None else n)
+        dt = float(getattr(resume_from, "grid_dt", 0.0)) if origins else 0.0
+        if not dt > 0.0:   # a variable-step snapshot (NaN), or none
+            return origins
+        groups = self._variable_step_groups()
+        for j, grp in enumerate(groups if len(groups) == len(origins) else ()):
+            if grp is not None:
+                cxx, gi = grp
+                origins[j] = float(cxx.grid_t0) if cxx.n_calls else \
+                    origins[j] - dt - float(cxx.group_offset(gi))
+        return origins
 
 
 def compose_control(builder, closed_loops, step_observer, controller_period,

@@ -343,6 +343,11 @@ class SimulationResult:
         Complete state at the end of the run. Pass it to simulate(resume_from=...) to continue EXACTLY where this left off.
         """
     @property
+    def gate_edge_right_limits(self) -> int:
+        """
+        trbdf2: how many of the right limits a gate edge stored (the others are diode landings'). -1: not known (another engine, or right_limit_index was set from Python).
+        """
+    @property
     def gate_states(self) -> typing.Any:
         """
         Per-sample record of the COMMANDED gate bit each gated PWL device (IGBT, GTO, thyristor, TRIAC) was decided under, in the layout of switch_states (column j = builder.switch_index_of(name); False for every other column). switch_states holds the stamped conduction state. None in a circuit without a gated device.
@@ -454,6 +459,11 @@ class SimulationResult:
     def newton_roundoff_row(self) -> int:
         ...
     @property
+    def quadrature_starts(self) -> typing.Any:
+        """
+        The restart rule's integration starts (what an in-loop recorder's integrals take, not state values): dict of arrays, per line start the sample its step follows ('after'), its time (the sample's, an inner event's, or a held-pieces time: 'held', the line before it held at its start), its row and mask. None: no event-limit record (the fixed engine without the restart rule); empty: no restart step.
+        """
+    @property
     def reinit_records(self) -> list[ReinitRecord]:
         """
         Impulsive re-initialisations of dependent modes (add-branch-form-ideal-switch D4).
@@ -491,6 +501,11 @@ class SimulationResult:
     def sensitivity_trace(self) -> typing.Any:
         """
         Forward parameter sensitivities of a pwl / trbdf2 run (add-parameter-sensitivities group 5): a dict with 'params', 'times' (the start and every accepted step), 'states' (sample, param, state) and the counters 'n_sens_solves', 'n_sens_iterations' (of accepted steps), 'n_sens_discarded' (back-substitutions of rejected attempts); None without sensitivities.
+        """
+    @property
+    def start_row_newton_failed(self) -> bool:
+        """
+        pwl / trbdf2: row 0 is the start vector as given because the Newton solve of the static device laws at t_start (the differential states held) did not converge. False when it converged or was not needed.
         """
     @property
     def states(self) -> typing.Any:
@@ -1550,7 +1565,7 @@ class FluxMapDQ:
         ...
 class ChannelTable:
     """
-    Tabulated MOSFET channel I_D(V_GS, V_DS) for add_power_mosfet(channel=): a rectilinear grid, V_DS from 0, I_D(V_GS, 0) = 0, non-decreasing in both arguments (refused by name otherwise, pulsim.NetlistError); bicubic Hermite with monotone per-axis tangents (C1); third quadrant by terminal swap i(V_GS, V_DS < 0) = -I(V_GS - V_DS, -V_DS).
+    Tabulated MOSFET channel I_D(V_GS, V_DS) for add_power_mosfet(channel=): a rectilinear grid, V_DS from 0, I_D(V_GS, 0) = 0, non-decreasing in both arguments (refused by name otherwise, pulsim.NetlistError). Interpolation: C1, exact at the nodes, non-decreasing in V_GS and V_DS everywhere (so i * V_DS >= 0); below the lowest row the current falls to 0 at v_off, above the top row it saturates; third quadrant by terminal swap i(V_GS, V_DS < 0) = -I(V_GS - V_DS, -V_DS).
     """
     def __init__(self, v_gs: collections.abc.Sequence[float], v_ds: collections.abc.Sequence[float], I: collections.abc.Sequence[collections.abc.Sequence[float]]) -> None:
         """
@@ -1569,6 +1584,11 @@ class ChannelTable:
     @property
     def v_gs(self) -> list[float]:
         ...
+    @property
+    def v_off(self) -> float:
+        """
+        V_GS at and below which the channel is off [V]: the square law through the two lowest rows at the last V_DS point (not below 0 V for a lowest row above 0 V); the lowest row itself when it is all zero.
+        """
 class ChargeTable:
     """
     Monotone charge law Q(v) for a nonlinear capacitor: knots (v, Q, C), cubic Hermite with C as exact tangents, so C(v) is the exact derivative of Q(v). Not odd; linear tails at the end-knot slopes; one knot must sit at v = 0 with Q = 0. Fritsch-Carlson monotonicity is checked and a violating tangent clamped.
@@ -1765,7 +1785,7 @@ class CircuitBuilder:
         """
     def add_igbt_level1(self, name: str, collector: str, emitter: str, gate: str, V_CE_sat: float = 1.5, R_CE_sat: float = 0.05, V_T: float = 5.0, kappa: float = 10.0, v_knee: float = 0.01, with_fwd: bool = False, tau_tail: float = 0.0, k_tail: float = 0.0, V_F: float = 0.7, *, form: str = 'conductance') -> CircuitBuilder:
         """
-        Add a 3-terminal IGBT Level 1 (linear-conduction model with cutoff sigmoid). Collector-emitter is a Nonlinear branch; gate is an ideal voltage reference (no gate current). On-state I_C = (V_CE-V_CE_sat) / R_CE_sat, clamped to I_C >= 0 with a knee of width `v_knee` — an IGBT is a minority-carrier device and cannot conduct in reverse. Pass `with_fwd=True` for the co-packaged anti-parallel freewheeling diode, which an inductive load needs: without it there is no path for the freewheeling current and the solve fails. `V_F` is that diode's CONDUCTION DROP (v = V_F + i/1e3 S while on; it turns on at V_F). The transient engines stamp the device per Newton iteration. `tau_tail`/`k_tail` add the TURN-OFF TAIL: when the gate falls below threshold the MOS channel cuts off in nanoseconds, but the carriers stored in the n- drift region can only recombine, and that tail is 40-70% of an IGBT's turn-off energy. `k_tail` is the fraction of on-state current still flowing just after cutoff and `tau_tail` its decay constant (0.1-10 us) — both read straight off a datasheet turn-off waveform, and they must be given together. They default to OFF, unlike the MOSFET's body diode, because NPT/PT/trench/field-stop parts differ by orders of magnitude, so any default would put a fabricated number in your loss report. The DC curve is unchanged either way.
+        Add a 3-terminal IGBT Level 1 (linear-conduction model with cutoff sigmoid). Collector-emitter is a Nonlinear branch; gate is an ideal voltage reference (no gate current). On-state I_C = (V_CE-V_CE_sat) / R_CE_sat, blocking below V_CE_sat with a knee of width `v_knee` — an IGBT is a minority-carrier device and cannot conduct in reverse (only a passive leakage that follows V_CE, at most v_knee^2/(4 V_CE_sat R_CE_sat) for V_CE_sat > 0: 3.3e-4 A at the defaults). Pass `with_fwd=True` for the co-packaged anti-parallel freewheeling diode, which an inductive load needs: without it there is no path for the freewheeling current and the solve fails. `V_F` is that diode's CONDUCTION DROP (v = V_F + i/1e3 S while on; it turns on at V_F). The transient engines stamp the device per Newton iteration. `tau_tail`/`k_tail` add the TURN-OFF TAIL: when the gate falls below threshold the MOS channel cuts off in nanoseconds, but the carriers stored in the n- drift region can only recombine, and that tail is 40-70% of an IGBT's turn-off energy. `k_tail` is the fraction of on-state current still flowing just after cutoff and `tau_tail` its decay constant (0.1-10 us) — both read straight off a datasheet turn-off waveform, and they must be given together. They default to OFF, unlike the MOSFET's body diode, because NPT/PT/trench/field-stop parts differ by orders of magnitude, so any default would put a fabricated number in your loss report. The DC curve is unchanged either way.
         """
     def add_induction_machine_mna(self, name: str, phase_a: str, phase_b: str, phase_c: str, neutral: str, omega_node: str, R_s: float, L_ls: float, R_r: float, L_lr: float, L_m: float, pole_pairs: float, J: float, B: float = 0.0, T_load: float = 0.0, omega0: float = 0.0) -> CircuitBuilder:
         """
@@ -2051,9 +2071,10 @@ class CircuitBuilder:
         """
         Synthesise the flat initial-state vector from recorded
         ICs. Returns a numpy array of size num_nodes +
-        num_state_branches with each IC slot populated and zero
-        elsewhere. Consumed by `pulsim.simulate` when
-        `initial_state=None`.
+        num_state_branches with each IC slot populated (when a
+        declared value is nonzero, the nodes DC voltage sources
+        hold placed with them) and zero elsewhere. Consumed by
+        `pulsim.simulate` when `initial_state=None`.
         """
     def magnetic_element(self, name: str) -> dict[typing.Any, typing.Any]:
         """
@@ -2140,9 +2161,9 @@ class CircuitBuilder:
     def set_initial(self, name: str, value: float) -> None:
         """
         Record or override an initial condition for a named
-        capacitor (volts) or inductor (amps). Raises
+        capacitor (volts), inductor or voltage source (amps). Raises
         out_of_range if the name doesn't match a registered
-        branch.
+        branch, ValueError for any other kind of device.
         """
     def set_param(self, name: str, value: float) -> None:
         """
@@ -4552,9 +4573,13 @@ class Simulation:
         """
         controls_composed=True: the caller drives the circuit's C blocks / graph-driven sources through the attachments (as pulsim.simulate() does); otherwise they are refused.
         """
-    def add_tick(self, period: float, fn: typing.Any, offset: float = 0.0, monitor: bool = False) -> None:
+    def add_graph_tick(self, graph: CxxBlockChain, group: int, period: float, origin: float, k0: int, closed_end: bool, catch_up: bool, slot: int = -1) -> None:
         """
-        A tick at t_start + offset + k*period. monitor=True: a Kind::Monitor (trbdf2 neither lands on it nor re-samples the gate after it; pwl ticks it on its grid as any tick).
+        pwl: control graph `graph`'s rate group `group` as a source of the run's event queue, on the graph's grid origin + k*period (origin NaN = the run's t0) from index k0 (2**64-1 = from t0); closed_end: an instant at t_end fires too; catch_up: k0 is taken even when its instants are before t0 (one per step). The tick marks the group; the graph's observer runs the marked groups in one pass, before the add_tick sources at a shared instant. slot: its snapshot entry (-1: none). The graph is queue-driven during each run call only.
+        """
+    def add_tick(self, period: float, fn: typing.Any, offset: float = 0.0, monitor: bool = False, slot: int = -1) -> None:
+        """
+        A tick at t_start + offset + k*period. monitor=True: a Kind::Monitor (trbdf2 neither lands on it nor re-samples the gate after it; pwl ticks it on its grid as any tick). slot (pwl): its entry in the snapshot's tick_origin / tick_next_k (-1: its registration index).
         """
     def clear_loop_feed(self) -> None:
         ...
@@ -4958,7 +4983,7 @@ def run_ped_native_builder(adapter: _NativeCircuitBuilderAdapter, switch_fn: typ
     """
     Bridge.11 — native PEDSimulator (DOPRI5) over a NativeCircuitBuilderAdapter. RHS / b_vector / A_matrix all execute in C++ without GIL roundtrips; the only Python callback is `switch_fn` at gate edges (rare). v2.0 Phase 3: PWL diodes are commutated by auto-derived event predicates on the reconstructed branch voltage, and every event projects the state onto the new mode's slow manifold (consistent reinitialization; pass enable_event_projection=False for the raw pre-projection behaviour).
     """
-def run_transient(cache: PwlStateSpaceCache, graph: Graph, pool: DevicePool, opts: SimulationOptions, switch_fn: typing.Any, b_extra_fn: typing.Any = None, start_from_dc_op: bool = False, enable_nonlinear_refresh: bool | None = None, step_observer: typing.Any = None, initial_state: typing.Any = None, should_continue: collections.abc.Callable[[], bool] | None = None, live_ring: LiveRingHandle | None = None, resume_from: typing.Any = None, tick_periods: collections.abc.Sequence[float] = [], tick_fns: collections.abc.Sequence[typing.Any] = [], tick_before: typing.Any = None, tick_origin: float = ..., tick_origins: collections.abc.Sequence[float] = [], tick_next_ks: collections.abc.Sequence[int] = [], tick_closed_ends: collections.abc.Sequence[bool] = []) -> SimulationResult:
+def run_transient(cache: PwlStateSpaceCache, graph: Graph, pool: DevicePool, opts: SimulationOptions, switch_fn: typing.Any, b_extra_fn: typing.Any = None, start_from_dc_op: bool = False, enable_nonlinear_refresh: bool | None = None, step_observer: typing.Any = None, initial_state: typing.Any = None, should_continue: collections.abc.Callable[[], bool] | None = None, live_ring: LiveRingHandle | None = None, resume_from: typing.Any = None, tick_periods: collections.abc.Sequence[float] = [], tick_fns: collections.abc.Sequence[typing.Any] = [], tick_before: typing.Any = None, tick_origin: float = ..., tick_origins: collections.abc.Sequence[float] = [], tick_next_ks: collections.abc.Sequence[int] = [], tick_closed_ends: collections.abc.Sequence[bool] = [], tick_marks_from: int = -1, tick_catch_ups: collections.abc.Sequence[bool] = [], tick_slots: collections.abc.Sequence[int] = []) -> SimulationResult:
     """
     Run a fixed-dt transient simulation. switch_fn(t) → SwitchStateMask; b_extra_fn(t) → Vector adds to b_constant at each step. `step_observer(t, x)` (optional) is a void callback fired at the start of every step BEFORE switch_fn/b_extra_fn evaluate — use it to update Python-side controller state (PI, comparator, etc.) so the next switch_fn call reads the new duty. A `b_extra_fn` may declare its jump instants with a `next_jump_after(t)` attribute (first jump strictly after t, inf when none): with discontinuity_restart they restart the step and are read at their left limit; an undeclared jump is not restarted. `enable_nonlinear_refresh`: None (default) lets the kernel stamp the Newton devices (smooth / Shockley diode, MOSFET, IGBT) when the circuit has any; True is the same (deprecated); False with such devices raises UnsupportedError.
     """

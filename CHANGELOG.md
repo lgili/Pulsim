@@ -6,6 +6,945 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Performance (no result moves): part of the TR-BDF2 per-step cost drift recovered
+
+The variable-step engine had grown more expensive per step since `9ca6e8f5` while its results stayed
+identical. Its step loop is inlined into one large function, so code added to that function's run setup
+also changed the code generated for the loop. Two changes, both with the same operations in the same order:
+the row-0 setup (solve, record, hooks start, loss-tracker begin) now runs in one out-of-line call over a
+single object, and the Newton stall flag of the step-size clamp is cleared on its own branch instead of on
+every step. Instructions per accepted step (LTO packages, medians of 9 interleaved rounds; control = a byte
+copy of the `33b688ae` package):
+
+| case | `9ca6e8f5` | `33b688ae` | control (copy of `33b688ae`) | this change | this change − control |
+|---|---|---|---|---|---|
+| `buck_trbdf2` | 11001.5 | 11064.8 | −2.2 | 11051.0 (−13.8) | −11.6 |
+| `bridge_trbdf2` | 12808.6 | 12905.8 | −13.1 | 12881.2 (−24.6) | −11.5 |
+| `buck_pwl` | 3028.4 | 3037.1 | −0.6 | −0.3 | +0.3 |
+| `vsi_pwl` | 4617.0 | 4624.4 | 0.0 | 0.0 | 0.0 |
+| `hbt_restart` | 7823.1 | 7867.1 | −1.6 | +0.1 | +1.7 |
+| `fwd_restart` | 6469.0 | 6495.1 | −0.5 | −1.1 | −0.6 |
+
+The bridge reading is noisy (an earlier 7-round run read −22 against its control); the gain is about −12 per
+step on the buck and −12 to −22 on the bridge, mostly from the row-0 change (the clamp change measured −4.6 on the buck, noise on the bridge).
+
+What remains above `9ca6e8f5` on the two TR-BDF2 cases (about +50 and +70 per step) is not recovered: the
+Newton stall flag (+13 / +10 when it landed), the first solved start row (+21 / +43, the bridge's part mostly
+one-time work per run), the start row's extension (+21..26 / +29..44, of which a one-time share is within the
+noise on the buck) and the diode right limits (+16 / +21: a state stored at every diode event, new work, offset
+by the allocation-free probe refinement −15 / −23). Apart from the stored right limits this is register
+allocation in the engine function that holds the inlined step loop; moving the step loop itself out of line
+measured +57 / +72 and was dropped. pwl 388/388 and trbdf2 380/380 cells and the 36 bit-identity arrays (default and
+`shadow`) are identical to `33b688ae`.
+
+### Changed (TR-BDF2: every diode event stores a right limit; stored rows, steps and solves unchanged)
+
+`engine='trbdf2'` now stores a right limit (`result.right_limit_index` / `right_limit_states` /
+`right_limit_switch_states`) at every diode landing. It holds the post-event state the commutation cascade
+already settled and the mask it was solved under. This is the same kind of record that the engine already
+stored at a gate edge that restarts a stateful device. A diode landing makes no new solve: the stored state
+is the cascade's last probe, kept rather than discarded. Several events at one instant keep one right limit,
+the last. The exception is when a post-event row was already stored at that instant; then the first event's
+right limit is kept. That case did not occur in the 141 benchmark units.
+
+What changes: reading the rows through `pulsim.with_event_limits(res)` (or `res.at(probe, t_e)`) now shows
+each diode event at its located time, where `res.switch_states` alone showed it one accepted step later.
+The table below gives the event-time offset against `engine='dsed'`, every switch column's instants matched
+to the nearest, at default options.
+
+| circuit | before (rows only) | after (with right limits) |
+|---|---|---|
+| `full_bridge_dc` (worst) | 1.4e-7 s | 6.5e-11 s |
+| `diode_bridge_rectifier` (median) | 1.5e-6 s | 4.5e-10 s |
+| `three_phase_diode_rectifier` (median) | 2.5e-6 s | 1.3e-10 s |
+| `diode_clamp_overvoltage` (worst) | 4e-6 s | 8.7e-18 s |
+| `chopper_with_rc_snubber` (worst) | 5.6e-8 s | 8.6e-13 s |
+| `half_wave_rectifier_sine` (median) | 5.9e-7 s | 2.1e-9 s |
+| `diode_half_wave_rl_load` (median) | 7.7e-7 s | 1.3e-9 s |
+| `voltage_doubler` (median) | 9.2e-8 s | 1.7e-9 s |
+| `back_to_back_diodes_sine` (median) | 6e-9 s | 8.7e-18 s |
+| `ll06_buck_vcswitch` (worst) | 1.1e-9 s | 2.6e-11 s |
+
+What does not change, checked on 141 benchmark units at default options (the 2 that abort still abort):
+
+- `res.times`, `res.states` and `res.switch_states` are bit-identical (hashes);
+- step, reject and solve counts are unchanged, as are the right limits already stored at gate edges;
+- `device_loss_summary` (`P_avg`, `i_rms`, `i_peak`), the thermal summaries and the diode-state checks are
+  identical on the 31 diode benchmarks. These readers keep starting the step after a TR-BDF2 diode event from
+  its stored row (`_result_views.step_start_limits`). Started from the right limit, `diode_bridge_rectifier`
+  D1 `P_avg` moved from 2.2e-5 to 7.6e-5 relative to the exact engine at its defaults. Gate-edge right limits
+  are still used as step starts. A test checks the filter. New `result.gate_edge_right_limits` gives the number
+  of right limits a gate edge stored (-1 when unknown). When it is 0, those readers skip the right-limit arrays,
+  so a run whose right limits all come from diode events costs what it did before.
+
+Readers that now see the diode-event right limits, as they already saw gate-edge ones:
+
+- `res.at`, `res.avg` / `rms` / `integral` / `minmax`, `steady_state_stats` and `pulsim.with_event_limits`;
+- the harness (`benchmark_runner`, `differential_runner`, `exact_scoreboard`);
+- the peaks of `device_loss_summary` (`i_peak` / `t_i_peak` of a resistor, diode or switch, and the design
+  evaluator's `i_peak.<device>` read from them), and only the peaks: a peak is an attained value, and before
+  this the summary's peak and `res.minmax` of the same result disagreed. Every other field, the thermal
+  summaries and the diode-state checks stay on the rows and are bit-identical on the 31 diode benchmarks under
+  `trbdf2`, `pwl` with and without the split, and `dsed`. No peak moved on those 31 (no diode-event right
+  limit exceeds a row there). The peaks moved on these circuits, against `engine='dsed'`:
+
+  | circuit | device | before | after | exact engine |
+  |---|---|---|---|---|
+  | 325 V bridge, V_th = 0.7, 1 mΩ, 470 µF ‖ 1 kΩ | `BR__D2`, `BR__D4` | 462.2837 A | 466.6565 A | 466.6642 A |
+  | 325 V three-phase bridge, V_th = 0.7, 1 MΩ tie | `Dta`, `Dba`, `Dtb`, `Dbc`, `Ra` | 169.44 A | 175.007 A | 175.000 A |
+  | 100 V half-wave, 50 mΩ, 220 µF ‖ 200 Ω | `D1`, `Rs` | 13.72558568 A | 13.72558591 A | 13.7254902 A |
+
+  On the half-wave rectifier, the right limit is not the better peak. It is 1.7e-8 relative farther from the exact
+  engine than the row was (6.97e-6 against 6.96e-6). It is kept so that the summary agrees with `res.minmax`.
+  A right limit at a window's `t_to` belongs to the next window. The extra reading costs 11 to 17 µs per `device_loss_summary` call
+  (3 to 4 % of its Python time on `diode_bridge_rectifier`, a buck and the bridge above). It does not run inside
+  `simulate()`.
+
+On the 31 diode benchmarks, the reference-status cells moved by at most 1.5e-6 relative, except two:
+`diode_half_wave_rl_load` trbdf2 moved from 1.5765e-5 to 1.5753e-5, and `diode_clamp_overvoltage` dsed (whose
+reference is trbdf2, so both sides are at round-off) moved from 6.0e-12 to 4.5e-11. No outcome changed.
+
+The node error against the exact engine changed on 4 of the 31 diode benchmarks:
+
+| circuit | before | after | why |
+|---|---|---|---|
+| `back_to_back_diodes_sine` | 2.9e-10 | 9.1e-9 | nodes held only by `g_off` |
+| `diode_clamp_overvoltage` | 7.3e-12 | 4.5e-11 | round-off |
+| `boost_pfc_open_loop` | 4.1e-7 | 7.7e-7 | an added row samples the reference near a bridge event that the exact engine places elsewhere |
+| `diode_half_wave_rl_load` | 5.7e-4 | 5.5e-6 | the turn-off now shows at its located time |
+
+`res.i()` of a sine, pulse or PWL current source on a trbdf2 run with a diode event now reads the left side
+at a source-edge row. That is the side the stored state holds, and the reading such runs already gave when
+a gate-edge right limit was stored.
+
+The underlying finding was that TR-BDF2 placed `full_bridge_dc`'s diode turn-offs about 1.2e-7 s late
+against the exact engine. The engine locates each one within 6.5e-11 s (6.4e-13 s at `rtol` 1e-7); the late
+reading came from the rows. Where a located time differs from the exact engine (a floating V_th = 0 bridge:
+2.5e-7 to 4.8e-7 s at the default `rtol`), it equals the trajectory's own current error over the current's
+slope to two or three digits. `docs/solvers.md` now says what `rtol` bounds. Each step's error is 0.71 of its
+tolerance (median, in the controller's RMS norm, on a Q = 316 RLC) and at most 1.00 of it. An oscillation's
+phase error therefore grows by about 8e-4 rad per period at the default `rtol` (1.3 % of the swing after
+50 periods), close to ∝ `rtol`^(2/3). `docs/known-limitations.md` describes what is stored. New tests:
+`python/tests/test_trbdf2_diode_turn_off_time.py` checks the located turn-off against its closed form, that no
+reverse current flows after it, and that every event row reads at its located time on a rectifier, a floating
+bridge and `full_bridge_dc`, covering turn-ons and turn-offs.
+### Changed (BEHAVIOUR CHANGE, the start of `pwl` / `trbdf2`): row 0 solved for Newton circuits and re-decided diodes; the start's charge share no longer dropped by a device elsewhere
+
+Three exclusions of the solved start row and of the start's charge share are narrowed. Rows from row 1
+on are bit-identical on every benchmark run (335 runs: `pwl`, `pwl` with the release options,
+`trbdf2`); row 0 moved on 29 of them.
+
+- **Row 0 of a circuit with a static Newton law** (Shockley / Newton diode, level-1 MOSFET, level-1
+  IGBT without tail) is now solved at `t_start` by a damped Newton iteration with the differential
+  states held (`pwl/consistent_row.hpp`). It used to keep the given vector. The exact engine refuses
+  these devices, so the reference is the integration's own consistent point: row 1 of a 1e-12 s step
+  from the same start. Of the 10 benchmark circuits with such a law, 6 read the whole scale off it;
+  5 now read within 5e-7. `buck_igbt` does not converge in 300 iterations: its IGBT, gated ON,
+  carries only the diode's 1e-6 S leakage, deep in its exponential tail. Its row 0 keeps the given
+  vector, and the new `res.start_row_newton_failed` reads `True`. Stateful laws (nonlinear
+  capacitor, saturable inductor, Lauritzen diode, IGBT tail) still keep the given row.
+- **A free diode the solved row contradicts** (recorded OFF and forward-biased, or ON and
+  reverse-biased) is re-decided for row 0 alone, at most 16 modes, and row 0 is solved under that
+  mode. Before, row 0 kept the given vector. Row 0's recorded switch bits and a loss port's tracker
+  follow that mode; the run's first step still decides from the given vector. Against the exact
+  engine's row 0 on the 103 benchmark circuits it runs, 8 → 6 differ: `boost_switching_complex`
+  went from 1.0 of the scale to 6e-16, `three_phase_diode_rectifier` from 1.0 to 2e-16, and
+  `psfb_full_bridge_zvs` from 1.0 to 1.0e-5. The 6 that remain are other mechanisms, listed in
+  `docs/known-limitations.md`: a gate decision, coupled windings, a `g_off`-only node, a shorted
+  C_oss. The pwl goldens `analytic__pwl_diode_drop` and `three_phase_diode_rectifier` change only
+  their switch digest: row 0's diode bits (0 → 1 for the re-decided diodes), from the row-by-row
+  comparison against the base. This applies to every start the row is solved for, builder ICs and an
+  explicit `initial_state=` alike (the engines receive both as the same vector); its differential
+  entries are kept.
+- **The start's charge share** (`builder.initial_state()` and row 0's contradiction path,
+  `pwl/charge_projection.hpp`) is now built from the DC system with the branches that carry no
+  charge in zero time taken out. A VCVS, CCVS, CCCS or ideal transformer now carries its charge.
+  A charge through an ON ideal branch-form switch is the first step's recorded re-initialisation
+  (`reinit_records`, sample 1, from the declared row), so such a start keeps the declared row 0. Resistive and inductive Newton laws carry none. Before, any of these
+  anywhere in the circuit dropped the share. 400 V onto C_top undeclared + C_bot at 100 V, with one of
+  them on other nodes, read 100 V at the midpoint on every row; it now reads 250 V from row 0, as the
+  exact engine does. The midpoint's error against the exact engine over 0.2 ms went from 150 V to
+  0.031 V on `pwl` and from 150 V to 2.2e-4 V on `trbdf2`. A nonlinear capacitance whose voltage the
+  share would change keeps the old start. A VCVS driving a capacitor takes that charge from its own
+  output: 250 V / 125 V, the value the first step from a waveform source gives, where the exact
+  engine reads 235.29 V / 117.65 V (its start is a least C-weighted change).
+
+- **A capacitor's current at a solved row 0** (`res.i(C)` with `record_currents=`, a composite's
+  C_gd / C_ds parts, a recorder's capacitor reading) is now the current that closes KCL at that row,
+  taken from the row's solve. Before, it read the start companion (0 A at a zero start), so KCL
+  through a capacitor failed at row 0: 20 V / 5 Ω onto 1 nF read 4 A in the resistor and 0 A in the
+  capacitor; both read 4 A now. A row 0 that keeps the given vector still reads the start companion.
+
+Changed test expectations: `test_power_mosfet.py`'s fq_device-against-composite comparison compares
+currents from row 1 and asserts the composite's solved row 0 (10 A through the load); the fq_device
+form, an external law, keeps the given row (0 A). `test_result_i_all_kinds.py`'s RC envelope test:
+`i_C[0]` 0 → `V_in/R` = 5 mA, and KCL is asserted from row 0 instead of row 1.
+`test_result_i_resistor.py`'s buck KCL test: KCL from row 0 instead of row 1, and `Cs[0]` 0 → 24 kA
+(the ON 1 kS switch puts 24 V onto Cs held at 0 V). `test_newton_device_currents.py`'s composite
+drain current is compared from row 0 again.
+
+### Changed (every result with `add_power_mosfet(channel=p.ChannelTable(...))` moves): the tabulated channel is passive and monotone on the whole plane
+
+`p.ChannelTable` (and YAML `channel_table`) was a bicubic Hermite with zero twist that continued
+to first order outside its grid. Three defects, measured on a datasheet-style curve set whose lowest
+row (4 V) conducts (rows 4, 5, 6, 8, 10 V; `V_DS` 0..10 V): below the lowest row the current
+extrapolated linearly in `V_GS`, so a gate at 0 V with 400 V on the drain drove `i_D` = −9.9 A
+against `V_DS` (3.96 kW generated; worst `i·V_DS` on a `V_GS` −20..20 V, `V_DS` ±1 kV scan −70.9 kW,
+−3.1 MW at a −1 kV gate) — every OFF state of such a table; between rows the interpolant was not
+monotone in `V_DS` (−1.6e-3 S with a zero row added; −0.13 S on the 13 × 15 square-law table of the
+tests); past the `V_DS` range the rows crossed (third-quadrant slope −61 S on the C++ tests' table).
+The new law (one place, `models/channel_table.hpp`): each row is a cubic Hermite in `V_DS` whose
+tangents are clipped so every cell's Bernstein coefficients rise and adjacent rows stay ordered;
+between rows a cubic Hermite in `V_GS` whose tangent at a row is a fixed combination of rows, scaled
+so each cell's 4×4 Bernstein net rises along both axes. A tensor Bernstein patch with a monotone net
+is monotone, so `∂I/∂V_GS ≥ 0`, `∂I/∂V_DS ≥ 0`, and with `I(V_GS, 0) = 0` and the terminal swap,
+`i·V_DS ≥ 0` everywhere. C¹ (as before), exact at every node (as before). Below the lowest row the
+current now falls to exactly 0 at `t.v_off` (new read-only property): the square law through the two
+lowest rows at the last `V_DS` point, not below 0 V for a lowest row above 0 V; an all-zero lowest
+row puts the cutoff at that row (one zero row is now enough; two were needed before). Above the top
+row the transconductance decays over a third of the top row spacing (it grew linearly).
+
+Numbers (base `land/batch-80` 74a2975e): worst `i·V_DS` −70.9 kW → 0; worst `∂i/∂V_DS` −178 S → 0
+(datasheet table; scan grid `V_GS` −20..20 V in 0.05 V steps plus 1 mV bands, `V_DS` ±1e-12..1e3 V
+log-spaced plus ±3 V at 1 mV; the value depends on the grid, it reaches −7.5e3 S at a −1 kV gate), on the square-law table −0.13 S → −1.3e-14 S (round-off); change at the nodes 0;
+largest change between nodes 0.71 A of `I_max` 173 A on the square-law table (1.06 A of 134 A on the
+C++ table, 1.08 A of 95 A on the datasheet table); against the square law the table samples the
+interpolation error is 2.76 A (was 2.45 A). Jacobian within 1.5e-7 of central differences. Newton
+iterations (pwl / trbdf2), five circuits, all lower: square-law inductive 16987 → 16979 /
+9532 → 9481, square-law resistive 5570 → 5563 / 6877 → 6849, datasheet table inductive
+16253 → 16183 / 9699 → 9300, resistive 6074 → 5543 / 7329 → 6834, one zero row 7955 → 7260 /
+7181 → 6228. The square-law double pulse (the tests' table): switching energy −7.7e-5 relative on
+pwl, −9.0e-5 on trbdf2. No pinned test number moved.
+### Fixed: a run resumed on the other engine ticks its controllers where the uninterrupted run does; an edge at `t_end` is booked by the run that starts at it
+
+- **`control_tick='state'`, pwl snapshot resumed on `trbdf2`.** A control-graph group's snapshot entry
+  is the fixed engine's queue origin, `t0 + offset + dt` (the call labelled `tau + dt` serves `tau`);
+  `trbdf2` scheduled the group there and added the offset again. Closed loop at T = 10 µs, user graph
+  at 4T, dt = T/20, split at 24T: the loop and the graph ticked at 24.05T, 25.05T, ... (dt late); with
+  a Rate offset of T the graph ticked 1.05T late (the offset counted twice, plus dt); split off a tick (24.3T) the resume was refused by
+  name. The variable-step readers now take the group's grid origin from the graph, as the fixed engine
+  does (`ControlPlan.resume_tick_origins`): every tick at the uninterrupted `trbdf2` run's instant (to
+  0 s). The snapshot format is unchanged, so snapshots pickled before this change read the same way.
+- **trbdf2 then pwl.** A user graph (no `label_time`) that ran on `trbdf2` never inferred the fixed
+  step on the next pwl run and labelled its ticks dt late (28.05T for 28T): the step is now inferred
+  from two consecutive fixed-step calls after a variable-step run (`BlockChain::observe_fixed_step`).
+- **A gate edge exactly at `t_end` on `trbdf2`.** Its kernel counter, `E_on` / `E_off` and junction
+  heat booked the edge in the run that lands it (C_oss buck to 0.4 ms: 20 turn-ons, `E_on` 2.0e-3 J,
+  while its `device_loss_summary` read 19), the fixed engine in the next run. Every run now reports
+  the edges of its half-open window `[t_start, t_end)`: 19 and 1.9e-3 J; the edge stays in the loss
+  state the snapshot carries, so a resume to 0.41 ms reads 20, as the uninterrupted run, on every
+  engine pair. Two pins move for this reason only: the C_oss buck's `n_on` 20 → 19
+  (`test_release_findings_de.py`) and the two-port run's S1 `E_on` 2.0e-3 → 1.9e-3 J
+  (`test_device_losses_variable_step.py`); the trajectories do not change.
+### Changed (no default result moves): the probe-row refinement allocates nothing per solve; `refine_probe_solves` refines a conductance-form solve only above a backward error of 1e-9, and stays off by default
+
+The refinement of probe-sized trbdf2 solves (h <= 1e-6 of the span reference;
+branch-form runs by default, every linear run with
+`TrBdf2Options::refine_probe_solves`) keeps its buffers across solves (it
+allocated its work vectors on every probe-sized solve), and a linear solve
+above that size no longer takes the out-of-line path. Its sums run in the
+order of the expressions they replace, so default runs are bit-identical
+(base against tip: the 145 benchmark circuits that run on trbdf2, and the
+branch-form circuit of `test_result_i_all_kinds.py`, 26 refinements kept).
+With the option on, a conductance-form run now refines only a solve whose componentwise backward error is above
+1e-9 (`step::kRefineOmegaLoss`; branch-form runs keep 64 eps).
+
+Measured for a default flip (2026-12-03; 145 benchmark circuits that run on
+trbdf2, the option off against on; accuracy is the time-weighted RMS against
+the exact engine at dt/4, worst observable, over the observable's span):
+
+| | refining above 64 eps (the option before) | above 1e-9 (now) |
+|---|---|---|
+| circuits that move | 25 | 12 (none of the 17 Newton circuits: the refinement never runs there) |
+| largest state change on an unchanged grid | 0.48 (`cascaded_h_bridge_5level`, a state at 1e-17) | 1.8e-3 (`ll10_full_bridge_inverter_lc`) |
+| accuracy | `ll10_full_bridge_inverter_lc` 6.5e-5 -> 6.2e-6, `boost_pfc_open_loop` 4.1e-7 -> 3.8e-7; `cl_boost_pi` 3.42e-7 -> 3.49e-7 (under 3x the exact engine's own floor, 1.4e-7), `synchronous_flyback` 6.033e-6 -> 6.041e-6 (difference 8e-9, floor 5.9e-7), `cascaded_h_bridge_5level` 3.7e-17 -> 8.2e-17 (rounding); the rest within 0.01 % | `ll10` 6.5e-5 -> 6.2e-6; `ll07_boost_vcswitch` 1.56e-4 -> 1.55e-4; `synchronous_flyback` 6.033e-6 -> 6.041e-6 (difference 8e-9, floor 5.9e-7); the rest within 0.01 % |
+| steps (accepted + rejected) | `psfb_full_bridge_zvs` 2486 -> 2509, `llc_half_bridge_zvs` +1, the rest equal or fewer | `synchronous_flyback` 35179 -> 35190, `llc_half_bridge_zvs` 2591 -> 2590, the rest equal |
+| node KCL on probe rows (nodes joined only by R, L, diode, switch) | `ll04_rlc_underdamped` 5.0e-7 -> 1.2e-15 A, `chopper_with_rc_snubber` 5.9e-7 -> 2.2e-16 A, `full_bridge_dc` 1.2e-8 -> 6.7e-16 A | 5.0e-7 -> 1.9e-9 A, 5.9e-7 -> 9.4e-10 A, 1.2e-8 -> 7.0e-9 A; the 20 mH bridge of `test_result_i_all_kinds.py` 3.1e-5 -> 9e-16 A |
+| refinements kept / rejected (of 1.95e6 solves) | 96652 / 0 | 2102 / 0 |
+| wall time, worst (min of 7 runs per process, median of 5 to 7 interleaved processes) | x1.36 allocation-free, x1.89 before (`synchronous_flyback`) | x1.21 `synchronous_flyback`; x1.19 `flyback_converter`, `forward_converter`, `ll09_half_bridge_inverter_leg`; x1.16 `half_bridge_transformer_dc` |
+
+`ll10`'s gain is against the exact engine only: against a trbdf2 run at rtol
+1e-8 it reads 2.06e-3 -> 2.05e-3 (that metric side-matches each run's own
+grid near edges), and its nodes are not ones the KCL column can read; the
+mechanism is not diagnosed. A capacitor node's KCL reads its companion current, whose own rounding is
+`eps·2C/h·|v|`: within 20 times of it on and off. The cost is the residual
+check on every probe-sized solve, and those five circuits solve nearly all
+their steps at that size (the synchronous flyback: 65k of 71k solves). So the
+default stays off. The refinement still never applies a step that does not
+lower the backward error.
+
+### Changed (every level-1 IGBT result moves: the current by a constant, 3.3e-4 A at the default parameters; a Shockley diode with `BV > 0` by ≤ `I_S`): both laws are passive
+
+`add_igbt_level1` (YAML `igbt_level1`, the benchmark reader's v1 `igbt`): the collector law was
+`α(V_GE)·s(V_CE − V_CE_sat)/R_CE_sat` with the smooth max `s(x) = (x + √(x² + v_knee²))/2`, which is
+positive at every `V_CE`: with the gate on it carried 3.33e-4 A at `V_CE = 0` and GENERATED power for
+`V_CE < 0`, up to `α·v_knee²/(4·R_CE_sat)` (defaults: −0.50 mW; `v_knee = 0.1`: −49.9 mW,
+3.3e-2 A at 0 V; `V_CE_sat = 0.5`, `R_CE_sat = 0.01`: −2.5 mW, 5.0e-3 A). It is now
+`α·[s(V_CE − V_CE_sat) − s(−V_CE_sat)]/R_CE_sat`: same parameters, same meaning. `s` is strictly
+increasing, so the bracket has the sign of `V_CE` (`I_C·V_CE ≥ 0` for every gate and collector
+voltage, `I_C(0) = 0`) and `∂I_C/∂V_CE = α·s'/R > 0`. It is evaluated as the exact identity
+`V_CE·(s(a) + s(b))/(r(a) + r(b))` (`a = V_CE − V_CE_sat`, `b = −V_CE_sat`, `r = √(x² + v_knee²)`):
+the sign holds in floating point too, and `s` below 0 is `v_knee²/(2(r − x))`, without the
+cancellation the old form had (about 10 of 16 digits lost at 1 kV reverse). Jacobian by forward AD
+(voltage partials within 2e-8 of central differences); C^∞. Size of the change: the constant `α·s(−V_CE_sat)/R_CE_sat`
+at every `V_CE`, below `α·v_knee²/(4·V_CE_sat·R_CE_sat)` = 3.33e-4 A at the defaults (1.0e-4 A at
+`V_CE_sat = 2.5 V`, `R = 0.1 Ω`; at `V_CE_sat = 0` it is `α·v_knee/(2R)`, 0.1 A at the defaults).
+Below the knee the device now leaks up to that much WITH `V_CE`
+(it blocked with a current against it). −10 V behind 1 Ω on the collector, gate on, no FWD: `I_C`
++4.35e-5 A (−0.43 mW generated) → −2.90e-4 A (absorbed), on `pwl` and `trbdf2`.
+
+`add_shockley_diode` with `BV > 0` (and a power MOSFET's Shockley body diode, the SPICE `D` card
+with `BV`): the breakdown branch `−I_S·(e^{(−BV−v)/nV_T} − 1)` was `+I_S` at 0 V, so the diode
+carried `I_S` at 0 V and generated for `−BV/2 < v < 0` (−8.9e-15 W at `I_S = 1e-12`; −1.7e-11 W at
+`I_S = 1e-9`, `n = 1.8`; `G_min` does not cover it in general). Its value at 0 V is now taken off:
+both branches increase with `v` and vanish at 0, so `i·v ≥ 0`. The change is that constant,
+`|Δi| ≤ I_S`: the reverse leakage between the knees reads `−I_S + G_min·v` (it read `G_min·v`).
+
+Numbers that moved (base = `land/batch-79` a37e6216, both packages built the same way):
+- `test_v1_reader.py` (v1 `igbt` → level-1, `V_CE_sat = 1.2`, 200 S, gate 0.3 V above threshold):
+  `V_CE` 1.2979114 → 1.2979322 V (+2.1e-5 V, +1.6e-5 relative); the test's own KCL oracle now uses
+  the new law.
+- `test_igbt_no_reverse_conduction.py`: "I_C ≥ 0 at every V_CE" was the generating property; it
+  is now `I_C·V_CE ≥ 0` with `|I_C| ≤ 3.33e-4 A` below the knee.
+- C++ chopper DC point (`test_igbt_level1.cpp`, 24 V behind 10 Ω, gate 10 V, κ = 20): `I_C`
+  2.2388282 → 2.2388265 A (the test pins 2.239 ± 0.05, unchanged).
+- Benchmarks: no frozen value moves (no benchmark circuit uses the level-1 IGBT or `BV`).
+- Newton iterations, base → new (pwl / trbdf2): boost (example `boost_realistic_igbt`, 2 ms)
+  56132 → 56054 / 170691 → 170410; resistive chopper 10331 / 2199 unchanged; buck with an external
+  FWD 43281 → 43280 / 36649 → 36681 (+0.09 %); half bridge with FWDs on an RL load 26517 → 26500 /
+  14220 → 14286 (+0.46 %: 1741 → 1753 accepted steps, iterations per attempted step
+  7.341 → 7.337); clamped turn-off with a tail 12405 / 8499 → 8496; Zener clamp (`BV = 12`) 6018 /
+  8204 → 8199. The two trbdf2 rows that rose take a slightly different step sequence; the rise
+  (+32, +66) is above the spread of the base itself with `v_knee` perturbed (16 and 30 at ±1e-5
+  relative, 13 and 7 at ±1e-3). Totals over the six circuits: pwl 154684 → 154588, trbdf2
+  240462 → 240271.
+
+### Changed (behaviour change: the start of a source onto capacitors whose voltages do not add up to it): the source's jump is shared by charge, on every engine and from row 0
+
+A voltage source whose `t_start` value the capacitors' start voltages do not add up to (an
+undeclared capacitor reads 0 V) charges them through the source at `t_start`: the exact engine
+reads an undeclared capacitor at 0 V (its minimum-norm value) and then shares the source's jump
+by charge (the C-weighted least change, `pwl/charge_projection.hpp`), and the first step of `pwl`
+/ `trbdf2` already did the same from the start vector. Three places disagreed with that:
+- `builder.initial_state()` with a DC source placed an undeclared capacitor across it "free" (at
+  whatever the source and the declared capacitors left it): 400 V onto C_top (undeclared) in
+  series with C_bot (`c0` = 300 V) read 300 V at the midpoint on every row of `pwl` / `trbdf2`,
+  350 V on the exact engine. The placement now takes the capacitors' voltages without the
+  sources (declared values; an undeclared capacitor at the voltage the declared ones give it, else
+  0 V: what a waveform source's first step shares from) and shares the DC sources' charge through
+  them (350 V; 375 V with C_top three times C_bot); a start the old placement already put there
+  keeps its bits (C_bot at 400 V: 400 V, as before). An undeclared split link with a nonzero
+  declaration elsewhere (an inductor `i0`): mid 0 → 200 V (exact engine 200 V; the zero start's
+  first step 200 V). Not when a controlled voltage source, a transformer, a branch-form switch or
+  a nonlinear / stateful device is in the circuit (the placement as before).
+- Row 0 of `pwl` / `trbdf2` kept the start vector as given when the declarations contradicted a
+  source (row 1 then read the shared charge): it now stores the shared charge. A sine / pulse /
+  PWM bus source at 400 V onto C_bot at 100 V: row 0 a = 100 → 250 V, vin = 100 → 400 V (rows
+  1.. unchanged, 250 V; the exact engine 250 V with the DC source of the same value: it refuses
+  a waveform source in a capacitor loop), also at `t_start` ≠ 0 (the source's `t_start` value).
+  3 V + 3 V across 10 V: row 0 a = 3 → 5 V (exact engine 5 V). The zero start (an all-zero
+  declaration, the same reading as none on the exact engine): row 0 a = 0 → 200 V.
+- A current circulating in a loop of capacitors and voltage sources was kept at its given value
+  in row 0: it is now the one the loop's d/dt KVL gives (Σ ±i/C = 0, the exact engine's), except
+  where an ON switch or diode shorts a capacitor (a C_oss the exact engine discharges at
+  `t_start`). `t_type_3level_halfbridge` source current 0 → -600 A (exact -600 A); three more
+  benchmark circuits move by 2.4e-5 .. 4.8e-5 A to the exact engine's value (1e-12).
+Rows 1.. are bit-identical on all 112 benchmark circuits the reader loads × `pwl` (default and
+release options) and `trbdf2` (335 runs, the 103 the exact engine runs among them); row 0 of the
+benchmark circuits now differs from the exact engine's on 8 of 103 (was 9; what remains is in
+`docs/known-limitations.md`). Untouched: `resume_from`, `start_from_dc_op=True`, an explicit
+`initial_state=` (its capacitor voltages are what the row shares from), the node voltages of a
+start that was already consistent (no extra solve; only a loop current moves, as above), and `dsed`. Test expectations changed:
+`test_consistent_row_zero.py`'s contradicting declarations (row 0 kept as given → 5 V, the exact
+engine's) and its undeclared split link (mid 0 → 200 V, the exact engine's);
+`test_engine_conformance.py`'s F-Y-7 start record: pwl's row 0 for two capacitors closed by a 0 V
+source read the pre-pulse 8 V / 0 V, now 4 V / 4 V (the exact engine's row 0; the record still
+points at row 1, the end of the pulse step). Tutorial 11 is unchanged (T_j mean 71.182 °C, open-loop
+heat 27.050 W, as before).
+
+### Fixed (thermal readings change on `engine='exact'`): the thermal summary integrates a product power as `P_cond_avg` does
+
+- `device_thermal_summary` on the exact engine drove the Foster network with the line through each step's end powers, while `P_cond_avg` integrates the product of the per-step lines (`v·i`, `g·v²`, the offset-slope model) exactly. Under the output rule a boost switch's 5 us on-time is one stored line (its voltage IS a line there, within the rule), and the end-power line overstated `g·v²` by 0.22 %: `(T_j_avg − 25) / R_th / P_cond_avg` read 1.00310 / 0.99727 (R_load 500 / 20 Ω, `output_rtol=1e-5`) against the fixed engine's 0.99979 / 0.99462 at T/1000. Each step now carries a mid-step point that gives it the product's exact integral (Simpson): 0.99988 / 0.99473 at 1e-5, 0.99982 / 0.99463 at 1e-6; without the rule 0.99993 → 0.99980 and 0.99471 → 0.99460. The other engines are unchanged. The output rule itself was within its promise; `docs/known-limitations.md` now says what it bounds (each stored column, states and recovered rows alike, relative to its range) and what it does not (a nonlinear function of columns).
+### Changed (every level-1 MOSFET result moves): the level-1 MOSFET law is passive
+
+`add_mosfet_level1` (YAML `mosfet_level1`), the channel of `add_power_mosfet`, the SPICE LEVEL 1 /
+VDMOS import and the benchmark reader's v1 `mosfet` (`kp`/`vth`) share one law, now
+`i = K·[s(V_GS − V_T)² − s(V_GD − V_T)²]·(1 + λ·|V_DS|)` with the softplus
+`s(x) = ln(1 + e^{κx})/κ`: the classic Shichman-Hodges law in its drain/source-symmetric form with
+`max(x, 0)` smoothed. Same parameters, same meaning (`kappa` is now the softplus sharpness;
+`s'(x)` is the old logistic). It replaces the logistic blend of the triode polynomial, which was not
+passive near threshold. Because `s` is increasing and `V_GS − V_GD = V_DS`, the bracket has the sign
+of `V_DS`, so `i·V_DS ≥ 0` everywhere for `λ ≥ 0` and `∂i/∂V_DS ≥ 0`; the law is odd under a
+terminal swap, zero at `V_DS = 0` and C¹ there (C^∞ elsewhere). K = 1.43, κ = 15: worst `i·V_DS`
+−0.290 mW (V_OV = −0.20 V, V_DS = −0.21 V) → ≥ 0 (0 only at `V_DS = 0`); worst slope `∂i/∂V_DS`
+−0.040 S → ≥ 0. A gate ramped 2.5 → 3.5 V through threshold with −0.25 V behind 1 Ω on the drain:
+the device's power −0.276 mW at 0.26 ms → never negative, on `pwl` and `trbdf2`.
+Size of the change: everywhere `|Δi| ≤ 1.46·K/κ²·(1 + λ|V_DS|)` (9.2 mA for K = 1.43, κ = 15),
+reached at the saturation knee `V_DS ≈ V_OV` and at threshold; away from the knee the relative change
+is 3.75e-3 / 7.0e-4 (triode V_DS = 0.1·V_OV / saturation V_DS = 3·V_OV) at V_OV = 0.5 V, 5.8e-6 /
+3.5e-7 at 1 V, 8.5e-12 / 1.0e-13 at 2 V and 0 at 5 V. Against the ideal (unsmoothed) law the new one
+is closer: sup error 0.73·K/κ² instead of 0.93·K/κ², and below 2·e^{−κm} relative where both
+overdrives are at least m ≫ 1/κ in size.
+Numbers that moved (base = `land/batch-74` 4dc0c313, both built the same way):
+- ngspice output curves (`test_power_mosfet_ngspice.py`): closer everywhere except AT the knee
+  `V_DS = V_OV`, where the old blend was exact by construction and the softplus reads
+  `(ln2/κ)²/V_OV²` low (2.37e-4 / 5.9e-5 / 2.6e-5 at V_OV = 3 / 6 / 9 V); |V_OV − V_DS| ≥ 1 V
+  3.8e-8 → 5.1e-9, at 0.5 V 1.6e-5 → 4.2e-6, transfer curve at V_OV = 1 V 3.1e-7 → 4.1e-8. The
+  knee points' tolerance is now that derived value plus 10 % (1e-4 before: looser at V_OV = 3 V,
+  tighter at 6 and 9 V).
+- The gate-ramp cut at the default cap (`test_restart_newton_gate_ramp.py`, 1 ps MOSFET fall,
+  64 pieces): the whole 5 J used to leave as a cut-set record caused by the MOSFET; now the pieces
+  book it in Q / Q_body (0.0289 / 4.9802 J against the trbdf2 truth 0.0221 / 4.9779 J, balance
+  −9.1e-3 J, inside the file's own per-piece bound 0.035 J). The truth itself moved
+  0.0485 / 4.9515 → 0.0221 / 4.9779 J (the channel now turns off as `e^{2κV_OV}` below threshold).
+- The power-MOSFET sense-resistor check on `trbdf2` (laws): 4.35e-9 → 2.73e-9 of scale at the same
+  2e-16 s sliver step.
+- Threshold-crossing order (`test_power_mosfet.py`, reference law in the test updated to the new
+  one): pwl 2.00 / 2.00 per halving, trbdf2 2.06.
+- Benchmarks (no frozen value moves past its freeze): `ll08_buck_mosfet` pwl 0.2274 → 0.2269
+  (frozen 0.227), pwl+restart 0.0656 → 0.0655 and pwl+split 0.06516 → 0.06517 (frozen 0.0842),
+  trbdf2 1.020e-4 → 1.062e-4; `buck_mosfet_nonlinear` within 2e-8 relative; `mosfet_nmos_dc` pwl
+  3.5e-15 → 0.
+- Newton iterations, base → new (pwl / trbdf2): common-source amplifier 710 → 665 / 4524 → 4284,
+  slow threshold ramp 435 → 423 / 4021 → 3787, double pulse 16838 → 16837 / 7198 → 7027,
+  synchronous freewheel, `mosfet_nmos_dc` and `buck_mosfet_nonlinear` unchanged, `ll08_buck_mosfet`
+  6813 → 6811 / 22356 → 22663 (+1.4 %, 2153 → 2155 steps).
+- The power-MOSFET sense-resistor check on `trbdf2` (laws) was a strict expected failure at 3e-9;
+  it is now asserted at the `linear` case's 5e-9 (same sliver-step mechanism).
+- The default-cap gate-ramp test no longer covers a cap hit whose remainder becomes a cut-set
+  record: no MOSFET fixture tried does that under the passive law.
+
+### Fixed (loss readings change on `engine='trbdf2'`): `device_loss_summary` reads the step after a gate edge under its own mask
+
+TR-BDF2 lands a gate edge and integrates the next step wholly under the post-edge mask, from a
+stored row solved under the pre-edge one. The loss summary read that step
+as the trapezoid of its end powers (and `i²`), which counts half a step of the other state: first
+order in `dt`. Every conductance branch (switch, PWL diode, resistor) now reads it from its end
+values (the rectangle of the end power): O(h²) per edge instead of O(h). A diode's own events keep
+the trapezoid (the stored row is at the crossing). 48 V → 12 V buck,
+0.1 Ω in series with the switch, over 4–6 ms against the exact engine, at `dt` = 5e-8 / 2.5e-8:
+switch `i_rms` +1.53e-3 / +6.96e-4 → +2.5e-5 / +5.7e-6, switch `P_avg` +3.07e-3 / +1.39e-3 →
++4.9e-5 / +1.1e-5, diode `i_rms` −5.1e-4 / −2.3e-4 → −5.0e-6 / −1.4e-6, series resistor `P_avg`
+−3.8e-4 / −2.5e-4 → +4.9e-5 / +1.1e-5. At 1e-7, where TR-BDF2 stores a 1e-13 s post-event row
+after each edge, the switch moves from −6.9e-8 to −7.5e-8. `engine='pwl'` and `engine='dsed'`
+readings and every simulation result are unchanged (new test in
+`python/tests/test_pulsed_readers.py`). The Newton devices' and branch-form ideal elements'
+rows: see the entry below.
+
+### Fixed (loss readings change on `engine='trbdf2'`): Newton devices and branch-form ideal elements read the step after a gate edge under its own mask too
+
+The entry above, extended to the readers that integrate the solved state: a Shockley diode, the
+static Newton kinds (level-1 MOSFET and IGBT, the retired smooth diode, the excess-loss element,
+the machines' phases) and branch-form ideal switches and diodes now start TR-BDF2's step after a gate
+edge from its end row. 48 V → 12 V buck of the entry above, the device in series with the switch
+(the branch-form diode as the freewheeling diode), 1–2 ms against the fixed engine with the restart
+rule at `dt = 1e-8` (5e-9 moves it by < 4e-9), TR-BDF2 at `dt` = 5e-8 / 2.5e-8: Shockley `i_rms`
+−1.35e-4 / −4.0e-6 → +2.3e-5 / +3.3e-7, `P_avg` −3.9e-4 / −1.1e-5 → +2.9e-5 / +3.5e-7; level-1
+MOSFET −1.49e-4 / −4.2e-6 → +2.3e-5 / +2.2e-7 and −3.0e-4 / −8.5e-6 → +4.7e-5 / +4.4e-7; level-1
+IGBT −2.2e-4 / −4.2e-6 → +2.4e-5 / +2.8e-7 and −1.7e-3 / −3.4e-5 → +3.0e-5 / +3.4e-7; branch-form
+ideal switch `i_rms` −1.75e-4 / −4.2e-6 → +2.3e-5 / +2.2e-7; branch-form ideal diode `i_rms`
+−9.7e-4 / −2.1e-5 → −3.7e-6 / −1.2e-7 (the switch's own reading, unchanged: +2.3e-5 / +3e-7). A
+Lauritzen diode did not show it (within 5e-8 at both steps: its stored charge makes TR-BDF2 take
+tiny steps at each edge); its path (`res.i` of the stored-charge kinds) is unchanged. Readers only:
+`simulate()` results, every `pwl` / `pwl` restart-rule / `dsed` reading and the `trbdf2` rows of
+circuits without these elements are bit-identical (new test in `test_pulsed_readers.py`).
+
+Documentation (`docs/known-limitations.md`, re-measured 2026-12-02): the ringing capacitor current
+on `pwl` and the ESL resonance on the fixed step are properties of the trapezoidal rule (A-stable,
+not L-stable), with today's numbers (the capacitor row's figures hold in steady state; with the
+release options 1.3e-5 A; over the start-up they are larger, 0.69 / 0.049 / 0.011 A); the π-section line's 27 % overshoot is the lumped
+ladder's own response (every engine and step size gives 1.2713 V); the DC motor observer's 13.6 %
+is first order and unchanged by the release options; the level-1 MOSFET's −0.29 mW near threshold
+was a defect of the law (not passive there), not of the integration (fixed: see the passive
+level-1 law above).
+
+### Fixed (recorder readings change under the restart rule): a nonlinear capacitor's or Lauritzen diode's current in a recorder no longer changes the other probes' readings
+
+On the fixed engine with `discontinuity_restart=True`, the current of a nonlinear capacitor or a
+Lauritzen diode is read from the committed histories, which have no value inside a step, so a run
+whose recorders held one took the restart steps whole instead of line by line, and EVERY probe of
+that run's recorders (they share one feed) lost its lines: on the 48 V C_oss buck of
+`python/tests/test_release_findings_de.py` adding `i(Coss)` moved the same recorder's `i(Vin)`
+integral over the turn-off window by −8.18e-7 C at `dt` = 100 ns (rule without the split; −7.83e-7
+with it, −1.69e-7 at 25 ns), and `i(Coss)`'s own integral read −4.5e-11 C for the turn-off's
+3.54e-8 C. The engine now computes those devices' currents at the lines' points (their stage
+currents, combined as the linear capacitors'; at an event's right limit the ε solve's), only when a
+recorder reads one, and the feed always takes lines. After: adding any probe leaves every other probe
+bit-identical (rows, event rows, window and period statistics; new
+`python/tests/test_recorder_probe_interference.py`); `i(Coss)` over the turn-off equals the charge
+change q(v(t1)) − q(v(t0)) to 4e-16 relative, over the turn-on its regular part plus the recorded
+impulse does; KCL at the switch node holds on every row. Recordings that hold such a probe move
+(their rows, event rows and integrals are now the lined ones); runs without one, and runs without
+recorders, are bit-identical (37 runs surveyed). Finding F-Y-7's start record of a capacitor loop:
+the fixed engine's `sample` (1, the end of the pulse step) is right for its rows and its readers;
+the devices and the sign of `lambda_` still differ from the exact engine's (strict expected failure
+kept, `docs/known-limitations.md`).
+### Changed (behaviour change: row 0 of `pwl` and `trbdf2` results): the start row is solved, not stored as given
+
+Row 0 of a fixed-step (`pwl`) or variable-step (`trbdf2`) run stored the start vector as given
+(the builder's ICs, the zero start, or `initial_state=`): node voltages that no capacitor holds and
+source currents read whatever that vector held, usually 0. Row 0 is now the start solved at
+`t_start`, as the exact engine's row 0: each capacitor's voltage and each inductor's current are
+kept, sources take their `t_start` value, every switch and diode sits in the state row 0 records,
+and the other node voltages and branch currents are solved (`pwl/consistent_row.hpp`, one dense
+solve per run). This applies to an explicit `initial_state=` too: its capacitor voltages and
+inductor currents are kept (to round-off; an inductor current exactly), its other entries are
+solved. The integration still starts from the given vector, so every later row is unchanged:
+on the 103 benchmark circuits the exact engine also runs, on `pwl` (default and release options)
+and `trbdf2` (309 runs), rows 1.. are bit-identical to before. A start that was already consistent
+keeps its row 0 bit for bit. Untouched: `resume_from` (row 0 is the snapshot's state),
+`start_from_dc_op=True` (the DC point) and `dsed`.
+Row 0 differed from the exact engine's on 63 of those 103 circuits; it now matches on 54 of them
+(within 1e-6 of scale, both engines). Before → after: `rl_natural_response` v(node) 0 → -10 V;
+`voltage_divider_3stage` vcc / n_mid / n_low 0 / 0 / 0 → 12 / 10 / 6 V and the source current
+0 → -0.02 A; `cuk_converter` sw_node 24 V → 1.2e-7 V (the switch conducts at `t_start`) and mid
+0 → -24 V (the coupling capacitor keeps its 24 V). The 9 that remain, and what still reads the given
+vector, are in `docs/known-limitations.md`. Readers that start from row 0 move with it: the
+first trapezoid of an average or integral, `res.v(...)[0]`, plots. One pin moved:
+`test_diode_forward_drop.py` buck `pwl` diode P_avg 0.00533789852559 → 0.00533789856399 W (rel
+7.2e-9: the first interval reads the reverse-biased diode at 24 V instead of 0 V). In-loop
+recorders and the live stream take the solved row as their first sample, as the stored-array pass
+does. Under the restart rule the right-limit row at t = 0 is published as before (the integration
+starts from the given vector); on the 53 benchmark runs that have one it now equals row 0 within
+the rule's 1e-8 noise band.
+A loss port (`set_device_losses`, `attach_losses`) starts its tracker from the solved row too.
+This is the one place a later row moves, and only where the old read was the inconsistent one:
+with the source node placed at the start (the `initial_state()` change below) and the switch ON,
+the start vector put 400 V across an ON 1 mΩ switch (4e5 A). Tutorial 11 (400 V buck, PLECS part
+with a Cauer network, `pwl`, `dt` = 1 µs): with that start and the tracker on the start vector,
+T_j mean 18667 °C and open-loop heat 212 kW; with the solved row 71.182 °C (the tutorial's
+averaged model 71.205 °C) and 27.050 W (27.041 W). Only the thermal network's columns move (the
+Cauer nodes and the heat injection); every electrical column of rows 1.. is bit-identical.
+
+### Fixed (results change under the restart rule + event split): a switch-node capacitance's charge-up at a turn-off edge is located when the edge's mode decision turns the diode on
+
+With `discontinuity_restart=True, enable_substep_state_correction=True`, a circuit with a nonlinear
+device (a nonlinear C_oss, a saturable inductor) decides the diodes' mode at a gate edge before the
+restart step's first stage. At a turn-off that decision turned the freewheel diode on at once, and
+the start probe carried the load current's charge-up of the switch capacitance (2.164 ns on the 48 V
+C_oss buck of `python/tests/test_release_findings_de.py`, `dt` = 25–100 ns) as a move: the inductor
+never received the ramp's ∫v·dt (i_L 4.4e-3 A low after every turn-off at any `dt`) and the source's
+charge for it (48 V·Q_oss = 2.19·E_oss) lay on no line, so the energy balance missed about one
+`E_oss` per turn-off whatever the step. The ramp is lossless (C_oss keeps 1.00·E_oss, the inductor
+gets 1.19·E_oss: a fine `trbdf2` run), so nothing was missing from the records: the trajectory was
+wrong. The step is now cut where the diode clamps (located from the start state, as the split
+already did when no edge decision flipped the diode), at 2.164 ns as the fine run. Balance over one
+turn-off, before → after: −0.96 / −0.99 / −1.00 → +0.060 / +0.024 / +0.015·E_oss at `dt` = 100 / 50 /
+25 ns; over [0, 40 µs] −1.85 / −1.96 → +0.178 / +0.062·E_oss at 100 / 50 ns; over 0.4 ms
+−3.05e-4 / −1.67e-4 → +1.87e-5 / +7.6e-6 of the source energy. What remains per turn-off
+(+0.0117·E_oss) is the ramp piece's own truncation: one piece of 2.164 ns whatever `dt`
+(`docs/known-limitations.md`). Turn-on windows are unchanged in kind (+0.042 / +0.011·E_oss). Runs
+without the split, and steps whose probe reads no such move, are bit-identical.
+### Fixed (behaviour change: the start state of circuits with a nonzero declared IC): a DC voltage source places its nodes in `builder.initial_state()`
+
+`CircuitBuilder.initial_state()` placed only the nodes a declared capacitor reaches, so a node held
+by a voltage source started at 0 V. With 400 V across C_top (no IC) in series with C_bot
+(`c0=400`) C_top started at -400 V and the first step put the midpoint at 600 V on `pwl` and
+`trbdf2`, where the exact engine (which leaves an undeclared capacitor free) read 400 V. The
+placement now walks the DC voltage sources together with the declared capacitors: V(vin) = 400 V,
+C_top starts at 0 V and all three engines read 400 V (within the 1e-3 V the 1 MΩ leak takes over
+the first ns). Only when a declared value is nonzero (an empty or all-zero declaration stays the
+zero start), only DC sources (a sine / pulse / PWM source's start value is the run's; still in
+`docs/known-limitations.md`), and when any declaration contradicts a source every source is left
+out (the old placement, for the whole circuit). A DC source a `b_extra_fn` drives at run time
+(a motor's back-EMF placeholder, a control output) is placed at its 0 V placeholder.
+An undeclared capacitor from a placed node to an unplaced one keeps 0 V (the far node takes the
+placed node's value): a thermal C_th from a 25 V ambient source to T_j started at -25 V, and T_j
+then stayed near 0 °C (`test_batch13_seams.py`'s impulse-energy junction: end 0.086 → 25.024 °C).
+A node an undeclared capacitor ties to ground keeps 0 V first (a split link's undeclared mid stays
+at 0 V, as in the zero start).
+Untouched: an explicit `initial_state=`, `resume_from`, `start_from_dc_op=True`, and `dsed`
+(it reads the declarations per device: bit-identical).
+What moves: 7 of the 114 v1 benchmark netlists the reader loads start differently (`cl_boost_pi`,
+`cuk_converter`, `sepic`, `active_clamp_forward`, `flying_capacitor_3level`,
+`npc_three_level_halfbridge`, `t_type_3level_halfbridge`): on each, on `pwl` (default and release
+options) and `trbdf2`, only row 0 moves — the source-held node reads the source's value (5 / 10 /
+12 / 24 V, the exact engine's row 0) instead of 0 V — and every later row is bit-identical (no
+capacitor sits across those sources). In the 119 test files that declare ICs, 258 runs start
+differently; one reading moved past its pin: `test_power_mosfet.py`'s `trbdf2` sense-resistor check, 3.03e-9 → 8.67e-9 of
+scale at the 1.8e-16 s sliver step that ends the gate edge (the states before it moved by up to
+5e-7 V: vdc no longer jumps 0 → 400 V in the first step); its bound is now 2e-8 against the derived Newton ceiling
+C_gd·tol_newton_dx/h = 5e-5 of scale. The stored row 0 is now the solved start (the entry above).
+
+### Fixed (benchmark harness; one reference circuit's start changes): the v1 reader passes a capacitor's stated `ic: 0`
+
+`benchmarks/tools/v1_reader.py` dropped every `ic: 0.0`, so a capacitor that the netlist starts at
+0 V reached the engines with no IC. On the phase-shifted full bridge
+(`psfb_full_bridge_zvs.yaml`: upper C_oss C1/C3 `ic: 0`, lower C2/C4 `ic: 400`) the start state
+then left the 400 V bus node at 0 V and the upper C_oss at -400 V; the first step shared the bus's
+jump between the two C_oss by charge and put both bridge nodes at 600 V (`trbdf2` V(b) 599.8 V at
+3e-16 s; the fixed engine 560 V at `dt` = 1e-13 s), drained through the body diodes with a ~0.2 ps
+time constant.
+The exact engine, which leaves an undeclared capacitor free, kept 400 V. That was the
+variable-step "PSFB starts 200 V off" known failure: not an engine defect, the start it was given.
+The reader now passes a capacitor's stated `ic` (an inductor's 0 is still dropped). Only the PSFB's
+start state changes (every other v1 netlist: the same start vector; `dsed` bit-identical on all of
+them over 5 % of each run). PSFB, before → after: `trbdf2` max |V(b) - 400| in the first ns
+199.8 → 0.004 V; the plain fixed engine against the trbdf2 rtol 1e-8 reference err_rms 0.0211
+(disagree) → 0.0080 (agree; its `v2_triage` freeze removed), its KPI cells (still known
+failures, trap 9) S1 v_DS at the 10 us turn-on -0.00059 → -0.00345 V (truth -0.00462 V), S3
+ZVS fraction 2/3 → 1 (the truth's; S4 still 2/3, 8.91 V at 13 us), S1 switching energy +84 % →
++16 % but S2 +24 % → +88 % (1.054e-9 → 1.60e-9 J, exact 8.527e-10 J); the restart rule and
+`trbdf2` after 50 ns within 2.5e-5 V / 0.09 V (edge rows) of before, `dsed` unchanged.
+`docs/known-limitations.md` states how the engines read an undeclared capacitor.
+### Fixed (readings change under the restart rule): resistor, inductor, ideal-element and design input-power integrals take the quadrature starts
+
+With `discontinuity_restart=True`, `device_loss_summary`'s resistors, inductors and branch-form
+ideal elements (R_on = 0) and `pulsim.design`'s `p_in` still integrated each restart step from the
+right limit, where the PWL diodes and switches and `res.avg` / `res.integral` already start from
+`result.quadrature_starts`. They now start there too (one helper,
+`_result_views.quadrature_limits_view`, shared with the stored-array recorder pass); peaks keep
+the state values. A branch charge against the in-loop `Recorder` on a 24 V boost with 100 nF
+across its diode (`dt` = 50 ns): 1.5e-7 (resistor, inductor) and 6.3e-7 (ideal switch) → below
+1e-14. `design`'s `p_in` on a 100 kHz buck with 1 nF across its switch: the energy residual moved
+from 6.2e-3 (T/200) and 3.1e-3 (T/400) to 1.0e-3 at both; on the plain buck it moves by 1.5e-9 of
+`p_in`; `design`'s steady-state route on `pwl` (`method='pss'`) runs with the rule whatever the
+caller passes, so its `p_in` moves too (by 5.2e-3 on that 1 nF buck, the same improvement). The
+remaining 1.0e-3 there is the turn-on collapse of the 1 nF (C·V²/2 per period), which `design`'s
+balance does not book (`E_impulse`). On the 48 V C_oss buck of
+`python/tests/test_release_findings_de.py` (0.4 ms) the balance with the source read from the right
+limits (the test helper's old reading, and what `design` did) was +1.19e-2 of the source energy
+(+5.65e-3 at `dt` = 50 ns); `res.integral` already read the source from the quadrature starts:
+−3.04e-4 before this change, −3.05e-4 after (the load resistor's reading moved by 1e-6 toward the
+in-loop record). That test's turn-on window now reads the source through `res.integral`: +0.042
+`E_oss` (was +0.26 through the helper). What was left on that circuit was the engine's turn-off move
+of the charge across the switch, about one `E_oss` per turn-off
+whatever the step (located since: the entry above). Without the rule nothing is stored and every reading is unchanged. Newton
+devices and `design`'s other averages still read the state values.
+
+### Fixed (results change under the restart rule + event split): a diode turn-on inside the first stage of a gate-edge restart step is located
+
+With `discontinuity_restart=True, enable_substep_state_correction=True`, a turn-off edge of a boost
+switch with a capacitance across its diode (1 nF) lets the inductor charge that capacitance to the
+diode's threshold in C·v_out/i_L, up to 12 ns during the start-up, inside the restart step's first
+stage (γ·dt = 15 ns at dt = T/400). Stage 1 already ended with the diode ON, and the start probe
+carried the ramp as a state move that no integral and no record holds: C·v_out of charge per
+edge was missing from ∫i(C) and booked on ∫i(D). That crossing is now located from the step
+start and the step is cut there, as the split already did for a flip in a later stage. Diode
+charge against the load (C1·Δv + ∫i(RL) − Cs·Δv_Cs, in-loop record), 3 ms, release options:
++1.95e-4 / +1.70e-4 → +4.3e-9 / −6.7e-10 at dt = T/400 / T/800 with `V_th = 0`; with
+`V_th = 0.7` +1.88e-4 → −9.98e-6 at T/400, which is the diode's turn-on collapse of the
+capacitor from V_th, now recorded in `reinit_records` at each located turn-on (with it
+added: −2.2e-7). The trajectory moves too (`V_th = 0`): v_out(3 ms) was 5.9 mV (T/400) and 5.2 mV (T/800)
+below a T/20000 run, now 0.47 mV and 0.12 mV above. Also moved: `half_bridge_transformer_dc`
+(a secondary diode's turn-off 27.5 ns after an edge, located at 0.6710275305 ms against 0.6710275322
+ms at dt = 2 ns; before, at the edge; V(out)'s largest error over the run 8.6e-6 V → 7.2e-6 V) and the current-source
+clamp of `test_restart_jump_conservation.py` (the turn-on located at 138 ps, its 2 ps R_on
+settling recorded: 1e-13 J). Every other cell of the `pwl` identity set (387/388) and 19 of 20
+switching circuits under the release options are bit-identical; without the split nothing
+changes. With 100 nF the closure (−8.08e-4 at `V_th = 0.7`) is the same recorded turn-on
+collapse, unchanged (+3.8e-8 at `V_th = 0`).
+
+### Fixed (readings change under the restart rule): stored-array integrals take the restart steps' quadrature
+
+With `discontinuity_restart=True` a restart (sub)step is integrated from a mix of its two SDIRK
+stage solutions, not from a state value. The engine handed that start only to in-loop recorders,
+so `device_loss_summary`, `device_thermal_summary` and `res.avg` / `res.integral` / `res.rms`
+integrated those steps from the right limit: a diode's charge against `C·Δv + ∫i(RL)` read
++1.46e-4 on the transformer rectifier (`dt` = 2 µs; +2.2e-5 at 1 µs), +3.13e-4 on the 325 V
+bridge (`dt` = 1 µs; +5.6e-5 at 0.5 µs) and −2.2e-8 on the half-wave rectifier, where an in-loop
+`Recorder` closes it to 1e-11. The result now keeps those starts beside the right limits
+(`result.quadrature_starts`: per line start the sample its step follows, its time, its row and
+mask, and whether it is a mixed step's held-pieces row; `None` without the rule), and those
+readers start their integrals there. Now −2.9e-12, −4.0e-12, −2.9e-12, −5.9e-12, −2.7e-12, equal
+to the in-loop record; `res.integral("i(D)")` equals the in-loop window integral. Peaks, switching
+edges, `with_event_limits` and the other summary kinds (resistors, inductors, branch-form ideal
+elements, Newton devices) and `pulsim.design`'s readings still read the state values; a line
+ending at a held-pieces row keeps its old start. A step carrying a re-initialisation record now
+starts from its stored quadrature start (not its end sample) where it has one. Without the rule nothing is stored and every reading is unchanged. On a
+snubbed boost (1 nF across the diode, `dt` = T/400) the summary's diode charge moved from −2.2e-3
+to +1.88e-4, the in-loop record's own error: a diode turn-on 15–40 ns after a gate edge is not
+always located inside the step.
+### Tests and docs (no number changes): the C_oss turn-on energy and the in-step IGBT gate fall under the release options
+
+Two expected failures named release defects that the release options already handle; both are now
+measured on those options and the failures are kept only for the option sets that still show them.
+
+- A switch turning on across its charged output capacitance (the 48 V C_oss buck, dt 1e-7 and
+  5e-8): with `discontinuity_restart=True` every one of the 19 edges is a `capacitor_loop` record
+  caused by the switch, booked once as its `E_impulse` (each within 8e-4 of ∫v dq); conduction +
+  impulse is within 0.6 % of the closed form, and the run's energy balance over a turn-on closes to
+  second order in dt. Without the rule (today's default) the 1.2e-5 J is still booked nowhere
+  (`E_cond_electrical` 2.92e-5 J against 4.17e-5 J): that test stays an expected failure.
+- A 1 ps or 100 ps IGBT gate fall inside a restart step with event splitting on (the release):
+  the current is cut (below 1e-14 A), there is no record, and the 5 J is the IGBT's and its
+  free-wheeling diode's conduction energy (within 0.9 % of a tight variable-step run). With the
+  rule but splitting off, 0.478 A stays in the inductor and 4.97 J is booked nowhere: that case
+  stays an expected failure and is now in `docs/known-limitations.md`.
+to +1.88e-4, the in-loop record's own error (fixed in the entry above).
+
+### Fixed (readings change under the restart rule): the benchmark runner's CSV carries the event rows
+
+`benchmarks/tools/benchmark_runner.py` wrote each scenario's `pulsim.csv` from the stored samples
+only. With `discontinuity_restart=True` the result keeps more beside them: events the split
+located inside a step, each jump's right limit and a record's collapse. The KPIs read from the
+CSV then held each turn-on's pre-collapse row over the next step. With the next release's
+defaults (restart rule, split, `control_tick="state"`, `device_path="interface"`) the PSFB's S3
+switching energy read 5.672e-11 J against the exact truth's trapezoid of 3.396e-11 J (+67 %);
+S4 +79 %; the LLC's S_hi read 7.444e-11 J against 7.025e-11 J (+6.0 %). The CSV now has these
+rows (`with_right_limits(with_inner_events(r), collapse=True)`: an inner event at its time, a
+right limit or a collapse one or two ulps after its sample). Now S3 −0.16 %, S4
+−0.25 %, S_hi −0.02 % (`pwl_release` cells in `test_soft_switching_kpi.py`). A result without
+these rows (the fixed engine without the rule) is written as before. A `trbdf2` run gets a
+right-limit row where it stores one (a gate edge on a Newton circuit). Simulation results are
+unchanged.
+
+Still open, and not a reader defect: on a restart step the stored states are not the method's
+quadrature. Read through `pulsim.with_event_limits`, the diode charge on the 325 V bridge
+(`dt` = 1 µs) matches `C·Δv + ∫v/R` to 3.1e-4 (raw samples 4.9e-3); at `dt` 0.5 / 0.25 µs this
+falls to 5.6e-5 / 8.7e-6. An in-loop `Recorder` closes it to 1e-11 or better, because it integrates the
+SDIRK stage combination that the engine passes only to recorders. The release's 1e-9 charge
+identities need that row stored (see `docs/known-limitations.md`).
+### Fixed: a floating diode bridge's turn-ons under the fixed engine's event split
+
+- With `discontinuity_restart=True` and `enable_substep_state_correction=True`, a bridge whose
+  DC side (or AC side) floats, bounded only by its diodes, turned a pair on at one diode's own
+  voltage. That voltage carries the island's common mode, which the solve leaves at round-off
+  (about 10 mV at `dt` = 1 µs, 0.1 V at 0.1 µs): the 325 V / 470 µF bridge's D2 / D4 peak read
+  464.515 A at 1 µs and 465.934 A at 0.1 µs against 466.667 A (2·V_th over the 3 mΩ loop, which
+  the DC-referenced bridge reads), one turn-on fired at a pair sum of 1.120 V instead of 1.4 V.
+  Every solve of the split's settle now takes the island's OFF-diode KCL before a diode reads it:
+  all four diodes read 466.667–466.677 A on both bridges at both steps, every turn-on at a pair
+  sum of 1.400000 V. The floating nodes' stored potentials move to that KCL (v_p + v_n = v_a on a
+  floating DC side; before up to 1.86 V off; the bus v_p − v_n is unchanged). Over 56 runs of such
+  bridges the post-run check's held-diode warnings went 18 → 0, and the V_f = 0 floating bridge's
+  mask-cycle breaches under the split 45 → 0 (they were that common mode). Runs without the split,
+  and split runs without a floating island, are bit-identical.
+
+### Changed: two silent ignores now say so by name
+
+- `CircuitBuilder.set_initial(name, value)` raises `ValueError` naming the device when it is not a
+  linear capacitor (or linear permeance), an inductor or a voltage source. It used to record the
+  value and `initial_state()` dropped it without a word: a saturable permeance (or any other
+  nonlinear capacitor) or a resistor started from zero. Write such a state into
+  `simulate(initial_state=...)` instead.
+- The YAML loader's older device types (`resistor`, `capacitor`, `inductor`, `diode`, `switch`,
+  `mosfet`, the sources, the transformers, ...) ignored a key they do not read. Each such key is
+  now reported as a `UserWarning` naming the device and the key (in `LoadedCircuit.warnings`, as
+  for the other unknown keys); the device still loads. Keys a type reads in one form only are
+  reported in the other (`R_on` of a conductance-form `diode` / `switch`, `g_on` next to a
+  branch-form `R_on`, the two-winding keys of a `saturable_transformer` with `secondaries:`).
+  Shipped files that carried such keys: `examples/induction_motor_dol.yaml` and
+  `docs/yaml-chain.md` set `pole_pairs` on the observer-model `induction_motor`, which does not
+  read it (the chain block does); notebook 15 set `gate` on a `mosfet` and a
+  `mosfet_with_body_diode`, which have no gate pin. All three are fixed. Keys inside `windings:` /
+  `secondaries:` entries, and a scalar `k` of a `multi_winding_transformer`, are not checked.
+  Simulation results are unchanged.
+
+### Fixed (numbers change on `engine='pwl'` without the restart rule): `device_loss_summary`'s resistor across a gate edge
+
+Without the restart rule the fixed engine stores no right limit at a gate edge: the step after it
+starts from the pre-edge sample, and its trapezoidal rule takes that step half under each mask, so
+every current in it jumps at the step's midpoint (a buck's inductor current lags the exact one by
+h/2 · di/dt: 3.4101 A against 3.4280 A at dt = 1e-7). A switch's own `P_avg` / `i_rms` read that
+step as the trapezoid of its end powers, which is that jump; a resistor in series with it, which
+has one stamp, read it as the line from the pre-edge sample, a one-step ramp. Its `P_avg` was low
+by about h / (3 t_on), first order in dt. A resistor now reads the fixed engine's steps that flip
+any mask bit without a stored right limit as the switch does. Measured: 48 V, 1 Ω in series with a
+10 mΩ switch, 50 % PWM at 20 kHz, whole run: 1114.24 / 1121.77 / 1125.54 W at 50 / 100 / 200 steps
+per period → 1129.26 / 1129.28 / 1129.29 W, the switch's own figures (exact 1129.30 W; the rest is
+the run's first step, from an unsolved row: from the 10th period on, 1129.30 W).
+A 48 V → 12 V buck with 0.1 Ω in series with the switch, against the exact engine: −1.35e-2 /
+−6.8e-3 / −3.4e-3 at dt = 1e-7 / 5e-8 / 2.5e-8 → −3.5e-5 / −9.0e-6 / −2.2e-6 (second order). A
+resistor whose current is continuous barely moves (the buck's load: 2e-11 relative). `engine='trbdf2'` keeps the line (its
+step after an edge starts at the edge: the trapezoid read the series resistor +3.1e-3 high
+there); results with right limits (the restart rule, `engine='dsed'`) have no such step and are
+unchanged. Simulation results are unchanged. Still open, now in `docs/known-limitations.md`: on
+`engine='trbdf2'` the switch's own flip-step trapezoid is first order where TR-BDF2 takes a full
+step after the edge (buck switch `i_rms` +1.54e-3 at dt = 5e-8).
+
+Documentation: the recipe for a pulsed current's RMS (AI guide trap 14) was right only without the
+restart rule. With `discontinuity_restart=True`, `np.sqrt(p.time_average(t, i**2))` reads the buck
+switch +5.9e-3 high at dt = 1e-7; `p.time_rms` of `p.with_event_limits(res)` reads it within 3e-8
+(`time_rms(t, y)` itself takes arrays and sees no edge, so it is unchanged). Measured and not
+taken: starting the loss readers' first step after a C_oss collapse at the post-collapse row moves
+the PSFB / LLC readings by at most 9e-5 (the PSFB's D3 / D4 up to 5.9e-3), not consistently closer
+to the exact engine (see the restart-rule notes in `docs/known-limitations.md`).
+### Fixed: `simulate()` without `dt` stalled for minutes on the saturable-primary PSFB
+
+On `trbdf2` (the default route), once the diode chatter guard gives up at an instant it sets a
+step floor of 1e-7 of the span for the next steps. A Newton failure at that floor shrank the step
+by 4, and the next attempt clamped it back up to the floor: the same failed solve until
+`max_steps` (10 M attempts) ran out. The
+saturable-primary PSFB of `test_newton_stall_and_mask_chatter.py`, no `dt`, `t_end = 10 µs`: the
+guard gave up at t = 2.4e-14 s, then about 44,000 identical attempts a second at h = 1e-12 s
+(killed after 3 min; by the code it ends at `max_steps` after about 4 min). A Newton failure at the floor now retakes the step shorter, down to h_min,
+so the run ends in the existing "Newton failed ... with h already at h_min" refusal (1.1 s). The
+floor still bounds the error control. Runs whose Newton never fails at the floor are unchanged:
+the new branch fired in none of the 275 tests of `test_trbdf2_*.py`, `test_mode_trbdf2.py`,
+`test_branch_form_trbdf2.py`, `test_saturable_transformer.py`, `test_hostile_circuits.py`,
+`test_floating_island_rounding.py`, `test_newton_stall_and_mask_chatter.py`,
+`test_bridge_ground_truth.py` and `test_engine_auto.py` (counted with a temporary probe).
+Still open: that PSFB is refused at t = 0 at every `t_end` tried (likely the mask chatter inside
+Newton of the fixed engine's row, not measured on this engine; pass `dt`). `docs/known-limitations.md`: the crash row's exit 139 and the floating-rectifier start
+abort no longer reproduce, nor do the half-wave bridge, the 24.64 V boost and the kilovolt
+landing-step rows; the floating-bridge common-mode row was measured against `pwl` at
+`dt = 1e-6`, itself up to 29.7 V off the exact engine. Each row now carries 2026-12-02 numbers.
+
+### Fixed (readings change under the restart rule): the post-collapse row of `with_right_limits(collapse=True)`
+
+With `discontinuity_restart=True` on `engine='pwl'`, a switch turning on across its charged C_oss
+gets a re-initialisation record, and `pulsim._result_views.with_right_limits(result, collapse=True)`
+adds a row just after the edge for the collapse. That row held the step's END state, so a
+trapezoid over the trace held the end value over the whole first step after the edge. On the
+PSFB reference (`psfb_full_bridge_zvs`) the S3 v_DS at 8 µs+ read −3.63e-4 V; the exact truth
+after the collapse is −5.60e-4 V. The S3 switching energy read −10.3 % of the exact truth's
+trapezoid at dt = 10 ns and −2.8 % at 5 ns (S4: −9.4 % / −2.6 %). The engine's grid rows
+were right (within 3 µV of the truth after every collapse). The row is now the end row carried back to the edge along the
+next step's line, x_k − (h_k / h_{k+1})(x_{k+1} − x_k). After the collapse every unknown follows
+the mode's slow motion, so the line is O(h²) off it. S3 now reads −0.18 % / −0.04 %, S4
+−0.31 % / −0.10 % (S1 and S2 move from −0.03 % to −0.01 %; the LLC's S_hi / S_lo from −0.34 % /
+−0.40 % to +0.005 % / −0.0005 %). The strict xfail in
+`test_soft_switching_kpi.py` is now a passing cell, and the new
+`test_restart_s3_energy_at_two_step_sizes` checks both step sizes. Still open: where the next
+step has an event, a record or another mode, the row stays the end state. The engine does not
+export x(t_e+) after the collapse, and the loss readers (`step_start_states`) still read that
+step as its end power times h. Only this reader changes; simulation results are unchanged. The
+reference harness reads its traces through it (`differential_runner.traces`): its `err_rms` on the
+transformer converters under the restart rule falls (synchronous flyback 1.62e-5 → 1.29e-6, flyback
+9.03e-6 → 2.44e-6, forward 9.61e-6 → 1.40e-6, half bridge with transformer 7.78e-6 → 3.35e-6, `stiff_two_timescale_rc` 3.31e-6 → 1.2e-6;
+`benchmarks/REFERENCE_STATUS.md` regenerated, 9 lines, every one lower). No pass / fail verdict
+moves, and the exact scoreboard's `exact` column does not read these rows.
+
+### Fixed (numbers change under the split): a floating island's common mode on the split's stored pre-event rows
+
+With `discontinuity_restart=True, enable_substep_state_correction=True` on `engine='pwl'`, a
+bridge whose DC side floats (AC side grounded, 470 µF ‖ 1 kΩ, V_th = 0.7 V) stored a diode OFF
+above its threshold: `device_loss_summary` warned "held the diode … OFF while forward-biased"
+on 1–3 samples at dt = 1 µs and 0.5 µs, by up to 13.5 mV (settle) and 7.9 mV
+(`mode_selection='auto'`). The island {p, n} is bounded by OFF diodes only, so its common mode
+is set by their 1e-9 S leakage against the capacitor's C/h stamp, i.e. by the solve's round-off
+(a median 30 mV at dt = 1 µs). Two split paths stored that raw solve: a crossing kept at the step
+end (the D1 + D3 pair read 1.383 V, below 2·V_th, but D1 alone 0.7135 V) and a cut's first piece,
+stored as the event's left-limit row. Both rows now take the island's OFF-diode KCL (one exact
+step, the same correction a lone turn-on's cut already took): D1 reads 0.6915 V there, and no
+diode of this circuit is stored outside the check's band at dt = 1 µs or 0.5 µs, under either
+selection. Over 56 runs (C = 47 µF to 1 mF, dt = 0.25 to 2 µs, both selections) the held-diode
+warnings fall from 107 to 22 (from up to 645 mV to at most 6.8 mV). Still open: a cut whose
+left-limit row lies past the pair's crossing (pair sum up to 1.411 V against 2·V_th = 1.4 V, e.g.
+470 µF at dt = 0.6 µs): a location error the common-mode step does not touch, which now reads
+on both diodes of the pair instead of on one. Only runs with the split and a floating island
+bounded by diodes (no `b_extra_fn`, no device losses) change; the shift moves the island's node
+voltages uniformly (no branch voltage or current inside it changes). A bridge whose AC side
+floats (DC side grounded) is such a run: its stored event rows move by up to 1.69 mV at 1 µs,
+its grid samples do not. Runs without the split are unchanged.
+
+### Fixed (numbers change under the restart rule): a current ramp ending late in a restart piece is cut there
+
+With `discontinuity_restart=True, enable_substep_state_correction=True` on `engine='pwl'`, a state
+that ramps to rest inside a restart piece (a freewheel diode's current reaching zero after a gate
+turn-off) between 1.185·γh and 3γh ≈ 0.88·h of the piece h (γ = 1 − 1/√2) was integrated across
+by SDIRK: the restart probe's jump test does not fire there, so the ramp-end cut (until now only
+for ends before 1.185·γh) was never armed. On a boost cell (12 V, 50 µH, 60 mA freewheel, h =
+0.25 µs) the charge delivered over the edge step read −24 % at 0.36·h, +18 % at 0.5·h, +17 % at
+0.70·h, +11 % at 0.80·h against a 200× refined run; it now reads within 0.5 % across that window
+(both current directions, h = 0.25 and 0.75 µs). The probe's three stages read the ramp (at rest
+by the third, or a kink in the third), and one more probe stage, solved only on those shapes,
+confirms the rest before the piece is cut at the ramp's end. The same read runs when the jump
+test fired on another state and found no ramp end of its own: at h = 1.5 µs the output
+capacitor the ramp feeds (its rate reverses at θ ≈ 2γh) passed the jump test by 0.4 % and the
+step booked a `capacitor_loop` impulse of the whole ½·L·i² (−50 % charge at 0.58·h); it is now
+cut (+0.3 %). A ramp ending after 0.88·h is still integrated across (+6.5 % of its charge at
+0.88·h, +2.1 % at 0.95·h). The rule alone (split off) and runs without the rule are
+unchanged. Two reference circuits move with the split (every other `pwl+split` cell is
+identical; `ll13_active_clamp_forward` only counts the extra probe stage's factorizations), both
+closer to a dt/20 run of themselves (L1 error over the run):
+- `ll15_boost_closed_loop`: 563 restart cuts (was 476; impulse records unchanged, 413); from
+  4.5655 ms on V(vout) moves by up to 2.2e-4 V, I(L) by 4.2e-6 A, a V(sw) sample by up to 42 V
+  at an edge; V(sw) 1.33e-2 → 1.20e-2, V(vout) 2.34e-6 → 2.27e-6.
+- `ll14_buck_closed_loop`: 148 restart cuts (was 27), 18 impulse records (was 7: the short
+  residues of cut pieces; total `dW` 1.408e-8 → 1.411e-8 J); a V(sw) sample moves by up to
+  31 V at an edge (12 µs); V(sw) 1.39e-2 → 1.30e-2, V(vout) 5.72e-6 → 4.61e-6, I(L1)
+  8.25e-6 → 7.36e-6.
+
+### Fixed: `Simulation.run_until(t)` with `t` a rounding off the fixed-step grid
+
+On `engine='pwl'` a run stops on its grid (the last point at or below `t`, padded by 1e-9·dt),
+but `Simulation` recorded `t` itself as the next call's start: `run_until(7 * T)` with
+T = 1e-5 s and dt = 5e-7 s stops at 140·dt = 7e-05 s, one ulp below 7 * T, and the next call
+restarted the grid from 7 * T. With `discontinuity_restart=True` and the split, the gate edge
+at the stop instant was then taken on the other side: a closed PI buck ended 5.07e-4 V off the
+uninterrupted run at 20 T (−2.7e-3 V stopping at 3 * T; an open-loop PWM moved by 6e-14 V). A
+`t` within 1e-9·dt of the point reached now continues from that point, as `restore()` does,
+and the split run equals the uninterrupted one bit for bit. A `t` between grid points (more
+than 1e-9·dt off) behaves as before. A `run_until(t)` or a `simulate(..., resume_from=)` whose
+target is within that window of the point the run already stands on is refused like an equal
+one (`OptionsError`, saying so); it reached the engine before.
+
+### Fixed: no mask-cycle warning for diodes sitting at exactly zero under the restart rule
+
+With `discontinuity_restart=True` on `engine='pwl'`, an idle diode rectifier at exactly 0 V
+(the phase-shifted full bridge example with every gate off) cycled ON (v = V_on = 0) and OFF
+(i = 0) in every settle and raised "diode event iteration failed to settle on 200 of 201 steps
+(... mask cycle)", with waveforms equal to the rule-off run to 2.4e-20 V. A settle cycle whose
+every flip was decided on an exact zero of the diode's law is now handled as before (the bits
+of the last solve kept) but is no longer recorded in `result.event_iteration_breaches`, warned,
+or raised under `strict_event_iterations=True`. Waveforms do not change. Cycles on nonzero
+signals stay reported (the floating V_f = 0 bridge: 55 / 60 cycle breaches → 35 / 45, rule /
+rule + split, the rest exact-zero ties). The guard's own counters
+(`diagnostics["mode_guard"]["mask_cycles"]`, `settle_caps`) still count every cycle.
+
+### Changed: fixed-step control-graph ticks come from the run's event queue
+
+On `engine='pwl'` every control graph's rate group (closed-loop helpers, C blocks, a chain with
+`Rate`s run beside another controller) is now a source of the run's event queue, under both
+`control_tick='label'` and `'state'`; the graph runs its due groups in one pass where it ran
+before. Results, `control_tick_counts`, jitter and snapshots are unchanged except where listed
+below (619 `simulate()` calls of 44 tick / closed-loop / control-graph / resume test files
+digest-identical), and a
+closed-loop pwl run costs 6 to 7 % fewer instructions per step (10 kHz buck: −7.0 % plain,
+−6.8 % with `discontinuity_restart`, −6.1 % with the split): the graph no longer allocates at
+every step. What a user sees:
+- `control_tick='state'` runs with a closed loop or a rated chain now take the kernel object's
+  route, so `record_currents=[...]` and `Recorder(event_rows=True)` run there (they raised
+  `UnsupportedError` before).
+- A graph is queue-driven only during a run: after a `control_tick='state'` run it was left
+  queue-driven and then ticked 0 times when given to `run_transient` as a plain step observer;
+  it now ticks itself there.
+- A `control_tick='state'` pwl snapshot lists its tick sources in the order the variable-step
+  engine registers them (each closed loop at its place among the controllers, then the user
+  graph's groups, then the C blocks'), so a pwl → trbdf2 resume reads each entry as its own
+  source: a Python loop resumed beside a closed loop ticked one fixed step late on trbdf2
+  (24T + dt, 26T + dt, ...); it ticks on its grid now. The graph groups' own entries still carry
+  the fixed engine's one-step state-time lag (`docs/known-limitations.md`).
+- A closed loop reused under `control_tick='state'` by a run that starts later than the last
+  one ended: same ticks, counts and states, but `control_tick_jitter_max` is the ticks' own
+  lateness (0 on the grid) instead of the gap (the graph's index lagged the queue's before).
+- `result.kernel_tick_counts` / `kernel_tick_jitter_max` of a pwl run with a control graph now
+  include the graph's rate groups (after the Python sources); they were empty / 0 for graphs.
+  `control_tick_counts` and `control_tick_jitter_max` are unchanged.
+- **BREAKING:** a control graph `Rate` shorter than the fixed `dt` beside another controller
+  under `control_tick='label'` now raises `ControlGraphBuildError` (a `ValueError`) before the
+  run, as under `'state'`; it raised `SimulationAborted` from inside the run before. Catch
+  `ControlGraphBuildError`, or make the period at least `dt`.
+- New: `Simulation.add_graph_tick(graph, group, period, origin, k0, closed_end, catch_up,
+  slot=-1)`, `Simulation.add_tick(..., slot=-1)`, and `run_transient(tick_marks_from=,
+  tick_catch_ups=, tick_slots=)` (add-unified-event-queue design D11). A `run_until`
+  continuation keeps a graph group's grid (an `origin` of NaN is the first call's start) and
+  takes the graph's own next index; `k0` and `catch_up` apply to the first call only.
+
+### Fixed (numbers change): the exact engine's default selector kept a flyback's secondary diode OFF at the gate-off
+
+With `engine='dsed'` and the default mode selection, a flyback lost its magnetising energy at
+every turn-off: the secondary diode read its on-interval reverse bias (−24 V) at the gate-off,
+stayed OFF, and the event's projection collapsed the 2.06 A magnetising current through the
+switch's `R_off` in 0.26 ps; the forward bias existed only inside that collapsed transient,
+which the complementarity guard did not look at. The guard now samples the settled mode inside
+an event projection that removed more than half of a state larger than 1e-6 of the largest
+one (at τ, τ/10, τ/100, τ/1000 of the collapsed cluster) and hands a diode that breaks its law there to the LCP, as it already did
+for an impulsive re-initialisation. `_flyback(False, 1.0)` of `test_saturable_transformer.py`,
+1 ms: v_out over 0.8–1 ms 0.000 V → 16.3650910 V on a 10 ns output grid (fixed engine with the
+restart rule: 16.3650913–16.3650918 V at dt 2.5 / 5 / 10 ns); `mode_selection='auto'` gives the same bits.
+Default exact-engine results change only where such a collapse hides a forward bias:
+`EXACT_SCOREBOARD` cells (dsed, default) `flyback_converter.yaml` 1.37e-6 → 2.77e-7 and
+`half_bridge_transformer_dc.yaml` 2.99e-6 → 2.61e-6 against the exact truth. `'shadow'` and
+`'legacy'` run the default selector and change with it; `'lcp'` and `'auto'` are unchanged, and
+so are the 36 bit-identity arrays (default and `'shadow'`: buck, boost, bridges). Measured by a
+review on other circuits: a forward converter with a reset winding 0.770 V → 9.1466 V (fixed
+engine 9.1466 V), a two-output flyback 0 / 0 V → 18.913 / 9.212 V, and the flyback at 10× and
+0.1× magnetising inductance; a flyback with an RC or RCD snubber and a coupled pair whose diode
+stays reverse-biased are bit-identical.
+
 ### Fixed: a floating bridge's turn-on inside a restart window, and two floating bridges
 
 With `discontinuity_restart=True` and the split (`enable_substep_state_correction=True`)
@@ -1350,8 +2289,8 @@ Benchmark tooling only: the wheel's API and results do not change.
   (ZVS fraction, switching energy per switch); `python/tests/test_soft_switching_kpi.py`
   holds each column to the truth, the energy to the truth's trapezoid on the
   engine's own grid. Published numbers and known disagreements (strict xfails:
-  plain `pwl` on the LLC/PSFB/buck, the PSFB S3 energy about −10 % under the
-  restart rule, `trbdf2`'s PSFB start): `docs/SOFT_SWITCHING.md`.
+  plain `pwl` on the LLC/PSFB/buck, `trbdf2`'s PSFB start; the PSFB S3 energy
+  under the restart rule, about −10 %, is fixed by the collapse-row entry above): `docs/SOFT_SWITCHING.md`.
 - **Changed** `buck_hard_switching_reference`: its baseline is now the exact truth
   (mpmath; it was a Pulsim run), so the bench is graded against the truth (plain
   `pwl` 0.051 V on V(out), `trbdf2` 5.05e-5 V, threshold 0.1 V unchanged). Its KPIs

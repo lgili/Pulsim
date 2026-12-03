@@ -120,7 +120,7 @@ state, the right limit before any parasitic transient); a candidate that does is
 the pins go ON. Only the pin arbitration under the LCP's decisions (`lcp_decides_`) changes; the
 default guard's repair, which also runs the selector, keeps the old pin judge (review finding).
 
-## Side observation — F-3-3 flyback on the exact engine with the LEGACY selector [M]
+## Side observation — F-3-3 flyback on the exact engine with the LEGACY selector [M] FIXED (default path)
 
 `_flyback(False, 1.0)` of test_saturable_transformer, 100 kHz D = 0.5, `engine='dsed'`, 1 ms:
 legacy (today's default) peak i_p 2.0614 A, v_out(0.8–1 ms) 0.000 V (also at rtol 1e-9); 'auto'
@@ -134,6 +134,17 @@ over, and the guard's judge (horizons past the parasitic transient) confirms the
 repairs). The LCP poses the BE companion over h_e, where the coupling is visible, and turns D1 ON.
 A default-path defect the release's flip to 'auto' fixes; not changed here (not a one-line fix).
 Test: `test_the_flyback_secondary_conducts_on_the_exact_engine` ('auto' passes, 'legacy' strict xfail).
+FIXED on the default path (2026-12-02, fix/core-exact-flyback-settle). The mechanism read with
+the settle instrumented differs from the hypothesis above: at t+ D1 reads v_D = −23.9 V (the
+on-interval's reverse bias, held by the state i_s = −2.4e-8 A through g_off), decided OFF by
+value, not a tie at 0; the projection then collapses the 2.6e-13 s transient (2.06 A) in which
+v_D runs to ~1e8 V forward; both guard judges (projected and held state, at 1e-10 and 1e-8 s)
+look past it. The guard now looks inside a collapse that removed more than half of a state
+(complementarity DECISIONS, 2026-12-02 entry) and the LCP repairs: default = 'auto' to the bit
+(16.356894 V on the event samples, 16.3650910 V on a 10 ns output grid against the fixed engine's
+16.3650913 V). The 16.357 V quoted above for 'auto' is the trapezoid over three samples per
+period, not an engine difference. Both cases of the test are plain now, against the fixed engine
+at rel 2e-6, plus the closed form i_s(0+) = i_p(0−)/N.
 
 ## F-4-3 — ideal PSFB with C_oss / C_j: D1 left ON at −2.2 A under 'auto' [M] FIXED
 

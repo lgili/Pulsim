@@ -740,29 +740,20 @@ TEST_CASE("Params<Real> is bit-identical to the model's own Params (legacy body)
     check_params_real_bit_identical<models::IgbtLevel1, L::IgbtLevel1, 3>({}, -2.0, 16.0, 34);
 }
 
-// ---- the MOSFET law: C¹ through V_DS = 0 (DECISIONS #39) -------------------
+// ---- the MOSFET law: symmetric softplus, passive, C¹ through V_DS = 0 ------
 namespace {
 
-/// The raw terminal-swap mirror of the forward law (the model before #44):
-/// it jumps by 2·f(a, 0) at V_DS = 0.
+/// The law written the naive way, independently of the model's
+/// cancellation-free form: K·[s(a)² − s(u)²]·(1 + λ|V_DS|), s(x) =
+/// ln(1 + e^{κx})/κ (no overflow for the ranges used here, κ|x| ≤ 250).
 template <class S>
-S raw_mirror(const std::array<S, 3>& v, const models::MosfetLevel1::Params& p) {
+S naive_law(const std::array<S, 3>& v, const models::MosfetLevel1::Params& p) {
+    using std::exp; using std::log1p; using std::abs;
     const S vds = v[0] - v[1];
-    const S vov = v[2] - v[1] - p.V_T;
-    if (vds < Real{0}) return -models::MosfetLevel1::forward_current_<S>(vov - vds, -vds, p);
-    return models::MosfetLevel1::forward_current_<S>(vov, vds, p);
-}
-
-/// The raw forward law's current at V_DS = 0⁺ (the leak) times e^{−κ|V_DS|},
-/// mirrored: raw mirror − law, to rounding.
-template <class S>
-S mosfet_leak(const std::array<S, 3>& v, const models::MosfetLevel1::Params& p) {
-    using std::exp;
-    const S vds = v[0] - v[1];
-    const S vov = v[2] - v[1] - p.V_T;
-    if (vds < Real{0})
-        return -models::MosfetLevel1::forward_current_<S>(vov - vds, S{0}, p) * exp(S(p.kappa * vds));
-    return models::MosfetLevel1::forward_current_<S>(vov, S{0}, p) * exp(S(-(p.kappa * vds)));
+    const S a = v[2] - v[1] - p.V_T, u = a - vds;
+    const S sa = log1p(exp(S(p.kappa * a))) / p.kappa;
+    const S su = log1p(exp(S(p.kappa * u))) / p.kappa;
+    return p.K * (sa * sa - su * su) * (S{1} + p.lambda * abs(vds));
 }
 
 /// i and ∂i/∂(v_d, v_s, v_g) of the interface law at (V_DS, V_GS).
@@ -777,26 +768,27 @@ Iv law_at(const models::MosfetLevel1::Params& mp, Real vds, Real vgs) {
     return {F[0], J[0]};
 }
 
-models::MosfetLevel1::Params mosfet(Real K, Real V_T, Real kappa) {
+models::MosfetLevel1::Params mosfet(Real K, Real V_T, Real kappa, Real lambda = 0.02) {
     models::MosfetLevel1::Params p;
     p.K = K;
     p.V_T = V_T;
     p.kappa = kappa;
+    p.lambda = lambda;
     return p;
 }
 
-// default; the equivalence boost's device; a large device
-const std::array<models::MosfetLevel1::Params, 3> kMosfets{
-    models::MosfetLevel1::Params{}, mosfet(0.5, 3.0, 4.0), mosfet(50.0, 3.0, 15.0)};
+// default; the equivalence boost's device; a large device; λ = 0.2
+const std::array<models::MosfetLevel1::Params, 4> kMosfets{
+    models::MosfetLevel1::Params{}, mosfet(0.5, 3.0, 4.0), mosfet(50.0, 3.0, 15.0),
+    mosfet(1.43, 3.0, 15.0, 0.2)};
 
 }  // namespace
 
-TEST_CASE("the MOSFET law is the raw mirror minus its leak at V_DS = 0",
+TEST_CASE("the MOSFET law is the symmetric softplus law",
           "[device][laws][mosfet]") {
-    // Value and Jacobian against the model's AD minus the leak's AD, over
-    // the whole range (threshold band included). The tolerance is a
-    // relative 1e-9 of the terms' scale (two expressions through exp;
-    // the leak itself is up to 1.9e-3·K).
+    // Value and Jacobian against the naive closed form under AD, over the
+    // whole range (threshold band included). Tolerance: a relative 1e-9 of
+    // the terms' scale (the naive form cancels in s² − s² near V_DS = 0).
     std::uint64_t seed = 61;
     for (const auto& mp : kMosfets) {
         Lcg rng{seed++};
@@ -805,7 +797,7 @@ TEST_CASE("the MOSFET law is the raw mirror minus its leak at V_DS = 0",
             using A = ad::ADRealN<3>;
             const std::array<A, 3> xa{A{vds, {1.0, 0.0, 0.0}}, A{0.0, {0.0, 1.0, 0.0}},
                                       A{vgs, {0.0, 0.0, 1.0}}};
-            const A ref = raw_mirror<A>(xa, mp) - mosfet_leak<A>(xa, mp);
+            const A ref = naive_law<A>(xa, mp);
             const auto [i, g] = law_at(mp, vds, vgs);
             const Real scale = mp.K * (1.0 + vds * vds + vgs * vgs);
             INFO("vds " << vds << " vgs " << vgs << " law " << i << " ref " << ref.value());
@@ -816,7 +808,33 @@ TEST_CASE("the MOSFET law is the raw mirror minus its leak at V_DS = 0",
     }
 }
 
-TEST_CASE("the MOSFET law is C1 through V_DS = 0 and the raw mirror is not",
+TEST_CASE("the MOSFET law's Jacobian matches central differences in every region",
+          "[device][laws][mosfet]") {
+    // deep off, threshold band, triode, knee, saturation, reverse; both
+    // κd sides of the log1p/difference switch (κd = 30). Step 1e-6/κ of the
+    // overdrive scale; bound 1e-6 relative to the largest partial + K/κ·1e-9.
+    for (const auto& mp : kMosfets) {
+        for (Real xk : {-40.0, -8.0, -2.0, -0.7, -0.2, 0.0, 0.3, 1.0, 3.0, 12.0, 60.0}) {
+            for (Real dk : {-80.0, -31.0, -29.0, -5.0, -1.0, -1e-3, 1e-3, 0.5, 2.0, 29.0, 31.0,
+                            80.0}) {
+                const Real vgs = mp.V_T + xk / mp.kappa, vds = dk / mp.kappa;
+                const auto s = law_at(mp, vds, vgs);
+                const Real h = 1e-6 / mp.kappa;
+                const Real gd = (law_at(mp, vds + h, vgs).i - law_at(mp, vds - h, vgs).i) / (2 * h);
+                const Real gg = (law_at(mp, vds, vgs + h).i - law_at(mp, vds, vgs - h).i) / (2 * h);
+                const Real ref = std::max({std::abs(s.g[0]), std::abs(s.g[2]), mp.K / mp.kappa});
+                INFO("K " << mp.K << " kappa " << mp.kappa << " xk " << xk << " dk " << dk
+                          << " AD " << s.g[0] << ", " << s.g[2] << " CD " << gd << ", " << gg);
+                CHECK(std::abs(s.g[0] - gd) <= 1e-6 * ref);
+                CHECK(std::abs(s.g[2] - gg) <= 1e-6 * ref);
+                CHECK(std::abs(s.g[0] + s.g[1] + s.g[2]) <= 1e-12 * ref);   // shift-invariant
+                CHECK(s.g[0] >= 0.0);   // no negative conductance anywhere
+            }
+        }
+    }
+}
+
+TEST_CASE("the MOSFET law is C1 through V_DS = 0",
           "[device][laws][mosfet]") {
     for (const auto& mp : kMosfets) {
         // overdrives across the threshold band, in units of 1/κ
@@ -844,27 +862,22 @@ TEST_CASE("the MOSFET law is C1 through V_DS = 0 and the raw mirror is not",
                 }
             }
         }
-        // Control: the raw mirror jumps by 2·f(a, 0) at a = 2.4/κ, the leak's
-        // peak 0.439·K/κ² (DECISIONS #39) — the probe sees a discontinuity.
-        const Real vgs = mp.V_T + 2.4 / mp.kappa;
-        const std::array<Real, 3> vp{1e-12, 0.0, vgs}, vm{-1e-12, 0.0, vgs};
-        const Real jump = raw_mirror<Real>(vp, mp) - raw_mirror<Real>(vm, mp);
-        CHECK(jump > 2.0 * 0.43 * mp.K / (mp.kappa * mp.kappa));
     }
 }
 
-TEST_CASE("the MOSFET law is monotone in V_DS around zero, to 1 pA",
+TEST_CASE("the MOSFET law is passive and monotone in V_DS, threshold band included",
           "[device][laws][mosfet]") {
+    // The sigmoid-blended triode polynomial this law replaced had a negative
+    // slope for V_OV in (≈ −0.75/κ, 0) and past saturation onset, and i·v
+    // down to −0.29 mW (K = 1.43, κ = 15 at V_OV = −0.20 V, V_DS = −0.21 V).
     for (const auto& mp : kMosfets) {
-        // on, near-on and off; NOT the band a ∈ (≈ −0.75/κ, 0) (below)
-        for (Real xk : {0.5, 2.4, 8.0, 60.0, -4.0, -8.0}) {
+        for (Real xk : {-8.0, -3.0, -1.0, -0.75, -0.5, -0.2, 0.0, 0.5, 2.4, 8.0, 60.0}) {
             const Real vgs = mp.V_T + xk / mp.kappa;
-            // a symmetric grid: log-spaced from 1e-13 V, then linear to
-            // ±0.5/κ (beyond, at small |a|, lies the band's mirror image:
-            // V_DS past V_OV, or V_GD − V_T in the band on the reverse side)
+            // log-spaced from 1e-13 V, then linear to ±(|V_OV| + 6/κ), both signs
             std::vector<Real> vds;
             for (int k = -13; k <= -4; ++k) vds.push_back(std::pow(10.0, k));
-            for (int k = 1; k <= 20; ++k) vds.push_back(k * 0.025 / mp.kappa);
+            for (int k = 1; k <= 200; ++k)
+                vds.push_back(k * (std::abs(xk) + 6.0) / (200.0 * mp.kappa));
             std::vector<Real> grid{0.0};
             for (Real d : vds) { grid.push_back(d); grid.push_back(-d); }
             std::sort(grid.begin(), grid.end());
@@ -876,23 +889,14 @@ TEST_CASE("the MOSFET law is monotone in V_DS around zero, to 1 pA",
                           << " i " << s.i << " g " << s.g[0]);
                 CHECK(s.g[0] > 0.0);                  // positive slope
                 CHECK(s.i > prev);                    // strictly increasing
-                CHECK((d == 0.0 ? s.i == 0.0 : s.i * d > 0.0));   // passive here
+                CHECK((d == 0.0 ? s.i == 0.0 : s.i * d > 0.0));   // passive
                 prev = s.i;
             }
         }
-        // The band: the slope at V_DS = 0 is negative (the triode polynomial
-        // at negative overdrive; release list, #44). On the law it is
-        // Kσa·[κ(1−σ²)a + 2σ] (λ aside), negative for a ∈ (≈ −0.75/κ, 0) —
-        // the subtracted leak raises it, so at a = −1/κ it is +0.105·K/κ —
-        // and on the raw forward law (≈ −1.3/κ, 0) (control).
-        const auto s = law_at(mp, 0.0, mp.V_T - 0.5 / mp.kappa);
-        CHECK(s.g[0] < 0.0);
-        CHECK(law_at(mp, 0.0, mp.V_T - 1.0 / mp.kappa).g[0] > 0.0);
-        const Real vgs = mp.V_T - 1.0 / mp.kappa;
-        const Real h = 1e-6 / mp.kappa;
-        const std::array<Real, 3> vp{h, 0.0, vgs}, v0{2.0 * h, 0.0, vgs};
-        CHECK(raw_mirror<Real>(v0, mp) < raw_mirror<Real>(vp, mp));
     }
+    // the reported worst point of the old law
+    const auto w = law_at(mosfet(1.43, 3.0, 15.0), -0.213, 3.0 - 0.203);
+    CHECK(w.i * -0.213 > 0.0);
 }
 
 // add-permeance-magnetic-domain 4.2: the excess-loss law F = c·u/(u²+ε²)^¼.
@@ -969,8 +973,7 @@ TEST_CASE("the excess-loss law: both paths, slope, monotone to 1e-12, regularisa
 
 TEST_CASE("a static reading describes the law both paths stamp",
           "[device][laws][mosfet]") {
-    // V_GS at the leak's peak (a = 2.4/κ), V_DS = 0.1 mV: where the raw
-    // mirror and the law differ by f(a, 0)·e^{−κd} ≈ 0.439·K/κ² (#44).
+    // V_GS just above threshold (a = 2.4/κ), V_DS = 0.1 mV.
     builder::CircuitBuilder b;
     const Real K = 0.5, V_T = 3.0, lam = 0.02, kappa = 4.0;
     b.add_mosfet_level1("M", "d", "gnd", "g", K, V_T, lam, kappa);
@@ -995,7 +998,6 @@ TEST_CASE("a static reading describes the law both paths stamp",
     CHECK(n == 2);
     CHECK(i_m == lo.f[0]);
     CHECK(i_m == models::MosfetLevel1::current<Real>(v.data(), mp));   // one body
-    CHECK(raw_mirror<Real>(v, mp) - i_m > 0.4 * K / (kappa * kappa));  // control: the leak
     CHECK(i_d > 0.0);
 }
 

@@ -290,3 +290,21 @@ def test_trbdf2_runs_an_ideal_switch_closing_a_consistent_capacitor_loop():
     r = _sim(b, t_end=1e-4, switch_fn=lambda t: _mask(b, ["S"]), engine="trbdf2")
     assert len(r.reinit_records) == 0
     assert r._trbdf2_stats["n_reinit_steps"] == 3
+
+
+@pytest.mark.xfail(strict=False, reason=(
+    "open (RELEASE_OPEN_DEFECTS (a)): under the restart rule + split the D1/D4 pair's "
+    "turn-on is located on whichever diode's own chord crosses first; D4 reads the DC "
+    "island's potential, held by Rg = 1 MOhm against C/h and resolved only to ~2e-6 V of "
+    "a 2.6e-4 V swing per step, so round-off picks D1 in one form and D4 in the other "
+    "(cuts 9.8e-8 s apart, the bus 1.86e-4 V apart at 23.7 ms, inside the 2.2e-3 V "
+    "integration error of either form)"))
+def test_branch_form_reproduces_the_conductance_bridge_under_the_split():
+    rule_split = dict(discontinuity_restart=True, enable_substep_state_correction=True,
+                      control_tick="state", device_path="interface")
+    bc, kw, (pn, nn) = _bridge(False)
+    bb, _, _ = _bridge(True)
+    rc, rb = _sim(bc, **kw, **rule_split), _sim(bb, **kw, **rule_split)
+    vc = np.asarray(rc.v(pn)) - np.asarray(rc.v(nn))
+    vb = np.asarray(rb.v(pn)) - np.asarray(rb.v(nn))
+    assert np.max(np.abs(vb - vc)) <= 1e-10 * np.max(np.abs(vc))

@@ -97,9 +97,8 @@ the 1 µs windows, not an `E_oss`.
 | engine | benchmark | measured | truth |
 |---|---|---|---|
 | plain `pwl` (trap 9) | LLC | V_DS at S_lo's 4 µs turn-on 0.918 V; S_hi energy 9.250e-11 J (+32 %) | −0.0011 V; 7.022e-11 J |
-| plain `pwl` (trap 9) | PSFB | ZVS of S3 and S4 2/3 (8.53 V at 8 µs); S1 energy 1.046e-9 J (+84 %) | 1.0; 5.702e-10 J |
+| plain `pwl` (trap 9) | PSFB | V_DS at S1's 10 µs turn-on −0.00345 V; ZVS of S4 2/3 (8.91 V at 13 µs); S1 energy 6.623e-10 J (+16 %) | −0.00462 V; 1.0; 5.702e-10 J |
 | plain `pwl` (trap 9) | buck | ZVS 0.04 (1 of 25 turn-ons read soft) | 0 of 24 |
-| `trbdf2` (F-S-5) | PSFB | V(b) 599.8 V at 3e-16 s after a consistent start | 400 V |
 
 Use the restart rule (`discontinuity_restart=True`), `trbdf2` or `dsed` for these KPIs.
 

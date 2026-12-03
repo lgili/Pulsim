@@ -171,18 +171,22 @@ def _boost(V_th: float, R_load: float):
     return b, pwm, T
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "F-6-7 output rule (batch 14s): the rule's sparser grid (2400 samples, "
-    "3471 before) misses the switch power between samples; Q reads 0.99727 "
-    "at output_rtol=1e-5, 0.99469 at 1e-7. Fixed on the output-rule branch."))
+@pytest.mark.parametrize("rtol", (1e-5, 1e-6))
 @pytest.mark.parametrize("R_load", (500.0, 20.0))
-def test_f24_exact_thermal_ratio_matches_the_fixed_engine(R_load):
+def test_f24_exact_thermal_ratio_matches_the_fixed_engine(R_load, rtol):
     """(T_j_avg - 25)/R_th/P_cond_avg on the output-rule grid read 0.978 /
     1.011 (CCM Q / D1); truth: the fixed engine at T/1000 (0.9946 /
-    0.9943), the exact engine on its event grid (0.9947 / 0.9943)."""
+    0.9943), the exact engine on its event grid (0.9947 / 0.9943).
+    Then Q read 1.00310 / 0.99727 at output_rtol 1e-5 (R_load 500 / 20):
+    the rule held (v(sw) is a line across the 5 us on-time, one stored
+    line), but the thermal network took the switch's g·v² as the line
+    through its end powers, 0.22 % above the exact integral P_cond_avg
+    takes. The mid-step point of _with_step_starts: 0.99988 / 0.99473 at
+    1e-5, 0.99982 / 0.99463 at 1e-6 (fixed engine 0.99979 / 0.99462)."""
     st = [p.FosterStage(R_th_K_per_W=1000.0, tau_s=1e-4)]
     ratio = {}
-    for kind, kw in (("pwl", dict(engine="pwl", dt=1e-8)), ("exact", EXACT_REL)):
+    for kind, kw in (("pwl", dict(engine="pwl", dt=1e-8)),
+                     ("exact", dict(EXACT_REL, output_rtol=rtol))):
         b, pwm, T = _boost(0.7, R_load)
         r = _quiet(p.simulate, b, 3e-3, switch_fn=pwm, **kw)
         th = _quiet(p.device_thermal_summary, b, r, switch_fn=pwm,
