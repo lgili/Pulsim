@@ -226,8 +226,9 @@ def step_start_states(result, states: np.ndarray,
     x(t_e+), continuous where a fast mode the step does not resolve
     collapses just after it (the record reports that collapse), so a line
     from the row would integrate the collapse again (restart line, item 0)."""
-    if getattr(result, "gate_edge_right_limits", -1) == 0:
-        return _reinit_step_starts(result, states, masks)   # trbdf2, diode events only
+    if (getattr(result, "gate_edge_right_limits", -1) == 0
+            and getattr(result, "engine_used", None) == "trbdf2"):
+        return _reinit_step_starts(result, states, masks)   # diode events' right limits only
     idx = getattr(result, "right_limit_index", None)
     rl_st = getattr(result, "right_limit_states", None)
     if idx is None or rl_st is None:
