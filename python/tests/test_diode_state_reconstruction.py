@@ -147,8 +147,8 @@ def test_bridge_summary_reports_conduction_and_agrees_with_result_i(
     from pulsim._result_views import with_inner_events, with_right_limits
     _, r, summary, _, _ = _run_bridge(V_th, engine)
     # release: the peak is the right limit of a located turn-on, which the
-    # trace as the engine took it holds (V_th = 0.7: 465.33 A on pwl, 467.79 A
-    # on the exact route); the raw samples miss it (398.95 A / 463.81 A: the
+    # trace as the engine took it holds (V_th = 0.7: 465.33 A on pwl, 466.664 A
+    # on the exact engine, re-measured; 467.79 A read earlier); the raw samples miss it (398.95 A / 463.81 A: the
     # parked F-6-2 / F-5-6 below). trbdf2 (auto) stores a right limit at each
     # diode event for the trace only: its readers take the stored rows, the
     # summary's peak too (V_th = 0.7: 462.28 A on D2 / D4, the right limit
