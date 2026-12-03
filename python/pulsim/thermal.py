@@ -632,6 +632,18 @@ def _step_mid(start, end) -> np.ndarray:
     return 0.5 * (np.asarray(start, dtype=float)[:-1] + np.asarray(end, dtype=float)[1:])
 
 
+def _offset_slope_mid(i_start, i_end, spec) -> np.ndarray:
+    """``_step_mid`` for ``V_f0·|i| + r_on·i²`` of a current line: the
+    value whose Simpson weight gives the step the exact integral (the
+    ``|i|`` term's own where the line crosses zero, as ``pl_integral_abs``)."""
+    V_f0, r_on = _losses._conduction_model_coeffs(spec)
+    i_s, i_e = np.asarray(i_start, dtype=float)[:-1], np.asarray(i_end, dtype=float)[1:]
+    a, c, m = np.abs(i_s), np.abs(i_e), 0.5 * (i_s + i_e)
+    cross = i_s * i_e < 0
+    mean_abs = np.where(cross, (a * a + c * c) / np.where(cross, 2.0 * (a + c), 1.0), 0.5 * (a + c))
+    return V_f0 * (6.0 * mean_abs - a - c) / 4.0 + r_on * m * m
+
+
 def _with_step_starts(times: np.ndarray, p: np.ndarray,
                       p_start: np.ndarray, p_mid: "np.ndarray | None" = None):
     """``(times, p)`` with the step-start power inserted wherever it
@@ -1050,8 +1062,7 @@ def device_thermal_summary(
                     i_D, c_spec)
                 P_start_t = _losses._conduction_power_offset_slope(
                     i_D_s, c_spec)
-                P_mid_t = _losses._conduction_power_offset_slope(
-                    _step_mid(i_D_s, i_D), c_spec)
+                P_mid_t = _offset_slope_mid(i_D_s, i_D, c_spec)
             else:
                 P_cond_t = v_D * i_D
                 P_start_t = v_D_s * i_D_s
@@ -1078,8 +1089,7 @@ def device_thermal_summary(
             if c_spec is not None:
                 P_cond_t = _losses._conduction_power_offset_slope(i_SW, c_spec)
                 P_start_t = _losses._conduction_power_offset_slope(i_SW_s, c_spec)
-                P_mid_t = _losses._conduction_power_offset_slope(
-                    _step_mid(i_SW_s, i_SW), c_spec)
+                P_mid_t = _offset_slope_mid(i_SW_s, i_SW, c_spec)
             else:
                 P_cond_t = v_SW * i_SW
                 P_start_t = v_SW_s * i_SW_s

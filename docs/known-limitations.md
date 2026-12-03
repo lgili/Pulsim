@@ -349,7 +349,7 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   it bounds is each STORED COLUMN's line between two samples — the states
   and the recovered node voltages and branch currents alike — within
   `max(output_rtol · range, atol, floor)`, `range` the column's range over
-  the run. Not bounded: a quantity computed nonlinearly from columns (a
+  the run so far (at least 1e-3 of its peak). Not bounded: a quantity computed nonlinearly from columns (a
   power `v·i` or `g·v²` read as the line through its end values: a boost
   switch's on-time is one stored line, and that line overstated its
   `g·v²` integral by 0.22 % at 1e-5; the thermal summary now integrates the

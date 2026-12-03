@@ -103,8 +103,10 @@ def test_inductor_cut_set_runs_and_agrees_with_pwl(rtol):
 
     Under the output rule a line current's stored lines are within output_rtol x its range
     (20 A here: 2e-4 A at 1e-5) of the flow, a recovered row as much as a state: measured
-    against the rule-off exact flow at dt 1e-7, 0.83 / 0.68 of that bound at 1e-5 / 1e-6
-    (1.65e-4 / 1.3e-5 A against pwl+split). The 2e-5 A engine distance (rule off: 3.6e-6 A
+    against the rule-off exact flow at dt 1e-7 away from events (+-20 ns), 0.83 / 0.68 of that
+    bound at 1e-5 / 1e-6 (1.65e-4 / 1.3e-5 A against pwl+split on this grid). At an event the
+    line current jumps ~0.4 mA and each run lands the event ~2 ns apart, which reads 4.2e-4 A
+    there at either value: the event's placement, not the rule's line. The 2e-5 A engine distance (rule off: 3.6e-6 A
     against pwl at dt 5e-8) stays the bound's second term."""
     kw = {} if rtol is None else {"output_rtol": rtol}
     with warnings.catch_warnings():

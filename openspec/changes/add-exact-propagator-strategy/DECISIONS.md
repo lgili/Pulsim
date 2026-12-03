@@ -952,7 +952,8 @@ recovered node voltages / branch currents, `output_step_`'s `ty`) by
   line still said 59×; corrected. The property test runs at both values.
 - **Line currents (`bridge3_overlap`)**: stored columns, and within the
   promise: 0.83 / 0.68 of `rtol · range` (range 20 A) against the rule-off
-  exact flow at dt 1e-7. The release mark's 2e-5 A is the 1e-6 promise,
+  exact flow at dt 1e-7, away from events (±20 ns; at an event the current
+  jumps ~0.4 mA and the runs land it ~2 ns apart: 4.2e-4 A at either value). The release mark's 2e-5 A is the 1e-6 promise,
   not the 1e-5 one; the test now bounds by `rtol · range + 2e-5`.
 - **Thermal ratio**: not the rule. `v(sw)` is a line across a boost's
   on-time (one stored line), and the thermal summary drove the Foster
