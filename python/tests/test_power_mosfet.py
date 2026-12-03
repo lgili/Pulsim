@@ -810,7 +810,7 @@ def test_square_law_table_between_nodes_stays_near_its_square_law():
     error on V_GS 2..14 V, V_DS 0..30 V is 2.76 A of I_max = 173 A (1.6 %);
     the earlier law read 2.45 A (1.4 %), and the two laws differ by at most
     0.71 A between nodes. Bound 2.5 % of I_max: round-off is far below it,
-    a lost transconductance (zero x-tangents) read 5.4 A."""
+    a lost transconductance (zero x-tangents) reads 6.4 A."""
     t = _square_law_table()
     worst = 0.0
     for g in np.linspace(2.0, 14.0, 121):

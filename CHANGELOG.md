@@ -28,7 +28,8 @@ row puts the cutoff at that row (one zero row is now enough; two were needed bef
 row the transconductance decays over a third of the top row spacing (it grew linearly).
 
 Numbers (base `land/batch-80` 74a2975e): worst `i·V_DS` −70.9 kW → 0; worst `∂i/∂V_DS` −178 S → 0
-(the scan's grid), on the square-law table −0.13 S → −1.3e-14 S (round-off); change at the nodes 0;
+(datasheet table; scan grid `V_GS` −20..20 V in 0.05 V steps plus 1 mV bands, `V_DS` ±1e-12..1e3 V
+log-spaced plus ±3 V at 1 mV; the value depends on the grid, it reaches −7.5e3 S at a −1 kV gate), on the square-law table −0.13 S → −1.3e-14 S (round-off); change at the nodes 0;
 largest change between nodes 0.71 A of `I_max` 173 A on the square-law table (1.06 A of 134 A on the
 C++ table, 1.08 A of 95 A on the datasheet table); against the square law the table samples the
 interpolation error is 2.76 A (was 2.45 A). Jacobian within 1.5e-7 of central differences. Newton
