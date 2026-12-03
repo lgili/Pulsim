@@ -2129,13 +2129,13 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   ∓120°), 1 mΩ per phase, six PWL diodes (g_on 1e3, g_off 1e-9, V_th 0.7, no ON drop),
   470 µF ‖ 1 kΩ, DC side floating; twin tied to ground through 1 MΩ.
 - **Truth**: in steady state one diode of the charging pair turns on first and alone carries
-  only leakage; the second turns on at its own V_th, closing 0.7 V onto 2 Rs + 2/g_on: 175 A.
+  only leakage (the tied twin: the 1 MΩ tie's 0.3 mA); the second turns on at its own V_th, closing 0.7 V onto 2 Rs + 2/g_on: 175 A.
   The exact engine's `i_peak` reads 175.000 A on the four diodes that are not in the start-up
   inrush (Dtc / Dbb: 140.7 kA, the capacitor charged from 0 V), on both circuits.
 - **Readings** (`i_peak`, dt 1 / 0.1 / 0.01 µs): default 141.8 / 170.8 / 174.57 A; rule alone
   153.8 / 172.5 / 174.76; rule + split 175.000–175.017 (`'auto'` at 1 / 0.1 µs: the same). Floating
-  and 1 MΩ-tied read the same to 1e-3 A. Every exact turn-on lies inside the rule + split
-  run's bracketing step (36 per run, 1 and 0.1 µs); the bus at 60 ms agrees to 4e-12 V.
+  and 1 MΩ-tied read the same to 1e-3 A. Every exact conduction onset above 1 A (36 per run,
+  inrush included) lies inside the rule + split run's bracketing step at 1 and 0.1 µs; the bus at 60 ms agrees to 4e-12 V.
 - **The reported numbers** are `max(res.i)` of the rule + split run at dt = 1 µs (131.0,
   154.8, and 110.8 A over 20–30 ms), not at 0.01 µs (174.1–174.8 A there). After the jump the
   current decays on 2 Rs + 2/g_on against 470 µF (τ 1.9 µs), so a row 0–1 µs after the event

@@ -111,7 +111,7 @@ def _three_phase_bridge(floating=True):
 @pytest.mark.parametrize("floating", [True, False])
 def test_three_phase_bridge_peak_is_the_second_diode_turn_on(floating):
     """Three-phase bridge, DC side floating or 1 MOhm-tied. In steady state one diode of the
-    charging pair turns on first (alone it carries only leakage), the second at its own V_th:
+    charging pair turns on first (alone it carries only leakage, or the tie's 0.3 mA), the second at its own V_th:
     the right limit is V_th / (2 Rs + 2 / g_on) = 0.7 / 4 mOhm = 175 A (the exact engine's
     i_peak: 175.000 A; Dtc / Dbb carry the 140.7 kA start-up inrush, not checked). Measured
     with rule + split: 175.000-175.002 A at 1 us and 0.1 us on both circuits; bound rel 1e-4.
