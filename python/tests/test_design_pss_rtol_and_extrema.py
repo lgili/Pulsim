@@ -143,6 +143,28 @@ def test_a_commutation_corner_reads_the_sample(engine, method, bound):
     assert abs(r.kpis["ripple_i.L"] / truth.kpis["ripple_i.L"] - 1) < bound
 
 
+def dcm_boost(d):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 12.0)
+    b.add_inductor("L", "vin", "sw", 10e-6)
+    b.add_switch("S", "sw", "gnd", 1e3, 1e-9)
+    b.add_diode("D1", "sw", "vout", 1e3, 1e-9)
+    b.add_capacitor("C", "vout", "gnd", 4.7e-6)
+    b.add_resistor("RL", "vout", "gnd", 200.0)
+    return b, p.make_pwm_switch_fn(1 / T, 0.4, b.switch_index_of("S"),
+                                   b.graph.num_switches)
+
+
+def test_a_dcm_boost_ripple_reads_the_corner_sample():
+    # the parabola across the diode's turn-off read ripple_v 0.917 V
+    # against the exact 0.515 V (0.78 off); measured now 1.6e-6
+    truth = _ev(dcm_boost).evaluate({})
+    r = _ev(dcm_boost, "trbdf2", "transient").evaluate({})
+    assert r.status == "ok", r.reason
+    for k in ("ripple_v", "ripple_i.L"):
+        assert abs(r.kpis[k] / truth.kpis[k] - 1) < 1e-4, k
+
+
 @pytest.mark.parametrize("build, kpi, exact, engine, opts, bound", [
     (sine_rc, "ripple_v", P2P_RC, "trbdf2", {}, 1.5e-4),          # 7.2e-5
     (sine_rc, "ripple_v", P2P_RC, "pwl", {"dt": T / 200}, 1e-4),  # 5.0e-5

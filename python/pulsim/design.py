@@ -714,10 +714,17 @@ def _smooth_slopes(tw, yw, k):
     """Near an event, is the waveform still smooth at sample ``k``? The
     four secant slopes over samples ``k-2 .. k+2`` lie on a line in time
     for a smooth extremum (off by O(h^2) of their spread) and form a step
-    at a corner (0.3 of their spread off the best line). A switch that
-    does not drive this waveform (an unrelated branch) leaves it smooth:
-    the vertex is kept there (sine into RC beside a switching branch:
-    7.1e-5 with the vertex, 4.3e-4 without)."""
+    at a corner (at least 0.167 of their spread off the best line, the
+    worst corner measured: 1.7x above the 0.1 threshold; a sine passes
+    from about 8 samples per period). A switch that does not drive this
+    waveform (an unrelated branch) leaves it smooth: the vertex is kept
+    there (sine into RC beside a switching branch: 7.1e-5 with the
+    vertex, 4.3e-4 without).
+    shortcut: a short near-flat plateau at the peak (two events inside
+    the five samples) can pass as smooth and keep a vertex up to 0.28
+    s1 h above the sample (pwl T/200 without restart: 9.7e-6 -> 1.7e-4,
+    under that route's own 1e-3 edge error); cap the lift if a route
+    where it matters appears."""
     if not (2 <= k <= len(yw) - 3):
         return False
     t, y = tw[k - 2:k + 3], yw[k - 2:k + 3]
@@ -1150,6 +1157,14 @@ class Evaluator:
             kw["dt"] = kw["dt"] / 2
             kw["discontinuity_restart"] = True
         elif engine == "trbdf2":
+            if method == "pss" and kw.get("rtol") is not None:
+                # at an explicit rtol the shooting's T/100 step ceiling,
+                # not rtol, sets the error: CCM buck p_out 7.0e-5 at rtol
+                # 1e-5 and 6.3e-5 at 1e-6, 3.5e-5 at both with T/200, so
+                # rtol / 10 alone read 10-120x low. At the route's own
+                # 1e-10 the ceiling does not bind and is left alone.
+                T = self.period(design) if callable(self.period) else self.period
+                kw["dt"] = (kw.get("dt") or T / 100) / 2
             kw["rtol"] = _opt(kw, "rtol", method) / 10
             kw["atol"] = _opt(kw, "atol", method) / 10
         else:
@@ -1181,7 +1196,10 @@ class Evaluator:
             "(an extremum between samples or at a corner: 130x on a "
             "trbdf2 i_peak)" + (
                 "; an error at the level of counters['settle_distance'] "
-                "is not resolved" if engine == "dsed" else ""))
+                "is not resolved" if engine == "dsed" else
+                "; an error below about 1e-7 relative is not resolved (6x "
+                "low to 30x high on a DCM buck)" if engine == "trbdf2"
+                else ""))
 
     def _check_frozen(self):
         """kpis= and constraints= key every design id and the kernel plan;
@@ -2324,7 +2342,8 @@ def _engine_setting(engine, options, method="transient"):
             ", discontinuity_restart" if options.get("discontinuity_restart")
             else "")
     return (f"rtol {_opt(options, 'rtol', method):g}, "
-            f"atol {_opt(options, 'atol', method):g}")
+            f"atol {_opt(options, 'atol', method):g}") + (
+                f", dt {options['dt']:g}" if options.get("dt") else "")
 
 
 def _accuracy_note(engine, options, route="transient") -> str:
