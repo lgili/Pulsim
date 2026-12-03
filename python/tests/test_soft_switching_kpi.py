@@ -283,7 +283,8 @@ def test_runner_writes_the_kpi_columns_and_the_benches_pass(runner):
         assert interp + 0.5 <= bound < interp + 0.55, (case, interp, bound)
     for case in ("llc_half_bridge_zvs", "psfb_full_bridge_zvs"):
         assert status[(case, "variable")][0] == "passed", status
-        # trap 9 on the plain fixed engine: a known disagreement (v2_triage), > 200 V seen
+        # trap 9 on the plain fixed engine: over the 1.7 V bound (PSFB V(b) 45.2 V; 231 V before its
+        # start was consistent)
         assert status[(case, "default")][0] == "failed", status
 
 
@@ -293,7 +294,7 @@ def test_trbdf2_keeps_the_psfb_consistent_start():
     vin at 0 V, the upper C_oss at -400 V, and the first step put the bridge at
     400 + 400 C/(2C) = 600 V on every engine that takes that state (trbdf2
     599.8 V at 3e-16 s; the fixed engine at dt = 1e-13 s 560 V at 1e-13 s, the
-    excess then drained through D1/D3 in ~0.2 ps); dsed leaves an unstated
+    excess then drained through D1/D3 with a ~0.2 ps time constant); dsed leaves an unstated
     capacitor free and kept 400 V. Bound 1 V: the consistent start moves V(b)
     by 4 mV in the first ns (dsed), a miss is ~200 V."""
     with warnings.catch_warnings():

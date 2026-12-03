@@ -13,7 +13,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 (`psfb_full_bridge_zvs.yaml`: upper C_oss C1/C3 `ic: 0`, lower C2/C4 `ic: 400`) the start state
 then left the 400 V bus node at 0 V and the upper C_oss at -400 V; the first step shared the bus's
 jump between the two C_oss by charge and put both bridge nodes at 600 V (`trbdf2` V(b) 599.8 V at
-3e-16 s; the fixed engine 560 V at `dt` = 1e-13 s), drained through the body diodes in ~0.2 ps.
+3e-16 s; the fixed engine 560 V at `dt` = 1e-13 s), drained through the body diodes with a ~0.2 ps
+time constant.
 The exact engine, which leaves an undeclared capacitor free, kept 400 V. That was the
 variable-step "PSFB starts 200 V off" known failure: not an engine defect, the start it was given.
 The reader now passes a capacitor's stated `ic` (an inductor's 0 is still dropped). Only the PSFB's
@@ -21,8 +22,9 @@ start state changes (every other v1 netlist: the same start vector; `dsed` bit-i
 them over 5 % of each run). PSFB, before → after: `trbdf2` max |V(b) - 400| in the first ns
 199.8 → 0.004 V; the plain fixed engine against the trbdf2 rtol 1e-8 reference err_rms 0.0211
 (disagree) → 0.0080 (agree; its `v2_triage` freeze removed), its KPI cells (still known
-failures, trap 9) S1 v_DS at the 10 us turn-on -0.00059 → -0.00345 V (truth -0.00462 V), S3/S4
-ZVS fraction 2/3 → 1 (the truth's), S1 switching energy +84 % → +16 %; the restart rule and
+failures, trap 9) S1 v_DS at the 10 us turn-on -0.00059 → -0.00345 V (truth -0.00462 V), S3
+ZVS fraction 2/3 → 1 (the truth's; S4 still 2/3, 8.91 V at 13 us), S1 switching energy +84 % →
++16 % but S2 +24 % → +88 % (1.054e-9 → 1.60e-9 J, exact 8.527e-10 J); the restart rule and
 `trbdf2` after 50 ns within 2.5e-5 V / 0.09 V (edge rows) of before, `dsed` unchanged.
 `docs/known-limitations.md` states how the engines read an undeclared capacitor.
 
