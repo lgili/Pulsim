@@ -345,12 +345,23 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   the 1e-14 V level) can still add or remove one restart cut. On the
   single-phase bridge both outcomes agree to 2.3e-11 V (`n_restart_cuts`
   4 or 5).
-* **Exact engine output rule** (`engine='exact', output_rtol=...`): a
-  thermal summary read from stored samples depends on the output grid.
-  The first line after an event (within 2 ps of it) can exceed the rule:
-  59× the bound on a DCM switch node, 1491 such lines on `cl_buck_pi`.
-  Closed-loop units sit at the promise (ratio ~1.0, `cl_buck_pi` 1.02),
-  not clearly under it.
+* **Exact engine output rule** (`engine='exact', output_rtol=...`): what
+  it bounds is each STORED COLUMN's line between two samples — the states
+  and the recovered node voltages and branch currents alike — within
+  `max(output_rtol · range, atol, floor)`, `range` the column's range over
+  the run. Not bounded: a quantity computed nonlinearly from columns (a
+  power `v·i` or `g·v²` read as the line through its end values: a boost
+  switch's on-time is one stored line, and that line overstated its
+  `g·v²` integral by 0.22 % at 1e-5; the thermal summary now integrates the
+  product exactly, its `T_j_avg / (R_th · P_cond_avg)` within 1.1e-4 of
+  the fixed engine's). The bound is relative to the column's whole range:
+  a 20 mV conduction drop on a node that swings 24 V is held to 2.4e-4 V
+  at 1e-5, a three-phase line current swinging ±10 A to 2e-4 A. The
+  first line after an event obeys it (1.5e-5 of the bound on `cl_buck_pi`
+  at 1e-5, 3.5e-4 at 1e-6). Closed-loop units sit at the promise:
+  `cl_buck_pi` reads 1.08 raw / 0.999 on the reference's chord at 1e-5;
+  at 1e-6 it reads 2.93 raw / 1.25 on the chord, which the referee cannot
+  resolve (`inside_band`; `buck_dcm` 1.14 / 1.000), not a pass.
 * **Sensitivities** are refused by name at a recorded cut-set jump (a
   DCM buck on `pwl` with splitting that returned a number before).
 * **Exact engine**: twelve paralleled bridges are refused by name; the

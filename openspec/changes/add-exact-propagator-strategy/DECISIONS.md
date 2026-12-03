@@ -939,3 +939,26 @@ hard-switched RC 1e7, buck CCM / DCM 5e7; tier 1 at kappa2 ~ 1 there). The cases
 ...) are not in the census. So on this set the eigenbasis tier takes
 every mask; tier 2 (Pade) and tier 3 are reached only by the stress and
 unit cases (`core/tests/dsed/test_exact_lti.cpp`).
+
+## What the output rule bounds (2026-12-03, fix/core-exact-output-rule-bounds)
+Three release findings were read as the rule failing; each was measured
+(boost, `bridge3_overlap`, `cl_buck_pi` / `buck_dcm`, at `output_rtol`
+1e-5 and 1e-6). The rule bounds every STORED column's line (states and the
+recovered node voltages / branch currents, `output_step_`'s `ty`) by
+`max(output_rtol · range, atol, floor)`; nothing beyond that.
+- **First line after an event**: fixed on 2026-11-28 (the rule places that
+  sample); the referee reads 1.5e-5 / 3.5e-4 of the bound on `cl_buck_pi`
+  and 1.7e-5 / 3.5e-4 on `buck_dcm` (1e-5 / 1e-6). The known-limitations
+  line still said 59×; corrected. The property test runs at both values.
+- **Line currents (`bridge3_overlap`)**: stored columns, and within the
+  promise: 0.83 / 0.68 of `rtol · range` (range 20 A) against the rule-off
+  exact flow at dt 1e-7. The release mark's 2e-5 A is the 1e-6 promise,
+  not the 1e-5 one; the test now bounds by `rtol · range + 2e-5`.
+- **Thermal ratio**: not the rule. `v(sw)` is a line across a boost's
+  on-time (one stored line), and the thermal summary drove the Foster
+  network with the end-power line of `g·v²`; `P_cond_avg` integrates the
+  product of lines exactly. A mid-step point (Simpson value) now gives each
+  exact-engine step the product's integral (`thermal._with_step_starts`).
+- Open: `cl_buck_pi` at 1e-6 reads 2.93 raw / 1.25 on the reference's
+  chord (`inside_band`, unresolved by the referee); not investigated here.
+
