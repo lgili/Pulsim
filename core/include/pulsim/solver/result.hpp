@@ -698,6 +698,9 @@ struct SimulationResult {
     std::vector<Size> right_limit_index;
     std::vector<Real> right_limit_states;
     std::vector<std::uint8_t> right_limit_switch_bits;
+    /// trbdf2: how many right limits a gate edge stored (the rest are diode
+    /// landings'). -1: not known (another engine, or the arrays were set).
+    std::int64_t gate_edge_right_limits = -1;
     std::vector<Size> inner_event_after;
     std::vector<Real> inner_event_times;
     std::vector<Real> inner_event_left, inner_event_right;

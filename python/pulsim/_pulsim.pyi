@@ -343,6 +343,11 @@ class SimulationResult:
         Complete state at the end of the run. Pass it to simulate(resume_from=...) to continue EXACTLY where this left off.
         """
     @property
+    def gate_edge_right_limits(self) -> int:
+        """
+        trbdf2: how many of the right limits a gate edge stored (the others are diode landings'). -1: not known (another engine, or right_limit_index was set from Python).
+        """
+    @property
     def gate_states(self) -> typing.Any:
         """
         Per-sample record of the COMMANDED gate bit each gated PWL device (IGBT, GTO, thyristor, TRIAC) was decided under, in the layout of switch_states (column j = builder.switch_index_of(name); False for every other column). switch_states holds the stamped conduction state. None in a circuit without a gated device.
