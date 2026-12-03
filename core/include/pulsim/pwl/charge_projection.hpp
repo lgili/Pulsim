@@ -12,76 +12,115 @@
 #include "pulsim/models/sine_voltage_source.hpp"
 #include "pulsim/numeric/dense.hpp"
 #include "pulsim/numeric/types.hpp"
+#include "pulsim/pwl/dc_assemble.hpp"
 #include "pulsim/pwl/device_pool.hpp"
+#include "pulsim/topology/switch_state.hpp"
 #include "pulsim/topology/graph.hpp"
 
 #include <algorithm>
+#include <exception>
 #include <optional>
 #include <vector>
 
 namespace pulsim::pwl {
 
-/// The node voltages of a start once every independent voltage source holds
-/// at `t`: from `xn`, the least C-weighted change Σ C_k·(v_k − target_k)² of
-/// the capacitors' voltages (`caps`, `target` one per entry) under the
-/// sources — the charge a source's jump pushes through the capacitors
-/// (resistors, switches, diodes and inductors carry none in zero time), as
-/// the exact engine projects a start and as the fixed / variable-step
-/// engines' first step shares it. Nodes no capacitor or source reaches keep
-/// `xn`. `dc_only`: the DC sources only (a waveform's value is the run's).
-/// nullopt: a branch that could carry that charge otherwise (a controlled
-/// voltage source, a current-controlled current source, a transformer, a
-/// branch-form switch, a nonlinear or stateful device), the sources
-/// contradict each other, or too large.
+/// The node voltages of a start once every voltage-type element holds at
+/// `t`: from `xn` (a full state vector), the least C-weighted change
+/// Σ C_k·(v_k − target_k)² of the capacitors' voltages (`caps`, `target`
+/// one per entry) under the circuit's constraints — the charge a source's
+/// jump pushes through the capacitors, as the exact engine projects a start
+/// and as the fixed / variable-step engines' first step shares it.
+///
+/// The constraints are the DC system's (`dc_assemble` under `mask`) with
+/// every branch that carries no charge in zero time taken out: resistors,
+/// conductance-form switches and diodes, VCCS, current sources and the
+/// resistive / inductive Newton laws (diodes, level-1 MOSFET / IGBT) are
+/// open; an inductor's (a saturable one's) current does not jump. What
+/// stays carries charge: independent voltage sources, a VCVS, a CCVS, an
+/// ideal transformer (its i_p = −n·i_s), a CCCS driven by one of them, an
+/// ideal ON branch-form switch (one with a series R_on, or OFF, is open) as
+/// long as no charge passes through it: a charge through it is the first
+/// step's recorded re-initialisation, and the share is refused.
+/// `mask` nullptr (the builder, before any gate is known): a branch-form
+/// switch is open and, like a nonlinear capacitance, must see its voltage
+/// unchanged by the result, which is then the projection with it in the
+/// circuit too (it takes no charge); otherwise nullopt. Nodes no capacitor
+/// or voltage-type element reaches keep `xn`. `dc_only`: the DC sources
+/// only (a waveform source is open: its value is the run's). nullopt: a
+/// device this does not model (a machine, a line, a gyrator, an external
+/// law, a flux node), the constraints contradict each other, or too large.
 [[nodiscard]] inline std::optional<Vector> charge_projected_nodes(
         const topology::Graph& graph, const DevicePool& pool,
         const std::vector<Index>& caps, const Vector& target,
-        const Vector& xn, Real t, bool dc_only) {
+        const Vector& xn, Real t, bool dc_only,
+        const topology::SwitchStateMask* mask = nullptr) {
     constexpr Index kMaxUnknowns = 512;   // shortcut: dense, as consistent_start_row
     using SK = DevicePool::StoredKind;
     const Index nn = graph.num_nodes();
-    if (pool.num_branch_switches() > 0 || xn.size() < nn) return std::nullopt;
-    struct Src { Index from, to; Real V; };
-    std::vector<Src> srcs;
-    for (Index b = 0; b < graph.num_branches(); ++b) {
-        if (graph.branch(b).kind == topology::BranchKind::Nonlinear) return std::nullopt;
-        if (!pool.is_registered(b)) continue;
-        const auto& br = graph.branch(b);
-        Real V = Real{0};
-        switch (pool.kind_of(b)) {
-        case SK::VoltageSource: V = pool.voltage_source_params(b).V; break;
-        case SK::PWMVoltageSource:
-            if (dc_only) continue;
-            V = models::PWMVoltageSource::value_at(pool.pwm_voltage_source_params(b), t);
-            break;
-        case SK::SineVoltageSource:
-            if (dc_only) continue;
-            V = models::SineVoltageSource::value_at(pool.sine_voltage_source_params(b), t);
-            break;
-        case SK::PulseVoltageSource:
-            if (dc_only) continue;
-            V = models::PulseVoltageSource::value_at(pool.pulse_voltage_source_params(b), t);
-            break;
-        case SK::Resistor: case SK::Switch: case SK::Capacitor: case SK::Inductor:
-        case SK::Diode: case SK::CurrentSource: case SK::VCCS:
-        case SK::SineCurrentSource: case SK::PulseCurrentSource: case SK::PwlCurrentSource:
-            continue;
-        default:
-            return std::nullopt;
-        }
-        srcs.push_back({br.from, br.to, V});
+    const Index n = static_cast<Index>(pool.state_size(graph));
+    if (xn.size() != n || n == 0 || n > kMaxUnknowns || !pool.flux_nodes().empty()) {
+        return std::nullopt;
     }
-    const Index ns = static_cast<Index>(srcs.size());
-    const Index N = nn + ns;
-    if (N > kMaxUnknowns || N == 0) return std::nullopt;
     Real cmax = Real{0};
     for (const Index b : caps) cmax = std::max(cmax, pool.capacitor_params(b).C);
     if (!(cmax > Real{0})) return std::nullopt;
-    // KKT of the change d: (Aᵀ·C·A)·d + Sᵀ·q = Aᵀ·C·(target − A·xn), S·d = V − S·xn
-    // (C scaled by 1/cmax; the min-norm d leaves untouched nodes where they are)
+    const topology::SwitchStateMask off(static_cast<Size>(graph.num_switches()));
+    sparse::Matrix Js;
+    Vector b0;
+    try {
+        dc_assemble(graph, pool, mask != nullptr ? *mask : off, Js, b0, t);
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+    if (Js.rows() != n) return std::nullopt;
+    DenseMatrix K(Js);
+    Vector r = -(K * xn + b0);
+    K.topLeftCorner(nn, nn).setZero();   // the node block: conductances, no charge
+    r.head(nn).setZero();
+    const auto open = [&](Index row) {   // a branch unknown that carries no charge
+        K.row(row).setZero();
+        K(row, row) = Real{1};
+        r[row] = Real{0};
+    };
+    // the branches whose voltage the result must leave as it is (see above)
+    Eigen::Matrix<Index, Eigen::Dynamic, 2> held(graph.num_branches(), 2);
+    Index n_held = 0;
+    // ideal ON branch-form elements: the charge must not pass through them (below)
+    Eigen::Matrix<Index, Eigen::Dynamic, 1> ideal_on(graph.num_branches());
+    Index n_ideal = 0;
+    Size sw = 0;
+    for (Index b = 0; b < graph.num_branches(); ++b) {
+        const auto& br = graph.branch(b);
+        const bool is_sw = br.kind == topology::BranchKind::Switch;
+        const bool on = is_sw && mask != nullptr && mask->get(sw);
+        if (is_sw) ++sw;
+        if (!pool.is_registered(b)) continue;
+        if (pool.is_inductor(b)) {
+            open(pool.branch_var_id_for_inductor(b, graph));
+            continue;
+        }
+        switch (pool.kind_of(b)) {
+        case SK::PWMVoltageSource: case SK::SineVoltageSource: case SK::PulseVoltageSource:
+            if (dc_only) open(pool.branch_var_id_for_source(b, graph));
+            break;
+        case SK::Switch: case SK::Diode:
+            if (pool.is_branch_form(b)) {
+                if (!on || pool.branch_R_on(b) != Real{0}) open(pool.branch_var_id_for_switch(b, graph));
+                else ideal_on[n_ideal++] = pool.branch_var_id_for_switch(b, graph);
+                if (mask == nullptr) held.row(n_held++) << br.from, br.to;
+            }
+            break;
+        case SK::NonlinearCapacitor: case SK::LauritzenDiode:
+            held.row(n_held++) << br.from, br.to;
+            break;
+        case SK::Gyrator: case SK::PmsmMna: case SK::InductionMachineMna:
+        case SK::ExternalDevice: case SK::ExcessLoss: case SK::TransmissionLine:
+            return std::nullopt;
+        default:
+            break;
+        }
+    }
     auto at = [&](Index nd) { return nd >= 0 ? xn[nd] : Real{0}; };
-    DenseMatrix K = DenseMatrix::Zero(N, N);
-    Vector r = Vector::Zero(N);
     for (Size k = 0; k < caps.size(); ++k) {
         const auto& br = graph.branch(caps[k]);
         const Real g = pool.capacitor_params(caps[k]).C / cmax;
@@ -91,19 +130,23 @@ namespace pulsim::pwl {
         if (c >= 0) { K(c, c) += g; r[c] -= e; }
         if (a >= 0 && c >= 0) { K(a, c) -= g; K(c, a) -= g; }
     }
-    for (Index s = 0; s < ns; ++s) {
-        const auto& sr = srcs[static_cast<Size>(s)];
-        const Index row = nn + s;
-        if (sr.from >= 0) { K(row, sr.from) = Real{1}; K(sr.from, row) += Real{1}; }
-        if (sr.to >= 0) { K(row, sr.to) = Real{-1}; K(sr.to, row) -= Real{1}; }
-        r[row] = sr.V - (at(sr.from) - at(sr.to));
-    }
     if (!K.allFinite() || !r.allFinite()) return std::nullopt;
+    // the least-norm change: nodes nothing above reaches stay where they are
     const Vector d = K.completeOrthogonalDecomposition().solve(r);
     const Real scale = std::max({r.lpNorm<Eigen::Infinity>(), xn.head(nn).lpNorm<Eigen::Infinity>(),
                                  Real{1}});
     if (!d.allFinite() || (K * d - r).lpNorm<Eigen::Infinity>() > Real{1e-9} * scale) {
-        return std::nullopt;   // the sources contradict each other
+        return std::nullopt;   // the constraints contradict each other
+    }
+    auto dv = [&](Index nd) { return nd >= 0 ? d[nd] : Real{0}; };
+    for (Index h = 0; h < n_held; ++h) {
+        if (std::abs(dv(held(h, 0)) - dv(held(h, 1))) > Real{1e-9} * scale) return std::nullopt;
+    }
+    // a charge through an ideal ON branch-form element is the first step's
+    // impulsive re-initialisation, recorded there (`reinit_records`, sample 1)
+    // from the declared row: row 0 keeps it, so the record and the samples agree
+    for (Index k = 0; k < n_ideal; ++k) {
+        if (std::abs(d[ideal_on[k]]) > Real{1e-9} * scale) return std::nullopt;
     }
     Vector y = xn;
     y.head(nn) += d.head(nn);

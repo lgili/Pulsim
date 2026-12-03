@@ -74,7 +74,11 @@ public:
             // row 0: the history the run starts from (seeded, or the snapshot's)
             hist_ = h.run_view().history;
             cap_start_.clear();
-            for (const Index br : caps_) cap_start_.push_back(cap_row_(br, x0));
+            // a solved row 0: its voltages and the currents that close KCL there
+            const Vector* r0 = h.run_view().row0;
+            for (const Index br : caps_) {
+                cap_start_.push_back(cap_row_(br, r0 != nullptr ? *r0 : x0, h.run_view().row0_cap));
+            }
         });
     }
 
@@ -166,13 +170,18 @@ public:
 
 private:
     // i(from), i(to), power of a recorded capacitor: the committed i_prev
-    [[nodiscard]] std::vector<Real> cap_row_(Index br, const Vector& x) const {
+    // (`cap`: per history entry, the currents to read instead; nullptr: i_prev)
+    [[nodiscard]] std::vector<Real> cap_row_(Index br, const Vector& x,
+                                             const Real* cap = nullptr) const {
         if (hist_ == nullptr) throw std::logic_error("record_currents: the engine gave no history");
-        for (const auto& e : hist_->entries()) {
+        const auto& es = hist_->entries();
+        for (std::size_t k = 0; k < es.size(); ++k) {
+            const auto& e = es[k];
             if (e.branch_id != br) continue;
             const Real v = stamping::read_node_voltage(x, e.from)
                            - stamping::read_node_voltage(x, e.to);
-            return {e.i_prev, -e.i_prev, v * e.i_prev};
+            const Real i = cap != nullptr ? cap[k] : e.i_prev;
+            return {i, -i, v * i};
         }
         throw std::logic_error("record_currents: capacitor not in the history");
     }

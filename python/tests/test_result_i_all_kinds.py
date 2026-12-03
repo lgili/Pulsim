@@ -87,13 +87,14 @@ def test_capacitor_current_envelope_matches_analytical_rc():
     np.testing.assert_allclose(res.derived.i_smooth("C1")[5:-5], expected[5:-5],
                                atol=5e-5, rtol=2e-2)
     i_C, i_R = np.asarray(res.i("C1")), np.asarray(res.i("R1"))
-    # Row 0 is the zero start the trapezoid assumes (i_prev = 0), not a
-    # solve: KCL from row 1. Bound: 64 eps x (|terms| + (2C/dt + 1/R)|v|).
+    # Row 0 is the solved start row: its capacitor current is the one that
+    # closes KCL there, V_in/R = i_C(0+) (the start companion's 0 before
+    # 2026-12-03). KCL at every row. Bound: 64 eps x (|terms| + (2C/dt + 1/R)|v|).
     g = 2 * C / (tau / 100) + 1 / R
     v = np.abs(np.asarray(res.v("n1"))) + V_in
     bound = 64 * np.finfo(float).eps * (np.abs(i_C) + np.abs(i_R) + g * v)
-    assert i_C[0] == 0.0
-    assert np.all(np.abs(i_C - i_R)[1:] <= bound[1:])
+    assert i_C[0] == pytest.approx(V_in / R, rel=1e-12)
+    assert np.all(np.abs(i_C - i_R) <= bound)
     # the trapezoid at dt = tau/100 from an inconsistent start: within 2 %
     np.testing.assert_allclose(i_C[5:], expected[5:], atol=5e-5, rtol=2e-2)
 

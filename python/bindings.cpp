@@ -4156,6 +4156,12 @@ void init_module(py::module_& m) {
                        "whose diode mode does not hold at t_e+ (no row is "
                        "stored), or a located turn-off solved through g_off "
                        "(the row is stored). 0 with the rule off.")
+        .def_readonly("start_row_newton_failed",
+                       &SimulationResult::start_row_newton_failed,
+                       "pwl / trbdf2: row 0 is the start vector as given "
+                       "because the Newton solve of the static device laws "
+                       "at t_start (the differential states held) did not "
+                       "converge. False when it converged or was not needed.")
         .def_readonly("event_iteration_breaches",
                        &SimulationResult::event_iteration_breaches)
         .def_readonly("newton_roundoff_accepts",

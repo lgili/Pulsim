@@ -475,6 +475,10 @@ struct SimulationResult {
     /// row is stored), or a located turn-off solved through g_off (the row
     /// is stored). 0 off.
     Size n_right_limit_fallbacks = 0;
+    /// Row 0 (pwl / trbdf2) kept the start vector because the Newton solve
+    /// of the circuit's static laws (Shockley / PWL-Newton diode, level-1
+    /// MOSFET / IGBT) at t_start did not converge (pwl/consistent_row.hpp).
+    bool start_row_newton_failed = false;
     /// update-fixed-step-loop-bookkeeping loop counters (`res.counters`):
     /// `switch_fn` evaluations in the step loop, segment lookups the
     /// last-segment memo did not absorb, and rollback snapshots taken.
@@ -771,6 +775,14 @@ struct SimulationResult {
             // after pushing onto `times`).
             switch_state_unsolved.push_back(times.size() - 1);
         }
+    }
+
+    /// Replace the mask of the last recorded sample (row 0 solved under a
+    /// start mode re-decided from the recorded one, pwl/consistent_row.hpp).
+    void restamp_last_switch_state(const topology::SwitchStateMask& m) {
+        if (!has_switch_states || switch_state_bits.size() < switch_state_stride) return;
+        switch_state_bits.resize(switch_state_bits.size() - switch_state_stride);
+        pack_mask_(m, switch_state_bits);
     }
 
     void pack_mask_(const topology::SwitchStateMask& m,

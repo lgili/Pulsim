@@ -79,6 +79,60 @@ phase error therefore grows by about 8e-4 rad per period at the default `rtol` (
 `python/tests/test_trbdf2_diode_turn_off_time.py` checks the located turn-off against its closed form, that no
 reverse current flows after it, and that every event row reads at its located time on a rectifier, a floating
 bridge and `full_bridge_dc`, covering turn-ons and turn-offs.
+### Changed (BEHAVIOUR CHANGE, the start of `pwl` / `trbdf2`): row 0 solved for Newton circuits and re-decided diodes; the start's charge share no longer dropped by a device elsewhere
+
+Three exclusions of the solved start row and of the start's charge share are narrowed. Rows from row 1
+on are bit-identical on every benchmark run (335 runs: `pwl`, `pwl` with the release options,
+`trbdf2`); row 0 moved on 29 of them.
+
+- **Row 0 of a circuit with a static Newton law** (Shockley / Newton diode, level-1 MOSFET, level-1
+  IGBT without tail) is now solved at `t_start` by a damped Newton iteration with the differential
+  states held (`pwl/consistent_row.hpp`). It used to keep the given vector. The exact engine refuses
+  these devices, so the reference is the integration's own consistent point: row 1 of a 1e-12 s step
+  from the same start. Of the 10 benchmark circuits with such a law, 6 read the whole scale off it;
+  5 now read within 5e-7. `buck_igbt` does not converge in 300 iterations: its IGBT, gated ON,
+  carries only the diode's 1e-6 S leakage, deep in its exponential tail. Its row 0 keeps the given
+  vector, and the new `res.start_row_newton_failed` reads `True`. Stateful laws (nonlinear
+  capacitor, saturable inductor, Lauritzen diode, IGBT tail) still keep the given row.
+- **A free diode the solved row contradicts** (recorded OFF and forward-biased, or ON and
+  reverse-biased) is re-decided for row 0 alone, at most 16 modes, and row 0 is solved under that
+  mode. Before, row 0 kept the given vector. Row 0's recorded switch bits and a loss port's tracker
+  follow that mode; the run's first step still decides from the given vector. Against the exact
+  engine's row 0 on the 103 benchmark circuits it runs, 8 → 6 differ: `boost_switching_complex`
+  went from 1.0 of the scale to 6e-16, `three_phase_diode_rectifier` from 1.0 to 2e-16, and
+  `psfb_full_bridge_zvs` from 1.0 to 1.0e-5. The 6 that remain are other mechanisms, listed in
+  `docs/known-limitations.md`: a gate decision, coupled windings, a `g_off`-only node, a shorted
+  C_oss. The pwl goldens `analytic__pwl_diode_drop` and `three_phase_diode_rectifier` change only
+  their switch digest: row 0's diode bits (0 → 1 for the re-decided diodes), from the row-by-row
+  comparison against the base. This applies to every start the row is solved for, builder ICs and an
+  explicit `initial_state=` alike (the engines receive both as the same vector); its differential
+  entries are kept.
+- **The start's charge share** (`builder.initial_state()` and row 0's contradiction path,
+  `pwl/charge_projection.hpp`) is now built from the DC system with the branches that carry no
+  charge in zero time taken out. A VCVS, CCVS, CCCS or ideal transformer now carries its charge.
+  A charge through an ON ideal branch-form switch is the first step's recorded re-initialisation
+  (`reinit_records`, sample 1, from the declared row), so such a start keeps the declared row 0. Resistive and inductive Newton laws carry none. Before, any of these
+  anywhere in the circuit dropped the share. 400 V onto C_top undeclared + C_bot at 100 V, with one of
+  them on other nodes, read 100 V at the midpoint on every row; it now reads 250 V from row 0, as the
+  exact engine does. The midpoint's error against the exact engine over 0.2 ms went from 150 V to
+  0.031 V on `pwl` and from 150 V to 2.2e-4 V on `trbdf2`. A nonlinear capacitance whose voltage the
+  share would change keeps the old start. A VCVS driving a capacitor takes that charge from its own
+  output: 250 V / 125 V, the value the first step from a waveform source gives, where the exact
+  engine reads 235.29 V / 117.65 V (its start is a least C-weighted change).
+
+- **A capacitor's current at a solved row 0** (`res.i(C)` with `record_currents=`, a composite's
+  C_gd / C_ds parts, a recorder's capacitor reading) is now the current that closes KCL at that row,
+  taken from the row's solve. Before, it read the start companion (0 A at a zero start), so KCL
+  through a capacitor failed at row 0: 20 V / 5 Ω onto 1 nF read 4 A in the resistor and 0 A in the
+  capacitor; both read 4 A now. A row 0 that keeps the given vector still reads the start companion.
+
+Changed test expectations: `test_power_mosfet.py`'s fq_device-against-composite comparison compares
+currents from row 1 and asserts the composite's solved row 0 (10 A through the load); the fq_device
+form, an external law, keeps the given row (0 A). `test_result_i_all_kinds.py`'s RC envelope test:
+`i_C[0]` 0 → `V_in/R` = 5 mA, and KCL is asserted from row 0 instead of row 1.
+`test_result_i_resistor.py`'s buck KCL test: KCL from row 0 instead of row 1, and `Cs[0]` 0 → 24 kA
+(the ON 1 kS switch puts 24 V onto Cs held at 0 V). `test_newton_device_currents.py`'s composite
+drain current is compared from row 0 again.
 
 ### Changed (every result with `add_power_mosfet(channel=p.ChannelTable(...))` moves): the tabulated channel is passive and monotone on the whole plane
 
