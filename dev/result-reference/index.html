@@ -2288,6 +2288,21 @@ tested the class name; see the CHANGELOG).</p>
 </tr>
 </tbody>
 </table>
+<p>Row 0 of a <code>pwl</code> or <code>trbdf2</code> run is the start solved at <code>t_start</code>: the capacitor voltages and
+inductor currents of the start vector (builder ICs, the zero start or an explicit
+<code>initial_state=</code>) are kept, the other node voltages and the source currents are solved under the
+mode row 0 records, as the exact engine's row 0 (in-loop recorders, the live stream and a loss
+port's tracker take it as their start). The integration still starts from the vector as given, and controllers primed
+at <code>t_start</code> and <code>step_observer</code>'s calls up to the first step read that vector. Static Newton laws
+(Shockley / Newton diode, level-1 MOSFET, level-1 IGBT without tail) are solved by a Newton
+iteration; a free diode the solved row contradicts is re-decided for row 0 alone (row 0's
+recorded bits follow it; the first step still decides from the given vector). Row 0 keeps the
+given vector when the circuit has a stateful device (nonlinear capacitor, saturable inductor,
+Lauritzen diode, IGBT tail), a machine, a line, a flux node or a <code>b_extra_fn</code>, when that Newton
+solve does not converge (<code>res.start_row_newton_failed</code> is then <code>True</code>), when the declarations
+contradict the circuit, when no diode mode holds, or above 512 unknowns plus capacitors
+(<code>docs/known-limitations.md</code>). A
+resumed run's row 0 is the snapshot's state; a <code>start_from_dc_op=True</code> row 0 is the DC point.</p>
 <p>On an <code>Accepted</code> grid a plain <code>.mean()</code> weights samples, not seconds. Use
 the time-weighted readers below or <a href="../api-reference/#statistics-over-a-result-time-weighted"><code>time_average</code></a>.
 When the stored times are not uniform, <code>res.v(name)</code>, <code>res.i(name)</code>,

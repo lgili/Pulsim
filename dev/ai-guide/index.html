@@ -3045,8 +3045,8 @@ Other <code>simulate</code> keywords: <code>switch_fn</code>, <code>t_start</cod
 <tr>
 <td>14</td>
 <td><code>p.time_rms</code> (and <code>.rms</code>) of a switched current is exact on a fixed grid</td>
-<td>Each edge is a one-step ramp: low by about <code>h / (3 t_on)</code> in <code>i^2</code>. Buck MOSFET (D = 0.25): 1.4942 / 1.4993 / 1.5019 A at <code>dt</code> = 1e-7 / 5e-8 / 2.5e-8, exact 1.5044 A. A switch or PWL diode's <code>i_rms</code> in <code>device_loss_summary</code> is exact</td>
-<td><code>np.sqrt(p.time_average(t, i**2, t_from=...))</code>: 1.5044 A at all three</td>
+<td>Lines join the samples: each edge is a one-step ramp. Buck switch: -6.8e-3 / -3.4e-3 at <code>dt</code> = 1e-7 / 5e-8; restart rule -9.3e-4 / -4.5e-4. <code>device_loss_summary</code>'s <code>i_rms</code> is right</td>
+<td>Restart rule: <code>v = p.with_event_limits(res)</code>, <code>p.time_rms(v.times, v.i(...))</code>; without it <code>np.sqrt(p.time_average(t, i**2))</code></td>
 </tr>
 <tr>
 <td>15</td>

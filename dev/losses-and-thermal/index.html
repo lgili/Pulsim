@@ -2332,8 +2332,14 @@ peak, so <code>i_peak</code> can exceed the largest stored row. On a 325 V bridg
 rectifier with <code>engine='exact'</code>, <code>BR__D1</code> reports <code>i_peak = 466.66420 A</code>
 at <code>t_i_peak = 1.37117804e-05 s</code>, an event instant, while the largest
 stored row of <code>res.i("BR__D1")</code> is 254 A. The value is attained:
-<code>pulsim.with_event_limits(res)</code> holds it one ulp after <code>t_i_peak</code>. An
-inductor's <code>B_peak</code> carries <code>t_B_peak</code>, taken over its stored rows only.</p>
+<code>pulsim.with_event_limits(res)</code> holds it one ulp after <code>t_i_peak</code>. On
+<code>engine='trbdf2'</code> the peak of a resistor, diode or switch also reads the
+right limits stored at diode events, which start no step (see below):
+on the V_th = 0.7 bridge, <code>BR__D2</code> read 462.28 A from the rows and now
+reads 466.656 A, the value <code>with_event_limits</code> holds (the exact engine:
+466.664 A). On a 325 V three-phase bridge the change was 169.44 → 175.007 A
+(the exact engine: 175.000 A). An inductor's <code>B_peak</code> carries <code>t_B_peak</code>,
+taken over its stored rows only.</p>
 <h3 id="steady-state-t_from-t_to">Steady state: <code>t_from</code> / <code>t_to</code><a class="headerlink" href="#steady-state-t_from-t_to" title="Permanent link">&para;</a></h3>
 <p>Every figure covers the whole run, start-up included, unless you pass a
 window in seconds (both <code>device_loss_summary</code> and
@@ -2401,8 +2407,15 @@ The same right limit gives a switch's <code>E_on</code> its current AT the edge.
 Integrating <code>np.trapezoid(result.i(name), result.times)</code> yourself on a
 DSED result keeps that error (first order in the step); read the summary,
 or start each step from the right limit. A step whose two ends carry
-different conductances (a fixed-step or TR-BDF2 commutation step, which
-has no stored right limit) keeps the trapezoid of its two end powers.</p>
+different conductances (a fixed-step commutation step, which has no
+stored right limit) keeps the trapezoid of its two end powers. So does
+the step after a TR-BDF2 diode event: that engine stores the event's
+right limit for the trace (<code>pulsim.with_event_limits</code>, <code>res.at</code>), but the loss,
+thermal and diode-state readers keep starting the step from its stored
+row. Started from the right limit, <code>diode_bridge_rectifier</code>'s D1 <code>P_avg</code>
+moved from 2.2e-5 to 7.6e-5 relative to the exact engine at its defaults. Right limits stored at TR-BDF2 gate edges
+are still used as step starts. The peaks (<code>i_peak</code>, <code>t_i_peak</code>) are the one
+exception: they read the diode-event right limits too.</p>
 <div class="admonition warning">
 <p class="admonition-title">A plain trapezoid over the stored rows reads a jump as a ramp</p>
 <p>Every engine stores the LEFT limit at an event, so averaging or
@@ -2900,7 +2913,9 @@ drain-terminal current and <code>device_loss_summary</code> lists it (<code>kind
 "power_mosfet"</code>, <code>v_DS · i_D</code> of the external pins, gate drive
 excluded). A measured output characteristic replaces the Level-1 law
 with <code>channel=p.ChannelTable(v_gs, v_ds, I)</code> (needs <code>fq_device=True</code>) (monotone, <code>I(V_GS, 0) =
-0</code>, third quadrant by terminal swap).</p>
+0</code>, third quadrant by terminal swap). The interpolation reproduces the nodes, is non-decreasing in
+<code>V_GS</code> and <code>V_DS</code> everywhere (never generates power), falls to 0 at <code>t.v_off</code> below the lowest row
+and saturates above the top row.</p>
 <h2 id="whats-not-covered">What's <em>not</em> covered<a class="headerlink" href="#whats-not-covered" title="Permanent link">&para;</a></h2>
 <p>The kernel runs at fixed <code>dt</code>. We don't resolve sub-<code>dt</code> switching
 waveform shapes — the PSIM annotations capture the right <em>energy</em> per

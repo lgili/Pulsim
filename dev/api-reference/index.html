@@ -3476,7 +3476,8 @@ it) is refused with a <code>ValueError</code> naming the file, unless you pass
 <code>t</code> and <code>i</code> lists, or <code>file:</code> a two-column comma- or space-separated
 table relative to the working directory, <code>#</code> comments allowed;
 <code>periodic</code>). These types are strict: an unknown key is an error naming
-the device.</p>
+the device. The older types ignore an unknown key with a <code>UserWarning</code>
+naming the device and the key.</p>
 <p>The YAML describes the circuit and run settings only — build any gate
 drive yourself (e.g. <code>make_pwm_switch_fn</code>) and pass it as <code>switch_fn=</code>.</p>
 <p>Key checks. The loader accepts only <code>circuit:</code> and <code>simulation:</code> at the
