@@ -262,7 +262,7 @@ struct TrBdf2Options {
     /// pivot), there a solve whose backward error is above 1e-9
     /// (step::kRefineOmegaLoss). Stays off by default: measured 2026-12-03 on
     /// 145 trbdf2 circuits it made none less accurate, but the check on
-    /// every probe-sized solve cost +19..21 % wall time on the four circuits
+    /// every probe-sized solve cost +16..21 % wall time on the five circuits
     /// whose solves are nearly all probe-sized (CHANGELOG).
     bool refine_probe_solves = false;
     /// One SDIRK(2,2) step, its estimate filtered, after a turn-off of a

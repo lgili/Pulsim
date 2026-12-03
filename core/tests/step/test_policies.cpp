@@ -94,8 +94,8 @@ TEST_CASE("refine_once_checked: kept when it lowers the backward error, else x u
     CHECK(std::abs(xw[0] - x_true[0]) < 1e-6);
 
     // the caller-held workspace gives the same bits as the one-shot call, and
-    // a floor above the start's omega leaves x untouched (the conductance-form
-    // default's kRefineOmegaLoss)
+    // a floor above the start's omega leaves x untouched (kRefineOmegaLoss, the
+    // floor of a conductance-form run with refine_probe_solves)
     step::RefineWork work;
     Vector xa = x_true, xb = x_true;
     xa[0] += 1e-3;

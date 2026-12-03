@@ -74,7 +74,8 @@ inline constexpr Real kRefineOmegaFloor = 64 * std::numeric_limits<Real>::epsilo
 /// refine_probe_solves): a node row's omega is its KCL error relative to the
 /// currents it sums, and 1e-9 is the level the 2026-12 survey called a loss
 /// ("more than 1e-9 of the peak current"), four decades under the default rtol
-/// of 1e-5. Below it the refinement changed no accuracy reading and, refining
+/// of 1e-5. Below it the refinement changed no accuracy reading beyond the
+/// exact engine's own floor and, refining
 /// down to 64 eps, cost up to +36 % wall time on circuits whose every solve is
 /// probe-sized (synchronous flyback: 45 % of its 65k checks between 64 eps and
 /// 1e-9, 0.4 % above; 2026-12-03).

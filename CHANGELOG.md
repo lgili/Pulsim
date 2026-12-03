@@ -31,9 +31,12 @@ the exact engine at dt/4, worst observable, over the observable's span):
 | steps (accepted + rejected) | `psfb_full_bridge_zvs` 2486 -> 2509, `llc_half_bridge_zvs` +1, the rest equal or fewer | `synchronous_flyback` 35179 -> 35190, `llc_half_bridge_zvs` 2591 -> 2590, the rest equal |
 | node KCL on probe rows (nodes joined only by R, L, diode, switch) | `ll04_rlc_underdamped` 5.0e-7 -> 1.2e-15 A, `chopper_with_rc_snubber` 5.9e-7 -> 2.2e-16 A, `full_bridge_dc` 1.2e-8 -> 6.7e-16 A | 5.0e-7 -> 1.9e-9 A, 5.9e-7 -> 9.4e-10 A, 1.2e-8 -> 7.0e-9 A; the 20 mH bridge of `test_result_i_all_kinds.py` 3.1e-5 -> 9e-16 A |
 | refinements kept / rejected (of 1.95e6 solves) | 96652 / 0 | 2102 / 0 |
-| wall time, worst (min of 7 runs, median of 5 interleaved processes) | x1.36 allocation-free, x1.89 before (`synchronous_flyback`) | x1.21 `synchronous_flyback`; x1.19 `flyback_converter`, `forward_converter`, `ll09_half_bridge_inverter_leg`; x1.16 `half_bridge_transformer_dc` |
+| wall time, worst (min of 7 runs per process, median of 5 to 7 interleaved processes) | x1.36 allocation-free, x1.89 before (`synchronous_flyback`) | x1.21 `synchronous_flyback`; x1.19 `flyback_converter`, `forward_converter`, `ll09_half_bridge_inverter_leg`; x1.16 `half_bridge_transformer_dc` |
 
-A capacitor node's KCL reads its companion current, whose own rounding is
+`ll10`'s gain is against the exact engine only: against a trbdf2 run at rtol
+1e-8 it reads 2.06e-3 -> 2.05e-3 (that metric side-matches each run's own
+grid near edges), and its nodes are not ones the KCL column can read; the
+mechanism is not diagnosed. A capacitor node's KCL reads its companion current, whose own rounding is
 `eps·2C/h·|v|`: within 20 times of it on and off. The cost is the residual
 check on every probe-sized solve, and those five circuits solve nearly all
 their steps at that size (the synchronous flyback: 65k of 71k solves). So the
