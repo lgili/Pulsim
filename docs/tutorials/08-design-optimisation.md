@@ -126,9 +126,9 @@ refused [1.e+30 1.e+30] [1.e+30]
   silent transient.
 * Only `pss` on `dsed` reads the circuit's own orbit. Every other route
   reads the orbit of its engine, so its KPIs carry that engine's error,
-  which the settle distance does not measure: on the DCM buck,
-  `trbdf2` settles to 2e-10 while `p_out` is 2.3e-5 off, and `pwl` at
-  T/200 is 0.87 % off. Those records say so in
+  which the settle distance does not measure: on one DCM buck
+  `trbdf2` settles to 2e-10 while `p_out` is 2.3e-5 off; on another,
+  `pwl` at T/200 settles to 2e-9 while `p_out` is 0.87 % off. Those records say so in
   `counters["kpi_accuracy"]`. `SteadySpec(error_estimate=True)` measures
   it: the design is evaluated again with the engine refined (`trbdf2`:
   `rtol`, `atol` / 10; `pwl`: `dt` / 2 with `discontinuity_restart`;

@@ -11,19 +11,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Only `steady=SteadySpec(method="pss")` on the exact engine reads the circuit's own periodic orbit. The
 transient route, and `pss` on `pwl` / `trbdf2`, read the orbit of their engine. The record reported only how
 close the run had come to that orbit (`counters["settle_error"]`). Read as an accuracy, that figure was wrong
-by orders of magnitude: on a DCM buck, `trbdf2` read 1.9e-10 while `p_out` was 2.3e-5 off the exact orbit, and
-`pwl` at T/200 read 1.8e-9 while `p_out` was 0.87 % low. What changed:
+by orders of magnitude: on one DCM buck `trbdf2` read 1.9e-10 while `p_out` was 2.3e-5 off the exact orbit; on
+another, `pwl` at T/200 read 1.8e-9 while `p_out` was 0.87 % low. What changed:
 
 - `counters["settle_distance"]` is the new name of that figure. `counters["settle_error"]` still holds the
   same number, so existing callers keep working.
-- Every record with KPIs from these routes carries `counters["kpi_accuracy"]`: a sentence saying that the KPIs carry the
-  engine's own error and naming the engine setting (`rtol` / `atol`, or `dt`). Records from `pss` on the
-  exact engine (the kernel batch included) are unchanged.
+- Every record with KPIs from these routes carries `counters["kpi_accuracy"]`: a sentence saying that the
+  KPIs carry the engine's own error and naming the engine setting (`rtol` / `atol`, or `dt`). It costs
+  0.7 µs per record (a transient evaluation of the CCM buck takes 6.4 ms). Records from `pss` on the exact
+  engine (the kernel batch included) are unchanged.
 - New opt-in `SteadySpec(error_estimate=True)`: the design is evaluated a second time with the engine refined
   (`trbdf2`: `rtol` and `atol` divided by 10; `pwl`: `dt` halved and `discontinuity_restart` on; transient on
   `dsed`: `tol` divided by 100 and twice the samples per period). `counters["kpi_error"][kpi]` is the
-  difference, in the KPI's unit. It costs about 1.3 to 5 times one evaluation. It does not change the KPIs or the design id. Against the exact orbit, on
-  `p_out`, `efficiency` and `ripple_v`, the true error divided by the estimate was 0.98 to 2.1 on two DCM
+  difference, in the KPI's unit. It costs about 1.3 to 5 times one evaluation. It does not change the KPIs
+  or the design id. Against the exact orbit, on `p_out`, `efficiency` and `ripple_v`, the true error divided by the estimate was 0.98 to 2.1 on two DCM
   bucks (`trbdf2`, `pwl` T/200 and T/800). On a CCM buck it was 1.0 to 1.9 on `pwl` and 0.2 to 3 on `trbdf2`,
   except one case: the efficiency on `trbdf2` read 28 times low, for a true error of only 3.4e-10. A peak
   can be off by far more than its estimate (130 times on a `trbdf2` `i_peak`); the record's sentence says so.
