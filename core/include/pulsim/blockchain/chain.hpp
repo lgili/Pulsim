@@ -630,6 +630,8 @@ public:
         last_t_ = s.last_t;
         t0_ = s.t0;
         solver_dt_ = s.solver_dt;
+        // calls made and no step inferred: they were variable-step ticks
+        after_ticks_ = n_calls_ > 0 && !(solver_dt_ > Real{0});
         queued_ = s.queued;
         horizon_x_ = s.horizon_x;
         horizon_t_ = s.horizon_t;
@@ -788,9 +790,16 @@ public:
         if (n_calls_ == 0) {
             t0_ = t;
         } else {
-            if (n_calls_ == 1) {
-                if (!(solver_dt_ > Real{0})) solver_dt_ = t - t0_;
-                check_periods();
+            // dt is inferred from two consecutive fixed-step calls: after a
+            // variable-step run (observe_tick) the gap to its last tick is not
+            // the step, so the first fixed call only re-arms the inference
+            if (n_calls_ == 1 || !(solver_dt_ > Real{0})) [[unlikely]] {
+                if (after_ticks_) {
+                    after_ticks_ = false;
+                } else {
+                    if (!(solver_dt_ > Real{0})) solver_dt_ = t - last_t_;
+                    check_periods();
+                }
             }
             // Label time: the tick runs at the call's label t_n with the
             // state x_{n-1} (the closed-loop helpers' protocol).
@@ -882,6 +891,8 @@ public:
         // The first tick is the earliest group's tick 0, at t0 + its
         // offset (the kernel schedules t0 + offset + k*period).
         if (n_calls_ == 0) t0_ = t - min_group_offset();
+        after_ticks_ = true;   // a later fixed-step run infers its own step
+        if (!dt_given_) solver_dt_ = Real{0};
         restored_ = false;
         last_t_ = t;
         ++n_calls_;
@@ -946,6 +957,7 @@ public:
     void rearm_if_restarted(Real t) {
         if (n_calls_ == 0 || !(t < last_t_)) return;
         n_calls_ = 0;
+        after_ticks_ = false;
         if (!dt_given_) solver_dt_ = Real{0};
         for (auto& g : groups_) { g.k = 0; g.pending = false; }
         // queued_ is kept: a queue-driven group's tick at the new t_start
@@ -969,6 +981,7 @@ public:
         }
         std::fill(pub_.begin(), pub_.end(), Real{0});
         n_calls_ = 0;
+        after_ticks_ = false;
         if (!dt_given_) solver_dt_ = Real{0};
         std::fill(queued_.begin(), queued_.end(), 0);
         has_horizon_x_ = false;
@@ -1537,6 +1550,7 @@ private:
     bool group0_used_ = true;
     Real t0_ = Real{0};
     Real solver_dt_ = Real{0};
+    bool after_ticks_ = false;   // the last call was a variable-step tick
     bool label_time_ = false;
     bool fixed_label_pass_ = false;
     bool queue_driven_ = false;

@@ -454,6 +454,11 @@ class SimulationResult:
     def newton_roundoff_row(self) -> int:
         ...
     @property
+    def quadrature_starts(self) -> typing.Any:
+        """
+        The restart rule's integration starts (what an in-loop recorder's integrals take, not state values): dict of arrays, per line start the sample its step follows ('after'), its time (the sample's, an inner event's, or a held-pieces time: 'held', the line before it held at its start), its row and mask. None: no event-limit record (the fixed engine without the restart rule); empty: no restart step.
+        """
+    @property
     def reinit_records(self) -> list[ReinitRecord]:
         """
         Impulsive re-initialisations of dependent modes (add-branch-form-ideal-switch D4).
@@ -1545,7 +1550,7 @@ class FluxMapDQ:
         ...
 class ChannelTable:
     """
-    Tabulated MOSFET channel I_D(V_GS, V_DS) for add_power_mosfet(channel=): a rectilinear grid, V_DS from 0, I_D(V_GS, 0) = 0, non-decreasing in both arguments (refused by name otherwise, pulsim.NetlistError); bicubic Hermite with monotone per-axis tangents (C1); third quadrant by terminal swap i(V_GS, V_DS < 0) = -I(V_GS - V_DS, -V_DS).
+    Tabulated MOSFET channel I_D(V_GS, V_DS) for add_power_mosfet(channel=): a rectilinear grid, V_DS from 0, I_D(V_GS, 0) = 0, non-decreasing in both arguments (refused by name otherwise, pulsim.NetlistError). Interpolation: C1, exact at the nodes, non-decreasing in V_GS and V_DS everywhere (so i * V_DS >= 0); below the lowest row the current falls to 0 at v_off, above the top row it saturates; third quadrant by terminal swap i(V_GS, V_DS < 0) = -I(V_GS - V_DS, -V_DS).
     """
     def __init__(self, v_gs: collections.abc.Sequence[float], v_ds: collections.abc.Sequence[float], I: collections.abc.Sequence[collections.abc.Sequence[float]]) -> None:
         """
@@ -1564,6 +1569,11 @@ class ChannelTable:
     @property
     def v_gs(self) -> list[float]:
         ...
+    @property
+    def v_off(self) -> float:
+        """
+        V_GS at and below which the channel is off [V]: the square law through the two lowest rows at the last V_DS point (not below 0 V for a lowest row above 0 V); the lowest row itself when it is all zero.
+        """
 class ChargeTable:
     """
     Monotone charge law Q(v) for a nonlinear capacitor: knots (v, Q, C), cubic Hermite with C as exact tangents, so C(v) is the exact derivative of Q(v). Not odd; linear tails at the end-knot slopes; one knot must sit at v = 0 with Q = 0. Fritsch-Carlson monotonicity is checked and a violating tangent clamped.
@@ -1760,7 +1770,7 @@ class CircuitBuilder:
         """
     def add_igbt_level1(self, name: str, collector: str, emitter: str, gate: str, V_CE_sat: float = 1.5, R_CE_sat: float = 0.05, V_T: float = 5.0, kappa: float = 10.0, v_knee: float = 0.01, with_fwd: bool = False, tau_tail: float = 0.0, k_tail: float = 0.0, V_F: float = 0.7, *, form: str = 'conductance') -> CircuitBuilder:
         """
-        Add a 3-terminal IGBT Level 1 (linear-conduction model with cutoff sigmoid). Collector-emitter is a Nonlinear branch; gate is an ideal voltage reference (no gate current). On-state I_C = (V_CE-V_CE_sat) / R_CE_sat, clamped to I_C >= 0 with a knee of width `v_knee` — an IGBT is a minority-carrier device and cannot conduct in reverse. Pass `with_fwd=True` for the co-packaged anti-parallel freewheeling diode, which an inductive load needs: without it there is no path for the freewheeling current and the solve fails. `V_F` is that diode's CONDUCTION DROP (v = V_F + i/1e3 S while on; it turns on at V_F). The transient engines stamp the device per Newton iteration. `tau_tail`/`k_tail` add the TURN-OFF TAIL: when the gate falls below threshold the MOS channel cuts off in nanoseconds, but the carriers stored in the n- drift region can only recombine, and that tail is 40-70% of an IGBT's turn-off energy. `k_tail` is the fraction of on-state current still flowing just after cutoff and `tau_tail` its decay constant (0.1-10 us) — both read straight off a datasheet turn-off waveform, and they must be given together. They default to OFF, unlike the MOSFET's body diode, because NPT/PT/trench/field-stop parts differ by orders of magnitude, so any default would put a fabricated number in your loss report. The DC curve is unchanged either way.
+        Add a 3-terminal IGBT Level 1 (linear-conduction model with cutoff sigmoid). Collector-emitter is a Nonlinear branch; gate is an ideal voltage reference (no gate current). On-state I_C = (V_CE-V_CE_sat) / R_CE_sat, blocking below V_CE_sat with a knee of width `v_knee` — an IGBT is a minority-carrier device and cannot conduct in reverse (only a passive leakage that follows V_CE, at most v_knee^2/(4 V_CE_sat R_CE_sat) for V_CE_sat > 0: 3.3e-4 A at the defaults). Pass `with_fwd=True` for the co-packaged anti-parallel freewheeling diode, which an inductive load needs: without it there is no path for the freewheeling current and the solve fails. `V_F` is that diode's CONDUCTION DROP (v = V_F + i/1e3 S while on; it turns on at V_F). The transient engines stamp the device per Newton iteration. `tau_tail`/`k_tail` add the TURN-OFF TAIL: when the gate falls below threshold the MOS channel cuts off in nanoseconds, but the carriers stored in the n- drift region can only recombine, and that tail is 40-70% of an IGBT's turn-off energy. `k_tail` is the fraction of on-state current still flowing just after cutoff and `tau_tail` its decay constant (0.1-10 us) — both read straight off a datasheet turn-off waveform, and they must be given together. They default to OFF, unlike the MOSFET's body diode, because NPT/PT/trench/field-stop parts differ by orders of magnitude, so any default would put a fabricated number in your loss report. The DC curve is unchanged either way.
         """
     def add_induction_machine_mna(self, name: str, phase_a: str, phase_b: str, phase_c: str, neutral: str, omega_node: str, R_s: float, L_ls: float, R_r: float, L_lr: float, L_m: float, pole_pairs: float, J: float, B: float = 0.0, T_load: float = 0.0, omega0: float = 0.0) -> CircuitBuilder:
         """
@@ -2046,9 +2056,10 @@ class CircuitBuilder:
         """
         Synthesise the flat initial-state vector from recorded
         ICs. Returns a numpy array of size num_nodes +
-        num_state_branches with each IC slot populated and zero
-        elsewhere. Consumed by `pulsim.simulate` when
-        `initial_state=None`.
+        num_state_branches with each IC slot populated (when a
+        declared value is nonzero, the nodes DC voltage sources
+        hold placed with them) and zero elsewhere. Consumed by
+        `pulsim.simulate` when `initial_state=None`.
         """
     def magnetic_element(self, name: str) -> dict[typing.Any, typing.Any]:
         """
@@ -2135,9 +2146,9 @@ class CircuitBuilder:
     def set_initial(self, name: str, value: float) -> None:
         """
         Record or override an initial condition for a named
-        capacitor (volts) or inductor (amps). Raises
+        capacitor (volts), inductor or voltage source (amps). Raises
         out_of_range if the name doesn't match a registered
-        branch.
+        branch, ValueError for any other kind of device.
         """
     def set_param(self, name: str, value: float) -> None:
         """

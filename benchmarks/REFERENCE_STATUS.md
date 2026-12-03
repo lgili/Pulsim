@@ -16,76 +16,68 @@ fails when its err_rms grows past 2x the frozen `known_err:`.
 
 | configuration | agree | disagree | error | refused | unverified |
 |---|---:|---:|---:|---:|---:|
-| pwl | 102 | 9 | 1 | 0 | 0 |
+| pwl | 83 | 28 | 1 | 0 | 0 |
+| pwl+restart | 102 | 9 | 1 | 0 | 0 |
+| pwl+split | 102 | 9 | 1 | 0 | 0 |
 | trbdf2 | 109 | 2 | 1 | 0 | 0 |
 | dsed | 103 | 0 | 0 | 9 | 0 |
-| auto | 109 | 2 | 1 | 0 | 0 |
-| pwl@legacy | 82 | 29 | 1 | 0 | 0 |
-| pwl+restart@legacy | 102 | 9 | 1 | 0 | 0 |
-| pwl+split@legacy | 103 | 8 | 1 | 0 | 0 |
-| trbdf2@legacy | 109 | 2 | 1 | 0 | 0 |
-| dsed@legacy | 103 | 0 | 0 | 9 | 0 |
 
-### Fixed engine: the default against the legacy columns (circuits where any does not agree)
+### Fixed engine: restart rule and split (circuits where any of the three does not agree)
 
-| circuit | tol | pwl | pwl@legacy | pwl+restart@legacy | pwl+split@legacy |
-|---|---:|---:|---:|---:|---:|
-| closed_loop/cl_boost_pi.yaml | 0.02 | 9.45e-06 | 0.0582 | 0.0511 | 8.32e-05 |
-| closed_loop/ll14_buck_closed_loop.yaml | 0.02 | 0.111 | 0.249 | 0.144 | 0.11 |
-| closed_loop/ll15_boost_closed_loop.yaml | 0.02 | 0.027 | 0.22 | 0.0484 | 0.027 |
-| closed_loop/ll16_flyback_closed_loop.yaml | 0.02 | 0.0942 | 0.112 | 0.113 | 0.0937 |
-| linear/current_source_rl_step.yaml | 0.001 | 4e-05 | 0.00577 | 4e-05 | 4e-05 |
-| linear/rl_natural_response.yaml | 0.001 | 3.98e-05 | 0.00577 | 3.98e-05 | 3.98e-05 |
-| magnetics/half_bridge_transformer_dc.yaml | 0.02 | 3.12e-06 | 0.101 | 3.35e-06 | 3.12e-06 |
-| magnetics/transformer_leakage.yaml | 0.001 | 0.00409 | 0.0041 | 0.00409 | 0.00409 |
-| stress/high_q_rlc_ringdown.yaml | 0.02 | 0.0149 | 0.0229 | 0.0149 | 0.0149 |
-| switching/basic/vcswitch_resistor.yaml | 0.02 | 0.0332 | 0.0332 | 0.005 | 0.0193 |
-| switching/boost/boost_pfc_open_loop.yaml | 0.02 | 1.05e-05 | 0.0304 | 0.0191 | 1.05e-05 |
-| switching/boost/ll07_boost_vcswitch.yaml | 0.02 | 0.0445 | 0.0983 | 0.0445 | 0.0445 |
-| switching/boost/ll12_pfc_boost_continuous.yaml | 0.02 | 0.0753 | 0.083 | 0.0753 | 0.0753 |
-| switching/buck/ll06_buck_vcswitch.yaml | 0.02 | 0.043 | 0.0781 | 0.0792 | 0.0431 |
-| switching/buck/ll08_buck_mosfet.yaml | 0.02 | 0.0652 | 0.227 | 0.0656 | 0.0652 |
-| switching/inverter/ll09_half_bridge_inverter_leg.yaml | 0.02 | 0.0102 | 0.0707 | 0.0102 | 0.0102 |
-| switching/inverter/ll10_full_bridge_inverter_lc.yaml | 0.02 | 0.000127 | 0.05 | 0.000127 | 0.000127 |
-| switching/isolated/flyback_converter.yaml | 0.02 | 2.44e-06 | 0.949 | 2.44e-06 | 2.44e-06 |
-| switching/isolated/forward_converter.yaml | 0.02 | 1.43e-06 | 0.707 | 1.4e-06 | 1.43e-06 |
-| switching/isolated/full_bridge_dc.yaml | 0.02 | 2.72e-05 | 0.0829 | 2.72e-05 | 2.72e-05 |
-| switching/isolated/ll11_llc_resonant_converter.yaml | 0.02 | error | error | error | error |
-| switching/isolated/ll13_active_clamp_forward.yaml | 0.02 | 0.00207 | 4.51 | 0.00207 | 0.00207 |
-| switching/isolated/llc_half_bridge_zvs.yaml | 0.02 | 0.00059 | 0.021 | 0.00059 | 0.00059 |
-| switching/isolated/psfb_full_bridge_zvs.yaml | 0.02 | 0.0017 | 0.0211 | 0.0017 | 0.0017 |
-| switching/isolated/synchronous_flyback.yaml | 0.02 | 1.29e-06 | 0.207 | 1.29e-06 | 1.29e-06 |
-| switching/multilevel/cascaded_h_bridge_5level.yaml | 0.02 | 5.69e-05 | 0.0274 | 5.69e-05 | 5.69e-05 |
-| switching/multilevel/flying_capacitor_3level.yaml | 0.02 | 3.74e-05 | 0.0466 | 3.74e-05 | 3.74e-05 |
-| switching/multilevel/mmc_4cell_chain.yaml | 0.02 | 5.74e-05 | 0.0268 | 5.74e-05 | 5.74e-05 |
-| switching/multilevel/t_type_3level_halfbridge.yaml | 0.02 | 4.24e-05 | 0.0782 | 4.24e-05 | 4.24e-05 |
-| three_phase/three_phase_diode_rectifier.yaml | 0.02 | 0.0006 | 1.51 | 0.00765 | 0.000611 |
+| circuit | tol | pwl | pwl+restart | pwl+split |
+|---|---:|---:|---:|---:|
+| closed_loop/cl_boost_pi.yaml | 0.02 | 0.0582 | 0.0511 | 7.22e-05 |
+| closed_loop/ll14_buck_closed_loop.yaml | 0.02 | 0.249 | 0.144 | 0.111 |
+| closed_loop/ll15_boost_closed_loop.yaml | 0.02 | 0.22 | 0.0484 | 0.027 |
+| closed_loop/ll16_flyback_closed_loop.yaml | 0.02 | 0.112 | 0.113 | 0.0942 |
+| linear/current_source_rl_step.yaml | 0.001 | 0.00577 | 4e-05 | 4e-05 |
+| linear/rl_natural_response.yaml | 0.001 | 0.00577 | 3.98e-05 | 3.98e-05 |
+| magnetics/half_bridge_transformer_dc.yaml | 0.02 | 0.101 | 3.35e-06 | 2.97e-06 |
+| magnetics/transformer_leakage.yaml | 0.001 | 0.0041 | 0.00409 | 0.00409 |
+| stress/high_q_rlc_ringdown.yaml | 0.02 | 0.0229 | 0.0149 | 0.0149 |
+| switching/basic/vcswitch_resistor.yaml | 0.02 | 0.0332 | 0.005 | 0.0332 |
+| switching/boost/boost_pfc_open_loop.yaml | 0.02 | 0.0304 | 0.0191 | 1.05e-05 |
+| switching/boost/ll07_boost_vcswitch.yaml | 0.02 | 0.0983 | 0.0445 | 0.0445 |
+| switching/boost/ll12_pfc_boost_continuous.yaml | 0.02 | 0.083 | 0.0753 | 0.0753 |
+| switching/buck/ll06_buck_vcswitch.yaml | 0.02 | 0.0781 | 0.0792 | 0.043 |
+| switching/buck/ll08_buck_mosfet.yaml | 0.02 | 0.227 | 0.0655 | 0.0652 |
+| switching/inverter/ll09_half_bridge_inverter_leg.yaml | 0.02 | 0.0707 | 0.0102 | 0.0102 |
+| switching/inverter/ll10_full_bridge_inverter_lc.yaml | 0.02 | 0.05 | 0.000127 | 0.000127 |
+| switching/isolated/flyback_converter.yaml | 0.02 | 0.949 | 2.44e-06 | 2.44e-06 |
+| switching/isolated/forward_converter.yaml | 0.02 | 0.707 | 1.4e-06 | 1.43e-06 |
+| switching/isolated/full_bridge_dc.yaml | 0.02 | 0.0829 | 2.72e-05 | 2.72e-05 |
+| switching/isolated/ll11_llc_resonant_converter.yaml | 0.02 | error | error | error |
+| switching/isolated/ll13_active_clamp_forward.yaml | 0.02 | 4.51 | 0.00207 | 0.00207 |
+| switching/isolated/llc_half_bridge_zvs.yaml | 0.02 | 0.021 | 0.00059 | 0.00059 |
+| switching/isolated/synchronous_flyback.yaml | 0.02 | 0.207 | 1.29e-06 | 1.29e-06 |
+| switching/multilevel/cascaded_h_bridge_5level.yaml | 0.02 | 0.0274 | 5.69e-05 | 5.69e-05 |
+| switching/multilevel/flying_capacitor_3level.yaml | 0.02 | 0.0466 | 3.74e-05 | 3.74e-05 |
+| switching/multilevel/mmc_4cell_chain.yaml | 0.02 | 0.0268 | 5.74e-05 | 5.74e-05 |
+| switching/multilevel/t_type_3level_halfbridge.yaml | 0.02 | 0.0782 | 4.24e-05 | 4.24e-05 |
+| three_phase/three_phase_diode_rectifier.yaml | 0.02 | 1.51 | 0.00765 | 0.0006 |
 
 ### Every cell that differs from its frozen `known:` entry (every configuration)
 
 | circuit | config | frozen | now | err_rms | why |
 |---|---|---|---|---:|---|
-| switching/basic/vcswitch_resistor.yaml | pwl+restart@legacy | disagree (0.0682) | agree | 0.005 | now agree: drop the freeze |
-| switching/basic/vcswitch_resistor.yaml | pwl+split@legacy | disagree (0.0332) | agree | 0.0193 | now agree: drop the freeze |
-| switching/boost/boost_pfc_open_loop.yaml | pwl+restart@legacy | disagree (0.0304) | agree | 0.0191 | now agree: drop the freeze |
-| switching/inverter/ll10_full_bridge_inverter_lc.yaml | pwl | disagree (0.05) | agree | 0.000127 | now agree: drop the freeze |
-| switching/inverter/ll10_full_bridge_inverter_lc.yaml | pwl+restart@legacy | disagree (0.05) | agree | 0.000127 | now agree: drop the freeze |
-| switching/inverter/ll10_full_bridge_inverter_lc.yaml | pwl+split@legacy | disagree (0.05) | agree | 0.000127 | now agree: drop the freeze |
-| switching/isolated/full_bridge_dc.yaml | pwl | disagree (0.0815) | agree | 2.72e-05 | now agree: drop the freeze |
-| switching/isolated/full_bridge_dc.yaml | pwl+restart@legacy | disagree (0.0815) | agree | 2.72e-05 | now agree: drop the freeze |
-| switching/isolated/full_bridge_dc.yaml | pwl+split@legacy | disagree (0.0815) | agree | 2.72e-05 | now agree: drop the freeze |
-| switching/multilevel/cascaded_h_bridge_5level.yaml | pwl | disagree (0.0269) | agree | 5.69e-05 | now agree: drop the freeze |
-| switching/multilevel/cascaded_h_bridge_5level.yaml | pwl+restart@legacy | disagree (0.0269) | agree | 5.69e-05 | now agree: drop the freeze |
-| switching/multilevel/cascaded_h_bridge_5level.yaml | pwl+split@legacy | disagree (0.0269) | agree | 5.69e-05 | now agree: drop the freeze |
-| switching/multilevel/flying_capacitor_3level.yaml | pwl | disagree (0.05) | agree | 3.74e-05 | now agree: drop the freeze |
-| switching/multilevel/flying_capacitor_3level.yaml | pwl+restart@legacy | disagree (0.05) | agree | 3.74e-05 | now agree: drop the freeze |
-| switching/multilevel/flying_capacitor_3level.yaml | pwl+split@legacy | disagree (0.05) | agree | 3.74e-05 | now agree: drop the freeze |
-| switching/multilevel/mmc_4cell_chain.yaml | pwl | disagree (0.0264) | agree | 5.74e-05 | now agree: drop the freeze |
-| switching/multilevel/mmc_4cell_chain.yaml | pwl+restart@legacy | disagree (0.0264) | agree | 5.74e-05 | now agree: drop the freeze |
-| switching/multilevel/mmc_4cell_chain.yaml | pwl+split@legacy | disagree (0.0264) | agree | 5.74e-05 | now agree: drop the freeze |
-| switching/multilevel/t_type_3level_halfbridge.yaml | pwl | disagree (0.0738) | agree | 4.24e-05 | now agree: drop the freeze |
-| switching/multilevel/t_type_3level_halfbridge.yaml | pwl+restart@legacy | disagree (0.0738) | agree | 4.24e-05 | now agree: drop the freeze |
-| switching/multilevel/t_type_3level_halfbridge.yaml | pwl+split@legacy | disagree (0.0738) | agree | 4.24e-05 | now agree: drop the freeze |
+| closed_loop/ll16_flyback_closed_loop.yaml | pwl | disagree (0.261) | disagree | 0.112 | improved 0.261 -> 0.112: re-freeze |
+| closed_loop/ll16_flyback_closed_loop.yaml | pwl+split | disagree (0.245) | disagree | 0.0942 | improved 0.245 -> 0.0942: re-freeze |
+| switching/basic/vcswitch_resistor.yaml | pwl+restart | disagree (0.0682) | agree | 0.005 | now agree: drop the freeze |
+| switching/boost/boost_pfc_open_loop.yaml | pwl+restart | disagree (0.0304) | agree | 0.0191 | now agree: drop the freeze |
+| switching/boost/ll07_boost_vcswitch.yaml | pwl+restart | disagree (0.0997) | disagree | 0.0445 | improved 0.0997 -> 0.0445: re-freeze |
+| switching/boost/ll07_boost_vcswitch.yaml | pwl+split | disagree (0.0997) | disagree | 0.0445 | improved 0.0997 -> 0.0445: re-freeze |
+| switching/inverter/ll10_full_bridge_inverter_lc.yaml | pwl+restart | disagree (0.05) | agree | 0.000127 | now agree: drop the freeze |
+| switching/inverter/ll10_full_bridge_inverter_lc.yaml | pwl+split | disagree (0.05) | agree | 0.000127 | now agree: drop the freeze |
+| switching/isolated/full_bridge_dc.yaml | pwl+restart | disagree (0.0815) | agree | 2.72e-05 | now agree: drop the freeze |
+| switching/isolated/full_bridge_dc.yaml | pwl+split | disagree (0.0815) | agree | 2.72e-05 | now agree: drop the freeze |
+| switching/multilevel/cascaded_h_bridge_5level.yaml | pwl+restart | disagree (0.0269) | agree | 5.69e-05 | now agree: drop the freeze |
+| switching/multilevel/cascaded_h_bridge_5level.yaml | pwl+split | disagree (0.0269) | agree | 5.69e-05 | now agree: drop the freeze |
+| switching/multilevel/flying_capacitor_3level.yaml | pwl+restart | disagree (0.05) | agree | 3.74e-05 | now agree: drop the freeze |
+| switching/multilevel/flying_capacitor_3level.yaml | pwl+split | disagree (0.05) | agree | 3.74e-05 | now agree: drop the freeze |
+| switching/multilevel/mmc_4cell_chain.yaml | pwl+restart | disagree (0.0264) | agree | 5.74e-05 | now agree: drop the freeze |
+| switching/multilevel/mmc_4cell_chain.yaml | pwl+split | disagree (0.0264) | agree | 5.74e-05 | now agree: drop the freeze |
+| switching/multilevel/t_type_3level_halfbridge.yaml | pwl+restart | disagree (0.0738) | agree | 4.24e-05 | now agree: drop the freeze |
+| switching/multilevel/t_type_3level_halfbridge.yaml | pwl+split | disagree (0.0738) | agree | 4.24e-05 | now agree: drop the freeze |
 
 ### Edge diagnostic of every cell that disagrees on the gate
 
@@ -101,227 +93,211 @@ cell disagrees by edge timing; edge err above it: the states differ.
 
 | circuit | config | tol | err_rms | worst observable | edge err | excluded | timing (s) | timing (steps) |
 |---|---|---:|---:|---|---:|---:|---:|---:|
-| closed_loop/cl_boost_pi.yaml | pwl@legacy | 0.02 | 0.0582 | V(out) | undersampled | 11.8% | 1.5e-06 | 2.9 |
-| closed_loop/cl_boost_pi.yaml | pwl+restart@legacy | 0.02 | 0.0511 | V(out) | 0.0459 | 1.8% | 0.0013 | 2.6e+03 |
-| closed_loop/ll14_buck_closed_loop.yaml | pwl | 0.02 | 0.111 | V(sw) | 0.0562 | 2.8% | 5e-07 | 1 |
-| closed_loop/ll14_buck_closed_loop.yaml | pwl@legacy | 0.02 | 0.249 | V(sw) | undersampled | 10.0% | 4.9e-07 | 0.98 |
-| closed_loop/ll14_buck_closed_loop.yaml | pwl+restart@legacy | 0.02 | 0.144 | I(L1) | 0.135 | 0.0% | 3.5e-07 | 0.7 |
-| closed_loop/ll14_buck_closed_loop.yaml | pwl+split@legacy | 0.02 | 0.11 | V(sw) | 0.0562 | 2.8% | 5e-07 | 0.99 |
-| closed_loop/ll15_boost_closed_loop.yaml | pwl | 0.02 | 0.027 | V(sw) | 0.00501 | 10.0% | 2.5e-07 | 0.5 |
-| closed_loop/ll15_boost_closed_loop.yaml | pwl@legacy | 0.02 | 0.22 | V(sw) | undersampled | 20.0% | 2.5e-07 | 0.5 |
-| closed_loop/ll15_boost_closed_loop.yaml | pwl+restart@legacy | 0.02 | 0.0484 | V(sw) | 0.0453 | 0.0% | 2.5e-07 | 0.5 |
-| closed_loop/ll15_boost_closed_loop.yaml | pwl+split@legacy | 0.02 | 0.027 | V(sw) | 0.00501 | 10.0% | 2.5e-07 | 0.5 |
-| closed_loop/ll16_flyback_closed_loop.yaml | pwl | 0.02 | 0.0942 | V(drain) | 0.00645 | 6.3% | 2.5e-07 | 1 |
-| closed_loop/ll16_flyback_closed_loop.yaml | pwl@legacy | 0.02 | 0.112 | V(drain) | 0.0403 | 7.5% | 2.4e-07 | 0.96 |
-| closed_loop/ll16_flyback_closed_loop.yaml | pwl+restart@legacy | 0.02 | 0.113 | V(drain) | 0.113 | 0.0% | 1.3e-07 | 0.5 |
-| closed_loop/ll16_flyback_closed_loop.yaml | pwl+split@legacy | 0.02 | 0.0937 | V(drain) | 0.00654 | 6.2% | 2.5e-07 | 0.99 |
-| linear/current_source_rl_step.yaml | pwl@legacy | 0.001 | 0.00577 | V(out) | 0.00563 | 0.0% |  |  |
-| linear/rl_natural_response.yaml | pwl@legacy | 0.001 | 0.00577 | V(node) | 0.00563 | 0.0% |  |  |
-| magnetics/half_bridge_transformer_dc.yaml | pwl@legacy | 0.02 | 0.101 | V(out) | chatter | 5.6% | 1.1e-05 | 1.1e+02 |
-| magnetics/transformer_leakage.yaml | pwl | 0.001 | 0.00409 | V(sec) | 0.00409 | 0.0% |  |  |
-| magnetics/transformer_leakage.yaml | pwl@legacy | 0.001 | 0.0041 | V(sec) | 0.0041 | 0.0% |  |  |
-| magnetics/transformer_leakage.yaml | pwl+restart@legacy | 0.001 | 0.00409 | V(sec) | 0.00409 | 0.0% |  |  |
-| magnetics/transformer_leakage.yaml | pwl+split@legacy | 0.001 | 0.00409 | V(sec) | 0.00409 | 0.0% |  |  |
+| closed_loop/cl_boost_pi.yaml | pwl | 0.02 | 0.0582 | V(out) | undersampled | 11.8% | 1.5e-06 | 2.9 |
+| closed_loop/cl_boost_pi.yaml | pwl+restart | 0.02 | 0.0511 | V(out) | 0.0459 | 1.8% | 0.0013 | 2.6e+03 |
+| closed_loop/ll14_buck_closed_loop.yaml | pwl | 0.02 | 0.249 | V(sw) | undersampled | 10.0% | 4.9e-07 | 0.98 |
+| closed_loop/ll14_buck_closed_loop.yaml | pwl+restart | 0.02 | 0.144 | I(L1) | 0.135 | 0.0% | 3.5e-07 | 0.7 |
+| closed_loop/ll14_buck_closed_loop.yaml | pwl+split | 0.02 | 0.111 | V(sw) | 0.0561 | 2.8% | 5e-07 | 1 |
+| closed_loop/ll15_boost_closed_loop.yaml | pwl | 0.02 | 0.22 | V(sw) | undersampled | 20.0% | 2.5e-07 | 0.5 |
+| closed_loop/ll15_boost_closed_loop.yaml | pwl+restart | 0.02 | 0.0484 | V(sw) | 0.0453 | 0.0% | 2.5e-07 | 0.5 |
+| closed_loop/ll15_boost_closed_loop.yaml | pwl+split | 0.02 | 0.027 | V(sw) | 0.00501 | 10.0% | 2.5e-07 | 0.5 |
+| closed_loop/ll16_flyback_closed_loop.yaml | pwl | 0.02 | 0.112 | V(drain) | 0.0403 | 7.5% | 2.4e-07 | 0.96 |
+| closed_loop/ll16_flyback_closed_loop.yaml | pwl+restart | 0.02 | 0.113 | V(drain) | 0.113 | 0.0% | 1.3e-07 | 0.5 |
+| closed_loop/ll16_flyback_closed_loop.yaml | pwl+split | 0.02 | 0.0942 | V(drain) | 0.00645 | 6.3% | 2.5e-07 | 1 |
+| linear/current_source_rl_step.yaml | pwl | 0.001 | 0.00577 | V(out) | 0.00563 | 0.0% |  |  |
+| linear/rl_natural_response.yaml | pwl | 0.001 | 0.00577 | V(node) | 0.00563 | 0.0% |  |  |
+| magnetics/half_bridge_transformer_dc.yaml | pwl | 0.02 | 0.101 | V(out) | chatter | 5.6% | 1.1e-05 | 1.1e+02 |
+| magnetics/transformer_leakage.yaml | pwl | 0.001 | 0.0041 | V(sec) | 0.0041 | 0.0% |  |  |
+| magnetics/transformer_leakage.yaml | pwl+restart | 0.001 | 0.00409 | V(sec) | 0.00409 | 0.0% |  |  |
+| magnetics/transformer_leakage.yaml | pwl+split | 0.001 | 0.00409 | V(sec) | 0.00409 | 0.0% |  |  |
+| stress/high_q_rlc_ringdown.yaml | pwl | 0.02 | 0.0229 | V(out) | 0.0229 | 0.0% |  |  |
 | stress/high_q_rlc_ringdown.yaml | trbdf2 | 0.001 | 0.00566 | V(out) | 0.00566 | 0.0% |  |  |
-| stress/high_q_rlc_ringdown.yaml | auto | 0.001 | 0.00566 | V(out) | 0.00566 | 0.0% |  |  |
-| stress/high_q_rlc_ringdown.yaml | pwl@legacy | 0.02 | 0.0229 | V(out) | 0.0229 | 0.0% |  |  |
-| stress/high_q_rlc_ringdown.yaml | trbdf2@legacy | 0.001 | 0.00566 | V(out) | 0.00566 | 0.0% |  |  |
 | switching/basic/vcswitch_resistor.yaml | pwl | 0.02 | 0.0332 | V(out) | 1.13e-21 | 0.3% | 9.9e-08 | 0.99 |
-| switching/basic/vcswitch_resistor.yaml | pwl@legacy | 0.02 | 0.0332 | V(out) | 1.13e-21 | 0.3% | 9.9e-08 | 0.99 |
-| switching/boost/boost_pfc_open_loop.yaml | pwl@legacy | 0.02 | 0.0304 | V(out) | chatter | 22.4% | 0.0016 | 8e+02 |
-| switching/boost/ll07_boost_vcswitch.yaml | pwl | 0.02 | 0.0445 | V(ctrl) | 3.3e-05 | 1.6% | 1.9e-07 | 0.97 |
-| switching/boost/ll07_boost_vcswitch.yaml | pwl@legacy | 0.02 | 0.0983 | V(ctrl) | 0.00217 | 3.2% | 1.9e-07 | 0.97 |
-| switching/boost/ll07_boost_vcswitch.yaml | pwl+restart@legacy | 0.02 | 0.0445 | V(ctrl) | 0.0128 | 0.0% | 1.9e-07 | 0.97 |
-| switching/boost/ll07_boost_vcswitch.yaml | pwl+split@legacy | 0.02 | 0.0445 | V(ctrl) | 3.3e-05 | 1.6% | 1.9e-07 | 0.97 |
-| switching/boost/ll12_pfc_boost_continuous.yaml | pwl | 0.02 | 0.0753 | V(ctrl) | 1.29e-05 | 3.0% | 2.3e-07 | 0.92 |
-| switching/boost/ll12_pfc_boost_continuous.yaml | pwl@legacy | 0.02 | 0.083 | V(ctrl) | 0.000125 | 3.3% | 2.3e-07 | 0.92 |
-| switching/boost/ll12_pfc_boost_continuous.yaml | pwl+restart@legacy | 0.02 | 0.0753 | V(ctrl) | 0.0413 | 0.0% | 1.2e-07 | 0.46 |
-| switching/boost/ll12_pfc_boost_continuous.yaml | pwl+split@legacy | 0.02 | 0.0753 | V(ctrl) | 1.29e-05 | 3.0% | 2.3e-07 | 0.92 |
-| switching/buck/ll06_buck_vcswitch.yaml | pwl | 0.02 | 0.043 | V(sw) | 0.00574 | 1.9% | 2e-05 | 99 |
-| switching/buck/ll06_buck_vcswitch.yaml | pwl@legacy | 0.02 | 0.0781 | V(ctrl) | 0.021 | 2.8% | 2e-05 | 99 |
-| switching/buck/ll06_buck_vcswitch.yaml | pwl+restart@legacy | 0.02 | 0.0792 | V(sw) | 0.0384 | 0.9% | 1.3e-07 | 0.64 |
-| switching/buck/ll06_buck_vcswitch.yaml | pwl+split@legacy | 0.02 | 0.0431 | V(sw) | 0.00568 | 1.9% | 2e-05 | 99 |
-| switching/buck/ll08_buck_mosfet.yaml | pwl | 0.02 | 0.0652 | V(gate) | 0.00419 | 3.2% | 2e-07 | 1 |
-| switching/buck/ll08_buck_mosfet.yaml | pwl@legacy | 0.02 | 0.227 | V(sw) | 0.155 | 3.2% | 3.9e-07 | 2 |
-| switching/buck/ll08_buck_mosfet.yaml | pwl+restart@legacy | 0.02 | 0.0656 | V(sw) | 0.0169 | 3.2% | 2.1e-07 | 1.1 |
-| switching/buck/ll08_buck_mosfet.yaml | pwl+split@legacy | 0.02 | 0.0652 | V(gate) | 0.00421 | 3.2% | 2e-07 | 1 |
-| switching/inverter/ll09_half_bridge_inverter_leg.yaml | pwl@legacy | 0.02 | 0.0707 | V(ctrl_hi) | 0.0104 | 2.0% | 2.3e-12 | 9.1e-06 |
-| switching/inverter/ll10_full_bridge_inverter_lc.yaml | pwl@legacy | 0.02 | 0.05 | V(ctrl_a_lo) | 0.000195 | 1.0% | 3e-12 | 1.2e-05 |
-| switching/isolated/flyback_converter.yaml | pwl@legacy | 0.02 | 0.949 | V(out) | chatter | 19.1% | 2e-05 | 2e+02 |
-| switching/isolated/forward_converter.yaml | pwl@legacy | 0.02 | 0.707 | V(out) | chatter | 6.2% | 9.9e-06 | 99 |
-| switching/isolated/full_bridge_dc.yaml | pwl@legacy | 0.02 | 0.0829 | V(load_p) | 3.54e-06 | 4.0% | 1e-07 | 0.5 |
+| switching/basic/vcswitch_resistor.yaml | pwl+split | 0.02 | 0.0332 | V(out) | 1.13e-21 | 0.3% | 9.9e-08 | 0.99 |
+| switching/boost/boost_pfc_open_loop.yaml | pwl | 0.02 | 0.0304 | V(out) | chatter | 22.4% | 0.0016 | 8e+02 |
+| switching/boost/ll07_boost_vcswitch.yaml | pwl | 0.02 | 0.0983 | V(ctrl) | 0.00217 | 3.2% | 1.9e-07 | 0.97 |
+| switching/boost/ll07_boost_vcswitch.yaml | pwl+restart | 0.02 | 0.0445 | V(ctrl) | 0.0128 | 0.0% | 1.9e-07 | 0.97 |
+| switching/boost/ll07_boost_vcswitch.yaml | pwl+split | 0.02 | 0.0445 | V(ctrl) | 3.3e-05 | 1.6% | 1.9e-07 | 0.97 |
+| switching/boost/ll12_pfc_boost_continuous.yaml | pwl | 0.02 | 0.083 | V(ctrl) | 0.000125 | 3.3% | 2.3e-07 | 0.92 |
+| switching/boost/ll12_pfc_boost_continuous.yaml | pwl+restart | 0.02 | 0.0753 | V(ctrl) | 0.0413 | 0.0% | 1.2e-07 | 0.46 |
+| switching/boost/ll12_pfc_boost_continuous.yaml | pwl+split | 0.02 | 0.0753 | V(ctrl) | 1.29e-05 | 3.0% | 2.3e-07 | 0.92 |
+| switching/buck/ll06_buck_vcswitch.yaml | pwl | 0.02 | 0.0781 | V(ctrl) | 0.021 | 2.8% | 2e-05 | 99 |
+| switching/buck/ll06_buck_vcswitch.yaml | pwl+restart | 0.02 | 0.0792 | V(sw) | 0.0384 | 0.9% | 1.3e-07 | 0.64 |
+| switching/buck/ll06_buck_vcswitch.yaml | pwl+split | 0.02 | 0.043 | V(sw) | 0.00574 | 1.9% | 2e-05 | 99 |
+| switching/buck/ll08_buck_mosfet.yaml | pwl | 0.02 | 0.227 | V(sw) | 0.155 | 3.2% | 3.9e-07 | 2 |
+| switching/buck/ll08_buck_mosfet.yaml | pwl+restart | 0.02 | 0.0655 | V(sw) | 0.0169 | 3.2% | 2.1e-07 | 1.1 |
+| switching/buck/ll08_buck_mosfet.yaml | pwl+split | 0.02 | 0.0652 | V(gate) | 0.00418 | 3.2% | 2e-07 | 1 |
+| switching/inverter/ll09_half_bridge_inverter_leg.yaml | pwl | 0.02 | 0.0707 | V(ctrl_hi) | 0.0104 | 2.0% | 2.3e-12 | 9.1e-06 |
+| switching/inverter/ll10_full_bridge_inverter_lc.yaml | pwl | 0.02 | 0.05 | V(ctrl_a_lo) | 0.000195 | 1.0% | 3e-12 | 1.2e-05 |
+| switching/isolated/flyback_converter.yaml | pwl | 0.02 | 0.949 | V(out) | chatter | 19.1% | 2e-05 | 2e+02 |
+| switching/isolated/forward_converter.yaml | pwl | 0.02 | 0.707 | V(out) | chatter | 6.2% | 9.9e-06 | 99 |
+| switching/isolated/full_bridge_dc.yaml | pwl | 0.02 | 0.0829 | V(load_p) | 3.54e-06 | 4.0% | 1e-07 | 0.5 |
+| switching/isolated/ll13_active_clamp_forward.yaml | pwl | 0.02 | 4.51 | V(clamp_node) | 0.642 | 5.0% | 5e-11 | 0.001 |
 | switching/isolated/ll13_active_clamp_forward.yaml | trbdf2 | 0.001 | 0.00123 | V(ctrl_main) | 3.32e-05 | 0.0% | 5e-11 |  |
-| switching/isolated/ll13_active_clamp_forward.yaml | auto | 0.001 | 0.00123 | V(ctrl_main) | 3.32e-05 | 0.0% | 5e-11 |  |
-| switching/isolated/ll13_active_clamp_forward.yaml | pwl@legacy | 0.02 | 4.51 | V(clamp_node) | 0.642 | 5.0% | 5e-11 | 0.001 |
-| switching/isolated/ll13_active_clamp_forward.yaml | trbdf2@legacy | 0.001 | 0.00123 | V(ctrl_main) | 3.32e-05 | 0.0% | 5e-11 |  |
-| switching/isolated/llc_half_bridge_zvs.yaml | pwl@legacy | 0.02 | 0.021 | V(mid) | chatter | 18.8% | 8.5e-06 | 8.5e+02 |
-| switching/isolated/psfb_full_bridge_zvs.yaml | pwl@legacy | 0.02 | 0.0211 | V(b) | chatter | 39.2% | 7e-06 | 7e+02 |
-| switching/isolated/synchronous_flyback.yaml | pwl@legacy | 0.02 | 0.207 | V(out) | 0.143 | 1.0% | 1e-12 | 1e-05 |
-| switching/multilevel/cascaded_h_bridge_5level.yaml | pwl@legacy | 0.02 | 0.0274 | V(out) | 1.43e-08 | 0.4% | 1e-12 | 5e-06 |
-| switching/multilevel/flying_capacitor_3level.yaml | pwl@legacy | 0.02 | 0.0466 | V(out) | 0.00528 | 2.0% | 3.2e-13 | 1.6e-06 |
-| switching/multilevel/mmc_4cell_chain.yaml | pwl@legacy | 0.02 | 0.0268 | V(out) | 1.54e-08 | 0.4% | 1e-12 | 5e-06 |
-| switching/multilevel/t_type_3level_halfbridge.yaml | pwl@legacy | 0.02 | 0.0782 | V(out) | 0.000801 | 2.0% | 1.2e-13 | 6.1e-07 |
-| three_phase/three_phase_diode_rectifier.yaml | pwl@legacy | 0.02 | 1.51 | V(out) | 0.323 | 8.0% | 0.071 | 1.4e+03 |
+| switching/isolated/llc_half_bridge_zvs.yaml | pwl | 0.02 | 0.021 | V(mid) | chatter | 18.8% | 8.5e-06 | 8.5e+02 |
+| switching/isolated/synchronous_flyback.yaml | pwl | 0.02 | 0.207 | V(out) | 0.143 | 1.0% | 1e-12 | 1e-05 |
+| switching/multilevel/cascaded_h_bridge_5level.yaml | pwl | 0.02 | 0.0274 | V(out) | 1.43e-08 | 0.4% | 1e-12 | 5e-06 |
+| switching/multilevel/flying_capacitor_3level.yaml | pwl | 0.02 | 0.0466 | V(out) | 0.00528 | 2.0% | 3.2e-13 | 1.6e-06 |
+| switching/multilevel/mmc_4cell_chain.yaml | pwl | 0.02 | 0.0268 | V(out) | 1.54e-08 | 0.4% | 1e-12 | 5e-06 |
+| switching/multilevel/t_type_3level_halfbridge.yaml | pwl | 0.02 | 0.0782 | V(out) | 0.000801 | 2.0% | 1.2e-13 | 6.1e-07 |
+| three_phase/three_phase_diode_rectifier.yaml | pwl | 0.02 | 1.51 | V(out) | 0.323 | 8.0% | 0.071 | 1.4e+03 |
 
 ### All cells (err_rms or outcome)
 
-| circuit | pwl | trbdf2 | dsed | auto | pwl@legacy | pwl+restart@legacy | pwl+split@legacy | trbdf2@legacy | dsed@legacy |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| closed_loop/cl_boost_pi.yaml | 9.45e-06 | 1.32e-06 | 1.29e-06 | 1.32e-06 | 0.0582 | 0.0511 | 8.32e-05 | 1.32e-06 | 1.29e-06 |
-| closed_loop/cl_buck_aggressive_pi.yaml | 3.43e-05 | 3.72e-05 | 3.24e-05 | 3.72e-05 | 0.00662 | 0.00619 | 0.00404 | 3.72e-05 | 3.24e-05 |
-| closed_loop/cl_buck_pi.yaml | 1.77e-05 | 1.88e-05 | 1.77e-05 | 1.88e-05 | 0.0121 | 0.0044 | 0.00049 | 1.88e-05 | 1.77e-05 |
-| closed_loop/ll14_buck_closed_loop.yaml | 0.111 | 0.000543 | refused | 0.000543 | 0.249 | 0.144 | 0.11 | 0.000543 | refused |
-| closed_loop/ll15_boost_closed_loop.yaml | 0.027 | 0.000264 | refused | 0.000264 | 0.22 | 0.0484 | 0.027 | 0.000264 | refused |
-| closed_loop/ll16_flyback_closed_loop.yaml | 0.0942 | 0.000361 | refused | 0.000361 | 0.112 | 0.113 | 0.0937 | 0.000361 | refused |
-| diodes/back_to_back_diodes_sine.yaml | 1.14e-05 | 0 | 1.15e-05 | 0 | 1.14e-05 | 1.14e-05 | 1.14e-05 | 0 | 1.15e-05 |
-| diodes/diode_bridge_rectifier.yaml | 0.000187 | 3.22e-05 | 6.58e-06 | 3.22e-05 | 0.000216 | 0.000177 | 0.000187 | 3.22e-05 | 6.58e-06 |
-| diodes/diode_clamp_overvoltage.yaml | 0.00565 | 0 | 6.01e-12 | 0 | 0.00565 | 0.00565 | 0.00565 | 0 | 6.01e-12 |
-| diodes/diode_half_wave_rl_load.yaml | 0.000555 | 1.58e-05 | 6.92e-06 | 1.58e-05 | 0.0186 | 0.000586 | 0.000607 | 1.58e-05 | 6.92e-06 |
-| diodes/diode_rectifier.yaml | 0.00133 | 0.000183 | 1.26e-05 | 0.000183 | 0.0139 | 0.00157 | 0.00133 | 0.000183 | 1.26e-05 |
-| diodes/half_wave_rectifier_sine.yaml | 4.11e-05 | 2.36e-05 | 4.6e-06 | 2.36e-05 | 0.000393 | 4.04e-05 | 4.11e-05 | 2.36e-05 | 4.6e-06 |
-| diodes/voltage_doubler.yaml | 3.03e-05 | 5.06e-06 | 6.01e-07 | 5.06e-06 | 0.000222 | 3e-05 | 3.03e-05 | 5.06e-06 | 6.01e-07 |
-| linear/bridge_resistive_pure.yaml | 0 | 0 | 1.33e-13 | 0 | 0 | 0 | 0 | 0 | 1.33e-13 |
-| linear/capacitor_natural_discharge.yaml | 7.52e-07 | 5.63e-06 | 6.11e-07 | 5.63e-06 | 0.000798 | 7.52e-07 | 7.52e-07 | 5.63e-06 | 6.11e-07 |
-| linear/current_divider_3way.yaml | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| linear/current_source_rc.yaml | 4.07e-10 | 0 | 3.58e-10 | 0 | 5.66e-10 | 4.07e-10 | 4.07e-10 | 0 | 3.58e-10 |
-| linear/current_source_rl_step.yaml | 4e-05 | 1.79e-06 | 6.24e-07 | 1.79e-06 | 0.00577 | 4e-05 | 4e-05 | 1.79e-06 | 6.24e-07 |
-| linear/lc_low_pass_sine.yaml | 3.26e-05 | 0.000118 | 1.14e-06 | 0.000118 | 3.26e-05 | 3.26e-05 | 3.26e-05 | 0.000118 | 1.14e-06 |
-| linear/ll01_resistive_divider_dc.yaml | 3.41e-10 | 0 | 1.08e-09 | 0 | 2.85e-10 | 3.41e-10 | 3.41e-10 | 0 | 1.08e-09 |
-| linear/ll02_rc_pulse_charge.yaml | 7e-08 | 1.48e-07 | 4.54e-07 | 1.48e-07 | 6.92e-08 | 6.97e-08 | 7e-08 | 1.48e-07 | 4.54e-07 |
-| linear/ll03_rl_step.yaml | 0.00601 | 6.38e-06 | 5.61e-07 | 6.38e-06 | 0.00601 | 0.00601 | 0.00601 | 6.38e-06 | 5.61e-07 |
-| linear/pulse_voltage_rl.yaml | 0.02 | 3.04e-05 | 5.12e-06 | 3.04e-05 | 0.0199 | 0.0199 | 0.02 | 3.04e-05 | 5.12e-06 |
-| linear/rc_dc.yaml | 4.39e-07 | 6.86e-07 | 4.29e-07 | 6.86e-07 | 0.000159 | 4.39e-07 | 4.39e-07 | 6.86e-07 | 4.29e-07 |
-| linear/rc_step.yaml | 4.39e-07 | 6.84e-07 | 4.29e-07 | 6.84e-07 | 0.000159 | 5.65e-07 | 5.65e-07 | 6.84e-07 | 4.29e-07 |
-| linear/rl_natural_response.yaml | 3.98e-05 | 6.66e-06 | 6.04e-07 | 6.66e-06 | 0.00577 | 3.98e-05 | 3.98e-05 | 6.66e-06 | 6.04e-07 |
-| linear/rl_step.yaml | 1.82e-06 | 1.75e-06 | 4.98e-07 | 1.75e-06 | 0.00112 | 1.8e-06 | 1.8e-06 | 1.75e-06 | 4.98e-07 |
-| linear/rlc_series_resonant.yaml | 0.00033 | 0.000354 | 3.41e-06 | 0.000354 | 0.00033 | 0.00033 | 0.00033 | 0.000354 | 3.41e-06 |
-| linear/sine_voltage_rc.yaml | 4.42e-05 | 0.000111 | 3.06e-06 | 0.000111 | 4.42e-05 | 4.42e-05 | 4.42e-05 | 0.000111 | 3.06e-06 |
-| linear/two_stage_rc_lowpass.yaml | 1.02e-05 | 3.44e-06 | 4.62e-07 | 3.44e-06 | 0.00145 | 1.01e-05 | 1.01e-05 | 3.44e-06 | 4.62e-07 |
-| linear/voltage_divider_3stage.yaml | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| magnetics/core_loss_steinmetz_sine.yaml | 0.000227 | 0.000123 | 3.5e-06 | 0.000123 | 0.000228 | 0.000227 | 0.000227 | 0.000123 | 3.5e-06 |
-| magnetics/coupled_inductor_step.yaml | 0.000266 | 3.76e-06 | 6.72e-06 | 3.76e-06 | 0.00032 | 0.00032 | 0.000266 | 3.76e-06 | 6.72e-06 |
-| magnetics/half_bridge_transformer_dc.yaml | 3.12e-06 | 2.08e-05 | 1.18e-06 | 2.08e-05 | 0.101 | 3.35e-06 | 3.12e-06 | 2.08e-05 | 1.18e-06 |
-| magnetics/inductor_chain_step.yaml | 5.56e-06 | 9.05e-07 | 4.89e-07 | 9.05e-07 | 0.00231 | 5.34e-06 | 5.34e-06 | 9.05e-07 | 4.89e-07 |
-| magnetics/transformer_leakage.yaml | 0.00409 | 0.000231 | 3.11e-05 | 0.000231 | 0.0041 | 0.00409 | 0.00409 | 0.000231 | 3.11e-05 |
-| magnetics/transformer_step_up.yaml | 4.64e-06 | 0 | 5.1e-06 | 0 | 4.64e-06 | 4.64e-06 | 4.64e-06 | 0 | 5.1e-06 |
-| motors/motor_dc_brush_step_load.yaml | 4.53e-07 | 6.06e-06 | 3.62e-07 | 6.06e-06 | 0.000289 | 4.53e-07 | 4.53e-07 | 6.06e-06 | 3.62e-07 |
-| motors/motor_induction_locked_rotor.yaml | 2.25e-06 | 5.1e-05 | 1.63e-06 | 5.1e-05 | 2.25e-06 | 2.25e-06 | 2.25e-06 | 5.1e-05 | 1.63e-06 |
-| motors/motor_pmsm_dq_open_loop.yaml | 4.8e-07 | 6.51e-06 | 4.45e-07 | 6.51e-06 | 0.000177 | 4.8e-07 | 4.8e-07 | 6.51e-06 | 4.45e-07 |
-| resonance/bode_rlc_low_pass.yaml | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| resonance/driven_lc_series_resonance.yaml | 0.000771 | 0.000217 | 2.13e-06 | 0.000217 | 0.000771 | 0.000771 | 0.000771 | 0.000217 | 2.13e-06 |
-| resonance/lc_resonant_tank.yaml | 0.000317 | 5.29e-05 | 4.29e-06 | 5.29e-05 | 0.00585 | 0.000312 | 0.000312 | 5.29e-05 | 4.29e-06 |
-| resonance/ll04_rlc_underdamped.yaml | 0.00592 | 2.99e-05 | 7.34e-07 | 2.99e-05 | 0.00592 | 0.00592 | 0.00592 | 2.99e-05 | 7.34e-07 |
-| resonance/rl_high_pass_sine.yaml | 0.000736 | 7.56e-05 | 7.54e-06 | 7.56e-05 | 0.000735 | 0.000736 | 0.000736 | 7.56e-05 | 7.54e-06 |
-| resonance/rlc_overdamped_step.yaml | 1.14e-05 | 5.77e-06 | 5.58e-07 | 5.77e-06 | 0.00179 | 1.12e-05 | 1.12e-05 | 5.77e-06 | 5.58e-07 |
-| resonance/rlc_parallel_step.yaml | 0.000405 | 1.61e-05 | 1.02e-05 | 1.61e-05 | 0.00778 | 0.000404 | 0.000404 | 1.61e-05 | 1.02e-05 |
-| resonance/rlc_step.yaml | 1.09e-06 | 1.31e-05 | 1.94e-07 | 1.31e-05 | 0.00043 | 9.23e-07 | 9.23e-07 | 1.31e-05 | 1.94e-07 |
-| stress/high_q_rlc_ringdown.yaml | 0.0149 | 0.00566 | 5.58e-05 | 0.00566 | 0.0229 | 0.0149 | 0.0149 | 0.00566 | 5.58e-05 |
-| stress/periodic_rc_pwm.yaml | 0.000284 | 2.03e-07 | 4.39e-07 | 2.03e-07 | 0.0119 | 0.00378 | 0.000284 | 2.03e-07 | 4.39e-07 |
-| stress/stiff_rc_high_freq_switching.yaml | 2.03e-05 | 1.43e-05 | 1.1e-05 | 1.43e-05 | 0.00267 | 2.03e-05 | 2.03e-05 | 1.43e-05 | 1.1e-05 |
-| stress/stiff_rlc.yaml | 3.72e-09 | 0 | 3.56e-09 | 0 | 3.97e-09 | 3.72e-09 | 3.72e-09 | 0 | 3.56e-09 |
-| stress/stiff_two_timescale_rc.yaml | 4.73e-07 | 7.81e-07 | 4.64e-07 | 7.81e-07 | 7.85e-05 | 1.2e-06 | 4.73e-07 | 7.81e-07 | 4.64e-07 |
-| switching/basic/chopper_with_rc_snubber.yaml | 0.000162 | 3.75e-05 | 2.93e-05 | 3.75e-05 | 0.0188 | 0.000162 | 0.000162 | 3.75e-05 | 2.93e-05 |
-| switching/basic/mosfet_nmos_dc.yaml | 0 | 0 | refused | 0 | 3.55e-15 | 0 | 0 | 0 | refused |
-| switching/basic/pwm_voltage_rc.yaml | 7.52e-09 | 9.15e-09 | 1.15e-07 | 9.15e-09 | 0.000883 | 7.52e-09 | 7.52e-09 | 9.15e-09 | 1.15e-07 |
-| switching/basic/pwm_voltage_rl_filter.yaml | 6.93e-06 | 6.53e-05 | 2.26e-06 | 6.53e-05 | 0.00429 | 6.93e-06 | 6.93e-06 | 6.53e-05 | 2.26e-06 |
-| switching/basic/snubber_rc.yaml | 0.00028 | 1.65e-07 | 1.73e-07 | 1.65e-07 | 0.000561 | 0.000561 | 0.00028 | 1.65e-07 | 1.73e-07 |
-| switching/basic/vcswitch_resistor.yaml | 0.0332 | 0 | 3.16e-06 | 0 | 0.0332 | 0.005 | 0.0193 | 0 | 3.16e-06 |
-| switching/boost/boost_classic.yaml | 3.94e-07 | 9.52e-06 | 6.93e-07 | 9.52e-06 | 0.000313 | 5.89e-07 | 3.94e-07 | 9.52e-06 | 6.93e-07 |
-| switching/boost/boost_pfc_open_loop.yaml | 1.05e-05 | 1.7e-07 | 4.39e-07 | 1.7e-07 | 0.0304 | 0.0191 | 1.05e-05 | 1.7e-07 | 4.39e-07 |
-| switching/boost/boost_switching_complex.yaml | 3.14e-05 | 1.05e-05 | 2.99e-05 | 1.05e-05 | 0.00192 | 0.000334 | 3.14e-05 | 1.05e-05 | 2.99e-05 |
-| switching/boost/cascaded_boost_buck.yaml | 2.24e-06 | 5.95e-05 | 2.24e-06 | 5.95e-05 | 0.000399 | 2.4e-06 | 2.24e-06 | 5.95e-05 | 2.24e-06 |
-| switching/boost/ll07_boost_vcswitch.yaml | 0.0445 | 0.000117 | 0.000179 | 0.000117 | 0.0983 | 0.0445 | 0.0445 | 0.000117 | 0.000179 |
-| switching/boost/ll12_pfc_boost_continuous.yaml | 0.0753 | 0.000115 | refused | 0.000115 | 0.083 | 0.0753 | 0.0753 | 0.000115 | refused |
-| switching/boost/synchronous_boost.yaml | 2.87e-07 | 8.43e-08 | 3e-07 | 8.43e-08 | 6.31e-05 | 2.87e-07 | 2.87e-07 | 8.43e-08 | 3e-07 |
-| switching/boost/textbook_erickson_boost_ccm.yaml | 3.94e-07 | 9.52e-06 | 6.93e-07 | 9.52e-06 | 0.000313 | 5.89e-07 | 3.94e-07 | 9.52e-06 | 6.93e-07 |
-| switching/boost/two_phase_interleaved_boost.yaml | 4.32e-07 | 5.56e-06 | 6.62e-07 | 5.56e-06 | 0.00019 | 7.76e-07 | 4.32e-07 | 5.56e-06 | 6.62e-07 |
-| switching/buck/buck_dcm.yaml | 5.84e-07 | 7.69e-06 | 6.01e-07 | 7.69e-06 | 0.00183 | 9.92e-07 | 5.84e-07 | 7.69e-06 | 6.01e-07 |
-| switching/buck/buck_hard_switching_reference.yaml | 7.59e-07 | 2.27e-06 | 8.26e-07 | 2.27e-06 | 0.00102 | 7.59e-07 | 7.59e-07 | 2.27e-06 | 8.26e-07 |
-| switching/buck/buck_mosfet_nonlinear.yaml | 4.07e-07 | 5.08e-07 | refused | 5.08e-07 | 0.00841 | 3.87e-05 | 4.07e-07 | 5.08e-07 | refused |
-| switching/buck/buck_switching.yaml | 9.54e-07 | 1.36e-06 | 1.03e-06 | 1.36e-06 | 0.00168 | 9.71e-07 | 9.54e-07 | 1.36e-06 | 1.03e-06 |
-| switching/buck/buck_with_current_sense.yaml | 1.05e-06 | 3.15e-06 | 1.33e-06 | 3.15e-06 | 0.00131 | 1.05e-06 | 1.05e-06 | 3.15e-06 | 1.33e-06 |
-| switching/buck/cascaded_buck_buck.yaml | 1.16e-06 | 1.42e-05 | 1.46e-06 | 1.42e-05 | 0.00126 | 1.16e-06 | 1.16e-06 | 1.42e-05 | 1.46e-06 |
-| switching/buck/high_freq_gan_buck.yaml | 6.2e-06 | 8.56e-05 | 5.1e-06 | 8.56e-05 | 0.00103 | 6.2e-06 | 6.2e-06 | 8.56e-05 | 5.1e-06 |
-| switching/buck/ll06_buck_vcswitch.yaml | 0.043 | 7.94e-05 | 0.000171 | 7.94e-05 | 0.0781 | 0.0792 | 0.0431 | 7.94e-05 | 0.000171 |
-| switching/buck/ll08_buck_mosfet.yaml | 0.0652 | 0.000102 | refused | 0.000102 | 0.227 | 0.0656 | 0.0652 | 0.000102 | refused |
-| switching/buck/sync_buck_500khz.yaml | 3.77e-06 | 1.71e-05 | 1.98e-06 | 1.71e-05 | 0.00167 | 3.77e-06 | 3.77e-06 | 1.71e-05 | 1.98e-06 |
-| switching/buck/synchronous_buck.yaml | 1.05e-06 | 3.15e-06 | 1.35e-06 | 3.15e-06 | 0.00132 | 1.05e-06 | 1.05e-06 | 3.15e-06 | 1.35e-06 |
-| switching/buck/textbook_erickson_buck_ccm.yaml | 4.21e-07 | 9.86e-06 | 4.3e-07 | 9.86e-06 | 0.000771 | 5.02e-07 | 4.21e-07 | 9.86e-06 | 4.3e-07 |
-| switching/buck/textbook_erickson_buck_ccm_r5.yaml | 8.05e-06 | 1.08e-05 | 5.43e-07 | 1.08e-05 | 0.0014 | 8.04e-06 | 8.05e-06 | 1.08e-05 | 5.43e-07 |
-| switching/buck/triple_sync_buck.yaml | 1.03e-06 | 3.19e-06 | 1.31e-06 | 3.19e-06 | 0.00132 | 1.03e-06 | 1.03e-06 | 3.19e-06 | 1.31e-06 |
-| switching/buck_boost/bidirectional_buck_boost.yaml | 1.05e-06 | 3.15e-06 | 1.34e-06 | 3.15e-06 | 0.00132 | 1.05e-06 | 1.05e-06 | 3.15e-06 | 1.34e-06 |
-| switching/buck_boost/buck_boost.yaml | 6.21e-07 | 7.96e-06 | 1.03e-06 | 7.96e-06 | 0.00072 | 6.85e-07 | 6.21e-07 | 7.96e-06 | 1.03e-06 |
-| switching/buck_boost/cuk_converter.yaml | 6.2e-06 | 9.25e-05 | 2.51e-06 | 9.25e-05 | 0.000854 | 6.59e-06 | 1.37e-05 | 9.25e-05 | 2.51e-06 |
-| switching/buck_boost/sepic.yaml | 1.73e-06 | 2.96e-05 | 1.51e-06 | 2.96e-05 | 0.00186 | 3.02e-06 | 2.11e-06 | 2.96e-05 | 1.51e-06 |
-| switching/inverter/half_bridge_inverter.yaml | 1.15e-06 | 9.09e-07 | 1.19e-06 | 9.09e-07 | 0.000376 | 1.15e-06 | 1.15e-06 | 9.09e-07 | 1.19e-06 |
-| switching/inverter/half_bridge_inverter_lc.yaml | 7.91e-06 | 0.000303 | 3.89e-06 | 0.000303 | 0.00103 | 7.91e-06 | 7.91e-06 | 0.000303 | 3.89e-06 |
-| switching/inverter/half_bridge_lc_filter.yaml | 1.11e-06 | 5e-06 | 1.48e-06 | 5e-06 | 0.00131 | 1.11e-06 | 1.11e-06 | 5e-06 | 1.48e-06 |
-| switching/inverter/lcc_resonant_inverter.yaml | 0.000232 | 8.37e-05 | 8.81e-05 | 8.37e-05 | 0.00565 | 0.000232 | 0.000232 | 8.37e-05 | 8.81e-05 |
-| switching/inverter/ll09_half_bridge_inverter_leg.yaml | 0.0102 | 4.26e-05 | 0.000167 | 4.26e-05 | 0.0707 | 0.0102 | 0.0102 | 4.26e-05 | 0.000167 |
-| switching/inverter/ll10_full_bridge_inverter_lc.yaml | 0.000127 | 9.15e-05 | 0.000127 | 9.15e-05 | 0.05 | 0.000127 | 0.000127 | 9.15e-05 | 0.000127 |
-| switching/isolated/active_clamp_forward.yaml | 0.00376 | 0.000117 | 1.25e-06 | 0.000117 | 0.00425 | 0.00378 | 0.00376 | 0.000117 | 1.25e-06 |
-| switching/isolated/dual_active_bridge.yaml | 2.4e-06 | 3.49e-05 | 1.86e-06 | 3.49e-05 | 0.000265 | 2.4e-06 | 2.4e-06 | 3.49e-05 | 1.86e-06 |
-| switching/isolated/flyback_converter.yaml | 2.44e-06 | 4.3e-05 | 9.47e-07 | 4.3e-05 | 0.949 | 2.44e-06 | 2.44e-06 | 4.3e-05 | 9.47e-07 |
-| switching/isolated/forward_converter.yaml | 1.43e-06 | 2.17e-05 | 1.12e-06 | 2.17e-05 | 0.707 | 1.4e-06 | 1.43e-06 | 2.17e-05 | 1.12e-06 |
-| switching/isolated/full_bridge_dc.yaml | 2.72e-05 | 0.000141 | 2.72e-05 | 0.000141 | 0.0829 | 2.72e-05 | 2.72e-05 | 0.000141 | 2.72e-05 |
-| switching/isolated/ll11_llc_resonant_converter.yaml | error | error | refused | error | error | error | error | error | refused |
-| switching/isolated/ll13_active_clamp_forward.yaml | 0.00207 | 0.00123 | refused | 0.00123 | 4.51 | 0.00207 | 0.00207 | 0.00123 | refused |
-| switching/isolated/llc_half_bridge_zvs.yaml | 0.00059 | 2.9e-05 | 2.98e-05 | 2.9e-05 | 0.021 | 0.00059 | 0.00059 | 2.9e-05 | 2.98e-05 |
-| switching/isolated/psfb_full_bridge_zvs.yaml | 0.0017 | 1.62e-05 | 0.000127 | 1.62e-05 | 0.0211 | 0.0017 | 0.0017 | 1.62e-05 | 0.000127 |
-| switching/isolated/synchronous_flyback.yaml | 1.29e-06 | 9.15e-06 | 1.02e-06 | 9.15e-06 | 0.207 | 1.29e-06 | 1.29e-06 | 9.15e-06 | 1.02e-06 |
-| switching/multilevel/cascaded_h_bridge_5level.yaml | 5.69e-05 | 0 | 5.69e-05 | 0 | 0.0274 | 5.69e-05 | 5.69e-05 | 0 | 5.69e-05 |
-| switching/multilevel/flying_capacitor_3level.yaml | 3.74e-05 | 6.75e-05 | 3.74e-05 | 6.75e-05 | 0.0466 | 3.74e-05 | 3.74e-05 | 6.75e-05 | 3.74e-05 |
-| switching/multilevel/mmc_4cell_chain.yaml | 5.74e-05 | 0 | 5.74e-05 | 0 | 0.0268 | 5.74e-05 | 5.74e-05 | 0 | 5.74e-05 |
-| switching/multilevel/npc_three_level_halfbridge.yaml | 5.06e-06 | 7.9e-06 | 5.09e-06 | 7.9e-06 | 0.00319 | 5.06e-06 | 5.06e-06 | 7.9e-06 | 5.09e-06 |
-| switching/multilevel/t_type_3level_halfbridge.yaml | 4.24e-05 | 0.000112 | 4.24e-05 | 0.000112 | 0.0782 | 4.24e-05 | 4.24e-05 | 0.000112 | 4.24e-05 |
-| thermal/electrothermal_resistor_self_heating.yaml | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| thermal/long_run_drift_buck.yaml | 1.12e-05 | 2.58e-06 | 1.07e-05 | 2.58e-06 | 0.000603 | 1.12e-05 | 1.12e-05 | 2.58e-06 | 1.07e-05 |
-| three_phase/interleaved_buck_3ph.yaml | 1.72e-06 | 6.53e-08 | 2e-07 | 6.53e-08 | 0.00217 | 0.00245 | 1.72e-06 | 6.53e-08 | 2e-07 |
-| three_phase/three_phase_balanced_rl_load.yaml | 1.83e-06 | 4.22e-05 | 6.01e-07 | 4.22e-05 | 1.82e-06 | 1.83e-06 | 1.83e-06 | 4.22e-05 | 6.01e-07 |
-| three_phase/three_phase_diode_rectifier.yaml | 0.0006 | 5.51e-05 | 0.00034 | 5.51e-05 | 1.51 | 0.00765 | 0.000611 | 5.51e-05 | 0.00034 |
+| circuit | pwl | pwl+restart | pwl+split | trbdf2 | dsed |
+|---|---:|---:|---:|---:|---:|
+| closed_loop/cl_boost_pi.yaml | 0.0582 | 0.0511 | 7.22e-05 | 1.32e-06 | 1.29e-06 |
+| closed_loop/cl_buck_aggressive_pi.yaml | 0.00662 | 0.00619 | 0.00404 | 3.72e-05 | 3.24e-05 |
+| closed_loop/cl_buck_pi.yaml | 0.0121 | 0.0044 | 0.00049 | 1.88e-05 | 1.77e-05 |
+| closed_loop/ll14_buck_closed_loop.yaml | 0.249 | 0.144 | 0.111 | 0.000543 | refused |
+| closed_loop/ll15_boost_closed_loop.yaml | 0.22 | 0.0484 | 0.027 | 0.000264 | refused |
+| closed_loop/ll16_flyback_closed_loop.yaml | 0.112 | 0.113 | 0.0942 | 0.000361 | refused |
+| diodes/back_to_back_diodes_sine.yaml | 1.14e-05 | 1.14e-05 | 1.14e-05 | 0 | 1.15e-05 |
+| diodes/diode_bridge_rectifier.yaml | 0.000216 | 0.000177 | 0.000187 | 3.22e-05 | 6.58e-06 |
+| diodes/diode_clamp_overvoltage.yaml | 0.00565 | 0.00565 | 0.00565 | 0 | 6.01e-12 |
+| diodes/diode_half_wave_rl_load.yaml | 0.0186 | 0.000586 | 0.000555 | 1.58e-05 | 6.92e-06 |
+| diodes/diode_rectifier.yaml | 0.0139 | 0.00157 | 0.00133 | 0.000183 | 1.26e-05 |
+| diodes/half_wave_rectifier_sine.yaml | 0.000393 | 4.04e-05 | 4.11e-05 | 2.36e-05 | 4.6e-06 |
+| diodes/voltage_doubler.yaml | 0.000222 | 3e-05 | 3.03e-05 | 5.06e-06 | 6.01e-07 |
+| linear/bridge_resistive_pure.yaml | 0 | 0 | 0 | 0 | 1.33e-13 |
+| linear/capacitor_natural_discharge.yaml | 0.000798 | 7.52e-07 | 7.52e-07 | 5.63e-06 | 6.11e-07 |
+| linear/current_divider_3way.yaml | 0 | 0 | 0 | 0 | 0 |
+| linear/current_source_rc.yaml | 5.66e-10 | 4.07e-10 | 4.07e-10 | 0 | 3.58e-10 |
+| linear/current_source_rl_step.yaml | 0.00577 | 4e-05 | 4e-05 | 1.79e-06 | 6.24e-07 |
+| linear/lc_low_pass_sine.yaml | 3.26e-05 | 3.26e-05 | 3.26e-05 | 0.000118 | 1.14e-06 |
+| linear/ll01_resistive_divider_dc.yaml | 2.85e-10 | 3.41e-10 | 3.41e-10 | 0 | 1.08e-09 |
+| linear/ll02_rc_pulse_charge.yaml | 6.92e-08 | 6.97e-08 | 7e-08 | 1.48e-07 | 4.54e-07 |
+| linear/ll03_rl_step.yaml | 0.00601 | 0.00601 | 0.00601 | 6.38e-06 | 5.61e-07 |
+| linear/pulse_voltage_rl.yaml | 0.0199 | 0.0199 | 0.02 | 3.04e-05 | 5.12e-06 |
+| linear/rc_dc.yaml | 0.000159 | 4.39e-07 | 4.39e-07 | 6.86e-07 | 4.29e-07 |
+| linear/rc_step.yaml | 0.000159 | 5.65e-07 | 4.39e-07 | 6.84e-07 | 4.29e-07 |
+| linear/rl_natural_response.yaml | 0.00577 | 3.98e-05 | 3.98e-05 | 6.66e-06 | 6.04e-07 |
+| linear/rl_step.yaml | 0.00112 | 1.8e-06 | 1.82e-06 | 1.75e-06 | 4.98e-07 |
+| linear/rlc_series_resonant.yaml | 0.00033 | 0.00033 | 0.00033 | 0.000354 | 3.41e-06 |
+| linear/sine_voltage_rc.yaml | 4.42e-05 | 4.42e-05 | 4.42e-05 | 0.000111 | 3.06e-06 |
+| linear/two_stage_rc_lowpass.yaml | 0.00145 | 1.01e-05 | 1.02e-05 | 3.44e-06 | 4.62e-07 |
+| linear/voltage_divider_3stage.yaml | 0 | 0 | 0 | 0 | 0 |
+| magnetics/core_loss_steinmetz_sine.yaml | 0.000228 | 0.000227 | 0.000227 | 0.000123 | 3.5e-06 |
+| magnetics/coupled_inductor_step.yaml | 0.00032 | 0.00032 | 0.000266 | 3.76e-06 | 6.72e-06 |
+| magnetics/half_bridge_transformer_dc.yaml | 0.101 | 3.35e-06 | 2.97e-06 | 2.08e-05 | 1.18e-06 |
+| magnetics/inductor_chain_step.yaml | 0.00231 | 5.34e-06 | 5.56e-06 | 9.05e-07 | 4.89e-07 |
+| magnetics/transformer_leakage.yaml | 0.0041 | 0.00409 | 0.00409 | 0.000231 | 3.11e-05 |
+| magnetics/transformer_step_up.yaml | 4.64e-06 | 4.64e-06 | 4.64e-06 | 0 | 5.1e-06 |
+| motors/motor_dc_brush_step_load.yaml | 0.000289 | 4.53e-07 | 4.53e-07 | 6.06e-06 | 3.62e-07 |
+| motors/motor_induction_locked_rotor.yaml | 2.25e-06 | 2.25e-06 | 2.25e-06 | 5.1e-05 | 1.63e-06 |
+| motors/motor_pmsm_dq_open_loop.yaml | 0.000177 | 4.8e-07 | 4.8e-07 | 6.51e-06 | 4.45e-07 |
+| resonance/bode_rlc_low_pass.yaml | 0 | 0 | 0 | 0 | 0 |
+| resonance/driven_lc_series_resonance.yaml | 0.000771 | 0.000771 | 0.000771 | 0.000217 | 2.13e-06 |
+| resonance/lc_resonant_tank.yaml | 0.00585 | 0.000312 | 0.000317 | 5.29e-05 | 4.29e-06 |
+| resonance/ll04_rlc_underdamped.yaml | 0.00592 | 0.00592 | 0.00592 | 2.99e-05 | 7.34e-07 |
+| resonance/rl_high_pass_sine.yaml | 0.000735 | 0.000736 | 0.000736 | 7.56e-05 | 7.54e-06 |
+| resonance/rlc_overdamped_step.yaml | 0.00179 | 1.12e-05 | 1.14e-05 | 5.77e-06 | 5.58e-07 |
+| resonance/rlc_parallel_step.yaml | 0.00778 | 0.000404 | 0.000405 | 1.61e-05 | 1.02e-05 |
+| resonance/rlc_step.yaml | 0.00043 | 9.23e-07 | 1.09e-06 | 1.31e-05 | 1.94e-07 |
+| stress/high_q_rlc_ringdown.yaml | 0.0229 | 0.0149 | 0.0149 | 0.00566 | 5.58e-05 |
+| stress/periodic_rc_pwm.yaml | 0.0119 | 0.00378 | 0.000284 | 2.03e-07 | 4.39e-07 |
+| stress/stiff_rc_high_freq_switching.yaml | 0.00267 | 2.03e-05 | 2.03e-05 | 1.43e-05 | 1.1e-05 |
+| stress/stiff_rlc.yaml | 3.97e-09 | 3.72e-09 | 3.72e-09 | 0 | 3.56e-09 |
+| stress/stiff_two_timescale_rc.yaml | 7.85e-05 | 1.2e-06 | 4.73e-07 | 7.81e-07 | 4.64e-07 |
+| switching/basic/chopper_with_rc_snubber.yaml | 0.0188 | 0.000162 | 0.000162 | 3.75e-05 | 2.93e-05 |
+| switching/basic/mosfet_nmos_dc.yaml | 0 | 0 | 0 | 0 | refused |
+| switching/basic/pwm_voltage_rc.yaml | 0.000883 | 7.52e-09 | 7.52e-09 | 9.15e-09 | 1.15e-07 |
+| switching/basic/pwm_voltage_rl_filter.yaml | 0.00429 | 6.93e-06 | 6.93e-06 | 6.53e-05 | 2.26e-06 |
+| switching/basic/snubber_rc.yaml | 0.000561 | 0.000561 | 0.00028 | 1.65e-07 | 1.73e-07 |
+| switching/basic/vcswitch_resistor.yaml | 0.0332 | 0.005 | 0.0332 | 0 | 3.16e-06 |
+| switching/boost/boost_classic.yaml | 0.000313 | 5.89e-07 | 3.94e-07 | 9.52e-06 | 6.93e-07 |
+| switching/boost/boost_pfc_open_loop.yaml | 0.0304 | 0.0191 | 1.05e-05 | 1.7e-07 | 4.39e-07 |
+| switching/boost/boost_switching_complex.yaml | 0.00192 | 0.000334 | 3.14e-05 | 1.05e-05 | 2.99e-05 |
+| switching/boost/cascaded_boost_buck.yaml | 0.000399 | 2.4e-06 | 2.24e-06 | 5.95e-05 | 2.24e-06 |
+| switching/boost/ll07_boost_vcswitch.yaml | 0.0983 | 0.0445 | 0.0445 | 0.000117 | 0.000179 |
+| switching/boost/ll12_pfc_boost_continuous.yaml | 0.083 | 0.0753 | 0.0753 | 0.000115 | refused |
+| switching/boost/synchronous_boost.yaml | 6.31e-05 | 2.87e-07 | 2.87e-07 | 8.43e-08 | 3e-07 |
+| switching/boost/textbook_erickson_boost_ccm.yaml | 0.000313 | 5.89e-07 | 3.94e-07 | 9.52e-06 | 6.93e-07 |
+| switching/boost/two_phase_interleaved_boost.yaml | 0.00019 | 7.76e-07 | 4.32e-07 | 5.56e-06 | 6.62e-07 |
+| switching/buck/buck_dcm.yaml | 0.00183 | 9.92e-07 | 5.84e-07 | 7.69e-06 | 6.01e-07 |
+| switching/buck/buck_hard_switching_reference.yaml | 0.00102 | 7.59e-07 | 7.59e-07 | 2.27e-06 | 8.26e-07 |
+| switching/buck/buck_mosfet_nonlinear.yaml | 0.00841 | 3.87e-05 | 4.07e-07 | 5.08e-07 | refused |
+| switching/buck/buck_switching.yaml | 0.00168 | 9.71e-07 | 9.54e-07 | 1.36e-06 | 1.03e-06 |
+| switching/buck/buck_with_current_sense.yaml | 0.00131 | 1.05e-06 | 1.05e-06 | 3.15e-06 | 1.33e-06 |
+| switching/buck/cascaded_buck_buck.yaml | 0.00126 | 1.16e-06 | 1.16e-06 | 1.42e-05 | 1.46e-06 |
+| switching/buck/high_freq_gan_buck.yaml | 0.00103 | 6.2e-06 | 6.2e-06 | 8.56e-05 | 5.1e-06 |
+| switching/buck/ll06_buck_vcswitch.yaml | 0.0781 | 0.0792 | 0.043 | 7.94e-05 | 0.000171 |
+| switching/buck/ll08_buck_mosfet.yaml | 0.227 | 0.0655 | 0.0652 | 0.000106 | refused |
+| switching/buck/sync_buck_500khz.yaml | 0.00167 | 3.77e-06 | 3.77e-06 | 1.71e-05 | 1.98e-06 |
+| switching/buck/synchronous_buck.yaml | 0.00132 | 1.05e-06 | 1.05e-06 | 3.15e-06 | 1.35e-06 |
+| switching/buck/textbook_erickson_buck_ccm.yaml | 0.000771 | 5.02e-07 | 4.21e-07 | 9.86e-06 | 4.3e-07 |
+| switching/buck/textbook_erickson_buck_ccm_r5.yaml | 0.0014 | 8.04e-06 | 8.05e-06 | 1.08e-05 | 5.43e-07 |
+| switching/buck/triple_sync_buck.yaml | 0.00132 | 1.03e-06 | 1.03e-06 | 3.19e-06 | 1.31e-06 |
+| switching/buck_boost/bidirectional_buck_boost.yaml | 0.00132 | 1.05e-06 | 1.05e-06 | 3.15e-06 | 1.34e-06 |
+| switching/buck_boost/buck_boost.yaml | 0.00072 | 6.85e-07 | 6.21e-07 | 7.96e-06 | 1.03e-06 |
+| switching/buck_boost/cuk_converter.yaml | 0.000854 | 6.59e-06 | 6.2e-06 | 9.25e-05 | 2.51e-06 |
+| switching/buck_boost/sepic.yaml | 0.00186 | 3.02e-06 | 1.73e-06 | 2.96e-05 | 1.51e-06 |
+| switching/inverter/half_bridge_inverter.yaml | 0.000376 | 1.15e-06 | 1.15e-06 | 9.09e-07 | 1.19e-06 |
+| switching/inverter/half_bridge_inverter_lc.yaml | 0.00103 | 7.91e-06 | 7.91e-06 | 0.000303 | 3.89e-06 |
+| switching/inverter/half_bridge_lc_filter.yaml | 0.00131 | 1.11e-06 | 1.11e-06 | 5e-06 | 1.48e-06 |
+| switching/inverter/lcc_resonant_inverter.yaml | 0.00565 | 0.000232 | 0.000232 | 8.37e-05 | 8.81e-05 |
+| switching/inverter/ll09_half_bridge_inverter_leg.yaml | 0.0707 | 0.0102 | 0.0102 | 4.26e-05 | 0.000167 |
+| switching/inverter/ll10_full_bridge_inverter_lc.yaml | 0.05 | 0.000127 | 0.000127 | 9.15e-05 | 0.000127 |
+| switching/isolated/active_clamp_forward.yaml | 0.00425 | 0.00378 | 0.00376 | 0.000117 | 1.25e-06 |
+| switching/isolated/dual_active_bridge.yaml | 0.000265 | 2.4e-06 | 2.4e-06 | 3.49e-05 | 1.86e-06 |
+| switching/isolated/flyback_converter.yaml | 0.949 | 2.44e-06 | 2.44e-06 | 4.3e-05 | 9.47e-07 |
+| switching/isolated/forward_converter.yaml | 0.707 | 1.4e-06 | 1.43e-06 | 2.17e-05 | 1.12e-06 |
+| switching/isolated/full_bridge_dc.yaml | 0.0829 | 2.72e-05 | 2.72e-05 | 0.000141 | 2.72e-05 |
+| switching/isolated/ll11_llc_resonant_converter.yaml | error | error | error | error | refused |
+| switching/isolated/ll13_active_clamp_forward.yaml | 4.51 | 0.00207 | 0.00207 | 0.00123 | refused |
+| switching/isolated/llc_half_bridge_zvs.yaml | 0.021 | 0.00059 | 0.00059 | 2.9e-05 | 2.98e-05 |
+| switching/isolated/psfb_full_bridge_zvs.yaml | 0.00802 | 0.00169 | 0.00169 | 1.61e-05 | 0.000127 |
+| switching/isolated/synchronous_flyback.yaml | 0.207 | 1.29e-06 | 1.29e-06 | 9.15e-06 | 1.02e-06 |
+| switching/multilevel/cascaded_h_bridge_5level.yaml | 0.0274 | 5.69e-05 | 5.69e-05 | 0 | 5.69e-05 |
+| switching/multilevel/flying_capacitor_3level.yaml | 0.0466 | 3.74e-05 | 3.74e-05 | 6.75e-05 | 3.74e-05 |
+| switching/multilevel/mmc_4cell_chain.yaml | 0.0268 | 5.74e-05 | 5.74e-05 | 0 | 5.74e-05 |
+| switching/multilevel/npc_three_level_halfbridge.yaml | 0.00319 | 5.06e-06 | 5.06e-06 | 7.9e-06 | 5.09e-06 |
+| switching/multilevel/t_type_3level_halfbridge.yaml | 0.0782 | 4.24e-05 | 4.24e-05 | 0.000112 | 4.24e-05 |
+| thermal/electrothermal_resistor_self_heating.yaml | 0 | 0 | 0 | 0 | 0 |
+| thermal/long_run_drift_buck.yaml | 0.000603 | 1.12e-05 | 1.12e-05 | 2.58e-06 | 1.07e-05 |
+| three_phase/interleaved_buck_3ph.yaml | 0.00217 | 0.00245 | 1.72e-06 | 6.53e-08 | 2e-07 |
+| three_phase/three_phase_balanced_rl_load.yaml | 1.82e-06 | 1.83e-06 | 1.83e-06 | 4.22e-05 | 6.01e-07 |
+| three_phase/three_phase_diode_rectifier.yaml | 1.51 | 0.00765 | 0.0006 | 5.51e-05 | 0.00034 |
 
 ## Analytic set (27 cases; agree = within the frozen ceiling, 1e-3 when none)
 
 | configuration | agree | disagree | error | refused | unverified |
 |---|---:|---:|---:|---:|---:|
-| pwl | 27 | 0 | 0 | 0 | 0 |
+| pwl | 26 | 1 | 0 | 0 | 0 |
+| pwl+restart | 26 | 1 | 0 | 0 | 0 |
+| pwl+split | 27 | 0 | 0 | 0 | 0 |
 | trbdf2 | 27 | 0 | 0 | 0 | 0 |
 | dsed | 22 | 0 | 0 | 5 | 0 |
-| pwl@legacy | 12 | 15 | 0 | 0 | 0 |
-| pwl+restart@legacy | 26 | 1 | 0 | 0 | 0 |
-| pwl+split@legacy | 27 | 0 | 0 | 0 | 0 |
-| trbdf2@legacy | 27 | 0 | 0 | 0 | 0 |
-| dsed@legacy | 22 | 0 | 0 | 5 | 0 |
 
-| case | pwl | trbdf2 | dsed | pwl@legacy | pwl+restart@legacy | pwl+split@legacy | trbdf2@legacy | dsed@legacy |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| rc_charge | 1.84e-06 | 2.27e-07 | 2.63e-15 | 0.00159 ✗ | 1.84e-06 | 1.84e-06 | 2.27e-07 | 2.64e-15 |
-| rc_esr_charge | 1.35e-08 | 1.63e-07 | 7.47e-15 | 0.000144 ✗ | 1.35e-08 | 1.35e-08 | 1.63e-07 | 7.52e-15 |
-| rc_discharge | 1.84e-06 | 6.6e-07 | 2.07e-15 | 0.00159 ✗ | 1.84e-06 | 1.84e-06 | 6.6e-07 | 2.07e-15 |
-| rl_step | 1.3e-06 | 6.29e-07 | 5.68e-16 | 0.00112 ✗ | 1.3e-06 | 1.3e-06 | 6.29e-07 | 5.85e-16 |
-| rlc_underdamped | 1.42e-05 | 5.78e-05 | 9.26e-15 | 0.000613 ✗ | 1.42e-05 | 1.42e-05 | 5.78e-05 | 9.28e-15 |
-| rlc_overdamped | 4.21e-08 | 2.24e-07 | 2.36e-14 | 5.31e-05 ✗ | 4.21e-08 | 4.21e-08 | 2.24e-07 | 2.36e-14 |
-| lc_lossless | 3.31e-05 | 5.5e-05 | 9.31e-15 | 0.00178 ✗ | 3.31e-05 | 3.31e-05 | 5.5e-05 | 9.31e-15 |
-| sine_rc | 9.65e-07 | 5.85e-06 | 6.64e-15 | 9.65e-07 | 9.65e-07 | 9.65e-07 | 5.85e-06 | 6.68e-15 |
-| sine_rl | 9.65e-07 | 6.3e-06 | 6.7e-15 | 9.65e-07 | 9.65e-07 | 9.65e-07 | 6.3e-06 | 6.74e-15 |
-| wheatstone | 0 | 0 | 8.88e-17 | 0 | 0 | 0 | 0 | 8.88e-17 |
-| pulse_rc | 1.94e-06 | 1.01e-06 | 7.51e-14 | 3.25e-06 | 3.25e-06 | 1.94e-06 | 1.01e-06 | 7.51e-14 |
-| coupled_k099 | 8.27e-06 | 8.13e-07 | 1e-14 | 0.000765 ✗ | 8.27e-06 | 8.27e-06 | 8.13e-07 | 1.04e-14 |
-| ideal_transformer | 0 | 0 | 3.13e-17 | 0 | 0 | 0 | 0 | 3.37e-17 |
-| vcvs_gain2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| shockley_op | 6.67e-13 | 6.67e-13 | refused | 6.67e-13 | 6.67e-13 | 6.67e-13 | 6.67e-13 | refused |
-| pwl_diode_drop | 0 | 0 | 1.85e-16 | 0 | 0 | 0 | 0 | 1.85e-16 |
-| halfwave_r | 5.38e-09 | 2.59e-08 | 5.38e-09 | 5.38e-09 | 5.38e-09 | 5.38e-09 | 2.59e-08 | 5.38e-09 |
-| igbt_knee | 0 | 0 | refused | 0 | 0 | 0 | 0 | refused |
-| scr_halfwave_r | 1.47e-16 | 1.39e-11 | refused | 1.46e-16 | 0.0271 ✗ | 1.47e-16 | 1.39e-11 | refused |
-| halfwave_rl | 1.44e-06 | 3.76e-06 | 5.7e-09 | 9.65e-06 ✗ | 1.44e-06 | 1.44e-06 | 3.76e-06 | 5.69e-09 |
-| hard_switched_rc | 1.13e-05 | 1.84e-06 | 7.58e-14 | 0.01 ✗ | 1.13e-05 | 1.13e-05 | 1.84e-06 | 7.58e-14 |
-| buck_ccm | 1.23e-08 | 3.33e-07 | 3.93e-15 | 0.000256 ✗ | 1.23e-08 | 1.23e-08 | 3.33e-07 | 3.92e-15 |
-| buck_dcm | 1.87e-08 | 5.66e-07 | 7.34e-10 | 0.000538 ✗ | 2.1e-08 | 1.87e-08 | 5.66e-07 | 7.34e-10 |
-| im_locked_rotor | 1.35e-06 | 4.32e-06 | refused | 1.35e-06 | 1.35e-06 | 1.35e-06 | 4.32e-06 | refused |
-| im_free_acceleration | 6e-06 | 1.87e-05 | refused | 9.62e-05 ✗ | 6e-06 | 6e-06 | 1.87e-05 | refused |
-| gapped_core_rl | 1.84e-06 | 2.27e-07 | 1.2e-16 | 0.00159 ✗ | 1.84e-06 | 1.84e-06 | 2.27e-07 | 1.52e-16 |
-| three_limb_zero_seq | 1.84e-06 | 2.27e-07 | 2.87e-16 | 0.00159 ✗ | 1.84e-06 | 1.84e-06 | 2.27e-07 | 2.83e-16 |
+| case | pwl | pwl+restart | pwl+split | trbdf2 | dsed |
+|---|---:|---:|---:|---:|---:|
+| rc_charge | 0.00159 | 1.84e-06 | 1.84e-06 | 2.27e-07 | 2.64e-15 |
+| rc_esr_charge | 0.000144 | 1.35e-08 | 1.35e-08 | 1.63e-07 | 7.52e-15 |
+| rc_discharge | 0.00159 | 1.84e-06 | 1.84e-06 | 6.6e-07 | 2.07e-15 |
+| rl_step | 0.00112 | 1.3e-06 | 1.3e-06 | 6.29e-07 | 5.85e-16 |
+| rlc_underdamped | 0.000613 | 1.42e-05 | 1.42e-05 | 5.78e-05 | 9.28e-15 |
+| rlc_overdamped | 5.31e-05 | 4.21e-08 | 4.21e-08 | 2.24e-07 | 2.36e-14 |
+| lc_lossless | 0.00178 | 3.31e-05 | 3.31e-05 | 5.5e-05 | 9.31e-15 |
+| sine_rc | 9.65e-07 | 9.65e-07 | 9.65e-07 | 5.85e-06 | 6.68e-15 |
+| sine_rl | 9.65e-07 | 9.65e-07 | 9.65e-07 | 6.3e-06 | 6.74e-15 |
+| wheatstone | 0 | 0 | 0 | 0 | 8.88e-17 |
+| pulse_rc | 3.25e-06 | 3.25e-06 | 1.94e-06 | 1.01e-06 | 7.51e-14 |
+| coupled_k099 | 0.000765 | 8.27e-06 | 8.27e-06 | 8.13e-07 | 1.04e-14 |
+| ideal_transformer | 0 | 0 | 0 | 0 | 3.37e-17 |
+| vcvs_gain2 | 0 | 0 | 0 | 0 | 0 |
+| shockley_op | 6.67e-13 | 6.67e-13 | 6.67e-13 | 6.67e-13 | refused |
+| pwl_diode_drop | 0 | 0 | 0 | 0 | 1.85e-16 |
+| halfwave_r | 5.38e-09 | 5.38e-09 | 5.38e-09 | 2.59e-08 | 5.38e-09 |
+| igbt_knee | 0 | 0 | 0 | 0 | refused |
+| scr_halfwave_r | 1.46e-16 | 0.0271 ✗ | 1.47e-16 | 1.39e-11 | refused |
+| halfwave_rl | 9.65e-06 | 1.44e-06 | 1.44e-06 | 3.76e-06 | 5.69e-09 |
+| hard_switched_rc | 0.01 ✗ | 1.13e-05 | 1.13e-05 | 1.84e-06 | 7.58e-14 |
+| buck_ccm | 0.000256 | 1.23e-08 | 1.23e-08 | 3.33e-07 | 3.92e-15 |
+| buck_dcm | 0.000538 | 2.1e-08 | 1.87e-08 | 5.66e-07 | 7.34e-10 |
+| im_locked_rotor | 1.35e-06 | 1.35e-06 | 1.35e-06 | 4.32e-06 | refused |
+| im_free_acceleration | 9.62e-05 | 6e-06 | 6e-06 | 1.87e-05 | refused |
+| gapped_core_rl | 0.00159 | 1.84e-06 | 1.84e-06 | 2.27e-07 | 1.52e-16 |
+| three_limb_zero_seq | 0.00159 | 1.84e-06 | 1.84e-06 | 2.27e-07 | 2.83e-16 |
 
 ## Notes
 

@@ -294,7 +294,10 @@ def test_trbdf2_two_loss_ports_run_through_the_thermal_rounding():
         X = np.asarray(r.states)
         for k in "12":
             d = r.device_energy("S" + k)
-            assert d["E_on"] == pytest.approx(2e-3) and d["E_off"] == pytest.approx(2e-3)
+            # S1's turn-on AT t_end = 0.4 ms belongs to the next run (the
+            # half-open window): 19 x 1e-4 (2e-3 before); S2's are at 10 + 20j us
+            e_on = 1.9e-3 if k == "1" else 2e-3
+            assert d["E_on"] == pytest.approx(e_on) and d["E_off"] == pytest.approx(2e-3)
             # a passive RC junction cannot rise above its booked energy / C_th
             rise = X[:, b.node_id_of("tj" + k)].max() - 25.0
             assert 0.0 < rise <= (d["E_on"] + d["E_off"] + d["E_cond_electrical"]) / 1e-3

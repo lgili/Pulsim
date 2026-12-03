@@ -55,6 +55,19 @@ class TestInitialConditions:
         with pytest.raises((IndexError, KeyError), match="X1"):
             b.set_initial("X1", 0.5)
 
+    def test_set_initial_refuses_a_device_it_cannot_place(self):
+        # initial_state() has no slot for these: the value used to be
+        # recorded and then dropped without a word.
+        b = ps.CircuitBuilder()
+        b.add_saturable_permeance("Pc", "m1", "gnd", area=1e-4,
+                                  length=0.05, mu_r=2000.0, B_sat=0.3)
+        b.add_resistor("R1", "a", "gnd", 1.0)
+        for name in ("Pc", "R1"):
+            with pytest.raises(ValueError, match=name):
+                b.set_initial(name, 1.0)
+        b.add_permeance("Pg", "m1", "gnd", 1e-6)   # a linear one is a capacitor
+        b.set_initial("Pg", 2.0)
+
     def test_explicit_initial_state_wins(self):
         # Spec scenario: "Explicit initial_state wins over builder ICs"
         # — passing initial_state=zeros should override the recorded IC.
@@ -75,6 +88,48 @@ class TestInitialConditions:
         x0 = b.initial_state()
         # All zeros (no ICs set).
         assert np.allclose(x0, 0.0)
+
+    @staticmethod
+    def _divider(ct=None, cb=400.0):
+        # 400 V across C_top in series with C_bot, a 1 MOhm leak on the midpoint a
+        b = ps.CircuitBuilder()
+        b.add_voltage_source("V1", "vin", "gnd", 400.0)
+        b.add_capacitor("Ct", "vin", "a", 200e-12, c0=ct)
+        b.add_capacitor("Cb", "a", "gnd", 200e-12, c0=cb)
+        b.add_resistor("R", "a", "gnd", 1e6)
+        return b
+
+    def test_a_dc_source_places_its_node_next_to_the_declared_caps(self):
+        # The bus node used to start at 0 V (only nodes a declared capacitor
+        # reaches were placed), so the undeclared C_top started at -400 V.
+        assert list(self._divider().initial_state()) == [400.0, 400.0, 0.0]
+        # a start the declarations already make consistent is placed as before
+        assert list(self._divider(ct=200.0, cb=200.0).initial_state()) == [400.0, 200.0, 0.0]
+        # ... a floating one too: its root stays the capacitor's (review probe:
+        # the source's own flags moved it to [x, y] = [0, 10])
+        b = ps.CircuitBuilder()
+        b.add_capacitor("C", "x", "y", 1e-6, c0=-10.0)
+        b.add_voltage_source("V", "y", "x", 10.0)
+        b.add_resistor("R", "y", "gnd", 1e3)
+        assert list(b.initial_state())[:2] == [-10.0, 0.0]
+
+    def test_declarations_the_source_contradicts_keep_their_placement(self):
+        # C_top 100 V + C_bot 100 V cannot sum to the 400 V source: the source
+        # is left out and the first step shares its jump by charge (as before).
+        assert list(self._divider(ct=100.0, cb=100.0).initial_state()) == [200.0, 100.0, 0.0]
+        # all declared values zero: the zero start, as before
+        assert list(self._divider(ct=0.0, cb=None).initial_state()) == [0.0, 0.0, 0.0]
+
+    @pytest.mark.parametrize("engine", ["pwl", "trbdf2", "dsed"])
+    def test_an_undeclared_cap_across_a_source_starts_free(self, engine):
+        # Before: the first step forced vin to 400 V and charge on a put the
+        # midpoint at 400 + 400/2 = 600 V on pwl and trbdf2 (dsed 400 V). Now
+        # 400 V less the 1 MOhm leak, 0.4 mA for 1 ns into 400 pF = 1e-3 V;
+        # bound 1 V, a miss is 200 V.
+        res = ps.simulate(self._divider(), t_end=1e-9, dt=1e-13, engine=engine)
+        va = np.asarray(res.v("a"))
+        assert len(va) > 2 and np.max(np.abs(va - 400.0)) < 1.0, float(np.max(va))
+        assert abs(float(res.v("vin")[0]) - 400.0) < 1e-9
 
 
 # ---------------------------------------------------------------------------

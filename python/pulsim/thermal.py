@@ -627,8 +627,25 @@ def make_thermal_observer(builder,
 # :mod:`pulsim._result_views`.
 
 
+def _step_mid(start, end) -> np.ndarray:
+    """Per step, the midpoint of the line from ``start[k]`` to ``end[k + 1]``."""
+    return 0.5 * (np.asarray(start, dtype=float)[:-1] + np.asarray(end, dtype=float)[1:])
+
+
+def _offset_slope_mid(i_start, i_end, spec) -> np.ndarray:
+    """``_step_mid`` for ``V_f0·|i| + r_on·i²`` of a current line: the
+    value whose Simpson weight gives the step the exact integral (the
+    ``|i|`` term's own where the line crosses zero, as ``pl_integral_abs``)."""
+    V_f0, r_on = _losses._conduction_model_coeffs(spec)
+    i_s, i_e = np.asarray(i_start, dtype=float)[:-1], np.asarray(i_end, dtype=float)[1:]
+    a, c, m = np.abs(i_s), np.abs(i_e), 0.5 * (i_s + i_e)
+    cross = i_s * i_e < 0
+    mean_abs = np.where(cross, (a * a + c * c) / np.where(cross, 2.0 * (a + c), 1.0), 0.5 * (a + c))
+    return V_f0 * (6.0 * mean_abs - a - c) / 4.0 + r_on * m * m
+
+
 def _with_step_starts(times: np.ndarray, p: np.ndarray,
-                      p_start: np.ndarray):
+                      p_start: np.ndarray, p_mid: "np.ndarray | None" = None):
     """``(times, p)`` with the step-start power inserted wherever it
     differs from the stored sample (the right limit of an
     ``engine='dsed'`` event, see ``_result_views.step_start_states``),
@@ -638,18 +655,34 @@ def _with_step_starts(times: np.ndarray, p: np.ndarray,
     integrates. From the stored samples alone (the left limits), T_j
     on a DSED boost disagreed with ``R_th · P_cond_avg`` by up to 2 %
     (D1 CCM ratio 0.980, Q1 1.010); pwl and trbdf2 store no right
-    limits, so they are returned unchanged."""
+    limits, so they are returned unchanged.
+
+    ``p_mid`` (one per step): the power at the step's midpoint when it is
+    the product of two per-step lines (``v·i``, ``g·v²``), which
+    ``P_cond_avg`` integrates exactly (``pl_integral_product``). A point is
+    inserted mid-step whose value makes the piecewise-linear step's
+    integral that exact one (Simpson: ``4·m/3 − (a + c)/6``); the line
+    through the ends alone overstated a boost switch's ``g·v²`` across a
+    one-line on-time by 0.22 % on the output-rule grid (F-2-4)."""
     t = np.asarray(times, dtype=float)
     p = np.asarray(p, dtype=float)
     p_start = np.asarray(p_start, dtype=float)
-    if t.size < 2 or p_start is p or p_start.shape != p.shape:
+    if t.size < 2 or p_start.shape != p.shape:
         return t, p
     h = np.diff(t)
-    idx = np.nonzero((p_start[:-1] != p[:-1]) & (h > 0))[0]
-    if idx.size == 0:
+    st = (p_start[:-1] != p[:-1]) & (h > 0)
+    idx = np.nonzero(st)[0]
+    t_ins, p_ins, at = t[idx] + 1e-6 * h[idx], p_start[idx], idx + 1
+    if p_mid is not None:
+        k = np.nonzero(h > 0)[0]
+        t0 = t[k] + np.where(st[k], 1e-6 * h[k], 0.0)
+        m = (4.0 / 3.0) * np.asarray(p_mid, dtype=float)[k] - (p_start[k] + p[k + 1]) / 6.0
+        # np.insert orders equal indices as given: the step start before its midpoint
+        t_ins, p_ins = np.r_[t_ins, 0.5 * (t0 + t[k + 1])], np.r_[p_ins, m]
+        at = np.r_[at, k + 1]
+    if at.size == 0:
         return t, p
-    return (np.insert(t, idx + 1, t[idx] + 1e-6 * h[idx]),
-            np.insert(p, idx + 1, p_start[idx]))
+    return np.insert(t, at, t_ins), np.insert(p, at, p_ins)
 
 
 # The kinds device_thermal_summary reconstructs a P_cond(t) for.
@@ -758,7 +791,10 @@ def device_thermal_summary(
     grid: ``result.times`` on a fixed grid (``engine='pwl'``), a
     uniform resample of it on a variable-step one (``'trbdf2'`` /
     ``'auto'``). On ``engine='dsed'`` (``result.engine_used``), whose
-    step-start power is inserted after each event, it is sampled back
+    step-start power is inserted after each event (and, where the power
+    is a product of per-step lines — ``v·i``, ``g·v²``, the offset-slope
+    model — a mid-step point that gives each step that product's exact
+    integral, the one ``P_cond_avg`` takes), it is sampled back
     at ``result.times`` (one value per sample) for every device, and
     ``T_j_avg`` / ``T_j_peak`` are read on the uniform internal grid,
     so the average is over time. On a variable grid that average is
@@ -897,6 +933,9 @@ def device_thermal_summary(
     # integrates the same per-step waveform as device_loss_summary.
     states_s, masks_s = _views.step_start_states(result, states,
                                                  kernel_masks)
+    # a PWL diode's / switch's power: from the restart rule's quadrature
+    # starts where stored, as device_loss_summary integrates it
+    states_q, masks_q = _views.quadrature_overlay(result, states_s, masks_s)
 
     out = []
     for bid, t_spec in sorted(thermal_by_bid.items()):
@@ -945,6 +984,9 @@ def device_thermal_summary(
         # P_cond(t) per kind, on the model device_loss_summary used for
         # this device (its entry): the conduction_specs model where one
         # applies, else the solved v*i. The average is the entry's own.
+        # P_mid_t: the power at each step's midpoint where the entry
+        # integrates it as a product of per-step lines (_with_step_starts).
+        P_mid_t = None
         if loss.get("form") == "branch":
             # An ideal branch-form element (R_on = 0) has no conductance
             # law: its conduction is the solved v*i (0 W while ON with
@@ -964,8 +1006,11 @@ def device_thermal_summary(
             v_R_s = (_views.node_voltage_trace(states_s, int(from_id))
                      - _views.node_voltage_trace(states_s, int(to_id)))
             # the kernel's current (probes 10.2); power = v·i
-            P_cond_t = v_R * _probes.law_current(builder, name, bid, states, times)
-            P_start_t = v_R_s * _probes.law_current(builder, name, bid, states_s, times)
+            i_R = _probes.law_current(builder, name, bid, states, times)
+            i_R_s = _probes.law_current(builder, name, bid, states_s, times)
+            P_cond_t = v_R * i_R
+            P_start_t = v_R_s * i_R_s
+            P_mid_t = _step_mid(v_R_s, v_R) * _step_mid(i_R_s, i_R)
         elif kind == "inductor":
             # Ideal inductor — conduction loss is zero. Any thermal
             # rise comes from P_core_avg above.
@@ -987,14 +1032,18 @@ def device_thermal_summary(
                 rd = rd_s = (np.asarray(result.i(name), float),)
             P_cond_t = v_D * np.asarray(rd[0], float)
             P_start_t = v_D_s * np.asarray(rd_s[0], float)
+            P_mid_t = _step_mid(v_D_s, v_D) * _step_mid(rd_s[0], rd[0])
         elif kind in ("lauritzen_diode", "nonlinear_capacitor"):
             # 9.2: the kernel table's committed current (the summary's i); continuous
             from_id, to_id = desc["nodes"]
             i_D = np.asarray(result.i(name), float)
-            P_cond_t = (_views.node_voltage_trace(states, int(from_id))
-                        - _views.node_voltage_trace(states, int(to_id))) * i_D
-            P_start_t = (_views.node_voltage_trace(states_s, int(from_id))
-                         - _views.node_voltage_trace(states_s, int(to_id))) * i_D
+            v_D = (_views.node_voltage_trace(states, int(from_id))
+                   - _views.node_voltage_trace(states, int(to_id)))
+            v_D_s = (_views.node_voltage_trace(states_s, int(from_id))
+                     - _views.node_voltage_trace(states_s, int(to_id)))
+            P_cond_t = v_D * i_D
+            P_start_t = v_D_s * i_D
+            P_mid_t = _step_mid(v_D_s, v_D) * _step_mid(i_D, i_D)
         elif kind == "diode":
             # Same recorded stamp as device_loss_summary / result.i()
             # (a PWL diode's ON drop is V_f + i/g_on, not V_th — see
@@ -1003,16 +1052,21 @@ def device_thermal_summary(
             d_trace = _diode_state.diode_state_trace(
                 builder, result, bid, switch_fn=switch_fn, warn=False)
             v_D = d_trace.v
-            i_D, i_D_s = d_trace.current, d_trace.current_start
+            v_D_s, _, i_D_s = _losses._diode_integral_starts(
+                builder, result, d_trace, int(bid), desc["nodes"],
+                switch_seq_idx_by_bid.get(bid, -1), states_q, masks_q, times)
+            i_D = d_trace.current
             c_spec = cond_by_bid.get(bid)
             if c_spec is not None:
                 P_cond_t = _losses._conduction_power_offset_slope(
                     i_D, c_spec)
                 P_start_t = _losses._conduction_power_offset_slope(
                     i_D_s, c_spec)
+                P_mid_t = _offset_slope_mid(i_D_s, i_D, c_spec)
             else:
                 P_cond_t = v_D * i_D
-                P_start_t = d_trace.v_start * i_D_s
+                P_start_t = v_D_s * i_D_s
+                P_mid_t = _step_mid(v_D_s, v_D) * _step_mid(i_D_s, i_D)
         else:  # switch
             sidx = switch_seq_idx_by_bid[bid]
             from_id, to_id = desc["nodes"]
@@ -1024,23 +1078,28 @@ def device_thermal_summary(
             closed = _views.resolve_switch_closed_trace(
                 result, switch_fn, times, sidx, v_SW, name=name)
             closed_s = closed
-            if (masks_s is not None and masks_s is not kernel_masks
-                    and 0 <= sidx < masks_s.shape[1]):
-                closed_s = np.asarray(masks_s[:, sidx], dtype=bool)
-            v_SW_s = (_views.node_voltage_trace(states_s, int(from_id))
-                      - _views.node_voltage_trace(states_s, int(to_id)))
+            if (masks_q is not None and masks_q is not kernel_masks
+                    and 0 <= sidx < masks_q.shape[1]):
+                closed_s = np.asarray(masks_q[:, sidx], dtype=bool)
+            v_SW_s = (_views.node_voltage_trace(states_q, int(from_id))
+                      - _views.node_voltage_trace(states_q, int(to_id)))
             i_SW = _probes.law_current(builder, name, bid, states, times, closed)
-            i_SW_s = _probes.law_current(builder, name, bid, states_s, times, closed_s)
+            i_SW_s = _probes.law_current(builder, name, bid, states_q, times, closed_s)
             c_spec = cond_by_bid.get(bid)
             if c_spec is not None:
                 P_cond_t = _losses._conduction_power_offset_slope(i_SW, c_spec)
                 P_start_t = _losses._conduction_power_offset_slope(i_SW_s, c_spec)
+                P_mid_t = _offset_slope_mid(i_SW_s, i_SW, c_spec)
             else:
                 P_cond_t = v_SW * i_SW
                 P_start_t = v_SW_s * i_SW_s
+                P_mid_t = _step_mid(v_SW_s, v_SW) * _step_mid(i_SW_s, i_SW)
 
-        t_aug, p_aug = _with_step_starts(times, P_cond_t + P_constant,
-                                         P_start_t + P_constant)
+        # the exact engine only: each of its steps starts from its own
+        # right limit (one stamp per step), the lines P_cond_avg integrates
+        t_aug, p_aug = _with_step_starts(
+            times, P_cond_t + P_constant, P_start_t + P_constant,
+            None if P_mid_t is None or not is_dsed else P_mid_t + P_constant)
         on_grid = t_aug.size == times.size and not is_dsed
         pl = not on_grid and (is_dsed or has_limits)
         # pwl / trbdf2 without event limits: compute_temperature's own

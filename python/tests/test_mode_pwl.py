@@ -535,10 +535,23 @@ def test_restart_rule_idle_rectifier_at_exact_zero_is_no_mask_cycle(split):
         assert np.max(np.abs(np.asarray(on.v(n)) - np.asarray(ref.v(n)))) <= 1e-9
 
 
-@pytest.mark.parametrize("kw", [RESTART, SPLIT], ids=["restart", "split"])
-def test_restart_rule_still_reports_a_real_mask_cycle(kw):
+def test_restart_rule_still_reports_a_real_mask_cycle():
     """The floating single-phase bridge (V_f = 0) cycles on nonzero signals under the rule: those
-    stay reported (35 / 45 cycle breaches measured; 55 / 60 before, 20 / 15 of them exact-zero
-    ties), and its waveform is unchanged by the tie rule, which moves no state."""
-    r = _sim(B.FAMILIES["bridge1_vf0"].builder(0.0), 0.2, 1e-5, guard=False, **kw)
+    stay reported (35 cycle breaches measured; 55 before, 20 of them exact-zero ties), and its
+    waveform is unchanged by the tie rule, which moves no state."""
+    r = _sim(B.FAMILIES["bridge1_vf0"].builder(0.0), 0.2, 1e-5, guard=False, **RESTART)
     assert sum(1 for b in r.event_iteration_breaches if b.cycle_detected) >= 5
+
+
+def test_split_reads_the_floating_bridge_common_mode_from_its_kcl():
+    """The same bridge with the split: its cycles were the island's common mode, which the solve
+    leaves at round-off (at the rule's cycle steps the pair's sum is -0.4 to -4 mV, OFF, while
+    the common-mode error is about +-2 mV: at V_f = 0 that alone forward-biases one diode). The
+    split now puts the common mode where the island's OFF-diode KCL sets it before the diodes
+    read it: 45 cycle breaches -> 0 measured (bound 5: the restart-only run keeps 35). The bus
+    stays the rule's (1.4e-3 V apart at most; a wrong mode moves it by volts)."""
+    split = _sim(B.FAMILIES["bridge1_vf0"].builder(0.0), 0.2, 1e-5, guard=False, **SPLIT)
+    rule = _sim(B.FAMILIES["bridge1_vf0"].builder(0.0), 0.2, 1e-5, guard=False, **RESTART)
+    assert sum(1 for b in split.event_iteration_breaches if b.cycle_detected) <= 5
+    v = [np.asarray(r.v("p")) - np.asarray(r.v("n")) for r in (split, rule)]
+    assert np.max(np.abs(v[0] - v[1])) <= 1e-2

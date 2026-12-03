@@ -44,7 +44,6 @@ circuit:
       R_r: 1.22825
       L_r: 0.09475
       L_m: 0.087392
-      pole_pairs: 2
     - {type: resistor, name: R_leak, from: n, to: gnd, R: 1.0e6}
 ```
 

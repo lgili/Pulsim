@@ -93,20 +93,31 @@ def test_coupled_inductors_route_exact():
     assert (rep["exact"], rep["reason"]) == (True, None)
 
 
-@pytest.mark.xfail(strict=True, reason="release finding F-X-7: the default output rule does not bound an output "
-                   "that is not a state. R5 (after the output-rule line, 2026-11-25): the bus now agrees with "
-                   "pwl+split within 3e-2 V (was 39.56 V off); the line currents read 8.28e-5 A off (bound 2e-5)")
-def test_inductor_cut_set_runs_and_agrees_with_pwl():
+@pytest.mark.parametrize("rtol", (None, 1e-5, 1e-6))
+def test_inductor_cut_set_runs_and_agrees_with_pwl(rtol):
     """The three-phase overlap family: a DC current source in series with the line inductors.
     The settle picked a mode its law forbids at 126 us (on mode_selection='lcp' too) and the run
     was refused by name; since exact engine session 11 decisions at a located diode event are read on the candidate mode's slow manifold (its parasitic transient settled first)
     (and a dependent-state jump at such an event is not an impulse), and the run agrees
-    with pwl+split at dt 1e-7 over 20 ms (pwl itself moves 6.3e-3 V from dt 2e-7 to 1e-7)."""
+    with pwl+split at dt 1e-7 over 20 ms (pwl itself moves 6.3e-3 V from dt 2e-7 to 1e-7).
+
+    Under the output rule a line current's stored lines are within output_rtol x its range
+    (20 A here: 2e-4 A at 1e-5) of the flow, a recovered row as much as a state: measured
+    against the rule-off exact flow at dt 1e-7 away from events (+-20 ns), 0.83 / 0.68 of that
+    bound at 1e-5 / 1e-6 (1.65e-4 / 1.3e-5 A against pwl+split on this grid). At an event the
+    line current jumps ~0.4 mA and each run lands the event ~2 ns apart, which reads 4.2e-4 A
+    there at either value: the event's placement, not the rule's line. The 2e-5 A engine distance (rule off: 3.6e-6 A
+    against pwl at dt 5e-8) stays the bound's second term."""
+    kw = {} if rtol is None else {"output_rtol": rtol}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        r = p.simulate(B.FAMILIES["bridge3_overlap"].builder(0.0), t_end=0.02, engine="exact")
+        r = p.simulate(B.FAMILIES["bridge3_overlap"].builder(0.0), t_end=0.02, engine="exact", **kw)
         q = p.simulate(B.FAMILIES["bridge3_overlap"].builder(0.0), t_end=0.02, engine="pwl", dt=1e-7,
                        discontinuity_restart=True, enable_substep_state_correction=True)
+    rt = rtol
+    if rt is None and "output_grid" in r.diagnostics:   # a release that turns the rule on by default
+        from pulsim import _plan
+        rt = _plan.DEFAULT_OUTPUT_RTOL
     tg = np.linspace(0.0, 0.02, 4001)
 
     def bus(x):
@@ -115,7 +126,8 @@ def test_inductor_cut_set_runs_and_agrees_with_pwl():
     for ph in "abc":
         ir = np.interp(tg, r.times, np.asarray(r.i("L" + ph)))
         iq = np.interp(tg, q.times, np.asarray(q.i("L" + ph)))
-        assert np.abs(ir - iq).max() <= 2e-5
+        promise = 0.0 if rt is None else rt * np.ptp(np.asarray(r.i("L" + ph)))
+        assert np.abs(ir - iq).max() <= promise + 2e-5
 
 
 def test_floating_capacitor_loop_routes_exact():

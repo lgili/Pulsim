@@ -274,8 +274,9 @@ def test_nmos_triode_dc_point_is_the_v1_law():
 
 
 def test_igbt_conducts_above_its_saturation_voltage(tmp_path):
-    # mapped to add_igbt_level1: I_C = sigma(kappa (V_GE - V_T)) smoothmax0(V_CE - V_CE_sat) g_on,
-    # smoothmax0(x) = (x + sqrt(x^2 + v_knee^2)) / 2, kappa 10, v_knee 0.01 (2.0 defaults)
+    # mapped to add_igbt_level1: I_C = sigma(kappa (V_GE - V_T)) [s(V_CE - V_CE_sat) - s(-V_CE_sat)] g_on,
+    # s(x) = (x + sqrt(x^2 + v_knee^2)) / 2, kappa 10, v_knee 0.01 (2.0 defaults); the
+    # - s(-V_CE_sat) term makes I_C(V_CE = 0) = 0 (passive law): it moved V_CE 1.2979114 -> 1.2979322
     # gate 0.3 V above V_T: the sigmoid is 0.95, so vth is exercised (defaults: 5 V, 1.5 V, 1e4 S)
     V, R, g_on, vsat, vth, vg = 20.0, 1.0, 200.0, 1.2, 4.0, 4.3
     case = _case(tmp_path, [_dc("V", "s", V), _dc("Vg", "g", vg), _r("R", "s", "c", R),
@@ -285,7 +286,7 @@ def test_igbt_conducts_above_its_saturation_voltage(tmp_path):
 
     def kcl(v):
         x = v - vsat
-        return (V - v) / R - alpha * g_on * 0.5 * (x + math.hypot(x, 0.01))
+        return (V - v) / R - alpha * g_on * 0.5 * (x + math.hypot(x, 0.01) + vsat - math.hypot(vsat, 0.01))
 
     vce = _root(kcl, 0.0, V)
     assert vce == pytest.approx(vsat + (V - vsat) / (1 + R * g_on * alpha), abs=1e-3)   # ideal knee

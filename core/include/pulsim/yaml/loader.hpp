@@ -66,6 +66,7 @@
 #include <format>
 #include <fstream>
 #include <initializer_list>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -1319,8 +1320,8 @@ inline void load_device(
         //   {name}_Rs_{a,b,c}    — per-phase stator resistance
         //   {name}_Lsig_{a,b,c}  — per-phase stator leakage inductor
         //   {name}_E_{a,b,c}     — per-phase back-EMF dummy V source
-        // J / B / T_load are accepted for documentation but NOT
-        // consumed at load time (they go to the chain helper).
+        // J / B / T_load / pole_pairs are not read here (an unknown-key
+        // warning names them): give them to the chain block.
         if (!dev["phase_nodes"] || !dev["phase_nodes"].IsSequence() ||
             dev["phase_nodes"].size() != 3) {
             throw std::runtime_error(std::format(
@@ -1601,13 +1602,99 @@ inline void load_parameters(builder::CircuitBuilder& b, const YAML::Node& ps) {
     }
 }
 
+/// Report (in `out`, not fatal) any key of `map` that is not in
+/// `allowed`. `where` names the map in the message ("top-level",
+/// "circuit:"). Owner decision 2026-11-12: a warning, not an error, so a
+/// user YAML carrying extra metadata (e.g. `name:`) still loads.
+inline void warn_unknown_keys(
+    const YAML::Node& map, std::span<const std::string_view> allowed,
+    std::string_view where, std::vector<std::string>& out) {
+    for (const auto& kv : map) {
+        if (!kv.first.IsScalar()) {
+            throw std::runtime_error(std::format(
+                "yaml::load: {} keys must be scalars", where));
+        }
+        const std::string key = kv.first.as<std::string>();
+        bool ok = false;
+        std::string accepted;
+        for (const auto a : allowed) {
+            if (key == a) ok = true;
+            if (!accepted.empty()) accepted += ", ";
+            accepted += a;
+        }
+        if (!ok) {
+            out.push_back(std::format(
+                "unknown {} key '{}' was ignored (accepted: {}); check "
+                "for a typo or a mis-indented block", where, key,
+                accepted));
+        }
+    }
+}
+
+inline void warn_unknown_keys(
+    const YAML::Node& map, std::initializer_list<std::string_view> allowed,
+    std::string_view where, std::vector<std::string>& out) {
+    warn_unknown_keys(map, std::span{allowed.begin(), allowed.size()}, where, out);
+}
+
+/// The keys `load_device` reads for each authoring type that has no
+/// strict key check of its own (empty: the type checks itself, or is
+/// unknown). `type`, `name` and `losses` are read for every type.
+[[nodiscard]] inline std::vector<std::string_view> legacy_device_keys(
+    std::string_view type) {
+    using V = std::vector<std::string_view>;
+    static const std::unordered_map<std::string_view, V> table{
+        {"voltage_source", {"from", "to", "V"}},
+        {"current_source", {"from", "to", "I"}},
+        {"pwm_voltage_source", {"from", "to", "v_high", "v_low", "frequency", "duty", "phase"}},
+        {"sine_voltage_source", {"from", "to", "v_dc", "v_amplitude", "frequency", "phase"}},
+        {"pulse_voltage_source", {"from", "to", "v_initial", "v_pulsed", "t_start",
+                                  "pulse_width", "period", "rise_time", "fall_time"}},
+        {"mosfet_level1", {"drain", "source", "gate", "K", "V_T", "lambda", "kappa",
+                           "with_body_diode", "V_F", "form"}},
+        {"vcvs", {"in_pos", "in_neg", "out_pos", "out_neg", "gain"}},
+        {"op_amp_ideal", {"in_pos", "in_neg", "out", "gain"}},
+        {"saturable_inductor", {"from", "to", "L_0", "I_sat", "L_residual"}},
+        {"igbt_level1", {"collector", "emitter", "gate", "V_CE_sat", "R_CE_sat", "V_T",
+                         "kappa", "v_knee", "with_fwd", "V_F", "form"}},
+        {"resistor", {"from", "to", "R"}},
+        {"capacitor", {"from", "to", "C", "esr", "esl"}},
+        {"inductor", {"from", "to", "L", "esr", "c_par", "rac"}},
+        {"dc_machine", {"a_pos", "a_neg", "omega_node", "R_a", "L_a", "K", "J", "B",
+                        "T_load"}},
+        {"diode", {"anode", "cathode", "g_on", "g_off", "R_on", "V_th", "V_f", "form"}},
+        {"nonlinear_diode", {"anode", "cathode", "V_F0", "R_d", "G_off", "kappa",
+                             "allow_non_passive"}},
+        {"switch", {"from", "to", "g_on", "g_off", "R_on", "form"}},
+        {"mosfet", {"drain", "source", "R_on", "R_off", "V_F", "form"}},
+        {"mosfet_with_body_diode", {"drain", "source", "R_on", "R_off", "V_F",
+                                    "g_on_diode", "g_off_diode", "form"}},
+        {"transformer", {"p_from", "p_to", "s_from", "s_to", "L_p", "L_s", "k"}},
+        {"gapped_core_inductor", {"from", "to", "N", "Ae", "le", "lg", "mu_r0", "B_sat"}},
+        {"multi_winding_transformer", {"windings", "k"}},
+        {"saturable_transformer", {"p_from", "p_to", "s_from", "s_to", "N_p", "N_s", "Ae",
+                                   "le", "lg", "mu_r0", "B_sat", "L_leak_p", "L_leak_s",
+                                   "secondaries"}},
+        {"ideal_transformer", {"p_from", "p_to", "s_from", "s_to", "n"}},
+        {"induction_motor", {"model", "phase_nodes", "neutral_node", "R_s", "L_s", "R_r",
+                             "L_r", "L_m"}},
+        {"hysteretic_inductor", {"from", "to", "N_turns", "l_m", "A_core", "l_gap", "Ms",
+                                 "a", "alpha", "c", "k", "M0"}},
+    };
+    const auto it = table.find(type);
+    if (it == table.end()) return {};
+    V keys{"type", "name", "losses"};
+    keys.insert(keys.end(), it->second.begin(), it->second.end());
+    return keys;
+}
+
 /// `load_device`, where a field key may hold an expression string: the
 /// device is built with its value, then the field is driven by a derived
 /// parameter "<device>:<field>", so `with_params` re-evaluates it.
 /// Enumerated keys (law, model, form, ...) are not fields and are never
 /// read as expressions.
 inline void load_device_expr(builder::CircuitBuilder& b, const YAML::Node& dev,
-                             std::size_t idx) {
+                             std::size_t idx, std::vector<std::string>& warnings) {
     auto is_field = [](std::string_view key) {
         for (const auto& row : ir::kKindFields) {
             for (const auto& f : row) if (f.named(key)) return true;
@@ -1636,6 +1723,32 @@ inline void load_device_expr(builder::CircuitBuilder& b, const YAML::Node& dev,
         }
     }
     load_device(b, d, idx);
+    if (dev.IsMap() && dev["type"] && dev["type"].IsScalar()) {
+        // Not fatal (as the other unknown keys): a user YAML may carry
+        // metadata keys. Some keys are read only in one form of a type.
+        const auto type = dev["type"].as<std::string>();
+        auto keys = legacy_device_keys(type);
+        if (type == "diode" || type == "switch") {
+            if (string_or(dev, "form", "conductance") != "branch") {
+                std::erase(keys, std::string_view{"R_on"});
+            } else if (dev["R_on"]) {
+                std::erase(keys, std::string_view{"g_on"});   // R_on wins
+            }
+        }
+        if (type == "saturable_transformer" && dev["secondaries"] &&
+            dev["secondaries"].IsSequence()) {
+            for (const std::string_view k : {"s_from", "s_to", "N_s", "L_leak_s"}) {
+                std::erase(keys, k);
+            }
+        }
+        if (type == "induction_motor" && string_or(dev, "model", "observer") == "mna") {
+            keys.clear();   // checked strictly with the induction_machine keys
+        }
+        if (!keys.empty()) {
+            warn_unknown_keys(dev, keys, std::format("device {} ({})",
+                              device_label(dev, idx), type), warnings);
+        }
+    }
     for (const auto& [key, text] : exprs) {
         Index br = -1;
         try { br = b.branch_id_of(name); } catch (const std::exception&) {}
@@ -1698,35 +1811,6 @@ inline void collect_unknown_simulation_keys(
             : std::format(
                   "simulation.{} is the v1 spelling and was ignored; "
                   "the v2 key is '{}'", key, hint));
-    }
-}
-
-/// Report (in `out`, not fatal) any key of `map` that is not in
-/// `allowed`. `where` names the map in the message ("top-level",
-/// "circuit:"). Owner decision 2026-11-12: a warning, not an error, so a
-/// user YAML carrying extra metadata (e.g. `name:`) still loads.
-inline void warn_unknown_keys(
-    const YAML::Node& map, std::initializer_list<std::string_view> allowed,
-    std::string_view where, std::vector<std::string>& out) {
-    for (const auto& kv : map) {
-        if (!kv.first.IsScalar()) {
-            throw std::runtime_error(std::format(
-                "yaml::load: {} keys must be scalars", where));
-        }
-        const std::string key = kv.first.as<std::string>();
-        bool ok = false;
-        std::string accepted;
-        for (const auto a : allowed) {
-            if (key == a) ok = true;
-            if (!accepted.empty()) accepted += ", ";
-            accepted += a;
-        }
-        if (!ok) {
-            out.push_back(std::format(
-                "unknown {} key '{}' was ignored (accepted: {}); check "
-                "for a typo or a mis-indented block", where, key,
-                accepted));
-        }
     }
 }
 
@@ -1890,7 +1974,7 @@ inline void load_subsystems(builder::CircuitBuilder& b, const YAML::Node& list,
                     "yaml::load: subsystem '{}': 'devices' must be a list", name));
             }
             std::size_t idx = 0;
-            for (const auto& dev : devs) load_device_expr(b, inner.device(dev), idx++);
+            for (const auto& dev : devs) load_device_expr(b, inner.device(dev), idx++, warnings);
         }
         if (blk["subsystems"]) load_subsystems(b, blk["subsystems"], inner, warnings);
         b.close_scope();
@@ -2039,7 +2123,7 @@ namespace detail {
 
     std::size_t idx = 0;
     for (const auto& dev : devices) {
-        detail::load_device_expr(loaded.builder, dev, idx);
+        detail::load_device_expr(loaded.builder, dev, idx, loaded.warnings);
         ++idx;
     }
     if (circuit["subsystems"]) {

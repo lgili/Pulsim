@@ -33,6 +33,7 @@
 #include "pulsim/pwl/cache.hpp"
 #include "pulsim/pwl/row_names.hpp"
 #include "pulsim/pwl/dc_assemble.hpp"
+#include "pulsim/pwl/consistent_row.hpp"
 #include "pulsim/pwl/dc_operating_point.hpp"
 #include "pulsim/pwl/preflight.hpp"
 #include "pulsim/pwl/dc_strategy.hpp"
@@ -1143,6 +1144,8 @@ inline SimulationResult run_transient(
     Index lone_j = -1;                  // that diode
     int float_islands = -1;             // floating islands with every diode OFF (-1: not counted yet)
     std::vector<Real> kcl_i, kcl_g;     // lone_island_kcl: per island root, its OFF diodes' current and g_off
+    std::vector<Index> island_kcl;      // solve_island_kcl: its own islands (`island` is the locator's)
+    std::vector<bool> kcl_bits;         // and the bits it builds them from
     Real edge_from = std::numeric_limits<Real>::infinity();   // oracle memo:
     Real edge_next = -std::numeric_limits<Real>::infinity();  // first edge after edge_from
     // The mask of the LAST solve that produced x — recorded with
@@ -2235,6 +2238,20 @@ inline SimulationResult run_transient(
             result.record_switch_state(stamped_mask,
                                        /*solved=*/!seeded);
         }
+        // The stored row 0: the start's algebraic part solved under the
+        // mask just recorded (pwl/consistent_row.hpp); x stays the
+        // integration's start. A resume / DC point is its own solve.
+        Vector row0;      // empty: row 0 is x (read by the hooks' first sample)
+        Vector start_x;   // the start vector when row 0 is solved (the right limit's test)
+        if (resume_snap == nullptr && !start_from_dc_op) {
+            [&]() PULSIM_STEP_DRIVER {
+                row0 = pwl::consistent_start_row(graph, pool, stamped_mask, opts.t_start,
+                                                 x, static_cast<bool>(b_extra_fn));
+                start_x = x;
+                result.states.pop_back();
+                result.states.push_back(row0);
+            }();
+        }
 
         // Prime the observer with the initial condition so a
         // discrete-time PI / sampler / lookup-table sees the
@@ -2246,11 +2263,16 @@ inline SimulationResult run_transient(
             if (resume_from != nullptr && !resume_from->loss_state.empty()) {
                 lt->restore(resume_from->loss_state);   // the heat in flight too
             } else {
-                lt->begin(x, stamped_mask);
+                // the solved row: its switch reads v = 0 where the start
+                // vector put the source across an ON switch (4e5 A at 1 mΩ)
+                lt->begin(row0.size() > 0 ? row0 : x, stamped_mask);
             }
         }
 
-        if (hooks) hooks->start(x, stamped_mask, {&history, &hs, nullptr});
+        if (hooks) {
+            hooks->start(x, stamped_mask, {&history, &hs, nullptr, nullptr, nullptr, nullptr, nullptr, false,
+                                           row0.size() > 0 ? &row0 : nullptr});
+        }
         if (sens.on()) {
             sens.refuse_setup(lt != nullptr, static_cast<bool>(nl_refresh),
                               opts.enable_newton_lm);
@@ -4521,14 +4543,17 @@ inline SimulationResult run_transient(
                 ok = 2;
                 m_out = stamped_s;
             }
-            // a start row is due only when it differs from row 0, unknown
+            // a start row is due only when it differs from the start the
+            // integration took (the stored row 0 is solved from it), unknown
             // when its solve failed: not counted as a fallback
             if (((ok && count) || unheld) && !at_start) ++result.n_right_limit_fallbacks;
             if (unheld) ok = 0;
             if (ok && at_start) {
                 // the noise band of the jump test (consistent_start's
                 // 1e-8·(1 + |a0| + |a1|)): above the pin's 1e-9 of scale
-                const Vector& x0 = result.states.front();
+                Vector given;   // once, at the start
+                if (start_x.size() == 0) given = result.states.front();
+                const Vector& x0 = start_x.size() > 0 ? start_x : given;
                 bool moved = false;
                 for (Index i = 0; i < out.size() && !moved; ++i) {
                     moved = std::abs(out[i] - x0[i]) >
@@ -4548,6 +4573,10 @@ inline SimulationResult run_transient(
                                                        models::Capacitor::Params{e.C_or_L}) *
                                (stamping::read_node_voltage(out, e.from) -
                                 stamping::read_node_voltage(out, e.to) - e.v_prev);
+                }
+                // the stateful devices' likewise (the restart lines' rows only)
+                if (L && hook_step && hooks->wants_stateful_lines()) [[unlikely]] {
+                    pwl::stateful_line_currents(hs, L->st_scratch, out, e_last, false, L->rl_s);
                 }
             }
             history.restore(rl_hcur);
@@ -4658,6 +4687,21 @@ inline SimulationResult run_transient(
                     island[isl_find(br.from)] = isl_find(br.to);
                 }
             }
+        };
+        // Every solve of the split on a floating island: the island's common mode is set by
+        // its OFF diodes' leakage alone, so the solve leaves it at round-off (C/h against
+        // g_off: about 10 mV at dt = 1 us, 0.1 V at 0.1 us), and each diode's own voltage
+        // with it. The settle decided a bridge pair's turn-on on one diode's voltage while
+        // their sum was 1.120 V, not 2 V_th (a 0.28 V early cut). One step of that KCL
+        // (lone_island_kcl; exact when the island's OFF diodes end on grounded nodes, each
+        // island on its own sum otherwise) puts the common mode where the circuit sets it
+        // before any diode reads it. Its own islands: `island` holds the locator's between calls.
+        auto solve_island_kcl = [&]() PULSIM_STEP_DRIVER {
+            std::swap(island, island_kcl);
+            diodes.snapshot_on_bits_into(kcl_bits);
+            build_islands(kcl_bits);
+            if (float_islands > 0) lone_island_kcl(kcl_bits);
+            std::swap(island, island_kcl);
         };
         // A lone decided turn-on on a floating island (an isolated bridge's D1 or D3,
         // whichever the round-off of the island's common mode picks): its own voltage, and
@@ -5801,6 +5845,11 @@ inline SimulationResult run_transient(
                 L->x1 = ln_pre ? ln_x1 : x;
                 L->m1 = stamped_mask;
                 L->be_kept = false;
+                if (hook_step && hooks->wants_stateful_lines()) [[unlikely]] {
+                    // stage 1's stateful currents (StepLines::s1): backward Euler of h_s
+                    // from the (sub)step start's histories, as the stage solved
+                    pwl::stateful_line_currents(hs, L->st_scratch, L->x1, h_s, true, L->s1);
+                }
                 if (has_diodes) diodes.snapshot_on_bits_into(rs_bits);   // (event_right_limit's too)
                 // F-SB-1: the right limit, only where something happens
                 // (the caller's event, a probed jump)
@@ -6078,8 +6127,18 @@ inline SimulationResult run_transient(
             // (sub)step is put back as solved.
             const bool s2_flip = split && rs_cut.arm && has_diodes && !s1_flip && !on_to_off &&
                                  iters_2 > 1 && !(rs_bits2 == rs_bits);
-            if ((s1_flip || s2_flip) && std::isnan(rs_cut.t) && !impulsive && !ip_jump &&
-                !ln_pre && !sx.on) {
+            // A stage-1 flip at an event whose state motion the probe carried as a
+            // move (flag 2, no jump: a switch-node capacitance charged at a finite
+            // rate until the diode clamps it, 0.04-12 ns into a 50 ns step): the move is
+            // in no integral and no record (C·Δv of it missing from ∫i_C, put on
+            // ∫i_D). Located from the start state like s1_flip, the histories at x0.
+            // The edge's mode decision flipping that diode (a nonlinear C_oss, a
+            // saturable L) is the same move: uncut, the ramp's ∫v_sw·dt never reached
+            // the inductor (−1 E_oss per turn-off in the run balance).
+            const bool s1_move = split && rs_cut.arm && has_diodes && !s1_flip && impulsive &&
+                                 !ip_jump && iters_1 > 1 && !(rs_bits == rs_bits0);
+            if ((s1_flip || s2_flip || s1_move) && std::isnan(rs_cut.t) && (!impulsive || s1_move) &&
+                !ip_jump && !ln_pre && !sx.on) {
                 rk_x = x;
                 rk_b = b_extra;
                 step::snapshot_into(history, hs, rk_h, rk_hs);
@@ -6089,9 +6148,14 @@ inline SimulationResult run_transient(
                 const Size iters_k = iters;
                 const bool flipped_k = flipped, cycle_k = mask_cycle;
                 const bool s2_moved = iters_2 > 1 && !(rs_bits2 == rs_bits) && !kept_be_2;
-                rs_cut.t = restart_cut_at(run_event_iteration, t_from, h, s1_flip,
-                                          s1_flip && s2_moved ? &rs_bits2 : nullptr);
-                if (s1_flip && std::isnan(rs_cut.t) && s2_moved) {
+                const bool s1 = s1_flip || s1_move;
+                if (s1_move) {   // the trials start from x0, not from the moved x0 + J
+                    step::restore(history, hs, rs_cut.h0, rs_cut.hs0);
+                    step::snapshot_into(history, hs, rs_hist, rs_hs);
+                }
+                rs_cut.t = restart_cut_at(run_event_iteration, t_from, h, s1,
+                                          s1 && s2_moved ? &rs_bits2 : nullptr);
+                if (s1_flip && std::isnan(rs_cut.t) && s2_moved) {   // (s1_move: rs_hist is x0's now)
                     // none from the start: stage 2's own change, as without stage 1's
                     rs_cut.t = restart_cut_at(run_event_iteration, t_from, h);
                 }
@@ -6144,6 +6208,7 @@ inline SimulationResult run_transient(
             // in-loop recorder only (StepLines::c_*)
             const auto& es = history.entries();
             const bool caps = hook_step && !es.empty();
+            const bool st = hook_step && hooks->wants_stateful_lines();   // (StepLines::s_*)
             auto v_cap = [](const Vector& xv, const pwl::HistoryEntry& e) {
                 return stamping::read_node_voltage(xv, e.from) -
                        stamping::read_node_voltage(xv, e.to);
@@ -6161,6 +6226,10 @@ inline SimulationResult run_transient(
                         for (Size k = 0; k < es.size(); ++k) {
                             lines.c_left[j][k] = lines.end_own ? lines.c_end[k] : es[k].i_prev;
                         }
+                    }
+                    if (st) [[unlikely]] {   // likewise: the committed histories at x
+                        pwl::stateful_line_currents(hs, lines.st_scratch, x, Real{0}, false,
+                                                    lines.s_left[j]);
                     }
                 } else {
                     lines.ok = false;
@@ -6192,6 +6261,7 @@ inline SimulationResult run_transient(
                     } else {
                         std::swap(lines.rl_right[j], lines.rl_x);
                         std::swap(lines.rl_c_right[j], lines.rl_c);
+                        std::swap(lines.rl_s_right[j], lines.rl_s);
                     }
                     lines.rl_m_right[j] = lines.rl_m;
                 }
@@ -6202,6 +6272,7 @@ inline SimulationResult run_transient(
                 if (lines.rl_ok) {
                     std::swap(lines.rl_start, lines.rl_x);
                     std::swap(lines.rl_c_start, lines.rl_c);
+                    std::swap(lines.rl_s_start, lines.rl_s);
                     lines.rl_m_start = lines.rl_m;
                 }
             }
@@ -6299,6 +6370,30 @@ inline SimulationResult run_transient(
                         lines.c_right[q][k] = i2;
                     } else {
                         c[k] = (Real{2} * w1) * i1 + (Real{1} - Real{2} * w1) * i2;
+                    }
+                }
+            }
+            if (st) [[unlikely]] {
+                // the stateful devices' stage currents, combined as the capacitors':
+                // stage 1's (s1, run_restart) and stage 2's, the commit's own
+                // (backward Euler of be_commit_h from the histories' base, which
+                // they hold until the commit; after an ideal element's jump the
+                // run's base, not the lines' x0+*)
+                pwl::stateful_line_currents(hs, lines.st_scratch, x, be_commit_h, false, lines.s2);
+                std::vector<Real>& sv = inner ? lines.s_right[j] : lines.s_start;
+                const Size ns = lines.s2.size();
+                sv.resize(ns);
+                if (mixed) {
+                    lines.s_left[q].resize(ns);
+                    lines.s_right[q].resize(ns);
+                }
+                for (Size k = 0; k < ns; ++k) {
+                    const Real i1 = lines.s1[k], i2 = lines.s2[k];
+                    if (mixed) {
+                        sv[k] = lines.s_left[q][k] = i1;
+                        lines.s_right[q][k] = i2;
+                    } else {
+                        sv[k] = (Real{2} * w1) * i1 + (Real{1} - Real{2} * w1) * i2;
                     }
                 }
             }
@@ -6982,6 +7077,7 @@ inline SimulationResult run_transient(
                 // BEFORE re-solving, so this stays the last solve).
                 stamped_mask = mask;
                 stamped_known = true;
+                if (split && float_islands != 0 && !nl_refresh_effective) [[unlikely]] solve_island_kcl();
                 if (capture_first && iters == 0) {
                     x_first = x;
                     mask_first = mask;
@@ -8030,6 +8126,30 @@ inline SimulationResult run_transient(
                     put_mask(lines.m_left[j], result.inner_event_right_bits);
                 }
             }
+            // the lines' starts, as feed_quadrature takes them (integrals only)
+            auto put_q = [&](Real tq, const Vector& v, const topology::SwitchStateMask* m, bool h) {
+                result.quadrature_after.push_back(before);
+                result.quadrature_times.push_back(tq);
+                put_x(v, result.quadrature_states);
+                if (m) {
+                    put_mask(*m, result.quadrature_switch_bits);
+                } else {   // the stored sample's recorded mask (byte-packed there)
+                    const Size sw = result.switch_state_stride;
+                    for (Size b = 0; b < nb; ++b) {
+                        result.quadrature_switch_bits.push_back(
+                            sw > 0 ? (result.switch_state_bits[before * sw + b / 8] >> (b % 8)) & 1 : 0);
+                    }
+                }
+                result.quadrature_held.push_back(h ? 1 : 0);
+            };
+            // no quadrature start: the line starts at x_prev, the stored sample
+            put_q(result.times[before], lines.start ? lines.x_start : x_prev,
+                  lines.start ? &lines.m_start : nullptr, false);
+            for (Size j = 0; j < lines.n; ++j) {
+                const bool r = lines.right_ok[j];
+                put_q(lines.t[j], r ? lines.right[j] : lines.left[j],
+                      r ? &lines.m_right[j] : &lines.m_left[j], lines.held[j]);
+            }
         };
         // F-4-4: a step taken on lines to the in-loop recorder line by line
         // (StepHooks::line), each point with its capacitor currents; the
@@ -8047,17 +8167,19 @@ inline SimulationResult run_transient(
             const Vector* xa = lines.start ? &lines.x_start : &x_prev;
             const topology::SwitchStateMask* ma = lines.start ? &lines.m_start : &mask_start;
             const Real* ca = lines.start ? cap(lines.c_start) : nullptr;
+            const Real* sa = lines.start ? cap(lines.s_start) : nullptr;
             for (Size j = 0; j < lines.n; ++j) {
                 hooks->line(ta, *xa, *ma, lines.t[j], lines.left[j], lines.m_left[j], ca,
-                            cap(lines.c_left[j]));
+                            cap(lines.c_left[j]), sa, cap(lines.s_left[j]));
                 ta = lines.t[j];
                 const bool r = lines.right_ok[j];
                 xa = r ? &lines.right[j] : &lines.left[j];
                 ma = r ? &lines.m_right[j] : &lines.m_left[j];
                 ca = cap(r ? lines.c_right[j] : lines.c_left[j]);
+                sa = cap(r ? lines.s_right[j] : lines.s_left[j]);
             }
             hooks->line(ta, *xa, *ma, t, x, stamped_mask, ca,
-                        lines.end_own ? cap(lines.c_end) : nullptr);
+                        lines.end_own ? cap(lines.c_end) : nullptr, sa);
         };
         auto feed_states = [&](Real t_prev, Real t) {
             const StepLines& lines = *L;
@@ -8071,19 +8193,21 @@ inline SimulationResult run_transient(
             // no right limit, the committed i_prev at x_prev — never the
             // quadrature's (c_start / c_right: feed_quadrature's)
             const Real* ca = s_rl ? cap(lines.rl_c_start) : nullptr;
+            const Real* sa = s_rl ? cap(lines.rl_s_start) : nullptr;
             for (Size j = 0; j < lines.n; ++j) {
                 if (lines.held[j]) continue;
                 hooks->line(ta, *xa, *ma, lines.t[j], lines.left[j], lines.m_left[j], ca,
-                            cap(lines.c_left[j]));
+                            cap(lines.c_left[j]), sa, cap(lines.s_left[j]));
                 ta = lines.t[j];
                 const bool r = lines.rl_right_ok[j];
                 const bool own = r && !lines.rl_left_right[j];
                 xa = r ? &lines.rl_right[j] : &lines.left[j];
                 ma = r ? &lines.rl_m_right[j] : &lines.m_left[j];
                 ca = cap(own ? lines.rl_c_right[j] : lines.c_left[j]);
+                sa = cap(own ? lines.rl_s_right[j] : lines.s_left[j]);
             }
             hooks->line(ta, *xa, *ma, t, x, stamped_mask, ca,
-                        lines.end_own ? cap(lines.c_end) : nullptr);
+                        lines.end_own ? cap(lines.c_end) : nullptr, sa);
         };
         auto feed_lines = [&](Real t_prev, Real t) {
             using P = events::FeedPart;

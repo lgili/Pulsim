@@ -197,8 +197,9 @@ def test_no_kilovolt_artefact_on_the_internal_node():
     i/g_off is inside the run's voltage tolerance (DECISIONS 16)."""
     # rtol 2e-6 / atol 2e-9: the density rtol 1e-6 had before
     # update-trbdf2-error-control doubled the estimate (1460 V here). At
-    # 1e-6 the new step sequence happens to miss the spike (20 V), while
-    # the default tolerances show 1897 V: the defect is still there.
+    # 1e-6 the new step sequence happens to miss the spike (20 V). The
+    # default tolerances showed 1897 V; re-measured 2026-12-02 they show
+    # 20.0 V, with and without dt=4e-6.
     _assert_internal_node_is_sane("linear", rtol=2e-6, atol=2e-9)
 
 

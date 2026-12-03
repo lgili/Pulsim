@@ -572,11 +572,12 @@ def test_restart_rule_feeds_agree_with_a_closed_form():
     """F-Z-12 on a cell with smooth restart pieces only (gate-switched RL,
     no diode). The feeds' sample-type outputs are equal bit for bit. On a
     restart piece of length h the loop's SDIRK quadrature h[(1-g)Y1 + gY2]
-    and the stored trapezoid h(y0 + Y2)/2 differ by (g - 1/4) h^3 y'' +
-    O(h^4) (g = 1 - 1/sqrt 2; Y1 = y(a + g h) + O(h^2) from stage 1's
-    backward Euler): summed over the run's restart steps the gap stays
-    under |g - 1/4| dt^3 max|i''| each (measured slack 45-54x) and falls
-    as dt^3. The loop's period integrals converge to the closed form as
+    and a trapezoid from the state y0, h(y0 + Y2)/2, differ by (g - 1/4)
+    h^3 y'' + O(h^4) (g = 1 - 1/sqrt 2): that was the gap (measured slack
+    45-54x under |g - 1/4| dt^3 max|i''| per restart step, falling as
+    dt^3) until the result stored the quadrature starts; the stored pass
+    now integrates from them and reads the loop's integrals (gap measured
+    0.0 at every dt). The loop's period integrals converge to the closed form as
     dt^2 (measured ratios 3.49, 3.66, 3.89 per halving)."""
     from pulsim._recorders import record_result
     t_end, per = 2e-4, 1e-5
@@ -610,4 +611,5 @@ def test_restart_rule_feeds_agree_with_a_closed_form():
         errs.append(err)
     r = np.array(errs[:-1]) / np.array(errs[1:])
     assert r[0] > 3.3 and np.all(r[1:] > 3.5), errs
-    assert np.all(np.array(gaps[:-1]) / np.array(gaps[1:]) > 5.0), gaps
+    # the same lines in both feeds: round-off only
+    assert max(gaps) <= 1e-12 * float(np.sum(np.abs(exact))), gaps

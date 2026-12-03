@@ -169,9 +169,11 @@ circuits:
   # edge sampled between the two runs' grids (edge_rms 3.3e-5). pwl: V(clamp_node).
   circuits/switching/isolated/ll13_active_clamp_forward.yaml: {status: runs, known: {trbdf2: disagree, auto: disagree, pwl@legacy: disagree, trbdf2@legacy: disagree}, known_err: {trbdf2: 0.00133, auto: 0.00133, pwl@legacy: 4.51, trbdf2@legacy: 0.00133}, cause: [TC-OPEN]}  # pwl (0.00207 on 2026-12-02), pwl+restart@legacy / pwl+split@legacy agree (0.00197) since integration batch 7 (the reference runs again: fixed-point-accepted trbdf2 edge probes are retaken, 8866e845)
   # soft-switching validation (batch 14t, M6): pwl with restart off chatters on the ZVS
-  # transition nodes (V(mid) 18.8 %, V(b) 39.2 % of steps); restart / split / trbdf2 / dsed agree.
+  # transition nodes (V(mid) 18.8 %, V(b) 37.0 % of steps); restart / split / trbdf2 / dsed agree.
   circuits/switching/isolated/llc_half_bridge_zvs.yaml: {status: runs, known: {pwl@legacy: disagree}, known_err: {pwl@legacy: 0.021}, cause: [TC-PWL-ORDER]}
-  circuits/switching/isolated/psfb_full_bridge_zvs.yaml: {status: runs, known: {pwl@legacy: disagree}, known_err: {pwl@legacy: 0.0211}, cause: [TC-PWL-ORDER]}
+  # psfb: pwl agrees (0.0211 -> 0.0080, still chattering) since the v1 reader passes a capacitor's stated ic: 0
+  # (2026-12): unstated, C1/C3 started at -400 V and the first step put the bridge at 600 V.
+  circuits/switching/isolated/psfb_full_bridge_zvs.yaml: {status: runs}
   circuits/switching/isolated/synchronous_flyback.yaml: {status: runs, known: {pwl@legacy: disagree}, known_err: {pwl@legacy: 0.207}, cause: [TC-PWL-ORDER]}
   # pwm phase as a fraction (batch 6b): the B legs now switch half a period apart (twice the
   # edges); pwl 0.0142 -> 0.0274 on the strict gate with edge error 1.4e-8: edge timing on

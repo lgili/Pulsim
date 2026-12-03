@@ -31,7 +31,8 @@ circuit:
       R_r: 1.22825      # rotor resistance referred to stator [Ω]
       L_r: 0.09475      # rotor self-inductance referred to stator [H]
       L_m: 0.087392     # mutual inductance referred to stator [H]
-      pole_pairs: 2     # 4-pole machine
+      # 4-pole machine: pole_pairs = 2 belongs to the chain block (the
+      # observer device does not read it).
 
     # Leakage R from neutral to gnd (keeps MNA non-singular for the
     # floating-neutral Y-connected stator).

@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import functools
 import sys
+import tempfile
 import warnings
 from pathlib import Path
 
@@ -81,17 +82,25 @@ CASES = {
 ENGINES = {"pwl": "runner default", "trbdf2": "runner variable",
            "pwl_restart": dict(engine="pwl", discontinuity_restart=True), "dsed": dict(engine="dsed"),
            # the plain fixed engine (trap 9) is no longer the runner default: its own cell
-           "pwl_plain": dict(engine="pwl", discontinuity_restart=False)}
-V_TOL = {"dsed": 1e-9, "trbdf2": 1e-4, "pwl_restart": 1e-3}
-E_TOL = {"dsed": 3e-5, "trbdf2": 1e-3, "pwl_restart": 1e-2, "pwl": 1e-2, "pwl_plain": 1e-2}
+           "pwl_plain": dict(engine="pwl", discontinuity_restart=False),
+           # the next release's runner default (restart rule + event split), read back from the
+           # CSV the runner writes (br.write_trace_csv): before it wrote the bare grid rows, and the
+           # trapezoid held each turn-on's pre-collapse row over the next step (PSFB S3 +67 %, LLC
+           # S_hi +6.0 % of the truth's trapezoid)
+           "pwl_release": dict(engine="pwl", discontinuity_restart=True,
+                               enable_substep_state_correction=True, control_tick="state",
+                               device_path="interface")}
+V_TOL = {"dsed": 1e-9, "trbdf2": 1e-4, "pwl_restart": 1e-3, "pwl_release": 1e-3}
+E_TOL = {"dsed": 3e-5, "trbdf2": 1e-3, "pwl_restart": 1e-2, "pwl_release": 1e-2, "pwl": 1e-2, "pwl_plain": 1e-2}
 TRAP9 = ("known: trap 9 -- the plain fixed engine books each commutation one step early and rings on "
          "the switch node; measured: {}")
 KNOWN_PWL = {   # (ZVS / turn-on voltage, switching energy): the first assertion each fails
     "llc_half_bridge_zvs": (TRAP9.format("v_DS at S_lo's 4 us turn-on 0.918 V vs the truth's -0.0011 V"),
                             TRAP9.format("S_hi energy 9.250e-11 J vs exact 7.022e-11 J (+32 %; S_lo +62 %)")),
-    "psfb_full_bridge_zvs": (TRAP9.format("v_DS at S1's 10 us turn-on -0.00059 V vs -0.00462 V; ZVS fraction "
-                                          "of S3 and S4 2/3 (8.53 V at S3's 8 us turn-on)"),
-                             TRAP9.format("S1 energy 1.046e-9 J vs exact 5.702e-10 J (+84 %)")),
+    # (from the start the netlist states, C1/C3 at 0 V; with them unstated the bridge started at 600 V and
+    # this cell read -0.00059 V, S3/S4 ZVS 2/3 and S1 +84 %)
+    "psfb_full_bridge_zvs": (TRAP9.format("v_DS at S1's 10 us turn-on -0.00345 V vs -0.00462 V"),
+                             TRAP9.format("S1 energy 6.623e-10 J vs exact 5.702e-10 J (+16 %)")),
     "buck_hard_switching_reference": (TRAP9.format("ZVS fraction 0.04 (1 of 25 turn-ons read soft) vs the "
                                                    "truth's 0 of 24"), None),
 }
@@ -138,8 +147,15 @@ def _engine_trace(case, engine):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = v1_reader.load(path).run(kw.pop("engine"), **kw)
-        # a reinit record's collapse at t_e+, as the engine ran the step (not a line from x(t_e+))
-        r = rv.with_right_limits(rv.with_inner_events(r), collapse=True)
+    if engine == "pwl_release":   # the runner's own CSV
+        cols = [c for s, g, v in sws for c in (g, v, f"I({s})")]
+        with tempfile.TemporaryDirectory() as d:
+            br.write_trace_csv(r, cols, Path(d) / "pulsim.csv")
+            t, s_ = br.load_csv_series(Path(d) / "pulsim.csv")
+        col = lambda c: np.asarray(s_[c][1:], dtype=float)  # noqa: E731
+        return np.asarray(t[1:], dtype=float), {s: (col(g) > 0.5, col(v), col(f"I({s})")) for s, g, v in sws}
+    # a reinit record's collapse at t_e+, as the engine ran the step (not a line from x(t_e+))
+    r = rv.with_right_limits(rv.with_inner_events(r), collapse=True)
     obs = lambda c: np.asarray(v1_reader.observable(r, c), dtype=float)[1:]  # noqa: E731
     return (np.asarray(r.times, dtype=float)[1:],
             {s: (obs(g) > 0.5, obs(v), obs(f"I({s})")) for s, g, v in sws})
@@ -292,9 +308,15 @@ def test_runner_writes_the_kpi_columns_and_the_benches_pass(runner):
         assert status[(case, "default")][0] == "passed", status
 
 
-@pytest.mark.xfail(strict=True, reason="F-S-5: trbdf2 starts V(b) of the PSFB at 599.8 V (3e-16 s), 200 V off "
-                                       "the consistent 400 V start that the exact truth and dsed keep")
 def test_trbdf2_keeps_the_psfb_consistent_start():
+    """The netlist states C1 = C3 = 0 V (upper C_oss) and C2 = C4 = 400 V: a
+    consistent start. v1_reader dropped the stated 0, so the start state left
+    vin at 0 V, the upper C_oss at -400 V, and the first step put the bridge at
+    400 + 400 C/(2C) = 600 V on every engine that takes that state (trbdf2
+    599.8 V at 3e-16 s; the fixed engine at dt = 1e-13 s 560 V at 1e-13 s, the
+    excess then drained through D1/D3 with a ~0.2 ps time constant); dsed leaves an unstated
+    capacitor free and kept 400 V. Bound 1 V: the consistent start moves V(b)
+    by 4 mV in the first ns (dsed), a miss is ~200 V."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = v1_reader.load(CASES["psfb_full_bridge_zvs"][0]).run("trbdf2")

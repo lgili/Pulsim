@@ -206,6 +206,25 @@ def test_v1_current_source_drives_its_first_node():
     assert r.v("out")[-1] == pytest.approx(5.0, rel=1e-9)
 
 
+@pytest.mark.parametrize("engine", ["trbdf2", "pwl"])
+def test_v1_stated_zero_capacitor_ic_keeps_a_consistent_start(tmp_path, engine):
+    # 400 V across C_top (ic 0) in series with C_bot (ic 400): the netlist states a consistent
+    # start, V(a) = 400 V. With the 0 dropped, the start state left vin at 0 V and C_top at
+    # -400 V, and the first step put a at 400 + 400 C_top/(C_top + C_bot) = 600 V (charge on
+    # node a conserved; trbdf2 and pwl both read 600.0, dsed 400). Kept: |V(a) - 400| = the
+    # 1 MOhm leak, 0.4 mA for 1 ns into 400 pF = 1e-3 V; bound 1 V; a miss is 200 V.
+    f = tmp_path / "cap_pair.yaml"
+    f.write_text(
+        "schema: pulsim-v1\nsimulation: {tstop: 1e-9, dt: 1e-13, uic: true}\ncomponents:\n"
+        "  - {type: voltage_source, name: V1, nodes: [vin, 0], waveform: {type: dc, value: 400.0}}\n"
+        "  - {type: capacitor, name: Ct, nodes: [vin, a], value: 200e-12, ic: 0.0}\n"
+        "  - {type: capacitor, name: Cb, nodes: [a, 0], value: 200e-12, ic: 400.0}\n"
+        "  - {type: resistor, name: R, nodes: [a, 0], value: 1e6}\n", encoding="utf-8")
+    r = v1_reader.load(f).run(engine)
+    t, va = np.asarray(r.times), np.asarray(r.v("a"))
+    assert len(t) > 2 and np.max(np.abs(va - 400.0)) < 1.0, float(np.max(va))
+
+
 def test_unmapped_construct_is_named():
     with pytest.raises(v1_reader.Unmapped, match="pmos"):
         v1_reader.load(BENCH / "circuits/switching/buck/buck_pmos.yaml")

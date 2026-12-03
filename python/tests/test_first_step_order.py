@@ -223,8 +223,51 @@ def test_with_the_restart_rule_every_start_is_second_order(name, run, exact):
     vals = [run(dt, **RESTART) for dt in DTS]
     orders, rels = _order(vals, [exact] * len(DTS))
     assert all(o > 1.85 for o in orders), (name, orders, rels)
-    # engine: 2.667e-06 (decay cases), 1.809e-08 (DC steps)
+    # engine at dt = 4e-6: 6.658e-06 (decay cases), 4.517e-08 (DC steps)
     assert rels[0] < 1e-5, (name, rels)
+
+
+# The release option set (discontinuity_restart, the split, control_tick="state",
+# device_path="interface"): the start takes the same restart as a source jump at
+# t > 0, so nothing of the restart-less first order is left — only sample 0,
+# which stays the user's unsolved state (docs/known-limitations.md).
+RELEASE = dict(discontinuity_restart=True, enable_substep_state_correction=True,
+               control_tick="state", device_path="interface")
+
+
+@pytest.mark.parametrize("name,run,exact", CASES[:4], ids=[c[0] for c in CASES[:4]])
+def test_with_the_release_options_every_start_is_second_order(name, run, exact):
+    rels = [abs(run(dt, **RELEASE) / exact - 1.0) for dt in DTS[:2]]
+    # second order halves the step and quarters the error: measured 4.00
+    # (first order, the restart-less start, reads 2.00)
+    assert rels[0] / rels[1] >= 3.5, (name, rels)
+    assert rels[0] < 1e-5, (name, rels)   # measured 6.658e-6 / 4.517e-8 at dt = 4e-6
+
+
+def test_with_the_release_options_the_start_is_a_source_jump():
+    """The same RL from rest, once stepped at t = 0 (the inconsistent start)
+    and once by a pulse source stepping at t_e = 5·dt: the rows after the
+    step are the same, so the start and a jump take one restart path."""
+    dt, te = 2e-6, 1e-5
+
+    def run(t0, src):
+        b = p.CircuitBuilder()
+        src(b)
+        b.add_resistor("R", "a", "m", 1.0)
+        b.add_inductor("L", "m", "gnd", 1e-3)
+        res = p.simulate(b, t_end=t0 + 5 * TAU, dt=dt, engine="pwl", **RELEASE)
+        k = int(round(t0 / dt))
+        return np.asarray(res.i("L"))[k:], res.n_restart_steps
+
+    i_start, n_start = run(0.0, lambda b: b.add_voltage_source("V", "a", "gnd", 1.0))
+    i_jump, n_jump = run(te, lambda b: b.add_pulse_voltage_source(
+        "V", "a", "gnd", 0.0, 1.0, te, 1.0, 0.0, 0.0, 0.0))
+    n = min(len(i_start), len(i_jump))
+    assert n > 2000
+    assert np.allclose(i_jump[1:n], i_start[1:n], rtol=1e-6, atol=0.0)
+    # every run without a resume or a DC operating point restarts at its start
+    # (three steps); the pulse run restarts again at its edge
+    assert (n_start, n_jump) == (3, 6)
 
 
 def test_with_the_restart_rule_the_first_steps_are_sdirk():

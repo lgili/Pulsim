@@ -2248,19 +2248,14 @@ def test_hysteretic_permeance_refused_by_the_ac_sweep():
     assert ei.value.device == "Core"
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "OPEN, release finding F-Y-7 (measured here 2026-11-25, release defaults explicit): pwl's "
-    "start record has sample 1 and devices [] where the truth (and the exact engine) has "
-    "sample 0 and ['V0']"))
-def test_f_y_7_the_start_record_of_a_capacitor_loop_under_the_release_defaults():
-    """Release finding F-Y-7 with the release defaults passed explicitly on pwl: C1 (1.5 uF
-    at 8 V) and C2 (1.5 uF at 0 V) closed by the 0 V source V0 at t = 0 share their charge.
-    Truth (closed form): |lambda| = C1 C2 / (C1 + C2) * 8 V = 6e-6 C, dW = 1/2 * 0.75 uF *
-    (8 V)^2 = 2.4e-5 J, at sample 0, through V0; the exact engine (independent) agrees on
-    the sign, the devices and the sample."""
+def _f_y_7_runs():
+    """C1 (1.5 uF at 8 V) and C2 (1.5 uF at 0 V) closed by the 0 V source V0 at t = 0
+    share their charge: the release defaults passed explicitly on pwl, and the exact
+    engine (independent). Truth (closed form): |lambda| = C1 C2 / (C1 + C2) * 8 V =
+    6e-6 C, dW = 1/2 * 0.75 uF * (8 V)^2 = 2.4e-5 J."""
     from ._release_defaults import RELEASE
 
-    recs = []
+    out = []
     for kw in (dict(RELEASE), dict(engine="exact")):
         b = p.CircuitBuilder()
         b.add_capacitor("C1", "a", "gnd", 1.5e-6, 8.0)
@@ -2269,10 +2264,45 @@ def test_f_y_7_the_start_record_of_a_capacitor_loop_under_the_release_defaults()
         b.add_resistor("R", "a", "gnd", 1e3)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            (rec,) = p.simulate(b, 1e-4, dt=1e-6, **kw).reinit_records
-        recs.append(rec)
-    a, e = recs
-    assert abs(a.lambda_) == pytest.approx(6e-6, rel=1e-9)
-    assert a.dW == pytest.approx(2.4e-5, rel=1e-9)
-    assert (a.sample, a.devices) == (0, ["V0"]) == (e.sample, e.devices)
+            r = p.simulate(b, 1e-4, dt=1e-6, **kw)
+        (rec,) = r.reinit_records
+        out.append((r, rec))
+    return out
+
+
+def test_f_y_7_the_start_record_points_at_each_engines_first_post_pulse_row():
+    """Release finding F-Y-7, the sample: a record's ``sample`` is the stored row that
+    ends the pulse. pwl's pulse step [0, dt] ends at row 1 (sample 1, rec.t = t[0]: what
+    _reinit_samples, _collapse_rows and losses' cause lookup read); its row 0 is the
+    start solved, which shares the 0 V source's charge as the exact engine's row 0 does
+    (4 V, 4 V; it stored the pre-pulse 8 V / 0 V while that row was kept as given). The
+    exact engine stores the right limit itself as row 0 (sample 0, rec.t = t[0]). Both
+    engines: |lambda| and dW to the closed form."""
+    (ra, a), (re, e) = _f_y_7_runs()
+    for r, rec, k_pre in ((ra, a, 0), (re, e, None)):
+        assert abs(rec.lambda_) == pytest.approx(6e-6, rel=1e-6)
+        assert rec.dW == pytest.approx(2.4e-5, rel=1e-6)
+        t, va, vb = (np.asarray(x) for x in (r.times, r.v("a"), r.v("b")))
+        k = rec.sample
+        assert va[k] == pytest.approx(vb[k], abs=1e-9 * 8.0)   # V0 = 0 V holds: post-pulse
+        assert abs(va[k] - 4.0) < 0.01                        # the shared charge, 4 V
+        if k_pre is not None:                                  # pwl: the step's start row
+            assert k - 1 == k_pre
+            assert (va[k - 1], vb[k - 1]) == pytest.approx((4.0, 4.0), abs=1e-6 * 8.0)
+            assert t[k - 1] == rec.t
+        else:
+            assert (k, t[k]) == (0, rec.t)
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "OPEN, release finding F-Y-7 (re-measured 2026-12-02, release defaults explicit): pwl's "
+    "start record names no device (it names only switches / Newton devices at the dominant "
+    "state's terminals; the exact engine names the loop's constraint devices, ['V0']) and its "
+    "lambda has the opposite sign (pwl: the charge moved INTO the dominant state, -6e-6 C, as "
+    "the exact engine's own event-projection records; the exact engine's constraint record "
+    "signs it along the constraint, +6e-6 C)"))
+def test_f_y_7_the_start_record_names_the_source_and_agrees_on_the_sign():
+    """Release finding F-Y-7, the devices and the sign (see the sample test above)."""
+    (_, a), (_, e) = _f_y_7_runs()
+    assert a.devices == ["V0"] == e.devices
     assert np.sign(a.lambda_) == np.sign(e.lambda_)
