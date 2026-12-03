@@ -30,7 +30,7 @@ benchmark:
   # dead-time ramp, max (h^2/8)|v''| = 1.17 V, + the 0.5 V each engine sample is held to
   # against the exact truth inside each dead-time transition (test_soft_switching_validation.py
   # *_dead_time_commutation_against_exact_truth); both checked in test_soft_switching_kpi.py. From 50 ns: a 10 ns row
-  # cannot follow a start transient of picoseconds (and trbdf2's first fs on the PSFB, F-S-5).
+  # cannot follow a start transient of picoseconds.
   # The plain fixed engine (default scenario) is a known disagreement (trap 9, v2_triage).
   expectations:
     metrics:

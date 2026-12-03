@@ -95,9 +95,10 @@ TRAP9 = ("known: trap 9 -- the plain fixed engine books each commutation one ste
 KNOWN_PWL = {   # (ZVS / turn-on voltage, switching energy): the first assertion each fails
     "llc_half_bridge_zvs": (TRAP9.format("v_DS at S_lo's 4 us turn-on 0.918 V vs the truth's -0.0011 V"),
                             TRAP9.format("S_hi energy 9.250e-11 J vs exact 7.022e-11 J (+32 %; S_lo +62 %)")),
-    "psfb_full_bridge_zvs": (TRAP9.format("v_DS at S1's 10 us turn-on -0.00059 V vs -0.00462 V; ZVS fraction "
-                                          "of S3 and S4 2/3 (8.53 V at S3's 8 us turn-on)"),
-                             TRAP9.format("S1 energy 1.046e-9 J vs exact 5.702e-10 J (+84 %)")),
+    # (from the start the netlist states, C1/C3 at 0 V; with them unstated the bridge started at 600 V and
+    # this cell read -0.00059 V, S3/S4 ZVS 2/3 and S1 +84 %)
+    "psfb_full_bridge_zvs": (TRAP9.format("v_DS at S1's 10 us turn-on -0.00345 V vs -0.00462 V"),
+                             TRAP9.format("S1 energy 6.623e-10 J vs exact 5.702e-10 J (+16 %)")),
     "buck_hard_switching_reference": (TRAP9.format("ZVS fraction 0.04 (1 of 25 turn-ons read soft) vs the "
                                                    "truth's 0 of 24"), None),
 }
@@ -282,13 +283,20 @@ def test_runner_writes_the_kpi_columns_and_the_benches_pass(runner):
         assert interp + 0.5 <= bound < interp + 0.55, (case, interp, bound)
     for case in ("llc_half_bridge_zvs", "psfb_full_bridge_zvs"):
         assert status[(case, "variable")][0] == "passed", status
-        # trap 9 on the plain fixed engine: a known disagreement (v2_triage), > 200 V seen
+        # trap 9 on the plain fixed engine: over the 1.7 V bound (PSFB V(b) 45.2 V; 231 V before its
+        # start was consistent)
         assert status[(case, "default")][0] == "failed", status
 
 
-@pytest.mark.xfail(strict=True, reason="F-S-5: trbdf2 starts V(b) of the PSFB at 599.8 V (3e-16 s), 200 V off "
-                                       "the consistent 400 V start that the exact truth and dsed keep")
 def test_trbdf2_keeps_the_psfb_consistent_start():
+    """The netlist states C1 = C3 = 0 V (upper C_oss) and C2 = C4 = 400 V: a
+    consistent start. v1_reader dropped the stated 0, so the start state left
+    vin at 0 V, the upper C_oss at -400 V, and the first step put the bridge at
+    400 + 400 C/(2C) = 600 V on every engine that takes that state (trbdf2
+    599.8 V at 3e-16 s; the fixed engine at dt = 1e-13 s 560 V at 1e-13 s, the
+    excess then drained through D1/D3 with a ~0.2 ps time constant); dsed leaves an unstated
+    capacitor free and kept 400 V. Bound 1 V: the consistent start moves V(b)
+    by 4 mV in the first ns (dsed), a miss is ~200 V."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = v1_reader.load(CASES["psfb_full_bridge_zvs"][0]).run("trbdf2")
