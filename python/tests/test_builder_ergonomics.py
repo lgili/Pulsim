@@ -105,6 +105,13 @@ class TestInitialConditions:
         assert list(self._divider().initial_state()) == [400.0, 400.0, 0.0]
         # a start the declarations already make consistent is placed as before
         assert list(self._divider(ct=200.0, cb=200.0).initial_state()) == [400.0, 200.0, 0.0]
+        # ... a floating one too: its root stays the capacitor's (review probe:
+        # the source's own flags moved it to [x, y] = [0, 10])
+        b = ps.CircuitBuilder()
+        b.add_capacitor("C", "x", "y", 1e-6, c0=-10.0)
+        b.add_voltage_source("V", "y", "x", 10.0)
+        b.add_resistor("R", "y", "gnd", 1e3)
+        assert list(b.initial_state())[:2] == [-10.0, 0.0]
 
     def test_declarations_the_source_contradicts_keep_their_placement(self):
         # C_top 100 V + C_bot 100 V cannot sum to the 400 V source: the source

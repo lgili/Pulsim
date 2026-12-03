@@ -2048,7 +2048,9 @@ public:
                 const Real V = pool_.voltage_source_params(b).V;
                 adj[br.from].push_back({br.to, V, b});
                 adj[br.to].push_back({br.from, -V, b});
-                from[br.from] = true;
+                // a capacitor's own flags win: they pick a floating group's
+                // root, so a start the sources agree with is placed as before
+                from.try_emplace(br.from, true);
                 from.try_emplace(br.to, false);
             }
             if (auto with_sources = place(adj, from, false)) {

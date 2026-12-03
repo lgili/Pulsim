@@ -16,7 +16,9 @@ placement now walks the DC voltage sources together with the declared capacitors
 C_top starts at 0 V and all three engines read 400 V (within the 1e-3 V the 1 MΩ leak takes over
 the first ns). Only when a declared value is nonzero (an empty or all-zero declaration stays the
 zero start), only DC sources (a sine / pulse / PWM source's start value is the run's; still in
-`docs/known-limitations.md`), and declarations a source contradicts keep their old placement.
+`docs/known-limitations.md`), and when any declaration contradicts a source every source is left
+out (the old placement, for the whole circuit). A DC source a `b_extra_fn` drives at run time
+(a motor's back-EMF placeholder, a control output) is placed at its 0 V placeholder.
 Untouched: an explicit `initial_state=`, `resume_from`, `start_from_dc_op=True`, and `dsed`
 (it reads the declarations per device: bit-identical).
 What moves: 7 of the 114 v1 benchmark netlists the reader loads start differently (`cl_boost_pi`,
@@ -26,8 +28,8 @@ options) and `trbdf2`, only row 0 moves — the source-held node reads the sourc
 12 / 24 V, the exact engine's row 0) instead of 0 V — and every later row is bit-identical (no
 capacitor sits across those sources). In the 119 test files that declare ICs, 258 runs start
 differently; one reading moved past its pin: `test_power_mosfet.py`'s `trbdf2` sense-resistor check, 3.03e-9 → 8.67e-9 of
-scale at the 1.8e-16 s sliver step that ends the gate edge (vdc no longer jumps 0 → 400 V in the
-first step, so the step sequence moved); its bound is now 2e-8 against the derived Newton ceiling
+scale at the 1.8e-16 s sliver step that ends the gate edge (the states before it moved by up to
+5e-7 V: vdc no longer jumps 0 → 400 V in the first step); its bound is now 2e-8 against the derived Newton ceiling
 C_gd·tol_newton_dx/h = 5e-5 of scale. Row 0 still stores the given state without solving the other
 node voltages (an RL from `i0` reads `v(a)` = 0 V; the exact engine -5 V).
 
