@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (behaviour change: row 0 of `pwl` / `trbdf2` with a saturable or hysteretic inductor): the start row is solved
+
+Row 0 (the stored start, which in-loop recorders, the live stream and a loss port's tracker take as their
+start) kept the start vector as given whenever the circuit had a saturable or hysteretic (Jiles-Atherton)
+inductor. Such an inductor now holds its current at the start like a linear one (its voltage is whatever the
+circuit gives it, so its law is not evaluated) and the rest of the row is solved. A 2 V capacitor through
+1 kΩ into a saturable or hysteretic core (zero current): v(a) at row 0 read 0 V, now 2 V on `pwl` (with and
+without the release options) and `trbdf2`, the same as the linear-inductor circuit and the exact engine.
+Rows from row 1 on do not move (the integration still starts from the given vector). Nonlinear capacitors,
+Lauritzen diodes, IGBT tails, machines, lines, flux nodes and `b_extra_fn` still keep the given row.
+
 ### Performance (no result moves): part of the TR-BDF2 per-step cost drift recovered
 
 The variable-step engine had grown more expensive per step since `9ca6e8f5` while its results stayed
