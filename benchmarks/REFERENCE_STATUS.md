@@ -128,10 +128,10 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | switching/basic/vcswitch_resistor.yaml | pwl | 0.02 | 0.0332 | V(out) | 1.13e-21 | 0.3% | 9.9e-08 | 0.99 |
 | switching/basic/vcswitch_resistor.yaml | pwl@legacy | 0.02 | 0.0332 | V(out) | 1.13e-21 | 0.3% | 9.9e-08 | 0.99 |
 | switching/boost/boost_pfc_open_loop.yaml | pwl@legacy | 0.02 | 0.0304 | V(out) | chatter | 22.4% | 0.0016 | 8e+02 |
-| switching/boost/ll07_boost_vcswitch.yaml | pwl | 0.02 | 0.0445 | V(ctrl) | 3.3e-05 | 1.6% | 1.9e-07 | 0.97 |
-| switching/boost/ll07_boost_vcswitch.yaml | pwl@legacy | 0.02 | 0.0983 | V(ctrl) | 0.00217 | 3.2% | 1.9e-07 | 0.97 |
-| switching/boost/ll07_boost_vcswitch.yaml | pwl+restart@legacy | 0.02 | 0.0445 | V(ctrl) | 0.0128 | 0.0% | 1.9e-07 | 0.97 |
-| switching/boost/ll07_boost_vcswitch.yaml | pwl+split@legacy | 0.02 | 0.0445 | V(ctrl) | 3.3e-05 | 1.6% | 1.9e-07 | 0.97 |
+| switching/boost/ll07_boost_vcswitch.yaml | pwl | 0.02 | 0.0445 | V(ctrl) | 3.3e-05 | 1.6% | 1e-07 | 0.5 |
+| switching/boost/ll07_boost_vcswitch.yaml | pwl@legacy | 0.02 | 0.0983 | V(ctrl) | 0.00217 | 3.2% | 1e-07 | 0.5 |
+| switching/boost/ll07_boost_vcswitch.yaml | pwl+restart@legacy | 0.02 | 0.0445 | V(ctrl) | 0.0128 | 0.0% | 1e-07 | 0.5 |
+| switching/boost/ll07_boost_vcswitch.yaml | pwl+split@legacy | 0.02 | 0.0445 | V(ctrl) | 3.3e-05 | 1.6% | 1e-07 | 0.5 |
 | switching/boost/ll12_pfc_boost_continuous.yaml | pwl | 0.02 | 0.0753 | V(ctrl) | 1.29e-05 | 3.0% | 2.3e-07 | 0.92 |
 | switching/boost/ll12_pfc_boost_continuous.yaml | pwl@legacy | 0.02 | 0.083 | V(ctrl) | 0.000125 | 3.3% | 2.3e-07 | 0.92 |
 | switching/boost/ll12_pfc_boost_continuous.yaml | pwl+restart@legacy | 0.02 | 0.0753 | V(ctrl) | 0.0413 | 0.0% | 1.2e-07 | 0.46 |
@@ -148,7 +148,7 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | switching/inverter/ll10_full_bridge_inverter_lc.yaml | pwl@legacy | 0.02 | 0.05 | V(ctrl_a_lo) | 0.000195 | 1.0% | 3e-12 | 1.2e-05 |
 | switching/isolated/flyback_converter.yaml | pwl@legacy | 0.02 | 0.949 | V(out) | chatter | 19.1% | 2e-05 | 2e+02 |
 | switching/isolated/forward_converter.yaml | pwl@legacy | 0.02 | 0.707 | V(out) | chatter | 6.2% | 9.9e-06 | 99 |
-| switching/isolated/full_bridge_dc.yaml | pwl@legacy | 0.02 | 0.0829 | V(load_p) | 3.54e-06 | 4.0% | 1e-07 | 0.5 |
+| switching/isolated/full_bridge_dc.yaml | pwl@legacy | 0.02 | 0.0829 | V(load_p) | 3.54e-06 | 4.0% | 9.6e-08 | 0.48 |
 | switching/isolated/ll13_active_clamp_forward.yaml | trbdf2 | 0.001 | 0.00123 | V(ctrl_main) | 3.32e-05 | 0.0% | 5e-11 |  |
 | switching/isolated/ll13_active_clamp_forward.yaml | auto | 0.001 | 0.00123 | V(ctrl_main) | 3.32e-05 | 0.0% | 5e-11 |  |
 | switching/isolated/ll13_active_clamp_forward.yaml | pwl@legacy | 0.02 | 4.51 | V(clamp_node) | 0.642 | 5.0% | 5e-11 | 0.001 |
@@ -159,7 +159,7 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | switching/multilevel/flying_capacitor_3level.yaml | pwl@legacy | 0.02 | 0.0466 | V(out) | 0.00528 | 2.0% | 3.2e-13 | 1.6e-06 |
 | switching/multilevel/mmc_4cell_chain.yaml | pwl@legacy | 0.02 | 0.0268 | V(out) | 1.54e-08 | 0.4% | 1e-12 | 5e-06 |
 | switching/multilevel/t_type_3level_halfbridge.yaml | pwl@legacy | 0.02 | 0.0782 | V(out) | 0.000801 | 2.0% | 1.2e-13 | 6.1e-07 |
-| three_phase/three_phase_diode_rectifier.yaml | pwl@legacy | 0.02 | 1.51 | V(out) | 0.323 | 8.0% | 0.071 | 1.4e+03 |
+| three_phase/three_phase_diode_rectifier.yaml | pwl@legacy | 0.02 | 1.51 | V(out) | 0.322 | 3.4% | 0.071 | 1.4e+03 |
 
 ### All cells (err_rms or outcome)
 
@@ -173,7 +173,7 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | closed_loop/ll16_flyback_closed_loop.yaml | 0.0942 | 0.000361 | refused | 0.000361 | 0.112 | 0.113 | 0.0937 | 0.000361 | refused |
 | diodes/back_to_back_diodes_sine.yaml | 1.14e-05 | 0 | 1.15e-05 | 0 | 1.14e-05 | 1.14e-05 | 1.14e-05 | 0 | 1.15e-05 |
 | diodes/diode_bridge_rectifier.yaml | 0.000187 | 3.22e-05 | 6.58e-06 | 3.22e-05 | 0.000216 | 0.000177 | 0.000187 | 3.22e-05 | 6.58e-06 |
-| diodes/diode_clamp_overvoltage.yaml | 0.00565 | 0 | 6.01e-12 | 0 | 0.00565 | 0.00565 | 0.00565 | 0 | 6.01e-12 |
+| diodes/diode_clamp_overvoltage.yaml | 0.00565 | 0 | 4.51e-11 | 0 | 0.00565 | 0.00565 | 0.00565 | 0 | 4.51e-11 |
 | diodes/diode_half_wave_rl_load.yaml | 0.000555 | 1.58e-05 | 6.92e-06 | 1.58e-05 | 0.0186 | 0.000586 | 0.000607 | 1.58e-05 | 6.92e-06 |
 | diodes/diode_rectifier.yaml | 0.00133 | 0.000183 | 1.26e-05 | 0.000183 | 0.0139 | 0.00157 | 0.00133 | 0.000183 | 1.26e-05 |
 | diodes/half_wave_rectifier_sine.yaml | 4.11e-05 | 2.36e-05 | 4.6e-06 | 2.36e-05 | 0.000393 | 4.04e-05 | 4.11e-05 | 2.36e-05 | 4.6e-06 |
