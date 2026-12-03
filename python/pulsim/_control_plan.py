@@ -322,6 +322,66 @@ class ControlPlan:
             graphs=self.graphs,
             static_hold=self.static_hold)
 
+    def _variable_step_groups(self) -> list:
+        """Per tick source of the variable-step engine (the plan's ticks,
+        then, before for_variable_step, the user graph's and the C graph's
+        rate ticks): its graph rate group (chain, group), None for a Python
+        source. A graph's tick callback is shared by its groups, which
+        follow in group order (as _snapshot_slots reads them)."""
+        owner = {}
+        for obs in (*self.graphs, self.rate_observer, self.c_graph):
+            for f, _p in getattr(obs, "_rate_ticks", None) or ():
+                owner[id(f)] = obs._cxx_chain
+        seen: dict = {}
+        out = []
+        for f, _p in (*self.ticks, *self.rate_ticks,
+                      *(getattr(self.c_graph, "_rate_ticks", None) or ())):
+            cxx = owner.get(id(f))
+            if cxx is not None:
+                seen[id(cxx)] = seen.get(id(cxx), 0) + 1
+            out.append(None if cxx is None else (cxx, seen[id(cxx)]))
+        return out
+
+    def restore_resume(self, sim, resume_from) -> None:
+        """sim.restore(resume_from, False) for a variable-step run: the
+        kernel object re-derives the tick grid from the snapshot's
+        tick_origin, so it reads them as resume_tick_origins does (the
+        caller's snapshot is left as it was)."""
+        old = list(resume_from.tick_origin)
+        origins = self.resume_tick_origins(resume_from)
+        if not origins or origins == old:
+            sim.restore(resume_from, False)
+            return
+        resume_from.tick_origin = origins
+        try:
+            sim.restore(resume_from, False)
+        finally:
+            resume_from.tick_origin = old
+
+    def resume_tick_origins(self, resume_from, n: Optional[int] = None) -> list:
+        """A variable-step resume's tick origins (_resume_tick_origins over
+        the n = len(ticks) sources). A fixed-step snapshot (grid_dt > 0)
+        holds each control-graph group's QUEUE origin there, t0 + offset +
+        dt under 'state' (the call labelled tau + dt serves tau), where the
+        variable-step engines read the grid's t0 and add the offset: read
+        the group's t0 as the fixed engine does, from the graph (its own
+        grid_t0), or undo the shift when the graph never ran."""
+        if resume_from is None:
+            return []
+        from . import _resume_tick_origins
+        origins = _resume_tick_origins(
+            resume_from, len(self.ticks) if n is None else n)
+        dt = float(getattr(resume_from, "grid_dt", 0.0)) if origins else 0.0
+        if not dt > 0.0:   # a variable-step snapshot (NaN), or none
+            return origins
+        groups = self._variable_step_groups()
+        for j, grp in enumerate(groups if len(groups) == len(origins) else ()):
+            if grp is not None:
+                cxx, gi = grp
+                origins[j] = float(cxx.grid_t0) if cxx.n_calls else \
+                    origins[j] - dt - float(cxx.group_offset(gi))
+        return origins
+
 
 def compose_control(builder, closed_loops, step_observer, controller_period,
                     switch_fn, resume: bool = False,

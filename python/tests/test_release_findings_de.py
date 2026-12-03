@@ -84,8 +84,10 @@ def test_coss_turn_on_energy_is_e_oss_on_the_variable_step_engine(kw):
     discharge and the port books E_oss."""
     r = _run_coss(engine="trbdf2", **kw)
     d = r._device_losses[0]
-    assert d.n_on == 20 and d.n_off == 20
-    assert d.E_on == pytest.approx(20 * 1e-4, rel=1e-12)
+    # the turn-on AT t_end = 0.4 ms belongs to the run that starts there
+    # (the half-open window; it read 20 before, see test_an_edge_at_t_end_*)
+    assert d.n_on == 19 and d.n_off == 20
+    assert d.E_on == pytest.approx(19 * 1e-4, rel=1e-12)
     assert d.E_off == pytest.approx(20 * 1e-4, rel=1e-12)
     truth = _conduction_truth(r)
     # E_oss is 29 % of it (the finding was +1.7e5). Within 0.14 % at these
@@ -131,6 +133,52 @@ def test_coss_turn_on_energy_on_one_edge_is_e_oss():
     de = (b._device_losses[0].E_cond_electrical
           - a._device_losses[0].E_cond_electrical)
     assert de == pytest.approx(truth, rel=3e-2)
+
+
+_ENGINES = {"pwl": dict(engine="pwl", dt=1e-7, discontinuity_restart=True),
+            "trbdf2": dict(engine="trbdf2")}
+
+
+def _switch_row(b, r, t_from, t_to):
+    d = r._device_losses[0]
+    s = [e for e in p.device_loss_summary(b, r, t_from=t_from, t_to=t_to)
+         if e.get("name") == "S"][0]
+    return d.n_on, d.E_on, r.heat_injected + r.heat_pending, s["n_turn_on_events"]
+
+
+@pytest.mark.parametrize("first, second", [
+    ("trbdf2", "trbdf2"), ("pwl", "trbdf2"), ("pwl", "pwl")])
+def test_an_edge_at_t_end_is_booked_once_by_the_run_that_starts_at_it(first, second):
+    """A turn-on exactly at t_end = 0.4 ms (50 kHz): each run books the
+    edges of its half-open window [t_start, t_end), its kernel counter, E_on
+    and junction heat as its loss summary. Before, trbdf2's kernel booked
+    the edge in the run that lands it (20 turn-ons, E_on 2.0e-3; its summary
+    19) and the fixed engine (restart rule) in the next one. The edge is in
+    the snapshot (the tracker's state), so the resumed run's cumulative
+    counter books it once: 20 at 0.41 ms, as the uninterrupted run.
+    (trbdf2 -> pwl on that edge is refused by name.)"""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        b, fn = _coss_buck()
+        r1 = p.simulate(b, 4e-4, switch_fn=fn, **_ENGINES[first])
+        n1, e1, h1, s1 = _switch_row(b, r1, 0.0, 4e-4)
+        r2 = p.simulate(b, 4.1e-4, t_start=4e-4, resume_from=r1.final_snapshot,
+                        switch_fn=fn, **_ENGINES[second])
+        n2, e2, h2, s2 = _switch_row(b, r2, 4e-4, 4.1e-4)
+        b0, fn0 = _coss_buck()
+        r0 = p.simulate(b0, 4.1e-4, switch_fn=fn0, **_ENGINES[second])
+        n0, e0, h0, s0 = _switch_row(b0, r0, 0.0, 4.1e-4)
+    assert (n1, s1) == (19, 19)                  # [0, 0.4 ms): 19 turn-ons
+    assert e1 == pytest.approx(19e-4, rel=1e-12)
+    assert (n2, s2) == (20, 1) and (n0, s0) == (20, 20)
+    assert e2 == pytest.approx(e0, rel=1e-12)
+    # heat: a lost or doubled edge moves it by E_on = 1e-4 J (2.4 % of it);
+    # the trbdf2 seam (its step controller restarts) moved it 1.7e-5 rel
+    assert h2 == pytest.approx(h0, rel=1e-3)
+    if first == "trbdf2":   # its heat is its window's (the identity above)
+        d = r1._device_losses[0]
+        assert h1 == pytest.approx(d.E_on + d.E_off + d.E_cond_electrical,
+                                   rel=1e-9)
 
 
 @pytest.mark.xfail(strict=True, reason=(
