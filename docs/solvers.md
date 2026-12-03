@@ -173,6 +173,19 @@ Error control:
   before, it was half of it and `rtol` meant twice itself. The Python
   defaults (`rtol=1e-5`, `atol=1e-8`) are unchanged; doubled values
   give the previous step density.
+- **What `rtol` bounds.** The error of each step, not of the run. On a
+  lightly damped oscillation the steps' errors are mostly phase and add
+  up, so the global error grows with the number of periods. Measured
+  (2026-12-03) on the series RLC of `high_q_rlc_ringdown` (Q = 316,
+  ~125 steps per period at the default) against its closed form: each
+  step's local error is 0.90 / 0.95 / 0.98 of its tolerance (median; at
+  most 1.41 / 1.35 / 1.06) at `rtol` 1e-5 / 1e-6 / 1e-7, and the phase
+  error grows by 8.1e-4 / 1.8e-4 / 4.6e-5 rad per period (×4.5 and ×3.9 per
+  decade, near the ×4.6 of `rtol`^(2/3) that a second-order method
+  with a per-step error control gives); after 50 periods the worst error is
+  1.3 % / 0.28 % / 0.071 % of the swing. `integrator='esdirk43'` (third
+  order): 5.1e-5 rad per period and 0.079 % at 1e-5. For N periods of an
+  oscillation expect a phase error of about N × 8e-4 rad × (`rtol`/1e-5)^(2/3).
 - **Ceiling and floors.** The default ceiling is
   `min(span/1000, period/20 of a periodic source, pulse width/3)`;
   `dt` overrides it. The step floor, probe floor, probe cap, chatter
