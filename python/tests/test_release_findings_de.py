@@ -143,8 +143,8 @@ def test_coss_turn_on_energy_on_one_edge_is_e_oss():
     "E_impulse (test below)"))
 def test_coss_turn_on_energy_on_the_fixed_engine():
     r = _run_coss(engine="pwl", dt=1e-7)
-    assert r._device_losses[0].E_cond_electrical == pytest.approx(
-        _conduction_truth(r), rel=5e-2)
+    d = r._device_losses[0]
+    assert d.E_cond_electrical + d.E_impulse == pytest.approx(_conduction_truth(r), rel=5e-2)
 
 
 _RULE = dict(discontinuity_restart=True, enable_substep_state_correction=True,
@@ -210,8 +210,8 @@ def _turn_on_balance(dt, t0=1.9e-5, t1=2.5e-5):
 
 def test_coss_turn_on_energy_is_booked_once_in_the_run_balance():
     """The run's energy balance over one turn-on under the release options:
-    a C_oss energy booked nowhere would leave +E_oss (7.76e-7 J) whatever
-    the step, booked twice -E_oss. Measured residual +0.260·E_oss at dt =
+    a C_oss energy booked nowhere or twice moves it by about E_oss (7.76e-7 J)
+    whatever the step (the rule-off run reads -1.09·E_oss at every dt). Measured residual +0.260·E_oss at dt =
     1e-7 and +0.065·E_oss at 5e-8 (1.045 at 2e-7, 0.0166 at 2.5e-8: the
     lines' second-order truncation, ratio 4 per halving), so the bounds
     are that series with a 1.5x margin and the ratio is held to 3..5; the

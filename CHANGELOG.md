@@ -13,12 +13,12 @@ measured on those options and the failures are kept only for the option sets tha
 
 - A switch turning on across its charged output capacitance (the 48 V C_oss buck, dt 1e-7 and
   5e-8): with `discontinuity_restart=True` every one of the 19 edges is a `capacitor_loop` record
-  caused by the switch, booked once as its `E_impulse` (each within 8e-4 of ½·∫v dq); conduction +
+  caused by the switch, booked once as its `E_impulse` (each within 8e-4 of ∫v dq); conduction +
   impulse is within 0.6 % of the closed form, and the run's energy balance over a turn-on closes to
   second order in dt. Without the rule (today's default) the 1.2e-5 J is still booked nowhere
   (`E_cond_electrical` 2.92e-5 J against 4.17e-5 J): that test stays an expected failure.
 - A 1 ps or 100 ps IGBT gate fall inside a restart step with event splitting on (the release):
-  the current is cut (1e-15 A left), there is no record, and the 5 J is the IGBT's and its
+  the current is cut (below 1e-14 A), there is no record, and the 5 J is the IGBT's and its
   free-wheeling diode's conduction energy (within 0.9 % of a tight variable-step run). With the
   rule but splitting off, 0.478 A stays in the inductor and 4.97 J is booked nowhere: that case
   stays an expected failure and is now in `docs/known-limitations.md`.

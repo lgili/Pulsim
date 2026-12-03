@@ -63,8 +63,9 @@ def test_a_gate_jump_inside_a_restart_step_without_the_split(t_off):
     "(truth 0), 4.97 J of the 5 J booked nowhere. With the split the cut is resolved in the "
     "devices (test below)"))
 def test_a_continuous_gate_fall_inside_a_restart_step_without_the_split():
-    _assert_cut_recorded(_igbt_gate(1.5e-9, 1e-12, enable_substep_state_correction=False),
-                         1.5e-9, tol=1e-9)
+    # the release's behaviour (no record, the devices carry the cut): the current is cut
+    r = _igbt_gate(1.5e-9, 1e-12, enable_substep_state_correction=False)
+    assert abs(float(np.asarray(r.i("L"))[-1])) < 1e-9
 
 
 @pytest.mark.parametrize("t_off,fall", [(1.5e-9, 1e-12), (1.5e-9, 1e-10), (5.6e-9, 1e-12)])
