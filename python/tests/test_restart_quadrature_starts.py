@@ -140,3 +140,58 @@ def test_without_the_rule_nothing_is_stored():
     q_d = next(e for e in s if e["name"] == "D")["i_avg"] * (t[-1] - t[0])
     q_load = c * (v[-1] - v[0]) + np.trapezoid(v / 20.0, t)
     assert abs(q_d - q_load) <= 1e-9 * q_load
+
+
+def _snubbed_boost(V_th: float):
+    """24 V, 220 µH, Q1 (50 S) at 50 kHz / D = 0.5, D1 with 1 nF across
+    it, 100 µF || 30 Ω (test_switch_state_record's reproducer 1)."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 24.0)
+    b.add_inductor("L1", "vin", "sw", 220e-6)
+    b.add_switch("Q1", "sw", "gnd", g_on=50.0, g_off=1e-9)
+    b.add_diode("D1", "sw", "out", 1e3, 1e-9, V_th=V_th)
+    b.add_capacitor("Cs", "sw", "out", 1e-9)
+    b.add_capacitor("C1", "out", "gnd", 100e-6)
+    b.add_resistor("RL", "out", "gnd", 30.0)
+    T = 2e-5
+    q1 = b.switch_index_of("Q1")
+
+    def pwm(t):
+        m = p.SwitchStateMask(b.graph.num_switches)
+        m.set(q1, (t % T) < 0.5 * T)
+        return m
+    return b, pwm, T
+
+
+# At each turn-off the inductor charges Cs from -v_out to D1's threshold in
+# Cs·v_out/i_L (0.3-6 ns during the start-up, inside the restart's first
+# stage of γ·dt = 15 ns): stage 1 already ends with D1 on and the probe
+# carried that ramp as an unrecorded move, so Cs·v_out of charge left ∫i(Cs)
+# and stayed on ∫i(D1) (47 edges: +1.95e-4 at dt = T/400, +1.70e-4 at T/800;
+# v_out(3 ms) 5.9 mV / 5.2 mV below a T/20000 run, 0.47 / 0.12 mV after the
+# crossing is located). Bound: a quarter of ONE steady-state edge's charge,
+# Cs·v_out/4 (1.1e-6 of the charge); measured after: 4.3e-9 and 6.7e-10 at
+# V_th = 0, 2.2e-7 and 3.8e-8 at V_th = 0.7 (the located turn-ons' own
+# residue, as in the base).
+@pytest.mark.parametrize("V_th", (0.0, 0.7))
+@pytest.mark.parametrize("div", (400, 800))
+def test_snubbed_boost_turn_on_inside_the_first_stage_is_located(V_th, div):
+    b, pwm, T = _snubbed_boost(V_th)
+    t_end = 3e-3
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end, dt=T / div, switch_fn=pwm, **REL,
+                       recorders=[p.Recorder("q", ["i(D1)", "i(RL)"], keep="none",
+                                             windows=[(0.0, t_end)])])
+    w = r.recorded["q"].windows
+    vo = np.asarray(r.v("out"))
+    vs = np.asarray(r.v("sw")) - vo
+    q_load = 100e-6 * (vo[-1] - vo[0]) + w["i(RL)"]["integral"][0] - 1e-9 * (vs[-1] - vs[0])
+    # at V_th > 0 Cs collapses from V_th through D1 as it turns on: an impulse
+    # the run records (reinit_records) beside the window's regular part
+    ss = np.asarray(r.switch_states)
+    d = b.switch_index_of("D1")
+    lam = sum(x.lambda_ for x in r.reinit_records if not ss[x.sample - 1][d] and ss[x.sample][d])
+    q_d = w["i(D1)"]["integral"][0] - lam
+    assert q_load > 1e-2
+    assert abs(q_d - q_load) <= 0.25 * 1e-9 * vo[-1], (q_d, q_load, (q_d - q_load) / q_load)

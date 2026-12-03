@@ -228,11 +228,23 @@ def test_a_fast_move_that_a_diode_stops_inside_stage_1_is_no_jump(nl, split):
     """The move ends at theta = 140 ps inside stage 1 (gamma h = 2.9 ns) when Dl turns on: a
     state event the step does not locate, not an impulse — the source does the work, no
     resistor dissipates it. It was recorded as 1/2 C 0.7^2 = 4.9e-10 J. (The t = 0 record
-    is real: C starts at 0 V against Sl's -0.01 V through 1 mOhm, tau 2 ps.)"""
+    is real: C starts at 0 V against Sl's -0.01 V through 1 mOhm, tau 2 ps.) With the
+    split the turn-on is located inside stage 1 and the step is cut there."""
     r = _clamp(nl, split)
     t, v = np.asarray(r.times), np.asarray(r.v("n"))
     k = int(np.searchsorted(t, T_OPEN - 1e-15))
-    assert [x.t for x in r.reinit_records if x.t > 0] == [], list(r.reinit_records)
+    recs = [x for x in r.reinit_records if x.t > 0]
+    if split and not nl:
+        # the split locates the turn-on (C·0.69 V / I = 138 ps; bound: two of the
+        # locator's snaps, dt·split_snap); what is left there is the clamp's own
+        # fast mode, n from -0.70 to -0.71 V through R_on in 2 ps: C·I·R_on of
+        # charge, 1/2·C·(I·R_on)² = 1e-13 J (the move was 4.9e-10 J)
+        assert len(recs) == 1, [(x.t, x.lambda_) for x in recs]
+        assert recs[0].t == pytest.approx(T_OPEN + 2e-9 * 0.69 / 10.0, abs=2 * DT * 1e-6)
+        assert abs(recs[0].lambda_) == pytest.approx(2e-9 * 0.01, rel=1e-6)
+        assert recs[0].dW == pytest.approx(0.5 * 2e-9 * 0.01 ** 2, rel=1e-6)
+        recs = []
+    assert [x.t for x in recs] == [], list(r.reinit_records)
     assert v[k] == pytest.approx(-0.01, abs=1e-9)
     assert np.allclose(v[k + 1:], -0.71, atol=1e-9), v[k + 1:k + 4]
 

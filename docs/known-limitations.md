@@ -186,22 +186,29 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   branch-form ideal elements, Newton devices) and `pulsim.design`'s
   readings; a line that ends at a
   mixed-mode step's held-pieces row (`quadrature_starts["held"]`) keeps
-  its old start too (63 such rows on the boost below with 100 nF: its
-  diode charge reads −7.98e-4, the in-loop record −8.08e-4). A step that
+  its old start too (on the boost below with 100 nF the diode charge
+  reads −7.98e-4, the in-loop record −8.08e-4: both are the diode's
+  turn-on collapse of the capacitor from V_th, which the run records in
+  `reinit_records`, not in the window integrals). A step that
   carries a re-initialisation record starts from its stored quadrature
   start where it has one, not from its end sample. Without
   the rule nothing is stored and every reader reads 3e-12, because the
   trapezoid is then the method. A snubbed boost (1 nF across the diode,
-  `dt` = T/400) is not closed by this: the summary's diode charge moved
-  from −2.2e-3 to +1.88e-4, the in-loop record's own error. After a gate
-  edge the right limit holds the diode OFF while it turns on later in the
-  step (C·v / i_L), and the split does not locate every such turn-on.
+  `dt` = T/400, rule + split) closes to −9.98e-6 at `V_th = 0.7`
+  (−2.2e-7 with the recorded turn-on collapses added; summary −9.98e-6)
+  and +4.3e-9 at `V_th = 0` (summary −3.1e-7): its turn-on inside the
+  first stage of the gate-edge restart step is located. Without the split
+  nothing locates it: the capacitance's charging ramp up to the turn-on is
+  carried as a move that no integral holds (the rule alone: +1.95e-4 of
+  the diode charge at `V_th` = 0 and 0.7).
 * **Event splitting** (with the restart rule): a retried step is re-taken
   without its interior events; an even number of edges of an opaque
   `switch_fn` inside one step is not seen. A diode flip in the restart
   window after an event is located (turn-on and turn-off), except: a flip
   in the first stage of a sub-step that starts at an event (taken at the
-  event), and a second flip in the rest of an already cut restart step (a
+  event) unless the start probe carried a state's ramp up to that flip
+  as a move (a switch-node capacitance charged to a diode's threshold:
+  located), and a second flip in the rest of an already cut restart step (a
   turn-off in the run's first step whose transient is faster than the step,
   such as `three_phase_diode_rectifier`'s at 0.63·dt, is located on
   sub-steps: `python/tests/test_restart_startup_substeps.py`). The rule alone dates

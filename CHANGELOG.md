@@ -6,6 +6,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (results change under the restart rule + event split): a diode turn-on inside the first stage of a gate-edge restart step is located
+
+With `discontinuity_restart=True, enable_substep_state_correction=True`, a turn-off edge of a boost
+switch with a capacitance across its diode (1 nF) lets the inductor charge that capacitance to the
+diode's threshold in C·v_out/i_L, 0.3–6 ns during the start-up, inside the restart step's first
+stage (γ·dt = 15 ns at dt = T/400). Stage 1 already ended with the diode ON, and the start probe
+carried the ramp as a state move that no integral and no record holds: C·v_out of charge per
+edge was missing from ∫i(C) and booked on ∫i(D). That crossing is now located from the step
+start and the step is cut there, as the split already did for a flip in a later stage. Diode
+charge against the load (C1·Δv + ∫i(RL) − Cs·Δv_Cs, in-loop record), 3 ms, release options:
++1.95e-4 / +1.70e-4 → +4.3e-9 / −6.7e-10 at dt = T/400 / T/800 with `V_th = 0`; with
+`V_th = 0.7` +1.88e-4 → −9.98e-6 at T/400, which is the diode's turn-on collapse of the
+capacitor from V_th, now recorded in `reinit_records` at each located turn-on (with it
+added: −2.2e-7). The trajectory moves too (`V_th = 0`): v_out(3 ms) was 5.9 mV (T/400) and 5.2 mV (T/800)
+below a T/20000 run, now 0.47 mV and 0.12 mV above. Also moved: `half_bridge_transformer_dc`
+(a secondary diode's turn-off 27.5 ns after an edge, located at 0.6710275305 ms against 0.6710275322
+ms at dt = 2 ns; before, at the edge; V(out) within 1.7e-6 V either way) and the current-source
+clamp of `test_restart_jump_conservation.py` (the turn-on located at 138 ps, its 2 ps R_on
+settling recorded: 1e-13 J). Every other cell of the `pwl` identity set (387/388) and 19 of 20
+switching circuits under the release options are bit-identical; without the split nothing
+changes. With 100 nF the closure (−8.08e-4 at `V_th = 0.7`) is the same recorded turn-on
+collapse, unchanged (+3.8e-8 at `V_th = 0`).
+
 ### Fixed (readings change under the restart rule): stored-array integrals take the restart steps' quadrature
 
 With `discontinuity_restart=True` a restart (sub)step is integrated from a mix of its two SDIRK
@@ -22,10 +45,9 @@ to the in-loop record; `res.integral("i(D)")` equals the in-loop window integral
 edges, `with_event_limits` and the other summary kinds (resistors, inductors, branch-form ideal
 elements, Newton devices) and `pulsim.design`'s readings still read the state values; a line
 ending at a held-pieces row keeps its old start. A step carrying a re-initialisation record now
-starts from its stored quadrature start (not its end sample) where it has one. Without the rule nothing is stored and every reading is unchanged. Still open: on a
+starts from its stored quadrature start (not its end sample) where it has one. Without the rule nothing is stored and every reading is unchanged. On a
 snubbed boost (1 nF across the diode, `dt` = T/400) the summary's diode charge moved from −2.2e-3
-to +1.88e-4, the in-loop record's own error: a diode turn-on 15–40 ns after a gate edge is not
-always located inside the step.
+to +1.88e-4, the in-loop record's own error (fixed in the entry above).
 
 ### Fixed (readings change under the restart rule): the benchmark runner's CSV carries the event rows
 

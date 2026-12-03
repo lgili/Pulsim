@@ -6095,8 +6095,15 @@ inline SimulationResult run_transient(
             // (sub)step is put back as solved.
             const bool s2_flip = split && rs_cut.arm && has_diodes && !s1_flip && !on_to_off &&
                                  iters_2 > 1 && !(rs_bits2 == rs_bits);
-            if ((s1_flip || s2_flip) && std::isnan(rs_cut.t) && !impulsive && !ip_jump &&
-                !ln_pre && !sx.on) {
+            // A stage-1 flip at an event whose state motion the probe carried as a
+            // move (flag 2, no jump: a switch-node capacitance charged at a finite
+            // rate until the diode clamps it, 1-6 ns into a 50 ns step): the move is
+            // in no integral and no record (C·Δv of it missing from ∫i_C, put on
+            // ∫i_D). Located from the start state like s1_flip, the histories at x0.
+            const bool s1_move = split && rs_cut.arm && has_diodes && !s1_flip && impulsive &&
+                                 !ip_jump && iters_1 > 1 && edge_flips == 0 && !(rs_bits == rs_bits0);
+            if ((s1_flip || s2_flip || s1_move) && std::isnan(rs_cut.t) && (!impulsive || s1_move) &&
+                !ip_jump && !ln_pre && !sx.on) {
                 rk_x = x;
                 rk_b = b_extra;
                 step::snapshot_into(history, hs, rk_h, rk_hs);
@@ -6106,9 +6113,14 @@ inline SimulationResult run_transient(
                 const Size iters_k = iters;
                 const bool flipped_k = flipped, cycle_k = mask_cycle;
                 const bool s2_moved = iters_2 > 1 && !(rs_bits2 == rs_bits) && !kept_be_2;
-                rs_cut.t = restart_cut_at(run_event_iteration, t_from, h, s1_flip,
-                                          s1_flip && s2_moved ? &rs_bits2 : nullptr);
-                if (s1_flip && std::isnan(rs_cut.t) && s2_moved) {
+                const bool s1 = s1_flip || s1_move;
+                if (s1_move) {   // the trials start from x0, not from the moved x0 + J
+                    step::restore(history, hs, rs_cut.h0, rs_cut.hs0);
+                    step::snapshot_into(history, hs, rs_hist, rs_hs);
+                }
+                rs_cut.t = restart_cut_at(run_event_iteration, t_from, h, s1,
+                                          s1 && s2_moved ? &rs_bits2 : nullptr);
+                if (s1 && std::isnan(rs_cut.t) && s2_moved) {
                     // none from the start: stage 2's own change, as without stage 1's
                     rs_cut.t = restart_cut_at(run_event_iteration, t_from, h);
                 }
