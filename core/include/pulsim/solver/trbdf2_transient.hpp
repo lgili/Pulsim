@@ -1781,7 +1781,7 @@ inline SimulationResult run_transient_trbdf2(
         if (resume_from != nullptr && !resume_from->loss_state.empty()) {
             lt->restore(resume_from->loss_state);   // the heat in flight too
         } else {
-            lt->begin(x, initial_mask);
+            lt->begin(row0.size() > 0 ? row0 : x, initial_mask);   // the solved row (run_transient)
         }
     }
 

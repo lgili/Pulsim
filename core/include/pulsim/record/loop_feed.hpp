@@ -61,7 +61,6 @@
 #include <array>
 #include <bit>
 #include <cassert>
-#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <span>
@@ -552,19 +551,19 @@ private:
                 throw std::logic_error("LoopFeed: device readings need set_circuit() first");
             }
         }
-        // the histories at the start (a capacitor's starting companion
-        // current): the first step's start reading when it starts from x0
-        seed_.resize(names_.size());
-        eval(0, x0, m0, seed_);
-        x_seed_ = x0;
-        mask_seed_ = m0;
-        x_row_.resize(x0.size());   // a batched row the general path takes
-        seeded_ = true;
         // the stored row 0 when the engine solved it (StepRunView::row0):
         // the first sample reads it, as the stored-array pass does
         const Vector* r0 = view_of_ != nullptr ? view_of_->run_view().row0 : nullptr;
         has_row0_ = r0 != nullptr && !same(*r0, x0);
         if (has_row0_) x_row0_ = *r0;
+        // the histories at the start (a capacitor's starting companion
+        // current): the first step's start reading when it starts from x0
+        seed_.resize(names_.size());
+        eval(0, has_row0_ ? x_row0_ : x0, m0, seed_);
+        x_seed_ = x0;
+        mask_seed_ = m0;
+        x_row_.resize(x0.size());   // a batched row the general path takes
+        seeded_ = true;
     }
 
     // Bit for bit (the fast step's test; `same` decides otherwise): one
@@ -589,16 +588,6 @@ private:
         Real* dst = x_last_.data();
         for (Index k = 0; k < xe.size(); ++k) dst[k] = src[k];
     }
-    [[nodiscard]] bool moved_from_row0_(const Vector& a) const noexcept {
-        for (Index k = 0; k < a.size(); ++k) {
-            const Real b = x_row0_[k];
-            if (std::abs(a[k] - b) > Real{1e-8} * (Real{1} + std::abs(a[k]) + std::abs(b))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     static bool same(const Vector& a, const Vector& b) noexcept {
         if (a.size() != b.size()) return false;
         if (a.size() == 0 ||
@@ -854,10 +843,7 @@ private:
             x_last_ = xe;  // sizes the buffer once
             t_last_ = t0;
             started_ = true;
-            // a solved row 0 is a jump only beyond the restart rule's own
-            // start test (run_transient: 1e-8·(1 + |a| + |b|) per entry),
-            // where the engine publishes the start's right-limit row
-            if (line0 && (!has_row0_ || moved_from_row0_(xs))) {
+            if (line0) {
                 eval(t0, xs, ms, row_, false, view.cap_start);
                 for (auto& r : recs_) r.event(row_, Recorder::Resolution::Settled);
                 ++n_jumps_;

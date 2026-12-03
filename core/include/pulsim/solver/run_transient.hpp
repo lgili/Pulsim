@@ -2241,11 +2241,13 @@ inline SimulationResult run_transient(
         // The stored row 0: the start's algebraic part solved under the
         // mask just recorded (pwl/consistent_row.hpp); x stays the
         // integration's start. A resume / DC point is its own solve.
-        Vector row0;   // empty: row 0 is x (read by the hooks' first sample)
+        Vector row0;      // empty: row 0 is x (read by the hooks' first sample)
+        Vector start_x;   // the start vector when row 0 is solved (the right limit's test)
         if (resume_snap == nullptr && !start_from_dc_op) {
             [&]() PULSIM_STEP_DRIVER {
                 row0 = pwl::consistent_start_row(graph, pool, stamped_mask, opts.t_start,
                                                  x, static_cast<bool>(b_extra_fn));
+                start_x = x;
                 result.states.pop_back();
                 result.states.push_back(row0);
             }();
@@ -2261,7 +2263,9 @@ inline SimulationResult run_transient(
             if (resume_from != nullptr && !resume_from->loss_state.empty()) {
                 lt->restore(resume_from->loss_state);   // the heat in flight too
             } else {
-                lt->begin(x, stamped_mask);
+                // the solved row: its switch reads v = 0 where the start
+                // vector put the source across an ON switch (4e5 A at 1 mΩ)
+                lt->begin(row0.size() > 0 ? row0 : x, stamped_mask);
             }
         }
 
@@ -4539,14 +4543,17 @@ inline SimulationResult run_transient(
                 ok = 2;
                 m_out = stamped_s;
             }
-            // a start row is due only when it differs from row 0, unknown
+            // a start row is due only when it differs from the start the
+            // integration took (the stored row 0 is solved from it), unknown
             // when its solve failed: not counted as a fallback
             if (((ok && count) || unheld) && !at_start) ++result.n_right_limit_fallbacks;
             if (unheld) ok = 0;
             if (ok && at_start) {
                 // the noise band of the jump test (consistent_start's
                 // 1e-8·(1 + |a0| + |a1|)): above the pin's 1e-9 of scale
-                const Vector& x0 = result.states.front();
+                Vector given;   // once, at the start
+                if (start_x.size() == 0) given = result.states.front();
+                const Vector& x0 = start_x.size() > 0 ? start_x : given;
                 bool moved = false;
                 for (Index i = 0; i < out.size() && !moved; ++i) {
                     moved = std::abs(out[i] - x0[i]) >

@@ -5482,11 +5482,13 @@ void init_module(py::module_& m) {
             const auto live_ring = live_ring_arg.value_or(nullptr);
             ShouldContinueFn continue_eff = should_continue;
             std::shared_ptr<pulsim::sim::RingRows> ring_rows;
+            pulsim::events::StepHooks ring_hooks;   // no listener: the run view's row 0 for the ring
             if (live_ring) {
                 auto ring = live_ring;  // shared_ptr copy into closure
                 // the stored rows (store_every), as sim::Simulation pushes them
                 std::tie(observer_eff, ring_rows) = pulsim::sim::ring_observer(
                     ring, step_observer, opts.store_every);
+                ring_rows->hooks = &ring_hooks;
                 auto user_cont = should_continue;
                 continue_eff = [ring, user_cont]() {
                     if (ring->stopped()) {
@@ -5523,7 +5525,8 @@ void init_module(py::module_& m) {
                                           b_extra_next_jump,
                                           next_edge_fn,
                                           tick_periods.empty() ? nullptr
-                                                               : &tick_plan);
+                                                               : &tick_plan,
+                                          ring_rows ? &ring_hooks : nullptr);
                 if (ring_rows) ring_rows->finish(result);
             }
             return result;
@@ -7669,10 +7672,12 @@ void init_module(py::module_& m) {
             const auto live_ring = live_ring_arg.value_or(nullptr);
             ShouldContinueFn continue_eff = should_continue;
             std::shared_ptr<pulsim::sim::RingRows> ring_rows;
+            pulsim::events::StepHooks ring_hooks;   // no listener: the run view's row 0 for the ring
             if (live_ring) {
                 auto ring = live_ring;
                 std::tie(observer_eff, ring_rows) = pulsim::sim::ring_observer(
                     ring, step_observer, opts.store_every);
+                ring_rows->hooks = &ring_hooks;
                 auto user_cont = should_continue;
                 continue_eff = [ring, user_cont]() {
                     if (ring->stopped()) {
@@ -7705,7 +7710,8 @@ void init_module(py::module_& m) {
                                           continue_eff,
                                           resume_ptr,
                                           b_extra_next_jump,
-                                          next_edge_fn);
+                                          next_edge_fn, nullptr,
+                                          ring_rows ? &ring_hooks : nullptr);
                 if (ring_rows) ring_rows->finish(result);
             }
             return result;

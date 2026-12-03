@@ -36,7 +36,6 @@
 #include "pulsim/pwl/dc_assemble.hpp"
 #include "pulsim/models/switched_diode.hpp"
 #include "pulsim/pwl/device_pool.hpp"
-#include "pulsim/sources/current_waveform_b_extra.hpp"
 #include "pulsim/sparse/matrix.hpp"
 #include "pulsim/topology/graph.hpp"
 #include "pulsim/topology/switch_state.hpp"
@@ -86,12 +85,11 @@ namespace pulsim::pwl {
     Vector b0;
     dc_assemble(graph, pool, mask, Js, b0, t);
     if (Js.rows() != n) return x0;
-    Vector iw;
-    sources::compute_current_waveform_b_extra(pool, graph, t, iw);
     DenseMatrix J = DenseMatrix::Zero(N, N);
     J.topLeftCorner(n, n) = DenseMatrix(Js);
     Vector rhs = Vector::Zero(N);
-    rhs.head(n) = iw - b0;   // dc_assemble's b is the residual's (J·x + b = 0)
+    // dc_assemble's b is the residual's (J·x + b = 0), waveform current sources included
+    rhs.head(n) = -b0;
     for (Index b = 0; b < graph.num_branches(); ++b) {
         if (pool.is_registered(b) && pool.kind_of(b) == SK::Inductor) {
             const Index bv = pool.branch_var_id_for_inductor(b, graph);

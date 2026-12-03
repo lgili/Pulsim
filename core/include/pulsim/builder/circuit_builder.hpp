@@ -2055,6 +2055,42 @@ public:
             }
             if (auto with_sources = place(adj, from, false)) {
                 known = std::move(*with_sources);
+                // an undeclared capacitor from a placed node to an unplaced
+                // one keeps 0 V (the zero start's): a thermal C_th from a
+                // 25 V ambient source to T_j started at -25 V and held T_j
+                // at 0 °C. Never over a placed node (a capacitor across a
+                // source starts free). Ground spreads first: a node an
+                // undeclared capacitor ties to ground keeps its zero start
+                // (a split link's mid stays 0 V, C_bot discharged).
+                std::vector<char> grounded(static_cast<Size>(std::max<Index>(n_nodes, 0)), 0);
+                auto at_ground = [&](Index nd) { return nd < 0 || grounded[static_cast<Size>(nd)] != 0; };
+                for (bool grew = true; grew;) {
+                    grew = false;
+                    for (Index b = 0; b < graph_.num_branches(); ++b) {
+                        if (!pool_.is_capacitor(b) || initial_conditions_.contains(b)) continue;
+                        const auto& br = graph_.branch(b);
+                        if (br.from >= n_nodes || br.to >= n_nodes) continue;
+                        if (at_ground(br.from) == at_ground(br.to)) continue;
+                        const Index nd = at_ground(br.from) ? br.to : br.from;
+                        if (known.contains(nd)) continue;
+                        known[nd] = Real{0};
+                        grounded[static_cast<Size>(nd)] = 1;
+                        grew = true;
+                    }
+                }
+                for (bool grew = true; grew;) {
+                    grew = false;
+                    for (Index b = 0; b < graph_.num_branches(); ++b) {
+                        if (!pool_.is_capacitor(b) || initial_conditions_.contains(b)) continue;
+                        const auto& br = graph_.branch(b);
+                        if (br.from < 0 || br.to < 0) continue;   // ground: placed above
+                        const auto f = known.find(br.from), t = known.find(br.to);
+                        if ((f == known.end()) == (t == known.end())) continue;
+                        if (f == known.end()) known[br.from] = t->second;
+                        else known[br.to] = f->second;
+                        grew = true;
+                    }
+                }
             }
         }
         for (const auto& [node, v] : known) {
