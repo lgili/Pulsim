@@ -575,7 +575,9 @@ private:
         // the histories at the start (a capacitor's starting companion
         // current): the first step's start reading when it starts from x0
         seed_.resize(names_.size());
-        eval(0, has_row0_ ? x_row0_ : x0, m0, seed_);
+        // (a solved row 0: each capacitor's current that closes KCL there)
+        eval(0, has_row0_ ? x_row0_ : x0, m0, seed_, false,
+             view_of_ != nullptr ? view_of_->run_view().row0_cap : nullptr);
         x_seed_ = x0;
         mask_seed_ = m0;
         x_row_.resize(x0.size());   // a batched row the general path takes
@@ -846,7 +848,9 @@ private:
             const bool line0 = view.line && seeded_ && !same(xs, x_seed_);
             const bool at_seed = seeded_ && (line0 || same(xs, x_seed_));
             eval(t0, at_seed && has_row0_ ? x_row0_ : line0 ? x_seed_ : xs,
-                 line0 ? mask_seed_ : ms, row_);
+                 line0 ? mask_seed_
+                       : at_seed && has_row0_ && view.row0_mask != nullptr ? *view.row0_mask : ms,
+                 row_);
             if (at_seed) {
                 // a reading of the histories at the run's start
                 for (Size j = 0; j < readings_.size(); ++j) {

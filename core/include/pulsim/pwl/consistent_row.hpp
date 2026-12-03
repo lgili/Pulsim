@@ -13,22 +13,35 @@
 //   * each capacitor holds v_from − v_to (a voltage source, its current a
 //     new unknown), each inductor its current (the branch row i = i0);
 //   * sources at t_start, every switch / diode under `mask` (the mode the
-//     row records), resistors and controlled sources as at DC.
+//     row records), resistors and controlled sources as at DC;
+//   * the static Newton laws (Shockley / PWL-Newton diode, level-1 MOSFET,
+//     level-1 IGBT without tail) through `nl` (the engine's static refresh
+//     chain): a damped Newton solve, its converged linearisation then
+//     solved as the linear case.
+// A free diode (no gate) whose recorded state does not hold on the solved
+// row (recorded OFF and forward-biased, or ON and reverse-biased) is
+// re-decided and the row solved again (at most kMaxModes modes); the mode
+// the row is solved under is returned in `row_mask` (the run's own first
+// step still decides from the given vector; no `row_mask`: the recorded
+// mode only).
 // Directions the equations leave free (an island with no reference, the
 // current circulating in a loop of capacitors and sources) keep the given
 // values (least-change in x along the kernel). The integration does not
 // read this row.
 //
 // It returns the start vector unchanged when:
-//   * a device is not one this linear solve stamps (a Newton device, a
-//     machine, a line, a flux node, an external law, a `b_extra_fn`);
+//   * a device is not one this solve stamps (a stateful Newton device: a
+//     nonlinear capacitor, a saturable inductor, a Lauritzen diode, an
+//     IGBT tail; a machine, a line, a flux node, an external law, a
+//     `b_extra_fn`);
+//   * the Newton solve does not converge in kMaxNewton iterations over
+//     every mode tried (`nl_failed` is set);
 //   * the declarations contradict the equations and no charge resolves it
 //     (a capacitor loop whose voltages do not add up to its sources' takes
 //     the charge the sources' jump pushes through it first,
 //     `charge_projected_nodes`; a source loop, a cut set of inductors and
 //     current sources keep the given row);
-//   * a diode's recorded state does not hold on the solved row (recorded
-//     OFF and forward-biased, or ON and reverse-biased);
+//   * no mode within kMaxModes holds on its solved row;
 //   * the system is larger than kMaxUnknowns (a dense solve, once).
 // An entry the solve moves by less than kSnap of its block's scale keeps
 // its given bits: a consistent start stores the row it was given.
@@ -39,12 +52,15 @@
 #include "pulsim/pwl/dc_assemble.hpp"
 #include "pulsim/models/switched_diode.hpp"
 #include "pulsim/pwl/device_pool.hpp"
+#include "pulsim/pwl/nonlinear_solve.hpp"
 #include "pulsim/sparse/matrix.hpp"
 #include "pulsim/topology/graph.hpp"
 #include "pulsim/topology/switch_state.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
+#include <limits>
 #include <vector>
 
 namespace pulsim::pwl {
@@ -53,7 +69,14 @@ namespace pulsim::pwl {
                                                  const DevicePool& pool,
                                                  const topology::SwitchStateMask& mask,
                                                  Real t, const Vector& x0,
-                                                 bool has_b_extra_fn) {
+                                                 bool has_b_extra_fn,
+                                                 topology::SwitchStateMask* row_mask = nullptr,
+                                                 const NonlinearRefreshFn* nl = nullptr,
+                                                 bool* nl_failed = nullptr,
+                                                 Vector* cap_i = nullptr) {
+    // `cap_i` (set only when the row is solved): per branch, a capacitor's
+    // current at the solved row (from -> to, the one that closes KCL
+    // there); NaN on every other branch
     // shortcut: a dense solve; above this size the row keeps the given
     // vector (a sparse rank-revealing solve if large circuits need it).
     constexpr Index kMaxUnknowns = 512;
@@ -62,12 +85,24 @@ namespace pulsim::pwl {
     if (n == 0 || has_b_extra_fn || !pool.flux_nodes().empty()) return x0;
     using SK = DevicePool::StoredKind;
     std::vector<Index> caps;
+    bool newton = false;
     for (Index b = 0; b < graph.num_branches(); ++b) {
-        if (graph.branch(b).kind == topology::BranchKind::Nonlinear) return x0;
-        if (!pool.is_registered(b)) continue;
+        if (!pool.is_registered(b)) {
+            if (graph.branch(b).kind == topology::BranchKind::Nonlinear) return x0;
+            continue;
+        }
         switch (pool.kind_of(b)) {
         case SK::Capacitor:
             caps.push_back(b);
+            break;
+        case SK::NonlinearDiode: case SK::ShockleyDiode: case SK::MosfetLevel1:
+            // a static law (no state of its own): the row's Newton solve below
+            if (nl == nullptr || !*nl) return x0;
+            newton = true;
+            break;
+        case SK::IgbtLevel1:
+            if (nl == nullptr || !*nl || pool.igbt_has_tail(b)) return x0;   // the tail charge is a state
+            newton = true;
             break;
         case SK::Resistor: case SK::VoltageSource: case SK::Switch:
         case SK::Inductor: case SK::Diode: case SK::CurrentSource:
@@ -84,162 +119,267 @@ namespace pulsim::pwl {
     const Index N = n + nc;
     if (N > kMaxUnknowns) return x0;
 
-    sparse::Matrix Js;
-    Vector b0;
-    dc_assemble(graph, pool, mask, Js, b0, t);
-    if (Js.rows() != n) return x0;
-    DenseMatrix J = DenseMatrix::Zero(N, N);
-    J.topLeftCorner(n, n) = DenseMatrix(Js);
-    Vector rhs = Vector::Zero(N);
-    // dc_assemble's b is the residual's (J·x + b = 0), waveform current sources included
-    rhs.head(n) = -b0;
-    for (Index b = 0; b < graph.num_branches(); ++b) {
-        if (pool.is_registered(b) && pool.kind_of(b) == SK::Inductor) {
-            const Index bv = pool.branch_var_id_for_inductor(b, graph);
-            J.row(bv).setZero();   // the DC short's row becomes i = i0
-            J(bv, bv) = Real{1};
-            rhs[bv] = x0[bv];
+    // the mode the row is solved under: the recorded one, its free diodes
+    // re-decided on the solved row until the row holds them (below)
+    topology::SwitchStateMask mode = mask;
+    constexpr int kMaxModes = 16;
+    constexpr int kMaxNewton = 300;   // Newton iterations over every mode tried
+    int newton_iters = 0;
+    for (int pass = 0;; ++pass) {
+        sparse::Matrix Js;
+        Vector b0;
+        dc_assemble(graph, pool, mode, Js, b0, t);
+        if (Js.rows() != n) return x0;
+        DenseMatrix J = DenseMatrix::Zero(N, N);
+        J.topLeftCorner(n, n) = DenseMatrix(Js);
+        Vector rhs = Vector::Zero(N);
+        // dc_assemble's b is the residual's (J·x + b = 0), waveform current sources included
+        rhs.head(n) = -b0;
+        for (Index b = 0; b < graph.num_branches(); ++b) {
+            if (pool.is_registered(b) && pool.kind_of(b) == SK::Inductor) {
+                const Index bv = pool.branch_var_id_for_inductor(b, graph);
+                J.row(bv).setZero();   // the DC short's row becomes i = i0
+                J(bv, bv) = Real{1};
+                rhs[bv] = x0[bv];
+            }
         }
-    }
-    for (Index k = 0; k < nc; ++k) {
-        const auto& br = graph.branch(caps[static_cast<Size>(k)]);
-        const Index c = n + k;
-        Real v0 = Real{0};
-        if (br.from >= 0) { J(br.from, c) += Real{1}; J(c, br.from) = Real{1}; v0 += x0[br.from]; }
-        if (br.to >= 0) { J(br.to, c) -= Real{1}; J(c, br.to) = Real{-1}; v0 -= x0[br.to]; }
-        rhs[c] = v0;
-    }
-    if (!J.allFinite() || !rhs.allFinite()) return x0;
-
-    // the correction d from z0 = [x0; 0], on the equilibrated system
-    // (a node reached only through a g_off of 1e-12 S would otherwise
-    // read as a zero pivot next to a 1e3 S on-switch)
-    Vector z0 = Vector::Zero(N);
-    z0.head(n) = x0;
-    Vector dr(N), dc(N);
-    for (Index i = 0; i < N; ++i) {
-        const Real m = J.row(i).lpNorm<Eigen::Infinity>();
-        dr[i] = m > Real{0} ? Real{1} / m : Real{1};
-    }
-    const DenseMatrix Jr = dr.asDiagonal() * J;
-    for (Index j = 0; j < N; ++j) {
-        const Real m = Jr.col(j).lpNorm<Eigen::Infinity>();
-        dc[j] = m > Real{0} ? Real{1} / m : Real{1};
-    }
-    const DenseMatrix Js2 = Jr * dc.asDiagonal();
-    const Eigen::FullPivLU<DenseMatrix> lu(Js2);
-    Vector u;
-    const auto solve = [&](const Vector& rh) {
-        const Vector rr = dr.asDiagonal() * (rh - J * z0);
-        u = lu.solve(rr);
-        const Real r_scale = std::max({(dr.asDiagonal() * rh).lpNorm<Eigen::Infinity>(),
-                                       (Jr * z0).lpNorm<Eigen::Infinity>(), Real{1e-300}});
-        return u.allFinite() &&
-               (Js2 * u - rr).lpNorm<Eigen::Infinity>() <= Real{1e-9} * r_scale;
-    };
-    if (!solve(rhs)) {
-        // the capacitors' voltages do not add up to the sources at t (a
-        // waveform or DC source onto declared capacitors, the zero start):
-        // they take the charge the source's jump pushes through them, as the
-        // first step shares it and the exact engine projects its start
-        const auto y = charge_projected_nodes(graph, pool, caps, rhs.tail(nc), x0, t, false);
-        if (!y) return x0;
-        auto vy = [&](Index nd) { return nd >= 0 ? (*y)[nd] : Real{0}; };
         for (Index k = 0; k < nc; ++k) {
             const auto& br = graph.branch(caps[static_cast<Size>(k)]);
-            rhs[n + k] = vy(br.from) - vy(br.to);
+            const Index c = n + k;
+            Real v0 = Real{0};
+            if (br.from >= 0) { J(br.from, c) += Real{1}; J(c, br.from) = Real{1}; v0 += x0[br.from]; }
+            if (br.to >= 0) { J(br.to, c) -= Real{1}; J(c, br.to) = Real{-1}; v0 -= x0[br.to]; }
+            rhs[c] = v0;
         }
-        if (!solve(rhs)) return x0;   // contradictions no charge resolves: the given row stands
-    }
-    Vector d = dc.asDiagonal() * u;
-    if (lu.rank() < N) {
-        // free directions: the least change of x along the kernel
-        const DenseMatrix K = dc.asDiagonal() * lu.kernel();
-        Vector y;
-        // a capacitor an ON switch or diode shorts (a C_oss) is a mode the
-        // exact engine discharges at t; held here, its loop's d/dt is that
-        // discharge (the LLC's 2e5 A through its source): least change
-        bool shorted = false;
-        {
-            Size sw = 0;
-            for (Index b = 0; b < graph.num_branches() && !shorted; ++b) {
-                const auto& br = graph.branch(b);
-                if (br.kind != topology::BranchKind::Switch) continue;
-                if (!mask.get(sw++)) continue;
-                for (const Index c : caps) {
-                    const auto& bc = graph.branch(c);
-                    if ((bc.from == br.from && bc.to == br.to) ||
-                        (bc.from == br.to && bc.to == br.from)) {
-                        shorted = true;
-                        break;
+        if (!J.allFinite() || !rhs.allFinite()) return x0;
+        if (newton) {
+            // the static Newton laws: solved with the differential states
+            // held (damped Newton, least-norm steps, an iteration budget
+            // over every mode tried); J and rhs become the converged
+            // linearisation, whose solve below is that point. No
+            // convergence: the given row stands (`nl_failed`).
+            const auto fail = [&] { if (nl_failed != nullptr) *nl_failed = true; return x0; };
+            try {
+                sparse::Matrix Jnl(n, n);
+                Vector fnl = Vector::Zero(n);
+                Vector z = Vector::Zero(N);
+                z.head(n) = x0;
+                Vector w(N);   // row scale of the linear part (1 on a row only a law stamps)
+                for (Index i = 0; i < N; ++i) {
+                    const Real r = J.row(i).lpNorm<Eigen::Infinity>();
+                    w[i] = r > Real{0} ? Real{1} / r : Real{1};
+                }
+                const auto residual = [&](const Vector& zz, Vector& F) {
+                    (void)(*nl)(zz.head(n), Jnl, fnl, graph, pool);
+                    F = J * zz - rhs;
+                    F.head(n) += fnl;
+                    return F.allFinite() ? (w.asDiagonal() * F).lpNorm<Eigen::Infinity>()
+                                         : std::numeric_limits<Real>::infinity();
+                };
+                Vector F(N), Ft(N);
+                Real res = residual(z, F);
+                bool projected = false;
+                for (bool converged = false; !converged;) {
+                    if (newton_iters++ >= kMaxNewton || !std::isfinite(res)) return fail();
+                    DenseMatrix Jt = J;
+                    Jt.topLeftCorner(n, n) += DenseMatrix(Jnl);
+                    if (!Jt.allFinite()) return fail();
+                    const DenseMatrix Jw = w.asDiagonal() * Jt;
+                    const Vector dz = Jw.completeOrthogonalDecomposition().solve(-(w.asDiagonal() * F));
+                    if (!dz.allFinite()) return fail();
+                    Real alpha = Real{1};
+                    Vector zt = z + dz;
+                    Real rt = residual(zt, Ft);
+                    for (int h = 0; h < 30 && !(rt < res || rt <= Real{1e-14}); ++h) {
+                        alpha *= Real{0.5};
+                        zt = z + alpha * dz;
+                        rt = residual(zt, Ft);
+                    }
+                    if (!std::isfinite(rt)) return fail();
+                    if (!(rt < res) && res > Real{1e-8} && !projected) {
+                        // no descent off a residual no law explains: the held
+                        // capacitor voltages contradict the sources (a source
+                        // onto an uncharged capacitor). They take the charge
+                        // share, as the linear solve below does, and Newton
+                        // restarts from the given row.
+                        projected = true;
+                        const auto y = charge_projected_nodes(graph, pool, caps, rhs.tail(nc), x0, t,
+                                                              false, &mode);
+                        if (!y) return x0;   // the share refused: not a Newton failure
+                        for (Index k = 0; k < nc; ++k) {
+                            const auto& br = graph.branch(caps[static_cast<Size>(k)]);
+                            rhs[n + k] = (br.from >= 0 ? (*y)[br.from] : Real{0}) -
+                                         (br.to >= 0 ? (*y)[br.to] : Real{0});
+                        }
+                        z.head(n) = x0;
+                        z.tail(nc).setZero();
+                        res = residual(z, F);
+                        continue;
+                    }
+                    const Real step = (alpha * dz).cwiseAbs().cwiseQuotient(
+                        z.cwiseAbs().cwiseMax(Real{1})).maxCoeff();
+                    z = zt;
+                    F = Ft;
+                    res = rt;
+                    converged = res <= Real{1e-12} || (step <= Real{1e-12} && res <= Real{1e-8});
+                }
+                // the converged point's linearisation: J·z + Jnl·(x − x*) + f(x*) = rhs
+                (void)(*nl)(z.head(n), Jnl, fnl, graph, pool);
+                const DenseMatrix Jd(Jnl);
+                J.topLeftCorner(n, n) += Jd;
+                rhs.head(n) += Jd * z.head(n) - fnl;
+                if (!J.allFinite() || !rhs.allFinite()) return fail();
+            } catch (const std::exception&) {
+                return fail();
+            }
+        }
+
+        // the correction d from z0 = [x0; 0], on the equilibrated system
+        // (a node reached only through a g_off of 1e-12 S would otherwise
+        // read as a zero pivot next to a 1e3 S on-switch)
+        Vector z0 = Vector::Zero(N);
+        z0.head(n) = x0;
+        Vector dr(N), dc(N);
+        for (Index i = 0; i < N; ++i) {
+            const Real m = J.row(i).lpNorm<Eigen::Infinity>();
+            dr[i] = m > Real{0} ? Real{1} / m : Real{1};
+        }
+        const DenseMatrix Jr = dr.asDiagonal() * J;
+        for (Index j = 0; j < N; ++j) {
+            const Real m = Jr.col(j).lpNorm<Eigen::Infinity>();
+            dc[j] = m > Real{0} ? Real{1} / m : Real{1};
+        }
+        const DenseMatrix Js2 = Jr * dc.asDiagonal();
+        const Eigen::FullPivLU<DenseMatrix> lu(Js2);
+        Vector u;
+        const auto solve = [&](const Vector& rh) {
+            const Vector rr = dr.asDiagonal() * (rh - J * z0);
+            u = lu.solve(rr);
+            const Real r_scale = std::max({(dr.asDiagonal() * rh).lpNorm<Eigen::Infinity>(),
+                                           (Jr * z0).lpNorm<Eigen::Infinity>(), Real{1e-300}});
+            return u.allFinite() &&
+                   (Js2 * u - rr).lpNorm<Eigen::Infinity>() <= Real{1e-9} * r_scale;
+        };
+        if (!solve(rhs)) {
+            // the capacitors' voltages do not add up to the sources at t (a
+            // waveform or DC source onto declared capacitors, the zero start):
+            // they take the charge the source's jump pushes through them, as the
+            // first step shares it and the exact engine projects its start
+            const auto y = charge_projected_nodes(graph, pool, caps, rhs.tail(nc), x0, t, false, &mode);
+            if (!y) return x0;
+            auto vy = [&](Index nd) { return nd >= 0 ? (*y)[nd] : Real{0}; };
+            for (Index k = 0; k < nc; ++k) {
+                const auto& br = graph.branch(caps[static_cast<Size>(k)]);
+                rhs[n + k] = vy(br.from) - vy(br.to);
+            }
+            if (!solve(rhs)) return x0;   // contradictions no charge resolves: the given row stands
+        }
+        Vector d = dc.asDiagonal() * u;
+        if (lu.rank() < N) {
+            // free directions: the least change of x along the kernel
+            const DenseMatrix K = dc.asDiagonal() * lu.kernel();
+            Vector y;
+            // a capacitor an ON switch or diode shorts (a C_oss) is a mode the
+            // exact engine discharges at t; held here, its loop's d/dt is that
+            // discharge (the LLC's 2e5 A through its source): least change
+            bool shorted = false;
+            {
+                Size sw = 0;
+                for (Index b = 0; b < graph.num_branches() && !shorted; ++b) {
+                    const auto& br = graph.branch(b);
+                    if (br.kind != topology::BranchKind::Switch) continue;
+                    if (!mode.get(sw++)) continue;
+                    for (const Index c : caps) {
+                        const auto& bc = graph.branch(c);
+                        if ((bc.from == br.from && bc.to == br.to) ||
+                            (bc.from == br.to && bc.to == br.from)) {
+                            shorted = true;
+                            break;
+                        }
                     }
                 }
             }
+            if (nc == 0 || shorted ||
+                K.bottomRows(nc).lpNorm<Eigen::Infinity>() <= Real{1e-12} * K.lpNorm<Eigen::Infinity>()) {
+                y = K.topRows(n).completeOrthogonalDecomposition().solve(-d.head(n));
+            } else {
+                // a current circulating in a loop of capacitors and voltage
+                // sources: its value is the loop's d/dt KVL, Σ ±i_k/C_k = 0,
+                // the stationarity of the least Σ i_k²·(Cmax/C_k) (the exact
+                // engine's source current); the sources' currents follow it.
+                // shortcut: a waveform source's slope at t is taken as 0.
+                Real cmax = Real{0};
+                for (const Index b : caps) cmax = std::max(cmax, pool.capacitor_params(b).C);
+                Vector w = Vector::Ones(N);
+                for (Index b = 0; b < graph.num_branches(); ++b) {
+                    if (!pool.is_registered(b)) continue;
+                    switch (pool.kind_of(b)) {
+                    case SK::VoltageSource: case SK::PWMVoltageSource: case SK::SineVoltageSource:
+                    case SK::PulseVoltageSource:
+                        w[pool.branch_var_id_for_source(b, graph)] = Real{1e-6};
+                        break;
+                    default: break;
+                    }
+                }
+                for (Index k = 0; k < nc; ++k) {
+                    w[n + k] = std::sqrt(cmax / pool.capacitor_params(caps[static_cast<Size>(k)]).C);
+                }
+                y = (w.asDiagonal() * K).completeOrthogonalDecomposition().solve(-(w.asDiagonal() * d));
+            }
+            d += K * y;
+            if (!d.allFinite()) return x0;
         }
-        if (nc == 0 || shorted ||
-            K.bottomRows(nc).lpNorm<Eigen::Infinity>() <= Real{1e-12} * K.lpNorm<Eigen::Infinity>()) {
-            y = K.topRows(n).completeOrthogonalDecomposition().solve(-d.head(n));
-        } else {
-            // a current circulating in a loop of capacitors and voltage
-            // sources: its value is the loop's d/dt KVL, Σ ±i_k/C_k = 0,
-            // the stationarity of the least Σ i_k²·(Cmax/C_k) (the exact
-            // engine's source current); the sources' currents follow it.
-            // shortcut: a waveform source's slope at t is taken as 0.
-            Real cmax = Real{0};
-            for (const Index b : caps) cmax = std::max(cmax, pool.capacitor_params(b).C);
-            Vector w = Vector::Ones(N);
+        Vector x = x0;
+        const Index nn = graph.num_nodes();
+        Real sv = Real{0}, si = Real{0};
+        for (Index i = 0; i < n; ++i) {
+            const Real s = std::max(std::abs(x0[i]), std::abs(x0[i] + d[i]));
+            (i < nn ? sv : si) = std::max(i < nn ? sv : si, s);
+        }
+        // the mode must hold on the solved row. A diode recorded OFF and
+        // forward-biased (the rectifier of a start whose output inductor
+        // carries current: its node then solves to -1e10 V through g_off), or
+        // recorded ON and reverse-biased, is re-decided and the row solved
+        // again, as the exact engine decides its start mode; the run's own
+        // first step still decides from the given vector. No mode that holds
+        // within kMaxModes solves: the given row stands.
+        bool held = true;
+        {
+            const Real band = Real{1e-6} * std::max(sv, Real{1});
+            auto v_at = [&](Index node) { return node >= 0 ? x0[node] + d[node] : Real{0}; };
+            topology::SwitchStateMask next = mode;
+            Size sw = 0;
             for (Index b = 0; b < graph.num_branches(); ++b) {
-                if (!pool.is_registered(b)) continue;
-                switch (pool.kind_of(b)) {
-                case SK::VoltageSource: case SK::PWMVoltageSource: case SK::SineVoltageSource:
-                case SK::PulseVoltageSource:
-                    w[pool.branch_var_id_for_source(b, graph)] = Real{1e-6};
-                    break;
-                default: break;
+                const auto& br = graph.branch(b);
+                if (br.kind != topology::BranchKind::Switch) continue;
+                const Size k = sw++;
+                if (!pool.is_registered(b) || pool.kind_of(b) != SK::Diode) continue;
+                const auto& p = pool.diode_params(b);
+                if (p.gate != models::SwitchedDiode::Gate::None) continue;   // a gate decides it
+                const Real v = v_at(br.from) - v_at(br.to);
+                if (mode.get(k) ? v < p.V_f - band
+                             : v > models::SwitchedDiode::turn_on_voltage(p) + band) {
+                    next.set(k, !mode.get(k));
+                    held = false;
                 }
             }
-            for (Index k = 0; k < nc; ++k) {
-                w[n + k] = std::sqrt(cmax / pool.capacitor_params(caps[static_cast<Size>(k)]).C);
-            }
-            y = (w.asDiagonal() * K).completeOrthogonalDecomposition().solve(-(w.asDiagonal() * d));
-        }
-        d += K * y;
-        if (!d.allFinite()) return x0;
-    }
-    Vector x = x0;
-    const Index nn = graph.num_nodes();
-    Real sv = Real{0}, si = Real{0};
-    for (Index i = 0; i < n; ++i) {
-        const Real s = std::max(std::abs(x0[i]), std::abs(x0[i] + d[i]));
-        (i < nn ? sv : si) = std::max(i < nn ? sv : si, s);
-    }
-    // the recorded mode must hold on the solved row: a diode recorded OFF
-    // forward-biased (the rectifier of a start whose output inductor
-    // carries current: its node then solves to -1e10 V through g_off), or
-    // recorded ON reverse-biased, leaves the given row (the mode is the
-    // first step's decision, not this row's)
-    {
-        const Real band = Real{1e-6} * std::max(sv, Real{1});
-        auto v_at = [&](Index node) { return node >= 0 ? x0[node] + d[node] : Real{0}; };
-        Size sw = 0;
-        for (Index b = 0; b < graph.num_branches(); ++b) {
-            const auto& br = graph.branch(b);
-            if (br.kind != topology::BranchKind::Switch) continue;
-            const Size k = sw++;
-            if (!pool.is_registered(b) || pool.kind_of(b) != SK::Diode) continue;
-            const auto& p = pool.diode_params(b);
-            if (p.gate != models::SwitchedDiode::Gate::None) continue;   // a gate decides it
-            const Real v = v_at(br.from) - v_at(br.to);
-            if (mask.get(k) ? v < p.V_f - band
-                            : v > models::SwitchedDiode::turn_on_voltage(p) + band) {
-                return x0;
+            if (!held) {
+                // no `row_mask`: the recorded mode or nothing
+                if (row_mask == nullptr || pass + 1 >= kMaxModes) return x0;
+                mode = next;
             }
         }
+        if (!held) continue;
+        for (Index i = 0; i < n; ++i) {
+            if (std::abs(d[i]) > kSnap * (i < nn ? sv : si)) x[i] = x0[i] + d[i];
+        }
+        if (row_mask != nullptr) *row_mask = mode;
+        if (cap_i != nullptr) {
+            cap_i->setConstant(graph.num_branches(), std::numeric_limits<Real>::quiet_NaN());
+            for (Index k = 0; k < nc; ++k) (*cap_i)[caps[static_cast<Size>(k)]] = d[n + k];
+        }
+        return x;
     }
-    for (Index i = 0; i < n; ++i) {
-        if (std::abs(d[i]) > kSnap * (i < nn ? sv : si)) x[i] = x0[i] + d[i];
-    }
-    return x;
 }
 
 }  // namespace pulsim::pwl

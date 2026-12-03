@@ -2114,13 +2114,13 @@ public:
                     const auto& br = graph_.branch(caps[k]);
                     target[static_cast<Index>(k)] = at(caponly, br.from) - at(caponly, br.to);
                 }
-                pulsim::Vector xn = pulsim::Vector::Zero(static_cast<int>(n_nodes));
+                pulsim::Vector xn = x0;   // the inductor ICs too (a CCVS reads one)
                 for (const auto& [node, v] : known) {
                     if (node >= 0 && node < n_nodes) xn(node) = v;
                 }
                 if (const auto y = pwl::charge_projected_nodes(graph_, pool_, caps, target, xn,
                                                                Real{0}, true)) {
-                    const Real s = std::max(xn.lpNorm<Eigen::Infinity>(), Real{1});
+                    const Real s = std::max(xn.head(n_nodes).lpNorm<Eigen::Infinity>(), Real{1});
                     for (Index nd = 0; nd < n_nodes; ++nd) {
                         if (std::abs((*y)[nd] - xn[nd]) > Real{1e-9} * s) known[nd] = (*y)[nd];
                     }

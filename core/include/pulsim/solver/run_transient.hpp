@@ -2243,13 +2243,33 @@ inline SimulationResult run_transient(
         // integration's start. A resume / DC point is its own solve.
         Vector row0;      // empty: row 0 is x (read by the hooks' first sample)
         Vector start_x;   // the start vector when row 0 is solved (the right limit's test)
+        // the mode row 0 is solved under when it re-decides a diode of the
+        // recorded one (the recorded bits follow it; the run starts as before)
+        topology::SwitchStateMask row0_mask = stamped_mask;
+        bool row0_redecided = false;
+        Vector row0_cap_b;               // per branch: a capacitor's current at the solved row
+        std::vector<Real> row0_cap;      // the same per history entry (StepRunView::row0_cap)
+        topology::SwitchStateMask given_mask;   // the start vector's mode, when re-decided
         if (resume_snap == nullptr && !start_from_dc_op) {
             [&]() PULSIM_STEP_DRIVER {
                 row0 = pwl::consistent_start_row(graph, pool, stamped_mask, opts.t_start,
-                                                 x, static_cast<bool>(b_extra_fn));
+                                                 x, static_cast<bool>(b_extra_fn), &row0_mask,
+                                                 nl_refresh ? nullptr : &nl_static,   // a caller's override: not called an extra time
+                                                 &result.start_row_newton_failed, &row0_cap_b);
                 start_x = x;
                 result.states.pop_back();
                 result.states.push_back(row0);
+                row0_redecided = !(row0_mask == stamped_mask);
+                if (hooks && row0_cap_b.size() > 0) {   // read by the hooks' readers only
+                    for (const auto& e : history.entries()) {
+                        const Real ic = row0_cap_b[e.branch_id];
+                        row0_cap.push_back(std::isnan(ic) ? e.i_prev : ic);
+                    }
+                }
+                if (row0_redecided) {
+                    given_mask = stamped_mask;
+                    result.restamp_last_switch_state(row0_mask);
+                }
             }();
         }
 
@@ -2265,13 +2285,17 @@ inline SimulationResult run_transient(
             } else {
                 // the solved row: its switch reads v = 0 where the start
                 // vector put the source across an ON switch (4e5 A at 1 mΩ)
-                lt->begin(row0.size() > 0 ? row0 : x, stamped_mask);
+                // (a row solved under a re-decided diode mode starts it in that
+                // mode, as the stored row 0 and its recorded bits read)
+                lt->begin(row0.size() > 0 ? row0 : x, row0_redecided ? row0_mask : stamped_mask);
             }
         }
 
         if (hooks) {
             hooks->start(x, stamped_mask, {&history, &hs, nullptr, nullptr, nullptr, nullptr, nullptr, false,
-                                           row0.size() > 0 ? &row0 : nullptr});
+                                           row0.size() > 0 ? &row0 : nullptr,
+                                           row0_redecided ? &row0_mask : nullptr,
+                                           row0_cap.empty() ? nullptr : row0_cap.data()});
         }
         if (sens.on()) {
             sens.refuse_setup(lt != nullptr, static_cast<bool>(nl_refresh),
@@ -8143,8 +8167,12 @@ inline SimulationResult run_transient(
                 result.quadrature_held.push_back(h ? 1 : 0);
             };
             // no quadrature start: the line starts at x_prev, the stored sample
+            // (row 0's recorded bits are its re-decided mode; x_prev is the
+            // start vector, in the given one)
             put_q(result.times[before], lines.start ? lines.x_start : x_prev,
-                  lines.start ? &lines.m_start : nullptr, false);
+                  lines.start ? &lines.m_start
+                              : before == 0 && row0_redecided ? &given_mask : nullptr,
+                  false);
             for (Size j = 0; j < lines.n; ++j) {
                 const bool r = lines.right_ok[j];
                 put_q(lines.t[j], r ? lines.right[j] : lines.left[j],

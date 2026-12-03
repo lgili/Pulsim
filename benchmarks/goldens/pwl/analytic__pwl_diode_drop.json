@@ -1,7 +1,7 @@
 {
  "n_steps": 101,
  "n_commutations": 1,
- "switch_digest": "sha256:ac34260592dfb97940e049ab50d3fd1a09bcc3dcb4d0e319a95a3d3e353c8c65",
+ "switch_digest": "sha256:f709450f0f3fda04bb4061235e6491b51cc4c5582fa106f41b3aa4fcdfb7fc36",
  "checkpoints": [
   {
    "t": 1.2e-05,

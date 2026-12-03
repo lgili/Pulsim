@@ -980,8 +980,13 @@ def test_fq_device_matches_the_default_composite_on_a_resistive_switching_cell(e
     assert va[k_on] == pytest.approx(v_on, rel=REF_ON_REL)
     if engine == "pwl":
         assert np.array_equal(ta, tc)
+        # row 0: the composite's laws are static Newton ones, so its start row
+        # is solved (C_ds holds d at 0 V: 10 A through Rl); the fq_device form
+        # (an external law) keeps the given vector (0 A). Before 2026-12-03 both
+        # kept it. A miss of the solve reads 0 A.
+        assert ic[0] == pytest.approx(V / R, rel=1e-6) and ia[0] == 0.0
         err_v = np.max(np.abs(va - vc)) / V
-        err_i = np.max(np.abs(ia - ic)) / (V / R)
+        err_i = np.max(np.abs(ia[1:] - ic[1:])) / (V / R)
         assert max(err_v, err_i) <= REF_PWL_REL
     else:
         Ea, Ec = np.trapezoid(va * ia, ta), np.trapezoid(vc * ic, tc)

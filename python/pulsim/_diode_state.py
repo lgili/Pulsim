@@ -325,7 +325,29 @@ def _event_sample_mask(result, times: np.ndarray) -> np.ndarray:
     return out
 
 
-def _exempt_edge_layer(result, times, v, closed, V_f, V_on, exempt, nodes) -> None:
+def _gate_edge_limits(result, times):
+    """trbdf2's gate-edge right limits ``(index, states)``, or None: the
+    stored right limits minus those at a diode event (which show the event
+    in the trace only, ``_views.step_start_limits``). Read once per run."""
+    if (getattr(result, "gate_edge_right_limits", -1) == 0
+            or getattr(result, "engine_used", None) != "trbdf2"):
+        return None
+    rl = getattr(result, "right_limit_index", None)
+    rs = getattr(result, "right_limit_states", None)
+    if rl is None or rs is None or times.size < 2:
+        return None
+    rl = np.asarray(rl, dtype=np.int64)
+    rs = np.asarray(rs, dtype=float)
+    if rl.size == 0 or rs.size % rl.size:
+        return None
+    rs = rs.reshape(rl.size, -1)
+    use = _views.step_start_limits(result, rl)
+    if use is not None:
+        rl, rs = rl[use], rs[use]
+    return (rl, rs) if rl.size else None
+
+
+def _exempt_edge_layer(edge, times, v, closed, V_f, V_on, exempt, nodes) -> None:
     """trbdf2's gate-edge layer: a diode the edge's settle flipped
     (decided on the post-edge probe) whose own rule still forbids the new
     bit at the edge, for attoseconds (case A: Dl OFF at v_D = 0.71 V >
@@ -334,18 +356,10 @@ def _exempt_edge_layer(result, times, v, closed, V_f, V_on, exempt, nodes) -> No
     with the flipped bit, a violation that only shrinks from the one at
     the edge's right limit, and within 1e-9 of the run's span of the edge
     are that layer, not a missed commutation; the first sample that breaks the run ends it.
-    Marks them in ``exempt``."""
-    if getattr(result, "engine_used", None) != "trbdf2":
+    Marks them in ``exempt``. ``edge``: ``_gate_edge_limits``."""
+    if edge is None:
         return
-    rl = getattr(result, "right_limit_index", None)
-    rs = getattr(result, "right_limit_states", None)
-    if rl is None or rs is None or times.size < 2:
-        return
-    rl = np.asarray(rl, dtype=np.int64)
-    rs = np.asarray(rs, dtype=float)
-    if rl.size == 0 or rs.size % rl.size:
-        return
-    rs = rs.reshape(rl.size, -1)
+    rl, rs = edge
     v_rl = _views.node_voltage_trace(rs, nodes[0]) - _views.node_voltage_trace(rs, nodes[1])
     n = times.size
     span_dt = 1e-9 * float(times[-1] - times[0])
@@ -437,6 +451,7 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
     except TypeError:   # a duck-typed result without weakref support
         ref = lambda: result  # noqa: E731
 
+    edge = _gate_edge_limits(result, times)
     out: Dict[int, DiodeStateTrace] = {}
     for d in diodes:
         bid = int(d["branch_id"])
@@ -519,7 +534,7 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
                 exempt |= _on_landings_in_envelope(
                     tr, need, rest, states, times,
                     bool(prm.get("branch_form")) and math.isfinite(g_on))
-            _exempt_edge_layer(result, times, v, closed, V_f, V_on, exempt,
+            _exempt_edge_layer(edge, times, v, closed, V_f, V_on, exempt,
                                (int(f), int(to)))
             # A gated device (IGBT, GTO, thyristor) blocks forward
             # voltage while its gate is off: OFF under forward bias is

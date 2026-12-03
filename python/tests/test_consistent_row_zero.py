@@ -352,3 +352,173 @@ def test_a_loss_port_behind_a_waveform_bus_source_reads_no_start_heat():
         assert abs(float(r.v("vin")[0]) - 400.0) <= 1e-6 * 400.0
         assert abs(float(r.v("sw")[0]) - (400.0 - 10.0 / 1e3)) <= 1e-6 * 400.0   # Q1 drops i_L/g_on
         assert r.device_energy("Q1")["E_cond_electrical"] <= 1e-4
+
+
+# --- The start's charge share with another device in the circuit ------------
+# The bus divider above (400 V onto C_top undeclared + C_bot at 100 V) with a
+# device that carries no charge from that loop: a VCVS / CCCS / CCVS / ideal
+# transformer, a branch-form switch, or a static Newton law (Shockley diode,
+# level-1 MOSFET) on its own nodes. Before, any of them anywhere left the start
+# vector without the share: a = 100 V on every row (exact engine: 250 V). The
+# exact engine refuses the Newton devices; its reading is the same circuit's
+# without them (they carry no charge in zero time). Bound rel 1e-6 of 400 V.
+
+def _elsewhere(kind):
+    b = _bus_divider("dc")
+    if kind == "vcvs":
+        b.add_vcvs("E1", "a", "gnd", "e", "gnd", 0.5)
+        b.add_resistor("Re", "e", "gnd", 1e3)
+    elif kind == "transformer":
+        b.add_voltage_source("V2", "p1", "gnd", 10.0)
+        b.add_resistor("Rp", "p1", "p2", 1.0)
+        b.add_ideal_transformer("T1", "p2", "gnd", "s1", "gnd", 2.0)
+        b.add_resistor("Rs", "s1", "gnd", 10.0)
+    elif kind == "cccs":
+        b.add_voltage_source("V2", "p1", "gnd", 10.0)
+        b.add_resistor("Rp", "p1", "gnd", 5.0)
+        b.add_cccs("F1", "V2", "f", "gnd", 2.0)
+        b.add_resistor("Rf", "f", "gnd", 10.0)
+    elif kind == "ccvs":
+        b.add_inductor("L2", "q", "gnd", 1e-3, i0=2.0)
+        b.add_resistor("Rq", "q", "gnd", 1.0)
+        b.add_ccvs("H1", "L2", "h", "gnd", 3.0)
+        b.add_resistor("Rh", "h", "gnd", 10.0)
+    elif kind == "branch_switch":
+        b.add_switch("S1", "vin", "sw", form="branch", R_on=0.0)
+        b.add_resistor("Rsw", "sw", "gnd", 1e3)
+    elif kind == "shockley":
+        b.add_shockley_diode("D1", "vin", "dk")
+        b.add_resistor("Rd", "dk", "gnd", 1e3)
+    else:   # a level-1 MOSFET
+        b.add_voltage_source("Vg", "g", "gnd", 10.0)
+        b.add_mosfet_level1("M1", "vin", "ms", "g", 1e-3, 2.0)
+        b.add_resistor("Rm", "ms", "gnd", 1e3)
+    return b
+
+
+@pytest.mark.parametrize("engine", ("pwl", "trbdf2", "dsed"))
+@pytest.mark.parametrize("kind", ("vcvs", "transformer", "cccs", "ccvs", "branch_switch",
+                                  "shockley", "mosfet"))
+def test_a_device_off_the_capacitor_loop_keeps_the_charge_share(kind, engine):
+    if engine == "dsed" and kind in ("shockley", "mosfet"):
+        pytest.skip("the exact engine refuses a Newton device (its reading: the case above)")
+    if engine == "trbdf2" and kind == "branch_switch":
+        pytest.skip("trbdf2 needs a schedule for the switch")
+    b = _elsewhere(kind)
+    assert abs(float(np.asarray(b.initial_state())[b.node_id_of("a")]) - 250.0) <= 1e-6 * 400.0
+    a = np.asarray(_bus_run(b, engine).v("a"))
+    assert abs(a[0] - 250.0) <= 1e-6 * 400.0 and abs(a[1] - 250.0) <= 1e-6 * 400.0
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_vcvs_charging_a_capacitor_shares_the_charge_its_output_carries(engine):
+    # E1 (gain 0.5 from a) drives C_e (100 pF, undeclared): the VCVS draws no
+    # current from a, so the charge it puts on C_e comes from its own output.
+    # The first step from a sine source at its 400 V peak (left out of the
+    # start vector) shares it so: a = 250 V, e = 125 V at row 1; row 0 now reads
+    # the same with the DC source. (The exact engine reads 235.29 V / 117.65 V:
+    # its start is the least C-weighted change over every capacitor, which
+    # couples C_e to a through the gain.) A miss is 150 V (a = 100 V).
+    def circuit(src):
+        b = _bus_divider(src)
+        b.add_vcvs("E1", "a", "gnd", "e", "gnd", 0.5)
+        b.add_capacitor("Ce", "e", "gnd", 100e-12)
+        return b
+    ref = _bus_run(circuit("sine"), engine)
+    r = _bus_run(circuit("dc"), engine)
+    for res, k in ((ref, 1), (r, 0), (r, 1)):
+        assert abs(float(res.v("a")[k]) - 250.0) <= 1e-6 * 400.0
+        assert abs(float(res.v("e")[k]) - 125.0) <= 1e-6 * 400.0
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_nonlinear_capacitance_the_share_would_charge_keeps_the_old_start(engine):
+    # a nonlinear capacitor on a: the share would move its voltage, a charge
+    # this projection does not model, so the start stays as before (100 V)
+    b = _bus_divider("dc")
+    b.add_nonlinear_capacitor("CN", "a", "gnd", 1e-9, 10.0)
+    a = np.asarray(_bus_run(b, engine).v("a"))
+    assert abs(a[0] - 100.0) <= 1e-6 * 400.0 and abs(a[1] - 100.0) <= 1e-6 * 400.0
+
+
+# --- A diode the start records OFF but the solved row forward-biases ---------
+# 10 V through D (g_on 100 S, V_th 0.7 V) into 10 ohm, zero start: the start
+# records D OFF (decided on the given vector, v = 0), the row solved under it
+# puts 10 V across D. Row 0 re-decides D ON and is solved under that mode, as
+# the exact engine's row 0; the recorded bit of row 0 follows (the run's first
+# step still decides from the given vector). Before: row 0 kept the given
+# vector (o = 0 V). A miss is the whole 9.2 V.
+
+def _rectifier():
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "a", "gnd", 10.0)
+    b.add_diode("D", "a", "o", g_on=100.0, g_off=1e-9, V_th=0.7)
+    b.add_resistor("R", "o", "gnd", 10.0)
+    return b
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_row_zero_redecides_a_diode_its_solved_row_forward_biases(engine):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ref = p.simulate(_rectifier(), t_end=3e-6, dt=1e-6, engine="dsed")
+        r = p.simulate(_rectifier(), t_end=3e-6, dt=1e-6, engine=engine)
+    o_ref = float(ref.v("o")[0])
+    assert o_ref > 9.0
+    assert abs(float(r.v("o")[0]) - o_ref) <= 1e-6 * 10.0
+    assert bool(np.asarray(r.switch_states)[0][0]) and bool(np.asarray(ref.switch_states)[0][0])
+
+
+# --- Static Newton laws: row 0 by a Newton solve, the states held ------------
+# The oracle is the integration's own consistent point: row 1 of a 1e-12 s
+# step from the same start (the states move by O(dt): 1e-9 of the scale
+# here). Before: row 0 kept the given vector (a miss of the whole scale).
+
+def _newton_circuit(kind):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "vin", "gnd", 12.0)
+    if kind == "shockley":
+        b.add_resistor("R", "vin", "d", 100.0)
+        b.add_shockley_diode("D1", "d", "gnd")
+    else:
+        b.add_voltage_source("Vg", "g", "gnd", 5.0)
+        b.add_resistor("Rd", "vin", "d", 100.0)
+        b.add_mosfet_level1("M1", "d", "gnd", "g", 1e-2, 2.0)
+    b.add_inductor("L", "d", "o", 1e-3, i0=0.01)
+    b.add_capacitor("C", "o", "gnd", 1e-6, c0=1.0)
+    b.add_resistor("Ro", "o", "gnd", 50.0)
+    return b
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("kind", ("shockley", "mosfet"))
+def test_row_zero_of_a_newton_circuit_is_its_consistent_point(kind, engine):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        oracle = p.simulate(_newton_circuit(kind), t_end=2e-12, dt=1e-12, engine="pwl")
+        r = p.simulate(_newton_circuit(kind), t_end=1e-6, dt=1e-7, engine=engine)
+    o1, x0 = np.asarray(oracle.states)[1], np.asarray(r.states)[0]
+    assert not r.start_row_newton_failed
+    assert np.abs(x0 - o1).max() <= 1e-6 * 12.0
+    assert abs(float(r.v("vin")[0]) - 12.0) <= 1e-6 * 12.0
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("kind", ("shockley", "mosfet"))
+def test_a_newton_circuit_with_a_source_onto_an_uncharged_capacitor(kind, engine):
+    """The held capacitor contradicts the source: Newton finds no descent,
+    the capacitor takes the charge share and Newton restarts (before, 300
+    iterations and the given row, flagged as a Newton failure)."""
+    def build():
+        b = _newton_circuit(kind)
+        b.add_capacitor("Cin", "vin", "gnd", 1e-6, c0=0.0)
+        return b
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        oracle = p.simulate(build(), t_end=2e-12, dt=1e-12, engine="pwl")
+        r = p.simulate(build(), t_end=1e-6, dt=1e-7, engine=engine)
+    assert not r.start_row_newton_failed
+    assert abs(float(r.v("vin")[0]) - 12.0) <= 1e-6 * 12.0
+    # the oracle's source current is its 1e-12 s charging impulse: nodes only
+    for nd in ("vin", "d", "o"):
+        assert abs(float(r.v(nd)[0]) - float(oracle.v(nd)[1])) <= 1e-6 * 12.0, nd

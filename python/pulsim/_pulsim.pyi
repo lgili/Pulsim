@@ -343,6 +343,11 @@ class SimulationResult:
         Complete state at the end of the run. Pass it to simulate(resume_from=...) to continue EXACTLY where this left off.
         """
     @property
+    def gate_edge_right_limits(self) -> int:
+        """
+        trbdf2: how many of the right limits a gate edge stored (the others are diode landings'). -1: not known (another engine, or right_limit_index was set from Python).
+        """
+    @property
     def gate_states(self) -> typing.Any:
         """
         Per-sample record of the COMMANDED gate bit each gated PWL device (IGBT, GTO, thyristor, TRIAC) was decided under, in the layout of switch_states (column j = builder.switch_index_of(name); False for every other column). switch_states holds the stamped conduction state. None in a circuit without a gated device.
@@ -472,6 +477,11 @@ class SimulationResult:
     def sensitivity_trace(self) -> typing.Any:
         """
         Forward parameter sensitivities of a pwl / trbdf2 run (add-parameter-sensitivities group 5): a dict with 'params', 'times' (the start and every accepted step), 'states' (sample, param, state) and the counters 'n_sens_solves', 'n_sens_iterations' (of accepted steps), 'n_sens_discarded' (back-substitutions of rejected attempts); None without sensitivities.
+        """
+    @property
+    def start_row_newton_failed(self) -> bool:
+        """
+        pwl / trbdf2: row 0 is the start vector as given because the Newton solve of the static device laws at t_start (the differential states held) did not converge. False when it converged or was not needed.
         """
     @property
     def states(self) -> typing.Any:
