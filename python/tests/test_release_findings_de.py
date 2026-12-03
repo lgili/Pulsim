@@ -222,17 +222,54 @@ def test_coss_turn_on_energy_is_booked_once_in_the_run_balance():
     assert 3.0 < r1 / r2 < 5.0, (r1, r2)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "engine (C++): under the restart rule the turn-off step collapses the 3 ns "
-    "C_oss charge-up into its quadrature start: the source's charge C_oss takes "
-    "(48 V x Q_oss = 2.19 E_oss) lies on no stored line or in-loop line, and the "
-    "re-initialisation that moves it has no reinit record (its loss, 1.19 E_oss, "
-    "is booked nowhere): the balance over one turn-off reads -0.96 E_oss at dt = "
-    "1e-7 and -1.00 at 2.5e-8, not shrinking with dt"))
 def test_coss_turn_off_energy_closes_in_the_run_balance():
+    """One turn-off (2.8e-5, i_L = 16.4 A): the load current charges C_oss to
+    48 V in 2.164 ns (a fine trbdf2 run), losslessly: the source gives
+    48·Q_oss = 2.19 E_oss, C_oss keeps 1.00 and ∫v_sw·i_L = 1.19 goes to the
+    inductor. The edge's mode decision turned the diode on at once and the
+    probe carried the ramp as a move: the inductor never got its ∫v_sw·dt
+    (i_L 4.4e-3 A low per edge) and the source's charge sat on no line, so
+    the window read -0.96 / -0.99 / -1.00 E_oss at dt = 1e-7 / 5e-8 /
+    2.5e-8. The step is now cut where the diode clamps (2.164 ns, as the
+    truth). Measured +0.0596 / +0.0236 / +0.0146: the ON interval's
+    second-order truncation (+0.0423 at 1e-7, ratio 4) plus the edge's
+    (0.2 us around it: +0.0175 / +0.0120 at 1e-7 / 2.5e-8, tending to
+    +0.0117, the ramp piece's own: one 2.164 ns step whatever dt; 0.0023 at
+    dt = 1e-9 once dt resolves it). Bounds: that series with a 1.5x margin;
+    a booked-nowhere or twice E_oss moves it by about 1."""
     eo = _e_oss(48.0)
     r1, _ = _turn_on_balance(1e-7, 2.7e-5, 3.2e-5)   # the turn-off at 2.8e-5 only
-    assert abs(r1) < 0.1 * eo, r1 / eo
+    r2, _ = _turn_on_balance(2.5e-8, 2.7e-5, 3.2e-5)
+    assert abs(r1) < 0.09 * eo and abs(r2) < 0.022 * eo, (r1 / eo, r2 / eo)
+
+
+def test_coss_turn_off_ramp_reaches_the_inductor():
+    """The turn-off's i_L step (row after the edge minus row at it) against a
+    trbdf2 rtol 1e-9 run read at the same instants: the ramp's ∫v_sw·dt / L
+    = +4.4e-3 A missing before at every dt; measured -4.1e-5 A off now at
+    1e-7 and 2.5e-8 (the ramp piece's truncation). Bound 10x either way."""
+    b, fn = _coss_buck()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        tr = p.simulate(b, 2.82e-5, switch_fn=fn, engine="trbdf2", rtol=1e-9, atol=1e-12)
+        for dt in (1e-7, 2.5e-8):
+            r = p.simulate(b, 2.82e-5, switch_fn=fn, engine="pwl", dt=dt, **_RULE)
+            t, i_l = np.asarray(r.times), np.asarray(r.i("L"))
+            k = int(np.searchsorted(t, 2.8e-5 - 1e-12))
+            ref = np.interp(t[k:k + 2], np.asarray(tr.times), np.asarray(tr.i("L")))
+            assert abs(np.diff(i_l[k:k + 2])[0] - np.diff(ref)[0]) < 4.4e-4, dt
+
+
+def test_coss_whole_run_energy_closes_in_the_run_balance():
+    """[0, 40 us]: the first step, two turn-offs, one turn-on. Measured
+    +0.178 / +0.0623 E_oss at dt = 1e-7 / 5e-8 (+0.0333 at 2.5e-8, toward
+    the two ramp pieces' 2 x 0.0117); it was -1.85 / -1.96 (a turn-off's
+    -1 each). Bounds: 1.5x the measured; source energy 4.1e-3 J, round-off
+    1e-12 of it."""
+    eo = _e_oss(48.0)
+    r1, _ = _turn_on_balance(1e-7, 0.0, 4e-5)
+    r2, _ = _turn_on_balance(5e-8, 0.0, 4e-5)
+    assert abs(r1) < 0.27 * eo and abs(r2) < 0.094 * eo, (r1 / eo, r2 / eo)
 
 
 # ---- F-4-7: control_tick='state' and the run's last tick ---------------------

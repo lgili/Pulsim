@@ -6100,8 +6100,11 @@ inline SimulationResult run_transient(
             // rate until the diode clamps it, 0.04-12 ns into a 50 ns step): the move is
             // in no integral and no record (C·Δv of it missing from ∫i_C, put on
             // ∫i_D). Located from the start state like s1_flip, the histories at x0.
+            // The edge's mode decision flipping that diode (a nonlinear C_oss, a
+            // saturable L) is the same move: uncut, the ramp's ∫v_sw·dt never reached
+            // the inductor (−1 E_oss per turn-off in the run balance).
             const bool s1_move = split && rs_cut.arm && has_diodes && !s1_flip && impulsive &&
-                                 !ip_jump && iters_1 > 1 && edge_flips == 0 && !(rs_bits == rs_bits0);
+                                 !ip_jump && iters_1 > 1 && !(rs_bits == rs_bits0);
             if ((s1_flip || s2_flip || s1_move) && std::isnan(rs_cut.t) && (!impulsive || s1_move) &&
                 !ip_jump && !ln_pre && !sx.on) {
                 rk_x = x;
