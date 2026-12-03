@@ -182,7 +182,7 @@ class TransientMap:
         # while the multipliers were 3e-6 from the exact ones (DCM / CCM
         # buck, T/100 step ceiling). Such a band is measured instead.
         self.band_pending = engine == "trbdf2" and \
-            self.marginal > _BAND_TRBDF2
+            self.marginal > 1.5 * _BAND_TRBDF2   # not at 1e-10 by rounding
         from . import _pulsim
         controlled = _pulsim._switch_census(builder.graph, builder.pool)[2]
         if self.sf is None and len(controlled):
@@ -527,6 +527,14 @@ def solve(m, x, *, rtol, max_period_runs, n_relax):
     lam_, vec = np.linalg.eig(M)
     for i, m_ in enumerate(lam_):
         if abs(abs(m_) - 1.0) < m.marginal:
+            if getattr(m, "band_measured", None) is not None:
+                raise _conv(
+                    f"Floquet multiplier {m_:.9g} cannot be told from the "
+                    f"unit circle at rtol={m.kw['rtol']:g} on engine="
+                    f"'trbdf2': the difference Jacobian's measured band is "
+                    f"{m.marginal:.1e}. Tighten rtol (or omit it: the route "
+                    "runs at 1e-10). States of the marginal direction: "
+                    f"{m.name_states(vec[:, i], scale)}.")
             raise _conv(
                 f"the orbit is not isolated: Floquet multiplier {m_:.9g} "
                 "lies on the unit circle within the accuracy of the "

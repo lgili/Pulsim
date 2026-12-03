@@ -694,8 +694,9 @@ def _extreme(tw, yw, k, sign, commutes=None):
             or sign * (ys[1] - ys[2]) < 0:
         return y0
     h0, h1 = ts[1] - ts[0], ts[2] - ts[1]
-    if min(h0, h1) < 1e-3 * max(h0, h1) or (
-            commutes is not None and commutes(ts[0], ts[2])):
+    if (min(h0, h1) < 1e-3 * max(h0, h1) or (
+            commutes is not None and commutes(ts[0], ts[2]))) \
+            and not _smooth_slopes(tw, yw, k):
         return y0
     d1 = (ys[1] - ys[0]) / (ts[1] - ts[0])
     d2 = (ys[2] - ys[1]) / (ts[2] - ts[1])
@@ -707,6 +708,29 @@ def _extreme(tw, yw, k, sign, commutes=None):
     if not (ts[0] - ts[1] <= tv <= ts[2] - ts[1]):
         return y0
     return y0 + c1 * tv + c2 * tv * tv
+
+
+def _smooth_slopes(tw, yw, k):
+    """Near an event, is the waveform still smooth at sample ``k``? The
+    four secant slopes over samples ``k-2 .. k+2`` lie on a line in time
+    for a smooth extremum (off by O(h^2) of their spread) and form a step
+    at a corner (0.3 of their spread off the best line). A switch that
+    does not drive this waveform (an unrelated branch) leaves it smooth:
+    the vertex is kept there (sine into RC beside a switching branch:
+    7.1e-5 with the vertex, 4.3e-4 without)."""
+    if not (2 <= k <= len(yw) - 3):
+        return False
+    t, y = tw[k - 2:k + 3], yw[k - 2:k + 3]
+    h = np.diff(t)
+    if (h <= 0).any():
+        return False
+    s = np.diff(y) / h
+    m = 0.5 * (t[1:] + t[:-1])
+    spread = float(s.max() - s.min())
+    if spread == 0.0:
+        return True
+    res = s - np.polyval(np.polyfit(m - m.mean(), s, 1), m - m.mean())
+    return float(np.abs(res).max()) <= 0.1 * spread
 
 
 def _p2p(t, y, a, b, run=None):

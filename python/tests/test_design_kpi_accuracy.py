@@ -128,7 +128,7 @@ def test_the_fixed_step_pss_route_estimate():
 
 def test_a_refined_run_that_does_not_finish_is_said_not_estimated():
     # settles at 1024 periods to tol 1e-4 (1.2e-5); the refined run needs
-    # tol 1e-6, ~2048 periods: not within max_periods. A missing estimate
+    # tol 1e-6, more than 1024 periods: not within max_periods. A missing estimate
     # is said, never a number; the record keeps its KPIs
     r = Evaluator(dcm_buck, period=T, loads=("RL",), engine="dsed",
                   steady=SteadySpec(method="transient", tol=1e-4,

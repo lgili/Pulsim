@@ -22,7 +22,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `ripple_v`, `ripple_i.<L>` (and `Kpi.ripple`) on the sampled routes refined each extremum with the vertex
   of a parabola through three samples, also across a corner, where it overshoots. The sample itself is now
   read when a switch or diode changes state within those three samples, or when one spacing is under 1e-3 of
-  the other (the engine's restart step after a landed edge). Smooth extrema keep the vertex. Readings that
+  the other (the engine's restart step after a landed edge), and the four slopes around the sample show a
+  corner (a switch that does not drive the waveform leaves it smooth, and the vertex is kept). Smooth
+  extrema keep the vertex. Readings that
   move, against the exact orbit: PWM voltage source on `trbdf2`, `ripple_i.L` 1.0e-3 high → 2.3e-6; DCM
   buck `ripple_i.L` on `trbdf2` 7.6e-3 → 9.1e-6, on `pss`/`trbdf2` 1.2e-4 → 7.5e-9, on `pss`/`pwl` T/200
   1.4e-3 → 3.1e-8, on the exact engine's transient 2.1e-5 → 8.5e-11; `pin_quadrature` buck on `trbdf2`
@@ -31,7 +33,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the fixed-step transient without `discontinuity_restart`, e.g. CCM buck at T/200 7.5e-3 → 1.0e-2 and the
   `pin_quadrature` buck at T/800 3.6e-4 → 8.4e-4. There the engine's own sample at the gate edge is first
   order off, and the parabola's overshoot happened to cancel part of it. With `discontinuity_restart`, the
-  same readings go from 1.4e-3 to 3.1e-8 (DCM buck, T/200). The exact route's KPIs (kernel batch), peaks and
+  same readings go from 1.4e-3 to 3.1e-8 (DCM buck, T/200). Beside an unrelated switching branch, a sine into RC on `pwl` with
+  `discontinuity_restart` read 5.0e-5 → 8.8e-5 at one edge phase (8.9e-5 is that run's own worst phase
+  before and after). The exact route's KPIs (kernel batch), peaks and
   averages do not move, and no design id changes.
 
 ### `pulsim.design`: the transient route no longer implies an accuracy it does not have (no KPI moves)
