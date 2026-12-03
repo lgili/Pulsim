@@ -6,6 +6,45 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed (behaviour change: the start of a source onto capacitors whose voltages do not add up to it): the source's jump is shared by charge, on every engine and from row 0
+
+A voltage source whose `t_start` value the capacitors' start voltages do not add up to (an
+undeclared capacitor reads 0 V) charges them through the source at `t_start`: the exact engine
+reads an undeclared capacitor at 0 V (its minimum-norm value) and then shares the source's jump
+by charge (the C-weighted least change, `pwl/charge_projection.hpp`), and the first step of `pwl`
+/ `trbdf2` already did the same from the start vector. Three places disagreed with that:
+- `builder.initial_state()` with a DC source placed an undeclared capacitor across it "free" (at
+  whatever the source and the declared capacitors left it): 400 V onto C_top (undeclared) in
+  series with C_bot (`c0` = 300 V) read 300 V at the midpoint on every row of `pwl` / `trbdf2`,
+  350 V on the exact engine. The placement now shares the charge (350 V; 375 V with C_top three
+  times C_bot); a start the old placement already put there keeps its bits (C_bot at 400 V:
+  400 V, as before). An undeclared split link with a nonzero declaration elsewhere (an inductor
+  `i0`): mid 0 → 200 V (exact engine 200 V; the zero start's first step 200 V).
+- Row 0 of `pwl` / `trbdf2` kept the start vector as given when the declarations contradicted a
+  source (row 1 then read the shared charge): it now stores the shared charge. A sine / pulse /
+  PWM bus source at 400 V onto C_bot at 100 V: row 0 a = 100 → 250 V, vin = 100 → 400 V (rows
+  1.. unchanged, 250 V; the exact engine 250 V with the DC source of the same value: it refuses
+  a waveform source in a capacitor loop), also at `t_start` ≠ 0 (the source's `t_start` value).
+  3 V + 3 V across 10 V: row 0 a = 3 → 5 V (exact engine 5 V). The zero start (an all-zero
+  declaration, the same reading as none on the exact engine): row 0 a = 0 → 200 V.
+- A current circulating in a loop of capacitors and voltage sources was kept at its given value
+  in row 0: it is now the one the loop's d/dt KVL gives (Σ ±i/C = 0, the exact engine's), except
+  where an ON switch or diode shorts a capacitor (a C_oss the exact engine discharges at
+  `t_start`). `t_type_3level_halfbridge` source current 0 → -600 A (exact -600 A); three more
+  benchmark circuits move by 2.4e-5 .. 4.8e-5 A to the exact engine's value (1e-12).
+Rows 1.. are bit-identical on all 112 benchmark circuits the reader loads × `pwl` (default and
+release options) and `trbdf2` (335 runs, the 103 the exact engine runs among them); row 0 of the
+benchmark circuits now differs from the exact engine's on 8 of 103 (was 9; what remains is in
+`docs/known-limitations.md`). Untouched: `resume_from`, `start_from_dc_op=True`, an explicit
+`initial_state=` (its capacitor voltages are what the row shares from), a start that was
+already consistent (no extra solve), and `dsed`. Test expectations changed:
+`test_consistent_row_zero.py`'s contradicting declarations (row 0 kept as given → 5 V, the exact
+engine's) and its undeclared split link (mid 0 → 200 V, the exact engine's);
+`test_engine_conformance.py`'s F-Y-7 start record: pwl's row 0 for two capacitors closed by a 0 V
+source read the pre-pulse 8 V / 0 V, now 4 V / 4 V (the exact engine's row 0; the record still
+points at row 1, the end of the pulse step). Tutorial 11 is unchanged (T_j mean 71.182 °C, open-loop
+heat 27.050 W, as before).
+
 ### Fixed (thermal readings change on `engine='exact'`): the thermal summary integrates a product power as `P_cond_avg` does
 
 - `device_thermal_summary` on the exact engine drove the Foster network with the line through each step's end powers, while `P_cond_avg` integrates the product of the per-step lines (`v·i`, `g·v²`, the offset-slope model) exactly. Under the output rule a boost switch's 5 us on-time is one stored line (its voltage IS a line there, within the rule), and the end-power line overstated `g·v²` by 0.22 %: `(T_j_avg − 25) / R_th / P_cond_avg` read 1.00310 / 0.99727 (R_load 500 / 20 Ω, `output_rtol=1e-5`) against the fixed engine's 0.99979 / 0.99462 at T/1000. Each step now carries a mid-step point that gives it the product's exact integral (Simpson): 0.99988 / 0.99473 at 1e-5, 0.99982 / 0.99463 at 1e-6; without the rule 0.99993 → 0.99980 and 0.99471 → 0.99460. The other engines are unchanged. The output rule itself was within its promise; `docs/known-limitations.md` now says what it bounds (each stored column, states and recovered rows alike, relative to its range) and what it does not (a nonlinear function of columns).
