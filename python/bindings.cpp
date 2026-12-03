@@ -3904,6 +3904,7 @@ void init_module(py::module_& m) {
             },
             [](SimulationResult& r, py::object v) {
                 r.right_limit_index.clear();
+                r.gate_edge_right_limits = -1;   // origins no longer known
                 if (v.is_none()) {
                     r.has_event_limits = false;
                     return;
@@ -3917,6 +3918,11 @@ void init_module(py::module_& m) {
             "stored sample at an event is its left limit, the next step "
             "starts from right_limit_states[j]. pulsim.with_event_limits(res) "
             "is the trace with both. None: the result keeps no event limits.")
+        .def_readonly("gate_edge_right_limits",
+                      &SimulationResult::gate_edge_right_limits,
+            "trbdf2: how many of the right limits a gate edge stored (the "
+            "others are diode landings'). -1: not known (another engine, or "
+            "right_limit_index was set from Python).")
         .def_property("right_limit_states",
             [](const SimulationResult& r) -> py::object {
                 if (!r.has_event_limits) return py::none();

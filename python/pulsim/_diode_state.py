@@ -329,7 +329,8 @@ def _gate_edge_limits(result, times):
     """trbdf2's gate-edge right limits ``(index, states)``, or None: the
     stored right limits minus those at a diode event (which show the event
     in the trace only, ``_views.step_start_limits``). Read once per run."""
-    if getattr(result, "engine_used", None) != "trbdf2":
+    if (getattr(result, "gate_edge_right_limits", -1) == 0
+            or getattr(result, "engine_used", None) != "trbdf2"):
         return None
     rl = getattr(result, "right_limit_index", None)
     rs = getattr(result, "right_limit_states", None)

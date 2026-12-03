@@ -177,16 +177,33 @@ def test_losses_start_the_step_after_a_diode_event_from_its_row(monkeypatch):
     import v1_reader
     case = v1_reader.load(root / "circuits/diodes/diode_bridge_rectifier.yaml")
 
-    def p_avg(engine):
+    def p_avg(engine, origins_unknown=False):
         b, sf, _ = case.build()
         kw = {} if sf is None else {"switch_fn": sf}
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             r = p.simulate(b, t_end=case.t_end, engine=engine, **kw)
+        if origins_unknown:   # past the gate_edge_right_limits == 0 shortcut
+            r.right_limit_index = r.right_limit_index
+            r._diode_state_cache = None   # built inside simulate() under the shortcut
         return {e["name"]: e["P_avg"] for e in p.device_loss_summary(b, r)}["D1"]
 
     ref = p_avg("dsed")
     kept = abs(p_avg("trbdf2") - ref)
+    assert abs(p_avg("trbdf2", True) - ref) == kept   # the time filter agrees
     monkeypatch.setattr(views, "step_start_limits", lambda result, idx: None)
-    from_rl = abs(p_avg("trbdf2") - ref)
+    from_rl = abs(p_avg("trbdf2", True) - ref)
     assert kept * 1.7 < from_rl, (kept / abs(ref), from_rl / abs(ref))
+
+
+def test_right_limit_origin_count():
+    # gate_edge_right_limits: the right limits a gate edge stored; the
+    # readers skip the arrays when it is 0 (every one a diode landing's)
+    with __import__("warnings").catch_warnings():
+        __import__("warnings").simplefilter("ignore")
+        r = RUNS["rectifier"]()
+    assert r.right_limit_index is not None and len(r.right_limit_index) > 0
+    assert r.gate_edge_right_limits == 0
+    r.right_limit_index = r.right_limit_index   # set from Python: origins unknown
+    assert r.gate_edge_right_limits == -1
+    assert p.simulate(_rectifier(), t_end=1e-3, engine="pwl", dt=1e-6).gate_edge_right_limits == -1

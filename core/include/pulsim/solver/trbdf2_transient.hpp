@@ -2257,6 +2257,16 @@ inline SimulationResult run_transient_trbdf2(
         return rec;
     };
     SwitchStateMask edge_slots_m;
+    // Origin of each right limit (1: a diode landing), parallel to
+    // result.right_limit_index; result.gate_edge_right_limits counts the 0s
+    // so a reader can skip the arrays when every right limit is a diode's.
+    std::vector<std::uint8_t> rl_from_diode;
+    result.gate_edge_right_limits = 0;
+    auto pop_right_limit_origin = [&]() PULSIM_STEP_DRIVER {
+        if (rl_from_diode.empty()) return;
+        if (rl_from_diode.back() == 0) --result.gate_edge_right_limits;
+        rl_from_diode.pop_back();
+    };
     auto restart_after_gate_event = [&](bool settled, Real t_gates,
                                         Real hp, bool commit) {
         edge_layer_t1 = -std::numeric_limits<Real>::infinity();   // every path: no layer yet
@@ -2476,10 +2486,13 @@ inline SimulationResult run_transient_trbdf2(
             const Size k = result.times.size() - 1;
             if (!result.right_limit_index.empty() && result.right_limit_index.back() == k) {
                 result.right_limit_index.pop_back();   // a second restart at t: the last one
+                pop_right_limit_origin();
                 result.right_limit_states.resize(result.right_limit_states.size() - x_trial.size());
                 result.right_limit_switch_bits.resize(result.right_limit_switch_bits.size() - nb);
             }
             result.right_limit_index.push_back(k);
+            rl_from_diode.push_back(0);
+            ++result.gate_edge_right_limits;
             result.right_limit_states.insert(result.right_limit_states.end(),
                                              x_trial.data(), x_trial.data() + x_trial.size());
             for (Size b = 0; b < nb; ++b) {
@@ -2772,10 +2785,12 @@ inline SimulationResult run_transient_trbdf2(
         const Size k = result.times.size() - 1;
         if (!result.right_limit_index.empty() && result.right_limit_index.back() == k) {
             result.right_limit_index.pop_back();   // a later event at t replaces it
+            pop_right_limit_origin();
             result.right_limit_states.resize(result.right_limit_states.size() - x_sig.size());
             result.right_limit_switch_bits.resize(result.right_limit_switch_bits.size() - nb);
         }
         result.right_limit_index.push_back(k);
+        rl_from_diode.push_back(1);
         result.right_limit_states.insert(result.right_limit_states.end(),
                                          x_sig.data(), x_sig.data() + x_sig.size());
         for (Size b = 0; b < nb; ++b) {
@@ -5225,6 +5240,7 @@ inline SimulationResult run_transient_trbdf2(
                     const Size k = result.times.size() - 1;
                     if (!result.right_limit_index.empty() && result.right_limit_index.back() == k) {
                         result.right_limit_index.pop_back();
+                        pop_right_limit_origin();
                         result.right_limit_states.resize(result.right_limit_states.size() - x.size());
                         result.right_limit_switch_bits.resize(result.right_limit_switch_bits.size()
                                                               - graph.num_switches());

@@ -42,7 +42,9 @@ What does not change, checked on 141 benchmark units at default options (the 2 t
   identical on the 31 diode benchmarks. These readers keep starting the step after a TR-BDF2 diode event from
   its stored row (`_result_views.step_start_limits`). Started from the right limit, `diode_bridge_rectifier`
   D1 `P_avg` moved from 2.2e-5 to 7.6e-5 relative to the exact engine at its defaults. Gate-edge right limits
-  are still used as step starts. A test checks the filter.
+  are still used as step starts. A test checks the filter. New `result.gate_edge_right_limits` gives the number
+  of right limits a gate edge stored (-1 when unknown). When it is 0, those readers skip the right-limit arrays,
+  so a run whose right limits all come from diode events costs what it did before.
 
 Readers that now see the diode-event right limits, as they already saw gate-edge ones:
 
