@@ -1927,7 +1927,8 @@ public:
     /// `num_nodes + num_state_branches` (the same shape
     /// `pulsim.simulate(initial_state=…)` expects). Capacitor ICs
     /// set node voltages so that v(from) - v(to) = c0 for every cap
-    /// (see the walk below); inductor and source ICs land on their
+    /// (see the walk below), with the DC voltage sources once a declared
+    /// value is nonzero; inductor and source ICs land on their
     /// pool-mapped current state-vector slot.
     [[nodiscard]] pulsim::Vector initial_state() const {
         // State size: node voltages + every state-branch current.
@@ -1945,7 +1946,8 @@ public:
         pulsim::Vector x0 = pulsim::Vector::Zero(
             static_cast<int>(n_nodes + n_state_extras));
         struct CapEdge { Index other; Real v_ab; Index branch; };
-        std::unordered_map<Index, std::vector<CapEdge>> cap_adj;
+        using Adj = std::unordered_map<Index, std::vector<CapEdge>>;
+        Adj cap_adj;
         std::unordered_map<Index, bool> is_from;
         for (const auto& [b_id, value] : initial_conditions_) {
             if (b_id < 0 || b_id >= graph_.num_branches()) continue;
@@ -1980,37 +1982,79 @@ public:
         // terminal, held at 0 V (a lone floating cap keeps its old
         // placement, v(from) = c0, v(to) = 0). A loop of ICs that
         // breaks KVL is refused.
-        std::unordered_map<Index, Real> known;
-        std::vector<Index> roots;
-        for (const auto& kv : is_from) {
-            if (kv.first != kGround) roots.push_back(kv.first);
-        }
-        std::sort(roots.begin(), roots.end(), [&](Index a, Index b) {
-            return std::pair{is_from.at(a), a} < std::pair{is_from.at(b), b};
-        });
-        if (cap_adj.contains(kGround)) roots.insert(roots.begin(), kGround);
-        for (const Index root : roots) {
-            if (known.contains(root)) continue;
-            known[root] = 0.0;
-            std::vector<Index> stack{root};
-            while (!stack.empty()) {
-                const Index a = stack.back();
-                stack.pop_back();
-                for (const auto& e : cap_adj.at(a)) {
-                    const Real vb = known.at(a) - e.v_ab;
-                    const auto it = known.find(e.other);
-                    if (it == known.end()) {
-                        known[e.other] = vb;
-                        stack.push_back(e.other);
-                    } else if (std::abs(it->second - vb) >
-                               1e-9 * std::max(Real{1}, std::abs(vb))) {
-                        throw std::invalid_argument(std::format(
-                            "initial_state: the capacitor initial voltages "
-                            "around '{}' break KVL (a loop of c0 values does "
-                            "not sum to zero)",
-                            name_of(e.branch)));
+        // `refuse` false: a loop that breaks KVL returns nullopt instead.
+        const auto place = [&](const Adj& adj,
+                               const std::unordered_map<Index, bool>& from,
+                               bool refuse)
+            -> std::optional<std::unordered_map<Index, Real>> {
+            std::unordered_map<Index, Real> known;
+            std::vector<Index> roots;
+            for (const auto& kv : from) {
+                if (kv.first != kGround) roots.push_back(kv.first);
+            }
+            std::sort(roots.begin(), roots.end(), [&](Index a, Index b) {
+                return std::pair{from.at(a), a} < std::pair{from.at(b), b};
+            });
+            if (adj.contains(kGround)) roots.insert(roots.begin(), kGround);
+            for (const Index root : roots) {
+                if (known.contains(root)) continue;
+                known[root] = 0.0;
+                std::vector<Index> stack{root};
+                while (!stack.empty()) {
+                    const Index a = stack.back();
+                    stack.pop_back();
+                    for (const auto& e : adj.at(a)) {
+                        const Real vb = known.at(a) - e.v_ab;
+                        const auto it = known.find(e.other);
+                        if (it == known.end()) {
+                            known[e.other] = vb;
+                            stack.push_back(e.other);
+                        } else if (std::abs(it->second - vb) >
+                                   1e-9 * std::max(Real{1}, std::abs(vb))) {
+                            if (!refuse) return std::nullopt;
+                            throw std::invalid_argument(std::format(
+                                "initial_state: the capacitor initial voltages "
+                                "around '{}' break KVL (a loop of c0 values does "
+                                "not sum to zero)",
+                                name_of(e.branch)));
+                        }
                     }
                 }
+            }
+            return known;
+        };
+        auto known = *place(cap_adj, is_from, true);
+        // A DC voltage source fixes its nodes as well: placed with the
+        // declared capacitors, an undeclared capacitor across the source
+        // starts free (the exact engine's reading) instead of at minus the
+        // declared values (400 V across C_top undeclared + C_bot at 400 V
+        // started C_top at -400 V, and the first step put the midpoint at
+        // 600 V). Only when a nonzero value was declared (none, or all
+        // zero: the zero start stays, as `simulate` reads an all-zero
+        // vector), and only a DC source (a waveform's start value is the
+        // run's). Declarations the sources contradict keep the placement
+        // above (the first step then shares the source's jump by charge).
+        if (std::ranges::any_of(initial_conditions_,
+                                [](const auto& kv) { return kv.second != 0.0; })) {
+            Adj adj = cap_adj;
+            auto from = is_from;
+            for (Index b = 0; b < graph_.num_branches(); ++b) {
+                if (!pool_.is_voltage_source(b) ||
+                    pool_.kind_of(b) !=
+                        pwl::DevicePool::StoredKind::VoltageSource) {
+                    continue;
+                }
+                const auto& br = graph_.branch(b);
+                const Real V = pool_.voltage_source_params(b).V;
+                adj[br.from].push_back({br.to, V, b});
+                adj[br.to].push_back({br.from, -V, b});
+                // a capacitor's own flags win: they pick a floating group's
+                // root, so a start the sources agree with is placed as before
+                from.try_emplace(br.from, true);
+                from.try_emplace(br.to, false);
+            }
+            if (auto with_sources = place(adj, from, false)) {
+                known = std::move(*with_sources);
             }
         }
         for (const auto& [node, v] : known) {

@@ -25,6 +25,32 @@ turn-off, before → after: −0.96 / −0.99 / −1.00 → +0.060 / +0.024 / +0
 (+0.0117·E_oss) is the ramp piece's own truncation: one piece of 2.164 ns whatever `dt`
 (`docs/known-limitations.md`). Turn-on windows are unchanged in kind (+0.042 / +0.011·E_oss). Runs
 without the split, and steps whose probe reads no such move, are bit-identical.
+### Fixed (behaviour change: the start state of circuits with a nonzero declared IC): a DC voltage source places its nodes in `builder.initial_state()`
+
+`CircuitBuilder.initial_state()` placed only the nodes a declared capacitor reaches, so a node held
+by a voltage source started at 0 V. With 400 V across C_top (no IC) in series with C_bot
+(`c0=400`) C_top started at -400 V and the first step put the midpoint at 600 V on `pwl` and
+`trbdf2`, where the exact engine (which leaves an undeclared capacitor free) read 400 V. The
+placement now walks the DC voltage sources together with the declared capacitors: V(vin) = 400 V,
+C_top starts at 0 V and all three engines read 400 V (within the 1e-3 V the 1 MΩ leak takes over
+the first ns). Only when a declared value is nonzero (an empty or all-zero declaration stays the
+zero start), only DC sources (a sine / pulse / PWM source's start value is the run's; still in
+`docs/known-limitations.md`), and when any declaration contradicts a source every source is left
+out (the old placement, for the whole circuit). A DC source a `b_extra_fn` drives at run time
+(a motor's back-EMF placeholder, a control output) is placed at its 0 V placeholder.
+Untouched: an explicit `initial_state=`, `resume_from`, `start_from_dc_op=True`, and `dsed`
+(it reads the declarations per device: bit-identical).
+What moves: 7 of the 114 v1 benchmark netlists the reader loads start differently (`cl_boost_pi`,
+`cuk_converter`, `sepic`, `active_clamp_forward`, `flying_capacitor_3level`,
+`npc_three_level_halfbridge`, `t_type_3level_halfbridge`): on each, on `pwl` (default and release
+options) and `trbdf2`, only row 0 moves — the source-held node reads the source's value (5 / 10 /
+12 / 24 V, the exact engine's row 0) instead of 0 V — and every later row is bit-identical (no
+capacitor sits across those sources). In the 119 test files that declare ICs, 258 runs start
+differently; one reading moved past its pin: `test_power_mosfet.py`'s `trbdf2` sense-resistor check, 3.03e-9 → 8.67e-9 of
+scale at the 1.8e-16 s sliver step that ends the gate edge (the states before it moved by up to
+5e-7 V: vdc no longer jumps 0 → 400 V in the first step); its bound is now 2e-8 against the derived Newton ceiling
+C_gd·tol_newton_dx/h = 5e-5 of scale. Row 0 still stores the given state without solving the other
+node voltages (an RL from `i0` reads `v(a)` = 0 V; the exact engine -5 V).
 
 ### Fixed (benchmark harness; one reference circuit's start changes): the v1 reader passes a capacitor's stated `ic: 0`
 

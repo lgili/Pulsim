@@ -1636,9 +1636,10 @@ void init_module(py::module_& m) {
               py::call_guard<py::gil_scoped_release>(),
               "Synthesise the flat initial-state vector from recorded\n"
               "ICs. Returns a numpy array of size num_nodes +\n"
-              "num_state_branches with each IC slot populated and zero\n"
-              "elsewhere. Consumed by `pulsim.simulate` when\n"
-              "`initial_state=None`.")
+              "num_state_branches with each IC slot populated (when a\n"
+              "declared value is nonzero, the nodes DC voltage sources\n"
+              "hold placed with them) and zero elsewhere. Consumed by\n"
+              "`pulsim.simulate` when `initial_state=None`.")
         .def("state_var_names",
               &builder::CircuitBuilder::state_var_names,
               "Human-readable name for every entry of the state vector\n"

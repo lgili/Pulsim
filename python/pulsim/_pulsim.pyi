@@ -2056,9 +2056,10 @@ class CircuitBuilder:
         """
         Synthesise the flat initial-state vector from recorded
         ICs. Returns a numpy array of size num_nodes +
-        num_state_branches with each IC slot populated and zero
-        elsewhere. Consumed by `pulsim.simulate` when
-        `initial_state=None`.
+        num_state_branches with each IC slot populated (when a
+        declared value is nonzero, the nodes DC voltage sources
+        hold placed with them) and zero elsewhere. Consumed by
+        `pulsim.simulate` when `initial_state=None`.
         """
     def magnetic_element(self, name: str) -> dict[typing.Any, typing.Any]:
         """
