@@ -176,17 +176,18 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   asserted in `python/tests/test_release_findings_b2.py`. The result now
   stores each restart (sub)step's quadrature start
   (`result.quadrature_starts`), and the time integrals of
-  `device_loss_summary` (PWL diodes and switches), the thermal summary's
-  power of those devices and the stored-array recorder pass (`res.avg`,
-  `res.integral`, `res.rms`) start their lines there: they equal the
-  in-loop record except on the held lines named below. With the restart rule and the split, on the 325 V / 1 mΩ
+  `device_loss_summary` (PWL diodes and switches, resistors, inductors,
+  branch-form ideal elements), the thermal summary's power of the PWL
+  diodes and switches, `pulsim.design`'s `p_in` and the stored-array
+  recorder pass (`res.avg`, `res.integral`, `res.rms`) start their lines
+  there: they equal the in-loop record except on the held lines named
+  below. With the restart rule and the split, on the 325 V / 1 mΩ
   bridge (470 µF ‖ 1 kΩ, `dt` = 1 µs, 60 ms) the summary's diode charge
   against `C·Δv + ∫i(RL)` moved from 3.1e-4 to 2.9e-12 (5.6e-5 → 5.9e-12
   at 0.5 µs; transformer rectifier at 2 µs 1.46e-4 → 2.9e-12). Still from
   the state values: a trapezoid over `with_event_limits` (it shows the
-  trajectory), the summary's other kinds (resistors, inductors,
-  branch-form ideal elements, Newton devices) and `pulsim.design`'s
-  readings; a line that ends at a
+  trajectory), the summary's Newton devices and `pulsim.design`'s other
+  readings (`v_out`, the declared node averages); a line that ends at a
   mixed-mode step's held-pieces row (`quadrature_starts["held"]`) keeps
   its old start too (on the boost below with 100 nF the diode charge
   reads −7.98e-4, the in-loop record −8.08e-4: both are the diode's
@@ -203,6 +204,31 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   nothing locates it: the capacitance's charging ramp up to the turn-on is
   carried as a move that no integral holds (the rule alone: +1.95e-4 of
   the diode charge at `V_th` = 0 and 0.7).
+* **A capacitance across a switch at its turn-off** (restart rule),
+  measured on the 48 V buck with a nonlinear C_oss and a branch-form
+  diode: a charge-up faster than the step (3 ns, `dt` = 100 ns) is
+  taken into the turn-off step's quadrature start. The source's charge
+  for it (V·Q_oss, 2.19·E_oss on the 48 V C_oss buck of
+  `python/tests/test_release_findings_de.py`) lies on no stored or
+  in-loop line, and the move has no `reinit_records` entry, so its loss
+  (1.19·E_oss) is booked nowhere: the run's energy balance misses about
+  one E_oss per turn-off whatever the step (−0.96·E_oss at 100 ns,
+  −1.00 at 25 ns; −3.05e-4 of the source energy over 0.4 ms). Reading
+  the source from the right limit instead (a line from the pre-edge
+  current) read +1.19e-2. On a 24 V buck with a linear 1 nF and a
+  conductance diode a turn-off window closes. Closing it needs the engine
+  to record that move (its charge per element and its dW) as it does a
+  turn-on's collapse. `pulsim.design`'s energy balance books no
+  `E_impulse`: on that 1 nF buck it reads +1.0e-3 of `p_in`, the turn-on
+  collapse (C·V²/2 per period).
+* **A gate edge exactly at `t_end`**: the stored last row is its left
+  limit on `trbdf2` and on the fixed engine under the restart rule, and
+  the loss port's half-open window (`t_from <= t < t_to`) leaves the edge
+  to the next run; the fixed engine
+  under the restart rule books no turn-on there (19 on the C_oss buck
+  over 0.4 ms), while `trbdf2`'s kernel counter and heat book it (20;
+  its `device_loss_summary` reads 19). The rule-off fixed engine books
+  it one step early (its first-order edge, in its trajectory).
 * **Event splitting** (with the restart rule): a retried step is re-taken
   without its interior events; an even number of edges of an opaque
   `switch_fn` inside one step is not seen. A diode flip in the restart

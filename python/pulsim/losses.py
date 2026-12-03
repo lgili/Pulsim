@@ -2308,9 +2308,10 @@ def device_loss_summary(
     # integral below runs each step from there to its end sample.
     states_s, masks_s = _views.step_start_states(result, states,
                                                  kernel_masks)
-    # a PWL diode's / switch's conduction integrals: from the restart rule's
-    # quadrature starts where stored (the same arrays otherwise); edges,
-    # peaks and every other reading keep the state values above
+    # every time integral (i_avg, i_rms, E) of the PWL diodes, switches,
+    # resistors, inductors and branch-form ideal elements: from the restart
+    # rule's quadrature starts where stored (the same arrays otherwise);
+    # edges and peaks keep the state values above
     states_q, masks_q = _views.quadrature_overlay(result, states_s, masks_s)
     # The fixed engine's steps that start from a sample solved under another
     # mask (no right limit stored there): its trapezoidal rule takes such a
@@ -2330,6 +2331,7 @@ def device_loss_summary(
     # state, its turn-offs and a switch's edges need the samples
     # around the window bounds too.
     states_w, states_s_w = win.cont(states, states_s)
+    states_q_w = states_s_w if states_q is states_s else win.cont(states, states_q)[1]
 
     def _branch_v(st: np.ndarray, desc_nodes) -> np.ndarray:
         f, to = desc_nodes
@@ -2366,11 +2368,11 @@ def device_loss_summary(
         nodes = desc.get("nodes", (None, None))
         if col < 0 or nodes[0] is None or nodes[1] is None:
             return None
-        i_w, i_ws = states_w[:, col], states_s_w[:, col]
+        i_w, i_ws, i_wq = states_w[:, col], states_s_w[:, col], states_q_w[:, col]
         p_w, p_ws = win.cont(_branch_v(states, nodes) * states[:, col],
-                             _branch_v(states_s, nodes) * states_s[:, col])
+                             _branch_v(states_q, nodes) * states_q[:, col])
         if times_w.size > 1 and T > 0:
-            i_avg = _views.pl_integral(times_w, i_w, i_ws) / T
+            i_avg = _views.pl_integral(times_w, i_w, i_wq) / T
             E = _views.pl_integral(times_w, p_w, p_ws)
             P = E / T
         else:
@@ -2380,7 +2382,7 @@ def device_loss_summary(
             "branch_id": int(bid), "kind": kind, "name": desc.get("name", ""),
             "form": "branch",
             "i_avg": float(i_avg),
-            "i_rms": _time_weighted_rms(i_w, times_w, i_ws),
+            "i_rms": _time_weighted_rms(i_w, times_w, i_wq),
             **_peak_at(times_w, i_w, i_ws),
             "P_avg": float(P), "E_total": float(E),
         }
@@ -2451,14 +2453,15 @@ def device_loss_summary(
                 continue
             i_arr = states_w[:, i_idx]
             i_arr_s = states_s_w[:, i_idx]
+            i_arr_q = states_q_w[:, i_idx]
             entry: Dict[str, Any] = {
                 "branch_id": int(bid),
                 "kind": "inductor",
                 "name": name,
-                "i_avg": (_views.pl_integral(times_w, i_arr, i_arr_s) / T
+                "i_avg": (_views.pl_integral(times_w, i_arr, i_arr_q) / T
                           if T > 0 and times.size > 1
                           else float(i_arr.mean())),
-                "i_rms": _time_weighted_rms(i_arr, times_w, i_arr_s),
+                "i_rms": _time_weighted_rms(i_arr, times_w, i_arr_q),
                 **_peak_at(times_w, i_arr, i_arr_s),
             }
             # Optional Steinmetz / iGSE core loss.
@@ -2479,14 +2482,17 @@ def device_loss_summary(
             nodes = desc.get("nodes", (None, None))
             if nodes[0] is None or nodes[1] is None:
                 continue
-            v_R, v_R_s = _branch_v(states, nodes), _branch_v(states_s, nodes)
+            v_R, v_R_s = _branch_v(states, nodes), _branch_v(states_q, nodes)
             g_R = np.full_like(v_R, 1.0 / R)
+            i_R = _probes.law_current(builder, name, bid, states, times)
             br = _window_conductance(
-                win, v_R, g_R, v_R_s, g_R,
-                i=_probes.law_current(builder, name, bid, states, times),
-                i_start=_probes.law_current(builder, name, bid, states_s, times),
+                win, v_R, g_R, v_R_s, g_R, i=i_R,
+                i_start=_probes.law_current(builder, name, bid, states_q, times),
                 flip=flip)
             stats = _conduction_stats(v_R, g_R, times, v_R_s, g_R, branch=br)
+            if states_q is not states_s:   # the peak: state values only
+                stats.update(_peak_at(br[0], *win.cont(i_R, _probes.law_current(
+                    builder, name, bid, states_s, times))))
             if name and name in magnetic_resistances:
                 # add-permeance-magnetic-domain: F = R_m*dPhi/dt, so the
                 # "current" statistics are the flux rate [V] and P_avg is

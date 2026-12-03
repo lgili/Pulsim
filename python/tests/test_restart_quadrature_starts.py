@@ -195,3 +195,140 @@ def test_snubbed_boost_turn_on_inside_the_first_stage_is_located(V_th, div):
     q_d = w["i(D1)"]["integral"][0] - lam
     assert q_load > 1e-2
     assert abs(q_d - q_load) <= 0.25 * 1e-9 * vo[-1], (q_d, q_load, (q_d - q_load) / q_load)
+
+
+# ---- every reader of the stored arrays, not only the diode charge ---------------
+def _hidden(r):
+    """``r`` read as if it stored no quadrature start: the readers' old start
+    (the right limit), the control that shows the rows matter on a cell."""
+    from pulsim._result_views import _ResultView
+    v = _ResultView(r)
+    v.quadrature_starts = None
+    return v
+
+
+def _boost(cs: float, ideal: bool = False, rx: bool = True):
+    """24 V boost, 50 kHz, D = 0.5: L1 220 µH (+ Rx 50 mΩ), Q1 (PWL switch
+    g_on = 50 S, or a branch-form ideal switch R_on = 0), D1 (V_th = 0.7)
+    with Cs across it, 100 µF || 30 Ω."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 24.0)
+    b.add_inductor("L1", "vin", "x" if rx else "sw", 220e-6)
+    if rx:
+        b.add_resistor("Rx", "x", "sw", 0.05)
+    if ideal:
+        b.add_ideal_switch("Q1", "sw", "gnd", 0.0, 1e-9)
+    else:
+        b.add_switch("Q1", "sw", "gnd", g_on=50.0, g_off=1e-9)
+    b.add_diode("D1", "sw", "out", 1e3, 1e-9, V_th=0.7)
+    b.add_capacitor("Cs", "sw", "out", cs)
+    b.add_capacitor("C1", "out", "gnd", 100e-6)
+    b.add_resistor("RL", "out", "gnd", 30.0)
+    return b, p.make_pwm_switch_fn(5e4, 0.5, b.switch_index_of("Q1"), b.graph.num_switches)
+
+
+def _run_rec(b, t_end, dt, probes, windows, fn=None):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        rec = [p.Recorder("q", probes, keep="none", windows=windows)] if probes else None
+        return p.simulate(b, t_end, dt=dt, switch_fn=fn, **REL, recorders=rec)
+
+
+def _summary(b, r, **kw):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return {e["name"]: e for e in p.device_loss_summary(b, r, **kw)}
+
+
+# The identity: the summary's charge of a branch and the in-loop Recorder's
+# integral take the same lines, so they agree to round-off (measured <= 6e-15);
+# 1e-9 leaves 1e5x. Reading from the right limits instead (_hidden) misses by
+# 1.5e-7 (Rx, L1) to 6.3e-7 (Q1, both forms): the control asserts 1e-8.
+@pytest.mark.parametrize("ideal", [False, True], ids=["pwl_switch", "ideal_switch"])
+def test_switch_resistor_inductor_charges_are_the_in_loop_quadrature(ideal):
+    b, fn = _boost(100e-9, ideal)
+    t_end = 1e-3
+    names = ("Q1", "Rx", "L1")
+    r = _run_rec(b, t_end, 5e-8, [f"i({n})" for n in names], [(0.0, t_end)], fn)
+    s, s0 = _summary(b, r, switch_fn=fn), _summary(b, _hidden(r), switch_fn=fn)
+    for n in names:
+        q_loop = r.recorded["q"].windows[f"i({n})"]["integral"][0]
+        assert s[n]["i_avg"] * t_end == pytest.approx(q_loop, rel=1e-9, abs=0.0), n
+        assert abs(s0[n]["i_avg"] * t_end / q_loop - 1) > 1e-8, n   # the rows matter here
+    if ideal:
+        assert s["Q1"]["form"] == "branch"
+
+
+def test_windowed_readings_take_the_starts_inside_the_window():
+    """t_from / t_to inside the run: the summary's diode charges and
+    res.integral over [10, 35] ms equal the in-loop window (measured 1.6e-15;
+    from the right limits 2.95e-3)."""
+    b, t_end, _, _, diodes = _bridge("bridge")
+    w = (0.01, 0.035)
+    r = _run_rec(b, t_end, 1e-6, [f"i({d})" for d in diodes], [w])
+    s, s0 = _summary(b, r, t_from=w[0], t_to=w[1]), _summary(b, _hidden(r), t_from=w[0], t_to=w[1])
+    for d in diodes:
+        q_loop = r.recorded["q"].windows[f"i({d})"]["integral"][0]
+        assert s[d]["i_avg"] * (w[1] - w[0]) == pytest.approx(q_loop, rel=1e-9, abs=0.0), d
+        assert r.integral(f"i({d})", *w) == pytest.approx(q_loop, rel=1e-9, abs=0.0), d
+        assert abs(s0[d]["i_avg"] * (w[1] - w[0]) / q_loop - 1) > 1e-4, d
+
+
+@pytest.mark.parametrize("case", ["bridge_diode", "boost_switch"])
+def test_thermal_conduction_power_takes_the_starts(case):
+    """device_thermal_summary with an offset-only conduction model
+    (P = V0·|i|): P_cond_avg·T / V0 is the device's ∫|i|, which differs from
+    the in-loop ∫i only by the OFF leakage (|i| <= g_off·v): bound
+    2·g_off·V_max·T. Measured 1e-15 (bridge) / 9e-16 (boost) of the charge;
+    from the right limits 1.7e-4 / 6.2e-7 off (31x the boost's bound)."""
+    if case == "bridge_diode":
+        b, t_end, _, _, (dev, _) = _bridge("bridge")
+        dt, fn, v_max, spec = 1e-6, None, 325.0, {"V_f0": 0.8, "r_on": 0.0}
+    else:
+        b, fn = _boost(100e-9, rx=False)
+        t_end, dt, dev, v_max, spec = 1e-3, 5e-8, "Q1", 100.0, {"V_ce0": 1.0, "r_ce": 0.0}
+    r = _run_rec(b, t_end, dt, [f"i({dev})"], [(0.0, t_end)], fn)
+    q_loop = r.recorded["q"].windows[f"i({dev})"]["integral"][0]
+    v0 = next(iter(spec.values()))
+
+    def charge(res):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            e = p.device_thermal_summary(
+                b, res, switch_fn=fn, conduction_specs={dev: spec},
+                thermal_specs={dev: {"stages": [p.FosterStage(R_th_K_per_W=1.0, tau_s=5e-3)]}})[0]
+        return e["P_cond_avg"] * t_end / v0
+
+    bound = 2 * 1e-9 * v_max * t_end + 1e-9 * abs(q_loop)
+    assert abs(charge(r) - q_loop) <= bound, (charge(r), q_loop)
+    assert abs(charge(_hidden(r)) - q_loop) > 10 * bound
+
+
+def test_held_rows_keep_the_old_start_only_on_their_step():
+    """A mixed-mode step (stage 1 held, then stage 2) stores its pieces'
+    starts as held rows (quadrature_starts["held"]); no stored row lies
+    there, so the line into them and the line after them keep the default
+    start (_quadrature_rows' shortcut). The readings then equal the in-loop
+    record on every window that avoids that step (1e-9, as above; from the
+    right limits they miss by > 1e-4), and over the whole run they miss it
+    by less than that one step's charge range h·2·max|i| (measured 1.1e-7 C
+    against a bound of 1.7e-5 C)."""
+    b, fn = _boost(100e-9, rx=False)
+    t_end, dt = 3e-3, 5e-8
+    r = _run_rec(b, t_end, dt, [], [], fn)
+    q = r.quadrature_starts
+    held = np.asarray(q["held"], dtype=bool)
+    assert held.any()
+    t = np.asarray(r.times)
+    steps = sorted({int(a) for a in np.asarray(q["after"])[held]})
+    ta, tb = t[steps[0]], t[steps[-1] + 1]
+    wins = [(0.0, ta), (tb, t_end), (0.0, t_end)]
+    r = _run_rec(b, t_end, dt, ["i(D1)"], wins, fn)
+    assert np.array_equal(np.asarray(r.quadrature_starts["held"], dtype=bool), held)
+    i_max = float(np.max(np.abs(np.asarray(r.i("D1")))))
+    loop = r.recorded["q"].windows["i(D1)"]["integral"]
+    h0 = _hidden(r)
+    for k, w in enumerate(wins[:2]):
+        assert r.integral("i(D1)", *w) == pytest.approx(loop[k], rel=1e-9, abs=0.0), w
+        assert abs(h0.integral("i(D1)", *w) / loop[k] - 1) > 1e-4, w
+    assert abs(r.integral("i(D1)") - loop[2]) <= len(steps) * dt * 2 * i_max

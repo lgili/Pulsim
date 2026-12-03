@@ -260,6 +260,34 @@ def _quadrature_rows(result, n: int):
             np.asarray(qs["switch_states"], dtype=bool)[sel])
 
 
+def quadrature_limits_view(result, n: int):
+    """A view of ``result`` (``n`` rows) whose right limits are the restart
+    rule's quadrature starts where it stores one (:func:`_quadrature_rows`;
+    an added right limit where the row had none), for TIME INTEGRALS over
+    :func:`with_right_limits`. None when it stores none."""
+    qr = _quadrature_rows(result, n)
+    if qr is None:
+        return None
+    rows, q_st, q_sw = qr
+    w = q_st.shape[1]
+    idx = getattr(result, "right_limit_index", None)
+    idx = np.zeros(0, dtype=np.int64) if idx is None else np.asarray(idx, dtype=np.int64)
+    rl_s = getattr(result, "right_limit_states", None)
+    rl_m = getattr(result, "right_limit_switch_states", None)
+    old = ~np.isin(idx, rows)
+    st = np.concatenate([np.asarray(rl_s, dtype=float).reshape(-1, w)[old], q_st]) \
+        if rl_s is not None and idx.size else q_st
+    mk = np.concatenate([np.asarray(rl_m, dtype=bool)[old], q_sw]) \
+        if rl_m is not None and idx.size else q_sw
+    qi = np.concatenate([idx[old], rows]) if idx.size else rows
+    o = np.argsort(qi, kind="stable")
+    qv = _ResultView(result)
+    qv.right_limit_index = qi[o]
+    qv.right_limit_states = st[o]
+    qv.right_limit_switch_states = mk[o] if mk.shape[0] == qi.size else None
+    return qv
+
+
 def quadrature_overlay(result, st: np.ndarray, mk: "np.ndarray | None"):
     """``(st, mk)``, the output of :func:`step_start_states`, for TIME
     INTEGRALS: where the fixed engine's restart rule integrated a (sub)step

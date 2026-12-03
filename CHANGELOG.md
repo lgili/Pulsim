@@ -6,6 +6,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (readings change under the restart rule): resistor, inductor, ideal-element and design input-power integrals take the quadrature starts
+
+With `discontinuity_restart=True`, `device_loss_summary`'s resistors, inductors and branch-form
+ideal elements (R_on = 0) and `pulsim.design`'s `p_in` still integrated each restart step from the
+right limit, where the PWL diodes and switches and `res.avg` / `res.integral` already start from
+`result.quadrature_starts`. They now start there too (one helper,
+`_result_views.quadrature_limits_view`, shared with the stored-array recorder pass); peaks keep
+the state values. A branch charge against the in-loop `Recorder` on a 24 V boost with 100 nF
+across its diode (`dt` = 50 ns): 1.5e-7 (resistor, inductor) and 6.3e-7 (ideal switch) → below
+1e-14. `design`'s `p_in` on a 100 kHz buck with 1 nF across its switch: the energy residual moved
+from 6.2e-3 (T/200) and 3.1e-3 (T/400) to 1.0e-3 at both; on the plain buck it moves by 1.5e-9 of
+`p_in`; `design`'s steady-state route on `pwl` (`method='pss'`) runs with the rule whatever the
+caller passes, so its `p_in` moves too (by 5.2e-3 on that 1 nF buck, the same improvement). The
+remaining 1.0e-3 there is the turn-on collapse of the 1 nF (C·V²/2 per period), which `design`'s
+balance does not book (`E_impulse`). On the 48 V C_oss buck of
+`python/tests/test_release_findings_de.py` (0.4 ms) the balance with the source read from the right
+limits (the test helper's old reading, and what `design` did) was +1.19e-2 of the source energy
+(+5.65e-3 at `dt` = 50 ns); `res.integral` already read the source from the quadrature starts:
+−3.04e-4 before this change, −3.05e-4 after (the load resistor's reading moved by 1e-6 toward the
+in-loop record). That test's turn-on window now reads the source through `res.integral`: +0.042
+`E_oss` (was +0.26 through the helper). What is left on that circuit is the engine's turn-off move
+of the charge across the switch (`docs/known-limitations.md`), about one `E_oss` per turn-off
+whatever the step. Without the rule nothing is stored and every reading is unchanged. Newton
+devices and `design`'s other averages still read the state values.
+
 ### Fixed (results change under the restart rule + event split): a diode turn-on inside the first stage of a gate-edge restart step is located
 
 With `discontinuity_restart=True, enable_substep_state_correction=True`, a turn-off edge of a boost
