@@ -2270,7 +2270,7 @@ inline SimulationResult run_transient(
         }
 
         if (hooks) {
-            hooks->start(x, stamped_mask, {&history, &hs, nullptr, nullptr, nullptr, false,
+            hooks->start(x, stamped_mask, {&history, &hs, nullptr, nullptr, nullptr, nullptr, nullptr, false,
                                            row0.size() > 0 ? &row0 : nullptr});
         }
         if (sens.on()) {
