@@ -136,6 +136,8 @@ def test_power_is_conserved_through_the_coupling():
     # v(a) = 0, 7.9e-8 with the solved 2 V; the coupling is the same.
     assert r.v("a")[0] == pytest.approx(2.0, rel=1e-6)
     assert _energy_residual(r, B, T_load, first=1) <= 1e-8
+    # the start's step included (measured 7.9e-8): it stays watched
+    assert _energy_residual(r, B, T_load) <= 1e-6
     # TR-BDF2's BDF2 stage does not satisfy that identity exactly;
     # measured 5.5e-6 (the design asked 1e-6; see DECISIONS.md D8).
     var = p.simulate(b, t_end=T_END, engine="trbdf2")
