@@ -456,7 +456,7 @@ class SimulationResult:
     @property
     def quadrature_starts(self) -> typing.Any:
         """
-        The restart rule's integration starts (what an in-loop recorder's integrals take, not state values): dict of arrays, per line start the sample its step follows ('after'), its time (the sample's, an inner event's, or a held-pieces time: 'held', the line before it held at its start), its row and mask. None: no record; empty without the restart rule.
+        The restart rule's integration starts (what an in-loop recorder's integrals take, not state values): dict of arrays, per line start the sample its step follows ('after'), its time (the sample's, an inner event's, or a held-pieces time: 'held', the line before it held at its start), its row and mask. None: no event-limit record (the fixed engine without the restart rule); empty: no restart step.
         """
     @property
     def reinit_records(self) -> list[ReinitRecord]:

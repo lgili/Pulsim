@@ -20,8 +20,9 @@ mask, and whether it is a mixed step's held-pieces row; `None` without the rule)
 readers start their integrals there. Now −2.9e-12, −4.0e-12, −2.9e-12, −5.9e-12, −2.7e-12, equal
 to the in-loop record; `res.integral("i(D)")` equals the in-loop window integral. Peaks, switching
 edges, `with_event_limits` and the other summary kinds (resistors, inductors, branch-form ideal
-elements, Newton devices) still read the state values; a line ending at a held-pieces row keeps
-its old start. Without the rule nothing is stored and every reading is unchanged. Still open: on a
+elements, Newton devices) and `pulsim.design`'s readings still read the state values; a line
+ending at a held-pieces row keeps its old start. A step carrying a re-initialisation record now
+starts from its stored quadrature start (not its end sample) where it has one. Without the rule nothing is stored and every reading is unchanged. Still open: on a
 snubbed boost (1 nF across the diode, `dt` = T/400) the summary's diode charge moved from −2.2e-3
 to +1.88e-4, the in-loop record's own error: a diode turn-on 15–40 ns after a gate edge is not
 always located inside the step.

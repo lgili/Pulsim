@@ -4040,7 +4040,8 @@ void init_module(py::module_& m) {
             "per line start the sample its step follows ('after'), its time "
             "(the sample's, an inner event's, or a held-pieces time: 'held', "
             "the line before it held at its start), its row and mask. None: "
-            "no record; empty without the restart rule.")
+            "no event-limit record (the fixed engine without the restart "
+            "rule); empty: no restart step.")
         .def_property_readonly("switch_states_unsolved",
             [](const SimulationResult& r) -> py::object {
                 if (!r.switch_states_complete()) {

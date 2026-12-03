@@ -177,15 +177,19 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   `device_loss_summary` (PWL diodes and switches), the thermal summary's
   power of those devices and the stored-array recorder pass (`res.avg`,
   `res.integral`, `res.rms`) start their lines there: they equal the
-  in-loop record. With the restart rule and the split, on the 325 V / 1 mΩ
+  in-loop record except on the held lines named below. With the restart rule and the split, on the 325 V / 1 mΩ
   bridge (470 µF ‖ 1 kΩ, `dt` = 1 µs, 60 ms) the summary's diode charge
   against `C·Δv + ∫i(RL)` moved from 3.1e-4 to 2.9e-12 (5.6e-5 → 5.9e-12
   at 0.5 µs; transformer rectifier at 2 µs 1.46e-4 → 2.9e-12). Still from
   the state values: a trapezoid over `with_event_limits` (it shows the
-  trajectory) and the summary's other kinds (resistors, inductors,
-  branch-form ideal elements, Newton devices); a line that ends at a
+  trajectory), the summary's other kinds (resistors, inductors,
+  branch-form ideal elements, Newton devices) and `pulsim.design`'s
+  readings; a line that ends at a
   mixed-mode step's held-pieces row (`quadrature_starts["held"]`) keeps
-  its old start too (63 such rows on the boost below with 100 nF). Without
+  its old start too (63 such rows on the boost below with 100 nF: its
+  diode charge reads −7.98e-4, the in-loop record −8.08e-4). A step that
+  carries a re-initialisation record starts from its stored quadrature
+  start where it has one, not from its end sample. Without
   the rule nothing is stored and every reader reads 3e-12, because the
   trapezoid is then the method. A snubbed boost (1 nF across the diode,
   `dt` = T/400) is not closed by this: the summary's diode charge moved
