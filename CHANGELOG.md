@@ -6,7 +6,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Changed (every level-1 IGBT result moves by a constant ≤ 3.3e-4 A; a Shockley diode with `BV > 0` by ≤ `I_S`): both laws are passive
+### Changed (every level-1 IGBT result moves: the current by a constant, 3.3e-4 A at the default parameters; a Shockley diode with `BV > 0` by ≤ `I_S`): both laws are passive
 
 `add_igbt_level1` (YAML `igbt_level1`, the benchmark reader's v1 `igbt`): the collector law was
 `α(V_GE)·s(V_CE − V_CE_sat)/R_CE_sat` with the smooth max `s(x) = (x + √(x² + v_knee²))/2`, which is
@@ -18,10 +18,11 @@ increasing, so the bracket has the sign of `V_CE` (`I_C·V_CE ≥ 0` for every g
 voltage, `I_C(0) = 0`) and `∂I_C/∂V_CE = α·s'/R > 0`. It is evaluated as the exact identity
 `V_CE·(s(a) + s(b))/(r(a) + r(b))` (`a = V_CE − V_CE_sat`, `b = −V_CE_sat`, `r = √(x² + v_knee²)`):
 the sign holds in floating point too, and `s` below 0 is `v_knee²/(2(r − x))`, without the
-cancellation the old form had (about 10 of 16 digits lost at 1 kV reverse). Jacobian by forward AD,
-within 2e-8 of central differences; C^∞. Size of the change: the constant `α·s(−V_CE_sat)/R_CE_sat`
+cancellation the old form had (about 10 of 16 digits lost at 1 kV reverse). Jacobian by forward AD
+(voltage partials within 2e-8 of central differences); C^∞. Size of the change: the constant `α·s(−V_CE_sat)/R_CE_sat`
 at every `V_CE`, below `α·v_knee²/(4·V_CE_sat·R_CE_sat)` = 3.33e-4 A at the defaults (1.0e-4 A at
-`V_CE_sat = 2.5 V`, `R = 0.1 Ω`). Below the knee the device now leaks up to that much WITH `V_CE`
+`V_CE_sat = 2.5 V`, `R = 0.1 Ω`; at `V_CE_sat = 0` it is `α·v_knee/(2R)`, 0.1 A at the defaults).
+Below the knee the device now leaks up to that much WITH `V_CE`
 (it blocked with a current against it). −10 V behind 1 Ω on the collector, gate on, no FWD: `I_C`
 +4.35e-5 A (−0.43 mW generated) → −2.90e-4 A (absorbed), on `pwl` and `trbdf2`.
 
@@ -34,18 +35,22 @@ both branches increase with `v` and vanish at 0, so `i·v ≥ 0`. The change is 
 
 Numbers that moved (base = `land/batch-79` a37e6216, both packages built the same way):
 - `test_v1_reader.py` (v1 `igbt` → level-1, `V_CE_sat = 1.2`, 200 S, gate 0.3 V above threshold):
-  `V_CE` 1.2979114 → 1.2979322 (+1.6e-5); the test's own KCL oracle now uses the new law.
+  `V_CE` 1.2979114 → 1.2979322 V (+2.1e-5 V, +1.6e-5 relative); the test's own KCL oracle now uses
+  the new law.
 - `test_igbt_no_reverse_conduction.py`: "I_C ≥ 0 at every V_CE" was the generating property; it
   is now `I_C·V_CE ≥ 0` with `|I_C| ≤ 3.33e-4 A` below the knee.
-- C++ chopper DC point (`test_igbt_level1.cpp`): 2.2445 → 2.2441 A (margin 0.05 unchanged).
+- C++ chopper DC point (`test_igbt_level1.cpp`, 24 V behind 10 Ω, gate 10 V, κ = 20): `I_C`
+  2.2388282 → 2.2388265 A (the test pins 2.239 ± 0.05, unchanged).
 - Benchmarks: no frozen value moves (no benchmark circuit uses the level-1 IGBT or `BV`).
 - Newton iterations, base → new (pwl / trbdf2): boost (example `boost_realistic_igbt`, 2 ms)
   56132 → 56054 / 170691 → 170410; resistive chopper 10331 / 2199 unchanged; buck with an external
   FWD 43281 → 43280 / 36649 → 36681 (+0.09 %); half bridge with FWDs on an RL load 26517 → 26500 /
   14220 → 14286 (+0.46 %: 1741 → 1753 accepted steps, iterations per attempted step
   7.341 → 7.337); clamped turn-off with a tail 12405 / 8499 → 8496; Zener clamp (`BV = 12`) 6018 /
-  8204 → 8199. Base perturbed by ±1e-5 in `v_knee` spreads the two trbdf2 rows that rose by 16
-  and 30 iterations.
+  8204 → 8199. The two trbdf2 rows that rose take a slightly different step sequence; the rise
+  (+32, +66) is above the spread of the base itself with `v_knee` perturbed (16 and 30 at ±1e-5
+  relative, 13 and 7 at ±1e-3). Totals over the six circuits: pwl 154684 → 154588, trbdf2
+  240462 → 240271.
 
 ### Changed (behaviour change: the start of a source onto capacitors whose voltages do not add up to it): the source's jump is shared by charge, on every engine and from row 0
 

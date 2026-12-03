@@ -122,7 +122,8 @@ struct IgbtLevel1 {
         Real kappa    = Real{10.0};  // [1/V] sigmoid sharpness
         /// [V] width of the collector knee. Rounds the corner at
         /// V_CE = V_CE_sat; below it the device blocks, leaking at
-        /// most α·v_knee²/(4·V_CE_sat·R_CE_sat) in reverse. It must
+        /// most α·s(−V_CE_sat)/R_CE_sat in reverse (below
+        /// α·v_knee²/(4·V_CE_sat·R_CE_sat) for V_CE_sat > 0). It must
         /// stay positive.
         Real v_knee   = Real{0.01};
 
@@ -198,9 +199,13 @@ struct IgbtLevel1 {
         const S b = S{0} - p.V_CE_sat;
         const S eps2 = S{p.v_knee * p.v_knee};
         const S ra = sqrt(a * a + eps2), rb = sqrt(b * b + eps2);
+        const S den = ra + rb;
+        // den = 0 only at V_CE = V_CE_sat = 0 with v_knee² underflowed
+        // (v_knee < 1.5e-162), where the current is 0, not 0/0.
+        if (!(den > Real{0})) return S{0} * V_CE;
         const S i_on = V_CE * (half_sum_<S>(a, ra, eps2)
                                + half_sum_<S>(b, rb, eps2))
-                       / ((ra + rb) * p.R_CE_sat);
+                       / (den * p.R_CE_sat);
 
         return alpha_on * i_on;
     }

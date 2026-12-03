@@ -109,6 +109,12 @@ TEST_CASE("IgbtLevel1 — passive: I_C·V_CE >= 0, I_C(0) = 0, monotone in V_CE"
         REQUIRE(iC(p, 15.0, 5.0) == Approx(a * (s_a - s_b) / 0.05).epsilon(1e-9));
         REQUIRE(s_b <= vk * vk / (4.0 * 1.5));
     }
+    // V_CE_sat = 0 with v_knee² underflowing to 0: 0 at V_CE = 0, not 0/0
+    IgbtLevel1::Params z{.V_CE_sat = 0.0, .R_CE_sat = 0.05, .V_T = 5.0,
+                         .kappa = 10.0, .v_knee = 1e-170};
+    REQUIRE(iC(z, 15.0, 0.0) == 0.0);
+    REQUIRE(iC(z, 15.0, 1.0) == Approx(1.0 / 0.05));
+    REQUIRE(iC(z, 15.0, -1.0) == 0.0);
 }
 
 TEST_CASE("IgbtLevel1 — AD Jacobian matches central differences",
@@ -125,8 +131,8 @@ TEST_CASE("IgbtLevel1 — AD Jacobian matches central differences",
                 vp[k] += h; vm[k] -= h;
                 const Real fd = (IgbtLevel1::current<Real>(vp.data(), p)
                                  - IgbtLevel1::current<Real>(vm.data(), p)) / (2 * h);
-                // FD rounding floor: 1e-16·|i|/h
-                REQUIRE(std::abs(fd - d[k]) <= 1e-6 * std::abs(d[k]) + 1e-9 * std::abs(i) / h + 1e-15);
+                // central-difference rounding is ~2.2e-16·|i|/h: 1e-14 is 45x that
+                REQUIRE(std::abs(fd - d[k]) <= 1e-6 * std::abs(d[k]) + 1e-14 * std::abs(i) / h + 1e-15);
             }
         }
     }
