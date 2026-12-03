@@ -219,9 +219,12 @@ def test_capacitor_current_is_the_committed_one_kcl_at_every_row(kw):
     k_sw = i["S"] + i["D"] - i["L"] - i["Cs"]
     b_sw = 64 * eps * (abs(i["S"]) + abs(i["D"]) + abs(i["L"]) + abs(i["Cs"])
                        + 1e3 * (24 + 2 * vs) + 8 * 2e-9 / h * vs)
-    assert np.all(abs(k_out[1:]) <= b_out[1:])
-    assert np.all(abs(k_sw[1:]) <= b_sw[1:])
-    assert i["C"][0] == 0.0 and i["Cs"][0] == 0.0   # the zero start's history
+    assert np.all(abs(k_out) <= b_out)
+    assert np.all(abs(k_sw) <= b_sw)
+    # row 0 is the solved start row: each capacitor's current is the one that
+    # closes KCL there (the start companion's 0 A before 2026-12-03): the ON
+    # switch (1 kS) puts 24 V onto Cs held at 0 V, 24 kA; nothing reaches C
+    assert abs(i["C"][0]) <= 1e-12 * 24.0e3 and i["Cs"][0] == pytest.approx(24.0e3, rel=1e-9)
     # the old reading does not hold KCL: tens of mA at the output node
     k_old = i["L"] - np.asarray(r.derived.i_smooth("C")) - i["R"]
     assert np.max(abs(k_old[1:])) > 1e-4

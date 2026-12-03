@@ -38,7 +38,9 @@ namespace pulsim::pwl {
 /// open; an inductor's (a saturable one's) current does not jump. What
 /// stays carries charge: independent voltage sources, a VCVS, a CCVS, an
 /// ideal transformer (its i_p = −n·i_s), a CCCS driven by one of them, an
-/// ideal ON branch-form switch (one with a series R_on, or OFF, is open).
+/// ideal ON branch-form switch (one with a series R_on, or OFF, is open) as
+/// long as no charge passes through it: a charge through it is the first
+/// step's recorded re-initialisation, and the share is refused.
 /// `mask` nullptr (the builder, before any gate is known): a branch-form
 /// switch is open and, like a nonlinear capacitance, must see its voltage
 /// unchanged by the result, which is then the projection with it in the
@@ -83,6 +85,9 @@ namespace pulsim::pwl {
     // the branches whose voltage the result must leave as it is (see above)
     Eigen::Matrix<Index, Eigen::Dynamic, 2> held(graph.num_branches(), 2);
     Index n_held = 0;
+    // ideal ON branch-form elements: the charge must not pass through them (below)
+    Eigen::Matrix<Index, Eigen::Dynamic, 1> ideal_on(graph.num_branches());
+    Index n_ideal = 0;
     Size sw = 0;
     for (Index b = 0; b < graph.num_branches(); ++b) {
         const auto& br = graph.branch(b);
@@ -101,6 +106,7 @@ namespace pulsim::pwl {
         case SK::Switch: case SK::Diode:
             if (pool.is_branch_form(b)) {
                 if (!on || pool.branch_R_on(b) != Real{0}) open(pool.branch_var_id_for_switch(b, graph));
+                else ideal_on[n_ideal++] = pool.branch_var_id_for_switch(b, graph);
                 if (mask == nullptr) held.row(n_held++) << br.from, br.to;
             }
             break;
@@ -135,6 +141,12 @@ namespace pulsim::pwl {
     auto dv = [&](Index nd) { return nd >= 0 ? d[nd] : Real{0}; };
     for (Index h = 0; h < n_held; ++h) {
         if (std::abs(dv(held(h, 0)) - dv(held(h, 1))) > Real{1e-9} * scale) return std::nullopt;
+    }
+    // a charge through an ideal ON branch-form element is the first step's
+    // impulsive re-initialisation, recorded there (`reinit_records`, sample 1)
+    // from the declared row: row 0 keeps it, so the record and the samples agree
+    for (Index k = 0; k < n_ideal; ++k) {
+        if (std::abs(d[ideal_on[k]]) > Real{1e-9} * scale) return std::nullopt;
     }
     Vector y = xn;
     y.head(nn) += d.head(nn);

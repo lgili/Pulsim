@@ -2247,17 +2247,25 @@ inline SimulationResult run_transient(
         // recorded one (the recorded bits follow it; the run starts as before)
         topology::SwitchStateMask row0_mask = stamped_mask;
         bool row0_redecided = false;
+        Vector row0_cap_b;               // per branch: a capacitor's current at the solved row
+        std::vector<Real> row0_cap;      // the same per history entry (StepRunView::row0_cap)
         topology::SwitchStateMask given_mask;   // the start vector's mode, when re-decided
         if (resume_snap == nullptr && !start_from_dc_op) {
             [&]() PULSIM_STEP_DRIVER {
                 row0 = pwl::consistent_start_row(graph, pool, stamped_mask, opts.t_start,
                                                  x, static_cast<bool>(b_extra_fn), &row0_mask,
                                                  nl_refresh ? nullptr : &nl_static,   // a caller's override: not called an extra time
-                                                 &result.start_row_newton_failed);
+                                                 &result.start_row_newton_failed, &row0_cap_b);
                 start_x = x;
                 result.states.pop_back();
                 result.states.push_back(row0);
                 row0_redecided = !(row0_mask == stamped_mask);
+                if (hooks && row0_cap_b.size() > 0) {   // read by the hooks' readers only
+                    for (const auto& e : history.entries()) {
+                        const Real ic = row0_cap_b[e.branch_id];
+                        row0_cap.push_back(std::isnan(ic) ? e.i_prev : ic);
+                    }
+                }
                 if (row0_redecided) {
                     given_mask = stamped_mask;
                     result.restamp_last_switch_state(row0_mask);
@@ -2286,7 +2294,8 @@ inline SimulationResult run_transient(
         if (hooks) {
             hooks->start(x, stamped_mask, {&history, &hs, nullptr, nullptr, nullptr, nullptr, nullptr, false,
                                            row0.size() > 0 ? &row0 : nullptr,
-                                           row0_redecided ? &row0_mask : nullptr});
+                                           row0_redecided ? &row0_mask : nullptr,
+                                           row0_cap.empty() ? nullptr : row0_cap.data()});
         }
         if (sens.on()) {
             sens.refuse_setup(lt != nullptr, static_cast<bool>(nl_refresh),

@@ -1763,6 +1763,8 @@ inline SimulationResult run_transient_trbdf2(
     // the mode row 0 is solved under when it re-decides a diode (run_transient)
     topology::SwitchStateMask row0_mask = initial_mask;
     bool row0_redecided = false;
+    Vector row0_cap_b;               // per branch: a capacitor's current at the solved row
+    std::vector<Real> row0_cap;      // the same per history entry (StepRunView::row0_cap)
     if (resume_from == nullptr) {
         // the stored row 0: the start's algebraic part solved under the
         // mask it records (pwl/consistent_row.hpp); x stays the start
@@ -1770,9 +1772,15 @@ inline SimulationResult run_transient_trbdf2(
             row0 = pwl::consistent_start_row(graph, pool, initial_mask, opts.t_start, x,
                                              static_cast<bool>(b_extra_fn), &row0_mask,
                                              nl_refresh ? nullptr : &nl_static,   // a caller's override: not called an extra time
-                                             &result.start_row_newton_failed);
+                                             &result.start_row_newton_failed, &row0_cap_b);
             result.states.push_back(row0);
             row0_redecided = !(row0_mask == initial_mask);
+            if (hooks && row0_cap_b.size() > 0) {   // read by the hooks' readers only
+                for (const auto& e : history.entries()) {
+                    const Real ic = row0_cap_b[e.branch_id];
+                    row0_cap.push_back(std::isnan(ic) ? e.i_prev : ic);
+                }
+            }
         }();
     } else {
         result.states.push_back(x);
@@ -1782,7 +1790,8 @@ inline SimulationResult run_transient_trbdf2(
     if (hooks) {
         hooks->start(x, initial_mask, {&history, &hs, &last_probe_dt, nullptr, nullptr, nullptr, nullptr, false,
                                        row0.size() > 0 ? &row0 : nullptr,
-                                       row0_redecided ? &row0_mask : nullptr});
+                                       row0_redecided ? &row0_mask : nullptr,
+                                       row0_cap.empty() ? nullptr : row0_cap.data()});
     }
     if (lt) {
         if (resume_from != nullptr && !resume_from->loss_state.empty()) {

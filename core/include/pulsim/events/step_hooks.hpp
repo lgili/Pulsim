@@ -104,6 +104,10 @@ struct StepRunView {
     /// The mode `row0` is solved under when it is not the start's mask (a
     /// diode re-decided for the row alone); nullptr: the start's mask.
     const topology::SwitchStateMask* row0_mask = nullptr;
+    /// With `row0`: per history entry, a capacitor's current at the solved
+    /// row (the one that closes KCL there; the start companion's i_prev
+    /// otherwise). nullptr: the companion's i_prev.
+    const Real* row0_cap = nullptr;
 };
 
 class StepHooks {

@@ -36,8 +36,9 @@ on are bit-identical on every benchmark run (335 runs: `pwl`, `pwl` with the rel
   entries are kept.
 - **The start's charge share** (`builder.initial_state()` and row 0's contradiction path,
   `pwl/charge_projection.hpp`) is now built from the DC system with the branches that carry no
-  charge in zero time taken out. A VCVS, CCVS, CCCS, ideal transformer or ON ideal branch-form
-  switch now carries its charge. Resistive and inductive Newton laws carry none. Before, any of these
+  charge in zero time taken out. A VCVS, CCVS, CCCS or ideal transformer now carries its charge.
+  A charge through an ON ideal branch-form switch is the first step's recorded re-initialisation
+  (`reinit_records`, sample 1, from the declared row), so such a start keeps the declared row 0. Resistive and inductive Newton laws carry none. Before, any of these
   anywhere in the circuit dropped the share. 400 V onto C_top undeclared + C_bot at 100 V, with one of
   them on other nodes, read 100 V at the midpoint on every row; it now reads 250 V from row 0, as the
   exact engine does. The midpoint's error against the exact engine over 0.2 ms went from 150 V to
@@ -46,12 +47,19 @@ on are bit-identical on every benchmark run (335 runs: `pwl`, `pwl` with the rel
   output: 250 V / 125 V, the value the first step from a waveform source gives, where the exact
   engine reads 235.29 V / 117.65 V (its start is a least C-weighted change).
 
-Changed test expectations: `test_power_mosfet.py`'s fq_device-against-composite comparison and
-`test_newton_device_currents.py`'s composite drain-current check now compare currents from row 1,
-and the first asserts the composite's solved row 0. Before, both sides were the zero given row at
-row 0. Now the composite's row 0 is solved (10 A and 3.9992 A through the load), and the other side
-of each comparison reads at row 0 either an external law's given row or a capacitor's start
-companion (0 A), as documented for a capacitor's `res.i`.
+- **A capacitor's current at a solved row 0** (`res.i(C)` with `record_currents=`, a composite's
+  C_gd / C_ds parts, a recorder's capacitor reading) is now the current that closes KCL at that row,
+  taken from the row's solve. Before, it read the start companion (0 A at a zero start), so KCL
+  through a capacitor failed at row 0: 20 V / 5 Ω onto 1 nF read 4 A in the resistor and 0 A in the
+  capacitor; both read 4 A now. A row 0 that keeps the given vector still reads the start companion.
+
+Changed test expectations: `test_power_mosfet.py`'s fq_device-against-composite comparison compares
+currents from row 1 and asserts the composite's solved row 0 (10 A through the load); the fq_device
+form, an external law, keeps the given row (0 A). `test_result_i_all_kinds.py`'s RC envelope test:
+`i_C[0]` 0 → `V_in/R` = 5 mA, and KCL is asserted from row 0 instead of row 1.
+`test_result_i_resistor.py`'s buck KCL test: KCL from row 0 instead of row 1, and `Cs[0]` 0 → 24 kA
+(the ON 1 kS switch puts 24 V onto Cs held at 0 V). `test_newton_device_currents.py`'s composite
+drain current is compared from row 0 again.
 
 ### Changed (every result with `add_power_mosfet(channel=p.ChannelTable(...))` moves): the tabulated channel is passive and monotone on the whole plane
 

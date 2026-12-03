@@ -72,7 +72,11 @@ namespace pulsim::pwl {
                                                  bool has_b_extra_fn,
                                                  topology::SwitchStateMask* row_mask = nullptr,
                                                  const NonlinearRefreshFn* nl = nullptr,
-                                                 bool* nl_failed = nullptr) {
+                                                 bool* nl_failed = nullptr,
+                                                 Vector* cap_i = nullptr) {
+    // `cap_i` (set only when the row is solved): per branch, a capacitor's
+    // current at the solved row (from -> to, the one that closes KCL
+    // there); NaN on every other branch
     // shortcut: a dense solve; above this size the row keeps the given
     // vector (a sparse rank-revealing solve if large circuits need it).
     constexpr Index kMaxUnknowns = 512;
@@ -201,7 +205,7 @@ namespace pulsim::pwl {
                         projected = true;
                         const auto y = charge_projected_nodes(graph, pool, caps, rhs.tail(nc), x0, t,
                                                               false, &mode);
-                        if (!y) return fail();
+                        if (!y) return x0;   // the share refused: not a Newton failure
                         for (Index k = 0; k < nc; ++k) {
                             const auto& br = graph.branch(caps[static_cast<Size>(k)]);
                             rhs[n + k] = (br.from >= 0 ? (*y)[br.from] : Real{0}) -
@@ -370,6 +374,10 @@ namespace pulsim::pwl {
             if (std::abs(d[i]) > kSnap * (i < nn ? sv : si)) x[i] = x0[i] + d[i];
         }
         if (row_mask != nullptr) *row_mask = mode;
+        if (cap_i != nullptr) {
+            cap_i->setConstant(graph.num_branches(), std::numeric_limits<Real>::quiet_NaN());
+            for (Index k = 0; k < nc; ++k) (*cap_i)[caps[static_cast<Size>(k)]] = d[n + k];
+        }
         return x;
     }
 }
