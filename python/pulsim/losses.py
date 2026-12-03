@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import math
 import warnings
-from typing import Any, Callable, Dict, List, Mapping, Optional, Union
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
 import numpy as np
 
@@ -2371,12 +2371,19 @@ def device_loss_summary(
     # current jumps there too (a Shockley diode in series with the buck's
     # switch read i_rms -1.35e-4 at dt = 5e-8 against the restart-rule
     # reference, the switch +2.3e-5). Peaks do not move: an end row is a sample.
-    states_e, states_qe, states_qe_w = states_s, states_q, states_q_w
-    if at_end is not None and at_end.any():
-        k = np.flatnonzero(at_end)
-        states_e, states_qe = states_s.copy(), states_q.copy()
-        states_e[k - 1] = states_qe[k - 1] = states[k]
-        states_qe_w = win.cont(states, states_qe)[1]
+    # Built on first use (two copies of the states), by those readers only.
+    _edge_cache: Dict[str, np.ndarray] = {}
+
+    def _edge_starts() -> "Tuple[np.ndarray, np.ndarray, np.ndarray]":
+        if not _edge_cache:
+            e, q, q_w = states_s, states_q, states_q_w
+            if at_end is not None and at_end.any():
+                k = np.flatnonzero(at_end)
+                e, q = states_s.copy(), states_q.copy()
+                e[k - 1] = q[k - 1] = states[k]
+                q_w = win.cont(states, q)[1]
+            _edge_cache.update(e=e, q=q, q_w=q_w)
+        return _edge_cache["e"], _edge_cache["q"], _edge_cache["q_w"]
 
     def _branch_v(st: np.ndarray, desc_nodes) -> np.ndarray:
         f, to = desc_nodes
@@ -2413,6 +2420,7 @@ def device_loss_summary(
         nodes = desc.get("nodes", (None, None))
         if col < 0 or nodes[0] is None or nodes[1] is None:
             return None
+        _, states_qe, states_qe_w = _edge_starts()
         i_w, i_ws, i_wq = states_w[:, col], states_s_w[:, col], states_qe_w[:, col]
         p_w, p_ws = win.cont(_branch_v(states, nodes) * states[:, col],
                              _branch_v(states_qe, nodes) * states_qe[:, col])
@@ -2570,6 +2578,7 @@ def device_loss_summary(
             if nodes[0] is None or nodes[1] is None:
                 continue
             v_full = _branch_v(states, nodes)
+            states_e = _edge_starts()[0]
             v_full_s = _branch_v(states_e, nodes)
             # Each step is a line in v_D AND in i_D (the per-step model
             # every integral here uses), so a window bound inside a step
@@ -2665,6 +2674,7 @@ def device_loss_summary(
             nodes = desc.get("nodes", (None, None))
             rd = _kmod.static_device_readings(builder.graph, builder.pool,
                                               states, int(bid))
+            states_e = _edge_starts()[0]
             rd_s = _kmod.static_device_readings(builder.graph, builder.pool,
                                                 states_e, int(bid))
             if rd is None or rd_s is None or nodes[0] is None or nodes[1] is None:
