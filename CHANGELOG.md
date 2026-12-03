@@ -482,7 +482,8 @@ capacitor from V_th, now recorded in `reinit_records` at each located turn-on (w
 added: −2.2e-7). The trajectory moves too (`V_th = 0`): v_out(3 ms) was 5.9 mV (T/400) and 5.2 mV (T/800)
 below a T/20000 run, now 0.47 mV and 0.12 mV above. Also moved: `half_bridge_transformer_dc`
 (a secondary diode's turn-off 27.5 ns after an edge, located at 0.6710275305 ms against 0.6710275322
-ms at dt = 2 ns; before, at the edge; V(out)'s largest error over the run 8.6e-6 V → 7.2e-6 V) and the current-source
+ms at dt = 2 ns; before, at the edge; V(out)'s largest error over the run 8.6e-6 V → 7.2e-6 V; its release
+golden `goldens/pwl` regenerated: V(out) at 0.75 ms 5.749808176 → 5.749810944 V, a dt/100 run 5.749811449 V) and the current-source
 clamp of `test_restart_jump_conservation.py` (the turn-on located at 138 ps, its 2 ps R_on
 settling recorded: 1e-13 J). Every other cell of the `pwl` identity set (387/388) and 19 of 20
 switching circuits under the release options are bit-identical; without the split nothing
