@@ -348,7 +348,7 @@ def analytic_worker(unit, names, emit):
                 save_unit(d)
                 emit(f"DONE {name}")
                 continue
-            with warnings.catch_warnings(), nd.builder_form(spec["form"]), nd.plan_defaults(spec.get("plan", False)):
+            with warnings.catch_warnings(), rs.profile_of(name), nd.builder_form(spec["form"]), nd.plan_defaults(spec.get("plan", False)):
                 warnings.simplefilter("ignore")
                 kw = spec["kw"]
                 if spec.get("route"):
@@ -608,7 +608,7 @@ def render():
         wall = sum(u["cells"][n].get("wall_s") or 0 for u in diff.values() if n in u["cells"])
         L.append(f"| {n} | {s['group']} | " + " | ".join(map(str, cnt)) + f" | {tot} | {wall:.1f} |")
     exp = expected_a("## Differential matrix")
-    ok = len(exp) == 5 and all(tuple(_counts(diff, n)[0][:5]) == v and _counts(diff, n)[0][5] == 0
+    ok = len(exp) >= 5 and all(tuple(_counts(diff, n)[0][:5]) == v and _counts(diff, n)[0][5] == 0
                                for n, v in exp.items())
     L += ["", f"Configuration (a) reproduces REFERENCE_STATUS.md's strict counts: **{'yes' if ok else 'NO'}**"
           f" (read from that file: {exp}).", ""]
@@ -620,7 +620,7 @@ def render():
             if sum(cnt):
                 L.append(f"| {n} | " + " | ".join(map(str, cnt)) + " |")
         exp = expected_a("## Analytic set")
-        ok = len(exp) == 5 and all(tuple(_counts(ana, n)[0][:5]) == v for n, v in exp.items())
+        ok = len(exp) >= 5 and all(tuple(_counts(ana, n)[0][:5]) == v for n, v in exp.items())
         L += ["", "`auto` (today) has no analytic rows: the cases name their engine; the route rows route them.",
               f"Configuration (a) reproduces REFERENCE_STATUS.md's analytic counts: **{'yes' if ok else 'NO'}**.", ""]
     allu = {**diff, **ana}
@@ -836,7 +836,7 @@ def suite_refusals():
             n += 1
             L.append(f"{n}. {len(hit)} test{'s' * (len(hit) > 1)}, option `{opt}`: {what}. Repro: `{hit[0]}` under "
                      "`-p next_defaults_pytest`.")
-    return L
+    return L if n else L + ["(none)"]
 
 
 def pytest_section():

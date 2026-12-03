@@ -27,7 +27,7 @@ The seven defaults below changed. "Restore" is the keyword that gives back the
 
 | # | Default | 2.x | 3.0 | What you will see | Restore |
 |---|---|---|---|---|---|
-| 1 | Fixed-step (`pwl`) restart rule | `discontinuity_restart=False` | `True` (not under `mmc_arms`; a route reason says so) | Fixed-step results move, mostly toward the truth. A PWM edge is taken at its own instant, not one `dt` early (edges at 0, 3, 10, 13, 20, 23 µs instead of 2.9 .. 29.9 µs on the event-row test). An instantaneous current cut becomes an impulse record (`result.reinit_records`) and can warn (`impulse_energy`). Each run costs more instructions per step (see [Cost](#cost)). <!-- src: RELEASE_MAP_2026-12-01.md section 4 (a), test_event_rows row --> | `discontinuity_restart=False` |
+| 1 | Fixed-step (`pwl`) restart rule | `discontinuity_restart=False` | `True` (not under `mmc_arms`; a route reason says so) | Fixed-step results move, mostly toward the truth. A PWM edge is taken at its own instant, not one `dt` early (edges at 0, 3, 10, 13, 20, 23 µs instead of 2.9 .. 29.9 µs on the event-row test). The event recorded at the start edge (t = 0) shows no jump: its left limit is row 0, already solved with the source's value, so a reader that counts every event as a source jump counts one too many. An instantaneous current cut becomes an impulse record (`result.reinit_records`) and can warn (`impulse_energy`). Each run costs more instructions per step (see [Cost](#cost)). <!-- src: RELEASE_MAP_2026-12-01.md section 4 (a), test_event_rows row --> | `discontinuity_restart=False` |
 | 2 | Fixed-step event split | `enable_substep_state_correction=False` | follows the restart rule (on with it) | Diode commutations are located inside the step: more factorisations per run (`event_refactors` on `buck_dcm` 75 without the split → 163 with the split and the restart re-takes), and the split's snap band is `split_snap=1e-6` (2.1 moved edges by up to `dt/100`). <!-- src: CHANGELOG "Cost of event splitting (declared)"; "Fixed engine: simulate(split_snap=...)" --> | `enable_substep_state_correction=False` (or `discontinuity_restart=False`, which turns both off) |
 | 3 | Device stamping path (`pwl`, `trbdf2`) | `device_path='legacy'` (hand stamps) | `'interface'` (the unified device interface) | Intended to give the same numbers; none of the failing tests of the release branch's full pytest run (before its fixes) was traced to this flip. <!-- src: RELEASE_MAP_2026-12-01.md section 4 "Per default flip": device_path none attributed --> | `device_path='legacy'` |
 | 4 | Controller tick time on the fixed engine | `control_tick='label'` | `'state'` | A control graph's tick k samples `x(kT)` and holds from `kT`. Under `'label'` every tick after tick 0 ran one solver step early (it sampled `x(kT - dt)`). Closed-loop numbers on `pwl` move by up to one step of controller timing; `trbdf2` ticks on the exact instants in both modes. <!-- src: docs/control-graph.md "The law" --> | `control_tick='label'` |
@@ -412,32 +412,38 @@ the new defaults is most likely to meet:
 
 ## Cost
 
-The new defaults cost more. Measured on one LTO build (instructions around
-`simulate()`, min over 3 calls per process, medians of 5 interleaved
-rounds): the 2.x defaults against the release defaults. The release set was
-measured as the rehearsed set minus `mode_selection='auto'` and minus the
-branch form, which stay opt-in.
+The new defaults cost more. Instructions around `simulate()`, min over 3
+calls per process, medians over interleaved rounds, LTO builds. "Before" is
+the same code with the 2.x defaults; the release set is the rehearsed set
+minus `mode_selection='auto'` and minus the branch form, which stay opt-in.
+The four `pwl` / `trbdf2` rows and the three exact-engine rows come from two
+measurements (dates and bases below the table).
 <!-- src: RELEASE_COST_SPLIT_2026-12-01.md "Method" and "Plain-language summary", last bullet -->
 
-| Case | Engine | 2.x | Change | Steps |
+| Case | Engine | Before | Change | Steps |
 |---|---|---|---|---|
-| `buck_pwl` | `pwl`, per step | 3030 instructions | **+36.6 %** | 20000 (unchanged) |
-| `vsi_pwl` | `pwl`, per step | 4631 instructions | **+22.8 %** | 100000 (unchanged) |
-| `buck_trbdf2` | `trbdf2`, per step | 11052 instructions | +0.3 to +0.4 % | 3291 (unchanged) |
-| `bridge_trbdf2` | `trbdf2`, per step | 12863 instructions | +0.3 to +0.4 % | 1203 → 1204 |
+| `buck_pwl` | `pwl`, per step | 3037 instructions | **+38.0 %** | 20000 (unchanged) |
+| `vsi_pwl` | `pwl`, per step | 4624 instructions | **+23.7 %** | 100000 (unchanged) |
+| `buck_trbdf2` | `trbdf2`, per step | 11050 instructions | +0.4 % | 3291 (unchanged) |
+| `bridge_trbdf2` | `trbdf2`, per step | 12875 instructions | +0.5 % | 1203 (unchanged) |
 | `buck_ccm` | exact, per run | 14.8 M | **+497 %** | 410 (rows 411 → 3558) |
 | `bridge3` | exact, per run | 2209 M | **−37 %** | 40009 (rows 40010 → 3669) |
 | `active_clamp_forward` | exact, per run | 384 M | **+1311 %** | 1950 (rows 1951 → 63340) |
 
-<!-- src: RELEASE_COST_SPLIT_2026-12-01.md "Fixed engine" totals line (2.x per step), "Plain-language summary" (changes), "Exact engine" output-rule row (rows); RELEASE_MAP_4_2026-12-01.md section 4 (trbdf2 and exact 2.x values) -->
+<!-- src: RELEASE_COST_SPLIT_2026-12-01.md "Fixed engine" totals line (2.x per step), "Plain-language summary" (changes), "Exact engine" output-rule row (rows); RELEASE_MAP_4_2026-12-01.md section 4 (exact 2.x values). These sources stand for the three exact-engine rows; the four pwl / trbdf2 rows: the paragraph below -->
 
-Re-measured on 2026-12-02 against the final integration head (9ca6e8f5, its
-own defaults) with LTO packages on both sides, medians of 9 interleaved
-rounds, a byte copy of the base as control (control within ±0.05 %):
-`buck_pwl` +36.7 %, `vsi_pwl` +22.9 %, `buck_trbdf2` +0.37 %,
-`bridge_trbdf2` +0.45 %; with the restart rule already on in the base
-(`fwd_restart`, `hbt_restart`) the other flips add +14.6 % and +14.0 %.
-<!-- src: p4-mosfet/.scratch/fu/summary16.txt, cost_raw.txt (release tip 41f22320) -->
+The four `pwl` / `trbdf2` rows are the measurement of 2026-12-03: the
+integration head (6618f405, its own defaults) against this release branch
+(8bbb25de), LTO packages on both sides, medians of 9 interleaved rounds, a
+byte copy of the base as control (control within ±0.03 %): `buck_pwl`
++38.00 %, `vsi_pwl` +23.70 %, `buck_trbdf2` +0.41 %, `bridge_trbdf2`
++0.53 %; with the restart rule already on in the base (`fwd_restart`,
+`hbt_restart`) the other flips add +14.9 % and +14.3 %. The three exact-engine
+rows are the 2026-12-01 measurement and were not repeated. The same harness on
+2026-12-02 (base 9ca6e8f5, an earlier tip of this branch) read +36.7 %,
++22.9 %, +0.37 % and +0.45 %; the difference between the two days was not
+attributed to the base or to the tip.
+<!-- src: p3-simulation/.scratch/m858/m8/cost_raw_release.txt, final.out (2026-12-03) -->
 
 In plain terms: a fixed-step run takes about 1.2 to 1.4 times the
 instructions it took; a variable-step run about the same; an exact-engine run
@@ -449,7 +455,9 @@ back the exact engine's 2.x rows and cost.
 
 Each default alone on top of the 2.x defaults (per step on `pwl` and
 `trbdf2`, per run on the exact engine). Within ±1 % is the measurement
-floor. The options that stay opt-in are costed in
+floor. This table is the 2026-12-01 measurement, on an earlier base than the
+totals above: its columns add up to that day's totals (+36.6 % and +22.8 %),
+not to today's. The options that stay opt-in are costed in
 [Available as an option](#available-as-an-option-not-a-default).
 <!-- src: RELEASE_COST_SPLIT_2026-12-01.md tables "Fixed engine", "trbdf2", "Exact engine" -->
 
