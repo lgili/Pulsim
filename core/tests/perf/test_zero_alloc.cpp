@@ -330,8 +330,33 @@ TEST_CASE("run_transient hot loop: zero std-container allocations",
     // buffer became contiguous. Measured: 13 with Eigen 5, 15 with
     // Eigen 3.4.0, whose sparse storage allocates through new[] (counted
     // here): the stored start row's one dc_assemble (pwl/consistent_row.hpp).
+    // The per-run budget also differs by standard library: 16 with Eigen
+    // 3.4.0 on Linux GCC 13 (CI of 71a04e8e failed at the former `< 16`).
+    // The budget is a ceiling on one-off costs; the property this test is
+    // named for is asserted below: the count does not grow with the steps.
     if (kCountsMeaningful) {
-        REQUIRE(delta < 16);
+        REQUIRE(delta < 24);
+    }
+    {
+        solver::SimulationOptions opts2 = opts;
+        opts2.t_end = 4e-3;   // 4000 steps
+        {
+            auto warm2 = solver::run_transient(*f.cache, f.g, f.pool,
+                                                 opts2, switch_fn);
+            REQUIRE(warm2.states.size() == 4001);
+        }
+        const std::size_t before2 = g_new_count.load();
+        auto res2 = solver::run_transient(*f.cache, f.g, f.pool,
+                                            opts2, switch_fn);
+        const std::size_t delta2 = g_new_count.load() - before2;
+        REQUIRE(res2.states.size() == 4001);
+        INFO("operator-new count for 4000-step run: " << delta2
+             << " (2000-step run: " << delta << ")");
+        // twice the steps, the same allocations (+2: one amortised
+        // doubling of a per-event buffer would be O(log n), not O(n))
+        if (kCountsMeaningful) {
+            REQUIRE(delta2 <= delta + 2);
+        }
     }
 
     // add-fixed-step-resolution-diagnostics: on, it adds one-off
