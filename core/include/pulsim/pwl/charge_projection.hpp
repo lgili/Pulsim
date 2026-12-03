@@ -30,8 +30,9 @@ namespace pulsim::pwl {
 /// engines' first step shares it. Nodes no capacitor or source reaches keep
 /// `xn`. `dc_only`: the DC sources only (a waveform's value is the run's).
 /// nullopt: a branch that could carry that charge otherwise (a controlled
-/// voltage source, a transformer, a branch-form switch, a nonlinear or
-/// stateful device), the sources contradict each other, or too large.
+/// voltage source, a current-controlled current source, a transformer, a
+/// branch-form switch, a nonlinear or stateful device), the sources
+/// contradict each other, or too large.
 [[nodiscard]] inline std::optional<Vector> charge_projected_nodes(
         const topology::Graph& graph, const DevicePool& pool,
         const std::vector<Index>& caps, const Vector& target,
@@ -62,7 +63,7 @@ namespace pulsim::pwl {
             V = models::PulseVoltageSource::value_at(pool.pulse_voltage_source_params(b), t);
             break;
         case SK::Resistor: case SK::Switch: case SK::Capacitor: case SK::Inductor:
-        case SK::Diode: case SK::CurrentSource: case SK::VCCS: case SK::CCCS:
+        case SK::Diode: case SK::CurrentSource: case SK::VCCS:
         case SK::SineCurrentSource: case SK::PulseCurrentSource: case SK::PwlCurrentSource:
             continue;
         default:

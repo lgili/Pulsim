@@ -2025,12 +2025,9 @@ public:
             return known;
         };
         auto known = *place(cap_adj, is_from, true);
-        // A DC voltage source fixes its nodes as well: placed with the
-        // declared capacitors, an undeclared capacitor across the source
-        // starts free (the exact engine's reading) instead of at minus the
-        // declared values (400 V across C_top undeclared + C_bot at 400 V
-        // started C_top at -400 V, and the first step put the midpoint at
-        // 600 V). Only when a nonzero value was declared (none, or all
+        // A DC voltage source fixes its nodes as well (400 V across C_top
+        // undeclared + C_bot at 400 V started C_top at -400 V, and the first
+        // step put the midpoint at 600 V). Only when a nonzero value was declared (none, or all
         // zero: the zero start stays, as `simulate` reads an all-zero
         // vector), and only a DC source (a waveform's start value is the
         // run's). Declarations the sources contradict keep the placement
@@ -2054,15 +2051,12 @@ public:
                 from.try_emplace(br.from, true);
                 from.try_emplace(br.to, false);
             }
-            if (auto with_sources = place(adj, from, false)) {
-                known = std::move(*with_sources);
-                // an undeclared capacitor from a placed node to an unplaced
-                // one keeps 0 V (the zero start's): a thermal C_th from a
-                // 25 V ambient source to T_j started at -25 V and held T_j
-                // at 0 °C. Never over a placed node (a capacitor across a
-                // source starts free). Ground spreads first: a node an
-                // undeclared capacitor ties to ground keeps its zero start
-                // (a split link's mid stays 0 V, C_bot discharged).
+            // an undeclared capacitor from a placed node to an unplaced one
+            // keeps 0 V (the zero start's): a thermal C_th from a 25 V ambient
+            // source to T_j started at -25 V and held T_j at 0 °C. Never over
+            // a placed node. Ground spreads first: a node an undeclared
+            // capacitor ties to ground keeps its zero start.
+            const auto spread = [&](std::unordered_map<Index, Real>& kn) {
                 std::vector<char> grounded(static_cast<Size>(std::max<Index>(n_nodes, 0)), 0);
                 auto at_ground = [&](Index nd) { return nd < 0 || grounded[static_cast<Size>(nd)] != 0; };
                 for (bool grew = true; grew;) {
@@ -2073,8 +2067,8 @@ public:
                         if (br.from >= n_nodes || br.to >= n_nodes) continue;
                         if (at_ground(br.from) == at_ground(br.to)) continue;
                         const Index nd = at_ground(br.from) ? br.to : br.from;
-                        if (known.contains(nd)) continue;
-                        known[nd] = Real{0};
+                        if (kn.contains(nd)) continue;
+                        kn[nd] = Real{0};
                         grounded[static_cast<Size>(nd)] = 1;
                         grew = true;
                     }
@@ -2085,30 +2079,40 @@ public:
                         if (!pool_.is_capacitor(b) || initial_conditions_.contains(b)) continue;
                         const auto& br = graph_.branch(b);
                         if (br.from < 0 || br.to < 0) continue;   // ground: placed above
-                        const auto f = known.find(br.from), t = known.find(br.to);
-                        if ((f == known.end()) == (t == known.end())) continue;
-                        if (f == known.end()) known[br.from] = t->second;
-                        else known[br.to] = f->second;
+                        const auto f = kn.find(br.from), t = kn.find(br.to);
+                        if ((f == kn.end()) == (t == kn.end())) continue;
+                        if (f == kn.end()) kn[br.from] = t->second;
+                        else kn[br.to] = f->second;
                         grew = true;
                     }
                 }
-                // An undeclared capacitor reads 0 V on the exact engine (its
-                // minimum-norm value) before the sources' charge is shared:
-                // where the placement above leaves one at another voltage
-                // than that charge gives (400 V onto C_top undeclared + C_bot
-                // at 300 V: C_top 100 V, the exact engine 50 V), the nodes
-                // take the charge's (a start the walk already places so keeps
-                // its bits).
+            };
+            if (auto with_sources = place(adj, from, false)) {
+                // The capacitors' voltages without the sources (what a
+                // waveform source's first step shares from, and the exact
+                // engine's start: declared values, an undeclared capacitor
+                // determined by them or else at 0 V), then the DC sources'
+                // charge shared through them. The source walk alone left an
+                // undeclared capacitor across a source "free": 400 V onto
+                // C_top undeclared + C_bot at 300 V read 300 V at the
+                // midpoint, the exact engine 350 V. A start the walk already
+                // places so keeps its bits.
+                auto caponly = known;
+                spread(caponly);
+                known = std::move(*with_sources);
+                spread(known);
+                auto at = [](const std::unordered_map<Index, Real>& kn, Index nd) {
+                    const auto it = kn.find(nd);
+                    return it == kn.end() ? Real{0} : it->second;
+                };
                 std::vector<Index> caps;
                 for (Index b = 0; b < graph_.num_branches(); ++b) {
                     if (pool_.is_capacitor(b)) caps.push_back(b);
                 }
-                pulsim::Vector target = pulsim::Vector::Zero(static_cast<int>(caps.size()));
+                pulsim::Vector target(static_cast<int>(caps.size()));
                 for (Size k = 0; k < caps.size(); ++k) {
-                    if (const auto it = initial_conditions_.find(caps[k]);
-                        it != initial_conditions_.end()) {
-                        target[static_cast<Index>(k)] = it->second;
-                    }
+                    const auto& br = graph_.branch(caps[k]);
+                    target[static_cast<Index>(k)] = at(caponly, br.from) - at(caponly, br.to);
                 }
                 pulsim::Vector xn = pulsim::Vector::Zero(static_cast<int>(n_nodes));
                 for (const auto& [node, v] : known) {

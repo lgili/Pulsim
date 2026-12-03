@@ -223,7 +223,7 @@ def test_an_undeclared_split_link_shares_the_source_by_charge():
 # 400 V by charge: a = 100 + 300/2 = 250 V. It refuses a waveform source in a
 # capacitor loop, so its reading is taken with the DC source of the same value.
 # Before: a DC source placed C_top at 300 V (a = 100 V at every row); a sine /
-# PWM source left row 0 at the given vector (a = 100 V, vin = 100 V) and the
+# PWM / pulse source left row 0 at the given vector (a = 100 V, vin = 100 V) and the
 # first step shared the charge (250 V from row 1). Bound rel 1e-6 of 400 V;
 # a miss is 150 V. Over the 1 ns run the leak moves a by 1e-3 V.
 
@@ -235,8 +235,10 @@ def _bus_divider(src, cb=100.0, ct=None):
         b.add_sine_voltage_source("V1", "vin", "gnd", 0.0, 400.0, 50.0, np.pi / 2)
     elif src == "sine0":    # 0 V at t = 0, 400 V at t = 5 ms
         b.add_sine_voltage_source("V1", "vin", "gnd", 0.0, 400.0, 50.0, 0.0)
-    else:                   # PWM high (400 V) at t = 0
+    elif src == "pwm":      # PWM high (400 V) at t = 0
         b.add_pwm_voltage_source("V1", "vin", "gnd", 400.0, 0.0, 1e3, 0.5)
+    else:                   # a pulse at 400 V from t = 0
+        b.add_pulse_voltage_source("V1", "vin", "gnd", 0.0, 400.0, 0.0, 1.0)
     b.add_capacitor("Ct", "vin", "a", 200e-12, c0=ct)
     b.add_capacitor("Cb", "a", "gnd", 200e-12, c0=cb)
     b.add_resistor("R", "a", "gnd", 1e6)
@@ -250,12 +252,29 @@ def _bus_run(b, engine, t_start=0.0):
 
 
 @pytest.mark.parametrize("engine", ("pwl", "trbdf2", "dsed"))
-@pytest.mark.parametrize("src", ("dc", "sine", "pwm"))
+@pytest.mark.parametrize("src", ("dc", "sine", "pwm", "pulse"))
 def test_a_bus_source_onto_declared_capacitors_shares_its_charge(src, engine):
     r = _bus_run(_bus_divider("dc" if engine == "dsed" else src), engine)
     a, vin = np.asarray(r.v("a")), np.asarray(r.v("vin"))
     assert abs(vin[0] - 400.0) <= 1e-6 * 400.0
     assert abs(a[0] - 250.0) <= 1e-6 * 400.0 and abs(a[1] - 250.0) <= 1e-6 * 400.0
+
+
+@pytest.mark.parametrize("engine", ("pwl", "trbdf2", "dsed"))
+def test_an_undeclared_capacitor_the_declared_ones_determine_keeps_their_voltage(engine):
+    # 1 uF undeclared across C_bulk (100 uF at 12 V), no source: the declared
+    # value decides both (the exact engine's reading), nothing to share. A
+    # placement that read every undeclared capacitor at 0 V would start at
+    # 12·100/101 = 11.88 V (review probe of this change).
+    b = p.CircuitBuilder()
+    b.add_capacitor("Cbulk", "o", "gnd", 100e-6, c0=12.0)
+    b.add_capacitor("Cpar", "o", "gnd", 1e-6)
+    b.add_resistor("R", "o", "gnd", 10.0)
+    assert list(b.initial_state()) == [12.0]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=1e-6, dt=1e-8, engine=engine)
+    assert abs(float(r.v("o")[0]) - 12.0) <= 1e-6 * 12.0   # a miss is 0.12 V
 
 
 @pytest.mark.parametrize("engine", ENGINES)
@@ -303,7 +322,9 @@ def test_a_loss_port_behind_a_waveform_bus_source_reads_no_start_heat():
     # As test_a_loss_port_reads_the_solved_start with a 400 V sine bus (at its
     # peak at t_start) and an undeclared input capacitor across it: the start
     # vector leaves vin and C_in at 0 V; row 0 shares the source's 400 V into
-    # C_in, so Q1 (ON) reads v = 0 there and conducts only i_L = 10 A.
+    # C_in, so Q1 (ON) reads v = 0 there and conducts only i_L = 10 A. (The
+    # tracker also reads no start heat from the base's row 0, the given vector
+    # with vin = sw = 0 V: the energy bound guards, the row-0 reads fail there.)
     b = p.CircuitBuilder()
     b.add_sine_voltage_source("Vin", "vin", "gnd", 0.0, 400.0, 50.0, np.pi / 2)
     b.add_capacitor("Cin", "vin", "gnd", 10e-6)

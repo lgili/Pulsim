@@ -16,10 +16,14 @@ by charge (the C-weighted least change, `pwl/charge_projection.hpp`), and the fi
 - `builder.initial_state()` with a DC source placed an undeclared capacitor across it "free" (at
   whatever the source and the declared capacitors left it): 400 V onto C_top (undeclared) in
   series with C_bot (`c0` = 300 V) read 300 V at the midpoint on every row of `pwl` / `trbdf2`,
-  350 V on the exact engine. The placement now shares the charge (350 V; 375 V with C_top three
-  times C_bot); a start the old placement already put there keeps its bits (C_bot at 400 V:
-  400 V, as before). An undeclared split link with a nonzero declaration elsewhere (an inductor
-  `i0`): mid 0 → 200 V (exact engine 200 V; the zero start's first step 200 V).
+  350 V on the exact engine. The placement now takes the capacitors' voltages without the
+  sources (declared values; an undeclared capacitor at the voltage the declared ones give it, else
+  0 V: what a waveform source's first step shares from) and shares the DC sources' charge through
+  them (350 V; 375 V with C_top three times C_bot); a start the old placement already put there
+  keeps its bits (C_bot at 400 V: 400 V, as before). An undeclared split link with a nonzero
+  declaration elsewhere (an inductor `i0`): mid 0 → 200 V (exact engine 200 V; the zero start's
+  first step 200 V). Not when a controlled voltage source, a transformer, a branch-form switch or
+  a nonlinear / stateful device is in the circuit (the placement as before).
 - Row 0 of `pwl` / `trbdf2` kept the start vector as given when the declarations contradicted a
   source (row 1 then read the shared charge): it now stores the shared charge. A sine / pulse /
   PWM bus source at 400 V onto C_bot at 100 V: row 0 a = 100 → 250 V, vin = 100 → 400 V (rows
@@ -36,8 +40,8 @@ Rows 1.. are bit-identical on all 112 benchmark circuits the reader loads × `pw
 release options) and `trbdf2` (335 runs, the 103 the exact engine runs among them); row 0 of the
 benchmark circuits now differs from the exact engine's on 8 of 103 (was 9; what remains is in
 `docs/known-limitations.md`). Untouched: `resume_from`, `start_from_dc_op=True`, an explicit
-`initial_state=` (its capacitor voltages are what the row shares from), a start that was
-already consistent (no extra solve), and `dsed`. Test expectations changed:
+`initial_state=` (its capacitor voltages are what the row shares from), the node voltages of a
+start that was already consistent (no extra solve; only a loop current moves, as above), and `dsed`. Test expectations changed:
 `test_consistent_row_zero.py`'s contradicting declarations (row 0 kept as given → 5 V, the exact
 engine's) and its undeclared split link (mid 0 → 200 V, the exact engine's);
 `test_engine_conformance.py`'s F-Y-7 start record: pwl's row 0 for two capacitors closed by a 0 V
