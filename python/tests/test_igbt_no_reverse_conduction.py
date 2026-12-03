@@ -42,9 +42,18 @@ def _ic(vce, vge=15.0, **kw):
 
 
 def test_it_never_conducts_backwards():
-    """The property. Every one of these was negative before."""
+    """The property. Every one of these carried tens to hundreds of
+    amps backwards before. Below the knee only a leakage is left, it
+    follows V_CE (passive: the clamp used to keep I_C >= 0 there,
+    i.e. +3.3e-4 A flowing against V_CE, generating power), and it is
+    bounded by v_knee²/(4·V_CE_sat·R_CE_sat) = 3.3e-4 A
+    (models/igbt_level1.hpp)."""
+    bound = 0.01**2 / (4 * V_CE_SAT * R_CE_SAT)
     for vce in (-100, -10, -5, -1, 0, 0.5, 1.0, 1.5):
-        assert _ic(vce) >= 0.0, (vce, _ic(vce))
+        ic = _ic(vce)
+        assert ic * vce >= 0.0, (vce, ic)
+        if vce <= 0:
+            assert abs(ic) <= bound * (1 + 1e-9), (vce, ic)
 
 
 def test_shorted_terminals_source_nothing():
@@ -76,7 +85,7 @@ def test_the_gate_still_gates():
 
 
 def test_v_knee_must_be_positive():
-    """Zero would restore reverse conduction, so it is refused
+    """Zero would put a corner in the law (a jump in Newton's Jacobian), so it is refused
     by name rather than silently accepted."""
     b = p.CircuitBuilder()
     with pytest.raises(Exception, match="v_knee"):
