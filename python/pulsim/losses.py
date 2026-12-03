@@ -362,6 +362,39 @@ def _peak_at(times: np.ndarray, i: np.ndarray,
     return {key: float(pk), "t_" + key: float(times[k])}
 
 
+def _event_limit_peaks(summary, builder, ev, win, switch_bits) -> None:
+    """Raise ``i_peak`` / ``t_i_peak`` of each resistor, diode and switch
+    entry to the largest ``|i|`` at the right limits ``ev``
+    (``_result_views.diode_event_limits``) inside the window, where larger.
+    Integrals stay on the rows: these right limits start no step. A diode
+    turning on into a capacitor peaks there (bridge D2, V_th = 0.7: 462.28 A
+    from the rows, 466.656 A here, 466.664 A on the exact engine)."""
+    if ev is None:
+        return
+    t, st, ms = ev
+    if not win.whole:
+        keep = (t >= win.a) & (t < win.b)   # at t_to the left limit ends the window
+        if not keep.any():
+            return
+        t, st = t[keep], st[keep]
+        ms = None if ms is None else ms[keep]
+    for e in summary:
+        kind = e.get("kind")
+        if kind not in ("resistor", "diode", "switch") or "i_peak" not in e:
+            continue
+        closed = None
+        if kind != "resistor":
+            bit = switch_bits.get(int(e["branch_id"]), -1)
+            if ms is None or not 0 <= bit < ms.shape[1]:
+                continue
+            closed = ms[:, bit]
+        a = np.abs(_probes.law_current(builder, e["name"], e["branch_id"],
+                                       st, t, closed))
+        k = int(np.argmax(a))
+        if a[k] > e["i_peak"]:   # a tie keeps the row (as _peak_at)
+            e["i_peak"], e["t_i_peak"] = float(a[k]), float(t[k])
+
+
 def _branch_energy(times: np.ndarray, v: np.ndarray, g: np.ndarray,
                    v_start: np.ndarray, g_start: np.ndarray,
                    v_off: "Optional[np.ndarray]" = None,
@@ -2991,6 +3024,9 @@ def device_loss_summary(
                 f"device_loss_summary: {imp['E_impulse_total']:.6g} J of impulsive "
                 f"re-initialisation booked to {name!r}, which has no entry here.",
                 RuntimeWarning, stacklevel=2)
+
+    _event_limit_peaks(summary, builder,
+                       _views.diode_event_limits(result, times), win, switch_bits)
 
     # The window every statistic above was taken over: from the first
     # SOLVED sample (t[1] on a run seeded with initial_state / i0= /
