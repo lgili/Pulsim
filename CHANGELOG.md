@@ -11,9 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 `engine='trbdf2'` now stores a right limit (`result.right_limit_index` / `right_limit_states` /
 `right_limit_switch_states`) at every diode landing. It holds the post-event state the commutation cascade
 already settled and the mask it was solved under. This is the same kind of record that the engine already
-stored at gate edges on Newton circuits. A diode landing makes no new solve: the stored state is the
-cascade's last probe, kept rather than discarded. Several events at one instant keep one right limit, the
-last.
+stored at a gate edge that restarts a stateful device. A diode landing makes no new solve: the stored state
+is the cascade's last probe, kept rather than discarded. Several events at one instant keep one right limit,
+the last. The exception is when a post-event row was already stored at that instant; then the first event's
+right limit is kept. That case did not occur in the 141 benchmark units.
 
 What changes: reading the rows through `pulsim.with_event_limits(res)` (or `res.at(probe, t_e)`) now shows
 each diode event at its located time, where `res.switch_states` alone showed it one accepted step later.
@@ -26,12 +27,12 @@ to the nearest, at default options.
 | `diode_bridge_rectifier` (median) | 1.5e-6 s | 4.5e-10 s |
 | `three_phase_diode_rectifier` (median) | 2.5e-6 s | 1.3e-10 s |
 | `diode_clamp_overvoltage` (worst) | 4e-6 s | 8.7e-18 s |
-| `chopper_with_rc_snubber` (median) | 5.6e-8 s | 8.6e-13 s |
+| `chopper_with_rc_snubber` (worst) | 5.6e-8 s | 8.6e-13 s |
 | `half_wave_rectifier_sine` (median) | 5.9e-7 s | 2.1e-9 s |
 | `diode_half_wave_rl_load` (median) | 7.7e-7 s | 1.3e-9 s |
 | `voltage_doubler` (median) | 9.2e-8 s | 1.7e-9 s |
 | `back_to_back_diodes_sine` (median) | 6e-9 s | 8.7e-18 s |
-| `ll06_buck_vcswitch` (median) | 1.1e-9 s | 2.6e-11 s |
+| `ll06_buck_vcswitch` (worst) | 1.1e-9 s | 2.6e-11 s |
 
 What does not change, checked on 141 benchmark units at default options (the 2 that abort still abort):
 
@@ -40,8 +41,30 @@ What does not change, checked on 141 benchmark units at default options (the 2 t
 - `device_loss_summary` (`P_avg`, `i_rms`, `i_peak`), the thermal summaries and the diode-state checks are
   identical on the 31 diode benchmarks. These readers keep starting the step after a TR-BDF2 diode event from
   its stored row (`_result_views.step_start_limits`). Started from the right limit, `diode_bridge_rectifier`
-  D1 `P_avg` moved from 1.1e-5 to 6.4e-5 relative to the exact engine. Gate-edge right limits are still used
-  as step starts.
+  D1 `P_avg` moved from 2.2e-5 to 7.6e-5 relative to the exact engine at its defaults. Gate-edge right limits
+  are still used as step starts. A test checks the filter.
+
+Readers that now see the diode-event right limits, as they already saw gate-edge ones:
+
+- `res.at`, `res.avg` / `rms` / `integral` / `minmax`, `steady_state_stats` and `pulsim.with_event_limits`;
+- the harness (`benchmark_runner`, `differential_runner`, `exact_scoreboard`).
+
+On the 31 diode benchmarks, the reference-status cells moved by at most 1.5e-6 relative, except two:
+`diode_half_wave_rl_load` trbdf2 moved from 1.5765e-5 to 1.5753e-5, and `diode_clamp_overvoltage` dsed (whose
+reference is trbdf2, so both sides are at round-off) moved from 6.0e-12 to 4.5e-11. No outcome changed.
+
+The node error against the exact engine changed on 4 of the 31 diode benchmarks:
+
+| circuit | before | after | why |
+|---|---|---|---|
+| `back_to_back_diodes_sine` | 2.9e-10 | 9.1e-9 | nodes held only by `g_off` |
+| `diode_clamp_overvoltage` | 7.3e-12 | 4.5e-11 | round-off |
+| `boost_pfc_open_loop` | 4.1e-7 | 7.7e-7 | an added row samples the reference near a bridge event that the exact engine places elsewhere |
+| `diode_half_wave_rl_load` | 5.7e-4 | 5.5e-6 | the turn-off now shows at its located time |
+
+`res.i()` of a sine, pulse or PWL current source on a trbdf2 run with a diode event now reads the left side
+at a source-edge row. That is the side the stored state holds, and the reading such runs already gave when
+a gate-edge right limit was stored.
 
 The underlying finding was that TR-BDF2 placed `full_bridge_dc`'s diode turn-offs about 1.2e-7 s late
 against the exact engine. The engine locates each one within 6.5e-11 s (6.4e-13 s at `rtol` 1e-7); the late

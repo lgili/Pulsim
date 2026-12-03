@@ -159,3 +159,34 @@ def test_rows_show_each_diode_event_at_its_located_time(name):
     for jj, k in enumerate(np.asarray(r.right_limit_index)):
         if k + 1 < t.size:
             assert np.array_equal(rl_sw[jj], S[k + 1]), (t[k], rl_sw[jj], S[k + 1])
+
+
+def test_losses_start_the_step_after_a_diode_event_from_its_row(monkeypatch):
+    # The diode-event right limits are for the trace: the loss readers keep
+    # the stored row as the step's start (step_start_limits). Started from
+    # the right limit, D1's P_avg on diode_bridge_rectifier moves 3.4x
+    # further from the exact engine (2.2e-5 -> 7.6e-5 relative, measured
+    # 2026-12-03); asserted at half that ratio.
+    import sys
+    import warnings
+    from pathlib import Path
+    import pulsim._result_views as views
+    root = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path[:0] = [str(root / "tools"), str(root)]
+    pytest.importorskip("yaml")
+    import v1_reader
+    case = v1_reader.load(root / "circuits/diodes/diode_bridge_rectifier.yaml")
+
+    def p_avg(engine):
+        b, sf, _ = case.build()
+        kw = {} if sf is None else {"switch_fn": sf}
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, t_end=case.t_end, engine=engine, **kw)
+        return {e["name"]: e["P_avg"] for e in p.device_loss_summary(b, r)}["D1"]
+
+    ref = p_avg("dsed")
+    kept = abs(p_avg("trbdf2") - ref)
+    monkeypatch.setattr(views, "step_start_limits", lambda result, idx: None)
+    from_rl = abs(p_avg("trbdf2") - ref)
+    assert kept * 1.7 < from_rl, (kept / abs(ref), from_rl / abs(ref))

@@ -2757,7 +2757,9 @@ inline SimulationResult run_transient_trbdf2(
     // The row at t is the left limit (the pre-event mask); without this the
     // new state first showed on the next row, one step late (1.35e-7 s on
     // full_bridge_dc, the turn-off located within 6.5e-11 s). Recorded, not
-    // committed: no solve, the integration is unchanged.
+    // committed: no solve, the integration is unchanged. Skipped once a
+    // post-event row was pushed at t (then the first event's stays) and
+    // where a gate edge stored one at t (times.back() != t then).
     auto record_diode_right_limit = [&](const SwitchStateMask& m) PULSIM_STEP_DRIVER {
         if (result.times.empty() || result.times.back() != t
             || event_sample_t == t || !x_sig.allFinite()) {
@@ -2769,7 +2771,7 @@ inline SimulationResult run_transient_trbdf2(
         result.event_limit_switches = nb;
         const Size k = result.times.size() - 1;
         if (!result.right_limit_index.empty() && result.right_limit_index.back() == k) {
-            result.right_limit_index.pop_back();   // a later event at t: the last one
+            result.right_limit_index.pop_back();   // a later event at t replaces it
             result.right_limit_states.resize(result.right_limit_states.size() - x_sig.size());
             result.right_limit_switch_bits.resize(result.right_limit_switch_bits.size() - nb);
         }

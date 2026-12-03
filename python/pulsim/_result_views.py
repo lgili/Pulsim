@@ -173,7 +173,8 @@ def step_start_limits(result, idx: np.ndarray) -> "np.ndarray | None":
     event in the trace (:func:`with_right_limits`), but the step after a
     diode's own event keeps its stored row as its start: there the
     trapezoid of the end values stays the reading (rectifier conduction
-    loss 1.1e-5 of the exact engine's, 6.4e-5 from the right limit). None:
+    ``diode_bridge_rectifier`` D1 P_avg 2.2e-5 of the exact engine's, 7.6e-5
+    from the right limit; pinned by test_trbdf2_diode_turn_off_time). None:
     keep all."""
     if getattr(result, "engine_used", None) != "trbdf2":
         return None
@@ -401,7 +402,8 @@ def with_right_limits(result, collapse: bool = False):
     at the next representable time, ``nextafter(t[k], +inf)``, holding
     the right limit (state and switch row). The original result is
     returned unchanged when it carries no right limits (pwl without the
-    restart rule; trbdf2 except at a gate edge on a Newton circuit).
+    restart rule; trbdf2 with neither a diode event nor a gate-edge
+    restart of a stateful device).
 
     Why: a stored sample at an event is the LEFT limit, so linear
     interpolation spread every jump as a ramp over the following step.

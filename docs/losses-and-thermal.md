@@ -137,7 +137,7 @@ the step after a TR-BDF2 diode event: that engine stores the event's
 right limit for the trace (`pulsim.with_event_limits`, `res.at`), but the loss,
 thermal and diode-state readers keep starting the step from its stored
 row. Started from the right limit, `diode_bridge_rectifier`'s D1 `P_avg`
-moved from 1.1e-5 to 6.4e-5 relative to the exact engine. Right limits stored at TR-BDF2 gate edges
+moved from 2.2e-5 to 7.6e-5 relative to the exact engine at its defaults. Right limits stored at TR-BDF2 gate edges
 are still used as step starts.
 
 !!! warning "A plain trapezoid over the stored rows reads a jump as a ramp"
