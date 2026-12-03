@@ -1268,8 +1268,10 @@ every diode event, and the measure grades it. It is the state after the cascade'
 with the 1 ns `L·g_off` mode of this circuit it reads -0.30605 V at the turn-off at 30.0999 ms where
 the flow continues from -0.31385 V (checked by running the circuit; stored rows are unchanged). The
 same record on `trbdf2+esdirk43` reads 1.03e-3 (tolerance 1e-3; worst at the first turn-off, 10.0999 ms). `ll06_buck_vcswitch` (`limits`:
-2.0e-5 -> 5.7e-5 on trbdf2, 4.9e-6 -> 5.3e-5 on esdirk43) and `cascaded_boost_buck` on esdirk43
-(2.1x) were not diagnosed.
+2.0e-5 -> 5.7e-5 on trbdf2, 4.9e-6 -> 5.3e-5 on esdirk43) is the same record: with the right limit
+re-solved at the instant (a candidate that was not merged, for its cost) both cells return to 2.0e-5
+and 4.8e-6, and the half-wave cells to 1.7e-6 and 1.1e-6. `cascaded_boost_buck` on esdirk43 (2.1x)
+was not diagnosed.
 `docs/known-limitations.md` carries the entry. `twins` was not re-run for this regeneration.
 
 The notes below are earlier regenerations'.
