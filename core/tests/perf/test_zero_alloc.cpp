@@ -327,7 +327,9 @@ TEST_CASE("run_transient hot loop: zero std-container allocations",
     // vectors. The point is O(1), not O(n_steps): the pre-fix code
     // was ~4 std-container allocations PER STEP (~8000 here), and
     // recording alone was one more per step until the waveform
-    // buffer became contiguous. Measured: 5.
+    // buffer became contiguous. Measured: 13 with Eigen 5, 15 with
+    // Eigen 3.4.0, whose sparse storage allocates through new[] (counted
+    // here): the stored start row's one dc_assemble (pwl/consistent_row.hpp).
     if (kCountsMeaningful) {
         REQUIRE(delta < 16);
     }
