@@ -4664,6 +4664,11 @@ inline SimulationResult run_transient(
             // 10 mA current source from p to ground)
             if (b_extra_fn || lt) [[unlikely]] {
                 kcl_b.setZero(static_cast<Index>(state_size));
+                // shortcut: be_user is the LAST b_extra_fn call's value; at the split's kept
+                // pre-event row (x = x_first, solved at the step end) a locator trial may have
+                // read it up to a snap-piece earlier, so a time-varying current into the island
+                // shifts that row by its change over the gap / Σ g_off (≈ 1 mV for 0.1 µA at
+                // 50 Hz over a whole step). Upgrade: keep the value with x_first if it matters.
                 if (be_user.size() == kcl_b.size()) kcl_b = be_user;   // (none before the first call)
                 if (lt) lt->inject(kcl_b);
                 for (Index n = 0; n < nn; ++n) {
