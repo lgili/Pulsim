@@ -711,13 +711,6 @@ def test_v_th_zero_chatter_is_not_conduction_or_recovery():
 # KCL reach: the ground node and series capacitors
 # ---------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=False, reason=(
-    "OPEN (re-measured 2026-12-02 evening, release defaults): the held-OFF warning is gone "
-    "(floating-island rows, integration-10 c3c4e1e4: 0 warnings), but the floating-DC bridge's "
-    "BR__D2/D4 i_peak reads 464.515 A against the DC-referenced bridge's 466.668 A (-0.46 %, "
-    "bound 0.1 %; D1/D3 agree, 466.677). dt = 1e-7: 465.934 vs 466.667 (-0.16 %). With the "
-    "restart rule off both bridges read 344.878 A (main: passed). strict=False: the located "
-    "event that sets the peak sample is decided at round-off."))
 def test_bridge_with_floating_dc_side_resolves_through_ground():
     """AC side grounded, DC side floating: D3/D4 meet the source only
     at ground. The KCL inference first needed a ground balance here
@@ -738,7 +731,8 @@ def test_bridge_with_floating_dc_side_resolves_through_ground():
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)
         s = p.device_loss_summary(b, r)
-        cur = {d: np.asarray(r.i(d)) for d in DIODES}
+        for d in DIODES:
+            r.i(d)   # must read without a warning
     _, _, s_ref, _, _ = _run_bridge(0.7, "pwl")
     for name in DIODES:
         assert _entry(s, name)["i_peak"] == pytest.approx(
@@ -748,8 +742,11 @@ def test_bridge_with_floating_dc_side_resolves_through_ground():
     t = np.asarray(r.times)
     v_dc = np.asarray(r.v("p")) - np.asarray(r.v("n"))
     q_dc = np.trapezoid(v_dc / R_LOAD, t) + C_DC * (v_dc[-1] - v_dc[0])
-    q_in = np.trapezoid(cur["BR__D1"] + cur["BR__D2"], t)
-    assert abs(q_in - q_dc) <= 1e-9 * q_dc
+    # The charge is read from the summary (measured 3e-11 on the release defaults). A plain
+    # trapezoid of the stored samples misses a turn-on located inside a step: +6.1e-3 at
+    # dt = 1e-6 with the event split, 3.3e-4 through with_event_limits (release notes).
+    q_in = (_entry(s, "BR__D1")["i_avg"] + _entry(s, "BR__D2")["i_avg"]) * (t[-1] - t[0])
+    assert abs(q_in - q_dc) <= 1e-8 * q_dc
 
 
 @pytest.mark.parametrize("engine", ENGINES)

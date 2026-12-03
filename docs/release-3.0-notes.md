@@ -382,7 +382,7 @@ the new defaults is most likely to meet:
   event the row is that step's end state. The PSFB reference's switching
   energies meet the exact truth's trapezoid within 3.2e-3 at `dt` = 10 ns (S3
   read about −10 % before the fix that is in this release).
-  <!-- src: docs/known-limitations.md "Restart rule, the step after a C_oss collapse"; re-measured 2026-12-03 on main: S3 −1.8e-3 at 10 ns, −4.4e-4 at 5 ns -->
+  <!-- src: docs/known-limitations.md "Restart rule, the step after a C_oss collapse"; re-measured 2026-12-03 on main: S3 −1.8e-3 at 10 ns, −4.4e-4 at 5 ns (rule alone); triage with the full release set: S3 −1.47e-3, S4 −2.36e-3 -->
 - **A fast relaxation on a piece too short for its mode**: the DCM buck at
   `dt = 2 ns` still stores 25.52 V (24 V input) after a turn-off.
   <!-- src: docs/known-limitations.md, "A located diode turn-off with the split", "Still open" -->
@@ -395,9 +395,12 @@ the new defaults is most likely to meet:
 - **Exact engine output rule**: the first line after an event can exceed the
   rule (closed-loop units sit at the promise, about 1.0); a thermal summary read
   from stored samples depends on the output grid.
-- **Exact engine**: twelve paralleled bridges are refused by name; the
-  phase-shifted full bridge does not run with device capacitances nor in
-  ideal form. <!-- src: docs/known-limitations.md "Exact engine" bullet -->
+- **Exact engine**: the 2.1 notes listed twelve paralleled bridges and the
+  phase-shifted full bridge as not running. Re-measured on this branch
+  (2026-12-03): twelve paralleled three-phase bridges run (2 ms, both diode
+  forms), and the PSFB reference with switch capacitances runs (it is the
+  truth run of the soft-switching tests). Not re-measured: the PSFB in ideal
+  form. <!-- src: test_mode_lcp._paralleled_bank(12) on engine='dsed'; test_soft_switching_kpi.py "dsed" baseline -->
 - **Fixed engine, `mode_selection='auto'` (opt-in), paralleled bridges**: a crossing located within
   about 1e-12 s of the step end can still leave a bad second piece (2 of 20
   shifted five-bridge runs at dt 5e-8).
@@ -405,13 +408,22 @@ the new defaults is most likely to meet:
 - **Open on the release branch** (the split is on; each passes with the
   restart rule off, as on 2.x; pinned as non-strict expected failures):
   the conductance and branch forms of the same bridge differ by 1.86e-4 V at
-  t = 23.7 ms; a bridge rectifier whose DC side floats reads its D2 / D4 peak
-  current 0.46 % below the DC-referenced bridge's at dt = 1 µs (464.5 A
-  against 466.7 A; 0.16 % at dt = 0.1 µs). Closed before the release: the
+  t = 23.7 ms. Closed before the release: the
   split-object run stopped at 7 controller periods (was 5.07e-4 V off), the
-  floating bridge's diode held OFF 13.5 mV above `V_th`, and the phase-shifted
-  full bridge's spurious mask-cycle warning with every gate off.
-  <!-- src: test_branch_form_switch.py, test_diode_state_reconstruction.py xfail reasons -->
+  floating bridge's diode held OFF 13.5 mV above `V_th`, the floating
+  bridge's D2 / D4 peak current (was 0.46 % low at dt = 1 µs; now 466.67 A on
+  both bridges), and the phase-shifted full bridge's spurious mask-cycle
+  warning with every gate off.
+  <!-- src: test_branch_form_switch.py xfail reason; test_diode_state_reconstruction.py::test_bridge_with_floating_dc_side_resolves_through_ground, re-measured 2026-12-03 -->
+- **Integrals you take yourself over stored samples**: with the event split a
+  diode can turn on inside a step, and `res.times` keeps the step ends only. A
+  plain `np.trapezoid(res.i("D1"), res.times)` then misses part of the first
+  step of each conduction interval: on a 325 V / 50 Hz bridge with a 1 mΩ
+  source the charge reads +0.61 % at dt = 1 µs and −0.055 % at dt = 0.1 µs
+  (2.x closed to 1e-11 there, with the peak current 25 % low).
+  `device_loss_summary` is exact (3e-11); `pulsim.with_event_limits(res)`
+  reads 3.3e-4 and 8e-7.
+  <!-- src: measured 2026-12-03 on this branch, the circuit of test_bridge_with_floating_dc_side_resolves_through_ground -->
 
 ## Cost
 
