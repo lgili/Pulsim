@@ -176,8 +176,8 @@ template <class S> struct MosfetL1Params {
         return MosfetL1Params<decltype(f(K))>{f(K), f(V_T), f(lambda), f(kappa)};
     }
 };
-/// Pins {drain, source, gate}. The model body: C¹ and zero current at
-/// V_DS = 0 (forward_c1_, DECISIONS #44).
+/// Pins {drain, source, gate}. The model body: the symmetric softplus law,
+/// passive (i·V_DS ≥ 0), monotone in V_DS and C¹ (models/mosfet_level1.hpp).
 struct MosfetLevel1 : CurrentLaw<models::MosfetLevel1, 3, MosfetL1Params> {
     /// Parameter names in `Params` declaration order (sensitivity refusals).
     static constexpr std::array<std::string_view, 4> kParamNames{"K", "V_T", "lambda", "kappa"};
