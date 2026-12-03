@@ -63,8 +63,9 @@ Readers that now see the diode-event right limits, as they already saw gate-edge
   | 325 V three-phase bridge, V_th = 0.7, 1 MΩ tie | `Dta`, `Dba`, `Dtb`, `Dbc`, `Ra` | 169.44 A | 175.007 A | 175.000 A |
   | 100 V half-wave, 50 mΩ, 220 µF ‖ 200 Ω | `D1`, `Rs` | 13.72558568 A | 13.72558591 A | 13.7254902 A |
 
-  On the half-wave rectifier, the right limit and the row are equally far from the exact engine (7.0e-6 relative).
-  The change of 1.7e-8 is below that error. The extra reading costs 11 to 17 µs per `device_loss_summary` call
+  On the half-wave rectifier, the right limit is not the better peak. It is 1.7e-8 relative farther from the exact
+  engine than the row was (6.97e-6 against 6.96e-6). It is kept so that the summary agrees with `res.minmax`.
+  A right limit at a window's `t_to` belongs to the next window. The extra reading costs 11 to 17 µs per `device_loss_summary` call
   (3 to 4 % of its Python time on `diode_bridge_rectifier`, a buck and the bridge above). It does not run inside
   `simulate()`.
 

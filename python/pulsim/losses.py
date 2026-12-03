@@ -373,7 +373,7 @@ def _event_limit_peaks(summary, builder, ev, win, switch_bits) -> None:
         return
     t, st, ms = ev
     if not win.whole:
-        keep = (t >= win.a) & (t <= win.b)
+        keep = (t >= win.a) & (t < win.b)   # at t_to the left limit ends the window
         if not keep.any():
             return
         t, st = t[keep], st[keep]

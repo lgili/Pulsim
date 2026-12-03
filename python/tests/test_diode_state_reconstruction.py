@@ -164,11 +164,14 @@ def test_bridge_peak_is_the_turn_on_right_limit(monkeypatch):
     for name in DIODES:
         assert abs(_entry(s, name)["i_peak"] - _entry(sx, name)["i_peak"]) <= 2.17
     assert _entry(s, "BR__D2")["i_peak"] > float(np.abs(cur["BR__D2"]).max()) + 1.0
-    # a window: the largest |i| of both limits of each event inside it
-    sw = {e["name"]: e for e in p.device_loss_summary(b, r, t_from=0.03, t_to=0.05)}
-    for name in DIODES:
-        lo, hi = r.minmax(f"i({name})", 0.03, 0.05)
-        assert sw[name]["i_peak"] == pytest.approx(max(-lo, hi), rel=1e-12)
+    # a window: the largest |i| of both limits of each event inside it; an
+    # event AT t_to is outside (its left limit ends the window)
+    t_e = _entry(s, "BR__D2")["t_i_peak"]
+    for a, z in ((0.03, 0.05), (t_e - 2e-3, t_e), (t_e, t_e + 2e-3)):
+        sw = {e["name"]: e for e in p.device_loss_summary(b, r, t_from=a, t_to=z)}
+        for name in DIODES:
+            lo, hi = r.minmax(f"i({name})", a, z)
+            assert sw[name]["i_peak"] == pytest.approx(max(-lo, hi), rel=1e-12)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         monkeypatch.setattr(losses, "_event_limit_peaks", lambda *a: None)
