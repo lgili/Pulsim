@@ -1982,11 +1982,13 @@ inline SimulationResult run_transient(
     // that sum for the islands' uniform shifts α (L·α = R, L the Laplacian of the weak links:
     // one exact Newton step, the links being linear) and removes them. Only a weak component
     // (islands joined by resistors, ground excluded) that holds a floating capacitor, reaches
-    // ground and has on it only ties (capacitors, voltage sources) and resistors, in a run
-    // whose devices all have their two ends as their only nodes (no gate, sense or control
-    // node). An inductor or winding on the group disables it: the shift would leave the
-    // inductor's current, which carries the stage's error (review of 028303ff: a winding from
-    // p to ground read 0.979 V where the uncorrected run read −0.723 V).
+    // ground and has on it only ties (capacitors, voltage sources, inductors) and resistors, in
+    // a run whose devices all have their two ends as their only nodes (no gate, sense or
+    // control node). An inductor is a tie, not a link: 028303ff read its current as a crossing
+    // current and shifted its ends apart, which moved the current that carries the stage's
+    // error (a winding from p to ground read 0.979 V where the uncorrected run read −0.723 V);
+    // as a tie that winding holds its island to ground (not shifted) and one inside an island
+    // shifts with it (the 1 mH island's sample: 0.104 V -> 4.2e-5 V).
     struct CmFix {
         std::vector<Index> sn;                    // node -> shifted unknown, -1: none
         std::vector<std::array<Index, 2>> rn;     // resistors with a shifted end
@@ -2027,10 +2029,14 @@ inline SimulationResult run_transient(
             if (k == K::Resistor) {
                 rb.push_back(bi);
             } else if (k == K::Capacitor || k == K::VoltageSource || k == K::PWMVoltageSource ||
-                       k == K::SineVoltageSource || k == K::PulseVoltageSource) {
-                up[static_cast<Size>(find(br.from))] = find(br.to);   // a tie
+                       k == K::SineVoltageSource || k == K::PulseVoltageSource || k == K::Inductor ||
+                       k == K::SaturableInductor) {
+                // a tie; an inductor (a coupled winding too) is one: both ends shift alike, so
+                // its voltage, current and mutual terms are untouched and its current cancels
+                // in the sum (to ground: its island is held, not shifted)
+                up[static_cast<Size>(find(br.from))] = find(br.to);
             } else {
-                bad.push_back(br.from);   // any other device (an inductor too): its island is not shifted
+                bad.push_back(br.from);   // any other device: its island is not shifted
                 bad.push_back(br.to);
             }
         }
