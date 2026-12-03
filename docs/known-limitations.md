@@ -403,10 +403,16 @@ on the same rows).
 A MOSFET with a nonlinear output capacitance on `engine='trbdf2'` (and on
 `auto` without `dt`, which lands there): in 2.1.0 the conduction energy after
 a gate edge read +3.91 % against its closed form (a Coss buck). Since
-[Unreleased] it reads +0.057 % at the defaults (+0.14 % with
-`integrator='esdirk43'`, +0.007 % at rtol 1e-8): the step after the edge
-starts from the consistent post-edge point. For a tighter number, lower
-`rtol` or pass `dt` (fixed step).
+[Unreleased] it reads +0.057 % at the defaults (+0.007 % at rtol 1e-8): the
+step after the edge starts from the consistent post-edge point. For a tighter
+number, lower `rtol` or pass `dt` (fixed step). That reference is a trapezoid
+over the run's own rows, so it is coarser on a sparser grid: with
+`integrator='esdirk43'` (2484 rows against 7591) it reads +0.14 %, but
+against the converged energy (both integrators at rtol 1e-8 agree within
+1.3e-6) the in-kernel number is +0.018 % with `esdirk43` and +0.041 % with
+TR-BDF2 (re-measured 2026-12-03). The same row sparsity makes waveforms and
+trapezoid KPIs read from an `esdirk43` run coarser than TR-BDF2's at the same
+`rtol` (switching energy of the LLC benchmark: +3.2 % against +0.2 %).
 
 ## Engine capability matrix
 
