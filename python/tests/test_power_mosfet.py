@@ -773,6 +773,84 @@ def test_double_pulse_with_a_table_channel_follows_the_level1_law():
     assert tab.t_plateau == pytest.approx(lvl.t_plateau, rel=0.05)
 
 
+def _datasheet_table():
+    """An output-characteristics curve set whose lowest row (4 V) conducts."""
+    return p.ChannelTable([4, 5, 6, 8, 10], [0, 0.5, 1, 2, 5, 10],
+                          [[0, 1, 1.5, 2, 2.2, 2.3], [0, 4, 6, 8, 9, 9.5], [0, 8, 14, 20, 24, 25],
+                           [0, 15, 28, 45, 60, 62], [0, 20, 38, 65, 90, 95]])
+
+
+def test_channel_table_is_passive_and_monotone_far_outside_its_grid():
+    """i * V_DS >= 0 and di/dV_DS >= 0 on the whole plane, both signs of V_DS.
+    Before: below the lowest (conducting) row the table extrapolated linearly in
+    V_GS, i = -9.9 A at V_GS = 0 and V_DS = 400 V (3.96 kW generated), worst
+    i * V_DS -3.1 MW at a -1 kV gate; di/dV_DS reached -7.5e3 S. Bound:
+    round-off, 1e-12 of the local current."""
+    t = _datasheet_table()
+    assert t.current(0.0, 400.0)[0] == 0.0
+    mags = np.logspace(-9, 3, 61)
+    vds = np.concatenate([-mags[::-1], [0.0], mags])
+    vgs = np.concatenate([np.linspace(-1000.0, -25.0, 40), np.linspace(-20.0, 20.0, 161)])
+    for g in vgs:
+        for v in vds:
+            i, gg, gd = t.current(float(g), float(v))
+            tol = 1e-12 * (abs(i) + 1.0)
+            assert i * v >= -tol * abs(v) and gd >= -tol, (g, v, i, gd)
+            if v >= 0:
+                assert gg >= -tol, (g, v, gg)
+    # the nodes are data: reproduced exactly
+    for a, g in enumerate(t.v_gs):
+        for c, v in enumerate(t.v_ds):
+            assert t.current(g, v)[0] == t.I[a][c]
+
+
+def test_square_law_table_between_nodes_stays_near_its_square_law():
+    """The two-zero-row table (the measured workaround) is unchanged in
+    character: against the Level-1 square law it samples, the interpolation
+    error on V_GS 2..14 V, V_DS 0..30 V is 2.76 A of I_max = 173 A (1.6 %);
+    the earlier law read 2.45 A (1.4 %), and the two laws differ by at most
+    0.71 A between nodes. Bound 2.5 % of I_max: round-off is far below it,
+    a lost transconductance (zero x-tangents) read 5.4 A."""
+    t = _square_law_table()
+    worst = 0.0
+    for g in np.linspace(2.0, 14.0, 121):
+        for v in np.linspace(0.0, 30.0, 121):
+            o = max(g - 3.0, 0.0)
+            m = min(v, o)
+            worst = max(worst, abs(t.current(float(g), float(v))[0] - 1.43 * (2 * o * m - m * m)))
+    assert worst <= 0.025 * 1.43 * 11.0 ** 2
+
+
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
+def test_table_channel_is_off_at_a_zero_gate_and_never_delivers_power(engine):
+    """A gate swinging 0 V -> 10 V (the top row) on a table whose lowest row
+    (4 V) conducts. Before: with the gate at 0 V the channel drove ~ -10 A
+    against V_DS (the drain rose above the supply). Truth: the law's own
+    i(V_GS, V_DS) at every solved sample is never generating, and the drain
+    current while the gate is low is the off-state's: zero up to Newton's
+    tolerance (1e-9 V on 4.8 ohm -> 2e-10 A; bound 1e-6 A)."""
+    t = _datasheet_table()
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vdc", "vdc", "gnd", 48.0)
+    b.add_resistor("Rl", "vdc", "d", 4.8)
+    b.add_power_mosfet("M", "d", "gnd", "drv", K=1.0, V_T=3.0, C_gs=1e-9, C_gd=100e-12,
+                       C_ds=200e-12, channel=t, **FQ)
+    b.add_pulse_voltage_source("Vg", "drv", "gnd", 0.0, 10.0, 50e-9, 300e-9, 0.0, 5e-9, 5e-9)
+    kw = dict(dt=2e-10) if engine == "pwl" else {}
+    r = p.simulate(b, t_end=6e-7, engine=engine, **kw)
+    tt = np.asarray(r.times)
+    vg, vd = np.asarray(r.v("drv")), np.asarray(r.v("d"))
+    ich = np.array([t.current(float(g), float(d))[0] for g, d in zip(vg, vd)])
+    assert np.all(ich * vd >= -1e-12 * (np.abs(ich) + 1.0) * np.abs(vd))
+    off = tt < 4.5e-8                        # the gate starts rising at 50 ns
+    assert np.max(np.abs(ich[off])) == 0.0
+    settled = off & (tt > 3e-8)              # C_ds, C_gd charged (R C = 1.4 ns)
+    assert np.max(np.abs(np.asarray(r.i("Rl"))[settled])) <= 1e-6
+    assert np.max(vd[off]) <= 48.0 + 1e-6    # (the gate edge lifts it through C_gd later)
+    on = (tt > 2.5e-7) & (tt < 3.4e-7)
+    assert np.min(np.asarray(r.i("Rl"))[on]) > 9.0   # the channel is on at 10 V
+
+
 def test_ac_sweep_of_the_device_against_its_linearised_closed_form():
     """Task 5.3: AC from f and q at a triode operating point. Closed form:
     the deep-triode Level-1 conductance K(2 V_OV - 2 x), the VDMOS C_gd and

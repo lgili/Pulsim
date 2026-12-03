@@ -760,9 +760,11 @@ void init_module(py::module_& m) {
     py::class_<models::ChannelTable>(m, "ChannelTable",
         "Tabulated MOSFET channel I_D(V_GS, V_DS) for add_power_mosfet(channel=): "
         "a rectilinear grid, V_DS from 0, I_D(V_GS, 0) = 0, non-decreasing in "
-        "both arguments (refused by name otherwise, pulsim.NetlistError); "
-        "bicubic Hermite with monotone per-axis tangents (C1); third quadrant "
-        "by terminal swap i(V_GS, V_DS < 0) = -I(V_GS - V_DS, -V_DS).")
+        "both arguments (refused by name otherwise, pulsim.NetlistError). "
+        "Interpolation: C1, exact at the nodes, non-decreasing in V_GS and V_DS "
+        "everywhere (so i * V_DS >= 0); below the lowest row the current falls "
+        "to 0 at v_off, above the top row it saturates; third quadrant by "
+        "terminal swap i(V_GS, V_DS < 0) = -I(V_GS - V_DS, -V_DS).")
         .def(py::init<std::vector<Real>, std::vector<Real>, std::vector<std::vector<Real>>>(),
              py::arg("v_gs"), py::arg("v_ds"), py::arg("I"),
              "I[i][j] = I_D at (v_gs[i], v_ds[j]) [A].")
@@ -773,7 +775,11 @@ void init_module(py::module_& m) {
              "(i, di/dv_gs, di/dv_ds) at one bias point, either sign of v_ds.")
         .def_property_readonly("v_gs", &models::ChannelTable::v_gs)
         .def_property_readonly("v_ds", &models::ChannelTable::v_ds)
-        .def_property_readonly("I", &models::ChannelTable::current_grid);
+        .def_property_readonly("I", &models::ChannelTable::current_grid)
+        .def_property_readonly("v_off", &models::ChannelTable::v_off,
+             "V_GS at and below which the channel is off [V]: the square law "
+             "through the two lowest rows at the last V_DS point (not below 0 V "
+             "for a lowest row above 0 V); the lowest row itself when it is all zero.");
 
     py::class_<models::ChargeTable>(m, "ChargeTable",
         "Monotone charge law Q(v) for a nonlinear capacitor: knots "

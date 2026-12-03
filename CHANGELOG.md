@@ -6,6 +6,38 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed (every result with `add_power_mosfet(channel=p.ChannelTable(...))` moves): the tabulated channel is passive and monotone on the whole plane
+
+`p.ChannelTable` (and YAML `channel_table`) was a bicubic Hermite with zero twist that continued
+to first order outside its grid. Three defects, measured on a datasheet-style curve set whose lowest
+row (4 V) conducts (rows 4, 5, 6, 8, 10 V; `V_DS` 0..10 V): below the lowest row the current
+extrapolated linearly in `V_GS`, so a gate at 0 V with 400 V on the drain drove `i_D` = −9.9 A
+against `V_DS` (3.96 kW generated; worst `i·V_DS` on a `V_GS` −20..20 V, `V_DS` ±1 kV scan −70.9 kW,
+−3.1 MW at a −1 kV gate) — every OFF state of such a table; between rows the interpolant was not
+monotone in `V_DS` (−1.6e-3 S with a zero row added; −0.13 S on the 13 × 15 square-law table of the
+tests); past the `V_DS` range the rows crossed (third-quadrant slope −61 S on the C++ tests' table).
+The new law (one place, `models/channel_table.hpp`): each row is a cubic Hermite in `V_DS` whose
+tangents are clipped so every cell's Bernstein coefficients rise and adjacent rows stay ordered;
+between rows a cubic Hermite in `V_GS` whose tangent at a row is a fixed combination of rows, scaled
+so each cell's 4×4 Bernstein net rises along both axes. A tensor Bernstein patch with a monotone net
+is monotone, so `∂I/∂V_GS ≥ 0`, `∂I/∂V_DS ≥ 0`, and with `I(V_GS, 0) = 0` and the terminal swap,
+`i·V_DS ≥ 0` everywhere. C¹ (as before), exact at every node (as before). Below the lowest row the
+current now falls to exactly 0 at `t.v_off` (new read-only property): the square law through the two
+lowest rows at the last `V_DS` point, not below 0 V for a lowest row above 0 V; an all-zero lowest
+row puts the cutoff at that row (one zero row is now enough; two were needed before). Above the top
+row the transconductance decays over a third of the top row spacing (it grew linearly).
+
+Numbers (base `land/batch-80` 74a2975e): worst `i·V_DS` −70.9 kW → 0; worst `∂i/∂V_DS` −178 S → 0
+(the scan's grid), on the square-law table −0.13 S → −1.3e-14 S (round-off); change at the nodes 0;
+largest change between nodes 0.71 A of `I_max` 173 A on the square-law table (1.06 A of 134 A on the
+C++ table, 1.08 A of 95 A on the datasheet table); against the square law the table samples the
+interpolation error is 2.76 A (was 2.45 A). Jacobian within 1.5e-7 of central differences. Newton
+iterations (pwl / trbdf2), five circuits, all lower: square-law inductive 16987 → 16979 /
+9532 → 9481, square-law resistive 5570 → 5563 / 6877 → 6849, datasheet table inductive
+16253 → 16183 / 9699 → 9300, resistive 6074 → 5543 / 7329 → 6834, one zero row 7955 → 7260 /
+7181 → 6228. The square-law double pulse (the tests' table): switching energy −7.7e-5 relative on
+pwl, −9.0e-5 on trbdf2. No pinned test number moved.
+
 ### Changed (every level-1 IGBT result moves: the current by a constant, 3.3e-4 A at the default parameters; a Shockley diode with `BV > 0` by ≤ `I_S`): both laws are passive
 
 `add_igbt_level1` (YAML `igbt_level1`, the benchmark reader's v1 `igbt`): the collector law was
