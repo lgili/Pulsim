@@ -1769,7 +1769,8 @@ inline SimulationResult run_transient_trbdf2(
         [&]() PULSIM_STEP_DRIVER {
             row0 = pwl::consistent_start_row(graph, pool, initial_mask, opts.t_start, x,
                                              static_cast<bool>(b_extra_fn), &row0_mask,
-                                             &nl_static, &result.start_row_newton_failed);
+                                             nl_refresh ? nullptr : &nl_static,   // a caller's override: not called an extra time
+                                             &result.start_row_newton_failed);
             result.states.push_back(row0);
             row0_redecided = !(row0_mask == initial_mask);
         }();

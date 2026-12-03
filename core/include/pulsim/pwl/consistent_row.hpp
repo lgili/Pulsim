@@ -174,6 +174,7 @@ namespace pulsim::pwl {
                 };
                 Vector F(N), Ft(N);
                 Real res = residual(z, F);
+                bool projected = false;
                 for (bool converged = false; !converged;) {
                     if (newton_iters++ >= kMaxNewton || !std::isfinite(res)) return fail();
                     DenseMatrix Jt = J;
@@ -191,6 +192,26 @@ namespace pulsim::pwl {
                         rt = residual(zt, Ft);
                     }
                     if (!std::isfinite(rt)) return fail();
+                    if (!(rt < res) && res > Real{1e-8} && !projected) {
+                        // no descent off a residual no law explains: the held
+                        // capacitor voltages contradict the sources (a source
+                        // onto an uncharged capacitor). They take the charge
+                        // share, as the linear solve below does, and Newton
+                        // restarts from the given row.
+                        projected = true;
+                        const auto y = charge_projected_nodes(graph, pool, caps, rhs.tail(nc), x0, t,
+                                                              false, &mode);
+                        if (!y) return fail();
+                        for (Index k = 0; k < nc; ++k) {
+                            const auto& br = graph.branch(caps[static_cast<Size>(k)]);
+                            rhs[n + k] = (br.from >= 0 ? (*y)[br.from] : Real{0}) -
+                                         (br.to >= 0 ? (*y)[br.to] : Real{0});
+                        }
+                        z.head(n) = x0;
+                        z.tail(nc).setZero();
+                        res = residual(z, F);
+                        continue;
+                    }
                     const Real step = (alpha * dz).cwiseAbs().cwiseQuotient(
                         z.cwiseAbs().cwiseMax(Real{1})).maxCoeff();
                     z = zt;

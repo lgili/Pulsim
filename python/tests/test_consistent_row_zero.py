@@ -491,3 +491,24 @@ def test_row_zero_of_a_newton_circuit_is_its_consistent_point(kind, engine):
     assert not r.start_row_newton_failed
     assert np.abs(x0 - o1).max() <= 1e-6 * 12.0
     assert abs(float(r.v("vin")[0]) - 12.0) <= 1e-6 * 12.0
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("kind", ("shockley", "mosfet"))
+def test_a_newton_circuit_with_a_source_onto_an_uncharged_capacitor(kind, engine):
+    """The held capacitor contradicts the source: Newton finds no descent,
+    the capacitor takes the charge share and Newton restarts (before, 300
+    iterations and the given row, flagged as a Newton failure)."""
+    def build():
+        b = _newton_circuit(kind)
+        b.add_capacitor("Cin", "vin", "gnd", 1e-6, c0=0.0)
+        return b
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        oracle = p.simulate(build(), t_end=2e-12, dt=1e-12, engine="pwl")
+        r = p.simulate(build(), t_end=1e-6, dt=1e-7, engine=engine)
+    assert not r.start_row_newton_failed
+    assert abs(float(r.v("vin")[0]) - 12.0) <= 1e-6 * 12.0
+    # the oracle's source current is its 1e-12 s charging impulse: nodes only
+    for nd in ("vin", "d", "o"):
+        assert abs(float(r.v(nd)[0]) - float(oracle.v(nd)[1])) <= 1e-6 * 12.0, nd

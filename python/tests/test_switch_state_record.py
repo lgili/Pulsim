@@ -210,7 +210,9 @@ def test_seeded_row_has_no_switched_current(engine):
     assert not r.switch_states_unsolved[1:].any()
     # pwl: the solved row 0 re-decides D ON (the seed is the previous run's
     # solve with D ON; its values are kept bit for bit), since 2026-12-03;
-    # trbdf2 records the start mask's OFF as before
+    # trbdf2 records the start mask's OFF as before: its OFF-mode solve
+    # (1.26 A through g_off, 1.26e9 V) misses the row's residual check at
+    # round-off, so the given row stands before any diode is re-decided
     assert bool(r.switch_states[0, bit]) == (engine == "pwl") and r.switch_states[1, bit]
     i_d = np.asarray(r.i("D"))
     i_l = np.asarray(r.i("L"))
