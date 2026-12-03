@@ -6,6 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Documented (no result changes): a nonlinear capacitor's current in a recorder changes the other probes' integrals under the restart rule
+
+On the fixed engine with `discontinuity_restart=True`, a recorder that holds the current of a
+nonlinear capacitor or a Lauritzen diode (read from the committed histories, no value inside a step)
+takes the restart steps whole instead of line by line, so every other probe of that run's recorders
+(they share one feed) loses its lines: on the 48 V C_oss buck of `python/tests/test_release_findings_de.py` adding `i(Coss)`
+moves the same recorder's `i(Vin)` integral over the turn-off window by −8.18e-7 C at `dt` = 100 ns
+(about half a step of the load current). The run's stored arrays never move; every other probe kind
+leaves the other probes bit-identical (new `python/tests/test_recorder_probe_interference.py`,
+stateful case a strict expected failure). Workaround: a run of its own for such a probe
+(`docs/known-limitations.md`). Finding F-Y-7's start record of a capacitor loop: the fixed engine's
+`sample` (1, the end of the pulse step) is right for its rows and its readers; the devices and the
+sign of `lambda_` still differ from the exact engine's (strict expected failure kept).
+
 ### Fixed (results change under the restart rule + event split): a switch-node capacitance's charge-up at a turn-off edge is located when the edge's mode decision turns the diode on
 
 With `discontinuity_restart=True, enable_substep_state_correction=True`, a circuit with a nonlinear
