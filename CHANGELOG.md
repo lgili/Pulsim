@@ -52,6 +52,42 @@ recorders, are bit-identical (37 runs surveyed). Finding F-Y-7's start record of
 the fixed engine's `sample` (1, the end of the pulse step) is right for its rows and its readers;
 the devices and the sign of `lambda_` still differ from the exact engine's (strict expected failure
 kept, `docs/known-limitations.md`).
+### Changed (behaviour change: row 0 of `pwl` and `trbdf2` results): the start row is solved, not stored as given
+
+Row 0 of a fixed-step (`pwl`) or variable-step (`trbdf2`) run stored the start vector as given
+(the builder's ICs, the zero start, or `initial_state=`): node voltages that no capacitor holds and
+source currents read whatever that vector held, usually 0. Row 0 is now the start solved at
+`t_start`, as the exact engine's row 0: each capacitor's voltage and each inductor's current are
+kept, sources take their `t_start` value, every switch and diode sits in the state row 0 records,
+and the other node voltages and branch currents are solved (`pwl/consistent_row.hpp`, one dense
+solve per run). This applies to an explicit `initial_state=` too: its capacitor voltages and
+inductor currents are kept (to round-off; an inductor current exactly), its other entries are
+solved. The integration still starts from the given vector, so every later row is unchanged:
+on the 103 benchmark circuits the exact engine also runs, on `pwl` (default and release options)
+and `trbdf2` (309 runs), rows 1.. are bit-identical to before. A start that was already consistent
+keeps its row 0 bit for bit. Untouched: `resume_from` (row 0 is the snapshot's state),
+`start_from_dc_op=True` (the DC point) and `dsed`.
+Row 0 differed from the exact engine's on 63 of those 103 circuits; it now matches on 54 of them
+(within 1e-6 of scale, both engines). Before → after: `rl_natural_response` v(node) 0 → -10 V;
+`voltage_divider_3stage` vcc / n_mid / n_low 0 / 0 / 0 → 12 / 10 / 6 V and the source current
+0 → -0.02 A; `cuk_converter` sw_node 24 V → 1.2e-7 V (the switch conducts at `t_start`) and mid
+0 → -24 V (the coupling capacitor keeps its 24 V). The 9 that remain, and what still reads the given
+vector, are in `docs/known-limitations.md`. Readers that start from row 0 move with it: the
+first trapezoid of an average or integral, `res.v(...)[0]`, plots. One pin moved:
+`test_diode_forward_drop.py` buck `pwl` diode P_avg 0.00533789852559 → 0.00533789856399 W (rel
+7.2e-9: the first interval reads the reverse-biased diode at 24 V instead of 0 V). In-loop
+recorders and the live stream take the solved row as their first sample, as the stored-array pass
+does. Under the restart rule the right-limit row at t = 0 is published as before (the integration
+starts from the given vector); on the 53 benchmark runs that have one it now equals row 0 within
+the rule's 1e-8 noise band.
+A loss port (`set_device_losses`, `attach_losses`) starts its tracker from the solved row too.
+This is the one place a later row moves, and only where the old read was the inconsistent one:
+with the source node placed at the start (the `initial_state()` change below) and the switch ON,
+the start vector put 400 V across an ON 1 mΩ switch (4e5 A). Tutorial 11 (400 V buck, PLECS part
+with a Cauer network, `pwl`, `dt` = 1 µs): with that start and the tracker on the start vector,
+T_j mean 18667 °C and open-loop heat 212 kW; with the solved row 71.182 °C (the tutorial's
+averaged model 71.205 °C) and 27.050 W (27.041 W). Only the thermal network's columns move (the
+Cauer nodes and the heat injection); every electrical column of rows 1.. is bit-identical.
 
 ### Fixed (results change under the restart rule + event split): a switch-node capacitance's charge-up at a turn-off edge is located when the edge's mode decision turns the diode on
 
@@ -72,6 +108,36 @@ turn-off, before → after: −0.96 / −0.99 / −1.00 → +0.060 / +0.024 / +0
 (+0.0117·E_oss) is the ramp piece's own truncation: one piece of 2.164 ns whatever `dt`
 (`docs/known-limitations.md`). Turn-on windows are unchanged in kind (+0.042 / +0.011·E_oss). Runs
 without the split, and steps whose probe reads no such move, are bit-identical.
+### Fixed (behaviour change: the start state of circuits with a nonzero declared IC): a DC voltage source places its nodes in `builder.initial_state()`
+
+`CircuitBuilder.initial_state()` placed only the nodes a declared capacitor reaches, so a node held
+by a voltage source started at 0 V. With 400 V across C_top (no IC) in series with C_bot
+(`c0=400`) C_top started at -400 V and the first step put the midpoint at 600 V on `pwl` and
+`trbdf2`, where the exact engine (which leaves an undeclared capacitor free) read 400 V. The
+placement now walks the DC voltage sources together with the declared capacitors: V(vin) = 400 V,
+C_top starts at 0 V and all three engines read 400 V (within the 1e-3 V the 1 MΩ leak takes over
+the first ns). Only when a declared value is nonzero (an empty or all-zero declaration stays the
+zero start), only DC sources (a sine / pulse / PWM source's start value is the run's; still in
+`docs/known-limitations.md`), and when any declaration contradicts a source every source is left
+out (the old placement, for the whole circuit). A DC source a `b_extra_fn` drives at run time
+(a motor's back-EMF placeholder, a control output) is placed at its 0 V placeholder.
+An undeclared capacitor from a placed node to an unplaced one keeps 0 V (the far node takes the
+placed node's value): a thermal C_th from a 25 V ambient source to T_j started at -25 V, and T_j
+then stayed near 0 °C (`test_batch13_seams.py`'s impulse-energy junction: end 0.086 → 25.024 °C).
+A node an undeclared capacitor ties to ground keeps 0 V first (a split link's undeclared mid stays
+at 0 V, as in the zero start).
+Untouched: an explicit `initial_state=`, `resume_from`, `start_from_dc_op=True`, and `dsed`
+(it reads the declarations per device: bit-identical).
+What moves: 7 of the 114 v1 benchmark netlists the reader loads start differently (`cl_boost_pi`,
+`cuk_converter`, `sepic`, `active_clamp_forward`, `flying_capacitor_3level`,
+`npc_three_level_halfbridge`, `t_type_3level_halfbridge`): on each, on `pwl` (default and release
+options) and `trbdf2`, only row 0 moves — the source-held node reads the source's value (5 / 10 /
+12 / 24 V, the exact engine's row 0) instead of 0 V — and every later row is bit-identical (no
+capacitor sits across those sources). In the 119 test files that declare ICs, 258 runs start
+differently; one reading moved past its pin: `test_power_mosfet.py`'s `trbdf2` sense-resistor check, 3.03e-9 → 8.67e-9 of
+scale at the 1.8e-16 s sliver step that ends the gate edge (the states before it moved by up to
+5e-7 V: vdc no longer jumps 0 → 400 V in the first step); its bound is now 2e-8 against the derived Newton ceiling
+C_gd·tol_newton_dx/h = 5e-5 of scale. The stored row 0 is now the solved start (the entry above).
 
 ### Fixed (benchmark harness; one reference circuit's start changes): the v1 reader passes a capacitor's stated `ic: 0`
 

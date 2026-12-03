@@ -661,15 +661,19 @@ def test_res_i_and_loss_row_against_a_sense_resistor(engine, dev, request):
     b, r = _p4_sense(d, engine)
     i_m = np.asarray(r.i("M"))
     i_s = np.asarray(r.i("Rsense"))
-    # from sample 1: the start is inconsistent (i0 = 10 A against zero
+    # from sample 1: the start is inconsistent (i0 = 10 A against unsolved
     # node voltages), so the capacitor currents AT t = 0 are undefined
     # measured 2026-11-27 (laws): pwl 1.0e-11, trbdf2 4.35e-9 of scale (the
     # strict xfail above; 1.3e-9 before the batch-7 trbdf2 lines). "linear"
     # (constant C_gd at the drain, no R_d) was 2.5 A off on pwl / 0.042 A on
     # trbdf2 while that C_gd was an MNA capacitor read through its ladder
     # measured 2026-11-26 (linear, trbdf2): 3.03e-9 of scale, at the sliver step
-    # that ends the gate edge (h ~ 2e-17 s: the Newton charge tolerance over h)
-    bound = 5e-9 if (dev, engine) == ("linear", "trbdf2") else 3e-9
+    # that ends the gate edge (h = 1.8e-16 s: the Newton charge tolerance over h);
+    # 8.67e-9 at the same step since the start places vdc at 400 V (was 0 V:
+    # the states before that sliver moved by up to 5e-7 V). Derived ceiling
+    # there: C_gd * tol_newton_dx / h = 1e-10 * 1e-9 / 1.8e-16 s = 5.5e-4 A
+    # (5e-5 of scale); 2e-8 keeps the 0.042 A defect ~2e5 x above the bound.
+    bound = 2e-8 if (dev, engine) == ("linear", "trbdf2") else 3e-9
     assert np.max(np.abs(i_m[1:] - i_s[1:])) <= bound * np.max(np.abs(i_s))
     t = np.asarray(r.times)
     # the loss row starts at the first solved sample (row 0 is the seed)
