@@ -2169,6 +2169,11 @@ inline SimulationResult run_transient(
         }
     }
     pwl::LineHistory* const lines = line_history ? &*line_history : nullptr;
+    // the user's injection, kept for lone_island_kcl (out of line: the default path has none)
+    auto add_user_b = [&](Real at_t) PULSIM_STEP_DRIVER {
+        be_user = b_extra_fn(b_read_t(at_t));
+        b_extra += be_user;
+    };
     // `backward_euler`: a restart stage (no stored derivative), the
     // BE-like solve of size for_dt/2 on the factor of for_dt.
     auto accumulate_b_extra = [&](Real at_t, Real for_dt,
@@ -2180,10 +2185,7 @@ inline SimulationResult run_transient(
         } else {
             history.compute_b_extra(for_dt, b_extra);
         }
-        if (b_extra_fn) {
-            be_user = b_extra_fn(b_read_t(at_t));
-            b_extra += be_user;
-        }
+        if (b_extra_fn) add_user_b(at_t);
         add_source_rows(b_extra, src_t, at_t, left_by);
         if (has_iwave) {
             // src_t: a pulse current jump snapped to the step end reads
