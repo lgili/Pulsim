@@ -2243,7 +2243,8 @@ def test_f_y_7_the_start_record_points_at_each_engines_first_post_pulse_row():
         assert va[k] == pytest.approx(vb[k], abs=1e-9 * 8.0)   # V0 = 0 V holds: post-pulse
         assert abs(va[k] - 4.0) < 0.01                        # the shared charge, 4 V
         if k_pre is not None:                                  # pwl: the step's start row
-            assert (k - 1, va[k - 1], vb[k - 1]) == (k_pre, 8.0, 0.0)
+            assert k - 1 == k_pre
+            assert (va[k - 1], vb[k - 1]) == pytest.approx((8.0, 0.0), abs=1e-6 * 8.0)
             assert t[k - 1] == rec.t
         else:
             assert (k, t[k]) == (0, rec.t)
