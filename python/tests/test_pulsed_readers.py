@@ -149,3 +149,58 @@ def test_time_rms_of_the_event_limits_trace_is_exact_with_the_restart_rule(dt):
                    enable_substep_state_correction=True)
     v = p.with_event_limits(r)
     assert p.time_rms(v.times, v.i("Q1"), t_from=1e-3) == pytest.approx(exact, rel=1e-6)
+
+
+def _buck_x_rows(case, engine, dt, **kw):
+    """:func:`_buck_rows`'s buck with a Newton device X in series with the
+    switch (``case`` 'shockley' / 'mosfet', a level-1 MOSFET held on by a
+    floating 15 V gate) or with the freewheeling diode in branch form
+    ('ideal_diode'); rows over 1-2 ms."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 48.0)
+    if case == "shockley":
+        b.add_shockley_diode("X", "vin", "x")
+    elif case == "mosfet":
+        b.add_mosfet_level1("X", "vin", "x", "g", 50.0, 2.0, 0.0, 15.0, False)
+        b.add_voltage_source("Vg", "g", "x", 15.0)
+    else:
+        b.add_resistor("X", "vin", "x", 1e-6)
+    b.add_resistor("Rs", "x", "d", 0.1)
+    b.add_switch("Q1", "d", "sw", g_on=1e3, g_off=1e-9)
+    if case == "ideal_diode":
+        b.add_diode("D1", "gnd", "sw", form="branch")
+    else:
+        b.add_diode("D1", "gnd", "sw", g_on=1e3, g_off=1e-9)
+    b.add_inductor("L1", "sw", "out", 100e-6)
+    b.add_capacitor("C1", "out", "gnd", 47e-6)
+    b.add_resistor("RL", "out", "gnd", 4.0)
+    r = p.simulate(b, t_end=2e-3, dt=dt, switch_fn=_buck_pwm, engine=engine, **kw)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return {e["name"]: e for e in p.device_loss_summary(b, r, t_from=1e-3)}
+
+
+@pytest.mark.parametrize("case,name,keys", [
+    ("shockley", "X", ("i_rms", "P_avg")),
+    ("mosfet", "X", ("i_rms", "P_avg")),
+    ("ideal_diode", "D1", ("i_rms",)),
+])
+def test_trbdf2_newton_devices_and_ideal_elements_read_the_edge_step_under_its_own_mask(
+        case, name, keys):
+    """The step after a gate edge, as above, for the readers that integrate
+    the solved state (Newton devices, branch-form ideal elements). Against
+    the fixed engine with the restart rule at dt = 1e-8 (right limits stored;
+    5e-9 moves it by < 4e-9), TR-BDF2 at dt = 5e-8. Base (the trapezoid from
+    the pre-edge row): Shockley X i_rms -1.35e-4, P_avg -3.88e-4; level-1
+    MOSFET X -1.49e-4 / -2.99e-4; branch-form diode i_rms -9.73e-4. Seen now:
+    +2.3e-5 / +2.9e-5, +2.3e-5 / +4.7e-5, -3.7e-6, the switch's own
+    +2.3e-5 / +4.7e-5 (its rule's O(h^2) per edge). Bound 1e-4: 2x the
+    largest seen, below every base error."""
+    ref = _buck_x_rows(case, "pwl", 1e-8, discontinuity_restart=True)
+    tr = _buck_x_rows(case, "trbdf2", 5e-8)
+    for key in keys:
+        e = tr[name][key] / ref[name][key] - 1.0
+        assert abs(e) < 1e-4, (key, e)
+    # a series device carries the switch's current: the same reading
+    if name == "X":
+        assert tr["X"]["i_rms"] == pytest.approx(tr["Q1"]["i_rms"], rel=1e-6)
