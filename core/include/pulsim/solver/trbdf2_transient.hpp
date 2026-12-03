@@ -1111,11 +1111,8 @@ inline SimulationResult run_transient_trbdf2(
     // One TRAP solve over `dt` from the current committed state —
     // used for event localization trials, the event-landing
     // sub-step, and the zero-time initial-bit settle.
-    // refine: a probe / landing solve (its row can be stored); false for an
-    // event-localization trial, which is never stored (its checks cost +3.5 %
-    // per step on the golden buck)
     auto trap_solve = [&](const SwitchStateMask& m, Real t0, Real dt,
-                           Vector& out_x, bool refine = true) -> bool {
+                           Vector& out_x) -> bool {
         // EVERY trapezoidal solve tells the stateful devices which
         // step it is taking. The linear part always received `dt`
         // through compute_b_extra / solve_dispatch, but the Coss,
@@ -1139,7 +1136,7 @@ inline SimulationResult run_transient_trbdf2(
                 history.compute_b_extra(dt, b_stage);
                 accumulate_sources(t0 + dt, b_src);
                 b_stage += b_src;
-                return solve_dispatch(m, dt, b_stage, out_x, /*trap=*/refine);
+                return solve_dispatch(m, dt, b_stage, out_x, /*trap=*/true);
             });
         if (stats_out) { ++stats_out->n_solves; }
         return ok;
@@ -4869,11 +4866,11 @@ inline SimulationResult run_transient_trbdf2(
                             // method itself (a trapezoidal trial over an
                             // ESDIRK-sized bracket set the event 100x off)
                             if constexpr (kE) {
-                                trial_ok = sdirk ? trap_solve(mask_step, t, dts, x_trial, false)
+                                trial_ok = sdirk ? trap_solve(mask_step, t, dts, x_trial)
                                                  : ed_stages(mask_step, dts, x_trial, false);
                             } else {
                             trial_ok = trap_solve(mask_step, t, dts,
-                                                  x_trial, false);
+                                                  x_trial);
                             }
                         } catch (const std::runtime_error& e) {
                             // A singular trial (see probe_solve) is
