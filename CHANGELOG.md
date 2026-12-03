@@ -9,17 +9,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Documentation: TR-BDF2 diode event times and what `rtol` bounds (no result changes)
 
 A finding that TR-BDF2 places every diode turn-off of `full_bridge_dc` about 1.2e-7 s late against the exact
-engine (esdirk43 within 1e-9 s) was re-measured: the engine locates each turn-off 6.5e-11 s from the exact
+engine (esdirk43 within 1e-9 s) was re-measured: the engine locates each turn-off within 6.5e-11 s of the exact
 engine (6.4e-13 s at `rtol` 1e-7). The late reading came from `res.switch_states`: the landing row is the
 left limit, and where no post-event row is stored (a piecewise-linear circuit's turn-on, a turn-off with no
 jump) the new state first shows on the next row, one step later; esdirk43's next step there is ~1e-9 s.
 That step was solved in the new mode (no reverse current: the diodes read `g_off`·24 V after every landing).
 Where a located time differs from the exact engine (a floating V_th = 0 bridge: 2.5e-7 to 4.8e-7 s at the
-default `rtol`), it equals the trajectory's own current error over the current's slope to three digits.
+default `rtol`), it equals the trajectory's own current error over the current's slope to two or three digits.
 `docs/known-limitations.md` has the row and the reading to use (`res.commutation_events`), and
-`docs/solvers.md` now says what `rtol` bounds: each step's error (0.90 of its tolerance, median, on a Q = 316
-RLC; at most 1.41), so an oscillation's phase error grows by about 8e-4 rad per period at the default
-(1.3 % of the swing after 50 periods), ∝ `rtol`^(2/3). New: `python/tests/test_trbdf2_diode_turn_off_time.py`
+`docs/solvers.md` now says what `rtol` bounds: each step's error (0.71 of its tolerance, median, in the controller's
+RMS norm on a Q = 316 RLC; at most 1.00), so an oscillation's phase error grows by about 8e-4 rad per period at the default
+(1.3 % of the swing after 50 periods), close to ∝ `rtol`^(2/3). New: `python/tests/test_trbdf2_diode_turn_off_time.py`
 (the located turn-off against its closed form at two tolerances, no reverse current after it).
 
 ### Changed (every level-1 IGBT result moves: the current by a constant, 3.3e-4 A at the default parameters; a Shockley diode with `BV > 0` by ≤ `I_S`): both laws are passive

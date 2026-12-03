@@ -6,10 +6,10 @@ A diode in parallel with a 5 mOhm path carries a decaying inductor current
 (L = 100 uH, 10 Ohm, 24 V against an initial 1.517 A) that crosses zero at a
 closed-form time. Step ceiling 1 us, so the steps are the tolerance's.
 Measured 2026-12-03 (macOS arm64): the located turn-off is 1.4e-10 s /
-1.0e-11 s off the closed form at rtol 1e-5 / 1e-7 (bounds 2.6e-9 / 1.0e-10).
+1.0e-11 s off the closed form at rtol 1e-5 / 1e-7 (bounds 2.7e-9 / 1.0e-10).
 A turn-off read from `switch_states` alone lands one step later (its landing
 row is the left limit, the new state shows on the next row): 1.27e-7 /
-4.4e-8 s, 49x / 430x the bound.
+4.4e-8 s, 48x / 430x the bound.
 """
 import math
 
@@ -49,11 +49,11 @@ def test_turn_off_time_against_closed_form(rtol):
     assert len(ev) == 1
     t = np.asarray(r.times)
     n = int(np.searchsorted(t, ev[0]))
-    # each step's local current error is about its tolerance (atol + rtol*I0;
-    # up to 1.4x of it measured on a Q = 316 RLC) and on this decay they add
-    # up: the trajectory's current error at the zero is at most ~n of them,
-    # the time error that over |slope|. Doubled, plus two cross-platform
-    # spreads on an event time (2e-8 relative each).
+    # each step's local current error is within its tolerance (atol + rtol*I0;
+    # one state, so the controller's RMS norm is that state's) and on this
+    # decay they add up: the trajectory's current error at the zero is at
+    # most ~n of them, the time error that over |slope|. Doubled, plus two
+    # cross-platform spreads on an event time (2e-8 relative each).
     bound = 2.0 * n * (atol + rtol * I0) / abs(slope) + 4e-8 * t_true
     assert abs(ev[0] - t_true) <= bound, (ev[0], t_true, bound)
 
