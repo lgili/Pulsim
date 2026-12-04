@@ -304,6 +304,9 @@ def test_a_late_turn_off_row_is_not_read_as_a_value_of_the_run():
     v = np.asarray(res.v("pri_pos"))
     k = int(np.searchsorted(t, _T_LATE - 1e-15))
     assert t[k] == pytest.approx(_T_LATE, rel=1e-9)
+    # the late turn-off itself, in the step that ends there (else the test proves nothing)
+    assert any(not c.new_state and 0.0 < _T_LATE - c.t_estimated < 10e-9
+               for c in res.commutation_events)
     ri = list(res.right_limit_index)
     assert k not in ri and len(ri) > 50   # that row alone, the other events keep theirs
     lo, hi = sorted((v[k], v[k + 1]))

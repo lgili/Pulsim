@@ -41,7 +41,8 @@ at `pri_pos` on the floating-secondary phase-shifted bridge at 10 ns). The next 
 states, not from that row, so it is no longer stored in `right_limit_index`: the overvoltage warning,
 `res.minmax`, a recorder's min / max, `res.at` and `keep='times'` read the left sample there, and a
 commutation the loss tracker books at that row reads the step's start or a later row instead (as for a row whose
-solve failed). Stored samples and states are unchanged. (A gate edge's right limit on the same bridge read a winding
+solve failed). Only a turn-off taken at a step's start or end: one taken at a gate edge inside the step
+(that row is the edge's own right limit) stays published. Stored samples and states are unchanged. (A gate edge's right limit on the same bridge read a winding
 voltage neither neighbouring sample has: fixed, see the entry above.)
 
 ### Fixed: `engine='trbdf2'` keeps a floating capacitor island's common-mode voltage on every row

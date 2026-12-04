@@ -7569,7 +7569,9 @@ inline SimulationResult run_transient(
                                         lc.bits = post_event_bits;
                                         lc.pre = diodes_snap;
                                         lc.at_b = !at_a && b - t_d < snap_piece;
-                                        lc.late = at_a ? t_d - a > snap : lc.at_b && b - t_d > snap;
+                                        // late: taken at a step end (a = t_prev, or b) beyond snap; not at
+                                        // a gate edge inside the step (that row is the edge's right limit)
+                                        lc.late = at_a ? a == t_prev && t_d - a > snap : lc.at_b && b - t_d > snap;
                                         lc.t = at_a ? a
                                                : !lc.at_b ? t_d
                                                : last ? b
