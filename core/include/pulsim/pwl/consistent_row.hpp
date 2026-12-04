@@ -28,8 +28,9 @@
 // mode only).
 // Directions the equations leave free (an island with no reference, the
 // current circulating in a loop of capacitors and sources) keep the given
-// values (least-change in x along the kernel). The integration does not
-// read this row.
+// values (least-change in x along the kernel). The integration starts from
+// the given vector; a first step from a row that re-decided a diode reads
+// this row's inductor voltages at that diode's nodes as their rates.
 //
 // It returns the start vector unchanged when:
 //   * a device is not one this solve stamps (a stateful Newton device: a
@@ -344,16 +345,49 @@ namespace pulsim::pwl {
                             if (br.from >= 0) G.col(br.from) += wj;
                             if (br.to >= 0) G.col(br.to) -= wj;
                         }
+                        // a held capacitor voltage's row moves at i_C/C (its current is an unknown)
+                        for (Index i = 0; i < W.rows(); ++i) {
+                            const Index c = R[static_cast<Size>(i)];
+                            if (c >= n) G.col(c) -= W.row(i).transpose() / pool.capacitor_params(caps[static_cast<Size>(c - n)]).C;
+                        }
+                        // the sources' slope at t (a sine or table current source into the cut):
+                        // forward differences at δ and δ/2; a source edge or corner inside δ makes
+                        // the two disagree and the cut keeps the given row (its slope is not one number)
+                        Vector sw = Vector::Zero(W.cols());
+                        bool slope_ok = true;
+                        {
+                            constexpr Real kDt = Real{1e-10};
+                            sparse::Matrix Jt;
+                            Vector b1, b2;
+                            dc_assemble(graph, pool, mode, Jt, b1, t + kDt);
+                            dc_assemble(graph, pool, mode, Jt, b2, t + kDt / Real{2});
+                            if (b1.size() == n && b2.size() == n) {
+                                const Vector s1 = (b0 - b1) / kDt;   // rhs = -b: its slope is -b'
+                                const Vector s2 = (b0 - b2) * (Real{2} / kDt);
+                                Vector w1 = Vector::Zero(W.cols()), w2 = Vector::Zero(W.cols());
+                                for (Index i = 0; i < W.rows(); ++i) {
+                                    const Index r = R[static_cast<Size>(i)];
+                                    if (r >= n) continue;
+                                    w1 += W.row(i).transpose() * s1[r];
+                                    w2 += W.row(i).transpose() * s2[r];
+                                }
+                                slope_ok = (w1 - w2).lpNorm<Eigen::Infinity>() <=
+                                           Real{1e-3} * w2.lpNorm<Eigen::Infinity>();
+                                sw = Real{2} * w2 - w1;   // Richardson: O(δ²)
+                            } else {
+                                slope_ok = false;
+                            }
+                        }
                         Vector kn(K.cols());
                         for (Index j = 0; j < K.cols(); ++j) kn[j] = Real{1} / K.col(j).lpNorm<Eigen::Infinity>();
                         const DenseMatrix Kn = K * kn.asDiagonal();
                         const DenseMatrix M = G * Kn;
-                        if (M.lpNorm<Eigen::Infinity>() > Real{1e-9} * G.lpNorm<Eigen::Infinity>()) {
+                        if (slope_ok && M.lpNorm<Eigen::Infinity>() > Real{1e-9} * G.lpNorm<Eigen::Infinity>()) {
                             Vector z0n = Vector::Zero(N);
                             z0n.head(n) = x0;
                             Eigen::CompleteOrthogonalDecomposition<DenseMatrix> cod(M);
                             cod.setThreshold(Real{1e-9});
-                            const Vector y1 = cod.solve(-(G * (z0n + d)));
+                            const Vector y1 = cod.solve(sw - G * (z0n + d));
                             if (!y1.allFinite()) return x0;
                             d += Kn * y1;
                             Eigen::FullPivLU<DenseMatrix> la(M);   // what the equations leave free
