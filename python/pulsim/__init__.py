@@ -959,14 +959,15 @@ def _warn_newton_tie(res, n, worst) -> None:
     _planning.emit("newton_tie",
         f"simulate(): {n} Newton solve(s) that would have aborted the run "
         f"were accepted with the floating subnet tied: the preflight's tie "
-        f"to ground of an isolated subnet (a transformer secondary) was "
+        f"to ground of an isolated subnet (a transformer secondary, say) was "
         f"stiffened to 1 kOhm for those solves. As that subnet's only path "
         f"to ground the tie carries no current in exact arithmetic; in the "
         f"computed solution it left at most {worst:.3g} A on the original "
         f"equations, accepted under the scale-relative residual test the "
-        f"solver already uses. To remove the approximation, connect the "
-        f"floating output (its negative rail) to ground through an explicit "
-        f"resistor. See res.counters['newton_tie_accepts'].",
+        f"solver already uses; the tie, not the circuit, set that subnet's "
+        f"potential there. To remove the approximation, connect the floating "
+        f"subnet (a rectifier output's negative rail, say) to ground through "
+        f"an explicit resistor. See res.counters['newton_tie_accepts'].",
         RuntimeWarning, stacklevel=5)
 
 

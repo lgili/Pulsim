@@ -84,7 +84,9 @@ and 5 ns and reads the linear primary's value within 0.14 % at each step
 A third walk retries what the direct form cannot finish with the
 preflight's tie of the isolated secondary stiffened to 1 kOhm (as the
 island's only path to ground it carries no current in exact arithmetic),
-accepting only what the ORIGINAL equations pass, and warns. The
+accepting a solve when the original equations' residual passes the
+existing test (their step test does not: the tie sets the island's
+potential), and warns. The
 hysteretic primary now runs at 20 and 10 ns. Still open: hysteretic at 5
 and 2 ns, saturable at 2 ns. Tied, the direct form still cycles with
 period 2 (by 0.5-1.5 mV) in a part held only by OFF devices (1e-9 S

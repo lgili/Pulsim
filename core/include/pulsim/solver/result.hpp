@@ -740,9 +740,10 @@ struct SimulationResult {
     Size newton_roundoff_accepts = 0;
     Real newton_roundoff_omega_max = 0;
     Index newton_roundoff_row = kInvalidIndex;
-    /// Fixed engine: solves of committed steps accepted with an isolated
-    /// island's preflight tie stiffened (NewtonTieRetry), and the largest
-    /// residual they left on the ORIGINAL equations [A].
+    /// Fixed engine: solves accepted with an isolated island's preflight tie
+    /// stiffened (NewtonTieRetry) in the ladder walks that committed a step
+    /// (probe solves of those walks included), and the largest residual they
+    /// left on the ORIGINAL equations (the inf-norm: A on a KCL row).
     Size newton_tie_accepts = 0;
     Real newton_tie_residual_max = 0;
 

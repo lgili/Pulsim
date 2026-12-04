@@ -7771,10 +7771,12 @@ inline SimulationResult run_transient(
                         newton_failed && !newton_tie_retry.nodes.empty()
                             ? "\nThe last walk of the ladder retried these "
                               "solves with the isolated island's preflight "
-                              "tie stiffened to 1 kOhm, and they still failed: "
-                              "the part that does not resolve is held only "
-                              "by OFF devices (1e-9 S against companions near "
-                              "1e6 S at this step), where no tie is exact."
+                              "tie stiffened to 1 kOhm, and they still failed. "
+                              "If the node named above is in that island, the "
+                              "part that does not resolve is held only by OFF "
+                              "devices (their 1e-9 S against companion "
+                              "conductances orders of magnitude larger), where "
+                              "no tie is exact."
                             : "");
                     // a singular matrix stays typed through the retries
                     if (why_singular) throw SingularError(failure);

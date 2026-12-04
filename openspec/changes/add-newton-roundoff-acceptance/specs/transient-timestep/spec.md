@@ -50,8 +50,9 @@ returned before.
 - **WHEN** it runs on the fixed engine
 - **THEN** a third walk of the dt halvings retries those solves with the
   preflight tie of the isolated secondary (its only path to ground)
-  stiffened to 1 kOhm, accepts a solve only when the ORIGINAL equations
-  pass the direct form's tests, counts the accepts and the largest
+  stiffened to 1 kOhm, accepts a solve only when the tied step passes
+  the absolute `dx` test and the ORIGINAL equations' residual passes
+  the existing residual test, counts the accepts and the largest
   residual left in `counters`, and warns once
 - **AND** a circuit with no isolated island aborts as before
 

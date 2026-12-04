@@ -198,9 +198,10 @@ private:
 /// (newton_direct_form_retry): the direct form again, with `G` added on the
 /// diagonal of each node in `nodes` (pwl::sole_auto_tie_nodes: the preflight
 /// tie that is its isolated island's only path to ground, which carries no
-/// current in exact arithmetic). Accepted only when the ORIGINAL equations
-/// pass the direct form's tests; `pending` / `pending_res` count the accepts
-/// and the largest original residual of the ladder walk in flight.
+/// current in exact arithmetic). Accepted when the tied step passes the dx
+/// test and the ORIGINAL residual passes the residual test; `pending` /
+/// `pending_res` count the accepts (probe solves of the walk included) and
+/// the largest original residual of the ladder walk in flight.
 struct NewtonTieRetry {
     std::vector<Index> nodes;
     Real G = Real{1e-3};
@@ -364,10 +365,12 @@ struct NewtonFailure {
 /// form cannot finish either is iterated once more with `tie->G` added on
 /// each tie node's diagonal. On the PSFB with a hysteretic primary the
 /// plain direct form flips between two iterates; tied, it reaches a fixed
-/// point whose ORIGINAL residual is -G·v(tie) on the tie row (µA: the
-/// computed island potential is mV, not the exact 0), which only the
-/// scale-relative test passes. The original residual is checked at both
-/// the last two iterates; nothing the untied tests reject is accepted.
+/// point whose ORIGINAL residual is -G·v(tie) on the tie row (up to 5e-7 A
+/// there: the computed island potential is mV, not the exact 0), which only
+/// the scale-relative test passes. The dx test is the TIED map's (the
+/// original equations' step does not converge there; the tie sets the
+/// island's potential); the ORIGINAL residual test is checked at both of
+/// the last two iterates.
 inline bool newton_direct_form_iterate(
     const PwlSegment& seg,
     const NonlinearRefreshFn& refresh,

@@ -11,10 +11,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 A step that survives neither the dt halvings nor their direct-form walk (below) now walks the halvings
 a third time, retrying each failed solve in the direct form with the preflight's tie of an isolated
 subnet stiffened from 1 GOhm to 1 kOhm. Only a tie that is its island's single path to ground is
-stiffened (`pwl::sole_auto_tie_nodes`): it carries no current in exact arithmetic at any value. A
-solve is accepted only if the ORIGINAL equations pass the direct form's tests at its last two
-iterates; no tolerance changed. In the computed solution the island sits at mV, not 0, so the tie
-leaves up to µA on the original equations, which only the scale-relative residual test passes. Every
+stiffened (`pwl::sole_auto_tie_nodes`): it carries no current in exact arithmetic at any value. What
+is accepted, exactly: the tied iteration's step is below the absolute `dx` tolerance, and the
+ORIGINAL equations' residual passes the existing residual test (absolute, or 1e-9 of
+max(|x|, |b|)) at both of the last two iterates; no tolerance changed. The original equations' own
+step test does NOT pass there: that is why the solve failed, and the tie, not those equations, sets
+the island's potential. In the computed solution the island sits at mV, not 0, so the tie leaves a
+residual on the original equations (measured at most 5.0e-7 A; the test's bound is 1e-9 of
+max(|x|, |b|), about 1e-2 A on this circuit), which only the scale-relative branch passes. Every
 run that takes it warns once (`RuntimeWarning`: the count, the largest residual left in amperes, and
 the workaround, an explicit resistor from the floating output to ground), and records
 `res.counters['newton_tie_accepts']`, `res.counters['newton_tie_residual_max']` and
@@ -26,8 +30,8 @@ PSFB of `test_newton_stall_and_mask_chatter.py`, `v(vout) - v(rect_neg)` time-av
 | primary, `dt` | before | after | explicit 1 kOhm `rect_neg`-ground |
 |---|---|---|---|
 | hysteretic, 50 ns | 6.8762 V | 6.8762 V | 6.8762 V |
-| hysteretic, 20 ns | aborts | 6.8581 V (10 tied solves, ≤ 5.6e-8 A) | 6.8709 V |
-| hysteretic, 10 ns | aborts | 6.8598 V (33 tied solves, ≤ 5.0e-7 A) | 6.8709 V |
+| hysteretic, 20 ns | aborts at 181.5 µs | 6.8581 V (10 tied solves, ≤ 5.6e-8 A) | 6.8709 V |
+| hysteretic, 10 ns | aborts at 11.5 µs | 6.8598 V (33 tied solves, ≤ 5.0e-7 A) | 6.8709 V |
 | hysteretic, 5 ns | aborts | aborts at 391 µs | 6.8499 V |
 | hysteretic, 2 ns | aborts at 1.5 µs | aborts at 1.5 µs | 6.8369 V |
 | saturable, 2 ns | aborts at 41.5 µs | aborts at 1.61 ms | 6.9493 V |
@@ -64,8 +68,8 @@ The PSFB of `test_newton_stall_and_mask_chatter.py`, `v(vout) - v(rect_neg)` tim
 | 5 ns | aborts at 1.5 µs | 6.9568 V | 6.9571 V |
 | 2 ns | aborts at 1.5 µs | aborts at 41.5 µs | 6.9442 V |
 
-Still open: at 2 ns (the direct form cycles), and with a hysteretic primary at 10, 5 and 2 ns, the
-run aborts; `trbdf2` and `auto` still refuse this circuit at t = 0. With `discontinuity_restart=True`
+Still open after this entry: at 2 ns (the direct form cycles), and with a hysteretic primary at 20,
+10, 5 and 2 ns, the run aborts (20 and 10 ns run since the tie retry, entry above); `trbdf2` and `auto` still refuse this circuit at t = 0. With `discontinuity_restart=True`
 every step from 50 to 2 ns ran before and runs the same. The fixed engine's abort note now names the
 floating subnet and a measured workaround: a resistor from the floating output to ground, which as
 the subnet's only path to ground carries no current in exact arithmetic (with 1 kOhm from

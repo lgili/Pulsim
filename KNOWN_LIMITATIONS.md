@@ -631,13 +631,17 @@ t = 1.5 µs below 50 ns).
 When the direct form fails too, a third walk retries those solves with
 the preflight's tie stiffened to 1 kOhm, but only for a tie that is its
 isolated island's only path to ground (so it carries no current in
-exact arithmetic), and accepts a solve only under the direct form's
-tests evaluated on the ORIGINAL equations. In the computed solution the
-island sits at mV, not 0, so the tie leaves up to µA on the original
-equations; only the scale-relative residual test passes them. The run
+exact arithmetic). A solve is accepted when the tied iteration's step
+is below the absolute `dx` tolerance and the ORIGINAL equations'
+residual passes the existing residual test at both of its last two
+iterates. The original equations' own step test does not pass there
+(that is why the solve failed): the tie sets the island's potential. In
+the computed solution the island sits at mV, not 0, so the tie leaves a
+residual on the original equations (measured at most 5.0e-7 A), which
+only the scale-relative branch (1e-9 of max(|x|, |b|)) passes. The run
 says so once (a `RuntimeWarning`, `res.counters['newton_tie_accepts']`,
 `res.diagnostics['newton_tie']`). With a hysteretic primary the PSFB now
-runs at 20 and 10 ns (6.8581 and 6.8598 V against 6.8709 V with an
+runs at 20 and 10 ns (it aborted at 181.5 and 11.5 µs) (6.8581 and 6.8598 V against 6.8709 V with an
 explicit 1 kOhm from `rect_neg`; 33 accepts at 10 ns, at most
 5.0e-7 A left).
 
