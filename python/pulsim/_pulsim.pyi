@@ -4754,6 +4754,8 @@ def _eval_expr(text: str, names: collections.abc.Sequence[str], values: collecti
     """
     Evaluate a parameter expression (ir/expr.hpp) over names = values.
     """
+def _find_weak_group(graph: Graph, pool: DevicePool, result: SimulationResult) -> typing.Any:
+    ...
 def _gated_capabilities() -> dict[typing.Any, typing.Any]:
     """
     The gated PWL devices' engine column (add-pwl-igbt-and-thyristor): {'GateHeld'|'Latching': {engine: bool}}; False refuses with UnsupportedError(feature='gated_diode').

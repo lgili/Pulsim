@@ -42,6 +42,37 @@ transistor, transformer or machine touches is not named.
   it at T/800 1.50 s → 2.16 s, the 270 µF buck 2.46 s → 4.18 s, CCM buck 0.10 s → 0.16 s; that is 2.5 to 4.8
   times the plain evaluation, whose cost, KPIs and design id do not change.
 
+### Fixed: a weakly tied node group is warned or refused instead of returned as garbage
+
+A group of nodes joined by ON switches (`g_on`) and tied to the rest of the circuit only by OFF
+switches (`g_off`) has its common potential formed as a difference of `g_on`-sized terms, so every
+engine solves it to about `eps·g_on/g_b` of the tie voltages, `g_b` being the sum of the group's ties
+(measured 0.03 to 1.1 times that). Past round-off the engines returned garbage with
+no warning. The exact engine's reduction took the group's common mode for a constraint. With one tie
+it froze the tied capacitor at 0 V and put the group at −1e10 V (ratio 1e13). With two capacitor ties it
+projected a capacitor loop that does not exist: v(c) = 9.09 V instead of 10 V, the group at −9e8 V
+(ratio ≥ 1e14). `pwl` returned 1e104 V (ratio 1e16). Now:
+
+- The exact engine refuses a group its rank cut cannot resolve, by name: the nodes, the largest
+  conductance inside the group, the sum of its ties, and "Raise g_off or lower g_on".
+- Every engine refuses a run where `eps·g_on/g_b` reaches 1 (`SingularError`).
+  Where `pwl` or `trbdf2` aborts on its own first (a factor singular, a step at `h_min`; ratio 1e17
+  and up), the abort's message now names the group.
+- Every engine warns when `eps·g_on/g_b` is above the engine's default relative tolerance: 1e-6 on
+  the exact engine (ratio 4.5e9), 1e-5 on `pwl` and `trbdf2` (ratio 4.5e10).
+
+Measured on group x–y–z tied to a 1 µF node fed from 10 V through 1 Ω: error of v(x) on `pwl` / `trbdf2`,
+relative to its exact value, by the `g_on / g_off` of each switch:
+
+| g_on / g_off | before | after |
+|---|---|---|
+| 1e12 | 7.6e-6 to 1e-4, silent | same values, warned |
+| 1e15 | 4.6e-2 to 1.4e-1, silent | same values, warned |
+| 1e16, two capacitor ties | `pwl`: 1e104 V | refused by name |
+
+No benchmark circuit warns or is refused newly: the largest group in the set has a ratio of 2.4e4. Every
+result that ran before is bit-identical. The values are unchanged; only the warning is new.
+
 ### Fixed: `engine='trbdf2'` keeps a floating capacitor island's common-mode voltage on every row
 
 A floating capacitor island held to ground only by large resistors has a common-mode voltage that the

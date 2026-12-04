@@ -67,6 +67,9 @@
 #include "pulsim/pwl/nonlinear_refresh_mosfet_level1.hpp"
 #include "pulsim/solver/options.hpp"
 #include "pulsim/solver/result.hpp"
+#include "pulsim/events/islands.hpp"
+#include <cstring>
+#include <unordered_set>
 #include "pulsim/solver/run_transient.hpp"
 #include "pulsim/sim/simulation.hpp"
 #include "pulsim/solver/trbdf2_transient.hpp"
@@ -3421,6 +3424,44 @@ void init_module(py::module_& m) {
         },
         py::arg("graph"), py::arg("pool"), py::arg("times"),
         py::arg("states"), py::arg("factor") = Real{100});
+
+    // fix-weakly-tied-floating-group: the worst weakly tied node group over the
+    // masks a run recorded (each distinct mask once), or None.
+    m.def("_find_weak_group",
+        [](const topology::Graph& graph, const pwl::DevicePool& pool,
+            const solver::SimulationResult& r) -> py::object {
+            const Size st = r.switch_state_stride;
+            if (!r.has_switch_states || st == 0
+                || r.num_switch_bits != static_cast<Size>(graph.num_switches())
+                || !events::may_have_islands(graph, pool, Real{1e-6}))
+                return py::none();
+            auto unsolved = r.switch_state_unsolved.begin();   // sorted: not a solve under its mask
+            std::unordered_set<std::string> seen;
+            const std::uint8_t* prev = nullptr;
+            events::WeakGroup worst;
+            for (Size k = 0; (k + 1) * st <= r.switch_state_bits.size(); ++k) {
+                const auto* row = r.switch_state_bits.data() + k * st;
+                while (unsolved != r.switch_state_unsolved.end() && *unsolved < k) ++unsolved;
+                if (unsolved != r.switch_state_unsolved.end() && *unsolved == k) continue;
+                // a run repeats its mask row after row: hash a row only when it changed
+                if (prev && std::memcmp(row, prev, st) == 0) continue;
+                prev = row;
+                if (!seen.emplace(reinterpret_cast<const char*>(row), st).second) continue;
+                topology::SwitchStateMask m(r.num_switch_bits);
+                for (Size i = 0; i < r.num_switch_bits; ++i)
+                    if ((row[i / 8] >> (i % 8)) & 1U) m.set(i, true);
+                auto w = events::weakest_group(graph, pool, m, Real{1e-6});
+                if (w.ratio > worst.ratio) worst = std::move(w);
+            }
+            if (!(worst.ratio > Real{0})) return py::none();
+            py::dict d;
+            d["ratio"] = worst.ratio;
+            d["g_int"] = worst.g_int;
+            d["g_b"] = worst.g_b;
+            d["text"] = events::describe_weak_group(graph, worst);
+            return std::move(d);
+        },
+        py::arg("graph"), py::arg("pool"), py::arg("result"));
 
     m.def("describe_implausible_voltage",
         [](const topology::Graph& graph, const pwl::DevicePool& pool,

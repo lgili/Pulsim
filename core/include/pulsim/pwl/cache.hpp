@@ -23,6 +23,7 @@
 #include "pulsim/numeric/dense.hpp"
 #include "pulsim/numeric/dictionary.hpp"
 #include "pulsim/numeric/types.hpp"
+#include "pulsim/events/islands.hpp"
 #include "pulsim/pwl/assemble.hpp"
 #include "pulsim/pwl/branch_structure.hpp"
 #include "pulsim/pwl/device_pool.hpp"
@@ -705,6 +706,48 @@ public:
     /// 1.6e16 A). The rank on the equilibrated block, by G_aa's own cut. Refused by name, as
     /// the index > 2 refusal it refines (same type and "G_aa is singular", so a settle that
     /// arbitrates that refusal still does). u = Tᵀb.
+    /// A floating node group whose ties fall under G_aa's SVD cut: its common mode lands in the
+    /// null space N, and the reduction turns the ties' KCL sum into a state constraint (the
+    /// capacitor it touches frozen at 0 V, the group at −1e10 V) or, behind two capacitor ties,
+    /// into a fake capacitor loop (v(c) + v(d) = 0) that passes every test after it. Refused by
+    /// name when the group's common mode lies in span(N) (fix-weakly-tied-floating-group).
+    void refuse_weak_group_(const topology::SwitchStateMask& mask, const DenseMatrix& Gaa,
+                            const DenseMatrix& N, const std::vector<Index>& arows) const {
+        constexpr Real kWeak = Real{1e-6};   // dsed's tie rule (builder_adapter, DECISIONS #30)
+        const Index nn = graph_.num_nodes();
+        for (const auto& isl : events::find_islands(graph_, pool_, mask, kWeak)) {
+            Vector e = Vector::Zero(N.rows());
+            for (Index i = 0; i < N.rows(); ++i) {
+                const Index r = arows[static_cast<Size>(i)];
+                // a node reached only through inductors / current sources is a null row of
+                // its own (a legitimate null direction): only the rows the conductances
+                // enter carry the group's shift (review C1)
+                if (r < nn && isl.in[static_cast<std::size_t>(r)] && Gaa.row(i).cwiseAbs().maxCoeff() > Real{0})
+                    e[i] = Real{1};
+            }
+            if (e.sum() == Real{0}) continue;
+            // mostly in span(N): the null direction departs from a uniform shift by about
+            // g_b / (the group's weakest internal link), 2e-3 behind a 100 kOhm link (review F1)
+            const Vector c = N.colPivHouseholderQr().solve(e);
+            if (!((N * c - e).norm() <= Real{0.5} * e.norm())) continue;
+            const auto w = events::weak_group_of(graph_, pool_, mask, isl, kWeak);
+            if (!(w.ratio > Real{0})) continue;
+            // the H test's type and words: the exact engine's island refusal (DECISIONS #27)
+            // takes it where the circuit has port islands, the extraction refusal elsewhere
+            const auto& lead = graph_.node(w.nodes.front()).name;   // the H test's "at node X:" form
+            throw SingularError(
+                "compute_lti_state_space: algebraic block G_aa is numerically singular at node "
+                + (lead.empty() ? "n" + std::to_string(w.nodes.front()) : std::string(lead))
+                + ": a floating node group (switch mask " + mask.to_string() + "): "
+                + events::describe_weak_group(graph_, w)
+                + ", below the rank cut of this reduction (the ties' share of the group's "
+                "equations is under its round-off), so the exact engine cannot fix the group's "
+                "potential. Raise g_off or lower g_on (the ties' and the group's conductances), "
+                "or tie the group to ground through a resistor; engine='pwl' or 'trbdf2' solve "
+                "it to about eps * ratio of the tie voltages");
+        }
+    }
+
     void refuse_stateless_null_(const topology::SwitchStateMask& mask, const DenseMatrix& Gaa,
                                 const DenseMatrix& Gas, const DenseMatrix& Gsa,
                                 const std::vector<Index>& arows, const Vector& u) const {
@@ -1115,6 +1158,7 @@ public:
                 N = dc.asDiagonal() * svd.matrixV().rightCols(d);
             }
             const int d = static_cast<int>(W.cols());
+            if (d > 0) refuse_weak_group_(mask, Gaa, N, arows);
             // f(x, u) = Af·x + Fs·u_s + Fa·u_a
             DenseMatrix Af(ns, ns), Fs(ns, ns), Fa(ns, na);
             DenseMatrix PGas = P * Gas;
