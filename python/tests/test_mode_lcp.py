@@ -688,24 +688,19 @@ def _floating_island(off, variant="plain", probe=False):
     return b
 
 
-def _island_errors_of(build):
+def _island_errors(off, variant):
     """max |v - exact| over p and n, rows after t = 0, split off and on (exact: dsed)."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        ex = p.simulate(build(), t_end=4e-6, engine="dsed")
+        ex = p.simulate(_floating_island(off, variant), t_end=4e-6, engine="dsed")
         out = []
         for split in (False, True):
-            r = p.simulate(build(), t_end=4e-6, dt=1e-6, engine="pwl", discontinuity_restart=True,
-                           enable_substep_state_correction=split)
+            r = p.simulate(_floating_island(off, variant), t_end=4e-6, dt=1e-6, engine="pwl",
+                           discontinuity_restart=True, enable_substep_state_correction=split)
             t = np.asarray(r.times)
             out.append(max(np.max(np.abs(np.asarray(r.v(n)) - np.interp(t, ex.times, ex.v(n)))[1:])
                            for n in ("p", "n")))
     return out
-
-
-def _island_errors(off, variant):
-    """max |v - exact| over p and n, rows after t = 0, split off and on (exact: dsed)."""
-    return _island_errors_of(lambda: _floating_island(off, variant))
 
 
 def test_a_diode_free_floating_island_keeps_its_stored_sample_after_a_short_piece():
@@ -742,23 +737,66 @@ def _winding_island(k, L2, probe):
     return b
 
 
-@pytest.mark.parametrize("case", [("w", 0.0, 1e-6), ("w", 0.999, 1e-6), ("w", 0.999, 1e-3)])
-def test_an_island_a_winding_holds_to_ground_is_not_shifted(case):
+def _two_islands(probe):
+    """Review of 887a5499: the 3 ps island and a second one (1 mF r-s on 200 kOhm / 5 MOhm)
+    joined by a 1 mH inductor n -> r."""
+    b = _floating_island(3e-12, probe=probe)
+    b.add_capacitor("C2", "r", "s", 1e-3, 30.0)
+    b.add_resistor("Rr", "r", "gnd", 2e5)
+    b.add_resistor("Rs", "s", "gnd", 5e6)
+    b.add_inductor("Lx", "n", "r", 1e-3)
+    if probe:
+        b.add_current_source("I1", "r", "s", 0.0)
+    return b
+
+
+def _island_beside_an_inductor(probe):
+    """Review of 887a5499: the 3 ps island tied by Rp to a node m that a 1 mH inductor (and
+    1 MOhm) holds to ground."""
+    b = p.CircuitBuilder()
+    b.add_capacitor("Ci", "p", "n", 2e-3, 100.0)
+    b.add_resistor("Rp", "p", "m", 1e6)
+    b.add_inductor("Lm", "m", "gnd", 1e-3)
+    b.add_resistor("Rm", "m", "gnd", 1e6)
+    b.add_resistor("Rn", "n", "gnd", 1e6)
+    b.add_pulse_voltage_source("Vp", "u", "gnd", 0.0, 10.0, t_start=2e-6 - 3e-12, pulse_width=1.0)
+    b.add_resistor("Ru", "u", "w", 10.0)
+    b.add_capacitor("Cw", "w", "gnd", 1e-7)
+    if probe:
+        b.add_current_source("I0", "p", "n", 0.0)
+    return b
+
+
+@pytest.mark.parametrize("case", [("w", 0.0, 1e-6), ("w", 0.999, 1e-6), ("w", 0.999, 1e-3), "two", "beside", "q"])
+def test_an_island_an_inductor_cannot_shift_with_is_not_shifted(case):
     """Review of 028303ff: it read an inductor's current as a crossing current and shifted
     the inductor's ends apart, which moved the current that carries the stage's error and
     left a coupled winding's mutual term out (v(p) at 2 us, uncorrected -> 028303ff:
     k = 0 / 1 uH -0.723 -> +0.979 V, k = 0.999 / 1 uH -8.6e-3 -> -3.49 V, k = 0.999 / 1 mH
-    -2.40 -> +1.79 V). An inductor is a tie: a winding from p to ground holds the island,
-    which is then not shifted: the run equals, bit for bit, the same circuit with a 0 A
-    probe source that makes the island ineligible (028303ff differs there). The uncorrected
-    error itself is decided at round-off (the common mode lost at assembly), so its size is
-    not asserted."""
+    -2.40 -> +1.79 V). An inductor to ground (a winding from p; one holding a node the island
+    is tied to by a resistor) or between two capacitor islands (each loses its own common
+    mode: one shift made r, s 1.01 V off for 0.146 V uncorrected, review of 887a5499)
+    disables the correction there, as does a resistor from the inductor's untied node out of
+    the island (q to ground: a uniform shift would break q's own KCL): the run equals, bit
+    for bit, the same circuit with 0 A probe sources that make the islands ineligible. The
+    uncorrected error itself is decided at round-off (the common mode lost at assembly), so
+    its size is not asserted."""
+    def build(probe):
+        if case == "two":
+            return _two_islands(probe)
+        if case == "beside":
+            return _island_beside_an_inductor(probe)
+        if case == "q":
+            b = _floating_island(3e-12, "L", probe)
+            b.add_resistor("Rg", "q", "gnd", 1e6)
+            return b
+        return _winding_island(case[1], case[2], probe)
     rows = []
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         for probe in (False, True):
-            r = p.simulate(_winding_island(case[1], case[2], probe), t_end=4e-6, dt=1e-6, engine="pwl",
-                           discontinuity_restart=True, enable_substep_state_correction=True)
+            r = p.simulate(build(probe), t_end=4e-6, dt=1e-6, engine="pwl", discontinuity_restart=True,
+                           enable_substep_state_correction=True)
             rows.append((np.asarray(r.times), np.asarray(r.v("p")), np.asarray(r.v("n"))))
     assert all(np.array_equal(a, b) for a, b in zip(rows[0], rows[1]))
 
@@ -777,19 +815,24 @@ def _coupled_inside_island():
 
 @pytest.mark.parametrize("case", [3e-12, 1e-11, "coupled"])
 def test_an_inductor_inside_a_floating_island_shifts_with_it(case):
-    """An inductor (a coupled winding too) with both ends on the island is a tie: shifting
-    p, q and n alike leaves its voltage, current and mutual term, and its current cancels in
-    the summed KCL. Before, an inductor disabled the correction and the split run's sample
-    at 2 us read the common mode off (dsed: 0; the differential and the inductor current
-    were right): 1 mH island 0.104 V at a 3 ps piece, 3.15 V at 10 ps, the coupled winding
-    13.4 V; without the split 4.2e-5 / 4.2e-5 / 3.0e-5 V. Bound: 2x the split-off run's
-    error (the differential's integration error, as the resistor-only islands; the coupled
-    case reads 1.26x); a miss measures 1200x-2.3e5x the bound."""
-    if case == "coupled":
-        off, on = _island_errors_of(_coupled_inside_island)
-    else:
-        off, on = _island_errors(case, "L")
-    assert on <= 2 * off, (on, off)
+    """An inductor (a coupled winding too) that brings a node no capacitor or source ties
+    (q, its resistor to n) into the island shifts with it: p, q and n move alike, its
+    voltage, current and mutual term are untouched and its current cancels in the summed
+    KCL. Before, an inductor disabled the correction and the split run's sample at 2 us
+    read the common mode off (dsed: 0; the differential and the inductor current were
+    right): 1 mH island 0.104 V at a 3 ps piece, 3.15 V at 10 ps, the coupled winding
+    13.4 V; now 3.1e-7 / 3.1e-7 / 4.7e-10 V (split off: 4.7e-6 / 4.7e-6 / 3.0e-5 V). Bound on
+    that sample: 1e-5 of the 100 V span, 1e-3 V; a miss measures 100x-1.3e4x."""
+    build = _coupled_inside_island if case == "coupled" else (lambda: _floating_island(case, "L"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex = p.simulate(build(), t_end=4e-6, engine="dsed")
+        r = p.simulate(build(), t_end=4e-6, dt=1e-6, engine="pwl", discontinuity_restart=True,
+                       enable_substep_state_correction=True)
+    t = np.asarray(r.times)
+    k = int(np.argmin(np.abs(t - 2e-6)))
+    err = max(abs(np.asarray(r.v(n))[k] - np.interp(t[k], ex.times, ex.v(n))) for n in ("p", "n"))
+    assert err <= 1e-3, err
 
 
 @pytest.mark.parametrize("off", [3e-12, 0.5e-6], ids=["short", "long"])
