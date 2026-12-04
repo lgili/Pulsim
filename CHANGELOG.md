@@ -30,8 +30,12 @@ Against `engine='dsed'` (1 ns grid) every node is now within 7.3e-9 V, the run's
 of v(p) − v(n). A source edge inside an island (2 mF in series with a 10 V edge, 1 MΩ and 3 MΩ to ground)
 read 53 V at the edge row and 4.0 V elsewhere; it now reads within 3.6e-9 V away from the edge.
 
-Step times and every voltage across a device or current are unchanged (bit for bit in the tests,
-1.4e-14 V on a difference of two shifted nodes). Runs with no eligible island (no floating capacitor
+Every voltage across a device inside the island and every current are unchanged (bit for bit in the
+tests, 1.4e-14 V on a difference of two shifted nodes); so are the step times of a linear run. The next
+step starts from the corrected state, as on the fixed engine, so a run with a Newton-solved device
+elsewhere can take its steps up to the Newton tolerance apart (4e-11 s measured; its errors against
+`dsed` agree to 3 digits). A resistor joining two eligible islands now reads its true voltage (104 V
+off before). Parameter sensitivities are not shifted. Runs with no eligible island (no floating capacitor
 held only by resistors to ground, any device that reads a node other than its own ends, a `b_extra_fn`,
 or device losses) are bit-identical. Islands the rule refuses keep the uncorrected rows: see
 [known limitations](docs/known-limitations.md).

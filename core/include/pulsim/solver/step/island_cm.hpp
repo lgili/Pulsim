@@ -37,6 +37,9 @@ struct IslandCommonMode {
     bool setup(const topology::Graph& graph, const pwl::DevicePool& pool, const pwl::HistoryState& history,
                const pwl::DiodeEventState& diodes) {
         using K = pwl::DevicePool::StoredKind;
+        rn.clear();
+        rb.clear();
+        rg.clear();
         bool cand = false;
         for (const auto& e : history.entries()) cand = cand || (e.kind == K::Capacitor && e.from >= 0 && e.to >= 0);
         if (!cand) return false;

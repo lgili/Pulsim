@@ -1854,10 +1854,14 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   called by both engines; trbdf2 decides eligibility once at setup (the fixed engine's gate
   without the split condition: no `b_extra_fn`, no device losses) and shifts x after every
   commit that stores a row (the main accept, the gate-edge and start-probe commits, the diode
-  landing) and the post-edge probe it stores and restarts from; the post-event row and a diode
-  right limit, which store copies of the crossing signal, are shifted in a copy. The shifted x
-  is the next step's start, as on the fixed engine (its histories read device differences only,
-  so they are untouched). Every row, not only event rows: the loss is per solve, not per short
+  landing). Rows stored from a vector that is also a Newton warm start or a crossing signal (the
+  post-edge probe, its right limit and the right-limit re-solve, the post-event row, a diode right
+  limit) are shifted in a copy: shifting the post-edge probe in place moved the right-limit
+  re-solve's Newton start, and on a saturable-inductor run that re-solve read q − n 2.8 V off
+  (review). The shifted x is the next step's start, as on the fixed engine (its histories read
+  device differences only, so they are untouched); with a Newton-solved device elsewhere the
+  step times then move at the Newton tolerance (4e-11 s), the errors against dsed equal to 3
+  digits. Every row, not only event rows: the loss is per solve, not per short
   step. Not inside the Newton or LTE loop. Islands the rule refuses keep the uncorrected rows
   (known limitations). Tests: `test_trbdf2_keeps_a_floating_islands_common_mode_on_every_row`,
   `test_trbdf2_does_not_shift_an_island_the_rule_refuses`.
