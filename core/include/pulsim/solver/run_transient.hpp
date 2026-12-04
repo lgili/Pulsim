@@ -2730,9 +2730,10 @@ inline SimulationResult run_transient(
             // resistors' drops can impose (Σ|v| of each, 2x + 1 V; a 100 Ω load
             // carrying the inductor's 1 A is 100 V of it) is a node held only by g_off (1e9 V: an
             // inductor whose other path is an OFF switch, a real cut) and keeps
-            // the slot too.
+            // the slot too; the resistors count only for a current that stopped
+            // in stage 1 (v_l0).
             std::vector<char> r0_nodes;
-            Real r0_vcap = Real{0};
+            Real r0_vsrc = Real{0}, r0_vres = Real{0};
             if (at_row0) {
                 r0_nodes.assign(static_cast<Size>(graph.num_nodes()), char{0});
                 Size sw = 0;
@@ -2742,8 +2743,12 @@ inline SimulationResult run_transient(
                         using SKr = pwl::DevicePool::StoredKind;
                         switch (pool.kind_of(b)) {
                         case SKr::VoltageSource: case SKr::PWMVoltageSource: case SKr::SineVoltageSource:
-                        case SKr::PulseVoltageSource: case SKr::Capacitor: case SKr::Resistor:
-                            r0_vcap += std::abs(stamping::read_node_voltage(row0, br.from) -
+                        case SKr::PulseVoltageSource: case SKr::Capacitor:
+                            r0_vsrc += std::abs(stamping::read_node_voltage(row0, br.from) -
+                                                stamping::read_node_voltage(row0, br.to));
+                            break;
+                        case SKr::Resistor:
+                            r0_vres += std::abs(stamping::read_node_voltage(row0, br.from) -
                                                 stamping::read_node_voltage(row0, br.to));
                             break;
                         default: break;
@@ -2887,17 +2892,35 @@ inline SimulationResult run_transient(
             const Size nn = ncs.size();
             ip_d.resize(2 * ne);
             ip_nc.assign(3 * ncs.size(), Real{0});
+            Real v_max = 0;   // node voltages after the event
+            for (Index n = 0; n < graph.num_nodes(); ++n) {
+                v_max = std::max({v_max, std::abs(ip_x1[n]), std::abs(x[n])});
+            }
+            const Real tol_i = g_leak * (Real{1} + v_max);
             // ẋ(0−) per state, from the history slots at x0 (restored above;
-            // row 0's v_L at a re-decided diode, r0_rate)
-            auto v_l0 = [&](Index f, Index t, Real slot) {
-                if (!r0_rate(f, t)) return slot;
+            // row 0's v_L at a re-decided diode, r0_rate): (v_L, the bound it
+            // passed). The resistors' drops count only for a current that
+            // STOPPED in stage 1 (|i1| within an OFF leakage's hold, g_off·|v_D|
+            // <= 2·tol_i): a resistor's drop of the current itself would pass
+            // any bound, and a decay that does not reach zero (L/R << dt: 1 A
+            // into 1 kΩ leaves 0.1 A, 0.5 µJ in the resistor) is a fast mode, a
+            // jump. (Read at the later stages as well, the test hid the 1 MΩ
+            // case again under the split.)
+            auto v_l0 = [&](Index f, Index t, Real i0, Real i1) -> std::optional<std::pair<Real, Real>> {
+                if (!r0_rate(f, t)) return std::nullopt;
+                const bool stopped = std::abs(i1) <= Real{2} * tol_i + Real{1e-8} * (Real{1} + std::abs(i0));
                 const Real v = stamping::read_node_voltage(row0, f) - stamping::read_node_voltage(row0, t);
-                return std::abs(v) <= Real{2} * r0_vcap + Real{1} ? v : slot;
+                const Real cap = Real{2} * (r0_vsrc + (stopped ? r0_vres : Real{0})) + Real{1};
+                if (std::abs(v) > cap) return std::nullopt;
+                return std::pair{v, cap};
             };
             ip_r.resize(ne);
             for (Size k = 0; k < ne; ++k) {
                 const auto& e = ents[k];
-                ip_r[k] = (is_cap(e) ? e.i_prev : v_l0(e.from, e.to, e.v_prev)) / e.C_or_L;
+                ip_r[k] = (is_cap(e) ? e.i_prev
+                                     : v_l0(e.from, e.to, e.i_prev, state(e, ip_x1))
+                                           .value_or(std::pair{e.v_prev, Real{0}}).first) /
+                          e.C_or_L;
             }
             for (const auto& tc : history.transformer_couplings()) {
                 const Real m =
@@ -2913,11 +2936,6 @@ inline SimulationResult run_transient(
                 ip_r[tc.p_entry_idx] = (es.C_or_L * ep.v_prev - m * es.v_prev) / det;
                 ip_r[tc.s_entry_idx] = (ep.C_or_L * es.v_prev - m * ep.v_prev) / det;
             }
-            Real v_max = 0;   // node voltages after the event
-            for (Index n = 0; n < graph.num_nodes(); ++n) {
-                v_max = std::max({v_max, std::abs(ip_x1[n]), std::abs(x[n])});
-            }
-            const Real tol_i = g_leak * (Real{1} + v_max);
             // the floor of one linear state: a current's tol_i, a capacitor's
             // tol_i/g beside a gyrator (gyr_floor), else none
             // (a nonlinear capacitor's: v_floor(e) times C(v1))
@@ -3014,14 +3032,15 @@ inline SimulationResult run_transient(
                     const auto& e = sats[k];
                     // row 0's v_L is the core's rate at i0; a current that stops
                     // leaves saturation and its flux rate grows up to L(0)/L(i0) times it
+                    const auto r0v = v_l0(e.from, e.to, e.i_L_old, ip_x1[e.branch_var_id]);
+                    const Real v0 = r0v ? std::abs(r0v->first) : std::abs(e.V_L_old);
                     Real ks = Real{1};
-                    if (r0_rate(e.from, e.to)) {
+                    if (r0v) {
                         const Real l0 = models::SaturableInductor::inductance(Real{0}, e.params);
                         const Real li = models::SaturableInductor::inductance(e.i_L_old, e.params);
                         if (li > Real{0} && std::isfinite(l0) && l0 > li) ks = l0 / li;
                     }
-                    const Real v0 = std::abs(v_l0(e.from, e.to, e.V_L_old));
-                    const Real vk = ks > Real{1} ? std::max(v0, std::min(ks * v0, Real{2} * r0_vcap + Real{1})) : v0;
+                    const Real vk = ks > Real{1} ? std::max(v0, std::min(ks * v0, r0v->second)) : v0;
                     const Real tol = snoise(e, ip_x1) + allow(vk, ne + nn + k);
                     const bool jk = law_jumps(e.lambda_old, slam(e, ip_x1),
                                               [&](const Vector& y) { return slam(e, y); }, tol);
