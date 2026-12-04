@@ -3928,7 +3928,13 @@ void init_module(py::module_& m) {
             },
             "Sample indices (increasing) whose RIGHT limit is kept: a "
             "stored sample at an event is its left limit, the next step "
-            "starts from right_limit_states[j]. pulsim.with_event_limits(res) "
+            "starts from right_limit_states[j] (trbdf2's diode-event rows "
+            "excepted: pulsim.with_event_limits shows them, no step starts "
+            "there). The fixed engine publishes no right limit for a diode "
+            "turn-off taken at a step end beyond the split's snap from its "
+            "crossing (the shortest piece) with its leftover current kept: "
+            "that row would read the leftover through the OFF diode, a mode "
+            "the next step does not start from. pulsim.with_event_limits(res) "
             "is the trace with both. None: the result keeps no event limits.")
         .def_readonly("gate_edge_right_limits",
                       &SimulationResult::gate_edge_right_limits,
