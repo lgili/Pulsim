@@ -2900,8 +2900,8 @@ inline SimulationResult run_transient(
             // ẋ(0−) per state, from the history slots at x0 (restored above;
             // row 0's v_L at a re-decided diode, r0_rate): (v_L, the bound it
             // passed). The resistors' drops count only for a current that
-            // STOPPED in stage 1 (|i1| within an OFF leakage's hold, g_off·|v_D|
-            // <= 2·tol_i): a resistor's drop of the current itself would pass
+            // STOPPED in stage 1 (|i1| <= 2·tol_i + 1e-8·(1 + |i0|), tol_i an OFF
+            // leakage's hold): a resistor's drop of the current itself would pass
             // any bound, and a decay that does not reach zero (L/R << dt: 1 A
             // into 1 kΩ leaves 0.1 A, 0.5 µJ in the resistor) is a fast mode, a
             // jump. (Read at the later stages as well, the test hid the 1 MΩ
