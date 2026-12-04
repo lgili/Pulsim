@@ -6,6 +6,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### `pulsim.design`: `error_estimate=True` on `pwl` sees the periodic settle's share (no KPI moves)
+
+- With the restart rule on (`discontinuity_restart=True`, the release default) the fixed-step engine is
+  second order, and at the default `SteadySpec.tol` 1e-6 the periodic settle, not the engine, sets the KPIs'
+  error: on the `pin_quadrature` DCM buck `p_out` is 1.6e-6 (relative) off the exact orbit at T/200 and at
+  T/800 (1.0e-7 and 6.4e-9 at `tol` 1e-8). The refined run halved `dt` but settled to the same `tol`, so it
+  repeated that share and `kpi_error` read 21 times low at T/200, 350 times at T/800 (`ripple_v` 70 times).
+- On `pwl`, `method="transient"`, the refined run now also settles 100 times below the settle distance the
+  run reached (or below `tol`, whichever is smaller; not below 1e-12), with one more doubling of
+  `max_periods`. `tol` / 100 alone was not enough: the doubling of periods can stop far under `tol`, and the
+  refined run then stopped at the same period with the same residue (the buck with 270 µF settled to 4.4e-9
+  at `tol` 1e-6 and `ripple_i.L` read 20 times low). `counters["kpi_accuracy"]` names the refined `tol` and
+  says that the estimate covers the engine's error and the settle's share. If the refined run does not
+  settle within the doubled `max_periods` the record says "not estimated" with the reason, as before.
+- Estimate divided by true error (`p_out`, `efficiency`, `ripple_v`, `ripple_i.L`), T/200 unless stated, with
+  the rule and the other release options: DCM buck at `tol` 1e-6 0.99 to 1.0 at T/200 and T/800 (was 0.0034
+  to 0.048 and 0.00028 to 0.0029), at `tol` 1e-8 0.72 to 0.81 (unchanged); the buck with 270 µF 0.51 to 0.97
+  (was 0.048 to 1.5), with 300 µF 0.98 to 1.1 (was 0.0066 to 0.34); CCM buck 0.66 to 1 (was 0.38 to 1; the
+  low ones are an efficiency error of 5e-14). Without the rule: DCM buck 1.0 (unchanged), CCM buck 0.9 to 1
+  (was 0.86 to 1). `trbdf2` is unchanged (0.7 to 0.79 on the DCM buck under both option sets).
+- Cost of the whole estimate call (median of 7, interleaved): DCM buck with the rule 0.30 s → 0.50 s, without
+  it at T/800 1.50 s → 2.16 s, the 270 µF buck 2.46 s → 4.18 s, CCM buck 0.10 s → 0.16 s; that is 2.5 to 4.8
+  times the plain evaluation, whose cost, KPIs and design id do not change.
+
 ### Fixed: `engine='trbdf2'` keeps a floating capacitor island's common-mode voltage on every row
 
 A floating capacitor island held to ground only by large resistors has a common-mode voltage that the
