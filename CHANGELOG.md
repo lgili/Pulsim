@@ -16,9 +16,10 @@ its own 1 V controlling source (the arguments are `in_pos, in_neg, out_pos, out_
 inductor, gave `v(ref)` = 0.233 V and ±1.6e16 A in the two sources, with a 3.1 µJ
 `start_projection` record. Two parallel sources of 1 V and 2 V, feeding an inductor, gave 2e15 V
 and a `cut_set` record of 1e26 J. Such a mode is now refused when it is reduced, at the start
-(`UnsupportedError`, feature `extraction`) or at a later mode change. The message names the sources and gives
-the loop's residual when the values contradict ("contradict each other by 1 on the scale of V1's equation"). The
-fixed and variable-step engines already refused these circuits as numerically singular. Capacitor
+(`UnsupportedError`, feature `extraction`) or at a later mode change. The message names the
+sources and, when their values contradict, gives the loop's residual (1 V for the 1 V / 2 V
+pair). The fixed and variable-step engines already refused these circuits as numerically
+singular. Capacitor
 loops and inductor cut-sets with an impulsive start (a source across a capacitor at another
 voltage, a current source in series with an inductor at another current) run as before, bit for
 bit.
