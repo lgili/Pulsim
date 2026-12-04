@@ -10,7 +10,10 @@
 // (L·α = R, L the Laplacian of the weak links: one exact Newton step, the links being
 // linear) and removes them. Node voltages only: every differential quantity is untouched.
 // The rule (`setup`) is shared by the fixed and the variable-step engines; the caller
-// refuses runs with a current injected into a node row (b_extra_fn, device losses).
+// refuses runs with a current injected into a node row (b_extra_fn, device losses). An island
+// held by resistors that the rule finds but does not correct gets one note (`notes`), so the
+// run can say which node voltages to ground are not trustworthy (DECISIONS: the refused
+// classes' common-mode equations need the joining inductors' stage conductance).
 
 #include "pulsim/numeric/dense.hpp"
 #include "pulsim/numeric/types.hpp"
@@ -20,7 +23,9 @@
 #include "pulsim/stamping/branch_coord.hpp"
 #include "pulsim/topology/graph.hpp"
 
+#include <algorithm>
 #include <array>
+#include <string>
 #include <vector>
 
 namespace pulsim::step {
@@ -32,10 +37,15 @@ struct IslandCommonMode {
     std::vector<Real> rg;                     // and conductances at setup
     DenseMatrix inv;                          // their Laplacian's inverse, once (no per-solve allocation)
     Vector sum, alpha;                        // the islands' summed KCL, their shifts
+    std::vector<std::string> notes;           // a caller's buffer for setup's notes (no extra local)
 
     // Once per run: true when some island is eligible (sn, the inverse and the buffers set).
+    // run_refusal: why the run takes no correction at all (a b_extra_fn, device losses), or null.
+    // notes: one line per island found but not corrected (switch / diode islands are left to
+    // the floating-bridge path and not noted).
     bool setup(const topology::Graph& graph, const pwl::DevicePool& pool, const pwl::HistoryState& history,
-               const pwl::DiodeEventState& diodes) {
+               const pwl::DiodeEventState& diodes, const char* run_refusal = nullptr,
+               std::vector<std::string>* notes = nullptr) {
         using K = pwl::DevicePool::StoredKind;
         rn.clear();
         rb.clear();
@@ -51,19 +61,34 @@ struct IslandCommonMode {
             while (up[static_cast<Size>(v)] != v) v = up[static_cast<Size>(v)] = up[static_cast<Size>(up[static_cast<Size>(v)])];
             return v;
         };
-        std::vector<Index> res, lb, bad;   // resistor, inductor branches; ends of a device not modelled
+        std::vector<Index> res, lb;   // resistor, inductor branches
+        // the ends of a device the shift does not model, why (a flag bit below) and which branch
+        struct Bad { Index node; char why; Index branch; };
+        std::vector<Bad> bad;
+        Index odd = -1;   // a device that reads a node other than its two ends: no correction in the run
         std::vector<char> tied(static_cast<Size>(nn) + 1, 0);   // per root: a capacitor or source ties it
         for (Index bi = 0; bi < graph.num_branches(); ++bi) {
             const auto& br = graph.branch(bi);
             const K k = pool.is_registered(bi) ? pool.kind_of(bi) : K::VoltageSource;
-            // a device that reads a node other than its two ends (a gate, a controlled source's
-            // control, a machine) would keep the unshifted reading: no correction in the run
+            // a gate, a controlled source's control, a machine would keep the unshifted reading
             if (!(k == K::Resistor || k == K::Capacitor || k == K::VoltageSource || k == K::PWMVoltageSource ||
                   k == K::SineVoltageSource || k == K::PulseVoltageSource || k == K::Inductor ||
                   k == K::SaturableInductor || k == K::Switch || k == K::Diode || k == K::NonlinearDiode ||
                   k == K::ShockleyDiode || k == K::LauritzenDiode || k == K::NonlinearCapacitor ||
                   k == K::CurrentSource || k == K::SineCurrentSource || k == K::PulseCurrentSource ||
-                  k == K::PwlCurrentSource)) return false;
+                  k == K::PwlCurrentSource)) {
+                if (notes == nullptr) return false;
+                if (odd < 0) odd = bi;
+                if (k == K::VCCS || k == K::CCCS) {   // a current into its output's island: noted
+                    bad.push_back({br.from, 64, bi});
+                    bad.push_back({br.to, 64, bi});
+                } else {   // it may hold the island: a tie; a controlled voltage on it is noted,
+                    // a transistor, transformer or machine is not (its island is not modelled here)
+                    up[static_cast<Size>(find(br.from))] = find(br.to);
+                    bad.push_back({br.from, static_cast<char>(k == K::VCVS || k == K::CCVS ? 64 : 8), bi});
+                }
+                continue;
+            }
             if (k == K::Resistor) {
                 res.push_back(bi);
             } else if (k == K::Inductor || k == K::SaturableInductor) {
@@ -72,14 +97,16 @@ struct IslandCommonMode {
                        k == K::SineVoltageSource || k == K::PulseVoltageSource) {
                 up[static_cast<Size>(find(br.from))] = find(br.to);   // a tie
                 tied[static_cast<Size>(find(br.from))] = 1;
-            } else {
-                bad.push_back(br.from);   // any other device: its island is not shifted
-                bad.push_back(br.to);
+            } else {   // any other device: its island is not shifted (a switch or diode: not noted)
+                const char why = k == K::Switch || k == K::Diode || k == K::NonlinearDiode || k == K::ShockleyDiode ||
+                                 k == K::LauritzenDiode ? 8 : 64;
+                bad.push_back({br.from, why, bi});
+                bad.push_back({br.to, why, bi});
             }
         }
         for (const auto& d : diodes.entries()) {
-            bad.push_back(d.from);
-            bad.push_back(d.to);
+            bad.push_back({d.from, 8, d.branch_id});
+            bad.push_back({d.to, 8, d.branch_id});
         }
         const Index g0 = find(nn);
         // an inductor (a coupled winding too) ties a node no tie holds (`lt`) into its other
@@ -91,8 +118,9 @@ struct IslandCommonMode {
         for (const Index bi : lb) {
             const Index a = graph.branch(bi).from, b = graph.branch(bi).to, fa = find(a), fb = find(b);
             if (fa == g0 || fb == g0 || (fa != fb && tied[static_cast<Size>(fa)] && tied[static_cast<Size>(fb)])) {
-                bad.push_back(a);
-                bad.push_back(b);
+                const char why = fa == g0 || fb == g0 ? 4 : 16;
+                bad.push_back({a, why, bi});
+                bad.push_back({b, why, bi});
                 continue;
             }
             if (!tied[static_cast<Size>(fa)]) lt[static_cast<Size>(a)] = 1;
@@ -105,8 +133,8 @@ struct IslandCommonMode {
             const Index a = graph.branch(bi).from, b = graph.branch(bi).to;
             const bool la = a >= 0 && lt[static_cast<Size>(a)], lbn = b >= 0 && lt[static_cast<Size>(b)];
             if ((la || lbn) && find(a) != find(b)) {
-                bad.push_back(a);
-                bad.push_back(b);
+                bad.push_back({a, 32, bi});
+                bad.push_back({b, 32, bi});
             }
         }
         // weak components: the islands joined by resistors, ground left out
@@ -120,7 +148,9 @@ struct IslandCommonMode {
             const Index a = find(graph.branch(bi).from), b = find(graph.branch(bi).to);
             if (a != g0 && b != g0) cu[static_cast<Size>(cfind(a))] = cfind(b);
         }
-        // per component: 1 floating capacitor, 2 a resistor to ground, 4 a device not modelled
+        // per component: 1 floating capacitor, 2 a resistor to ground; not modelled: 4 an inductor
+        // to ground, 16 one between two tied islands, 32 a resistor from an inductor's untied node
+        // out of the island, 64 another device (a current source), 8 a switch or diode (not noted)
         std::vector<char> fl(static_cast<Size>(nn) + 1, 0);
         for (const auto& e : history.entries()) {
             const Index r = find(e.from);
@@ -130,10 +160,12 @@ struct IslandCommonMode {
             const Index a = find(graph.branch(bi).from), b = find(graph.branch(bi).to);
             if ((a == g0) != (b == g0)) fl[static_cast<Size>(cfind(a == g0 ? b : a))] |= 2;
         }
-        for (const Index v : bad) {
-            const Index r = find(v);
-            if (r != g0) fl[static_cast<Size>(cfind(r))] |= 4;
+        for (const auto& e : bad) {
+            const Index r = find(e.node);
+            if (r != g0) fl[static_cast<Size>(cfind(r))] |= e.why;
         }
+        if (notes != nullptr) note(graph, find, cfind, fl, bad, g0, odd, run_refusal, *notes);
+        if (odd >= 0 || run_refusal != nullptr) return false;
         std::vector<Index> id(static_cast<Size>(nn) + 1, -1);   // island root -> unknown
         Index k = 0;
         sn.assign(static_cast<Size>(nn), -1);
@@ -167,6 +199,50 @@ struct IslandCommonMode {
         sum.resize(k);
         alpha.resize(k);
         return inv.allFinite();
+    }
+
+    // One note per component held to ground by resistors, with a floating capacitor, that is not
+    // corrected (not one a switch or diode touches: the floating-bridge path's).
+    template <class Find, class CFind, class Bad>
+    static void note(const topology::Graph& graph, Find& find, CFind& cfind, const std::vector<char>& fl,
+                     const std::vector<Bad>& bad, Index g0, Index odd, const char* run_refusal,
+                     std::vector<std::string>& notes) {
+        const Index nn = graph.num_nodes();
+        auto bname = [&](Index bi) { return "'" + std::string(graph.branch_name(bi)) + "'"; };
+        for (Index c = 0; c <= nn; ++c) {
+            const char f = fl[static_cast<Size>(c)];
+            if ((f & 3) != 3 || (f & 8) || (f == 3 && odd < 0 && run_refusal == nullptr)) continue;
+            std::string nodes, why;
+            for (Index v = 0; v < nn; ++v) {
+                const Index r = find(v);
+                if (r != g0 && cfind(r) == c) nodes += (nodes.empty() ? "" : ", ") + graph.node(v).name;
+            }
+            std::vector<Index> seen;
+            for (const auto& e : bad) {
+                const Index r = find(e.node);
+                if (r == g0 || cfind(r) != c || std::find(seen.begin(), seen.end(), e.branch) != seen.end()) continue;
+                seen.push_back(e.branch);
+                why += why.empty() ? "" : "; ";
+                why += e.why == 4  ? "inductor " + bname(e.branch) + " joins it to ground"
+                     : e.why == 16 ? "inductor " + bname(e.branch) + " joins it to another floating capacitor island"
+                     : e.why == 32 ? "resistor " + bname(e.branch) + " leaves it from a node held only through an inductor"
+                                   : bname(e.branch) + " (a current source, a controlled source or a device the correction does not model) is on it";
+            }
+            if (odd >= 0) {
+                why += why.empty() ? "" : "; ";
+                why += bname(odd) + " in the run reads a node besides its own terminals";
+            }
+            if (run_refusal != nullptr) {
+                why += why.empty() ? "" : "; ";
+                why += std::string("the run has ") + run_refusal;
+            }
+            notes.push_back("node(s) " + nodes + " form a floating capacitor island (no capacitor or "
+                "source ties it to ground), and its common-mode voltage is not corrected (" + why + "): each solve "
+                "sets it only to the round-off of C/(h*g_hold), so their voltages to ground can be off by "
+                "volts on short steps, and so can what a resistor or an inductor that leaves the island "
+                "reads. The voltages across its capacitors and sources are not affected: read those, or "
+                "tie the island to ground with a capacitor or a lower resistor.");
+        }
     }
 
     // The islands' summed KCL at x, then their shifts.

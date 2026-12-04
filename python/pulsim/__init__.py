@@ -5528,7 +5528,15 @@ def _auto_check_voltage_sanity(res, builder, factor):
     engine's all-OPEN default gate mask makes the inductor-open
     case it exists for (2.9 MV on a 48 V circuit, isfinite
     throughout) MORE likely, not less.
+
+    Also says, once per island, which floating capacitor island the
+    engine's common-mode correction found and did not correct
+    (res.floating_island_notes, set at the run's setup).
     """
+    notes = getattr(res, "floating_island_notes", None)
+    if notes:
+        for note in dict.fromkeys(notes):
+            _planning.emit("floating_island", "simulate(): " + note, stacklevel=4)
     try:
         _k = _pulsim_module
         f = (_ro.DEFAULTS["voltage_sanity_factor"] if factor is None

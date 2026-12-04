@@ -345,6 +345,11 @@ class SimulationResult:
         Complete state at the end of the run. Pass it to simulate(resume_from=...) to continue EXACTLY where this left off.
         """
     @property
+    def floating_island_notes(self) -> list[str]:
+        """
+        One line per floating capacitor island held to ground only by resistors whose common-mode voltage the engine found and did not correct (simulate() warns once per run).
+        """
+    @property
     def gate_edge_right_limits(self) -> int:
         """
         trbdf2: how many of the right limits a gate edge stored (the others are diode landings'). -1: not known (another engine, or right_limit_index was set from Python).
