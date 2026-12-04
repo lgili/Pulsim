@@ -58,9 +58,12 @@ def test_the_switch_node_stays_inside_its_physical_range(dt):
     # bound: an ON device adds at most |i_L|/g_on beyond the rails (V_f = 0); OFF, the
     # node is a conductance divider of the rails plus i_L/(2 g_off) relaxing to V(out)
     eps = np.max(np.abs(np.asarray(r.i("L")))) / G_ON
-    assert v.max() <= VIN + eps, v.max()        # was 26.48 / 26.54 / 26.54 V (and 25.52 / 26.37 V at 2 / 1 ns)
+    # was 26.48 / 26.54 / 26.54 V (and 25.52 / 26.37 V at 2 / 1 ns). At 1 ns the maximum, 24.049 V,
+    # 0.016 V inside the bound, is the row at the end of a located turn-off's piece (690.371 us), not a
+    # step after it: that row keeps the piece's own error (exact 21.41 V; docs/known-limitations.md)
+    assert v.max() <= VIN + eps, v.max()
     assert v.min() >= -eps, v.min()
-    assert r.counters["restart_monotone_pieces"] > 0   # 34 at 0.05-0.2 us; 58-67 at 1-4 ns
+    assert r.counters["restart_monotone_pieces"] > 0   # 34-39 at 0.05-0.2 us; 50-67 at 0.7-4 ns
 
 
 def test_the_step_after_a_short_piece_follows_the_exact_engine():

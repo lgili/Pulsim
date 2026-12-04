@@ -6,6 +6,52 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (results change under the restart rule + event split): the step after a short piece no longer overshoots the mode the turn-off excited
+
+With `discontinuity_restart=True` and `enable_substep_state_correction=True`, a located diode
+turn-off can excite a mode faster than the step (the 24 V DCM buck's switch node, held only by the
+two off-conductances: τ = 0.094 ns). The piece after the turn-off already re-takes its second stage
+as backward Euler when SDIRK would overshoot that mode on it, but when the piece is shorter than the
+mode (z > −(1 + √2) on it: 0.03–0.18 ns at dt = 2 ns) nothing was judged, and the full restart step
+after it met most of the mode (−8 V of V(sw)) and overshot it, SDIRK's R(−21.3) = −0.149; the
+trapezoidal steps after that rang down from the overshoot. That step now runs the same test and
+re-take on the same diode's signals (also after a kept re-take of the piece, whose backward-Euler
+stage leaves a lag of the mode; not after a refused one, whose one-mode fit already failed), when
+it starts with no event, no stage-1 flip and in the located bits (after a located turn-on's piece
+too: the test is the piece's, for any located V_f = 0 flip). Re-takes there count in
+`counters["stage2_retries"]` / `["restart_monotone_pieces"]` like the piece's.
+
+The DCM buck (`python/tests/test_restart_stiff_piece_monotone.py`), 0.8 ms, against the exact engine
+(`engine="dsed"`, same dt) over the rows 2–20 steps after each of the 34 turn-offs:
+
+| dt | max V(sw) before → after (bound 24.065 V) | worst row error before → after |
+|---|---|---|
+| 0.7 ns | 28.03 → 24.00 V | (no exact run below 1 ns) |
+| 1 ns | 26.37 → 24.05 V | 3.31 → 0.47 V |
+| 2 ns | 25.52 → 24.00 V | 2.46 → 0.14 V |
+| 4 ns | 24.01 → 24.00 V | 0.73 → 0.019 V |
+| 10 ns | 24.00 → 24.00 V | 0.080 → 0.0008 V |
+| 200 ns | 24.00 → 24.00 V | 0.0004 → 0.0004 V |
+
+From 1 to 10 ns in 0.1 ns steps the worst such row is closer to the exact engine at 90 of 91 step
+sizes (median 0.53 → 0.015 V) and no farther at any; the turn-off row and its time do not move.
+From 0.5 to 10 ns in 0.05 ns steps, 16 of 191 step sizes still exceed the bound (72 before, worst
+28.03 → 24.66 V): all on the piece's own row, which is unchanged (see `docs/known-limitations.md`).
+Cells (`pwl_identity`, `exact_scoreboard`): `pwl` and `pwl+restart` 388/388 identical, trbdf2
+380/380, the exact engine 36/36 (default and `shadow`). Under the split 14 of 388 `pwl` identity
+cells move: 12 only in `stage2_retries` (a carried re-take refused, states bit-identical), and
+two more. `ll06_buck_vcswitch` keeps 81 carried re-takes that move its states by round-off only
+(2.8e-14) and one commutation event's estimated time (scoreboard exact 0.042787 → 0.042781, smooth
+0.0042 → 0.0034).
+`voltage_doubler` keeps one carried re-take at 14.2 ms: the source current there reads 0.657 A
+where the exact engine has 0.661 A (0.679 A before), and over the 717 rows after it the largest
+errors of the current and of V(cp) halve (0.0189 → 0.0095 A, 9.4e-5 → 4.7e-5 V) while V(ac)'s
+grows from 1.5e-5 to 5.9e-5 V; its scoreboard cell reads 9.3226e-7 → 9.3242e-7. Cost
+(instructions per step, LTO, medians of interleaved rounds against a copy of the base): default
+`pwl` and trbdf2 cases and the rule / rule+split transformer cells within ±0.1 % of the copy (9
+rounds); the closed-loop boost under the split, which pays 124 refused carried re-takes (+244
+factorizations on 60000 steps), +0.25 % (7 rounds).
+
 ### Performance (no result moves): part of the TR-BDF2 per-step cost drift recovered
 
 The variable-step engine had grown more expensive per step since `9ca6e8f5` while its results stayed
