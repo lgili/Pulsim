@@ -6,6 +6,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: the exact engine's mode selection counts sine, pulse and PWL current sources in its current scale
+
+The complementarity selection (`mode_selection='lcp'` / `'auto'`, and the default's guard when it
+repairs a settled mode) scales each diode port's row by vscale / iscale before Lemke's method,
+whose pivot floor is absolute (1e-12). `iscale` counted DC current sources only: a circuit driven
+by a sine, pulse or PWL current source alone had iscale = 1e-12 A, so the OFF diode's companion
+impedance h_e/C = 4e-3 Ω became 4e-15, below that floor, and the one-port problem
+w = 4e-3·i − 4e-3 (answer: ON, 1 A) ended on a "secondary ray" and was refused at t = 0. The
+scale now takes each such source's largest value (DC + amplitude, the pulse's two levels, the
+PWL's largest knot). Only circuits with a sine, pulse or PWL current source can move. The
+scale's walk over the circuit's branches, which depends on fixed parameters only, is now done once
+per adapter (one run, or a design's or periodic orbit's runs) instead of on every call (about 10 per accepted step): `examples/phase_shift_full_bridge.yaml`
+with branch-form ideal devices (`R_on = 0`), 2 ms, runs 135.5k → 95.9k instructions per accepted
+step (−29 %), with bit-identical trajectories. A diode
+driven only by a controlled current source (VCCS, CCCS, gyrator, external device) is still refused
+that way under `'lcp'` / `'auto'` (`docs/known-limitations.md`), and so is `trbdf2`'s `'lcp'` on the
+circuits below (its own scale has the same gap).
+
+| Case (`engine='exact'`, 400 µs) | Before | After |
+|---|---|---|
+| Ideal diode, 1 A + 1.001 A sin(2π·100 kHz·t), 10 nF across it, `mode_selection='lcp'` or `'auto'` | refused at t = 0 ("secondary ray") | runs: 80 events, each within 4e-16 s of the analytic crossing |
+| The same, default `mode_selection`, `V_th = 1e-3` | refused at t = 0 (the guard reads the OFF start 45.0 V past V_th 0.4 µs in — the threshold is reached after 1e-11 s — and hands it to the same selection) | runs: ON from t = 0, 80 events within 4e-16 s of the crossings with the threshold |
+| The same, default, `V_th = 0` | runs | bit-identical |
+
 ### Fixed: the exact engine no longer refuses a right run over its own event's time resolution
 
 The locator returns a diode crossing's time on the far side of the crossing, within
