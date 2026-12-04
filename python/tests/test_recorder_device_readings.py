@@ -342,7 +342,7 @@ def _bridge_at(dt, tie=True):
     return b, 40e-3, dt, kcl, dio, caps
 
 
-def _dcm_buck():
+def _dcm_buck(dt=2e-7):
     # 24 V DCM buck (test_restart_stiff_piece_monotone): 14 kept pieces at 0.2 us; the mix
     # broke KCL at `out` by 9.6e-7 A there
     b = p.CircuitBuilder()
@@ -359,7 +359,7 @@ def _dcm_buck():
         m.set(k, (t / 2e-5) % 1.0 < 0.49 - 1e-9)
         return m
     kcl = {"vin": ["Vin", "S"], "sw": ["-S", "-D", "L"], "out": ["-L", "C", "R"]}
-    return b, 4e-4, 2e-7, kcl, {"D": ("gnd", "sw", 200.0, 1e-6)}, {"C": 47e-6}, {"switch_fn": fn}
+    return b, 4e-4, dt, kcl, {"D": ("gnd", "sw", 200.0, 1e-6)}, {"C": 47e-6}, {"switch_fn": fn}
 
 
 def _doubler():
@@ -378,7 +378,10 @@ def _doubler():
 _LAWS = {"rectifier": _rectifier_laws, "half_wave_rl": _half_wave_rl,
          "rectifier_50us": lambda: _bridge_at(5e-5), "rectifier_100us": lambda: _bridge_at(1e-4),
          "floating_bridge_50us": lambda: _bridge_at(5e-5, tie=False),
-         "dcm_buck": _dcm_buck, "doubler": _doubler}
+         "dcm_buck": _dcm_buck, "doubler": _doubler,
+         # at 10 ns the gate edge, 1.9e-14 s before a grid point, leaves a 1.9e-14 s piece
+         # whose row reads i(C) 4.4e-5 A off KCL at `out`: 1.7 ulp of v(out) through C/(γh)
+         "dcm_buck_10ns": lambda: _dcm_buck(1e-8)}
 
 
 # split_snap = 0.01 (the "@legacy" harness profile's): the locator's leftover
@@ -415,18 +418,21 @@ def test_every_row_obeys_kcl_and_the_diode_law(circ, split, snap, form, monkeypa
     # the right limit's backward-Euler companion at eps = 1e-3·γ·dt turns one
     # ulp of a capacitor voltage into C·eps_mach·|v| / eps of current
     floor = sum(8 * c * EPS * vmax / (1e-3 * (2 - np.sqrt(2)) * dt) for c in caps.values())
-    sides = [("rows", lambda q: np.asarray(a[q]), a.times)]
+    # a row solved over a piece h (stage 1 at γh) carries the same floor at γh instead
+    h = np.diff(a.times, prepend=-np.inf)
+    gh = (1 - np.sqrt(0.5)) * np.where(h > 0, h, np.inf)
+    sides = [("rows", lambda q: np.asarray(a[q]), a.times, floor + sum(8 * c * EPS * vmax / gh for c in caps.values()))]
     if ev.size:
-        sides += [("left", lambda q: np.asarray(a.event_left[q]), ev),
-                  ("right", lambda q: np.asarray(a.event_right[q]), ev)]
-    for side, g, t in sides:
+        sides += [("left", lambda q: np.asarray(a.event_left[q]), ev, floor),
+                  ("right", lambda q: np.asarray(a.event_right[q]), ev, floor)]
+    for side, g, t, fl in sides:
         def v(n):
             return 0.0 if n == "gnd" else g(f"v({n})")
         for node, terms in kcl.items():
             cols = [(-1.0 if x[0] == "-" else 1.0, f"i({x.lstrip('-')})") for x in terms]
             scale = max(np.max(np.abs(a[q])) for _, q in cols)   # the run's currents
             s = sum(sg * g(q) for sg, q in cols)
-            bad = np.flatnonzero(np.abs(s) > 1e-12 * scale + floor)
+            bad = np.flatnonzero(np.abs(s) > 1e-12 * scale + fl)
             assert bad.size == 0, (side, node, t[bad[:5]], s[bad[:5]])
         for d, (an, ca, gon, goff) in dio.items():
             # an ON diode reads g_on·v_D, an OFF one g_off·v_D (V_th = 0)
