@@ -711,21 +711,25 @@ public:
     /// capacitor it touches frozen at 0 V, the group at −1e10 V) or, behind two capacitor ties,
     /// into a fake capacitor loop (v(c) + v(d) = 0) that passes every test after it. Refused by
     /// name when the group's common mode lies in span(N) (fix-weakly-tied-floating-group).
-    void refuse_weak_group_(const topology::SwitchStateMask& mask, const DenseMatrix& N,
-                            const std::vector<Index>& arows) const {
+    void refuse_weak_group_(const topology::SwitchStateMask& mask, const DenseMatrix& Gaa,
+                            const DenseMatrix& N, const std::vector<Index>& arows) const {
         constexpr Real kWeak = Real{1e-6};   // dsed's tie rule (builder_adapter, DECISIONS #30)
         const Index nn = graph_.num_nodes();
         for (const auto& isl : events::find_islands(graph_, pool_, mask, kWeak)) {
             Vector e = Vector::Zero(N.rows());
             for (Index i = 0; i < N.rows(); ++i) {
                 const Index r = arows[static_cast<Size>(i)];
-                if (r < nn && isl.in[static_cast<std::size_t>(r)]) e[i] = Real{1};
+                // a node reached only through inductors / current sources is a null row of
+                // its own (a legitimate null direction): only the rows the conductances
+                // enter carry the group's shift (review C1)
+                if (r < nn && isl.in[static_cast<std::size_t>(r)] && Gaa.row(i).cwiseAbs().maxCoeff() > Real{0})
+                    e[i] = Real{1};
             }
             if (e.sum() == Real{0}) continue;
-            // the group's uniform shift itself, not a span that merely overlaps it (nodes
-            // reached only through inductors are null rows of their own: review C1)
+            // mostly in span(N): the null direction departs from a uniform shift by about
+            // g_b / (the group's weakest internal link), 2e-3 behind a 100 kOhm link (review F1)
             const Vector c = N.colPivHouseholderQr().solve(e);
-            if (!((N * c - e).norm() <= Real{1e-6} * e.norm())) continue;
+            if (!((N * c - e).norm() <= Real{0.5} * e.norm())) continue;
             const auto w = events::weak_group_of(graph_, pool_, mask, isl, kWeak);
             if (!(w.ratio > Real{0})) continue;
             // the H test's type and words: the exact engine's island refusal (DECISIONS #27)
@@ -1154,7 +1158,7 @@ public:
                 N = dc.asDiagonal() * svd.matrixV().rightCols(d);
             }
             const int d = static_cast<int>(W.cols());
-            if (d > 0) refuse_weak_group_(mask, N, arows);
+            if (d > 0) refuse_weak_group_(mask, Gaa, N, arows);
             // f(x, u) = Af·x + Fs·u_s + Fa·u_a
             DenseMatrix Af(ns, ns), Fs(ns, ns), Fa(ns, na);
             DenseMatrix PGas = P * Gas;

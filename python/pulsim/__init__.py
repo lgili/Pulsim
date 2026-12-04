@@ -5529,10 +5529,11 @@ def _name_weak_group(exc, builder):
     except (AttributeError, TypeError):  # pragma: no cover — defensive
         return
     import sys as _sys
-    if w is None or _sys.float_info.epsilon * w["ratio"] <= _ro.DEFAULTS["rtol_variable"]:
+    # only a group below round-off (the post-run refusal's bound) can be the cause (review F3)
+    if w is None or _sys.float_info.epsilon * w["ratio"] < 1.0:
         return
-    exc.args = (f"{exc}. Likely cause: {w['text']}, solved to about eps * ratio = "
-                f"{_sys.float_info.epsilon * w['ratio']:.2g} of the tie voltages. Raise g_off "
+    exc.args = (f"{exc}. Likely cause: {w['text']}, below the round-off of its own "
+                f"conductances (eps * ratio = {_sys.float_info.epsilon * w['ratio']:.2g}). Raise g_off "
                 f"or lower g_on (the ties' and the group's conductances), or tie the group to "
                 f"ground through a resistor.",) + tuple(exc.args[1:])
 

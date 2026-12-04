@@ -140,3 +140,63 @@ def test_an_inductor_chain_inside_a_well_tied_island_still_runs_on_the_exact_eng
         r = p.simulate(b, 2e-5, engine="dsed")
     assert not [w for w in ws if "node group" in str(w.message)]
     assert np.isfinite(np.asarray(r.v("a"))).all()
+
+
+def _group_with_a_resistive_link(g_on, g_off, r_mid):
+    # the two-capacitor-tie group with y-z a resistor: its null direction departs from a
+    # uniform shift by about g_b * r_mid (2e-3 at 100 kOhm), and the exact engine returned
+    # v(c) = 9.09 V, v(x) = -9e7 V when the refusal asked for a uniform shift to 1e-6 (review)
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "s", "gnd", 10.0)
+    b.add_resistor("R1", "s", "c", 1.0)
+    b.add_capacitor("C", "c", "gnd", 1e-6, 0.0)
+    b.add_switch("A", "x", "y", g_on, g_off)
+    b.add_resistor("Rm", "y", "z", r_mid)
+    b.add_switch("T1", "x", "c", g_on, g_off)
+    b.add_capacitor("C2", "d", "gnd", 1e-6, 3.0)
+    b.add_resistor("R2", "d", "gnd", 10.0)
+    b.add_switch("T2", "z", "d", g_on, g_off)
+    n, k = b.graph.num_switches, b.switch_index_of("A")
+
+    def fn(t):
+        m = p.SwitchStateMask(n)
+        m.set(k, True)
+        return m
+
+    return b, fn
+
+
+@pytest.mark.parametrize("g_off", [1e-8, 1e-9])
+@pytest.mark.parametrize("r_mid", [1.0, 1e3, 1e4, 1e5])
+def test_a_group_with_a_weak_internal_link_is_right_or_refused_on_the_exact_engine(g_off, r_mid):
+    b, fn = _group_with_a_resistive_link(1e6, g_off, r_mid)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, 2e-5, engine="dsed", switch_fn=fn)
+    except p.UnsupportedError as e:
+        assert "node group {x, y, z}" in str(e) and "Raise g_off or lower g_on" in str(e)
+        return
+    vc, vx, vd = (float(np.asarray(r.v(n))[-1]) for n in ("c", "x", "d"))
+    assert vc == pytest.approx(10.0, rel=1e-3)
+    assert abs(vx - 0.5 * (vc + vd)) <= 2.0 * EPS * 1e6 / (2 * g_off) * vc
+
+
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
+def test_an_unrelated_abort_is_not_blamed_on_a_resolvable_group(engine):
+    # ratio 5e11 (solved to ~1e-4) next to a node f that floats behind an OFF g_off = 0 switch
+    b, fn0 = _group(1e3, 1e-9, "gnd")
+    b.add_switch("S3", "f", "c", 1e3, 0.0)
+    n = b.graph.num_switches
+
+    def fn(t):
+        m0, m = fn0(t), p.SwitchStateMask(n)
+        for i in range(n - 1):
+            if m0.get(i):
+                m.set(i, True)
+        return m
+
+    kw = {"dt": 1e-7} if engine == "pwl" else {}
+    with pytest.raises(p.SimulationAborted) as ei:
+        p.simulate(b, 2e-5, engine=engine, switch_fn=fn, **kw)
+    assert "node group" not in str(ei.value)
