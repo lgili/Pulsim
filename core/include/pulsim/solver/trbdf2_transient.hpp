@@ -110,6 +110,7 @@
 #include "pulsim/solver/result.hpp"
 #include "pulsim/solver/step/controllers.hpp"
 #include "pulsim/solver/step/esdirk43.hpp"
+#include "pulsim/solver/step/island_cm.hpp"
 #include "pulsim/solver/step/integrators.hpp"
 #include "pulsim/solver/step/outer_loop.hpp"
 #include "pulsim/solver/step/refine.hpp"
@@ -666,6 +667,24 @@ inline SimulationResult run_transient_trbdf2(
 
     pwl::HistoryState history(graph, pool);
     pwl::DiodeEventState diodes(graph, pool);
+    // A floating island's common mode, lost in each solve at ~eps·C/(h·g_hold) (2 mV per
+    // 4 ns step, 78 V on a 2.8 fs edge step): the fixed engine's rule and shift
+    // (step/island_cm.hpp), on every stored row. A current injected into a node row
+    // (b_extra_fn, a loss port's heat) is not in the resistors' sum: no correction.
+    step::IslandCommonMode cm;
+    const bool cm_on = [&]() PULSIM_STEP_DRIVER -> bool {
+        if (b_extra_fn || !pool.device_losses().empty()) return false;
+        return cm.setup(graph, pool, history, diodes);
+    }();
+    auto island_cm = [&](Vector& xs) PULSIM_STEP_DRIVER { cm.apply(xs, pool); };
+    // a row stored from a vector that is also a Newton warm start or a crossing signal:
+    // shift a copy (those keep the solve's own values, as before)
+    Vector x_cm;
+    auto cm_row = [&](const Vector& xs) PULSIM_STEP_DRIVER -> const Vector& {
+        x_cm = xs;
+        cm.apply(x_cm, pool);
+        return x_cm;
+    };
     // Bits the solver owns outright; a gated device's bit is its gate,
     // driven by switch_fn (add-pwl-igbt-and-thyristor).
     const SwitchStateMask diode_owned =
@@ -2438,6 +2457,7 @@ inline SimulationResult run_transient_trbdf2(
                 sens.commit(t_plus);
             }
             x = x_trial;
+            if (cm_on) [[unlikely]] island_cm(x);
             x_sig = x;
             const Real t_hook0 = t;
             t = t_plus;
@@ -2526,6 +2546,7 @@ inline SimulationResult run_transient_trbdf2(
         x_sig = x_trial;
         gates_decided = m_probe;
         drop_superseded_event_sample(t);
+        const Vector& x_row = cm_on ? cm_row(x_trial) : x_trial;   // the stored post-edge row
         // The edge sample's RIGHT limit (result.right_limit_*, as the fixed
         // engine's restart steps record it): the probe under the new mode.
         // Without it the record integrates [t, t + dtp] from the left
@@ -2549,14 +2570,14 @@ inline SimulationResult run_transient_trbdf2(
             rl_from_diode.push_back(0);
             ++result.gate_edge_right_limits;
             result.right_limit_states.insert(result.right_limit_states.end(),
-                                             x_trial.data(), x_trial.data() + x_trial.size());
+                                             x_row.data(), x_row.data() + x_row.size());
             for (Size b = 0; b < nb; ++b) {
                 result.right_limit_switch_bits.push_back(m_probe.get(b) ? 1 : 0);
             }
             rl_row = true;
         }
         push_time(t_plus, "post-edge");
-        result.states.push_back(x_trial);
+        result.states.push_back(x_row);
         result.event_iteration_count.push_back(0);
         result.record_switch_state(m_probe);
         event_sample_t = t_plus;
@@ -2566,7 +2587,7 @@ inline SimulationResult run_transient_trbdf2(
         // The external devices' readings with the probe's slots (ds_t stays
         // t_e: the next commit's row is still due), the recorder feed's
         // sample, withdrawn with the row (drop_superseded_event_sample).
-        if (hook_ds) hooks->device_state(t_plus, x_trial, hs);
+        if (hook_ds) hooks->device_state(t_plus, x_row, hs);
         // The lines' past holds the right limit too: with only x(t) and the
         // next commit, a front launched at the edge reached the far end a
         // delay later as a ramp over that step (the lattice's 5/9 plateau
@@ -2576,7 +2597,7 @@ inline SimulationResult run_transient_trbdf2(
             line_sample_t = t_plus;
         }
         if (hooks != nullptr && hooks->has_sample()) {
-            hooks->sample(t_plus, &x_trial, &m_probe);
+            hooks->sample(t_plus, &x_row, &m_probe);
             gate_sample_t = t_plus;
         }
         // The row is the CONSISTENT right limit the restart starts from:
@@ -2621,6 +2642,7 @@ inline SimulationResult run_transient_trbdf2(
             step_ctx = ctx_keep;
         }
         if (rl_ok) {   // the row's states: the last ones pushed
+            if (cm_on) [[unlikely]] island_cm(x_rl);
             std::copy(x_rl.data(), x_rl.data() + x_rl.size(),
                       result.right_limit_states.end() - x_rl.size());
         }
@@ -2796,6 +2818,7 @@ inline SimulationResult run_transient_trbdf2(
             sdirk_event = false;   // no post-jump sample: no turn-off restart
             return;
         }
+        if (cm_on) [[unlikely]] xr = &cm_row(*xr);   // the row only (x_sig is the crossing signal's)
         push_time(tp, "post-event");
         result.states.push_back(*xr);
         result.event_iteration_count.push_back(0);
@@ -2846,8 +2869,8 @@ inline SimulationResult run_transient_trbdf2(
         }
         result.right_limit_index.push_back(k);
         rl_from_diode.push_back(1);
-        result.right_limit_states.insert(result.right_limit_states.end(),
-                                         x_sig.data(), x_sig.data() + x_sig.size());
+        const Real* rl = cm_on ? cm_row(x_sig).data() : x_sig.data();   // the row only
+        result.right_limit_states.insert(result.right_limit_states.end(), rl, rl + x_sig.size());
         for (Size b = 0; b < nb; ++b) {
             result.right_limit_switch_bits.push_back(m.get(b) ? 1 : 0);
         }
@@ -3087,6 +3110,7 @@ inline SimulationResult run_transient_trbdf2(
                 sens.commit(t_plus);
             }
             x = x_trial;
+            if (cm_on) [[unlikely]] island_cm(x);
             x_sig = x;
             const Real t_hook0 = t;
             t = t_plus;
@@ -5033,6 +5057,7 @@ inline SimulationResult run_transient_trbdf2(
                               pwl::TrBdf2Stage::Trapezoidal);
                     }
                     x = x_trial;
+                    if (cm_on) [[unlikely]] island_cm(x);
                     x_sig = x;
                     const Real t_hook0 = t;
                     t += dt_land;
@@ -5304,6 +5329,7 @@ inline SimulationResult run_transient_trbdf2(
                     }
                 }
                 x = x_1;
+                if (cm_on) [[unlikely]] island_cm(x);
                 x_sig = x;
                 // a landed step ends ON its instant (h was set from it)
                 t = h == t_land - t ? t_land : t + h;

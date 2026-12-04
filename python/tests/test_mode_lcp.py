@@ -689,10 +689,12 @@ def _floating_island(off, variant="plain", probe=False):
 
 
 def _island_errors(off, variant):
-    """max |v - exact| over p and n, rows after t = 0, split off and on (exact: dsed)."""
+    """max |v - exact| over p and n, rows after t = 0, split off and on (exact: dsed on a 1 ns
+    grid: its default output stores no row between t = 0 and the edge, and interpolating
+    across that gap read volts off the exact curve)."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        ex = p.simulate(_floating_island(off, variant), t_end=4e-6, engine="dsed")
+        ex = p.simulate(_floating_island(off, variant), t_end=4e-6, engine="dsed", dt=1e-9)
         out = []
         for split in (False, True):
             r = p.simulate(_floating_island(off, variant), t_end=4e-6, dt=1e-6, engine="pwl",
@@ -886,3 +888,101 @@ def test_a_floating_island_common_mode_jumps_with_a_source_inside_it():
             vc = 100.0 * np.exp(-2e-6 / (2e-3 * 4e6))
             err.append(abs(r.v("p")[k] - (vc + 10.0) / 4.0))
     assert err[1] <= 2 * err[0], err
+
+
+def _trbdf2_island(case, probe):
+    if case == "coupled":
+        b = _coupled_inside_island()
+        if probe:
+            b.add_current_source("I0", "p", "n", 0.0)
+        return b
+    off, variant = {"3ps": (3e-12, "plain"), "0.5us": (0.5e-6, "plain"), "L": (3e-12, "L")}[case]
+    return _floating_island(off, variant, probe)
+
+
+@pytest.mark.parametrize("tight", [False, True], ids=["default", "tight"])
+@pytest.mark.parametrize("case", ["3ps", "0.5us", "L", "coupled"])
+def test_trbdf2_keeps_a_floating_islands_common_mode_on_every_row(case, tight):
+    """The variable-step engine lost the island's common mode in every solve (its C/(gamma*h)
+    stamps dwarf the 2e-6 S hold): every row ~2.1 mV off at h = 4 ns, the 2.8 fs edge step's
+    row 78 V, the final 3 ps step's 2.0 V, an inductor inside the island 50 V. It now applies
+    the fixed engine's shift (same rule, step/island_cm.hpp) to every stored row. Exact
+    common mode: 0 (Rp = Rn, so the summed KCL reads v(p) + v(n) = 0 at every instant); the
+    shift solves it to round-off (~eps*100 V), bound 1e-6 V (a miss: 2e-3..78 V). Every
+    differential quantity is the uncorrected run's (the same circuit with a 0 A probe that makes
+    it ineligible): same steps, v(p) - v(n), v(q) - v(n), the inductor and capacitor currents."""
+    kw = dict(rtol=1e-6, atol=1e-9) if tight else {}
+    runs = []
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for probe in (False, True):
+            runs.append(p.simulate(_trbdf2_island(case, probe), t_end=4e-6, engine="trbdf2",
+                                   record_currents=["Ci"], **kw))
+    r, r0 = runs
+    cm = np.abs(np.asarray(r.v("p")) + np.asarray(r.v("n"))) / 2
+    assert cm.max() <= 1e-6, (cm.max(), r.times[int(np.argmax(cm))])
+    assert np.array_equal(np.asarray(r.times), np.asarray(r0.times))
+    pairs = [np.asarray(x.v("p")) - np.asarray(x.v("n")) for x in runs]
+    pairs += [np.asarray(x.i("Ci")) for x in runs]
+    if case in ("L", "coupled"):
+        pairs += [np.asarray(x.v("q")) - np.asarray(x.v("n")) for x in runs]
+        pairs += [np.asarray(x.i("Li" if case == "L" else "L2")) for x in runs]
+    for a, b in zip(pairs[::2], pairs[1::2]):
+        assert np.max(np.abs(a - b)) <= 1e-9 * max(1.0, np.max(np.abs(b)))
+
+
+@pytest.mark.parametrize("case", ["two", "beside", "q"])
+def test_trbdf2_does_not_shift_an_island_the_rule_refuses(case):
+    """The islands the rule refuses (two capacitor islands joined by an inductor, an island
+    tied to a node an inductor holds to ground, a resistor from the inductor's untied node to
+    ground) keep the uncorrected run, bit for bit (known-limitations: their rows read the
+    common mode off by up to 1e2 V on trbdf2, the differential right)."""
+    def build(probe):
+        if case == "two":
+            return _two_islands(probe)
+        if case == "beside":
+            return _island_beside_an_inductor(probe)
+        b = _floating_island(3e-12, "L", probe)
+        b.add_resistor("Rg", "q", "gnd", 1e6)
+        return b
+    rows = []
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for probe in (False, True):
+            r = p.simulate(build(probe), t_end=4e-6, engine="trbdf2")
+            rows.append((np.asarray(r.times), np.asarray(r.v("p")), np.asarray(r.v("n"))))
+    assert all(np.array_equal(a, b) for a, b in zip(rows[0], rows[1]))
+
+
+def test_trbdf2_shifts_the_right_limit_rows_of_a_floating_island():
+    """Review: on a run with a stateful kind (a saturable buck inductor elsewhere) a gate edge
+    stores a right-limit row from a short re-solve that was not shifted, and shifting the probe
+    it starts from in place moved that re-solve (q - n 2.8 V off). Island: 1 mF charged to 80 V
+    between p and n, a 10 V source m -> p and a 100 uH inductor n -> q -> 2 kOhm -> p inside it,
+    held by 220 kOhm (m) and 4.7 MOhm (n). Its summed KCL is exact: v(m)/Rm + v(n)/Rn = 0 on
+    every solved row; 1.9e-4 A on the right-limit rows uncorrected (39 V off), 4e-20 A now. Bound
+    1e-9 A (0.2 mV on Rm)."""
+    b = p.CircuitBuilder()
+    b.add_capacitor("Ci", "p", "n", 1e-3, 80.0)
+    b.add_voltage_source("Vi", "m", "p", 10.0)
+    b.add_inductor("Li", "n", "q", 1e-4)
+    b.add_resistor("Rq", "q", "p", 2e3)
+    b.add_resistor("Rm", "m", "gnd", 2.2e5)
+    b.add_resistor("Rn", "n", "gnd", 4.7e6)
+    b.add_voltage_source("Vin", "vin", "gnd", 24.0)
+    b.add_switch("S", "vin", "sw", 1e3, 1e-9)
+    b.add_diode("D1", "gnd", "sw", 1e3, 1e-9, 0.0)
+    b.add_saturable_inductor("L", "sw", "vout", 1e-4, 0.3, 2e-5)
+    b.add_capacitor("C", "vout", "gnd", 4.7e-5)
+    b.add_resistor("R", "vout", "gnd", 50.0)
+    fn = p.make_pwm_switch_fn(1e5, 0.3, b.switch_index_of("S"), b.graph.num_switches, 0.0)
+    km, kn = b.node_id_of("m"), b.node_id_of("n")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=40e-6, engine="trbdf2", switch_fn=fn)
+    S = np.asarray(r.states)
+    R = np.asarray(r.right_limit_states, dtype=float).reshape(-1, S.shape[1])
+    assert len(R) > 0
+    for X in (S[1:], R):   # row 0: the initial condition as given, not a solve
+        kcl = np.abs(X[:, km] / 2.2e5 + X[:, kn] / 4.7e6)
+        assert kcl.max() <= 1e-9, kcl.max()

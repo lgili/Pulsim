@@ -1841,6 +1841,30 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   refuses it, so no oracle). Tests:
   `test_an_inductor_inside_a_floating_island_shifts_with_it`,
   `test_an_island_an_inductor_cannot_shift_with_is_not_shifted`.
+- **The saturable island, traced (2026-12-03, fix/core-floating-island-large-errors).** The rule
+  is reached and accepts it; on a 0.5 µs piece the shift leaves a common mode of 3.6e-15 V.
+  On the 3 ps piece that piece's Newton solve fails (50 iterations, ‖dx‖ = 9.1 at n), and the
+  halving ladder takes the step again at dt/2 with no event cut, so no piece ends there and no
+  shift runs: the sample reads 7.7e-5 V off (4.6e-6 V split off), with a `dt_retries` entry.
+  Left as a known limitation (no cut, nothing to correct).
+- **The same rule on `trbdf2` (2026-12-03, fix/core-floating-island-large-errors).** The
+  variable-step engine lost the island's common mode in every solve (2.1 mV median per 4 ns
+  row, 78 V on a 2.8 fs edge step, 2.0 V on the last 3 ps step; differential within 2e-8).
+  The rule and the shift moved to `step/island_cm.hpp` (`IslandCommonMode::setup` / `apply`),
+  called by both engines; trbdf2 decides eligibility once at setup (the fixed engine's gate
+  without the split condition: no `b_extra_fn`, no device losses) and shifts x after every
+  commit that stores a row (the main accept, the gate-edge and start-probe commits, the diode
+  landing). Rows stored from a vector that is also a Newton warm start or a crossing signal (the
+  post-edge probe, its right limit and the right-limit re-solve, the post-event row, a diode right
+  limit) are shifted in a copy: shifting the post-edge probe in place moved the right-limit
+  re-solve's Newton start, and on a saturable-inductor run that re-solve read q − n 2.8 V off
+  (review). The shifted x is the next step's start, as on the fixed engine (its histories read
+  device differences only, so they are untouched); with a Newton-solved device elsewhere the
+  step times then move at the Newton tolerance (4e-11 s), the errors against dsed equal to 3
+  digits. Every row, not only event rows: the loss is per solve, not per short
+  step. Not inside the Newton or LTE loop. Islands the rule refuses keep the uncorrected rows
+  (known limitations). Tests: `test_trbdf2_keeps_a_floating_islands_common_mode_on_every_row`,
+  `test_trbdf2_does_not_shift_an_island_the_rule_refuses`.
 
 ## A lone turn-on on a floating island (2026-12-02, fix/core-island-lone-flipper)
 
