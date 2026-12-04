@@ -1983,7 +1983,7 @@ inline SimulationResult run_transient(
     // one exact Newton step, the links being linear) and removes them. Only a weak component
     // (islands joined by resistors, ground excluded) that holds a floating capacitor, reaches
     // ground and has on it only ties (capacitors, voltage sources), resistors and inductors that
-    // bring an untied node into an island, in a run whose devices all have their two ends as
+    // sit inside an island or bring an untied node into it, in a run whose devices all have their two ends as
     // their only nodes (no gate, sense or control node). Such an inductor shifts with the
     // island (its node's resistors must stay in it); 028303ff read an inductor's current as a
     // crossing current and shifted its ends apart, which moved the current that carries the

@@ -21,7 +21,8 @@ sample at 2 µs against `engine='dsed'`:
 | 10 ps | 3.15 V | below 1e-6 V | 4.7e-6 V |
 | 3 ps, a 1 µH winding on the island coupled (k = 0.999) to one outside | 13.4 V | below 1e-6 V | 3.0e-5 V |
 
-An inductor that brings into the island a node held only by the island's own resistors now moves with
+An inductor that brings into the island a node held only by the island's own resistors, or one with both
+ends already on the island (1 mH straight across the 2 mF: 2.0 V before, 6.6e-12 V now), now moves with
 the island (its voltage and current are untouched). An inductor to ground, an inductor between two
 capacitor islands, or a resistor from that node out of the island still switches the correction off
 there, as before. Runs without the split, and steps the split does not cut, are bit-identical.

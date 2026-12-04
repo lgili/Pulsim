@@ -1834,7 +1834,11 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   two places: an inductor between two capacitor islands (each loses its own common mode, one
   shift cannot remove both: r, s 0.146 V -> 1.01 V) and an island tied by a resistor to a node
   an inductor holds to ground (the shift solved against that node's lost voltage). Both, and an
-  inductor to ground, keep the exclusion (bit-identical to the probe-disabled run). Tests:
+  inductor to ground, keep the exclusion (bit-identical to the probe-disabled run). An
+  inductor with both ends already in one tied group (1 mH across the 2 mF) shifts too (second
+  review: 2.0 V -> 6.6e-12 V). A saturable inductor passes the same rule, but the second
+  review saw its island's run bit-identical to 400501a1 (not corrected; cause not traced; dsed
+  refuses it, so no oracle). Tests:
   `test_an_inductor_inside_a_floating_island_shifts_with_it`,
   `test_an_island_an_inductor_cannot_shift_with_is_not_shifted`.
 
