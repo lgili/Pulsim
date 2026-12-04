@@ -440,7 +440,7 @@ def test_a_cut_set_row_reads_its_currents_at_the_instant_not_one_eps_later(split
     assert list(res.right_limit_index)[:1] == [0]
     row = np.asarray(res.right_limit_states)[0]
     v = {n: row[i] for i, n in enumerate(("in", "n1", "out"))}
-    assert v["in"] == pytest.approx(5.0, rel=1e-9)   # the source past its 1 ns edge at ε
+    assert v["in"] == pytest.approx(5.0, rel=1e-7)   # the source past its 1 ns edge at ε
     # bound 1e-7 relative (a cross-platform band): a miss reads 3.5e-6 (n1) / 3.4e-6 (out)
     assert v["n1"] == pytest.approx(5.0, rel=1e-7)
     assert v["out"] == pytest.approx(5.0 * 2.0 / 3.0, rel=1e-7)
