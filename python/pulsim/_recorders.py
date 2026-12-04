@@ -668,8 +668,10 @@ def _flip_pass(res, t, left):
     takes it, half under each mask, i.e. a jump from the start value to the
     end value at the step's midpoint. The mean is the line's; ``∫y² dt`` is
     ``h(a² + c²)/2`` where the line read a switch's pulsed RMS current low
-    by ``I²h/3`` per pulse (as ``device_loss_summary``'s flip steps). None
-    when there is no such step."""
+    by ``I²h/3`` per pulse (as ``device_loss_summary``'s flip steps). A
+    window bound inside a flip step cuts that jump; the summary interpolates
+    ``i²`` there instead (neither is the exact edge, which the rule stores).
+    None when there is no such step."""
     from ._result_views import recorded_switch_states, recorded_unsolved
     if getattr(res, "engine_used", None) != "pwl":
         return None
@@ -1254,8 +1256,8 @@ def result_avg(self, probe: str, t0=None, t1=None) -> float:
 def result_rms(self, probe: str, t0=None, t1=None) -> float:
     """RMS of ``probe`` over [t0, t1]: exact for the line between stored
     samples (``h(a^2 + ab + b^2)/3`` per step; see :meth:`avg`), except a
-    ``pwl`` step that flips a mask without the restart rule: its midpoint
-    jump, ``h(a^2 + c^2)/2`` (:func:`_flip_pass`)."""
+    ``pwl`` step that flips a switch / diode mask without the restart
+    rule: the trapezoidal rule's jump at its midpoint, ``h(a^2 + c^2)/2``."""
     return _stat(self, probe, "rms", t0, t1)
 
 

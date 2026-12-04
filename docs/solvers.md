@@ -352,8 +352,10 @@ integrator on a diode-free circuit.
     (`res.quadrature_starts`), not from the right limit. A step that
     flips a mask without the rule is read as its midpoint jump.
     `pulsim.with_event_limits(res)` (`with_right_limits(with_inner_events(res))`)
-    shows the trajectory, for plots, peaks and `res.at`. A trapezoid over
-    it is right without the restart rule, but not with it. On a
+    shows the trajectory, for plots, peaks and `res.at`. Without the restart
+    rule a trapezoid over it gives the right mean and charge, but not the
+    RMS of a pulsed current (−6.8e-3 on a buck switch at `dt` = 1e-7). With
+    the rule it is wrong for the mean too. On a
     325 V / 1 mΩ bridge at `dt` = 1 µs, the D1 + D2 charge against
     `C·Δv + ∫v/R` reads +3.25e-4 over the view, +6.14e-3 over
     `res.times`, and −6.5e-10 through `time_average(res, ...)`.

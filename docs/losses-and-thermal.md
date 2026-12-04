@@ -157,8 +157,8 @@ exception: they read the diode-event right limits too.
     `pulsim.time_average(res, "i(D1)")` / `pulsim.time_rms(res, "i(Q1)")`
     (`res.avg` / `res.rms`): they start each step where the engine did,
     including the restart rule's quadrature starts. A trapezoid over
-    `pulsim.with_event_limits(res)` (the trajectory) agrees with them
-    without the restart rule. With the rule it reads +3.25e-4 on a bridge's
+    `pulsim.with_event_limits(res)` (the trajectory) agrees with them on a
+    mean or a charge without the restart rule. With the rule it reads +3.25e-4 on a bridge's
     diode charge at `dt` = 1 µs (see [Solvers](solvers.md)).
 
 With `store_every > 1` a recorded row is the mask of the LAST solve

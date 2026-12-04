@@ -186,6 +186,7 @@ def time_average(
         inside a fixed step, the restart rule's quadrature starts, a
         step that flips a mask without it). Prefer that form on a
         result: the plain samples miss those (``docs/known-limitations.md``).
+        Its errors are then ``res.avg``'s.
     t_from, t_to
         Averaging window, default the whole record. For a periodic
         steady state, average over a whole number of periods.
@@ -219,7 +220,7 @@ def time_rms(
     ``y**2``.
 
     Same arguments and errors as :func:`time_average`; with a result
-    and a probe string, ``res.rms(probe, t_from, t_to)``.
+    and a probe string, ``res.rms(probe, t_from, t_to)`` and its errors.
     """
     if _is_result(t, y):
         return float(t.rms(y, t_from, t_to))
