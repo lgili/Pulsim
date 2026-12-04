@@ -6,6 +6,61 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (results move; costs a few percent per step): `engine='trbdf2'`'s diode right limit is the state at the event instant, and its probe-sized trapezoidal rows keep node KCL, always on
+
+Two accuracy repairs of the variable-step engine, parked as candidates because of their cost, are now
+on for every run (owner's decision, cost accepted).
+
+- **The right limit stored at a diode event** (`res.right_limit_states`, read by `res.at`,
+  `pulsim.with_event_limits`, `res.minmax` and the `i_peak` of `device_loss_summary`) is the state AT
+  the located instant: the left row's inductor currents and capacitor voltages held, the rest solved
+  under the new mask with the event probe's own factor (k + 1 back-substitutions and a k × k
+  elimination, k the L/C count; no factorization, no counter moves). Before, it was the cascade's
+  last trapezoidal probe, a step h_p of 1e-12 to 3e-11 s past the event, whose states had already
+  moved: on `diode_half_wave_rl_load`'s turn-off (τ = L·g_off = 1 ns) I(L1) by 7.8e-9 A and V(out)
+  by 7.8e-3 V; now I(L1) held and V(out) within 2.3e-12 V of Vin(t) − I(L1)/g_off, the start of the
+  1 ns transient the exact truth shows (−0.31385 V). On the 20 mH bridge of
+  `test_result_i_all_kinds.py` I(L) moved by up to 1.4e-9 A and node KCL read 1.9e-6 A there; now
+  0 A and 6.7e-16 A. Peaks read from it: the V_th = 0.7 bridge's D2 `i_peak` 466.6565 → 466.6652 A
+  (exact engine 466.6642 A); the 325 V three-phase bridge 175.007 → 175.009 A (exact 175.000 A: the
+  old probe's capacitor charging over h_p had happened to offset the located instant's error).
+  A floating capacitor island beside the diode reads its common mode to round-off on these rows
+  (the re-solved row is shifted like every stored row; 2.4e-5 A of island KCL without it). Still the
+  probe: Newton runs (no linear factor) and circuits whose capacitors form a loop with a voltage
+  source (dependent states: `llc_half_bridge_zvs`, `psfb_full_bridge_zvs`). `res.events` (recorder
+  event rows) is not changed here. Tests: `test_trbdf2_diode_right_limit_at_instant.py`.
+- **Node KCL on the probe-sized post-edge and landing rows**: the trapezoidal probe / landing
+  solves of every linear run are refined by default (entry below, with the circuits it repairs);
+  `TrBdf2Options::refine_probe_solves` stays off and now only adds the stage solves.
+
+Cost, both together (instructions per accepted step, LTO packages of the base and the tip built
+the same way, medians of 9 interleaved rounds against a byte copy of the base; the copy's median
+within ±0.08 % on every case): `buck_trbdf2` +3.59 %, `bridge_trbdf2` +1.32 %, `vsi_trbdf2`
++9.99 % (2999 refined probe solves in 3946 steps, about 3.5k instructions each: two backward-error
+passes and one back-substitution on the resident factor; no solve is repeated and no factor rebuilt),
+`rlc152_trbdf2` +0.31 % and `island_trbdf2` +0.35 % (no diode event and no refinement applied there;
+not attributed further),
+`buck_pwl` +0.03 % and `vsi_pwl` −0.00 % (inside the copy's spread: the fixed engine is not touched).
+
+What moves (base against tip, every trbdf2 golden and reference cell x {default, `lcp`, `shadow`},
+344 cells): 221 bit-identical; 76 differ only in the stored right limits (`res.times`, `res.states`,
+switch states and counters identical: the diode right limit at the instant); 1 only in the
+refinement count (`transformer_leakage`, a refined probe that is not stored); 46 in the trajectory
+after a repaired probe row (its state feeds the next step's history; the grid, the landed event
+times and on some the step counts move with it: `synchronous_flyback`, `psfb_full_bridge_zvs`, `boost_pfc_open_loop`,
+`full_bridge_dc`, the VSI golden). `pwl` 388/388 bit-identical; the exact engine's bit-identity probe
+36/36 on both profiles. Exact scoreboard on the 36 moved circuits the truth solves, the three trbdf2
+configurations (`trbdf2`, `trbdf2+esdirk43`, `trbdf2+next`): no cell leaves its tolerance; 30 closer
+to the exact solution, 61 unchanged, 17 farther. Closer, the large ones: `diode_half_wave_rl_load`
+7.56e-4 → 1.73e-6 (`esdirk43` 1.03e-3 → 1.08e-6), `ll10_full_bridge_inverter_lc` 6.67e-5 → 7.56e-6
+(`esdirk43` 6.28e-5 → 4.49e-9), `ll06_buck_vcswitch` 5.71e-5 → 1.99e-5 (`esdirk43` 5.35e-5 →
+4.84e-6), `full_bridge_dc` `esdirk43` 2.27e-11 → 1.18e-12, `buck_hard_switching_reference` `esdirk43`
+8.66e-10 → 5.54e-10. Farther: `ll07_boost_vcswitch` with `esdirk43` 4.450e-6 → 4.759e-6 (+6.9 %) and
+`synchronous_flyback` 1.1062e-5 → 1.1085e-5 (+0.21 %), the two cells the refinement alone moved
+(entry below: a history no longer carrying the old error, a shift ten times smaller than the
+engine's own distance to the truth); the other 15 by at most 6.5e-5 of their value (the largest
+`pwm_voltage_rl_filter` with `esdirk43`, 7.9518e-9 → 7.9523e-9).
+
 ### Fixed: `engine='trbdf2'` keeps a floating capacitor island's common-mode voltage on every row
 
 A floating capacitor island held to ground only by large resistors has a common-mode voltage that the
@@ -484,8 +539,8 @@ a common-mode error of up to 67 V on dead-time legs held by 2e-6 S (the
 "accuracy gain nobody explained" of the opt-in, 2026-12-03); against the
 exact engine 6.7e-5 -> 7.6e-6 (`esdirk43` 6.3e-5 -> 4.5e-9).
 
-Why not every probe-sized solve (`TrBdf2Options::refine_probe_solves`, still
-opt-in): on the five circuits whose steps are nearly all probe-sized the
+Why not every probe-sized solve (`TrBdf2Options::refine_probe_solves` stays
+off and adds the rest): on the five circuits whose steps are nearly all probe-sized the
 opt-in's cost was the backward-error check on BOTH stage solves of almost
 every step (`synchronous_flyback`: 65 k checks for 35 k steps, about 1000
 instructions each, +16 %), while the loss sat in the trapezoidal solves: on
@@ -495,13 +550,14 @@ backward-Euler restart solve 2.8e-9: both stay unrefined by default), the
 trapezoidal ones reached 9.8e-7. With the option on, trapezoidal solves now
 refine above 64 eps (1e-9 before); its other solves keep 1e-9. Those circuits take a few hundred to two
 thousand trapezoidal solves per run: +0.06 to +0.87 % instructions per step there (LTO, median of 7
-interleaved rounds, control copy of the base within 0.32 %). But the golden buck and bridge pay
+interleaved rounds, control copy of the base within 0.32 %). The golden buck and bridge pay
 +3.0 % and +0.8 % per step (control within 0.6 %), most of it the check on the gate-edge and
 diode cascades' probes; skipping event-localization trials (never stored) did not change that.
-Over the cost gate: this entry describes a candidate branch, not a landed change.
+Landed on by default with the diode right limit at the instant (the entry above has the cost of
+both on today's tree).
 
-What moves (base against tip; the 116 benchmark circuits and trbdf2 goldens
-that run, x {trbdf2, trbdf2 + esdirk43}): 176 of 232 cells bit-identical
+What moved when it was measured alone (2026-12-03, base b44020c4; the 116 benchmark circuits and
+trbdf2 goldens that run, x {trbdf2, trbdf2 + esdirk43}): 176 of 232 cells bit-identical
 (times, states, switch states, right limits, step / reject / solve counts);
 56 differ, all where a refinement was applied: 2 only in that count
 (`transformer_leakage`: the refined solve is a probe that is not stored), 11
