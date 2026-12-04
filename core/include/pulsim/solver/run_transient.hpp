@@ -1019,6 +1019,10 @@ inline SimulationResult run_transient(
         Real lo = 0;          // the leftover current move_to_crossing took off the diode
         std::vector<bool> bits, pre;   // pre: the bits before the located flips
     } rl_loc, rl_loc0;        // rl_loc0: restart_lined's copy (a discarded cut restores it)
+    // the (sub)step that starts where a located flip's piece ended (run_restart's B):
+    // that flip's bits, for the kink test there too
+    Real kink_next_t = std::numeric_limits<Real>::quiet_NaN();
+    std::vector<bool> kink_bits, kink_pre;
     // the interval (a, b] that starts ON rl_loc's located crossing: 'lcp' keeps
     // its located flips there (keep_located_crossing)
     Real loc_keep_a = std::numeric_limits<Real>::quiet_NaN(), loc_keep_b = loc_keep_a;
@@ -5738,7 +5742,7 @@ inline SimulationResult run_transient(
         // nonlinear device stamped, the backward-Euler stage itself is kept (its own
         // record; a mixed state is no solve there). shortcut: nonlinear capacitors and
         // saturable inductors are not in the norm; add them if one ever carries such a mode.
-        auto kink_keep_be = [&](Real r) PULSIM_STEP_DRIVER -> bool {
+        auto kink_keep_be = [&](Real r, bool mix_ok) PULSIM_STEP_DRIVER -> bool {
             const Real u = (Real{1} + std::sqrt(Real{2})) / r - Real{1};
             const Real a = Real{1} / (Real{1} + u);
             const Real R = (Real{1} - std::sqrt(Real{2}) * u) * a * a;
@@ -5779,7 +5783,7 @@ inline SimulationResult run_transient(
             // each estimate is off by up to the model's misfit ‖δ‖: the state kept must beat
             // SDIRK with the misfit against it on both sides
             const Real e_s = std::sqrt(n[0]), mf = Real{2} * std::sqrt(n[2]);
-            if (!sx.on && !nl_refresh_effective && std::sqrt(n[4]) + mf < e_s) {
+            if (mix_ok && !sx.on && !nl_refresh_effective && std::sqrt(n[4]) + mf < e_s) {
                 // the mix extrapolates (its weight on x1 is up to −1.78): kept only if every
                 // diode's signal keeps its sign at x_b (else x_b itself, in its mode)
                 Vector xm = rs_x2 - ((R - Rb) / det) *
@@ -5965,7 +5969,20 @@ inline SimulationResult run_transient(
             ip_ev = ev;
             const bool impulsive =
                 consistent_start(run_event_iteration, t_from, h_s, dt_eq, loc, iters_1, breach_1);
-            const bool kink = ip_kink;
+            // a piece too short for its flip's mode (z > −(1 + √2) on it: the kink test
+            // reads it as resolved) leaves that mode unsettled for the (sub)step after it,
+            // which SDIRK overshoots (the DCM buck at dt = 2 ns: −8.0 V of V(sw) left at
+            // the piece's end, R(−21.3) = −0.149 stored 24.47 V on a 24 V buck): that
+            // step runs the same test on the same flip's signals, under the piece's own
+            // start conditions (no event at its start, stage 1 in the located bits: else a
+            // jump or another flip reads as the mode)
+            const bool kink_c = !ip_kink && !impulsive && !ev && iters_1 == 1 && !breach_1 &&
+                                std::abs(t_from - kink_next_t) <=   // (a + (b − a) need not be b)
+                                    Real{16} * std::numeric_limits<Real>::epsilon() * std::abs(kink_next_t) &&
+                                rs_bits0 == kink_bits;
+            const bool kink = ip_kink || kink_c;
+            const auto& kink_b = kink_c ? kink_bits : rl_loc.bits;
+            const auto& kink_p = kink_c ? kink_pre : rl_loc.pre;
             if (impulsive && sx.on) [[unlikely]] {
                 // the histories moved to x0 + J (the jump's vector series, from
                 // the probe's stages) and stage 1 was solved again from there:
@@ -6152,10 +6169,10 @@ inline SimulationResult run_transient(
             // A first-order piece once per located flip: the global order stays 2.
             bool kink_be = false;
             Real kink_r = 0;   // that signal's d2/d1
-            if (kink && !on_to_off && !piece1_roundoff && iters_2 == 1 && rl_loc.bits.size() == rs_bits.size() &&
-                rl_loc.pre.size() == rs_bits.size()) [[unlikely]] {
+            if (kink && !on_to_off && !piece1_roundoff && iters_2 == 1 && kink_b.size() == rs_bits.size() &&
+                kink_p.size() == rs_bits.size()) [[unlikely]] {
                 for (Size q = 0; !kink_be && q < rs_bits.size(); ++q) {
-                    if (rl_loc.bits[q] == rl_loc.pre[q]) continue;
+                    if (kink_b[q] == kink_p[q]) continue;
                     const Real s0 = events::crossing_signal(diodes, q, band_x0);
                     const Real d1 = events::crossing_signal(diodes, q, rs_x1) - s0;
                     const Real d2 = events::crossing_signal(diodes, q, x) - s0 - d1;
@@ -6163,6 +6180,17 @@ inline SimulationResult run_transient(
                               std::abs(d2) < std::sqrt(Real{2}) * std::abs(d1);
                     kink_r = d2 / d1;
                 }
+            }
+            // kink_keep_be keeps a re-take only if backward Euler's mode error |R_b − e^z|·‖f‖ is
+            // below SDIRK's |R − e^z|·‖f‖ (its misfit only adds): ‖f‖ cancels, so for z > −3.05
+            // (d2/d1 > 1.27) the re-take is refused before it is solved. The carried step only:
+            // a piece's refusal also decides its carry (the cl_boost_pi split paid 124 there)
+            if (kink_be && kink_c) [[unlikely]] {
+                const Real u = (Real{1} + std::sqrt(Real{2})) / kink_r - Real{1};
+                const Real a = Real{1} / (Real{1} + u);
+                const Real ez = std::exp(-u / kGamma);
+                kink_be = std::abs(a / (Real{1} + (Real{1} + std::sqrt(Real{2})) * u) - ez) <
+                          std::abs((Real{1} - std::sqrt(Real{2}) * u) * a * a - ez);
             }
             if (kink_be) diodes.snapshot_on_bits_into(rs_bits2);   // (stage 2 kept stage 1's bits)
             if (on_to_off || kink_be) {
@@ -6204,7 +6232,9 @@ inline SimulationResult run_transient(
                     run_event_iteration(t_from + h, Real{2} * h_b, true);
                     diodes.snapshot_on_bits_into(rs_bits_be);
                     keep_be = rs_bits_be == rs_bits;
-                    if (kink_be && keep_be) keep_be = kink_keep_be(kink_r);
+                    // a carried step keeps x_b, not the mix: over a whole step the mix is no solve
+                    // (the rectifier's KCL at a capacitor node off by 8.6e-5 A on its rows)
+                    if (kink_be && keep_be) keep_be = kink_keep_be(kink_r, !kink_c);
                 } catch (const pwl::NewtonRoundoffBudgetExceeded&) {
                     throw;   // a run budget: never swallowed by a retry
                 } catch (const std::runtime_error&) {
@@ -6262,6 +6292,16 @@ inline SimulationResult run_transient(
                 }
             } else if (sx.on) [[unlikely]] {
                 sx.stage(1, step::psi_sdirk_stage2(dt_eq, c), t_from + h, dt_eq);
+            }
+            // the step after the piece judges what the piece leaves of the mode (kink_c): all
+            // of it when the piece was too short, or backward Euler's own lag when it was
+            // re-taken (R_b(−5.3) = 0.083: 1.76 V left, overshot to +0.29 V by the next step).
+            // Not after a refused re-take: the one-mode fit failed on that signal (two modes,
+            // a ring), and its re-take there was refused 61 of 61 times (forward, half-bridge)
+            if (ip_kink) [[unlikely]] {   // (a re-run of the piece rewrites it; a discarded cut puts it back)
+                kink_next_t = kink_be && !kept_be_2 ? std::numeric_limits<Real>::quiet_NaN() : t_from + h;
+                kink_bits = rl_loc.bits;
+                kink_pre = rl_loc.pre;
             }
             // F-Z-11 (the split): every other flip of the (sub)step is located
             // too: stage 1's (above), or a stage-2 change that is not the
@@ -6792,6 +6832,7 @@ inline SimulationResult run_transient(
             // fallback and lost consistent_start's "nothing can jump" skip). The rule
             // alone writes those fields only here, read at td only: unchanged
             if (split) rl_loc0 = rl_loc;
+            const Real knt0 = kink_next_t;   // (its bits are read only at a matching time)
             const Real lka0 = loc_keep_a, lkb0 = loc_keep_b;   // a discarded cut's interval goes too
             const Real owner0 = lines.owner;
             const Size n0 = lines.n;
@@ -6839,6 +6880,7 @@ inline SimulationResult run_transient(
                 if (!std::isnan(mev0)) mode_ev_x = mevx0;
                 if (split) {
                     rl_loc = rl_loc0;
+                    kink_next_t = knt0;
                 } else {
                     rl_loc.t = rlt0;
                 }
@@ -7759,6 +7801,7 @@ inline SimulationResult run_transient(
                     impulse_pending.clear();
                     ideal_pending.clear();
                     event_rl_t = std::numeric_limits<Real>::quiet_NaN();
+                    kink_next_t = std::numeric_limits<Real>::quiet_NaN();   // (run unflagged: no carry)
 
                     const Size n_sub = step::HalvingLadder::n_sub(h);
                     const Real sub_dt = step::HalvingLadder::sub_dt(opts.dt, h);

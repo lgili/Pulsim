@@ -69,10 +69,21 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   piece is left to SDIRK), the piece keeps SDIRK's slow content with the
   re-take's fast mode, counted in
   `result.counters["restart_monotone_pieces"]` (with the sensitivities on:
-  the backward-Euler stage itself). Still open: when the piece is
-  too short for the mode (z > −(1 + √2) on it), the next restart step and the
-  trapezoidal steps after it overshoot and ring instead (the same buck at
-  dt = 2 ns stores 25.52 V). A start-up transient faster than the step (a
+  the backward-Euler stage itself). The step after such a piece runs the
+  same test on the same diode's signals (counted there too), for what the
+  piece leaves of the mode: all of it when the piece is too short for the
+  mode (z > −(1 + √2) on it), or the re-take's own lag. Before, that step's
+  SDIRK overshoot was stored and the trapezoidal steps after it rang down
+  from it (fixed: the same buck stored V(sw) = 25.52 V at dt = 2 ns,
+  26.37 V at 1 ns, 28.03 V at 0.7 ns, above its 24.065 V bound; now 24.00,
+  24.05 and 24.00 V; the rows 2–20 steps after a turn-off are 0.14 V off the
+  exact engine at 2 ns instead of 2.46 V). Still open: the row at the end of
+  the short piece itself keeps that piece's error on the mode (up to 2.6 V
+  off the exact engine at dt = 1, 2, 3, 4 and 10 ns; at some step sizes the
+  exact engine projects that mode away, so this row cannot be graded there), and where that
+  piece's z lies just below −(1 + √2) SDIRK's small overshoot is kept
+  because its local error is the smaller: 16 of 191 step sizes from 0.5 to
+  10 ns still store up to 24.66 V on that row (72 before). A start-up transient faster than the step (a
   capacitor charged from 0 V through a diode, τ = dt/10) is sub-stepped when
   the backward-Euler re-take's own fast error decides the sign it keeps
   (`result.counters["restart_substeps"]`, at most 2^`max_dt_halvings` pieces
