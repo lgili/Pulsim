@@ -131,11 +131,13 @@ refused [1.e+30 1.e+30] [1.e+30]
   `pwl` at T/200 settles to 2e-9 while `p_out` is 0.87 % off. Those records say so in
   `counters["kpi_accuracy"]`. `SteadySpec(error_estimate=True)` measures
   it: the design is evaluated again with the engine refined (`trbdf2`:
-  `rtol`, `atol` / 10; `pwl`: `dt` / 2 with `discontinuity_restart`;
+  `rtol`, `atol` / 10; `pwl`: `dt` / 2 with `discontinuity_restart`, and on
+  the transient route a settle 100 times below the distance reached,
+  so the settle's share is seen too;
   transient on `dsed`: `tol` / 100 and twice the samples per period) and
   `counters["kpi_error"][kpi]` is the difference, in the KPI's unit. The
   KPIs and the design id do not change; the evaluation costs about 1.3 to
-  5 times as much. For `p_out`, `efficiency` and `ripple_v` the true
+  6 times as much. For `p_out`, `efficiency` and `ripple_v` the true
   error was 0.98 to 2.1 times the estimate on two DCM bucks, and 0.2 to 3
   times on a CCM buck (except an efficiency error of 3.4e-10 on `trbdf2`,
   28 times the estimate). A peak can be off by far more (130 times on a

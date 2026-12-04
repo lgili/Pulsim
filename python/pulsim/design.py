@@ -189,7 +189,8 @@ class SteadySpec:
     max_period_runs: int = 60
     #: Evaluate each design a second time with the engine refined
     #: (``trbdf2``: ``rtol`` and ``atol`` / 10; ``pwl``: ``dt`` / 2 and
-    #: ``discontinuity_restart``; transient on ``dsed``: ``tol`` / 100
+    #: ``discontinuity_restart``, on ``transient`` also settled to
+    #: ``min(tol, settle_distance) / 100``; transient on ``dsed``: ``tol`` / 100
     #: and twice ``samples_per_period``; ``pss`` on ``trbdf2`` refines
     #: its own 1e-10 / 1e-13 when unset) and report
     #: ``counters['kpi_error']``: per KPI, ``|KPI - KPI refined|`` in
@@ -1156,6 +1157,21 @@ class Evaluator:
             # T/800 and at T/1600 (restart on: 3.5e-6 at T/200)
             kw["dt"] = kw["dt"] / 2
             kw["discontinuity_restart"] = True
+            # with the restart rule the engine error is second order and
+            # the periodic settle's share can dominate: pin_quadrature
+            # DCM buck at tol 1e-6, p_out 1.6e-6 off at T/200 and T/800
+            # (1.0e-7 and 6.4e-9 at tol 1e-8); a dt / 2 at the same tol
+            # repeated that share and read 21x and 350x low. Below the
+            # settle the run reached (doubling can stop far under tol:
+            # 4.4e-9 at tol 1e-6 read ripple_i.L 20x low), one more
+            # doubling of periods allowed; not below 1e-12, the rounding
+            # level (a settle at 7.9e-13 cost 3x the run for nothing)
+            if method == "transient":
+                reached = min(steady.tol, counters.get("settle_distance")
+                              or steady.tol)
+                steady = dataclasses_replace(
+                    steady, max_periods=2 * steady.max_periods,
+                    tol=max(reached / 100, min(steady.tol / 100, 1e-12)))
         elif engine == "trbdf2":
             if method == "pss" and kw.get("rtol") is not None:
                 # at an explicit rtol the shooting's T/100 step ceiling,
@@ -1173,7 +1189,9 @@ class Evaluator:
             steady = dataclasses_replace(steady, tol=steady.tol / 100)
             spp *= 2
         setting = (f"tol {steady.tol:g}, {spp} samples per period"
-                   if engine == "dsed" else _engine_setting(engine, kw, method))
+                   if engine == "dsed" else _engine_setting(engine, kw, method)
+                   + (f", tol {steady.tol:g}" if engine == "pwl"
+                      and method == "transient" else ""))
         fine = object.__new__(type(self))  # not copy.copy: no pickling
         fine.__dict__.update(self.__dict__)
         fine.options, fine.engine, fine.samples_per_period = kw, engine, spp
@@ -1199,7 +1217,10 @@ class Evaluator:
                 "is not resolved" if engine == "dsed" else
                 "; an error below about 1e-7 relative is not resolved (6x "
                 "low to 30x high on a DCM buck)" if engine == "trbdf2"
-                else ""))
+                else "; it covers the engine's error and the periodic "
+                "settle's share (the refined run settles 100x below the "
+                "settle distance reached, or tol)"
+                if method == "transient" else ""))
 
     def _check_frozen(self):
         """kpis= and constraints= key every design id and the kernel plan;
