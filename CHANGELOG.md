@@ -44,12 +44,16 @@ Cells (`pwl_identity`, `exact_scoreboard`): 374 of 388 `pwl` identity cells iden
 `shadow`). The 14 that move are all `pwl+split`: 13 only in `stage2_retries` (a carried re-take refused, states bit-identical), and
 `ll06_buck_vcswitch`, which keeps 81 carried re-takes that move its states by round-off only
 (2.8e-14) and one commutation event's estimated time (scoreboard exact 0.042787 → 0.042775, smooth
-0.0042 → 0.0034, in its split and next cells; against its reference waveform 0.043 → 0.0431, V(sw)
-0.00574 → 0.00673 in `benchmarks/REFERENCE_STATUS.md`). Cost
-(instructions per step, LTO, medians of interleaved rounds against a copy of the base): default
-`pwl` and trbdf2 cases and the rule / rule+split transformer cells within ±0.1 % of the copy (9
-rounds); the closed-loop boost under the split, which pays 124 refused carried re-takes (+244
-factorizations on 60000 steps), +0.25 % (7 rounds).
+0.0042 → 0.0034, in its split and next cells; against its harness reference, trbdf2 at rtol 1e-8, 0.043 → 0.0431
+and V(sw) 0.00574 → 0.00673 in `benchmarks/REFERENCE_STATUS.md`, while against the exact truth V(sw)
+moves toward it on 1754 of the 1780 rows that move by more than 1e-6 of its peak). A carried re-take
+whose ratio d2/d1 alone already shows backward Euler cannot be kept (above 1.27: its mode error
+|R_b − e^z| is not below SDIRK's |R − e^z|, and `kink_keep_be` keeps only below it) is refused
+before its solve. Cost (instructions per step, LTO, medians of 9 interleaved rounds against a copy
+of the base): default `pwl`, trbdf2 and the rule-only transformer cells within the copy's spread,
+the rule+split transformer cells +0.03 % and +0.04 % (the forward's copy spread reaches +0.03 %); the closed-loop boost under the split +0.22 % (copy's spread −0.11/+0.06 %): +0.12 % from
+its 71 refused carried re-takes (140 factorizations, about 9.5k instructions each re-take), +0.10 %
+with the carry disabled in the same code.
 
 ### Performance (no result moves): part of the TR-BDF2 per-step cost drift recovered
 
