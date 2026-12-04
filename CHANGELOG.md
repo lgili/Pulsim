@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: the mode selection's current scale counts a VCCS's g_m and a gyrator's g
+
+A diode driven only by a VCCS or a gyrator had the selection's current scale at its 1e-12 A floor
+(neither source was in the scale walks of `dsed` and of `pwl` / `trbdf2`): under
+`mode_selection='lcp'` / `'auto'` a sine voltage through a 1 S VCCS or gyrator into an ideal diode
+across 10 nF was refused at t = 0 (`dsed`, trbdf2 `'lcp'`, "secondary ray") or at 2.9e-9 s (pwl,
+as an ideal loop). Both now count as a resistor's conductance (vscale·G), and every such cell
+runs with rows bit-identical to the default's. A CCCS with |β| > 1 multiplies the scale by |β|;
+a diode fed by a CCCS whose controlling current starts at zero is still refused
+(docs/known-limitations.md). The default `mode_selection` of these circuits is bit-identical.
+
 ### Fixed: trbdf2 records an ideal diode's turn-on onto a capacitor as a charge transfer, not a −1.2e4 A row
 
 An ideal branch-form diode (`R_on = 0`) whose threshold is above its ON drop (`V_th > V_f`) turns
