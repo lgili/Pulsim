@@ -287,23 +287,31 @@ namespace pulsim::pwl {
                 // d/dt of the equations the held currents enter, Wᵀ·J_L·di/dt
                 // = 0 with Wᵀ·J = 0 on every other unknown and di_k/dt =
                 // v_k/L_k (the cut's d/dt KCL; the exact engine's start). A
-                // saturable or coupled inductor's di/dt is left free (its
-                // column joins J's), so the nodes it decides keep the least
-                // change below, as do the directions the equations leave free.
+                // saturable inductor's di/dt is v/L(i0), its incremental
+                // inductance at the held current; a hysteretic or coupled
+                // one's is left free (its column joins J's), so the nodes it
+                // decides keep the least change below, as do the directions
+                // the equations leave free.
                 // shortcut: a waveform source's slope at t is taken as 0.
                 std::vector<char> lcol(static_cast<Size>(N), 0);   // 1 plain, 2 other inductor
-                std::vector<std::pair<Index, Index>> plain;          // (branch, current unknown)
+                std::vector<std::pair<Index, Real>> plain;           // (branch, L at i0)
                 for (Index b = 0; b < graph.num_branches(); ++b) {
                     if (!pool.is_registered(b)) continue;
                     const auto k = pool.kind_of(b);
                     if (k != SK::Inductor && k != SK::SaturableInductor) continue;
                     const Index bv = pool.branch_var_id_for_inductor(b, graph);
-                    bool coupled = k == SK::SaturableInductor;
+                    Real Lb = Real{0};
+                    if (k == SK::Inductor) {
+                        Lb = pool.inductor_params(b).L;
+                    } else if (const auto& sp = pool.saturable_inductor_params(b); !sp.ja) {
+                        Lb = models::SaturableInductor::inductance(x0[bv], sp);
+                    }
+                    bool coupled = !(Lb > Real{0}) || !std::isfinite(Lb);
                     for (const auto& tc : pool.transformer_couplings()) {
                         coupled = coupled || b == tc.primary_branch_id || b == tc.secondary_branch_id;
                     }
                     lcol[static_cast<Size>(bv)] = coupled ? 2 : 1;
-                    if (!coupled) plain.emplace_back(b, bv);
+                    if (!coupled) plain.emplace_back(b, Lb);
                 }
                 std::vector<Index> R, C;
                 for (Index i = 0; i < N; ++i) {
@@ -324,12 +332,13 @@ namespace pulsim::pwl {
                         for (Index i = 0; i < W.rows(); ++i) W.row(i) *= dr[R[static_cast<Size>(i)]];
                         DenseMatrix G = DenseMatrix::Zero(W.cols(), N);   // Wᵀ·J_L·L⁻¹·E
                         for (Index k = 0; k < m; ++k) {
-                            const auto [b, bv] = plain[static_cast<Size>(k)];
+                            const auto [b, Lb] = plain[static_cast<Size>(k)];
+                            const Index bv = pool.branch_var_id_for_inductor(b, graph);
                             Vector wj(W.cols());
                             for (Index q = 0; q < W.cols(); ++q) {
                                 Real s = Real{0};
                                 for (Index i = 0; i < W.rows(); ++i) s += W(i, q) * J(R[static_cast<Size>(i)], bv);
-                                wj[q] = s / pool.inductor_params(b).L;
+                                wj[q] = s / Lb;
                             }
                             const auto& br = graph.branch(b);
                             if (br.from >= 0) G.col(br.from) += wj;
