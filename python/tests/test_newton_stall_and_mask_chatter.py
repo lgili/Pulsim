@@ -160,10 +160,11 @@ def test_at_a_moderate_step_every_primary_agrees():
 
 # release: both primaries survive the step under the release defaults (it
 # aborted near t = 1.5 us at 10, 5 and 2 ns on 2.0: the legacy cells below).
-# Saturable: 6.8685 / 6.8642 / 6.8492 V at 10 / 5 / 2 ns; hysteretic 6.6939 /
-# 6.6878 / 6.7289 V; linear 6.8577 V. The hysteretic core's loop loss lowers
-# the output (2.4 % under linear, here as at 50 ns): its reference is its own
-# run at 50 ns, 6.6980 V (measured 6.1e-4 from it).
+# Last v(vout), re-measured 2026-12-04 (the same on 59baa934 and after the
+# integration-11 merge; the 2026-11-23 figures were older): saturable 6.8581 /
+# 6.8831 / 6.8628 V at 10 / 5 / 2 ns; hysteretic 6.6888 / 6.7179 / 6.7605 V;
+# linear 6.8509 V. The hysteretic core's loop loss lowers the output: its
+# reference is its own run at 50 ns, 6.7001 V (measured 1.7e-3 from it).
 @pytest.mark.parametrize("primary,ref,rel", [("saturable", "linear", 0.02),
                                              ("hysteretic", "hysteretic", 5e-3)])
 def test_a_newton_device_survives_a_stiff_step(primary, ref, rel):

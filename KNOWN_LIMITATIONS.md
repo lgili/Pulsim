@@ -613,9 +613,9 @@ workspace) still use `Eigen::SparseLU`.
 
 **Not with the defaults of the number-changing release (Unreleased).**
 With the restart rule on (the default there) the PSFB reproducer runs at
-`dt` = 10, 5 and 2 ns: last `v(vout)` 6.868 / 6.864 / 6.849 V with the
-saturable primary, 6.694 / 6.688 / 6.729 V with the hysteretic one,
-6.858 V with the linear one. What follows is the behaviour with
+`dt` = 10, 5 and 2 ns: last `v(vout)` (t = 0.2 ms) 6.858 / 6.883 / 6.863 V
+with the saturable primary, 6.689 / 6.718 / 6.761 V with the hysteretic
+one, 6.851 V with the linear one at 10 ns (re-measured 2026-12-04). What follows is the behaviour with
 `discontinuity_restart=False` (and of 2.0).
 
 A transformer secondary held to ground only by the preflight's 1 GOhm

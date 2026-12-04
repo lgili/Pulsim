@@ -422,7 +422,10 @@ the new defaults is most likely to meet:
   source the charge reads +0.61 % at dt = 1 µs and −0.055 % at dt = 0.1 µs
   (2.x closed to 1e-11 there, with the peak current 25 % low).
   `device_loss_summary` is exact (3e-11); `pulsim.with_event_limits(res)`
-  reads 3.3e-4 and 8e-7.
+  reads 3.3e-4 and 8e-7. Pass the result instead of arrays:
+  `pulsim.time_average(res, "i(D1)")` / `pulsim.time_rms(res, ...)` (= `res.avg` /
+  `res.rms`) integrate each step as the engine took it (−6.5e-10 at 1 µs), and
+  `pulsim.steady_state_stats(res, name, ...)` reads its mean / RMS the same way.
   <!-- src: measured 2026-12-03 on this branch, the circuit of test_bridge_with_floating_dc_side_resolves_through_ground -->
 
 ## Cost
