@@ -66,11 +66,14 @@ def test_the_switch_node_stays_inside_its_physical_range(dt):
     assert r.counters["restart_monotone_pieces"] > 0   # 34-39 at 0.05-0.2 us; 50-67 at 0.7-4 ns
 
 
-def test_the_step_after_a_short_piece_follows_the_exact_engine():
+@pytest.mark.parametrize("sens", [None, ["R.R"]], ids=["plain", "sensitivities"])
+def test_the_step_after_a_short_piece_follows_the_exact_engine(sens):
     # dt 2 ns, the turn-off at 210.1039 us: its piece is 0.096 ns (z = -1.0 on it, not judged)
     # and the full step after it met -8.0 V of the mode. SDIRK stored V(sw) 1.19 V above the
-    # exact engine there; judged, it keeps backward Euler's lag, 8 V * R_b(-21.3) = 0.07 V
-    r, ex = _buck(2e-9, t_end=2.12e-4), _buck(2e-9, t_end=2.12e-4, engine="dsed")
+    # exact engine there; judged, it keeps backward Euler's lag, 8 V * R_b(-21.3) = 0.07 V.
+    # With the sensitivities on the carried re-take records its own stage (the same rows)
+    kw = {} if sens is None else {"sensitivities": sens}
+    r, ex = _buck(2e-9, t_end=2.12e-4, **kw), _buck(2e-9, t_end=2.12e-4, engine="dsed")
     t, v = np.asarray(r.times), np.asarray(r.v("sw"))
     te, ve = np.asarray(ex.times), np.asarray(ex.v("sw"))
     k = np.searchsorted(t, 210.1039e-6)     # the piece's end row (its own error is the piece's)

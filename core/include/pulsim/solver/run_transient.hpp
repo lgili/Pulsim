@@ -6063,6 +6063,17 @@ inline SimulationResult run_transient(
                     kink_r = d2 / d1;
                 }
             }
+            // kink_keep_be keeps a re-take only if backward Euler's mode error |R_b − e^z|·‖f‖ is
+            // below SDIRK's |R − e^z|·‖f‖ (its misfit only adds): ‖f‖ cancels, so for z > −3.05
+            // (d2/d1 > 1.27) the re-take is refused before it is solved. The carried step only:
+            // a piece's refusal also decides its carry (the cl_boost_pi split paid 124 there)
+            if (kink_be && kink_c) [[unlikely]] {
+                const Real u = (Real{1} + std::sqrt(Real{2})) / kink_r - Real{1};
+                const Real a = Real{1} / (Real{1} + u);
+                const Real ez = std::exp(-u / kGamma);
+                kink_be = std::abs(a / (Real{1} + (Real{1} + std::sqrt(Real{2})) * u) - ez) <
+                          std::abs((Real{1} - std::sqrt(Real{2}) * u) * a * a - ez);
+            }
             if (kink_be) diodes.snapshot_on_bits_into(rs_bits2);   // (stage 2 kept stage 1's bits)
             if (on_to_off || kink_be) {
                 // Stage 2 changed the mode. Re-take it as backward
@@ -6169,7 +6180,7 @@ inline SimulationResult run_transient(
             // re-taken (R_b(−5.3) = 0.083: 1.76 V left, overshot to +0.29 V by the next step).
             // Not after a refused re-take: the one-mode fit failed on that signal (two modes,
             // a ring), and its re-take there was refused 61 of 61 times (forward, half-bridge)
-            if (ip_kink) [[unlikely]] {   // (a re-run of the piece, e.g. a discarded cut's, rewrites it)
+            if (ip_kink) [[unlikely]] {   // (a re-run of the piece rewrites it; a discarded cut puts it back)
                 kink_next_t = kink_be && !kept_be_2 ? std::numeric_limits<Real>::quiet_NaN() : t_from + h;
                 kink_bits = rl_loc.bits;
                 kink_pre = rl_loc.pre;
@@ -6703,6 +6714,7 @@ inline SimulationResult run_transient(
             // fallback and lost consistent_start's "nothing can jump" skip). The rule
             // alone writes those fields only here, read at td only: unchanged
             if (split) rl_loc0 = rl_loc;
+            const Real knt0 = kink_next_t;   // (its bits are read only at a matching time)
             const Real lka0 = loc_keep_a, lkb0 = loc_keep_b;   // a discarded cut's interval goes too
             const Real owner0 = lines.owner;
             const Size n0 = lines.n;
@@ -6750,6 +6762,7 @@ inline SimulationResult run_transient(
                 if (!std::isnan(mev0)) mode_ev_x = mevx0;
                 if (split) {
                     rl_loc = rl_loc0;
+                    kink_next_t = knt0;
                 } else {
                     rl_loc.t = rlt0;
                 }
@@ -7647,6 +7660,7 @@ inline SimulationResult run_transient(
                     impulse_pending.clear();
                     ideal_pending.clear();
                     event_rl_t = std::numeric_limits<Real>::quiet_NaN();
+                    kink_next_t = std::numeric_limits<Real>::quiet_NaN();   // (run unflagged: no carry)
 
                     const Size n_sub = step::HalvingLadder::n_sub(h);
                     const Real sub_dt = step::HalvingLadder::sub_dt(opts.dt, h);
