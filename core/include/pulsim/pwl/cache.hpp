@@ -710,8 +710,7 @@ public:
     /// null space N, and the reduction turns the ties' KCL sum into a state constraint (the
     /// capacitor it touches frozen at 0 V, the group at −1e10 V) or, behind two capacitor ties,
     /// into a fake capacitor loop (v(c) + v(d) = 0) that passes every test after it. Refused by
-    /// name when the group's common mode lies in span(N) (fix-weakly-tied-floating-group);
-    /// same type and "G_aa is singular" as the refusals after it.
+    /// name when the group's common mode lies in span(N) (fix-weakly-tied-floating-group).
     void refuse_weak_group_(const topology::SwitchStateMask& mask, const DenseMatrix& N,
                             const std::vector<Index>& arows) const {
         constexpr Real kWeak = Real{1e-6};   // dsed's tie rule (builder_adapter, DECISIONS #30)
@@ -729,8 +728,10 @@ public:
             if (!((N * c - e).norm() <= Real{1e-6} * e.norm())) continue;
             const auto w = events::weak_group_of(graph_, pool_, mask, isl, kWeak);
             if (!(w.ratio > Real{0})) continue;
-            throw std::runtime_error(
-                "compute_lti_state_space: algebraic block G_aa is singular to round-off at a "
+            // the H test's type and words: the exact engine's island refusal (DECISIONS #27)
+            // takes it where the circuit has port islands, the extraction refusal elsewhere
+            throw SingularError(
+                "compute_lti_state_space: algebraic block G_aa is numerically singular at a "
                 "floating node group (switch mask " + mask.to_string() + "): "
                 + events::describe_weak_group(graph_, w)
                 + ", below the rank cut of this reduction (the ties' share of the group's "
