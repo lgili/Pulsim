@@ -304,6 +304,8 @@ def test_a_late_turn_off_row_is_not_read_as_a_value_of_the_run():
     v = np.asarray(res.v("pri_pos"))
     k = int(np.searchsorted(t, _T_LATE - 1e-15))
     assert t[k] == pytest.approx(_T_LATE, rel=1e-9)
+    ri = list(res.right_limit_index)
+    assert k not in ri and len(ri) > 50   # that row alone, the other events keep theirs
     lo, hi = sorted((v[k], v[k + 1]))
     band = 1e-6 * (1.0 + abs(lo) + abs(hi))
     mid = res.at("v(pri_pos)", 0.5 * (t[k] + t[k + 1]))

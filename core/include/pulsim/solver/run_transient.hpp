@@ -4533,8 +4533,9 @@ inline SimulationResult run_transient(
             if (unheld) ok = 0;
             // a turn-off taken late with its leftover kept: the solved row reads that current
             // through 1/g_off (a PSFB's -1.7e7 V), the next step starts from the states, not
-            // from it; not published (the lines' copy only, L->rl_x still serves the step)
-            rl_unpub = ok == 1 && at_loc && rl_loc.off && rl_loc.late && !rl_loc.moved;
+            // from it; not published (the lines' copy only, L->rl_x still serves the step;
+            // back_on: the row's mode turned it ON again, nothing reads through g_off)
+            rl_unpub = ok == 1 && at_loc && rl_loc.off && rl_loc.late && !rl_loc.moved && !back_on;
             if (ok && at_start) {
                 // the noise band of the jump test (consistent_start's
                 // 1e-8·(1 + |a0| + |a1|)): above the pin's 1e-9 of scale

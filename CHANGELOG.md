@@ -13,8 +13,9 @@ shortest piece is taken at that end; when it is farther than `split_snap`·`dt` 
 leftover current is not moved, the solved right limit read that current through the OFF diode (−1.73e7 V
 at `pri_pos` on the floating-secondary phase-shifted bridge at 10 ns). The next step starts from the
 states, not from that row, so it is no longer stored in `right_limit_index`: the overvoltage warning,
-`res.minmax`, a recorder's min / max, `res.at` and `keep='times'` read the left sample there. Stored
-samples and states are unchanged. A gate edge's right limit on the same bridge can still carry a winding
+`res.minmax`, a recorder's min / max, `res.at` and `keep='times'` read the left sample there, and a
+commutation the loss tracker books at that row reads the step's start or a later row instead (as for a row whose
+solve failed). Stored samples and states are unchanged. A gate edge's right limit on the same bridge can still carry a winding
 voltage neither neighbouring sample has (docs/known-limitations.md).
 
 ### Fixed: `engine='trbdf2'` keeps a floating capacitor island's common-mode voltage on every row
