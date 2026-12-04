@@ -6,6 +6,36 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: `engine='trbdf2'` keeps a floating capacitor island's common-mode voltage on every row
+
+A floating capacitor island held to ground only by large resistors has a common-mode voltage that the
+variable-step engine lost in every solve: the capacitor's C/h stamp is far larger than the island's
+conductance to ground, so the solve set the island's voltage relative to ground at round-off, and the
+error grew as the step shrank. Every voltage across a device (between two island nodes), and every
+current, was right; the node voltages to ground were not. The engine now applies, to each stored row,
+the same correction the fixed engine uses after a split piece (one rule, shared by both engines): it
+solves the island's summed KCL, which only the resistors leaving it enter, and moves the island's nodes
+by that common amount. Test island: 2 mF charged to 100 V between p and n, 1 MΩ from each to ground, a
+pulse edge 3 ps before 2 µs elsewhere. Its exact common mode, (v(p) + v(n)) / 2, is 0; worst over the
+rows (median 2.1 mV before):
+
+| rows | before | after |
+|---|---|---|
+| before the edge | 0.82 V | 3.6e-15 V |
+| the 2.8 fs step at the edge | 78 V | 3.6e-15 V |
+| the last 3 ps step, onto 4 µs | 2.0 V | 3.6e-15 V |
+| a 1 mH inductor and 1 kΩ across the island, any row | 50 V | below 1e-6 V |
+
+Against `engine='dsed'` (1 ns grid) every node is now within 7.3e-9 V, the run's own integration error
+of v(p) − v(n). A source edge inside an island (2 mF in series with a 10 V edge, 1 MΩ and 3 MΩ to ground)
+read 53 V at the edge row and 4.0 V elsewhere; it now reads within 3.6e-9 V away from the edge.
+
+Step times and every voltage across a device or current are unchanged (bit for bit in the tests,
+1.4e-14 V on a difference of two shifted nodes). Runs with no eligible island (no floating capacitor
+held only by resistors to ground, any device that reads a node other than its own ends, a `b_extra_fn`,
+or device losses) are bit-identical. Islands the rule refuses keep the uncorrected rows: see
+[known limitations](docs/known-limitations.md).
+
 ### Fixed: a floating capacitor island with an inductor inside it keeps its sample after a very short split piece
 
 With `discontinuity_restart=True` and `enable_substep_state_correction=True`, the fixed engine sets a

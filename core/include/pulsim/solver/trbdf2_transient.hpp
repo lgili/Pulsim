@@ -110,6 +110,7 @@
 #include "pulsim/solver/result.hpp"
 #include "pulsim/solver/step/controllers.hpp"
 #include "pulsim/solver/step/esdirk43.hpp"
+#include "pulsim/solver/step/island_cm.hpp"
 #include "pulsim/solver/step/integrators.hpp"
 #include "pulsim/solver/step/outer_loop.hpp"
 #include "pulsim/solver/step/refine.hpp"
@@ -666,6 +667,16 @@ inline SimulationResult run_transient_trbdf2(
 
     pwl::HistoryState history(graph, pool);
     pwl::DiodeEventState diodes(graph, pool);
+    // A floating island's common mode, lost in each solve at ~eps·C/(h·g_hold) (2 mV per
+    // 4 ns step, 78 V on a 2.8 fs edge step): the fixed engine's rule and shift
+    // (step/island_cm.hpp), on every stored row. A current injected into a node row
+    // (b_extra_fn, a loss port's heat) is not in the resistors' sum: no correction.
+    step::IslandCommonMode cm;
+    const bool cm_on = [&]() PULSIM_STEP_DRIVER -> bool {
+        if (b_extra_fn || !pool.device_losses().empty()) return false;
+        return cm.setup(graph, pool, history, diodes);
+    }();
+    auto island_cm = [&](Vector& xs) PULSIM_STEP_DRIVER { cm.apply(xs, pool); };
     // Bits the solver owns outright; a gated device's bit is its gate,
     // driven by switch_fn (add-pwl-igbt-and-thyristor).
     const SwitchStateMask diode_owned =
@@ -2438,6 +2449,7 @@ inline SimulationResult run_transient_trbdf2(
                 sens.commit(t_plus);
             }
             x = x_trial;
+            if (cm_on) [[unlikely]] island_cm(x);
             x_sig = x;
             const Real t_hook0 = t;
             t = t_plus;
@@ -2502,6 +2514,7 @@ inline SimulationResult run_transient_trbdf2(
                 }
             }
         }
+        if (cm_on) [[unlikely]] island_cm(x_trial);   // the post-edge sample, the edge restart's x
         x_edge = x_trial;
         x_edge_t = t;
         edge_mask0 = x_mask;
@@ -2796,6 +2809,11 @@ inline SimulationResult run_transient_trbdf2(
             sdirk_event = false;   // no post-jump sample: no turn-off restart
             return;
         }
+        if (cm_on) [[unlikely]] {   // the row only (x_sig is the crossing signal's)
+            if (xr != &x_rec) x_rec = *xr;
+            island_cm(x_rec);
+            xr = &x_rec;
+        }
         push_time(tp, "post-event");
         result.states.push_back(*xr);
         result.event_iteration_count.push_back(0);
@@ -2846,8 +2864,13 @@ inline SimulationResult run_transient_trbdf2(
         }
         result.right_limit_index.push_back(k);
         rl_from_diode.push_back(1);
-        result.right_limit_states.insert(result.right_limit_states.end(),
-                                         x_sig.data(), x_sig.data() + x_sig.size());
+        const Real* rl = x_sig.data();
+        if (cm_on) [[unlikely]] {   // the row only (x_sig is the crossing signal's)
+            x_rec = x_sig;
+            island_cm(x_rec);
+            rl = x_rec.data();
+        }
+        result.right_limit_states.insert(result.right_limit_states.end(), rl, rl + x_sig.size());
         for (Size b = 0; b < nb; ++b) {
             result.right_limit_switch_bits.push_back(m.get(b) ? 1 : 0);
         }
@@ -3087,6 +3110,7 @@ inline SimulationResult run_transient_trbdf2(
                 sens.commit(t_plus);
             }
             x = x_trial;
+            if (cm_on) [[unlikely]] island_cm(x);
             x_sig = x;
             const Real t_hook0 = t;
             t = t_plus;
@@ -5033,6 +5057,7 @@ inline SimulationResult run_transient_trbdf2(
                               pwl::TrBdf2Stage::Trapezoidal);
                     }
                     x = x_trial;
+                    if (cm_on) [[unlikely]] island_cm(x);
                     x_sig = x;
                     const Real t_hook0 = t;
                     t += dt_land;
@@ -5304,6 +5329,7 @@ inline SimulationResult run_transient_trbdf2(
                     }
                 }
                 x = x_1;
+                if (cm_on) [[unlikely]] island_cm(x);
                 x_sig = x;
                 // a landed step ends ON its instant (h was set from it)
                 t = h == t_land - t ? t_land : t + h;
