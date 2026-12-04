@@ -222,15 +222,19 @@ public:
     }
 
     /// rhs(t, x) into `out` with no heap call once `out` is sized (the exact
-    /// locator's uncertified dip check); the same sums in the same order as rhs()
+    /// locator's uncertified dip check; a b_extra_fn still returns a vector), the
+    /// same sums in the same order as rhs()
     void rhs_into(Real t, const Vector& x, Vector& out) const {
         ensure_current_resolved_();
         out.noalias() = current_entry_->A * x;
         if (!has_dynamic_sources_) {
             out += current_entry_->b_constant;
         } else {
-            rhs_bx_.noalias() = current_entry_->b_projection * build_time_varying_b_extra_(t);
-            out += current_entry_->b_constant + rhs_bx_;
+            // rhs()'s `r += b_constant + b_projection * b_extra` as Eigen evaluates it
+            // (EIGEN_CATCH_ASSIGN_XPR_OP_PRODUCT: the sum first, then the product added
+            // in place), spelled out so the product needs no temporary
+            out += current_entry_->b_constant;
+            out.noalias() += current_entry_->b_projection * build_time_varying_b_extra_(t);
         }
     }
 
@@ -2246,7 +2250,6 @@ private:
         }
     }
     mutable Vector scale_xf_, rf_tmp_, proj_b_;
-    mutable Vector rhs_bx_;   // rhs_into's source share
 
     void recover_plain_into_(const LTIEntry& e, Real t, const Vector& x,
                              Eigen::Ref<Vector> out, Real left_by) const {

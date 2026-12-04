@@ -1396,8 +1396,10 @@ TEST_CASE("NativeCircuitBuilderAdapter::rhs_into: no heap call, rhs()'s bits",
           "[v2][perf][zero_alloc][dsed]") {
     for (const bool sine : {false, true}) {
         builder::CircuitBuilder b;
-        if (sine) b.add_sine_voltage_source("V", "v", "gnd", 0.5, 1.0, 1e5);
-        else b.add_voltage_source("V", "v", "gnd", 1.0);
+        // in series with V2: both sources in the inductor's row (b_constant != 0 there too)
+        if (sine) b.add_sine_voltage_source("V", "v", "u", 0.37, 0.0123, 1e5);
+        else b.add_voltage_source("V", "v", "u", 1.0);
+        b.add_voltage_source("V2", "u", "gnd", 1234.567);
         b.add_resistor("R", "v", "m", 2.0);
         b.add_inductor("L", "m", "n", 1e-6);
         b.add_capacitor("C", "n", "gnd", 1e-6);
@@ -1405,17 +1407,21 @@ TEST_CASE("NativeCircuitBuilderAdapter::rhs_into: no heap call, rhs()'s bits",
         dsed::NativeCircuitBuilderAdapter<> ad{b.graph(), b.pool(), cache};
         ad.set_mask(SwitchStateMask(b.graph().num_switches()));
         Vector x(ad.n_state());
-        for (Index i = 0; i < x.size(); ++i) x[i] = 0.3 + 0.7 * static_cast<Real>(i);
+        for (Index i = 0; i < x.size(); ++i) x[i] = (i % 2 ? -17.31 : 0.0291) * (1.0 + 0.37 * static_cast<Real>(i));
         Vector out;
-        ad.rhs_into(1.3e-6, x, out);   // sizes out (and the adapter's work vector)
-        const std::size_t before = g_new_count.load();
-        Eigen::internal::set_is_malloc_allowed(false);
-        ad.rhs_into(2.1e-6, x, out);
-        Eigen::internal::set_is_malloc_allowed(true);
-        if (kCountsMeaningful) CHECK(g_new_count.load() - before == 0);
-        const Vector ref = ad.rhs(2.1e-6, x);
-        INFO("sine source " << sine);
-        REQUIRE(out.size() == ref.size());
-        for (Index i = 0; i < ref.size(); ++i) REQUIRE(out[i] == ref[i]);
+        ad.rhs_into(1.3e-6, x, out);   // sizes out
+        // 50 instants: a different association of the three sums shows in the last bit
+        for (int k = 0; k < 50; ++k) {
+            const Real t = 1.3e-6 + 0.173e-6 * k;
+            const std::size_t before = g_new_count.load();
+            Eigen::internal::set_is_malloc_allowed(false);
+            ad.rhs_into(t, x, out);
+            Eigen::internal::set_is_malloc_allowed(true);
+            if (kCountsMeaningful) CHECK(g_new_count.load() - before == 0);
+            const Vector ref = ad.rhs(t, x);
+            INFO("sine source " << sine << ", t " << t);
+            REQUIRE(out.size() == ref.size());
+            for (Index i = 0; i < ref.size(); ++i) REQUIRE(out[i] == ref[i]);
+        }
     }
 }

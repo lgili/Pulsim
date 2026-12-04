@@ -2,7 +2,9 @@
 mode: no F-X-5 no-crossing certificate). Before 2026-12-04 it read only the ends of
 each scan interval there, so a diode signal that dipped through its threshold and
 back inside one interval (positive at both ends) was stepped over: the ideal diode
-stayed ON through a negative current and no event was recorded.
+stayed ON through a negative current and no event was recorded. Until a later pass
+the same day the check's slope held the state's share only, so a dip driven by a
+source was still stepped over.
 """
 from __future__ import annotations
 
@@ -60,6 +62,39 @@ def test_a_dip_inside_one_scan_interval_is_located_in_a_pade_mode(mode):
     # and read i(D) = +0.0898 A at its samples
     assert len(ref) == 2 and len(got) == 2
     # two engine resolutions would be ~1e-15 s; a miss is the whole 127 ns dip
+    assert np.max(np.abs(got - ref)) <= 1e-9
+    assert np.asarray(runs[True].i("D")).min() > -1e-9
+
+
+def _sine_driven(pade):
+    """The same dip driven by a source instead of the state: an ideal diode carrying
+    1 A + 1.001 A sin(2 pi 100 kHz t), below zero for 0.142 us of each 10 us period
+    (first at 7.4289 us, the zero of 1 + 1.001 sin). The diode current's slope is
+    the source's, so a slope from the state alone never points at the dip."""
+    b = p.CircuitBuilder()
+    b.add_sine_current_source("I1", "a", "gnd", 1.0, 1.001, 1e5)
+    b.add_diode("D", "a", "gnd", form="branch", R_on=0.0, g_off=1e-9)
+    b.add_capacitor("CD", "a", "gnd", 10e-9, 0.0)
+    if pade:
+        b.add_voltage_source("V3", "v3", "gnd", 1.0)
+        b.add_resistor("R3", "v3", "m3", 2.0)
+        b.add_inductor("L3", "m3", "n3", 1e-6)
+        b.add_capacitor("C3", "n3", "gnd", 1e-6)
+    return b
+
+
+def test_a_source_driven_dip_is_located_in_a_pade_mode():
+    # 50 us: the tier-1 twin is refused on longer runs (an OFF diode read forward-
+    # biased by 2e-13 V, 88 us into a 400 us run), a separate defect
+    runs = {pade: _quiet(lambda pade=pade: p.simulate(_sine_driven(pade), 50e-6, engine="exact"))
+            for pade in (False, True)}
+    assert {m["tier"] for m in runs[True].exact["masks"]} == {2}
+    assert {m["tier"] for m in runs[False].exact["masks"]} == {1}
+    ref = np.asarray(runs[False].event_times)
+    got = np.asarray(runs[True].event_times)
+    # five periods, a turn-off and a turn-on each; the state-only slope found none
+    assert len(ref) == 10 and len(got) == 10
+    assert ref[0] == pytest.approx((np.pi + np.arcsin(1 / 1.001)) / (2 * np.pi * 1e5), rel=1e-6)
     assert np.max(np.abs(got - ref)) <= 1e-9
     assert np.asarray(runs[True].i("D")).min() > -1e-9
 

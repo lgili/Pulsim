@@ -1927,7 +1927,10 @@ private:
     /// cubic through (g, g') at the ends has an interior minimum past the threshold,
     /// g is read there; a read on the admissible side below both ends splits the
     /// piece and both halves are read the same way (depth 6); a read past the
-    /// threshold brackets a root (not necessarily the first) with the piece's start. g' = c·ẋ, the state's share only.
+    /// threshold brackets a root (not necessarily the first) with the piece's start.
+    /// g' = the state's share c·ẋ plus the sources' share ∂g/∂t, a difference at fixed
+    /// state between 1e-3 and 2e-3 of the way into the piece (neither end is read: a
+    /// source edge on a step end is not straddled; a DC source's share is exactly zero).
     /// shortcut: a heuristic, not a certificate (a dip the cubics never point at
     /// stays missed); upgrade with a bound on g'' if one is ever cheap.
     template <class P>
@@ -1947,20 +1950,23 @@ private:
                 ++n_evals;
                 return p.value(tau, x_tmp_);
             };
-            const auto slope = [&](Real t, const Vector& x) {
+            // te: a point of the piece on the side the source difference is taken toward
+            const auto slope = [&](Real t, const Vector& x, Real te) {
                 if constexpr (requires { system_.rhs_into(t, x, dip_rhs_); }) {
                     system_.rhs_into(t, x, dip_rhs_);   // sized once: no heap call per read
                     dip_x_ = x + dip_rhs_;
                 } else {
                     dip_x_ = x + system_.rhs(t, x);
                 }
-                n_evals += 2;
-                return p.value(t, dip_x_) - p.value(t, x);
+                const Real d = Real{1e-3} * (te - t), t1 = t + d, t2 = t + Real{2} * d, dt = t2 - t1;
+                n_evals += dt != Real{0} ? 4 : 2;
+                const Real src = dt != Real{0} ? (p.value(t2, x) - p.value(t1, x)) / dt : Real{0};
+                return p.value(t, dip_x_) - p.value(t, x) + src;
             };
             struct Piece { Real a, ga, da, b, gb, db; int depth; bool ga_sig; };
             std::array<Piece, 16> st{};
             int sp = 0;
-            st[static_cast<std::size_t>(sp++)] = Piece{ta, ga, slope(ta, xa), tb, gb, slope(tb, xb), 0, true};
+            st[static_cast<std::size_t>(sp++)] = Piece{ta, ga, slope(ta, xa, tb), tb, gb, slope(tb, xb, ta), 0, true};
             while (sp > 0) {
                 const Piece v = st[static_cast<std::size_t>(--sp)];
                 if (!(sr * v.da < Real{0} || sr * v.db > Real{0}) || !(v.b - v.a > t_tol)) continue;
@@ -1994,7 +2000,7 @@ private:
                 }
                 // refine only while the reads descend into the valley
                 if (!(sr * gm < lo) || v.depth >= 6 || sp + 2 > static_cast<int>(st.size())) continue;
-                const Real dm = slope(tm, x_tmp_);
+                const Real dm = slope(tm, x_tmp_, v.b);
                 // the later piece first on the stack: the earlier one is read first
                 st[static_cast<std::size_t>(sp++)] = Piece{tm, gm, dm, v.b, v.gb, v.db, v.depth + 1, gm_sig};
                 st[static_cast<std::size_t>(sp++)] = Piece{v.a, v.ga, v.da, tm, gm, dm, v.depth + 1, v.ga_sig};

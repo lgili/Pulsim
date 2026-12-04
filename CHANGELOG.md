@@ -14,7 +14,9 @@ diode predicate only at the ends of its scan interval (an eighth of the fastest 
 signal that went through its threshold and came back inside one interval, positive at both ends, was
 stepped over: an ideal diode stayed ON through a negative current, with no event and, when the dip fell
 between samples, no `DiodeModeInconsistentError` either. Where a slope at an end points to the
-threshold and the Hermite cubic through the ends' values and slopes dips past the threshold, the
+threshold (the state's share and the sources' share, the latter a difference at fixed state
+between 1e-3 and 2e-3 of the way into the interval) and the Hermite cubic through the ends' values and slopes dips past
+the threshold, the
 locator now reads the predicate at the cubic's minimum (refining up to six times) and locates a crossing
 when a read is past the threshold. It is a heuristic, not a certificate: a dip the cubics do not show
 stays missed. Circuits with no
@@ -24,6 +26,7 @@ default and `mode_selection='lcp'`).
 | Case (`engine='exact'`) | Before | After |
 |---|---|---|
 | Ideal diode, 1 A minus a 1.001 A tank current (dip of 127 ns), a critically damped RLC beside it | no event, i(D) = +0.0898 A at the samples | turn-off 1.52609 µs, turn-on 1.65299 µs (the tier-1 twin's times) |
+| Ideal diode, 1 A + 1.001 A sin(2π·100 kHz·t), the same RLC beside it, 50 µs | no event | 10 events, the tier-1 twin's times (first 7.42885 µs, the zero of 1 + 1.001 sin) |
 | `examples/phase_shift_full_bridge.yaml`, conductance form, 300 pF / 100 pF across the devices, 2 ms | 7793 events, V_out 24.0715548 V | 7894 events, 24.0715542 V (a run at `dt = 2 ns` before the fix: 7888 events, 24.0715542 V) |
 | The same bridge, branch form `R_on = 1e-3` | `DiodeModeInconsistentError` at 1.0024 ms | runs, 24.07155 V |
 | The same bridge, ideal form, `mode_selection='auto'` / `'lcp'` | refused at 167.4 µs | refused at 869.9 µs (a different defect, docs/known-limitations.md) |
