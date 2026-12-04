@@ -6,6 +6,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: a right limit at a node set only inductors feed no longer reads the OFF devices' leak
+
+The fixed engine's right limit at an event (`right_limit_states`, `pulsim.with_event_limits`, a
+recorder's `event_right`, `res.minmax`, the overvoltage warning) held every inductor current at its
+left value. Where two or more inductors / windings are the only path into a set of nodes in the
+row's mode (a phase-shifted bridge's `pri_pos` between L_leak and the transformer primary; its
+secondary in series with L_out through two ON rectifier diodes), that fixes the set's KCL twice,
+and the set's voltage was left to the OFF devices' 1 nS leak: on the floating-secondary bridge,
+`discontinuity_restart=True` with the split, `pri_pos` read −47.4 V at 6.49 µs (10 ns; the exact
+engine's right limit −0.005 V) and −7.0e4 V at 61.59 µs (5 ns, 10 MΩ tie; exact 100.19 V, and it
+warned). Those currents are no longer held: the row's ε step sets the voltages by the derivative of
+the set's KCL (each di/dt its winding's own law, couplings included), and the row stores their
+left currents. Now −0.005 V and 100.19 V there; the untied 10 ns run's `res.minmax("v(pri_pos)")`
+is its stored range (was −48.7 / +356 V), and the tied 5 ns run's 232 right limits with an exact
+row at the same instant are within 2.2 mV of it (74 were more than 0.1 V off). A current forced into
+the leak (a set whose currents do not meet its KCL, or an inductor whose other end only OFF devices
+hold) keeps its pin and its i/g_off right limit (a late turn-off's row whose solve fails
+that way, 125.76 µs on the 10 ns bridge, stays unpublished as before). The row's other currents (a source's) carry the
+unpinned inductors' ε step (4e-4 A in the LLC benchmark's source). Stored samples and states are
+unchanged; of the 399 identity cells, 10 move: t = 0 rows of the forward and active-clamp forward
+converters (now the exact engine's 16.11 V and 18.88 V, were 0 V), of an inductor chain and a locked
+induction motor (by 1.7e-5 V and 4e-7 V), and the LLC benchmark's rows (by 4e-4 at most).
+
 ### Fixed: the fixed engine no longer publishes a late diode turn-off's right limit
 
 With `discontinuity_restart=True` and the split, a diode turn-off closer to a step end than the
@@ -15,8 +38,8 @@ at `pri_pos` on the floating-secondary phase-shifted bridge at 10 ns). The next 
 states, not from that row, so it is no longer stored in `right_limit_index`: the overvoltage warning,
 `res.minmax`, a recorder's min / max, `res.at` and `keep='times'` read the left sample there, and a
 commutation the loss tracker books at that row reads the step's start or a later row instead (as for a row whose
-solve failed). Stored samples and states are unchanged. A gate edge's right limit on the same bridge can still carry a winding
-voltage neither neighbouring sample has (docs/known-limitations.md).
+solve failed). Stored samples and states are unchanged. (A gate edge's right limit on the same bridge read a winding
+voltage neither neighbouring sample has: fixed, see the entry above.)
 
 ### Fixed: `engine='trbdf2'` keeps a floating capacitor island's common-mode voltage on every row
 
