@@ -93,8 +93,8 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   maximum, 24.049 V (0.016 V inside the bound), is one too, at z = −2.91,
   0.12 from −3.036 (an 11.6 ps longer piece), far above round-off.
   Bounding that row needs a piece scheme that is monotone (R(z) ≥ 0) and as
-  accurate as SDIRK on that band; the located time is right (the piece's
-  z follows the gate edge's position on the grid). On a piece much shorter
+  accurate as SDIRK on that band (the piece's z is set by where the diode's
+  zero-current turn-off falls between two grid points). On a piece much shorter
   than the step (the gate edge 1.9e-14 s before a grid point at
   dt = 10 ns) the row's capacitor current is solved through C/(γh) and
   reads one or two ulps of the capacitor voltage times that: 4.4e-5 A of
