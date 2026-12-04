@@ -29,6 +29,24 @@ its D2 / D4 mirror; D1 turn-on near 24.367 ms, `engine='dsed'`: 24.36696876 ms):
 At `dt` = 6.25e-8 the error was −6.825e-9 C (first order in `dt`); now −3.6e-15 C. Runs without a
 `b_extra_fn` and without device losses are bit-identical.
 
+### `error_estimate=True` on `pss`/`trbdf2` with an explicit `rtol` no longer reads 10 to 120 times low
+
+- With `options={"rtol": ...}` at 1e-5 or 1e-6, the shooting's step ceiling (T/100), not `rtol`, sets the
+  error: the CCM buck's `p_out` was 7.0e-5 off the exact orbit at `rtol` 1e-5 and 6.3e-5 at 1e-6, and 3.5e-5
+  at both with a T/200 ceiling. The refined evaluation divided only `rtol` and `atol` by 10, so it landed on
+  nearly the same orbit: `kpi_error` read 10 times low on the CCM buck and up to 120 times low on the
+  `pin_quadrature` buck. With an explicit `rtol` the refinement now also halves the step ceiling (`dt`, T/100
+  when unset), and `kpi_accuracy` names it. Estimate divided by true error on `p_out`, `efficiency`,
+  `ripple_v`, `ripple_i.L`: CCM buck 0.5 at 1e-5 and 0.9 at 1e-6 (was 0.1 and 0.9); `pin_quadrature` buck
+  0.27 to 1.2 at 1e-5 (was 0.008 to 2.2). On the `pin_quadrature` buck at 1e-6 the refined orbit does not
+  converge, and the record says "not estimated" with the reason. On the DCM buck the true error stays at 2e-8
+  to 8e-8 relative whatever the tolerance; the estimate reads 0.17 to 27 times it there, and
+  `kpi_accuracy` says that an error below about 1e-7 relative is not resolved. Without `rtol` the
+  refinement is unchanged (the ceiling does not bind at the route's own 1e-10). No KPI or design id moves.
+- The ripple change below also fixes a boost in DCM (12 V in, 10 µH, 4.7 µF ‖ 200 Ω, D = 0.4, 100 kHz) on
+  `trbdf2`: `ripple_v` on the transient route was 0.78 off the exact orbit (0.917 V against 0.515 V) and
+  is 1.6e-6 off; `ripple_i.L` 0.175 → 4.5e-7; on `pss`/`trbdf2` `ripple_v` 3.5e-4 → 1.3e-8.
+
 ### Steady-state shooting on `trbdf2` accepts an explicit `rtol`; ripple KPIs no longer overshoot at corners
 
 - `periodic_steady_state(..., engine="trbdf2", options={"rtol": ...})` (and `pulsim.design` with

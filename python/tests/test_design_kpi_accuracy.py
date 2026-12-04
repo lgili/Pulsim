@@ -153,6 +153,23 @@ def test_the_trbdf2_pss_route_is_refined_from_its_own_tolerance():
     assert true / 3 <= r.counters["kpi_error"]["ripple_v"] <= 3 * true
 
 
+@pytest.mark.parametrize("design, rtol", [(CCM, 1e-5), (CCM, 1e-6),
+                                          ({}, 1e-5)])
+def test_an_explicit_trbdf2_pss_rtol_is_refined_with_the_step_ceiling(
+        design, rtol):
+    """At an explicit rtol the T/100 step ceiling sets the error (CCM
+    p_out 7.0e-5 at 1e-5 and 6.3e-5 at 1e-6); rtol / 10 alone read it 10x
+    low on the CCM buck and 120x low on the DCM one. Measured estimate /
+    true: CCM 0.5 and 0.9, DCM p_out 0.7."""
+    truth = _ev(quad_buck).evaluate(design)
+    r = _ev(quad_buck, "trbdf2", "pss", True,
+            options={"rtol": rtol}).evaluate(design)
+    assert r.status == "ok", r.reason
+    assert f"dt {T / 200:g}" in r.counters["kpi_accuracy"]
+    true = abs(r.kpis["p_out"] - truth.kpis["p_out"])
+    assert true / 3 <= r.counters["kpi_error"]["p_out"] <= 3 * true, true
+
+
 def test_the_exact_engine_transient_estimate_reads_the_settle_part():
     truth = _ev(dcm_buck).evaluate({})
     r = _ev(dcm_buck, "dsed", "transient", True).evaluate({})

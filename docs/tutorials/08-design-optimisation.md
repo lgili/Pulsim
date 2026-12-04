@@ -141,7 +141,8 @@ refused [1.e+30 1.e+30] [1.e+30]
   28 times the estimate). A peak can be off by far more (130 times on a
   `trbdf2` `i_peak`), and an error the refinement does not reduce is not
   seen. `pss` on `trbdf2` runs at `rtol` 1e-10 unless `options` say
-  otherwise, and is refined from there (see the [known limitations](../known-limitations.md#design-evaluation-pulsimdesign)).
+  otherwise, and is refined from there; with an explicit `rtol` the
+  refinement also halves the step ceiling (see the [known limitations](../known-limitations.md#design-evaluation-pulsimdesign)).
 * `ThermalSpec(r_th={"S": 2.0}, t_amb=40)` closes `T_j`. On the exact
   `pss` route it is solved in the kernel (`mode="kernel"`, the default
   there): the switching tables are re-read at every commutation of the
