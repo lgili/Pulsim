@@ -79,6 +79,15 @@ loops and inductor cut-sets with an impulsive start (a source across a capacitor
 voltage, a current source in series with an inductor at another current) run as before, bit for
 bit.
 
+### Docs: known-limitations sentences re-measured (no code or result moves)
+
+`docs/known-limitations.md` now says what today's build measures: with the restart rule off a
+gate-ramp cut of 5 J is reflected into the free-wheeling diode (4.96 J stays in the inductor), not
+lost; twelve paralleled bridges and the phase-shifted full bridge with capacitances or in ideal form
+run on the exact engine (only ideal form with capacitances is refused, loudly); the periodic
+steady-state slow mode raises at the default `rtol` and is 2.2e-7 V off when loosened; the TR-BDF2
+first-pulse miss warns; the PSFB switching-energy and diode `i_peak` rows give the measured values.
+
 ### Fixed: a floating diode bridge with a `b_extra_fn` or device losses no longer turns on a step late (fixed engine, restart rule + split)
 
 With `discontinuity_restart=True` and `enable_substep_state_correction=True`, a run that passed a
