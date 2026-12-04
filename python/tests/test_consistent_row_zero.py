@@ -555,9 +555,13 @@ def test_row_zero_with_a_saturable_core_is_solved(kind, engine):
 
 def _l_cut(kind):
     b = p.CircuitBuilder()
-    if kind == "isrc":   # 1 A source into L (i0 = 1 A) into 1 ohm: v(m) = v(o) = 1 V
+    if kind in ("isrc", "vcvs"):   # 1 A source into L (i0 = 1 A) into 1 ohm: v(m) = v(o) = 1 V
         b.add_current_source("I", "m", "gnd", 1.0)
         b.add_inductor("L", "m", "o", 1e-6, i0=1.0)
+        if kind == "vcvs":   # a VCVS copies v(m) into a second L (i0 = 0) and 1 ohm: v(m) stays 1 V
+            b.add_vcvs("E", "m", "gnd", "q", "gnd", 1.0)
+            b.add_inductor("L2", "q", "r", 1e-6, i0=0.0)
+            b.add_resistor("R2", "r", "gnd", 1.0)
     else:                # 2 V through 1 uH + 3 uH at 1 A into 1 ohm: v(m) = 2 - 1/4 = 1.75 V
         b.add_voltage_source("V", "v", "gnd", 2.0)
         b.add_inductor("L1", "v", "m", 1e-6, i0=1.0)
@@ -567,7 +571,7 @@ def _l_cut(kind):
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-@pytest.mark.parametrize("kind,vm", (("isrc", 1.0), ("series", 1.75)))
+@pytest.mark.parametrize("kind,vm", (("isrc", 1.0), ("series", 1.75), ("vcvs", 1.0)))
 def test_a_node_only_inductors_reach_takes_the_cuts_derivative(kind, vm, engine):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

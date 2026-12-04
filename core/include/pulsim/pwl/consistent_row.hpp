@@ -284,55 +284,77 @@ namespace pulsim::pwl {
             {
                 // a node reached only through inductors and current sources
                 // (held currents leave it no equation): its voltage is the
-                // cut's d/dt KCL, Σ ±v_k/L_k = 0, the stationarity of the
-                // least Σ v_k²/L_k (the exact engine's start). The directions
-                // that move no inductor voltage keep the least change below.
-                std::vector<std::pair<Index, Index>> lb;   // (branch, kind: 0 plain, 1 other)
+                // d/dt of the equations the held currents enter, Wᵀ·J_L·di/dt
+                // = 0 with Wᵀ·J = 0 on every other unknown and di_k/dt =
+                // v_k/L_k (the cut's d/dt KCL; the exact engine's start). A
+                // saturable or coupled inductor's di/dt is left free (its
+                // column joins J's), so the nodes it decides keep the least
+                // change below, as do the directions the equations leave free.
+                // shortcut: a waveform source's slope at t is taken as 0.
+                std::vector<char> lcol(static_cast<Size>(N), 0);   // 1 plain, 2 other inductor
+                std::vector<std::pair<Index, Index>> plain;          // (branch, current unknown)
                 for (Index b = 0; b < graph.num_branches(); ++b) {
                     if (!pool.is_registered(b)) continue;
-                    if (pool.kind_of(b) == SK::Inductor) lb.emplace_back(b, 0);
-                    else if (pool.kind_of(b) == SK::SaturableInductor) lb.emplace_back(b, 1);
-                }
-                for (const auto& tc : pool.transformer_couplings()) {
-                    for (auto& [b, k] : lb) {
-                        if (b == tc.primary_branch_id || b == tc.secondary_branch_id) k = 1;
+                    const auto k = pool.kind_of(b);
+                    if (k != SK::Inductor && k != SK::SaturableInductor) continue;
+                    const Index bv = pool.branch_var_id_for_inductor(b, graph);
+                    bool coupled = k == SK::SaturableInductor;
+                    for (const auto& tc : pool.transformer_couplings()) {
+                        coupled = coupled || b == tc.primary_branch_id || b == tc.secondary_branch_id;
                     }
+                    lcol[static_cast<Size>(bv)] = coupled ? 2 : 1;
+                    if (!coupled) plain.emplace_back(b, bv);
                 }
-                const Index m = static_cast<Index>(lb.size());
-                DenseMatrix D = DenseMatrix::Zero(m, N);   // v_k / sqrt(L_k)
-                bool other = false;
-                for (Index r = 0; r < m; ++r) {
-                    const auto& br = graph.branch(lb[static_cast<Size>(r)].first);
-                    const Real s = lb[static_cast<Size>(r)].second == 0
-                        ? Real{1} / std::sqrt(pool.inductor_params(lb[static_cast<Size>(r)].first).L)
-                        : Real{1};
-                    if (br.from >= 0) D(r, br.from) = s;
-                    if (br.to >= 0) D(r, br.to) = -s;
+                std::vector<Index> R, C;
+                for (Index i = 0; i < N; ++i) {
+                    if (lcol[static_cast<Size>(i)] == 0) R.push_back(i);
+                    if (lcol[static_cast<Size>(i)] != 1) C.push_back(i);
                 }
-                DenseMatrix A = D * K;
-                for (Index r = 0; r < m; ++r) {
-                    if (A.row(r).lpNorm<Eigen::Infinity>() >
-                        Real{1e-9} * D.row(r).lpNorm<Eigen::Infinity>() * K.lpNorm<Eigen::Infinity>()) {
-                        if (lb[static_cast<Size>(r)].second != 0) other = true;
-                    } else {
-                        A.row(r).setZero();   // round-off: this voltage does not move
+                const Index m = static_cast<Index>(plain.size());
+                if (m > 0 && !R.empty()) {
+                    DenseMatrix Jrc(static_cast<Index>(R.size()), static_cast<Index>(C.size()));
+                    for (Index i = 0; i < Jrc.rows(); ++i) {
+                        for (Index j = 0; j < Jrc.cols(); ++j) {
+                            Jrc(i, j) = Js2(R[static_cast<Size>(i)], C[static_cast<Size>(j)]);
+                        }
                     }
-                }
-                // shortcut: a saturable or coupled inductor whose voltage the
-                // kernel moves keeps the least change (its dλ/dt law is not
-                // weighed here); weigh it by its incremental inductance if needed.
-                if (!other && A.lpNorm<Eigen::Infinity>() > Real{0}) {
-                    Vector z0n = Vector::Zero(N);
-                    z0n.head(n) = x0;
-                    const Eigen::CompleteOrthogonalDecomposition<DenseMatrix> cod(A);
-                    const Vector y1 = cod.solve(-(D * (z0n + d)));
-                    d += K * y1;
-                    // what is left free: the kernel directions that move no inductor voltage
-                    const Eigen::FullPivLU<DenseMatrix> la(A);
-                    if (la.rank() == K.cols()) {
-                        K.resize(N, 0);
-                    } else {
-                        K = K * la.kernel();
+                    const Eigen::FullPivLU<DenseMatrix> lw(Jrc.transpose());
+                    if (lw.rank() < Jrc.rows()) {
+                        DenseMatrix W = lw.kernel();   // left kernel, equilibrated rows
+                        for (Index i = 0; i < W.rows(); ++i) W.row(i) *= dr[R[static_cast<Size>(i)]];
+                        DenseMatrix G = DenseMatrix::Zero(W.cols(), N);   // Wᵀ·J_L·L⁻¹·E
+                        for (Index k = 0; k < m; ++k) {
+                            const auto [b, bv] = plain[static_cast<Size>(k)];
+                            Vector wj(W.cols());
+                            for (Index q = 0; q < W.cols(); ++q) {
+                                Real s = Real{0};
+                                for (Index i = 0; i < W.rows(); ++i) s += W(i, q) * J(R[static_cast<Size>(i)], bv);
+                                wj[q] = s / pool.inductor_params(b).L;
+                            }
+                            const auto& br = graph.branch(b);
+                            if (br.from >= 0) G.col(br.from) += wj;
+                            if (br.to >= 0) G.col(br.to) -= wj;
+                        }
+                        Vector kn(K.cols());
+                        for (Index j = 0; j < K.cols(); ++j) kn[j] = Real{1} / K.col(j).lpNorm<Eigen::Infinity>();
+                        const DenseMatrix Kn = K * kn.asDiagonal();
+                        const DenseMatrix M = G * Kn;
+                        if (M.lpNorm<Eigen::Infinity>() > Real{1e-9} * G.lpNorm<Eigen::Infinity>()) {
+                            Vector z0n = Vector::Zero(N);
+                            z0n.head(n) = x0;
+                            Eigen::CompleteOrthogonalDecomposition<DenseMatrix> cod(M);
+                            cod.setThreshold(Real{1e-9});
+                            const Vector y1 = cod.solve(-(G * (z0n + d)));
+                            if (!y1.allFinite()) return x0;
+                            d += Kn * y1;
+                            Eigen::FullPivLU<DenseMatrix> la(M);   // what the equations leave free
+                            la.setThreshold(Real{1e-9});
+                            if (la.rank() == Kn.cols()) {
+                                K.resize(N, 0);
+                            } else {
+                                K = Kn * la.kernel();
+                            }
+                        }
                     }
                 }
             }
