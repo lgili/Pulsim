@@ -1995,8 +1995,11 @@ inline SimulationResult run_transient(
         // a current injected into a node row (b_extra_fn; a loss port's heat into a thermal
         // node) is not in the resistors' sum: the shift would remove the common mode it
         // sets (review: 10 uA into p read 50 V for 55 V on every cut step)
-        if (!split || b_extra_fn || !pool.device_losses().empty()) return false;
-        return cm.setup(graph, pool, history, diodes);
+        if (!split) return false;
+        // such a run, and an island the rule refuses, keeps the lost common mode: noted
+        return cm.setup(graph, pool, history, diodes,
+                        b_extra_fn ? "a b_extra_fn" : !pool.device_losses().empty() ? "device losses" : nullptr,
+                        &result.floating_island_notes);
     }();
     // the islands' summed KCL at x, then their shifts (see step/island_cm.hpp)
     auto island_cm = [&]() PULSIM_STEP_DRIVER { cm.apply(x, pool); };

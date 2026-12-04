@@ -4123,6 +4123,11 @@ void init_module(py::module_& m) {
         .def_readonly("dt_retries", &SimulationResult::dt_retries,
                        "Steps that had to be re-taken at a reduced "
                        "dt. Empty on a run that never needed one.")
+        .def_readonly("floating_island_notes", &SimulationResult::floating_island_notes,
+                       "One line per floating capacitor island held to "
+                       "ground only by resistors whose common-mode "
+                       "voltage the engine found and did not correct "
+                       "(simulate() warns once per run).")
         .def_readonly("n_restart_steps", &SimulationResult::n_restart_steps,
                        "Steps taken as SDIRK(2,2) restart steps "
                        "(discontinuity_restart). 0 with the rule off.")

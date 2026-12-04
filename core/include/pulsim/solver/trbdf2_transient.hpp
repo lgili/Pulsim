@@ -672,9 +672,11 @@ inline SimulationResult run_transient_trbdf2(
     // (step/island_cm.hpp), on every stored row. A current injected into a node row
     // (b_extra_fn, a loss port's heat) is not in the resistors' sum: no correction.
     step::IslandCommonMode cm;
+    std::vector<std::string> cm_notes;   // islands found and not corrected (result.floating_island_notes)
     const bool cm_on = [&]() PULSIM_STEP_DRIVER -> bool {
-        if (b_extra_fn || !pool.device_losses().empty()) return false;
-        return cm.setup(graph, pool, history, diodes);
+        return cm.setup(graph, pool, history, diodes,
+                        b_extra_fn ? "a b_extra_fn" : !pool.device_losses().empty() ? "device losses" : nullptr,
+                        &cm_notes);
     }();
     auto island_cm = [&](Vector& xs) PULSIM_STEP_DRIVER { cm.apply(xs, pool); };
     // a row stored from a vector that is also a Newton warm start or a crossing signal:
@@ -1782,6 +1784,7 @@ inline SimulationResult run_transient_trbdf2(
     }
 
     SimulationResult result;
+    result.floating_island_notes = std::move(cm_notes);
     result.times.reserve(4096);
     result.begin_switch_state_record(
         static_cast<Size>(graph.num_switches()), 4096);

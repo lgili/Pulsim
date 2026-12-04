@@ -1865,6 +1865,35 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   step. Not inside the Newton or LTE loop. Islands the rule refuses keep the uncorrected rows
   (known limitations). Tests: `test_trbdf2_keeps_a_floating_islands_common_mode_on_every_row`,
   `test_trbdf2_does_not_shift_an_island_the_rule_refuses`.
+- **The refused islands: noted, not corrected (2026-12-04, fix/core-floating-island-refused-classes).**
+  The run now says so: `setup` notes, once per run, every component held to ground by resistors
+  with a floating capacitor that it does not correct (its nodes and why: an inductor to ground,
+  one between two capacitor islands, a resistor leaving from an inductor's untied node, a current
+  source or other unmodelled two-terminal device on it, a device elsewhere that reads a third node,
+  a `b_extra_fn`, device losses), in `res.floating_island_notes`; `simulate()` warns per note.
+  Islands a switch or diode touches are not noted (the floating-bridge path's). Setup only: a run
+  without a floating capacitor returns before any of it. On pwl the note needs the split (the only
+  runs the correction serves).
+  Why the classes stay uncorrected. Each lost direction is a uniform shift per island (α_I) and
+  per node an inductor holds without a tie (β_m); a resistor's current changes by g·Δ, an
+  inductor's by its companion conductance G_L·Δ, where G_L is the stage's (trapezoidal h/(2L),
+  backward Euler / TR-BDF2 stages γh/(2L) and the BDF2 coefficient over h), so the exact
+  common-mode equations of a solved row are, with R the resistors' Laplacian and r the summed
+  KCL residuals at the row:
+  `two` (I1, I2 joined by Lx): (R + G_Lx·[[1, −1], [−1, 1]])·[α1; α2] = r, and i_Lx += G_Lx(α1 − α2);
+  `beside` (I tied by Rp to m, Lm from m to ground): [[g_p + g_n, −g_p], [−g_p, g_p + g_m + G_Lm]]·[α; β_m] = r,
+  i_Lm += G_Lm·β_m; `q_to_gnd` (q held by Li to I, Rq to n, Rg to ground): [[g_p + g_n + g_q, −g_q],
+  [−g_q, g_q + g_g + G_Li]]·[α; β_q] = r, i_Li += G_Li(α − β_q). Only the sum over islands joined by
+  inductors is free of G_L (it is the eligible case's equation); every other row of the system
+  carries the inductor's stage conductance, which depends on h and on the stage (not once per
+  topology), and the corrected inductor current is a state: the history committed from the
+  unshifted row must be committed again from the corrected one. On trbdf2 the γ-stage row x_g
+  carries its own lost shift into i_L(γh), which the BDF2 stage reads: correcting x_1 alone
+  leaves b·G_Lγ·β_g in i_L (measured i_Lm 4.3e-7 A off, enough for volts on 1 MΩ); exact needs
+  the correction between the stages, before the LTE reads x_g. Treating the inductor currents as
+  known states of the step instead (R alone, formed once) leaves α off by G_L/(g + G_L) of the lost
+  shift (G_L = 2e-6 S for 1 mH at 4 ns, g = 1e-6 S): not exact. Not built: the stop condition
+  (inside the step) and well over the ~200-line cap with the history recommit.
 
 ## A lone turn-on on a floating island (2026-12-02, fix/core-island-lone-flipper)
 
