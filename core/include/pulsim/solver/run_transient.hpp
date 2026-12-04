@@ -6063,14 +6063,6 @@ inline SimulationResult run_transient(
                     kink_r = d2 / d1;
                 }
             }
-            // the step after the piece judges what the piece leaves of the mode (kink_c): all
-            // of it when the piece was too short, or backward Euler's own lag when it was
-            // re-taken (R_b(−5.3) = 0.083: 1.76 V left, overshot to +0.29 V by the next step)
-            if (ip_kink) [[unlikely]] {   // (a re-run of the piece, e.g. a discarded cut's, rewrites it)
-                kink_next_t = t_from + h;
-                kink_bits = rl_loc.bits;
-                kink_pre = rl_loc.pre;
-            }
             if (kink_be) diodes.snapshot_on_bits_into(rs_bits2);   // (stage 2 kept stage 1's bits)
             if (on_to_off || kink_be) {
                 // Stage 2 changed the mode. Re-take it as backward
@@ -6169,6 +6161,16 @@ inline SimulationResult run_transient(
                 }
             } else if (sx.on) [[unlikely]] {
                 sx.stage(1, step::psi_sdirk_stage2(dt_eq, c), t_from + h, dt_eq);
+            }
+            // the step after the piece judges what the piece leaves of the mode (kink_c): all
+            // of it when the piece was too short, or backward Euler's own lag when it was
+            // re-taken (R_b(−5.3) = 0.083: 1.76 V left, overshot to +0.29 V by the next step).
+            // Not after a refused re-take: the one-mode fit failed on that signal (two modes,
+            // a ring), and its re-take there was refused 61 of 61 times (forward, half-bridge)
+            if (ip_kink) [[unlikely]] {   // (a re-run of the piece, e.g. a discarded cut's, rewrites it)
+                kink_next_t = kink_be && !kept_be_2 ? std::numeric_limits<Real>::quiet_NaN() : t_from + h;
+                kink_bits = rl_loc.bits;
+                kink_pre = rl_loc.pre;
             }
             // F-Z-11 (the split): every other flip of the (sub)step is located
             // too: stage 1's (above), or a stage-2 change that is not the
