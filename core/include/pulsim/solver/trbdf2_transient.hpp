@@ -672,11 +672,10 @@ inline SimulationResult run_transient_trbdf2(
     // (step/island_cm.hpp), on every stored row. A current injected into a node row
     // (b_extra_fn, a loss port's heat) is not in the resistors' sum: no correction.
     step::IslandCommonMode cm;
-    std::vector<std::string> cm_notes;   // islands found and not corrected (result.floating_island_notes)
     const bool cm_on = [&]() PULSIM_STEP_DRIVER -> bool {
         return cm.setup(graph, pool, history, diodes,
                         b_extra_fn ? "a b_extra_fn" : !pool.device_losses().empty() ? "device losses" : nullptr,
-                        &cm_notes);
+                        &cm.notes);
     }();
     auto island_cm = [&](Vector& xs) PULSIM_STEP_DRIVER { cm.apply(xs, pool); };
     // a row stored from a vector that is also a Newton warm start or a crossing signal:
@@ -686,6 +685,10 @@ inline SimulationResult run_transient_trbdf2(
         x_cm = xs;
         cm.apply(x_cm, pool);
         return x_cm;
+    };
+    // an event's right side for the hooks (a stored row): out of line, the edge path is hot
+    auto ev_row = [&](const Vector& xs) PULSIM_STEP_DRIVER -> const Vector& {
+        return cm_on ? cm_row(xs) : xs;
     };
     // Bits the solver owns outright; a gated device's bit is its gate,
     // driven by switch_fn (add-pwl-igbt-and-thyristor).
@@ -1784,7 +1787,7 @@ inline SimulationResult run_transient_trbdf2(
     }
 
     SimulationResult result;
-    result.floating_island_notes = std::move(cm_notes);
+    result.floating_island_notes = std::move(cm.notes);   // islands found and not corrected
     result.times.reserve(4096);
     result.begin_switch_state_record(
         static_cast<Size>(graph.num_switches()), 4096);
@@ -2378,7 +2381,7 @@ inline SimulationResult run_transient_trbdf2(
         }
         // probes R2 (slice 3c): the edge's two sides after the settle.
         if (hooks != nullptr && hooks->has_event() && !(m_probe == x_mask)) {
-            hooks->event(t, x, x_mask, cm_on ? cm_row(x_trial) : x_trial, m_probe);   // a row
+            hooks->event(t, x, x_mask, ev_row(x_trial), m_probe);
         }
         // also under the same mask (a source corner): the readings jump
         if (lt) lt->event(t, x, x_mask, x_trial, m_probe);
@@ -5206,7 +5209,7 @@ inline SimulationResult run_transient_trbdf2(
                         // probes R2: the landing (under the step's mask)
                         // and the cascade's settled probe.
                         if (hooks != nullptr && hooks->has_event()) {
-                            hooks->event(t, x, mask_step, cm_on ? cm_row(x_trial) : x_trial, gates_decided);
+                            hooks->event(t, x, mask_step, ev_row(x_trial), gates_decided);
                         }
                         if (lt) lt->event(t, x, mask_step, x_trial, gates_decided);
                     }

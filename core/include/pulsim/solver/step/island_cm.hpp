@@ -37,6 +37,7 @@ struct IslandCommonMode {
     std::vector<Real> rg;                     // and conductances at setup
     DenseMatrix inv;                          // their Laplacian's inverse, once (no per-solve allocation)
     Vector sum, alpha;                        // the islands' summed KCL, their shifts
+    std::vector<std::string> notes;           // a caller's buffer for setup's notes (no extra local)
 
     // Once per run: true when some island is eligible (sn, the inverse and the buffers set).
     // run_refusal: why the run takes no correction at all (a b_extra_fn, device losses), or null.
