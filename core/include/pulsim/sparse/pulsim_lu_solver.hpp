@@ -363,6 +363,16 @@ public:
                 }
                 return false;
             }
+            // Diagonal preference (set_diagonal_pivot_threshold): a node row
+            // of 0.1 S keeps its own column against an inductor branch row's
+            // unit entry; taking the branch row there adds g·2L/h to the node
+            // row's current entry and buries its KCL (1e-8 relative at a
+            // probe-sized h, 2026-12-04).
+            if (this->diag_pivot_tol_ > Real{0} && ipiv != orig_col
+                && pinv[static_cast<std::size_t>(orig_col)] < 0) {
+                const Real d = std::abs(x[static_cast<std::size_t>(orig_col)]);
+                if (d >= PIVOT_TOL && d >= this->diag_pivot_tol_ * max_abs) ipiv = orig_col;
+            }
             const Scalar pivot     = x[static_cast<std::size_t>(ipiv)];
             const Scalar inv_pivot = Scalar{1} / pivot;
 

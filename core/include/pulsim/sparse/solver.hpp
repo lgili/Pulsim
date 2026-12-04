@@ -116,6 +116,19 @@ public:
     /// Diagnostic: has factorize been called and succeeded?
     [[nodiscard]] virtual bool is_factorized() const noexcept = 0;
 
+    /// Threshold partial pivoting with a diagonal preference for the NEXT
+    /// `factorize`: column k takes its own row k as pivot when |a_kk| is at
+    /// least `tol` times the column's largest candidate. 0 (the default):
+    /// plain partial pivoting, every factor's bits unchanged. Backends
+    /// without it (Eigen's SparseLU) ignore the value.
+    void set_diagonal_pivot_threshold(Real tol) noexcept { diag_pivot_tol_ = tol; }
+    [[nodiscard]] Real diagonal_pivot_threshold() const noexcept { return diag_pivot_tol_; }
+
+protected:
+    Real diag_pivot_tol_ = Real{0};
+
+public:
+
     // -------------------------------------------------------------------------
     // Rank-1 / partial-refactor extension (Layer 4 V8 —
     // openspec/changes/archive/2026-05-24-add-pwl-rank1-update). Subclasses that support an

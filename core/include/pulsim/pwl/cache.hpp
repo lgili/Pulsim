@@ -1875,10 +1875,15 @@ public:
     ///
     /// When `dt == this->dt()`, delegates to the primary
     /// `solve(mask, b_extra, x)` (same fast path, bit-identical).
+    ///
+    /// `diag_pivot_tol` > 0 factors with a diagonal pivot preference
+    /// (DirectSolver::set_diagonal_pivot_threshold); a resident factor taken
+    /// with another threshold is refactored. 0: plain partial pivoting.
     void solve_at(const topology::SwitchStateMask& mask,
                    Real dt,
                    const Vector& b_extra,
-                   Vector& x) const {
+                   Vector& x,
+                   Real diag_pivot_tol = Real{0}) const {
         if (dt == dt_) {
             solve(mask, b_extra, x);
             return;
@@ -1917,6 +1922,7 @@ public:
             }
             e.solver = sparse::make_default_solver(
                 pool_.state_size(graph_), sparse::Backend::Auto);
+            e.solver->set_diagonal_pivot_threshold(diag_pivot_tol);
             const sparse::Matrix& J = e.J;
             if (!analyze_shared_(*e.solver, J, dt > Real{0})) {
                 throw SingularError(std::format(
@@ -1956,10 +1962,12 @@ public:
             }
             it = event_entries_.emplace(mask, std::move(e)).first;
             event_builds_.fetch_add(1, std::memory_order_relaxed);
-        } else if (it->second.current_dt != dt) {
+        } else if (it->second.current_dt != dt
+                   || it->second.solver->diagonal_pivot_threshold() != diag_pivot_tol) {
             // Known mask, new dt: numeric refactor on the SAME
             // symbolic analysis (pattern is dt-invariant).
             EventEntry& e = it->second;
+            e.solver->set_diagonal_pivot_threshold(diag_pivot_tol);
             if (dt > Real{0}) {
                 // In place on the entry's own J: no allocation.
                 SegmentAssembler::combine_scattered(e.gs, e.cs, dt, e.J);

@@ -981,7 +981,12 @@ inline SimulationResult run_transient_trbdf2(
             [&] { cache.solve_at(m, dt_use, b_ex, out_x); },   // solve-point
             [&]() PULSIM_STEP_DRIVER -> bool {   // out of line: the default path keeps its layout
         if (!nl_effective) {   // a probe-sized linear solve
-            cache.solve_at(m, dt_use, b_ex, out_x);   // solve-point
+            // trapezoidal: factored with a diagonal pivot preference (1e-3,
+            // KLU's default threshold), so a node row keeps its own column
+            // against an inductor branch row's unit entry; the refinement
+            // below stays as the net
+            cache.solve_at(m, dt_use, b_ex, out_x,   // solve-point
+                           trap ? Real{1e-3} : Real{0});
             refine_probe(m, dt_use, b_ex, out_x,
                          trap ? step::kRefineOmegaFloor : refine_floor);
             return true;
