@@ -5515,6 +5515,44 @@ def _trbdf2_blockers(builder, *, dt, step_observer, closed_loops,
     return why
 
 
+def _check_weak_group(res, builder):
+    """fix-weakly-tied-floating-group: a node group joined by g_int and tied
+    to the rest only by g_b (the sum of its ties) has its common potential
+    formed as a difference of g_int-sized terms, so every engine returns it
+    off by about eps * g_int / g_b of the tie voltages (measured 0.03 to 1.1
+    times that on dsed, pwl and trbdf2). At eps * ratio >= 1 the potential
+    is below round-off: the run is refused (pwl returned 1e104 V there).
+    Above the default relative tolerance it is warned."""
+    _k = _pulsim_module
+    try:
+        w = _k._find_weak_group(builder.graph, builder.pool, res)
+    except (AttributeError, TypeError):  # pragma: no cover — test doubles w/o pool
+        return
+    if w is None:
+        return
+    import sys as _sys
+    err = _sys.float_info.epsilon * w["ratio"]
+    eng = getattr(res, "engine_used", None) or "simulate()"
+    fix = ("Raise g_off or lower g_on (the ties' and the group's conductances), or tie "
+           "the group to ground through a resistor")
+    if err >= 1.0:
+        e = _k.SingularError(
+            f"simulate(engine='{eng}'): {w['text']}, so its potential is fixed only by "
+            f"conductances below the round-off of its own (eps * ratio = {err:.2g} >= 1); "
+            f"no solve can resolve it and the run's values there are not a result. {fix}.")
+        e.partial, e.t_failed = res, None   # ConvergenceError's fields (errors.py)
+        raise e
+    exact = eng == "dsed"
+    tol = _ro.DEFAULTS["rtol_exact" if exact else "rtol_variable"]
+    if err > tol:
+        _planning.emit("weak_group",
+            f"simulate(engine='{eng}'): {w['text']}: its potential is solved to about "
+            f"eps * ratio = {err:.2g} of the tie voltages, worse than {tol:g}, the default "
+            f"relative tolerance of the {'exact' if exact else 'variable-step'} engine. "
+            f"{fix}, if that group's voltage matters.",
+            stacklevel=5)
+
+
 def _auto_check_voltage_sanity(res, builder, factor):
     """Run the implausible-voltage detector on any result: the ONE check,
     called from `_finalize` for pwl, trbdf2 and the exact engine
@@ -5529,6 +5567,7 @@ def _auto_check_voltage_sanity(res, builder, factor):
     case it exists for (2.9 MV on a 48 V circuit, isfinite
     throughout) MORE likely, not less.
     """
+    _check_weak_group(res, builder)
     try:
         _k = _pulsim_module
         f = (_ro.DEFAULTS["voltage_sanity_factor"] if factor is None

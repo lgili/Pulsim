@@ -38,6 +38,7 @@
 #include <cstdio>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include <Eigen/Dense>
@@ -135,6 +136,69 @@ template <class Mask>
     }
     std::erase_if(out, [](const Island& isl) { return isl.g.empty(); });
     return out;
+}
+
+/// The island of `mask` whose potential is held most weakly against its own
+/// internal conductances: ratio = g_int / g_b, g_int the largest conductance
+/// inside it (an ON switch / diode, a resistor above `weak_g`; branch-form
+/// elements carry none), g_b the sum of its ties. Every solve forms the
+/// island's common mode as the difference of g_int-sized entries, so it is
+/// off by about eps·ratio relative (fix-weakly-tied-floating-group). ratio
+/// 0: no island, or a circuit find_islands does not classify.
+struct WeakGroup {
+    Real g_int = Real{0}, g_b = Real{0}, ratio = Real{0};
+    std::vector<Index> nodes;
+};
+
+/// One island's measure (find_islands' `weak_g`; `isl` from it on `mask`).
+template <class Mask>
+[[nodiscard]] WeakGroup weak_group_of(const topology::Graph& graph, const pwl::DevicePool& pool,
+                                      const Mask& mask, const Island& isl, Real weak_g) {
+    using K = pwl::DevicePool::StoredKind;
+    Real gb = Real{0}, gi = Real{0};
+    for (const auto& [j, g] : isl.g)
+        if (isl.in[static_cast<std::size_t>(j)]) gb += g;
+    std::size_t sw = 0;
+    for (Index b = 0; b < graph.num_branches(); ++b) {
+        const auto& br = graph.branch(b);
+        const bool is_sw = br.kind == topology::BranchKind::Switch;
+        const bool on = is_sw && mask.get(sw++);
+        if (br.from < 0 || br.to < 0 || !isl.in[static_cast<std::size_t>(br.from)]
+            || !isl.in[static_cast<std::size_t>(br.to)] || pool.is_branch_form(b))
+            continue;
+        const K kind = pool.kind_of(b);
+        if (on) gi = std::max(gi, kind == K::Diode ? pool.diode_params(b).g_on : pool.switch_g_on(b));
+        else if (!is_sw && kind == K::Resistor && std::abs(pool.resistor_params(b).G) > weak_g)
+            gi = std::max(gi, std::abs(pool.resistor_params(b).G));
+    }
+    return {gi, gb, gb > Real{0} ? gi / gb : Real{0}, isl.nodes};
+}
+
+template <class Mask>
+[[nodiscard]] WeakGroup weakest_group(const topology::Graph& graph, const pwl::DevicePool& pool,
+                                      const Mask& mask, Real weak_g) {
+    WeakGroup w;
+    for (const auto& isl : find_islands(graph, pool, mask, weak_g)) {
+        auto m = weak_group_of(graph, pool, mask, isl, weak_g);
+        if (m.ratio > w.ratio) w = std::move(m);
+    }
+    return w;
+}
+
+/// "the node group {x, y, z} is joined inside by up to 1e+06 S but tied to the
+/// rest of the circuit by 2e-09 S in all (ratio 5e+14)": the refusals' and the
+/// warning's common sentence.
+[[nodiscard]] inline std::string describe_weak_group(const topology::Graph& graph,
+                                                     const WeakGroup& w) {
+    std::string names;
+    for (const Index v : w.nodes) {
+        const auto& nm = graph.node(v).name;
+        names += (names.empty() ? "" : ", ") + (nm.empty() ? "n" + std::to_string(v) : std::string(nm));
+    }
+    char buf[200];
+    std::snprintf(buf, sizeof buf, "} is joined inside by up to %.3g S but tied to the rest of the "
+                  "circuit by %.3g S in all (ratio %.3g)", w.g_int, w.g_b, w.ratio);
+    return "the node group {" + names + buf;
 }
 
 /// g·s: the island's KCL sum of a solution s.
