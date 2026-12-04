@@ -9,12 +9,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed: the exact engine no longer refuses a right run over its own event's time resolution
 
 The locator returns a diode crossing's time on the far side of the crossing, within
-`max(4 ulp(t), 1e-12 of the step)`, so the event's left limit reads the diode's signal slightly
+`max(4·eps·t, 1e-12 of the step)`, so the event's left limit reads the diode's signal slightly
 past its threshold: |g'| times that resolution. The end-of-run diode-law check compared that row
 with a band of the propagator's rounding only, and refused the run with
 `DiodeModeInconsistentError` when the crossing was steep against a large internal scale. The
 law check now allows each located event's left limit the root's own read past the threshold (the
-locator's last value there), the allowance it already gave a root at a band exit. Trajectories are
+locator's last value there, when that read lies inside the scan interval: a root on the interval's
+end, such as a source corner, gets none), on top of the allowance it already gave a root at a band
+exit. Trajectories are
 unchanged (bit-identical with the check off); a row further past it is still refused.
 
 | Case (`engine='exact'`) | Before | After |

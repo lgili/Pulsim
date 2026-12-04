@@ -1814,15 +1814,18 @@ private:
                 // logged like a band exit for the law check's event row
                 // (`off`: the drift branch's shift of g to its band exit, -s·B; the
                 // row then reads up to B plus that overshoot past the threshold)
+                // Only a read inside the interval counts (tl != b): the scan's own end may sit
+                // on a source corner, where g jumps (its value there is no overshoot).
                 const auto bracketed = [&](Real a, Real b, Real g_a, Real g_b, Real off) {
-                    Real tl = b, gl = g_b;
+                    Real tl = b, gl = Real{0};
                     const Real r = locate_root_bracket([&](Real tau) {
                         const Real g = g_at(tau) + off;
                         if (g != Real{0} && (g > Real{0}) == (g_b > Real{0})) { tl = tau; gl = g; }
                         return g;
                     }, a, b, g_a, g_b, t_tol, output_rtol_ == Real{0});
-                    if (dio && drift_exit_.size() > ip && (r == tl || off != Real{0})) {
-                        drift_exit_[ip] = {r, std::abs(off) + (r == tl ? std::abs(gl) : Real{0})};
+                    const bool inside = r == tl && tl != b;
+                    if (dio && drift_exit_.size() > ip && (inside || off != Real{0})) {
+                        drift_exit_[ip] = {r, std::abs(off) + (inside ? std::abs(gl) : Real{0})};
                         drift_seen_ = true;
                     }
                     return r;
@@ -2985,7 +2988,9 @@ public:
         // diode the event switches the same way (same law unit, same pre- and post-
         // event bits: D4, in series with D1, reads the same current). The noted
         // allowance is B_loc (0 for a sign change) plus the root's own last read
-        // past it, |g'|·t_tol at most (4.6e-13 A against B = 1.86e-11 A on the bridge
+        // past it when that read is inside the scan interval, next to the crossing
+        // (a root at the interval's end, e.g. a source corner, adds nothing), about
+        // |g'|·t_tol (4.6e-13 A against B = 1.86e-11 A on the bridge
         // of DECISIONS F17; 3e-13 V against a band of 3.6e-14 V for a sine current
         // into 10 nF on 1 us steps); the stored read of that instant differs from the
         // located one by at most the two reads' bounds. Any other row or diode keeps

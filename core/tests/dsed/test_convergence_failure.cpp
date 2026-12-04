@@ -347,7 +347,7 @@ TEST_CASE("The band-exit allowance covers its event row only", "[v2][dsed][diode
 // resolution: t_tol = 1e-12 of a 1 us step, 1e-18 s, times dv/dt = 3 mA / 10 nF
 // = 3e5 V/s: +3e-13 V on the OFF side, ~6x the law check's band there (the
 // propagator's error x the 159 V forced amplitude: 3.6e-14 V). The law check
-// allows that row the root's own read (as a band exit); a state further past it
+// allows that row the root's own read (as a band exit); a state 1e-11 V past it
 // is still refused (the control).
 TEST_CASE("A located crossing's overshoot is its event row's allowance, no more",
           "[v2][dsed][diode_law]") {
@@ -378,10 +378,11 @@ TEST_CASE("A located crossing's overshoot is its event row's allowance, no more"
     }
     REQUIRE(j_on < res.pre_event_index.size());
     REQUIRE_NOTHROW(sim.check_diode_law(res));
-    // the same row 1 uV forward: far past the root's read, refused
+    // the same row 1e-11 V forward: ~15x the root's read (3e-13 V) and past twice it plus
+    // the band, refused (the allowance is the overshoot, not a blanket)
     REQUIRE(ad.n_state() == 1);
     auto r = res;   // a second left limit at that event row (same instant, same masks)
     r.pre_event_index.push_back(res.pre_event_index[j_on]);
-    r.pre_event_states.push_back(Vector(res.pre_event_states[j_on]) + Vector::Constant(1, 1e-6));
+    r.pre_event_states.push_back(Vector(res.pre_event_states[j_on]) + Vector::Constant(1, 1e-11));
     REQUIRE_THROWS_AS(sim.check_diode_law(r), DiodeLawViolation);
 }
