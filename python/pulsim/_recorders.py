@@ -588,8 +588,13 @@ def _reading(res, atom: str) -> np.ndarray:
     raise ValueError(f"reading {atom!r} is not supported")
 
 
-def record_result(res, recs: "list[Recorder]", stream: bool = True) -> dict:
-    """Run the kernel recorders over a finished result."""
+def record_result(res, recs: "list[Recorder]", stream: bool = True,
+                  flips: bool = False) -> dict:
+    """Run the kernel recorders over a finished result. ``flips``: a
+    ``pwl`` step that flips a mask without the restart rule is integrated
+    as its midpoint jump (:func:`_flip_pass`; ``res.avg`` / ``res.rms`` /
+    ``res.integral``). Off for the stored-array recorder pass, which
+    matches the in-loop feed (it integrates the line there)."""
     from . import _pulsim
     from ._result_views import with_inner_events, with_right_limits
 
@@ -626,26 +631,61 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True) -> dict:
         cols = [_reading(res, a) for a in atoms]
         left = np.column_stack(cols) if cols else np.zeros((t.size, 0))
         right = np.zeros((0, len(atoms)))
-    q = _quadrature_pass(res, atoms, t) if any(
-        r.windows or r.period for r in recs) else None
+    q = None
+    if any(r.windows or r.period for r in recs):
+        q = _quadrature_pass(res, atoms, t)
+        if q is not None:
+            q = (t, *q)
+        elif flips and not idx.size:
+            q = _flip_pass(res, t, left)
     out = {}
     for r in recs:
-        args = (list(r.probes), r.keep, int(r.every),
+        head = (list(r.probes), r.keep, int(r.every),
                 [(float(a), float(b)) for a, b in r.windows],
-                float(r.period or 0.0), float(r.offset), atoms, t)
+                float(r.period or 0.0), float(r.offset), atoms)
+        args = (*head, t)
         times = [float(x) for x in np.asarray(r.times, dtype=float).reshape(-1)]
         d = _pulsim._record_pass(
             *args, np.ascontiguousarray(left), [int(k) for k in idx],
             np.ascontiguousarray(right), times, _ring_of(r) if stream else None)
         if q is not None:
             # integral-type fields from the restart rule's quadrature starts
-            # (the in-loop Integrals feed); samples stay the states'
-            dq = _pulsim._record_pass(*args, *q, times, None)
+            # (the in-loop Integrals feed) or the flip steps' midpoint jumps;
+            # samples stay the states'
+            dq = _pulsim._record_pass(*head, *q, times, None)
             for kind in ("windows", "periods"):
                 for f in ("integral", "avg", "rms"):
                     d[kind][f] = dq[kind][f]
         out[r.name] = _checked(r, d, t[0], t[-1], "stored-arrays")
     return out
+
+
+def _flip_pass(res, t, left):
+    """``(times, left, event_rows, right)`` for the integral-type fields of
+    a fixed-step (``pwl``) result without the restart rule (no right limit,
+    no quadrature start): each step whose end row carries another switch /
+    diode mask than its start row is integrated as its trapezoidal rule
+    takes it, half under each mask, i.e. a jump from the start value to the
+    end value at the step's midpoint. The mean is the line's; ``∫y² dt`` is
+    ``h(a² + c²)/2`` where the line read a switch's pulsed RMS current low
+    by ``I²h/3`` per pulse (as ``device_loss_summary``'s flip steps). A
+    window bound inside a flip step cuts that jump; the summary interpolates
+    ``i²`` there instead (neither is the exact edge, which the rule stores).
+    None when there is no such step."""
+    from ._result_views import recorded_switch_states, recorded_unsolved
+    if getattr(res, "engine_used", None) != "pwl":
+        return None
+    sw, _ = recorded_switch_states(res)
+    if sw is None or sw.shape[1] == 0:
+        return None
+    flip = np.any(sw[:-1] != sw[1:], axis=1) & ~recorded_unsolved(res, t.size)[:-1]
+    k = np.flatnonzero(flip) + 1   # end row of each flip step
+    if not k.size:
+        return None
+    t2 = np.insert(t, k, 0.5 * (t[k - 1] + t[k]))
+    left2 = np.insert(left, k, left[k - 1], axis=0)
+    return (t2, np.ascontiguousarray(left2), [int(j) for j in k + np.arange(k.size)],
+            np.ascontiguousarray(left[k]))
 
 
 def _quadrature_pass(res, atoms, t):
@@ -1199,7 +1239,7 @@ def _stat(res, probe: str, field: str, t0, t1) -> float:
     a, b = _window(res, t0, t1)
     rec = Recorder("_measure", [probe], keep="none", windows=[(a, b)])
     _refuse({}, [rec], *_window(res, None, None))
-    return float(record_result(res, [rec])["_measure"].windows[probe][field][0])
+    return float(record_result(res, [rec], flips=True)["_measure"].windows[probe][field][0])
 
 
 def result_avg(self, probe: str, t0=None, t1=None) -> float:
@@ -1215,7 +1255,9 @@ def result_avg(self, probe: str, t0=None, t1=None) -> float:
 
 def result_rms(self, probe: str, t0=None, t1=None) -> float:
     """RMS of ``probe`` over [t0, t1]: exact for the line between stored
-    samples (``h(a^2 + ab + b^2)/3`` per step; see :meth:`avg`)."""
+    samples (``h(a^2 + ab + b^2)/3`` per step; see :meth:`avg`), except a
+    ``pwl`` step that flips a switch / diode mask without the restart
+    rule: the trapezoidal rule's jump at its midpoint, ``h(a^2 + c^2)/2``."""
     return _stat(self, probe, "rms", t0, t1)
 
 

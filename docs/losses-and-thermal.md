@@ -153,9 +153,13 @@ exception: they read the diode-event right limits too.
     trapezoid across an event draws the jump as a ramp to the next stored
     row. Measured on a bridge rectifier's window-average diode current:
     −0.21 % on `engine='exact'`, +0.19 % on the fixed engine. The right
-    ways are the recorders, `device_loss_summary`, or a trapezoid over
-    `pulsim.with_event_limits(res)` (`with_right_limits(with_inner_events(res))`),
-    which agrees with the summary to 3e-13.
+    ways are the recorders, `device_loss_summary`, or
+    `pulsim.time_average(res, "i(D1)")` / `pulsim.time_rms(res, "i(Q1)")`
+    (`res.avg` / `res.rms`): they start each step where the engine did,
+    including the restart rule's quadrature starts. A trapezoid over
+    `pulsim.with_event_limits(res)` (the trajectory) agrees with them on a
+    mean or a charge without the restart rule. With the rule it reads +3.25e-4 on a bridge's
+    diode charge at `dt` = 1 µs (see [Solvers](solvers.md)).
 
 With `store_every > 1` a recorded row is the mask of the LAST solve
 before the sample, not of the whole stored interval, so duties and

@@ -342,8 +342,23 @@ integrator on a diode-free circuit.
     −0.21 % on a bridge rectifier's window-average diode current with
     `engine='exact'` and the output rule off (the next row is 1 µs after
     the turn-on), +0.19 % on the fixed engine. Use the recorders,
-    `device_loss_summary`, or a trapezoid over
-    `pulsim.with_event_limits(res)` (`with_right_limits(with_inner_events(res))`).
+    `device_loss_summary`, or the result's own integrals:
+    `pulsim.time_average(res, "i(D1)", t_from, t_to)` /
+    `pulsim.time_rms(res, ...)` (the same as `res.avg` / `res.rms` /
+    `res.integral`). These integrate every step as the engine did. That
+    includes an event inside a fixed step, and the restart rule's
+    quadrature starts: with `discontinuity_restart=True` the sub-step
+    after an event and the next steps start from a stage combination
+    (`res.quadrature_starts`), not from the right limit. A step that
+    flips a mask without the rule is read as its midpoint jump.
+    `pulsim.with_event_limits(res)` (`with_right_limits(with_inner_events(res))`)
+    shows the trajectory, for plots, peaks and `res.at`. Without the restart
+    rule a trapezoid over it gives the right mean and charge, but not the
+    RMS of a pulsed current (−6.8e-3 on a buck switch at `dt` = 1e-7). With
+    the rule it is wrong for the mean too. On a
+    325 V / 1 mΩ bridge at `dt` = 1 µs, the D1 + D2 charge against
+    `C·Δv + ∫v/R` reads +3.25e-4 over the view, +6.14e-3 over
+    `res.times`, and −6.5e-10 through `time_average(res, ...)`.
     With `output_rtol` set the next row is 2 ps after the event, so the
     ramp is 2 ps long (4.3e-9 relative on the same average).
 

@@ -188,6 +188,48 @@ continuous. The test that checks this now runs both ll06 cells to 2 ms and check
 against the exact engine's right limit. Its F-SB-3 expected-failure mark on `ll06-restart` came from the
 same misreading and is removed. The mark stays on `diode_half_wave_rl_load`.
 
+### Fixed: integrals of a stored trace on the fixed engine (`time_average(res, probe)`, `res.rms`)
+
+`pulsim.time_average` and `pulsim.time_rms` also take a result and a probe string:
+`p.time_rms(res, "i(Q1)", t_from=1e-3)` is `res.rms("i(Q1)", 1e-3)`, and `time_average` is
+`res.avg`. The calls with arrays are unchanged. The result's integrals start each step where the engine did.
+With `discontinuity_restart=True` a diode turn-on falls inside a fixed step, and that sub-step plus
+the next two start from the method's quadrature starts (`res.quadrature_starts`), not from the
+right limit that `with_event_limits` shows. A trapezoid over `with_event_limits(res)`, the recipe the
+docs gave, read the D1 + D2 charge of a 325 V / 1 mΩ floating-DC bridge +3.25e-4 high at `dt` = 1 µs
+(+9.5e-6 C per turn-on). The plain `np.trapezoid(res.i(d), res.times)` reads +6.14e-3, and that
+stays a limitation. Through `time_average(res, "i(BR__D1)")`, the charge closes to −6.5e-10 (rule
+on) and −3.9e-12 (rule off).
+
+`res.rms` / `res.avg` / `res.integral` on a `pwl` run without the restart rule now read a step
+whose end row carries another switch / diode mask than its start row as the trapezoidal rule takes
+it: a jump at the step's midpoint, `h(a² + c²)/2` for the square, as `device_loss_summary` does.
+The mean is unchanged. The RMS of every column that differs across such a step moves. Against
+the exact engine, on a buck over 1-2 ms at `dt` = 1e-7 / 5e-8:
+- the switch's RMS current went from −6.79e-3 / −3.39e-3 to −9.4e-6 / −4.4e-6, equal to the
+  summary's;
+- the switch-node voltage's RMS went from −6.69e-3 / −3.34e-3 to −3e-10 / +4e-11;
+- the diode current's RMS went from −2.25e-3 / −1.13e-3 to +1.4e-5 / +3.7e-6.
+
+A window bound inside such a step cuts the jump, while the summary interpolates `i²` there. The
+two then differ, by up to 4e-5 on a 1 ms window, and neither is the exact edge. The rectifier of `test_result_type.py` moved its `v(dp,dn)` RMS by 2.2e-12. Runs with
+the restart rule, `trbdf2` and `dsed` do not move. Neither does the stored-array recorder pass of
+`simulate(recorders=...)`, which keeps matching the in-loop feed. `steady_state_stats(res, name)` takes its `mean` and `rms` from `res.avg` / `res.rms` of
+`v(name)` / `i(name)`. Its `min`, `max` and `ripple_pp` are not integrals and stay the samples of
+`with_event_limits`. The mean comes from `res.avg` only on a result with quadrature starts; elsewhere
+the two agree to 1e-15, and the old reading is kept bit for bit, as is an array argument's (still the
+line through its samples). Moved:
+- the bridge's D1 + D2 charge through its `mean` went from +3.25e-4 to −6.5e-10 (`pwl`, rule on,
+  `dt` = 1 µs);
+- the RMS of a `pwl` run without the rule moved as `res.rms` above (buck switch −6.79e-3 →
+  −9.4e-6);
+- a `pwl` buck with the rule moved by ≤ 5.4e-9 in mean and RMS (the method's own quadrature, below
+  that run's 2.7e-8 error against the exact engine).
+
+`trbdf2` / `dsed` moved by ≤ 2e-14 in RMS, and their means did not move. The docs (`solvers.md`,
+`losses-and-thermal.md`, known limitations, AI guide trap 14) now give `time_average(res, probe)`
+/ `time_rms(res, probe)` as the way to integrate a stored trace.
+
 ### Performance (no result moves): part of the TR-BDF2 per-step cost drift recovered
 
 The variable-step engine had grown more expensive per step since `9ca6e8f5` while its results stayed

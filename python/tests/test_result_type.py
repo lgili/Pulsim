@@ -60,8 +60,16 @@ def test_measures_equal_time_average_on_the_same_samples(eng):
     t = np.asarray(w.times)
     v = np.asarray(w.v("dp")) - np.asarray(w.v("dn"))
     assert got == pytest.approx(p.time_average(t, v, a, b), rel=1e-12)
+    tr, vr = t, v
+    if eng == "pwl":
+        # a step that flips a diode (no restart rule) is its midpoint jump
+        sw = np.asarray(res.switch_states)
+        k = np.flatnonzero(np.any(sw[:-1] != sw[1:], axis=1)) + 1
+        assert k.size > 0
+        tr = np.insert(t, np.repeat(k, 2), np.repeat(0.5 * (t[k - 1] + t[k]), 2))
+        vr = np.insert(v, np.repeat(k, 2), np.column_stack([v[k - 1], v[k]]).ravel())
     assert res.rms("v(dp,dn)", a, b) == pytest.approx(
-        p.time_rms(t, v, a, b), rel=1e-12)
+        p.time_rms(tr, vr, a, b), rel=1e-12)
     assert res.integral("v(dp,dn)", a, b) == pytest.approx(got * (b - a),
                                                            rel=1e-12)
     lo, hi = res.minmax("v(dp,dn)", a, b)

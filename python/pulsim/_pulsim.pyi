@@ -300,7 +300,9 @@ class SimulationResult:
     def rms(self, probe: str, t0 = None, t1 = None) -> float:
         """
         RMS of ``probe`` over [t0, t1]: exact for the line between stored
-        samples (``h(a^2 + ab + b^2)/3`` per step; see :meth:`avg`).
+        samples (``h(a^2 + ab + b^2)/3`` per step; see :meth:`avg`), except a
+        ``pwl`` step that flips a switch / diode mask without the restart
+        rule: the trapezoidal rule's jump at its midpoint, ``h(a^2 + c^2)/2``.
         """
     @property
     def _device_losses(self) -> list[DeviceLossRecord]:
