@@ -312,10 +312,9 @@ do not check it yet; their Python bindings do.
 ### Ideal switch (branch form): opt-in, first slice
 
 `add_ideal_switch` / `add_diode(form='branch')` solve the switch current
-as an unknown, so `R_on = 0` and `g_off = 0` are representable. This
-slice runs the switch and the diode on `pwl` and `trbdf2`
-(`docs/known-limitations.md`, branch-form table); other engines refuse
-with `feature='branch_form'`. A mode that makes a state dependent (an
+as an unknown, so `R_on = 0` and `g_off = 0` are representable. They
+run on `pwl`, `trbdf2`, the exact engine and the AC sweep, not on `bdf1`
+(`docs/known-limitations.md`, branch-form table). A mode that makes a state dependent (an
 inductor opened by an ideal switch with `g_off = 0`, two capacitors
 paralleled through `R_on = 0`) runs on `pwl` with
 `discontinuity_restart=True` and on `trbdf2` (re-initialised by three
@@ -511,9 +510,12 @@ settle chatters ("is chattering at t = 7.39 ms"), and `'lcp'` at
 `V_th = 1e-2` chatters at `t = 0`. Paralleled onto one DC bus, five
 bridges run on the default and on `'lcp'` (1.5e-4 V from pwl; the
 default's settle hits its round cap at rest and the LCP decides those
-events); ten bridges do not: the mode at rest (all 30 diodes ON) has no
-exact step (tier 3, a near-defective eigenbasis) and the numeric
-fallback makes no progress past 1 µs. `trbdf2` aborts on them
+events); ten bridges did not when this was written (the mode at rest, all
+30 diodes ON, had no exact step and the numeric fallback made no progress
+past 1 µs). Re-measured 2026-12-04: ten bridges (100 V sources, 0.2 mH,
+`V_th = 0`, 2 mF ∥ 5 Ω), in phase or shifted 6° per bridge, run 2 ms on
+the default and on `'lcp'` (299.415 V in phase), and twelve run in either
+diode form. `trbdf2` aborts on them
 ("non-finite step … h_min"). `engine='pwl'` runs both (183.28 V /
 200.01 V at `dt = 1 µs`) (add-complementarity-mode-selection DECISIONS
 #20, #23, #24, #25).
