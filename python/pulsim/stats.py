@@ -131,6 +131,11 @@ def time_window(
     return tw, yw
 
 
+def _is_result(t, y) -> bool:
+    # time_average(res, "i(Q1)"): a result and a probe string
+    return isinstance(y, str) and hasattr(t, "rms") and hasattr(t, "times")
+
+
 def _check_finite(y: np.ndarray, what: str) -> None:
     if not np.all(np.isfinite(y)):
         raise ValueError(f"{what}: the waveform has NaN or inf inside "
@@ -175,7 +180,12 @@ def time_average(
     ----------
     t, y
         Sample times and values (e.g. ``result.times`` and
-        ``result.v("out")``).
+        ``result.v("out")``), or a result and a probe string
+        (``time_average(res, "i(D1)")``): then ``res.avg(probe, t_from,
+        t_to)``, which integrates every step as the engine did (events
+        inside a fixed step, the restart rule's quadrature starts, a
+        step that flips a mask without it). Prefer that form on a
+        result: the plain samples miss those (``docs/known-limitations.md``).
     t_from, t_to
         Averaging window, default the whole record. For a periodic
         steady state, average over a whole number of periods.
@@ -186,6 +196,8 @@ def time_average(
         On malformed input, an empty window, a window outside the
         record, or non-finite values inside the window.
     """
+    if _is_result(t, y):
+        return float(t.avg(y, t_from, t_to))
     tw, yw = time_window(t, y, t_from, t_to)
     _check_finite(yw, "time_average")
     return float(_window_stats(tw, yw)["avg"][0, 0])
@@ -206,8 +218,11 @@ def time_rms(
     out exact rather than with the trapezoid rule's overshoot on
     ``y**2``.
 
-    Same arguments and errors as :func:`time_average`.
+    Same arguments and errors as :func:`time_average`; with a result
+    and a probe string, ``res.rms(probe, t_from, t_to)``.
     """
+    if _is_result(t, y):
+        return float(t.rms(y, t_from, t_to))
     tw, yw = time_window(t, y, t_from, t_to)
     _check_finite(yw, "time_rms")
     return float(_window_stats(tw, yw)["rms"][0, 0])

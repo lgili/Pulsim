@@ -6,6 +6,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: integrals of a stored trace on the fixed engine (`time_average(res, probe)`, `res.rms`)
+
+`pulsim.time_average` and `pulsim.time_rms` also take a result and a probe string:
+`p.time_rms(res, "i(Q1)", t_from=1e-3)` is `res.rms("i(Q1)", 1e-3)`, and `time_average` is
+`res.avg`. The calls with arrays are unchanged. The result's integrals start each step where the engine did.
+With `discontinuity_restart=True` a diode turn-on falls inside a fixed step, and that sub-step plus
+the next two start from the method's quadrature starts (`res.quadrature_starts`), not from the
+right limit that `with_event_limits` shows. A trapezoid over `with_event_limits(res)`, the recipe the
+docs gave, read the D1 + D2 charge of a 325 V / 1 mΩ floating-DC bridge +3.25e-4 high at `dt` = 1 µs
+(+9.5e-6 C per turn-on). The plain `np.trapezoid(res.i(d), res.times)` reads +6.14e-3, and that
+stays a limitation. Through `time_average(res, "i(BR__D1)")`, the charge closes to −6.5e-10 (rule
+on) and −3.9e-12 (rule off).
+
+`res.rms` / `res.avg` / `res.integral` on a `pwl` run without the restart rule now read a step
+whose end row carries another switch / diode mask than its start row as the trapezoidal rule takes
+it: a jump at the step's midpoint, `h(a² + c²)/2` for the square, as `device_loss_summary` does.
+The mean is unchanged. Moved readings, against the exact engine: a buck switch's RMS current over
+1-2 ms went from −6.79e-3 / −3.39e-3 to −9.4e-6 / −4.4e-6 at `dt` = 1e-7 / 5e-8, equal to the
+summary's. The rectifier of `test_result_type.py` moved its `v(dp,dn)` RMS by 2.2e-12. Runs with
+the restart rule, `trbdf2` and `dsed` do not move. Neither does the stored-array recorder pass of
+`simulate(recorders=...)`, which keeps matching the in-loop feed. The docs (`solvers.md`,
+`losses-and-thermal.md`, known limitations, AI guide trap 14) now give `time_average(res, probe)`
+/ `time_rms(res, probe)` as the way to integrate a stored trace.
+
 ### Performance (no result moves): part of the TR-BDF2 per-step cost drift recovered
 
 The variable-step engine had grown more expensive per step since `9ca6e8f5` while its results stayed
