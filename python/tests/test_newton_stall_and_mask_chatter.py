@@ -272,6 +272,93 @@ def test_the_split_on_a_tied_secondary_has_no_late_turn_off(primary, v_ref):
     assert np.trapezoid(d[m], t[m]) / (t[m][-1] - t[m][0]) == pytest.approx(v_ref, rel=1e-4)
 
 
+def _release(b, dt, switch_fn, recorders=()):
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        res = p.simulate(b, t_end=0.2e-3, dt=dt, switch_fn=switch_fn, engine="pwl",
+                         discontinuity_restart=True, enable_substep_state_correction=True,
+                         recorders=list(recorders))
+    return res, [str(w.message) for w in rec if "reached" in str(w.message)]
+
+
+# the untied bridge's late rectifier turn-off at 10 ns (the step after it)
+_T_LATE, _WIN = 125.76e-6, (125.0e-6, 126.0e-6)
+
+
+def test_a_late_turn_off_row_is_not_read_as_a_value_of_the_run():
+    """Untied, 10 ns: a rectifier turn-off 0.62 dt from the step end is taken
+    there with its leftover kept; its solved right limit read that current
+    through the OFF diodes (-1.73e7 V at pri_pos). The next step starts from
+    the states, not that row: it is not published, so no reader interpolates
+    toward it or counts it (res.at, res.minmax, the in-loop recorder, the
+    overvoltage warning)."""
+    b = _psfb("linear")
+    sw = p.make_phase_shift_full_bridge_fn(
+        switching_frequency=F_PWM, phase_shift=PHASE,
+        leg_a_hs_idx=0, leg_a_ls_idx=1, leg_b_hs_idx=2, leg_b_ls_idx=3,
+        num_switches=b.graph.num_switches, dead_time=100e-9)
+    rec = p.Recorder("w", ["v(pri_pos)"], keep="none", windows=[_WIN])
+    res, reached = _release(b, 10e-9, sw, [rec])
+    assert not reached
+    t = np.asarray(res.times)
+    v = np.asarray(res.v("pri_pos"))
+    k = int(np.searchsorted(t, _T_LATE - 1e-15))
+    assert t[k] == pytest.approx(_T_LATE, rel=1e-9)
+    ri = list(res.right_limit_index)
+    assert k not in ri and len(ri) > 50   # that row alone, the other events keep theirs
+    lo, hi = sorted((v[k], v[k + 1]))
+    band = 1e-6 * (1.0 + abs(lo) + abs(hi))
+    mid = res.at("v(pri_pos)", 0.5 * (t[k] + t[k + 1]))
+    assert lo - band <= mid <= hi + band
+    m = (t >= _WIN[0]) & (t <= _WIN[1])
+    lo, hi = v[m].min(), v[m].max()
+    band = 1e-6 * (1.0 + abs(lo) + abs(hi))
+    rmin, rmax = res.minmax("v(pri_pos)", *_WIN)
+    assert lo - band <= rmin and rmax <= hi + band
+    w = res.recorded["w"].windows["v(pri_pos)"]
+    assert lo - band <= w["min"][0] and w["max"][0] <= hi + band
+
+
+@pytest.mark.xfail(strict=False, reason=(
+    "the split's gate-edge right limits: at a leg transition the row keeps the "
+    "rectifier's pre-edge secondary voltage (-24.3 V at 6.49 us) that the next "
+    "row and the default engine's right limit do not have; pri_pos reads "
+    "-48.7 / +356 V there (docs/known-limitations.md)"))
+def test_the_untied_bridge_minmax_stays_in_its_stored_range():
+    b = _psfb("linear")
+    sw = p.make_phase_shift_full_bridge_fn(
+        switching_frequency=F_PWM, phase_shift=PHASE,
+        leg_a_hs_idx=0, leg_a_ls_idx=1, leg_b_hs_idx=2, leg_b_ls_idx=3,
+        num_switches=b.graph.num_switches, dead_time=100e-9)
+    res, _ = _release(b, 10e-9, sw)
+    v = np.asarray(res.v("pri_pos"))
+    rmin, rmax = res.minmax("v(pri_pos)")
+    assert v.min() - 1e-6 * abs(v.min()) <= rmin and rmax <= v.max() * (1 + 1e-6)
+
+
+def test_a_real_overvoltage_still_warns_and_shows_in_minmax():
+    """The control: an inductor's switch opens into 1 kOhm at 0.1 ms with
+    6.3 A (from a 1 V source). The right limit there, 6.3 kV, is the state
+    the next step starts from (the current continuous, the voltage i*R): it
+    is still published, warns, and is min/max's peak."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 1.0)
+    b.add_resistor("R", "in", "a", 0.1)
+    b.add_inductor("L", "a", "sw", 1e-5)
+    b.add_switch("S", "sw", "gnd", g_on=1e3, g_off=1e-9)
+    b.add_resistor("R_snub", "sw", "gnd", 1e3)
+    on = p.SwitchStateMask(b.graph.num_switches)
+    on.set(b.switch_index_of("S"), True)
+    off = p.SwitchStateMask(b.graph.num_switches)
+    res, reached = _release(b, 10e-9, lambda t: on if t < 0.1e-3 else off)
+    assert reached
+    t = np.asarray(res.times)
+    k = int(np.searchsorted(t, 0.1e-3 - 1e-15))
+    i_open = float(np.asarray(res.i("L"))[k])
+    assert i_open > 6.0
+    assert res.minmax("v(sw)")[1] == pytest.approx(1e3 * i_open, rel=1e-3)
+
+
 # ---------------------------------------------------------------------------
 # The abort message must not send the user into a wrong answer.
 #

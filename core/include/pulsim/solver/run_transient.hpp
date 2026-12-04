@@ -1017,9 +1017,13 @@ inline SimulationResult run_transient(
         Real t = std::numeric_limits<Real>::quiet_NaN();
         bool vf0 = false, pure = false, at_b = false, off = false;
         bool moved = false;   // move_to_crossing moved it (split only): not a fallback
+        // taken at a step end farther than the snap from its crossing (piece_min): its
+        // leftover current, if not moved, reads through 1/g_off at the right limit
+        bool late = false;
         Real lo = 0;          // the leftover current move_to_crossing took off the diode
         std::vector<bool> bits, pre;   // pre: the bits before the located flips
     } rl_loc, rl_loc0;        // rl_loc0: restart_lined's copy (a discarded cut restores it)
+    bool rl_unpub = false;    // event_right_limit's row is not published (RlLoc::late)
     // the (sub)step that starts where a located flip's piece ended (run_restart's B):
     // that flip's bits, for the kink test there too
     Real kink_next_t = std::numeric_limits<Real>::quiet_NaN();
@@ -4038,6 +4042,7 @@ inline SimulationResult run_transient(
                                      std::vector<Real>& c_out)
                                      PULSIM_STEP_DRIVER -> int {
             const bool at_loc = t_from == rl_loc.t;
+            rl_unpub = false;
             // F-Z-10: the run's start (not a resume seam) is re-initialised:
             // row 0 is the user's state, x(0+) is published only when the
             // re-initialisation moved it beyond the noise band (below)
@@ -4540,6 +4545,11 @@ inline SimulationResult run_transient(
             // when its solve failed: not counted as a fallback
             if (((ok && count) || unheld) && !at_start) ++result.n_right_limit_fallbacks;
             if (unheld) ok = 0;
+            // a turn-off taken late with its leftover kept: the solved row reads that current
+            // through 1/g_off (a PSFB's -1.7e7 V), the next step starts from the states, not
+            // from it; not published (the lines' copy only, L->rl_x still serves the step;
+            // back_on: the row's mode turned it ON again, nothing reads through g_off)
+            rl_unpub = ok == 1 && at_loc && rl_loc.off && rl_loc.late && !rl_loc.moved && !back_on;
             if (ok && at_start) {
                 // the noise band of the jump test (consistent_start's
                 // 1e-8·(1 + |a0| + |a1|)): above the pin's 1e-9 of scale
@@ -6277,7 +6287,7 @@ inline SimulationResult run_transient(
             if (inner) {   // the event's right limit (state value)
                 lines.held[j] = false;
                 lines.rl_right_jump[j] = ip_jump;
-                lines.rl_right_ok[j] = lines.rl_ok;
+                lines.rl_right_ok[j] = lines.rl_ok && !rl_unpub;
                 lines.rl_left_right[j] = lines.rl_left;
                 if (lines.rl_ok) {
                     if (lines.rl_left) {   // a continuity point: the left
@@ -6290,7 +6300,7 @@ inline SimulationResult run_transient(
                     lines.rl_m_right[j] = lines.rl_m;
                 }
             } else {
-                lines.rl_start_ok = lines.rl_ok;
+                lines.rl_start_ok = lines.rl_ok && !rl_unpub;
                 lines.rl_start_jump = ip_jump;
                 lines.rl_start_left = lines.rl_left;
                 if (lines.rl_ok) {
@@ -6803,6 +6813,7 @@ inline SimulationResult run_transient(
             loc_keep_a = td;
             loc_keep_b = a + h;
             rl_loc.at_b = false;
+            rl_loc.late = false;   // located inside the stage (restart_cut_at)
             rl_loc.off = rs_cut.off;
             rl_loc.vf0 = vf0;
             rl_loc.pure = vf0;
@@ -7412,6 +7423,7 @@ inline SimulationResult run_transient(
                                         lc.bits = post_event_bits;
                                         lc.pre = diodes_snap;
                                         lc.at_b = !at_a && b - t_d < snap_piece;
+                                        lc.late = at_a ? t_d - a > snap : lc.at_b && b - t_d > snap;
                                         lc.t = at_a ? a
                                                : !lc.at_b ? t_d
                                                : last ? b
