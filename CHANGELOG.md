@@ -430,15 +430,19 @@ v(m) at row 0 read 0 V, now 1 V; 2 V through 1 µH + 3 µH in series at 1 A into
 1.75 V, on `pwl` (with and without the release options) and `trbdf2`, equal to the exact engine. A
 waveform source's slope at the start enters (a sine current source into 1 µH: 1 V → 1.628 V; a run continued
 from an earlier run keeps that run's last row instead of losing its L·I'; a source edge or corner within
-0.1 ns of the start leaves that cut at the given value), and so does a capacitor's i_C/C where its held
-voltage sits inside the cut (left out when a capacitor is shorted by an ON switch). A saturable inductor counts with its inductance at the held
+0.1 ns of the start, in a source that enters a cut's equations, leaves every cut of the circuit at the given
+value), and so does a capacitor's i_C/C where its held voltage sits inside the cut (every capacitor's term is
+left out when any capacitor is shorted by an ON switch or diode). A saturable inductor counts with its inductance at the held
 current; a hysteretic or coupled inductor's di/dt is left free, so a node such an inductor decides keeps the
 given value (the forward converter's secondary still reads 0 V at row 0). The integration still starts from
 the given vector; the one later row that reads row 0 is the first step after a diode row 0 re-decided, which
 takes row 0's inductor voltages at that diode as rates when it tests for a jump. There a freewheel stopping
 between two inductors no longer books a false `cut_set` (400 V, 2 × 1 µH: 1 µJ → none, as the exact engine);
-the bound on a believable row-0 v_L now counts resistor drops (a 100 Ω load), and a saturable core's
-allowance is widened by L(0)/L(i0) (0.85 µJ → none). On the benchmark identity sets only the golden
+the bound on a believable row-0 v_L now counts resistor drops for a current that stopped in that stage (a
+100 Ω load), not for one that decays into a resistor (1 A into 1 kΩ or 1 MΩ, L/R below the step: a fast mode,
+still recorded, 0.50 µJ with the split; a decay a diode stops, 1 A in 1 µH into 100 V + 1 kΩ, books a false 0.605 µJ
+under the split only), and a saturable core's allowance is widened by L(0)/L(i0) up to that
+bound (0.85 µJ → none). On the benchmark identity sets only the golden
 three-phase inverter's floating star point moves, at row 0 only (0 → 600 V, the exact engine's value).
 
 ### Fixed (behaviour change: row 0 of `pwl` / `trbdf2` with a saturable or hysteretic inductor): the start row is solved
