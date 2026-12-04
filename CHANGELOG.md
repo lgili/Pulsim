@@ -301,7 +301,8 @@ and `i_peak` read it) and a right limit of +1.2e4..5.1e4 A. Now the landing reco
 (`res.reinit_records`, `capacitor_loop`, |λ| = 1e-11 C, dW = 5e-15 J, as the exact engine;
 trbdf2 also records its turn-on at 1e-11 s, which the exact engine starts ON), the
 loop's capacitors restart from the charge-shared state, and the right limit is the consistent
-post-event state (i(D) = 3.18e-3 A, the exact engine's). i(D) min −1.2e4 A → −9.5e-12 A (the
+post-event state (i(D) = 3.18e-3 A, the exact engine's). `on_impulse='warn'` / `'error'` now warn
+or raise on these turn-ons, as on the exact engine (the default `'record'` only records). i(D) min −1.2e4 A → −9.5e-12 A (the
 `g_off` leak); 4607 → 4247 rows. `V_th = V_f` (`V_th = 0` included) is unchanged by construction;
 a loop entered by a gated switch keeps its restart row (docs/known-limitations.md).
 
