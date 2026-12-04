@@ -57,19 +57,31 @@ state). Probes are now retaken longer and a cascade with no converged
 probe refuses by name; the flyback completes at 15.3104 V against
 15.31 V on the fixed engine.
 
-DEFECT 2 — the fixed engine fails at 10 ns in the PSFB rectifier
-whenever a Newton device is in the primary, and the cause is DIODE-MASK
-CHATTER INSIDE the Newton loop, not tolerances. Measured below: with
-the four rectifier diodes as PWL `add_diode`, a saturable or
-hysteretic primary inductor aborts at t = 1.5e-6 with ||dx|| = 0.76 V
-at node vout and ||residual|| = 5.4e-10 — a bouncing iterate at a
-near-zero residual. Replace those four diodes with smooth Shockley
-junctions and the SAME circuit runs and agrees with the linear
-reference to 0.13 %. A plain linear inductor also runs, because
-without a Newton device the diodes are decided by the OUTER event
-iteration; with one, `make_combined_diode_mosfet_refresh` re-decides
-them every Newton iteration and at a stiff step no single mask is
-self-consistent.
+DEFECT 2 — the fixed engine failed at 20, 10, 5 and 2 ns in the PSFB
+rectifier whenever a Newton device is in the primary. This was filed as
+diode-mask chatter inside Newton; measurement says otherwise. Neither
+engine decides a diode inside Newton (the mask is fixed for the whole
+solve), and the failing solve bounces the iterate by 0.01-8 V at nodes
+vout and rect_neg while the residual sits at its round-off floor
+(1e-11 A). The secondary is held to ground only by the preflight's
+1 GOhm tie and, with the rectifier off, the output by 1e-9 S OFF diodes:
+its potential is a near-null direction of the Jacobian, and the delta
+form J dx = -f turns the residual's rounding into a step of
+rounding / 1e-9 S every iteration, so the absolute dx test never passes.
+An explicit 10 MOhm tie from rect_neg to ground made the same circuit run
+at 10 and 2 ns. A linear primary never runs Newton, so it never checks
+dx.
+
+The cure: a step whose Newton failure survives the whole dt-halving
+ladder walks the ladder once more with each failed solve retried in
+Newton's direct form (x solved from a right-hand side with no cancelling
+J x term), which reached a bit-for-bit fixed point in two iterations;
+its acceptance tests are the delta form's. A run that completed before
+never takes that second walk. The saturable primary now runs at 20, 10
+and 5 ns and reads the linear primary's value within 0.14 % at each step
+(1.5-2 ms averages: -0.14, -0.08 and -0.004 %). Still open: at 2 ns, and
+for the hysteretic primary at 10, 5 and 2 ns, the run still aborts (at
+2 ns the direct form cycles with period 2 by 1-15 V), pinned below.
 """
 
 from __future__ import annotations
@@ -137,24 +149,34 @@ def test_at_a_moderate_step_every_primary_agrees():
     assert v["hysteretic"] == pytest.approx(v["linear"], rel=0.05), v
 
 
-@pytest.mark.xfail(strict=True,
-                   reason="the PWL diode mask is re-decided inside the Newton "
-                          "loop once a Newton device is present, and at 10 ns "
-                          "no single mask is self-consistent: the iterate "
-                          "bounces by 0.76 V at node vout while the residual "
-                          "sits at 5.4e-10. See the module docstring; the "
-                          "smooth-diode control below is the proof.")
-@pytest.mark.parametrize("primary", ["saturable", "hysteretic"])
-def test_a_newton_device_survives_a_stiff_step(primary):
-    v = _run(primary, 10e-9)
-    assert v == pytest.approx(_run("linear", 10e-9), rel=0.02), v
+@pytest.mark.parametrize("dt", [10e-9, 5e-9])
+def test_a_saturable_primary_survives_a_stiff_step(dt):
+    """Aborted at 1.5 us before the direct-form retry; now runs and lands
+    on the linear primary at the same step (measured: +0.004 % at 10 ns,
+    +0.04 % at 5 ns; the bound is 1 %)."""
+    v = _run("saturable", dt)
+    assert v == pytest.approx(_run("linear", dt), rel=0.01), v
+
+
+# Whether the direct form reaches a fixed point or cycles is decided at
+# round-off, so these still-open aborts are not strict.
+@pytest.mark.xfail(strict=False,
+                   reason="the solve still aborts (saturable at 2 ns: the "
+                          "direct form cycles with period 2 by 1-15 V at "
+                          "the floating output); see the module docstring")
+@pytest.mark.parametrize("primary,dt", [("saturable", 2e-9),
+                                        ("hysteretic", 10e-9),
+                                        ("hysteretic", 5e-9)])
+def test_a_newton_device_survives_a_stiffer_step(primary, dt):
+    v = _run(primary, dt)
+    assert v == pytest.approx(_run("linear", dt), rel=0.05), v
 
 
 def test_the_control_smooth_diodes_make_the_same_circuit_converge():
-    """THE PROOF that the mask is the culprit, not the step size and not
-    the flux device: swap only the rectifier's four PWL diodes for
-    smooth Shockley junctions — nothing else — and the saturable
-    primary runs at 10 ns and agrees with the linear reference."""
+    """Swap only the rectifier's four PWL diodes for smooth Shockley
+    junctions and the saturable primary runs at 10 ns and agrees with
+    the linear reference. (This was read as proof of a mask chatter; the
+    measured cause is the floating output's potential, see above.)"""
     v_lin = _run("linear", 10e-9, rectifier="shockley")
     v_sat = _run("saturable", 10e-9, rectifier="shockley")
     assert v_sat == pytest.approx(v_lin, rel=0.005), (v_sat, v_lin)
@@ -219,20 +241,20 @@ def test_the_newton_abort_does_not_recommend_loosening_tolerances(engine):
 
 
 def test_the_fixed_engine_abort_does_not_send_the_user_to_a_smaller_dt():
-    """DEFECT 2's abort on the fixed engine. A smaller dt makes the
-    mask chatter worse (it aborts at 10, 5 and 2 ns and runs at 50 ns,
-    the control above), so the message must not suggest one, and it
-    must name the known limitation and the measured workarounds."""
+    """DEFECT 2's remaining abort on the fixed engine. A smaller dt makes
+    it worse (2 ns aborts, 5 ns and above run), so the message must not
+    suggest one, and it must name the known limitation and the measured
+    workarounds."""
     with pytest.raises(p.SimulationAborted) as exc:
-        _run("saturable", 10e-9)
+        _run("saturable", 2e-9)
     msg = str(exc.value)
     assert "solve_with_newton" in msg, msg
     assert "sized to your circuit" not in msg, msg
     assert "Do not loosen tol_newton_dx / tol_newton_res" in msg, msg
     assert "a smaller dt if" not in msg, msg
-    assert "diode-mask chatter" in msg, msg
+    assert "nearly floating subnet" in msg, msg
     assert "a smaller dt makes it worse" in msg, msg
-    assert "add_shockley_diode" in msg, msg
+    assert "resistor from the floating output" in msg, msg
     assert "KNOWN_LIMITATIONS.md" in msg, msg
 
 
