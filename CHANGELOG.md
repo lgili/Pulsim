@@ -44,7 +44,8 @@ Cells (`pwl_identity`, `exact_scoreboard`): 374 of 388 `pwl` identity cells iden
 `shadow`). The 14 that move are all `pwl+split`: 13 only in `stage2_retries` (a carried re-take refused, states bit-identical), and
 `ll06_buck_vcswitch`, which keeps 81 carried re-takes that move its states by round-off only
 (2.8e-14) and one commutation event's estimated time (scoreboard exact 0.042787 → 0.042775, smooth
-0.0042 → 0.0034, in its split and next cells). Cost
+0.0042 → 0.0034, in its split and next cells; against its reference waveform 0.043 → 0.0431, V(sw)
+0.00574 → 0.00673 in `benchmarks/REFERENCE_STATUS.md`). Cost
 (instructions per step, LTO, medians of interleaved rounds against a copy of the base): default
 `pwl` and trbdf2 cases and the rule / rule+split transformer cells within ±0.1 % of the copy (9
 rounds); the closed-loop boost under the split, which pays 124 refused carried re-takes (+244
