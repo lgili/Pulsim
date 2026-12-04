@@ -53,8 +53,12 @@ def test_the_turn_on_onto_the_capacitor_is_a_record_not_a_sample():
     assert len(rx.reinit_records) == 40
     for q, qx in zip(recs, rx.reinit_records):
         assert list(q.states) == ["CD"]
-        assert abs(q.lambda_) == pytest.approx(C * V_TH, rel=1e-6)
-        assert q.dW == pytest.approx(0.5 * C * V_TH**2, rel=1e-6)
+        # the charge the landing's V_th (+8.3e-9 V landing overshoot) puts through the
+        # diode: |λ| = C·v(landing), dW = C·v²/2, within 2e-5 of the exact engine's
+        vl = v[q.sample - 1]
+        assert abs(q.lambda_) == pytest.approx(C * vl, rel=1e-6, abs=0)
+        assert q.dW == pytest.approx(0.5 * C * vl**2, rel=1e-6, abs=0)
+        assert abs(q.lambda_) == pytest.approx(abs(qx.lambda_), rel=1e-4, abs=0)
         # located on the same crossing (the landing's resolution is ~1e-15 s; a lost
         # half-period would be 5e-6 s)
         assert abs(q.t - qx.t) <= 1e-9
