@@ -372,21 +372,33 @@ namespace pulsim::pwl {
                             if (c >= n) G.col(c) -= W.row(i).transpose() / pool.capacitor_params(caps[static_cast<Size>(c - n)]).C;
                         }
                         // the sources' slope at t (a sine or table current source into the cut):
-                        // forward differences over δ, δ/2, δ/4. A smooth source's differences
-                        // shrink by half per halving; an edge or corner within δ breaks that, and
-                        // the cut keeps the given row (its slope is not one number there)
+                        // forward differences over δ, δ/2, δ/4, δ/8. A smooth source's differences
+                        // shrink by half per halving; an edge or corner within δ breaks that at
+                        // some halving, and the cut keeps the given row (its slope is not one
+                        // number there). Spreads below the differences' round-off count as smooth.
                         Vector sw = Vector::Zero(W.cols());
                         bool slope_ok = true;
                         {
                             constexpr Real kDt = Real{1e-10};
+                            constexpr int kPts = 4;
                             sparse::Matrix Jt;
-                            std::array<Vector, 3> w;
-                            for (int j = 0; j < 3 && slope_ok; ++j) {
+                            std::array<Vector, kPts> w;
+                            Real wsum = Real{0};   // the largest Σ|W| of a cut equation
+                            for (Index q = 0; q < W.cols(); ++q) {
+                                Real sq = Real{0};
+                                for (Index i = 0; i < W.rows(); ++i) {
+                                    if (R[static_cast<Size>(i)] < n) sq += std::abs(W(i, q));
+                                }
+                                wsum = std::max(wsum, sq);
+                            }
+                            Real h_min = kDt;
+                            for (int j = 0; j < kPts && slope_ok; ++j) {
                                 const Real tj = t + kDt / Real(1 << j);
                                 Vector bj;
                                 dc_assemble(graph, pool, mode, Jt, bj, tj);
                                 if (bj.size() != n || !(tj > t)) { slope_ok = false; break; }
-                                const Vector sj = (b0 - bj) / (tj - t);   // rhs = -b: its slope is -b'
+                                h_min = tj - t;
+                                const Vector sj = (b0 - bj) / h_min;   // rhs = -b: its slope is -b'
                                 w[static_cast<Size>(j)] = Vector::Zero(W.cols());
                                 for (Index i = 0; i < W.rows(); ++i) {
                                     const Index r = R[static_cast<Size>(i)];
@@ -394,11 +406,21 @@ namespace pulsim::pwl {
                                 }
                             }
                             if (slope_ok) {
-                                const Vector d1 = w[0] - w[1], d2 = w[1] - w[2];
-                                slope_ok = d1.lpNorm<Eigen::Infinity>() <= Real{1e-3} * w[1].lpNorm<Eigen::Infinity>() ||
-                                           (d2 - d1 / Real{2}).lpNorm<Eigen::Infinity>() <=
-                                               Real{0.1} * d1.lpNorm<Eigen::Infinity>();
-                                sw = Real{2} * w[2] - w[1];   // Richardson: O(δ²)
+                                const Real nf = Real{16} * std::numeric_limits<Real>::epsilon() *
+                                                b0.lpNorm<Eigen::Infinity>() * wsum / h_min;
+                                const auto nrm = [](const Vector& v) { return v.lpNorm<Eigen::Infinity>(); };
+                                std::array<Vector, kPts - 1> dd;
+                                for (int j = 0; j + 1 < kPts; ++j) {
+                                    dd[static_cast<Size>(j)] = w[static_cast<Size>(j)] - w[static_cast<Size>(j + 1)];
+                                }
+                                bool halves = true;
+                                for (int j = 0; j + 2 < kPts; ++j) {
+                                    const Vector& da = dd[static_cast<Size>(j)];
+                                    halves = halves && nrm(dd[static_cast<Size>(j + 1)] - da / Real{2}) <=
+                                                           Real{0.1} * nrm(da) + nf;
+                                }
+                                slope_ok = nrm(dd[0]) <= Real{1e-3} * nrm(w[1]) + nf || halves;
+                                sw = Real{2} * w[kPts - 1] - w[kPts - 2];   // Richardson: O(δ²)
                             }
                         }
                         Vector kn(K.cols());
