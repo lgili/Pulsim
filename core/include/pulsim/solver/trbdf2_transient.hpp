@@ -945,6 +945,19 @@ inline SimulationResult run_transient_trbdf2(
                           && !nl_effective
         ? span_ref * Real{1e-6} : Real{-1};   // -1: never
     const Real h_refine_trap = nl_effective ? Real{-1} : span_ref * Real{1e-6};
+    // Every event factor of a linear run at a probe-sized dt (<= h_refine_trap)
+    // pivots with a diagonal preference (1e-3, KLU's default threshold): plain
+    // partial pivoting took an inductor branch row's unit entry as a node
+    // column's pivot over the node's own 0.1 S, adding g*2L/h to the node row
+    // and burying its KCL (1e-8 relative on 2999 of the three-phase VSI's 3202
+    // probe solves, each then refined: +10 % per step; 2026-12-04). A rule of
+    // the dt, not of the caller, so the factor-reuse solves at that dt read the
+    // same factor. Reset on return: the cache outlives the run.
+    cache.set_small_dt_pivot_threshold(h_refine_trap, Real{1e-3});
+    struct SmallDtPivotReset {
+        pwl::PwlStateSpaceCache& c;
+        ~SmallDtPivotReset() { c.set_small_dt_pivot_threshold(Real{-1}, Real{0}); }
+    } small_dt_pivot_reset{cache};
     // only a probe-sized linear solve takes the out-of-line path below: every
     // other linear solve keeps the inline one
     const bool nl_path = static_cast<bool>(nl_effective);
@@ -981,12 +994,9 @@ inline SimulationResult run_transient_trbdf2(
             [&] { cache.solve_at(m, dt_use, b_ex, out_x); },   // solve-point
             [&]() PULSIM_STEP_DRIVER -> bool {   // out of line: the default path keeps its layout
         if (!nl_effective) {   // a probe-sized linear solve
-            // trapezoidal: factored with a diagonal pivot preference (1e-3,
-            // KLU's default threshold), so a node row keeps its own column
-            // against an inductor branch row's unit entry; the refinement
-            // below stays as the net
-            cache.solve_at(m, dt_use, b_ex, out_x,   // solve-point
-                           trap ? Real{1e-3} : Real{0});
+            // (factored with the diagonal pivot preference set above; the
+            // refinement stays the net)
+            cache.solve_at(m, dt_use, b_ex, out_x);   // solve-point
             refine_probe(m, dt_use, b_ex, out_x,
                          trap ? step::kRefineOmegaFloor : refine_floor);
             return true;

@@ -1876,14 +1876,15 @@ public:
     /// When `dt == this->dt()`, delegates to the primary
     /// `solve(mask, b_extra, x)` (same fast path, bit-identical).
     ///
-    /// `diag_pivot_tol` > 0 factors with a diagonal pivot preference
-    /// (DirectSolver::set_diagonal_pivot_threshold); a resident factor taken
-    /// with another threshold is refactored. 0: plain partial pivoting.
+    /// An event factor at 0 < dt <= the small-dt bound takes a diagonal
+    /// pivot preference (`set_small_dt_pivot_threshold`); a resident factor
+    /// taken under another threshold is refactored.
     void solve_at(const topology::SwitchStateMask& mask,
                    Real dt,
                    const Vector& b_extra,
-                   Vector& x,
-                   Real diag_pivot_tol = Real{0}) const {
+                   Vector& x) const {
+        const Real diag_pivot_tol =
+            (dt > Real{0} && dt <= small_dt_max_) ? small_dt_tol_ : Real{0};
         if (dt == dt_) {
             solve(mask, b_extra, x);
             return;
@@ -2002,6 +2003,15 @@ public:
         }
         const EventEntry& e = it->second;
         e.solver->solve_neg_sum(e.b_constant, b_extra, x);
+    }
+
+    /// Event factors at 0 < dt <= `dt_max` pivot with a diagonal preference
+    /// `tol` (DirectSolver::set_diagonal_pivot_threshold); (-1, 0), the
+    /// default, keeps plain partial pivoting everywhere. Set by TR-BDF2 for
+    /// its probe-sized steps and reset when the run returns.
+    void set_small_dt_pivot_threshold(Real dt_max, Real tol) noexcept {
+        small_dt_max_ = dt_max;
+        small_dt_tol_ = tol;
     }
 
     /// The resident factor `solve_at(mask, dt, …)` just used, read-only: no
@@ -3028,6 +3038,8 @@ private:
     // assembly regime and one symbolic analysis per regime, shared by
     // segments, event entries and the rank-1 solver. Mutated only on the
     // miss paths, which already mutate the cache.
+    Real small_dt_max_ = Real{-1};   // set_small_dt_pivot_threshold
+    Real small_dt_tol_ = Real{0};
     mutable SegmentAssembler asm_;
     mutable std::shared_ptr<const sparse::SymbolicAnalysis> sym_dynamic_;
     mutable std::shared_ptr<const sparse::SymbolicAnalysis> sym_static_;
