@@ -66,10 +66,13 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   a backward-Euler re-take of the second stage has the smaller local error
   in the stored-energy norm, with the one-mode fit's misfit on the re-take
   counted against it (an under-resolved oscillation or a second mode on the
-  piece is left to SDIRK), the piece keeps SDIRK's slow content with the
-  re-take's fast mode, counted in
-  `result.counters["restart_monotone_pieces"]` (with the sensitivities on:
-  the backward-Euler stage itself). The step after such a piece runs the
+  piece is left to SDIRK), the piece keeps the backward-Euler stage, counted
+  in `result.counters["restart_monotone_pieces"]` (fixed: it kept a mix of
+  the stages, SDIRK's slow content with the re-take's fast mode, which no
+  solve produced; the stored row broke KCL at the capacitor's nodes by up
+  to 3.5e-4 of its current, 1.12 mA on a 100 V bridge rectifier at
+  dt = 15–100 µs; against the exact engine it was about as accurate, its
+  largest state error up to 1.6× smaller at a coarse step). The step after such a piece runs the
   same test on the same diode's signals (counted there too), for what the
   piece leaves of the mode: all of it when the piece is too short for the
   mode (z > −(1 + √2) on it), or the re-take's own lag. Before, that step's
@@ -81,9 +84,21 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   the short piece itself keeps that piece's error on the mode (up to 2.6 V
   off the exact engine at dt = 1, 2, 3, 4 and 10 ns; at some step sizes the
   exact engine projects that mode away, so this row cannot be graded there), and where that
-  piece's z lies just below −(1 + √2) SDIRK's small overshoot is kept
-  because its local error is the smaller: 16 of 191 step sizes from 0.5 to
-  10 ns still store up to 24.66 V on that row (72 before). A start-up transient faster than the step (a
+  piece's z lies in (−3.036, −(1 + √2)) SDIRK's overshoot (R(z) down to
+  −0.072 of the mode) is kept because its one-mode local error is the
+  smaller there (at z = −2.86: |R − e^z| = 0.112 against backward Euler's
+  0.123): 16 of 191 step sizes from 0.5 to 10 ns still store up to 24.66 V
+  on that row (72 before; re-measured after the mix was removed, unchanged).
+  Each of the 16 maxima is such a row, z from −3.00 to −2.68; at 1 ns the
+  maximum, 24.049 V (0.016 V inside the bound), is one too, at z = −2.91,
+  0.12 from −3.036 (an 11.6 ps longer piece), far above round-off.
+  Bounding that row needs a piece scheme that is monotone (R(z) ≥ 0) and as
+  accurate as SDIRK on that band (the piece's z is set by where the diode's
+  zero-current turn-off falls between two grid points). On a piece much shorter
+  than the step (the gate edge 1.9e-14 s before a grid point at
+  dt = 10 ns) the row's capacitor current is solved through C/(γh) and
+  reads one or two ulps of the capacitor voltage times that: 4.4e-5 A of
+  KCL at the DCM buck's output node, on those rows only. A start-up transient faster than the step (a
   capacitor charged from 0 V through a diode, τ = dt/10) is sub-stepped when
   the backward-Euler re-take's own fast error decides the sign it keeps
   (`result.counters["restart_substeps"]`, at most 2^`max_dt_halvings` pieces

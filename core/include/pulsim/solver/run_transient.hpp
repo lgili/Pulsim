@@ -1023,6 +1023,7 @@ inline SimulationResult run_transient(
     // the (sub)step that starts where a located flip's piece ended (run_restart's B):
     // that flip's bits, for the kink test there too
     Real kink_next_t = std::numeric_limits<Real>::quiet_NaN();
+    Size kink_gen = 0;   // counts writes of kink_bits (a discarded cut's restore checks it)
     std::vector<bool> kink_bits, kink_pre;
     // the interval (a, b] that starts ON rl_loc's located crossing: 'lcp' keeps
     // its located flips there (keep_located_crossing)
@@ -5577,21 +5578,17 @@ inline SimulationResult run_transient(
         // ring after a DCM turn-off (ζ = 0.3, ωh 8–10) kept states up to 1.7× SDIRK's
         // local error without this check. Two real modes on one piece can still pass
         // it (a slower mode inflates x_s − x_b), so the residual is also taken as the
-        // misfit of every estimate: the state kept (mix: (R_b − e^z)f; x_b: its error)
-        // must beat SDIRK's with ‖δ‖ against it on both sides, e_kept + 2‖δ‖ < e_s. NumPy
+        // misfit of every estimate: the state kept (x_b: its error) must beat SDIRK's
+        // with ‖δ‖ against it on both sides, e_b + 2‖δ‖ < e_s. NumPy
         // sweeps of the stages (160k random passive M x' = (−G + S)x + b, one stiff node
         // or not; an LC ring at every phase, ζ ≤ 0.3, ωh ≤ 20) keep no worse state.
-        // Kept, the state is SDIRK's
-        // slow content with backward Euler's fast mode, x_s − (R − R_b)f: an affine
-        // combination of x0, x1, x_s with a zero-sum second difference, so every linear
-        // invariant (a node set's charge, a loop's flux) and every linear algebraic row
-        // with sources affine over the piece holds, and the commit from x1 books the
-        // piece as the kept backward-Euler stage (unless a diode's signal changes sign
-        // between x_b and the mix: then x_b). With the sensitivities on or a
-        // nonlinear device stamped, the backward-Euler stage itself is kept (its own
-        // record; a mixed state is no solve there). shortcut: nonlinear capacitors and
-        // saturable inductors are not in the norm; add them if one ever carries such a mode.
-        auto kink_keep_be = [&](Real r, bool mix_ok) PULSIM_STEP_DRIVER -> bool {
+        // Kept, the state is the backward-Euler stage x_b, a solve: every stored row holds
+        // the circuit's equations with the capacitor currents the commit books. (A mix of
+        // the stages, SDIRK's slow content with backward Euler's fast mode, read about as
+        // close to the exact engine, its exact-scoreboard cells −33 %..+4.5 % of this one's,
+        // and broke KCL on its rows by up to 3.5e-4 of the capacitor's current.) shortcut: nonlinear capacitors and saturable
+        // inductors are not in the norm; add them if one ever carries such a mode.
+        auto kink_keep_be = [&](Real r) PULSIM_STEP_DRIVER -> bool {
             const Real u = (Real{1} + std::sqrt(Real{2})) / r - Real{1};
             const Real a = Real{1} / (Real{1} + u);
             const Real R = (Real{1} - std::sqrt(Real{2}) * u) * a * a;
@@ -5600,8 +5597,8 @@ inline SimulationResult run_transient(
             const Real det = kGamma * (R - a) - (Real{1} - kGamma) * (a - Real{1});
             const auto& es = history.entries();
             // per state: SDIRK's error, backward Euler's, the one-mode model's residual on the
-            // backward-Euler reading, that reading's distance from SDIRK's, the mix's error
-            ip_d.resize(5 * es.size());
+            // backward-Euler reading, that reading's distance from SDIRK's
+            ip_d.resize(4 * es.size());
             for (Size k = 0; k < es.size(); ++k) {
                 const auto& e = es[k];
                 auto st = [&](const Vector& v) {
@@ -5612,18 +5609,17 @@ inline SimulationResult run_transient(
                 const Real s0 = st(band_x0), s1 = st(rs_x1), ss = st(rs_x2), sb = st(x);
                 const Real f = (kGamma * (ss - s1) - (Real{1} - kGamma) * (s1 - s0)) / det;
                 const Real sd = (ss - sb) - (R - Rb) * f;
-                ip_d[5 * k] = (R - ez) * f;
-                ip_d[5 * k + 1] = (Rb - ez) * f - sd;
-                ip_d[5 * k + 2] = sd;
-                ip_d[5 * k + 3] = ss - sb;
-                ip_d[5 * k + 4] = (Rb - ez) * f;
+                ip_d[4 * k] = (R - ez) * f;
+                ip_d[4 * k + 1] = (Rb - ez) * f - sd;
+                ip_d[4 * k + 2] = sd;
+                ip_d[4 * k + 3] = ss - sb;
             }
-            Real n[5] = {0, 0, 0, 0, 0};   // the five in the energy norm
-            for (int j = 0; j < 5; ++j) {
-                for (Size k = 0; k < es.size(); ++k) n[j] += es[k].C_or_L * ip_d[5 * k + j] * ip_d[5 * k + j];
+            Real n[4] = {0, 0, 0, 0};   // the four in the energy norm
+            for (int j = 0; j < 4; ++j) {
+                for (Size k = 0; k < es.size(); ++k) n[j] += es[k].C_or_L * ip_d[4 * k + j] * ip_d[4 * k + j];
                 for (const auto& tc : history.transformer_couplings()) {
                     n[j] += Real{2} * models::TwoWindingTransformer::mutual_inductance(tc.params) *
-                            ip_d[5 * tc.p_entry_idx + j] * ip_d[5 * tc.s_entry_idx + j];
+                            ip_d[4 * tc.p_entry_idx + j] * ip_d[4 * tc.s_entry_idx + j];
                 }
             }
             // the model must explain the backward-Euler reading (an independent one) better
@@ -5631,23 +5627,7 @@ inline SimulationResult run_transient(
             if (!(n[1] < n[0] && n[2] < n[3])) return false;
             // each estimate is off by up to the model's misfit ‖δ‖: the state kept must beat
             // SDIRK with the misfit against it on both sides
-            const Real e_s = std::sqrt(n[0]), mf = Real{2} * std::sqrt(n[2]);
-            if (mix_ok && !sx.on && !nl_refresh_effective && std::sqrt(n[4]) + mf < e_s) {
-                // the mix extrapolates (its weight on x1 is up to −1.78): kept only if every
-                // diode's signal keeps its sign at x_b (else x_b itself, in its mode)
-                Vector xm = rs_x2 - ((R - Rb) / det) *
-                                        (kGamma * (rs_x2 - rs_x1) - (Real{1} - kGamma) * (rs_x1 - band_x0));
-                bool same = true;
-                for (Size q = 0; same && q < diodes.entries().size(); ++q) {
-                    same = (events::crossing_signal(diodes, q, xm) > Real{0}) ==
-                           (events::crossing_signal(diodes, q, x) > Real{0});
-                }
-                if (same) {
-                    x = std::move(xm);
-                    return true;
-                }
-            }
-            return std::sqrt(n[1]) + mf < e_s;   // x_b itself
+            return std::sqrt(n[1]) + Real{2} * std::sqrt(n[2]) < std::sqrt(n[0]);
         };
         // A: a turn-off the (sub)step cannot judge. SDIRK's stage 2 turned a diode off
         // and the backward-Euler re-take kept it on (on_to_off, keep_be): the flip is
@@ -6031,8 +6011,8 @@ inline SimulationResult run_transient(
                 }
             }
             // kink_keep_be keeps a re-take only if backward Euler's mode error |R_b − e^z|·‖f‖ is
-            // below SDIRK's |R − e^z|·‖f‖ (its misfit only adds): ‖f‖ cancels, so for z > −3.05
-            // (d2/d1 > 1.27) the re-take is refused before it is solved. The carried step only:
+            // below SDIRK's |R − e^z|·‖f‖ (its misfit only adds): ‖f‖ cancels, so for z > −3.036
+            // (d2/d1 > 1.278) the re-take is refused before it is solved. The carried step only:
             // a piece's refusal also decides its carry (the cl_boost_pi split paid 124 there)
             if (kink_be && kink_c) [[unlikely]] {
                 const Real u = (Real{1} + std::sqrt(Real{2})) / kink_r - Real{1};
@@ -6081,9 +6061,7 @@ inline SimulationResult run_transient(
                     run_event_iteration(t_from + h, Real{2} * h_b, true);
                     diodes.snapshot_on_bits_into(rs_bits_be);
                     keep_be = rs_bits_be == rs_bits;
-                    // a carried step keeps x_b, not the mix: over a whole step the mix is no solve
-                    // (the rectifier's KCL at a capacitor node off by 8.6e-5 A on its rows)
-                    if (kink_be && keep_be) keep_be = kink_keep_be(kink_r, !kink_c);
+                    if (kink_be && keep_be) keep_be = kink_keep_be(kink_r);
                 } catch (const pwl::NewtonRoundoffBudgetExceeded&) {
                     throw;   // a run budget: never swallowed by a retry
                 } catch (const std::runtime_error&) {
@@ -6150,6 +6128,7 @@ inline SimulationResult run_transient(
             if (ip_kink) [[unlikely]] {   // (a re-run of the piece rewrites it; a discarded cut puts it back)
                 kink_next_t = kink_be && !kept_be_2 ? std::numeric_limits<Real>::quiet_NaN() : t_from + h;
                 kink_bits = rl_loc.bits;
+                ++kink_gen;
                 kink_pre = rl_loc.pre;
             }
             // F-Z-11 (the split): every other flip of the (sub)step is located
@@ -6681,7 +6660,8 @@ inline SimulationResult run_transient(
             // fallback and lost consistent_start's "nothing can jump" skip). The rule
             // alone writes those fields only here, read at td only: unchanged
             if (split) rl_loc0 = rl_loc;
-            const Real knt0 = kink_next_t;   // (its bits are read only at a matching time)
+            const Real knt0 = kink_next_t;
+            const Size kg0 = kink_gen;
             const Real lka0 = loc_keep_a, lkb0 = loc_keep_b;   // a discarded cut's interval goes too
             const Real owner0 = lines.owner;
             const Size n0 = lines.n;
@@ -6729,7 +6709,8 @@ inline SimulationResult run_transient(
                 if (!std::isnan(mev0)) mode_ev_x = mevx0;
                 if (split) {
                     rl_loc = rl_loc0;
-                    kink_next_t = knt0;
+                    // the cut's piece rewrote the bits: that carry is lost, not misapplied
+                    kink_next_t = kink_gen == kg0 ? knt0 : std::numeric_limits<Real>::quiet_NaN();
                 } else {
                     rl_loc.t = rlt0;
                 }
