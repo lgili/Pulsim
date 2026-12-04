@@ -42,6 +42,10 @@ passes and one back-substitution on the resident factor; no solve is repeated an
 `rlc152_trbdf2` +0.31 % and `island_trbdf2` +0.35 % (no diode event and no refinement applied there;
 not attributed further),
 `buck_pwl` +0.03 % and `vsi_pwl` −0.00 % (inside the copy's spread: the fixed engine is not touched).
+The right limit at the instant alone (a package of that merge only, same rounds): `buck_trbdf2`
++0.42 %, `bridge_trbdf2` +0.43 %, `vsi_trbdf2` −0.09 % (copy +0.06 %), `rlc152_trbdf2` +0.33 %,
+`island_trbdf2` +0.36 %; the rest is the refinement. On `rlc152` and `island` no diode event happens,
+so that part is the engine's code layout, not the right-limit solve.
 
 What moves (base against tip, every trbdf2 golden and reference cell x {default, `lcp`, `shadow`},
 344 cells): 221 bit-identical; 76 differ only in the stored right limits (`res.times`, `res.states`,
