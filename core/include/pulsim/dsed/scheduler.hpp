@@ -872,8 +872,9 @@ public:
                         x = x_evt_;
                         x_pre_event = x;
                         step_fired = true;
-                        // one flag test per event on a run with no band-exit root
-                        if (drift_seen_) [[unlikely]]
+                        // a located diode root's law-check allowance (one flag test per
+                        // event on a run without one)
+                        if (drift_seen_)
                             note_fired_exit_(t, evt->pred_index, evt->aux_index, mask_before);
                         fire_event_(t, *evt->name, evt->type, x,
                                      rk_state, result,
@@ -1807,6 +1808,25 @@ private:
                 const auto xa = [&]() -> const Vector& {
                     return ta == t_at(k) ? x_at(k) : x_tmp_;
                 };
+                // a bracketed root: the locator returns the end past the crossing, so the
+                // event's left limit reads g there, up to |g'|·t_tol past the threshold
+                // (1e-18 s × 3e5 V/s = 3e-13 V on a 1 us step, ~6× the law check's band);
+                // logged like a band exit for the law check's event row
+                // (`off`: the drift branch's shift of g to its band exit, -s·B; the
+                // row then reads up to B plus that overshoot past the threshold)
+                const auto bracketed = [&](Real a, Real b, Real g_a, Real g_b, Real off) {
+                    Real tl = b, gl = g_b;
+                    const Real r = locate_root_bracket([&](Real tau) {
+                        const Real g = g_at(tau) + off;
+                        if (g != Real{0} && (g > Real{0}) == (g_b > Real{0})) { tl = tau; gl = g; }
+                        return g;
+                    }, a, b, g_a, g_b, t_tol, output_rtol_ == Real{0});
+                    if (dio && drift_exit_.size() > ip && (r == tl || off != Real{0})) {
+                        drift_exit_[ip] = {r, std::abs(off) + (r == tl ? std::abs(gl) : Real{0})};
+                        drift_seen_ = true;
+                    }
+                    return r;
+                };
                 // a crossing (or an exact zero) between two values inside B is
                 // confirmed by the first significant value after it
                 const auto confirmed = [&] {
@@ -1830,13 +1850,14 @@ private:
                         const Real off = static_cast<Real>(s) * ba;
                         const Real ga_s = ga + off;
                         if (strict && !(ba > Real{0} && ga_s * (gb + off) < Real{0})) return;
-                        root = ga_s == Real{0} ? ta
-                            : locate_root_bracket([&](Real tau) { return g_at(tau) + off; },
-                                                  ta, tb, ga_s, gb + off, t_tol,
-                                                  output_rtol_ == Real{0});
                         // the law check's event-row bound, kept off the step's path: read
                         // only when this root fires (same predicate, same instant)
-                        if (drift_exit_.size() > ip) { drift_exit_[ip] = {*root, ba}; drift_seen_ = true; }
+                        if (ga_s == Real{0}) {
+                            root = ta;
+                            if (drift_exit_.size() > ip) { drift_exit_[ip] = {ta, ba}; drift_seen_ = true; }
+                        } else {
+                            root = bracketed(ta, tb, ga_s, gb + off, off);
+                        }
                     }
                 };
                 if (drift_only && k == scan_from) {
@@ -1845,7 +1866,7 @@ private:
                 } else if (ga * gb < Real{0}) {
                     // coming back from past the threshold is no event
                     if (starts_admissible_(p.type, ga) && confirmed())
-                        root = locate_root_bracket(g_at, ta, tb, ga, gb, t_tol, output_rtol_ == Real{0});
+                        root = bracketed(ta, tb, ga, gb, Real{0});
                 } else if (gb == Real{0}) {
                     // zero to zero is no crossing (a diode at rest)
                     if (ga != Real{0} && starts_admissible_(p.type, ga) && confirmed())
@@ -1877,8 +1898,7 @@ private:
                         // past the threshold is a way back: no event, as in the scan)
                         if (gm * v.ga < Real{0} && static_cast<Real>(s) * v.ga > Real{0}
                             && std::abs(gm) > bound_at(m, x_tmp_)) {
-                            root = locate_root_bracket(g_at, v.a, m, v.ga, gm, t_tol,
-                                                       output_rtol_ == Real{0});
+                            root = bracketed(v.a, m, v.ga, gm, Real{0});
                             break;
                         }
                         st[static_cast<std::size_t>(sp++)] = Piece{m, gm, v.b, v.gb, v.depth + 1};
@@ -2959,18 +2979,19 @@ public:
             }
         }
         if (!(system_.current_mask() == m_end)) system_.set_mask(m_end);
-        // The left limit of an event the locator placed at a band exit g = -B_loc
-        // (the drift branch; B_loc from the step's scale, not this sample's), read
-        // by the fired diode and by every diode the event switches the same way
-        // (same law unit, same pre- and post-event bits: D4, in series with D1,
-        // reads the same current). |g_row| <= |g_loc| + |g_row - g_loc|: the
-        // located read is -B_loc plus the bracket's last move |g'|·t_tol (4.6e-13 A
-        // against B = 1.86e-11 A on the bridge of DECISIONS F17; not bounded by B
-        // in general: a steeper exit is still refused, never hidden), and the
-        // stored read of that instant differs from it by at most the two reads'
-        // bounds, B_loc + band. Any other row or diode keeps its band. (A pass of
-        // its own: inside the row loop it cost +0.37 % per step on bridge3, LTO.)
-        if (!law_exit_.empty()) [[unlikely]]
+        // The left limit of a located event (a bracketed root, the locator's end
+        // past the crossing; or a band exit g = -B_loc, the drift branch, B_loc from
+        // the step's scale, not this sample's), read by the fired diode and by every
+        // diode the event switches the same way (same law unit, same pre- and post-
+        // event bits: D4, in series with D1, reads the same current). The noted
+        // allowance is B_loc (0 for a sign change) plus the root's own last read
+        // past it, |g'|·t_tol at most (4.6e-13 A against B = 1.86e-11 A on the bridge
+        // of DECISIONS F17; 3e-13 V against a band of 3.6e-14 V for a sine current
+        // into 10 nF on 1 us steps); the stored read of that instant differs from the
+        // located one by at most the two reads' bounds. Any other row or diode keeps
+        // its band. (A pass of its own: inside the row loop it cost +0.37 % per step
+        // on bridge3, LTO.)
+        if (!law_exit_.empty())
             for (std::size_t k = ns; k < n; ++k) {
                 const Real t = result.times[rows[k].k];
                 const MaskT& m = *rows[k].m;
@@ -3022,11 +3043,11 @@ public:
         }
     }
 
-    /// The locator placed switch `sw`'s event at t on its band exit g = -band
-    /// (the drift branch), `on` its bit before the event: check_diode_law's
-    /// event-row bound (cleared per run).
+    /// The locator placed switch `sw`'s event at t, its left limit reading up to
+    /// `band` past the threshold (a band exit's B plus the root's overshoot), `on`
+    /// its bit before the event: check_diode_law's event-row bound (cleared per run).
     void note_band_exit(Real t, int sw, Real band, bool on) { law_exit_.push_back({t, sw, band, on}); }
-    /// The fired event's predicate has a band-exit root at exactly t: log it.
+    /// The fired event's predicate has a located root at exactly t: log it.
     PULSIM_HOOKS_NOINLINE void note_fired_exit_(Real t, int pred, int sw, const MaskT& before) {
         const auto ip = static_cast<std::size_t>(pred);
         if (pred >= 0 && ip < drift_exit_.size() && drift_exit_[ip].first == t)
@@ -4694,7 +4715,7 @@ private:
     // per predicate, its last drift root (t, B): a later root of the same predicate is
     // at a later t, so a stale entry never matches a fired event
     std::vector<std::pair<Real, Real>> drift_exit_;
-    bool drift_seen_ = false;   // a band-exit root was located in this run
+    bool drift_seen_ = false;   // a root with a law-check allowance was located in this run
     // The located root's time tolerance (locator) and the state error it
     // carries, x(t + t_tol) − x(t) in the pre-event mode (fire_event_).
     Real loc_t_tol_ = Real{0};
