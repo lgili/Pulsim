@@ -54,7 +54,7 @@ fails when its err_rms grows past 2x the frozen `known_err:`.
 | switching/multilevel/flying_capacitor_3level.yaml | 0.02 | 0.0466 | 3.74e-05 | 3.74e-05 |
 | switching/multilevel/mmc_4cell_chain.yaml | 0.02 | 0.0268 | 5.74e-05 | 5.74e-05 |
 | switching/multilevel/t_type_3level_halfbridge.yaml | 0.02 | 0.0782 | 4.24e-05 | 4.24e-05 |
-| three_phase/three_phase_diode_rectifier.yaml | 0.02 | 1.51 | 0.00765 | 0.0006 |
+| three_phase/three_phase_diode_rectifier.yaml | 0.02 | 1.51 | 0.00765 | 0.000604 |
 
 ### Every cell that differs from its frozen `known:` entry (every configuration)
 
@@ -153,7 +153,7 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | closed_loop/ll15_boost_closed_loop.yaml | 0.22 | 0.0484 | 0.027 | 0.000264 | refused |
 | closed_loop/ll16_flyback_closed_loop.yaml | 0.112 | 0.113 | 0.0942 | 0.000361 | refused |
 | diodes/back_to_back_diodes_sine.yaml | 1.14e-05 | 1.14e-05 | 1.14e-05 | 0 | 1.15e-05 |
-| diodes/diode_bridge_rectifier.yaml | 0.000216 | 0.000177 | 0.000187 | 3.22e-05 | 6.58e-06 |
+| diodes/diode_bridge_rectifier.yaml | 0.000216 | 0.000177 | 0.000188 | 3.22e-05 | 6.58e-06 |
 | diodes/diode_clamp_overvoltage.yaml | 0.00565 | 0.00565 | 0.00565 | 0 | 4.51e-11 |
 | diodes/diode_half_wave_rl_load.yaml | 0.0186 | 0.000586 | 0.000555 | 1.58e-05 | 6.92e-06 |
 | diodes/diode_rectifier.yaml | 0.0139 | 0.00157 | 0.00133 | 0.000183 | 1.26e-05 |
@@ -205,14 +205,14 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | switching/basic/pwm_voltage_rl_filter.yaml | 0.00429 | 6.93e-06 | 6.93e-06 | 6.53e-05 | 2.26e-06 |
 | switching/basic/snubber_rc.yaml | 0.000561 | 0.000561 | 0.00028 | 1.65e-07 | 1.73e-07 |
 | switching/basic/vcswitch_resistor.yaml | 0.0332 | 0.005 | 0.0332 | 0 | 3.16e-06 |
-| switching/boost/boost_classic.yaml | 0.000313 | 5.89e-07 | 3.94e-07 | 9.52e-06 | 6.93e-07 |
+| switching/boost/boost_classic.yaml | 0.000313 | 5.89e-07 | 3.95e-07 | 9.52e-06 | 6.93e-07 |
 | switching/boost/boost_pfc_open_loop.yaml | 0.0304 | 0.0191 | 1.05e-05 | 1.7e-07 | 4.39e-07 |
 | switching/boost/boost_switching_complex.yaml | 0.00192 | 0.000334 | 3.14e-05 | 1.05e-05 | 2.99e-05 |
 | switching/boost/cascaded_boost_buck.yaml | 0.000399 | 2.4e-06 | 2.24e-06 | 5.95e-05 | 2.24e-06 |
 | switching/boost/ll07_boost_vcswitch.yaml | 0.0983 | 0.0445 | 0.0445 | 0.000117 | 0.000179 |
 | switching/boost/ll12_pfc_boost_continuous.yaml | 0.083 | 0.0753 | 0.0753 | 0.000115 | refused |
 | switching/boost/synchronous_boost.yaml | 6.31e-05 | 2.87e-07 | 2.87e-07 | 8.43e-08 | 3e-07 |
-| switching/boost/textbook_erickson_boost_ccm.yaml | 0.000313 | 5.89e-07 | 3.94e-07 | 9.52e-06 | 6.93e-07 |
+| switching/boost/textbook_erickson_boost_ccm.yaml | 0.000313 | 5.89e-07 | 3.95e-07 | 9.52e-06 | 6.93e-07 |
 | switching/boost/two_phase_interleaved_boost.yaml | 0.00019 | 7.76e-07 | 4.32e-07 | 5.56e-06 | 6.62e-07 |
 | switching/buck/buck_dcm.yaml | 0.00183 | 9.92e-07 | 5.84e-07 | 7.69e-06 | 6.01e-07 |
 | switching/buck/buck_hard_switching_reference.yaml | 0.00102 | 7.59e-07 | 7.59e-07 | 2.27e-06 | 8.26e-07 |
@@ -229,7 +229,7 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | switching/buck/textbook_erickson_buck_ccm_r5.yaml | 0.0014 | 8.04e-06 | 8.05e-06 | 1.08e-05 | 5.43e-07 |
 | switching/buck/triple_sync_buck.yaml | 0.00132 | 1.03e-06 | 1.03e-06 | 3.19e-06 | 1.31e-06 |
 | switching/buck_boost/bidirectional_buck_boost.yaml | 0.00132 | 1.05e-06 | 1.05e-06 | 3.15e-06 | 1.34e-06 |
-| switching/buck_boost/buck_boost.yaml | 0.00072 | 6.85e-07 | 6.21e-07 | 7.96e-06 | 1.03e-06 |
+| switching/buck_boost/buck_boost.yaml | 0.00072 | 6.85e-07 | 6.2e-07 | 7.96e-06 | 1.03e-06 |
 | switching/buck_boost/cuk_converter.yaml | 0.000854 | 6.59e-06 | 6.2e-06 | 9.25e-05 | 2.51e-06 |
 | switching/buck_boost/sepic.yaml | 0.00186 | 3.02e-06 | 1.73e-06 | 2.96e-05 | 1.51e-06 |
 | switching/inverter/half_bridge_inverter.yaml | 0.000376 | 1.15e-06 | 1.15e-06 | 9.09e-07 | 1.19e-06 |
@@ -257,7 +257,7 @@ cell disagrees by edge timing; edge err above it: the states differ.
 | thermal/long_run_drift_buck.yaml | 0.000603 | 1.12e-05 | 1.12e-05 | 2.58e-06 | 1.07e-05 |
 | three_phase/interleaved_buck_3ph.yaml | 0.00217 | 0.00245 | 1.72e-06 | 6.53e-08 | 2e-07 |
 | three_phase/three_phase_balanced_rl_load.yaml | 1.82e-06 | 1.83e-06 | 1.83e-06 | 4.22e-05 | 6.01e-07 |
-| three_phase/three_phase_diode_rectifier.yaml | 1.51 | 0.00765 | 0.0006 | 5.51e-05 | 0.00034 |
+| three_phase/three_phase_diode_rectifier.yaml | 1.51 | 0.00765 | 0.000604 | 5.51e-05 | 0.00034 |
 
 ## Analytic set (27 cases; agree = within the frozen ceiling, 1e-3 when none)
 
