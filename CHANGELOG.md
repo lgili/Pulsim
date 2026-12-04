@@ -24,10 +24,13 @@ row at the same instant are within 2.2 mV of it (74 were more than 0.1 V off). A
 the leak (a set whose currents do not meet its KCL, or an inductor whose other end only OFF devices
 hold) keeps its pin and its i/g_off right limit (a late turn-off's row whose solve fails
 that way, 125.76 µs on the 10 ns bridge, stays unpublished as before). The row's other currents (a source's) carry the
-unpinned inductors' ε step (4e-4 A in the LLC benchmark's source). Stored samples and states are
-unchanged; of the 399 identity cells, 10 move: t = 0 rows of the forward and active-clamp forward
-converters (now the exact engine's 16.11 V and 18.88 V, were 0 V), of an inductor chain and a locked
-induction motor (by 1.7e-5 V and 4e-7 V), and the LLC benchmark's rows (by 4e-4 at most).
+unpinned inductors' ε step (4e-4 A in the LLC benchmark's source). Not applied in a run with an
+induction machine, a PMSM or an external device (node references the graph does not list). Stored
+samples and states are unchanged in every run measured (the 399 identity cells, the bridge at 10 and
+5 ns), but the row also feeds the split's sub-step judge, so a run that arms `max_dt_halvings` could
+move. Of the 399 identity cells, 10 move: t = 0 rows of the forward and active-clamp forward
+converters (now the exact engine's 16.11 V and 18.88 V, were 0 V), of an inductor chain and a locked-rotor
+motor's three-inductor equivalent (by 1.7e-5 V and 4e-7 V), and the LLC benchmark's rows (by 4e-4 at most).
 
 ### Fixed: the fixed engine no longer publishes a late diode turn-off's right limit
 

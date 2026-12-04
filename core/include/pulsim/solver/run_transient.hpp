@@ -4170,12 +4170,27 @@ inline SimulationResult run_transient(
                     return a;
                 };
                 Size si = 0;   // a Switch branch's bit (assemble's order)
+                bool opaque = false;   // a device whose node references the graph does not list
                 for (Size b = 0; b < nb; ++b) {
                     const auto& br = graph.branch(static_cast<Index>(b));
                     const bool sw = br.kind == topology::BranchKind::Switch;
                     const bool open = rl_ent[b] >= 0 || (sw && !stamped_mask.get(si));
                     si += sw ? 1 : 0;
                     if (!open) rl_uf[static_cast<Size>(root(br.from))] = root(br.to);
+                    if (!pool.is_registered(static_cast<Index>(b))) continue;
+                    // current into nodes without a graph edge (dc_assemble's list): an
+                    // ideal transformer's primary, a gyrator's port 1 join their nodes;
+                    // a machine's or an external law's references: no set at all
+                    using SK = pwl::DevicePool::StoredKind;
+                    const SK kb = pool.kind_of(static_cast<Index>(b));
+                    if (kb == SK::IdealTransformer || kb == SK::Gyrator) {
+                        const auto [p1, q1] = kb == SK::Gyrator
+                            ? pool.control_nodes(static_cast<Index>(b))
+                            : pool.ideal_transformer_primary_nodes(static_cast<Index>(b));
+                        rl_uf[static_cast<Size>(root(p1))] = root(q1);
+                    }
+                    opaque = opaque || kb == SK::PmsmMna || kb == SK::InductionMachineMna ||
+                             kb == SK::ExternalDevice;
                 }
                 rl_cs.assign(rl_uf.size(), Real{0});   // per set: Σ currents out, largest, count
                 rl_cm.assign(rl_uf.size(), Real{0});
@@ -4183,6 +4198,8 @@ inline SimulationResult run_transient(
                 rl_cut.assign(ents.size(), 0);
                 rl_ka.assign(ents.size(), -1);   // its held set on the from / to side
                 rl_kb.assign(ents.size(), -1);
+                rl_nset = 0;
+                if (opaque) return;
                 const Index rg = root(gnd);
                 for (int pass = 0; pass < 2; ++pass) {
                     for (Size k = 0; k < ents.size(); ++k) {
