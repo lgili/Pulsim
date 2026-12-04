@@ -221,6 +221,19 @@ public:
         return r;
     }
 
+    /// rhs(t, x) into `out` with no heap call once `out` is sized (the exact
+    /// locator's uncertified dip check); the same sums in the same order as rhs()
+    void rhs_into(Real t, const Vector& x, Vector& out) const {
+        ensure_current_resolved_();
+        out.noalias() = current_entry_->A * x;
+        if (!has_dynamic_sources_) {
+            out += current_entry_->b_constant;
+        } else {
+            rhs_bx_.noalias() = current_entry_->b_projection * build_time_varying_b_extra_(t);
+            out += current_entry_->b_constant + rhs_bx_;
+        }
+    }
+
     [[nodiscard]] const MaskT& current_mask() const {
         if (!current_mask_set_) {
             throw std::runtime_error(
@@ -2233,6 +2246,7 @@ private:
         }
     }
     mutable Vector scale_xf_, rf_tmp_, proj_b_;
+    mutable Vector rhs_bx_;   // rhs_into's source share
 
     void recover_plain_into_(const LTIEntry& e, Real t, const Vector& x,
                              Eigen::Ref<Vector> out, Real left_by) const {

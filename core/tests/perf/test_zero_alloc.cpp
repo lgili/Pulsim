@@ -1386,3 +1386,36 @@ TEST_CASE("exact engine: no heap call per event row (diode events, gate events)"
         check("buck", a, c, 500);
     }
 }
+
+// the exact locator's uncertified dip check (a Pade-tier mode) reads x' through
+// rhs_into: no heap call once its output is sized, and the same bits as rhs().
+// (A Pade-tier run is not allocation-free as a whole: exact_advance_into to an
+// arbitrary instant builds its matrix exponential afresh, ~400 Eigen heap calls
+// per located event on a diode bridge, with or without that check.)
+TEST_CASE("NativeCircuitBuilderAdapter::rhs_into: no heap call, rhs()'s bits",
+          "[v2][perf][zero_alloc][dsed]") {
+    for (const bool sine : {false, true}) {
+        builder::CircuitBuilder b;
+        if (sine) b.add_sine_voltage_source("V", "v", "gnd", 0.5, 1.0, 1e5);
+        else b.add_voltage_source("V", "v", "gnd", 1.0);
+        b.add_resistor("R", "v", "m", 2.0);
+        b.add_inductor("L", "m", "n", 1e-6);
+        b.add_capacitor("C", "n", "gnd", 1e-6);
+        PwlStateSpaceCache cache{b.graph(), b.pool()};
+        dsed::NativeCircuitBuilderAdapter<> ad{b.graph(), b.pool(), cache};
+        ad.set_mask(SwitchStateMask(b.graph().num_switches()));
+        Vector x(ad.n_state());
+        for (Index i = 0; i < x.size(); ++i) x[i] = 0.3 + 0.7 * static_cast<Real>(i);
+        Vector out;
+        ad.rhs_into(1.3e-6, x, out);   // sizes out (and the adapter's work vector)
+        const std::size_t before = g_new_count.load();
+        Eigen::internal::set_is_malloc_allowed(false);
+        ad.rhs_into(2.1e-6, x, out);
+        Eigen::internal::set_is_malloc_allowed(true);
+        if (kCountsMeaningful) CHECK(g_new_count.load() - before == 0);
+        const Vector ref = ad.rhs(2.1e-6, x);
+        INFO("sine source " << sine);
+        REQUIRE(out.size() == ref.size());
+        for (Index i = 0; i < ref.size(); ++i) REQUIRE(out[i] == ref[i]);
+    }
+}

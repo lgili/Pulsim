@@ -1891,7 +1891,7 @@ private:
                     // above, same prefix, already asked aq_of()): the ends alone
                     // hid a dip through the threshold and back inside one scan interval
                     root = uncertified_dip_(p, *dio, s, t0, x0, t1, x1, ta, xa(), ga, tb,
-                                            x_at(k + 1), gb, t_tol);
+                                            x_at(k + 1), gb, t_tol, result.n_predicate_evals);
                 }
                 ga = gb;
             }
@@ -1934,7 +1934,7 @@ private:
     PULSIM_HOOKS_NOINLINE std::optional<Real> uncertified_dip_(
         const P& p, const SchedulerDiode& dio, int s, Real t0, const Vector& x0, Real t1,
         const Vector& x1, Real ta, const Vector& xa, Real ga, Real tb, const Vector& xb, Real gb,
-        Real t_tol)
+        Real t_tol, std::size_t& n_evals)
         requires HasExactStep<System> {
         if constexpr (requires { system_.rhs(ta, xa); }) {
             const Real sr = static_cast<Real>(s);
@@ -1944,10 +1944,17 @@ private:
             const Real v0 = std::max(signal_abs_(dio, t0, x0), signal_abs_(dio, t1, x1));
             const auto g_at = [&](Real tau) {
                 advance_(t0, x0, tau - t0, x_tmp_);
+                ++n_evals;
                 return p.value(tau, x_tmp_);
             };
             const auto slope = [&](Real t, const Vector& x) {
-                dip_x_ = x + system_.rhs(t, x);
+                if constexpr (requires { system_.rhs_into(t, x, dip_rhs_); }) {
+                    system_.rhs_into(t, x, dip_rhs_);   // sized once: no heap call per read
+                    dip_x_ = x + dip_rhs_;
+                } else {
+                    dip_x_ = x + system_.rhs(t, x);
+                }
+                n_evals += 2;
                 return p.value(t, dip_x_) - p.value(t, x);
             };
             struct Piece { Real a, ga, da, b, gb, db; int depth; bool ga_sig; };
@@ -1994,11 +2001,11 @@ private:
             }
         } else {
             (void)p; (void)dio; (void)s; (void)t0; (void)x0; (void)t1; (void)x1; (void)ta;
-            (void)xa; (void)ga; (void)tb; (void)xb; (void)gb; (void)t_tol;
+            (void)xa; (void)ga; (void)tb; (void)xb; (void)gb; (void)t_tol; (void)n_evals;
         }
         return std::nullopt;
     }
-    Vector dip_x_;   // uncertified_dip_'s work state
+    Vector dip_x_, dip_rhs_;   // uncertified_dip_'s work state
 
     /// Exact advance into a caller buffer (no allocation when the
     /// System offers `exact_advance_state_into`).
