@@ -3723,6 +3723,8 @@ void init_module(py::module_& m) {
                 }
                 d["mode_structure_checks"] = r.mode_structure_checks;
                 d["ideal_loop_releases"] = r.ideal_loop_releases;
+                d["newton_tie_accepts"] = r.newton_tie_accepts;
+                d["newton_tie_residual_max"] = r.newton_tie_residual_max;
                 return d;
             },
             "Fixed-step loop counters (pwl engine; 0 elsewhere): "
@@ -3730,7 +3732,10 @@ void init_module(py::module_& m) {
             "one per distinct solve time), `segment_searches` (segment "
             "lookups not absorbed by the last-segment memo), "
             "`rollback_snapshots` (steps whose pre-step state was "
-            "copied for a possible rollback).")
+            "copied for a possible rollback), `newton_tie_accepts` / "
+            "`newton_tie_residual_max` (solves accepted with an isolated "
+            "island's preflight tie stiffened, and the largest residual "
+            "they left on the original equations, in A).")
         .def_readonly("final_snapshot",
                        &SimulationResult::final_snapshot,
                        "Complete state at the end of the run. Pass "

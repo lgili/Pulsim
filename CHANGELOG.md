@@ -6,6 +6,38 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: the hysteretic-primary PSFB runs at 20 and 10 ns on the fixed engine, with its floating secondary tied (and says so)
+
+A step that survives neither the dt halvings nor their direct-form walk (below) now walks the halvings
+a third time, retrying each failed solve in the direct form with the preflight's tie of an isolated
+subnet stiffened from 1 GOhm to 1 kOhm. Only a tie that is its island's single path to ground is
+stiffened (`pwl::sole_auto_tie_nodes`): it carries no current in exact arithmetic at any value. A
+solve is accepted only if the ORIGINAL equations pass the direct form's tests at its last two
+iterates; no tolerance changed. In the computed solution the island sits at mV, not 0, so the tie
+leaves up to µA on the original equations, which only the scale-relative residual test passes. Every
+run that takes it warns once (`RuntimeWarning`: the count, the largest residual left in amperes, and
+the workaround, an explicit resistor from the floating output to ground), and records
+`res.counters['newton_tie_accepts']`, `res.counters['newton_tie_residual_max']` and
+`res.diagnostics['newton_tie']`. A run that completed before never reaches the third walk;
+`trbdf2` never takes it; a circuit with no isolated island aborts as before.
+
+PSFB of `test_newton_stall_and_mask_chatter.py`, `v(vout) - v(rect_neg)` time-averaged over 1.5-2 ms:
+
+| primary, `dt` | before | after | explicit 1 kOhm `rect_neg`-ground |
+|---|---|---|---|
+| hysteretic, 50 ns | 6.8762 V | 6.8762 V | 6.8762 V |
+| hysteretic, 20 ns | aborts | 6.8581 V (10 tied solves, ≤ 5.6e-8 A) | 6.8709 V |
+| hysteretic, 10 ns | aborts | 6.8598 V (33 tied solves, ≤ 5.0e-7 A) | 6.8709 V |
+| hysteretic, 5 ns | aborts | aborts at 391 µs | 6.8499 V |
+| hysteretic, 2 ns | aborts at 1.5 µs | aborts at 1.5 µs | 6.8369 V |
+| saturable, 2 ns | aborts at 41.5 µs | aborts at 1.61 ms | 6.9493 V |
+
+Still open, and why: there, with the secondary tied, the direct form still cycles with period 2
+(0.5-1.5 mV, residual 3e-9 to 1e-8 A) in a part held only by OFF devices (1e-9 S against companions
+near 1e6 S at these steps). That part is not isolated by topology, its potential is set by those
+leakages, and no tie there is exact (one at `rect_neg` left 7e-5 A). The abort note now says the tie
+retry was tried and why it cannot help.
+
 ### Fixed: a saturable-primary PSFB with PWL rectifier diodes runs at 20, 10 and 5 ns on the fixed engine (it aborted below 50 ns)
 
 The cause was not the diode-mask chatter this was filed as: the diode mask is fixed during a Newton

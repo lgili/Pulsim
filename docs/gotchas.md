@@ -114,7 +114,9 @@ of a nearly floating subnet (a secondary held to ground only by the
 preflight's 1 GOhm tie) gets worse as `dt` shrinks (the PSFB reproducer
 aborts at 2 ns and runs at 5 ns). Use a coarser `dt`, or tie the
 floating output to ground with a resistor: as the subnet's only path to
-ground it carries no current in exact arithmetic.
+ground it carries no current in exact arithmetic. The same resistor
+removes the approximation a run warns about when it accepted solves
+"with the floating subnet tied" (`res.counters['newton_tie_accepts']`).
 
 ### Symptom: residual oscillates but doesn't shrink
 

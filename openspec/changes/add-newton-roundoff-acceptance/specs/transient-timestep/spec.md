@@ -36,12 +36,24 @@ returned before.
 
 #### Scenario: A bouncing iterate is still refused
 - **GIVEN** the phase-shifted full bridge with PWL rectifier diodes and
-  a saturable primary at dt = 2 ns, whose Newton iterate bounces by
-  volts at the floating output at a residual near its rounding (at
-  10 ns the direct-form retry of a failed solve now converges)
+  a hysteretic primary at dt = 2 ns, whose Newton iterate bounces at a
+  residual near its rounding, untied and with the secondary's tie
+  stiffened (at 10 ns the tie retry now converges)
 - **WHEN** it runs
 - **THEN** the roundoff acceptance does not accept it and the run
-  aborts with the floating-subnet diagnostic
+  aborts with the floating-subnet diagnostic, which says the tie retry
+  was tried
+
+#### Scenario: An isolated island's tie is stiffened only on the fixed engine's last walk
+- **GIVEN** the same bridge with a hysteretic primary at dt = 10 ns,
+  whose failed solves the direct form cannot finish either
+- **WHEN** it runs on the fixed engine
+- **THEN** a third walk of the dt halvings retries those solves with the
+  preflight tie of the isolated secondary (its only path to ground)
+  stiffened to 1 kOhm, accepts a solve only when the ORIGINAL equations
+  pass the direct form's tests, counts the accepts and the largest
+  residual left in `counters`, and warns once
+- **AND** a circuit with no isolated island aborts as before
 
 ### Requirement: DC Cascade Keeps The Absolute Step Test
 

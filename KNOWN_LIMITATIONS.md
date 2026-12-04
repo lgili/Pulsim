@@ -626,10 +626,30 @@ point there; a run that completed before never takes that walk.
 Reproducer: the PSFB rectifier in
 `python/tests/test_newton_stall_and_mask_chatter.py`. With a saturable
 primary it now runs at `dt` = 20, 10 and 5 ns (it aborted near
-t = 1.5 µs below 50 ns). Still open: at 2 ns (the direct form cycles),
-and with a hysteretic primary at 10, 5 and 2 ns, the run aborts;
-`trbdf2` and `auto` refuse that circuit at t = 0 (they do not take the
-retry).
+t = 1.5 µs below 50 ns).
+
+When the direct form fails too, a third walk retries those solves with
+the preflight's tie stiffened to 1 kOhm, but only for a tie that is its
+isolated island's only path to ground (so it carries no current in
+exact arithmetic), and accepts a solve only under the direct form's
+tests evaluated on the ORIGINAL equations. In the computed solution the
+island sits at mV, not 0, so the tie leaves up to µA on the original
+equations; only the scale-relative residual test passes them. The run
+says so once (a `RuntimeWarning`, `res.counters['newton_tie_accepts']`,
+`res.diagnostics['newton_tie']`). With a hysteretic primary the PSFB now
+runs at 20 and 10 ns (6.8581 and 6.8598 V against 6.8709 V with an
+explicit 1 kOhm from `rect_neg`; 33 accepts at 10 ns, at most
+5.0e-7 A left).
+
+Still open, and why: with a hysteretic primary at 5 and 2 ns and a
+saturable one at 2 ns the run still aborts (at 391 µs, 1.5 µs and
+1.61 ms). With the secondary tied, the direct form still cycles with
+period 2 (by 0.5-1.5 mV, residual 3e-9 to 1e-8 A) in a part held only
+by OFF devices (1e-9 S against companions near 1e6 S at these steps),
+not isolated by topology: its potential is set by those leakages, so a
+tie there is not exact (one at `rect_neg` left 7e-5 A). `trbdf2` and
+`auto` refuse that circuit at t = 0 (they take neither retry; tied, the
+t = 0 solve left 6.5e-7 A against a scale-relative bound of 1.1e-7 A).
 
 **A smaller `dt` makes it worse, not better.** Loosening the Newton
 tolerances is not the remedy either (see the section above).
