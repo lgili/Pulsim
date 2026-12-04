@@ -385,7 +385,8 @@ struct TrBdf2Stats {
     /// start state and converged from the step's linear solve.
     Size n_newton_start_retries = 0;
     /// Probe-sized solves whose one refinement step was kept / discarded
-    /// because it did not lower the backward error (refine_probe_solves).
+    /// because it did not lower the backward error (the trapezoidal ones by
+    /// default, the rest under refine_probe_solves).
     Size n_probe_refine_applied = 0;
     Size n_probe_refine_rejected = 0;
     /// Accepted SDIRK(2,2) restart steps (see TrBdf2Options).
@@ -2857,11 +2858,12 @@ inline SimulationResult run_transient_trbdf2(
         event_sample_t = tp;
     };
     // A diode event's RIGHT limit (result.right_limit_*, as the gate edge's):
-    // the cascade's settled probe x_sig under the mask it was solved under.
+    // the state at t under the mask the cascade settled on (below: from its
+    // probe x_sig and that probe's factor, back-substitutions only).
     // The row at t is the left limit (the pre-event mask); without this the
     // new state first showed on the next row, one step late (1.35e-7 s on
     // full_bridge_dc, the turn-off located within 6.5e-11 s). Recorded, not
-    // committed: no solve, the integration is unchanged. Skipped once a
+    // committed: no factorization, the integration is unchanged. Skipped once a
     // post-event row was pushed at t (then the first event's stays) and
     // where a gate edge stored one at t (times.back() != t then).
     std::vector<Real> rl_keep, rl_d;   // record_diode_right_limit's buffers

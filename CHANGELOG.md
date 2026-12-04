@@ -27,7 +27,8 @@ on for every run (owner's decision, cost accepted).
   A floating capacitor island beside the diode reads its common mode to round-off on these rows
   (the re-solved row is shifted like every stored row; 2.4e-5 A of island KCL without it). Still the
   probe: Newton runs (no linear factor) and circuits whose capacitors form a loop with a voltage
-  source (dependent states: `llc_half_bridge_zvs`, `psfb_full_bridge_zvs`). `res.events` (recorder
+  source (dependent states: `llc_half_bridge_zvs`, `psfb_full_bridge_zvs`), and an event whose probe's
+  factor is no longer resident at the probe's step. `res.events` (recorder
   event rows) is not changed here. Tests: `test_trbdf2_diode_right_limit_at_instant.py`.
 - **Node KCL on the probe-sized post-edge and landing rows**: the trapezoidal probe / landing
   solves of every linear run are refined by default (entry below, with the circuits it repairs);
