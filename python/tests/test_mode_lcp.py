@@ -1003,6 +1003,9 @@ def _refused_island(case):
         b.add_current_source("I0", "p", "n", 0.0)
     elif case == "vccs":   # on the island (0 S): a controlled current into it
         b.add_vccs("G1", "w", "gnd", "p", "n", 0.0)
+    elif case == "vcvs_on":   # its output on the island (final review: 52 V off, silent)
+        b.add_vcvs("E2", "w", "gnd", "p", "x", 0.1)
+        b.add_resistor("Rx", "x", "n", 1e3)
     elif case == "vcvs":   # elsewhere in the run: it reads a node besides its own terminals
         b.add_vcvs("E1", "w", "gnd", "e", "gnd", 1.0)
         b.add_resistor("Re", "e", "gnd", 1e3)
@@ -1014,7 +1017,8 @@ def _refused_island(case):
 
 _REASON = {"two": "joins it to another floating capacitor island", "beside": "'Lm' joins it to ground",
            "q": "'Rg' leaves it from a node held only through an inductor",
-           "isrc": "'I0' (a current source", "vccs": "'G1' (a current source", "vcvs": "'E1' in the run reads a node besides",
+           "isrc": "'I0' (a current source", "vccs": "'G1' (a current source",
+           "vcvs_on": "'E2' (a current source", "vcvs": "'E1' in the run reads a node besides",
            "b_extra_fn": "the run has a b_extra_fn"}
 
 

@@ -15,7 +15,8 @@ to another island by an inductor, one with a current source on it, or any island
 node voltages to ground were silently off by up to 1e2 V on `trbdf2` (and up to 3.8 V on the split's
 short-piece samples). The run now warns once per such island, naming its nodes and the reason, and
 lists the same lines in `res.floating_island_notes`. Voltages across the island's capacitors and
-sources are not affected. Circuits without such an island do not warn.
+sources are not affected. Circuits without such an island do not warn; an island a switch, diode,
+transistor, transformer or machine touches is not named.
 
 ### Fixed: `engine='trbdf2'` keeps a floating capacitor island's common-mode voltage on every row
 
