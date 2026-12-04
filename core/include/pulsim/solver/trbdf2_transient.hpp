@@ -2851,6 +2851,9 @@ inline SimulationResult run_transient_trbdf2(
     // committed: no solve, the integration is unchanged. Skipped once a
     // post-event row was pushed at t (then the first event's stays) and
     // where a gate edge stored one at t (times.back() != t then).
+    std::vector<Real> rl_keep, rl_d;   // record_diode_right_limit's buffers
+    Vector rl_bd, rl_corr, rl_w;
+    DenseMatrix rl_U, rl_A;
     auto record_diode_right_limit = [&](const SwitchStateMask& m) PULSIM_STEP_DRIVER {
         if (result.times.empty() || result.times.back() != t
             || event_sample_t == t || !x_sig.allFinite()) {
@@ -2869,8 +2872,93 @@ inline SimulationResult run_transient_trbdf2(
         }
         result.right_limit_index.push_back(k);
         rl_from_diode.push_back(1);
-        const Real* rl = cm_on ? cm_row(x_sig).data() : x_sig.data();   // the row only
-        result.right_limit_states.insert(result.right_limit_states.end(), rl, rl + x_sig.size());
+        // The state AT t, not h_p past it. x_sig is the trap probe over h_p
+        // under m, M x_p = r (M = G + (2/h_p)C), and its states moved over
+        // h_p (the half-wave RL turn-off, tau = L g_off = 1 ns: 7.8e-9 A,
+        // V(out) 7.8e-3 V; a DCM buck's 0.3 ps mode, many tau past). The
+        // state at t, x0, solves G x0 + C ẋ0 = b(t) with its states those
+        // of t; as M x0 = r(t) − C(ẋ0 + slot), M x0 − r(t) lies in the span
+        // of the k stamp columns c_j of C. So x0 = x_b + Σ u_j w_j with x_b
+        // the probe's sources moved back to t, u_j = M⁻¹c_j, and the k × k
+        // system "states of x0 = states of t" for w: k + 1 back-substitutions
+        // with the probe's own resident factor, no factorization, no counter
+        // moves. A Newton probe (no cache factor), a factor no longer
+        // resident, or a singular k × k system (a state the equations fix,
+        // a capacitor across a source) keeps the probe.
+        Vector x_rr = x_sig;
+        Real f_dt = Real{0};
+        const sparse::DirectSolver* f =
+            !nl_effective && last_probe_ok && x_sig.size() == static_cast<Index>(state_size)
+                ? cache.any_resident_factor(m, f_dt) : nullptr;
+        if (f != nullptr && f_dt == last_probe_dt) {
+            const Size k = entries.size();
+            auto& keep = rl_keep;
+            history.snapshot_into(keep);   // the states of t the probe started from
+            accumulate_sources(t + last_probe_dt, rl_bd);
+            accumulate_sources(t, rl_corr);
+            rl_bd -= rl_corr;
+            f->solve(rl_bd, rl_corr);   // M⁻¹(S(t + h_p) − S(t)): the sources back to t
+            x_rr += rl_corr;
+            auto z_of = [&](Size i, const auto& v) {
+                const auto& en = entries[i];
+                return en.kind == pwl::DevicePool::StoredKind::Capacitor
+                           ? entry_v(en, v) : v[en.inductor_branch_var_id];
+            };
+            rl_U.resize(x_rr.size(), static_cast<Index>(k));
+            rl_A.resize(static_cast<Index>(k), static_cast<Index>(k));
+            rl_w.resize(static_cast<Index>(k));
+            auto& d = rl_d;
+            for (Size j = 0; j < k; ++j) {
+                d.assign(keep.size(), Real{0});
+                d[2 * j + (entries[j].kind == pwl::DevicePool::StoredKind::Capacitor ? 0 : 1)] = Real{1};
+                history.restore(d);   // c_j as compute_b_extra stamps it: state j = 1, slots 0
+                history.compute_b_extra(last_probe_dt, rl_bd);
+                f->solve(rl_bd, rl_corr);
+                rl_U.col(static_cast<Index>(j)) = rl_corr;
+            }
+            history.restore(keep);
+            for (Size i = 0; i < k; ++i) {
+                const auto& en = entries[i];
+                const Real z0 = en.kind == pwl::DevicePool::StoredKind::Capacitor ? keep[2 * i]
+                                                                                  : keep[2 * i + 1];
+                rl_w[static_cast<Index>(i)] = z0 - z_of(i, x_rr);
+                for (Size j = 0; j < k; ++j) {
+                    rl_A(static_cast<Index>(i), static_cast<Index>(j)) = z_of(i, rl_U.col(static_cast<Index>(j)));
+                }
+            }
+            // Gauss with partial pivoting in place (k is the L/C count): A ≈ −I
+            // (M⁻¹c_j holds state j at −1 to O(h_p/tau)); a pivot below 1e-8
+            // against that unit scale is a state the equations fix
+            bool ok = true;
+            const Index K = static_cast<Index>(k);
+            for (Index c = 0; c < K && ok; ++c) {
+                Index p = c;
+                for (Index r = c + 1; r < K; ++r) if (std::abs(rl_A(r, c)) > std::abs(rl_A(p, c))) p = r;
+                if (!(std::abs(rl_A(p, c)) > Real{1e-8})) { ok = false; break; }
+                if (p != c) { rl_A.row(p).swap(rl_A.row(c)); std::swap(rl_w[p], rl_w[c]); }
+                for (Index r = c + 1; r < K; ++r) {
+                    const Real l = rl_A(r, c) / rl_A(c, c);
+                    if (l == Real{0}) continue;
+                    for (Index q = c; q < K; ++q) rl_A(r, q) -= l * rl_A(c, q);
+                    rl_w[r] -= l * rl_w[c];
+                }
+            }
+            for (Index c = K - 1; ok && c >= 0; --c) {
+                Real v = rl_w[c];
+                for (Index q = c + 1; q < K; ++q) v -= rl_A(c, q) * rl_w[q];
+                rl_w[c] = v / rl_A(c, c);
+            }
+            if (ok) {
+                for (Index j = 0; j < K; ++j) x_rr += rl_w[j] * rl_U.col(j);
+            } else {
+                x_rr = x_sig;
+            }
+            if (!x_rr.allFinite()) x_rr = x_sig;
+        }
+        // x_rr is this record's own copy (x_sig stays the crossing signal): shift it in place
+        if (cm_on) [[unlikely]] island_cm(x_rr);
+        result.right_limit_states.insert(result.right_limit_states.end(),
+                                         x_rr.data(), x_rr.data() + x_rr.size());
         for (Size b = 0; b < nb; ++b) {
             result.right_limit_switch_bits.push_back(m.get(b) ? 1 : 0);
         }
