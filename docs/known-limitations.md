@@ -452,32 +452,53 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
 ## On default options: probe-sized rows on the variable-step engine
 
 In a circuit with no branch-form device, `engine='trbdf2'` (and `auto`
-without `dt` when nothing routes it to `pwl`) stores probe-sized rows: right after an edge the stored row is a step of
-1e-12 s or less, where an inductor's 2L/h row can be taken as a node's
-pivot and that node's KCL then holds only to about `eps·(2L/h)·|i_L|`:
-3.1e-5 A on a 1.3e-13 s row of a conductance-form diode bridge with a
-20 mH, 2.5 A load. Branch-form runs refine those solves (2026-12-01); the
-conductance form is left bit-identical by default. Of the 129 linear
-circuits of the trbdf2 identity set with such rows, at least 7 lose more
-than 1e-9 of their peak current there (worst 4.5e-6; a lower bound: two
-more, `active_clamp_forward` and `half_bridge_transformer_dc`, are
-undecided by the survey's metric). The C++ option
-`TrBdf2Options::refine_probe_solves` (low-level
-`run_transient_trbdf2(..., refine_probe_solves=True)`) refines them too,
-where a solve's componentwise backward error is above 1e-9: 3.1e-5 A ->
-9e-16 A on the bridge above (a smaller loss can remain: `full_bridge_dc`
-1.2e-8 A -> 7.0e-9 A). Newton runs do not show the loss (Newton's own
-iteration corrects it: 1.6e-16 A on the same rows; with the option on, none
-of the 17 Newton circuits measured moved). It stays off by default
-(measured 2026-12-03 on the 145 benchmark circuits that run on trbdf2): on,
-12 circuits move, none resolvably less accurate against the exact engine
-(`ll10_full_bridge_inverter_lc` 6.5e-5 -> 6.2e-6 against it; unchanged
-against a tight trbdf2 run), but
-the residual check on every probe-sized solve costs +16 to +21 % wall time
-on the circuits whose solves are nearly all probe-sized (`flyback_converter`,
-`forward_converter`, `synchronous_flyback`, `ll09_half_bridge_inverter_leg`,
-`half_bridge_transformer_dc`), and `synchronous_flyback` takes 11 more
-steps (+0.03 %). Numbers: CHANGELOG [Unreleased].
+without `dt` when nothing routes it to `pwl`) stores probe-sized rows: right
+after an edge the stored row is a step of 1e-12 s or less, where an
+inductor's 2L/h row can be taken as a node's pivot and that node's KCL then
+holds only to about `eps·(2L/h)·|i_L|`. Since [Unreleased] the solves that
+give most of these rows (the post-edge sample and the event landings, both
+short trapezoidal steps) are refined by default, so their KCL holds as on the
+ordinary rows. Worst node KCL on the stored probe-sized rows, before -> after
+(nodes joined only by R, L, diode, switch; ordinary rows in brackets):
+
+| circuit | before | after |
+|---|---|---|
+| 20 mH, 2.5 A diode bridge (`test_result_i_all_kinds.py`) | 3.1e-5 A | 9.1e-16 A (8.5e-10 A) |
+| `chopper_with_rc_snubber` | 5.9e-7 A | 2.2e-16 A (2.1e-12 A) |
+| `ll04_rlc_underdamped` | 5.0e-7 A | 1.2e-15 A (1.6e-12 A) |
+| `full_bridge_dc` | 1.2e-8 A | 6.7e-16 A (3.7e-14 A) |
+| `pwm_voltage_rl_filter` | 7.7e-10 A | 6.9e-18 A (9.8e-16 A) |
+| `ll09_half_bridge_inverter_leg` | 1.4e-11 A | 4.2e-14 A (2.9e-14 A) |
+| the three-phase VSI golden (`vsi_trbdf2`), 24 A | 4.2e-5 A | 1.2e-7 A (4.0e-10 A) |
+
+`ll10_full_bridge_inverter_lc` has no node the table can read: during its
+dead time the legs' common mode is held only by 2e-6 S and flies to
+±36.7 kV, and on its post-edge rows the loss showed as a common-mode error
+of up to 67 V on both legs (the leg-to-leg voltage was right); against the
+exact engine its worst error went 6.7e-5 -> 7.6e-6.
+
+What is left: the two TR-BDF2 stage solves of a step that is itself
+probe-sized, and the backward-Euler post-event row of the restart check, are
+not refined by default. The stage solves' loss is smaller (backward error at
+most 3.4e-9 of the currents a node sums, over 108 benchmark circuits; the
+backward-Euler ones at most 2.8e-9), but on the VSI golden it is the 1.2e-7 A
+above. `TrBdf2Options::refine_probe_solves` (low-level
+`run_transient_trbdf2(..., refine_probe_solves=True)`) refines those too
+(above 1e-9); it stays off by default because on the circuits whose steps are
+nearly all probe-sized (`synchronous_flyback`, `flyback_converter`,
+`forward_converter`, `ll09_half_bridge_inverter_leg`,
+`half_bridge_transformer_dc`) checking every stage solve costs +16 to +21 %.
+Newton runs are not touched (their own iteration corrects the node rows; a
+run whose Newton tolerance is the limit, `ll13_active_clamp_forward`, reads
+2.8e-5 A of 132 A on those rows with or without this change).
+
+Two exact-engine cells moved the wrong way when the history after a repaired
+row stopped carrying the old error: `ll07_boost_vcswitch` with
+`integrator='esdirk43'` 4.45e-6 -> 4.76e-6 and `synchronous_flyback`
+1.106e-5 -> 1.108e-5. In both the change is ten times smaller than the
+engine's own distance to the exact solution (`ll07`: I(L1) 1.8e-7 A below
+it before, 2.0e-7 A after, a shift of 1.8e-8 A); `ll10` and the other cells
+improved or did not move. Numbers: CHANGELOG [Unreleased].
 
 ## On default options: nonlinear output capacitance on the variable-step engine
 

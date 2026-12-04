@@ -466,6 +466,57 @@ the rule+split transformer cells +0.03 % and +0.04 % (the forward's copy spread 
 its 71 refused carried re-takes (140 factorizations, about 9.5k instructions each re-take), +0.10 %
 with the carry disabled in the same code.
 
+### Fixed (results move on 27 trbdf2 circuits): node KCL on the probe-sized post-edge and landing rows of `engine='trbdf2'`
+
+A conductance-form linear run now refines, by default, the short trapezoidal
+solves (h <= 1e-6 of the span reference) that give its post-edge samples and
+event landings: one step of iterative refinement on the resident factor,
+applied when the solve's componentwise backward error is above 64 eps and
+kept only when it lowers it (the branch-form rule). At such a step an
+inductor's 2L/h row can be taken as a node's pivot, and the node's KCL held
+only to `eps·(2L/h)·|i_L|`: 3.1e-5 A -> 9.1e-16 A on a 20 mH, 2.5 A bridge;
+`chopper_with_rc_snubber` 5.9e-7 -> 2.2e-16 A, `ll04_rlc_underdamped`
+5.0e-7 -> 1.2e-15 A, `full_bridge_dc` 1.2e-8 -> 6.7e-16 A,
+`pwm_voltage_rl_filter` 7.7e-10 -> 6.9e-18 A, `ll09_half_bridge_inverter_leg`
+1.4e-11 -> 4.2e-14 A, the VSI golden 4.2e-5 -> 1.2e-7 A of 24 A (its rest is
+on stage-solve rows, below). `ll10_full_bridge_inverter_lc`: the same loss was
+a common-mode error of up to 67 V on dead-time legs held by 2e-6 S (the
+"accuracy gain nobody explained" of the opt-in, 2026-12-03); against the
+exact engine 6.7e-5 -> 7.6e-6 (`esdirk43` 6.3e-5 -> 4.5e-9).
+
+Why not every probe-sized solve (`TrBdf2Options::refine_probe_solves`, still
+opt-in): on the five circuits whose steps are nearly all probe-sized the
+opt-in's cost was the backward-error check on BOTH stage solves of almost
+every step (`synchronous_flyback`: 65 k checks for 35 k steps, about 1000
+instructions each, +16 %), while the loss sat in the trapezoidal solves: on
+the 108 benchmark circuits that ran under an instrumented build with every
+probe-sized solve checked, no stage solve's backward error exceeded 3.4e-9 (a
+backward-Euler restart solve 2.8e-9: both stay unrefined by default), the
+trapezoidal ones reached 9.8e-7. With the option on, trapezoidal solves now
+refine above 64 eps (1e-9 before); its other solves keep 1e-9. Those circuits take a few hundred to two
+thousand trapezoidal solves per run: +0.06 to +0.87 % instructions per step there (LTO, median of 7
+interleaved rounds, control copy of the base within 0.32 %). But the golden buck and bridge pay
++3.0 % and +0.8 % per step (control within 0.6 %), most of it the check on the gate-edge and
+diode cascades' probes; skipping event-localization trials (never stored) did not change that.
+Over the cost gate: this entry describes a candidate branch, not a landed change.
+
+What moves (base against tip; the 116 benchmark circuits and trbdf2 goldens
+that run, x {trbdf2, trbdf2 + esdirk43}): 176 of 232 cells bit-identical
+(times, states, switch states, right limits, step / reject / solve counts);
+56 differ, all where a refinement was applied: 2 only in that count
+(`transformer_leakage`: the refined solve is a probe that is not stored), 11
+only in the stored right limits (diode circuits; `res.times` / `res.states`
+identical, the cascade can take fewer solves), 43 in the trajectory after a
+repaired row (its state feeds the next step's history; on an unchanged grid
+the largest change off the probe rows is 1.1e-5 of a column's range,
+`ll07_boost_vcswitch`). Exact scoreboard on
+the 21 of them it solves: no cell worse except `ll07_boost_vcswitch` with
+`esdirk43` 4.45e-6 -> 4.76e-6 and `synchronous_flyback` 1.106e-5 ->
+1.108e-5, each a shift ten times smaller than the engine's own distance to
+the exact solution (`ll07`: I(L1) 1.8e-7 -> 2.0e-7 A below it).
+`docs/known-limitations.md` ("probe-sized rows") has the table and what is
+left.
+
 ### Performance (no result moves): part of the TR-BDF2 per-step cost drift recovered
 
 The variable-step engine had grown more expensive per step since `9ca6e8f5` while its results stayed
