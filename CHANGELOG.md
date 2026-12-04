@@ -6,6 +6,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (results change under the restart rule + event split): a kept piece's row holds the circuit's equations
+
+With `discontinuity_restart=True` and `enable_substep_state_correction=True`, the piece after a
+located V_f = 0 diode flip whose backward-Euler re-take wins (counted in
+`counters["restart_monotone_pieces"]`) stored a mix of the stages: SDIRK's slow content with backward
+Euler's fast mode, an affine combination no solve produced. Its capacitor currents are the commit's
+backward-Euler companion currents from stage 1, which only the backward-Euler stage satisfies, so
+KCL failed on those rows at every node with a capacitor, in the capacitor current reading (`i(C)`
+on a recorder, and what is built from it): 1.12 mA, 4.2e-4 of i(Cf) on that row, on a 100 V bridge
+rectifier at dt = 15, 20, 50 and 100 µs (constant in dt; the same with its DC side floating),
+5.3e-5 A (8.7e-5 of i(Cout)) on `voltage_doubler` at 0.1 ms, 9.6e-7 A on the 24 V DCM buck at
+0.2 µs. Diode and resistor readings, built from the node voltages, were consistent;
+`device_loss_summary` reads no capacitor current. The piece now keeps the backward-Euler stage
+itself, as it already did with the sensitivities on: KCL holds to round-off (≤ 7e-11 A on those
+runs). Against the exact truth the mix was no more accurate: the exact scoreboard's `pwl+split`
+cells move by −33 % to +4.5 % of their own size, all at or below 1.8e-5 of their span (tolerance
+0.02): `diode_bridge_rectifier` 1.693e-5 → 1.770e-5, `three_phase_diode_rectifier` smooth
+9.32e-6 → 9.58e-6, `voltage_doubler` 9.32e-7 → 8.86e-7, `diode_half_wave_rl_load` smooth
+9.63e-7 → 6.45e-7, the rest within ±0.4 %. Capacitor voltages and inductor currents against
+`engine="dsed"` on the five circuits above: equal or closer except the bridge at 0.1 ms
+(max 2.6e-6 → 4.3e-6 of the span, rms unchanged).
+
 ### Fixed (results change under the restart rule + event split): the step after a short piece no longer overshoots the mode the turn-off excited
 
 With `discontinuity_restart=True` and `enable_substep_state_correction=True`, a located diode

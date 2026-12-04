@@ -363,7 +363,7 @@ def _dcm_buck():
 
 
 def _doubler():
-    # benchmarks/circuits/diodes/voltage_doubler.yaml at 0.1 ms (9 kept pieces): the mix
+    # benchmarks/circuits/diodes/voltage_doubler.yaml at 0.1 ms, where pieces kept the mix: it
     # broke KCL at `out` by 5.3e-5 A (8.7e-5 of i(Cout))
     from pathlib import Path
     root = Path(__file__).resolve().parents[2] / "benchmarks"

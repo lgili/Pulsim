@@ -66,10 +66,12 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   a backward-Euler re-take of the second stage has the smaller local error
   in the stored-energy norm, with the one-mode fit's misfit on the re-take
   counted against it (an under-resolved oscillation or a second mode on the
-  piece is left to SDIRK), the piece keeps SDIRK's slow content with the
-  re-take's fast mode, counted in
-  `result.counters["restart_monotone_pieces"]` (with the sensitivities on:
-  the backward-Euler stage itself). The step after such a piece runs the
+  piece is left to SDIRK), the piece keeps the backward-Euler stage, counted
+  in `result.counters["restart_monotone_pieces"]` (fixed: it kept a mix of
+  the stages, SDIRK's slow content with the re-take's fast mode, which no
+  solve produced; the stored row broke KCL at the capacitor's nodes by up
+  to 3.5e-4 of its current, 1.12 mA on a 100 V bridge rectifier at
+  dt = 15–100 µs, and read no closer to the exact engine). The step after such a piece runs the
   same test on the same diode's signals (counted there too), for what the
   piece leaves of the mode: all of it when the piece is too short for the
   mode (z > −(1 + √2) on it), or the re-take's own lag. Before, that step's
