@@ -6,6 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: the exact engine refuses a circuit with no solution, or no unique one, instead of returning numbers
+
+`engine='dsed'` / `'exact'` ran circuits whose equations have no solution, or no unique one,
+when a loop of voltage sources (or a cut-set of current sources) without a capacitor or inductor
+in it sat beside a capacitor loop or an inductor cut-set. Rounding in the reduction made the
+singular system look solvable, so the engine returned numbers. A VCVS wired with its output across
+its own 1 V controlling source (the arguments are `in_pos, in_neg, out_pos, out_neg`), next to an
+inductor, gave `v(ref)` = 0.233 V and ±1.6e16 A in the two sources, with a 3.1 µJ
+`start_projection` record. Two parallel sources of 1 V and 2 V, feeding an inductor, gave 2e15 V
+and a `cut_set` record of 1e26 J. Such a mode is now refused when it is reduced, at the start
+(`UnsupportedError`, feature `extraction`) or at a later mode change. The message names the sources and gives
+the loop's residual when the values contradict ("contradict each other by 1 (V for a loop …"). The
+fixed and variable-step engines already refused these circuits as numerically singular. Capacitor
+loops and inductor cut-sets with an impulsive start (a source across a capacitor at another
+voltage, a current source in series with an inductor at another current) run as before, bit for
+bit.
+
 ### Fixed: a floating diode bridge with a `b_extra_fn` or device losses no longer turns on a step late (fixed engine, restart rule + split)
 
 With `discontinuity_restart=True` and `enable_substep_state_correction=True`, a run that passed a

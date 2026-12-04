@@ -695,6 +695,82 @@ public:
             "independent states.");
     }
 
+    /// The general reduction's null directions of G_aa that no state enters: equations
+    /// w with wᵀ·[G_aa G_as] = 0, or unknowns n with [G_aa; G_sa]·n = 0. Either makes the
+    /// pencil sM + G singular for every s (M vanishes off the state block): a loop of
+    /// voltage sources or a cut-set of current sources whose values contradict (no
+    /// solution), or whose currents / voltages nothing fixes (none unique). The H test
+    /// before it misses this when the SVD's rounding on those exact zeros is all that sets
+    /// H's scale (a VCVS across its own 1 V controlling source ran at v = 0.233 V and
+    /// 1.6e16 A). The rank on the equilibrated block, by G_aa's own cut. Refused by name, as
+    /// the index > 2 refusal it refines (same type and "G_aa is singular", so a settle that
+    /// arbitrates that refusal still does). u = Tᵀb.
+    void refuse_stateless_null_(const topology::SwitchStateMask& mask, const DenseMatrix& Gaa,
+                                const DenseMatrix& Gas, const DenseMatrix& Gsa,
+                                const std::vector<Index>& arows, const Vector& u) const {
+        const Index na = Gaa.rows(), ns = Gas.cols();
+        // the null vector of X's rows (left) or columns, descaled; empty at full rank
+        auto null_of = [](const DenseMatrix& X, bool left) -> Vector {
+            Vector dr(X.rows()), dc(X.cols());
+            for (Index i = 0; i < X.rows(); ++i) {
+                const Real m = X.row(i).cwiseAbs().maxCoeff();
+                dr[i] = m > Real{0} ? Real{1} / m : Real{1};
+            }
+            const DenseMatrix Xr = dr.asDiagonal() * X;
+            for (Index j = 0; j < X.cols(); ++j) {
+                const Real m = Xr.col(j).cwiseAbs().maxCoeff();
+                dc[j] = m > Real{0} ? Real{1} / m : Real{1};
+            }
+            const Eigen::JacobiSVD<DenseMatrix> svd(Xr * dc.asDiagonal(),
+                                                    left ? Eigen::ComputeFullU : Eigen::ComputeFullV);
+            const Vector& sg = svd.singularValues();
+            const Index n = left ? X.rows() : X.cols();
+            const Real tol = sg[0] * Real(std::max<Index>(n, 16))
+                             * std::numeric_limits<Real>::epsilon() * Real{4};
+            Index rho = 0;
+            while (rho < sg.size() && sg[rho] > tol) ++rho;
+            if (rho == n) return Vector{};
+            return left ? Vector(dr.asDiagonal() * svd.matrixU().col(n - 1))
+                        : Vector(dc.asDiagonal() * svd.matrixV().col(n - 1));
+        };
+        DenseMatrix X(na, na + ns), Y(na + ns, na);
+        X << Gaa, Gas;
+        Y << Gaa, Gsa;
+        Vector dir = null_of(X, true);
+        const bool left = dir.size() > 0;
+        if (!left) dir = null_of(Y, false);
+        if (dir.size() == 0) return;
+        dir /= dir.cwiseAbs().maxCoeff();
+        std::string who;
+        Real k = Real{0}, kscale = Real{0};
+        for (Index i = 0; i < na; ++i) {
+            const Real ui = u[arows[static_cast<Size>(i)]];
+            k += dir[i] * ui;
+            kscale += std::abs(dir[i] * ui);
+            if (std::abs(dir[i]) <= Real{1e-6}) continue;
+            const auto info = describe_row(graph_, pool_, arows[static_cast<Size>(i)]);
+            who += (who.empty() ? "" : ", ")
+                + (info.kind == RowKind::SourceCurrent || info.kind == RowKind::InductorCurrent
+                       ? std::string(graph_.branch_name(info.index)) : info.label);
+        }
+        const std::string head = "compute_lti_state_space: algebraic block G_aa is singular in "
+            "a direction no capacitor or inductor enters (switch mask " + mask.to_string() + "): ";
+        if (left && std::abs(k) > Real{1e-9} * kscale)
+            throw std::runtime_error(head + std::format(
+                "the circuit has no solution. The equations of {} (a loop of voltage sources "
+                "or controlled-source outputs, or a cut-set of current sources) contradict each "
+                "other by {:.6g} (V for a loop, A for a cut-set). Check the source values and "
+                "a controlled source's port order (in_pos, in_neg, out_pos, out_neg)",
+                who, std::abs(k)));
+        throw std::runtime_error(head + std::format(
+            "the circuit has no unique solution. {} {} (voltage sources or controlled-source "
+            "outputs in parallel or in a loop, or a node reached only through current "
+            "sources). Check the circuit and a controlled source's port order (in_pos, "
+            "in_neg, out_pos, out_neg)",
+            left ? "The equations of " + who : "The currents / voltages of " + who,
+            left ? "repeat each other" : "are fixed by no equation"));
+    }
+
     [[nodiscard]] ContinuousLTI
     compute_lti_state_space(
         const topology::SwitchStateMask& mask,
@@ -1107,6 +1183,7 @@ public:
                         "circuit topology does not have a unique algebraic solution "
                         "for this switch mask.");
                 }
+                refuse_stateless_null_(mask, Gaa, Gas, Gsa, arows, Tg.transpose() * b_orig);
                 const DenseMatrix G = hlu.solve(K);            // H⁻¹K (d × ns)
                 const DenseMatrix Pi = DenseMatrix::Identity(ns, ns) - MinvGsaN * G;
                 // a gains N·μ, μ = H⁻¹K·f
