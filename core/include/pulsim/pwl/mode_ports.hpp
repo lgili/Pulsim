@@ -294,6 +294,15 @@ private:
             case K::Resistor:
                 f.gmax = std::max(f.gmax, std::abs(pool_.resistor_params(b).G));
                 break;
+            // a VCCS's / gyrator's current as a resistor's (vscale·g): a diode fed by one
+            // alone left iscale at its 1e-12 A floor (a CCCS copies a current no
+            // parameter bounds, so it is not counted)
+            case K::VCCS:
+                f.gmax = std::max(f.gmax, std::abs(pool_.vccs_params(b).gm));
+                break;
+            case K::Gyrator:
+                f.gmax = std::max(f.gmax, std::abs(pool_.gyrator_params(b).g));
+                break;
             case K::Capacitor:
                 f.c_max = std::max(f.c_max, pool_.capacitor_params(b).C);
                 break;

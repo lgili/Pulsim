@@ -2984,6 +2984,49 @@ inline SimulationResult run_transient_trbdf2(
             result.right_limit_switch_bits.push_back(m.get(b) ? 1 : 0);
         }
     };
+    // An ideal diode (R_on = 0) whose threshold is above its ON drop (V_th >
+    // V_f) closes a capacitor loop from a state V_th - V_f off the loop's
+    // constraint: its turn-on is a charge transfer, as the exact engine
+    // records it (capacitor_loop). Recorded here, at the landing, and the
+    // charge-shared voltages (the event probe's) become the loop capacitors'
+    // state, so the right limit and the next step start consistent. Before,
+    // the restart's SDIRK step carried the jump: its row read -(2+2√2)·λ/h
+    // (-1.2e4 A for 1e-11 C over 4e-15 s), the right limit +λ/h_probe.
+    // V_th = V_f (V_th = 0 included): consistent by construction, untouched.
+    auto project_diode_entry = [&](const SwitchStateMask& m) PULSIM_STEP_DRIVER {
+        if (!structure.active() || reinit.gated_change(m)) return;
+        std::vector<Index> caps;
+        for (const auto* d : reinit.entering(structure, m, false)) {
+            if (d->kind != pwl::DependentStructure::Kind::Loop) continue;
+            bool gap = false;
+            for (const Index el : d->elements) {
+                if (pool.kind_of(el) != pwl::DevicePool::StoredKind::Diode) continue;
+                const auto& dp = pool.diode_params(el);
+                gap = gap || models::SwitchedDiode::turn_on_voltage(dp) > dp.V_f;
+            }
+            if (gap) caps.insert(caps.end(), d->states.begin(), d->states.end());
+        }
+        if (caps.empty()) return;
+        const Size n0 = result.reinit_records.size();
+        // sample: the next row, the end of the step that starts from the jump
+        // (the readers' pulse-step convention, as a gated entry's record)
+        reinit.record(structure, m, x, x_sig, t, static_cast<long>(result.times.size()),
+                      opts.on_impulse_error, "trbdf2", result, false);
+        if (result.reinit_records.size() == n0) return;
+        std::vector<pwl::HistoryEntry> hv;
+        history.snapshot_into(hv);
+        for (auto& e : hv) {
+            if (std::find(caps.begin(), caps.end(), e.branch_id) != caps.end()) {
+                e.v_prev = entry_v(e, x_sig);
+            }
+        }
+        history.restore(hv);
+        if (lt) lt->impulses(result.reinit_records);
+        // the right limit: a backward-Euler probe from the charge-shared state
+        // (a trapezoidal one would read the pre-event current slot)
+        Vector x_rl;
+        if (be_solve(m, last_probe_dt, x_rl)) x_sig = x_rl;
+    };
     sdirk_left = has_diodes ? opts.sdirk_after_settle : Size{0};
     // A run start with a stateful kind is an SDIRK restart step: the kinds'
     // derivative slots are init's zeros, not the current they carry (a
@@ -4818,6 +4861,7 @@ inline SimulationResult run_transient_trbdf2(
                                      diodes.entries()[cross_idx]
                                          .is_on});
                                 ++st.n_diode_events;
+                                project_diode_entry(gates_decided);
                                 record_diode_right_limit(gates_decided);
                                 sdirk_event = sdirk_off_lin
                                     && turned_off(bits0);
@@ -5330,7 +5374,10 @@ inline SimulationResult run_transient_trbdf2(
                     // current the solver carried, with no phantom
                     // g_on·(v − V_f) from the post-flip bits.
                     result.record_switch_state(mask_step);
-                    if (net_flip) record_diode_right_limit(gates_decided);
+                    if (net_flip) {
+                        project_diode_entry(gates_decided);
+                        record_diode_right_limit(gates_decided);
+                    }
                     device_state_once(t, x);   // #31: the landing committed them
                     if (hooks) hooks->accepted(t_hook0, t, x, mask_step);
                     // the landing is a trapezoidal sub-step

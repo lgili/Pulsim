@@ -227,6 +227,34 @@ run on the exact engine (only ideal form with capacitances is refused, loudly); 
 steady-state slow mode raises at the default `rtol` and is 2.2e-7 V off when loosened; the TR-BDF2
 first-pulse miss warns; the PSFB switching-energy and diode `i_peak` rows give the measured values.
 
+### Fixed: the mode selection's current scale counts a VCCS's g_m and a gyrator's g
+
+A diode driven only by a VCCS or a gyrator had the selection's current scale at its 1e-12 A floor
+(neither source was in the scale walks of `dsed` and of `pwl` / `trbdf2`): under
+`mode_selection='lcp'` / `'auto'` a sine voltage through a 1 S VCCS or gyrator into an ideal diode
+across 10 nF was refused at t = 0 (`dsed`, trbdf2 `'lcp'`, "secondary ray") or at 2.9e-9 s (pwl,
+as an ideal loop). Both now count as a resistor's conductance (vscale·G), and every such cell
+runs with rows bit-identical to the default's; the default runs of these probe circuits are
+unchanged. The scale is also read on default paths (`dsed`'s branch-diode bound and re-settle,
+pwl's guard of conductance-form diodes), so a default run can move where a VCCS's g_m or a
+gyrator's g exceeds every resistor's G. A diode fed by a CCCS whose controlling current starts at
+zero is still refused (docs/known-limitations.md).
+
+### Fixed: trbdf2 records an ideal diode's turn-on onto a capacitor as a charge transfer, not a −1.2e4 A row
+
+An ideal branch-form diode (`R_on = 0`) whose threshold is above its ON drop (`V_th > V_f`) turns
+on with its capacitor at V_th and then holds V_f: the turn-on moves C·(V_th − V_f) at once. trbdf2
+treated a diode's own entry into a capacitor loop as consistent (no record) and its restart step
+(SDIRK(2,2)) carried the jump: on a sine current into such a diode (V_th = 1e-3) across 10 nF, every
+turn-on stored a row of i(D) = −(2+2√2)·C·V_th/h = −1.2071e4 A (39 rows in 400 µs; `res.minmax`
+and `i_peak` read it) and a right limit of +1.2e4..5.1e4 A. Now the landing records the jump
+(`res.reinit_records`, `capacitor_loop`, |λ| = 1e-11 C, dW = 5e-15 J, as the exact engine;
+trbdf2 also records its turn-on at 1e-11 s, which the exact engine starts ON), the
+loop's capacitors restart from the charge-shared state, and the right limit is the consistent
+post-event state (i(D) = 3.18e-3 A, the exact engine's). i(D) min −1.2e4 A → −9.5e-12 A (the
+`g_off` leak); 4607 → 4247 rows. `V_th = V_f` (`V_th = 0` included) is unchanged by construction;
+a loop entered by a gated switch keeps its restart row (docs/known-limitations.md).
+
 ### Fixed: the stepping engines' mode selection counts sine, pulse and PWL current sources too
 
 `pwl` and `trbdf2` share a selection scale (`pwl/mode_ports.hpp`) with the same gap the exact
