@@ -2085,12 +2085,12 @@ public:
         // flyback let the judge and the LCP read 7.7 mA of reverse current in
         // an ON clamp diode as rounding. The ON conductances bound what flows.
         if (gon_max > Real{0}) gmax = std::min(gmax, gon_max);
-        sc.iscale = std::max(is, vs * gmax) * f.beta;
+        sc.iscale = std::max(is, vs * gmax);
         return sc;
     }
 
     /// port_scale_full's branch part: the sources', drops' and conductances' scales.
-    struct BranchScale_ { Real vs = 0, is = 0, gmax = 0, gon_max = 0, c_max = 0, beta = 1; };
+    struct BranchScale_ { Real vs = 0, is = 0, gmax = 0, gon_max = 0, c_max = 0; };
     [[nodiscard]] PULSIM_STEP_DRIVER BranchScale_ branch_scale_walk_() const {
         BranchScale_ f;
         using K = pwl::DevicePool::StoredKind;
@@ -2146,16 +2146,14 @@ public:
             case K::Resistor:
                 f.gmax = std::max(f.gmax, std::abs(pool_.resistor_params(b).G));
                 break;
-            // a controlled source's current as a resistor's (g_m, g) or as the current it
-            // copies (β): a diode fed by one alone left iscale at its 1e-12 A floor
+            // a VCCS's / gyrator's current as a resistor's (vscale·g): a diode fed by one
+            // alone left iscale at its 1e-12 A floor (a CCCS copies a current no
+            // parameter bounds, so it is not counted)
             case K::VCCS:
                 f.gmax = std::max(f.gmax, std::abs(pool_.vccs_params(b).gm));
                 break;
             case K::Gyrator:
                 f.gmax = std::max(f.gmax, std::abs(pool_.gyrator_params(b).g));
-                break;
-            case K::CCCS:
-                f.beta = std::max(f.beta, std::abs(pool_.cccs_params(b).gain));
                 break;
             case K::Capacitor:
                 f.c_max = std::max(f.c_max, pool_.capacitor_params(b).C);

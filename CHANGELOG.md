@@ -13,9 +13,11 @@ A diode driven only by a VCCS or a gyrator had the selection's current scale at 
 `mode_selection='lcp'` / `'auto'` a sine voltage through a 1 S VCCS or gyrator into an ideal diode
 across 10 nF was refused at t = 0 (`dsed`, trbdf2 `'lcp'`, "secondary ray") or at 2.9e-9 s (pwl,
 as an ideal loop). Both now count as a resistor's conductance (vscale·G), and every such cell
-runs with rows bit-identical to the default's. A CCCS with |β| > 1 multiplies the scale by |β|;
-a diode fed by a CCCS whose controlling current starts at zero is still refused
-(docs/known-limitations.md). The default `mode_selection` of these circuits is bit-identical.
+runs with rows bit-identical to the default's; the default runs of these probe circuits are
+unchanged. The scale is also read on default paths (`dsed`'s branch-diode bound and re-settle,
+pwl's guard of conductance-form diodes), so a default run can move where a VCCS's g_m or a
+gyrator's g exceeds every resistor's G. A diode fed by a CCCS whose controlling current starts at
+zero is still refused (docs/known-limitations.md).
 
 ### Fixed: trbdf2 records an ideal diode's turn-on onto a capacitor as a charge transfer, not a −1.2e4 A row
 

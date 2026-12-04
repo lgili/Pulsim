@@ -1,6 +1,6 @@
 """The mode selection's current scale counts a VCCS's g_m and a gyrator's g (2026-12-04).
 
-A sine voltage (1 + 1.001 sin, 100 kHz) through a VCCS (g_m = 1 S) or a gyrator (g = 1 S) is the
+A sine voltage (1 + 1.001 sin, 100 kHz) through a VCCS (g_m = 1 S) or a gyrator (g = -1 S) is the
 only drive of a branch-form ideal diode (R_on = 0, g_off = 1e-9) across 10 nF. Neither source
 was in the scale walks (dsed builder_adapter, pwl/mode_ports), so iscale was its 1e-12 A floor:
 under mode_selection 'lcp' / 'auto' dsed and trbdf2 'lcp' were refused at t = 0 ("secondary
