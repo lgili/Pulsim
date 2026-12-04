@@ -282,6 +282,26 @@ namespace pulsim::pwl {
         if (lu.rank() < N) {
             // free directions: the least change of x along the kernel
             DenseMatrix K = dc.asDiagonal() * lu.kernel();
+            // a capacitor an ON switch or diode shorts (a C_oss) is a mode the
+            // exact engine discharges at t; held here, its loop's d/dt is that
+            // discharge (the LLC's 2e5 A through its source): least change
+            bool shorted = false;
+            {
+                Size sw = 0;
+                for (Index b = 0; b < graph.num_branches() && !shorted; ++b) {
+                    const auto& br = graph.branch(b);
+                    if (br.kind != topology::BranchKind::Switch) continue;
+                    if (!mode.get(sw++)) continue;
+                    for (const Index c : caps) {
+                        const auto& bc = graph.branch(c);
+                        if ((bc.from == br.from && bc.to == br.to) ||
+                            (bc.from == br.to && bc.to == br.from)) {
+                            shorted = true;
+                            break;
+                        }
+                    }
+                }
+            }
             {
                 // a node reached only through inductors and current sources
                 // (held currents leave it no equation): its voltage is the
@@ -345,8 +365,9 @@ namespace pulsim::pwl {
                             if (br.from >= 0) G.col(br.from) += wj;
                             if (br.to >= 0) G.col(br.to) -= wj;
                         }
-                        // a held capacitor voltage's row moves at i_C/C (its current is an unknown)
-                        for (Index i = 0; i < W.rows(); ++i) {
+                        // a held capacitor voltage's row moves at i_C/C (its current is an
+                        // unknown); not with a shorted C_oss, whose discharge is no rate
+                        for (Index i = 0; i < W.rows() && !shorted; ++i) {
                             const Index c = R[static_cast<Size>(i)];
                             if (c >= n) G.col(c) -= W.row(i).transpose() / pool.capacitor_params(caps[static_cast<Size>(c - n)]).C;
                         }
@@ -403,26 +424,6 @@ namespace pulsim::pwl {
             }
             if (K.cols() > 0) {
                 Vector y;
-                // a capacitor an ON switch or diode shorts (a C_oss) is a mode the
-                // exact engine discharges at t; held here, its loop's d/dt is that
-                // discharge (the LLC's 2e5 A through its source): least change
-                bool shorted = false;
-                {
-                    Size sw = 0;
-                    for (Index b = 0; b < graph.num_branches() && !shorted; ++b) {
-                        const auto& br = graph.branch(b);
-                        if (br.kind != topology::BranchKind::Switch) continue;
-                        if (!mode.get(sw++)) continue;
-                        for (const Index c : caps) {
-                            const auto& bc = graph.branch(c);
-                            if ((bc.from == br.from && bc.to == br.to) ||
-                                (bc.from == br.to && bc.to == br.from)) {
-                                shorted = true;
-                                break;
-                            }
-                        }
-                    }
-                }
                 if (nc == 0 || shorted ||
                     K.bottomRows(nc).lpNorm<Eigen::Infinity>() <= Real{1e-12} * K.lpNorm<Eigen::Infinity>()) {
                     y = K.topRows(n).completeOrthogonalDecomposition().solve(-d.head(n));
