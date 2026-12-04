@@ -20,15 +20,21 @@ rectifier at dt = 15, 20, 50 and 100 µs (constant in dt; the same with its DC s
 0.2 µs. Diode and resistor readings, built from the node voltages, were consistent;
 `device_loss_summary` reads no capacitor current. The piece now keeps the backward-Euler stage
 itself, as it already did with the sensitivities on: KCL holds to round-off (≤ 7e-11 A on those
-runs). Against the exact truth the two are about as accurate: the exact scoreboard's `pwl+split`
-cells move by −33 % to +4.5 % of their own size, all at or below 1.8e-5 of their span (tolerance
-0.02): `diode_bridge_rectifier` 1.693e-5 → 1.770e-5, `three_phase_diode_rectifier` smooth
+runs). Against the exact truth the two are about as accurate: 38 of 711 exact-scoreboard cells
+move (`pwl+split` and `pwl+next` of 19 circuits) by −33 % to +4.5 % of their own size; those that
+move by more than 0.4 % are at or below 1.8e-5 of their span (tolerance 0.02): `diode_bridge_rectifier` 1.693e-5 → 1.770e-5, `three_phase_diode_rectifier` smooth
 9.32e-6 → 9.58e-6, `voltage_doubler` 9.32e-7 → 8.86e-7, `diode_half_wave_rl_load` smooth
 9.63e-7 → 6.45e-7, the rest within ±0.4 %. Capacitor voltages and inductor currents against
 `engine="dsed"` by time on the five circuits above: equal to 1e-11 at most step sizes; at 0.1 ms,
 where the mix was kept on more pieces (bridge 3 → 2 kept, doubler 9 → 6), the largest error grows
 (bridge Cf 2.6e-6 → 4.3e-6 of its span, doubler C1 8.8e-6 → 1.4e-5) and the rms barely moves
 (Cf 1.441e-6 → 1.449e-6, C1 2.27e-6 → 2.33e-6), except the doubler's Cout, 3.07e-7 → 3.59e-7.
+`pwl_identity`: 24 of 388 cells move, all `pwl+split` (fewer kept pieces, e.g. `cl_boost_pi` 384 → 342,
+and with them fewer carried re-takes, 672 → 601 retries); every `pwl` and `pwl+restart` cell, trbdf2
+344/344 and the exact engine 36/36 are bit-identical. Cost (instructions per step, LTO, 9
+interleaved rounds against a copy of the previous build): default `pwl` and trbdf2 within the copy's
+spread; under the split cheaper or equal (`buck_dcm` −0.27 %, `cl_boost_pi` −0.17 %, the forward and
+half-bridge transformers −0.03 % / −0.01 %, `voltage_doubler` −0.02 %).
 
 ### Fixed (results change under the restart rule + event split): the step after a short piece no longer overshoots the mode the turn-off excited
 
