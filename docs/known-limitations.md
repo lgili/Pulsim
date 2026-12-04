@@ -287,10 +287,23 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   that diode and only up to 2·Σ|v| of the sources and capacitors + 1 V, so one
   whose row-0 voltage is above that (an inductor into an OFF switch's g_off of
   1e-3 S: 1000 V) keeps the old record, ½·L·i0² of the freewheel included
-  (3.785 µJ where the exact engine books 0.5 µJ). Not this rule's: two
-  inductors at different currents in series beside that freewheel grow on
-  `pwl` (3 → 10.5 A over three steps, 2.0 A on the exact engine), and a VCVS
-  making the freewheel's voltage aborts with a singular step. The rule alone dates
+  (3.785 µJ where the exact engine books 0.5 µJ, split off). The sources in
+  that bound are the independent voltage sources and the capacitors only: a
+  freewheel into 100 V made by a VCVS (gain 100 of 1 V) or an ideal
+  transformer reads a 3 V bound and keeps the false 3.125 µJ `cut_set` (the
+  exact engine books nothing). Counting a controlled source's output was
+  tried and dropped: a VCVS or CCVS that reads a node held only by g_off
+  copies its ~1e9 V into the bound and hid a real 0.5 µJ cut. Two
+  inductors declared at different currents in series (3 A and 1 A, 1 µH
+  each) keep their declared currents in row 0 (the exact engine stores the
+  flux-conserving 2 A there and records the 1 µJ cut at sample 0); the rule
+  records the same 1 µJ `cut_set` at sample 1, and the later rows follow the
+  exact engine by time (to the step's accuracy: 1.1868 A against 1.2131 A
+  at 0.1 µs through 10 Ω at dt = 0.1 µs, 3e-4 off at 10 ns; exactly in a
+  lossless loop). Without the rule the cut is not recorded and the stale
+  start history leaves an offset of h·V/(2·ΣL) in a lossless loop (1.67 A
+  at dt = 0.1 µs, 0.167 A at 10 ns: the first-order start below).
+  The rule alone dates
   a diode flip inside a step at the step end (no locator): on
   `forward_converter` the D_fw hand-over after the switch turn-on costs the
   exact grade 1.5e-4 / 3.3e-5 / 3.5e-5 at dt = 100 / 50 / 25 ns (first
