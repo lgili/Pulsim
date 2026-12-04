@@ -4350,6 +4350,11 @@ inline SimulationResult run_transient(
                     // 12bε², so 2x(ε) − x(2ε) is off by 2bε² = |d2 − 2·d1|/3; taken where
                     // that is under a tenth of d1 (the plain row's own O(ε) error); a mode
                     // near ε breaks the expansion (the LLC's 4.6 us row: 1.3e-3 V away)
+                    for (Size k = 0; k < ents.size(); ++k) {   // the cut currents (x0's below): out
+                        if (!rl_cut[k]) continue;                // of the test (linear in h, d1 alone)
+                        const Index v = ents[k].inductor_branch_var_id;
+                        rl_x2[v] = rl_x4[v] = x[v];
+                    }
                     const Real e2 = ((rl_x4 - rl_x2) - Real{2} * (rl_x2 - x)).cwiseAbs().maxCoeff();
                     if (e2 <= Real{0.3} * (rl_x2 - x).cwiseAbs().maxCoeff()) x = Real{2} * x - rl_x2;
                 }

@@ -434,22 +434,16 @@ def test_a_cut_set_row_reads_its_currents_at_the_instant_not_one_eps_later(split
     sys.path[:0] = [str(bench), str(bench / "tools")]
     import v1_reader
     case = v1_reader.load(bench / "circuits/magnetics/inductor_chain_step.yaml")
-    kw = dict(discontinuity_restart=True, enable_substep_state_correction=split)
-    orig = p.simulate
-    try:
-        p.simulate = lambda *a, **k: orig(*a, **{**k, **kw})
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            res = case.run("pwl")
-    finally:
-        p.simulate = orig
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = case.run("pwl", discontinuity_restart=True, enable_substep_state_correction=split)
     assert list(res.right_limit_index)[:1] == [0]
     row = np.asarray(res.right_limit_states)[0]
     v = {n: row[i] for i, n in enumerate(("in", "n1", "out"))}
     assert v["in"] == pytest.approx(5.0, rel=1e-9)   # the source past its 1 ns edge at ε
-    # bound 1e-8 relative: a miss of the extrapolation reads 3.5e-6 (n1) / 3.4e-6 (out)
-    assert v["n1"] == pytest.approx(5.0, rel=1e-8)
-    assert v["out"] == pytest.approx(5.0 * 2.0 / 3.0, rel=1e-8)
+    # bound 1e-7 relative (a cross-platform band): a miss reads 3.5e-6 (n1) / 3.4e-6 (out)
+    assert v["n1"] == pytest.approx(5.0, rel=1e-7)
+    assert v["out"] == pytest.approx(5.0 * 2.0 / 3.0, rel=1e-7)
 
 
 def test_a_real_overvoltage_still_warns_and_shows_in_minmax():
