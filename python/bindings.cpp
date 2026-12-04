@@ -3444,19 +3444,11 @@ void init_module(py::module_& m) {
             const std::uint8_t* bits = r.switch_state_bits.data();
             const Size n = r.switch_state_bits.size() / st;
             for (Size k = 0; k < n;) {
-                // a run repeats its mask row after row: rows [k, e) are one mask, found by a
-                // shifted compare of the buffer, 8 bytes at a time (instructions per row on a
-                // 100k-row VSI: 60 with a memcmp per row, 9 with std::mismatch byte by byte)
-                Size i = k * st;   // the first byte that differs from the one a row later
-                const Size last = (n - 1) * st;
-                for (; i + 8 <= last; i += 8) {
-                    std::uint64_t a, b;
-                    std::memcpy(&a, bits + i, 8);
-                    std::memcpy(&b, bits + i + st, 8);
-                    if (a != b) break;
-                }
-                while (i < last && bits[i] == bits[i + st]) ++i;
-                const Size e = i < last ? i / st + 1 : n;
+                // a run repeats its mask row after row: rows [k, e) are one mask, found by one
+                // shifted compare of the buffer (a memcmp per row was +1.3 % on a 100k-row VSI)
+                const Size e = static_cast<Size>(
+                    std::mismatch(bits + (k + 1) * st, bits + n * st, bits + k * st).first
+                    - bits) / st;
                 Size j = k;   // the first of them that is a solve under the mask
                 for (;; ++j) {
                     while (unsolved != unsolved_end && *unsolved < j) ++unsolved;
@@ -3465,7 +3457,10 @@ void init_module(py::module_& m) {
                 const auto* row = bits + k * st;
                 k = e;
                 if (j == e) continue;
-                if (!seen.emplace(reinterpret_cast<const char*>(row), st).second) continue;
+                // insert, not emplace: emplace allocates a node before it looks the key up
+                // (~900 instructions per mask change on the VSI; the scan itself is ~1 per row)
+                if (!seen.insert(std::string_view(reinterpret_cast<const char*>(row), st)).second)
+                    continue;
                 topology::SwitchStateMask m(r.num_switch_bits);
                 for (Size i = 0; i < r.num_switch_bits; ++i)
                     if ((row[i / 8] >> (i % 8)) & 1U) m.set(i, true);
