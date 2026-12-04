@@ -192,7 +192,7 @@ def test_steady_state_stats_window_and_lookup(rectifier_runs):
     i_l2 = p.steady_state_stats(fixed, fixed.i("Lc"), t_from=2e-3)
     # release: the restart rule (the default) stores quadrature starts, so a
     # name's mean is res.avg (3.1650590853 A), not the line through the
-    # samples (3.1650593505 A) nor the event-limit trace's (3.1650590860 A)
+    # samples (3.1650593507 A) nor the event-limit trace's (3.1650590860 A)
     assert i_l.mean == pytest.approx(fixed.avg("i(Lc)", 2e-3, i_l.t_to), rel=1e-12)
     assert i_l2.mean == p.time_average(fixed.times, fixed.i("Lc"), t_from=2e-3)
     # In steady state the capacitor carries no DC, so the inductor's

@@ -128,7 +128,7 @@ def test_the_release_pwl_estimate():
     transient is second order: p_out -1.0e-7 / -2.5e-8 / -6.4e-9 / -1.6e-9
     relative at T/200 .. T/1600 with the settle resolved (tol 1e-8), and the
     estimate reads 0.75 of it at T/200. At the default tol 1e-6 the settle
-    leaves +1.56e-6 at every dt, which the dt refinement does not see (the
+    leaves +1.56e-6 to +1.66e-6 at every dt, which the dt refinement does not see (the
     estimate read 21x low at T/200, 350x at T/800): known limitations."""
     truth = _ev(quad_buck).evaluate({})
     r = Evaluator(quad_buck, period=T, loads=("RL",), output="vout",

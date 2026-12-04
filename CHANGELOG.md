@@ -33,7 +33,14 @@ branch form of `add_switch` / `add_diode` (the default stays
 `dt` it stays `trbdf2`, with `dt` `pwl`; `engine='exact'` runs the exact
 engine). Also not flipped: `integrator='esdirk43'` (opt-in), the TR-BDF2 step
 grid (its option does not exist yet), the MOSFET / IGBT helpers' own `form`.
-Earlier entries below that call the settle "the default" stay true. The harness's `legacy` profile (`benchmarks/tools/next_defaults.py`
+Earlier entries below that call the settle "the default" stay true.
+Entries below merged from the development line were measured with the old
+defaults where they do not name the rule: the saturable-primary PSFB's
+direct-form retry (with the rule it runs at 50 to 2 ns without the retry),
+the design estimate's 0.98-2.1x on `pwl` and the `pwl` noise floor (with the
+rule that DCM buck settles to 2.8e-10, and at the default `tol` the estimate
+reads 21x low at T/200: the settle's share is not refined, see the known
+limitations' design rows). The harness's `legacy` profile (`benchmarks/tools/next_defaults.py`
 `legacy()`) reproduces the pre-release numbers through the explicit values
 above.
 

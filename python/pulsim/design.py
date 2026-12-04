@@ -1199,7 +1199,11 @@ class Evaluator:
                 "is not resolved" if engine == "dsed" else
                 "; an error below about 1e-7 relative is not resolved (6x "
                 "low to 30x high on a DCM buck)" if engine == "trbdf2"
-                else ""))
+                # release: with the restart rule (pwl's default) the settle
+                # dominates at the default tol and dt / 2 does not refine it
+                else "; with the restart rule an error at the level of "
+                "counters['settle_distance'] is not resolved (a DCM buck at "
+                "tol 1e-6: 21x low at T/200, 350x at T/800)"))
 
     def _check_frozen(self):
         """kpis= and constraints= key every design id and the kernel plan;
@@ -2339,7 +2343,8 @@ def _engine_setting(engine, options, method="transient"):
     """The engine's accuracy setting as a short text."""
     if engine == "pwl":
         return f"dt {options.get('dt')!r}" + (
-            ", discontinuity_restart" if options.get("discontinuity_restart")
+            # release: the rule is pwl's default (None); only False is off
+            ", discontinuity_restart" if options.get("discontinuity_restart") is not False
             else "")
     return (f"rtol {_opt(options, 'rtol', method):g}, "
             f"atol {_opt(options, 'atol', method):g}") + (

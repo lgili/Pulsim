@@ -172,6 +172,18 @@ def test_a_newton_device_survives_a_stiff_step(primary, ref, rel):
     assert v == pytest.approx(_run(ref, 10e-9 if ref == "linear" else 50e-9), rel=rel), v
 
 
+@pytest.mark.parametrize("primary", ["saturable", "hysteretic"])
+def test_a_newton_device_survives_2ns_on_the_release_defaults(primary):
+    """release: the smallest step the legacy cells below abort at runs under
+    the release defaults. Measured 6.8628 / 6.7605 V against the same
+    primary at 50 ns (6.8635 / 6.7001 V): 1e-4 and 0.9 %. The
+    last sample moves with dt on the linear primary alone by 0.7 % (6.8509 /
+    6.8759 / 6.8986 V at 10 / 5 / 2 ns), so the bound is 2 %; an abort is
+    the miss this cell is for."""
+    v = _run(primary, 2e-9)
+    assert v == pytest.approx(_run(primary, 50e-9), rel=0.02), v
+
+
 # release: the direct-form retry's cells are the restart-less fixed step's
 # (the release defaults never reach the retry on this circuit, above), so
 # they run under next_defaults.legacy().
