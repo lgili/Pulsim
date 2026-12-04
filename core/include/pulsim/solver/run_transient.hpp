@@ -1982,11 +1982,13 @@ inline SimulationResult run_transient(
     // that sum for the islands' uniform shifts α (L·α = R, L the Laplacian of the weak links:
     // one exact Newton step, the links being linear) and removes them. Only a weak component
     // (islands joined by resistors, ground excluded) that holds a floating capacitor, reaches
-    // ground and has on it only ties (capacitors, voltage sources) and resistors, in a run
-    // whose devices all have their two ends as their only nodes (no gate, sense or control
-    // node). An inductor or winding on the group disables it: the shift would leave the
-    // inductor's current, which carries the stage's error (review of 028303ff: a winding from
-    // p to ground read 0.979 V where the uncorrected run read −0.723 V).
+    // ground and has on it only ties (capacitors, voltage sources), resistors and inductors that
+    // sit inside an island or bring an untied node into it, in a run whose devices all have their two ends as
+    // their only nodes (no gate, sense or control node). Such an inductor shifts with the
+    // island (its node's resistors must stay in it); 028303ff read an inductor's current as a
+    // crossing current and shifted its ends apart, which moved the current that carries the
+    // stage's error (a winding from p to ground read 0.979 V where the uncorrected run read
+    // −0.723 V), so an inductor to ground or between two tied islands still disables it.
     struct CmFix {
         std::vector<Index> sn;                    // node -> shifted unknown, -1: none
         std::vector<std::array<Index, 2>> rn;     // resistors with a shifted end
@@ -2012,7 +2014,8 @@ inline SimulationResult run_transient(
             while (up[static_cast<Size>(v)] != v) v = up[static_cast<Size>(v)] = up[static_cast<Size>(up[static_cast<Size>(v)])];
             return v;
         };
-        std::vector<Index> rb, bad;   // resistor branches; ends of a device the fix does not model
+        std::vector<Index> rb, lb, bad;   // resistor, inductor branches; ends of a device not modelled
+        std::vector<char> tied(static_cast<Size>(nn) + 1, 0);   // per root: a capacitor or source ties it
         for (Index bi = 0; bi < graph.num_branches(); ++bi) {
             const auto& br = graph.branch(bi);
             const K k = pool.is_registered(bi) ? pool.kind_of(bi) : K::VoltageSource;
@@ -2026,11 +2029,14 @@ inline SimulationResult run_transient(
                   k == K::PwlCurrentSource)) return false;
             if (k == K::Resistor) {
                 rb.push_back(bi);
+            } else if (k == K::Inductor || k == K::SaturableInductor) {
+                lb.push_back(bi);
             } else if (k == K::Capacitor || k == K::VoltageSource || k == K::PWMVoltageSource ||
                        k == K::SineVoltageSource || k == K::PulseVoltageSource) {
                 up[static_cast<Size>(find(br.from))] = find(br.to);   // a tie
+                tied[static_cast<Size>(find(br.from))] = 1;
             } else {
-                bad.push_back(br.from);   // any other device (an inductor too): its island is not shifted
+                bad.push_back(br.from);   // any other device: its island is not shifted
                 bad.push_back(br.to);
             }
         }
@@ -2039,6 +2045,33 @@ inline SimulationResult run_transient(
             bad.push_back(d.to);
         }
         const Index g0 = find(nn);
+        // an inductor (a coupled winding too) ties a node no tie holds (`lt`) into its other
+        // end's island: both ends shift alike, so its voltage, current and mutual terms are
+        // untouched and its current cancels in the sum. To ground, or between two tied
+        // islands (each loses its own common mode), it is not modelled.
+        std::vector<char> lt(static_cast<Size>(nn) + 1, 0);
+        for (Index v = 0; v < nn; ++v) tied[static_cast<Size>(find(v))] |= tied[static_cast<Size>(v)];
+        for (const Index bi : lb) {
+            const Index a = graph.branch(bi).from, b = graph.branch(bi).to, fa = find(a), fb = find(b);
+            if (fa == g0 || fb == g0 || (fa != fb && tied[static_cast<Size>(fa)] && tied[static_cast<Size>(fb)])) {
+                bad.push_back(a);
+                bad.push_back(b);
+                continue;
+            }
+            if (!tied[static_cast<Size>(fa)]) lt[static_cast<Size>(a)] = 1;
+            if (!tied[static_cast<Size>(fb)]) lt[static_cast<Size>(b)] = 1;
+            up[static_cast<Size>(fa)] = fb;
+            tied[static_cast<Size>(fb)] |= tied[static_cast<Size>(fa)];
+        }
+        // such a node keeps its own KCL under the shift only if its resistors stay in the island
+        for (const Index bi : rb) {
+            const Index a = graph.branch(bi).from, b = graph.branch(bi).to;
+            const bool la = a >= 0 && lt[static_cast<Size>(a)], lbn = b >= 0 && lt[static_cast<Size>(b)];
+            if ((la || lbn) && find(a) != find(b)) {
+                bad.push_back(a);
+                bad.push_back(b);
+            }
+        }
         // weak components: the islands joined by resistors, ground left out
         std::vector<Index> cu(static_cast<Size>(nn) + 1);
         for (Index v = 0; v <= nn; ++v) cu[static_cast<Size>(v)] = v;

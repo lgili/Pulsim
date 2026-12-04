@@ -6,6 +6,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: a floating capacitor island with an inductor inside it keeps its sample after a very short split piece
+
+With `discontinuity_restart=True` and `enable_substep_state_correction=True`, the fixed engine sets a
+floating island's common-mode voltage again after each piece of a cut step, but an inductor anywhere on
+the island switched that off, so a sample stored at the end of a piece of a few picoseconds read the
+common mode off; the next sample was right. The split itself showed it. Test island: 2 mF charged to
+100 V between p and n, 1 MΩ from each to ground, a 1 mH inductor and 1 kΩ in series across it; the
+sample at 2 µs against `engine='dsed'`:
+
+| piece before 2 µs | before | after | split off |
+|---|---|---|---|
+| 3 ps | 0.104 V | below 1e-6 V | 4.7e-6 V |
+| 10 ps | 3.15 V | below 1e-6 V | 4.7e-6 V |
+| 3 ps, a 1 µH winding on the island coupled (k = 0.999) to one outside | 13.4 V | below 1e-6 V | 3.0e-5 V |
+
+An inductor that brings into the island a node held only by the island's own resistors, or one with both
+ends already on the island (1 mH straight across the 2 mF: 2.0 V before, 6.6e-12 V now), now moves with
+the island (its voltage and current are untouched). An inductor to ground, an inductor between two
+capacitor islands, or a resistor from that node out of the island still switches the correction off
+there, as before. Runs without the split, and steps the split does not cut, are bit-identical.
+
 ### Fixed: a floating diode bridge with a `b_extra_fn` or device losses no longer turns on a step late (fixed engine, restart rule + split)
 
 With `discontinuity_restart=True` and `enable_substep_state_correction=True`, a run that passed a
