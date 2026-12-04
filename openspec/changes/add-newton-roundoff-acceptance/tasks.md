@@ -13,7 +13,7 @@
 ## 3. Acceptance tests
 - [x] 3.1 Un-xfail 1.1: every dt completes; `i_L` at the end equals the dt = 1e-8 run's value to 1e-6 relative; `newton_roundoff_accepts.count > 0` exactly for the dts that aborted before
 - [x] 3.2 A run that converged before: `newton_roundoff_accepts.count == 0` and states bit-identical (buck with a Shockley diode at dt = 1e-7; saturable inductor flux-closure test)
-- [x] 3.3 Controls that must still fail: the PSFB floating-output circuit (filed as mask chatter) at 2 ns still aborts with its diagnostic (10 ns runs since the direct-form retry); a solve capped at 5 iterations on a hard diode chain is not accepted
+- [x] 3.3 Controls that must still fail: the PSFB floating-output circuit (filed as mask chatter) with a hysteretic primary at 2 ns still aborts with its diagnostic (a saturable one runs at 10 ns since the direct-form retry, a hysteretic one at 20 and 10 ns since the tie retry; a grounded secondary keeps the old abort); a solve capped at 5 iterations on a hard diode chain is not accepted
 - [x] 3.4 The five DC fall-through tests of 1.4 are unchanged, operating points bit-identical
 - [x] 3.5 `test_saturable_inductor_flux_closure.py`, the Jiles–Atherton and Langevin picoampere tests unchanged
 - [ ] 3.6 (not measured) Measure Newton iterations per step on the cases of 3.1 (expected: the full budget of 50 on every accepted solve) and the wall time of the stall reproducer; report whether early acceptance is worth a follow-up

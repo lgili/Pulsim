@@ -79,9 +79,18 @@ J x term), which reached a bit-for-bit fixed point in two iterations;
 its acceptance tests are the delta form's. A run that completed before
 never takes that second walk. The saturable primary now runs at 20, 10
 and 5 ns and reads the linear primary's value within 0.14 % at each step
-(1.5-2 ms averages: -0.14, -0.08 and -0.004 %). Still open: at 2 ns, and
-for the hysteretic primary at 10, 5 and 2 ns, the run still aborts (at
-2 ns the direct form cycles with period 2 by 1-15 V), pinned below.
+(1.5-2 ms averages: -0.14, -0.08 and -0.004 %).
+
+A third walk retries what the direct form cannot finish with the
+preflight's tie of the isolated secondary stiffened to 1 kOhm (as the
+island's only path to ground it carries no current in exact arithmetic),
+accepting a solve when the original equations' residual passes the
+existing test (their step test does not: the tie sets the island's
+potential), and warns. The
+hysteretic primary now runs at 20 and 10 ns. Still open: hysteretic at 5
+and 2 ns, saturable at 2 ns. Tied, the direct form still cycles with
+period 2 (by 0.5-1.5 mV) in a part held only by OFF devices (1e-9 S
+against ~1e6 S companions), which no tie makes exact; pinned below.
 """
 
 from __future__ import annotations
@@ -131,14 +140,26 @@ def _psfb(primary, rectifier="pwl"):
     return b
 
 
-def _run(primary, dt, rectifier="pwl"):
+def _sim(primary, dt, rectifier="pwl", r_ground=None):
+    """``r_ground``: an explicit resistor from the floating output's
+    negative rail to ground (then the preflight adds no tie)."""
     b = _psfb(primary, rectifier)
+    if r_ground is not None:
+        b.add_resistor("R_ground", "rect_neg", "gnd", r_ground)
     sw = p.make_phase_shift_full_bridge_fn(
         switching_frequency=F_PWM, phase_shift=PHASE,
         leg_a_hs_idx=0, leg_a_ls_idx=1, leg_b_hs_idx=2, leg_b_ls_idx=3,
         num_switches=b.graph.num_switches, dead_time=100e-9)
-    res = p.simulate(b, t_end=0.2e-3, dt=dt, switch_fn=sw, engine="pwl")
-    return float(np.asarray(res.v("vout"))[-1])
+    return p.simulate(b, t_end=0.2e-3, dt=dt, switch_fn=sw, engine="pwl")
+
+
+def _run(primary, dt, rectifier="pwl"):
+    return float(np.asarray(_sim(primary, dt, rectifier).v("vout"))[-1])
+
+
+def _v_out(res):
+    """The output across C_out (the floating output's own reference)."""
+    return float(np.asarray(res.v("vout"))[-1] - np.asarray(res.v("rect_neg"))[-1])
 
 
 def test_at_a_moderate_step_every_primary_agrees():
@@ -158,15 +179,50 @@ def test_a_saturable_primary_survives_a_stiff_step(dt):
     assert v == pytest.approx(_run("linear", dt), rel=0.01), v
 
 
+@pytest.mark.parametrize("dt", [20e-9, 10e-9])
+def test_a_hysteretic_primary_runs_with_the_floating_subnet_tied(dt):
+    """Aborted before the tie retry (the direct form flips between two
+    iterates); now the third ladder walk stiffens the preflight's tie of
+    the isolated secondary, says so once, and lands within 1 % of the same
+    circuit with an explicit 1 kOhm from rect_neg to ground (measured:
+    -0.19 % at 20 ns, -0.16 % at 10 ns over 1.5-2 ms) and within 2 % of
+    its own 50 ns value."""
+    with pytest.warns(RuntimeWarning, match="floating subnet tied") as rec:
+        res = _sim("hysteretic", dt)
+    assert sum("floating subnet tied" in str(w.message) for w in rec) == 1
+    c = res.counters
+    assert c["newton_tie_accepts"] > 0, c
+    # what was accepted left at most this on the original equations; the
+    # scale-relative test bounds it by 1e-9 * max(|x|, |b|) (|b| ~ 1e7)
+    assert 0 < c["newton_tie_residual_max"] < 1e-9 * 1e7, c
+    assert res.diagnostics["newton_tie"]["accepts"] == c["newton_tie_accepts"]
+    v = _v_out(res)
+    assert v == pytest.approx(_v_out(_sim("hysteretic", dt, r_ground=1e3)), rel=0.01), v
+    assert v == pytest.approx(_v_out(_sim("hysteretic", 50e-9)), rel=0.02), v
+
+
+def test_a_completed_run_takes_no_tie():
+    """The tie retry is the last walk of a step that would abort: a run
+    that completed before never reaches it."""
+    c = _sim("saturable", 10e-9).counters
+    assert c["newton_tie_accepts"] == 0, c
+    assert c["newton_tie_residual_max"] == 0.0, c
+
+
 # Whether the direct form reaches a fixed point or cycles is decided at
 # round-off, so these still-open aborts are not strict.
 @pytest.mark.xfail(strict=False,
-                   reason="the solve still aborts (saturable at 2 ns: the "
-                          "direct form cycles with period 2 by 1-15 V at "
-                          "the floating output); see the module docstring")
+                   reason="the run still aborts (hysteretic 2 ns at 1.5 us; "
+                          "on 2 ms runs saturable 2 ns at 1.61 ms and "
+                          "hysteretic 5 ns at 391 us, so these 0.2 ms runs may "
+                          "pass): with the secondary's tie stiffened the direct "
+                          "form still cycles with period 2 (by 0.5-1.5 mV, "
+                          "residual 3e-9-1e-8 A) in a part held only by OFF "
+                          "devices (1e-9 S against ~1e6 S companions), where no "
+                          "tie is exact; see the module docstring")
 @pytest.mark.parametrize("primary,dt", [("saturable", 2e-9),
-                                        ("hysteretic", 10e-9),
-                                        ("hysteretic", 5e-9)])
+                                        ("hysteretic", 5e-9),
+                                        ("hysteretic", 2e-9)])
 def test_a_newton_device_survives_a_stiffer_step(primary, dt):
     v = _run(primary, dt)
     assert v == pytest.approx(_run("linear", dt), rel=0.05), v
@@ -244,10 +300,12 @@ def test_the_fixed_engine_abort_does_not_send_the_user_to_a_smaller_dt():
     """DEFECT 2's remaining abort on the fixed engine. A smaller dt makes
     it worse (2 ns aborts, 5 ns and above run), so the message must not
     suggest one, and it must name the known limitation and the measured
-    workarounds."""
+    workarounds, and that the tie retry was tried and why it cannot help."""
     with pytest.raises(p.SimulationAborted) as exc:
-        _run("saturable", 2e-9)
+        _run("hysteretic", 2e-9)
     msg = str(exc.value)
+    assert "preflight tie stiffened to 1 kOhm" in msg, msg
+    assert "where no tie is exact" in msg, msg
     assert "solve_with_newton" in msg, msg
     assert "sized to your circuit" not in msg, msg
     assert "Do not loosen tol_newton_dx / tol_newton_res" in msg, msg
@@ -256,6 +314,20 @@ def test_the_fixed_engine_abort_does_not_send_the_user_to_a_smaller_dt():
     assert "a smaller dt makes it worse" in msg, msg
     assert "resistor from the floating output" in msg, msg
     assert "KNOWN_LIMITATIONS.md" in msg, msg
+
+
+def test_a_newton_abort_without_an_isolated_subnet_keeps_its_message():
+    """The flyback's secondary is grounded (Rgnd): no preflight tie, so the
+    tie retry has nothing to stiffen and the abort reads as before it."""
+    b, sf = _snubbed_flyback()
+    with pytest.raises(p.SimulationAborted) as exc:
+        p.simulate(b, t_end=1e-4, dt=1e-8, switch_fn=sf,
+                   max_newton_iterations=2, engine="pwl")
+    msg = str(exc.value)
+    assert "solve_with_newton" in msg, msg
+    assert "nearly floating subnet" in msg, msg
+    assert "tie stiffened" not in msg, msg
+    assert "no tie is exact" not in msg, msg
 
 
 # ---------------------------------------------------------------------------

@@ -939,6 +939,36 @@ def _warn_unlocated_edges(res):
             "may overshoot the mode change. Reduce dt. See "
             "res.counters['stage2_retry_failures'].",
             UserWarning, stacklevel=4)
+    n = c.get("newton_tie_accepts", 0)
+    if n:
+        _warn_newton_tie(res, n, c.get("newton_tie_residual_max", 0.0))
+
+
+def _warn_newton_tie(res, n, worst) -> None:
+    """The fixed engine's last retry (nonlinear_solve.hpp, NewtonTieRetry):
+    ``n`` solves that would have aborted the run were accepted with an
+    isolated island's preflight tie stiffened to 1 kOhm, leaving at most
+    ``worst`` amperes on the original equations. Said once per run, and
+    kept in ``res.diagnostics['newton_tie']``."""
+    try:
+        res.diagnostics = {**(getattr(res, "diagnostics", None) or {}),
+                           "newton_tie": {"accepts": int(n),
+                                          "residual_max": float(worst)}}
+    except AttributeError:  # pragma: no cover - a result without attributes
+        pass
+    _planning.emit("newton_tie",
+        f"simulate(): {n} Newton solve(s) that would have aborted the run "
+        f"were accepted with the floating subnet tied: the preflight's tie "
+        f"to ground of an isolated subnet (a transformer secondary, say) was "
+        f"stiffened to 1 kOhm for those solves. As that subnet's only path "
+        f"to ground the tie carries no current in exact arithmetic; in the "
+        f"computed solution it left at most {worst:.3g} A on the original "
+        f"equations, accepted under the scale-relative residual test the "
+        f"solver already uses; the tie, not the circuit, set that subnet's "
+        f"potential there. To remove the approximation, connect the floating "
+        f"subnet (a rectifier output's negative rail, say) to ground through "
+        f"an explicit resistor. See res.counters['newton_tie_accepts'].",
+        RuntimeWarning, stacklevel=5)
 
 
 def _resolution_flagged(res) -> bool:

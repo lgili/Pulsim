@@ -2499,6 +2499,9 @@ inline SimulationResult run_transient(
 
         pwl::NewtonRoundoffAcceptance newton_roundoff_run;
         newton_roundoff_run.enabled = true;
+        // the ladder's third walk only (below); nodes found on first use
+        pwl::NewtonTieRetry newton_tie_retry;
+        bool newton_tie_known = false;
         newton_roundoff_run.max_consecutive = opts.newton_roundoff_budget;
 
         // ---- add-fixed-step-resolution-diagnostics (read-only) ----
@@ -7706,11 +7709,26 @@ inline SimulationResult run_transient(
                 // once more with the failed solves retried in Newton's
                 // direct form (nonlinear_solve.hpp): only a step that would
                 // abort the run takes the second pass, so a run that
-                // completed before is bit-identical.
-                for (int pass = 0; pass < 2 && !step_retried; ++pass) {
-                if (pass == 1 && why.find("solve_with_newton") == std::string::npos) break;
-                newton_roundoff_run.direct_form = pass == 1;
+                // completed before is bit-identical. A third walk, as a
+                // second one fails, retries those solves with an isolated
+                // island's preflight tie stiffened (NewtonTieRetry), when
+                // the circuit has one; its accepts are counted.
+                for (int pass = 0; pass < 3 && !step_retried; ++pass) {
+                if (pass >= 1 && why.find("solve_with_newton") == std::string::npos) break;
+                if (pass == 2 && ![&]() PULSIM_STEP_DRIVER {
+                        if (!newton_tie_known) {
+                            newton_tie_retry.nodes = pwl::sole_auto_tie_nodes(graph, pool);
+                            newton_tie_known = true;
+                        }
+                        return !newton_tie_retry.nodes.empty();
+                    }()) {
+                    break;
+                }
+                newton_roundoff_run.direct_form = pass >= 1;
+                newton_roundoff_run.tie = pass == 2 ? &newton_tie_retry : nullptr;
                 for (Size h = 1; h <= halving_cap; ++h) {
+                    newton_tie_retry.pending = 0;
+                    newton_tie_retry.pending_res = 0;
                     // Back to the state at t_prev. Note what is NOT
                     // restored: `sat_history`, which this step has
                     // not touched yet (it commits at the very end),
@@ -7814,11 +7832,15 @@ inline SimulationResult run_transient(
                         result.dt_retries.push_back(
                             solver::DtRetry{t, h,
                                              nominal_failed.what()});
+                        result.newton_tie_accepts += newton_tie_retry.pending;
+                        result.newton_tie_residual_max = std::max(
+                            result.newton_tie_residual_max, newton_tie_retry.pending_res);
                         break;
                     }
                 }
                 }
                 newton_roundoff_run.direct_form = false;
+                newton_roundoff_run.tie = nullptr;
                 if (!step_retried) {
                     // A Newton failure that survived every halving on
                     // this engine is, in the one case characterised
@@ -7839,7 +7861,7 @@ inline SimulationResult run_transient(
                         "raise max_dt_halvings only if you believe "
                         "otherwise; more likely the circuit needs a "
                         "snubber, a softer device model, or a look at "
-                        "the device the message above names.{}",
+                        "the device the message above names.{}{}",
                         t, step::HalvingLadder::n_sub(halving_cap),
                         step::HalvingLadder::sub_dt(opts.dt, halving_cap),
                         step::HalvingLadder::n_sub(halving_cap), why,
@@ -7860,6 +7882,16 @@ inline SimulationResult run_transient(
                               "output (its negative rail) to ground: as "
                               "the subnet's only path to ground it "
                               "carries no current in exact arithmetic."
+                            : "",
+                        newton_failed && !newton_tie_retry.nodes.empty()
+                            ? "\nThe last walk of the ladder retried these "
+                              "solves with the isolated island's preflight "
+                              "tie stiffened to 1 kOhm, and they still failed. "
+                              "If the node named above is in that island, the "
+                              "part that does not resolve is held only by OFF "
+                              "devices (their 1e-9 S against companion "
+                              "conductances orders of magnitude larger), where "
+                              "no tie is exact."
                             : "");
                     // a singular matrix stays typed through the retries
                     if (why_singular) throw SingularError(failure);
