@@ -6,6 +6,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: the exact engine no longer steps over a diode crossing and back inside one step when the mode has no eigenbasis
+
+In a mode whose eigenbasis is too ill-conditioned for the tier-1 propagator (a Padé-tier mode,
+`result.exact['masks'][k]['tier'] == 2`), the event locator had no no-crossing certificate and read each
+diode predicate only at the ends of its scan interval (an eighth of the fastest ringing period). A
+signal that went through its threshold and came back inside one interval, positive at both ends, was
+stepped over: an ideal diode stayed ON through a negative current, with no event and, when the dip fell
+between samples, no `DiodeModeInconsistentError` either. Where a slope at an end points to the
+threshold and the Hermite cubic through the ends' values and slopes dips past the threshold, the
+locator now reads the predicate at the cubic's minimum (refining up to six times) and locates a crossing
+when a read is past the threshold. It is a heuristic, not a certificate: a dip the cubics do not show
+stays missed. Circuits with no
+Padé-tier mode are unchanged (the 70 benchmark circuits the exact engine runs: identical trajectories,
+default and `mode_selection='lcp'`).
+
+| Case (`engine='exact'`) | Before | After |
+|---|---|---|
+| Ideal diode, 1 A minus a 1.001 A tank current (dip of 127 ns), a critically damped RLC beside it | no event, i(D) = +0.0898 A at the samples | turn-off 1.52609 µs, turn-on 1.65299 µs (the tier-1 twin's times) |
+| `examples/phase_shift_full_bridge.yaml`, conductance form, 300 pF / 100 pF across the devices, 2 ms | 7793 events, V_out 24.0715548 V | 7894 events, 24.0715542 V (a run at `dt = 2 ns` before the fix: 7888 events, 24.0715542 V) |
+| The same bridge, branch form `R_on = 1e-3` | `DiodeModeInconsistentError` at 1.0024 ms | runs, 24.07155 V |
+| The same bridge, ideal form, `mode_selection='auto'` / `'lcp'` | refused at 167.4 µs | refused at 869.9 µs (a different defect, docs/known-limitations.md) |
+
+The conductance bridge takes about 25 % more wall time (2.15 s against 1.72 s): the recovered events
+and the locator's extra reads in its Padé-tier modes.
+
 ### Fixed: a floating diode bridge with a `b_extra_fn` or device losses no longer turns on a step late (fixed engine, restart rule + split)
 
 With `discontinuity_restart=True` and `enable_substep_state_correction=True`, a run that passed a
