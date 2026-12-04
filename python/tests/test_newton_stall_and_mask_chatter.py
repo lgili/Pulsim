@@ -304,6 +304,9 @@ def test_a_late_turn_off_row_is_not_read_as_a_value_of_the_run():
     v = np.asarray(res.v("pri_pos"))
     k = int(np.searchsorted(t, _T_LATE - 1e-15))
     assert t[k] == pytest.approx(_T_LATE, rel=1e-9)
+    # the late turn-off itself, in the step that ends there (else the test proves nothing)
+    assert any(not c.new_state and 0.0 < _T_LATE - c.t_estimated < 10e-9
+               for c in res.commutation_events)
     ri = list(res.right_limit_index)
     assert k not in ri and len(ri) > 50   # that row alone, the other events keep theirs
     lo, hi = sorted((v[k], v[k + 1]))
@@ -319,12 +322,11 @@ def test_a_late_turn_off_row_is_not_read_as_a_value_of_the_run():
     assert lo - band <= w["min"][0] and w["max"][0] <= hi + band
 
 
-@pytest.mark.xfail(strict=False, reason=(
-    "the split's gate-edge right limits: at a leg transition the row keeps the "
-    "rectifier's pre-edge secondary voltage (-24.3 V at 6.49 us) that the next "
-    "row and the default engine's right limit do not have; pri_pos reads "
-    "-48.7 / +356 V there (docs/known-limitations.md)"))
 def test_the_untied_bridge_minmax_stays_in_its_stored_range():
+    """A gate edge's right limit pinned L_leak and the primary (in series
+    through pri_pos) and, with D2 / D3 ON, the secondary and L_out (in series
+    through them): the voltage there read the g_off leak, -48.7 / +356 V at
+    pri_pos (stored -13.9..115.8 V). Those currents are no longer pinned."""
     b = _psfb("linear")
     sw = p.make_phase_shift_full_bridge_fn(
         switching_frequency=F_PWM, phase_shift=PHASE,
@@ -334,6 +336,114 @@ def test_the_untied_bridge_minmax_stays_in_its_stored_range():
     v = np.asarray(res.v("pri_pos"))
     rmin, rmax = res.minmax("v(pri_pos)")
     assert v.min() - 1e-6 * abs(v.min()) <= rmin and rmax <= v.max() * (1 + 1e-6)
+
+
+def test_the_tied_bridge_gate_edges_read_no_overvoltage():
+    """5 ns, 10 MOhm from rect_neg to ground: a phase-shift edge inside a step
+    read -7.0e4 V at pri_pos (61.59 us; the exact engine's right limit there is
+    100.19 V) and warned; +2.6e4 / +9.5e3 V at 111.49 / 181.49 us."""
+    b = _psfb("linear")
+    b.add_resistor("R_ground", "rect_neg", "gnd", 1e7)
+    sw = p.make_phase_shift_full_bridge_fn(
+        switching_frequency=F_PWM, phase_shift=PHASE,
+        leg_a_hs_idx=0, leg_a_ls_idx=1, leg_b_hs_idx=2, leg_b_ls_idx=3,
+        num_switches=b.graph.num_switches, dead_time=100e-9)
+    rec = p.Recorder("r", ["v(pri_pos)"])
+    res, reached = _release(b, 5e-9, sw, [rec])
+    assert not reached
+    v = np.asarray(res.v("pri_pos"))
+    lo, hi = v.min(), v.max()   # -0.63 .. 100.62 V
+    # margin: 1 % of the stored span (1.0 V); the rows measured within 2.2 mV of the
+    # exact engine's right limits, the defect was 7e4 V
+    band = 0.01 * (hi - lo)
+    rmin, rmax = res.minmax("v(pri_pos)")
+    assert lo - band <= rmin and rmax <= hi + band
+    a = res.recorded["r"]
+    ev, right = np.asarray(a.event_t), np.asarray(a.event_right["v(pri_pos)"])
+    assert np.all((right >= lo - band) & (right <= hi + band))
+    (k,) = np.flatnonzero(np.abs(ev - 61.5915494309e-6) < 1e-12)
+    assert right[k] == pytest.approx(100.1916, abs=band)   # the exact engine's right limit
+
+
+def _series_through_a_diode(**kw):
+    """L1 -> ON diode -> transformer primary, an always-OFF switch at the diode's
+    anode (its only other path): {m, n} is a node set only L1, the primary and
+    OFF devices feed. A half bridge drives it at 100 kHz."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 100.0)
+    b.add_switch("S", "in", "a", g_on=1e3, g_off=1e-9)
+    b.add_switch("S2", "gnd", "a", g_on=1e3, g_off=1e-9)
+    b.add_inductor("L1", "a", "m", 10e-6)
+    b.add_diode("D", "m", "n", 1e3, 1e-9)
+    b.add_switch("Sx", "m", "gnd", g_on=1e3, g_off=1e-9)
+    b.add_transformer("T", p_from="n", p_to="out", s_from="s", s_to="gnd",
+                      L_p=40e-6, L_s=10e-6, k=0.95)
+    b.add_resistor("Rs", "s", "gnd", 10.0)
+    b.add_capacitor("C", "out", "gnd", 10e-6)
+    b.add_resistor("R", "out", "gnd", 5.0)
+    i_s, i_s2 = b.switch_index_of("S"), b.switch_index_of("S2")
+
+    def sw(t):
+        m = p.SwitchStateMask(b.graph.num_switches)
+        hi = (t % 10e-6) < 5e-6
+        m.set(i_s, hi)
+        m.set(i_s2, not hi)
+        return m
+    rec = p.Recorder("r", ["v(m)", "v(a)", "v(out)", "v(s)", "i(L1)"])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = p.simulate(b, t_end=200e-6, dt=10e-9, switch_fn=sw, recorders=[rec],
+                         engine="pwl", **kw)
+    return res, res.recorded["r"]
+
+
+@pytest.mark.parametrize("kw", [{}, dict(discontinuity_restart=True),
+                                dict(discontinuity_restart=True,
+                                     enable_substep_state_correction=True)],
+                         ids=["pwl", "rule", "rule+split"])
+def test_a_node_set_fed_only_by_inductors_divides_by_inductance(kw):
+    """At each leg edge L1 and the primary carry one current (the OFF switch's
+    1 nS aside), so they share v(a) - v(out) by inductance: with the secondary at
+    its row voltage v_s, di/dt = (v_a - v_out - i/g_on - (M/L_s) v_s) /
+    (L1 + L_p - M^2/L_s) and v_m = v_a - L1 di/dt. The rule's right limit pinned
+    both currents and read the leak: v_m stayed at its left value (28 V off)."""
+    res, a = _series_through_a_diode(**kw)
+    R = {n: np.asarray(a.event_right[n]) for n in ("v(m)", "v(a)", "v(out)", "v(s)", "i(L1)")}
+    lp, ls, k1, l1 = 40e-6, 10e-6, 0.95, 10e-6
+    mm = k1 * np.sqrt(lp * ls)
+    on = np.abs(R["i(L1)"]) > 1e-3   # the diode conducts
+    assert on.sum() >= 30
+    di = (R["v(a)"] - R["v(out)"] - R["i(L1)"] / 1e3 - mm * R["v(s)"] / ls) / (l1 + lp - mm * mm / ls)
+    expected = R["v(a)"] - l1 * di
+    # bound: 1e-4 of the largest stored v(m) (95 V): measured 6e-6 V (rule) and
+    # 1.6e-4 V (pwl, the sample's own right limit); the formula neglects the
+    # 1 nS leaks (1e-7 A). The pinned row read 28 V off.
+    bound = 1e-4 * np.max(np.abs(res.v("m")))
+    assert np.max(np.abs(R["v(m)"][on] - expected[on])) <= bound
+
+
+@pytest.mark.parametrize("split", [False, True], ids=["rule", "rule+split"])
+def test_a_cut_set_row_reads_its_currents_at_the_instant_not_one_eps_later(split):
+    """inductor_chain_step: 5 V -> 100 Ohm -> 10 mH -> out -> 20 mH, both currents 0 at t = 0.
+    The row's {out} set is cut, so the currents are published at 0 while n1 would read the
+    ε step's current through the 100 Ohm: 4.99998 V (rule+split) and 3.33332 V at out before
+    the extrapolation over ε; the row is 5 V and 5·2/3 exactly (measured 3.4e-11 relative)."""
+    import sys
+    from pathlib import Path
+    bench = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path[:0] = [str(bench), str(bench / "tools")]
+    import v1_reader
+    case = v1_reader.load(bench / "circuits/magnetics/inductor_chain_step.yaml")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = case.run("pwl", discontinuity_restart=True, enable_substep_state_correction=split)
+    assert list(res.right_limit_index)[:1] == [0]
+    row = np.asarray(res.right_limit_states)[0]
+    v = {n: row[i] for i, n in enumerate(("in", "n1", "out"))}
+    assert v["in"] == pytest.approx(5.0, rel=1e-7)   # the source past its 1 ns edge at ε
+    # bound 1e-7 relative (a cross-platform band): a miss reads 3.5e-6 (n1) / 3.4e-6 (out)
+    assert v["n1"] == pytest.approx(5.0, rel=1e-7)
+    assert v["out"] == pytest.approx(5.0 * 2.0 / 3.0, rel=1e-7)
 
 
 def test_a_real_overvoltage_still_warns_and_shows_in_minmax():
