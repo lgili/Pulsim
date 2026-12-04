@@ -325,12 +325,68 @@ def _rectifier_laws():
     return b, t_end, 1e-6, kcl, dio, {"Cf": 100e-6}
 
 
+def _bridge_at(dt, tie=True):
+    # the rectifier at a step its located turn-ons' pieces resolve only in part: the
+    # backward-Euler re-take of a piece is kept there (restart_monotone_pieces). A mix of
+    # the stages kept instead broke KCL at dp/dn by 1.12 mA (3.4e-4 of i(Cf)) at dt 15-100 us
+    b, kcl, dio, caps = p.CircuitBuilder(), dict(_rectifier()[3]), _rectifier_laws()[4], {"Cf": 100e-6}
+    b.add_sine_voltage_source("Vac", "s", "gnd", 0.0, 100.0, 50.0)
+    for nm, (a, c, gon, goff) in dio.items():
+        b.add_diode(nm, a, c, gon, goff)
+    b.add_capacitor("Cf", "dp", "dn", 100e-6)
+    b.add_resistor("RL", "dp", "dn", 100.0)
+    if tie:
+        b.add_resistor("Rtie", "dn", "gnd", 1e6)
+    else:   # the DC side floats: dn is held only by the diodes
+        kcl["dn"] = [x for x in kcl["dn"] if x != "Rtie"]
+    return b, 40e-3, dt, kcl, dio, caps
+
+
+def _dcm_buck():
+    # 24 V DCM buck (test_restart_stiff_piece_monotone): 14 kept pieces at 0.2 us; the mix
+    # broke KCL at `out` by 9.6e-7 A there
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 24.0)
+    b.add_switch("S", "vin", "sw", 200.0, 1e-6)
+    b.add_diode("D", "gnd", "sw", 200.0, 1e-6)
+    b.add_inductor("L", "sw", "out", 47e-6)
+    b.add_capacitor("C", "out", "gnd", 47e-6, 0.0)
+    b.add_resistor("R", "out", "gnd", 200.0)
+    k = b.switch_index_of("S")
+
+    def fn(t):
+        m = p.SwitchStateMask(b.graph.num_switches)
+        m.set(k, (t / 2e-5) % 1.0 < 0.49 - 1e-9)
+        return m
+    kcl = {"vin": ["Vin", "S"], "sw": ["-S", "-D", "L"], "out": ["-L", "C", "R"]}
+    return b, 4e-4, 2e-7, kcl, {"D": ("gnd", "sw", 200.0, 1e-6)}, {"C": 47e-6}, {"switch_fn": fn}
+
+
+def _doubler():
+    # benchmarks/circuits/diodes/voltage_doubler.yaml at 0.1 ms (9 kept pieces): the mix
+    # broke KCL at `out` by 5.3e-5 A (8.7e-5 of i(Cout))
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path[:0] = [str(root / "tools"), str(root)]
+    import v1_reader
+    case = v1_reader.load(root / "circuits/diodes/voltage_doubler.yaml")
+    kcl = {"ac": ["Vac", "C1"], "cp": ["-C1", "-D2", "D1"], "out": ["-D1", "Cout", "Rload"]}
+    dio = {"D2": ("gnd", "cp", 200.0, 1e-6), "D1": ("cp", "out", 200.0, 1e-6)}
+    return case.build()[0], case.t_end, 1e-4, kcl, dio, {"C1": 100e-6, "Cout": 470e-6}
+
+
+_LAWS = {"rectifier": _rectifier_laws, "half_wave_rl": _half_wave_rl,
+         "rectifier_50us": lambda: _bridge_at(5e-5), "rectifier_100us": lambda: _bridge_at(1e-4),
+         "floating_bridge_50us": lambda: _bridge_at(5e-5, tie=False),
+         "dcm_buck": _dcm_buck, "doubler": _doubler}
+
+
 # split_snap = 0.01 (the "@legacy" harness profile's): the locator's leftover
 # current at a turn-off is 1e4 x the default's; read through 1/g_off it was a
 # 25.6 V right limit on the 10 V half-wave RL load
 @pytest.mark.parametrize("split,snap", [(False, None), (True, None), (True, 0.01)],
                          ids=["rule_off", "split", "split_snap_1e-2"])
-@pytest.mark.parametrize("circ", ["rectifier", "half_wave_rl"])
+@pytest.mark.parametrize("circ", list(_LAWS))
 @pytest.mark.parametrize("form", ["conductance", "branch"])
 def test_every_row_obeys_kcl_and_the_diode_law(circ, split, snap, form, monkeypatch):
     # Every recorder row (kept rows, both sides of every event row) on the
@@ -341,7 +397,7 @@ def test_every_row_obeys_kcl_and_the_diode_law(circ, split, snap, form, monkeypa
     # (KCL at s/dp off by 2 mA; at t = 0.030004 D3 off by 17 mA).
     ad = p.CircuitBuilder.add_diode   # every diode in the device form under test
     monkeypatch.setattr(p.CircuitBuilder, "add_diode", lambda s, *a, **k: ad(s, *a, **{"form": form, **k}))
-    b, t_end, dt, kcl, dio, caps = (_rectifier_laws if circ == "rectifier" else _half_wave_rl)()
+    b, t_end, dt, kcl, dio, caps, *kw = _LAWS[circ]()
     devs = sorted({x.lstrip("-") for ts in kcl.values() for x in ts})
     nodes = sorted({n for a, c, _, _ in dio.values() for n in (a, c) if n != "gnd"} | set(kcl))
     probes = [f"i({d})" for d in devs] + [f"v({n})" for n in nodes]
@@ -349,7 +405,7 @@ def test_every_row_obeys_kcl_and_the_diode_law(circ, split, snap, form, monkeypa
         warnings.simplefilter("ignore")
         res = p.simulate(b, t_end, engine="pwl", dt=dt, discontinuity_restart=split,
                          enable_substep_state_correction=split,
-                         recorders=[p.Recorder("r", probes)],
+                         recorders=[p.Recorder("r", probes)], **(kw[0] if kw else {}),
                          **({} if snap is None else {"split_snap": snap}))
     a = res.recorded["r"]
     ev = a.event_t
