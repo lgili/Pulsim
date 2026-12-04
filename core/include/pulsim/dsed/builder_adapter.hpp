@@ -2071,7 +2071,7 @@ public:
             else is = std::max(is, std::abs(xf[i]));
         }
         // the branch part depends on the adapter's fixed parameters only (as port_gb_):
-        // walked once. It was walked on every call, ~10 per accepted step on a PSFB.
+        // walked once (~10 calls per accepted step on a PSFB); an in-place edit needs a new adapter.
         if (!branch_scale_) branch_scale_ = branch_scale_walk_();
         const BranchScale_& f = *branch_scale_;
         vs = std::max(vs, f.vs);

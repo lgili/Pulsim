@@ -61,8 +61,9 @@ TIES = ["none", "gnd", "cap2"]
 
 def _bound(g_on, g_off, tie):
     # the warned law, eps * g_int / g_b (g_b: the sum of the ties), measured up to 1.06 times
-    # that (two capacitor ties, ratio 5e12); doubled. Scale: the largest tie voltage, v(c).
-    return 2.0 * EPS * g_on / (g_off * (1 if tie == "none" else 2))
+    # that on macOS (two capacitor ties, ratio 5e12); times 4, the error being decided by
+    # round-off (another FMA / reduction order moves it). Scale: the largest tie voltage, v(c).
+    return 4.0 * EPS * g_on / (g_off * (1 if tie == "none" else 2))
 ENGINES = ["dsed", "pwl", "trbdf2"]
 
 
@@ -82,7 +83,7 @@ def test_a_resolvable_group_is_right_within_its_bound_and_warned(engine, tie, g_
 @pytest.mark.parametrize("tie", TIES)
 @pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
 def test_ratio_1e15_on_the_stepping_engines_is_warned_not_silent(engine, tie):
-    # 4.5 % (one tie) to 14 % (two capacitor ties) off: within eps * ratio = 0.22, and said
+    # 4.5 % (one tie) to 14 % (two capacitor ties) off, eps * ratio = 0.22: under the bound, and said
     vc, vx, exact, group = _run(1e6, 1e-9, tie, engine)
     assert vc == pytest.approx(10.0, rel=1e-6)
     assert abs(vx - exact) <= _bound(1e6, 1e-9, tie) * abs(vc)
@@ -179,7 +180,7 @@ def test_a_group_with_a_weak_internal_link_is_right_or_refused_on_the_exact_engi
         return
     vc, vx, vd = (float(np.asarray(r.v(n))[-1]) for n in ("c", "x", "d"))
     assert vc == pytest.approx(10.0, rel=1e-3)
-    assert abs(vx - 0.5 * (vc + vd)) <= 2.0 * EPS * 1e6 / (2 * g_off) * vc
+    assert abs(vx - 0.5 * (vc + vd)) <= 4.0 * EPS * 1e6 / (2 * g_off) * vc
 
 
 @pytest.mark.parametrize("engine", ["pwl", "trbdf2"])

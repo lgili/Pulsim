@@ -68,7 +68,9 @@
 #include "pulsim/solver/options.hpp"
 #include "pulsim/solver/result.hpp"
 #include "pulsim/events/islands.hpp"
+#include <algorithm>
 #include <cstring>
+#include <string_view>
 #include <unordered_set>
 #include "pulsim/solver/run_transient.hpp"
 #include "pulsim/sim/simulation.hpp"
@@ -3436,16 +3438,24 @@ void init_module(py::module_& m) {
                 || !events::may_have_islands(graph, pool, Real{1e-6}))
                 return py::none();
             auto unsolved = r.switch_state_unsolved.begin();   // sorted: not a solve under its mask
-            std::unordered_set<std::string> seen;
-            const std::uint8_t* prev = nullptr;
+            const auto unsolved_end = r.switch_state_unsolved.end();
+            std::unordered_set<std::string_view> seen;   // views into the result's own buffer
             events::WeakGroup worst;
-            for (Size k = 0; (k + 1) * st <= r.switch_state_bits.size(); ++k) {
-                const auto* row = r.switch_state_bits.data() + k * st;
-                while (unsolved != r.switch_state_unsolved.end() && *unsolved < k) ++unsolved;
-                if (unsolved != r.switch_state_unsolved.end() && *unsolved == k) continue;
-                // a run repeats its mask row after row: hash a row only when it changed
-                if (prev && std::memcmp(row, prev, st) == 0) continue;
-                prev = row;
+            const std::uint8_t* d = r.switch_state_bits.data();
+            const Size n = r.switch_state_bits.size() / st;
+            for (Size k = 0; k < n;) {
+                // a run repeats its mask row after row: rows [k, e) are one mask, found by one
+                // shifted compare of the buffer (a memcmp per row was +1.3 % on a 100k-row VSI)
+                const Size e = static_cast<Size>(
+                    std::mismatch(d + (k + 1) * st, d + n * st, d + k * st).first - d) / st;
+                Size j = k;   // the first of them that is a solve under the mask
+                for (;; ++j) {
+                    while (unsolved != unsolved_end && *unsolved < j) ++unsolved;
+                    if (j == e || unsolved == unsolved_end || *unsolved != j) break;
+                }
+                const auto* row = d + k * st;
+                k = e;
+                if (j == e) continue;
                 if (!seen.emplace(reinterpret_cast<const char*>(row), st).second) continue;
                 topology::SwitchStateMask m(r.num_switch_bits);
                 for (Size i = 0; i < r.num_switch_bits; ++i)

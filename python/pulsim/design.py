@@ -1171,7 +1171,7 @@ class Evaluator:
                               or steady.tol)
                 steady = dataclasses_replace(
                     steady, max_periods=2 * steady.max_periods,
-                    tol=max(reached / 100, min(steady.tol / 100, 1e-12)))
+                    tol=min(steady.tol, max(reached / 100, 1e-12)))
         elif engine == "trbdf2":
             if method == "pss" and kw.get("rtol") is not None:
                 # at an explicit rtol the shooting's T/100 step ceiling,
