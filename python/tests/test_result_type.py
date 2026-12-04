@@ -50,9 +50,12 @@ def test_an_empty_result_is_constructible_and_filled_by_adapters():
         r._set_run_info("pwl", p.GridKind.Uniform, {"n_bogus": 1})
 
 
-@pytest.mark.parametrize("eng", ENGINES)
+# release: "pwl" runs the restart rule (the default); "pwl_norule" keeps the
+# restart-less flip steps this test also covers
+@pytest.mark.parametrize("eng", ENGINES + ["pwl_norule"])
 def test_measures_equal_time_average_on_the_same_samples(eng):
-    res = p.simulate(_rectifier(), t_end=40e-3, **RUNS[eng])
+    kw = dict(RUNS["pwl"], discontinuity_restart=False) if eng == "pwl_norule" else RUNS[eng]
+    res = p.simulate(_rectifier(), t_end=40e-3, **kw)
     a, b = 7.3e-3, 33.1e-3
     got = res.avg("v(dp,dn)", a, b)
     from pulsim._result_views import quadrature_limits_view, with_right_limits
@@ -63,8 +66,9 @@ def test_measures_equal_time_average_on_the_same_samples(eng):
     v = np.asarray(w.v("dp")) - np.asarray(w.v("dn"))
     assert got == pytest.approx(p.time_average(t, v, a, b), rel=1e-12)
     tr, vr = t, v
-    if eng == "pwl":
+    if eng.startswith("pwl") and getattr(res, "quadrature_starts", None) is None:
         # a step that flips a diode (no restart rule) is its midpoint jump
+        # (release: the rule is pwl's default and stores quadrature starts)
         sw = np.asarray(res.switch_states)
         k = np.flatnonzero(np.any(sw[:-1] != sw[1:], axis=1)) + 1
         assert k.size > 0

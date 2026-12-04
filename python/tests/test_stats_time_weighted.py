@@ -189,12 +189,12 @@ def test_steady_state_stats_window_and_lookup(rectifier_runs):
     assert by_last.mean == pytest.approx(by_from.mean, rel=1e-12)
     # A branch name resolves to its current; an array is taken as is.
     i_l = p.steady_state_stats(fixed, "Lc", t_from=2e-3)
-    # release: a name is read on the trace with its event limits (the restart
-    # rule stores them: mean 3.1650590851 A; the raw samples' trapezoid reads
-    # 3.1650593505 A), so the array is taken from that trace
-    took = p.with_event_limits(fixed)
-    i_l2 = p.steady_state_stats(took, took.i("Lc"), t_from=2e-3)
-    assert i_l.mean == i_l2.mean
+    i_l2 = p.steady_state_stats(fixed, fixed.i("Lc"), t_from=2e-3)
+    # release: the restart rule (the default) stores quadrature starts, so a
+    # name's mean is res.avg (3.1650590853 A), not the line through the
+    # samples (3.1650593505 A) nor the event-limit trace's (3.1650590860 A)
+    assert i_l.mean == pytest.approx(fixed.avg("i(Lc)", 2e-3, i_l.t_to), rel=1e-12)
+    assert i_l2.mean == p.time_average(fixed.times, fixed.i("Lc"), t_from=2e-3)
     # In steady state the capacitor carries no DC, so the inductor's
     # average current is the load's: V_avg / R.
     assert i_l.mean == pytest.approx(by_from.mean / 2.0, rel=2e-2)
@@ -281,7 +281,9 @@ def test_steady_state_stats_mean_of_a_name_is_the_array_mean_without_quadrature_
     """Without the restart rule's quadrature starts (``pwl`` without the
     rule, ``trbdf2``, ``dsed``) a named trace's mean is the line through the
     ``with_event_limits`` samples, bit for bit the mean of that array."""
-    kw = {"pwl": dict(dt=2e-7), "trbdf2": dict(dt=4e-6, rtol=1e-6, atol=1e-9),
+    # release: pwl names the rule off (the default turns it on)
+    kw = {"pwl": dict(dt=2e-7, discontinuity_restart=False),
+          "trbdf2": dict(dt=4e-6, rtol=1e-6, atol=1e-9),
           "dsed": {}}[engine]
     r = p.simulate(_rectifier(), t_end=3e-3, engine=engine, **kw)
     qs = getattr(r, "quadrature_starts", None)

@@ -95,12 +95,18 @@ def test_the_transient_route_says_its_kpis_carry_the_engines_error():
     assert "kpi_error" not in c
 
 
+# release: the DCM pwl cells are the restart-less fixed step's gate-edge error
+# (the numbers above); under the release defaults the rule is on and that error
+# is second order (test_the_release_pwl_estimate_below)
+NO_RULE = {"discontinuity_restart": False}
+
+
 @pytest.mark.parametrize("build, design, engine, opts, k", [
     (dcm_buck, {}, "trbdf2", {}, "p_out"),
-    (quad_buck, {}, "pwl", {"dt": T / 200}, "p_out"),
-    (quad_buck, {}, "pwl", {"dt": T / 800}, "p_out"),
+    (quad_buck, {}, "pwl", {"dt": T / 200, **NO_RULE}, "p_out"),
+    (quad_buck, {}, "pwl", {"dt": T / 800, **NO_RULE}, "p_out"),
     (quad_buck, CCM, "pwl", {"dt": T / 200}, "ripple_v"),
-    (quad_buck, {}, "pwl", {"dt": T / 200}, "ripple_v"),
+    (quad_buck, {}, "pwl", {"dt": T / 200, **NO_RULE}, "ripple_v"),
 ])
 def test_the_error_estimate_is_of_the_order_of_the_true_error(
         build, design, engine, opts, k):
@@ -115,6 +121,23 @@ def test_the_error_estimate_is_of_the_order_of_the_true_error(
     true = abs(r.kpis[k] - truth.kpis[k])
     est = r.counters["kpi_error"][k]
     assert true / 3 <= est <= 3 * true, (true, est)
+
+
+def test_the_release_pwl_estimate():
+    """release: with the restart rule (the default) the DCM buck's pwl
+    transient is second order: p_out -1.0e-7 / -2.5e-8 / -6.4e-9 / -1.6e-9
+    relative at T/200 .. T/1600 with the settle resolved (tol 1e-8), and the
+    estimate reads 0.75 of it at T/200. At the default tol 1e-6 the settle
+    leaves +1.56e-6 at every dt, which the dt refinement does not see (the
+    estimate read 21x low at T/200, 350x at T/800): known limitations."""
+    truth = _ev(quad_buck).evaluate({})
+    r = Evaluator(quad_buck, period=T, loads=("RL",), output="vout",
+                  engine="pwl", options={"dt": T / 200},
+                  steady=SteadySpec(method="transient", tol=1e-8,
+                                    error_estimate=True)).evaluate({})
+    assert r.status == "ok", r.reason
+    true = abs(r.kpis["p_out"] - truth.kpis["p_out"])
+    assert true / 3 <= r.counters["kpi_error"]["p_out"] <= 3 * true, true
 
 
 def test_the_fixed_step_pss_route_estimate():
@@ -183,9 +206,11 @@ def test_the_exact_engine_transient_estimate_reads_the_settle_part():
 
 def test_a_noise_floor_is_named_in_the_not_settled_reason():
     """pwl T/200 on the DCM buck: 4.4e-3 -> 2.8e-5 -> 1.6e-5 over the
-    last doublings; a slow mode would square its ratio each time."""
+    last doublings; a slow mode would square its ratio each time.
+    release: the restart-less fixed step's floor (with the rule, the
+    default, this buck settles to 2.8e-10)."""
     r = _ev(dcm_buck, "pwl", "transient",
-            options={"dt": T / 200}).evaluate({})
+            options={"dt": T / 200, **NO_RULE}).evaluate({})
     assert r.status == "failed" and r.reason.startswith("not_settled")
     assert "noise floor of the pwl engine" in r.reason
     assert "raise SteadySpec.max_periods" not in r.reason
