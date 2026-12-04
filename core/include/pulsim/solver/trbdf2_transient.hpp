@@ -255,17 +255,21 @@ struct TrBdf2Options {
     /// only). C++-only, off: it lets the bridge rectifier take steps that
     /// chatter a diode 4334 times in 2 ms (DECISIONS item 10).
     bool filter_error_estimate = false;
-    /// One step of iterative refinement on every linear solve at a probe-
-    /// sized step (h <= span·1e-6), kept only if it lowers the solution's
-    /// componentwise backward error (step/refine.hpp). Off: only runs with
-    /// a branch-form switch / diode refine (2026-12-01; above 64 eps); on:
-    /// conductance-form runs too, whose node KCL at such a step otherwise
-    /// holds only to eps·(2L/h)·|i_L| (the inductor row taken as a node's
-    /// pivot), there a solve whose backward error is above 1e-9
-    /// (step::kRefineOmegaLoss). Stays off by default: measured 2026-12-03 on
-    /// 145 trbdf2 circuits it made none less accurate, but the check on
-    /// every probe-sized solve cost +16..21 % wall time on the five circuits
-    /// whose solves are nearly all probe-sized (CHANGELOG).
+    /// One step of iterative refinement on a linear solve at a probe-sized
+    /// step (h <= span·1e-6), kept only if it lowers the solution's
+    /// componentwise backward error (step/refine.hpp). At such a step a
+    /// node's KCL otherwise holds only to eps·(2L/h)·|i_L| (the inductor row
+    /// taken as the node's pivot). Always refined, above a backward error of
+    /// 64 eps (step::kRefineOmegaFloor): every trapezoidal probe / landing
+    /// solve of a linear run (the post-edge samples and landings it stores),
+    /// and every probe-sized solve of a branch-form run. This option adds the
+    /// other probe-sized solves of a conductance-form run (the two TR-BDF2 or
+    /// the ESDIRK stage solves, the backward-Euler post-event solves), above
+    /// 1e-9 (step::kRefineOmegaLoss): measured 2026-12-03 the stage solves'
+    /// backward error never
+    /// exceeded 3.4e-9 on the benchmark circuits, and checking them cost
+    /// +16..21 % on the five circuits whose steps are nearly all probe-sized
+    /// (CHANGELOG).
     bool refine_probe_solves = false;
     /// One SDIRK(2,2) step, its estimate filtered, after a turn-off of a
     /// diode with g_off > 0 on a linear circuit (add-branch-form-ideal-switch
@@ -381,7 +385,8 @@ struct TrBdf2Stats {
     /// start state and converged from the step's linear solve.
     Size n_newton_start_retries = 0;
     /// Probe-sized solves whose one refinement step was kept / discarded
-    /// because it did not lower the backward error (refine_probe_solves).
+    /// because it did not lower the backward error (the trapezoidal ones by
+    /// default, the rest under refine_probe_solves).
     Size n_probe_refine_applied = 0;
     Size n_probe_refine_rejected = 0;
     /// Accepted SDIRK(2,2) restart steps (see TrBdf2Options).
@@ -932,12 +937,19 @@ inline SimulationResult run_transient_trbdf2(
     // column (|1| > the node row's 0.1 S) and the node's KCL comes back as a
     // difference of 2L/h·i_L terms: 3.4e-6 A on a 0.59 A inductor (measured;
     // row-equilibrated or refined: 4e-17 A). One step of refinement on the
-    // resident factor restores the node rows. opts.refine_probe_solves (off by
-    // default) extends it to every linear run, conductance form included. A
-    // step is kept only if it lowers the backward error.
+    // resident factor restores the node rows. A conductance-form run refines
+    // its trapezoidal probe / landing solves (h_refine_trap; above 64 eps, few
+    // per edge, so cheap where nearly every step is probe-sized): the post-edge
+    // samples and landings it stores carried the loss (3.1e-5 A on a 20 mH
+    // bridge; a 67 V common-mode error on a dead-time leg held by 2e-6 S),
+    // while its stage solves read at most 3.4e-9 of backward error, and
+    // checking them cost +16..21 % where nearly every step is probe-sized:
+    // those only under opts.refine_probe_solves. A step is kept only if it
+    // lowers the backward error.
     const Real h_refine = (pool.num_branch_switches() > 0 || opts.refine_probe_solves)
                           && !nl_effective
         ? span_ref * Real{1e-6} : Real{-1};   // -1: never
+    const Real h_refine_trap = nl_effective ? Real{-1} : span_ref * Real{1e-6};
     // only a probe-sized linear solve takes the out-of-line path below: every
     // other linear solve keeps the inline one
     const bool nl_path = static_cast<bool>(nl_effective);
@@ -945,18 +957,19 @@ inline SimulationResult run_transient_trbdf2(
     step::RefineWork refine_work;   // sized on the first probe solve, reused
     Vector refine_b;
     // a branch-form run refines every pivot loss above rounding (its 2026-12-01
-    // bits); a conductance-form run (the option) only a loss above 1e-9
+    // bits); a conductance-form run's non-trapezoidal solves (the option) only a
+    // loss above 1e-9; trapezoidal ones always above 64 eps (refine_probe)
     const Real refine_floor = pool.num_branch_switches() > 0
         ? step::kRefineOmegaFloor : step::kRefineOmegaLoss;
     auto refine_probe = [&](const topology::SwitchStateMask& m, Real dt,
-                            const Vector& b_ex, Vector& xs) PULSIM_STEP_DRIVER {
+                            const Vector& b_ex, Vector& xs, Real floor) PULSIM_STEP_DRIVER {
         const Vector* bc = nullptr;
         const sparse::DirectSolver* f = nullptr;
         const sparse::Matrix* J = cache.resident_event_matrix(m, dt, &bc, &f);
         if (J == nullptr || f == nullptr) return;
         refine_b = -(*bc + b_ex);
         const auto res = step::refine_once_checked(*J, refine_b, *f, xs, refine_work,
-                                                    refine_floor);
+                                                    floor);
         if (res == step::Refined::Applied) ++n_refine_applied;
         if (res == step::Refined::Rejected) ++n_refine_rejected;
     };
@@ -968,13 +981,14 @@ inline SimulationResult run_transient_trbdf2(
     // fixed engine cannot take even split into 64 sub-steps).
     auto solve_dispatch = [&](const topology::SwitchStateMask& m,
                                Real dt_use, const Vector& b_ex,
-                               Vector& out_x) -> bool {
-        return step::dispatch_solve(nl_path || dt_use <= h_refine,
+                               Vector& out_x, bool trap) -> bool {
+        return step::dispatch_solve(nl_path || dt_use <= (trap ? h_refine_trap : h_refine),
             [&] { cache.solve_at(m, dt_use, b_ex, out_x); },   // solve-point
             [&]() PULSIM_STEP_DRIVER -> bool {   // out of line: the default path keeps its layout
-        if (!nl_effective) {   // a probe-sized linear solve (dt_use <= h_refine)
+        if (!nl_effective) {   // a probe-sized linear solve
             cache.solve_at(m, dt_use, b_ex, out_x);   // solve-point
-            refine_probe(m, dt_use, b_ex, out_x);
+            refine_probe(m, dt_use, b_ex, out_x,
+                         trap ? step::kRefineOmegaFloor : refine_floor);
             return true;
         }
         if (!nl_seg_valid || nl_seg_dt != dt_use
@@ -1150,7 +1164,7 @@ inline SimulationResult run_transient_trbdf2(
                 history.compute_b_extra(dt, b_stage);
                 accumulate_sources(t0 + dt, b_src);
                 b_stage += b_src;
-                return solve_dispatch(m, dt, b_stage, out_x);
+                return solve_dispatch(m, dt, b_stage, out_x, /*trap=*/true);
             });
         if (stats_out) { ++stats_out->n_solves; }
         return ok;
@@ -2768,7 +2782,7 @@ inline SimulationResult run_transient_trbdf2(
         b_rec += b_rec_src;
         out = x;
         try {
-            return solve_dispatch(m, Real{2} * dt, b_rec, out)
+            return solve_dispatch(m, Real{2} * dt, b_rec, out, /*trap=*/false)
                 && out.allFinite();
         } catch (const std::runtime_error&) {
             return false;   // no record rather than a wrong one
@@ -2850,13 +2864,17 @@ inline SimulationResult run_transient_trbdf2(
         event_sample_t = tp;
     };
     // A diode event's RIGHT limit (result.right_limit_*, as the gate edge's):
-    // the cascade's settled probe x_sig under the mask it was solved under.
+    // the state at t under the mask the cascade settled on (below: from its
+    // probe x_sig and that probe's factor, back-substitutions only).
     // The row at t is the left limit (the pre-event mask); without this the
     // new state first showed on the next row, one step late (1.35e-7 s on
     // full_bridge_dc, the turn-off located within 6.5e-11 s). Recorded, not
-    // committed: no solve, the integration is unchanged. Skipped once a
+    // committed: no factorization, the integration is unchanged. Skipped once a
     // post-event row was pushed at t (then the first event's stays) and
     // where a gate edge stored one at t (times.back() != t then).
+    std::vector<Real> rl_keep, rl_d;   // record_diode_right_limit's buffers
+    Vector rl_bd, rl_corr, rl_w;
+    DenseMatrix rl_U, rl_A;
     auto record_diode_right_limit = [&](const SwitchStateMask& m) PULSIM_STEP_DRIVER {
         if (result.times.empty() || result.times.back() != t
             || event_sample_t == t || !x_sig.allFinite()) {
@@ -2875,8 +2893,93 @@ inline SimulationResult run_transient_trbdf2(
         }
         result.right_limit_index.push_back(k);
         rl_from_diode.push_back(1);
-        const Real* rl = cm_on ? cm_row(x_sig).data() : x_sig.data();   // the row only
-        result.right_limit_states.insert(result.right_limit_states.end(), rl, rl + x_sig.size());
+        // The state AT t, not h_p past it. x_sig is the trap probe over h_p
+        // under m, M x_p = r (M = G + (2/h_p)C), and its states moved over
+        // h_p (the half-wave RL turn-off, tau = L g_off = 1 ns: 7.8e-9 A,
+        // V(out) 7.8e-3 V; a DCM buck's 0.3 ps mode, many tau past). The
+        // state at t, x0, solves G x0 + C ẋ0 = b(t) with its states those
+        // of t; as M x0 = r(t) − C(ẋ0 + slot), M x0 − r(t) lies in the span
+        // of the k stamp columns c_j of C. So x0 = x_b + Σ u_j w_j with x_b
+        // the probe's sources moved back to t, u_j = M⁻¹c_j, and the k × k
+        // system "states of x0 = states of t" for w: k + 1 back-substitutions
+        // with the probe's own resident factor, no factorization, no counter
+        // moves. A Newton probe (no cache factor), a factor no longer
+        // resident, or a singular k × k system (a state the equations fix,
+        // a capacitor across a source) keeps the probe.
+        Vector x_rr = x_sig;
+        Real f_dt = Real{0};
+        const sparse::DirectSolver* f =
+            !nl_effective && last_probe_ok && x_sig.size() == static_cast<Index>(state_size)
+                ? cache.any_resident_factor(m, f_dt) : nullptr;
+        if (f != nullptr && f_dt == last_probe_dt) {
+            const Size k = entries.size();
+            auto& keep = rl_keep;
+            history.snapshot_into(keep);   // the states of t the probe started from
+            accumulate_sources(t + last_probe_dt, rl_bd);
+            accumulate_sources(t, rl_corr);
+            rl_bd -= rl_corr;
+            f->solve(rl_bd, rl_corr);   // M⁻¹(S(t + h_p) − S(t)): the sources back to t
+            x_rr += rl_corr;
+            auto z_of = [&](Size i, const auto& v) {
+                const auto& en = entries[i];
+                return en.kind == pwl::DevicePool::StoredKind::Capacitor
+                           ? entry_v(en, v) : v[en.inductor_branch_var_id];
+            };
+            rl_U.resize(x_rr.size(), static_cast<Index>(k));
+            rl_A.resize(static_cast<Index>(k), static_cast<Index>(k));
+            rl_w.resize(static_cast<Index>(k));
+            auto& d = rl_d;
+            for (Size j = 0; j < k; ++j) {
+                d.assign(keep.size(), Real{0});
+                d[2 * j + (entries[j].kind == pwl::DevicePool::StoredKind::Capacitor ? 0 : 1)] = Real{1};
+                history.restore(d);   // c_j as compute_b_extra stamps it: state j = 1, slots 0
+                history.compute_b_extra(last_probe_dt, rl_bd);
+                f->solve(rl_bd, rl_corr);
+                rl_U.col(static_cast<Index>(j)) = rl_corr;
+            }
+            history.restore(keep);
+            for (Size i = 0; i < k; ++i) {
+                const auto& en = entries[i];
+                const Real z0 = en.kind == pwl::DevicePool::StoredKind::Capacitor ? keep[2 * i]
+                                                                                  : keep[2 * i + 1];
+                rl_w[static_cast<Index>(i)] = z0 - z_of(i, x_rr);
+                for (Size j = 0; j < k; ++j) {
+                    rl_A(static_cast<Index>(i), static_cast<Index>(j)) = z_of(i, rl_U.col(static_cast<Index>(j)));
+                }
+            }
+            // Gauss with partial pivoting in place (k is the L/C count): A ≈ −I
+            // (M⁻¹c_j holds state j at −1 to O(h_p/tau)); a pivot below 1e-8
+            // against that unit scale is a state the equations fix
+            bool ok = true;
+            const Index K = static_cast<Index>(k);
+            for (Index c = 0; c < K && ok; ++c) {
+                Index p = c;
+                for (Index r = c + 1; r < K; ++r) if (std::abs(rl_A(r, c)) > std::abs(rl_A(p, c))) p = r;
+                if (!(std::abs(rl_A(p, c)) > Real{1e-8})) { ok = false; break; }
+                if (p != c) { rl_A.row(p).swap(rl_A.row(c)); std::swap(rl_w[p], rl_w[c]); }
+                for (Index r = c + 1; r < K; ++r) {
+                    const Real l = rl_A(r, c) / rl_A(c, c);
+                    if (l == Real{0}) continue;
+                    for (Index q = c; q < K; ++q) rl_A(r, q) -= l * rl_A(c, q);
+                    rl_w[r] -= l * rl_w[c];
+                }
+            }
+            for (Index c = K - 1; ok && c >= 0; --c) {
+                Real v = rl_w[c];
+                for (Index q = c + 1; q < K; ++q) v -= rl_A(c, q) * rl_w[q];
+                rl_w[c] = v / rl_A(c, c);
+            }
+            if (ok) {
+                for (Index j = 0; j < K; ++j) x_rr += rl_w[j] * rl_U.col(j);
+            } else {
+                x_rr = x_sig;
+            }
+            if (!x_rr.allFinite()) x_rr = x_sig;
+        }
+        // x_rr is this record's own copy (x_sig stays the crossing signal): shift it in place
+        if (cm_on) [[unlikely]] island_cm(x_rr);
+        result.right_limit_states.insert(result.right_limit_states.end(),
+                                         x_rr.data(), x_rr.data() + x_rr.size());
         for (Size b = 0; b < nb; ++b) {
             result.right_limit_switch_bits.push_back(m.get(b) ? 1 : 0);
         }
@@ -3433,7 +3536,7 @@ inline SimulationResult run_transient_trbdf2(
                     ys = s == 0 ? x : ed_y[si - 1];   // warm start: the previous stage
                     step_ctx = spec.ctx();
                     step_ctx.t = t + spec.t_off;   // ctx->t (external devices)
-                    ok = solve_dispatch(m, fdt, b_stage, ys);
+                    ok = solve_dispatch(m, fdt, b_stage, ys, /*trap=*/false);
                     ++st.n_solves;
                     if (!ok) break;
                     if (sens.on()) [[unlikely]] {
@@ -3891,7 +3994,7 @@ inline SimulationResult run_transient_trbdf2(
             bool stage_singular = false;
             bool stage_ok = false;
             try {
-                stage_ok = solve_dispatch(mask_step, hg, b_stage, x_g);
+                stage_ok = solve_dispatch(mask_step, hg, b_stage, x_g, /*trap=*/false);
             } catch (const std::runtime_error& e) {
                 if (!is_singular_error(e) || nl_effective) throw;
                 // A final sliver (an edge landed a few h_min before t_end)
@@ -3972,7 +4075,7 @@ inline SimulationResult run_transient_trbdf2(
                 }
                 x_1 = x_g;           // Newton warm start
                 stage_ok =
-                    solve_dispatch(mask_step, hg, b_stage, x_1);
+                    solve_dispatch(mask_step, hg, b_stage, x_1, /*trap=*/false);
                 ++st.n_solves;
                 if (sens.on() && stage_ok) [[unlikely]] {
                     sens_stage(1, sdirk ? step::psi_sdirk_stage2(hg, (Real{1} - gs) / gs)

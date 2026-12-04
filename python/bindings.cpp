@@ -7607,7 +7607,7 @@ void init_module(py::module_& m) {
             o.integrator = integrator;
             o.roundoff_floor = roundoff_floor;   // C++-level handle (DECISIONS 17)
             o.trace_forced = trace_forced;       // diagnostic (update-trbdf2-error-control)
-            o.refine_probe_solves = refine_probe_solves;   // a candidate default flip
+            o.refine_probe_solves = refine_probe_solves;   // adds the stage solves (trapezoidal ones: always)
             const pwl::NonlinearRefreshFn nl_refresh = transient_refresh(
                 graph, pool, enable_nonlinear_refresh, "trbdf2");
             std::optional<Vector> x0;

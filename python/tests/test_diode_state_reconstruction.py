@@ -149,9 +149,9 @@ def test_bridge_summary_reports_conduction_and_agrees_with_result_i(
 def test_bridge_peak_is_the_turn_on_right_limit(monkeypatch):
     """On trbdf2 ('auto') a turn-on's jump peaks at its stored right limit:
     V_th = 0.7 lets each pair's 1.4 V drive 1.4 / (Rs + 2/g_on) = 466.7 A
-    into the 3 mOhm loop. Measured 2026-12-03: D2 / D4 read 462.2837 A from
-    the rows, 466.6565 A at the right limit (`with_event_limits`), the
-    exact engine 466.6642 A. Bound: the right limit is that loop's current,
+    into the 3 mOhm loop. Measured 2026-12-04: D2 / D4 read 462.2837 A from
+    the rows, 466.6652 A at the right limit (`with_event_limits`; 466.6565 A
+    when it was the probe h_p past the event), the exact engine 466.6642 A. Bound: the right limit is that loop's current,
     so a local error of rtol·V_C (1e-5 · 325 V) on the capacitor reads
     1.08 A; doubled, 2.17 A. The rows' 4.38 A miss on D2 is twice that, and
     the test above holds the right-limit view exactly.
@@ -248,9 +248,11 @@ def test_auto_engine_v_th_threshold_landing_is_not_a_phantom():
     BR__D1 on engine='auto' while result.i() said 0.0017 A: an OFF→ON
     event landing is stored with the pre-flip (OFF) mask at v_D just
     past V_th. The reported peak must now be a current the source
-    actually delivered."""
+    actually delivered, judged on the event-limit view as on the exact
+    engine below: the diode right limit is the state at the turn-on instant
+    (466.66519 A on BR__D1, 2026-12-04), above every stored row (466.66508 A)."""
     _, r, summary, _, _ = _run_bridge(0.7, "auto")
-    i_src_peak = float(np.abs(np.asarray(r.i("Vac"))).max())
+    i_src_peak = float(np.abs(np.asarray(p.with_event_limits(r).i("Vac"))).max())
     for name in ("BR__D1", "BR__D3"):
         assert _entry(summary, name)["i_peak"] <= i_src_peak * (1 + 1e-9)
 
