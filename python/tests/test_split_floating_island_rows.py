@@ -117,7 +117,7 @@ def test_three_phase_bridge_peak_is_the_second_diode_turn_on(floating):
     with rule + split: 175.000-175.002 A at 1 us and 0.1 us on both circuits; bound rel 1e-4.
     The stored rows' maxima are NOT the peak: the current decays with 2 Rs + 2 / g_on against
     470 uF (tau 1.9 us), so at 1 us res.i maxima read 131.0 / 154.8 A, which is the 0.1 us
-    run's waveform at those instants within 0.76 A (bound 2 A; the default options' first-order
+    run's waveform at those instants within 0.76 A (bound 2 A; with rule and split off (2.x) the first-order
     turn-on reads up to 30 A off there)."""
     b = _three_phase_bridge(floating)
     runs = {}
