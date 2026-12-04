@@ -546,3 +546,61 @@ def test_row_zero_with_a_saturable_core_is_solved(kind, engine):
         assert abs(float(r.v(nd)[0]) - float(lin.v(nd)[0])) <= 1e-6 * 2.0, nd
     assert abs(float(r.v("a")[0]) - 2.0) <= 1e-6 * 2.0
     assert abs(float(r.i("L")[0])) <= 1e-9
+
+
+# A node reached only through inductors and current sources: holding the
+# inductor currents leaves it no equation, and its voltage is the cut's d/dt
+# KCL (the inductor voltages split by 1/L), as the exact engine's row 0. Before
+# 2026-12-04 row 0 kept the given 0 V on pwl and trbdf2 (dsed: 1 V and 1.75 V).
+
+def _l_cut(kind):
+    b = p.CircuitBuilder()
+    if kind in ("isrc", "vcvs"):   # 1 A source into L (i0 = 1 A) into 1 ohm: v(m) = v(o) = 1 V
+        b.add_current_source("I", "m", "gnd", 1.0)
+        b.add_inductor("L", "m", "o", 1e-6, i0=1.0)
+        if kind == "vcvs":   # a VCVS copies v(m) into a second L (i0 = 0) and 1 ohm: v(m) stays 1 V
+            b.add_vcvs("E", "m", "gnd", "q", "gnd", 1.0)
+            b.add_inductor("L2", "q", "r", 1e-6, i0=0.0)
+            b.add_resistor("R2", "r", "gnd", 1.0)
+    else:                # 2 V through 1 uH + 3 uH at 1 A into 1 ohm: v(m) = 2 - 1/4 = 1.75 V
+        b.add_voltage_source("V", "v", "gnd", 2.0)
+        b.add_inductor("L1", "v", "m", 1e-6, i0=1.0)
+        b.add_inductor("L2", "m", "o", 3e-6, i0=1.0)
+    b.add_resistor("R", "o", "gnd", 1.0)
+    return b
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("kind,vm", (("isrc", 1.0), ("series", 1.75), ("vcvs", 1.0)))
+def test_a_node_only_inductors_reach_takes_the_cuts_derivative(kind, vm, engine):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex = p.simulate(_l_cut(kind), t_end=1e-6, dt=1e-7, engine="dsed")
+        r = p.simulate(_l_cut(kind), t_end=1e-6, dt=1e-7, engine=engine)
+    assert abs(float(ex.v("m")[0]) - vm) <= 1e-6 * 2.0
+    assert abs(float(r.v("m")[0]) - vm) <= 1e-6 * 2.0
+    assert abs(float(r.v("o")[0]) - 1.0) <= 1e-6 * 2.0
+
+
+def _series3(sat):   # 2 V through 1 + 2 + 5 uH at 0 A into 1 ohm: m = 1.75 V, m2 = 1.25 V
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "v", "gnd", 2.0)
+    b.add_inductor("L1", "v", "m", 1e-6)
+    b.add_inductor("L2", "m", "m2", 2e-6)
+    if sat:   # far from saturation: its inductance at 0 A is 5 uH
+        b.add_saturable_inductor("L3", "m2", "o", 5e-6, 1e3)
+    else:
+        b.add_inductor("L3", "m2", "o", 5e-6)
+    b.add_resistor("R", "o", "gnd", 1.0)
+    return b
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_saturable_inductor_in_the_cut_counts_with_its_inductance(engine):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex = p.simulate(_series3(False), t_end=1e-6, dt=1e-7, engine="dsed")
+        r = p.simulate(_series3(True), t_end=1e-6, dt=1e-7, engine=engine)
+    for nd, v in (("m", 1.75), ("m2", 1.25)):
+        assert abs(float(ex.v(nd)[0]) - v) <= 1e-6 * 2.0, nd
+        assert abs(float(r.v(nd)[0]) - v) <= 1e-6 * 2.0, nd

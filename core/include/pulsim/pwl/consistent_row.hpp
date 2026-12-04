@@ -280,56 +280,144 @@ namespace pulsim::pwl {
         Vector d = dc.asDiagonal() * u;
         if (lu.rank() < N) {
             // free directions: the least change of x along the kernel
-            const DenseMatrix K = dc.asDiagonal() * lu.kernel();
-            Vector y;
-            // a capacitor an ON switch or diode shorts (a C_oss) is a mode the
-            // exact engine discharges at t; held here, its loop's d/dt is that
-            // discharge (the LLC's 2e5 A through its source): least change
-            bool shorted = false;
+            DenseMatrix K = dc.asDiagonal() * lu.kernel();
             {
-                Size sw = 0;
-                for (Index b = 0; b < graph.num_branches() && !shorted; ++b) {
-                    const auto& br = graph.branch(b);
-                    if (br.kind != topology::BranchKind::Switch) continue;
-                    if (!mode.get(sw++)) continue;
-                    for (const Index c : caps) {
-                        const auto& bc = graph.branch(c);
-                        if ((bc.from == br.from && bc.to == br.to) ||
-                            (bc.from == br.to && bc.to == br.from)) {
-                            shorted = true;
-                            break;
+                // a node reached only through inductors and current sources
+                // (held currents leave it no equation): its voltage is the
+                // d/dt of the equations the held currents enter, Wᵀ·J_L·di/dt
+                // = 0 with Wᵀ·J = 0 on every other unknown and di_k/dt =
+                // v_k/L_k (the cut's d/dt KCL; the exact engine's start). A
+                // saturable inductor's di/dt is v/L(i0), its incremental
+                // inductance at the held current; a hysteretic or coupled
+                // one's is left free (its column joins J's), so the nodes it
+                // decides keep the least change below, as do the directions
+                // the equations leave free.
+                // shortcut: a waveform source's slope at t is taken as 0.
+                std::vector<char> lcol(static_cast<Size>(N), 0);   // 1 plain, 2 other inductor
+                std::vector<std::pair<Index, Real>> plain;           // (branch, L at i0)
+                for (Index b = 0; b < graph.num_branches(); ++b) {
+                    if (!pool.is_registered(b)) continue;
+                    const auto k = pool.kind_of(b);
+                    if (k != SK::Inductor && k != SK::SaturableInductor) continue;
+                    const Index bv = pool.branch_var_id_for_inductor(b, graph);
+                    Real Lb = Real{0};
+                    if (k == SK::Inductor) {
+                        Lb = pool.inductor_params(b).L;
+                    } else if (const auto& sp = pool.saturable_inductor_params(b); !sp.ja) {
+                        Lb = models::SaturableInductor::inductance(x0[bv], sp);
+                    }
+                    bool coupled = !(Lb > Real{0}) || !std::isfinite(Lb);
+                    for (const auto& tc : pool.transformer_couplings()) {
+                        coupled = coupled || b == tc.primary_branch_id || b == tc.secondary_branch_id;
+                    }
+                    lcol[static_cast<Size>(bv)] = coupled ? 2 : 1;
+                    if (!coupled) plain.emplace_back(b, Lb);
+                }
+                std::vector<Index> R, C;
+                for (Index i = 0; i < N; ++i) {
+                    if (lcol[static_cast<Size>(i)] == 0) R.push_back(i);
+                    if (lcol[static_cast<Size>(i)] != 1) C.push_back(i);
+                }
+                const Index m = static_cast<Index>(plain.size());
+                if (m > 0 && !R.empty()) {
+                    DenseMatrix Jrc(static_cast<Index>(R.size()), static_cast<Index>(C.size()));
+                    for (Index i = 0; i < Jrc.rows(); ++i) {
+                        for (Index j = 0; j < Jrc.cols(); ++j) {
+                            Jrc(i, j) = Js2(R[static_cast<Size>(i)], C[static_cast<Size>(j)]);
+                        }
+                    }
+                    const Eigen::FullPivLU<DenseMatrix> lw(Jrc.transpose());
+                    if (lw.rank() < Jrc.rows()) {
+                        DenseMatrix W = lw.kernel();   // left kernel, equilibrated rows
+                        for (Index i = 0; i < W.rows(); ++i) W.row(i) *= dr[R[static_cast<Size>(i)]];
+                        DenseMatrix G = DenseMatrix::Zero(W.cols(), N);   // Wᵀ·J_L·L⁻¹·E
+                        for (Index k = 0; k < m; ++k) {
+                            const auto [b, Lb] = plain[static_cast<Size>(k)];
+                            const Index bv = pool.branch_var_id_for_inductor(b, graph);
+                            Vector wj(W.cols());
+                            for (Index q = 0; q < W.cols(); ++q) {
+                                Real s = Real{0};
+                                for (Index i = 0; i < W.rows(); ++i) s += W(i, q) * J(R[static_cast<Size>(i)], bv);
+                                wj[q] = s / Lb;
+                            }
+                            const auto& br = graph.branch(b);
+                            if (br.from >= 0) G.col(br.from) += wj;
+                            if (br.to >= 0) G.col(br.to) -= wj;
+                        }
+                        Vector kn(K.cols());
+                        for (Index j = 0; j < K.cols(); ++j) kn[j] = Real{1} / K.col(j).lpNorm<Eigen::Infinity>();
+                        const DenseMatrix Kn = K * kn.asDiagonal();
+                        const DenseMatrix M = G * Kn;
+                        if (M.lpNorm<Eigen::Infinity>() > Real{1e-9} * G.lpNorm<Eigen::Infinity>()) {
+                            Vector z0n = Vector::Zero(N);
+                            z0n.head(n) = x0;
+                            Eigen::CompleteOrthogonalDecomposition<DenseMatrix> cod(M);
+                            cod.setThreshold(Real{1e-9});
+                            const Vector y1 = cod.solve(-(G * (z0n + d)));
+                            if (!y1.allFinite()) return x0;
+                            d += Kn * y1;
+                            Eigen::FullPivLU<DenseMatrix> la(M);   // what the equations leave free
+                            la.setThreshold(Real{1e-9});
+                            if (la.rank() == Kn.cols()) {
+                                K.resize(N, 0);
+                            } else {
+                                K = Kn * la.kernel();
+                            }
                         }
                     }
                 }
             }
-            if (nc == 0 || shorted ||
-                K.bottomRows(nc).lpNorm<Eigen::Infinity>() <= Real{1e-12} * K.lpNorm<Eigen::Infinity>()) {
-                y = K.topRows(n).completeOrthogonalDecomposition().solve(-d.head(n));
-            } else {
-                // a current circulating in a loop of capacitors and voltage
-                // sources: its value is the loop's d/dt KVL, Σ ±i_k/C_k = 0,
-                // the stationarity of the least Σ i_k²·(Cmax/C_k) (the exact
-                // engine's source current); the sources' currents follow it.
-                // shortcut: a waveform source's slope at t is taken as 0.
-                Real cmax = Real{0};
-                for (const Index b : caps) cmax = std::max(cmax, pool.capacitor_params(b).C);
-                Vector w = Vector::Ones(N);
-                for (Index b = 0; b < graph.num_branches(); ++b) {
-                    if (!pool.is_registered(b)) continue;
-                    switch (pool.kind_of(b)) {
-                    case SK::VoltageSource: case SK::PWMVoltageSource: case SK::SineVoltageSource:
-                    case SK::PulseVoltageSource:
-                        w[pool.branch_var_id_for_source(b, graph)] = Real{1e-6};
-                        break;
-                    default: break;
+            if (K.cols() > 0) {
+                Vector y;
+                // a capacitor an ON switch or diode shorts (a C_oss) is a mode the
+                // exact engine discharges at t; held here, its loop's d/dt is that
+                // discharge (the LLC's 2e5 A through its source): least change
+                bool shorted = false;
+                {
+                    Size sw = 0;
+                    for (Index b = 0; b < graph.num_branches() && !shorted; ++b) {
+                        const auto& br = graph.branch(b);
+                        if (br.kind != topology::BranchKind::Switch) continue;
+                        if (!mode.get(sw++)) continue;
+                        for (const Index c : caps) {
+                            const auto& bc = graph.branch(c);
+                            if ((bc.from == br.from && bc.to == br.to) ||
+                                (bc.from == br.to && bc.to == br.from)) {
+                                shorted = true;
+                                break;
+                            }
+                        }
                     }
                 }
-                for (Index k = 0; k < nc; ++k) {
-                    w[n + k] = std::sqrt(cmax / pool.capacitor_params(caps[static_cast<Size>(k)]).C);
+                if (nc == 0 || shorted ||
+                    K.bottomRows(nc).lpNorm<Eigen::Infinity>() <= Real{1e-12} * K.lpNorm<Eigen::Infinity>()) {
+                    y = K.topRows(n).completeOrthogonalDecomposition().solve(-d.head(n));
+                } else {
+                    // a current circulating in a loop of capacitors and voltage
+                    // sources: its value is the loop's d/dt KVL, Σ ±i_k/C_k = 0,
+                    // the stationarity of the least Σ i_k²·(Cmax/C_k) (the exact
+                    // engine's source current); the sources' currents follow it.
+                    // shortcut: a waveform source's slope at t is taken as 0.
+                    Real cmax = Real{0};
+                    for (const Index b : caps) cmax = std::max(cmax, pool.capacitor_params(b).C);
+                    Vector w = Vector::Ones(N);
+                    for (Index b = 0; b < graph.num_branches(); ++b) {
+                        if (!pool.is_registered(b)) continue;
+                        switch (pool.kind_of(b)) {
+                        case SK::VoltageSource: case SK::PWMVoltageSource: case SK::SineVoltageSource:
+                        case SK::PulseVoltageSource:
+                            w[pool.branch_var_id_for_source(b, graph)] = Real{1e-6};
+                            break;
+                        default: break;
+                        }
+                    }
+                    for (Index k = 0; k < nc; ++k) {
+                        w[n + k] = std::sqrt(cmax / pool.capacitor_params(caps[static_cast<Size>(k)]).C);
+                    }
+                    y = (w.asDiagonal() * K).completeOrthogonalDecomposition().solve(-(w.asDiagonal() * d));
                 }
-                y = (w.asDiagonal() * K).completeOrthogonalDecomposition().solve(-(w.asDiagonal() * d));
+                d += K * y;
             }
-            d += K * y;
             if (!d.allFinite()) return x0;
         }
         Vector x = x0;
