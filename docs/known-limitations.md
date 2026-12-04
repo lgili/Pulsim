@@ -430,7 +430,9 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   those capacitances is refused: `DiodeModeInconsistentError` (rectifier D1
   ON at a negative current) at 0.87 ms with the default mode selection,
   0.17 ms with `mode_selection='auto'` or `'lcp'` (the same at `rtol` 1e-6
-  and 1e-9); the error message names its workarounds.
+  and 1e-9). The `V_th` band the error message advises does not help on this
+  circuit; the conductance form, or `pwl` / `trbdf2`, does (see the row on an
+  ideal diode bridge with capacitors below).
 
 ## On default options: probe-sized rows on the variable-step engine
 

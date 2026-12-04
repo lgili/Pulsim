@@ -664,7 +664,8 @@ tolerances is not the remedy either (see the section above).
 the PSFB, `rect_neg` to ground): as the subnet's only path to ground it
 carries no current in exact arithmetic (measured: at most 1e-10 A on
 the fixed engine, 6e-5 A on `trbdf2`), and it replaces the preflight's
-1 GOhm tie. With 1 kOhm the PSFB runs at 10 ns (6.9835 V), at 2 ns
+1 GOhm tie. With 1 kOhm the saturable-primary PSFB runs at 10 ns
+(6.9835 V), at 2 ns
 (6.9493 V) and on `trbdf2` (6.9472 V); `v(vout) - v(rect_neg)` over
 1.5-2 ms.
 
