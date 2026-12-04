@@ -194,8 +194,9 @@ of the equations the held currents enter, with di/dt = v_L/L (the cut's d/dt KCL
 v(m) at row 0 read 0 V, now 1 V; 2 V through 1 µH + 3 µH in series at 1 A into 1 Ω: the midpoint read 0 V, now
 1.75 V, on `pwl` (with and without the release options) and `trbdf2`, equal to the exact engine. A
 waveform source's slope at the start enters (a sine current source into 1 µH: 1 V → 1.628 V; a run continued
-from an earlier run keeps that run's last row instead of losing its L·I'), and so does a capacitor's i_C/C
-where its held voltage sits inside the cut. A saturable inductor counts with its inductance at the held
+from an earlier run keeps that run's last row instead of losing its L·I'; a source edge or corner within
+0.1 ns of the start leaves that cut at the given value), and so does a capacitor's i_C/C where its held
+voltage sits inside the cut (left out when a capacitor is shorted by an ON switch). A saturable inductor counts with its inductance at the held
 current; a hysteretic or coupled inductor's di/dt is left free, so a node such an inductor decides keeps the
 given value (the forward converter's secondary still reads 0 V at row 0). The integration still starts from
 the given vector; the one later row that reads row 0 is the first step after a diode row 0 re-decided, which

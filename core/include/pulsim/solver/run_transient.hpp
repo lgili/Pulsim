@@ -3156,7 +3156,9 @@ inline SimulationResult run_transient(
                         const Real li = models::SaturableInductor::inductance(e.i_L_old, e.params);
                         if (li > Real{0} && std::isfinite(l0) && l0 > li) ks = l0 / li;
                     }
-                    const Real tol = snoise(e, ip_x1) + allow(ks * v_l0(e.from, e.to, e.V_L_old), ne + nn + k);
+                    const Real vk = ks * std::abs(v_l0(e.from, e.to, e.V_L_old));
+                    const Real tol = snoise(e, ip_x1) +
+                                     allow(ks > Real{1} ? std::min(vk, Real{2} * r0_vcap + Real{1}) : vk, ne + nn + k);
                     const bool jk = law_jumps(e.lambda_old, slam(e, ip_x1),
                                               [&](const Vector& y) { return slam(e, y); }, tol);
                     ip_sl[3 * k + 2] = jk ? Real{1} : Real{0};

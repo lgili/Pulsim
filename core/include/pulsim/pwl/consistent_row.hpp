@@ -60,6 +60,7 @@
 #include "pulsim/topology/switch_state.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <exception>
 #include <limits>
@@ -313,7 +314,6 @@ namespace pulsim::pwl {
                 // one's is left free (its column joins J's), so the nodes it
                 // decides keep the least change below, as do the directions
                 // the equations leave free.
-                // shortcut: a waveform source's slope at t is taken as 0.
                 std::vector<char> lcol(static_cast<Size>(N), 0);   // 1 plain, 2 other inductor
                 std::vector<std::pair<Index, Real>> plain;           // (branch, L at i0)
                 for (Index b = 0; b < graph.num_branches(); ++b) {
@@ -372,31 +372,33 @@ namespace pulsim::pwl {
                             if (c >= n) G.col(c) -= W.row(i).transpose() / pool.capacitor_params(caps[static_cast<Size>(c - n)]).C;
                         }
                         // the sources' slope at t (a sine or table current source into the cut):
-                        // forward differences at δ and δ/2; a source edge or corner inside δ makes
-                        // the two disagree and the cut keeps the given row (its slope is not one number)
+                        // forward differences over δ, δ/2, δ/4. A smooth source's differences
+                        // shrink by half per halving; an edge or corner within δ breaks that, and
+                        // the cut keeps the given row (its slope is not one number there)
                         Vector sw = Vector::Zero(W.cols());
                         bool slope_ok = true;
                         {
                             constexpr Real kDt = Real{1e-10};
                             sparse::Matrix Jt;
-                            Vector b1, b2;
-                            dc_assemble(graph, pool, mode, Jt, b1, t + kDt);
-                            dc_assemble(graph, pool, mode, Jt, b2, t + kDt / Real{2});
-                            if (b1.size() == n && b2.size() == n) {
-                                const Vector s1 = (b0 - b1) / kDt;   // rhs = -b: its slope is -b'
-                                const Vector s2 = (b0 - b2) * (Real{2} / kDt);
-                                Vector w1 = Vector::Zero(W.cols()), w2 = Vector::Zero(W.cols());
+                            std::array<Vector, 3> w;
+                            for (int j = 0; j < 3 && slope_ok; ++j) {
+                                const Real tj = t + kDt / Real(1 << j);
+                                Vector bj;
+                                dc_assemble(graph, pool, mode, Jt, bj, tj);
+                                if (bj.size() != n || !(tj > t)) { slope_ok = false; break; }
+                                const Vector sj = (b0 - bj) / (tj - t);   // rhs = -b: its slope is -b'
+                                w[static_cast<Size>(j)] = Vector::Zero(W.cols());
                                 for (Index i = 0; i < W.rows(); ++i) {
                                     const Index r = R[static_cast<Size>(i)];
-                                    if (r >= n) continue;
-                                    w1 += W.row(i).transpose() * s1[r];
-                                    w2 += W.row(i).transpose() * s2[r];
+                                    if (r < n) w[static_cast<Size>(j)] += W.row(i).transpose() * sj[r];
                                 }
-                                slope_ok = (w1 - w2).lpNorm<Eigen::Infinity>() <=
-                                           Real{1e-3} * w2.lpNorm<Eigen::Infinity>();
-                                sw = Real{2} * w2 - w1;   // Richardson: O(δ²)
-                            } else {
-                                slope_ok = false;
+                            }
+                            if (slope_ok) {
+                                const Vector d1 = w[0] - w[1], d2 = w[1] - w[2];
+                                slope_ok = d1.lpNorm<Eigen::Infinity>() <= Real{1e-3} * w[1].lpNorm<Eigen::Infinity>() ||
+                                           (d2 - d1 / Real{2}).lpNorm<Eigen::Infinity>() <=
+                                               Real{0.1} * d1.lpNorm<Eigen::Infinity>();
+                                sw = Real{2} * w[2] - w[1];   // Richardson: O(δ²)
                             }
                         }
                         Vector kn(K.cols());

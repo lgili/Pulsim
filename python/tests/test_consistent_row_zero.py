@@ -611,13 +611,13 @@ def test_a_saturable_inductor_in_the_cut_counts_with_its_inductance(i0, vm, vm2,
 
 
 # A waveform current source into the cut: its slope at t_start enters (v(m) =
-# L·I' + R·I). Before 2026-12-05 the slope was taken as 0: a fresh start read
+# L·I' + R·I). Before 2026-12-04 the slope was taken as 0: a fresh start read
 # 1 V where 1.628 V is right, and a run continued from an earlier run's last
 # row lost that row's L·I' (2.0709 -> 1.9921 V).
-def _sine_cut():
+def _sine_cut(i0=1.0):
     b = p.CircuitBuilder()
     b.add_sine_current_source("I", "m", "gnd", 1.0, 1.0, 1e5)   # 1 + sin(2π·100 kHz·t) A
-    b.add_inductor("L", "m", "o", 1e-6, i0=1.0)
+    b.add_inductor("L", "m", "o", 1e-6, i0=i0)
     b.add_resistor("R", "o", "gnd", 1.0)
     return b
 
@@ -635,6 +635,18 @@ def test_a_waveform_source_into_the_cut_enters_with_its_slope(engine):
     assert abs(float(r.v("m")[0]) - _sine_exact(0.0)) <= 1e-6 * 2.0
 
 
+# Near a peak the slope is ~0 and the differences' spread is all truncation:
+# the slope still stands (a 2-point test read it as an edge and kept 0 V).
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("t0", (2.5e-6, 2.52e-6, 2.6e-6, 7.5e-6))
+def test_a_start_near_a_sine_peak_takes_the_slope(t0, engine):
+    i0 = 1 + np.sin(2 * np.pi * 1e5 * t0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(_sine_cut(i0), t_start=t0, t_end=t0 + 1e-7, dt=1e-8, engine=engine)
+    assert abs(float(r.v("m")[0]) - _sine_exact(t0)) <= 1e-6 * 2.0
+
+
 def test_a_continuation_through_the_cut_stores_the_row_it_was_given():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -647,7 +659,7 @@ def test_a_continuation_through_the_cut_stores_the_row_it_was_given():
 
 
 # A VCCS reading a capacitor that joins two cut nodes: the cut's d/dt carries
-# gm·i_C/C (0.5 A through 1 uF). Before 2026-12-05 it was dropped: 0.75 V where
+# gm·i_C/C (0.5 A through 1 uF). Before 2026-12-04 it was dropped: 0.75 V where
 # the exact engine reads 1 V (gm = 1 S) and 0 V (gm = -3 S).
 def _vccs_cap_cut(gm):
     b = p.CircuitBuilder()

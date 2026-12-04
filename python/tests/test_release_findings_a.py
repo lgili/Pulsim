@@ -754,7 +754,7 @@ def test_two_snubbers_each_take_their_whole_jump():
 # the cut's d/dt) are the first step's rates there; a saturable core's flux rate
 # grows to L(0)/L(i0) times its row-0 rate as it leaves saturation, and the
 # load resistor's drop counts in the bound on a believable v_L. Before
-# 2026-12-05 both option sets booked a false cut_set at sample 1 (1 µJ with two
+# 2026-12-04 both option sets booked a false cut_set at sample 1 (1 µJ with two
 # 1 µH inductors, 0.85 µJ with a saturable second one).
 def _redecided_between_inductors(sat):
     b = p.CircuitBuilder()
