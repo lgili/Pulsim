@@ -2862,8 +2862,9 @@ inline SimulationResult run_transient(
             // t_start). Every other state keeps the slots: row 0 holds the
             // capacitors, so their current there can be a fast mode's (two
             // capacitors across a 1 mΩ ON switch: 8000 A, which hid a 24 µJ dump).
-            // A v_L above what the sources and the held capacitors can impose
-            // (Σ|v| of each, 2x + 1 V) is a node held only by g_off (1e9 V: an
+            // A v_L above what the sources, the held capacitors and the
+            // resistors' drops can impose (Σ|v| of each, 2x + 1 V; a 100 Ω load
+            // carrying the inductor's 1 A is 100 V of it) is a node held only by g_off (1e9 V: an
             // inductor whose other path is an OFF switch, a real cut) and keeps
             // the slot too.
             std::vector<char> r0_nodes;
@@ -2877,7 +2878,7 @@ inline SimulationResult run_transient(
                         using SKr = pwl::DevicePool::StoredKind;
                         switch (pool.kind_of(b)) {
                         case SKr::VoltageSource: case SKr::PWMVoltageSource: case SKr::SineVoltageSource:
-                        case SKr::PulseVoltageSource: case SKr::Capacitor:
+                        case SKr::PulseVoltageSource: case SKr::Capacitor: case SKr::Resistor:
                             r0_vcap += std::abs(stamping::read_node_voltage(row0, br.from) -
                                                 stamping::read_node_voltage(row0, br.to));
                             break;
@@ -3147,7 +3148,15 @@ inline SimulationResult run_transient(
                 // a saturable core: in flux, the allowance δt_loc·|v_L(0−)|
                 for (Size k = 0; k < nsat; ++k) {
                     const auto& e = sats[k];
-                    const Real tol = snoise(e, ip_x1) + allow(v_l0(e.from, e.to, e.V_L_old), ne + nn + k);
+                    // row 0's v_L is the core's rate at i0; a current that stops
+                    // leaves saturation and its flux rate grows up to L(0)/L(i0) times it
+                    Real ks = Real{1};
+                    if (r0_rate(e.from, e.to)) {
+                        const Real l0 = models::SaturableInductor::inductance(Real{0}, e.params);
+                        const Real li = models::SaturableInductor::inductance(e.i_L_old, e.params);
+                        if (li > Real{0} && std::isfinite(l0) && l0 > li) ks = l0 / li;
+                    }
+                    const Real tol = snoise(e, ip_x1) + allow(ks * v_l0(e.from, e.to, e.V_L_old), ne + nn + k);
                     const bool jk = law_jumps(e.lambda_old, slam(e, ip_x1),
                                               [&](const Vector& y) { return slam(e, y); }, tol);
                     ip_sl[3 * k + 2] = jk ? Real{1} : Real{0};
