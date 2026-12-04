@@ -3432,7 +3432,8 @@ void init_module(py::module_& m) {
             const solver::SimulationResult& r) -> py::object {
             const Size st = r.switch_state_stride;
             if (!r.has_switch_states || st == 0
-                || r.num_switch_bits != static_cast<Size>(graph.num_switches()))
+                || r.num_switch_bits != static_cast<Size>(graph.num_switches())
+                || !events::may_have_islands(graph, pool, Real{1e-6}))
                 return py::none();
             auto unsolved = r.switch_state_unsolved.begin();   // sorted: not a solve under its mask
             std::unordered_set<std::string> seen;

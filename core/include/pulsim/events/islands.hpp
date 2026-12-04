@@ -138,6 +138,49 @@ template <class Mask>
     return out;
 }
 
+/// False when no switch mask can leave an island: every node reaches ground through
+/// elements find_islands joins whatever the switches do (resistors above `weak_g`,
+/// capacitors, inductors, sources), or the circuit has a kind it does not classify.
+/// Once per circuit, so a run without a possible group scans none of its rows.
+[[nodiscard]] inline bool may_have_islands(const topology::Graph& graph,
+                                           const pwl::DevicePool& pool, Real weak_g) {
+    using K = pwl::DevicePool::StoredKind;
+    const Index nn = graph.num_nodes();
+    std::vector<Index> up(static_cast<std::size_t>(nn + 1));
+    for (Index i = 0; i <= nn; ++i) up[static_cast<std::size_t>(i)] = i;
+    auto root = [&](Index i) {
+        Index r = i < 0 ? nn : i;
+        while (up[static_cast<std::size_t>(r)] != r) r = up[static_cast<std::size_t>(r)];
+        return r;
+    };
+    for (Index b = 0; b < graph.num_branches(); ++b) {
+        const auto& br = graph.branch(b);
+        if (!pool.is_registered(b)) return false;
+        const K kind = pool.kind_of(b);
+        if (br.kind == topology::BranchKind::Switch) {
+            if (kind != K::Diode && kind != K::Switch) return false;
+            continue;
+        }
+        switch (kind) {
+        case K::Resistor:
+            if (std::abs(pool.resistor_params(b).G) <= weak_g) break;
+            [[fallthrough]];
+        case K::Capacitor: case K::Inductor: case K::VoltageSource:
+        case K::PWMVoltageSource: case K::SineVoltageSource: case K::PulseVoltageSource:
+        case K::CurrentSource: case K::SineCurrentSource: case K::PulseCurrentSource:
+        case K::PwlCurrentSource:
+            up[static_cast<std::size_t>(root(br.from))] = root(br.to);
+            break;
+        default:
+            return false;
+        }
+    }
+    const Index g = root(-1);
+    for (Index i = 0; i < nn; ++i)
+        if (root(i) != g) return true;
+    return false;
+}
+
 /// The island of `mask` whose potential is held most weakly against its own
 /// internal conductances: ratio = g_int / g_b, g_int the largest conductance
 /// inside it (an ON switch / diode, a resistor above `weak_g`; branch-form
