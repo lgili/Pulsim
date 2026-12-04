@@ -730,9 +730,11 @@ public:
             if (!(w.ratio > Real{0})) continue;
             // the H test's type and words: the exact engine's island refusal (DECISIONS #27)
             // takes it where the circuit has port islands, the extraction refusal elsewhere
+            const auto& lead = graph_.node(w.nodes.front()).name;   // the H test's "at node X:" form
             throw SingularError(
-                "compute_lti_state_space: algebraic block G_aa is numerically singular at a "
-                "floating node group (switch mask " + mask.to_string() + "): "
+                "compute_lti_state_space: algebraic block G_aa is numerically singular at node "
+                + (lead.empty() ? "n" + std::to_string(w.nodes.front()) : std::string(lead))
+                + ": a floating node group (switch mask " + mask.to_string() + "): "
                 + events::describe_weak_group(graph_, w)
                 + ", below the rank cut of this reduction (the ties' share of the group's "
                 "equations is under its round-off), so the exact engine cannot fix the group's "
