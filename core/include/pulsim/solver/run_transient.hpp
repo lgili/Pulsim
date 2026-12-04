@@ -5624,7 +5624,7 @@ inline SimulationResult run_transient(
         // nonlinear device stamped, the backward-Euler stage itself is kept (its own
         // record; a mixed state is no solve there). shortcut: nonlinear capacitors and
         // saturable inductors are not in the norm; add them if one ever carries such a mode.
-        auto kink_keep_be = [&](Real r) PULSIM_STEP_DRIVER -> bool {
+        auto kink_keep_be = [&](Real r, bool mix_ok) PULSIM_STEP_DRIVER -> bool {
             const Real u = (Real{1} + std::sqrt(Real{2})) / r - Real{1};
             const Real a = Real{1} / (Real{1} + u);
             const Real R = (Real{1} - std::sqrt(Real{2}) * u) * a * a;
@@ -5665,7 +5665,7 @@ inline SimulationResult run_transient(
             // each estimate is off by up to the model's misfit ‖δ‖: the state kept must beat
             // SDIRK with the misfit against it on both sides
             const Real e_s = std::sqrt(n[0]), mf = Real{2} * std::sqrt(n[2]);
-            if (!sx.on && !nl_refresh_effective && std::sqrt(n[4]) + mf < e_s) {
+            if (mix_ok && !sx.on && !nl_refresh_effective && std::sqrt(n[4]) + mf < e_s) {
                 // the mix extrapolates (its weight on x1 is up to −1.78): kept only if every
                 // diode's signal keeps its sign at x_b (else x_b itself, in its mode)
                 Vector xm = rs_x2 - ((R - Rb) / det) *
@@ -6103,7 +6103,9 @@ inline SimulationResult run_transient(
                     run_event_iteration(t_from + h, Real{2} * h_b, true);
                     diodes.snapshot_on_bits_into(rs_bits_be);
                     keep_be = rs_bits_be == rs_bits;
-                    if (kink_be && keep_be) keep_be = kink_keep_be(kink_r);
+                    // a carried step keeps x_b, not the mix: over a whole step the mix is no solve
+                    // (the rectifier's KCL at a capacitor node off by 8.6e-5 A on its rows)
+                    if (kink_be && keep_be) keep_be = kink_keep_be(kink_r, !kink_c);
                 } catch (const pwl::NewtonRoundoffBudgetExceeded&) {
                     throw;   // a run budget: never swallowed by a retry
                 } catch (const std::runtime_error&) {
