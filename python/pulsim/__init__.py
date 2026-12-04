@@ -5538,21 +5538,17 @@ def _name_weak_group(exc, builder):
                 f"ground through a resistor.",) + tuple(exc.args[1:])
 
 
-def _check_weak_group(res, builder):
+def _report_weak_group(w, res):
     """fix-weakly-tied-floating-group: a node group joined by g_int and tied
     to the rest only by g_b (the sum of its ties) has its common potential
     formed as a difference of g_int-sized terms, so every engine returns it
     off by about eps * g_int / g_b of the tie voltages (measured 0.03 to 1.1
     times that on dsed, pwl and trbdf2). At eps * ratio >= 1 the potential
     is below round-off: the run is refused (pwl returned 1e104 V there).
-    Above the default relative tolerance it is warned."""
+    Above the default relative tolerance it is warned. `w` is the group
+    _find_weak_group found; the caller holds the no-group fast path (the
+    call here cost the bytecode ceiling of test_simulate_overhead)."""
     _k = _pulsim_module
-    try:
-        w = _k._find_weak_group(builder.graph, builder.pool, res)
-    except (AttributeError, TypeError):  # pragma: no cover — test doubles w/o pool
-        return
-    if w is None:
-        return
     import sys as _sys
     err = _sys.float_info.epsilon * w["ratio"]
     eng = getattr(res, "engine_used", None) or "simulate()"
@@ -5598,17 +5594,23 @@ def _auto_check_voltage_sanity(res, builder, factor):
     if notes:
         for note in dict.fromkeys(notes):
             _planning.emit("floating_island", "simulate(): " + note, stacklevel=4)
-    _check_weak_group(res, builder)
     try:
-        _k = _pulsim_module
+        w = _pulsim_module._find_weak_group(builder.graph, builder.pool, res)
+    except (AttributeError, TypeError):  # pragma: no cover — test doubles w/o pool
+        w = None
+    if w is not None:
+        _report_weak_group(w, res)
+    # written for the fewest bytecodes on the native no-finding path (the
+    # ceiling of test_simulate_overhead): no locals, no isinstance
+    try:
         f = (_ro.DEFAULTS["voltage_sanity_factor"] if factor is None
              else float(factor))
-        if isinstance(res, _k.SimulationResult):
-            volt = _k.find_implausible_voltage(builder.graph,
-                                               builder.pool, res, f)
-        else:   # the dsed result: full-MNA samples as arrays
+        try:
+            volt = _pulsim_module.find_implausible_voltage(
+                builder.graph, builder.pool, res, f)
+        except TypeError:   # the dsed result: full-MNA samples as arrays
             import numpy as _np
-            volt = _k.find_implausible_voltage(
+            volt = _pulsim_module.find_implausible_voltage(
                 builder.graph, builder.pool,
                 list(_np.asarray(res.times, dtype=float)),
                 _np.asarray(res.states, dtype=float), f)
@@ -5617,7 +5619,7 @@ def _auto_check_voltage_sanity(res, builder, factor):
     if volt is not None and volt.node >= 0:
         res._implausible_voltage = volt
         _planning.emit("implausible_voltage",
-            "simulate(): " + _k.describe_implausible_voltage(
+            "simulate(): " + _pulsim_module.describe_implausible_voltage(
                 builder.graph, builder.pool, volt),
             stacklevel=4)
 
