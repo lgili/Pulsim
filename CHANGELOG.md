@@ -20,6 +20,8 @@ projected a capacitor loop that does not exist: v(c) = 9.09 V instead of 10 V, t
 - The exact engine refuses a group its rank cut cannot resolve, by name: the nodes, the largest
   conductance inside the group, the sum of its ties, and "Raise g_off or lower g_on".
 - Every engine refuses a run where `eps·g_on/g_b` reaches 1 (`SingularError`).
+  Where `pwl` or `trbdf2` aborts on its own first (a factor singular, a step at `h_min`; ratio 1e17
+  and up), the abort's message now names the group.
 - Every engine warns when `eps·g_on/g_b` is above the engine's default relative tolerance: 1e-6 on
   the exact engine (ratio 4.5e9), 1e-5 on `pwl` and `trbdf2` (ratio 4.5e10).
 

@@ -4532,6 +4532,7 @@ def _run_trbdf2(plan):
                     "step. Give the node a capacitance (a MOSFET's Coss, a "
                     "snubber) or use engine='pwl' with a fixed dt."),
                 ) + tuple(_aborted.args[1:])
+        _name_weak_group(_aborted, builder)
         raise
     return _planning.new(_planning.RunOutcome, (
         res, builder, switch_fn, b_extra_fn, d.step_observer, should_continue,
@@ -4825,6 +4826,7 @@ def _run_pwl(plan):
                 _partial._switch_fn = kwargs.get("switch_fn")
             except AttributeError:  # pragma: no cover — defensive
                 pass
+            _name_weak_group(_aborted, builder)
             raise
     return _planning.new(_planning.RunOutcome, (
         res, builder, switch_fn, b_extra_fn, step_observer, should_continue,
@@ -5513,6 +5515,26 @@ def _trbdf2_blockers(builder, *, dt, step_observer, closed_loops,
                 "defaults differ)"))
     del dt
     return why
+
+
+def _name_weak_group(exc, builder):
+    """A pwl / trbdf2 abort (a factor singular, a step at h_min) on a mask
+    the run recorded with a weakly tied node group: the abort's message
+    names the group, as the post-run refusal does (fix-weakly-tied-floating-
+    group; ratio 1e17: 'pivot there fell to ~0' / 'h already at h_min')."""
+    if getattr(exc, "partial", None) is None or "node group {" in str(exc):
+        return
+    try:
+        w = _pulsim_module._find_weak_group(builder.graph, builder.pool, exc.partial)
+    except (AttributeError, TypeError):  # pragma: no cover — defensive
+        return
+    import sys as _sys
+    if w is None or _sys.float_info.epsilon * w["ratio"] <= _ro.DEFAULTS["rtol_variable"]:
+        return
+    exc.args = (f"{exc}. Likely cause: {w['text']}, solved to about eps * ratio = "
+                f"{_sys.float_info.epsilon * w['ratio']:.2g} of the tie voltages. Raise g_off "
+                f"or lower g_on (the ties' and the group's conductances), or tie the group to "
+                f"ground through a resistor.",) + tuple(exc.args[1:])
 
 
 def _check_weak_group(res, builder):

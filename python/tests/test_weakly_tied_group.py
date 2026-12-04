@@ -105,14 +105,15 @@ def test_the_exact_engine_refuses_a_group_under_its_rank_cut_by_name(tie, g_on, 
 
 @pytest.mark.parametrize("tie", TIES)
 @pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
-def test_a_group_below_round_off_is_refused_on_the_stepping_engines(engine, tie):
-    # ratio 1e16: eps * ratio >= 1 (pwl returned v(x) = 5.7e104 V behind two capacitor ties)
-    b, fn = _group(1e6, 1e-10, tie)
+@pytest.mark.parametrize("g_off", [1e-10, 1e-11, 1e-12])
+def test_a_group_below_round_off_is_refused_on_the_stepping_engines(engine, tie, g_off):
+    # ratio >= 1e16: eps * ratio >= 1 (pwl returned v(x) = 5.7e104 V behind two capacitor ties
+    # at 1e16); where the engine aborts on its own first (its factor, h_min), the abort names it
+    b, fn = _group(1e6, g_off, tie)
     kw = {"dt": 1e-7} if engine == "pwl" else {}
     with pytest.raises(p.SimulationAborted) as ei:
         p.simulate(b, 2e-5, engine=engine, switch_fn=fn, **kw)
-    if not (engine == "trbdf2" and tie == "cap2"):   # trbdf2 aborts on its own there, first
-        assert "the node group {x, y, z}" in str(ei.value) and "Raise g_off or lower g_on" in str(ei.value)
+    assert "the node group {x, y, z}" in str(ei.value) and "Raise g_off or lower g_on" in str(ei.value)
 
 
 @pytest.mark.parametrize("engine", ENGINES)
