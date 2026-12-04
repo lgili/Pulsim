@@ -741,17 +741,20 @@ public:
         if (!left) dir = null_of(Y, false);
         if (dir.size() == 0) return;
         dir /= dir.cwiseAbs().maxCoeff();
-        std::string who;
+        std::string who, lead;   // lead: the equation of weight 1, the residual's scale
         Real k = Real{0}, kscale = Real{0};
         for (Index i = 0; i < na; ++i) {
             const Real ui = u[arows[static_cast<Size>(i)]];
             k += dir[i] * ui;
             kscale += std::abs(dir[i] * ui);
-            if (std::abs(dir[i]) <= Real{1e-6}) continue;
+            // a controlled source's gain spreads the weights: names down to 1e-10 of the lead
+            if (std::abs(dir[i]) <= Real{1e-10}) continue;
             const auto info = describe_row(graph_, pool_, arows[static_cast<Size>(i)]);
-            who += (who.empty() ? "" : ", ")
-                + (info.kind == RowKind::SourceCurrent || info.kind == RowKind::InductorCurrent
-                       ? std::string(graph_.branch_name(info.index)) : info.label);
+            const std::string nm =
+                info.kind == RowKind::SourceCurrent || info.kind == RowKind::InductorCurrent
+                    ? std::string(graph_.branch_name(info.index)) : info.label;
+            who += (who.empty() ? "" : ", ") + nm;
+            if (lead.empty() && std::abs(dir[i]) == Real{1}) lead = nm;
         }
         const std::string head = "compute_lti_state_space: algebraic block G_aa is singular in "
             "a direction no capacitor or inductor enters (switch mask " + mask.to_string() + "): ";
@@ -759,9 +762,9 @@ public:
             throw std::runtime_error(head + std::format(
                 "the circuit has no solution. The equations of {} (a loop of voltage sources "
                 "or controlled-source outputs, or a cut-set of current sources) contradict each "
-                "other by {:.6g} (V for a loop, A for a cut-set). Check the source values and "
-                "a controlled source's port order (in_pos, in_neg, out_pos, out_neg)",
-                who, std::abs(k)));
+                "other by {:.6g} on the scale of {}'s equation (V for a source, A for a node). "
+                "Check the source values and a controlled source's port order (in_pos, in_neg, "
+                "out_pos, out_neg)", who, std::abs(k), lead));
         throw std::runtime_error(head + std::format(
             "the circuit has no unique solution. {} {} (voltage sources or controlled-source "
             "outputs in parallel or in a loop, or a node reached only through current "

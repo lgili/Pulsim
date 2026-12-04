@@ -203,7 +203,7 @@ def test_two_parallel_sources_of_different_value_are_refused(engine):
     msg = _refusal(_parallel_sources(2.0), engine)
     # the loop's KVL residual, 2 V - 1 V, printed to 6 digits
     assert "has no solution. The equations of V1, V2" in msg
-    assert "contradict each other by 1 (V for a loop" in msg
+    assert "contradict each other by 1 on the scale of V" in msg
 
 
 @pytest.mark.parametrize("engine", ENGINES)
