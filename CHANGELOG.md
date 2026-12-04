@@ -6,6 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: trbdf2 records an ideal diode's turn-on onto a capacitor as a charge transfer, not a −1.2e4 A row
+
+An ideal branch-form diode (`R_on = 0`) whose threshold is above its ON drop (`V_th > V_f`) turns
+on with its capacitor at V_th and then holds V_f: the turn-on moves C·(V_th − V_f) at once. trbdf2
+treated a diode's own entry into a capacitor loop as consistent (no record) and its restart step
+(SDIRK(2,2)) carried the jump: on a sine current into such a diode (V_th = 1e-3) across 10 nF, every
+turn-on stored a row of i(D) = −(2+2√2)·C·V_th/h = −1.2071e4 A (39 rows in 400 µs; `res.minmax`
+and `i_peak` read it) and a right limit of +1.2e4..5.1e4 A. Now the landing records the jump
+(`res.reinit_records`, `capacitor_loop`, λ = 1e-11 C, dW = 5e-15 J, as the exact engine), the
+loop's capacitors restart from the charge-shared state, and the right limit is the consistent
+post-event state (i(D) = 3.18e-3 A, the exact engine's). i(D) min −1.2e4 A → −9.5e-12 A (the
+`g_off` leak); 4607 → 4247 rows. `V_th = V_f` (`V_th = 0` included) is unchanged by construction;
+a loop entered by a gated switch keeps its restart row (docs/known-limitations.md).
+
 ### Fixed: the stepping engines' mode selection counts sine, pulse and PWL current sources too
 
 `pwl` and `trbdf2` share a selection scale (`pwl/mode_ports.hpp`) with the same gap the exact
