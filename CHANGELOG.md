@@ -167,6 +167,20 @@ run on the exact engine (only ideal form with capacitances is refused, loudly); 
 steady-state slow mode raises at the default `rtol` and is 2.2e-7 V off when loosened; the TR-BDF2
 first-pulse miss warns; the PSFB switching-energy and diode `i_peak` rows give the measured values.
 
+### Fixed: the stepping engines' mode selection counts sine, pulse and PWL current sources too
+
+`pwl` and `trbdf2` share a selection scale (`pwl/mode_ports.hpp`) with the same gap the exact
+engine's had (next entry): a circuit driven by a sine, pulse or PWL current source alone had a
+current scale of 1e-12 A. Under `mode_selection='lcp'` (and `'auto'` on `pwl`) a sine current into
+one ideal diode across 10 nF was refused: trbdf2 at t = 0 ("secondary ray"; 1.03e-11 s with
+`V_th = 1e-3`), pwl (`dt` = 1e-8, `discontinuity_restart=True`) at 2.9e-9 s as an ideal loop. Both
+now run, each diode transition within 2.0e-9 s (trbdf2) / 7.7e-9 s (pwl) of the analytic crossing;
+a PWL current on trbdf2 and a pulse current on pwl, refused before, run too. Nothing else moved:
+the pwl and trbdf2 identity tools (388/388; 380/380 with the `''`, `lcp` and `shadow` modes), every
+`simulate` call of 138 test files under every mode they use (5398), and 36 pwl default runs of
+waveform-current-fed conductance-form diodes, where the default guard reads this scale (10 000
+guard checks a run), are bit-identical.
+
 ### Fixed: the exact engine's mode selection counts sine, pulse and PWL current sources in its current scale
 
 The complementarity selection (`mode_selection='lcp'` / `'auto'`, and the default's guard when it
@@ -182,8 +196,8 @@ per adapter (one run, or a design's or periodic orbit's runs) instead of on ever
 with branch-form ideal devices (`R_on = 0`), 2 ms, runs 135.5k → 95.9k instructions per accepted
 step (−29 %), with bit-identical trajectories. A diode
 driven only by a controlled current source (VCCS, CCCS, gyrator, external device) is still refused
-that way under `'lcp'` / `'auto'` (`docs/known-limitations.md`), and so is `trbdf2`'s `'lcp'` on the
-circuits below (its own scale has the same gap).
+that way under `'lcp'` / `'auto'` (`docs/known-limitations.md`). `trbdf2`'s `'lcp'` had the same
+gap in its own scale (fixed in the entry above).
 
 | Case (`engine='exact'`, 400 µs) | Before | After |
 |---|---|---|

@@ -275,6 +275,22 @@ private:
             case K::CurrentSource:
                 f.is = std::max(f.is, std::abs(pool_.current_source_params(b).I));
                 break;
+            // the time-varying ones too (as the dsed adapter's port_scale_full): without
+            // them a sine current into one ideal diode across 10 nF left is at its 1e-12 A
+            // floor and the port row sank under Lemke's pivot floor ("secondary ray")
+            case K::SineCurrentSource: {
+                const auto& w = pool_.sine_current_source_params(b).w;
+                f.is = std::max(f.is, std::abs(w.v_dc) + std::abs(w.v_amplitude));
+                break;
+            }
+            case K::PulseCurrentSource: {
+                const auto& w = pool_.pulse_current_source_params(b).w;
+                f.is = std::max({f.is, std::abs(w.v_initial), std::abs(w.v_pulsed)});
+                break;
+            }
+            case K::PwlCurrentSource:
+                for (const Real v : pool_.pwl_current_source_params(b).w.v) f.is = std::max(f.is, std::abs(v));
+                break;
             case K::Resistor:
                 f.gmax = std::max(f.gmax, std::abs(pool_.resistor_params(b).G));
                 break;
