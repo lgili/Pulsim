@@ -746,3 +746,42 @@ def test_two_snubbers_each_take_their_whole_jump():
     for m, j in zip(("m", "m2"), J):
         v = np.asarray(r.v(m)) - np.asarray(r.v("a"))
         assert abs(v[k + 1] - v_on) < 1e-4 * j, (m, v[k + 1])
+
+
+# A diode row 0 turns ON between two inductors (both at 1 A) freewheeling into
+# -400 V: the current stops within stage 1 of the first step, a smooth stop the
+# exact engine books nothing for. Row 0's inductor voltages (their split by L,
+# the cut's d/dt) are the first step's rates there; a saturable core's flux rate
+# grows to L(0)/L(i0) times its row-0 rate as it leaves saturation, and the
+# load resistor's drop counts in the bound on a believable v_L. Before
+# 2026-12-04 both option sets booked a false cut_set at sample 1 (1 µJ with two
+# 1 µH inductors, 0.85 µJ with a saturable second one).
+def _redecided_between_inductors(sat):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "v", "gnd", -400.0)
+    b.add_inductor("L1", "v", "m", 1e-6, i0=1.0)
+    b.add_diode("D", "m", "p", 1e3, 1e-9)
+    if sat:
+        b.add_saturable_inductor("L2", "p", "o", 1e-6, 1.0)
+    else:
+        b.add_inductor("L2", "p", "o", 1e-6, i0=1.0)
+    b.add_resistor("R", "o", "gnd", 1.0)
+    return b
+
+
+@pytest.mark.parametrize("sat", (False, True), ids=("linear", "saturable"))
+@pytest.mark.parametrize("split", (False, True), ids=("rule", "split"))
+def test_a_stop_between_two_inductors_at_a_redecided_diode_is_not_a_cut(sat, split):
+    x0 = np.asarray(_redecided_between_inductors(False).initial_state(), dtype=float)   # L2 at 1 A
+    kw = dict(discontinuity_restart=True, enable_substep_state_correction=split)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(_redecided_between_inductors(sat), t_end=2e-6, dt=1e-7, engine="pwl",
+                       initial_state=x0, **kw)
+        ex = None if sat else p.simulate(_redecided_between_inductors(False), t_end=2e-6, dt=1e-9,
+                                         engine="dsed")
+    assert not list(r.reinit_records)
+    if ex is not None:
+        assert not list(ex.reinit_records)
+        i_ex = np.interp(np.asarray(r.times)[2:], np.asarray(ex.times), np.asarray(ex.i("L1")))
+        assert np.max(np.abs(np.asarray(r.i("L1"))[2:] - i_ex)) <= 1e-6

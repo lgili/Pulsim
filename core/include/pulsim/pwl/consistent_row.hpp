@@ -28,8 +28,9 @@
 // mode only).
 // Directions the equations leave free (an island with no reference, the
 // current circulating in a loop of capacitors and sources) keep the given
-// values (least-change in x along the kernel). The integration does not
-// read this row.
+// values (least-change in x along the kernel). The integration starts from
+// the given vector; a first step from a row that re-decided a diode reads
+// this row's inductor voltages at that diode's nodes as their rates.
 //
 // It returns the start vector unchanged when:
 //   * a device is not one this solve stamps (a stateful Newton device: a
@@ -59,6 +60,7 @@
 #include "pulsim/topology/switch_state.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <exception>
 #include <limits>
@@ -281,6 +283,26 @@ namespace pulsim::pwl {
         if (lu.rank() < N) {
             // free directions: the least change of x along the kernel
             DenseMatrix K = dc.asDiagonal() * lu.kernel();
+            // a capacitor an ON switch or diode shorts (a C_oss) is a mode the
+            // exact engine discharges at t; held here, its loop's d/dt is that
+            // discharge (the LLC's 2e5 A through its source): least change
+            bool shorted = false;
+            {
+                Size sw = 0;
+                for (Index b = 0; b < graph.num_branches() && !shorted; ++b) {
+                    const auto& br = graph.branch(b);
+                    if (br.kind != topology::BranchKind::Switch) continue;
+                    if (!mode.get(sw++)) continue;
+                    for (const Index c : caps) {
+                        const auto& bc = graph.branch(c);
+                        if ((bc.from == br.from && bc.to == br.to) ||
+                            (bc.from == br.to && bc.to == br.from)) {
+                            shorted = true;
+                            break;
+                        }
+                    }
+                }
+            }
             {
                 // a node reached only through inductors and current sources
                 // (held currents leave it no equation): its voltage is the
@@ -292,7 +314,6 @@ namespace pulsim::pwl {
                 // one's is left free (its column joins J's), so the nodes it
                 // decides keep the least change below, as do the directions
                 // the equations leave free.
-                // shortcut: a waveform source's slope at t is taken as 0.
                 std::vector<char> lcol(static_cast<Size>(N), 0);   // 1 plain, 2 other inductor
                 std::vector<std::pair<Index, Real>> plain;           // (branch, L at i0)
                 for (Index b = 0; b < graph.num_branches(); ++b) {
@@ -344,16 +365,74 @@ namespace pulsim::pwl {
                             if (br.from >= 0) G.col(br.from) += wj;
                             if (br.to >= 0) G.col(br.to) -= wj;
                         }
+                        // a held capacitor voltage's row moves at i_C/C (its current is an
+                        // unknown); not with a shorted C_oss, whose discharge is no rate
+                        for (Index i = 0; i < W.rows() && !shorted; ++i) {
+                            const Index c = R[static_cast<Size>(i)];
+                            if (c >= n) G.col(c) -= W.row(i).transpose() / pool.capacitor_params(caps[static_cast<Size>(c - n)]).C;
+                        }
+                        // the sources' slope at t (a sine or table current source into the cut):
+                        // forward differences over δ, δ/2, δ/4, δ/8. A smooth source's differences
+                        // shrink by half per halving; an edge or corner within δ breaks that at
+                        // some halving, and the cut keeps the given row (its slope is not one
+                        // number there). Spreads below the differences' round-off count as smooth.
+                        Vector sw = Vector::Zero(W.cols());
+                        bool slope_ok = true;
+                        {
+                            constexpr Real kDt = Real{1e-10};
+                            constexpr int kPts = 4;
+                            sparse::Matrix Jt;
+                            std::array<Vector, kPts> w;
+                            Real wsum = Real{0};   // the largest Σ|W| of a cut equation
+                            for (Index q = 0; q < W.cols(); ++q) {
+                                Real sq = Real{0};
+                                for (Index i = 0; i < W.rows(); ++i) {
+                                    if (R[static_cast<Size>(i)] < n) sq += std::abs(W(i, q));
+                                }
+                                wsum = std::max(wsum, sq);
+                            }
+                            Real h_min = kDt;
+                            for (int j = 0; j < kPts && slope_ok; ++j) {
+                                const Real tj = t + kDt / Real(1 << j);
+                                Vector bj;
+                                dc_assemble(graph, pool, mode, Jt, bj, tj);
+                                if (bj.size() != n || !(tj > t)) { slope_ok = false; break; }
+                                h_min = tj - t;
+                                const Vector sj = (b0 - bj) / h_min;   // rhs = -b: its slope is -b'
+                                w[static_cast<Size>(j)] = Vector::Zero(W.cols());
+                                for (Index i = 0; i < W.rows(); ++i) {
+                                    const Index r = R[static_cast<Size>(i)];
+                                    if (r < n) w[static_cast<Size>(j)] += W.row(i).transpose() * sj[r];
+                                }
+                            }
+                            if (slope_ok) {
+                                const Real nf = Real{16} * std::numeric_limits<Real>::epsilon() *
+                                                b0.lpNorm<Eigen::Infinity>() * wsum / h_min;
+                                const auto nrm = [](const Vector& v) { return v.lpNorm<Eigen::Infinity>(); };
+                                std::array<Vector, kPts - 1> dd;
+                                for (int j = 0; j + 1 < kPts; ++j) {
+                                    dd[static_cast<Size>(j)] = w[static_cast<Size>(j)] - w[static_cast<Size>(j + 1)];
+                                }
+                                bool halves = true;
+                                for (int j = 0; j + 2 < kPts; ++j) {
+                                    const Vector& da = dd[static_cast<Size>(j)];
+                                    halves = halves && nrm(dd[static_cast<Size>(j + 1)] - da / Real{2}) <=
+                                                           Real{0.1} * nrm(da) + nf;
+                                }
+                                slope_ok = nrm(dd[0]) <= Real{1e-3} * nrm(w[1]) + nf || halves;
+                                sw = Real{2} * w[kPts - 1] - w[kPts - 2];   // Richardson: O(δ²)
+                            }
+                        }
                         Vector kn(K.cols());
                         for (Index j = 0; j < K.cols(); ++j) kn[j] = Real{1} / K.col(j).lpNorm<Eigen::Infinity>();
                         const DenseMatrix Kn = K * kn.asDiagonal();
                         const DenseMatrix M = G * Kn;
-                        if (M.lpNorm<Eigen::Infinity>() > Real{1e-9} * G.lpNorm<Eigen::Infinity>()) {
+                        if (slope_ok && M.lpNorm<Eigen::Infinity>() > Real{1e-9} * G.lpNorm<Eigen::Infinity>()) {
                             Vector z0n = Vector::Zero(N);
                             z0n.head(n) = x0;
                             Eigen::CompleteOrthogonalDecomposition<DenseMatrix> cod(M);
                             cod.setThreshold(Real{1e-9});
-                            const Vector y1 = cod.solve(-(G * (z0n + d)));
+                            const Vector y1 = cod.solve(sw - G * (z0n + d));
                             if (!y1.allFinite()) return x0;
                             d += Kn * y1;
                             Eigen::FullPivLU<DenseMatrix> la(M);   // what the equations leave free
@@ -369,26 +448,6 @@ namespace pulsim::pwl {
             }
             if (K.cols() > 0) {
                 Vector y;
-                // a capacitor an ON switch or diode shorts (a C_oss) is a mode the
-                // exact engine discharges at t; held here, its loop's d/dt is that
-                // discharge (the LLC's 2e5 A through its source): least change
-                bool shorted = false;
-                {
-                    Size sw = 0;
-                    for (Index b = 0; b < graph.num_branches() && !shorted; ++b) {
-                        const auto& br = graph.branch(b);
-                        if (br.kind != topology::BranchKind::Switch) continue;
-                        if (!mode.get(sw++)) continue;
-                        for (const Index c : caps) {
-                            const auto& bc = graph.branch(c);
-                            if ((bc.from == br.from && bc.to == br.to) ||
-                                (bc.from == br.to && bc.to == br.from)) {
-                                shorted = true;
-                                break;
-                            }
-                        }
-                    }
-                }
                 if (nc == 0 || shorted ||
                     K.bottomRows(nc).lpNorm<Eigen::Infinity>() <= Real{1e-12} * K.lpNorm<Eigen::Infinity>()) {
                     y = K.topRows(n).completeOrthogonalDecomposition().solve(-d.head(n));
