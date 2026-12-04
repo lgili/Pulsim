@@ -74,10 +74,12 @@ def _flips(res, device, builder_index, col):
     t = np.asarray(v.times)
     s = np.asarray(v.switch_states)[:, builder_index]
     y = np.asarray(col(v))
+    others = np.delete(np.asarray(v.switch_states), builder_index, axis=1)
     out = []
     for j in np.flatnonzero(s[1:] != s[:-1]):
         right = y[j + 1] if t[j + 1] == np.nextafter(t[j], np.inf) else None
-        out.append((t[j], y[j], right, bool(s[j + 1])))
+        forced = bool(np.any(others[j + 1] != others[j]))   # another switch flips at the same instant
+        out.append((t[j], y[j], right, bool(s[j + 1]), forced))
     return out
 
 
@@ -107,19 +109,21 @@ def test_a_scheduled_switch_edge_is_placed_at_the_edge(kw):
 
 
 F_SB_3 = pytest.mark.xfail(strict=True, reason=(
-    "finding F-SB-3: at a diode turn-off behind a transient shorter than the step (a g_off "
-    "time constant: ll06 L1*(g_off,S1 + g_off,D1) = 13.6 ns, dt 200 ns; diode_half_wave_rl_load "
-    "L1*g_off = 1 ns), the engine records as the right limit a value the truth does not have there "
-    "(ll06 V(sw): truth 0 V, continuous; pwl+restart 48.0 V = the settled value, pwl+split 27.9 V = "
-    "neither; diode_half_wave_rl_load dsed V(out): truth -0.314 V, engine -3.1e-6 V, the projected "
-    "value) and writes no projection record, so the scoreboard's rule (1) cannot price it as a "
-    "collapsed transient"))
+    "finding F-SB-3: at a diode turn-off behind a transient shorter than the step "
+    "(diode_half_wave_rl_load L1*g_off = 1 ns), the engine records as the right limit a value the "
+    "truth does not have there (dsed V(out): truth -0.314 V, engine -3.1e-6 V, the projected value) "
+    "and writes no projection record at the turn-off instant"))
 
 
-# ll06-split: closed on the restart line (the row is the state value x(t_e+), F-SB-1)
+# ll06, restart and split, checked over the whole 2 ms run: every natural (DCM) turn-off is
+# continuous (the row is the state value x(t_e+), F-SB-1). From 1.76 ms ll06 is in continuous
+# conduction: each D1 turn-off there is FORCED by S1's turn-on at the gate edge and V(sw) truly jumps from -i_L/120 V to
+# (5760 - i_L)/120.0001 V (no state moves, so no record): the exact engine has the same jumps,
+# pwl+split 47.99978 V vs dsed 47.99978 V at 1.76 ms (3.3e-6 V apart; the bound is 0.048 V).
+# These forced turn-offs were what the earlier F-SB-3 mark on ll06-restart saw at 2 ms: not a defect
 @pytest.mark.parametrize("rel,engine,kw,t_end,col,scale", [
-    pytest.param("circuits/switching/buck/ll06_buck_vcswitch.yaml", "pwl", RESTART, 2e-3, "sw", 48.0, marks=F_SB_3),
-    ("circuits/switching/buck/ll06_buck_vcswitch.yaml", "pwl", SPLIT, 3e-5, "sw", 48.0),
+    ("circuits/switching/buck/ll06_buck_vcswitch.yaml", "pwl", RESTART, 2e-3, "sw", 48.0),
+    ("circuits/switching/buck/ll06_buck_vcswitch.yaml", "pwl", SPLIT, 2e-3, "sw", 48.0),
     pytest.param("circuits/diodes/diode_half_wave_rl_load.yaml", "dsed", {}, 0.012, "out", 10.0, marks=F_SB_3),
 ], ids=["ll06-restart", "ll06-split", "rl_load-dsed"])
 def test_a_collapsed_transient_at_a_turn_off_is_recorded(rel, engine, kw, t_end, col, scale):
@@ -129,10 +133,21 @@ def test_a_collapsed_transient_at_a_turn_off_is_recorded(rel, engine, kw, t_end,
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = case.run(engine, **kw)
+    # a turn-off with no right-limit row is not checked (restart alone stores 72 of ll06's 99)
     offs = [f for f in _flips(r, "D1", k, lambda v: v.v(col)) if not f[3] and f[2] is not None]
     assert offs
     recs = np.array([rec.t for rec in (r.reinit_records or [])])
-    for te, left, right, _ in offs:
+    exact = None
+    for te, left, right, _, forced in offs:
+        if forced:   # a real jump made by another switch: the exact engine's right limit is the oracle
+            if exact is None:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    exact = [f for f in _flips(case.run("dsed"), "D1", k, lambda v: v.v(col))
+                             if not f[3] and f[2] is not None]
+            (ref,) = [f[2] for f in exact if abs(f[0] - te) <= 2 * case.dt]   # two resolutions
+            assert abs(right - ref) <= 1e-3 * scale, (te, right, ref)
+            continue
         # the column is continuous at the turn-off: right == left, or a projection is reported there
         reported = recs.size and np.any(np.abs(recs - te) <= 4 * np.spacing(te))
         assert abs(right - left) <= 1e-3 * scale or reported, (te, left, right)

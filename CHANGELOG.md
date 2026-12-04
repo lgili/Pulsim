@@ -158,6 +158,18 @@ without the release options) and `trbdf2`, the same as the linear-inductor circu
 Rows from row 1 on do not move (the integration still starts from the given vector). Nonlinear capacitors,
 Lauritzen diodes, IGBT tails, machines, lines, flux nodes and `b_extra_fn` still keep the given row.
 
+### Tests (no result moves): ll06's 48 V jumps at diode turn-off are real
+
+A triage on 2026-12-03 read 12 of 99 diode turn-offs of `ll06_buck_vcswitch` (fixed step, restart rule +
+split, 2 ms) as a wrong right limit: V(sw) jumps from about 0 V to 48.0 V with no record. They are not a
+defect. From 1.76 ms the buck is in continuous conduction, so each of these turn-offs is forced by S1's
+turn-on at the gate edge, and V(sw) really jumps from −i_L/120 V to (5760 − i_L)/120.0001 V. No state
+jumps, so no record is due. The exact engine has the same 12 jumps (1.76 ms: 47.9997801 V fixed step,
+47.9997834 V exact; the largest gap over the 12 is 3.3e-6 V), and every natural (DCM) turn-off is
+continuous. The test that checks this now runs both ll06 cells to 2 ms and checks a forced turn-off
+against the exact engine's right limit. Its F-SB-3 expected-failure mark on `ll06-restart` came from the
+same misreading and is removed. The mark stays on `diode_half_wave_rl_load`.
+
 ### Performance (no result moves): part of the TR-BDF2 per-step cost drift recovered
 
 The variable-step engine had grown more expensive per step since `9ca6e8f5` while its results stayed
