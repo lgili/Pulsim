@@ -2814,9 +2814,58 @@ inline SimulationResult run_transient(
                     return false;
                 }
             }
+            // the run's first step from a row 0 that re-decided a diode: the
+            // step starts in the given vector's mode, so a stage 1 that keeps
+            // it ends where the start's consistent mode no longer holds (a
+            // freewheel that stops at 0.25·h: row 0 has D ON, stage 1 D OFF
+            // throughout): an unlocated flip, as a stage-1 one
+            const bool at_row0 = t_from == opts.t_start && row0_redecided;
             // a stage-1 diode flip (iters_1 > 1: the event iteration changed
             // the bits; breach_1 alone is an unsettled iteration)
-            const Real dt_loc = (iters_1 > 1 || breach_1) ? std::max(loc, h_s) : loc;
+            const Real dt_loc = (iters_1 > 1 || breach_1 || at_row0) ? std::max(loc, h_s) : loc;
+            // The nodes of the diodes row 0 re-decided: an inductor (a
+            // saturable core) at one takes row 0's v_L as its rate before the
+            // event below (the slots hold the seed's 0: no trajectory before
+            // t_start). Every other state keeps the slots: row 0 holds the
+            // capacitors, so their current there can be a fast mode's (two
+            // capacitors across a 1 mΩ ON switch: 8000 A, which hid a 24 µJ dump).
+            // A v_L above what the sources and the held capacitors can impose
+            // (Σ|v| of each, 2x + 1 V) is a node held only by g_off (1e9 V: an
+            // inductor whose other path is an OFF switch, a real cut) and keeps
+            // the slot too.
+            std::vector<char> r0_nodes;
+            Real r0_vcap = Real{0};
+            if (at_row0) {
+                r0_nodes.assign(static_cast<Size>(graph.num_nodes()), char{0});
+                Size sw = 0;
+                for (Index b = 0; b < graph.num_branches(); ++b) {
+                    const auto& br = graph.branch(b);
+                    if (pool.is_registered(b)) {
+                        using SKr = pwl::DevicePool::StoredKind;
+                        switch (pool.kind_of(b)) {
+                        case SKr::VoltageSource: case SKr::PWMVoltageSource: case SKr::SineVoltageSource:
+                        case SKr::PulseVoltageSource: case SKr::Capacitor:
+                            r0_vcap += std::abs(stamping::read_node_voltage(row0, br.from) -
+                                                stamping::read_node_voltage(row0, br.to));
+                            break;
+                        default: break;
+                        }
+                    }
+                    if (br.kind != topology::BranchKind::Switch) continue;
+                    const Size k = sw++;
+                    if (!pool.is_registered(b) || pool.kind_of(b) != pwl::DevicePool::StoredKind::Diode ||
+                        row0_mask.get(k) == given_mask.get(k)) {
+                        continue;
+                    }
+                    for (const Index n : {br.from, br.to}) {
+                        if (stamping::node_is_active(n)) r0_nodes[static_cast<Size>(n)] = 1;
+                    }
+                }
+            }
+            auto r0_rate = [&](Index f, Index t) {
+                const auto at = [&](Index n) { return stamping::node_is_active(n) && r0_nodes[static_cast<Size>(n)]; };
+                return at_row0 && (at(f) || at(t));
+            };
             ip_x1 = x;
             ip_b = b_extra;
             step::snapshot_into(history, hs, ip_hist, ip_hs);
@@ -2940,11 +2989,17 @@ inline SimulationResult run_transient(
             const Size nn = ncs.size();
             ip_d.resize(2 * ne);
             ip_nc.assign(3 * ncs.size(), Real{0});
-            // ẋ(0−) per state, from the history slots at x0 (restored above)
+            // ẋ(0−) per state, from the history slots at x0 (restored above;
+            // row 0's v_L at a re-decided diode, r0_rate)
+            auto v_l0 = [&](Index f, Index t, Real slot) {
+                if (!r0_rate(f, t)) return slot;
+                const Real v = stamping::read_node_voltage(row0, f) - stamping::read_node_voltage(row0, t);
+                return std::abs(v) <= Real{2} * r0_vcap + Real{1} ? v : slot;
+            };
             ip_r.resize(ne);
             for (Size k = 0; k < ne; ++k) {
                 const auto& e = ents[k];
-                ip_r[k] = (is_cap(e) ? e.i_prev : e.v_prev) / e.C_or_L;
+                ip_r[k] = (is_cap(e) ? e.i_prev : v_l0(e.from, e.to, e.v_prev)) / e.C_or_L;
             }
             for (const auto& tc : history.transformer_couplings()) {
                 const Real m =
@@ -2952,7 +3007,11 @@ inline SimulationResult run_transient(
                 const auto& ep = ents[tc.p_entry_idx];
                 const auto& es = ents[tc.s_entry_idx];
                 const Real det = ep.C_or_L * es.C_or_L - m * m;
-                if (!(det > Real{0})) continue;   // k = 1: keep v/L
+                if (!(det > Real{0})) {   // k = 1: keep v/L (the slots': row 0 holds no induced voltage)
+                    ip_r[tc.p_entry_idx] = ep.v_prev / ep.C_or_L;
+                    ip_r[tc.s_entry_idx] = es.v_prev / es.C_or_L;
+                    continue;
+                }
                 ip_r[tc.p_entry_idx] = (es.C_or_L * ep.v_prev - m * es.v_prev) / det;
                 ip_r[tc.s_entry_idx] = (ep.C_or_L * es.v_prev - m * ep.v_prev) / det;
             }
@@ -3055,7 +3114,7 @@ inline SimulationResult run_transient(
                 // a saturable core: in flux, the allowance δt_loc·|v_L(0−)|
                 for (Size k = 0; k < nsat; ++k) {
                     const auto& e = sats[k];
-                    const Real tol = snoise(e, ip_x1) + allow(e.V_L_old, ne + nn + k);
+                    const Real tol = snoise(e, ip_x1) + allow(v_l0(e.from, e.to, e.V_L_old), ne + nn + k);
                     const bool jk = law_jumps(e.lambda_old, slam(e, ip_x1),
                                               [&](const Vector& y) { return slam(e, y); }, tol);
                     ip_sl[3 * k + 2] = jk ? Real{1} : Real{0};
