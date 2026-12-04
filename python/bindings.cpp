@@ -3441,19 +3441,20 @@ void init_module(py::module_& m) {
             const auto unsolved_end = r.switch_state_unsolved.end();
             std::unordered_set<std::string_view> seen;   // views into the result's own buffer
             events::WeakGroup worst;
-            const std::uint8_t* d = r.switch_state_bits.data();
+            const std::uint8_t* bits = r.switch_state_bits.data();
             const Size n = r.switch_state_bits.size() / st;
             for (Size k = 0; k < n;) {
                 // a run repeats its mask row after row: rows [k, e) are one mask, found by one
                 // shifted compare of the buffer (a memcmp per row was +1.3 % on a 100k-row VSI)
                 const Size e = static_cast<Size>(
-                    std::mismatch(d + (k + 1) * st, d + n * st, d + k * st).first - d) / st;
+                    std::mismatch(bits + (k + 1) * st, bits + n * st, bits + k * st).first
+                    - bits) / st;
                 Size j = k;   // the first of them that is a solve under the mask
                 for (;; ++j) {
                     while (unsolved != unsolved_end && *unsolved < j) ++unsolved;
                     if (j == e || unsolved == unsolved_end || *unsolved != j) break;
                 }
-                const auto* row = d + k * st;
+                const auto* row = bits + k * st;
                 k = e;
                 if (j == e) continue;
                 if (!seen.emplace(reinterpret_cast<const char*>(row), st).second) continue;
