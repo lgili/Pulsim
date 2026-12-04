@@ -32,7 +32,19 @@ the exact engine, on a buck over 1-2 ms at `dt` = 1e-7 / 5e-8:
 A window bound inside such a step cuts the jump, while the summary interpolates `i²` there. The
 two then differ, by up to 4e-5 on a 1 ms window, and neither is the exact edge. The rectifier of `test_result_type.py` moved its `v(dp,dn)` RMS by 2.2e-12. Runs with
 the restart rule, `trbdf2` and `dsed` do not move. Neither does the stored-array recorder pass of
-`simulate(recorders=...)`, which keeps matching the in-loop feed. The docs (`solvers.md`,
+`simulate(recorders=...)`, which keeps matching the in-loop feed. `steady_state_stats(res, name)` takes its `mean` and `rms` from `res.avg` / `res.rms` of
+`v(name)` / `i(name)`. Its `min`, `max` and `ripple_pp` are not integrals and stay the samples of
+`with_event_limits`. The mean comes from `res.avg` only on a result with quadrature starts; elsewhere
+the two agree to 1e-15, and the old reading is kept bit for bit, as is an array argument's (still the
+line through its samples). Moved:
+- the bridge's D1 + D2 charge through its `mean` went from +3.25e-4 to −6.5e-10 (`pwl`, rule on,
+  `dt` = 1 µs);
+- the RMS of a `pwl` run without the rule moved as `res.rms` above (buck switch −6.79e-3 →
+  −9.4e-6);
+- a `pwl` buck with the rule moved by ≤ 5.4e-9 in mean and RMS (the method's own quadrature, below
+  that run's 2.7e-8 error against the exact engine).
+
+`trbdf2` / `dsed` moved by ≤ 2e-14 in RMS, and their means did not move. The docs (`solvers.md`,
 `losses-and-thermal.md`, known limitations, AI guide trap 14) now give `time_average(res, probe)`
 / `time_rms(res, probe)` as the way to integrate a stored trace.
 

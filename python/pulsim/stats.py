@@ -250,13 +250,13 @@ class TimeStats:
     t_to: float
 
 
-def _resolve_signal(result, what, kind: Optional[str]) -> np.ndarray:
+def _resolve_signal(result, what, kind: Optional[str]) -> "tuple[np.ndarray, Optional[str]]":
     if not isinstance(what, str):
-        return np.asarray(what, dtype=float)
+        return np.asarray(what, dtype=float), kind
     if kind == "v":
-        return np.asarray(result.v(what), dtype=float)
+        return np.asarray(result.v(what), dtype=float), kind
     if kind == "i":
-        return np.asarray(result.i(what), dtype=float)
+        return np.asarray(result.i(what), dtype=float), kind
     if kind is not None:
         raise ValueError(f"kind must be 'v', 'i' or None, got {kind!r}")
     found = {}
@@ -274,7 +274,8 @@ def _resolve_signal(result, what, kind: Optional[str]) -> np.ndarray:
         raise KeyError(
             f"{what!r} is neither a node nor a branch of this result "
             f"({'; '.join(errors)})")
-    return next(iter(found.values()))
+    k, y = next(iter(found.items()))
+    return y, k
 
 
 def steady_state_stats(
@@ -308,6 +309,12 @@ def steady_state_stats(
     what
         A node name (voltage, via ``result.v``), a branch name (current,
         via ``result.i``), or an array sampled on ``result.times``.
+        For a name, ``mean`` and ``rms`` are ``result.avg`` /
+        ``result.rms`` of ``v(name)`` / ``i(name)`` (each step integrated
+        as the engine took it; :func:`time_average` with a result), and
+        ``min`` / ``max`` / ``ripple_pp`` are the samples of
+        :func:`pulsim.with_event_limits` (both limits of every event).
+        An array is integrated as the line through its samples.
         Names are looked up as a node and as a branch; a name that is
         both raises, asking for ``kind``.
     t_from, t_to
@@ -330,6 +337,7 @@ def steady_state_stats(
     KeyError
         If a name is neither a node nor a branch.
     """
+    base = result
     if isinstance(what, str):
         # a named trace: both limits of every event (a jump integrated as
         # a jump; pulsim.with_event_limits)
@@ -351,7 +359,7 @@ def steady_state_stats(
         a = b - float(last)
     else:
         a = float(t_from)  # type: ignore[arg-type]
-    y = _resolve_signal(result, what, kind)
+    y, kind = _resolve_signal(result, what, kind)
     if y.shape != t.shape:
         raise ValueError(
             f"the trace has shape {y.shape} but result.times has "
@@ -360,9 +368,20 @@ def steady_state_stats(
     tw, yw = time_window(t, y, a, b)
     _check_finite(yw, "steady_state_stats")
     lo, hi = float(np.min(yw)), float(np.max(yw))
+    mean, rms = time_average(tw, yw), time_rms(tw, yw)
+    if isinstance(what, str) and _is_result(base, what):
+        # the integrals as the engine took each step (res.avg / res.rms): the
+        # restart rule's quadrature starts, a pwl flip step's midpoint jump.
+        # The mean differs from the view's only with quadrature starts; it
+        # keeps the view's there, bit for bit with an array of the samples.
+        probe = f"{kind}({what})"
+        qs = getattr(base, "quadrature_starts", None)
+        if qs is not None and len(qs["after"]):
+            mean = time_average(base, probe, a, b)
+        rms = time_rms(base, probe, a, b)
     return TimeStats(
-        mean=time_average(tw, yw),
-        rms=time_rms(tw, yw),
+        mean=mean,
+        rms=rms,
         min=lo,
         max=hi,
         ripple_pp=hi - lo,

@@ -264,7 +264,7 @@ def test_time_average_of_a_result_closes_the_bridge_charge(rule):
     trajectory) reads +3.25e-4 (+9.5e-6 C per turn-on), over ``res.times``
     +6.14e-3. Seen through the result: -6.5e-10 with the rule, -3.9e-12
     without. Bound 1e-6: 1500x the larger seen, 300x below the view's."""
-    import test_diode_state_reconstruction as T
+    from . import test_diode_state_reconstruction as T
     b = p.CircuitBuilder()
     b.add_sine_voltage_source("Vac", "s", "gnd", v_dc=0.0, v_amplitude=325.0,
                               frequency=50.0, phase=0.0)
