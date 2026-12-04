@@ -221,6 +221,23 @@ public:
         return r;
     }
 
+    /// rhs(t, x) into `out` with no heap call once `out` is sized (the exact
+    /// locator's uncertified dip check; a b_extra_fn still returns a vector), the
+    /// same sums in the same order as rhs()
+    void rhs_into(Real t, const Vector& x, Vector& out) const {
+        ensure_current_resolved_();
+        out.noalias() = current_entry_->A * x;
+        if (!has_dynamic_sources_) {
+            out += current_entry_->b_constant;
+        } else {
+            // rhs()'s `r += b_constant + b_projection * b_extra` as Eigen evaluates it
+            // (EIGEN_CATCH_ASSIGN_XPR_OP_PRODUCT: the sum first, then the product added
+            // in place), spelled out so the product needs no temporary
+            out += current_entry_->b_constant;
+            out.noalias() += current_entry_->b_projection * build_time_varying_b_extra_(t);
+        }
+    }
+
     [[nodiscard]] const MaskT& current_mask() const {
         if (!current_mask_set_) {
             throw std::runtime_error(

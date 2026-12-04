@@ -1884,6 +1884,14 @@ private:
                         st[static_cast<std::size_t>(sp++)] = Piece{m, gm, v.b, v.gb, v.depth + 1};
                         st[static_cast<std::size_t>(sp++)] = Piece{v.a, v.ga, m, gm, v.depth + 1};
                     }
+                } else if (dio && ga * gb > Real{0} && static_cast<Real>(s) * ga > Real{0}
+                           && aq_none && std::abs(ga) > bound_at(ta, xa())
+                           && std::abs(gb) > bound_at(tb, x_at(k + 1))) [[unlikely]] {
+                    // no certificate (a mode without a tier-1 eigenbasis; aq_none: the branch
+                    // above, same prefix, already asked aq_of()): the ends alone
+                    // hid a dip through the threshold and back inside one scan interval
+                    root = uncertified_dip_(p, *dio, s, t0, x0, t1, x1, ta, xa(), ga, tb,
+                                            x_at(k + 1), gb, t_tol, result.n_predicate_evals);
                 }
                 ga = gb;
             }
@@ -1910,6 +1918,100 @@ private:
         }
         return best;
     }
+
+    /// A predicate with both ends of [ta, tb] on its admissible side, in a mode the
+    /// F-X-5 certificate cannot cover: a dip through the threshold and back between
+    /// the ends (the PSFB's rectifier D1 after a grazing turn-on: +0.047 A, -0.136 A
+    /// 4.2 ns later, +2.39 A at the 20 ns end, under a Pade-tier mode). Where a
+    /// slope points to the threshold (s·g' < 0 at ta, or > 0 at tb) and the Hermite
+    /// cubic through (g, g') at the ends has an interior minimum past the threshold,
+    /// g is read there; a read on the admissible side below both ends splits the
+    /// piece and both halves are read the same way (depth 6); a read past the
+    /// threshold brackets a root (not necessarily the first) with the piece's start.
+    /// g' = the state's share c·ẋ plus the sources' share ∂g/∂t, a difference at fixed
+    /// state between 1e-3 and 2e-3 of the way into the piece (neither end is read: a
+    /// source edge on a step end is not straddled; a DC source's share is exactly zero).
+    /// shortcut: a heuristic, not a certificate (a dip the cubics never point at
+    /// stays missed); upgrade with a bound on g'' if one is ever cheap.
+    template <class P>
+    PULSIM_HOOKS_NOINLINE std::optional<Real> uncertified_dip_(
+        const P& p, const SchedulerDiode& dio, int s, Real t0, const Vector& x0, Real t1,
+        const Vector& x1, Real ta, const Vector& xa, Real ga, Real tb, const Vector& xb, Real gb,
+        Real t_tol, std::size_t& n_evals)
+        requires HasExactStep<System> {
+        if constexpr (requires { system_.rhs(ta, xa); }) {
+            const Real sr = static_cast<Real>(s);
+            // the scan's own reads (locate_event_exact_impl_'s g_at / bound_at), by value:
+            // no closure of the hot loop escapes into this cold path
+            const Real s0 = std::max(signal_scale_(dio, t0, x0), signal_scale_(dio, t1, x1));
+            const Real v0 = std::max(signal_abs_(dio, t0, x0), signal_abs_(dio, t1, x1));
+            const auto g_at = [&](Real tau) {
+                advance_(t0, x0, tau - t0, x_tmp_);
+                ++n_evals;
+                return p.value(tau, x_tmp_);
+            };
+            // te: a point of the piece on the side the source difference is taken toward
+            const auto slope = [&](Real t, const Vector& x, Real te) {
+                if constexpr (requires { system_.rhs_into(t, x, dip_rhs_); }) {
+                    system_.rhs_into(t, x, dip_rhs_);   // sized once: no heap call per read
+                    dip_x_ = x + dip_rhs_;
+                } else {
+                    dip_x_ = x + system_.rhs(t, x);
+                }
+                const Real d = Real{1e-3} * (te - t), t1 = t + d, t2 = t + Real{2} * d, dt = t2 - t1;
+                n_evals += dt != Real{0} ? 4 : 2;
+                const Real src = dt != Real{0} ? (p.value(t2, x) - p.value(t1, x)) / dt : Real{0};
+                return p.value(t, dip_x_) - p.value(t, x) + src;
+            };
+            struct Piece { Real a, ga, da, b, gb, db; int depth; bool ga_sig; };
+            std::array<Piece, 16> st{};
+            int sp = 0;
+            st[static_cast<std::size_t>(sp++)] = Piece{ta, ga, slope(ta, xa, tb), tb, gb, slope(tb, xb, ta), 0, true};
+            while (sp > 0) {
+                const Piece v = st[static_cast<std::size_t>(--sp)];
+                if (!(sr * v.da < Real{0} || sr * v.db > Real{0}) || !(v.b - v.a > t_tol)) continue;
+                // the cubic on u in [0, 1]: c0 + c1·u + c2·u² + c3·u³
+                const Real H = v.b - v.a, m0 = v.da * H, m1 = v.db * H;
+                const Real c1 = m0, c2 = Real{3} * (v.gb - v.ga) - Real{2} * m0 - m1,
+                           c3 = Real{2} * (v.ga - v.gb) + m0 + m1;
+                // only a valley the cubic shows (an interior minimum below both ends) is
+                // read: a monotone approach to the threshold costs no evaluation
+                const Real lo = std::min(sr * v.ga, sr * v.gb);
+                Real u = Real{-1}, best = lo;
+                const Real qa = Real{3} * c3, qb = Real{2} * c2, disc = qb * qb - Real{4} * qa * c1;
+                for (const Real r : {qa != Real{0} && disc >= Real{0} ? (-qb + std::sqrt(disc)) / (Real{2} * qa) : -Real{1},
+                                     qa != Real{0} && disc >= Real{0} ? (-qb - std::sqrt(disc)) / (Real{2} * qa) : -Real{1},
+                                     qa == Real{0} && qb != Real{0} ? -c1 / qb : -Real{1}}) {
+                    if (!(r > Real{0} && r < Real{1})) continue;
+                    const Real hv = sr * (v.ga + r * (c1 + r * (c2 + r * c3)));
+                    if (hv < best) { best = hv; u = r; }
+                }
+                if (u < Real{0} || !(best < Real{0})) continue;
+                const Real tm = v.a + u * H;
+                const Real gm = g_at(tm);   // x_tmp_ holds the state at tm
+                const bool gm_sig = std::abs(gm) > signal_bound_(dio, tm, x_tmp_, s0, v0);
+                // [a, tm] brackets a sign change; like the scan's confirmed(), one significant
+                // end suffices (an in-band gm past the threshold after a significant ga)
+                if (sr * gm < Real{0}) {
+                    if (gm_sig || v.ga_sig)
+                        return locate_root_bracket(g_at, v.a, tm, v.ga, gm, t_tol,
+                                                   output_rtol_ == Real{0});
+                    continue;
+                }
+                // refine only while the reads descend into the valley
+                if (!(sr * gm < lo) || v.depth >= 6 || sp + 2 > static_cast<int>(st.size())) continue;
+                const Real dm = slope(tm, x_tmp_, v.b);
+                // the later piece first on the stack: the earlier one is read first
+                st[static_cast<std::size_t>(sp++)] = Piece{tm, gm, dm, v.b, v.gb, v.db, v.depth + 1, gm_sig};
+                st[static_cast<std::size_t>(sp++)] = Piece{v.a, v.ga, v.da, tm, gm, dm, v.depth + 1, v.ga_sig};
+            }
+        } else {
+            (void)p; (void)dio; (void)s; (void)t0; (void)x0; (void)t1; (void)x1; (void)ta;
+            (void)xa; (void)ga; (void)tb; (void)xb; (void)gb; (void)t_tol; (void)n_evals;
+        }
+        return std::nullopt;
+    }
+    Vector dip_x_, dip_rhs_;   // uncertified_dip_'s work state
 
     /// Exact advance into a caller buffer (no allocation when the
     /// System offers `exact_advance_state_into`).
