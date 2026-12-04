@@ -422,6 +422,36 @@ def test_a_node_set_fed_only_by_inductors_divides_by_inductance(kw):
     assert np.max(np.abs(R["v(m)"][on] - expected[on])) <= bound
 
 
+@pytest.mark.parametrize("split", [False, True], ids=["rule", "rule+split"])
+def test_a_cut_set_row_reads_its_currents_at_the_instant_not_one_eps_later(split):
+    """inductor_chain_step: 5 V -> 100 Ohm -> 10 mH -> out -> 20 mH, both currents 0 at t = 0.
+    The row's {out} set is cut, so the currents are published at 0 while n1 would read the
+    ε step's current through the 100 Ohm: 4.99998 V (rule+split) and 3.33332 V at out before
+    the extrapolation over ε; the row is 5 V and 5·2/3 exactly (measured 3.4e-11 relative)."""
+    import sys
+    from pathlib import Path
+    bench = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path[:0] = [str(bench), str(bench / "tools")]
+    import v1_reader
+    case = v1_reader.load(bench / "circuits/magnetics/inductor_chain_step.yaml")
+    kw = dict(discontinuity_restart=True, enable_substep_state_correction=split)
+    orig = p.simulate
+    try:
+        p.simulate = lambda *a, **k: orig(*a, **{**k, **kw})
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            res = case.run("pwl")
+    finally:
+        p.simulate = orig
+    assert list(res.right_limit_index)[:1] == [0]
+    row = np.asarray(res.right_limit_states)[0]
+    v = {n: row[i] for i, n in enumerate(("in", "n1", "out"))}
+    assert v["in"] == pytest.approx(5.0, rel=1e-9)   # the source past its 1 ns edge at ε
+    # bound 1e-8 relative: a miss of the extrapolation reads 3.5e-6 (n1) / 3.4e-6 (out)
+    assert v["n1"] == pytest.approx(5.0, rel=1e-8)
+    assert v["out"] == pytest.approx(5.0 * 2.0 / 3.0, rel=1e-8)
+
+
 def test_a_real_overvoltage_still_warns_and_shows_in_minmax():
     """The control: an inductor's switch opens into 1 kOhm at 0.1 ms with
     6.3 A (from a 1 V source). The right limit there, 6.3 kV, is the state

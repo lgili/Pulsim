@@ -19,8 +19,14 @@ engine's right limit −0.005 V) and −7.0e4 V at 61.59 µs (5 ns, 10 MΩ tie; 
 warned). Those currents are no longer held: the row's ε step sets the voltages by the derivative of
 the set's KCL (each di/dt its winding's own law, couplings included), and the row stores their
 left currents. Now −0.005 V and 100.19 V there; the untied 10 ns run's `res.minmax("v(pri_pos)")`
-is its stored range (was −48.7 / +356 V), and the tied 5 ns run's 232 right limits with an exact
-row at the same instant are within 2.2 mV of it (74 were more than 0.1 V off). A current forced into
+is its stored range (was −48.7 / +356 V), and with the 10 MΩ tie the right limits that have an exact
+row at the same instant are within 28 mV of it at 5 ns (198 rows; 74 of 184 were more than 0.1 V
+off, up to 7.0e4 V) and within 2.8 mV at 10 ns (200 rows; 86 of 199 were, up to 1.4e3 V). Where a
+set is cut, the row is extrapolated over ε (2·x(ε) − x(2ε)): the cut currents are published at their
+left values while the row's other unknowns would read them one ε later (5 − 1.7e-5 V across the
+inductor chain's series resistor); the extrapolation is taken only where a third solve at 4ε shows
+the expansion holds (a mode near ε breaks it: the LLC benchmark's 4.6 µs row would move 1.3e-3 V
+for 200 V, and keeps its ε value). A current forced into
 the leak (a set whose currents do not meet its KCL, or an inductor whose other end only OFF devices
 hold) keeps its pin and its i/g_off right limit (a late turn-off's row whose solve fails
 that way, 125.76 µs on the 10 ns bridge, stays unpublished as before). The row's other currents (a source's) carry the
@@ -30,7 +36,9 @@ samples and states are unchanged in every run measured (the 399 identity cells, 
 5 ns), but the row also feeds the split's sub-step judge, so a run that arms `max_dt_halvings` could
 move. Of the 399 identity cells, 10 move: t = 0 rows of the forward and active-clamp forward
 converters (now the exact engine's 16.11 V and 18.88 V, were 0 V), of an inductor chain and a locked-rotor
-motor's three-inductor equivalent (by 1.7e-5 V and 4e-7 V), and the LLC benchmark's rows (by 4e-4 at most).
+motor's three-inductor equivalent (by 1.7e-10 V on 5 V and 1.1e-12 A), and the LLC benchmark's rows (by
+7.2e-7 at most). A late turn-off's row whose solve fails is no longer stored with its left sample either
+(see the next entry).
 
 ### Fixed: the fixed engine no longer publishes a late diode turn-off's right limit
 
@@ -41,9 +49,24 @@ at `pri_pos` on the floating-secondary phase-shifted bridge at 10 ns). The next 
 states, not from that row, so it is no longer stored in `right_limit_index`: the overvoltage warning,
 `res.minmax`, a recorder's min / max, `res.at` and `keep='times'` read the left sample there, and a
 commutation the loss tracker books at that row reads the step's start or a later row instead (as for a row whose
-solve failed). Only a turn-off taken at a step's start or end: one taken at a gate edge inside the step
+solve failed). A late row whose solve fails (the leftover read through `g_off` keeps the pins from
+converging, or the ε factor is singular at the floating output) is not stored either, where its left
+sample used to stand in: 57 rows on that bridge at 10 ns (14 solved, 43 failed, 42 of which failed
+before too), against 17; the exact engine with a 10 MΩ tie reaches at most 100.62 V at `pri_pos` and
+24.60 V on the secondary, at none of those instants. Only a turn-off taken at a step's start or end: one taken at a gate edge inside the step
 (that row is the edge's own right limit) stays published. Stored samples and states are unchanged. (A gate edge's right limit on the same bridge read a winding
 voltage neither neighbouring sample has: fixed, see the entry above.)
+
+### Documented: no right limit where the event's ε solve is singular on a floating capacitor island
+
+A gate edge that cuts 3.93 A of inductor current into 1 kΩ (`dt` = 10 ns, the rule and the split)
+in a circuit that also holds a separate 100 µF capacitor between two nodes on 1 GΩ each stores no
+right limit at the edge: the row's solve at ε = 2.9e-12 s stamps that capacitor as 3.4e7 S beside
+2e-9 S, its factor is singular at the island's node, and the row is counted in
+`n_right_limit_fallbacks`. `res.minmax("v(sw)")` and the overvoltage warning then read 1305 V, the
+sample 10 ns later, against a 4025 V peak (`engine='dsed'` 4025 V, `'trbdf2'` 4022 V; without the
+island the fixed engine's row reads 4025 V). The same before this release's right-limit changes. See
+docs/known-limitations.md.
 
 ### Fixed: `engine='trbdf2'` keeps a floating capacitor island's common-mode voltage on every row
 

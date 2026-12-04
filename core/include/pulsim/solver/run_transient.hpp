@@ -1015,6 +1015,8 @@ inline SimulationResult run_transient(
     std::vector<Real> rl_cs, rl_cm, rl_cb;
     std::vector<int> rl_cn;
     Index rl_nset = 0;
+    bool rl_rich = false;   // event_right_limit's row may be 2·x(ε) − x(2ε) (pinned_rich)
+    Vector rl_x2, rl_x4;
     std::vector<bool> rl_bits, rl_lsb;
     // a LOCATED diode crossing (split_step): its time, the post-event bits,
     // whether only V_f = 0 diodes flip (vf0) and nothing else coincides
@@ -4036,6 +4038,7 @@ inline SimulationResult run_transient(
                                      PULSIM_STEP_DRIVER -> int {
             const bool at_loc = t_from == rl_loc.t;
             rl_unpub = false;
+            rl_rich = false;
             // F-Z-10: the run's start (not a resume seam) is re-initialised:
             // row 0 is the user's state, x(0+) is published only when the
             // re-initialisation moved it beyond the noise band (below)
@@ -4290,16 +4293,16 @@ inline SimulationResult run_transient(
                                : t_from + (ev && split && !at_loc ? loc : Real{0});
             Real e_src = -1;   // the ε rl_bs holds the sources of
             Real e_last = 0;   // the last solve's ε (refined)
-            auto solve_eps = [&](Real e) {
-                if (e != e_src) {   // the post side of an edge at t_src (lb = 0)
+            auto solve_eps = [&](Real e, Real es) {   // es: the sources' offset from t_src
+                if (es != e_src) {   // the post side of an edge at t_src (lb = 0)
                     rl_bs = rl_b;
-                    add_source_rows(rl_bs, t_src + e, t_src + e, Real{0});
+                    add_source_rows(rl_bs, t_src + es, t_src + es, Real{0});
                     if (has_iwave) {
-                        sources::compute_current_waveform_b_extra(pool, graph, t_src + e,
+                        sources::compute_current_waveform_b_extra(pool, graph, t_src + es,
                                                                   be_iwave, Real{0});
                         rl_bs += be_iwave;
                     }
-                    e_src = e;
+                    e_src = es;
                 }
                 history.compute_b_extra_backward_euler(e, rl_h);
                 b_extra = rl_bs + rl_h;
@@ -4343,6 +4346,13 @@ inline SimulationResult run_transient(
             };
             auto refined = [&]() -> const Vector& {
                 refine();
+                if (rl_rich) {   // (pinned_rich) x(h) = x0 + a·h + b·h²: d1 = aε + 3bε², d2 = 2aε +
+                    // 12bε², so 2x(ε) − x(2ε) is off by 2bε² = |d2 − 2·d1|/3; taken where
+                    // that is under a tenth of d1 (the plain row's own O(ε) error); a mode
+                    // near ε breaks the expansion (the LLC's 4.6 us row: 1.3e-3 V away)
+                    const Real e2 = ((rl_x4 - rl_x2) - Real{2} * (rl_x2 - x)).cwiseAbs().maxCoeff();
+                    if (e2 <= Real{0.3} * (rl_x2 - x).cwiseAbs().maxCoeff()) x = Real{2} * x - rl_x2;
+                }
                 for (Size k = 0; k < ents.size(); ++k) {   // the unpinned currents: x0's
                     if (rl_cut[k]) x[ents[k].inductor_branch_var_id] = rl_hist[2 * k + 1];   // (slot)
                 }
@@ -4409,7 +4419,7 @@ inline SimulationResult run_transient(
                 // map is affine in a linear mode: exact after one difference
                 // per fast mode). Returns whether every pinned state met its
                 // target.
-                auto pinned = [&](Real e, bool predict = false) -> bool {
+                auto pinned = [&](Real e, bool predict = false, Real es = Real{-1}) -> bool {
                     rl_hw = rl_hist;
                     if (!predict) history.restore(rl_hw);   // (predict restores its own)
                     for (Size k = 0; k < n_nc; ++k) (*ncw)[k].q_prev = rl_ncq[k];
@@ -4465,7 +4475,7 @@ inline SimulationResult run_transient(
                     for (Size k = 0; k < ents.size(); ++k) rl_cb[k] = rl_hw[2 * k + 1];
                     bool conv = m == 0;
                     for (Size pass = 0; pass < kPasses; ++pass) {
-                        solve_eps(e);
+                        solve_eps(e, es < Real{0} ? e : es);
                         if (m == 0) break;
                         // a set's Σ ±(i − u) is ε/L·v beside L/ε rows: the LU's backward
                         // error (≈1e-8 A on the PSFB's k = 0.99 windings) is its floor
@@ -4483,6 +4493,11 @@ inline SimulationResult run_transient(
                             }
                             for (Size k = 0; k < n_nc; ++k) sc[static_cast<Index>(n_pin + k)] = s_q;
                             for (Size k = 0; k < n_sl; ++k) sc[static_cast<Index>(n_pin + n_nc + k)] = s_f;
+                            // a set's row is in amps: ∂r/∂v ≥ ε/L_max over its members (L⁻¹'s
+                            // quadratic form on ±1, |M| ≤ L_max), so its voltage is within
+                            // 1e-9·s_l·L_max/ε, not 1e-9 of the row's voltages; that bound
+                            // sits at a few ulps of the currents (PSFB, 10 ns: 16 ulps let 112
+                            // of 339 set solves converge, 10 rows published instead of 78)
                             for (Index c = 0; c < rl_nset; ++c) sc[static_cast<Index>(n_ps) + c] = s_l;
                         }
                         for (Size q = 0; q < n_pin; ++q) {
@@ -4548,6 +4563,34 @@ inline SimulationResult run_transient(
                         history.restore(rl_hw);
                     }
                     return conv;
+                };
+                // Richardson over ε when a held set is cut (mark_cuts): its members' published
+                // currents are x0's while the row's other unknowns read them at ε (x0 + ε·di/dt,
+                // the drop across a series resistor: inductor_chain_step's n1 1.7e-5 V off of 5 V);
+                // 2·x(ε) − x(2ε) at the same source instant cancels that O(ε) term (refined
+                // takes it only where x(4ε) shows the expansion holds)
+                auto pinned_rich = [&](Real e, bool predict) -> bool {
+                    rl_rich = false;
+                    mark_cuts();
+                    if (rl_nset == 0) return pinned(e, predict);
+                    bool c2 = false;
+                    try {   // 4ε, then 2ε (a factor singular there: the ε row alone)
+                        c2 = pinned(Real{4} * e, predict, e);
+                        if (c2) {
+                            refine();
+                            rl_x4 = x;
+                            c2 = pinned(Real{2} * e, predict, e);
+                        }
+                    } catch (const std::runtime_error&) {
+                        c2 = false;
+                    }
+                    if (c2) {
+                        refine();
+                        rl_x2 = x;
+                    }
+                    const bool c = pinned(e, predict);
+                    rl_rich = c && c2 && rl_nset > 0;
+                    return c;
                 };
                 // F1: the row's mode must hold at t_e+. Stage 1's decision is
                 // the step's, not the instant's (a freewheel diode stage 1
@@ -4659,10 +4702,10 @@ inline SimulationResult run_transient(
                     hold_mode(elim_solve, conv, &rl_xa);
                     unheld = unheld || !conv;
                 } else {
-                    bool conv = pinned(eps, !ip_jump && !ip_moved);
+                    bool conv = pinned_rich(eps, !ip_jump && !ip_moved);
                     out = refined();
                     // stage 1's slope is the old mode's: no prediction
-                    hold_mode([&] { const bool c = pinned(eps); out = refined(); return c; }, conv, nullptr);
+                    hold_mode([&] { const bool c = pinned_rich(eps, false); out = refined(); return c; }, conv, nullptr);
                     unheld = unheld || !conv;
                 }
             } catch (const std::runtime_error&) {
