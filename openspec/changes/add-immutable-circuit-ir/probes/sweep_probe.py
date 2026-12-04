@@ -44,7 +44,8 @@ def _wrap_cache(*a, **k):
     return c
 
 
-p.__dict__["PwlStateSpaceCache"] = _wrap_cache
+# Installed only while run_form measures: left in place at import it kept every cache of an
+# importing test session alive (test_circuit_ir.py imports this module for circuits() / digest()).
 
 
 # ---- the two sweeps ---------------------------------------------------------
@@ -95,19 +96,23 @@ def run_form(name, form):
     _caches.clear()
     builds = 0
     outs = []
+    p.__dict__["PwlStateSpaceCache"] = _wrap_cache
     t0 = time.perf_counter()
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        if form == "factory":
-            for x in values:
-                b = factory(**{pname: float(x)})
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            if form == "factory":
+                for x in values:
+                    b = factory(**{pname: float(x)})
+                    builds += 1
+                    outs.append(p.simulate(b, **kw).states[-1].copy())
+            else:
+                c = factory().build()
                 builds += 1
-                outs.append(p.simulate(b, **kw).states[-1].copy())
-        else:
-            c = factory().build()
-            builds += 1
-            for x in values:
-                outs.append(p.simulate(c.with_value(field, float(x)), **kw).states[-1].copy())
+                for x in values:
+                    outs.append(p.simulate(c.with_value(field, float(x)), **kw).states[-1].copy())
+    finally:
+        p.__dict__["PwlStateSpaceCache"] = _orig_cache
     wall = time.perf_counter() - t0
     return dict(
         wall_s=wall, builds=builds, runs=len(values),

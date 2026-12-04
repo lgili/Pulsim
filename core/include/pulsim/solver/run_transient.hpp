@@ -1144,6 +1144,8 @@ inline SimulationResult run_transient(
     Index lone_j = -1;                  // that diode
     int float_islands = -1;             // floating islands with every diode OFF (-1: not counted yet)
     std::vector<Real> kcl_i, kcl_g;     // lone_island_kcl: per island root, its OFF diodes' current and g_off
+    Vector be_user;                     // the last b_extra_fn value (lone_island_kcl's injected current)
+    Vector kcl_b;                       // lone_island_kcl: the node rows' injected currents
     std::vector<Index> island_kcl;      // solve_island_kcl: its own islands (`island` is the locator's)
     std::vector<bool> kcl_bits;         // and the bits it builds them from
     Real edge_from = std::numeric_limits<Real>::infinity();   // oracle memo:
@@ -1980,11 +1982,13 @@ inline SimulationResult run_transient(
     // that sum for the islands' uniform shifts α (L·α = R, L the Laplacian of the weak links:
     // one exact Newton step, the links being linear) and removes them. Only a weak component
     // (islands joined by resistors, ground excluded) that holds a floating capacitor, reaches
-    // ground and has on it only ties (capacitors, voltage sources) and resistors, in a run
-    // whose devices all have their two ends as their only nodes (no gate, sense or control
-    // node). An inductor or winding on the group disables it: the shift would leave the
-    // inductor's current, which carries the stage's error (review of 028303ff: a winding from
-    // p to ground read 0.979 V where the uncorrected run read −0.723 V).
+    // ground and has on it only ties (capacitors, voltage sources), resistors and inductors that
+    // sit inside an island or bring an untied node into it, in a run whose devices all have their two ends as
+    // their only nodes (no gate, sense or control node). Such an inductor shifts with the
+    // island (its node's resistors must stay in it); 028303ff read an inductor's current as a
+    // crossing current and shifted its ends apart, which moved the current that carries the
+    // stage's error (a winding from p to ground read 0.979 V where the uncorrected run read
+    // −0.723 V), so an inductor to ground or between two tied islands still disables it.
     struct CmFix {
         std::vector<Index> sn;                    // node -> shifted unknown, -1: none
         std::vector<std::array<Index, 2>> rn;     // resistors with a shifted end
@@ -2010,7 +2014,8 @@ inline SimulationResult run_transient(
             while (up[static_cast<Size>(v)] != v) v = up[static_cast<Size>(v)] = up[static_cast<Size>(up[static_cast<Size>(v)])];
             return v;
         };
-        std::vector<Index> rb, bad;   // resistor branches; ends of a device the fix does not model
+        std::vector<Index> rb, lb, bad;   // resistor, inductor branches; ends of a device not modelled
+        std::vector<char> tied(static_cast<Size>(nn) + 1, 0);   // per root: a capacitor or source ties it
         for (Index bi = 0; bi < graph.num_branches(); ++bi) {
             const auto& br = graph.branch(bi);
             const K k = pool.is_registered(bi) ? pool.kind_of(bi) : K::VoltageSource;
@@ -2024,11 +2029,14 @@ inline SimulationResult run_transient(
                   k == K::PwlCurrentSource)) return false;
             if (k == K::Resistor) {
                 rb.push_back(bi);
+            } else if (k == K::Inductor || k == K::SaturableInductor) {
+                lb.push_back(bi);
             } else if (k == K::Capacitor || k == K::VoltageSource || k == K::PWMVoltageSource ||
                        k == K::SineVoltageSource || k == K::PulseVoltageSource) {
                 up[static_cast<Size>(find(br.from))] = find(br.to);   // a tie
+                tied[static_cast<Size>(find(br.from))] = 1;
             } else {
-                bad.push_back(br.from);   // any other device (an inductor too): its island is not shifted
+                bad.push_back(br.from);   // any other device: its island is not shifted
                 bad.push_back(br.to);
             }
         }
@@ -2037,6 +2045,33 @@ inline SimulationResult run_transient(
             bad.push_back(d.to);
         }
         const Index g0 = find(nn);
+        // an inductor (a coupled winding too) ties a node no tie holds (`lt`) into its other
+        // end's island: both ends shift alike, so its voltage, current and mutual terms are
+        // untouched and its current cancels in the sum. To ground, or between two tied
+        // islands (each loses its own common mode), it is not modelled.
+        std::vector<char> lt(static_cast<Size>(nn) + 1, 0);
+        for (Index v = 0; v < nn; ++v) tied[static_cast<Size>(find(v))] |= tied[static_cast<Size>(v)];
+        for (const Index bi : lb) {
+            const Index a = graph.branch(bi).from, b = graph.branch(bi).to, fa = find(a), fb = find(b);
+            if (fa == g0 || fb == g0 || (fa != fb && tied[static_cast<Size>(fa)] && tied[static_cast<Size>(fb)])) {
+                bad.push_back(a);
+                bad.push_back(b);
+                continue;
+            }
+            if (!tied[static_cast<Size>(fa)]) lt[static_cast<Size>(a)] = 1;
+            if (!tied[static_cast<Size>(fb)]) lt[static_cast<Size>(b)] = 1;
+            up[static_cast<Size>(fa)] = fb;
+            tied[static_cast<Size>(fb)] |= tied[static_cast<Size>(fa)];
+        }
+        // such a node keeps its own KCL under the shift only if its resistors stay in the island
+        for (const Index bi : rb) {
+            const Index a = graph.branch(bi).from, b = graph.branch(bi).to;
+            const bool la = a >= 0 && lt[static_cast<Size>(a)], lbn = b >= 0 && lt[static_cast<Size>(b)];
+            if ((la || lbn) && find(a) != find(b)) {
+                bad.push_back(a);
+                bad.push_back(b);
+            }
+        }
         // weak components: the islands joined by resistors, ground left out
         std::vector<Index> cu(static_cast<Size>(nn) + 1);
         for (Index v = 0; v <= nn; ++v) cu[static_cast<Size>(v)] = v;
@@ -2167,6 +2202,11 @@ inline SimulationResult run_transient(
         }
     }
     pwl::LineHistory* const lines = line_history ? &*line_history : nullptr;
+    // the user's injection, kept for lone_island_kcl (out of line: the default path has none)
+    auto add_user_b = [&](Real at_t) PULSIM_STEP_DRIVER {
+        be_user = b_extra_fn(b_read_t(at_t));
+        b_extra += be_user;
+    };
     // `backward_euler`: a restart stage (no stored derivative), the
     // BE-like solve of size for_dt/2 on the factor of for_dt.
     auto accumulate_b_extra = [&](Real at_t, Real for_dt,
@@ -2178,9 +2218,7 @@ inline SimulationResult run_transient(
         } else {
             history.compute_b_extra(for_dt, b_extra);
         }
-        if (b_extra_fn) {
-            b_extra += b_extra_fn(b_read_t(at_t));
-        }
+        if (b_extra_fn) add_user_b(at_t);
         add_source_rows(b_extra, src_t, at_t, left_by);
         if (has_iwave) {
             // src_t: a pulse current jump snapped to the step end reads
@@ -2809,9 +2847,58 @@ inline SimulationResult run_transient(
                     return false;
                 }
             }
+            // the run's first step from a row 0 that re-decided a diode: the
+            // step starts in the given vector's mode, so a stage 1 that keeps
+            // it ends where the start's consistent mode no longer holds (a
+            // freewheel that stops at 0.25·h: row 0 has D ON, stage 1 D OFF
+            // throughout): an unlocated flip, as a stage-1 one
+            const bool at_row0 = t_from == opts.t_start && row0_redecided;
             // a stage-1 diode flip (iters_1 > 1: the event iteration changed
             // the bits; breach_1 alone is an unsettled iteration)
-            const Real dt_loc = (iters_1 > 1 || breach_1) ? std::max(loc, h_s) : loc;
+            const Real dt_loc = (iters_1 > 1 || breach_1 || at_row0) ? std::max(loc, h_s) : loc;
+            // The nodes of the diodes row 0 re-decided: an inductor (a
+            // saturable core) at one takes row 0's v_L as its rate before the
+            // event below (the slots hold the seed's 0: no trajectory before
+            // t_start). Every other state keeps the slots: row 0 holds the
+            // capacitors, so their current there can be a fast mode's (two
+            // capacitors across a 1 mΩ ON switch: 8000 A, which hid a 24 µJ dump).
+            // A v_L above what the sources and the held capacitors can impose
+            // (Σ|v| of each, 2x + 1 V) is a node held only by g_off (1e9 V: an
+            // inductor whose other path is an OFF switch, a real cut) and keeps
+            // the slot too.
+            std::vector<char> r0_nodes;
+            Real r0_vcap = Real{0};
+            if (at_row0) {
+                r0_nodes.assign(static_cast<Size>(graph.num_nodes()), char{0});
+                Size sw = 0;
+                for (Index b = 0; b < graph.num_branches(); ++b) {
+                    const auto& br = graph.branch(b);
+                    if (pool.is_registered(b)) {
+                        using SKr = pwl::DevicePool::StoredKind;
+                        switch (pool.kind_of(b)) {
+                        case SKr::VoltageSource: case SKr::PWMVoltageSource: case SKr::SineVoltageSource:
+                        case SKr::PulseVoltageSource: case SKr::Capacitor:
+                            r0_vcap += std::abs(stamping::read_node_voltage(row0, br.from) -
+                                                stamping::read_node_voltage(row0, br.to));
+                            break;
+                        default: break;
+                        }
+                    }
+                    if (br.kind != topology::BranchKind::Switch) continue;
+                    const Size k = sw++;
+                    if (!pool.is_registered(b) || pool.kind_of(b) != pwl::DevicePool::StoredKind::Diode ||
+                        row0_mask.get(k) == given_mask.get(k)) {
+                        continue;
+                    }
+                    for (const Index n : {br.from, br.to}) {
+                        if (stamping::node_is_active(n)) r0_nodes[static_cast<Size>(n)] = 1;
+                    }
+                }
+            }
+            auto r0_rate = [&](Index f, Index t) {
+                const auto at = [&](Index n) { return stamping::node_is_active(n) && r0_nodes[static_cast<Size>(n)]; };
+                return at_row0 && (at(f) || at(t));
+            };
             ip_x1 = x;
             ip_b = b_extra;
             step::snapshot_into(history, hs, ip_hist, ip_hs);
@@ -2935,11 +3022,17 @@ inline SimulationResult run_transient(
             const Size nn = ncs.size();
             ip_d.resize(2 * ne);
             ip_nc.assign(3 * ncs.size(), Real{0});
-            // ẋ(0−) per state, from the history slots at x0 (restored above)
+            // ẋ(0−) per state, from the history slots at x0 (restored above;
+            // row 0's v_L at a re-decided diode, r0_rate)
+            auto v_l0 = [&](Index f, Index t, Real slot) {
+                if (!r0_rate(f, t)) return slot;
+                const Real v = stamping::read_node_voltage(row0, f) - stamping::read_node_voltage(row0, t);
+                return std::abs(v) <= Real{2} * r0_vcap + Real{1} ? v : slot;
+            };
             ip_r.resize(ne);
             for (Size k = 0; k < ne; ++k) {
                 const auto& e = ents[k];
-                ip_r[k] = (is_cap(e) ? e.i_prev : e.v_prev) / e.C_or_L;
+                ip_r[k] = (is_cap(e) ? e.i_prev : v_l0(e.from, e.to, e.v_prev)) / e.C_or_L;
             }
             for (const auto& tc : history.transformer_couplings()) {
                 const Real m =
@@ -2947,7 +3040,11 @@ inline SimulationResult run_transient(
                 const auto& ep = ents[tc.p_entry_idx];
                 const auto& es = ents[tc.s_entry_idx];
                 const Real det = ep.C_or_L * es.C_or_L - m * m;
-                if (!(det > Real{0})) continue;   // k = 1: keep v/L
+                if (!(det > Real{0})) {   // k = 1: keep v/L (the slots': row 0 holds no induced voltage)
+                    ip_r[tc.p_entry_idx] = ep.v_prev / ep.C_or_L;
+                    ip_r[tc.s_entry_idx] = es.v_prev / es.C_or_L;
+                    continue;
+                }
                 ip_r[tc.p_entry_idx] = (es.C_or_L * ep.v_prev - m * es.v_prev) / det;
                 ip_r[tc.s_entry_idx] = (ep.C_or_L * es.v_prev - m * ep.v_prev) / det;
             }
@@ -3050,7 +3147,7 @@ inline SimulationResult run_transient(
                 // a saturable core: in flux, the allowance δt_loc·|v_L(0−)|
                 for (Size k = 0; k < nsat; ++k) {
                     const auto& e = sats[k];
-                    const Real tol = snoise(e, ip_x1) + allow(e.V_L_old, ne + nn + k);
+                    const Real tol = snoise(e, ip_x1) + allow(v_l0(e.from, e.to, e.V_L_old), ne + nn + k);
                     const bool jk = law_jumps(e.lambda_old, slam(e, ip_x1),
                                               [&](const Vector& y) { return slam(e, y); }, tol);
                     ip_sl[3 * k + 2] = jk ? Real{1} : Real{0};
@@ -4655,6 +4752,24 @@ inline SimulationResult run_transient(
                     kcl_g[static_cast<Size>(t)] += ents[k].g_off;
                 }
             }
+            // a current injected into an island's node rows (b_extra_fn; a loss port's heat)
+            // leaves it through its OFF diodes: their KCL's right-hand side (a node row's
+            // +b draws its current out of the node: b_extra_fn's 10 mA at p reads as a
+            // 10 mA current source from p to ground)
+            if (b_extra_fn || lt) [[unlikely]] {
+                kcl_b.setZero(static_cast<Index>(state_size));
+                // shortcut: be_user is the LAST b_extra_fn call's value; at the split's kept
+                // pre-event row (x = x_first, solved at the step end) a locator trial may have
+                // read it up to a snap-piece earlier, so a time-varying current into the island
+                // shifts that row by its change over the gap / Σ g_off (≈ 1 mV for 0.1 µA at
+                // 50 Hz over a whole step). Upgrade: keep the value with x_first if it matters.
+                if (be_user.size() == kcl_b.size()) kcl_b = be_user;   // (none before the first call)
+                if (lt) lt->inject(kcl_b);
+                for (Index n = 0; n < nn; ++n) {
+                    const Index r = root(n);
+                    if (r != g0) kcl_i[static_cast<Size>(r)] += kcl_b[n];
+                }
+            }
             for (Index n = 0; n < nn; ++n) {
                 const Size r = static_cast<Size>(root(n));
                 if (kcl_g[r] > Real{0} && static_cast<Index>(r) != g0) x[n] -= kcl_i[r] / kcl_g[r];
@@ -4681,11 +4796,11 @@ inline SimulationResult run_transient(
                 island.resize(static_cast<Size>(nn) + 1);
                 for (Index n = 0; n <= nn; ++n) island[n] = n;
                 if (float_islands < 0) {
-                    // once per run: the floating islands with every diode OFF (the lone
-                    // turn-on below acts only when there is exactly one, and no current is
-                    // injected into a node row, which its KCL step does not see)
+                    // once per run: the floating islands with every diode OFF (a current
+                    // injected into a node row, b_extra_fn or a loss port, is in their KCL
+                    // step's sum: lone_island_kcl)
                     float_islands = 0;
-                    if (!b_extra_fn && pool.device_losses().empty()) {
+                    {
                         off_branch.assign(static_cast<Size>(graph.num_branches()), 0);
                         for (const auto& e : ents) off_branch[e.branch_id] = 1;
                         for (Index bi = 0; bi < graph.num_branches(); ++bi) {
@@ -7587,6 +7702,14 @@ inline SimulationResult run_transient(
                 // of use.
                 const Size halving_cap =
                     step::HalvingLadder::cap(opts.max_dt_halvings);
+                // A Newton failure that survives the whole ladder walks it
+                // once more with the failed solves retried in Newton's
+                // direct form (nonlinear_solve.hpp): only a step that would
+                // abort the run takes the second pass, so a run that
+                // completed before is bit-identical.
+                for (int pass = 0; pass < 2 && !step_retried; ++pass) {
+                if (pass == 1 && why.find("solve_with_newton") == std::string::npos) break;
+                newton_roundoff_run.direct_form = pass == 1;
                 for (Size h = 1; h <= halving_cap; ++h) {
                     // Back to the state at t_prev. Note what is NOT
                     // restored: `sat_history`, which this step has
@@ -7694,15 +7817,17 @@ inline SimulationResult run_transient(
                         break;
                     }
                 }
+                }
+                newton_roundoff_run.direct_form = false;
                 if (!step_retried) {
                     // A Newton failure that survived every halving on
                     // this engine is, in the one case characterised
-                    // (CHANGELOG 2.0.0, test_newton_stall_and_mask_
-                    // chatter.py), PWL diode-mask chatter inside the
-                    // Newton loop, and it gets WORSE with a smaller
-                    // dt: the PSFB reproducer aborts at 10, 5 and
-                    // 2 ns and runs at 50 ns. Say so, rather than let
-                    // the user reach for a smaller dt.
+                    // (test_newton_stall_and_mask_chatter.py), a nearly
+                    // floating subnet whose potential the step cannot
+                    // resolve, and it gets WORSE with a smaller dt: the
+                    // PSFB reproducer aborts at 2 ns and runs at 5 ns
+                    // and above. Say so, rather than let the user reach
+                    // for a smaller dt.
                     const bool newton_failed =
                         why.find("solve_with_newton")
                         != std::string::npos;
@@ -7719,18 +7844,22 @@ inline SimulationResult run_transient(
                         step::HalvingLadder::sub_dt(opts.dt, halving_cap),
                         step::HalvingLadder::n_sub(halving_cap), why,
                         newton_failed
-                            ? "\nIf PWL diodes (add_diode) share the "
-                              "circuit with a Newton device (saturable "
-                              "or hysteretic magnetics, a smooth "
-                              "junction), this is likely the known "
-                              "diode-mask chatter inside Newton "
-                              "(CHANGELOG 2.0.0; KNOWN_LIMITATIONS.md), "
-                              "and a smaller dt makes it worse, not "
-                              "better. Measured workarounds: a coarser "
-                              "dt (the PSFB reproducer aborts at 10 ns "
-                              "and runs at 50 ns), or smooth Shockley "
-                              "junctions (add_shockley_diode) for "
-                              "those diodes."
+                            ? "\nIf the node named above sits in a "
+                              "nearly floating subnet (a transformer "
+                              "secondary held to ground only by the "
+                              "preflight's 1 GOhm tie and by OFF diodes) "
+                              "and the circuit has a Newton device "
+                              "(saturable or hysteretic magnetics, a "
+                              "smooth junction), its potential is below "
+                              "what this step resolves "
+                              "(KNOWN_LIMITATIONS.md), and a smaller dt "
+                              "makes it worse, not better. Measured "
+                              "workarounds: a coarser dt (the PSFB "
+                              "reproducer aborts at 2 ns and runs at "
+                              "5 ns), or a resistor from the floating "
+                              "output (its negative rail) to ground: as "
+                              "the subnet's only path to ground it "
+                              "carries no current in exact arithmetic."
                             : "");
                     // a singular matrix stays typed through the retries
                     if (why_singular) throw SingularError(failure);

@@ -204,3 +204,82 @@ def test_trbdf2_newton_devices_and_ideal_elements_read_the_edge_step_under_its_o
     # a series device carries the switch's current: the same reading
     if name == "X":
         assert tr["X"]["i_rms"] == pytest.approx(tr["Q1"]["i_rms"], rel=1e-6)
+
+
+def _pulsed_buck():
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 48.0)
+    b.add_switch("Q1", "vin", "sw", g_on=1e3, g_off=1e-9)
+    b.add_diode("D1", "gnd", "sw", g_on=1e3, g_off=1e-9)
+    b.add_inductor("L1", "sw", "out", 100e-6)
+    b.add_capacitor("C1", "out", "gnd", 47e-6)
+    b.add_resistor("RL", "out", "gnd", 4.0)
+    return b
+
+
+@pytest.fixture(scope="module")
+def pulsed_exact_rms():
+    b = _pulsed_buck()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ref = p.simulate(b, t_end=2e-3, dt=1e-8, switch_fn=_buck_pwm, engine="dsed")
+        return {e["name"]: e for e in p.device_loss_summary(b, ref, t_from=1e-3)}["Q1"]["i_rms"]
+
+
+@pytest.mark.parametrize("rule", [True, False])
+@pytest.mark.parametrize("dt", [1e-7, 5e-8])
+def test_time_rms_of_a_result_reads_the_pulse_with_and_without_the_restart_rule(
+        dt, rule, pulsed_exact_rms):
+    """``p.time_rms(res, "i(Q1)")`` is ``res.rms``: with the restart rule it
+    starts each step where the method did (seen +2.7e-8 / +6.7e-9 against
+    the exact engine); without it the step that flips the mask is the
+    trapezoidal rule's midpoint jump, as ``device_loss_summary`` reads it
+    (seen -9.4e-6 / -4.4e-6, first order like the summary's, which it
+    equals). Before, without the rule, ``res.rms`` read the line through the
+    flip step: -6.79e-3 / -3.39e-3 (``I^2 h / 3`` per pulse). Bounds: 1e-6
+    with the rule (37x the larger seen), 2e-5 without (2x the larger seen,
+    340x below the line's)."""
+    b = _pulsed_buck()
+    kw = dict(discontinuity_restart=True, enable_substep_state_correction=True) if rule \
+        else dict(discontinuity_restart=False, enable_substep_state_correction=False)
+    r = p.simulate(b, t_end=2e-3, dt=dt, switch_fn=_buck_pwm, engine="pwl", **kw)
+    got = p.time_rms(r, "i(Q1)", t_from=1e-3)
+    assert got == r.rms("i(Q1)", 1e-3)
+    assert abs(got / pulsed_exact_rms - 1.0) < (1e-6 if rule else 2e-5)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        summ = {e["name"]: e for e in p.device_loss_summary(b, r, t_from=1e-3)}["Q1"]["i_rms"]
+    assert got == pytest.approx(summ, rel=1e-6)
+
+
+@pytest.mark.parametrize("rule", [True, False])
+def test_time_average_of_a_result_closes_the_bridge_charge(rule):
+    """The floating-DC bridge (325 V / 50 Hz, 1 mOhm, C || R; the one of
+    ``test_diode_state_reconstruction.py``) at dt = 1e-6: the charge through
+    D1 + D2 read as ``p.time_average(res, "i(D)") * T`` against the DC
+    side's ``integral(v_dc / R) + C * dv_dc``. With the restart rule a
+    turn-on falls inside a step and the method integrates that sub-step and
+    the next two from SDIRK quadrature starts (``res.quadrature_starts``),
+    not from the right limit: a trapezoid over ``with_event_limits`` (the
+    trajectory) reads +3.25e-4 (+9.5e-6 C per turn-on), over ``res.times``
+    +6.14e-3. Seen through the result: -6.5e-10 with the rule, -3.9e-12
+    without. Bound 1e-6: 1500x the larger seen, 300x below the view's."""
+    from . import test_diode_state_reconstruction as T
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("Vac", "s", "gnd", v_dc=0.0, v_amplitude=325.0,
+                              frequency=50.0, phase=0.0)
+    b.add_resistor("Rs", "s", "a", 1e-3)
+    p.topology.add_bridge_rectifier(b, "BR", ac_a="a", ac_b="gnd",
+                                    dc_pos="p", dc_neg="n", V_th=0.7)
+    b.add_capacitor("C", "p", "n", T.C_DC)
+    b.add_resistor("RL", "p", "n", T.R_LOAD)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, T.T_END, engine="pwl", dt=1e-6, discontinuity_restart=rule,
+                       enable_substep_state_correction=rule)
+    t = np.asarray(r.times)
+    v = np.asarray(r.v("p")) - np.asarray(r.v("n"))
+    q_dc = np.trapezoid(v / T.R_LOAD, t) + T.C_DC * (v[-1] - v[0])
+    span = t[-1] - t[0]
+    q = sum(p.time_average(r, f"i({d})") for d in ("BR__D1", "BR__D2")) * span
+    assert abs(q / q_dc - 1.0) < 1e-6

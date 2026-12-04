@@ -176,3 +176,9 @@ def test_with_ties_reproduces_the_run_circuit():
     ok = _rc_buck()[0].build()
     same, rep, none = ok.with_preflight(p.PreflightOptions(auto_regularize=True))
     assert rep.empty() and none == [] and same.value_hash() == ok.value_hash()
+
+
+def test_importing_the_probe_leaves_pulsim_unpatched():
+    # Its cache-capture wrapper once stayed installed from import on and kept every exact-engine
+    # cache of the session alive (a memory test then failed whenever the list's growth landed in it).
+    assert isinstance(p.PwlStateSpaceCache, type)

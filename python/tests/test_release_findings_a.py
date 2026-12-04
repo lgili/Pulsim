@@ -540,14 +540,86 @@ def test_a_diode_turning_an_inductor_off_at_zero_current_is_not_an_impulse(i0, s
     assert list(r.reinit_records) == []
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "release group A, open: the stop lies inside stage 1 of the FIRST step (t_c = 0.25 dt); "
-    "the allowance's rate before the event is the history slot, which is 0 at a start from "
-    "initial conditions (no trajectory before t = 0), so the stop reads as a jump of "
-    "1/2 L i0^2 = 3.1 uJ. The pre-flip stage-1 solve is not that rate at a time event (it "
-    "holds the event's own cut: F-3-3). Needs the start's rate in its initial mode."))
-def test_a_stop_within_gamma_h_of_a_start_from_initial_conditions_is_not_an_impulse():
-    assert list(_freewheel_into(2.5, False).reinit_records) == []
+@pytest.mark.parametrize("split", [False, True])
+def test_a_stop_within_gamma_h_of_a_start_from_initial_conditions_is_not_an_impulse(split):
+    """The stop lies inside stage 1 of the FIRST step (t_c = 0.25 dt). The allowance's rate
+    before the event was the history slot, 0 at a start from initial conditions (no trajectory
+    before t = 0), so the stop read as a jump of 1/2 L i0^2 = 3.1 uJ (a `cut_set` record, split
+    on or off). The first step now takes row 0's rate (the start solved, D ON: v_L = -V).
+    Bounds as in the test above: a miss drops the 2.5 A at t = 0 (a `cut_set` record)."""
+    i0, L, V, R = 2.5, 1e-6, 100.0, 1e-3
+    r = _freewheel_into(i0, split)
+    assert list(r.reinit_records) == []
+    t, i = np.asarray(r.times), np.asarray(r.i("L"))
+    ic = np.maximum((i0 + V / R) * np.exp(-R * t / L) - V / R, 0.0)
+    t_c = -L / R * np.log((V / R) / (i0 + V / R))
+    far = np.abs(t - t_c) > 1e-7   # the step that holds the crossing is first order
+    assert np.max(np.abs(i - ic)[far]) < 1e-6 * i0, np.max(np.abs(i - ic)[far])
+
+
+def _dump_beside(extra, split, ron=1e-3):
+    """A real jump at the start: C1 1 uF at 10 V into C2 3 uF at 2 V through a switch ON from
+    t = 0 (R_on = ron), 24 uJ (exact engine: 2.4e-5 J at row 0), next to `extra`: "freewheel"
+    (the case above, whose diode row 0 re-decides) or "clamp" (a diode from C2 to a 3 V
+    source that stage 1 turns on; no row-0 re-decision)."""
+    b = p.CircuitBuilder()
+    b.add_capacitor("C1", "x", "gnd", 1e-6, 10.0)
+    b.add_capacitor("C2", "y", "gnd", 3e-6, 2.0)
+    b.add_switch("S", "x", "y", 1.0 / ron, 1e-9)
+    if extra == "freewheel":
+        b.add_voltage_source("V", "vo", "gnd", 100.0)
+        b.add_diode("D", "gnd", "a", 1e3, 1e-9)
+        b.add_inductor("L", "a", "vo", 1e-6, i0=2.5)
+    else:
+        b.add_voltage_source("Vc", "c", "gnd", 3.0)
+        b.add_diode("D", "y", "c", 1e3, 1e-9)
+    n, k = b.graph.num_switches, b.switch_index_of("S")
+
+    def fn(t):
+        m = p.SwitchStateMask(n)
+        m.set(k, True)
+        return m
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return p.simulate(b, t_end=2e-5, dt=1e-7, switch_fn=fn,
+                          enable_substep_state_correction=split, **RESTART)
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_the_first_steps_rate_does_not_hide_a_real_start_jump(split):
+    """Reviewer (2026-12-03): taking row 0's CAPACITOR current as the rate before the event
+    hid this dump (row 0 holds 10 V / 2 V across 1 mOhm: 8000 A, an allowance of 234 V over
+    gamma*h), and with the clamp left C2 at 2.67 V for good (3 V on the exact engine). Only an
+    inductor at a diode row 0 re-decided takes row 0's rate. A miss: no record (or 0.23 uJ)."""
+    fw = _dump_beside("freewheel", split)
+    dw = sum(r.dW for r in fw.reinit_records)
+    if split:   # the dump alone, as the exact engine's 2.4e-5 J
+        assert dw == pytest.approx(2.4e-5, rel=1e-6)
+    else:       # the unsplit record also carries the freewheel's motion (2.7125e-5 J, as before)
+        assert dw >= 2.4e-5 * (1 - 1e-6)
+    cl = _dump_beside("clamp", split, ron=1e-2)
+    assert len(cl.reinit_records) >= 1
+    assert abs(float(np.asarray(cl.v("y"))[-1]) - 3.0) <= 1e-6 * 3.0 + 1e-3   # D's 1 mOhm drop: i*R_on
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_an_inductor_cut_at_the_redecided_diode_node_is_still_recorded(split):
+    """Reviewer (2026-12-03): L2 (1 uH, 1 A) from the freewheel's diode node to a node whose only
+    other path is an OFF switch is a real cut (1/2 L2 1^2 = 0.5 uJ; the exact engine records
+    5e-7 J at the start). Row 0 reads L2's voltage through g_off (~1e9 V); taken as its rate it
+    hid the cut (no record). Above what the sources and capacitors impose, the slot stays."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "vo", "gnd", 100.0)
+    b.add_diode("D", "gnd", "a", 1e3, 1e-9)
+    b.add_inductor("L1", "a", "vo", 1e-6, i0=2.5)
+    b.add_inductor("L2", "a", "bb", 1e-6, i0=1.0)
+    b.add_switch("S", "bb", "gnd", 1e3, 1e-9)
+    n = b.graph.num_switches
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=1e-6, dt=1e-7, switch_fn=lambda t: p.SwitchStateMask(n),
+                       enable_substep_state_correction=split, auto_regularize=False, **RESTART)
+    assert sum(x.dW for x in r.reinit_records) >= 5e-7 * (1 - 1e-6)
 
 
 def _buck_freewheel(saturable, split, edge_at=None):

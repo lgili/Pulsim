@@ -220,6 +220,13 @@ a source that follows a controller (`feature='closed_loop'`).
    of `I − M`. Both now refuse that LC as not isolated. An orbit with a
    genuine `| |μ| − 1 |` below the band is refused, never returned. →
    Reverse: `_FD_REL`, `TransientMap.marginal`.
+   Amended 2026-12-03: an explicit `rtol` made the band `100 rtol / h`
+   = 10 at 1e-5 and every orbit read singular, while the multipliers were
+   3e-6 from the exact ones (DCM / CCM bucks, step ceiling T/100). A band
+   above the default route's 1e-4 is now measured once from the run
+   (`100 |M(10h) - M(h)|` in the states' frame), floored at 1e-4 and
+   capped at the old bound; the undamped LC stays refused at rtol 1e-5 to
+   1e-8. → Reverse: `_measured_band`.
 
 ## The stop rule and the stuck diode (2026-11-19)
 

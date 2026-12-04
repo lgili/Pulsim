@@ -25,8 +25,9 @@ port's tracker take it as their start). The integration still starts from the ve
 at `t_start` and `step_observer`'s calls up to the first step read that vector. Static Newton laws
 (Shockley / Newton diode, level-1 MOSFET, level-1 IGBT without tail) are solved by a Newton
 iteration; a free diode the solved row contradicts is re-decided for row 0 alone (row 0's
-recorded bits follow it; the first step still decides from the given vector). Row 0 keeps the
-given vector when the circuit has a stateful device (nonlinear capacitor, saturable inductor,
+recorded bits follow it; the first step still decides from the given vector). A saturable or
+hysteretic inductor holds its current like a linear one. Row 0 keeps the
+given vector when the circuit has a stateful device (nonlinear capacitor,
 Lauritzen diode, IGBT tail), a machine, a line, a flux node or a `b_extra_fn`, when that Newton
 solve does not converge (`res.start_row_newton_failed` is then `True`), when the declarations
 contradict the circuit, when no diode mode holds, or above 512 unknowns plus capacitors

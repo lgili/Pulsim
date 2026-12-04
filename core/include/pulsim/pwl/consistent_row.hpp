@@ -11,7 +11,9 @@
 // at t_start instead: the differential part held, the algebraic part solved,
 // as the exact engine's row 0 (`recover_full` under the start mode):
 //   * each capacitor holds v_from − v_to (a voltage source, its current a
-//     new unknown), each inductor its current (the branch row i = i0);
+//     new unknown), each inductor its current (the branch row i = i0); a
+//     saturable / hysteretic inductor too (dc_assemble's short: its state
+//     held, its voltage is the circuit's, so its law is not evaluated);
 //   * sources at t_start, every switch / diode under `mask` (the mode the
 //     row records), resistors and controlled sources as at DC;
 //   * the static Newton laws (Shockley / PWL-Newton diode, level-1 MOSFET,
@@ -31,9 +33,8 @@
 //
 // It returns the start vector unchanged when:
 //   * a device is not one this solve stamps (a stateful Newton device: a
-//     nonlinear capacitor, a saturable inductor, a Lauritzen diode, an
-//     IGBT tail; a machine, a line, a flux node, an external law, a
-//     `b_extra_fn`);
+//     nonlinear capacitor, a Lauritzen diode, an IGBT tail; a machine, a
+//     line, a flux node, an external law, a `b_extra_fn`);
 //   * the Newton solve does not converge in kMaxNewton iterations over
 //     every mode tried (`nl_failed` is set);
 //   * the declarations contradict the equations and no charge resolves it
@@ -105,7 +106,8 @@ namespace pulsim::pwl {
             newton = true;
             break;
         case SK::Resistor: case SK::VoltageSource: case SK::Switch:
-        case SK::Inductor: case SK::Diode: case SK::CurrentSource:
+        case SK::Inductor: case SK::SaturableInductor:   // its current held: no law needed
+        case SK::Diode: case SK::CurrentSource:
         case SK::PWMVoltageSource: case SK::SineVoltageSource:
         case SK::PulseVoltageSource: case SK::VCVS: case SK::IdealTransformer:
         case SK::VCCS: case SK::CCCS: case SK::CCVS: case SK::SineCurrentSource:
@@ -136,7 +138,8 @@ namespace pulsim::pwl {
         // dc_assemble's b is the residual's (J·x + b = 0), waveform current sources included
         rhs.head(n) = -b0;
         for (Index b = 0; b < graph.num_branches(); ++b) {
-            if (pool.is_registered(b) && pool.kind_of(b) == SK::Inductor) {
+            if (pool.is_registered(b) &&
+                (pool.kind_of(b) == SK::Inductor || pool.kind_of(b) == SK::SaturableInductor)) {
                 const Index bv = pool.branch_var_id_for_inductor(b, graph);
                 J.row(bv).setZero();   // the DC short's row becomes i = i0
                 J(bv, bv) = Real{1};

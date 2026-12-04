@@ -1821,6 +1821,26 @@ F17. **Gauge islands: the no-crossing certificate of a gauge mode is per boundin
   recorded current off by about g_hold·α, 2 µA on the test island; not measured); a branch
   not registered in the device pool (raw C++ graphs) counts as a tie; no C++ zero-allocation
   test reaches this path; the stale-resistor return has no test.
+- **Inductors that bring an untied node in (2026-12-03, fix/core-floating-inductor-island-split-sample).**
+  The exclusion above kept the 1 mH island's 2 µs sample 0.104 V off with the split (4.7e-6 V
+  without: the release default made that one sample worse; 3.15 V at a 10 ps piece, 13.4 V
+  with a coupled 1 µH winding on the island). Measured on 400501a1: the whole error is common
+  mode (v(p) − v(n) and the inductor current equal the split-off run's to 1e-8). Now an
+  inductor (a coupled winding too) whose end is a node no capacitor or source ties (q) joins
+  that node to the island: both ends shift alike, so its voltage, current and mutual terms are
+  untouched, the history pair stays matched, and its current cancels in the summed KCL; q
+  keeps its own KCL only if its resistors stay in the island, else the island is not shifted.
+  The first version (887a5499) made every inductor a tie; its review measured that wrong in
+  two places: an inductor between two capacitor islands (each loses its own common mode, one
+  shift cannot remove both: r, s 0.146 V -> 1.01 V) and an island tied by a resistor to a node
+  an inductor holds to ground (the shift solved against that node's lost voltage). Both, and an
+  inductor to ground, keep the exclusion (bit-identical to the probe-disabled run). An
+  inductor with both ends already in one tied group (1 mH across the 2 mF) shifts too (second
+  review: 2.0 V -> 6.6e-12 V). A saturable inductor passes the same rule, but the second
+  review saw its island's run bit-identical to 400501a1 (not corrected; cause not traced; dsed
+  refuses it, so no oracle). Tests:
+  `test_an_inductor_inside_a_floating_island_shifts_with_it`,
+  `test_an_island_an_inductor_cannot_shift_with_is_not_shifted`.
 
 ## A lone turn-on on a floating island (2026-12-02, fix/core-island-lone-flipper)
 

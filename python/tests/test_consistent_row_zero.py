@@ -525,3 +525,37 @@ def test_a_newton_circuit_with_a_source_onto_an_uncharged_capacitor(kind, engine
     # the oracle's source current is its 1e-12 s charging impulse: nodes only
     for nd in ("vin", "d", "o"):
         assert abs(float(r.v(nd)[0]) - float(oracle.v(nd)[1])) <= 1e-6 * 12.0, nd
+
+
+# A saturable / hysteretic inductor holds its current at the start like a
+# linear one (its voltage is the circuit's, so its law is not evaluated). Oracle:
+# the same circuit with a linear inductor, whose row 0 is the exact engine's
+# (`test_row_zero_is_the_exact_engines`). Before 2026-12-03 row 0 kept the given
+# vector with either core: v(a) = 0 V where 2 V is right (a miss of the scale).
+
+def _rc_into(kind):
+    b = p.CircuitBuilder()
+    b.add_capacitor("C", "b", "gnd", 1e-6, c0=2.0)
+    b.add_resistor("R", "b", "a", 1e3)
+    if kind == "linear":
+        b.add_inductor("L", "a", "gnd", 1e-3)
+    elif kind == "saturable":
+        b.add_saturable_inductor("L", "a", "gnd", 1e-3, 1.0, 1e-4)
+    else:
+        p.add_hysteretic_inductor(b, name="L", from_node="a", to_node="gnd",
+                                  params=p.reference_material("ferrite_n87"),
+                                  N_turns=100, l_m=0.05, A_core=1e-4)
+    return b
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("kind", ("saturable", "hysteretic"))
+def test_row_zero_with_a_saturable_core_is_solved(kind, engine):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        lin = p.simulate(_rc_into("linear"), t_end=1e-6, dt=1e-7, engine="dsed")
+        r = p.simulate(_rc_into(kind), t_end=1e-6, dt=1e-7, engine=engine)
+    for nd in ("a", "b"):
+        assert abs(float(r.v(nd)[0]) - float(lin.v(nd)[0])) <= 1e-6 * 2.0, nd
+    assert abs(float(r.v("a")[0]) - 2.0) <= 1e-6 * 2.0
+    assert abs(float(r.i("L")[0])) <= 1e-9
