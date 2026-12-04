@@ -84,8 +84,7 @@ def _sine_driven(pade):
 
 
 def test_a_source_driven_dip_is_located_in_a_pade_mode():
-    # 50 us: the tier-1 twin is refused on longer runs (an OFF diode read forward-
-    # biased by 2e-13 V, 88 us into a 400 us run), a separate defect
+    # 50 us: the tier-1 twin's longer runs are test_exact_located_overshoot.py
     runs = {pade: _quiet(lambda pade=pade: p.simulate(_sine_driven(pade), 50e-6, engine="exact"))
             for pade in (False, True)}
     assert {m["tier"] for m in runs[True].exact["masks"]} == {2}
