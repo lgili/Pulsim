@@ -78,8 +78,13 @@ struct IslandCommonMode {
                   k == K::PwlCurrentSource)) {
                 if (notes == nullptr) return false;
                 if (odd < 0) odd = bi;
-                up[static_cast<Size>(find(br.from))] = find(br.to);   // it may hold the island: a tie, not noted
-                bad.push_back({br.from, 8, bi});
+                if (k == K::VCCS || k == K::CCCS) {   // a current into its output's island: noted
+                    bad.push_back({br.from, 64, bi});
+                    bad.push_back({br.to, 64, bi});
+                } else {   // it may hold the island (a controlled voltage, a winding): a tie, not noted
+                    up[static_cast<Size>(find(br.from))] = find(br.to);
+                    bad.push_back({br.from, 8, bi});
+                }
                 continue;
             }
             if (k == K::Resistor) {
@@ -219,7 +224,7 @@ struct IslandCommonMode {
                 why += e.why == 4  ? "inductor " + bname(e.branch) + " joins it to ground"
                      : e.why == 16 ? "inductor " + bname(e.branch) + " joins it to another floating capacitor island"
                      : e.why == 32 ? "resistor " + bname(e.branch) + " leaves it from a node held only through an inductor"
-                                   : bname(e.branch) + " (a current source or a device the correction does not model) is on it";
+                                   : bname(e.branch) + " (a current source, a controlled current source or a device the correction does not model) is on it";
             }
             if (odd >= 0) {
                 why += why.empty() ? "" : "; ";
@@ -233,8 +238,8 @@ struct IslandCommonMode {
                 "through resistors, and its common-mode voltage is not corrected (" + why + "): each solve "
                 "sets it only to the round-off of C/(h*g_hold), so their voltages to ground can be off by "
                 "volts on short steps, and so can what a resistor or an inductor that leaves the island "
-                "reads. The voltages across its capacitors and sources and their currents are not "
-                "affected. Read those, or tie the island to ground with a capacitor or a lower resistor.");
+                "reads. The voltages across its capacitors and sources are not affected: read those, or "
+                "tie the island to ground with a capacitor or a lower resistor.");
         }
     }
 

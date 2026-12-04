@@ -2378,7 +2378,7 @@ inline SimulationResult run_transient_trbdf2(
         }
         // probes R2 (slice 3c): the edge's two sides after the settle.
         if (hooks != nullptr && hooks->has_event() && !(m_probe == x_mask)) {
-            hooks->event(t, x, x_mask, x_trial, m_probe);
+            hooks->event(t, x, x_mask, cm_on ? cm_row(x_trial) : x_trial, m_probe);   // a row
         }
         // also under the same mask (a source corner): the readings jump
         if (lt) lt->event(t, x, x_mask, x_trial, m_probe);
@@ -5206,7 +5206,7 @@ inline SimulationResult run_transient_trbdf2(
                         // probes R2: the landing (under the step's mask)
                         // and the cascade's settled probe.
                         if (hooks != nullptr && hooks->has_event()) {
-                            hooks->event(t, x, mask_step, x_trial, gates_decided);
+                            hooks->event(t, x, mask_step, cm_on ? cm_row(x_trial) : x_trial, gates_decided);
                         }
                         if (lt) lt->event(t, x, mask_step, x_trial, gates_decided);
                     }

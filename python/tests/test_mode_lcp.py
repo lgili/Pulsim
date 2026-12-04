@@ -979,11 +979,13 @@ def test_trbdf2_shifts_the_right_limit_rows_of_a_floating_island():
     km, kn = b.node_id_of("m"), b.node_id_of("n")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        r = p.simulate(b, t_end=40e-6, engine="trbdf2", switch_fn=fn)
+        r = p.simulate(b, t_end=40e-6, engine="trbdf2", switch_fn=fn,
+                       recorders=[p.Recorder("rv", ["v(m)", "v(n)"], keep="every", event_rows=True)])
     S = np.asarray(r.states)
     R = np.asarray(r.right_limit_states, dtype=float).reshape(-1, S.shape[1])
-    assert len(R) > 0
-    for X in (S[1:], R):   # row 0: the initial condition as given, not a solve
+    ev = r.events   # second review: the event rows' right side (hooks) read 1.5e-4 A
+    assert len(R) > 0 and len(ev.t) > 0
+    for X in (S[1:], R, np.asarray(ev.left_states), np.asarray(ev.right_states)):   # row 0: the IC as given
         kcl = np.abs(X[:, km] / 2.2e5 + X[:, kn] / 4.7e6)
         assert kcl.max() <= 1e-9, kcl.max()
 
@@ -999,6 +1001,8 @@ def _refused_island(case):
         b.add_resistor("Rg", "q", "gnd", 1e6)
     elif case == "isrc":
         b.add_current_source("I0", "p", "n", 0.0)
+    elif case == "vccs":   # on the island (0 S): a controlled current into it
+        b.add_vccs("G1", "w", "gnd", "p", "n", 0.0)
     elif case == "vcvs":   # elsewhere in the run: it reads a node besides its own terminals
         b.add_vcvs("E1", "w", "gnd", "e", "gnd", 1.0)
         b.add_resistor("Re", "e", "gnd", 1e3)
@@ -1010,7 +1014,7 @@ def _refused_island(case):
 
 _REASON = {"two": "joins it to another floating capacitor island", "beside": "'Lm' joins it to ground",
            "q": "'Rg' leaves it from a node held only through an inductor",
-           "isrc": "'I0' (a current source", "vcvs": "'E1' in the run reads a node besides",
+           "isrc": "'I0' (a current source", "vccs": "'G1' (a current source", "vcvs": "'E1' in the run reads a node besides",
            "b_extra_fn": "the run has a b_extra_fn"}
 
 
