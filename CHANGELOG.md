@@ -18,7 +18,9 @@ trapezoidal steps after that rang down from the overshoot. That step now runs th
 re-take on the same diode's signals (also after a kept re-take of the piece, whose backward-Euler
 stage leaves a lag of the mode; not after a refused one, whose one-mode fit already failed), when
 it starts with no event, no stage-1 flip and in the located bits (after a located turn-on's piece
-too: the test is the piece's, for any located V_f = 0 flip). Re-takes there count in
+too: the test is the piece's, for any located V_f = 0 flip). It keeps the backward-Euler stage
+itself, not the piece's mix of the stages: over a whole step the mix is no solve (a bridge
+rectifier's KCL at a capacitor node read 8.6e-5 A off). Re-takes there count in
 `counters["stage2_retries"]` / `["restart_monotone_pieces"]` like the piece's.
 
 The DCM buck (`python/tests/test_restart_stiff_piece_monotone.py`), 0.8 ms, against the exact engine
@@ -34,19 +36,15 @@ The DCM buck (`python/tests/test_restart_stiff_piece_monotone.py`), 0.8 ms, agai
 | 200 ns | 24.00 → 24.00 V | 0.0004 → 0.0004 V |
 
 From 1 to 10 ns in 0.1 ns steps the worst such row is closer to the exact engine at 90 of 91 step
-sizes (median 0.53 → 0.015 V) and no farther at any; the turn-off row and its time do not move.
+sizes (median 0.53 → 0.015 V), the 91st (7.6 ns) equal within 4e-8 V; the turn-off row and its time do not move.
 From 0.5 to 10 ns in 0.05 ns steps, 16 of 191 step sizes still exceed the bound (72 before, worst
 28.03 → 24.66 V): all on the piece's own row, which is unchanged (see `docs/known-limitations.md`).
-Cells (`pwl_identity`, `exact_scoreboard`): `pwl` and `pwl+restart` 388/388 identical, trbdf2
-380/380, the exact engine 36/36 (default and `shadow`). Under the split 14 of 388 `pwl` identity
-cells move: 12 only in `stage2_retries` (a carried re-take refused, states bit-identical), and
-two more. `ll06_buck_vcswitch` keeps 81 carried re-takes that move its states by round-off only
-(2.8e-14) and one commutation event's estimated time (scoreboard exact 0.042787 → 0.042781, smooth
-0.0042 → 0.0034).
-`voltage_doubler` keeps one carried re-take at 14.2 ms: the source current there reads 0.657 A
-where the exact engine has 0.661 A (0.679 A before), and over the 717 rows after it the largest
-errors of the current and of V(cp) halve (0.0189 → 0.0095 A, 9.4e-5 → 4.7e-5 V) while V(ac)'s
-grows from 1.5e-5 to 5.9e-5 V; its scoreboard cell reads 9.3226e-7 → 9.3242e-7. Cost
+Cells (`pwl_identity`, `exact_scoreboard`): 374 of 388 `pwl` identity cells identical, every
+`pwl` and `pwl+restart` one among them; trbdf2 344/344, the exact engine 36/36 (default and
+`shadow`). The 14 that move are all `pwl+split`: 13 only in `stage2_retries` (a carried re-take refused, states bit-identical), and
+`ll06_buck_vcswitch`, which keeps 81 carried re-takes that move its states by round-off only
+(2.8e-14) and one commutation event's estimated time (scoreboard exact 0.042787 → 0.042775, smooth
+0.0042 → 0.0034, in its split and next cells). Cost
 (instructions per step, LTO, medians of interleaved rounds against a copy of the base): default
 `pwl` and trbdf2 cases and the rule / rule+split transformer cells within ±0.1 % of the copy (9
 rounds); the closed-loop boost under the split, which pays 124 refused carried re-takes (+244
