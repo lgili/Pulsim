@@ -95,6 +95,8 @@ against ~1e6 S companions), which no tie makes exact; pinned below.
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -236,6 +238,38 @@ def test_the_control_smooth_diodes_make_the_same_circuit_converge():
     v_lin = _run("linear", 10e-9, rectifier="shockley")
     v_sat = _run("saturable", 10e-9, rectifier="shockley")
     assert v_sat == pytest.approx(v_lin, rel=0.005), (v_sat, v_lin)
+
+
+# V_out references, tied: linear 6.78870 V (trbdf2 rtol 1e-7 and the exact engine's last
+# sample agree); saturable 6.797498 V (this run at 5 and 2 ns, to 1e-6; trbdf2 aborts on it)
+@pytest.mark.parametrize("primary,v_ref", [("linear", 6.78870), ("saturable", 6.797498)])
+def test_the_split_on_a_tied_secondary_has_no_late_turn_off(primary, v_ref):
+    """Restart rule + split at 10 ns. On the preflight's 1 GOhm tie the floating
+    output sets the shortest piece to 0.62 dt, so a rectifier turn-off up to that
+    close to a step end is taken there carrying its current (8.9 mA through the
+    OFF diodes: a -1.73e7 V right limit at pri_pos, or ~1e-9 J cut records on the
+    saturable primary; docs/known-limitations.md). The documented workaround, a
+    resistor from rect_neg to ground, makes it 0.0036 dt: no warning, no record,
+    and V_out on its converged value."""
+    b = _psfb(primary)
+    b.add_resistor("R_ground", "rect_neg", "gnd", 1e7)
+    sw = p.make_phase_shift_full_bridge_fn(
+        switching_frequency=F_PWM, phase_shift=PHASE,
+        leg_a_hs_idx=0, leg_a_ls_idx=1, leg_b_hs_idx=2, leg_b_ls_idx=3,
+        num_switches=b.graph.num_switches, dead_time=100e-9)
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        res = p.simulate(b, t_end=0.2e-3, dt=10e-9, switch_fn=sw, engine="pwl",
+                         discontinuity_restart=True, enable_substep_state_correction=True)
+    assert not [str(w.message) for w in rec if "reached" in str(w.message)]
+    assert len(res.reinit_records) == 0
+    assert res.counters["split_piece_min_dt"] < 0.01
+    t = np.asarray(res.times)
+    d = np.asarray(res.v("vout")) - np.asarray(res.v("rect_neg"))
+    m = t >= 0.19e-3
+    # the last period's time average (measured within 1e-6 of v_ref; untied it was
+    # -0.10 / +0.21 / +0.03 % off at 10 / 5 / 2 ns on the linear primary)
+    assert np.trapezoid(d[m], t[m]) / (t[m][-1] - t[m][0]) == pytest.approx(v_ref, rel=1e-4)
 
 
 # ---------------------------------------------------------------------------
