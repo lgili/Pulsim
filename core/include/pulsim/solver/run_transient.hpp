@@ -1022,6 +1022,7 @@ inline SimulationResult run_transient(
     // the (sub)step that starts where a located flip's piece ended (run_restart's B):
     // that flip's bits, for the kink test there too
     Real kink_next_t = std::numeric_limits<Real>::quiet_NaN();
+    Size kink_gen = 0;   // counts writes of kink_bits (a discarded cut's restore checks it)
     std::vector<bool> kink_bits, kink_pre;
     // the interval (a, b] that starts ON rl_loc's located crossing: 'lcp' keeps
     // its located flips there (keep_located_crossing)
@@ -5616,9 +5617,9 @@ inline SimulationResult run_transient(
         // or not; an LC ring at every phase, ζ ≤ 0.3, ωh ≤ 20) keep no worse state.
         // Kept, the state is the backward-Euler stage x_b, a solve: every stored row holds
         // the circuit's equations with the capacitor currents the commit books. (A mix of
-        // the stages, SDIRK's slow content with backward Euler's fast mode, read no closer
-        // to the exact engine, cells within ±5 %, and broke KCL on its rows by up to 3.5e-4
-        // of the capacitor's current.) shortcut: nonlinear capacitors and saturable
+        // the stages, SDIRK's slow content with backward Euler's fast mode, read about as
+        // close to the exact engine, its exact-scoreboard cells −33 %..+4.5 % of this one's,
+        // and broke KCL on its rows by up to 3.5e-4 of the capacitor's current.) shortcut: nonlinear capacitors and saturable
         // inductors are not in the norm; add them if one ever carries such a mode.
         auto kink_keep_be = [&](Real r) PULSIM_STEP_DRIVER -> bool {
             const Real u = (Real{1} + std::sqrt(Real{2})) / r - Real{1};
@@ -6043,8 +6044,8 @@ inline SimulationResult run_transient(
                 }
             }
             // kink_keep_be keeps a re-take only if backward Euler's mode error |R_b − e^z|·‖f‖ is
-            // below SDIRK's |R − e^z|·‖f‖ (its misfit only adds): ‖f‖ cancels, so for z > −3.05
-            // (d2/d1 > 1.27) the re-take is refused before it is solved. The carried step only:
+            // below SDIRK's |R − e^z|·‖f‖ (its misfit only adds): ‖f‖ cancels, so for z > −3.036
+            // (d2/d1 > 1.278) the re-take is refused before it is solved. The carried step only:
             // a piece's refusal also decides its carry (the cl_boost_pi split paid 124 there)
             if (kink_be && kink_c) [[unlikely]] {
                 const Real u = (Real{1} + std::sqrt(Real{2})) / kink_r - Real{1};
@@ -6160,6 +6161,7 @@ inline SimulationResult run_transient(
             if (ip_kink) [[unlikely]] {   // (a re-run of the piece rewrites it; a discarded cut puts it back)
                 kink_next_t = kink_be && !kept_be_2 ? std::numeric_limits<Real>::quiet_NaN() : t_from + h;
                 kink_bits = rl_loc.bits;
+                ++kink_gen;
                 kink_pre = rl_loc.pre;
             }
             // F-Z-11 (the split): every other flip of the (sub)step is located
@@ -6691,7 +6693,8 @@ inline SimulationResult run_transient(
             // fallback and lost consistent_start's "nothing can jump" skip). The rule
             // alone writes those fields only here, read at td only: unchanged
             if (split) rl_loc0 = rl_loc;
-            const Real knt0 = kink_next_t;   // (its bits are read only at a matching time)
+            const Real knt0 = kink_next_t;
+            const Size kg0 = kink_gen;
             const Real lka0 = loc_keep_a, lkb0 = loc_keep_b;   // a discarded cut's interval goes too
             const Real owner0 = lines.owner;
             const Size n0 = lines.n;
@@ -6739,7 +6742,8 @@ inline SimulationResult run_transient(
                 if (!std::isnan(mev0)) mode_ev_x = mevx0;
                 if (split) {
                     rl_loc = rl_loc0;
-                    kink_next_t = knt0;
+                    // the cut's piece rewrote the bits: that carry is lost, not misapplied
+                    kink_next_t = kink_gen == kg0 ? knt0 : std::numeric_limits<Real>::quiet_NaN();
                 } else {
                     rl_loc.t = rlt0;
                 }

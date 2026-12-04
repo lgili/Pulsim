@@ -71,7 +71,8 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   the stages, SDIRK's slow content with the re-take's fast mode, which no
   solve produced; the stored row broke KCL at the capacitor's nodes by up
   to 3.5e-4 of its current, 1.12 mA on a 100 V bridge rectifier at
-  dt = 15–100 µs, and read no closer to the exact engine). The step after such a piece runs the
+  dt = 15–100 µs; against the exact engine it was about as accurate, its
+  largest state error up to 1.6× smaller at a coarse step). The step after such a piece runs the
   same test on the same diode's signals (counted there too), for what the
   piece leaves of the mode: all of it when the piece is too short for the
   mode (z > −(1 + √2) on it), or the re-take's own lag. Before, that step's

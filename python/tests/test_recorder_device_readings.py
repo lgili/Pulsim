@@ -367,7 +367,7 @@ def _doubler():
     # broke KCL at `out` by 5.3e-5 A (8.7e-5 of i(Cout))
     from pathlib import Path
     root = Path(__file__).resolve().parents[2] / "benchmarks"
-    sys.path[:0] = [str(root / "tools"), str(root)]
+    sys.path[:0] = [d for d in (str(root / "tools"), str(root)) if d not in sys.path]
     import v1_reader
     case = v1_reader.load(root / "circuits/diodes/voltage_doubler.yaml")
     kcl = {"ac": ["Vac", "C1"], "cp": ["-C1", "-D2", "D1"], "out": ["-D1", "Cout", "Rload"]}

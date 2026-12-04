@@ -20,13 +20,15 @@ rectifier at dt = 15, 20, 50 and 100 µs (constant in dt; the same with its DC s
 0.2 µs. Diode and resistor readings, built from the node voltages, were consistent;
 `device_loss_summary` reads no capacitor current. The piece now keeps the backward-Euler stage
 itself, as it already did with the sensitivities on: KCL holds to round-off (≤ 7e-11 A on those
-runs). Against the exact truth the mix was no more accurate: the exact scoreboard's `pwl+split`
+runs). Against the exact truth the two are about as accurate: the exact scoreboard's `pwl+split`
 cells move by −33 % to +4.5 % of their own size, all at or below 1.8e-5 of their span (tolerance
 0.02): `diode_bridge_rectifier` 1.693e-5 → 1.770e-5, `three_phase_diode_rectifier` smooth
 9.32e-6 → 9.58e-6, `voltage_doubler` 9.32e-7 → 8.86e-7, `diode_half_wave_rl_load` smooth
 9.63e-7 → 6.45e-7, the rest within ±0.4 %. Capacitor voltages and inductor currents against
-`engine="dsed"` on the five circuits above: equal or closer except the bridge at 0.1 ms
-(max 2.6e-6 → 4.3e-6 of the span, rms unchanged).
+`engine="dsed"` by time on the five circuits above: equal to 1e-11 at most step sizes; at 0.1 ms,
+where the mix was kept on more pieces (bridge 3 → 2 kept, doubler 9 → 6), the largest error grows
+(bridge Cf 2.6e-6 → 4.3e-6 of its span, doubler C1 8.8e-6 → 1.4e-5) and the rms barely moves
+(Cf 1.441e-6 → 1.449e-6, C1 2.27e-6 → 2.33e-6), except the doubler's Cout, 3.07e-7 → 3.59e-7.
 
 ### Fixed (results change under the restart rule + event split): the step after a short piece no longer overshoots the mode the turn-off excited
 
