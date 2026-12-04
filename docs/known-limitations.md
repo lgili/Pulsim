@@ -69,8 +69,9 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   piece is left to SDIRK), the piece keeps the backward-Euler stage, counted
   in `result.counters["restart_monotone_pieces"]` (fixed: it kept a mix of
   the stages, SDIRK's slow content with the re-take's fast mode, which no
-  solve produced; the stored row broke KCL at the capacitor's nodes by up
-  to 3.5e-4 of its current, 1.12 mA on a 100 V bridge rectifier at
+  solve produced; the stored row broke KCL at the capacitor's nodes by
+  4.2e-4 of its current on that row (3.4e-4 of the node's peak current),
+  1.12 mA on a 100 V bridge rectifier at
   dt = 15–100 µs; against the exact engine it was about as accurate, its
   largest state error up to 1.6× smaller at a coarse step). The step after such a piece runs the
   same test on the same diode's signals (counted there too), for what the

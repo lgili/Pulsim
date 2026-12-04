@@ -5586,7 +5586,7 @@ inline SimulationResult run_transient(
         // the circuit's equations with the capacitor currents the commit books. (A mix of
         // the stages, SDIRK's slow content with backward Euler's fast mode, read about as
         // close to the exact engine, its exact-scoreboard cells −33 %..+4.5 % of this one's,
-        // and broke KCL on its rows by up to 3.5e-4 of the capacitor's current.) shortcut: nonlinear capacitors and saturable
+        // and broke KCL on its rows by 4.2e-4 of the capacitor's current there.) shortcut: nonlinear capacitors and saturable
         // inductors are not in the norm; add them if one ever carries such a mode.
         auto kink_keep_be = [&](Real r) PULSIM_STEP_DRIVER -> bool {
             const Real u = (Real{1} + std::sqrt(Real{2})) / r - Real{1};

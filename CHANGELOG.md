@@ -102,7 +102,7 @@ the threshold, the
 locator now reads the predicate at the cubic's minimum (refining up to six times) and locates a crossing
 when a read is past the threshold. It is a heuristic, not a certificate: a dip the cubics do not show
 stays missed. Circuits with no
-Padé-tier mode are unchanged (the 70 benchmark circuits the exact engine runs: identical trajectories,
+Padé-tier mode are unchanged (the 70 benchmark circuits of the exact-engine identity scan: identical trajectories,
 default and `mode_selection='lcp'`).
 
 | Case (`engine='exact'`) | Before | After |

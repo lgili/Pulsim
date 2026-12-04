@@ -328,7 +328,7 @@ def _rectifier_laws():
 def _bridge_at(dt, tie=True):
     # the rectifier at a step its located turn-ons' pieces resolve only in part: the
     # backward-Euler re-take of a piece is kept there (restart_monotone_pieces). A mix of
-    # the stages kept instead broke KCL at dp/dn by 1.12 mA (3.4e-4 of i(Cf)) at dt 15-100 us
+    # the stages kept instead broke KCL at dp/dn by 1.12 mA (4.2e-4 of i(Cf) on that row) at dt 15-100 us
     b, kcl, dio, caps = p.CircuitBuilder(), dict(_rectifier()[3]), _rectifier_laws()[4], {"Cf": 100e-6}
     b.add_sine_voltage_source("Vac", "s", "gnd", 0.0, 100.0, 50.0)
     for nm, (a, c, gon, goff) in dio.items():
