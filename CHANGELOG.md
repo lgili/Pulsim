@@ -73,6 +73,37 @@ relative to its exact value, by the `g_on / g_off` of each switch:
 No benchmark circuit warns or is refused newly: the largest group in the set has a ratio of 2.4e4. Every
 result that ran before is bit-identical. The values are unchanged; only the warning is new.
 
+### Performance: the restart rule's inductor-set right limit costs less per step (rows unchanged)
+
+The inductor-set right limit below cost every run with `discontinuity_restart=True` at each
+event: it looked up every branch in the device pool and rebuilt the node sets at every pinned
+solve, and where a set is held (a three-phase load's floating star point: every event) it
+refactored the mode three times per event (the 4ε, 2ε and ε solves shared one factor per mode).
+The mode-independent node joins are now built once per run and each mode's candidate inductors
+once per mode, the result is kept while the mode and histories are unchanged, the held-set loops
+run only when a set exists, and the 4ε and 2ε solves keep their own factor tables (each mode met
+at an event with a held set keeps up to three event factors instead of one; each table has the
+same byte budget as the event table). Instructions
+per accepted step of the whole `simulate()` call against the release before the inductor-set
+change (6c97ca01; LTO on both sides, median of 9 interleaved rounds, a byte copy of the base
+within 0.02 %):
+
+| case | before | now |
+|---|---|---|
+| forward converter, rule | +1.41 % | +0.27 % |
+| half-bridge transformer, rule | +2.05 % | +0.11 % |
+| buck, rule | +1.88 % | +0.24 % |
+| three-phase VSI into an RL star, rule | +7.88 % | +2.66 % |
+| buck / VSI without the rule, buck / bridge on `trbdf2` | within 0.04 % | within 0.04 % |
+
+What the VSI still pays is the set's extra unknown (+0.39 %) and the extrapolation's two extra
+solves per event (+1.9 %). The 388 fixed-engine identity cells are bit-identical. A pure late
+turn-off whose solve fails (not stored since the change below) is now counted in
+`n_right_limit_fallbacks`, as any failed row (the floating-secondary bridge at 10 ns: 100 → 143).
+The extrapolation's extra solves no longer spend the Newton round-off budget of the row's own
+solve, and a mode refused at 4ε falls back to the ε row instead of dropping it (neither seen on a
+circuit; both are no-ops in a linear mode).
+
 ### Fixed: a right limit at a node set only inductors feed no longer reads the OFF devices' leak
 
 The fixed engine's right limit at an event (`right_limit_states`, `pulsim.with_event_limits`, a
@@ -118,7 +149,8 @@ states, not from that row, so it is no longer stored in `right_limit_index`: the
 commutation the loss tracker books at that row reads the step's start or a later row instead (as for a row whose
 solve failed). A late row whose solve fails (the leftover read through `g_off` keeps the pins from
 converging, or the ε factor is singular at the floating output) is not stored either, where its left
-sample used to stand in: 57 rows on that bridge at 10 ns (14 solved, 43 failed, 42 of which failed
+sample used to stand in (and is counted in `n_right_limit_fallbacks`, see the performance entry
+above): 57 rows on that bridge at 10 ns (14 solved, 43 failed, 42 of which failed
 before too), against 17; the exact engine with a 10 MΩ tie reaches at most 100.62 V at `pri_pos` and
 24.60 V on the secondary, at none of those instants. Only a turn-off taken at a step's start or end: one taken at a gate edge inside the step
 (that row is the edge's own right limit) stays published. Stored samples and states are unchanged. (A gate edge's right limit on the same bridge read a winding
