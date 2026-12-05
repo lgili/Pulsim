@@ -147,7 +147,7 @@ res = p.simulate(lc.builder, t_end=lc.options.t_end, dt=lc.options.dt, switch_fn
 
 ## Try this next
 
-- **Change duty.** Set `DUTY = 0.25` → `V_out ≈ 6.00 V`; `DUTY = 0.75` → `V_out ≈ 18.00 V` (means over 9–10 ms of a 10 ms run). An on-time of `0.25 · 10 µs = 2.5 µs` is 12.5 steps of 0.2 µs; the event split (the default) takes the edge at its own instant. With the 2.x defaults (`discontinuity_restart=False`) the edge moves to the next grid point and the means are 6.24 V and 18.24 V. Pick `dt` so that `D · T` is a whole number of steps when you turn the split off.
+- **Change duty.** Set `DUTY = 0.25` → `V_out ≈ 6.00 V`; `DUTY = 0.75` → `V_out ≈ 18.00 V` (means over 9–10 ms of a 10 ms run). An on-time of `0.25 · 10 µs = 2.5 µs` is 12.5 steps of 0.2 µs; the event split (the default) takes the edge at its own instant. With `discontinuity_restart=False` the edge moves to the next grid point and the means are 6.24 V and 18.24 V. Pick `dt` so that `D · T` is a whole number of steps when you turn the split off.
 - **Vary frequency.** Drop to `F_PWM = 20 kHz` and watch the output ripple grow.
 - **Continuous → discontinuous conduction.** Raise the load resistance to 100 Ω. The inductor current goes to zero each cycle; the diode bit switches OFF too. The cache handles this without any code change.
 - **Add closed-loop control.** Replace the constant `DUTY` with a duty-cycle command that depends on `v_out` (via your own switch_fn lambda). Welcome to compensator design.

@@ -107,8 +107,8 @@ v_C(tau) = 3.161 V [trbdf2], exact 3.161 V
 ### 3.2 Buck converter with a PWM `switch_fn`
 
 A `switch_fn` maps `t` to a `SwitchStateMask`. On the fixed-step engine
-the split (default) takes gate edges at their instant; still make the
-on-time a whole number of steps (trap 10):
+the split (default) takes gate edges at their instant; with it off, make
+the on-time a whole number of steps (trap 10):
 
 ```python
 DT = 1e-7
@@ -460,7 +460,7 @@ Measured on this version; the last column is the fix.
 | 2 | `v.mean()` over a result is the average | The default grid is variable-step, clustered at events. Rectifier of 6.2: `.mean()` 4.607 V vs 6.330 V (-27 %) | `v.avg()` / `v.rms()` (`res.v` is a `Signal` there; `.mean()` warns `GridWarning`), `p.time_average`; exact engine: `p.Recorder(windows=)` |
 | 3 | `p.SwitchStateMask(1)` sets bit 0 | It is a mask of SIZE 1, all OFF | `m = p.SwitchStateMask(b.graph.num_switches); m.set(i, True)` |
 | 4 | MOSFET k is switch bit k | `add_mosfet` adds `<name>_body`, so bits interleave with diodes (below) | `b.switch_index_of(name)` |
-| 5 | Loosening `tol_newton_dx` / `tol_newton_res` fixes a Newton abort | Both are absolute on purpose. Formerly, snubbed flyback, `tol_newton_dx=1e-5, tol_newton_res=1e-4`: `auto` 3.53 V, fixed engine 15.31 V, silently | Keep the defaults; read the abort; run `engine='pwl'` with `dt`; fix gate edges, body diodes, initial state |
+| 5 | Loosening `tol_newton_dx` / `tol_newton_res` fixes a Newton abort | Both are absolute on purpose. On 2.0.0, snubbed flyback, `tol_newton_dx=1e-5, tol_newton_res=1e-4`: `auto` 3.53 V, fixed engine 15.31 V, silently (3.0: 15.31 V on both) | Keep the defaults; read the abort; run `engine='pwl'` with `dt`; fix gate edges, body diodes, initial state |
 | 6 | `p.scope` is a module | `p.scope(b, res, signals=[...])` plots (matplotlib) | `from pulsim.scope import LiveScope` (needs pyqtgraph); `import pulsim.scope as m` gives the function |
 | 7 | Tie an isolated secondary or a floating neutral to ground with a tiny resistor | A milliohm tie is a galvanic bond. Tutorial 04's VSI: a 1 mOhm neutral-to-rail tie drove 60.0 A DC per phase | Leave it to `auto_regularize` (default on): the run's copy gets 1 GOhm per floating subnet (`res.plan.ties`). Own tie: >= 1 MOhm |
 | 8 | `res.v` of a floating DC rail is the DC voltage | It is to ground. Bridge with `ac_b="gnd"`, load across `dp`/`dn`: `v("dp")` spans -0.7..325.0 V, `v("dn")` -325.0..0.7 V; `dp - dn` averages 321.85 V | `res.v("dp") - res.v("dn")`, or ground one DC rail (3.3) |
@@ -583,11 +583,12 @@ trbdf2 time-weighted 6.330 V, sample mean 4.607 V
 
 The engines agree; the sample mean on the variable grid does not.
 When two engines disagree, check the metric before blaming an engine.
-Compare ripple too: the buck of 3.2 reads 11.999 V on both engines but
-16.8 mV pp with `dt` and 16.7 mV without (analytic 16.0 mV): `min`,
-`max` and `ripple_pp` are sample extremes, which the variable grid
-(about 8 samples per period) can miss. Read ripple from a fixed-`dt`
-run, or `np.interp` onto a uniform grid.
+Compare ripple too: the buck of 3.2 reads 11.999 V on both engines and
+16.8 mV pp with `dt`, 16.7 mV without (analytic 16.0 mV): 0.8 mV is
+start-up ringing still inside the 8-10 ms window. Within one period it
+is 15.97 mV with `dt`, 15.79 mV without: `min`, `max` and `ripple_pp`
+are sample extremes, which the variable grid (about 8 samples per
+period) misses, interpolated or not. Read ripple from a fixed-`dt` run.
 
 ### 6.3 Step-size convergence
 

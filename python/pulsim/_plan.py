@@ -65,7 +65,7 @@ AUTO_EXACT_ROUTE = False
 
 # simulate(undriven=None): the policy for controlled switches nothing drives
 # (no switch_fn, no closed loop's gate), read only when the call leaves it
-# None. None = today's per-engine behaviour (pwl and the exact engine run
+# None. None = the 2.x per-engine behaviour (pwl and the exact engine run
 # them all CLOSED with a warning; trbdf2 refuses them by name; 'auto' without
 # dt refuses, with dt it is pwl). 'refuse' | 'open' | 'closed' hold on every
 # engine and through 'auto'. 'refuse' since the number-changing release
