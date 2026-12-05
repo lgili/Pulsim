@@ -87,6 +87,17 @@ and a reader of the call sees them.
 - **Keep 2.x:** `discontinuity_restart=False` (turns the split off too), or
   only `enable_substep_state_correction=False`.
 
+**A Python controller through `b_extra_fn`.** If a `step_observer` computes an
+output every step and `b_extra_fn` applies it, the three restart steps after
+any discontinuity read the new output for the whole step, where a plain step
+applies the mean of the last two. Check a loop that is sensitive at the step
+rate (a sliding-mode observer): if a number of yours moves at a load or source
+step, pass `discontinuity_restart=False` for that run, as
+`examples/scripts/run_pmsm_foc_sensorless_smo.py` does. A circuit whose gate
+drive is a ramp restarts at every ramp corner and can run many times slower
+(13x on `run_boost_realistic_igbt.py`); the same keyword gives back the 2.x
+cost and the 2.x numbers.
+
 ### `split_snap` (fixed engine with the split)
 
 - **Affected if** you relied on 2.1's split moving an edge by up to `dt/100`.

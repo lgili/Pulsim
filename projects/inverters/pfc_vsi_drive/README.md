@@ -165,46 +165,46 @@ and `I_L002` match PSIM within 1.5 % at OP 2.2 and OP 2.3.
 
 | KPI | Pulsim | PSIM | %err |
 |------|-------:|-----:|-----:|
-| `V_link_avg` | 380.0 V | — | |
-| `I_in_rms` | 8.97 A | 9.04 A | −0.8 % |
+| `V_link_avg` | 379.9 V | — | |
+| `I_in_rms` | 8.96 A | 9.04 A | −0.9 % |
 | `PF` | 0.997 | — | |
 | `I_L002_rms` | 8.94 A | 9.00 A | −0.7 % |
-| `I_F500_rms` | 3.39 A | 3.38 A | +0.3 % |
-| `P_ohm_L001` | 8.84 W | 8.99 W | −1.6 % |
-| `P_ohm_L002` | 4.00 W | 4.05 W | −1.4 % |
-| `P_total` | 74.2 W | 70.9 W | +4.7 % |
-| `eta_inverter` | 92.6 % | 93.0 % | −0.5 % |
+| `I_F500_rms` | 3.53 A | 3.38 A | +4.4 % |
+| `P_ohm_L001` | 8.82 W | 8.99 W | −1.9 % |
+| `P_ohm_L002` | 3.99 W | 4.05 W | −1.5 % |
+| `P_total` | 73.7 W | 70.9 W | +4.0 % |
+| `eta_inverter` | 92.6 % | 93.0 % | −0.4 % |
 
 ### OP 2.3 (220 V / 50 Hz / 1090 W / 50 °C) — high line, nominal
 
 | KPI | Pulsim | PSIM | %err |
 |------|-------:|-----:|-----:|
 | `V_link_avg` | 380.1 V | 379.0 V | +0.3 % |
-| `I_in_rms` | 5.08 A | 5.06 A | +0.4 % |
-| `PF` | 0.992 | 0.979 | +1.3 % |
-| `I_L002_rms` | 5.02 A | 4.95 A | +1.4 % |
-| `I_F500_rms` | 3.40 A | 3.51 A | −3.4 % |
-| `P_ohm_L001` | 2.84 W | 2.81 W | +0.8 % |
-| `P_ohm_L002` | 1.26 W | 1.22 W | +2.8 % |
-| `P_cond_D001` | 9.95 W | 15.58 W | −36.1 % |
-| `P_cond_T1` | 0.32 W | 4.27 W | −92.6 % |
-| `P_total` | 47.5 W | 41.8 W | +13.7 % |
-| `eta_inverter` | 95.6 % | 95.9 % | −0.3 % |
-| `T_J_D001` | 104.4 °C | 102.1 °C | +2.2 % |
-| `T_J_D002` | 81.8 °C | 76.1 °C | +7.4 % |
+| `I_in_rms` | 5.05 A | 5.06 A | −0.2 % |
+| `PF` | 0.998 | 0.979 | +1.9 % |
+| `I_L002_rms` | 5.01 A | 4.95 A | +1.3 % |
+| `I_F500_rms` | 3.53 A | 3.51 A | +0.6 % |
+| `P_ohm_L001` | 2.80 W | 2.81 W | −0.3 % |
+| `P_ohm_L002` | 1.26 W | 1.22 W | +2.6 % |
+| `P_cond_D001` | 9.97 W | 15.58 W | −36.0 % |
+| `P_cond_T1` | 0.31 W | 4.27 W | −92.7 % |
+| `P_total` | 46.8 W | 41.8 W | +12.0 % |
+| `eta_inverter` | 95.7 % | 95.9 % | −0.2 % |
+| `T_J_D001` | 104.5 °C | 102.1 °C | +2.4 % |
+| `T_J_D002` | 82.0 °C | 76.1 °C | +7.7 % |
 | `T_J_IGBT_IC500` | 66.3 °C | 67.0 °C | −1.0 % |
 
 ### OP 2.4 (220 V / 50 Hz / 1023 W / 50 °C) — high line, current-limited
 
 | KPI | Pulsim | PSIM | %err |
 |------|-------:|-----:|-----:|
-| `V_link_avg` | 380.2 V | 377.9 V | +0.6 % |
-| `I_in_rms` | 4.77 A | 6.78 A | −29.7 % |
-| `PF` | 0.991 | 0.923 | +7.4 % |
-| `I_L002_rms` | 4.71 A | 4.95 A | −4.9 % |
-| `P_total` | 44.4 W | 41.8 W | +6.3 % |
-| `eta_inverter` | 95.7 % | 95.9 % | −0.3 % |
-| `T_J_D002` | 79.5 °C | 80.4 °C | −1.1 % |
+| `V_link_avg` | 380.1 V | 377.9 V | +0.6 % |
+| `I_in_rms` | 4.74 A | 6.78 A | −30.1 % |
+| `PF` | 0.997 | 0.923 | +8.1 % |
+| `I_L002_rms` | 4.70 A | 4.95 A | −5.0 % |
+| `P_total` | 43.9 W | 41.8 W | +5.0 % |
+| `eta_inverter` | 95.7 % | 95.9 % | −0.2 % |
+| `T_J_D002` | 79.7 °C | 80.4 °C | −0.8 % |
 | `T_J_IGBT_IC500` | 65.3 °C | 78.8 °C | −17.2 % |
 
 ### Reading the comparison
@@ -215,18 +215,18 @@ and `I_L002` match PSIM within 1.5 % at OP 2.2 and OP 2.3.
 * `P_total` is not a usable target. PSIM's OP 2.3 loss terms sum to
   60.2 W against its stated `P_total` of 41.79 W, and OP 2.4 repeats
   OP 2.3's `P_total`, `I_L002_rms` and `P_ohm_L002` to the last digit.
-  Against the sum of PSIM's own terms, OP 2.3 is 21 % low.
+  Against the sum of PSIM's own terms, OP 2.3 is 22 % low.
 * The device-level misses are in the loss models, not the currents:
   the boost MOSFET conduction loss is 92 % low (PSIM's 4.27 W at
   `I_T001_rms = 1.42 A` implies 2.1 Ω), the bridge 36 % low and the SiC
-  diode 53 % high.
+  diode 54 % high.
 * OP 2.4 is internally inconsistent in the reference: PSIM's
   `I_in_rms = 6.78 A` at PF 0.923 is 1373 W of line power, while its
   `P_in` field is 1023 W and its `I_L002_rms` equals OP 2.3's. The
   model targets 1023 W, so `I_in_rms` reads 30 % low. PSIM's `P_in`
   field is not the line power at OP 2.3 either (V·I·PF = 1086 W against
   1014.6 W), so the `P_in` row is not compared like for like.
-* OP 2.2 boost-MOSFET and SiC-diode junction temperatures are 36–41 %
+* OP 2.2 boost-MOSFET and SiC-diode junction temperatures are 39–41 %
   below PSIM.
 
 ## References

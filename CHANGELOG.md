@@ -47,6 +47,38 @@ tie retry (with the rule no tie is needed). The harness's `legacy` profile (`ben
 `legacy()`) reproduces the pre-release numbers through the explicit values
 above.
 
+### Examples under the new defaults: twelve printed numbers move, eleven toward a reference
+
+The examples guard (`python/tests/test_examples_claims.py`, `PULSIM_RUN_EXAMPLES=1`) failed twelve
+claims under the 3.0 defaults. Each was traced to the default that moves it (the restart rule
+with or without the event split in every case; `control_tick`, `device_path` and `undriven` move
+no printed digit) and judged against an independent run; each row of the test carries its
+reference.
+
+| Example | 2.x | 3.0 | Reference |
+|---|---|---|---|
+| `converters/flyback` V_o (k = 0.99) | 11.0787 V | 10.8127 V | exact engine / `trbdf2` 10.81274 V |
+| `converters/forward` V_o | 4.5195 V | 4.4769 V | exact engine 4.47693 V |
+| `converters/half_bridge` V_o | 4.6812 V | 4.6967 V | exact engine 4.69678 V |
+| `pfc_vsi_drive` OP 2.2 P_total | 74.18 W | 73.70 W | 73.35 W (controller held, circuit at dt/16) |
+| `m3c_3phase/06` DBPC current THD | 2.87 % | 2.54 % | `trbdf2` 2.532 % |
+| `m3c_3phase/07` peak capacitor spread | 11.02 kV | 9.50 kV | `trbdf2` 9.38 to 9.43 kV |
+| `m3c_3phase/08` release to RUNNING | 1.372 s | 1.471 s | `trbdf2` 1.469 s |
+| `mmc/00` filtered v_ac peak | 156.95 V | 156.75 V | 156.73 V (both default sets at dt/64) |
+| `run_boost_realistic_igbt.py` V_out | 19.62 V | 19.75 V | `trbdf2` 19.751 V |
+| `run_psfb_ja_loss_analysis.py` P_out | 23.6 W | 22.9 W | exact engine 22.926 W |
+
+`debug_buck_bode_offset.py` measured the right amplitude; its own prediction assumed PWM edges
+rounded to the step, which the event split removed (the phasor now meets the averaged model,
+ratio 1.000), so that prediction is gone. `m3c_3phase/08` printed V_mean at one final instant
+(23935 V on macOS, 24002 V on Linux for the same run); it now prints the mean over the last 0.5 s.
+
+One example gets worse and keeps the rule off: `run_pmsm_foc_sensorless_smo.py` passes
+`discontinuity_restart=False`. Its controller's output reaches the circuit through `b_extra_fn`
+and changes every step; the three restart steps after a load step read it half a step earlier
+than a plain step does, and the sliding-mode observer answers with a speed-error spike (1.12 %
+of rated against 0.32 %). Open; see the release notes' limitations.
+
 ### An instantaneous current cut warns by the energy it destroys
 
 - Under the restart rule a current cut in an instant (a diode-less bridge

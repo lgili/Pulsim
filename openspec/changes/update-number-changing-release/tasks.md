@@ -47,7 +47,7 @@ Rehearsal at fe75ee01 (the regenerated report's header names the runs its sectio
 - [x] 4.3 `benchmarks/EXACT_SCOREBOARD.md` and `exact_scoreboard.json` — regenerated 2026-12-05 on 231f7d8c (8b408c19): against the previous record no cell more than 2x worse, 12 more than 2x better
   - Note (2026-11-20, `feat/core-scoreboard-measure`): the scoreboard's `exact` is now the three-part measure with rule (1) (DECISIONS 11); the evidence was regenerated under it on the pre-flip defaults. At the re-baseline it is regenerated again on the flipped defaults; the rehearsal's stored cells (`NEXT_DEFAULTS_REHEARSAL.md`) still hold the old definition until the rehearsal is re-run. Open findings it pins: F-SB-1..4 (`test_restart_scoreboard_findings.py`).
 - [ ] 4.4 (R2) Tests that pin old numbers (the rehearsal's pytest blast radius, by file), each re-pinned against a reference or truth, never loosened
-- [ ] 4.5 Docs and examples that print numbers; `python/pulsim/AI_GUIDE.md`
+- [ ] 4.5 Docs and examples that print numbers; `python/pulsim/AI_GUIDE.md` — 2026-12-05: the examples are done (the examples guard, 141 passed on 3.0.0; twelve claims re-pinned against references, CHANGELOG 3.0.0); `AI_GUIDE.md` and the docs pages that print numbers were not re-read
 
 ## 5. Migration and deprecation notes
 - [x] 5.1 CHANGELOG: one BREAKING entry per flipped option with its old value and the keyword that restores it

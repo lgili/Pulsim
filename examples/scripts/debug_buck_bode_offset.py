@@ -14,11 +14,12 @@ If (1)==(2)==(3) but ≠ (4), the plant response really is bigger
 than analytical predicts → averaged-model error.
 If (1)==(2) but (3) ≠ them → DFT bug.
 
-Outcome on this tree: the +10 dB offset is gone. The DFT phasor reads
-0.954× the textbook ε·V_in·|H| (−0.41 dB) because the gate edge is
-quantised to dt (ε·T_PWM/dt = 4 levels); with the duty actually
-applied the prediction matches to ~0.1 %. (peak-to-peak/2 includes
-the quantisation steps and is not a sine amplitude.)
+Outcome on this tree: the +10 dB offset is gone. The DFT phasor matches
+the textbook ε·V_in·|H| to ~0.1 %: the fixed-step engine's event split
+(on by default since 3.0) places each gate edge of this switch_fn inside
+its step, so the duty is not quantised to dt. With the 2.x defaults
+(edges on the dt grid, ε·T_PWM/dt = 4 levels) it read 0.954× the
+textbook value (−0.41 dB).
 """
 
 from __future__ import annotations
@@ -148,16 +149,6 @@ def main() -> None:
                     + (L_VAL / R_LOAD) * (1j*omega) + 1.0)
     amp_analytical = EPS_DUTY * V_IN * abs(H_LC)
 
-    # The gate edge falls on the dt grid, so the applied duty is the latched
-    # sine rounded up to whole dt slots: ε·T_PWM/dt = 4 levels here, whose
-    # fundamental is only ~0.954·ε. Predict with the duty actually applied.
-    n_cyc = np.arange(int(round(T_SETTLE / T_PWM)), int(round(T_END / T_PWM)))
-    t_cyc = n_cyc * T_PWM
-    d_cyc = D_OP + EPS_DUTY * np.sin(2 * math.pi * F_TEST * t_cyc)
-    d_applied = np.ceil(d_cyc * samples_per_pwm - 1e-9) / samples_per_pwm
-    eps_applied = 2 * abs(np.mean(d_applied * np.exp(-1j * omega * t_cyc)))
-    amp_quantised = eps_applied * V_IN * abs(H_LC)
-
     print(f"\nMeasured V_out AC amplitude at f={F_TEST} Hz:")
     print(f"  peak-to-peak/2 (cycle-avg):    {amp_pp:.5f} V")
     print(f"  RMS √2 (cycle-avg):            {amp_rms:.5f} V")
@@ -171,10 +162,6 @@ def main() -> None:
     # DC level time-weighted on the raw trace (p.time_average). The block
     # averaging and DC removal above are sample-count based and assume this
     # script's fixed dt; they are signal processing, not a steady-state figure.
-    print(f"  applied duty fundamental:      {eps_applied:.5f} "
-          f"(= {eps_applied/EPS_DUTY:.3f}·ε, dt-grid quantisation)")
-    print(f"  ANALYTICAL with applied duty:  {amp_quantised:.5f} V  "
-          f"(ratio {amp_phasor/amp_quantised:.3f}x)")
     print(f"  V_out DC:                      {p.time_average(t_w, v_w):.3f} V "
           f"(target D·V_in = {D_OP*V_IN:.1f})")
 

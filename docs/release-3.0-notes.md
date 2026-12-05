@@ -460,6 +460,25 @@ the new defaults is most likely to meet:
   without the rule): the consistent start is solved once for a stateful kind
   and once for an internal unknown.
   <!-- src: python/tests/test_external_device.py, strict expected failures "release finding F-Y-8" -->
+- **A controller written in Python that feeds the circuit through `b_extra_fn`**
+  (`step_observer` computes an output each step, `b_extra_fn` applies it): the
+  engine reads `b_extra_fn` as a function of time. A plain fixed step applies
+  the mean of the last two outputs; the three restart steps after any
+  discontinuity in the circuit read the new output for the whole step, a
+  half-step shift for three steps. Most loops do not notice (12 of the 13
+  example scripts built this way keep their numbers); a sliding-mode observer
+  does: `run_pmsm_foc_sensorless_smo.py` reads a speed-estimate spike of 1.12 %
+  of rated after each load step against 0.32 %, and passes
+  `discontinuity_restart=False` for that reason. Declaring a jump at every step
+  (`b_extra_next_jump`) is not a cure (1.20 %, spread over the run).
+  <!-- src: examples/scripts/run_pmsm_foc_sensorless_smo.py comment; measured 2026-12-05 on 3.0.0, the plant sub-stepped 4x and 16x gives 0.323 % under both default sets -->
+- **Variable step (`trbdf2`) without `dt`, a forward converter with coupled
+  windings driven by an opaque `switch_fn`**: the run holds the rectifier diode
+  in the wrong state and says so in a `RuntimeWarning` (1677 samples); V_o
+  reads 8.49 V at `rtol` 1e-5 against 4.477 V. Unchanged from 2.x. With the
+  example's `dt` passed the same engine reads 4.47693 V, the exact engine's
+  value.
+  <!-- src: measured 2026-12-05 on 3.0.0 and on a build with the 2.x defaults (fc3748bc): projects/converters/forward, simulate_forward with engine='trbdf2' -->
 - **Integrals you take yourself over stored samples**: with the event split a
   diode can turn on inside a step, and `res.times` keeps the step ends only. A
   plain `np.trapezoid(res.i("D1"), res.times)` then misses part of the first
@@ -522,6 +541,14 @@ change and its mode-selection scale) costs +0.25 % per step on `buck_pwl`, +0.42
 `vsi_pwl`, and with the restart rule alone +0.09 % on the half-bridge
 transformer and +0.16 % on the forward converter.
 <!-- src: p3-simulation/.scratch/m858/cost9/cost9_raw.txt (rows "H", REL=1 in instr_rel.py: discontinuity_restart, enable_substep_state_correction, device_path='interface', control_tick='state'; hbt / fwd: the rule only) -->
+
+Circuits whose gate drive is a ramp cost much more than the table says: each
+ramp corner is a discontinuity of slope that the restart rule answers with its
+three restart steps. `examples/scripts/run_boost_realistic_igbt.py` takes 92198
+restart steps and runs in 45 s instead of 3.5 s (peak memory 907 MB instead of
+179 MB); its V_out moves from 19.62 V to 19.75 V, the value `trbdf2` at `rtol`
+1e-7 and the 2.x defaults at dt/16 both give (19.751 V).
+<!-- src: measured 2026-12-05 on 3.0.0 (macOS), wall time and peak RSS of the script under both default sets -->
 
 In plain terms: a fixed-step run takes about 1.25 to 1.4 times the
 instructions it took; a variable-step run about the same as on this code with

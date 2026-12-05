@@ -99,7 +99,7 @@ print(f"f_sw = {params.f_sw/1e3:.0f} kHz")
 
 We cold-start the Pulsim simulation (no warm-state for transformer
 flux is straightforward to compute) and run for 1 ms. With the default
-coupling $k = 0.99$ the output lands about 8 % below the ideal
+coupling $k = 0.99$ the output lands about 10 % below the ideal
 $n D V_g/(1-D)$; the summary explains why.
 """))
 
@@ -149,7 +149,7 @@ for k in (0.99, 0.999, 0.99999):
     cells.append(md(r"""
 ## Summary
 
-The Pulsim flyback settles about 8 % below the ideal analytical
+The Pulsim flyback sits about 10 % below the ideal analytical
 $V_o$, and almost all of that is the transformer **leakage**
 ($k = 0.99$): the energy stored in the leakage inductance at turn-off
 is not transferred to the secondary, and the secondary current needs

@@ -81,7 +81,7 @@ At $D = 0.5$ (the natural symmetric design point):
 
 `00_flyback_pulsim_validation.ipynb` runs the switched flyback in
 Pulsim. With the coupled-inductor coupling $k = 0.99$ the output sits
-about 8 % below $n D V_g/(1-D)$ — leakage, not a solver limitation —
+about 10 % below $n D V_g/(1-D)$ — leakage, not a solver limitation —
 and the gap closes as $k \to 1$ (the notebook sweeps it). The math
 self-consistency checks (poles, DC gains, ss2tf round-trip) are in
 notebook 1; notebook 2 closes the loop on a pure-Python switched model,
