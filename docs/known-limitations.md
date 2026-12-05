@@ -121,6 +121,20 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   trapezoidal steps under-resolve the same tail (τ = 0.8·dt – 3.2·dt: the
   turn-off 0.45 – 0.15·dt early, the method's own error, converging).
 
+* **Two diodes turning on at one instant from a leakage-held node, with the
+  split** (`discontinuity_restart=True, enable_substep_state_correction=True`):
+  the fixed-step engine locates such a tie within a step `dt`, not within the
+  locator's usual accuracy (1e-8 s or better for a single diode). On the 325 V
+  diode bridge of `python/tests/test_recorders.py` (D1 + D4 at 23.578 ms, their
+  common node `dn` held only by a 1 MΩ tie and the 1e-9 S off-conductances,
+  dt = 1 µs) pwl reads v(dn) = −8.65e-5 V about 1 µs before the turn-on where the
+  exact engine reads −1.078e-4 V, locates D4 alone 9.05e-8 s early, and D1 after
+  it anywhere from 1.04e-8 s early to 4.4e-7 s late, or not apart from D4
+  (8 bridges with their parameters moved by 1e-12 relative). Which way the tie falls also moves
+  `restart_crossings_unmoved` (2 to 6 on those bridges) and the event-factor
+  counters. The exact engine and `trbdf2` do not have it; with
+  `mode_selection='auto'` the same bridge reads 2.58e-9 s (nominal run only).
+
 * **Restart rule with branch-form diodes** (`discontinuity_restart=True`):
   an ON branch-form diode whose current stays inside the noise band
   (about 1e-8 A) over the solved interval, or reads inside it at a solve of

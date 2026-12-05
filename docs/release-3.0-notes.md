@@ -392,11 +392,16 @@ the new defaults is most likely to meet:
 - **Located turn-offs in circuits with coupled windings or refreshed devices**
   (Newton devices, IGBT tail, C_oss, machines, saturable cores) are not moved to
   the crossing; each is counted in `result.counters["restart_crossings_unmoved"]`.
-  Plain diode circuits can leave some unmoved too: on a single-phase bridge
-  (`dt` = 1 µs, 40 ms) 6 crossings stay unmoved, and one of its 11 commutations
-  is recorded 9.05e-8 s from the exact instant (5.16e-9 s before the kept split
-  piece became the backward-Euler solve; 2.58e-9 s with `mode_selection='auto'`).
-  <!-- src: python/tests/test_recorders.py::test_event_rows_against_the_bridge_truth[pwl], measured 2026-12-05 on 0d3bbcb6; bisected to ce9835e6 -->
+  Plain diode circuits can leave some unmoved too, and how many is decided at
+  round-off: on a single-phase bridge (`dt` = 1 µs, 40 ms) 2 to 6 crossings stay
+  unmoved over parameter changes of 1e-12 relative.
+- **Two diodes turning on at one instant from a node held only by leakage** are
+  located within one step on the fixed-step engine, not within its usual 1e-8 s:
+  on that bridge the first diode is recorded 9.05e-8 s early and the second up to
+  4.4e-7 s late (`dt` = 1 µs; every single-diode commutation within 4.3e-9 s;
+  2.58e-9 s with `mode_selection='auto'`). The exact engine and `trbdf2` locate
+  the pair together.
+  <!-- src: python/tests/test_recorders.py::test_event_rows_against_the_bridge_truth[pwl, pwl-rule]; fuzz of 8 bridges at 1e-12 relative, 2026-12-05, on fc3748bc with the rule and split explicit; docs/known-limitations.md -->
 - **Restart rule, recorders**: in-loop integrals and the stored-array
   trapezoid differ on a restart step (both close to the truth; documented
   bound).

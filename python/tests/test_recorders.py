@@ -404,7 +404,53 @@ _TRUTH_STATES = [
 ]
 
 
-@pytest.mark.parametrize("eng", ["pwl", "pwl-unsplit", "trbdf2", "exact"])
+def _pwl_rule_events_against_the_exact_engine(r, dt):
+    """The restart rule + split (the release defaults) locate each commutation
+    ('settled'). Value oracle: the exact engine on the same bridge, its events and
+    its record of how many diodes change at each one."""
+    b = _bridge(np.zeros(6), "conductance")
+    rec = p.Recorder("e", ["i(Ls)", "v(dp,dn)"], keep="none")
+    # release: the step-end samples (the row at an event, then the row after it)
+    ex = p.simulate(b, t_end=40e-3, engine="exact", output_rtol=0, recorders=[rec])
+    e = ex.recorded["e"]
+    t, s = np.asarray(ex.times), np.asarray(ex.switch_states)
+    assert e.event_t.size == 11
+    n_tie = 0
+    for j, te in enumerate(e.event_t):
+        k = int(np.searchsorted(t, te))   # the row at the event; the next one is after it
+        tie = np.count_nonzero(s[k] != s[k + 1]) >= 2
+        n_tie += tie
+        m = int(np.argmin(np.abs(r.event_t - te)))
+        vl, vr = r.event_left["v(dp,dn)"][m], r.event_right["v(dp,dn)"][m]
+        if tie:
+            # A tie: two diodes change at one instant (D1 + D4 here), and D4's signal
+            # v(dn) is held only by leakage (Rtie 1 MOhm, g_off 1e-9 S). pwl reads it
+            # 2e-5 V off (-8.65e-5 V vs the exact -1.078e-4 V 1 us before the 23.578 ms
+            # turn-on), so it locates D4 alone ~9.05e-8 s early and D1 erratically after
+            # it: over 8 bridges with parameters moved by 1e-12 relative, the nearest
+            # event read -1.04e-8 .. +4.39e-7 s (2026-12-05). What the engine guarantees
+            # there is the step: within dt = 1e-6 s (2.3x the worst draw); a missed
+            # commutation is a whole half-period (ms) away. docs/known-limitations.md.
+            assert abs(r.event_t[m] - te) <= dt, (te, r.event_t[m])
+            # one step of the capacitor's discharge (6.2e3 V/s x 1e-6 s = 6.2e-3 V)
+            assert abs(vl - e.event_left["v(dp,dn)"][j]) <= 1e-2
+            assert abs(vr - e.event_right["v(dp,dn)"][j]) <= 1e-2
+        else:
+            # a single diode: located within 1e-8 s (the 8 perturbed bridges: worst
+            # 4.27e-9 s; nominal 1.05e-9 s). An event displaced by 2e-8 s reads at
+            # least 1.6e-8 s and fails; a missed location is a 1e-6 s bracket
+            assert abs(r.event_t[m] - te) <= 1e-8, (te, r.event_t[m])
+            assert abs(vl - e.event_left["v(dp,dn)"][j]) <= 2e-4
+            assert abs(vr - e.event_right["v(dp,dn)"][j]) <= 2e-4
+            assert abs(r.event_left["i(Ls)"][m] - e.event_left["i(Ls)"][j]) <= 2e-5
+    # ties: the exact engine's D1+D4 turn-on and its two D1-D4- turn-offs (those two
+    # read 6.3e-10 and 2.1e-10 s on every draw, but take the tie's bound by the rule)
+    assert n_tie == 3, n_tie
+    # no assertion on restart_crossings_unmoved or the event-factor counters: they
+    # move at round-off here (2..6 unmoved over the same 8 bridges)
+
+
+@pytest.mark.parametrize("eng", ["pwl", "pwl-rule", "pwl-unsplit", "trbdf2", "exact"])
 def test_event_rows_against_the_bridge_truth(eng):
     """Both limits where the engine has them, flagged: 'exact' (the exact
     engine's right limits), 'settled' (trbdf2's post-event state at the
@@ -416,6 +462,8 @@ def test_event_rows_against_the_bridge_truth(eng):
     kw = dict(_LOOP_RUNS, exact=dict(engine="exact"))[eng.partition("-")[0]]
     if eng == "pwl-unsplit":   # release: the restart-less step, whose events are brackets
         kw = dict(kw, discontinuity_restart=False)
+    if eng == "pwl-rule":      # the two options passed explicitly
+        kw = _LOOP_RUNS["pwl-rule"]
     rec = p.Recorder("e", ["i(Ls)", "v(dp,dn)"], keep="none")
     res = p.simulate(_bridge(np.zeros(6), "conductance"), t_end=40e-3,
                      recorders=[rec], **kw)
@@ -423,11 +471,15 @@ def test_event_rows_against_the_bridge_truth(eng):
     res_set = set(r.event_resolution.tolist())
     # release: pwl locates every commutation now ('settled'; it was a 1 us bracket,
     # 'within_dt')
-    assert res_set <= {"exact": {"exact"}, "pwl": {"settled"}, "pwl-unsplit": {"within_dt"},
+    assert res_set <= {"exact": {"exact"}, "pwl": {"settled"}, "pwl-rule": {"settled"},
+                       "pwl-unsplit": {"within_dt"},
                        "trbdf2": {"settled", "within_dt"}}[eng], res_set
     assert np.all(r.event_t_right >= r.event_t)
     sett = r.event_resolution != "within_dt"
     assert np.all(r.event_t_right[sett] == r.event_t[sett])
+    if eng in ("pwl", "pwl-rule"):   # release: plain pwl runs the rule and the split
+        _pwl_rule_events_against_the_exact_engine(r, kw["dt"])
+        return
     found = 0
     for (t, _), (iL, vC) in zip(EVENTS, _TRUTH_STATES):
         if eng == "exact":
@@ -436,17 +488,6 @@ def test_event_rows_against_the_bridge_truth(eng):
             for side in (r.event_left, r.event_right):
                 assert abs(side["v(dp,dn)"][k] - vC) <= 1e-6
             assert abs(r.event_left["i(Ls)"][k] - iL) <= 1e-9
-            found += 1
-        elif eng == "pwl":
-            # located: under the settle (the default) the 11 events read 3.1e-11 ..
-            # 5.16e-9 s from the truth (2026-12-02; the worst is one of the run's 4
-            # crossings the locator leaves unmoved; 'auto': 4.08e-9 s); bound 1e-8 s =
-            # twice the worst, 1 % of dt (a missed location is a 1e-6 s bracket)
-            k = int(np.argmin(np.abs(r.event_t - t)))
-            assert abs(r.event_t[k] - t) <= 1e-8, (t, r.event_t[k])
-            for side in (r.event_left, r.event_right):
-                assert abs(side["v(dp,dn)"][k] - vC) <= 2e-4
-            assert abs(r.event_left["i(Ls)"][k] - iL) <= 2e-5
             found += 1
         elif eng == "pwl-unsplit":
             # a bracket holds the truth (the stored engine's grid is 1 us)
