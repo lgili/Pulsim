@@ -583,11 +583,12 @@ trbdf2 time-weighted 6.330 V, sample mean 4.607 V
 
 The engines agree; the sample mean on the variable grid does not.
 When two engines disagree, check the metric before blaming an engine.
-Compare ripple too: the buck of 3.2 reads 11.999 V on both engines but
-16.8 mV pp with `dt` and 16.7 mV without (analytic 16.0 mV): `min`,
-`max` and `ripple_pp` are sample extremes, which the variable grid
-(about 8 samples per period) can miss. Read ripple from a fixed-`dt`
-run, or `np.interp` onto a uniform grid.
+Compare ripple too: the buck of 3.2 reads 11.999 V on both engines and
+16.8 mV pp with `dt`, 16.7 mV without (analytic 16.0 mV): 0.8 mV is
+start-up ringing still inside the 8-10 ms window. Within one period it
+is 15.97 mV with `dt`, 15.79 mV without: `min`, `max` and `ripple_pp`
+are sample extremes, which the variable grid (about 8 samples per
+period) misses, interpolated or not. Read ripple from a fixed-`dt` run.
 
 ### 6.3 Step-size convergence
 
