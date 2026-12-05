@@ -309,6 +309,9 @@ def test_a_late_turn_off_row_is_not_read_as_a_value_of_the_run():
                for c in res.commutation_events)
     ri = list(res.right_limit_index)
     assert k not in ri and len(ri) > 50   # that row alone, the other events keep theirs
+    # a late row whose solve fails is not stored and is counted, as any failed row: 143
+    # measured (43 of them late); 100 when those 43 went uncounted. Bound halfway.
+    assert res.n_right_limit_fallbacks >= 120
     lo, hi = sorted((v[k], v[k + 1]))
     band = 1e-6 * (1.0 + abs(lo) + abs(hi))
     mid = res.at("v(pri_pos)", 0.5 * (t[k] + t[k + 1]))
