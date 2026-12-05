@@ -315,7 +315,7 @@ class SimulationResult:
     @property
     def counters(self) -> dict[typing.Any, typing.Any]:
         """
-        Fixed-step loop counters (pwl engine; 0 elsewhere): `switch_fn_calls` (schedule evaluations in the step loop, one per distinct solve time), `segment_searches` (segment lookups not absorbed by the last-segment memo), `rollback_snapshots` (steps whose pre-step state was copied for a possible rollback).
+        Fixed-step loop counters (pwl engine; 0 elsewhere): `switch_fn_calls` (schedule evaluations in the step loop, one per distinct solve time), `segment_searches` (segment lookups not absorbed by the last-segment memo), `rollback_snapshots` (steps whose pre-step state was copied for a possible rollback), `newton_tie_accepts` / `newton_tie_residual_max` (solves accepted with an isolated island's preflight tie stiffened, and the largest residual they left on the original equations, in A).
         """
     @property
     def cpu_time_seconds(self):
@@ -343,6 +343,11 @@ class SimulationResult:
     def final_snapshot(self) -> SolverSnapshot:
         """
         Complete state at the end of the run. Pass it to simulate(resume_from=...) to continue EXACTLY where this left off.
+        """
+    @property
+    def floating_island_notes(self) -> list[str]:
+        """
+        One line per floating capacitor island held to ground only by resistors whose common-mode voltage the engine found and did not correct (simulate() warns once per run).
         """
     @property
     def gate_edge_right_limits(self) -> int:
@@ -4744,6 +4749,8 @@ def _eval_expr(text: str, names: collections.abc.Sequence[str], values: collecti
     """
     Evaluate a parameter expression (ir/expr.hpp) over names = values.
     """
+def _find_weak_group(graph: Graph, pool: DevicePool, result: SimulationResult) -> typing.Any:
+    ...
 def _gated_capabilities() -> dict[typing.Any, typing.Any]:
     """
     The gated PWL devices' engine column (add-pwl-igbt-and-thyristor): {'GateHeld'|'Latching': {engine: bool}}; False refuses with UnsupportedError(feature='gated_diode').
