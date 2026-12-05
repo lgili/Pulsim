@@ -39,7 +39,7 @@
 - [x] 7.1 `steady_state.py` and `_diode_state.py` reviewed: `_diode_state` reads `t_estimated` only for `trbdf2`; `steady_state` rounds it to the nearest grid index for its pattern check, which stays a valid "same commutation sequence" test
 - [x] 7.2 Option comment in `SolverOptions`; `UnsupportedError` when set without the restart rule; stubs
 - [x] 7.3 `CHANGELOG.md` **BREAKING**; `AI_GUIDE.md` §3.2 and trap 10; `docs/known-limitations.md` and `KNOWN_LIMITATIONS.md` rows updated (the `make_pwm_switch_fn` row stays: the default is off)
-- [ ] 7.4 Default flip and golden regeneration in one commit, with the harness table — owner decision, together with the restart rule's flip — 2026-12-01: release-branch-only, read on `origin/release/core-next-defaults-m858` 28f658b6: `enable_substep_state_correction` follows the restart rule's resolved value there (release 1.8) and is flipped with it (R1)
+- [x] 7.4 Default flip and golden regeneration in one commit, with the harness table — owner decision, together with the restart rule's flip — 2026-12-01: release-branch-only, read on `origin/release/core-next-defaults-m858` 28f658b6: `enable_substep_state_correction` follows the restart rule's resolved value there (release 1.8) and is flipped with it (R1) — done in 3.0.0 (checked 2026-12-05 on 0c7aa738): `python/pulsim/_plan.py` `DEFAULT_SUBSTEP_STATE_CORRECTION = True`, resolved after the restart rule in `simulate()` (`python/pulsim/__init__.py`), `python/tests/test_restart_default_resolution.py`; goldens regenerated with the restart flip (`benchmarks/RELEASE_GOLDEN_DIFF.md`); release notes row 2. Not checked: that it was one commit
 
 ## 8. Verification
 - [x] 8.1 `ruff check`, `pytest`, `ctest`, stub check

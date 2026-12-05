@@ -167,9 +167,9 @@ at equal times or time-weighted measures, never sample means.
 - [ ] 15.3 Tests: the DCM buck, boost and bridges give the same mode sequence on the three strategies; the interrupted-inductor and capacitor-loop records are identical on the three strategies within 1e-9 relative
 
 ## 16. Strategy selectors (D11)
-- [ ] 16.1 `engine='auto'|'exact'|'pwl'|'trbdf2'`, `'dsed'` alias; route reason in the result — partial (2026-11-29): `'auto'`, `'trbdf2'`, `'pwl'`, `'exact'` and the `'dsed'` alias exist with `result.engine_used` / `engine_route_reason` (`python/tests/test_engine_default_routing.py`, passes on this head); missing: D11's `auto` (exact where eligible, TR-BDF2 elsewhere), which is exact 14.x's hybrid
+- [x] 16.1 `engine='auto'|'exact'|'pwl'|'trbdf2'`, `'dsed'` alias; route reason in the result — partial (2026-11-29): `'auto'`, `'trbdf2'`, `'pwl'`, `'exact'` and the `'dsed'` alias exist with `result.engine_used` / `engine_route_reason` (`python/tests/test_engine_default_routing.py`, passes on this head); missing: D11's `auto` (exact where eligible, TR-BDF2 elsewhere), which is exact 14.x's hybrid — closed 2026-12-05 (spec cleanup): the missing part does not apply, the 3.0 release kept the `engine='auto'` route to exact opt-in, owner decision 2026-12-02, `docs/release-3.0-notes.md` "Available as an option", `python/pulsim/_plan.py` `AUTO_EXACT_ROUTE = False`
 - [ ] 16.2 Tests: each name runs the strategy of the D11 table (asserted from the route record); `'dsed'` and `'exact'` bit-identical
 
 ## 17. Default flip (in the single number-changing release)
-- [ ] 17.1 Defaults: `auto` route, selection service, SDIRK×3 restart; legacy names and policies warn
-- [ ] 17.2 Re-baseline through the reference harness with the other number-changing defaults; CHANGELOG
+- [ ] 17.1 (not doing: the 3.0 release kept the `engine='auto'` route and `mode_selection='auto'` opt-in, owner decision 2026-12-02; the SDIRK restart arrived as the restart rule's default, `docs/release-3.0-notes.md` row 1) Defaults: `auto` route, selection service, SDIRK×3 restart; legacy names and policies warn
+- [ ] 17.2 (not doing: the 3.0 re-baseline was done by `update-number-changing-release` without 17.1's flips) Re-baseline through the reference harness with the other number-changing defaults; CHANGELOG

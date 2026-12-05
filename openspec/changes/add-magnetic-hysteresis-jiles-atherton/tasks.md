@@ -44,7 +44,7 @@
 
 - [x] 3.1 Extend the YAML parser for `device_type: hysteretic_inductor`.
   (Reconciled 2026-11: loader type hysteretic_inductor (1.5.0).)
-- [ ] 3.2 Round-trip test: YAML → builder → simulate → expected hysteresis loop within 5 %.
+- [x] 3.2 Round-trip test: YAML → builder → simulate → expected hysteresis loop within 5 %. — checked 2026-12-05 (spec cleanup): `python/tests/test_hysteretic_core_in_loop.py::test_yaml_builds_the_in_loop_device` (the YAML run equals the builder run to 1e-9 of the peak; the builder run is held to a fine-step reference in `test_converges_with_dt_toward_a_fine_reference`)
   (Reconciled 2026-11: test_yaml_composite_devices.py checks the
   branches it creates; no test simulates a loop from YAML.)
 
