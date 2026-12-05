@@ -1,0 +1,77 @@
+"""Pins the common-mode voltage of tutorial 03's flyback secondary on ``engine='trbdf2'``.
+
+The secondary (``sec_gnd``, ``sec_pos``, ``vout``) floats, held to ground only by the automatic
+1 GOhm tie (or a user's weak tie), and the output diode ``Dout`` lies inside it. Each solve sets
+the island's voltage to ground only to round-off of ``C/(h*g_tie)``, so the stored rows read
+``sec_gnd`` at 1.2e5 V (no ``dt``), 3.0e7 V (``dt`` = 1e-7) and 1.3e9 V (1 MOhm tie) while the
+output (``vout - sec_gnd``) was right, and nothing warned. The engine's island correction
+(``step/island_cm.hpp``) refused an island a diode touches; it now counts a diode or switch with
+both ends in the island as inside it. Model value: the island's summed KCL is
+G_tie * v(sec_gnd) = 0, so its common mode is zero (the fixed engine's rows read at most
+0.0451 V). update-3.0-follow-ups task 7.4, design.md "Flyback: the common-mode voltage in the
+cut rows" ("Cure on trbdf2").
+"""
+
+from __future__ import annotations
+
+import warnings
+
+import numpy as np
+import pytest
+
+import pulsim as p
+
+
+def _run(t_end, dt=None, tie=None, probe=False):
+    """Tutorial 03's flyback (docs/tutorials/03-flyback-isolated.md) on the variable-step engine.
+    probe: a 0 A current source across the secondary, which makes the island ineligible for the
+    correction (the uncorrected run, same circuit)."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 24.0)
+    b.add_transformer("T1", "vin", "sw_pri", "sec_gnd", "sec_pos", L_p=200e-6, L_s=200e-6, k=0.95)
+    b.add_mosfet("Q1", "sw_pri", "gnd")
+    b.add_diode("Dout", "sec_pos", "vout", 1e3, 1e-9, V_th=0.7)
+    b.add_capacitor("Cout", "vout", "sec_gnd", 47e-6)
+    b.add_resistor("R_L", "vout", "sec_gnd", 10.0)
+    if tie is not None:
+        b.add_resistor("R_iso", "sec_gnd", "gnd", tie)
+    if probe:
+        b.add_current_source("I0", "vout", "sec_gnd", 0.0)
+    pwm = p.make_pwm_switch_fn(100e3, 0.40, b.switch_index_of("Q1"), b.graph.num_switches)
+    kw = {} if dt is None else {"dt": dt}
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        res = p.simulate(b, t_end=t_end, engine="trbdf2", switch_fn=pwm, **kw)
+    return res, [str(x.message) for x in w]
+
+
+CONFIGS = [(None, None), (1e-7, None), (None, 1e6)]
+IDS = ["tutorial", "dt_1e-7", "tie_1MOhm"]
+
+
+@pytest.mark.parametrize("dt, tie", CONFIGS, ids=IDS)
+def test_trbdf2_flyback_rows_keep_the_common_mode(dt, tie):
+    """Every stored row, grid and event (``with_event_limits``): |sec_gnd| <= 1 V, zero plus
+    margin over the round-off the fixed engine reads (0.0451 V); the defect read 1.2e5..1.3e9 V."""
+    res, msgs = _run(2e-3, dt=dt, tie=tie)
+    for view in (res, p.with_event_limits(res)):
+        sg = np.asarray(view.v("sec_gnd"))
+        assert np.abs(sg[1:]).max() <= 1.0   # (row 0: the start as given)
+    assert not [m for m in msgs if "sec_gnd" in m and "reached" in m]
+
+
+@pytest.mark.parametrize("dt, tie", CONFIGS, ids=IDS)
+def test_trbdf2_flyback_correction_moves_only_the_common_mode(dt, tie):
+    """Against the uncorrected run (the same circuit with a 0 A probe that makes the island
+    ineligible): the same step times, and the secondary's internal voltages and the primary's
+    node within round-off of the larger common mode the uncorrected rows carry."""
+    (r, _), (r0, msgs0) = _run(2e-3, dt=dt, tie=tie), _run(2e-3, dt=dt, tie=tie, probe=True)
+    assert any("floating capacitor island" in m and "'I0'" in m for m in msgs0)
+    assert np.array_equal(np.asarray(r.times), np.asarray(r0.times))
+    cm0 = np.abs(np.asarray(r0.v("sec_gnd")))
+    for a, b in (("vout", "sec_gnd"), ("sec_pos", "sec_gnd")):
+        d = np.asarray(r.v(a)) - np.asarray(r.v(b))
+        d0 = np.asarray(r0.v(a)) - np.asarray(r0.v(b))
+        # a difference of two nodes each rounded at the uncorrected common mode's scale
+        assert np.all(np.abs(d - d0) <= 1e-9 * np.maximum(1.0, cm0) + 1e-9 * np.abs(d0))
+    assert np.array_equal(np.asarray(r.v("sw_pri")), np.asarray(r0.v("sw_pri")))
