@@ -69,7 +69,7 @@ the power the capacitors actually hold. Runs with the rule off (snapshots
 included), runs without loss ports and `engine='trbdf2'` are unchanged bit for
 bit.
 
-### Fixed
+### Fixed: a forward converter on `trbdf2` without `dt` read the wrong output
 
 - **Variable step (`trbdf2`) without `dt`: a forward converter's rectifier diode
   held in the wrong state.** Without `dt` the engine's smallest steps scale with
