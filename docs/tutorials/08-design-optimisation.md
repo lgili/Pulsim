@@ -193,13 +193,14 @@ error at relative steps 1e-6 … 1e-2 (`add-parameter-sensitivities`):
 
 | engine | relative error |
 |---|---|
-| `pwl`, dt = T/100 | −9.3, −9.5, −12.9, +2.0, −0.46 |
-| `pwl`, dt = T/400 | +9.1, +9.1, +2.6, −0.040, +0.041 |
-| `trbdf2`, default tolerances | −1.1e-4 … +2.9e-3 |
+| `pwl`, dt = T/100, `discontinuity_restart=False` | −9.3, −9.5, −12.9, +2.0, −0.46 |
+| `pwl`, dt = T/400, `discontinuity_restart=False` | +9.1, +9.1, +2.6, −0.040, +0.041 |
+| `pwl`, dt = T/100 (default) | −1.7e-5, −1.7e-5, −1.6e-5, +1.5e-5, +3.1e-3 |
+| `trbdf2`, default tolerances | −5.9e-2, −2.9e-3, +9.8e-4, −1.2e-4, +3.0e-3 |
 
-The fixed engine puts each diode commutation on its grid, so an
-event-dependent KPI is a staircase in the parameters and its gradient
-is noise. The evaluator offers no finite differences; use a
+Without the restart rule the fixed engine puts each diode commutation on
+its grid, so an event-dependent KPI is a staircase in the parameters and
+its gradient is noise. The evaluator offers no finite differences; use a
 derivative-free optimiser (NSGA-II, CMA-ES, a Latin-hypercube sample).
 
 ## 5. The worked example and its parts

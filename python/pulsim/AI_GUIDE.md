@@ -107,8 +107,8 @@ v_C(tau) = 3.161 V [trbdf2], exact 3.161 V
 ### 3.2 Buck converter with a PWM `switch_fn`
 
 A `switch_fn` maps `t` to a `SwitchStateMask`. On the fixed-step engine
-gate edges fall on the `dt` grid (unless split), so make the on-time a
-whole number of steps (trap 10):
+the split (default) takes gate edges at their instant; still make the
+on-time a whole number of steps (trap 10):
 
 ```python
 DT = 1e-7
@@ -465,7 +465,7 @@ Measured on this version; the last column is the fix.
 | 7 | Tie an isolated secondary or a floating neutral to ground with a tiny resistor | A milliohm tie is a galvanic bond. Tutorial 04's VSI: a 1 mOhm neutral-to-rail tie drove 58.8 A DC per phase | Leave it to `auto_regularize` (default on): the run's copy gets 1 GOhm per floating subnet (`res.plan.ties`). Own tie: >= 1 MOhm |
 | 8 | `res.v` of a floating DC rail is the DC voltage | It is to ground. Bridge with `ac_b="gnd"`, load across `dp`/`dn`: `v("dp")` spans -0.7..325.0 V, `v("dn")` -325.0..0.7 V; `dp - dn` averages 321.85 V | `res.v("dp") - res.v("dn")`, or ground one DC rail (3.3) |
 | 9 | `discontinuity_restart=False` is harmless | Stale history at each gate edge, source jump and start: first order, ringing | Keep the default |
-| 10 | Any `dt` works with PWM | Gate edges land on the `dt` grid unless split. Buck D = 0.25, 100 kHz, `make_pwm_switch_fn`: 6.24 V at `dt=2e-7` (12.5 steps run as 13), 6.00 V at `1e-7` | Whole-step `D/f_sw` (3.2), or 6.3 + `enable_substep_state_correction=True`: helper edges are split, order 2 |
+| 10 | Any `dt` works with PWM | With the split off (`discontinuity_restart=False`) gate edges land on the `dt` grid. Buck D = 0.25, 100 kHz, `make_pwm_switch_fn`: 6.24 V at `dt=2e-7` (12.5 steps run as 13), 6.00 V at `1e-7`; split on (default): 6.00 V at both | Keep the split on (edges split, order 2), or whole-step `D/f_sw` (3.2) |
 | 11 | Omitting `switch_fn` leaves switches open | Undriven switches are refused by name; `undriven='closed'` runs them ALL CLOSED: the buck of 3.2 then settles at 24.0 V, not 12 V | Pass `switch_fn` for controlled switches |
 | 12 | `except Exception:` around `simulate` keeps a script robust | A broad except turns a refusal into a silent wrong answer | Let it raise, or catch `p.PulsimError` (`.engine`, `.feature`) |
 | 13 | A warning from a run without `dt` is noise | It names what TR-BDF2 could not guarantee (a diode on its conduction boundary, a pulse narrower than its sampling). Silence is no proof: a one-shot pulse under a quarter of the step ceiling (`dt`, else `t_end/1000`) can be skipped | Rerun with `dt`, compare (6.2); `dt` <= 4x the narrowest pulse |
@@ -584,9 +584,9 @@ trbdf2 time-weighted 6.330 V, sample mean 4.607 V
 The engines agree; the sample mean on the variable grid does not.
 When two engines disagree, check the metric before blaming an engine.
 Compare ripple too: the buck of 3.2 reads 11.999 V on both engines but
-16.8 mV pp with `dt` and 15.4 mV without (analytic 16.0 mV): `min`,
+16.8 mV pp with `dt` and 16.7 mV without (analytic 16.0 mV): `min`,
 `max` and `ripple_pp` are sample extremes, which the variable grid
-(about 20 samples per period) misses. Read ripple from a fixed-`dt`
+(about 8 samples per period) can miss. Read ripple from a fixed-`dt`
 run, or `np.interp` onto a uniform grid.
 
 ### 6.3 Step-size convergence

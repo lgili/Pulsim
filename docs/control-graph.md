@@ -123,7 +123,7 @@ ch.tick_counts                                             # [200, 400]
   you call `chain.reset()`. A circuit's C blocks do not carry over: every
   run starts each block from its declared initial state (a `Circuit` is
   immutable, so `simulate(c)` twice is bit-identical); only
-  `resume_from=` continues them (graph state in the snapshot is task 6).
+  `resume_from=` continues them (the graph state rides in the snapshot).
 - `dt` passed to a block is its group's period.
 - Groups due at the same instant run in one pass of the schedule, so a
   fast group reading a slow group's signal sees that instant's value.
@@ -314,6 +314,5 @@ snapshot state `x(t_end)`, where the uninterrupted `pwl` run used
 
 ## Not yet
 
-Continuous-rate blocks solved with the circuit, tick events on the
-unified event queue, comparator state events, and graph
-state in the solver snapshot (tasks 6–7 of `add-compiled-control-graph`).
+Continuous-rate blocks solved with the circuit and comparator state
+events (task 7 of `add-compiled-control-graph`).

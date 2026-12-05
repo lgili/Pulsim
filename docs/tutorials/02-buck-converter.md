@@ -104,7 +104,7 @@ an edge of `make_pwm_switch_fn` that falls on a `dt` grid point takes effect
 at that point, so every period has the same duty: at 9–10 ms of a 10 ms run
 the output shows ≈ 16 mV peak-to-peak, the switching ripple that
 `ΔI / (8 f C)` predicts. With an on-time that is not a whole number of
-steps the edge moves to the next grid point. See trap 10 and section 3.2
+steps the event split (the default) takes the edge at its own instant. See trap 10 and section 3.2
 of `python -m pulsim.guide`.
 
 ## What's going on internally
@@ -147,7 +147,7 @@ res = p.simulate(lc.builder, t_end=lc.options.t_end, dt=lc.options.dt, switch_fn
 
 ## Try this next
 
-- **Change duty.** Set `DUTY = 0.25` → `V_out ≈ 5.82 V`; `DUTY = 0.75` → `V_out ≈ 17.82 V` (means over 9–10 ms of a 10 ms run). Both sit 0.18 V below `D · V_in` because the fixed-step engine evaluates `switch_fn` on the `dt` grid: an on-time of `0.25 · 10 µs = 2.5 µs` is 12.5 steps of 0.2 µs and is not representable. Halve `dt` to `1e-7` (25 steps) and the means become 5.99 V and 17.99 V. Pick `dt` so that `D · T` is a whole number of steps.
+- **Change duty.** Set `DUTY = 0.25` → `V_out ≈ 6.00 V`; `DUTY = 0.75` → `V_out ≈ 18.00 V` (means over 9–10 ms of a 10 ms run). An on-time of `0.25 · 10 µs = 2.5 µs` is 12.5 steps of 0.2 µs; the event split (the default) takes the edge at its own instant. With the 2.x defaults (`discontinuity_restart=False`) the edge moves to the next grid point and the means are 6.24 V and 18.24 V. Pick `dt` so that `D · T` is a whole number of steps when you turn the split off.
 - **Vary frequency.** Drop to `F_PWM = 20 kHz` and watch the output ripple grow.
 - **Continuous → discontinuous conduction.** Raise the load resistance to 100 Ω. The inductor current goes to zero each cycle; the diode bit switches OFF too. The cache handles this without any code change.
 - **Add closed-loop control.** Replace the constant `DUTY` with a duty-cycle command that depends on `v_out` (via your own switch_fn lambda). Welcome to compensator design.
