@@ -233,7 +233,7 @@ def main():
     # the circuit through b_extra_fn, which the engine reads as a function of time. A plain step
     # applies the mean of the last two outputs; the three restart steps after a source jump (the
     # load-torque steps here) read the new output for the whole step, a half-step shift for three
-    # steps that the sliding-mode observer answers with a speed-error spike (1.12 % of rated
+    # steps that the sliding-mode observer answers with a speed-error spike (1.12 % of ω
     # against 0.32 %, the value both settings converge to with the plant sub-stepped 4x and 16x).
     p.simulate(b, t_end=T_END, dt=DT, switch_fn=lambda t: p.SwitchStateMask(0),
                step_observer=step_observer, b_extra_fn=b_extra, discontinuity_restart=False)

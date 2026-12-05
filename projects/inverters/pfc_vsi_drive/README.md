@@ -228,6 +228,13 @@ and `I_L002` match PSIM within 1.5 % at OP 2.2 and OP 2.3.
   1014.6 W), so the `P_in` row is not compared like for like.
 * OP 2.2 boost-MOSFET and SiC-diode junction temperatures are 39–41 %
   below PSIM.
+* `I_F500_rms` reads 3.53 A at both operating points (Pulsim 2.x: 3.39 /
+  3.40 A). With the circuit step 16 times finer both versions read 3.48 A,
+  so the 3.0 value is +1.4 % from the model's own answer and the 2.x value
+  was −2.5 %. `R_load` was tuned against PSIM's OP 2.2 figure on the 2.x
+  value and has not been retuned: the model itself sits +3.0 % (OP 2.2)
+  and −0.8 % (OP 2.3) from PSIM. The same finer step puts `PF` at 0.998 /
+  0.999.
 
 ## References
 

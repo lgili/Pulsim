@@ -47,7 +47,20 @@ tie retry (with the rule no tie is needed). The harness's `legacy` profile (`ben
 `legacy()`) reproduces the pre-release numbers through the explicit values
 above.
 
-### Examples under the new defaults: twelve printed numbers move, eleven toward a reference
+### Fixed: the design evaluator's `pss` route on `trbdf2` failed or not by round-off
+
+The `trbdf2` period map has jumps (a located event's instant) that can sit above the shooting's
+1e-9 closure. Newton then 2-cycles across one, or not, by round-off, and
+`Evaluator(engine='trbdf2', steady=SteadySpec(method='pss'))` failed with "the orbit error
+estimate 9.957e-08 stopped decreasing ... Loosen rtol": on every Linux and Windows run of a DCM
+buck at `rtol` 1e-5, and on 4 to 14.5 % of 200 macOS runs with its parameters moved by 1e-12,
+whatever the engine's `rtol` (unset included). The Evaluator has no closure setting to loosen,
+so it now does what the message asks: tenfold, at most twice, with the closure reached in
+`counters['pss_rtol']`. 0 of 1200 such runs fail and none needs the second step; a run that
+closed at 1e-9 before keeps its numbers. `periodic_steady_state()` called directly is unchanged
+and can still refuse this way: pass `rtol=1e-8` (a row in `docs/known-limitations.md`).
+
+### Examples under the new defaults: the printed numbers that move, each against a reference
 
 The examples guard (`python/tests/test_examples_claims.py`, `PULSIM_RUN_EXAMPLES=1`) failed twelve
 claims under the 3.0 defaults. Each was traced to the default that moves it (the restart rule
@@ -61,12 +74,29 @@ reference.
 | `converters/forward` V_o | 4.5195 V | 4.4769 V | exact engine 4.47693 V |
 | `converters/half_bridge` V_o | 4.6812 V | 4.6967 V | exact engine 4.69678 V |
 | `pfc_vsi_drive` OP 2.2 P_total | 74.18 W | 73.70 W | 73.35 W (controller held, circuit at dt/16) |
+| `pfc_vsi_drive` OP 2.3 P_ohm_L001, eta_inverter | 2.835 W, 0.956 | 2.804 W, 0.957 | 2.797 W, 0.9572 (same run) |
+| `pfc_vsi_drive` I_F500_rms (OP 2.2 / 2.3) | 3.39 / 3.40 A | 3.53 / 3.53 A | 3.48 / 3.49 A (same run) |
+| `pfc_vsi_drive` PF (OP 2.3) | 0.991 | 0.998 | 0.999 (same run) |
 | `m3c_3phase/06` DBPC current THD | 2.87 % | 2.54 % | `trbdf2` 2.532 % |
 | `m3c_3phase/07` peak capacitor spread | 11.02 kV | 9.50 kV | `trbdf2` 9.38 to 9.43 kV |
-| `m3c_3phase/08` release to RUNNING | 1.372 s | 1.471 s | `trbdf2` 1.469 s |
+| `m3c_3phase/08` release to RUNNING | 1.372 s | 1.471 s (macOS), 1.402 s (Linux) | `trbdf2` 1.469 s; the instant moves with round-off, see below |
 | `mmc/00` filtered v_ac peak | 156.95 V | 156.75 V | 156.73 V (both default sets at dt/64) |
 | `run_boost_realistic_igbt.py` V_out | 19.62 V | 19.75 V | `trbdf2` 19.751 V |
 | `run_psfb_ja_loss_analysis.py` P_out | 23.6 W | 22.9 W | exact engine 22.926 W |
+| `run_psfb_ja_loss_analysis.py` ferrite loss | 13.48 W | 13.15 W | 13.16 W (the same loss law on the exact engine's magnetising current) |
+| `run_boost_saturable_inductor.py` V_out | 19.62 V | 19.68 V | `trbdf2` 19.750 V |
+
+The PFC rows of the test are regression pins on the example's own print: the reference lies
+outside the P_total band (the example's step leaves +0.47 %). `pfc_vsi_drive`'s `R_load` was
+tuned to PSIM's `I_F500_rms` on the 2.x value, so its README row against PSIM moves from +0.3 %
+to +4.4 % at OP 2.2 (the model's own answer is +3.0 %) and from −3.4 % to +0.6 % at OP 2.3; the
+load was not retuned. The saturable boost's guard row stayed green and is re-pinned to hold its
+print and its reference; the script and its YAML said 19.62 V for both boosts. Two bands are
+wider than before, both on `m3c_3phase/08`: ±24 V to ±30 V on the new mean (the spread over dt,
+dt/2, dt/4, dt/16), and ±0.02 s to ±0.1 s on the release time. That instant is a slow threshold
+crossing on a plant whose capacitor sort is decided at round-off: the same run releases at
+1.471 s on macOS and 1.402 s on Linux, and at 1.432 to 1.527 s over the four steps, so the row
+is a sanity band, not evidence for either default set. The others keep their width.
 
 `debug_buck_bode_offset.py` measured the right amplitude; its own prediction assumed PWM edges
 rounded to the step, which the event split removed (the phasor now meets the averaged model,
@@ -77,7 +107,14 @@ One example gets worse and keeps the rule off: `run_pmsm_foc_sensorless_smo.py` 
 `discontinuity_restart=False`. Its controller's output reaches the circuit through `b_extra_fn`
 and changes every step; the three restart steps after a load step read it half a step earlier
 than a plain step does, and the sliding-mode observer answers with a speed-error spike (1.12 %
-of rated against 0.32 %). Open; see the release notes' limitations.
+of ω against 0.32 %). Open; see the release notes' limitations and the row in
+`docs/known-limitations.md` (a strict expected failure pins it).
+
+`run_boost_realistic_igbt.py` now takes 44 s where it took 0.2 s: each piece inside its 2 µs gate
+ramps is cut into 64 sub-steps (79 990 pieces, 5.04 million sub-steps), which is what puts V_out
+on the converged 19.751 V. `max_dt_halvings=3` gives 0.5 s and 19.672 V. `run_ac_sweep_buck.py`
+keeps its `dt ≤ ε·T_PWM/16` rule, but the duty quantisation it guards against is a 2.x effect:
+one point reads 27.742 dB at 1, 4 and 16 levels per step (2.x: 23.82 / 27.36 / 27.70 dB).
 
 ### An instantaneous current cut warns by the energy it destroys
 

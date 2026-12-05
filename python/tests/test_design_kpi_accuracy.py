@@ -20,6 +20,7 @@ that missed the error would read it 100x low (the T/800 case above).
 
 import warnings
 
+import numpy as np
 import pytest
 
 import pulsim as p
@@ -210,6 +211,25 @@ def test_an_explicit_trbdf2_pss_rtol_is_refined_with_the_step_ceiling(
     assert f"dt {T / 200:g}" in r.counters["kpi_accuracy"]
     true = abs(r.kpis["p_out"] - truth.kpis["p_out"])
     assert true / 3 <= r.counters["kpi_error"]["p_out"] <= 3 * true, true
+
+
+def test_a_shooting_refusal_for_a_looser_closure_is_retried_once_looser():
+    """The trbdf2 period map has jumps above the shooting's 1e-9 closure:
+    Newton 2-cycled across one, or not, by round-off, and the evaluation
+    failed with "the orbit error estimate 9.957e-08 stopped decreasing ...
+    Loosen rtol" (every Linux and Windows run of the first cell; draw 3
+    below on macOS arm64; 4 to 14.5 % of 200 draws at 1e-12, whatever the
+    engine's rtol). The Evaluator now loosens the closure tenfold, at most
+    twice, and records it: 0 of 1200 fail, none needs the second."""
+    rng = np.random.default_rng(7)
+    reached = set()
+    for i in range(6):
+        d = {} if i == 0 else {k: v * (1 + rng.uniform(-1, 1) * 1e-12)
+                               for k, v in (("L", 20e-6), ("C", 47e-6), ("R", 50.0))}
+        r = _ev(quad_buck, "trbdf2", "pss", options={"rtol": 1e-5}).evaluate(d)
+        assert r.status == "ok", (i, r.reason)
+        reached.add(r.counters["pss_rtol"])
+    assert reached <= {1e-9, 1e-8}, reached
 
 
 def test_the_exact_engine_transient_estimate_reads_the_settle_part():

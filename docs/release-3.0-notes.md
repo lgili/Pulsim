@@ -465,13 +465,26 @@ the new defaults is most likely to meet:
   engine reads `b_extra_fn` as a function of time. A plain fixed step applies
   the mean of the last two outputs; the three restart steps after any
   discontinuity in the circuit read the new output for the whole step, a
-  half-step shift for three steps. Most loops do not notice (12 of the 13
-  example scripts built this way keep their numbers); a sliding-mode observer
-  does: `run_pmsm_foc_sensorless_smo.py` reads a speed-estimate spike of 1.12 %
-  of rated after each load step against 0.32 %, and passes
+  half-step shift for three steps. Most loops do not notice: of the 13
+  example scripts built this way, the 7 others the examples guard pins keep
+  their claims, `run_im_direct_online_start.py` prints the same digits,
+  `run_bldc_6step.py` moves by 0.06 % in mean speed and `run_pmsm_foc.py` in
+  its last printed digit; `run_mmc_cascaded_pi.py` and
+  `run_mmc_three_phase_dc_ac.py` were not compared. A sliding-mode observer
+  does notice: `run_pmsm_foc_sensorless_smo.py` reads a speed-estimate spike of 1.12 %
+  of ω after each load step against 0.32 %, and passes
   `discontinuity_restart=False` for that reason. Declaring a jump at every step
   (`b_extra_next_jump`) is not a cure (1.20 %, spread over the run).
-  <!-- src: examples/scripts/run_pmsm_foc_sensorless_smo.py comment; measured 2026-12-05 on 3.0.0, the plant sub-stepped 4x and 16x gives 0.323 % under both default sets -->
+  <!-- src: python/tests/test_b_extra_and_branch_index_contract.py, strict expected failure "open (3.0.1)"; examples/scripts/run_pmsm_foc_sensorless_smo.py comment; measured 2026-12-05 on 3.0.0, the plant sub-stepped 4x and 16x gives 0.323 % under both default sets -->
+- **`trbdf2` at `rtol` 1e-7 or tighter, a saturable inductor forced into series
+  with a linear one by a switch**: on some round-off draws the run refuses
+  with `NewtonRoundoffBudgetExceeded` (2, 9, 23 and 17 of 200 draws at 1e-7,
+  1e-8, 1e-9 and 1e-10 with the parameters moved by 1e-12; none at 1e-6 or
+  the default, none on `esdirk43`). The same script can therefore run on one
+  platform and refuse on another: this release's CI refused at 1e-9 on
+  Windows only. Not new (the tree of 2026-12-01 gives the same rates); a run
+  that completes is right (within 4.61e-4 A of the exact 0.908907 A).
+  <!-- src: python/tests/test_release_findings_fs5.py::test_saturable_cut_set_opened_by_a_switch, non-strict expected failures; p3-simulation/.scratch/ex/fix/cutset_fuzz.py, cutset_fuzz2.py, measured 2026-12-05; CI run 47507947603 -->
 - **Variable step (`trbdf2`) without `dt`, a forward converter with coupled
   windings driven by an opaque `switch_fn`**: the run holds the rectifier diode
   in the wrong state and says so in a `RuntimeWarning` (1677 samples); V_o
@@ -542,13 +555,23 @@ change and its mode-selection scale) costs +0.25 % per step on `buck_pwl`, +0.42
 transformer and +0.16 % on the forward converter.
 <!-- src: p3-simulation/.scratch/m858/cost9/cost9_raw.txt (rows "H", REL=1 in instr_rel.py: discontinuity_restart, enable_substep_state_correction, device_path='interface', control_tick='state'; hbt / fwd: the rule only) -->
 
-Circuits whose gate drive is a ramp cost much more than the table says: each
-ramp corner is a discontinuity of slope that the restart rule answers with its
-three restart steps. `examples/scripts/run_boost_realistic_igbt.py` takes 92198
-restart steps and runs in 45 s instead of 3.5 s (peak memory 907 MB instead of
-179 MB); its V_out moves from 19.62 V to 19.75 V, the value `trbdf2` at `rtol`
-1e-7 and the 2.x defaults at dt/16 both give (19.751 V).
-<!-- src: measured 2026-12-05 on 3.0.0 (macOS), wall time and peak RSS of the script under both default sets -->
+A level-1 MOSFET or IGBT whose gate is driven by a ramped pulse source costs
+much more than the table says. Inside each gate ramp the restart rule cuts
+every piece into `2^max_dt_halvings` sub-steps (64 at the default 6), because
+the gate itself creates the fast mode there and no probe can read its rate
+(documented in `docs/known-limitations.md`, counted in
+`counters["restart_gate_ramp_caps"]` and `["restart_substeps"]`).
+`examples/scripts/run_boost_realistic_igbt.py` (2 µs ramps, 20 kHz, 200 000
+steps) takes 79 990 such pieces, 5.04 million sub-steps, and runs in 44 s
+instead of 0.2 s for the simulation alone (the whole script 45 s instead of
+3.5 s, peak memory 907 MB instead of 179 MB). That is what buys its number:
+V_out 19.7511 V, the value `trbdf2` at `rtol` 1e-7 and the 2.x defaults at
+dt/16 give (19.751 V), against 19.618 V with the rule off. With
+`max_dt_halvings=3` the same run takes 0.5 s and reads 19.672 V (the ramps are
+not sub-stepped below 6). A circuit with another Newton law is not
+sub-stepped this way: the same boost with a saturable inductor takes 0.5 s and
+reads 19.675 V against 19.750 V (`trbdf2`; 19.616 V with the rule off).
+<!-- src: measured 2026-12-05 on 3.0.0 (macOS): boost_realistic_igbt.yaml and boost_saturable_inductor.yaml through simulate() under both default sets, counters read from the result -->
 
 In plain terms: a fixed-step run takes about 1.25 to 1.4 times the
 instructions it took; a variable-step run about the same as on this code with

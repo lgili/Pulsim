@@ -245,7 +245,10 @@ SCRIPTS = {
     # 3.0.0 (restart rule + event split): 19.62 -> 19.75 V. trbdf2 rtol 1e-7 19.7510 V; the 2.x
     # defaults read 19.762 V at dt/4 and 19.7511 V at dt/16; 3.0 at dt 19.7511 V.
     "run_boost_realistic_igbt.py": [(r"V_out DC ≈ " + F, near(19.75, 0.1))],
-    "run_boost_saturable_inductor.py": [(r"V_out DC ≈ " + F, near(19.62, 0.1))],
+    # 3.0.0: 19.62 -> 19.68 V. trbdf2 rtol 1e-7 19.7501 V; both default sets 19.749 / 19.750 V at
+    # dt/16. A saturable inductor keeps the gate ramp's corners unlanded, so at dt the print is
+    # still 0.075 V low (2.x: 0.134 V); the band holds the print and the reference, not the 2.x value.
+    "run_boost_saturable_inductor.py": [(r"V_out DC ≈ " + F, near(19.71, 0.06))],
     "run_sweep_buck_lc.py": [(r"max \|ripple .* - 1\|: " + F + " %", below(10.0))],
     "run_flyback.py": [(r"V_out DC ≈ " + F, near(19.85, 0.2))],
     "run_psfb_hysteretic_inloop.py": [(r"v_out_avg = " + F, near(6.88, 0.1))],
@@ -368,11 +371,15 @@ NOTEBOOKS = {
     # 0.5 s: trbdf2 (controller every T_s) 23973 / 23969 at rtol 1e-6 / 1e-8; pwl at dt, dt/2,
     # dt/4, dt/16: 23973 / 23950 / 23967 / 23984 (+-30 = the largest of those deviations, 21 V,
     # plus the reference's own spread). Release time: trbdf2 1.469 s at both rtols; pwl 1.471 /
-    # 1.450 / 1.527 / 1.432 s over the same steps (+-0.06 = the largest deviation, 0.058; the 2.x
-    # 1.372 s falls outside).
+    # 1.450 / 1.527 / 1.432 s over the same steps (the band and its derivation are at the row).
     "projects/inverters/m3c_3phase/08_m3c_precharge_start.ipynb": [
         (r"V_mean \(média, últimos 0\.5 s\):\s+" + F, near(23970, 30)),
-        (r"Released to RUNNING:\s+" + F, near(1.47, 0.06)),
+        # The release instant is a slow threshold crossing on a plant whose capacitor sort is
+        # decided at round-off: the SAME run reads 1.471 s on macOS and 1.402 s on Linux (CI,
+        # 2026-12-05). Six readings (those two, dt/2, dt/4, dt/16 and trbdf2: 1.450, 1.527,
+        # 1.432, 1.469): mean 1.459 s, sigma 0.042 s. The band is the mean +-2.4 sigma: a
+        # sanity bound that no longer separates the 2.x value (1.372 s).
+        (r"Released to RUNNING:\s+" + F, near(1.46, 0.1)),
     ],
     # mmc_3phase: i_a used to read an arm current (stale state index):
     # THD 81.7 -> 1.715 %. The v_C ripple is the arm energy balance with
@@ -410,7 +417,8 @@ NOTEBOOKS = {
     # 3.0.0 (restart rule + event split): 74.18 -> 73.70 W, 2.835 -> 2.804 W, 0.956 -> 0.957. With the
     # controller held at its 2 us sample and the circuit at dt/16 both default sets meet at 73.35 W,
     # 2.797 W and 0.9572: at the example's dt the 3.0 values are the closer ones (+0.47 % against
-    # +1.13 %, +0.27 % against +1.4 %). The pins are the example's printed values, widths unchanged.
+    # +1.13 %, +0.27 % against +1.4 %). These three rows are REGRESSION pins on the example's own
+    # print at its step, not accuracy claims: the reference lies outside the P_total band.
     "projects/inverters/pfc_vsi_drive/00_pfc_vsi_drive_pulsim_validation.ipynb": [
         (r"OP_2.2\s+P_total\s+" + F, near(73.70, 0.074)),
         (r"OP_2.3\s+P_ohm_L001\s+" + F, near(2.804, 0.028)),

@@ -93,10 +93,15 @@ any discontinuity read the new output for the whole step, where a plain step
 applies the mean of the last two. Check a loop that is sensitive at the step
 rate (a sliding-mode observer): if a number of yours moves at a load or source
 step, pass `discontinuity_restart=False` for that run, as
-`examples/scripts/run_pmsm_foc_sensorless_smo.py` does. A circuit whose gate
-drive is a ramp restarts at every ramp corner and can run many times slower
-(13x on `run_boost_realistic_igbt.py`); the same keyword gives back the 2.x
-cost and the 2.x numbers.
+`examples/scripts/run_pmsm_foc_sensorless_smo.py` does.
+
+**A MOSFET or IGBT with a ramped gate drive.** With level-1 MOSFETs / IGBTs
+whose gates are driven by a pulse source with `rise_time` / `fall_time`, each
+piece inside a gate ramp is cut into 64 sub-steps (`2^max_dt_halvings`), so
+the run can be far slower: `run_boost_realistic_igbt.py` takes 44 s instead of
+0.2 s and reads 19.751 V, the converged value, instead of 19.618 V. Passing
+`max_dt_halvings=3` gives 0.5 s and 19.672 V; `discontinuity_restart=False`
+gives back the 2.x cost and the 2.x numbers.
 
 ### `split_snap` (fixed engine with the split)
 

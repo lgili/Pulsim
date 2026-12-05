@@ -8,9 +8,8 @@ current growth. This is the protection mechanism real designers
 must engineer around or risk catastrophic core saturation.
 
 Compare the plot vs `run_boost_realistic_igbt.py`: the steady-state
-V_out is lower because the saturating L can't deliver as much
-energy per cycle, and the I_L waveform shows the characteristic
-"clamped peak" shape.
+V_out is the same (in CCM the volt-second balance sets it, not L);
+the I_L waveform shows the wider, peaked ripple of a saturating core.
 """
 
 from __future__ import annotations
@@ -77,12 +76,12 @@ def main() -> None:
     # the variable-step one simulate() uses when no dt is given -- a plain
     # mean over the samples is not.
     v_mean = p.steady_state_stats(res, v_out, last=0.3 * (t_end - t_start)).mean
-    print(f"  V_out DC ≈ {v_mean:.2f} V  (same as the linear-L boost, "
-          f"19.62 V: CCM V_out is set by volt-second balance)")
+    print(f"  V_out DC ≈ {v_mean:.2f} V  (converged: 19.75 V, the linear-L "
+          f"boost's value; CCM V_out is set by volt-second balance)")
     ss_il = p.steady_state_stats(res, res.i("L_boost"),
                                  last=0.3 * (t_end - t_start))
     print(f"  i_L: {ss_il.min:.2f} … {ss_il.max:.2f} A  "
-          f"(linear 100 µH: 1.46 … 1.90 A; saturation widens the ripple)")
+          f"(linear 100 µH: 1.47 … 1.93 A; saturation widens the ripple)")
 
     try:
         import matplotlib.pyplot as plt

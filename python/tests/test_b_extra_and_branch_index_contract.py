@@ -50,3 +50,47 @@ def test_branch_index_moves_when_a_node_is_added():
     r = p.simulate(b, t_end=20e-3, dt=1e-5)
     assert r.states[-1][late] == pytest.approx(r.i("L1")[-1], rel=1e-9)
     assert r.i("L1")[-1] == pytest.approx(1.0, rel=1e-3)
+
+
+def _per_step_output_seen_by_the_restart_window(**kw):
+    """A step_observer sets u = (its call count) every step, b_extra_fn applies
+    u to a source over an L; L·di/dt reads the voltage each step applied. A
+    pulse current edge at 0.8 ms into a separate RC opens a restart window."""
+    dt = 1e-5
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "s", "gnd", 0.0)
+    b.add_resistor("R", "s", "a", 1e-3)
+    b.add_inductor("L", "a", "gnd", 1e-3)
+    b.add_capacitor("C", "w", "gnd", 1e-3)
+    b.add_resistor("Rw", "w", "gnd", 1e4)
+    b.add_pulse_current_source("T", "gnd", "w", 0.0, 1.5, 0.5e-3, 0.3e-3)
+    src = b.pool.branch_var_id_for_source(b.branch_id_of("V"), b.graph)
+    n = b.pool.state_size(b.graph)
+    u, calls = [0.0], []
+
+    def obs(_t, _x):
+        u[0] = float(len(calls))
+        calls.append(u[0])
+
+    def bx(_t):
+        out = [0.0] * n
+        out[src] -= u[0]
+        return out
+
+    r = p.simulate(b, t_end=1e-3, dt=dt, step_observer=obs, b_extra_fn=bx, **kw)
+    applied = [float(x) for x in (r.i("L")[1:] - r.i("L")[:-1]) * 1e-3 / dt]
+    return applied[78:84]  # the steps ending at 0.79 ... 0.84 ms
+
+
+def test_a_per_step_b_extra_reads_the_mean_of_two_outputs_without_the_restart_rule():
+    got = _per_step_output_seen_by_the_restart_window(discontinuity_restart=False)
+    assert got == pytest.approx([78.47 + k for k in range(6)], abs=0.01)
+
+
+@pytest.mark.xfail(strict=True, reason="open (3.0.1): the three restart steps read a per-step "
+                   "b_extra_fn output as the new value for the whole step, half a step early "
+                   "(80.968 / 81.967 / 82.966 V against 80.468 / 81.467 / 82.466 V); "
+                   "docs/known-limitations.md, run_pmsm_foc_sensorless_smo.py")
+def test_a_per_step_b_extra_keeps_its_timing_inside_a_restart_window():
+    got = _per_step_output_seen_by_the_restart_window()
+    assert got == pytest.approx([78.47 + k for k in range(6)], abs=0.01)
