@@ -43,9 +43,12 @@ struct IslandCommonMode {
     // run_refusal: why the run takes no correction at all (a b_extra_fn, device losses), or null.
     // notes: one line per island found but not corrected (switch / diode islands are left to
     // the floating-bridge path and not noted).
+    // inner: a switch or diode with both ends in one island is inside it (it reads only their
+    // difference); for one solve's row in a fixed mode (the restart rule's right limit), not
+    // for a step whose mode a shift could change.
     bool setup(const topology::Graph& graph, const pwl::DevicePool& pool, const pwl::HistoryState& history,
                const pwl::DiodeEventState& diodes, const char* run_refusal = nullptr,
-               std::vector<std::string>* notes = nullptr) {
+               std::vector<std::string>* notes = nullptr, bool inner = false) {
         using K = pwl::DevicePool::StoredKind;
         rn.clear();
         rb.clear();
@@ -162,6 +165,7 @@ struct IslandCommonMode {
         }
         for (const auto& e : bad) {
             const Index r = find(e.node);
+            if (inner && e.why == 8 && find(graph.branch(e.branch).from) == find(graph.branch(e.branch).to)) continue;
             if (r != g0) fl[static_cast<Size>(cfind(r))] |= e.why;
         }
         if (notes != nullptr) note(graph, find, cfind, fl, bad, g0, odd, run_refusal, *notes);
@@ -245,8 +249,9 @@ struct IslandCommonMode {
         }
     }
 
-    // The islands' summed KCL at x, then their shifts.
-    void apply(Vector& x, const pwl::DevicePool& pool) {
+    // The islands' summed KCL at x, then their shifts. inj: the node rows' injected currents
+    // (+inj draws its current out of the node), part of that sum; null: none.
+    void apply(Vector& x, const pwl::DevicePool& pool, const Vector* inj = nullptr) {
         sum.setZero();
         const Index nn = static_cast<Index>(sn.size());
         auto sn_of = [&](Index v) { return v >= 0 && v < nn ? sn[static_cast<Size>(v)] : Index{-1}; };
@@ -259,6 +264,9 @@ struct IslandCommonMode {
             if (pool.resistor_params(rb[j]).G != rg[j]) return;
             const Index a = rn[j][0], b = rn[j][1];
             add(a, b, rg[j] * (stamping::read_node_voltage(x, a) - stamping::read_node_voltage(x, b)));
+        }
+        for (Index v = 0; inj != nullptr && v < nn; ++v) {
+            if (sn[static_cast<Size>(v)] >= 0) sum[sn[static_cast<Size>(v)]] += (*inj)[v];
         }
         alpha.noalias() = inv * sum;
         for (Index v = 0; v < nn; ++v) {

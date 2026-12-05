@@ -1928,6 +1928,11 @@ inline SimulationResult run_transient_trbdf2(
     Real chatter_short_t = opts.t_start - span;
     Real chatter_x1_t = opts.t_start - span;
     Real chatter_exhaust_t = opts.t_start - span;
+    // floor steps rejected on their filtered error (see the forced accept)
+    Real floor_reject_t = opts.t_start - span;
+    Size floor_rejects = 0;
+    bool floor_reject_on = true;
+    constexpr Size kFloorRejects = 64;   // 7x the forward converter's 9 per edge
     const Real h_chatter = std::max(h_min, span_ref * Real{1e-7});
     // Post-GATE-edge restart memory, one slot per edge parity (a
     // periodic PWM alternates rising/falling, and the two corners
@@ -4570,6 +4575,33 @@ inline SimulationResult run_transient_trbdf2(
                     h = edge_h0;
                     ++st.n_reject;
                     return step::Verdict::Reject;
+                }
+            }
+            // The chatter floor (h_lo = h_chatter after a give-up) exists to
+            // step over the stiff L*g_off artifact the filtered estimate
+            // damps. A floor step whose FILTERED estimate is still above 1
+            // may carry real error: a forward converter's 2.2e-11 s
+            // magnetizing decay stepped over in one 1 ns step left D_rec held
+            // OFF and V_o 2-100 % off. Reject it, close the window and let
+            // the step shrink to h_min under the ordinary (outside the
+            // window: raw) estimate. Also ESDIRK. That decay is resolved after 3-9
+            // such rejects per edge (measured, rtol 1e-3..1e-7). Where
+            // shrinking resolves nothing (the phase-shift full bridge's
+            // femtosecond g_off modes: err 1e5 at h_min against 4-1300 at
+            // the floor) the rejects repeat without end and the run grinds:
+            // past kFloorRejects within one window the floor is kept for
+            // the rest of the run (relearned after a resume).
+            if (floor_reject_on && err > Real{1} && !nl_effective
+                && h <= h_lo * Real{1.0001}
+                && h_lo > std::max(h_min, h_cond) * Real{1.0001}) {
+                if (t - floor_reject_t > Real{1e3} * h_chatter) {
+                    floor_reject_t = t;
+                    floor_rejects = 0;
+                }
+                floor_reject_on = ++floor_rejects <= kFloorRejects;
+                if (floor_reject_on) {
+                    chatter_exhaust_t = opts.t_start - span;
+                    h_lo = std::max(h_min, h_cond);
                 }
             }
             if (err > Real{1} && h <= h_lo * Real{1.0001}) {

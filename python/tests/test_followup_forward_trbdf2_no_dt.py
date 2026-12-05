@@ -1,12 +1,13 @@
 """Pins the forward converter on ``engine='trbdf2'`` without ``dt``.
 
-Without ``dt`` the variable-step engine steps across the primary's turn-off decay with a
-step floored at ``t_end * 1e-7`` and then holds the rectifier diode ``D_rec`` in a state
-its commutation rule forbids: the output voltage is wrong and the primary current reaches
-thousands of amperes. With ``dt = 1e-7`` the same engine is right. The diagnosis is in
-``openspec/changes/update-3.0-follow-ups/design.md`` ("Forward converter: the chatter
-floor"). The tests here state the acceptance of the cure and are expected failures today;
-removing the marks is the acceptance of update-3.0-follow-ups task 6.3.
+Without ``dt`` the variable-step engine's floors scale with the run (``h_min`` = 1e-13 s and
+the chatter floor ``h_chatter`` = 1 ns at 10 ms). In 3.0.0 the step after a chatter give-up
+was clamped up to ``h_chatter`` and accepted across the primary's 2.2e-11 s turn-off decay:
+the rectifier diode ``D_rec`` was then held in a state its commutation rule forbids, V_o read
+4.5692 / 9.0033 / 7.3097 V at ``rtol`` 1e-3 / 1e-5 / 1e-7 and the primary current reached
+thousands of amperes. A floor step whose filtered error is still above 1 is now rejected and
+the step shrinks instead (update-3.0-follow-ups task 6.3, ``design.md`` "Forward converter:
+the chatter floor"); V_o matches the same engine at ``dt = 1e-7``.
 """
 
 from __future__ import annotations
@@ -48,10 +49,6 @@ def _run(**kw):
     return res, v_o, held
 
 
-@pytest.mark.xfail(strict=False, raises=AssertionError, reason=(
-    "trbdf2 without dt steps across the forward converter's turn-off decay and holds the "
-    "rectifier diode in a forbidden state: V_o reads 4.5692 / 9.0033 / 7.3097 V at rtol "
-    "1e-3 / 1e-5 / 1e-7 against 4.4769 V with dt = 1e-7; update-3.0-follow-ups task 6.3"))
 @pytest.mark.parametrize("rtol", [1e-3, 1e-5, 1e-7])
 def test_forward_trbdf2_without_dt_matches_dt_run(rtol):
     _, v_o, held = _run(rtol=rtol)
@@ -62,8 +59,10 @@ def test_forward_trbdf2_without_dt_matches_dt_run(rtol):
 
 
 @pytest.mark.xfail(strict=False, raises=AssertionError, reason=(
-    "trbdf2 without dt drives the forward converter's primary current to -2068 A at rtol "
-    "1e-3 after stepping across its turn-off decay; update-3.0-follow-ups task 6.3"))
+    "3.0.0 drove the primary current to -2068 A at rtol 1e-3; since the floor-step reject it "
+    "reads -0.027 A on one sample at the 194 us turn-off, inside steps at h_min = 1e-13 s, "
+    "longer than the 2.3e-14 s leakage mode (h_max = 1e-6, h_min 1e-14: 0 A); update-3.0-"
+    "follow-ups task 6.3, design.md 'Not established'"))
 def test_forward_trbdf2_without_dt_primary_current_stays_bounded():
     res, _, _ = _run(rtol=1e-3)
     assert np.asarray(res.i("T1.p")).min() >= -0.01

@@ -460,9 +460,10 @@ def test_energy_balance_of_switching_heat_with_and_without_restart(
         restart, rtol):
     """The heat the network received (C·ΔT + ∫(T - T_amb)/R dt) equals
     heat_injected on a switching run; with the restart rule the BE/SDIRK
-    steps keep no capacitor current, so the two-step trapezoid deposit is
-    no longer exact at each switch of step kind. Measured: 2.7e-13
-    trapezoid only, 4.1e-10 with 1200 restart steps."""
+    steps keep no capacitor current and inject (2/3)(E/h + S/2) instead
+    (update-3.0-follow-ups 12.3); the residual is the trapezoid of the
+    junction's samples across those steps. Measured: 2.5e-13 trapezoid
+    only, 3.7e-10 with 1200 restart steps (4.1e-10 before the cure)."""
     b, fn = _chopper(1.0, 0.01)
     tab = _table(1e-3, 2e-3)
     b.set_device_losses("S1", junction="tj", E_on=tab, E_off=tab)

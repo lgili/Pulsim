@@ -200,6 +200,27 @@ Regression cases that pin the floor's purpose and must not move beyond their bou
 - Gate set from `AGENT_RULES.md`: trbdf2 identity 380/380 (cells that move are listed with cause),
   the cost gate (the branch sits in the step loop), and the Eigen 3.4.0 build.
 
+### Cure as landed (task 6.3, measured 2026-12-05, macOS)
+
+- D alone was built first. Forward converter: V_o 4.47701 / 4.47681 / 4.47693 V at `rtol` 1e-3 /
+  1e-5 / 1e-7, no held-diode warning. But the phase-shift full bridge
+  (`test_example_psfb_completes_with_a_bounded_step_count`) aborted as grinding at 0.34 ms
+  (200 000 steps advanced 3.5e-8 s). Its floor steps carry filtered err 1.2 to 1286 (5258
+  forced accepts at `h_chatter` to 1.2 ms on 3.0.0, median 4.2), so no threshold on err
+  separates them from the forward converter's 225 to 1e7. After a reject its steps at `h_min`
+  read err 1e5: shrinking resolves nothing there.
+- The separating measure is how often the reject repeats. The forward converter needs 3 to 9
+  rejects per turn-off edge (all within 4e-13 s; 227 / 3079 / 5000 in the run). The bridge
+  needed more than 1e5 in 1.1e-7 s. Landed: at most 64 rejects within one window
+  (`1e3 * h_chatter`); past that the floor is kept for the rest of the run (relearned after a
+  resume). The bridge turns it off at 0.3399 ms and completes (150 071 steps to 2 ms).
+- `core/include/pulsim/solver/trbdf2_transient.hpp`, before the forced accept.
+- Cost (min of 5 interleaved, macOS): buck 0.0 %, three-phase inverter +0.8 % (same steps;
+  noise), RC ladder -0.7 %. The forward converter with `dt` = 1e-7 (2 ms) is touched: 42 388 ->
+  53 974 steps, +31 % wall, V_o unchanged (4.476930382 -> 4.476930382 V at 10 ms).
+- Settled (was "not established"): the filtered estimate (D) alone does NOT keep the phase-shift
+  full bridge out of its grind (above). The line bridge tests pass with the landed form.
+
 ### Not established
 
 - Why the zero-time probes at t = 14.166668511 us flip nothing. The probe signal was not
@@ -207,8 +228,10 @@ Regression cases that pin the floor's purpose and must not move beyond their bou
   `D_rec` current.
 - That the guard's give-up went through the "short step" reject and not the end-state re-decide.
   This is inferred from four forced-accept rows at `h_min` and no event.
-- Whether the filtered estimate (D) alone keeps the line bridge and the phase-shift full bridge out
-  of their grinds. No build was allowed.
+- The primary-current proxy at `rtol` 1e-3: -0.027 A on one sample at the 194 us turn-off
+  (3.0.0: -2068 A). That sample is inside forced steps at `h_min` = 1e-13 s, longer than the
+  2.3e-14 s leakage mode; `h_max` = 1e-6 (`h_min` 1e-14) reads 0 A. Curing it means a smaller
+  `h_min` (option B for `h_min`), not done. Its test stays a non-strict expected failure.
 
 ## Junction temperature: first order under the restart rule
 
@@ -379,6 +402,68 @@ Option B (broader): make the deposit rectangular on every step.
   - pwl identity cells without loss ports.
   Cells with loss ports under the rule move; list them with this cause.
 
+### Cure as implemented (12.3, 2026-12-05)
+
+Instrumented first (a temporary per-step print in `LossTracker::accept`, tutorial circuit,
+`dt` = 1e-6, the cure switched off): the reading above holds step by step. Around the turn-on
+at 15.000 ms the restart steps take in exactly their own injected power (0, 514.60, 9.74 W),
+and the trapezoidal step after them takes in (9.74 + 10.26) / 2 = 10.00 W. Around the turn-off
+at 15.025 ms the last trapezoidal step takes in (20.87 + 21.36) / 2 = 21.11 W and the first
+restart step only its own 21.86 W, so half of the 21.36 W never arrives.
+
+What landed (option A, the tracker plus three lines of plumbing in `run_transient.hpp`):
+
+- `LossTracker::left_` (until now trbdf2-only: "the power the last commit was solved under")
+  is kept by the fixed engine's `accept` too, under the restart rule only (`keep_carry`): the
+  power the step's last solve injected, which is what the capacitors' stored current carries
+  into the next step. It is saved with the snapshot (version 2 of the loss state), so a resumed
+  run continues the carry; a rule-off run never fills it, so its snapshot stays version 1 as
+  before (a first cut kept it always: `trbdf2` resumed from a rule-off `pwl` snapshot then
+  moved by 4.3e-8 K, found by the review). `trbdf2` resumed from a rule-on `pwl` snapshot now
+  corrects its first step's capacitor slots from that power, as after its own commits.
+- `inject(b, restart)`: a restart stage (`accumulate_b_extra`'s `backward_euler` flag) injects
+  P' in place of P = E/h. `accept(..., restart)` is told whether the step's last commit was a
+  restart one (`committed_be`), so `left_` becomes P' or P.
+- Derivation. A trapezoidal piece of length a delivers a/2·(S + P) and stores P; a restart
+  piece of length a delivers a·P' (SDIRK(2,2): (1 − γ)a + γa) and stores P'. Ask that after
+  every step the network has received the booked energy less h/2 times the stored power (the
+  plain trapezoid's own carry, which the next trapezoidal step delivers). For a step of h owed
+  E = h·P, trapezoidal over its first a and restarting after it:
+  a/2·(S + P) + (h − a)·P' = E + h/2·(S − P'), so P' = (P(2h − a) + S(h − a)) / (3h − 2a).
+  A whole restart step (a = 0) gives the design's P' = (2/3)(P + S/2); a = h gives P (no
+  restart piece, plain trapezoid). The invariant then holds for any chain of step kinds, the
+  window cut short or extended by another edge, sub-stepped restart pieces (their lengths sum
+  to h at one P'), and several devices on one node (per-node sums).
+- The design's formula alone (a = 0 always) left a residual on steps split at an event inside
+  them (a trapezoidal piece, then restart pieces): a·(S − P)/6 per such step. Measured on a
+  DCM variant (diode natural turn-off inside a step, conduction heat only, Q1 and D1 on one
+  node): 5.5e-5 / 8.5e-6 / 5.6e-7 relative at `dt` 1e-6 / 5e-7 / 2e-7 with the split, 5e-11
+  without it. So the engine reports the trapezoidal piece's length (`trap_piece(h1)` after the
+  split's intermediate trapezoidal commit, reset to 0 at every step attempt and before the dt
+  retry ladder); with it the split runs balance to 5.7e-11 / 2.4e-11 / 8.4e-11.
+- Not covered: a dt-retry ladder step taken as trapezoidal sub-steps keeps the plain power (its
+  sub-steps' carry is shorter than h); the lone-island KCL right-hand side (`kcl_b`) reads the
+  plain power. Both were so before; neither occurs in the runs measured here.
+
+Results (rule on, full tutorial circuit, macOS, Eigen 5):
+
+| dt | Tj (C) | booked (W) | network minus booked (relative) |
+|---|---|---|---|
+| 1e-6 | 71.1480 | 30.70617 | +1.0e-8 |
+| 5e-7 | 71.1467 | 30.70494 | +2.8e-9 |
+| 2e-7 | 71.1459 | 30.70420 | +4.6e-10 |
+| 1e-7 | 71.1456 | 30.70396 | +1.2e-10 |
+
+The junction's gap to 71.1456 C is now 2.4e-3 / 1.1e-3 / 3e-4 / ~0 K: it shrinks about as dt²
+over the last two halvings. The booked heat matches the "put back" column above to 2e-4 W.
+Rule-off, no-loss-port and trbdf2 runs: bit-identical (17 cells compared before / after:
+chopper, three-phase VSI with two devices on one node, diode conduction rig, tutorial 11,
+two YAML rectifiers). Every switch of the heat delivery now spreads an edge's energy over the
+restart window and the next step (the turn-on at 15.000 ms: the step ending 15.002 ms owes
+515 W, mostly its switching energy; the network takes in 343, 121 and 66 W over that step and
+the two after it, where the conduction alone is about 10 W), and a restart step's stored
+heat-current sample reads P'.
+
 ### Not established
 
 - Whether the remaining 0.002 K first-order residual (with the shortfall put back) belongs to
@@ -531,10 +616,33 @@ What must not move:
 - Right-limit rows of circuits with no sub-floor subnet, bit for bit: the pwl identity cells.
 - The loss summaries and the reinit records (lambda, dW).
 
+### Cure as implemented (7.3, 2026-12-05)
+
+Not option 1's "shift to the left value": one exact step of each island's summed KCL, the
+correction `step/island_cm.hpp` already applies after the split's pieces. Over an island tied
+to the rest only by resistors, every internal current (capacitor companions, windings, the
+diode, voltage sources) cancels in the summed KCL, so Σ G_tie·(v_in − v_out) + Σ b_inj = 0
+holds at any ε; the step solves it for the island's uniform shift (L·α = R over the islands'
+resistor Laplacian), so it is right also when the tie ends on a node that moves at the cut,
+and it needs no threshold on G_tie.
+
+- `IslandCommonMode::setup(..., inner)`: with `inner`, a switch or diode whose two ends lie in
+  one island is inside it (it reads only their difference). The steps' own correction keeps
+  `inner = false` (a shift there could move a mode decision); the row's mode is fixed.
+- `apply(x, pool, inj)`: the node rows' injected b (`rl_b`: b_extra_fn, heat) is in the sum.
+- `run_transient.hpp`: `rl_island_cm` (out of line, set up at the first right-limit row,
+  refused in a run with transmission lines or a device that reads a node besides its two
+  terminals) applied to `out` when `event_right_limit` returns 1, before the start-row test.
+- What reads the row: the loss tracker (device voltages are differences; only a tie's own
+  current moves, the 1 MOhm tie's `i_peak` 7.39e-9 -> 3.53e-10 A), `with_event_limits`, the
+  step's crossing signals (diode voltages, differences). No step starts from it.
+- Measured: see tasks 7.3 / 7.4. Grid rows bit-identical on the flyback (max difference 0);
+  on the event rows only `sec_gnd`, `sec_pos`, `vout` move.
+
 ### Not established
 
 - The exact arithmetic of the 2.70649e12 V quantum (see "Inferred").
-- Whether other floating subnets in the suite (isolated gate drivers, the PSFB secondary)
-  show the same rows: not run.
-- Whether the variable-step engine's right limits have the same defect: not run. Its eps differs.
-- Options 1 and 2 were not implemented or measured.
+- Other floating subnets in the suite: none found on the transformer / isolated benchmark
+  circuits (task 7.4). The variable-step engine has the defect on tutorial 03 on its grid rows
+  too, not cured (task 7.4).
+- Options 1 and 2 were not implemented (the KCL step above was).

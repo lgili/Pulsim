@@ -189,10 +189,15 @@ A number that only the state log holds is re-measured before any work is planned
   commutation rule disagree and what the step did there (step size, gate edge seen or stepped
   over, event located or not). Stop rule: that first step explained, or one day of work; then
   record and decide
-- [ ] 6.3 Done when: at `rtol` 1e-3, 1e-5 and 1e-7 the pinned test passes on the 10 ms run (no
+- [x] 6.3 Done when: at `rtol` 1e-3, 1e-5 and 1e-7 the pinned test passes on the 10 ms run (no
   held-diode warning; V_o, time-weighted over the last 20 %, within 1e-3 relative of the same
   engine's run with `dt` = 1e-7 at the same `rtol`; today's misses 2 % / 101 % / 63 %); the
   limitation bullet is removed
+  - Done 2026-12-05: a floor step whose filtered error is above 1 is rejected (at most 64 per
+    chatter window, see `design.md` "Cure as landed"). V_o 4.47701 / 4.47681 / 4.47693 V against
+    4.47693 V, no warning, in 210 of 210 runs with R (120) or the duty (90) perturbed by 1e-12..1e-9
+    (3.0.0: 0 of 90). The
+    primary-current proxy (-0.027 A, bound -0.01 A) stays an expected failure
 
 ## 7. A floating subnet's common-mode voltage after instantaneous current cuts
 - Symptom: tutorial 03's unclamped flyback (k = 0.95, `docs/tutorials/03-flyback-isolated.md`,
@@ -235,7 +240,7 @@ A number that only the state log holds is re-measured before any work is planned
   1.759e13 V at 5e-8. The voltage-sanity check reads event rows and judges `sec_gnd` as an
   ordinary node. Not established: the exact arithmetic of the value, other floating subnets,
   `trbdf2`'s right limits. Decision: cure the row (7.3)
-- [ ] 7.3 Cure the row: once per run find the subnets tied to the rest only by conductances too
+- [x] 7.3 Cure the row: once per run find the subnets tied to the rest only by conductances too
   weak for the cut's solve; after that solve shift each such subnet by one constant so its tie
   node keeps its value from just before the cut (nothing moves a floating subnet's charge to
   ground in an instant). Done when, on the tutorial's circuit (10 ms, `dt` 1e-7), again with
@@ -246,8 +251,24 @@ A number that only the state log holds is re-measured before any work is planned
   sentence about the 5.4e12 V
   - Acceptance pinned in `python/tests/test_followup_cut_row_common_mode.py` (row bounds and
     warning as non-strict expected failures; the 10.4116 V output test unmarked)
+  - Done 2026-12-05 (`design.md`, "Cure as implemented"): the marks are removed and the tests
+    pass (base: 4 fail); tutorial 10 ms: largest `sec_gnd` on any row 0.0451 V (was 5.413e12 V),
+    no warning names it; population of 60 runs (Cout perturbed by rel 1e-12..1e-9, auto tie and
+    1e8 / 1e6 / 1e4 Ohm): 60/60 pass, 0/60 before. Grid rows, `sw_pri`'s rows, cut records and
+    loss summaries bit-identical except the tie's `i_peak` (7.39e-9 -> 3.53e-10 A, it read a
+    cut row); 388/388 pwl identity cells identical. The "`sec_pos` <= 12 V" bound above was
+    wrong: its own grid rows reach -22.8 V (reflected input while Q1 conducts) and three Dout
+    turn-off rows per 2 ms -145 V (residual current through g_off, unchanged); the test asserts
+    instead that `sec_pos` carries no offset beyond the common mode's 1 V
 - [ ] 7.4 Look for the same row defect on the other floating subnets of the benchmark set and on
   `trbdf2`'s right limits (not run)
+  - partial (2026-12-05): 13 transformer / isolated benchmark circuits and the closed-loop
+    flyback on `pwl` and `trbdf2`: no other floating subnet (no preflight tie), event rows
+    unchanged by 7.3 (the large single columns there are cut nodes' i*R_off, e.g. `sw_drain`).
+    `trbdf2` on tutorial 03 has the defect on its GRID rows too (`sec_gnd` 1.2e5 V without `dt`,
+    3.0e7 V at `dt` 1e-7, 1.3e9 V with a 1 MOhm tie; differentials right; no warning): its
+    island correction refuses an island a diode touches. Open: cure on `trbdf2` (a stored-row
+    step with `inner` islands, judged on its identity cells); `docs/known-limitations.md` row
 
 ## 8. The parked `trbdf2` probe-solve pivot work
 - State: branch `fix/trbdf2-probe-solve-pivot-loss` (local and origin, 80284711; two commits,
@@ -439,7 +460,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   5e-7 / 2e-7 / 1e-7, predicted by that rule within 1.5 %; switching-only runs balance to
   7e-9 J; with the rule off there is no loss rate. Decision: cure it (12.3), in the loss
   tracker only
-- [ ] 12.3 Cure, loss tracker only: on a restart step inject 2/3 * (owed energy / h + half the
+- [x] 12.3 Cure, loss tracker only: on a restart step inject 2/3 * (owed energy / h + half the
   carried power) instead of the plain power, so the delivered energy is exact however restart
   and normal steps are chained (not run yet: the design's "put back" figures add the missing
   heat as a steady current). Done when: a new energy-balance test (the network intake, i.e. the
@@ -453,8 +474,27 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   gap (0.0019 / 0.0009 / 0.0002 K) still shrinks at first order
   - Acceptance pinned in `python/tests/test_followup_restart_heat_delivery.py` (full circuit at
     `dt` 1e-6 and 2e-7, strict expected failures; the rule-off balance unmarked)
-- [ ] 12.4 Not looked at: Foster chains, a shared heatsink node, several devices on one node.
+  - Done 2026-12-05 (design "Cure as implemented"): the tracker keeps the carried power for
+    the fixed engine (`left_`), a restart stage injects (P(2h - a) + S(h - a)) / (3h - 2a)
+    (a = the step's trapezoidal first piece, 0 unless the step was split at an event inside
+    it; a = 0 is the formula above), plus three lines of plumbing in `run_transient.hpp`
+    (the stage flag, the commit kind, the split's trapezoidal length). The pinned marks are
+    removed: full circuit, network minus booked +1.0e-8 / +4.6e-10 relative at `dt` 1e-6 /
+    2e-7; Tj 71.1480 / 71.1467 / 71.1459 / 71.1456 C at 1e-6 / 5e-7 / 2e-7 / 1e-7 (0.0024 K
+    from 71.1456 at 1e-6). `test_heat_delivery_by_kind_and_network`: conduction only,
+    switching only, both (Foster), Q1 + D1 on one node and on a shared heatsink, at 1e-6 and
+    2e-7, rule on and off, all within 1e-6 (worst 1.4e-8). Tutorial 11's doctest marker is
+    removed and `test_doc_snippets.py` passes. Unchanged bit for bit on 17 compared cells
+    (rule off: chopper, VSI, diode rig, tutorial 11; no loss ports, rule on: chopper, VSI,
+    diode rig, two YAML rectifiers; trbdf2 with and without loss ports: chopper, VSI, diode
+    rig, tutorial 11); the gate's full identity sweeps (pwl 388 / trbdf2 380 cells) were not
+    run. CHANGELOG `[Unreleased]` lists what moves
+- [x] 12.4 Not looked at: Foster chains, a shared heatsink node, several devices on one node.
   Add one balance case for each to the test of 12.3
+  - Done 2026-12-05 in `test_heat_delivery_by_kind_and_network` (`("both", True, None)`
+    Foster; `"node"` Q1 and D1 into one junction; `"heatsink"` each its own junction stage on
+    one heatsink node), on a DCM load so D1's natural turn-off splits steps. Before the cure
+    those read -3.7e-3 / -3.4e-4 / -3.5e-4 relative at `dt` = 1e-6
 
 ## 13. Other defects known at the tag
 Each is recorded in the release notes, `docs/known-limitations.md` or the state log's 3.0.1
