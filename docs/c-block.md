@@ -359,9 +359,11 @@ together.
 
 ## Engines and limits
 
-- **Engines.** `pwl` (the default) runs a block in label time: the tick
-  at `kT` samples the state of the step before and holds from there
-  (docs/control-graph.md). `engine="trbdf2"` lands its steps on the
+- **Engines.** `pwl` (the default) runs a block in state time since 3.0
+  (`control_tick="state"`): the tick at `kT` samples `v(kT)` and holds
+  from `kT`; `control_tick="label"` gives 2.x's label time, where it
+  samples the state of the step before (docs/control-graph.md).
+  `engine="trbdf2"` lands its steps on the
   block's ticks: it samples `v(kT)` and holds from `kT` (the state-time
   law), and agrees with `pwl` as `dt -> 0`. `engine="auto"` keeps routing
   a circuit with C blocks to `pwl`. The exact strategy

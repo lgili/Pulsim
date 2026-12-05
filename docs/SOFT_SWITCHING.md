@@ -58,7 +58,8 @@ In a benchmark YAML the three KPIs take `switch_observable`,
   event; the fixed engine with `discontinuity_restart=True` stores the right
   limit beside the sample) or lower `threshold_v` only with a truth to hold
   it against.
-- **The fixed engine without the restart rule** rings on the switch node at a
+- **The fixed engine without the restart rule** (`discontinuity_restart=False`,
+  the 2.x default) rings on the switch node at a
   dead-time transition and reads the gate at the step's end; its ZVS fraction
   on the LLC and phase-shifted full-bridge references is wrong by whole events
   (recorded as known disagreements in `benchmarks/manifests/v2_triage.yaml`).
@@ -100,7 +101,7 @@ the 1 µs windows, not an `E_oss`.
 | plain `pwl` (trap 9) | PSFB | V_DS at S1's 10 µs turn-on −0.00345 V; ZVS of S4 2/3 (8.91 V at 13 µs); S1 energy 6.623e-10 J (+16 %) | −0.00462 V; 1.0; 5.702e-10 J |
 | plain `pwl` (trap 9) | buck | ZVS 0.04 (1 of 25 turn-ons read soft) | 0 of 24 |
 
-Use the restart rule (`discontinuity_restart=True`), `trbdf2` or `dsed` for these KPIs.
+`pwl` here is `discontinuity_restart=False`. Keep the restart rule (the default since 3.0), or use `trbdf2` or `dsed`, for these KPIs.
 
 ## Reference circuits
 

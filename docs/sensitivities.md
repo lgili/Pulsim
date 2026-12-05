@@ -166,8 +166,9 @@ post-event stage's factor; no extra factorization). `dtau/dp` is
 - `0` at a gate edge of a fixed schedule (no jump; carried even without
   event splitting).
 
-Carried: diode crossings on `pwl` with `enable_substep_state_correction=True`
-(the crossing is located and the step split there) and on `trbdf2` (the
+Carried: diode crossings on `pwl` with the event split (the default since
+3.0; `enable_substep_state_correction`: the crossing is located and the step
+split there) and on `trbdf2` (the
 step lands on the located crossing); duty and fixed gate edges on both.
 
 Refused by name (`UnsupportedError`, feature `sensitivities` unless noted):

@@ -48,7 +48,8 @@ opts.enable_newton_lm = True            # Levenberg-Marquardt trust region
 # Event splitting — a gate edge (schedules with next_edge_after), a
 # source jump or a diode crossing inside a fixed-dt step splits it
 # there (needs the restart rule). Buck at T/100: +7..10 % per step,
-# second order for edges off the grid.
+# second order for edges off the grid. Both are on by default in
+# p.simulate(...) since 3.0; a bare SimulationOptions keeps them off.
 opts.discontinuity_restart = True
 opts.enable_substep_state_correction = True
 
@@ -57,7 +58,8 @@ opts.max_event_iterations = 32
 ```
 
 The ``p.simulate(...)`` ergonomic wrapper accepts each of these as
-a keyword argument:
+a keyword argument (`discontinuity_restart=False` restores 2.x's fixed
+engine):
 
 ```python
 res = p.simulate(

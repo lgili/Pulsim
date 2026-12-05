@@ -178,7 +178,8 @@ Error control:
 - **What `rtol` bounds.** The error of each step, not of the run. On a
   lightly damped oscillation the steps' errors are mostly phase and add
   up, so the global error grows with the number of periods. Measured
-  (2026-12-03) on the series RLC of `high_q_rlc_ringdown` (Q = 316,
+  (2026-12-03; the phase and worst-error figures re-measured on 3.0.0,
+  with the trbdf2 accuracy cures on, 2026-12-05: within 2 %) on the series RLC of `high_q_rlc_ringdown` (Q = 316,
   ~125 steps per period at the default) against its closed form: each
   step's local error, in the controller's own norm (RMS over the states,
   each scaled by `atol + rtol·|y|`), is 0.71 / 0.73 / 0.73 of its
