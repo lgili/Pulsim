@@ -31,7 +31,7 @@ The seven defaults below changed. "Restore" is the keyword that gives back the
 | 2 | Fixed-step event split | `enable_substep_state_correction=False` | follows the restart rule (on with it) | Diode commutations are located inside the step: more factorisations per run (`event_refactors` on `buck_dcm` 75 without the split → 163 with the split and the restart re-takes), and the split's snap band is `split_snap=1e-6` (2.1 moved edges by up to `dt/100`). <!-- src: CHANGELOG "Cost of event splitting (declared)"; "Fixed engine: simulate(split_snap=...)" --> | `enable_substep_state_correction=False` (or `discontinuity_restart=False`, which turns both off) |
 | 3 | Device stamping path (`pwl`, `trbdf2`) | `device_path='legacy'` (hand stamps) | `'interface'` (the unified device interface) | Intended to give the same numbers; none of the failing tests of the release branch's full pytest run (before its fixes) was traced to this flip. <!-- src: RELEASE_MAP_2026-12-01.md section 4 "Per default flip": device_path none attributed --> | `device_path='legacy'` |
 | 4 | Controller tick time on the fixed engine | `control_tick='label'` | `'state'` | A control graph's tick k samples `x(kT)` and holds from `kT`. Under `'label'` every tick after tick 0 ran one solver step early (it sampled `x(kT - dt)`). Closed-loop numbers on `pwl` move by up to one step of controller timing; `trbdf2` ticks on the exact instants in both modes. <!-- src: docs/control-graph.md "The law" --> | `control_tick='label'` |
-| 5 | Exact engine output samples (no `dt`, `dt_out`, `store_every` or sensitivities, not `integrator='bdf2'`; recorders do not turn it off) | one sample per step, steps capped at 10 µs | `output_rtol=1e-5`: every event instant plus a grid on which linear interpolation stays within 1e-5 of each state's range | A different number of rows: fewer on slow circuits, many more on fast ones (`buck_ccm` 410 → 3557 rows, `bridge3` 40009 → 4652, `active_clamp_forward` 1950 → 63444). Between events, a closed-form error at round-off (`hard_switched_rc` 1.1e-13) becomes the rule's interpolation error (2.5e-10). The integrator `'auto'` becomes `'rk45'` under the rule. Not applied when `dt_out=` is given. <!-- src: RELEASE_MAP_4_2026-12-01.md section 4 (rows); CHANGELOG "Defaults changed" (hard_switched_rc); RELEASE_MAP_2026-12-01.md section 1 row 6 (dt_out) --> | `output_rtol=0` |
+| 5 | Exact engine output samples (no `dt`, `dt_out`, `store_every` or sensitivities, not `integrator='bdf2'`; recorders do not turn it off) | one sample per step, steps capped at 10 µs | `output_rtol=1e-5`: every event instant plus a grid on which linear interpolation stays within 1e-5 of each state's range | A different number of rows: fewer on slow circuits, many more on fast ones (`buck_ccm` 411 → 3558 rows, `bridge3` 40010 → 3669, `active_clamp_forward` 1951 → 63340). Between events, a closed-form error at round-off (`hard_switched_rc` 1.1e-13) becomes the rule's interpolation error (2.5e-10). The integrator `'auto'` becomes `'rk45'` under the rule. Not applied when `dt_out=` is given. <!-- src: RELEASE_COST_SPLIT_2026-12-01.md "Exact engine" output-rule row (rows of the shipped set); CHANGELOG "Defaults changed" (hard_switched_rc); RELEASE_MAP_2026-12-01.md section 1 row 6 (dt_out) --> | `output_rtol=0` |
 | 6 | Controlled switches nothing drives <!-- src: CHANGELOG "Defaults changed" table --> | `pwl` / exact: all CLOSED with a warning; `trbdf2`: refused | `undriven='refuse'` on every engine | `UnsupportedError` (`feature='switch_fn'`) naming every undriven switch, instead of a run with them closed. | `undriven='closed'` (the old fixed-step / exact behaviour, without its warning); `undriven='open'` also exists |
 | 7 | Uniform engine rules <!-- src: CHANGELOG "Defaults changed" table; python/pulsim/_plan.py UNIFORM_ENGINE_RULES --> | per engine | one rule | Count checks (`store_every`, `max_event_iterations`, `max_dt_halvings`) give one message on every engine; `on_impulse='warn'`/`'error'` is refused by name with the exact engine's `integrator='bdf2'`. Refusal order and messages only: no number depends on it. | none (no keyword) |
 
@@ -386,8 +386,11 @@ the new defaults is most likely to meet:
   energies meet the exact truth's trapezoid within 3.2e-3 at `dt` = 10 ns (S3
   read about −10 % before the fix that is in this release).
   <!-- src: docs/known-limitations.md "Restart rule, the step after a C_oss collapse"; re-measured 2026-12-03 on main: S3 −1.8e-3 at 10 ns, −4.4e-4 at 5 ns (rule alone); triage with the full release set: S3 −1.47e-3, S4 −2.36e-3 -->
-- **A fast relaxation on a piece too short for its mode**: the DCM buck at
-  `dt = 2 ns` still stores 25.52 V (24 V input) after a turn-off.
+- **A fast relaxation on a piece too short for its mode**: the overshoot the
+  DCM buck stored after a turn-off is fixed (25.52 V → 24.00 V at `dt` = 2 ns,
+  24 V input). Still open: the row at the end of the short piece itself can be
+  up to 2.6 V off the exact engine, and 16 of 191 step sizes from 0.5 to 10 ns
+  still store up to 24.66 V on that row.
   <!-- src: docs/known-limitations.md, "A located diode turn-off with the split", "Still open" -->
 - **Located turn-offs in circuits with coupled windings or refreshed devices**
   (Newton devices, IGBT tail, C_oss, machines, saturable cores) are not moved to
@@ -399,8 +402,8 @@ the new defaults is most likely to meet:
   located within one step on the fixed-step engine, not within its usual 1e-8 s:
   on that bridge the first diode is recorded 9.05e-8 s early and the second up to
   4.4e-7 s late (`dt` = 1 µs; every single-diode commutation within 4.3e-9 s;
-  2.58e-9 s with `mode_selection='auto'`). The exact engine and `trbdf2` locate
-  the pair together.
+  2.58e-9 s with `mode_selection='auto'`). The exact engine and `trbdf2` do
+  not have this.
   <!-- src: python/tests/test_recorders.py::test_event_rows_against_the_bridge_truth[pwl, pwl-rule]; fuzz of 8 bridges at 1e-12 relative, 2026-12-05, on fc3748bc with the rule and split explicit; docs/known-limitations.md -->
 - **Restart rule, recorders**: in-loop integrals and the stored-array
   trapezoid differ on a restart step (both close to the truth; documented
@@ -444,6 +447,21 @@ the new defaults is most likely to meet:
   3e-5 of the row through 10 Ω next to a 10 mΩ ESR on a 400 V bus. On the
   circuits measured it is below the step's own error.
   <!-- src: docs/known-limitations.md "The fixed engine takes an event closer than ..." (batch 100 paragraph) -->
+- **Exact engine, a diode that carries only leakage next to another diode's
+  turn-on**: on a three-phase bridge the engine turns D6 off at D2's turn-on
+  (5.0000003 ms), 1.35 µs before its own turn-off (5.0013509 ms), with every
+  mode selection. D6 carries leakage-level current there.
+  <!-- src: python/tests/test_exact_settle_decisions.py, strict expected failure "release finding F5 (c)" -->
+- **Exact engine, a very fast parasitic mode in a run with no gate edge**:
+  whether it is resolved or projected away at the start depends on the run's
+  length (a 0.1 ns RC is projected in a 1 ms run and resolved in a 10 µs one).
+  A projection is recorded in `res.reinit_records` (`start_projection`).
+  <!-- src: python/tests/test_release_findings_f3.py, strict expected failure "open (group F, item 6)" -->
+- **External devices under the restart rule**: an external Lauritzen diode and
+  the built-in one differ by 8.9e-9 of scale from the first step (1.5e-11
+  without the rule): the consistent start is solved once for a stateful kind
+  and once for an internal unknown.
+  <!-- src: python/tests/test_external_device.py, strict expected failures "release finding F-Y-8" -->
 - **Integrals you take yourself over stored samples**: with the event split a
   diode can turn on inside a step, and `res.times` keeps the step ends only. A
   plain `np.trapezoid(res.i("D1"), res.times)` then misses part of the first
@@ -472,7 +490,7 @@ exact-engine rows on 2026-12-01 (sources below the table).
 | `vsi_pwl` | `pwl`, per step | 4622 instructions | **+24.3 %** | 100000 (unchanged) |
 | `buck_trbdf2` | `trbdf2`, per step | 11468 instructions | +0.4 % | 3291 (unchanged) |
 | `bridge_trbdf2` | `trbdf2`, per step | 13136 instructions | +0.5 % | 1203 (unchanged) |
-| `buck_ccm` | exact, per run | 14.8 M | **+497 %** | 410 (rows 411 → 3558) |
+| `buck_ccm` | exact, per run | 14.8 M | **+496 %** | 410 (rows 411 → 3558) |
 | `bridge3` | exact, per run | 2209 M | **−37 %** | 40009 (rows 40010 → 3669) |
 | `active_clamp_forward` | exact, per run | 384 M | **+1311 %** | 1950 (rows 1951 → 63340) |
 
@@ -519,8 +537,8 @@ times the instructions, following the number of rows the output rule stores.
 Each default alone on top of the 2.x defaults (per step on `pwl` and
 `trbdf2`, per run on the exact engine). Within ±1 % is the measurement
 floor. This table is the 2026-12-01 measurement, on an earlier base than the
-totals above: its columns add up to that day's totals (+36.6 % and +22.8 %),
-not to today's. The options that stay opt-in are costed in
+totals above: its columns add up to that day's totals (+36.6 % and +22.8 %)
+within the floor, not to today's. The options that stay opt-in are costed in
 [Available as an option](#available-as-an-option-not-a-default).
 <!-- src: RELEASE_COST_SPLIT_2026-12-01.md tables "Fixed engine", "trbdf2", "Exact engine" -->
 
