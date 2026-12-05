@@ -95,6 +95,28 @@ TEST_CASE("Preflight is idempotent",
     REQUIRE(b.graph().num_branches() == after_first);
 }
 
+TEST_CASE("sole_auto_tie_nodes: only a tie that is its island's one path to ground",
+          "[v2][layer4][preflight]") {
+    // The fixed engine's last Newton retry stiffens these ties: a tie is
+    // exact (carries no current) only as its island's single path.
+    auto b = isolated_secondary();
+    REQUIRE(sole_auto_tie_nodes(b.graph(), b.pool()).empty());   // no tie yet
+    const auto report = b.run_preflight();
+    const auto nodes = sole_auto_tie_nodes(b.graph(), b.pool());
+    REQUIRE(nodes.size() == 1);
+    REQUIRE(nodes.front() == report.findings.front().anchor_node);
+
+    // A second path to ground (even one carrying the prefix): not exact.
+    b.add_resistor("R_auto_iso_extra", "s_gnd", "gnd", 1e9);
+    REQUIRE(sole_auto_tie_nodes(b.graph(), b.pool()).empty());
+
+    // A user's explicit ground reference: the island is not isolated.
+    auto g = isolated_secondary();
+    g.add_resistor("R_ref", "s_gnd", "gnd", 1e3);
+    REQUIRE(g.run_preflight().empty());
+    REQUIRE(sole_auto_tie_nodes(g.graph(), g.pool()).empty());
+}
+
 TEST_CASE("Preflight can report without touching the circuit",
           "[v2][layer4][preflight]") {
     auto b = isolated_secondary();

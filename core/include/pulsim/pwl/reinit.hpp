@@ -115,11 +115,14 @@ public:
     /// impulsively (the explicit projection), or raise on 'error'.
     /// `x_prev` / `t_prev`: the state and time the mode was entered from (the
     /// fixed engine's event split passes the split instant's left limit).
+    /// `gated_only = false` (trbdf2's diode landing): diode entries too, and the
+    /// last committed mode is kept (no step was committed under `stamped`).
     void record(BranchStructureChecker& structure,
                 const topology::SwitchStateMask& stamped, const Vector& x_prev,
                 const Vector& x, Real t_prev, long sample, bool on_impulse_error,
-                const char* engine, solver::SimulationResult& result) {
-        const auto ent = entering(structure, stamped);
+                const char* engine, solver::SimulationResult& result,
+                bool gated_only = true) {
+        const auto ent = entering(structure, stamped, gated_only);
         const auto& deps = structure.check(stamped, true).dependent;
         std::vector<char> grouped(deps.size(), 0);
         for (const DependentStructure* dp : ent) {
@@ -227,6 +230,7 @@ public:
             }
             result.reinit_records.push_back(std::move(rec));
         }
+        if (!gated_only) return;
         prev_ = stamped;
         known_ = true;
     }

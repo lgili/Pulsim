@@ -63,6 +63,7 @@
 #include "pulsim/solver/options.hpp"
 #include "pulsim/solver/result.hpp"
 #include "pulsim/solver/step/controllers.hpp"
+#include "pulsim/solver/step/island_cm.hpp"
 #include "pulsim/solver/step/integrators.hpp"
 #include "pulsim/solver/step/policies.hpp"
 #include "pulsim/solver/step/outer_loop.hpp"
@@ -92,6 +93,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <format>
 #include <functional>
 #include <optional>
@@ -1007,6 +1009,14 @@ inline SimulationResult run_transient(
     std::vector<Size> rl_pin;
     std::vector<std::pair<Size, Real>> rl_dep_x;
     std::vector<Index> rl_dep;
+    // event_right_limit's inductor cut-sets (mark_cuts): unpinned entries, and its scratch
+    std::vector<char> rl_cut;
+    std::vector<Index> rl_ent, rl_uf, rl_ka, rl_kb;
+    std::vector<Real> rl_cs, rl_cm, rl_cb;
+    std::vector<int> rl_cn;
+    Index rl_nset = 0;
+    bool rl_rich = false;   // event_right_limit's row may be 2·x(ε) − x(2ε) (pinned_rich)
+    Vector rl_x2, rl_x4;
     std::vector<bool> rl_bits, rl_lsb;
     // a LOCATED diode crossing (split_step): its time, the post-event bits,
     // whether only V_f = 0 diodes flip (vf0) and nothing else coincides
@@ -1016,9 +1026,18 @@ inline SimulationResult run_transient(
         Real t = std::numeric_limits<Real>::quiet_NaN();
         bool vf0 = false, pure = false, at_b = false, off = false;
         bool moved = false;   // move_to_crossing moved it (split only): not a fallback
+        // taken at a step end farther than the snap from its crossing (piece_min): its
+        // leftover current, if not moved, reads through 1/g_off at the right limit
+        bool late = false;
         Real lo = 0;          // the leftover current move_to_crossing took off the diode
         std::vector<bool> bits, pre;   // pre: the bits before the located flips
     } rl_loc, rl_loc0;        // rl_loc0: restart_lined's copy (a discarded cut restores it)
+    bool rl_unpub = false;    // event_right_limit's row is not published (RlLoc::late)
+    // the (sub)step that starts where a located flip's piece ended (run_restart's B):
+    // that flip's bits, for the kink test there too
+    Real kink_next_t = std::numeric_limits<Real>::quiet_NaN();
+    Size kink_gen = 0;   // counts writes of kink_bits (a discarded cut's restore checks it)
+    std::vector<bool> kink_bits, kink_pre;
     // the interval (a, b] that starts ON rl_loc's located crossing: 'lcp' keeps
     // its located flips there (keep_located_crossing)
     Real loc_keep_a = std::numeric_limits<Real>::quiet_NaN(), loc_keep_b = loc_keep_a;
@@ -1989,168 +2008,19 @@ inline SimulationResult run_transient(
     // crossing current and shifted its ends apart, which moved the current that carries the
     // stage's error (a winding from p to ground read 0.979 V where the uncorrected run read
     // −0.723 V), so an inductor to ground or between two tied islands still disables it.
-    struct CmFix {
-        std::vector<Index> sn;                    // node -> shifted unknown, -1: none
-        std::vector<std::array<Index, 2>> rn;     // resistors with a shifted end
-        std::vector<Index> rb;                    // their branches
-        std::vector<Real> rg;                     // and conductances at setup
-        DenseMatrix inv;                          // their Laplacian's inverse, once (no per-piece allocation)
-        Vector r, a;
-    } cm;
+    step::IslandCommonMode cm;
     const bool cm_on = [&]() PULSIM_STEP_DRIVER -> bool {
         // a current injected into a node row (b_extra_fn; a loss port's heat into a thermal
         // node) is not in the resistors' sum: the shift would remove the common mode it
         // sets (review: 10 uA into p read 50 V for 55 V on every cut step)
-        if (!split || b_extra_fn || !pool.device_losses().empty()) return false;
-        using K = pwl::DevicePool::StoredKind;
-        bool cand = false;
-        for (const auto& e : history.entries()) cand = cand || (e.kind == K::Capacitor && e.from >= 0 && e.to >= 0);
-        if (!cand) return false;
-        const Index nn = graph.num_nodes();
-        std::vector<Index> up(static_cast<Size>(nn) + 1);   // union-find, slot nn = ground
-        for (Index v = 0; v <= nn; ++v) up[static_cast<Size>(v)] = v;
-        auto find = [&](Index v) {
-            v = v >= 0 && v < nn ? v : nn;
-            while (up[static_cast<Size>(v)] != v) v = up[static_cast<Size>(v)] = up[static_cast<Size>(up[static_cast<Size>(v)])];
-            return v;
-        };
-        std::vector<Index> rb, lb, bad;   // resistor, inductor branches; ends of a device not modelled
-        std::vector<char> tied(static_cast<Size>(nn) + 1, 0);   // per root: a capacitor or source ties it
-        for (Index bi = 0; bi < graph.num_branches(); ++bi) {
-            const auto& br = graph.branch(bi);
-            const K k = pool.is_registered(bi) ? pool.kind_of(bi) : K::VoltageSource;
-            // a device that reads a node other than its two ends (a gate, a controlled source's
-            // control, a machine) would keep the unshifted reading: no correction in the run
-            if (!(k == K::Resistor || k == K::Capacitor || k == K::VoltageSource || k == K::PWMVoltageSource ||
-                  k == K::SineVoltageSource || k == K::PulseVoltageSource || k == K::Inductor ||
-                  k == K::SaturableInductor || k == K::Switch || k == K::Diode || k == K::NonlinearDiode ||
-                  k == K::ShockleyDiode || k == K::LauritzenDiode || k == K::NonlinearCapacitor ||
-                  k == K::CurrentSource || k == K::SineCurrentSource || k == K::PulseCurrentSource ||
-                  k == K::PwlCurrentSource)) return false;
-            if (k == K::Resistor) {
-                rb.push_back(bi);
-            } else if (k == K::Inductor || k == K::SaturableInductor) {
-                lb.push_back(bi);
-            } else if (k == K::Capacitor || k == K::VoltageSource || k == K::PWMVoltageSource ||
-                       k == K::SineVoltageSource || k == K::PulseVoltageSource) {
-                up[static_cast<Size>(find(br.from))] = find(br.to);   // a tie
-                tied[static_cast<Size>(find(br.from))] = 1;
-            } else {
-                bad.push_back(br.from);   // any other device: its island is not shifted
-                bad.push_back(br.to);
-            }
-        }
-        for (const auto& d : diodes.entries()) {
-            bad.push_back(d.from);
-            bad.push_back(d.to);
-        }
-        const Index g0 = find(nn);
-        // an inductor (a coupled winding too) ties a node no tie holds (`lt`) into its other
-        // end's island: both ends shift alike, so its voltage, current and mutual terms are
-        // untouched and its current cancels in the sum. To ground, or between two tied
-        // islands (each loses its own common mode), it is not modelled.
-        std::vector<char> lt(static_cast<Size>(nn) + 1, 0);
-        for (Index v = 0; v < nn; ++v) tied[static_cast<Size>(find(v))] |= tied[static_cast<Size>(v)];
-        for (const Index bi : lb) {
-            const Index a = graph.branch(bi).from, b = graph.branch(bi).to, fa = find(a), fb = find(b);
-            if (fa == g0 || fb == g0 || (fa != fb && tied[static_cast<Size>(fa)] && tied[static_cast<Size>(fb)])) {
-                bad.push_back(a);
-                bad.push_back(b);
-                continue;
-            }
-            if (!tied[static_cast<Size>(fa)]) lt[static_cast<Size>(a)] = 1;
-            if (!tied[static_cast<Size>(fb)]) lt[static_cast<Size>(b)] = 1;
-            up[static_cast<Size>(fa)] = fb;
-            tied[static_cast<Size>(fb)] |= tied[static_cast<Size>(fa)];
-        }
-        // such a node keeps its own KCL under the shift only if its resistors stay in the island
-        for (const Index bi : rb) {
-            const Index a = graph.branch(bi).from, b = graph.branch(bi).to;
-            const bool la = a >= 0 && lt[static_cast<Size>(a)], lbn = b >= 0 && lt[static_cast<Size>(b)];
-            if ((la || lbn) && find(a) != find(b)) {
-                bad.push_back(a);
-                bad.push_back(b);
-            }
-        }
-        // weak components: the islands joined by resistors, ground left out
-        std::vector<Index> cu(static_cast<Size>(nn) + 1);
-        for (Index v = 0; v <= nn; ++v) cu[static_cast<Size>(v)] = v;
-        auto cfind = [&](Index v) {
-            while (cu[static_cast<Size>(v)] != v) v = cu[static_cast<Size>(v)] = cu[static_cast<Size>(cu[static_cast<Size>(v)])];
-            return v;
-        };
-        for (const Index bi : rb) {
-            const Index a = find(graph.branch(bi).from), b = find(graph.branch(bi).to);
-            if (a != g0 && b != g0) cu[static_cast<Size>(cfind(a))] = cfind(b);
-        }
-        // per component: 1 floating capacitor, 2 a resistor to ground, 4 a device not modelled
-        std::vector<char> fl(static_cast<Size>(nn) + 1, 0);
-        for (const auto& e : history.entries()) {
-            const Index r = find(e.from);
-            if (e.kind == K::Capacitor && r != g0) fl[static_cast<Size>(cfind(r))] |= 1;
-        }
-        for (const Index bi : rb) {
-            const Index a = find(graph.branch(bi).from), b = find(graph.branch(bi).to);
-            if ((a == g0) != (b == g0)) fl[static_cast<Size>(cfind(a == g0 ? b : a))] |= 2;
-        }
-        for (const Index v : bad) {
-            const Index r = find(v);
-            if (r != g0) fl[static_cast<Size>(cfind(r))] |= 4;
-        }
-        std::vector<Index> id(static_cast<Size>(nn) + 1, -1);   // island root -> unknown
-        Index k = 0;
-        cm.sn.assign(static_cast<Size>(nn), -1);
-        for (Index v = 0; v < nn; ++v) {
-            const Index r = find(v);
-            if (r == g0 || fl[static_cast<Size>(cfind(r))] != 3) continue;
-            if (id[static_cast<Size>(r)] == -1) id[static_cast<Size>(r)] = k++;
-            cm.sn[static_cast<Size>(v)] = id[static_cast<Size>(r)];
-        }
-        if (k == 0) return false;
-        auto sn_of = [&](Index v) { return v >= 0 && v < nn ? cm.sn[static_cast<Size>(v)] : Index{-1}; };
-        DenseMatrix lap = DenseMatrix::Zero(k, k);
-        for (const Index bi : rb) {
-            const Index a = graph.branch(bi).from, b = graph.branch(bi).to;
-            const Index sa = sn_of(a), sb = sn_of(b);
-            if (sa == sb) continue;   // ground to ground, or inside one island: cancels
-            const Real g = pool.resistor_params(bi).G;
-            if (sa >= 0) lap(sa, sa) += g;
-            if (sb >= 0) lap(sb, sb) += g;
-            if (sa >= 0 && sb >= 0) {
-                lap(sa, sb) -= g;
-                lap(sb, sa) -= g;
-            }
-            cm.rn.push_back({a, b});
-            cm.rb.push_back(bi);
-            cm.rg.push_back(g);
-        }
-        Eigen::LDLT<DenseMatrix> f(lap);   // SPD: every component reaches ground
-        if (f.info() != Eigen::Success) return false;
-        cm.inv = f.solve(DenseMatrix::Identity(k, k));
-        cm.r.resize(k);
-        cm.a.resize(k);
-        return cm.inv.allFinite();
+        if (!split) return false;
+        // such a run, and an island the rule refuses, keeps the lost common mode: noted
+        return cm.setup(graph, pool, history, diodes,
+                        b_extra_fn ? "a b_extra_fn" : !pool.device_losses().empty() ? "device losses" : nullptr,
+                        &result.floating_island_notes);
     }();
-    // the islands' summed KCL at x, then their shifts (see CmFix)
-    auto island_cm = [&]() PULSIM_STEP_DRIVER {
-        cm.r.setZero();
-        const Index nn = static_cast<Index>(cm.sn.size());
-        auto sn_of = [&](Index v) { return v >= 0 && v < nn ? cm.sn[static_cast<Size>(v)] : Index{-1}; };
-        auto add = [&](Index a, Index b, Real i) {   // i leaves a, enters b
-            if (sn_of(a) >= 0) cm.r[sn_of(a)] += i;
-            if (sn_of(b) >= 0) cm.r[sn_of(b)] -= i;
-        };
-        for (Size j = 0; j < cm.rg.size(); ++j) {
-            // a hook changed the resistor (refactor_parametric): the inverse is stale, no shift
-            if (pool.resistor_params(cm.rb[j]).G != cm.rg[j]) return;
-            const Index a = cm.rn[j][0], b = cm.rn[j][1];
-            add(a, b, cm.rg[j] * (stamping::read_node_voltage(x, a) - stamping::read_node_voltage(x, b)));
-        }
-        cm.a.noalias() = cm.inv * cm.r;   // α
-        for (Index v = 0; v < nn; ++v) {
-            if (cm.sn[static_cast<Size>(v)] >= 0) x[v] -= cm.a[cm.sn[static_cast<Size>(v)]];
-        }
-    };
+    // the islands' summed KCL at x, then their shifts (see step/island_cm.hpp)
+    auto island_cm = [&]() PULSIM_STEP_DRIVER { cm.apply(x, pool); };
     // the restart rule's gate sample without the split (F-SB-2): just past
     // mid-step back from its end, so an edge inside the step takes effect at
     // the nearer boundary (a tie at mid-step: the end). 0.5 + 1e-4, not 0.51:
@@ -2499,6 +2369,9 @@ inline SimulationResult run_transient(
 
         pwl::NewtonRoundoffAcceptance newton_roundoff_run;
         newton_roundoff_run.enabled = true;
+        // the ladder's third walk only (below); nodes found on first use
+        pwl::NewtonTieRetry newton_tie_retry;
+        bool newton_tie_known = false;
         newton_roundoff_run.max_consecutive = opts.newton_roundoff_budget;
 
         // ---- add-fixed-step-resolution-diagnostics (read-only) ----
@@ -2862,12 +2735,14 @@ inline SimulationResult run_transient(
             // t_start). Every other state keeps the slots: row 0 holds the
             // capacitors, so their current there can be a fast mode's (two
             // capacitors across a 1 mΩ ON switch: 8000 A, which hid a 24 µJ dump).
-            // A v_L above what the sources and the held capacitors can impose
-            // (Σ|v| of each, 2x + 1 V) is a node held only by g_off (1e9 V: an
+            // A v_L above what the sources, the held capacitors and the
+            // resistors' drops can impose (Σ|v| of each, 2x + 1 V; a 100 Ω load
+            // carrying the inductor's 1 A is 100 V of it) is a node held only by g_off (1e9 V: an
             // inductor whose other path is an OFF switch, a real cut) and keeps
-            // the slot too.
+            // the slot too; the resistors count only for a current that stopped
+            // in stage 1 (v_l0).
             std::vector<char> r0_nodes;
-            Real r0_vcap = Real{0};
+            Real r0_vsrc = Real{0}, r0_vres = Real{0};
             if (at_row0) {
                 r0_nodes.assign(static_cast<Size>(graph.num_nodes()), char{0});
                 Size sw = 0;
@@ -2878,7 +2753,11 @@ inline SimulationResult run_transient(
                         switch (pool.kind_of(b)) {
                         case SKr::VoltageSource: case SKr::PWMVoltageSource: case SKr::SineVoltageSource:
                         case SKr::PulseVoltageSource: case SKr::Capacitor:
-                            r0_vcap += std::abs(stamping::read_node_voltage(row0, br.from) -
+                            r0_vsrc += std::abs(stamping::read_node_voltage(row0, br.from) -
+                                                stamping::read_node_voltage(row0, br.to));
+                            break;
+                        case SKr::Resistor:
+                            r0_vres += std::abs(stamping::read_node_voltage(row0, br.from) -
                                                 stamping::read_node_voltage(row0, br.to));
                             break;
                         default: break;
@@ -3022,17 +2901,35 @@ inline SimulationResult run_transient(
             const Size nn = ncs.size();
             ip_d.resize(2 * ne);
             ip_nc.assign(3 * ncs.size(), Real{0});
+            Real v_max = 0;   // node voltages after the event
+            for (Index n = 0; n < graph.num_nodes(); ++n) {
+                v_max = std::max({v_max, std::abs(ip_x1[n]), std::abs(x[n])});
+            }
+            const Real tol_i = g_leak * (Real{1} + v_max);
             // ẋ(0−) per state, from the history slots at x0 (restored above;
-            // row 0's v_L at a re-decided diode, r0_rate)
-            auto v_l0 = [&](Index f, Index t, Real slot) {
-                if (!r0_rate(f, t)) return slot;
+            // row 0's v_L at a re-decided diode, r0_rate): (v_L, the bound it
+            // passed). The resistors' drops count only for a current that
+            // STOPPED in stage 1 (|i1| <= 2·tol_i + 1e-8·(1 + |i0|), tol_i an OFF
+            // leakage's hold): a resistor's drop of the current itself would pass
+            // any bound, and a decay that does not reach zero (L/R << dt: 1 A
+            // into 1 kΩ leaves 0.1 A, 0.5 µJ in the resistor) is a fast mode, a
+            // jump. (Read at the later stages as well, the test hid the 1 MΩ
+            // case again under the split.)
+            auto v_l0 = [&](Index f, Index t, Real i0, Real i1) -> std::optional<std::pair<Real, Real>> {
+                if (!r0_rate(f, t)) return std::nullopt;
+                const bool stopped = std::abs(i1) <= Real{2} * tol_i + Real{1e-8} * (Real{1} + std::abs(i0));
                 const Real v = stamping::read_node_voltage(row0, f) - stamping::read_node_voltage(row0, t);
-                return std::abs(v) <= Real{2} * r0_vcap + Real{1} ? v : slot;
+                const Real cap = Real{2} * (r0_vsrc + (stopped ? r0_vres : Real{0})) + Real{1};
+                if (std::abs(v) > cap) return std::nullopt;
+                return std::pair{v, cap};
             };
             ip_r.resize(ne);
             for (Size k = 0; k < ne; ++k) {
                 const auto& e = ents[k];
-                ip_r[k] = (is_cap(e) ? e.i_prev : v_l0(e.from, e.to, e.v_prev)) / e.C_or_L;
+                ip_r[k] = (is_cap(e) ? e.i_prev
+                                     : v_l0(e.from, e.to, e.i_prev, state(e, ip_x1))
+                                           .value_or(std::pair{e.v_prev, Real{0}}).first) /
+                          e.C_or_L;
             }
             for (const auto& tc : history.transformer_couplings()) {
                 const Real m =
@@ -3048,11 +2945,6 @@ inline SimulationResult run_transient(
                 ip_r[tc.p_entry_idx] = (es.C_or_L * ep.v_prev - m * es.v_prev) / det;
                 ip_r[tc.s_entry_idx] = (ep.C_or_L * es.v_prev - m * ep.v_prev) / det;
             }
-            Real v_max = 0;   // node voltages after the event
-            for (Index n = 0; n < graph.num_nodes(); ++n) {
-                v_max = std::max({v_max, std::abs(ip_x1[n]), std::abs(x[n])});
-            }
-            const Real tol_i = g_leak * (Real{1} + v_max);
             // the floor of one linear state: a current's tol_i, a capacitor's
             // tol_i/g beside a gyrator (gyr_floor), else none
             // (a nonlinear capacitor's: v_floor(e) times C(v1))
@@ -3147,7 +3039,18 @@ inline SimulationResult run_transient(
                 // a saturable core: in flux, the allowance δt_loc·|v_L(0−)|
                 for (Size k = 0; k < nsat; ++k) {
                     const auto& e = sats[k];
-                    const Real tol = snoise(e, ip_x1) + allow(v_l0(e.from, e.to, e.V_L_old), ne + nn + k);
+                    // row 0's v_L is the core's rate at i0; a current that stops
+                    // leaves saturation and its flux rate grows up to L(0)/L(i0) times it
+                    const auto r0v = v_l0(e.from, e.to, e.i_L_old, ip_x1[e.branch_var_id]);
+                    const Real v0 = r0v ? std::abs(r0v->first) : std::abs(e.V_L_old);
+                    Real ks = Real{1};
+                    if (r0v) {
+                        const Real l0 = models::SaturableInductor::inductance(Real{0}, e.params);
+                        const Real li = models::SaturableInductor::inductance(e.i_L_old, e.params);
+                        if (li > Real{0} && std::isfinite(l0) && l0 > li) ks = l0 / li;
+                    }
+                    const Real vk = ks > Real{1} ? std::max(v0, std::min(ks * v0, r0v->second)) : v0;
+                    const Real tol = snoise(e, ip_x1) + allow(vk, ne + nn + k);
                     const bool jk = law_jumps(e.lambda_old, slam(e, ip_x1),
                                               [&](const Vector& y) { return slam(e, y); }, tol);
                     ip_sl[3 * k + 2] = jk ? Real{1} : Real{0};
@@ -4167,6 +4070,8 @@ inline SimulationResult run_transient(
                                      std::vector<Real>& c_out)
                                      PULSIM_STEP_DRIVER -> int {
             const bool at_loc = t_from == rl_loc.t;
+            rl_unpub = false;
+            rl_rich = false;
             // F-Z-10: the run's start (not a resume seam) is re-initialised:
             // row 0 is the user's state, x(0+) is published only when the
             // re-initialisation moved it beyond the noise band (below)
@@ -4267,6 +4172,127 @@ inline SimulationResult run_transient(
                 rl_b.setZero(rl_b0.size());
             }
             const auto& ents = history.entries();
+            // A node set that only inductors / windings and OFF switches / diodes
+            // feed in the row's mode (a PSFB's pri_pos between L_leak and the
+            // primary; the secondary in series with L_out through two ON rectifier
+            // diodes): pinning every current there fixes its KCL twice and leaves
+            // its voltage to the g_off leak (pri_pos read -47 V and -7e4 V for the
+            // exact engine's 0 V and 100.2 V). Those inductors are not pinned:
+            // their ε step from x0 sets the voltages by the derivative of that KCL
+            // (Σ ±di/dt = 0, each di/dt its winding's own law, couplings included),
+            // as the exact engine's row; their published currents are x0's
+            // (refined), the row's other currents keep their ε step (x0 + ε·di/dt:
+            // 4e-4 A in the LLC's source at 1.57 ms; holding them at x0 there
+            // hands the voltages back to the leak). The g_off leak's own change (g_off·Δv) is a current step,
+            // not a slope: each set's histories are moved until Σ ±(i − u) = 0.
+            // Only a set of two or more whose currents already meet its KCL (to
+            // 1e-6, a leak): a current forced into g_off keeps its i/g_off.
+            auto mark_cuts = [&]() {
+                const Size nb = static_cast<Size>(graph.num_branches());
+                if (rl_ent.size() != nb) {   // branch -> inductor entry, once per run
+                    rl_ent.assign(nb, -1);
+                    for (Size k = 0; k < ents.size(); ++k) {
+                        if (ents[k].kind == pwl::DevicePool::StoredKind::Inductor) {
+                            rl_ent[static_cast<Size>(ents[k].branch_id)] = static_cast<Index>(k);
+                        }
+                    }
+                }
+                const Index gnd = graph.num_nodes();
+                rl_uf.resize(static_cast<Size>(gnd) + 1);
+                std::iota(rl_uf.begin(), rl_uf.end(), Index{0});
+                auto root = [&](Index a) {
+                    a = a < 0 ? gnd : a;
+                    while (rl_uf[static_cast<Size>(a)] != a) a = rl_uf[static_cast<Size>(a)];
+                    return a;
+                };
+                Size si = 0;   // a Switch branch's bit (assemble's order)
+                bool opaque = false;   // a device whose node references the graph does not list
+                for (Size b = 0; b < nb; ++b) {
+                    const auto& br = graph.branch(static_cast<Index>(b));
+                    const bool sw = br.kind == topology::BranchKind::Switch;
+                    const bool open = rl_ent[b] >= 0 || (sw && !stamped_mask.get(si));
+                    si += sw ? 1 : 0;
+                    if (!open) rl_uf[static_cast<Size>(root(br.from))] = root(br.to);
+                    if (!pool.is_registered(static_cast<Index>(b))) continue;
+                    // current into nodes without a graph edge (dc_assemble's list): an
+                    // ideal transformer's primary, a gyrator's port 1 join their nodes;
+                    // a machine's or an external law's references: no set at all
+                    using SK = pwl::DevicePool::StoredKind;
+                    const SK kb = pool.kind_of(static_cast<Index>(b));
+                    if (kb == SK::IdealTransformer || kb == SK::Gyrator) {
+                        const auto [p1, q1] = kb == SK::Gyrator
+                            ? pool.control_nodes(static_cast<Index>(b))
+                            : pool.ideal_transformer_primary_nodes(static_cast<Index>(b));
+                        rl_uf[static_cast<Size>(root(p1))] = root(q1);
+                    }
+                    opaque = opaque || kb == SK::PmsmMna || kb == SK::InductionMachineMna ||
+                             kb == SK::ExternalDevice;
+                }
+                rl_cs.assign(rl_uf.size(), Real{0});   // per set: Σ currents out, largest, count
+                rl_cm.assign(rl_uf.size(), Real{0});
+                rl_cn.assign(rl_uf.size(), 0);
+                rl_cut.assign(ents.size(), 0);
+                rl_ka.assign(ents.size(), -1);   // its held set on the from / to side
+                rl_kb.assign(ents.size(), -1);
+                rl_nset = 0;
+                if (opaque) return;
+                const Index rg = root(gnd);
+                for (int pass = 0; pass < 2; ++pass) {
+                    for (Size k = 0; k < ents.size(); ++k) {
+                        if (ents[k].kind != pwl::DevicePool::StoredKind::Inductor) continue;
+                        const Index ra = root(ents[k].from), rb = root(ents[k].to);
+                        if (ra == rb) continue;
+                        const Real i = rl_hist[2 * k + 1];   // (slot)
+                        const auto a = static_cast<Size>(ra), c = static_cast<Size>(rb);
+                        if (pass == 0) {
+                            rl_cs[a] += i; rl_cs[c] -= i;
+                            // an ideal element's dependent state (rl_dep) jumps: its sets
+                            // are not held (NaN fails the test), as before
+                            if (std::find(rl_dep.begin(), rl_dep.end(), ents[k].branch_id) != rl_dep.end()) {
+                                rl_cs[a] = rl_cs[c] = std::numeric_limits<Real>::quiet_NaN();
+                            }
+                            rl_cm[a] = std::max(rl_cm[a], std::abs(i));
+                            rl_cm[c] = std::max(rl_cm[c], std::abs(i));
+                            ++rl_cn[a]; ++rl_cn[c];
+                            continue;
+                        }
+                        auto held = [&](Index r, Size s) -> Index {
+                            return r != rg && rl_cn[s] >= 2 &&
+                                   std::abs(rl_cs[s]) <= Real{1e-6} * rl_cm[s] ? r : Index{-1};
+                        };
+                        rl_ka[k] = held(ra, a);
+                        rl_kb[k] = held(rb, c);
+                        // the other side neither held nor ground's: a current forced
+                        // into g_off there (an LLC's L_leak, the bridge OFF) keeps its
+                        // pin (its i/g_off) and its ε slope still counts in the set
+                        const bool forced = (ra != rg && rl_ka[k] < 0) || (rb != rg && rl_kb[k] < 0);
+                        rl_cut[k] = !forced && (rl_ka[k] >= 0 || rl_kb[k] >= 0);
+                    }
+                }
+                // a held set's root -> its index (rl_cm reused), with its unpinned
+                // member count (rl_cs); a set of pinned members only is no set
+                std::fill(rl_cn.begin(), rl_cn.end(), 0);
+                for (Size k = 0; k < ents.size(); ++k) {
+                    for (const Index sd : {rl_ka[k], rl_kb[k]}) {
+                        if (sd >= 0 && rl_cut[k]) ++rl_cn[static_cast<Size>(sd)];
+                    }
+                }
+                std::fill(rl_cm.begin(), rl_cm.end(), Real{-1});
+                rl_nset = 0;
+                for (Size k = 0; k < ents.size(); ++k) {
+                    for (Index* sd : {&rl_ka[k], &rl_kb[k]}) {
+                        if (*sd < 0) continue;
+                        const auto r = static_cast<Size>(*sd);
+                        if (rl_cn[r] == 0) { *sd = -1; continue; }
+                        Real& ix = rl_cm[r];
+                        if (ix < 0) {
+                            ix = static_cast<Real>(rl_nset);
+                            rl_cs[static_cast<Size>(rl_nset++)] = static_cast<Real>(rl_cn[r]);
+                        }
+                        *sd = static_cast<Index>(ix);
+                    }
+                }
+            };
             // the probe carried states (x0 + d): the right limit starts from
             // x0 plus an ideal element's recorded jumps (flag 1); a move
             // (flag 2) is continuous at t_from, and a conductance-form jump
@@ -4300,16 +4326,16 @@ inline SimulationResult run_transient(
                                : t_from + (ev && split && !at_loc ? loc : Real{0});
             Real e_src = -1;   // the ε rl_bs holds the sources of
             Real e_last = 0;   // the last solve's ε (refined)
-            auto solve_eps = [&](Real e) {
-                if (e != e_src) {   // the post side of an edge at t_src (lb = 0)
+            auto solve_eps = [&](Real e, Real es) {   // es: the sources' offset from t_src
+                if (es != e_src) {   // the post side of an edge at t_src (lb = 0)
                     rl_bs = rl_b;
-                    add_source_rows(rl_bs, t_src + e, t_src + e, Real{0});
+                    add_source_rows(rl_bs, t_src + es, t_src + es, Real{0});
                     if (has_iwave) {
-                        sources::compute_current_waveform_b_extra(pool, graph, t_src + e,
+                        sources::compute_current_waveform_b_extra(pool, graph, t_src + es,
                                                                   be_iwave, Real{0});
                         rl_bs += be_iwave;
                     }
-                    e_src = e;
+                    e_src = es;
                 }
                 history.compute_b_extra_backward_euler(e, rl_h);
                 b_extra = rl_bs + rl_h;
@@ -4327,7 +4353,7 @@ inline SimulationResult run_transient(
             // step makes it componentwise (Skeel). Once per row, linear mode.
             // The correction solve is skipped when r already meets that bound,
             // |r_i| <= n·eps·(|J|·|x|)_i (the KCL tests allow 4x that).
-            auto refined = [&]() -> const Vector& {
+            auto refine = [&]() {
                 const Vector* bc = nullptr;
                 const sparse::DirectSolver* f = nullptr;
                 const auto* J = lin ? cache.resident_event_matrix(stamped_mask, Real{2} * e_last,
@@ -4349,6 +4375,24 @@ inline SimulationResult run_transient(
                         f->solve(rl_rr, rl_dx);   // factor-reuse
                         x += rl_dx;
                     }
+                }
+            };
+            auto refined = [&]() -> const Vector& {
+                refine();
+                if (rl_rich) {   // (pinned_rich) x(h) = x0 + a·h + b·h²: d1 = aε + 3bε², d2 = 2aε +
+                    // 12bε², so 2x(ε) − x(2ε) is off by 2bε² = |d2 − 2·d1|/3; taken where
+                    // that is under a tenth of d1 (the plain row's own O(ε) error); a mode
+                    // near ε breaks the expansion (the LLC's 4.6 us row: 1.3e-3 V away)
+                    for (Size k = 0; k < ents.size(); ++k) {   // the cut currents (x0's below): out
+                        if (!rl_cut[k]) continue;                // of the test (linear in h, d1 alone)
+                        const Index v = ents[k].inductor_branch_var_id;
+                        rl_x2[v] = rl_x4[v] = x[v];
+                    }
+                    const Real e2 = ((rl_x4 - rl_x2) - Real{2} * (rl_x2 - x)).cwiseAbs().maxCoeff();
+                    if (e2 <= Real{0.3} * (rl_x2 - x).cwiseAbs().maxCoeff()) x = Real{2} * x - rl_x2;
+                }
+                for (Size k = 0; k < ents.size(); ++k) {   // the unpinned currents: x0's
+                    if (rl_cut[k]) x[ents[k].inductor_branch_var_id] = rl_hist[2 * k + 1];   // (slot)
                 }
                 return x;
             };
@@ -4413,17 +4457,19 @@ inline SimulationResult run_transient(
                 // map is affine in a linear mode: exact after one difference
                 // per fast mode). Returns whether every pinned state met its
                 // target.
-                auto pinned = [&](Real e, bool predict = false) -> bool {
+                auto pinned = [&](Real e, bool predict = false, Real es = Real{-1}) -> bool {
                     rl_hw = rl_hist;
                     if (!predict) history.restore(rl_hw);   // (predict restores its own)
                     for (Size k = 0; k < n_nc; ++k) (*ncw)[k].q_prev = rl_ncq[k];
                     for (Size k = 0; k < n_sl; ++k) (*slw)[k].lambda_old = rl_slq[k];
+                    mark_cuts();   // the mode stamped now (hold_mode may have re-decided it)
                     rl_pin.clear();
                     for (Size k = 0; k < ents.size(); ++k) {
-                        if (!is_dep(k)) rl_pin.push_back(k);
+                        if (!is_dep(k) && !rl_cut[k]) rl_pin.push_back(k);
                     }
                     const Size n_pin = rl_pin.size();
-                    const auto m = static_cast<Index>(n_pin + n_nc + n_sl);
+                    const Size n_ps = n_pin + n_nc + n_sl;   // then one shift per held set (mark_cuts)
+                    const auto m = static_cast<Index>(n_ps) + rl_nset;
                     Real s_c = 0, s_l = 0, s_q = 0, s_f = 0;   // the states' scale, per kind
                     for (Size k = 0; k < ents.size(); ++k) {
                         Real& sk = ents[k].kind == pwl::DevicePool::StoredKind::Capacitor ? s_c : s_l;
@@ -4443,29 +4489,35 @@ inline SimulationResult run_transient(
                     auto target = [&](Index i) -> Real {
                         const auto q = static_cast<Size>(i);
                         return q < n_pin ? rl_hist[slot(rl_pin[q])]
-                               : q < n_pin + n_nc ? rl_ncq[q - n_pin] : rl_slq[q - n_pin - n_nc];
+                               : q < n_pin + n_nc ? rl_ncq[q - n_pin]
+                               : q < n_ps ? rl_slq[q - n_pin - n_nc] : Real{0};
                     };
                     for (Index i = 0; i < m; ++i) u[i] = target(i);
                     // the first pin predicted from stage 1's slope (states continuous
                     // at t_from): u = target − ε·(x1 − x0)/γh; a slow state then lands
                     // within the tolerance in the first solve (one solve per
                     // event, not two — the restart line's cost, item 1)
-                    if (predict) {
-                        for (Size q = 0; q < n_pin; ++q) {
-                            const Size k = rl_pin[q];
+                    if (predict) {   // (an unpinned rl_cut current too: its drift only)
+                        for (Size k = 0; k < ents.size(); ++k) {
+                            if (is_dep(k)) continue;
                             const auto& en = ents[k];
                             const Real s1 = en.kind == pwl::DevicePool::StoredKind::Capacitor
                                 ? stamping::read_node_voltage(rl_x1, en.from) - stamping::read_node_voltage(rl_x1, en.to)
                                 : rl_x1[en.inductor_branch_var_id];
-                            u[static_cast<Index>(q)] -= e * (s1 - rl_hist[slot(k)]) / h_s;
-                            rl_hw[slot(k)] = u[static_cast<Index>(q)];
+                            rl_hw[slot(k)] -= e * (s1 - rl_hist[slot(k)]) / h_s;
                         }
+                        for (Size q = 0; q < n_pin; ++q) u[static_cast<Index>(q)] = rl_hw[slot(rl_pin[q])];
                         history.restore(rl_hw);
                     }
+                    rl_cb.resize(ents.size());   // a cut current's history before its set's shifts
+                    for (Size k = 0; k < ents.size(); ++k) rl_cb[k] = rl_hw[2 * k + 1];
                     bool conv = m == 0;
                     for (Size pass = 0; pass < kPasses; ++pass) {
-                        solve_eps(e);
+                        solve_eps(e, es < Real{0} ? e : es);
                         if (m == 0) break;
+                        // a set's Σ ±(i − u) is ε/L·v beside L/ε rows: the LU's backward
+                        // error (≈1e-8 A on the PSFB's k = 0.99 windings) is its floor
+                        if (rl_nset > 0) refine();
                         if (pass == 0) {
                             for (Size k = 0; k < ents.size(); ++k) {
                                 Real& sk = ents[k].kind == pwl::DevicePool::StoredKind::Capacitor ? s_c : s_l;
@@ -4479,6 +4531,12 @@ inline SimulationResult run_transient(
                             }
                             for (Size k = 0; k < n_nc; ++k) sc[static_cast<Index>(n_pin + k)] = s_q;
                             for (Size k = 0; k < n_sl; ++k) sc[static_cast<Index>(n_pin + n_nc + k)] = s_f;
+                            // a set's row is in amps: ∂r/∂v ≥ ε/L_max over its members (L⁻¹'s
+                            // quadratic form on ±1, |M| ≤ L_max), so its voltage is within
+                            // 1e-9·s_l·L_max/ε, not 1e-9 of the row's voltages; that bound
+                            // sits at a few ulps of the currents (PSFB, 10 ns: 16 ulps let 112
+                            // of 339 set solves converge, 10 rows published instead of 78)
+                            for (Index c = 0; c < rl_nset; ++c) sc[static_cast<Index>(n_ps) + c] = s_l;
                         }
                         for (Size q = 0; q < n_pin; ++q) {
                             r[static_cast<Index>(q)] = state_of(rl_pin[q]) - rl_hist[slot(rl_pin[q])];
@@ -4486,6 +4544,15 @@ inline SimulationResult run_transient(
                         for (Size k = 0; k < n_nc; ++k) r[static_cast<Index>(n_pin + k)] = nc_q(k) - rl_ncq[k];
                         for (Size k = 0; k < n_sl; ++k) {
                             r[static_cast<Index>(n_pin + n_nc + k)] = sl_lam(k) - rl_slq[k];
+                        }
+                        // a held set: −Σ ±(i − u) over its members, the ε step's g_off·Δv
+                        // (its shift raises Σ ±u: the plain correction u − r adds it)
+                        for (Index c = 0; c < rl_nset; ++c) r[static_cast<Index>(n_ps) + c] = Real{0};
+                        for (Size k = 0; k < ents.size(); ++k) {   // (a pinned member: its slope)
+                            if (rl_ka[k] < 0 && rl_kb[k] < 0) continue;
+                            const Real d = x[ents[k].inductor_branch_var_id] - rl_hw[2 * k + 1];
+                            if (rl_ka[k] >= 0) r[static_cast<Index>(n_ps) + rl_ka[k]] -= d;
+                            if (rl_kb[k] >= 0) r[static_cast<Index>(n_ps) + rl_kb[k]] += d;
                         }
                         conv = true;
                         for (Index i = 0; i < m; ++i) {
@@ -4519,6 +4586,13 @@ inline SimulationResult run_transient(
                             }
                             if (rlp_ua.allFinite()) u = rlp_ua;
                         }
+                        for (Size k = 0; k < ents.size(); ++k) {   // a set's shift, shared by its members
+                            if (!rl_cut[k]) continue;
+                            Real hk = rl_cb[k];   // (rl_cs: a set's member count)
+                            if (rl_ka[k] >= 0) hk += u[static_cast<Index>(n_ps) + rl_ka[k]] / rl_cs[static_cast<Size>(rl_ka[k])];
+                            if (rl_kb[k] >= 0) hk -= u[static_cast<Index>(n_ps) + rl_kb[k]] / rl_cs[static_cast<Size>(rl_kb[k])];
+                            rl_hw[2 * k + 1] = hk;
+                        }
                         for (Size q = 0; q < n_pin; ++q) rl_hw[slot(rl_pin[q])] = u[static_cast<Index>(q)];
                         for (Size k = 0; k < n_nc; ++k) (*ncw)[k].q_prev = u[static_cast<Index>(n_pin + k)];
                         for (Size k = 0; k < n_sl; ++k) {
@@ -4527,6 +4601,34 @@ inline SimulationResult run_transient(
                         history.restore(rl_hw);
                     }
                     return conv;
+                };
+                // Richardson over ε when a held set is cut (mark_cuts): its members' published
+                // currents are x0's while the row's other unknowns read them at ε (x0 + ε·di/dt,
+                // the drop across a series resistor: inductor_chain_step's n1 1.7e-5 V off of 5 V);
+                // 2·x(ε) − x(2ε) at the same source instant cancels that O(ε) term (refined
+                // takes it only where x(4ε) shows the expansion holds)
+                auto pinned_rich = [&](Real e, bool predict) -> bool {
+                    rl_rich = false;
+                    mark_cuts();
+                    if (rl_nset == 0) return pinned(e, predict);
+                    bool c2 = false;
+                    try {   // 4ε, then 2ε (a factor singular there: the ε row alone)
+                        c2 = pinned(Real{4} * e, predict, e);
+                        if (c2) {
+                            refine();
+                            rl_x4 = x;
+                            c2 = pinned(Real{2} * e, predict, e);
+                        }
+                    } catch (const std::runtime_error&) {
+                        c2 = false;
+                    }
+                    if (c2) {
+                        refine();
+                        rl_x2 = x;
+                    }
+                    const bool c = pinned(e, predict);
+                    rl_rich = c && c2 && rl_nset > 0;
+                    return c;
                 };
                 // F1: the row's mode must hold at t_e+. Stage 1's decision is
                 // the step's, not the instant's (a freewheel diode stage 1
@@ -4638,10 +4740,10 @@ inline SimulationResult run_transient(
                     hold_mode(elim_solve, conv, &rl_xa);
                     unheld = unheld || !conv;
                 } else {
-                    bool conv = pinned(eps, !ip_jump && !ip_moved);
+                    bool conv = pinned_rich(eps, !ip_jump && !ip_moved);
                     out = refined();
                     // stage 1's slope is the old mode's: no prediction
-                    hold_mode([&] { const bool c = pinned(eps); out = refined(); return c; }, conv, nullptr);
+                    hold_mode([&] { const bool c = pinned_rich(eps, false); out = refined(); return c; }, conv, nullptr);
                     unheld = unheld || !conv;
                 }
             } catch (const std::runtime_error&) {
@@ -4669,6 +4771,12 @@ inline SimulationResult run_transient(
             // when its solve failed: not counted as a fallback
             if (((ok && count) || unheld) && !at_start) ++result.n_right_limit_fallbacks;
             if (unheld) ok = 0;
+            // a turn-off taken late with its leftover kept: the solved row reads that current
+            // through 1/g_off (a PSFB's -1.7e7 V), the next step starts from the states, not
+            // from it; not published (the lines' copy only, L->rl_x still serves the step;
+            // back_on: the row's mode turned it ON again, nothing reads through g_off;
+            // ok == 2, its solve failed and the left value stands in: not that row either)
+            rl_unpub = ok != 0 && at_loc && rl_loc.off && rl_loc.late && !rl_loc.moved && !back_on;
             if (ok && at_start) {
                 // the noise band of the jump test (consistent_start's
                 // 1e-8·(1 + |a0| + |a1|)): above the pin's 1e-9 of scale
@@ -5721,20 +5829,16 @@ inline SimulationResult run_transient(
         // ring after a DCM turn-off (ζ = 0.3, ωh 8–10) kept states up to 1.7× SDIRK's
         // local error without this check. Two real modes on one piece can still pass
         // it (a slower mode inflates x_s − x_b), so the residual is also taken as the
-        // misfit of every estimate: the state kept (mix: (R_b − e^z)f; x_b: its error)
-        // must beat SDIRK's with ‖δ‖ against it on both sides, e_kept + 2‖δ‖ < e_s. NumPy
+        // misfit of every estimate: the state kept (x_b: its error) must beat SDIRK's
+        // with ‖δ‖ against it on both sides, e_b + 2‖δ‖ < e_s. NumPy
         // sweeps of the stages (160k random passive M x' = (−G + S)x + b, one stiff node
         // or not; an LC ring at every phase, ζ ≤ 0.3, ωh ≤ 20) keep no worse state.
-        // Kept, the state is SDIRK's
-        // slow content with backward Euler's fast mode, x_s − (R − R_b)f: an affine
-        // combination of x0, x1, x_s with a zero-sum second difference, so every linear
-        // invariant (a node set's charge, a loop's flux) and every linear algebraic row
-        // with sources affine over the piece holds, and the commit from x1 books the
-        // piece as the kept backward-Euler stage (unless a diode's signal changes sign
-        // between x_b and the mix: then x_b). With the sensitivities on or a
-        // nonlinear device stamped, the backward-Euler stage itself is kept (its own
-        // record; a mixed state is no solve there). shortcut: nonlinear capacitors and
-        // saturable inductors are not in the norm; add them if one ever carries such a mode.
+        // Kept, the state is the backward-Euler stage x_b, a solve: every stored row holds
+        // the circuit's equations with the capacitor currents the commit books. (A mix of
+        // the stages, SDIRK's slow content with backward Euler's fast mode, read about as
+        // close to the exact engine, its exact-scoreboard cells −33 %..+4.5 % of this one's,
+        // and broke KCL on its rows by 4.2e-4 of the capacitor's current there.) shortcut: nonlinear capacitors and saturable
+        // inductors are not in the norm; add them if one ever carries such a mode.
         auto kink_keep_be = [&](Real r) PULSIM_STEP_DRIVER -> bool {
             const Real u = (Real{1} + std::sqrt(Real{2})) / r - Real{1};
             const Real a = Real{1} / (Real{1} + u);
@@ -5744,8 +5848,8 @@ inline SimulationResult run_transient(
             const Real det = kGamma * (R - a) - (Real{1} - kGamma) * (a - Real{1});
             const auto& es = history.entries();
             // per state: SDIRK's error, backward Euler's, the one-mode model's residual on the
-            // backward-Euler reading, that reading's distance from SDIRK's, the mix's error
-            ip_d.resize(5 * es.size());
+            // backward-Euler reading, that reading's distance from SDIRK's
+            ip_d.resize(4 * es.size());
             for (Size k = 0; k < es.size(); ++k) {
                 const auto& e = es[k];
                 auto st = [&](const Vector& v) {
@@ -5756,18 +5860,17 @@ inline SimulationResult run_transient(
                 const Real s0 = st(band_x0), s1 = st(rs_x1), ss = st(rs_x2), sb = st(x);
                 const Real f = (kGamma * (ss - s1) - (Real{1} - kGamma) * (s1 - s0)) / det;
                 const Real sd = (ss - sb) - (R - Rb) * f;
-                ip_d[5 * k] = (R - ez) * f;
-                ip_d[5 * k + 1] = (Rb - ez) * f - sd;
-                ip_d[5 * k + 2] = sd;
-                ip_d[5 * k + 3] = ss - sb;
-                ip_d[5 * k + 4] = (Rb - ez) * f;
+                ip_d[4 * k] = (R - ez) * f;
+                ip_d[4 * k + 1] = (Rb - ez) * f - sd;
+                ip_d[4 * k + 2] = sd;
+                ip_d[4 * k + 3] = ss - sb;
             }
-            Real n[5] = {0, 0, 0, 0, 0};   // the five in the energy norm
-            for (int j = 0; j < 5; ++j) {
-                for (Size k = 0; k < es.size(); ++k) n[j] += es[k].C_or_L * ip_d[5 * k + j] * ip_d[5 * k + j];
+            Real n[4] = {0, 0, 0, 0};   // the four in the energy norm
+            for (int j = 0; j < 4; ++j) {
+                for (Size k = 0; k < es.size(); ++k) n[j] += es[k].C_or_L * ip_d[4 * k + j] * ip_d[4 * k + j];
                 for (const auto& tc : history.transformer_couplings()) {
                     n[j] += Real{2} * models::TwoWindingTransformer::mutual_inductance(tc.params) *
-                            ip_d[5 * tc.p_entry_idx + j] * ip_d[5 * tc.s_entry_idx + j];
+                            ip_d[4 * tc.p_entry_idx + j] * ip_d[4 * tc.s_entry_idx + j];
                 }
             }
             // the model must explain the backward-Euler reading (an independent one) better
@@ -5775,23 +5878,7 @@ inline SimulationResult run_transient(
             if (!(n[1] < n[0] && n[2] < n[3])) return false;
             // each estimate is off by up to the model's misfit ‖δ‖: the state kept must beat
             // SDIRK with the misfit against it on both sides
-            const Real e_s = std::sqrt(n[0]), mf = Real{2} * std::sqrt(n[2]);
-            if (!sx.on && !nl_refresh_effective && std::sqrt(n[4]) + mf < e_s) {
-                // the mix extrapolates (its weight on x1 is up to −1.78): kept only if every
-                // diode's signal keeps its sign at x_b (else x_b itself, in its mode)
-                Vector xm = rs_x2 - ((R - Rb) / det) *
-                                        (kGamma * (rs_x2 - rs_x1) - (Real{1} - kGamma) * (rs_x1 - band_x0));
-                bool same = true;
-                for (Size q = 0; same && q < diodes.entries().size(); ++q) {
-                    same = (events::crossing_signal(diodes, q, xm) > Real{0}) ==
-                           (events::crossing_signal(diodes, q, x) > Real{0});
-                }
-                if (same) {
-                    x = std::move(xm);
-                    return true;
-                }
-            }
-            return std::sqrt(n[1]) + mf < e_s;   // x_b itself
+            return std::sqrt(n[1]) + Real{2} * std::sqrt(n[2]) < std::sqrt(n[0]);
         };
         // A: a turn-off the (sub)step cannot judge. SDIRK's stage 2 turned a diode off
         // and the backward-Euler re-take kept it on (on_to_off, keep_be): the flip is
@@ -5962,7 +6049,20 @@ inline SimulationResult run_transient(
             ip_ev = ev;
             const bool impulsive =
                 consistent_start(run_event_iteration, t_from, h_s, dt_eq, loc, iters_1, breach_1);
-            const bool kink = ip_kink;
+            // a piece too short for its flip's mode (z > −(1 + √2) on it: the kink test
+            // reads it as resolved) leaves that mode unsettled for the (sub)step after it,
+            // which SDIRK overshoots (the DCM buck at dt = 2 ns: −8.0 V of V(sw) left at
+            // the piece's end, R(−21.3) = −0.149 stored 24.47 V on a 24 V buck): that
+            // step runs the same test on the same flip's signals, under the piece's own
+            // start conditions (no event at its start, stage 1 in the located bits: else a
+            // jump or another flip reads as the mode)
+            const bool kink_c = !ip_kink && !impulsive && !ev && iters_1 == 1 && !breach_1 &&
+                                std::abs(t_from - kink_next_t) <=   // (a + (b − a) need not be b)
+                                    Real{16} * std::numeric_limits<Real>::epsilon() * std::abs(kink_next_t) &&
+                                rs_bits0 == kink_bits;
+            const bool kink = ip_kink || kink_c;
+            const auto& kink_b = kink_c ? kink_bits : rl_loc.bits;
+            const auto& kink_p = kink_c ? kink_pre : rl_loc.pre;
             if (impulsive && sx.on) [[unlikely]] {
                 // the histories moved to x0 + J (the jump's vector series, from
                 // the probe's stages) and stage 1 was solved again from there:
@@ -6149,10 +6249,10 @@ inline SimulationResult run_transient(
             // A first-order piece once per located flip: the global order stays 2.
             bool kink_be = false;
             Real kink_r = 0;   // that signal's d2/d1
-            if (kink && !on_to_off && !piece1_roundoff && iters_2 == 1 && rl_loc.bits.size() == rs_bits.size() &&
-                rl_loc.pre.size() == rs_bits.size()) [[unlikely]] {
+            if (kink && !on_to_off && !piece1_roundoff && iters_2 == 1 && kink_b.size() == rs_bits.size() &&
+                kink_p.size() == rs_bits.size()) [[unlikely]] {
                 for (Size q = 0; !kink_be && q < rs_bits.size(); ++q) {
-                    if (rl_loc.bits[q] == rl_loc.pre[q]) continue;
+                    if (kink_b[q] == kink_p[q]) continue;
                     const Real s0 = events::crossing_signal(diodes, q, band_x0);
                     const Real d1 = events::crossing_signal(diodes, q, rs_x1) - s0;
                     const Real d2 = events::crossing_signal(diodes, q, x) - s0 - d1;
@@ -6160,6 +6260,17 @@ inline SimulationResult run_transient(
                               std::abs(d2) < std::sqrt(Real{2}) * std::abs(d1);
                     kink_r = d2 / d1;
                 }
+            }
+            // kink_keep_be keeps a re-take only if backward Euler's mode error |R_b − e^z|·‖f‖ is
+            // below SDIRK's |R − e^z|·‖f‖ (its misfit only adds): ‖f‖ cancels, so for z > −3.036
+            // (d2/d1 > 1.278) the re-take is refused before it is solved. The carried step only:
+            // a piece's refusal also decides its carry (the cl_boost_pi split paid 124 there)
+            if (kink_be && kink_c) [[unlikely]] {
+                const Real u = (Real{1} + std::sqrt(Real{2})) / kink_r - Real{1};
+                const Real a = Real{1} / (Real{1} + u);
+                const Real ez = std::exp(-u / kGamma);
+                kink_be = std::abs(a / (Real{1} + (Real{1} + std::sqrt(Real{2})) * u) - ez) <
+                          std::abs((Real{1} - std::sqrt(Real{2}) * u) * a * a - ez);
             }
             if (kink_be) diodes.snapshot_on_bits_into(rs_bits2);   // (stage 2 kept stage 1's bits)
             if (on_to_off || kink_be) {
@@ -6259,6 +6370,17 @@ inline SimulationResult run_transient(
                 }
             } else if (sx.on) [[unlikely]] {
                 sx.stage(1, step::psi_sdirk_stage2(dt_eq, c), t_from + h, dt_eq);
+            }
+            // the step after the piece judges what the piece leaves of the mode (kink_c): all
+            // of it when the piece was too short, or backward Euler's own lag when it was
+            // re-taken (R_b(−5.3) = 0.083: 1.76 V left, overshot to +0.29 V by the next step).
+            // Not after a refused re-take: the one-mode fit failed on that signal (two modes,
+            // a ring), and its re-take there was refused 61 of 61 times (forward, half-bridge)
+            if (ip_kink) [[unlikely]] {   // (a re-run of the piece rewrites it; a discarded cut puts it back)
+                kink_next_t = kink_be && !kept_be_2 ? std::numeric_limits<Real>::quiet_NaN() : t_from + h;
+                kink_bits = rl_loc.bits;
+                ++kink_gen;
+                kink_pre = rl_loc.pre;
             }
             // F-Z-11 (the split): every other flip of the (sub)step is located
             // too: stage 1's (above), or a stage-2 change that is not the
@@ -6392,7 +6514,7 @@ inline SimulationResult run_transient(
             if (inner) {   // the event's right limit (state value)
                 lines.held[j] = false;
                 lines.rl_right_jump[j] = ip_jump;
-                lines.rl_right_ok[j] = lines.rl_ok;
+                lines.rl_right_ok[j] = lines.rl_ok && !rl_unpub;
                 lines.rl_left_right[j] = lines.rl_left;
                 if (lines.rl_ok) {
                     if (lines.rl_left) {   // a continuity point: the left
@@ -6405,7 +6527,7 @@ inline SimulationResult run_transient(
                     lines.rl_m_right[j] = lines.rl_m;
                 }
             } else {
-                lines.rl_start_ok = lines.rl_ok;
+                lines.rl_start_ok = lines.rl_ok && !rl_unpub;
                 lines.rl_start_jump = ip_jump;
                 lines.rl_start_left = lines.rl_left;
                 if (lines.rl_ok) {
@@ -6789,6 +6911,8 @@ inline SimulationResult run_transient(
             // fallback and lost consistent_start's "nothing can jump" skip). The rule
             // alone writes those fields only here, read at td only: unchanged
             if (split) rl_loc0 = rl_loc;
+            const Real knt0 = kink_next_t;
+            const Size kg0 = kink_gen;
             const Real lka0 = loc_keep_a, lkb0 = loc_keep_b;   // a discarded cut's interval goes too
             const Real owner0 = lines.owner;
             const Size n0 = lines.n;
@@ -6836,6 +6960,8 @@ inline SimulationResult run_transient(
                 if (!std::isnan(mev0)) mode_ev_x = mevx0;
                 if (split) {
                     rl_loc = rl_loc0;
+                    // the cut's piece rewrote the bits: that carry is lost, not misapplied
+                    kink_next_t = kink_gen == kg0 ? knt0 : std::numeric_limits<Real>::quiet_NaN();
                 } else {
                     rl_loc.t = rlt0;
                 }
@@ -6914,6 +7040,7 @@ inline SimulationResult run_transient(
             loc_keep_a = td;
             loc_keep_b = a + h;
             rl_loc.at_b = false;
+            rl_loc.late = false;   // located inside the stage (restart_cut_at)
             rl_loc.off = rs_cut.off;
             rl_loc.vf0 = vf0;
             rl_loc.pure = vf0;
@@ -7523,6 +7650,9 @@ inline SimulationResult run_transient(
                                         lc.bits = post_event_bits;
                                         lc.pre = diodes_snap;
                                         lc.at_b = !at_a && b - t_d < snap_piece;
+                                        // late: taken at a step end (a = t_prev, or b) beyond snap; not at
+                                        // a gate edge inside the step (that row is the edge's right limit)
+                                        lc.late = at_a ? a == t_prev && t_d - a > snap : lc.at_b && b - t_d > snap;
                                         lc.t = at_a ? a
                                                : !lc.at_b ? t_d
                                                : last ? b
@@ -7706,11 +7836,26 @@ inline SimulationResult run_transient(
                 // once more with the failed solves retried in Newton's
                 // direct form (nonlinear_solve.hpp): only a step that would
                 // abort the run takes the second pass, so a run that
-                // completed before is bit-identical.
-                for (int pass = 0; pass < 2 && !step_retried; ++pass) {
-                if (pass == 1 && why.find("solve_with_newton") == std::string::npos) break;
-                newton_roundoff_run.direct_form = pass == 1;
+                // completed before is bit-identical. A third walk, as a
+                // second one fails, retries those solves with an isolated
+                // island's preflight tie stiffened (NewtonTieRetry), when
+                // the circuit has one; its accepts are counted.
+                for (int pass = 0; pass < 3 && !step_retried; ++pass) {
+                if (pass >= 1 && why.find("solve_with_newton") == std::string::npos) break;
+                if (pass == 2 && ![&]() PULSIM_STEP_DRIVER {
+                        if (!newton_tie_known) {
+                            newton_tie_retry.nodes = pwl::sole_auto_tie_nodes(graph, pool);
+                            newton_tie_known = true;
+                        }
+                        return !newton_tie_retry.nodes.empty();
+                    }()) {
+                    break;
+                }
+                newton_roundoff_run.direct_form = pass >= 1;
+                newton_roundoff_run.tie = pass == 2 ? &newton_tie_retry : nullptr;
                 for (Size h = 1; h <= halving_cap; ++h) {
+                    newton_tie_retry.pending = 0;
+                    newton_tie_retry.pending_res = 0;
                     // Back to the state at t_prev. Note what is NOT
                     // restored: `sat_history`, which this step has
                     // not touched yet (it commits at the very end),
@@ -7741,6 +7886,7 @@ inline SimulationResult run_transient(
                     impulse_pending.clear();
                     ideal_pending.clear();
                     event_rl_t = std::numeric_limits<Real>::quiet_NaN();
+                    kink_next_t = std::numeric_limits<Real>::quiet_NaN();   // (run unflagged: no carry)
 
                     const Size n_sub = step::HalvingLadder::n_sub(h);
                     const Real sub_dt = step::HalvingLadder::sub_dt(opts.dt, h);
@@ -7814,11 +7960,15 @@ inline SimulationResult run_transient(
                         result.dt_retries.push_back(
                             solver::DtRetry{t, h,
                                              nominal_failed.what()});
+                        result.newton_tie_accepts += newton_tie_retry.pending;
+                        result.newton_tie_residual_max = std::max(
+                            result.newton_tie_residual_max, newton_tie_retry.pending_res);
                         break;
                     }
                 }
                 }
                 newton_roundoff_run.direct_form = false;
+                newton_roundoff_run.tie = nullptr;
                 if (!step_retried) {
                     // A Newton failure that survived every halving on
                     // this engine is, in the one case characterised
@@ -7839,7 +7989,7 @@ inline SimulationResult run_transient(
                         "raise max_dt_halvings only if you believe "
                         "otherwise; more likely the circuit needs a "
                         "snubber, a softer device model, or a look at "
-                        "the device the message above names.{}",
+                        "the device the message above names.{}{}",
                         t, step::HalvingLadder::n_sub(halving_cap),
                         step::HalvingLadder::sub_dt(opts.dt, halving_cap),
                         step::HalvingLadder::n_sub(halving_cap), why,
@@ -7860,6 +8010,16 @@ inline SimulationResult run_transient(
                               "output (its negative rail) to ground: as "
                               "the subnet's only path to ground it "
                               "carries no current in exact arithmetic."
+                            : "",
+                        newton_failed && !newton_tie_retry.nodes.empty()
+                            ? "\nThe last walk of the ladder retried these "
+                              "solves with the isolated island's preflight "
+                              "tie stiffened to 1 kOhm, and they still failed. "
+                              "If the node named above is in that island, the "
+                              "part that does not resolve is held only by OFF "
+                              "devices (their 1e-9 S against companion "
+                              "conductances orders of magnitude larger), where "
+                              "no tie is exact."
                             : "");
                     // a singular matrix stays typed through the retries
                     if (why_singular) throw SingularError(failure);

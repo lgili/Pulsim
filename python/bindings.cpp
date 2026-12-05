@@ -67,6 +67,11 @@
 #include "pulsim/pwl/nonlinear_refresh_mosfet_level1.hpp"
 #include "pulsim/solver/options.hpp"
 #include "pulsim/solver/result.hpp"
+#include "pulsim/events/islands.hpp"
+#include <algorithm>
+#include <cstring>
+#include <string_view>
+#include <unordered_set>
 #include "pulsim/solver/run_transient.hpp"
 #include "pulsim/sim/simulation.hpp"
 #include "pulsim/solver/trbdf2_transient.hpp"
@@ -3430,6 +3435,56 @@ void init_module(py::module_& m) {
         py::arg("graph"), py::arg("pool"), py::arg("times"),
         py::arg("states"), py::arg("factor") = Real{100});
 
+    // fix-weakly-tied-floating-group: the worst weakly tied node group over the
+    // masks a run recorded (each distinct mask once), or None.
+    m.def("_find_weak_group",
+        [](const topology::Graph& graph, const pwl::DevicePool& pool,
+            const solver::SimulationResult& r) -> py::object {
+            const Size st = r.switch_state_stride;
+            if (!r.has_switch_states || st == 0
+                || r.num_switch_bits != static_cast<Size>(graph.num_switches())
+                || !events::may_have_islands(graph, pool, Real{1e-6}))
+                return py::none();
+            auto unsolved = r.switch_state_unsolved.begin();   // sorted: not a solve under its mask
+            const auto unsolved_end = r.switch_state_unsolved.end();
+            std::unordered_set<std::string_view> seen;   // views into the result's own buffer
+            events::WeakGroup worst;
+            const std::uint8_t* bits = r.switch_state_bits.data();
+            const Size n = r.switch_state_bits.size() / st;
+            for (Size k = 0; k < n;) {
+                // a run repeats its mask row after row: rows [k, e) are one mask, found by one
+                // shifted compare of the buffer (a memcmp per row was +1.3 % on a 100k-row VSI)
+                const Size e = static_cast<Size>(
+                    std::mismatch(bits + (k + 1) * st, bits + n * st, bits + k * st).first
+                    - bits) / st;
+                Size j = k;   // the first of them that is a solve under the mask
+                for (;; ++j) {
+                    while (unsolved != unsolved_end && *unsolved < j) ++unsolved;
+                    if (j == e || unsolved == unsolved_end || *unsolved != j) break;
+                }
+                const auto* row = bits + k * st;
+                k = e;
+                if (j == e) continue;
+                // insert, not emplace: emplace allocates a node before it looks the key up
+                // (~900 instructions per mask change on the VSI; the scan itself is ~1 per row)
+                if (!seen.insert(std::string_view(reinterpret_cast<const char*>(row), st)).second)
+                    continue;
+                topology::SwitchStateMask m(r.num_switch_bits);
+                for (Size i = 0; i < r.num_switch_bits; ++i)
+                    if ((row[i / 8] >> (i % 8)) & 1U) m.set(i, true);
+                auto w = events::weakest_group(graph, pool, m, Real{1e-6});
+                if (w.ratio > worst.ratio) worst = std::move(w);
+            }
+            if (!(worst.ratio > Real{0})) return py::none();
+            py::dict d;
+            d["ratio"] = worst.ratio;
+            d["g_int"] = worst.g_int;
+            d["g_b"] = worst.g_b;
+            d["text"] = events::describe_weak_group(graph, worst);
+            return std::move(d);
+        },
+        py::arg("graph"), py::arg("pool"), py::arg("result"));
+
     m.def("describe_implausible_voltage",
         [](const topology::Graph& graph, const pwl::DevicePool& pool,
             const solver::ImplausibleVoltage& v) {
@@ -3731,6 +3786,8 @@ void init_module(py::module_& m) {
                 }
                 d["mode_structure_checks"] = r.mode_structure_checks;
                 d["ideal_loop_releases"] = r.ideal_loop_releases;
+                d["newton_tie_accepts"] = r.newton_tie_accepts;
+                d["newton_tie_residual_max"] = r.newton_tie_residual_max;
                 return d;
             },
             "Fixed-step loop counters (pwl engine; 0 elsewhere): "
@@ -3738,7 +3795,10 @@ void init_module(py::module_& m) {
             "one per distinct solve time), `segment_searches` (segment "
             "lookups not absorbed by the last-segment memo), "
             "`rollback_snapshots` (steps whose pre-step state was "
-            "copied for a possible rollback).")
+            "copied for a possible rollback), `newton_tie_accepts` / "
+            "`newton_tie_residual_max` (solves accepted with an isolated "
+            "island's preflight tie stiffened, and the largest residual "
+            "they left on the original equations, in A).")
         .def_readonly("final_snapshot",
                        &SimulationResult::final_snapshot,
                        "Complete state at the end of the run. Pass "
@@ -3931,7 +3991,13 @@ void init_module(py::module_& m) {
             },
             "Sample indices (increasing) whose RIGHT limit is kept: a "
             "stored sample at an event is its left limit, the next step "
-            "starts from right_limit_states[j]. pulsim.with_event_limits(res) "
+            "starts from right_limit_states[j] (trbdf2's diode-event rows "
+            "excepted: pulsim.with_event_limits shows them, no step starts "
+            "there). The fixed engine publishes no right limit for a diode "
+            "turn-off taken at a step end beyond the split's snap from its "
+            "crossing (the shortest piece) with its leftover current kept: "
+            "that row would read the leftover through the OFF diode, a mode "
+            "the next step does not start from. pulsim.with_event_limits(res) "
             "is the trace with both. None: the result keeps no event limits.")
         .def_readonly("gate_edge_right_limits",
                       &SimulationResult::gate_edge_right_limits,
@@ -4131,6 +4197,11 @@ void init_module(py::module_& m) {
         .def_readonly("dt_retries", &SimulationResult::dt_retries,
                        "Steps that had to be re-taken at a reduced "
                        "dt. Empty on a run that never needed one.")
+        .def_readonly("floating_island_notes", &SimulationResult::floating_island_notes,
+                       "One line per floating capacitor island held to "
+                       "ground only by resistors whose common-mode "
+                       "voltage the engine found and did not correct "
+                       "(simulate() warns once per run).")
         .def_readonly("n_restart_steps", &SimulationResult::n_restart_steps,
                        "Steps taken as SDIRK(2,2) restart steps "
                        "(discontinuity_restart). 0 with the rule off.")
@@ -7566,7 +7637,7 @@ void init_module(py::module_& m) {
             o.integrator = integrator;
             o.roundoff_floor = roundoff_floor;   // C++-level handle (DECISIONS 17)
             o.trace_forced = trace_forced;       // diagnostic (update-trbdf2-error-control)
-            o.refine_probe_solves = refine_probe_solves;   // a candidate default flip
+            o.refine_probe_solves = refine_probe_solves;   // adds the stage solves (trapezoidal ones: always)
             const pwl::NonlinearRefreshFn nl_refresh = transient_refresh(
                 graph, pool, enable_nonlinear_refresh, "trbdf2");
             std::optional<Vector> x0;

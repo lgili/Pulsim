@@ -133,20 +133,22 @@ refused [1.e+30 1.e+30] [1.e+30]
   of this release: 1.6e-6 off at the default `tol`). Those records say so in
   `counters["kpi_accuracy"]`. `SteadySpec(error_estimate=True)` measures
   it: the design is evaluated again with the engine refined (`trbdf2`:
-  `rtol`, `atol` / 10; `pwl`: `dt` / 2 with `discontinuity_restart`;
+  `rtol`, `atol` / 10; `pwl`: `dt` / 2 with `discontinuity_restart`, and on
+  the transient route a settle 100 times below the distance reached,
+  so the settle's share is seen too;
   transient on `dsed`: `tol` / 100 and twice the samples per period) and
   `counters["kpi_error"][kpi]` is the difference, in the KPI's unit. The
   KPIs and the design id do not change; the evaluation costs about 1.3 to
-  5 times as much. For `p_out`, `efficiency` and `ripple_v` the true
+  6 times as much. For `p_out`, `efficiency` and `ripple_v` the true
   error was 0.98 to 2.1 times the estimate on two DCM bucks (`pwl`
   without the restart rule), and 0.2 to 3
   times on a CCM buck (except an efficiency error of 3.4e-10 on `trbdf2`,
   28 times the estimate). A peak can be off by far more (130 times on a
   `trbdf2` `i_peak`), and an error the refinement does not reduce is not
-  seen: with the restart rule (the default) the `pwl` transient's error at
-  the default `tol` is the settle's, which a halved `dt` does not reduce
-  (DCM buck at T/200: `p_out` 1.6e-6 off, estimate 7.4e-8; with
-  `tol=1e-8` the estimate reads 0.75 of the error). `pss` on `trbdf2` runs at `rtol` 1e-10 unless `options` say
+  seen. With the restart rule (the default) the `pwl` transient's error at
+  the default `tol` is mostly the settle's (DCM buck at T/200: `p_out`
+  1.6e-6 off), which the refined run's lower settle tolerance now covers
+  (estimate / true 0.72 to 1.0 on that buck). `pss` on `trbdf2` runs at `rtol` 1e-10 unless `options` say
   otherwise, and is refined from there; with an explicit `rtol` the
   refinement also halves the step ceiling (see the [known limitations](../known-limitations.md#design-evaluation-pulsimdesign)).
 * `ThermalSpec(r_th={"S": 2.0}, t_amb=40)` closes `T_j`. On the exact

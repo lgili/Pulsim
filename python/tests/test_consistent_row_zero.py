@@ -559,3 +559,139 @@ def test_row_zero_with_a_saturable_core_is_solved(kind, engine):
         assert abs(float(r.v(nd)[0]) - float(lin.v(nd)[0])) <= 1e-6 * 2.0, nd
     assert abs(float(r.v("a")[0]) - 2.0) <= 1e-6 * 2.0
     assert abs(float(r.i("L")[0])) <= 1e-9
+
+
+# A node reached only through inductors and current sources: holding the
+# inductor currents leaves it no equation, and its voltage is the cut's d/dt
+# KCL (the inductor voltages split by 1/L), as the exact engine's row 0. Before
+# 2026-12-04 row 0 kept the given 0 V on pwl and trbdf2 (dsed: 1 V and 1.75 V).
+
+def _l_cut(kind):
+    b = p.CircuitBuilder()
+    if kind in ("isrc", "vcvs"):   # 1 A source into L (i0 = 1 A) into 1 ohm: v(m) = v(o) = 1 V
+        b.add_current_source("I", "m", "gnd", 1.0)
+        b.add_inductor("L", "m", "o", 1e-6, i0=1.0)
+        if kind == "vcvs":   # a VCVS copies v(m) into a second L (i0 = 0) and 1 ohm: v(m) stays 1 V
+            b.add_vcvs("E", "m", "gnd", "q", "gnd", 1.0)
+            b.add_inductor("L2", "q", "r", 1e-6, i0=0.0)
+            b.add_resistor("R2", "r", "gnd", 1.0)
+    else:                # 2 V through 1 uH + 3 uH at 1 A into 1 ohm: v(m) = 2 - 1/4 = 1.75 V
+        b.add_voltage_source("V", "v", "gnd", 2.0)
+        b.add_inductor("L1", "v", "m", 1e-6, i0=1.0)
+        b.add_inductor("L2", "m", "o", 3e-6, i0=1.0)
+    b.add_resistor("R", "o", "gnd", 1.0)
+    return b
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("kind,vm", (("isrc", 1.0), ("series", 1.75), ("vcvs", 1.0)))
+def test_a_node_only_inductors_reach_takes_the_cuts_derivative(kind, vm, engine):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex = p.simulate(_l_cut(kind), t_end=1e-6, dt=1e-7, engine="dsed")
+        r = p.simulate(_l_cut(kind), t_end=1e-6, dt=1e-7, engine=engine)
+    assert abs(float(ex.v("m")[0]) - vm) <= 1e-6 * 2.0
+    assert abs(float(r.v("m")[0]) - vm) <= 1e-6 * 2.0
+    assert abs(float(r.v("o")[0]) - 1.0) <= 1e-6 * 2.0
+
+
+def _series3(sat, i0=0.0):   # 2 V through 1 + 2 + 5 uH at i0 into 1 ohm
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "v", "gnd", 2.0)
+    b.add_inductor("L1", "v", "m", 1e-6, i0=i0)
+    b.add_inductor("L2", "m", "m2", 2e-6, i0=i0)
+    if sat:   # atan law, L(i) = L_0 / (1 + (i/I_sat)^2): 5 uH at i0 (on the knee at 1 A)
+        b.add_saturable_inductor("L3", "m2", "o", 5e-6 * (1 + i0**2), 1.0 if i0 else 1e3)
+    else:
+        b.add_inductor("L3", "m2", "o", 5e-6, i0=i0)
+    b.add_resistor("R", "o", "gnd", 1.0)
+    return b
+
+
+# Its slope L(i0), not λ/i0: on the knee (1 A, L_0 = 10 uH) λ/i is 7.85 uH and
+# would read m = 1.91 V; the linear twin at 5 uH and the exact engine read 1.875 V.
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("i0,vm,vm2", ((0.0, 1.75, 1.25), (1.0, 1.875, 1.625)))
+def test_a_saturable_inductor_in_the_cut_counts_with_its_inductance(i0, vm, vm2, engine):
+    x0 = np.asarray(_series3(False, i0).initial_state(), dtype=float)   # the same layout
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex = p.simulate(_series3(False, i0), t_end=1e-6, dt=1e-7, engine="dsed")
+        r = p.simulate(_series3(True, i0), t_end=1e-6, dt=1e-7, engine=engine, initial_state=x0)
+    for nd, v in (("m", vm), ("m2", vm2)):
+        assert abs(float(ex.v(nd)[0]) - v) <= 1e-6 * 2.0, nd
+        assert abs(float(r.v(nd)[0]) - v) <= 1e-6 * 2.0, nd
+
+
+# A waveform current source into the cut: its slope at t_start enters (v(m) =
+# L·I' + R·I). Before 2026-12-04 the slope was taken as 0: a fresh start read
+# 1 V where 1.628 V is right, and a run continued from an earlier run's last
+# row lost that row's L·I' (2.0709 -> 1.9921 V).
+def _sine_cut(i0=1.0):
+    b = p.CircuitBuilder()
+    b.add_sine_current_source("I", "m", "gnd", 1.0, 1.0, 1e5)   # 1 + sin(2π·100 kHz·t) A
+    b.add_inductor("L", "m", "o", 1e-6, i0=i0)
+    b.add_resistor("R", "o", "gnd", 1.0)
+    return b
+
+
+def _sine_exact(t):
+    w = 2 * np.pi * 1e5
+    return 1e-6 * w * np.cos(w * t) + 1 + np.sin(w * t)
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_waveform_source_into_the_cut_enters_with_its_slope(engine):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(_sine_cut(), t_end=1e-7, dt=1e-8, engine=engine)
+    assert abs(float(r.v("m")[0]) - _sine_exact(0.0)) <= 1e-6 * 2.0
+
+
+# Near a peak the slope is ~0 and the differences' spread is all truncation:
+# the slope still stands (a 2-point test read it as an edge and kept 0 V).
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("t0", (2.5e-6, 2.52e-6, 2.6e-6, 7.5e-6))
+def test_a_start_near_a_sine_peak_takes_the_slope(t0, engine):
+    i0 = 1 + np.sin(2 * np.pi * 1e5 * t0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(_sine_cut(i0), t_start=t0, t_end=t0 + 1e-7, dt=1e-8, engine=engine)
+    assert abs(float(r.v("m")[0]) - _sine_exact(t0)) <= 1e-6 * 2.0
+
+
+def test_a_continuation_through_the_cut_stores_the_row_it_was_given():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r1 = p.simulate(_sine_cut(), t_end=2.3e-6, dt=1e-8, engine="trbdf2")
+        r2 = p.simulate(_sine_cut(), t_start=float(r1.times[-1]), t_end=3.3e-6, dt=1e-8,
+                        engine="trbdf2", initial_state=np.asarray(r1.states)[-1])
+    t1 = float(r1.times[-1])
+    assert abs(float(r1.v("m")[-1]) - _sine_exact(t1)) <= 1e-6 * 2.0   # the given row is right
+    assert abs(float(r2.v("m")[0]) - float(r1.v("m")[-1])) <= 1e-6 * 2.0
+
+
+# A VCCS reading a capacitor that joins two cut nodes: the cut's d/dt carries
+# gm·i_C/C (0.5 A through 1 uF). Before 2026-12-04 it was dropped: 0.75 V where
+# the exact engine reads 1 V (gm = 1 S) and 0 V (gm = -3 S).
+def _vccs_cap_cut(gm):
+    b = p.CircuitBuilder()
+    b.add_current_source("I", "M", "gnd", 1.5)
+    b.add_inductor("L1", "M", "o", 1e-6, i0=1.0)
+    b.add_resistor("R1", "o", "gnd", 1.0)
+    b.add_capacitor("C", "M", "P", 1e-6, c0=0.0)
+    b.add_inductor("L2", "P", "q", 1e-6, i0=0.5)
+    b.add_resistor("R2", "q", "gnd", 1.0)
+    b.add_vccs("G", "M", "P", "M", "gnd", gm)
+    return b
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("gm", (1.0, -3.0))
+def test_a_capacitor_inside_the_cut_carries_its_current(gm, engine):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex = p.simulate(_vccs_cap_cut(gm), t_end=1e-7, dt=1e-9, engine="dsed")
+        r = p.simulate(_vccs_cap_cut(gm), t_end=1e-7, dt=1e-9, engine=engine)
+    for nd in ("M", "P"):
+        assert abs(float(r.v(nd)[0]) - float(ex.v(nd)[0])) <= 1e-6 * 2.0, nd

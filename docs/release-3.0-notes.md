@@ -373,10 +373,13 @@ reading from its changelog entry.
 The full list is [Known limitations](known-limitations.md). The ones a user of
 the new defaults is most likely to meet:
 
-- **`trbdf2` rows at probe-sized steps with conductance-form devices**: KCL at a
-  node can hold only to about `eps·(2L/h)·|i_L|` (3.1e-5 A on a 1.3e-13 s row of
-  a 20 mH, 2.5 A diode bridge). Branch-form runs (`form='branch'`, opt-in) are refined.
-  <!-- src: docs/known-limitations.md, first bullet -->
+- **`trbdf2` stage solves of a probe-sized step**: the post-edge and landing
+  rows are now refined by default (node KCL 3.1e-5 A → 9.1e-16 A on a 20 mH,
+  2.5 A diode bridge), but the two stage solves of a step that is itself
+  probe-sized are not: up to 1.2e-7 A of 24 A on the three-phase VSI golden.
+  `TrBdf2Options::refine_probe_solves` refines them too (+16 to +21 % on the
+  circuits whose steps are nearly all probe-sized).
+  <!-- src: docs/known-limitations.md "On default options: probe-sized rows on the variable-step engine" -->
 - **Restart rule, the step after a C_oss collapse**: the reader rebuilds the
   post-collapse row (the engine does not export it); where the next step has an
   event the row is that step's end state. The PSFB reference's switching
@@ -463,8 +466,18 @@ rows are the 2026-12-01 measurement and were not repeated. The same harness on
 attributed to the base or to the tip.
 <!-- src: p3-simulation/.scratch/m858/m8/cost_raw_release.txt, final.out (2026-12-03) -->
 
+Two accuracy repairs of `trbdf2` landed after these measurements and are on
+in every run (not options): the diode right limit is the state at the event
+instant, and the probe-sized trapezoidal rows keep node KCL. They cost +1.9 %
+to +3.7 % per step on the two `trbdf2` reference cases (`bridge_trbdf2`,
+`buck_trbdf2`) and about +10 % on the three-phase inverter (`vsi_trbdf2`),
+the worst case; 138 of 380 `trbdf2` cells move. The fixed engine's default
+path costs +0.12 % to +0.15 % per step after the same merges.
+<!-- src: CHANGELOG [Unreleased] "engine='trbdf2''s diode right limit is the state at the event instant, and its probe-sized trapezoidal rows keep node KCL, always on"; integration cost run 2026-12-04 -->
+
 In plain terms: a fixed-step run takes about 1.2 to 1.4 times the
-instructions it took; a variable-step run about the same; an exact-engine run
+instructions it took; a variable-step run a few percent more (about +10 % at
+worst); an exact-engine run
 anywhere from about a third less to about 14 times the instructions,
 following the number of rows the output rule stores. `output_rtol=0` gives
 back the exact engine's 2.x rows and cost.

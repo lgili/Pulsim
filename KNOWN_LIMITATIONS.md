@@ -313,10 +313,9 @@ do not check it yet; their Python bindings do.
 ### Ideal switch (branch form): opt-in, first slice
 
 `add_ideal_switch` / `add_diode(form='branch')` solve the switch current
-as an unknown, so `R_on = 0` and `g_off = 0` are representable. This
-slice runs the switch and the diode on `pwl` and `trbdf2`
-(`docs/known-limitations.md`, branch-form table); other engines refuse
-with `feature='branch_form'`. A mode that makes a state dependent (an
+as an unknown, so `R_on = 0` and `g_off = 0` are representable. They
+run on `pwl`, `trbdf2`, the exact engine and the AC sweep, not on `bdf1`
+(`docs/known-limitations.md`, branch-form table). A mode that makes a state dependent (an
 inductor opened by an ideal switch with `g_off = 0`, two capacitors
 paralleled through `R_on = 0`) runs on `pwl` with
 `discontinuity_restart=True` and on `trbdf2` (re-initialised by three
@@ -512,9 +511,12 @@ settle chatters ("is chattering at t = 7.39 ms"), and `'lcp'` at
 `V_th = 1e-2` chatters at `t = 0`. Paralleled onto one DC bus, five
 bridges run on the default and on `'lcp'` (1.5e-4 V from pwl; the
 default's settle hits its round cap at rest and the LCP decides those
-events); ten bridges do not: the mode at rest (all 30 diodes ON) has no
-exact step (tier 3, a near-defective eigenbasis) and the numeric
-fallback makes no progress past 1 µs. `trbdf2` aborts on them
+events); ten bridges did not when this was written (the mode at rest, all
+30 diodes ON, had no exact step and the numeric fallback made no progress
+past 1 µs). Re-measured 2026-12-04: ten bridges (100 V sources, 0.2 mH,
+`V_th = 0`, 2 mF ∥ 5 Ω), in phase or shifted 6° per bridge, run 2 ms on
+the default and on `'lcp'` (299.415 V in phase), and twelve run in either
+diode form. `trbdf2` aborts on them
 ("non-finite step … h_min"). `engine='pwl'` runs both (183.28 V /
 200.01 V at `dt = 1 µs`) (add-complementarity-mode-selection DECISIONS
 #20, #23, #24, #25).
@@ -634,10 +636,34 @@ point there; a run that completed before never takes that walk.
 Reproducer: the PSFB rectifier in
 `python/tests/test_newton_stall_and_mask_chatter.py`. With a saturable
 primary it now runs at `dt` = 20, 10 and 5 ns (it aborted near
-t = 1.5 µs below 50 ns). Still open: at 2 ns (the direct form cycles),
-and with a hysteretic primary at 10, 5 and 2 ns, the run aborts;
-`trbdf2` and `auto` refuse that circuit at t = 0 (they do not take the
-retry).
+t = 1.5 µs below 50 ns).
+
+When the direct form fails too, a third walk retries those solves with
+the preflight's tie stiffened to 1 kOhm, but only for a tie that is its
+isolated island's only path to ground (so it carries no current in
+exact arithmetic). A solve is accepted when the tied iteration's step
+is below the absolute `dx` tolerance and the ORIGINAL equations'
+residual passes the existing residual test at both of its last two
+iterates. The original equations' own step test does not pass there
+(that is why the solve failed): the tie sets the island's potential. In
+the computed solution the island sits at mV, not 0, so the tie leaves a
+residual on the original equations (measured at most 5.0e-7 A), which
+only the scale-relative branch (1e-9 of max(|x|, |b|)) passes. The run
+says so once (a `RuntimeWarning`, `res.counters['newton_tie_accepts']`,
+`res.diagnostics['newton_tie']`). With a hysteretic primary the PSFB now
+runs at 20 and 10 ns (it aborted at 181.5 and 11.5 µs) (6.8581 and 6.8598 V against 6.8709 V with an
+explicit 1 kOhm from `rect_neg`; 33 accepts at 10 ns, at most
+5.0e-7 A left).
+
+Still open, and why: with a hysteretic primary at 5 and 2 ns and a
+saturable one at 2 ns the run still aborts (at 391 µs, 1.5 µs and
+1.61 ms). With the secondary tied, the direct form still cycles with
+period 2 (by 0.5-1.5 mV, residual 3e-9 to 1e-8 A) in a part held only
+by OFF devices (1e-9 S against companions near 1e6 S at these steps),
+not isolated by topology: its potential is set by those leakages, so a
+tie there is not exact (one at `rect_neg` left 7e-5 A). `trbdf2` and
+`auto` refuse that circuit at t = 0 (they take neither retry; tied, the
+t = 0 solve left 6.5e-7 A against a scale-relative bound of 1.1e-7 A).
 
 **A smaller `dt` makes it worse, not better.** Loosening the Newton
 tolerances is not the remedy either (see the section above).
@@ -646,7 +672,8 @@ tolerances is not the remedy either (see the section above).
 the PSFB, `rect_neg` to ground): as the subnet's only path to ground it
 carries no current in exact arithmetic (measured: at most 1e-10 A on
 the fixed engine, 6e-5 A on `trbdf2`), and it replaces the preflight's
-1 GOhm tie. With 1 kOhm the PSFB runs at 10 ns (6.9835 V), at 2 ns
+1 GOhm tie. With 1 kOhm the saturable-primary PSFB runs at 10 ns
+(6.9835 V), at 2 ns
 (6.9493 V) and on `trbdf2` (6.9472 V); `v(vout) - v(rect_neg)` over
 1.5-2 ms.
 

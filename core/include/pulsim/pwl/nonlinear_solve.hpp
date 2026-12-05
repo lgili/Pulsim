@@ -194,6 +194,21 @@ private:
 /// only where the solve would throw for an exhausted budget; DC
 /// callers pass nothing and compile to the old loop. The fields after
 /// `dx_rel_max` report the last call.
+/// The fixed engine's last retry of a solve that would abort the run
+/// (newton_direct_form_retry): the direct form again, with `G` added on the
+/// diagonal of each node in `nodes` (pwl::sole_auto_tie_nodes: the preflight
+/// tie that is its isolated island's only path to ground, which carries no
+/// current in exact arithmetic). Accepted when the tied step passes the dx
+/// test and the ORIGINAL residual passes the residual test; `pending` /
+/// `pending_res` count the accepts (probe solves of the walk included) and
+/// the largest original residual of the ladder walk in flight.
+struct NewtonTieRetry {
+    std::vector<Index> nodes;
+    Real G = Real{1e-3};
+    Size pending = 0;
+    Real pending_res = 0;
+};
+
 struct NewtonRoundoffAcceptance {
     bool enabled = false;
     Real omega_max = Real{8} * std::numeric_limits<Real>::epsilon();
@@ -216,6 +231,10 @@ struct NewtonRoundoffAcceptance {
     /// first walk failed and the run would abort, so a run that completed
     /// before is bit-identical.
     bool direct_form = false;
+    /// With `direct_form`: a solve the direct form cannot finish either is
+    /// retried with the isolated islands' ties stiffened (NewtonTieRetry).
+    /// Null except on the fixed engine's third ladder walk.
+    NewtonTieRetry* tie = nullptr;
     bool accepted = false;
     /// The accepted iterate passed only at its own magnitudes (the
     /// floating-point fixed point of DECISIONS 12), not at the start's.
@@ -341,7 +360,18 @@ struct NewtonFailure {
 /// callers (no round-off object) never get here, so the cascade still
 /// relies on the absolute dx test failing. Only where the caller asks
 /// (NewtonRoundoffAcceptance::direct_form).
-PULSIM_HOOKS_NOINLINE inline bool newton_direct_form_retry(
+///
+/// `tie` (the fixed engine's third ladder walk only): a solve the direct
+/// form cannot finish either is iterated once more with `tie->G` added on
+/// each tie node's diagonal. On the PSFB with a hysteretic primary the
+/// plain direct form flips between two iterates; tied, it reaches a fixed
+/// point whose ORIGINAL residual is -G·v(tie) on the tie row (up to 5e-7 A
+/// there: the computed island potential is mV, not the exact 0), which only
+/// the scale-relative test passes. The dx test is the TIED map's (the
+/// original equations' step does not converge there; the tie sets the
+/// island's potential); the ORIGINAL residual test is checked at both of
+/// the last two iterates.
+inline bool newton_direct_form_iterate(
     const PwlSegment& seg,
     const NonlinearRefreshFn& refresh,
     const topology::Graph& graph,
@@ -351,7 +381,9 @@ PULSIM_HOOKS_NOINLINE inline bool newton_direct_form_retry(
     Size max_iters,
     Real tol_dx,
     Real tol_res,
-    NewtonWorkspace& w) {
+    NewtonWorkspace& w,
+    const NewtonTieRetry* tie,
+    Real* res_out) {
     const Size n = seg.state_size;
     std::optional<sparse::Matrix> L_compressed;
     const sparse::Matrix* L = &seg.J;
@@ -378,6 +410,10 @@ PULSIM_HOOKS_NOINLINE inline bool newton_direct_form_retry(
             ++w.analyses;
             if (!w.solver->analyze(w.J)) break;
         }
+        // the tie node's diagonal is in J's pattern: the tie resistor stamps it
+        if (tie != nullptr) {
+            for (const Index t : tie->nodes) w.J.coeffRef(t, t) += tie->G;
+        }
         ++w.factorizations;
         if (!w.solver->factorize(w.J)) break;
         w.f = seg.J * x + seg.b_constant + b_extra + f_nl;   // the residual at x_k
@@ -391,11 +427,49 @@ PULSIM_HOOKS_NOINLINE inline bool newton_direct_form_retry(
         if (dx < tol_dx) {
             const Real scale = std::max(
                 b_scale, x.size() == 0 ? Real{0} : x.cwiseAbs().maxCoeff());
-            if (res < tol_res || res < tol_res * scale) return true;
+            if (!(res < tol_res || res < tol_res * scale)) continue;
+            if (tie == nullptr) return true;
+            // tied: the original residual at the iterate kept, too
+            (void)refresh(x, J_nl, f_nl, graph, pool);
+            w.f = seg.J * x + seg.b_constant + b_extra + f_nl;
+            const Real res_x = w.f.size() == 0 ? Real{0} : w.f.lpNorm<Eigen::Infinity>();
+            if (w.f.allFinite() && (res_x < tol_res || res_x < tol_res * scale)) {
+                *res_out = std::max(res, res_x);
+                return true;
+            }
         }
     }
     x = x_in;
     return false;
+}
+
+/// newton_direct_form_iterate, out of line; with `tie`, a second try tied
+/// (counted in `tie->pending`) when the untied one fails.
+PULSIM_HOOKS_NOINLINE inline bool newton_direct_form_retry(
+    const PwlSegment& seg,
+    const NonlinearRefreshFn& refresh,
+    const topology::Graph& graph,
+    const DevicePool& pool,
+    Vector& x,
+    const Vector& b_extra,
+    Size max_iters,
+    Real tol_dx,
+    Real tol_res,
+    NewtonWorkspace& w,
+    NewtonTieRetry* tie = nullptr) {
+    if (newton_direct_form_iterate(seg, refresh, graph, pool, x, b_extra, max_iters,
+                                   tol_dx, tol_res, w, nullptr, nullptr)) {
+        return true;
+    }
+    if (tie == nullptr || tie->nodes.empty()) return false;
+    Real res = 0;
+    if (!newton_direct_form_iterate(seg, refresh, graph, pool, x, b_extra, max_iters,
+                                    tol_dx, tol_res, w, tie, &res)) {
+        return false;
+    }
+    ++tie->pending;
+    tie->pending_res = std::max(tie->pending_res, res);
+    return true;
 }
 
 /// Newton-iterated solve on top of a cached PwlSegment, with an
@@ -475,7 +549,7 @@ inline void solve_with_newton_in_place(
     // form (newton_direct_form_retry) before it fails; a pass is a converged solve.
     const auto direct_retry = [&]() -> bool {
         if (!ro_on || !roundoff->direct_form || !newton_direct_form_retry(seg, refresh, graph, pool, x, b_extra,
-                                                max_iters, tol_dx, tol_res, w))
+                                                max_iters, tol_dx, tol_res, w, roundoff->tie))
             return false;
         roundoff->consecutive = 0;
         return true;

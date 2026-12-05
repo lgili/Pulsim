@@ -49,7 +49,7 @@ def quad_buck(d):
     b.add_diode("D1", "gnd", "sw", 1e3, 1e-9)
     b.add_inductor("L", "sw", "x", d.get("L", 20e-6))
     b.add_resistor("RLs", "x", "vout", 0.01)
-    b.add_capacitor("C", "vout", "gnd", 47e-6)
+    b.add_capacitor("C", "vout", "gnd", d.get("C", 47e-6))
     b.add_resistor("RL", "vout", "gnd", d.get("R", 50.0))
     return b, p.make_pwm_switch_fn(1 / T, 0.5, b.switch_index_of("S"),
                                    b.graph.num_switches)
@@ -123,21 +123,39 @@ def test_the_error_estimate_is_of_the_order_of_the_true_error(
     assert true / 3 <= est <= 3 * true, (true, est)
 
 
-def test_the_release_pwl_estimate():
-    """release: with the restart rule (the default) the DCM buck's pwl
-    transient is second order: p_out -1.0e-7 / -2.5e-8 / -6.4e-9 / -1.6e-9
-    relative at T/200 .. T/1600 with the settle resolved (tol 1e-8), and the
-    estimate reads 0.75 of it at T/200. At the default tol 1e-6 the settle
-    leaves +1.56e-6 to +1.66e-6 at every dt, which the dt refinement does not see (the
-    estimate read 21x low at T/200, 350x at T/800): known limitations."""
-    truth = _ev(quad_buck).evaluate({})
+RELEASE_PWL = dict(discontinuity_restart=True,     # next_defaults' pwl set
+                   enable_substep_state_correction=True,
+                   mode_selection="auto", control_tick="state",
+                   device_path="interface")
+
+
+@pytest.mark.parametrize("design, n, tol, k", [
+    ({}, 200, 1e-6, "p_out"), ({}, 800, 1e-6, "p_out"),
+    ({}, 200, 1e-6, "ripple_v"), ({}, 200, 1e-8, "p_out"),
+    ({}, 800, 1e-8, "p_out"), (CCM, 200, 1e-6, "ripple_v"),
+    ({"C": 270e-6}, 200, 1e-6, "ripple_i.L"),
+])
+def test_with_the_restart_rule_the_estimate_sees_the_settles_share(
+        design, n, tol, k):
+    """With the rule the DCM buck is second order and at tol 1e-6 the
+    settle sets the error (p_out 1.6e-6 off at T/200 and T/800; 1.0e-7
+    and 6.4e-9 at tol 1e-8). A refined run at the same tol repeated that
+    share: kpi_error read 21x (T/200) and 350x (T/800) low, ripple_v 70x.
+    It now settles 100x below the settle distance reached (or tol): a run
+    that stopped far under tol (C 270 uF: 4.4e-9 at tol 1e-6) read
+    ripple_i.L 20x low with tol / 100. Measured est / true 0.72 to 1.0
+    (DCM), 0.75 to 1 (CCM ripples), 0.89 to 0.97 (C 270 uF, p_out 0.51)."""
+    truth = _ev(quad_buck).evaluate(design)
     r = Evaluator(quad_buck, period=T, loads=("RL",), output="vout",
-                  engine="pwl", options={"dt": T / 200},
-                  steady=SteadySpec(method="transient", tol=1e-8,
-                                    error_estimate=True)).evaluate({})
+                  engine="pwl", options=dict(RELEASE_PWL, dt=T / n),
+                  steady=SteadySpec(method="transient", tol=tol,
+                                    error_estimate=True)).evaluate(design)
     assert r.status == "ok", r.reason
-    true = abs(r.kpis["p_out"] - truth.kpis["p_out"])
-    assert true / 3 <= r.counters["kpi_error"]["p_out"] <= 3 * true, true
+    note = r.counters["kpi_accuracy"]
+    assert "settle's share" in note
+    assert float(note.split(", tol ")[1].split("|")[0].strip()) <= tol / 100
+    true = abs(r.kpis[k] - truth.kpis[k])
+    assert true / 3 <= r.counters["kpi_error"][k] <= 3 * true, true
 
 
 def test_the_fixed_step_pss_route_estimate():

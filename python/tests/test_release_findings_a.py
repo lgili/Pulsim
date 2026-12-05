@@ -622,6 +622,84 @@ def test_an_inductor_cut_at_the_redecided_diode_node_is_still_recorded(split):
     assert sum(x.dW for x in r.reinit_records) >= 5e-7 * (1 - 1e-6)
 
 
+def _cut_into_resistor(R, across, saturable, split):
+    """The case above with L2's other path a resistor R (in place of the OFF switch, or
+    across it). L2's 1 A decays into R with L/R << dt; after L1's freewheel stops, L1, L2
+    and R carry 100 V / R."""
+    def build(sat):
+        b = p.CircuitBuilder()
+        b.add_voltage_source("V", "vo", "gnd", 100.0)
+        b.add_diode("D", "gnd", "a", 1e3, 1e-9)
+        b.add_inductor("L1", "a", "vo", 1e-6, i0=2.5)
+        if sat:
+            b.add_saturable_inductor("L2", "a", "bb", 1e-6, 1.0, 0.2e-6)
+        else:
+            b.add_inductor("L2", "a", "bb", 1e-6, i0=1.0)
+        if across:
+            b.add_switch("S", "bb", "gnd", 1e3, 1e-9)
+        b.add_resistor("R", "bb", "gnd", R)
+        return b
+    b = build(saturable)
+    n = b.graph.num_switches
+    kw = dict(switch_fn=lambda t: p.SwitchStateMask(n)) if n else {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return p.simulate(b, t_end=1e-6, dt=1e-7, initial_state=np.asarray(build(False).initial_state(), dtype=float),
+                          enable_substep_state_correction=split, auto_regularize=False,
+                          **kw, **RESTART)
+
+
+@pytest.mark.parametrize("split", [False, True])
+@pytest.mark.parametrize("saturable", [False, True])
+@pytest.mark.parametrize(("R", "across"), [(1e3, False), (1e3, True), (1e6, False)])
+def test_an_inductor_decaying_into_a_resistor_at_the_redecided_diode_is_recorded(
+        R, across, saturable, split):
+    """Reviewer (2026-12-04): counting the resistors' drops in the bound on a believable row-0
+    v_L let L2's own drop across R (1000 V, 1e6 V) pass as its rate, an allowance of 100 A /
+    1e5 A over the step: the decay (L/R = 1 ns, 1 ps: a fast mode, ~0.5 uJ into R) booked
+    nothing (rule) or 2.7e-8 J / 5e-14 J (split), and row 1 read 0.168 A / 1.7e-4 A where
+    100 V / R is right. A resistor's drop counts only for a current that stopped."""
+    r = _cut_into_resistor(R, across, saturable, split)
+    dw = sum(x.dW for x in r.reinit_records)
+    assert dw >= 2.5e-7
+    if split and not saturable:   # 1/2 L2 i0^2 (0.6 % above with the 1 kOhm's 0.1 A after)
+        assert dw == pytest.approx(5e-7, rel=1e-2)
+    i_inf = 100.0 / (R if not across else 1.0 / (1.0 / R + 1e-9))
+    i = np.asarray(r.i("L2"))[1:6]
+    assert np.max(np.abs(i - i_inf)) <= 1e-3 * i_inf + 1e-9, i
+
+
+@pytest.mark.parametrize("split", [False, True])
+@pytest.mark.parametrize("saturable", [False, True])
+def test_an_inductor_at_the_redecided_diode_into_a_load_it_feeds_books_nothing(saturable, split):
+    """Negative control of the test above: R = 100 Ohm carries the 1 A L2 starts with in
+    steady state (100 V / R); the exact engine books nothing, nor does `pwl` (a rule that
+    took no row-0 rate for a current that did not stop booked a false 3.4 uJ here)."""
+    r = _cut_into_resistor(100.0, False, saturable, split)
+    assert list(r.reinit_records) == []
+
+
+@pytest.mark.parametrize("split", [False, pytest.param(True, marks=pytest.mark.xfail(
+    strict=False, reason="the split's stage 1 misses the stop: a false 0.605 uJ (known limitation)"))])
+def test_a_resistor_decay_a_diode_stops_is_not_a_jump(split):
+    """1 A in 1 uH freewheels through D into 100 V + 1 kOhm: L/R = 1 ns, and the current
+    reaches 0 at 1 ns * ln(11) = 2.4 ns, where D holds it (the exact engine at 0.1 ns books
+    nothing). Without the split its 1100 V row-0 v_L is believed (the current stopped in
+    stage 1): no record (0.5 uJ without the resistors in the bound). Under the split the
+    probe's stage 1 does not see the stop, the rate is not believed, and a false 0.605 uJ
+    is booked (docs/known-limitations.md); the trajectory is right either way."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "vo", "gnd", 100.0)
+    b.add_diode("D", "gnd", "a", 1e3, 1e-9)
+    b.add_inductor("L", "a", "m", 1e-6, i0=1.0)
+    b.add_resistor("R", "m", "vo", 1e3)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=1e-6, dt=1e-7, enable_substep_state_correction=split, **RESTART)
+    assert np.max(np.abs(np.asarray(r.i("L"))[1:])) <= 1e-6
+    assert list(r.reinit_records) == []
+
+
 def _buck_freewheel(saturable, split, edge_at=None):
     """S charges 1 uH from 100 V into Vo = 49.08 V until 0.4 us; D then freewheels it to 0 at
     t_c = 0.815 us (reviewer, fourth session). The saturable core has L_sat = L0: linear.
@@ -772,3 +850,46 @@ def test_two_snubbers_each_take_their_whole_jump():
     for m, j in zip(("m", "m2"), J):
         v = np.asarray(r.v(m)) - np.asarray(r.v("a"))
         assert abs(v[k + 1] - v_on) < 1e-4 * j, (m, v[k + 1])
+
+
+# A diode row 0 turns ON between two inductors (both at 1 A) freewheeling into
+# -400 V: the current stops within stage 1 of the first step, a smooth stop the
+# exact engine books nothing for. Row 0's inductor voltages (their split by L,
+# the cut's d/dt) are the first step's rates there; a saturable core's flux rate
+# grows to L(0)/L(i0) times its row-0 rate as it leaves saturation, and the
+# load resistor's drop counts in the bound on a believable v_L. Before
+# 2026-12-04 both option sets booked a false cut_set at sample 1 (1 µJ with two
+# 1 µH inductors, 0.85 µJ with a saturable second one).
+def _redecided_between_inductors(sat, V=-400.0, l2=1e-6, R=1.0):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "v", "gnd", V)
+    b.add_inductor("L1", "v", "m", 1e-6, i0=1.0)
+    b.add_diode("D", "m", "p", 1e3, 1e-9)
+    if sat:
+        b.add_saturable_inductor("L2", "p", "o", l2, 1.0)
+    else:
+        b.add_inductor("L2", "p", "o", l2, i0=1.0)
+    b.add_resistor("R", "o", "gnd", R)
+    return b
+
+
+@pytest.mark.parametrize("sat", (False, True), ids=("linear", "saturable"))
+@pytest.mark.parametrize("split", (False, True), ids=("rule", "split"))
+@pytest.mark.parametrize("cell", ((-400.0, 1e-6, 1.0), (-40.0, 1e-8, 100.0)), ids=("400V", "40V-100ohm"))
+def test_a_stop_between_two_inductors_at_a_redecided_diode_is_not_a_cut(sat, split, cell):
+    """40V-100ohm: the stopping current's own 100 V resistor drop is part of its real 139 V v_L,
+    above the sources' bound (2*40 + 1 V); without the resistors in the bound it booked a false
+    0.505 uJ (rule) / 0.504 uJ (saturable)."""
+    x0 = np.asarray(_redecided_between_inductors(False, *cell).initial_state(), dtype=float)   # L2 at 1 A
+    kw = dict(discontinuity_restart=True, enable_substep_state_correction=split)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(_redecided_between_inductors(sat, *cell), t_end=2e-6, dt=1e-7, engine="pwl",
+                       initial_state=x0, **kw)
+        ex = None if sat else p.simulate(_redecided_between_inductors(False, *cell), t_end=2e-6,
+                                         dt=1e-9, engine="dsed")
+    assert not list(r.reinit_records)
+    if ex is not None:
+        assert not list(ex.reinit_records)
+        i_ex = np.interp(np.asarray(r.times)[2:], np.asarray(ex.times), np.asarray(ex.i("L1")))
+        assert np.max(np.abs(np.asarray(r.i("L1"))[2:] - i_ex)) <= 1e-6

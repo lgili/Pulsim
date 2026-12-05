@@ -275,8 +275,33 @@ private:
             case K::CurrentSource:
                 f.is = std::max(f.is, std::abs(pool_.current_source_params(b).I));
                 break;
+            // the time-varying ones too (as the dsed adapter's port_scale_full): without
+            // them a sine current into one ideal diode across 10 nF left is at its 1e-12 A
+            // floor and the port row sank under Lemke's pivot floor ("secondary ray")
+            case K::SineCurrentSource: {
+                const auto& w = pool_.sine_current_source_params(b).w;
+                f.is = std::max(f.is, std::abs(w.v_dc) + std::abs(w.v_amplitude));
+                break;
+            }
+            case K::PulseCurrentSource: {
+                const auto& w = pool_.pulse_current_source_params(b).w;
+                f.is = std::max({f.is, std::abs(w.v_initial), std::abs(w.v_pulsed)});
+                break;
+            }
+            case K::PwlCurrentSource:
+                for (const Real v : pool_.pwl_current_source_params(b).w.v) f.is = std::max(f.is, std::abs(v));
+                break;
             case K::Resistor:
                 f.gmax = std::max(f.gmax, std::abs(pool_.resistor_params(b).G));
+                break;
+            // a VCCS's / gyrator's current as a resistor's (vscale·g): a diode fed by one
+            // alone left iscale at its 1e-12 A floor (a CCCS copies a current no
+            // parameter bounds, so it is not counted)
+            case K::VCCS:
+                f.gmax = std::max(f.gmax, std::abs(pool_.vccs_params(b).gm));
+                break;
+            case K::Gyrator:
+                f.gmax = std::max(f.gmax, std::abs(pool_.gyrator_params(b).g));
                 break;
             case K::Capacitor:
                 f.c_max = std::max(f.c_max, pool_.capacitor_params(b).C);

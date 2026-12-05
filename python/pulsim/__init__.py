@@ -940,6 +940,36 @@ def _warn_unlocated_edges(res):
             "may overshoot the mode change. Reduce dt. See "
             "res.counters['stage2_retry_failures'].",
             UserWarning, stacklevel=4)
+    n = c.get("newton_tie_accepts", 0)
+    if n:
+        _warn_newton_tie(res, n, c.get("newton_tie_residual_max", 0.0))
+
+
+def _warn_newton_tie(res, n, worst) -> None:
+    """The fixed engine's last retry (nonlinear_solve.hpp, NewtonTieRetry):
+    ``n`` solves that would have aborted the run were accepted with an
+    isolated island's preflight tie stiffened to 1 kOhm, leaving at most
+    ``worst`` amperes on the original equations. Said once per run, and
+    kept in ``res.diagnostics['newton_tie']``."""
+    try:
+        res.diagnostics = {**(getattr(res, "diagnostics", None) or {}),
+                           "newton_tie": {"accepts": int(n),
+                                          "residual_max": float(worst)}}
+    except AttributeError:  # pragma: no cover - a result without attributes
+        pass
+    _planning.emit("newton_tie",
+        f"simulate(): {n} Newton solve(s) that would have aborted the run "
+        f"were accepted with the floating subnet tied: the preflight's tie "
+        f"to ground of an isolated subnet (a transformer secondary, say) was "
+        f"stiffened to 1 kOhm for those solves. As that subnet's only path "
+        f"to ground the tie carries no current in exact arithmetic; in the "
+        f"computed solution it left at most {worst:.3g} A on the original "
+        f"equations, accepted under the scale-relative residual test the "
+        f"solver already uses; the tie, not the circuit, set that subnet's "
+        f"potential there. To remove the approximation, connect the floating "
+        f"subnet (a rectifier output's negative rail, say) to ground through "
+        f"an explicit resistor. See res.counters['newton_tie_accepts'].",
+        RuntimeWarning, stacklevel=5)
 
 
 def _resolution_flagged(res) -> bool:
@@ -4714,6 +4744,7 @@ def _run_trbdf2(plan):
                     "step. Give the node a capacitance (a MOSFET's Coss, a "
                     "snubber) or use engine='pwl' with a fixed dt."),
                 ) + tuple(_aborted.args[1:])
+        _name_weak_group(_aborted, builder)
         raise
     return _planning.new(_planning.RunOutcome, (
         res, builder, switch_fn, b_extra_fn, d.step_observer, should_continue,
@@ -5007,6 +5038,7 @@ def _run_pwl(plan):
                 _partial._switch_fn = kwargs.get("switch_fn")
             except AttributeError:  # pragma: no cover — defensive
                 pass
+            _name_weak_group(_aborted, builder)
             raise
     return _planning.new(_planning.RunOutcome, (
         res, builder, switch_fn, b_extra_fn, step_observer, should_continue,
@@ -5706,6 +5738,61 @@ def _trbdf2_blockers(builder, *, dt, step_observer, closed_loops,
     return why
 
 
+def _name_weak_group(exc, builder):
+    """A pwl / trbdf2 abort (a factor singular, a step at h_min) on a mask
+    the run recorded with a weakly tied node group: the abort's message
+    names the group, as the post-run refusal does (fix-weakly-tied-floating-
+    group; ratio 1e17: 'pivot there fell to ~0' / 'h already at h_min')."""
+    if getattr(exc, "partial", None) is None or "node group {" in str(exc):
+        return
+    try:
+        w = _pulsim_module._find_weak_group(builder.graph, builder.pool, exc.partial)
+    except (AttributeError, TypeError):  # pragma: no cover — defensive
+        return
+    import sys as _sys
+    # only a group below round-off (the post-run refusal's bound) can be the cause (review F3)
+    if w is None or _sys.float_info.epsilon * w["ratio"] < 1.0:
+        return
+    exc.args = (f"{exc}. Likely cause: {w['text']}, below the round-off of its own "
+                f"conductances (eps * ratio = {_sys.float_info.epsilon * w['ratio']:.2g}). Raise g_off "
+                f"or lower g_on (the ties' and the group's conductances), or tie the group to "
+                f"ground through a resistor.",) + tuple(exc.args[1:])
+
+
+def _report_weak_group(w, res):
+    """fix-weakly-tied-floating-group: a node group joined by g_int and tied
+    to the rest only by g_b (the sum of its ties) has its common potential
+    formed as a difference of g_int-sized terms, so every engine returns it
+    off by about eps * g_int / g_b of the tie voltages (measured 0.03 to 1.1
+    times that on dsed, pwl and trbdf2). At eps * ratio >= 1 the potential
+    is below round-off: the run is refused (pwl returned 1e104 V there).
+    Above the default relative tolerance it is warned. `w` is the group
+    _find_weak_group found; the caller holds the no-group fast path (the
+    call here cost the bytecode ceiling of test_simulate_overhead)."""
+    _k = _pulsim_module
+    import sys as _sys
+    err = _sys.float_info.epsilon * w["ratio"]
+    eng = getattr(res, "engine_used", None) or "simulate()"
+    fix = ("Raise g_off or lower g_on (the ties' and the group's conductances), or tie "
+           "the group to ground through a resistor")
+    if err >= 1.0:
+        e = _k.SingularError(
+            f"simulate(engine='{eng}'): {w['text']}, so its potential is fixed only by "
+            f"conductances below the round-off of its own (eps * ratio = {err:.2g} >= 1); "
+            f"no solve can resolve it and the run's values there are not a result. {fix}.")
+        e.partial, e.t_failed = res, None   # ConvergenceError's fields (errors.py)
+        raise e
+    exact = eng == "dsed"
+    tol = _ro.DEFAULTS["rtol_exact" if exact else "rtol_variable"]
+    if err > tol:
+        _planning.emit("weak_group",
+            f"simulate(engine='{eng}'): {w['text']}: its potential is solved to about "
+            f"eps * ratio = {err:.2g} of the tie voltages, worse than {tol:g}, the default "
+            f"relative tolerance of the {'exact' if exact else 'variable-step'} engine. "
+            f"{fix}, if that group's voltage matters.",
+            stacklevel=5)
+
+
 def _auto_check_voltage_sanity(res, builder, factor, dt=None):
     """Run the implausible-voltage detector on any result: the ONE check,
     called from `_finalize` for pwl, trbdf2 and the exact engine
@@ -5721,17 +5808,32 @@ def _auto_check_voltage_sanity(res, builder, factor, dt=None):
     engine's all-OPEN default gate mask makes the inductor-open
     case it exists for (2.9 MV on a 48 V circuit, isfinite
     throughout) MORE likely, not less.
+
+    Also says, once per island, which floating capacitor island the
+    engine's common-mode correction found and did not correct
+    (res.floating_island_notes, set at the run's setup).
     """
+    notes = getattr(res, "floating_island_notes", None)
+    if notes:
+        for note in dict.fromkeys(notes):
+            _planning.emit("floating_island", "simulate(): " + note, stacklevel=4)
     try:
-        _k = _pulsim_module
+        w = _pulsim_module._find_weak_group(builder.graph, builder.pool, res)
+    except (AttributeError, TypeError):  # pragma: no cover — test doubles w/o pool
+        w = None
+    if w is not None:
+        _report_weak_group(w, res)
+    # written for the fewest bytecodes on the native no-finding path (the
+    # ceiling of test_simulate_overhead): no locals, no isinstance
+    try:
         f = (_ro.DEFAULTS["voltage_sanity_factor"] if factor is None
              else float(factor))
-        if isinstance(res, _k.SimulationResult):
-            volt = _k.find_implausible_voltage(builder.graph,
-                                               builder.pool, res, f)
-        else:   # the dsed result: full-MNA samples as arrays
+        try:
+            volt = _pulsim_module.find_implausible_voltage(
+                builder.graph, builder.pool, res, f)
+        except TypeError:   # the dsed result: full-MNA samples as arrays
             import numpy as _np
-            volt = _k.find_implausible_voltage(
+            volt = _pulsim_module.find_implausible_voltage(
                 builder.graph, builder.pool,
                 list(_np.asarray(res.times, dtype=float)),
                 _np.asarray(res.states, dtype=float), f)
@@ -5742,7 +5844,7 @@ def _auto_check_voltage_sanity(res, builder, factor, dt=None):
     if volt is not None and volt.node >= 0:
         res._implausible_voltage = volt
         _planning.emit("implausible_voltage",
-            "simulate(): " + _k.describe_implausible_voltage(
+            "simulate(): " + _pulsim_module.describe_implausible_voltage(
                 builder.graph, builder.pool, volt),
             stacklevel=4)
 
