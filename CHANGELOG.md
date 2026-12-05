@@ -749,6 +749,13 @@ and with them fewer carried re-takes, 672 → 601 retries); every `pwl` and `pwl
 interleaved rounds against a copy of the previous build): default `pwl` and trbdf2 within the copy's
 spread; under the split cheaper or equal (`buck_dcm` −0.27 %, `cl_boost_pi` −0.17 %, the forward and
 half-bridge transformers −0.03 % / −0.01 %, `voltage_doubler` −0.02 %).
+With the restart rule and the split on, the diode bridges' unmoved-crossing count and event-factor
+counters change at round-off level, which is why they are not pinned: 1e-12-relative parameter
+draws give `restart_crossings_unmoved` 2–6 on the test bridge (3–5 with the old mix, 8 draws each) and, on
+`diode_bridge_rectifier`, event-factor builds 5–7, hits 291–300, refactorizations 171–177 with the
+old mix and this fix alike (13 draws each). `test_event_rows_against_the_bridge_truth` gains a rule + split case: each event
+within 1e-8 s of the exact engine's, and a two-diode tie on a leakage-held node within one step
+(see `docs/known-limitations.md`).
 
 ### Fixed (results change under the restart rule + event split): the step after a short piece no longer overshoots the mode the turn-off excited
 
