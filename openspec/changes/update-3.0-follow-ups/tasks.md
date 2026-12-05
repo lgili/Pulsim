@@ -157,10 +157,18 @@ A number that only the state log holds is re-measured before any work is planned
     reaches primary currents of -2068 A (`rtol` 1e-3), -1382 A (1e-5), -7968 A (1e-7)
   - What decides it: the step after the first tiny one is `t_end` * 1e-7 (1 ns at 10 ms, 0.3 ns
     at 3 ms, then a ladder of x5: 1, 5, 25 ns). At `t_end` = 0.2 ms, or with `dt` <= 1e-7, the
-    engine follows the decay in steps of 1.2e-14 s and nothing is held. Where that 1e-7 * `t_end`
-    step comes from in the code, and why its error estimate does not reject it, is not read yet
-    (a guess, unchecked: a floor on the step that accepts whatever the stage returns)
-- [ ] 6.2 Diagnosis (cause unknown): find the first step where `D_rec`'s stored state and its
+    engine follows the decay in steps of 1.2e-14 s and nothing is held
+  - Where the step comes from (read in the code, 2026-12-05):
+    `core/include/pulsim/solver/trbdf2_transient.hpp` line 1931,
+    `h_chatter = max(h_min, span_ref * 1e-7)`: after the zero-time chatter guard gives up on a
+    diode flipping at one time point, steps of at least that size are accepted with their error
+    above tolerance for `span * 1e-4` (the `n_forced_accepts` comment, lines 319-324). The bad
+    run warns that a diode rode its conduction boundary on 24 180 steps; the good run with
+    `dt` = 1e-7 on 28. Inferred, not instrumented: that the 1 ns step at 14.1666685 us is one of
+    those forced accepts (its size is exactly `h_chatter`; `n_forced_accepts` was not read). A
+    floor sized by the run length is 100 times the 1e-11 s decay it steps across here, and
+    1 ns * 1e9 Ohm / 1e-2 H = 100: the trapezoidal stage is far outside its damped range
+- [x] 6.2 Diagnosis (done 2026-12-05, see the three notes above; the cure is 6.3): find the first step where `D_rec`'s stored state and its
   commutation rule disagree and what the step did there (step size, gate edge seen or stepped
   over, event located or not). Stop rule: that first step explained, or one day of work; then
   record and decide
