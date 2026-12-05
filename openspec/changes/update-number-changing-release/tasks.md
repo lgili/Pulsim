@@ -56,7 +56,15 @@ Rehearsal at fe75ee01 (the regenerated report's header names the runs its sectio
 - [x] 5.4 (moved to `remove-2x-legacy-paths` 4.1) One release AFTER this one: delete the four deprecated `update_*` bindings and the subsystem proxy's string-prefix code (`add-immutable-circuit-ir` 11.1 / 11.2; deprecated with a `DeprecationWarning` naming `with_value` / `set_value`, DECISIONS 10 there)
 
 ## 6. Verification
-- [ ] 6.1 ruff, full pytest, full ctest, `pytest -m reference`, `reference_status` exit 0, `DO_NOT_TRACK=1 openspec validate --all --strict`, stubs `--check`, Eigen 3.4.0 for touched C++
+- [x] 6.1 ruff, full pytest, full ctest, `pytest -m reference`, `reference_status` exit 0, `DO_NOT_TRACK=1 openspec validate --all --strict`, stubs `--check`, Eigen 3.4.0 for touched C++
+  - Seen on the released commit 3ee7bd9d (merged as e1ebec60, tagged v3.0.0 on 2026-12-05): CI run
+    47528954253, 25 jobs green, none failed (lint; python-tests on Linux, Windows and macOS for
+    Python 3.10 to 3.13; C++ on Clang 17, Clang 18, GCC 13 with Ubuntu's Eigen 3.4.0, macOS,
+    sanitizers, coverage; reference-smoke on three systems; examples guard). Locally on the same
+    commit: full pytest 9046 passed, 0 failed, 167 skipped; examples guard 141 passed;
+    `mkdocs build --strict` clean; `openspec validate --all --strict` passes. The stubs check
+    ran as `python/tests/test_stubs.py` inside those pytest runs. This change is archived only
+    after `update-3.0-follow-ups` 11.1
 
 ## R1. The flip (branch `release/core-next-defaults`)
 - [x] R1.1 Flip every default together, one place per layer (`_plan.py`, `sim::Defaults`, `kDefaultSwitchForm` in bindings and YAML loader); `next_defaults.check_current()` proves the layers agree
