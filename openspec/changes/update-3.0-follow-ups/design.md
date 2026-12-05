@@ -379,6 +379,64 @@ Option B (broader): make the deposit rectangular on every step.
   - pwl identity cells without loss ports.
   Cells with loss ports under the rule move; list them with this cause.
 
+### Cure as implemented (12.3, 2026-12-05)
+
+Instrumented first (a temporary per-step print in `LossTracker::accept`, tutorial circuit,
+`dt` = 1e-6, the cure switched off): the reading above holds step by step. Around the turn-on
+at 15.000 ms the restart steps take in exactly their own injected power (0, 514.60, 9.74 W),
+and the trapezoidal step after them takes in (9.74 + 10.26) / 2 = 10.00 W. Around the turn-off
+at 15.025 ms the last trapezoidal step takes in (20.87 + 21.36) / 2 = 21.11 W and the first
+restart step only its own 21.86 W, so half of the 21.36 W never arrives.
+
+What landed (option A, the tracker plus three lines of plumbing in `run_transient.hpp`):
+
+- `LossTracker::left_` (until now trbdf2-only: "the power the last commit was solved under")
+  is kept by the fixed engine's `accept` too: the power the step's last solve injected, which
+  is what the capacitors' stored current carries into the next step. It is saved with the
+  snapshot (version 2 of the loss state), so a resumed run continues the carry.
+- `inject(b, restart)`: a restart stage (`accumulate_b_extra`'s `backward_euler` flag) injects
+  P' in place of P = E/h. `accept(..., restart)` is told whether the step's last commit was a
+  restart one (`committed_be`), so `left_` becomes P' or P.
+- Derivation. A trapezoidal piece of length a delivers a/2·(S + P) and stores P; a restart
+  piece of length a delivers a·P' (SDIRK(2,2): (1 − γ)a + γa) and stores P'. Ask that after
+  every step the network has received the booked energy less h/2 times the stored power (the
+  plain trapezoid's own carry, which the next trapezoidal step delivers). For a step of h owed
+  E = h·P, trapezoidal over its first a and restarting after it:
+  a/2·(S + P) + (h − a)·P' = E + h/2·(S − P'), so P' = (P(2h − a) + S(h − a)) / (3h − 2a).
+  A whole restart step (a = 0) gives the design's P' = (2/3)(P + S/2); a = h gives P (no
+  restart piece, plain trapezoid). The invariant then holds for any chain of step kinds, the
+  window cut short or extended by another edge, sub-stepped restart pieces (their lengths sum
+  to h at one P'), and several devices on one node (per-node sums).
+- The design's formula alone (a = 0 always) left a residual on steps split at an event inside
+  them (a trapezoidal piece, then restart pieces): a·(S − P)/6 per such step. Measured on a
+  DCM variant (diode natural turn-off inside a step, conduction heat only, Q1 and D1 on one
+  node): 5.5e-5 / 8.5e-6 / 5.6e-7 relative at `dt` 1e-6 / 5e-7 / 2e-7 with the split, 5e-11
+  without it. So the engine reports the trapezoidal piece's length (`trap_piece(h1)` after the
+  split's intermediate trapezoidal commit, reset to 0 at every step attempt and before the dt
+  retry ladder); with it the split runs balance to 5.7e-11 / 2.4e-11 / 8.4e-11.
+- Not covered: a dt-retry ladder step taken as trapezoidal sub-steps keeps the plain power (its
+  sub-steps' carry is shorter than h); the lone-island KCL right-hand side (`kcl_b`) reads the
+  plain power. Both were so before; neither occurs in the runs measured here.
+
+Results (rule on, full tutorial circuit, macOS, Eigen 5):
+
+| dt | Tj (C) | booked (W) | network minus booked (relative) |
+|---|---|---|---|
+| 1e-6 | 71.1480 | 30.70617 | +1.0e-8 |
+| 5e-7 | 71.1467 | 30.70494 | +2.8e-9 |
+| 2e-7 | 71.1459 | 30.70420 | +4.6e-10 |
+| 1e-7 | 71.1456 | 30.70396 | +1.2e-10 |
+
+The junction's gap to 71.1456 C is now 2.4e-3 / 1.1e-3 / 3e-4 / ~0 K: it shrinks about as dt²
+over the last two halvings. The booked heat matches the "put back" column above to 2e-4 W.
+Rule-off, no-loss-port and trbdf2 runs: bit-identical (17 cells compared before / after:
+chopper, three-phase VSI with two devices on one node, diode conduction rig, tutorial 11,
+two YAML rectifiers). Every switch of the heat delivery now spreads an edge's energy over the
+restart window and the next step (the turn-on at 15.000 ms: the step ending 15.002 ms owes
+515 W, mostly its switching energy; the network takes in 343, 121 and 66 W over that step and
+the two after it, where the conduction alone is about 10 W), and a restart step's stored
+heat-current sample reads P'.
+
 ### Not established
 
 - Whether the remaining 0.002 K first-order residual (with the shortfall put back) belongs to

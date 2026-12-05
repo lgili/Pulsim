@@ -2113,7 +2113,7 @@ inline SimulationResult run_transient(
                                                       be_iwave, left_by);
             b_extra += be_iwave;
         }
-        if (lt) lt->inject(b_extra);   // heat owed for this step
+        if (lt) lt->inject(b_extra, backward_euler);   // heat owed for this stage
         if (lines) lines->inject(b_extra, at_t);   // the waves tau ago (D18)
     };
 
@@ -7610,6 +7610,7 @@ inline SimulationResult run_transient(
             // deferred commit below is a backward-Euler one (at γh).
             committed_be = false;
             be_commit_h = kGamma * opts.dt;   // set by run_restart
+            if (lt) lt->trap_piece(Real{0});   // no trapezoidal piece yet
             // (A split step accumulates per sub-interval: no discarded
             // b_extra_fn call at (t, dt).)
             if (!restart && n_ev == 0) {
@@ -7833,6 +7834,7 @@ inline SimulationResult run_transient(
                                         // every floating island's common mode, not only a lone turn-on's
                                         if (float_islands > 0) [[unlikely]] lone_island_kcl(diodes_snap);
                                         commit_trap(h1);
+                                        if (lt) lt->trap_piece(h1);   // [t_prev, t_d], restarts after
                                         // a located V_f = 0 turn-off (move_to_crossing)
                                         if (split && rl_loc.pure && rl_loc.off) {
                                             rl_loc.moved = move_to_crossing(x, x_first, b - t_d, diodes_snap, post_event_bits, t_d);
@@ -7853,6 +7855,7 @@ inline SimulationResult run_transient(
                                     commit_backward_euler(be_commit_h);
                                 } else {
                                     commit_trap(h);
+                                    if (lt) lt->trap_piece(h);   // [t_prev, b], restarts after
                                 }
                                 // the committed histories at b move to the crossing (the
                                 // next interval's restart at b starts from them; no row)
@@ -7944,6 +7947,7 @@ inline SimulationResult run_transient(
                     result.restart_crossing_unmoved_t = cut_try;
                     rl_loc.moved = false;   // the histories' move is undone
                 }
+                if (lt) lt->trap_piece(Real{0});   // the ladder's sub-steps are all of one kind
                 loc_keep_a = loc_keep_b = std::numeric_limits<Real>::quiet_NaN();   // its located interval
                 // `Size{1} << h` is undefined for h >= 64 and
                 // pointless long before that: 2^25 sub-steps of one
@@ -8422,7 +8426,7 @@ inline SimulationResult run_transient(
             // add-in-kernel-event-losses: the step is accepted; read its
             // commutations and conduction energy (reading rule).
             if (lt) lt->accept(t_prev, t, x, stamped_mask,
-                               L && L->owner == t && L->ok ? L : nullptr);
+                               L && L->owner == t && L->ok ? L : nullptr, committed_be);
             if (lines) lines->commit(t, x);   // the one write of the line past (D18)
             if (sens.on()) [[unlikely]] sens.commit(t);
         };  // step_commit

@@ -6,6 +6,35 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: junction heat under the restart rule reaches the thermal network in full
+
+On the fixed-step engine (`engine='pwl'`) with the restart rule on (the
+default), part of each device's booked conduction heat never reached its
+thermal network: the three restart steps after every edge read no stored
+capacitor current, so they dropped the half step of heat the step before the
+edge still owed, and the step after the window delivered half of the last
+restart step's heat a second time. The ledger (`heat_injected`) counted every
+joule, so nothing flagged it; the junction temperature was low by an amount
+proportional to `dt`. A restart step now injects `(2/3)·(E/h + S/2)` (`E` its
+booked heat, `S` the power the previous step left in the capacitors' current;
+a step split at an event inside it uses the same balance with its trapezoidal
+first piece), so the delivered energy equals the booked energy however
+restart and ordinary steps alternate.
+
+What moves (only runs with loss ports, `engine='pwl'`, restart rule on):
+
+| Reading | Before | After |
+|---|---|---|
+| Tutorial 11 closed-loop `T_j` (last 1 ms mean), `dt` = 1 / 0.5 / 0.2 / 0.1 µs | 71.0137 / 71.0752 / 71.1163 / 71.1306 °C | 71.1480 / 71.1467 / 71.1459 / 71.1456 °C (converged value about 71.1456 °C) |
+| Tutorial 11 booked Q1 heat, same step sizes | 30.6900 / 30.6963 / 30.7006 / 30.7022 W | 30.7062 / 30.7049 / 30.7042 / 30.7040 W (the hotter junction reads the tables higher) |
+| Tutorial 11 heat reaching the network minus the booked heat, `dt` = 1 / 0.2 µs | −0.1144 / −0.0253 W | +3.1e-7 / +1.4e-8 W |
+| 10 kHz chopper of `test_device_losses_kernel.py`, network vs `heat_injected` (1200 restart steps) | −4.1e-10 | −3.7e-10 |
+
+A restart step's stored sample of a heat current (for example the ambient
+source's branch current) now reads the delivery power above, not the step's
+booked power. Runs with the rule off, runs without loss ports and
+`engine='trbdf2'` are unchanged bit for bit.
+
 ## [3.0.0] - 2026-12-05
 
 ### Defaults changed (the number-changing release)

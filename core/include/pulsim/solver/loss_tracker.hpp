@@ -282,7 +282,17 @@ public:
     /// Add the heat power owed for the step being solved: a current INTO
     /// the deposit node (the RHS sign of a current source leaving at it,
     /// sources/current_waveform_b_extra.hpp).
-    void inject(Vector& b) const {
+    /// `restart`: a restart (backward-Euler / SDIRK) stage of the fixed
+    /// engine, which reads no stored capacitor current: it injects
+    /// restart_power_ so the energy delivered stays exact (see there).
+    void inject(Vector& b, bool restart = false) const {
+        if (restart) [[unlikely]] {
+            for (const auto& n : now_) b[n.node] -= restart_power_(n.node, n.e);
+            for (const auto& s : left_) {
+                if (!has_(now_, s.node)) b[s.node] -= restart_power_(s.node, Real{0});
+            }
+            return;
+        }
         for (const auto& n : now_) b[n.node] -= n.e / h_now_;
         for (const auto& q : pred_) b[q.node] -= q.e;   // W (advance(h, hist) only)
     }
@@ -290,9 +300,14 @@ public:
     /// One accepted step from (t0, x0) to (t1, x1) under `mask`. `lines`
     /// (a restart-rule step, StepLines): the conduction energy is the
     /// integral of its lines; the commutation is read on the step's ends.
+    /// `restart`: the step's last commit was a restart (backward-Euler) one.
+    /// trap_piece(a): the fixed engine's step solved and committed its first
+    /// `a` trapezoidally and restarts after it (a split step); 0 resets.
+    void trap_piece(Real a) noexcept { trap_ = a; }
     void accept(Real t0, Real t1, const Vector& x1,
                 const topology::SwitchStateMask& mask,
-                const StepLines* lines = nullptr) {
+                const StepLines* lines = nullptr, bool restart = false) {
+        carry_(restart);
         if (lines != nullptr && !lines->empty()) {
             accept_lines_(t0, t1, x1, mask, *lines);
             return;
@@ -345,6 +360,44 @@ public:
     }
 
 private:
+    // ---- the restart rule's heat delivery (update-3.0-follow-ups 12.3) ----
+    // The fixed engine's capacitors store the injected power S of their last
+    // commit (left_ here). A trapezoidal piece of length a delivers
+    // a/2·(S + P) and stores P; a restart (BE / SDIRK) piece reads no stored
+    // current, so it delivers a·P' and stores P'. A step of h owed E = h·P,
+    // trapezoidal over its first `a` (trap_, 0 when the step restarts) and
+    // restarting after it, keeps delivered = booked − h/2·S (the trapezoid's
+    // own carry) when a/2·(S + P) + (h − a)·P' = E + h/2·(S − P'), i.e.
+    // P' = (P·(2h − a) + S·(h − a)) / (3h − 2a); a = 0: (2/3)(P + S/2). The
+    // energy is then exact however trapezoidal and restart steps are chained.
+    [[nodiscard]] Real restart_power_(Index node, Real e) const {
+        const Real h = h_now_;
+        const Real a = trap_;
+        return ((e / h) * (Real{2} * h - a) + power_(left_, node) * (h - a)) /
+               (Real{3} * h - Real{2} * a);
+    }
+    template <typename Heats>
+    [[nodiscard]] static bool has_(const Heats& v, Index node) {
+        for (const auto& q : v) {
+            if (q.node == node) return true;
+        }
+        return false;
+    }
+    /// pwl's accept: left_ becomes the power the step's last commit stored
+    /// (what inject gave its final stage).
+    void carry_(bool restart) {
+        carry_next_.clear();
+        if (restart) {
+            for (const auto& n : now_) add_(carry_next_, n.node, restart_power_(n.node, n.e));
+            for (const auto& s : left_) {
+                if (!has_(now_, s.node)) add_(carry_next_, s.node, restart_power_(s.node, Real{0}));
+            }
+        } else {
+            for (const auto& n : now_) add_(carry_next_, n.node, n.e / h_now_);
+        }
+        left_.swap(carry_next_);
+    }
+
     /// accept() over a step's lines: per line from (a) to (b), the line
     /// product under one stamp, the trapezoid of the end powers across a
     /// stamp change (the rule of accept()); V_on tables trapezoidal.
@@ -1125,6 +1178,8 @@ private:
     bool has_newton_ = false;
     std::vector<Heat> queue_, now_;   // energy owed next step / this step
     std::vector<Heat> left_;          // power (W) the last commit was solved under
+    std::vector<Heat> carry_next_;    // carry_'s scratch
+    Real trap_ = 0;                   // trap_piece: the step's trapezoidal start (pwl)
     std::vector<Heat> pred_;          // conduction power (W) delivered over this step
     std::vector<Share> shares_;       // per deposit node (bound on the first advance(h, hist))
     std::vector<char> fixed_, plain_; // per node (empty: no deposit node)
@@ -1142,7 +1197,7 @@ public:
     [[nodiscard]] std::vector<Real> save() {
         settle_deferred_();
         // version 2 adds left_ and pred_ (two more lists), written only when
-        // they hold something (pwl never fills them: its state stays version 1)
+        // they hold something (pwl fills left_ only, from a run with heat)
         const bool v2 = !left_.empty() || !pred_.empty();
         std::vector<Real> o{v2 ? Real{2} : Real{1}, static_cast<Real>(devs_.size()), h_now_,
                             injected_.s, injected_.c};

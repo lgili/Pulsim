@@ -439,7 +439,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   5e-7 / 2e-7 / 1e-7, predicted by that rule within 1.5 %; switching-only runs balance to
   7e-9 J; with the rule off there is no loss rate. Decision: cure it (12.3), in the loss
   tracker only
-- [ ] 12.3 Cure, loss tracker only: on a restart step inject 2/3 * (owed energy / h + half the
+- [x] 12.3 Cure, loss tracker only: on a restart step inject 2/3 * (owed energy / h + half the
   carried power) instead of the plain power, so the delivered energy is exact however restart
   and normal steps are chained (not run yet: the design's "put back" figures add the missing
   heat as a steady current). Done when: a new energy-balance test (the network intake, i.e. the
@@ -453,8 +453,27 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   gap (0.0019 / 0.0009 / 0.0002 K) still shrinks at first order
   - Acceptance pinned in `python/tests/test_followup_restart_heat_delivery.py` (full circuit at
     `dt` 1e-6 and 2e-7, strict expected failures; the rule-off balance unmarked)
-- [ ] 12.4 Not looked at: Foster chains, a shared heatsink node, several devices on one node.
+  - Done 2026-12-05 (design "Cure as implemented"): the tracker keeps the carried power for
+    the fixed engine (`left_`), a restart stage injects (P(2h - a) + S(h - a)) / (3h - 2a)
+    (a = the step's trapezoidal first piece, 0 unless the step was split at an event inside
+    it; a = 0 is the formula above), plus three lines of plumbing in `run_transient.hpp`
+    (the stage flag, the commit kind, the split's trapezoidal length). The pinned marks are
+    removed: full circuit, network minus booked +1.0e-8 / +4.6e-10 relative at `dt` 1e-6 /
+    2e-7; Tj 71.1480 / 71.1467 / 71.1459 / 71.1456 C at 1e-6 / 5e-7 / 2e-7 / 1e-7 (0.0024 K
+    from 71.1456 at 1e-6). `test_heat_delivery_by_kind_and_network`: conduction only,
+    switching only, both (Foster), Q1 + D1 on one node and on a shared heatsink, at 1e-6 and
+    2e-7, rule on and off, all within 1e-6 (worst 1.4e-8). Tutorial 11's doctest marker is
+    removed and `test_doc_snippets.py` passes. Unchanged bit for bit on 17 compared cells
+    (rule off: chopper, VSI, diode rig, tutorial 11; no loss ports, rule on: chopper, VSI,
+    diode rig, two YAML rectifiers; trbdf2 with and without loss ports: chopper, VSI, diode
+    rig, tutorial 11); the gate's full identity sweeps (pwl 388 / trbdf2 380 cells) were not
+    run. CHANGELOG `[Unreleased]` lists what moves
+- [x] 12.4 Not looked at: Foster chains, a shared heatsink node, several devices on one node.
   Add one balance case for each to the test of 12.3
+  - Done 2026-12-05 in `test_heat_delivery_by_kind_and_network` (`("both", True, None)`
+    Foster; `"node"` Q1 and D1 into one junction; `"heatsink"` each its own junction stage on
+    one heatsink node), on a DCM load so D1's natural turn-off splits steps. Before the cure
+    those read -3.7e-3 / -3.4e-4 / -3.5e-4 relative at `dt` = 1e-6
 
 ## 13. Other defects known at the tag
 Each is recorded in the release notes, `docs/known-limitations.md` or the state log's 3.0.1
