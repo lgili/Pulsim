@@ -73,7 +73,7 @@ relative to its exact value, by the `g_on / g_off` of each switch:
 No benchmark circuit warns or is refused newly: the largest group in the set has a ratio of 2.4e4. Every
 result that ran before is bit-identical. The values are unchanged; only the warning is new.
 
-### Performance: the restart rule's inductor-set right limit costs less per step (rows unchanged)
+### Performance: the restart rule's inductor-set right limit costs less per step (stored states unchanged; some right-limit rows move by at most 7.4e-8 relative)
 
 The inductor-set right limit below cost every run with `discontinuity_restart=True` at each
 event: it looked up every branch in the device pool and rebuilt the node sets at every pinned
