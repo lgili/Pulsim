@@ -152,18 +152,19 @@ instants).
 
 ### Exact zero-order hold on `pwl`
 
-By default the fixed engine averages a source jump into the step after
-it (its trapezoidal history, first order after any discontinuity; see
+With `discontinuity_restart=False` (the 2.x step) the fixed engine
+averages a source jump into the step after it (its trapezoidal history,
+first order after any discontinuity; see
 [known limitations](known-limitations.md)). A driven source declares its
-tick instants, so with `discontinuity_restart=True` the engine restarts
-on each tick and the hold is exact:
+tick instants, so with the restart rule (the default since 3.0) the
+engine restarts on each tick and the hold is exact:
 
 | Discrete P loop, `v[10]` (closed form 0.643545722992) | error |
 |---|---|
-| `pwl`, `dt` = 1 µs | 6.148e-5 |
-| `pwl`, `dt` = 0.1 µs | 6.138e-6 |
-| `pwl`, `dt` = 1 µs, `discontinuity_restart=True` | 7.2e-9 |
-| `pwl`, `dt` = 0.1 µs, `discontinuity_restart=True` | 7.3e-11 |
+| `pwl`, `dt` = 1 µs, `discontinuity_restart=False` | 6.148e-5 |
+| `pwl`, `dt` = 0.1 µs, `discontinuity_restart=False` | 6.138e-6 |
+| `pwl`, `dt` = 1 µs (default: restart rule) | 7.2e-9 |
+| `pwl`, `dt` = 0.1 µs (default: restart rule) | 7.3e-11 |
 | `trbdf2`, `rtol=1e-10` | 7.8e-9 |
 | `trbdf2`, `rtol=1e-12` | 3.7e-10 |
 
@@ -184,16 +185,15 @@ output drives step n. So tick 0 runs at `t_start` on `x0`, and tick
 `k >= 1` samples `x(kT - dt)` and holds its output from `kT - dt`: the
 whole grid after tick 0 is **one solver step early** (an advance, not a
 delay; the first hold lasts `T - dt`). This is the protocol the helpers
-had before 2.1; it is kept so every closed-loop number is unchanged. A
-chain with ordinary `Rate`s (state time, G6) samples `x(kT)` instead.
+had before 2.1, and their default up to 2.x; since 3.0 it runs only
+with `control_tick="label"`. A chain with ordinary `Rate`s (state time, G6) samples `x(kT)` instead.
 On `trbdf2` both modes tick on the exact instants.
 
-`simulate(control_tick="state")` (off by default) runs these graphs in
+`simulate(control_tick="state")` (the default since 3.0) runs these graphs in
 state time for that run: tick k samples `x(kT)` and holds from `kT`. It
 also set the event split's snap (`SimulationOptions.split_snap`) to
 `1e-6*dt` (DECISIONS G30); that is now the default for every run
-(F-SB-2), so with
-`discontinuity_restart=True, enable_substep_state_correction=True` a
+(F-SB-2), so with the event split (on by default) a
 PWM edge is no longer moved by up to `dt/100` in either mode.
 
 Closed form, P loop on the RC of the table above (`K_p = 2`, set-point
@@ -203,10 +203,13 @@ Closed form, P loop on the RC of the table above (`K_p = 2`, set-point
 `h = 1 µs`, `0.643536938647` at `h = 0.1 µs`; `h → 0` gives the state-time
 `v[10] = 0.643545722992` (`one_sample`: 0.659695654069).
 
-| C-block P loop on `pwl`, `w_10` | error |
+| C-block P loop on `pwl`, `w_10`, `control_tick="label"`, `discontinuity_restart=False` | error |
 |---|---|
 | `dt` = 1 µs | 6.17e-5 |
 | `dt` = 0.1 µs | 6.14e-6 |
+
+At the 3.0 defaults (state time, restart rule) the same C block holds
+exactly: `v[10]` is 7.2e-9 / 7.3e-11 from the state-time closed form.
 
 First order: a label-time graph declares no jumps (as the helpers did
 not), so the trapezoidal step averages each held jump (known
@@ -217,12 +220,13 @@ exact hold.
 **Gate edges.** The gate of `bind_pi_to_switch` (and any
 `make_pwm_gate`) declares its edges (`gate.next_edge_after(t)`: period
 starts and the OFF threshold under the duties held now). `trbdf2` lands
-on them; `pwl` splits at them with `discontinuity_restart=True,
-enable_substep_state_correction=True`. Without the split `pwl` samples
-the gate on its grid, so the duty moves in steps of `dt/T`. Closed-loop
-buck against an independent reference (max |v(kT) - ref| / span,
-`dt = T/20`): `pwl` 3.6e-2, with the split 1.4e-3, and 1.8e-5 for a
-state-time chain with the same gate; `trbdf2` default 4.2e-5.
+on them; `pwl` splits at them (the event split, on by default since
+3.0). Without the split (`enable_substep_state_correction=False`) `pwl`
+samples the gate on its grid, so the duty moves in steps of `dt/T`.
+Closed-loop buck (`cl_buck_pi`) against an independent reference
+(max |v(kT) - ref| / span, `dt = T/20`): `pwl` with the 2.x keywords
+3.6e-2, with the split in label time 1.4e-3, at the 3.0 defaults (split,
+state time) 8.4e-6; `trbdf2` default 1.1e-5.
 
 ### Migration: helpers and C blocks (2.1)
 

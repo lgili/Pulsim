@@ -91,11 +91,12 @@ The abort message reports the norms relative to the circuit's own
 scale, and on a stall they often look converged (`dx/|x| ~ 1e-9`).
 That is not permission to loosen the tolerances. They are absolute on
 purpose: an absolute step test is what keeps Newton off a spurious
-root, and loosening it has produced silently wrong answers. Measured:
-the snubbed flyback in `test_saturable_transformer.py` aborts at
-`h_min` on `engine='trbdf2'`; with `tol_newton_dx=1e-5,
-tol_newton_res=1e-4` it completes and reports V_out = 3.53 V, while
-`engine='pwl', dt=1e-8` gives 15.31 V.
+root, and loosening it has produced silently wrong answers. Measured
+before a TR-BDF2 fix: the snubbed flyback in `test_saturable_transformer.py` aborted
+at `h_min` on `engine='trbdf2'`; with `tol_newton_dx=1e-5,
+tol_newton_res=1e-4` it completed and reported V_out = 3.53 V, while
+`engine='pwl', dt=1e-8` gave 15.31 V. (That stall is cured: `trbdf2`
+now gives 15.31 V with or without the loosened tolerances.)
 
 Since `add-newton-roundoff-acceptance` a transient solve that runs
 out of iterations with `||dx||` stagnated at roundoff is accepted when
@@ -163,8 +164,9 @@ holds `lte_max` (per-step truncation estimate over the variable's peak,
 floored at 1e-3 of its kind's peak; threshold 1e-2), `ringing` (runs of
 >= 4 sign-alternating steps above 1 % locally and 1e-3 of the entry's
 peak) and `unestimated_fraction` (warned above 0.5: such a run is not
-shown to be resolved). RC stepped at `dt = 10τ`: 0.35 and a run of 8 on
-`V(out)`; at `τ/10`: 3.3e-4, silent. The estimate is not a bound and
+shown to be resolved). RC stepped at `dt = 10τ`: 0.011 and a run of 13
+on the source current (0.35 and a run of 8 on `V(out)` with
+`discontinuity_restart=False`); at `τ/10`: 1.1e-4 (3.3e-4), silent. The estimate is not a bound and
 does not cover the stateful devices' internal states: no warning is not
 a proof (halve `dt`).
 
@@ -174,19 +176,24 @@ If `dt` is too large compared to the system's smallest time constant, the trapez
 
 ### Symptom: alternation after a switching edge, or first order with `dt`
 
-By default `engine='pwl'` carries the trapezoidal derivative across a
+With `discontinuity_restart=False` (the 2.x default) `engine='pwl'`
+carries the trapezoidal derivative across a
 gate edge, a diode flip, a source jump and the start: an idle DCM
 switch node alternates between about 0.5 V and 26 V instead of sitting
 at `v_out`, and halving `dt` only halves the error.
 
-**Fix:** `simulate(..., discontinuity_restart=True)`. The step with a
+**Fix:** the restart rule, on by default since 3.0
+(`discontinuity_restart=True`). The step with a
 discontinuity and the next two become SDIRK(2,2) steps (buck `i_L` error
 1.18e-2 A → 1.17e-7 A at T/50, order 2). A `b_extra_fn` that jumps must
 declare it (`fn.next_jump_after = lambda t: ...`) to be restarted. The gate of
 step `(t_{k-1}, t_k]` is then `switch_fn(t_{k-1})`: a closure with edges
 on the grid keeps its duty and moves one step; a left-continuous one
-(`t > te`) becomes one step late. Edges off the `dt` grid stay first
-order; `res.n_restart_steps` counts the restarts.
+(`t > te`) becomes one step late. Edges off the `dt` grid are second
+order where the event split (on with the rule) takes them at their
+instant (a schedule with `next_edge_after`, a source jump, a diode
+crossing; see [Solvers](solvers.md)), first order otherwise;
+`res.n_restart_steps` counts the restarts.
 
 ### Symptom: wall-clock time too long
 
@@ -198,7 +205,7 @@ order; `res.n_restart_steps` counts the restarts.
 
 Without `dt` the grid is variable-step: samples cluster around events,
 so `v[t > t0].mean()` over-weights them (an L–D–RC rectifier reads
-3.04 V instead of 6.33 V on TR-BDF2). The circuit did not change; the
+4.61 V instead of 6.33 V on TR-BDF2). The circuit did not change; the
 metric did. Use `p.steady_state_stats(res, "out", t_from=t0)` or
 `p.time_average(res.times, v, t0)` — see
 [Statistics over a result](api-reference.md#statistics-over-a-result-time-weighted).

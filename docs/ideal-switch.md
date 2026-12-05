@@ -168,7 +168,7 @@ onto the constraint manifold:
   charge $\Lambda$ [$\text{C}$] and removing
   $\Delta W = \frac{1}{2} \frac{C_1 C_2}{C_1 + C_2} (v_1 - v_2)^2$ [$\text{J}$].
 
-On `pwl` (with `discontinuity_restart=True`) and `trbdf2`, three SDIRK(2,2)
+On `pwl` (with `discontinuity_restart=True`, the default) and `trbdf2`, three SDIRK(2,2)
 steps execute the projection cleanly without trapezoidal ringing, and each
 non-zero jump is appended to `res.reinit_records` (`ReinitRecord`):
 
@@ -472,9 +472,9 @@ V(p - n) at 40 ms = 63.75 V, closed form 63.75 V
   forward drop).
 - **Fixed-step discontinuities:** PSIM runs with a fixed `dt` and silently
   absorbs switching impulses across capacitors or inductors. In Pulsim with
-  `dt` passed (`engine="pwl"`), pass `discontinuity_restart=True` whenever
-  ideal elements can form capacitor loops or inductor cut-sets—otherwise `pwl`
-  raises `UnsupportedError(feature="dependent_states")`. Check
+  `dt` passed (`engine="pwl"`), keep the default `discontinuity_restart=True`
+  whenever ideal elements can form capacitor loops or inductor cut-sets: with
+  `False` `pwl` raises `UnsupportedError(feature="dependent_states")`. Check
   `res.reinit_records` (or `on_impulse="warn"`) to audit any impulsive loss.
 
 ### Porting from PLECS
@@ -485,8 +485,8 @@ V(p - n) at 40 ms = 63.75 V, closed form 63.75 V
   `V_f` for the diode forward drop.
 - **Variable-step vs fixed-step:** omit `dt` to use `engine="trbdf2"` (or pass
   `engine="dsed"` for exact event propagation); both run SDIRK/exact
-  projections automatically on dependent modes. With fixed `dt`, pass
-  `discontinuity_restart=True` and `enable_substep_state_correction=True`.
+  projections automatically on dependent modes. With fixed `dt`, the defaults
+  (`discontinuity_restart=True` with the event split) do the same.
 - **Multi-diode commutation:** pass `mode_selection="lcp"` (or `"auto"`) so
   coupled diodes resolve via the LCP without artificial `V_th` bands.
 - **Strict structural checks and loss accounting:** unlike PLECS, Pulsim

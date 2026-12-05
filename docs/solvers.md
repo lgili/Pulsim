@@ -23,7 +23,8 @@ Pulsim's transient kernel supports two **fixed-step** integrators
 - 2nd-order, A-stable, NOT L-stable.
 - Cheap: 1 sparse solve per step.
 - Used for the bread-and-butter PWM-switched-mode workflow.
-- `discontinuity_restart=True` (off by default): the step containing a
+- `discontinuity_restart=True` (on by default since 3.0; `False` is the
+  2.x step): the step containing a
   mask change, diode flip, source jump (or a `b_extra_fn` jump declared
   through `next_jump_after(t)`) or inconsistent start, and the next two,
   are Alexander SDIRK(2,2) steps (γ = 1 − 1/√2, L-stable). Each is two
@@ -32,7 +33,8 @@ Pulsim's transient kernel supports two **fixed-step** integrators
   alternation after them, and resonant modes keep their energy. The
   gate is sampled at the step start, and a source reads its left limit
   at a jump on the step end. `engine='trbdf2'` and `'dsed'` refuse it.
-  With it, `enable_substep_state_correction=True` splits a step at an
+  With it, the event split (`enable_substep_state_correction`, on by
+  default with the rule) splits a step at an
   event inside it (a gate edge of a schedule with `next_edge_after`, a
   built-in source jump, a located diode crossing): trapezoid to the
   event, then the SDIRK window from it. Edges off the grid become
@@ -47,7 +49,7 @@ Pulsim's transient kernel supports two **fixed-step** integrators
   `res.reinit_records`; an in-loop recorder's lines start from the
   post-jump state, so a window integral is the regular part, as on
   `engine='dsed'`.
-- **Resolution diagnostics** (on by default, read-only): the trapezoid's
+- **Resolution diagnostics** (off by default, read-only): the trapezoid's
   local error `(h/12)|f_{k+1} − 2f_k + f_{k−1}|` per linear C/L
   (`f = i/C`, `v/L` from the companion), over the variable's running
   peak, on three steps under one mask without restart, split, retry or
@@ -341,7 +343,7 @@ integrator on a diode-free circuit.
     across an event draws the jump as a ramp to the next stored row:
     −0.21 % on a bridge rectifier's window-average diode current with
     `engine='exact'` and the output rule off (the next row is 1 µs after
-    the turn-on), +0.19 % on the fixed engine. Use the recorders,
+    the turn-on), +0.18 % on the fixed engine. Use the recorders,
     `device_loss_summary`, or the result's own integrals:
     `pulsim.time_average(res, "i(D1)", t_from, t_to)` /
     `pulsim.time_rms(res, ...)` (the same as `res.avg` / `res.rms` /
