@@ -188,23 +188,21 @@ def test_switch_current_matches_inductor_when_closed():
     res = p.simulate(b, t_end=2e-3, dt=1e-7, switch_fn=sf)
     i_Q = res.i("Q1")
     i_L = res.i("L1")
-    times = np.asarray(res.times)
 
-    # Sample the mask trace via the same helper as the kernel.
-    from pulsim._result_views import evaluate_switch_mask_trace
-    closed = evaluate_switch_mask_trace(sf, times,
-                                            b.switch_index_of("Q1"))
+    # The mask the kernel stamped at each sample: a sample AT a gate edge
+    # is the left limit (event split), which re-evaluating sf(t) misreads.
+    closed = np.asarray(res.switch_states)[:, b.switch_index_of("Q1")].astype(bool)
+    leak = 2 * V_in * 1e-9    # twice V·g_off: the OFF diode's / switch's leakage
 
-    # While closed: i_Q ≈ i_L (allow a small numerical fudge for the
-    # finite g_on = 1 kS — not infinity).
-    if np.any(closed):
-        diff_closed = np.abs(i_Q[closed] - i_L[closed])
-        assert np.max(diff_closed) < 0.5, (
-            f"i_Q vs i_L mismatch when closed; "
-            f"max diff={np.max(diff_closed):.3f} A")
-    # While open: i_Q tiny (≤ V·g_off ≈ 12·1e-9 = 1.2e-8 A).
-    if np.any(~closed):
-        assert np.max(np.abs(i_Q[~closed])) < 1e-5
+    # While closed: KCL at sw, i_Q = i_L + the OFF diode's leakage
+    # (measured 1.20e-8 A).
+    assert np.any(closed) and np.any(~closed)
+    diff_closed = np.abs(i_Q[closed] - i_L[closed])
+    assert np.max(diff_closed) < leak, (
+        f"i_Q vs i_L mismatch when closed; "
+        f"max diff={np.max(diff_closed):.3e} A")
+    # While open: i_Q is the leakage, about V·g_off = 1.2e-8 A (measured 1.20e-8 A).
+    assert np.max(np.abs(i_Q[~closed])) < leak
 
 
 def test_switch_without_switch_fn_raises_with_hint():
@@ -215,7 +213,8 @@ def test_switch_without_switch_fn_raises_with_hint():
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "vin", "gnd", 5.0)
     b.add_resistor("R", "vin", "n", 10.0)
-    b.add_switch("Q1", "n", "gnd", g_on=1e3, g_off=1e-9)
+    # legacy subject: a conductance-form switch's current needs its mask (branch form stores it)
+    b.add_switch("Q1", "n", "gnd", g_on=1e3, g_off=1e-9, form="conductance")
 
     sf = p.make_pwm_switch_fn(
         frequency=10e3,
@@ -406,15 +405,37 @@ def _bridge_rl():
     return b
 
 
+def test_probe_rows_keep_kcl_by_default():
+    """Default options: the stored probe-sized rows of a conductance-form run
+    (the post-edge samples and landings, trapezoidal probe solves) are refined,
+    so node o's KCL holds there as on the ordinary rows. Measured 2026-12-03:
+    3.1e-5 A on the 11 probe rows before, 9.1e-16 A after; the ordinary rows
+    read 8.5e-10 A. Bound 1e-9 of the peak current (2.8e-9 A): four decades
+    below the loss, six above what is measured."""
+    b = _bridge_rl()
+    sf = p.make_pwm_switch_fn(frequency=2e3, duty=0.5, switch_idx=b.switch_index_of("S"),
+                              num_switches=b.graph.num_switches)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 2e-3, engine="trbdf2", switch_fn=sf)
+    h = np.diff(np.asarray(r.times))
+    tiny = h <= 2e-3 * 1e-6
+    assert tiny.sum() > 5 and h[tiny].max() > 1e-14   # the 1.3e-13 s row is there
+    i = {n: np.asarray(r.i(n), float)[1:] for n in ("L", "R", "S")}
+    pk = float(np.max(np.abs(i["L"])))
+    assert pk > 1.0
+    ko = np.abs(i["L"] - i["R"] - i["S"])
+    assert ko[tiny].max() < 1e-9 * pk
+    assert r._trbdf2_stats["n_probe_refine_applied"] > 0
+
+
 @pytest.mark.parametrize("on", [False, True])
 def test_refine_probe_solves_option(on):
-    """TrBdf2Options::refine_probe_solves (low-level keyword, default off): off,
-    a conductance-form run takes no refinement step at all (today's bits); on,
-    probe-sized solves whose backward error is above 1e-9 are refined and the
-    step is kept only when it lowers the backward error. Measured on this run:
-    10 applied, 0 rejected (18 when every solve above 64 eps was refined);
-    through simulate() with the option forced on (a dev build, 2026-12-03),
-    node o's KCL on the 11 probe rows went 3.1e-5 A -> 9e-16 A."""
+    """TrBdf2Options::refine_probe_solves (low-level keyword, default off):
+    off, a conductance-form run refines its trapezoidal probe / landing solves
+    only, above a backward error of 64 eps (8 applied on this run, 2026-12-03);
+    on, its other probe-sized solves too (stage solves), above 1e-9. A step is
+    kept only when it lowers the backward error."""
     b = _bridge_rl()
     sf = p.make_pwm_switch_fn(frequency=2e3, duty=0.5, switch_idx=b.switch_index_of("S"),
                               num_switches=b.graph.num_switches)
@@ -425,10 +446,7 @@ def test_refine_probe_solves_option(on):
         _, st = p.run_transient_trbdf2(cache, b.graph, b.pool, t_start=0.0, t_end=2e-3,
                                        rtol=1e-5, atol=1e-8, h_init=1e-7, h_max=2e-5,
                                        switch_fn=sf, refine_probe_solves=on)
-    if on:
-        assert st["n_probe_refine_applied"] > 0
-    else:
-        assert st["n_probe_refine_applied"] == 0 and st["n_probe_refine_rejected"] == 0
+    assert st["n_probe_refine_applied"] > 0
 
 
 def test_newton_branch_form_probe_rows_keep_kcl():

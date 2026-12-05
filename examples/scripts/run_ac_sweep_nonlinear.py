@@ -41,7 +41,10 @@ LC pole:
     Even settled from the periodic steady state for 30 ms per point, a
     LINEAR 100 µH boost at D = 0.3 reads its −90° crossing at ~0.82 kHz
     where the averaged model puts the pole at 1.11 kHz;
-  * dt = ε·T_PWM/4 quantises the duty sine (fundamental 0.954·ε).
+  * with the event split off (the 2.x default) dt = ε·T_PWM/4 quantises
+    the duty sine (fundamental 0.954·ε). Under 3.0's split that term is
+    measured gone on the linear buck (`run_ac_sweep_buck.py`); it was not
+    re-measured on this circuit.
 A valid measurement needs ε ≲ 0.001 at the peak (dt ~ ns) or a lower-Q
 plant; treat the plot as qualitative only.
 """

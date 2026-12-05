@@ -156,7 +156,7 @@ def test_pwm_voltage_source_routes_exact():
     assert all(row["exact"] for row in rep["segments"])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        r = p.simulate(b, t_end=3e-4, engine="exact")
+        r = p.simulate(b, t_end=3e-4, engine="exact", output_rtol=0)
     assert r.n_exact_steps == len(r.times) - 1
 
 
@@ -271,8 +271,17 @@ def test_a_b_extra_fn_segment_is_refused_by_rule_unless_allowed(engine):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = p.simulate(b, t_end=1e-3, engine=engine, b_extra_fn=fn, allow_implicit_segments=True)
-    assert r.n_exact_steps == 0 and r.n_rk45_steps + r.n_bdf2_steps > 0
+    assert r.n_exact_steps == 0 and r.n_accept > 0
+    assert [q["exact"] for q in r.exact["segments"]] == [False]   # the numeric tier ran
     assert np.asarray(r.v("o"))[-1] == pytest.approx(5.0 * (1 - np.exp(-1.0)), rel=1e-5)
+
+
+def test_a_numeric_segment_counts_its_integrator_steps():
+    b, fn = _rc_with_b_extra()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=1e-3, engine="exact", b_extra_fn=fn, allow_implicit_segments=True)
+    assert r.n_rk45_steps + r.n_bdf2_steps > 0
 
 
 def _paralleled_bridges(n):
@@ -311,8 +320,13 @@ def test_ten_paralleled_bridges_agree_with_pwl(mode):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = p.simulate(_paralleled_bridges(10), t_end=t_end, engine="exact", **kw)
+        r0 = p.simulate(_paralleled_bridges(10), t_end=t_end, engine="exact", output_rtol=0, **kw)
         ref = _ten_bridges_pwl()
-    assert np.abs(bus(r) - np.interp(tg, *ref)).max() <= 1e-3
+    want = np.interp(tg, *ref)
+    assert np.abs(bus(r0) - want).max() <= 1e-3
+    # release: the default run (output rule 1e-5; F-X-1 refused it at 19.969 ms) runs, and its
+    # stored chords are within the rule's promise of the same answer (measured 2.6e-3 V)
+    assert np.abs(bus(r) - want).max() <= 1e-3 + 1e-5 * (want.max() - want.min())
 
 
 @functools.cache
@@ -379,22 +393,28 @@ def test_a_diode_at_its_own_current_zero_is_decided_on_the_slow_manifold(vf):
         assert np.abs(times - times0).max() <= 1e-9
 
 
-@pytest.mark.parametrize("engine", ["pwl", "trbdf2", "auto"])
-def test_allow_implicit_segments_refused_off_the_exact_engine(engine):
+def _rc():
     b = p.CircuitBuilder()
     b.add_voltage_source("V", "a", "gnd", 5.0)
     b.add_resistor("R", "a", "o", 1e3)
     b.add_capacitor("C", "o", "gnd", 1e-6)
-    kw = {"dt": 1e-5} if engine == "pwl" else {}
+    return b
+
+
+@pytest.mark.parametrize("engine,kw", [("pwl", {"dt": 1e-5}), ("trbdf2", {}),
+                                       ("auto", {}),                # auto without dt: trbdf2
+                                       ("auto", {"dt": 1e-5})])     # auto with dt: pwl
+def test_allow_implicit_segments_refused_off_the_exact_engine(engine, kw):
     with pytest.raises(p.UnsupportedError) as ei:
-        p.simulate(b, t_end=1e-4, engine=engine, allow_implicit_segments=True, **kw)
+        p.simulate(_rc(), t_end=1e-4, engine=engine, allow_implicit_segments=True, **kw)
     assert ei.value.feature == "allow_implicit_segments"
 
 
 def test_auto_would_route_is_reported_and_read_by_nothing():
     """Task 13.3, report only: result.exact['auto_would_route'] is True when every segment is
     exact (the buck), False with a numeric segment (a b_extra_fn, allowed); 'exact' and 'dsed'
-    agree, and engine='auto' still routes the buck to the fixed / TR-BDF2 engines."""
+    agree, and engine='auto' still routes the buck to the fixed / TR-BDF2 engines (the exact
+    route stays opt-in: _plan.AUTO_EXACT_ROUTE)."""
     b, fn, t_end = _buck()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -410,3 +430,22 @@ def test_auto_would_route_is_reported_and_read_by_nothing():
         warnings.simplefilter("ignore")
         r = p.simulate(b, t_end=1e-3, engine="exact", b_extra_fn=fx, allow_implicit_segments=True)
     assert r.exact["auto_would_route"] is False
+
+
+def test_exact_record_fills_its_route_rows_on_every_read_path():
+    """result.exact's route rows are built on first read (simulate()'s bytecode
+    ratchet): every dict read path sees the same filled record."""
+    from pulsim._exact_route import exact_record
+
+    def mk():
+        return exact_record({"masks": [{"tier": 1, "mask": [True, False]}]},
+                            np.array([[1, 0], [1, 0], [0, 1]], dtype=bool))
+
+    full = dict(mk().items())
+    assert full["auto_would_route"] is True and full["segments"][0]["n_segments"] == 1
+    assert mk() == full and not (mk() != full)
+    assert "segments" in mk() and mk().get("auto_would_route") is True
+    assert mk()["segments"] == full["segments"] and set(mk()) == set(full)
+    assert mk().pop("segments") == full["segments"]
+    r = mk()
+    assert r.setdefault("auto_would_route", "x") is True

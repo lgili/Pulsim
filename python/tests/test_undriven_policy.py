@@ -85,8 +85,15 @@ def test_refuse_names_every_undriven_switch(engine):
     assert "S_hi, S_lo" in str(ei.value) and "undriven='open'" in str(ei.value)
 
 
+@pytest.fixture
+def per_engine(monkeypatch):
+    """Legacy subject: the library default None (each engine's own rule), the default
+    before the release made it 'refuse'; reachable through the plan's module default."""
+    monkeypatch.setattr(_plan, "DEFAULT_UNDRIVEN", None)
+
+
 @pytest.mark.parametrize("engine", ["pwl", "exact"])
-def test_none_keeps_the_engines_own_all_closed_with_a_warning(engine):
+def test_none_keeps_the_engines_own_all_closed_with_a_warning(engine, per_engine):
     r, w = _run(_circuit(), engine)
     assert sum("no switch_fn was given" in m for m in w) == 1
     assert "undriven" not in (getattr(r, "diagnostics", None) or {})
@@ -95,7 +102,7 @@ def test_none_keeps_the_engines_own_all_closed_with_a_warning(engine):
                                rtol=1e-9)
 
 
-def test_none_keeps_trbdf2_and_auto_refusals():
+def test_none_keeps_trbdf2_and_auto_refusals(per_engine):
     with pytest.raises(p.UnsupportedError, match="no switch_fn"):
         p.simulate(_circuit(), T_END, engine="trbdf2")
     with pytest.raises(ValueError, match="cannot use the variable-step engine"):

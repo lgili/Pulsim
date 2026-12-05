@@ -93,17 +93,14 @@ def build() -> str:
     L += ["", "## Strict reference counts", "",
           f"From `benchmarks/NEXT_DEFAULTS_REHEARSAL.md` ({ncirc}; the strict gate against the harness "
           "reference, not against the truth). `+next` = the release profile on that engine; `auto+next` = "
-          "the release route.", "",
+          "`engine='auto'` without dt under the release profile (trbdf2: the exact route stays opt-in).", "",
           "| configuration | " + " | ".join(head[2:8]) + " |", "|---|" + "---:|" * 6]
     for k in STRICT:
         if k in rows:
             L.append(f"| {k} | " + " | ".join(rows[k][2:8]) + " |")
     if "auto" in rows and "auto+next" in rows:
         L += ["", f"`auto+next` agrees on {rows['auto+next'][2]} circuits against {rows['auto'][2]} for `auto` today: "
-              "the release route runs a script without dt on the exact engine ("
-              + ("on the profile's `output_rtol` output grid" if "| dsed | `output_rtol` |" in reh
-                 else "at its default output ceiling") + ") where "
-              "every segment is exact, else on trbdf2; "
+              "without dt `auto` stays on trbdf2 (the exact route is opt-in, owner decision 2026-12-02); "
               "the cells and the blocker list are in `NEXT_DEFAULTS_REHEARSAL.md`."]
 
     frows = _md_table(flip, "## Summary")

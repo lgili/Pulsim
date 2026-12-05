@@ -147,11 +147,13 @@ def test_gated_commutations_are_recorded_under_the_restart_rule():
                 for e in r.commutation_events
                 if e.branch_id == bid and e.t_estimated < 9.5e-4]
 
-    plain = run()
+    # Legacy subject: the restart-less step against the restart rule ALONE (the release
+    # default restarts and splits: both named explicitly)
+    plain = run(discontinuity_restart=False)
     assert len(plain) == 20   # control: both edges of 10 periods, at t_prev
     # the restart rule takes each edge at its instant, one step later
-    assert run(discontinuity_restart=True) == [(k + 1 if k else 0, s)
-                                               for k, s in plain]
+    assert run(discontinuity_restart=True, enable_substep_state_correction=False) == [
+        (k + 1 if k else 0, s) for k, s in plain]
 
 
 # ---------------------------------------------------------------------
@@ -191,13 +193,15 @@ def test_the_split_fires_a_declared_gate_edge_on_time():
 
 
 def test_the_restart_rule_fires_a_declared_gate_edge_on_time():
-    # Under the rule alone the 60 deg edge (166.67 us, 0.67 dt into its 1 us
+    # Under the rule alone (the split follows the rule by default since the release:
+    # named off) the 60 deg edge (166.67 us, 0.67 dt into its 1 us
     # step) takes effect at the nearer grid point, 167 us (gate read 0.5001 dt
     # before the step end, F-SB-2): every SAMPLE agrees with the reference
     # whose firing is at 167 us. Against the exact firing the 167 us sample is
     # the left limit, 0.80 of the span off (first order: 0.33 dt late).
-    assert _scr_halfwave_error(True, discontinuity_restart=True) < 1e-9
-    assert _scr_halfwave_error(discontinuity_restart=True) == pytest.approx(0.796, abs=1e-3)
+    alone = dict(discontinuity_restart=True, enable_substep_state_correction=False)
+    assert _scr_halfwave_error(True, **alone) < 1e-9
+    assert _scr_halfwave_error(**alone) == pytest.approx(0.796, abs=1e-3)
 
 
 def _rect(alpha_deg, width):

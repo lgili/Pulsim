@@ -501,7 +501,14 @@ def test_transformer_energy_balance_is_exact_on_the_grid():
     E_store = sum(0.5 * P * (res.v(a) - res.v(b)) ** 2
                   for P, a, b in ((PSP, "a", "gnd"), (PC, "a", "b"), (PSS, "b", "gnd")))
     resid = E_in - E_load - (E_store[1:] - E_store[0])
-    assert np.max(np.abs(resid)) <= 1e-9 * np.max(np.abs(E_in))
+    # The fixed engine starts with its SDIRK restart (n_restart_steps steps),
+    # which is not the trapezoid whose midpoint products the balance sums:
+    # every trapezoid step after it must conserve exactly. The start's own
+    # residual is the restart's local error (8.2e-11 J at dt = 2e-7 s,
+    # 2.3e-15 J at 2e-8 s). Measured after it: 9e-14 of E_in.
+    k = res.n_restart_steps
+    assert k == 3
+    assert np.max(np.abs(resid[k:] - resid[k - 1])) <= 1e-9 * np.max(np.abs(E_in))
 
 
 def _tanh_coenergy_integral(law_max, law_min, v0, F):
@@ -680,7 +687,8 @@ def _buck(magnetic, b_sat=None):
 
 @pytest.mark.filterwarnings("ignore:simulate\\(engine='trbdf2'\\)")
 @pytest.mark.parametrize("engine,kw,tol", [
-    ("pwl", dict(dt=1e-7), 1e-9),
+    # the restart-less engine (2.1.0's default, named): 3.7e-12 measured
+    pytest.param("pwl", dict(dt=1e-7, discontinuity_restart=False), 1e-9, id="pwl-no-restart"),
     # F-Z-11: under the restart rule the DCM body-diode turn-off left a
     # leakage-level flux (1.5e-8 A x N) that the permeances' jump test read
     # as a jump (no absolute floor on a capacitor state) and the inductor's
@@ -688,10 +696,16 @@ def _buck(magnetic, b_sat=None):
     # output capacitor by its O(h^2) second difference, 6.4e-9 rel. That defect
     # is pinned by the property below (no re-initialisation, equal restart
     # counts); the float band is the project's cross-platform floor, rel 1e-6
-    # (measured 3.6e-12 here; Linux / Windows spread 1.7e-8 on such pins)
-    pytest.param("pwl", dict(dt=1e-7, discontinuity_restart=True), 1e-6, id="pwl-restart"),
+    # (measured 3.6e-12 here; Linux / Windows spread 1.7e-8 on such pins).
+    # The rule alone is named: this branch turns the split on by default.
+    pytest.param("pwl", dict(dt=1e-7, discontinuity_restart=True,
+                             enable_substep_state_correction=False), 1e-6, id="pwl-restart"),
     pytest.param("pwl", dict(dt=1e-7, discontinuity_restart=True,
                              enable_substep_state_correction=True), 1e-6, id="pwl-split"),
+    # the release default locates each commutation in its step (3.5e-12 measured
+    # after the e2d82ed5 merge, 199 events 2.8e-17 s apart); same cross-platform
+    # floor as the rows above (was 8e-9, a Mac-measured pin below that floor)
+    pytest.param("pwl", dict(dt=1e-7), 1e-6, id="pwl-default"),
     ("trbdf2", dict(rtol=1e-8, atol=1e-10), 1e-4),
 ])
 def test_gapped_core_in_a_switching_buck_equals_its_inductor(engine, kw, tol):
@@ -706,6 +720,9 @@ def test_gapped_core_in_a_switching_buck_equals_its_inductor(engine, kw, tol):
     tt = np.linspace(1e-4, 1e-3, 500)
     a, c = (np.interp(tt, r.times, r.v("vout")) for r in runs)
     assert rel(a, c) < tol
+    if engine == "pwl":   # the premise: both place every event at the same instant
+        ev = [np.array([e.t_estimated for e in r.commutation_events]) for r in runs]
+        assert len(ev[0]) == len(ev[1]) and np.max(np.abs(ev[0] - ev[1])) <= 1e-12
     if kw.get("discontinuity_restart"):
         # one decision for one physical state: neither run re-initialises
         assert [len(r.reinit_records) for r in runs] == [0, 0]
@@ -758,9 +775,18 @@ def test_energy_balance_of_the_multi_leg_cases_is_exact_on_the_grid(case):
     E_in = sum(np.cumsum(h * mid(v(e)) * mid(res.i(w, port=1))) for e, w in ports)
     E_store = sum(0.5 * P * (v(a) - v(c)) ** 2 for P, a, c in perms)
     resid = E_in - (E_store[1:] - E_store[0])
-    # Measured 1.0e-10 (three-limb: a per-step residual on the yoke that
-    # accumulates over 2000 steps, as in the flux check) and 8.6e-14 (EE).
-    assert np.max(np.abs(resid)) <= 1e-8 * np.max(np.abs(E_store))
+    # Every trapezoid step after the SDIRK restart start (n_restart_steps;
+    # the first interval's midpoint also reads the sources' t = 0 left limit,
+    # 0 V, while they drive the whole step) conserves exactly. Measured
+    # 1.0e-10 (three-limb: a per-step residual on the yoke that accumulates
+    # over 2000 steps, as in the flux check) and 1.1e-13 (EE).
+    k = res.n_restart_steps
+    assert k == 3
+    assert np.max(np.abs(resid[k:] - resid[k - 1])) <= 1e-8 * np.max(np.abs(E_store))
+    if case == "ee":
+        # 1 V on W1, W2 open: the flux ramps, E = t^2 / (2 L), L = N^2 Po1 (Pctr + Po2) / sum
+        L = 10 ** 2 * 2e-6 * 2.5e-6 / 4.5e-6
+        assert E_store[-1] == pytest.approx(0.5 * 2e-5 ** 2 / L, rel=1e-9)   # measured 1.1e-13
 
 
 # ---------------------------------------------------------------------

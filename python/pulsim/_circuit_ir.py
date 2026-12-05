@@ -251,7 +251,14 @@ def _controls(obj, kind) -> list:
 
 def c_blocks_of(obj) -> list:
     """The CBlockHandles a Circuit or builder carries."""
-    return [d[3] for d in _controls(obj, "c_block")]
+    # _controls(obj, "c_block") without its second walk when the builder's
+    # side list is empty (its c_block rows come from `_c_blocks` only):
+    # simulate() asks this three or four times per run
+    out = [d[3] for d in (obj.controls() if hasattr(obj, "controls") else ())
+           if d[1] == "c_block"]
+    if getattr(obj, "_c_blocks", None):
+        out += [d[3] for d in control_decls(obj) if d[1] == "c_block"]
+    return out
 
 
 def graph_driven_of(obj) -> list:

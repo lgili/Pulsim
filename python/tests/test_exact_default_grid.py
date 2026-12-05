@@ -36,7 +36,8 @@ def _first_order(kind):
 
 
 def test_resistor_without_dt_steps_on_the_ceiling_not_a_poll():
-    r = pulsim.simulate(_resistor(), 0.2, engine="exact")
+    # output_rtol=0: the grid without the release's output rule (its default since the release)
+    r = pulsim.simulate(_resistor(), 0.2, engine="exact", output_rtol=0)
     t = np.asarray(r.times)
     # the 10 us ceiling's grid plus its end points (was 200,002 on the 1 us poll)
     assert len(t) <= round(0.2 / DT_MAX) + 2
@@ -126,7 +127,8 @@ def test_a_diode_circuit_keeps_the_poll():
         b.add_diode("D", "a", "k", 1e3, 1e-9)
         b.add_resistor("R", "k", "gnd", 10.0)
         return pulsim.simulate(b, 0.03, engine="exact", **kw)
-    r0, r1 = run(), run(dt=1e-5)
+    # output_rtol=0: the grid without the release's output rule (its default since the release)
+    r0, r1 = run(output_rtol=0), run(dt=1e-5)
     assert np.array_equal(np.asarray(r0.times), np.asarray(r1.times))
     assert np.array_equal(np.asarray(r0.states), np.asarray(r1.states))
     assert np.array_equal(np.asarray(r0.event_times), np.asarray(r1.event_times))

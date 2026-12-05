@@ -460,6 +460,10 @@ struct SimulationResult {
     /// v2.0 Phase 2 — steps re-taken at a reduced dt. Empty on a run
     /// that never needed one.
     std::vector<DtRetry> dt_retries;
+    /// One line per floating capacitor island held to ground only by resistors that the
+    /// common-mode correction (step/island_cm.hpp) found and did not correct: its node
+    /// voltages to ground are set to round-off only (Python warns once per run).
+    std::vector<std::string> floating_island_notes;
 
     /// Steps taken as SDIRK(2,2) restart steps
     /// (SimulationOptions::discontinuity_restart). 0 with the rule off.
@@ -740,6 +744,12 @@ struct SimulationResult {
     Size newton_roundoff_accepts = 0;
     Real newton_roundoff_omega_max = 0;
     Index newton_roundoff_row = kInvalidIndex;
+    /// Fixed engine: solves accepted with an isolated island's preflight tie
+    /// stiffened (NewtonTieRetry) in the ladder walks that committed a step
+    /// (probe solves of those walks included), and the largest residual they
+    /// left on the ORIGINAL equations (the inf-norm: A on a KCL row).
+    Size newton_tie_accepts = 0;
+    Real newton_tie_residual_max = 0;
 
     /// add-probes-and-recorders D3: the grid the rows sit on and the run's
     /// engine-independent counters (set by the engine adapter).

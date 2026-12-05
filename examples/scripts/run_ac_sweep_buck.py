@@ -27,7 +27,11 @@ PWM RESOLUTION CONSTRAINT: dt must be ≪ ε·T_PWM, otherwise the
 duty perturbation gets quantised to dt-slots inside each PWM
 cycle. A sine quantised to N levels keeps a fundamental of
 0.954·ε at N = 4 (−0.41 dB on every point) and 0.994·ε at N = 16,
-so `dt_fn` enforces dt ≤ ε·T_PWM / 16. Each point also settles
+so `dt_fn` enforces dt ≤ ε·T_PWM / 16. That constraint belongs to the
+2.x defaults: since 3.0 the event split places each gate edge inside its
+step, and one point (300 Hz) reads 27.742 dB at 1, 4 and 16 levels alike
+(2.x: 23.82 / 27.36 / 27.70 dB). The rule is kept so the script also
+holds with `discontinuity_restart=False`. Each point also settles
 ≥ 5 ms so the cold-start LC ring (τ = 2RC ≈ 0.47 ms) has died out.
 """
 
@@ -107,7 +111,8 @@ def main() -> None:
     # Even then the duty sine is quantised to ε·T_PWM/dt levels: at 4
     # levels (dt = ε·T_PWM/4) its fundamental is 0.954·ε (−0.41 dB on
     # every point); at 16 levels 0.994·ε (−0.05 dB). Rule used here:
-    # dt ≤ ε·T_PWM / 16.
+    # dt ≤ ε·T_PWM / 16. (Needed only with the event split off: on by
+    # default since 3.0, it places each edge inside its step.)
     DT_PWM_RESOLVED = T_PWM * EPS_DUTY / 16.0
     def dt_fn(f: float) -> float:
         return min(DT_PWM_RESOLVED, (1.0 / f) / 200.0)

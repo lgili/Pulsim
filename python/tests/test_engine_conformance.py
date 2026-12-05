@@ -108,7 +108,9 @@ def _switch(on):
     b.add_voltage_source("V", "in", "gnd", 10.0)
     b.add_resistor("Rb", "in", "gnd", 1e3)  # keeps "in" stamped either way
     if on:
-        b.add_switch("Sd", "in", "a", 1e3, 1e-9)
+        # CELLS hold the conductance form's rows (FORM_CELLS the branch form's):
+        # explicit since the release made the branch form the builder default
+        b.add_switch("Sd", "in", "a", 1e3, 1e-9, form="conductance")
     b.add_resistor("R1", "a", "o", 1e3)
     b.add_capacitor("C", "o", "gnd", 100e-9)
     return b
@@ -313,7 +315,7 @@ CELLS = {
     "Capacitor": (_cap, "o", "Cd", 5e-4, 1e-7, False),
     "Inductor": (_ind, "o", "Ld", 5e-4, 1e-7, False),
     "Diode": (_clamp(lambda b: b.add_diode("Dd", "o", "gnd", 1e3, 1e-9,
-                                           0.701, 0.7)),
+                                           0.701, 0.7, form="conductance")),
               "o", "Dd", 2e-3, 2e-7, False),
     "NonlinearDiode": (_ndiode_clamp, "o", "Dd", 2e-4, 1e-7, False),
     "CurrentSource": (_isrc, "o", "Id", 5e-4, 1e-7, False),
@@ -661,8 +663,13 @@ def test_multimask_window_is_grid_exact_on_pwl(f, d, dt):
         warnings.simplefilter("ignore")
         r = p.simulate(b, 30 / f, engine="pwl", dt=dt, switch_fn=fn)
     S = np.asarray(r.switch_states, dtype=bool)
-    # row k holds the mask applied from times[k] on; the last row starts no step
-    per = S[:-1, 1].reshape(30, n_per)
+    # Row k holds the mask of the step ENDING at times[k] (its left limit,
+    # _result_views.step_start_states). Under the restart rule (the default since
+    # the number-changing release) an edge on grid point k is taken AT t_k, so the
+    # window's first row is k + 1; with the rule off (58d57628 pinned that) the
+    # step ending at the edge already ran the new mask: the edge one dt early.
+    # Re-pinned {k} -> {k + 1} (m858-2): the window covers [d, d + 0.1]·T exactly.
+    per = S[1:, 1].reshape(30, n_per)
     assert set(per.sum(axis=1).tolist()) == {want}
     assert set(np.argmax(per, axis=1).tolist()) == {round(d / (f * dt))}
 
@@ -921,10 +928,10 @@ def test_mode_selection_refused_on_a_diode_free_rk45_dsed_run(mode):
     assert (ei.value.engine, ei.value.feature) == ("dsed", "mode_selection")
 
 
-def _half_wave():
+def _half_wave(**form):
     b = p.CircuitBuilder()
     b.add_sine_voltage_source("V", "in", "gnd", 0.0, 10.0, 500.0)
-    b.add_diode("D", "in", "o", 1e3, 1e-9)
+    b.add_diode("D", "in", "o", 1e3, 1e-9, **form)
     b.add_resistor("R", "o", "gnd", 100.0)
     b.add_capacitor("C", "o", "gnd", 1e-6)
     return b
@@ -961,7 +968,10 @@ def test_mode_guard_diagnostics_on_pwl_and_dsed(engine):
     # The default-mode guard (add-complementarity-mode-selection task 4,
     # 4b.3 on pwl) judges every settled diode mode and reports there;
     # trbdf2 has no hook yet and carries no such key.
-    r = _sim(engine, _half_wave())
+    # Legacy subject: the guard watches the settle (mode_selection='legacy'; 'auto' picks
+    # 'lcp') of a conductance-form diode (pwl keeps it off for a branch-form diode).
+    cf = {"form": "conductance"}
+    r = _sim(engine, _half_wave(**cf), mode_selection="legacy")
     g = (getattr(r, "diagnostics", None) or {}).get("mode_guard")
     if engine == "trbdf2":
         assert g is None
@@ -970,7 +980,7 @@ def test_mode_guard_diagnostics_on_pwl_and_dsed(engine):
     assert g["settle_caps"] == 0 and g["lcp"]["capped"] == 0     # DECISIONS #24, #25
     rec = {"class": "passive_reciprocal", "device": "", "kind": ""}
     assert g["passivity"] == rec        # task 5.1 class
-    r = _sim(engine, _half_wave(), mode_selection="lcp")
+    r = _sim(engine, _half_wave(**cf), mode_selection="lcp")
     assert r.diagnostics["mode_selection"]["lcp_count"] > 0
     assert r.diagnostics["mode_selection"]["capped"] == 0
     assert r.diagnostics["mode_selection"]["passivity"] == rec
@@ -1551,7 +1561,8 @@ def test_dependent_states_cell(engine, restart):
         m = p.SwitchStateMask(1)
         m.set(0, t < 2e-4)
         return m
-    kw = dict(discontinuity_restart=True) if restart else {}
+    # restart=False is the legacy fixed step: explicit since the release made the rule the default
+    kw = dict(discontinuity_restart=restart) if engine == "pwl" else {}
     if engine in ("pwl", "dsed"):
         kw["dt"] = 5e-6
     try:
@@ -1734,10 +1745,12 @@ def test_exact_engine_cells_are_identical_under_both_names(cell):
     assert np.array_equal(out["dsed"][1], out["exact"][1])
 
 
-@pytest.mark.parametrize("engine", ("pwl", "trbdf2", "auto"))
+@pytest.mark.parametrize("engine", ("pwl", "trbdf2", "auto", "auto_dt"))
 def test_allow_implicit_segments_is_refused_off_the_exact_engine(engine):
+    # 'auto' without dt is trbdf2 (the exact route stays opt-in), with dt pwl
+    kw = dict(engine="auto", dt=1e-6) if engine == "auto_dt" else dict(engine=engine)
     with pytest.raises(p.UnsupportedError) as ei:
-        _sim(engine, allow_implicit_segments=True)
+        _sim(allow_implicit_segments=True, **kw)
     assert ei.value.feature == "allow_implicit_segments"
 
 
@@ -1782,7 +1795,8 @@ def test_reinit_records_on_every_engine(engine):
     # result.reinit_records (the impulse at a mode entry) is on every engine since the fixed
     # engine's D4 records (feat/core-a-ideal-switch): two 1.5 uF capacitors at 8 V and 0 V tied
     # by a 0 V source share 6 uC at t = 0. The exact engine records that start, the same on both
-    # names; pwl / trbdf2 record none at t = 0 (measured: their records are at switching events)
+    # names; so does pwl since the release (the restart rule's consistent start: it recorded
+    # none before); trbdf2 records none at t = 0 (its records are at switching events)
     b = p.CircuitBuilder()
     b.add_capacitor("C1", "a", "gnd", 1.5e-6, 8.0)
     b.add_capacitor("C2", "b", "gnd", 1.5e-6, 0.0)
@@ -1792,15 +1806,45 @@ def test_reinit_records_on_every_engine(engine):
         warnings.simplefilter("ignore")
         r = p.simulate(b, 1e-4, engine=engine, dt=1e-6)
     recs = getattr(r, "reinit_records", None)
-    if engine in ("pwl", "trbdf2"):
-        # the fixed engines' result has the field too (the branch-form ideal
-        # switch's records, add-branch-form-ideal-switch D4); they do not
-        # reduce dependent states, so nothing is recorded here
+    if engine == "trbdf2":
+        # the result has the field (the branch-form ideal switch's records,
+        # add-branch-form-ideal-switch D4); nothing is recorded at a start
         assert not recs
+        return
+    if engine == "pwl":
+        # truth: 6 uC moves, (1/4) C V^2 = 24 uJ goes (measured 6.0000000572e-6 C:
+        # the first step's own discharge into R is in it; 2.4000000000000002e-5 J)
+        (rec,) = recs
+        assert (rec.kind, rec.states, rec.t) == ("capacitor_loop", ["C1", "C2"], 0.0)
+        assert abs(rec.lambda_) == pytest.approx(6e-6, rel=1e-7)
+        assert rec.dW == pytest.approx(24e-6, rel=1e-9)
+        np.testing.assert_allclose(np.asarray(r.states)[1][:2], 4.0 * np.exp(-1e-6 / 3e-3),
+                                   rtol=1e-6)
         return
     (rec,) = recs
     assert (rec.kind, rec.sample) == ("capacitor_loop", 0)
     assert rec.lambda_ == pytest.approx(6e-6, rel=1e-12)
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "release finding F-Y-7: the start record of the same capacitor loop differs between the "
+    "engines: pwl writes lambda = -6.0000000572e-6 C, devices [], sample 1; the exact engine "
+    "+6.000000000000001e-6 C, devices ['V0'], sample 0 (kind, states and dW = 2.4e-5 J agree)"))
+def test_the_start_record_is_the_same_on_pwl_and_the_exact_engine():
+    recs = []
+    for engine in ("pwl", "exact"):
+        b = p.CircuitBuilder()
+        b.add_capacitor("C1", "a", "gnd", 1.5e-6, 8.0)
+        b.add_capacitor("C2", "b", "gnd", 1.5e-6, 0.0)
+        b.add_voltage_source("V0", "a", "b", 0.0)
+        b.add_resistor("R", "a", "gnd", 1e3)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            (rec,) = p.simulate(b, 1e-4, engine=engine, dt=1e-6).reinit_records
+        recs.append(rec)
+    a, e = recs
+    assert a.devices == e.devices and a.sample == e.sample
+    assert a.lambda_ == pytest.approx(e.lambda_, rel=1e-7)
 
 
 # ---------------------------------------------------------------------

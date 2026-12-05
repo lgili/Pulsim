@@ -147,7 +147,7 @@ def test_half_bridge_turn_off_cut_keeps_its_located_crossing(monkeypatch):
     assert r.counters["restart_piece1_flips_kept"] == 0   # every iteration: the crossing's round-off
 
 
-def _two_diodes(offset, kw=RULE, form="conductance"):
+def _two_diodes(offset, kw=dict(RULE, enable_substep_state_correction=False), form="conductance"):
     """D1 freewheels a 6.9 mA inductor current that ramps to zero 0.8 dt after the gate
     edge at 5 us (the located cut); D2, an independent loop on a 2.5 MHz sine, conducts
     while V2 > 0. With offset 0.3 V the sine dips below zero at piece 1's end but not at
@@ -173,10 +173,14 @@ def _two_diodes(offset, kw=RULE, form="conductance"):
         return m
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
+        # the rule alone by default, named: the release default adds the split, which
+        # locates D2's own turn-offs as cuts too (7 cuts with it, both device forms; 1
+        # without, as stated)
         return p.simulate(b, t_end=8e-6, dt=1e-6, engine="pwl", switch_fn=fn, **kw)
 
 
-@pytest.mark.parametrize("mode", [{}, {"mode_selection": "auto"}], ids=["settle", "auto"])
+# settle and 'auto' named; the rule alone names the split off (the release default adds it)
+@pytest.mark.parametrize("mode", [{"mode_selection": "legacy"}, {"mode_selection": "auto"}], ids=["settle", "auto"])
 def test_a_second_diode_flipping_inside_the_first_piece_is_not_forced(mode):
     """Piece 1's stage 2 is forced back to stage 1's mode only when every diode it moved
     is one the locator found crossing at the cut. D2's flip inside piece 1 is real: it
@@ -184,10 +188,10 @@ def test_a_second_diode_flipping_inside_the_first_piece_is_not_forced(mode):
     control (offset 2 V: D2 never flips) forces nothing."""
     # under 'auto' the LCP decides the piece's stage 2 (no settle solve to track):
     # the same decision from its input and output masks
-    r = _two_diodes(0.3, {**RULE, **mode})
+    r = _two_diodes(0.3, {**RULE, "enable_substep_state_correction": False, **mode})
     assert r.counters["n_restart_cuts"] == 1
     assert r.counters["restart_piece1_flips_kept"] == 1
-    c = _two_diodes(2.0, {**RULE, **mode}).counters
+    c = _two_diodes(2.0, {**RULE, "enable_substep_state_correction": False, **mode}).counters
     assert c["n_restart_cuts"] == 1 and c["restart_piece1_flips_kept"] == 0
     # the split: the cut flips the located bits only (the locator's record); D2's
     # flip kept in piece 1 survives the cut, so the right limit at the cut is the

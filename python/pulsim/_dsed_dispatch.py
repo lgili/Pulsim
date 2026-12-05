@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import bisect as _bisect
 import re
+import sys
 
 import numpy as _np
 from collections.abc import Mapping
@@ -55,6 +56,14 @@ from ._refusal import _UnsupportedNotImplemented, unsupported
 from ._plan import emit as _emit
 from .errors import OptionsError
 from .errors import options_error as _options_error
+from . import _exact_route as _exact_route_mod
+from . import _pulsim as _kern_mod  # type: ignore[attr-defined]
+
+# The pulsim package, read by attribute at call time (as `from . import X`
+# in a function reads it, monkeypatches included) without the relative
+# import's per-call cost (importlib's _handle_fromlist / ModuleSpec.parent,
+# ~30 bytecodes each: simulate() pays them on every exact run).
+_pkg = sys.modules[__package__]
 
 
 # =============================================================================
@@ -402,7 +411,7 @@ def _exact_result(
       0.0234 A against 0.0535 A. Empty when no event fired, ``None``
       when ``switch_states`` is ``None``.
     """
-    from ._pulsim import GridKind, SimulationResult  # type: ignore[import-not-found]
+    GridKind = _kern_mod.GridKind; SimulationResult = _kern_mod.SimulationResult
     t_arr = _np.asarray(times, dtype=float).reshape(-1)
     arr = _np.asarray(states, dtype=float)
     if arr.ndim == 1:
@@ -454,7 +463,8 @@ def _exact_result(
               and (rl_idx.size == 0
                    or (rl_idx.min() >= 0
                        and rl_idx.max() < len(t_arr)
-                       and _np.all(_np.diff(rl_idx) > 0))))
+                       # strictly increasing (np.all(np.diff(..) > 0), as ufuncs)
+                       and _np.logical_and.reduce(rl_idx[1:] > rl_idx[:-1]))))
         if ok:
             for a in (rl_idx, rl_states, rl_sw):
                 a.setflags(write=False)
@@ -476,13 +486,15 @@ class _EventProjections(Mapping):
     ``tau``). Built on first read: a run that never reads it pays nothing."""
 
     def __init__(self, native_res, t_start: float, ncol: int):
-        self._raw = (native_res.get("projection_records"), native_res.get("projection_max_row"),
-                     int(native_res.get("n_projections", 0)), t_start, ncol)
+        # the raw keys are read on first use: construction is on every simulate() (overhead ratchet)
+        self._raw = (native_res, t_start, ncol)
         self._d: Optional[dict] = None
 
     def _built(self) -> dict:
         if self._d is None:
-            recs, pm, n, t0, ncol = self._raw
+            nr, t0, ncol = self._raw
+            recs, pm = nr.get("projection_records"), nr.get("projection_max_row")
+            n, t0 = int(nr.get("n_projections", 0)), float(t0)
             recs = _np.asarray(recs if recs is not None else _np.zeros((0, 4)), dtype=float).reshape(-1, 4)
             pm = _np.asarray(pm if pm is not None else [], dtype=float)
             off = pm.size - ncol   # the stored columns are the tail of the recovered vector
@@ -516,7 +528,7 @@ def _gate_stats(native_res) -> dict:
     for a switch_fn sampled without ``next_edge_after`` the pulses seen narrower
     than the spacing their bit was sampled at."""
     ety = native_res.get("event_types")
-    d = {"n_gate_events": 0 if ety is None else int(_np.count_nonzero(_np.asarray(ety) == 0))}
+    d = {"n_gate_events": 0 if ety is None else int((_np.asarray(ety) == 0).sum())}
     if "n_gate_undersampled" in native_res:
         d["n_gate_undersampled"] = int(native_res["n_gate_undersampled"])
         d["gate_pulse_min"] = float(native_res["gate_pulse_min"])
@@ -582,16 +594,10 @@ def _result_from_native(native_res, t_start: float):
         cpu_time_seconds=native_res.get("cpu_time_seconds", 0.0),
         gate_stats=_gate_stats(native_res),
     )
-    res.exact = native_res.get("exact")
-    if res.exact is not None:
-        # add-exact-propagator-strategy D11: the route record (report only)
-        from ._exact_route import segments_from_exact
-        res.exact["segments"] = segments_from_exact(
-            res.exact, native_res.get("switch_states"))
-        # 13.3, report only: would 'auto' route this run exact? (every
-        # segment exact; the default route does not read it)
-        res.exact["auto_would_route"] = bool(res.exact["segments"]) and all(
-            seg["exact"] for seg in res.exact["segments"])
+    ex = native_res.get("exact")
+    # add-exact-propagator-strategy D11: the route record (report only), built on first read
+    res.exact = None if ex is None else _exact_route_mod.exact_record(
+        ex, native_res.get("switch_states"))
     et = native_res.get("event_times")
     res.event_times = (None if et is None
                        else np.asarray(et) + float(t_start))
@@ -600,32 +606,17 @@ def _result_from_native(native_res, t_start: float):
     for key in ("mode_shadow", "mode_selection", "mode_guard", "gauge_nodes"):
         if key in native_res:
             res.diagnostics[key] = native_res[key]
+    ncol = res.states.shape[1] if getattr(res, "has_full_states", False) else 0
     if "projection_records" in native_res:
-        ncol = res.states.shape[1] if getattr(res, "has_full_states", False) else 0
-        proj = _EventProjections(native_res, float(t_start), ncol)
-        res.diagnostics["event_projections"] = proj
-    else:
-        proj = {}
+        res.diagnostics["event_projections"] = _EventProjections(native_res, t_start, ncol)
     if "n_output_capped" in native_res:   # the output-grid rule (output_rtol)
-        og = {k: int(native_res[k]) for k in ("n_output_capped", "n_output_unbounded")}
-        # the rule's samples: read from a step's start, not steps (n_exact_steps)
-        og["n_output_samples"] = int(native_res.get("n_output_samples", 0))
-        # rows certified "constant up to rounding" at their rounding floor (never silent):
-        # the chords that needed it, the largest floor, and per stored column its largest
-        # floor (the recovered vector is the tail of the bounded rows; 0: never floored)
-        og["n_output_floored"] = int(native_res.get("n_output_floored", 0))
-        # of them, the calls certified only by the basis-inconsistency floor: a fast mode's
-        # content that did not decay as its own closed form says (F-X-8; counted, reported)
-        og["n_output_inconsistent"] = int(native_res.get("n_output_inconsistent", 0))
-        fr = np.asarray(native_res.get("output_floor_row", []), dtype=float)
-        og["output_floor_max"] = float(fr.max()) if fr.size else 0.0
-        ncol = res.states.shape[1] if getattr(res, "has_full_states", False) else 0
-        og["output_floor_by_column"] = (fr[-ncol:] if fr.size >= ncol > 0
-                                        else np.zeros(ncol))
-        og.update(proj)   # built here: the rule's own report
-        tb = native_res["output_budget_t"]
-        og["output_budget_t"] = None if tb != tb else tb + t_start   # NaN: not spent
-        res.diagnostics["output_grid"] = og
+        # The rule's counters, floors (rows certified "constant up to rounding"
+        # at their rounding floor) and every projection of the parasitic
+        # cluster at an event (the keys of _EventProjections), never silent:
+        # built in C++ (_output_grid_dict documents the keys; one call instead
+        # of ~160 bytecodes per simulate(), test_simulate_overhead).
+        og = res.diagnostics["output_grid"] = _kern_mod._output_grid_dict(
+            native_res, ncol, float(t_start))
         if og["output_budget_t"] is not None:
             _emit("output_budget",
                 f"simulate(engine='exact', output_rtol=...): the run's output sample budget "
@@ -907,7 +898,7 @@ OUTPUT_BUDGET = 2_000_000
 
 def _shadow_h_e(builder: Any, switch_fn: Any, t_window: float) -> float:
     import math
-    from . import _pulsim as _kern
+    _kern = _kern_mod
     periods = [float(t_window),
                float(_kern._min_source_period(builder.graph, builder.pool))]
     nxt = getattr(switch_fn, "next_edge_after", None)
@@ -974,6 +965,7 @@ def run_dsed_from_builder(
     tick_next_k: Optional[Any] = None,
     undriven: Optional[str] = None,
     mode_auto: Optional[dict] = None,
+    output_rtol_explicit: bool = True,
     dt_out: Optional[float] = None,
 ):
     """Run a PED simulation from a :class:`pulsim.CircuitBuilder`.
@@ -1041,8 +1033,7 @@ def run_dsed_from_builder(
     """
     import numpy as np
     if mode_selection == "auto":   # not through simulate(): the plan's rule, here
-        from . import _resolve_mode_auto
-        mode_selection, mode_auto = _resolve_mode_auto(builder, "dsed", None)
+        mode_selection, mode_auto = _pkg._resolve_mode_auto(builder, "dsed", None)
 
     # ------------------------------------------------------------------
     # v2.0 Phase 3 — structural refusal, BEFORE any work happens.
@@ -1075,7 +1066,7 @@ def run_dsed_from_builder(
                 "simulate(engine='exact', integrator='fixed'): the fixed-step form "
                 "steps the grid k*dt; pass dt.")
         integrator = "rk45"
-    from . import _pulsim as _kern
+    _kern = _kern_mod
     _n_sw, _n_diodes, _controlled = _kern._switch_census(
         builder.graph, builder.pool)
     if _n_diodes > 0:
@@ -1116,6 +1107,8 @@ def run_dsed_from_builder(
     # update-number-changing-release: the output-grid rule cuts the
     # event-driven integrator's exact steps; 'auto' becomes 'rk45' as for
     # diodes (the exact segments are the same propagator), 'bdf2' refuses.
+    if output_rtol and integrator == "bdf2" and not output_rtol_explicit:
+        output_rtol = None   # the release default: the old samples where it cannot act
     if output_rtol:
         if integrator == "bdf2":
             raise unsupported(
@@ -1209,10 +1202,10 @@ def run_dsed_from_builder(
 
     # ---- Stage 1: build the cache + adapter ---------------------------
     try:
-        from . import PwlStateSpaceCache as _PwlCache  # type: ignore[attr-defined]
-        from . import SwitchStateMask  # noqa: F401  # type: ignore[attr-defined]  (an install check)
+        _PwlCache = _pkg.PwlStateSpaceCache
+        SwitchStateMask = _pkg.SwitchStateMask  # (an install check)
         from .dsed._builder_bridge import CircuitBuilderAdapter
-    except ImportError as e:
+    except (ImportError, AttributeError) as e:
         raise RuntimeError(
             f"pulsim.simulate(engine='dsed'): required Pulsim bindings "
             f"not available ({e}). Either the install is broken or "
@@ -1233,13 +1226,9 @@ def run_dsed_from_builder(
     # warning — review finding PY-3).
     sf = opts.switch_fn
     if sf is None:
-        from . import _undriven
+        _undriven = _pkg._undriven
         sf = (_undriven("dsed", builder, stacklevel=5) if undriven is None
               else _undriven("dsed", builder, 5, undriven))
-
-    adapter = CircuitBuilderAdapter(
-        builder=builder, cache=cache, switch_fn=sf,
-        b_extra_fn=b_extra_fn)
 
     # A switch_fn that cannot name its next edge is sampled in windows
     # of at most dt_max/10 (the "poll") by TR-BDF2's SampledGate
@@ -1369,12 +1358,7 @@ def run_dsed_from_builder(
         )
 
     # ---- Stage 4: Bridge.11 (full-native adapter + scheduler).
-    _native = None
-    try:
-        from . import _pulsim as _native_mod   # type: ignore[attr-defined]
-        _native = _native_mod
-    except ImportError:
-        _native = None
+    _native = _kern_mod   # (imported with this module: no ImportError here)
 
     NativeAdapterCls = (getattr(_native, "_NativeCircuitBuilderAdapter", None)
                         if _native is not None else None)
@@ -1459,7 +1443,7 @@ def run_dsed_from_builder(
             shadow_kw["mode_shadow_h_e"] = h_e
     if opts.integrator == "rk45":
         # add-probes-and-recorders R5: the recorders in the loop
-        from . import _recorders as _rec
+        _rec = _pkg._recorders
         feed_slot = _rec.ExactFeedSlot(builder)
         _rec.attach_loop_feed(feed_slot, "dsed")
         native_res = run_ped_b11(

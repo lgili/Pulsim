@@ -63,6 +63,12 @@ import pulsim  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "IDEAL_SWITCH_FLIP_EVIDENCE.md"
+# The five configurations this evidence was taken with (reference_status's
+# before the number-changing release renamed them); since the release
+# 'default' is the library's current default.
+CONFIGS = {"pwl": ("pwl", {}), "pwl+restart": ("pwl", {"discontinuity_restart": True}),
+           "pwl+split": ("pwl", {"discontinuity_restart": True, "enable_substep_state_correction": True}),
+           "trbdf2": ("trbdf2", {}), "dsed": ("dsed", {})}
 VARIANTS = ("default", "branch", "lcp", "branch+lcp", "auto", "ideal", "ideal+lcp")
 # the structural refusals of an ideal circuit, by name (UnsupportedError.feature)
 STRUCTURAL = ("ideal_voltage_loop", "floating_node", "dependent_states", "impulse")
@@ -72,22 +78,27 @@ RANK = {"agree": 0, "unverified": 0, "disagree": 1, "refused": 2, "error": 3,
 
 @contextlib.contextmanager
 def branch_form():
-    """add_switch / add_diode build the branch form with the same values."""
+    """add_switch / add_diode build the branch form with the same values.
+
+    Every conductance-form call is converted, whatever else it passes (V_th, V_f,
+    form='conductance'); a call that already names another form is left as it is,
+    and an argument the builder does not take raises TypeError. (Before 2026-11-29
+    any extra argument passed the call through unchanged: conductance form.)"""
     cb = pulsim.CircuitBuilder
     sw, di = cb.add_switch, cb.add_diode
 
-    def add_switch(self, name, a, b, g_on=1e3, g_off=1e-9, *args, **kw):
-        if args or kw:
-            return sw(self, name, a, b, g_on, g_off, *args, **kw)
-        return self.add_ideal_switch(name, a, b, 1.0 / g_on, g_off)
-
-    def add_diode(self, name, a, c, g_on=None, g_off=None, *args, **kw):
-        if kw.get("form", "conductance") != "conductance" or args:
-            return di(self, name, a, c, g_on, g_off, *args, **kw)
-        kw.pop("form", None)
+    def add_switch(self, name, a, b, g_on=None, g_off=None, *, form="conductance", R_on=None):
+        if form != "conductance":
+            return sw(self, name, a, b, g_on, g_off, form=form, R_on=R_on)
         g_on = 1e3 if g_on is None else g_on
-        return di(self, name, a, c, None, 1e-9 if g_off is None else g_off,
-                  form="branch", R_on=1.0 / g_on, **kw)
+        return self.add_ideal_switch(name, a, b, 1.0 / g_on, 1e-9 if g_off is None else g_off)
+
+    def add_diode(self, name, a, c, g_on=None, g_off=None, V_th=0.0, V_f=0.0, *, form="conductance", R_on=None):
+        if form != "conductance":
+            return di(self, name, a, c, g_on, g_off, V_th, V_f, form=form, R_on=R_on)
+        g_on = 1e3 if g_on is None else g_on
+        return di(self, name, a, c, None, 1e-9 if g_off is None else g_off, V_th, V_f,
+                  form="branch", R_on=1.0 / g_on)
 
     cb.add_switch, cb.add_diode = add_switch, add_diode
     try:
@@ -103,17 +114,16 @@ def ideal_form():
     cb = pulsim.CircuitBuilder
     sw, di = cb.add_switch, cb.add_diode
 
-    def add_switch(self, name, a, b, g_on=1e3, g_off=1e-9, *args, **kw):
-        if args or kw:
-            return sw(self, name, a, b, g_on, g_off, *args, **kw)
-        return self.add_ideal_switch(name, a, b, 0.0, g_off)
+    def add_switch(self, name, a, b, g_on=None, g_off=None, *, form="conductance", R_on=None):
+        if form != "conductance":  # same pass-through rule as branch_form()
+            return sw(self, name, a, b, g_on, g_off, form=form, R_on=R_on)
+        return self.add_ideal_switch(name, a, b, 0.0, 1e-9 if g_off is None else g_off)
 
-    def add_diode(self, name, a, c, g_on=None, g_off=None, V_th=0.0, V_f=0.0, *args, **kw):
-        if kw.get("form", "conductance") != "conductance" or args:
-            return di(self, name, a, c, g_on, g_off, V_th, V_f, *args, **kw)
-        kw.pop("form", None)
+    def add_diode(self, name, a, c, g_on=None, g_off=None, V_th=0.0, V_f=0.0, *, form="conductance", R_on=None):
+        if form != "conductance":
+            return di(self, name, a, c, g_on, g_off, V_th, V_f, form=form, R_on=R_on)
         return di(self, name, a, c, None, 1e-9 if g_off is None else g_off,
-                  V_th, 0.0, form="branch", R_on=0.0, **kw)
+                  V_th, 0.0, form="branch", R_on=0.0)
 
     cb.add_switch, cb.add_diode = add_switch, add_diode
     try:
@@ -301,7 +311,7 @@ def run_circuit(rel, entry, want=VARIANTS, have=None):
                      "why": f"ideal twin has no reference: {type(ex).__name__}: {ex}"[:200]}
     diode = _has_pwl_diode(case)
     out = []
-    for cfg, (eng, kw) in rs.CONFIGS.items():
+    for cfg, (eng, kw) in CONFIGS.items():
         for var in variants:
             if (cfg, var) in have:
                 out.append(have[(cfg, var)])
@@ -360,8 +370,8 @@ def run(patterns, want=VARIANTS, cache=None):
             old = json.loads(f.read_text(encoding="utf-8"))
             if old.get("tree") == list(tree):
                 have = {(r["config"], r["variant"]): r for r in old["cells"]}
-        if have and all((c, v) in have for c in rs.CONFIGS for v in want):
-            recs, meta = [have[(c, v)] for c in rs.CONFIGS for v in VARIANTS if v in want], old["refs"]
+        if have and all((c, v) in have for c in CONFIGS for v in want):
+            recs, meta = [have[(c, v)] for c in CONFIGS for v in VARIANTS if v in want], old["refs"]
         else:
             recs, meta = run_circuit(rel, entry, want, have)
             if have and not any(v.startswith("ideal") for v in want):
@@ -400,7 +410,7 @@ def _cmp(a, b):
 def render(recs, refs=None, tree=("unknown", "")):
     by = {(r["circuit"], r["config"], r["variant"]): r for r in recs}
     circuits = sorted({r["circuit"] for r in recs})
-    cfgs = [c for c in rs.CONFIGS if any(r["config"] == c for r in recs)]
+    cfgs = [c for c in CONFIGS if any(r["config"] == c for r in recs)]
     L = ["# Ideal switch / complementarity: default-flip evidence", "",
          "Generated by `benchmarks/tools/ideal_switch_flip_evidence.py` (do not edit), every",
          f"variant in one run on one tree: `{tree[0]}`{f' (with uncommitted changes {tree[1]})' if tree[1] else ''}.",

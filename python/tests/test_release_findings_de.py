@@ -182,15 +182,15 @@ def test_an_edge_at_t_end_is_booked_once_by_the_run_that_starts_at_it(first, sec
 
 
 @pytest.mark.xfail(strict=True, reason=(
-    "release finding F-4-5 (fixed engine, restart rule OFF: today's default, an "
-    "opt-out after the release): at dt = 1e-7 the 0.6 ps channel / C_oss "
+    "release finding F-4-5 (fixed engine, restart rule OFF: the 2.x default, an "
+    "opt-out since the release): at dt = 1e-7 the 0.6 ps channel / C_oss "
     "discharge collapses inside one step; the energy C_oss held (E_oss, 29 % of "
     "the channel's conduction energy here) is dissipated by the step's numerical "
     "damping and booked nowhere (2.92e-5 J against 4.17e-5 J). Without the rule "
-    "there is no impulse probe to see it; with the rule it is the switch's "
-    "E_impulse (test below)"))
+    "there is no impulse probe to see it; with the rule (the default) it is the "
+    "switch's E_impulse (test below; +0.65 % of the truth at the defaults)"))
 def test_coss_turn_on_energy_on_the_fixed_engine():
-    r = _run_coss(engine="pwl", dt=1e-7)
+    r = _run_coss(engine="pwl", dt=1e-7, discontinuity_restart=False)
     d = r._device_losses[0]
     assert d.E_cond_electrical + d.E_impulse == pytest.approx(_conduction_truth(r), rel=5e-2)
 
@@ -404,24 +404,28 @@ def test_the_c_block_fires_on_every_tick_before_t_end_under_state_ticks(tmp_path
 def test_the_default_probe_finds_the_orbit_to_1e_8_on_the_restart_engine():
     """F-6-1: the columns carry the period map's round-off over the probe
     (1.9e-8 at the default probe on the restart engine). One chord step on
-    the verify run's residual takes the answer to the map's floor."""
+    the verify run's residual takes the answer to the map's floor. The
+    restart engine of F-6-1 is the rule alone (named since the split follows
+    it by default: the grid gate flips mid-step, test_steady_state)."""
     import test_steady_state as S
     b = S._buck()
     r = p.steady_state(b, period=S.T, dt=S.DT, switch_fn=S._grid_gate(b),
-                       discontinuity_restart=True)
+                       discontinuity_restart=True, enable_substep_state_correction=False)
     assert r.residual < 1e-10
     assert r.drift < 1e-10
     # the same orbit at a probe 1000x larger (the columns' error 1000x smaller)
     big = p.steady_state(S._buck(), period=S.T, dt=S.DT,
                          switch_fn=S._grid_gate(b), probe_scale=0.1,
-                         discontinuity_restart=True)
+                         discontinuity_restart=True, enable_substep_state_correction=False)
     np.testing.assert_allclose(r.history, big.history, rtol=0, atol=1e-10)
 
 
 def test_the_default_probe_on_the_legacy_engine_reaches_the_floor():
     import test_steady_state as S
     b = S._buck()
-    r = p.steady_state(b, period=S.T, dt=S.DT, switch_fn=S._grid_gate(b))
+    # release: "the legacy engine" is the restart-less step, named explicitly
+    r = p.steady_state(b, period=S.T, dt=S.DT, switch_fn=S._grid_gate(b),
+                       discontinuity_restart=False)
     assert r.residual < 1e-12 and r.drift < 1e-12   # was 7.6e-10 / 7.2e-10
     assert r.n_period_runs == 4 + 2 + 2 + 8        # + the chord's one run
 

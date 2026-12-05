@@ -61,8 +61,17 @@ def test_run_length_does_not_change_the_common_span():
         assert d.max() < 1e-3
 
 
-def test_three_microsecond_run_survives_the_first_turn_off():
-    _run(3e-6, 1e-8)
+# Root cause 2 (F-Z-6 part 2): the 1.5 us turn-off edge probe stalled and the step fell to h_min
+# under the pre-release profile (benchmarks/tools/next_defaults.legacy(), = the integration line's
+# defaults). Fixed on the integration line (2045996c: Newton's round-off acceptance at high node
+# voltages); both profiles run it to 3 us.
+@pytest.mark.parametrize("profile", ["release", "legacy"])
+def test_three_microsecond_run_survives_the_first_turn_off(profile):
+    import contextlib  # noqa: PLC0415
+
+    import next_defaults  # noqa: PLC0415
+    with next_defaults.legacy() if profile == "legacy" else contextlib.nullcontext():
+        _run(3e-6, 1e-8)
 
 
 def _rl():

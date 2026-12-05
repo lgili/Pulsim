@@ -34,10 +34,13 @@ def segments_from_exact(exact: dict, switch_states: Any) -> list[dict]:
     runs: dict[tuple, int] = {}
     if S is not None and S.ndim == 2 and len(S):
         # a row holds the mask of the interval ending at it; a segment is a maximal run of rows
-        starts = np.flatnonzero(np.r_[True, np.any(S[1:] != S[:-1], axis=1)])
-        # one count per distinct mask (a per-row tuple cost ~0.2 us a sample: 4000 events)
-        rows_u, counts = np.unique(S[starts], axis=0, return_counts=True)
-        runs = {tuple(bool(v) for v in u): int(c) for u, c in zip(rows_u, counts)}
+        # (row 0, then each row whose mask differs from the previous one; ufuncs and
+        # tolist(), not np.r_ / np.any / per-row generators: simulate() builds this
+        # record on every exact run)
+        starts = (np.logical_or.reduce(S[1:] != S[:-1], axis=1).nonzero()[0] + 1).tolist()
+        starts.insert(0, 0)
+        for key in map(tuple, S[starts].tolist()):
+            runs[key] = runs.get(key, 0) + 1
     for m in exact.get("masks", []):
         tier, detail = int(m["tier"]), str(m.get("reason", ""))
         ok = tier in (1, 2)
@@ -49,9 +52,78 @@ def segments_from_exact(exact: dict, switch_states: Any) -> list[dict]:
             "kind": "",
             "detail": "" if ok else detail,
             "tier": tier,
-            "n_segments": runs.get(tuple(bool(v) for v in m["mask"]), 0),
+            "n_segments": runs.get(tuple(map(bool, m["mask"])), 0),
         })
     return rows
+
+
+class ExactRecord(dict):
+    """``result.exact``: the native record, whose route rows (``'segments'``,
+    ``'auto_would_route'``) are built on first read; simulate() made them on
+    every exact run (~250 bytecodes, test_simulate_overhead) and few read them."""
+
+    def _fill(self):
+        if self.__dict__.pop("_pending", False):
+            segs = segments_from_exact(self, self.__dict__.pop("_switch_states"))
+            dict.__setitem__(self, "segments", segs)
+            # 13.3, report only: would 'auto' route this run exact? (every segment exact)
+            dict.__setitem__(self, "auto_would_route",
+                             bool(segs) and all([seg["exact"] for seg in segs]))
+        return self
+
+    def __missing__(self, key):
+        if "_pending" not in self.__dict__:
+            raise KeyError(key)
+        return dict.__getitem__(self._fill(), key)
+
+    def get(self, key, default=None):
+        return dict.get(self._fill(), key, default)
+
+    def __contains__(self, key):
+        return dict.__contains__(self._fill(), key)
+
+    def __iter__(self):
+        return dict.__iter__(self._fill())
+
+    def __len__(self):
+        return dict.__len__(self._fill())
+
+    def keys(self):
+        return dict.keys(self._fill())
+
+    def items(self):
+        return dict.items(self._fill())
+
+    def values(self):
+        return dict.values(self._fill())
+
+    def __repr__(self):
+        return dict.__repr__(self._fill())
+
+    def __eq__(self, other):
+        return dict.__eq__(self._fill(), other)
+
+    def __ne__(self, other):
+        return dict.__ne__(self._fill(), other)
+
+    def pop(self, *a):
+        return dict.pop(self._fill(), *a)
+
+    def setdefault(self, *a):
+        return dict.setdefault(self._fill(), *a)
+
+    __hash__ = None   # (dict.get(rec, k) bypasses _fill: read through rec.get)
+
+    def copy(self):
+        return dict(self._fill())
+
+
+def exact_record(exact: dict, switch_states: Any) -> ExactRecord:
+    """Wrap a native ``exact`` dict; its route rows come from ``switch_states`` lazily."""
+    rec = ExactRecord(exact)
+    rec._switch_states = switch_states
+    rec._pending = True
+    return rec
 
 
 def exact_route(builder, t_end: float, switch_fn=None, **simulate_kwargs) -> dict:

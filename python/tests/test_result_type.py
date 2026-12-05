@@ -50,18 +50,32 @@ def test_an_empty_result_is_constructible_and_filled_by_adapters():
         r._set_run_info("pwl", p.GridKind.Uniform, {"n_bogus": 1})
 
 
-@pytest.mark.parametrize("eng", ENGINES)
+# release: "pwl" runs the restart rule (the default); "pwl_norule" keeps the
+# restart-less flip steps this test also covers
+@pytest.mark.parametrize("eng", ENGINES + ["pwl_norule"])
 def test_measures_equal_time_average_on_the_same_samples(eng):
-    res = p.simulate(_rectifier(), t_end=40e-3, **RUNS[eng])
+    kw = dict(RUNS["pwl"], discontinuity_restart=False) if eng == "pwl_norule" else RUNS[eng]
+    res = p.simulate(_rectifier(), t_end=40e-3, **kw)
     a, b = 7.3e-3, 33.1e-3
     got = res.avg("v(dp,dn)", a, b)
-    from pulsim._result_views import with_right_limits
-    w = with_right_limits(res)
+    from pulsim._result_views import quadrature_limits_view, with_right_limits
+    # the measures integrate a restart step from its quadrature start where the
+    # rule stores one (pwl's default; over the right limits alone 9.1e-12 apart)
+    w = with_right_limits(quadrature_limits_view(res, len(res.times)) or res)
     t = np.asarray(w.times)
     v = np.asarray(w.v("dp")) - np.asarray(w.v("dn"))
     assert got == pytest.approx(p.time_average(t, v, a, b), rel=1e-12)
+    tr, vr = t, v
+    if eng.startswith("pwl") and getattr(res, "quadrature_starts", None) is None:
+        # a step that flips a diode (no restart rule) is its midpoint jump
+        # (release: the rule is pwl's default and stores quadrature starts)
+        sw = np.asarray(res.switch_states)
+        k = np.flatnonzero(np.any(sw[:-1] != sw[1:], axis=1)) + 1
+        assert k.size > 0
+        tr = np.insert(t, np.repeat(k, 2), np.repeat(0.5 * (t[k - 1] + t[k]), 2))
+        vr = np.insert(v, np.repeat(k, 2), np.column_stack([v[k - 1], v[k]]).ravel())
     assert res.rms("v(dp,dn)", a, b) == pytest.approx(
-        p.time_rms(t, v, a, b), rel=1e-12)
+        p.time_rms(tr, vr, a, b), rel=1e-12)
     assert res.integral("v(dp,dn)", a, b) == pytest.approx(got * (b - a),
                                                            rel=1e-12)
     lo, hi = res.minmax("v(dp,dn)", a, b)
@@ -70,8 +84,12 @@ def test_measures_equal_time_average_on_the_same_samples(eng):
     assert res.avg("v(dp,dn)") == pytest.approx(
         p.time_average(t, v), rel=1e-12)
     traw = np.asarray(res.times)
-    k = traw.size // 2
-    if eng != "exact":   # (the exact engine's sample k may be an event row)
+    # release: a sample that is not an event row (an event row reads its right
+    # limit: the middle sample of the pwl run is the commutation at 20 ms)
+    idx = getattr(res, "right_limit_index", None)   # (None on trbdf2)
+    ev = set(np.asarray(() if idx is None else idx, dtype=int).tolist())
+    k = next(j for j in range(traw.size // 2, traw.size - 1) if not {j, j + 1} & ev)
+    if eng != "exact":   # (the exact engine stores its event rows as samples)
         assert res.at("v(dp)", traw[k]) == pytest.approx(
             float(np.asarray(res.v("dp"))[k]), rel=1e-15, abs=1e-300)
     tm = 0.5 * (traw[k] + traw[k + 1])
@@ -80,8 +98,10 @@ def test_measures_equal_time_average_on_the_same_samples(eng):
     assert abs(vals[1] - res.at("v(dp)", tm)) == 0.0
 
 
-def test_at_an_exact_engine_event_is_the_right_limit():
-    res = p.simulate(_rectifier(), t_end=40e-3, engine="exact")
+# release: the fixed engine stores right limits too (the restart rule's events)
+@pytest.mark.parametrize("kw", [dict(engine="exact"), RUNS["pwl"]], ids=["exact", "pwl"])
+def test_at_an_event_is_the_right_limit(kw):
+    res = p.simulate(_rectifier(), t_end=40e-3, **kw)
     idx = np.asarray(res.right_limit_index)
     assert idx.size
     k = int(idx[len(idx) // 2])
@@ -143,13 +163,25 @@ def test_engine_warnings_with_recorders_point_at_the_callers_line():
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         # (integrator= on trbdf2 used to warn; the option table now refuses
-        # it by name, so an undriven switch is the warning here)
+        # it by name. An undriven switch warned next, until the release made
+        # undriven='refuse' the default and an explicit policy silent; the
+        # warning here is the split's: nine opaque gate edges in one step, more
+        # than the eight its locator takes; a single off-grid edge is bisected
+        # since F-SB-2 and warns no more)
         b = p.CircuitBuilder()
         b.add_voltage_source("V", "in", "gnd", 1.0)
-        b.add_switch("S", "in", "out", 1e3, 1e-9)
+        for k in range(9):
+            b.add_switch(f"S{k}", "in", "out", 1e3, 1e-9)
         b.add_resistor("R", "out", "gnd", 1.0)
-        p.simulate(b, t_end=1e-5, dt=1e-6, engine="pwl",
+        n = b.graph.num_switches
+
+        def gate(t):
+            m = p.SwitchStateMask(n)
+            for k in range(n):
+                m.set(k, t >= 3.05e-6 + 0.1e-6 * k)
+            return m
+        p.simulate(b, t_end=1e-5, dt=1e-6, engine="pwl", switch_fn=gate,
                    recorders=[p.Recorder("x", ["v(out)"])])
-    mine = [x for x in w if "no switch_fn was given" in str(x.message)]
+    mine = [x for x in w if "could not be located" in str(x.message)]
     assert mine and all(x.filename == __file__ for x in mine), \
         [(x.filename, x.lineno) for x in mine]

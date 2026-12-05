@@ -47,7 +47,12 @@ def _run(fac, recs, **kw):
     return b, _quiet(p.simulate, b, t_end, recorders=recs, **RULE, **extra, **kw)
 
 
-@pytest.mark.parametrize("circ", ["buck", "rectifier"])
+@pytest.mark.parametrize("circ", [
+    # was parked under F-4-4: the buck's window charge missed C dv by 1.07e-6 of scale under
+    # control_tick='state'; within the 1e-11 below since merge 0261b7dc (F-4-4 stays open
+    # for its mid-step / right-limit cells: test_release_findings_b, test_recorder_device_readings)
+    "buck",
+    "rectifier"])
 def test_window_charge_is_c_dv_at_step_ends(circ):
     """Windows whose ends are stored samples: ∫i_C = C·(v_C(b) − v_C(a))
     to round-off, with the samples' own (left-limit) capacitor voltages."""
@@ -70,7 +75,12 @@ def test_window_charge_is_c_dv_at_step_ends(circ):
     for k, (a, z) in enumerate(ks):
         dq = c * (v[z] - v[a])
         scale = c * np.max(np.abs(v))
-        assert abs(q[k] - dq) <= 1e-11 * scale, (k, q[k], dq, (q[k] - dq) / dq)
+        # round-off of a (z - a)-term sum: |fl(sum) - sum| <= (z - a) u sum|C dv| (u = eps/2). The
+        # rectifier's whole run (40000 steps) bounds it at 1.85e-13 > 1e-11 scale; measured 1.18e-13
+        # since the integration merge 2045996c (the restart / split steps' pieces add the terms)
+        u = np.finfo(float).eps / 2
+        tol = max(1e-11 * scale, (z - a) * u * np.sum(np.abs(c * np.diff(v[a:z + 1]))))
+        assert abs(q[k] - dq) <= tol, (k, q[k], dq, (q[k] - dq) / dq)
 
 
 def _mid_step_residue(fac, dt):

@@ -31,6 +31,7 @@ For full control, fall back to the explicit pipeline:
 
 from __future__ import annotations
 
+import contextvars
 from dataclasses import dataclass
 from typing import Callable, Optional, Sequence
 
@@ -939,6 +940,36 @@ def _warn_unlocated_edges(res):
             "may overshoot the mode change. Reduce dt. See "
             "res.counters['stage2_retry_failures'].",
             UserWarning, stacklevel=4)
+    n = c.get("newton_tie_accepts", 0)
+    if n:
+        _warn_newton_tie(res, n, c.get("newton_tie_residual_max", 0.0))
+
+
+def _warn_newton_tie(res, n, worst) -> None:
+    """The fixed engine's last retry (nonlinear_solve.hpp, NewtonTieRetry):
+    ``n`` solves that would have aborted the run were accepted with an
+    isolated island's preflight tie stiffened to 1 kOhm, leaving at most
+    ``worst`` amperes on the original equations. Said once per run, and
+    kept in ``res.diagnostics['newton_tie']``."""
+    try:
+        res.diagnostics = {**(getattr(res, "diagnostics", None) or {}),
+                           "newton_tie": {"accepts": int(n),
+                                          "residual_max": float(worst)}}
+    except AttributeError:  # pragma: no cover - a result without attributes
+        pass
+    _planning.emit("newton_tie",
+        f"simulate(): {n} Newton solve(s) that would have aborted the run "
+        f"were accepted with the floating subnet tied: the preflight's tie "
+        f"to ground of an isolated subnet (a transformer secondary, say) was "
+        f"stiffened to 1 kOhm for those solves. As that subnet's only path "
+        f"to ground the tie carries no current in exact arithmetic; in the "
+        f"computed solution it left at most {worst:.3g} A on the original "
+        f"equations, accepted under the scale-relative residual test the "
+        f"solver already uses; the tie, not the circuit, set that subnet's "
+        f"potential there. To remove the approximation, connect the floating "
+        f"subnet (a rectifier output's negative rail, say) to ground through "
+        f"an explicit resistor. See res.counters['newton_tie_accepts'].",
+        RuntimeWarning, stacklevel=5)
 
 
 def _resolution_flagged(res) -> bool:
@@ -1922,10 +1953,10 @@ class SolverOptions:
     max_event_iterations: Optional[int] = None
     # Fixed engine: split a step at a gate edge (schedules with
     # next_edge_after), source jump or diode crossing inside it; needs
-    # discontinuity_restart (None = off).
+    # discontinuity_restart (None = follows the restart rule).
     enable_substep_state_correction: Optional[bool] = None
     # Fixed engine: three SDIRK(2,2) steps after every discontinuity,
-    # gate sampled at the step start (None = off).
+    # gate sampled at the step start (None = on; off under mmc_arms).
     discontinuity_restart: Optional[bool] = None
     # Fixed engine: the event split's snap, a fraction of dt in
     # [1e-12, 0.25]; needs the split on (None = 1e-6; 2.1.0: 0.01).
@@ -2029,6 +2060,68 @@ def _warn_impulses(res) -> None:
         f"impulsive re-initialisation(s); first at t = {r0.t:g}: "
         f"{', '.join(r0.devices)} made {', '.join(r0.states)} dependent "
         f"({r0.kind}, {r0.dW:.6g} J removed). See res.reinit_records.",
+        UserWarning, stacklevel=4)
+
+
+# A cut-set record warns when it removes more than this fraction of the
+# largest energy the run's inductors / capacitors store (orchestrator,
+# 2026-11-23): a locator residual (F-Y-4: 2e-15 J) never does.
+IMPULSE_ENERGY_FRACTION = 1e-6
+
+
+def _largest_stored_energy(res, builder) -> float:
+    """max over the samples and the linear L / C of L i^2 / 2, C v^2 / 2.
+    shortcut: nonlinear / saturable / magnetic elements are not read; a
+    circuit with none of the linear kinds gives 0 (no scale: no warning)."""
+    import numpy as _np
+    w = 0.0
+    for c in builder.components():
+        k, prm = c["kind"], c["params"]
+        try:
+            if k == "inductor":
+                x, half = _np.asarray(res.i(c["name"]), dtype=float), 0.5 * float(prm["L_henries"])
+            elif k == "capacitor":
+                a, b_ = (_np.zeros(1) if n < 0 else _np.asarray(res.v(builder.graph.node_name(n)), dtype=float)
+                         for n in c["nodes"][:2])
+                x, half = a - b_, 0.5 * float(prm["C_farads"])
+            else:
+                continue
+        except (KeyError, AttributeError, IndexError, TypeError, ValueError, RuntimeError):
+            continue
+        if x.size:
+            w = max(w, half * float(_np.nanmax(x * x)))
+    return w
+
+
+def _warn_impulse_energy(res, builder, on_impulse) -> None:
+    """A cut-set record destroys energy (dW = L i^2 / 2 of the current it
+    cuts): warned once per run by that energy, whatever dt, under
+    on_impulse='record' / 'warn' ('error' refuses the run instead). The
+    voltage check (voltage_sanity_factor) is a separate signal."""
+    if on_impulse == "error":
+        return
+    cuts = [r for r in (getattr(res, "reinit_records", None) or ())
+            if r.kind == "cut_set" and r.dW > 0]
+    if not cuts:
+        return
+    w_max = _largest_stored_energy(res, builder)
+    hot = [r for r in cuts if r.dW > IMPULSE_ENERGY_FRACTION * w_max]
+    if not (w_max > 0) or not hot:
+        return
+    by_dev = {}
+    for r in hot:
+        dev = r.cause or (r.devices[0] if r.devices else "?")
+        by_dev[dev] = by_dev.get(dev, 0.0) + r.dW
+    dev = max(by_dev, key=by_dev.get)
+    states = sorted({s for r in hot for s in r.states})
+    total = sum(r.dW for r in hot)
+    _planning.emit("impulse_energy",
+        f"simulate(): {len(hot)} instantaneous current cut(s) of "
+        f"{', '.join(repr(s) for s in states)} destroyed {total:.4g} J "
+        f"(largest stored energy {w_max:.4g} J; '{dev}' cut {by_dev[dev]:.4g} J of it): "
+        f"nothing gives the inductor current a path when it opens. "
+        f"Add a freewheel diode or snubber; on_impulse='error' refuses the "
+        f"run instead. See res.reinit_records.",
         UserWarning, stacklevel=4)
 
 
@@ -2415,7 +2508,7 @@ def _resolve_mode_auto(builder, engine, max_event_iterations,
     the exact engine takes 'lcp' when the circuit has a PWL diode (its
     capability table refuses Newton devices before the run) and the settle
     with sensitivities= (the sensitivity run differentiates the settle)."""
-    from . import _pulsim as _k  # type: ignore[import-not-found]
+    _k = _pulsim_module  # (not an import: simulate() pays on every call)
     if engine == "dsed":
         if sensitivities is not None:
             return _mode_auto_record(None, "sensitivities")
@@ -2430,7 +2523,8 @@ def _resolve_mode_auto(builder, engine, max_event_iterations,
             None, f"{reason} ({device})" if device else reason)
     if max_event_iterations is not None and int(max_event_iterations) == 0:
         return _mode_auto_record(None, "max_event_iterations=0", warn=True)
-    return _mode_auto_record("lcp", None)
+    # _mode_auto_record("lcp", None), inline (pwl's common case, every call)
+    return "lcp", {"requested": "auto", "chosen": "lcp", "reason": None}
 
 
 def simulate(
@@ -2471,7 +2565,7 @@ def simulate(
     split_snap: Optional[float] = None,
     resolution_diagnostics: Optional[bool] = None,
     on_impulse: str = "record",
-    device_path: str = "legacy",
+    device_path: Optional[str] = None,
     inductor_freeze_di_max: Optional[float] = None,
     inductor_abs_clamp: Optional[float] = None,
     progress: "bool | int | str" = False,
@@ -2483,7 +2577,7 @@ def simulate(
     on_cache=None,
     controller_period: Optional[float] = None,
     resume_from=None,
-    control_tick: str = "label",
+    control_tick: str = "state",
     # --- SolverOptions bundle (v1.5 Round 2 ergonomics polish) ---
     solver: Optional["SolverOptions"] = None,
     # --- forward parameter sensitivities (exact path only) ---
@@ -2641,7 +2735,9 @@ def simulate(
         the grid is variable either way.
     engine
         ``'auto'`` (default), ``'trbdf2'``, ``'pwl'`` or ``'exact'`` —
-        see above. ``'exact'`` is the canonical name of the event-driven
+        see above. ``'auto'`` without ``dt`` is ``'trbdf2'``, with ``dt``
+        ``'pwl'`` (the route to the exact engine is not a default: pass
+        ``engine='exact'``). ``'exact'`` is the canonical name of the event-driven
         exact engine; ``'dsed'`` is its alias (one engine: the result's
         ``engine_used`` and refusals name ``'dsed'``).
         :func:`pulsim.exact_route` reports which segments of a run are
@@ -2683,7 +2779,8 @@ def simulate(
         refuses the circuit's time-varying sources and controllers by name.
     switch_fn
         Callable ``t -> SwitchStateMask`` controlling the
-        switch state at each sample.  Defaults to all-closed.
+        switch state at each sample. Without one, a circuit with controlled
+        switches is refused (``undriven='refuse'``, the release default).
         On ``engine='trbdf2'`` a callable that does not declare its
         edges (no ``next_edge_after``) is seen only where it is called:
         at each step's start, at equal points of the step plus one
@@ -2770,7 +2867,7 @@ def simulate(
 
     mode_selection
         How PWL diodes are decided at an event. ``None`` / ``'legacy'``
-        (default): today's settle; on ``engine='dsed'`` a guard judges
+        (default): the settle; on ``engine='dsed'`` a guard judges
         each settled mode on its own exact trajectory and re-decides an
         event whose mode violates a diode's law with the complementarity
         problem (LCP) — counted in ``result.diagnostics['mode_guard']``.
@@ -2802,18 +2899,17 @@ def simulate(
 
     undriven
         Controlled switches that nothing drives (no ``switch_fn``, no
-        closed loop's gate). ``None`` (default): today's per-engine
-        behaviour — ``pwl`` and ``'exact'`` run them all CLOSED with a
-        warning (the exact engine's ``sensitivities=`` run refuses),
-        ``'trbdf2'`` refuses them by name, ``'auto'`` without ``dt``
-        refuses, with ``dt`` it is ``pwl``. The policy applies when nothing
+        closed loop's gate). ``None`` (default): ``'refuse'`` since the
+        number-changing release (``pulsim._plan.DEFAULT_UNDRIVEN``; before
+        it ``pwl`` and ``'exact'`` ran them all CLOSED with a warning and
+        ``'trbdf2'`` refused them: pass ``undriven='closed'`` for the old
+        fixed-step / exact behaviour). The policy applies when nothing
         drives any switch (a partial drive is the drive's). ``'refuse'``:
         :class:`UnsupportedError` (``feature='switch_fn'``) naming every
         undriven switch, on every engine. ``'open'`` / ``'closed'``: they
         run OPEN / CLOSED on every engine and through ``'auto'`` (which
         may then take ``trbdf2``), with one entry in
-        ``result.diagnostics['undriven']`` instead of a warning. The
-        number-changing release makes ``'refuse'`` the default.
+        ``result.diagnostics['undriven']`` instead of a warning.
 
     resolution_diagnostics
         ``engine='pwl'`` only, default OFF (it costs 5-14 %): ``True``
@@ -2857,10 +2953,13 @@ def simulate(
         circuit (one mechanism: the same table and law).
 
     output_rtol
-        ``engine='exact'`` only, default ``None`` (today's samples: one per
-        step — the 10 us step cap without ``dt``, or its 1 us gate poll
-        (``dt_max / 10``) when a plain-callable gate names no edge). Without ``dt``, ``store_every`` or
-        recorders, the exact engine returns every event instant (both
+        ``engine='exact'`` only. Default ``None``: ``1e-5``
+        (``pulsim._plan.DEFAULT_OUTPUT_RTOL``) where the rule can act, since
+        the number-changing release; ``0`` turns the rule off (the old
+        samples: one per step — the 10 us step cap without ``dt``, or its
+        1 us gate poll (``dt_max / 10``) when a plain-callable gate names no edge). Without
+        ``dt``, ``store_every`` or sensitivities (and not with
+        ``integrator='bdf2'``), the exact engine returns every event instant (both
         limits where the state jumps) and between events samples spaced so
         that, between events, linear interpolation of the returned samples
         is within ``max(output_rtol * range, atol, floor)`` of the exact
@@ -2996,25 +3095,74 @@ def simulate(
             controller_period, resume_from, control_tick, solver, sensitivities,
             mode_selection, allow_implicit_segments, undriven, recorders, output_rtol,
             record_currents, dt_out)))
-        res = (_step_sensitivities(plan, sensitivities)
-               if sensitivities is not None
-               else _finalize(_ENGINES[plan.engine](plan), plan))
+        try:
+            res = (_step_sensitivities(plan, sensitivities)
+                   if sensitivities is not None
+                   else _finalize(_ENGINES[plan.engine](plan), plan))
+        except UnsupportedError as e:   # 'auto' took the exact engine, which refused by name
+            res = _auto_exact_fallback(builder, plan, e)
     finally:
         _RUN_MESSAGES.reset(_tok)
-    _keep_messages(res, _msgs)
+    # _keep_messages inlined: a call frame per simulate() (overhead ratchet)
+    d = getattr(res, "diagnostics", None)
+    if d is None:
+        d = res.diagnostics = {}
+    d["messages"] = tuple(_msgs)
+    return res
+
+
+# Set while 'auto' re-plans a run the exact engine refused: the route then
+# keeps the variable step (update-number-changing-release).
+_AUTO_EXACT_OFF = contextvars.ContextVar("pulsim_auto_exact_off", default=False)
+
+
+def _auto_exact_replan(builder, args, err):
+    """The plan of the same call with the exact route off (trbdf2, or the
+    'auto' rule's own refusal), the exact engine's refusal kept as the first
+    route reason. (A snapshot the exact engine wrote has no other route: its
+    refusal stands.)"""
+    if _exact_snapshot(args[list(_SIMULATE_DEFAULTS).index("resume_from")]):
+        raise err
+    run = _RUN_MESSAGES.get()
+    n = len(run) if run is not None else 0
+    tok = _AUTO_EXACT_OFF.set(True)
+    try:
+        plan2 = _plan_run(builder, *args)
+    finally:
+        _AUTO_EXACT_OFF.reset(tok)
+    _drop_repeats(n)
+    why = (f"engine='auto': the exact engine refused the run "
+           f"({getattr(err, 'feature', '') or type(err).__name__}: "
+           f"{str(err).splitlines()[0][:160]})")
+    return plan2._replace(route_reasons=(why, *plan2.route_reasons))
+
+
+def _auto_exact_fallback(builder, plan, err):
+    """engine='auto' routed a run to the exact engine and it refused by name:
+    the same call again with the exact route off. A refusal raised mid-run
+    has already called the run's callbacks once. (A refusal of the exact
+    route's PLAN is re-planned in _plan_run.) Any other run's refusal is
+    re-raised unchanged."""
+    if plan.engine_asked != "auto" or plan.engine != "dsed":
+        raise err
+    run = _RUN_MESSAGES.get()
+    n = len(run) if run is not None else 0
+    plan2 = _auto_exact_replan(builder, plan.resolved_from._args, err)
+    res = _finalize(_ENGINES[plan2.engine](plan2), plan2)
+    _drop_repeats(n)
     return res
 
 
 _RUN_MESSAGES = _planning.RUN_MESSAGES
 
 
-def _keep_messages(res, msgs) -> None:
-    """``result.diagnostics["messages"]``: the warnings the run emitted, in
-    order, as ``_plan.Diagnostic(code, message, category)`` (task 8.3)."""
-    d = getattr(res, "diagnostics", None)
-    if d is None:
-        d = res.diagnostics = {}
-    d["messages"] = tuple(msgs)
+def _drop_repeats(n: int) -> None:
+    """After an 'auto' fallback re-planned (and re-ran) the call: a message the
+    refused attempt already recorded (the run's first ``n``) is recorded once."""
+    run = _RUN_MESSAGES.get()
+    if run is not None:
+        seen = set(run[:n])
+        run[n:] = [m for m in run[n:] if m not in seen]
 
 
 def _step_sensitivities(plan, names):
@@ -3235,8 +3383,8 @@ def _compose(builder, closed_loops, step_observer, controller_period,
     plan for the engine the run lands on."""
     if control_tick not in ("label", "state"):
         raise _options_error("control_tick",
-            f"simulate(control_tick={control_tick!r}): use 'label' (the "
-            "default) or 'state'")
+            f"simulate(control_tick={control_tick!r}): use 'state' (the "
+            "default) or 'label'")
     _plan = _compose_control(builder, closed_loops, step_observer,
                              controller_period, switch_fn,
                              resume=resume_from is not None,
@@ -3337,6 +3485,42 @@ def _compose_for(engine, _plan, *, t_start, t_end, dt, sensitivities,
             _b_extra_fn_user, _closed_loops_user)
 
 
+def _dsed_refused(builder, _opt_values, device_path, enable_nonlinear_refresh,
+                  max_newton_iterations, max_event_iterations, tol_newton_dx,
+                  tol_newton_res, enable_newton_line_search, enable_newton_lm,
+                  newton_roundoff_budget, should_continue, store_every,
+                  record_currents, live_stream):
+    """The keywords (and C blocks) the exact engine cannot honour, by the
+    option x engine table: `_route` asks it for engine 'dsed' and for the
+    'auto' rule without dt (a function, not a closure in `_route`: the
+    closure's cells cost every route, the exact one or not)."""
+    return _ro.refused("dsed", {
+        **_opt_values, "c_blocks": bool(_c_blocks_of(builder)),
+        "device_path": device_path,
+        "enable_nonlinear_refresh": enable_nonlinear_refresh,
+        "max_newton_iterations": max_newton_iterations,
+        "max_event_iterations": max_event_iterations,
+        "tol_newton_dx": tol_newton_dx,
+        "tol_newton_res": tol_newton_res,
+        "enable_newton_line_search": enable_newton_line_search,
+        "enable_newton_lm": enable_newton_lm,
+        "newton_roundoff_budget": newton_roundoff_budget,
+        "should_continue": should_continue, "store_every": store_every,
+        "record_currents": record_currents, "live_stream": live_stream})
+
+
+_EXACT_SNAPSHOT_WHY = (
+    "the snapshot was written by the exact engine, whose state has no companion "
+    "history (the trapezoidal i_C / v_L this engine's step needs), so it does "
+    "not map one to one onto this engine's state. Resume with engine='dsed'.")
+
+
+def _exact_snapshot(resume_from):
+    """True for a snapshot the exact engine wrote (controller-state kind 3)."""
+    cs = getattr(resume_from, "controller_state", None)
+    return cs is not None and cs[0] == 3
+
+
 def _route(
     engine, builder, _dsed, _plan, _opt_values, dt, t_start, resume_from,
     step_observer, closed_loops, controller_period, live_stream, progress,
@@ -3359,6 +3543,44 @@ def _route(
     fixed step), the mode-selection 'auto' rule, and the refusals of the
     engine landed on. Returns ``(engine, route_reasons, mode_selection,
     mode_auto)``."""
+    _auto_exact = []
+    if engine == "auto" and _planning.AUTO_EXACT_ROUTE and (dt is None or dt <= 0) \
+            and not _AUTO_EXACT_OFF.get():
+        # opt-in (_plan.AUTO_EXACT_ROUTE; add-exact-propagator-strategy D11,
+        # the rule of benchmarks/tools/next_defaults.py ROUTE): without dt,
+        # 'auto' takes the exact engine when every device has an exact
+        # segment (the kernel's exact capability table: no Newton device), no
+        # user source function and no keyword the exact engine refuses; else
+        # the variable step as before. A refusal by name during the exact run
+        # falls back to trbdf2 (simulate()).
+        try:
+            _pulsim_module._require_supported(builder.graph, builder.pool, "exact")
+            # a user b_extra_fn: the exact engine refuses it by name at the
+            # run, and simulate() falls back to trbdf2
+            _exact_ok = not _dsed_refused(
+                builder, _opt_values, device_path, enable_nonlinear_refresh,
+                max_newton_iterations, max_event_iterations, tol_newton_dx,
+                tol_newton_res, enable_newton_line_search, enable_newton_lm,
+                newton_roundoff_budget, should_continue, store_every,
+                record_currents, live_stream)
+            if _exact_ok and getattr(builder, "probes", None) and builder.probes():
+                # a declared i(C) is record_currents=["C"] (probes 7.4), which
+                # the exact engine does not record: not taken by 'auto'
+                from ._probes import declared_capacitors
+                _exact_ok = not declared_capacitors(builder, builder.probes())
+        except UnsupportedError:
+            _exact_ok = False
+        if _exact_ok:
+            engine = "dsed"
+            _auto_exact = ["engine='auto' without dt: every device has an exact "
+                           "segment, so the exact engine runs it"]
+    if engine == "auto" and _exact_snapshot(resume_from):
+        raise _unsupported(
+            "auto", "resume_from",
+            "simulate(engine='auto', resume_from=...): " + _EXACT_SNAPSHOT_WHY
+            + (" (This call does not take the exact route: it passes dt or a "
+               "keyword the exact engine refuses. Resume with the options of the "
+               "run that wrote the snapshot.)" if _planning.AUTO_EXACT_ROUTE else ""))
     if engine == "dsed":
         # Hard-fail on kwargs the DSED path cannot honor. Silently
         # dropping these is the worst failure mode a simulator can
@@ -3371,19 +3593,13 @@ def _route(
         # circuit through b_extra, which this engine does not consume).
         # Controllers (closed_loops, controller_period, a periodic
         # step_observer, control_tick) tick on its event queue: rows.
-        _offending = _ro.refused("dsed", {
-            **_opt_values, "c_blocks": bool(_c_blocks_of(builder)),
-            "device_path": device_path,
-            "enable_nonlinear_refresh": enable_nonlinear_refresh,
-            "max_newton_iterations": max_newton_iterations,
-            "max_event_iterations": max_event_iterations,
-            "tol_newton_dx": tol_newton_dx,
-            "tol_newton_res": tol_newton_res,
-            "enable_newton_line_search": enable_newton_line_search,
-            "enable_newton_lm": enable_newton_lm,
-            "newton_roundoff_budget": newton_roundoff_budget,
-            "should_continue": should_continue, "store_every": store_every,
-            "record_currents": record_currents, "live_stream": live_stream})
+        # ('auto' landed here only with none: not asked twice)
+        _offending = [] if _auto_exact else _dsed_refused(
+            builder, _opt_values, device_path, enable_nonlinear_refresh,
+            max_newton_iterations, max_event_iterations, tol_newton_dx,
+            tol_newton_res, enable_newton_line_search, enable_newton_lm,
+            newton_roundoff_budget, should_continue, store_every,
+            record_currents, live_stream)
         if _offending:
             raise _unsupported(
                 "dsed", _offending[0],
@@ -3397,7 +3613,7 @@ def _route(
         if mode_selection == "auto":   # the one place, as below
             mode_selection, _mode_auto = _resolve_mode_auto(
                 builder, engine, None, _opt_values["sensitivities"])
-        return engine, [], mode_selection, _mode_auto
+        return engine, _auto_exact, mode_selection, _mode_auto
     _route_reasons: "list[str]" = []
     if engine in ("auto", "trbdf2"):
         _route_reasons = _trbdf2_blockers(
@@ -3820,11 +4036,12 @@ def _plan_run(
             "own behaviour), 'refuse', 'open' or 'closed'"))
     # add-unified-device-interface (dual path): which code stamps the
     # Newton kinds; 'interface' refuses an unported kind by name.
-    if device_path not in ("legacy", "interface"):
+    # None: _plan.DEFAULT_DEVICE_PATH on the engine the run lands on (the
+    # exact engine stamps its own: resolved after the route).
+    if device_path is not None and device_path not in ("legacy", "interface"):
         raise _options_error("device_path",
                              f"simulate(device_path={device_path!r}): "
                              "expected 'legacy' or 'interface'")
-    _device_path = getattr(DevicePath, device_path.capitalize())
     # add-high-order-stiff-integrator: ESDIRK4(3) takes the variable-step
     # engine's steps; the fixed clock and the exact engine refuse it by name.
     if integrator == "esdirk43" and engine in ("pwl", "dsed"):
@@ -3940,15 +4157,12 @@ def _plan_run(
                 "'bdf2' or a fresh t_start, whose cause an unpickled "
                 "snapshot no longer carries). Resuming from it would start "
                 "from zero without saying so.")
-        _cs = resume_from.controller_state
-        if engine != "dsed" and _cs is not None and _cs[0] == 3:
+        # ('auto' is decided in _route: the resume leg takes the route that
+        # wrote the snapshot, or is refused there)
+        if engine not in ("dsed", "auto") and _exact_snapshot(resume_from):
             raise _unsupported(
                 engine, "resume_from",
-                f"simulate(engine={engine!r}, resume_from=...): the snapshot was "
-                "written by the exact engine, whose state has no companion "
-                "history (the trapezoidal i_C / v_L this engine's step needs), so "
-                "it does not map one to one onto this engine's state. Resume with "
-                "engine='dsed'.")
+                f"simulate(engine={engine!r}, resume_from=...): " + _EXACT_SNAPSHOT_WHY)
     _ic_from_builder = False
     # A snapshot IS the state: builder ICs (i0=/c0=) must not be
     # synthesised alongside it, or the engines re-seed the stateful
@@ -4003,7 +4217,8 @@ def _plan_run(
             "derivative here. Drop mode_selection.")
 
     # (engine 'dsed' resumes on its own absolute clock: t_end is absolute there)
-    if engine != "dsed" and resume_from is not None and t_start == 0.0:
+    if engine != "dsed" and resume_from is not None and t_start == 0.0 \
+            and not _exact_snapshot(resume_from):   # (that one resumes on the exact engine)
         # Resuming means TIME continues too: a sine source
         # restarted from phase zero makes the second segment see a
         # different waveform than the run it claims to continue
@@ -4036,19 +4251,33 @@ def _plan_run(
         enable_nonlinear_refresh, max_newton_iterations, tol_newton_dx,
         tol_newton_res, enable_newton_line_search, enable_newton_lm,
         newton_roundoff_budget, should_continue, _undriven_plan, record_currents)))
-    if _planning.UNIFORM_ENGINE_RULES:   # the release's uniform rules (DECISIONS 26)
+    if device_path is None:
+        device_path = "legacy" if engine == "dsed" else _planning.DEFAULT_DEVICE_PATH
+    _device_path = getattr(DevicePath, device_path.capitalize())
+    # the release's uniform rules (DECISIONS 26); they read only these four
+    # (a call that sets none of them pays no call: simulate()'s overhead)
+    _uniform = _planning.UNIFORM_ENGINE_RULES
+    if _uniform and (store_every is not None or max_event_iterations is not None
+                     or max_dt_halvings is not None or on_impulse != "record"):
         _uniform_checks(engine, store_every, max_event_iterations,
                         max_dt_halvings, on_impulse, integrator)
     if engine == "pwl":
         # ---- engine='pwl' from here on ----
         # mypy/pyright: narrow Optional[float] → float.
         assert dt is not None and dt > 0
-    (_plan, switch_fn, step_observer, _step_observer_user, _b_extra_fn_user,
-     _closed_loops_user) = _compose_for(
-        engine, _plan, t_start=t_start, t_end=t_end, dt=dt,
-        sensitivities=sensitivities, switch_fn=switch_fn,
-        step_observer=step_observer, b_extra_fn=b_extra_fn,
-        closed_loops=closed_loops, resume_from=resume_from)
+    try:
+        (_plan, switch_fn, step_observer, _step_observer_user, _b_extra_fn_user,
+         _closed_loops_user) = _compose_for(
+            engine, _plan, t_start=t_start, t_end=t_end, dt=dt,
+            sensitivities=sensitivities, switch_fn=switch_fn,
+            step_observer=step_observer, b_extra_fn=b_extra_fn,
+            closed_loops=closed_loops, resume_from=resume_from)
+    except UnsupportedError as _e:
+        # 'auto' took the exact route and its PLAN refuses by name (controllers
+        # with t_start, ...): the variable step, as for a refusal in the run
+        if _engine_asked != "auto" or engine != "dsed":
+            raise
+        return _auto_exact_replan(_caller_builder, _resolved._args, _e)
     if engine == "dsed":
         # ---- engine='dsed': the exact step (run by _run_dsed). ----
         # For engine='dsed', `integrator` ∈ {'auto', 'rk45', 'bdf2', None}.
@@ -4059,10 +4288,16 @@ def _plan_run(
         # the engine picks the samples (no dt, no store_every); anything
         # explicit keeps today's samples exactly. With recorders it acts as
         # without them (their statistics are closed forms: F-B2-1).
+        # The release default (None -> _plan.DEFAULT_OUTPUT_RTOL) only where
+        # the rule can act; 0 is the explicit off (the old samples).
+        # (dt_out chooses the rows itself: the default does not act beside it)
+        if output_rtol is None and sensitivities is None and integrator != "bdf2" and dt_out is None:
+            output_rtol = _planning.DEFAULT_OUTPUT_RTOL
         if output_rtol is not None:
-            if isinstance(output_rtol, bool) or not 0.0 < output_rtol < float("inf"):
-                raise _options_error("output_rtol", f"simulate(output_rtol={output_rtol!r}): must be > 0 (None = off)")
-            if dt is not None or (store_every or 1) != 1:
+            if isinstance(output_rtol, bool) or not 0.0 <= output_rtol < float("inf"):
+                raise _options_error("output_rtol", f"simulate(output_rtol={output_rtol!r}): must be >= 0 "
+                                     "(0 = off: the old samples; None = the default)")
+            if not output_rtol or dt is not None or (store_every or 1) != 1:
                 output_rtol = None
         step = _planning.new(_planning.ExactStep, (
             dt, rtol, atol, dt_init, integrator, stiffness_threshold, h_bdf2,
@@ -4129,16 +4364,18 @@ def _plan_run(
         # rule's, then the split's, which follows the rule (_plan.py). Under
         # mmc_arms the rule's default is not applied (the arm's full-dt
         # Thevenin stamp); an explicit True is still refused below.
-        if discontinuity_restart is None and _planning.DEFAULT_DISCONTINUITY_RESTART:
-            if mmc_arms:
+        # Resolved to a bool here (the kernel's RunOptions has the same
+        # defaults, sim::Defaults; an explicit value reaches it either way).
+        if discontinuity_restart is None:
+            discontinuity_restart = _planning.DEFAULT_DISCONTINUITY_RESTART
+            if discontinuity_restart and mmc_arms:
                 _route_reasons = [*_route_reasons, (
                     "mmc_arms: the restart rule's default is not applied (the "
                     "arm's full-dt Thevenin stamp cannot re-solve at dt/2)")]
-            else:
-                discontinuity_restart = True
-        if enable_substep_state_correction is None and discontinuity_restart \
-                and _planning.DEFAULT_SUBSTEP_STATE_CORRECTION:
-            enable_substep_state_correction = True
+                discontinuity_restart = False
+        if enable_substep_state_correction is None:
+            enable_substep_state_correction = bool(
+                discontinuity_restart and _planning.DEFAULT_SUBSTEP_STATE_CORRECTION)
         if mmc_arms:
             # Combinations the arm bookkeeping cannot honour yet — each
             # would return plausible-looking wrong capacitor voltages
@@ -4201,15 +4438,18 @@ def _plan_run(
             max_dt_halvings = 0
         # Construct options: the kernel resolves them from one RunOptions
         # (sim::to_simulation_options; every default in sim::Defaults).
-        if store_every is not None and int(store_every) < 1:
+        # (under the uniform rules `_uniform_checks` made these, above)
+        if _uniform:
+            pass
+        elif store_every is not None and int(store_every) < 1:
             raise _options_error("store_every",
                 f"simulate(store_every={store_every}): must be >= 1 "
                 "(1 records every step)")
-        if max_event_iterations is not None and int(max_event_iterations) < 0:
+        elif max_event_iterations is not None and int(max_event_iterations) < 0:
             raise _options_error("max_event_iterations",
                 f"simulate(max_event_iterations={max_event_iterations}"
                 "): must be >= 0 (0 disables event iteration)")
-        if max_dt_halvings is not None and int(max_dt_halvings) < 0:
+        elif max_dt_halvings is not None and int(max_dt_halvings) < 0:
             raise _options_error("max_dt_halvings",
                 f"simulate(max_dt_halvings={max_dt_halvings}): must "
                 "be >= 0 (0 disables the retry)")
@@ -4361,6 +4601,8 @@ def _run_dsed(plan):
                 mode_selection=mode_selection,
                 allow_implicit_segments=bool(allow_implicit_segments),
                 output_rtol=s.output_rtol,
+                output_rtol_explicit=(s.output_rtol is not None
+                                      and plan.resolved_from["output_rtol"] == "explicit"),
                 dt_out=s.dt_out,
                 ticks=[(f, p, o) for (f, p), o in zip(
                     _plan.ticks, _plan.tick_offsets or [0.0] * len(_plan.ticks))],
@@ -4502,6 +4744,7 @@ def _run_trbdf2(plan):
                     "step. Give the node a capacitance (a MOSFET's Coss, a "
                     "snubber) or use engine='pwl' with a fixed dt."),
                 ) + tuple(_aborted.args[1:])
+        _name_weak_group(_aborted, builder)
         raise
     return _planning.new(_planning.RunOutcome, (
         res, builder, switch_fn, b_extra_fn, d.step_observer, should_continue,
@@ -4795,6 +5038,7 @@ def _run_pwl(plan):
                 _partial._switch_fn = kwargs.get("switch_fn")
             except AttributeError:  # pragma: no cover — defensive
                 pass
+            _name_weak_group(_aborted, builder)
             raise
     return _planning.new(_planning.RunOutcome, (
         res, builder, switch_fn, b_extra_fn, step_observer, should_continue,
@@ -4812,10 +5056,7 @@ def _finalize(out, plan):
     each engine runs today, in today's order. One function, one section
     per engine: what differs between them is recorded in DECISIONS 23."""
     res = out.result; builder = out.builder; switch_fn = out.switch_fn
-    b_extra_fn = out.b_extra_fn; step_observer = out.step_observer
-    should_continue = out.should_continue
-    cxx_chain = out.cxx_chain; _mmc_finalize = out.mmc_finalize
-    d = plan.drive
+    b_extra_fn = out.b_extra_fn
     engine = plan.engine
     # The handles every engine's result carries, set once, before the
     # checks below read them (add-probes-and-recorders 10.1): the builder
@@ -4827,12 +5068,8 @@ def _finalize(out, plan):
     res._run_plan = plan.circuit_plan; res.engine_used = engine
     voltage_sanity_factor = plan.voltage_sanity_factor
     on_impulse = plan.events.on_impulse
-    _mode_auto = plan.events.mode_auto; _route_reasons = plan.route_reasons
-    _plan = d.control; closed_loops = d.closed_loops; progress = d.progress
-    dt = plan.step.dt
-    _step_observer_user = d.user_step_observer
-    _b_extra_fn_user = d.user_b_extra_fn
-    _closed_loops_user = d.user_closed_loops
+    # what the exact engine's section does not read is read after it (the
+    # per-call overhead ratchet, test_simulate_overhead)
     if engine == "dsed":
         try:
             res.engine_route_reason = None
@@ -4874,9 +5111,21 @@ def _finalize(out, plan):
                                   if _planning.UNIFORM_ENGINE_RULES else ""))
         if on_impulse == "warn":
             _warn_impulses(res)
+        if _recs:   # the energy check reads cut-set records only (no call per run without one)
+            _warn_impulse_energy(res, builder, on_impulse)
         if plan.undriven is not None:
             _note_undriven(res, plan.undriven)
         return res
+    step_observer = out.step_observer
+    should_continue = out.should_continue
+    cxx_chain = out.cxx_chain; _mmc_finalize = out.mmc_finalize
+    d = plan.drive
+    _mode_auto = plan.events.mode_auto; _route_reasons = plan.route_reasons
+    _plan = d.control; closed_loops = d.closed_loops; progress = d.progress
+    dt = plan.step.dt
+    _step_observer_user = d.user_step_observer
+    _b_extra_fn_user = d.user_b_extra_fn
+    _closed_loops_user = d.user_closed_loops
     if engine == "trbdf2":
         res._switch_fn = switch_fn
         _stats = out.stats
@@ -4907,6 +5156,8 @@ def _finalize(out, plan):
         _trbdf2_warn_stats(res, builder, _stats, plan.engine_asked)
         if on_impulse == "warn":
             _warn_impulses(res)
+        if getattr(res, "reinit_records", None):
+            _warn_impulse_energy(res, builder, on_impulse)
         _save_control_state(_plan.graphs, res)
         if plan.undriven is not None:
             _note_undriven(res, plan.undriven)
@@ -4991,7 +5242,7 @@ def _finalize(out, plan):
     # the trbdf2 / exact sections above, at the same frame depth, so the
     # warning names the same caller line. (Its try covers ONLY the kernel
     # call: under `-W error` the warning must still raise.)
-    _auto_check_voltage_sanity(res, builder, voltage_sanity_factor)
+    _auto_check_voltage_sanity(res, builder, voltage_sanity_factor, dt)
 
     # A retried step integrated its interval more finely than the
     # caller asked for. That is a change in ACCURACY, and the record
@@ -5019,6 +5270,8 @@ def _finalize(out, plan):
     _warn_unlocated_edges(res)
     if on_impulse == "warn":
         _warn_impulses(res)
+    if getattr(res, "reinit_records", None):
+        _warn_impulse_energy(res, builder, on_impulse)
 
     _guards = list(getattr(res, "inductor_guard_actions", []) or [])
     if _guards:
@@ -5485,10 +5738,67 @@ def _trbdf2_blockers(builder, *, dt, step_observer, closed_loops,
     return why
 
 
-def _auto_check_voltage_sanity(res, builder, factor):
+def _name_weak_group(exc, builder):
+    """A pwl / trbdf2 abort (a factor singular, a step at h_min) on a mask
+    the run recorded with a weakly tied node group: the abort's message
+    names the group, as the post-run refusal does (fix-weakly-tied-floating-
+    group; ratio 1e17: 'pivot there fell to ~0' / 'h already at h_min')."""
+    if getattr(exc, "partial", None) is None or "node group {" in str(exc):
+        return
+    try:
+        w = _pulsim_module._find_weak_group(builder.graph, builder.pool, exc.partial)
+    except (AttributeError, TypeError):  # pragma: no cover — defensive
+        return
+    import sys as _sys
+    # only a group below round-off (the post-run refusal's bound) can be the cause (review F3)
+    if w is None or _sys.float_info.epsilon * w["ratio"] < 1.0:
+        return
+    exc.args = (f"{exc}. Likely cause: {w['text']}, below the round-off of its own "
+                f"conductances (eps * ratio = {_sys.float_info.epsilon * w['ratio']:.2g}). Raise g_off "
+                f"or lower g_on (the ties' and the group's conductances), or tie the group to "
+                f"ground through a resistor.",) + tuple(exc.args[1:])
+
+
+def _report_weak_group(w, res):
+    """fix-weakly-tied-floating-group: a node group joined by g_int and tied
+    to the rest only by g_b (the sum of its ties) has its common potential
+    formed as a difference of g_int-sized terms, so every engine returns it
+    off by about eps * g_int / g_b of the tie voltages (measured 0.03 to 1.1
+    times that on dsed, pwl and trbdf2). At eps * ratio >= 1 the potential
+    is below round-off: the run is refused (pwl returned 1e104 V there).
+    Above the default relative tolerance it is warned. `w` is the group
+    _find_weak_group found; the caller holds the no-group fast path (the
+    call here cost the bytecode ceiling of test_simulate_overhead)."""
+    _k = _pulsim_module
+    import sys as _sys
+    err = _sys.float_info.epsilon * w["ratio"]
+    eng = getattr(res, "engine_used", None) or "simulate()"
+    fix = ("Raise g_off or lower g_on (the ties' and the group's conductances), or tie "
+           "the group to ground through a resistor")
+    if err >= 1.0:
+        e = _k.SingularError(
+            f"simulate(engine='{eng}'): {w['text']}, so its potential is fixed only by "
+            f"conductances below the round-off of its own (eps * ratio = {err:.2g} >= 1); "
+            f"no solve can resolve it and the run's values there are not a result. {fix}.")
+        e.partial, e.t_failed = res, None   # ConvergenceError's fields (errors.py)
+        raise e
+    exact = eng == "dsed"
+    tol = _ro.DEFAULTS["rtol_exact" if exact else "rtol_variable"]
+    if err > tol:
+        _planning.emit("weak_group",
+            f"simulate(engine='{eng}'): {w['text']}: its potential is solved to about "
+            f"eps * ratio = {err:.2g} of the tie voltages, worse than {tol:g}, the default "
+            f"relative tolerance of the {'exact' if exact else 'variable-step'} engine. "
+            f"{fix}, if that group's voltage matters.",
+            stacklevel=5)
+
+
+def _auto_check_voltage_sanity(res, builder, factor, dt=None):
     """Run the implausible-voltage detector on any result: the ONE check,
     called from `_finalize` for pwl, trbdf2 and the exact engine
-    (add-kernel-simulation-object task 6.2). The try covers ONLY the
+    (add-kernel-simulation-object task 6.2). With ``dt`` (the fixed engine,
+    whose restart rule turns the spike into an impulse record) the records
+    are read too: `_warn_impulse_voltage`. The try covers ONLY the
     kernel call: wrapping the warn() too meant that under `-W error` the
     detector produced no signal at all.
 
@@ -5498,28 +5808,80 @@ def _auto_check_voltage_sanity(res, builder, factor):
     engine's all-OPEN default gate mask makes the inductor-open
     case it exists for (2.9 MV on a 48 V circuit, isfinite
     throughout) MORE likely, not less.
+
+    Also says, once per island, which floating capacitor island the
+    engine's common-mode correction found and did not correct
+    (res.floating_island_notes, set at the run's setup).
     """
+    notes = getattr(res, "floating_island_notes", None)
+    if notes:
+        for note in dict.fromkeys(notes):
+            _planning.emit("floating_island", "simulate(): " + note, stacklevel=4)
     try:
-        _k = _pulsim_module
+        w = _pulsim_module._find_weak_group(builder.graph, builder.pool, res)
+    except (AttributeError, TypeError):  # pragma: no cover — test doubles w/o pool
+        w = None
+    if w is not None:
+        _report_weak_group(w, res)
+    # written for the fewest bytecodes on the native no-finding path (the
+    # ceiling of test_simulate_overhead): no locals, no isinstance
+    try:
         f = (_ro.DEFAULTS["voltage_sanity_factor"] if factor is None
              else float(factor))
-        if isinstance(res, _k.SimulationResult):
-            volt = _k.find_implausible_voltage(builder.graph,
-                                               builder.pool, res, f)
-        else:   # the dsed result: full-MNA samples as arrays
+        try:
+            volt = _pulsim_module.find_implausible_voltage(
+                builder.graph, builder.pool, res, f)
+        except TypeError:   # the dsed result: full-MNA samples as arrays
             import numpy as _np
-            volt = _k.find_implausible_voltage(
+            volt = _pulsim_module.find_implausible_voltage(
                 builder.graph, builder.pool,
                 list(_np.asarray(res.times, dtype=float)),
                 _np.asarray(res.states, dtype=float), f)
     except (AttributeError, TypeError, IndexError, ValueError, RuntimeError):  # pragma: no cover — never break a good run (no refusal is raised in here)
         return
+    if dt and volt is not None and volt.node < 0 and res.reinit_records:
+        return _warn_impulse_voltage(res, builder, f, dt)
     if volt is not None and volt.node >= 0:
         res._implausible_voltage = volt
         _planning.emit("implausible_voltage",
-            "simulate(): " + _k.describe_implausible_voltage(
+            "simulate(): " + _pulsim_module.describe_implausible_voltage(
                 builder.graph, builder.pool, volt),
             stacklevel=4)
+
+
+def _warn_impulse_voltage(res, builder, f, dt):
+    """Under the restart rule an inductor current cut in an instant is an
+    impulse RECORD (``res.reinit_records``), not a stored megavolt: the
+    largest record is judged as the spike one step would have held,
+    |lambda| / dt across the device that cut the current (at the node it
+    shares with the inductor) — by the same detector, so the factor, the
+    source scale and its refusals to judge are the stored trace's."""
+    import numpy as _np
+    _k = _pulsim_module
+    cuts = [r for r in res.reinit_records if r.kind == "cut_set" and r.devices]
+    if not cuts:
+        return
+    r = max(cuts, key=lambda q: abs(q.lambda_))
+    try:
+        ends = [{br["from_"], br["to"]} - {-1} for br in (
+            builder.graph.branches[builder.branch_id_of(n)]
+            for n in (r.devices[0], *r.states[:1]))]
+    except IndexError:  # the record names a node, not a device
+        return
+    row = _np.zeros((1, len(builder.graph.nodes)))
+    row[0, sorted(ends[0] & ends[-1] or ends[0])] = abs(r.lambda_) / float(dt)
+    volt = _k.find_implausible_voltage(builder.graph, builder.pool, [float(r.t)], row, f)
+    if volt.node < 0:
+        return
+    res._implausible_voltage = volt
+    _planning.emit("implausible_voltage",
+        f"simulate(): '{r.devices[0]}' cut the current of "
+        f"{', '.join(repr(n) for n in r.states)} in an instant ({len(cuts)} time(s); "
+        f"largest at t = {r.t:.6g} s: an impulse of {abs(r.lambda_):.4g} V*s, "
+        f"{r.dW:.4g} J removed, see res.reinit_records). Over one step of "
+        f"{float(dt):g} s that is: "
+        + _k.describe_implausible_voltage(builder.graph, builder.pool, volt),
+        stacklevel=4)
 
 
 def _check_right_limit_voltage(res, builder, factor):
@@ -5717,7 +6079,7 @@ def _auto_attach_motor_traces(
 # no separate Python-side params class — pass v_dc,
 # v_amplitude, frequency, phase as keyword args.
 
-__version__ = "2.1.0"
+__version__ = "3.0.0"
 
 
 def get_include() -> str:

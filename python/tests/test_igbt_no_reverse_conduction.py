@@ -112,6 +112,11 @@ def test_the_fwd_carries_the_freewheeling_current():
     assert i == pytest.approx(100.0, rel=1e-3)
 
 
+# release: F-5-1 closed. Under the restart rule the cut is an impulse record
+# (0.1 V*s, 5 J = L i^2 / 2 less the device's reverse leakage; i_L 100 A ->
+# 3.0e-4 A at the next row, below the 3.3e-4 A leakage and decaying; it read
+# -141.4 A) and the
+# voltage check reads it: "'QL' cut the current of 'L' ... 1.000e+08 V".
 def test_without_the_fwd_the_solver_says_so():
     """The trade this model makes on purpose. A device that
     correctly refuses reverse current leaves an inductive load
@@ -119,4 +124,16 @@ def test_without_the_fwd_the_solver_says_so():
     2e8 V on a 15 V circuit — instead of the silent wrong answer
     the old reverse conduction gave."""
     with pytest.warns(UserWarning, match="conduction path opens"):
-        _freewheel(with_fwd=False)
+        res = _freewheel(with_fwd=False)
+    (rec,) = res.reinit_records
+    assert (rec.kind, rec.states, rec.devices) == ("cut_set", ["L"], ["QL"])
+    # The passive law leaves the blocked device its reverse leakage
+    # s(-V_CE_sat)/R_CE_sat = 3.333e-4 A (V_CE << 0), so the cut takes
+    # L * (i0 - i_rev), not L * i0 (that read 3.4e-6 high: the old law's
+    # floor was ~0 A); measured 2.6e-8 from it. dW = lambda^2 / (2L).
+    k2 = 0.01 ** 2
+    i_rev = k2 / (2 * (np.sqrt(V_CE_SAT ** 2 + k2) + V_CE_SAT)) / R_CE_SAT
+    lam = 1e-3 * (100.0 - i_rev)
+    assert abs(rec.lambda_) == pytest.approx(lam, rel=1e-6)
+    assert rec.dW == pytest.approx(lam ** 2 / 2e-3, rel=1e-6)
+    assert abs(float(np.asarray(res.i("L"))[-1])) < 1e-3

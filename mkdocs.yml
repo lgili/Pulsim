@@ -189,5 +189,7 @@ nav:
       - Performance Tuning: performance-tuning.md
       - 'Adding Textbook Benchmarks': TEXTBOOK_BENCHES.md
       - Troubleshooting: troubleshooting.md
+      - 'Release Notes 3.0': release-3.0-notes.md
+      - 'Migration Guide (2.x → 3.0)': migration-3.0.md
       - Migration Guide (2.0 → 2.1, legacy → 1.0): migration-guide.md
       - Docs Versioning and Release: versioning-and-release.md

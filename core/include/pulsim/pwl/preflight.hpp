@@ -69,8 +69,10 @@
 #include "pulsim/pwl/device_pool.hpp"
 #include "pulsim/topology/graph.hpp"
 
+#include <algorithm>
 #include <format>
 #include <stdexcept>
+#include <string_view>
 #include <string>
 #include <utility>
 #include <vector>
@@ -458,6 +460,47 @@ inline void require_magnetic_reference(const topology::Graph& graph,
     }
 
     return report;
+}
+
+/// The node of every preflight auto tie (`prefix` + node, to ground) that
+/// is the ONLY path to ground of a galvanically isolated island. Such a tie
+/// carries no current in exact arithmetic at any conductance: the fixed
+/// engine's last Newton retry (newton_direct_form_retry) stiffens it there.
+/// A tie inside an island that also has another path to ground (a DC
+/// bleeder, a second tie) is never returned: it would carry current.
+/// Failure path only: a linear scan, run once per run at most.
+[[nodiscard]] inline std::vector<Index> sole_auto_tie_nodes(
+    const topology::Graph& graph, const DevicePool& pool,
+    std::string_view prefix = "R_auto_iso_") {
+    const auto is_tie = [&](Index b) {
+        const auto& br = graph.branch(b);
+        return br.to == kGround && br.from != kGround &&
+               std::string_view{graph.branch_name(b)}.starts_with(prefix);
+    };
+    std::vector<std::pair<Index, Index>> primary_ties;
+    for (Index b = 0; b < graph.num_branches(); ++b) {
+        if (pool.is_registered(b) &&
+            pool.kind_of(b) == DevicePool::StoredKind::IdealTransformer) {
+            primary_ties.push_back(pool.ideal_transformer_primary_nodes(b));
+        }
+    }
+    const auto islands = detail::components_without_ground(
+        graph, [&](const topology::Branch& br) { return !is_tie(br.id); },
+        primary_ties);
+    std::vector<Index> out;
+    for (const auto& comp : islands) {
+        Index node = kInvalidIndex;
+        Size n_ties = 0;
+        for (Index b = 0; b < graph.num_branches(); ++b) {
+            if (!is_tie(b)) continue;
+            const Index from = graph.branch(b).from;
+            if (std::find(comp.begin(), comp.end(), from) == comp.end()) continue;
+            node = from;
+            ++n_ties;
+        }
+        if (n_ties == 1) out.push_back(node);
+    }
+    return out;
 }
 
 }  // namespace pulsim::pwl

@@ -52,15 +52,18 @@ stored at an event is its left limit; when the right limit is larger (a
 diode turning on into the DC-link capacitor) that right limit is the
 peak, so `i_peak` can exceed the largest stored row. On a 325 V bridge
 rectifier with `engine='exact'`, `BR__D1` reports `i_peak = 466.66420 A`
-at `t_i_peak = 1.37117804e-05 s`, an event instant, while the largest
-stored row of `res.i("BR__D1")` is 254 A. The value is attained:
+at `t_i_peak = 1.37117804e-05 s`, an event instant, while with
+`output_rtol=0` the largest stored row of `res.i("BR__D1")` is 254 A
+(the default output rule also stores the flow 2 ps after the event: 466.7 A). The value is attained:
 `pulsim.with_event_limits(res)` holds it one ulp after `t_i_peak`. On
 `engine='trbdf2'` the peak of a resistor, diode or switch also reads the
 right limits stored at diode events, which start no step (see below):
 on the V_th = 0.7 bridge, `BR__D2` read 462.28 A from the rows and now
-reads 466.656 A, the value `with_event_limits` holds (the exact engine:
-466.664 A). On a 325 V three-phase bridge the change was 169.44 → 175.007 A
-(the exact engine: 175.000 A). An inductor's `B_peak` carries `t_B_peak`,
+reads 466.665 A, the value `with_event_limits` holds (the exact engine:
+466.664 A; 466.656 A before the right limit was the state at the instant,
+[Unreleased]). On a 325 V three-phase bridge the change was 169.44 → 175.009 A
+(the exact engine: 175.000 A; 175.007 A when the right limit was the probe
+h_p past the turn-on). An inductor's `B_peak` carries `t_B_peak`,
 taken over its stored rows only.
 
 ### Steady state: `t_from` / `t_to`
@@ -75,7 +78,7 @@ rows = p.device_loss_summary(b, res, conduction_specs=cond, t_from=0.08)
 
 On a 230 V bridge rectifier (0.1 Ω, 470 µF ‖ 1 kΩ, `t_end = 0.1` s) a
 diode's `V_f0 = 0.7, r_on = 0.02` conduction loss is 2.338 W over the
-run and 0.1358 W over 80–100 ms. A bound inside a step cuts that step's
+run and 0.1359 W over 80–100 ms. A bound inside a step cuts that step's
 own model: the line of its current and, on a step that flips a switch or
 diode, the trapezoid of its end powers. Adjacent windows therefore add
 up to rounding wherever the cuts fall, a bound inside a flip step reads
@@ -143,7 +146,7 @@ the step after a TR-BDF2 diode event: that engine stores the event's
 right limit for the trace (`pulsim.with_event_limits`, `res.at`), but the loss,
 thermal and diode-state readers keep starting the step from its stored
 row. Started from the right limit, `diode_bridge_rectifier`'s D1 `P_avg`
-moved from 2.2e-5 to 7.6e-5 relative to the exact engine at its defaults. Right limits stored at TR-BDF2 gate edges
+moved from 2.2e-5 to 7.6e-5 relative to the exact engine at its defaults (re-measured with the right limit at the instant, [Unreleased]: unchanged). Right limits stored at TR-BDF2 gate edges
 are still used as step starts. The peaks (`i_peak`, `t_i_peak`) are the one
 exception: they read the diode-event right limits too.
 
@@ -152,10 +155,15 @@ exception: they read the diode-event right limits too.
     integrating `res.states` / `res.i(...)` / `res.v(...)` with a plain
     trapezoid across an event draws the jump as a ramp to the next stored
     row. Measured on a bridge rectifier's window-average diode current:
-    −0.21 % on `engine='exact'`, +0.19 % on the fixed engine. The right
-    ways are the recorders, `device_loss_summary`, or a trapezoid over
-    `pulsim.with_event_limits(res)` (`with_right_limits(with_inner_events(res))`),
-    which agrees with the summary to 3e-13.
+    −0.21 % on `engine='exact'` with the output rule off (`output_rtol=0`;
+    below 1e-8 with it), +0.18 % on the fixed engine at `dt` = 1 µs. The right
+    ways are the recorders, `device_loss_summary`, or
+    `pulsim.time_average(res, "i(D1)")` / `pulsim.time_rms(res, "i(Q1)")`
+    (`res.avg` / `res.rms`): they start each step where the engine did,
+    including the restart rule's quadrature starts. A trapezoid over
+    `pulsim.with_event_limits(res)` (the trajectory) agrees with them on a
+    mean or a charge without the restart rule. With the rule it reads +3.25e-4 on a bridge's
+    diode charge at `dt` = 1 µs (see [Solvers](solvers.md)).
 
 With `store_every > 1` a recorded row is the mask of the LAST solve
 before the sample, not of the whole stored interval, so duties and
@@ -263,7 +271,9 @@ longer than `t_rr` around the turn-offs (`engine='pwl'` with
 
 Every recorded conduction stretch counts: turn-offs, `f_sw_estimate`,
 `Q_F` and `E_rr` are read from the record as the solver stamped it.
-That includes numerical chatter. The fixed engine produces it on a
+That includes numerical chatter. The fixed engine produces it with
+`discontinuity_restart=False` (the 2.x step; the restart rule, the default,
+does not reflect the ON step: the boost below records 299 at `T/400`) on a
 `V_th > 0` diode with a capacitor across it (or in a tight loop with
 it): for `dt > 2·τ`, `τ = C·(1/g_on + R_loop)`, the trapezoidal rule
 reflects each ON step from `+V_th` to about `−V_th`, the stamp drops to
@@ -292,9 +302,9 @@ smaller `dt` multiplies the gaps. To check, compare with
 `engine='trbdf2'` (or `engine='auto'` without `dt`; with `dt` it runs
 the fixed-step engine), which does not reflect this mode, and treat a
 disagreement as unresolved rather than taking either as the reference:
-TR-BDF2 has errors of its own on a stiff snubbed circuit (that same
-boost ends at 27.6 V on `'auto'` against 54.5 V on `'pwl'` at `T/400`
-and `T/4000`).
+TR-BDF2 has had errors of its own on a stiff snubbed circuit (that same
+boost ended at 27.6 V on 2.0's `'auto'` against 54.5 V on `'pwl'` at
+`T/400` and `T/4000`; 3.0 reads 54.48 V on both).
 
 Two guards keep immaterial conduction out, and both are reported:
 
@@ -510,8 +520,9 @@ res.device_energy("Q1")        # E_on, E_off, E_cond_electrical, E_cond_table, n
 * Deposition: the heat of a step is a rectangular power over the next
   step; the trapezoid rule's capacitor history passes half of it on, so
   the network receives it over two steps (h/2 + h/2), exactly in sum
-  while every step is trapezoidal (the default). A backward-Euler /
-  SDIRK step (`discontinuity_restart=True`, a commutation split) keeps no
+  while every step is trapezoidal (`discontinuity_restart=False`). A
+  backward-Euler / SDIRK step (the restart rule, the default, or a
+  commutation split) keeps no
   capacitor current, so at each switch between step kinds up to half a
   step's heat can be lost or delivered twice while `heat_injected`
   counts the full amount. Measured on the 10 kHz chopper of the tests
@@ -538,11 +549,11 @@ res.device_energy("Q1")        # E_on, E_off, E_cond_electrical, E_cond_table, n
   that step's conduction is its end power only, as `device_loss_summary`
   reads the pulse step.
 * A switch turning on across its charged C_oss (a capacitor with no
-  resistance of its own): on `pwl` at its default options the discharge
-  collapses inside one step and its ½·C·v² is booked nowhere (numerical
-  damping; one edge at dt 1e-8: 3.3e-8 J of 7.98e-7 J). With
-  `discontinuity_restart=True` (and with the commutation split too) the
-  turn-on is a `capacitor_loop` record caused by the switch and its `dW`
+  resistance of its own): on `pwl` with `discontinuity_restart=False` the
+  discharge collapses inside one step and its ½·C·v² is booked nowhere
+  (numerical damping; one edge at dt 1e-8: 3.3e-8 J of 7.98e-7 J). With
+  the restart rule (the default since 3.0, with or without the commutation
+  split) the turn-on is a `capacitor_loop` record caused by the switch and its `dW`
   is booked as `E_impulse` (1 nF at 48 V: 1.1520e-6 J for ½·C·v² =
   1.1522e-6 J; the nonlinear C_oss 7.7634e-7 J for E_oss 7.7649e-7 J), so
   the switch's heat agrees with `trbdf2` (3.94127e-3 J against 3.94121e-3

@@ -28,13 +28,13 @@
 - [x] 5.4 Non-vacuity: changing one resistor by 1e-6 relative fails the linear goldens
 
 ## 6. CI
-- [x] 6.1 `ci.yml`: job "reference-smoke" (analytic, goldens, counters); non-blocking until one week green, then required
+- [ ] 6.1 `ci.yml`: job "reference-smoke" (analytic, goldens, counters); non-blocking until one week green, then required — partial (2026-12-05, spec cleanup: was ticked): the job runs on three OSes, but `.github/workflows/ci.yml` still has `continue-on-error: true` on `reference-smoke`; missing: make it required
 - [x] 6.2 `.github/workflows/nightly-reference.yml`: full differential run and ngspice comparison, artifact upload, issue on outcome change
 - [x] 6.3 Local entry points in the `Makefile` (`make reference-smoke`, `make reference-nightly`) honouring the shared-machine rule (`-j2`, `nice`)
 
 ## 7. Docs
 - [x] 7.1 `benchmarks/README.md`: layout, how to add an analytic case, how to re-freeze goldens and counters, what the legacy baselines are
-- [x] 7.2 `CHANGELOG.md` [Unreleased]: harness restored, `result.counters` — no `result.counters` (4.1 open)
+- [ ] 7.2 `CHANGELOG.md` [Unreleased]: harness restored, `result.counters` — no `result.counters` (4.1 open) — partial (2026-12-05, spec cleanup: was ticked): `result.counters` exists as a dict of pwl counters and is in the CHANGELOG; what waits for 4.1 is the full `RunCounters` entry
 - [x] 7.3 `KNOWN_LIMITATIONS.md`: the triage summary (how many of 126 run, the skip reasons); first sample of algebraic nodes
 - [x] 7.4 `python/pulsim/AI_GUIDE.md`: `result.counters`; "compare engines with a time-weighted metric" — section 4: cost measured by counts (`res.stats.n_factorizations` etc., `res.counters` on pwl), never time; time-weighting already in the short version (trap 2, `p.time_average`). 32,753 / 32,768 bytes: `test_ai_guide.py` + `test_doc_snippets.py` 47 passed
 - [x] 7.5 `CONTRIBUTING.md`: the reference-smoke job is part of the verification set

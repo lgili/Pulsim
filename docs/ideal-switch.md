@@ -94,7 +94,7 @@ mode is structurally singular or unsupported, `simulate()` raises
 |---|---|---|---|
 | `floating_node` | An island of nodes has no path to ground because every boundary element is open with `g_off = 0`. | Two open ideal switches in series, or an ungrounded island bounded solely by OFF `g_off = 0` diodes. | Give at least one boundary element `g_off > 0` (e.g. `1e-9`), or tie the island to ground with a high-value resistor (`1e9` Ω). |
 | `ideal_voltage_loop` | Closed `R_on = 0` elements form a zero-impedance loop with voltage sources (or inductors at DC). | Shoot-through across a voltage rail, parallel closed ideal switches, or an ideal diode forward-biased across a source. | Fix the gate pattern, or add finite `R_on > 0` (or series impedance). |
-| `dependent_states` | A mode closes a capacitor loop (`R_on = 0`) or opens an inductor cut-set (`g_off = 0`), constraining state variables. | `engine="pwl"` run without `discontinuity_restart=True`, or a circuit combining `R_on=0`/`g_off=0` with a nonlinear stateful device (e.g. `SaturableInductor`). | Pass `discontinuity_restart=True` on `pwl` (automatic on `trbdf2`/`dsed`), or use `R_on > 0` and `g_off > 0` with nonlinear stateful models. |
+| `dependent_states` | A mode closes a capacitor loop (`R_on = 0`) or opens an inductor cut-set (`g_off = 0`), constraining state variables. | `engine="pwl"` run with `discontinuity_restart=False` (the restart rule is the default since the number-changing release), or a circuit combining `R_on=0`/`g_off=0` with a nonlinear stateful device (e.g. `SaturableInductor`). | Keep the default `discontinuity_restart=True` on `pwl` (automatic on `trbdf2`/`dsed`), or use `R_on > 0` and `g_off > 0` with nonlinear stateful models. |
 
 Note on loops with ideal diodes: if an ON ideal diode closes a loop with a
 voltage source and closed ideal switches that *reverse-biases* the diode, the
@@ -138,7 +138,8 @@ b_cut.add_resistor("R", "a", "b", 1.0)
 b_cut.add_inductor("L", "b", "gnd", 1e-3)
 try:
     p.simulate(b_cut, t_end=1e-4, dt=5e-5, engine="pwl",
-               switch_fn=lambda t: p.SwitchStateMask(1))
+               switch_fn=lambda t: p.SwitchStateMask(1),
+               discontinuity_restart=False)   # the default restart takes the jump
 except p.UnsupportedError as exc:
     print("3:", exc.engine, exc.feature, exc.device, exc.kind)
 ```
@@ -167,7 +168,7 @@ onto the constraint manifold:
   charge $\Lambda$ [$\text{C}$] and removing
   $\Delta W = \frac{1}{2} \frac{C_1 C_2}{C_1 + C_2} (v_1 - v_2)^2$ [$\text{J}$].
 
-On `pwl` (with `discontinuity_restart=True`) and `trbdf2`, three SDIRK(2,2)
+On `pwl` (with `discontinuity_restart=True`, the default) and `trbdf2`, three SDIRK(2,2)
 steps execute the projection cleanly without trapezoidal ringing, and each
 non-zero jump is appended to `res.reinit_records` (`ReinitRecord`):
 
@@ -471,9 +472,9 @@ V(p - n) at 40 ms = 63.75 V, closed form 63.75 V
   forward drop).
 - **Fixed-step discontinuities:** PSIM runs with a fixed `dt` and silently
   absorbs switching impulses across capacitors or inductors. In Pulsim with
-  `dt` passed (`engine="pwl"`), pass `discontinuity_restart=True` whenever
-  ideal elements can form capacitor loops or inductor cut-sets—otherwise `pwl`
-  raises `UnsupportedError(feature="dependent_states")`. Check
+  `dt` passed (`engine="pwl"`), keep the default `discontinuity_restart=True`
+  whenever ideal elements can form capacitor loops or inductor cut-sets: with
+  `False` `pwl` raises `UnsupportedError(feature="dependent_states")`. Check
   `res.reinit_records` (or `on_impulse="warn"`) to audit any impulsive loss.
 
 ### Porting from PLECS
@@ -484,8 +485,8 @@ V(p - n) at 40 ms = 63.75 V, closed form 63.75 V
   `V_f` for the diode forward drop.
 - **Variable-step vs fixed-step:** omit `dt` to use `engine="trbdf2"` (or pass
   `engine="dsed"` for exact event propagation); both run SDIRK/exact
-  projections automatically on dependent modes. With fixed `dt`, pass
-  `discontinuity_restart=True` and `enable_substep_state_correction=True`.
+  projections automatically on dependent modes. With fixed `dt`, the defaults
+  (`discontinuity_restart=True` with the event split) do the same.
 - **Multi-diode commutation:** pass `mode_selection="lcp"` (or `"auto"`) so
   coupled diodes resolve via the LCP without artificial `V_th` bands.
 - **Strict structural checks and loss accounting:** unlike PLECS, Pulsim

@@ -75,6 +75,7 @@
 #include <cstdint>
 #include <optional>
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -1017,6 +1018,81 @@ void init_module(py::module_& m) {
             PyErr_SetObject(diode_law_exc.ptr(), inst.ptr());
         }
     });
+
+    // diagnostics['output_grid'] of an exact run under the output rule, from
+    // the run's raw keys (_dsed_dispatch._result_from_native): built here so a
+    // simulate() call pays one call for it, not ~160 bytecodes (the per-call
+    // overhead ratchet, test_simulate_overhead). `ncol`: the stored columns of
+    // the full state (0 without it); `t_start`: the run's clock offset.
+    m.def("_output_grid_dict",
+        [](const py::dict& nr, py::ssize_t ncol, double t_start) {
+            const auto vec = [&](const char* k) {
+                return nr.contains(k) ? nr[k].cast<std::vector<double>>()
+                                      : std::vector<double>{};
+            };
+            const auto tail = [&](const std::vector<double>& v) {
+                py::array_t<double> a(ncol > 0 ? ncol : 0);
+                auto* p = a.mutable_data();
+                const bool fits = ncol > 0 && static_cast<py::ssize_t>(v.size()) >= ncol;
+                for (py::ssize_t j = 0; j < ncol; ++j)
+                    p[j] = fits ? v[v.size() - static_cast<std::size_t>(ncol) + j] : 0.0;
+                return a;
+            };
+            py::dict og;
+            og["n_output_capped"] = py::int_(nr["n_output_capped"]);
+            og["n_output_unbounded"] = py::int_(nr["n_output_unbounded"]);
+            og["n_output_samples"] = nr.contains("n_output_samples")
+                ? py::int_(nr["n_output_samples"]) : py::int_(0);
+            og["n_output_floored"] = nr.contains("n_output_floored")
+                ? py::int_(nr["n_output_floored"]) : py::int_(0);
+            // of them, the calls certified only by the basis-inconsistency floor (F-X-8)
+            og["n_output_inconsistent"] = nr.contains("n_output_inconsistent")
+                ? py::int_(nr["n_output_inconsistent"]) : py::int_(0);
+            const auto fr = vec("output_floor_row");
+            double fmax = 0.0;   // numpy's max: a NaN propagates
+            for (std::size_t j = 0; j < fr.size(); ++j) {
+                if (j == 0 || std::isnan(fr[j]) || fr[j] > fmax) fmax = fr[j];
+                if (std::isnan(fmax)) break;
+            }
+            og["output_floor_max"] = fmax;
+            og["output_floor_by_column"] = tail(fr);
+            // the event projections, as _dsed_dispatch._EventProjections defines them (the
+            // run's records are an (n, 4) array [t, amplitude, row (-1: none), tau])
+            const long long n_proj = nr.contains("n_projections")
+                ? nr["n_projections"].cast<long long>() : 0;
+            og["n_projections"] = py::int_(n_proj);
+            const auto pm = vec("projection_max_row");
+            og["projection_max_by_column"] = tail(pm);
+            // a row of the recovered vector that is not a stored column (or none): None
+            const long long first = static_cast<long long>(pm.size()) - ncol;
+            const bool mapped = ncol > 0 && static_cast<long long>(pm.size()) >= ncol;
+            py::list recs;
+            if (nr.contains("projection_records")) {
+                const auto a = py::array_t<double, py::array::c_style | py::array::forcecast>::ensure(
+                    nr["projection_records"]);
+                const auto n = a && a.ndim() == 2 && a.shape(1) == 4 ? a.shape(0) : 0;
+                const double* p = n ? a.data() : nullptr;
+                for (py::ssize_t k = 0; k < n; ++k, p += 4) {
+                    const auto r = static_cast<long long>(p[2]);
+                    py::dict d;
+                    d["t"] = p[0] + t_start;
+                    d["amplitude"] = p[1];
+                    d["tau"] = p[3];
+                    d["column"] = (mapped && r >= first) ? py::object(py::int_(r - first))
+                                                         : py::object(py::none());
+                    recs.append(d);
+                }
+            }
+            og["capped"] = py::bool_(n_proj > static_cast<long long>(py::len(recs)));
+            og["projections"] = recs;
+            const double tb = nr["output_budget_t"].cast<double>();
+            og["output_budget_t"] = std::isnan(tb) ? py::object(py::none())
+                                                   : py::object(py::float_(tb + t_start));
+            return og;
+        },
+        py::arg("native_res"), py::arg("ncol"), py::arg("t_start"),
+        "diagnostics['output_grid'] of an exact run under the output rule "
+        "(internal: _dsed_dispatch._result_from_native).");
 
     // add-complementarity-mode-selection task 2: the dense Lemke solver,
     // for the oracle comparison against tests/oracles/lcp_reference.py.

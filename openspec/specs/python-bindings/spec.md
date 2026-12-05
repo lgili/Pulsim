@@ -1196,3 +1196,105 @@ variants on the same sampling seed SHALL match to at least
   matches the legacy mean to 5 significant digits
 - **AND** the 95th-percentile output voltage matches similarly
 
+### Requirement: Native Default Switch Schedule
+
+When `simulate()` is called without a `switch_fn`, it SHALL drive the
+engine with a C++ constant schedule holding the same default mask it
+used before, and SHALL NOT install a Python callable in the step loop.
+The module SHALL expose `make_constant_switch_fn(mask)` returning a
+`SwitchSchedule`. Warnings about undriven controlled switches SHALL be
+unchanged.
+
+#### Scenario: No Python call per step
+- **GIVEN** a passive RLC circuit and no `switch_fn`
+- **WHEN** `simulate(builder, t_end=..., dt=...)` runs
+- **THEN** the step loop makes no Python call and the states equal the
+  goldens
+
+#### Scenario: Same mask as before
+- **GIVEN** a circuit with controlled switches and no `switch_fn`
+- **WHEN** it is run on the fixed engine and on `engine="trbdf2"`
+- **THEN** the switch-state record is the one the Python default
+  produced, and the same warning is emitted
+
+### Requirement: Zero-Copy Sample Times
+
+`SimulationResult.times` SHALL be a read-only one-dimensional NumPy
+array that views the result's own buffer, with the result as its base.
+Its values SHALL equal the sample times previously returned as a list.
+
+#### Scenario: Access cost independent of length
+- **GIVEN** a result with 100 000 samples
+- **WHEN** `res.times` is read twice
+- **THEN** no copy of the sample times is made and
+  `res.times.base` is the result object
+
+#### Scenario: Read-only view
+- **WHEN** code assigns to `res.times[0]`
+- **THEN** NumPy raises, and `res.times.copy()` is writable
+
+### Requirement: Run Counters In The Result
+
+`SimulationResult.counters` SHALL return a mapping from counter name to
+integer for the run that produced the result. For a fixed-step run it
+SHALL contain `switch_fn_calls`, `segment_searches` and
+`rollback_snapshots`.
+
+#### Scenario: Counters readable from Python
+- **WHEN** `res = simulate(builder, t_end=1e-3, dt=1e-6)` completes
+- **THEN** `res.counters["switch_fn_calls"]` is an `int` and equals the
+  number of solve times of the run plus a constant that does not depend
+  on the number of steps
+
+### Requirement: Lazy Import Of The Scope GUI Stack
+
+`import pulsim` SHALL NOT import `pulsim.scope`, pyqtgraph or a Qt
+binding. `pulsim.LiveScope` SHALL be resolved on first attribute
+access; when pyqtgraph is not installed that access SHALL raise an
+`AttributeError` whose message names the optional dependency, so that
+`hasattr(pulsim, "LiveScope")` is `False` as it is today. `pulsim.scope` SHALL
+remain the plotting function before and after `LiveScope` is resolved,
+and `from pulsim.scope import LiveScope` SHALL keep working.
+
+#### Scenario: GUI stack not loaded at import
+- **GIVEN** a fresh interpreter with pyqtgraph installed
+- **WHEN** `import pulsim` completes
+- **THEN** neither `"pyqtgraph"` nor `"pulsim.scope"` is in
+  `sys.modules`
+
+#### Scenario: LiveScope on demand
+- **WHEN** code reads `pulsim.LiveScope`
+- **THEN** the class is returned and `"pyqtgraph"` is now in
+  `sys.modules`
+- **AND** `callable(pulsim.scope)` is still true
+
+#### Scenario: Missing optional dependency
+- **GIVEN** an environment without pyqtgraph
+- **WHEN** code reads `pulsim.LiveScope`
+- **THEN** an `AttributeError` naming pyqtgraph is raised,
+  `hasattr(pulsim, "LiveScope")` is `False`, and every other `pulsim`
+  attribute works
+
+### Requirement: Step-Loop Callback Report
+
+Every result returned by `simulate()` SHALL carry
+`step_loop_python_callbacks`, a tuple of the names of the Python
+callables that were installed in the engine's step loop for that run.
+The tuple SHALL be empty when the step loop was fully native, and SHALL
+be `("unknown",)` when the engine branch cannot determine it.
+
+#### Scenario: Native run
+- **GIVEN** a circuit driven by a `SwitchSchedule` and no observer
+- **WHEN** `simulate()` returns
+- **THEN** `res.step_loop_python_callbacks == ()`
+
+#### Scenario: Python switch function
+- **GIVEN** `switch_fn=lambda t: mask`
+- **WHEN** `simulate()` returns
+- **THEN** `"switch_fn"` is in `res.step_loop_python_callbacks`
+
+#### Scenario: Every engine reports
+- **WHEN** the same native circuit is run with each engine that
+  `simulate()` can dispatch to
+- **THEN** each result has the attribute
+

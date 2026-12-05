@@ -170,17 +170,33 @@ class SteadySpec:
     * ``'auto'``: ``'pss'`` when the circuit is within its coverage
       (the capability check), otherwise ``'transient'``; the route is
       in ``counters['steady_method']``.
+
+    Every route but ``pss`` on ``dsed`` reaches the ENGINE's orbit, not
+    the circuit's: the KPIs carry that engine's error, which no settle
+    figure measures. ``counters['kpi_accuracy']`` says so on those
+    routes; ``error_estimate=True`` measures it.
     """
 
     method: str = "auto"
     #: Settle tolerance of ``'transient'``: the extrapolated distance
-    #: to the orbit, ``|dx_n| / (1 - rho)``, relative to each state's
-    #: magnitude over the last period.
+    #: to the ENGINE's orbit, ``|dx_n| / (1 - rho)``, relative to each
+    #: state's magnitude over the last period
+    #: (``counters['settle_distance']``). Not the KPIs' accuracy.
     tol: float = 1e-6
     max_periods: int = 4096
     #: Periods of the first transient run (doubled until settled).
     min_periods: int = 16
     max_period_runs: int = 60
+    #: Evaluate each design a second time with the engine refined
+    #: (``trbdf2``: ``rtol`` and ``atol`` / 10; ``pwl``: ``dt`` / 2 and
+    #: ``discontinuity_restart``, on ``transient`` also settled to
+    #: ``min(tol, settle_distance) / 100``; transient on ``dsed``: ``tol`` / 100
+    #: and twice ``samples_per_period``; ``pss`` on ``trbdf2`` refines
+    #: its own 1e-10 / 1e-13 when unset) and report
+    #: ``counters['kpi_error']``: per KPI, ``|KPI - KPI refined|`` in
+    #: its unit. Costs one more evaluation at the finer setting; the
+    #: KPIs themselves are the unrefined ones. Not part of the design id.
+    error_estimate: bool = False
 
 
 @dataclass(frozen=True)
@@ -659,18 +675,29 @@ class _Deferred:
         self.make = make
 
 
-def _extreme(tw, yw, k, sign):
+def _extreme(tw, yw, k, sign, commutes=None):
     """The extremum near sample ``k``: the vertex of the parabola
     through samples ``k-1, k, k+1`` when ``k`` is a smooth interior
-    extremum (distinct instants: no event), else the sample itself.
-    The sampled maximum is off by O(h^2) (5e-7 of the ripple at 2000
-    samples per period); the vertex by O(h^3)."""
+    extremum, else the sample itself. The sampled maximum is off by
+    O(h^2) (5e-7 of the ripple at 2000 samples per period); the vertex
+    by O(h^3). Not smooth, so the sample (the stored one-sided value):
+    a repeated instant (an event's two limits); a commutation inside the
+    three samples (``commutes(t0, t2)``: a switch or diode changes
+    state there); or one spacing below 1e-3 of the other, the engine's
+    restart step after a landed corner (a PWM source on trbdf2: a
+    5e-13 s step after the edge put the vertex 6.0e-4 A, 1.0e-3 of the
+    ripple, above the corner, which the samples hold to 1e-9)."""
     y0 = yw[k]
     if not (0 < k < len(yw) - 1):
         return y0
     ts, ys = tw[k - 1:k + 2], yw[k - 1:k + 2]
     if not (ts[0] < ts[1] < ts[2]) or sign * (ys[1] - ys[0]) < 0 \
             or sign * (ys[1] - ys[2]) < 0:
+        return y0
+    h0, h1 = ts[1] - ts[0], ts[2] - ts[1]
+    if (min(h0, h1) < 1e-3 * max(h0, h1) or (
+            commutes is not None and commutes(ts[0], ts[2]))) \
+            and not _smooth_slopes(tw, yw, k):
         return y0
     d1 = (ys[1] - ys[0]) / (ts[1] - ts[0])
     d2 = (ys[2] - ys[1]) / (ts[2] - ts[1])
@@ -684,12 +711,63 @@ def _extreme(tw, yw, k, sign):
     return y0 + c1 * tv + c2 * tv * tv
 
 
-def _p2p(t, y, a, b):
-    """Peak-to-peak over ``[a, b]``, extrema refined (:func:`_extreme`)."""
+def _smooth_slopes(tw, yw, k):
+    """Near an event, is the waveform still smooth at sample ``k``? The
+    four secant slopes over samples ``k-2 .. k+2`` lie on a line in time
+    for a smooth extremum (off by O(h^2) of their spread) and form a step
+    at a corner (at least 0.167 of their spread off the best line, the
+    worst corner measured: 1.7x above the 0.1 threshold; a sine passes
+    from about 8 samples per period). A switch that does not drive this
+    waveform (an unrelated branch) leaves it smooth: the vertex is kept
+    there (sine into RC beside a switching branch: 7.1e-5 with the
+    vertex, 4.3e-4 without).
+    shortcut: a short near-flat plateau at the peak (two events inside
+    the five samples) can pass as smooth and keep a vertex up to 0.28
+    s1 h above the sample (pwl T/200 without restart: 9.7e-6 -> 1.7e-4,
+    under that route's own 1e-3 edge error); cap the lift if a route
+    where it matters appears."""
+    if not (2 <= k <= len(yw) - 3):
+        return False
+    t, y = tw[k - 2:k + 3], yw[k - 2:k + 3]
+    h = np.diff(t)
+    if (h <= 0).any():
+        return False
+    s = np.diff(y) / h
+    m = 0.5 * (t[1:] + t[:-1])
+    spread = float(s.max() - s.min())
+    if spread == 0.0:
+        return True
+    res = s - np.polyval(np.polyfit(m - m.mean(), s, 1), m - m.mean())
+    return float(np.abs(res).max()) <= 0.1 * spread
+
+
+def _p2p(t, y, a, b, run=None):
+    """Peak-to-peak over ``[a, b]``, extrema refined (:func:`_extreme`;
+    ``run``: its switch states mark the commutations)."""
     tw, yw = _window(t, y, a, b)
-    hi = _extreme(tw, yw, int(np.argmax(yw)), +1)
-    lo = _extreme(tw, yw, int(np.argmin(yw)), -1)
+    c = _commutations(run)
+    hi = _extreme(tw, yw, int(np.argmax(yw)), +1, c)
+    lo = _extreme(tw, yw, int(np.argmin(yw)), -1, c)
     return float(hi - lo)
+
+
+def _commutations(run):
+    """``commutes(t0, t2)``: does a switch or diode of ``run`` change
+    state between two samples whose span meets ``(t0, t2)``? None
+    without per-sample switch states."""
+    ss = None if run is None else getattr(run, "switch_states", None)
+    ss = np.asarray([] if ss is None else ss)
+    if ss.ndim != 2 or not ss.size:
+        return None
+    t = np.asarray(run.times, dtype=float)
+    if ss.shape[0] != t.size:
+        return None
+    j = np.flatnonzero((ss[1:] != ss[:-1]).any(axis=1))
+    lo, hi = t[j], t[j + 1]      # the change happened in (lo, hi]
+
+    def commutes(t0, t2):
+        return bool(((lo < t2) & (hi > t0)).any())
+    return commutes
 
 
 # ----------------------------------------------------------------------
@@ -976,7 +1054,10 @@ class Evaluator:
             sources=self.sources, output=self.output,
             kpis=[(k.name, k.fn) for k in self.kpis],
             constraints=self.constraints, thermal=th,
-            steady=asdict(self.steady), engine=self.engine,
+            # error_estimate adds a counter only: the ids stay the same
+            steady={k: v for k, v in asdict(self.steady).items()
+                    if k != "error_estimate"},
+            engine=self.engine,
             samples=self.samples_per_period, options=self.options,
             loss_options=self.loss_options, gradients=self.gradients)
 
@@ -1025,6 +1106,8 @@ class Evaluator:
 
         def rec(status, kpis=(), losses=(), t_j=(), violations=(),
                 reason=None, refusal=None):
+            if not kpis:     # the statement is about KPIs it does not have
+                counters.pop("kpi_accuracy", None)
             return EvaluationRecord(
                 status=status, kpis=_fz(dict(kpis)), losses=_fz(dict(losses)),
                 t_j=_fz(dict(t_j)), violations=_fz(dict(violations)),
@@ -1041,6 +1124,8 @@ class Evaluator:
             return rec("failed", reason=e.reason)
         except _Infeasible as e:
             return rec("infeasible", violations=e.violations, reason=e.reason)
+        if self.steady.error_estimate and "kpi_accuracy" in counters:
+            self._error_estimate(design, did, counters, kpis)
 
         bad = sorted(k for k, v in kpis.items() if not math.isfinite(v))
         if bad:
@@ -1058,6 +1143,84 @@ class Evaluator:
         return rec(status, kpis, losses, t_j, violations)
 
     __call__ = evaluate
+
+    def _error_estimate(self, design, did, counters, kpis):
+        """``counters['kpi_error']``: per KPI, ``|KPI - KPI refined|``,
+        the same evaluation with the route's engine refined."""
+        route = counters["route"]
+        method, engine = route.split("/", 1)
+        kw, steady = dict(self.options), self.steady
+        spp = self.samples_per_period
+        if engine == "pwl":
+            # pwl runs only with a dt. dt / 2 alone does not see the
+            # gate-edge error: on the DCM buck p_out read -8.3e-4 at
+            # T/800 and at T/1600 (restart on: 3.5e-6 at T/200)
+            kw["dt"] = kw["dt"] / 2
+            kw["discontinuity_restart"] = True
+            # with the restart rule the engine error is second order and
+            # the periodic settle's share can dominate: pin_quadrature
+            # DCM buck at tol 1e-6, p_out 1.6e-6 off at T/200 and T/800
+            # (1.0e-7 and 6.4e-9 at tol 1e-8); a dt / 2 at the same tol
+            # repeated that share and read 21x and 350x low. Below the
+            # settle the run reached (doubling can stop far under tol:
+            # 4.4e-9 at tol 1e-6 read ripple_i.L 20x low), one more
+            # doubling of periods allowed; not below 1e-12, the rounding
+            # level (a settle at 7.9e-13 cost 3x the run for nothing)
+            if method == "transient":
+                reached = min(steady.tol, counters.get("settle_distance")
+                              or steady.tol)
+                steady = dataclasses_replace(
+                    steady, max_periods=2 * steady.max_periods,
+                    tol=min(steady.tol, max(reached / 100, 1e-12)))
+        elif engine == "trbdf2":
+            if method == "pss" and kw.get("rtol") is not None:
+                # at an explicit rtol the shooting's T/100 step ceiling,
+                # not rtol, sets the error: CCM buck p_out 7.0e-5 at rtol
+                # 1e-5 and 6.3e-5 at 1e-6, 3.5e-5 at both with T/200, so
+                # rtol / 10 alone read 10-120x low. At the route's own
+                # 1e-10 the ceiling does not bind and is left alone.
+                T = self.period(design) if callable(self.period) else self.period
+                kw["dt"] = (kw.get("dt") or T / 100) / 2
+            kw["rtol"] = _opt(kw, "rtol", method) / 10
+            kw["atol"] = _opt(kw, "atol", method) / 10
+        else:
+            # dsed is exact: the settle, and the sampling of the last
+            # period that peaks and ripples are read from
+            steady = dataclasses_replace(steady, tol=steady.tol / 100)
+            spp *= 2
+        setting = (f"tol {steady.tol:g}, {spp} samples per period"
+                   if engine == "dsed" else _engine_setting(engine, kw, method)
+                   + (f", tol {steady.tol:g}" if engine == "pwl"
+                      and method == "transient" else ""))
+        fine = object.__new__(type(self))  # not copy.copy: no pickling
+        fine.__dict__.update(self.__dict__)
+        fine.options, fine.engine, fine.samples_per_period = kw, engine, spp
+        fine.steady = dataclasses_replace(steady, error_estimate=False)
+        c = {"simulations": 0}
+        try:
+            k2 = fine._evaluate(design, did, c)[0]
+        except (UnsupportedError, _Failed, _Infeasible) as e:
+            counters["kpi_accuracy"] = (
+                f"not estimated: the refined evaluation ({setting}) did not "
+                f"finish: {e}")
+            return
+        finally:
+            counters["simulations"] += c["simulations"]
+        counters["kpi_error"] = {k: abs(v - k2[k]) for k, v in kpis.items()}
+        counters["kpi_accuracy"] = (
+            f"estimated: counters['kpi_error'] is |KPI - KPI at {setting}| "
+            f"({engine}). Measured within 3x of the true error for averages, "
+            "powers and efficiency; a peak or ripple can be off by far more "
+            "(an extremum between samples or at a corner: 130x on a "
+            "trbdf2 i_peak)" + (
+                "; an error at the level of counters['settle_distance'] "
+                "is not resolved" if engine == "dsed" else
+                "; an error below about 1e-7 relative is not resolved (6x "
+                "low to 30x high on a DCM buck)" if engine == "trbdf2"
+                else "; it covers the engine's error and the periodic "
+                "settle's share (the refined run settles 100x below the "
+                "settle distance reached, or tol)"
+                if method == "transient" else ""))
 
     def _check_frozen(self):
         """kpis= and constraints= key every design id and the kernel plan;
@@ -1512,26 +1675,48 @@ class Evaluator:
         kw = dict(self.options)
         _refuse_ignored_options(kw, engine)
         n = max(2, spec.min_periods)
+        errs, ns = [], []
         while True:
             run = _engine(lambda: _pkg.simulate(
                 src, t_end=n * T, engine=engine, switch_fn=sf, **kw))
             # 'auto' resolves per circuit: check against what ran
             _refuse_ignored_options(kw, getattr(run, "engine_used", engine))
             self._count(run, counters, b, sf)
-            counters["route"] = f"transient/{getattr(run, 'engine_used', engine)}"
+            used = getattr(run, "engine_used", engine)
+            counters["route"] = f"transient/{used}"
             counters["periods"] = n
             err = _settle_error(b, run, T, n)
-            counters["settle_error"] = err
+            # 'settle_error' is the old name of the same figure
+            counters["settle_distance"] = counters["settle_error"] = err
             if err <= spec.tol:
                 break
             if n >= spec.max_periods:
+                # a slow mode mu shrinks the estimate by mu^(n/2) over the
+                # doubling n/2 -> n: each doubling's ratio is the square of
+                # the one before. A ratio that grows instead (and stays
+                # above 0.1) is a floor: the engine's period-to-period
+                # noise (pwl T/200 DCM buck: 4.4e-3 -> 2.84e-5 -> 1.58e-5)
+                fix = "raise SteadySpec.max_periods or use method='pss'"
+                # (true doublings only: max_periods can cut the last one)
+                if len(errs) >= 2 and n == 2 * ns[-1] == 4 * ns[-2] \
+                        and err > 0.1 * errs[-1] \
+                        and err / errs[-1] > errs[-1] / errs[-2]:
+                    fix = (f"the estimate stopped shrinking geometrically "
+                           f"({errs[-2]:.3e} -> {errs[-1]:.3e} -> {err:.3e}"
+                           f" over the last doublings): a noise floor of "
+                           f"the {used} engine on this circuit, not a slow "
+                           "mode, so more periods will not reach tol; "
+                           "refine the engine (options=), raise tol, or use"
+                           " method='pss'")
                 raise _Failed(
                     f"not_settled: after {n} periods the extrapolated "
                     f"distance to the periodic orbit is {err:.3e} of the "
-                    f"state scale (tol {spec.tol:g}); raise "
-                    "SteadySpec.max_periods or use method='pss'")
+                    f"state scale (tol {spec.tol:g}); {fix}")
+            errs.append(err)
+            ns.append(n)
             n = min(2 * n, spec.max_periods)
-        if getattr(run, "engine_used", engine) != "dsed":
+        counters["kpi_accuracy"] = _accuracy_note(used, kw)
+        if used != "dsed":
             # a dt grid summed to n*T can stop an ulp short of it
             # (4e-7 x 200 = 7.999999999999999e-05): read the run's end
             t1 = float(np.asarray(run.times)[-1])
@@ -1714,12 +1899,31 @@ class Evaluator:
         dt = kw.pop("dt", None)
 
         def solve():
-            try:
-                return _pss.periodic_steady_state(
-                    src, period=T, switch_fn=sf, engine=engine, dt=dt,
-                    options=kw, max_period_runs=self.steady.max_period_runs)
-            except (ConvergenceError, np.linalg.LinAlgError) as e:
-                raise _Failed(str(e)) from e
+            # The trbdf2 period map has jumps (an event's located instant)
+            # that can sit above the closure: Newton then 2-cycles across
+            # one, or not, by round-off, and the shooting refuses ("stopped
+            # decreasing ... Loosen rtol": 3 to 11 of 100 draws of a DCM
+            # buck at 1e-12 on arm64, whatever the engine's rtol, and every
+            # x86 run of one cell, at an estimate 2.6 to 4.7 times the
+            # closure). The caller here cannot loosen it, so this does:
+            # tenfold, at most twice, the closure reached recorded.
+            # shortcut: the refused attempts' period runs are not counted.
+            rt = _pss._RTOL
+            for last in (False, False, True):
+                try:
+                    r = _pss.periodic_steady_state(
+                        src, period=T, switch_fn=sf, engine=engine, dt=dt,
+                        rtol=rt, options=dict(kw),
+                        max_period_runs=self.steady.max_period_runs)
+                    counters["pss_rtol"] = rt
+                    return r
+                except ConvergenceError as e:
+                    if (last or engine != "trbdf2"
+                            or "stopped decreasing" not in str(e)):
+                        raise _Failed(str(e)) from e
+                    rt *= 10
+                except np.linalg.LinAlgError as e:
+                    raise _Failed(str(e)) from e
 
         r = _engine(solve)
         if not r.stable:
@@ -1737,6 +1941,8 @@ class Evaluator:
         counters["pss_jacobians"] = int(m.n_jacobians)
         counters["pss_broyden_updates"] = int(m.n_broyden)
         counters["kpi_path"] = "sampled: pss on " + engine
+        counters["kpi_accuracy"] = _accuracy_note(engine, self.options,
+                                                   "pss")
         # Two periods, the second measured (an edge AT the section is
         # then inside the window), the same restart rule as the map.
         run = _engine(lambda: m.simulate(r.x0, periods=2))
@@ -1998,7 +2204,7 @@ class Evaluator:
             else:
                 t, v = _with_right_limits(run, _node_col(b, self.output))
                 kpis["v_out"] = _mean(t, v, a, z)
-                kpis["ripple_v"] = _p2p(t, v, a, z)
+                kpis["ripple_v"] = _p2p(t, v, a, z, run)
         for n, c in comps.items():
             if c["kind"] == "inductor":
                 if kp is not None:
@@ -2009,7 +2215,7 @@ class Evaluator:
                     continue
                 t = np.asarray(run.times, float)
                 i = np.asarray(run.i(n), float)
-                kpis[f"ripple_i.{n}"] = _p2p(t, i, a, z)
+                kpis[f"ripple_i.{n}"] = _p2p(t, i, a, z, run)
                 tw, iw = _window(t, i, a, z)
                 kpis[f"i_peak.{n}"] = float(np.abs(iw).max())
                 kpis[f"i_rms.{n}"] = _rms(t, i, a, z)
@@ -2074,7 +2280,8 @@ def _declared(k, kpis, kp, run, a, z, b, design, losses):
             key = ("node", s.target)
             return kp.p2p(key) if s.kind == "ripple_v" else kp.mean(key)
         t, v = _with_right_limits(run, lambda st, col=col: st[:, col])
-        return _p2p(t, v, a, z) if s.kind == "ripple_v" else _mean(t, v, a, z)
+        return _p2p(t, v, a, z, run) if s.kind == "ripple_v" \
+            else _mean(t, v, a, z)
     raise ValueError(f"unknown declarative KPI kind {s.kind!r}")
 
 
@@ -2153,6 +2360,48 @@ def _true_state(b, run):
     t = np.asarray(run.times, dtype=float)
     X = np.stack(cols, axis=1) if cols else np.zeros((t.size, 0))
     return t, np.hstack([X, st.reshape(t.size, -1)])
+
+
+def _opt(options, key, method="transient"):
+    """trbdf2's ``rtol`` / ``atol``: the option, or the route's default
+    when unset (``None`` is unset, as in ``simulate``): ``simulate``'s on
+    the transient, 1e-10 / 1e-13 on ``pss`` (``_transient_shooting``)."""
+    v = options.get(key)
+    if v is None:
+        if method == "pss":
+            return {"rtol": 1e-10, "atol": 1e-13}[key]
+        from ._run_options import DEFAULTS
+        v = DEFAULTS[key + "_variable"]
+    return v
+
+
+def _engine_setting(engine, options, method="transient"):
+    """The engine's accuracy setting as a short text."""
+    if engine == "pwl":
+        return f"dt {options.get('dt')!r}" + (
+            # release: the rule is pwl's default (None); only False is off
+            ", discontinuity_restart" if options.get("discontinuity_restart") is not False
+            else "")
+    return (f"rtol {_opt(options, 'rtol', method):g}, "
+            f"atol {_opt(options, 'atol', method):g}") + (
+                f", dt {options['dt']:g}" if options.get("dt") else "")
+
+
+def _accuracy_note(engine, options, route="transient") -> str:
+    """``counters['kpi_accuracy']`` of a route that reaches the orbit of
+    ``engine`` (the transient routes, ``pss`` on pwl / trbdf2)."""
+    if engine == "dsed":
+        return ("exact engine: the state is within "
+                "counters['settle_distance'] of the circuit's orbit; KPIs "
+                "read at an extremum (peaks, ripples) also carry the "
+                "sampling of the last period (samples_per_period). "
+                "SteadySpec(error_estimate=True) measures both")
+    return (f"not estimated: the KPIs carry the {engine} engine's own error "
+            f"({_engine_setting(engine, options, route)}), which neither the "
+            "settle distance nor the shooting residual measures (both are "
+            "distances to that engine's orbit, not the circuit's). "
+            "SteadySpec(error_estimate=True) measures it; method='pss' on "
+            "engine 'dsed' has none")
 
 
 def _settle_error(b, run, T, n):

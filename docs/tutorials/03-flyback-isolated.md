@@ -106,18 +106,23 @@ print(f"V_out (mean over last half) = {v_mean:.2f} V")
 ```
 
 Expected output (the run also prints the preflight warning about the
-`R_auto_iso_sec_gnd` tie described above):
+`R_auto_iso_sec_gnd` tie described above, and warnings about the
+leakage current cut at every turn-off, explained below):
 ```
-V_out (mean over last half) = 10.73 V
+V_out (mean over last half) = 10.41 V
 ```
 
 For an ideal 1:1 ratio at 40 % duty in continuous conduction,
 `V_out = V_in · D / (1 − D) = 16 V`. The run lands well below that
 because `k = 0.95` leaves 5 % of each winding (10 µH) as leakage, and
-nothing clamps it: the leakage energy rings the primary switch node up
-to ≈ 770 V at every turn-off instead of reaching the output. Raise the
-coupling and the output climbs to the ideal value — `k = 0.99` gives
-14.57 V and `k = 0.999` gives 15.98 V (same run, mean over 9–10 ms).
+nothing clamps it: at every turn-off the ideal switch cuts the leakage
+current in an instant, and its energy is lost instead of reaching the
+output (the run warns that the 1000 cuts destroyed 36 mJ). That is the
+limit of a clamp whose voltage rises without bound: with an ideal diode
+from `sw_pri` to a stiff 300 V, 1 kV and 10 kV source, the same circuit
+gives 10.37 V, 10.40 V and 10.41 V on `engine='trbdf2'`. Raise the
+coupling and the output climbs toward the ideal value — `k = 0.99` gives
+14.41 V and `k = 0.999` gives 15.82 V (same run, mean over 9–10 ms).
 
 ## Two switch states, four commutations
 

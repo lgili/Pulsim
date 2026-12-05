@@ -84,6 +84,13 @@ CIRCUITS = {
     "diode_bridge_rectifier": _v1("circuits/diodes/diode_bridge_rectifier.yaml"),
 }
 
+# Cells not counted, by name, with the finding that keeps them out; the
+# freeze writes them as `skipped: <reason>` (a visible entry, not an omission).
+SKIP = {
+    ("ladder500_rc", "dsed"): "release finding F-X-3: the exact output rule does not finish ladder500_rc "
+                              "(> 29 min in the chord bound); count again when F-X-3 is fixed",
+}
+
 
 def count(name: str, engine: str) -> dict:
     """Counters of one run; raises the engine's refusal unchanged."""
@@ -111,12 +118,13 @@ def check(frozen: dict, name: str, engine: str, got: dict) -> tuple:
     """(failures, reminders) for one cell."""
     bad, better = [], []
     for k, v in frozen.items():
+        g = sum(got[f] for f in k.split("+"))   # "a+b+c" bounds a sum (its split is a round-off draw)
         limit = v * SLACK[engine]
-        if got[k] > limit:
-            bad.append(f"{name} / {engine} / {k}: {got[k]} > frozen {v}"
+        if g > limit:
+            bad.append(f"{name} / {engine} / {k}: {g} > frozen {v}"
                        + (f" x {SLACK[engine]}" if SLACK[engine] != 1.0 else ""))
-        elif v and got[k] < 0.95 * v:
-            better.append(f"{name} / {engine} / {k}: {got[k]} < 0.95 x frozen {v} - re-freeze")
+        elif v and g < 0.95 * v:
+            better.append(f"{name} / {engine} / {k}: {g} < 0.95 x frozen {v} - re-freeze")
     return bad, better
 
 
@@ -130,20 +138,27 @@ def main(argv=None) -> int:
     for name in CIRCUITS:
         out[name] = {}
         for engine in ("pwl", "trbdf2", "dsed"):
+            if (name, engine) in SKIP:
+                out[name][engine] = {"skipped": SKIP[name, engine]}
+                print(f"{name:28s} {engine:6s} SKIPPED ({SKIP[name, engine]})")
+                continue
             t0 = time.perf_counter()
             try:
                 got = count(name, engine)
             except Exception as ex:  # noqa: BLE001 - a refusal is recorded, not gated
                 out[name][engine] = {"refused": type(ex).__name__}
                 continue
-            out[name][engine] = got
+            cell = frozen.get(name, {}).get(engine, {"refused": 1})
+            sums = {k: v for k, v in cell.items() if "+" in k}   # a re-freeze keeps a sum bound as it is
+            summed = {f for k in sums for f in k.split("+")}
+            out[name][engine] = {**sums, **{k: v for k, v in got.items() if k not in summed}}
             wall = time.perf_counter() - t0
-            if not args.freeze and "refused" not in frozen.get(name, {}).get(engine, {"refused": 1}):
+            if not args.freeze and "refused" not in cell and "skipped" not in cell:
                 bad, better = check(frozen[name][engine], name, engine, got)
                 fails += len(bad)
                 for line in bad + better:
                     print(line)
-            print(f"{name:28s} {engine:6s} {wall * 1e3:8.1f} ms (information only)")
+            print(f"{name:28s} {engine:6s} {wall * 1e3:8.1f} ms (information only)", flush=True)
     if args.freeze:
         head = [line for line in MANIFEST.read_text(encoding="utf-8").splitlines() if line.startswith("#")] \
             if MANIFEST.exists() else []

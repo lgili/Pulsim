@@ -398,11 +398,12 @@ def test_an_ideal_body_diode_across_its_closed_switch_does_not_chatter(tmp_path)
 
 def _psfb_ideal(tmp_path, g_on=None):
     """examples/phase_shift_full_bridge.yaml with every switch and diode ideal (branch,
-    R_on = 0, g_off = 1e-9 kept), or its conductance twin at g_on."""
+    R_on = 0, g_off = 1e-9 kept), or its conductance twin at g_on (form: conductance
+    explicit)."""
     from pathlib import Path
     root = Path(__file__).resolve().parents[2]
     s = (root / "examples" / "phase_shift_full_bridge.yaml").read_text(encoding="utf-8")
-    new = (f"      g_on: {g_on!r}\n      g_off: 1.0e-9\n" if g_on
+    new = (f"      form: conductance\n      g_on: {g_on!r}\n      g_off: 1.0e-9\n" if g_on
            else "      form: branch\n      R_on: 0.0\n      g_off: 1.0e-9\n")
     s2 = s.replace("      g_on: 1.0e3\n      g_off: 1.0e-9\n", new)
     assert s2 != s

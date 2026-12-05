@@ -36,7 +36,9 @@ def _p_sw(d, phase):
     return rec.losses["S"]["switching"]
 
 
-@pytest.mark.parametrize("d", [1e-7, 1 - 1e-7])
+@pytest.mark.parametrize("d", [
+    1e-7,
+    1 - 1e-7])
 def test_a_short_pulse_counts_wherever_it_sits_in_the_period(d):
     # the same periodic waveform, sectioned at two phases: the same commutations
     at_edge, shifted = _p_sw(d, 0.0), _p_sw(d, 0.5)

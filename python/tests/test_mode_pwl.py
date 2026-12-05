@@ -16,9 +16,14 @@ from tests.oracles import lcp_pulsim_bridge as B
 
 T = 1e-5
 GON, GOFF = 1e3, 1e-9
-RESTART = {"discontinuity_restart": True}
+RESTART = {"discontinuity_restart": True, "enable_substep_state_correction": False}   # the rule alone (the split follows it by default since the release)
 SPLIT = {"discontinuity_restart": True, "enable_substep_state_correction": True}
-CONFIGS = [{}, RESTART, SPLIT]
+# "pwl" = the restart-less fixed step, explicit since the release made the restart the default
+# (RESTART by identity: the restart-cut branch of the shadow test reads `kw is RESTART`)
+CONFIGS = [{"discontinuity_restart": False}, RESTART, SPLIT]
+# Legacy subject: "the default run" these tests compare with is the settle (and its guard);
+# the release default mode_selection='auto' picks 'lcp' for these circuits.
+SETTLE = {"mode_selection": "legacy"}
 
 
 # Measured under the event split (probes/pwl_shadow_survey.out, pwl+split, err_lcp against
@@ -34,6 +39,17 @@ def _quiet():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         yield
+
+
+@pytest.fixture
+def conductance(monkeypatch):
+    """Legacy subject: the default guard exists on the conductance form only (run_transient
+    turns it off for a branch-form diode); add_switch / add_diode without form= (the oracle's
+    builder too) build that form, as before the release."""
+    for name in ("add_switch", "add_diode"):
+        f = getattr(p.CircuitBuilder, name)
+        monkeypatch.setattr(p.CircuitBuilder, name,
+                            lambda self, *a, _f=f, **k: _f(self, *a, **{"form": "conductance", **k}))
 
 
 def _buck(L=100e-6, vth=0.0, phase=0.0):
@@ -83,13 +99,13 @@ def _same(a, b):
 @pytest.mark.parametrize("kw", CONFIGS, ids=["pwl", "restart", "split"])
 def test_shadow_is_bit_identical_and_poses_an_lcp_at_every_site(kw):
     b, fn = _buck(phase=0.37 * T / 200)          # gate edges off the grid: the split runs
-    r0 = _sim(b, 40 * T, T / 200, fn, guard=False, **kw)
+    r0 = _sim(b, 40 * T, T / 200, fn, guard=False, **SETTLE, **kw)
     r1 = _sim(b, 40 * T, T / 200, fn, guard=False, mode_selection="shadow", **kw)
     assert _same(r0, r1)
     ms = r1.diagnostics["mode_shadow"]
     sites = ms["sites"]
     assert ms["events"] == sum(sites.values()) > 0
-    if kw:
+    if kw["discontinuity_restart"]:
         assert sites["restart"] > 0                 # the restart stages are sites too
     if kw is SPLIT:
         assert sites["substep"] > 0
@@ -102,7 +118,8 @@ def test_shadow_is_bit_identical_and_poses_an_lcp_at_every_site(kw):
         assert r1.counters["n_restart_cuts"] > 0
         for d in ms["disagreements"]:
             assert d["settle_consistent"] == d["lcp_consistent"] == 1, d
-            assert d["settle_violation"] == 0.0 and d["lcp_violation"] < 1e-9, d
+            # both at round-off (branch form read 1.45e-15 here): the LCP's bound
+            assert d["settle_violation"] < 1e-9 and d["lcp_violation"] < 1e-9, d
     else:
         assert ms["disagreements"] == []             # DCM buck: the settle and the LCP agree
 
@@ -118,18 +135,28 @@ def _perturbed(fam, k):
             for _ in range(abs(k) - 1):
                 a[3] = float(np.nextafter(a[3], np.inf if k > 0 else -np.inf))
         parts.append((kind, *a))
-    return B.Family(fam, parts, f.run).builder(0.0)
+    # the release default form (the bridge builds the conductance form unless told)
+    return B.Family(fam, parts, f.run).builder(0.0, form="branch")
 
 
+@pytest.mark.parametrize("cfg", ["rule", "split"])
 @pytest.mark.parametrize("mode", [None, "lcp"], ids=["default", "lcp"])
 @pytest.mark.parametrize("fam", ["bridge1_vf0", "bridge1_vf07", "bridge3_cfilter"])
-def test_rounding_fuzz_gives_one_mode_sequence(fam, mode):
+def test_rounding_fuzz_gives_one_mode_sequence(fam, mode, cfg, request):
     """20 last-bit perturbations of the circuit (C and R +-1..10 ulp) give one waveform and one
     diode mode sequence, up to ties: on the single-phase bridges a few samples (<= 6 of 4001, from
     t = 5.11 ms) label a diode differently while every diode carries the leak current only
     (< 1e-7 A measured: g_off * 100 V) -- the LCP and the settle both see a tie there (the survey's
-    'both' disagreements). The waveform stays within rounding (2.7e-11 V measured)."""
+    'both' disagreements). Unsplit ('rule': the restart rule alone, named since the split became
+    the default) the waveform stays within rounding (2.7e-11 V measured). Split (the release
+    default) a perturbation moves a located commutation within the locator's resolution,
+    split_snap * dt = 1e-6 * 1e-5 s, so the waveform moves by at most max|dw/dt| times that
+    (bridge1_vf0: 1.32e-7 V measured)."""
     kw = {"mode_selection": mode} if mode else {}
+    if cfg == "rule":
+        kw.update(RESTART)
+        # F-Z-20 closed 2026-11-29 (f05ae370): bridge1_vf0, branch form, default ('auto') and 'lcp' pass;
+        # the ulp sweep 2.32e-11 V (.scratch/triage15/bridge.py)
     names = [d[1] for d in B.FAMILIES[fam].parts if d[0] == "D"]
 
     def run(k):
@@ -138,9 +165,10 @@ def test_rounding_fuzz_gives_one_mode_sequence(fam, mode):
                 np.asarray(r.v("p")) - np.asarray(r.v("n")),
                 np.max(np.abs([np.asarray(r.i(n)) for n in names]), axis=0))
     s0, w0, i0 = run(0)
+    tol = 1e-9 if cfg == "rule" else max(1e-9, np.max(np.abs(np.diff(w0))) / 1e-5 * 1e-6 * 1e-5)
     for k in [s * m for m in range(1, 11) for s in (1, -1)]:
         s, w, i = run(k)
-        assert np.max(np.abs(w - w0)) <= 1e-9
+        assert np.max(np.abs(w - w0)) <= tol
         rows = np.where((s != s0).any(axis=1))[0]
         if fam == "bridge3_cfilter":
             assert rows.size == 0
@@ -154,7 +182,8 @@ def _ulps(v, k):
 
 
 @pytest.mark.parametrize("form", ["conductance", "branch"])
-@pytest.mark.parametrize("mode", [{}, {"mode_selection": "auto"}], ids=["settle", "auto"])
+# SETTLE explicit: on this branch {} is the release default mode_selection='auto'
+@pytest.mark.parametrize("mode", [SETTLE, {"mode_selection": "auto"}], ids=["settle", "auto"])
 @pytest.mark.parametrize("fam", ["bridge1_vf0", "bridge3_cfilter"])
 def test_restart_rule_alone_last_bit_sweep_gives_one_bridge_voltage(fam, mode, form):
     """Under the restart rule alone a last-bit move of C, R or the source amplitude flipped two
@@ -194,7 +223,7 @@ def test_lcp_banded_dcm_buck_equals_the_default():
     """6.4: V_th = 1e-2 (a hysteresis band) — the LCP decides exactly as the settle."""
     b, fn = _buck(vth=1e-2)
     for kw in CONFIGS:
-        r0 = _sim(b, 400 * T, T / 200, fn, **kw)
+        r0 = _sim(b, 400 * T, T / 200, fn, **SETTLE, **kw)
         r1 = _sim(b, 400 * T, T / 200, fn, mode_selection="lcp", **kw)
         assert np.max(np.abs(np.asarray(r0.states) - np.asarray(r1.states))) <= 1e-9
         assert r1.diagnostics["mode_selection"]["settle_rounds_total"] == 0
@@ -238,7 +267,7 @@ LCP_LIST = [
 @pytest.mark.parametrize("name,make,t_end,dt,node,ref,tol", LCP_LIST, ids=[c[0] for c in LCP_LIST])
 def test_lcp_list_on_pwl(name, make, t_end, dt, node, ref, tol):
     b, fn = make()
-    r0 = _sim(b, t_end, dt, fn, **SPLIT)
+    r0 = _sim(b, t_end, dt, fn, **SETTLE, **SPLIT)
     r1 = _sim(b, t_end, dt, fn, mode_selection="lcp", **SPLIT)
     ms = r1.diagnostics["mode_selection"]
     assert ms["settle_rounds_total"] == 0 and ms["mask_cycles"] == 0 and ms["errors"] == 0
@@ -263,7 +292,8 @@ def test_lcp_bridges_on_pwl(fam, node, ref, tol):
 
 # ---- 4b.3: the default guard changes nothing where the settle is right -----------------------
 @pytest.mark.parametrize("kw", CONFIGS, ids=["pwl", "restart", "split"])
-def test_guard_leaves_consistent_runs_bit_identical(kw):
+def test_guard_leaves_consistent_runs_bit_identical(kw, conductance):
+    kw = {**SETTLE, **kw}
     b, fn = _buck()
     assert _same(_sim(b, 400 * T, T / 200, fn, guard=False, **kw),
                  _sim(b, 400 * T, T / 200, fn, **kw))
@@ -274,18 +304,39 @@ def test_guard_leaves_consistent_runs_bit_identical(kw):
     assert on.diagnostics["mode_guard"]["checks"] > 0          # the guard was evaluated
 
 
-def test_guard_repairs_a_settle_left_in_a_wrong_mode():
+def test_guard_repairs_a_settle_left_in_a_wrong_mode(conductance):
     """The floating single-phase bridge (V_f = 0) ends two settles without a fixed point in a mode
     that violates D1's law (9.9e-7 V); the guard re-decides them. The waveform moves by 4.5e-13 V
     (the repaired steps carry ~0 current) and the end value is unchanged."""
+    pn = lambda r: np.asarray(r.v("p")) - np.asarray(r.v("n"))  # noqa: E731
+    # the restart-less engine (the pre-release default this was measured on, named since the
+    # restart became the default): 2 repairs, the waveform moves 4.5e-13 V
+    legacy = {"discontinuity_restart": False, **SETTLE}
     b = B.FAMILIES["bridge1_vf0"].builder(0.0)
-    off = _sim(b, 0.2, 1e-5, guard=False)
-    on = _sim(B.FAMILIES["bridge1_vf0"].builder(0.0), 0.2, 1e-5)
+    off = _sim(b, 0.2, 1e-5, guard=False, **legacy)
+    on = _sim(B.FAMILIES["bridge1_vf0"].builder(0.0), 0.2, 1e-5, **legacy)
     g = on.diagnostics["mode_guard"]
     assert g["repairs"] >= 1 and len(list(off.event_iteration_breaches)) >= g["repairs"]
     assert all(v > 0 for v in g["repair_violations"])
-    pn = lambda r: np.asarray(r.v("p")) - np.asarray(r.v("n"))  # noqa: E731
     assert np.max(np.abs(pn(on) - pn(off))) <= 1e-9
+    # the restart rule alone (split off): 12 repairs, each a real violation; a repaired step takes
+    # the restart's stages instead of the trapezoid, so mid-run the waveform moves by that path's
+    # local error (2.93e-7 V of 100 V measured) and ends where the guard-off run does (0 V)
+    alone = {"enable_substep_state_correction": False, **SETTLE}
+    off = _sim(B.FAMILIES["bridge1_vf0"].builder(0.0), 0.2, 1e-5, guard=False, **alone)
+    on = _sim(B.FAMILIES["bridge1_vf0"].builder(0.0), 0.2, 1e-5, **alone)
+    g = on.diagnostics["mode_guard"]
+    assert g["repairs"] >= 1 and all(v > 0 for v in g["repair_violations"])
+    d = np.abs(pn(on) - pn(off))
+    assert d.max() <= 3e-7 * 1.01 and d[-1] <= 1e-9
+    # the release default (restart + split): the split's settle takes the floating island's KCL
+    # common mode (test_split_reads_the_floating_bridge_common_mode_from_its_kcl), so no settle
+    # is left in a wrong mode: 0 repairs and 0 breaches measured, guard on / off bit-identical
+    # (27 repairs before that fix). Bounds: the cycle bound of that test, the local error above.
+    off = _sim(B.FAMILIES["bridge1_vf0"].builder(0.0), 0.2, 1e-5, guard=False, **SETTLE)
+    on = _sim(B.FAMILIES["bridge1_vf0"].builder(0.0), 0.2, 1e-5, **SETTLE)
+    assert on.diagnostics["mode_guard"]["repairs"] <= 5
+    assert np.max(np.abs(pn(on) - pn(off))) <= 3e-7 * 1.01
 
 
 @pytest.mark.parametrize("kw", [{"discontinuity_restart": True}, SPLIT], ids=["restart", "split"])
@@ -293,7 +344,7 @@ def test_shadow_on_the_floating_bridge_compares_only_solved_settles(kw):
     """A restart stage entered with the previous stage's mask cycle never solves; the shadow skips
     it instead of judging an empty mode (review finding: it read past the mode vector)."""
     b = B.FAMILIES["bridge1_vf0"].builder(0.0)
-    r0 = _sim(b, 0.2, 1e-5, guard=False, **kw)
+    r0 = _sim(b, 0.2, 1e-5, guard=False, **SETTLE, **kw)
     r1 = _sim(B.FAMILIES["bridge1_vf0"].builder(0.0), 0.2, 1e-5, guard=False,
               mode_selection="shadow", **kw)
     assert _same(r0, r1)
@@ -434,25 +485,71 @@ def test_split_locates_turn_ons_on_two_floating_bridges_on_their_pair_sums(ofs):
     assert not [x for x in w if "held the diode" in str(x.message) and "BS__" in str(x.message)]
 
 
-def test_the_lone_turn_on_pair_sum_is_refused_with_an_injection():
-    """The lone turn-on's pair sum and its KCL step do not act when a current is injected into a
-    node row (`b_extra_fn`, device losses: the KCL step does not see it): a zero `b_extra_fn`
-    selects the pre-fix path, which leaves the late turn-on on the single bridge and on two
-    bridges (both runs differ from the plain ones)."""
+@pytest.mark.parametrize("case", ["zero", "losses", "losses_heat", "at_p"])
+def test_the_lone_turn_on_pair_sum_holds_with_an_injection(case):
+    """A `b_extra_fn` (even a zero one) or device losses switched the lone turn-on's pair sum and
+    its KCL step off for the whole run (a run-wide guard), so the pair turned on one step late:
+    -1.389e-8 C per D1 / D3 window against its D2 / D4 mirror at dt 1.25e-7 (b44020c4), the
+    same with a zero `b_extra_fn`, losses only recorded (Tj=) and losses heating a thermal node.
+    The KCL step now takes the current injected into the island's node rows on its right-hand side.
+
+    Each case has an oracle without the injection that must give the same waveform: the plain run
+    (zero injection; losses, which inject nothing into the bridge's rows) or the same 10 mA as a
+    current source (at_p: +b at p draws it out of p). Bound rel 1e-6 of each row's peak (cross-platform band; the runs
+    agree to round-off). A late turn-on measures about 1e-2 of the peak on the input current
+    near each turn-on. The mirror windows also hold (bound and derivation: _mirror_windows)."""
     dt = 1.25e-7
     kw = dict(engine="pwl", mode_selection="auto", dt=dt, **SPLIT)
 
-    def run(b, zero_injection):
-        z = np.zeros(b.pool.state_size(b.graph))
+    def run(b, **extra):
         with warnings.catch_warnings(record=True):
             warnings.simplefilter("always")
-            r = p.simulate(b, 0.06, b_extra_fn=(lambda t: z) if zero_injection else None, **kw)
-            return np.asarray(r.times), np.asarray(r.states)
+            return p.simulate(b, 0.06, **kw, **extra)
 
-    for make in (_floating_bridge_c, lambda: _two_floating_bridges(0.3, dt)):
-        t0, x0 = run(make(), False)
-        t1, x1 = run(make(), True)
-        assert not (np.array_equal(t0, t1) and np.array_equal(x0, x1))
+    b = _floating_bridge_c()
+    ref = _floating_bridge_c()
+    extra = {}
+    if case == "zero":
+        z = np.zeros(b.pool.state_size(b.graph))
+        extra["b_extra_fn"] = lambda t: z
+    elif case == "at_p":
+        v = np.zeros(b.pool.state_size(b.graph))
+        v[b.node_id_of("p")] = 10e-3
+        extra["b_extra_fn"] = lambda t: v
+        ref.add_current_source("Ip", "gnd", "p", 10e-3)   # the same 10 mA (+b draws it out of p)
+    else:
+        if case == "losses_heat":
+            for c in (b, ref):
+                c.add_capacitor("Cth", "tj", "gnd", 1e-3)
+                c.add_resistor("Rth", "tj", "gnd", 10.0)
+        for d in ("D1", "D2", "D3", "D4"):
+            if case == "losses":
+                b.set_device_losses("BR__" + d, Tj=25.0)
+            else:
+                b.set_device_losses("BR__" + d, junction="tj")
+    r = run(b, **extra)
+    r0 = run(ref)
+    names = ["BR__D1", "BR__D2", "BR__D3", "BR__D4"]
+    for n in names:
+        i, i0 = np.asarray(r.i(n)), np.asarray(r0.i(n))
+        assert i.shape == i0.shape
+        assert np.max(np.abs(i - i0)) <= 1e-6 * np.max(np.abs(i0)), n
+    vp, vp0 = np.asarray(r.v("p")), np.asarray(r0.v("p"))
+    assert np.max(np.abs(vp - vp0)) <= 1e-6 * np.max(np.abs(vp0))
+    if case != "at_p":   # at_p: its bus is still charging (no half-wave mirror)
+        _mirror_windows(r, dt, ["BR__D1"], ["BR__D2"], 2, 3)
+
+
+def test_the_lone_turn_on_pair_sum_holds_on_two_bridges_with_a_zero_injection():
+    """Two floating bridges (two diode islands) with a zero `b_extra_fn`: the run of
+    test_split_locates_turn_ons_on_two_floating_bridges_on_their_pair_sums, same bound."""
+    dt = 1.25e-7
+    b = _two_floating_bridges(0.3, dt)
+    z = np.zeros(b.pool.state_size(b.graph))
+    with warnings.catch_warnings(record=True):
+        warnings.simplefilter("always")
+        r = p.simulate(b, 0.06, engine="pwl", mode_selection="auto", dt=dt, b_extra_fn=lambda t: z, **SPLIT)
+        _mirror_windows(r, dt, ["BR__D1", "BS__D1"], ["BR__D2", "BS__D2"], 2, 3, n_cuts=2)
 
 
 # ---- the restart rule on a diode at exactly zero current (no false mask cycle) ---------------

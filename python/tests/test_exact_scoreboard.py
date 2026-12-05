@@ -26,25 +26,33 @@ import exact_truth as et  # noqa: E402
 import v1_reader  # noqa: E402
 
 SPLIT = dict(discontinuity_restart=True, enable_substep_state_correction=True)
+OFF = dict(discontinuity_restart=False)   # the pre-release fixed engine
 
 # circuit -> label -> (engine, simulate() keywords, floor, ceiling, part that sets it)
 CELLS = {
     "circuits/diodes/diode_rectifier.yaml": {
         # plain pwl's error on the conduction intervals: its left values at D1's events
         # (limits 0.020) and the same error in RMS (smooth 0.010)
-        "pwl": ("pwl", {}, 0.0, 0.06, "limits"),
+        "pwl rule off": ("pwl", OFF, 0.0, 0.06, "limits"),   # 0.0204
+        # release default (restart + split): 1.95e-4, 105x below the rule-off cell. Since the
+        # c3ac0a87 merge (a flip inside the restart window is located) the RMS between events
+        # fell 2.32e-4 -> 4.82e-5, so the worst part is 'limits' again (2.27e-4 -> 1.95e-4);
+        # the rule alone, unsplit: 6.67e-4, 'smooth'
+        "pwl": ("pwl", {}, 0.0, 1e-3, "limits"),
         "trbdf2": ("trbdf2", {}, 0.0, 1e-5, "limits"),      # 2.6e-7
     },
     "circuits/switching/isolated/flyback_converter.yaml": {
         # a real engine error of plain pwl (smooth 0.95 alone), not the measure
-        "pwl": ("pwl", {}, 0.3, 10.0, "limits"),
+        "pwl rule off": ("pwl", OFF, 0.3, 10.0, "limits"),   # 2.21
+        "pwl": ("pwl", {}, 0.0, 4e-3, "limits"),            # release default: 1.27e-4
         "dsed": ("dsed", {}, 0.0, 1e-4, "limits"),         # 2.2e-6
     },
     "circuits/switching/basic/vcswitch_resistor.yaml": {
         # finding F-SB-2 (the split rule applied the gate edge from the start of its step,
-        # delta = -0.005 h: instants 0.0032) is closed on the restart line: the edge is
-        # located, instants 2.0e-9
-        "pwl+split F-SB-2": ("pwl", SPLIT, 0.0, 1e-6, "instants"),
+        # delta = -0.005 h: instants 0.0032) is closed twice: on the restart line the edge is
+        # located (integration bound 1e-6), and under the release default control_tick='state'
+        # the edge is placed exactly: 2.0e-9. The release's tighter ceiling is kept
+        "pwl+split": ("pwl", SPLIT, 0.0, 1e-7, "instants"),
     },
     "circuits/diodes/diode_half_wave_rl_load.yaml": {
         # finding F-SB-3 / F-R-3 (closed): the right limit of V(out) at D1's turn-off is the

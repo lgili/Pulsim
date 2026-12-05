@@ -50,6 +50,13 @@ def _rc_closed_form(t, R=R0, C=C0):
     return -V * t / (R * R * C) * e, -V * t / (R * C * C) * e
 
 
+# The fixed engine's release default opens a run with the restart rule's three
+# SDIRK(2,2) steps (two stages each, one more than the trapezoid): a pwl run of
+# n steps solves the sensitivity system n_p (n + 3) times (F-Y-1 closed by the
+# sensitivity-events merge 65f09dc3: the split steps carry the recurrence).
+SDIRK_EXTRA = 3
+
+
 def test_rc_on_trbdf2_matches_the_closed_form():
     """5.4: at t = RC, ∂v/∂R = −V/(R·e), ∂v/∂C = −V/(C·e) within 1e-5
     relative on TR-BDF2 at rtol 1e-8."""
@@ -123,7 +130,7 @@ def test_linear_counters_and_factorizations():
     c = r.sensitivity.counters
     n_steps = len(r.sensitivity.times) - 1
     assert n_steps == 200
-    assert c == {"n_sens_solves": 2 * 1 * n_steps, "n_sens_iterations": 0,
+    assert c == {"n_sens_solves": 2 * (n_steps + SDIRK_EXTRA), "n_sens_iterations": 0,
                  "n_sens_discarded": 0}
 
     b0, b1 = _rc(), _rc()
@@ -187,7 +194,7 @@ def test_shockley_rectifier_on_pwl_matches_central_differences():
         assert worst[nm] < 1e-6, (nm, got, fd, est)
     # Newton: refinement on the last iteration's factor, at most two per stage
     c = r.sensitivity.counters
-    assert c["n_sens_solves"] == len(names) * 4000
+    assert c["n_sens_solves"] == len(names) * (4000 + SDIRK_EXTRA)
     assert 0 < c["n_sens_iterations"] <= 2 * c["n_sens_solves"]
 
 

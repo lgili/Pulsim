@@ -18,7 +18,7 @@
 [![C++23](https://img.shields.io/badge/C%2B%2B-23-00599c?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/23)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Citation](https://img.shields.io/badge/cite-CITATION.cff-orange.svg)](CITATION.cff)
-[![v2.1.0 release](https://img.shields.io/badge/release-v2.1.0-success.svg)](CHANGELOG.md)
+[![v3.0.0 release](https://img.shields.io/badge/release-v3.0.0-success.svg)](CHANGELOG.md)
 
 [**Docs**](https://lgili.github.io/Pulsim/) ·
 [**Tutorials**](docs/tutorials/) ·
@@ -259,6 +259,26 @@ publish [`llms.txt`](docs/llms.txt), an index for tools that read one.
 
 ---
 
+## What's new in v3.0
+
+Pulsim 3.0.0 is a **breaking** release: the improvements that 2.1 shipped
+behind options that defaulted off are now the defaults, all at once.
+
+* the **fixed-step engine** restarts at discontinuities and locates diode
+  commutations inside a step (`discontinuity_restart`, the event split);
+* the **exact engine** picks its own output samples (`output_rtol=1e-5`);
+* controlled switches that nothing drives are **refused** instead of
+  silently closed (`undriven='refuse'`);
+* controller ticks sample the state at their own instant
+  (`control_tick='state'`), and devices are stamped through one interface
+  (`device_path='interface'`).
+
+**Most numbers move**, and a fixed-step run costs about 1.25 to 1.4 times
+the instructions it took. Every old behaviour stays reachable for one
+release by an explicit keyword. Before upgrading a study whose numbers you
+have recorded, read the [3.0 release notes](docs/release-3.0-notes.md) and
+the [2.x → 3.0 migration guide](docs/migration-3.0.md).
+
 ## What's new in v2.1
 
 Pulsim 2.1.0 keeps the defaults of the existing `simulate()` options. What
@@ -390,7 +410,8 @@ them is on the roadmap.
 | v1.6.0 | AC-sweep symbolic-reuse: amortise `analyze` across all frequencies | not shipped — still open (v1.6–v1.8 shipped other work, see CHANGELOG) |
 | v1.7.0 | BTF block-triangular ordering — composes with path-union for an extra ~2× on wide multi-bit transitions | not shipped — still open (v1.6–v1.8 shipped other work, see CHANGELOG) |
 | **v2.0.0** | Breaking: `engine='auto'` routing, devices that refuse instead of guessing — see [What's new in v2.0](#whats-new-in-v20) | ✅ released 2026-09-08 |
-| **v2.1.0** | Opt-in exact-engine features, `esdirk43`, ideal switches, external devices, new devices; silent wrong answers fixed — see [What's new in v2.1](#whats-new-in-v21) | release candidate |
+| **v2.1.0** | Opt-in exact-engine features, `esdirk43`, ideal switches, external devices, new devices; silent wrong answers fixed — see [What's new in v2.1](#whats-new-in-v21) | ✅ released 2026-11-25 |
+| **v3.0.0** | Breaking: the improvements built behind options become the defaults (restart rule and event split on the fixed-step engine, the exact engine's output rule, undriven switches refused) — see [What's new in v3.0](#whats-new-in-v30) | ✅ released 2026-12-05 |
 
 ---
 
@@ -402,7 +423,7 @@ If you use Pulsim in academic work, please cite:
 @software{pulsim,
   author  = {Gili, Luiz Carlos},
   title   = {Pulsim: A piecewise-linear state-space simulator for switched-mode power electronics},
-  version = {2.1.0},
+  version = {3.0.0},
   url     = {https://github.com/lgili/Pulsim},
   year    = {2026},
 }

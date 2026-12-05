@@ -250,10 +250,11 @@ def test_energy_balance_electrical_heat_record():
     b = _diode_rig(r_th=1.0, c_th=0.01)
     b.set_device_losses("D1", junction="tj")
     res = p.simulate(b, t_end, dt=1e-5)
-    rows = {r["name"]: r for r in p.device_loss_summary(b, res)}
     e = res.device_energy("D1")
-    assert e["E_cond_electrical"] == pytest.approx(rows["D1"]["E_total"],
-                                                   rel=1e-12)
+    # release (R): under the restart rule the start is a jump and the kernel integrates
+    # from its right limit, 10 A at 1.2 V from t = 0+: the closed form 12 W x t_end
+    # (0.23994 = that minus the first half step, h/2 x 12 W, before the release)
+    assert e["E_cond_electrical"] == pytest.approx(12.0 * t_end, rel=1e-12)
     t = np.asarray(res.times)
     tj = np.asarray(res.v("tj"))
     k0 = 1                                # the first solved sample
@@ -263,6 +264,17 @@ def test_energy_balance_electrical_heat_record():
     ledger = res.heat_injected + res.heat_pending
     assert ledger == pytest.approx(e["E_cond_electrical"], rel=1e-12)
     assert network == pytest.approx(ledger, rel=2 * 1e-5 / t_end)
+
+
+def test_loss_summary_reads_the_start_right_limit():
+    """The stored-sample summary equals the kernel's record (1e-12), as it
+    did on the restart-less engine (both 0.23994 there)."""
+    b = _diode_rig(r_th=1.0, c_th=0.01)
+    b.set_device_losses("D1", junction="tj")
+    res = p.simulate(b, 0.02, dt=1e-5)
+    rows = {r["name"]: r for r in p.device_loss_summary(b, res)}
+    assert rows["D1"]["E_total"] == pytest.approx(
+        res.device_energy("D1")["E_cond_electrical"], rel=1e-12)
 
 
 # trbdf2 runs it (3.1), dsed too (3.3: the junction loop, test_exact_junction_loop)
@@ -386,12 +398,22 @@ def test_a_plecs_part_reaches_the_kernel_uncollapsed(tmp_path, current, t_amb):
     assert junction == "Tj_D1"
     res = p.simulate(b, 0.02, dt=1e-5)
     e = res.device_energy("D1")
-    t = np.asarray(res.times)
-    on = np.asarray(res.switch_states)[:, b.switch_index_of("D1")]
-    i = np.abs(np.where(on, 20.0 * (res.v("a") - 0.7), 1e-9 * res.v("a")))
+    # release: the kernel integrates from the right limits (inner events read with
+    # their right-limit rows)
+    from pulsim._result_views import with_inner_events, with_right_limits
+    rr = with_right_limits(with_inner_events(res))
+    t = np.asarray(rr.times)
+    on = np.asarray(rr.switch_states)[:, b.switch_index_of("D1")]
+    i = np.abs(np.where(on, 20.0 * (rr.v("a") - 0.7), 1e-9 * rr.v("a")))
     i_ax, tj_ax, v = part.conduction["v_on"]
-    p_tab = np.where(on, _bilinear(i_ax, tj_ax, v, i, res.v(junction)) * i, 0.0)
+    p_tab = np.where(on, _bilinear(i_ax, tj_ax, v, i, rr.v(junction)) * i, 0.0)
     want = math.fsum(np.diff(t) * 0.5 * (p_tab[:-1] + p_tab[1:]))
+    # row 0 is the start solved with its diodes re-decided: D1 ON, the source's
+    # current at the ambient junction, so the samples' trapezoid is the kernel's
+    # (4e-12 / 3.8e-11 measured). Before, row 0 kept D1 OFF at 0 A and the
+    # trapezoid lacked h/2 x p(0+) (F-Z-10).
+    assert on[0]
+    assert i[0] == pytest.approx(current, rel=1e-9)
     assert e["E_cond_table"] == pytest.approx(want, rel=1e-9)
     # the junction really heats: the chain carries the table power
     assert res.v(junction)[-1] > t_amb + 1.0

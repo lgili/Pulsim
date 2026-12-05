@@ -130,9 +130,16 @@ DSED_ROUTES = {"dsed_rk45": dict(engine="dsed", integrator="rk45"), "dsed_auto":
 @pytest.mark.parametrize("route", [*ENGINES, *DSED_ROUTES])
 @pytest.mark.parametrize("name", INPUTS)
 def test_every_input_is_read_at_absolute_time(name, route):
+    # (python_gate, pwl) was F-SB-2: an on-grid edge one ulp short of its grid point was
+    # placed a whole step late; closed by the restart line's gate read 0.5001 dt before the
+    # step end (2f9fec67, fc52d7ba)
     b, kw, f = _input(name)
     opts = {**ENGINES, **DSED_ROUTES}[route]
     exact = opts["engine"] in ("dsed", "exact")
+    if exact or opts["engine"] == "auto":
+        # read between the edges: the step-end samples, not the release's output
+        # rule (on a resistive leg it returns the event instants only)
+        opts = {**opts, "output_rtol": 0}
     if exact and name in TIMED_SOURCES:
         # the native adapter evaluates the circuit's sources on the engine's
         # clock from 0: refused by name, never shifted silently
@@ -152,6 +159,22 @@ def test_every_input_is_read_at_absolute_time(name, route):
     assert ok.sum() >= 10
     assert np.abs(v[ok] - f(t[ok])).max() < 1e-3          # absolute t
     assert np.abs(v[ok] - f(t[ok] - TS)).max() > 0.2      # (the probe tells the two apart)
+
+
+def test_an_oracle_less_gate_is_read_at_absolute_time_off_its_placement_step():
+    """The fixed engine's default (restart rule) with a Python gate that has no
+    edge oracle: every sample but the one a step after each edge is f(absolute
+    t); those two (F-SB-2) are exactly the samples at edge + dt."""
+    b, kw, f = _input("python_gate")
+    r = _sim(b, t_end=T, t_start=TS, engine="pwl", dt=1e-7, **kw)
+    t, v = np.asarray(r.times), np.asarray(r.v("a"))
+    off = np.abs(v - f(t)) > 1e-3
+    late = np.zeros(len(t), bool)
+    for e in (1e-4, 1.3e-4):                       # the edges after TS, before T
+        late |= np.abs(t - (e + 1e-7)) < 1e-12
+    edge = np.abs(f(t + 1e-9) - f(t - 1e-9)) > 0.5   # a sample on an edge is a limit
+    assert not (off & ~late & ~edge & (t > TS + 1e-8)).any()
+    assert np.abs(v - f(t - TS)).max() > 0.2      # (the probe tells the two time bases apart)
 
 
 def test_exact_engine_reports_reinit_records_at_absolute_time():
@@ -369,7 +392,7 @@ def _assert_tail(engine, how, full, first, got, probes, t_mid, circuit):
 
 @pytest.mark.parametrize("engine", list(ENGINES))
 @pytest.mark.parametrize("circuit", list(CIRCUITS))
-def test_resume_and_fresh_t_start_match_the_uninterrupted_tail(circuit, engine):
+def test_resume_and_fresh_t_start_match_the_uninterrupted_tail(circuit, engine, request):
     opts = ENGINES[engine]
     t_mid = CIRCUITS[circuit][1]
     full, probes = _run(circuit, opts, T_END)
@@ -390,6 +413,8 @@ def test_resume_and_fresh_t_start_match_the_uninterrupted_tail(circuit, engine):
             _run(circuit, opts, T_END, **fresh)
         return
     got, _ = _run(circuit, opts, T_END, **fresh)
+    # buck / 'auto' (the exact engine): a window's max / min inside an exact step is
+    # read from its closed form since F-Y-3 was fixed (306efc60); the cell holds
     _assert_tail(engine, "fresh", full, first, got, probes, t_mid, circuit)
 
 
@@ -398,7 +423,7 @@ def test_exact_engine_other_integrators_fresh_t_start_matches_the_tail(integrato
     """The per-mode 'auto' and the fixed-step 'bdf2' integrators (a leg with
     no loss port and no diode reaches them): a fresh run at T_MID from the
     state at T_MID reads the gate on the absolute clock."""
-    opts = dict(engine="dsed", integrator=integrator)
+    opts = dict(engine="dsed", integrator=integrator, output_rtol=0)  # release: 0 = the rule off (the step-end samples)
     circ = (lambda: _leg(port=False), 0.43e-3)
     full, probes = _run(circ, opts, T_END)
     first, _ = _run(circ, opts, 0.43e-3)

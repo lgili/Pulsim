@@ -1420,7 +1420,7 @@ plt.show()
 | f_out ≈ 0 (DC) | Lento, dq degenera | **Funciona normalmente** |
 | f_out = f_in (50 Hz) | Batimento não-filtrado | **Funciona normalmente** |
 | Erro da fundamental @ 45 Hz, 100 A | < 1 % (integrador) | < 1 % |
-| THD @ 45 Hz, 100 A | ~6 % | **~3 %** |
+| THD @ 45 Hz, 100 A | ~6 % | **~2.5 %** |
 | Latência | ~1/ω_c (ms) | **1 T_s (0.5 ms)** |
 | Linhas de código | ~150 | ~80 |
 | Usa L do plant | ωL no decoupling | L_out + L_load na inversão (sem integrador: erro de L vira erro de amplitude) |
@@ -1742,9 +1742,9 @@ plt.show()
 * O controle DBPC + cost function + cap PI loop mantém:
     - corrente de saída rastreando bem (mesmo na vizinhança de f_out=f_in);
     - capacitores em torno do alvo de 24 kV;
-    - spread limitado; o pico (~11.0 kV) **não** fica no cruzamento
-      f_out = f_in: aparece no início da rampa (f_out ≈ 2 Hz,
-      t ≈ 0.64 s).
+    - spread limitado; o pico (~9.5 kV) **não** fica no cruzamento
+      f_out = f_in: aparece no início da rampa (f_out ≈ 3 Hz,
+      t ≈ 0.69 s).
 * Na entrada, a corrente fica em fase com a tensão (UPF) com amplitude
   ditada pelo cap-outer loop para manter o balanço energético.
 
@@ -1915,7 +1915,11 @@ print(f"  Threshold reached at: {fsm.threshold_first_reached_at:.3f} s")
 print(f"  Released to RUNNING:  {fsm.released_at:.3f} s")
 print(f"  Final state:          {fsm.state}")
 print("\\nCapacitores ao final:")
-print(f"  V_mean:    {np.mean(ctrl.v_caps_module):.0f} V "
+# The 9-module mean ripples by tens of volts under the cap-PI: one
+# instant is noise, its average over the last 0.5 s is the regulated value.
+_v_mean_hist = np.array(ctrl.v_caps_module_history).mean(axis=1)
+_last = np.array(ctrl.refresh_t_centres) >= T_END - 0.5
+print(f"  V_mean (média, últimos 0.5 s): {_v_mean_hist[_last].mean():.0f} V "
         f"(target {params.v_cap_total_per_module:.0f} V)")
 print(f"  V_spread:  {max(ctrl.v_caps_module)-min(ctrl.v_caps_module):.0f} V")
 '''))
@@ -2096,18 +2100,18 @@ A FSM de pré-carga funciona como um circuito de partida real:
 
 | Fase | i_in | i_out | cap-PI | V_cap_mean |
 |---|---:|---:|---|---|
-| **PRECHARGE** (t < 1.07 s) | 30 A | 0 | off | rampa 0 → 21.6 kV |
-| **STABILIZING** (1.07 → 1.37 s) | 30 A | 0 | off | mantém ~21.6 kV |
-| **RUNNING** (t ≥ 1.37 s) | ditado por cap-PI | **rampa motor** | on | ajusta para 24 kV |
+| **PRECHARGE** (t < 1.17 s) | 30 A | 0 | off | rampa 0 → 21.6 kV |
+| **STABILIZING** (1.17 → 1.47 s) | 30 A | 0 | off | mantém ~21.6 kV |
+| **RUNNING** (t ≥ 1.47 s) | ditado por cap-PI | **rampa motor** | on | ajusta para 24 kV |
 
-* **Tempo de carga**: ~1.1 s para chegar a 90 % do nominal a 30 A.
+* **Tempo de carga**: ~1.2 s para chegar a 90 % do nominal a 30 A.
   Pode ser acelerado aumentando `i_d_in_precharge` (custo: stress
   inicial maior).
 * **Não há corrente de inrush** — i_in é limitada à referência de
   30 A durante toda a precharge.
 * **Após o release**, o cap-PI corrige os últimos ~10 % e mantém
   a **média** dos caps em 24 kV ± 0.2 % (o spread entre módulos fica
-  em ~1.3 kV, ±3 %).
+  em ~1–2 kV, ±4 %).
 * **A partida do motor é segura** porque os caps já estão no
   nominal — o DBPC tem toda a faixa de modulação disponível.
 

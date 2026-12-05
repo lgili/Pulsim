@@ -59,6 +59,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <numbers>
+#include <optional>
 #include <functional>
 #include <limits>
 #include <map>
@@ -219,6 +220,23 @@ public:
                 + current_entry_->b_projection * b_extra;
         }
         return r;
+    }
+
+    /// rhs(t, x) into `out` with no heap call once `out` is sized (the exact
+    /// locator's uncertified dip check; a b_extra_fn still returns a vector), the
+    /// same sums in the same order as rhs()
+    void rhs_into(Real t, const Vector& x, Vector& out) const {
+        ensure_current_resolved_();
+        out.noalias() = current_entry_->A * x;
+        if (!has_dynamic_sources_) {
+            out += current_entry_->b_constant;
+        } else {
+            // rhs()'s `r += b_constant + b_projection * b_extra` as Eigen evaluates it
+            // (EIGEN_CATCH_ASSIGN_XPR_OP_PRODUCT: the sum first, then the product added
+            // in place), spelled out so the product needs no temporary
+            out += current_entry_->b_constant;
+            out.noalias() += current_entry_->b_projection * build_time_varying_b_extra_(t);
+        }
     }
 
     [[nodiscard]] const MaskT& current_mask() const {
@@ -2052,6 +2070,29 @@ public:
             if (i < nn) vs = std::max(vs, std::abs(xf[i]));
             else is = std::max(is, std::abs(xf[i]));
         }
+        // the branch part depends on the adapter's fixed parameters only (as port_gb_):
+        // walked once (~10 calls per accepted step on a PSFB); an in-place edit needs a new adapter.
+        if (!branch_scale_) branch_scale_ = branch_scale_walk_();
+        const BranchScale_& f = *branch_scale_;
+        vs = std::max(vs, f.vs);
+        is = std::max(is, f.is);
+        gmax = f.gmax;
+        gon_max = f.gon_max;
+        sc.c_max = f.c_max;
+        sc.vscale = vs;
+        // A resistor stiffer than every ON switching element (a 1 µΩ ground
+        // link) does not set the current scale: vs·G = 4.8e7 A on a 48 V
+        // flyback let the judge and the LCP read 7.7 mA of reverse current in
+        // an ON clamp diode as rounding. The ON conductances bound what flows.
+        if (gon_max > Real{0}) gmax = std::min(gmax, gon_max);
+        sc.iscale = std::max(is, vs * gmax);
+        return sc;
+    }
+
+    /// port_scale_full's branch part: the sources', drops' and conductances' scales.
+    struct BranchScale_ { Real vs = 0, is = 0, gmax = 0, gon_max = 0, c_max = 0; };
+    [[nodiscard]] PULSIM_STEP_DRIVER BranchScale_ branch_scale_walk_() const {
+        BranchScale_ f;
         using K = pwl::DevicePool::StoredKind;
         for (Index b = 0; b < graph_.num_branches(); ++b) {
             K kind;
@@ -2062,48 +2103,66 @@ public:
             }
             switch (kind) {
             case K::VoltageSource:
-                vs = std::max(vs, std::abs(pool_.voltage_source_params(b).V));
+                f.vs = std::max(f.vs, std::abs(pool_.voltage_source_params(b).V));
                 break;
             case K::SineVoltageSource: {
                 const auto& p = pool_.sine_voltage_source_params(b);
-                vs = std::max(vs, std::abs(p.v_dc) + std::abs(p.v_amplitude));
+                f.vs = std::max(f.vs, std::abs(p.v_dc) + std::abs(p.v_amplitude));
                 break;
             }
             case K::PWMVoltageSource: {
                 const auto& p = pool_.pwm_voltage_source_params(b);
-                vs = std::max({vs, std::abs(p.v_high), std::abs(p.v_low)});
+                f.vs = std::max({f.vs, std::abs(p.v_high), std::abs(p.v_low)});
                 break;
             }
             case K::Diode: {
                 const auto& p = pool_.diode_params(b);
-                vs = std::max({vs, std::abs(p.V_f), std::abs(p.V_th)});
-                gon_max = std::max(gon_max, std::abs(p.g_on));
+                f.vs = std::max({f.vs, std::abs(p.V_f), std::abs(p.V_th)});
+                f.gon_max = std::max(f.gon_max, std::abs(p.g_on));
                 break;
             }
             case K::Switch:
-                gon_max = std::max(gon_max, std::abs(pool_.switch_g_on(b)));
+                f.gon_max = std::max(f.gon_max, std::abs(pool_.switch_g_on(b)));
                 break;
             case K::CurrentSource:
-                is = std::max(is, std::abs(pool_.current_source_params(b).I));
+                f.is = std::max(f.is, std::abs(pool_.current_source_params(b).I));
+                break;
+            // the time-varying ones too: without them a sine current into one ideal diode
+            // across 10 nF had iscale = 1e-12 A, the LCP's port row (h/C = 4e-3 Ohm) scaled
+            // by vscale/iscale to 4e-15, under Lemke's pivot floor: a "secondary ray"
+            case K::SineCurrentSource: {
+                const auto& w = pool_.sine_current_source_params(b).w;
+                f.is = std::max(f.is, std::abs(w.v_dc) + std::abs(w.v_amplitude));
+                break;
+            }
+            case K::PulseCurrentSource: {
+                const auto& w = pool_.pulse_current_source_params(b).w;
+                f.is = std::max({f.is, std::abs(w.v_initial), std::abs(w.v_pulsed)});
+                break;
+            }
+            case K::PwlCurrentSource:
+                for (const Real v : pool_.pwl_current_source_params(b).w.v) f.is = std::max(f.is, std::abs(v));
                 break;
             case K::Resistor:
-                gmax = std::max(gmax, std::abs(pool_.resistor_params(b).G));
+                f.gmax = std::max(f.gmax, std::abs(pool_.resistor_params(b).G));
+                break;
+            // a VCCS's / gyrator's current as a resistor's (vscale·g): a diode fed by one
+            // alone left iscale at its 1e-12 A floor (a CCCS copies a current no
+            // parameter bounds, so it is not counted)
+            case K::VCCS:
+                f.gmax = std::max(f.gmax, std::abs(pool_.vccs_params(b).gm));
+                break;
+            case K::Gyrator:
+                f.gmax = std::max(f.gmax, std::abs(pool_.gyrator_params(b).g));
                 break;
             case K::Capacitor:
-                sc.c_max = std::max(sc.c_max, pool_.capacitor_params(b).C);
+                f.c_max = std::max(f.c_max, pool_.capacitor_params(b).C);
                 break;
             default:
                 break;
             }
         }
-        sc.vscale = vs;
-        // A resistor stiffer than every ON switching element (a 1 µΩ ground
-        // link) does not set the current scale: vs·G = 4.8e7 A on a 48 V
-        // flyback let the judge and the LCP read 7.7 mA of reverse current in
-        // an ON clamp diode as rounding. The ON conductances bound what flows.
-        if (gon_max > Real{0}) gmax = std::min(gmax, gon_max);
-        sc.iscale = std::max(is, vs * gmax);
-        return sc;
+        return f;
     }
 
     /// add-complementarity-mode-selection D3 / task 5.1: structural
@@ -2215,6 +2274,7 @@ private:
     mutable std::unordered_map<MaskT, std::pair<sparse::Matrix, Vector>> port_gb_;   // (G, b_c)
     mutable Vector port_x_full_, port_rhs_, port_sol_;
     mutable std::size_t n_port_solves_ = 0;
+    mutable std::optional<BranchScale_> branch_scale_;   // port_scale_full, walked once
 
     /// The floating islands of the port companion per mask (DECISIONS #30,
     /// events/islands.hpp).

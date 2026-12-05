@@ -136,8 +136,8 @@ def test_voltage_sanity_detector_runs_on_the_exact_engine():
         m.set(0, (t % 100e-6) < 50e-6)
         return m
 
-    with pytest.warns(UserWarning, match="largest voltage"):
-        p.simulate(b, t_end=3e-4, switch_fn=sf, engine="exact")
+    with pytest.warns(UserWarning, match="largest voltage"):   # rule off: the release default is on
+        p.simulate(b, t_end=3e-4, switch_fn=sf, engine="exact", output_rtol=0)
 
 
 def test_the_loss_port_books_the_cut_energy_as_the_fixed_engine_does():

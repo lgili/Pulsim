@@ -264,7 +264,11 @@ def test_recorder_of_the_island_potential_reads_the_centred_samples():
     rec = p.Recorder("r", ["v(p)", "v(p,n)"], keep="every", windows=[(A, B)])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        r = p.simulate(_bridge(), t_end=0.05, engine="dsed", recorders=[rec])
+        # output_rtol=0: the subject is the recorder's line over the samples it steps
+        # through; the release's output rule stores a subset of them, and the
+        # trapezoid of that subset differs by 1.4e-6 rel (m858 map, class a)
+        r = p.simulate(_bridge(), t_end=0.05, engine="dsed", recorders=[rec],
+                       output_rtol=0)
     t = np.asarray(r.times)
     w = (t >= A) & (t <= B)
     vp, vn = np.asarray(r.v("p")), np.asarray(r.v("n"))

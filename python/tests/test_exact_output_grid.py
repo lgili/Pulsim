@@ -1,5 +1,6 @@
 """update-number-changing-release: the exact engine's output-grid rule
-(``simulate(engine='exact', output_rtol=...)``, default off).
+(``simulate(engine='exact', output_rtol=...)``; default 1e-5 since the release,
+``output_rtol=0`` is the old 10 us grid).
 
 Without dt the exact engine sampled every 10 us (the default step cap). With
 ``output_rtol`` each exact step is cut so that linear interpolation between
@@ -11,6 +12,7 @@ of the span off the mpmath truth).
 
 from __future__ import annotations
 
+import math
 import sys
 import warnings
 from pathlib import Path
@@ -123,17 +125,23 @@ def test_the_rule_bounds_linear_interpolation():
 
 
 def test_default_and_explicit_dt_keep_todays_samples():
-    """output_rtol=None is today's run; a dt keeps today's samples whatever
-    output_rtol says. Recorders no longer drop it (F-B2-1: their statistics
-    are each segment's closed form, so the grid moves only the samples)."""
+    """output_rtol=0 is the old grid and the default is output_rtol=1e-5 (the
+    release); a dt keeps the old samples whatever output_rtol says. Recorders
+    no longer drop it (F-B2-1: their statistics are each segment's closed
+    form, so the grid moves only the samples)."""
     def build():
         b = pulsim.CircuitBuilder()
         b.add_voltage_source("V", "a", "gnd", 1.0)
         b.add_resistor("R", "a", "b", 1.0)
         b.add_capacitor("C", "b", "gnd", 1e-5)
         return b
-    base = pulsim.simulate(build(), 1e-4, engine="exact")
+    base = pulsim.simulate(build(), 1e-4, engine="exact", output_rtol=0)
     assert "output_grid" not in base.diagnostics
+    default = pulsim.simulate(build(), 1e-4, engine="exact")
+    rule = pulsim.simulate(build(), 1e-4, engine="exact", output_rtol=1e-5)
+    assert "output_grid" in default.diagnostics
+    np.testing.assert_array_equal(np.asarray(default.times), np.asarray(rule.times))
+    np.testing.assert_array_equal(np.asarray(default.states), np.asarray(rule.states))
     a = pulsim.simulate(build(), 1e-4, engine="exact", dt=1e-6)
     c = pulsim.simulate(build(), 1e-4, engine="exact", output_rtol=1e-4, dt=1e-6)
     np.testing.assert_array_equal(np.asarray(a.times), np.asarray(c.times))
@@ -143,7 +151,7 @@ def test_default_and_explicit_dt_keep_todays_samples():
     assert "output_grid" in c.diagnostics
     on = pulsim.simulate(build(), 1e-4, engine="exact", output_rtol=1e-4)
     assert len(on.times) > len(base.times)
-    for bad in (0.0, -1.0, float("inf"), True):
+    for bad in (-1.0, float("inf"), True):     # 0 is the explicit off since the release
         with pytest.raises(ValueError, match="output_rtol"):
             pulsim.simulate(build(), 1e-4, engine="exact", output_rtol=bad)
 
@@ -170,7 +178,7 @@ def test_events_keep_both_limits_and_order():
     b.add_resistor("R", "out", "gnd", 50.0)
     T = 1e-5
     fn = pulsim.make_pwm_switch_fn(1 / T, 0.3, b.switch_index_of("S"), b.graph.num_switches, 0.0)
-    r0 = pulsim.simulate(b, 40 * T, engine="exact", switch_fn=fn)
+    r0 = pulsim.simulate(b, 40 * T, engine="exact", switch_fn=fn, output_rtol=0)
     r1 = pulsim.simulate(b, 40 * T, engine="exact", switch_fn=fn, output_rtol=1e-4)
     t1 = np.asarray(r1.times)
     assert np.all(np.diff(t1) >= 0)
@@ -191,7 +199,7 @@ def test_the_loss_port_does_not_depend_on_the_output_grid(case):
     from .test_exact_loss_port import E_OFF, E_ON, _buck, _vsi_case
     make, t_end = {"buck": (_buck, 202.5e-6), "vsi": (_vsi_case, 2.03e-3)}[case]
     runs = []
-    for kw in ({}, {"output_rtol": 1e-5}):
+    for kw in ({"output_rtol": 0}, {"output_rtol": 1e-5}):
         b, fn, names = make()
         for n in names:
             b.set_device_losses(n, Tj=125.0, E_on=E_ON, E_off=E_OFF)
@@ -342,3 +350,55 @@ def test_the_analytic_gate_reads_the_projected_flow():
     # a duplicate record a few ulps later is the same mode: removed once
     dup = P + [dict(P[0], t=float(np.nextafter(P[0]["t"], 1.0)))]
     assert metrics.projected_reference(c.exact, dup).n_applied == 5
+
+
+def _output_grid_reference(native_res, ncol, t_start):
+    """The Python block _result_from_native ran before the dict moved to C++
+    (the per-call overhead ratchet): the definition the C++ build is held to."""
+    og = {k: int(native_res[k]) for k in ("n_output_capped", "n_output_unbounded")}
+    og["n_output_samples"] = int(native_res.get("n_output_samples", 0))
+    og["n_output_floored"] = int(native_res.get("n_output_floored", 0))
+    og["n_output_inconsistent"] = int(native_res.get("n_output_inconsistent", 0))   # F-X-8
+    fr = np.asarray(native_res.get("output_floor_row", []), dtype=float)
+    og["output_floor_max"] = float(fr.max()) if fr.size else 0.0
+    og["output_floor_by_column"] = fr[-ncol:] if fr.size >= ncol > 0 else np.zeros(ncol)
+    # the projection keys: _dsed_dispatch._EventProjections (integration 9f80b681: records are an
+    # (n, 4) array, row -1 = none; `capped` added; a row maps only when ncol <= the recovered rows)
+    og["n_projections"] = n = int(native_res.get("n_projections", 0))
+    pm = np.asarray(native_res.get("projection_max_row", []), dtype=float)
+    og["projection_max_by_column"] = pm[-ncol:] if pm.size >= ncol > 0 else np.zeros(ncol)
+    recs = np.asarray(native_res.get("projection_records", np.zeros((0, 4))), dtype=float).reshape(-1, 4)
+    off = pm.size - ncol
+    og["capped"] = n > len(recs)
+    og["projections"] = [
+        {"t": float(t) + t_start, "amplitude": float(a), "tau": float(tau),
+         "column": int(r) - off if 0 < ncol <= pm.size and r >= off else None}
+        for t, a, r, tau in recs]
+    tb = native_res["output_budget_t"]
+    og["output_budget_t"] = None if tb != tb else tb + t_start
+    return og
+
+
+@pytest.mark.parametrize("ncol,t_start,budget", [
+    (3, 0.0, float("nan")), (3, 2.5e-3, 1e-4), (0, 0.0, float("nan")), (6, 1e-6, float("nan"))])
+def test_the_output_grid_dict_is_the_python_definition(ncol, t_start, budget):
+    from pulsim import _pulsim as k
+    raw = {"n_output_capped": 2, "n_output_unbounded": 1, "n_output_samples": 41,
+           "n_output_floored": 3, "output_floor_row": [1e-15, 4e-15, 2e-15, 3e-15, 5e-16],
+           "n_projections": 5, "projection_max_row": [0.5, 2.0, 0.0, 7.0, 1.0],
+           "projection_records": np.array([(1e-5, 2.0, 1, 1e-12), (2e-5, 7.0, 3, 2e-12),
+                                           (3e-5, 1.0, 4, 1e-12), (4e-5, 0.5, -1, 1e-12)]),
+           "output_budget_t": budget}
+    got, want = k._output_grid_dict(raw, ncol, t_start), _output_grid_reference(raw, ncol, t_start)
+    assert list(got) == list(want)
+    for key, w in want.items():
+        if isinstance(w, np.ndarray):
+            np.testing.assert_array_equal(got[key], w)
+            assert got[key].dtype == np.float64
+        else:
+            assert got[key] == w, key
+    nan = dict(raw, output_floor_row=[1e-15, float("nan"), 2e-15])
+    assert math.isnan(k._output_grid_dict(nan, ncol, t_start)["output_floor_max"])
+    empty = {"n_output_capped": 0, "n_output_unbounded": 0, "output_budget_t": float("nan")}
+    got = k._output_grid_dict(empty, ncol, t_start)
+    assert got["output_floor_max"] == 0.0 and got["projections"] == [] and got["n_output_samples"] == 0

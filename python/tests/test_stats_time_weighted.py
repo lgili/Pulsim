@@ -9,6 +9,7 @@ with a repeated event timestamp) they must be exact to rounding.
 """
 
 import math
+import warnings
 
 import numpy as np
 import pytest
@@ -189,7 +190,11 @@ def test_steady_state_stats_window_and_lookup(rectifier_runs):
     # A branch name resolves to its current; an array is taken as is.
     i_l = p.steady_state_stats(fixed, "Lc", t_from=2e-3)
     i_l2 = p.steady_state_stats(fixed, fixed.i("Lc"), t_from=2e-3)
-    assert i_l.mean == i_l2.mean
+    # release: the restart rule (the default) stores quadrature starts, so a
+    # name's mean is res.avg (3.1650590853 A), not the line through the
+    # samples (3.1650593507 A) nor the event-limit trace's (3.1650590860 A)
+    assert i_l.mean == pytest.approx(fixed.avg("i(Lc)", 2e-3, i_l.t_to), rel=1e-12)
+    assert i_l2.mean == p.time_average(fixed.times, fixed.i("Lc"), t_from=2e-3)
     # In steady state the capacitor carries no DC, so the inductor's
     # average current is the load's: V_avg / R.
     assert i_l.mean == pytest.approx(by_from.mean / 2.0, rel=2e-2)
@@ -232,3 +237,59 @@ def test_a_window_a_few_ulps_wide_is_the_line_there():
     b = float(np.nextafter(0.5, 1.0))
     assert p.time_average([0.0, 1.0], [5.0, 5.0], 0.5, b) == pytest.approx(5.0)
     assert p.time_rms([0.0, 1.0], [0.0, 2.0], 0.5, b) == pytest.approx(1.0)
+
+
+def test_steady_state_stats_of_a_name_reads_the_restart_rule_quadrature():
+    """With the restart rule a turn-on falls inside a fixed step and the
+    method starts that sub-step and the next two from quadrature starts
+    (``res.quadrature_starts``), not from the right limit the
+    ``with_event_limits`` view holds. A named trace's mean / RMS are then
+    ``res.avg`` / ``res.rms`` (the same code: rel 1e-12 is round-off of the
+    window arithmetic), and the floating-DC bridge's D1 + D2 charge (the
+    one of ``test_pulsed_readers.py``) closes against the DC side's: seen
+    -6.5e-10; before, through the view, +3.25e-4. Bound 1e-6. The array
+    route keeps the line through the samples (+6.14e-3 here)."""
+    from .test_diode_state_reconstruction import C_DC, R_LOAD, T_END
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("Vac", "s", "gnd", v_dc=0.0, v_amplitude=325.0,
+                              frequency=50.0, phase=0.0)
+    b.add_resistor("Rs", "s", "a", 1e-3)
+    p.topology.add_bridge_rectifier(b, "BR", ac_a="a", ac_b="gnd",
+                                    dc_pos="p", dc_neg="n", V_th=0.7)
+    b.add_capacitor("C", "p", "n", C_DC)
+    b.add_resistor("RL", "p", "n", R_LOAD)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, T_END, engine="pwl", dt=1e-6, discontinuity_restart=True,
+                       enable_substep_state_correction=True)
+    t = np.asarray(r.times)
+    v = np.asarray(r.v("p")) - np.asarray(r.v("n"))
+    q_dc = np.trapezoid(v / R_LOAD, t) + C_DC * (v[-1] - v[0])
+    q = 0.0
+    for d in ("BR__D1", "BR__D2"):
+        st = p.steady_state_stats(r, d, t_from=float(t[0]), kind="i")
+        assert st.mean == pytest.approx(r.avg(f"i({d})"), rel=1e-12)
+        assert st.rms == pytest.approx(r.rms(f"i({d})"), rel=1e-12)
+        q += st.mean * (t[-1] - t[0])
+    assert abs(q / q_dc - 1.0) < 1e-6
+    arr = p.steady_state_stats(r, r.i("BR__D1"), t_from=float(t[0]))
+    assert arr.mean == p.time_average(t, r.i("BR__D1"))
+
+
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2", "dsed"])
+def test_steady_state_stats_mean_of_a_name_is_the_array_mean_without_quadrature_starts(engine):
+    """Without the restart rule's quadrature starts (``pwl`` without the
+    rule, ``trbdf2``, ``dsed``) a named trace's mean is the line through the
+    ``with_event_limits`` samples, bit for bit the mean of that array."""
+    # release: pwl names the rule off (the default turns it on)
+    kw = {"pwl": dict(dt=2e-7, discontinuity_restart=False),
+          "trbdf2": dict(dt=4e-6, rtol=1e-6, atol=1e-9),
+          "dsed": {}}[engine]
+    r = p.simulate(_rectifier(), t_end=3e-3, engine=engine, **kw)
+    qs = getattr(r, "quadrature_starts", None)
+    assert qs is None or len(qs["after"]) == 0
+    w = p.with_event_limits(r)
+    for name, kind in (("Lc", "i"), ("o", "v")):
+        y = w.i(name) if kind == "i" else w.v(name)
+        assert p.steady_state_stats(r, name, t_from=2e-3, kind=kind).mean == \
+            p.time_average(w.times, y, t_from=2e-3)

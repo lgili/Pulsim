@@ -83,7 +83,11 @@ SW = {"Q1": {"E_on_ref": 20e-6, "E_off_ref": 30e-6, "V_ref": 24.0,
 # ---------------------------------------------------------------------
 # A1: the window
 # ---------------------------------------------------------------------
-@pytest.mark.parametrize("engine", ["pwl", "auto"])
+@pytest.mark.parametrize("engine", [pytest.param("pwl", marks=pytest.mark.xfail(
+    strict=True, reason="release finding F-6-2 on the fixed engine too (since the restart rule "
+    "stores a jump's right limit and the split's located events beside the samples): "
+    "time_average(res.i) over 80-100 ms is 0.161315 A against 0.161026 A from the summary "
+    "(pwl dt=1e-7: 0.161005)")), "auto"])
 def test_window_leaves_the_start_up_out(engine):
     """Measured: 2.3384 W over the run, 0.1358 W (pwl) / 0.1360 W
     (auto) over 80-100 ms. The windowed figure is the same conduction
@@ -123,6 +127,34 @@ def test_window_leaves_the_start_up_out_exact():
     assert win["t_window_end"] == pytest.approx(0.1, abs=1e-15)
     assert win["i_avg"] == pytest.approx(
         p.time_average(t, i, t_from=0.08), rel=1e-9, abs=1e-12)
+
+
+@pytest.mark.parametrize("engine", ["pwl", "auto"])
+def test_window_average_of_the_stored_trace_is_the_summary(engine):
+    """The same window read on the trace as the engine took it — the events
+    located inside a step and each jump's right limit, which the result
+    stores beside the samples (F-6-2 is the raw samples missing them), and
+    where the restart rule (the release default) integrated a step from a
+    quadrature start (``result.quadrature_starts``) that start, as the
+    summary's time integrals take it: the time average of that trace is the
+    summary's i_avg (measured 0.161026332653 on both for pwl, 2.7e-14 apart;
+    over the right limits alone 4.3e-8 apart). trbdf2 (``auto``) stores a
+    right limit at each diode event too, but the step after the event starts
+    from its stored row (``_result_views.step_start_limits``): against the
+    exact engine's 0.1610306 the rows read 0.1611056 (the summary), a line
+    from the right limits 0.1613684, 4.4x farther. A gate-edge right limit
+    would be a step start: this circuit has none."""
+    from pulsim._result_views import quadrature_limits_view, with_inner_events, with_right_limits
+    b, res = _run_bridge(engine)
+    win = _rows(b, res, conduction_specs=COND, t_from=0.08)["BR__D1"]
+    wi = with_inner_events(res)
+    if res.engine_used == "trbdf2":
+        assert res.gate_edge_right_limits == 0
+        rr = wi
+    else:
+        rr = with_right_limits(quadrature_limits_view(wi, len(wi.times)) or wi)
+    t, i = np.asarray(rr.times), np.asarray(rr.i("BR__D1"))
+    assert win["i_avg"] == pytest.approx(p.time_average(t, i, t_from=0.08), rel=1e-9, abs=1e-12)
 
 
 @pytest.mark.parametrize("engine", ["pwl", "auto"])

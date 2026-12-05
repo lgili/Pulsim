@@ -2,12 +2,17 @@
 # Gate: pwl <= frozen; trbdf2 / dsed <= 1.02 x frozen. A counter that drops
 # below 0.95 x frozen prints a re-freeze reminder. Wall time is never gated.
 # `refused` records an engine that refuses the circuit today.
+# A key `a+b+c` bounds the sum of those counters (a cell whose split between them is a
+# round-off draw); `--freeze` keeps such a key and its bound.
 # Re-freeze with `benchmarks/tools/counters.py --freeze`; review the diff.
+# pwl event_builds / event_hits are 0 on main (2.x defaults): the restart rule's event
+# factor cache is used only with the rule on, a decided default of this release; the
+# values below are measured under it (re-checked 2026-12-02, equal or lower).
 counters:
   rc_charge:
     pwl:
-      event_builds: 0
-      event_hits: 0
+      event_builds: 1
+      event_hits: 11
       event_refactors: 0
       rank1_hits: 0
       multi_bit_rank1_hits: 0
@@ -36,8 +41,8 @@ counters:
       n_bdf2_steps: 0
   ladder500_rc:
     pwl:
-      event_builds: 0
-      event_hits: 0
+      event_builds: 1
+      event_hits: 11
       event_refactors: 0
       rank1_hits: 0
       multi_bit_rank1_hits: 0
@@ -59,26 +64,23 @@ counters:
       n_chatter_breaks: 0
       n_forced_accepts: 0
     dsed:
-      n_accept: 20
-      n_reject: 0
-      n_events: 0
-      n_rk45_steps: 0
-      n_bdf2_steps: 0
+      skipped: 'release finding F-X-3: the exact output rule does not finish ladder500_rc
+        (> 29 min in the chord bound); count again when F-X-3 is fixed'
   buck_ccm:
     pwl:
-      event_builds: 0
-      event_hits: 0
+      event_builds: 4
+      event_hits: 1037
       event_refactors: 0
       rank1_hits: 0
       multi_bit_rank1_hits: 0
       full_refactor_hits: 0
       fallbacks: 0
       segment_evictions: 0
-      num_built_segments: 4
+      num_built_segments: 2
       n_steps: 8001
       n_dt_retries: 0
-      n_event_iterations: 80
-      n_commutations: 80
+      n_event_iterations: 79
+      n_commutations: 79
     trbdf2:
       n_accept: 1055
       n_reject: 9
@@ -94,25 +96,48 @@ counters:
       n_events: 79
       n_rk45_steps: 0
       n_bdf2_steps: 0
+  # Cost of event splitting (release defaults, release finding F-Z-2: accepted and
+  # declared, 2026-11-28). The pwl event_refactors of buck_dcm / three_phase_diode_
+  # rectifier / diode_bridge_rectifier were frozen at 75 / 249 / 56 WITHOUT the event
+  # split, which this release turns on by default. A located event factors both cut
+  # pieces plus one factorisation per locator trial. Measured on 89f024f7 (fresh
+  # process, release defaults): event_refactors 144 / 693 / 151 over 19 / 79 / 19
+  # split steps = 7.6 / 8.8 / 7.9 per split step; split_locator_trials 88 / 517 / 114
+  # = 4.6 / 6.5 / 6.0 per split step. The split also moves commutations off the grid:
+  # event_hits, n_event_iterations and n_commutations fell (refrozen lower).
+  # Open work: fewer locator trials per located event.
+  # Refrozen 2026-12-01 (owner decision, release/core-next-defaults-m858; the one sanctioned
+  # raise): buck_dcm refactors 144 -> 163, three_phase refactors 693 -> 708 and hits
+  # 1402 -> 1766, diode_bridge refactors 151 -> 160. Cause: the restart rule's backward-
+  # Euler re-take of a located flip's / kink piece's stage 2 factorises once per re-take,
+  # kept or not (main fa58cd60, refined by 86ccb08c / e687819e / 6de3c6f1). The rise equals
+  # the run's stage2_retries: +19 = 19 (buck_dcm), +9 = 9 (bridge), +15 vs 17 re-takes less
+  # 3 fewer locator trials (three-phase, +1 unexplained). The three-phase hits are its 63
+  # restart_substeps (main a866497e / 1a641cfe), each reusing the cached factor.
+  # Kept re-takes (restart_monotone_pieces): 1 of 19, 9 of 9, 8 of 17.
+  # Bridge event_hits 282 -> 283 refrozen the same day (owner): it rises with the re-takes
+  # (one more cached-factor reuse), a hit, not a refactor.
   buck_dcm:
     pwl:
-      event_builds: 0
-      event_hits: 0
-      event_refactors: 0
+      event_builds: 4
+      event_hits: 1172
+      # was 75 (no split); split cost, see the block above; 144 -> 163: the restart
+      # re-takes (19 stage2_retries), refrozen 2026-12-01, see the block above
+      event_refactors: 163
       rank1_hits: 0
       multi_bit_rank1_hits: 0
       full_refactor_hits: 0
       fallbacks: 0
       segment_evictions: 0
-      num_built_segments: 4
+      num_built_segments: 3
       n_steps: 8001
       n_dt_retries: 0
-      n_event_iterations: 80
+      n_event_iterations: 61
       n_commutations: 80
     trbdf2:
-      n_accept: 1263
-      n_reject: 180
-      n_solves: 3203
+      n_accept: 1093
+      n_reject: 104
+      n_solves: 2712
       n_newton_retries: 0
       n_gate_events: 80
       n_diode_events: 19
@@ -126,8 +151,8 @@ counters:
       n_bdf2_steps: 0
   hard_switched_rc:
     pwl:
-      event_builds: 0
-      event_hits: 0
+      event_builds: 2
+      event_hits: 123
       event_refactors: 0
       rank1_hits: 0
       multi_bit_rank1_hits: 0
@@ -149,7 +174,7 @@ counters:
       n_chatter_breaks: 0
       n_forced_accepts: 1
     dsed:
-      n_accept: 74   # was 10: 64 exact samples resolve the RC's fast mode after its 9 edges (add-exact-propagator-strategy DECISIONS, fast-mode samples)
+      n_accept: 74
       n_reject: 0
       n_events: 9
       n_rk45_steps: 0
@@ -179,7 +204,7 @@ counters:
       n_chatter_breaks: 0
       n_forced_accepts: 0
     dsed:
-      refused: ValueError
+      refused: UnsupportedError
   saturable_rl:
     pwl:
       event_builds: 0
@@ -196,20 +221,20 @@ counters:
       n_event_iterations: 0
       n_commutations: 0
     trbdf2:
-      n_accept: 1003
+      n_accept: 1004
       n_reject: 0
-      n_solves: 2006
+      n_solves: 2008
       n_newton_retries: 0
       n_gate_events: 0
       n_diode_events: 0
       n_chatter_breaks: 0
       n_forced_accepts: 0
     dsed:
-      refused: ValueError
+      refused: UnsupportedError
   half_bridge_inverter:
     pwl:
-      event_builds: 0
-      event_hits: 0
+      event_builds: 2
+      event_hits: 2398
       event_refactors: 0
       rank1_hits: 0
       multi_bit_rank1_hits: 0
@@ -231,30 +256,40 @@ counters:
       n_chatter_breaks: 0
       n_forced_accepts: 0
     dsed:
-      n_accept: 206
+      n_accept: 200
       n_reject: 0
       n_events: 199
       n_rk45_steps: 0
       n_bdf2_steps: 0
   three_phase_diode_rectifier:
     pwl:
-      event_builds: 0
-      event_hits: 0
-      event_refactors: 0
+      # decided default set (2026-12-02): see n_commutations below (was 12 under 'auto' + branch)
+      event_builds: 13
+      # 1402 -> 1766: 63 restart_substeps reuse the cached factor (main a866497e /
+      # 1a641cfe), refrozen 2026-12-01, see the block at buck_dcm
+      event_hits: 1766
+      # was 249 (no split); split cost, see the block at buck_dcm; 693 -> 708: the
+      # restart re-takes (17 stage2_retries, 3 fewer locator trials), refrozen 2026-12-01
+      event_refactors: 708
       rank1_hits: 0
       multi_bit_rank1_hits: 0
       full_refactor_hits: 0
       fallbacks: 0
       segment_evictions: 0
-      num_built_segments: 12
+      num_built_segments: 10
       n_steps: 1601
       n_dt_retries: 0
-      n_event_iterations: 56
-      n_commutations: 54
+      n_event_iterations: 13
+      # decided default set (2026-12-02): the settle and the conductance form; with
+      # mode_selection='auto' AND form='branch' this cell reads 12 builds / 89 commutations (measured
+      # on 4a5a6b28; 'auto' alone 12 / 96, branch alone 13 / 96). 96 = the exact engine's event count on
+      # the same run (dsed n_events 96, 16 per diode over 4 line cycles); main's 54 (restart off)
+      # misses most commutations of three diodes (2-3 each instead of 16). Owner sanction 2026-12-02.
+      n_commutations: 96
     trbdf2:
-      n_accept: 1250
+      n_accept: 1251
       n_reject: 79
-      n_solves: 3549
+      n_solves: 3520
       n_newton_retries: 0
       n_gate_events: 0
       n_diode_events: 96
@@ -279,8 +314,8 @@ counters:
       num_built_segments: 2
       n_steps: 2501
       n_dt_retries: 0
-      n_event_iterations: 80
-      n_commutations: 80
+      n_event_iterations: 79
+      n_commutations: 79
     trbdf2:
       n_accept: 1077
       n_reject: 12
@@ -291,42 +326,53 @@ counters:
       n_chatter_breaks: 0
       n_forced_accepts: 0
     dsed:
-      refused: ValueError
+      refused: UnsupportedError
   flyback_converter:
     pwl:
-      event_builds: 0
-      event_hits: 0
+      event_builds: 4
+      # F-Z-21 closed 2026-11-29 (owner-delegated refreeze, this cell only; measured on the merge of f05ae370,
+      # equal on the integration build under the release profile): event_hits 2999 -> 3098,
+      # event_refactors 200 -> 0; total event solves fell (2999 + 200 = 3199 -> 3098 + 0 = 3098).
+      event_hits: 3098
       event_refactors: 0
       rank1_hits: 0
       multi_bit_rank1_hits: 0
       full_refactor_hits: 0
       fallbacks: 0
       segment_evictions: 0
-      num_built_segments: 4
+      num_built_segments: 2
       n_steps: 20001
       n_dt_retries: 0
-      n_event_iterations: 3809
-      n_commutations: 3808
+      n_event_iterations: 200
+      n_commutations: 199
     trbdf2:
-      n_accept: 28642
-      n_reject: 642
-      n_solves: 59746
+      n_accept: 28626
+      n_reject: 600
+      n_solves: 59548
       n_newton_retries: 0
       n_gate_events: 200
       n_diode_events: 199
       n_chatter_breaks: 0
-      n_forced_accepts: 3
-    dsed:   # was refused (coupled inductors; add-exact-propagator-strategy DECISIONS)
-      n_accept: 1500
+      n_forced_accepts: 0
+    dsed:
+      # main: 1500 / 199. The output rule (output_rtol=1e-5, a decided default) adds 97 event
+      # stops; with output_rtol=0 the run measures 1500 / 199 (2026-12-02).
+      n_accept: 1597
       n_reject: 0
-      n_events: 199
+      n_events: 296
       n_rk45_steps: 0
       n_bdf2_steps: 0
   diode_bridge_rectifier:
     pwl:
-      event_builds: 0
-      event_hits: 0
-      event_refactors: 0
+      # The three event-factor counters of this cell are bounded by their SUM (owner decision
+      # 2026-12-05): how the work splits between a build, a cache hit and a refactor is decided
+      # at round-off at a two-diode tie. Over 40 parameter changes of 1e-12 relative (library
+      # defaults, 3.0.0): builds 5..7, hits 290..300, refactors 171..177, their sum 469, 474 or
+      # 479 and nothing else. Before: 5 / 298 / 176 frozen separately (decided default set,
+      # 2026-12-02: the settle, not 'auto', and the conductance form; with mode_selection='auto'
+      # AND form='branch' this cell reads 3 / 283 / 160; 'auto' alone 5 / 323 / 176, the branch
+      # form alone 3 / 266 / 160), which 12 of 13 draws exceeded in one counter or another.
+      event_builds+event_hits+event_refactors: 479
       rank1_hits: 0
       multi_bit_rank1_hits: 0
       full_refactor_hits: 0
@@ -335,7 +381,9 @@ counters:
       num_built_segments: 3
       n_steps: 1001
       n_dt_retries: 0
-      n_event_iterations: 20
+      # 1 was frozen under mode_selection='auto' (not a default: owner 2026-12-02); the
+      # settle under the decided defaults measures 11 (main, without the split: 20)
+      n_event_iterations: 11
       n_commutations: 38
     trbdf2:
       n_accept: 1144

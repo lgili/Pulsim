@@ -17,13 +17,15 @@ If you've used SPICE before, the mental model is similar but the implementation 
 - You're doing **RF / high-frequency PCB** simulations with distributed elements — Pulsim is lumped-only.
 - You need built-in convergence retries that mask physically dubious circuits — the kernel's Newton is principled but unforgiving; expect to think about your circuit.
 
-## New in 2.1
+## New in 3.0
 
-New engines, devices and analyses behind options that default off, and
-many silent wrong answers corrected. Some 2.0 results move and some 2.0
-calls now raise a named error: read the
-[2.0 → 2.1 migration notes](migration-guide.md#from-20-to-21) and the
-[known limitations](known-limitations.md) before upgrading a study.
+The options that defaulted off in 2.x are the defaults now (the fixed
+engine's restart rule and event split, the exact engine's output rule,
+undriven switches refused, controller ticks at their own instant), so
+fixed-step results move, mostly toward the truth: read the [3.0 release notes](release-3.0-notes.md), the
+[2.x → 3.0 migration notes](migration-3.0.md) and the
+[known limitations](known-limitations.md) before upgrading a study. The
+[2.0 → 2.1 notes](migration-guide.md#from-20-to-21) are kept.
 
 ## Using Pulsim with AI assistants
 

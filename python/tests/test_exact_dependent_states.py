@@ -151,3 +151,63 @@ def test_one_record_per_event_and_direction(engine):
         assert len(keys) == len(set(keys)), keys
         for rec in r.reinit_records:
             assert rec.dW >= 0.0 and 0 <= rec.sample < len(r.times)
+
+
+# A null direction of the algebraic block that no state enters (sources in a loop or a
+# cut-set with no capacitor / inductor in it) leaves the circuit without a solution, or
+# without a unique one. Before, the reduction's rounding on those exact zeros passed for a
+# constraint: a VCVS wired across its own 1 V controlling source ran at v(ref) = 0.233 V
+# and +-1.6e16 A, two parallel 1 V / 2 V sources at 2e15 V. Refused by name now.
+def _vcvs_across_its_control(load):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V1", "ref", "gnd", 1.0)
+    b.add_vcvs("E", "vo", "gnd", "ref", "gnd", 100.0)   # (in_pos, in_neg, out_pos, out_neg)
+    if load == "freewheel":
+        b.add_diode("D", "gnd", "a", 1e3, 1e-9)
+        b.add_inductor("L", "a", "vo", 1e-6, i0=2.5)
+    elif load == "rl":
+        b.add_resistor("R", "a", "gnd", 1.0)
+        b.add_inductor("L", "a", "vo", 1e-6, i0=2.5)
+    else:
+        b.add_inductor("L", "vo", "gnd", 1e-6, i0=2.5)
+    return b
+
+
+def _parallel_sources(v2):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V1", "n", "gnd", 1.0)
+    b.add_voltage_source("V2", "n", "gnd", v2)
+    b.add_resistor("R", "n", "o", 1.0)
+    b.add_inductor("L", "o", "gnd", 1e-6, i0=0.0)
+    return b
+
+
+def _refusal(b, engine):
+    with pytest.raises(p.UnsupportedError) as ei:
+        p.simulate(b, 1e-6, engine=engine, dt=1e-7)
+    assert (ei.value.engine, ei.value.feature) == ("dsed", "extraction")
+    assert "a direction no capacitor or inductor enters" in str(ei.value)
+    return str(ei.value)
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("load", ["freewheel", "rl", "inductor"])
+def test_a_vcvs_across_its_own_control_source_is_refused(engine, load):
+    # v(ref) = 1 V = 100 v(vo) is solvable, but the current split between V1 and E is not
+    msg = _refusal(_vcvs_across_its_control(load), engine)
+    assert "no unique solution" in msg and "The currents / voltages of V1, E are" in msg
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_two_parallel_sources_of_different_value_are_refused(engine):
+    msg = _refusal(_parallel_sources(2.0), engine)
+    # the loop's KVL residual, 2 V - 1 V, printed to 6 digits
+    assert "has no solution. The equations of V1, V2" in msg
+    assert "contradict each other by 1 on the scale of V" in msg
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_two_parallel_sources_of_the_same_value_are_refused(engine):
+    # consistent, but the split of the current between them is fixed by nothing
+    msg = _refusal(_parallel_sources(1.0), engine)
+    assert "no unique solution. The equations of V1, V2 repeat each other" in msg

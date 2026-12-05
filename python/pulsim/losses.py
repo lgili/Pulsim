@@ -368,7 +368,7 @@ def _event_limit_peaks(summary, builder, ev, win, switch_bits) -> None:
     (``_result_views.diode_event_limits``) inside the window, where larger.
     Integrals stay on the rows: these right limits start no step. A diode
     turning on into a capacitor peaks there (bridge D2, V_th = 0.7: 462.28 A
-    from the rows, 466.656 A here, 466.664 A on the exact engine)."""
+    from the rows, 466.665 A here, 466.664 A on the exact engine)."""
     if ev is None:
         return
     t, st, ms = ev

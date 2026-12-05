@@ -175,7 +175,7 @@ about it. A real design needs the reset path.
 
 | Check | Pulsim | Analytical | Match |
 |---|---|---|---|
-| Steady-state $V_o$ | $n D V_g/(1 + f_{sw} L_{lk}/R)$ within ~1 % | same (leakage-corrected) | ✅ |
+| Steady-state $V_o$ | $n D V_g/(1 + f_{sw} L_{lk}/R)$ within ~2 % (first-order formula) | same (leakage-corrected) | ✅ |
 | Steady-state $V_o$ vs $k$ | → $n D V_g$ as $k \to 1$ | $n D V_g$ | ✅ |
 | Output ripple | buck formula with $n V_g$ | Erickson 2.31 | ✅ |
 

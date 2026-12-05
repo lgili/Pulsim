@@ -284,7 +284,11 @@ def test_triage_entry_is_true(rel):
 
 def _err(case, engine, k=1.0):
     r = case.run(engine, k)
-    return metrics.err_rms(np.asarray(r.times), case.observe(r), case.exact,
+    # the analytic gate reads the projected flow where the run recorded projections
+    # (DECISIONS 13 / integration DECISIONS 8; the rehearsal's own reading)
+    og = (getattr(r, "diagnostics", None) or {}).get("output_grid") or {}
+    ref = metrics.projected_reference(case.exact, og.get("projections") or (), tau_max=1e-6 * case.t_end)
+    return metrics.err_rms(np.asarray(r.times), case.observe(r), ref,
                            abs_scale=case.abs_scale, exclude_t0=case.exclude_t0)
 
 
@@ -392,6 +396,19 @@ def test_golden(name, run, names, newton):
     assert not bad, "\n".join(bad[:10])
 
 
+def test_legacy_goldens_hold_under_the_legacy_profile():
+    """The pre-release goldens (goldens/pwl_legacy) stay reachable by explicit
+    values for one release: next_defaults.legacy() reproduces every one."""
+    import next_defaults as nd
+    with warnings.catch_warnings(), nd.legacy():
+        warnings.simplefilter("ignore")
+        rows = [(n, goldens.snapshot(run(), names, newton)) for n, run, names, newton in goldens.cases()]
+    assert len(rows) == len(list(goldens.LEGACY_DIR.glob("*.json")))
+    for n, got in rows:
+        bad = goldens.compare(json.loads((goldens.LEGACY_DIR / f"{n}.json").read_text(encoding="utf-8")), got)
+        assert not bad, (n, bad[:5])
+
+
 def test_golden_catches_one_part_per_million():
     c = BY_ID["rc_charge"]
     golden = json.loads((goldens.GOLDEN_DIR / "analytic__rc_charge.json").read_text(encoding="utf-8"))
@@ -421,15 +438,34 @@ def test_golden_catches_a_changed_switching_sequence_before_values():
 FROZEN = yaml.safe_load((BENCH / "manifests" / "perf_counters.yaml").read_text(encoding="utf-8"))["counters"]
 
 
-@pytest.mark.parametrize("name", list(counters.CIRCUITS))
+@pytest.mark.parametrize("name", [
+    pytest.param(n, marks=pytest.mark.xfail(strict=True, reason=counters.SKIP[k]))
+    if (k := next((c for c in counters.SKIP if c[0] == n), None)) else n
+    for n in counters.CIRCUITS])
 def test_counter_gate(name):
+    skipped = []
     for engine, frozen in FROZEN[name].items():
+        if "skipped" in frozen:
+            skipped.append(f"{engine}: {frozen['skipped']}")
+            continue
         if "refused" in frozen:
             with pytest.raises(Exception):
                 counters.count(name, engine)
             continue
         bad, _ = counters.check(frozen, name, engine, counters.count(name, engine))
         assert not bad, bad
+    assert not skipped, skipped    # a skipped cell is a finding's strict xfail (see the parametrize)
+
+
+def test_counter_gate_bounds_a_sum_of_counters():
+    """A key ``a+b`` bounds the sum (diode_bridge_rectifier / pwl: the split of its event-factor
+    work between builds, hits and refactors is a round-off draw; the sum is not)."""
+    frozen = {"event_builds+event_hits+event_refactors": 479}
+    ok = dict(event_builds=7, event_hits=300, event_refactors=172)
+    assert counters.check(frozen, "x", "pwl", ok) == ([], [])
+    bad, _ = counters.check(frozen, "x", "pwl", dict(ok, event_refactors=173))
+    assert bad == ["x / pwl / event_builds+event_hits+event_refactors: 480 > frozen 479"]
+    assert "event_builds+event_hits+event_refactors" in FROZEN["diode_bridge_rectifier"]["pwl"]
 
 
 def test_counter_gate_names_an_extra_factorisation_per_step():

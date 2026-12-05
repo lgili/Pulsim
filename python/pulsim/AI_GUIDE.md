@@ -107,8 +107,8 @@ v_C(tau) = 3.161 V [trbdf2], exact 3.161 V
 ### 3.2 Buck converter with a PWM `switch_fn`
 
 A `switch_fn` maps `t` to a `SwitchStateMask`. On the fixed-step engine
-gate edges fall on the `dt` grid (unless split), so make the on-time a
-whole number of steps (trap 10):
+the split (default) takes gate edges at their instant; still make the
+on-time a whole number of steps (trap 10):
 
 ```python
 DT = 1e-7
@@ -135,7 +135,7 @@ print(f"analytic: dI = {12 * 5e-6 / 100e-6:.3f} A, dV = dI/(8 f C) = "
 ```
 
 ```text
-bits Q1=0 of 3; V_out = 11.999 V, ripple 16.8 mV pp, I_L 0.589 A pp [pwl]
+bits Q1=0 of 3; V_out = 11.999 V, ripple 16.8 mV pp, I_L 0.601 A pp [pwl]
 analytic: dI = 0.600 A, dV = dI/(8 f C) = 16.0 mV
 ```
 
@@ -238,9 +238,9 @@ print(f"Q1: P = {P:.2f} W, T_j peak = {th[0]['T_j_peak']:.1f} C at 5 ms; "
 ```
 
 ```text
-run: Q1 cond 0.905 W, sw 5.034 W; D1 cond 2.453 W
-3-5 ms: Q1 cond 0.878 W, sw 4.987 W; D1 cond 2.422 W
-Q1: P = 5.86 W, T_j peak = 44.2 C at 5 ms; settles near 40 + 1.5 K/W * P = 48.8 C
+run: Q1 cond 0.905 W, sw 5.031 W; D1 cond 2.456 W
+3-5 ms: Q1 cond 0.878 W, sw 4.988 W; D1 cond 2.425 W
+Q1: P = 5.87 W, T_j peak = 44.2 C at 5 ms; settles near 40 + 1.5 K/W * P = 48.8 C
 ```
 
 `P_avg` of a PWL diode is the mean of `v*i`; `V_f` is 0 unless set
@@ -258,7 +258,7 @@ print(f"P_rr = {rr['D1']['P_sw_avg']:.3f} W, {rr['D1']['n_turn_off_events']} "
 ```
 
 ```text
-P_rr = 0.988 W, 500 turn-offs (10 uJ * 100 kHz = 1 W at V_R = 24 V)
+P_rr = 0.986 W, 499 turn-offs (10 uJ * 100 kHz = 1 W at V_R = 24 V)
 ```
 
 ### 3.5 YAML netlist
@@ -317,7 +317,7 @@ for R, v in zip(out.params["R_load"], out.kpis["vout"]):
 ```text
 R_load =   5.0 ohm -> V_out = 12.00 V
 R_load =  10.0 ohm -> V_out = 12.00 V
-R_load = 100.0 ohm -> V_out = 15.79 V
+R_load = 100.0 ohm -> V_out = 15.75 V
 ```
 
 At 100 ohm the buck is in DCM, so `V_out` > `D * V_in`. `p.sweep_path_aware` reuses the factorisation for R/L/C-only
@@ -420,8 +420,8 @@ p.time_average(t, y, t_from=None, t_to=None)
 p.time_rms(t, y, t_from=None, t_to=None)
 p.add_bridge_rectifier(builder, name, *, ac_a, ac_b, dc_pos, dc_neg, g_on=1000.0, g_off=1e-09, V_th=0.7, V_f=0.0, ...)
 p.add_three_phase_vsi(builder, name, *, vdc_pos, vdc_neg, out_a, out_b, out_c, R_on=0.001, R_off=1000000000.0, with_freewheel_diodes=True, V_f=0.7, R_d=0.05, V_th=0.0, ...)
-p.load_yaml_string(yaml_text, *, allow_native_code=None)
-p.load_yaml_file(path, *, allow_native_code=None)
+p.load_yaml_string(yaml_text, *, allow_native_code=None, switch_form='conductance')
+p.load_yaml_file(path, *, allow_native_code=None, switch_form='conductance')
 p.sweep(builder_factory, *, params, kpi_fn, parallel=False, n_workers=None, backend='auto', verbose=True, **simulate_kwargs)
 p.device_loss_summary(builder, result, *, switch_fn=None, core_loss_specs=None, diode_specs=None, switch_specs=None, conduction_specs=None, t_from=None, t_to=None)
 p.device_thermal_summary(builder, result, *, thermal_specs, T_ambient_C=25.0, switch_fn=None, ...)
@@ -460,16 +460,16 @@ Measured on this version; the last column is the fix.
 | 2 | `v.mean()` over a result is the average | The default grid is variable-step, clustered at events. Rectifier of 6.2: `.mean()` 4.607 V vs 6.330 V (-27 %) | `v.avg()` / `v.rms()` (`res.v` is a `Signal` there; `.mean()` warns `GridWarning`), `p.time_average`; exact engine: `p.Recorder(windows=)` |
 | 3 | `p.SwitchStateMask(1)` sets bit 0 | It is a mask of SIZE 1, all OFF | `m = p.SwitchStateMask(b.graph.num_switches); m.set(i, True)` |
 | 4 | MOSFET k is switch bit k | `add_mosfet` adds `<name>_body`, so bits interleave with diodes (below) | `b.switch_index_of(name)` |
-| 5 | Loosening `tol_newton_dx` / `tol_newton_res` fixes a Newton abort | Both are absolute on purpose. Snubbed flyback, `tol_newton_dx=1e-5, tol_newton_res=1e-4`: `auto` 3.53 V, fixed engine 15.31 V, silently | Keep the defaults; read the abort; run `engine='pwl'` with `dt`; fix gate edges, body diodes, initial state |
+| 5 | Loosening `tol_newton_dx` / `tol_newton_res` fixes a Newton abort | Both are absolute on purpose. Formerly, snubbed flyback, `tol_newton_dx=1e-5, tol_newton_res=1e-4`: `auto` 3.53 V, fixed engine 15.31 V, silently | Keep the defaults; read the abort; run `engine='pwl'` with `dt`; fix gate edges, body diodes, initial state |
 | 6 | `p.scope` is a module | `p.scope(b, res, signals=[...])` plots (matplotlib) | `from pulsim.scope import LiveScope` (needs pyqtgraph); `import pulsim.scope as m` gives the function |
-| 7 | Tie an isolated secondary or a floating neutral to ground with a tiny resistor | A milliohm tie is a galvanic bond. Tutorial 04's VSI: a 1 mOhm neutral-to-rail tie drove 58.8 A DC per phase | Leave it to `auto_regularize` (default on): the run's copy gets 1 GOhm per floating subnet (`res.plan.ties`). Own tie: >= 1 MOhm |
+| 7 | Tie an isolated secondary or a floating neutral to ground with a tiny resistor | A milliohm tie is a galvanic bond. Tutorial 04's VSI: a 1 mOhm neutral-to-rail tie drove 60.0 A DC per phase | Leave it to `auto_regularize` (default on): the run's copy gets 1 GOhm per floating subnet (`res.plan.ties`). Own tie: >= 1 MOhm |
 | 8 | `res.v` of a floating DC rail is the DC voltage | It is to ground. Bridge with `ac_b="gnd"`, load across `dp`/`dn`: `v("dp")` spans -0.7..325.0 V, `v("dn")` -325.0..0.7 V; `dp - dn` averages 321.85 V | `res.v("dp") - res.v("dn")`, or ground one DC rail (3.3) |
-| 9 | A fixed-step run is second order | A gate edge, source jump or IC start leaves stale history: 1st order, ringing. RL i0=1: 1.85e-3 at dt=1e-5, 0.92e-3 at 5e-6 | `discontinuity_restart=True` (6.3): gate read at step start; jumping `b_extra_fn` needs `.next_jump_after`; jumps: `reinit_records`, not in windows. Sample 0 reads 0 V |
-| 10 | Any `dt` works with PWM | Gate edges land on the `dt` grid unless split. Buck D = 0.25, 100 kHz, `make_pwm_switch_fn`: 6.24 V at `dt=2e-7` (12.5 steps run as 13), 6.00 V at `1e-7` | Whole-step `D/f_sw` (3.2), or 6.3 + `enable_substep_state_correction=True`: helper edges are split, order 2 |
-| 11 | Omitting `switch_fn` leaves switches open | With `dt`, undriven controlled switches are ALL CLOSED, `simulate` only warns: the buck of 3.2 runs at D = 1, settles at 24.0 V, not 12 V; without `dt`, `auto` refuses | Always pass `switch_fn` with controlled switches |
+| 9 | `discontinuity_restart=False` is harmless | Stale history at each gate edge, source jump and start: first order, ringing | Keep the default |
+| 10 | Any `dt` works with PWM | With the split off (`discontinuity_restart=False`) gate edges land on the `dt` grid. Buck D = 0.25, 100 kHz, `make_pwm_switch_fn`: 6.24 V at `dt=2e-7` (12.5 steps run as 13), 6.00 V at `1e-7`; split on (default): 6.00 V at both | Keep the split on (edges split, order 2), or whole-step `D/f_sw` (3.2) |
+| 11 | Omitting `switch_fn` leaves switches open | Undriven switches are refused by name; `undriven='closed'` runs them ALL CLOSED: the buck of 3.2 then settles at 24.0 V, not 12 V | Pass `switch_fn` for controlled switches |
 | 12 | `except Exception:` around `simulate` keeps a script robust | A broad except turns a refusal into a silent wrong answer | Let it raise, or catch `p.PulsimError` (`.engine`, `.feature`) |
 | 13 | A warning from a run without `dt` is noise | It names what TR-BDF2 could not guarantee (a diode on its conduction boundary, a pulse narrower than its sampling). Silence is no proof: a one-shot pulse under a quarter of the step ceiling (`dt`, else `t_end/1000`) can be skipped | Rerun with `dt`, compare (6.2); `dt` <= 4x the narrowest pulse |
-| 14 | `p.time_rms` (and `.rms`) of a switched current is exact on a fixed grid | Lines join the samples: each edge is a one-step ramp. Buck switch: -6.8e-3 / -3.4e-3 at `dt` = 1e-7 / 5e-8; restart rule -9.3e-4 / -4.5e-4. `device_loss_summary`'s `i_rms` is right | Restart rule: `v = p.with_event_limits(res)`, `p.time_rms(v.times, v.i(...))`; without it `np.sqrt(p.time_average(t, i**2))` |
+| 14 | `p.time_rms(t, y)` of a switched current is exact on a fixed grid | Lines join the samples: each edge is a one-step ramp. Buck switch: -6.8e-3 / -3.4e-3 at `dt` = 1e-7 / 5e-8; restart rule -9.3e-4 / -4.5e-4. `device_loss_summary`'s `i_rms` is right | Pass the result: `p.time_rms(res, "i(Q1)", t_from=...)` (= `res.rms`), rule on or off |
 | 15 | Controllers run each step, chains in insertion order | Ticks at `t_start + k*T`, `ceil(span/T)` times. A chain runs in graph order; a loop with no `DelayBlock`, an unported block, a stateful block with no `p.Rate(T)` raise `ControlGraphBuildError` | `controller_period=` or `p.Rate`; custom code: `p.PythonBlock(fn)` |
 | 16 | No `ResolutionWarning` means resolved | Opt-in (`resolution_diagnostics=True`); estimates, not bounds | Halve `dt` (6.3) |
 
@@ -577,16 +577,16 @@ for r in (fixed, var):
 ```
 
 ```text
-pwl    time-weighted 6.331 V, sample mean 6.330 V
+pwl    time-weighted 6.330 V, sample mean 6.329 V
 trbdf2 time-weighted 6.330 V, sample mean 4.607 V
 ```
 
 The engines agree; the sample mean on the variable grid does not.
 When two engines disagree, check the metric before blaming an engine.
 Compare ripple too: the buck of 3.2 reads 11.999 V on both engines but
-16.8 mV pp with `dt` and 15.4 mV without (analytic 16.0 mV): `min`,
+16.8 mV pp with `dt` and 16.7 mV without (analytic 16.0 mV): `min`,
 `max` and `ripple_pp` are sample extremes, which the variable grid
-(about 20 samples per period) misses. Read ripple from a fixed-`dt`
+(about 8 samples per period) can miss. Read ripple from a fixed-`dt`
 run, or `np.interp` onto a uniform grid.
 
 ### 6.3 Step-size convergence

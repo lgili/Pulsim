@@ -9,7 +9,7 @@ already used by the `PMSM` and `BLDC` motors.
 
 `b.add_induction_machine_mna(...)` solves the machine INSIDE the circuit
 matrix: no one-step lag, second order on `pwl` (a three-phase start
-needs `discontinuity_restart=True`, below) and adaptive on `trbdf2`, and the machine is a device the
+needs the restart rule, the default since 3.0; below) and adaptive on `trbdf2`, and the machine is a device the
 engine conformance matrix knows (`InductionMachineMna`; `dsed` and the AC
 sweep refuse it by name). The observer below stays for existing scripts.
 
@@ -24,8 +24,7 @@ for k, n in enumerate(("ua", "ub", "uc")):
 b.add_induction_machine_mna("M", "ua", "ub", "uc", "nn", "w",
                             R_s=0.5, L_ls=2e-3, R_r=0.4, L_lr=2e-3,
                             L_m=60e-3, pole_pairs=2, J=0.01)
-res = p.simulate(b, t_end=0.2, dt=2e-5, engine="pwl",
-                 discontinuity_restart=True)
+res = p.simulate(b, t_end=0.2, dt=2e-5, engine="pwl")
 speed = res.v("w")               # mechanical speed [rad/s]
 i_a = res.i("M_a")               # stator phase current [A]
 torque = res.signal("M.T_em")    # [N·m]
@@ -48,12 +47,13 @@ pp = 2, 100 V rms, 60 Hz — not a real machine):
 | Locked rotor, 57.88 A rms, 19.97 N·m | equivalent circuit | −2.0e-5, −2.7e-4 |
 | Synchronous speed, 4.277 A rms | equivalent circuit | −6.3e-5; mean torque 0.011 N·m |
 | Slip 0.05, 12.29 A rms, 16.12 N·m | equivalent circuit | +4.5e-4, +4.4e-4 |
-| Free acceleration, speed at 5 instants | SciPy Radau/DOP853, rtol 1e-12 | `pwl` 1.0e-5 at 20 µs (error ratio 4.00 per halving, `discontinuity_restart=True`); `trbdf2` 1.6e-5 at rtol 1e-8, 3.4e-4 at the default rtol |
+| Free acceleration, speed at 5 instants | SciPy Radau/DOP853, rtol 1e-12 | `pwl` 1.0e-5 at 20 µs (error ratio 4.00 per halving, `discontinuity_restart=True`); `trbdf2` 1.6e-5 at rtol 1e-8, 2.1e-4 at the default rtol |
 | Energy `∫p_in = ∫copper + ∫T·ω + ΔW` | — | residual 1.3e-7 of 690 J at 10 µs (second order) |
 
-On `pwl` the start of a three-phase run is first order unless
-`discontinuity_restart=True` (phases b and c are at ±86.6 V at `t = 0`
-with zero current; a plain RL load shows the same).
+On `pwl` the start of a three-phase run is first order without the
+restart rule (`discontinuity_restart=False`, the 2.x default: 7.3e-4 at
+20 µs): phases b and c are at ±86.6 V at `t = 0` with zero current; a
+plain RL load shows the same.
 
 YAML: `type: induction_machine` (keys `phase_nodes`, `neutral_node`,
 `omega_node`, `R_s`, `L_ls`, `R_r`, `L_lr`, `L_m`, `pole_pairs`, `J`,

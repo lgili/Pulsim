@@ -483,3 +483,439 @@ non-stiff modes.
 - **WHEN** a mode with `h/τ = 0.01` is integrated at `h` and at `h/2`
 - **THEN** the global error falls by a factor of 4 within 10 %
 
+### Requirement: Fixed-Step Event Location
+
+The fixed-step engine SHALL locate, inside a step, the time of every
+diode commutation, gate edge and source jump when
+`enable_substep_state_correction` is set. A diode commutation SHALL be
+located by linear interpolation of `SwitchedDiode::crossing_signal`
+between the state at the start of the step and the first solve of the
+event iteration, taken under the bits the step started with. A gate
+edge SHALL be taken from the schedule's `next_edge_after` when it has
+one; a `switch_fn` without it SHALL keep the restart rule's
+start-of-step sampling. `SimulationResult::commutation_events` SHALL record
+the located time.
+
+#### Scenario: Diode turn-off in a DCM buck
+- **GIVEN** a buck in discontinuous conduction at T/100 for 1000
+  periods
+- **WHEN** the result's `commutation_events` are read
+- **THEN** every turn-off event's `t_estimated` is within 0.05 dt of
+  the zero crossing of the inductor current (it is an integer grid
+  index 0.32–0.33 dt early without this change)
+
+#### Scenario: Edge from a schedule with an edge oracle
+- **GIVEN** a `NativePwm2Switch` whose duty is not a whole number of
+  steps
+- **WHEN** it drives a fixed-step run
+- **THEN** each edge is split at `next_edge_after`
+
+### Requirement: Fixed-Step Event Splitting
+
+The fixed-step engine SHALL take a step that contains a located event
+as a trapezoidal sub-step up to the event under the pre-event mask,
+followed by the discontinuity restart rule from the event: an
+SDIRK(2,2) step to the grid point and SDIRK steps for the next two grid
+steps. The stored samples SHALL stay on the uniform grid
+`t_start + k·dt`. Events in one step SHALL be taken in time order; an
+event closer than 1 % of dt to a boundary of its interval SHALL be
+taken at that boundary. Every sub-step solve SHALL pass the stateful
+devices the step size and the integration rule it uses. The engine
+SHALL thereby be second-order accurate for gate edges that do not lie
+on the grid. The number of split steps SHALL be reported in
+`SimulationResult::n_split_steps`.
+
+#### Scenario: Gate edge off the grid is second order
+- **GIVEN** 10 V, a switch, 1 Ω and 1 mH, the switch closing at
+  `(k + 0.3)·dt`
+- **WHEN** it runs at dt = 8, 4, 2 and 1 µs
+- **THEN** the inductor-current error 0.5 ms after the edge is at most
+  1e-5 A at dt = 2 µs (2.43e-3 A on the engine before the restart
+  rule; first order with the restart rule alone, which snaps the edge
+  to a step boundary)
+- **AND** it falls by a factor of at least 3.7 per halving of dt
+
+#### Scenario: Duty that is not a multiple of dt
+- **GIVEN** a 24 V buck (100 µH, 47 µF, 1 Ω, 100 kHz) with D = 0.4567
+  against the exact piecewise-LTI solution
+- **WHEN** it runs 40 periods at T/50 … T/800
+- **THEN** the output-voltage error is at most 2e-5 V at T/50 and
+  falls by a factor of at least 3.5 per halving of dt
+
+#### Scenario: Result does not depend on where the grid falls
+- **GIVEN** a buck in discontinuous conduction run to steady state at
+  T/100, T/101 and T/400
+- **WHEN** the output voltage at the end is compared
+- **THEN** the three values agree to below 1e-4 relative (T/101 is
+  0.47 % away from the other two on the default engine; the restart
+  rule alone already brings it to 6.9e-6)
+
+#### Scenario: Output grid is unchanged
+- **GIVEN** any run with split steps
+- **WHEN** `result.times` is read
+- **THEN** `times[k] = t_start + k·dt·store_every` exactly and
+  `n_split_steps` is greater than zero
+
+#### Scenario: Stateful device in a split step
+- **GIVEN** a circuit with a charge-based nonlinear capacitor and a
+  gate edge inside a step
+- **WHEN** the step is split
+- **THEN** the device is stamped at `dt1` under the trapezoidal rule
+  and at `γ·dt2` for the SDIRK stages, and its result converges at
+  second order (Richardson ratio between 3.4 and 4.7)
+
+### Requirement: Event Splitting Requires The Restart Rule
+
+`enable_substep_state_correction` SHALL require the discontinuity
+restart rule and the engine SHALL raise an error naming both options
+when it is set without it. With the option off the fixed-step engine
+SHALL produce the results of the restart rule alone, bit for bit.
+
+#### Scenario: Option set without the restart rule
+- **GIVEN** `enable_substep_state_correction=True` and
+  `discontinuity_restart=False`
+- **WHEN** `simulate` is called
+- **THEN** it raises `UnsupportedError` (a `ValueError`) that names
+  both options
+
+#### Scenario: Option off
+- **GIVEN** a circuit with off-grid edges
+- **WHEN** it runs with the option off
+- **THEN** its states equal those of the restart rule alone, bit for
+  bit, and `n_split_steps` is 0
+
+### Requirement: Fixed-Step Schedule Evaluation Count
+
+The fixed-step engine SHALL evaluate `switch_fn` exactly once for each
+distinct time at which it solves during a step. Event iterations at the
+same time SHALL reuse that gate mask and combine it with the current
+diode mask. The result SHALL be identical to evaluating `switch_fn`
+before every solve whenever `switch_fn` returns the same mask for the
+same `t` within a step.
+
+#### Scenario: One call per nominal step
+- **GIVEN** a circuit with a PWL diode and a schedule that counts its
+  calls, run without dt-retries or sub-step correction
+- **WHEN** it is run for `N` steps and again for `2N` steps
+- **THEN** the second run makes exactly `N` more calls than the first
+
+#### Scenario: A retry sub-step reads the schedule at its own time
+- **GIVEN** a step that is re-taken as two half-steps
+- **WHEN** the step completes
+- **THEN** the schedule was called once for each of the two sub-step
+  times and not again for the event iterations inside them
+
+#### Scenario: Result unchanged
+- **WHEN** the reference golden circuits are run
+- **THEN** states, the switch-state record and
+  `event_iteration_count` are equal to the goldens (`np.array_equal`)
+
+### Requirement: Fixed-Step Segment Lookup Memoisation
+
+The fixed-step engine SHALL NOT search the mask table for a solve whose
+mask equals the mask of the previous solve, provided the cache has not
+been structurally modified in between. The cache SHALL expose a
+generation counter that changes on every insert, eviction, parametric
+refactor and clear; a memoised segment SHALL be discarded when the
+generation differs. A memoised hit SHALL update the segment's recency
+exactly as a searched hit does.
+
+#### Scenario: Searches bounded by mask changes
+- **GIVEN** a buck converter run for 10 000 steps over 100 PWM periods
+- **WHEN** the run completes
+- **THEN** `counters["segment_searches"]` is at most the number of mask
+  changes plus one
+
+#### Scenario: Eviction invalidates the memo
+- **GIVEN** a lazy cache with a byte budget that holds one segment
+- **WHEN** the mask alternates between two values
+- **THEN** every solve uses a valid segment and the states equal those
+  of a run with an unlimited budget
+
+### Requirement: Fixed-Step Loop Has No Per-Step Scratch Initialisation
+
+The fixed-step engine SHALL allocate and initialise its event-iteration
+scratch once per run. Rollback snapshots SHALL copy only state that a
+rollback restores, and SHALL NOT be taken when no rollback path is
+enabled for the run.
+
+#### Scenario: No rollback path, no snapshot
+- **GIVEN** `max_dt_halvings = 0` and
+  `enable_substep_state_correction = false`
+- **WHEN** a run completes
+- **THEN** `counters["rollback_snapshots"]` is 0 and the states equal
+  the goldens
+
+#### Scenario: Rollback still restores the step start
+- **GIVEN** a circuit whose step is re-taken at a smaller `dt`
+- **WHEN** the run completes
+- **THEN** the states equal those produced before this change
+
+### Requirement: Sparse Source And History Passes
+
+The right-hand-side contribution of sine, PWM and pulse sources SHALL
+be written only to the rows those sources own, from index lists built
+once per run. Companion coefficients that depend only on `dt` and a
+device parameter SHALL be computed once per `dt` value. The assembled
+right-hand side SHALL be bitwise equal to the one produced by the dense
+passes.
+
+#### Scenario: Right-hand side unchanged
+- **WHEN** the reference golden circuits with sine, PWM and pulse
+  sources are run, including one that takes a dt-retry
+- **THEN** the states match the goldens by value and by byte hash
+
+### Requirement: Fixed-Step Loop Counters
+
+A fixed-step run SHALL report `switch_fn_calls`, `segment_searches`
+and `rollback_snapshots`. The counters SHALL be deterministic for a
+given circuit and options.
+
+#### Scenario: Counters are reproducible
+- **WHEN** the same circuit is run twice with the same options
+- **THEN** the three counters are equal between the runs
+
+### Requirement: Fixed-Step Discontinuity Restart
+
+The fixed-step engine SHALL, when
+`SimulationOptions::discontinuity_restart` is set, take the step that
+contains a discontinuity and the next two steps as Alexander SDIRK(2,2)
+steps (`γ = 1 − 1/√2`, L-stable, second order) instead of trapezoidal
+steps, and SHALL keep the trapezoidal rule on every other step. Each
+SDIRK step from `t0` over `h` SHALL be two backward-Euler-like stages of
+`γh`: stage 1 ends at `t0 + γh`; stage 2 ends at `t0 + h` and starts
+from the pseudo previous state `x0* = x0 + ((1 − γ)/γ)(x1 − x0)`; the
+commit SHALL be taken once per step from stage 2.
+
+A discontinuity is:
+- a change of the stamped switch mask (gate or diode) with respect to
+  the previous committed step;
+- a diode flip found by the event iteration of the step itself, including
+  one inside a restart step, which SHALL re-arm the window for the next
+  two steps;
+- a source jump at or inside the step;
+- a jump declared by a `b_extra_fn` through its optional
+  `next_jump_after(t)` attribute;
+- the first step of a run, except a run resumed from a `SolverSnapshot`
+  and a `start_from_dc_op` run.
+
+The number of steps still owed SHALL be carried by
+`SolverSnapshot::restart_steps_left` and its pickle. Both stages SHALL be
+solved on one factor per mask at the fixed stage step `2γ·dt`, built
+once. The number of restart steps SHALL be reported in
+`SimulationResult::n_restart_steps` and the factorisations made for
+them in `SimulationResult::n_restart_factorizations`. Undeclared jumps
+of a `b_extra_fn` SHALL NOT restart. Enabling the rule together with
+`enable_substep_state_correction` SHALL be refused, naming both options.
+
+#### Scenario: Gate edge on the grid is second order
+- **GIVEN** 10 V, a switch (`g_on` = 1e3 S), 1 Ω and 1 mH in series,
+  the switch closing at a grid point `te`
+- **WHEN** it runs on the fixed engine at dt = 4, 2 and 1 µs with the
+  rule on
+- **THEN** the inductor current 0.5 ms after `te` is within 2e-6 A of
+  the exact value at dt = 2 µs (it is 6.07e-3 A off without the rule)
+- **AND** the error falls by a factor of at least 3.7 per halving of dt
+
+#### Scenario: Buck in continuous conduction converges at second order
+- **GIVEN** a 24 V buck (100 µH, 47 µF, 1 Ω, 100 kHz, D = 0.5, PWL
+  switch and diode) with both gate edges on the grid, started from
+  rest, against the exact piecewise-LTI solution
+- **WHEN** it runs for 40 periods at T/50, T/100 and T/200 with the rule
+  on
+- **THEN** the inductor-current error at the end of period 40 is at
+  most 2.5e-7 A at T/50 (1.18e-2 A without the rule)
+- **AND** it falls by a factor of at least 3.8 per halving of dt
+
+#### Scenario: One factor per mask
+- **GIVEN** a buck run of 1000 periods with the rule on
+- **WHEN** the run completes
+- **THEN** the event-solver build and refactor counters are zero and no
+  stage solve refactors
+
+#### Scenario: A consistent start does not restart
+- **GIVEN** a circuit started with `start_from_dc_op=True` whose mask
+  and sources do not change during the run
+- **WHEN** it runs with the rule on and with the rule off
+- **THEN** the two state trajectories are bit-identical and
+  `n_restart_steps` is 0
+
+#### Scenario: A run resumed inside a restart window stays exact
+- **GIVEN** a buck run stopped one step after a gate edge, its
+  `final_snapshot` pickled and resumed
+- **WHEN** both parts use the rule
+- **THEN** the snapshot owes two restart steps and the resumed
+  trajectory equals the uninterrupted one to 1e-12
+
+#### Scenario: Resonant modes survive the restarts
+- **GIVEN** a Q = 50 series tank driven at resonance by a ±50 V PWM
+  source (two restart windows per period)
+- **WHEN** it runs 400 periods at T/50 and T/100 with the rule on
+- **THEN** the steady-state peak current error is within 1.5 times the
+  error without the rule
+- **AND** an ideal LC beside an electrically isolated PWM source keeps
+  its energy after 100 periods within 0.5 % of the rule-off value
+
+#### Scenario: A declared b_extra_fn jump restarts
+- **GIVEN** an RC driven by a 10 V step injected by a `b_extra_fn` that
+  declares its jump through `next_jump_after`
+- **WHEN** it runs at dt = τ/10 with the rule on
+- **THEN** the step restarts and the largest error is below 5e-3 V
+- **AND** the callback is called once per stage time, never twice for
+  the same time
+
+### Requirement: Fixed-Step First Step From An Inconsistent Start
+
+With the restart rule on, the fixed-step engine SHALL be second-order
+accurate from a start that carries no derivative history: a zero
+state, builder initial conditions (`i0=`, `c0=`) and `initial_state=`.
+The first three steps of such a run SHALL be restart steps.
+
+#### Scenario: RL decay from an initial current
+- **GIVEN** 1 Ω and 1 mH in parallel with `i0` = 5 A
+- **WHEN** it runs to 5 τ at dt = 4, 2, 1 and 0.5 µs
+- **THEN** the relative error against `5·exp(−5)` is below 1e-5 at
+  dt = 4 µs (1.997e-3 without the rule) and its order is above 1.85
+- **AND** each of the first three steps multiplies the current by the
+  SDIRK(2,2) amplification factor of `di/dt = −(R/L) i`, and the fourth
+  is trapezoidal
+
+#### Scenario: A start that was already consistent stays second order
+- **GIVEN** an RL driven from rest by a sine source that is 0 V at
+  t = 0
+- **WHEN** it runs to 5 τ at dt = 4 µs
+- **THEN** the relative error stays below 1e-6 and the order above 1.9
+
+### Requirement: Fixed-Step Gate Sampling At The Step Start
+
+With the restart rule on, the fixed-step engine SHALL stamp the step
+`(t_{k−1}, t_k]` with the gate mask `switch_fn(t_{k−1})`, so that a
+right-continuous schedule whose edge lies on a grid point takes effect
+exactly at that point, on the dynamic path and on the static path (no
+inductor or capacitor) alike. `SimulationResult::switch_state_bits`
+SHALL keep recording, for every stored sample, the mask that sample was
+solved under. With the rule off the engine SHALL keep stamping the step
+with `switch_fn(t_k)`.
+
+#### Scenario: Right-continuous PWM on the grid
+- **GIVEN** the RL circuit above and a schedule that is closed for
+  `t ≥ te`, `te` on the grid
+- **WHEN** it runs with the rule on
+- **THEN** the first sample recorded with the closed mask is the one at
+  `te + dt` and the equivalent edge-time error is below 0.01 dt
+  (+0.500 dt without the rule)
+
+#### Scenario: The static path follows the same rule
+- **GIVEN** a switch and resistors only, with a PWM source, run through
+  `run_transient` on a cache built at dt = 0
+- **WHEN** it runs with the rule on
+- **THEN** the first closed sample is one step later than with the rule
+  off and the sample on a PWM jump reads the left limit
+
+#### Scenario: Recorded mask is the stamped mask
+- **GIVEN** any fixed-step run with a `switch_fn`
+- **WHEN** the result is read
+- **THEN** `switch_state_bits[k]` equals the gate mask at the start of
+  the step that produced sample `k`, combined with the diode bits the
+  sample was solved under
+
+### Requirement: Restart Step Event Iteration
+
+Each stage of a restart step SHALL run its own diode event iteration
+from the state at the start of that stage. A diode flip in either stage
+SHALL extend the restart window to cover the following two steps.
+
+#### Scenario: Freewheel diode picks up the inductor current
+- **GIVEN** the buck above at T/100
+- **WHEN** the switch opens on a grid point
+- **THEN** the freewheel diode is ON in the first stage after the edge
+  and the output settles at the reference value (12.229 V at the end of
+  period 40)
+
+#### Scenario: A late diode flip re-arms the window
+- **GIVEN** a series L-C-diode whose half-sine lasts 1.5 dt after a gate
+  edge
+- **WHEN** it runs with the rule on
+- **THEN** the diode turns off in the second restart step and the
+  window is extended: 7 restart steps in all (6 without the re-arm)
+
+#### Scenario: No alternation in the idle interval of a DCM buck
+- **GIVEN** the same buck with 50 Ω and D = 0.3 (discontinuous
+  conduction)
+- **WHEN** it runs at T/100 and at T/400 with the rule on
+- **THEN** `v(sw)` stays within 1 % of `v_out` over the idle interval
+  (it alternates 0.50 V / 26.15 V around 13.31 V without the rule)
+
+#### Scenario: Hard-switched capacitor
+- **GIVEN** 100 V through 10 Ω into a node with 1 nF and a 1 mΩ switch
+  to ground, switched at 100 kHz
+- **WHEN** it runs at dt = 1e-8 with the rule on
+- **THEN** the on-state switch current stays within 10.00 ± 0.01 A
+  (−9.8 / +29.8 A without the rule)
+- **AND** at dt = 1e-9 it stays within 10.00 ± 0.02 A (−79 / +99 A
+  without the rule)
+
+### Requirement: Backward-Euler Stage For Stateful Devices
+
+`pwl::TrBdf2Stage` SHALL provide a `BackwardEuler` stage,
+`dX/dt = (X − X_n)/h_e` with `h_e` the interval the solve advances,
+and the nonlinear capacitor, the saturable inductor (including gapped
+and Jiles–Atherton cores), the Lauritzen diode, the IGBT tail and the
+MNA-native PMSM SHALL each stamp and commit under it, and SHALL each
+extrapolate their stored charge or flux to the stage-2 pseudo previous
+state. The Jacobian of the `BackwardEuler` stage at `h_e` SHALL equal
+the Jacobian of the `Trapezoidal` stage at `2·h_e`; the saturable
+inductor's row SHALL stay in conductance form. Every solve SHALL set the
+device step and the device stage at the single point all solves pass
+through.
+
+#### Scenario: Charge is conserved from the first step
+- **GIVEN** a charge-based nonlinear capacitor charged from rest by a
+  constant 6 A at dt = 2e-11
+- **WHEN** it runs with the rule on
+- **THEN** `Q(v(t))` equals `I·t` to 1e-6 relative at every sample
+  from the first (it equals `I·(t − dt/2)` without the rule)
+
+#### Scenario: Saturable inductor across an edge
+- **GIVEN** a saturable inductor driven into saturation behind a
+  switch that closes on a grid point onto 10 V and 1 Ω, against a
+  reference integrated to 1e-12
+- **WHEN** it runs to 0.5 ms at dt = 4, 2, 1 and 0.5 µs with the rule
+  on and off
+- **THEN** with the rule on the current error falls by a factor of at
+  least 3.7 per halving of dt (it halves without the rule)
+
+#### Scenario: Stateful devices and coupled windings through a restart
+- **GIVEN** a Lauritzen diode reversed by a source jump, an IGBT with a
+  tail turned off by a gate jump, a two-winding transformer behind a
+  switch, and a salient MNA PMSM stepped by a source jump
+- **WHEN** each runs at four step sizes halving from the coarsest with
+  the rule on
+- **THEN** the step-halving differences of the observed current shrink
+  by a factor between 3.5 and 4.6 (second order); without the rule the
+  first three shrink by a factor of about 2
+
+#### Scenario: Same matrix as the trapezoidal stage
+- **GIVEN** each of the five device kinds at an arbitrary operating
+  point
+- **WHEN** it is stamped under `BackwardEuler` at `h_e` and under
+  `Trapezoidal` at `2·h_e`
+- **THEN** the two Jacobian contributions are equal to 1e-14 relative
+
+### Requirement: Fixed-Step Source Jumps
+
+With the restart rule on, the fixed-step engine SHALL know the jump
+times of pulse sources with zero rise or fall time and of PWM voltage
+sources. A step that ends on a jump SHALL evaluate that source at its
+left limit, and the step that starts on the jump SHALL be a restart
+step. A jump strictly inside a step SHALL make that step a restart
+step.
+
+#### Scenario: Source step on the grid into an RC
+- **GIVEN** a 0 → 10 V pulse source whose edge lies on a grid point,
+  1 kΩ and 1 nF (τ = 1 µs)
+- **WHEN** it runs at dt = τ/10, τ/20, τ/40
+- **THEN** the largest error against `10·(1 − exp(−(t − te)/τ))` is at
+  most 5e-3 V at dt = τ/10 (0.475 V without the rule)
+- **AND** it falls by a factor of at least 3.5 per halving of dt
+

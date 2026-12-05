@@ -1245,3 +1245,21 @@ def test_ll09_right_limit_rows_satisfy_kcl_at_mid(monkeypatch):
     kcl = (vcc - vm) / 1e5 - vm / 1e5 + il   # Lload's current runs load_mid -> mid
     assert len(k) > 0
     assert np.all(np.abs(kcl) <= _kcl_mid_bound(vcc, vm, il, n))
+
+
+# F-Z-24 closed 2026-11-29 (f05ae370: the event row reads the OFF law, either form); .scratch/triage15/bf_check.py
+def test_branch_form_dcm_turn_off_right_limit_obeys_the_off_law():
+    # the OFF row is solved in the OFF mode: the law i_D = g_off v_D holds to the solve's
+    # round-off, eps x the row's largest current (~10 A) x a few: 1e-12 A
+    import sys
+    sys.path.insert(0, str(ROOT / "benchmarks" / "tools"))
+    import v1_reader
+    r = _quiet(v1_reader.load(ROOT / "benchmarks/circuits/switching/buck/buck_dcm.yaml").run, "pwl")
+    v, t, k = _limits(r)
+    R = k + 1
+    natural = np.asarray(v.v("ctrl"))[R] < 5.0          # the switch is off: a DCM turn-off, not a gate edge
+    i_d, v_d = np.asarray(v.i("D1"))[R], -np.asarray(v.v("sw"))[R]
+    d1_off = np.abs(i_d) < 1e-3                          # the diode's OFF rows (ON rows carry the load current)
+    sel = natural & d1_off
+    assert sel.sum() >= 30
+    assert np.max(np.abs(i_d[sel] - 1e-6 * v_d[sel])) <= 1e-12

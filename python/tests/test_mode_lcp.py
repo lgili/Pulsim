@@ -3,6 +3,8 @@
 'lcp' replaces the settle: the LCP on the diode ports decides the mode at t = 0 and at every event
 (DECISIONS.md #13). The default keeps the settle and judges each settled mode; an inconsistent one
 is decided by the LCP instead and recorded in ``diagnostics['mode_guard']`` (DECISIONS.md #15).
+Since the number-changing release the default ('auto') IS 'lcp' on dsed for a circuit with a PWL
+diode; the guarded settle these tests compare against is ``mode_selection='legacy'``.
 
 References: trbdf2 at rtol 1e-10 (probes/guard_survey.out, probes/extra_circuits.out) or the
 prototype's exact LCP simulation (test_mode_selection_today.py). The bridges compare p - n: their
@@ -66,6 +68,9 @@ def _sim(b, t_end, fn=None, guard=True, **kw):
     the wrong mode instead of returning it)."""
     if fn is not None:
         kw["switch_fn"] = fn
+    # legacy subject: "the default" here is the guarded settle (pre-release default)
+    kw.setdefault("mode_selection", "legacy")
+    kw.setdefault("output_rtol", 0)  # release: the subject is the engine, not the default output rule's samples
     saved = DD.MODE_GUARD, DD.DIODE_LAW_REL
     DD.MODE_GUARD = guard
     if not guard:
@@ -333,8 +338,9 @@ def test_a_widened_pass_does_not_release_a_diode_before_its_own_turn_off(mode):
         warnings.simplefilter("ignore")
         a, b2 = (buses(p.simulate(_bridge_bank(n), t_end=t_end, engine="pwl", dt=dt))
                  for dt in (5e-7, 2.5e-7))
-        kw = {} if mode is None else {"mode_selection": mode}
-        r = p.simulate(_bridge_bank(n), t_end=t_end, engine="dsed", **kw)
+        # None: the guarded settle (mode_selection='legacy'; 'auto' is 'lcp' since the release)
+        kw = {"mode_selection": "legacy" if mode is None else mode}
+        r = p.simulate(_bridge_bank(n), t_end=t_end, engine="dsed", output_rtol=0, **kw)
     ref = [2 * y - x for x, y in zip(a, b2)]
     dev = max(np.abs(v - e).max() for v, e in zip(buses(r), ref))
     assert dev <= 1e-3, dev
@@ -375,7 +381,7 @@ def test_paralleled_bridges_run_their_cluster_modes_on_the_pade_tier(n):
         return np.interp(tg, r.times, np.asarray(r.v("p")) - np.asarray(r.v("n")))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        r = p.simulate(_paralleled_bank(n), t_end=t_end, engine="dsed")
+        r = p.simulate(_paralleled_bank(n), t_end=t_end, engine="dsed", output_rtol=0)
         ref = p.simulate(_paralleled_bank(n), t_end=t_end, engine="pwl", dt=1e-7,
                          discontinuity_restart=True, enable_substep_state_correction=True)
     rows = r.exact["masks"]
@@ -608,7 +614,8 @@ def test_a_settle_that_hits_its_round_cap_is_decided_by_the_lcp(cap, monkeypatch
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         a, b2 = (bus(p.simulate(bank(), t_end=t_end, engine="pwl", dt=dt)) for dt in (5e-7, 2.5e-7))
-        r = p.simulate(bank(), t_end=t_end, engine="dsed")
+        # legacy subject: the settle's round cap (mode_selection='legacy'; 'auto' is 'lcp')
+        r = p.simulate(bank(), t_end=t_end, engine="dsed", mode_selection="legacy", output_rtol=0)
     assert np.abs(bus(r) - (2 * b2 - a)).max() <= 1e-3
     if cap == 1:
         assert r.diagnostics["mode_guard"]["settle_caps"] > 0
@@ -689,10 +696,12 @@ def _floating_island(off, variant="plain", probe=False):
 
 
 def _island_errors(off, variant):
-    """max |v - exact| over p and n, rows after t = 0, split off and on (exact: dsed)."""
+    """max |v - exact| over p and n, rows after t = 0, split off and on (exact: dsed on a 1 ns
+    grid: its default output stores no row between t = 0 and the edge, and interpolating
+    across that gap read volts off the exact curve)."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        ex = p.simulate(_floating_island(off, variant), t_end=4e-6, engine="dsed")
+        ex = p.simulate(_floating_island(off, variant), t_end=4e-6, engine="dsed", dt=1e-9)
         out = []
         for split in (False, True):
             r = p.simulate(_floating_island(off, variant), t_end=4e-6, dt=1e-6, engine="pwl",
@@ -737,18 +746,60 @@ def _winding_island(k, L2, probe):
     return b
 
 
-@pytest.mark.parametrize("case", ["L", ("w", 0.0, 1e-6), ("w", 0.999, 1e-6), ("w", 0.999, 1e-3)])
-def test_an_island_an_inductor_touches_is_not_shifted(case):
-    """Review of 028303ff: shifting an island's nodes leaves an inductor's current, which
-    carries the stage's error, and a coupled winding's mutual term is not in the shift, so
-    the correction made these worse (v(p) at 2 us, uncorrected -> 028303ff: L 0.104 V ->
-    4.2e-5 V, but k = 0 / 1 uH -0.723 -> +0.979 V, k = 0.999 / 1 uH -8.6e-3 -> -3.49 V,
-    k = 0.999 / 1 mH -2.40 -> +1.79 V). An inductor or winding on the island now disables
-    it: the run equals, bit for bit, the same circuit with a 0 A probe source that makes the
-    island ineligible (028303ff differs there). The uncorrected error itself is decided at
-    round-off (the common mode lost at assembly), so its size is not asserted."""
+def _two_islands(probe):
+    """Review of 887a5499: the 3 ps island and a second one (1 mF r-s on 200 kOhm / 5 MOhm)
+    joined by a 1 mH inductor n -> r."""
+    b = _floating_island(3e-12, probe=probe)
+    b.add_capacitor("C2", "r", "s", 1e-3, 30.0)
+    b.add_resistor("Rr", "r", "gnd", 2e5)
+    b.add_resistor("Rs", "s", "gnd", 5e6)
+    b.add_inductor("Lx", "n", "r", 1e-3)
+    if probe:
+        b.add_current_source("I1", "r", "s", 0.0)
+    return b
+
+
+def _island_beside_an_inductor(probe):
+    """Review of 887a5499: the 3 ps island tied by Rp to a node m that a 1 mH inductor (and
+    1 MOhm) holds to ground."""
+    b = p.CircuitBuilder()
+    b.add_capacitor("Ci", "p", "n", 2e-3, 100.0)
+    b.add_resistor("Rp", "p", "m", 1e6)
+    b.add_inductor("Lm", "m", "gnd", 1e-3)
+    b.add_resistor("Rm", "m", "gnd", 1e6)
+    b.add_resistor("Rn", "n", "gnd", 1e6)
+    b.add_pulse_voltage_source("Vp", "u", "gnd", 0.0, 10.0, t_start=2e-6 - 3e-12, pulse_width=1.0)
+    b.add_resistor("Ru", "u", "w", 10.0)
+    b.add_capacitor("Cw", "w", "gnd", 1e-7)
+    if probe:
+        b.add_current_source("I0", "p", "n", 0.0)
+    return b
+
+
+@pytest.mark.parametrize("case", [("w", 0.0, 1e-6), ("w", 0.999, 1e-6), ("w", 0.999, 1e-3), "two", "beside", "q"])
+def test_an_island_an_inductor_cannot_shift_with_is_not_shifted(case):
+    """Review of 028303ff: it read an inductor's current as a crossing current and shifted
+    the inductor's ends apart, which moved the current that carries the stage's error and
+    left a coupled winding's mutual term out (v(p) at 2 us, uncorrected -> 028303ff:
+    k = 0 / 1 uH -0.723 -> +0.979 V, k = 0.999 / 1 uH -8.6e-3 -> -3.49 V, k = 0.999 / 1 mH
+    -2.40 -> +1.79 V). An inductor to ground (a winding from p; one holding a node the island
+    is tied to by a resistor) or between two capacitor islands (each loses its own common
+    mode: one shift made r, s 1.01 V off for 0.146 V uncorrected, review of 887a5499)
+    disables the correction there, as does a resistor from the inductor's untied node out of
+    the island (q to ground: a uniform shift would break q's own KCL): the run equals, bit
+    for bit, the same circuit with 0 A probe sources that make the islands ineligible. The
+    uncorrected error itself is decided at round-off (the common mode lost at assembly), so
+    its size is not asserted."""
     def build(probe):
-        return _floating_island(3e-12, "L", probe) if case == "L" else _winding_island(case[1], case[2], probe)
+        if case == "two":
+            return _two_islands(probe)
+        if case == "beside":
+            return _island_beside_an_inductor(probe)
+        if case == "q":
+            b = _floating_island(3e-12, "L", probe)
+            b.add_resistor("Rg", "q", "gnd", 1e6)
+            return b
+        return _winding_island(case[1], case[2], probe)
     rows = []
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -757,6 +808,40 @@ def test_an_island_an_inductor_touches_is_not_shifted(case):
                            enable_substep_state_correction=True)
             rows.append((np.asarray(r.times), np.asarray(r.v("p")), np.asarray(r.v("n"))))
     assert all(np.array_equal(a, b) for a, b in zip(rows[0], rows[1]))
+
+
+def _coupled_inside_island():
+    """The 3 ps island with a 1 uH winding p -> q -> 1 kOhm -> n on it, coupled (k = 0.999)
+    to a winding from a to ground loaded by 10 Ohm."""
+    b = _floating_island(3e-12)
+    b.add_inductor("L2", "p", "q", 1e-6)
+    b.add_resistor("Rq", "q", "n", 1e3)
+    b.add_inductor("L1", "a", "gnd", 1e-6)
+    b.add_resistor("Ra", "a", "gnd", 10.0)
+    b.add_inductor_coupling("L1", "L2", 0.999)
+    return b
+
+
+@pytest.mark.parametrize("case", [3e-12, 1e-11, "coupled"])
+def test_an_inductor_inside_a_floating_island_shifts_with_it(case):
+    """An inductor (a coupled winding too) that brings a node no capacitor or source ties
+    (q, its resistor to n) into the island shifts with it: p, q and n move alike, its
+    voltage, current and mutual term are untouched and its current cancels in the summed
+    KCL. Before, an inductor disabled the correction and the split run's sample at 2 us
+    read the common mode off (dsed: 0; the differential and the inductor current were
+    right): 1 mH island 0.104 V at a 3 ps piece, 3.15 V at 10 ps, the coupled winding
+    13.4 V; now 3.1e-7 / 3.1e-7 / 4.7e-10 V (split off: 4.7e-6 / 4.7e-6 / 3.0e-5 V). Bound on
+    that sample: 1e-5 of the 100 V span, 1e-3 V; a miss measures 100x-1.3e4x."""
+    build = _coupled_inside_island if case == "coupled" else (lambda: _floating_island(case, "L"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex = p.simulate(build(), t_end=4e-6, engine="dsed")
+        r = p.simulate(build(), t_end=4e-6, dt=1e-6, engine="pwl", discontinuity_restart=True,
+                       enable_substep_state_correction=True)
+    t = np.asarray(r.times)
+    k = int(np.argmin(np.abs(t - 2e-6)))
+    err = max(abs(np.asarray(r.v(n))[k] - np.interp(t[k], ex.times, ex.v(n))) for n in ("p", "n"))
+    assert err <= 1e-3, err
 
 
 @pytest.mark.parametrize("off", [3e-12, 0.5e-6], ids=["short", "long"])
@@ -810,3 +895,182 @@ def test_a_floating_island_common_mode_jumps_with_a_source_inside_it():
             vc = 100.0 * np.exp(-2e-6 / (2e-3 * 4e6))
             err.append(abs(r.v("p")[k] - (vc + 10.0) / 4.0))
     assert err[1] <= 2 * err[0], err
+
+
+def _trbdf2_island(case, probe):
+    if case == "coupled":
+        b = _coupled_inside_island()
+        if probe:
+            b.add_current_source("I0", "p", "n", 0.0)
+        return b
+    off, variant = {"3ps": (3e-12, "plain"), "0.5us": (0.5e-6, "plain"), "L": (3e-12, "L")}[case]
+    return _floating_island(off, variant, probe)
+
+
+@pytest.mark.parametrize("tight", [False, True], ids=["default", "tight"])
+@pytest.mark.parametrize("case", ["3ps", "0.5us", "L", "coupled"])
+def test_trbdf2_keeps_a_floating_islands_common_mode_on_every_row(case, tight):
+    """The variable-step engine lost the island's common mode in every solve (its C/(gamma*h)
+    stamps dwarf the 2e-6 S hold): every row ~2.1 mV off at h = 4 ns, the 2.8 fs edge step's
+    row 78 V, the final 3 ps step's 2.0 V, an inductor inside the island 50 V. It now applies
+    the fixed engine's shift (same rule, step/island_cm.hpp) to every stored row. Exact
+    common mode: 0 (Rp = Rn, so the summed KCL reads v(p) + v(n) = 0 at every instant); the
+    shift solves it to round-off (~eps*100 V), bound 1e-6 V (a miss: 2e-3..78 V). Every
+    differential quantity is the uncorrected run's (the same circuit with a 0 A probe that makes
+    it ineligible): same steps, v(p) - v(n), v(q) - v(n), the inductor and capacitor currents."""
+    kw = dict(rtol=1e-6, atol=1e-9) if tight else {}
+    runs = []
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for probe in (False, True):
+            runs.append(p.simulate(_trbdf2_island(case, probe), t_end=4e-6, engine="trbdf2",
+                                   record_currents=["Ci"], **kw))
+    r, r0 = runs
+    cm = np.abs(np.asarray(r.v("p")) + np.asarray(r.v("n"))) / 2
+    assert cm.max() <= 1e-6, (cm.max(), r.times[int(np.argmax(cm))])
+    assert np.array_equal(np.asarray(r.times), np.asarray(r0.times))
+    pairs = [np.asarray(x.v("p")) - np.asarray(x.v("n")) for x in runs]
+    pairs += [np.asarray(x.i("Ci")) for x in runs]
+    if case in ("L", "coupled"):
+        pairs += [np.asarray(x.v("q")) - np.asarray(x.v("n")) for x in runs]
+        pairs += [np.asarray(x.i("Li" if case == "L" else "L2")) for x in runs]
+    for a, b in zip(pairs[::2], pairs[1::2]):
+        assert np.max(np.abs(a - b)) <= 1e-9 * max(1.0, np.max(np.abs(b)))
+
+
+@pytest.mark.parametrize("case", ["two", "beside", "q"])
+def test_trbdf2_does_not_shift_an_island_the_rule_refuses(case):
+    """The islands the rule refuses (two capacitor islands joined by an inductor, an island
+    tied to a node an inductor holds to ground, a resistor from the inductor's untied node to
+    ground) keep the uncorrected run, bit for bit (known-limitations: their rows read the
+    common mode off by up to 1e2 V on trbdf2, the differential right)."""
+    def build(probe):
+        if case == "two":
+            return _two_islands(probe)
+        if case == "beside":
+            return _island_beside_an_inductor(probe)
+        b = _floating_island(3e-12, "L", probe)
+        b.add_resistor("Rg", "q", "gnd", 1e6)
+        return b
+    rows = []
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for probe in (False, True):
+            r = p.simulate(build(probe), t_end=4e-6, engine="trbdf2")
+            rows.append((np.asarray(r.times), np.asarray(r.v("p")), np.asarray(r.v("n"))))
+    assert all(np.array_equal(a, b) for a, b in zip(rows[0], rows[1]))
+
+
+def test_trbdf2_shifts_the_right_limit_rows_of_a_floating_island():
+    """Review: on a run with a stateful kind (a saturable buck inductor elsewhere) a gate edge
+    stores a right-limit row from a short re-solve that was not shifted, and shifting the probe
+    it starts from in place moved that re-solve (q - n 2.8 V off). Island: 1 mF charged to 80 V
+    between p and n, a 10 V source m -> p and a 100 uH inductor n -> q -> 2 kOhm -> p inside it,
+    held by 220 kOhm (m) and 4.7 MOhm (n). Its summed KCL is exact: v(m)/Rm + v(n)/Rn = 0 on
+    every solved row; 1.9e-4 A on the right-limit rows uncorrected (39 V off), 4e-20 A now. Bound
+    1e-9 A (0.2 mV on Rm)."""
+    b = p.CircuitBuilder()
+    b.add_capacitor("Ci", "p", "n", 1e-3, 80.0)
+    b.add_voltage_source("Vi", "m", "p", 10.0)
+    b.add_inductor("Li", "n", "q", 1e-4)
+    b.add_resistor("Rq", "q", "p", 2e3)
+    b.add_resistor("Rm", "m", "gnd", 2.2e5)
+    b.add_resistor("Rn", "n", "gnd", 4.7e6)
+    b.add_voltage_source("Vin", "vin", "gnd", 24.0)
+    b.add_switch("S", "vin", "sw", 1e3, 1e-9)
+    b.add_diode("D1", "gnd", "sw", 1e3, 1e-9, 0.0)
+    b.add_saturable_inductor("L", "sw", "vout", 1e-4, 0.3, 2e-5)
+    b.add_capacitor("C", "vout", "gnd", 4.7e-5)
+    b.add_resistor("R", "vout", "gnd", 50.0)
+    fn = p.make_pwm_switch_fn(1e5, 0.3, b.switch_index_of("S"), b.graph.num_switches, 0.0)
+    km, kn = b.node_id_of("m"), b.node_id_of("n")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=40e-6, engine="trbdf2", switch_fn=fn,
+                       recorders=[p.Recorder("rv", ["v(m)", "v(n)"], keep="every", event_rows=True)])
+    S = np.asarray(r.states)
+    R = np.asarray(r.right_limit_states, dtype=float).reshape(-1, S.shape[1])
+    ev = r.events   # second review: the event rows' right side (hooks) read 1.5e-4 A
+    assert len(R) > 0 and len(ev.t) > 0
+    for X in (S[1:], R, np.asarray(ev.left_states), np.asarray(ev.right_states)):   # row 0: the IC as given
+        kcl = np.abs(X[:, km] / 2.2e5 + X[:, kn] / 4.7e6)
+        assert kcl.max() <= 1e-9, kcl.max()
+
+
+def _refused_island(case):
+    """A floating capacitor island the common-mode correction finds and refuses, per class."""
+    if case == "two":
+        return _two_islands(False), {}
+    if case == "beside":
+        return _island_beside_an_inductor(False), {}
+    b = _floating_island(3e-12, "L" if case == "q" else "plain")
+    if case == "q":
+        b.add_resistor("Rg", "q", "gnd", 1e6)
+    elif case == "isrc":
+        b.add_current_source("I0", "p", "n", 0.0)
+    elif case == "vccs":   # on the island (0 S): a controlled current into it
+        b.add_vccs("G1", "w", "gnd", "p", "n", 0.0)
+    elif case == "vcvs_on":   # its output on the island (final review: 52 V off, silent)
+        b.add_vcvs("E2", "w", "gnd", "p", "x", 0.1)
+        b.add_resistor("Rx", "x", "n", 1e3)
+    elif case == "vcvs":   # elsewhere in the run: it reads a node besides its own terminals
+        b.add_vcvs("E1", "w", "gnd", "e", "gnd", 1.0)
+        b.add_resistor("Re", "e", "gnd", 1e3)
+    elif case == "b_extra_fn":
+        n = b.pool.state_size(b.graph)
+        return b, {"b_extra_fn": lambda _t, n=n: [0.0] * n}
+    return b, {}
+
+
+_REASON = {"two": "joins it to another floating capacitor island", "beside": "'Lm' joins it to ground",
+           "q": "'Rg' leaves it from a node held only through an inductor",
+           "isrc": "'I0' (a current source", "vccs": "'G1' (a current source",
+           "vcvs_on": "'E2' (a current source", "vcvs": "'E1' in the run reads a node besides",
+           "b_extra_fn": "the run has a b_extra_fn"}
+
+
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
+@pytest.mark.parametrize("case", list(_REASON))
+def test_a_floating_island_the_correction_refuses_is_named_in_a_warning(case, engine):
+    """An island the rule finds but does not correct keeps the lost common mode (trbdf2: 105 V,
+    24.4 V, 66 V off on `two`, `beside`, `q`; pwl's 3 ps cut sample 0.64-3.8 V) and used to be
+    silent. The run now warns once per island at setup, naming its nodes and the reason."""
+    b, kw = _refused_island(case)
+    if engine == "pwl":
+        kw.update(dt=1e-6, discontinuity_restart=True, enable_substep_state_correction=True)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        p.simulate(b, t_end=4e-6, engine=engine, **kw)
+    msgs = [str(x.message) for x in w if "floating capacitor island" in str(x.message)]
+    assert msgs and all("is not corrected" in m for m in msgs), msgs
+    assert any(_REASON[case] in m and "node(s) p, n" in m for m in msgs), msgs
+    assert len(msgs) == (2 if case == "two" else 1), msgs
+
+
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
+@pytest.mark.parametrize("case", ["eligible", "grounded", "bridge"])
+def test_no_floating_island_warning_without_a_refused_island(case, engine):
+    """Silent on an island the rule corrects, on a grounded circuit (the 2 mF to ground), and on a
+    floating diode bridge (its own path, not this note)."""
+    if case == "bridge":
+        b = p.CircuitBuilder()
+        b.add_sine_voltage_source("Vac", "s", "b", v_dc=0.0, v_amplitude=325.0, frequency=50.0, phase=0.0)
+        b.add_resistor("Rs", "s", "a", 1e-3)
+        p.topology.add_bridge_rectifier(b, "BR", ac_a="a", ac_b="b", dc_pos="dp", dc_neg="dn")
+        b.add_capacitor("C", "dp", "dn", 470e-6)
+        b.add_resistor("RL", "dp", "dn", 1000.0)
+        b.add_resistor("Rt", "dn", "gnd", 1e6)
+        t_end = 2e-3
+    else:
+        b = _floating_island(3e-12)
+        if case == "grounded":
+            b = p.CircuitBuilder()
+            b.add_capacitor("Ci", "p", "gnd", 2e-3, 100.0)
+            b.add_resistor("Rp", "p", "gnd", 1e6)
+        t_end = 4e-6
+    kw = dict(dt=1e-6, discontinuity_restart=True, enable_substep_state_correction=True) if engine == "pwl" else {}
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        r = p.simulate(b, t_end=t_end, engine=engine, **kw)
+    assert not [x for x in w if "floating capacitor island" in str(x.message)]
+    assert list(r.floating_island_notes) == []

@@ -23,6 +23,7 @@
 #include "pulsim/numeric/dense.hpp"
 #include "pulsim/numeric/dictionary.hpp"
 #include "pulsim/numeric/types.hpp"
+#include "pulsim/events/islands.hpp"
 #include "pulsim/pwl/assemble.hpp"
 #include "pulsim/pwl/branch_structure.hpp"
 #include "pulsim/pwl/device_pool.hpp"
@@ -254,6 +255,7 @@ public:
         segments_.clear();
         event_entries_.clear();
         aux_event_entries_.clear();
+        for (auto& t : aux_rich_entries_) t.clear();
         const Size num_switches = graph_.num_switches();
         for (auto mask :
              topology::enumerate_switch_states(num_switches)) {
@@ -278,6 +280,7 @@ public:
         segments_.clear();
         event_entries_.clear();
         aux_event_entries_.clear();
+        for (auto& t : aux_rich_entries_) t.clear();
     }
 
     /// Currently-built dt. Returns 0 for static-only builds.
@@ -695,6 +698,127 @@ public:
             "independent states.");
     }
 
+    /// The general reduction's null directions of G_aa that no state enters: equations
+    /// w with wᵀ·[G_aa G_as] = 0, or unknowns n with [G_aa; G_sa]·n = 0. Either makes the
+    /// pencil sM + G singular for every s (M vanishes off the state block): a loop of
+    /// voltage sources or a cut-set of current sources whose values contradict (no
+    /// solution), or whose currents / voltages nothing fixes (none unique). The H test
+    /// before it misses this when the SVD's rounding on those exact zeros is all that sets
+    /// H's scale (a VCVS across its own 1 V controlling source ran at v = 0.233 V and
+    /// 1.6e16 A). The rank on the equilibrated block, by G_aa's own cut. Refused by name, as
+    /// the index > 2 refusal it refines (same type and "G_aa is singular", so a settle that
+    /// arbitrates that refusal still does). u = Tᵀb.
+    /// A floating node group whose ties fall under G_aa's SVD cut: its common mode lands in the
+    /// null space N, and the reduction turns the ties' KCL sum into a state constraint (the
+    /// capacitor it touches frozen at 0 V, the group at −1e10 V) or, behind two capacitor ties,
+    /// into a fake capacitor loop (v(c) + v(d) = 0) that passes every test after it. Refused by
+    /// name when the group's common mode lies in span(N) (fix-weakly-tied-floating-group).
+    void refuse_weak_group_(const topology::SwitchStateMask& mask, const DenseMatrix& Gaa,
+                            const DenseMatrix& N, const std::vector<Index>& arows) const {
+        constexpr Real kWeak = Real{1e-6};   // dsed's tie rule (builder_adapter, DECISIONS #30)
+        const Index nn = graph_.num_nodes();
+        for (const auto& isl : events::find_islands(graph_, pool_, mask, kWeak)) {
+            Vector e = Vector::Zero(N.rows());
+            for (Index i = 0; i < N.rows(); ++i) {
+                const Index r = arows[static_cast<Size>(i)];
+                // a node reached only through inductors / current sources is a null row of
+                // its own (a legitimate null direction): only the rows the conductances
+                // enter carry the group's shift (review C1)
+                if (r < nn && isl.in[static_cast<std::size_t>(r)] && Gaa.row(i).cwiseAbs().maxCoeff() > Real{0})
+                    e[i] = Real{1};
+            }
+            if (e.sum() == Real{0}) continue;
+            // mostly in span(N): the null direction departs from a uniform shift by about
+            // g_b / (the group's weakest internal link), 2e-3 behind a 100 kOhm link (review F1)
+            const Vector c = N.colPivHouseholderQr().solve(e);
+            if (!((N * c - e).norm() <= Real{0.5} * e.norm())) continue;
+            const auto w = events::weak_group_of(graph_, pool_, mask, isl, kWeak);
+            if (!(w.ratio > Real{0})) continue;
+            // the H test's type and words: the exact engine's island refusal (DECISIONS #27)
+            // takes it where the circuit has port islands, the extraction refusal elsewhere
+            const auto& lead = graph_.node(w.nodes.front()).name;   // the H test's "at node X:" form
+            throw SingularError(
+                "compute_lti_state_space: algebraic block G_aa is numerically singular at node "
+                + (lead.empty() ? "n" + std::to_string(w.nodes.front()) : std::string(lead))
+                + ": a floating node group (switch mask " + mask.to_string() + "): "
+                + events::describe_weak_group(graph_, w)
+                + ", below the rank cut of this reduction (the ties' share of the group's "
+                "equations is under its round-off), so the exact engine cannot fix the group's "
+                "potential. Raise g_off or lower g_on (the ties' and the group's conductances), "
+                "or tie the group to ground through a resistor; engine='pwl' or 'trbdf2' solve "
+                "it to about eps * ratio of the tie voltages");
+        }
+    }
+
+    void refuse_stateless_null_(const topology::SwitchStateMask& mask, const DenseMatrix& Gaa,
+                                const DenseMatrix& Gas, const DenseMatrix& Gsa,
+                                const std::vector<Index>& arows, const Vector& u) const {
+        const Index na = Gaa.rows(), ns = Gas.cols();
+        // the null vector of X's rows (left) or columns, descaled; empty at full rank
+        auto null_of = [](const DenseMatrix& X, bool left) -> Vector {
+            Vector dr(X.rows()), dc(X.cols());
+            for (Index i = 0; i < X.rows(); ++i) {
+                const Real m = X.row(i).cwiseAbs().maxCoeff();
+                dr[i] = m > Real{0} ? Real{1} / m : Real{1};
+            }
+            const DenseMatrix Xr = dr.asDiagonal() * X;
+            for (Index j = 0; j < X.cols(); ++j) {
+                const Real m = Xr.col(j).cwiseAbs().maxCoeff();
+                dc[j] = m > Real{0} ? Real{1} / m : Real{1};
+            }
+            const Eigen::JacobiSVD<DenseMatrix> svd(Xr * dc.asDiagonal(),
+                                                    left ? Eigen::ComputeFullU : Eigen::ComputeFullV);
+            const Vector& sg = svd.singularValues();
+            const Index n = left ? X.rows() : X.cols();
+            const Real tol = sg[0] * Real(std::max<Index>(n, 16))
+                             * std::numeric_limits<Real>::epsilon() * Real{4};
+            Index rho = 0;
+            while (rho < sg.size() && sg[rho] > tol) ++rho;
+            if (rho == n) return Vector{};
+            return left ? Vector(dr.asDiagonal() * svd.matrixU().col(n - 1))
+                        : Vector(dc.asDiagonal() * svd.matrixV().col(n - 1));
+        };
+        DenseMatrix X(na, na + ns), Y(na + ns, na);
+        X << Gaa, Gas;
+        Y << Gaa, Gsa;
+        Vector dir = null_of(X, true);
+        const bool left = dir.size() > 0;
+        if (!left) dir = null_of(Y, false);
+        if (dir.size() == 0) return;
+        dir /= dir.cwiseAbs().maxCoeff();
+        std::string who, lead;   // lead: the equation of weight 1, the residual's scale
+        Real k = Real{0}, kscale = Real{0};
+        for (Index i = 0; i < na; ++i) {
+            const Real ui = u[arows[static_cast<Size>(i)]];
+            k += dir[i] * ui;
+            kscale += std::abs(dir[i] * ui);
+            // a controlled source's gain spreads the weights: names down to 1e-10 of the lead
+            if (std::abs(dir[i]) <= Real{1e-10}) continue;
+            const auto info = describe_row(graph_, pool_, arows[static_cast<Size>(i)]);
+            const std::string nm =
+                info.kind == RowKind::SourceCurrent || info.kind == RowKind::InductorCurrent
+                    ? std::string(graph_.branch_name(info.index)) : info.label;
+            who += (who.empty() ? "" : ", ") + nm;
+            if (lead.empty() && std::abs(dir[i]) == Real{1}) lead = nm;
+        }
+        const std::string head = "compute_lti_state_space: algebraic block G_aa is singular in "
+            "a direction no capacitor or inductor enters (switch mask " + mask.to_string() + "): ";
+        if (left && std::abs(k) > Real{1e-9} * kscale)
+            throw std::runtime_error(head + std::format(
+                "the circuit has no solution. The equations of {} (a loop of voltage sources "
+                "or controlled-source outputs, or a cut-set of current sources) contradict each "
+                "other by {:.6g} on the scale of {}'s equation (V for a source, A for a node). "
+                "Check the source values and a controlled source's port order (in_pos, in_neg, "
+                "out_pos, out_neg)", who, std::abs(k), lead));
+        throw std::runtime_error(head + std::format(
+            "the circuit has no unique solution. {} {} (voltage sources or controlled-source "
+            "outputs in parallel or in a loop, or a node reached only through current "
+            "sources). Check the circuit and a controlled source's port order (in_pos, "
+            "in_neg, out_pos, out_neg)",
+            left ? "The equations of " + who : "The currents / voltages of " + who,
+            left ? "repeat each other" : "are fixed by no equation"));
+    }
+
     [[nodiscard]] ContinuousLTI
     compute_lti_state_space(
         const topology::SwitchStateMask& mask,
@@ -1036,6 +1160,7 @@ public:
                 N = dc.asDiagonal() * svd.matrixV().rightCols(d);
             }
             const int d = static_cast<int>(W.cols());
+            if (d > 0) refuse_weak_group_(mask, Gaa, N, arows);
             // f(x, u) = Af·x + Fs·u_s + Fa·u_a
             DenseMatrix Af(ns, ns), Fs(ns, ns), Fa(ns, na);
             DenseMatrix PGas = P * Gas;
@@ -1107,6 +1232,7 @@ public:
                         "circuit topology does not have a unique algebraic solution "
                         "for this switch mask.");
                 }
+                refuse_stateless_null_(mask, Gaa, Gas, Gsa, arows, Tg.transpose() * b_orig);
                 const DenseMatrix G = hlu.solve(K);            // H⁻¹K (d × ns)
                 const DenseMatrix Pi = DenseMatrix::Identity(ns, ns) - MinvGsaN * G;
                 // a gains N·μ, μ = H⁻¹K·f
@@ -1952,6 +2078,14 @@ public:
         }
     }
 
+    /// Two more out-of-band tables for the right limit's extrapolation solves at
+    /// 4ε and 2ε (`k` = 0, 1), swapped in around them inside swap_aux_events: each
+    /// keeps its own dt per mask, so no table refactors at every event (the counters
+    /// stay the ones swapped in). Call twice (in, out).
+    void swap_aux_rich(int k) const {
+        event_entries_.swap(aux_rich_entries_[static_cast<std::size_t>(k)]);
+    }
+
     /// Any factor of `mask` resident now (the event entry's, else the
     /// segment's at the cache dt), read-only like `resident_factor`; its dt
     /// in `dt_out`. nullptr when none is (add-parameter-sensitivities 6.3:
@@ -2374,6 +2508,7 @@ public:
         // cache silently kept STALE factors here.)
         event_entries_.clear();
         aux_event_entries_.clear();
+        for (auto& t : aux_rich_entries_) t.clear();
 
         // 1. Push the updates into the pool. Each `update_*` mutator
         //    dispatches on the stored device kind; mismatched kinds
@@ -2924,6 +3059,8 @@ private:
     mutable numeric::Dictionary<topology::SwitchStateMask,
                                  EventEntry> aux_event_entries_;
     mutable std::uint64_t aux_counters_[4] = {0, 0, 0, 0};
+    mutable std::array<numeric::Dictionary<topology::SwitchStateMask, EventEntry>, 2>
+        aux_rich_entries_;
 
     // Monotonic recency clock shared by the event-entry LRU and
     // the lazy segment LRU. `mutable` — bumped from const solve

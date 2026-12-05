@@ -112,13 +112,96 @@ def test_f54_f55_pwl_restart_steps_close_the_bridge_charge(V_th):
     quadrature-exact identity is the in-loop recorder's (its window charge
     is C·dv to 1e-11 of scale, test_release_findings_b2). Left limits alone:
     4.9e-3 / 1.0e-3 / 1.2e-3 at V_th = 0.7 (they do not converge)."""
+    # V_th = 0: the table above is the settle's (mode_selection='legacy', named since the
+    # release default 'auto' picks the LCP for this bridge; test_..._under_the_lcp below)
+    ms = dict(mode_selection="legacy") if V_th == 0.0 else {}
     e = []
     for dt in (1e-6, 5e-7):
         b = _bridge(V_th)
-        r = _quiet(p.simulate, b, 0.06, **dict(PWL_REL, dt=dt))
+        r = _quiet(p.simulate, b, 0.06, **dict(PWL_REL, dt=dt, **ms))
         q_in, q_dc = _charges(p.with_event_limits(r))
         e.append(abs(q_in / q_dc - 1))
     assert e[0] <= 4e-4 and e[0] / e[1] >= 3.5, e
+
+
+def _window_charge_errors(view, width=1e-4):
+    """Charge residual (through D1 + D2 minus into the DC side) summed per
+    `width` window of the two-limit trace, and the windows holding a turn-on
+    (the bridge's input current leaves zero), the t = 0 window excluded."""
+    t = np.asarray(view.times)
+    v_p = np.asarray(view.v("p"))
+    i_in = np.asarray(view.i("BR__D1")) + np.asarray(view.i("BR__D2"))
+    dq = (0.5 * (i_in[1:] + i_in[:-1]) * np.diff(t)
+          - (0.5 * (v_p[1:] + v_p[:-1]) / R_LOAD * np.diff(t) + C_DC * np.diff(v_p)))
+    w = np.floor(t[:-1] / width).astype(int)
+    q = np.bincount(w, weights=dq)
+    pk = float(np.abs(i_in).max())
+    off = np.abs(i_in) <= 1e-7 * pk   # the blocked bridge leaks 3.2e-7 A = 7e-9 of the peak
+    on = off[:-1] & ~off[1:]
+    turn_ons = sorted({int(k) for k in w[on]} - {0})
+    return q, turn_ons
+
+
+def test_f54_f55_bridge_charge_closes_at_second_order_under_the_lcp():
+    """The release default (mode_selection='auto' -> the LCP) at V_th = 0: the
+    ideal bridge's ties are decided by the LCP, not the settle. The charge
+    error is asserted per 100 us window, because the run's total mixes two
+    terms of opposite sign that converge at different rates (owner decision
+    2026-12-01; per-window measurements on the release branch m858):
+
+    - the five turn-on windows (0.0143 ... 0.0543 s): -2.114e-7 / -3.621e-8 /
+      -5.385e-9 C each at dt 1 / 0.5 / 0.25 us, ratios 5.84 and 6.72 (the
+      located turn-on converges faster than second order). Asserted per window
+      >= 4, second order's ratio per halving. With the LCP's keep rule
+      disabled the located turn-on is reverted at 0.0243 and 0.0443 s: a
+      first-order error, ratios 3.50 and 2.92 there -- that fails. A smaller
+      first-order leak (below ~13 % of the 1 us window error) would still pass:
+      the located turn-on's faster-than-second order leaves that headroom;
+    - the t = 0 window, where all four diodes are tied as the sine starts:
+      5.406e-6 / 1.475e-6 / 3.968e-7 / 1.041e-7 C at dt 1 / 0.5 / 0.25 /
+      0.125 us, ratios 3.67, 3.72, 3.81, rising toward 4 (3.89, 3.94 down to
+      dt 3.125e-8): second order, pre-asymptotic, and the dominant term.
+      Asserted >= 3.5 on each pair (a first-order start reads 2) and rising.
+      The 0.125 us run serves this window only: there the turn-on windows at
+      0.0243 / 0.0443 s read -1.46e-8 C (ratio 0.37, the keep-rule sites; the
+      others 7.3), an open finding pinned by
+      test_f54_keep_sites_hold_their_order_at_the_finest_step below.
+
+    The total's ratio (3.4987 at 0.5 / 0.25 us) is the positive start term
+    combined with the faster-shrinking negative turn-on terms; it is not an
+    order and is not asserted beyond the 4e-4 bound at dt = 1 us."""
+    e, q, tons = [], [], []
+    for dt in (1e-6, 5e-7, 2.5e-7, 1.25e-7):
+        r = _quiet(p.simulate, _bridge(0.0), 0.06, **dict(PWL_REL, dt=dt))
+        v = p.with_event_limits(r)
+        q_in, q_dc = _charges(v)
+        e.append(abs(q_in / q_dc - 1))
+        qw, tw = _window_charge_errors(v)
+        q.append(qw)
+        tons.append(tw)
+    assert e[0] <= 4e-4, e
+    assert tons[0] == tons[1] == tons[2] == tons[3] and len(tons[0]) == 5, tons
+    for k in tons[0]:
+        r12, r23 = q[0][k] / q[1][k], q[1][k] / q[2][k]
+        assert r12 >= 4.0 and r23 >= 4.0, (k, r12, r23)
+    s = [q[j][0] / q[j + 1][0] for j in range(3)]
+    assert min(s) >= 3.5 and s == sorted(s), s
+
+
+def test_f54_keep_sites_hold_their_order_at_the_finest_step():
+    """The turn-on windows of the test above, one halving further (0.25 -> 0.125 us):
+    every window must still shrink by >= 4 (second order). (Was a strict=False xfail on
+    the release branch: the lone turn-on lost at the keep-rule sites, fixed on main in
+    the integration batches 47 / 49.)"""
+    q, tons = [], []
+    for dt in (2.5e-7, 1.25e-7):
+        r = _quiet(p.simulate, _bridge(0.0), 0.06, **dict(PWL_REL, dt=dt))
+        qw, tw = _window_charge_errors(p.with_event_limits(r))
+        q.append(qw)
+        tons.append(tw)
+    assert tons[0] == tons[1] and len(tons[0]) == 5, tons
+    ratios = {k: q[0][k] / q[1][k] for k in tons[0]}
+    assert min(ratios.values()) >= 4.0, ratios
 
 
 # ---------------------------------------------------------------------------

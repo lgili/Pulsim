@@ -68,6 +68,9 @@ def _run(make, t_end, losses=False, **kw):
         names = _switch_names(b) if make is _vsi else ["Q1", "D1"]
         for n in names:
             b.set_device_losses(n, Tj=125.0, E_on=e_on, E_off=e_off)
+    # legacy subject: continuity at common instants needs the old grid on both runs (a run resumed
+    # under the release default output_rtol=1e-5 samples its own grid: test_exact_output_rule_combinations)
+    kw.setdefault("output_rtol", 0)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return p.simulate(b, t_end, switch_fn=fn, engine="exact", **kw)
@@ -175,8 +178,9 @@ def test_a_closed_loop_resumed_on_its_tick_continues_the_uninterrupted_run():
     from .test_control_graph_queue_resume import SPLITS, T2, _duty
     from .test_control_graph_queue_resume import _run as crun
     from .test_control_graph_queue_resume import _split as csplit
-    (_b, loop_f), rf = crun("exact", T2)
-    loop_s, r2 = csplit("exact", SPLITS["on_tick"], pickled=True, fresh=True)
+    # legacy subject: the old output grid on both runs (see _run)
+    (_b, loop_f), rf = crun("exact", T2, output_rtol=0)
+    loop_s, r2 = csplit("exact", SPLITS["on_tick"], pickled=True, fresh=True, output_rtol=0)
     np.testing.assert_allclose(_duty(loop_s), _duty(loop_f), rtol=1e-12, atol=0)
     tf, vf = np.asarray(rf.times), np.asarray(rf.v("out"))
     t2, v2 = np.asarray(r2.times), np.asarray(r2.v("out"))
@@ -256,9 +260,11 @@ def test_a_run_on_a_route_that_keeps_no_snapshot_names_why_at_resume():
 
 
 def test_an_explicit_auto_that_would_not_continue_the_snapshot_is_refused():
-    a = p.simulate(_rc(), 2e-3, engine="dsed", integrator="rk45")
+    # legacy subject: integrator 'auto' on the old output grid (output_rtol=0)
+    a = p.simulate(_rc(), 2e-3, engine="dsed", integrator="rk45", output_rtol=0)
     with pytest.raises(p.UnsupportedError) as ei:
-        p.simulate(_rc(), 4e-3, engine="dsed", integrator="auto", resume_from=a.final_snapshot)
+        p.simulate(_rc(), 4e-3, engine="dsed", integrator="auto", resume_from=a.final_snapshot,
+                   output_rtol=0)
     assert ei.value.feature == "resume_from" and "integrator='auto'" in str(ei.value)
     # where 'auto' itself routes to the event-driven integrator (diodes), it runs
     s = _run(_ccm, 100e-6)
@@ -313,3 +319,55 @@ def test_what_depends_on_the_runs_end_time_today(make):
     assert len(ih) > 0.9 * len(th)
     xu, xh = np.asarray(u.states), np.asarray(h.states)
     np.testing.assert_allclose(xh[ih], xu[iu], rtol=0, atol=1e-12 * np.abs(xu).max())
+
+
+def test_auto_resumes_an_exact_snapshot_on_the_route_that_wrote_it(monkeypatch):
+    """The opt-in exact route (_plan.AUTO_EXACT_ROUTE; owner 2026-12-02: not a
+    default): engine='auto' without dt runs the exact engine, so the resume
+    leg of the same call takes the route that wrote the snapshot (it was
+    refused by name while 'auto' never routed there). A call that leaves the
+    exact route (a dt: the fixed step) is still refused by name."""
+    monkeypatch.setattr(p._plan, "AUTO_EXACT_ROUTE", True)
+
+    def leg(t_end, **kw):
+        b, fn = _ccm()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return p.simulate(b, t_end, switch_fn=fn, **kw)
+    a = leg(100e-6)
+    assert a.engine_used == "dsed"
+    r = leg(200e-6, resume_from=pickle.loads(pickle.dumps(a.final_snapshot)))
+    u = leg(200e-6)
+    assert r.engine_used == "dsed" and np.asarray(r.times)[0] == a.final_snapshot.t
+    xr, xu = np.asarray(r.final_snapshot.x), np.asarray(u.final_snapshot.x)
+    assert np.max(np.abs(xr - xu)) <= 1e-9 * np.max(np.abs(xu))
+    with pytest.raises(p.UnsupportedError, match="written by the exact engine") as ei:
+        leg(200e-6, dt=1e-8, resume_from=a.final_snapshot)
+    assert (ei.value.feature, ei.value.engine) == ("resume_from", "auto")
+    # a refusal of the exact engine on this route stands as it is (no other
+    # engine continues its snapshot): here, a resume that would relabel time
+    with pytest.raises(p.UnsupportedError) as ei:
+        leg(200e-6, resume_from=a.final_snapshot, t_start=50e-6)
+    assert (ei.value.feature, ei.value.engine) == ("resume_from", "dsed")
+    assert "written by the exact engine" not in str(ei.value)
+
+
+def test_auto_falls_back_when_the_exact_routes_plan_refuses(monkeypatch):
+    """The opt-in exact route: 'auto' without dt takes the exact engine; a refusal by name in
+    its PLAN (controllers with t_start) lands the run on the variable step, as
+    a refusal in the run does — the same samples as engine='trbdf2' asked by
+    name."""
+    from .test_tstart_time_base import _buck as tick_buck
+    monkeypatch.setattr(p._plan, "AUTO_EXACT_ROUTE", True)
+
+    def run(engine):
+        b, kw, _ = tick_buck()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return p.simulate(b, t_end=6e-4, t_start=4e-4, engine=engine, rtol=1e-8, **kw)
+    a, t = run("auto"), run("trbdf2")
+    assert a.engine_used == "trbdf2"
+    np.testing.assert_array_equal(np.asarray(a.times), np.asarray(t.times))
+    np.testing.assert_array_equal(np.asarray(a.states), np.asarray(t.states))
+    with pytest.raises(p.UnsupportedError, match="t_start != 0"):
+        run("exact")

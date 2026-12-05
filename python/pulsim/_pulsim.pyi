@@ -300,7 +300,9 @@ class SimulationResult:
     def rms(self, probe: str, t0 = None, t1 = None) -> float:
         """
         RMS of ``probe`` over [t0, t1]: exact for the line between stored
-        samples (``h(a^2 + ab + b^2)/3`` per step; see :meth:`avg`).
+        samples (``h(a^2 + ab + b^2)/3`` per step; see :meth:`avg`), except a
+        ``pwl`` step that flips a switch / diode mask without the restart
+        rule: the trapezoidal rule's jump at its midpoint, ``h(a^2 + c^2)/2``.
         """
     @property
     def _device_losses(self) -> list[DeviceLossRecord]:
@@ -313,7 +315,7 @@ class SimulationResult:
     @property
     def counters(self) -> dict[typing.Any, typing.Any]:
         """
-        Fixed-step loop counters (pwl engine; 0 elsewhere): `switch_fn_calls` (schedule evaluations in the step loop, one per distinct solve time), `segment_searches` (segment lookups not absorbed by the last-segment memo), `rollback_snapshots` (steps whose pre-step state was copied for a possible rollback).
+        Fixed-step loop counters (pwl engine; 0 elsewhere): `switch_fn_calls` (schedule evaluations in the step loop, one per distinct solve time), `segment_searches` (segment lookups not absorbed by the last-segment memo), `rollback_snapshots` (steps whose pre-step state was copied for a possible rollback), `newton_tie_accepts` / `newton_tie_residual_max` (solves accepted with an isolated island's preflight tie stiffened, and the largest residual they left on the original equations, in A).
         """
     @property
     def cpu_time_seconds(self):
@@ -341,6 +343,11 @@ class SimulationResult:
     def final_snapshot(self) -> SolverSnapshot:
         """
         Complete state at the end of the run. Pass it to simulate(resume_from=...) to continue EXACTLY where this left off.
+        """
+    @property
+    def floating_island_notes(self) -> list[str]:
+        """
+        One line per floating capacitor island held to ground only by resistors whose common-mode voltage the engine found and did not correct (simulate() warns once per run).
         """
     @property
     def gate_edge_right_limits(self) -> int:
@@ -474,30 +481,6 @@ class SimulationResult:
         Resolution diagnostics of a pwl run (None when off, and for trbdf2/dsed). See pulsim.ResolutionWarning.
         """
     @property
-    def right_limit_index(self) -> typing.Any:
-        """
-        Sample indices (increasing) whose RIGHT limit is kept: a stored sample at an event is its left limit, the next step starts from right_limit_states[j]. pulsim.with_event_limits(res) is the trace with both. None: the result keeps no event limits.
-        """
-    @right_limit_index.setter
-    def right_limit_index(self, arg1: typing.Any) -> None:
-        ...
-    @property
-    def right_limit_states(self) -> typing.Any:
-        """
-        (len(right_limit_index), n_states): the right limit of each of those samples: the state value one instant after the event (each capacitor / inductor state continuous, or moved by an ideal element's jump; the other unknowns solved in the event's mode). Recorded only at events; on the fixed engine under the restart rule never at a restart window's later steps nor at t = 0 unless the start is a probed jump.
-        """
-    @right_limit_states.setter
-    def right_limit_states(self, arg1: typing.Any) -> None:
-        ...
-    @property
-    def right_limit_switch_states(self) -> typing.Any:
-        """
-        (len(right_limit_index), n_switches) bool: the mask each right limit is under.
-        """
-    @right_limit_switch_states.setter
-    def right_limit_switch_states(self, arg1: typing.Any) -> None:
-        ...
-    @property
     def sensitivity_trace(self) -> typing.Any:
         """
         Forward parameter sensitivities of a pwl / trbdf2 run (add-parameter-sensitivities group 5): a dict with 'params', 'times' (the start and every accepted step), 'states' (sample, param, state) and the counters 'n_sens_solves', 'n_sens_iterations' (of accepted steps), 'n_sens_discarded' (back-substitutions of rejected attempts); None without sensitivities.
@@ -575,6 +558,25 @@ class SimulationResult:
     """Largest lateness of a controller tick [s]: below ``dt`` on
     ``pwl`` (0 when every period is a multiple of ``dt``), 0 on
     ``trbdf2``."""
+    states_reduced: numpy.ndarray[typing.Any, numpy.dtype[numpy.float64]] | None
+    """Exact engine (``'dsed'``) only: the reduced state per sample."""
+    has_full_states: bool
+    """Exact engine only: whether ``states`` holds the full MNA vector."""
+    exact: dict[str, typing.Any] | None
+    """Exact engine, native builder path: per visited mask the propagator
+    tier, kappa2 and reason, plus the eig / Pade / cache counters; else ``None``."""
+    initial_condition_adjustment: dict[str, typing.Any] | None
+    """Exact engine: the projection applied to an inconsistent initial state, or ``None``."""
+    event_times: numpy.ndarray[typing.Any, numpy.dtype[numpy.float64]] | None
+    """Exact engine, native builder path: the event instants; else ``None``."""
+    event_types: typing.Any
+    """Exact engine, native builder path: the predicate type of each event; else ``None``."""
+    right_limit_index: numpy.ndarray[typing.Any, numpy.dtype[numpy.int64]] | None
+    """Exact engine: sample indices that hold a left limit, whose right limit follows."""
+    right_limit_states: numpy.ndarray[typing.Any, numpy.dtype[numpy.float64]] | None
+    """Exact engine: the right-limit state at each ``right_limit_index``."""
+    right_limit_switch_states: numpy.ndarray[typing.Any, numpy.dtype[numpy.bool_]] | None
+    """Exact engine: the switch states after each ``right_limit_index`` event."""
     @typing.overload
     def v(self, name: str, t: None = None) -> numpy.ndarray[typing.Any, numpy.dtype[numpy.float64]]:
         """
@@ -1741,7 +1743,7 @@ class CircuitBuilder:
         """
     def add_diode(self, name: str, anode: str, cathode: str, g_on: float | None = None, g_off: float | None = None, V_th: float = 0.0, V_f: float = 0.0, *, form: str = 'conductance', R_on: float | None = None) -> CircuitBuilder:
         """
-        Add a binary switched diode (V2's SwitchedDiode). g_on/g_off in siemens. V_f: forward drop while ON (PSIM's diode voltage drop), in volts: v = V_f + i/g_on; must be finite and >= 0. V_th: turn-on threshold in volts, effectively max(V_th, V_f) when V_f > 0; V_th > V_f is a hysteresis band. OFF is plain g_off.
+        Add a binary switched diode (V2's SwitchedDiode). form='conductance' (default): g_on/g_off in siemens, both required; form='branch' (opt-in): R_on (default 0; a given g_on means R_on = 1/g_on) and g_off (default 0). V_f: forward drop while ON (PSIM's diode voltage drop), in volts: v = V_f + i/g_on; must be finite and >= 0. V_th: turn-on threshold in volts, effectively max(V_th, V_f) when V_f > 0; V_th > V_f is a hysteresis band. OFF is plain g_off.
         """
     def add_excess_loss(self, name: str, m_a: str, m_b: str, c: float, eps: float) -> CircuitBuilder:
         """
@@ -4747,6 +4749,8 @@ def _eval_expr(text: str, names: collections.abc.Sequence[str], values: collecti
     """
     Evaluate a parameter expression (ir/expr.hpp) over names = values.
     """
+def _find_weak_group(graph: Graph, pool: DevicePool, result: SimulationResult) -> typing.Any:
+    ...
 def _gated_capabilities() -> dict[typing.Any, typing.Any]:
     """
     The gated PWL devices' engine column (add-pwl-igbt-and-thyristor): {'GateHeld'|'Latching': {engine: bool}}; False refuses with UnsupportedError(feature='gated_diode').
@@ -4770,6 +4774,10 @@ def _lcp_lemke(M: typing.Annotated[numpy.typing.ArrayLike, numpy.float64, "[m, n
 def _min_source_period(graph: Graph, pool: DevicePool) -> float:
     """
     Shortest period of the sine / PWM sources (inf when none): T_ref of the shadow LCP's event step (add-complementarity-mode-selection D5).
+    """
+def _output_grid_dict(native_res: dict[typing.Any, typing.Any], ncol: int, t_start: float) -> dict[typing.Any, typing.Any]:
+    """
+    diagnostics['output_grid'] of an exact run under the output rule (internal: _dsed_dispatch._result_from_native).
     """
 def _probe_atoms(text: str) -> list[str]:
     """
@@ -4881,13 +4889,13 @@ def linear_branch_currents(graph: Graph, pool: DevicePool, states: typing.Annota
     """
     The branch current `res.i` reads (INTO the first pin of a resistor, switch, diode or gyrator port; OUT of n_pos of a current source, VCCS, CCCS) of a linear / PWL branch (switch, PWL diode under `closed`, the stored mode per row; resistor; current sources at each row's time; VCCS; CCCS; gyrator `port` 1 or 2) at each row of `states`, from the law the solver stamped. `left_limits`: a waveform source's jump rows read their left limit (a result that keeps event limits stores it there). `unsolved` (one flag per row, the recorded `switch_states_unsolved`): such a row reads the next solved row's value, NaN when none follows. None for any other kind.
     """
-def load_yaml_file(path: str, *, allow_native_code: typing.Any = None) -> LoadedCircuit:
+def load_yaml_file(path: str, *, allow_native_code: typing.Any = None, switch_form: str = 'conductance') -> LoadedCircuit:
     """
     Parse a YAML circuit description from disk. Returns LoadedCircuit(builder, options); errors and warnings name the path. Same key checks as `load_yaml_string`; a relative `lib:` of an `external_device` is taken from the file's folder.
     """
-def load_yaml_string(yaml_text: str, *, allow_native_code: typing.Any = None) -> LoadedCircuit:
+def load_yaml_string(yaml_text: str, *, allow_native_code: typing.Any = None, switch_form: str = 'conductance') -> LoadedCircuit:
     """
-    Parse a YAML circuit description from an in-memory string. Returns LoadedCircuit(builder, options). Warns on unknown top-level / `circuit:` / `simulation:` keys; refuses a `simulation:` block indented under `circuit:`. `allow_native_code`: the shared libraries (paths or directories, symlinks followed) an `external_device` entry may load; without it every such entry is refused (a relative `lib:` is taken from the working directory).
+    Parse a YAML circuit description from an in-memory string. Returns LoadedCircuit(builder, options). Warns on unknown top-level / `circuit:` / `simulation:` keys; refuses a `simulation:` block indented under `circuit:`. `allow_native_code`: the shared libraries (paths or directories, symlinks followed) an `external_device` entry may load; without it every such entry is refused (a relative `lib:` is taken from the working directory). `switch_form`: the form of a `switch` / `diode` that names none ('conductance', the default; 'branch' builds the branch form).
     """
 def make_carrier_pwm_fn(period: float, duty: DutyRegister, switch_idx: int, num_switches: int, low_side: int = -1, dead_time: float = 0.0, phase: float = 0.0) -> SwitchSchedule:
     """
@@ -5015,6 +5023,6 @@ def thermal_voltage(T_kelvin: float) -> float:
     """
     Thermal voltage kT/q [V] at a junction temperature [K]. 25.85 mV at 300 K. NOTE, because it is the opposite of what everyone remembers: raising V_T ALONE RAISES the forward drop (V_F = n*V_T*ln(i/I_S) at fixed I_S, so 0.710 V at 25 C becomes 0.948 V at 125 C). A real diode's negative temperature coefficient comes from I_S, which roughly doubles every 10 C. A temperature sweep must scale BOTH — pair this with `shockley_saturation_current_at`.
     """
-__version__: str = '2.1.0'
+__version__: str = '3.0.0'
 full_bridge: _MmcSubmoduleType
 half_bridge: _MmcSubmoduleType

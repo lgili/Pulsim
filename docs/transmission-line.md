@@ -59,8 +59,9 @@ at τ, plus the landings above. The line's interpolation error is not part
 of the error estimate, and a wave is only as fine as the steps that first
 recorded it. On a circuit whose only dynamics is the line (resistors and
 lines) driven by a smooth source, nothing refines the step below τ,
-whatever `rtol` is. A 3.3 MHz sine through a 100 ns line is then off by
-6.6 mV of 0.5 V at any `rtol`. Set the step ceiling (`dt=` on `trbdf2`) to resolve
+whatever `rtol` is (a sine source still caps the step at `1/(20 f)`: a
+3.3 MHz sine through a 100 ns line, matched, reads 0.06 mV off of 0.5 V at
+its stored samples at any `rtol`, 15 ns steps; 3.0.0). Set the step ceiling (`dt=` on `trbdf2`) to resolve
 the waves you care about, or use `pwl` with τ a multiple of `dt`.
 
 ## Results and snapshots

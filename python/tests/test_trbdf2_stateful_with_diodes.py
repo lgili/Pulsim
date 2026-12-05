@@ -40,6 +40,7 @@ devices' former diode chatter is gone (6 events in 3 cycles).
 """
 
 import math
+import warnings
 
 import numpy as np
 import pytest
@@ -68,8 +69,8 @@ def _rectifier(kind):
     return b
 
 
-def _run(kind, engine, t_end):
-    kw = (dict(dt=2e-7) if engine == "pwl"
+def _run(kind, engine, t_end, **extra):
+    kw = (dict(dt=2e-7, **extra) if engine == "pwl"
           else dict(dt=4e-6, rtol=1e-6, atol=1e-9))
     res = p.simulate(_rectifier(kind), t_end=t_end, engine=engine, **kw)
     t = np.asarray(res.times)
@@ -155,13 +156,32 @@ def _dc(t, y, t0):
     return float(np.trapezoid(yy, tt) / (tt[-1] - tt[0]))
 
 
+@pytest.mark.parametrize("kind", ["atan", "gapped"])
+def test_the_fixed_step_default_runs_a_flux_device_behind_a_diode(kind):
+    """F-Y-2 (closed by the restart line's flux-form jump test, 03c64ac5, merged 0261b7dc): the
+    default run was refused ('the event moves saturable_inductor Lc by -4.52e-07 A in an
+    instant' at 0.5312 ms; gapped -2.79e-07 A) - the residual of a located diode turn-off.
+    Truth: the diode turns the core off at zero current, no jump: no record, and the DC output
+    is the restart-less step's (measured 3.0e-5 relative apart, atan 6.34071 / 6.34090 V)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(_rectifier(kind), t_end=3e-3, engine="pwl", dt=2e-7)
+    assert list(r.reinit_records) == []
+    t_ref, v_ref, _ = _run(kind, "pwl", 3e-3, discontinuity_restart=False)
+    dc = _dc(np.asarray(r.times), np.asarray(r.v("o")), 2e-3)
+    assert _rel(dc, _dc(t_ref, v_ref, 2e-3)) < 1e-4
+
+
 @pytest.mark.parametrize("kind", ["linear", "atan", "gapped"])
 def test_switched_diode_turn_off_with_series_inductor_on_trbdf2(kind):
     """The engines agree on this rectifier. They always did — the
     metric was wrong. Also pinned: the flux devices no longer chatter
     (this once reported 839,262 diode events for `atan` and 93,998 for
     `gapped`; it is 6 for all three now, which is 3 cycles x on+off)."""
-    t_ref, v_ref, _ = _run(kind, "pwl", 3e-3)
+    # release: the subject is trbdf2; its fixed-step reference with a flux
+    # device is the restart-less step (the default agrees with it: F-Y-2 above)
+    t_ref, v_ref, _ = _run(kind, "pwl", 3e-3, **(
+        {} if kind == "linear" else {"discontinuity_restart": False}))
     t_var, v_var, _ = _run(kind, "trbdf2", 3e-3)
     dc_ref = _dc(t_ref, v_ref, 2e-3)
     dc_var = _dc(t_var, v_var, 2e-3)

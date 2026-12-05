@@ -14,7 +14,10 @@ by default and `with_freewheel_diodes=False` is the opt-out.
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
+import pytest
 
 import pulsim as p
 
@@ -92,7 +95,9 @@ def test_without_them_the_answer_is_silently_absurd():
     run with an impossible answer in it.
     """
     b, vsi = _bridge(False)
-    r = p.simulate(b, t_end=4e-3, dt=2e-6,
+    # release: the stored 42 kV is the rule-off engine's answer (the premise
+    # of this test); the default's is the next test
+    r = p.simulate(b, t_end=4e-3, dt=2e-6, discontinuity_restart=False,
                    switch_fn=_chop(vsi, b.graph.num_switches), engine="pwl")
     t = np.asarray(r.times)
     m = t >= 2e-3
@@ -106,6 +111,39 @@ def test_without_them_the_answer_is_silently_absurd():
     t2 = np.asarray(r2.times)
     v2 = np.abs(np.asarray(r2.v("ua"))[t2 >= 2e-3])
     assert float(v2.max()) < 400.0, float(v2.max())
+
+
+def test_without_them_the_default_engine_records_every_cut():
+    """The same diode-less bridge under the release default (restart rule):
+    the leg voltage stays on the rail (299.985 V) and the load current is cut
+    from 13.49 A to the leakage at each turn-off — an impulse per turn-off,
+    recorded by name: 20 cut-set records of 'Lload' by the leg's switches,
+    0.0270 V*s and 0.182 J each at most (L*i and L*i^2/2), 3.50 J in all."""
+    b, vsi = _bridge(False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=4e-3, dt=2e-6,
+                       switch_fn=_chop(vsi, b.graph.num_switches), engine="pwl")
+    t = np.asarray(r.times)
+    assert float(np.abs(np.asarray(r.v("ua"))[t >= 2e-3]).max()) < 300.0
+    recs = list(r.reinit_records)
+    assert len(recs) == 20
+    assert all(x.kind == "cut_set" and x.states == ["Lload"]
+               and x.devices == ["INV__HSa", "INV__LSa"] for x in recs)
+    # truth: the R-L charge from 0 through R_on + R_load + R_gnd for the on-time,
+    # i(t_on) = V/R (1 - exp(-R t_on / L)); the gate has no edge oracle, so an
+    # edge is taken at a grid point next to it (F-SB-2): each of the two edges
+    # moves t_on by at most one dt (13.022 / 13.256 / 13.488 A for -dt, 0, +dt)
+    R, L = 5.0 + 0.05 + 1e-3, 2e-3
+    lo, hi = (300.0 / R * (1.0 - np.exp(-R * t_on / L)) for t_on in (1e-4 - 2e-6, 1e-4 + 2e-6))
+    for x in recs:   # each record is L*i and L*i^2/2 of the current it cut
+        i_x = abs(x.lambda_) / L
+        assert lo * (1 - 1e-3) <= i_x <= hi * (1 + 1e-3), (i_x, lo, hi)
+        assert x.dW == pytest.approx(0.5 * L * i_x ** 2, rel=1e-6)
+    # release default (split): the opaque edges are bisected (F-SB-2), t_on = 1e-4 exactly: 13.256 A
+    mid = 300.0 / R * (1.0 - np.exp(-R * 1e-4 / L))
+    # measured 2.6e-5 off (trapezoid at h = tau/200 + the R_off leakage); the +-dt values are 1.75e-2 away
+    assert float(np.asarray(r.i("Lload")).max()) == pytest.approx(mid, rel=1e-4)
 
 
 def test_floating_neutral_vsi_runs_on_the_exact_engine():
@@ -136,3 +174,76 @@ def test_floating_neutral_vsi_runs_on_the_exact_engine():
     assert np.max(np.abs(r.v("n") - v_n)) < 1e-9 * 600.0
     msg = _dsed_dispatch._BRIDGE_FALLBACK_MESSAGE
     assert "notes/" not in msg and "floating capacitors" not in msg
+
+
+@pytest.mark.parametrize("dt", [2e-6, 2e-7])
+def test_a_cut_that_destroys_energy_warns_by_energy_whatever_dt(dt):
+    """Orchestrator decision 2026-11-23: the hazard of the diode-less bridge is
+    the energy each cut destroys, not the voltage one step happens to show
+    (45 x the rail at dt = 2e-6, under the voltage check's factor 100). One
+    warning per run, same text at both steps. Truth: each record removes
+    L i^2 / 2 of the current it cut, i = V/R (1 - exp(-R t_on / L)) with
+    t_on = 1e-4 +- dt (F-SB-2), so the total of the 20 cuts lies in
+    20 L i(t_on -+ dt)^2 / 2."""
+    import re
+    b, vsi = _bridge(False)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        r = p.simulate(b, t_end=4e-3, dt=dt,
+                       switch_fn=_chop(vsi, b.graph.num_switches), engine="pwl")
+    msgs = [str(w.message) for w in caught if "destroyed" in str(w.message)]
+    assert len(msgs) == 1, msgs
+    m = re.search(r"(\d+) instantaneous current cut\(s\) of 'Lload' destroyed (\S+) J", msgs[0])
+    assert m, msgs[0]
+    R, L = 5.0 + 0.05 + 1e-3, 2e-3
+    lo, hi = (300.0 / R * (1.0 - np.exp(-R * t_on / L)) for t_on in (1e-4 - dt, 1e-4 + dt))
+    n = int(m.group(1))
+    assert n == len(r.reinit_records) == 20
+    assert n * 0.5 * L * lo ** 2 * (1 - 1e-3) <= float(m.group(2)) <= n * 0.5 * L * hi ** 2 * (1 + 1e-3)
+    assert [d.code for d in r.diagnostics["messages"]].count("impulse_energy") == 1
+
+
+def test_a_locator_residual_does_not_warn():
+    """The threshold (1e-6 of the largest stored energy) is far above a
+    locator's rounding-level record (F-Y-4: 2e-15 J) and far below a real cut
+    (L i^2 / 2 = the stored energy itself): the helper on two synthetic records."""
+    from types import SimpleNamespace as NS
+    b, _ = _bridge(True)
+    L, i_max = 2e-3, 10.0                         # stored: L i^2 / 2 = 0.1 J
+    res = NS(i=lambda name: np.array([0.0, i_max]) if name == "Lload" else np.zeros(2),
+             v=lambda node: np.zeros(2))
+    rec = lambda dW: NS(kind="cut_set", dW=dW, cause="", devices=["X"], states=["Lload"])  # noqa: E731
+    for dW, warns in ((2e-15, False), (0.5 * L * i_max ** 2, True)):
+        res.reinit_records = [rec(dW)]
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            p._warn_impulse_energy(res, b, "record")
+        assert bool([w for w in caught if "destroyed" in str(w.message)]) is warns, dW
+    with warnings.catch_warnings(record=True) as caught:   # 'error' refuses instead
+        warnings.simplefilter("always")
+        p._warn_impulse_energy(res, b, "error")
+    assert not caught
+
+
+@pytest.mark.parametrize("dt,warns", [(2e-6, False), (2e-7, True)])
+def test_the_kernel_object_reads_the_cut_set_records_too(dt, warns):
+    """The C++ twin of the voltage check (`sim::Simulation::check_voltage_`)
+    reads the restart rule's records as simulate() does: the largest cut is
+    the spike |lambda| / dt = L i / dt one step would hold, judged against
+    100 x the 300 V rail. Truth: i(t_on) = V/R (1 - exp(-R t_on / L)),
+    t_on = 1e-4 +- dt, so L i / dt is ~1.3e4 V at dt = 2e-6 (no warning)
+    and ~1.3e5 V at dt = 2e-7 (warning, naming that peak)."""
+    import re
+    b, vsi = _bridge(False)
+    sim = p.Simulation(b.build(), p.RunOptions(t_end=4e-3, dt=dt, engine="pwl"))
+    sim.set_switch_fn(_chop(vsi, b.graph.num_switches))
+    res = sim.run()
+    assert res.reinit_records
+    R, L = 5.0 + 0.05 + 1e-3, 2e-3
+    lo, hi = (L * 300.0 / R * (1.0 - np.exp(-R * t_on / L)) / dt for t_on in (1e-4 - dt, 1e-4 + dt))
+    assert bool(hi < 100 * 300.0) is not warns and bool(lo > 100 * 300.0) is warns   # the premise
+    d = [x for x in sim.diagnostics if x["code"] == "implausible_voltage"]
+    assert bool(d) is warns, sim.diagnostics
+    if warns:
+        peak = float(re.search(r"reached (\S+) V", d[0]["message"]).group(1))
+        assert lo * (1 - 1e-3) <= peak <= hi * (1 + 1e-3), (peak, lo, hi)

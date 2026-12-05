@@ -498,7 +498,7 @@ def _dense_verdict(d):
             "pass" if d["ratio_dense_upper"] <= 1.0 and not d["n_lines_dense_unresolved"] else "inside_band")
 
 
-def check(unit: str, config: str = "auto+next") -> dict:
+def check(unit: str, config: str = R.RULE_CELL) -> dict:
     warnings.simplefilter("ignore")
     case = v1_reader.load(R.ROOT / unit)
     cols = dr.observables_of(case)
@@ -543,7 +543,7 @@ def check(unit: str, config: str = "auto+next") -> dict:
     return dict(unit=unit, **out)
 
 
-def referee(case, res, info, cols, rt, config: str = "auto+next") -> dict:
+def referee(case, res, info, cols, rt, config: str = R.RULE_CELL) -> dict:
     """The promise on one rule run ``res`` of ``case`` (``info``: run_cell's, for the
     route): ``comparable`` with ``ratio`` (worst over ``cols``), or not with ``why``."""
     spec = R.CONFIGS[config]

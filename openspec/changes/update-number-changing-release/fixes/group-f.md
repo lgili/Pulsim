@@ -444,7 +444,7 @@ not done).
 reference is then read from its own first kept sample); a trace that cannot be compared raises with
 the reason and `classify` records `undersampled: <why>`. The nine DC / resistive cells now agree
 (current_divider_3way 0, ll01 1.3e-7, voltage_divider_3stage 0, bridge_resistive_pure 1.3e-13,
-bode_rlc_low_pass 0, stiff_rlc 2.9e-9, ...). New bar for cells under the rule (DECISIONS 6):
+bode_rlc_low_pass 0, stiff_rlc 2.9e-9, ...). New bar for cells under the rule (DECISIONS 10):
 `rule_ratio` = worst |interp(midpoint) − reference| / (output_rtol·range + atol) between events,
 ≤ 1, and no outcome change. Rehearsal counts: see "Rehearsal under the new bar" below.
 
@@ -502,7 +502,7 @@ branch_form_reinit, release_uniform_rules: 425 pass) are unchanged.
   constraint of the settled mode. `resettle_projected_` keeps the old rule (not on this path).
 * M4 FIXED (part) — a NaN rule ratio (no interval between switching steps) fell to "not worse"; it
   now falls to the truth check (`exact` beyond 2×). The judge does not apply the truth check to a
-  rule cell with a finite ratio: the decided bar is the rule's promise and the class (DECISIONS 6).
+  rule cell with a finite ratio: the decided bar is the rule's promise and the class (DECISIONS 10).
 * L1/L5 FIXED — band checks before the row probe; the probe has its own buffer (no `x_tmp_`
   aliasing); `exact_scan_modes` reuses its pwl buffers (no heap per step).
 * L4 LEFT — `n_predicate_evals` now counts the certificate's probes (2n+1 per mode and predicate,

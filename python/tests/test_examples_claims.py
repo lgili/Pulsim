@@ -117,12 +117,16 @@ SCRIPTS = {
     # the reflected load) on a core whose B was 0.42 T against the
     # circuit's 23 mT. Now i_m on ETD49, N = 3: only ferrite matches.
     "run_psfb_ja_loss_analysis.py": [
-        (r"P_out \(last period\)\s+= " + F, near(23.6, 0.3)),
+        # 3.0.0 (restart rule + event split): 23.6 -> 22.9 W. Exact engine 22.926 W (with a 10 MOhm
+        # tie on the floating secondary, which it needs); the 2.x defaults read 23.64 W at dt and
+        # 22.99 W at dt/16.
+        (r"P_out \(last period\)\s+= " + F, near(22.9, 0.3)),
         (r"circuit B peak, N = 3\s+= " + F, near(0.123, 0.002)),
         # 0.83 / 18.05 W until JilesAthertonModel took the device's RK4 +
         # guard law (2026-11-30, CHANGELOG): 0.72 / 13.48 W.
         (r"ferrite_n87\s+[\d.]+ T\s+" + F, near(0.72, 0.02)),
-        (r"ferrite_n87\s+[\d.]+ T\s+[\d.]+\s+" + F + " W", near(13.48, 0.2)),
+        # 3.0.0: 13.48 W (2.x restart / split defaults) -> 13.16 W on the exact engine's i_m
+        (r"ferrite_n87\s+[\d.]+ T\s+[\d.]+\s+" + F + " W", near(13.16, 0.2)),
         (r"permalloy\s+[\d.]+ T\s+" + F, above(3.0)),
     ],
     "run_pfc_boost_closed_loop.py": [
@@ -210,8 +214,12 @@ SCRIPTS = {
         (r"i_armature mean = " + F, near(2.02, 0.01)),
     ],
     "run_ac_sweep_buck.py": [(r"rms \|dB error\|: " + F, below(0.5))],
+    # 3.0.0: the event split places this switch_fn's edges inside the step, so the duty is no
+    # longer rounded to dt (volt-seconds per cycle: fundamental 0.9998 eps, 0.9536 eps on 2.x) and
+    # the phasor meets the plain averaged model eps * V_in * |H_LC| (0.24038 V against 0.24043 V).
+    # The script's rounded-duty prediction is gone.
     "debug_buck_bode_offset.py": [
-        (r"ANALYTICAL with applied duty.*?ratio " + F + "x", near(1.0, 0.01))],
+        (r"amp_phasor / amp_analytical:\s+" + F + "x", near(1.0, 0.01))],
     "run_ac_sweep_rc.py": [
         (r"max \|dB error\|: " + F, below(0.5)),
         (r"max \|deg error\|: " + F, below(2.0)),
@@ -234,8 +242,13 @@ SCRIPTS = {
     "run_buck_with_helper.py": [(r"V_out steady-state: " + F, near(5.0, 0.02))],
     "run_three_phase_inverter.py": [
         (r"i_a peak \(last cycle\): " + F, near(24.3, 1.0))],
-    "run_boost_realistic_igbt.py": [(r"V_out DC ≈ " + F, near(19.62, 0.1))],
-    "run_boost_saturable_inductor.py": [(r"V_out DC ≈ " + F, near(19.62, 0.1))],
+    # 3.0.0 (restart rule + event split): 19.62 -> 19.75 V. trbdf2 rtol 1e-7 19.7510 V; the 2.x
+    # defaults read 19.762 V at dt/4 and 19.7511 V at dt/16; 3.0 at dt 19.7511 V.
+    "run_boost_realistic_igbt.py": [(r"V_out DC ≈ " + F, near(19.75, 0.1))],
+    # 3.0.0: 19.62 -> 19.68 V. trbdf2 rtol 1e-7 19.7501 V; both default sets 19.749 / 19.750 V at
+    # dt/16. A saturable inductor keeps the gate ramp's corners unlanded, so at dt the print is
+    # still 0.075 V low (2.x: 0.134 V); the band holds the print and the reference, not the 2.x value.
+    "run_boost_saturable_inductor.py": [(r"V_out DC ≈ " + F, near(19.71, 0.06))],
     "run_sweep_buck_lc.py": [(r"max \|ripple .* - 1\|: " + F + " %", below(10.0))],
     "run_flyback.py": [(r"V_out DC ≈ " + F, near(19.85, 0.2))],
     "run_psfb_hysteretic_inloop.py": [(r"v_out_avg = " + F, near(6.88, 0.1))],
@@ -305,12 +318,16 @@ NOTEBOOKS = {
     # conduction drop, not a turn-on threshold; old value reproduced exactly
     # with the old semantics.
     # 4.5201 -> 4.5195.
+    # 3.0.0 (restart rule + event split on by default; the other flipped defaults move no digit):
+    # each target is the exact engine's value on the same circuit (trbdf2 agrees to 2e-5), and the
+    # 3.0 pwl value holds at dt/4 and dt/16. The 2.x numbers were step-size error: forward 4.5195
+    # (4.5087 at dt/4, falling towards 4.477), flyback 11.0787 (about 2.5 % high), half bridge 4.6812.
     "projects/converters/forward/00_forward_pulsim_validation.ipynb": [
-        (r"Pulsim  V_o \(time average, last 1 ms\): " + F, near(4.5195, 0.0045))],
+        (r"Pulsim  V_o \(time average, last 1 ms\): " + F, near(4.4769, 0.0045))],   # exact 4.47693
     "projects/converters/flyback/00_flyback_pulsim_validation.ipynb": [
-        (r"k = 0.99    : V_o = " + F, near(11.0787, 0.011))],  # 11.0795 -> 11.0787, body-diode V_F (above)
+        (r"k = 0.99    : V_o = " + F, near(10.8127, 0.011))],   # exact / trbdf2 10.81274
     "projects/converters/half_bridge/00_half_bridge_pulsim_validation.ipynb": [
-        (r"Pulsim  V_o \(time average, last [\d.]+ ms\): " + F, near(4.6812, 0.0047))],  # 4.6873 -> 4.6812, body-diode V_F (above)
+        (r"Pulsim  V_o \(time average, last [\d.]+ ms\): " + F, near(4.6967, 0.0047))],   # exact 4.69678
     "projects/converters/boost_pfc/00_boost_pfc_pulsim_validation.ipynb": [
         (r"Max envelope error\s+: " + F + "%", below(3.0))],
     "projects/inverters/vsi_3phase/00_vsi_pulsim_validation.ipynb": [
@@ -318,7 +335,9 @@ NOTEBOOKS = {
     "projects/inverters/npc_3phase/00_npc_pulsim_validation.ipynb": [
         (r"NPC 3-level v_ab THD\s+:\s+" + F, near(0.83, 0.05))],
     "projects/inverters/mmc/00_mmc_pulsim_validation.ipynb": [
-        (r"v_ac fundamental peak \(Pulsim, carrier-filtered\): " + F, near(156.95, 0.16))],
+        # 3.0.0: 156.95 -> 156.75 (restart rule 156.816, the split 156.753). At dt/64 both default
+        # sets meet: 156.725 (3.0) and 156.736 (2.x); the target is that value, the width unchanged.
+        (r"v_ac fundamental peak \(Pulsim, carrier-filtered\): " + F, near(156.73, 0.16))],
     # m3c: the L1 plant carries the Tab 16 load (R + jωL); fundamentals,
     # not staircase peaks (2026-11-13 follow-up of the audit).
     "projects/inverters/m3c_3phase/05_m3c_long_simulation.ipynb": [
@@ -331,19 +350,36 @@ NOTEBOOKS = {
     "projects/inverters/m3c_3phase/06_m3c_dbpc.ipynb": [
         (r"45 Hz\s+: \|i_a1\| =\s+" + F, near(100.0, 1.5)),
         (r"0\.5 Hz\s+: \|i_a1\| =\s+" + F, near(100.0, 1.5)),
-        (r"DBPC:  \|i_a1\| = .*THD = " + F, near(2.87, 0.3)),
+        # 3.0.0 (restart rule): 2.87 -> 2.54 %. trbdf2 with the controller ticking every T_s reads
+        # 2.532 % at rtol 1e-6 and 1e-8; 3.0 at dt, dt/4, dt/16: 2.538 / 2.531 / 2.530; the 2.x
+        # defaults 2.868 / 2.984 / 2.971 (they do not come down). Width: half the distance to 2.87.
+        (r"DBPC:  \|i_a1\| = .*THD = " + F, near(2.53, 0.15)),
         (r"PI/dq: \|i_a1\| = .*THD = " + F, near(6.28, 0.6)),
     ],
     "projects/inverters/m3c_3phase/07_m3c_motor_ramp.ipynb": [
-        (F + r" kV @ t = ", near(11.02, 0.3)),
+        # 3.0.0 (restart rule): 11.02 kV @ 0.635 s -> 9.50 kV @ 0.693 s. trbdf2 (controller every
+        # T_s) reads 9.38 (rtol 1e-6) and 9.43 kV (1e-8) at 0.693 s; 3.0 at dt, dt/4, dt/16: 9.50 /
+        # 9.96 / 9.51; the 2.x defaults 11.02 / 10.71 / 9.80. Width unchanged.
+        (F + r" kV @ t = ", near(9.45, 0.3)),
         (r"f_out nesse instante: " + F, below(5.0)),
         (r"cap mean = " + F + " V", near(24000, 24)),
     ],
     # 24002 -> 23954 V: the plant gained L_load and the DBPC its
     # reference timing (precharge release 1.349 -> 1.372 s).
+    # 3.0.0 (restart rule). V_mean was one instant at the end of the run, a ripple sample: the same
+    # run printed 23935 on macOS and 24002 on Linux. The notebook now prints the mean over the last
+    # 0.5 s: trbdf2 (controller every T_s) 23973 / 23969 at rtol 1e-6 / 1e-8; pwl at dt, dt/2,
+    # dt/4, dt/16: 23973 / 23950 / 23967 / 23984 (+-30 = the largest of those deviations, 21 V,
+    # plus the reference's own spread). Release time: trbdf2 1.469 s at both rtols; pwl 1.471 /
+    # 1.450 / 1.527 / 1.432 s over the same steps (the band and its derivation are at the row).
     "projects/inverters/m3c_3phase/08_m3c_precharge_start.ipynb": [
-        (r"V_mean:\s+" + F, near(23954, 24)),
-        (r"Released to RUNNING:\s+" + F, near(1.372, 0.02)),
+        (r"V_mean \(média, últimos 0\.5 s\):\s+" + F, near(23970, 30)),
+        # The release instant is a slow threshold crossing on a plant whose capacitor sort is
+        # decided at round-off: the SAME run reads 1.471 s on macOS and 1.402 s on Linux (CI,
+        # 2026-12-05). Six readings (those two, dt/2, dt/4, dt/16 and trbdf2: 1.450, 1.527,
+        # 1.432, 1.469): mean 1.459 s, sigma 0.042 s. The band is the mean +-2.4 sigma: a
+        # sanity bound that no longer separates the 2.x value (1.372 s).
+        (r"Released to RUNNING:\s+" + F, near(1.46, 0.1)),
     ],
     # mmc_3phase: i_a used to read an arm current (stale state index):
     # THD 81.7 -> 1.715 %. The v_C ripple is the arm energy balance with
@@ -378,10 +414,15 @@ NOTEBOOKS = {
     # line current; L001 copper now within 1 % of PSIM at OP 2.3.
     # 74.27 -> 74.18 W and P_ohm_L001 2.838 -> 2.835 W: body-diode V_F is a
     # conduction drop after the integration merge (reproduced exactly).
+    # 3.0.0 (restart rule + event split): 74.18 -> 73.70 W, 2.835 -> 2.804 W, 0.956 -> 0.957. With the
+    # controller held at its 2 us sample and the circuit at dt/16 both default sets meet at 73.35 W,
+    # 2.797 W and 0.9572: at the example's dt the 3.0 values are the closer ones (+0.47 % against
+    # +1.13 %, +0.27 % against +1.4 %). These three rows are REGRESSION pins on the example's own
+    # print at its step, not accuracy claims: the reference lies outside the P_total band.
     "projects/inverters/pfc_vsi_drive/00_pfc_vsi_drive_pulsim_validation.ipynb": [
-        (r"OP_2.2\s+P_total\s+" + F, near(74.18, 0.074)),
-        (r"OP_2.3\s+P_ohm_L001\s+" + F, near(2.835, 0.028)),
-        (r"OP_2.3\s+eta_inverter\s+" + F, near(0.956, 0.001))],
+        (r"OP_2.2\s+P_total\s+" + F, near(73.70, 0.074)),
+        (r"OP_2.3\s+P_ohm_L001\s+" + F, near(2.804, 0.028)),
+        (r"OP_2.3\s+eta_inverter\s+" + F, near(0.957, 0.001))],
 }
 
 

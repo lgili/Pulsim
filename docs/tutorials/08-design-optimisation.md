@@ -116,11 +116,41 @@ refused [1.e+30 1.e+30] [1.e+30]
   `options={"dt": T/100}`) or `engine="trbdf2"`, on that engine's own
   period runs (`counters["route"] == "pss/pwl"`; about twice the period
   runs, no `gradients=`); `"transient"` simulates until the
-  estimated distance to the orbit is below `tol` (else `failed`,
-  `not_settled`); `"auto"` (default) takes `pss` when its applicability
+  estimated distance to the engine's orbit (`counters["settle_distance"]`,
+  formerly `"settle_error"`, which still reads the same number) is below
+  `tol` (else `failed`, `not_settled`, and the reason says when the
+  estimate stopped shrinking: a noise floor of the engine, which more
+  periods do not cure); `"auto"` (default) takes `pss` when its applicability
   check accepts the circuit and the transient otherwise, and says so in
   `counters["steady_method"]`. A `pss` failure is `failed`, never a
   silent transient.
+* Only `pss` on `dsed` reads the circuit's own orbit. Every other route
+  reads the orbit of its engine, so its KPIs carry that engine's error,
+  which the settle distance does not measure: on one DCM buck
+  `trbdf2` settles to 2e-10 while `p_out` is 2.3e-5 off; on another,
+  `pwl` at T/200 without the restart rule (`discontinuity_restart=False`)
+  settles to 2e-9 while `p_out` is 0.87 % off (with the rule, the default
+  of this release: 1.6e-6 off at the default `tol`). Those records say so in
+  `counters["kpi_accuracy"]`. `SteadySpec(error_estimate=True)` measures
+  it: the design is evaluated again with the engine refined (`trbdf2`:
+  `rtol`, `atol` / 10; `pwl`: `dt` / 2 with `discontinuity_restart`, and on
+  the transient route a settle 100 times below the distance reached,
+  so the settle's share is seen too;
+  transient on `dsed`: `tol` / 100 and twice the samples per period) and
+  `counters["kpi_error"][kpi]` is the difference, in the KPI's unit. The
+  KPIs and the design id do not change; the evaluation costs about 1.3 to
+  6 times as much. For `p_out`, `efficiency` and `ripple_v` the true
+  error was 0.98 to 2.1 times the estimate on two DCM bucks (`pwl`
+  without the restart rule), and 0.2 to 3
+  times on a CCM buck (except an efficiency error of 3.4e-10 on `trbdf2`,
+  28 times the estimate). A peak can be off by far more (130 times on a
+  `trbdf2` `i_peak`), and an error the refinement does not reduce is not
+  seen. With the restart rule (the default) the `pwl` transient's error at
+  the default `tol` is mostly the settle's (DCM buck at T/200: `p_out`
+  1.6e-6 off), which the refined run's lower settle tolerance now covers
+  (estimate / true 0.74 to 1.02 on that buck). `pss` on `trbdf2` runs at `rtol` 1e-10 unless `options` say
+  otherwise, and is refined from there; with an explicit `rtol` the
+  refinement also halves the step ceiling (see the [known limitations](../known-limitations.md#design-evaluation-pulsimdesign)).
 * `ThermalSpec(r_th={"S": 2.0}, t_amb=40)` closes `T_j`. On the exact
   `pss` route it is solved in the kernel (`mode="kernel"`, the default
   there): the switching tables are re-read at every commutation of the
@@ -163,14 +193,19 @@ error at relative steps 1e-6 … 1e-2 (`add-parameter-sensitivities`):
 
 | engine | relative error |
 |---|---|
-| `pwl`, dt = T/100 | −9.3, −9.5, −12.9, +2.0, −0.46 |
-| `pwl`, dt = T/400 | +9.1, +9.1, +2.6, −0.040, +0.041 |
-| `trbdf2`, default tolerances | −1.1e-4 … +2.9e-3 |
+| `pwl`, dt = T/100, `discontinuity_restart=False` | −9.3, −9.5, −12.9, +2.0, −0.46 |
+| `pwl`, dt = T/400, `discontinuity_restart=False` | +9.1, +9.1, +2.6, −0.040, +0.041 |
+| `pwl`, dt = T/100 (default) | −1.7e-5, −1.7e-5, −1.6e-5, +1.5e-5, +3.1e-3 |
+| `trbdf2`, default tolerances | −5.9e-2, −2.9e-3, +9.8e-4, −1.2e-4, +3.0e-3 |
 
-The fixed engine puts each diode commutation on its grid, so an
-event-dependent KPI is a staircase in the parameters and its gradient
-is noise. The evaluator offers no finite differences; use a
-derivative-free optimiser (NSGA-II, CMA-ES, a Latin-hypercube sample).
+Without the restart rule the fixed engine puts each diode commutation on
+its grid, so an event-dependent KPI is a staircase in the parameters and
+its gradient is noise. With the 3.0 defaults the commutation is taken at
+its own instant and the finite difference is good to 1e-5 on this KPI
+(third row); on the variable-step engine the step sequence still changes
+with the parameter. The evaluator offers no finite differences: use a
+derivative-free optimiser (NSGA-II, CMA-ES, a Latin-hypercube sample),
+which needs no smoothness from any engine or option set.
 
 ## 5. The worked example and its parts
 

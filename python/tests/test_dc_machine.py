@@ -129,15 +129,17 @@ def test_power_is_conserved_through_the_coupling():
     r = p.simulate(b, t_end=T_END, dt=12.5e-6, engine="pwl")
     # Row 0 is the start solved at t = 0 (v(a) = the source's 2 V), not a
     # state the integration stepped from (docs/known-limitations.md, row 0
-    # of pwl / trbdf2): the run is bit-identical with that row given as
-    # initial_state. The identity holds between integrated rows: measured
-    # 8.7e-15 from row 1 (roundoff over 1599 steps). The first interval is
-    # the start's step, outside the identity: 4.2e-9 when row 0 stored
-    # v(a) = 0, 7.9e-8 with the solved 2 V; the coupling is the same.
+    # of pwl / trbdf2). The interval-average products are the trapezoidal
+    # rule's own discrete energy identity; the release restart rule takes the
+    # first three steps as SDIRK steps (not trapezoidal), and past them the
+    # identity holds to round-off: measured 7.7e-15 from row 3 (1.06e-10 over
+    # the whole run, the three SDIRK steps; restart rule off: 8.7e-15 from
+    # row 1, 7.9e-8 over the whole run).
     assert r.v("a")[0] == pytest.approx(2.0, rel=1e-6)
-    assert _energy_residual(r, B, T_load, first=1) <= 1e-8
-    # the start's step included (measured 7.9e-8): it stays watched
-    assert _energy_residual(r, B, T_load) <= 1e-6
+    assert r.n_restart_steps == 3      # one restart (the start), three steps
+    assert _energy_residual(r, B, T_load, first=3) <= 1e-11
+    # the start's steps included: it stays watched (10x the measured 1.06e-10)
+    assert _energy_residual(r, B, T_load) <= 1e-9
     # TR-BDF2's BDF2 stage does not satisfy that identity exactly;
     # measured 5.5e-6 (the design asked 1e-6; see DECISIONS.md D8).
     var = p.simulate(b, t_end=T_END, engine="trbdf2")

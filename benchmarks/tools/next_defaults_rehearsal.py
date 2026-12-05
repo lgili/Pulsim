@@ -12,10 +12,14 @@ Configurations: (a) the five of ``reference_status.CONFIGS``, unchanged;
 (``pwl:restart`` is the (a) cell ``pwl+restart``, the same run; ``pwl:split`` is
 ``pwl+split``: the split alone is refused, it requires the restart rule); (c)
 ``<engine>+next`` = the whole profile for that engine; (d) ``auto`` (today) and
-``auto+next`` (the release route: ``pulsim.exact_route`` says every segment is
-exact -> the exact engine, otherwise trbdf2; both without ``dt``, as a script
-that passes none; with a ``dt`` the route is pwl and the cell is ``pwl+next``);
-extra: ``trbdf2+esdirk43`` and ``trbdf2+next+esdirk43`` (opt-in, not a default).
+``auto+next`` (without ``dt``, as a script that passes none: the library's route
+under the profile; only when ``next_defaults.ROUTE`` is set -- the owner kept it
+opt-in on 2026-12-02 -- the exact route: ``pulsim.exact_route`` says every segment
+is exact -> the exact engine, otherwise trbdf2; with a ``dt`` the route is pwl and
+the cell is ``pwl+next``);
+extra: ``trbdf2+esdirk43`` and ``trbdf2+next+esdirk43`` (opt-in, not a default), and
+``exact+rule`` (``RULE_CELL``: the exact engine without dt under the profile, the output
+rule's cell that ``output_rule_referee`` and ``output_rule_property`` judge).
 
 Each cell is graded exactly as ``reference_status.py`` grades it (one reference
 per circuit computed with today's defaults, the strict gate, the harness's own
@@ -75,6 +79,11 @@ def expected_a(section: str) -> dict:
 ENGINES = ("pwl", "trbdf2", "dsed")
 
 
+# The cell whose run is the exact engine's output rule (no dt, the profile): until
+# 2026-12-02 'auto+next' was that run (the exact route, now opt-in).
+RULE_CELL = "exact+rule"
+
+
 def configs() -> dict:
     """name -> dict(engine, kw, form, group, option, route, profile, plan).
 
@@ -85,16 +94,25 @@ def configs() -> dict:
         for k, e in {**nd.PROFILE[eng], **nd.BUILDER}.items():
             C[f"{eng}:{e.short}"] = dict(engine=eng, kw={} if k == "form" else {k: e.value},
                                          form=k == "form", group="b", option=k)
-        C[f"{eng}+next"] = dict(engine=eng, kw=nd.profile_kwargs(eng), form=True, group="c", plan=True)
+        C[f"{eng}+next"] = dict(engine=eng, kw=nd.profile_kwargs(eng), form=bool(nd.BUILDER), group="c",
+                                plan=True)
     _, kw, _ = nd.EXTRA["esdirk43"]
     C["trbdf2+esdirk43"] = dict(engine="trbdf2", kw=dict(kw), form=False, group="extra")
     C["trbdf2+next+esdirk43"] = dict(engine="trbdf2", kw={**nd.profile_kwargs("trbdf2"), **kw},
-                                     form=True, group="extra", plan=True)
+                                     form=bool(nd.BUILDER), group="extra", plan=True)
     C["auto"] = dict(engine="auto", kw={}, form=False, group="d")
-    # the release route alone (today's options) isolates the route from the options
-    C["auto:route"] = dict(engine="auto", kw={}, form=False, group="b", option="route", route=True)
-    C["auto+next"] = dict(engine="auto", kw={}, form=True, group="d", route=True, profile=True,
-                        plan=True)
+    # the release route alone (today's options) isolates the route from the options; the
+    # owner kept the route opt-in (2026-12-02: nd.ROUTE is None): 'auto+next' is then the
+    # library's own route under the profile
+    route = nd.ROUTE is not None
+    if route:
+        C["auto:route"] = dict(engine="auto", kw={}, form=False, group="b", option="route", route=True)
+    C["auto+next"] = dict(engine="auto", kw={}, form=bool(nd.BUILDER), group="d", route=route,
+                          profile=route, plan=True)
+    # the exact engine without dt under the profile (the cell the exact route would run): the
+    # output rule's cell, which the referee and the property check judge (RULE_CELL)
+    C[RULE_CELL] = dict(engine="auto", kw={}, form=bool(nd.BUILDER), group="extra", route=True,
+                        profile=True, plan=True)
     return C
 
 
@@ -104,7 +122,9 @@ CONFIGS = configs()
 def signature(name) -> str:
     """What a cached cell was measured with: its configuration and the profile."""
     import hashlib
-    blob = json.dumps([CONFIGS[name], [(e, k, repr(x.value)) for e, k, x in nd.table()]],
+    legacy = ([nd.LEGACY, nd.LEGACY_BUILDER, nd.LEGACY_YAML, nd.LEGACY_PLAN, nd.LEGACY_SPLIT_SNAP, "F-R-2"]
+              if name.endswith(rs.LEGACY) else [])   # the legacy profile is part of the cell (F-R-2)
+    blob = json.dumps([CONFIGS[name], [(e, k, repr(x.value)) for e, k, x in nd.table()], *legacy],
                       sort_keys=True, default=repr)
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:12]
 # the same run as an (a) cell; the split alone is refused by run_transient (it needs the rule)
@@ -189,7 +209,10 @@ def run_cell(case, name):
     spec = CONFIGS[name]
     info, t0 = {}, time.perf_counter()
     try:
-        with warnings.catch_warnings(), nd.builder_form(spec["form"]), nd.plan_defaults(spec.get("plan", False)):
+        # an '@legacy' cell runs under next_defaults.legacy(): every flipped default at its 2.1.0
+        # value (F-R-2: without it pwl@legacy was pwl bit for bit)
+        with warnings.catch_warnings(), rs.profile_of(name), nd.builder_form(spec["form"]), \
+                nd.plan_defaults(spec.get("plan", False)):
             warnings.simplefilter("ignore")
             if spec.get("route"):
                 b1, sw1, obs = case.build()     # one build: a closed loop's sw and observer share a PI
@@ -325,7 +348,7 @@ def analytic_worker(unit, names, emit):
                 save_unit(d)
                 emit(f"DONE {name}")
                 continue
-            with warnings.catch_warnings(), nd.builder_form(spec["form"]), nd.plan_defaults(spec.get("plan", False)):
+            with warnings.catch_warnings(), rs.profile_of(name), nd.builder_form(spec["form"]), nd.plan_defaults(spec.get("plan", False)):
                 warnings.simplefilter("ignore")
                 kw = spec["kw"]
                 if spec.get("route"):
@@ -585,7 +608,7 @@ def render():
         wall = sum(u["cells"][n].get("wall_s") or 0 for u in diff.values() if n in u["cells"])
         L.append(f"| {n} | {s['group']} | " + " | ".join(map(str, cnt)) + f" | {tot} | {wall:.1f} |")
     exp = expected_a("## Differential matrix")
-    ok = len(exp) == 5 and all(tuple(_counts(diff, n)[0][:5]) == v and _counts(diff, n)[0][5] == 0
+    ok = len(exp) >= 5 and all(tuple(_counts(diff, n)[0][:5]) == v and _counts(diff, n)[0][5] == 0
                                for n, v in exp.items())
     L += ["", f"Configuration (a) reproduces REFERENCE_STATUS.md's strict counts: **{'yes' if ok else 'NO'}**"
           f" (read from that file: {exp}).", ""]
@@ -597,7 +620,7 @@ def render():
             if sum(cnt):
                 L.append(f"| {n} | " + " | ".join(map(str, cnt)) + " |")
         exp = expected_a("## Analytic set")
-        ok = len(exp) == 5 and all(tuple(_counts(ana, n)[0][:5]) == v for n, v in exp.items())
+        ok = len(exp) >= 5 and all(tuple(_counts(ana, n)[0][:5]) == v for n, v in exp.items())
         L += ["", "`auto` (today) has no analytic rows: the cases name their engine; the route rows route them.",
               f"Configuration (a) reproduces REFERENCE_STATUS.md's analytic counts: **{'yes' if ok else 'NO'}**.", ""]
     allu = {**diff, **ana}
@@ -648,9 +671,9 @@ def render():
                 L.append(f"| {unit.removeprefix('circuits/')} | {e} | {a['outcome']} {_err(a)} | "
                          f"{b['outcome']} {_err(b)} | {', '.join(resp) or 'combination'} | {basis} |")
     L += ["", "## engine='auto' under the profile", "",
-          "`auto` = today (no dt: trbdf2, or a refusal naming the blocker); `auto+next` = the",
-          "release route (no dt). The exact engine without dt samples at its 10 us default ceiling (1 us when the gate names no edge),",
-          "so its strict cell can disagree where `dsed+next` (netlist dt as the output grid) agrees.", "",
+          "`auto` = today (no dt: trbdf2, or a refusal naming the blocker); `auto+next` = `auto` under",
+          "the release profile (no dt). The route to the exact engine stays opt-in (owner decision",
+          "2026-12-02); its run is the `" + RULE_CELL + "` cell in the last table.", "",
           "| circuit | today: engine / outcome | next: engine / outcome | route reason |", "|---|---|---|---|"]
     moved = 0
     for unit, u in sorted(diff.items()):
@@ -737,7 +760,7 @@ def blockers(allu, rows):
                      f"({_err(a)}) -> {b['outcome']} ({_err(b)}); responsible: {route}. {_why(b)} "
                      f"Repro: {repro}")
             continue
-        opts = {CONFIGS[n]["option"] for n in resp} or set(nd.profile_kwargs(e)) | {"form"}
+        opts = {CONFIGS[n]["option"] for n in resp} or set(nd.profile_kwargs(e)) | set(nd.BUILDER)
         L.append(f"{i}. `{u.removeprefix('circuits/')}` on {e}: {a['outcome']} ({_err(a)}) -> "
                  f"{b['outcome']} ({_err(b)}); responsible: {', '.join(resp) or 'combination'}. "
                  f"{_why(b)} Repro: {_repro(u, e, opts)}")
@@ -813,7 +836,7 @@ def suite_refusals():
             n += 1
             L.append(f"{n}. {len(hit)} test{'s' * (len(hit) > 1)}, option `{opt}`: {what}. Repro: `{hit[0]}` under "
                      "`-p next_defaults_pytest`.")
-    return L
+    return L if n else L + ["(none)"]
 
 
 def pytest_section():

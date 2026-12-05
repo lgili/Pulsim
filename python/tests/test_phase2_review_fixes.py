@@ -68,8 +68,10 @@ def test_the_retry_says_it_happened():
     Its own documentation says the user is entitled to know."""
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
+        # The restart-less step is the trigger (the release rule converges this
+        # rectifier without a retry): pinned legacy.
         res = p.simulate(_rect(), t_end=1.7e-2, dt=2e-4,
-                          enable_nonlinear_refresh=True)
+                          enable_nonlinear_refresh=True, discontinuity_restart=False)
     assert len(res.dt_retries) >= 1
     hits = [w for w in caught if "re-taken at a smaller step"
             in str(w.message)]
@@ -77,7 +79,11 @@ def test_the_retry_says_it_happened():
     assert "dt_retries" in str(hits[0].message)
 
 
-def test_the_voltage_check_survives_warnings_as_errors():
+@pytest.mark.parametrize("rule, msg", [
+    (False, "largest voltage"),                  # restart-less (2.1.0's default, named): the stored kV row
+    (None, r"'S' cut the .* current of 'L'"),    # the release default (restart rule): the cut is named (F-Z-8)
+])
+def test_the_voltage_check_survives_warnings_as_errors(rule, msg):
     """The detector sat inside `except Exception: pass`, so under
     -W error its own warning became an exception and was swallowed —
     no warning AND no attribute. The user who asked for warnings to
@@ -94,8 +100,8 @@ def test_the_voltage_check_survives_warnings_as_errors():
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        with pytest.raises(UserWarning, match="largest voltage"):
-            p.simulate(b, t_end=1e-3, dt=1e-8, switch_fn=sw)
+        with pytest.raises(UserWarning, match=msg):
+            p.simulate(b, t_end=1e-3, dt=1e-8, switch_fn=sw, discontinuity_restart=rule)
 
 
 def test_the_voltage_factor_is_reachable():
@@ -117,6 +123,13 @@ def test_the_voltage_factor_is_reachable():
                     voltage_sanity_factor=1e9)
     assert [w for w in caught
             if "largest voltage" in str(w.message)] == []
+    # F-Z-15 (integration e2d82ed5): under the restart rule the cut is judged by
+    # |lambda|/dt = 2.4e-3 V*s / 1e-8 s = 2.4e5 V = 5000 x 48 V < 1e9 x 48 V, so
+    # the factor silences the voltage check too; the release's impulse-energy
+    # warning still reports the cut (10 cuts, 0.0288 J against 0.00288 J stored)
+    assert not any("cut the" in str(w.message) and "'L'" in str(w.message)
+                   and "instantaneous current cut" not in str(w.message) for w in caught)
+    assert sum("instantaneous current cut(s) of 'L'" in str(w.message) for w in caught) == 1
 
 
 # --- D: a dependent source defeats the bound -----------------------
@@ -152,9 +165,11 @@ def test_the_partial_trace_can_resolve_names():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         with pytest.raises(p.SimulationAborted) as exc:
+            # The restart-less step's Newton failure is the trigger (the release
+            # rule converges): pinned legacy.
             p.simulate(_rect(), t_end=1.7e-2, dt=2e-4,
                         enable_nonlinear_refresh=True,
-                        max_dt_halvings=0)
+                        max_dt_halvings=0, discontinuity_restart=False)
     partial = exc.value.partial
     v = np.asarray(partial.v("vout"))
     assert len(v) == partial.num_steps()
