@@ -140,6 +140,26 @@ A number that only the state log holds is re-measured before any work is planned
   `dt`, and whether the held-diode warning is emitted at each; then a strict expected failure on
   the forward converter (trbdf2, no `dt`, `rtol` 1e-5) asserting no held-diode warning and V_o
   within 1e-3 relative of the same engine's run with the example's `dt` at the same `rtol`
+  - Re-measured 2026-12-05 on 3.0.0 (macOS, `probes/forward_step_floor.py`; 10 ms run, mean over
+    the last 20 %): `rtol` 1e-3 / 1e-5 / 1e-7 read 4.5692 / 9.0033 / 7.3097 V, each with the
+    held-diode warning; the same engine with `dt` = 1e-7 or the example's 2e-8 reads 4.4769 V
+    with no warning (`dt` = 1e-6: 4.4769 V but the warning is still there). The readings in the
+    symptom above were taken on another window; the erratic value is the finding, not its digits.
+    The pinned test of this task is still to be written
+  - First wrong step (answers 6.2's first question; `probes/forward_first_wrong_step.py 10e-3`):
+    at the second turn-off (t = 14.1666667 us) the engine takes one step of 1.8e-15 s (primary
+    current 0.472 -> 0.0196 A, `sw` at 9.8e6 V, the decay through the 1e9 Ohm OFF switch), and
+    then a step of exactly 1 ns across that decay (its time constant is about 1e-11 s). That
+    step ends with the body diode ON and the primary current at -0.338 A; the flux it implies
+    moved about 37 times the flux that was left (from the printed currents, sign
+    convention of the secondary assumed). From there `D_rec` is OFF with +183 /
+    -163 V alternating over steps of 1 ns and 7e-13 s (the forbidden samples), and the run later
+    reaches primary currents of -2068 A (`rtol` 1e-3), -1382 A (1e-5), -7968 A (1e-7)
+  - What decides it: the step after the first tiny one is `t_end` * 1e-7 (1 ns at 10 ms, 0.3 ns
+    at 3 ms, then a ladder of x5: 1, 5, 25 ns). At `t_end` = 0.2 ms, or with `dt` <= 1e-7, the
+    engine follows the decay in steps of 1.2e-14 s and nothing is held. Where that 1e-7 * `t_end`
+    step comes from in the code, and why its error estimate does not reject it, is not read yet
+    (a guess, unchecked: a floor on the step that accepts whatever the stage returns)
 - [ ] 6.2 Diagnosis (cause unknown): find the first step where `D_rec`'s stored state and its
   commutation rule disagree and what the step did there (step size, gate edge seen or stepped
   over, event located or not). Stop rule: that first step explained, or one day of work; then
