@@ -45,12 +45,12 @@ def test_flyback_cut_rows_keep_the_common_mode(dt, tie):
     sg = np.asarray(view.v("sec_gnd"))
     assert np.abs(sg).max() <= 1.0
     assert np.abs(np.asarray(view.v("vout"))).max() <= 12.0
-    # sec_pos's own differential reaches -22.8 V while Q1 conducts (the reflected input) and
-    # -145 V on three of Dout's turn-off rows in 2 ms (its residual current through g_off,
-    # the same before and after the common-mode cure), so no fixed bound holds it: it must
-    # carry no offset beyond the common mode's 1 V
+    # sec_pos is bounded through its differential (with |sec_gnd| <= 1 V above): that reaches
+    # -22.8 V on the grid while Q1 conducts (the reflected input) and at most -145.3 V on
+    # three of Dout's turn-off rows in 2 ms (58.0 V at dt = 5e-8; its residual current
+    # through g_off, the same before and after the common-mode cure), so 12 V was no bound
     sp = np.asarray(view.v("sec_pos"))
-    assert np.abs(sp).max() <= 1.0 + np.abs(sp - sg).max()
+    assert np.abs(sp - sg).max() <= 200.0
 
 
 def test_flyback_no_warning_names_sec_gnd():

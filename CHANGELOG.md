@@ -22,7 +22,8 @@ apply to diode-free islands, here with a diode or switch inside the
 subnet counted as inside it), so the secondary's voltage to ground is
 what its tie sets.
 
-What moves (only runs with such a subnet, `engine='pwl'`, restart rule on):
+What moves (only runs with such a subnet, `engine='pwl'`, restart rule on; with the rule
+off, only the right-limit rows a step listener asks for, which take the same correction):
 
 | Reading | Before | After |
 |---|---|---|
