@@ -544,10 +544,13 @@ of range. The other four change no measured number.
 On diode bridges the settle (the default mode selection) with the conductance
 form costs a few more event factorisations than the rehearsed set with
 `mode_selection='auto'` and the branch form: the single-phase bridge 6 event
-builds / 291 cache hits / 172 refactorisations (2026-12-05; 5 / 298 / 176 before the
-kept split piece became the backward-Euler solve) instead of 3 / 283 / 160 (2026-12-02), the
-three-phase rectifier 13 event builds instead of 12. Its 96 counted
-commutations equal the exact engine's event count on the same run (2.x
+builds / 291 cache hits / 172 refactorisations (2026-12-05) instead of
+3 / 283 / 160 (2026-12-02), the three-phase rectifier 13 event builds instead
+of 12. The single-phase bridge's counters are decided at round-off: over 13
+parameter changes of 1e-12 relative they read 5 to 7 builds, 291 to 300 hits
+and 171 to 177 refactorisations, their sum 469, 474 or 479, the same span
+before and after the kept split piece became the backward-Euler solve. The
+three-phase rectifier's 96 counted commutations equal the exact engine's event count on the same run (2.x
 counted 54, missing most commutations of three diodes).
-<!-- src: benchmarks/manifests/perf_counters.yaml diode_bridge_rectifier / three_phase_diode_rectifier pwl notes (2026-12-02); 6 / 291 / 172: benchmarks/tools/counters.py count("diode_bridge_rectifier", "pwl") on 0d3bbcb6 (2026-12-05), 5 / 298 / 176 on a 62718032 package with the rule and split explicit -->
+<!-- src: benchmarks/manifests/perf_counters.yaml diode_bridge_rectifier / three_phase_diode_rectifier pwl notes (2026-12-02); 6 / 291 / 172: benchmarks/tools/counters.py count("diode_bridge_rectifier", "pwl") on 0d3bbcb6 (2026-12-05); the 13-draw span: p3-stepper/.scratch/kp/cfuzz.py on the fc3748bc and 62718032 packages with the rule and split explicit (2026-12-05) -->
 <!-- src: RELEASE_COST_SPLIT_2026-12-01.md "Fixed engine" table last column, "What the output rule buys" -->
