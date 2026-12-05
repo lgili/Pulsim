@@ -177,6 +177,16 @@ def _getitem(self, probe: str):
             device=dev, kind=dkind)
     # v(n), v(a,b), p(dev), sw.on: the kernel's evaluation over the stored rows
     st = np.asarray(self.states, dtype=float)
+    if kind == "device_power" and src == "linear" and dkind in ("switch", "diode"):
+        from .loss_tables import feedback_params_series as _fb_params
+        g_test, vf_test = _fb_params(self, dev, np.asarray(self.times, dtype=float), 0.0, 0.0)
+        if isinstance(g_test, np.ndarray) or isinstance(vf_test, np.ndarray):
+            for d in builder.components():
+                if int(d.get("branch_id", -1)) == int(ent["branch_id"]):
+                    f_id, to_id = d["nodes"]
+                    from ._result_views import node_voltage_trace
+                    v_ab = node_voltage_trace(st, int(f_id)) - node_voltage_trace(st, int(to_id))
+                    return v_ab * np.asarray(self.i(dev), dtype=float)
     mask = unsolved = None
     if ent["bit"] >= 0:
         from ._result_views import recorded_switch_states, recorded_unsolved

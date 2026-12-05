@@ -1448,6 +1448,18 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
         return _finalize_k(_probe(
             left_limits=getattr(self, "right_limit_index", None) is not None))
     # ----------------------- diode -----------------------------------
+    def _hold_unsolved_rows(col, unsolved):
+        if not _np.any(unsolved):
+            return col
+        out = _np.array(col, dtype=float, copy=True)
+        nxt = float("nan")
+        for r in range(out.shape[0] - 1, -1, -1):
+            if unsolved[r]:
+                out[r] = nxt
+            else:
+                nxt = float(out[r])
+        return out
+
     if kind == "diode":
         # PWL switched diode: g_on in series with the forward drop V_f
         # while ON (i = g_on·(v_D − V_f)), plain g_off while OFF; V_th only
@@ -1458,6 +1470,10 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
         _need_nodes()
         from ._diode_state import diode_state_trace as _diode_trace
         tr = _diode_trace(builder, self, b_id, stacklevel=3)
+        if tr.i_branch is None and (
+            isinstance(tr.g_on, _np.ndarray) or isinstance(tr.V_f, _np.ndarray)
+        ):
+            return _finalize_k(_hold_unsolved_rows(tr.current, _uns(self, int(states.shape[0]))))
         return _finalize_k(_probe(tr.closed))
 
     # ----------------------- switch ----------------------------------
@@ -1486,6 +1502,11 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
         # voltage-consistency guard (_result_views).
         closed = _resolve_switch_closed(
             self, sf, times_arr, seq_idx, _v_branch(), name=name)
+        from .loss_tables import feedback_params_series as _fb_params
+        g_on_eff, _ = _fb_params(self, name, times_arr, float(params.get("g_on", 0.0)), 0.0)
+        if isinstance(g_on_eff, _np.ndarray):
+            G_arr = _np.where(closed, g_on_eff, float(params.get("g_off", 0.0)))
+            return _finalize_k(_hold_unsolved_rows(_v_branch() * G_arr, _uns(self, int(states.shape[0]))))
         return _finalize_k(_probe(closed))
 
     # ------------- static Newton kinds: the kernel's law ---------------
@@ -3678,7 +3699,7 @@ def _route(
             try:
                 _k._require_supported(builder.graph, builder.pool, "trbdf2")
             except UnsupportedError as e:
-                if e.feature in ("branch_form", "dependent_states"):
+                if e.feature in ("branch_form", "dependent_states", "electrical_feedback"):
                     _why = _Blocker(str(e))   # the refusal names the feature
                     _why.feature = e.feature
                     _route_reasons = [*_route_reasons, _why]

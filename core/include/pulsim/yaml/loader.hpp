@@ -379,10 +379,12 @@ inline void load_losses(builder::CircuitBuilder& b, const YAML::Node& dev,
         const std::string key = kv.first.as<std::string>();
         if (key != "junction" && key != "Tj" && key != "heat_node" &&
             key != "e_on" && key != "e_off" && key != "v_on" &&
-            key != "conduction") {
+            key != "conduction" && key != "electrical_feedback" &&
+            key != "dT_refresh") {
             throw std::runtime_error(std::format(
                 "yaml::load: device {}: unknown key '{}' in losses (accepted: "
-                "junction, Tj, heat_node, e_on, e_off, v_on, conduction)",
+                "junction, Tj, heat_node, e_on, e_off, v_on, conduction, "
+                "electrical_feedback, dT_refresh)",
                 who, key));
         }
     }
@@ -463,6 +465,12 @@ inline void load_losses(builder::CircuitBuilder& b, const YAML::Node& dev,
     }
     s.conduction = cond == "table" ? thermal::ConductionHeat::Table
                                    : thermal::ConductionHeat::Electrical;
+    if (l["electrical_feedback"]) {
+        s.electrical_feedback = l["electrical_feedback"].as<bool>();
+    }
+    if (l["dT_refresh"]) {
+        s.dT_refresh = l["dT_refresh"].as<Real>();
+    }
     try {
         b.set_device_losses(std::move(s));
     } catch (const std::invalid_argument& ex) {

@@ -438,3 +438,44 @@ requested energy-balance case); the capacitor loop is the balance test.
 Group 4 (the `V_on(i, T_j)` re-fit and the paralleled-device test) was
 optional / for a follow-up release; it counts as in scope for the coming
 release. Its header says so.
+
+## 20. Online electrical-thermal feedback on Pulsim 3.0.0 (tasks 4.1–4.2)
+
+- **Linear re-fit and threshold (`thermal::fit_conduction_linear`)**: When
+  `electrical_feedback=True` (requires `junction=` and a `V_on`
+  `ConductionTable`; `dT_refresh > 0`, default 5.0 K), after each accepted
+  step ending at `t` on `engine='pwl'`, any device with
+  `|T_j - T_ref| > dT_refresh` re-fits `(V_f, g_on)` from `V_on(i, T_j)` over
+  positive current knots (origin fit `R_on * i` for bidirectional switches;
+  affine `V_f + R_on * i` with non-negative `V_f` fallback for diodes),
+  updates `T_ref = T_j`, increments `electrical_refreshes`, and appends
+  `(t, g_on, V_f)` to `feedback_updates`.
+- **Private pool/cache + Pulsim 3.0.0 cache invalidation**: When any port
+  sets `electrical_feedback=True`, `run_transient` creates private copies
+  `fb_pool` and `fb_cache` so the caller's `CircuitBuilder` and cache are
+  never mutated. `PwlStateSpaceCache::refactor_branches` clears all three
+  event tables (`event_entries_`, `aux_event_entries_`, `aux_rich_entries_`),
+  bumps `generation_`, and path-refactors `segments_` and `rank1_`; when
+  `mode_ports` (`mode_guard` / `mode_selection`) is active,
+  `PwlModePorts::refresh_after_feedback` rebuilds its `DiodePort` list and
+  clears `bconst_cache_`, `site_cache_`, and `scale_fixed_`, and
+  `mode_answers` is cleared so `discontinuity_restart=True` and
+  `device_path='interface'` stay consistent with the refactored MNA matrix.
+- **Snapshot versioning & non-feedback identity**: `LossTracker::save()`
+  keeps version 1 (`pwl`) and version 2 (`trbdf2`) bit-for-bit identical
+  when `any_feedback_ == false`, and emits version 3 only when
+  `electrical_feedback=True` is enabled (preserving `t_ref`, `t_ref_set`,
+  `electrical_refreshes`, and `feedback_updates` across memory and pickle
+  `resume_from`).
+- **Engine & Python trace handling**: `trbdf2`, `dsed`, `bdf1`, and
+  `engine='auto'` without `dt` refuse `electrical_feedback=True` with
+  `UnsupportedError(..., feature='electrical_feedback', device=...)`;
+  `simulate(..., dt=...)` with `engine='auto'` routes to `'pwl'`. Python
+  `res.i()`, `res['i(...)']`, `res['p(...)']`, and `diode_states(res)`
+  reconstruct per-sample `(g_on, V_f)` via `feedback_params_series` so
+  conductance-form currents and diode rule checks match the kernel's
+  refactored stamps.
+- **Evidence**: `pulsim_core_thermal_tests` (17 test cases, 210 assertions),
+  `test_electrical_thermal_feedback.py` (17 tests), `test_loss_summary_kernel_records.py`
+  (28 tests), `test_stubs.py` (13 tests), `test_no_builder_side_state.py`
+  (2 tests), plus 352 existing thermal/loss/diode Python tests (4 xfailed).
