@@ -1,4 +1,4 @@
-# Migration guide: 2.x to 3.0 (draft)
+# Migration guide: 2.x to 3.0
 
 Pulsim 3.0 changes seven defaults at once and carries a few breaking API
 changes. This page says, for each one, how to tell whether your project is

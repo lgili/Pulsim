@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-05
+
 ### Defaults changed (the number-changing release)
 
 **BREAKING (numbers move).** The number-changing release (OpenSpec
@@ -829,7 +831,7 @@ On the release branch (rule and split on by default) it moves five `goldens/pwl`
 (`boost_classic`, `cuk_converter`, `diode_bridge_rectifier`, `voltage_doubler`, `half_bridge_transformer_dc`;
 regenerated: the moves are 0.01 to 3 % of each checkpoint's own error against a `dt`/100 run), adds
 one event build on `diode_bridge_rectifier` (`perf_counters.yaml` frozen 5, now 6, with event hits
-298 → 291 and refactorisations 176 → 172: not raised, owner decision) and leaves two more crossings unmoved on the single-phase bridge of `test_recorders.py`
+298 → 291 and refactorisations 176 → 172; these three are a round-off draw, so the gate now bounds their sum at 479, owner decision 2026-12-05) and leaves two more crossings unmoved on the single-phase bridge of `test_recorders.py`
 (6 instead of 4): one commutation is recorded 9.05e-8 s from the exact instant, was 5.16e-9 s
 (a round-off draw, next paragraph: the test now bounds that two-diode tie by one step; `mode_selection='auto'` 2.58e-9 s).
 

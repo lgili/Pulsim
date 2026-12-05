@@ -1,11 +1,9 @@
-# Release notes: Pulsim 3.0 (draft)
+# Release notes: Pulsim 3.0
 
-!!! warning "Draft"
-    These notes describe the release branch `release/core-next-defaults-m858`
-    (proposed version 3.0.0). The full test suite, the identity gates and the
-    rehearsal batch on that branch are still owed. Every number below carries an HTML comment
-    naming its source (a `CHANGELOG.md` `[Unreleased]` heading, or a release
-    map file and section).
+!!! note "Where the numbers come from"
+    Every number below carries an HTML comment naming its source (a
+    `CHANGELOG.md` heading of the 3.0.0 entry, a test, or a release map file
+    and section).
 
 ## What this release is
 
@@ -177,7 +175,7 @@ reading from its changelog entry.
   <!-- src: CHANGELOG "TR-BDF2: a C_oss turn-on at tight tolerance is resolved, not jumped" -->
 - `trbdf2`, a MOSFET's nonlinear output capacitance: conduction energy after a
   gate edge +3.80 % against its closed form → +0.057 %.
-  <!-- src: CHANGELOG "### Fixed" (last Unreleased entry), first bullet -->
+  <!-- src: CHANGELOG "### Fixed" (last entry of 3.0.0), first bullet -->
 - Exact engine, a switch opening an inductor current (48 V, 1 mH, 2.4 A cut):
   2.88 mJ per turn-off left the state with no record; now booked as an impulse
   record, 2.879856 mJ per turn-off to the switch on both engines.
@@ -421,7 +419,7 @@ the new defaults is most likely to meet:
   about 1e-12 s of the step end can still leave a bad second piece (2 of 20
   shifted five-bridge runs at dt 5e-8).
   <!-- src: CHANGELOG "Fixed: mode_selection='lcp' / 'auto' on engine='pwl' reverted a located diode crossing on its leftover", "Still open" -->
-- **Open on the release branch** (the split is on; each passes with the
+- **Open in 3.0** (the split is on; each passes with the
   restart rule off, as on 2.x; pinned as non-strict expected failures):
   the conductance and branch forms of the same bridge differ by 1.86e-4 V at
   t = 23.7 ms. Closed before the release: the
@@ -514,7 +512,7 @@ the same code reads +3.6 %, +1.2 % and +9.2 % (this span also holds the
 other merges up to fc3748bc). Of 344 `trbdf2` golden and reference cells
 (three mode settings), 123 change: 76 only in the stored right limits, 46 in
 the trajectory, 1 only in a counter.
-<!-- src: p3-simulation/.scratch/m858/cost9/cost9r_raw.txt (rows "R"; bd8f121c built with the 8754372b compile fix); cell counts: CHANGELOG [Unreleased] "engine='trbdf2''s diode right limit is the state at the event instant ..." -->
+<!-- src: p3-simulation/.scratch/m858/cost9/cost9r_raw.txt (rows "R"; bd8f121c built with the 8754372b compile fix); cell counts: CHANGELOG [3.0.0] "engine='trbdf2''s diode right limit is the state at the event instant ..." -->
 
 The fixed engine's right limit next to a node set that only inductors feed
 (part of the restart rule) was made cheaper before the release. With the
@@ -567,7 +565,9 @@ builds / 291 cache hits / 172 refactorisations (2026-12-05) instead of
 of 12. The single-phase bridge's counters are decided at round-off: over 13
 parameter changes of 1e-12 relative they read 5 to 7 builds, 291 to 300 hits
 and 171 to 177 refactorisations, their sum 469, 474 or 479, the same span
-before and after the kept split piece became the backward-Euler solve. The
+before and after the kept split piece became the backward-Euler solve (40
+changes on 3.0.0: hits from 290, the same three sums). The counter gate
+bounds that sum at 479. The
 three-phase rectifier's 96 counted commutations equal the exact engine's event count on the same run (2.x
 counted 54, missing most commutations of three diodes).
 <!-- src: benchmarks/manifests/perf_counters.yaml diode_bridge_rectifier / three_phase_diode_rectifier pwl notes (2026-12-02); 6 / 291 / 172: benchmarks/tools/counters.py count("diode_bridge_rectifier", "pwl") on 0d3bbcb6 (2026-12-05); the 13-draw span: p3-stepper/.scratch/kp/cfuzz.py on the fc3748bc and 62718032 packages with the rule and split explicit (2026-12-05) -->
