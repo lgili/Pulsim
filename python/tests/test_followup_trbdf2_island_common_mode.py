@@ -91,3 +91,26 @@ def test_trbdf2_flyback_correction_moves_only_the_common_mode(dt, tie):
         d0 = np.asarray(r0.v(a)) - np.asarray(r0.v(b))
         # a difference of two nodes each rounded at the uncorrected common mode's scale
         assert np.all(np.abs(d - d0) <= 1e-9 * np.maximum(1.0, cm0) + 1e-9 * np.abs(d0))
+
+
+def test_trbdf2_island_with_a_transistor_inside_stays_unnamed():
+    """Review: the inner rule counts only a switch or diode as inside an island. A floating RC
+    island with a level-1 MOSFET across it is not modelled by the correction and stays unnamed,
+    as before (the transistor case is not this note's); with a diode instead it is corrected,
+    silently."""
+    def notes(kind):
+        b = p.CircuitBuilder()
+        b.add_voltage_source("V1", "g", "gnd", 10.0)
+        b.add_capacitor("C1", "a", "b", 1e-6)
+        b.add_resistor("Rl", "a", "b", 10.0)
+        b.add_resistor("Rt", "b", "gnd", 1e6)
+        if kind == "mos":
+            b.add_mosfet_level1("M1", "a", "b", "g", 1.0, 2.0)
+        else:
+            b.add_diode("D1", "a", "b", 1e3, 1e-9)
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            p.simulate(b, t_end=1e-5, engine="trbdf2")
+        return [str(x.message) for x in w if "floating capacitor island" in str(x.message)]
+    assert notes("mos") == []
+    assert notes("diode") == []

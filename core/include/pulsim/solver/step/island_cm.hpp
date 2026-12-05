@@ -45,8 +45,9 @@ struct IslandCommonMode {
     // the floating-bridge path and not noted).
     // inner: a switch or diode with both ends in one island is inside it (it reads only their
     // difference). Taken by the fixed engine's cut rows and by every trbdf2 row (shifted in
-    // place: a diode decision reads v(a) - v(k), equal up to one rounding per node); the
-    // fixed engine's split pieces keep it off.
+    // place: the next step's crossing signal reads v(a) - v(k) of the shifted row, equal up to
+    // one rounding per node; each new solve is decided unshifted); the fixed engine's split
+    // pieces keep it off.
     bool setup(const topology::Graph& graph, const pwl::DevicePool& pool, const pwl::HistoryState& history,
                const pwl::DiodeEventState& diodes, const char* run_refusal = nullptr,
                std::vector<std::string>* notes = nullptr, bool inner = false) {
@@ -164,10 +165,14 @@ struct IslandCommonMode {
             const Index a = find(graph.branch(bi).from), b = find(graph.branch(bi).to);
             if ((a == g0) != (b == g0)) fl[static_cast<Size>(cfind(a == g0 ? b : a))] |= 2;
         }
-        // an inner switch or diode is no reason (not in the flags, not in a note's reasons)
+        // an inner switch or diode is no reason (not in the flags, not in a note's reasons); a
+        // transistor, transformer or machine (also flag 8, its ends joined above) stays one
         if (inner) {
             std::erase_if(bad, [&](const Bad& e) {
-                return e.why == 8 && find(graph.branch(e.branch).from) == find(graph.branch(e.branch).to);
+                const K k = pool.is_registered(e.branch) ? pool.kind_of(e.branch) : K::VoltageSource;
+                return e.why == 8 && find(graph.branch(e.branch).from) == find(graph.branch(e.branch).to) &&
+                       (k == K::Switch || k == K::Diode || k == K::NonlinearDiode || k == K::ShockleyDiode ||
+                        k == K::LauritzenDiode);
             });
         }
         for (const auto& e : bad) {

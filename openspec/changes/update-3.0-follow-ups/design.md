@@ -661,26 +661,29 @@ Cure: `trbdf2_transient.hpp` sets the rule up with `inner = true`, so a diode or
 whose two ends lie in one island counts as inside it, as on the fixed engine's cut rows.
 The shift is applied where the engine already applies it: in place on the state after each
 accepted step (main step, diode landing, gate edge, start probe; history committed before
-it), and on copies for the post-edge, post-event and right-limit rows. A diode inside the
-island reads v(a) − v(k), which a uniform shift leaves as it is up to one rounding of each
-node, so its mode decisions see the same signal (the uncorrected run carried that
-difference on a common mode up to 1e9 V: its own rounding was larger). The ESDIRK
-integrator stores through the same sites. A diode or switch with one end outside the island
+it), and on copies for the post-edge, post-event and right-limit rows. Each new solve,
+and the diode decisions and noise bounds read from it (`decide_diodes`, `predicate_noise`
+on `x_1` or the probe), carries the common mode again, unshifted. What the in-place shift
+reaches is the shifted row as the next step's start: its crossing signal (`x_sig`, a diode's
+v(a) − v(k), equal up to one rounding of each node) and a Newton warm start. That
+round-off path is what moves step times below. The ESDIRK integrator stores through the
+same sites. A diode or switch with one end outside the island
 (a floating diode bridge) still refuses it.
 
 Measured after (tip of `fix/trbdf2-island-common-mode`, 2 ms): largest |`sec_gnd`| on any row
 7.6e-6 V (no `dt`), 1.2e-7 V (`dt` 1e-7), 3.6e-12 V (1 MOhm tie), 2.3e-10 V (tie and `dt`);
 48/48 of a perturbed population within 1 V (6/48 before). Without `dt` at the default
-tolerances the step times are unchanged. With `dt`, or at `rtol` 1e-3, the step sequence moves:
+tolerances the step times are unchanged on the default integrator (on `integrator='esdirk43'`
+630 of 1829 step times move by up to 4.7e-13 s, `sec_gnd` 3.3e3 V -> 2.8e-14 V). With `dt`, or at `rtol` 1e-3, the step sequence moves:
 the first difference (t = 234 us, `dt` 1e-7) is a step 4.72e-15 -> 4.65e-15 s after a diode
 crossing whose signal the base read with the rounding of a 3.6e4 V common mode (~1e-11 V). The
 base itself moves as much under a 1e-12 change of Cout (40 draws: V_o median 10.409744 V before,
 10.409741 V after; one draw in 40 beyond 0.1 % at `rtol` 1e-3 on both builds, a separate
-round-off-decided defect not addressed here). `predicate_noise` scales its bound by |x| of the
-diode's nodes, so after the shift that bound is smaller; no rise in held or chatter counts was
-seen (no `dt`, `rtol` 1e-3: noise-held 373 -> 382, chatter breaks 2 -> 2).
-Refused islands with a diode inside (a `b_extra_fn`, device losses, a current source) are now
-named in the run's note, the diode not listed as a reason.
+round-off-decided defect not addressed here). Held and chatter counts do not rise (no `dt`,
+`rtol` 1e-3: noise-held 373 -> 382, chatter breaks 2 -> 2).
+Refused islands with a diode or switch inside (a `b_extra_fn`, device losses, a current source)
+are now named in the run's note, that diode or switch not listed as a reason; an island a
+transistor, transformer or machine is inside stays unnamed, as before (review).
 
 ### Not established
 

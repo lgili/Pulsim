@@ -27,7 +27,7 @@ as the fixed engine's cut rows do since the entry below.
 | Same, `dt` = 1e-7 | 3.9e8 V | 1.2e-7 V |
 | Same, 1 MΩ tie, `dt` = 1e-7 | 1.35e9 V | 2.3e-10 V |
 
-Without `dt`, at the default tolerances, the step times are unchanged and
+Without `dt`, at the default tolerances and integrator, the step times are unchanged and
 the voltages inside the secondary move only by the rounding the old common
 mode carried. Elsewhere this circuit's step sequence
 is decided at round-off (a diode crossing was read on that large common
