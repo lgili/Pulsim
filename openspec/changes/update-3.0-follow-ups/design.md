@@ -207,3 +207,183 @@ Regression cases that pin the floor's purpose and must not move beyond their bou
   This is inferred from four forced-accept rows at `h_min` and no event.
 - Whether the filtered estimate (D) alone keeps the line bridge and the phase-shift full bridge out
   of their grinds. No build was allowed.
+
+## Junction temperature: first order under the restart rule
+
+Task 12.2. Tutorial 11 (`docs/tutorials/11-electrothermal-plecs-buck.md`, 20 kHz buck, PLECS-XML
+IGBT, Cauer chain 0.4 + 0.6 K/W with 2 mF and 5 mF, `engine='pwl'`, 20 ms). Probe:
+`probes/tj_restart_heat_balance.py` (3.0.0, macOS, 2026-12-05).
+
+### Result in one paragraph
+
+The heat is booked correctly; it does not all reach the thermal network. Under the restart rule
+the Cauer network receives about 0.114 W less than the booked Q1 heat at `dt` = 1e-6, and that
+shortfall is proportional to `dt`. All of it is conduction heat; switching energy arrives
+exactly. The loss sits at the two seams of every restart window (the three SDIRK(2,2) steps
+after an edge), where a trapezoidal step hands over to a restart step and back. The heat
+deposit relies on the capacitor's stored current to carry half of each step's power into the
+next step, and the restart steps do not follow that convention. Put the predicted shortfall
+back as a DC current into the junction and the junction temperature lands on the `dt` -> 0
+value at every step size.
+
+### Measured
+
+Energy balance of the network over the whole run: what the two capacitors hold plus what R1
+passed to ambient, minus the booked `E_on + E_off + E_cond_table`. Restart rule on, full
+tutorial circuit:
+
+| dt | Tj (C) | booked (W) | network minus booked (W) | predicted by the seam rule (W) | Tj with the predicted shortfall put back (C) |
+|---|---|---|---|---|---|
+| 1e-6 | 71.0137 | 30.68997 | -0.11441 | -0.11603 | 71.1475 |
+| 5e-7 | 71.0752 | 30.69634 | -0.06093 | -0.06179 | 71.1465 |
+| 2e-7 | 71.1163 | 30.70064 | -0.02526 | -0.02562 | 71.1458 |
+| 1e-7 | 71.1306 | 30.70216 | -0.01278 | -0.01296 | 71.1456 |
+
+Restart rule off: network minus booked equals `-heat_pending` (the final step's queued heat,
+0.026 W averaged over the run at both 1e-6 and 1e-7). So there is no loss rate without the rule.
+Under the rule `heat_pending` is 0, and the ledger reports every joule as injected
+(`heat_injected` = booked), even though the network is short.
+
+Split by kind (separate runs with the same network; switching tables removed, or `V_on` scaled
+to zero). Network minus booked over the run, in J:
+
+| run | dt | rule on | rule off (= -pending) |
+|---|---|---|---|
+| conduction only | 1e-6 | -2.201e-3 | -4.5e-6 |
+| conduction only | 2e-7 | -4.86e-4 | -8.8e-7 |
+| switching only | 1e-6 | +6.9e-9 | -4.93e-4 |
+| switching only | 2e-7 | +3.0e-10 | -4.88e-4 |
+
+Per step, near the edges (conduction only, `dt` = 1e-6, the period starting at 15 ms; powers in
+W, energy taken in by the network per step divided by h):
+
+- Turn-on at 15.000 ms. The restart steps end at +1, +2 and +3 us, and take in 0, 8.86 and
+  9.34. Each is exactly the power that step injected: rectangular, with no stored-current half.
+  The trapezoidal step that follows takes in 9.58, which is (9.34 + 9.83) / 2. So the last
+  restart step's power is delivered a second time, by half.
+- Turn-off at 15.025 ms. The step before the edge injects 20.41 and takes in 20.18 =
+  (19.95 + 20.41) / 2. The restart steps take in 20.89, 0 and 0, each again exactly its own
+  injected power. So the second half of the 20.41 is never delivered.
+
+### Read in the code (3.0.0 release tree `p3-simulation`)
+
+- The fixed engine deposits heat booked in step k-1 as a constant power `E / h` on every solve
+  of step k. This happens in `advance(opts.dt)` at the step's start
+  (`core/include/pulsim/solver/run_transient.hpp:5458`) and in `LossTracker::inject`
+  (`core/include/pulsim/solver/loss_tracker.hpp:285`), called from `accumulate_b_extra`
+  (`run_transient.hpp:2116`). It is the same power for trapezoidal and restart stages.
+- On a trapezoidal step, the capacitor's stored current (`i_prev`) carries the previous step's
+  power. The network therefore receives h/2 * (P_(k-1) + P_k): each power arrives half in its
+  own step and half in the next. The tracker's header says so
+  (`loss_tracker.hpp:25-28`: "the network receives E over two steps (h/2 + h/2) ... a restart
+  (BE/SDIRK) step is within one step's heat").
+- The restart window is three steps (`RestartPolicy::kSteps = 3`,
+  `core/include/pulsim/solver/step/policies.hpp:68`). Its stages build the right-hand side
+  without the stored current (`HistoryState::compute_b_extra_backward_euler`,
+  `core/include/pulsim/pwl/history_state.hpp:169`, `i_prev` replaced by 0 at line 183). They
+  commit with `commit_backward_euler` (`run_transient.hpp:2526`, used at 8410). That commit
+  stores stage 2's own derivative (`history_state.hpp:383`, with `extrapolate_previous` at 420),
+  which is the full current including the injected power.
+- Consequence, per edge, with P_(k-1) the pre-edge step's power and P_(k+2) the window's last
+  step's power: the first restart step drops the h/2 * P_(k-1) still owed through the stored
+  current; the trapezoidal step after the window delivers h/2 * P_(k+2) a second time. Net:
+  h/2 * (P_(k+2) - P_(k-1)).
+- The switching energy is booked at the edge (the first restart step's `accept`) and injected in
+  the second restart step. That is inside the window, not at a seam, so it arrives once. This
+  matches the switching-only row above.
+- The trbdf2 path has a correction for its own steps (`LossTracker::advance(h, hist,
+  right_limit)`, `loss_tracker.hpp:754`, DECISIONS 17: the capacitors' share of the power change
+  written into their stored currents). The fixed engine calls only the plain `advance(h)`.
+
+### Inferred, not separately measured
+
+- Size in this buck: at turn-on P_(k-1) = 0 and P_(k+2) is about 9.3 W (valley current), so the
+  network gains. At turn-off P_(k-1) is about 20.4 W (peak current) and P_(k+2) = 0, so it
+  loses. Net per period is h/2 * (9.3 - 20.4), about -5.5e-6 J at 1 us, which is -0.11 W at
+  20 kHz. The predicted column above sums this rule from the run's own currents over the last
+  10 ms. It agrees with the measured balance to 1.5 % at every step size.
+- The booked heat's own drift with `dt` (30.690 -> 30.702 W) is the junction feedback, not a
+  second defect. The tables rise by about 0.150 W/K (the tutorial's averaged model), so a
+  junction 0.117 K low books about 0.018 W less. With the shortfall put back, the booked heat is
+  30.7059 / 30.7048 / 30.7042 / 30.7039 W.
+- Guesses (a), (b) and (c) of the brief.
+  - (a), switching energy lost over a short sub-step: refuted. The switching-only runs balance
+    to 7e-9 J.
+  - (b), conduction sampled on the wrong side of an edge: refuted as the cause. The booked
+    energies are right; the loss is in delivery.
+  - (c), the thermal states advanced at a lower order: not quite. The thermal capacitors
+    integrate their own dynamics correctly in the restart steps. What breaks is the hand-over
+    of the injected power between the trapezoidal convention (half now, half via the stored
+    current) and the restart convention (all now, nothing carried).
+
+### Cure direction
+
+Option A (recommended, tracker-only, restart steps only):
+
+- Make every restart stage's injected power carry-aware, so the energy reaching the network
+  over any sequence of trapezoidal and restart steps equals the booked energy.
+- Let S be the power the last commit stored in the stored current. That is the last step's
+  injected power, whichever integrator took it. A restart step must deliver its own owed
+  energy E_k plus the h/2 * S that its stages drop. Its committed stored current then carries
+  half of its power into a following trapezoidal step. So the restart step injects
+  P' = (2/3) * (E_k / h + S / 2). The next step delivers the remaining h/2 * P' if it is
+  trapezoidal. If it is another restart step, it drops that half, and the same rule picks it up
+  again.
+- Energy is exact for any window length or chaining (`restart_left` extensions, diode flips
+  re-taken as restarts). Each energy arrives within one step of where it is owed, a
+  displacement of O(h) for an energy of O(h * P). That is second order in the mean.
+- Plumbing: `accumulate_b_extra` already knows a restart stage (its `backward_euler` flag), so
+  `inject(b, restart)` can choose P'. `accept` must be told the step was a restart step (known
+  at `run_transient.hpp:8419`) so that the ledger moves the right amount. Sub-stepped restart
+  pieces shorter than `dt` keep a constant power that sums over the step.
+- Risk: runs with a loss port under the rule change their readings (Tj, and the booked heat
+  through the feedback). Rule-off runs and runs without loss ports should stay bit-identical,
+  because only restart stages read the new power.
+
+Option B (broader): make the deposit rectangular on every step.
+
+- Correct the capacitors' stored current by their share of the power change at each step start,
+  as trbdf2 already does, so that a trapezoidal step also delivers h * P_k and nothing is
+  carried. Do not reuse `advance(h, hist, right_limit)` as is: its predicted-power part
+  (`pred_`) is taken back out of the queue only by `accept_step`, so pwl's `accept` would book
+  the conduction heat twice.
+- Removes the seams and the half-step lag of the default trapezoidal deposit.
+- Risk: every pwl run with a loss port moves, rule on or off, and `heat_pending` changes meaning.
+  Networks that `bind_` cannot correct (it keeps the old rule) keep the seam. It adds per-step
+  work for loss-port runs on the default path (cost gate).
+
+### Acceptance for the cure
+
+- The doctest `xfail` at `docs/tutorials/11-electrothermal-plecs-buck.md` line 170 is removed
+  and passes. The check is |Tj - 71.21 C (averaged model)| < 0.1. Predicted with the shortfall
+  put back: 71.1475, i.e. 0.058 K.
+- Energy identity, as a new test: on the tutorial circuit, rule on, at `dt` 1e-6 and 2e-7, and
+  separately for conduction only, switching only, and both, the network intake (capacitor
+  energy change plus the integral of the R1 current) equals booked minus `heat_pending` within
+  1e-6 of the booked heat. Today that is 3.6e-3 relative for the full circuit at 1e-6.
+- Tj at `dt` = 1e-6 within 0.01 K of the `dt` -> 0 value (71.1456 C from the put-back runs).
+  Predicted 0.002 K, against 0.132 K today.
+- Convergence over three step sizes (1e-6, 5e-7, 2e-7). A caution on task 12.3's "second order":
+  with the DC put-back, the remaining gap is 0.0019 / 0.0009 / 0.0002 K. That still looks first
+  order, with a constant 60 times smaller. Write 12.3 as a bound plus the energy identity, and
+  report the observed order, rather than requiring second order.
+- Must not move:
+  - rule-off runs with loss ports (bit-identical under option A);
+  - trbdf2 runs;
+  - the ledger identity `heat_injected + heat_pending = E_on + E_off + E_cond_table` (tutorial
+    section 4, 1e-10);
+  - switching-only balances;
+  - pwl identity cells without loss ports.
+  Cells with loss ports under the rule move; list them with this cause.
+
+### Not established
+
+- Whether the remaining 0.002 K first-order residual (with the shortfall put back) belongs to
+  the deposit timing that option A would also fix, or to the edge handling itself (rule off is
+  0.036 K off at 1e-6 for a different reason: its booked heat). The put-back was a DC current,
+  not a per-step correction. No build was allowed.
+- Option A's exact effect was not run. The figures under "Acceptance" are from the DC put-back,
+  which restores the energy but not its timing.
+- Other networks (Foster chains, a shared heatsink node, several devices on one node) were not
+  probed. The seam rule predicts the same loss wherever a restart window starts or ends while
+  conduction heat is being injected.

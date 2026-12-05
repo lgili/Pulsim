@@ -403,15 +403,30 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
     shrinks with `dt`; the booked energies are not what loses the order. Why (a guess, not
     checked: an event's energy injected as a power over a restart sub-step shorter than the
     step it was sized for) is 12.2's question
-- [ ] 12.2 Diagnosis first (cause unknown): which part of the junction's response loses an
-  order (the thermal network's step, the loss injection's timing inside restart steps, or
-  another), measured, not assumed. Stop rule: the first quantity that differs between the rule
-  on and off at `dt` = 1e-6 by more than its own `dt` -> 0 error located; then decide with the
-  owner
-- [ ] 12.3 Done when: the mean junction temperature at `dt` = 1e-6 is within 0.035 K of the
-  `dt` -> 0 limit (the restart-off figure) and converges second order over the four steps, and
-  the doctest marker is removed; or the owner accepts it and the acceptance is a
-  `docs/known-limitations.md` row with the four values, named in the marker's reason
+- [x] 12.2 Diagnosis (done 2026-12-05; `design.md`, "Junction temperature: first order under the
+  restart rule"; `probes/tj_restart_heat_balance.py`): the booked energies are right; part of
+  the conduction heat is not delivered to the thermal network. The fixed engine injects each
+  step's heat as a constant power over the next step and relies on the trapezoidal carry (half
+  now, half next step); the three restart steps after an edge drop the half owed by the step
+  before the edge and the next normal step repeats half of the last restart step's power. Net
+  per edge: h/2 * (power of the last restart step - power of the step before the edge).
+  Measured network-minus-booked heat -0.1144 / -0.0609 / -0.0253 / -0.0128 W at `dt` 1e-6 /
+  5e-7 / 2e-7 / 1e-7, predicted by that rule within 1.5 %; switching-only runs balance to
+  7e-9 J; with the rule off there is no loss rate. Decision: cure it (12.3), in the loss
+  tracker only
+- [ ] 12.3 Cure, loss tracker only: on a restart step inject 2/3 * (owed energy / h + half the
+  carried power) instead of the plain power, so the delivered energy is exact however restart
+  and normal steps are chained (not run yet: the design's "put back" figures add the missing
+  heat as a steady current). Done when: a new energy-balance test (heat into the network
+  against booked energy) holds within 1e-6 relative for conduction only, switching only and
+  both, at two step sizes; the mean junction temperature at `dt` = 1e-6 is within 0.01 K of
+  71.1456 C (today 0.132 K under it); the doctest marker of tutorial 11 is removed and its
+  check passes; runs with the rule off, runs without loss tables and `trbdf2` are unchanged
+  bit for bit; every fixed-step loss-table result that moves is listed in the CHANGELOG with
+  this cause. Second-order convergence is not required: with the heat put back the remaining
+  gap (0.0019 / 0.0009 / 0.0002 K) still shrinks at first order
+- [ ] 12.4 Not looked at: Foster chains, a shared heatsink node, several devices on one node.
+  Add one balance case for each to the test of 12.3
 
 ## 13. Other defects known at the tag
 Each is recorded in the release notes, `docs/known-limitations.md` or the state log's 3.0.1
