@@ -383,7 +383,18 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
 - Today: `FINDINGS.md` lines 55-61 ("none parked" there); the doctest `xfail` marker at
   `docs/tutorials/11-electrothermal-plecs-buck.md` line 170, run by
   `python/tests/test_doc_snippets.py`. Not in `docs/known-limitations.md` or the release notes.
-- [ ] 12.1 Re-measure the four values on today's main (rule on and off)
+- [x] 12.1 Re-measure the four values on today's main (rule on and off)
+  - Measured 2026-12-05 on 3.0.0 (macOS, `probes/tj_first_order.py`), `dt` 1e-6 / 5e-7 / 2e-7 /
+    1e-7: rule on 71.0137 / 71.0752 / 71.1163 / 71.1306 C; rule off 71.1820 / 71.1636 /
+    71.1527 / 71.1490 C. Same as recorded.
+  - New in this measurement: the booked Q1 heat hardly moves (rule on 30.6900 / 30.6963 /
+    30.7006 / 30.7022 W; rule off 30.7616 / 30.7455 / 30.7358 / 30.7326 W), and the chain is
+    1.00 K/W. The junction rise minus heat * R_th is 0.324 / 0.379 / 0.416 / 0.428 K under the
+    rule and 0.420 / 0.418 / 0.417 / 0.416 K without it. So under the rule about 0.1 K (0.1 W
+    worth) of the booked heat does not show in the junction at `dt` = 1e-6, and the shortfall
+    shrinks with `dt`; the booked energies are not what loses the order. Why (a guess, not
+    checked: an event's energy injected as a power over a restart sub-step shorter than the
+    step it was sized for) is 12.2's question
 - [ ] 12.2 Diagnosis first (cause unknown): which part of the junction's response loses an
   order (the thermal network's step, the loss injection's timing inside restart steps, or
   another), measured, not assumed. Stop rule: the first quantity that differs between the rule
