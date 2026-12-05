@@ -1,3 +1,7 @@
+"""Follow-up task 6.1: the forward converter on trbdf2 without dt at several run lengths and rtol,
+and with dt 1e-6 / 1e-7: V_o, the held-diode warning, the minimum primary current and the steps
+after the second turn-off. Needs projects/converters/forward of this repository. No arguments;
+run from any folder."""
 import sys, warnings, numpy as np
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "projects/converters/forward"))

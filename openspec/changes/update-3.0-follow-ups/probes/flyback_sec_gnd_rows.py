@@ -1,3 +1,6 @@
+"""Follow-up task 7.1: tutorial 03's flyback (10 ms, dt 1e-7): sec_gnd on the grid rows and on
+the event rows of with_event_limits, and the voltage-sanity warning. No arguments; run from any
+folder."""
 import warnings, numpy as np, pulsim as p
 import sys
 print(p.__file__, p.__version__, flush=True)

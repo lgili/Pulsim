@@ -49,29 +49,38 @@ value the cap gives.
 ### Requirement: trbdf2 Without dt Keeps A Coupled-Winding Rectifier Diode In Its Commutation State
 `engine='trbdf2'` without `dt` SHALL keep each diode of a forward converter with coupled windings
 and an opaque `switch_fn` in the state its commutation rule gives, so that the output agrees with
-the same engine run with the example's `dt` at the same `rtol`.
+the same engine run with `dt` = 1e-7 at the same `rtol`.
 
 #### Scenario: Forward converter without dt
-- **WHEN** the converter of `projects/converters/forward` runs on `trbdf2` without `dt` at `rtol`
-  1e-5 and 1e-7
-- **THEN** no held-diode `RuntimeWarning` is emitted, and V_o is within 1e-3 relative of the same
-  engine's run with the example's `dt` at that `rtol` (4.47693 V at 3.0.0, the exact engine's
-  value)
-
-#### Scenario: Forward converter without dt at a loose tolerance
-- **WHEN** the same converter runs on `trbdf2` without `dt` at `rtol` 1e-3
-- **THEN** no held-diode `RuntimeWarning` is emitted, and V_o is within the bound measured for
-  the run with `dt` at that `rtol`, stated in the test with its source
+- **WHEN** the converter of `projects/converters/forward` runs for 10 ms on `trbdf2` without `dt`
+  at `rtol` 1e-3, 1e-5 and 1e-7
+- **THEN** no held-diode `RuntimeWarning` is emitted, and V_o (time-weighted mean over the last
+  20 %) is within 1e-3 relative of the same engine's run with `dt` = 1e-7 at that `rtol`
+  (4.4769 V at `rtol` 1e-3 on 3.0.0)
 
 ### Requirement: Floating Subnet Common Mode Stays Bounded After Instantaneous Current Cuts
 The stored common-mode voltage of a floating subnet SHALL, after an ideal switch cuts an
-inductor current in an instant, stay within a bound derived for the circuit from its tie and sources and
-written in the test with its derivation, and the run SHALL NOT report a voltage beyond it; or,
-when the owner decides the value is the documented value of a cut's row, `docs/known-limitations.md`
-SHALL state the value and its cause and the tutorial SHALL say what the warning means.
+inductor current in an instant, stay on every stored row (grid samples and event rows) within a
+bound derived for the circuit from its tie and sources and written in the test with its
+derivation, and the run SHALL NOT report a voltage beyond it.
 
 #### Scenario: Unclamped flyback of tutorial 03
 - **WHEN** the k = 0.95 flyback of `docs/tutorials/03-flyback-isolated.md` runs as printed
-- **THEN** node `sec_gnd` stays within the derived bound and no voltage-sanity warning names it,
-  or the documentation states the value; in both cases the differential output stays 10.4116 V
-  within 1e-4 relative
+  (10 ms, `dt` = 1e-7, restart rule on), and again with a 1 MOhm tie of the user's own and at
+  `dt` = 5e-8
+- **THEN** no stored row of `sec_gnd` exceeds 1 V and none of `sec_pos` or `vout` exceeds 12 V,
+  the differential output stays 10.4116 V within 1e-4 relative, and no voltage-sanity warning
+  names `sec_gnd`
+
+### Requirement: Heat Reaches The Thermal Network Under The Restart Rule
+The heat a loss port injects into its thermal network SHALL, on the fixed engine under the
+restart rule, equal over a run the booked energy (`E_on + E_off + E_cond_table`) minus the heat
+still pending at the end of the run, however restart and trapezoidal steps are chained.
+
+#### Scenario: Tutorial 11's closed-loop buck
+- **GIVEN** the PLECS-XML buck of `docs/tutorials/11-electrothermal-plecs-buck.md`, restart rule
+  on, at `dt` = 1e-6 and 2e-7, with conduction tables only, switching tables only, and both
+- **WHEN** the network intake (the thermal capacitors' energy change plus the integral of the
+  current into ambient) is compared with the booked energy minus `heat_pending`
+- **THEN** they agree within 1e-6 of the booked energy, and the mean junction temperature over
+  the last 1 ms at `dt` = 1e-6 is within 0.01 K of 71.1456 C

@@ -1,3 +1,5 @@
+"""Follow-up task 10.3: the 3.2 buck's ripple over the 8-10 ms and 28-30 ms windows and inside
+single periods, on pwl (dt 1e-7 and 2.5e-8) and trbdf2. No arguments; run from any folder."""
 import warnings, numpy as np, pulsim as p
 print(p.__file__, p.__version__, flush=True)
 warnings.simplefilter("ignore")

@@ -1,6 +1,7 @@
-"""Common-mode voltage of the flyback secondary in the restart rule's cut rows.
+"""Follow-up task 7.2: common-mode voltage of the flyback secondary in the restart rule's cut rows.
+Run from any folder.
 
-Usage: cm_scan.py <case> [t_end]
+Usage: flyback_cut_row_common_mode.py <case> [t_end, default 2e-3]
 cases: base, tie<ohms> (e.g. tie1e6), cap100p, roff1e7, roff1e11, dt5e8, dt2e7
 """
 import sys, warnings, numpy as np, pulsim as p

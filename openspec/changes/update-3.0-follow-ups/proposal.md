@@ -46,12 +46,13 @@ targets a 3.0.x patch release.
 
 ## Impact
 - Affected specs: `python-bindings` (shooting closure), `design-optimization` (counters of a
-  retried shooting attempt), `transient-timestep` (items 2–7), `engine-conformance` (parked
+  retried shooting attempt), `transient-timestep` (items 2–7 and 12, the junction temperature's heat balance), `engine-conformance` (parked
   release findings, including doctest markers under `docs/`).
 - Affected code (expected, to be confirmed by each diagnosis): `python/pulsim/_transient_shooting.py`,
   `python/pulsim/periodic_steady_state.py`, `python/pulsim/design.py`, `python/pulsim/harmonic.py`,
   `python/pulsim/periodic.py`, `core/include/pulsim/solver/trbdf2_transient.hpp`,
-  `core/include/pulsim/solver/run_transient.hpp`, `core/include/pulsim/pwl/cache.hpp`,
+  `core/include/pulsim/solver/run_transient.hpp`, `core/include/pulsim/solver/loss_tracker.hpp`,
+  `core/include/pulsim/pwl/cache.hpp`,
   `core/include/pulsim/sparse/*`, `docs/known-limitations.md`, the tests named in `tasks.md`.
 - Related: `update-number-changing-release` (source of groups 9–11), `remove-2x-legacy-paths`
   (the removals, next major release).

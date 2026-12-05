@@ -8,7 +8,9 @@ state on `projects/converters/forward`). Measured 2026-12-05 on the 3.0.0 releas
 `res._trbdf2_stats`. The trace of forced accepts comes from the existing binding
 `pulsim.run_transient_trbdf2(..., trace_forced=True)`. That call was checked to be the same run as
 `simulate()`: every counter is identical at 10 ms / `rtol` 1e-3. The probes are
-`probes/forward_chatter_stats.py` and `probes/forward_chatter_window.py`.
+`probes/forward_chatter_stats.py` (`sim 10e-3 rtol=1e-3` for the counters, `direct 40e-6 1e-5`
+for the forced-accept trace) and `probes/forward_chatter_window.py`
+(`2e-4 2e-7 14.1666666e-6 14.16667e-6` for the 0.2 ms rows); their docstrings list the arguments.
 
 Each statement below is labelled with its source: **code** (read in
 `core/include/pulsim/solver/trbdf2_transient.hpp`), **measured** (a probe printed it), or
@@ -32,7 +34,7 @@ Each statement below is labelled with its source: **code** (read in
    The task notes' "about 1e-11 s" is the second one. **The 10 ms `h_min` (1e-13 s) is 4 times
    longer than the first mode.**
 3. **At 10 ms, `D_rec`'s turn-off cannot be landed** (measured + code). The step after the edge
-   is 1.84e-12 s, not 1.8e-15 s: the task note's figure is in ns. It ends with `D_rec` ON at
+   is 1.84e-12 s. It ends with `D_rec` ON at
    +0.021 A and `sw` at 9.8e6 V. That current reaches zero in roughly 1e-14 s, which is inside
    `dt_floor = max(h_min, 1e-4 h)` = 1e-13 s.
    - The crossing therefore takes the zero-time "chatter-safe" path (code, about lines
@@ -47,13 +49,13 @@ Each statement below is labelled with its source: **code** (read in
    step's end state (inferred from the trace counts). It then rejects with
    `h = max(h * 1e-2, h_min)`: the comment says "Take a SHORT step with the bits as they are".
    - The next attempt computes `h_lo = h_chatter` because it is inside the window
-     `t - chatter_exhaust_t <= 1e3 * h_chatter` (lines 3779-3782). It then clamps `h` up to
-     `h_lo` (line 3791).
+     `t - chatter_exhaust_t <= 1e3 * h_chatter` (lines 3780-3782). It then clamps `h` up to
+     `h_lo` (line 3793).
    - So the "short" step becomes 1e-9 s: 10^4 times the step the guard gave up on, 5e4 times the
      leakage mode and 50 times the magnetizing mode.
    - That step is the 1 ns step. Measured (trace): `t` = 14.166668511 us, `h` = 1e-9, err = 278.5
      with the Hosea-Shampine filter on, unknown `T1.p`.
-   - It is accepted by the forced-accept branch at line 4573 (`err > 1 && h <= h_lo`).
+   - It is accepted by the forced-accept branch at line 4575 (`err > 1 && h <= h_lo`).
    - It ends with the body diode ON, `D_rec` OFF and the primary current at -0.338 A (measured).
    - **The guess in the brief is confirmed:** the 1 ns step is the `h_chatter` floor, taken as a
      forced accept. It is not `h_mem_gate`, a probe step or the x5 ladder.
@@ -83,7 +85,7 @@ Each statement below is labelled with its source: **code** (read in
   - The turn-off still falls inside `h_min` (the last decay step is 1e-14 s and `D_rec` is at
     3.5 mA), so the guard gives up (2 056 breaks).
   - The floor step is 1e-10 s, about 5 magnetizing time constants, and V_o is still right
-    (4.47693 V). The held warning remains (task notes).
+    (4.47693 V). A held-diode warning remains, naming Q1's body diode, not `D_rec`.
 
 ### Evidence table (10 ms run unless stated otherwise; `rtol` 1e-3 unless stated otherwise)
 
@@ -119,7 +121,7 @@ error is real: err stays 278 to 1.9e6 even with the filter on.
 
 **A. Size the floor by the step the guard gave up on** (`h_lo = min(h_chatter, K * h_giveup)`),
 and exempt the guard's own short step from the floor.
-- Changes: a few lines at 3779 and 4950.
+- Changes: a few lines at 3780 and 4951-4955.
 - Weakness: the grind it was built for also gave up at `h_min`, so any K that keeps the bridge
   fixed (`K * h_min = span * 1e-7` means K = 1e4) gives the forward converter the same 1 ns.
 - Rejected on that arithmetic alone.
@@ -147,8 +149,8 @@ and exempt the guard's own short step from the floor.
   tolerance carries real error, not the damped stiff artifact.
 - Action: reject it, close the window (`chatter_exhaust_t` back to its initial value) and let the
   controller shrink normally down to `h_min`.
-- Code: the one-shot floor bypass already exists as `newton_below_floor` (line 3787), so the
-  change is a branch next to the forced-accept test at line 4573, limited to `!nl_effective`
+- Code: the one-shot floor bypass already exists as `newton_below_floor` (line 3789), so the
+  change is a branch next to the forced-accept test at line 4575, limited to `!nl_effective`
   (where the filter runs).
 - Expected here: the 1 ns step (err 278 to 1.9e6 filtered) is rejected. The decay is then followed
   at the controller's own h (at or above 1e-13 s, below the 2.2e-11 s magnetizing mode), the same
@@ -255,7 +257,8 @@ to zero). Network minus booked over the run, in J:
 | switching only | 2e-7 | +3.0e-10 | -4.88e-4 |
 
 Per step, near the edges (conduction only, `dt` = 1e-6, the period starting at 15 ms; powers in
-W, energy taken in by the network per step divided by h):
+W, energy taken in by the network per step divided by h; from a scratch script that was not
+kept, so no probe in `probes/` prints these):
 
 - Turn-on at 15.000 ms. The restart steps end at +1, +2 and +3 us, and take in 0, 8.86 and
   9.34. Each is exactly the power that step injected: rectangular, with no stored-current half.
@@ -401,8 +404,8 @@ The row comes from the restart rule's right-limit solve (`event_right_limit` in
 eps = 1e-9 x h_s, with h_s = gamma x dt and gamma = 1 - 1/sqrt(2). At dt = 1e-7 that is
 eps = 2.93e-17 s. Over that step the output capacitor's companion conductance is about
 C/eps = 1.6e12 S, and the winding rows carry L/eps = 6.8e12 Ohm. The only thing that fixes the
-secondary's common mode is its tie to ground. Against those entries, 1e-9 S (or the user's own
-1e-6 S) sits about 6 orders below the factorisation's round-off, eps_mach x C/eps = 3.6e-4 S. So
+secondary's common mode is its tie to ground. Against those entries, 1e-9 S sits about 5.5 orders
+(the user's own 1e-6 S about 2.5 orders) below the factorisation's round-off, eps_mach x C/eps = 3.6e-4 S. So
 the common mode of that one solve is a ratio of round-off residues, not a circuit value. The
 secondary's internal differences stay right to about 5e-4 V. The offset does NOT depend on the
 tie or on R_off, so it is not the documented i x R_off value; it is a defect of the row. The
@@ -443,7 +446,7 @@ part.
 | tutorial (auto 1 GOhm tie, R_off 1e9, dt 1e-7) | 42 | 2.70649e12 V and exactly twice it | 0.0451 V |
 | user tie 1e8 Ohm | 53 | same quantum | 0.0208 V |
 | user tie 1e6 Ohm | 48 | same quantum | 3.5e-4 V |
-| user tie 1e5 / 1e4 Ohm | 43 / 48 | same quantum | ~1e-5 V |
+| user tie 1e5 / 1e4 Ohm | 43 / 48 | same quantum | 9.5e-6 / 2.2e-6 V |
 | user tie 1e3 Ohm | 0 (max 1.02 V) | - | 1.4e-7 V |
 | user tie 1 Ohm | 0 (max 9.6e-4 V) | - | 1.6e-10 V |
 | 100 pF to ground instead of a tie | 0 (max 1.75e-5 V) | - | 1.75e-5 V |

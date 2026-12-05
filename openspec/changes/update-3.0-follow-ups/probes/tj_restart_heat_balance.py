@@ -1,5 +1,6 @@
 """Follow-up task 12.2: where tutorial 11's junction temperature loses an order under the
 restart rule. Runs the tutorial's first two python blocks (its XML is written to a temp dir).
+No arguments; run from any folder.
 
 Per step size, restart rule on:
   * the Cauer network's energy balance against the booked Q1 heat over the whole run (the

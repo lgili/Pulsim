@@ -1,6 +1,9 @@
 """Follow-up task 12.1: tutorial 11's closed-loop junction temperature against dt,
-restart rule on and off. Runs the tutorial's own setup blocks (cwd = repository root)."""
+restart rule on and off. Runs the tutorial's own setup blocks; the XML its first block writes
+goes to a temporary folder. No arguments; run from any folder."""
+import os
 import re
+import tempfile
 import warnings
 from pathlib import Path
 
@@ -16,7 +19,13 @@ T_END = 0.02
 for rule in (True, False):
     for dt in (1e-6, 5e-7, 2e-7, 1e-7):
         ns = {}
-        exec(compile(blocks[0], "b0", "exec"), ns)
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chdir(tmp)
+            try:
+                exec(compile(blocks[0], "b0", "exec"), ns)
+            finally:
+                os.chdir(cwd)
         exec(compile(blocks[1], "b1", "exec"), ns)
         res = p.simulate(ns["b_closed"], T_END, dt=dt, switch_fn=ns["sw_fn"], discontinuity_restart=rule)
         t = np.asarray(res.times)

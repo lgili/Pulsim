@@ -113,9 +113,10 @@ leakage current cut at every turn-off, explained below; with them come
 secondary's potential to ground. The 5.4e12 V sits only in the rows
 stored at the cut instants (the ones `pulsim.with_event_limits(res)`
 shows): there the three secondary nodes carry the same offset and their
-differences are right. The grid samples of `sec_gnd` stay within 0.05 V,
-and the output, read as `vout − sec_gnd`, agrees with the clamp limit
-below):
+differences are right. That value is a known round-off defect of those
+stored rows, to be fixed in a 3.0.x release: the grid samples of
+`sec_gnd` stay within 0.05 V, and the output, read as `vout − sec_gnd`,
+is right and agrees with the clamp limit below):
 ```
 V_out (mean over last half) = 10.41 V
 ```

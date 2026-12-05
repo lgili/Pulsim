@@ -1,3 +1,11 @@
+"""Follow-up group 6 (design.md, "Forward converter: the chatter floor"): counters of the forward
+converter on trbdf2. Needs projects/converters/forward of this repository. Run from any folder.
+
+Usage:
+  forward_chatter_stats.py sim <t_end> [kwargs]   simulate(); kwargs as "rtol=1e-3,dt=1e-7"
+  forward_chatter_stats.py direct <t_end> <h_max> [rtol]   run_transient_trbdf2 with trace_forced
+Examples: sim 10e-3 rtol=1e-3   |   direct 40e-6 1e-5   |   direct 40e-6 1e-5 1e-5
+"""
 # Stats of simulate() runs + a direct binding run with trace_forced (no build).
 import sys, warnings, numpy as np
 from pathlib import Path

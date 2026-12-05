@@ -1,3 +1,10 @@
+"""Follow-up group 6: commutation events, switch bits and node values per row of the forward
+converter on trbdf2 (run_transient_trbdf2, rtol 1e-3), inside a time window. Needs
+projects/converters/forward of this repository. Run from any folder.
+
+Usage: forward_chatter_window.py <t_end> <h_max> <t0> <t1>
+Example (design.md's 0.2 ms rows): 2e-4 2e-7 14.1666666e-6 14.16667e-6
+"""
 # What flips at the second turn-off: commutation events, switch bits and node values per row.
 import sys, numpy as np
 from pathlib import Path

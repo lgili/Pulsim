@@ -135,7 +135,7 @@ and after:
   1e-5 with the defaults, order 10 without the restart rule.
 - AI guide 6.2: the `trbdf2` ripple reads 16.7 mV (fixed step 16.8 mV); the page said 15.4 mV.
   "About 20 samples per period" becomes about 8. Trap 7 (1 mΩ neutral tie): 58.8 A becomes
-  60.0 A per phase. Trap 5's silent 3.53 V is a 2.x reading: 3.0.0 gives 15.31 V on every route.
+  60.0 A per phase. Trap 5's silent 3.53 V is a 2.0.0 reading: 3.0.0 gives 15.31 V on every route.
 - Getting started prints version 3.0.0.
 - API reference, rectifier table: plain `.mean()` 3.9677 V becomes 4.0117 V (`trbdf2`) and
   4.5746 V becomes 4.6071 V (exact); rows 1270 become 1238 and 1432 become 1411.

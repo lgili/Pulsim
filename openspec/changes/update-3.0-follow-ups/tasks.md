@@ -139,21 +139,26 @@ A number that only the state log holds is re-measured before any work is planned
 - [ ] 6.1 Pin it first: re-measure at `rtol` 1e-3 / 1e-5 / 1e-7, with and without the example's
   `dt`, and whether the held-diode warning is emitted at each; then a strict expected failure on
   the forward converter (trbdf2, no `dt`, `rtol` 1e-5) asserting no held-diode warning and V_o
-  within 1e-3 relative of the same engine's run with the example's `dt` at the same `rtol`
+  within 1e-3 relative of the same engine's run with `dt` = 1e-7 at the same `rtol`
   - Re-measured 2026-12-05 on 3.0.0 (macOS, `probes/forward_step_floor.py`; 10 ms run, mean over
     the last 20 %): `rtol` 1e-3 / 1e-5 / 1e-7 read 4.5692 / 9.0033 / 7.3097 V, each with the
-    held-diode warning; the same engine with `dt` = 1e-7 or the example's 2e-8 reads 4.4769 V
-    with no warning (`dt` = 1e-6: 4.4769 V but the warning is still there). The readings in the
+    held-diode warning; the same engine with `dt` = 1e-7 reads 4.4769 V with no warning (`dt` =
+    1e-6: 4.4769 V, but a held-diode warning remains, naming Q1's body diode, not `D_rec`). The
+    example's `dt` = 2e-8 read 4.47693 V on `pwl` and on `trbdf2` at `rtol` 1e-5 (measured the
+    same day with a throwaway script, not by a kept probe). The readings in the
     symptom above were taken on another window; the erratic value is the finding, not its digits.
     The pinned test of this task is still to be written
   - First wrong step (answers 6.2's first question; `probes/forward_first_wrong_step.py 10e-3`):
     at the second turn-off (t = 14.1666667 us) the engine takes one step of 1.84e-12 s (primary
     current 0.472 -> 0.0196 A, `sw` at 9.8e6 V, the decay through the 1e9 Ohm OFF switch), and
-    then a step of exactly 1 ns across that decay (its time constant is about 1e-11 s). That
+    then a step of exactly 1 ns across that decay (two modes, measured in `design.md`: a leakage
+    decay of about 2.3e-14 s and a magnetizing decay of about 2.2e-11 s). That
     step ends with the body diode ON and the primary current at -0.338 A; the flux it implies
     moved about 37 times the flux that was left (from the printed currents, sign
     convention of the secondary assumed). From there `D_rec` is OFF with +183 /
-    -163 V alternating over steps of 1 ns and 7e-13 s (the forbidden samples), and the run later
+    -163 V alternating over steps of 1 ns and 7e-13 s: the +183 V rows are forbidden by the
+    probe's rule (OFF above V_th = 0.7 V); the engine's own held-diode warning in the same run
+    dates its first forbidden sample later, at t = 6.41677e-5 s. The run later
     reaches primary currents of -2068 A (`rtol` 1e-3), -1382 A (1e-5), -7968 A (1e-7)
   - What decides it: the step after the first tiny one is `t_end` * 1e-7 (1 ns at 10 ms, 0.3 ns
     at 3 ms, then a ladder of x5: 1, 5, 25 ns). At `t_end` = 0.2 ms, or with `dt` <= 1e-7, the
@@ -165,25 +170,26 @@ A number that only the state log holds is re-measured before any work is planned
     above tolerance for `span * 1e-4` (the `n_forced_accepts` comment, lines 319-324). The bad
     run warns that a diode rode its conduction boundary on 24 180 steps; the good run with
     `dt` = 1e-7 on 28. Inferred, not instrumented: that the 1 ns step at 14.1666685 us is one of
-    those forced accepts (its size is exactly `h_chatter`; `n_forced_accepts` was not read). A
-    floor sized by the run length is 100 times the 1e-11 s decay it steps across here, and
-    1 ns * 1e9 Ohm / 1e-2 H = 100: the trapezoidal stage is far outside its damped range
+    those forced accepts (its size is exactly `h_chatter`; `n_forced_accepts` was not read; the
+    trace in `design.md` later confirmed it). A floor sized by the run length is about 50 times
+    the 2.2e-11 s magnetizing decay it steps across here (and about 4e4 times the leakage
+    decay): the trapezoidal stage is far outside its damped range
   - Confirmed and extended in `design.md` ("Forward converter: the chatter floor"), from the code
     and a per-step trace: without `dt`, `h_min` = span * 1e-11 (1e-13 s at 10 ms) is four times
     the leakage decay (about 2.3e-14 s) during which `D_rec`'s current reaches zero, so its
     turn-off cannot be located; four forced steps at `h_min` follow, the guard gives up and asks
-    for a short step, and the floor clamps that step UP to 1 ns (lines 3779-3791), accepted at
-    line 4573. The magnetizing decay through `R_off` is about 2.2e-11 s. At `rtol` 1e-5 and
+    for a short step, and the floor clamps that step UP to 1 ns (lines 3780-3793), accepted at
+    line 4575. The magnetizing decay through `R_off` is about 2.2e-11 s. At `rtol` 1e-5 and
     1e-7 the same happens at the first turn-off. The floor dates from commit f653b3f1 (a diode
     bridge behind 1 mH of line grinding at `h_min`)
 - [x] 6.2 Diagnosis (done 2026-12-05, see the three notes above; the cure is 6.3): find the first step where `D_rec`'s stored state and its
   commutation rule disagree and what the step did there (step size, gate edge seen or stepped
   over, event located or not). Stop rule: that first step explained, or one day of work; then
   record and decide
-- [ ] 6.3 Done when: at `rtol` 1e-5 and 1e-7 the pinned test passes (no held-diode warning, V_o
-  within 1e-3 relative of the run with `dt` at the same `rtol`); at `rtol` 1e-3 no held-diode
-  warning and V_o within the bound 6.1 measured for the run with `dt` at that `rtol` (stated in
-  the test with its source); the limitation bullet is removed
+- [ ] 6.3 Done when: at `rtol` 1e-3, 1e-5 and 1e-7 the pinned test passes on the 10 ms run (no
+  held-diode warning; V_o, time-weighted over the last 20 %, within 1e-3 relative of the same
+  engine's run with `dt` = 1e-7 at the same `rtol`; today's misses 2 % / 101 % / 63 %); the
+  limitation bullet is removed
 
 ## 7. A floating subnet's common-mode voltage after instantaneous current cuts
 - Symptom: tutorial 03's unclamped flyback (k = 0.95, `docs/tutorials/03-flyback-isolated.md`,
@@ -197,7 +203,8 @@ A number that only the state log holds is re-measured before any work is planned
 - Today: the tutorial says the run prints the preflight tie warning and warnings about the
   leakage current cut; it does not mention the `sec_gnd` figure; no test pins it.
 - [x] 7.1 Pin it: re-measure the `sec_gnd` value and the warnings of the tutorial's run as printed
-  - Measured 2026-12-05 on 3.0.0 (macOS), the tutorial's run (10 ms, 1000 cuts): the warning reads
+  - Measured 2026-12-05 on 3.0.0 (macOS, `probes/flyback_sec_gnd_rows.py`), the tutorial's run
+    (10 ms, 1000 cuts): the warning reads
     "node sec_gnd reached 5.413e+12 V at t = 0.000874 s". No grid sample holds it: over the
     100 001 stored rows |v(sec_gnd)| <= 0.0451 V and |v(sw_pri)| <= 34.19 V. The value is in the
     event rows only (`with_event_limits`, 103 995 rows): 535 rows above 1e3 V, every one at the
@@ -367,7 +374,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   (was 15.4 mV) and 16.8 mV with `dt`; analytic 16.0 mV. Done when: the move from 15.4 to
   16.7 mV is traced by a measurement to the change that moved it (a default, one of the two
   always-on `trbdf2` accuracy repairs, or another merge). The second half is done (2026-12-05,
-  3.0.0): the 0.8 mV above the analytic value is start-up ringing still inside the 8-10 ms
+  3.0.0, `probes/buck_ripple_window.py`): the 0.8 mV above the analytic value is start-up ringing still inside the 8-10 ms
   window, not the engines: the fixed-step run reads 16.763 mV over 8-10 ms, 15.966 mV over
   28-30 ms and 15.967 mV inside single periods (unchanged at `dt` = 2.5e-8); `trbdf2` reads
   16.696 mV, 15.900 mV and 15.79 mV (8 rows per period miss the extremes, interpolated or not).
@@ -430,9 +437,10 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
 - [ ] 12.3 Cure, loss tracker only: on a restart step inject 2/3 * (owed energy / h + half the
   carried power) instead of the plain power, so the delivered energy is exact however restart
   and normal steps are chained (not run yet: the design's "put back" figures add the missing
-  heat as a steady current). Done when: a new energy-balance test (heat into the network
-  against booked energy) holds within 1e-6 relative for conduction only, switching only and
-  both, at two step sizes; the mean junction temperature at `dt` = 1e-6 is within 0.01 K of
+  heat as a steady current). Done when: a new energy-balance test (the network intake, i.e. the
+  thermal capacitors' energy change plus the integral of the R1 current, against the booked
+  energy minus `heat_pending`) holds within 1e-6 of the booked energy for conduction only,
+  switching only and both, at `dt` 1e-6 and 2e-7; the mean junction temperature at `dt` = 1e-6 is within 0.01 K of
   71.1456 C (today 0.132 K under it); the doctest marker of tutorial 11 is removed and its
   check passes; runs with the rule off, runs without loss tables and `trbdf2` are unchanged
   bit for bit; every fixed-step loss-table result that moves is listed in the CHANGELOG with

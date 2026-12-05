@@ -1,9 +1,16 @@
+"""Follow-up task 6.2: the forward converter on trbdf2 without dt (rtol 1e-3): the rows around the
+first sample the probe's rule calls forbidden (D_rec ON with reverse current, or OFF above
+V_th = 0.7 V). Needs projects/converters/forward of this repository. Run from any folder.
+
+Usage: forward_first_wrong_step.py <t_end> [kwargs]   e.g. 10e-3, or 10e-3 "dt=1e-7"
+"""
 import sys, warnings, numpy as np
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "projects/converters/forward"))
 import pulsim as p
 from forward_model import ForwardParams
 from forward_pulsim_validation import _build_builder
+print(p.__file__, p.__version__, flush=True)
 bp = ForwardParams(); D = float(bp.D)
 b = _build_builder(bp)
 fn = p.make_pwm_switch_fn(frequency=float(bp.f_sw), duty=D, switch_idx=0, num_switches=b.graph.num_switches)
