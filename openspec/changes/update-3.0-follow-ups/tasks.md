@@ -189,10 +189,15 @@ A number that only the state log holds is re-measured before any work is planned
   commutation rule disagree and what the step did there (step size, gate edge seen or stepped
   over, event located or not). Stop rule: that first step explained, or one day of work; then
   record and decide
-- [ ] 6.3 Done when: at `rtol` 1e-3, 1e-5 and 1e-7 the pinned test passes on the 10 ms run (no
+- [x] 6.3 Done when: at `rtol` 1e-3, 1e-5 and 1e-7 the pinned test passes on the 10 ms run (no
   held-diode warning; V_o, time-weighted over the last 20 %, within 1e-3 relative of the same
   engine's run with `dt` = 1e-7 at the same `rtol`; today's misses 2 % / 101 % / 63 %); the
   limitation bullet is removed
+  - Done 2026-12-05: a floor step whose filtered error is above 1 is rejected (at most 64 per
+    chatter window, see `design.md` "Cure as landed"). V_o 4.47701 / 4.47681 / 4.47693 V against
+    4.47693 V, no warning, in 210 of 210 runs with R (120) or the duty (90) perturbed by 1e-12..1e-9
+    (3.0.0: 0 of 90). The
+    primary-current proxy (-0.027 A, bound -0.01 A) stays an expected failure
 
 ## 7. A floating subnet's common-mode voltage after instantaneous current cuts
 - Symptom: tutorial 03's unclamped flyback (k = 0.95, `docs/tutorials/03-flyback-isolated.md`,

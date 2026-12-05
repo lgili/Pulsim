@@ -200,6 +200,27 @@ Regression cases that pin the floor's purpose and must not move beyond their bou
 - Gate set from `AGENT_RULES.md`: trbdf2 identity 380/380 (cells that move are listed with cause),
   the cost gate (the branch sits in the step loop), and the Eigen 3.4.0 build.
 
+### Cure as landed (task 6.3, measured 2026-12-05, macOS)
+
+- D alone was built first. Forward converter: V_o 4.47701 / 4.47681 / 4.47693 V at `rtol` 1e-3 /
+  1e-5 / 1e-7, no held-diode warning. But the phase-shift full bridge
+  (`test_example_psfb_completes_with_a_bounded_step_count`) aborted as grinding at 0.34 ms
+  (200 000 steps advanced 3.5e-8 s). Its floor steps carry filtered err 1.2 to 1286 (5258
+  forced accepts at `h_chatter` to 1.2 ms on 3.0.0, median 4.2), so no threshold on err
+  separates them from the forward converter's 225 to 1e7. After a reject its steps at `h_min`
+  read err 1e5: shrinking resolves nothing there.
+- The separating measure is how often the reject repeats. The forward converter needs 3 to 9
+  rejects per turn-off edge (all within 4e-13 s; 227 / 3079 / 5000 in the run). The bridge
+  needed more than 1e5 in 1.1e-7 s. Landed: at most 64 rejects within one window
+  (`1e3 * h_chatter`); past that the floor is kept for the rest of the run (relearned after a
+  resume). The bridge turns it off at 0.3399 ms and completes (150 071 steps to 2 ms).
+- `core/include/pulsim/solver/trbdf2_transient.hpp`, before the forced accept.
+- Cost (min of 5 interleaved, macOS): buck 0.0 %, three-phase inverter +0.8 % (same steps;
+  noise), RC ladder -0.7 %. The forward converter with `dt` = 1e-7 (2 ms) is touched: 42 388 ->
+  53 974 steps, +31 % wall, V_o unchanged (4.476930382 -> 4.476930382 V at 10 ms).
+- Settled (was "not established"): the filtered estimate (D) alone does NOT keep the phase-shift
+  full bridge out of its grind (above). The line bridge tests pass with the landed form.
+
 ### Not established
 
 - Why the zero-time probes at t = 14.166668511 us flip nothing. The probe signal was not
@@ -207,8 +228,10 @@ Regression cases that pin the floor's purpose and must not move beyond their bou
   `D_rec` current.
 - That the guard's give-up went through the "short step" reject and not the end-state re-decide.
   This is inferred from four forced-accept rows at `h_min` and no event.
-- Whether the filtered estimate (D) alone keeps the line bridge and the phase-shift full bridge out
-  of their grinds. No build was allowed.
+- The primary-current proxy at `rtol` 1e-3: -0.027 A on one sample at the 194 us turn-off
+  (3.0.0: -2068 A). That sample is inside forced steps at `h_min` = 1e-13 s, longer than the
+  2.3e-14 s leakage mode; `h_max` = 1e-6 (`h_min` 1e-14) reads 0 A. Curing it means a smaller
+  `h_min` (option B for `h_min`), not done. Its test stays a non-strict expected failure.
 
 ## Junction temperature: first order under the restart rule
 
