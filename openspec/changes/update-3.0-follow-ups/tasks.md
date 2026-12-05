@@ -147,7 +147,7 @@ A number that only the state log holds is re-measured before any work is planned
     symptom above were taken on another window; the erratic value is the finding, not its digits.
     The pinned test of this task is still to be written
   - First wrong step (answers 6.2's first question; `probes/forward_first_wrong_step.py 10e-3`):
-    at the second turn-off (t = 14.1666667 us) the engine takes one step of 1.8e-15 s (primary
+    at the second turn-off (t = 14.1666667 us) the engine takes one step of 1.84e-12 s (primary
     current 0.472 -> 0.0196 A, `sw` at 9.8e6 V, the decay through the 1e9 Ohm OFF switch), and
     then a step of exactly 1 ns across that decay (its time constant is about 1e-11 s). That
     step ends with the body diode ON and the primary current at -0.338 A; the flux it implies
@@ -168,6 +168,14 @@ A number that only the state log holds is re-measured before any work is planned
     those forced accepts (its size is exactly `h_chatter`; `n_forced_accepts` was not read). A
     floor sized by the run length is 100 times the 1e-11 s decay it steps across here, and
     1 ns * 1e9 Ohm / 1e-2 H = 100: the trapezoidal stage is far outside its damped range
+  - Confirmed and extended in `design.md` ("Forward converter: the chatter floor"), from the code
+    and a per-step trace: without `dt`, `h_min` = span * 1e-11 (1e-13 s at 10 ms) is four times
+    the leakage decay (about 2.3e-14 s) during which `D_rec`'s current reaches zero, so its
+    turn-off cannot be located; four forced steps at `h_min` follow, the guard gives up and asks
+    for a short step, and the floor clamps that step UP to 1 ns (lines 3779-3791), accepted at
+    line 4573. The magnetizing decay through `R_off` is about 2.2e-11 s. At `rtol` 1e-5 and
+    1e-7 the same happens at the first turn-off. The floor dates from commit f653b3f1 (a diode
+    bridge behind 1 mH of line grinding at `h_min`)
 - [x] 6.2 Diagnosis (done 2026-12-05, see the three notes above; the cure is 6.3): find the first step where `D_rec`'s stored state and its
   commutation rule disagree and what the step did there (step size, gate edge seen or stepped
   over, event located or not). Stop rule: that first step explained, or one day of work; then
