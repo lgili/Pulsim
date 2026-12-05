@@ -2586,7 +2586,8 @@ on them; <code>pwl</code> splits at them (the event split, on by default since
 3.0). Without the split (<code>enable_substep_state_correction=False</code>) <code>pwl</code>
 samples the gate on its grid, so the duty moves in steps of <code>dt/T</code>.
 Closed-loop buck (<code>cl_buck_pi</code>) against an independent reference
-(max |v(kT) - ref| / span, <code>dt = T/20</code>): <code>pwl</code> with the 2.x keywords
+(max |v(kT) - ref| over 500 ticks, divided by the reference's
+peak-to-peak <code>v(out)</code>; <code>dt = T/20</code>): <code>pwl</code> with the 2.x keywords
 3.6e-2, with the split in label time 1.4e-3, at the 3.0 defaults (split,
 state time) 8.4e-6; <code>trbdf2</code> default 1.1e-5.</p>
 <h3 id="migration-helpers-and-c-blocks-21">Migration: helpers and C blocks (2.1)<a class="headerlink" href="#migration-helpers-and-c-blocks-21" title="Permanent link">&para;</a></h3>

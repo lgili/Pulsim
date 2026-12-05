@@ -2420,7 +2420,6 @@ options:</p>
 <span class="w">  </span><span class="nt">dt</span><span class="p">:</span><span class="w">      </span><span class="l l-Scalar l-Scalar-Plain">1.0e-5</span>
 <span class="w">  </span><span class="nt">enable_newton_line_search</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
 <span class="w">  </span><span class="nt">enable_newton_lm</span><span class="p">:</span><span class="w">          </span><span class="l l-Scalar l-Scalar-Plain">false</span>
-<span class="w">  </span><span class="nt">enable_substep_state_correction</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
 <span class="w">  </span><span class="nt">max_event_iterations</span><span class="p">:</span><span class="w">   </span><span class="l l-Scalar l-Scalar-Plain">16</span>
 <span class="w">  </span><span class="nt">max_newton_iterations</span><span class="p">:</span><span class="w">  </span><span class="l l-Scalar l-Scalar-Plain">50</span>
 <span class="w">  </span><span class="nt">tol_newton_dx</span><span class="p">:</span><span class="w">  </span><span class="l l-Scalar l-Scalar-Plain">1.0e-9</span>
@@ -2431,6 +2430,10 @@ options:</p>
 <span class="w">  </span><span class="nt">atol</span><span class="p">:</span><span class="w">        </span><span class="l l-Scalar l-Scalar-Plain">1.0e-8</span>
 <span class="w">  </span><span class="nt">dt_init</span><span class="p">:</span><span class="w">     </span><span class="l l-Scalar l-Scalar-Plain">0.0</span>
 </code></pre></div>
+<p>Leave a key out to keep <code>simulate()</code>'s default: a file that sets
+<code>enable_substep_state_correction: false</code> or <code>discontinuity_restart: false</code>
+runs the 2.x fixed step (a 24 V buck at D = 0.25, 100 kHz and
+<code>dt = 2e-7</code> then reads 6.24 V instead of 6.00 V).</p>
 <p>The loader puts the parsed values on <code>loaded.options</code>
 (a <code>SimulationOptions</code> instance) and lists the keys the file sets in
 <code>loaded.simulation_keys</code>. <code>pulsim.simulate(loaded)</code> forwards each of
