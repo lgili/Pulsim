@@ -1,0 +1,3655 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Power-electronics circuit simulator — C++23 kernel with a Python-first API">
+      
+      
+      
+        <link rel="canonical" href="https://lgili.github.io/Pulsim/latest/release-3.0-notes/">
+      
+      
+        <link rel="prev" href="../troubleshooting/">
+      
+      
+        <link rel="next" href="../migration-3.0/">
+      
+      
+      <link rel="icon" href="../assets/images/pulsim-logo.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.5.50">
+    
+    
+      
+        <title>Release Notes 3.0 - Pulsim</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.a40c8224.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.06af60db.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/_mkdocstrings.css">
+    
+      <link rel="stylesheet" href="../assets/stylesheets/extra.css">
+    
+      <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue-grey" data-md-color-accent="deep-orange">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#release-notes-pulsim-30" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Pulsim" class="md-header__button md-logo" aria-label="Pulsim" data-md-component="logo">
+      
+  <img src="../assets/images/pulsim-logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Pulsim
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Release Notes 3.0
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="blue-grey" data-md-color-accent="deep-orange"  aria-hidden="true"  type="radio" name="__palette" id="__palette_0">
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="blue-grey" data-md-color-accent="deep-orange"  aria-hidden="true"  type="radio" name="__palette" id="__palette_1">
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      <label class="md-header__button md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+      </label>
+      <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/lgili/Pulsim" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.7.2 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2024 Fonticons, Inc.--><path d="M439.55 236.05 244 40.45a28.87 28.87 0 0 0-40.81 0l-40.66 40.63 51.52 51.52c27.06-9.14 52.68 16.77 43.39 43.68l49.66 49.66c34.23-11.8 61.18 31 35.47 56.69-26.49 26.49-70.21-2.87-56-37.34L240.22 199v121.85c25.3 12.54 22.26 41.85 9.08 55a34.34 34.34 0 0 1-48.55 0c-17.57-17.6-11.07-46.91 11.25-56v-123c-20.8-8.51-24.6-30.74-18.64-45L142.57 101 8.45 235.14a28.86 28.86 0 0 0 0 40.81l195.61 195.6a28.86 28.86 0 0 0 40.8 0l194.69-194.69a28.86 28.86 0 0 0 0-40.81"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lgili/Pulsim
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href=".." class="md-tabs__link">
+          
+  
+  User Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../how-pulsim-works/" class="md-tabs__link">
+          
+  
+  How Pulsim Works
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../internals/" class="md-tabs__link">
+          
+  
+  Internals
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../build-system/" class="md-tabs__link">
+          
+  
+  Operations
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Pulsim" class="md-nav__button md-logo" aria-label="Pulsim" data-md-component="logo">
+      
+  <img src="../assets/images/pulsim-logo.svg" alt="logo">
+
+    </a>
+    Pulsim
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/lgili/Pulsim" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.7.2 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2024 Fonticons, Inc.--><path d="M439.55 236.05 244 40.45a28.87 28.87 0 0 0-40.81 0l-40.66 40.63 51.52 51.52c27.06-9.14 52.68 16.77 43.39 43.68l49.66 49.66c34.23-11.8 61.18 31 35.47 56.69-26.49 26.49-70.21-2.87-56-37.34L240.22 199v121.85c25.3 12.54 22.26 41.85 9.08 55a34.34 34.34 0 0 1-48.55 0c-17.57-17.6-11.07-46.91 11.25-56v-123c-20.8-8.51-24.6-30.74-18.64-45L142.57 101 8.45 235.14a28.86 28.86 0 0 0 0 40.81l195.61 195.6a28.86 28.86 0 0 0 40.8 0l194.69-194.69a28.86 28.86 0 0 0 0-40.81"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lgili/Pulsim
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Home
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  <span class="md-ellipsis">
+    User Guide
+  </span>
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            User Guide
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Home
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Getting Started
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-guide/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Using Pulsim with AI Assistants
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mental-model/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Mental Model
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../parameters/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Parameters and Value Updates
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../domains/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Node Domains
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/01-rc-charging/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 01 — RC Charging
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/02-buck-converter/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 02 — Buck Converter
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/03-flyback-isolated/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 03 — Isolated Flyback
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/04-3phase-vsi/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 04 — Three-Phase VSI
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/05-ldo-feedback/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 05 — LDO with Op-Amp
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/06-igbt-boost/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 06 — IGBT Boost
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/07-dc-machine/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 07 — DC Machine
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/08-design-optimisation/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 08 — Using Pulsim inside an optimiser
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/09-magnetic-networks/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 09 — Magnetic networks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../magnetic-models/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Magnetic models: Jiles-Atherton
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/10-power-mosfet-datasheet/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 10 — Datasheet to double pulse
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/11-electrothermal-plecs-buck/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 11 — Electrothermal PLECS buck
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ideal-switch/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Ideal Switch & Diode Complementarity
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sensitivities/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Parameter Sensitivities
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SOFT_SWITCHING/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Soft Switching (ZVS / ZCS probes)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../motors-induction/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Motors — Induction (Phase 2)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../motors-sensorless/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Motors — Sensorless Observers (Phase 2)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mmc/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Modular Multilevel Converters (MMC)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../loss-thermal/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Loss & Thermal Modelling
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../transmission-line/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Transmission Line (Bergeron)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../c-block/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Custom Code Blocks (C / C++ / Python)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../solvers/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Numerical Solvers (Phase 2)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api-reference/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    API Reference
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../result-reference/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Result Reference
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../probes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Probes
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../errors/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Error Reference
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../device-reference/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Device Reference
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../helpers/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    UX Helpers (discover, plot, monitor)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gotchas/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Gotchas
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../known-limitations/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Known Limitations (2.1)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  <span class="md-ellipsis">
+    How Pulsim Works
+  </span>
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            How Pulsim Works
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Overview
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/01-introduction/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    1 — Introduction (why SMPS is hard)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/02-mna-foundations/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    2 — MNA Foundations
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/03-trapezoidal-companion/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    3 — Trapezoidal Companion Discretisation
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/04-pwl-state-space-cache/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    4 — PWL State-Space Cache
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/05-sparse-lu-foundations/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    5 — Sparse Direct LU Foundations
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/06-pulsim-sparse-lu/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    6 — PulsimSparseLuSolver
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/07-rank1-partial-refactor/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    7 — Path-Based Partial Refactorisation
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/08-benchmarks/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    8 — Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/09-architecture-walkthrough/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    9 — Architecture Walkthrough
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/10-paper-figures-index/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    10 — Paper Figures Index
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/11-dsed-engine-overview/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    11 — DSED Engine Overview (Part II)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/12-dsed-state-space-extraction/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    12 — MNA → State-Space Extraction
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/13-dsed-dopri5-adaptive/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    13 — DOPRI5 + Adaptive PI + Event Scan
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/14-dsed-bdf2-and-dispatch/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    14 — BDF2 + Stiffness Dispatch
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/15-dsed-native-bindings/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    15 — Native Bindings (24× story)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/16-dsed-benchmarks/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    16 — DSED Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  <span class="md-ellipsis">
+    Internals
+  </span>
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            Internals
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Architecture (Layer-by-Layer)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer0-numeric-and-sparse/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 0 — Numeric + Sparse
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer1-topology-and-enumeration/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 1 — Topology + Enumeration
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer2-ad-and-device-models/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 2 — AD + Device Models
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer2-v1-mosfet-igbt/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 2 V1 — MOSFET / IGBT
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer2-v2-transformer/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 2 V2 — Transformer
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer3-stamping-pipeline/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 3 — Stamping Pipeline
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer4-pwl-state-space-cache/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 4 — PWL State-Space Cache
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer4-v1-trapezoidal-companion/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 4 V1 — Trapezoidal Companion
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer10-benchmarks/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 10 — Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/run-planning/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    How a run is planned
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/mmc-arm-block/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    MMC Arm Block — design doc
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  <span class="md-ellipsis">
+    Operations
+  </span>
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            Operations
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../build-system/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Build System
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../performance-tuning/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Performance Tuning
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../TEXTBOOK_BENCHES/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Adding Textbook Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../troubleshooting/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Troubleshooting
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-this-release-is" class="md-nav__link">
+    <span class="md-ellipsis">
+      What this release is
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-changes-if-you-do-nothing" class="md-nav__link">
+    <span class="md-ellipsis">
+      What changes if you do nothing
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What changes if you do nothing">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#available-as-an-option-not-a-default" class="md-nav__link">
+    <span class="md-ellipsis">
+      Available as an option, not a default
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-new" class="md-nav__link">
+    <span class="md-ellipsis">
+      What is new
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What is new">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#engines" class="md-nav__link">
+    <span class="md-ellipsis">
+      Engines
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#devices" class="md-nav__link">
+    <span class="md-ellipsis">
+      Devices
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#probes-recorders-signal-live_stream-scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      Probes, recorders, Signal, live_stream, scope
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#mode-selection" class="md-nav__link">
+    <span class="md-ellipsis">
+      Mode selection
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#diagnostics" class="md-nav__link">
+    <span class="md-ellipsis">
+      Diagnostics
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-was-wrong-and-is-fixed" class="md-nav__link">
+    <span class="md-ellipsis">
+      What was wrong and is fixed
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What was wrong and is fixed">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#wrong-losses-and-energies" class="md-nav__link">
+    <span class="md-ellipsis">
+      Wrong losses and energies
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#wrong-averages-and-readings-on-adaptive-grids" class="md-nav__link">
+    <span class="md-ellipsis">
+      Wrong averages and readings on adaptive grids
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#missed-pulses-and-events" class="md-nav__link">
+    <span class="md-ellipsis">
+      Missed pulses and events
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#aborted-runs-and-false-refusals" class="md-nav__link">
+    <span class="md-ellipsis">
+      Aborted runs and false refusals
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#wrong-waveforms-on-the-fixed-engine-restart-rule-and-split" class="md-nav__link">
+    <span class="md-ellipsis">
+      Wrong waveforms on the fixed engine (restart rule and split)
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#silent-wrong-answers-silent-re-runs-and-leaks" class="md-nav__link">
+    <span class="md-ellipsis">
+      Silent wrong answers, silent re-runs and leaks
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#breaking-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      Breaking changes
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#known-limitations-that-ship" class="md-nav__link">
+    <span class="md-ellipsis">
+      Known limitations that ship
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cost" class="md-nav__link">
+    <span class="md-ellipsis">
+      Cost
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Cost">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#cost-by-option" class="md-nav__link">
+    <span class="md-ellipsis">
+      Cost by option
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-guide/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.0 → 2.1, legacy → 1.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../versioning-and-release/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Docs Versioning and Release
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-this-release-is" class="md-nav__link">
+    <span class="md-ellipsis">
+      What this release is
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-changes-if-you-do-nothing" class="md-nav__link">
+    <span class="md-ellipsis">
+      What changes if you do nothing
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What changes if you do nothing">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#available-as-an-option-not-a-default" class="md-nav__link">
+    <span class="md-ellipsis">
+      Available as an option, not a default
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-new" class="md-nav__link">
+    <span class="md-ellipsis">
+      What is new
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What is new">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#engines" class="md-nav__link">
+    <span class="md-ellipsis">
+      Engines
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#devices" class="md-nav__link">
+    <span class="md-ellipsis">
+      Devices
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#probes-recorders-signal-live_stream-scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      Probes, recorders, Signal, live_stream, scope
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#mode-selection" class="md-nav__link">
+    <span class="md-ellipsis">
+      Mode selection
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#diagnostics" class="md-nav__link">
+    <span class="md-ellipsis">
+      Diagnostics
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-was-wrong-and-is-fixed" class="md-nav__link">
+    <span class="md-ellipsis">
+      What was wrong and is fixed
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What was wrong and is fixed">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#wrong-losses-and-energies" class="md-nav__link">
+    <span class="md-ellipsis">
+      Wrong losses and energies
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#wrong-averages-and-readings-on-adaptive-grids" class="md-nav__link">
+    <span class="md-ellipsis">
+      Wrong averages and readings on adaptive grids
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#missed-pulses-and-events" class="md-nav__link">
+    <span class="md-ellipsis">
+      Missed pulses and events
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#aborted-runs-and-false-refusals" class="md-nav__link">
+    <span class="md-ellipsis">
+      Aborted runs and false refusals
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#wrong-waveforms-on-the-fixed-engine-restart-rule-and-split" class="md-nav__link">
+    <span class="md-ellipsis">
+      Wrong waveforms on the fixed engine (restart rule and split)
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#silent-wrong-answers-silent-re-runs-and-leaks" class="md-nav__link">
+    <span class="md-ellipsis">
+      Silent wrong answers, silent re-runs and leaks
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#breaking-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      Breaking changes
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#known-limitations-that-ship" class="md-nav__link">
+    <span class="md-ellipsis">
+      Known limitations that ship
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cost" class="md-nav__link">
+    <span class="md-ellipsis">
+      Cost
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Cost">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#cost-by-option" class="md-nav__link">
+    <span class="md-ellipsis">
+      Cost by option
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+  
+    <a href="https://github.com/lgili/Pulsim/edit/main/docs/release-3.0-notes.md" title="Edit this page" class="md-content__button md-icon">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+    
+      
+    
+    <a href="https://github.com/lgili/Pulsim/raw/main/docs/release-3.0-notes.md" title="View source of this page" class="md-content__button md-icon">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M17 18c.56 0 1 .44 1 1s-.44 1-1 1-1-.44-1-1 .44-1 1-1m0-3c-2.73 0-5.06 1.66-6 4 .94 2.34 3.27 4 6 4s5.06-1.66 6-4c-.94-2.34-3.27-4-6-4m0 6.5a2.5 2.5 0 0 1-2.5-2.5 2.5 2.5 0 0 1 2.5-2.5 2.5 2.5 0 0 1 2.5 2.5 2.5 2.5 0 0 1-2.5 2.5M9.27 20H6V4h7v5h5v4.07c.7.08 1.36.25 2 .49V8l-6-6H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h4.5a8.2 8.2 0 0 1-1.23-2"/></svg>
+    </a>
+  
+
+
+<h1 id="release-notes-pulsim-30">Release notes: Pulsim 3.0<a class="headerlink" href="#release-notes-pulsim-30" title="Permanent link">&para;</a></h1>
+<div class="admonition note">
+<p class="admonition-title">Where the numbers come from</p>
+<p>Every number below carries an HTML comment naming its source (a
+<code>CHANGELOG.md</code> heading of the 3.0.0 entry, a test, or a release map file
+and section).</p>
+</div>
+<h2 id="what-this-release-is">What this release is<a class="headerlink" href="#what-this-release-is" title="Permanent link">&para;</a></h2>
+<p>Pulsim 3.0 is the release in which the improvements built behind options
+that defaulted off become the defaults, all at once. The fixed-step engine
+now restarts at discontinuities and locates diode commutations inside a step;
+the exact engine picks its own output samples; switches that nothing drives
+are refused instead of silently closed; controller ticks sample the state at
+their own instant. <strong>Most numbers move.</strong> Every old behaviour stays reachable for one release by an
+explicit keyword (listed in the next section); the
+<a href="../migration-3.0/">migration guide</a> says how to tell whether your project is
+affected and what to change.</p>
+<h2 id="what-changes-if-you-do-nothing">What changes if you do nothing<a class="headerlink" href="#what-changes-if-you-do-nothing" title="Permanent link">&para;</a></h2>
+<p>The seven defaults below changed. "Restore" is the keyword that gives back the
+2.x behaviour of that one default for this release.</p>
+<!-- src: RELEASE_MAP_2026-12-01.md section 1 "Default flips"; CHANGELOG "Defaults changed (the number-changing release)"; owner decision 2026-12-02 (NEXT_LINES_2026-12-02.md section 3) -->
+
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Default</th>
+<th>2.x</th>
+<th>3.0</th>
+<th>What you will see</th>
+<th>Restore</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Fixed-step (<code>pwl</code>) restart rule</td>
+<td><code>discontinuity_restart=False</code></td>
+<td><code>True</code> (not under <code>mmc_arms</code>; a route reason says so)</td>
+<td>Fixed-step results move, mostly toward the truth. A PWM edge is taken at its own instant, not one <code>dt</code> early (edges at 0, 3, 10, 13, 20, 23 µs instead of 2.9 .. 29.9 µs on the event-row test). The event recorded at the start edge (t = 0) shows no jump: its left limit is row 0, already solved with the source's value, so a reader that counts every event as a source jump counts one too many. An instantaneous current cut becomes an impulse record (<code>result.reinit_records</code>) and can warn (<code>impulse_energy</code>). Each run costs more instructions per step (see <a href="#cost">Cost</a>). <!-- src: RELEASE_MAP_2026-12-01.md section 4 (a), test_event_rows row --></td>
+<td><code>discontinuity_restart=False</code></td>
+</tr>
+<tr>
+<td>2</td>
+<td>Fixed-step event split</td>
+<td><code>enable_substep_state_correction=False</code></td>
+<td>follows the restart rule (on with it)</td>
+<td>Diode commutations are located inside the step: more factorisations per run (<code>event_refactors</code> on <code>buck_dcm</code> 75 without the split → 163 with the split and the restart re-takes), and the split's snap band is <code>split_snap=1e-6</code> (2.1 moved edges by up to <code>dt/100</code>). <!-- src: CHANGELOG "Cost of event splitting (declared)"; "Fixed engine: simulate(split_snap=...)" --></td>
+<td><code>enable_substep_state_correction=False</code> (or <code>discontinuity_restart=False</code>, which turns both off)</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Device stamping path (<code>pwl</code>, <code>trbdf2</code>)</td>
+<td><code>device_path='legacy'</code> (hand stamps)</td>
+<td><code>'interface'</code> (the unified device interface)</td>
+<td>Intended to give the same numbers; none of the failing tests of the release branch's full pytest run (before its fixes) was traced to this flip. <!-- src: RELEASE_MAP_2026-12-01.md section 4 "Per default flip": device_path none attributed --></td>
+<td><code>device_path='legacy'</code></td>
+</tr>
+<tr>
+<td>4</td>
+<td>Controller tick time on the fixed engine</td>
+<td><code>control_tick='label'</code></td>
+<td><code>'state'</code></td>
+<td>A control graph's tick k samples <code>x(kT)</code> and holds from <code>kT</code>. Under <code>'label'</code> every tick after tick 0 ran one solver step early (it sampled <code>x(kT - dt)</code>). Closed-loop numbers on <code>pwl</code> move by up to one step of controller timing; <code>trbdf2</code> ticks on the exact instants in both modes. <!-- src: docs/control-graph.md "The law" --></td>
+<td><code>control_tick='label'</code></td>
+</tr>
+<tr>
+<td>5</td>
+<td>Exact engine output samples (no <code>dt</code>, <code>dt_out</code>, <code>store_every</code> or sensitivities, not <code>integrator='bdf2'</code>; recorders do not turn it off)</td>
+<td>one sample per step, steps capped at 10 µs</td>
+<td><code>output_rtol=1e-5</code>: every event instant plus a grid on which linear interpolation stays within 1e-5 of each state's range</td>
+<td>A different number of rows: fewer on slow circuits, many more on fast ones (<code>buck_ccm</code> 411 → 3558 rows, <code>bridge3</code> 40010 → 3669, <code>active_clamp_forward</code> 1951 → 63340). Between events, a closed-form error at round-off (<code>hard_switched_rc</code> 1.1e-13) becomes the rule's interpolation error (2.5e-10). The integrator <code>'auto'</code> becomes <code>'rk45'</code> under the rule. Not applied when <code>dt_out=</code> is given. <!-- src: RELEASE_COST_SPLIT_2026-12-01.md "Exact engine" output-rule row (rows of the shipped set); CHANGELOG "Defaults changed" (hard_switched_rc); RELEASE_MAP_2026-12-01.md section 1 row 6 (dt_out) --></td>
+<td><code>output_rtol=0</code></td>
+</tr>
+<tr>
+<td>6</td>
+<td>Controlled switches nothing drives <!-- src: CHANGELOG "Defaults changed" table --></td>
+<td><code>pwl</code> / exact: all CLOSED with a warning; <code>trbdf2</code>: refused</td>
+<td><code>undriven='refuse'</code> on every engine</td>
+<td><code>UnsupportedError</code> (<code>feature='switch_fn'</code>) naming every undriven switch, instead of a run with them closed.</td>
+<td><code>undriven='closed'</code> (the old fixed-step / exact behaviour, without its warning); <code>undriven='open'</code> also exists</td>
+</tr>
+<tr>
+<td>7</td>
+<td>Uniform engine rules <!-- src: CHANGELOG "Defaults changed" table; python/pulsim/_plan.py UNIFORM_ENGINE_RULES --></td>
+<td>per engine</td>
+<td>one rule</td>
+<td>Count checks (<code>store_every</code>, <code>max_event_iterations</code>, <code>max_dt_halvings</code>) give one message on every engine; <code>on_impulse='warn'</code>/<code>'error'</code> is refused by name with the exact engine's <code>integrator='bdf2'</code>. Refusal order and messages only: no number depends on it.</td>
+<td>none (no keyword)</td>
+</tr>
+</tbody>
+</table>
+<p>The C++ kernel's <code>sim::RunOptions</code> follows: restart on (split follows),
+<code>control_tick_state = true</code>, <code>device_path</code> unset = Interface. Its
+<code>mode_selection</code> stays the settle, as in Python.
+C++ users restore the old values by setting the fields explicitly.</p>
+<!-- src: CHANGELOG "Defaults changed (the number-changing release)", last table row and "Not flipped" -->
+
+<p>Not changed by this release: <code>integrator='esdirk43'</code> stays opt-in; the
+MOSFET / IGBT helpers keep their own <code>form</code>; <code>compute_dc_op</code> keeps
+<code>device_path='legacy'</code>; <code>add_igbt(reverse_blocking=...)</code> keeps its 2.x default
+(False, with a <code>FutureWarning</code>, unless <code>V_ce0 &gt; 0</code>), and the YAML
+<code>induction_motor</code> keeps <code>model: observer</code> (<code>model: mna</code> is opt-in).</p>
+<!-- src: RELEASE_MAP_2026-12-01.md section 1 "Not flipped"; owner decision 2026-12-02 (number-changing tasks 3.6 / 3.7 not flipped) -->
+
+<h3 id="available-as-an-option-not-a-default">Available as an option, not a default<a class="headerlink" href="#available-as-an-option-not-a-default" title="Permanent link">&para;</a></h3>
+<p>Three candidates were rehearsed as defaults and stay opt-in (owner decision
+2026-12-02). Each is a keyword you pass; nothing changes if you do not.
+Costs are from the per-option split (one LTO build, 5 interleaved rounds,
+instructions; "alone" = on top of the 2.x defaults; "removed" = the saving
+when it was taken out of the rehearsed set, which still held the other one).</p>
+<!-- src: RELEASE_COST_SPLIT_2026-12-01.md, tables "Fixed engine", "trbdf2", "Exact engine", "Not measured" -->
+
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>What it does</th>
+<th>Cost</th>
+<th>Measured benefit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mode_selection='auto'</code></td>
+<td>The complementarity solve (<code>'lcp'</code>) on <code>pwl</code> and the exact engine where it applies; the settle elsewhere and on <code>trbdf2</code>; the reason is in <code>result.diagnostics['mode_selection_auto']</code></td>
+<td><code>pwl</code> per step: +11.2 % (buck) / +8.9 % (vsi) alone, −12.2 % / −11.0 % removed; <code>trbdf2</code>: within ±0.4 % (it resolves to the settle); exact per run: +26 % (<code>buck_ccm</code>), 0.0 % (<code>bridge3</code>), +10.6 % (<code>active_clamp_forward</code>) alone</td>
+<td>Nothing measurable on these cases; on <code>vsi_pwl</code> with the restart rule and the split it raises the largest error from 1.3e-8 A to 1.4e-6 A. What it buys on stuck-mode circuits was not measured.</td>
+</tr>
+<tr>
+<td><code>form='branch'</code> (<code>add_switch</code>, <code>add_diode</code>; YAML <code>form: branch</code>; <code>switch_form='branch'</code> on <code>load_yaml_*</code>)</td>
+<td>An ideal switch / diode is a branch with its own current unknown (<code>R_on</code> default 0)</td>
+<td><code>pwl</code> per step: +0.7 % (buck) / +25.5 % (vsi) alone, −7.9 % / −26.5 % removed; <code>trbdf2</code> per step: +22.5 % (buck) / +20.2 % (bridge) alone; exact per run: +22 % / +41 % / +6.2 % alone</td>
+<td>Every measured error identical with and without it (to 3 digits).</td>
+</tr>
+<tr>
+<td><code>engine='exact'</code> instead of <code>engine='auto'</code> without <code>dt</code></td>
+<td><code>'auto'</code> without <code>dt</code> stays on <code>trbdf2</code>; pass <code>engine='exact'</code> (or call <code>pulsim.exact_route</code>) for the exact engine</td>
+<td>not measured (every case of the split names its engine)</td>
+<td>not measured</td>
+</tr>
+</tbody>
+</table>
+<h2 id="what-is-new">What is new<a class="headerlink" href="#what-is-new" title="Permanent link">&para;</a></h2>
+<h3 id="engines">Engines<a class="headerlink" href="#engines" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Fixed step (<code>pwl</code>).</strong> <code>simulate(split_snap=...)</code> sets the event split's
+  snap band (default <code>1e-6</code>·dt; <code>0.01</code> is 2.1's value).
+  <!-- src: CHANGELOG "Fixed engine: simulate(split_snap=...)" --></li>
+</ul>
+<p>New counters on
+  <code>result.counters</code>: <code>restart_substeps</code>, <code>restart_monotone_pieces</code>,
+  <code>restart_crossings_unmoved</code>, <code>restart_gate_ramp_caps</code>. Pulse-ramp corners are
+  events of the split. Level-1 MOSFETs / IGBTs in a gate ramp are handled by the
+  restart rule with the split at <code>max_dt_halvings &gt;= 6</code>, and
+  <code>set_device_losses</code> accepts them (<code>E_cond_electrical</code>).
+  <!-- src: CHANGELOG "Changed: a Newton MOSFET / IGBT's gate ramp under the restart rule with the split; their loss port" --></p>
+<ul>
+<li><strong>Variable step (<code>trbdf2</code>).</strong> <code>live_stream=</code> and <code>progress=</code> run (they
+  raised <code>UnsupportedError</code>). <code>store_every=n</code> decimates the stored rows (the rows
+  on both sides of every mode change are kept), also through
+  <code>pulsim.Decimate(n)</code>; a YAML <code>simulation: store_every</code> is now honoured.
+  <code>Recorder(keep='times', land=True)</code> ends a step on each requested time.</li>
+<li><strong>Exact (<code>engine='exact'</code> / <code>'dsed'</code>).</strong> The output rule <code>output_rtol</code>
+  (default, see above). <code>dt_out=</code> stores rows on a fixed output grid plus every
+  event. <code>integrator='fixed'</code> (with <code>dt</code>) runs the exact engine on the grid
+  <code>k·dt</code>. Floating DC rails behind ideal diodes (gauge islands) run, with the
+  island potential reported at its centre (<code>result.diagnostics['gauge_nodes']</code>).
+  An interrupted inductor current is an impulse record in <code>result.reinit_records</code>
+  that the loss port books. Samples are stored in contiguous buffers
+  (<code>result.exact['n_alloc_steady']</code>).</li>
+</ul>
+<h3 id="devices">Devices<a class="headerlink" href="#devices" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>res.i</code>, <code>device_loss_summary</code>, <code>device_thermal_summary</code> and <code>res.power</code>
+  of the Lauritzen diode, the nonlinear capacitor and the IGBT with a tail
+  on <code>pwl</code> / <code>trbdf2</code> (they raised <code>NotImplementedError</code> or were left out).</li>
+<li><code>res.i("M")</code> of the <code>add_power_mosfet</code> composite (its drain-pin current),
+  with <code>record_currents=["M"]</code> for its linear capacitors.</li>
+<li><code>add_power_mosfet(..., fq_device=True)</code>: the power MOSFET as one f/q device
+  (opt-in; the composite stays the default).</li>
+<li>Each phase of <code>add_pmsm_mna</code> / <code>add_induction_machine_mna</code> reports its
+  absorbed power (<code>res.power("M_a")</code>, a <code>device_loss_summary</code> entry).</li>
+<li>YAML sensorless observers: new keys <code>compensate_lpf_lag</code> and
+  <code>filter_adaptive_model</code>; the Python <code>SlidingModeObserver</code> and
+  <code>FluxMRASObserver</code> take the same opt-ins.</li>
+</ul>
+<h3 id="probes-recorders-signal-live_stream-scope">Probes, recorders, <code>Signal</code>, <code>live_stream</code>, scope<a class="headerlink" href="#probes-recorders-signal-live_stream-scope" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Probes.</strong> <code>builder.add_probe("i(L1)")</code> declares a probe on the circuit
+  (kept through <code>build()</code>, <code>to_yaml</code> / <code>from_yaml</code> and the netlist key
+  <code>circuit.probes:</code>); <code>res["i(L1)"]</code> reads any probe name (<code>v(n)</code>, <code>v(a,b)</code>,
+  <code>i(dev)</code>, <code>p(dev)</code>, <code>sw.on</code>, <code>dev.channel</code>);
+  <code>RecordOptions(what=pulsim.Probes([...]))</code> keeps only the selected
+  columns. See <a href="../probes/">Probes</a>.</li>
+<li><strong>Committed capacitor currents.</strong> <code>simulate(..., record_currents=["C1"])</code>
+  records the current the integrator committed, so KCL holds at the node (see
+  the breaking change below).</li>
+<li><strong><code>pulsim.Signal</code>.</strong> On a non-uniform grid (<code>trbdf2</code>, exact) <code>res.v</code>, <code>res.i</code>,
+  <code>res.p</code>, <code>res[probe]</code> and <code>rec[probe]</code> return a <code>pulsim.Signal</code> (an <code>ndarray</code>
+  with <code>t</code>, <code>.avg()</code> and <code>.rms()</code>, time-weighted); <code>.mean()</code> / <code>.std()</code> warn
+  with <code>pulsim.GridWarning</code>.</li>
+<li><strong>Event rows.</strong> <code>Recorder(..., event_rows=True)</code> fills <code>res.events</code> with both
+  limits of the whole state at every event; <code>pulsim.with_event_limits(res)</code>
+  gives a view for trapezoid integrals across jumps.</li>
+<li><strong><code>pulsim.Period(T, offset)</code></strong> for <code>Recorder(keep='times', times=...)</code>.</li>
+<li><strong><code>live_stream</code></strong> on <code>trbdf2</code>, and on <code>pwl</code> it now pushes exactly the stored
+  rows (see fixes).</li>
+<li><strong><code>LiveScope</code></strong> readouts and FFT are time-weighted on a non-uniform stream.</li>
+<li><strong>Schematics.</strong> <code>pulsim.schematic.render(circuit, "out.svg")</code> draws a
+  circuit (12 recognised topologies, a force-directed layout otherwise).
+  <!-- src: CHANGELOG "Added: the schematic renderer (pulsim.schematic)" --></li>
+</ul>
+<p>See <a href="../schematic-rendering/">Schematic rendering</a>.</p>
+<h3 id="mode-selection">Mode selection<a class="headerlink" href="#mode-selection" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>mode_selection='auto'</code> (opt-in; the default stays the settle) resolves to the complementarity
+  solve (<code>'lcp'</code>) where it applies and to the settle elsewhere, with the reason
+  in <code>result.diagnostics['mode_selection_auto']</code>.</li>
+<li><code>'auto'</code> resolves to the settle on <code>trbdf2</code> for now; an explicit
+  <code>mode_selection='lcp'</code> there decides each event instant with one
+  complementarity problem.</li>
+<li>Under <code>'lcp'</code> (and <code>'auto'</code> where it resolves to it): the gauge release on
+  floating diode bridges; on the exact engine a mode with a gauge island falls back to the settle bit for bit
+  (counted in <code>diagnostics['mode_selection']['gauge_settled']</code>); a located
+  crossing that the settle's test confirms is kept
+  (<code>diagnostics['mode_selection']['crossings_kept']</code>).</li>
+</ul>
+<h3 id="diagnostics">Diagnostics<a class="headerlink" href="#diagnostics" title="Permanent link">&para;</a></h3>
+<ul>
+<li>One error base class, <code>pulsim.PulsimError</code>, with <code>pulsim.NetlistError</code>
+  (a <code>ValueError</code>) and <code>pulsim.SingularError</code> (a <code>SimulationAborted</code>); every
+  error keeps the standard base it had. <code>simulate()</code>'s own refusals are
+  <code>OptionsError</code> / <code>UnsupportedError</code>. See <a href="../errors/">Errors</a>.</li>
+<li><code>result.diagnostics["messages"]</code>: every warning a <code>simulate()</code> call emitted,
+  as <code>(code, message, category)</code> records.</li>
+<li>The <code>impulse_energy</code> warning: once per run when cut-set records remove more
+  than 1e-6 of the largest stored energy. <!-- src: CHANGELOG "An instantaneous current cut warns by the energy it destroys" --></li>
+<li><code>device_loss_summary</code>: each <code>i_peak</code> carries <code>t_i_peak</code> (and <code>B_peak</code> its
+  <code>t_B_peak</code>), taken over the stored rows and the event limits.</li>
+<li><code>res.stats.n_gate_undersampled</code> (and <code>gate_pulse_min</code>,
+  <code>gate_sample_spacing_max</code>) on the exact engine and on
+  <code>pulsim.dsed.run_user_lti</code>, with a warning for a pulse narrower than the
+  gate sampling.</li>
+</ul>
+<h2 id="what-was-wrong-and-is-fixed">What was wrong and is fixed<a class="headerlink" href="#what-was-wrong-and-is-fixed" title="Permanent link">&para;</a></h2>
+<p>Grouped by what you would have noticed. Each line gives one before → after
+reading from its changelog entry.</p>
+<h3 id="wrong-losses-and-energies">Wrong losses and energies<a class="headerlink" href="#wrong-losses-and-energies" title="Permanent link">&para;</a></h3>
+<ul>
+<li>
+<p><code>trbdf2</code>, a switch closing across a linear 1 nF C_oss at <code>rtol=1e-8</code>: the
+  turn-on was jumped and the run's channel energy read −1.9 % / −2.1 % at
+  <code>rtol</code> 1e-6 / 1e-8; now +2.1e-4 / +1.2e-5 against <code>esdirk43</code> at <code>rtol</code> 1e-9.
+  <!-- src: CHANGELOG "TR-BDF2: a C_oss turn-on at tight tolerance is resolved, not jumped" --></p>
+</li>
+<li>
+<p><code>trbdf2</code>, a MOSFET's nonlinear output capacitance: conduction energy after a
+  gate edge +3.80 % against its closed form → +0.057 %.
+  <!-- src: CHANGELOG "### Fixed" (last entry of 3.0.0), first bullet --></p>
+</li>
+<li>
+<p>Exact engine, a switch opening an inductor current (48 V, 1 mH, 2.4 A cut):
+  2.88 mJ per turn-off left the state with no record; now booked as an impulse
+  record, 2.879856 mJ per turn-off to the switch on both engines.
+  <!-- src: CHANGELOG "Exact engine: an interrupted inductor current is an impulse record, not a silent loss" --></p>
+</li>
+<li>
+<p>Fixed engine with the restart rule and split, a 24 V ramp into 1 mF through a
+  diode: the diode's conduction energy was −41 % / −74 % / −58 % (rise time
+  0.03 / 0.1 / 0.3·dt); now +8.7e-5 / +2.4e-5 / +7.5e-6.
+  <!-- src: CHANGELOG "Fixed: a pulse ramp into a diode-only capacitor under the restart rule with the split" --></p>
+</li>
+<li>
+<p>An IGBT cutting 100 A in 1 mH (5 J) with a 1 ps gate fall: record 5.000 J
+  booked nowhere → freewheel diode 4.9451 J (truth 4.9347 J).
+  <!-- src: CHANGELOG "Changed: a Newton MOSFET / IGBT's gate ramp under the restart rule with the split; their loss port" --></p>
+</li>
+<li>
+<p><code>pulsim.JilesAthertonModel</code> / <code>compute_bh_loop</code>: major-loop area −64 %
+  (si_steel_m19) / −24 % (ferrite_n87) against a reference of the guarded law;
+  the model now uses the in-loop device's law (within 0.05 % at 400 steps per
+  cycle). <!-- src: CHANGELOG "Fixed (numbers change): JilesAthertonModel / compute_bh_loop use the in-loop device's Jiles-Atherton law" --></p>
+</li>
+</ul>
+<h3 id="wrong-averages-and-readings-on-adaptive-grids">Wrong averages and readings on adaptive grids<a class="headerlink" href="#wrong-averages-and-readings-on-adaptive-grids" title="Permanent link">&para;</a></h3>
+<ul>
+<li>
+<p><code>LiveScope</code> mean on a <code>trbdf2</code> stream of a 50 Hz bridge rectifier: 63.41 V
+  → 63.66 V (closed form 63.66 V less the diode drops).
+  <!-- src: CHANGELOG "Fixed: LiveScope readouts average over time, not over samples" --></p>
+</li>
+<li>
+<p><code>LiveScope</code> FFT of a 1 kHz sine of amplitude 2 on a non-uniform grid: 0.89 →
+  1.9999. <!-- src: CHANGELOG "Fixed: LiveScope FFT on a non-uniform stream" --></p>
+</li>
+<li>
+<p>A plain <code>.mean()</code> over a grid packed at events read 3.04 V for 6.33 V: it now
+  warns and names <code>.avg()</code>.
+  <!-- src: CHANGELOG "res.v() on a non-uniform grid is a pulsim.Signal; .mean() warns" --></p>
+</li>
+<li>
+<p><code>device_loss_summary</code> peak current on a bridge rectifier (exact engine):
+  the largest stored row was 254 A; the peak at the D1 turn-on's right limit,
+  now reported, is 466.66420 A.
+  <!-- src: CHANGELOG "device_loss_summary: every peak carries its instant" -->
+</p>
+</li>
+</ul>
+<h3 id="missed-pulses-and-events">Missed pulses and events<a class="headerlink" href="#missed-pulses-and-events" title="Permanent link">&para;</a></h3>
+<ul>
+<li>
+<p>Exact engine, a plain <code>switch_fn</code> with a 0.6 µs or 0.3 µs pulse every
+  10 µs: 0 / 0 gate events in 40 periods → 80 / 80.
+  <!-- src: CHANGELOG "Changed (BREAKING for a plain switch_fn on engine='dsed' / 'exact'): one gate sampler" --></p>
+</li>
+<li>
+<p>Exact engine, a lightly loaded sine-fed rectifier (100 µF into 1e8 Ω,
+  47 Hz, <code>dt=2e-3</code>): 3 events against 19 → the small-<code>dt</code> events.
+  <!-- src: CHANGELOG "Exact engine: a sine-fed diode forward-biased only inside one step is no longer skipped" --></p>
+</li>
+<li>
+<p>Exact engine, a bridge behind an ideal transformer at <code>dt</code> 1e-4 / 2e-4:
+  D1 held ON in reverse from 6 ms to 30 ms → the same nine events at every
+  <code>dt</code>. <!-- src: CHANGELOG "Exact engine: a diode that leaves its zero band after a tie is no longer lost on long steps" --></p>
+</li>
+<li>
+<p>Fixed engine with the restart rule and split, <code>three_phase_diode_rectifier</code>:
+  first turn-off located at 1.2044·dt (truth 0.6299·dt) → 0.6293·dt.
+  <!-- src: CHANGELOG "Fixed (numbers change): a start-up transient faster than the step no longer delays the first diode turn-off" --></p>
+</li>
+<li>
+<p><code>live_stream</code> on <code>pwl</code> paired each time with the previous step's state (the
+  end state was never sent); it now pushes <code>(res.times[k], res.states[k])</code>.
+  <!-- src: CHANGELOG "Fixed: live_stream on the fixed-step engine paired each time with the previous step's state" -->
+</p>
+</li>
+</ul>
+<h3 id="aborted-runs-and-false-refusals">Aborted runs and false refusals<a class="headerlink" href="#aborted-runs-and-false-refusals" title="Permanent link">&para;</a></h3>
+<ul>
+<li>
+<p>Exact engine under <code>'auto'</code> / <code>'lcp'</code>, <code>bridge3_overlap</code>: aborted with
+  <code>DiodeModeInconsistentError</code> at −0.28 A (126 µs) → runs; the six-pulse and
+  single-phase bridges with RL loads agree with <code>trbdf2</code> at <code>rtol</code> 1e-10.
+  <!-- src: CHANGELOG "Fixed: the exact engine under mode_selection='auto' / 'lcp' (diode bridges, gauge islands)" --></p>
+</li>
+<li>
+<p>Exact engine under <code>'auto'</code>, gauge islands: refused → the settle's run, bit
+  for bit, on every circuit of <code>test_gauge_islands.py</code>.
+  <!-- src: same entry, second bullet --></p>
+</li>
+<li>
+<p>Exact engine, an ideal single-phase bridge turning off at its band exit:
+  refused with <code>DiodeModeInconsistentError</code> → matches the closed form within
+  2e-12 V. <!-- src: CHANGELOG "Fixed: the exact engine no longer refuses a correct turn-off at its band exit" --></p>
+</li>
+<li><code>trbdf2</code>, two switches with loss ports on one ambient: aborted at t = 50 µs
+  ("Newton failed ... h_min") → completes, heat 7.94834e-3 J.
+  <!-- src: CHANGELOG "TR-BDF2: two loss ports on one ambient no longer abort at a C_oss turn-on" -->
+</li>
+</ul>
+<h3 id="wrong-waveforms-on-the-fixed-engine-restart-rule-and-split">Wrong waveforms on the fixed engine (restart rule and split)<a class="headerlink" href="#wrong-waveforms-on-the-fixed-engine-restart-rule-and-split" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>buck_dcm</code> (24 V) switch-node overshoot after a diode turn-off: 26.48 V →
+  24.000 V. <!-- src: CHANGELOG "Fixed: no overshoot of a fast mode on the piece after a located diode flip" --></li>
+<li>
+<p>A capacitor charged through a diode faster than the restart window: first
+  step 0.243 V off of 20.6 V → within 4e-4 V of the closed form.
+  <!-- src: CHANGELOG "Fixed (numbers change): a start-up charge faster than the restart's window" --></p>
+</li>
+<li>
+<p>Five paralleled three-phase bridges with branch-form diodes under
+  <code>'auto'</code>: bus 199.69 V (dt 1e-7) against 198.344 V from the exact engine →
+  2.1e-6 V off at dt 1e-7.
+  <!-- src: CHANGELOG "Fixed: mode_selection='lcp' / 'auto' on engine='pwl' reverted a located diode crossing on its leftover" --></p>
+</li>
+<li>
+<p>Half-wave RL load at <code>split_snap=0.01</code>: right limit 25.571 V → −0.314 V
+  (the source's value).
+  <!-- src: CHANGELOG "Fixed-step split: a located diode turn-off no longer turns the locator's leftover current into a voltage spike" --></p>
+</li>
+<li>
+<p>Single-phase branch-form bridge, a last-bit change of C or the source
+  amplitude moved the output by 4.55e-5 V → at most 2.35e-11 V.
+  <!-- src: CHANGELOG "Fixed engine, restart rule: a branch-form diode at leak level no longer decides cuts on its sign" --></p>
+</li>
+<li>
+<p>Bridge rectifier event rows: KCL off by 2.06 mA / 17.1 mA at located
+  turn-ons → the right limit is solved in the decided mode.
+  <!-- src: CHANGELOG "Fixed engine, split: event rows at located diode crossings obey KCL and the diode law" -->
+</p>
+</li>
+</ul>
+<h3 id="silent-wrong-answers-silent-re-runs-and-leaks">Silent wrong answers, silent re-runs and leaks<a class="headerlink" href="#silent-wrong-answers-silent-re-runs-and-leaks" title="Permanent link">&para;</a></h3>
+<ul>
+<li>
+<p>Exact engine, default mode selection (the settle): a flyback lost its
+  magnetising energy at every turn-off (the secondary diode stayed OFF;
+  v_out 0.000 V). It now reads 16.3650910 V against 16.3650913 V from the
+  fixed engine with the restart rule; <code>mode_selection='auto'</code> gives the same
+  bits. <!-- src: CHANGELOG "Fixed (numbers change): the exact engine's default selector kept a flyback's secondary diode OFF at the gate-off" --></p>
+</li>
+<li>
+<p>Exact engine: a failed native run was re-run through the Python adapter,
+  silently (one switch RC: 206 samples whose <code>res.v("o")</code> raised
+  <code>IndexError</code>); the native error now propagates.
+  <!-- src: CHANGELOG "BREAKING: the exact engine no longer re-runs a failed native run through the Python adapter" --></p>
+</li>
+<li>
+<p>Undriven switches ran closed with a warning; they are now refused by name
+  (default flip 7).</p>
+</li>
+<li>
+<p><code>trbdf2</code> KCL on probe-sized rows with a branch-form switch: 3.4e-6 A at
+  the output node → below 2e-16 A on those rows (the run's largest, 1.0e-10 A,
+  is at the pulse source's corner rows).
+  <!-- src: CHANGELOG "Fixed: KCL on engine='trbdf2''s probe-sized rows with a branch-form switch" --></p>
+</li>
+<li>
+<p>Post-run diode check on a branch-form diode: a planted −24 V landing gave 0
+  violations; it is now seen.
+  <!-- src: CHANGELOG "Fixed: the post-run diode check on a branch-form diode with a finite R_on" --></p>
+</li>
+<li>
+<p>Exact engine without <code>dt</code>, a constant gate: 5 V across 1 Ω for 2 s returned
+  2,000,002 samples (hidden 1 µs poll) → 200,001 without the output rule, 2
+  with it. <!-- src: CHANGELOG "Exact engine without dt: a constant gate is no longer polled every 1 µs" --></p>
+</li>
+<li>
+<p>A result read through <code>res.v</code> / <code>res.i</code> on a non-uniform grid was never
+  freed (~2 MB per window, past 3 GB in a loop); now freed.
+  <!-- src: CHANGELOG "Fixed: a result read through res.v / res.i was never freed" --></p>
+</li>
+<li>
+<p>A control graph with no <code>Rate</code>, resumed on <code>pwl</code>, evaluated its blocks twice
+  at the split instant (402 against 401 rows; an accumulator 301.72 against
+  300.85); the split run now equals the unsplit run bit for bit.
+  <!-- src: CHANGELOG "Fixed (numbers change): a control graph with no Rate resumes exactly" --></p>
+</li>
+<li>
+<p><code>res.i</code> of a stored-charge device on a resumed run read a seeded charge at
+  row 0 (Lauritzen diode 1.607031 → 1.606483 A).
+  <!-- src: CHANGELOG "res.i of a stored-charge kind on a resumed run: row 0 reads the snapshot" --></p>
+</li>
+<li>
+<p><code>sweep</code> / <code>monte_carlo</code> with <code>backend="process"</code>: workers outlived a raising
+  call and the interpreter could hang at exit; the call now waits for them.
+  <!-- src: CHANGELOG "sweep / monte_carlo with backend="process": no worker outlives a raising call" -->
+</p>
+</li>
+</ul>
+<h2 id="breaking-changes">Breaking changes<a class="headerlink" href="#breaking-changes" title="Permanent link">&para;</a></h2>
+<ul>
+<li>[ ] <strong>The seven default flips</strong> above: numbers move, some calls refuse
+      (undriven switches).</li>
+<li>[ ] <strong><code>split_snap</code> default 0.01 → 1e-6</strong> (fixed engine with the split): a
+      PWM edge is no longer moved by up to <code>dt/100</code>. Restore with
+      <code>split_snap=0.01</code>. <!-- src: CHANGELOG "Fixed engine: simulate(split_snap=...)" --></li>
+<li>[ ] <strong><code>res.i('C')</code> of a linear capacitor</strong> is the committed current and needs
+      <code>record_currents=["C"]</code>; without it, <code>UnsupportedError</code>. The old reading is
+      <code>res.derived.i_smooth("C")</code>. <!-- src: CHANGELOG "BREAKING: res.i('C') is the current the integrator committed (record_currents=)" --></li>
+<li>[ ] <strong><code>res.i("M")</code> of an <code>add_power_mosfet</code> composite</strong> needs
+      <code>record_currents=["M"]</code> (it raised <code>NotImplementedError</code> before for every
+      composite; the new refusal is still a <code>NotImplementedError</code>).</li>
+<li>[ ] <strong>Exact engine: no Python-adapter fallback.</strong> A native error propagates
+      with its own type and message; an extension built without the native
+      builder adapter is refused by name.</li>
+<li>[ ] <strong>Exact engine: one gate sampler for a plain <code>switch_fn</code>.</strong> Runs move at
+      the rounding of the located edges; the polling <code>UserWarning</code> text changed;
+      <code>res.stats.n_gate_events</code> is filled.</li>
+<li>[ ] <strong>Exact engine without <code>dt</code>, constant gate, no diode:</strong> steps on the
+      10 µs ceiling; a <code>Monitor</code> there reads up to 10 µs late (was 1 µs).
+      <!-- src: CHANGELOG "Exact engine without dt: a constant gate is no longer polled every 1 µs" --></li>
+<li>[ ] <strong><code>pulsim.Signal</code> from every per-sample reader</strong> on <code>trbdf2</code> / exact
+      (<code>res.i</code>, <code>res.p</code>, <code>res[probe]</code>, <code>rec[probe]</code>); <code>.mean()</code> / <code>.std()</code> warn.
+      <code>np.asarray(...)</code> gives the plain array.</li>
+<li>[ ] <strong><code>res.events</code> on <code>pwl</code></strong> (rule off) holds right limits (<code>'settled'</code>)
+      instead of brackets (<code>'within_dt'</code>); a source edge that changes no mask
+      has a row.</li>
+<li>[ ] <strong><code>trbdf2</code> from an inconsistent start</strong> (a source onto a zero start)
+      starts from a consistent state: results move (an RC step 66 → 57 steps at
+      the same error; 91 of 139 reference cells moved, none changed class).
+      <!-- src: CHANGELOG "TR-BDF2: a run started from an inconsistent state now starts from a consistent one, and its numbers move (F-Z-6, part 1)" --></li>
+<li>[ ] <strong>Typed refusals propagate.</strong> <code>sweep()</code> / <code>monte_carlo()</code> raise an
+      <code>UnsupportedError</code> or <code>NetlistError</code> instead of recording each point as
+      failed; design records print <code>SingularError:</code> where they printed
+      <code>SimulationAborted:</code>.</li>
+<li>[ ] <strong>Exact engine device refusal:</strong> <code>UnsupportedError.feature == 'device'</code>
+      (it was empty).</li>
+<li>[ ] <strong>YAML <code>simulation: store_every</code></strong> on a run that lands on <code>trbdf2</code> is
+      honoured (fewer stored rows; it was dropped with a warning).</li>
+<li>[ ] <strong>Narrower <code>except</code> handlers</strong> inside <code>simulate()</code>: a refusal raised in a
+      name lookup, the post-run voltage check or trace attachment now reaches
+      the caller. <!-- src: CHANGELOG "Typed errors and run diagnostics (add-kernel-simulation-object, group 8)" --></li>
+<li>[ ] <strong><code>periodic_steady_state</code> / <code>steady_state(dt=None)</code></strong> refuse an open-loop
+      <code>switch_fn</code> whose state moves (<code>feature="hidden_controller_state"</code>) and a
+      C++ extension / Python package from different builds
+      (<code>feature="controller_state_layout"</code>).</li>
+<li>[ ] <strong><code>device_loss_summary</code> with <code>set_device_losses</code> E_on / E_off tables</strong>
+      reads <code>result.loss_events</code> (a <code>switch_specs</code> / <code>diode_specs</code> entry for that
+      device is ignored with a warning); <code>device_thermal_summary</code> then gets the
+      kernel's <code>P_sw_avg</code>, so <code>T_j</code> rises.</li>
+<li>[ ] <strong><code>resume_from=</code>, <code>sweep</code>, <code>monte_carlo</code></strong>: a list or array inside a tuple
+      in a controller's closure is refused by name (it was let through); a frozen
+      dataclass of immutable fields is accepted.
+      <!-- src (three items above): CHANGELOG "Validation closeout: loss events, steady state with controller states, guides", "Changed" --></li>
+<li>[ ] <strong><code>engine='auto'</code> without <code>dt</code></strong> also no longer routes <code>live_stream</code> /
+      <code>progress</code> runs to <code>pwl</code>, and no longer refuses <code>store_every</code>.</li>
+<li>[ ] <strong>Messages:</strong> the refusal reasons of <code>max_dt_halvings</code> and
+      <code>enable_substep_state_correction</code> on <code>trbdf2</code> changed.</li>
+<li>[ ] <strong>C++:</strong> the header <code>core/include/pulsim/magnetics/hysteretic_inductor.hpp</code>
+      is removed (its only entry threw "removed").</li>
+<li>[ ] <strong>Deprecated:</strong> <code>integrator='rk45'</code> / <code>'bdf2'</code> on the exact engine emit a
+      <code>DeprecationWarning</code> and are removed in the next release.</li>
+<li>[ ] <strong>C++ kernel</strong> <code>sim::RunOptions</code> defaults follow the flips (restart on,
+      <code>control_tick_state = true</code>, <code>device_path</code> = Interface).</li>
+</ul>
+<h2 id="known-limitations-that-ship">Known limitations that ship<a class="headerlink" href="#known-limitations-that-ship" title="Permanent link">&para;</a></h2>
+<p>The full list is <a href="../known-limitations/">Known limitations</a>. The ones a user of
+the new defaults is most likely to meet:</p>
+<ul>
+<li>
+<p><strong><code>trbdf2</code> stage solves of a probe-sized step</strong>: the post-edge and landing
+  rows are now refined by default (node KCL 3.1e-5 A → 9.1e-16 A on a 20 mH,
+  2.5 A diode bridge), but the two stage solves of a step that is itself
+  probe-sized are not: up to 1.2e-7 A of 24 A on the three-phase VSI golden.
+  <code>TrBdf2Options::refine_probe_solves</code> refines them too (+16 to +21 % on the
+  circuits whose steps are nearly all probe-sized).
+  <!-- src: docs/known-limitations.md "On default options: probe-sized rows on the variable-step engine" --></p>
+</li>
+<li>
+<p><strong>Restart rule, the step after a C_oss collapse</strong>: the reader rebuilds the
+  post-collapse row (the engine does not export it); where the next step has an
+  event the row is that step's end state. The PSFB reference's switching
+  energies meet the exact truth's trapezoid within 3.2e-3 at <code>dt</code> = 10 ns (S3
+  read about −10 % before the fix that is in this release).
+  <!-- src: docs/known-limitations.md "Restart rule, the step after a C_oss collapse"; re-measured 2026-12-03 on main: S3 −1.8e-3 at 10 ns, −4.4e-4 at 5 ns (rule alone); triage with the full release set: S3 −1.47e-3, S4 −2.36e-3 --></p>
+</li>
+<li>
+<p><strong>A fast relaxation on a piece too short for its mode</strong>: the overshoot the
+  DCM buck stored after a turn-off is fixed (25.52 V → 24.00 V at <code>dt</code> = 2 ns,
+  24 V input). Still open: the row at the end of the short piece itself can be
+  up to 2.6 V off the exact engine, and 16 of 191 step sizes from 0.5 to 10 ns
+  still store up to 24.66 V on that row.
+  <!-- src: docs/known-limitations.md, "A located diode turn-off with the split", "Still open" --></p>
+</li>
+<li>
+<p><strong>Located turn-offs in circuits with coupled windings or refreshed devices</strong>
+  (Newton devices, IGBT tail, C_oss, machines, saturable cores) are not moved to
+  the crossing; each is counted in <code>result.counters["restart_crossings_unmoved"]</code>.
+  Plain diode circuits can leave some unmoved too, and how many is decided at
+  round-off: on a single-phase bridge (<code>dt</code> = 1 µs, 40 ms) 2 to 6 crossings stay
+  unmoved over parameter changes of 1e-12 relative.</p>
+</li>
+<li>
+<p><strong>Two diodes turning on at one instant from a node held only by leakage</strong> are
+  located within one step on the fixed-step engine, not within its usual 1e-8 s:
+  on that bridge the first diode is recorded 9.05e-8 s early and the second up to
+  4.4e-7 s late (<code>dt</code> = 1 µs; every single-diode commutation within 4.3e-9 s;
+  2.58e-9 s with <code>mode_selection='auto'</code>). The exact engine and <code>trbdf2</code> do
+  not have this.
+  <!-- src: python/tests/test_recorders.py::test_event_rows_against_the_bridge_truth[pwl, pwl-rule]; fuzz of 8 bridges at 1e-12 relative, 2026-12-05, on fc3748bc with the rule and split explicit; docs/known-limitations.md --></p>
+</li>
+<li>
+<p><strong>Restart rule, recorders</strong>: in-loop integrals and the stored-array
+  trapezoid differ on a restart step (both close to the truth; documented
+  bound).</p>
+</li>
+<li><strong>Exact engine output rule</strong>: the first line after an event can exceed the
+  rule (closed-loop units sit at the promise, about 1.0); a thermal summary read
+  from stored samples depends on the output grid.</li>
+<li><strong>Exact engine</strong>: the 2.1 notes listed twelve paralleled bridges and the
+  phase-shifted full bridge as not running. Re-measured on this branch
+  (2026-12-03): twelve paralleled three-phase bridges run (2 ms, both diode
+  forms), and the PSFB reference with switch capacitances runs (it is the
+  truth run of the soft-switching tests). Not re-measured: the PSFB in ideal
+  form. <!-- src: test_mode_lcp._paralleled_bank(12) on engine='dsed'; test_soft_switching_kpi.py "dsed" baseline --></li>
+<li>
+<p><strong>Fixed engine, <code>mode_selection='auto'</code> (opt-in), paralleled bridges</strong>: a crossing located within
+  about 1e-12 s of the step end can still leave a bad second piece (2 of 20
+  shifted five-bridge runs at dt 5e-8).
+  <!-- src: CHANGELOG "Fixed: mode_selection='lcp' / 'auto' on engine='pwl' reverted a located diode crossing on its leftover", "Still open" --></p>
+</li>
+<li>
+<p><strong>Open in 3.0</strong> (the split is on; each passes with the
+  restart rule off, as on 2.x; pinned as non-strict expected failures):
+  the conductance and branch forms of the same bridge differ by 1.86e-4 V at
+  t = 23.7 ms. Closed before the release: the
+  split-object run stopped at 7 controller periods (was 5.07e-4 V off), the
+  floating bridge's diode held OFF 13.5 mV above <code>V_th</code>, the floating
+  bridge's D2 / D4 peak current (was 0.46 % low at dt = 1 µs; now 466.67 A on
+  both bridges), and the phase-shifted full bridge's spurious mask-cycle
+  warning with every gate off.
+  <!-- src: test_branch_form_switch.py xfail reason; test_diode_state_reconstruction.py::test_bridge_with_floating_dc_side_resolves_through_ground, re-measured 2026-12-03 --></p>
+</li>
+<li>
+<p><strong>Variable step (<code>trbdf2</code>), a capacitor loop closed by a gate</strong>: a gated
+  switch that closes a loop of unequal capacitors still stores the jump as a
+  row (C1 = 1 µF at 10 V, C2 = 3 µF at 2 V: row 1 reads i(S) = −5.79e6 A),
+  and so does a diode turn-on that falls within about 1e-14 s of any gate edge
+  in the circuit. The charge and energy are in <code>res.reinit_records</code>; skip that
+  row when you read a peak. A diode turning on by itself onto a capacitor no
+  longer does this.
+  <!-- src: docs/known-limitations.md "On `trbdf2`, an ideal diode switched by a gate onto unequal capacitors" --></p>
+</li>
+<li>
+<p><strong>Fixed engine, the right limit next to a node set fed only by inductors</strong>:
+  that row can be off by up to min(ε/τ, 1e-6·G_max/G) of the row (τ the time
+  constant through the member's series resistance) when the circuit has a much
+  larger conductance or current somewhere else: the check that decides whether
+  to refine the row looks at the whole circuit. By arithmetic, not a run: about
+  3e-5 of the row through 10 Ω next to a 10 mΩ ESR on a 400 V bus. On the
+  circuits measured it is below the step's own error.
+  <!-- src: docs/known-limitations.md "The fixed engine takes an event closer than ..." (batch 100 paragraph) --></p>
+</li>
+<li>
+<p><strong>Exact engine, a diode that carries only leakage next to another diode's
+  turn-on</strong>: on a three-phase bridge the engine turns D6 off at D2's turn-on
+  (5.0000003 ms), 1.35 µs before its own turn-off (5.0013509 ms), with every
+  mode selection. D6 carries leakage-level current there.
+  <!-- src: python/tests/test_exact_settle_decisions.py, strict expected failure "release finding F5 (c)" --></p>
+</li>
+<li>
+<p><strong>Exact engine, a very fast parasitic mode in a run with no gate edge</strong>:
+  whether it is resolved or projected away at the start depends on the run's
+  length (a 0.1 ns RC is projected in a 1 ms run and resolved in a 10 µs one).
+  A projection is recorded in <code>res.reinit_records</code> (<code>start_projection</code>).
+  <!-- src: python/tests/test_release_findings_f3.py, strict expected failure "open (group F, item 6)" --></p>
+</li>
+<li>
+<p><strong>External devices under the restart rule</strong>: an external Lauritzen diode and
+  the built-in one differ by 8.9e-9 of scale from the first step (1.5e-11
+  without the rule): the consistent start is solved once for a stateful kind
+  and once for an internal unknown.
+  <!-- src: python/tests/test_external_device.py, strict expected failures "release finding F-Y-8" --></p>
+</li>
+<li>
+<p><strong>A controller written in Python that feeds the circuit through <code>b_extra_fn</code></strong>
+  (<code>step_observer</code> computes an output each step, <code>b_extra_fn</code> applies it): the
+  engine reads <code>b_extra_fn</code> as a function of time. A plain fixed step applies
+  the mean of the last two outputs; the three restart steps after any
+  discontinuity in the circuit read the new output for the whole step, a
+  half-step shift for three steps. Most loops do not notice: of the 13
+  example scripts built this way, the 7 others the examples guard pins keep
+  their claims, <code>run_im_direct_online_start.py</code> prints the same digits,
+  <code>run_bldc_6step.py</code> moves by 0.06 % in mean speed and <code>run_pmsm_foc.py</code> in
+  its last printed digit; <code>run_mmc_cascaded_pi.py</code> and
+  <code>run_mmc_three_phase_dc_ac.py</code> were not compared. A sliding-mode observer
+  does notice: <code>run_pmsm_foc_sensorless_smo.py</code> reads a speed-estimate spike of 1.12 %
+  of ω after each load step against 0.32 %, and passes
+  <code>discontinuity_restart=False</code> for that reason. Declaring a jump at every step
+  (<code>b_extra_next_jump</code>) is not a cure (1.20 %, spread over the run).
+  <!-- src: python/tests/test_b_extra_and_branch_index_contract.py, strict expected failure "open (3.0.1)"; examples/scripts/run_pmsm_foc_sensorless_smo.py comment; measured 2026-12-05 on 3.0.0, the plant sub-stepped 4x and 16x gives 0.323 % under both default sets --></p>
+</li>
+<li>
+<p><strong><code>trbdf2</code> at <code>rtol</code> 1e-7 or tighter, a saturable inductor forced into series
+  with a linear one by a switch</strong>: on some round-off draws the run refuses
+  with <code>NewtonRoundoffBudgetExceeded</code> (2, 9, 23 and 17 of 200 draws at 1e-7,
+  1e-8, 1e-9 and 1e-10 with the parameters moved by 1e-12; none at 1e-6 or
+  the default, none on <code>esdirk43</code>). The same script can therefore run on one
+  platform and refuse on another: this release's CI refused at 1e-9 on
+  Windows only. Not new (the tree of 2026-12-01 gives the same rates); a run
+  that completes is right (within 4.61e-4 A of the exact 0.908907 A).
+  <!-- src: python/tests/test_release_findings_fs5.py::test_saturable_cut_set_opened_by_a_switch, non-strict expected failures; p3-simulation/.scratch/ex/fix/cutset_fuzz.py, cutset_fuzz2.py, measured 2026-12-05; CI run 47507947603 --></p>
+</li>
+<li>
+<p><strong>Variable step (<code>trbdf2</code>) without <code>dt</code>, a forward converter with coupled
+  windings driven by an opaque <code>switch_fn</code></strong>: the run holds the rectifier diode
+  in the wrong state and says so in a <code>RuntimeWarning</code> (1677 samples); V_o
+  reads 8.49 V at <code>rtol</code> 1e-5 against 4.477 V. Unchanged from 2.x. With the
+  example's <code>dt</code> passed the same engine reads 4.47693 V, the exact engine's
+  value.
+  <!-- src: measured 2026-12-05 on 3.0.0 and on a build with the 2.x defaults (fc3748bc): projects/converters/forward, simulate_forward with engine='trbdf2' --></p>
+</li>
+<li>
+<p><strong>Integrals you take yourself over stored samples</strong>: with the event split a
+  diode can turn on inside a step, and <code>res.times</code> keeps the step ends only. A
+  plain <code>np.trapezoid(res.i("D1"), res.times)</code> then misses part of the first
+  step of each conduction interval: on a 325 V / 50 Hz bridge with a 1 mΩ
+  source the charge reads +0.61 % at dt = 1 µs and −0.055 % at dt = 0.1 µs
+  (2.x closed to 1e-11 there, with the peak current 25 % low).
+  <code>device_loss_summary</code> is exact (3e-11); <code>pulsim.with_event_limits(res)</code>
+  reads 3.3e-4 and 8e-7. Pass the result instead of arrays:
+  <code>pulsim.time_average(res, "i(D1)")</code> / <code>pulsim.time_rms(res, ...)</code> (= <code>res.avg</code> /
+  <code>res.rms</code>) integrate each step as the engine took it (−6.5e-10 at 1 µs), and
+  <code>pulsim.steady_state_stats(res, name, ...)</code> reads its mean / RMS the same way.
+  <!-- src: measured 2026-12-03 on this branch, the circuit of test_bridge_with_floating_dc_side_resolves_through_ground -->
+</p>
+</li>
+</ul>
+<h2 id="cost">Cost<a class="headerlink" href="#cost" title="Permanent link">&para;</a></h2>
+<p>The new defaults cost more. Instructions around <code>simulate()</code>, min over 3
+calls per process, medians over 9 interleaved rounds, LTO packages. "Before" is
+the same code with the 2.x defaults; the release set is the rehearsed set
+minus <code>mode_selection='auto'</code> and minus the branch form, which stay opt-in.
+The four <code>pwl</code> / <code>trbdf2</code> rows were measured on 2026-12-05, the three
+exact-engine rows on 2026-12-01 (sources below the table).</p>
+<table>
+<thead>
+<tr>
+<th>Case</th>
+<th>Engine</th>
+<th>Before</th>
+<th>Change</th>
+<th>Steps</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>buck_pwl</code></td>
+<td><code>pwl</code>, per step</td>
+<td>3040 instructions</td>
+<td><strong>+38.4 %</strong></td>
+<td>20000 (unchanged)</td>
+</tr>
+<tr>
+<td><code>vsi_pwl</code></td>
+<td><code>pwl</code>, per step</td>
+<td>4622 instructions</td>
+<td><strong>+24.3 %</strong></td>
+<td>100000 (unchanged)</td>
+</tr>
+<tr>
+<td><code>buck_trbdf2</code></td>
+<td><code>trbdf2</code>, per step</td>
+<td>11468 instructions</td>
+<td>+0.4 %</td>
+<td>3291 (unchanged)</td>
+</tr>
+<tr>
+<td><code>bridge_trbdf2</code></td>
+<td><code>trbdf2</code>, per step</td>
+<td>13136 instructions</td>
+<td>+0.5 %</td>
+<td>1203 (unchanged)</td>
+</tr>
+<tr>
+<td><code>buck_ccm</code></td>
+<td>exact, per run</td>
+<td>14.8 M</td>
+<td><strong>+496 %</strong></td>
+<td>410 (rows 411 → 3558)</td>
+</tr>
+<tr>
+<td><code>bridge3</code></td>
+<td>exact, per run</td>
+<td>2209 M</td>
+<td><strong>−37 %</strong></td>
+<td>40009 (rows 40010 → 3669)</td>
+</tr>
+<tr>
+<td><code>active_clamp_forward</code></td>
+<td>exact, per run</td>
+<td>384 M</td>
+<td><strong>+1311 %</strong></td>
+<td>1950 (rows 1951 → 63340)</td>
+</tr>
+</tbody>
+</table>
+<!-- src: the exact-engine rows: RELEASE_COST_SPLIT_2026-12-01.md "Exact engine" output-rule row (rows), "Plain-language summary" (changes); RELEASE_MAP_4_2026-12-01.md section 4 (exact 2.x values). The four pwl / trbdf2 rows: the paragraph below -->
+
+<p>The four <code>pwl</code> / <code>trbdf2</code> rows: the integration head (fc3748bc, its own
+defaults, the 2.x ones) against this release branch (0d3bbcb6), LTO packages
+of both, 9 interleaved rounds, a byte copy of the base as control (within
++0.08 %): <code>buck_pwl</code> +38.35 %, <code>vsi_pwl</code> +24.32 %, <code>buck_trbdf2</code> +0.37 %,
+<code>bridge_trbdf2</code> +0.51 %. The rows of 2026-12-03 (+38.0 %, +23.7 %, +0.41 %,
++0.53 % on older bases) agree to within 0.6 points.</p>
+<!-- src: p3-simulation/.scratch/m858/cost9/cost9_raw.txt (table rows "T"), med.py (2026-12-05) -->
+
+<p>Two accuracy repairs of <code>trbdf2</code> are on in every run (not options): the
+diode right limit is the state at the event instant, and the probe-sized
+trapezoidal rows keep node KCL. They are in both columns above. Against the
+code before them (bd8f121c with its 2.x defaults), the release branch costs
++4.0 % per step on <code>buck_trbdf2</code>, +1.8 % on <code>bridge_trbdf2</code> and +9.3 % on the
+three-phase inverter (<code>vsi_trbdf2</code>), the worst case; with the 2.x defaults
+the same code reads +3.6 %, +1.2 % and +9.2 % (this span also holds the
+other merges up to fc3748bc). Of 344 <code>trbdf2</code> golden and reference cells
+(three mode settings), 123 change: 76 only in the stored right limits, 46 in
+the trajectory, 1 only in a counter.</p>
+<!-- src: p3-simulation/.scratch/m858/cost9/cost9r_raw.txt (rows "R"; bd8f121c built with the 8754372b compile fix); cell counts: CHANGELOG [3.0.0] "engine='trbdf2''s diode right limit is the state at the event instant ..." -->
+
+<p>The fixed engine's right limit next to a node set that only inductors feed
+(part of the restart rule) was made cheaper before the release. With the
+release options set explicitly on the integration packages, its whole line
+(6c97ca01 → fc3748bc, which also holds the <code>trbdf2</code> ideal-diode-onto-capacitor
+change and its mode-selection scale) costs +0.25 % per step on <code>buck_pwl</code>, +0.42 % on
+<code>vsi_pwl</code>, and with the restart rule alone +0.09 % on the half-bridge
+transformer and +0.16 % on the forward converter.</p>
+<!-- src: p3-simulation/.scratch/m858/cost9/cost9_raw.txt (rows "H", REL=1 in instr_rel.py: discontinuity_restart, enable_substep_state_correction, device_path='interface', control_tick='state'; hbt / fwd: the rule only) -->
+
+<p>A level-1 MOSFET or IGBT whose gate is driven by a ramped pulse source costs
+much more than the table says. Inside each gate ramp the restart rule cuts
+every piece into <code>2^max_dt_halvings</code> sub-steps (64 at the default 6), because
+the gate itself creates the fast mode there and no probe can read its rate
+(documented in <code>docs/known-limitations.md</code>, counted in
+<code>counters["restart_gate_ramp_caps"]</code> and <code>["restart_substeps"]</code>).
+<code>examples/scripts/run_boost_realistic_igbt.py</code> (2 µs ramps, 20 kHz, 200 000
+steps) takes 79 990 such pieces, 5.04 million sub-steps, and runs in 44 s
+instead of 0.2 s for the simulation alone (the whole script 45 s instead of
+3.5 s, peak memory 907 MB instead of 179 MB). That is what buys its number:
+V_out 19.7511 V, the value <code>trbdf2</code> at <code>rtol</code> 1e-7 and the 2.x defaults at
+dt/16 give (19.751 V), against 19.618 V with the rule off. With
+<code>max_dt_halvings=3</code> the same run takes 0.5 s and reads 19.672 V (the ramps are
+not sub-stepped below 6). A circuit with another Newton law is not
+sub-stepped this way: the same boost with a saturable inductor takes 0.5 s and
+reads 19.675 V against 19.750 V (<code>trbdf2</code>; 19.616 V with the rule off).</p>
+<!-- src: measured 2026-12-05 on 3.0.0 (macOS): boost_realistic_igbt.yaml and boost_saturable_inductor.yaml through simulate() under both default sets, counters read from the result -->
+
+<p>In plain terms: a fixed-step run takes about 1.25 to 1.4 times the
+instructions it took; a variable-step run about the same as on this code with
+the old defaults, and up to about 9 % more than before the two <code>trbdf2</code>
+repairs; an exact-engine run anywhere from about a third less to about 14
+times the instructions, following the number of rows the output rule stores.
+<code>output_rtol=0</code> gives back the exact engine's 2.x rows and cost.</p>
+<h3 id="cost-by-option">Cost by option<a class="headerlink" href="#cost-by-option" title="Permanent link">&para;</a></h3>
+<p>Each default alone on top of the 2.x defaults (per step on <code>pwl</code> and
+<code>trbdf2</code>, per run on the exact engine). Within ±1 % is the measurement
+floor. This table is the 2026-12-01 measurement, on an earlier base than the
+totals above: its columns add up to that day's totals (+36.6 % and +22.8 %)
+within the floor, not to today's. The options that stay opt-in are costed in
+<a href="#available-as-an-option-not-a-default">Available as an option</a>.</p>
+<!-- src: RELEASE_COST_SPLIT_2026-12-01.md tables "Fixed engine", "trbdf2", "Exact engine" -->
+
+<table>
+<thead>
+<tr>
+<th>Case</th>
+<th>restart rule</th>
+<th>restart rule + split</th>
+<th><code>device_path='interface'</code></th>
+<th><code>control_tick='state'</code></th>
+<th><code>undriven='refuse'</code></th>
+<th>uniform rules</th>
+<th>output rule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>buck_pwl</code></td>
+<td>+27.4 %</td>
+<td>+36.9 %</td>
+<td>−0.8 %</td>
+<td>+0.1 %</td>
+<td>+0.1 %</td>
+<td>−0.2 %</td>
+<td>n/a</td>
+</tr>
+<tr>
+<td><code>vsi_pwl</code></td>
+<td>+9.3 %</td>
+<td>+23.2 %</td>
+<td>−0.6 %</td>
+<td>−0.1 %</td>
+<td>−0.2 %</td>
+<td>−0.1 %</td>
+<td>n/a</td>
+</tr>
+<tr>
+<td><code>buck_trbdf2</code></td>
+<td>n/a</td>
+<td>n/a</td>
+<td>within ±0.4 %</td>
+<td>within ±0.4 %</td>
+<td>n/a (2.x refuses too)</td>
+<td>within ±0.4 %</td>
+<td>n/a</td>
+</tr>
+<tr>
+<td><code>bridge_trbdf2</code></td>
+<td>n/a</td>
+<td>n/a</td>
+<td>within ±0.4 %</td>
+<td>within ±0.4 %</td>
+<td>n/a (2.x refuses too)</td>
+<td>within ±0.4 %</td>
+<td>n/a</td>
+</tr>
+<tr>
+<td><code>buck_ccm</code> (exact)</td>
+<td>n/a</td>
+<td>n/a</td>
+<td>n/a (refused on exact)</td>
+<td>within ±0.3 %</td>
+<td>within ±0.3 %</td>
+<td>within ±0.3 %</td>
+<td>+496 %</td>
+</tr>
+<tr>
+<td><code>bridge3</code> (exact)</td>
+<td>n/a</td>
+<td>n/a</td>
+<td>n/a (refused on exact)</td>
+<td>within ±0.3 %</td>
+<td>within ±0.3 %</td>
+<td>within ±0.3 %</td>
+<td>−37 %</td>
+</tr>
+<tr>
+<td><code>active_clamp_forward</code> (exact)</td>
+<td>n/a</td>
+<td>n/a</td>
+<td>n/a (refused on exact)</td>
+<td>within ±0.3 %</td>
+<td>within ±0.3 %</td>
+<td>within ±0.3 %</td>
+<td>+1311 %</td>
+</tr>
+</tbody>
+</table>
+<p>What they buy: the restart rule and the split carry the fixed engine's
+accuracy (<code>buck_pwl</code> v(out) max error 2.4e-2 → 3.1e-6 V; <code>vsi_pwl</code> i(La)
+1.5e-2 → 1.3e-8 A; the rule alone fixes buck, the split fixes vsi). The
+output rule turns switched nodes drawn wrong by up to their full swing (24 V
+on <code>buck_ccm</code> v(sw), 122 V on <code>active_clamp_forward</code>) into plots within 1e-5
+of range. The other four change no measured number.</p>
+<p>On diode bridges the settle (the default mode selection) with the conductance
+form costs a few more event factorisations than the rehearsed set with
+<code>mode_selection='auto'</code> and the branch form: the single-phase bridge 6 event
+builds / 291 cache hits / 172 refactorisations (2026-12-05) instead of
+3 / 283 / 160 (2026-12-02), the three-phase rectifier 13 event builds instead
+of 12. The single-phase bridge's counters are decided at round-off: over 13
+parameter changes of 1e-12 relative they read 5 to 7 builds, 291 to 300 hits
+and 171 to 177 refactorisations, their sum 469, 474 or 479, the same span
+before and after the kept split piece became the backward-Euler solve (40
+changes on 3.0.0: hits from 290, the same three sums). The counter gate
+bounds that sum at 479. The
+three-phase rectifier's 96 counted commutations equal the exact engine's event count on the same run (2.x
+counted 54, missing most commutations of three diodes).</p>
+<!-- src: benchmarks/manifests/perf_counters.yaml diode_bridge_rectifier / three_phase_diode_rectifier pwl notes (2026-12-02); 6 / 291 / 172: benchmarks/tools/counters.py count("diode_bridge_rectifier", "pwl") on 0d3bbcb6 (2026-12-05); the 13-draw span: p3-stepper/.scratch/kp/cfuzz.py on the fc3748bc and 62718032 packages with the rule and split explicit (2026-12-05) -->
+<!-- src: RELEASE_COST_SPLIT_2026-12-01.md "Fixed engine" table last column, "What the output rule buys" -->
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../troubleshooting/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Troubleshooting">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Troubleshooting
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../migration-3.0/" class="md-footer__link md-footer__link--next" aria-label="Next: Migration Guide (2.x → 3.0)">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Migration Guide (2.x → 3.0)
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+</div>
+      
+        <div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/lgili/Pulsim" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.7.2 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2024 Fonticons, Inc.--><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8M97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    <script id="__config" type="application/json">{"base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.expand", "navigation.top", "navigation.footer", "navigation.instant", "navigation.tracking", "content.action.edit", "content.action.view", "content.code.copy", "content.code.annotate", "toc.follow"], "search": "../assets/javascripts/workers/search.f8cc74c7.min.js", "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.60a45f97.min.js"></script>
+      
+        <script src="../assets/js/katex.js"></script>
+      
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+      
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+      
+    
+  </body>
+</html>
