@@ -12,17 +12,19 @@ the flux-conserving current after the cut.
 - **THEN** no draw raises `NewtonRoundoffBudgetExceeded`, and the current at 200.1 µs is within
   1e-3 A of 0.908907 A on every draw
 
-### Requirement: Fixed-Engine Hysteretic Full Bridge Is Insensitive To Round-Off
+### Requirement: Fixed-Engine Hysteretic Full Bridge Is Insensitive To Round-Off Or Documented
 The fixed engine SHALL give, with the release defaults, on the hysteretic-primary full bridge of
 `test_newton_stall_and_mask_chatter.py`, a last sample whose spread across round-off
-draws is below the run's own discretisation error.
+draws is below the run's own discretisation error; or, when the owner accepts the measured
+spread as a property of that circuit, `docs/known-limitations.md` SHALL state the spread with
+its table of draws.
 
 #### Scenario: Spread across draws at 2 ns
 - **GIVEN** the hysteretic-primary full bridge at `dt` = 2 ns, 24 draws with `V_BUS`, `A_CORE`
   and `L_GAP` moved by 1e-12 relative
 - **WHEN** each draw runs with the release defaults
 - **THEN** the peak-to-peak spread of the last sample is smaller than its difference to the same
-  circuit at `dt` = 1 ns
+  circuit at `dt` = 1 ns, or the known-limitations row states the measured spread
 
 ### Requirement: Per-Step External Inputs Keep Their Timing Inside Restart Steps
 Under the restart rule, a `b_extra_fn` whose value a `step_observer` changes once per step SHALL
@@ -41,25 +43,35 @@ value the cap gives.
 
 #### Scenario: The realistic IGBT boost
 - **WHEN** `examples/scripts/run_boost_realistic_igbt.py` runs with the 3.0 defaults
-- **THEN** V_out is within 0.02 V of 19.751 V and `counters['restart_substeps']` is at most a
-  tenth of 5.04 million
+- **THEN** V_out is within 0.02 V of 19.751 V and `counters['restart_substeps']` is at most
+  504 000 (a tenth of the 5.04 million of 3.0.0)
 
 ### Requirement: trbdf2 Without dt Keeps A Coupled-Winding Rectifier Diode In Its Commutation State
 `engine='trbdf2'` without `dt` SHALL keep each diode of a forward converter with coupled windings
 and an opaque `switch_fn` in the state its commutation rule gives, so that the output agrees with
-the exact engine.
+the same engine run with the example's `dt` at the same `rtol`.
 
 #### Scenario: Forward converter without dt
 - **WHEN** the converter of `projects/converters/forward` runs on `trbdf2` without `dt` at `rtol`
-  1e-3, 1e-5 and 1e-7
-- **THEN** V_o is within 1e-3 relative of 4.47693 V and no held-diode `RuntimeWarning` is emitted
+  1e-5 and 1e-7
+- **THEN** no held-diode `RuntimeWarning` is emitted, and V_o is within 1e-3 relative of the same
+  engine's run with the example's `dt` at that `rtol` (4.47693 V at 3.0.0, the exact engine's
+  value)
+
+#### Scenario: Forward converter without dt at a loose tolerance
+- **WHEN** the same converter runs on `trbdf2` without `dt` at `rtol` 1e-3
+- **THEN** no held-diode `RuntimeWarning` is emitted, and V_o is within the bound measured for
+  the run with `dt` at that `rtol`, stated in the test with its source
 
 ### Requirement: Floating Subnet Common Mode Stays Bounded After Instantaneous Current Cuts
-The stored common-mode voltage of a floating subnet SHALL stay, after an ideal switch cuts an
-inductor current in an instant, within the bound its tie and the circuit's sources give; the run
-SHALL NOT report a voltage the circuit cannot reach.
+The stored common-mode voltage of a floating subnet SHALL, after an ideal switch cuts an
+inductor current in an instant, stay within a bound derived for the circuit from its tie and sources and
+written in the test with its derivation, and the run SHALL NOT report a voltage beyond it; or,
+when the owner decides the value is the documented value of a cut's row, `docs/known-limitations.md`
+SHALL state the value and its cause and the tutorial SHALL say what the warning means.
 
 #### Scenario: Unclamped flyback of tutorial 03
 - **WHEN** the k = 0.95 flyback of `docs/tutorials/03-flyback-isolated.md` runs as printed
-- **THEN** node `sec_gnd` stays within that bound, no voltage-sanity warning names it, and the
-  differential output stays 10.4116 V within 1e-4 relative
+- **THEN** node `sec_gnd` stays within the derived bound and no voltage-sanity warning names it,
+  or the documentation states the value; in both cases the differential output stays 10.4116 V
+  within 1e-4 relative

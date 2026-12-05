@@ -1,8 +1,8 @@
 ## ADDED Requirements
 
 ### Requirement: Shooting Closure On trbdf2 Is Not Decided By Round-Off
-The shooting of `periodic_steady_state(engine='trbdf2')` SHALL reach its default closure, through
-`run_harmonic_balance(engine='trbdf2')` and the deprecated `pulsim.periodic` shim too, on a
+The shooting of `periodic_steady_state(engine='trbdf2')` SHALL reach its default closure, through the
+deprecated `run_harmonic_balance(engine='trbdf2')` and `run_periodic_shooting` too, on a
 circuit whose period map has jumps at located events, or SHALL report the closure it reached;
 it SHALL NOT refuse with "stopped decreasing" on some round-off draws of a circuit and not on others. The
 cure SHALL sit in the shared shooting loop, so that every caller gets it.

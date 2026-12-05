@@ -5,6 +5,7 @@ Sources: `docs/known-limitations.md`, `docs/release-3.0-notes.md` "Known limitat
 "Round-off draw": the circuit's parameters moved by about 1e-12 relative, the population
 graded, never one run. Every fix follows `/Users/lgili/pulsim_wt/AGENT_RULES.md` (cross-platform
 bounds, moved numbers listed with their oracle, CHANGELOG, `docs/known-limitations.md`).
+A number that only the state log holds is re-measured before any work is planned on it.
 
 ## 1. Shooting on `trbdf2` refuses at its default closure on some round-off draws
 - Symptom: `periodic_steady_state(engine='trbdf2')` at the default closure (`rtol` 1e-9) raises
@@ -17,7 +18,8 @@ bounds, moved numbers listed with their oracle, CHANGELOG, `docs/known-limitatio
 - Today: 3.0.0 only retries inside `pulsim.design` (`python/pulsim/design.py`, the pss route:
   tenfold looser, at most twice, `counters['pss_rtol']`; 0 of 1200 draws fail).
   `periodic_steady_state()` called directly, `run_harmonic_balance` (`python/pulsim/harmonic.py`)
-  and the deprecated `python/pulsim/periodic.py` shim still refuse. Documented:
+  and `run_periodic_shooting` (`python/pulsim/periodic.py`) still refuse; the last two are
+  deprecated entry points that delegate to `periodic_steady_state`. Documented:
   `docs/known-limitations.md` (the `periodic_steady_state(engine='trbdf2')` row), CHANGELOG
   [3.0.0] "Fixed: the design evaluator's `pss` route on `trbdf2` failed or not by round-off";
   test `python/tests/test_design_kpi_accuracy.py` (the evaluator retry).
@@ -25,15 +27,17 @@ bounds, moved numbers listed with their oracle, CHANGELOG, `docs/known-limitatio
   `python/pulsim/_transient_shooting.py` / `periodic_steady_state.py`, not one caller), and how
   the reached closure is reported to a direct caller
 - [ ] 1.2 Cure, then remove the evaluator-only retry in `design.py` if the shared cure covers it
-- [ ] 1.3 The design evaluator's `counters['pss_period_runs']` and `counters['simulations']`
-  count the period runs of the refused attempts too (today `design.py` notes "shortcut: the
-  refused attempts' period runs are not counted")
+- [ ] 1.3 Only if the evaluator still retries after 1.2: its `counters['pss_period_runs']`,
+  `counters['simulations']` and `counters['engine_steps']` count the period runs and engine
+  steps of the refused attempts too (today `design.py` notes "shortcut: the refused attempts'
+  period runs are not counted", and `engine_steps` is added after the retry loop the same way).
+  If 1.2 removes the retry, this task is closed with that note
 - [ ] 1.4 Done when: on the DCM buck above, 200 draws at each engine `rtol` from 1e-5 to 1e-10,
-  `periodic_steady_state(engine='trbdf2')`, `run_harmonic_balance(engine='trbdf2')` and the
-  `periodic.py` shim with default closure raise no "stopped decreasing" refusal, and a draw that
-  closed at 1e-9 before keeps its orbit within the closure; the evaluator's period-run count
-  equals the number of period runs the engine performed (test with a forced refusal); the
-  known-limitations row is removed or narrowed to what still holds
+  `periodic_steady_state(engine='trbdf2')`, `run_harmonic_balance(engine='trbdf2')` and
+  `run_periodic_shooting` with default closure raise no "stopped decreasing" refusal, and a draw
+  that closed at 1e-9 before keeps its orbit within the closure; if the evaluator still retries,
+  its counters equal the period runs and engine steps the engine performed (test with a forced
+  refusal); the known-limitations row is removed or narrowed to what still holds
 
 ## 2. `trbdf2` at `rtol` <= 1e-7: a saturable inductor forced into series with a linear one
 - Symptom: a switch forces L1 (atan saturation law) into series with linear L2 at 200 µs; on
@@ -60,13 +64,15 @@ bounds, moved numbers listed with their oracle, CHANGELOG, `docs/known-limitatio
   `A_CORE`, `L_GAP` moved by 1e-12; the floating-subnet tie walk is reached on 11 / 24 draws at
   20 ns and 15 / 24 at 10 ns). Pinned: non-strict expected failure on the 10 ns cell of
   `python/tests/test_newton_stall_and_mask_chatter.py::test_a_hysteretic_primary_runs_with_the_floating_subnet_tied`
-  (and the non-strict `test_a_newton_device_survives_a_stiffer_step` cells at 2 / 5 ns).
+  (and the non-strict `test_a_newton_device_survives_a_stiffer_step` cells: saturable 2 ns,
+  hysteretic 5 and 2 ns).
 - Symptom (b): under the release defaults, 0 aborts and 0 ties in 24 draws, but the last sample
   moves by 1.6 % peak to peak across the draws at `dt` = 2 ns (state log, 2026-12-05 09:58; not
   in the repository). The brief that opened this change also names 0.8 % with the saturable
   core: that number was not found in the tree or the state log and is re-measured in 3.1.
   `test_a_newton_device_survives_2ns_on_the_release_defaults` bounds only one draw (2 % against
-  the 50 ns run).
+  the 50 ns run). Whether (b) is a defect or a property of this circuit (a hysteretic core with
+  a floating secondary) is not known: 3.1 decides.
 - [ ] 3.1 Diagnosis first (cause unknown): measure the spread of the last sample over 24 draws at
   2 / 5 / 10 ns, on the hysteretic and the saturable primary, under the release defaults; locate
   the first step where two draws differ beyond 1e-9 relative and what decided there (event
@@ -75,9 +81,10 @@ bounds, moved numbers listed with their oracle, CHANGELOG, `docs/known-limitatio
 - [ ] 3.2 For (a): decide with the owner whether a 2.x-option-set abort is fixed or accepted (the
   2.x set is reachable for one release only, see `remove-2x-legacy-paths`)
 - [ ] 3.3 Done when: (b) the last-sample spread over 24 draws at 2 ns is below the run's own
-  discretisation error (its difference to the 1 ns run), with the table in the test's docstring;
-  (a) the 10 ns cell passes on 24 of 24 draws, or the owner's acceptance is recorded in
-  `docs/known-limitations.md` and the mark's reason
+  discretisation error (its difference to the 1 ns run), with the table in the test's docstring,
+  or the owner accepts the measured spread and the acceptance is a `docs/known-limitations.md`
+  row with the table; (a) the 10 ns cell passes on 24 of 24 draws, or the owner's acceptance is
+  recorded in `docs/known-limitations.md` and the mark's reason
 
 ## 4. A per-step `b_extra_fn` read half a step early inside the restart steps
 - Symptom: a `b_extra_fn` whose value a `step_observer` changes every step is applied as the mean
@@ -99,57 +106,71 @@ bounds, moved numbers listed with their oracle, CHANGELOG, `docs/known-limitatio
 
 ## 5. Gate-ramp sub-stepping cost
 - Symptom: with level-1 MOSFET / IGBT gates driven by a ramped pulse, the restart rule cuts each
-  piece inside a ramp into `2^max_dt_halvings` sub-steps (64 at the default 6), because the gate
-  creates the fast mode and no probe reads its rate.
-  `examples/scripts/run_boost_realistic_igbt.py` (2 µs ramps, 20 kHz, 200 000 steps): 79 990 such
-  pieces, 5.04 million sub-steps, 44 s instead of 0.2 s for the simulation (the script 45 s
-  instead of 3.5 s, peak memory 907 MB instead of 179 MB), for V_out 19.7511 V (the `trbdf2`
-  `rtol` 1e-7 value and the 2.x defaults at dt/16: 19.751 V; 19.618 V with the rule off).
-  `max_dt_halvings=3`: 0.5 s and 19.672 V.
+  piece inside a ramp into `2^max_dt_halvings` sub-steps (64 at the default 6); the release
+  notes give the reason as "the gate itself creates the fast mode there and no probe can read
+  its rate". `examples/scripts/run_boost_realistic_igbt.py` (2 µs ramps, 20 kHz, 200 000 steps):
+  79 990 such pieces, 5.04 million sub-steps, 44 s instead of 0.2 s for the simulation (the
+  script 45 s instead of 3.5 s, peak memory 907 MB instead of 179 MB), for V_out 19.7511 V (the
+  `trbdf2` `rtol` 1e-7 value and the 2.x defaults at dt/16: 19.751 V; 19.618 V with the rule
+  off). `max_dt_halvings=3`: 0.5 s and 19.672 V.
 - Today: `docs/release-3.0-notes.md` "Cost" (the gate-ramp paragraph), `docs/known-limitations.md`
   (the gate-ramp bullet), counters `restart_gate_ramp_caps` / `restart_substeps`; claim row in
   `python/tests/test_examples_claims.py` (`near(19.75, 0.1)`).
 - [ ] 5.1 Diagnosis first: per ramp piece, the sub-step count actually needed for the piece's
   error (refine one piece at 8 / 16 / 32 / 64 / 128 sub-steps against a 1024 sub-step run).
   Stop rule: 20 pieces of the IGBT boost and 20 of a MOSFET gate-ramp circuit; then decide
-- [ ] 5.2 Done when: `run_boost_realistic_igbt.py` reads V_out within 0.02 V of 19.751 V with
-  `restart_substeps` at most a tenth of 5.04 million, measured by instruction counts per the
-  cost gate (proposed target, the owner may set another); the release notes' paragraph and the
-  known-limitations bullet are updated with the new numbers
+- [ ] 5.2 Done when: `run_boost_realistic_igbt.py` reads V_out within 0.02 V of 19.751 V and
+  `counters['restart_substeps']` is at most 504 000 (a tenth of 5.04 million; proposed target,
+  the owner may set another); the cost change is measured in instructions per step under the
+  cost gate of `AGENT_RULES.md`; the release notes' paragraph and the known-limitations bullet
+  are updated with the new numbers
 
 ## 6. `trbdf2` without `dt`: a forward converter's rectifier diode held in the wrong state
 - Symptom: `projects/converters/forward` (`forward_pulsim_validation.py`, `simulate_forward`)
-  on `engine='trbdf2'` without `dt`, coupled windings, an opaque `switch_fn` at 100 kHz: the run
-  holds `D_rec` in a state its commutation rule forbids and warns (`RuntimeWarning`, 1677
-  samples, by up to 5.7e7 V); V_o reads 7.47 / 8.49 / 11.06 V at `rtol` 1e-3 / 1e-5 / 1e-7
-  against 4.477 V. Unchanged from 2.x (the same on a build with the 2.x defaults). With the
-  example's `dt` passed the same engine reads 4.47693 V, the exact engine's value.
+  on `engine='trbdf2'` without `dt`, coupled windings, an opaque `switch_fn` at 100 kHz: V_o
+  reads 7.47 / 8.49 / 11.06 V at `rtol` 1e-3 / 1e-5 / 1e-7 against 4.477 V (state log
+  2026-12-05 08:10, whose first reading recorded no warning). Re-checked at `rtol` 1e-5 only
+  (state log 08:15, release notes): 8.49 V, a `RuntimeWarning` that the run holds `D_rec` in a
+  state its commutation rule forbids (1677 samples, by up to 5.7e7 V), and the same 8.49 V on a
+  build with the 2.x defaults. With the example's `dt` passed the same engine reads 4.47693 V,
+  the exact engine's value. The warning and "unchanged from 2.x" are not measured at 1e-3 and
+  1e-7.
 - Today: `docs/release-3.0-notes.md` limitation bullet; no test pins it.
-- [ ] 6.1 Pin it first: a strict expected failure on the forward converter (trbdf2, no `dt`,
-  `rtol` 1e-5) asserting V_o within 1e-3 relative of the exact engine and no held-diode warning
+- [ ] 6.1 Pin it first: re-measure at `rtol` 1e-3 / 1e-5 / 1e-7, with and without the example's
+  `dt`, and whether the held-diode warning is emitted at each; then a strict expected failure on
+  the forward converter (trbdf2, no `dt`, `rtol` 1e-5) asserting no held-diode warning and V_o
+  within 1e-3 relative of the same engine's run with the example's `dt` at the same `rtol`
 - [ ] 6.2 Diagnosis (cause unknown): find the first step where `D_rec`'s stored state and its
   commutation rule disagree and what the step did there (step size, gate edge seen or stepped
   over, event located or not). Stop rule: that first step explained, or one day of work; then
   record and decide
-- [ ] 6.3 Done when: the pinned test passes at `rtol` 1e-3 / 1e-5 / 1e-7 with no held-diode
-  warning; the limitation bullet is removed
+- [ ] 6.3 Done when: at `rtol` 1e-5 and 1e-7 the pinned test passes (no held-diode warning, V_o
+  within 1e-3 relative of the run with `dt` at the same `rtol`); at `rtol` 1e-3 no held-diode
+  warning and V_o within the bound 6.1 measured for the run with `dt` at that `rtol` (stated in
+  the test with its source); the limitation bullet is removed
 
 ## 7. A floating subnet's common-mode voltage after instantaneous current cuts
-- Symptom: tutorial 03's unclamped flyback (k = 0.95, `docs/tutorials/03-flyback-isolated.md`)
-  prints "node sec_gnd reached 5.413e+12 V" while the differential output is right (10.4116 V,
-  equal to the limit of an explicit clamp: 10.2424 / 10.3709 / 10.4003 / 10.4077 / 10.4103 V at
-  a 100 V ... 10 kV clamp on `trbdf2`). The warning is alarming and the stored common-mode rows
-  of the secondary are garbage.
-- Today: the tutorial says the run prints warnings and the leakage-cut records; the 5.4e12 V
-  figure is in the state log (2026-12-05 10:47), not in the repository; no test pins it.
-- [ ] 7.1 Pin it: a strict expected failure on the tutorial's circuit asserting that `sec_gnd`
-  stays within the circuit's source and clamp range (or within the `R_auto_iso` tie's own
-  bound) and that no voltage-sanity warning names it
+- Symptom: tutorial 03's unclamped flyback (k = 0.95, `docs/tutorials/03-flyback-isolated.md`,
+  24 V input, `dt` = 1e-7) prints a voltage-sanity warning that node `sec_gnd` reached about
+  5.4e12 V (state log 2026-12-05 10:47; not in the repository; the exact figure is
+  re-measured in 7.1), while the differential output is right (10.4116 V, equal to the limit of
+  an explicit clamp: 10.2424 / 10.3709 / 10.4003 / 10.4077 / 10.4103 V at a 100 V ... 10 kV clamp
+  on `trbdf2`, state log 10:47). Whether the stored common-mode value is a defect, or the
+  documented value of a cut's right-limit row (CHANGELOG [3.0.0], F-Z-15: a restart-rule cut's
+  row holds the switch model's i·R_off), is not known: 7.2 decides.
+- Today: the tutorial says the run prints the preflight tie warning and warnings about the
+  leakage current cut; it does not mention the `sec_gnd` figure; no test pins it.
+- [ ] 7.1 Pin it: re-measure the `sec_gnd` value and the warnings of the tutorial's run as printed
 - [ ] 7.2 Diagnosis (cause unknown): which solve writes the common-mode value (the cut's
   right-limit row, the restart stages, the tie), with the tie's conductance and the row's
-  backward error. Stop rule: the writing solve identified on one run; then decide
-- [ ] 7.3 Done when: the pinned test passes, the differential output stays 10.4116 V within 1e-4
-  relative, and the tutorial says nothing about an alarming warning
+  backward error, and what bound on `sec_gnd` the circuit gives (derived, written down). Stop
+  rule: the writing solve identified on one run; then decide with the owner whether it is
+  cured or documented
+- [ ] 7.3 Done when, if cured: a test on the tutorial's circuit asserts `sec_gnd` within the
+  bound 7.2 derived (stated in the test with its derivation), no voltage-sanity warning names
+  `sec_gnd`, and the differential output stays 10.4116 V within 1e-4 relative. If documented
+  instead: a `docs/known-limitations.md` row with the measured value and its cause, and the
+  tutorial says what the warning means
 
 ## 8. The parked `trbdf2` probe-solve pivot work
 - State: branch `fix/trbdf2-probe-solve-pivot-loss` (local and origin, 80284711; two commits,
@@ -168,7 +189,9 @@ bounds, moved numbers listed with their oracle, CHANGELOG, `docs/known-limitatio
   (up to 1.2e-7 A of 24 A on the three-phase VSI golden; `refine_probe_solves` costs +16 to
   +21 %).
 - [ ] 8.1 Re-measure on today's main: the refinement count and its cost on the VSI with and
-  without the branch's pivot rule (the default now refines probe and landing solves)
+  without the branch's pivot rule (by default the post-edge and landing solves are refined; the
+  two stage solves of a probe-sized step are not, `docs/known-limitations.md` "On default
+  options: probe-sized rows on the variable-step engine")
 - [ ] 8.2 Judge the 26 moved cells against the exact engine (closer / farther / equal)
 - [ ] 8.3 Done when: the branch is landed with every moved cell listed with before / after and
   its oracle and the cost gate passed, or it is retired with the measurement recorded here and
@@ -179,8 +202,9 @@ Moved from `update-number-changing-release` R2.5.B and R2.5.F. Checked in `pytho
 47c20ca4: of R2.5.B, F-4-4, F-5-6, F-5-7, F-6-4 and F-6-5 carry no expected-failure mark (F-5-6
 and F-6-2 pass on the exact / `auto` engines); of R2.5.F, F-2-4, F-3-6, F-5-2, F-5-8, F-6-6,
 F-6-7, F-X-1 and F-X-4 carry none. Listed below: every release finding of that change that still
-carries a mark. Done for each: the test passes with its mark removed, or the owner accepts it and
-the acceptance is a `docs/known-limitations.md` row with its numbers (the mark's reason names it).
+carries a mark, and the release-labelled marks found while checking. Done for each: the test
+passes with its mark removed, or the owner accepts it and the acceptance is a
+`docs/known-limitations.md` row with its numbers (the mark's reason names it).
 - [ ] 9.1 F-2-2 (fixed engine): the restart rule's first steps are integrated by a stored-sample
   trapezoid, so a diode's charge closes only to first order in `dt` (snubbed boost at T/400:
   1.26e-3 off, 3.4e-5 at T/40000; was 6e-12). Strict marks in
@@ -201,8 +225,8 @@ the acceptance is a `docs/known-limitations.md` row with its numbers (the mark's
   test in `test_release_findings_f.py` passes. Kept out of the counter freeze by
   `benchmarks/tools/counters.py` `SKIP`; strict mark `test_benchmark_harness.py::test_counter_gate[ladder500_rc]`.
   Done also needs `ladder500_rc` / dsed counted and frozen in `benchmarks/manifests/perf_counters.yaml`
-- [ ] 9.6 F-Y-5 (restart rule, branch-form switches): the charge of a capacitor island over a
-  jump step moves by 1.7205e-17 C of 1.0e-7 C (bound 1e-19 plus the 1e-18 C leak); the
+- [ ] 9.6 F-Y-5 (restart rule, branch-form switches, opt-in): the charge of a capacitor island
+  over a jump step moves by 1.7205e-17 C of 1.0e-7 C (bound 1e-19 plus the 1e-18 C leak); the
   conductance form holds. Strict marks in `test_restart_jump_conservation.py`
 - [ ] 9.7 F-Y-6 (`mode_selection='auto'`, opt-in): the restart's stage 1 after a jump that also
   turns a diode on is refused (`UnsupportedError` at t = 2.002928932e-6 s, "no conduction state
@@ -215,10 +239,26 @@ the acceptance is a `docs/known-limitations.md` row with its numbers (the mark's
   the first step under the restart rule (1.5e-11 without it): the consistent start is solved
   once for a stateful kind and once for an internal unknown. Strict marks in
   `test_external_device.py`
-- [ ] 9.10 F-4-5, restart rule off only (the 2.x opt-out): at `dt` = 1e-7 the C_oss discharge
-  energy is dissipated by the step and booked nowhere (2.92e-5 J against 4.17e-5 J). Strict mark
-  `test_release_findings_de.py::test_coss_turn_on_energy_on_the_fixed_engine`. Accepting it ends
-  with `remove-2x-legacy-paths` only if the rule-off option goes too (it is not on that list)
+- [ ] 9.10 Marks on non-default configurations (the restart rule off, or the split off with the
+  rule on; both reachable by keyword in 3.0). Each is either fixed, or the combination is
+  documented as unsupported for that circuit class in `docs/known-limitations.md` and the
+  mark's reason names the row; the owner decides which, per item, after reading the numbers:
+  F-4-5, restart rule off, at `dt` = 1e-7 the C_oss discharge energy is dissipated by the step
+  and booked nowhere (2.92e-5 J against 4.17e-5 J), strict mark
+  `test_release_findings_de.py::test_coss_turn_on_energy_on_the_fixed_engine`;
+  F-SB-2, restart rule with the split named off, a `switch_fn` edge inside a step goes to the
+  nearer grid point (-0.005 h on `vcswitch_resistor`), strict mark on the `restart-alone` cell
+  of `test_restart_scoreboard_findings.py::test_a_scheduled_switch_edge_is_placed_at_the_edge`
+  (lines 87-99);
+  "release group C2, task 3", split off, a gate jump and a continuous 1 ps gate fall inside a
+  restart step are not recorded (i_L -> +0.478 A, truth 0; 4.97 J of 5 J booked nowhere), two
+  strict marks in `test_release_findings_c2.py` (lines 47-65);
+  restart rule off ("trap 9", not release-labelled): the strict marks of the `pwl` cells of
+  `test_soft_switching_validation.py` (`KNOWN_LOSS` line 248, line 307, `LLC_KNOWN` line 408,
+  `PSFB_KNOWN` line 606) and the `pwl_plain` cells of `test_soft_switching_kpi.py`, and
+  `test_first_step_order.py::test_the_fixed_engine_is_second_order_from_every_start` (line 135).
+  If the rule-off option itself goes in `remove-2x-legacy-paths`, the rule-off items close with
+  it (it is not on that list today)
 - [ ] 9.11 F-R-6 (harness, not the engine): the output-rule referee's memory peak is 200.9 MB
   against 155.5 MB on the integration build for the same 18 windows. Strict mark
   `test_release_findings_f4.py::test_f_r_1_the_referee_keeps_one_window_not_the_chain`
@@ -226,10 +266,24 @@ the acceptance is a `docs/known-limitations.md` row with its numbers (the mark's
   done rule): "release finding F5 (c)" (`test_exact_settle_decisions.py`: the exact engine turns
   D6 off at D2's turn-on, 1.35 µs before its own turn-off); "open (group F, item 6)"
   (`test_release_findings_f3.py`: whether a 0.1 ns parasitic RC is projected or resolved depends
-  on the run length); "RELEASE_OPEN_DEFECTS (a)" (`test_branch_form_switch.py`, non-strict: the
-  conductance and branch forms of one bridge differ by 1.86e-4 V at 23.7 ms); and
-  `test_switch_state_record.py::test_reference_bridge_charge_and_source_kcl[0.0-pwl]`, still
-  strict-marked with the reason F-2-3 although `FINDINGS.md` lists F-2-3 as closed (re-label or fix)
+  on the run length); the bridge whose conductance and branch forms differ by 1.86e-4 V at
+  23.7 ms under the default split, pinned by two non-strict marks in `test_branch_form_switch.py`
+  ("RELEASE_OPEN_DEFECTS (a)", line 318, and `_BRIDGE_SPLIT` on the `bridge` cell of
+  `test_branch_form_reproduces_the_conductance_form`, lines 105-115); and two strict marks whose
+  reason names a finding recorded as closed, each re-labelled or fixed:
+  `test_switch_state_record.py::test_reference_bridge_charge_and_source_kcl[0.0-pwl]` (reason
+  F-2-3; `FINDINGS.md` lists F-2-3 as closed) and the `rl_load-dsed` cell of
+  `test_restart_scoreboard_findings.py::test_a_collapsed_transient_at_a_turn_off_is_recorded`
+  (lines 117-134; exact engine at its default options; reason F-SB-3, while CHANGELOG.md
+  "Exact engine: every event projection is recorded, rule on or off (F-R-3, F-SB-3)" says the
+  projection is now recorded)
+- [ ] 9.13 A default-configuration mark with no finding id: under the event split (on by
+  default with the restart rule) a current that a diode stops (1 A in 1 µH into 100 V + 1 kΩ,
+  stopped at 2.4 ns) books a false 0.605 µJ record; the samples are right. Non-strict mark on
+  the `True` cell of `test_release_findings_a.py::test_a_resistor_decay_a_diode_stops_is_not_a_jump`
+  (line 682); `docs/known-limitations.md` line 343; on the state log's 3.0.1 queue. Diagnosis
+  first (cause unknown beyond the mark's reason, "the split's stage 1 misses the stop"); stop
+  rule: the stage that books the record identified on the pinned case
 
 ## 10. Docs not re-read under 3.0, and two re-read results nobody explained
 - [ ] 10.1 Enumerate, then re-run, the figures `update-number-changing-release` task 4.5 left
@@ -244,21 +298,89 @@ the acceptance is a `docs/known-limitations.md` row with its numbers (the mark's
   under the 2.x keywords (not recorded in the tree: re-measure). Done when: the -5.9e-2 at the
   smallest step is explained by a measurement (step sequence change, closure, or a defect) and the
   page says which
-- [ ] 10.3 `python/pulsim/AI_GUIDE.md` §6.2: the `trbdf2` ripple reads 16.7 mV pp (was 15.4 mV;
-  16.8 mV with `dt`; analytic 16.0 mV). Done when: the move from 15.4 to 16.7 mV is traced to the
-  default that moved it, and the closer-to-analytic `dt` reading and the 0.7 mV above analytic are
-  explained in the guide (within its 32 KiB ceiling)
+- [ ] 10.3 `python/pulsim/AI_GUIDE.md` §6.2: the `trbdf2` ripple reads 16.7 mV pp without `dt`
+  (was 15.4 mV) and 16.8 mV with `dt`; analytic 16.0 mV. Done when: the move from 15.4 to
+  16.7 mV is traced by a measurement to the change that moved it (a default, one of the two
+  always-on `trbdf2` accuracy repairs, or another merge), and the guide explains why both
+  readings sit 0.7 to 0.8 mV above the analytic value (within its 32 KiB ceiling)
 
-## 11. The release change's `FINDINGS.md` is stale
+## 11. The release change's `FINDINGS.md` is stale, and one finding id names two findings
 - State: `openspec/changes/update-number-changing-release/FINDINGS.md` is generated by
-  `probes/findings_index.py` from a full pytest JUnit file (`pytest19.xml`, run 19, 2026-11-29:
-  23 open / 58 closed). Since then: F-X-7 and F-5-6 lost their marks, and several marks above
-  (9.12) are not indexed.
-- [ ] 11.1 Regenerate it from a full pytest run on the 3.0.x tree, or retire it: replace it with
-  a pointer to group 9 here and drop the generator. Done when: every finding id in
-  `python/tests` expected-failure reasons appears in exactly one current list, and the
-  release change can be archived without a stale index
+  `openspec/changes/update-number-changing-release/probes/findings_index.py` from a full pytest
+  JUnit file (`pytest19.xml`, run 19, 2026-11-29: 23 open / 58 closed). Since then: F-X-7 and
+  F-5-6 lost their marks, and several marks above (9.12, 9.13) are not indexed. Both files move
+  when the release change is archived, so the owner does not archive it until 11.1 is done.
+- [ ] 11.1 Before `update-number-changing-release` is archived: retire `FINDINGS.md` and
+  `probes/findings_index.py` (replace `FINDINGS.md` by a pointer to groups 9 and 12 here, delete
+  the generator), and point every reference to them in this change at groups 9 and 12. Done
+  when: every finding id in the expected-failure reasons of `python/tests` and in the doctest
+  `xfail` markers under `docs/` appears in exactly one current list (groups 9 and 12 of this
+  change), and the release change can be archived with no stale index
+- [ ] 11.2 One id names two findings: in `FINDINGS.md` (lines 55-61) and the doctest marker of
+  `docs/tutorials/11-electrothermal-plecs-buck.md` (line 170) it is the closed-loop junction
+  temperature of group 12; in `python/tests/test_release_findings_f.py`
+  (`test_fx8_seven_bridges_a_non_decaying_fast_mode_does_not_cut_to_its_time_constant` and the
+  comment at line 205) and CHANGELOG [3.0.0] "The rule's cost no longer follows the last bit" it
+  is the exact engine's output-rule cost on branch-form bridges, recorded as fixed. Done when:
+  one of the two is renamed (in the tests and docs that name it; the released CHANGELOG entry is
+  not rewritten, a later entry says which name now means what), so each id names one finding
 
-## 12. Verification
-- [ ] 12.1 Per landed item: the gates of `AGENT_RULES.md` (identity, ctest, full pytest,
+## 12. Closed-loop junction temperature first order in `dt` under the restart rule
+- Symptom: tutorial 11's PLECS-XML buck (20 kHz, closed-loop junction temperature,
+  `engine='pwl'`, `dt` = 1e-6), mean junction temperature over the last 1 ms: 71.014 / 71.075 /
+  71.116 / 71.131 °C at `dt` 1e-6 / 5e-7 / 2e-7 / 1e-7 under the restart rule (first order in
+  `dt`), against a `dt` -> 0 limit of about 71.145 °C (restart rule off: 71.182 °C at 1e-6,
+  71.149 °C at 1e-7; averaged model 71.205 °C). The booked energies agree with the 1e-7 run to
+  5e-4 and the event currents to 1e-6 (as recorded; where the error enters is not established).
+- Today: `FINDINGS.md` lines 55-61 ("none parked" there); the doctest `xfail` marker at
+  `docs/tutorials/11-electrothermal-plecs-buck.md` line 170, run by
+  `python/tests/test_doc_snippets.py`. Not in `docs/known-limitations.md` or the release notes.
+- [ ] 12.1 Re-measure the four values on today's main (rule on and off)
+- [ ] 12.2 Diagnosis first (cause unknown): which part of the junction's response loses an
+  order (the thermal network's step, the loss injection's timing inside restart steps, or
+  another), measured, not assumed. Stop rule: the first quantity that differs between the rule
+  on and off at `dt` = 1e-6 by more than its own `dt` -> 0 error located; then decide with the
+  owner
+- [ ] 12.3 Done when: the mean junction temperature at `dt` = 1e-6 is within 0.035 K of the
+  `dt` -> 0 limit (the restart-off figure) and converges second order over the four steps, and
+  the doctest marker is removed; or the owner accepts it and the acceptance is a
+  `docs/known-limitations.md` row with the four values, named in the marker's reason
+
+## 13. Other defects known at the tag
+Each is recorded in the release notes, `docs/known-limitations.md` or the state log's 3.0.1
+queue. Items sourced only to the state log are re-measured first; no cause is stated.
+- [ ] 13.1 A fast relaxation on a piece too short for its mode (fixed engine): the row at the end
+  of the short piece can be up to 2.6 V off the exact engine, and 16 of 191 step sizes from 0.5
+  to 10 ns still store up to 24.66 V on that row (24 V input). Recorded: `docs/release-3.0-notes.md`
+  lines 387-391, `docs/known-limitations.md` line 91. Done when: no step size of that sweep
+  stores a row above 24.0 V plus the bound derived in the fix, and the "Still open" text is
+  removed; or the owner accepts it in the known-limitations row
+- [ ] 13.2 Two diodes turning on at one instant from a node held only by leakage (fixed engine):
+  located within one step, not within 1e-8 s (on a single-phase bridge at `dt` = 1 µs the first
+  diode is recorded 9.05e-8 s early and the second up to 4.4e-7 s late; every single-diode
+  commutation within 4.3e-9 s). Recorded: `docs/release-3.0-notes.md` lines 399-405,
+  `python/tests/test_recorders.py::test_event_rows_against_the_bridge_truth` (bounded by one
+  step there), state log 3.0.1 queue ("pwl v(dn) on a leakage-held node 20 % off", not in the
+  repository: re-measure). Diagnosis first; done when both diodes are located within 1e-8 s on
+  that bridge and the one-step bound in the test is tightened, or the owner accepts it
+- [ ] 13.3 `trbdf2`, a gated switch that closes a loop of unequal capacitors stores the jump as a
+  row (C1 = 1 µF at 10 V, C2 = 3 µF at 2 V: row 1 reads i(S) = -5.79e6 A), and so does a diode
+  turn-on within about 1e-14 s of any gate edge. Recorded: `docs/release-3.0-notes.md` lines
+  432-439, `docs/known-limitations.md` line 781, state log 3.0.1 queue ("trbdf2 gated_change
+  loop-only + gated capacitor-loop restart row"). Done when: the jump is recorded in
+  `res.reinit_records` with no stored row of that size, and the limitation is removed
+- [ ] 13.4 Items on the state log's 3.0.1 queue (line 2342, 2026-12-05; not in the repository,
+  each re-measured on today's main before it is planned, then fixed or dropped with the
+  measurement recorded here): a CCCS-fed diode refused under `mode_selection='lcp'` / `'auto'`;
+  a singular floating-capacitor island that drops the gate-edge row (state log: 1305 V against
+  4025 V, re-measure); a once-per-run flag for the diode-entry lookup (state log: +0.49 %);
+  the `pwl` default path's +0.12 to +0.15 % from integration batch 98; the "measured
+  extrapolation test (one back-substitution on the eps factor)"
+- [ ] 13.5 The floating-subnet tie's voltage bound: 1e-2 in use against a derived 6.2e-3 (state
+  log line 2418; not in the repository: re-measure and locate the bound in the code first).
+  Done when: the bound in the code is the derived one, or the 1e-2 is justified in a comment
+  with its derivation
+
+## 14. Verification
+- [ ] 14.1 Per landed item: the gates of `AGENT_RULES.md` (identity, ctest, full pytest,
   reference status, cost where C++ moved, docs, ruff, stubs); `DO_NOT_TRACK=1 openspec validate --all --strict`
