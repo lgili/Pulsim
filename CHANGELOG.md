@@ -131,10 +131,12 @@ re-run on 3.0.0: 43 blocks unchanged, seven statements moved and were corrected.
 - Tutorial 08, finite differences of an event-dependent KPI on `pwl` at T/100: relative error
   1e-5 with the defaults, order 10 without the restart rule.
 - AI guide 6.2: the `trbdf2` ripple reads 16.7 mV (fixed step 16.8 mV); the page said 15.4 mV.
-- New limitation, found by this re-read: a dead time shorter than `dt` is overstated on the fixed
-  engine (tutorial 04's bridge, 0.5 µs dead time at `dt = 2 µs`: 12.2 V of fundamental lost
-  against 4.4 V converged; 2.x read 3.4 V). Use `dt` at or below the dead time, or `trbdf2`.
-  Row in `docs/known-limitations.md`.
+- Tutorial 04 (three-phase bridge) reads its line voltages through `pulsim.with_event_limits(res)`:
+  312.6 V (target 312.3 V) where the plain samples read 313.3 V. With a 0.5 µs dead time at
+  `dt = 2 µs` the view reads 308.19 V (308.17 V at `dt = 0.125 µs`) and the plain samples 301.1 V:
+  the run is right, the trapezoid over grid samples of a jumping voltage is not (an existing row
+  of `docs/known-limitations.md`). The page's "a dead time shorter than `dt` is not representable"
+  no longer holds and is gone; the migration guide has the paragraph.
 
 ### An instantaneous current cut warns by the energy it destroys
 

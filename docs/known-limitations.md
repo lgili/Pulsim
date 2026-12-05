@@ -842,7 +842,6 @@ event where the signal jumps.
 
 | Limitation | Measured | Workaround |
 |---|---|---|
-| **A dead time shorter than `dt` is overstated on the fixed engine under the 3.0 defaults.** `make_three_phase_spwm_fn` with a dead time below the step: the event split takes the helper's edges, yet the dead-time voltage loss comes out too large (2.x understated it). The cause is not diagnosed. No warning is raised. | Three-phase bridge of tutorial 04 (600 V, 10 kHz, RL load), 0.5 µs dead time, loss of `V_ab` fundamental: converged 4.41 V (4.40 V on `trbdf2`); `dt = 2 µs` reads 12.16 V (the fundamental is 2.3 % low), `dt = 1 µs` 7.00 V, `dt ≤ 0.5 µs` 4.39–4.42 V. With `discontinuity_restart=False` at `dt = 2 µs`: 3.40 V. A 1 µs dead time at `dt = 2 µs`: 13.48 V against 8.79 V. | Use `dt` at or below the dead time, or `engine='trbdf2'`. |
 | **A plain Python `step_observer` sees the split instant twice on a `pwl` resume.** The fixed engine primes a resumed run at `t_start` with the resumed state, the label the first run's last call already had (with the state one step earlier). A `MixedDomainBlockChain` skips that call and resumes bit for bit (`test_a_chain_without_a_rate_resumes_exactly`); a bare Python function cannot tell. | One extra call at `t_start`. | Ignore a call whose `t` equals the last one you saw, or wrap the logic in a `PythonBlock`. |
 
 ## Sources

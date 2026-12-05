@@ -485,14 +485,6 @@ the new defaults is most likely to meet:
   Windows only. Not new (the tree of 2026-12-01 gives the same rates); a run
   that completes is right (within 4.61e-4 A of the exact 0.908907 A).
   <!-- src: python/tests/test_release_findings_fs5.py::test_saturable_cut_set_opened_by_a_switch, non-strict expected failures; p3-simulation/.scratch/ex/fix/cutset_fuzz.py, cutset_fuzz2.py, measured 2026-12-05; CI run 47507947603 -->
-- **Fixed step with a dead time shorter than `dt`**: the dead-time voltage
-  loss is overstated under the new defaults, with no warning (2.x understated
-  it). Tutorial 04's three-phase bridge with a 0.5 µs dead time loses 4.41 V
-  of `V_ab` fundamental (converged; 4.40 V on `trbdf2`); `dt = 2 µs` reads
-  12.16 V, `dt = 1 µs` 7.00 V, `dt ≤ 0.5 µs` 4.39–4.42 V; 2.x defaults at
-  2 µs read 3.40 V. Use `dt` at or below the dead time, or `trbdf2`. The cause
-  is not diagnosed.
-  <!-- src: docs-reread/.scratch/reread/mine/vsi_dead.py, vsi_dead2.py, measured 2026-12-05 -->
 - **Variable step (`trbdf2`) without `dt`, a forward converter with coupled
   windings driven by an opaque `switch_fn`**: the run holds the rectifier diode
   in the wrong state and says so in a `RuntimeWarning` (1677 samples); V_o

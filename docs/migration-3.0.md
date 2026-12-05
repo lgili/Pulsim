@@ -103,10 +103,17 @@ the run can be far slower: `run_boost_realistic_igbt.py` takes 44 s instead of
 `max_dt_halvings=3` gives 0.5 s and 19.672 V; `discontinuity_restart=False`
 gives back the 2.x cost and the 2.x numbers.
 
-**A dead time shorter than the step.** On the fixed engine the new defaults
-overstate the effect of a dead time below `dt` (tutorial 04's bridge, 0.5 µs
-at `dt = 2 µs`: 12.2 V of fundamental lost against 4.4 V converged; 2.x read
-3.4 V). Choose `dt` at or below the dead time, or `engine='trbdf2'`.
+**Integrals of a switched node voltage.** The fixed engine now takes a gate
+edge between two stored samples, and `res.times` still holds the `dt` grid. A
+trapezoid over the plain samples of a quantity that jumps there (a pole or
+line voltage, a switch current) draws each edge as a one-step ramp; integrate
+`pulsim.with_event_limits(res)` instead, which holds both sides of every
+edge. Tutorial 04's bridge with a 0.5 µs dead time at `dt = 2 µs`: the `V_ab`
+fundamental reads 301.1 V from the plain samples and 308.19 V through the
+view (308.17 V at `dt = 0.125 µs`). States that do not jump (inductor
+currents, capacitor voltages) need nothing: read from the phase currents,
+the dead-time loss of that run is 3.595 V of phase voltage at `dt = 2 µs`
+and 3.593 V at `dt = 0.125 µs`.
 
 **An inductor current with nowhere to go.** A switch that opens an inductor
 with no clamp (a flyback's leakage, tutorial 03) now cuts the current at that

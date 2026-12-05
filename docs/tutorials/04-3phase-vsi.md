@@ -84,28 +84,28 @@ The helper returns a `t -> SwitchStateMask(12)` callable that:
 - Drives each leg's HS-LS pair complementarily, with the requested symmetric dead time (shoot-through is prevented by construction).
 - Leaves the body-diode bits OFF; event detection turns them on when they must conduct.
 
-`dead_time = 0` here because the fixed-step engine does not resolve a
-dead time shorter than `dt`. On this circuit a 0.5 µs dead time lowers
-the `V_ab` fundamental by 4.4 V (converged, and 4.40 V on
-`engine='trbdf2'`); at `dt = 2 µs` the run reads a 12.2 V drop, at
-`dt = 1 µs` 7.0 V, and from `dt = 0.5 µs` down 4.4 V. To study dead-time
-distortion, use a `dt` at or below the dead time, or `engine='trbdf2'`.
+`dead_time = 0` keeps this first run simple. The helper declares its
+edges and the engine takes each at its own instant, so a dead time
+shorter than `dt` is simulated too: with `0.5e-6` the analysis below
+reads a `V_ab` fundamental of 308.2 V instead of 312.6 V, the 4.4 V
+loss a run at `dt = 0.125 µs` gives.
 
 ## Run + analyse
 
 ```python
-res = p.simulate(b, t_end=100e-3, dt=2e-6, switch_fn=spwm)
-
-a_idx = b.node_id_of("a")
-b_idx = b.node_id_of("b")
-c_idx = b.node_id_of("c")
 import numpy as np
 
-t = np.asarray(res.times)
-X = np.asarray(res.states)
-v_ab = X[:, a_idx] - X[:, b_idx]
-v_bc = X[:, b_idx] - X[:, c_idx]
-v_ca = X[:, c_idx] - X[:, a_idx]
+res = p.simulate(b, t_end=100e-3, dt=2e-6, switch_fn=spwm)
+
+# A line voltage jumps at every PWM edge, and the engine takes each edge
+# at its own instant, between two stored samples. This view adds both
+# sides of every edge as rows, so the trapezoids below integrate a jump
+# as a jump; over the plain samples each edge would be a one-step ramp.
+view = p.with_event_limits(res)
+t = np.asarray(view.times)
+v_ab = view.v("a") - view.v("b")
+v_bc = view.v("b") - view.v("c")
+v_ca = view.v("c") - view.v("a")
 
 # One full fundamental period after the start-up transient (from 50 ms).
 win = (t >= 50e-3) & (t <= 50e-3 + 1.0 / F_MOD)
@@ -129,13 +129,13 @@ print(f"V_ab total RMS (fundamental + PWM harmonics) = {total:.1f} V")
 
 Expected output:
 ```
-V_ab: fundamental  313.3 V rms at  +30.1 deg (target 312.3 V)
-V_bc: fundamental  313.0 V rms at  -90.0 deg (target 312.3 V)
-V_ca: fundamental  312.5 V rms at +150.1 deg (target 312.3 V)
-V_ab total RMS (fundamental + PWM harmonics) = 411.2 V
+V_ab: fundamental  312.6 V rms at  +30.1 deg (target 312.3 V)
+V_bc: fundamental  312.5 V rms at  -90.0 deg (target 312.3 V)
+V_ca: fundamental  312.0 V rms at +150.1 deg (target 312.3 V)
+V_ab total RMS (fundamental + PWM harmonics) = 411.0 V
 ```
 
-The three line voltages have equal fundamentals within 0.3 % and sit
+The three line voltages have equal fundamentals within 0.2 % and sit
 120° apart (V_ab leads its phase-A reference by the textbook 30°). The
 target is `(√3/2) · M · V_DC / √2 ≈ 312 V` for plain sinusoidal PWM
 (no third-harmonic injection). Note the total RMS: a PWM line voltage
