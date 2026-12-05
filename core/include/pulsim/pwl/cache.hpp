@@ -255,6 +255,7 @@ public:
         segments_.clear();
         event_entries_.clear();
         aux_event_entries_.clear();
+        for (auto& t : aux_rich_entries_) t.clear();
         const Size num_switches = graph_.num_switches();
         for (auto mask :
              topology::enumerate_switch_states(num_switches)) {
@@ -279,6 +280,7 @@ public:
         segments_.clear();
         event_entries_.clear();
         aux_event_entries_.clear();
+        for (auto& t : aux_rich_entries_) t.clear();
     }
 
     /// Currently-built dt. Returns 0 for static-only builds.
@@ -2076,6 +2078,14 @@ public:
         }
     }
 
+    /// Two more out-of-band tables for the right limit's extrapolation solves at
+    /// 4ε and 2ε (`k` = 0, 1), swapped in around them inside swap_aux_events: each
+    /// keeps its own dt per mask, so no table refactors at every event (the counters
+    /// stay the ones swapped in). Call twice (in, out).
+    void swap_aux_rich(int k) const {
+        event_entries_.swap(aux_rich_entries_[static_cast<std::size_t>(k)]);
+    }
+
     /// Any factor of `mask` resident now (the event entry's, else the
     /// segment's at the cache dt), read-only like `resident_factor`; its dt
     /// in `dt_out`. nullptr when none is (add-parameter-sensitivities 6.3:
@@ -2498,6 +2508,7 @@ public:
         // cache silently kept STALE factors here.)
         event_entries_.clear();
         aux_event_entries_.clear();
+        for (auto& t : aux_rich_entries_) t.clear();
 
         // 1. Push the updates into the pool. Each `update_*` mutator
         //    dispatches on the stored device kind; mismatched kinds
@@ -3048,6 +3059,8 @@ private:
     mutable numeric::Dictionary<topology::SwitchStateMask,
                                  EventEntry> aux_event_entries_;
     mutable std::uint64_t aux_counters_[4] = {0, 0, 0, 0};
+    mutable std::array<numeric::Dictionary<topology::SwitchStateMask, EventEntry>, 2>
+        aux_rich_entries_;
 
     // Monotonic recency clock shared by the event-entry LRU and
     // the lazy segment LRU. `mutable` — bumped from const solve
