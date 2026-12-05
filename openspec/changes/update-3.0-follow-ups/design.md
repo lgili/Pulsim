@@ -391,9 +391,13 @@ restart step only its own 21.86 W, so half of the 21.36 W never arrives.
 What landed (option A, the tracker plus three lines of plumbing in `run_transient.hpp`):
 
 - `LossTracker::left_` (until now trbdf2-only: "the power the last commit was solved under")
-  is kept by the fixed engine's `accept` too: the power the step's last solve injected, which
-  is what the capacitors' stored current carries into the next step. It is saved with the
-  snapshot (version 2 of the loss state), so a resumed run continues the carry.
+  is kept by the fixed engine's `accept` too, under the restart rule only (`keep_carry`): the
+  power the step's last solve injected, which is what the capacitors' stored current carries
+  into the next step. It is saved with the snapshot (version 2 of the loss state), so a resumed
+  run continues the carry; a rule-off run never fills it, so its snapshot stays version 1 as
+  before (a first cut kept it always: `trbdf2` resumed from a rule-off `pwl` snapshot then
+  moved by 4.3e-8 K, found by the review). `trbdf2` resumed from a rule-on `pwl` snapshot now
+  corrects its first step's capacitor slots from that power, as after its own commits.
 - `inject(b, restart)`: a restart stage (`accumulate_b_extra`'s `backward_euler` flag) injects
   P' in place of P = E/h. `accept(..., restart)` is told whether the step's last commit was a
   restart one (`committed_be`), so `left_` becomes P' or P.

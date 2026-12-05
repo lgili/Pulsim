@@ -2054,6 +2054,8 @@ inline SimulationResult run_transient(
     // nothing below changes a bit of the run).
     std::optional<LossTracker> loss_tracker;
     if (!pool.device_losses().empty()) loss_tracker.emplace(graph, pool, "pwl");
+    // the carried heat power only a restart stage reads (rule off: the state stays as it was)
+    if (loss_tracker) loss_tracker->keep_carry(restart_rule);
     // a Newton device's loss port: the lines carry its stage powers (StepLines::p_start)
     const bool lt_newton = loss_tracker && loss_tracker->has_newton();
     LossTracker* const lt = loss_tracker ? &*loss_tracker : nullptr;

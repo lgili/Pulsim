@@ -32,8 +32,11 @@ What moves (only runs with loss ports, `engine='pwl'`, restart rule on):
 
 A restart step's stored sample of a heat current (for example the ambient
 source's branch current) now reads the delivery power above, not the step's
-booked power. Runs with the rule off, runs without loss ports and
-`engine='trbdf2'` are unchanged bit for bit.
+booked power. A fixed-step snapshot taken under the rule now carries that
+power (loss state version 2), so `engine='trbdf2'` resumed from it starts from
+the power the capacitors actually hold. Runs with the rule off (snapshots
+included), runs without loss ports and `engine='trbdf2'` are unchanged bit for
+bit.
 
 ## [3.0.0] - 2026-12-05
 

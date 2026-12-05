@@ -304,6 +304,8 @@ public:
     /// trap_piece(a): the fixed engine's step solved and committed its first
     /// `a` trapezoidally and restarts after it (a split step); 0 resets.
     void trap_piece(Real a) noexcept { trap_ = a; }
+    /// The fixed engine under the restart rule: accept() keeps left_ (carry_).
+    void keep_carry(bool on) noexcept { keep_carry_ = on; }
     void accept(Real t0, Real t1, const Vector& x1,
                 const topology::SwitchStateMask& mask,
                 const StepLines* lines = nullptr, bool restart = false) {
@@ -386,6 +388,7 @@ private:
     /// pwl's accept: left_ becomes the power the step's last commit stored
     /// (what inject gave its final stage).
     void carry_(bool restart) {
+        if (!keep_carry_) return;
         carry_next_.clear();
         if (restart) {
             for (const auto& n : now_) add_(carry_next_, n.node, restart_power_(n.node, n.e));
@@ -1180,6 +1183,7 @@ private:
     std::vector<Heat> left_;          // power (W) the last commit was solved under
     std::vector<Heat> carry_next_;    // carry_'s scratch
     Real trap_ = 0;                   // trap_piece: the step's trapezoidal start (pwl)
+    bool keep_carry_ = false;         // keep_carry: pwl under the restart rule
     std::vector<Heat> pred_;          // conduction power (W) delivered over this step
     std::vector<Share> shares_;       // per deposit node (bound on the first advance(h, hist))
     std::vector<char> fixed_, plain_; // per node (empty: no deposit node)
@@ -1197,7 +1201,7 @@ public:
     [[nodiscard]] std::vector<Real> save() {
         settle_deferred_();
         // version 2 adds left_ and pred_ (two more lists), written only when
-        // they hold something (pwl fills left_ only, from a run with heat)
+        // they hold something (pwl fills left_ only under the restart rule)
         const bool v2 = !left_.empty() || !pred_.empty();
         std::vector<Real> o{v2 ? Real{2} : Real{1}, static_cast<Real>(devs_.size()), h_now_,
                             injected_.s, injected_.c};
