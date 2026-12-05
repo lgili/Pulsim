@@ -4677,21 +4677,33 @@ inline SimulationResult run_transient(
                     // the ε row's Newton round-off budget is the one it had without these
                     // solves (a Newton device: their accepts would count against its run)
                     const auto nr_e = newton_roundoff_run;
+                    struct RichTable {   // the 4ε / 2ε factors' own table, on any exit
+                        const decltype(cache)& c;
+                        int k;
+                        RichTable(const decltype(cache)& cc, int kk) : c(cc), k(kk) { c.swap_aux_rich(k); }
+                        ~RichTable() { c.swap_aux_rich(k); }
+                    };
                     try {   // 4ε, then 2ε (a factor singular there, or a refused mode: the ε row alone)
-                        c2 = pinned(Real{4} * e, predict, e);
+                        {
+                            const RichTable t4(cache, 0);
+                            c2 = pinned(Real{4} * e, predict, e);
+                            if (c2) {
+                                refine();
+                                rl_x4 = x;
+                            }
+                        }
                         if (c2) {
-                            refine();
-                            rl_x4 = x;
+                            const RichTable t2(cache, 1);
                             c2 = pinned(Real{2} * e, predict, e);
+                            if (c2) {
+                                refine();
+                                rl_x2 = x;
+                            }
                         }
                     } catch (const std::runtime_error&) {
                         c2 = false;
                     } catch (const std::invalid_argument&) {
                         c2 = false;
-                    }
-                    if (c2) {
-                        refine();
-                        rl_x2 = x;
                     }
                     newton_roundoff_run = nr_e;
                     const bool c = pinned(e, predict);
