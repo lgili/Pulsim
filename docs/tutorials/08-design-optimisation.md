@@ -200,8 +200,12 @@ error at relative steps 1e-6 … 1e-2 (`add-parameter-sensitivities`):
 
 Without the restart rule the fixed engine puts each diode commutation on
 its grid, so an event-dependent KPI is a staircase in the parameters and
-its gradient is noise. The evaluator offers no finite differences; use a
-derivative-free optimiser (NSGA-II, CMA-ES, a Latin-hypercube sample).
+its gradient is noise. With the 3.0 defaults the commutation is taken at
+its own instant and the finite difference is good to 1e-5 on this KPI
+(third row); on the variable-step engine the step sequence still changes
+with the parameter. The evaluator offers no finite differences: use a
+derivative-free optimiser (NSGA-II, CMA-ES, a Latin-hypercube sample),
+which needs no smoothness from any engine or option set.
 
 ## 5. The worked example and its parts
 

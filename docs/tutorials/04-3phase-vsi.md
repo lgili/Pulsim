@@ -84,10 +84,12 @@ The helper returns a `t -> SwitchStateMask(12)` callable that:
 - Drives each leg's HS-LS pair complementarily, with the requested symmetric dead time (shoot-through is prevented by construction).
 - Leaves the body-diode bits OFF; event detection turns them on when they must conduct.
 
-`dead_time = 0` here because the fixed-step engine evaluates `switch_fn`
-on the `dt = 2 µs` grid: a dead time shorter than `dt` is not
-representable. To study dead-time distortion, shrink `dt` well below
-the dead time first.
+`dead_time = 0` here because the fixed-step engine does not resolve a
+dead time shorter than `dt`. On this circuit a 0.5 µs dead time lowers
+the `V_ab` fundamental by 4.4 V (converged, and 4.40 V on
+`engine='trbdf2'`); at `dt = 2 µs` the run reads a 12.2 V drop, at
+`dt = 1 µs` 7.0 V, and from `dt = 0.5 µs` down 4.4 V. To study dead-time
+distortion, use a `dt` at or below the dead time, or `engine='trbdf2'`.
 
 ## Run + analyse
 

@@ -103,6 +103,17 @@ the run can be far slower: `run_boost_realistic_igbt.py` takes 44 s instead of
 `max_dt_halvings=3` gives 0.5 s and 19.672 V; `discontinuity_restart=False`
 gives back the 2.x cost and the 2.x numbers.
 
+**A dead time shorter than the step.** On the fixed engine the new defaults
+overstate the effect of a dead time below `dt` (tutorial 04's bridge, 0.5 µs
+at `dt = 2 µs`: 12.2 V of fundamental lost against 4.4 V converged; 2.x read
+3.4 V). Choose `dt` at or below the dead time, or `engine='trbdf2'`.
+
+**An inductor current with nowhere to go.** A switch that opens an inductor
+with no clamp (a flyback's leakage, tutorial 03) now cuts the current at that
+instant, books the energy and warns; 2.x let the node ring to a voltage that
+grew as `dt` shrank. The tutorial's 10.73 V becomes 10.41 V, the limit of an
+explicit clamp as its voltage rises.
+
 ### `split_snap` (fixed engine with the split)
 
 - **Affected if** you relied on 2.1's split moving an edge by up to `dt/100`.

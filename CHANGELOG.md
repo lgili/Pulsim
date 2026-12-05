@@ -116,6 +116,26 @@ on the converged 19.751 V. `max_dt_halvings=3` gives 0.5 s and 19.672 V. `run_ac
 keeps its `dt ≤ ε·T_PWM/16` rule, but the duty quantisation it guards against is a 2.x effect:
 one point reads 27.742 dB at 1, 4 and 16 levels per step (2.x: 23.82 / 27.36 / 27.70 dB).
 
+### Docs: tutorials and the AI guide re-read under the new defaults
+
+Every expected-output block of the tutorials, README, getting-started page and `AI_GUIDE.md` was
+re-run on 3.0.0: 43 blocks unchanged, seven statements moved and were corrected.
+
+- Tutorial 03 (flyback, `k = 0.95`, no clamp): 10.73 V becomes 10.41 V. The restart rule cuts the
+  leakage current at each turn-off and warns about the 36 mJ it destroys. 10.41 V is the limit of
+  an explicit clamp as its voltage rises (ideal diode to a stiff source, `trbdf2`): 10.24 V at
+  100 V, 10.37 V at 300 V, 10.40 V at 1 kV, 10.408 V at 3 kV, 10.410 V at 10 kV. `k = 0.999`:
+  15.98 V becomes 15.82 V (clamp limit 15.817 V).
+- Tutorial 02 and AI guide trap 10 (buck, D = 0.25 at `dt = 2e-7`): the split gives 6.00 V
+  (`D · V_in`); the grid-snapped edge of 2.x gave 6.24 V.
+- Tutorial 08, finite differences of an event-dependent KPI on `pwl` at T/100: relative error
+  1e-5 with the defaults, order 10 without the restart rule.
+- AI guide 6.2: the `trbdf2` ripple reads 16.7 mV (fixed step 16.8 mV); the page said 15.4 mV.
+- New limitation, found by this re-read: a dead time shorter than `dt` is overstated on the fixed
+  engine (tutorial 04's bridge, 0.5 µs dead time at `dt = 2 µs`: 12.2 V of fundamental lost
+  against 4.4 V converged; 2.x read 3.4 V). Use `dt` at or below the dead time, or `trbdf2`.
+  Row in `docs/known-limitations.md`.
+
 ### An instantaneous current cut warns by the energy it destroys
 
 - Under the restart rule a current cut in an instant (a diode-less bridge
