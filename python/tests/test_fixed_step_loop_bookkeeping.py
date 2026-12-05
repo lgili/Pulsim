@@ -5,7 +5,7 @@ schedule evaluations of the step loop (`switch_fn_calls`), the segment
 lookups the last-segment memo did not absorb (`segment_searches`) and
 the rollback snapshots taken (`rollback_snapshots`). Results are
 bit-identical to the loop before the change
-(`openspec/changes/update-fixed-step-loop-bookkeeping/probes/
+(`openspec/changes/archive/2026-12-05-update-fixed-step-loop-bookkeeping/probes/
 bookkeeping_baseline.py check`). Removing any item moves a count here.
 """
 

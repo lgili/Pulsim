@@ -32,7 +32,9 @@ def test_apply_profile_fills_only_what_the_caller_left_unset():
 def test_every_profile_entry_cites_its_change():
     changes = Path(__file__).resolve().parents[2] / "openspec" / "changes"
     for _eng, _k, e in nd.table():
-        assert (changes / e.change).is_dir(), e.change
+        # active, or archived once its default shipped (archive/<date>-<id>)
+        assert ((changes / e.change).is_dir()
+                or any((changes / "archive").glob(f"*-{e.change}"))), e.change
         assert e.decision
 
 

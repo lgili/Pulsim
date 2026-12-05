@@ -688,8 +688,8 @@ def test_a_declared_b_extra_jump_off_the_grid_is_split():
 def _split_devices():
     import importlib.util
     from pathlib import Path
-    path = (Path(__file__).resolve().parents[2] / "openspec" / "changes"
-            / "add-fixed-step-event-splitting" / "probes" / "split_devices.py")
+    path = (Path(__file__).resolve().parents[2] / "openspec" / "changes" / "archive"
+            / "2026-12-05-add-fixed-step-event-splitting" / "probes" / "split_devices.py")
     if not path.exists():
         pytest.skip("probe not shipped")
     spec = importlib.util.spec_from_file_location("split_devices", path)

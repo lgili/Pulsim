@@ -7473,7 +7473,7 @@ once, above the engine dispatch, and both engines consume that plan.
   previous step, first order (13.6 % at 100 µs on the same case), `pwl`
   only. They keep working.
 * Not in this step: the `components()` entry, the induction machine, BLDC harmonics and flux maps
-  (`openspec/changes/add-mna-native-machines/DECISIONS.md`).
+  (`openspec/changes/archive/2026-12-05-add-mna-native-machines/DECISIONS.md`).
 
 #### BREAKING: composite MOSFET / IGBT diodes — `V_F` is a conduction drop
 
