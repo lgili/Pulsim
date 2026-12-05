@@ -2130,6 +2130,48 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../migration-guide/" class="md-nav__link">
         
   
@@ -2309,7 +2351,7 @@ already used by the <code>PMSM</code> and <code>BLDC</code> motors.</p>
 <h2 id="mna-native-machine-add_induction_machine_mna">MNA-native machine (<code>add_induction_machine_mna</code>)<a class="headerlink" href="#mna-native-machine-add_induction_machine_mna" title="Permanent link">&para;</a></h2>
 <p><code>b.add_induction_machine_mna(...)</code> solves the machine INSIDE the circuit
 matrix: no one-step lag, second order on <code>pwl</code> (a three-phase start
-needs <code>discontinuity_restart=True</code>, below) and adaptive on <code>trbdf2</code>, and the machine is a device the
+needs the restart rule, the default since 3.0; below) and adaptive on <code>trbdf2</code>, and the machine is a device the
 engine conformance matrix knows (<code>InductionMachineMna</code>; <code>dsed</code> and the AC
 sweep refuse it by name). The observer below stays for existing scripts.</p>
 <div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
@@ -2322,8 +2364,7 @@ sweep refuse it by name). The observer below stays for existing scripts.</p>
 <span class="n">b</span><span class="o">.</span><span class="n">add_induction_machine_mna</span><span class="p">(</span><span class="s2">"M"</span><span class="p">,</span> <span class="s2">"ua"</span><span class="p">,</span> <span class="s2">"ub"</span><span class="p">,</span> <span class="s2">"uc"</span><span class="p">,</span> <span class="s2">"nn"</span><span class="p">,</span> <span class="s2">"w"</span><span class="p">,</span>
                             <span class="n">R_s</span><span class="o">=</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">L_ls</span><span class="o">=</span><span class="mf">2e-3</span><span class="p">,</span> <span class="n">R_r</span><span class="o">=</span><span class="mf">0.4</span><span class="p">,</span> <span class="n">L_lr</span><span class="o">=</span><span class="mf">2e-3</span><span class="p">,</span>
                             <span class="n">L_m</span><span class="o">=</span><span class="mf">60e-3</span><span class="p">,</span> <span class="n">pole_pairs</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">J</span><span class="o">=</span><span class="mf">0.01</span><span class="p">)</span>
-<span class="n">res</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">simulate</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="n">t_end</span><span class="o">=</span><span class="mf">0.2</span><span class="p">,</span> <span class="n">dt</span><span class="o">=</span><span class="mf">2e-5</span><span class="p">,</span> <span class="n">engine</span><span class="o">=</span><span class="s2">"pwl"</span><span class="p">,</span>
-                 <span class="n">discontinuity_restart</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="n">res</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">simulate</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="n">t_end</span><span class="o">=</span><span class="mf">0.2</span><span class="p">,</span> <span class="n">dt</span><span class="o">=</span><span class="mf">2e-5</span><span class="p">,</span> <span class="n">engine</span><span class="o">=</span><span class="s2">"pwl"</span><span class="p">)</span>
 <span class="n">speed</span> <span class="o">=</span> <span class="n">res</span><span class="o">.</span><span class="n">v</span><span class="p">(</span><span class="s2">"w"</span><span class="p">)</span>               <span class="c1"># mechanical speed [rad/s]</span>
 <span class="n">i_a</span> <span class="o">=</span> <span class="n">res</span><span class="o">.</span><span class="n">i</span><span class="p">(</span><span class="s2">"M_a"</span><span class="p">)</span>               <span class="c1"># stator phase current [A]</span>
 <span class="n">torque</span> <span class="o">=</span> <span class="n">res</span><span class="o">.</span><span class="n">signal</span><span class="p">(</span><span class="s2">"M.T_em"</span><span class="p">)</span>    <span class="c1"># [N·m]</span>
@@ -2365,7 +2406,7 @@ pp = 2, 100 V rms, 60 Hz — not a real machine):</p>
 <tr>
 <td>Free acceleration, speed at 5 instants</td>
 <td>SciPy Radau/DOP853, rtol 1e-12</td>
-<td><code>pwl</code> 1.0e-5 at 20 µs (error ratio 4.00 per halving, <code>discontinuity_restart=True</code>); <code>trbdf2</code> 1.6e-5 at rtol 1e-8, 3.4e-4 at the default rtol</td>
+<td><code>pwl</code> 1.0e-5 at 20 µs (error ratio 4.00 per halving, <code>discontinuity_restart=True</code>); <code>trbdf2</code> 1.6e-5 at rtol 1e-8, 2.1e-4 at the default rtol</td>
 </tr>
 <tr>
 <td>Energy <code>∫p_in = ∫copper + ∫T·ω + ΔW</code></td>
@@ -2374,9 +2415,10 @@ pp = 2, 100 V rms, 60 Hz — not a real machine):</p>
 </tr>
 </tbody>
 </table>
-<p>On <code>pwl</code> the start of a three-phase run is first order unless
-<code>discontinuity_restart=True</code> (phases b and c are at ±86.6 V at <code>t = 0</code>
-with zero current; a plain RL load shows the same).</p>
+<p>On <code>pwl</code> the start of a three-phase run is first order without the
+restart rule (<code>discontinuity_restart=False</code>, the 2.x default: 7.3e-4 at
+20 µs): phases b and c are at ±86.6 V at <code>t = 0</code> with zero current; a
+plain RL load shows the same.</p>
 <p>YAML: <code>type: induction_machine</code> (keys <code>phase_nodes</code>, <code>neutral_node</code>,
 <code>omega_node</code>, <code>R_s</code>, <code>L_ls</code>, <code>R_r</code>, <code>L_lr</code>, <code>L_m</code>, <code>pole_pairs</code>, <code>J</code>,
 optional <code>B</code>, <code>T_load</code>, <code>omega0</code>), or the legacy <code>type: induction_motor</code>

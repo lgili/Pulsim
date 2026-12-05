@@ -2250,6 +2250,48 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../migration-guide/" class="md-nav__link">
         
   
@@ -2664,8 +2706,8 @@ the package (`python -m pulsim.guide`). Edit that file, not this one. -->
 </code></pre></div>
 <h3 id="32-buck-converter-with-a-pwm-switch_fn">3.2 Buck converter with a PWM <code>switch_fn</code><a class="headerlink" href="#32-buck-converter-with-a-pwm-switch_fn" title="Permanent link">&para;</a></h3>
 <p>A <code>switch_fn</code> maps <code>t</code> to a <code>SwitchStateMask</code>. On the fixed-step engine
-gate edges fall on the <code>dt</code> grid (unless split), so make the on-time a
-whole number of steps (trap 10):</p>
+the split (default) takes gate edges at their instant; still make the
+on-time a whole number of steps (trap 10):</p>
 <div class="highlight"><pre><span></span><code><span class="n">DT</span> <span class="o">=</span> <span class="mf">1e-7</span>
 
 <span class="n">b</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">CircuitBuilder</span><span class="p">()</span>
@@ -2688,7 +2730,7 @@ whole number of steps (trap 10):</p>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"analytic: dI = </span><span class="si">{</span><span class="mi">12</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mf">5e-6</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">100e-6</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> A, dV = dI/(8 f C) = "</span>
       <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="mf">0.6</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="p">(</span><span class="mi">8</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mf">100e3</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mf">47e-6</span><span class="p">)</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mf">1e3</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> mV"</span><span class="p">)</span>
 </code></pre></div>
-<div class="highlight"><pre><span></span><code>bits Q1=0 of 3; V_out = 11.999 V, ripple 16.8 mV pp, I_L 0.589 A pp [pwl]
+<div class="highlight"><pre><span></span><code>bits Q1=0 of 3; V_out = 11.999 V, ripple 16.8 mV pp, I_L 0.601 A pp [pwl]
 analytic: dI = 0.600 A, dV = dI/(8 f C) = 16.0 mV
 </code></pre></div>
 <p><code>steady_state_stats</code> returns <code>.mean .rms .min .max .ripple_pp .t_from
@@ -2772,9 +2814,9 @@ heats <code>tj</code> (a capacitor on it) per edge; <code>Tj=125</code>: fixed.<
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Q1: P = </span><span class="si">{</span><span class="n">P</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> W, T_j peak = </span><span class="si">{</span><span class="n">th</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="s1">'T_j_peak'</span><span class="p">]</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> C at 5 ms; "</span>
       <span class="sa">f</span><span class="s2">"settles near 40 + 1.5 K/W * P = </span><span class="si">{</span><span class="mi">40</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mf">1.5</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">P</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> C"</span><span class="p">)</span>
 </code></pre></div>
-<div class="highlight"><pre><span></span><code>run: Q1 cond 0.905 W, sw 5.034 W; D1 cond 2.453 W
-3-5 ms: Q1 cond 0.878 W, sw 4.987 W; D1 cond 2.422 W
-Q1: P = 5.86 W, T_j peak = 44.2 C at 5 ms; settles near 40 + 1.5 K/W * P = 48.8 C
+<div class="highlight"><pre><span></span><code>run: Q1 cond 0.905 W, sw 5.031 W; D1 cond 2.456 W
+3-5 ms: Q1 cond 0.878 W, sw 4.988 W; D1 cond 2.425 W
+Q1: P = 5.87 W, T_j peak = 44.2 C at 5 ms; settles near 40 + 1.5 K/W * P = 48.8 C
 </code></pre></div>
 <p><code>P_avg</code> of a PWL diode is the mean of <code>v*i</code>; <code>V_f</code> is 0 unless set
 (trap 1). Diode losses are only as good as the diode current;
@@ -2786,7 +2828,7 @@ turn-off, with <code>V_R</code> read one <code>t_rr</code> (default 100 ns) afte
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"P_rr = </span><span class="si">{</span><span class="n">rr</span><span class="p">[</span><span class="s1">'D1'</span><span class="p">][</span><span class="s1">'P_sw_avg'</span><span class="p">]</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> W, </span><span class="si">{</span><span class="n">rr</span><span class="p">[</span><span class="s1">'D1'</span><span class="p">][</span><span class="s1">'n_turn_off_events'</span><span class="p">]</span><span class="si">}</span><span class="s2"> "</span>
       <span class="s2">"turn-offs (10 uJ * 100 kHz = 1 W at V_R = 24 V)"</span><span class="p">)</span>
 </code></pre></div>
-<div class="highlight"><pre><span></span><code>P_rr = 0.988 W, 500 turn-offs (10 uJ * 100 kHz = 1 W at V_R = 24 V)
+<div class="highlight"><pre><span></span><code>P_rr = 0.986 W, 499 turn-offs (10 uJ * 100 kHz = 1 W at V_R = 24 V)
 </code></pre></div>
 <h3 id="35-yaml-netlist">3.5 YAML netlist<a class="headerlink" href="#35-yaml-netlist" title="Permanent link">&para;</a></h3>
 <p><code>p.load_yaml_*</code> return a <code>LoadedCircuit</code> (<code>.builder</code>, <code>.options</code>).
@@ -2833,7 +2875,7 @@ No gate drive in YAML: pass a <code>switch_fn</code>.
 </code></pre></div>
 <div class="highlight"><pre><span></span><code>R_load =   5.0 ohm -&gt; V_out = 12.00 V
 R_load =  10.0 ohm -&gt; V_out = 12.00 V
-R_load = 100.0 ohm -&gt; V_out = 15.79 V
+R_load = 100.0 ohm -&gt; V_out = 15.75 V
 </code></pre></div>
 <p>At 100 ohm the buck is in DCM, so <code>V_out</code> &gt; <code>D * V_in</code>. <code>p.sweep_path_aware</code> reuses the factorisation for R/L/C-only
 sweeps; <code>parallel=True</code> runs on threads when the step loop is native.
@@ -2924,8 +2966,8 @@ p.time_average(t, y, t_from=None, t_to=None)
 p.time_rms(t, y, t_from=None, t_to=None)
 p.add_bridge_rectifier(builder, name, *, ac_a, ac_b, dc_pos, dc_neg, g_on=1000.0, g_off=1e-09, V_th=0.7, V_f=0.0, ...)
 p.add_three_phase_vsi(builder, name, *, vdc_pos, vdc_neg, out_a, out_b, out_c, R_on=0.001, R_off=1000000000.0, with_freewheel_diodes=True, V_f=0.7, R_d=0.05, V_th=0.0, ...)
-p.load_yaml_string(yaml_text, *, allow_native_code=None)
-p.load_yaml_file(path, *, allow_native_code=None)
+p.load_yaml_string(yaml_text, *, allow_native_code=None, switch_form='conductance')
+p.load_yaml_file(path, *, allow_native_code=None, switch_form='conductance')
 p.sweep(builder_factory, *, params, kpi_fn, parallel=False, n_workers=None, backend='auto', verbose=True, **simulate_kwargs)
 p.device_loss_summary(builder, result, *, switch_fn=None, core_loss_specs=None, diode_specs=None, switch_specs=None, conduction_specs=None, t_from=None, t_to=None)
 p.device_thermal_summary(builder, result, *, thermal_specs, T_ambient_C=25.0, switch_fn=None, ...)
@@ -2991,7 +3033,7 @@ Other <code>simulate</code> keywords: <code>switch_fn</code>, <code>t_start</cod
 <tr>
 <td>5</td>
 <td>Loosening <code>tol_newton_dx</code> / <code>tol_newton_res</code> fixes a Newton abort</td>
-<td>Both are absolute on purpose. Snubbed flyback, <code>tol_newton_dx=1e-5, tol_newton_res=1e-4</code>: <code>auto</code> 3.53 V, fixed engine 15.31 V, silently</td>
+<td>Both are absolute on purpose. Formerly, snubbed flyback, <code>tol_newton_dx=1e-5, tol_newton_res=1e-4</code>: <code>auto</code> 3.53 V, fixed engine 15.31 V, silently</td>
 <td>Keep the defaults; read the abort; run <code>engine='pwl'</code> with <code>dt</code>; fix gate edges, body diodes, initial state</td>
 </tr>
 <tr>
@@ -3003,7 +3045,7 @@ Other <code>simulate</code> keywords: <code>switch_fn</code>, <code>t_start</cod
 <tr>
 <td>7</td>
 <td>Tie an isolated secondary or a floating neutral to ground with a tiny resistor</td>
-<td>A milliohm tie is a galvanic bond. Tutorial 04's VSI: a 1 mOhm neutral-to-rail tie drove 58.8 A DC per phase</td>
+<td>A milliohm tie is a galvanic bond. Tutorial 04's VSI: a 1 mOhm neutral-to-rail tie drove 60.0 A DC per phase</td>
 <td>Leave it to <code>auto_regularize</code> (default on): the run's copy gets 1 GOhm per floating subnet (<code>res.plan.ties</code>). Own tie: &gt;= 1 MOhm</td>
 </tr>
 <tr>
@@ -3014,21 +3056,21 @@ Other <code>simulate</code> keywords: <code>switch_fn</code>, <code>t_start</cod
 </tr>
 <tr>
 <td>9</td>
-<td>A fixed-step run is second order</td>
-<td>A gate edge, source jump or IC start leaves stale history: 1st order, ringing. RL i0=1: 1.85e-3 at dt=1e-5, 0.92e-3 at 5e-6</td>
-<td><code>discontinuity_restart=True</code> (6.3): gate read at step start; jumping <code>b_extra_fn</code> needs <code>.next_jump_after</code>; jumps: <code>reinit_records</code>, not in windows. Sample 0 reads 0 V</td>
+<td><code>discontinuity_restart=False</code> is harmless</td>
+<td>Stale history at each gate edge, source jump and start: first order, ringing</td>
+<td>Keep the default</td>
 </tr>
 <tr>
 <td>10</td>
 <td>Any <code>dt</code> works with PWM</td>
-<td>Gate edges land on the <code>dt</code> grid unless split. Buck D = 0.25, 100 kHz, <code>make_pwm_switch_fn</code>: 6.24 V at <code>dt=2e-7</code> (12.5 steps run as 13), 6.00 V at <code>1e-7</code></td>
-<td>Whole-step <code>D/f_sw</code> (3.2), or 6.3 + <code>enable_substep_state_correction=True</code>: helper edges are split, order 2</td>
+<td>With the split off (<code>discontinuity_restart=False</code>) gate edges land on the <code>dt</code> grid. Buck D = 0.25, 100 kHz, <code>make_pwm_switch_fn</code>: 6.24 V at <code>dt=2e-7</code> (12.5 steps run as 13), 6.00 V at <code>1e-7</code>; split on (default): 6.00 V at both</td>
+<td>Keep the split on (edges split, order 2), or whole-step <code>D/f_sw</code> (3.2)</td>
 </tr>
 <tr>
 <td>11</td>
 <td>Omitting <code>switch_fn</code> leaves switches open</td>
-<td>With <code>dt</code>, undriven controlled switches are ALL CLOSED, <code>simulate</code> only warns: the buck of 3.2 runs at D = 1, settles at 24.0 V, not 12 V; without <code>dt</code>, <code>auto</code> refuses</td>
-<td>Always pass <code>switch_fn</code> with controlled switches</td>
+<td>Undriven switches are refused by name; <code>undriven='closed'</code> runs them ALL CLOSED: the buck of 3.2 then settles at 24.0 V, not 12 V</td>
+<td>Pass <code>switch_fn</code> for controlled switches</td>
 </tr>
 <tr>
 <td>12</td>
@@ -3044,9 +3086,9 @@ Other <code>simulate</code> keywords: <code>switch_fn</code>, <code>t_start</cod
 </tr>
 <tr>
 <td>14</td>
-<td><code>p.time_rms</code> (and <code>.rms</code>) of a switched current is exact on a fixed grid</td>
+<td><code>p.time_rms(t, y)</code> of a switched current is exact on a fixed grid</td>
 <td>Lines join the samples: each edge is a one-step ramp. Buck switch: -6.8e-3 / -3.4e-3 at <code>dt</code> = 1e-7 / 5e-8; restart rule -9.3e-4 / -4.5e-4. <code>device_loss_summary</code>'s <code>i_rms</code> is right</td>
-<td>Restart rule: <code>v = p.with_event_limits(res)</code>, <code>p.time_rms(v.times, v.i(...))</code>; without it <code>np.sqrt(p.time_average(t, i**2))</code></td>
+<td>Pass the result: <code>p.time_rms(res, "i(Q1)", t_from=...)</code> (= <code>res.rms</code>), rule on or off</td>
 </tr>
 <tr>
 <td>15</td>
@@ -3141,15 +3183,15 @@ and compare time-weighted statistics, never sample means:</p>
     <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">r</span><span class="o">.</span><span class="n">engine_used</span><span class="si">:</span><span class="s2">6s</span><span class="si">}</span><span class="s2"> time-weighted </span><span class="si">{</span><span class="n">p</span><span class="o">.</span><span class="n">time_average</span><span class="p">(</span><span class="n">t</span><span class="p">,</span><span class="w"> </span><span class="n">v</span><span class="p">,</span><span class="w"> </span><span class="n">t_from</span><span class="o">=</span><span class="mf">2e-3</span><span class="p">)</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> V, "</span>
           <span class="sa">f</span><span class="s2">"sample mean </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">v</span><span class="p">)[</span><span class="n">t</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="mf">2e-3</span><span class="p">]</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> V"</span><span class="p">)</span>
 </code></pre></div>
-<div class="highlight"><pre><span></span><code>pwl    time-weighted 6.331 V, sample mean 6.330 V
+<div class="highlight"><pre><span></span><code>pwl    time-weighted 6.330 V, sample mean 6.329 V
 trbdf2 time-weighted 6.330 V, sample mean 4.607 V
 </code></pre></div>
 <p>The engines agree; the sample mean on the variable grid does not.
 When two engines disagree, check the metric before blaming an engine.
 Compare ripple too: the buck of 3.2 reads 11.999 V on both engines but
-16.8 mV pp with <code>dt</code> and 15.4 mV without (analytic 16.0 mV): <code>min</code>,
+16.8 mV pp with <code>dt</code> and 16.7 mV without (analytic 16.0 mV): <code>min</code>,
 <code>max</code> and <code>ripple_pp</code> are sample extremes, which the variable grid
-(about 20 samples per period) misses. Read ripple from a fixed-<code>dt</code>
+(about 8 samples per period) can miss. Read ripple from a fixed-<code>dt</code>
 run, or <code>np.interp</code> onto a uniform grid.</p>
 <h3 id="63-step-size-convergence">6.3 Step-size convergence<a class="headerlink" href="#63-step-size-convergence" title="Permanent link">&para;</a></h3>
 <p>Opt in, read <code>res.resolution</code>: <code>lte_max</code> (step truncation over the peak;

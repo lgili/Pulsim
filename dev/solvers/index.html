@@ -2229,6 +2229,48 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../migration-guide/" class="md-nav__link">
         
   
@@ -2542,7 +2584,8 @@
 <li>2nd-order, A-stable, NOT L-stable.</li>
 <li>Cheap: 1 sparse solve per step.</li>
 <li>Used for the bread-and-butter PWM-switched-mode workflow.</li>
-<li><code>discontinuity_restart=True</code> (off by default): the step containing a
+<li><code>discontinuity_restart=True</code> (on by default since 3.0; <code>False</code> is the
+  2.x step): the step containing a
   mask change, diode flip, source jump (or a <code>b_extra_fn</code> jump declared
   through <code>next_jump_after(t)</code>) or inconsistent start, and the next two,
   are Alexander SDIRK(2,2) steps (γ = 1 − 1/√2, L-stable). Each is two
@@ -2551,7 +2594,8 @@
   alternation after them, and resonant modes keep their energy. The
   gate is sampled at the step start, and a source reads its left limit
   at a jump on the step end. <code>engine='trbdf2'</code> and <code>'dsed'</code> refuse it.
-  With it, <code>enable_substep_state_correction=True</code> splits a step at an
+  With it, the event split (<code>enable_substep_state_correction</code>, on by
+  default with the rule) splits a step at an
   event inside it (a gate edge of a schedule with <code>next_edge_after</code>, a
   built-in source jump, a located diode crossing): trapezoid to the
   event, then the SDIRK window from it. Edges off the grid become
@@ -2566,7 +2610,7 @@
   <code>res.reinit_records</code>; an in-loop recorder's lines start from the
   post-jump state, so a window integral is the regular part, as on
   <code>engine='dsed'</code>.</li>
-<li><strong>Resolution diagnostics</strong> (on by default, read-only): the trapezoid's
+<li><strong>Resolution diagnostics</strong> (off by default, read-only): the trapezoid's
   local error <code>(h/12)|f_{k+1} − 2f_k + f_{k−1}|</code> per linear C/L
   (<code>f = i/C</code>, <code>v/L</code> from the companion), over the variable's running
   peak, on three steps under one mask without restart, split, retry or
@@ -2707,7 +2751,8 @@ after a gate edge:</p>
 <li><strong>What <code>rtol</code> bounds.</strong> The error of each step, not of the run. On a
   lightly damped oscillation the steps' errors are mostly phase and add
   up, so the global error grows with the number of periods. Measured
-  (2026-12-03) on the series RLC of <code>high_q_rlc_ringdown</code> (Q = 316,
+  (2026-12-03; the phase and worst-error figures re-measured on 3.0.0,
+  with the trbdf2 accuracy cures on, 2026-12-05: within 2 %) on the series RLC of <code>high_q_rlc_ringdown</code> (Q = 316,
   ~125 steps per period at the default) against its closed form: each
   step's local error, in the controller's own norm (RMS over the states,
   each scaled by <code>atol + rtol·|y|</code>), is 0.71 / 0.73 / 0.73 of its
@@ -2969,9 +3014,24 @@ right limit is <code>res.right_limit_states</code>). Averaging or integrating
 across an event draws the jump as a ramp to the next stored row:
 −0.21 % on a bridge rectifier's window-average diode current with
 <code>engine='exact'</code> and the output rule off (the next row is 1 µs after
-the turn-on), +0.19 % on the fixed engine. Use the recorders,
-<code>device_loss_summary</code>, or a trapezoid over
-<code>pulsim.with_event_limits(res)</code> (<code>with_right_limits(with_inner_events(res))</code>).
+the turn-on), +0.18 % on the fixed engine. Use the recorders,
+<code>device_loss_summary</code>, or the result's own integrals:
+<code>pulsim.time_average(res, "i(D1)", t_from, t_to)</code> /
+<code>pulsim.time_rms(res, ...)</code> (the same as <code>res.avg</code> / <code>res.rms</code> /
+<code>res.integral</code>). These integrate every step as the engine did. That
+includes an event inside a fixed step, and the restart rule's
+quadrature starts: with <code>discontinuity_restart=True</code> the sub-step
+after an event and the next steps start from a stage combination
+(<code>res.quadrature_starts</code>), not from the right limit. A step that
+flips a mask without the rule is read as its midpoint jump.
+<code>pulsim.with_event_limits(res)</code> (<code>with_right_limits(with_inner_events(res))</code>)
+shows the trajectory, for plots, peaks and <code>res.at</code>. Without the restart
+rule a trapezoid over it gives the right mean and charge, but not the
+RMS of a pulsed current (−6.8e-3 on a buck switch at <code>dt</code> = 1e-7). With
+the rule it is wrong for the mean too. On a
+325 V / 1 mΩ bridge at <code>dt</code> = 1 µs, the D1 + D2 charge against
+<code>C·Δv + ∫v/R</code> reads +3.25e-4 over the view, +6.14e-3 over
+<code>res.times</code>, and −6.5e-10 through <code>time_average(res, ...)</code>.
 With <code>output_rtol</code> set the next row is 2 ps after the event, so the
 ramp is 2 ps long (4.3e-9 relative on the same average).</p>
 </div>

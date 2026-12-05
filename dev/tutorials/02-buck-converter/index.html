@@ -2130,6 +2130,48 @@
   
   
     <li class="md-nav__item">
+      <a href="../../release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../migration-guide/" class="md-nav__link">
         
   
@@ -2416,7 +2458,7 @@ an edge of <code>make_pwm_switch_fn</code> that falls on a <code>dt</code> grid 
 at that point, so every period has the same duty: at 9–10 ms of a 10 ms run
 the output shows ≈ 16 mV peak-to-peak, the switching ripple that
 <code>ΔI / (8 f C)</code> predicts. With an on-time that is not a whole number of
-steps the edge moves to the next grid point. See trap 10 and section 3.2
+steps the event split (the default) takes the edge at its own instant. See trap 10 and section 3.2
 of <code>python -m pulsim.guide</code>.</p>
 <h2 id="whats-going-on-internally">What's going on internally<a class="headerlink" href="#whats-going-on-internally" title="Permanent link">&para;</a></h2>
 <ol>
@@ -2453,7 +2495,7 @@ exactly as above:</p>
 </code></pre></div>
 <h2 id="try-this-next">Try this next<a class="headerlink" href="#try-this-next" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>Change duty.</strong> Set <code>DUTY = 0.25</code> → <code>V_out ≈ 5.82 V</code>; <code>DUTY = 0.75</code> → <code>V_out ≈ 17.82 V</code> (means over 9–10 ms of a 10 ms run). Both sit 0.18 V below <code>D · V_in</code> because the fixed-step engine evaluates <code>switch_fn</code> on the <code>dt</code> grid: an on-time of <code>0.25 · 10 µs = 2.5 µs</code> is 12.5 steps of 0.2 µs and is not representable. Halve <code>dt</code> to <code>1e-7</code> (25 steps) and the means become 5.99 V and 17.99 V. Pick <code>dt</code> so that <code>D · T</code> is a whole number of steps.</li>
+<li><strong>Change duty.</strong> Set <code>DUTY = 0.25</code> → <code>V_out ≈ 6.00 V</code>; <code>DUTY = 0.75</code> → <code>V_out ≈ 18.00 V</code> (means over 9–10 ms of a 10 ms run). An on-time of <code>0.25 · 10 µs = 2.5 µs</code> is 12.5 steps of 0.2 µs; the event split (the default) takes the edge at its own instant. With the 2.x defaults (<code>discontinuity_restart=False</code>) the edge moves to the next grid point and the means are 6.24 V and 18.24 V. Pick <code>dt</code> so that <code>D · T</code> is a whole number of steps when you turn the split off.</li>
 <li><strong>Vary frequency.</strong> Drop to <code>F_PWM = 20 kHz</code> and watch the output ripple grow.</li>
 <li><strong>Continuous → discontinuous conduction.</strong> Raise the load resistance to 100 Ω. The inductor current goes to zero each cycle; the diode bit switches OFF too. The cache handles this without any code change.</li>
 <li><strong>Add closed-loop control.</strong> Replace the constant <code>DUTY</code> with a duty-cycle command that depends on <code>v_out</code> (via your own switch_fn lambda). Welcome to compensator design.</li>

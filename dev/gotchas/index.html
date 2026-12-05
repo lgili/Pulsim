@@ -2319,6 +2319,48 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../migration-guide/" class="md-nav__link">
         
   
@@ -2760,11 +2802,12 @@
 scale, and on a stall they often look converged (<code>dx/|x| ~ 1e-9</code>).
 That is not permission to loosen the tolerances. They are absolute on
 purpose: an absolute step test is what keeps Newton off a spurious
-root, and loosening it has produced silently wrong answers. Measured:
-the snubbed flyback in <code>test_saturable_transformer.py</code> aborts at
-<code>h_min</code> on <code>engine='trbdf2'</code>; with <code>tol_newton_dx=1e-5,
-tol_newton_res=1e-4</code> it completes and reports V_out = 3.53 V, while
-<code>engine='pwl', dt=1e-8</code> gives 15.31 V.</p>
+root, and loosening it has produced silently wrong answers. Measured
+before a TR-BDF2 fix: the snubbed flyback in <code>test_saturable_transformer.py</code> aborted
+at <code>h_min</code> on <code>engine='trbdf2'</code>; with <code>tol_newton_dx=1e-5,
+tol_newton_res=1e-4</code> it completed and reported V_out = 3.53 V, while
+<code>engine='pwl', dt=1e-8</code> gave 15.31 V. (That stall is cured: <code>trbdf2</code>
+now gives 15.31 V with or without the loosened tolerances.)</p>
 <p>Since <code>add-newton-roundoff-acceptance</code> a transient solve that runs
 out of iterations with <code>||dx||</code> stagnated at roundoff is accepted when
 every row's residual is within 8 eps of the magnitudes that row sums
@@ -2776,11 +2819,16 @@ declines, the abort message says why (the row's backward error, the
 step ceiling, whether <code>||dx||</code> stagnated).</p>
 <p><strong>Fix:</strong> look at the device the message names, and cross-check on the
 other engine (<code>engine='pwl'</code> with an explicit <code>dt</code>). On the fixed
-engine, do NOT reach for a smaller <code>dt</code>: a Newton abort there with PWL
-diodes next to a Newton device is the known diode-mask chatter, which
-gets worse as <code>dt</code> shrinks (the PSFB reproducer aborts at 10 ns and
-runs at 50 ns). Use a coarser <code>dt</code>, or smooth Shockley junctions
-(<code>add_shockley_diode</code>) for those diodes.</p>
+engine, do NOT reach for a smaller <code>dt</code>: a Newton abort there at a node
+of a nearly floating subnet (a secondary held to ground only by the
+preflight's 1 GOhm tie) gets worse as <code>dt</code> shrinks (with
+<code>discontinuity_restart=False</code> the PSFB reproducer aborts at 2 ns and
+runs at 5 ns; with the restart rule, the default of the number-changing
+release, it runs at 10, 5 and 2 ns). Use a coarser <code>dt</code>, or tie the
+floating output to ground with a resistor: as the subnet's only path to
+ground it carries no current in exact arithmetic. The same resistor
+removes the approximation a run warns about when it accepted solves
+"with the floating subnet tied" (<code>res.counters['newton_tie_accepts']</code>).</p>
 <h3 id="symptom-residual-oscillates-but-doesnt-shrink">Symptom: residual oscillates but doesn't shrink<a class="headerlink" href="#symptom-residual-oscillates-but-doesnt-shrink" title="Permanent link">&para;</a></h3>
 <p>You hit a Newton "limit cycle" — the iterate ping-pongs between two faces of a non-smooth feature.</p>
 <p><strong>Fix:</strong> the trust-region Newton (V5) and pseudo-transient continuation (V10) are designed for this. Set <code>opts.max_newton_iterations = 50</code> and let the solver escalate strategies internally.</p>
@@ -2811,33 +2859,39 @@ floored at 1e-3 of its kind's peak; threshold 1e-2), <code>ringing</code> (runs 
 <blockquote>
 <p>= 4 sign-alternating steps above 1 % locally and 1e-3 of the entry's
 peak) and <code>unestimated_fraction</code> (warned above 0.5: such a run is not
-shown to be resolved). RC stepped at <code>dt = 10τ</code>: 0.35 and a run of 8 on
-<code>V(out)</code>; at <code>τ/10</code>: 3.3e-4, silent. The estimate is not a bound and
+shown to be resolved). RC stepped at <code>dt = 10τ</code>: 0.011 and a run of 13
+on the source current (0.35 and a run of 8 on <code>V(out)</code> with
+<code>discontinuity_restart=False</code>); at <code>τ/10</code>: 1.1e-4 (3.3e-4), silent. The estimate is not a bound and
 does not cover the stateful devices' internal states: no warning is not
 a proof (halve <code>dt</code>).</p>
 </blockquote>
 <p>If <code>dt</code> is too large compared to the system's smallest time constant, the trapezoidal companion can ring (overshoot a true exponential by 10-20 %).</p>
 <p><strong>Heuristic:</strong> use <code>dt ≤ min(τ) / 10</code> where <code>τ</code> are the RC and L/R time constants. For switching circuits, also enforce <code>dt ≤ T_PWM / 200</code> (catch the ON/OFF edge within 1 sample even when the PWM frequency drifts).</p>
 <h3 id="symptom-alternation-after-a-switching-edge-or-first-order-with-dt">Symptom: alternation after a switching edge, or first order with <code>dt</code><a class="headerlink" href="#symptom-alternation-after-a-switching-edge-or-first-order-with-dt" title="Permanent link">&para;</a></h3>
-<p>By default <code>engine='pwl'</code> carries the trapezoidal derivative across a
+<p>With <code>discontinuity_restart=False</code> (the 2.x default) <code>engine='pwl'</code>
+carries the trapezoidal derivative across a
 gate edge, a diode flip, a source jump and the start: an idle DCM
 switch node alternates between about 0.5 V and 26 V instead of sitting
 at <code>v_out</code>, and halving <code>dt</code> only halves the error.</p>
-<p><strong>Fix:</strong> <code>simulate(..., discontinuity_restart=True)</code>. The step with a
+<p><strong>Fix:</strong> the restart rule, on by default since 3.0
+(<code>discontinuity_restart=True</code>). The step with a
 discontinuity and the next two become SDIRK(2,2) steps (buck <code>i_L</code> error
 1.18e-2 A → 1.17e-7 A at T/50, order 2). A <code>b_extra_fn</code> that jumps must
 declare it (<code>fn.next_jump_after = lambda t: ...</code>) to be restarted. The gate of
 step <code>(t_{k-1}, t_k]</code> is then <code>switch_fn(t_{k-1})</code>: a closure with edges
 on the grid keeps its duty and moves one step; a left-continuous one
-(<code>t &gt; te</code>) becomes one step late. Edges off the <code>dt</code> grid stay first
-order; <code>res.n_restart_steps</code> counts the restarts.</p>
+(<code>t &gt; te</code>) becomes one step late. Edges off the <code>dt</code> grid are second
+order where the event split (on with the rule) takes them at their
+instant (a schedule with <code>next_edge_after</code>, a source jump, a diode
+crossing; see <a href="../solvers/">Solvers</a>), first order otherwise;
+<code>res.n_restart_steps</code> counts the restarts.</p>
 <h3 id="symptom-wall-clock-time-too-long">Symptom: wall-clock time too long<a class="headerlink" href="#symptom-wall-clock-time-too-long" title="Permanent link">&para;</a></h3>
 <p><code>run_transient</code> is linear in <code>N_steps</code>. If a 100 µs simulation at <code>dt = 1 ns</code> takes too long, you have 100,000 steps — even at 10 µs per step, that's a second.</p>
 <p><strong>Fix:</strong> profile to confirm where time is spent. The cache lookup is O(1); the trap solve is O(state_size) for a triangular back-sub. Newton refresh dominates for nonlinear circuits.</p>
 <h3 id="symptom-the-average-changes-when-i-drop-dt">Symptom: the average changes when I drop <code>dt</code><a class="headerlink" href="#symptom-the-average-changes-when-i-drop-dt" title="Permanent link">&para;</a></h3>
 <p>Without <code>dt</code> the grid is variable-step: samples cluster around events,
 so <code>v[t &gt; t0].mean()</code> over-weights them (an L–D–RC rectifier reads
-3.04 V instead of 6.33 V on TR-BDF2). The circuit did not change; the
+4.61 V instead of 6.33 V on TR-BDF2). The circuit did not change; the
 metric did. Use <code>p.steady_state_stats(res, "out", t_from=t0)</code> or
 <code>p.time_average(res.times, v, t0)</code> — see
 <a href="../api-reference/#statistics-over-a-result-time-weighted">Statistics over a result</a>.

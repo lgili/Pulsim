@@ -423,9 +423,9 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#new-in-21" class="md-nav__link">
+  <a href="#new-in-30" class="md-nav__link">
     <span class="md-ellipsis">
-      New in 2.1
+      New in 3.0
     </span>
   </a>
   
@@ -597,9 +597,9 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#new-in-21" class="md-nav__link">
+  <a href="#new-in-30" class="md-nav__link">
     <span class="md-ellipsis">
-      New in 2.1
+      New in 3.0
     </span>
   </a>
   
@@ -2238,6 +2238,48 @@
   
   
     <li class="md-nav__item">
+      <a href="release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="migration-guide/" class="md-nav__link">
         
   
@@ -2325,9 +2367,9 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#new-in-21" class="md-nav__link">
+  <a href="#new-in-30" class="md-nav__link">
     <span class="md-ellipsis">
-      New in 2.1
+      New in 3.0
     </span>
   </a>
   
@@ -2422,12 +2464,14 @@
 <li>You're doing <strong>RF / high-frequency PCB</strong> simulations with distributed elements — Pulsim is lumped-only.</li>
 <li>You need built-in convergence retries that mask physically dubious circuits — the kernel's Newton is principled but unforgiving; expect to think about your circuit.</li>
 </ul>
-<h2 id="new-in-21">New in 2.1<a class="headerlink" href="#new-in-21" title="Permanent link">&para;</a></h2>
-<p>New engines, devices and analyses behind options that default off, and
-many silent wrong answers corrected. Some 2.0 results move and some 2.0
-calls now raise a named error: read the
-<a href="migration-guide/#from-20-to-21">2.0 → 2.1 migration notes</a> and the
-<a href="known-limitations/">known limitations</a> before upgrading a study.</p>
+<h2 id="new-in-30">New in 3.0<a class="headerlink" href="#new-in-30" title="Permanent link">&para;</a></h2>
+<p>The options that defaulted off in 2.x are the defaults now (the fixed
+engine's restart rule and event split, the exact engine's output rule,
+undriven switches refused, controller ticks at their own instant), so
+fixed-step results move, mostly toward the truth: read the <a href="release-3.0-notes/">3.0 release notes</a>, the
+<a href="migration-3.0/">2.x → 3.0 migration notes</a> and the
+<a href="known-limitations/">known limitations</a> before upgrading a study. The
+<a href="migration-guide/#from-20-to-21">2.0 → 2.1 notes</a> are kept.</p>
 <h2 id="using-pulsim-with-ai-assistants">Using Pulsim with AI assistants<a class="headerlink" href="#using-pulsim-with-ai-assistants" title="Permanent link">&para;</a></h2>
 <p>AI coding assistants were trained on Pulsim 1.x and on other simulators.
 Point them at the guide that ships with the package, <code>python -m

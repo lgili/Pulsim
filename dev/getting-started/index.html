@@ -2121,6 +2121,48 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../migration-guide/" class="md-nav__link">
         
   
@@ -2336,7 +2378,7 @@ features live in extras, so the base install stays small:</p>
 <p>Check the install:</p>
 <div class="highlight"><pre><span></span><code>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import pulsim as p; print(p.__version__)"</span>
 </code></pre></div>
-<div class="highlight"><pre><span></span><code>2.1.0
+<div class="highlight"><pre><span></span><code>3.0.0
 </code></pre></div>
 <h2 id="your-first-transient-an-rc-in-a-few-lines">Your first transient — an RC in a few lines<a class="headerlink" href="#your-first-transient-an-rc-in-a-few-lines" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -2354,13 +2396,12 @@ features live in extras, so the base install stays small:</p>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"v_C(1τ) = </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">interp</span><span class="p">(</span><span class="mf">1e-3</span><span class="p">,</span><span class="w"> </span><span class="n">res</span><span class="o">.</span><span class="n">times</span><span class="p">,</span><span class="w"> </span><span class="n">v_c</span><span class="p">)</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> V  [</span><span class="si">{</span><span class="n">res</span><span class="o">.</span><span class="n">engine_used</span><span class="si">}</span><span class="s2">]"</span><span class="p">)</span>
 </code></pre></div>
 <p>Expected output:
-<div class="highlight"><pre><span></span><code>v_C(1τ) = 3.151 V  [pwl]
+<div class="highlight"><pre><span></span><code>v_C(1τ) = 3.161 V  [pwl]
 </code></pre></div></p>
 <p>Passing <code>dt</code> asks for the <strong>fixed-step</strong> trapezoidal engine (<code>pwl</code>). It
-starts from an all-zero state, so the 5 V source is switched on during
-the first step; the response is the exact exponential delayed by half a
-step (<code>dt/2 = 5 µs</code>), which is the 0.3 % gap to 3.161 V. Shrink <code>dt</code> and
-the gap shrinks with it.</p>
+starts from an all-zero state, so the 5 V source switches on at <code>t = 0</code>;
+the engine restarts at that discontinuity, and what is left is the
+trapezoidal rule's own error (1.5e-5 V here, shrinking with <code>dt²</code>).</p>
 <p>Leave <code>dt</code> out and the default <code>engine='auto'</code> picks the engine — here
 the variable-step TR-BDF2 engine, which lands on the analytical value:</p>
 <div class="highlight"><pre><span></span><code><span class="n">res_auto</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">simulate</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="n">t_end</span><span class="o">=</span><span class="mf">5e-3</span><span class="p">)</span>
@@ -2393,7 +2434,7 @@ index it by hand: ask by name.</p>
 <span class="n">i_r</span> <span class="o">=</span> <span class="n">res</span><span class="o">.</span><span class="n">i</span><span class="p">(</span><span class="s2">"R"</span><span class="p">)</span>       <span class="c1"># branch current through R, from n0 to vc</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"i_R(0+) = </span><span class="si">{</span><span class="n">i_r</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mf">1e3</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> mA,  i_R(end) = </span><span class="si">{</span><span class="n">i_r</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> µA"</span><span class="p">)</span>
 </code></pre></div>
-<div class="highlight"><pre><span></span><code>i_R(0+) = 4.975 mA,  i_R(end) = 33.858 µA
+<div class="highlight"><pre><span></span><code>i_R(0+) = 4.950 mA,  i_R(end) = 33.688 µA
 </code></pre></div>
 <h2 id="plotting">Plotting<a class="headerlink" href="#plotting" title="Permanent link">&para;</a></h2>
 <p>Plotting needs the <code>[jupyter]</code> extra (matplotlib). One line plots

@@ -2112,6 +2112,48 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../migration-guide/" class="md-nav__link">
         
   
@@ -2374,7 +2416,8 @@ gate; its ZCS test uses its conduction flag.</p>
   event; the fixed engine with <code>discontinuity_restart=True</code> stores the right
   limit beside the sample) or lower <code>threshold_v</code> only with a truth to hold
   it against.</li>
-<li><strong>The fixed engine without the restart rule</strong> rings on the switch node at a
+<li><strong>The fixed engine without the restart rule</strong> (<code>discontinuity_restart=False</code>,
+  the 2.x default) rings on the switch node at a
   dead-time transition and reads the gate at the step's end; its ZVS fraction
   on the LLC and phase-shifted full-bridge references is wrong by whole events
   (recorded as known disagreements in <code>benchmarks/manifests/v2_triage.yaml</code>).</li>
@@ -2464,7 +2507,7 @@ the 1 µs windows, not an <code>E_oss</code>.</p>
 </tr>
 </tbody>
 </table>
-<p>Use the restart rule (<code>discontinuity_restart=True</code>), <code>trbdf2</code> or <code>dsed</code> for these KPIs.</p>
+<p><code>pwl</code> here is <code>discontinuity_restart=False</code>. Keep the restart rule (the default since 3.0), or use <code>trbdf2</code> or <code>dsed</code>, for these KPIs.</p>
 <h2 id="reference-circuits">Reference circuits<a class="headerlink" href="#reference-circuits" title="Permanent link">&para;</a></h2>
 <p><code>benchmarks/circuits/switching/isolated/llc_half_bridge_zvs.yaml</code> and
 <code>psfb_full_bridge_zvs.yaml</code> (both soft),

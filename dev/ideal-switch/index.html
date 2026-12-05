@@ -2136,6 +2136,48 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../migration-guide/" class="md-nav__link">
         
   
@@ -2432,8 +2474,8 @@ mode is structurally singular or unsupported, <code>simulate()</code> raises
 <tr>
 <td><code>dependent_states</code></td>
 <td>A mode closes a capacitor loop (<code>R_on = 0</code>) or opens an inductor cut-set (<code>g_off = 0</code>), constraining state variables.</td>
-<td><code>engine="pwl"</code> run without <code>discontinuity_restart=True</code>, or a circuit combining <code>R_on=0</code>/<code>g_off=0</code> with a nonlinear stateful device (e.g. <code>SaturableInductor</code>).</td>
-<td>Pass <code>discontinuity_restart=True</code> on <code>pwl</code> (automatic on <code>trbdf2</code>/<code>dsed</code>), or use <code>R_on &gt; 0</code> and <code>g_off &gt; 0</code> with nonlinear stateful models.</td>
+<td><code>engine="pwl"</code> run with <code>discontinuity_restart=False</code> (the restart rule is the default since the number-changing release), or a circuit combining <code>R_on=0</code>/<code>g_off=0</code> with a nonlinear stateful device (e.g. <code>SaturableInductor</code>).</td>
+<td>Keep the default <code>discontinuity_restart=True</code> on <code>pwl</code> (automatic on <code>trbdf2</code>/<code>dsed</code>), or use <code>R_on &gt; 0</code> and <code>g_off &gt; 0</code> with nonlinear stateful models.</td>
 </tr>
 </tbody>
 </table>
@@ -2477,7 +2519,8 @@ forward-biased into a zero-impedance loop raises <code>ideal_voltage_loop</code>
 <span class="n">b_cut</span><span class="o">.</span><span class="n">add_inductor</span><span class="p">(</span><span class="s2">"L"</span><span class="p">,</span> <span class="s2">"b"</span><span class="p">,</span> <span class="s2">"gnd"</span><span class="p">,</span> <span class="mf">1e-3</span><span class="p">)</span>
 <span class="k">try</span><span class="p">:</span>
     <span class="n">p</span><span class="o">.</span><span class="n">simulate</span><span class="p">(</span><span class="n">b_cut</span><span class="p">,</span> <span class="n">t_end</span><span class="o">=</span><span class="mf">1e-4</span><span class="p">,</span> <span class="n">dt</span><span class="o">=</span><span class="mf">5e-5</span><span class="p">,</span> <span class="n">engine</span><span class="o">=</span><span class="s2">"pwl"</span><span class="p">,</span>
-               <span class="n">switch_fn</span><span class="o">=</span><span class="k">lambda</span> <span class="n">t</span><span class="p">:</span> <span class="n">p</span><span class="o">.</span><span class="n">SwitchStateMask</span><span class="p">(</span><span class="mi">1</span><span class="p">))</span>
+               <span class="n">switch_fn</span><span class="o">=</span><span class="k">lambda</span> <span class="n">t</span><span class="p">:</span> <span class="n">p</span><span class="o">.</span><span class="n">SwitchStateMask</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span>
+               <span class="n">discontinuity_restart</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>   <span class="c1"># the default restart takes the jump</span>
 <span class="k">except</span> <span class="n">p</span><span class="o">.</span><span class="n">UnsupportedError</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>
     <span class="nb">print</span><span class="p">(</span><span class="s2">"3:"</span><span class="p">,</span> <span class="n">exc</span><span class="o">.</span><span class="n">engine</span><span class="p">,</span> <span class="n">exc</span><span class="o">.</span><span class="n">feature</span><span class="p">,</span> <span class="n">exc</span><span class="o">.</span><span class="n">device</span><span class="p">,</span> <span class="n">exc</span><span class="o">.</span><span class="n">kind</span><span class="p">)</span>
 </code></pre></div>
@@ -2500,7 +2543,7 @@ onto the constraint manifold:</p>
   charge <span class="arithmatex">\(\Lambda\)</span> [<span class="arithmatex">\(\text{C}\)</span>] and removing
   <span class="arithmatex">\(\Delta W = \frac{1}{2} \frac{C_1 C_2}{C_1 + C_2} (v_1 - v_2)^2\)</span> [<span class="arithmatex">\(\text{J}\)</span>].</li>
 </ul>
-<p>On <code>pwl</code> (with <code>discontinuity_restart=True</code>) and <code>trbdf2</code>, three SDIRK(2,2)
+<p>On <code>pwl</code> (with <code>discontinuity_restart=True</code>, the default) and <code>trbdf2</code>, three SDIRK(2,2)
 steps execute the projection cleanly without trapezoidal ringing, and each
 non-zero jump is appended to <code>res.reinit_records</code> (<code>ReinitRecord</code>):</p>
 <ul>
@@ -2778,9 +2821,9 @@ V(p - n) at 40 ms = 63.75 V, closed form 63.75 V
   forward drop).</li>
 <li><strong>Fixed-step discontinuities:</strong> PSIM runs with a fixed <code>dt</code> and silently
   absorbs switching impulses across capacitors or inductors. In Pulsim with
-  <code>dt</code> passed (<code>engine="pwl"</code>), pass <code>discontinuity_restart=True</code> whenever
-  ideal elements can form capacitor loops or inductor cut-sets—otherwise <code>pwl</code>
-  raises <code>UnsupportedError(feature="dependent_states")</code>. Check
+  <code>dt</code> passed (<code>engine="pwl"</code>), keep the default <code>discontinuity_restart=True</code>
+  whenever ideal elements can form capacitor loops or inductor cut-sets: with
+  <code>False</code> <code>pwl</code> raises <code>UnsupportedError(feature="dependent_states")</code>. Check
   <code>res.reinit_records</code> (or <code>on_impulse="warn"</code>) to audit any impulsive loss.</li>
 </ul>
 <h3 id="porting-from-plecs">Porting from PLECS<a class="headerlink" href="#porting-from-plecs" title="Permanent link">&para;</a></h3>
@@ -2791,8 +2834,8 @@ V(p - n) at 40 ms = 63.75 V, closed form 63.75 V
   <code>V_f</code> for the diode forward drop.</li>
 <li><strong>Variable-step vs fixed-step:</strong> omit <code>dt</code> to use <code>engine="trbdf2"</code> (or pass
   <code>engine="dsed"</code> for exact event propagation); both run SDIRK/exact
-  projections automatically on dependent modes. With fixed <code>dt</code>, pass
-  <code>discontinuity_restart=True</code> and <code>enable_substep_state_correction=True</code>.</li>
+  projections automatically on dependent modes. With fixed <code>dt</code>, the defaults
+  (<code>discontinuity_restart=True</code> with the event split) do the same.</li>
 <li><strong>Multi-diode commutation:</strong> pass <code>mode_selection="lcp"</code> (or <code>"auto"</code>) so
   coupled diodes resolve via the LCP without artificial <code>V_th</code> bands.</li>
 <li><strong>Strict structural checks and loss accounting:</strong> unlike PLECS, Pulsim

@@ -2130,6 +2130,48 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../migration-guide/" class="md-nav__link">
         
   
@@ -2473,8 +2515,9 @@ post-event stage's factor; no extra factorization). <code>dtau/dp</code> is</p>
 <li><code>0</code> at a gate edge of a fixed schedule (no jump; carried even without
   event splitting).</li>
 </ul>
-<p>Carried: diode crossings on <code>pwl</code> with <code>enable_substep_state_correction=True</code>
-(the crossing is located and the step split there) and on <code>trbdf2</code> (the
+<p>Carried: diode crossings on <code>pwl</code> with the event split (the default since
+3.0; <code>enable_substep_state_correction</code>: the crossing is located and the step
+split there) and on <code>trbdf2</code> (the
 step lands on the located crossing); duty and fixed gate edges on both.</p>
 <p>Refused by name (<code>UnsupportedError</code>, feature <code>sensitivities</code> unless noted):</p>
 <ul>

@@ -2094,6 +2094,48 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../migration-guide/" class="md-nav__link">
         
   
@@ -2307,8 +2349,9 @@ at τ, plus the landings above. The line's interpolation error is not part
 of the error estimate, and a wave is only as fine as the steps that first
 recorded it. On a circuit whose only dynamics is the line (resistors and
 lines) driven by a smooth source, nothing refines the step below τ,
-whatever <code>rtol</code> is. A 3.3 MHz sine through a 100 ns line is then off by
-6.6 mV of 0.5 V at any <code>rtol</code>. Set the step ceiling (<code>dt=</code> on <code>trbdf2</code>) to resolve
+whatever <code>rtol</code> is (a sine source still caps the step at <code>1/(20 f)</code>: a
+3.3 MHz sine through a 100 ns line, matched, reads 0.06 mV off of 0.5 V at
+its stored samples at any <code>rtol</code>, 15 ns steps; 3.0.0). Set the step ceiling (<code>dt=</code> on <code>trbdf2</code>) to resolve
 the waves you care about, or use <code>pwl</code> with τ a multiple of <code>dt</code>.</p>
 <h2 id="results-and-snapshots">Results and snapshots<a class="headerlink" href="#results-and-snapshots" title="Permanent link">&para;</a></h2>
 <p><code>res.i("T")</code> is the current into port a and <code>res.i("T.b")</code> the current

@@ -2241,6 +2241,48 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../migration-guide/" class="md-nav__link">
         
   
@@ -2957,9 +2999,11 @@ together.</p>
 <hr />
 <h2 id="engines-and-limits">Engines and limits<a class="headerlink" href="#engines-and-limits" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>Engines.</strong> <code>pwl</code> (the default) runs a block in label time: the tick
-  at <code>kT</code> samples the state of the step before and holds from there
-  (docs/control-graph.md). <code>engine="trbdf2"</code> lands its steps on the
+<li><strong>Engines.</strong> <code>pwl</code> (the default) runs a block in state time since 3.0
+  (<code>control_tick="state"</code>): the tick at <code>kT</code> samples <code>v(kT)</code> and holds
+  from <code>kT</code>; <code>control_tick="label"</code> gives 2.x's label time, where it
+  samples the state of the step before (docs/control-graph.md).
+  <code>engine="trbdf2"</code> lands its steps on the
   block's ticks: it samples <code>v(kT)</code> and holds from <code>kT</code> (the state-time
   law), and agrees with <code>pwl</code> as <code>dt -&gt; 0</code>. <code>engine="auto"</code> keeps routing
   a circuit with C blocks to <code>pwl</code>. The exact strategy

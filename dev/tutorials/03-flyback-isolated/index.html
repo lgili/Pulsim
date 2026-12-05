@@ -2121,6 +2121,48 @@
   
   
     <li class="md-nav__item">
+      <a href="../../release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../migration-guide/" class="md-nav__link">
         
   
@@ -2370,16 +2412,21 @@ bits: event detection flips them when their current tries to reverse.</p>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"V_out (mean over last half) = </span><span class="si">{</span><span class="n">v_mean</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> V"</span><span class="p">)</span>
 </code></pre></div>
 <p>Expected output (the run also prints the preflight warning about the
-<code>R_auto_iso_sec_gnd</code> tie described above):
-<div class="highlight"><pre><span></span><code>V_out (mean over last half) = 10.73 V
+<code>R_auto_iso_sec_gnd</code> tie described above, and warnings about the
+leakage current cut at every turn-off, explained below):
+<div class="highlight"><pre><span></span><code>V_out (mean over last half) = 10.41 V
 </code></pre></div></p>
 <p>For an ideal 1:1 ratio at 40 % duty in continuous conduction,
 <code>V_out = V_in · D / (1 − D) = 16 V</code>. The run lands well below that
 because <code>k = 0.95</code> leaves 5 % of each winding (10 µH) as leakage, and
-nothing clamps it: the leakage energy rings the primary switch node up
-to ≈ 770 V at every turn-off instead of reaching the output. Raise the
-coupling and the output climbs to the ideal value — <code>k = 0.99</code> gives
-14.57 V and <code>k = 0.999</code> gives 15.98 V (same run, mean over 9–10 ms).</p>
+nothing clamps it: at every turn-off the ideal switch cuts the leakage
+current in an instant, and its energy is lost instead of reaching the
+output (the run warns that the 1000 cuts destroyed 36 mJ). That is the
+limit of a clamp whose voltage rises without bound: with an ideal diode
+from <code>sw_pri</code> to a stiff 300 V, 1 kV and 10 kV source, the same circuit
+gives 10.37 V, 10.40 V and 10.41 V on <code>engine='trbdf2'</code>. Raise the
+coupling and the output climbs toward the ideal value — <code>k = 0.99</code> gives
+14.41 V and <code>k = 0.999</code> gives 15.82 V (same run, mean over 9–10 ms).</p>
 <h2 id="two-switch-states-four-commutations">Two switch states, four commutations<a class="headerlink" href="#two-switch-states-four-commutations" title="Permanent link">&para;</a></h2>
 <p>The flyback alternates between two large-signal states:</p>
 <ol>

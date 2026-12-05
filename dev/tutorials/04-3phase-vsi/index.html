@@ -2121,6 +2121,48 @@
   
   
     <li class="md-nav__item">
+      <a href="../../release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../migration-guide/" class="md-nav__link">
         
   
@@ -2353,23 +2395,25 @@
 - Compares one carrier at <code>F_CARRIER</code> with three sinusoidal references at <code>F_MOD</code> (0°, −120°, −240° on legs A/B/C).
 - Drives each leg's HS-LS pair complementarily, with the requested symmetric dead time (shoot-through is prevented by construction).
 - Leaves the body-diode bits OFF; event detection turns them on when they must conduct.</p>
-<p><code>dead_time = 0</code> here because the fixed-step engine evaluates <code>switch_fn</code>
-on the <code>dt = 2 µs</code> grid: a dead time shorter than <code>dt</code> is not
-representable. To study dead-time distortion, shrink <code>dt</code> well below
-the dead time first.</p>
+<p><code>dead_time = 0</code> keeps this first run simple. The helper declares its
+edges and the engine takes each at its own instant, so a dead time
+shorter than <code>dt</code> is simulated too: with <code>0.5e-6</code> the analysis below
+reads a <code>V_ab</code> fundamental of 308.2 V instead of 312.6 V, the 4.4 V
+loss a run at <code>dt = 0.125 µs</code> gives.</p>
 <h2 id="run-analyse">Run + analyse<a class="headerlink" href="#run-analyse" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><span class="n">res</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">simulate</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="n">t_end</span><span class="o">=</span><span class="mf">100e-3</span><span class="p">,</span> <span class="n">dt</span><span class="o">=</span><span class="mf">2e-6</span><span class="p">,</span> <span class="n">switch_fn</span><span class="o">=</span><span class="n">spwm</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 
-<span class="n">a_idx</span> <span class="o">=</span> <span class="n">b</span><span class="o">.</span><span class="n">node_id_of</span><span class="p">(</span><span class="s2">"a"</span><span class="p">)</span>
-<span class="n">b_idx</span> <span class="o">=</span> <span class="n">b</span><span class="o">.</span><span class="n">node_id_of</span><span class="p">(</span><span class="s2">"b"</span><span class="p">)</span>
-<span class="n">c_idx</span> <span class="o">=</span> <span class="n">b</span><span class="o">.</span><span class="n">node_id_of</span><span class="p">(</span><span class="s2">"c"</span><span class="p">)</span>
-<span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="n">res</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">simulate</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="n">t_end</span><span class="o">=</span><span class="mf">100e-3</span><span class="p">,</span> <span class="n">dt</span><span class="o">=</span><span class="mf">2e-6</span><span class="p">,</span> <span class="n">switch_fn</span><span class="o">=</span><span class="n">spwm</span><span class="p">)</span>
 
-<span class="n">t</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">res</span><span class="o">.</span><span class="n">times</span><span class="p">)</span>
-<span class="n">X</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">res</span><span class="o">.</span><span class="n">states</span><span class="p">)</span>
-<span class="n">v_ab</span> <span class="o">=</span> <span class="n">X</span><span class="p">[:,</span> <span class="n">a_idx</span><span class="p">]</span> <span class="o">-</span> <span class="n">X</span><span class="p">[:,</span> <span class="n">b_idx</span><span class="p">]</span>
-<span class="n">v_bc</span> <span class="o">=</span> <span class="n">X</span><span class="p">[:,</span> <span class="n">b_idx</span><span class="p">]</span> <span class="o">-</span> <span class="n">X</span><span class="p">[:,</span> <span class="n">c_idx</span><span class="p">]</span>
-<span class="n">v_ca</span> <span class="o">=</span> <span class="n">X</span><span class="p">[:,</span> <span class="n">c_idx</span><span class="p">]</span> <span class="o">-</span> <span class="n">X</span><span class="p">[:,</span> <span class="n">a_idx</span><span class="p">]</span>
+<span class="c1"># A line voltage jumps at every PWM edge, and the engine takes each edge</span>
+<span class="c1"># at its own instant, between two stored samples. This view adds both</span>
+<span class="c1"># sides of every edge as rows, so the trapezoids below integrate a jump</span>
+<span class="c1"># as a jump; over the plain samples each edge would be a one-step ramp.</span>
+<span class="n">view</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">with_event_limits</span><span class="p">(</span><span class="n">res</span><span class="p">)</span>
+<span class="n">t</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">view</span><span class="o">.</span><span class="n">times</span><span class="p">)</span>
+<span class="n">v_ab</span> <span class="o">=</span> <span class="n">view</span><span class="o">.</span><span class="n">v</span><span class="p">(</span><span class="s2">"a"</span><span class="p">)</span> <span class="o">-</span> <span class="n">view</span><span class="o">.</span><span class="n">v</span><span class="p">(</span><span class="s2">"b"</span><span class="p">)</span>
+<span class="n">v_bc</span> <span class="o">=</span> <span class="n">view</span><span class="o">.</span><span class="n">v</span><span class="p">(</span><span class="s2">"b"</span><span class="p">)</span> <span class="o">-</span> <span class="n">view</span><span class="o">.</span><span class="n">v</span><span class="p">(</span><span class="s2">"c"</span><span class="p">)</span>
+<span class="n">v_ca</span> <span class="o">=</span> <span class="n">view</span><span class="o">.</span><span class="n">v</span><span class="p">(</span><span class="s2">"c"</span><span class="p">)</span> <span class="o">-</span> <span class="n">view</span><span class="o">.</span><span class="n">v</span><span class="p">(</span><span class="s2">"a"</span><span class="p">)</span>
 
 <span class="c1"># One full fundamental period after the start-up transient (from 50 ms).</span>
 <span class="n">win</span> <span class="o">=</span> <span class="p">(</span><span class="n">t</span> <span class="o">&gt;=</span> <span class="mf">50e-3</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">t</span> <span class="o">&lt;=</span> <span class="mf">50e-3</span> <span class="o">+</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="n">F_MOD</span><span class="p">)</span>
@@ -2391,12 +2435,12 @@ the dead time first.</p>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"V_ab total RMS (fundamental + PWM harmonics) = </span><span class="si">{</span><span class="n">total</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> V"</span><span class="p">)</span>
 </code></pre></div>
 <p>Expected output:
-<div class="highlight"><pre><span></span><code>V_ab: fundamental  313.3 V rms at  +30.1 deg (target 312.3 V)
-V_bc: fundamental  313.0 V rms at  -90.0 deg (target 312.3 V)
-V_ca: fundamental  312.5 V rms at +150.1 deg (target 312.3 V)
-V_ab total RMS (fundamental + PWM harmonics) = 411.2 V
+<div class="highlight"><pre><span></span><code>V_ab: fundamental  312.6 V rms at  +30.1 deg (target 312.3 V)
+V_bc: fundamental  312.5 V rms at  -90.0 deg (target 312.3 V)
+V_ca: fundamental  312.0 V rms at +150.1 deg (target 312.3 V)
+V_ab total RMS (fundamental + PWM harmonics) = 411.0 V
 </code></pre></div></p>
-<p>The three line voltages have equal fundamentals within 0.3 % and sit
+<p>The three line voltages have equal fundamentals within 0.2 % and sit
 120° apart (V_ab leads its phase-A reference by the textbook 30°). The
 target is <code>(√3/2) · M · V_DC / √2 ≈ 312 V</code> for plain sinusoidal PWM
 (no third-harmonic injection). Note the total RMS: a PWM line voltage

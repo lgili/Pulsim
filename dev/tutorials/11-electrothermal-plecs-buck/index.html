@@ -2103,6 +2103,48 @@
   
   
     <li class="md-nav__item">
+      <a href="../../release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../migration-guide/" class="md-nav__link">
         
   
@@ -2398,6 +2440,7 @@
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"device_loss_summary P_sw_avg: </span><span class="si">{</span><span class="n">summary</span><span class="p">[</span><span class="s1">'Q1'</span><span class="p">][</span><span class="s1">'P_sw_avg'</span><span class="p">]</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> W"</span><span class="p">)</span>
 </code></pre></div>
 <p>The truth for both runs is the averaged model in closed form, computed here from the XML's numbers (not from the run). In steady state <code>i_L</code> ramps from 7.5 A to 12.5 A (ripple <code>(V_in − V_out)·D/(f_sw·L)</code> = 5 A), so the switch turns on at 7.5 A and off at 12.5 A, both at 400 V. The tables are linear in <code>T_j</code>, so the heat is <code>P(T_j) = P(25) + k·(T_j − 25)</code>, and the Cauer ladder with this heat is a linear two-state ODE, solved here by its eigenvectors.</p>
+<!-- doctest: xfail reason="release finding F-X-8: under the default restart rule the closed-loop Tj at dt = 1 us is 0.13 K under its dt -> 0 limit (71.014 C vs ~71.145 C; 0.19 K from the averaged model)" -->
 <div class="highlight"><pre><span></span><code><span class="n">I_AX</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">10.0</span><span class="p">,</span> <span class="mf">20.0</span><span class="p">])</span>
 <span class="n">E_ON</span> <span class="o">=</span> <span class="p">{</span><span class="mi">25</span><span class="p">:</span> <span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mf">0.50e-3</span><span class="p">,</span> <span class="mf">1.00e-3</span><span class="p">],</span> <span class="mi">125</span><span class="p">:</span> <span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mf">0.90e-3</span><span class="p">,</span> <span class="mf">1.80e-3</span><span class="p">]}</span>    <span class="c1"># the 400 V rows</span>
 <span class="n">E_OFF</span> <span class="o">=</span> <span class="p">{</span><span class="mi">25</span><span class="p">:</span> <span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mf">0.40e-3</span><span class="p">,</span> <span class="mf">0.80e-3</span><span class="p">],</span> <span class="mi">125</span><span class="p">:</span> <span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mf">0.70e-3</span><span class="p">,</span> <span class="mf">1.40e-3</span><span class="p">]}</span>

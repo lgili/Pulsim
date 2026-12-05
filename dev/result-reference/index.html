@@ -2103,6 +2103,48 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../migration-guide/" class="md-nav__link">
         
   
@@ -2296,8 +2338,9 @@ port's tracker take it as their start). The integration still starts from the ve
 at <code>t_start</code> and <code>step_observer</code>'s calls up to the first step read that vector. Static Newton laws
 (Shockley / Newton diode, level-1 MOSFET, level-1 IGBT without tail) are solved by a Newton
 iteration; a free diode the solved row contradicts is re-decided for row 0 alone (row 0's
-recorded bits follow it; the first step still decides from the given vector). Row 0 keeps the
-given vector when the circuit has a stateful device (nonlinear capacitor, saturable inductor,
+recorded bits follow it; the first step still decides from the given vector). A saturable or
+hysteretic inductor holds its current like a linear one. Row 0 keeps the
+given vector when the circuit has a stateful device (nonlinear capacitor,
 Lauritzen diode, IGBT tail), a machine, a line, a flux node or a <code>b_extra_fn</code>, when that Newton
 solve does not converge (<code>res.start_row_newton_failed</code> is then <code>True</code>), when the declarations
 contradict the circuit, when no diode mode holds, or above 512 unknowns plus capacitors

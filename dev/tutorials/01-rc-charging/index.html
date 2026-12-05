@@ -2103,6 +2103,48 @@
   
   
     <li class="md-nav__item">
+      <a href="../../release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../migration-guide/" class="md-nav__link">
         
   
@@ -2301,18 +2343,17 @@ Vstep         vc ────┤├── gnd
 <p>Expected:
 <div class="highlight"><pre><span></span><code>τ = 1.0 ms
 k·τ |  v_sim    v_exp
-  1  |  6.319    6.321
-  2  |  8.646    8.647
+  1  |  6.321    6.321
+  2  |  8.647    8.647
   3  |  9.502    9.502
 </code></pre></div></p>
-<p>The simulation trails the exponential by 1.8 mV at <code>t = τ</code> (0.7 mV at 2τ).
-That gap is not integration error in the RC: the source jumps 0 → 10 V
-at <code>t = 0</code>, and the trapezoidal rule, which only sees the source at the
-samples <code>t = 0</code> and <code>t = dt</code>, treats the first step as a ramp. The
-response is therefore the exact exponential delayed by half a step,
-<code>dt / 2 = 0.5 µs</code>: compared with <code>V · (1 − exp(−(t − dt/2)/τ))</code> the
-error drops to ~1.5e-7 V. Divide <code>dt</code> by 10 and the gap at <code>t = τ</code>
-shrinks tenfold, to 0.18 mV.</p>
+<p>The simulation is on the exponential to 3.1e-7 V at <code>t = τ</code>. The source
+jumps 0 → 10 V at <code>t = 0</code>; the fixed-step engine restarts at that
+discontinuity instead of treating the first step as a ramp, so what is
+left is the trapezoidal rule's own second-order error: divide <code>dt</code> by 10
+and the error at <code>t = τ</code> shrinks a hundredfold, to 3.1e-9 V. (With
+<code>discontinuity_restart=False</code> the first step is a ramp and the response
+trails by half a step, 1.8 mV at <code>t = τ</code>.)</p>
 <h2 id="what-just-happened">What just happened<a class="headerlink" href="#what-just-happened" title="Permanent link">&para;</a></h2>
 <ol>
 <li><code>add_pulse_voltage_source</code> registered a <code>PulseVoltageSource</code>-kind branch with <code>v_initial = 0</code>, <code>v_pulsed = 10</code>. The MNA system is stamped with <code>V = 0</code> baseline; the time-varying value lives in the <code>b_extra</code> overlay built by <code>run_transient</code>.</li>

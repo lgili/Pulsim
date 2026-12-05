@@ -2148,6 +2148,48 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../migration-guide/" class="md-nav__link">
         
   
@@ -2408,7 +2450,8 @@ just work. This guide is for the cases that don't.</p>
 <span class="c1"># Event splitting — a gate edge (schedules with next_edge_after), a</span>
 <span class="c1"># source jump or a diode crossing inside a fixed-dt step splits it</span>
 <span class="c1"># there (needs the restart rule). Buck at T/100: +7..10 % per step,</span>
-<span class="c1"># second order for edges off the grid.</span>
+<span class="c1"># second order for edges off the grid. Both are on by default in</span>
+<span class="c1"># p.simulate(...) since 3.0; a bare SimulationOptions keeps them off.</span>
 <span class="n">opts</span><span class="o">.</span><span class="n">discontinuity_restart</span> <span class="o">=</span> <span class="kc">True</span>
 <span class="n">opts</span><span class="o">.</span><span class="n">enable_substep_state_correction</span> <span class="o">=</span> <span class="kc">True</span>
 
@@ -2416,7 +2459,8 @@ just work. This guide is for the cases that don't.</p>
 <span class="n">opts</span><span class="o">.</span><span class="n">max_event_iterations</span> <span class="o">=</span> <span class="mi">32</span>
 </code></pre></div>
 <p>The <code>p.simulate(...)</code> ergonomic wrapper accepts each of these as
-a keyword argument:</p>
+a keyword argument (<code>discontinuity_restart=False</code> restores 2.x's fixed
+engine):</p>
 <div class="highlight"><pre><span></span><code><span class="n">res</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">simulate</span><span class="p">(</span>
     <span class="n">b</span><span class="p">,</span> <span class="n">t_end</span><span class="o">=</span><span class="mf">1e-3</span><span class="p">,</span> <span class="n">dt</span><span class="o">=</span><span class="mf">1e-6</span><span class="p">,</span>
     <span class="n">enable_newton_line_search</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>

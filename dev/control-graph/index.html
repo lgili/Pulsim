@@ -2009,6 +2009,48 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../migration-guide/" class="md-nav__link">
         
   
@@ -2397,7 +2439,7 @@ Python call per evaluation.</p>
   you call <code>chain.reset()</code>. A circuit's C blocks do not carry over: every
   run starts each block from its declared initial state (a <code>Circuit</code> is
   immutable, so <code>simulate(c)</code> twice is bit-identical); only
-  <code>resume_from=</code> continues them (graph state in the snapshot is task 6).</li>
+  <code>resume_from=</code> continues them (the graph state rides in the snapshot).</li>
 <li><code>dt</code> passed to a block is its group's period.</li>
 <li>Groups due at the same instant run in one pass of the schedule, so a
   fast group reading a slow group's signal sees that instant's value.</li>
@@ -2442,11 +2484,12 @@ signals.</p>
 on <code>trbdf2</code> (the variable-step engine lands a step on each of those
 instants).</p>
 <h3 id="exact-zero-order-hold-on-pwl">Exact zero-order hold on <code>pwl</code><a class="headerlink" href="#exact-zero-order-hold-on-pwl" title="Permanent link">&para;</a></h3>
-<p>By default the fixed engine averages a source jump into the step after
-it (its trapezoidal history, first order after any discontinuity; see
+<p>With <code>discontinuity_restart=False</code> (the 2.x step) the fixed engine
+averages a source jump into the step after it (its trapezoidal history,
+first order after any discontinuity; see
 <a href="../known-limitations/">known limitations</a>). A driven source declares its
-tick instants, so with <code>discontinuity_restart=True</code> the engine restarts
-on each tick and the hold is exact:</p>
+tick instants, so with the restart rule (the default since 3.0) the
+engine restarts on each tick and the hold is exact:</p>
 <table>
 <thead>
 <tr>
@@ -2456,19 +2499,19 @@ on each tick and the hold is exact:</p>
 </thead>
 <tbody>
 <tr>
-<td><code>pwl</code>, <code>dt</code> = 1 µs</td>
+<td><code>pwl</code>, <code>dt</code> = 1 µs, <code>discontinuity_restart=False</code></td>
 <td>6.148e-5</td>
 </tr>
 <tr>
-<td><code>pwl</code>, <code>dt</code> = 0.1 µs</td>
+<td><code>pwl</code>, <code>dt</code> = 0.1 µs, <code>discontinuity_restart=False</code></td>
 <td>6.138e-6</td>
 </tr>
 <tr>
-<td><code>pwl</code>, <code>dt</code> = 1 µs, <code>discontinuity_restart=True</code></td>
+<td><code>pwl</code>, <code>dt</code> = 1 µs (default: restart rule)</td>
 <td>7.2e-9</td>
 </tr>
 <tr>
-<td><code>pwl</code>, <code>dt</code> = 0.1 µs, <code>discontinuity_restart=True</code></td>
+<td><code>pwl</code>, <code>dt</code> = 0.1 µs (default: restart rule)</td>
 <td>7.3e-11</td>
 </tr>
 <tr>
@@ -2496,15 +2539,14 @@ output drives step n. So tick 0 runs at <code>t_start</code> on <code>x0</code>,
 <code>k &gt;= 1</code> samples <code>x(kT - dt)</code> and holds its output from <code>kT - dt</code>: the
 whole grid after tick 0 is <strong>one solver step early</strong> (an advance, not a
 delay; the first hold lasts <code>T - dt</code>). This is the protocol the helpers
-had before 2.1; it is kept so every closed-loop number is unchanged. A
-chain with ordinary <code>Rate</code>s (state time, G6) samples <code>x(kT)</code> instead.
+had before 2.1, and their default up to 2.x; since 3.0 it runs only
+with <code>control_tick="label"</code>. A chain with ordinary <code>Rate</code>s (state time, G6) samples <code>x(kT)</code> instead.
 On <code>trbdf2</code> both modes tick on the exact instants.</p>
-<p><code>simulate(control_tick="state")</code> (off by default) runs these graphs in
+<p><code>simulate(control_tick="state")</code> (the default since 3.0) runs these graphs in
 state time for that run: tick k samples <code>x(kT)</code> and holds from <code>kT</code>. It
 also set the event split's snap (<code>SimulationOptions.split_snap</code>) to
 <code>1e-6*dt</code> (DECISIONS G30); that is now the default for every run
-(F-SB-2), so with
-<code>discontinuity_restart=True, enable_substep_state_correction=True</code> a
+(F-SB-2), so with the event split (on by default) a
 PWM edge is no longer moved by up to <code>dt/100</code> in either mode.</p>
 <p>Closed form, P loop on the RC of the table above (<code>K_p = 2</code>, set-point
 1 V, <code>T = 100 µs</code>), label time at step <code>h</code>: <code>w_0 = 0</code>,
@@ -2515,7 +2557,7 @@ PWM edge is no longer moved by up to <code>dt/100</code> in either mode.</p>
 <table>
 <thead>
 <tr>
-<th>C-block P loop on <code>pwl</code>, <code>w_10</code></th>
+<th>C-block P loop on <code>pwl</code>, <code>w_10</code>, <code>control_tick="label"</code>, <code>discontinuity_restart=False</code></th>
 <th>error</th>
 </tr>
 </thead>
@@ -2530,6 +2572,8 @@ PWM edge is no longer moved by up to <code>dt/100</code> in either mode.</p>
 </tr>
 </tbody>
 </table>
+<p>At the 3.0 defaults (state time, restart rule) the same C block holds
+exactly: <code>v[10]</code> is 7.2e-9 / 7.3e-11 from the state-time closed form.</p>
 <p>First order: a label-time graph declares no jumps (as the helpers did
 not), so the trapezoidal step averages each held jump (known
 limitations); <code>discontinuity_restart=True</code> does not restart on them
@@ -2538,12 +2582,13 @@ exact hold.</p>
 <p><strong>Gate edges.</strong> The gate of <code>bind_pi_to_switch</code> (and any
 <code>make_pwm_gate</code>) declares its edges (<code>gate.next_edge_after(t)</code>: period
 starts and the OFF threshold under the duties held now). <code>trbdf2</code> lands
-on them; <code>pwl</code> splits at them with <code>discontinuity_restart=True,
-enable_substep_state_correction=True</code>. Without the split <code>pwl</code> samples
-the gate on its grid, so the duty moves in steps of <code>dt/T</code>. Closed-loop
-buck against an independent reference (max |v(kT) - ref| / span,
-<code>dt = T/20</code>): <code>pwl</code> 3.6e-2, with the split 1.4e-3, and 1.8e-5 for a
-state-time chain with the same gate; <code>trbdf2</code> default 4.2e-5.</p>
+on them; <code>pwl</code> splits at them (the event split, on by default since
+3.0). Without the split (<code>enable_substep_state_correction=False</code>) <code>pwl</code>
+samples the gate on its grid, so the duty moves in steps of <code>dt/T</code>.
+Closed-loop buck (<code>cl_buck_pi</code>) against an independent reference
+(max |v(kT) - ref| / span, <code>dt = T/20</code>): <code>pwl</code> with the 2.x keywords
+3.6e-2, with the split in label time 1.4e-3, at the 3.0 defaults (split,
+state time) 8.4e-6; <code>trbdf2</code> default 1.1e-5.</p>
 <h3 id="migration-helpers-and-c-blocks-21">Migration: helpers and C blocks (2.1)<a class="headerlink" href="#migration-helpers-and-c-blocks-21" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -2653,9 +2698,8 @@ is dropped there (the horizon) and runs at the resumed start on the
 snapshot state <code>x(t_end)</code>, where the uninterrupted <code>pwl</code> run used
 <code>x(t_end - h)</code> (label time).</p>
 <h2 id="not-yet">Not yet<a class="headerlink" href="#not-yet" title="Permanent link">&para;</a></h2>
-<p>Continuous-rate blocks solved with the circuit, tick events on the
-unified event queue, comparator state events, and graph
-state in the solver snapshot (tasks 6–7 of <code>add-compiled-control-graph</code>).</p>
+<p>Continuous-rate blocks solved with the circuit and comparator state
+events (task 7 of <code>add-compiled-control-graph</code>).</p>
 
 
 
