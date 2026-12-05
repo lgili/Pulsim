@@ -2088,6 +2088,20 @@ inline SimulationResult run_transient(
         }
     }
     pwl::LineHistory* const lines = line_history ? &*line_history : nullptr;
+    // island_cm's correction on event_right_limit's row (its own islands: a switch or diode inside
+    // an island is in it there, the row's mode is fixed; set up at the first row, -1 until then).
+    // Its ε solve holds an island's common mode by the resistors alone against C/ε entries
+    // (the tutorial flyback's Cout: 1.6e12 S beside its 1 GOhm tie), so it returned round-off
+    // there (sec_gnd read 2.7e12 V on the cut rows). The row's injected b (b_extra_fn, heat)
+    // is in the sum. shortcut: no transmission lines (their ports are not graph edges).
+    step::IslandCommonMode cm_rl;
+    int cm_rl_on = -1;
+    auto rl_island_cm = [&](Vector& row, const Vector& inj) PULSIM_STEP_DRIVER {
+        if (cm_rl_on < 0) {
+            cm_rl_on = lines == nullptr && cm_rl.setup(graph, pool, history, diodes, nullptr, nullptr, true);
+        }
+        if (cm_rl_on > 0) cm_rl.apply(row, pool, &inj);
+    };
     // the user's injection, kept for lone_island_kcl (out of line: the default path has none)
     auto add_user_b = [&](Real at_t) PULSIM_STEP_DRIVER {
         be_user = b_extra_fn(b_read_t(at_t));
@@ -4892,6 +4906,7 @@ inline SimulationResult run_transient(
             // when its solve failed: not counted as a fallback
             if (((ok && count) || unheld) && !at_start) ++result.n_right_limit_fallbacks;
             if (unheld) ok = 0;
+            if (ok == 1 && cm_rl_on != 0) rl_island_cm(out, rl_b);   // (above: an island's common mode)
             // a turn-off taken late with its leftover kept: the solved row reads that current
             // through 1/g_off (a PSFB's -1.7e7 V), the next step starts from the states, not
             // from it; not published (the lines' copy only, L->rl_x still serves the step;

@@ -593,10 +593,33 @@ What must not move:
 - Right-limit rows of circuits with no sub-floor subnet, bit for bit: the pwl identity cells.
 - The loss summaries and the reinit records (lambda, dW).
 
+### Cure as implemented (7.3, 2026-12-05)
+
+Not option 1's "shift to the left value": one exact step of each island's summed KCL, the
+correction `step/island_cm.hpp` already applies after the split's pieces. Over an island tied
+to the rest only by resistors, every internal current (capacitor companions, windings, the
+diode, voltage sources) cancels in the summed KCL, so Σ G_tie·(v_in − v_out) + Σ b_inj = 0
+holds at any ε; the step solves it for the island's uniform shift (L·α = R over the islands'
+resistor Laplacian), so it is right also when the tie ends on a node that moves at the cut,
+and it needs no threshold on G_tie.
+
+- `IslandCommonMode::setup(..., inner)`: with `inner`, a switch or diode whose two ends lie in
+  one island is inside it (it reads only their difference). The steps' own correction keeps
+  `inner = false` (a shift there could move a mode decision); the row's mode is fixed.
+- `apply(x, pool, inj)`: the node rows' injected b (`rl_b`: b_extra_fn, heat) is in the sum.
+- `run_transient.hpp`: `rl_island_cm` (out of line, set up at the first right-limit row,
+  refused in a run with transmission lines or a device that reads a node besides its two
+  terminals) applied to `out` when `event_right_limit` returns 1, before the start-row test.
+- What reads the row: the loss tracker (device voltages are differences; only a tie's own
+  current moves, the 1 MOhm tie's `i_peak` 7.39e-9 -> 3.53e-10 A), `with_event_limits`, the
+  step's crossing signals (diode voltages, differences). No step starts from it.
+- Measured: see tasks 7.3 / 7.4. Grid rows bit-identical on the flyback (max difference 0);
+  on the event rows only `sec_gnd`, `sec_pos`, `vout` move.
+
 ### Not established
 
 - The exact arithmetic of the 2.70649e12 V quantum (see "Inferred").
-- Whether other floating subnets in the suite (isolated gate drivers, the PSFB secondary)
-  show the same rows: not run.
-- Whether the variable-step engine's right limits have the same defect: not run. Its eps differs.
-- Options 1 and 2 were not implemented or measured.
+- Other floating subnets in the suite: none found on the transformer / isolated benchmark
+  circuits (task 7.4). The variable-step engine has the defect on tutorial 03 on its grid rows
+  too, not cured (task 7.4).
+- Options 1 and 2 were not implemented (the KCL step above was).

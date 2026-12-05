@@ -235,7 +235,7 @@ A number that only the state log holds is re-measured before any work is planned
   1.759e13 V at 5e-8. The voltage-sanity check reads event rows and judges `sec_gnd` as an
   ordinary node. Not established: the exact arithmetic of the value, other floating subnets,
   `trbdf2`'s right limits. Decision: cure the row (7.3)
-- [ ] 7.3 Cure the row: once per run find the subnets tied to the rest only by conductances too
+- [x] 7.3 Cure the row: once per run find the subnets tied to the rest only by conductances too
   weak for the cut's solve; after that solve shift each such subnet by one constant so its tie
   node keeps its value from just before the cut (nothing moves a floating subnet's charge to
   ground in an instant). Done when, on the tutorial's circuit (10 ms, `dt` 1e-7), again with
@@ -246,8 +246,24 @@ A number that only the state log holds is re-measured before any work is planned
   sentence about the 5.4e12 V
   - Acceptance pinned in `python/tests/test_followup_cut_row_common_mode.py` (row bounds and
     warning as non-strict expected failures; the 10.4116 V output test unmarked)
+  - Done 2026-12-05 (`design.md`, "Cure as implemented"): the marks are removed and the tests
+    pass (base: 4 fail); tutorial 10 ms: largest `sec_gnd` on any row 0.0451 V (was 5.413e12 V),
+    no warning names it; population of 60 runs (Cout perturbed by rel 1e-12..1e-9, auto tie and
+    1e8 / 1e6 / 1e4 Ohm): 60/60 pass, 0/60 before. Grid rows, `sw_pri`'s rows, cut records and
+    loss summaries bit-identical except the tie's `i_peak` (7.39e-9 -> 3.53e-10 A, it read a
+    cut row); 388/388 pwl identity cells identical. The "`sec_pos` <= 12 V" bound above was
+    wrong: its own grid rows reach -22.8 V (reflected input while Q1 conducts) and three Dout
+    turn-off rows per 2 ms -145 V (residual current through g_off, unchanged); the test asserts
+    instead that `sec_pos` carries no offset beyond the common mode's 1 V
 - [ ] 7.4 Look for the same row defect on the other floating subnets of the benchmark set and on
   `trbdf2`'s right limits (not run)
+  - partial (2026-12-05): 13 transformer / isolated benchmark circuits and the closed-loop
+    flyback on `pwl` and `trbdf2`: no other floating subnet (no preflight tie), event rows
+    unchanged by 7.3 (the large single columns there are cut nodes' i*R_off, e.g. `sw_drain`).
+    `trbdf2` on tutorial 03 has the defect on its GRID rows too (`sec_gnd` 1.2e5 V without `dt`,
+    3.0e7 V at `dt` 1e-7, 1.3e9 V with a 1 MOhm tie; differentials right; no warning): its
+    island correction refuses an island a diode touches. Open: cure on `trbdf2` (a stored-row
+    step with `inner` islands, judged on its identity cells); `docs/known-limitations.md` row
 
 ## 8. The parked `trbdf2` probe-solve pivot work
 - State: branch `fix/trbdf2-probe-solve-pivot-loss` (local and origin, 80284711; two commits,

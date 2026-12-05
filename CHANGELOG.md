@@ -6,6 +6,36 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: a floating secondary's voltage to ground in the cut rows
+
+On the fixed-step engine (`engine='pwl'`) with the restart rule on (the
+default), the rows stored at a current cut (the right limits that
+`pulsim.with_event_limits(res)` shows) could hold round-off in the
+potential of a floating subnet held to ground only by resistors. Tutorial
+03's flyback stored its secondary (`sec_gnd`, `sec_pos`, `vout`) at about
+5.4e12 V on 535 of its 1000 cut rows and warned that `sec_gnd` reached
+5.413e12 V; the voltages inside the secondary were right. The cut row's
+solve runs over a step of about 3e-17 s, where the output capacitor's
+1.6e12 S drowns the 1 GΩ tie. The row now takes one exact step of the
+subnet's own current balance (the same correction the split steps already
+apply to diode-free islands, here with a diode or switch inside the
+subnet counted as inside it), so the secondary's voltage to ground is
+what its tie sets.
+
+What moves (only runs with such a subnet, `engine='pwl'`, restart rule on):
+
+| Reading | Before | After |
+|---|---|---|
+| Tutorial 03 flyback, 10 ms: largest `sec_gnd` on the cut rows | 5.413e12 V (535 rows above 1 kV) | 0.0451 V (the grid's own value) |
+| Same run: warning "node sec_gnd reached …" | printed | not printed |
+| Same circuit with a 1 MΩ tie, 2 ms: `i_peak` of the tie in `device_loss_summary` | 7.39e-9 A (read from a cut row) | 3.53e-10 A |
+
+The grid rows, the states, the cut records and every other loss figure
+are unchanged bit for bit; so is every row of a circuit without such a
+subnet (the 388 fixed-engine identity cells). Not changed: the
+variable-step engine (`engine='trbdf2'`), whose rows of that secondary
+still carry the round-off (`docs/known-limitations.md`).
+
 ### Fixed: junction heat under the restart rule reaches the thermal network in full
 
 On the fixed-step engine (`engine='pwl'`) with the restart rule on (the
