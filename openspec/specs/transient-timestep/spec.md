@@ -564,7 +564,7 @@ on the grid. The number of split steps SHALL be reported in
   and at `γ·dt2` for the SDIRK stages, and its result converges at
   second order (Richardson ratio between 3.4 and 4.7)
 
-### Requirement: Event Splitting Is Opt-In With The Restart Rule
+### Requirement: Event Splitting Requires The Restart Rule
 
 `enable_substep_state_correction` SHALL require the discontinuity
 restart rule and the engine SHALL raise an error naming both options

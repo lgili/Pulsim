@@ -23,7 +23,9 @@ narrows the status to the part it names. The status cells are those of
 2026-11-13 except where a row says otherwise; each open row ends with its
 open-task count of 2026-11-30 (`- [ ]` lines in its `tasks.md`), which
 supersedes a "not started" left from 2026-11-13 where tasks are ticked;
-a row of a change archived on 2026-11-30 says so.
+a row of a change archived on 2026-11-30 or 2026-12-05 says so. The
+2026-12-05 spec cleanup ticked or closed tasks in several open rows
+without refreshing their counts: `openspec list` has today's numbers.
 
 Landed on `feat/core-integration-6` on 2026-11-29 (CHANGELOG
 `[Unreleased]`):
