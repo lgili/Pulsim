@@ -936,29 +936,42 @@ def render_svg(layout: SchematicLayout, path: Any) -> Path:
 
 def render_png(layout: SchematicLayout, path: Any,
                 width_px: int = 1400) -> Path:
-    """SVG → PNG via cairosvg if installed; falls back to schemdraw's
-    PNG path otherwise. Raises ImportError when no PNG path is
-    available."""
+    """SVG -> PNG via cairosvg (or rsvg-convert) if available; raises
+    ImportError when neither rasterizer can run (caller may fall back to
+    schemdraw native PNG)."""
+    import shutil
+    import subprocess
+
     out = Path(path)
     svg_path = out.with_suffix(".svg")
     render_svg(layout, svg_path)
+    cairo_exc: BaseException | None = None
     try:
         import cairosvg  # type: ignore[import-not-found]
         cairosvg.svg2png(url=str(svg_path), write_to=str(out),
                           output_width=width_px)
         # Keep the SVG side-by-side — it's the canonical artifact.
         return out
-    except ImportError:
-        raise ImportError(
-            "PNG output requires cairosvg. Install with "
-            "`pip install pulsim[schematic]` (which pulls cairosvg) "
-            "or use `render_svg()` for SVG-only output."
+    except (ImportError, OSError) as exc:
+        cairo_exc = exc
+
+    rsvg = shutil.which("rsvg-convert")
+    if rsvg:
+        result = subprocess.run(
+            [rsvg, "-w", str(width_px), str(svg_path), "-o", str(out)],
+            capture_output=True,
+            timeout=30,
         )
-    except OSError as exc:
-        # cairosvg imports, but cffi cannot find the cairo C library
-        # (no `libcairo` on the loader path). The SVG was written.
+        if result.returncode == 0 and out.exists() and out.stat().st_size > 0:
+            return out
+
+    if isinstance(cairo_exc, OSError):
         raise ImportError(
             "PNG output: cairosvg is installed but the cairo C library "
             "is missing (`brew install cairo` on macOS, `apt-get install "
             f"libcairo2` on Debian/Ubuntu). The SVG is at {svg_path}."
-        ) from exc
+        ) from cairo_exc
+    raise ImportError(
+        "PNG output requires cairosvg (with the cairo C library) or rsvg-convert. "
+        "Install with `pip install pulsim[schematic]` or use `render_svg()`."
+    ) from cairo_exc

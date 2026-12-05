@@ -1374,6 +1374,16 @@ class PreflightReport:
     @property
     def findings(self) -> list[PreflightFinding]:
         ...
+class PositionHint:
+    """
+    Schematic placement hint attached to a named component via `CircuitBuilder.set_position(...)`.
+    """
+    layer: int | None
+    slot: int | None
+    x: float | None
+    y: float | None
+    def __init__(self, layer: int | None = None, slot: int | None = None, x: float | None = None, y: float | None = None) -> None:
+        ...
 class PreflightOptions:
     """
     Knobs for the preflight pass.
@@ -2106,7 +2116,7 @@ class CircuitBuilder:
         """
     def node_position_hint(self, node_id: int) -> str:
         """
-        Role hint for `node_id`. V0 returns 'ground' for the ground node and 'internal' for all others.
+        Role hint for `node_id`. Returns 'ground' for the ground node and 'internal' for all others.
         """
     def open_scope(self, path: str, kind: str = '') -> str:
         """
@@ -2122,7 +2132,7 @@ class CircuitBuilder:
         """
     def position_hints(self) -> dict[typing.Any, typing.Any]:
         """
-        Dict mapping every node_id used in the circuit to its current role hint.
+        Dict mapping every node_id used in the circuit to its role hint and any component names set via `set_position` to their `PositionHint`.
         """
     def probes(self) -> list[str]:
         """
@@ -2170,6 +2180,10 @@ class CircuitBuilder:
     def set_param(self, name: str, value: float) -> None:
         """
         Re-value a parameter and every field bound to it, in place.
+        """
+    def set_position(self, name: str, layer: int | None = None, slot: int | None = None, x: float | None = None, y: float | None = None) -> CircuitBuilder:
+        """
+        Attach a schematic placement hint to component `name` (grid `layer`/`slot` and/or absolute `x`/`y` coords).
         """
     def set_value(self, device_dot_field: str, value: float) -> None:
         """

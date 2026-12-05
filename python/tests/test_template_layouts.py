@@ -343,3 +343,45 @@ def test_flyback_polarity_dots_sit_on_each_windings_dotted_terminal(tmp_path):
         assert d0 < d1, (name, dy, anchors)
     assert dots["Ls"][1] > layout.components["Ls"].y     # bottom: the gnd end
     assert dots["Lp"][1] < layout.components["Lp"].y     # top: the vin end
+
+
+@pytest.mark.parametrize("name", ["buck", "boost", "flyback"])
+def test_benchmark_svgs_have_valid_viewbox_labels_and_junctions(name, tmp_path):
+    """Task 6.2 XML lock: rendered SVGs for the three benchmark circuits
+    contain every component label inside viewBox without label-to-label
+    overlap, emit a junction dot per layout junction, and draw transformer
+    coupling bars on flyback."""
+    import xml.etree.ElementTree as ET
+
+    ns = "{http://www.w3.org/2000/svg}"
+    b = _fixtures()[name]()
+    layout = template_layout(b, recognize(b))
+    assert layout is not None
+    out = sch.render_layout(layout, tmp_path / f"{name}.svg")
+    root = ET.parse(out).getroot()
+
+    vx, vy, vw, vh = [float(v) for v in root.attrib["viewBox"].split()]
+    assert vw > 0 and vh > 0
+
+    comp_labels: list[tuple[str, float, float]] = []
+    for g in root.findall(f"{ns}g[@id='components']/{ns}g"):
+        for t in g.findall(f".//{ns}text"):
+            if t.text and t.text not in ("+", "-"):
+                tx, ty = float(t.attrib["x"]), float(t.attrib["y"])
+                assert vx <= tx <= vx + vw, (name, t.text, tx, (vx, vx + vw))
+                assert vy <= ty <= vy + vh, (name, t.text, ty, (vy, vy + vh))
+                comp_labels.append((t.text, tx, ty))
+
+    expected_names = {c["name"] for c in b.components()}
+    assert expected_names <= {lbl for lbl, _, _ in comp_labels}
+
+    for i in range(len(comp_labels)):
+        for j in range(i + 1, len(comp_labels)):
+            n1, x1, y1 = comp_labels[i]
+            n2, x2, y2 = comp_labels[j]
+            assert math.hypot(x1 - x2, y1 - y2) >= 15.0, (name, n1, n2)
+
+    junc_circles = root.findall(f"{ns}g[@id='junctions']/{ns}circle")
+    assert len(junc_circles) == len(layout.junctions) >= 4
+    if name == "flyback":
+        assert root.find(f"{ns}g[@id='transformer-couplings']") is not None

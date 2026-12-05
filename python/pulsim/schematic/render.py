@@ -194,8 +194,17 @@ def render_layout(layout: SchematicLayout, path: Any, format: str | None = None)
         if fmt == "svg":
             return render_svg(layout, out_path)
         if fmt == "png":
-            return render_png(layout, out_path)
-        # For pdf/jpg, fall through to schemdraw (it has those exporters).
+            try:
+                return render_png(layout, out_path)
+            except ImportError as png_exc:
+                # Task 5.1: fall back to schemdraw native PNG when cairosvg /
+                # rsvg-convert are unavailable; preserve the cairo ImportError
+                # if schemdraw is also absent.
+                try:
+                    _require_schemdraw()
+                except ImportError:
+                    raise png_exc
+        # For pdf/jpg (or PNG fallback), fall through to schemdraw.
 
     # Schemdraw fallback / opt-in legacy path.
     schemdraw, elm = _require_schemdraw()

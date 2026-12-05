@@ -868,6 +868,22 @@ void init_module(py::module_& m) {
                   return models::NonlinearCapacitor::capacitance(p, v);
               }, py::arg("v"), "C(v) = dQ/dv [F].");
 
+    py::class_<builder::CircuitBuilder::PositionHint>(m, "PositionHint",
+        "Schematic placement hint attached to a named component via "
+        "`CircuitBuilder.set_position(...)`.")
+        .def(py::init([](std::optional<int> layer, std::optional<int> slot,
+                         std::optional<Real> x, std::optional<Real> y) {
+                 return builder::CircuitBuilder::PositionHint{layer, slot, x, y};
+             }),
+             py::arg("layer") = std::nullopt,
+             py::arg("slot") = std::nullopt,
+             py::arg("x") = std::nullopt,
+             py::arg("y") = std::nullopt)
+        .def_readwrite("layer", &builder::CircuitBuilder::PositionHint::layer)
+        .def_readwrite("slot",  &builder::CircuitBuilder::PositionHint::slot)
+        .def_readwrite("x",     &builder::CircuitBuilder::PositionHint::x)
+        .def_readwrite("y",     &builder::CircuitBuilder::PositionHint::y);
+
     py::class_<builder::CircuitBuilder>(m, "CircuitBuilder",
         "High-level v2 circuit constructor. Hides the "
         "two-object Graph + DevicePool setup; users pass "
@@ -2480,33 +2496,39 @@ void init_module(py::module_& m) {
               "Ground node ID (always -1 in Pulsim's convention). "
               "Exposed on the builder for the schematic API "
               "compatibility.")
+        .def("set_position",
+              &builder::CircuitBuilder::set_position,
+              py::arg("name"),
+              py::arg("layer") = std::nullopt,
+              py::arg("slot") = std::nullopt,
+              py::arg("x") = std::nullopt,
+              py::arg("y") = std::nullopt,
+              py::return_value_policy::reference_internal,
+              "Attach a schematic placement hint to component `name` "
+              "(grid `layer`/`slot` and/or absolute `x`/`y` coords).")
         .def("node_position_hint",
-              [](const builder::CircuitBuilder& /*self*/,
-                 Index node_id) {
-                  // V0 stub: return "ground" for ground, "internal"
-                  // for everything else. Phase 4 of the schematic V2
-                  // proposal will refine this.
-                  if (node_id == topology::Graph::ground()) {
-                      return std::string("ground");
-                  }
-                  return std::string("internal");
-              },
+              &builder::CircuitBuilder::node_position_hint,
               py::arg("node_id"),
-              "Role hint for `node_id`. V0 returns 'ground' for the "
+              "Role hint for `node_id`. Returns 'ground' for the "
               "ground node and 'internal' for all others.")
         .def("position_hints",
               [](const builder::CircuitBuilder& self) {
                   py::dict out;
                   const auto n = self.graph().num_nodes();
                   for (Index i = 0; i < n; ++i) {
-                      out[py::int_(i)] = std::string("internal");
+                      out[py::int_(i)] = self.node_position_hint(i);
                   }
                   out[py::int_(topology::Graph::ground())] =
                       std::string("ground");
+                  for (const auto& [name, hint] :
+                       self.component_position_hints()) {
+                      out[py::str(name)] = hint;
+                  }
                   return out;
               },
               "Dict mapping every node_id used in the circuit to its "
-              "current role hint.")
+              "role hint and any component names set via `set_position` "
+              "to their `PositionHint`.")
         // ---- add-power-mosfet-datasheet-device -------------------------
         .def("add_nonlinear_capacitor",
               &builder::CircuitBuilder::add_nonlinear_capacitor_law,

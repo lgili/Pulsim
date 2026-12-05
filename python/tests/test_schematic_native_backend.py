@@ -426,9 +426,6 @@ def test_auto_hints_empty_for_rc_no_topology() -> None:
     assert _auto_hints(_maybe_adapt(ckt), {}) == {}
 
 
-@pytest.mark.skip(reason="the legacy half-bridge recognizer (templates.py) "
-                  "matches 3-terminal switches; the 2.x example uses the "
-                  "2-terminal `switch`")
 def test_auto_hints_half_bridge() -> None:
     """The half-bridge example matches the recognizer; auto-hints stack
     Q_hi above Q_lo (slot 0 / slot 1) in the same layer."""
@@ -476,7 +473,7 @@ def test_auto_hints_skip_user_hinted_components() -> None:
 
     if not HB_YAML.exists():
         pytest.skip("half_bridge_pwm.yaml fixture not available")
-    ckt = ps.load_yaml_file(str(HB_YAML))
+    ckt = ps.load_yaml_file(str(HB_YAML)).builder
     # User overrides S_hi to a far-right position.
     ckt.set_position("S_hi", x=999.0, y=999.0)
     resolved = _resolve_hints(ckt)
@@ -505,27 +502,29 @@ def test_yaml_position_hints_flow_through_to_render(tmp_path: Path) -> None:
     yaml_path = tmp_path / "rc_hinted.yaml"
     yaml_path.write_text(
         """
-schema: pulsim-v1
-version: 1
+circuit:
+  devices:
+    - type: voltage_source
+      name: V1
+      from: vin
+      to: gnd
+      V: 5.0
+      position: { layer: 0, slot: 0 }
+    - type: resistor
+      name: R1
+      from: vin
+      to: vout
+      R: 1000.0
+      position: { layer: 2, slot: 0 }
+    - type: capacitor
+      name: C1
+      from: vout
+      to: gnd
+      C: 1.0e-6
+      position: { layer: 4, slot: 1 }
 simulation:
-  tstop: 1e-3
-  dt: 1e-6
-components:
-  - type: voltage_source
-    name: V1
-    nodes: [vin, 0]
-    waveform: { type: dc, value: 5.0 }
-    position: { layer: 0, slot: 0 }
-  - type: resistor
-    name: R1
-    nodes: [vin, vout]
-    value: 1k
-    position: { layer: 2, slot: 0 }
-  - type: capacitor
-    name: C1
-    nodes: [vout, 0]
-    value: 1u
-    position: { layer: 4, slot: 1 }
+  t_end: 1.0e-3
+  dt: 1.0e-6
 """
     )
     ckt = ps.load_yaml_file(str(yaml_path))

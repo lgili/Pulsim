@@ -1360,3 +1360,19 @@ the branch; renumbered 47-50 at integration batch 14b.)
     follow. Not done: the ideal diode (DCM buck orbit, clamp release, CCM RL
     loop release, half-bridge leg at V_f = 0), the 54 reference cells,
     reduced-state saltation and Floquet multipliers (8.1, 8.2).
+
+## Docs close-out (2026-12-05)
+
+60. **Task 10.1 close-out for Pulsim 3.0.0 (`docs/ideal-switch.md`, `AI_GUIDE.md`, `CHANGELOG.md`).**
+    `docs/ideal-switch.md` explicitly distinguishes Pulsim 3.0.0 opt-in flags
+    (`form="branch"`, `mode_selection="auto"` / `"lcp"`) from 3.0.0 defaults
+    (`form="conductance"`, `discontinuity_restart=True`,
+    `enable_substep_state_correction=True`, `control_tick="state"`,
+    `device_path="interface"`), verifies exact `res.diagnostics` keys across
+    `pwl`/`trbdf2`/`dsed` directly against the compiled module, and is
+    wired into `mkdocs.yml` and `docs/llms.txt`. `python/pulsim/AI_GUIDE.md`
+    adds `b.add_ideal_switch` plus traps 17–18 (branch-form refusals/impulses
+    and `mode_selection='lcp'|'auto'` vs `V_th`) while tightening prose to
+    stay well below the 32,768-byte ASCII cap. All `test_doc_snippets.py`,
+    `test_ai_guide.py`, `test_stubs.py`, and `mkdocs build --strict` checks
+    pass.

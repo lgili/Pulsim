@@ -69,5 +69,6 @@ Reference values.
 - [ ] 9.3 (not doing: 9.2's flip was not taken) Re-baseline through the reference harness together with the other number-changing defaults; CHANGELOG lists each changed number and its cause — 2026-12-01: release-branch-only, read on `origin/release/core-next-defaults-m858` 28f658b6: re-baselined there with the other flips (R1.5 / R1.6, `RELEASE_GOLDEN_DIFF.md`); R2.5 findings still open there
 
 ## 10. Docs and verification
-- [ ] 10.1 Device guide ("the ideal switch: what the new refusals and records mean"), PSIM / PLECS porting note, AI_GUIDE trap list, CHANGELOG
+- [x] 10.1 Device guide ("the ideal switch: what the new refusals and records mean"), PSIM / PLECS porting note, AI_GUIDE trap list, CHANGELOG
+  (Closed 2026-12-05: `docs/ideal-switch.md` updated for Pulsim 3.0.0 opt-in vs default flags and verified `res.diagnostics` keys; wired in `mkdocs.yml` & `docs/llms.txt`; `python/pulsim/AI_GUIDE.md` updated with `add_ideal_switch` and traps 17–18 under 32,768 B cap; `CHANGELOG.md` updated.)
 - [x] 10.2 ruff, pytest, ctest (`-j2`), `openspec validate --all --strict`, stub check — CLOSED: seen on the PR head a90d84b8 (2026-11-22): ruff clean, ctest 1091/1091 (Eigen 5; 17 targets on Eigen 3.4.0), pytest 7079 passed with the one failure re-pinned and its files re-run, `openspec validate --all --strict` 79 passed, stubs `--check` up to date

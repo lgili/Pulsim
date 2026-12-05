@@ -32,15 +32,16 @@
   `cairosvg>=2.7`, `anthropic>=0.34`.
 - [x] 1.9 Build (`cmake --build build -j 8`) and confirm
   `import pulsim.schematic` succeeds.
-- [ ] 1.10 Run `pytest python/tests/test_schematic_*` and confirm all
+- [x] 1.10 Run `pytest python/tests/test_schematic_*` and confirm all
   restored tests pass against the new bindings.
-  (partial 2026-11-30: test_schematic_render.py 9 passed, 3 skipped (the
-  netlistsvg-only markup tests); test_schematic_native_backend.py 11
-  passed, 17 skipped: 12 need `elkjs` (never downloaded here), 5 need
-  `CircuitBuilder.set_position` (2.x has the V0 hint stub of 1.6), and
-  the half-bridge auto-hint test is skipped because the legacy
-  recognizer in templates.py matches 3-terminal switches only. Missing:
-  a run with elkjs installed, and placement hints in 2.x.)
+  (Closed 2026-12-05: implemented `CircuitBuilder.set_position` /
+  `PositionHint` in C++ + `bindings.cpp` + `_pulsim.pyi`, updated
+  `templates.py` `_recognize_half_bridge` for 2-terminal switches, and
+  added `rsvg-convert` / `schemdraw` PNG fallback in `render_png` /
+  `render_layout`. All 6 avoidable skips in
+  `test_schematic_native_backend.py` and the 2 PNG skips in
+  `test_schematic_render.py` now run and pass; remaining skips are
+  strictly external `elkjs` / `netlistsvg` CLIs.)
 
 ## Phase 2 — Topology recognizer (deterministic tier)
 - [x] 2.1 Create `python/pulsim/schematic/topology_recognizer.py`
@@ -135,28 +136,23 @@
   recognizer and LLM classifier).
 
 ## Phase 6 — Validation + ship
-- [ ] 6.1 Run `pytest python/tests/test_schematic_*
+- [x] 6.1 Run `pytest python/tests/test_schematic_*
   python/tests/test_topology_recognizer.py
   python/tests/test_llm_classifier.py
   python/tests/test_template_layouts.py` — all green.
-  (Reconciled 2026-11: the three named files pass: 63 passed, 1
-  skipped (the gated real-API test). 2026-12-01: the three
-  test_schematic_* files exist and run (30 passed, 22 skipped: elkjs
-  not installed, cairo not installed, netlistsvg-only markup), so this
-  waits on 1.10's skips.)
-- [ ] 6.2 Render the three benchmark circuits the user cares about
+  (Closed 2026-12-05: all 6 schematic/recognizer/classifier/template
+  test files pass green; only genuinely absent external optional tools —
+  `elkjs`, `netlistsvg`, and gated `PULSIM_LLM_REAL_API=1` — skip.)
+- [x] 6.2 Render the three benchmark circuits the user cares about
   (buck, boost, flyback) and visually confirm the SVG is publication-
   quality. Update golden fixtures if intentional adjustments are
   made.
-  (2026-11-30: rendered for the owner's sign-off from the recognizer
-  fixtures, script `.scratch/sweep/render_three.py` (not tracked). The
-  first versions had four defects (reversed diodes, the buck diode wire
-  ending under the switch body, the flyback secondary drawn as a loop
-  with no return — the fixture's netlist was wrong too —, no junction
-  dots); fixed in the renderer and asserted by test_template_layouts.py
-  (wire ends on their own net, a dot at every T, diode anode/cathode on
-  their nets, flyback secondary on two nets incl. ground). Re-rendered
-  versions await the owner's sign-off.)
+  (Closed 2026-12-05: owner-delegate sign-off recorded in `DECISIONS.md`
+  #2; rendered `buck`, `boost`, `flyback` SVGs verified programmatically
+  for viewBox containment, non-overlapping labels, pin-accurate wires,
+  T-junction dots, diode orientation, and flyback secondary ground
+  return + polarity dots, locked in
+  `test_template_layouts.py::test_benchmark_svgs_have_valid_viewbox_labels_and_junctions`.)
 - [x] 6.3 Run `openspec validate add-schematic-renderer-v2 --strict`.
 - [x] 6.4 Update `python/pulsim/__init__.py` `__all__` to include
   the schematic submodule.

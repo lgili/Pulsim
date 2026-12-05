@@ -342,6 +342,24 @@ inline void strict_keys(const YAML::Node& dev, std::size_t idx, const YAML::Node
 /// device. Strict keys; tables as nested lists:
 ///   e_on / e_off: {v: [...], i: [...], tj: [...], energy: [[[...]]]}
 ///   v_on:         {i: [...], tj: [...], v: [[...]]}
+inline void load_position(builder::CircuitBuilder& b, const YAML::Node& dev,
+                          std::size_t idx, const std::string& name) {
+    const YAML::Node pos = dev["position"];
+    if (!pos.IsMap()) {
+        throw std::runtime_error(std::format(
+            "yaml::load: device {}: 'position' must be a map",
+            device_label(dev, idx)));
+    }
+    strict_keys(dev, idx, pos, "position", {"layer", "slot", "x", "y"});
+    std::optional<int> layer, slot;
+    std::optional<Real> x, y;
+    if (pos["layer"] && pos["layer"].IsScalar()) layer = pos["layer"].as<int>();
+    if (pos["slot"] && pos["slot"].IsScalar())   slot  = pos["slot"].as<int>();
+    if (pos["x"] && pos["x"].IsScalar())         x     = pos["x"].as<Real>();
+    if (pos["y"] && pos["y"].IsScalar())         y     = pos["y"].as<Real>();
+    b.set_position(name, layer, slot, x, y);
+}
+
 inline void load_losses(builder::CircuitBuilder& b, const YAML::Node& dev,
                         std::size_t idx, const std::string& type,
                         const std::string& name) {
@@ -1544,6 +1562,7 @@ inline void load_device(
             "hysteretic_permeance, excess_loss, transmission_line");
     }
     if (dev["losses"]) load_losses(b, dev, idx, type, name);
+    if (dev["position"]) load_position(b, dev, idx, name);
 }
 
 /// Keys `load_simulation_options` reads. Anything else in the block
@@ -1683,7 +1702,7 @@ inline void warn_unknown_keys(
     };
     const auto it = table.find(type);
     if (it == table.end()) return {};
-    V keys{"type", "name", "losses"};
+    V keys{"type", "name", "losses", "position"};
     keys.insert(keys.end(), it->second.begin(), it->second.end());
     return keys;
 }

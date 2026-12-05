@@ -3356,6 +3356,44 @@ public:
         return aliases_;
     }
 
+    /// Schematic placement hint for a named component (`add-schematic-renderer-v2`).
+    struct PositionHint {
+        std::optional<int>  layer;
+        std::optional<int>  slot;
+        std::optional<Real> x;
+        std::optional<Real> y;
+    };
+
+    /// Attach a schematic placement hint to component `name`.
+    /// Accepts grid (`layer`, `slot`) and/or absolute (`x`, `y`) coordinates.
+    CircuitBuilder& set_position(
+        std::string_view name,
+        std::optional<int>  layer = std::nullopt,
+        std::optional<int>  slot  = std::nullopt,
+        std::optional<Real> x     = std::nullopt,
+        std::optional<Real> y     = std::nullopt) {
+        if (name.empty()) {
+            throw std::invalid_argument(
+                "set_position: component name must not be empty");
+        }
+        position_hints_[std::string{name}] = PositionHint{layer, slot, x, y};
+        return *this;
+    }
+
+    /// Read-only access to component schematic placement hints.
+    [[nodiscard]] const std::unordered_map<std::string, PositionHint>&
+    component_position_hints() const noexcept {
+        return position_hints_;
+    }
+
+    /// Role hint for `node_id`: `"ground"` for ground, `"internal"` otherwise.
+    [[nodiscard]] std::string node_position_hint(Index node_id) const {
+        if (node_id == topology::Graph::ground()) {
+            return "ground";
+        }
+        return "internal";
+    }
+
     /// add-probes-and-recorders 7.4: probes declared on the circuit, in
     /// declaration order (they travel with clone / ir::Circuit / to_yaml).
     /// Stored as given: the caller validates (record::declare_probe).
@@ -4001,6 +4039,8 @@ private:
     std::vector<CompositeRecord> composites_;
     // add-immutable-circuit-ir group 3: opaque control declarations.
     std::vector<ir::ControlDecl> controls_;
+    // add-schematic-renderer-v2: per-component placement hints.
+    std::unordered_map<std::string, PositionHint> position_hints_;
 };
 
 }  // namespace pulsim::builder

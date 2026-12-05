@@ -539,3 +539,28 @@ TEST_CASE("solve_with_newton throws on a non-finite residual (NaN guard)",
         solve_with_newton(seg, nan_refresh, b.graph(), b.pool(), x_init),
         std::runtime_error);
 }
+
+TEST_CASE("CircuitBuilder stores and clones component position hints",
+          "[v2][layer6][builder][schematic]") {
+    CircuitBuilder b;
+    b.add_voltage_source("V1", "vin", "gnd", 5.0);
+    b.add_resistor("R1", "vin", "vout", 100.0);
+    REQUIRE(b.node_position_hint(b.graph().ground()) == "ground");
+    REQUIRE(b.node_position_hint(b.node_id_of("vin")) == "internal");
+
+    b.set_position("V1", 0, 1);
+    b.set_position("R1", std::nullopt, std::nullopt, Real{12.5}, Real{34.5});
+    REQUIRE_THROWS_AS(b.set_position("", 0, 0), std::invalid_argument);
+
+    const auto& hints = b.component_position_hints();
+    REQUIRE(hints.size() == 2);
+    REQUIRE(hints.at("V1").layer == 0);
+    REQUIRE(hints.at("V1").slot == 1);
+    REQUIRE(!hints.at("V1").x.has_value());
+    REQUIRE(hints.at("R1").x == Catch::Approx(12.5));
+    REQUIRE(hints.at("R1").y == Catch::Approx(34.5));
+
+    CircuitBuilder cloned = b.clone();
+    REQUIRE(cloned.component_position_hints().at("V1").slot == 1);
+    REQUIRE(cloned.component_position_hints().at("R1").y == Catch::Approx(34.5));
+}

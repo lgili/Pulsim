@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- `CircuitBuilder.set_position(name, layer=None, slot=None, x=None, y=None)` and `pulsim._pulsim.PositionHint` for schematic placement hints (also loaded from YAML device `position:` blocks), plus 2-terminal switch support in the legacy half-bridge recognizer and `rsvg-convert` / `schemdraw` PNG fallback in `pulsim.schematic.render` (`add-schematic-renderer-v2`).
+
+### Changed
+- Documentation (`add-branch-form-ideal-switch` 10.1): clarified Pulsim 3.0.0 opt-in vs default flags in `docs/ideal-switch.md`, wired `docs/ideal-switch.md` into `docs/llms.txt`, and added `add_ideal_switch` plus the branch-form and `mode_selection` traps to `python/pulsim/AI_GUIDE.md`.
+
 ### Fixed: a floating secondary's voltage to ground on `trbdf2`
 
 On the variable-step engine (`engine='trbdf2'`), a floating subnet held to
