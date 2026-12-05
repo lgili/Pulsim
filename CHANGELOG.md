@@ -81,7 +81,8 @@ solve, and where a set is held (a three-phase load's floating star point: every 
 refactored the mode three times per event (the 4ε, 2ε and ε solves shared one factor per mode).
 The mode-independent node joins are now built once per run and each mode's candidate inductors
 once per mode, the result is kept while the mode and histories are unchanged, the held-set loops
-run only when a set exists, and the 4ε and 2ε solves keep their own factor tables (each mode met
+run only when a set exists, the extrapolation over ε runs only where its O(ε) error can matter
+(below), and the 4ε and 2ε solves keep their own factor tables (each mode met
 at an event with a held set keeps up to three event factors instead of one; each table has the
 same byte budget as the event table). Instructions
 per accepted step of the whole `simulate()` call against the release before the inductor-set
@@ -90,14 +91,26 @@ within 0.02 %):
 
 | case | before | now |
 |---|---|---|
-| forward converter, rule | +1.41 % | +0.27 % |
-| half-bridge transformer, rule | +2.05 % | +0.11 % |
-| buck, rule | +1.88 % | +0.24 % |
-| three-phase VSI into an RL star, rule | +7.88 % | +2.66 % |
-| buck / VSI without the rule, buck / bridge on `trbdf2` | within 0.04 % | within 0.04 % |
+| forward converter, rule | +1.41 % | +0.18 % |
+| half-bridge transformer, rule | +2.05 % | +0.16 % |
+| buck, rule | +1.88 % | +0.20 % |
+| three-phase VSI into an RL star, rule | +7.88 % | +0.47 % |
+| buck / VSI without the rule | within 0.02 % | within 0.05 % |
 
-What the VSI still pays is the set's extra unknown (+0.39 %) and the extrapolation's two extra
-solves per event (+1.9 %). The 388 fixed-engine identity cells are bit-identical. A pure late
+(`trbdf2` buck / bridge within 0.02 %, measured before the last step, which `trbdf2` does not run.)
+The extrapolation (2·x(ε) − x(2ε), guarded at 4ε) is now run only where the plain ε row's error
+can matter: the cut members' ε increment δ, read through the strongest conductance, moves the
+row's voltages by δ/(vscale·G_max); the 4ε / 2ε solves and a second ε solve run only where δ >
+1e-6·max(largest branch current, vscale·G_max), vscale the row's largest node voltage. The
+inductor chain (3.4e-6) still extrapolates and reads 5 V and 3.333333 V; the VSI's star point
+(about 3e-8) does not, which leaves the set's extra unknown (+0.39 %) as its cost. Measured on
+that VSI (1 ms): skipping moved 1 of 80 rows by 1.4e-9 V (2.3e-12 of the row), and the rows are
+0.092 V (median) / 0.147 V (worst, 2e-4 of the row) from the exact engine's either way. Rows that
+move against bbc6f76b (each a held set that now skips): the inductor chain's t = 0 row under the
+rule alone (its ε is 1e-3·γ·dt there: 1.2e-7 V, 2.4e-8 of the row; with the split it still
+extrapolates), the forward and active-clamp forward t = 0 rows (1.4e-11 / 3.0e-11 V, below 1.3e-12
+of the row) and the LLC benchmark's rows (up to 4.05e-4, 7.4e-8 of the row; its identity cell
+shows only `newton.factorizations`); no stored state, time or switch bit moves. A pure late
 turn-off whose solve fails (not stored since the change below) is now counted in
 `n_right_limit_fallbacks`, as any failed row (the floating-secondary bridge at 10 ns: 100 → 143).
 The extrapolation's extra solves no longer spend the Newton round-off budget of the row's own
