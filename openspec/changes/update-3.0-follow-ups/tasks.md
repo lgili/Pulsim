@@ -160,7 +160,23 @@ A number that only the state log holds is re-measured before any work is planned
   row holds the switch model's i·R_off), is not known: 7.2 decides.
 - Today: the tutorial says the run prints the preflight tie warning and warnings about the
   leakage current cut; it does not mention the `sec_gnd` figure; no test pins it.
-- [ ] 7.1 Pin it: re-measure the `sec_gnd` value and the warnings of the tutorial's run as printed
+- [x] 7.1 Pin it: re-measure the `sec_gnd` value and the warnings of the tutorial's run as printed
+  - Measured 2026-12-05 on 3.0.0 (macOS), the tutorial's run (10 ms, 1000 cuts): the warning reads
+    "node sec_gnd reached 5.413e+12 V at t = 0.000874 s". No grid sample holds it: over the
+    100 001 stored rows |v(sec_gnd)| <= 0.0451 V and |v(sw_pri)| <= 34.19 V. The value is in the
+    event rows only (`with_event_limits`, 103 995 rows): 535 rows above 1e3 V, every one at the
+    turn-off instant (phase 0.400000 of the period), magnitudes 2.706e12 V or exactly twice
+    that (plus a few of 1.2e3 to 3.7e3 V). On those rows `sec_gnd`, `sec_pos` and `vout` carry
+    the same offset and `vout - sec_gnd` is right (0.06 V at start-up to 10.65 V); `sw_pri`
+    reads 9.4e8 V (median), the documented i*R_off of a cut's row. With the restart rule off
+    there is no such row and no warning; with the user's own 1 MOhm tie or 100 pF to ground
+    the grid rows stay below 4e-4 V (event rows not looked at)
+  - So 7.2's first question is answered: the value is written by the solve of the cut's
+    right-limit row. Not answered: why. A guess, not checked in the code: the offset is the
+    row's round-off current over the 1e-9 S tie (2.706e12 V and its double look like one and
+    two units in the last place of a quantity near 1e19). The warning's own text ("an inductor
+    whose conduction path opens really does produce an unbounded voltage") is about `sw_pri`,
+    not about the node it names
 - [ ] 7.2 Diagnosis (cause unknown): which solve writes the common-mode value (the cut's
   right-limit row, the restart stages, the tie), with the tie's conductance and the row's
   backward error, and what bound on `sec_gnd` the circuit gives (derived, written down). Stop

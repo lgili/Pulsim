@@ -110,8 +110,12 @@ Expected output (the run also prints the preflight warning about the
 leakage current cut at every turn-off, explained below; with them come
 `node sec_gnd reached 5.413e+12 V` and a conditioning note on the group
 `{sec_gnd, sec_pos, vout}` (`ratio 1e+12`). Both are about the floating
-secondary's potential to ground; the output is read as `vout − sec_gnd`
-and agrees with the clamp limit below):
+secondary's potential to ground. The 5.4e12 V sits only in the rows
+stored at the cut instants (the ones `pulsim.with_event_limits(res)`
+shows): there the three secondary nodes carry the same offset and their
+differences are right. The grid samples of `sec_gnd` stay within 0.05 V,
+and the output, read as `vout − sec_gnd`, agrees with the clamp limit
+below):
 ```
 V_out (mean over last half) = 10.41 V
 ```
