@@ -136,7 +136,7 @@ A number that only the state log holds is re-measured before any work is planned
   the exact engine's value. The warning and "unchanged from 2.x" are not measured at 1e-3 and
   1e-7.
 - Today: `docs/release-3.0-notes.md` limitation bullet; no test pins it.
-- [ ] 6.1 Pin it first: re-measure at `rtol` 1e-3 / 1e-5 / 1e-7, with and without the example's
+- [x] 6.1 Pin it first: re-measure at `rtol` 1e-3 / 1e-5 / 1e-7, with and without the example's
   `dt`, and whether the held-diode warning is emitted at each; then a strict expected failure on
   the forward converter (trbdf2, no `dt`, `rtol` 1e-5) asserting no held-diode warning and V_o
   within 1e-3 relative of the same engine's run with `dt` = 1e-7 at the same `rtol`
@@ -147,7 +147,10 @@ A number that only the state log holds is re-measured before any work is planned
     example's `dt` = 2e-8 read 4.47693 V on `pwl` and on `trbdf2` at `rtol` 1e-5 (measured the
     same day with a throwaway script, not by a kept probe). The readings in the
     symptom above were taken on another window; the erratic value is the finding, not its digits.
-    The pinned test of this task is still to be written
+    The pinned test is `python/tests/test_followup_forward_trbdf2_no_dt.py` (four expected failures today: the
+    three tolerances and the primary-current proxy). Its marks are non-strict, not strict as first written
+    here: which path the engine takes after the guard gives up is decided by round-off and may differ on
+    Linux and Windows
   - First wrong step (answers 6.2's first question; `probes/forward_first_wrong_step.py 10e-3`):
     at the second turn-off (t = 14.1666667 us) the engine takes one step of 1.84e-12 s (primary
     current 0.472 -> 0.0196 A, `sw` at 9.8e6 V, the decay through the 1e9 Ohm OFF switch), and
@@ -241,6 +244,8 @@ A number that only the state log holds is re-measured before any work is planned
   warning names `sec_gnd`; the grid rows, `sw_pri`'s i*R_off row, the cut records, the loss
   summaries and circuits without such subnets are unchanged bit for bit; tutorial 03 drops its
   sentence about the 5.4e12 V
+  - Acceptance pinned in `python/tests/test_followup_cut_row_common_mode.py` (row bounds and
+    warning as non-strict expected failures; the 10.4116 V output test unmarked)
 - [ ] 7.4 Look for the same row defect on the other floating subnets of the benchmark set and on
   `trbdf2`'s right limits (not run)
 
@@ -446,6 +451,8 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   bit for bit; every fixed-step loss-table result that moves is listed in the CHANGELOG with
   this cause. Second-order convergence is not required: with the heat put back the remaining
   gap (0.0019 / 0.0009 / 0.0002 K) still shrinks at first order
+  - Acceptance pinned in `python/tests/test_followup_restart_heat_delivery.py` (full circuit at
+    `dt` 1e-6 and 2e-7, strict expected failures; the rule-off balance unmarked)
 - [ ] 12.4 Not looked at: Foster chains, a shared heatsink node, several devices on one node.
   Add one balance case for each to the test of 12.3
 
