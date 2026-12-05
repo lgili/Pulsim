@@ -2,6 +2,8 @@
 # Gate: pwl <= frozen; trbdf2 / dsed <= 1.02 x frozen. A counter that drops
 # below 0.95 x frozen prints a re-freeze reminder. Wall time is never gated.
 # `refused` records an engine that refuses the circuit today.
+# A key `a+b+c` bounds the sum of those counters (a cell whose split between them is a
+# round-off draw); `--freeze` keeps such a key and its bound.
 # Re-freeze with `benchmarks/tools/counters.py --freeze`; review the diff.
 # pwl event_builds / event_hits are 0 on main (2.x defaults): the restart rule's event
 # factor cache is used only with the rule on, a decided default of this release; the
@@ -362,19 +364,15 @@ counters:
       n_bdf2_steps: 0
   diode_bridge_rectifier:
     pwl:
-      # decided default set (2026-12-02): see event_refactors below (was 3 under 'auto' + branch)
-      event_builds: 5
-      # 282 -> 283: rises with the restart re-takes (a cache hit, not a refactor),
-      # refrozen 2026-12-01 (owner decision), see the block at buck_dcm
-      # decided default set (2026-12-02): see event_refactors below (was 283 under 'auto' + branch)
-      event_hits: 298
-      # was 56 (no split); split cost, see the block at buck_dcm; 151 -> 160: the
-      # restart re-takes (9 stage2_retries), refrozen 2026-12-01, see the block at buck_dcm
-      # decided default set (2026-12-02): the settle, not 'auto', and the conductance form, not
-      # the branch form; with mode_selection='auto' AND form='branch' this cell reads 3 / 283 / 160
-      # (builds / hits / refactors; measured on 4a5a6b28); 'auto' alone 5 / 323 / 176, the branch form
-      # alone 3 / 266 / 160. Owner sanction 2026-12-02.
-      event_refactors: 176
+      # The three event-factor counters of this cell are bounded by their SUM (owner decision
+      # 2026-12-05): how the work splits between a build, a cache hit and a refactor is decided
+      # at round-off at a two-diode tie. Over 40 parameter changes of 1e-12 relative (library
+      # defaults, 3.0.0): builds 5..7, hits 290..300, refactors 171..177, their sum 469, 474 or
+      # 479 and nothing else. Before: 5 / 298 / 176 frozen separately (decided default set,
+      # 2026-12-02: the settle, not 'auto', and the conductance form; with mode_selection='auto'
+      # AND form='branch' this cell reads 3 / 283 / 160; 'auto' alone 5 / 323 / 176, the branch
+      # form alone 3 / 266 / 160), which 12 of 13 draws exceeded in one counter or another.
+      event_builds+event_hits+event_refactors: 479
       rank1_hits: 0
       multi_bit_rank1_hits: 0
       full_refactor_hits: 0

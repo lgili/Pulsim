@@ -457,6 +457,17 @@ def test_counter_gate(name):
     assert not skipped, skipped    # a skipped cell is a finding's strict xfail (see the parametrize)
 
 
+def test_counter_gate_bounds_a_sum_of_counters():
+    """A key ``a+b`` bounds the sum (diode_bridge_rectifier / pwl: the split of its event-factor
+    work between builds, hits and refactors is a round-off draw; the sum is not)."""
+    frozen = {"event_builds+event_hits+event_refactors": 479}
+    ok = dict(event_builds=7, event_hits=300, event_refactors=172)
+    assert counters.check(frozen, "x", "pwl", ok) == ([], [])
+    bad, _ = counters.check(frozen, "x", "pwl", dict(ok, event_refactors=173))
+    assert bad == ["x / pwl / event_builds+event_hits+event_refactors: 480 > frozen 479"]
+    assert "event_builds+event_hits+event_refactors" in FROZEN["diode_bridge_rectifier"]["pwl"]
+
+
 def test_counter_gate_names_an_extra_factorisation_per_step():
     got = counters.count("buck_ccm", "pwl")
     frozen = FROZEN["buck_ccm"]["pwl"]

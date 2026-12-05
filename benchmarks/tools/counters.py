@@ -118,12 +118,13 @@ def check(frozen: dict, name: str, engine: str, got: dict) -> tuple:
     """(failures, reminders) for one cell."""
     bad, better = [], []
     for k, v in frozen.items():
+        g = sum(got[f] for f in k.split("+"))   # "a+b+c" bounds a sum (its split is a round-off draw)
         limit = v * SLACK[engine]
-        if got[k] > limit:
-            bad.append(f"{name} / {engine} / {k}: {got[k]} > frozen {v}"
+        if g > limit:
+            bad.append(f"{name} / {engine} / {k}: {g} > frozen {v}"
                        + (f" x {SLACK[engine]}" if SLACK[engine] != 1.0 else ""))
-        elif v and got[k] < 0.95 * v:
-            better.append(f"{name} / {engine} / {k}: {got[k]} < 0.95 x frozen {v} - re-freeze")
+        elif v and g < 0.95 * v:
+            better.append(f"{name} / {engine} / {k}: {g} < 0.95 x frozen {v} - re-freeze")
     return bad, better
 
 
@@ -147,9 +148,11 @@ def main(argv=None) -> int:
             except Exception as ex:  # noqa: BLE001 - a refusal is recorded, not gated
                 out[name][engine] = {"refused": type(ex).__name__}
                 continue
-            out[name][engine] = got
-            wall = time.perf_counter() - t0
             cell = frozen.get(name, {}).get(engine, {"refused": 1})
+            sums = {k: v for k, v in cell.items() if "+" in k}   # a re-freeze keeps a sum bound as it is
+            summed = {f for k in sums for f in k.split("+")}
+            out[name][engine] = {**sums, **{k: v for k, v in got.items() if k not in summed}}
+            wall = time.perf_counter() - t0
             if not args.freeze and "refused" not in cell and "skipped" not in cell:
                 bad, better = check(frozen[name][engine], name, engine, got)
                 fails += len(bad)
