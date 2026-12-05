@@ -1953,10 +1953,10 @@ class SolverOptions:
     max_event_iterations: Optional[int] = None
     # Fixed engine: split a step at a gate edge (schedules with
     # next_edge_after), source jump or diode crossing inside it; needs
-    # discontinuity_restart (None = off).
+    # discontinuity_restart (None = follows the restart rule).
     enable_substep_state_correction: Optional[bool] = None
     # Fixed engine: three SDIRK(2,2) steps after every discontinuity,
-    # gate sampled at the step start (None = off).
+    # gate sampled at the step start (None = on; off under mmc_arms).
     discontinuity_restart: Optional[bool] = None
     # Fixed engine: the event split's snap, a fraction of dt in
     # [1e-12, 0.25]; needs the split on (None = 1e-6; 2.1.0: 0.01).
