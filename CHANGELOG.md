@@ -119,21 +119,35 @@ one point reads 27.742 dB at 1, 4 and 16 levels per step (2.x: 23.82 / 27.36 / 2
 ### Docs: tutorials and the AI guide re-read under the new defaults
 
 Every expected-output block of the tutorials, README, getting-started page and `AI_GUIDE.md` was
-re-run on 3.0.0: 43 blocks unchanged, seven statements moved and were corrected.
+re-run on 3.0.0, then the reference pages in two more passes. The statements that moved, before
+and after:
 
 - Tutorial 03 (flyback, `k = 0.95`, no clamp): 10.73 V becomes 10.41 V. The restart rule cuts the
   leakage current at each turn-off and warns about the 36 mJ it destroys. 10.41 V is the limit of
   an explicit clamp as its voltage rises (ideal diode to a stiff source, `trbdf2`): 10.24 V at
   100 V, 10.37 V at 300 V, 10.40 V at 1 kV, 10.408 V at 3 kV, 10.410 V at 10 kV. `k = 0.999`:
-  15.98 V becomes 15.82 V (clamp limit 15.817 V).
+  15.98 V becomes 15.82 V (clamp limit 15.817 V); `k = 0.99`: 14.57 V becomes 14.41 V.
 - Tutorial 02 and AI guide trap 10 (buck, D = 0.25 at `dt = 2e-7`): the split gives 6.00 V
-  (`D · V_in`); the grid-snapped edge of 2.x gave 6.24 V.
+  (`D · V_in`) and 18.00 V at D = 0.75; with `discontinuity_restart=False` the edge moves to the
+  grid and the same run gives 6.24 V and 18.24 V. The 2.x page printed 5.82 V and 17.82 V; no 2.x
+  build was run to say where that came from.
 - Tutorial 08, finite differences of an event-dependent KPI on `pwl` at T/100: relative error
   1e-5 with the defaults, order 10 without the restart rule.
 - AI guide 6.2: the `trbdf2` ripple reads 16.7 mV (fixed step 16.8 mV); the page said 15.4 mV.
+  "About 20 samples per period" becomes about 8. Trap 7 (1 mΩ neutral tie): 58.8 A becomes
+  60.0 A per phase. Trap 5's silent 3.53 V is a 2.x reading: 3.0.0 gives 15.31 V on every route.
+- Getting started prints version 3.0.0.
+- API reference, rectifier table: plain `.mean()` 3.9677 V becomes 4.0117 V (`trbdf2`) and
+  4.5746 V becomes 4.6071 V (exact); rows 1270 become 1238 and 1432 become 1411.
+- Gotchas: the plain mean over an adaptive grid 3.04 V becomes 4.61 V; the RC resolution
+  estimate 0.35 becomes 0.011 (0.35 is the restart-off reading).
+- Control graph, closed-loop buck against the independent reference (500 ticks, error over the
+  reference's peak-to-peak): `pwl` default 1.8e-5 becomes 8.4e-6, `trbdf2` 4.2e-5 becomes 1.1e-5.
+- Induction motor page: 3.4e-4 becomes 2.1e-4. Transmission line: 6.6 mV becomes 0.06 mV.
+- Losses and solvers pages: 0.1358 W becomes 0.1359 W; +0.19 % becomes +0.18 %.
 - Tutorial 04 (three-phase bridge) reads its line voltages through `pulsim.with_event_limits(res)`:
   312.6 V (target 312.3 V) where the plain samples read 313.3 V. With a 0.5 µs dead time at
-  `dt = 2 µs` the view reads 308.19 V (308.17 V at `dt = 0.125 µs`) and the plain samples 301.1 V:
+  `dt = 2 µs` the view reads 308.19 V (308.18 V at `dt = 0.125 µs`) and the plain samples 301.1 V:
   the run is right, the trapezoid over grid samples of a jumping voltage is not (an existing row
   of `docs/known-limitations.md`). The page's "a dead time shorter than `dt` is not representable"
   no longer holds and is gone; the migration guide has the paragraph.

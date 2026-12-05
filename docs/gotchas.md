@@ -165,8 +165,8 @@ floored at 1e-3 of its kind's peak; threshold 1e-2), `ringing` (runs of
 >= 4 sign-alternating steps above 1 % locally and 1e-3 of the entry's
 peak) and `unestimated_fraction` (warned above 0.5: such a run is not
 shown to be resolved). RC stepped at `dt = 10τ`: 0.011 and a run of 13
-on the source current (0.35 and a run of 8 on `V(out)` with
-`discontinuity_restart=False`); at `τ/10`: 1.1e-4 (3.3e-4), silent. The estimate is not a bound and
+on the source current (0.35, a run of 8 on `V(out)` and of 19 on the
+source current with `discontinuity_restart=False`); at `τ/10`: 1.1e-4 (3.3e-4), silent. The estimate is not a bound and
 does not cover the stateful devices' internal states: no warning is not
 a proof (halve `dt`).
 

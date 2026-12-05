@@ -107,7 +107,11 @@ print(f"V_out (mean over last half) = {v_mean:.2f} V")
 
 Expected output (the run also prints the preflight warning about the
 `R_auto_iso_sec_gnd` tie described above, and warnings about the
-leakage current cut at every turn-off, explained below):
+leakage current cut at every turn-off, explained below; with them come
+`node sec_gnd reached 5.413e+12 V` and a conditioning note on the group
+`{sec_gnd, sec_pos, vout}` (`ratio 1e+12`). Both are about the floating
+secondary's potential to ground; the output is read as `vout − sec_gnd`
+and agrees with the clamp limit below):
 ```
 V_out (mean over last half) = 10.41 V
 ```

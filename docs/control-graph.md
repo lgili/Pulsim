@@ -224,7 +224,8 @@ on them; `pwl` splits at them (the event split, on by default since
 3.0). Without the split (`enable_substep_state_correction=False`) `pwl`
 samples the gate on its grid, so the duty moves in steps of `dt/T`.
 Closed-loop buck (`cl_buck_pi`) against an independent reference
-(max |v(kT) - ref| / span, `dt = T/20`): `pwl` with the 2.x keywords
+(max |v(kT) - ref| over 500 ticks, divided by the reference's
+peak-to-peak `v(out)`; `dt = T/20`): `pwl` with the 2.x keywords
 3.6e-2, with the split in label time 1.4e-3, at the 3.0 defaults (split,
 state time) 8.4e-6; `trbdf2` default 1.1e-5.
 
