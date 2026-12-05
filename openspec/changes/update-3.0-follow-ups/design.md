@@ -387,3 +387,151 @@ Option B (broader): make the deposit rectangular on every step.
 - Other networks (Foster chains, a shared heatsink node, several devices on one node) were not
   probed. The seam rule predicts the same loss wherever a restart window starts or ends while
   conduction heat is being injected.
+
+## Flyback: the common-mode voltage in the cut rows
+
+Tutorial 03's flyback (secondary floating, tied by the 1 GOhm `R_auto_iso_sec_gnd`) warns that
+`sec_gnd` reached 5.413e12 V. The value is only in the right-limit rows the restart rule stores at
+each MOSFET turn-off; the grid, the differential output and the loss summary are right.
+
+### Result in one paragraph
+
+The row comes from the restart rule's right-limit solve (`event_right_limit` in
+`solver/run_transient.hpp`). For a cut it is a backward-Euler solve over a tiny step,
+eps = 1e-9 x h_s, with h_s = gamma x dt and gamma = 1 - 1/sqrt(2). At dt = 1e-7 that is
+eps = 2.93e-17 s. Over that step the output capacitor's companion conductance is about
+C/eps = 1.6e12 S, and the winding rows carry L/eps = 6.8e12 Ohm. The only thing that fixes the
+secondary's common mode is its tie to ground. Against those entries, 1e-9 S (or the user's own
+1e-6 S) sits about 6 orders below the factorisation's round-off, eps_mach x C/eps = 3.6e-4 S. So
+the common mode of that one solve is a ratio of round-off residues, not a circuit value. The
+secondary's internal differences stay right to about 5e-4 V. The offset does NOT depend on the
+tie or on R_off, so it is not the documented i x R_off value; it is a defect of the row. The
+guess in the brief (a round-off current divided by the tie) is wrong: the tie's value plays no
+part.
+
+### Read in the code (3.0.0 release tree)
+
+- `event_right_limit` (run_transient.hpp, about lines 4044-4900) builds the row. Every
+  capacitor and inductor state is pinned to its left value by correcting its history. The other
+  unknowns come from one consistent solve at a small eps. A cut that the record reports as an
+  impulse ("ip_jump, not structural") takes `eps = 1e-9 * h_s` (line 4391). `h_s = kGamma * h`
+  (line 6140, kGamma from `step/policies.hpp`). In a linear mode the solve is
+  `cache.solve_at(stamped_mask, 2*eps, ...)`, followed by one step of iterative refinement
+  (`refine`).
+- `refine` accepts the row when |r_i| <= n x eps_mach x (|J||x|)_i. Once the common mode carries
+  1e12 V, (|J||x|) on the secondary's rows is about 1e24 A, so the test is met and the offset
+  stands. Refinement could not remove it anyway: the common mode is the matrix's near-null
+  direction.
+- Nothing in the row's construction treats a galvanically isolated subnet. `mark_cuts_new`'s
+  union-find joins the tie like any resistor, so the secondary is "joined to ground" there. That
+  join is structural; it says nothing about how strongly the tie holds the voltage.
+- The warning: `find_implausible_voltage` (`solver/voltage_sanity.hpp`) scans the stored rows
+  and then the event rows (`right_limit_states`, `inner_event_right`). At an instant that has a
+  record, only terminals of the record's DEVICES are judged as the cut (`touches`: here
+  `Q1` / `Q1_body`, so `sw_pri` and `gnd`). A cut node is judged by |lambda|/dt = 9.36e-6 / 1e-7
+  = 94 V, under the 2400 V bound, so it stays silent. `sec_gnd` is not such a terminal (the
+  record's states, `T1.p` and `T1.s`, are not consulted), so its row value is judged as a plain
+  node voltage. It produces the generic text "Nothing in the solver is wrong: an inductor whose
+  conduction path opens ...". Python's `_auto_check_voltage_sanity` (`python/pulsim/__init__.py`)
+  calls that kernel function and emits `describe_implausible_voltage` as it is. So yes: the
+  warning reads the event rows.
+
+### Measured (2 ms runs, 200 turn-offs, macOS, probe `probes/flyback_cut_row_common_mode.py`)
+
+| case | rows with \|sec_gnd\| > 1e11 V (of 200 cut rows) | value | grid max \|sec_gnd\| |
+|---|---|---|---|
+| tutorial (auto 1 GOhm tie, R_off 1e9, dt 1e-7) | 42 | 2.70649e12 V and exactly twice it | 0.0451 V |
+| user tie 1e8 Ohm | 53 | same quantum | 0.0208 V |
+| user tie 1e6 Ohm | 48 | same quantum | 3.5e-4 V |
+| user tie 1e5 / 1e4 Ohm | 43 / 48 | same quantum | ~1e-5 V |
+| user tie 1e3 Ohm | 0 (max 1.02 V) | - | 1.4e-7 V |
+| user tie 1 Ohm | 0 (max 9.6e-4 V) | - | 1.6e-10 V |
+| 100 pF to ground instead of a tie | 0 (max 1.75e-5 V) | - | 1.75e-5 V |
+| R_off 1e7 / 1e11 | 64 / 45 | same quantum | - |
+| dt 2e-7 | 62 | 3.3831e11 V | 0.0258 V |
+| dt 5e-8 | 47 | 1.7592e13 V (= 2^44) | 0.0839 V |
+
+About another 20 to 50 cut rows in each failing case read 1e3 to 4e3 V: the same mechanism with a
+smaller ratio. On every such row, `vout - sec_gnd` and `sec_pos - sec_gnd` are right (0.06 to
+10.65 V). `sw_pri` reads the documented i x R_off (median 9.4e8 V at R_off = 1e9). The loss
+summary's `i_peak` of a 1 MOhm tie is 7.4e-9 A (it reads the diodes' event limits, not these
+rows), so it is not polluted.
+
+The case table carries the diagnosis:
+- The offset does not move with the tie from 1e9 down to 1e4 Ohm, so the tie is not the divisor.
+- It vanishes between 1e4 and 1e3 Ohm, the round-off threshold predicted above:
+  1/(eps_mach x C/eps) = 2.8 kOhm.
+- It does not move with R_off.
+- It vanishes with 100 pF to ground: C/eps = 3.4e6 S, far above the round-off.
+- It grows steeply as dt shrinks, because eps scales with dt.
+
+### Inferred, not separately measured
+
+- The value is a quotient of two round-off residues: one in the pivot the elimination leaves
+  for the common-mode direction, one in its right-hand side. Both residues come from entries of
+  size C/eps and L/eps. That explains the power-of-two-like quanta (1.2307 x 2^41 at dt = 1e-7,
+  1.2307 x 2^38 at 2e-7, 2^44 at 5e-8) and the "exactly twice" values (two units of the same
+  residue). The dependence on dt is roughly dt^-3 over the three points, which is quantised.
+- The exact arithmetic of 2.70649e12 was not reconstructed. It needs the factor's pivots, which
+  Python does not expose.
+
+### What the row should hold
+
+Take the island {sec_gnd, sec_pos, vout}. Both ends of the secondary winding, Dout, Cout and R_L
+lie inside it. Only the tie leaves it. KCL over the island gives G_tie x v(sec_gnd) = 0 at every
+instant, so the model's common mode is zero, and the grid's 0.045 V is that solve's own
+round-off. The island also has no capacitance to ground, so an instantaneous cut cannot move its
+charge to ground. With such a capacitance, a finite tie current over zero time still moves no
+charge. Either way the common mode is continuous across the cut: v_cm(t+) = v_cm(t-).
+
+The bound for the acceptance test, on every stored row including the event rows:
+- |v(sec_gnd)| <= 1 V. That is zero plus the grid's measured round-off of 0.045 V, with margin
+  for other platforms.
+- |v(sec_pos)| and |v(vout)| <= 1 V + 11 V. The differential part is bounded by the output's
+  10.65 V peak.
+
+### Cure direction
+
+1. **Fix the row (preferred).** Once per run, find the subnets that connect to the rest only
+   through ties below the eps solve's round-off floor. "Below the floor" means a conductance
+   G < n x eps_mach x max(C/eps, 1/(L/eps)) over the factor's entries. Such a subnet has no
+   capacitor to the outside, and the restart rule's union-find already has the joins. After the
+   eps solve and `refine`, shift each such subnet's node voltages by one constant, so that its
+   anchor node, the tie's inner node, equals its value in the left row `rl_x1`.
+   - What changes: only the stored right-limit rows of floating subnets. Differences inside the
+     subnet, the states and the grid do not change, and no step starts from these rows.
+   - Risk: a subnet whose common mode really jumps. That needs a capacitive or ideal path to the
+     outside, which is excluded by construction. A subnet tied by an ideal element is excluded
+     too. Cost: one pass per row over a precomputed list, inside the out-of-line driver.
+2. **Alternative for the row: scale the tie up in that solve only.** Inside the eps solve, multiply
+   each sub-floor tie's conductance by h_s/eps, so it keeps the relative weight it has on the
+   grid. This is simpler, but it pins the common mode to 0 rather than to the left value, and
+   it changes the factor (one more cached mode matrix per run).
+3. **The warning, if the row is left alone.** At an instant that has a `cut_set` record, judge a
+   node of an event row only by its change from the left row, or only within its subnet's
+   differential. Alternatively, treat every terminal of the record's STATES as the record's
+   (here `T1.s`, which covers sec_gnd and sec_pos). The first is the honest test. The second
+   only relabels the message, which would then still quote 5.4e12 V as "i x R_off".
+   - Option 1 makes the warning silent on this circuit by itself: the cut is judged at 94 V,
+     below the 2400 V bound.
+
+### Acceptance test (tutorial circuit, 10 ms, `dt` = 1e-7, restart rule on)
+
+- No stored row of `sec_gnd`, grid or event, beyond 1 V; none of `sec_pos` / `vout` beyond 12 V.
+- The differential output is unchanged: 10.4116 V within 1e-4 relative.
+- No voltage-sanity warning names `sec_gnd`. The run is either silent, or names `sw_pri` with the
+  cut message.
+- Repeat with a user tie of 1 MOhm, and with dt = 5e-8.
+
+What must not move:
+- The grid rows of every circuit; `sw_pri`'s i x R_off right-limit value (documented).
+- Right-limit rows of circuits with no sub-floor subnet, bit for bit: the pwl identity cells.
+- The loss summaries and the reinit records (lambda, dW).
+
+### Not established
+
+- The exact arithmetic of the 2.70649e12 V quantum (see "Inferred").
+- Whether other floating subnets in the suite (isolated gate drivers, the PSFB secondary)
+  show the same rows: not run.
+- Whether the variable-step engine's right limits have the same defect: not run. Its eps differs.
+- Options 1 and 2 were not implemented or measured.

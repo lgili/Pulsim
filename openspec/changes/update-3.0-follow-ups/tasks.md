@@ -208,21 +208,34 @@ A number that only the state log holds is re-measured before any work is planned
     there is no such row and no warning; with the user's own 1 MOhm tie or 100 pF to ground
     the grid rows stay below 4e-4 V (event rows not looked at)
   - So 7.2's first question is answered: the value is written by the solve of the cut's
-    right-limit row. Not answered: why. A guess, not checked in the code: the offset is the
+    right-limit row. Not answered here: why (7.2 answers it). A guess that 7.2 found wrong about the tie: the offset is the
     row's round-off current over the 1e-9 S tie (2.706e12 V and its double look like one and
     two units in the last place of a quantity near 1e19). The warning's own text ("an inductor
     whose conduction path opens really does produce an unbounded voltage") is about `sw_pri`,
     not about the node it names
-- [ ] 7.2 Diagnosis (cause unknown): which solve writes the common-mode value (the cut's
-  right-limit row, the restart stages, the tie), with the tie's conductance and the row's
-  backward error, and what bound on `sec_gnd` the circuit gives (derived, written down). Stop
-  rule: the writing solve identified on one run; then decide with the owner whether it is
-  cured or documented
-- [ ] 7.3 Done when, if cured: a test on the tutorial's circuit asserts `sec_gnd` within the
-  bound 7.2 derived (stated in the test with its derivation), no voltage-sanity warning names
-  `sec_gnd`, and the differential output stays 10.4116 V within 1e-4 relative. If documented
-  instead: a `docs/known-limitations.md` row with the measured value and its cause, and the
-  tutorial says what the warning means
+- [x] 7.2 Diagnosis (done 2026-12-05; `design.md`, "Flyback: the common-mode voltage in the cut
+  rows"; `probes/flyback_cut_row_common_mode.py`): it is a defect of the cut's right-limit row,
+  not the documented i*R_off value, and the guess in 7.1 was wrong about the tie.
+  `event_right_limit` (`solver/run_transient.hpp`) pins every capacitor and inductor to its left
+  value and solves the rest over a step of 1e-9 * gamma * dt (2.93e-17 s here); Cout's
+  companion conductance there is about 1.6e12 S, whose round-off (about 3.6e-4 S) is far above
+  anything that holds the secondary's common mode, so that one solve returns noise in it.
+  Measured: the same 2.706e12 V with a tie of 1e8 ... 1e4 Ohm, nothing above 1.02 V with 1 kOhm
+  (threshold predicted at about 2.8 kOhm) or with 100 pF to ground; 3.383e11 V at `dt` 2e-7,
+  1.759e13 V at 5e-8. The voltage-sanity check reads event rows and judges `sec_gnd` as an
+  ordinary node. Not established: the exact arithmetic of the value, other floating subnets,
+  `trbdf2`'s right limits. Decision: cure the row (7.3)
+- [ ] 7.3 Cure the row: once per run find the subnets tied to the rest only by conductances too
+  weak for the cut's solve; after that solve shift each such subnet by one constant so its tie
+  node keeps its value from just before the cut (nothing moves a floating subnet's charge to
+  ground in an instant). Done when, on the tutorial's circuit (10 ms, `dt` 1e-7), again with
+  the user's own 1 MOhm tie and at `dt` 5e-8: no stored row of `sec_gnd` beyond 1 V and none
+  of `sec_pos` / `vout` beyond 12 V; the output stays 10.4116 V within 1e-4 relative; no
+  warning names `sec_gnd`; the grid rows, `sw_pri`'s i*R_off row, the cut records, the loss
+  summaries and circuits without such subnets are unchanged bit for bit; tutorial 03 drops its
+  sentence about the 5.4e12 V
+- [ ] 7.4 Look for the same row defect on the other floating subnets of the benchmark set and on
+  `trbdf2`'s right limits (not run)
 
 ## 8. The parked `trbdf2` probe-solve pivot work
 - State: branch `fix/trbdf2-probe-solve-pivot-loss` (local and origin, 80284711; two commits,
