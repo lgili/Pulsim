@@ -249,6 +249,13 @@ the rest.
 | `add-high-order-stiff-integrator` | Single-factor ESDIRK4(3) as an integrator strategy for resonant dynamics | P10 | `transient-timestep` | L | stepper | not started; 2026-11-30: 6 of 30 tasks open |
 | `add-realistic-passives` | ESR / ESL parameters, C(V) table, R_ac(f) ladder fit, transmission-line model | M12 | `device-models` | S–M | — | archived 2026-11-30 (every task closed; was: integrated [without C(V) and Bergeron]) |
 
+## After 3.0.0
+
+| Change id | Scope | Items | Capabilities | Effort | Needs | Status |
+|---|---|---|---|---|---|---|
+| `update-3.0-follow-ups` | Defects and loose ends known at the 3.0.0 tag (round-off refusals and spreads, restart-step input timing, gate-ramp cost, release findings still parked, docs re-read), for a 3.0.x patch; takes R2.5.B / R2.5.F of `update-number-changing-release` | 11 groups | `python-bindings`, `design-optimization`, `transient-timestep`, `engine-conformance` | M | — | proposed 2026-12-05 |
+| `remove-2x-legacy-paths` | Removal of the 2.x values and deprecated entry points 3.0 kept for one release (**B**); a checklist pointing at the owning changes' removal tasks; takes 3.4, 5.4, R3.1–R3.3 of the release change | 7 groups | `python-bindings` | M | a 3.x deprecation release | proposed 2026-12-05 (next major release) |
+
 ## Rules that apply to every change
 
 - No implementation starts before its proposal is approved: by the

@@ -171,7 +171,6 @@ simulation:
   dt:      1.0e-5
   enable_newton_line_search: false
   enable_newton_lm:          false
-  enable_substep_state_correction: false
   max_event_iterations:   16
   max_newton_iterations:  50
   tol_newton_dx:  1.0e-9
@@ -182,6 +181,11 @@ simulation:
   atol:        1.0e-8
   dt_init:     0.0
 ```
+
+Leave a key out to keep `simulate()`'s default: a file that sets
+`enable_substep_state_correction: false` or `discontinuity_restart: false`
+runs the 2.x fixed step (a 24 V buck at D = 0.25, 100 kHz and
+`dt = 2e-7` then reads 6.24 V instead of 6.00 V).
 
 The loader puts the parsed values on `loaded.options`
 (a `SimulationOptions` instance) and lists the keys the file sets in

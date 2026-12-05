@@ -110,10 +110,10 @@ line voltage, a switch current) draws each edge as a one-step ramp; integrate
 `pulsim.with_event_limits(res)` instead, which holds both sides of every
 edge. Tutorial 04's bridge with a 0.5 µs dead time at `dt = 2 µs`: the `V_ab`
 fundamental reads 301.1 V from the plain samples and 308.19 V through the
-view (308.17 V at `dt = 0.125 µs`). States that do not jump (inductor
+view (308.18 V at `dt = 0.125 µs`). States that do not jump (inductor
 currents, capacitor voltages) need nothing: read from the phase currents,
-the dead-time loss of that run is 3.595 V of phase voltage at `dt = 2 µs`
-and 3.593 V at `dt = 0.125 µs`.
+the dead-time loss of that run is 3.595 V peak (2.54 V rms) of phase
+voltage at `dt = 2 µs` and 3.593 V peak at `dt = 0.125 µs`.
 
 **An inductor current with nowhere to go.** A switch that opens an inductor
 with no clamp (a flyback's leakage, tutorial 03) now cuts the current at that
