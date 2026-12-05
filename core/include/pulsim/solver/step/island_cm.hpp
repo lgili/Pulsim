@@ -44,8 +44,9 @@ struct IslandCommonMode {
     // notes: one line per island found but not corrected (switch / diode islands are left to
     // the floating-bridge path and not noted).
     // inner: a switch or diode with both ends in one island is inside it (it reads only their
-    // difference); for one solve's row in a fixed mode (the restart rule's right limit), not
-    // for a step whose mode a shift could change.
+    // difference). Taken by the fixed engine's cut rows and by every trbdf2 row (shifted in
+    // place: a diode decision reads v(a) - v(k), equal up to one rounding per node); the
+    // fixed engine's split pieces keep it off.
     bool setup(const topology::Graph& graph, const pwl::DevicePool& pool, const pwl::HistoryState& history,
                const pwl::DiodeEventState& diodes, const char* run_refusal = nullptr,
                std::vector<std::string>* notes = nullptr, bool inner = false) {
@@ -163,9 +164,14 @@ struct IslandCommonMode {
             const Index a = find(graph.branch(bi).from), b = find(graph.branch(bi).to);
             if ((a == g0) != (b == g0)) fl[static_cast<Size>(cfind(a == g0 ? b : a))] |= 2;
         }
+        // an inner switch or diode is no reason (not in the flags, not in a note's reasons)
+        if (inner) {
+            std::erase_if(bad, [&](const Bad& e) {
+                return e.why == 8 && find(graph.branch(e.branch).from) == find(graph.branch(e.branch).to);
+            });
+        }
         for (const auto& e : bad) {
             const Index r = find(e.node);
-            if (inner && e.why == 8 && find(graph.branch(e.branch).from) == find(graph.branch(e.branch).to)) continue;
             if (r != g0) fl[static_cast<Size>(cfind(r))] |= e.why;
         }
         if (notes != nullptr) note(graph, find, cfind, fl, bad, g0, odd, run_refusal, *notes);

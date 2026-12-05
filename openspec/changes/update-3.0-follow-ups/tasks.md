@@ -260,7 +260,7 @@ A number that only the state log holds is re-measured before any work is planned
     wrong: its own grid rows reach -22.8 V (reflected input while Q1 conducts) and three Dout
     turn-off rows per 2 ms -145 V (residual current through g_off, unchanged); the test asserts
     instead that `sec_pos` carries no offset beyond the common mode's 1 V
-- [ ] 7.4 Look for the same row defect on the other floating subnets of the benchmark set and on
+- [x] 7.4 Look for the same row defect on the other floating subnets of the benchmark set and on
   `trbdf2`'s right limits (not run)
   - partial (2026-12-05): 13 transformer / isolated benchmark circuits and the closed-loop
     flyback on `pwl` and `trbdf2`: no other floating subnet (no preflight tie), event rows
@@ -269,6 +269,21 @@ A number that only the state log holds is re-measured before any work is planned
     3.0e7 V at `dt` 1e-7, 1.3e9 V with a 1 MOhm tie; differentials right; no warning): its
     island correction refuses an island a diode touches. Open: cure on `trbdf2` (a stored-row
     step with `inner` islands, judged on its identity cells); `docs/known-limitations.md` row
+  - Done 2026-12-05 (`design.md`, "Cure on trbdf2"): `trbdf2` sets its island correction up
+    with `inner` (a diode or switch with both ends in the island is inside it), on every stored
+    row, right limits and event rows included. Tutorial 03, 2 ms, largest `sec_gnd` on any row
+    (grid and `with_event_limits`): 6.2e10 -> 7.6e-6 V (no `dt`), 3.9e8 -> 1.2e-7 V (`dt` 1e-7),
+    1.35e9 -> 2.3e-10 V (1 MOhm tie, `dt` 1e-7). Population of 48 runs (Cout perturbed by rel
+    1e-12..1e-9; auto tie, 1e8 / 1e6 / 1e4 Ohm; with and without `dt` 1e-7; `rtol` 1e-3 / 1e-6):
+    48/48 within 1 V, 6/48 before. Identity: 379/380 `trbdf2` cells bit-identical (example
+    `flyback.yaml`: right-limit rows 1.3e-30 V); buck, three-phase inverter, diode rectifier, RC
+    ladder bit-identical; forward converter project (floating secondary) 2e-11 V, same steps.
+    With `dt` (and at `rtol` 1e-3) the flyback's step sequence moves at round-off, within the
+    base's own spread under 1e-12 perturbations (V_o median of 40 draws 10.409744 -> 10.409741 V
+    at `dt` 1e-7). Pinned in `python/tests/test_followup_trbdf2_island_common_mode.py`; the
+    known-limitations row is removed. Not covered: islands the rule still refuses (an inductor
+    to ground or between two tied islands, a `b_extra_fn`, device losses) keep their row
+    (named in a warning, now also when a diode is inside)
 
 ## 8. The parked `trbdf2` probe-solve pivot work
 - State: branch `fix/trbdf2-probe-solve-pivot-loss` (local and origin, 80284711; two commits,
