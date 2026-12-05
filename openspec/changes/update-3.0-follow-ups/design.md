@@ -215,6 +215,9 @@ Regression cases that pin the floor's purpose and must not move beyond their bou
   (`1e3 * h_chatter`); past that the floor is kept for the rest of the run (relearned after a
   resume). The bridge turns it off at 0.3399 ms and completes (150 071 steps to 2 ms).
 - `core/include/pulsim/solver/trbdf2_transient.hpp`, before the forced accept.
+- Cost (min of 5 interleaved, macOS): buck 0.0 %, three-phase inverter +0.8 % (same steps;
+  noise), RC ladder -0.7 %. The forward converter with `dt` = 1e-7 (2 ms) is touched: 42 388 ->
+  53 974 steps, +31 % wall, V_o unchanged (4.476930382 -> 4.476930382 V at 10 ms).
 - Settled (was "not established"): the filtered estimate (D) alone does NOT keep the phase-shift
   full bridge out of its grind (above). The line bridge tests pass with the landed form.
 
