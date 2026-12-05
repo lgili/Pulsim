@@ -6,6 +6,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Variable step (`trbdf2`) without `dt`: a forward converter's rectifier diode
+  held in the wrong state.** Without `dt` the engine's smallest steps scale with
+  the run length (at 10 ms: 1e-13 s, and 1 ns just after the chatter guard gives
+  up on a diode). That 1 ns step was accepted with its error far above
+  tolerance across the primary's 2.2e-11 s turn-off decay, and the rectifier
+  diode then stayed OFF while forward-biased. On
+  `projects/converters/forward` (10 ms) V_o read 4.5692 / 9.0033 / 7.3097 V at
+  `rtol` 1e-3 / 1e-5 / 1e-7, with a held-diode warning; it now reads 4.47701 /
+  4.47681 / 4.47693 V with no warning, against 4.47693 V for the same engine
+  with `dt` = 1e-7 at each `rtol`. A 1 ns step whose filtered error estimate is still above
+  tolerance is now rejected and the step shrinks instead. Where shrinking cannot
+  help (more than 64 such rejects within one chatter window, as on the
+  phase-shift full bridge example) the run keeps the old behaviour for the rest
+  of the run. A remaining gap: at `rtol` 1e-3 the primary current reads
+  -0.027 A on one sample at the 194 us turn-off (it read -2068 A); that step is
+  at the 1e-13 s floor, longer than the circuit's 2.3e-14 s leakage mode.
+  (`python/tests/test_followup_forward_trbdf2_no_dt.py`)
+
 ## [3.0.0] - 2026-12-05
 
 ### Defaults changed (the number-changing release)
