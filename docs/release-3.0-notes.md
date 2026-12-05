@@ -392,6 +392,11 @@ the new defaults is most likely to meet:
 - **Located turn-offs in circuits with coupled windings or refreshed devices**
   (Newton devices, IGBT tail, C_oss, machines, saturable cores) are not moved to
   the crossing; each is counted in `result.counters["restart_crossings_unmoved"]`.
+  Plain diode circuits can leave some unmoved too: on a single-phase bridge
+  (`dt` = 1 µs, 40 ms) 6 crossings stay unmoved, and one of its 11 commutations
+  is recorded 9.05e-8 s from the exact instant (5.16e-9 s before the kept split
+  piece became the backward-Euler solve; 2.58e-9 s with `mode_selection='auto'`).
+  <!-- src: python/tests/test_recorders.py::test_event_rows_against_the_bridge_truth[pwl], measured 2026-12-05 on 0d3bbcb6; bisected to ce9835e6 -->
 - **Restart rule, recorders**: in-loop integrals and the stored-array
   trapezoid differ on a restart step (both close to the truth; documented
   bound).
@@ -418,6 +423,20 @@ the new defaults is most likely to meet:
   both bridges), and the phase-shifted full bridge's spurious mask-cycle
   warning with every gate off.
   <!-- src: test_branch_form_switch.py xfail reason; test_diode_state_reconstruction.py::test_bridge_with_floating_dc_side_resolves_through_ground, re-measured 2026-12-03 -->
+- **Variable step (`trbdf2`), a capacitor loop closed by a gate**: a gated
+  switch that closes a loop of unequal capacitors still stores the jump as a
+  row (C1 = 1 µF at 10 V, C2 = 3 µF at 2 V: row 1 reads i(S) = −5.79e6 A),
+  and so does a diode turn-on that falls within about 1e-14 s of any gate edge
+  in the circuit. The charge and energy are in `res.reinit_records`; skip that
+  row when you read a peak. A diode turning on by itself onto a capacitor no
+  longer does this.
+  <!-- src: docs/known-limitations.md "On `trbdf2`, an ideal diode switched by a gate onto unequal capacitors" -->
+- **Fixed engine, the right limit next to a node set fed only by inductors**:
+  that row can be up to about 3e-5 of the row off when the circuit has a much
+  larger conductance or current somewhere else (the check that decides whether
+  to refine the row looks at the whole circuit). On the circuits measured this
+  is below the step's own error.
+  <!-- src: docs/known-limitations.md "The fixed engine takes an event closer than ..." (batch 100 paragraph) -->
 - **Integrals you take yourself over stored samples**: with the event split a
   diode can turn on inside a step, and `res.times` keeps the step ends only. A
   plain `np.trapezoid(res.i("D1"), res.times)` then misses part of the first
@@ -434,53 +453,58 @@ the new defaults is most likely to meet:
 ## Cost
 
 The new defaults cost more. Instructions around `simulate()`, min over 3
-calls per process, medians over interleaved rounds, LTO builds. "Before" is
+calls per process, medians over 9 interleaved rounds, LTO packages. "Before" is
 the same code with the 2.x defaults; the release set is the rehearsed set
 minus `mode_selection='auto'` and minus the branch form, which stay opt-in.
-The four `pwl` / `trbdf2` rows and the three exact-engine rows come from two
-measurements (dates and bases below the table).
-<!-- src: RELEASE_COST_SPLIT_2026-12-01.md "Method" and "Plain-language summary", last bullet -->
+The four `pwl` / `trbdf2` rows were measured on 2026-12-05, the three
+exact-engine rows on 2026-12-01 (sources below the table).
 
 | Case | Engine | Before | Change | Steps |
 |---|---|---|---|---|
-| `buck_pwl` | `pwl`, per step | 3037 instructions | **+38.0 %** | 20000 (unchanged) |
-| `vsi_pwl` | `pwl`, per step | 4624 instructions | **+23.7 %** | 100000 (unchanged) |
-| `buck_trbdf2` | `trbdf2`, per step | 11050 instructions | +0.4 % | 3291 (unchanged) |
-| `bridge_trbdf2` | `trbdf2`, per step | 12875 instructions | +0.5 % | 1203 (unchanged) |
+| `buck_pwl` | `pwl`, per step | 3040 instructions | **+38.4 %** | 20000 (unchanged) |
+| `vsi_pwl` | `pwl`, per step | 4622 instructions | **+24.3 %** | 100000 (unchanged) |
+| `buck_trbdf2` | `trbdf2`, per step | 11468 instructions | +0.4 % | 3291 (unchanged) |
+| `bridge_trbdf2` | `trbdf2`, per step | 13136 instructions | +0.5 % | 1203 (unchanged) |
 | `buck_ccm` | exact, per run | 14.8 M | **+497 %** | 410 (rows 411 → 3558) |
 | `bridge3` | exact, per run | 2209 M | **−37 %** | 40009 (rows 40010 → 3669) |
 | `active_clamp_forward` | exact, per run | 384 M | **+1311 %** | 1950 (rows 1951 → 63340) |
 
-<!-- src: RELEASE_COST_SPLIT_2026-12-01.md "Fixed engine" totals line (2.x per step), "Plain-language summary" (changes), "Exact engine" output-rule row (rows); RELEASE_MAP_4_2026-12-01.md section 4 (exact 2.x values). These sources stand for the three exact-engine rows; the four pwl / trbdf2 rows: the paragraph below -->
+<!-- src: the exact-engine rows: RELEASE_COST_SPLIT_2026-12-01.md "Exact engine" output-rule row (rows), "Plain-language summary" (changes); RELEASE_MAP_4_2026-12-01.md section 4 (exact 2.x values). The four pwl / trbdf2 rows: the paragraph below -->
 
-The four `pwl` / `trbdf2` rows are the measurement of 2026-12-03: the
-integration head (6618f405, its own defaults) against this release branch
-(8bbb25de), LTO packages on both sides, medians of 9 interleaved rounds, a
-byte copy of the base as control (control within ±0.03 %): `buck_pwl`
-+38.00 %, `vsi_pwl` +23.70 %, `buck_trbdf2` +0.41 %, `bridge_trbdf2`
-+0.53 %; with the restart rule already on in the base (`fwd_restart`,
-`hbt_restart`) the other flips add +14.9 % and +14.3 %. The three exact-engine
-rows are the 2026-12-01 measurement and were not repeated. The same harness on
-2026-12-02 (base 9ca6e8f5, an earlier tip of this branch) read +36.7 %,
-+22.9 %, +0.37 % and +0.45 %; the difference between the two days was not
-attributed to the base or to the tip.
-<!-- src: p3-simulation/.scratch/m858/m8/cost_raw_release.txt, final.out (2026-12-03) -->
+The four `pwl` / `trbdf2` rows: the integration head (fc3748bc, its own
+defaults, the 2.x ones) against this release branch (0d3bbcb6), LTO packages
+of both, 9 interleaved rounds, a byte copy of the base as control (within
++0.08 %): `buck_pwl` +38.35 %, `vsi_pwl` +24.32 %, `buck_trbdf2` +0.37 %,
+`bridge_trbdf2` +0.51 %. The rows of 2026-12-03 (+38.0 %, +23.7 %, +0.41 %,
++0.53 % on older bases) agree to within 0.6 points.
+<!-- src: p3-simulation/.scratch/m858/cost9/cost9_raw.txt (table rows "T"), med.py (2026-12-05) -->
 
-Two accuracy repairs of `trbdf2` landed after these measurements and are on
-in every run (not options): the diode right limit is the state at the event
-instant, and the probe-sized trapezoidal rows keep node KCL. They cost +1.9 %
-to +3.7 % per step on the two `trbdf2` reference cases (`bridge_trbdf2`,
-`buck_trbdf2`) and about +10 % on the three-phase inverter (`vsi_trbdf2`),
-the worst case; 138 of 380 `trbdf2` cells move. The fixed engine's default
-path costs +0.12 % to +0.15 % per step after the same merges.
-<!-- src: CHANGELOG [Unreleased] "engine='trbdf2''s diode right limit is the state at the event instant, and its probe-sized trapezoidal rows keep node KCL, always on"; integration cost run 2026-12-04 -->
+Two accuracy repairs of `trbdf2` are on in every run (not options): the
+diode right limit is the state at the event instant, and the probe-sized
+trapezoidal rows keep node KCL. They are in both columns above. Against the
+code before them (bd8f121c with its 2.x defaults), the release branch costs
++4.0 % per step on `buck_trbdf2`, +1.8 % on `bridge_trbdf2` and +9.3 % on the
+three-phase inverter (`vsi_trbdf2`), the worst case; with the 2.x defaults
+the same code reads +3.6 %, +1.2 % and +9.2 % (this span also holds the
+other merges up to fc3748bc). Of 344 `trbdf2` golden and reference cells
+(three mode settings), 123 change: 76 only in the stored right limits, 46 in
+the trajectory, 1 only in a counter.
+<!-- src: p3-simulation/.scratch/m858/cost9/cost9r_raw.txt (rows "R"; bd8f121c built with the 8754372b compile fix); cell counts: CHANGELOG [Unreleased] "engine='trbdf2''s diode right limit is the state at the event instant ..." -->
 
-In plain terms: a fixed-step run takes about 1.2 to 1.4 times the
-instructions it took; a variable-step run a few percent more (about +10 % at
-worst); an exact-engine run
-anywhere from about a third less to about 14 times the instructions,
-following the number of rows the output rule stores. `output_rtol=0` gives
-back the exact engine's 2.x rows and cost.
+The fixed engine's right limit next to a node set that only inductors feed
+(part of the restart rule) was made cheaper before the release. With the
+release options set explicitly on the integration packages, its whole line
+(6c97ca01 → fc3748bc) costs +0.25 % per step on `buck_pwl`, +0.42 % on
+`vsi_pwl`, and with the restart rule alone +0.09 % on the half-bridge
+transformer and +0.16 % on the forward converter.
+<!-- src: p3-simulation/.scratch/m858/cost9/cost9_raw.txt (rows "H", REL=1 in instr_rel.py: discontinuity_restart, enable_substep_state_correction, device_path='interface', control_tick='state'; hbt / fwd: the rule only) -->
+
+In plain terms: a fixed-step run takes about 1.25 to 1.4 times the
+instructions it took; a variable-step run about the same as on this code with
+the old defaults, and up to about 9 % more than before the two `trbdf2`
+repairs; an exact-engine run anywhere from about a third less to about 14
+times the instructions, following the number of rows the output rule stores.
+`output_rtol=0` gives back the exact engine's 2.x rows and cost.
 
 ### Cost by option
 

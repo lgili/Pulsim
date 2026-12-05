@@ -825,6 +825,13 @@ and with them fewer carried re-takes, 672 → 601 retries); every `pwl` and `pwl
 interleaved rounds against a copy of the previous build): default `pwl` and trbdf2 within the copy's
 spread; under the split cheaper or equal (`buck_dcm` −0.27 %, `cl_boost_pi` −0.17 %, the forward and
 half-bridge transformers −0.03 % / −0.01 %, `voltage_doubler` −0.02 %).
+On the release branch (rule and split on by default) it moves five `goldens/pwl` files
+(`boost_classic`, `cuk_converter`, `diode_bridge_rectifier`, `voltage_doubler`, `half_bridge_transformer_dc`;
+regenerated: the moves are 0.1 to 3 % of each checkpoint's own error against a `dt`/100 run), adds
+one event build on `diode_bridge_rectifier` (`perf_counters.yaml` frozen 5, now 6, with event hits
+298 → 291 and refactorisations 176 → 172: not raised, owner decision) and leaves two more crossings unmoved on the single-phase bridge of `test_recorders.py`
+(6 instead of 4): one commutation is recorded 9.05e-8 s from the exact instant, was 5.16e-9 s
+(the test's 1e-8 s bound fails; `mode_selection='auto'` 2.58e-9 s).
 
 ### Fixed (results change under the restart rule + event split): the step after a short piece no longer overshoots the mode the turn-off excited
 
