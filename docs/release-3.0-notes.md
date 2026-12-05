@@ -432,10 +432,12 @@ the new defaults is most likely to meet:
   longer does this.
   <!-- src: docs/known-limitations.md "On `trbdf2`, an ideal diode switched by a gate onto unequal capacitors" -->
 - **Fixed engine, the right limit next to a node set fed only by inductors**:
-  that row can be up to about 3e-5 of the row off when the circuit has a much
-  larger conductance or current somewhere else (the check that decides whether
-  to refine the row looks at the whole circuit). On the circuits measured this
-  is below the step's own error.
+  that row can be off by up to min(ε/τ, 1e-6·G_max/G) of the row (τ the time
+  constant through the member's series resistance) when the circuit has a much
+  larger conductance or current somewhere else: the check that decides whether
+  to refine the row looks at the whole circuit. By arithmetic, not a run: about
+  3e-5 of the row through 10 Ω next to a 10 mΩ ESR on a 400 V bus. On the
+  circuits measured it is below the step's own error.
   <!-- src: docs/known-limitations.md "The fixed engine takes an event closer than ..." (batch 100 paragraph) -->
 - **Integrals you take yourself over stored samples**: with the event split a
   diode can turn on inside a step, and `res.times` keeps the step ends only. A
@@ -494,7 +496,8 @@ the trajectory, 1 only in a counter.
 The fixed engine's right limit next to a node set that only inductors feed
 (part of the restart rule) was made cheaper before the release. With the
 release options set explicitly on the integration packages, its whole line
-(6c97ca01 → fc3748bc) costs +0.25 % per step on `buck_pwl`, +0.42 % on
+(6c97ca01 → fc3748bc, which also holds the `trbdf2` ideal-diode-onto-capacitor
+change and its mode-selection scale) costs +0.25 % per step on `buck_pwl`, +0.42 % on
 `vsi_pwl`, and with the restart rule alone +0.09 % on the half-bridge
 transformer and +0.16 % on the forward converter.
 <!-- src: p3-simulation/.scratch/m858/cost9/cost9_raw.txt (rows "H", REL=1 in instr_rel.py: discontinuity_restart, enable_substep_state_correction, device_path='interface', control_tick='state'; hbt / fwd: the rule only) -->
@@ -535,10 +538,11 @@ of range. The other four change no measured number.
 
 On diode bridges the settle (the default mode selection) with the conductance
 form costs a few more event factorisations than the rehearsed set with
-`mode_selection='auto'` and the branch form: the single-phase bridge 5 event
-builds / 298 cache hits / 176 refactorisations instead of 3 / 283 / 160, the
+`mode_selection='auto'` and the branch form: the single-phase bridge 6 event
+builds / 291 cache hits / 172 refactorisations (2026-12-05; 5 / 298 / 176 before the
+kept split piece became the backward-Euler solve) instead of 3 / 283 / 160 (2026-12-02), the
 three-phase rectifier 13 event builds instead of 12. Its 96 counted
 commutations equal the exact engine's event count on the same run (2.x
 counted 54, missing most commutations of three diodes).
-<!-- src: benchmarks/manifests/perf_counters.yaml diode_bridge_rectifier / three_phase_diode_rectifier pwl notes (2026-12-02) -->
+<!-- src: benchmarks/manifests/perf_counters.yaml diode_bridge_rectifier / three_phase_diode_rectifier pwl notes (2026-12-02); 6 / 291 / 172: benchmarks/tools/counters.py count("diode_bridge_rectifier", "pwl") on 0d3bbcb6 (2026-12-05), 5 / 298 / 176 on a 62718032 package with the rule and split explicit -->
 <!-- src: RELEASE_COST_SPLIT_2026-12-01.md "Fixed engine" table last column, "What the output rule buys" -->

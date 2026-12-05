@@ -125,7 +125,7 @@ def test_the_error_estimate_is_of_the_order_of_the_true_error(
 
 RELEASE_PWL = dict(discontinuity_restart=True,     # next_defaults' pwl set
                    enable_substep_state_correction=True,
-                   mode_selection="auto", control_tick="state",
+                   control_tick="state",            # release: mode_selection='auto' is opt-in
                    device_path="interface")
 
 
@@ -144,7 +144,8 @@ def test_with_the_restart_rule_the_estimate_sees_the_settles_share(
     It now settles 100x below the settle distance reached (or tol): a run
     that stopped far under tol (C 270 uF: 4.4e-9 at tol 1e-6) read
     ripple_i.L 20x low with tol / 100. Measured est / true 0.72 to 1.0
-    (DCM), 0.75 to 1 (CCM ripples), 0.89 to 0.97 (C 270 uF, p_out 0.51)."""
+    (DCM), 0.75 to 1 (CCM ripples), 0.89 to 0.97 (C 270 uF, p_out 0.51) with
+    'auto'; release (the settle, 2026-12-05): 0.74 to 1.02, 0.995, 0.967."""
     truth = _ev(quad_buck).evaluate(design)
     r = Evaluator(quad_buck, period=T, loads=("RL",), output="vout",
                   engine="pwl", options=dict(RELEASE_PWL, dt=T / n),

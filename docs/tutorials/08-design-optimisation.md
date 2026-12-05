@@ -148,7 +148,7 @@ refused [1.e+30 1.e+30] [1.e+30]
   seen. With the restart rule (the default) the `pwl` transient's error at
   the default `tol` is mostly the settle's (DCM buck at T/200: `p_out`
   1.6e-6 off), which the refined run's lower settle tolerance now covers
-  (estimate / true 0.72 to 1.0 on that buck). `pss` on `trbdf2` runs at `rtol` 1e-10 unless `options` say
+  (estimate / true 0.74 to 1.02 on that buck). `pss` on `trbdf2` runs at `rtol` 1e-10 unless `options` say
   otherwise, and is refined from there; with an explicit `rtol` the
   refinement also halves the step ceiling (see the [known limitations](../known-limitations.md#design-evaluation-pulsimdesign)).
 * `ThermalSpec(r_th={"S": 2.0}, t_amb=40)` closes `T_j`. On the exact

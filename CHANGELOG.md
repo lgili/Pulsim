@@ -39,8 +39,8 @@ defaults where they do not name the rule: the saturable-primary PSFB's
 direct-form retry (with the rule it runs at 50 to 2 ns without the retry),
 the design estimate's 0.98-2.1x on `pwl` and the `pwl` noise floor (with the
 rule that DCM buck settles to 2.8e-10; at the default `tol` the estimate
-now refines the settle too and reads 0.72 to 1.0 of the true error, see the
-known limitations' design rows), and the saturable-primary PSFB's floating-subnet
+now refines the settle too and reads 0.74 to 1.02 of the true error, see the
+known limitations' design rows), and the hysteretic-primary PSFB's floating-subnet
 tie retry (with the rule no tie is needed). The harness's `legacy` profile (`benchmarks/tools/next_defaults.py`
 `legacy()`) reproduces the pre-release numbers through the explicit values
 above.
@@ -827,7 +827,7 @@ spread; under the split cheaper or equal (`buck_dcm` −0.27 %, `cl_boost_pi` �
 half-bridge transformers −0.03 % / −0.01 %, `voltage_doubler` −0.02 %).
 On the release branch (rule and split on by default) it moves five `goldens/pwl` files
 (`boost_classic`, `cuk_converter`, `diode_bridge_rectifier`, `voltage_doubler`, `half_bridge_transformer_dc`;
-regenerated: the moves are 0.1 to 3 % of each checkpoint's own error against a `dt`/100 run), adds
+regenerated: the moves are 0.01 to 3 % of each checkpoint's own error against a `dt`/100 run), adds
 one event build on `diode_bridge_rectifier` (`perf_counters.yaml` frozen 5, now 6, with event hits
 298 → 291 and refactorisations 176 → 172: not raised, owner decision) and leaves two more crossings unmoved on the single-phase bridge of `test_recorders.py`
 (6 instead of 4): one commutation is recorded 9.05e-8 s from the exact instant, was 5.16e-9 s

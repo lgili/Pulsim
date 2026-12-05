@@ -245,10 +245,14 @@ def test_a_hysteretic_primary_runs_with_the_floating_subnet_tied(dt):
         assert v == pytest.approx(_v_out(_sim("hysteretic", 50e-9)), rel=0.02), v
 
 
-def test_a_completed_run_takes_no_tie():
+@pytest.mark.parametrize("primary,dt", [("saturable", 10e-9),
+                                        # release: the hysteretic cells the tie test above
+                                        # runs under legacy() need no tie with the defaults
+                                        ("hysteretic", 20e-9), ("hysteretic", 10e-9)])
+def test_a_completed_run_takes_no_tie(primary, dt):
     """The tie retry is the last walk of a step that would abort: a run
     that completed before never reaches it."""
-    c = _sim("saturable", 10e-9).counters
+    c = _sim(primary, dt).counters
     assert c["newton_tie_accepts"] == 0, c
     assert c["newton_tie_residual_max"] == 0.0, c
 
