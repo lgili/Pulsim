@@ -22,7 +22,7 @@ If you've used SPICE before, the mental model is similar but the implementation 
 The options that defaulted off in 2.x are the defaults now (the fixed
 engine's restart rule and event split, the exact engine's output rule,
 undriven switches refused, controller ticks at their own instant), so
-most numbers move: read the [3.0 release notes](release-3.0-notes.md), the
+fixed-step results move, mostly toward the truth: read the [3.0 release notes](release-3.0-notes.md), the
 [2.x → 3.0 migration notes](migration-3.0.md) and the
 [known limitations](known-limitations.md) before upgrading a study. The
 [2.0 → 2.1 notes](migration-guide.md#from-20-to-21) are kept.
