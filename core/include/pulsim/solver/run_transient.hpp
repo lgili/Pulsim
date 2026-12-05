@@ -1014,6 +1014,7 @@ inline SimulationResult run_transient(
     std::vector<Index> rl_ent, rl_uf, rl_ka, rl_kb;
     std::vector<Index> rl_uf0, rl_sw;   // the mode-independent joins (roots), the Switch branches
     bool rl_opaque = false;
+    Real rl_gmax = 0;   // the largest resistor / VCCS / gyrator conductance (mark_cuts, once)
     topology::SwitchStateMask rl_mk;   // the mode mark_cuts last read (rl_mk_ok: still valid)
     bool rl_mk_ok = false;
     // mark_cuts per mode met: the inductors (entry, its from / to set's root) with an end in
@@ -4246,6 +4247,11 @@ inline SimulationResult run_transient(
                         }
                         rl_opaque = rl_opaque || kb == SK::PmsmMna || kb == SK::InductionMachineMna ||
                                     kb == SK::ExternalDevice;
+                        const Index bi = static_cast<Index>(b);
+                        const Real g = kb == SK::Resistor ? pool.resistor_params(bi).G
+                                       : kb == SK::VCCS ? pool.vccs_params(bi).gm
+                                       : kb == SK::Gyrator ? pool.gyrator_params(bi).g : Real{0};
+                        rl_gmax = std::max(rl_gmax, std::abs(g));
                     }
                     for (Index a = 0; a <= gnd; ++a) rl_uf[static_cast<Size>(a)] = root(a);
                     rl_uf0 = rl_uf;
@@ -4673,10 +4679,36 @@ inline SimulationResult run_transient(
                 // 2·x(ε) − x(2ε) at the same source instant cancels that O(ε) term (refined
                 // takes it only where x(4ε) shows the expansion holds)
                 auto pinned_rich_sets = [&](Real e, bool predict) PULSIM_STEP_DRIVER -> bool {
-                    bool c2 = false;
-                    // the ε row's Newton round-off budget is the one it had without these
-                    // solves (a Newton device: their accepts would count against its run)
+                    // the ε row's Newton round-off budget is the one it had without the
+                    // extra solves (a Newton device: their accepts would count against its run)
                     const auto nr_e = newton_roundoff_run;
+                    // The plain ε row first; the extrapolation only where its O(ε) error can
+                    // matter. That error is the cut members' ε increment δ = |i(ε) − i_left|
+                    // read by the other unknowns: through a conductance G it moves a node by
+                    // δ/G, i.e. δ/(G·vscale) of the row's voltages. With
+                    // iscale = max(largest branch current, vscale·G_max) (the mode
+                    // selection's current scale, but from the row's own voltages, no 1 V
+                    // floor: a locked rotor's 2.65e-4 V row read 1.5e-3 of itself off with
+                    // it), δ/iscale is that error through the strongest conductance; below
+                    // 1e-6 (the band a pinned reading is held to) the ε row stands. The inductor chain: δ 1.7e-7 A against
+                    // 5 V·0.01 S, 3.4e-6 (its measured error), extrapolated; the VSI's
+                    // star: δ about 2e-6 A against 60 A, skipped. A conductance weaker than
+                    // G_max in series with a member reads G_max/G more than the estimate.
+                    bool c = pinned(e, predict);
+                    if (!c) return c;
+                    Real dl = 0, vs = 0, is = Real{1e-300};
+                    for (Size k = 0; k < ents.size(); ++k) {
+                        if (rl_cut[k]) {
+                            dl = std::max(dl, std::abs(x[ents[k].inductor_branch_var_id] - rl_hist[2 * k + 1]));
+                        }
+                    }
+                    const Index nn = graph.num_nodes();
+                    for (Index i = 0; i < x.size(); ++i) {
+                        Real& sk = i < nn ? vs : is;
+                        sk = std::max(sk, std::abs(x[i]));
+                    }
+                    if (!(dl > Real{1e-6} * std::max(is, vs * rl_gmax))) return c;
+                    bool c2 = false;
                     struct RichTable {   // the 4ε / 2ε factors' own table, on any exit
                         const decltype(cache)& c;
                         int k;
@@ -4706,7 +4738,7 @@ inline SimulationResult run_transient(
                         c2 = false;
                     }
                     newton_roundoff_run = nr_e;
-                    const bool c = pinned(e, predict);
+                    c = pinned(e, predict);   // the row's state is the ε solve's again
                     rl_rich = c && c2 && rl_nset > 0;
                     return c;
                 };
