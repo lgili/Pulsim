@@ -395,3 +395,138 @@ circuit:
     assert res.engine_used == "pwl"
     assert float(res.i("Rs1")[-1]) > float(res.i("Rs2")[-1]) + 1.0
     assert res.device_energy("S2")["electrical_refreshes"] > 0
+
+
+def _law_current_branch_index(builder: p.CircuitBuilder, name: str) -> int:
+    return int(builder.branch_id_of(name))
+
+
+def test_summaries_agree_with_kernel_on_feedback_diodes():
+    """device_loss_summary, device_thermal_summary, and _probes.law_current must
+    handle array-valued V_f/g_on on feedback-refreshed diodes without crashing
+    and match kernel E_cond_electrical, sense-resistor i_rms, and T_j."""
+    from pulsim import _probes
+    from pulsim._diode_state import diode_state_traces
+
+    b = _parallel_diodes(feedback=True, dT_refresh=2.0)
+    res = p.simulate(b, 0.03, dt=1e-4)
+    assert res.device_energy("D1")["electrical_refreshes"] > 0
+    assert res.device_energy("D2")["electrical_refreshes"] > 0
+
+    loss_sum = {e["name"]: e for e in p.device_loss_summary(b, res)}
+    thermal_specs = {
+        "D1": {"stages": [p.FosterStage(1.0, 5e-3)], "T_ambient_C": T_AMB},
+        "D2": {"stages": [p.FosterStage(5.0, 5e-3)], "T_ambient_C": T_AMB},
+    }
+    th_sum = {
+        e["name"]: e
+        for e in p.device_thermal_summary(b, res, thermal_specs=thermal_specs)
+    }
+
+    traces = diode_state_traces(b, res)
+    span = float(res.times[-1] - res.times[0])
+    for dev, rs, junc in (("D1", "Rs1", "tj1"), ("D2", "Rs2", "tj2")):
+        e_kern = res.device_energy(dev)["E_cond_electrical"]
+        assert math.isclose(loss_sum[dev]["E_total"], e_kern, rel_tol=1e-9, abs_tol=1e-12)
+        assert math.isclose(
+            th_sum[dev]["P_cond_avg"] * span, e_kern, rel_tol=1e-9, abs_tol=1e-12
+        )
+        assert math.isclose(loss_sum[dev]["i_rms"], loss_sum[rs]["i_rms"], rel_tol=1e-7)
+        assert math.isclose(
+            float(th_sum[dev]["T_j_trace"][-1]),
+            float(res.v(junc)[-1]),
+            rel_tol=5e-3,
+            abs_tol=0.25,
+        )
+        bid = _law_current_branch_index(b, dev)
+        d_cond = traces[bid].conducting
+        i_law = _probes.law_current(
+            b, dev, bid, res.states, res.times, d_cond, result=res
+        )
+        np.testing.assert_allclose(i_law, res.i(rs), rtol=1e-9, atol=1e-9)
+
+
+@pytest.mark.parametrize("variant", ["conductance", "branch_finite", "branch_ideal"])
+def test_summaries_and_law_current_on_feedback_switches_conductance_and_branch(variant):
+    """device_loss_summary, device_thermal_summary, and _probes.law_current must
+    use feedback-refreshed (g_on, V_f) on paralleled switches for conductance-form,
+    finite-g_on branch-form, and g_on=inf conduction='table' ideal branch-form."""
+    from pulsim import _probes
+
+    if variant == "conductance":
+        b, fn = _parallel_switches(
+            feedback=True, conduction="electrical", with_sense_resistors=True
+        )
+    else:
+        b = p.CircuitBuilder()
+        b.add_current_source("I", "a", "gnd", 20.0)
+        b.add_resistor("Rs1", "a", "n1", 1e-3)
+        if variant == "branch_finite":
+            b.add_switch("S1", "n1", "gnd", 10.0, 1e-9, form="branch")
+            b.add_resistor("Rs2", "a", "n2", 1e-3)
+            b.add_switch("S2", "n2", "gnd", 10.0, 1e-9, form="branch")
+            conduction = "electrical"
+        else:
+            b.add_ideal_switch("S1", "n1", "gnd", R_on=0.0, g_off=1e-9)
+            b.add_resistor("Rs2", "a", "n2", 1e-3)
+            b.add_ideal_switch("S2", "n2", "gnd", R_on=0.0, g_off=1e-9)
+            conduction = "table"
+        b.add_voltage_source("Vamb", "amb", "gnd", T_AMB)
+        b.add_resistor("Rth1", "tj1", "amb", 1.0)
+        b.add_capacitor("Cth1", "tj1", "amb", 5e-3)
+        b.add_resistor("Rth2", "tj2", "amb", 5.0)
+        b.add_capacitor("Cth2", "tj2", "amb", 1e-3)
+
+        r25 = 0.1
+        r125 = 0.1 * (1.0 + 0.01 * 100.0)
+        v_on = p.ConductionTable(
+            [0.0, 10.0, 20.0], [25.0, 125.0],
+            [0.0, 0.0, 10.0 * r25, 10.0 * r125, 20.0 * r25, 20.0 * r125],
+        )
+        for dev, junc in (("S1", "tj1"), ("S2", "tj2")):
+            b.set_device_losses(
+                dev,
+                junction=junc,
+                V_on=v_on,
+                conduction=conduction,
+                electrical_feedback=True,
+                dT_refresh=5.0,
+            )
+        fn = _const_mask([True, True])
+
+    res = p.simulate(b, 0.03, dt=1e-4, switch_fn=fn)
+    assert res.device_energy("S1")["electrical_refreshes"] > 0
+    assert res.device_energy("S2")["electrical_refreshes"] > 0
+
+    loss_sum = {e["name"]: e for e in p.device_loss_summary(b, res, switch_fn=fn)}
+    thermal_specs = {
+        "S1": {"stages": [p.FosterStage(1.0, 5e-3)], "T_ambient_C": T_AMB},
+        "S2": {"stages": [p.FosterStage(5.0, 5e-3)], "T_ambient_C": T_AMB},
+    }
+    th_sum = {
+        e["name"]: e
+        for e in p.device_thermal_summary(
+            b, res, thermal_specs=thermal_specs, switch_fn=fn
+        )
+    }
+
+    span = float(res.times[-1] - res.times[0])
+    closed = np.ones(len(res.times), dtype=bool)
+    for dev, rs, junc in (("S1", "Rs1", "tj1"), ("S2", "Rs2", "tj2")):
+        e_kern = res.device_energy(dev)["E_cond_electrical"]
+        assert math.isclose(loss_sum[dev]["E_total"], e_kern, rel_tol=1e-9, abs_tol=1e-12)
+        assert math.isclose(
+            th_sum[dev]["P_cond_avg"] * span, e_kern, rel_tol=1e-9, abs_tol=1e-12
+        )
+        assert math.isclose(loss_sum[dev]["i_rms"], loss_sum[rs]["i_rms"], rel_tol=1e-7)
+        if variant != "branch_ideal":
+            assert math.isclose(
+                float(th_sum[dev]["T_j_trace"][-1]),
+                float(res.v(junc)[-1]),
+                rel_tol=5e-3,
+                abs_tol=0.25,
+            )
+        bid = _law_current_branch_index(b, dev)
+        i_law = _probes.law_current(b, dev, bid, res.states, res.times, closed, result=res)
+        np.testing.assert_allclose(i_law, res.i(rs), rtol=1e-9, atol=1e-9)
+

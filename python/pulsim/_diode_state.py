@@ -166,7 +166,7 @@ class DiodeStateTrace:
                                "current was read")
         states = states_s if start else _views.states_as_array(result)
         return law_current(b, name, bid, states, _views.times_as_array(result),
-                           c_s if start else closed)
+                           c_s if start else closed, result=result)
 
     @property
     def conducting(self) -> np.ndarray:
@@ -413,9 +413,10 @@ def _on_landings_in_envelope(tr, on_land, rest, states, times,
             and np.isfinite(states).all()):
         k = int(np.where(rest & tr.closed, tr.v, -np.inf).argmax())
         if rest[k] and tr.closed[k]:
-            b, name, bid = tr._law[:3]
+            b, name, bid, ref = tr._law[:4]
             rows = np.append(rows, k)
-            i = np.abs(law_current(b, name, bid, states[rows], times[rows], tr.closed[rows]))
+            i = np.abs(law_current(b, name, bid, states[rows], times[rows],
+                                   tr.closed[rows], result=ref()))
             if i[-1] >= i[:-1].max():
                 return on_land
     i_abs = np.abs(tr.current)
@@ -502,6 +503,8 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
                                  g_off=g_off, V_th=V_th, v=v,
                                  closed=closed, recorded=True,
                                  v_start=v_s, closed_start=c_s, V_f=V_f_eff)
+            if isinstance(V_f_eff, np.ndarray):
+                tr._v_th_margin = max(0.0, V_th - V_f) if V_f else max(V_th, 0.0)
             if prm.get("branch_form") and not np.isfinite(g_on):
                 col = int(builder.pool.branch_var_id_for_switch(bid, builder.graph))
                 # copies: a view's base is the result, and this trace is cached on it

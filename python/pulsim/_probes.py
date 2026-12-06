@@ -94,11 +94,51 @@ def declared_capacitors(builder, probes) -> "list[str]":
     return [n for n in capacitor_names(builder, targets) if kinds.get(n) == "capacitor"]
 
 
-def law_current(builder, name: str, branch_id: int, states, times, closed=None) -> np.ndarray:
+def law_current(builder, name: str, branch_id: int, states, times, closed=None,
+                result=None) -> np.ndarray:
     """``i(name)`` as the kernel's stamped law reads it at every row of
     ``states`` (stored rows or step-start right limits) under ``closed``, the
     device's per-row mode (a switch / diode); raw rows: no hold, no left limits.
-    The loss and thermal summaries' currents (add-probes-and-recorders 10.2)."""
+    The loss and thermal summaries' currents (add-probes-and-recorders 10.2).
+
+    When ``result`` is given and carries online electrical-feedback refreshes
+    for ``name``, conductance-form switches and diodes use the per-sample
+    refreshed ``(g_on(t), V_f(t))`` instead of the builder's initial values.
+    """
+    if result is not None and name and getattr(result, "_device_losses", None):
+        from .loss_tables import feedback_params_series as _fb_params
+        for d in builder.components():
+            if int(d.get("branch_id", -1)) != int(branch_id):
+                continue
+            kind = d.get("kind")
+            prm = d.get("params", {}) or {}
+            if kind in ("switch", "diode") and not prm.get("branch_form"):
+                g_on_val = float(prm.get("g_on", 0.0))
+                v_f_val = float(prm.get("V_f", 0.0))
+                times_arr = np.asarray(times, dtype=float)
+                g_on_eff, v_f_eff = _fb_params(
+                    result, name, times_arr, g_on_val, v_f_val)
+                if (isinstance(g_on_eff, np.ndarray)
+                        or isinstance(v_f_eff, np.ndarray)):
+                    if closed is None:
+                        break
+                    from ._result_views import node_voltage_trace
+                    st_arr = np.asarray(states, dtype=float)
+                    f_id, to_id = d["nodes"]
+                    v_br = (node_voltage_trace(st_arr, int(f_id))
+                            - node_voltage_trace(st_arr, int(to_id)))
+                    c_arr = np.asarray(closed, dtype=bool)
+                    g_off_val = float(prm.get("g_off", 0.0))
+                    if (kind == "switch"
+                            or (not isinstance(v_f_eff, np.ndarray)
+                                and not v_f_eff)):
+                        return np.where(c_arr, g_on_eff, g_off_val) * v_br
+                    return np.where(
+                        c_arr,
+                        g_on_eff * (v_br - v_f_eff),
+                        g_off_val * v_br,
+                    )
+            break
     # the bindings force-cast states / times to float and closed to bool
     if name:
         return _pulsim.probe_current(builder, name).evaluate(states, times, closed, None, False).ravel()
