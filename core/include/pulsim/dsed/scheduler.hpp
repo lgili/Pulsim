@@ -1519,11 +1519,22 @@ private:
         if (on_edge && at_corner) t = t_gate;   // the landing lands on a corner exactly
         const MaskT before = system_.current_mask();
         const bool ticked = run_due_ticks_(t, x);
+        if constexpr (requires { system_.has_continuous(); }) {
+            if (ticked && system_.has_continuous()) {
+                system_.invalidate_continuous_constants();
+                system_.settle_continuous_at(t, x, /*settle_cmp=*/false);
+            }
+        }
         bool fired = false;
         if (on_edge || ticked) {
             corner_event_ = on_edge && at_corner ? 2 : (ticked ? 1 : 0);
             fire_event_(on_edge ? t_gate : t, on_edge ? "gate_edge" : "control_tick",
                         PredicateType::GateEdge, x, rk_state, result);
+            if constexpr (requires { system_.has_continuous(); }) {
+                if (ticked && system_.has_continuous()) {
+                    arm_continuous_predicates_();
+                }
+            }
             fired = !(system_.current_mask() == before);
             plan_fast_samples_(t, (on_edge && at_corner) || fired);
         }
@@ -1568,6 +1579,11 @@ private:
     /// source asks its oracle again. True when any ran.
     bool run_due_ticks_(Real t, const Vector& x) {
         if (!tick_due_(t)) return false;
+        if constexpr (requires { system_.has_continuous(); }) {
+            if (system_.has_continuous()) {
+                system_.sync_continuous_signals(t, x, /*record=*/false);
+            }
+        }
         const auto due = queue_.take_due(t, tick_tol_(t), events::kind_bit(events::Kind::ControlTick));
         for (const auto& ev : due) {
             ticks_.fn(ev.source, events::TickInfo{ev.t, ev.ordinal}, t, x);

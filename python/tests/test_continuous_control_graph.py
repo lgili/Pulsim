@@ -424,3 +424,71 @@ def test_bounded_integrator_time_input_and_mixed_rate():
     assert abs(float(rmt.v("vout")[-1]) - oracle_v1) < 1e-6
     assert abs(float(rmp.v("vout")[-1]) - oracle_v1) < 1e-5
 
+
+def test_continuous_to_discrete_mixed_rate():
+    # Defect 8a: Continuous PI -> Discrete Comparator(100 us) -> gate(S1)
+    # u_c(0) = 1.0 < 1.05, u_c(100 us) = 1.09033 > 1.05 -> S1 turns ON at t=100 us
+    def make_c2d_gate():
+        b = p.CircuitBuilder()
+        b.add_resistor("R", "u", "vout", 1000.0)
+        b.add_capacitor("C", "vout", "gnd", 1e-6)
+        b.add_voltage_source("Vs", "vs", "gnd", 5.0)
+        b.add_switch("S1", "vs", "sw_out", 1e8, 1e-12)
+        b.add_resistor("R_sw", "sw_out", "gnd", 100.0)
+        ch = p.MixedDomainBlockChain()
+        r_cont = p.Rate.continuous()
+        r_disc = p.Rate(100e-6)
+        ch.add("pi", p.PIController(Kp=1.0, Ki=2000.0, output_min=-100.0, output_max=100.0),
+               inputs=dict(setpoint=1.0, measured="vout"), output="u_c", rate=r_cont)
+        ch.add("cmp", p.Comparator(threshold=1.05, hysteresis=0.0,
+                                   output_high=1.0, output_low=0.0, state=False),
+               inputs=dict(input_value="channel:u_c"), output="gate", rate=r_disc)
+        ch.drive_source(b, "u_c", ("v", "u", "gnd"))
+        obs = ch.make_step_observer(b)
+        gate = ch.gate(b, {"gate": "S1"})
+        return b, ch, obs, gate
+
+    for eng, kw in (
+        ("exact", {"rtol": 1e-9, "atol": 1e-12}),
+        ("trbdf2", {"rtol": 1e-8, "atol": 1e-12}),
+        ("pwl", {"dt": 1e-6}),
+    ):
+        b1, _, o1, g1 = make_c2d_gate()
+        res = p.simulate(b1, 250e-6, engine=eng, step_observer=o1, switch_fn=g1, **kw)
+        t = np.asarray(res.times, dtype=float)
+        sw = np.asarray(res.switch_states, dtype=bool)[:, 0]
+        on_idx = np.where(sw)[0]
+        assert len(on_idx) > 0
+        assert abs(float(t[on_idx[0]]) - 100e-6) < 2e-6
+
+    # Defect 8b: Continuous PI -> Discrete Gain(100 us) -> drive_source (allow_implicit_segments=True)
+    def make_c2d_drive():
+        b = p.CircuitBuilder()
+        b.add_resistor("R", "u", "vout", 1000.0)
+        b.add_capacitor("C", "vout", "gnd", 1e-6)
+        b.add_resistor("Rd", "vd", "vd_out", 1000.0)
+        b.add_capacitor("Cd", "vd_out", "gnd", 1e-6)
+        ch = p.MixedDomainBlockChain()
+        r_cont = p.Rate.continuous()
+        r_disc = p.Rate(100e-6)
+        ch.add("pi", p.PIController(Kp=1.0, Ki=2000.0, output_min=-100.0, output_max=100.0),
+               inputs=dict(setpoint=1.0, measured="vout"), output="u_c", rate=r_cont)
+        ch.add("sample_g", p.Gain(1.0), inputs=dict(x="channel:u_c"),
+               output="u_d", rate=r_disc)
+        ch.drive_source(b, "u_c", ("v", "u", "gnd"))
+        ch.drive_source(b, "u_d", ("v", "vd", "gnd"))
+        obs = ch.make_step_observer(b)
+        return b, ch, obs
+
+    bd_e, _, od_e = make_c2d_drive()
+    rd_e = p.simulate(bd_e, 450e-6, engine="exact", step_observer=od_e,
+                      allow_implicit_segments=True, rtol=1e-9, atol=1e-12)
+    bd_t, _, od_t = make_c2d_drive()
+    rd_t = p.simulate(bd_t, 450e-6, engine="trbdf2", step_observer=od_t,
+                      rtol=1e-8, atol=1e-12)
+    bd_p, _, od_p = make_c2d_drive()
+    rd_p = p.simulate(bd_p, 450e-6, dt=1e-6, engine="pwl", step_observer=od_p)
+    assert abs(float(rd_e.v("vd_out")[-1]) - float(rd_t.v("vd_out")[-1])) < 1e-6
+    assert abs(float(rd_e.v("vd_out")[-1]) - float(rd_p.v("vd_out")[-1])) < 1e-4
+
+
