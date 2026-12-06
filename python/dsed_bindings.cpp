@@ -495,6 +495,17 @@ py::array_t<double> reconstruct_full_states(
             ? Real{0.5} * (res.times[i] - res.times[i - 1]) : Real{0};
     };
     // Probe the width from the first sample.
+    bool restore_csig = false;
+    pulsim::Size end_csig = 0;
+    bool use_step_csig = false;
+    if constexpr (requires { adapter.has_continuous(); adapter.set_continuous_mode_signature(pulsim::Size{0}); res.step_cont_sigs; }) {
+        if (adapter.has_continuous() && res.step_cont_sigs.size() == n) {
+            restore_csig = true;
+            end_csig = adapter.continuous_mode_signature();
+            use_step_csig = true;
+            adapter.set_continuous_mode_signature(res.step_cont_sigs[0]);
+        }
+    }
     adapter.set_mask(masks[0]);
     const pulsim::Vector first =
         adapter.recover_full(res.times[0], state_of(0));
@@ -506,6 +517,11 @@ py::array_t<double> reconstruct_full_states(
         ptr[j] = first[j];
     }
     for (std::size_t i = 1; i < n; ++i) {
+        if constexpr (requires { adapter.set_continuous_mode_signature(pulsim::Size{0}); res.step_cont_sigs; }) {
+            if (use_step_csig && res.step_cont_sigs[i] != res.step_cont_sigs[i - 1]) {
+                adapter.set_continuous_mode_signature(res.step_cont_sigs[i]);
+            }
+        }
         if (!(masks[i] == masks[i - 1])) {
             adapter.set_mask(masks[i]);
         }
@@ -533,6 +549,11 @@ py::array_t<double> reconstruct_full_states(
             for (py::ssize_t j = 0; j < n_mna; ++j) {
                 row[j] = full[j];
             }
+        }
+    }
+    if constexpr (requires { adapter.set_continuous_mode_signature(pulsim::Size{0}); }) {
+        if (restore_csig) {
+            adapter.set_continuous_mode_signature(end_csig);
         }
     }
     return out;
@@ -677,6 +698,17 @@ void reconstruct_right_limits(AdapterT& adapter, const ResultT& res,
         return;
     }
     if constexpr (!std::is_same_v<MaskT, PyMask>) {
+        bool restore_csig = false;
+        pulsim::Size end_csig = 0;
+        bool use_sample_csig = false;
+        if constexpr (requires { adapter.has_continuous(); adapter.set_continuous_mode_signature(pulsim::Size{0}); res.sample_cont_sigs; }) {
+            if (adapter.has_continuous() && res.sample_cont_sigs.size() == n) {
+                restore_csig = true;
+                end_csig = adapter.continuous_mode_signature();
+                use_sample_csig = true;
+                adapter.set_continuous_mode_signature(res.sample_cont_sigs[idx[0]]);
+            }
+        }
         const auto& m0 = res.sample_masks[idx[0]];
         adapter.set_mask(m0);
         xs = res.states[idx[0]];
@@ -691,6 +723,11 @@ void reconstruct_right_limits(AdapterT& adapter, const ResultT& res,
             const auto i = idx[static_cast<std::size_t>(j)];
             const auto& mask = res.sample_masks[i];
             if (j > 0) {
+                if constexpr (requires { adapter.set_continuous_mode_signature(pulsim::Size{0}); res.sample_cont_sigs; }) {
+                    if (use_sample_csig) {
+                        adapter.set_continuous_mode_signature(res.sample_cont_sigs[i]);
+                    }
+                }
                 adapter.set_mask(mask);
             }
             if (j == 0) {
@@ -703,6 +740,11 @@ void reconstruct_right_limits(AdapterT& adapter, const ResultT& res,
             }
             for (py::ssize_t c = 0; c < n_sw; ++c) {
                 wp[j * n_sw + c] = mask.get(static_cast<pulsim::Size>(c));
+            }
+        }
+        if constexpr (requires { adapter.set_continuous_mode_signature(pulsim::Size{0}); }) {
+            if (restore_csig) {
+                adapter.set_continuous_mode_signature(end_csig);
             }
         }
         d["right_limit_states"] = std::move(st);

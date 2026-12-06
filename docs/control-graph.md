@@ -274,10 +274,10 @@ $$\frac{d}{dt} x_c - f_c(x_c, y_{\text{probe}}) = 0, \qquad u_{\text{out}} - h(x
 
 | Category | Blocks | Behavior |
 |---|---|---|
-| Linear continuous | `Gain`, `Subtract`, `Sum`, `MathBlock` (`add`, `sub`, `neg`), `ClarkeTransform`, `InverseClarkeTransform`, unbounded `PIController` / `Integrator`, `FirstOrderLowPass` ($\tau \ge 0$), `PIDController` ($\tau_d > 0$) | Supported on `dsed` / `exact`, `trbdf2`, and `pwl`. `engine="auto"` without `dt` selects `dsed` / `exact`. |
+| Linear continuous | `Gain`, `Subtract`, `Sum`, `MathBlock` (`add`, `sub`, `neg`), `ClarkeTransform`, `InverseClarkeTransform`, unbounded `PIController` / `Integrator`, `FirstOrderLowPass` ($\tau \ge 0$), `PIDController` ($K_d = 0$) | Supported on `dsed` / `exact`, `trbdf2`, and `pwl`. `engine="auto"` without `dt` selects `dsed` / `exact`. |
 | Piecewise-affine (PWA) | `Limiter`, `OpAmp`, `LookupTable1D`, bounded `PIController`, bounded `Integrator`, `Comparator` | Breakpoints and comparator hysteresis located as state events on `dsed` / `exact` and `trbdf2`. Continuous `Comparator` refused on `pwl`. |
 | Nonlinear continuous | `MathBlock` (`mul`, `div`, `abs`, `sqrt`, `pow2`), `ParkTransform`, `InverseParkTransform`, `SpaceVectorModulator`, `SignalMux` | Supported on `trbdf2` and `pwl` (`engine="auto"` routes to `trbdf2`). Refused by name on `dsed` / `exact` (`UnsupportedError`, feature `"continuous_control"`). |
-| Discrete-only (refused) | `DelayBlock`, `MovingAverageFilter`, `SampleHold`, `StateMachine`, `PythonBlock`, `CBlock`, `PwmGenerator`, `PLL`, `TransferFunction`, `Differentiator`, `RateLimiter`, `PIDController` with $K_d \ne 0$ and $\tau_d \le 0$ | Refused at build time (`ControlGraphBuildError` naming the block). |
+| Discrete-only (refused) | `DelayBlock`, `MovingAverageFilter`, `SampleHold`, `StateMachine`, `PythonBlock`, `CBlock`, `PwmGenerator`, `PLL`, `TransferFunction`, `Differentiator`, `RateLimiter`, `PIDController` with $K_d \ne 0$ | Refused at build time (`ControlGraphBuildError` naming the block). |
 
 ```python
 import math

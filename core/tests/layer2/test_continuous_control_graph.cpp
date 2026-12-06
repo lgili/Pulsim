@@ -682,4 +682,122 @@ TEST_CASE("Piecewise-affine continuous blocks locate state events and non-PWA re
         REQUIRE(threw);
         REQUIRE(msg.find("sq_blk") != std::string::npos);
     }
+
+    SECTION("SignalDemux, sliding-mode PI, time input, and mixed discrete->continuous t=0 tick") {
+        // 1. Continuous SignalDemux copies input to all output channels
+        {
+            builder::CircuitBuilder b;
+            b.add_voltage_source("Vin", "vin", "gnd", 3.0);
+            b.add_resistor("R_in", "vin", "gnd", 1000.0);
+            b.add_voltage_source("U0", "u0", "gnd", 0.0);
+            b.add_voltage_source("U1", "u1", "gnd", 0.0);
+            b.add_resistor("R0", "u0", "gnd", 1000.0);
+            b.add_resistor("R1", "u1", "gnd", 1000.0);
+            const Index vin = b.node_id_of("vin");
+            const Index r0 = b.pool().branch_var_id_for_source(b.branch_id_of("U0"), b.graph());
+            const Index r1 = b.pool().branch_var_id_for_source(b.branch_id_of("U1"), b.graph());
+
+            BlockChain chain;
+            const int cg = chain.add_continuous_group();
+            add_ported_block(chain, "demux", "signal_demux", "SignalDemux",
+                             make_params({{"n_outputs", {2.0}}}),
+                             {ref_idx(vin)}, {"d0", "d1"}, cg);
+            chain.add_source_sink("d0", r0, Real{-1});
+            chain.add_source_sink("d1", r1, Real{-1});
+            chain.compile();
+
+            pwl::PwlStateSpaceCache cache{b.graph(), b.pool()};
+            cache.build_lazy(Real{1e-5});
+            dsed::NativeCircuitBuilderAdapter<> ad{b.graph(), b.pool(), cache};
+            ad.set_continuous_chain(&chain);
+            NoSwitchSchedule sw{static_cast<Size>(b.graph().num_switches())};
+            dsed::PEDSimulator<dsed::NativeCircuitBuilderAdapter<>, NoSwitchSchedule> sim{
+                ad, sw, dsed::PIController{Real{1e-10}, Real{1e-12}},
+                dsed::EventPredictor{}, Real{1e-9}, Real{1e-4}};
+            ad.set_mask(sw(0));
+            Vector x0 = Vector::Zero(static_cast<Index>(ad.n_state()));
+            const auto res = sim.simulate(x0, Real{1e-4});
+            const auto rec = ad.recover_full(Real{1e-4}, res.states.back());
+            REQUIRE(std::abs(rec[b.node_id_of("u0")] - Real{3.0}) < Real{1e-9});
+            REQUIRE(std::abs(rec[b.node_id_of("u1")] - Real{3.0}) < Real{1e-9});
+        }
+
+        // 2. PIController Filippov sliding mode on exact (dsed) matches analytical 1.0086593528114853
+        {
+            builder::CircuitBuilder b;
+            b.add_voltage_source("U_src", "u", "gnd", 0.0);
+            b.add_resistor("R", "u", "vout", 1000.0);
+            b.add_capacitor("C", "vout", "gnd", 1e-6);
+            const Index u_nd = b.node_id_of("u");
+            const Index vout = b.node_id_of("vout");
+            const Index row = b.pool().branch_var_id_for_source(b.branch_id_of("U_src"), b.graph());
+
+            BlockChain chain;
+            const int cg = chain.add_continuous_group();
+            add_pi_block(chain, "pi_slide", Real{2.0}, Real{5000.0},
+                         Real{-1.2}, Real{1.2},
+                         InputRef::from_const(1.0), ref_idx(vout), "u_cmd", cg);
+            chain.add_source_sink("u_cmd", row, Real{-1});
+            chain.compile();
+
+            pwl::PwlStateSpaceCache cache{b.graph(), b.pool()};
+            cache.build_lazy(Real{1e-5});
+            dsed::NativeCircuitBuilderAdapter<> ad{b.graph(), b.pool(), cache};
+            ad.set_continuous_chain(&chain);
+            NoSwitchSchedule sw{static_cast<Size>(b.graph().num_switches())};
+            dsed::PEDSimulator<dsed::NativeCircuitBuilderAdapter<>, NoSwitchSchedule> sim{
+                ad, sw, dsed::PIController{Real{1e-10}, Real{1e-12}},
+                dsed::EventPredictor{}, Real{1e-9}, Real{1e-4}};
+            ad.set_mask(sw(0));
+            Vector x0 = Vector::Zero(static_cast<Index>(ad.n_state()));
+            const auto res = sim.simulate(x0, Real{2e-3});
+            const Size end_csig = ad.continuous_mode_signature();
+            for (Size k = 0; k < res.times.size(); ++k) {
+                if (k < res.step_cont_sigs.size()) {
+                    ad.set_continuous_mode_signature(res.step_cont_sigs[k]);
+                }
+                const auto rec = ad.recover_full(res.times[k], res.states[k]);
+                REQUIRE(rec[u_nd] <= Real{1.2} + Real{1e-9});
+            }
+            ad.set_continuous_mode_signature(end_csig);
+            const auto rec_end = ad.recover_full(Real{2e-3}, res.states.back());
+            REQUIRE(std::abs(rec_end[vout] - Real{1.0086593528114853}) < Real{1e-8});
+        }
+
+        // 3. InputRef::from_time() in Continuous on exact (dsed) matches exp(-1)
+        {
+            builder::CircuitBuilder b;
+            b.add_voltage_source("U_src", "u", "gnd", 0.0);
+            b.add_resistor("R", "u", "vout", 1000.0);
+            b.add_capacitor("C", "vout", "gnd", 1e-6);
+            const Index vout = b.node_id_of("vout");
+            const Index row = b.pool().branch_var_id_for_source(b.branch_id_of("U_src"), b.graph());
+
+            BlockChain chain;
+            const int cg = chain.add_continuous_group();
+            auto g_blk = std::make_shared<Gain>();
+            g_blk->k = Real{1000.0};
+            auto gp = make_gain_step(chain, g_blk, InputRef::from_time(), "u_cmd");
+            chain.add(std::move(gp.step), std::move(gp.reset));
+            chain.set_last_ad(std::move(gp.ad));
+            chain.name_last("ramp", "Gain");
+            chain.set_block_group(0, cg);
+            chain.add_source_sink("u_cmd", row, Real{-1});
+            chain.compile();
+
+            pwl::PwlStateSpaceCache cache{b.graph(), b.pool()};
+            cache.build_lazy(Real{1e-5});
+            dsed::NativeCircuitBuilderAdapter<> ad{b.graph(), b.pool(), cache};
+            ad.set_continuous_chain(&chain);
+            NoSwitchSchedule sw{static_cast<Size>(b.graph().num_switches())};
+            dsed::PEDSimulator<dsed::NativeCircuitBuilderAdapter<>, NoSwitchSchedule> sim{
+                ad, sw, dsed::PIController{Real{1e-10}, Real{1e-12}},
+                dsed::EventPredictor{}, Real{1e-9}, Real{1e-4}};
+            ad.set_mask(sw(0));
+            Vector x0 = Vector::Zero(static_cast<Index>(ad.n_state()));
+            const auto res = sim.simulate(x0, Real{1e-3});
+            const auto rec = ad.recover_full(Real{1e-3}, res.states.back());
+            REQUIRE(std::abs(rec[vout] - std::exp(Real{-1.0})) < Real{1e-9});
+        }
+    }
 }

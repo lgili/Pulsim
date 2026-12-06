@@ -27,6 +27,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -301,6 +302,8 @@ struct ContinuousBlockDesc {
 //   2 = high free (u_unc > hi, e < 0 -> u = hi, dx/dt = Ki * e)
 //   3 = low hold  (u_unc < lo, e <= 0 -> u = lo, dx/dt = 0)
 //   4 = low free  (u_unc < lo, e > 0 -> u = lo, dx/dt = Ki * e)
+//   5 = high slide (u_unc == hi, u = hi, dx/dt = -Kp * de/dt while Ki*e + Kp*de/dt > 0)
+//   6 = low slide  (u_unc == lo, u = lo, dx/dt = -Kp * de/dt while Ki*e + Kp*de/dt < 0)
 // Integrator (bounded):
 //   0 = linear (x in [lo, hi], u = x, dx/dt = gain * in)
 //   1 = high hold (x >= hi, gain*in >= 0 -> u = hi, dx/dt = 0)
@@ -455,9 +458,15 @@ struct ContinuousSubgraph {
                 } else if (reg == 1 || reg == 2) {
                     out.push_back({GuardDescriptor::Kind::Pwa, static_cast<int>(i), 2, pw.name + "_hi_exit"});
                     out.push_back({GuardDescriptor::Kind::Pwa, static_cast<int>(i), 3, pw.name + "_aw"});
-                } else {
+                } else if (reg == 3 || reg == 4) {
                     out.push_back({GuardDescriptor::Kind::Pwa, static_cast<int>(i), 4, pw.name + "_lo_exit"});
                     out.push_back({GuardDescriptor::Kind::Pwa, static_cast<int>(i), 5, pw.name + "_aw"});
+                } else if (reg == 5) {
+                    out.push_back({GuardDescriptor::Kind::Pwa, static_cast<int>(i), 6, pw.name + "_hi_slide_exit"});
+                    out.push_back({GuardDescriptor::Kind::Pwa, static_cast<int>(i), 7, pw.name + "_hi_slide_aw"});
+                } else {
+                    out.push_back({GuardDescriptor::Kind::Pwa, static_cast<int>(i), 8, pw.name + "_lo_slide_exit"});
+                    out.push_back({GuardDescriptor::Kind::Pwa, static_cast<int>(i), 9, pw.name + "_lo_slide_aw"});
                 }
                 break;
             case ContinuousBlockKind::Integrator:
@@ -477,6 +486,27 @@ struct ContinuousSubgraph {
         return out;
     }
 
+    [[nodiscard]] bool has_sliding_pi(const std::vector<int>& regions) const noexcept {
+        for (Size i = 0; i < pwas.size() && i < regions.size(); ++i) {
+            if (pwas[i].kind == ContinuousBlockKind::PIController &&
+                (regions[i] == 5 || regions[i] == 6)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    [[nodiscard]] bool is_sliding_state(Size state_idx, const std::vector<int>& regions) const noexcept {
+        for (Size i = 0; i < pwas.size() && i < regions.size(); ++i) {
+            if (pwas[i].kind == ContinuousBlockKind::PIController &&
+                (regions[i] == 5 || regions[i] == 6) &&
+                nodes[pwas[i].node_pos].xc_idx == static_cast<Index>(state_idx)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // -------------------------------------------------------------------------
     // Templated forward evaluation of (f_c, h, all continuous slots, guards)
     // -------------------------------------------------------------------------
@@ -491,12 +521,19 @@ struct ContinuousSubgraph {
               std::vector<S>& fc_out,
               std::vector<S>& u_out,
               std::vector<S>& cont_vals_out,
-              std::vector<Real>* guards_out = nullptr) const {
+              std::vector<Real>* guards_out = nullptr,
+              const Real* xc_dot_ptr = nullptr,
+              std::vector<bool>* is_slide_out = nullptr,
+              std::vector<S>* slide_targets_out = nullptr,
+              std::vector<std::tuple<Index, Real, Real, S>>* slide_errs_out = nullptr) const {
         const Size nx = states.size();
         const Size nc = cont_slot_ids.size();
         fc_out.assign(nx, S(Real{0}));
         cont_vals_out.assign(nc, S(Real{0}));
         if (guards_out) guards_out->clear();
+        if (is_slide_out) is_slide_out->assign(nx, false);
+        if (slide_targets_out) slide_targets_out->assign(nx, S(Real{0}));
+        if (slide_errs_out) slide_errs_out->clear();
 
         auto read_in = [&](const CompiledNode::InMap& m) -> S {
             switch (m.mode) {
@@ -522,8 +559,60 @@ struct ContinuousSubgraph {
         std::vector<Real> cmp_guards(cmps.size(), Real{1});
         std::vector<std::vector<Real>> pwa_guards(pwas.size());
 
+        // Pass 0: populate outputs of non-feedthrough state/comparator blocks
+        // from (xc, cmp_states) BEFORE evaluating direct-feedthrough blocks
+        // so closed continuous loops (e.g. Gain -> Subtract -> Integrator -> fb)
+        // never read stale zeroed channel values.
         for (const auto& nd : nodes) {
             const auto& d = nd.desc;
+            if (d.is_direct_feedthrough()) continue;
+            switch (d.kind) {
+            case ContinuousBlockKind::Integrator: {
+                const S xi = xc[static_cast<Size>(nd.xc_idx)];
+                if (inline_pwa || nd.pwa_idx < 0) {
+                    put_out(nd, 0, pl_clamp(S(d.p1), S(d.p2), xi));
+                } else {
+                    const int reg = regions[static_cast<Size>(nd.pwa_idx)];
+                    put_out(nd, 0, reg > 0 ? S(d.p2) : (reg < 0 ? S(d.p1) : xi));
+                }
+                break;
+            }
+            case ContinuousBlockKind::FirstOrderLowPass:
+                put_out(nd, 0, xc[static_cast<Size>(nd.xc_idx)]);
+                break;
+            case ContinuousBlockKind::PIController: {
+                const S xi = xc[static_cast<Size>(nd.xc_idx)];
+                if (inline_pwa || nd.pwa_idx < 0) {
+                    put_out(nd, 0, pl_clamp(S(d.p2), S(d.p3), xi));
+                } else {
+                    const int reg = regions[static_cast<Size>(nd.pwa_idx)];
+                    if (reg == 0) put_out(nd, 0, xi);
+                    else if (reg == 1 || reg == 2 || reg == 5) put_out(nd, 0, S(d.p3));
+                    else put_out(nd, 0, S(d.p2));
+                }
+                break;
+            }
+            case ContinuousBlockKind::PIDController:
+                put_out(nd, 0, pl_clamp(S(d.p2), S(d.p3), xc[static_cast<Size>(nd.xc_idx)]));
+                break;
+            case ContinuousBlockKind::Comparator: {
+                const int ci = nd.cmp_idx;
+                const bool st = ci >= 0 ? cmp_states[static_cast<Size>(ci)] : d.b0;
+                put_out(nd, 0, S(st ? d.p2 : d.p3));
+                break;
+            }
+            default:
+                break;
+            }
+        }
+
+        // Pass 1: direct-feedthrough blocks in topological order;
+        // Pass 2: non-feedthrough derivatives/guards after all channels settle.
+        for (int pass = 0; pass < 2; ++pass) {
+        for (const auto& nd : nodes) {
+            const auto& d = nd.desc;
+            const bool is_ft = d.is_direct_feedthrough();
+            if ((pass == 0 && !is_ft) || (pass == 1 && is_ft)) continue;
             switch (d.kind) {
             case ContinuousBlockKind::Gain: {
                 put_out(nd, 0, pl_gain(S(d.p0), read_in(nd.in_maps[0])));
@@ -544,7 +633,7 @@ struct ContinuousSubgraph {
             case ContinuousBlockKind::SignalDemux: {
                 const S v = read_in(nd.in_maps[0]);
                 for (Size k = 0; k < nd.out_cont_idx.size(); ++k) {
-                    put_out(nd, k, k == 0 ? v : S(Real{0}));
+                    put_out(nd, k, v);
                 }
                 break;
             }
@@ -780,11 +869,29 @@ struct ContinuousSubgraph {
                         put_out(nd, 0, S(lo));
                         gv.push_back(lo - uv);
                         gv.push_back(-ev);
-                    } else {
+                    } else if (reg == 4) {
                         fc_out[static_cast<Size>(nd.xc_idx)] = S(d.p1) * err;
                         put_out(nd, 0, S(lo));
                         gv.push_back(lo - uv);
                         gv.push_back(ev);
+                    } else if (reg == 5) {
+                        fc_out[static_cast<Size>(nd.xc_idx)] = S(Real{0});
+                        put_out(nd, 0, S(hi));
+                        const Real xdot_s = xc_dot_ptr ? xc_dot_ptr[static_cast<Size>(nd.xc_idx)] : Real{0};
+                        gv.push_back(d.p1 * ev - xdot_s);
+                        gv.push_back(ev);
+                        if (is_slide_out) (*is_slide_out)[static_cast<Size>(nd.xc_idx)] = true;
+                        if (slide_targets_out) (*slide_targets_out)[static_cast<Size>(nd.xc_idx)] = S(hi) - S(d.p0) * err;
+                        if (slide_errs_out) slide_errs_out->emplace_back(nd.xc_idx, d.p0, d.p1, err);
+                    } else {
+                        fc_out[static_cast<Size>(nd.xc_idx)] = S(Real{0});
+                        put_out(nd, 0, S(lo));
+                        const Real xdot_s = xc_dot_ptr ? xc_dot_ptr[static_cast<Size>(nd.xc_idx)] : Real{0};
+                        gv.push_back(-(d.p1 * ev - xdot_s));
+                        gv.push_back(-ev);
+                        if (is_slide_out) (*is_slide_out)[static_cast<Size>(nd.xc_idx)] = true;
+                        if (slide_targets_out) (*slide_targets_out)[static_cast<Size>(nd.xc_idx)] = S(lo) - S(d.p0) * err;
+                        if (slide_errs_out) slide_errs_out->emplace_back(nd.xc_idx, d.p0, d.p1, err);
                     }
                 }
                 break;
@@ -829,6 +936,7 @@ struct ContinuousSubgraph {
                 break;
             }
         }
+        }
 
         u_out.resize(sink_out_slots.size());
         for (Size i = 0; i < sink_out_slots.size(); ++i) {
@@ -854,7 +962,8 @@ struct ContinuousSubgraph {
         const std::vector<Real>& ext_sig,
         Real t,
         const std::vector<int>& regions,
-        const std::vector<bool>& cmp_states) const {
+        const std::vector<bool>& cmp_states,
+        const Real* xc_dot_ptr = nullptr) const {
         std::vector<Real> yp(probes.size(), Real{0});
         for (Size i = 0; i < probes.size(); ++i) {
             const Index idx = probes[i].mna_idx;
@@ -864,7 +973,7 @@ struct ContinuousSubgraph {
         for (Index i = 0; i < xc.size(); ++i) xc_v[static_cast<Size>(i)] = xc[i];
         std::vector<Real> fc_v, u_v, cv_v, guards;
         eval<Real>(xc_v.data(), yp.data(), ext_sig, t, /*inline_pwa=*/false,
-                   regions, cmp_states, fc_v, u_v, cv_v, &guards);
+                   regions, cmp_states, fc_v, u_v, cv_v, &guards, xc_dot_ptr);
         return guards;
     }
 
@@ -877,7 +986,9 @@ struct ContinuousSubgraph {
                                 const std::vector<Real>& ext_sig,
                                 Real t,
                                 std::vector<int>& regions,
-                                std::vector<bool>& cmp_states) const {
+                                std::vector<bool>& cmp_states,
+                                const Real* dyp_dt = nullptr,
+                                Vector* xdot_out = nullptr) const {
         if (gd.kind == GuardDescriptor::Kind::Comparator) {
             const auto ui = static_cast<Size>(gd.owner_idx);
             cmp_states[ui] = !cmp_states[ui];
@@ -886,23 +997,22 @@ struct ContinuousSubgraph {
         const auto ui = static_cast<Size>(gd.owner_idx);
         const auto& pw = pwas[ui];
         const auto& nd = nodes[pw.node_pos];
+        std::vector<Real> yp(probes.size(), Real{0});
+        for (Size i = 0; i < probes.size(); ++i) {
+            const Index idx = probes[i].mna_idx;
+            if (idx >= 0 && idx < x_mna.size()) yp[i] = x_mna[idx];
+        }
         const auto read_node_val = [&](const CompiledNode& target, Size port, const std::vector<Real>& cont_vals) -> Real {
             const auto& m = target.in_maps[port];
             switch (m.mode) {
             case 0: return m.const_val;
-            case 1: return (m.idx >= 0 && m.idx < x_mna.size()) ? x_mna[m.idx] : Real{0};
+            case 1: return (m.idx >= 0 && static_cast<Size>(m.idx) < yp.size()) ? yp[static_cast<Size>(m.idx)] : Real{0};
             case 2: return ext_sig[static_cast<Size>(m.idx)];
             case 3: return cont_vals[static_cast<Size>(m.idx)];
             case 4: return t;
             default: return Real{0};
             }
         };
-        // Evaluate current channels once so inputs to pw node are up to date
-        std::vector<Real> yp(probes.size(), Real{0});
-        for (Size i = 0; i < probes.size(); ++i) {
-            const Index idx = probes[i].mna_idx;
-            if (idx >= 0 && idx < x_mna.size()) yp[i] = x_mna[idx];
-        }
         std::vector<Real> xc_v(static_cast<Size>(xc.size()));
         for (Index i = 0; i < xc.size(); ++i) xc_v[static_cast<Size>(i)] = xc[i];
         std::vector<Real> fc_v, u_v, cv_v;
@@ -929,17 +1039,96 @@ struct ContinuousSubgraph {
             const Real sp = read_node_val(nd, 0, cv_v);
             const Real meas = read_node_val(nd, 1, cv_v);
             const Real e = sp - meas;
+            const auto& d = nd.desc;
+            auto compute_de_dt = [&]() -> Real {
+                const Size nx = states.size();
+                const Size ny = probes.size();
+                const Size N = nx + ny;
+                std::vector<DynAd> xc_ad(nx), yp_ad(ny);
+                for (Size i = 0; i < nx; ++i) xc_ad[i] = DynAd::seed(xc_v[i], i, N);
+                for (Size j = 0; j < ny; ++j) yp_ad[j] = DynAd::seed(yp[j], nx + j, N);
+                std::vector<DynAd> fc_ad, u_ad, cv_ad;
+                eval<DynAd>(xc_ad.data(), yp_ad.data(), ext_sig, t, /*inline_pwa=*/false,
+                            regions, cmp_states, fc_ad, u_ad, cv_ad, nullptr);
+                auto read_ad = [&](Size port) -> DynAd {
+                    const auto& m = nd.in_maps[port];
+                    switch (m.mode) {
+                    case 0: return DynAd(m.const_val);
+                    case 1: return yp_ad[static_cast<Size>(m.idx)];
+                    case 2: return DynAd(ext_sig[static_cast<Size>(m.idx)]);
+                    case 3: return cv_ad[static_cast<Size>(m.idx)];
+                    case 4: return DynAd(t);
+                    default: return DynAd(Real{0});
+                    }
+                };
+                const DynAd e_ad = read_ad(0) - read_ad(1);
+                Real de_dt = Real{0};
+                for (Size i = 0; i < nx; ++i) {
+                    const Real xdot_i = (xdot_out && static_cast<Index>(xdot_out->size()) > static_cast<Index>(i)
+                                         && is_sliding_state(i, regions))
+                        ? (*xdot_out)[static_cast<Index>(i)]
+                        : fc_v[i];
+                    de_dt += e_ad.deriv(i) * xdot_i;
+                }
+                if (dyp_dt) {
+                    for (Size j = 0; j < ny; ++j) {
+                        de_dt += e_ad.deriv(nx + j) * dyp_dt[j];
+                    }
+                }
+                if (uses_time) {
+                    std::vector<Real> fc_t, u_t, cv_t;
+                    eval<Real>(xc_v.data(), yp.data(), ext_sig, t + Real{1}, /*inline_pwa=*/false,
+                               regions, cmp_states, fc_t, u_t, cv_t, nullptr);
+                    const Real e_t1 = read_node_val(nd, 0, cv_t) - read_node_val(nd, 1, cv_t);
+                    de_dt += (e_t1 - e);
+                }
+                return de_dt;
+            };
             if (old_reg == 0) {
                 if (gd.which == 1) regions[ui] = (e >= Real{0}) ? 1 : 2;
                 else regions[ui] = (e <= Real{0}) ? 3 : 4;
             } else if (old_reg == 1) {
-                regions[ui] = (gd.which == 2) ? 0 : 2;
+                if (gd.which == 2) {
+                    const Real de_dt = (e > Real{0} && d.p0 != Real{0}) ? compute_de_dt() : Real{0};
+                    if (e > Real{0} && d.p0 != Real{0} && d.p1 * e + d.p0 * de_dt > Real{0}) {
+                        regions[ui] = 5;
+                        if (xdot_out && nd.xc_idx >= 0 && nd.xc_idx < xdot_out->size()) {
+                            (*xdot_out)[nd.xc_idx] = -d.p0 * de_dt;
+                        }
+                    } else {
+                        regions[ui] = 0;
+                    }
+                } else {
+                    regions[ui] = 2;
+                }
             } else if (old_reg == 2) {
                 regions[ui] = (gd.which == 2) ? 0 : 1;
             } else if (old_reg == 3) {
-                regions[ui] = (gd.which == 4) ? 0 : 4;
-            } else {
+                if (gd.which == 4) {
+                    const Real de_dt = (e < Real{0} && d.p0 != Real{0}) ? compute_de_dt() : Real{0};
+                    if (e < Real{0} && d.p0 != Real{0} && d.p1 * e + d.p0 * de_dt < Real{0}) {
+                        regions[ui] = 6;
+                        if (xdot_out && nd.xc_idx >= 0 && nd.xc_idx < xdot_out->size()) {
+                            (*xdot_out)[nd.xc_idx] = -d.p0 * de_dt;
+                        }
+                    } else {
+                        regions[ui] = 0;
+                    }
+                } else {
+                    regions[ui] = 4;
+                }
+            } else if (old_reg == 4) {
                 regions[ui] = (gd.which == 4) ? 0 : 3;
+            } else if (old_reg == 5) {
+                regions[ui] = (gd.which == 6) ? 0 : 2;
+                if (regions[ui] == 0 && xdot_out && nd.xc_idx >= 0 && nd.xc_idx < xdot_out->size()) {
+                    (*xdot_out)[nd.xc_idx] = d.p1 * e;
+                }
+            } else {
+                regions[ui] = (gd.which == 8) ? 0 : 4;
+                if (regions[ui] == 0 && xdot_out && nd.xc_idx >= 0 && nd.xc_idx < xdot_out->size()) {
+                    (*xdot_out)[nd.xc_idx] = d.p1 * e;
+                }
             }
             break;
         }
@@ -965,7 +1154,8 @@ struct ContinuousSubgraph {
                       std::vector<int>& regions,
                       std::vector<bool>& cmp_states,
                       bool settle_comparators,
-                      Real tol = Real{1e-12}) const {
+                      Real tol = Real{1e-12},
+                      int skip_pwa_idx = -1) const {
         std::vector<Real> yp(probes.size(), Real{0});
         for (Size i = 0; i < probes.size(); ++i) {
             const Index idx = probes[i].mna_idx;
@@ -1009,6 +1199,7 @@ struct ContinuousSubgraph {
                 }
             }
             for (Size i = 0; i < pwas.size(); ++i) {
+                if (static_cast<int>(i) == skip_pwa_idx) continue;
                 const auto& pw = pwas[i];
                 const auto& nd = nodes[pw.node_pos];
                 const auto& d = nd.desc;
@@ -1024,13 +1215,19 @@ struct ContinuousSubgraph {
                     const Real xv = val_port(nd, 0);
                     const int n = pw.n_knots;
                     if (n >= 2) {
-                        if (xv < d.vec0.front() - tol) want = -1;
-                        else if (xv > d.vec0.back() + tol) want = n - 1;
-                        else {
+                        const int cur = regions[i];
+                        const bool lo_ok = (cur <= -1) || (xv >= d.vec0[static_cast<Size>(cur)] - tol);
+                        const bool hi_ok = (cur >= n - 1) || (xv <= d.vec0[static_cast<Size>(cur + 1)] + tol);
+                        if (lo_ok && hi_ok) {
+                            want = cur;
+                        } else if (xv < d.vec0.front() - tol) {
+                            want = -1;
+                        } else if (xv >= d.vec0.back() - tol) {
+                            want = n - 1;
+                        } else {
                             want = n - 2;
                             for (int k = 0; k + 1 < n; ++k) {
-                                const auto uk = static_cast<Size>(k);
-                                if (xv < d.vec0[uk + 1] + (k + 2 == n ? tol : Real{0})) {
+                                if (xv < d.vec0[static_cast<Size>(k + 1)]) {
                                     want = k;
                                     break;
                                 }
@@ -1043,20 +1240,64 @@ struct ContinuousSubgraph {
                     const Real e = sp - meas;
                     const Real xi = xc[nd.xc_idx];
                     const Real uv = d.p0 * e + xi;
-                    if (std::isfinite(pw.hi) && uv > pw.hi + tol) {
-                        want = (e >= Real{0}) ? 1 : 2;
-                    } else if (std::isfinite(pw.lo) && uv < pw.lo - tol) {
-                        want = (e <= Real{0}) ? 3 : 4;
+                    const int cur = regions[i];
+                    if (cur == 5) {
+                        const Real slide_tol = Real{1e-6} * (Real{1} + std::abs(pw.hi));
+                        if (std::isfinite(pw.hi) && std::abs(uv - pw.hi) <= slide_tol && e >= -tol) {
+                            want = 5;
+                        } else if (std::isfinite(pw.hi) && uv > pw.hi + tol) {
+                            want = (e >= Real{0}) ? 1 : 2;
+                        } else if (std::isfinite(pw.lo) && uv < pw.lo - tol) {
+                            want = (e <= Real{0}) ? 3 : 4;
+                        } else {
+                            want = 0;
+                        }
+                    } else if (cur == 6) {
+                        const Real slide_tol = Real{1e-6} * (Real{1} + std::abs(pw.lo));
+                        if (std::isfinite(pw.lo) && std::abs(uv - pw.lo) <= slide_tol && e <= tol) {
+                            want = 6;
+                        } else if (std::isfinite(pw.hi) && uv > pw.hi + tol) {
+                            want = (e >= Real{0}) ? 1 : 2;
+                        } else if (std::isfinite(pw.lo) && uv < pw.lo - tol) {
+                            want = (e <= Real{0}) ? 3 : 4;
+                        } else {
+                            want = 0;
+                        }
+                    } else if (cur == 1 || cur == 2) {
+                        if (std::isfinite(pw.hi) && uv >= pw.hi - tol) want = (e >= Real{0}) ? 1 : 2;
+                        else if (std::isfinite(pw.lo) && uv < pw.lo - tol) want = (e <= Real{0}) ? 3 : 4;
+                        else want = 0;
+                    } else if (cur == 3 || cur == 4) {
+                        if (std::isfinite(pw.lo) && uv <= pw.lo + tol) want = (e <= Real{0}) ? 3 : 4;
+                        else if (std::isfinite(pw.hi) && uv > pw.hi + tol) want = (e >= Real{0}) ? 1 : 2;
+                        else want = 0;
                     } else {
-                        want = 0;
+                        if (std::isfinite(pw.hi) && uv > pw.hi + tol) {
+                            want = (e >= Real{0}) ? 1 : 2;
+                        } else if (std::isfinite(pw.lo) && uv < pw.lo - tol) {
+                            want = (e <= Real{0}) ? 3 : 4;
+                        } else {
+                            want = 0;
+                        }
                     }
                 } else if (pw.kind == ContinuousBlockKind::Integrator) {
                     const Real u = val_port(nd, 0);
                     const Real xi = xc[nd.xc_idx];
                     const Real du = d.p0 * u;
-                    if (std::isfinite(pw.hi) && xi >= pw.hi - tol && du > tol) want = 1;
-                    else if (std::isfinite(pw.lo) && xi <= pw.lo + tol && du < -tol) want = -1;
-                    else want = 0;
+                    const int cur = regions[i];
+                    if (cur == 1) {
+                        if (std::isfinite(pw.hi) && xi >= pw.hi - tol && du >= -tol) want = 1;
+                        else if (std::isfinite(pw.lo) && xi <= pw.lo + tol && du < -tol) want = -1;
+                        else want = 0;
+                    } else if (cur == -1) {
+                        if (std::isfinite(pw.lo) && xi <= pw.lo + tol && du <= tol) want = -1;
+                        else if (std::isfinite(pw.hi) && xi >= pw.hi - tol && du > tol) want = 1;
+                        else want = 0;
+                    } else {
+                        if (std::isfinite(pw.hi) && xi >= pw.hi - tol && du > tol) want = 1;
+                        else if (std::isfinite(pw.lo) && xi <= pw.lo + tol && du < -tol) want = -1;
+                        else want = 0;
+                    }
                 }
                 if (want != regions[i]) {
                     regions[i] = want;
@@ -1141,24 +1382,37 @@ struct ContinuousSubgraph {
             DenseMatrix dh_dy(static_cast<Index>(nu), static_cast<Index>(ny));
             Vector Fc(static_cast<Index>(nx));
             Eigen::PartialPivLU<DenseMatrix> lu;
+            std::vector<bool> is_slide;
+            std::vector<DynAd> slide_targets;
 
             for (int it = 0; it < 16; ++it) {
                 for (Size i = 0; i < nx; ++i) {
                     xc_ad[i] = DynAd::seed(xc_out[static_cast<Index>(i)], i, N);
                 }
                 eval<DynAd>(xc_ad.data(), yp_ad.data(), ext_sig, ctx.t, inline_pwa,
-                            regions, cmp_states, fc_ad, u_ad, cv_ad, nullptr);
+                            regions, cmp_states, fc_ad, u_ad, cv_ad, nullptr, nullptr,
+                            &is_slide, &slide_targets);
 
                 Real max_res = Real{0};
                 Real scale_x = Real{1};
                 for (Size i = 0; i < nx; ++i) {
                     const Index ii = static_cast<Index>(i);
-                    Fc[ii] = a * xc_out[ii] + r_vec[ii] - fc_ad[i].value();
-                    max_res = std::max(max_res, std::abs(Fc[ii]));
-                    scale_x = std::max(scale_x, a * std::abs(xc_out[ii]));
-                    for (Size c = 0; c < nx; ++c) {
-                        Sc(ii, static_cast<Index>(c)) =
-                            (i == c ? a : Real{0}) - fc_ad[i].deriv(c);
+                    if (is_slide[i]) {
+                        Fc[ii] = xc_out[ii] - slide_targets[i].value();
+                        max_res = std::max(max_res, std::abs(Fc[ii]));
+                        scale_x = std::max(scale_x, Real{1} + std::abs(xc_out[ii]));
+                        for (Size c = 0; c < nx; ++c) {
+                            Sc(ii, static_cast<Index>(c)) =
+                                (i == c ? Real{1} : Real{0}) - slide_targets[i].deriv(c);
+                        }
+                    } else {
+                        Fc[ii] = a * xc_out[ii] + r_vec[ii] - fc_ad[i].value();
+                        max_res = std::max(max_res, std::abs(Fc[ii]));
+                        scale_x = std::max(scale_x, a * std::abs(xc_out[ii]));
+                        for (Size c = 0; c < nx; ++c) {
+                            Sc(ii, static_cast<Index>(c)) =
+                                (i == c ? a : Real{0}) - fc_ad[i].deriv(c);
+                        }
                     }
                 }
                 lu.compute(Sc);
@@ -1173,12 +1427,18 @@ struct ContinuousSubgraph {
                         xc_ad[i] = DynAd::seed(xc_out[static_cast<Index>(i)], i, N);
                     }
                     eval<DynAd>(xc_ad.data(), yp_ad.data(), ext_sig, ctx.t, inline_pwa,
-                                regions, cmp_states, fc_ad, u_ad, cv_ad, nullptr);
+                                regions, cmp_states, fc_ad, u_ad, cv_ad, nullptr, nullptr,
+                                &is_slide, &slide_targets);
                     for (Size i = 0; i < nx; ++i) {
                         const Index ii = static_cast<Index>(i);
                         for (Size c = 0; c < nx; ++c) {
-                            Sc(ii, static_cast<Index>(c)) =
-                                (i == c ? a : Real{0}) - fc_ad[i].deriv(c);
+                            if (is_slide[i]) {
+                                Sc(ii, static_cast<Index>(c)) =
+                                    (i == c ? Real{1} : Real{0}) - slide_targets[i].deriv(c);
+                            } else {
+                                Sc(ii, static_cast<Index>(c)) =
+                                    (i == c ? a : Real{0}) - fc_ad[i].deriv(c);
+                            }
                         }
                     }
                     lu.compute(Sc);
@@ -1190,7 +1450,9 @@ struct ContinuousSubgraph {
             // du/dy = dh/dy + (dh/dx_c) * S_c^-1 * (df_c/dy)
             for (Size i = 0; i < nx; ++i) {
                 for (Size j = 0; j < ny; ++j) {
-                    df_dy(static_cast<Index>(i), static_cast<Index>(j)) = fc_ad[i].deriv(nx + j);
+                    df_dy(static_cast<Index>(i), static_cast<Index>(j)) = is_slide[i]
+                        ? slide_targets[i].deriv(nx + j)
+                        : fc_ad[i].deriv(nx + j);
                 }
             }
             for (Size r = 0; r < nu; ++r) {
@@ -1238,6 +1500,14 @@ struct ContinuousSubgraph {
     //   u_out   = C_hc x_c + D_hy y_probe + d_h
     // -------------------------------------------------------------------------
     struct AffineMatrices {
+        struct SlideRow {
+            Index xc_idx = -1;
+            Real kp = Real{0};
+            Real ki = Real{0};
+            std::vector<Real> de_dxc;
+            std::vector<Real> de_dyp;
+            Real de_dt = Real{0};
+        };
         DenseMatrix A_c;
         DenseMatrix B_cy;
         Vector b_c;
@@ -1247,6 +1517,7 @@ struct ContinuousSubgraph {
         // Optional time slope (if uses_time):
         Vector b_ct;
         Vector d_ht;
+        std::vector<SlideRow> slide_rows;
     };
 
     [[nodiscard]] AffineMatrices extract_affine(
@@ -1272,8 +1543,10 @@ struct ContinuousSubgraph {
         for (Size j = 0; j < ny; ++j) yp_ad[j] = DynAd::seed(Real{0}, nx + j, N);
 
         std::vector<DynAd> fc_ad, u_ad, cv_ad;
+        std::vector<std::tuple<Index, Real, Real, DynAd>> slide_errs0;
         eval<DynAd>(xc_ad.data(), yp_ad.data(), ext_sig, t, /*inline_pwa=*/false,
-                    regions, cmp_states, fc_ad, u_ad, cv_ad, nullptr);
+                    regions, cmp_states, fc_ad, u_ad, cv_ad, nullptr, nullptr,
+                    nullptr, nullptr, &slide_errs0);
 
         AffineMatrices m;
         m.A_c = DenseMatrix::Zero(static_cast<Index>(nx), static_cast<Index>(nx));
@@ -1298,12 +1571,31 @@ struct ContinuousSubgraph {
             for (Size j = 0; j < ny; ++j) m.D_hy(rr, static_cast<Index>(j)) = u_ad[r].deriv(nx + j);
         }
 
+        m.slide_rows.reserve(slide_errs0.size());
+        for (const auto& tup : slide_errs0) {
+            AffineMatrices::SlideRow sr;
+            sr.xc_idx = std::get<0>(tup);
+            sr.kp = std::get<1>(tup);
+            sr.ki = std::get<2>(tup);
+            const DynAd& e_ad = std::get<3>(tup);
+            sr.de_dxc.resize(nx);
+            sr.de_dyp.resize(ny);
+            for (Size c = 0; c < nx; ++c) sr.de_dxc[c] = e_ad.deriv(c);
+            for (Size j = 0; j < ny; ++j) sr.de_dyp[j] = e_ad.deriv(nx + j);
+            m.slide_rows.push_back(std::move(sr));
+        }
+
         if (uses_time) {
             std::vector<DynAd> fc_t, u_t, cv_t;
+            std::vector<std::tuple<Index, Real, Real, DynAd>> slide_errs1;
             eval<DynAd>(xc_ad.data(), yp_ad.data(), ext_sig, t + Real{1}, /*inline_pwa=*/false,
-                        regions, cmp_states, fc_t, u_t, cv_t, nullptr);
+                        regions, cmp_states, fc_t, u_t, cv_t, nullptr, nullptr,
+                        nullptr, nullptr, &slide_errs1);
             for (Size i = 0; i < nx; ++i) m.b_ct[static_cast<Index>(i)] = fc_t[i].value() - m.b_c[static_cast<Index>(i)];
             for (Size r = 0; r < nu; ++r) m.d_ht[static_cast<Index>(r)] = u_t[r].value() - m.d_h[static_cast<Index>(r)];
+            for (Size k = 0; k < m.slide_rows.size() && k < slide_errs1.size(); ++k) {
+                m.slide_rows[k].de_dt = std::get<3>(slide_errs1[k]).value() - std::get<3>(slide_errs0[k]).value();
+            }
             // Shift constants back to t = 0 baseline: f(t) = b_c(0) + b_ct * t
             m.b_c -= m.b_ct * t;
             m.d_h -= m.d_ht * t;
@@ -1412,7 +1704,11 @@ struct ContinuousRuntimeState {
         std::vector<Real> fc_v, u_v;
         sg->eval<Real>(xc_v.data(), yp.data(), ext_sig, t, inline_pwa,
                        regions, cmp_states, fc_v, u_v, cont_vals, nullptr);
-        for (Size i = 0; i < nx; ++i) xdot_n[static_cast<Index>(i)] = fc_v[i];
+        for (Size i = 0; i < nx; ++i) {
+            if (!sg->is_sliding_state(i, regions)) {
+                xdot_n[static_cast<Index>(i)] = fc_v[i];
+            }
+        }
     }
 
     void commit(const Vector& x_mna,
@@ -1430,9 +1726,25 @@ struct ContinuousRuntimeState {
         sg->solve_and_stamp(x_mna, ctx, base, xdot_n, xc_gamma, ext_sig,
                             inline_pwa, regions, cmp_states, dummy_x,
                             cont_vals, nullptr, nullptr);
+        const Real a = device::formula_a(ctx);
+        const Index nx = static_cast<Index>(sg->states.size());
+        Vector slide_rate = xdot_n;
+        for (Index i = 0; i < nx; ++i) {
+            if (sg->is_sliding_state(static_cast<Size>(i), regions)) {
+                const Real qn = i < base.size() ? base[i] : Real{0};
+                const Real qdn = i < xdot_n.size() ? xdot_n[i] : Real{0};
+                const Real qg = i < xc_gamma.size() ? xc_gamma[i] : Real{0};
+                slide_rate[i] = device::formula_rate(ctx, a, dummy_x[i], qn, qdn, qg);
+            }
+        }
         xc_n = dummy_x;
         xc_work = xc_n;
         refresh_derivatives(x_mna, ext_sig, t, inline_pwa);
+        for (Index i = 0; i < nx; ++i) {
+            if (sg->is_sliding_state(static_cast<Size>(i), regions)) {
+                xdot_n[i] = slide_rate[i];
+            }
+        }
     }
 
     void capture_gamma(const Vector& x_g_mna,

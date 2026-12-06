@@ -4702,19 +4702,48 @@ inline SimulationResult run_transient_trbdf2(
             if (has_cont && cont_rt.sg->has_events() && !reinit_step) {
                 const auto& csg = *cont_rt.sg;
                 const auto gdescs = csg.active_guards(cont_rt.regions, cont_rt.cmp_states);
+                const bool has_slide = csg.has_sliding_pi(cont_rt.regions);
+                const Real* xdot0_ptr = (has_slide && cont_rt.xdot_n.size() > 0)
+                    ? cont_rt.xdot_n.data() : nullptr;
                 const auto g0_c = csg.eval_guards(x, cont_rt.xc_n, cont_chain->signals(), t,
-                                                  cont_rt.regions, cont_rt.cmp_states);
-                const Vector xc_g_loc = sdirk
+                                                  cont_rt.regions, cont_rt.cmp_states, xdot0_ptr);
+                const Vector xc_g_loc = (sdirk && ed_sf)
                     ? solve_xc_at(x_g, gs * h, device::Formula::BackwardEuler, t + h_pt, cont_rt.xc_n)
                     : cont_rt.xc_gamma;
+                Vector xdot_g_loc;
+                const Real* xdot_g_ptr = nullptr;
+                if (has_slide && xc_g_loc.size() > 0) {
+                    if (h_pt > Real{0} && cont_rt.xdot_n.size() == xc_g_loc.size()) {
+                        xdot_g_loc = (Real{2} / h_pt) * (xc_g_loc - cont_rt.xc_n) - cont_rt.xdot_n;
+                    } else {
+                        xdot_g_loc = cont_rt.xdot_n;
+                    }
+                    xdot_g_ptr = xdot_g_loc.data();
+                }
                 const auto gg_c = csg.eval_guards(x_g, xc_g_loc, cont_chain->signals(), t + h_pt,
-                                                  cont_rt.regions, cont_rt.cmp_states);
+                                                  cont_rt.regions, cont_rt.cmp_states, xdot_g_ptr);
+                const bool esdirk_stage = sdirk && ed_sf;
                 const Vector xc_1_loc = solve_xc_at(
-                    x_1, sdirk ? gs * h : h,
-                    sdirk ? device::Formula::BackwardEuler : device::Formula::Bdf2Stage2,
-                    t + h, sdirk ? cont_s2_psi : cont_rt.xc_n);
+                    x_1, esdirk_stage ? gs * h : h,
+                    esdirk_stage ? device::Formula::BackwardEuler : device::Formula::Bdf2Stage2,
+                    t + h, esdirk_stage ? cont_s2_psi : cont_rt.xc_n);
+                Vector xdot_1_loc;
+                const Real* xdot_1_ptr = nullptr;
+                if (has_slide && xc_1_loc.size() > 0 && h > Real{0}) {
+                    if (h_pt > Real{0} && h_pt < h && xc_g_loc.size() == xc_1_loc.size()
+                        && cont_rt.xc_n.size() == xc_1_loc.size()) {
+                        const Real r = h_pt / h;
+                        const Real c0 = (Real{1} - r) / r;
+                        const Real cg = -Real{1} / (r * (Real{1} - r));
+                        const Real c1 = (Real{2} - r) / (Real{1} - r);
+                        xdot_1_loc = (c0 * cont_rt.xc_n + cg * xc_g_loc + c1 * xc_1_loc) / h;
+                    } else {
+                        xdot_1_loc = cont_rt.xdot_n;
+                    }
+                    xdot_1_ptr = xdot_1_loc.data();
+                }
                 const auto g1_c = csg.eval_guards(x_1, xc_1_loc, cont_chain->signals(), t + h,
-                                                  cont_rt.regions, cont_rt.cmp_states);
+                                                  cont_rt.regions, cont_rt.cmp_states, xdot_1_ptr);
                 Size j_win = Size(-1);
                 Real t_est_win = opts.t_end + span;
                 for (Size j = 0; j < gdescs.size(); ++j) {
@@ -4757,8 +4786,14 @@ inline SimulationResult run_transient_trbdf2(
                             if (!trial_ok || !x_trial.allFinite()) return false;
                             const Vector xc_tr = solve_xc_at(
                                 x_trial, dts, device::Formula::Trapezoidal, t_loc, cont_rt.xc_n);
+                            Vector xdot_tr;
+                            const Real* xdot_tr_ptr = nullptr;
+                            if (has_slide && xc_tr.size() > 0 && dts > Real{0} && cont_rt.xdot_n.size() == xc_tr.size()) {
+                                xdot_tr = (Real{2} / dts) * (xc_tr - cont_rt.xc_n) - cont_rt.xdot_n;
+                                xdot_tr_ptr = xdot_tr.data();
+                            }
                             sm = csg.eval_guards(x_trial, xc_tr, cont_chain->signals(), t_loc,
-                                                 cont_rt.regions, cont_rt.cmp_states)[j_win];
+                                                 cont_rt.regions, cont_rt.cmp_states, xdot_tr_ptr)[j_win];
                             return true;
                         },
                         [&](events::BracketEnd) {},
@@ -4770,8 +4805,12 @@ inline SimulationResult run_transient_trbdf2(
                         : (br.tb - t);
                     dt_land = std::clamp(dt_land, std::max(Real{0}, br.ta - t),
                                          std::max(h_min, br.tb - t));
+                    if (dt_land <= h_min && t < opts.t_end) {
+                        dt_land = std::min(std::max(br.tb - t, h_min), opts.t_end - t);
+                    }
                     const Real t_hook0 = t;
-                    if (dt_land > h_min) {
+                    const Vector x_pre_land = x;
+                    if (dt_land > Real{0}) {
                         x_trial = x;
                         bool land_ok = trap_solve(mask_step, t, dt_land, x_trial);
                         if (!land_ok || !x_trial.allFinite()) {
@@ -4798,13 +4837,31 @@ inline SimulationResult run_transient_trbdf2(
                         if (lt) lt->accept_step(t_hook0, t, x, mask_step, nullptr, 0.5, 0, 0.5);
                         if (structure.active()) reinit.note(mask_step);
                     }
+                    std::vector<Real> dyp_dt(csg.n_probes(), Real{0});
+                    if (!dyp_dt.empty()) {
+                        const Vector& x_ref = (dt_land > Real{0}) ? x : x_1;
+                        const Vector& x_base = (dt_land > Real{0}) ? x_pre_land : x;
+                        const Real dt_ref = (dt_land > Real{0}) ? dt_land : h;
+                        if (dt_ref > Real{0}) {
+                            for (Size pj = 0; pj < csg.n_probes(); ++pj) {
+                                const Index idx = csg.probes[pj].mna_idx;
+                                if (idx >= 0 && idx < x_ref.size() && idx < x_base.size()) {
+                                    dyp_dt[pj] = (x_ref[idx] - x_base[idx]) / dt_ref;
+                                }
+                            }
+                        }
+                    }
+                    const auto& gd_win = gdescs[j_win];
                     csg.apply_guard_transition(
-                        gdescs[j_win], x, cont_rt.xc_n, cont_chain->signals(), t,
-                        cont_rt.regions, cont_rt.cmp_states);
+                        gd_win, x, cont_rt.xc_n, cont_chain->signals(), t,
+                        cont_rt.regions, cont_rt.cmp_states,
+                        dyp_dt.empty() ? nullptr : dyp_dt.data(), &cont_rt.xdot_n);
+                    const int skip_pwa = (gd_win.kind == blockchain::ContinuousSubgraph::GuardDescriptor::Kind::Pwa)
+                        ? gd_win.owner_idx : -1;
                     csg.settle_modes(
                         x, cont_rt.xc_n, cont_chain->signals(), t,
                         cont_rt.regions, cont_rt.cmp_states,
-                        /*settle_comparators=*/false, Real{1e-12});
+                        /*settle_comparators=*/false, Real{1e-12}, skip_pwa);
                     cont_rt.refresh_derivatives(x, cont_chain->signals(), t, false);
                     cont_chain->sync_continuous_signals(t, cont_rt.cont_vals, /*record=*/true);
                     SwitchStateMask new_gates = mask_at(t);

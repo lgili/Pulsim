@@ -711,11 +711,12 @@ class MixedDomainBlockChain:
                     "call per evaluation).")
             cxx_chain.name_last(spec.name, cls_name)
 
-        # Schedule: direct-feedthrough topological order; an algebraic
-        # loop raises ControlGraphBuildError naming its blocks.
+        # Assign continuous/discrete groups before the first compile() so
+        # continuous non-feedthrough blocks (Integrator, PIController, etc.)
+        # break algebraic loops during Tarjan SCC analysis.
+        self._assign_groups(cxx_chain)
         cxx_chain.compile()
         _warn_reorders(cxx_chain)
-        self._assign_groups(cxx_chain)
         from .c_block import _I_SRC_SIGN, _V_KINDS, _V_SRC_SIGN
         for channel, wire, name in self._sinks:
             if wire[0] in _V_KINDS:

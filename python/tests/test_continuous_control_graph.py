@@ -232,3 +232,195 @@ def test_continuous_snapshot_and_pickle_resume():
         p2 = p.simulate(b_split, 1.0e-3, engine=eng, step_observer=obs_split,
                         resume_from=snap, rtol=1e-9, atol=1e-12)
         assert abs(float(p2.v("vout")[-1]) - float(full.v("vout")[-1])) < 1e-8
+
+
+def test_continuous_feedback_loop_and_signal_demux():
+    # Defect 1: continuous loop broken by Integrator compiles after _assign_groups
+    def make_loop():
+        b = p.CircuitBuilder()
+        b.add_resistor("R", "u", "gnd", 1000.0)
+        ch = p.MixedDomainBlockChain(rate=p.Rate.continuous())
+        ch.add("g", p.Gain(1.0), inputs=dict(x=1.0), output="sp")
+        ch.add("err", p.Subtract(), inputs=dict(a="channel:sp", b="channel:fb"), output="e")
+        ch.add("intg", p.Integrator(gain=1000.0), inputs=dict(x="channel:e"), output="x")
+        ch.add("fb", p.Gain(1.0), inputs=dict(x="channel:x"), output="fb")
+        ch.drive_source(b, "x", ("v", "u", "gnd"))
+        obs = ch.make_step_observer(b)
+        return b, ch, obs
+
+    oracle = 1.0 - math.exp(-1.0)
+    b1, _, o1 = make_loop()
+    re = p.simulate(b1, 1.0e-3, engine="exact", step_observer=o1, rtol=1e-9, atol=1e-12)
+    b2, _, o2 = make_loop()
+    rt = p.simulate(b2, 1.0e-3, engine="trbdf2", step_observer=o2, rtol=1e-8, atol=1e-12)
+    b3, _, o3 = make_loop()
+    rp = p.simulate(b3, 1.0e-3, dt=1.0e-6, engine="pwl", step_observer=o3)
+    assert abs(float(re.v("u")[-1]) - oracle) < 1e-9
+    assert abs(float(rt.v("u")[-1]) - oracle) < 1e-6
+    assert abs(float(rp.v("u")[-1]) - oracle) < 1e-5
+
+    # Defect 2: multi-output continuous SignalDemux replicates input to all ports
+    def make_demux():
+        b = p.CircuitBuilder()
+        b.add_voltage_source("Vin", "vin", "gnd", 2.0)
+        b.add_resistor("R_load", "vin", "gnd", 1000.0)
+        b.add_resistor("R1", "u0", "gnd", 1000.0)
+        b.add_resistor("R2", "u1", "gnd", 1000.0)
+        ch = p.MixedDomainBlockChain(rate=p.Rate.continuous())
+        ch.add("demux", p.SignalDemux(n_outputs=2),
+               inputs=dict(x="vin"), output=("o0", "o1"))
+        ch.drive_source(b, "o0", ("v", "u0", "gnd"))
+        ch.drive_source(b, "o1", ("v", "u1", "gnd"))
+        obs = ch.make_step_observer(b)
+        return b, ch, obs
+
+    for eng, kw in (("exact", {}), ("trbdf2", {}), ("pwl", {"dt": 1e-5})):
+        bd, _, od = make_demux()
+        rd = p.simulate(bd, 1e-4, engine=eng, step_observer=od, **kw)
+        assert abs(float(rd.v("u0")[-1]) - 2.0) < 1e-9
+        assert abs(float(rd.v("u1")[-1]) - 2.0) < 1e-9
+
+
+def test_pwa_transition_persistence_and_pi_sliding_mode():
+    # Defect 3a: LookupTable1D does not revert region at final knot or extrapolate
+    def make_lut():
+        b = p.CircuitBuilder()
+        b.add_resistor("R", "u", "vout", 1000.0)
+        b.add_capacitor("C", "vout", "gnd", 1e-6)
+        ch = p.MixedDomainBlockChain(rate=p.Rate.continuous())
+        ch.add("pi", p.PIController(Kp=0.0, Ki=2000.0, output_min=-100.0, output_max=100.0),
+               inputs=dict(setpoint=2.0, measured="vout"), output="xi")
+        ch.add("lut", p.LookupTable1D(xs=(0.0, 0.4, 0.9, 1.4, 2.0),
+                                      ys=(0.0, 1.2, 0.6, 2.2, 1.0)),
+               inputs=dict(x="channel:xi"), output="u_cmd")
+        ch.drive_source(b, "u_cmd", ("v", "u", "gnd"))
+        obs = ch.make_step_observer(b)
+        return b, ch, obs
+
+    be, _, oe = make_lut()
+    re = p.simulate(be, 2.0e-3, engine="exact", step_observer=oe, rtol=1e-9, atol=1e-12)
+    bt, _, ot = make_lut()
+    rt = p.simulate(bt, 2.0e-3, engine="trbdf2", step_observer=ot, rtol=1e-8, atol=1e-12)
+    assert abs(float(re.v("u")[-1]) - 1.0) < 1e-9
+    assert abs(float(rt.v("u")[-1]) - 1.0) < 1e-9
+    assert abs(float(re.v("vout")[-1]) - float(rt.v("vout")[-1])) < 1e-6
+
+    # Defect 3b: PIController initial anti-windup unlocks cleanly when error reverses
+    def make_aw():
+        b = p.CircuitBuilder()
+        b.add_resistor("R", "u", "vout", 1000.0)
+        b.add_capacitor("C", "vout", "gnd", 1e-6)
+        ch = p.MixedDomainBlockChain(rate=p.Rate.continuous())
+        ch.add("pi", p.PIController(Kp=1.0, Ki=2000.0, output_min=-1.5, output_max=1.5,
+                                    integrator_state=3.0),
+               inputs=dict(setpoint=0.5, measured="vout"), output="u_cmd")
+        ch.drive_source(b, "u_cmd", ("v", "u", "gnd"))
+        obs = ch.make_step_observer(b)
+        return b, ch, obs
+
+    baw1, _, oaw1 = make_aw()
+    raw_e = p.simulate(baw1, 2.5e-3, engine="exact", step_observer=oaw1, rtol=1e-9, atol=1e-12)
+    baw2, _, oaw2 = make_aw()
+    raw_t = p.simulate(baw2, 2.5e-3, engine="trbdf2", step_observer=oaw2, rtol=1e-8, atol=1e-12)
+    baw3, _, oaw3 = make_aw()
+    raw_p = p.simulate(baw3, 2.5e-3, dt=1e-6, engine="pwl", step_observer=oaw3)
+    assert abs(float(raw_e.v("vout")[-1]) - float(raw_p.v("vout")[-1])) < 1e-3
+    assert abs(float(raw_e.v("vout")[-1]) - float(raw_t.v("vout")[-1])) < 1e-6
+
+    # Defect 3c: PIController sliding mode never violates output_max=1.2
+    # Exact sliding trajectory exits at t1=1e-3*ln(18/5), v(2ms)=1.0086593528114853
+    def make_slide():
+        b = p.CircuitBuilder()
+        b.add_resistor("R", "u", "vout", 1000.0)
+        b.add_capacitor("C", "vout", "gnd", 1e-6)
+        ch = p.MixedDomainBlockChain(rate=p.Rate.continuous())
+        ch.add("pi", p.PIController(Kp=2.0, Ki=5000.0, output_min=-1.2, output_max=1.2),
+               inputs=dict(setpoint=1.0, measured="vout"), output="u_cmd")
+        ch.drive_source(b, "u_cmd", ("v", "u", "gnd"))
+        obs = ch.make_step_observer(b)
+        return b, ch, obs
+
+    slide_oracle = 1.0086593528114853
+    bs1, _, os1 = make_slide()
+    rse = p.simulate(bs1, 2.0e-3, engine="exact", step_observer=os1, rtol=1e-9, atol=1e-12)
+    bs2, _, os2 = make_slide()
+    rst = p.simulate(bs2, 2.0e-3, engine="trbdf2", step_observer=os2, rtol=1e-8, atol=1e-12)
+    assert float(np.max(np.asarray(rse.v("u"), dtype=float))) <= 1.2 + 1e-9
+    assert float(np.max(np.asarray(rst.v("u"), dtype=float))) <= 1.2 + 1e-9
+    assert abs(float(rse.v("vout")[-1]) - slide_oracle) < 1e-8
+    assert abs(float(rst.v("vout")[-1]) - slide_oracle) < 1e-6
+
+
+def test_bounded_integrator_time_input_and_mixed_rate():
+    # Defect 4: Bounded Integrator driven by fast pulse crossing zero recovers in trbdf2
+    def make_int():
+        b = p.CircuitBuilder()
+        b.add_pulse_voltage_source("Vp", "vp", "gnd", 1.0, -1.0,
+                                   0.5e-3, 1.0e-3, 10e-3, 1e-6, 1e-6)
+        b.add_resistor("R_in", "vp", "gnd", 1000.0)
+        b.add_resistor("R_u", "u", "gnd", 1000.0)
+        ch = p.MixedDomainBlockChain(rate=p.Rate.continuous())
+        ch.add("intg", p.Integrator(gain=4000.0, output_min=-1.0, output_max=1.0),
+               inputs=dict(x="vp"), output="u_cmd")
+        ch.drive_source(b, "u_cmd", ("v", "u", "gnd"))
+        obs = ch.make_step_observer(b)
+        return b, ch, obs
+
+    bi1, _, oi1 = make_int()
+    rie = p.simulate(bi1, 2.0e-3, engine="exact", step_observer=oi1, rtol=1e-9, atol=1e-12)
+    bi2, _, oi2 = make_int()
+    rit = p.simulate(bi2, 2.0e-3, engine="trbdf2", step_observer=oi2, rtol=1e-8, atol=1e-12)
+    bi3, _, oi3 = make_int()
+    rip = p.simulate(bi3, 2.0e-3, dt=1e-6, engine="pwl", step_observer=oi3)
+    assert abs(float(rie.v("u")[-1]) - float(rit.v("u")[-1])) < 1e-6
+    assert abs(float(rie.v("u")[-1]) - float(rip.v("u")[-1])) < 1e-2
+
+    # Defect 5: Continuous time input (x="time") in exact propagator
+    def make_time():
+        b = p.CircuitBuilder()
+        b.add_resistor("R", "u", "vout", 1000.0)
+        b.add_capacitor("C", "vout", "gnd", 1e-6)
+        ch = p.MixedDomainBlockChain(rate=p.Rate.continuous())
+        ch.add("ramp", p.Gain(1000.0), inputs=dict(x="time"), output="u_cmd")
+        ch.drive_source(b, "u_cmd", ("v", "u", "gnd"))
+        obs = ch.make_step_observer(b)
+        return b, ch, obs
+
+    time_oracle = math.exp(-1.0)
+    bt1, _, ot1 = make_time()
+    rte = p.simulate(bt1, 1.0e-3, engine="exact", step_observer=ot1, rtol=1e-9, atol=1e-12)
+    bt2, _, ot2 = make_time()
+    rtt = p.simulate(bt2, 1.0e-3, engine="trbdf2", step_observer=ot2, rtol=1e-8, atol=1e-12)
+    bt3, _, ot3 = make_time()
+    rtp = p.simulate(bt3, 1.0e-3, dt=1e-6, engine="pwl", step_observer=ot3)
+    assert abs(float(rte.v("vout")[-1]) - time_oracle) < 1e-9
+    assert abs(float(rtt.v("vout")[-1]) - time_oracle) < 1e-6
+    assert abs(float(rtp.v("vout")[-1]) - time_oracle) < 1e-6
+
+    # Defect 6: Mixed-rate Discrete(Gain) -> Continuous(PI) -> RC executes t=0 tick
+    def make_mixed():
+        b = p.CircuitBuilder()
+        b.add_resistor("R", "u", "vout", 1000.0)
+        b.add_capacitor("C", "vout", "gnd", 1e-6)
+        ch = p.MixedDomainBlockChain()
+        r_disc = p.Rate(1e-4)
+        r_cont = p.Rate.continuous()
+        ch.add("sp_disc", p.Gain(1.0), inputs=dict(x=1.0), output="sp", rate=r_disc)
+        ch.add("pi", p.PIController(Kp=1.0, Ki=2000.0, output_min=-100.0, output_max=100.0),
+               inputs=dict(setpoint="channel:sp", measured="vout"),
+               output="u_cmd", rate=r_cont)
+        ch.drive_source(b, "u_cmd", ("v", "u", "gnd"))
+        obs = ch.make_step_observer(b)
+        return b, ch, obs
+
+    oracle_v1 = 1.0 - math.exp(-1.0) * math.cos(1.0)
+    bm1, _, om1 = make_mixed()
+    rme = p.simulate(bm1, 1.0e-3, engine="exact", step_observer=om1, rtol=1e-9, atol=1e-12)
+    bm2, _, om2 = make_mixed()
+    rmt = p.simulate(bm2, 1.0e-3, engine="trbdf2", step_observer=om2, rtol=1e-8, atol=1e-12)
+    bm3, _, om3 = make_mixed()
+    rmp = p.simulate(bm3, 1.0e-3, dt=1e-6, engine="pwl", step_observer=om3)
+    assert abs(float(rme.v("vout")[-1]) - oracle_v1) < 1e-9
+    assert abs(float(rmt.v("vout")[-1]) - oracle_v1) < 1e-6
+    assert abs(float(rmp.v("vout")[-1]) - oracle_v1) < 1e-5
+
