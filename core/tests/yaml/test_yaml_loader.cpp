@@ -744,3 +744,53 @@ circuit:
                        "omega_node: w, L_a: 1.0e-3, K: 0.0, J: 1.0e-5}\n")
                 .find("dc_machine 'M9': K") != std::string::npos);
 }
+
+TEST_CASE("YAML loader: position hints on power_mosfet, nonlinear_capacitor, and registry kinds",
+          "[v2][layer8][yaml][schematic]") {
+    const auto lc = yaml::load_string(R"YAML(
+circuit:
+  devices:
+    - type: power_mosfet
+      name: Q1
+      drain: vbus
+      source: sw
+      gate: g
+      K: 2.0
+      V_T: 3.0
+      C_gs: 1.0e-9
+      position: { layer: 1, slot: 0 }
+    - type: nonlinear_capacitor
+      name: Cnl
+      from: sw
+      to: gnd
+      law: { law: junction, C0: 1.0e-9, V0: 0.7 }
+      position: { layer: 2, slot: 1 }
+    - type: shockley_diode
+      name: D1
+      pins: [gnd, sw]
+      I_S: 1.0e-12
+      n: 1.0
+      V_T: 0.025852
+      G_min: 1.0e-12
+      BV: 0.0
+      position: { x: 42.5, y: 84.0 }
+)YAML");
+    REQUIRE(lc.warnings.empty());
+    const auto& hints = lc.builder.component_position_hints();
+    REQUIRE(hints.size() == 3);
+    REQUIRE(hints.at("Q1").layer == 1);
+    REQUIRE(hints.at("Q1").slot == 0);
+    REQUIRE(hints.at("Cnl").layer == 2);
+    REQUIRE(hints.at("Cnl").slot == 1);
+    REQUIRE(hints.at("D1").x == Approx(42.5));
+    REQUIRE(hints.at("D1").y == Approx(84.0));
+
+    REQUIRE(load_error("circuit:\n  devices:\n"
+                       "    - {type: resistor, name: R1, from: a, to: gnd, R: 10.0, "
+                       "position: {layer: [1]}}\n")
+                .find("position.layer") != std::string::npos);
+    REQUIRE(load_error("circuit:\n  devices:\n"
+                       "    - {type: resistor, name: R1, from: a, to: gnd, R: 10.0, "
+                       "position: {x: bad}}\n")
+                .find("position.x") != std::string::npos);
+}

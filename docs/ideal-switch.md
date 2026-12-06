@@ -286,8 +286,9 @@ one step:
 - **`mode_selection=None` / `"legacy"`** (default): traditional settle with the
   default-mode guard where active (`dsed` populates `res.diagnostics["mode_guard"]`
   on diode circuits; `pwl` populates `res.diagnostics["mode_guard"]` when its
-  guard is active on conductance-form diode circuits and `{}` otherwise;
-  `trbdf2` leaves `mode_guard` unset, with `res.diagnostics` holding `messages`).
+  guard is active on conductance-form diode circuits and leaves `mode_guard` unset
+  otherwise—i.e., `res.mode_diagnostics == {}` and `res.diagnostics` only holds
+  `messages`, just like `trbdf2`).
 - **`mode_selection="lcp"`**: the LCP decides diode modes (`res.diagnostics["mode_selection"]`
   always reports `lcp_count`, `lcp_pivots_total`, `max_pivots_per_event`, `ties`,
   `widenings`, `enumerations`, `settle_rounds_total`, and `passivity`; `pwl` and
