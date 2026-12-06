@@ -492,3 +492,73 @@ def test_continuous_to_discrete_mixed_rate():
     assert abs(float(rd_e.v("vd_out")[-1]) - float(rd_p.v("vd_out")[-1])) < 1e-4
 
 
+def test_mixed_continuous_discrete_resume_from_and_pickle():
+    # Defect 9: _off_tick_grid skipped Continuous groups inconsistently with
+    # enumerate(next_due_per_group(), start=1), raising ZeroDivisionError and
+    # shifting indices for discrete groups declared after Continuous.
+    def make_c_then_d():
+        b = p.CircuitBuilder()
+        b.add_resistor("R", "u", "vout", 1000.0)
+        b.add_capacitor("C", "vout", "gnd", 1e-6)
+        b.add_resistor("Rd", "vd", "vd_out", 1000.0)
+        b.add_capacitor("Cd", "vd_out", "gnd", 1e-6)
+        ch = p.MixedDomainBlockChain()
+        r_cont = p.Rate.continuous()
+        r_disc = p.Rate(100e-6)
+        ch.add("pi", p.PIController(Kp=1.0, Ki=2000.0, output_min=-100.0, output_max=100.0),
+               inputs=dict(setpoint=1.0, measured="vout"), output="u_c", rate=r_cont)
+        ch.add("sample_g", p.Gain(1.0), inputs=dict(x="channel:u_c"),
+               output="u_d", rate=r_disc)
+        ch.drive_source(b, "u_c", ("v", "u", "gnd"))
+        ch.drive_source(b, "u_d", ("v", "vd", "gnd"))
+        obs = ch.make_step_observer(b)
+        return b, ch, obs
+
+    def make_d1_c_d2():
+        b = p.CircuitBuilder()
+        b.add_resistor("R", "u", "vout", 1000.0)
+        b.add_capacitor("C", "vout", "gnd", 1e-6)
+        b.add_resistor("Rd", "vd", "vd_out", 1000.0)
+        b.add_capacitor("Cd", "vd_out", "gnd", 1e-6)
+        ch = p.MixedDomainBlockChain()
+        r_d1 = p.Rate(50e-6)
+        r_cont = p.Rate.continuous()
+        r_d2 = p.Rate(100e-6)
+        ch.add("sp_g", p.Gain(1.0), inputs=dict(x=1.0), output="sp", rate=r_d1)
+        ch.add("pi", p.PIController(Kp=1.0, Ki=2000.0, output_min=-100.0, output_max=100.0),
+               inputs=dict(setpoint="channel:sp", measured="vout"),
+               output="u_c", rate=r_cont)
+        ch.add("sample_g", p.Gain(1.0), inputs=dict(x="channel:u_c"),
+               output="u_d", rate=r_d2)
+        ch.drive_source(b, "u_c", ("v", "u", "gnd"))
+        ch.drive_source(b, "u_d", ("v", "vd", "gnd"))
+        obs = ch.make_step_observer(b)
+        return b, ch, obs
+
+    for make_fn in (make_c_then_d, make_d1_c_d2):
+        for eng, kw in (
+            ("exact", {"allow_implicit_segments": True, "rtol": 1e-9, "atol": 1e-12}),
+            ("trbdf2", {"rtol": 1e-8, "atol": 1e-12}),
+            ("auto", {"rtol": 1e-8, "atol": 1e-12}),
+            ("pwl", {"dt": 1e-6}),
+        ):
+            bf, _, of = make_fn()
+            full = p.simulate(bf, 450e-6, engine=eng, step_observer=of, **kw)
+
+            bs, _, os_ = make_fn()
+            part1 = p.simulate(bs, 250e-6, engine=eng, step_observer=os_, **kw)
+            snap = part1.final_snapshot
+            part2 = p.simulate(bs, 450e-6, engine=eng, step_observer=os_,
+                               resume_from=snap, **kw)
+            assert abs(float(part2.v("vout")[-1]) - float(full.v("vout")[-1])) < 1e-6
+            assert abs(float(part2.v("vd_out")[-1]) - float(full.v("vd_out")[-1])) < 1e-6
+
+            snap_pk = pickle.loads(pickle.dumps(snap))
+            bs_pk, _, os_pk = make_fn()
+            part2_pk = p.simulate(bs_pk, 450e-6, engine=eng, step_observer=os_pk,
+                                  resume_from=snap_pk, **kw)
+            assert abs(float(part2_pk.v("vout")[-1]) - float(full.v("vout")[-1])) < 1e-6
+            assert abs(float(part2_pk.v("vd_out")[-1]) - float(full.v("vd_out")[-1])) < 1e-6
+
+
+

@@ -5424,7 +5424,9 @@ def _off_tick_grid(cxx, t_start: float, origins=()) -> bool:
     if not cxx.n_calls:
         return False
     origin = origins[0] if origins and len(set(origins)) == 1 else t_start
-    for gi, due in enumerate(cxx.next_due_per_group(), start=1):
+    n_groups = len(cxx.tick_counts())
+    disc_groups = [gi for gi in range(1, n_groups) if float(cxx.group_period(gi)) > 0.0]
+    for gi, due in zip(disc_groups, cxx.next_due_per_group()):
         period = float(cxx.group_period(gi))
         q = (float(due) - origin - float(cxx.group_offset(gi))) / period
         if abs(q - round(q)) > 1e-9 * max(1.0, abs(q)):
