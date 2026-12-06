@@ -584,57 +584,6 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
     return t, i_w, i_s_w, E, _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w)
 
 
-def _window_vi_branch(win: "_views.TimeWindow", v: np.ndarray,
-                      v_start: np.ndarray, i: np.ndarray,
-                      i_start: np.ndarray, closed: np.ndarray,
-                      closed_start: np.ndarray,
-                      flip: "Optional[np.ndarray]" = None,
-                      at_end: "Optional[np.ndarray]" = None):
-    """``(times, i, i_start, E, I2)`` from solved/law ``(v, i)`` when online
-    electrical feedback varies ``(g_on, V_f)`` over time (or upgrades an
-    initially ``g_on = inf`` branch-form device to finite ``R_on(t)``)."""
-    v = np.asarray(v, dtype=float)
-    vs = np.asarray(v_start, dtype=float)
-    i_arr = np.asarray(i, dtype=float)
-    is_arr = np.asarray(i_start, dtype=float)
-    c = np.asarray(closed, dtype=bool)
-    cs = np.asarray(closed_start, dtype=bool)
-    if at_end is not None and at_end.any():
-        k = np.flatnonzero(at_end)
-        vs, is_arr, cs = vs.copy(), is_arr.copy(), cs.copy()
-        vs[k - 1], is_arr[k - 1], cs[k - 1] = v[k], i_arr[k], c[k]
-    same = np.ones(v.size, dtype=bool)
-    same[1:] = cs[:-1] == c[1:]
-    if flip is not None:
-        same &= ~flip
-    if win.whole:
-        t = win.times
-        if t.size < 2:
-            return t, i_arr, is_arr, 0.0, 0.0
-        h = np.diff(t)
-        va, vc = vs[:-1], v[1:]
-        ia, ic = is_arr[:-1], i_arr[1:]
-        lin = (2.0 * va * ia + va * ic + vc * ia + 2.0 * vc * ic) / 6.0
-        trap = 0.5 * (va * ia + vc * ic)
-        E = float(np.dot(h, np.where(same[1:], lin, trap)))
-        return t, i_arr, is_arr, E, _branch_i2(
-            t, i_arr, is_arr, i_arr * i_arr, is_arr * is_arr, same[1:])
-    t = win.times
-    i_w, i_s_w = win.cont(i_arr, is_arr)
-    if t.size < 2:
-        return t, i_w, i_s_w, 0.0, 0.0
-    v_w, v_s_w = win.cont(v, vs)
-    p_w, p_ws = win.cont(v * i_arr, vs * is_arr)
-    same_w = win.step(same)[1:]
-    va, vc = v_s_w[:-1], v_w[1:]
-    ia, ic = i_s_w[:-1], i_w[1:]
-    lin = (2.0 * va * ia + va * ic + vc * ia + 2.0 * vc * ic) / 6.0
-    trap = 0.5 * (p_ws[:-1] + p_w[1:])
-    E = float(np.dot(np.diff(t), np.where(same_w, lin, trap)))
-    i2_w, i2_s_w = win.cont(i_arr * i_arr, is_arr * is_arr)
-    return t, i_w, i_s_w, E, _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w)
-
-
 def _window_offset_branch(win, v, g, vs, gs, off, off_s, i, i_s):
     """:func:`_window_conductance` for ``i = g·(v − off)``."""
     off = np.asarray(off, dtype=float)
