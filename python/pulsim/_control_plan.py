@@ -75,6 +75,8 @@ class ControlPlan:
     # excepted: the chain entry point, which ticks itself).
     control_tick: str = "label"
     _queue_groups: List[Tuple[Any, int]] = field(default_factory=list)
+    continuous_chain: Any = None
+    continuous_observer: Any = None
 
     def merge_b_extra(self, user_fn):
         """The b_extra the engines see: the caller's ``b_extra_fn``, then
@@ -134,7 +136,8 @@ class ControlPlan:
         # (tick_before or the observer); the kernel run owns the flag.
         for obs in self.graphs:
             cxx = obs._cxx_chain
-            groups = range(1, len(cxx.tick_counts()))
+            groups = [gi for gi in range(1, len(cxx.tick_counts()))
+                      if not cxx.group_is_continuous(gi)]
             _check_graph_periods(cxx, groups, float(dt))
             self._queue_groups += [(cxx, gi) for gi in groups]
         if state and self._queue_groups:
@@ -320,7 +323,9 @@ class ControlPlan:
             inner_observers=self.inner_observers,
             b_extra_fn=self.b_extra_fn,
             graphs=self.graphs,
-            static_hold=self.static_hold)
+            static_hold=self.static_hold,
+            continuous_chain=self.continuous_chain,
+            continuous_observer=self.continuous_observer)
 
     def _variable_step_groups(self) -> list:
         """Per tick source of the variable-step engine (the plan's ticks,
@@ -409,6 +414,9 @@ def compose_control(builder, closed_loops, step_observer, controller_period,
             # not the loop's own elapsed-time throttle, decides.
             plan.ticks.append((getattr(obs, "tick", obs), period))
             plan.tick_graph.append(None)
+        elif getattr(obs, "_has_continuous", False):
+            plan.continuous_chain = obs._cxx_chain
+            plan.continuous_observer = obs
         else:
             plan.every_step.append(obs)
         plan.inner_observers.append(obs)
@@ -429,6 +437,17 @@ def compose_control(builder, closed_loops, step_observer, controller_period,
                  else getattr(step_observer, "tick", step_observer),
                  float(period)))
             plan.tick_graph.append(None)
+        elif getattr(step_observer, "_has_continuous", False):
+            if plan.continuous_chain is not None \
+                    and plan.continuous_chain is not step_observer._cxx_chain:
+                raise ValueError(
+                    "simulate(): multiple independent Continuous control "
+                    "chains in one run are not supported; merge them into "
+                    "one MixedDomainBlockChain")
+            plan.continuous_chain = step_observer._cxx_chain
+            plan.continuous_observer = step_observer
+            if getattr(step_observer, "_rate_ticks", None):
+                plan.every_step.append(step_observer)
         else:
             plan.every_step.append(step_observer)
         plan.inner_observers.append(step_observer)

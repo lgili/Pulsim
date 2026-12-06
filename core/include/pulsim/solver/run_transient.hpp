@@ -56,6 +56,7 @@
 #include "pulsim/pwl/saturable_inductor_history.hpp"
 #include "pulsim/solver/jump_series.hpp"
 #include "pulsim/solver/loss_tracker.hpp"
+#include "pulsim/blockchain/chain.hpp"
 #include "pulsim/events/event_queue.hpp"
 #include "pulsim/events/locate.hpp"
 #include "pulsim/events/mode_set.hpp"
@@ -420,7 +421,9 @@ inline SimulationResult run_transient(
     /// `step_observer` at that step.
     const events::TickPlan* ticks = nullptr,
     /// Accepted-step / commutation listeners (events/step_hooks.hpp).
-    events::StepHooks* hooks = nullptr) {
+    events::StepHooks* hooks = nullptr,
+    /// Compiled control graph with Continuous-rate blocks (optional).
+    blockchain::BlockChain* cont_chain = nullptr) {
 
     // ---- Input validation ---------------------------------------------
     if (!opts.valid()) {
@@ -675,10 +678,35 @@ inline SimulationResult run_transient(
     hs.get<pwl::ExternalDeviceHistory>().set_start_time(opts.t_start);   // ctx->t of init
     hs.init(graph, pool);
     hs.set_path(opts.device_path, graph, pool, "run_transient");
+    blockchain::ContinuousRuntimeState cont_rt;
+    if (cont_chain) cont_chain->compile();
+    const bool has_cont = cont_chain != nullptr && cont_chain->has_continuous();
+    if (has_cont) {
+        if (cont_chain->continuous_subgraph().has_comparators()) {
+            const auto& cmp = cont_chain->continuous_subgraph().cmps.front();
+            throw UnsupportedError(
+                "pwl", "continuous_comparator", cmp.name, "Comparator",
+                "run_transient: continuous Comparator gate '" + cmp.name
+                + "' requires state-event location; use engine='trbdf2' or 'dsed'.");
+        }
+        cont_rt.init(&cont_chain->continuous_subgraph());
+        hs.bind_continuous(&cont_rt, &cont_chain->signals(), /*inline_pwa=*/true, opts.t_start);
+        if (resume_snap != nullptr && !resume_snap->continuous_control_state.empty()) {
+            cont_rt.deserialize(resume_snap->continuous_control_state);
+        } else if (resume_snap != nullptr) {
+            cont_rt = cont_chain->continuous_state();
+        }
+    }
     if (initial_state != nullptr) hs.seed_from_dc_op(x);
     if (resume_snap != nullptr) {
         hs.load(*resume_snap, history, "run_transient");
         if (hooks != nullptr && hooks->has_device_state()) hooks->device_state_at_start(opts.t_start, x, hs);
+    }
+    if (has_cont && resume_snap == nullptr && initial_state == nullptr) {
+        cont_rt.refresh_derivatives(x, cont_chain->signals(), opts.t_start, true);
+    }
+    if (has_cont) {
+        cont_chain->sync_continuous_signals(opts.t_start, cont_rt.cont_vals, /*record=*/true);
     }
 
     // The step every stateful stamp of the next solve integrates over:
@@ -2755,6 +2783,12 @@ inline SimulationResult run_transient(
         auto consistent_start = [&](auto& run_event_iteration, Real t_from, Real h_s,
                                     Real dt_eq, Real loc, Size& iters_1,
                                     bool& breach_1) PULSIM_STEP_DRIVER -> bool {
+            const pwl::StepCtx step_ctx_keep = step_ctx;
+            struct StepCtxGuard {
+                pwl::StepCtx& dst;
+                pwl::StepCtx saved;
+                ~StepCtxGuard() { dst = saved; }
+            } step_ctx_guard{step_ctx, step_ctx_keep};
             const auto& ents = history.entries();
             ip_jump = false;
             ip_moved = false;
@@ -4131,6 +4165,12 @@ inline SimulationResult run_transient(
                                      Vector& out, topology::SwitchStateMask& m_out,
                                      std::vector<Real>& c_out)
                                      PULSIM_STEP_DRIVER -> int {
+            const pwl::StepCtx step_ctx_keep = step_ctx;
+            struct StepCtxGuard {
+                pwl::StepCtx& dst;
+                pwl::StepCtx saved;
+                ~StepCtxGuard() { dst = saved; }
+            } step_ctx_guard{step_ctx, step_ctx_keep};
             const bool at_loc = t_from == rl_loc.t;
             rl_unpub = false;
             rl_rich = false;
@@ -6101,6 +6141,8 @@ inline SimulationResult run_transient(
             diodes.restore_on_bits(rs_bits);
             x = rs_x1;
             if (!cut) {
+                step_ctx = step::BackwardEuler::on_factor(dt_eq).ctx();
+                step_ctx.t = t_from + kGamma * h;
                 history.extrapolate_previous(x, c);
                 hs.extrapolate_previous(x, c);
             }
@@ -6300,6 +6342,8 @@ inline SimulationResult run_transient(
                                  !(rs_bits == rs_bits0);
             const bool cycle_1 = mask_cycle;
             constexpr Real c = (Real{1} - kGamma) / kGamma;
+            step_ctx = step::BackwardEuler::on_factor(dt_eq).ctx();
+            step_ctx.t = t_from + h_s;
             history.extrapolate_previous(x, c);
             hs.extrapolate_previous(x, c);
             accumulate_b_extra(t_from + h, dt_eq, true);
@@ -6514,6 +6558,8 @@ inline SimulationResult run_transient(
                     // histories at x0*, recomputed from x0 and x1.
                     histories_at_x0();
                     x = rs_x1;
+                    step_ctx = step::BackwardEuler::on_factor(dt_eq).ctx();
+                    step_ctx.t = t_from + h_s;
                     history.extrapolate_previous(x, c);
                     hs.extrapolate_previous(x, c);
                     x = rs_x2;
@@ -8866,6 +8912,9 @@ inline SimulationResult run_transient(
             // above, keeping the parallel arrays aligned.
             if (hook_acc) hooks->accepted(t_prev, t, x, stamped_mask);
             const bool sampled = take_sample(t);
+            if (has_cont) {
+                cont_chain->sync_continuous_signals(t, cont_rt.cont_vals, sampled);
+            }
             if (hook_ds) hooks->device_state(t, x, hs, sampled);   // #31: after the commit
             if (sampled) {
                 result.times.push_back(t);
@@ -9403,6 +9452,11 @@ inline SimulationResult run_transient(
     result.final_snapshot.grid_step = k_off + k_reached;
     result.final_snapshot.grid_dt = opts.dt;
     hs.save(history, result.final_snapshot);
+    if (has_cont) {
+        cont_rt.serialize(result.final_snapshot.continuous_control_state);
+        cont_chain->continuous_state() = cont_rt;
+        cont_chain->sync_continuous_signals(t_reached, cont_rt.cont_vals, false);
+    }
     result.final_snapshot.mask =
         has_diodes ? diodes.snapshot_mode_bits() : std::vector<bool>{};
     // The mask x was solved under (the record's last row when the

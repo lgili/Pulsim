@@ -90,6 +90,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DOC_FILES = [
     REPO_ROOT / "python" / "pulsim" / "AI_GUIDE.md",
     REPO_ROOT / "README.md",
+    REPO_ROOT / "docs" / "control-graph.md",
     REPO_ROOT / "docs" / "getting-started.md",
     REPO_ROOT / "docs" / "ideal-switch.md",
     REPO_ROOT / "docs" / "index.md",

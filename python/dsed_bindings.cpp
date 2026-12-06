@@ -1413,6 +1413,26 @@ void init_module(py::module_& m) {
              py::arg("on"),
              "add-exact-propagator-strategy 13.2: refuse a segment with no "
              "exact step (engine='exact' without allow_implicit_segments).")
+        .def("set_continuous_chain",
+            [](NativeAdapter& self, pulsim::blockchain::BlockChain* chain) {
+                self.set_continuous_chain(chain);
+            },
+            py::arg("chain") = nullptr, py::keep_alive<1, 2>(),
+            "Bind an optional continuous control graph onto this adapter.")
+        .def_property_readonly("has_continuous", &NativeAdapter::has_continuous)
+        .def_property_readonly("n_continuous_states", &NativeAdapter::n_continuous_states)
+        .def("continuous_initial_state",
+            [](const NativeAdapter& self) -> Vector {
+                if (!self.has_continuous()) return Vector{};
+                return self.continuous_state().xc_n;
+            })
+        .def("restore_continuous_snapshot",
+            [](NativeAdapter& self, const pulsim::solver::SolverSnapshot& snap) {
+                if (self.has_continuous() && !snap.continuous_control_state.empty()) {
+                    self.continuous_state().deserialize(snap.continuous_control_state);
+                    self.invalidate_continuous_constants();
+                }
+            }, py::arg("snapshot"))
         .def("set_mask", &NativeAdapter::set_mask,
             "Set the active mask. Subsequent A_matrix / b_vector / "
             "rhs queries resolve against this mask (cached lazily).")
@@ -1908,6 +1928,10 @@ void init_module(py::module_& m) {
                 rs->mask = m;
                 rs->diode_bits = m;   // only the owned bits are read
                 if (loss && !resume->loss_state.empty()) loss->restore(resume->loss_state);
+                if (adapter.has_continuous() && !resume->continuous_control_state.empty()) {
+                    adapter.continuous_state().deserialize(resume->continuous_control_state);
+                    adapter.invalidate_continuous_constants();
+                }
             }
             // Release the GIL during simulate(); the C++ scheduler
             // only re-acquires it at gate edges to call switch_fn.
@@ -1933,6 +1957,10 @@ void init_module(py::module_& m) {
                 snap.tick_origin = sim.tick_origins();
                 snap.tick_next_k = sim.tick_next_k();
                 if (loss) snap.loss_state = loss->save();
+                if (adapter.has_continuous()) {
+                    adapter.sync_continuous_signals(f.t, f.x, /*record=*/false);
+                    adapter.continuous_state().serialize(snap.continuous_control_state);
+                }
                 snap.valid = true;
                 d["final_snapshot"] = py::cast(std::move(snap));
             }
@@ -2176,6 +2204,10 @@ void init_module(py::module_& m) {
                 pulsim::topology::SwitchStateMask m(n_sw);
                 for (pulsim::Size i = 0; i < n_sw; ++i) m.set(i, resume->stamped_mask[i]);
                 rs->mask = m;
+                if (adapter.has_continuous() && !resume->continuous_control_state.empty()) {
+                    adapter.continuous_state().deserialize(resume->continuous_control_state);
+                    adapter.invalidate_continuous_constants();
+                }
             }
             // the recorders in the loop, closed form per exact step (as on
             // run_ped_native_builder; the hooks only observe)
@@ -2222,6 +2254,10 @@ void init_module(py::module_& m) {
                 snap.controller.v = f.flatten();
                 snap.dev_layout.assign(layout.count.begin(), layout.count.end());
                 snap.layout_signature = layout.signature();
+                if (adapter.has_continuous()) {
+                    adapter.sync_continuous_signals(f.t, f.x, /*record=*/false);
+                    adapter.continuous_state().serialize(snap.continuous_control_state);
+                }
                 snap.valid = true;
                 d["final_snapshot"] = py::cast(std::move(snap));
             }

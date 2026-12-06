@@ -955,6 +955,14 @@ class SolverSnapshot:
     def _control_state(self, arg1: typing.Any) -> None:
         ...
     @property
+    def continuous_control_state(self) -> list[float]:
+        """
+        Continuous control subgraph runtime state (xc_n, xdot_n, xc_gamma, regions, comparator bits).
+        """
+    @continuous_control_state.setter
+    def continuous_control_state(self, arg1: collections.abc.Sequence[float]) -> None:
+        ...
+    @property
     def controller_state(self) -> typing.Any:
         """
         The step-size controller's state (step::ControllerState): ``(kind, values)`` with kind 1 = fixed, 2 = LTE (TR-BDF2; layout [h, h_mem_gate0, h_mem_gate1, pending_gate_slot, diode_slot, gate_parity, h_mem_diode...]), 3 = the exact engine's committed instant (reduced state, schedule position, step memory; engine='dsed' resumes from it, the others refuse it), or None: the resumed engine then restarts its controller.
@@ -3859,6 +3867,10 @@ class CxxBlockChain:
         """
     def add_clarke(self, a: CxxInputRef, b: CxxInputRef, c: CxxInputRef, output_alpha: str, output_beta: str, output_zero: str) -> None:
         ...
+    def add_continuous_group(self) -> int:
+        """
+        Add a Continuous rate group (coupled ODE/algebraic subgraph); returns its id (>= 1).
+        """
     def add_dc_motor(self, J: float, B: float, T_load: float, R_a: float, L_a: float, Ke: float, Kt: float, armature_branch_var_idx: int, bemf_source_idx: int, omega_channel: str, theta_channel: str) -> None:
         ...
     def add_delay(self, samples: int, initial_value: float, x: CxxInputRef, output: str) -> None:
@@ -3963,6 +3975,8 @@ class CxxBlockChain:
         """
         Order the blocks (direct-feedthrough topological order, ties by insertion); raises ControlGraphBuildError on an algebraic loop.
         """
+    def continuous_initial_state(self) -> numpy.typing.NDArray[numpy.float64]:
+        ...
     def drop_horizon_state(self) -> None:
         """
         Forget the tick the last run's horizon left out (a run that does not resume the snapshot holding it).
@@ -3988,6 +4002,8 @@ class CxxBlockChain:
     def group_offset(self, group: int) -> float:
         ...
     def group_period(self, group: int) -> float:
+        ...
+    def group_is_continuous(self, group: int) -> bool:
         ...
     def load_state(self, data: bytes) -> CxxBlockChainState:
         """
@@ -4108,6 +4124,24 @@ class CxxBlockChain:
         """
         The tick grid's t0 (the first observer call's time).
         """
+    @property
+    def has_continuous(self) -> bool:
+        ...
+    @property
+    def continuous_has_comparators(self) -> bool:
+        ...
+    @property
+    def continuous_first_comparator_name(self) -> str:
+        ...
+    @property
+    def continuous_all_pwa(self) -> bool:
+        ...
+    @property
+    def continuous_non_pwa_info(self) -> tuple[str, str]:
+        ...
+    @property
+    def continuous_n_states(self) -> int:
+        ...
     @property
     def has_rates(self) -> bool:
         ...
@@ -4230,6 +4264,20 @@ class _NativeCircuitBuilderAdapter:
         """
         add-exact-propagator-strategy 13.2: refuse a segment with no exact step (engine='exact' without allow_implicit_segments).
         """
+    def set_continuous_chain(self, chain: CxxBlockChain | None = None) -> None:
+        """
+        Bind an optional continuous control graph onto this adapter.
+        """
+    def continuous_initial_state(self) -> numpy.typing.NDArray[numpy.float64]:
+        ...
+    def restore_continuous_snapshot(self, snapshot: SolverSnapshot) -> None:
+        ...
+    @property
+    def has_continuous(self) -> bool:
+        ...
+    @property
+    def n_continuous_states(self) -> int:
+        ...
     @property
     def gauge_nodes(self) -> list[list[int]]:
         """
@@ -4613,6 +4661,10 @@ class Simulation:
         ...
     def set_cancel(self, should_continue: typing.Any) -> None:
         ...
+    def set_continuous_chain(self, chain: CxxBlockChain | None = None) -> None:
+        """
+        Bind an optional continuous control graph (Rate.continuous()).
+        """
     def set_initial_state(self, x: typing.Annotated[numpy.typing.ArrayLike, numpy.float64, "[m, 1]"]) -> None:
         ...
     def set_live_ring(self, ring: LiveRingHandle) -> None:
@@ -5011,7 +5063,7 @@ def run_ped_native_builder(adapter: _NativeCircuitBuilderAdapter, switch_fn: typ
     """
     Bridge.11 — native PEDSimulator (DOPRI5) over a NativeCircuitBuilderAdapter. RHS / b_vector / A_matrix all execute in C++ without GIL roundtrips; the only Python callback is `switch_fn` at gate edges (rare). v2.0 Phase 3: PWL diodes are commutated by auto-derived event predicates on the reconstructed branch voltage, and every event projects the state onto the new mode's slow manifold (consistent reinitialization; pass enable_event_projection=False for the raw pre-projection behaviour).
     """
-def run_transient(cache: PwlStateSpaceCache, graph: Graph, pool: DevicePool, opts: SimulationOptions, switch_fn: typing.Any, b_extra_fn: typing.Any = None, start_from_dc_op: bool = False, enable_nonlinear_refresh: bool | None = None, step_observer: typing.Any = None, initial_state: typing.Any = None, should_continue: collections.abc.Callable[[], bool] | None = None, live_ring: LiveRingHandle | None = None, resume_from: typing.Any = None, tick_periods: collections.abc.Sequence[float] = [], tick_fns: collections.abc.Sequence[typing.Any] = [], tick_before: typing.Any = None, tick_origin: float = ..., tick_origins: collections.abc.Sequence[float] = [], tick_next_ks: collections.abc.Sequence[int] = [], tick_closed_ends: collections.abc.Sequence[bool] = [], tick_marks_from: int = -1, tick_catch_ups: collections.abc.Sequence[bool] = [], tick_slots: collections.abc.Sequence[int] = []) -> SimulationResult:
+def run_transient(cache: PwlStateSpaceCache, graph: Graph, pool: DevicePool, opts: SimulationOptions, switch_fn: typing.Any, b_extra_fn: typing.Any = None, start_from_dc_op: bool = False, enable_nonlinear_refresh: bool | None = None, step_observer: typing.Any = None, initial_state: typing.Any = None, should_continue: collections.abc.Callable[[], bool] | None = None, live_ring: LiveRingHandle | None = None, resume_from: typing.Any = None, tick_periods: collections.abc.Sequence[float] = [], tick_fns: collections.abc.Sequence[typing.Any] = [], tick_before: typing.Any = None, tick_origin: float = ..., tick_origins: collections.abc.Sequence[float] = [], tick_next_ks: collections.abc.Sequence[int] = [], tick_closed_ends: collections.abc.Sequence[bool] = [], tick_marks_from: int = -1, tick_catch_ups: collections.abc.Sequence[bool] = [], tick_slots: collections.abc.Sequence[int] = [], cont_chain: CxxBlockChain | None = None) -> SimulationResult:
     """
     Run a fixed-dt transient simulation. switch_fn(t) → SwitchStateMask; b_extra_fn(t) → Vector adds to b_constant at each step. `step_observer(t, x)` (optional) is a void callback fired at the start of every step BEFORE switch_fn/b_extra_fn evaluate — use it to update Python-side controller state (PI, comparator, etc.) so the next switch_fn call reads the new duty. A `b_extra_fn` may declare its jump instants with a `next_jump_after(t)` attribute (first jump strictly after t, inf when none): with discontinuity_restart they restart the step and are read at their left limit; an undeclared jump is not restarted. `enable_nonlinear_refresh`: None (default) lets the kernel stamp the Newton devices (smooth / Shockley diode, MOSFET, IGBT) when the circuit has any; True is the same (deprecated); False with such devices raises UnsupportedError.
     """
@@ -5019,7 +5071,7 @@ def run_transient_bdf1(builder: CircuitBuilder, opts: SimulationOptions, switch_
     """
     BDF1 (implicit Euler) transient simulation. Use when the trapezoidal path rings on stiff problems — BDF1 is L-stable (adds artificial damping that kills numerical oscillation). Slower than trap because it assembles + factors per step; intended for ROBUSTNESS over speed.
     """
-def run_transient_trbdf2(cache: PwlStateSpaceCache, graph: Graph, pool: DevicePool, t_start: float, t_end: float, rtol: float, atol: float, h_init: float, h_max: float, switch_fn: typing.Any, b_extra_fn: typing.Any = None, initial_state: typing.Any = None, max_event_iterations: int | None = None, should_continue: collections.abc.Callable[[], bool] | None = None, observer_period: float = 0.0, step_observer: typing.Any = None, enable_nonlinear_refresh: bool | None = None, max_newton_iterations: int | None = None, tol_newton_dx: float = -1.0, tol_newton_res: float = -1.0, enable_newton_line_search: bool = False, enable_newton_lm: bool = False, resume_from: typing.Any = None, observer_periods: collections.abc.Sequence[float] = [], observers: collections.abc.Sequence[typing.Any] = [], newton_roundoff_budget: int | None = None, on_impulse_error: bool = False, observer_offsets: collections.abc.Sequence[float] = [], observer_origin: float = ..., observer_monitors: collections.abc.Sequence[bool] = [], observer_origins: collections.abc.Sequence[float] = [], observer_next_k: collections.abc.Sequence[int] = [], device_path: DevicePath = DevicePath.Legacy, mode_selection: int = 0, integrator: int = 0, roundoff_floor: int = 0, trace_forced: bool = False, refine_probe_solves: bool = False) -> tuple[SimulationResult, dict[typing.Any, typing.Any]]:
+def run_transient_trbdf2(cache: PwlStateSpaceCache, graph: Graph, pool: DevicePool, t_start: float, t_end: float, rtol: float, atol: float, h_init: float, h_max: float, switch_fn: typing.Any, b_extra_fn: typing.Any = None, initial_state: typing.Any = None, max_event_iterations: int | None = None, should_continue: collections.abc.Callable[[], bool] | None = None, observer_period: float = 0.0, step_observer: typing.Any = None, enable_nonlinear_refresh: bool | None = None, max_newton_iterations: int | None = None, tol_newton_dx: float = -1.0, tol_newton_res: float = -1.0, enable_newton_line_search: bool = False, enable_newton_lm: bool = False, resume_from: typing.Any = None, observer_periods: collections.abc.Sequence[float] = [], observers: collections.abc.Sequence[typing.Any] = [], newton_roundoff_budget: int | None = None, on_impulse_error: bool = False, observer_offsets: collections.abc.Sequence[float] = [], observer_origin: float = ..., observer_monitors: collections.abc.Sequence[bool] = [], observer_origins: collections.abc.Sequence[float] = [], observer_next_k: collections.abc.Sequence[int] = [], device_path: DevicePath = DevicePath.Legacy, mode_selection: int = 0, integrator: int = 0, roundoff_floor: int = 0, trace_forced: bool = False, refine_probe_solves: bool = False, cont_chain: CxxBlockChain | None = None) -> tuple[SimulationResult, dict[typing.Any, typing.Any]]:
     """
     Variable-step TR-BDF2 transient (engine='auto'): L-stable, 2nd order, LTE-controlled step, gate edges landed by bisection, diode crossings localized by Illinois. Returns (SimulationResult, stats dict). `observers[j]` ticks at t_start + observer_offsets[j] + k*observer_periods[j] (ceil((span - offset_j)/T_j) times, index order when coincident; offsets default to 0); observer_origin (NaN = t_start) moves the grid's origin, so a resumed run ticks where the uninterrupted one would; stats['control_tick_counts'] counts each.
     """

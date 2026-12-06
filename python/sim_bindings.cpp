@@ -548,6 +548,12 @@ void init_module(py::module_& m) {
                 s.set_step_observer(pulsim_bindings_common::step_fn(fn));
             },
             py::arg("step_observer"))
+        .def("set_continuous_chain",
+            [](py::object self, blockchain::BlockChain* chain) {
+                self.cast<sim::Simulation&>().set_continuous_chain(chain);
+            },
+            py::arg("chain") = nullptr, py::keep_alive<1, 2>(),
+            "Bind an optional continuous control graph (Rate.continuous()).")
         .def("add_tick",
             [](sim::Simulation& s, Real period, py::object fn, Real offset,
                bool monitor, int slot) {

@@ -374,6 +374,9 @@ public:
     /// by the language binding that ran them; the solver never reads it
     /// and a copy of the snapshot shares it.
     std::shared_ptr<void> control_state;
+    /// Continuous-rate control state (xc, xdot, xc_gamma, regions, cmp_states)
+    /// when a compiled BlockChain with Continuous blocks ran in this solver.
+    std::vector<Real> continuous_control_state;
     /// True once populated by a run.
     bool valid = false;
     /// Why a run left its snapshot invalid, when it knows (a route that keeps

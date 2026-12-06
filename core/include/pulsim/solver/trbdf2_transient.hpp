@@ -76,6 +76,7 @@
 // tail, the MNA-native PMSM and the saturable inductor. There are
 // no refusals left.
 
+#include "pulsim/blockchain/chain.hpp"
 #include "pulsim/sim/defaults.hpp"
 #include "pulsim/events/event_queue.hpp"
 #include "pulsim/events/locate.hpp"
@@ -484,7 +485,9 @@ inline SimulationResult run_transient_trbdf2(
     /// opts.observer_periods. Takes the place of observer_fn there.
     const std::function<void(Size, Real, const Vector&)>& tick_fn = {},
     /// Accepted-step / commutation listeners (events/step_hooks.hpp).
-    events::StepHooks* hooks = nullptr) {
+    events::StepHooks* hooks = nullptr,
+    /// Compiled control graph with Continuous-rate blocks (optional).
+    blockchain::BlockChain* cont_chain = nullptr) {
     using topology::SwitchStateMask;
 
     if (!(opts.t_end > opts.t_start)) {
@@ -747,6 +750,13 @@ inline SimulationResult run_transient_trbdf2(
     };
     hs.init(graph, pool);
     hs.set_path(opts.device_path, graph, pool, "run_transient_trbdf2");
+    blockchain::ContinuousRuntimeState cont_rt;
+    if (cont_chain) cont_chain->compile();
+    const bool has_cont = cont_chain != nullptr && cont_chain->has_continuous();
+    if (has_cont) {
+        cont_rt.init(&cont_chain->continuous_subgraph());
+        hs.bind_continuous(&cont_rt, &cont_chain->signals(), /*inline_pwa=*/false, opts.t_start);
+    }
     if (initial_state.has_value()) hs.seed_from_dc_op(x);
     if (resume_from != nullptr) {
         if (!resume_from->valid) {
@@ -769,6 +779,13 @@ inline SimulationResult run_transient_trbdf2(
         x = resume_from->x;
         // the device-state layout check comes before the mode bits
         hs.load(*resume_from, history, "run_transient_trbdf2");
+        if (has_cont) {
+            if (!resume_from->continuous_control_state.empty()) {
+                cont_rt.deserialize(resume_from->continuous_control_state);
+            } else {
+                cont_rt = cont_chain->continuous_state();
+            }
+        }
         const auto& pre = resume_from->pre_edge_dev_state;
         if (hook_ds && resume_from->post_edge_derivatives
             && pre.size() == resume_from->dev_state.size() && !pre.empty()) {
@@ -796,6 +813,15 @@ inline SimulationResult run_transient_trbdf2(
         } else {
             lines->start(opts.t_start, x, initial_state.has_value());
         }
+    }
+    if (has_cont) {
+        if (resume_from == nullptr) {
+            cont_rt.sg->settle_modes(x, cont_rt.xc_n, cont_chain->signals(), opts.t_start,
+                                     cont_rt.regions, cont_rt.cmp_states,
+                                     /*settle_comparators=*/true, Real{1e-12});
+            cont_rt.refresh_derivatives(x, cont_chain->signals(), opts.t_start, false);
+        }
+        cont_chain->sync_continuous_signals(opts.t_start, cont_rt.cont_vals, /*record=*/true);
     }
 
     // The built-in sources' rows (refactor-unified-transient-stepper
@@ -3959,6 +3985,7 @@ inline SimulationResult run_transient_trbdf2(
         // take: the step mask, the re-initialisation decision, the two stages
         // (kE: integrator='esdirk43'; one instantiation per integrator,
         // selected once per run in run_twin, no per-step branch)
+        Vector cont_s2_psi;
         auto tb_take = [&]<bool kE = false>() PULSIM_STEP_PHASE {
             // names read only under kE, captured by reference outside it (MSVC)
             (void)ed_take; (void)ed_forced; (void)ed_sf; (void)ed_sdirk_base; (void)ed_hs_snap;
@@ -4115,13 +4142,14 @@ inline SimulationResult run_transient_trbdf2(
                 // BDF2 history term. `h` is the FULL step there, while
                 // the matrix is still the one factored at gamma*h — the
                 // identity c1/h == 2/(gamma*h) is what allows that.
-                hs.capture_gamma(x_g);
-                step_ctx = step::TrBdf2::stage(h, 1).ctx();
-                step_ctx.t = t + h;
                 if (sdirk && ed_sf) {
-                    step_ctx.t = t + h_pt;   // q(x_g) at x_g's own time
+                    step_ctx = {gs * h, pwl::TrBdf2Stage::BackwardEuler, t + h_pt};
                     ed_sdirk_base(x_g, (Real{1} - gs) / gs);
-                    step_ctx = {gs * h, pwl::TrBdf2Stage::BackwardEuler, t + h};
+                    step_ctx.t = t + h;
+                } else {
+                    hs.capture_gamma(x_g);
+                    step_ctx = step::TrBdf2::stage(h, 1).ctx();
+                    step_ctx.t = t + h;
                 }
                 x_1 = x_g;           // Newton warm start
                 stage_ok =
@@ -4141,6 +4169,7 @@ inline SimulationResult run_transient_trbdf2(
                 q_d1.resize(hs.stage_rows());
                 hs.stage_increment(x_1, ed_spsi5.data(), q_d1.data());
             }
+            if (has_cont) cont_s2_psi = cont_rt.stage_psi;
             if (sdirk && ed_sf) { hs.restore(ed_hs_snap); hs.stage_clear(); }
             if (stage_singular) {
                 ++st.n_reject;
@@ -4645,6 +4674,21 @@ inline SimulationResult run_transient_trbdf2(
             }
             return step::Verdict::Accept;
         };
+        auto solve_xc_at = [&](const Vector& xm, Real dt_u, device::Formula f_u,
+                               Real t_u, const Vector& base_xc) -> Vector {
+            Vector xco = base_xc;
+            if (has_cont) {
+                std::vector<Real> cv;
+                cont_rt.sg->solve_and_stamp(
+                    xm, {t_u, f_u, dt_u}, base_xc, cont_rt.xdot_n, cont_rt.xc_gamma,
+                    cont_chain->signals(), false, cont_rt.regions, cont_rt.cmp_states,
+                    xco, cv, nullptr, nullptr);
+            }
+            return xco;
+        };
+        Real cont_last_fire_t = -std::numeric_limits<Real>::infinity();
+        std::string cont_last_fire_name;
+
         // after_solve: diode crossings, the localisation and its landing (a
         // commutated step is committed here, at the landing)
         auto tb_after = [&]<bool kE = false>() PULSIM_STEP_PHASE {
@@ -4653,6 +4697,147 @@ inline SimulationResult run_transient_trbdf2(
 
             // ---- diode crossing detection on the accepted step ----
             commutated = false;
+
+            // ---- Continuous Comparator / PWA state-event localization ----
+            if (has_cont && cont_rt.sg->has_events() && !reinit_step) {
+                const auto& csg = *cont_rt.sg;
+                const auto gdescs = csg.active_guards(cont_rt.regions, cont_rt.cmp_states);
+                const auto g0_c = csg.eval_guards(x, cont_rt.xc_n, cont_chain->signals(), t,
+                                                  cont_rt.regions, cont_rt.cmp_states);
+                const Vector xc_g_loc = sdirk
+                    ? solve_xc_at(x_g, gs * h, device::Formula::BackwardEuler, t + h_pt, cont_rt.xc_n)
+                    : cont_rt.xc_gamma;
+                const auto gg_c = csg.eval_guards(x_g, xc_g_loc, cont_chain->signals(), t + h_pt,
+                                                  cont_rt.regions, cont_rt.cmp_states);
+                const Vector xc_1_loc = solve_xc_at(
+                    x_1, sdirk ? gs * h : h,
+                    sdirk ? device::Formula::BackwardEuler : device::Formula::Bdf2Stage2,
+                    t + h, sdirk ? cont_s2_psi : cont_rt.xc_n);
+                const auto g1_c = csg.eval_guards(x_1, xc_1_loc, cont_chain->signals(), t + h,
+                                                  cont_rt.regions, cont_rt.cmp_states);
+                Size j_win = Size(-1);
+                Real t_est_win = opts.t_end + span;
+                for (Size j = 0; j < gdescs.size(); ++j) {
+                    if (gdescs[j].name == cont_last_fire_name && t == cont_last_fire_t
+                        && std::abs(g0_c[j]) <= Real{1e-10}) {
+                        continue;
+                    }
+                    const bool cross_g = g0_c[j] > Real{0} && gg_c[j] < Real{0};
+                    const bool cross_1 = g0_c[j] > Real{0} && g1_c[j] < Real{0};
+                    if (!cross_g && !cross_1) continue;
+                    const Real tb_j = cross_g ? t + h_pt : t + h;
+                    const Real sb_j = cross_g ? gg_c[j] : g1_c[j];
+                    const Real est = (std::abs(sb_j - g0_c[j]) > Real{0})
+                        ? (t - g0_c[j] * (tb_j - t) / (sb_j - g0_c[j]))
+                        : tb_j;
+                    if (est < t_est_win) {
+                        t_est_win = est;
+                        j_win = j;
+                    }
+                }
+                if (j_win != Size(-1)) {
+                    const Real ctrl_t_tol = std::max(h_min, Real{1e-12} * span);
+                    const bool use_g = g0_c[j_win] > Real{0} && gg_c[j_win] < Real{0};
+                    const Real tb0 = use_g ? t + h_pt : t + h;
+                    const Real sb0 = use_g ? gg_c[j_win] : g1_c[j_win];
+                    events::Bracket br{t, g0_c[j_win], tb0, sb0, g0_c[j_win], sb0, 0};
+                    (void)events::illinois(br, 48,
+                        [&](Real t_loc, const events::Bracket& b) {
+                            return t_loc - t <= h_min || (b.tb - b.ta) <= ctrl_t_tol;
+                        },
+                        [&](Real t_loc, Real& sm) {
+                            const Real dts = t_loc - t;
+                            bool trial_ok = true;
+                            try {
+                                trial_ok = trap_solve(mask_step, t, dts, x_trial);
+                            } catch (const std::runtime_error& e) {
+                                if (!is_singular_error(e)) throw;
+                                trial_ok = false;
+                            }
+                            if (!trial_ok || !x_trial.allFinite()) return false;
+                            const Vector xc_tr = solve_xc_at(
+                                x_trial, dts, device::Formula::Trapezoidal, t_loc, cont_rt.xc_n);
+                            sm = csg.eval_guards(x_trial, xc_tr, cont_chain->signals(), t_loc,
+                                                 cont_rt.regions, cont_rt.cmp_states)[j_win];
+                            return true;
+                        },
+                        [&](events::BracketEnd) {},
+                        [&](const events::Bracket& b) {
+                            return (b.tb - b.ta) <= ctrl_t_tol;
+                        });
+                    Real dt_land = (br.sb_raw != br.sa_raw)
+                        ? (br.ta - t - br.sa_raw * (br.tb - br.ta) / (br.sb_raw - br.sa_raw))
+                        : (br.tb - t);
+                    dt_land = std::clamp(dt_land, std::max(Real{0}, br.ta - t),
+                                         std::max(h_min, br.tb - t));
+                    const Real t_hook0 = t;
+                    if (dt_land > h_min) {
+                        x_trial = x;
+                        bool land_ok = trap_solve(mask_step, t, dt_land, x_trial);
+                        if (!land_ok || !x_trial.allFinite()) {
+                            h = std::max(Real{0.5} * dt_land, h_min);
+                            ++st.n_reject;
+                            return step::Verdict::Reject;
+                        }
+                        history.update_from_state(x_trial, dt_land);
+                        step_ctx.t = t + dt_land;
+                        step_ctx.h = dt_land;
+                        step_ctx.stage = pwl::TrBdf2Stage::Trapezoidal;
+                        hs.commit(x_trial, dt_land, pwl::TrBdf2Stage::Trapezoidal);
+                        x = x_trial;
+                        if (cm_on) [[unlikely]] island_cm(x);
+                        x_sig = x;
+                        t += dt_land;
+                        drop_superseded_event_sample(t);
+                        push_time(t, "ctrl-landing");
+                        result.states.push_back(x);
+                        result.event_iteration_count.push_back(0);
+                        result.record_switch_state(mask_step);
+                        device_state_once(t, x);
+                        if (hooks) hooks->accepted(t_hook0, t, x, mask_step);
+                        if (lt) lt->accept_step(t_hook0, t, x, mask_step, nullptr, 0.5, 0, 0.5);
+                        if (structure.active()) reinit.note(mask_step);
+                    }
+                    csg.apply_guard_transition(
+                        gdescs[j_win], x, cont_rt.xc_n, cont_chain->signals(), t,
+                        cont_rt.regions, cont_rt.cmp_states);
+                    csg.settle_modes(
+                        x, cont_rt.xc_n, cont_chain->signals(), t,
+                        cont_rt.regions, cont_rt.cmp_states,
+                        /*settle_comparators=*/false, Real{1e-12});
+                    cont_rt.refresh_derivatives(x, cont_chain->signals(), t, false);
+                    cont_chain->sync_continuous_signals(t, cont_rt.cont_vals, /*record=*/true);
+                    SwitchStateMask new_gates = mask_at(t);
+                    if (!(new_gates == mask_step)) {
+                        gates_decided = new_gates;
+                        x_mask = new_gates;
+                        x_mask_known = true;
+                        if (has_diodes) {
+                            (void)events::settle(opts.max_event_iterations, [&](Size) {
+                                gates_decided = new_gates;
+                                require_probe(probe_solve(gates_decided, t, h_probe_floor, x_trial),
+                                              "a continuous comparator event,", t);
+                                const bool f2 = diodes.update_from_state(x_trial);
+                                x_sig = x_trial;
+                                return f2 ? events::Round::Flipped : events::Round::Settled;
+                            });
+                            x_mask = gates_decided;
+                        }
+                        sdirk_event = true;
+                        sdirk_left = std::max(sdirk_left, n_sdirk_diode > 0 ? n_sdirk_diode : Size{1});
+                        ++st.n_gate_events;
+                    } else {
+                        x_mask = mask_step;
+                        x_mask_known = true;
+                        sdirk_left = std::max<Size>(sdirk_left, 1);
+                    }
+                    cont_last_fire_t = t;
+                    cont_last_fire_name = gdescs[j_win].name;
+                    ++st.n_accept;
+                    commutated = true;
+                    return step::Verdict::Accept;
+                }
+            }
             // shortcut: no crossing is located inside the re-initialisation
             // step (its landing would be a trapezoidal sub-step across the
             // impulse); a diode left on its forbidden side is re-decided at
@@ -5523,6 +5708,9 @@ inline SimulationResult run_transient_trbdf2(
                 x_sig = x;
                 // a landed step ends ON its instant (h was set from it)
                 t = h == t_land - t ? t_land : t + h;
+                if (has_cont) {
+                    cont_chain->sync_continuous_signals(t, cont_rt.cont_vals, /*record=*/true);
+                }
                 if (sens.on()) [[unlikely]] sens.commit(t);
                 newton_at_start = false;
                 // the slots are this step's own, not a refresh-only probe's;
@@ -5854,6 +6042,11 @@ inline SimulationResult run_transient_trbdf2(
         x_mask_known ? mask_bits(x_mask) : std::vector<bool>{};
     if (lt) lt->retract(history);   // the snapshot holds committed slots (DECISIONS 17)
     hs.save(history, result.final_snapshot);
+    if (has_cont) {
+        cont_rt.serialize(result.final_snapshot.continuous_control_state);
+        cont_chain->continuous_state() = cont_rt;
+        cont_chain->sync_continuous_signals(t, cont_rt.cont_vals, false);
+    }
     result.final_snapshot.post_edge_derivatives =
         slots_only_t >= t - h_min;   // NaN: never
     if (result.final_snapshot.post_edge_derivatives && pre_edge_t == t) {   // x unmoved since

@@ -52,6 +52,7 @@ from typing import Any, Callable
 __all__ = [
     "BlockSpec",
     "Rate",
+    "Continuous",
     "PythonBlock",
     "MixedDomainBlockChain",
     "parse_block_chain",
@@ -91,6 +92,10 @@ class _InputSource:
                 return cls(kind="channel", value=spec[len("channel:"):])
             if spec.startswith("node:"):
                 return cls(kind="node", value=spec[len("node:"):])
+            if spec.startswith("current:"):
+                return cls(kind="current", value=spec[len("current:"):])
+            if spec.startswith("i:"):
+                return cls(kind="current", value=spec[len("i:"):])
             # Bare string defaults to node name.
             return cls(kind="node", value=spec)
         if isinstance(spec, _InputSource):
@@ -109,14 +114,31 @@ class Rate:
     every engine; ``dt`` passed to its blocks is ``period``.
     ``compute_delay`` says when its outputs reach the circuit: ``0``
     (at the tick), a time ``0 < Td < period`` (at the tick + Td), or
-    ``"one_sample"`` (at the next tick).
+    ``"one_sample"`` (at the next tick). Use :meth:`Rate.continuous` (or
+    :data:`Continuous`) for continuous-time blocks coupled implicitly into
+    the circuit solver.
     """
 
-    period: float
+    period: float = 0.0
     offset: float = 0.0
     compute_delay: Any = 0.0
+    is_continuous: bool = False
+
+    def __post_init__(self) -> None:
+        if self.is_continuous:
+            if (float(self.period) != 0.0 or float(self.offset) != 0.0
+                    or self.compute_delay != 0.0):
+                raise ValueError(
+                    "Rate.continuous() takes no period, offset or compute_delay")
+
+    @classmethod
+    def continuous(cls) -> "Rate":
+        """Continuous-time rate group (no sampling period; coupled implicitly)."""
+        return cls(period=0.0, offset=0.0, compute_delay=0.0, is_continuous=True)
 
     def _delay(self):
+        if self.is_continuous:
+            return 0, 0.0
         d = self.compute_delay
         if d == "one_sample":
             return 2, 0.0
@@ -125,6 +147,9 @@ class Rate:
                 f"Rate.compute_delay must be 0, a time or 'one_sample'; "
                 f"got {d!r}")
         return (1, float(d)) if float(d) > 0.0 else (0, 0.0)
+
+
+Continuous = Rate.continuous()
 
 
 class PythonBlock:
@@ -280,22 +305,47 @@ class MixedDomainBlockChain:
 
     # -------- binding ------------------------------------------------------
 
+    @staticmethod
+    def _resolve_current_var(builder, branch_name: str, block_name: str) -> int:
+        from . import _pulsim as _k  # type: ignore[import-not-found]
+        try:
+            bid = int(builder.branch_id_of(branch_name))
+        except Exception as exc:
+            raise ValueError(
+                f"chain block '{block_name}': refers to unknown branch '{branch_name}'"
+            ) from exc
+        kind = builder.pool.kind_of(bid)
+        if kind == _k.StoredKind.Inductor:
+            return int(builder.pool.branch_var_id_for_inductor(bid, builder.graph))
+        if kind == _k.StoredKind.VoltageSource:
+            return int(builder.pool.branch_var_id_for_source(bid, builder.graph))
+        raise ValueError(
+            f"chain block '{block_name}': current probe 'current:{branch_name}' "
+            "supports Inductor or VoltageSource branches only")
+
     def bind(self, builder) -> "MixedDomainBlockChain":
-        """Resolve every "node:" input to a state-vector index using
-        `builder.node_id_of(...)`. Must be called once before using the
-        chain in a simulation. Idempotent."""
+        """Resolve every "node:" and "current:" input to a state-vector index
+        using `builder`. Must be called once before using the chain in a
+        simulation. Idempotent."""
         for spec in self.blocks:
             for kw, src in spec.inputs.items():
-                if src.kind == "node":
-                    name = src.value
-                    if name not in self._node_idx:
-                        try:
-                            self._node_idx[name] = int(
-                                builder.node_id_of(name))
-                        except Exception as exc:
-                            raise ValueError(
-                                f"chain block '{spec.name}': input '{kw}' "
-                                f"refers to unknown node '{name}'") from exc
+                srcs = src.value if src.kind == "tuple" else (src,)
+                for item in srcs:
+                    if item.kind == "node":
+                        name = item.value
+                        if name not in self._node_idx:
+                            try:
+                                self._node_idx[name] = int(
+                                    builder.node_id_of(name))
+                            except Exception as exc:
+                                raise ValueError(
+                                    f"chain block '{spec.name}': input '{kw}' "
+                                    f"refers to unknown node '{name}'") from exc
+                    elif item.kind == "current":
+                        key = "current:" + str(item.value)
+                        if key not in self._node_idx:
+                            self._node_idx[key] = self._resolve_current_var(
+                                builder, str(item.value), spec.name)
         return self
 
     # -------- callback factories ------------------------------------------
@@ -356,20 +406,40 @@ class MixedDomainBlockChain:
             for sp in self.blocks)
         observer._chain_dt = float(dt)  # type: ignore[attr-defined]
         cxx = self._cxx_chain
+        observer._has_continuous = bool(cxx.has_continuous)  # type: ignore[attr-defined]
+        observer._continuous_has_comparators = bool(cxx.continuous_has_comparators)  # type: ignore[attr-defined]
+        observer._continuous_first_cmp = str(cxx.continuous_first_comparator_name)  # type: ignore[attr-defined]
+        observer._continuous_all_pwa = bool(cxx.continuous_all_pwa)  # type: ignore[attr-defined]
+        observer._continuous_non_pwa = tuple(cxx.continuous_non_pwa_info)  # type: ignore[attr-defined]
         if cxx.has_rates:
-            # The variable-step engine ticks each group at its
+            # The variable-step engine ticks each discrete group at its
             # period; any tick runs every group due then (C++).
             tick = cxx.make_tick_observer()
+            discrete_groups = [
+                (r, g) for r, g in self._groups.items() if not r.is_continuous
+            ]
+            discrete_groups.sort(key=lambda rg: rg[1])
             observer._rate_ticks = [  # type: ignore[attr-defined]
-                (tick, cxx.group_period(g))
-                for g in sorted(self._groups.values())]
+                (tick, cxx.group_period(g)) for _, g in discrete_groups]
             observer._rate_offsets = [  # type: ignore[attr-defined]
-                r.offset for r in self._groups]
+                r.offset for r, _ in discrete_groups]
             observer._rate_delays = [  # type: ignore[attr-defined]
-                r._delay()[0] for r in self._groups]
+                r._delay()[0] for r, _ in discrete_groups]
         if self._sinks:
-            state_size = int(builder.pool.state_size(builder.graph))
-            observer._b_extra_fn = cxx.make_sink_b_extra_fn(state_size)  # type: ignore[attr-defined]
+            has_discrete_sinks = True
+            if getattr(self, "_groups", None):
+                writer = {}
+                for i, sp in enumerate(self.blocks):
+                    outs = sp.output if isinstance(sp.output, (tuple, list)) \
+                        else (sp.output,)
+                    for o in outs:
+                        writer[o] = i
+                has_discrete_sinks = any(
+                    ch not in writer or not self._block_rates[writer[ch]].is_continuous
+                    for ch, _, _ in self._sinks)
+            if has_discrete_sinks:
+                state_size = int(builder.pool.state_size(builder.graph))
+                observer._b_extra_fn = cxx.make_sink_b_extra_fn(state_size)  # type: ignore[attr-defined]
         import weakref
         self._last_observer_ref = weakref.ref(observer)
         return observer
@@ -419,6 +489,12 @@ class MixedDomainBlockChain:
                 if src.kind == "node":
                     idx = int(builder.node_id_of(str(src.value)))
                     return _k.CxxInputRef.node_idx(idx)
+                if src.kind == "current":
+                    idx = self._node_idx.get(
+                        "current:" + str(src.value),
+                        self._resolve_current_var(
+                            builder, str(src.value), spec.name))
+                    return _k.CxxInputRef.node_idx(int(idx))
                 if src.kind == "index":     # a state-vector index
                     return _k.CxxInputRef.node_idx(int(src.value))
                 if src.kind == "time":
@@ -449,6 +525,11 @@ class MixedDomainBlockChain:
                            if isinstance(v, (list, tuple)) else [float(v)]
                            for k, v in params.items()}, refs, _outs(_out))
 
+            dt_default = 0.0 if (
+                (spec.rate is not None and spec.rate.is_continuous)
+                or (spec.rate is None and self.rate is not None
+                    and self.rate.is_continuous)
+            ) else None
             if cls_name == "Gain":
                 cxx_chain.add_gain(k=float(block.k),
                                       x=ref("x"), output=output)
@@ -474,7 +555,7 @@ class MixedDomainBlockChain:
                     output_max=float(block.output_max),
                     setpoint=ref("setpoint"),
                     measured=ref("measured"),
-                    dt=ref("dt"),
+                    dt=ref("dt", dt_default),
                     output=output,
                     integrator_state=float(block.integrator_state),
                     prev_error=float(block._prev_error))
@@ -489,18 +570,18 @@ class MixedDomainBlockChain:
                     integrator_state=block.integrator_state,
                     derivative_state=block.derivative_state,
                     prev_error=block._prev_error),
-                    [ref("setpoint"), ref("measured"), ref("dt")])
+                    [ref("setpoint"), ref("measured"), ref("dt", dt_default)])
             elif cls_name == "FirstOrderLowPass":
                 add_ported("first_order_low_pass",
                            dict(tau=block.tau, state=block.state),
-                           [ref("input_value"), ref("dt")])
+                           [ref("input_value"), ref("dt", dt_default)])
             elif cls_name == "Integrator":
                 # Python-exact: the kernel Integrator (no anti-windup
                 # hold, gain*x*dt) differed on 9559 of 10^4 inputs.
                 add_ported("integrator", dict(
                     gain=block.gain, output_min=block.output_min,
                     output_max=block.output_max, state=block.state),
-                    [ref("x"), ref("dt")])
+                    [ref("x"), ref("dt", dt_default)])
             elif cls_name == "Differentiator":
                 add_ported("differentiator", dict(
                     alpha=block.alpha, state=block.state,
@@ -687,7 +768,8 @@ class MixedDomainBlockChain:
                        if src.kind == "channel" and src.value in writer
                        and rate[writer[src.value]] is not None]
                 if ups:
-                    rate[i] = min(ups, key=lambda r: (r.period, r.offset))
+                    rate[i] = min(ups, key=lambda r: (
+                        0 if r.is_continuous else 1, r.period, r.offset))
                     changed = True
             if not changed:
                 break
@@ -701,9 +783,12 @@ class MixedDomainBlockChain:
                     "rate=Rate(...), or give the chain one "
                     "(MixedDomainBlockChain(rate=...))")
             if r not in groups:
-                kind, td = r._delay()
-                groups[r] = cxx_chain.add_group(float(r.period),
-                                                float(r.offset), kind, td)
+                if r.is_continuous:
+                    groups[r] = cxx_chain.add_continuous_group()
+                else:
+                    kind, td = r._delay()
+                    groups[r] = cxx_chain.add_group(float(r.period),
+                                                    float(r.offset), kind, td)
             cxx_chain.set_block_group(i, groups[r])
             rate[i] = r
         self._groups = groups
@@ -732,6 +817,14 @@ class MixedDomainBlockChain:
         g = self._cxx_chain.make_signal_gate(n, pairs)
         g._closed_loop = "MixedDomainBlockChain.gate"  # shooting refuses it
         g._graph = self
+        writer = {}
+        for i, sp in enumerate(self.blocks):
+            o = sp.output
+            for ch in (o if isinstance(o, (tuple, list)) else (o,)):
+                writer[str(ch)] = i
+        g._has_continuous = bool(getattr(self, "_groups", None)) and any(
+            ch in writer and self._block_rates[writer[ch]].is_continuous
+            for ch in mapping)
         return g
 
     def drive_source(self, builder, channel: str, wire) -> None:
