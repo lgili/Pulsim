@@ -1899,31 +1899,15 @@ class Evaluator:
         dt = kw.pop("dt", None)
 
         def solve():
-            # The trbdf2 period map has jumps (an event's located instant)
-            # that can sit above the closure: Newton then 2-cycles across
-            # one, or not, by round-off, and the shooting refuses ("stopped
-            # decreasing ... Loosen rtol": 3 to 11 of 100 draws of a DCM
-            # buck at 1e-12 on arm64, whatever the engine's rtol, and every
-            # x86 run of one cell, at an estimate 2.6 to 4.7 times the
-            # closure). The caller here cannot loosen it, so this does:
-            # tenfold, at most twice, the closure reached recorded.
-            # shortcut: the refused attempts' period runs are not counted.
-            rt = _pss._RTOL
-            for last in (False, False, True):
-                try:
-                    r = _pss.periodic_steady_state(
-                        src, period=T, switch_fn=sf, engine=engine, dt=dt,
-                        rtol=rt, options=dict(kw),
-                        max_period_runs=self.steady.max_period_runs)
-                    counters["pss_rtol"] = rt
-                    return r
-                except ConvergenceError as e:
-                    if (last or engine != "trbdf2"
-                            or "stopped decreasing" not in str(e)):
-                        raise _Failed(str(e)) from e
-                    rt *= 10
-                except np.linalg.LinAlgError as e:
-                    raise _Failed(str(e)) from e
+            try:
+                r = _pss.periodic_steady_state(
+                    src, period=T, switch_fn=sf, engine=engine, dt=dt,
+                    options=dict(kw),
+                    max_period_runs=self.steady.max_period_runs)
+                counters["pss_rtol"] = float(r.reached_rtol)
+                return r
+            except (ConvergenceError, np.linalg.LinAlgError) as e:
+                raise _Failed(str(e)) from e
 
         r = _engine(solve)
         if not r.stable:

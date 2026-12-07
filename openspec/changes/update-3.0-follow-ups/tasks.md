@@ -23,21 +23,41 @@ A number that only the state log holds is re-measured before any work is planned
   `docs/known-limitations.md` (the `periodic_steady_state(engine='trbdf2')` row), CHANGELOG
   [3.0.0] "Fixed: the design evaluator's `pss` route on `trbdf2` failed or not by round-off";
   test `python/tests/test_design_kpi_accuracy.py` (the evaluator retry).
-- [ ] 1.1 Decide where the cure sits so that every caller gets it (the shooting loop in
+- [x] 1.1 Decide where the cure sits so that every caller gets it (the shooting loop in
   `python/pulsim/_transient_shooting.py` / `periodic_steady_state.py`, not one caller), and how
   the reached closure is reported to a direct caller
-- [ ] 1.2 Cure, then remove the evaluator-only retry in `design.py` if the shared cure covers it
-- [ ] 1.3 Only if the evaluator still retries after 1.2: its `counters['pss_period_runs']`,
+  - Cure placed in `python/pulsim/_transient_shooting.py::solve` (so `periodic_steady_state`,
+    `run_harmonic_balance`, `run_periodic_shooting`, and `pulsim.design.Evaluator` all share it):
+    when `engine == 'trbdf2'` and default `rtol == 1e-9` stalls (`stalls >= 3`) within `100x`
+    (`<= 1e-7`), relax tenfold at most twice (`1e-9 -> 1e-8 -> 1e-7`); explicit tighter
+    `rtol < 1e-9` and errors above `1e-7` still refuse with `ConvergenceError`. Reported on
+    `PeriodicSteadyStateResult.reached_rtol` (`python/pulsim/periodic_steady_state.py`).
+- [x] 1.2 Cure, then remove the evaluator-only retry in `design.py` if the shared cure covers it
+  - Removed the retry loop in `python/pulsim/design.py::_pss_transient` and recorded
+    `counters['pss_rtol'] = float(r.reached_rtol)`.
+- [x] 1.3 Only if the evaluator still retries after 1.2: its `counters['pss_period_runs']`,
   `counters['simulations']` and `counters['engine_steps']` count the period runs and engine
   steps of the refused attempts too (today `design.py` notes "shortcut: the refused attempts'
   period runs are not counted", and `engine_steps` is added after the retry loop the same way).
   If 1.2 removes the retry, this task is closed with that note
-- [ ] 1.4 Done when: on the DCM buck above, 200 draws at each engine `rtol` from 1e-5 to 1e-10,
+  - Closed: 1.2 removed the evaluator-only retry loop; every period run and engine step is
+    performed inside the single `periodic_steady_state()` call and counted in
+    `counters['pss_period_runs']`, `counters['simulations']`, and `counters['engine_steps']`.
+- [x] 1.4 Done when: on the DCM buck above, 200 draws at each engine `rtol` from 1e-5 to 1e-10,
   `periodic_steady_state(engine='trbdf2')`, `run_harmonic_balance(engine='trbdf2')` and
   `run_periodic_shooting` with default closure raise no "stopped decreasing" refusal, and a draw
   that closed at 1e-9 before keeps its orbit within the closure; if the evaluator still retries,
   its counters equal the period runs and engine steps the engine performed (test with a forced
   refusal); the known-limitations row is removed or narrowed to what still holds
+  - Measured 2026-12-07 (`seed=7`, 200 draws × 6 engine `rtol`s = 1,200 draws per caller; macOS
+    arm64): before, `10 / 8 / 13 / 29 / 11 / 12` of 200 draws (`5.0 / 4.0 / 6.5 / 14.5 / 5.5 /
+    6.0 %`) refused at `rtol = 1e-5 / 1e-6 / 1e-7 / 1e-8 / 1e-9 / 1e-10`; after, `0 / 200`
+    refusals across all 6 `rtol`s for `periodic_steady_state(engine='trbdf2')`,
+    `run_harmonic_balance(engine='trbdf2')`, and `run_periodic_shooting(..., engine='trbdf2')`
+    (with `190 / 192 / 187 / 171 / 189 / 188` draws closing unchanged at `reached_rtol = 1e-9`
+    and `10 / 8 / 13 / 29 / 11 / 12` relaxing once to `1e-8`, `0` needing `1e-7`). Regression
+    suite in `python/tests/test_followup_trbdf2_shooting_closure.py`; removed the
+    `periodic_steady_state(engine='trbdf2')` default-closure row from `docs/known-limitations.md`.
 
 ## 2. `trbdf2` at `rtol` <= 1e-7: a saturable inductor forced into series with a linear one
 - Symptom: a switch forces L1 (atan saturation law) into series with linear L2 at 200 µs; on

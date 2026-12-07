@@ -219,8 +219,10 @@ def test_a_shooting_refusal_for_a_looser_closure_is_retried_once_looser():
     failed with "the orbit error estimate 9.957e-08 stopped decreasing ...
     Loosen rtol" (every Linux and Windows run of the first cell; draw 3
     below on macOS arm64; 4 to 14.5 % of 200 draws at 1e-12, whatever the
-    engine's rtol). The Evaluator now loosens the closure tenfold, at most
-    twice, and records it: 0 of 1200 fail, none needs the second."""
+    engine's rtol). The shared shooting loop now relaxes the default
+    closure tenfold, at most twice, and records `reached_rtol`, which
+    the Evaluator copies to `counters["pss_rtol"]`: 0 of 1200 fail,
+    none needs the second."""
     rng = np.random.default_rng(7)
     reached = set()
     for i in range(6):

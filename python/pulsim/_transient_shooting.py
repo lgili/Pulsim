@@ -351,9 +351,16 @@ def _measured_band(m, M, M10, scale, x):
 
 def solve(m, x, *, rtol, max_period_runs, n_relax):
     """Newton shooting on ``m`` from ``x``: ``(x0, M, mu, history,
-    full_state, residual, last run)`` or a ``ConvergenceError``."""
-    from .periodic_steady_state import (_ARMIJO, _N_LAMBDA, _conv,
+    full_state, residual, last run, err_est, reached_rtol)`` or a
+    ``ConvergenceError``."""
+    from .periodic_steady_state import (_ARMIJO, _N_LAMBDA, _RTOL, _conv,
                                         _rounding_floor)
+    rtol_req = float(rtol)
+    rtol = rtol_req
+    allow_relax = (m.engine == "trbdf2" and rtol_req == _RTOL)
+    relax_closures = (rtol_req, 1e-8, 1e-7) if allow_relax else (rtol_req,)
+    rtol_max = relax_closures[-1]
+    relax_step = 0
     n = m.n
     scale = np.zeros(n)
     history: list = []
@@ -440,14 +447,23 @@ def solve(m, x, *, rtol, max_period_runs, n_relax):
             stalls = stalls + 1 if polished >= 0.0 and not (
                 est <= 0.5 * polished) else 0
             if stalls >= 3:
-                raise _conv(
-                    f"the orbit error estimate |(I - M)^-1 G| = "
-                    f"{err_est:.3e} stopped decreasing above the requested "
-                    f"rtol on engine={m.engine!r}: the period map's "
-                    "rounding (or the difference Jacobian's error), "
-                    "amplified by 1/(1 - |mu|), is above the tolerance. "
-                    "Loosen rtol.")
-            polished = est
+                if relax_step + 1 < len(relax_closures) and est * (rtol / rtol_max) <= 1.0:
+                    relax_step += 1
+                    rtol = relax_closures[relax_step]
+                    est = scaled(corr, x)
+                    if est <= 1.0:
+                        break
+                    polished, stalls = est, 0
+                else:
+                    raise _conv(
+                        f"the orbit error estimate |(I - M)^-1 G| = "
+                        f"{err_est:.3e} stopped decreasing above the requested "
+                        f"rtol={rtol_req:g} on engine={m.engine!r}: the period "
+                        "map's rounding (or the difference Jacobian's error), "
+                        "amplified by 1/(1 - |mu|), is above the tolerance. "
+                        "Loosen rtol.")
+            else:
+                polished = est
         else:
             polished, stalls = -1.0, 0
         if singular:
@@ -554,7 +570,7 @@ def solve(m, x, *, rtol, max_period_runs, n_relax):
         from ._result_views import states_as_array
         full = np.array(states_as_array(last)[-1], dtype=float)
     vrun = last
-    return x, M, mu, history, full, residual, vrun, err_est
+    return x, M, mu, history, full, residual, vrun, err_est, float(rtol)
 
 
 def periodic_steady_state_on(builder, *, period, switch_fn, engine, dt,
@@ -587,7 +603,7 @@ def periodic_steady_state_on(builder, *, period, switch_fn, engine, dt,
                    f"({m.labels}).")
     solved = False   # any failure (KeyboardInterrupt too) restores the caller's controller state
     try:
-        x0, M, mu, history, full, residual, vrun, err_est = solve(
+        x0, M, mu, history, full, residual, vrun, err_est, reached_rtol = solve(
             m, x, rtol=rtol, max_period_runs=max_period_runs, n_relax=n_relax)
         solved = True
     finally:
@@ -606,5 +622,6 @@ def periodic_steady_state_on(builder, *, period, switch_fn, engine, dt,
         n_engine_steps=m.n_steps, period=m.T, _ctx=m, full_state=full,
         orbit_error_estimate=err_est,
         controller_state=x_ctrl_star,
-        controller_labels=list(m.ctrl_labels))
+        controller_labels=list(m.ctrl_labels),
+        reached_rtol=reached_rtol)
     return res
