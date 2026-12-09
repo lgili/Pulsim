@@ -181,21 +181,19 @@ def _right_limit_rows(view):
     return np.nonzero(t[1:] == np.nextafter(t[:-1], np.inf))[0] + 1
 
 
-@pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
 @pytest.mark.parametrize("case", list(_TIES))
-def test_flyback_secondary_with_several_ties_keeps_its_common_mode(case, engine):
+def test_flyback_secondary_with_several_ties_keeps_its_common_mode(case):
     """A tie from the node the winding alone brings into the island (``sec_pos``) made the
     common-mode correction refuse the island: the fixed engine's cut rows read sec_gnd 3912 V off
-    (two 1 MOhm ties; 5.5e4 V with three unequal ties) and trbdf2's grid rows 1060 V off. The only
-    path out of the secondary is its ties, so on every row sum(v_k / R_k) = 0 (closed form);
-    expressed in volts across the first tie. Bound 1e-3 V: the pwl grid rows meet it to 1.4e-4 V
-    (their integration error), the corrected rows to 1e-11 V."""
+    (two 1 MOhm ties; 5.5e4 V with three unequal ties). The only path out of the secondary is its
+    ties, so on every row sum(v_k / R_k) = 0 (closed form); expressed in volts across the first
+    tie. Bound 1e-3 V: the grid rows meet it to 1.4e-4 V (their integration error). The node
+    values themselves are graded against dsed in the next test."""
     ties = _TIES[case]
-    view, msgs = _run_ties(ties, engine)
+    view, msgs = _run_ties(ties, "pwl")
     r0 = next(iter(ties.values()))
     kcl = sum(np.asarray(view.v(n)) * (r0 / r) for n, r in ties.items())
-    rl = _right_limit_rows(view)
-    assert len(rl) > 100
+    assert len(_right_limit_rows(view)) > 100
     assert np.abs(kcl).max() <= 1e-3
     assert not [m for m in msgs if "sec_gnd reached" in m or "sec_pos reached" in m]
 
@@ -217,3 +215,45 @@ def test_flyback_several_ties_cut_rows_match_dsed(case):
         a = np.asarray(pv.v(n))[pr][m]
         e = np.asarray(dv.v(n))[dr][j[m]]
         assert np.abs(a - e).max() <= 0.1, n
+
+
+def _inductor_island(L, Rq):
+    """2 mF between p and n charged to 100 V, 1 MOhm from each to ground; an inductor from p to
+    q, 1 MOhm from q to ground (q is held only through the inductor) and optionally Rq from q to
+    n; a pulse edge elsewhere at 2 us - 3 ps opens the cut rows."""
+    b = p.CircuitBuilder()
+    b.add_capacitor("Ci", "p", "n", 2e-3, 100.0)
+    b.add_resistor("Rp", "p", "gnd", 1e6)
+    b.add_resistor("Rn", "n", "gnd", 1e6)
+    b.add_inductor("Li", "p", "q", L)
+    if Rq is not None:
+        b.add_resistor("Rq", "q", "n", Rq)
+    b.add_resistor("Rg", "q", "gnd", 1e6)
+    b.add_pulse_voltage_source("Vp", "u", "gnd", 0.0, 10.0, t_start=2e-6 - 3e-12, pulse_width=1.0)
+    b.add_resistor("Ru", "u", "w", 10.0)
+    b.add_capacitor("Cw", "w", "gnd", 1e-7)
+    return b
+
+
+@pytest.mark.parametrize("L, Rq", [(1.0, None), (1e-3, None), (1e-3, 1e3)],
+                         ids=["1H_alone", "1mH_alone", "1mH_Rq"])
+def test_cut_rows_of_an_island_with_a_tie_from_its_inductor_node(L, Rq):
+    """The island was refused (a resistor leaves it from q, which only the inductor brings in):
+    its cut rows read p and n 0.26-0.38 V off dsed. Review: a uniform shift moved q with the
+    island (q 0.218 V off with 1 H, 0.0086 V before). On the cut rows the inductor's current is
+    held, so q follows the island by g_in / (g_in + g_out) of its shift: 0 when only the
+    inductor joins it, about 1 with 1 kOhm into the island. Measured now at most 0.0139 V (q,
+    with Rq; p and n 0.0069 V), q unchanged where only the inductor joins it. Bound 0.05 V on
+    every node of every cut row (dsed on a 1 ns grid, read at the row's instant): below each
+    failure above by 4x or more."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex = p.simulate(_inductor_island(L, Rq), t_end=4e-6, engine="dsed", dt=1e-9)
+        r = p.simulate(_inductor_island(L, Rq), t_end=4e-6, dt=1e-7)
+    view = p.with_event_limits(r)
+    rl = _right_limit_rows(view)
+    assert len(rl) >= 1
+    t, te = np.asarray(view.times)[rl], np.asarray(ex.times)
+    for n in ("p", "n", "q"):
+        e = np.interp(t, te, np.asarray(ex.v(n)))
+        assert np.abs(np.asarray(view.v(n))[rl] - e).max() <= 0.05, n

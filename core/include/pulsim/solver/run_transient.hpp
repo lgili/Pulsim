@@ -2147,11 +2147,11 @@ inline SimulationResult run_transient(
     // is in the sum. shortcut: no transmission lines (their ports are not graph edges).
     step::IslandCommonMode cm_rl;
     int cm_rl_on = -1;
-    auto rl_island_cm = [&](Vector& row, const Vector& inj) PULSIM_STEP_DRIVER {
+    auto rl_island_cm = [&](Vector& row, const Vector& inj, const topology::SwitchStateMask& m) PULSIM_STEP_DRIVER {
         if (cm_rl_on < 0) {
-            cm_rl_on = lines == nullptr && cm_rl.setup(graph, pool, history, diodes, nullptr, nullptr, true);
+            cm_rl_on = lines == nullptr && cm_rl.setup(graph, pool, history, diodes, nullptr, nullptr, true, true);
         }
-        if (cm_rl_on > 0) cm_rl.apply(row, pool, &inj);
+        if (cm_rl_on > 0) cm_rl.apply(row, pool, &inj, &m);
     };
     // b_extra_fn declared linear between the grid instants (opts.b_extra_linear): the current
     // step's ends lin_t0 / lin_t1 and the values read there (lin_b0 is the previous step's end
@@ -5007,7 +5007,7 @@ inline SimulationResult run_transient(
             // when its solve failed: not counted as a fallback
             if (((ok && count) || unheld) && !at_start) ++result.n_right_limit_fallbacks;
             if (unheld) ok = 0;
-            if (ok == 1 && cm_rl_on != 0) rl_island_cm(out, rl_b);   // (above: an island's common mode)
+            if (ok == 1 && cm_rl_on != 0) rl_island_cm(out, rl_b, m_out);   // (above: an island's common mode)
             // a turn-off taken late with its leftover kept: the solved row reads that current
             // through 1/g_off (a PSFB's -1.7e7 V), the next step starts from the states, not
             // from it; not published (the lines' copy only, L->rl_x still serves the step;
