@@ -1298,12 +1298,14 @@ def _impulse_term(res, probe: str, a: float, b: float) -> float:
         tol = 1e-9 * max(1.0, float(np.max(np.abs(e))))
         if not (np.all(np.isfinite(e)) and np.all(np.abs(d1 - c) <= tol)
                 and np.all(np.abs(d2 - 2.0 * c) <= 2.0 * tol)):
-            raise ValueError(
+            raise unsupported(
+                "result-measure", "expression-impulse",
                 f"result measure of {probe!r}: the probe is not linear in i({name}), "
                 f"through which re-initialisation records put an impulse charge of "
                 f"{q:.6g} C in the window (ReinitRecord.charges); an impulse has no "
                 f"value inside a nonlinear expression. Measure i({name}) on its own "
-                f"(it takes the charge) or the regular part with an in-loop Recorder")
+                f"(it takes the charge) or the regular part with an in-loop Recorder",
+                device=name)
         add += c * q
     return add
 
