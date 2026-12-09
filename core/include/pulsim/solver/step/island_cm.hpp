@@ -134,10 +134,18 @@ struct IslandCommonMode {
             tied[static_cast<Size>(fb)] |= tied[static_cast<Size>(fa)];
         }
         // such a node keeps its own KCL under the shift only if its resistors stay in the island
+        // (split pieces). An `inner` row shifts it anyway: the island's summed KCL (Σ G·v over the
+        // resistors that leave it) is exact in every mode, and a row's inductor currents and
+        // differentials stay as solved. A second tie from the flyback's floating sec_pos refused
+        // the island and its cut rows read sec_gnd 3912 V off (sum of the tie voltages: 0).
+        // shortcut: the node moves with the island; exact while an ON device or a resistor
+        // inside joins it (the tested flyback rows), and when only an OFF device joins it each
+        // node's error stays below the uncorrected one; upgrade: weight its shift by
+        // g_in / (g_in + g_out) from the row's mask.
         for (const Index bi : res) {
             const Index a = graph.branch(bi).from, b = graph.branch(bi).to;
             const bool la = a >= 0 && lt[static_cast<Size>(a)], lbn = b >= 0 && lt[static_cast<Size>(b)];
-            if ((la || lbn) && find(a) != find(b)) {
+            if (!inner && (la || lbn) && find(a) != find(b)) {
                 bad.push_back({a, 32, bi});
                 bad.push_back({b, 32, bi});
             }
