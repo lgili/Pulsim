@@ -4488,6 +4488,7 @@ inline SimulationResult run_transient_trbdf2(
             // it a restart left a saturable inductor's flux uncontrolled: the
             // boost example's i_L error 3.4x). That step reads no derivative
             // slot, so its estimate also holds at the run's first step.
+            bool xc_inc_failed = false;   // the continuous states' re-solve at t + h
             if (q_rows && (q_live || sdirk)) {
                 const Size nq = hs.stage_rows();
                 if (q_atol.size() != nq) {
@@ -4500,7 +4501,11 @@ inline SimulationResult run_transient_trbdf2(
                     q_dg.resize(nq);
                     q_d1.resize(nq);
                     hs.stage_start(Real{1}, q_n.data(), q_fn.data());
-                    hs.trbdf2_increments(x_1, q_dg.data(), q_d1.data());
+                    try {
+                        hs.trbdf2_increments(x_1, q_dg.data(), q_d1.data());
+                    } catch (const blockchain::ContinuousSolveError&) {
+                        xc_inc_failed = true;
+                    }
                 }
                 for (Size r = 0; r < nq; ++r) {
                     if (q_atol[r] < Real{0}) continue;   // an external row with no q entry
@@ -4655,7 +4660,7 @@ inline SimulationResult run_transient_trbdf2(
             }
 
             if (!std::isfinite(err)
-                || !x_1.allFinite()) {
+                || !x_1.allFinite() || xc_inc_failed) {
                 h = std::max(h * Real{0.1}, h_min);
                 ++st.n_reject;
                 if (sdirk && sdirk_event && !reinit_step) {
@@ -4665,10 +4670,12 @@ inline SimulationResult run_transient_trbdf2(
                 }
                 if (h <= h_min * Real{1.0001}) {
                     throw std::runtime_error(
-                        "run_transient_trbdf2: non-finite step at "
-                        "t = " + std::to_string(t)
-                        + " with h already at h_min — the circuit "
-                          "is singular under this mask");
+                        "run_transient_trbdf2: " + std::string(xc_inc_failed
+                            ? "the Newton solve of the continuous control states failed"
+                            : "non-finite step")
+                        + " at t = " + std::to_string(t)
+                        + " with h already at h_min" + (xc_inc_failed ? ""
+                            : " — the circuit is singular under this mask"));
                 }
                 return step::Verdict::Reject;
             }
