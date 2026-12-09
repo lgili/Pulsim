@@ -5169,7 +5169,8 @@ void init_module(py::module_& m) {
             "The step-size controller's state (step::ControllerState): "
             "``(kind, values)`` with kind 1 = fixed, 2 = LTE (TR-BDF2; "
             "layout [h, h_mem_gate0, h_mem_gate1, pending_gate_slot, "
-            "diode_slot, gate_parity, h_mem_diode...]), 3 = the exact "
+            "diode_slot, gate_parity + 2 if the floor-step reject is off, "
+            "h_mem_diode...]), 3 = the exact "
             "engine's committed instant (reduced state, schedule position, "
             "step memory; engine='dsed' resumes from it, the others refuse "
             "it), or None: the resumed engine then restarts its controller.")

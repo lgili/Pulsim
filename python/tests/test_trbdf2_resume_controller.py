@@ -137,3 +137,38 @@ def test_a_snapshot_resumes_across_the_fixed_and_lte_controllers(
     ref = _rlc_run(then_engine, 4e-4)
     assert np.allclose(np.asarray(resumed.states)[-1],
                        np.asarray(ref.states)[-1], rtol=1e-5, atol=1e-6)
+
+
+# The chatter-floor step reject stops for the rest of the run after 64 rejects
+# in one window. That switch-off is in the snapshot (the parity slot's bit 1):
+# before, a run resumed past it re-armed the reject (the phase-shift full bridge
+# split at 0.4 ms: 120 floor rejects after the split, the continuous run none;
+# 4546 rejects in all against 3855).
+def _psfb_run(t_end, **kw):
+    from pathlib import Path
+    lc = p.load_yaml_file(str(Path(__file__).resolve().parents[2]
+                              / "examples" / "phase_shift_full_bridge.yaml"))
+    si, n = lc.builder.switch_index_of, len(lc.switch_names)
+    fn = p.make_phase_shift_full_bridge_fn(
+        100e3, np.pi / 2, si("HS_A"), si("LS_A"), si("HS_B"), si("LS_B"), n, 100e-9)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        # dt = h_max: the floors do not depend on the span
+        return p.simulate(lc, engine="trbdf2", switch_fn=fn, t_end=t_end,
+                          dt=1.2e-6, **kw)
+
+
+def test_the_floor_reject_switch_off_survives_a_resume():
+    # switched off near 0.34 ms (20 of 20 draws of a 1e-12 frequency fuzz, macOS arm64)
+    head = _psfb_run(4e-4)
+    assert head._trbdf2_stats["n_floor_rejects"] >= 64
+    snap = head.final_snapshot
+    assert snap.controller_state[1][5] >= 2   # off, written with the gate parity
+    tail = _psfb_run(1.2e-3, resume_from=snap)
+    assert tail._trbdf2_stats["n_floor_rejects"] == 0   # nothing re-arms it
+    assert tail.final_snapshot.controller_state[1][5] >= 2
+    # an explicit first step keeps the switch-off too (only the step memory goes)
+    again = _psfb_run(5e-4, resume_from=snap, dt_init=1e-9)
+    assert again._trbdf2_stats["n_floor_rejects"] == 0
+    # a run that never switched it off writes the value older builds wrote
+    assert _rlc_run("trbdf2", 2e-4).final_snapshot.controller_state[1][5] in (0.0, 1.0)

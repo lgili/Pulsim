@@ -68,6 +68,10 @@ struct LteController {
     /// parity (which picks the `h_mem_gate` slot) continues the stopped
     /// run's instead of restarting at 0.
     Size gate_parity = 0;
+    /// The trbdf2 floor-step reject gave up for the rest of the run (too many
+    /// rejects in one chatter window). Saved in the parity slot's bit 1, so a
+    /// snapshot without it is unchanged and every older one loads.
+    bool floor_reject_off = false;
 
     /// Factor on a rejected step: elementary controller with the
     /// integrator's exponent (`err_exponent`: −1/3 for TR-BDF2, order 2;
@@ -91,7 +95,7 @@ struct LteController {
     }
 
     /// Layout: [h, h_mem_gate[0], h_mem_gate[1], pending_gate_slot,
-    /// diode_slot (−1 = none), gate_parity, h_mem_diode...].
+    /// diode_slot (−1 = none), gate_parity + 2·floor_reject_off, h_mem_diode...].
     [[nodiscard]] ControllerState save() const {
         ControllerState s;
         s.kind = ControllerState::Kind::Lte;
@@ -102,7 +106,7 @@ struct LteController {
         s.v.push_back(static_cast<Real>(pending_gate_slot));
         s.v.push_back(diode_slot == Size(-1) ? Real{-1}
                                              : static_cast<Real>(diode_slot));
-        s.v.push_back(static_cast<Real>(gate_parity));
+        s.v.push_back(static_cast<Real>(gate_parity + (floor_reject_off ? 2 : 0)));
         s.v.insert(s.v.end(), h_mem_diode.begin(), h_mem_diode.end());
         return s;
     }
@@ -127,7 +131,8 @@ struct LteController {
         if (!(s.v[0] > Real{0}) || s.v[3] > Real{1} || s.v[3] != std::floor(s.v[3])
             || s.v[4] != std::floor(s.v[4])
             || (s.v[4] >= Real{0} && s.v[4] >= static_cast<Real>(n_diode))
-            || (s.v[5] != Real{0} && s.v[5] != Real{1})) {
+            || !(s.v[5] == Real{0} || s.v[5] == Real{1} || s.v[5] == Real{2}
+                 || s.v[5] == Real{3})) {
             throw bad("a slot is out of range");
         }
         h = s.v[0];
@@ -135,7 +140,8 @@ struct LteController {
         h_mem_gate[1] = s.v[2];
         pending_gate_slot = static_cast<int>(s.v[3]);
         diode_slot = s.v[4] < Real{0} ? Size(-1) : static_cast<Size>(s.v[4]);
-        gate_parity = static_cast<Size>(s.v[5]);
+        gate_parity = static_cast<Size>(s.v[5]) % 2;
+        floor_reject_off = s.v[5] >= Real{2};
         h_mem_diode.assign(s.v.begin() + static_cast<std::ptrdiff_t>(kHead), s.v.end());
     }
 };

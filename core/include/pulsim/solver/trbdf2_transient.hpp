@@ -427,6 +427,9 @@ struct TrBdf2Stats {
     /// that learned (0 = none).
     Size n_conditioning_rejects = 0;
     Real h_conditioning_floor = 0;
+    /// Chatter-floor steps rejected on their filtered error (the floor-step
+    /// reject; it stops for the rest of the run past 64 in one window).
+    Size n_floor_rejects = 0;
 };
 
 namespace detail_trbdf2 {
@@ -2072,9 +2075,15 @@ inline SimulationResult run_transient_trbdf2(
     // A TR-BDF2 snapshot carries its step memory: the resumed run
     // proposes the step the stopped one would have (an explicit h_init
     // still wins). Any other controller's state is ignored.
-    if (resume_from != nullptr && opts.h_init <= Real{0}
+    if (resume_from != nullptr
         && resume_from->controller.kind == step::ControllerState::Kind::Lte) {
-        lte_ctrl.load(resume_from->controller);
+        if (opts.h_init <= Real{0}) {
+            lte_ctrl.load(resume_from->controller);
+        } else {   // the floor-reject switch-off is run state, not step memory
+            step::LteController c;
+            c.load(resume_from->controller);
+            lte_ctrl.floor_reject_off = c.floor_reject_off;
+        }
     }
     Size steps = 0;
     // Zero-time chatter guard: a boundary-riding diode may flip at
@@ -2090,7 +2099,7 @@ inline SimulationResult run_transient_trbdf2(
     // floor steps rejected on their filtered error (see the forced accept)
     Real floor_reject_t = opts.t_start - span;
     Size floor_rejects = 0;
-    bool floor_reject_on = true;
+    bool& floor_reject_off = lte_ctrl.floor_reject_off;   // in the snapshot
     constexpr Size kFloorRejects = 64;   // 7x the forward converter's 9 per edge
     const Real h_chatter = std::max(h_min, span_ref * Real{1e-7});
     // Post-GATE-edge restart memory, one slot per edge parity (a
@@ -4762,16 +4771,17 @@ inline SimulationResult run_transient_trbdf2(
             // femtosecond g_off modes: err 1e5 at h_min against 4-1300 at
             // the floor) the rejects repeat without end and the run grinds:
             // past kFloorRejects within one window the floor is kept for
-            // the rest of the run (relearned after a resume).
-            if (floor_reject_on && err > Real{1} && !nl_effective
+            // the rest of the run (a resumed run keeps it: the snapshot).
+            if (!floor_reject_off && err > Real{1} && !nl_effective
                 && h <= h_lo * Real{1.0001}
                 && h_lo > std::max(h_min, h_cond) * Real{1.0001}) {
                 if (t - floor_reject_t > Real{1e3} * h_chatter) {
                     floor_reject_t = t;
                     floor_rejects = 0;
                 }
-                floor_reject_on = ++floor_rejects <= kFloorRejects;
-                if (floor_reject_on) {
+                floor_reject_off = ++floor_rejects > kFloorRejects;
+                if (!floor_reject_off) {
+                    ++st.n_floor_rejects;
                     chatter_exhaust_t = opts.t_start - span;
                     h_lo = std::max(h_min, h_cond);
                 }
