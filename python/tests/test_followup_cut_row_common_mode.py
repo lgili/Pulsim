@@ -432,3 +432,94 @@ def test_a_changed_resistor_inside_the_island_reaches_the_weights():
     for n in ("p", "n", "q"):
         e = np.interp(t, te, np.asarray(ex.v(n)))
         assert np.abs(np.asarray(view.v(n))[rl] - e).max() <= 1e-3, n
+
+
+def _diode_flip(anode_n, L=1.0, amp=1000.0, rd=1e5, gd=1e3, two=False):
+    """A diode from a winding-only node q into the island (n) that the edge drives forward (or
+    reverse) at the cut row itself, through Rd into p. two: and Dr (q -> n, V_th = 2000 V)."""
+    def mk():
+        b = p.CircuitBuilder()
+        _core(b)
+        b.add_inductor("Li", "p", "q", L)
+        b.add_resistor("Rg", "q", "gnd", 1e6)
+        if anode_n:
+            b.add_diode("Dq", "n", "q", gd, 1e-9)
+        else:
+            b.add_diode("Dq", "q", "n", gd, 1e-9)
+        if two:
+            b.add_diode("Dr", "q", "n", gd, 1e-9, V_th=2000.0)
+        b.add_pulse_voltage_source("Vp", "u", "gnd", 0.0, amp, t_start=2e-6 - 3e-12, pulse_width=1.0)
+        b.add_resistor("Rd", "u", "p", rd)
+        return b
+    return mk
+
+
+@pytest.mark.parametrize("kw", [dict(anode_n=True), dict(anode_n=False, amp=-1000.0),
+                                dict(anode_n=True, L=1e-3), dict(anode_n=True, rd=1e3),
+                                dict(anode_n=False, L=1e-3, amp=-1000.0), dict(anode_n=True, gd=1.0)],
+                         ids=["on", "off", "on_1mH", "on_rd1k", "off_1mH", "on_g1"])
+def test_a_diode_the_shift_turns_on_is_on_in_the_cut_row(kw):
+    """Review (2026-12-09): the row's mode was decided on the round-off common mode, so the
+    shift left Dq OFF with 732 V forward on it (on_1mH: p read 840.96 V for 784.615 V, q 8.52 V
+    for 684.615 V). Such a diode is now flipped in the row's mode, its nodes moved onto their
+    KCL in it, and the island shifted again. Reference: dsed's own right limit at the edge.
+    Measured now: every case within 1e-4 V. Bound 1e-3 V. Still open: an ON diode carrying a
+    reverse current below g_on times the 1e-6-of-the-voltages band (two=True, -1000 V: Dq ON at
+    -8.6e-4 A, q -853.85 V for 6.03 V; the engine's tighter band flipped the flyback's diode)."""
+    mk = _diode_flip(**kw)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex = p.with_event_limits(p.simulate(mk(), t_end=4e-6, engine="dsed", dt=1e-9))
+        r = p.simulate(mk(), t_end=4e-6, dt=1e-7)
+    te = np.asarray(ex.times)
+    k = int(np.argmax(te > 2e-6 - 3e-12 - 1e-13))
+    k = k + 1 if te[k + 1] - te[k] < 1e-12 else k   # dsed's right limit at the edge
+    view = p.with_event_limits(r)
+    rl = _right_limit_rows(view)
+    assert len(rl) >= 1
+    for n in ("p", "n", "q"):
+        a, e = float(np.asarray(view.v(n))[rl][-1]), float(np.asarray(ex.v(n))[k])
+        assert abs(a - e) <= 1e-3, (n, a, e)
+
+
+@pytest.mark.parametrize("rqn", [None, 1e4], ids=["q_tied", "q_joined"])
+def test_a_changed_resistor_between_the_island_and_ground_is_shifted_with_its_new_value(rqn):
+    """Review (2026-12-09): a hook that changed a resistor from the island to ground left the
+    shift's inverse stale, so the cut rows after it were not shifted at all. Rx (p to ground)
+    goes 1 kOhm -> 1 GOhm at 1 us, leaving the island held by 1 MOhm ties; L = 1 MH keeps the
+    winding current near 0, so dsed with 1 GOhm from the start is the reference for the 2 us edge
+    row (as in the test above). The inverse is now rebuilt from the live values. q_tied: p was
+    0.303 V off, now 2.4e-5 V (q 4.7e-5 V); q_joined (q's weight follows Rqn) 4e-8 V before and
+    after. Bound 1e-3 V on each node."""
+    def mk(rp):
+        b = p.CircuitBuilder()
+        _core(b)
+        b.add_resistor("Rx", "p", "gnd", rp)
+        b.add_inductor("Li", "p", "q", 1e6)
+        b.add_resistor("Rg", "q", "gnd", 1e6)
+        if rqn:
+            b.add_resistor("Rqn", "q", "n", rqn)
+        _edge(b)
+        return b
+    b = mk(1e3)
+    rid = b.branch_id_of("Rx")
+
+    def hook(cache):
+        done = []
+
+        def obs(t, _x):
+            if not done and t >= 1e-6 - 1e-12:
+                cache.refactor_parametric(rid, 1e9)
+                done.append(t)
+        return obs, None
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=4e-6, dt=1e-7, on_cache=hook)
+        ex = p.simulate(mk(1e9), t_end=4e-6, engine="dsed", dt=1e-9)
+    view = p.with_event_limits(r)
+    rl = [k for k in _right_limit_rows(view) if view.times[k] > 1e-6]
+    assert len(rl) >= 1
+    t, te = np.asarray(view.times)[rl], np.asarray(ex.times)
+    for n in ("p", "n", "q"):
+        e = np.interp(t, te, np.asarray(ex.v(n)))
+        assert np.abs(np.asarray(view.v(n))[rl] - e).max() <= 1e-3, (n, np.asarray(view.v(n))[rl], e)

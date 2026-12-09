@@ -2148,7 +2148,7 @@ inline SimulationResult run_transient(
     step::IslandCommonMode cm_rl;
     int cm_rl_on = -1;
     std::vector<char> cm_rl_unheld;
-    auto rl_island_cm = [&](Vector& row, const Vector& inj, const topology::SwitchStateMask& m) PULSIM_STEP_DRIVER {
+    auto rl_island_cm = [&](Vector& row, const Vector& inj, topology::SwitchStateMask& m) PULSIM_STEP_DRIVER {
         if (cm_rl_on < 0) {
             cm_rl_on = lines == nullptr && cm_rl.setup(graph, pool, history, diodes, nullptr, nullptr, true, true);
         }

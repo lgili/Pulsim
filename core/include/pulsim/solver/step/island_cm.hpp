@@ -53,6 +53,8 @@ struct IslandCommonMode {
     std::vector<char> c_w;                    // per component: it has U nodes
     const pwl::DiodeEventState* dio = nullptr;
     std::vector<Real> w;                      // per node: its share of the island's shift
+    Vector u_di;                              // per U node: the current a flipped diode adds
+    bool inv_ok = true;                       // inv matches rg (false: a rebuild failed)
     std::vector<std::string> notes;           // a caller's buffer for setup's notes (no extra local)
 
     // Once per run: true when some island is eligible (sn, the inverse and the buffers set).
@@ -314,7 +316,8 @@ struct IslandCommonMode {
         inv = f.solve(DenseMatrix::Identity(k, k));
         sum.resize(k);
         alpha.resize(k);
-        return inv.allFinite();
+        inv_ok = inv.allFinite();
+        return inv_ok;
     }
 
     // One note per component held to ground by resistors, with a floating capacitor, that is not
@@ -367,7 +370,7 @@ struct IslandCommonMode {
     // 1 when the row left that inductor unpinned: its component is not shifted. A component whose
     // weights or shifts are singular is not shifted either; the others are.
     void apply(Vector& x, const pwl::DevicePool& pool, const Vector* inj = nullptr,
-               const topology::SwitchStateMask* mask = nullptr, const std::vector<char>* unheld = nullptr) {
+               topology::SwitchStateMask* mask = nullptr, const std::vector<char>* unheld = nullptr) {
         sum.setZero();
         const Index nn = static_cast<Index>(sn.size());
         auto sn_of = [&](Index v) { return v >= 0 && v < nn ? sn[static_cast<Size>(v)] : Index{-1}; };
@@ -375,9 +378,33 @@ struct IslandCommonMode {
             if (sn_of(a) >= 0) sum[sn_of(a)] += i;
             if (sn_of(b) >= 0) sum[sn_of(b)] -= i;
         };
+        // a hook changed a crossing resistor (refactor_parametric): its G and the inverse are
+        // rebuilt from the live values (returning unshifted left a winding-only node 1.07 V off)
+        bool stale = false;
         for (Size j = 0; j < rg.size(); ++j) {
-            // a hook changed the resistor (refactor_parametric): the inverse is stale, no shift
-            if (pool.resistor_params(rb[j]).G != rg[j]) return;
+            const Real g = pool.resistor_params(rb[j]).G;
+            stale = stale || g != rg[j];
+            rg[j] = g;
+        }
+        if (stale) {
+            const Index k = sum.size();
+            DenseMatrix lap = DenseMatrix::Zero(k, k);
+            for (Size j = 0; j < rg.size(); ++j) {
+                const Index sa = sn_of(rn[j][0]), sb = sn_of(rn[j][1]);
+                if (sa >= 0) lap(sa, sa) += rg[j];
+                if (sb >= 0) lap(sb, sb) += rg[j];
+                if (sa >= 0 && sb >= 0) {
+                    lap(sa, sb) -= rg[j];
+                    lap(sb, sa) -= rg[j];
+                }
+            }
+            Eigen::LDLT<DenseMatrix> f(lap);
+            inv_ok = f.info() == Eigen::Success;
+            if (inv_ok) inv = f.solve(DenseMatrix::Identity(k, k));
+            inv_ok = inv_ok && inv.allFinite();
+        }
+        if (!inv_ok) return;   // (a component cut from ground, a resistor set to 0 S): no shift
+        for (Size j = 0; j < rg.size(); ++j) {
             const Index a = rn[j][0], b = rn[j][1];
             add(a, b, rg[j] * (stamping::read_node_voltage(x, a) - stamping::read_node_voltage(x, b)));
         }
@@ -396,18 +423,18 @@ struct IslandCommonMode {
             const auto& d = dio->entries()[static_cast<Size>(e.dio)];
             return mask != nullptr && mask->get(d.switch_idx) ? d.g_on : d.g_off;
         };
-        std::vector<char> c_ok(c_isl.size(), 1);
+        std::vector<char> c_ok0(c_isl.size(), 1);
         for (Size i = 0; unheld != nullptr && i < u_ind.size(); ++i) {
-            if ((*unheld)[i]) c_ok[static_cast<Size>(i_comp[static_cast<Size>(u_ind_s[i])])] = 0;
+            if ((*unheld)[i]) c_ok0[static_cast<Size>(i_comp[static_cast<Size>(u_ind_s[i])])] = 0;
         }
-        // per island: (Σ G at v)·w_v − Σ G·w_u (U neighbours in the island) = Σ G (core ones);
-        // a U node with no conductance keeps w = 1 (its KCL does not read its voltage)
-        for (Size s = 0; s < isl_u.size(); ++s) {
-            const auto& us = isl_u[s];
-            if (us.empty() || !c_ok[static_cast<Size>(i_comp[s])]) continue;
-            const Index m = static_cast<Index>(us.size());
-            DenseMatrix a = DenseMatrix::Zero(m, m);
-            Vector r = Vector::Zero(m);
+        std::vector<char> c_ok;
+        // per island: its U nodes' KCL matrix, (Σ G at v) on the diagonal, −G to a U neighbour in
+        // the island; r: Σ G to its core neighbours (w_u = 1 there). A U node with no conductance
+        // keeps w = 1 (its KCL does not read its voltage). False: singular.
+        auto u_system = [&](Size s, DenseMatrix& a, Vector& r) {
+            const Index m = static_cast<Index>(isl_u[s].size());
+            a = DenseMatrix::Zero(m, m);
+            r = Vector::Zero(m);
             for (const auto& e : u_edge) {
                 if (sn_of(u_node[static_cast<Size>(e.u)]) != static_cast<Index>(s)) continue;
                 const Index l = u_loc[static_cast<Size>(e.u)];
@@ -427,41 +454,119 @@ struct IslandCommonMode {
                     a(l, l) = r[l] = 1;
                 }
             }
-            Eigen::FullPivLU<DenseMatrix> f(a);
-            if (!f.isInvertible()) {
-                c_ok[static_cast<Size>(i_comp[s])] = 0;
-                continue;
-            }
-            const Vector ws = f.solve(r);
-            for (Index l = 0; l < m; ++l) w[static_cast<Size>(u_node[static_cast<Size>(us[static_cast<Size>(l)])])] = ws[l];
-        }
-        // per component with U nodes: Σ over a crossing resistor of G·(w_a·α_a − w_b·α_b) = the
-        // island's sum, the other components' shifts kept (inv·sum)
+        };
         auto wt = [&](Index v) { return v >= 0 && v < nn ? w[static_cast<Size>(v)] : Real{0}; };
-        for (Size c = 0; c < c_isl.size(); ++c) {
-            if (!c_w[c]) continue;
-            const auto& is = c_isl[c];
-            const Index m = static_cast<Index>(is.size());
-            DenseMatrix lw = DenseMatrix::Zero(m, m);
-            for (Size j = 0; c_ok[c] && j < rg.size(); ++j) {
-                const Index a = rn[j][0], b = rn[j][1], sa = sn_of(a), sb = sn_of(b);
-                const Index ia = sa >= 0 && i_comp[static_cast<Size>(sa)] == static_cast<Index>(c) ? i_loc[static_cast<Size>(sa)] : -1;
-                const Index ib = sb >= 0 && i_comp[static_cast<Size>(sb)] == static_cast<Index>(c) ? i_loc[static_cast<Size>(sb)] : -1;
-                if (ia >= 0) {
-                    lw(ia, ia) += rg[j] * wt(a);
-                    if (ib >= 0) lw(ia, ib) -= rg[j] * wt(b);
+        // The row's mode was decided on the round-off common mode, so the shift can leave a
+        // plain diode on a U edge on its forbidden side (q read 8.5 V for 684.6 V, Dq OFF at
+        // 732 V forward). Such a diode's bit is flipped in the row's mask and the U nodes are
+        // first moved onto their KCL in the new mode, one exact step at α = 0 (A·d = −Δi, the
+        // held inductor currents unchanged), then shifted as before; each diode flips once.
+        std::vector<char> fl_done(dio != nullptr ? dio->entries().size() : 0, 0);
+        for (Size pass = 0;; ++pass) {
+            c_ok = c_ok0;
+            for (Size s = 0; s < isl_u.size(); ++s) {
+                const auto& us = isl_u[s];
+                if (us.empty() || !c_ok[static_cast<Size>(i_comp[s])]) continue;
+                DenseMatrix a;
+                Vector r;
+                u_system(s, a, r);
+                Eigen::FullPivLU<DenseMatrix> f(a);
+                if (!f.isInvertible()) {
+                    c_ok[static_cast<Size>(i_comp[s])] = 0;
+                    continue;
                 }
-                if (ib >= 0) {
-                    lw(ib, ib) += rg[j] * wt(b);
-                    if (ia >= 0) lw(ib, ia) -= rg[j] * wt(a);
+                const Vector ws = f.solve(r);
+                for (Size l = 0; l < us.size(); ++l) {
+                    w[static_cast<Size>(u_node[static_cast<Size>(us[l])])] = ws[static_cast<Index>(l)];
                 }
             }
-            Eigen::FullPivLU<DenseMatrix> f(lw);
-            Vector sc(m);
-            for (Index i = 0; i < m; ++i) sc[i] = sum[is[static_cast<Size>(i)]];
-            const bool ok = c_ok[c] && f.isInvertible();
-            const Vector ac = ok ? Vector(f.solve(sc)) : Vector::Zero(m);   // singular: this one not shifted
-            for (Index i = 0; i < m; ++i) alpha[is[static_cast<Size>(i)]] = ac[i];
+            // per component with U nodes: Σ over a crossing resistor of G·(w_a·α_a − w_b·α_b) =
+            // the island's sum, the other components' shifts kept (inv·sum)
+            for (Size c = 0; c < c_isl.size(); ++c) {
+                if (!c_w[c]) continue;
+                const auto& is = c_isl[c];
+                const Index m = static_cast<Index>(is.size());
+                DenseMatrix lw = DenseMatrix::Zero(m, m);
+                for (Size j = 0; c_ok[c] && j < rg.size(); ++j) {
+                    const Index a = rn[j][0], b = rn[j][1], sa = sn_of(a), sb = sn_of(b);
+                    const Index ia = sa >= 0 && i_comp[static_cast<Size>(sa)] == static_cast<Index>(c) ? i_loc[static_cast<Size>(sa)] : -1;
+                    const Index ib = sb >= 0 && i_comp[static_cast<Size>(sb)] == static_cast<Index>(c) ? i_loc[static_cast<Size>(sb)] : -1;
+                    if (ia >= 0) {
+                        lw(ia, ia) += rg[j] * wt(a);
+                        if (ib >= 0) lw(ia, ib) -= rg[j] * wt(b);
+                    }
+                    if (ib >= 0) {
+                        lw(ib, ib) += rg[j] * wt(b);
+                        if (ia >= 0) lw(ib, ia) -= rg[j] * wt(a);
+                    }
+                }
+                Eigen::FullPivLU<DenseMatrix> f(lw);
+                Vector sc(m);
+                for (Index i = 0; i < m; ++i) sc[i] = sum[is[static_cast<Size>(i)]];
+                const bool ok = c_ok[c] && f.isInvertible();
+                const Vector ac = ok ? Vector(f.solve(sc)) : Vector::Zero(m);   // singular: this one not shifted
+                for (Index i = 0; i < m; ++i) alpha[is[static_cast<Size>(i)]] = ac[i];
+            }
+            if (mask == nullptr || pass >= fl_done.size()) break;
+            auto shifted = [&](Index v) {
+                return v >= 0 && v < nn && sn[static_cast<Size>(v)] >= 0
+                    ? x[v] - alpha[sn[static_cast<Size>(v)]] * w[static_cast<Size>(v)]
+                    : stamping::read_node_voltage(x, v);
+            };
+            u_di.setZero(static_cast<Index>(u_node.size()));
+            bool any = false;
+            for (const auto& e : u_edge) {
+                if (e.dio < 0 || !e.in || fl_done[static_cast<Size>(e.dio)]) continue;
+                const auto& d = dio->entries()[static_cast<Size>(e.dio)];
+                const Index s = sn_of(u_node[static_cast<Size>(e.u)]);
+                if (s < 0 || !c_ok[static_cast<Size>(i_comp[static_cast<Size>(s)])]) continue;
+                const bool on = mask->get(d.switch_idx);
+                const Real va = shifted(d.from), vb = shifted(d.to);
+                const Real sg = models::SwitchedDiode::crossing_signal(on, va - vb, d.params());
+                // 1e-6 of the voltages: the shift moves them by the lost common mode (5.5e4 V on
+                // the three-tie flyback), so events::held_tolerance's solved-state band flipped its
+                // output diode there (sec_gnd 16.7 V off). shortcut: an ON diode carrying a
+                // reverse current below g_on * that band is not caught (-8.6e-4 A at 1.7e-3 V)
+                const Real tol = Real{1e-6} * (Real{1} + std::abs(va) + std::abs(vb));
+                if (models::SwitchedDiode::decide(on, va - vb, d.params()) == on || !(std::abs(sg) > tol)) {
+                    continue;
+                }
+                fl_done[static_cast<Size>(e.dio)] = 1;
+                any = true;
+                // its current change at the unshifted row (leaves the anode)
+                const Real v = stamping::read_node_voltage(x, d.from) - stamping::read_node_voltage(x, d.to);
+                const Real di = models::SwitchedDiode::branch_current(!on, v, d.params()) -
+                                models::SwitchedDiode::branch_current(on, v, d.params());
+                mask->set(d.switch_idx, !on);
+                for (const auto& [n, sgn] : {std::pair<Index, Real>{d.from, Real{1}}, std::pair<Index, Real>{d.to, Real{-1}}}) {
+                    const Index u = n >= 0 && n < nn ? u_at[static_cast<Size>(n)] : Index{-1};
+                    if (u >= 0) u_di[u] += sgn * di;
+                }
+            }
+            if (!any) break;
+            // the U nodes onto their new-mode KCL (each island's own system), then the sums again
+            for (Size s = 0; s < isl_u.size(); ++s) {
+                const auto& us = isl_u[s];
+                if (us.empty() || !c_ok[static_cast<Size>(i_comp[s])]) continue;
+                DenseMatrix a;
+                Vector r;
+                u_system(s, a, r);
+                Vector rhs(static_cast<Index>(us.size()));
+                for (Size l = 0; l < us.size(); ++l) rhs[static_cast<Index>(l)] = -u_di[us[l]];
+                Eigen::FullPivLU<DenseMatrix> f(a);
+                if (!f.isInvertible()) continue;   // (c_ok set above: not reached)
+                const Vector dv = f.solve(rhs);
+                for (Size l = 0; l < us.size(); ++l) x[u_node[static_cast<Size>(us[l])]] += dv[static_cast<Index>(l)];
+            }
+            sum.setZero();
+            for (Size j = 0; j < rg.size(); ++j) {
+                const Index a = rn[j][0], b = rn[j][1];
+                add(a, b, rg[j] * (stamping::read_node_voltage(x, a) - stamping::read_node_voltage(x, b)));
+            }
+            for (Index v = 0; inj != nullptr && v < nn; ++v) {
+                if (sn[static_cast<Size>(v)] >= 0) sum[sn[static_cast<Size>(v)]] += (*inj)[v];
+            }
+            alpha.noalias() = inv * sum;
         }
         for (Index v = 0; v < nn; ++v) {
             if (sn[static_cast<Size>(v)] >= 0) x[v] -= alpha[sn[static_cast<Size>(v)]] * w[static_cast<Size>(v)];

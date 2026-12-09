@@ -638,6 +638,27 @@ def test_snubber_turn_on_charge_is_booked_to_the_diode(Cs, bound):
         assert abs(q - q_phys) <= bound * q_phys, (q, q_phys)
 
 
+def test_expression_probes_take_the_impulse_charge_or_refuse():
+    """The records' turn-on charge through D1 belongs to every probe linear in
+    i(D1) with its coefficient: ``-i(D1)`` read -q_regular while ``i(D1)``
+    read q_regular + q_impulse (the sign and the 8.0e-4 charge lost). A probe
+    that is not linear in i(D1) (``v(out)*i(D1)``, ``abs(i(D1))``) has no value
+    for the impulse: refused, not read without it."""
+    b, pwm, T = _snubbed_boost(0.7, 100e-9)
+    r = _run(b, 3e-3, "pwl", dt=T / 400, switch_fn=pwm)
+    qd = r.integral("i(D1)")
+    assert r.integral("-i(D1)") == pytest.approx(-qd, rel=1e-9)
+    assert p.time_average(r, "-i(D1)") == pytest.approx(-r.avg("i(D1)"), rel=1e-9)
+    assert r.integral("2*i(D1) + v(out)") == pytest.approx(2 * qd + r.integral("v(out)"), rel=1e-9)
+    assert r.integral("i(D1) - i(D1)") == pytest.approx(0.0, abs=1e-12 * abs(qd))
+    assert r.integral("i(D1)/4") == pytest.approx(qd / 4, rel=1e-9)
+    # review: a cyclic set of test points gave v(out) and v(sw) equal values and accepted this one
+    for probe in ("v(out)*i(D1)", "abs(i(D1))", "v(out) + i(D1)*(v(sw) - v(out) + 1)"):
+        with pytest.raises(ValueError, match="not linear in i"):
+            r.avg(probe)
+    assert np.isfinite(r.rms("v(out)*i(D1)"))   # no impulse term in an RMS: unchanged
+
+
 def test_snubber_across_the_diode_on_auto_reports_what_was_carried():
     """engine='auto' closes the same balance. Its own trajectory holds
     D1 across its commutation threshold on a cluster of samples near
