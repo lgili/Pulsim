@@ -261,11 +261,14 @@ def _rl():
 
 
 def _source_term_warnings(fn):
+    """The SourceTermWarnings fn emits; each is attributed to this file (the caller)."""
     import warnings
     with warnings.catch_warnings(record=True) as wl:
         warnings.simplefilter("always")
         fn()
-    return [str(w.message) for w in wl if issubclass(w.category, p.SourceTermWarning)]
+    got = [w for w in wl if issubclass(w.category, p.SourceTermWarning)]
+    assert all(w.filename == __file__ for w in got), [w.filename for w in got]
+    return [str(w.message) for w in got]
 
 
 @pytest.mark.parametrize("hook_declares", [False, True])

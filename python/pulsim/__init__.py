@@ -1030,6 +1030,9 @@ class ResolutionWarning(UserWarning):
     ``warnings.filterwarnings("ignore", category=pulsim.ResolutionWarning)``
     or by leaving ``resolution_diagnostics`` off (the default)."""
 
+_PKG_DIR = __import__("os").path.join(__import__("os").path.dirname(__file__), "")
+
+
 class SourceTermWarning(UserWarning):
     """A ``b_extra_fn`` declared ``interpolate_between_steps = True`` that a
     run does not apply: the declaration is read by the fixed-step engine
@@ -1041,12 +1044,16 @@ class SourceTermWarning(UserWarning):
 def _drop_b_extra_linear(fn, why):
     """One SourceTermWarning when `fn` declares the line and `why` drops it."""
     if getattr(fn, "interpolate_between_steps", False):
+        # attributed to the first caller outside the package (the paths differ in depth)
+        f, d = _sys._getframe(0), 0
+        while f is not None and f.f_code.co_filename.startswith(_PKG_DIR):
+            f, d = f.f_back, d + 1
         _planning.emit(
             "b_extra_linear",
             f"b_extra_fn.interpolate_between_steps is not applied: {why}. "
             "b_extra_fn is read at the run's own instants instead (as "
             "without the declaration).",
-            SourceTermWarning, stacklevel=3)
+            SourceTermWarning, stacklevel=d + 1)
 
 
 Cancelled = _berg.Cancelled
