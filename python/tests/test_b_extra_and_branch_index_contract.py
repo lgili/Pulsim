@@ -276,3 +276,63 @@ def test_non_b_extra_snapshot_layout_unchanged():
     snap = p.simulate(b, t_end=1e-5, dt=1e-7, engine="pwl").final_snapshot
     assert snap.b_extra_prev == []
     assert len(snap.__getstate__()) == 19
+
+
+def test_periodic_switching_continuous_b_extra_with_passive_observer_stays_second_order():
+    """Under periodic 50 kHz switching (many restart windows) with a passive
+    logging step_observer, a continuous b_extra_fn(t) (linear ramp and sine)
+    must remain 2nd order (not degrade to 1st order via theta^2 scaling)."""
+    f_sw = 50e3
+    t_sw = 1.0 / f_sw
+    t_end = 1.0e-3
+    tau_rc = 1.0e-3
+    w = 2.0 * math.pi * 1000.0
+
+    # Exact solutions on RC (R=1k, C=1u -> tau_rc=1ms) with v(0)=0:
+    # 1) ramp u(t) = 10 * (t / 1e-3): v(t) = 10 * (t/tau - 1 + exp(-t/tau))
+    v_ramp_exact = 10.0 * (t_end / tau_rc - 1.0 + math.exp(-t_end / tau_rc))
+    # 2) sine u(t) = 10 * sin(w*t)
+    v_sine_exact = (
+        10.0 / (1.0 + (w * tau_rc) ** 2)
+        * (math.sin(w * t_end) - w * tau_rc * math.cos(w * t_end)
+           + w * tau_rc * math.exp(-t_end / tau_rc))
+    )
+
+    for kind, v_exact in (("ramp", v_ramp_exact), ("sine", v_sine_exact)):
+        errs = []
+        for dt in (4e-6, 2e-6, 1e-6):
+            b = p.CircuitBuilder()
+            b.add_voltage_source("V", "s", "gnd", 0.0)
+            b.add_resistor("R", "s", "a", 1e3)
+            b.add_capacitor("C", "a", "gnd", 1e-6)
+            # Separate 50 kHz switching leg opening a restart window every edge
+            b.add_voltage_source("Vw", "vw", "gnd", 5.0)
+            b.add_switch("Sw", "vw", "w", 100.0, 1e-6)
+            b.add_capacitor("Cw", "w", "gnd", 1e-6)
+            b.add_resistor("Rw", "w", "gnd", 1e3)
+            sw_idx = b.switch_index_of("Sw")
+            n_sw = b.graph.num_switches
+            src = b.pool.branch_var_id_for_source(b.branch_id_of("V"), b.graph)
+            n = b.pool.state_size(b.graph)
+
+            def sw(t, sw_idx=sw_idx, n_sw=n_sw):
+                m = p.SwitchStateMask(n_sw)
+                m.set(sw_idx, (t % t_sw) < 0.5 * t_sw)
+                return m
+
+            def bx(t, kind=kind, src=src, n=n):
+                out = [0.0] * n
+                if kind == "ramp":
+                    out[src] = -10.0 * (t / 1e-3)
+                else:
+                    out[src] = -10.0 * math.sin(w * t)
+                return out
+
+            log = []
+            r = p.simulate(b, t_end=t_end, dt=dt, switch_fn=sw,
+                           step_observer=lambda t, _x, log=log: log.append(t),
+                           b_extra_fn=bx, discontinuity_restart=True)
+            assert r.n_restart_steps >= 150
+            errs.append(abs(float(r.v("a")[-1]) - v_exact))
+        assert errs[0] / errs[1] > 3.8, (kind, errs)
+        assert errs[1] / errs[2] > 3.8, (kind, errs)

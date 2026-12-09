@@ -992,7 +992,7 @@ inline SimulationResult run_transient(
     std::vector<bool> last_solved_bits;             // breach re-sync bits
     // Restart stage-1 state, kept for the stage-2 fallback (see
     // run_restart): x1, its diode bits and the histories at x0.
-    Vector rs_x1, rs_x2;
+    Vector rs_x1, rs_x2, rs_be2;
     Real rs_t1 = 0;   // rs_x1's time (t_from + γh)
     // F-Z-11: the uncut restart (sub)step, kept while its other flips are located
     Vector rk_x, rk_b;
@@ -2168,32 +2168,36 @@ inline SimulationResult run_transient(
     // the user's injection, kept for lone_island_kcl (out of line: the default path has none)
     auto add_user_b = [&](Real at_t) PULSIM_STEP_DRIVER {
         const Real read_t = b_read_t(at_t);
-        be_user = b_extra_fn(read_t);
+        const Real end_tol = Real{8} * std::numeric_limits<Real>::epsilon() *
+            (std::abs(b_outer_t) + opts.dt);
         if (b_lerp_eligible && be_user_prev_valid &&
-            be_user_prev.size() == be_user.size()) [[unlikely]] {
-            const Real end_tol = Real{8} * std::numeric_limits<Real>::epsilon() *
-                (std::abs(b_outer_t) + opts.dt);
-            if (b_outer_t - at_t > end_tol) {
-                bool jumped = false;
-                if (has_b_jumps) {
-                    const Real tj = b_jump_after(
-                        b_outer_prev - (split ? snap_piece : left_by));
-                    jumped = split
-                        ? (tj < b_outer_prev + snap_piece || tj <= read_t)
-                        : (tj < b_outer_t - left_by);
-                }
-                if (!jumped) {
-                    const Real theta = std::clamp(
-                        (at_t - b_outer_prev) / opts.dt, Real{0}, Real{1});
-                    for (Index i = 0; i < be_user.size(); ++i) {
-                        if (be_user[i] != be_user_prev[i]) {
-                            be_user[i] = be_user_prev[i] +
-                                theta * (be_user[i] - be_user_prev[i]);
-                        }
+            be_user_prev.size() == static_cast<Index>(state_size) &&
+            b_outer_t - at_t > end_tol) [[unlikely]] {
+            bool jumped = false;
+            bool end_after_jump = false;
+            if (has_b_jumps) {
+                const Real tj = b_jump_after(
+                    b_outer_prev - (split ? snap_piece : left_by));
+                jumped = split
+                    ? (tj < b_outer_prev + snap_piece || tj <= read_t)
+                    : (tj < b_outer_t - left_by);
+                end_after_jump = tj <= b_read_t(b_outer_t);
+            }
+            if (!jumped && !end_after_jump) {
+                be_user = b_extra_fn(b_read_t(b_outer_t));
+                const Real theta = std::clamp(
+                    (at_t - b_outer_prev) / opts.dt, Real{0}, Real{1});
+                for (Index i = 0; i < be_user.size(); ++i) {
+                    if (be_user[i] != be_user_prev[i]) {
+                        be_user[i] = be_user_prev[i] +
+                            theta * (be_user[i] - be_user_prev[i]);
                     }
                 }
+                b_extra += be_user;
+                return;
             }
         }
+        be_user = b_extra_fn(read_t);
         b_extra += be_user;
     };
     // `backward_euler`: a restart stage (no stored derivative), the
@@ -6547,6 +6551,7 @@ inline SimulationResult run_transient(
                     sx.stage(1, step::psi_sdirk_stage2(dt_eq, c), t_from + h, dt_eq);
                 }
                 rs_x2 = x;
+                if (b_lerp_eligible) rs_be2 = be_user;
                 const bool flipped_2 = flipped;
                 const bool cycle_2 = mask_cycle;
                 const auto stamped_2 = stamped_mask;
@@ -6606,6 +6611,7 @@ inline SimulationResult run_transient(
                     history.extrapolate_previous(x, c);
                     hs.extrapolate_previous(x, c);
                     x = rs_x2;
+                    if (b_lerp_eligible) be_user = rs_be2;
                     diodes.restore_on_bits(rs_bits2);
                     stamped_mask = stamped_2;
                     last_solved_bits = rs_solved2;
