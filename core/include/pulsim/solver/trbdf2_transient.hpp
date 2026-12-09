@@ -675,12 +675,14 @@ inline SimulationResult run_transient_trbdf2(
     // A floating island's common mode, lost in each solve at ~eps·C/(h·g_hold) (2 mV per
     // 4 ns step, 78 V on a 2.8 fs edge step): the fixed engine's rule and shift
     // (step/island_cm.hpp), on every stored row. A current injected into a node row
-    // (b_extra_fn, a loss port's heat) is not in the resistors' sum: no correction.
+    // (b_extra_fn, a loss port's heat) is not in the resistors' sum: no correction. A switch or
+    // diode with both ends in one island is inside it (`inner`: it reads only their difference;
+    // tutorial 03's floating secondary, `sec_gnd` up to 1.3e9 V before).
     step::IslandCommonMode cm;
     const bool cm_on = [&]() PULSIM_STEP_DRIVER -> bool {
         return cm.setup(graph, pool, history, diodes,
                         b_extra_fn ? "a b_extra_fn" : !pool.device_losses().empty() ? "device losses" : nullptr,
-                        &cm.notes);
+                        &cm.notes, true);
     }();
     auto island_cm = [&](Vector& xs) PULSIM_STEP_DRIVER { cm.apply(xs, pool); };
     // a row stored from a vector that is also a Newton warm start or a crossing signal:

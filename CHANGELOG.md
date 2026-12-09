@@ -6,6 +6,41 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: a floating secondary's voltage to ground on `trbdf2`
+
+On the variable-step engine (`engine='trbdf2'`), a floating subnet held to
+ground only by resistors, with a diode or switch inside it, stored its
+voltage to ground as round-off on every row. Tutorial 03's flyback read
+`sec_gnd` up to 1.16e5 V (6.2e10 V on the event rows of
+`pulsim.with_event_limits(res)`), 2.96e7 V with `dt` = 1e-7 and 1.35e9 V
+with a 1 MΩ tie and `dt` = 1e-7, with no warning; the voltages inside the
+secondary (`vout − sec_gnd`) were right. Each solve on a short step sets
+that voltage only to the round-off of `C/(h·g_tie)`. The engine already
+corrected such a subnet after every stored row when nothing but
+capacitors, inductors and resistors were in it; it now also counts a
+diode or switch whose two ends are both inside the subnet as inside it,
+as the fixed engine's cut rows do since 3.0.1.
+
+| Reading (tutorial 03, 2 ms, `engine='trbdf2'`) | Before | After |
+|---|---|---|
+| Largest `sec_gnd` on any row (grid and event), no `dt` | 6.2e10 V | 7.6e-6 V |
+| Same, `dt` = 1e-7 | 3.9e8 V | 1.2e-7 V |
+| Same, 1 MΩ tie, `dt` = 1e-7 | 1.35e9 V | 2.3e-10 V |
+
+Without `dt`, at the default tolerances and integrator, the step times are unchanged and
+the voltages inside the secondary move only by the rounding the old common
+mode carried. Elsewhere this circuit's step sequence
+is decided at round-off (a diode crossing was read on that large common
+mode), so it moves, within the spread that a 1e-12 change of a capacitor
+already gives: 40 such draws at `dt` = 1e-7 read a median output of
+10.40974 V before and after. Runs without such a subnet are bit-identical:
+379 of the 380 variable-step identity cells; the 380th, the example
+`flyback.yaml`, has such a subnet and moves by 1e-30 V on its right-limit
+rows (the forward converter project, which has one too, by 2e-11 V). A
+subnet with a diode or switch inside that the correction still refuses (a `b_extra_fn`, device
+losses, a current source on it) is now named in a warning, as the
+diode-free ones were.
+
 ## [3.0.1] - 2026-12-09
 
 Three fixes for defects found in 3.0.0. No API change; the numbers that move are listed under each entry.
@@ -37,9 +72,8 @@ off, only the right-limit rows a step listener asks for, which take the same cor
 
 The grid rows, the states, the cut records and every other loss figure
 are unchanged bit for bit; so is every row of a circuit without such a
-subnet (the 388 fixed-engine identity cells). Not changed: the
-variable-step engine (`engine='trbdf2'`), whose rows of that secondary
-still carry the round-off (`docs/known-limitations.md`).
+subnet (the 388 fixed-engine identity cells). The variable-step engine's
+rows of that secondary: see the entry above.
 
 ### Fixed: junction heat under the restart rule reaches the thermal network in full
 
