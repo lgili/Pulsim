@@ -30,7 +30,7 @@ from forward_pulsim_validation import _build_builder  # noqa: E402
 T_END = 10e-3
 
 
-def _run(**kw):
+def _run(t_end: float = T_END, **kw):
     bp = ForwardParams()
     b = _build_builder(bp)
     fn = p.make_pwm_switch_fn(
@@ -39,11 +39,11 @@ def _run(**kw):
     )
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
-        res = p.simulate(b, t_end=T_END, switch_fn=fn, max_event_iterations=8,
+        res = p.simulate(b, t_end=t_end, switch_fn=fn, max_event_iterations=8,
                          engine="trbdf2", **kw)
     t = np.asarray(res.times)
     v = np.asarray(res.v("vout")) - np.asarray(res.v("sec_neg"))
-    m = t >= 0.8 * T_END
+    m = t >= 0.8 * t_end
     v_o = np.trapezoid(v[m], t[m]) / (t[m][-1] - t[m][0])
     held = [str(x.message) for x in w if "forbids" in str(x.message)]
     return res, v_o, held
@@ -66,3 +66,17 @@ def test_forward_trbdf2_without_dt_matches_dt_run(rtol):
 def test_forward_trbdf2_without_dt_primary_current_stays_bounded():
     res, _, _ = _run(rtol=1e-3)
     assert np.asarray(res.i("T1.p")).min() >= -0.01
+
+
+def test_forward_trbdf2_fast_floor_proxy_primary_current_and_no_held_diode():
+    """40 us run with h_max = 1e-5 reproduces the 10 ms floors in ~0.05 s."""
+    res, _, held = _run(t_end=40e-6, dt=1e-5, rtol=1e-3)
+    assert not held, held[0][:300]
+    assert np.asarray(res.i("T1.p")).min() > -0.01
+    assert res._trbdf2_stats["n_forced_accepts"] <= res._trbdf2_stats["n_accept"]
+
+
+@pytest.mark.parametrize("t_end", [0.2e-3, 1e-3, 3e-3, 10e-3])
+def test_forward_trbdf2_run_length_independence(t_end):
+    _, _, held = _run(t_end=t_end, rtol=1e-3)
+    assert not held, held[0][:300]

@@ -3573,6 +3573,9 @@ inline SimulationResult run_transient_trbdf2(
         // the LTE only (see tb_begin), and a retry clamped back to it is the
         // same failed solve until max_steps.
         bool newton_below_floor = false;
+        bool step_forced_accept = false;   // counted when the step commits
+        bool has_forced_trace_row = false;
+        std::array<Real, 5> forced_trace_row{};
         Real t_stop = Real{0};
         Real h_ctrl = Real{0};
         Real bp_t = Real{0};
@@ -3900,6 +3903,8 @@ inline SimulationResult run_transient_trbdf2(
         // gates at the step start, the controller's caps, the step-boundary settle
         auto tb_begin = [&]() PULSIM_STEP_PHASE {
             ++steps;
+            step_forced_accept = false;
+            has_forced_trace_row = false;
             // A grind is refused early, by name: 200,000 accepted steps that
             // advance less than 1e-4 of the span (the example flyback sat
             // at 5e-14 s on its clamp node's L*g_off mode for 10 M steps).
@@ -4697,7 +4702,7 @@ inline SimulationResult run_transient_trbdf2(
                     edge_h0 = std::min(edge_h0, h);   // still the jump alone
                 }
                 if (edge_jump_t == t) {
-                    ++st.n_forced_accepts;
+                    step_forced_accept = true;
                     return step::Verdict::Accept;
                 }
                 // Jump only a mode double precision cannot resolve: some node
@@ -4762,7 +4767,7 @@ inline SimulationResult run_transient_trbdf2(
             if (err > Real{1} && h <= h_lo * Real{1.0001}) {
                 // Cannot shrink further: accept, but CONFESS —
                 // silence here would be an unbounded-error hole.
-                ++st.n_forced_accepts;
+                step_forced_accept = true;
                 if (opts.trace_forced) {   // which unknown forced it
                     Real wmax = q_wmax;
                     Real who = -Real{1} - static_cast<Real>(q_who);
@@ -4773,7 +4778,8 @@ inline SimulationResult run_transient_trbdf2(
                             who = static_cast<Real>(entries[i].branch_id);
                         }
                     }
-                    st.forced_trace.push_back({t, h, err, who, wmax});
+                    forced_trace_row = {t, h, err, who, wmax};
+                    has_forced_trace_row = true;
                 }
             }
             if (err > Real{1} && h > h_lo * Real{1.0001}) {
@@ -5920,6 +5926,12 @@ inline SimulationResult run_transient_trbdf2(
                 x_mask_known = true;
                 gates_decided = mask_step;
                 ++st.n_accept;
+                if (step_forced_accept) [[unlikely]] {
+                    ++st.n_forced_accepts;
+                    if (has_forced_trace_row) {
+                        st.forced_trace.push_back(forced_trace_row);
+                    }
+                }
                 if (post_event_pending) {
                     st.h_post_event_min = st.h_post_event_min > Real{0}
                         ? std::min(st.h_post_event_min, h) : h;
