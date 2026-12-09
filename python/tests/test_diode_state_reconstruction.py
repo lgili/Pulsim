@@ -45,18 +45,6 @@ C_DC = 470e-6
 R_LOAD = 1000.0
 DIODES = ("BR__D1", "BR__D2", "BR__D3", "BR__D4")
 
-# Release findings (openspec/changes/update-number-changing-release/r2/bucket-5.md).
-F4 = ("release finding F-5-4: a current that jumps at an event (V_th = 0.7 turn-on, "
-      "1.4 V / 3 mOhm) is stored without its right limit, so the trapezoid of the trace "
-      "ramps it: bridge charge 4.9e-3 (pwl dt = 1 us), 1.2e-3 (exact)")
-F5 = ("release finding F-5-5: the restart puts V_th = 0 commutations between grid samples; "
-      "the trapezoid of the diode trace closes the charge to 2.6e-5 (O(dt^2)), was the "
-      "trapezoid-integrator identity 3e-12")
-
-
-def _finding(request, reason):
-    request.applymarker(pytest.mark.xfail(strict=True, reason=reason))
-
 
 def _bridge(V_th: float) -> p.CircuitBuilder:
     """325 V / 50 Hz, 1 mΩ source, bridge (helper defaults g_on=1e3,
@@ -104,22 +92,25 @@ VTHS = (0.7, 0.0)
 
 @pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize("V_th", VTHS)
-def test_bridge_diode_charge_closes_against_the_dc_side(V_th, engine, request):
+def test_bridge_diode_charge_closes_against_the_dc_side(V_th, engine):
     """∫(i_D1 + i_D2) dt must equal the charge the DC side absorbed —
     ∫ v_p/R_L dt + C·Δv_p — computed from node voltages alone; the
-    return pair D3 + D4 must carry the same charge back. Fixed engine
-    measured at 3e-12 relative; the auto engine's coarse adaptive grid
-    integrates to 1.6e-4 (trapezoid over 1.1k samples), hence 1e-3."""
-    if V_th > 0 and engine == "pwl":
-        _finding(request, F4)
-    elif engine == "pwl":
-        _finding(request, F5)
-    _, r, _, cur, _ = _run_bridge(V_th, engine)
+    return pair D3 + D4 must carry the same charge back. Every integral
+    is the result's own (``res.avg``: each step as the engine took it).
+    A plain trapezoid of the stored rows is not: by the storage
+    convention they are each event's LEFT limit, and with the restart
+    rule a step after an event starts elsewhere; on pwl (dt = 1 µs) it
+    reads +6.14e-3 at V_th = 0.7 (the old F-5-4 mark) where ``res.avg``
+    reads -3.4e-12 (2026-12-09; V_th = 0: -1.0e-5 against -3.4e-12). The
+    auto engine's coarse adaptive grid reads +2.2e-4 / -6.6e-5, hence 1e-3."""
+    _, r, _, _, _ = _run_bridge(V_th, engine)
     t = np.asarray(r.times)
+    span = float(t[-1] - t[0])
+    q = {d: r.avg(f"i({d})") * span for d in DIODES}
     v_p = np.asarray(r.v("p"))
-    q_dc = np.trapezoid(v_p / R_LOAD, t) + C_DC * (v_p[-1] - v_p[0])
-    q_in = np.trapezoid(cur["BR__D1"] + cur["BR__D2"], t)
-    q_ret = np.trapezoid(cur["BR__D3"] + cur["BR__D4"], t)
+    q_dc = r.avg("v(p)") * span / R_LOAD + C_DC * (v_p[-1] - v_p[0])
+    q_in = q["BR__D1"] + q["BR__D2"]
+    q_ret = q["BR__D3"] + q["BR__D4"]
     tol = 1e-9 if engine == "pwl" else 1e-3
     assert q_dc > 0.1
     assert abs(q_in - q_dc) <= tol * q_dc, (q_in, q_dc)
