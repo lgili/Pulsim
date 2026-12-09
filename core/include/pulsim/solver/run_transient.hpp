@@ -3012,9 +3012,20 @@ inline SimulationResult run_transient(
             // into 1 kΩ leaves 0.1 A, 0.5 µJ in the resistor) is a fast mode, a
             // jump. (Read at the later stages as well, the test hid the 1 MΩ
             // case again under the split.)
+            // ...or one the split's first piece brings to rest: that piece ends where
+            // the probe read this current's ramp to stop (rs_cut.kink), which the piece's
+            // own stage 1 (γ of the piece) never reaches (1 A freewheeling into 100 V +
+            // 1 kΩ, τ 1 ns: a false 0.605 µJ jump at t = 0)
+            auto rests_at_cut = [&](Index f, Index t, Real thr) {
+                if (!rs_cut.piece1 || !rs_cut.kink || rs_cut.kink_k >= ents.size()) return false;
+                const auto& e = ents[rs_cut.kink_k];
+                return e.kind != pwl::DevicePool::StoredKind::Capacitor && e.from == f && e.to == t &&
+                       std::abs(rs_cut.kink_s) <= thr;
+            };
             auto v_l0 = [&](Index f, Index t, Real i0, Real i1) -> std::optional<std::pair<Real, Real>> {
                 if (!r0_rate(f, t)) return std::nullopt;
-                const bool stopped = std::abs(i1) <= Real{2} * tol_i + Real{1e-8} * (Real{1} + std::abs(i0));
+                const Real thr = Real{2} * tol_i + Real{1e-8} * (Real{1} + std::abs(i0));
+                const bool stopped = std::abs(i1) <= thr || rests_at_cut(f, t, thr);
                 const Real v = stamping::read_node_voltage(row0, f) - stamping::read_node_voltage(row0, t);
                 const Real cap = Real{2} * (r0_vsrc + (stopped ? r0_vres : Real{0})) + Real{1};
                 if (std::abs(v) > cap) return std::nullopt;

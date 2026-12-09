@@ -338,9 +338,11 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   run over the whole circuit, not the inductor's loop. A decay that leaves less
   than that threshold reads as stopped (a resistor near 1/g_leak, or L/(R·γh)
   below about 1e-8); a decay a diode stops (1 A in 1 µH into 100 V + 1 kΩ,
-  stopped at 2.4 ns) is believed without the split (no record, as the exact
-  engine) but not under it, whose stage 1 does not end at zero there (a false
-  0.605 µJ; the samples are right). A saturable core's allowance is
+  stopped at 2.4 ns) is believed with or without the split (no record, as the
+  exact engine): under the split the step's first piece ends where the probe
+  read the current come to rest, and that piece counts as stopped although its
+  own stage 1 does not reach zero (before 3.1 it booked a false 0.605 µJ; the
+  samples were right). A saturable core's allowance is
   widened by L(0)/L(i0) up to the same bound (its flux rate grows as a stopping
   current leaves saturation; 0.85 µJ booked falsely before). An inductor
   whose row-0 voltage is above the bound keeps the old record, which without the

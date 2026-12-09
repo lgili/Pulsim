@@ -425,7 +425,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   (lines 117-134; exact engine at its default options; reason F-SB-3, while CHANGELOG.md
   "Exact engine: every event projection is recorded, rule on or off (F-R-3, F-SB-3)" says the
   projection is now recorded)
-- [ ] 9.13 A default-configuration mark with no finding id: under the event split (on by
+- [x] 9.13 A default-configuration mark with no finding id: under the event split (on by
   default with the restart rule) a current that a diode stops (1 A in 1 µH into 100 V + 1 kΩ,
   stopped at 2.4 ns) books a false 0.605 µJ record; the samples are right. Non-strict mark on
   the `True` cell of `test_release_findings_a.py::test_a_resistor_decay_a_diode_stops_is_not_a_jump`
@@ -433,6 +433,11 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   first (cause unknown beyond the mark's reason, "the split's stage 1 misses the stop"); stop
   rule: the stage that books the record identified on the pinned case
   - diagnosed 2026-12-09: one `cut_set` record at t = 0, dW = 6.05e-7 J = ½·L·(1.1 A)², only when the split ends the first piece exactly at the stop (dt = 1e-7; not 1e-8, 1e-9); the start-up jump check believes the inductor voltage only if the current stopped in stage 1 (read, not yet confirmed with a build)
+  - fixed 2026-12-09: a build experiment showed the first piece is not a located diode turn-off but the
+    split's ramp-end cut (the probe of the uncut step reads the current come to rest and cuts there); that
+    piece's stage 1 ends at +0.0148 A, so the check took the resistor's drop out of the bound and the decay
+    became a jump. A piece that ends at its own inductor's rest (|i| within the stop tolerance) now counts as
+    stopped: no record (was 6.05e-7 J); the mark is off; the decay-into-a-resistor controls still record
 
 ## 10. Docs not re-read under 3.0, and two re-read results nobody explained
 - [ ] 10.1 Enumerate, then re-run, the figures `update-number-changing-release` task 4.5 left
