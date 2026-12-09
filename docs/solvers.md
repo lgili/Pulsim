@@ -361,7 +361,15 @@ integrator on a diode-free circuit.
     the rule it is wrong for the mean too. On a
     325 V / 1 mΩ bridge at `dt` = 1 µs, the D1 + D2 charge against
     `C·Δv + ∫v/R` reads +3.25e-4 over the view, +6.14e-3 over
-    `res.times`, and −6.5e-10 through `time_average(res, ...)`.
+    `res.times`, and −6.5e-10 through `time_average(res, ...)`. Where a
+    current collapses inside the step after an event the view is far
+    off: on a boost with 100 nF / 1 nF across its diode (`dt` = T/400)
+    the 700 A right limit at the diode's turn-on decays in 0.1 ns / 1 ps,
+    and the diode charge reads +10.5 % / +15.4 % over the view against
+    −8.0e-4 / −1.0e-5 through `res.avg` (the exact engine reads the
+    same −7.9e-4 / −1.1e-5: that turn-on's capacitor-loop charge is in
+    `res.reinit_records` only). Integrate with the accessors; keep the
+    view for plots.
     With `output_rtol` set the next row is 2 ps after the event, so the
     ramp is 2 ps long (4.3e-9 relative on the same average).
 
