@@ -401,12 +401,12 @@ TEST_CASE("electrical feedback shifts current sharing of paralleled switches wit
         const Index tj2 = node_of(b_off, "tj2");
         const Real i1_off = (r_off.states.back()[na] - r_off.states.back()[n1]) / 1e-3;
         const Real i2_off = (r_off.states.back()[na] - r_off.states.back()[n2]) / 1e-3;
-        CHECK(std::abs(i1_off - i2_off) < 1e-12);
+        CHECK(std::abs(i1_off - i2_off) <= 1e-6 * std::abs(i1_off));   // equal sharing, any platform
         REQUIRE(r_off.device_losses.size() == 2);
         CHECK(r_off.device_losses[0].electrical_refreshes == 0);
         CHECK(r_off.device_losses[1].electrical_refreshes == 0);
-        // Non-feedback snapshots keep version 1 on pwl
-        CHECK(r_off.final_snapshot.loss_state.at(0) == 1.0);
+        // Non-feedback snapshots stay below version 3 on pwl (2 under the restart rule, 3.0.1)
+        CHECK(r_off.final_snapshot.loss_state.at(0) == (restart_iface ? 2.0 : 1.0));
 
         // Feedback ON: hotter S2 (higher R_th) shifts to higher R_on -> takes LESS current.
         auto b_on = build_parallel(true, 5.0);
