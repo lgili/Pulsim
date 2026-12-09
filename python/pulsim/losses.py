@@ -3090,7 +3090,7 @@ def device_loss_summary(
     if times.size > 1:
         from ._recorders import impulse_charge
         for entry in summary:
-            if entry.get("kind") in ("switch", "diode"):
+            if "i_avg" in entry:
                 q = impulse_charge(result, entry.get("name", ""), float(win.a), float(win.b))
                 if q:
                     entry["i_avg"] = float(entry["i_avg"]) + q / T

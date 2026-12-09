@@ -359,7 +359,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
     check (not the ideal-element path) and listed every switching element at the capacitor's nodes,
     cause = the first (Q1, OFF then). A capacitor-loop record now keeps only the elements that conduct
     after the event, each with the charge KCL puts through it (`ReinitRecord.charges`), and `res.avg` /
-    `res.integral` / `time_average(res, "i(X)")` / the summary's `i_avg` add it: −8.0e-4 → +9.2e-6
+    `res.integral` / `time_average(res, "i(X)")` / the summary's `i_avg` add it (a Recorder window keeps the regular part): −8.0e-4 → +9.9e-6
     (100 nF), −1.0e-5 → −2.2e-7 (1 nF); the D1 turn-on energy moves from Q1 to D1. Still above the 1e-9
     bound: one sub-stepped turn-on per 100 nF run (the stored pass drops the held sub-step starts:
     +1.09e-7 C; the in-loop record is right) and ~2e-11 C per turn-on, not explained. The exact engine

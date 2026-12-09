@@ -249,9 +249,10 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   +1.09e-7 C, where the in-loop record follows them). The diode's turn-on
   collapse of the capacitor from V_th is a `capacitor_loop` record whose
   charge (`ReinitRecord.charges`) `res.avg` / `res.integral` /
-  `time_average`, a recorder's window and the summary add to the diode
-  since 3.1 (the 100 nF boost read −7.98e-4 before, +9.2e-6 now; the
-  in-loop record −8.08e-4 before). A step that
+  `time_average` and the summary add to the diode since 3.1 (the 100 nF
+  boost read −7.98e-4 before, +9.9e-6 now); a kernel recorder's window
+  keeps the regular part (the in-loop record −8.08e-4), as a window that
+  spans a `resume_from` could not take the first run's records. A step that
   carries a re-initialisation record starts from its stored quadrature
   start where it has one, not from its end sample. Without
   the rule nothing is stored and every reader reads 3e-12, because the

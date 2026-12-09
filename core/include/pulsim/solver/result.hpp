@@ -76,7 +76,9 @@ struct ReinitRecord {
     /// The switch the impulsive energy is booked to (task 6.4): the gated
     /// element of the structure whose state changed on the step, else any
     /// gated element that changed (a gate forcing a diode into the mode),
-    /// else the structure's first element. Empty: not attributed.
+    /// else the structure's first element. A `pwl` capacitor loop found by
+    /// the restart's jump test: the first element (branch order) that
+    /// conducts after the event. Empty: not attributed.
     std::string cause;
     /// A capacitor loop's impulse charge [C] through each of `devices`, in the
     /// branch's from -> to direction (the sign of its current), where KCL at

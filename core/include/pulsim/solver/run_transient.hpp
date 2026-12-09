@@ -3016,16 +3016,12 @@ inline SimulationResult run_transient(
             // the probe read this current's ramp to stop (rs_cut.kink), which the piece's
             // own stage 1 (γ of the piece) never reaches (1 A freewheeling into 100 V +
             // 1 kΩ, τ 1 ns: a false 0.605 µJ jump at t = 0)
-            auto rests_at_cut = [&](Index f, Index t, Real thr) {
-                if (!rs_cut.piece1 || !rs_cut.kink || rs_cut.kink_k >= ents.size()) return false;
-                const auto& e = ents[rs_cut.kink_k];
-                return e.kind != pwl::DevicePool::StoredKind::Capacitor && e.from == f && e.to == t &&
-                       std::abs(rs_cut.kink_s) <= thr;
-            };
-            auto v_l0 = [&](Index f, Index t, Real i0, Real i1) -> std::optional<std::pair<Real, Real>> {
+            // (k: the history entry; a saturable core passes ne, never the kink's)
+            auto v_l0 = [&](Index f, Index t, Real i0, Real i1, Size k) -> std::optional<std::pair<Real, Real>> {
                 if (!r0_rate(f, t)) return std::nullopt;
                 const Real thr = Real{2} * tol_i + Real{1e-8} * (Real{1} + std::abs(i0));
-                const bool stopped = std::abs(i1) <= thr || rests_at_cut(f, t, thr);
+                const bool stopped = std::abs(i1) <= thr || (rs_cut.piece1 && rs_cut.kink && rs_cut.kink_k == k &&
+                                                             std::abs(rs_cut.kink_s) <= thr);
                 const Real v = stamping::read_node_voltage(row0, f) - stamping::read_node_voltage(row0, t);
                 const Real cap = Real{2} * (r0_vsrc + (stopped ? r0_vres : Real{0})) + Real{1};
                 if (std::abs(v) > cap) return std::nullopt;
@@ -3035,7 +3031,7 @@ inline SimulationResult run_transient(
             for (Size k = 0; k < ne; ++k) {
                 const auto& e = ents[k];
                 ip_r[k] = (is_cap(e) ? e.i_prev
-                                     : v_l0(e.from, e.to, e.i_prev, state(e, ip_x1))
+                                     : v_l0(e.from, e.to, e.i_prev, state(e, ip_x1), k)
                                            .value_or(std::pair{e.v_prev, Real{0}}).first) /
                           e.C_or_L;
             }
@@ -3149,7 +3145,7 @@ inline SimulationResult run_transient(
                     const auto& e = sats[k];
                     // row 0's v_L is the core's rate at i0; a current that stops
                     // leaves saturation and its flux rate grows up to L(0)/L(i0) times it
-                    const auto r0v = v_l0(e.from, e.to, e.i_L_old, ip_x1[e.branch_var_id]);
+                    const auto r0v = v_l0(e.from, e.to, e.i_L_old, ip_x1[e.branch_var_id], ne);
                     const Real v0 = r0v ? std::abs(r0v->first) : std::abs(e.V_L_old);
                     Real ks = Real{1};
                     if (r0v) {

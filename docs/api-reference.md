@@ -407,8 +407,9 @@ r.feeding, res.recorder_feed                       # 'in-loop' | 'stored-arrays'
   instant or starts at it. `res.avg` / `res.integral` / `time_average(res,
   "i(X)")` and `device_loss_summary`'s `i_avg` do add a capacitor loop's
   charge through device `X` where the record carries it
-  (`ReinitRecord.charges`, `pwl`), and so do a recorder's window and
-  period `integral` / `avg` of `i(X)` (not its `rms`, `min`, `max`).
+  (`ReinitRecord.charges`, `pwl`); a recorder's window keeps the regular
+  part, so it reads less by that charge (a window that spans a
+  `resume_from` could not take the first run's records).
 - Event rows say how the right value was obtained (`event_resolution`):
   `'exact'` — the exact engine's right limit at the instant; `'settled'`
   — trbdf2's settled post-event state at the instant (the next line starts

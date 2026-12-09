@@ -113,12 +113,13 @@ NO_RESTART = dict(discontinuity_restart=False)
 # the engine integrated it (res.avg / the summary): what is left.
 F22_LOOP = ("release finding F-2-2: the turn-on's capacitor-loop charge (Cs*V_th) is "
             "now added from the record (was -8.0e-4 / -1.0e-5 of the KCL charge); left "
-            "against the 1e-9 bound: +9.2e-6 (Cs = 100 nF: one sub-stepped turn-on per "
+            "against the 1e-9 bound: +9.9e-6 (Cs = 100 nF: one sub-stepped turn-on per "
             "run, whose sub-step starts the stored rows cannot carry, +1.09e-7 C) and "
             "-2.2e-7 (1 nF: ~2e-11 C per turn-on, not explained)")
 F22_RESIDUAL = ("release finding F-2-2: residual not yet explained, every charge read "
                 "through res.avg / the summary (not a sample trapezoid): snubber at "
-                "V_th = 0 -3.1e-7 (1 nF) / +4.1e-8 (100 nF) against the 1e-9 bound")
+                "V_th = 0 -3.1e-7 (1 nF) / +2.5e-8 (100 nF; +4.1e-8 before the records' "
+                "charges were added) against the 1e-9 bound")
 F24 = ("release finding F-2-4: device_thermal_summary on the exact engine's "
        "output_rtol grid misplaces T_j (0.5-2 %)")
 
@@ -618,7 +619,7 @@ def test_snubber_turn_on_charge_is_booked_to_the_diode(Cs, bound):
     Cs*(V_th - v+) passed through D1, on no stored row: the record names D1
     (Q1 is OFF then; it used to list Q1 and book the energy to it) with that
     charge, and res.avg, time_average and the summary add it. Measured against
-    KCL at the output node: +9.2e-6 (100 nF) and -2.2e-7 (1 nF) of the charge,
+    KCL at the output node: +9.9e-6 (100 nF) and -2.2e-7 (1 nF) of the charge,
     -8.0e-4 and -1.0e-5 before (the records were not added); each bound is
     about 10x the measured value and at most 1/5 of the old error."""
     b, pwm, T = _snubbed_boost(0.7, Cs)

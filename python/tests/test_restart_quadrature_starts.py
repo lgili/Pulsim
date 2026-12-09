@@ -22,6 +22,7 @@ import numpy as np
 import pytest
 
 import pulsim as p
+from pulsim._recorders import impulse_charge
 
 # the next release's defaults, passed explicitly
 REL = dict(engine="pwl", discontinuity_restart=True, enable_substep_state_correction=True,
@@ -189,8 +190,11 @@ def test_snubbed_boost_turn_on_inside_the_first_stage_is_located(V_th, div):
     vs = np.asarray(r.v("sw")) - vo
     q_load = 100e-6 * (vo[-1] - vo[0]) + w["i(RL)"]["integral"][0] - 1e-9 * (vs[-1] - vs[0])
     # at V_th > 0 Cs collapses from V_th through D1 as it turns on: an impulse
-    # the run records (reinit_records), whose charge the window takes
-    q_d = w["i(D1)"]["integral"][0]
+    # the run records (reinit_records) beside the window's regular part
+    ss = np.asarray(r.switch_states)
+    d = b.switch_index_of("D1")
+    lam = sum(x.lambda_ for x in r.reinit_records if not ss[x.sample - 1][d] and ss[x.sample][d])
+    q_d = w["i(D1)"]["integral"][0] - lam
     assert q_load > 1e-2
     assert abs(q_d - q_load) <= 0.25 * 1e-9 * vo[-1], (q_d, q_load, (q_d - q_load) / q_load)
 
@@ -250,7 +254,10 @@ def test_switch_resistor_inductor_charges_are_the_in_loop_quadrature(ideal):
     r = _run_rec(b, t_end, 5e-8, [f"i({n})" for n in names], [(0.0, t_end)], fn)
     s, s0 = _summary(b, r, switch_fn=fn), _summary(b, _hidden(r), switch_fn=fn)
     for n in names:
-        q_loop = r.recorded["q"].windows[f"i({n})"]["integral"][0]
+        # the summary also takes the capacitor-loop impulses through the device
+        # (Cs dumped through Q1 as it closes: ReinitRecord.charges); the window
+        # is the regular part
+        q_loop = r.recorded["q"].windows[f"i({n})"]["integral"][0] + impulse_charge(r, n, 0.0, t_end)
         assert s[n]["i_avg"] * t_end == pytest.approx(q_loop, rel=1e-9, abs=0.0), n
         assert abs(s0[n]["i_avg"] * t_end / q_loop - 1) > 1e-8, n   # the rows matter here
     if ideal:
@@ -286,11 +293,7 @@ def test_thermal_conduction_power_takes_the_starts(case):
         b, fn = _boost(100e-9, rx=False)
         t_end, dt, dev, v_max, spec = 1e-3, 5e-8, "Q1", 100.0, {"V_ce0": 1.0, "r_ce": 0.0}
     r = _run_rec(b, t_end, dt, [f"i({dev})"], [(0.0, t_end)], fn)
-    # the window takes the capacitor-loop impulses through the device
-    # (ReinitRecord.charges: Cs dumped through Q1 as it closes); the
-    # conduction model reads the regular part only
-    q_loop = r.recorded["q"].windows[f"i({dev})"]["integral"][0] - sum(
-        c for x in r.reinit_records for n, c in zip(x.devices, x.charges) if n == dev)
+    q_loop = r.recorded["q"].windows[f"i({dev})"]["integral"][0]
     v0 = next(iter(spec.values()))
 
     def charge(res):
@@ -331,6 +334,8 @@ def test_held_rows_keep_the_old_start_only_on_their_step():
     loop = r.recorded["q"].windows["i(D1)"]["integral"]
     h0 = _hidden(r)
     for k, w in enumerate(wins[:2]):
-        assert r.integral("i(D1)", *w) == pytest.approx(loop[k], rel=1e-9, abs=0.0), w
+        q_imp = impulse_charge(r, "D1", *w)   # res.integral takes the records' charges
+        assert r.integral("i(D1)", *w) - q_imp == pytest.approx(loop[k], rel=1e-9, abs=0.0), w
         assert abs(h0.integral("i(D1)", *w) / loop[k] - 1) > 1e-4, w
-    assert abs(r.integral("i(D1)") - loop[2]) <= len(steps) * dt * 2 * i_max
+    q_imp = impulse_charge(r, "D1", 0.0, t_end)
+    assert abs(r.integral("i(D1)") - q_imp - loop[2]) <= len(steps) * dt * 2 * i_max
