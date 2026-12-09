@@ -450,3 +450,60 @@ def test_trbdf2_resume_from_across_ideal_loop_commutation(mode, cut_frac):
     assert full.counters["ideal_loop_releases"] == expected_releases
     assert (r1.counters["ideal_loop_releases"]
             + r2.counters["ideal_loop_releases"]) == expected_releases
+
+
+def _island_buck_circuit(c_aux, g_off_aux, *, aux_fn):
+    V, L, R, Tb, D = 24.0, 1e-3, 10.0, 20e-6, 0.5
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", V)
+    b.add_ideal_switch("S", "vin", "sw", 0.0, 0.0)
+    b.add_diode("D", "gnd", "sw", form="branch", R_on=0.0, g_off=0.0)
+    b.add_inductor("L", "sw", "out", L, 0.0)
+    b.add_resistor("R", "out", "gnd", R)
+    # Auxiliary floating capacitor island (x, y) held to ground when S_aux is closed
+    b.add_switch("S_aux", "x", "gnd", 1e3, g_off_aux)
+    b.add_diode("D_aux", "gnd", "y", 1e3, g_off_aux)
+    b.add_capacitor("C_aux", "x", "y", c_aux, 0.0)
+    ns = b.graph.num_switches
+    idx_s = b.switch_index_of("S")
+    idx_aux = b.switch_index_of("S_aux")
+    pwm = p.make_pwm_switch_fn(1 / Tb, D, idx_s, ns, 0.0)
+
+    def fn(t):
+        m = pwm(t)
+        m.set(idx_aux, bool(aux_fn(t, Tb)))
+        return m
+
+    return b, fn, Tb
+
+
+def test_trbdf2_lcp_climbs_conditioning_ladder_at_loop_closing_edge():
+    # S_aux opens at t = Tb while S closes onto ON ideal diode D: the floating
+    # C_aux island makes the initial probe step singular, so mode_site climbs
+    # the conditioning ladder and solves cleanly under 'lcp' as under 'legacy'.
+    runs = {}
+    for mode in ("legacy", "lcp"):
+        b, fn, Tb = _island_buck_circuit(1e-5, 2e-11, aux_fn=lambda t, Tb: t < Tb)
+        runs[mode] = _sim(b, mode, engine="trbdf2", t_end=5 * Tb, switch_fn=fn)
+    r_leg, r_lcp = runs["legacy"], runs["lcp"]
+    assert r_leg.counters["ideal_loop_releases"] == 5
+    assert r_lcp.counters["ideal_loop_releases"] == 0
+    assert r_lcp._trbdf2_stats["probe_floor_used"] > 0.0
+    ms = r_lcp.diagnostics["mode_selection"]
+    assert ms["errors"] == 0 and ms["inconsistent"] == 0
+    assert abs(float(r_lcp.i("L")[-1]) - float(r_leg.i("L")[-1])) <= 1e-6
+
+
+@pytest.mark.parametrize("mode", ["legacy", "lcp"])
+def test_trbdf2_lcp_resume_at_singular_loop_closing_boundary_raises_cleanly(mode):
+    # Resuming at t_start = Tb where D is ON, S closes onto D, and S_aux opens
+    # an unresolvable floating capacitor island (singular up to dt_cap):
+    # mode_site falls back to settle_by_sign and probes m_site safely instead
+    # of reading an empty x_trial; both 'legacy' and 'lcp' raise SimulationAborted.
+    b1, fn1, Tb = _island_buck_circuit(1.0, 1e-12, aux_fn=lambda t, Tb: True)
+    r1 = _sim(b1, mode, engine="trbdf2", t_end=Tb, switch_fn=fn1)
+    assert r1.final_snapshot.valid
+    b2, fn2, _ = _island_buck_circuit(1.0, 1e-12, aux_fn=lambda t, Tb: False)
+    with pytest.raises(p.SimulationAborted, match="numerically singular"):
+        _sim(b2, mode, engine="trbdf2", t_start=Tb, t_end=2 * Tb, switch_fn=fn2,
+             resume_from=r1.final_snapshot)

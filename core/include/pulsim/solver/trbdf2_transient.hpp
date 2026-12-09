@@ -1608,12 +1608,16 @@ inline SimulationResult run_transient_trbdf2(
         // 'lcp': no cascade round decided this instant (F7), so a site whose
         // LCP mode is singular or fails its probe falls back to the default's
         // settle by sign (counted)
+        bool has_probe = (x_trial.size() == static_cast<Index>(state_size))
+                         && !(structure.active()
+                              && !structure.check(m_site, true).loop_diodes.empty());
         auto settle_by_sign = [&] {
             return events::settle(opts.max_event_iterations, [&](Size it) {
-                if (it > 0) {
+                if (it > 0 || !has_probe) {
                     m_site = mask_at(t_gates);
                     require_probe(probe_solve(m_site, t0, last_probe_dt, x_trial),
                                   "a mode selection,", t0);
+                    has_probe = true;
                 }
                 const bool f = decide_probe(x_trial, m_site, t0);
                 if (f) ++mode_rep.settle_rounds_total;
@@ -1626,7 +1630,7 @@ inline SimulationResult run_transient_trbdf2(
             ++mode_rep.cached_sites;
             return false;   // as a quiet site: the cascade's probe of that mode
         }
-        const Real dt_site = last_probe_dt;
+        Real dt_site = last_probe_dt;
         mode_bx = b_stage;      // the last probe's b_extra (mode-independent)
         const auto bits_now = diodes.snapshot_on_bits();
         mode_settled.assign(bits_now.begin(), bits_now.end());
@@ -1640,13 +1644,12 @@ inline SimulationResult run_transient_trbdf2(
         mode_prev_on.assign(bits0.begin(), bits0.end());
         events::ModeSelection sel;
         // 'lcp': a tie is re-posed on the next step h_site (stepper DECISIONS 39)
-        const bool next_pose = opts.mode_selection == 2 && h_site > dt_site;
-        if (next_pose) {
+        if (opts.mode_selection == 2 && h_site > dt_site) {
             history.compute_b_extra(h_site, mode_bn);
             accumulate_sources(t0 + h_site, b_src);
             mode_bn += b_src;
         }
-        auto pose = [&] {
+        auto pose = [&](bool next_pose) {
             return pwl::select_site(
                 mode_selector, *mode_ports, cache, diodes,
                 [&](const std::vector<char>& on) { return mode_mask_at(m_site, on); },
@@ -1655,7 +1658,7 @@ inline SimulationResult run_transient_trbdf2(
         };
         if (opts.mode_selection == 1) {
             try {
-                sel = pose();
+                sel = pose(false);
                 mode_note(sel);
                 if (sel.status != events::LcpStatus::Solution &&
                     sel.status != events::LcpStatus::Trivial) {
@@ -1690,19 +1693,36 @@ inline SimulationResult run_transient_trbdf2(
             }
             return false;
         }
-        try {
-            sel = pose();
-        } catch (const std::runtime_error& e) {
-            // A candidate mode singular at the probe's femtoseconds (a node
-            // held only by OFF diodes; the probe ladder retried the
-            // cascade's own mode): the settle's answer stands, counted.
-            if (!is_singular_error(e)) throw;
-            ++mode_rep.errors;
-            mode_rep.last_error = e.what();
-            settled = settle_by_sign();
-            sel_t = t0;
-            sel_mask = m_site;
-            return true;
+        const Real dt_cap = std::max(dt_site, span_ref * Real{1e-6});
+        bool ladder_step = false;
+        for (;;) {
+            const bool next_pose = opts.mode_selection == 2 && h_site > dt_site;
+            try {
+                sel = pose(next_pose);
+                if (ladder_step) {
+                    if (dt_site > h_probe_learned) h_probe_learned = dt_site;
+                    last_probe_dt = dt_site;
+                    b_stage = mode_bx;
+                }
+                break;
+            } catch (const std::runtime_error& e) {
+                if (!is_singular_error(e)) throw;
+                if (dt_site >= dt_cap) {
+                    // A candidate mode singular at every step up to the
+                    // conditioning cap: fall back to settle_by_sign.
+                    ++mode_rep.errors;
+                    mode_rep.last_error = e.what();
+                    settled = settle_by_sign();
+                    sel_t = t0;
+                    sel_mask = m_site;
+                    return true;
+                }
+                dt_site = std::min(dt_site * Real{100}, dt_cap);
+                history.compute_b_extra(dt_site, mode_bx);
+                accumulate_sources(t0 + dt_site, b_src);
+                mode_bx += b_src;
+                ladder_step = true;
+            }
         }
         mode_note(sel);
         if (sel.status != events::LcpStatus::Solution &&
@@ -1778,6 +1798,7 @@ inline SimulationResult run_transient_trbdf2(
         }
         require_probe(probe_solve(m_site, t0, dt_site, x_trial),
                       "a mode selection,", t0);
+        has_probe = true;
         const auto now = diodes.snapshot_on_bits();
         mode_settled.assign(now.begin(), now.end());
         // a mode its own probe violates is not committed as settled (the

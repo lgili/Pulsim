@@ -1400,7 +1400,11 @@ the branch; renumbered 47-50 at integration batch 14b.)
     is non-empty, skips `settle_mode` and the singular probe solve, fills
     `b_stage` / `last_probe_dt` for the probe horizon, and hands `settled = false`
     directly to `mode_site`; also avoided calling `settle_mode` on
-    `initial_mask` when `resume_from` supplies `stamped_mask` or under `'lcp'`;
+    `initial_mask` when `resume_from` supplies `stamped_mask` or under `'lcp'`,
+    added the `probe_solve`-style conditioning ladder (`dt_site *= 100` up to
+    `span_ref * 1e-6`) around `pwl::select_site` in `mode_site`, and guarded
+    `settle_by_sign` at `it == 0` so an unprobed `x_trial` or active loop mask
+    runs `mask_at` + `probe_solve` before `decide_probe`;
     (b) ported `pwl`'s shorted-port (`|Z_jj|*iscale <= tol_w`, `u_j - V_f > tol_w`)
     and `SecondaryRay` `closure_candidate` loop checks to `mode_site` and
     verified `structure.check(m_site, true)` after `sel.on` is restored rather
