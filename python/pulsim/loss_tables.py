@@ -364,17 +364,20 @@ def set_device_losses(self, device, *, junction=None, Tj=None,
         raise TypeError(f"set_device_losses({device!r}): dT_refresh must be "
                         f"a positive float, not bool")
     dt_ref = float(dT_refresh)
+    from .errors import options_error
     if not (math.isfinite(dt_ref) and dt_ref > 0.0):
-        raise ValueError(f"set_device_losses({device!r}): dT_refresh must be "
-                         f"finite and > 0, got {dT_refresh!r}")
+        raise options_error("dT_refresh", f"set_device_losses({device!r}): dT_refresh must be "
+                            f"finite and > 0, got {dT_refresh!r}")
     fb = bool(electrical_feedback)
     if fb:
         if junction is None or Tj is not None:
-            raise ValueError(
+            raise options_error(
+                "electrical_feedback",
                 f"set_device_losses({device!r}): electrical_feedback=True "
                 "requires junction= (closed-loop thermal node), not fixed Tj=")
         if V_on is None:
-            raise ValueError(
+            raise options_error(
+                "electrical_feedback",
                 f"set_device_losses({device!r}): electrical_feedback=True "
                 "requires a V_on (ConductionTable) table")
     e_on = _kernel_table(E_on, "E_on", device)

@@ -415,10 +415,19 @@ def compose_control(builder, closed_loops, step_observer, controller_period,
             plan.ticks.append((getattr(obs, "tick", obs), period))
             plan.tick_graph.append(None)
         elif getattr(obs, "_has_continuous", False):
+            _one_continuous_chain(plan, obs)
             plan.continuous_chain = obs._cxx_chain
             plan.continuous_observer = obs
         else:
             plan.every_step.append(obs)
+        if getattr(obs, "_has_continuous", False) \
+                and plan.continuous_observer is not obs:
+            # the branches above ticked it and never bound its continuous part
+            from ._pulsim import ControlGraphBuildError  # type: ignore[import-not-found]
+            raise ControlGraphBuildError(
+                "simulate(): a closed loop's chain has Continuous blocks and "
+                "also ticks at a period; its continuous part would not run. "
+                "Pass that chain as step_observer= instead.")
         plan.inner_observers.append(obs)
     if step_observer is not None and controller_period is not None and \
             getattr(step_observer, "_rate_ticks", None):
@@ -430,6 +439,14 @@ def compose_control(builder, closed_loops, step_observer, controller_period,
         period = controller_period
         if period is None:
             period = getattr(step_observer, "period", None)
+        if period is not None and getattr(step_observer, "_has_continuous", False):
+            from .errors import options_error
+            raise options_error("controller_period", (
+                "simulate(controller_period=...) with a chain that has Continuous "
+                "blocks: the period would tick the chain and its continuous part "
+                "would not run (the chain's output stays at its initial value). "
+                "Drop controller_period; give discrete blocks their own "
+                "rate=p.Rate(T) instead."))
         if period is not None:
             # a Monitor stays itself: its flag tells the engines it reads only
             plan.ticks.append(
@@ -438,12 +455,7 @@ def compose_control(builder, closed_loops, step_observer, controller_period,
                  float(period)))
             plan.tick_graph.append(None)
         elif getattr(step_observer, "_has_continuous", False):
-            if plan.continuous_chain is not None \
-                    and plan.continuous_chain is not step_observer._cxx_chain:
-                raise ValueError(
-                    "simulate(): multiple independent Continuous control "
-                    "chains in one run are not supported; merge them into "
-                    "one MixedDomainBlockChain")
+            _one_continuous_chain(plan, step_observer)
             plan.continuous_chain = step_observer._cxx_chain
             plan.continuous_observer = step_observer
             if getattr(step_observer, "_rate_ticks", None):
@@ -481,6 +493,17 @@ def compose_control(builder, closed_loops, step_observer, controller_period,
                 f"simulate(): controller period {period!r} must be a "
                 "positive finite number of seconds")
     return plan
+
+
+def _one_continuous_chain(plan, obs) -> None:
+    """Only one chain with Continuous blocks is bound per run."""
+    if plan.continuous_chain is not None \
+            and plan.continuous_chain is not obs._cxx_chain:
+        from ._pulsim import ControlGraphBuildError  # type: ignore[import-not-found]
+        raise ControlGraphBuildError(
+            "simulate(): multiple independent Continuous control "
+            "chains in one run are not supported; merge them into "
+            "one MixedDomainBlockChain")
 
 
 def _monitor(obs) -> bool:

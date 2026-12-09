@@ -128,8 +128,9 @@ class Rate:
         if self.is_continuous:
             if (float(self.period) != 0.0 or float(self.offset) != 0.0
                     or self.compute_delay != 0.0):
-                raise ValueError(
-                    "Rate.continuous() takes no period, offset or compute_delay")
+                from .errors import options_error
+                raise options_error(
+                    "Rate", "Rate.continuous() takes no period, offset or compute_delay")
 
     @classmethod
     def continuous(cls) -> "Rate":
@@ -310,16 +311,17 @@ class MixedDomainBlockChain:
         from . import _pulsim as _k  # type: ignore[import-not-found]
         try:
             bid = int(builder.branch_id_of(branch_name))
-        except Exception as exc:
-            raise ValueError(
-                f"chain block '{block_name}': refers to unknown branch '{branch_name}'"
-            ) from exc
+        except LookupError as exc:   # IndexError / NameNotFoundError: an unknown name
+            from .errors import netlist_error
+            raise netlist_error(
+                f"chain block '{block_name}': refers to unknown branch '{branch_name}'",
+                device=branch_name) from exc
         kind = builder.pool.kind_of(bid)
         if kind == _k.StoredKind.Inductor:
             return int(builder.pool.branch_var_id_for_inductor(bid, builder.graph))
         if kind == _k.StoredKind.VoltageSource:
             return int(builder.pool.branch_var_id_for_source(bid, builder.graph))
-        raise ValueError(
+        raise _k.ControlGraphBuildError(
             f"chain block '{block_name}': current probe 'current:{branch_name}' "
             "supports Inductor or VoltageSource branches only")
 

@@ -562,3 +562,15 @@ def test_mixed_continuous_discrete_resume_from_and_pickle():
 
 
 
+
+
+def test_controller_period_with_a_continuous_chain_is_refused():
+    """A period would tick the chain and never bind its continuous part: v(vout) stayed at
+    0.000 V at 1 ms (closed form 0.801233889654) with no message. It is refused by name."""
+    b, _, obs = _pi_rc_chain()
+    with pytest.raises(p.OptionsError, match="controller_period") as ei:
+        p.simulate(b, 1e-3, dt=1e-6, step_observer=obs, controller_period=1e-5)
+    assert ei.value.option == "controller_period"
+    b, _, obs = _pi_rc_chain()
+    res = p.simulate(b, 1e-3, dt=1e-6, step_observer=obs)
+    assert float(np.asarray(res.v("vout"))[-1]) == pytest.approx(0.801233889654, rel=1e-3)
