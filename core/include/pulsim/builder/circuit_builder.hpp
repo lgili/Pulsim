@@ -3403,11 +3403,15 @@ public:
         return *this;
     }
 
-    /// A branch named `name`, or one of its sub-branches (`name.<part>`).
+    /// A branch named `name`, or one of its parts (`name.<part>`, `name_<part>`).
     [[nodiscard]] bool has_component_(std::string_view name) const {
         if (branch_index_.find(name) != branch_index_.end()) return true;
+        // Composites register only parts: `name.p` (transformers), `name_fwd` /
+        // `name_rev` (TRIAC), `name_a` / `name_J` (machines).
+        // shortcut: "R1" passes when only "R1_x" exists; a per-composite name list would be exact.
         for (const auto& [n, _] : branch_index_) {
-            if (n.size() > name.size() && n.starts_with(name) && n[name.size()] == '.') return true;
+            if (n.size() > name.size() && n.starts_with(name)
+                    && (n[name.size()] == '.' || n[name.size()] == '_')) return true;
         }
         return false;
     }

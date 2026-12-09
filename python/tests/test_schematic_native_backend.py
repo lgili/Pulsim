@@ -555,6 +555,9 @@ def test_set_position_on_a_component_that_does_not_exist_is_refused():
     ckt = ps.CircuitBuilder()
     ckt.add_voltage_source("V1", "in", "gnd", 12.0)
     ckt.add_resistor("R1", "in", "gnd", 1.0)
-    ckt.set_position("R1", layer=0, slot=0)
+    ckt.add_triac("TR", "in", "gnd")
+    ckt.add_transformer("T1", "in", "gnd", "s", "gnd", 1e-3, 1e-3, 0.9)
+    for name in ("R1", "TR", "T1"):   # a branch, TR_fwd / TR_rev, T1.p / T1.s
+        ckt.set_position(name, layer=0, slot=0)
     with pytest.raises(ValueError, match="R9"):
         ckt.set_position("R9", layer=1, slot=0)
