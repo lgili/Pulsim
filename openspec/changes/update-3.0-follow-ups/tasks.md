@@ -343,7 +343,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   1.26e-3 off, 3.4e-5 at T/40000; was 6e-12). Strict marks in
   `python/tests/test_switch_state_record.py` (snubber across the diode, rectifier charge through
   any device, the line-inductance bridge, the reference bridge at V_th = 0.7, all on `pwl`)
-  - diagnosed 2026-12-09: read through `res.avg` / the summary (not the sample trapezoid) the line-inductance and reference-bridge cells and the VCVS rectifier at V_th = 0 pass (marks off); left: the snubber at V_th = 0.7 misses −8.0e-4 / −1.0e-5 (100 nF / 1 nF), the turn-on's `capacitor_loop` charge Cs·(V_th − ~0) held only in `reinit_records` (the exact engine misses the same); V_th = 0 snubber −3.1e-7 / −6.2e-7, transformer rectifier 1.3e-7 (2.6e-9 at V_th = 0), VCVS rectifier 1.9e-9, unexplained
+  - diagnosed 2026-12-09: with every charge (and the `∫v/R` reference) read through `res.avg` / the summary, not a sample trapezoid, the rectifier cells (transformer, VCVS), the line-inductance bridge and the reference bridge pass (marks off); left: the snubber at V_th = 0.7 misses −8.0e-4 / −1.0e-5 (100 nF / 1 nF), the turn-on's `capacitor_loop` charge Cs·(V_th − ~0) held only in `reinit_records` (the exact engine misses the same); at V_th = 0 −3.1e-7 / +4.1e-8, unexplained
 - [x] 9.2 F-5-4 (fixed engine): a diode current that jumps at a V_th = 0.7 turn-on is stored
   without its right limit, so the trapezoid of the trace ramps it: bridge charge +4.9e-3 at
   `dt` = 1 µs. Strict mark: `test_diode_state_reconstruction.py::test_bridge_diode_charge_closes_against_the_dc_side[0.7-pwl]`

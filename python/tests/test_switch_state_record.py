@@ -77,10 +77,12 @@ def _entry(summary, name):
 
 def _q_load(r, node, C, R):
     """Charge delivered into ``C || R`` on ``node`` (to ground), from
-    node voltages alone: ``C·Δv + ∫v/R dt``."""
+    node voltages alone: ``C·Δv + ∫v/R dt``, the integral as the engine
+    took each step (``res.avg``; a sample trapezoid of v misses the
+    restart rule's quadrature starts by up to 1.3e-7 of this charge)."""
     t = np.asarray(r.times)
     v = np.asarray(r.v(node))
-    return C * (v[-1] - v[0]) + np.trapezoid(v / R, t)
+    return C * (v[-1] - v[0]) + r.avg(f"v({node})") * float(t[-1] - t[0]) / R
 
 
 def _q_through(r, names):
@@ -114,10 +116,9 @@ F22_LOOP = ("release finding F-2-2: a diode turn-on that collapses the capacitor
             "res.reinit_records (kind 'capacitor_loop'); no device, res.avg or summary "
             "adds it: -8.0e-4 (Cs = 100 nF) / -1.0e-5 (1 nF) of the KCL charge, the "
             "exact engine misses the same")
-F22_RESIDUAL = ("release finding F-2-2: residual not yet explained, read through "
-                "res.avg / the summary (not a sample trapezoid): snubber at V_th = 0 "
-                "-3.1e-7 (1 nF) / -6.2e-7 (100 nF); transformer rectifier 1.3e-7 at "
-                "V_th = 0.7, 2.6e-9 at 0; VCVS-probe rectifier 1.9e-9 at V_th = 0.7")
+F22_RESIDUAL = ("release finding F-2-2: residual not yet explained, every charge read "
+                "through res.avg / the summary (not a sample trapezoid): snubber at "
+                "V_th = 0 -3.1e-7 (1 nF) / +4.1e-8 (100 nF) against the 1e-9 bound")
 F24 = ("release finding F-2-4: device_thermal_summary on the exact engine's "
        "output_rtol grid misplaces T_j (0.5-2 %)")
 
@@ -704,12 +705,7 @@ _RECT_CASES = [(k, v, e) for k in ("xfmr", "vcvs") for v in (0.7, 0.0)
 
 
 @pytest.mark.parametrize("kind,V_th,engine", _RECT_CASES)
-def test_rectifier_charge_closes_through_any_device(kind, V_th, engine, request):
-    if engine == "pwl" and (kind, V_th) == ("xfmr", 0.7):
-        _finding(request, F22_RESIDUAL)
-    elif engine == "pwl" and (kind, V_th) != ("vcvs", 0.0):
-        # 2.6e-9 / 1.9e-9 against the 1e-9 bound: kept non-strict
-        request.applymarker(pytest.mark.xfail(strict=False, reason=F22_RESIDUAL))
+def test_rectifier_charge_closes_through_any_device(kind, V_th, engine):
     _, r, s, cur, msgs = _rectifier_run(kind, V_th, engine)
     assert not msgs, msgs
     t = np.asarray(r.times)

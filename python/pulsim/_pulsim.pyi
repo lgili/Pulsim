@@ -628,7 +628,9 @@ class SimulationResult:
         ``result.rms`` / ``result.integral`` (``"i(name)"``) instead, or read
         the recorders / :func:`device_loss_summary`;
         ``pulsim.with_event_limits(result)`` is for plots and peaks, not
-        integrals.
+        integrals. On ``trbdf2`` ``result.avg`` starts each step at a diode
+        event's right limit and the loss summary at the stored row; there the
+        summary is the closer reading (``docs/known-limitations.md``).
 
         ``result.i()`` aims at the PLECS-style output-equation convention:
         the simulator's state vector ``x`` is the small set of MNA
