@@ -377,10 +377,6 @@ public:
     /// Continuous-rate control state (xc, xdot, xc_gamma, regions, cmp_states)
     /// when a compiled BlockChain with Continuous blocks ran in this solver.
     std::vector<Real> continuous_control_state;
-    /// Last outer step's user b_extra_fn vector when a step_observer-driven
-    /// b_extra_fn ran under discontinuity_restart: used to interpolate stage 1
-    /// across a mid-window resume. Empty when inactive.
-    std::vector<Real> b_extra_prev;
     /// True once populated by a run.
     bool valid = false;
     /// Why a run left its snapshot invalid, when it knows (a route that keeps

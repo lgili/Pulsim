@@ -5187,10 +5187,6 @@ void init_module(py::module_& m) {
         .def_readwrite("continuous_control_state",
             &SolverSnapshot::continuous_control_state,
             "Serialized continuous control graph states/regions/comparators at t.")
-        .def_readwrite("b_extra_prev",
-            &SolverSnapshot::b_extra_prev,
-            "Last outer step's b_extra_fn vector for mid-restart-window "
-            "interpolation on resume (empty when inactive).")
         .def_property("_control_state",
             [](const SolverSnapshot& s) -> py::object {
                 if (!s.control_state) return py::none();
@@ -5284,8 +5280,7 @@ void init_module(py::module_& m) {
                 const bool extra = s.restart_anchor_at_end || !s.invalid_reason.empty()
                     || !s.pre_edge_dev_state.empty();
                 const bool has_cont = !s.continuous_control_state.empty();
-                const bool has_bprev = !s.b_extra_prev.empty();
-                if (s.line_state.empty() && !extra && !has_cont && !has_bprev) return base;
+                if (s.line_state.empty() && !extra && !has_cont) return base;
                 py::list all(base);
                 all.append(py::cast(s.line_state));
                 if (extra && s.pre_edge_dev_state.empty()) {
@@ -5293,16 +5288,11 @@ void init_module(py::module_& m) {
                 } else if (extra) {
                     all.append(py::make_tuple(s.restart_anchor_at_end, s.invalid_reason,
                                               s.pre_edge_dev_state));
-                } else if (has_cont || has_bprev) {
+                } else if (has_cont) {
                     all.append(py::none());
                 }
                 if (has_cont) {
                     all.append(py::cast(s.continuous_control_state));
-                } else if (has_bprev) {
-                    all.append(py::none());
-                }
-                if (has_bprev) {
-                    all.append(py::cast(s.b_extra_prev));
                 }
                 return py::tuple(all);
             },
@@ -5315,13 +5305,13 @@ void init_module(py::module_& m) {
                     if (t[0].cast<std::string>() != "SolverSnapshot"
                         || !((ver == 3 && (n == 12 || n == 13))
                              || (ver == 4 && n >= 13 && n <= 15)
-                             || (ver == 5 && n >= 17 && n <= 23))) {
+                             || (ver == 5 && n >= 17 && n <= 22))) {
                         throw std::runtime_error(
                             "SolverSnapshot: pickle version "
                             + std::to_string(ver) + " with "
                             + std::to_string(n)
                             + " fields; this Pulsim reads version 3 "
-                              "(12 or 13 fields), 4 (13 to 15) and 5 (17 to 23)");
+                              "(12 or 13 fields), 4 (13 to 15) and 5 (17 to 22)");
                     }
                     // Where each block sits (npos = absent). Version 4's
                     // variants differ in field 12: a bool there is the
@@ -5411,9 +5401,6 @@ void init_module(py::module_& m) {
                     }
                     if (ver == 5 && n >= 22 && !t[21].is_none()) {
                         s.continuous_control_state = t[21].cast<std::vector<Real>>();
-                    }
-                    if (ver == 5 && n >= 23 && !t[22].is_none()) {
-                        s.b_extra_prev = t[22].cast<std::vector<Real>>();
                     }
                     if (ver == 5 && n >= 19 && !t[18].is_none()) {
                         const auto rs = t[18].cast<py::tuple>();

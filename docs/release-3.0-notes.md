@@ -460,20 +460,22 @@ the new defaults is most likely to meet:
   without the rule): the consistent start is solved once for a stateful kind
   and once for an internal unknown.
   <!-- src: python/tests/test_external_device.py, strict expected failures "release finding F-Y-8" -->
-- **A controller written in Python that feeds the circuit through `b_extra_fn` (fixed post-3.0.0)**
-  (`step_observer` computes an output each step, `b_extra_fn` applies it): in 3.0.0,
-  a plain fixed step applied the mean of the last two outputs, whereas the three
-  restart steps after any discontinuity read the new output for the whole step, a
-  half-step shift (`80.968 / 81.967 / 82.966 V` vs `80.468 / 81.467 / 82.466 V`;
-  `run_pmsm_foc_sensorless_smo.py` read a speed-estimate spike of 1.12 % of ω
-  against 0.32 % and passed `discontinuity_restart=False`; declaring a jump every
-  step gave 1.20 %). Under the restart rule, stages of an un-jumped `step_observer`-driven
-  `b_extra_fn` now linearly interpolate `(1 - θ)·b_prev + θ·b_curr` at outer-step
-  fraction `θ = (t_stage - t_prev) / dt` (`γ` at stage 1, `1` at stage 2), matching the
-  trapezoidal mean while keeping declared jumps (`b_extra_next_jump` / `drive_source`)
-  ZOH-exact; `run_pmsm_foc_sensorless_smo.py` now runs with default
-  `discontinuity_restart=True` at `0.321 %` of ω.
-  <!-- src: python/tests/test_b_extra_and_branch_index_contract.py; examples/scripts/run_pmsm_foc_sensorless_smo.py -->
+- **A controller written in Python that feeds the circuit through `b_extra_fn`**
+  (`step_observer` computes an output each step, `b_extra_fn` applies it): the
+  engine reads `b_extra_fn` as a function of time. A plain fixed step applies
+  the mean of the last two outputs; the three restart steps after any
+  discontinuity in the circuit read the new output for the whole step, a
+  half-step shift for three steps. Most loops do not notice: of the 13
+  example scripts built this way, the 7 others the examples guard pins keep
+  their claims, `run_im_direct_online_start.py` prints the same digits,
+  `run_bldc_6step.py` moves by 0.06 % in mean speed and `run_pmsm_foc.py` in
+  its last printed digit; `run_mmc_cascaded_pi.py` and
+  `run_mmc_three_phase_dc_ac.py` were not compared. A sliding-mode observer
+  does notice: `run_pmsm_foc_sensorless_smo.py` reads a speed-estimate spike of 1.12 %
+  of ω after each load step against 0.32 %, and passes
+  `discontinuity_restart=False` for that reason. Declaring a jump at every step
+  (`b_extra_next_jump`) is not a cure (1.20 %, spread over the run).
+  <!-- src: python/tests/test_b_extra_and_branch_index_contract.py, strict expected failure "open (3.0.1)"; examples/scripts/run_pmsm_foc_sensorless_smo.py comment; measured 2026-12-05 on 3.0.0, the plant sub-stepped 4x and 16x gives 0.323 % under both default sets -->
 - **`trbdf2` at `rtol` 1e-7 or tighter, a saturable inductor forced into series
   with a linear one by a switch**: on some round-off draws the run refuses
   with `NewtonRoundoffBudgetExceeded` (2, 9, 23 and 17 of 200 draws at 1e-7,

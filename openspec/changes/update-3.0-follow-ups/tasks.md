@@ -117,19 +117,12 @@ A number that only the state log holds is re-measured before any work is planned
 - Today: strict expected failure
   `python/tests/test_b_extra_and_branch_index_contract.py::test_a_per_step_b_extra_keeps_its_timing_inside_a_restart_window`;
   `docs/known-limitations.md` row "Under the restart rule a `b_extra_fn` ..."; release notes.
-- [x] 4.1 Design decision (linear outer-step interpolation at stage fraction θ):
-  - Comparison of rules on the pinned case (u = k at step k onto source over 1 mH, pulse edge at 0.8 ms, `dt` = 10 µs) and SMO example:
-    - Hold end value u_k across both SDIRK stages (prior behaviour): 80.968 / 81.967 / 82.966 V (half-step early; +0.50 V/step; SMO spike 1.12 % of ω).
-    - Hold step-start value u_{k-1} across both stages: 79.968 / 80.967 / 81.966 V (half-step late; -0.50 V/step, and commits u_{k-1} to history so step 84 reads 82.965 V instead of 83.465 V).
-    - Midpoint 0.5·(u_{k-1} + u_k) across both stages: 80.468 / 81.467 / 82.466 V on the 3 restart steps, but stage 2 commits the midpoint to history so the first post-window trapezoidal step (step 84) reads 83.215 V instead of 83.465 V.
-    - **Chosen rule — linear interpolation `(1 - θ)·b_prev + θ·b_curr` at outer-step fraction `θ = (t_stage - t_prev) / dt`** (`θ = γ` at stage 1, `θ = 1` at stage 2, with `b_prev` stored in `SolverSnapshot::b_extra_prev` for mid-window `resume_from` parity), applied only when `discontinuity_restart=True`, a `step_observer` is active, `b_prev` is valid (`k > 1` or resumed), `t_stage < t_step`, and no jump was declared (`b_extra_next_jump` / `drive_source`):
-      - Since `(1 - γ)γ + γ = 2γ - γ² = 1/2` for `γ = 1 - 1/√2`, SDIRK(2,2) integrates `0.5·(u_{k-1} + u_k)` (`80.468 / 81.467 / 82.466 V`), while stage 2 (`θ = 1`) evaluates `u_k` so post-window step 84 reads `83.465 V`.
-      - Order of accuracy (measured on scaled pinned case `u = t/1e-5`, `dt = 40 / 20 / 10 / 5 µs`, and smooth `10·sin(2π·1000·t)` RC with pulse restart window):
-        - Pinned scaled RL (`dt = 40, 20, 10, 5 µs`): errors `7.991e-2, 1.998e-2, 4.994e-3, 1.249e-3` A, order **2.000**.
-        - Smooth sine RC (no observer, `dt = 40, 20, 10, 5 µs`): errors `7.116e-3, 1.481e-3, 3.373e-4, 7.998e-5` V, order **2.265 / 2.134 / 2.076**.
-        - Smooth sine RC (logging observer, `dt = 40, 20, 10, 5 µs`): errors `2.279e-2, 4.663e-3, 1.042e-3, 2.448e-4` V, order **2.289 / 2.162 / 2.090**.
-      - Declared jumps (`b_extra_next_jump` / `ControlGraph::drive_source`) skip interpolation and stay ZOH-exact (`v[10] = 0.643545722992`).
-- [x] 4.2 Done: `test_a_per_step_b_extra_keeps_its_timing_inside_a_restart_window` passes without xfail (plus tests for 2nd-order smooth `b_extra_fn`, ZOH `drive_source` / `b_extra_next_jump`, mid-window snapshot/pickle `resume_from` parity, split gate edge, and unchanged non-`b_extra` snapshot layout); `examples/scripts/run_pmsm_foc_sensorless_smo.py` drops `discontinuity_restart=False` and reads `0.321 %` of ω (<= 0.35 %); `PULSIM_RUN_EXAMPLES=1` SMO guard passes; `docs/known-limitations.md` row removed and `docs/release-3.0-notes.md` updated.
+- [ ] 4.1 Design decision (mechanism measured, cure open): how a restart stage reads a per-step
+  input (hold the step-start value, interpolate between the two end values at the stage time,
+  or another rule), with the order of accuracy of each on the pinned case
+- [ ] 4.2 Done when: the strict expected failure passes and its mark is removed; the SMO example
+  reads at most 0.35 % with the restart rule on and drops its `discontinuity_restart=False`; the
+  examples guard (`PULSIM_RUN_EXAMPLES=1`) passes; the known-limitations row is removed
 
 ## 5. Gate-ramp sub-stepping cost
 - Symptom: with level-1 MOSFET / IGBT gates driven by a ramped pulse, the restart rule cuts each
