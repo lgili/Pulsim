@@ -23,6 +23,7 @@ Pulsim 2 changed behaviour without changing many names, so code recalled from Pu
 
 - [API reference](https://raw.githubusercontent.com/lgili/Pulsim/main/docs/api-reference.md): builder methods and helpers.
 - [Ideal switch & complementarity](https://raw.githubusercontent.com/lgili/Pulsim/main/docs/ideal-switch.md): branch-form `R_on=0`/`g_off=0`, structural refusals, `reinit_records`, `mode_selection`, and PSIM/PLECS porting.
+- [Compiled control graph](https://raw.githubusercontent.com/lgili/Pulsim/main/docs/control-graph.md): `Rate`, topological order, `compute_delay`, `Rate.continuous()` with located comparator/PWA events, `export_c`, and migration guide.
 - [Gotchas](https://raw.githubusercontent.com/lgili/Pulsim/main/docs/gotchas.md): failure modes and their fixes.
 - [Known limitations](https://raw.githubusercontent.com/lgili/Pulsim/main/docs/known-limitations.md): the defects and gaps 2.0 ships with, each with its measured effect and a workaround.
 - [Troubleshooting](https://raw.githubusercontent.com/lgili/Pulsim/main/docs/troubleshooting.md): refusals and convergence messages.
