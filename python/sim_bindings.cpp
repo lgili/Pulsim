@@ -536,7 +536,8 @@ void init_module(py::module_& m) {
                 solver::BExtraFn b;
                 std::function<Real(Real)> jump;
                 pulsim_bindings_common::resolve_b_extra(fn, b, jump);
-                s.set_source_term(std::move(b), std::move(jump));
+                s.set_source_term(std::move(b), std::move(jump),
+                                  pulsim_bindings_common::b_extra_linear(fn));
             },
             py::arg("b_extra_fn"))
         .def("set_step_observer",

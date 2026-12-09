@@ -2147,15 +2147,43 @@ inline SimulationResult run_transient(
     // is in the sum. shortcut: no transmission lines (their ports are not graph edges).
     step::IslandCommonMode cm_rl;
     int cm_rl_on = -1;
-    auto rl_island_cm = [&](Vector& row, const Vector& inj) PULSIM_STEP_DRIVER {
+    auto rl_island_cm = [&](Vector& row, const Vector& inj, const topology::SwitchStateMask& m) PULSIM_STEP_DRIVER {
         if (cm_rl_on < 0) {
-            cm_rl_on = lines == nullptr && cm_rl.setup(graph, pool, history, diodes, nullptr, nullptr, true);
+            cm_rl_on = lines == nullptr && cm_rl.setup(graph, pool, history, diodes, nullptr, nullptr, true, true);
         }
-        if (cm_rl_on > 0) cm_rl.apply(row, pool, &inj);
+        if (cm_rl_on > 0) cm_rl.apply(row, pool, &inj, &m);
     };
+    // b_extra_fn declared linear between the grid instants (opts.b_extra_linear): the current
+    // step's ends lin_t0 / lin_t1 and the values read there (lin_b0 is the previous step's end
+    // read; lin_r0 / lin_r1 the times they were read at, NaN: none)
+    Real lin_t0 = std::numeric_limits<Real>::quiet_NaN(), lin_t1 = lin_t0, lin_r0 = lin_t0, lin_r1 = lin_t0;
+    Vector lin_b0, lin_b1;
+    if (opts.b_extra_linear && b_extra_next_jump) {
+        throw UnsupportedError("pwl", "b_extra_fn", "", "",
+            "run_transient: a b_extra_fn declared linear between steps "
+            "(interpolate_between_steps) cannot also declare jumps (next_jump_after).");
+    }
     // the user's injection, kept for lone_island_kcl (out of line: the default path has none)
     auto add_user_b = [&](Real at_t) PULSIM_STEP_DRIVER {
-        be_user = b_extra_fn(b_read_t(at_t));
+        if (opts.b_extra_linear) [[unlikely]] {
+            // inside the step (a restart stage, a split piece, a sub-step): the line between
+            // its end values, not a call (the run's first step, a resumed run's too: calls)
+            if (lin_r0 == lin_t0 && at_t >= lin_t0 && at_t < lin_t1) {
+                if (!(lin_r1 == lin_t1)) {
+                    lin_b1 = b_extra_fn(lin_t1);
+                    lin_r1 = lin_t1;
+                }
+                be_user = lin_b0 + ((at_t - lin_t0) / (lin_t1 - lin_t0)) * (lin_b1 - lin_b0);
+            } else {
+                be_user = b_extra_fn(at_t);
+                if (at_t == lin_t1) {
+                    lin_b1 = be_user;
+                    lin_r1 = at_t;
+                }
+            }
+        } else {
+            be_user = b_extra_fn(b_read_t(at_t));
+        }
         b_extra += be_user;
     };
     // `backward_euler`: a restart stage (no stored derivative), the
@@ -4979,7 +5007,7 @@ inline SimulationResult run_transient(
             // when its solve failed: not counted as a fallback
             if (((ok && count) || unheld) && !at_start) ++result.n_right_limit_fallbacks;
             if (unheld) ok = 0;
-            if (ok == 1 && cm_rl_on != 0) rl_island_cm(out, rl_b);   // (above: an island's common mode)
+            if (ok == 1 && cm_rl_on != 0) rl_island_cm(out, rl_b, m_out);   // (above: an island's common mode)
             // a turn-off taken late with its leftover kept: the solved row reads that current
             // through 1/g_off (a PSFB's -1.7e7 V), the next step starts from the states, not
             // from it; not published (the lines' copy only, L->rl_x still serves the step;
@@ -5544,6 +5572,14 @@ inline SimulationResult run_transient(
             t_reached = t;
             k_reached = k;
             const Real t_prev = t_prev_step = fixed_grid.at(k_off + k - 1);
+            if (opts.b_extra_linear) [[unlikely]] {   // the last step's end read starts this one
+                if (lin_r1 == t_prev) {
+                    std::swap(lin_b0, lin_b1);
+                    lin_r0 = t_prev;
+                }
+                lin_t0 = t_prev;
+                lin_t1 = t;
+            }
             // The heat the previous step queued, as this step's power.
             if (lt) lt->advance(opts.dt);
 

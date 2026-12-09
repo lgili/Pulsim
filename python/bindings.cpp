@@ -5633,6 +5633,14 @@ void init_module(py::module_& m) {
             BExtraFn b_extra_fn;
             std::function<Real(Real)> b_extra_next_jump;
             resolve_b_extra(b_extra_obj, b_extra_fn, b_extra_next_jump);
+            // its interpolate_between_steps declaration (a copy only then)
+            SimulationOptions lin_opts;
+            const SimulationOptions* run_opts = &opts;
+            if (pulsim_bindings_common::b_extra_linear(b_extra_obj)) {
+                lin_opts = opts;
+                lin_opts.b_extra_linear = true;
+                run_opts = &lin_opts;
+            }
             const pwl::NonlinearRefreshFn nl_refresh = transient_refresh(
                 graph, pool, enable_nonlinear_refresh, "pwl");
             // Convert optional initial_state to a Vector pointer.
@@ -5686,7 +5694,7 @@ void init_module(py::module_& m) {
             }
             {
                 py::gil_scoped_release rel;
-                result = run_transient(cache, graph, pool, opts,
+                result = run_transient(cache, graph, pool, *run_opts,
                                           switch_fn, b_extra_fn,
                                           start_from_dc_op,
                                           nl_refresh,
@@ -7873,6 +7881,14 @@ void init_module(py::module_& m) {
             BExtraFn b_extra_fn;
             std::function<Real(Real)> b_extra_next_jump;
             resolve_b_extra(b_extra_obj, b_extra_fn, b_extra_next_jump);
+            // its interpolate_between_steps declaration (a copy only then)
+            SimulationOptions lin_opts;
+            const SimulationOptions* run_opts = &opts;
+            if (pulsim_bindings_common::b_extra_linear(b_extra_obj)) {
+                lin_opts = opts;
+                lin_opts.b_extra_linear = true;
+                run_opts = &lin_opts;
+            }
             // Build a step_observer that calls the chain DIRECTLY in
             // C++ — no Python roundtrip per step.
             chain.set_solver_dt(opts.dt);   // rate groups: state at the tick
@@ -7914,7 +7930,7 @@ void init_module(py::module_& m) {
             SimulationResult result;
             {
                 py::gil_scoped_release rel;
-                result = run_transient(cache, graph, pool, opts,
+                result = run_transient(cache, graph, pool, *run_opts,
                                           switch_fn, b_extra_fn,
                                           start_from_dc_op,
                                           nl_refresh,

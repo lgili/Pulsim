@@ -186,7 +186,10 @@ at `v_out`, and halving `dt` only halves the error.
 (`discontinuity_restart=True`). The step with a
 discontinuity and the next two become SDIRK(2,2) steps (buck `i_L` error
 1.18e-2 A → 1.17e-7 A at T/50, order 2). A `b_extra_fn` that jumps must
-declare it (`fn.next_jump_after = lambda t: ...`) to be restarted. The gate of
+declare it (`fn.next_jump_after = lambda t: ...`) to be restarted; one whose value a
+`step_observer` sets every step (a sampled ramp) should declare
+`fn.interpolate_between_steps = True`, or the three restart steps read the new
+value for the whole step, half a step early. The gate of
 step `(t_{k-1}, t_k]` is then `switch_fn(t_{k-1})`: a closure with edges
 on the grid keeps its duty and moves one step; a left-continuous one
 (`t > te`) becomes one step late. Edges off the `dt` grid are second

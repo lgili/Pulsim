@@ -114,15 +114,32 @@ A number that only the state log holds is re-measured before any work is planned
   reads a speed-estimate spike of 1.12 % of ω after each load step against 0.32 % and passes
   `discontinuity_restart=False` for that reason; declaring a jump every step
   (`b_extra_next_jump`) gives 1.20 %.
-- Today: strict expected failure
-  `python/tests/test_b_extra_and_branch_index_contract.py::test_a_per_step_b_extra_keeps_its_timing_inside_a_restart_window`;
+- At the 3.0.1 tag: strict expected failure
+  `python/tests/test_b_extra_and_branch_index_contract.py::test_a_per_step_b_extra_keeps_its_timing_inside_a_restart_window`
+  (renamed `test_a_declared_linear_b_extra_keeps_its_timing_inside_a_restart_window`, no mark);
   `docs/known-limitations.md` row "Under the restart rule a `b_extra_fn` ..."; release notes.
 - [ ] 4.1 Design decision (mechanism measured, cure open): how a restart stage reads a per-step
   input (hold the step-start value, interpolate between the two end values at the stage time,
   or another rule), with the order of accuracy of each on the pinned case
-- [ ] 4.2 Done when: the strict expected failure passes and its mark is removed; the SMO example
+  - partial: decided and landed. The engine cannot tell a sampled ramp from a held value that
+    jumps, so the user declares it: `b_extra_fn.interpolate_between_steps = True` reads the line
+    between the step-end values inside a step; the default still calls the function at the
+    stage time (right for the M3C controller's held value: 0.517 % kept; the reverted linear
+    default read 1.87 %). Measured on a sampled 2 kHz sine through 1 mH with restart windows
+    (`test_a_declared_linear_b_extra_is_second_order_inside_restart_windows`), error of the
+    voltage applied on the restart steps at `dt` = 2 / 1 / 0.5 / 0.25 µs: declared 5.2e-5 /
+    1.3e-5 / 3.4e-6 / 9.1e-7 V (order 2), undeclared 1.25e-2 / 6.2e-3 / 3.1e-3 / 1.6e-3 V
+    (order 1). Missing: holding the step-start value was not implemented or measured (by the
+    same argument it is first order, off by -u'·dt/2), and the orders were measured on the
+    sampled sine, not on the pinned count signal (which has no `dt` refinement).
+- [x] 4.2 Done when: the strict expected failure passes and its mark is removed; the SMO example
   reads at most 0.35 % with the restart rule on and drops its `discontinuity_restart=False`; the
   examples guard (`PULSIM_RUN_EXAMPLES=1`) passes; the known-limitations row is removed
+  - The expected failure is now `test_a_declared_linear_b_extra_keeps_its_timing_inside_a_restart_window`
+    (the callback declares `interpolate_between_steps`; no mark); the undeclared default is
+    pinned by `test_an_undeclared_per_step_b_extra_reads_its_new_value_inside_a_restart_window`.
+    The SMO example declares it and runs with the rule: 0.321 % of ω. Examples guard: 141
+    passed. The known-limitations row is removed.
 
 ## 5. Gate-ramp sub-stepping cost
 - Symptom: with level-1 MOSFET / IGBT gates driven by a ramped pulse, the restart rule cuts each
