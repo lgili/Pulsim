@@ -37,6 +37,13 @@ namespace pulsim::blockchain {
 // DynAd — forward-mode dynamic AD scalar (arbitrary N = n_xc + n_y)
 // =============================================================================
 
+/// The Newton solve of a continuous subgraph's states failed: the step that
+/// asked for it is rejected (its own solve) or, on a committed step's re-solve,
+/// the run aborts naming it.
+struct ContinuousSolveError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
 struct DynAd {
     Real val = Real{0};
     std::vector<Real> d;
@@ -1316,6 +1323,30 @@ struct ContinuousSubgraph {
     // stamps f_nl[row] += gain * u_out,
     // and J_nl(row, probe_col) += gain * (dh/dy + dh/dx_c * S_c^-1 * df_c/dy).
     // -------------------------------------------------------------------------
+    /// solve_and_stamp's 2-cycle (`xa`, `xb` its two iterates): each state that
+    /// differs must be an inline bounded Integrator whose iterates straddle a
+    /// bound; it is set to that bound. False (nothing set) otherwise.
+    bool snap_to_integrator_bounds_(Vector& xa, const Vector& xb) const {
+        Vector out = xa;
+        bool any = false;
+        for (Index i = 0; i < xa.size(); ++i) {
+            if (std::abs(xa[i] - xb[i]) <= Real{1e-13} * (Real{1} + std::abs(xa[i]))) continue;
+            const CompiledNode* n = nullptr;
+            for (const auto& nd : nodes) {
+                if (nd.xc_idx == i && nd.desc.kind == ContinuousBlockKind::Integrator) n = &nd;
+            }
+            if (n == nullptr) return false;
+            const Real lo = n->desc.p1, hi = n->desc.p2;
+            const Real a = std::min(xa[i], xb[i]), b = std::max(xa[i], xb[i]);
+            if (std::isfinite(hi) && a <= hi && hi <= b) out[i] = hi;
+            else if (std::isfinite(lo) && a <= lo && lo <= b) out[i] = lo;
+            else return false;
+            any = true;
+        }
+        if (any) xa = out;
+        return any;
+    }
+
     void solve_and_stamp(const Vector& x_mna,
                          const device::StepCtx& ctx,
                          const Vector& xc_n,
@@ -1388,7 +1419,7 @@ struct ContinuousSubgraph {
             // An x_c left unconverged would be stamped silently, with u and its
             // Jacobian from the iterate before the last dx: a failed solve instead.
             constexpr int kMaxIt = 16;
-            bool converged = false, cycled = false;
+            bool converged = false;
             Real last_res = Real{0};
             Vector x_back1 = xc_out, x_back2 = xc_out;   // the last two iterates
             for (int it = 0; it < kMaxIt; ++it) {
@@ -1429,20 +1460,22 @@ struct ContinuousSubgraph {
                 }
                 const Vector dx = lu.solve(-Fc);
                 xc_out += dx;
-                // A hold law (an anti-windup bound) whose solution sits on its own
-                // switching surface has no root: Newton alternates between two
-                // iterates on either side (a bounded integrator reaching its bound
-                // on a grid point), and the clamped output is the bound on both.
-                // That case keeps the old result (the last iterate). shortcut: no
-                // Filippov sliding solve; upgrade if such a cycle shows up off a
-                // clamped output.
-                if (it >= 2 && (xc_out - x_back2).cwiseAbs().maxCoeff()
+                const bool small = dx.cwiseAbs().maxCoeff()
+                    <= Real{1e-13} * (Real{1} + xc_out.cwiseAbs().maxCoeff());
+                // A bounded integrator whose bound is crossed in the second half of
+                // the step has no root: Newton alternates between the iterate past
+                // the bound (integrating) and the one short of it (held). Its
+                // solution is its closed form, the state AT the bound; any other
+                // 2-cycle fails the solve.
+                bool at_bound = false;
+                if (!small && it >= 2 && (xc_out - x_back2).cwiseAbs().maxCoeff()
                         <= Real{1e-13} * (Real{1} + xc_out.cwiseAbs().maxCoeff())) {
-                    cycled = true;
+                    at_bound = snap_to_integrator_bounds_(xc_out, x_back1);
+                    if (!at_bound) break;
                 }
                 x_back2 = x_back1;
                 x_back1 = xc_out;
-                if (dx.cwiseAbs().maxCoeff() <= Real{1e-13} * (Real{1} + xc_out.cwiseAbs().maxCoeff())) {
+                if (small || at_bound) {
                     // Refresh one final AD pass at exact converged x_c
                     for (Size i = 0; i < nx; ++i) {
                         xc_ad[i] = DynAd::seed(xc_out[static_cast<Index>(i)], i, N);
@@ -1467,12 +1500,12 @@ struct ContinuousSubgraph {
                     break;
                 }
             }
-            if (!converged && !cycled) {
+            if (!converged) {
                 std::ostringstream os;
                 os << "continuous control subgraph: the Newton solve of its states did "
                       "not converge in " << kMaxIt << " iterations at t = " << ctx.t
                    << " (scaled residual " << last_res << ")";
-                throw std::runtime_error(os.str());
+                throw ContinuousSolveError(os.str());
             }
 
             // Exact Implicit Function Theorem sensitivity:

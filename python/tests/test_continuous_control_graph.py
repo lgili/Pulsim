@@ -636,3 +636,25 @@ def test_trbdf2_diode_turn_off_inside_a_comparator_landing_step(eps):
     assert float(i_l.min()) > -1e-9            # g_off leakage is ~2e-12 A
     assert float(np.min(np.abs(t - (td + eps)))) < 1e-12
     assert float(i_l.max()) == pytest.approx(i0, rel=1e-6)
+
+
+def test_pwl_bounded_integrator_holds_its_state_at_the_bound():
+    """A bounded integrator (gain 1e4, input +1 V) crossing its bound in the second half of a
+    pwl step has no Newton root; its state is held AT the bound (closed form). The old 2-cycle
+    exemption kept an iterate and the next step overshot to 1.01: after the input reverses at
+    150 us, u(170 us) read 0.8150 for both bounds below (the windup shows), and now reads
+    bound - 0.2 plus the same edge offset for both."""
+    def run(hi):
+        b = p.CircuitBuilder()
+        b.add_pulse_voltage_source("Vp", "vp", "gnd", 1.0, -1.0, 150e-6, 1.0, 2.0, 1e-9, 1e-9)
+        b.add_resistor("R_in", "vp", "gnd", 1e3)
+        b.add_resistor("R_u", "u", "gnd", 1e3)
+        ch = p.MixedDomainBlockChain(rate=p.Rate.continuous())
+        ch.add("intg", p.Integrator(gain=1e4, output_min=-10.0, output_max=hi),
+               inputs=dict(x="vp"), output="u_cmd")
+        ch.drive_source(b, "u_cmd", ("v", "u", "gnd"))
+        res = p.simulate(b, 2e-4, dt=1e-6, engine="pwl", step_observer=ch.make_step_observer(b))
+        t = np.asarray(res.times)
+        return float(np.asarray(res.v("u"))[np.searchsorted(t, 170e-6 - 1e-12)]) - (hi - 0.2)
+    off_a, off_b = run(1.0072), run(1.0077)   # crossings at 100.72 and 100.77 us
+    assert off_a == pytest.approx(off_b, rel=1e-6)

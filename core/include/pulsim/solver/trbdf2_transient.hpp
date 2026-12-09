@@ -4272,17 +4272,21 @@ inline SimulationResult run_transient_trbdf2(
                 // BDF2 history term. `h` is the FULL step there, while
                 // the matrix is still the one factored at gamma*h — the
                 // identity c1/h == 2/(gamma*h) is what allows that.
-                if (sdirk && ed_sf) {
-                    step_ctx = {gs * h, pwl::TrBdf2Stage::BackwardEuler, t + h_pt};
-                    ed_sdirk_base(x_g, (Real{1} - gs) / gs);
-                    step_ctx.t = t + h;
-                } else {
-                    hs.capture_gamma(x_g);
-                    step_ctx = step::TrBdf2::stage(h, 1).ctx();
-                    step_ctx.t = t + h;
+                try {   // the continuous states' re-solve at the stage point
+                    if (sdirk && ed_sf) {
+                        step_ctx = {gs * h, pwl::TrBdf2Stage::BackwardEuler, t + h_pt};
+                        ed_sdirk_base(x_g, (Real{1} - gs) / gs);
+                        step_ctx.t = t + h;
+                    } else {
+                        hs.capture_gamma(x_g);
+                        step_ctx = step::TrBdf2::stage(h, 1).ctx();
+                        step_ctx.t = t + h;
+                    }
+                } catch (const blockchain::ContinuousSolveError&) {
+                    stage_ok = false;
                 }
                 x_1 = x_g;           // Newton warm start
-                stage_ok =
+                stage_ok = stage_ok &&
                     solve_dispatch(mask_step, hg, b_stage, x_1, /*trap=*/false);
                 ++st.n_solves;
                 if (sens.on() && stage_ok) [[unlikely]] {
@@ -4838,8 +4842,16 @@ inline SimulationResult run_transient_trbdf2(
                     ? cont_rt.xdot_n.data() : nullptr;
                 const auto g0_c = csg.eval_guards(x, cont_rt.xc_n, cont_chain->signals(), t,
                                                   cont_rt.regions, cont_rt.cmp_states, xdot0_ptr);
+                // a failed solve of the continuous states rejects the step
+                bool xc_failed = false;
+                auto xc_or_fail = [&](auto&& solve) -> Vector {
+                    try { return solve(); }
+                    catch (const blockchain::ContinuousSolveError&) { xc_failed = true; }
+                    return cont_rt.xc_n;
+                };
                 const Vector xc_g_loc = (sdirk && ed_sf)
-                    ? solve_xc_at(x_g, gs * h, device::Formula::BackwardEuler, t + h_pt, cont_rt.xc_n)
+                    ? xc_or_fail([&] { return solve_xc_at(x_g, gs * h, device::Formula::BackwardEuler,
+                                                          t + h_pt, cont_rt.xc_n); })
                     : cont_rt.xc_gamma;
                 Vector xdot_g_loc;
                 const Real* xdot_g_ptr = nullptr;
@@ -4854,10 +4866,15 @@ inline SimulationResult run_transient_trbdf2(
                 const auto gg_c = csg.eval_guards(x_g, xc_g_loc, cont_chain->signals(), t + h_pt,
                                                   cont_rt.regions, cont_rt.cmp_states, xdot_g_ptr);
                 const bool esdirk_stage = sdirk && ed_sf;
-                const Vector xc_1_loc = solve_xc_at(
+                const Vector xc_1_loc = xc_or_fail([&] { return solve_xc_at(
                     x_1, esdirk_stage ? gs * h : h,
                     esdirk_stage ? device::Formula::BackwardEuler : device::Formula::Bdf2Stage2,
-                    t + h, esdirk_stage ? cont_s2_psi : cont_rt.xc_n);
+                    t + h, esdirk_stage ? cont_s2_psi : cont_rt.xc_n); });
+                if (xc_failed) {
+                    h = std::max(Real{0.5} * h, h_min);
+                    ++st.n_reject;
+                    return step::Verdict::Reject;
+                }
                 Vector xdot_1_loc;
                 const Real* xdot_1_ptr = nullptr;
                 if (has_slide && xc_1_loc.size() > 0 && h > Real{0}) {
@@ -4915,8 +4932,13 @@ inline SimulationResult run_transient_trbdf2(
                                 trial_ok = false;
                             }
                             if (!trial_ok || !x_trial.allFinite()) return false;
-                            const Vector xc_tr = solve_xc_at(
-                                x_trial, dts, device::Formula::Trapezoidal, t_loc, cont_rt.xc_n);
+                            Vector xc_tr;
+                            try {
+                                xc_tr = solve_xc_at(x_trial, dts, device::Formula::Trapezoidal,
+                                                    t_loc, cont_rt.xc_n);
+                            } catch (const blockchain::ContinuousSolveError&) {
+                                return false;
+                            }
                             Vector xdot_tr;
                             const Real* xdot_tr_ptr = nullptr;
                             if (has_slide && xc_tr.size() > 0 && dts > Real{0} && cont_rt.xdot_n.size() == xc_tr.size()) {
