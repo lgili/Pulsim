@@ -2161,7 +2161,7 @@ inline SimulationResult run_transient(
             const Index k = bi < rl_ent.size() ? rl_ent[bi] : Index{-1};
             cm_rl_unheld[i] = k >= 0 && static_cast<Size>(k) < rl_cut.size() && rl_cut[static_cast<Size>(k)];
         }
-        cm_rl.apply(row, pool, &inj, &m, &cm_rl_unheld);
+        cm_rl.apply(row, pool, &inj, &m, &cm_rl_unheld, &m);
     };
     // b_extra_fn declared linear between the grid instants (opts.b_extra_linear): the current
     // step's ends lin_t0 / lin_t1 and the values read there (lin_b0 is the previous step's end

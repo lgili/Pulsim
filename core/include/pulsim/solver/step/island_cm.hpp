@@ -366,11 +366,13 @@ struct IslandCommonMode {
 
     // The islands' summed KCL at x, then their shifts. inj: the node rows' injected currents
     // (+inj draws its current out of the node), part of that sum; null: none.
-    // mask: the row's mode (its diodes' bits), read for the U nodes' weights. unheld: per u_ind,
+    // mask: the row's mode (its diodes' bits), read for the U nodes' weights; flips (== mask): a
+    // plain diode the shift leaves on its forbidden side is turned in it. unheld: per u_ind,
     // 1 when the row left that inductor unpinned: its component is not shifted. A component whose
     // weights or shifts are singular is not shifted either; the others are.
     void apply(Vector& x, const pwl::DevicePool& pool, const Vector* inj = nullptr,
-               topology::SwitchStateMask* mask = nullptr, const std::vector<char>* unheld = nullptr) {
+               const topology::SwitchStateMask* mask = nullptr, const std::vector<char>* unheld = nullptr,
+               topology::SwitchStateMask* flips = nullptr) {
         sum.setZero();
         const Index nn = static_cast<Index>(sn.size());
         auto sn_of = [&](Index v) { return v >= 0 && v < nn ? sn[static_cast<Size>(v)] : Index{-1}; };
@@ -507,7 +509,8 @@ struct IslandCommonMode {
                 const Vector ac = ok ? Vector(f.solve(sc)) : Vector::Zero(m);   // singular: this one not shifted
                 for (Index i = 0; i < m; ++i) alpha[is[static_cast<Size>(i)]] = ac[i];
             }
-            if (mask == nullptr || pass >= fl_done.size()) break;
+            // flips: the row's published mask, the same object as mask (the fixed engine's cut rows)
+            if (flips == nullptr || flips != mask || pass >= fl_done.size()) break;
             auto shifted = [&](Index v) {
                 return v >= 0 && v < nn && sn[static_cast<Size>(v)] >= 0
                     ? x[v] - alpha[sn[static_cast<Size>(v)]] * w[static_cast<Size>(v)]
@@ -537,7 +540,7 @@ struct IslandCommonMode {
                 const Real v = stamping::read_node_voltage(x, d.from) - stamping::read_node_voltage(x, d.to);
                 const Real di = models::SwitchedDiode::branch_current(!on, v, d.params()) -
                                 models::SwitchedDiode::branch_current(on, v, d.params());
-                mask->set(d.switch_idx, !on);
+                flips->set(d.switch_idx, !on);
                 for (const auto& [n, sgn] : {std::pair<Index, Real>{d.from, Real{1}}, std::pair<Index, Real>{d.to, Real{-1}}}) {
                     const Index u = n >= 0 && n < nn ? u_at[static_cast<Size>(n)] : Index{-1};
                     if (u >= 0) u_di[u] += sgn * di;

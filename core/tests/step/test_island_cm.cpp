@@ -108,13 +108,12 @@ TEST_CASE("island_cm: a resistor from a loose node into another island refuses b
 TEST_CASE("island_cm: an island that cannot be shifted leaves the others shifted", "[island_cm]") {
     // A: qa reaches its core only through a diode with g_off = 0 (OFF): w_qa = 0, and A's
     // shift equation is 0 = sum. B: an ordinary loose-node island. B is still shifted.
-    // Da reverse-biased (qa 0 V, na 0.3 V): an OFF diode with forward bias is turned ON by apply
     for (const bool unheld : {false, true}) {
         Row c;
         core(c.b, "a", false);
         c.b.add_inductor("La", "pa", "qa", 1.0);
         c.b.add_resistor("Rga", "qa", "gnd", 1e6);
-        c.b.add_diode("Da", "qa", "na", 1e3, 0.0);
+        c.b.add_diode("Da", "na", "qa", 1e3, 0.0);
         core(c.b, "b", true);
         c.b.add_inductor("Lb", "pb", "qb", 1.0);
         c.b.add_resistor("Rgb", "qb", "gnd", 1e6);
@@ -154,7 +153,7 @@ TEST_CASE("island_cm: a diode the shift leaves on its forbidden side is flipped 
     topology::SwitchStateMask m(c.b.graph().num_switches());   // Da OFF
     const Size k = c.d->entries()[0].switch_idx;
     std::vector<char> uh(c.cm.u_ind.size(), 0);
-    c.cm.apply(c.x, c.b.pool(), nullptr, &m, &uh);
+    c.cm.apply(c.x, c.b.pool(), nullptr, &m, &uh, &m);
     CHECK(m.get(k));
     // the shifted row: Da ON (na - qa = i/g_on >= 0) and the island's sum met (|v| far below 0.3)
     CHECK(c.v("na") - c.v("qa") >= -1e-12);
