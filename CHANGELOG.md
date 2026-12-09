@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-09
+
+Three fixes for defects found in 3.0.0. No API change; the numbers that move are listed under each entry.
+
 ### Fixed: a floating secondary's voltage to ground in the cut rows
 
 On the fixed-step engine (`engine='pwl'`) with the restart rule on (the

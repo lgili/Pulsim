@@ -125,7 +125,7 @@ void init_module(py::module_& m) {
     m.doc() = "Pulsim kernel — PWL state-space cache, "
               "trapezoidal companion, Newton, and the "
               "high-level CircuitBuilder API.";
-    m.attr("__version__") = "3.0.0";
+    m.attr("__version__") = "3.0.1";
 
     using namespace pulsim;
 
