@@ -3605,7 +3605,13 @@ void init_module(py::module_& m) {
         .def_readonly("sample", &ReinitRecord::sample)
         .def_readonly("cause", &ReinitRecord::cause,
                       "The switch the impulsive energy dW is booked to "
-                      "(pulsim.losses.impulse_losses).");
+                      "(pulsim.losses.impulse_losses).")
+        .def_readonly("charges", &ReinitRecord::charges,
+                      "A capacitor loop's impulse charge [C] through each of "
+                      "devices, from -> to (the sign of i(device)); NaN where "
+                      "KCL at its terminals does not decide it; empty when the "
+                      "engine attributes none. res.avg / res.integral and "
+                      "device_loss_summary add it to i(device).");
 
     py::class_<CommutationEvent>(m, "CommutationEvent",
         "Sub-step commutation timing event (V2.2 + V3).")
@@ -4352,6 +4358,7 @@ void init_module(py::module_& m) {
                     rr.projection_gap = d["projection_gap"].cast<Real>();
                     rr.sample = d["sample"].cast<long>();
                     if (d.contains("cause")) rr.cause = d["cause"].cast<std::string>();
+                    if (d.contains("charges")) rr.charges = d["charges"].cast<std::vector<Real>>();
                     r.reinit_records.push_back(std::move(rr));
                 }
             },

@@ -22,6 +22,7 @@ import numpy as np
 import pytest
 
 import pulsim as p
+from pulsim._recorders import impulse_charge
 
 # the next release's defaults, passed explicitly
 REL = dict(engine="pwl", discontinuity_restart=True, enable_substep_state_correction=True,
@@ -253,7 +254,10 @@ def test_switch_resistor_inductor_charges_are_the_in_loop_quadrature(ideal):
     r = _run_rec(b, t_end, 5e-8, [f"i({n})" for n in names], [(0.0, t_end)], fn)
     s, s0 = _summary(b, r, switch_fn=fn), _summary(b, _hidden(r), switch_fn=fn)
     for n in names:
-        q_loop = r.recorded["q"].windows[f"i({n})"]["integral"][0]
+        # the summary also takes the capacitor-loop impulses through the device
+        # (Cs dumped through Q1 as it closes: ReinitRecord.charges); the window
+        # is the regular part
+        q_loop = r.recorded["q"].windows[f"i({n})"]["integral"][0] + impulse_charge(r, n, 0.0, t_end)
         assert s[n]["i_avg"] * t_end == pytest.approx(q_loop, rel=1e-9, abs=0.0), n
         assert abs(s0[n]["i_avg"] * t_end / q_loop - 1) > 1e-8, n   # the rows matter here
     if ideal:
@@ -330,6 +334,8 @@ def test_held_rows_keep_the_old_start_only_on_their_step():
     loop = r.recorded["q"].windows["i(D1)"]["integral"]
     h0 = _hidden(r)
     for k, w in enumerate(wins[:2]):
-        assert r.integral("i(D1)", *w) == pytest.approx(loop[k], rel=1e-9, abs=0.0), w
+        q_imp = impulse_charge(r, "D1", *w)   # res.integral takes the records' charges
+        assert r.integral("i(D1)", *w) - q_imp == pytest.approx(loop[k], rel=1e-9, abs=0.0), w
         assert abs(h0.integral("i(D1)", *w) / loop[k] - 1) > 1e-4, w
-    assert abs(r.integral("i(D1)") - loop[2]) <= len(steps) * dt * 2 * i_max
+    q_imp = impulse_charge(r, "D1", 0.0, t_end)
+    assert abs(r.integral("i(D1)") - q_imp - loop[2]) <= len(steps) * dt * 2 * i_max

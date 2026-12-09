@@ -679,15 +679,15 @@ def test_an_inductor_at_the_redecided_diode_into_a_load_it_feeds_books_nothing(s
     assert list(r.reinit_records) == []
 
 
-@pytest.mark.parametrize("split", [False, pytest.param(True, marks=pytest.mark.xfail(
-    strict=False, reason="the split's stage 1 misses the stop: a false 0.605 uJ (known limitation)"))])
+@pytest.mark.parametrize("split", [False, True])
 def test_a_resistor_decay_a_diode_stops_is_not_a_jump(split):
     """1 A in 1 uH freewheels through D into 100 V + 1 kOhm: L/R = 1 ns, and the current
     reaches 0 at 1 ns * ln(11) = 2.4 ns, where D holds it (the exact engine at 0.1 ns books
     nothing). Without the split its 1100 V row-0 v_L is believed (the current stopped in
     stage 1): no record (0.5 uJ without the resistors in the bound). Under the split the
-    probe's stage 1 does not see the stop, the rate is not believed, and a false 0.605 uJ
-    is booked (docs/known-limitations.md); the trajectory is right either way."""
+    step is cut where the probe reads the current come to rest; that first piece's own
+    stage 1 does not reach the stop, and before 3.1 the rate was not believed there: a
+    false 0.605 uJ record. The piece that ends at the current's rest now counts as stopped."""
     b = p.CircuitBuilder()
     b.add_voltage_source("V", "vo", "gnd", 100.0)
     b.add_diode("D", "gnd", "a", 1e3, 1e-9)

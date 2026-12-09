@@ -244,16 +244,22 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   trajectory), the summary's Newton devices and `pulsim.design`'s other
   readings (`v_out`, the declared node averages); a line that ends at a
   mixed-mode step's held-pieces row (`quadrature_starts["held"]`) keeps
-  its old start too (on the boost below with 100 nF the diode charge
-  reads −7.98e-4, the in-loop record −8.08e-4: both are the diode's
-  turn-on collapse of the capacitor from V_th, which the run records in
-  `reinit_records`, not in the window integrals). A step that
+  its old start too (on the boost below with 100 nF one turn-on in 150
+  is sub-stepped: the stored pass draws one line over its 63 sub-steps,
+  +1.09e-7 C, where the in-loop record follows them). The diode's turn-on
+  collapse of the capacitor from V_th is a `capacitor_loop` record whose
+  charge (`ReinitRecord.charges`) `res.avg` / `res.integral` /
+  `time_average` and the summary add to the diode since 3.1 (the 100 nF
+  boost read −7.98e-4 before, +9.9e-6 now); a kernel recorder's window
+  keeps the regular part (the in-loop record −8.08e-4), as a window that
+  spans a `resume_from` could not take the first run's records. A step that
   carries a re-initialisation record starts from its stored quadrature
   start where it has one, not from its end sample. Without
   the rule nothing is stored and every reader reads 3e-12, because the
   trapezoid is then the method. A snubbed boost (1 nF across the diode,
-  `dt` = T/400, rule + split) closes to −9.98e-6 at `V_th = 0.7`
-  (−2.2e-7 with the recorded turn-on collapses added; summary −9.98e-6)
+  `dt` = T/400, rule + split) closes to −2.2e-7 at `V_th = 0.7` with the
+  recorded turn-on collapses added, in `res.avg` and the summary alike
+  (−9.98e-6 before 3.1; about 2e-11 C per turn-on is left, not explained)
   and +4.3e-9 at `V_th = 0` (summary −3.1e-7): its turn-on inside the
   first stage of the gate-edge restart step is located. Without the split
   nothing locates it: the capacitance's charging ramp up to the turn-on is
@@ -338,9 +344,11 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   run over the whole circuit, not the inductor's loop. A decay that leaves less
   than that threshold reads as stopped (a resistor near 1/g_leak, or L/(R·γh)
   below about 1e-8); a decay a diode stops (1 A in 1 µH into 100 V + 1 kΩ,
-  stopped at 2.4 ns) is believed without the split (no record, as the exact
-  engine) but not under it, whose stage 1 does not end at zero there (a false
-  0.605 µJ; the samples are right). A saturable core's allowance is
+  stopped at 2.4 ns) is believed with or without the split (no record, as the
+  exact engine): under the split the step's first piece ends where the probe
+  read the current come to rest, and that piece counts as stopped although its
+  own stage 1 does not reach zero (before 3.1 it booked a false 0.605 µJ; the
+  samples were right). A saturable core's allowance is
   widened by L(0)/L(i0) up to the same bound (its flux rate grows as a stopping
   current leaves saturation; 0.85 µJ booked falsely before). An inductor
   whose row-0 voltage is above the bound keeps the old record, which without the

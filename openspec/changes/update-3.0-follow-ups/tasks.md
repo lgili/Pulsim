@@ -372,6 +372,16 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   `python/tests/test_switch_state_record.py` (snubber across the diode, rectifier charge through
   any device, the line-inductance bridge, the reference bridge at V_th = 0.7, all on `pwl`)
   - diagnosed 2026-12-09: with every charge (and the `∫v/R` reference) read through `res.avg` / the summary, not a sample trapezoid, the rectifier cells (transformer, VCVS), the line-inductance bridge and the reference bridge pass (marks off); left: the snubber at V_th = 0.7 misses −8.0e-4 / −1.0e-5 (100 nF / 1 nF), the turn-on's `capacitor_loop` charge Cs·(V_th − ~0) held only in `reinit_records` (the exact engine misses the same); at V_th = 0 −3.1e-7 / +4.1e-8, unexplained
+  - partly fixed 2026-12-09 (stays open): the build showed the record is written by the start-up jump
+    check (not the ideal-element path) and listed every switching element at the capacitor's nodes,
+    cause = the first (Q1, OFF then). A capacitor-loop record now keeps only the elements that conduct
+    after the event, each with the charge KCL puts through it (`ReinitRecord.charges`), and `res.avg` /
+    `res.integral` / `time_average(res, "i(X)")` / the summary's `i_avg` add it (a Recorder window keeps the regular part): −8.0e-4 → +9.9e-6
+    (100 nF), −1.0e-5 → −2.2e-7 (1 nF); the D1 turn-on energy moves from Q1 to D1. Still above the 1e-9
+    bound: one sub-stepped turn-on per 100 nF run (the stored pass drops the held sub-step starts:
+    +1.09e-7 C; the in-loop record is right) and ~2e-11 C per turn-on, not explained. The exact engine
+    misses the same charge through its own record path (`dsed/builder_adapter.hpp`, no charges yet). V_th = 0, 1 nF: two steps per period with Q1
+    and D1 both OFF read 8.5e-11 C more by KCL than i(D1) (45 min, cause not found)
 - [x] 9.2 F-5-4 (fixed engine): a diode current that jumps at a V_th = 0.7 turn-on is stored
   without its right limit, so the trapezoid of the trace ramps it: bridge charge +4.9e-3 at
   `dt` = 1 µs. Strict mark: `test_diode_state_reconstruction.py::test_bridge_diode_charge_closes_against_the_dc_side[0.7-pwl]`
@@ -442,7 +452,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   (lines 117-134; exact engine at its default options; reason F-SB-3, while CHANGELOG.md
   "Exact engine: every event projection is recorded, rule on or off (F-R-3, F-SB-3)" says the
   projection is now recorded)
-- [ ] 9.13 A default-configuration mark with no finding id: under the event split (on by
+- [x] 9.13 A default-configuration mark with no finding id: under the event split (on by
   default with the restart rule) a current that a diode stops (1 A in 1 µH into 100 V + 1 kΩ,
   stopped at 2.4 ns) books a false 0.605 µJ record; the samples are right. Non-strict mark on
   the `True` cell of `test_release_findings_a.py::test_a_resistor_decay_a_diode_stops_is_not_a_jump`
@@ -450,6 +460,11 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   first (cause unknown beyond the mark's reason, "the split's stage 1 misses the stop"); stop
   rule: the stage that books the record identified on the pinned case
   - diagnosed 2026-12-09: one `cut_set` record at t = 0, dW = 6.05e-7 J = ½·L·(1.1 A)², only when the split ends the first piece exactly at the stop (dt = 1e-7; not 1e-8, 1e-9); the start-up jump check believes the inductor voltage only if the current stopped in stage 1 (read, not yet confirmed with a build)
+  - fixed 2026-12-09: a build experiment showed the first piece is not a located diode turn-off but the
+    split's ramp-end cut (the probe of the uncut step reads the current come to rest and cuts there); that
+    piece's stage 1 ends at +0.0148 A, so the check took the resistor's drop out of the bound and the decay
+    became a jump. A piece that ends at its own inductor's rest (|i| within the stop tolerance) now counts as
+    stopped: no record (was 6.05e-7 J); the mark is off; the decay-into-a-resistor controls still record
 
 ## 10. Docs not re-read under 3.0, and two re-read results nobody explained
 - [ ] 10.1 Enumerate, then re-run, the figures `update-number-changing-release` task 4.5 left
