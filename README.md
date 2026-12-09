@@ -18,7 +18,7 @@
 [![C++23](https://img.shields.io/badge/C%2B%2B-23-00599c?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/23)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Citation](https://img.shields.io/badge/cite-CITATION.cff-orange.svg)](CITATION.cff)
-[![v3.0.0 release](https://img.shields.io/badge/release-v3.0.0-success.svg)](CHANGELOG.md)
+[![v3.0.1 release](https://img.shields.io/badge/release-v3.0.1-success.svg)](CHANGELOG.md)
 
 [**Docs**](https://lgili.github.io/Pulsim/) ·
 [**Tutorials**](docs/tutorials/) ·
@@ -412,6 +412,7 @@ them is on the roadmap.
 | **v2.0.0** | Breaking: `engine='auto'` routing, devices that refuse instead of guessing — see [What's new in v2.0](#whats-new-in-v20) | ✅ released 2026-09-08 |
 | **v2.1.0** | Opt-in exact-engine features, `esdirk43`, ideal switches, external devices, new devices; silent wrong answers fixed — see [What's new in v2.1](#whats-new-in-v21) | ✅ released 2026-11-25 |
 | **v3.0.0** | Breaking: the improvements built behind options become the defaults (restart rule and event split on the fixed-step engine, the exact engine's output rule, undriven switches refused) — see [What's new in v3.0](#whats-new-in-v30) | ✅ released 2026-12-05 |
+| **v3.0.1** | Fixes: a forward converter on `trbdf2` without `dt` read the wrong output; junction heat under the restart rule; a floating secondary's voltage to ground in the rows stored at a current cut — see [CHANGELOG](CHANGELOG.md) | ✅ released 2026-12-09 |
 
 ---
 
@@ -423,7 +424,7 @@ If you use Pulsim in academic work, please cite:
 @software{pulsim,
   author  = {Gili, Luiz Carlos},
   title   = {Pulsim: A piecewise-linear state-space simulator for switched-mode power electronics},
-  version = {3.0.0},
+  version = {3.0.1},
   url     = {https://github.com/lgili/Pulsim},
   year    = {2026},
 }

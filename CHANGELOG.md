@@ -6,6 +6,93 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-09
+
+Three fixes for defects found in 3.0.0. No API change; the numbers that move are listed under each entry.
+
+### Fixed: a floating secondary's voltage to ground in the cut rows
+
+On the fixed-step engine (`engine='pwl'`) with the restart rule on (the
+default), the rows stored at a current cut (the right limits that
+`pulsim.with_event_limits(res)` shows) could hold round-off in the
+potential of a floating subnet held to ground only by resistors. Tutorial
+03's flyback stored its secondary (`sec_gnd`, `sec_pos`, `vout`) at about
+5.4e12 V on 535 of its 1000 cut rows and warned that `sec_gnd` reached
+5.413e12 V; the voltages inside the secondary were right. The cut row's
+solve runs over a step of about 3e-17 s, where the output capacitor's
+1.6e12 S drowns the 1 GΩ tie. The row now takes one exact step of the
+subnet's own current balance (the same correction the split steps already
+apply to diode-free islands, here with a diode or switch inside the
+subnet counted as inside it), so the secondary's voltage to ground is
+what its tie sets.
+
+What moves (only runs with such a subnet, `engine='pwl'`, restart rule on; with the rule
+off, only the right-limit rows a step listener asks for, which take the same correction):
+
+| Reading | Before | After |
+|---|---|---|
+| Tutorial 03 flyback, 10 ms: largest `sec_gnd` on the cut rows | 5.413e12 V (535 rows above 1 kV) | 0.0451 V (the grid's own value) |
+| Same run: warning "node sec_gnd reached …" | printed | not printed |
+| Same circuit with a 1 MΩ tie, 2 ms: `i_peak` of the tie in `device_loss_summary` | 7.39e-9 A (read from a cut row) | 3.53e-10 A |
+
+The grid rows, the states, the cut records and every other loss figure
+are unchanged bit for bit; so is every row of a circuit without such a
+subnet (the 388 fixed-engine identity cells). Not changed: the
+variable-step engine (`engine='trbdf2'`), whose rows of that secondary
+still carry the round-off (`docs/known-limitations.md`).
+
+### Fixed: junction heat under the restart rule reaches the thermal network in full
+
+On the fixed-step engine (`engine='pwl'`) with the restart rule on (the
+default), part of each device's booked conduction heat never reached its
+thermal network: the three restart steps after every edge read no stored
+capacitor current, so they dropped the half step of heat the step before the
+edge still owed, and the step after the window delivered half of the last
+restart step's heat a second time. The ledger (`heat_injected`) counted every
+joule, so nothing flagged it; the junction temperature was low by an amount
+proportional to `dt`. A restart step now injects `(2/3)·(E/h + S/2)` (`E` its
+booked heat, `S` the power the previous step left in the capacitors' current;
+a step split at an event inside it uses the same balance with its trapezoidal
+first piece), so the delivered energy equals the booked energy however
+restart and ordinary steps alternate.
+
+What moves (only runs with loss ports, `engine='pwl'`, restart rule on):
+
+| Reading | Before | After |
+|---|---|---|
+| Tutorial 11 closed-loop `T_j` (last 1 ms mean), `dt` = 1 / 0.5 / 0.2 / 0.1 µs | 71.0137 / 71.0752 / 71.1163 / 71.1306 °C | 71.1480 / 71.1467 / 71.1459 / 71.1456 °C (converged value about 71.1456 °C) |
+| Tutorial 11 booked Q1 heat, same step sizes | 30.6900 / 30.6963 / 30.7006 / 30.7022 W | 30.7062 / 30.7049 / 30.7042 / 30.7040 W (the hotter junction reads the tables higher) |
+| Tutorial 11 heat reaching the network minus the booked heat, `dt` = 1 / 0.2 µs | −0.1144 / −0.0253 W | +3.1e-7 / +1.4e-8 W |
+| 10 kHz chopper of `test_device_losses_kernel.py`, network vs `heat_injected` (1200 restart steps) | −4.1e-10 | −3.7e-10 |
+
+A restart step's stored sample of a heat current (for example the ambient
+source's branch current) now reads the delivery power above, not the step's
+booked power. A fixed-step snapshot taken under the rule now carries that
+power (loss state version 2), so `engine='trbdf2'` resumed from it starts from
+the power the capacitors actually hold. Runs with the rule off (snapshots
+included), runs without loss ports and `engine='trbdf2'` are unchanged bit for
+bit.
+
+### Fixed: a forward converter on `trbdf2` without `dt` read the wrong output
+
+- **Variable step (`trbdf2`) without `dt`: a forward converter's rectifier diode
+  held in the wrong state.** Without `dt` the engine's smallest steps scale with
+  the run length (at 10 ms: 1e-13 s, and 1 ns just after the chatter guard gives
+  up on a diode). That 1 ns step was accepted with its error far above
+  tolerance across the primary's 2.2e-11 s turn-off decay, and the rectifier
+  diode then stayed OFF while forward-biased. On
+  `projects/converters/forward` (10 ms) V_o read 4.5692 / 9.0033 / 7.3097 V at
+  `rtol` 1e-3 / 1e-5 / 1e-7, with a held-diode warning; it now reads 4.47701 /
+  4.47681 / 4.47693 V with no warning, against 4.47693 V for the same engine
+  with `dt` = 1e-7 at each `rtol`. A 1 ns step whose filtered error estimate is still above
+  tolerance is now rejected and the step shrinks instead. Where shrinking cannot
+  help (more than 64 such rejects within one chatter window, as on the
+  phase-shift full bridge example) the run keeps the old behaviour for the rest
+  of the run. A remaining gap: at `rtol` 1e-3 the primary current reads
+  -0.027 A on one sample at the 194 us turn-off (it read -2068 A); that step is
+  at the 1e-13 s floor, longer than the circuit's 2.3e-14 s leakage mode.
+  (`python/tests/test_followup_forward_trbdf2_no_dt.py`)
+
 ## [3.0.0] - 2026-12-05
 
 ### Defaults changed (the number-changing release)

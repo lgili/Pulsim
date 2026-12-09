@@ -522,12 +522,21 @@ res.device_energy("Q1")        # E_on, E_off, E_cond_electrical, E_cond_table, n
   the network receives it over two steps (h/2 + h/2), exactly in sum
   while every step is trapezoidal (`discontinuity_restart=False`). A
   backward-Euler / SDIRK step (the restart rule, the default, or a
-  commutation split) keeps no
-  capacitor current, so at each switch between step kinds up to half a
-  step's heat can be lost or delivered twice while `heat_injected`
-  counts the full amount. Measured on the 10 kHz chopper of the tests
-  (20 ms, 1200 restart steps): the network's energy matches
-  `heat_injected` within 4e-10 (2.7e-13 without restarts).
+  commutation split) keeps no capacitor current, so it injects
+  `(2/3)·(E/h + S/2)` in place of `E/h` (`S` the power the last step
+  left in the capacitors' current; a split step's trapezoidal first
+  piece enters the same balance): the network then receives the booked
+  heat however restart and trapezoidal steps are chained, the heat of
+  an edge spread over the restart window and the step after it. Since
+  [Unreleased]; before, up to half a step's heat was lost or delivered
+  twice at each switch between step kinds (tutorial 11 at `dt` = 1 µs:
+  0.114 W of 30.69 W short, the junction 0.13 K low). Measured: the
+  10 kHz chopper of the tests (20 ms, 1200 restart steps) matches
+  `heat_injected` within 3.7e-10 (2.5e-13 without restarts); tutorial
+  11's network intake matches the booked heat less `heat_pending`
+  within 1.0e-8 at 1 µs and 4.6e-10 at 0.2 µs. A restart step's stored
+  sample of a heat current (the ambient source's branch current, for
+  instance) reads that delivery power, not the step's booked power.
   Ten 1 mJ events into 0.01 J/K with no leak raise the junction
   1.000 K (1e-6). `res.heat_injected + res.heat_pending` equals the
   recorded event and conduction energy within 1e-12 (the last step's
