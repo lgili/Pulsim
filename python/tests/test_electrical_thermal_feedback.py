@@ -264,7 +264,8 @@ def test_electrical_feedback_resume_matches_uninterrupted(via_pickle, sim_kw):
 def test_non_feedback_bit_identity():
     """With electrical_feedback=False, waveforms and electrical energies are
     bit-identical to omitting V_on / electrical_feedback, and snapshots stay
-    version 1."""
+    below version 3 (version 2 here: the restart rule's carried heat power,
+    3.0.1)."""
     b1, fn1 = _parallel_switches(feedback=False, with_sense_resistors=True)
     b2, fn2 = _parallel_switches(feedback=False, with_sense_resistors=True)
     b_no_von = p.CircuitBuilder()
@@ -289,7 +290,7 @@ def test_non_feedback_bit_identity():
     assert r1.device_energy("S2")["E_cond_electrical"] == r_no_von.device_energy("S2")["E_cond_electrical"]
     s1 = r1.final_snapshot.__getstate__()
     s2 = r2.final_snapshot.__getstate__()
-    assert s1[17][0] == 1.0
+    assert s1[17][0] == 2.0
     assert s1[17] == s2[17]
     assert pickle.dumps(r1.final_snapshot) == pickle.dumps(r2.final_snapshot)
 
