@@ -13,6 +13,7 @@ under the restart rule").
 
 from __future__ import annotations
 
+import pickle
 import re
 from pathlib import Path
 
@@ -27,14 +28,24 @@ T_END = 0.02
 T_AMB = 40.0
 
 
-def _run(tmp_path, monkeypatch, dt, rule):
-    """Runs the tutorial's setup blocks (its XML goes to tmp_path), then the closed loop."""
+def _load_tutorial(tmp_path, monkeypatch):
     blocks = re.findall(r"```python\n(.*?)```", TUTORIAL.read_text(encoding="utf-8"), re.S)
     ns: dict = {}
     monkeypatch.chdir(tmp_path)
     exec(compile(blocks[0], "tutorial11_block0", "exec"), ns)
     exec(compile(blocks[1], "tutorial11_block1", "exec"), ns)
-    res = p.simulate(ns["b_closed"], T_END, dt=dt, switch_fn=ns["sw_fn"],
+    return ns
+
+
+def _run(tmp_path, monkeypatch, dt, rule, engine="pwl", duty=None):
+    """Runs the tutorial's setup blocks (its XML goes to tmp_path), then the closed loop
+    (or, with ``duty``, the same circuit at a fixed duty)."""
+    ns = _load_tutorial(tmp_path, monkeypatch)
+    b, sw_fn = ns["b_closed"], ns["sw_fn"]
+    if duty is not None:
+        sw_fn = p.make_pwm_switch_fn(ns["F_SW"], duty, b.switch_index_of("Q1"),
+                                     b.graph.num_switches)
+    res = p.simulate(b, T_END, dt=dt, engine=engine, switch_fn=sw_fn,
                      discontinuity_restart=rule)
     return res, ns["chain"]
 
@@ -77,6 +88,54 @@ def test_rule_off_delivers_the_booked_heat(tmp_path, monkeypatch, dt):
     err, booked = _balance(res, chain)
     assert abs(err) <= 1e-6 * booked
 
+
+
+def test_trbdf2_delivers_the_booked_heat(tmp_path, monkeypatch):
+    res, chain = _run(tmp_path, monkeypatch, 1e-6, rule=False, engine="trbdf2")
+    err, booked = _balance(res, chain)
+    assert abs(err) <= 1e-6 * booked
+    ledger = res.heat_injected + res.heat_pending
+    assert abs(ledger - booked) <= 1e-10 * booked
+
+
+def test_split_substep_edge_delivers_the_booked_heat(tmp_path, monkeypatch):
+    # duty=0.37 puts turn-off at 18.5 us + k*50 us, splitting [18 us, 19 us]
+    # into a 0.5 us trapezoidal piece and a 0.5 us restart piece.
+    res, chain = _run(tmp_path, monkeypatch, 1e-6, rule=True, duty=0.37)
+    err, booked = _balance(res, chain)
+    assert abs(err) <= 1e-6 * booked
+    ledger = res.heat_injected + res.heat_pending
+    assert abs(ledger - booked) <= 1e-10 * booked
+
+
+def test_midrun_snapshot_resume_parity_under_restart(tmp_path, monkeypatch):
+    ns = _load_tutorial(tmp_path, monkeypatch)
+    b, sw_fn = ns["b_closed"], ns["sw_fn"]
+    dt = 1e-6
+    t_mid = 0.0100015  # mid-restart-window after the 10 ms edge
+
+    full = p.simulate(b, T_END, dt=dt, switch_fn=sw_fn, discontinuity_restart=True)
+    seg1 = p.simulate(b, t_mid, dt=dt, switch_fn=sw_fn, discontinuity_restart=True)
+    snap = pickle.loads(pickle.dumps(seg1.final_snapshot))
+    seg2 = p.simulate(b, T_END, dt=dt, switch_fn=sw_fn, discontinuity_restart=True,
+                      resume_from=snap)
+
+    assert np.array_equal(seg2.states[-1], full.states[-1])
+    assert seg2.heat_injected == full.heat_injected
+    assert seg2.heat_pending == full.heat_pending
+    assert seg2.device_energy("Q1") == full.device_energy("Q1")
+    (_, r1), (c0, c1) = ns["chain"].R, ns["chain"].second
+    t1, t2 = np.asarray(seg1.times), np.asarray(seg2.times)
+    n1_1 = np.asarray(seg1.v("Th_Q1_n1"))
+    tj2, n1_2 = np.asarray(seg2.v("Tj_Q1")), np.asarray(seg2.v("Th_Q1_n1"))
+    out = (
+        np.sum(np.diff(t1) * 0.5 * (n1_1[1:] + n1_1[:-1] - 2 * T_AMB) / r1)
+        + np.sum(np.diff(t2) * 0.5 * (n1_2[1:] + n1_2[:-1] - 2 * T_AMB) / r1)
+    )
+    intake = c0 * (tj2[-1] - T_AMB) + c1 * (n1_2[-1] - T_AMB) + out
+    e = seg2.device_energy("Q1")
+    booked = e["E_on"] + e["E_off"] + e["E_cond_table"]
+    assert abs(intake - (booked - seg2.heat_pending)) <= 1e-6 * booked
 
 # ---- task 12.3 / 12.4: by kind of heat, a Foster chain, two devices on one node ----
 
