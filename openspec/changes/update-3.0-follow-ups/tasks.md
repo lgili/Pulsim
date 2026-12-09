@@ -114,8 +114,9 @@ A number that only the state log holds is re-measured before any work is planned
   reads a speed-estimate spike of 1.12 % of ω after each load step against 0.32 % and passes
   `discontinuity_restart=False` for that reason; declaring a jump every step
   (`b_extra_next_jump`) gives 1.20 %.
-- Today: strict expected failure
-  `python/tests/test_b_extra_and_branch_index_contract.py::test_a_per_step_b_extra_keeps_its_timing_inside_a_restart_window`;
+- At the 3.0.1 tag: strict expected failure
+  `python/tests/test_b_extra_and_branch_index_contract.py::test_a_per_step_b_extra_keeps_its_timing_inside_a_restart_window`
+  (renamed `test_a_declared_linear_b_extra_keeps_its_timing_inside_a_restart_window`, no mark);
   `docs/known-limitations.md` row "Under the restart rule a `b_extra_fn` ..."; release notes.
 - [ ] 4.1 Design decision (mechanism measured, cure open): how a restart stage reads a per-step
   input (hold the step-start value, interpolate between the two end values at the stage time,
