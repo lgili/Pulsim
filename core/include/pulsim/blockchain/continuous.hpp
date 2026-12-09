@@ -1385,7 +1385,13 @@ struct ContinuousSubgraph {
             std::vector<bool> is_slide;
             std::vector<DynAd> slide_targets;
 
-            for (int it = 0; it < 16; ++it) {
+            // An x_c left unconverged would be stamped silently, with u and its
+            // Jacobian from the iterate before the last dx: a failed solve instead.
+            constexpr int kMaxIt = 16;
+            bool converged = false, cycled = false;
+            Real last_res = Real{0};
+            Vector x_back1 = xc_out, x_back2 = xc_out;   // the last two iterates
+            for (int it = 0; it < kMaxIt; ++it) {
                 for (Size i = 0; i < nx; ++i) {
                     xc_ad[i] = DynAd::seed(xc_out[static_cast<Index>(i)], i, N);
                 }
@@ -1416,11 +1422,26 @@ struct ContinuousSubgraph {
                     }
                 }
                 lu.compute(Sc);
+                last_res = max_res / scale_x;
                 if (max_res <= Real{1e-13} * scale_x) {
+                    converged = true;
                     break;
                 }
                 const Vector dx = lu.solve(-Fc);
                 xc_out += dx;
+                // A hold law (an anti-windup bound) whose solution sits on its own
+                // switching surface has no root: Newton alternates between two
+                // iterates on either side (a bounded integrator reaching its bound
+                // on a grid point), and the clamped output is the bound on both.
+                // That case keeps the old result (the last iterate). shortcut: no
+                // Filippov sliding solve; upgrade if such a cycle shows up off a
+                // clamped output.
+                if (it >= 2 && (xc_out - x_back2).cwiseAbs().maxCoeff()
+                        <= Real{1e-13} * (Real{1} + xc_out.cwiseAbs().maxCoeff())) {
+                    cycled = true;
+                }
+                x_back2 = x_back1;
+                x_back1 = xc_out;
                 if (dx.cwiseAbs().maxCoeff() <= Real{1e-13} * (Real{1} + xc_out.cwiseAbs().maxCoeff())) {
                     // Refresh one final AD pass at exact converged x_c
                     for (Size i = 0; i < nx; ++i) {
@@ -1442,8 +1463,16 @@ struct ContinuousSubgraph {
                         }
                     }
                     lu.compute(Sc);
+                    converged = true;
                     break;
                 }
+            }
+            if (!converged && !cycled) {
+                std::ostringstream os;
+                os << "continuous control subgraph: the Newton solve of its states did "
+                      "not converge in " << kMaxIt << " iterations at t = " << ctx.t
+                   << " (scaled residual " << last_res << ")";
+                throw std::runtime_error(os.str());
             }
 
             // Exact Implicit Function Theorem sensitivity:
