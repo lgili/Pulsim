@@ -294,43 +294,43 @@ def _trap(t, y, a, z):
     return float(np.trapezoid(y[m], t[m]))
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "release finding F-5-5: the restart puts the bridge's commutations between grid "
-    "samples, so the sample trapezoids close charge / power to 3.6e-6 / 2.2e-6 at dt = 1 us "
-    "(O(dt^2): 5e-8 at dt/10); 4e-13 was the trapezoid-integrator identity"))
 def test_bridge_charge_and_power_balance_pwl():
+    """Every integral is the result's own (``res.integral``: each step as
+    the engine took it). The plain sample trapezoids do not close under
+    the restart rule (rows are left limits; the step after an event starts
+    from its quadrature start): charge +3.6e-6, diode v·i -3.6e-6 at
+    dt = 1 µs, where these read -4.8e-13 / 2.5e-10 (2026-12-09)."""
     b, r = _run_bridge("pwl")
     t = np.asarray(r.times)
-    a, z = 0.08, 0.1
     D = [f"BR__D{k}" for k in (1, 2, 3, 4)]
     i = {d: np.asarray(r.i(d)) for d in D}
     for d in D:
         assert _no_reverse(i[d]), d
     vp = np.asarray(r.v("p"))
-    k = np.flatnonzero((t >= a) & (t <= z))
-    q_d = _trap(t, i["BR__D1"] + i["BR__D2"], a, z)
-    q_dc = _trap(t, vp / 100.0, a, z) + 100e-6 * (vp[k[-1]] - vp[k[0]])
+    k = np.flatnonzero((t >= 0.08) & (t <= 0.1))
+    a, z = float(t[k[0]]), float(t[k[-1]])
+
+    def integral(probe):
+        return r.integral(probe, a, z)
+    q_d = integral("i(BR__D1)") + integral("i(BR__D2)")
+    q_dc = integral("v(p)") / 100.0 + 100e-6 * (vp[k[-1]] - vp[k[0]])
     assert q_d == pytest.approx(q_dc, rel=1e-6)
-    # Tellegen per sample: every branch power by the SAME trapezoid
-    # closes; the diode powers come from the drop law v·i.
-    vs, va, vbn = (np.asarray(r.v(n)) for n in ("s", "a", "bn"))
-    i_s = np.asarray(r.i("Rs"))
-    P_src = _trap(t, (vs - vbn) * i_s, a, z)
-    P_rs = _trap(t, (vs - va) * i_s, a, z)
-    P_rl = _trap(t, vp * vp / 100.0, a, z)
+    # Tellegen: every branch power read the SAME way closes; the diode
+    # powers come from the drop law v·i.
+    P_src = -integral("p(Vac)")
+    P_rs = integral("p(Rs)")
+    P_rl = integral("p(RL)")
     E_c = 0.5 * 100e-6 * (vp[k[-1]] ** 2 - vp[k[0]] ** 2)
+    P_d = sum(integral(f"p({d})") for d in D)
+    assert P_src == pytest.approx(P_rs + P_rl + E_c + P_d, rel=1e-6)
+    # The loss summary's diode energies agree with v·i.
+    s = _loss(b, r, t_from=a, t_to=z)
+    E_sum = sum(_entry(s, d)["E_total"] for d in D)
+    assert E_sum == pytest.approx(P_d, rel=1e-4)
     nodes = {"BR__D1": ("a", "p"), "BR__D2": ("bn", "p"),
              "BR__D3": ("gnd", "bn"), "BR__D4": ("gnd", "a")}
     vn = {n: (np.zeros_like(t) if n == "gnd" else np.asarray(r.v(n)))
           for n in ("a", "p", "bn", "gnd")}
-    P_d = sum(_trap(t, (vn[x] - vn[y]) * i[d], a, z)
-              for d, (x, y) in nodes.items())
-    assert P_src == pytest.approx(P_rs + P_rl + E_c + P_d, rel=1e-6)
-    # The loss summary's diode energies agree with v·i (its same-stamp
-    # steps are exact, the trapezoid above is O(dt²)).
-    s = _loss(b, r, t_from=a, t_to=z)
-    E_sum = sum(_entry(s, d)["E_total"] for d in D)
-    assert E_sum == pytest.approx(P_d, rel=1e-4)
     # A naive g·v² would miss the -V_f·i term by far more than that.
     naive = sum(_trap(t, (vn[x] - vn[y]) ** 2
                       * np.where(i[d] > 1e-6, 1e3, 1e-9), a, z)

@@ -1090,9 +1090,10 @@ def _result_v(self, name: str, t=None):
     A row stored at an event is its LEFT limit (every engine): a plain
     trapezoid of this trace across an event draws the jump as a ramp to
     the next row (-0.21 % on a bridge rectifier's average diode current,
-    ``engine='exact'``). Average or integrate over
-    ``pulsim.with_event_limits(result)`` instead, or read the recorders /
-    :func:`device_loss_summary`.
+    ``engine='exact'``). Average or integrate with ``result.avg`` /
+    ``result.rms`` / ``result.integral`` (``"v(name)"``) instead, or read
+    the recorders; ``pulsim.with_event_limits(result)`` is for plots and
+    peaks, not integrals.
 
     See :class:`NameNotFoundError` for the typed error raised on
     unknown names. The result wrapper stores the source
@@ -1173,9 +1174,13 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
     A row stored at an event is its LEFT limit (every engine): a plain
     trapezoid of this trace across an event draws the jump as a ramp to
     the next row (-0.21 % on a bridge rectifier's average diode current,
-    ``engine='exact'``). Average or integrate over
-    ``pulsim.with_event_limits(result)`` instead, or read the recorders /
-    :func:`device_loss_summary`.
+    ``engine='exact'``). Average or integrate with ``result.avg`` /
+    ``result.rms`` / ``result.integral`` (``"i(name)"``) instead, or read
+    the recorders / :func:`device_loss_summary`;
+    ``pulsim.with_event_limits(result)`` is for plots and peaks, not
+    integrals. On ``trbdf2`` ``result.avg`` starts each step at a diode
+    event's right limit and the loss summary at the stored row; there the
+    summary is the closer reading (``docs/known-limitations.md``).
 
     ``result.i()`` aims at the PLECS-style output-equation convention:
     the simulator's state vector ``x`` is the small set of MNA

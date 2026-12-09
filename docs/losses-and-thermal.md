@@ -163,7 +163,10 @@ exception: they read the diode-event right limits too.
     including the restart rule's quadrature starts. A trapezoid over
     `pulsim.with_event_limits(res)` (the trajectory) agrees with them on a
     mean or a charge without the restart rule. With the rule it reads +3.25e-4 on a bridge's
-    diode charge at `dt` = 1 µs (see [Solvers](solvers.md)).
+    diode charge at `dt` = 1 µs, and +10.5 % / +15.4 % on a snubbed boost's
+    diode charge (100 nF / 1 nF across the diode: the 700 A right limit at
+    turn-on collapses inside the step; see [Solvers](solvers.md)). Use the
+    view for plots and peaks, not for integrals.
 
 With `store_every > 1` a recorded row is the mask of the LAST solve
 before the sample, not of the whole stored interval, so duties and

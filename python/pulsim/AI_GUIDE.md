@@ -9,8 +9,8 @@ Short version:
   read: `res.v("node")`, `res.i("branch")`, `res.times`.
 - Pass `dt` for PWM converters (`pwl`), edges on the `dt` grid (3.2);
   without `dt`, `engine='auto'` usually picks variable-step TR-BDF2.
-- Never `.mean()` a waveform: use `p.steady_state_stats`, `p.time_average`,
-  `p.time_rms` or `np.trapezoid`; pulsed RMS: trap 14.
+- Never `.mean()` a waveform. A switched current's mean or charge:
+  `res.avg("i(D1)")`, `res.rms` (trap 14); TR-BDF2: the loss summary.
 - Switch bits: `b.switch_index_of(name)`; count: `b.graph.num_switches`.
   `p.SwitchStateMask(n)` is a SIZE.
 - PWL diode `V_th` is turn-on threshold; `V_f` is forward drop. Without
@@ -348,7 +348,7 @@ for dead in (0.0, 1e-6):                     # f_carrier, f_1, m, legs, size, de
                           * np.exp(-2j * np.pi * 50 * t[w]), t[w]) / 20e-3
     print(f"dead {dead:.0e} s: V_LL1 = {abs(c1) / np.sqrt(2):.1f} V rms, "
           f"I_a = {p.time_rms(t, inv.i('La'), t_from=20e-3):.2f} A rms, "
-          f"P_dc = {p.time_average(t, 600 * inv.i('Vdc'), t_from=20e-3):.0f} W")
+          f"P_dc = {600 * inv.avg('i(Vdc)', 20e-3):.0f} W")
     on = (inv.i("INV__Dha") > 1e-3)[w]       # HSa is switch_indices[0]
     hs = np.asarray(inv.switch_states)[w, vsi.switch_indices[0]]
     print(f"  INV__Dha on {100 * on.mean():.1f} %, {100 * (on & hs).mean():.1f} % with HSa on")
@@ -356,9 +356,9 @@ print(f"ideal V_LL1 = sqrt(3/8) * m * V_dc = {np.sqrt(3 / 8) * 0.8 * 600:.1f} V"
 ```
 
 ```text
-dead 0e+00 s: V_LL1 = 293.9 V rms, I_a = 16.77 A rms, P_dc = -8435 W
+dead 0e+00 s: V_LL1 = 293.9 V rms, I_a = 16.77 A rms, P_dc = -8436 W
   INV__Dha on 0.0 %, 0.0 % with HSa on
-dead 1e-06 s: V_LL1 = 284.6 V rms, I_a = 16.24 A rms, P_dc = -7912 W
+dead 1e-06 s: V_LL1 = 284.6 V rms, I_a = 16.24 A rms, P_dc = -7913 W
   INV__Dha on 1.0 %, 0.0 % with HSa on
 ideal V_LL1 = sqrt(3/8) * m * V_dc = 293.9 V
 ```
@@ -457,7 +457,7 @@ Measured on this version; the last column is the fix.
 | 11 | Omitting `switch_fn` leaves switches open | Undriven switches are refused by name; `undriven='closed'` runs ALL CLOSED (3.2 buck: 24.0 V, not 12 V) | Pass `switch_fn` for controlled switches |
 | 12 | `except Exception:` around `simulate` keeps a script robust | Broad except turns a refusal into a silent wrong answer | Let it raise, or catch `p.PulsimError` (`.engine`, `.feature`) |
 | 13 | A warning from a run without `dt` is noise | Names what TR-BDF2 could not guarantee (diode boundary, missed pulse). Silence != proof below ceiling/4 (`dt` or `t_end/1000`) | Rerun with `dt`, compare (6.2); `dt` <= 4x narrowest pulse |
-| 14 | `p.time_rms(t, y)` of a switched current is exact on a fixed grid | Lines join samples: edge is a ramp. Buck: -6.8e-3/-3.4e-3 at `dt`=1e-7/5e-8; restart -9.3e-4/-4.5e-4. `device_loss_summary` `i_rms` is right | Pass result: `p.time_rms(res, "i(Q1)", t_from=...)` (= `res.rms`) |
+| 14 | `p.time_rms(t, y)` of a switched current is exact on a fixed grid | Samples' lines make edges ramps. Buck: -6.8e-3/-3.4e-3 at `dt`=1e-7/5e-8; restart -9.3e-4/-4.5e-4. `device_loss_summary` `i_rms` is right | Pass result: `p.time_rms(res, "i(Q1)", t_from=...)` (= `res.rms`), `res.avg`; trbdf2: summary. Not a trapezoid of `p.with_event_limits` (snubbed diode +15 %) |
 | 15 | Controllers run each step, chains in insertion order | Ticks at `t_start + k*T`, graph order; algebraic loop, unported block, or stateful block without `p.Rate(T)` raise `ControlGraphBuildError` | `controller_period=` or `p.Rate`; custom code: `p.PythonBlock(fn)` |
 | 16 | No `ResolutionWarning` means resolved | Opt-in (`resolution_diagnostics=True`); estimates, not bounds | Halve `dt` (6.3) |
 | 17 | `form="branch"` (`R_on=0`, `g_off=0`) runs anywhere and silently absorbs impulses | Open `g_off=0` islands raise `floating_node`; shorted loops raise `ideal_voltage_loop`; `pwl` with `discontinuity_restart=False` raises `dependent_states`; impulses -> `res.reinit_records`, not `P_avg` | Keep `discontinuity_restart=True`; read `res.reinit_records` / `p.losses.impulse_losses`, or `on_impulse='error'` |
@@ -523,7 +523,7 @@ The diode branch currents must close the same balance (`D1`, `D2` feed
 the DC node):
 
 ```python
-q_diodes = np.trapezoid(rect.i("BR__D1") + rect.i("BR__D2"), t)
+q_diodes = np.trapezoid(rect.i("BR__D1") + rect.i("BR__D2"), t)  # trbdf2: = summary
 print(f"diodes {q_diodes * 1e3:.1f} mC")
 assert abs(q_diodes - q_src) < 1e-3 * q_src
 ```
@@ -532,12 +532,11 @@ assert abs(q_diodes - q_src) < 1e-3 * q_src
 diodes 199.4 mC
 ```
 
-If a balance does not close, do not use any switch or diode branch
-current from that run, nor any loss or temperature derived from one:
-cross-check with a `dt` (6.2), then update pulsim or report the circuit.
+If a balance does not close, use no switch or diode current or loss
+from that run; cross-check with a `dt` (6.2).
 
 For a converter, check the energy too: input energy
-`np.trapezoid(v_in * i_in, t)` equals output energy plus losses plus the
+`-res.integral("p(Vin)")` equals output energy plus losses plus the
 change of stored energy (`C*v**2/2`, `L*i**2/2`). Over a window
 `[t0, t1]` on a variable grid, take the end values with
 `np.interp(t0, t, v)`, not the first sample after `t0`.

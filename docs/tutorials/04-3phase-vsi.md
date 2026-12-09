@@ -101,6 +101,8 @@ res = p.simulate(b, t_end=100e-3, dt=2e-6, switch_fn=spwm)
 # at its own instant, between two stored samples. This view adds both
 # sides of every edge as rows, so the trapezoids below integrate a jump
 # as a jump; over the plain samples each edge would be a one-step ramp.
+# (Right for a level that holds until the next row; for an average or a
+# charge of a switched current use res.avg("i(...)"), not this view.)
 view = p.with_event_limits(res)
 t = np.asarray(view.times)
 v_ab = view.v("a") - view.v("b")

@@ -577,12 +577,31 @@ def with_event_limits(result):
 
     The view returned here inserts each right limit as its own row one
     ulp after the event (``nextafter(t, +inf)``), so ``view.times`` is
-    strictly increasing and ``view.v()`` / ``view.i()`` /
-    ``pulsim.time_average(view.times, view.i(name))`` integrate every
-    jump as a jump. An event INSIDE a stored step (the fixed engine's
-    event split) is inserted as its own rows, left limit at its time and
-    right limit one ulp later. A result without event limits is returned
-    as it is.
+    strictly increasing and ``view.v()`` / ``view.i()`` show every jump
+    as a jump. An event INSIDE a stored step (the fixed engine's event
+    split) is inserted as its own rows, left limit at its time and right
+    limit one ulp later. A result without event limits is returned as it
+    is.
+
+    Use the view for plots, peaks and the value just after an event, NOT
+    for an average, a charge or an RMS: use ``result.avg`` / ``result.rms``
+    / ``result.integral``, ``pulsim.time_average(result, "i(D1)")`` or
+    :func:`pulsim.device_loss_summary`, which integrate every step as the
+    engine took it. A trapezoid over the view draws a line from each right
+    limit to the next row; with the restart rule (``pwl`` default) that
+    line is not the engine's step. It is far off where a quantity
+    collapses inside the step after an event: snubbed boost (``dt`` = T/400,
+    a 100 nF or 1 nF capacitor across the diode) diode charge +10.5 % /
+    +15.4 % (the 700 A right limit at turn-on decays in 0.1 ns / 1 ps),
+    ``res.avg`` −8.0e-4 / −1.0e-5 against KCL (the same as the exact
+    engine: the turn-on's ``capacitor_loop`` charge is in
+    ``reinit_records`` only). Also +3.25e-4 on a 325 V / 1 mΩ bridge's
+    diode charge at ``dt`` = 1 µs (``res.avg``: −3e-12). Without the
+    restart rule the two agree (snubbed boost: both +6.8e-12). On
+    ``trbdf2`` ``res.avg`` itself starts each step at a diode event's
+    right limit, as this view does, and the loss summary at the stored
+    row; there the summary is the closer (that bridge: +1.3e-4 against
+    +2.2e-4; ``docs/known-limitations.md``).
 
     Under the exact engine's output rule (``output_rtol``) the solution
     2 ps after an event that changed the mode or a source's piece is a
