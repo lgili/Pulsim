@@ -189,11 +189,8 @@ def test_snubbed_boost_turn_on_inside_the_first_stage_is_located(V_th, div):
     vs = np.asarray(r.v("sw")) - vo
     q_load = 100e-6 * (vo[-1] - vo[0]) + w["i(RL)"]["integral"][0] - 1e-9 * (vs[-1] - vs[0])
     # at V_th > 0 Cs collapses from V_th through D1 as it turns on: an impulse
-    # the run records (reinit_records) beside the window's regular part
-    ss = np.asarray(r.switch_states)
-    d = b.switch_index_of("D1")
-    lam = sum(x.lambda_ for x in r.reinit_records if not ss[x.sample - 1][d] and ss[x.sample][d])
-    q_d = w["i(D1)"]["integral"][0] - lam
+    # the run records (reinit_records), whose charge the window takes
+    q_d = w["i(D1)"]["integral"][0]
     assert q_load > 1e-2
     assert abs(q_d - q_load) <= 0.25 * 1e-9 * vo[-1], (q_d, q_load, (q_d - q_load) / q_load)
 
@@ -289,7 +286,11 @@ def test_thermal_conduction_power_takes_the_starts(case):
         b, fn = _boost(100e-9, rx=False)
         t_end, dt, dev, v_max, spec = 1e-3, 5e-8, "Q1", 100.0, {"V_ce0": 1.0, "r_ce": 0.0}
     r = _run_rec(b, t_end, dt, [f"i({dev})"], [(0.0, t_end)], fn)
-    q_loop = r.recorded["q"].windows[f"i({dev})"]["integral"][0]
+    # the window takes the capacitor-loop impulses through the device
+    # (ReinitRecord.charges: Cs dumped through Q1 as it closes); the
+    # conduction model reads the regular part only
+    q_loop = r.recorded["q"].windows[f"i({dev})"]["integral"][0] - sum(
+        c for x in r.reinit_records for n, c in zip(x.devices, x.charges) if n == dev)
     v0 = next(iter(spec.values()))
 
     def charge(res):

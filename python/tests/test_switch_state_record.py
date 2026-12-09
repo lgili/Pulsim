@@ -111,11 +111,11 @@ NO_RESTART = dict(discontinuity_restart=False)
 # Release findings (update-number-changing-release r2/bucket-2.md).
 # Release finding F-2-2, re-diagnosed 2026-12-09 with every charge read as
 # the engine integrated it (res.avg / the summary): what is left.
-F22_LOOP = ("release finding F-2-2: a diode turn-on that collapses the capacitor "
-            "across it from V_th records that charge (Cs*V_th per turn-on) only in "
-            "res.reinit_records (kind 'capacitor_loop'); no device, res.avg or summary "
-            "adds it: -8.0e-4 (Cs = 100 nF) / -1.0e-5 (1 nF) of the KCL charge, the "
-            "exact engine misses the same")
+F22_LOOP = ("release finding F-2-2: the turn-on's capacitor-loop charge (Cs*V_th) is "
+            "now added from the record (was -8.0e-4 / -1.0e-5 of the KCL charge); left "
+            "against the 1e-9 bound: +9.2e-6 (Cs = 100 nF: one sub-stepped turn-on per "
+            "run, whose sub-step starts the stored rows cannot carry, +1.09e-7 C) and "
+            "-2.2e-7 (1 nF: ~2e-11 C per turn-on, not explained)")
 F22_RESIDUAL = ("release finding F-2-2: residual not yet explained, every charge read "
                 "through res.avg / the summary (not a sample trapezoid): snubber at "
                 "V_th = 0 -3.1e-7 (1 nF) / +4.1e-8 (100 nF) against the 1e-9 bound")
@@ -611,6 +611,32 @@ def test_snubber_across_the_diode_closes_the_charge_on_pwl(V_th, Cs, request):
     assert _entry(s, "D1")["duty_conducting"] > 0.2
 
 
+@pytest.mark.parametrize(("Cs", "bound"), ((100e-9, 1e-4), (1e-9, 2e-6)))
+def test_snubber_turn_on_charge_is_booked_to_the_diode(Cs, bound):
+    """A diode turn-on that dumps the capacitor across it (Cs at V_th = 0.7 V,
+    1 mOhm ON: tau far below the step) is a capacitor-loop record. Its charge
+    Cs*(V_th - v+) passed through D1, on no stored row: the record names D1
+    (Q1 is OFF then; it used to list Q1 and book the energy to it) with that
+    charge, and res.avg, time_average and the summary add it. Measured against
+    KCL at the output node: +9.2e-6 (100 nF) and -2.2e-7 (1 nF) of the charge,
+    -8.0e-4 and -1.0e-5 before (the records were not added); each bound is
+    about 10x the measured value and at most 1/5 of the old error."""
+    b, pwm, T = _snubbed_boost(0.7, Cs)
+    r = _run(b, 3e-3, "pwl", dt=T / 400, switch_fn=pwm)
+    on = [x for x in r.reinit_records if "D1" in x.devices]
+    assert on and all(list(x.devices) == ["D1"] and x.cause == "D1" for x in on)
+    for x in on:   # the charge through D1 (sw -> out) is what left Cs
+        assert x.charges[0] == pytest.approx(-x.lambda_, rel=1e-6)
+    q_phys = _snubber_charge(r, Cs)
+    span = float(r.times[-1] - r.times[0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        s = p.device_loss_summary(b, r)
+    for q in (_q_through(r, ["D1"]), r.integral("i(D1)"),
+              p.time_average(r, "i(D1)") * span, _entry(s, "D1")["i_avg"] * span):
+        assert abs(q - q_phys) <= bound * q_phys, (q, q_phys)
+
+
 def test_snubber_across_the_diode_on_auto_reports_what_was_carried():
     """engine='auto' closes the same balance. Its own trajectory holds
     D1 across its commutation threshold on a cluster of samples near
@@ -633,10 +659,11 @@ def test_snubbed_diode_charge_is_read_through_the_result_not_the_view(Cs):
     ``with_event_limits`` draws a line from it to the next row and reads
     the charge +15.4 % / +10.5 % high: not asserted, the view is for plots.
     ``res.avg``, ``time_average(res, probe)`` and the summary are one
-    integral, within the exact engine's by 7.8e-7 / 7.4e-6 (bound 1e-4),
-    and below KCL by the turn-ons' capacitor-loop charge, which only
-    ``reinit_records`` holds (-1.0e-5 / -8.0e-4; at most Cs·V_th per
-    period, plus 1e-6 of residual)."""
+    integral; on ``pwl`` it takes the turn-ons' capacitor-loop charge from
+    the records (``ReinitRecord.charges``; it was below KCL by -1.0e-5 /
+    -8.0e-4 without it). The exact engine's records carry no charge yet
+    (its own record path): its integral is below by the same charge, added
+    here from its D1 records' lambda, and then within 1e-4 of ``pwl``'s."""
     q = {}
     for engine in ("pwl", "dsed"):
         b, pwm, T = _snubbed_boost(0.7, Cs)
@@ -649,8 +676,10 @@ def test_snubbed_diode_charge_is_read_through_the_result_not_the_view(Cs):
         assert _entry(s, "D1")["i_avg"] * span == pytest.approx(q[engine], rel=1e-9)
         if engine == "pwl":
             q_kcl = _snubber_charge(r, Cs)
-            gap = q_kcl - q[engine]
-            assert 0.0 < gap <= (3e-3 / T) * Cs * 0.7 + 1e-6 * q_kcl, (gap, q_kcl)
+            assert abs(q_kcl - q[engine]) <= 1e-4 * q_kcl, (q[engine], q_kcl)
+        else:
+            assert not any(len(x.charges) for x in r.reinit_records)
+            q[engine] -= sum(x.lambda_ for x in r.reinit_records if list(x.devices) == ["D1"])
     assert q["pwl"] == pytest.approx(q["dsed"], rel=1e-4)
 
 

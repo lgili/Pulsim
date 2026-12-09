@@ -2928,6 +2928,11 @@ class ReinitRecord:
         The switch the impulsive energy dW is booked to (pulsim.losses.impulse_losses).
         """
     @property
+    def charges(self) -> list[float]:
+        """
+        A capacitor loop's impulse charge [C] through each of devices, from -> to (the sign of i(device)); NaN where KCL at its terminals does not decide it; empty when the engine attributes none. res.avg / res.integral and device_loss_summary add it to i(device).
+        """
+    @property
     def dW(self) -> float:
         ...
     @property

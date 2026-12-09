@@ -4015,6 +4015,7 @@ inline SimulationResult run_transient(
                 // The devices that opened: the switching / nonlinear
                 // elements at the dominant state's terminals.
                 Index dev0 = kInvalidIndex;
+                std::vector<Index> rec_b;   // their branches
                 for (Index b = 0; b < graph.num_branches(); ++b) {
                     const auto& br = graph.branch(b);
                     if (br.kind != topology::BranchKind::Switch &&
@@ -4028,6 +4029,80 @@ inline SimulationResult run_transient(
                     if (!touches(d_from) && !touches(d_to)) continue;
                     if (dev0 == kInvalidIndex) dev0 = b;
                     rec.devices.emplace_back(graph.branch_name(b));
+                    rec_b.push_back(b);
+                }
+                // A capacitor loop's impulse is a charge through the elements that conduct
+                // after the event (stage 1's mask: an OFF switch or diode carries none, the
+                // gate that opened Q1 before D1's turn-on of a snubbed boost listed Q1 and
+                // booked D1's ½·Cs·0.7² to it). Each keeps the charge KCL puts through it
+                // (from -> to) at a terminal where it is the only element that can carry an
+                // impulse besides the capacitors; NaN where none is (two in parallel, a source).
+                if (!cut && !rec.devices.empty()) {
+                    using SKq = pwl::DevicePool::StoredKind;
+                    std::vector<char> imp(static_cast<Size>(graph.num_branches()), char{1});
+                    Size swq = 0;
+                    for (Index b = 0; b < graph.num_branches(); ++b) {
+                        const auto& br = graph.branch(b);
+                        const bool sw_b = br.kind == topology::BranchKind::Switch;
+                        const Size k_sw = sw_b ? swq++ : Size{0};
+                        if (sw_b && pool.is_registered(b) &&
+                            (pool.kind_of(b) == SKq::Switch || pool.kind_of(b) == SKq::Diode)) {
+                            imp[static_cast<Size>(b)] = stamped_s.get(k_sw) ? char{1} : char{0};
+                            continue;
+                        }
+                        if (!pool.is_registered(b)) continue;
+                        switch (pool.kind_of(b)) {
+                        case SKq::Resistor: case SKq::Inductor: case SKq::SaturableInductor:
+                        case SKq::Capacitor: case SKq::NonlinearCapacitor: case SKq::CurrentSource:
+                        case SKq::SineCurrentSource: case SKq::PulseCurrentSource: case SKq::PwlCurrentSource:
+                            imp[static_cast<Size>(b)] = char{0};
+                            break;
+                        default: break;
+                        }
+                    }
+                    // the charge the capacitors' jumps take out of node n (C·Δv from -> to)
+                    auto cap_out = [&](Index n) {
+                        Real q = 0;
+                        for (Size k = 0; k < ne; ++k) {
+                            if (!is_cap(ents[k])) continue;
+                            const Real dq = ents[k].C_or_L * ip_d[2 * k];
+                            if (ents[k].from == n) q += dq;
+                            if (ents[k].to == n) q -= dq;
+                        }
+                        for (Size k = 0; k < nn; ++k) {
+                            if (ip_nc[3 * k + 2] == Real{0}) continue;
+                            const Real dq = ip_nc[3 * k + 1] - ncs[k].q_prev;
+                            if (ncs[k].from == n) q += dq;
+                            if (ncs[k].to == n) q -= dq;
+                        }
+                        return q;
+                    };
+                    auto alone_at = [&](Index b, Index n) {
+                        if (!stamping::node_is_active(n)) return false;
+                        for (Index c = 0; c < graph.num_branches(); ++c) {
+                            const auto& bc = graph.branch(c);
+                            if (c != b && imp[static_cast<Size>(c)] && (bc.from == n || bc.to == n)) return false;
+                        }
+                        return true;
+                    };
+                    std::vector<std::string> on_dev;
+                    Index on0 = kInvalidIndex;
+                    for (Size q = 0; q < rec_b.size(); ++q) {
+                        const Index b = rec_b[q];
+                        if (!imp[static_cast<Size>(b)]) continue;
+                        const auto& br = graph.branch(b);
+                        if (on0 == kInvalidIndex) on0 = b;
+                        on_dev.push_back(rec.devices[q]);
+                        rec.charges.push_back(alone_at(b, br.from) ? -cap_out(br.from)
+                                              : alone_at(b, br.to) ? cap_out(br.to)
+                                                                   : std::numeric_limits<Real>::quiet_NaN());
+                    }
+                    if (on_dev.empty()) {
+                        rec.charges.clear();
+                    } else {
+                        rec.devices = std::move(on_dev);
+                        dev0 = on0;
+                    }
                 }
                 rec.cause = rec.devices.empty() ? std::string{} : rec.devices.front();
                 // A capacitor charged through PWL diodes only (no switch, no Newton

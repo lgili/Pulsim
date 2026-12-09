@@ -244,16 +244,21 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   trajectory), the summary's Newton devices and `pulsim.design`'s other
   readings (`v_out`, the declared node averages); a line that ends at a
   mixed-mode step's held-pieces row (`quadrature_starts["held"]`) keeps
-  its old start too (on the boost below with 100 nF the diode charge
-  reads −7.98e-4, the in-loop record −8.08e-4: both are the diode's
-  turn-on collapse of the capacitor from V_th, which the run records in
-  `reinit_records`, not in the window integrals). A step that
+  its old start too (on the boost below with 100 nF one turn-on in 150
+  is sub-stepped: the stored pass draws one line over its 63 sub-steps,
+  +1.09e-7 C, where the in-loop record follows them). The diode's turn-on
+  collapse of the capacitor from V_th is a `capacitor_loop` record whose
+  charge (`ReinitRecord.charges`) `res.avg` / `res.integral` /
+  `time_average`, a recorder's window and the summary add to the diode
+  since 3.1 (the 100 nF boost read −7.98e-4 before, +9.2e-6 now; the
+  in-loop record −8.08e-4 before). A step that
   carries a re-initialisation record starts from its stored quadrature
   start where it has one, not from its end sample. Without
   the rule nothing is stored and every reader reads 3e-12, because the
   trapezoid is then the method. A snubbed boost (1 nF across the diode,
-  `dt` = T/400, rule + split) closes to −9.98e-6 at `V_th = 0.7`
-  (−2.2e-7 with the recorded turn-on collapses added; summary −9.98e-6)
+  `dt` = T/400, rule + split) closes to −2.2e-7 at `V_th = 0.7` with the
+  recorded turn-on collapses added, in `res.avg` and the summary alike
+  (−9.98e-6 before 3.1; about 2e-11 C per turn-on is left, not explained)
   and +4.3e-9 at `V_th = 0` (summary −3.1e-7): its turn-on inside the
   first stage of the gate-edge restart step is located. Without the split
   nothing locates it: the capacitance's charging ramp up to the turn-on is

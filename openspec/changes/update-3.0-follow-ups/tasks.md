@@ -355,6 +355,16 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   `python/tests/test_switch_state_record.py` (snubber across the diode, rectifier charge through
   any device, the line-inductance bridge, the reference bridge at V_th = 0.7, all on `pwl`)
   - diagnosed 2026-12-09: with every charge (and the `∫v/R` reference) read through `res.avg` / the summary, not a sample trapezoid, the rectifier cells (transformer, VCVS), the line-inductance bridge and the reference bridge pass (marks off); left: the snubber at V_th = 0.7 misses −8.0e-4 / −1.0e-5 (100 nF / 1 nF), the turn-on's `capacitor_loop` charge Cs·(V_th − ~0) held only in `reinit_records` (the exact engine misses the same); at V_th = 0 −3.1e-7 / +4.1e-8, unexplained
+  - partly fixed 2026-12-09 (stays open): the build showed the record is written by the start-up jump
+    check (not the ideal-element path) and listed every switching element at the capacitor's nodes,
+    cause = the first (Q1, OFF then). A capacitor-loop record now keeps only the elements that conduct
+    after the event, each with the charge KCL puts through it (`ReinitRecord.charges`), and `res.avg` /
+    `res.integral` / `time_average(res, "i(X)")` / the summary's `i_avg` add it: −8.0e-4 → +9.2e-6
+    (100 nF), −1.0e-5 → −2.2e-7 (1 nF); the D1 turn-on energy moves from Q1 to D1. Still above the 1e-9
+    bound: one sub-stepped turn-on per 100 nF run (the stored pass drops the held sub-step starts:
+    +1.09e-7 C; the in-loop record is right) and ~2e-11 C per turn-on, not explained. The exact engine
+    misses the same charge through its own record path (`dsed/builder_adapter.hpp`, no charges yet). V_th = 0, 1 nF: two steps per period with Q1
+    and D1 both OFF read 8.5e-11 C more by KCL than i(D1) (45 min, cause not found)
 - [x] 9.2 F-5-4 (fixed engine): a diode current that jumps at a V_th = 0.7 turn-on is stored
   without its right limit, so the trapezoid of the trace ramps it: bridge charge +4.9e-3 at
   `dt` = 1 µs. Strict mark: `test_diode_state_reconstruction.py::test_bridge_diode_charge_closes_against_the_dc_side[0.7-pwl]`

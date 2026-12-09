@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import math
 import numbers
+import re
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Optional, Sequence
@@ -594,7 +595,9 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True,
     ``pwl`` step that flips a mask without the restart rule is integrated
     as its midpoint jump (:func:`_flip_pass`; ``res.avg`` / ``res.rms`` /
     ``res.integral``). Off for the stored-array recorder pass, which
-    matches the in-loop feed (it integrates the line there)."""
+    matches the in-loop feed (it integrates the line there). A device
+    current's integrals take the records' impulse charges
+    (:func:`_book_impulses`), as the in-loop feed's do."""
     from . import _pulsim
     from ._result_views import with_inner_events, with_right_limits
 
@@ -656,7 +659,7 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True,
             for kind in ("windows", "periods"):
                 for f in ("integral", "avg", "rms"):
                     d[kind][f] = dq[kind][f]
-        out[r.name] = _checked(r, d, t[0], t[-1], "stored-arrays")
+        out[r.name] = _book_impulses(res, _checked(r, d, t[0], t[-1], "stored-arrays"))
     return out
 
 
@@ -1129,8 +1132,8 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
                     f"the step's samples, O(h^2) ({cf['why']}; "
                     "res.recorder_feed['closed_form']). Pass dt for a finer line.",
                     RuntimeWarning, stacklevel=3)
-        res.recorded = {r.name: _checked(r, _exact_rows(feed.result(k), exact),
-                                         t[0], t[-1], "in-loop")
+        res.recorded = {r.name: _book_impulses(res, _checked(r, _exact_rows(feed.result(k), exact),
+                                                             t[0], t[-1], "in-loop"))
                         for k, r in enumerate(recs)}
         return res
     if plan.resume is not None and list(
@@ -1235,11 +1238,51 @@ def _window(res, t0, t1):
             float(t[-1]) if t1 is None else float(t1))
 
 
+def impulse_charge(res, name: str, a: float, b: float) -> float:
+    """The impulse charge [C] the result's re-initialisation records put
+    through device ``name`` (``ReinitRecord.charges``, from -> to) at
+    instants ``a <= t < b``: a capacitor loop dumped through it inside one
+    step, which no stored row carries. NaN entries (not decided) count 0."""
+    q = 0.0
+    for r in getattr(res, "reinit_records", None) or ():
+        ch = list(getattr(r, "charges", None) or ())
+        if not ch or not (a <= float(r.t) < b):
+            continue
+        for dev, c in zip(r.devices, ch):
+            if dev == name and np.isfinite(c):
+                q += float(c)
+    return q
+
+
+_CURRENT_PROBE = re.compile(r"^\s*i\(\s*([^()]+?)\s*\)\s*$")
+
+
 def _stat(res, probe: str, field: str, t0, t1) -> float:
     a, b = _window(res, t0, t1)
     rec = Recorder("_measure", [probe], keep="none", windows=[(a, b)])
     _refuse({}, [rec], *_window(res, None, None))
     return float(record_result(res, [rec], flips=True)["_measure"].windows[probe][field][0])
+
+
+def _book_impulses(res, rec: "Recording") -> "Recording":
+    """A device current's window and period integrals (and averages) take
+    the impulse charge the records put through it (:func:`impulse_charge`);
+    its RMS does not (an impulse has no finite RMS), nor min / max."""
+    if not any(len(getattr(x, "charges", None) or ())
+               for x in getattr(res, "reinit_records", None) or ()):
+        return rec
+    for probe in rec.probes:
+        m = _CURRENT_PROBE.match(probe)
+        if not m:
+            continue
+        for d in (rec.windows[probe], rec.periods[probe]):
+            for k in range(np.asarray(d["t0"]).size):
+                a, b = float(d["t0"][k]), float(d["t1"][k])
+                q = impulse_charge(res, m.group(1), a, b) if b > a else 0.0
+                if q:
+                    d["integral"][k] += q
+                    d["avg"][k] += q / (b - a)
+    return rec
 
 
 def result_avg(self, probe: str, t0=None, t1=None) -> float:
@@ -1249,7 +1292,10 @@ def result_avg(self, probe: str, t0=None, t1=None) -> float:
     clipped exactly. Time-weighted on any grid, unlike ``.mean()``; exact
     for the fixed engine's rule, O(h^2) otherwise (``engine='exact'``
     without ``dt`` stores one sample per 10 us). For the exact average of
-    the trajectory use an in-loop ``Recorder(windows=...)``."""
+    the trajectory use an in-loop ``Recorder(windows=...)``. A device
+    current ``i(X)`` also takes the impulse charge the re-initialisation
+    records put through ``X`` (``ReinitRecord.charges``, instants
+    ``t0 <= t < t1``): a capacitor loop dumped through it inside a step."""
     return _stat(self, probe, "avg", t0, t1)
 
 
@@ -1257,12 +1303,15 @@ def result_rms(self, probe: str, t0=None, t1=None) -> float:
     """RMS of ``probe`` over [t0, t1]: exact for the line between stored
     samples (``h(a^2 + ab + b^2)/3`` per step; see :meth:`avg`), except a
     ``pwl`` step that flips a switch / diode mask without the restart
-    rule: the trapezoidal rule's jump at its midpoint, ``h(a^2 + c^2)/2``."""
+    rule: the trapezoidal rule's jump at its midpoint, ``h(a^2 + c^2)/2``.
+    A record's impulse charge (see :meth:`avg`) is not in it: the RMS of an
+    impulse is not finite; its energy is the record's ``dW``."""
     return _stat(self, probe, "rms", t0, t1)
 
 
 def result_integral(self, probe: str, t0=None, t1=None) -> float:
-    """Integral of ``probe`` over [t0, t1] (see :meth:`avg`)."""
+    """Integral of ``probe`` over [t0, t1] (see :meth:`avg`, impulse
+    charges included for a device current)."""
     return _stat(self, probe, "integral", t0, t1)
 
 

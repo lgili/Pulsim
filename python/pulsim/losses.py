@@ -3084,6 +3084,17 @@ def device_loss_summary(
 
         # Other kinds (sources, capacitors, ...) — skip silently.
 
+    # A capacitor loop dumped through a switch or diode inside one step: its
+    # charge is the record's (ReinitRecord.charges), on no stored row; the
+    # mean current takes it (i_rms cannot: an impulse has no finite RMS)
+    if times.size > 1:
+        from ._recorders import impulse_charge
+        for entry in summary:
+            if entry.get("kind") in ("switch", "diode"):
+                q = impulse_charge(result, entry.get("name", ""), float(win.a), float(win.b))
+                if q:
+                    entry["i_avg"] = float(entry["i_avg"]) + q / T
+
     # Impulsive re-initialisation energy (task 6.4): its own category,
     # booked to the switch that entered the dependent mode. Not part of
     # E_total (the ideal element's v·i is 0 on both sides of the pulse).
