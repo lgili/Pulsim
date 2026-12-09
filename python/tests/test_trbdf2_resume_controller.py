@@ -143,7 +143,8 @@ def test_a_snapshot_resumes_across_the_fixed_and_lte_controllers(
 # in one window. That switch-off is in the snapshot (the parity slot's bit 1):
 # before, a run resumed past it re-armed the reject (the phase-shift full bridge
 # split at 0.4 ms: 120 floor rejects after the split, the continuous run none;
-# 4546 rejects in all against 3855).
+# 4546 rejects in all against 3855). Resumed from the same snapshot with the bit
+# cleared, the two resumed runs below take 110 and 64 floor rejects.
 def _psfb_run(t_end, **kw):
     from pathlib import Path
     lc = p.load_yaml_file(str(Path(__file__).resolve().parents[2]

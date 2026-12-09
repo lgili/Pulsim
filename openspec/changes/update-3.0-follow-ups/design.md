@@ -232,6 +232,11 @@ Regression cases that pin the floor's purpose and must not move beyond their bou
   (3.0.0: -2068 A). That sample is inside forced steps at `h_min` = 1e-13 s, longer than the
   2.3e-14 s leakage mode; `h_max` = 1e-6 (`h_min` 1e-14) reads 0 A. Curing it means a smaller
   `h_min` (option B for `h_min`), not done. Its test stays a non-strict expected failure.
+  Established 2026-12-09: the edge itself is landed exactly at 194.1667 us; the three steps after
+  it, each at `h_min`, alternate Q1's body diode and `D_rec` ON (body ON / `D_rec` OFF, then the
+  reverse, then body ON again); the -0.0266 A sample is the first body-diode step, 1.1e-13 s after
+  the edge. The exact engine's minimum there is +5.4e-9 A. 20 of 20 draws of a 1e-12 frequency
+  fuzz read -0.0266 A.
 
 ## Junction temperature: first order under the restart rule
 
