@@ -63,6 +63,15 @@ struct ControlGraphBuildError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+/// Kernel runs started on this thread (each engine's entry bumps it). A
+/// chain whose continuous part was last synced in another run than the one
+/// calling its observer or gate was never bound to that run's kernel.
+inline std::uint64_t& run_epoch() noexcept {
+    static thread_local std::uint64_t epoch = 0;
+    return epoch;
+}
+inline void begin_run_epoch() noexcept { ++run_epoch(); }
+
 
 // =============================================================================
 // InputRef — how to resolve one block input
@@ -835,6 +844,7 @@ public:
     void sync_continuous_signals(Real t, const std::vector<Real>& cont_vals,
                                  bool record = false) {
         if (!cont_sg_.active) return;
+        sync_epoch_ = run_epoch();
         const Size nc = std::min(cont_vals.size(), cont_sg_.cont_slot_ids.size());
         for (Size i = 0; i < nc; ++i) {
             const Index sl = cont_sg_.cont_slot_ids[i];
@@ -1396,11 +1406,13 @@ public:
         compile();
         if (has_rates()) {
             return [this, dt](Real t, const Vector& x) {
+                this->require_continuous_bound(t);
                 this->observe_fixed_step(t, x, dt);
             };
         }
         if (has_continuous()) {
             return [this](Real t, const Vector& /*x*/) {
+                this->require_continuous_bound(t);
                 this->last_t_ = t;
                 ++this->n_calls_;
             };
@@ -1420,7 +1432,31 @@ public:
     /// any of them runs every group due at that instant).
     [[nodiscard]] std::function<void(Real, const Vector&)> make_tick_observer() {
         compile();
-        return [this](Real t, const Vector& x) { this->observe_tick(t, x); };
+        return [this](Real t, const Vector& x) {
+            this->require_continuous_bound(t);
+            this->observe_tick(t, x);
+        };
+    }
+
+    /// Throw when this run calls the chain (observer, tick or gate) after
+    /// its first instant while the kernel never synced its continuous
+    /// part: the chain reached simulate() wrapped (a lambda, a Monitor) or
+    /// as a gate alone, and its continuous states would stay frozen.
+    void require_continuous_bound(Real t) {
+        if (!cont_sg_.active) return;
+        const std::uint64_t e = run_epoch();
+        if (sync_epoch_ == e) return;
+        if (seen_epoch_ != e) { seen_epoch_ = e; seen_t_ = t; return; }
+        if (t > seen_t_) {
+            throw ControlGraphBuildError(
+                "control graph with Continuous blocks: this run calls its "
+                "observer or gate but never bound its continuous part, so "
+                "its integrators would not move (the chain reached "
+                "simulate() wrapped, e.g. in a lambda or a Monitor, or only "
+                "its gate was passed). Pass the chain's own "
+                "make_step_observer() result as step_observer=, unwrapped "
+                "and without controller_period.");
+        }
     }
 
 private:
@@ -1845,6 +1881,11 @@ private:
     std::deque<std::pair<Index, events::DutyRegister>> duties_;   // PWM legs
     std::vector<Sink> sinks_;
     std::uint64_t n_calls_ = 0;
+    // require_continuous_bound: the run that last synced the continuous
+    // part, the run that last called the chain, and its first instant
+    std::uint64_t sync_epoch_ = ~std::uint64_t{0};
+    std::uint64_t seen_epoch_ = ~std::uint64_t{0};
+    Real seen_t_ = Real{0};
     Real last_t_ = Real{0};
     bool dt_given_ = false;
     bool group0_used_ = true;
@@ -1942,6 +1983,7 @@ struct ChainPwmGate {
     Size num_switches = 0;
     std::vector<events::CarrierPwm> legs;   // one switch each, distinct bits
     std::vector<Index> leg_slots;           // the duty slot of each leg
+    BlockChain* chain = nullptr;            // require_continuous_bound
 
     /// Leg on switch `idx` whose duty is what slot `slot`'s sinks see.
     void add_leg(BlockChain& chain, Index slot, Index idx, Real period, Real phase) {
@@ -1952,11 +1994,13 @@ struct ChainPwmGate {
                     + " is driven by two legs");
             }
         }
+        this->chain = &chain;
         legs.push_back(events::CarrierPwm{period, phase, chain.duty_register(slot), idx});
         leg_slots.push_back(slot);
     }
 
     [[nodiscard]] topology::SwitchStateMask operator()(Real t) const {
+        if (chain != nullptr) chain->require_continuous_bound(t);
         topology::SwitchStateMask mask{num_switches};
         for (const auto& l : legs) l.apply(t, mask);
         return mask;
@@ -1984,7 +2028,8 @@ struct ChainSignalGate {
     Size num_switches = 0;
     std::vector<std::pair<Index, Index>> pairs;   // (slot, switch index)
 
-    [[nodiscard]] topology::SwitchStateMask operator()(Real /*t*/) const {
+    [[nodiscard]] topology::SwitchStateMask operator()(Real t) const {
+        chain->require_continuous_bound(t);
         topology::SwitchStateMask mask{num_switches};
         for (const auto& [s, idx] : pairs) {
             if (chain->sink_value(s) > Real{0.5}) {

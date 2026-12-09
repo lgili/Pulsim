@@ -489,6 +489,7 @@ inline SimulationResult run_transient_trbdf2(
     /// Compiled control graph with Continuous-rate blocks (optional).
     blockchain::BlockChain* cont_chain = nullptr) {
     using topology::SwitchStateMask;
+    blockchain::begin_run_epoch();
 
     if (!(opts.t_end > opts.t_start)) {
         throw std::invalid_argument(

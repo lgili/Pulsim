@@ -565,6 +565,7 @@ public:
     /// position: `x0` is then ignored). The run's end state is `final_state()`.
     [[nodiscard]] PEDResult<MaskT> simulate(const Vector& x0, Real t_end,
                                             const ExactResumeState<MaskT>* resume = nullptr) {
+        if constexpr (requires { system_.begin_run(); }) system_.begin_run();
         probe_t_end_ = t_end;
         last_time_event_t_ = Real{0};   // the start samples the gates like a landed edge
         using clock = std::chrono::high_resolution_clock;

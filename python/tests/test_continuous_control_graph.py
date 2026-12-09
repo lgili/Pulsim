@@ -574,3 +574,28 @@ def test_controller_period_with_a_continuous_chain_is_refused():
     b, _, obs = _pi_rc_chain()
     res = p.simulate(b, 1e-3, dt=1e-6, step_observer=obs)
     assert float(np.asarray(res.v("vout"))[-1]) == pytest.approx(0.801233889654, rel=1e-3)
+
+
+def test_a_wrapped_or_missing_continuous_observer_is_refused():
+    """A chain whose observer reaches simulate() wrapped (a lambda, a Monitor) or whose gate is
+    passed alone was never bound to the kernel: v(vout) read -0.0 V at 1 ms on pwl, trbdf2,
+    exact and auto (closed form 0.8012 V), and the hysteresis RL's i(L) stayed at 1e-11 A
+    (it should reach 5.5 A). Each is now refused, and a wrapped gate beside the unwrapped
+    observer still runs."""
+    from pulsim.control import Monitor
+    for eng, kw in (("pwl", dict(dt=1e-6)), ("trbdf2", dict(controller_period=1e-5)),
+                    ("exact", dict(controller_period=1e-5))):
+        b, _, obs = _pi_rc_chain()
+        with pytest.raises(p.ControlGraphBuildError, match="never bound"):
+            p.simulate(b, 1e-3, engine=eng, step_observer=lambda t, x: obs(t, x), **kw)
+    b, _, obs = _pi_rc_chain()
+    with pytest.raises(p.ControlGraphBuildError, match="never bound"):
+        p.simulate(b, 1e-3, engine="trbdf2", step_observer=Monitor(obs, 1e-5))
+    for eng in ("trbdf2", "exact"):
+        b, _, _, gate = _rl_hysteresis()
+        with pytest.raises(p.ControlGraphBuildError, match="never bound"):
+            p.simulate(b, 1e-3, engine=eng, switch_fn=gate, rtol=1e-8)
+    b, _, obs, gate = _rl_hysteresis()
+    res = p.simulate(b, 1e-3, engine="trbdf2", step_observer=obs,
+                     switch_fn=lambda t: gate(t), rtol=1e-8)
+    assert float(np.max(np.asarray(res.i("L")))) == pytest.approx(5.5, rel=1e-6)

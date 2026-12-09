@@ -190,6 +190,9 @@ public:
 
     // ----- Continuous-rate control graph (Task 7) -----------------
 
+    /// PEDSimulator::simulate's start: a new run for require_continuous_bound.
+    void begin_run() const noexcept { blockchain::begin_run_epoch(); }
+
     void set_continuous_chain(blockchain::BlockChain* chain) {
         if (!chain) {
             cont_chain_ = nullptr;

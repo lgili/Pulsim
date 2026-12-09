@@ -424,6 +424,7 @@ inline SimulationResult run_transient(
     events::StepHooks* hooks = nullptr,
     /// Compiled control graph with Continuous-rate blocks (optional).
     blockchain::BlockChain* cont_chain = nullptr) {
+    blockchain::begin_run_epoch();
 
     // ---- Input validation ---------------------------------------------
     if (!opts.valid()) {
