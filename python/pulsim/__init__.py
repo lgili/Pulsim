@@ -2154,11 +2154,15 @@ def _carry_jumps(fn, parts):
     A part declares its jump instants with `next_jump_after(t)` (first
     jump strictly after t); the composition jumps at the earliest.
     Undeclared parts stay undeclared (the restart rule cannot see them).
+    `interpolate_between_steps` holds for the sum only when every part
+    declares it.
     """
     nj = [q.next_jump_after for q in parts
           if q is not None and hasattr(q, "next_jump_after")]
     if nj:
         fn.next_jump_after = lambda t, _nj=nj: min(f(t) for f in _nj)
+    if all(getattr(q, "interpolate_between_steps", False) for q in parts if q is not None):
+        fn.interpolate_between_steps = True
     return fn
 
 
@@ -2833,7 +2837,11 @@ def simulate(
         residual F = J·x + b at each step.  An entry ``e`` on a voltage
         source's row gives v(+) − v(−) = V − e (write −v to add v); on
         a node row it draws a current ``e`` out of the node.  Defaults
-        to None.
+        to None.  ``fn.interpolate_between_steps = True`` declares it
+        linear between the grid instants (a value a ``step_observer``
+        sets every step): a read inside a step (a restart stage, a split
+        piece) is then the line between the step-end values; without it
+        each read is a call at its time (a held value that jumps).
     start_from_dc_op
         PWL-only: If ``True``, seed the initial state from
         :func:`compute_dc_op` instead of zero.

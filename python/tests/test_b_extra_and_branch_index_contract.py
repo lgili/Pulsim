@@ -11,6 +11,7 @@ drift silently (both are documented, not defects):
 """
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 import pulsim as p
@@ -52,10 +53,11 @@ def test_branch_index_moves_when_a_node_is_added():
     assert r.i("L1")[-1] == pytest.approx(1.0, rel=1e-3)
 
 
-def _per_step_output_seen_by_the_restart_window(**kw):
+def _per_step_output_seen_by_the_restart_window(declare=False, **kw):
     """A step_observer sets u = (its call count) every step, b_extra_fn applies
     u to a source over an L; L·di/dt reads the voltage each step applied. A
-    pulse current edge at 0.8 ms into a separate RC opens a restart window."""
+    pulse current edge at 0.8 ms into a separate RC opens a restart window.
+    declare: the b_extra_fn carries `interpolate_between_steps = True`."""
     dt = 1e-5
     b = p.CircuitBuilder()
     b.add_voltage_source("V", "s", "gnd", 0.0)
@@ -77,6 +79,8 @@ def _per_step_output_seen_by_the_restart_window(**kw):
         out[src] -= u[0]
         return out
 
+    if declare:
+        bx.interpolate_between_steps = True
     r = p.simulate(b, t_end=1e-3, dt=dt, step_observer=obs, b_extra_fn=bx, **kw)
     applied = [float(x) for x in (r.i("L")[1:] - r.i("L")[:-1]) * 1e-3 / dt]
     return applied[78:84]  # the steps ending at 0.79 ... 0.84 ms
@@ -87,10 +91,87 @@ def test_a_per_step_b_extra_reads_the_mean_of_two_outputs_without_the_restart_ru
     assert got == pytest.approx([78.47 + k for k in range(6)], abs=0.01)
 
 
-@pytest.mark.xfail(strict=True, reason="open (3.0.1): the three restart steps read a per-step "
-                   "b_extra_fn output as the new value for the whole step, half a step early "
-                   "(80.968 / 81.967 / 82.966 V against 80.468 / 81.467 / 82.466 V); "
-                   "docs/known-limitations.md, run_pmsm_foc_sensorless_smo.py")
-def test_a_per_step_b_extra_keeps_its_timing_inside_a_restart_window():
+def test_an_undeclared_per_step_b_extra_reads_its_new_value_inside_a_restart_window():
+    """The default reads b_extra_fn at each solve's time: a value the observer holds reads
+    its new value for the whole restart step (right for a held value that jumps, as the M3C
+    controller's; half a step early for a sampled ramp). The three restart steps after the
+    edge apply 80.968 / 81.967 / 82.966 V; the plain steps the mean of two outputs."""
     got = _per_step_output_seen_by_the_restart_window()
+    assert got == pytest.approx([78.47, 79.47, 80.968, 81.967, 82.966, 83.47], abs=0.01)
+
+
+def test_a_declared_linear_b_extra_keeps_its_timing_inside_a_restart_window():
+    """`b_extra_fn.interpolate_between_steps = True`: a read inside a step is the line between
+    the step-end values, so the restart steps apply the mean of two outputs too (80.968 /
+    81.967 / 82.966 V before; update-3.0-follow-ups 4.2)."""
+    got = _per_step_output_seen_by_the_restart_window(declare=True)
     assert got == pytest.approx([78.47 + k for k in range(6)], abs=0.01)
+
+
+def _sampled_sine_restart_errors(dt, declare):
+    """A step_observer samples u = sin(w t) at each grid instant; b_extra_fn applies it to a
+    source over 1 mH. Pulse edges every 50 us elsewhere open restart windows. Returns the
+    largest error of the voltage each step applied (L·di/dt) against the continuous sine's
+    mean over that step, over the steps inside a restart window."""
+    w = 2 * np.pi * 2e3
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "s", "gnd", 0.0)
+    b.add_resistor("R", "s", "a", 1e-6)
+    b.add_inductor("L", "a", "gnd", 1e-3)
+    b.add_capacitor("C", "y", "gnd", 1e-6)
+    b.add_resistor("Ry", "y", "gnd", 10.0)
+    b.add_pulse_voltage_source("P", "z", "gnd", 0.0, 1.0, 10e-6, 25e-6, period=50e-6)
+    b.add_resistor("Rz", "z", "y", 10.0)
+    src = b.pool.branch_var_id_for_source(b.branch_id_of("V"), b.graph)
+    n = b.pool.state_size(b.graph)
+    u = [0.0]
+
+    def obs(t, _x):
+        u[0] = np.sin(w * t)
+
+    def bx(_t):
+        out = np.zeros(n)
+        out[src] = -u[0]
+        return out
+
+    if declare:
+        bx.interpolate_between_steps = True
+    r = p.simulate(b, t_end=4e-4, dt=dt, step_observer=obs, b_extra_fn=bx)
+    t = np.asarray(r.times)
+    applied = np.diff(np.asarray(r.i("L"))) * 1e-3 / dt
+    exact = (np.cos(w * t[:-1]) - np.cos(w * t[1:])) / (w * dt)
+    # the restart steps: the three after each pulse edge (an edge at 10 + 25k us)
+    edge = np.floor((t[:-1] - 10e-6) / 25e-6 + 1e-9)
+    after = t[:-1] - (10e-6 + 25e-6 * edge)
+    win = (edge >= 0) & (after < 3 * dt - 1e-12) & (t[:-1] > 0)
+    assert win.sum() >= 30
+    return np.abs(applied - exact)[win].max()
+
+
+def test_a_declared_linear_b_extra_is_second_order_inside_restart_windows():
+    """Refinement study (update-3.0-follow-ups 4.1): on the restart steps the undeclared
+    read is first order (the new sample for the whole step, off by about u'·dt/2), the
+    declared line second order (its error falls about 4x per halving)."""
+    dts = (2e-6, 1e-6, 5e-7)
+    lin = [_sampled_sine_restart_errors(dt, True) for dt in dts]
+    held = [_sampled_sine_restart_errors(dt, False) for dt in dts]
+    for e0, e1 in zip(lin, lin[1:]):
+        assert e1 <= e0 / 3.0, lin
+    for e0, e1 in zip(held, held[1:]):
+        assert e0 / 2.6 <= e1 <= e0 / 1.6, held
+    assert lin[-1] <= held[-1] / 100.0, (lin, held)
+
+
+def test_a_linear_b_extra_cannot_also_declare_jumps():
+    b = p.CircuitBuilder()
+    b.add_resistor("R", "a", "gnd", 1.0)
+    b.add_capacitor("C", "a", "gnd", 1e-6)
+    n = b.pool.state_size(b.graph)
+
+    def bx(_t):
+        return [0.0] * n
+
+    bx.interpolate_between_steps = True
+    bx.next_jump_after = lambda t: float("inf")
+    with pytest.raises(p.UnsupportedError, match="interpolate_between_steps"):
+        p.simulate(b, t_end=1e-5, dt=1e-6, b_extra_fn=bx)

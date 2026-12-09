@@ -2153,9 +2153,37 @@ inline SimulationResult run_transient(
         }
         if (cm_rl_on > 0) cm_rl.apply(row, pool, &inj);
     };
+    // b_extra_fn declared linear between the grid instants (opts.b_extra_linear): the current
+    // step's ends lin_t0 / lin_t1 and the values read there (lin_b0 is the previous step's end
+    // read; lin_r0 / lin_r1 the times they were read at, NaN: none)
+    Real lin_t0 = std::numeric_limits<Real>::quiet_NaN(), lin_t1 = lin_t0, lin_r0 = lin_t0, lin_r1 = lin_t0;
+    Vector lin_b0, lin_b1;
+    if (opts.b_extra_linear && b_extra_next_jump) {
+        throw UnsupportedError("pwl", "b_extra_fn", "", "",
+            "run_transient: a b_extra_fn declared linear between steps "
+            "(interpolate_between_steps) cannot also declare jumps (next_jump_after).");
+    }
     // the user's injection, kept for lone_island_kcl (out of line: the default path has none)
     auto add_user_b = [&](Real at_t) PULSIM_STEP_DRIVER {
-        be_user = b_extra_fn(b_read_t(at_t));
+        if (opts.b_extra_linear) [[unlikely]] {
+            // inside the step (a restart stage, a split piece, a sub-step): the line between
+            // its end values, not a call (the run's first step, a resumed run's too: calls)
+            if (lin_r0 == lin_t0 && at_t >= lin_t0 && at_t < lin_t1) {
+                if (!(lin_r1 == lin_t1)) {
+                    lin_b1 = b_extra_fn(lin_t1);
+                    lin_r1 = lin_t1;
+                }
+                be_user = lin_b0 + ((at_t - lin_t0) / (lin_t1 - lin_t0)) * (lin_b1 - lin_b0);
+            } else {
+                be_user = b_extra_fn(at_t);
+                if (at_t == lin_t1) {
+                    lin_b1 = be_user;
+                    lin_r1 = at_t;
+                }
+            }
+        } else {
+            be_user = b_extra_fn(b_read_t(at_t));
+        }
         b_extra += be_user;
     };
     // `backward_euler`: a restart stage (no stored derivative), the
@@ -5544,6 +5572,14 @@ inline SimulationResult run_transient(
             t_reached = t;
             k_reached = k;
             const Real t_prev = t_prev_step = fixed_grid.at(k_off + k - 1);
+            if (opts.b_extra_linear) [[unlikely]] {   // the last step's end read starts this one
+                if (lin_r1 == t_prev) {
+                    std::swap(lin_b0, lin_b1);
+                    lin_r0 = t_prev;
+                }
+                lin_t0 = t_prev;
+                lin_t1 = t;
+            }
             // The heat the previous step queued, as this step's power.
             if (lt) lt->advance(opts.dt);
 

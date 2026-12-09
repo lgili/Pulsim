@@ -229,14 +229,15 @@ def main():
             out[idx] -= ch.get(name)      # a voltage source's row carries -V
         return out
 
-    # discontinuity_restart=False: the controller's output changes at every step and reaches
-    # the circuit through b_extra_fn, which the engine reads as a function of time. A plain step
-    # applies the mean of the last two outputs; the three restart steps after a source jump (the
-    # load-torque steps here) read the new output for the whole step, a half-step shift for three
-    # steps that the sliding-mode observer answers with a speed-error spike (1.12 % of ω
-    # against 0.32 %, the value both settings converge to with the plant sub-stepped 4x and 16x).
+    # The controller's output changes at every step and reaches the circuit through b_extra_fn.
+    # A plain step applies the mean of the last two outputs (a line between them); declaring
+    # that line makes the restart steps after a source jump (the load-torque steps here) read
+    # it too. Undeclared, those three steps read the new output for the whole step, a half-step
+    # shift that the sliding-mode observer answers with a speed-error spike (1.12 % of ω against
+    # 0.32 %, the value both settings converge to with the plant sub-stepped 4x and 16x).
+    b_extra.interpolate_between_steps = True
     p.simulate(b, t_end=T_END, dt=DT, switch_fn=lambda t: p.SwitchStateMask(0),
-               step_observer=step_observer, b_extra_fn=b_extra, discontinuity_restart=False)
+               step_observer=step_observer, b_extra_fn=b_extra)
 
     L = {k: np.asarray(v) for k, v in log.items()}
     t, w = L["t"], L["w"]

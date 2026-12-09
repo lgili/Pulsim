@@ -235,10 +235,13 @@ public:
         next_edge_ = std::move(next_edge);
         plan_.undriven.clear();
     }
+    /// linear: the callback is linear between the grid instants (pwl reads
+    /// it at the step ends only; SimulationOptions::b_extra_linear)
     void set_source_term(solver::BExtraFn fn,
-                         std::function<Real(Real)> next_jump = {}) {
+                         std::function<Real(Real)> next_jump = {}, bool linear = false) {
         b_extra_ = std::move(fn);
         next_jump_ = std::move(next_jump);
+        b_linear_ = linear;
     }
     /// Every step (pwl only: the variable-step engine has no grid to ride).
     void set_step_observer(solver::StepObserverFn fn) {
@@ -464,6 +467,7 @@ public:
         solver::SimulationResult res;
         if (plan_.engine == Engine::FixedTrap) {
             auto so = to_simulation_options(opts_);
+            so.b_extra_linear = b_linear_;
             so.t_start = t_cursor_;
             so.t_end = t;
             events::TickPlan tp;
@@ -725,6 +729,7 @@ private:
     std::function<Real(Real)> next_edge_;
     solver::BExtraFn b_extra_;
     std::function<Real(Real)> next_jump_;
+    bool b_linear_ = false;
     solver::StepObserverFn observer_;
     solver::ShouldContinueFn cancel_;
     std::vector<Real> tick_periods_;
