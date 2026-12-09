@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `engine='trbdf2'`: `n_forced_accepts` and `forced_trace` count a forced accept only when its step commits (a forced step that a later check rejects, or that ends in a commutation landing, is no longer counted), so the count and the forced-accept warning can be lower than in 3.0.1 for the same run.
 
 ### Known issues
+- `engine='pwl'`: an event's right-limit row (`with_event_limits`) can be left out on a few value draws at a few ulps, and is then counted in `n_right_limit_fallbacks`: beside a floating island whose two windings carry near-zero currents (the row's convergence test is 1e-9 of the largest winding current, with no absolute floor; 11 of 40 draws), or where the row's mode re-decision cycles on a diode at a winding-only node past its 4 rounds. No wrong value is published. Present in 3.1.0. Pinned by `test_the_edge_row_beside_an_unheld_island_is_published` (non-strict xfail).
 - `engine='pwl'`: the cut row (`with_event_limits`) after a turn-off that cuts a leakage inductance holds the inductor currents: it reads `v = i·R_off` on the switch node (2.4e8 to 1.7e9 V on tutorial 03's flyback, where the stored samples peak at 34.19 V) and can show the output diode still OFF. Present in 3.0.1; found by the Linux and Windows CI on a new test of this release. Documented in `docs/known-limitations.md` and pinned by `test_flyback_grounded_secondary_turn_off_cut_rows_have_the_diode_on` (xfail).
 
 ### Fixed
