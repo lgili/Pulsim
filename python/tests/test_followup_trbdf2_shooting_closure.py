@@ -181,9 +181,14 @@ def test_solve_relaxes_at_most_100x_and_refuses_large_nonconvergent_error():
     # 1) Jump of 0.8e-9 with mu=0.98 keeps |G| <= 1.6e-9 (r <= 1.0, lam = 1.0)
     #    and corr ~ 4e-8 on scale 2 -> est ~ 20, relaxing 1e-9 -> 1e-8 -> 1e-7.
     m_ok = _StubMap(mu=0.98, jump=0.8e-9)
-    res_ok = ts.solve(m_ok, np.array([1.0]), rtol=1e-9, max_period_runs=60, n_relax=2)
+    res_ok = ts.solve(m_ok, np.array([1.0]), rtol=1e-9, max_period_runs=60, n_relax=2,
+                      relax=True)
     reached = res_ok[-1]
     assert reached == pytest.approx(1e-7, rel=0.0, abs=0.0)
+    # the same stall with a closure the caller passed (relax=False) is never relaxed
+    with pytest.raises(p.ConvergenceError, match="stopped decreasing"):
+        ts.solve(_StubMap(mu=0.98, jump=0.8e-9), np.array([1.0]), rtol=1e-9,
+                 max_period_runs=60, n_relax=2)
 
     # 2) Slow mode mu = 0.999 (> marginal 1e-4 from 1) with jump = 0.5e-9:
     #    r <= 0.5 (lam = 1.0, G <= 1.0e-9), but err_est ~ 9.95e-7 (est ~ 498 > 100),
@@ -191,7 +196,30 @@ def test_solve_relaxes_at_most_100x_and_refuses_large_nonconvergent_error():
     #    ("... stopped decreasing ...").
     m_bad = _StubMap(mu=0.999, jump=0.5e-9)
     with pytest.raises(p.ConvergenceError, match="stopped decreasing"):
-        ts.solve(m_bad, np.array([1.0]), rtol=1e-9, max_period_runs=60, n_relax=2)
+        ts.solve(m_bad, np.array([1.0]), rtol=1e-9, max_period_runs=60, n_relax=2,
+                 relax=True)
+
+
+def test_only_the_default_closure_may_be_relaxed(monkeypatch):
+    """An explicit rtol=1e-9 compared equal to the default and was relaxed 100x silently. Only a
+    call that does not pass rtol hands relax=True to the solver (the stub test above shows
+    that relax=True relaxes a stalled closure and relax=False refuses it)."""
+    seen = []
+    orig = ts.solve
+
+    def spy(*a, **kw):
+        seen.append((kw["rtol"], kw.get("relax")))
+        return orig(*a, **kw)
+
+    monkeypatch.setattr(ts, "solve", spy)
+    for kw in ({}, {"rtol": 1e-9}):
+        b, sf = _quad_buck(_draw_params(0))
+        try:
+            p.periodic_steady_state(b, period=T, switch_fn=sf, engine="trbdf2",
+                                    options={"rtol": 1e-5}, **kw)
+        except p.ConvergenceError:
+            pass   # round-off decides whether draw 0 stalls at a strict 1e-9
+    assert seen == [(1e-9, True), (1e-9, False)]
 
 
 def test_design_evaluator_counters_match_engine_runs_and_steps(monkeypatch):

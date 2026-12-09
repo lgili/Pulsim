@@ -1479,7 +1479,7 @@ def _solve_closed_loop_exact(builder, period, switch_fn, closed_loops,
 def periodic_steady_state(builder, *, period: float, switch_fn=None,
                           start_from=None, max_period_runs: int = 60,
                           n_relax: int = 5,
-                          rtol: float = _RTOL,
+                          rtol: float | None = None,
                           sensitivities=None,
                           engine: str = "exact",
                           dt: float | None = None,
@@ -1527,12 +1527,14 @@ def periodic_steady_state(builder, *, period: float, switch_fn=None,
         about ``|G| / (1 - |mu|)``, not ``|G|``; the estimate is
         ``orbit_error_estimate``. When rounding of the period map,
         amplified by ``1 / (1 - |mu|)``, keeps the estimate above the
-        tolerance, ``ConvergenceError`` says so. On ``engine='trbdf2'``
-        at the default ``rtol`` (``1e-9``), if the estimate stalls at
+        tolerance, ``ConvergenceError`` says so. Default (``None``):
+        ``1e-9``. On ``engine='trbdf2'``, when ``rtol`` is not passed,
+        if the estimate stalls at
         the period map's event-location noise floor within ``100x`` of
         ``1e-9``, the closure relaxes tenfold (at most twice, to
         ``1e-7``) and the reached closure is recorded in
-        ``reached_rtol``; an explicitly tighter ``rtol`` still refuses.
+        ``reached_rtol``; an ``rtol`` passed explicitly (``1e-9``
+        included) is never relaxed.
 
     sensitivities
         Parameter names (``"<component>.<field>"``: ``R``, ``L``, ``C``,
@@ -1558,6 +1560,8 @@ def periodic_steady_state(builder, *, period: float, switch_fn=None,
     if not (period > 0 and math.isfinite(period)):
         raise _err(f"period must be a positive finite number, got "
                    f"{period!r}")
+    relax = rtol is None   # only the default closure may be relaxed (trbdf2)
+    rtol = _RTOL if rtol is None else float(rtol)
     from ._control_pss import (
         check_hidden_controller_state, normalize_control_args,
     )
@@ -1582,6 +1586,7 @@ def periodic_steady_state(builder, *, period: float, switch_fn=None,
             builder, period=float(period), switch_fn=switch_fn,
             engine=engine, dt=dt, options=options, start_from=start_from,
             max_period_runs=max_period_runs, n_relax=n_relax, rtol=rtol,
+            relax=relax,
             sensitivities=sensitivities, closed_loops=closed_loops,
             step_observer=step_observer, controller_period=controller_period)
     if dt is not None or options:

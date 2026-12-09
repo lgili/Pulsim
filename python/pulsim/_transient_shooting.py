@@ -349,7 +349,7 @@ def _measured_band(m, M, M10, scale, x):
     return min(m.marginal, max(_BAND_TRBDF2, 100.0 * eps))
 
 
-def solve(m, x, *, rtol, max_period_runs, n_relax):
+def solve(m, x, *, rtol, max_period_runs, n_relax, relax=False):
     """Newton shooting on ``m`` from ``x``: ``(x0, M, mu, history,
     full_state, residual, last run, err_est, reached_rtol)`` or a
     ``ConvergenceError``."""
@@ -357,7 +357,8 @@ def solve(m, x, *, rtol, max_period_runs, n_relax):
                                         _rounding_floor)
     rtol_req = float(rtol)
     rtol = rtol_req
-    allow_relax = (m.engine == "trbdf2" and rtol_req == _RTOL)
+    # only a closure the caller did not pass (``relax``) is relaxed
+    allow_relax = (m.engine == "trbdf2" and relax and rtol_req == _RTOL)
     relax_closures = (rtol_req, 1e-8, 1e-7) if allow_relax else (rtol_req,)
     rtol_max = relax_closures[-1]
     relax_step = 0
@@ -575,7 +576,7 @@ def solve(m, x, *, rtol, max_period_runs, n_relax):
 
 def periodic_steady_state_on(builder, *, period, switch_fn, engine, dt,
                              options, start_from, max_period_runs, n_relax,
-                             rtol, sensitivities, closed_loops=None,
+                             rtol, sensitivities, closed_loops=None, relax=False,
                              step_observer=None, controller_period=None,
                              control=None):
     """:func:`pulsim.periodic_steady_state` on ``engine`` (pwl, trbdf2)."""
@@ -604,7 +605,8 @@ def periodic_steady_state_on(builder, *, period, switch_fn, engine, dt,
     solved = False   # any failure (KeyboardInterrupt too) restores the caller's controller state
     try:
         x0, M, mu, history, full, residual, vrun, err_est, reached_rtol = solve(
-            m, x, rtol=rtol, max_period_runs=max_period_runs, n_relax=n_relax)
+            m, x, rtol=rtol, max_period_runs=max_period_runs, n_relax=n_relax,
+            relax=relax)
         solved = True
     finally:
         if not solved:
