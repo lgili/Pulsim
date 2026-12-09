@@ -2147,11 +2147,21 @@ inline SimulationResult run_transient(
     // is in the sum. shortcut: no transmission lines (their ports are not graph edges).
     step::IslandCommonMode cm_rl;
     int cm_rl_on = -1;
+    std::vector<char> cm_rl_unheld;
     auto rl_island_cm = [&](Vector& row, const Vector& inj, const topology::SwitchStateMask& m) PULSIM_STEP_DRIVER {
         if (cm_rl_on < 0) {
             cm_rl_on = lines == nullptr && cm_rl.setup(graph, pool, history, diodes, nullptr, nullptr, true, true);
         }
-        if (cm_rl_on > 0) cm_rl.apply(row, pool, &inj, &m);
+        if (cm_rl_on <= 0) return;
+        // a winding-only node's weight needs its inductor's current held: mark_cuts_new
+        // leaves a balanced inductor set unpinned (rl_cut), then that island is not shifted
+        cm_rl_unheld.assign(cm_rl.u_ind.size(), 0);
+        for (Size i = 0; i < cm_rl.u_ind.size(); ++i) {
+            const auto bi = static_cast<Size>(cm_rl.u_ind[i]);
+            const Index k = bi < rl_ent.size() ? rl_ent[bi] : Index{-1};
+            cm_rl_unheld[i] = k >= 0 && static_cast<Size>(k) < rl_cut.size() && rl_cut[static_cast<Size>(k)];
+        }
+        cm_rl.apply(row, pool, &inj, &m, &cm_rl_unheld);
     };
     // b_extra_fn declared linear between the grid instants (opts.b_extra_linear): the current
     // step's ends lin_t0 / lin_t1 and the values read there (lin_b0 is the previous step's end

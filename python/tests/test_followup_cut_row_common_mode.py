@@ -257,3 +257,178 @@ def test_cut_rows_of_an_island_with_a_tie_from_its_inductor_node(L, Rq):
     for n in ("p", "n", "q"):
         e = np.interp(t, te, np.asarray(ex.v(n)))
         assert np.abs(np.asarray(view.v(n))[rl] - e).max() <= 0.05, n
+
+
+def _edge(b):
+    b.add_pulse_voltage_source("Vp", "u", "gnd", 0.0, 10.0, t_start=2e-6 - 3e-12, pulse_width=1.0)
+    b.add_resistor("Ru", "u", "w", 10.0)
+    b.add_capacitor("Cw", "w", "gnd", 1e-7)
+
+
+def _core(b, s="", tie=1e6):
+    b.add_capacitor("Ci" + s, "p" + s, "n" + s, 2e-3, 100.0)
+    if tie is not None:
+        b.add_resistor("Rp" + s, "p" + s, "gnd", tie)
+        b.add_resistor("Rn" + s, "n" + s, "gnd", tie)
+
+
+def _chain(tie):
+    """q (through L1 from p) and r (through L2 from n), joined by 1 kOhm, each tied to ground."""
+    b = p.CircuitBuilder()
+    _core(b, tie=tie)
+    b.add_inductor("L1", "p", "q", 1.0)
+    b.add_inductor("L2", "n", "r", 1.0)
+    b.add_resistor("Rqr", "q", "r", 1e3)
+    b.add_resistor("Rg", "q", "gnd", tie)
+    b.add_resistor("Rr", "r", "gnd", tie)
+    _edge(b)
+    return b
+
+
+def _middle(tie):
+    """p -L1- m -1 kOhm- q -L2- n: m and q only the windings bring in, a tie on q alone."""
+    b = p.CircuitBuilder()
+    _core(b, tie=tie)
+    b.add_inductor("L1", "p", "m", 1.0)
+    b.add_resistor("Rmq", "m", "q", 1e3)
+    b.add_inductor("L2", "q", "n", 1.0)
+    b.add_resistor("Rg", "q", "gnd", tie)
+    _edge(b)
+    return b
+
+
+def _cut_row_errors(mk, nodes, dt=1e-7):
+    """Per node: the largest error of the pwl cut rows against dsed (1 ns grid, read at the row's
+    instant), and the rows' times."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex = p.simulate(mk(), t_end=4e-6, engine="dsed", dt=1e-9)
+        r = p.simulate(mk(), t_end=4e-6, dt=dt)
+    view = p.with_event_limits(r)
+    rl = _right_limit_rows(view)
+    t, te = np.asarray(view.times)[rl], np.asarray(ex.times)
+    return {n: float(np.abs(np.asarray(view.v(n))[rl] - np.interp(t, te, np.asarray(ex.v(n)))).max(initial=0.0))
+            for n in nodes}, t
+
+
+@pytest.mark.parametrize("mk, tie", [(_chain, 1e6), (_chain, 1e9), (_middle, 1e6)],
+                         ids=["chain_1M", "chain_1G", "middle_1M"])
+def test_winding_only_nodes_joined_to_each_other_keep_their_cut_rows(mk, tie):
+    """Review (2026-12-09): a weight g_in / (g_in + g_out) per loose node assumed every neighbour
+    in the island moves with it, so a resistor between two winding-only nodes moved nodes that
+    were right: chain q, r 2.9e-5 -> 0.0448 V (1 MOhm ties) and 4.8e-19 -> 3.2e-3 V (1 GOhm),
+    middle m, q 2e-5 -> 0.090 V. The weights now solve every winding-only node's own KCL
+    together. Measured now: at most 2.9e-5 V on every node (p and n were 0.0896 / 0.135 V off
+    before the correction). Bound 1e-3 V on each node: below every failure above by 3x or more."""
+    nodes = ("p", "n", "q", "r") if mk is _chain else ("p", "n", "m", "q")
+    err, t = _cut_row_errors(lambda: mk(tie), nodes)
+    assert len(t) >= 1
+    for n in nodes:
+        assert err[n] <= 1e-3, (n, err)
+
+
+def test_a_resistor_into_a_second_island_from_a_winding_only_node_is_refused():
+    """Review: a resistor from a loose node into a second corrected island moved its far end
+    with that island's shift, which the weight did not see (pa, na 0.399 -> 0.577 V off). That
+    case is refused again, as before the weights: no shift, and the run's note names it."""
+    def mk():
+        b = p.CircuitBuilder()
+        _core(b, "a")
+        _core(b, "b")
+        b.add_inductor("La", "pa", "qa", 1.0)
+        b.add_resistor("Rga", "qa", "gnd", 1e6)
+        b.add_inductor("Lb", "pb", "qb", 1.0)
+        b.add_resistor("Rgb", "qb", "gnd", 1e6)
+        b.add_resistor("Rqb", "qb", "nb", 1e3)
+        b.add_resistor("Rab", "qa", "qb", 1e3)
+        _edge(b)
+        return b
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always")
+        p.simulate(mk(), t_end=4e-6, dt=1e-7)
+    notes = [str(w.message) for w in wl if "floating capacitor island" in str(w.message)]
+    assert any("'Rab'" in s and "pa" in s and "pb" in s for s in notes), notes
+
+
+def _two_islands(a_kind, with_a=True):
+    """Island B: an ordinary loose-node island (p, n tied, q through Lb tied to ground). Island
+    A beside it (no resistor between them) that cannot be shifted:
+    'unheld': a chain whose core has no tie (p, n reach ground only through L1, L2: the cut
+    row leaves both inductor currents unpinned, a balanced set);
+    'singular': q reaches its core only through a diode with g_off = 0 that is OFF, so its
+    weight and the island's shift equation are 0."""
+    b = p.CircuitBuilder()
+    if with_a and a_kind == "unheld":
+        _core(b, "a", tie=None)
+        b.add_inductor("L1", "pa", "qa", 1.0)
+        b.add_inductor("L2", "na", "ra", 1.0)
+        b.add_resistor("Rqr", "qa", "ra", 1e3)
+        b.add_resistor("Rq", "qa", "gnd", 1e6)
+        b.add_resistor("Rr", "ra", "gnd", 1e6)
+    elif with_a:
+        _core(b, "a", tie=None)
+        b.add_inductor("La", "pa", "qa", 1.0)
+        b.add_resistor("Rga", "qa", "gnd", 1e6)
+        b.add_diode("Da", "na", "qa", 1e3, 0.0)
+    _core(b, "b")
+    b.add_inductor("Lb", "pb", "qb", 1.0)
+    b.add_resistor("Rgb", "qb", "gnd", 1e6)
+    _edge(b)
+    return b
+
+
+@pytest.mark.parametrize("a_kind", ["unheld", "singular"])
+def test_an_island_that_cannot_be_shifted_costs_only_itself(a_kind):
+    """Review: one solve over every island's shift returned with no shift for any island when
+    one island's equation was singular; an inductor at a winding-only node that the cut row
+    leaves unpinned breaks the weight's premise (its current held). Each resistor-joined group of
+    islands is solved on its own now and such a group is left as it was (not shifted). Measured:
+    B's cut rows read 0.0135 V (unheld A beside it) and 0.0896 V (singular A) off dsed when
+    A stopped B's correction, 0.0043 V with or without A now. Bound: B's error with A at most
+    1e-4 V above B's error alone (the two runs' round-off differ by 2e-5 V)."""
+    nodes = ("pb", "nb", "qb")
+    alone, _ = _cut_row_errors(lambda: _two_islands(a_kind, with_a=False), nodes)
+    both, t = _cut_row_errors(lambda: _two_islands(a_kind), nodes)
+    assert len(t) >= 1
+    for n in nodes:
+        assert both[n] <= alone[n] + 1e-4, (n, both, alone)
+
+
+def test_a_changed_resistor_inside_the_island_reaches_the_weights():
+    """Review: the weights were computed once, at the first cut row, from the resistors and
+    diodes then; a step hook that changed one inside the island left them stale. They are read
+    at each row now. Rq (q to n, inside the island) goes 1 -> 10 MOhm at 1 us (refactor_parametric);
+    L = 1 MH keeps the inductor current near 0, so dsed with 10 MOhm from the start is the
+    reference for the 2 us edge row. Measured: 2e-5 V on every node (0.0188 V on p and n before
+    the correction; the 1 MOhm weight, 0.5 for 0.09, would move q by about 0.4 of the island's
+    shift). Bound 1e-3 V."""
+    def mk(rq):
+        b = p.CircuitBuilder()
+        _core(b)
+        b.add_inductor("Li", "p", "q", 1e6)
+        b.add_resistor("Rq", "q", "n", rq)
+        b.add_resistor("Rg", "q", "gnd", 1e6)
+        _edge(b)
+        return b
+    b = mk(1e6)
+    rid = b.branch_id_of("Rq")
+
+    def hook(cache):
+        done = []
+
+        def obs(t, _x):
+            if not done and t >= 1e-6 - 1e-12:
+                cache.refactor_parametric(rid, 1e7)
+                done.append(t)
+        return obs, None
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=4e-6, dt=1e-7, on_cache=hook)
+        ex = p.simulate(mk(1e7), t_end=4e-6, engine="dsed", dt=1e-9)
+    view = p.with_event_limits(r)
+    rl = [k for k in _right_limit_rows(view) if view.times[k] > 1e-6]
+    assert len(rl) >= 1
+    t, te = np.asarray(view.times)[rl], np.asarray(ex.times)
+    for n in ("p", "n", "q"):
+        e = np.interp(t, te, np.asarray(ex.v(n)))
+        assert np.abs(np.asarray(view.v(n))[rl] - e).max() <= 1e-3, n

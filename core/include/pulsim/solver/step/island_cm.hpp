@@ -38,16 +38,21 @@ struct IslandCommonMode {
     std::vector<Real> rg;                     // and conductances at setup
     DenseMatrix inv;                          // their Laplacian's inverse, once (no per-solve allocation)
     Vector sum, alpha;                        // the islands' summed KCL, their shifts
-    // `pinned` rows: a node only an inductor brings in, with a resistor out of the island
-    // (`loose`), shifts by w = g_in / (g_in + g_out) of its island's shift, g_in its resistors
-    // into the island plus its inner diodes' conductance in the row's mode
-    struct Dio { Size bit; Real g_on, g_off; };
-    std::vector<Index> loose;
-    std::vector<Real> l_gin, l_gout;
-    std::vector<std::vector<Dio>> l_dio;
+    // `pinned` rows: in an island with a node only an inductor brings in and a resistor ties
+    // to ground (`loose`), every such winding-only node v (`u_node`) keeps its own KCL (its
+    // inductor's current is held): it shifts by w_v of its island's shift, with
+    // (Σ G at v)·w_v = Σ G·w_u over its resistors and diodes into the island (w_u = 1 at a
+    // core node), the diodes' G by the row's mode, read live (a hook, a g_on re-fit).
+    struct WEdge { Index u; Index nb; Index br; Index dio; bool in; };   // dio >= 0: a diode entry
+    std::vector<Index> u_node, u_loc, u_at;   // U nodes; their index in their island; node -> U
+    std::vector<std::vector<Index>> isl_u;    // per island: its U nodes
+    std::vector<WEdge> u_edge;
+    std::vector<Index> u_ind, u_ind_s;        // the inductors at U nodes (held on the row?), their island
+    std::vector<Index> i_comp, i_loc;         // per island: its resistor-joined component, index in it
+    std::vector<std::vector<Index>> c_isl;    // per component: its islands
+    std::vector<char> c_w;                    // per component: it has U nodes
+    const pwl::DiodeEventState* dio = nullptr;
     std::vector<Real> w;                      // per node: its share of the island's shift
-    DenseMatrix lw;                           // the weighted crossing matrix, per row
-    Eigen::FullPivLU<DenseMatrix> lu;
     std::vector<std::string> notes;           // a caller's buffer for setup's notes (no extra local)
 
     // Once per run: true when some island is eligible (sn, the inverse and the buffers set).
@@ -68,7 +73,7 @@ struct IslandCommonMode {
         rn.clear();
         rb.clear();
         rg.clear();
-        loose.clear();
+        u_node.clear();
         bool cand = false;
         for (const auto& e : history.entries()) cand = cand || (e.kind == K::Capacitor && e.from >= 0 && e.to >= 0);
         if (!cand) return false;
@@ -149,18 +154,18 @@ struct IslandCommonMode {
         }
         // such a node keeps its own KCL under the shift only if its resistors stay in the island.
         // A pinned row (an ε solve: the inductor's current is held, so it carries nothing of
-        // the lost common mode) keeps it by weight instead: the node follows its island by
-        // g_in / (g_in + g_out), its resistors into the island and its diodes to it (their
-        // mode is the row's) against its resistors out. A switch, a branch-form or Newton
-        // diode on it: refused. (The flyback's second tie, on sec_pos: sec_gnd 3912 V off.)
-        std::vector<char> lo(static_cast<Size>(nn) + 1, 0);   // a loose node, 2: refused
+        // the lost common mode) keeps it by weight instead (`u_node` above), for a resistor to
+        // ground or a node a source holds. Refused: a resistor into another island (that one's
+        // shift moves its far end), a switch, a branch-form or Newton diode or another device
+        // on a winding-only node of such an island. (The flyback's second tie, on sec_pos:
+        // sec_gnd 3912 V off.)
+        std::vector<char> hl(static_cast<Size>(nn) + 1, 0);   // per root: a loose node in it
         for (const Index bi : res) {
             const Index a = graph.branch(bi).from, b = graph.branch(bi).to;
             const bool la = a >= 0 && lt[static_cast<Size>(a)], lbn = b >= 0 && lt[static_cast<Size>(b)];
             if ((la || lbn) && find(a) != find(b)) {
-                if (pinned) {
-                    if (la) lo[static_cast<Size>(a)] |= 1;
-                    if (lbn) lo[static_cast<Size>(b)] |= 1;
+                if (pinned && (find(a) == g0 || find(b) == g0)) {
+                    hl[static_cast<Size>(find(la ? a : b))] = 1;
                     continue;
                 }
                 bad.push_back({a, 32, bi});
@@ -176,8 +181,7 @@ struct IslandCommonMode {
                 if (d.branch_id == bi) plain = plain && d.var < 0 && !d.ideal;
             }
             for (const Index v : {br.from, br.to}) {
-                if (v >= 0 && lo[static_cast<Size>(v)] && !plain) {
-                    lo[static_cast<Size>(v)] = 2;
+                if (v >= 0 && lt[static_cast<Size>(v)] && hl[static_cast<Size>(find(v))] && !plain) {
                     bad.push_back({v, 32, bi});
                 }
             }
@@ -233,27 +237,62 @@ struct IslandCommonMode {
         if (k == 0) return false;
         auto sn_of = [&](Index v) { return v >= 0 && v < nn ? sn[static_cast<Size>(v)] : Index{-1}; };
         w.assign(static_cast<Size>(nn), Real{1});
-        l_gin.clear();
-        l_gout.clear();
-        l_dio.clear();
+        // the U nodes: an island's winding-only nodes with a resistor or diode, when it has a
+        // loose node; each edge once per U end
+        u_at.assign(static_cast<Size>(nn), -1);
+        u_loc.clear();
+        u_edge.clear();
+        u_ind.clear();
+        isl_u.assign(static_cast<Size>(k), {});
+        dio = &diodes;
+        auto u_of = [&](Index v) { return v >= 0 && v < nn ? u_at[static_cast<Size>(v)] : Index{-1}; };
+        auto edge = [&](Index a, Index b, Index br, Index di) {
+            for (const auto& [x, y] : {std::array<Index, 2>{a, b}, std::array<Index, 2>{b, a}}) {
+                if (u_of(x) >= 0) u_edge.push_back({u_of(x), y, br, di, find(a) == find(b)});
+            }
+        };
         for (Index v = 0; pinned && v < nn; ++v) {
-            if (lo[static_cast<Size>(v)] != 1 || sn_of(v) < 0) continue;
-            loose.push_back(v);
-            Real gi = 0, go = 0;
-            for (const Index bi : res) {
-                const Index a = graph.branch(bi).from, b = graph.branch(bi).to;
-                if (a != v && b != v) continue;
-                (find(a) == find(b) ? gi : go) += pool.resistor_params(bi).G;
-            }
-            std::vector<Dio> dv;
-            for (const auto& d : diodes.entries()) {
-                if ((d.from == v || d.to == v) && find(d.from) == find(d.to)) dv.push_back({d.switch_idx, d.g_on, d.g_off});
-            }
-            l_gin.push_back(gi);
-            l_gout.push_back(go);
-            l_dio.push_back(std::move(dv));
+            if (!lt[static_cast<Size>(v)] || !hl[static_cast<Size>(find(v))] || sn_of(v) < 0) continue;
+            u_at[static_cast<Size>(v)] = static_cast<Index>(u_node.size());
+            u_loc.push_back(static_cast<Index>(isl_u[static_cast<Size>(sn_of(v))].size()));
+            isl_u[static_cast<Size>(sn_of(v))].push_back(static_cast<Index>(u_node.size()));
+            u_node.push_back(v);
         }
-        if (!loose.empty()) lw.resize(k, k);
+        for (const Index bi : res) edge(graph.branch(bi).from, graph.branch(bi).to, bi, -1);
+        for (Size j = 0; j < diodes.entries().size(); ++j) {
+            const auto& d = diodes.entries()[j];
+            edge(d.from, d.to, d.branch_id, static_cast<Index>(j));
+        }
+        u_ind_s.clear();
+        for (const Index bi : lb) {
+            const Index a = graph.branch(bi).from, b = graph.branch(bi).to;
+            if (u_of(a) >= 0 || u_of(b) >= 0) {
+                u_ind.push_back(bi);
+                u_ind_s.push_back(sn_of(u_of(a) >= 0 ? a : b));
+            }
+        }
+        // the components (joined by resistors) and whether they have U nodes
+        i_comp.assign(static_cast<Size>(k), -1);
+        i_loc.assign(static_cast<Size>(k), -1);
+        c_isl.clear();
+        c_w.clear();
+        {
+            std::vector<Index> cid(static_cast<Size>(nn) + 1, -1);
+            for (Index v = 0; v < nn; ++v) {
+                const Index s = sn_of(v);
+                if (s < 0 || i_comp[static_cast<Size>(s)] >= 0) continue;
+                Index& c = cid[static_cast<Size>(cfind(find(v)))];
+                if (c < 0) {
+                    c = static_cast<Index>(c_isl.size());
+                    c_isl.emplace_back();
+                    c_w.push_back(0);
+                }
+                i_comp[static_cast<Size>(s)] = c;
+                i_loc[static_cast<Size>(s)] = static_cast<Index>(c_isl[static_cast<Size>(c)].size());
+                c_isl[static_cast<Size>(c)].push_back(s);
+            }
+            for (const Index v : u_node) c_w[static_cast<Size>(i_comp[static_cast<Size>(sn_of(v))])] = 1;
+        }
         DenseMatrix lap = DenseMatrix::Zero(k, k);
         for (const Index bi : res) {
             const Index a = graph.branch(bi).from, b = graph.branch(bi).to;
@@ -324,9 +363,11 @@ struct IslandCommonMode {
 
     // The islands' summed KCL at x, then their shifts. inj: the node rows' injected currents
     // (+inj draws its current out of the node), part of that sum; null: none.
-    // mask: the row's mode (its diodes' bits), read for the loose nodes' weights.
+    // mask: the row's mode (its diodes' bits), read for the U nodes' weights. unheld: per u_ind,
+    // 1 when the row left that inductor unpinned: its component is not shifted. A component whose
+    // weights or shifts are singular is not shifted either; the others are.
     void apply(Vector& x, const pwl::DevicePool& pool, const Vector* inj = nullptr,
-               const topology::SwitchStateMask* mask = nullptr) {
+               const topology::SwitchStateMask* mask = nullptr, const std::vector<char>* unheld = nullptr) {
         sum.setZero();
         const Index nn = static_cast<Index>(sn.size());
         auto sn_of = [&](Index v) { return v >= 0 && v < nn ? sn[static_cast<Size>(v)] : Index{-1}; };
@@ -343,35 +384,85 @@ struct IslandCommonMode {
         for (Index v = 0; inj != nullptr && v < nn; ++v) {
             if (sn[static_cast<Size>(v)] >= 0) sum[sn[static_cast<Size>(v)]] += (*inj)[v];
         }
-        if (loose.empty()) {
-            alpha.noalias() = inv * sum;
+        alpha.noalias() = inv * sum;   // the components without U nodes (the Laplacian is block-diagonal)
+        if (u_node.empty()) {
             for (Index v = 0; v < nn; ++v) {
                 if (sn[static_cast<Size>(v)] >= 0) x[v] -= alpha[sn[static_cast<Size>(v)]];
             }
             return;
         }
-        for (Size i = 0; i < loose.size(); ++i) {
-            Real gi = l_gin[i];
-            for (const auto& d : l_dio[i]) gi += mask != nullptr && mask->get(d.bit) ? d.g_on : d.g_off;
-            w[static_cast<Size>(loose[i])] = gi / (gi + l_gout[i]);
+        auto g_of = [&](const WEdge& e) {
+            if (e.dio < 0) return pool.resistor_params(e.br).G;
+            const auto& d = dio->entries()[static_cast<Size>(e.dio)];
+            return mask != nullptr && mask->get(d.switch_idx) ? d.g_on : d.g_off;
+        };
+        std::vector<char> c_ok(c_isl.size(), 1);
+        for (Size i = 0; unheld != nullptr && i < u_ind.size(); ++i) {
+            if ((*unheld)[i]) c_ok[static_cast<Size>(i_comp[static_cast<Size>(u_ind_s[i])])] = 0;
         }
-        // Σ over a crossing resistor of G·(w_a·α_a − w_b·α_b) = the island's sum
-        lw.setZero();
+        // per island: (Σ G at v)·w_v − Σ G·w_u (U neighbours in the island) = Σ G (core ones);
+        // a U node with no conductance keeps w = 1 (its KCL does not read its voltage)
+        for (Size s = 0; s < isl_u.size(); ++s) {
+            const auto& us = isl_u[s];
+            if (us.empty() || !c_ok[static_cast<Size>(i_comp[s])]) continue;
+            const Index m = static_cast<Index>(us.size());
+            DenseMatrix a = DenseMatrix::Zero(m, m);
+            Vector r = Vector::Zero(m);
+            for (const auto& e : u_edge) {
+                if (sn_of(u_node[static_cast<Size>(e.u)]) != static_cast<Index>(s)) continue;
+                const Index l = u_loc[static_cast<Size>(e.u)];
+                const Real g = g_of(e);
+                a(l, l) += g;
+                if (!e.in) continue;   // to ground or a held node: w = 0
+                const Index ub = e.nb >= 0 && e.nb < nn ? u_at[static_cast<Size>(e.nb)] : Index{-1};
+                if (ub >= 0) {
+                    a(l, u_loc[static_cast<Size>(ub)]) -= g;
+                } else {
+                    r[l] += g;
+                }
+            }
+            for (Index l = 0; l < m; ++l) {
+                if (a(l, l) == Real{0}) {
+                    a.row(l).setZero();
+                    a(l, l) = r[l] = 1;
+                }
+            }
+            Eigen::FullPivLU<DenseMatrix> f(a);
+            if (!f.isInvertible()) {
+                c_ok[static_cast<Size>(i_comp[s])] = 0;
+                continue;
+            }
+            const Vector ws = f.solve(r);
+            for (Index l = 0; l < m; ++l) w[static_cast<Size>(u_node[static_cast<Size>(us[static_cast<Size>(l)])])] = ws[l];
+        }
+        // per component with U nodes: Σ over a crossing resistor of G·(w_a·α_a − w_b·α_b) = the
+        // island's sum, the other components' shifts kept (inv·sum)
         auto wt = [&](Index v) { return v >= 0 && v < nn ? w[static_cast<Size>(v)] : Real{0}; };
-        for (Size j = 0; j < rg.size(); ++j) {
-            const Index a = rn[j][0], b = rn[j][1], sa = sn_of(a), sb = sn_of(b);
-            if (sa >= 0) {
-                lw(sa, sa) += rg[j] * wt(a);
-                if (sb >= 0) lw(sa, sb) -= rg[j] * wt(b);
+        for (Size c = 0; c < c_isl.size(); ++c) {
+            if (!c_w[c]) continue;
+            const auto& is = c_isl[c];
+            const Index m = static_cast<Index>(is.size());
+            DenseMatrix lw = DenseMatrix::Zero(m, m);
+            for (Size j = 0; c_ok[c] && j < rg.size(); ++j) {
+                const Index a = rn[j][0], b = rn[j][1], sa = sn_of(a), sb = sn_of(b);
+                const Index ia = sa >= 0 && i_comp[static_cast<Size>(sa)] == static_cast<Index>(c) ? i_loc[static_cast<Size>(sa)] : -1;
+                const Index ib = sb >= 0 && i_comp[static_cast<Size>(sb)] == static_cast<Index>(c) ? i_loc[static_cast<Size>(sb)] : -1;
+                if (ia >= 0) {
+                    lw(ia, ia) += rg[j] * wt(a);
+                    if (ib >= 0) lw(ia, ib) -= rg[j] * wt(b);
+                }
+                if (ib >= 0) {
+                    lw(ib, ib) += rg[j] * wt(b);
+                    if (ia >= 0) lw(ib, ia) -= rg[j] * wt(a);
+                }
             }
-            if (sb >= 0) {
-                lw(sb, sb) += rg[j] * wt(b);
-                if (sa >= 0) lw(sb, sa) -= rg[j] * wt(a);
-            }
+            Eigen::FullPivLU<DenseMatrix> f(lw);
+            Vector sc(m);
+            for (Index i = 0; i < m; ++i) sc[i] = sum[is[static_cast<Size>(i)]];
+            const bool ok = c_ok[c] && f.isInvertible();
+            const Vector ac = ok ? Vector(f.solve(sc)) : Vector::Zero(m);   // singular: this one not shifted
+            for (Index i = 0; i < m; ++i) alpha[is[static_cast<Size>(i)]] = ac[i];
         }
-        lu.compute(lw);
-        if (!lu.isInvertible()) return;   // an island held only through its loose node: no shift
-        alpha = lu.solve(sum);
         for (Index v = 0; v < nn; ++v) {
             if (sn[static_cast<Size>(v)] >= 0) x[v] -= alpha[sn[static_cast<Size>(v)]] * w[static_cast<Size>(v)];
         }

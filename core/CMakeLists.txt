@@ -150,6 +150,7 @@ if(PULSIM_BUILD_TESTS)
         tests/step/test_stepper.cpp
         tests/step/test_esdirk43.cpp  # add-high-order-stiff-integrator
         tests/step/test_sensitivity.cpp  # add-parameter-sensitivities group 5
+        tests/step/test_island_cm.cpp  # fix/pwl-island-weights
     )
     target_link_libraries(pulsim_core_step_tests
         PRIVATE
