@@ -1278,7 +1278,8 @@ def _impulse_term(res, probe: str, a: float, b: float) -> float:
     # moved by 1 and 2: linear with a constant coefficient iff every slope
     # agrees (integers: a slope of 1 reads 1.0 exactly, as i(X) alone)
     n, nr = len(atoms), 6
-    pts = np.random.default_rng(20261209).integers(-9, 10, size=(nr, n)).astype(float)
+    g = np.random.default_rng(20261209)   # nonzero points: no atom read at 0
+    pts = (g.integers(1, 10, size=(nr, n)) * g.choice([-1, 1], size=(nr, n))).astype(float)
     rows = [pts]
     for k in qs:
         for s in (1.0, 2.0):

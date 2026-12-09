@@ -310,6 +310,7 @@ def test_cut_rows_of_an_island_with_a_tie_from_its_inductor_node(L, Rq):
     t, te = np.asarray(view.times)[rl], np.asarray(ex.times)
     q = np.asarray(view.v("q"))
     held = np.abs(q[rl - 1] - np.interp(t, te, np.asarray(ex.v("q"))))   # the stored row's, same instant
+    assert held.max() <= 0.1   # the inherited error itself: 0.056 V measured at 1 mH (40 draws)
     for n in ("p", "n", "q"):
         e = np.interp(t, te, np.asarray(ex.v(n)))
         assert (np.abs(np.asarray(view.v(n))[rl] - e) - held).max() <= 0.05, n
