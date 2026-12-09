@@ -2856,9 +2856,20 @@ private:
         }
         if (has_continuous()) {
             const Size csig = cont_rt_.mode_signature();
-            cont_modes_by_sig_[csig] = {cont_rt_.regions, cont_rt_.cmp_states};
-            const std::string ckey =
-                current_mask_.to_string() + "#" + std::to_string(csig);
+            // the hash names the mode to the scheduler; two modes on one hash
+            // would restore the wrong one, so a collision is refused
+            const auto [mit, fresh] = cont_modes_by_sig_.try_emplace(
+                csig, cont_rt_.regions, cont_rt_.cmp_states);
+            if (!fresh && (mit->second.first != cont_rt_.regions
+                           || mit->second.second != cont_rt_.cmp_states)) {
+                throw std::runtime_error(
+                    "exact engine: two modes of the continuous control graph share "
+                    "a mode signature (hash collision); run it on engine='trbdf2'");
+            }
+            // the cache key holds the full mode, not its hash
+            std::string ckey = current_mask_.to_string() + "#";
+            for (int r : cont_rt_.regions) ckey += std::to_string(r) + ",";
+            for (bool b : cont_rt_.cmp_states) ckey += b ? '1' : '0';
             auto cit = cont_mask_cache_.find(ckey);
             if (cit == cont_mask_cache_.end()) {
                 auto lti = [&] {
@@ -2875,16 +2886,15 @@ private:
                         throw;
                     }
                 }();
-                LTIEntry entry{
-                    std::move(lti.A),
-                    std::move(lti.b_constant),
-                    std::move(lti.b_projection),
-                    std::move(lti.state_row_indices),
-                    std::move(lti.state_is_cap),
-                    std::move(lti.recover_from_state),
-                    std::move(lti.recover_const),
-                    std::move(lti.recover_from_b),
-                };
+                LTIEntry entry;
+                entry.A = std::move(lti.A);
+                entry.b_constant = std::move(lti.b_constant);
+                entry.b_projection = std::move(lti.b_projection);
+                entry.state_row_indices = std::move(lti.state_row_indices);
+                entry.state_is_cap = std::move(lti.state_is_cap);
+                entry.recover_from_state = std::move(lti.recover_from_state);
+                entry.recover_const = std::move(lti.recover_const);
+                entry.recover_from_b = std::move(lti.recover_from_b);
                 entry.state_mass = std::move(lti.state_mass);
                 entry.constraint_K = std::move(lti.constraint_K);
                 entry.constraint_k = std::move(lti.constraint_k);

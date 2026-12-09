@@ -548,3 +548,13 @@ simulation:
     assert near((0.0, 0.0))
     assert near((2 * LAYER_PX, 0.0))
     assert near((4 * LAYER_PX, 1 * SLOT_PX))
+
+
+def test_set_position_on_a_component_that_does_not_exist_is_refused():
+    """set_position('R9') on a circuit without R9 was stored silently and never placed anything."""
+    ckt = ps.CircuitBuilder()
+    ckt.add_voltage_source("V1", "in", "gnd", 12.0)
+    ckt.add_resistor("R1", "in", "gnd", 1.0)
+    ckt.set_position("R1", layer=0, slot=0)
+    with pytest.raises(ValueError, match="R9"):
+        ckt.set_position("R9", layer=1, slot=0)

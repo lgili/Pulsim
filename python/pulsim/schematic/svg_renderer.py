@@ -957,12 +957,16 @@ def render_png(layout: SchematicLayout, path: Any,
 
     rsvg = shutil.which("rsvg-convert")
     if rsvg:
-        result = subprocess.run(
-            [rsvg, "-w", str(width_px), str(svg_path), "-o", str(out)],
-            capture_output=True,
-            timeout=30,
-        )
-        if result.returncode == 0 and out.exists() and out.stat().st_size > 0:
+        try:
+            result = subprocess.run(
+                [rsvg, "-w", str(width_px), str(svg_path), "-o", str(out)],
+                capture_output=True,
+                timeout=30,
+            )
+        except (subprocess.TimeoutExpired, OSError):
+            result = None   # a hung or broken rsvg-convert: fall back as if absent
+        if result is not None and result.returncode == 0 \
+                and out.exists() and out.stat().st_size > 0:
             return out
 
     if isinstance(cairo_exc, OSError):

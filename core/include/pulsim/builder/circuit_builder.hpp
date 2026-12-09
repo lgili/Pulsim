@@ -3395,8 +3395,21 @@ public:
             throw std::invalid_argument(
                 "set_position: component name must not be empty");
         }
+        if (!has_component_(name)) {
+            throw std::invalid_argument(std::format(
+                "set_position: no component named \"{}\" (add it first)", name));
+        }
         position_hints_[std::string{name}] = PositionHint{layer, slot, x, y};
         return *this;
+    }
+
+    /// A branch named `name`, or one of its sub-branches (`name.<part>`).
+    [[nodiscard]] bool has_component_(std::string_view name) const {
+        if (branch_index_.find(name) != branch_index_.end()) return true;
+        for (const auto& [n, _] : branch_index_) {
+            if (n.size() > name.size() && n.starts_with(name) && n[name.size()] == '.') return true;
+        }
+        return false;
     }
 
     /// Read-only access to component schematic placement hints.
