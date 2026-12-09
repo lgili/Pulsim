@@ -161,8 +161,14 @@ TEST_CASE("island_cm: on a solved row a winding is one more link of its loose no
             const Real gl = dt / (2 * (coupled ? 1.0 - 0.36 : 1.0)), w = gl / (gl + 1e-6), d = 0.75;
             c.v("p") = c.v("n") = d;
             c.v("q") = w * d;
+            // the winding's current carries the loss its companion row reads (p to q)
+            REQUIRE(c.cm.u_ind_iv.size() == 1);
+            const Index iv = c.cm.u_ind_iv[0];
+            REQUIRE(iv >= 0);
+            c.x[iv] = gl * (d - w * d);
             c.cm.apply(c.x, c.b.pool(), nullptr, nullptr, nullptr, dt);
             for (const char* n : {"p", "n", "q"}) CHECK(std::abs(c.v(n)) <= 1e-12);
+            CHECK(std::abs(c.x[iv]) <= 1e-18);
         }
     }
 }
@@ -177,5 +183,5 @@ TEST_CASE("island_cm: a saturable winding on a loose node refuses its island on 
     std::vector<std::string> notes;
     CHECK_FALSE(c.cm.setup(c.b.graph(), c.b.pool(), h, *c.d, nullptr, &notes, true, true, true));
     REQUIRE(notes.size() == 1);
-    CHECK(notes[0].find("resistor 'Rg' leaves it") != std::string::npos);
+    CHECK(notes[0].find("inductor 'L' (saturable") != std::string::npos);
 }
