@@ -343,16 +343,20 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   1.26e-3 off, 3.4e-5 at T/40000; was 6e-12). Strict marks in
   `python/tests/test_switch_state_record.py` (snubber across the diode, rectifier charge through
   any device, the line-inductance bridge, the reference bridge at V_th = 0.7, all on `pwl`)
-- [ ] 9.2 F-5-4 (fixed engine): a diode current that jumps at a V_th = 0.7 turn-on is stored
+  - diagnosed 2026-12-09: read through `res.avg` / the summary (not the sample trapezoid) the line-inductance and reference-bridge cells and the VCVS rectifier at V_th = 0 pass (marks off); left: the snubber at V_th = 0.7 misses −8.0e-4 / −1.0e-5 (100 nF / 1 nF), the turn-on's `capacitor_loop` charge Cs·(V_th − ~0) held only in `reinit_records` (the exact engine misses the same); V_th = 0 snubber −3.1e-7 / −6.2e-7, transformer rectifier 1.3e-7 (2.6e-9 at V_th = 0), VCVS rectifier 1.9e-9, unexplained
+- [x] 9.2 F-5-4 (fixed engine): a diode current that jumps at a V_th = 0.7 turn-on is stored
   without its right limit, so the trapezoid of the trace ramps it: bridge charge +4.9e-3 at
   `dt` = 1 µs. Strict mark: `test_diode_state_reconstruction.py::test_bridge_diode_charge_closes_against_the_dc_side[0.7-pwl]`
-- [ ] 9.3 F-5-5 (fixed engine, estimator limit): V_th = 0 commutations fall between samples; the
+  - Not an engine defect (2026-12-09): the test now integrates with `res.avg` and passes with the mark removed, −3.4e-12 (the sample trapezoid reads +6.14e-3).
+- [x] 9.3 F-5-5 (fixed engine, estimator limit): V_th = 0 commutations fall between samples; the
   sample trapezoid closes the bridge charge to 2.6e-5 (3.9e-7 at dt/10; the waveform is right).
   Strict marks: `test_diode_state_reconstruction.py::...[0.0-pwl]`,
   `test_diode_forward_drop.py::test_bridge_charge_and_power_balance_pwl`
-- [ ] 9.4 F-6-2 on the fixed engine: a bridge diode's windowed average from the stored samples
+  - Not an engine defect (2026-12-09): both tests now integrate with `res.avg` / `res.integral` and pass with their marks removed: bridge charge −3.4e-12; forward-drop charge −4.8e-13, power balance 2.5e-10.
+- [x] 9.4 F-6-2 on the fixed engine: a bridge diode's windowed average from the stored samples
   (0.161315 A over 80–100 ms) disagrees with the loss summary (0.161026 A; `pwl` at dt 1e-7:
   0.161005 A). Strict mark: `test_loss_window.py::test_window_leaves_the_start_up_out[pwl]`
+  - Not an engine defect (2026-12-09): `res.avg` and the summary both read 0.1610263 A (exact engine 0.1610306 A); the test compares against `time_average(res, probe)` on pwl and passes with the mark removed.
 - [ ] 9.5 F-X-3 (exact engine): the output rule's chord bound does not finish the 500-state RC
   ladder `ladder500_rc` (more than 29 min, stopped; 2e-5 s of simulated time); the 100-section
   test in `test_release_findings_f.py` passes. Kept out of the counter freeze by
@@ -417,6 +421,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   (line 682); `docs/known-limitations.md` line 343; on the state log's 3.0.1 queue. Diagnosis
   first (cause unknown beyond the mark's reason, "the split's stage 1 misses the stop"); stop
   rule: the stage that books the record identified on the pinned case
+  - diagnosed 2026-12-09: one `cut_set` record at t = 0, dW = 6.05e-7 J = ½·L·(1.1 A)², only when the split ends the first piece exactly at the stop (dt = 1e-7; not 1e-8, 1e-9); the start-up jump check believes the inductor voltage only if the current stopped in stage 1 (read, not yet confirmed with a build)
 
 ## 10. Docs not re-read under 3.0, and two re-read results nobody explained
 - [ ] 10.1 Enumerate, then re-run, the figures `update-number-changing-release` task 4.5 left
@@ -540,6 +545,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   lines 387-391, `docs/known-limitations.md` line 91. Done when: no step size of that sweep
   stores a row above 24.0 V plus the bound derived in the fix, and the "Still open" text is
   removed; or the owner accepts it in the known-limitations row
+  - diagnosed 2026-12-09: still 16 of 191 step sizes above the bound, max 24.656 V, worst row 2.638 V off at dt = 1 ns; every piece-end row matches a one-mode model to 2.4e-5 V: SDIRK's overshoot for z in (−3.036, −2.414), the backward-Euler re-take's lag below it, times the mode's ~22.7 V amplitude
 - [ ] 13.2 Two diodes turning on at one instant from a node held only by leakage (fixed engine):
   located within one step, not within 1e-8 s (on a single-phase bridge at `dt` = 1 µs the first
   diode is recorded 9.05e-8 s early and the second up to 4.4e-7 s late; every single-diode
@@ -548,6 +554,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   step there), state log 3.0.1 queue ("pwl v(dn) on a leakage-held node 20 % off", not in the
   repository: re-measure). Diagnosis first; done when both diodes are located within 1e-8 s on
   that bridge and the one-step bound in the test is tightened, or the owner accepts it
+  - diagnosed 2026-12-09: first event 9.05e-8 s early on every draw, second +3.95e-7 s late (nominal); v(dn) is set by leakage only and pwl's rows break KCL there by 3.6e-12 to 1.3e-10 A from dt = 4 to 0.1 µs (∝ 1/dt: round-off on the 2.75e5 A trapezoidal capacitor history), so D4 appears to cross early
 - [ ] 13.3 `trbdf2`, a gated switch that closes a loop of unequal capacitors stores the jump as a
   row (C1 = 1 µF at 10 V, C2 = 3 µF at 2 V: row 1 reads i(S) = -5.79e6 A), and so does a diode
   turn-on within about 1e-14 s of any gate edge. Recorded: `docs/release-3.0-notes.md` lines
@@ -561,6 +568,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   4025 V, re-measure); a once-per-run flag for the diode-entry lookup (state log: +0.49 %);
   the `pwl` default path's +0.12 to +0.15 % from integration batch 98; the "measured
   extrapolation test (one back-substitution on the eps factor)"
+  - diagnosed 2026-12-09: the floating island still drops the gate-edge row in an approximate reproducer (`res.minmax("v(sw)")` 720 / 1187 V against 3926 V without the island, one right-limit fallback; not the documented circuit); the CCCS-fed refusal did not reproduce on two circuits; the two cost items not measured; the extrapolation test is a planned feature, not a defect
 - [ ] 13.5 The floating-subnet tie's voltage bound: 1e-2 in use against a derived 6.2e-3 (state
   log line 2418; not in the repository: re-measure and locate the bound in the code first).
   Done when: the bound in the code is the derived one, or the 1e-2 is justified in a comment
