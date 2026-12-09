@@ -2413,16 +2413,13 @@ bits: event detection flips them when their current tries to reverse.</p>
 </code></pre></div>
 <p>Expected output (the run also prints the preflight warning about the
 <code>R_auto_iso_sec_gnd</code> tie described above, and warnings about the
-leakage current cut at every turn-off, explained below; with them come
-<code>node sec_gnd reached 5.413e+12 V</code> and a conditioning note on the group
-<code>{sec_gnd, sec_pos, vout}</code> (<code>ratio 1e+12</code>). Both are about the floating
-secondary's potential to ground. The 5.4e12 V sits only in the rows
-stored at the cut instants (the ones <code>pulsim.with_event_limits(res)</code>
-shows): there the three secondary nodes carry the same offset and their
-differences are right. That value is a known round-off defect of those
-stored rows, to be fixed in a 3.0.x release: the grid samples of
-<code>sec_gnd</code> stay within 0.05 V, and the output, read as <code>vout − sec_gnd</code>,
-is right and agrees with the clamp limit below):
+leakage current cut at every turn-off, explained below; with them comes
+a conditioning note on the group <code>{sec_gnd, sec_pos, vout}</code>
+(<code>ratio 1e+12</code>): the 1 GΩ tie holds the floating secondary's potential
+to ground only loosely, so <code>sec_gnd</code> itself reads round-off (within
+0.05 V of 0 V on every stored row, the cut-instant rows of
+<code>pulsim.with_event_limits(res)</code> included). Read the output as
+<code>vout − sec_gnd</code>; it agrees with the clamp limit below):
 <div class="highlight"><pre><span></span><code>V_out (mean over last half) = 10.41 V
 </code></pre></div></p>
 <p>For an ideal 1:1 ratio at 40 % duty in continuous conduction,

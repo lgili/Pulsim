@@ -3273,15 +3273,6 @@ the new defaults is most likely to meet:</p>
   <!-- src: python/tests/test_release_findings_fs5.py::test_saturable_cut_set_opened_by_a_switch, non-strict expected failures; p3-simulation/.scratch/ex/fix/cutset_fuzz.py, cutset_fuzz2.py, measured 2026-12-05; CI run 47507947603 --></p>
 </li>
 <li>
-<p><strong>Variable step (<code>trbdf2</code>) without <code>dt</code>, a forward converter with coupled
-  windings driven by an opaque <code>switch_fn</code></strong>: the run holds the rectifier diode
-  in the wrong state and says so in a <code>RuntimeWarning</code> (1677 samples); V_o
-  reads 8.49 V at <code>rtol</code> 1e-5 against 4.477 V. Unchanged from 2.x. With the
-  example's <code>dt</code> passed the same engine reads 4.47693 V, the exact engine's
-  value.
-  <!-- src: measured 2026-12-05 on 3.0.0 and on a build with the 2.x defaults (fc3748bc): projects/converters/forward, simulate_forward with engine='trbdf2' --></p>
-</li>
-<li>
 <p><strong>Integrals you take yourself over stored samples</strong>: with the event split a
   diode can turn on inside a step, and <code>res.times</code> keeps the step ends only. A
   plain <code>np.trapezoid(res.i("D1"), res.times)</code> then misses part of the first
