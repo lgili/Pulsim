@@ -4941,7 +4941,9 @@ inline SimulationResult run_transient_trbdf2(
                     }
                     const Real t_hook0 = t;
                     const Vector x_pre_land = x;
+                    bool diode_first = false;
                     if (dt_land > Real{0}) {
+                        const Vector x_trial_in = x_trial;
                         x_trial = x;
                         bool land_ok = trap_solve(mask_step, t, dt_land, x_trial);
                         if (!land_ok || !x_trial.allFinite()) {
@@ -4949,6 +4951,38 @@ inline SimulationResult run_transient_trbdf2(
                             ++st.n_reject;
                             return step::Verdict::Reject;
                         }
+                        // A diode that changes side inside [t, t + dt_land]
+                        // commutates first: committing the landing here
+                        // skipped its check and held it ON at -5e-4 A
+                        // (sw at 1.9e8 V). Retake the step to the landing,
+                        // then let the diode detection below locate it.
+                        if (has_diodes) {
+                            bool pn_ready = false;
+                            for (Size d = 0; d < diodes.entries().size() && !diode_first; ++d) {
+                                const Real s0 = detail_trbdf2::crossing_signal(diodes, d, x_sig);
+                                const Real sl = detail_trbdf2::crossing_signal(diodes, d, x_trial);
+                                if ((s0 > Real{0}) == (sl > Real{0})
+                                    || std::abs(sl) <= detail_trbdf2::held_tolerance(diodes, d, x_trial)) {
+                                    continue;
+                                }
+                                if (!nl_effective) {
+                                    if (!pn_ready) { predicate_noise(x_trial, mask_step, hg); pn_ready = true; }
+                                    if (std::abs(sl) <= pn_bound[d]) continue;
+                                }
+                                diode_first = true;
+                            }
+                        }
+                        if (diode_first) {
+                            if (h > dt_land * (Real{1} + Real{1e-9})) {
+                                h = std::max(dt_land, h_min);
+                                ++st.n_reject;
+                                return step::Verdict::Reject;
+                            }
+                            x_trial = x_trial_in;   // the step ends at the landing
+                        }
+                    }
+                    if (!diode_first) {
+                    if (dt_land > Real{0}) {
                         history.update_from_state(x_trial, dt_land);
                         step_ctx.t = t + dt_land;
                         step_ctx.h = dt_land;
@@ -5024,6 +5058,7 @@ inline SimulationResult run_transient_trbdf2(
                     ++st.n_accept;
                     commutated = true;
                     return step::Verdict::Accept;
+                    }   // !diode_first
                 }
             }
             // shortcut: no crossing is located inside the re-initialisation

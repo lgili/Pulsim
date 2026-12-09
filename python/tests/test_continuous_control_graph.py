@@ -599,3 +599,40 @@ def test_a_wrapped_or_missing_continuous_observer_is_refused():
     res = p.simulate(b, 1e-3, engine="trbdf2", step_observer=obs,
                      switch_fn=lambda t: gate(t), rtol=1e-8)
     assert float(np.max(np.asarray(res.i("L")))) == pytest.approx(5.5, rel=1e-6)
+
+
+@pytest.mark.parametrize("eps", [3e-8, 1e-7])
+def test_trbdf2_diode_turn_off_inside_a_comparator_landing_step(eps):
+    """A freewheel diode turns off at t_d (closed form) inside the trbdf2 step that also holds a
+    comparator crossing at t_d + eps. The landing used to be committed before the diode check:
+    the diode stayed ON with i(L) = -5e4*eps A (-5e-4 A at eps = 1e-7) and node sw spiked to
+    1.9e8 V; the exact engine reads 0. The diode now turns off first, the comparator still lands
+    at t_d + eps, and the peak current keeps its closed form."""
+    L, R, Vb, Vin, t1 = 1e-3, 1.0, 5.0, 10.0, 0.5e-3
+    i0 = (Vin - Vb) / R * (1.0 - math.exp(-R * t1 / L))
+    td = t1 + L / R * math.log((i0 + Vb / R) / (Vb / R))
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "in", "gnd", Vin)
+    b.add_switch("S1", "in", "sw", 1e8, 1e-12)
+    b.add_diode("D1", "gnd", "sw", 1e8, 1e-12)
+    b.add_inductor("L", "sw", "n1", L)
+    b.add_resistor("R", "n1", "out", R)
+    b.add_voltage_source("Vb", "out", "gnd", Vb)
+    b.add_resistor("Rd", "dmy", "gnd", 1.0)
+    ch = p.MixedDomainBlockChain(rate=p.Continuous)
+    ch.add("c1", p.Comparator(threshold=t1, hysteresis=1e-12, output_high=0.0,
+                              output_low=1.0, state=False),
+           inputs=dict(input_value="time"), output="gate")
+    ch.add("c2", p.Comparator(threshold=td + eps, hysteresis=1e-12, output_high=1.0,
+                              output_low=0.0, state=False),
+           inputs=dict(input_value="time"), output="mark")
+    ch.drive_source(b, "mark", ("v", "dmy", "gnd"))
+    obs = ch.make_step_observer(b)
+    gate = ch.gate(b, {"gate": "S1"})
+    res = p.simulate(b, 1.2e-3, engine="trbdf2", step_observer=obs, switch_fn=gate,
+                     rtol=1e-8, atol=1e-11)
+    t = np.asarray(res.times)
+    i_l = np.asarray(res.i("L"))
+    assert float(i_l.min()) > -1e-9            # g_off leakage is ~2e-12 A
+    assert float(np.min(np.abs(t - (td + eps)))) < 1e-12
+    assert float(i_l.max()) == pytest.approx(i0, rel=1e-6)
