@@ -218,6 +218,17 @@ A number that only the state log holds is re-measured before any work is planned
     4.47693 V, no warning, in 210 of 210 runs with R (120) or the duty (90) perturbed by 1e-12..1e-9
     (3.0.0: 0 of 90). The
     primary-current proxy (-0.027 A, bound -0.01 A) stays an expected failure
+  - 2026-12-09: the switch-off past 64 rejects is saved in the snapshot (a resumed run used to
+    re-arm the reject: the phase-shift full bridge split at 0.4 ms took 120 floor rejects after
+    the split, the continuous run none; `test_trbdf2_resume_controller.py`). The primary-current
+    sample is diagnosed, not cured: Q1's body diode and D_rec alternate ON over three h_min =
+    1e-13 s steps after the exactly landed 194.17 us edge (leakage mode 2.3e-14 s); the exact
+    engine reads >= 0 (known-limitations row). The reject's cost with `dt` = 1e-7 (199,038 ->
+    272,167 rows at rtol 1e-5, +0.4 % at 1e-3, +6 % at 1e-7) is kept: those rejects replace
+    forced accepts at the 1e-11 s floor (15,744 -> 12,906) and bring the 300 ps after each
+    turn-off from 3.5e-5 to 9.0e-6 A of the same engine at rtol 1e-9; no time average or peak
+    moves beyond 1e-7 relative, and the exact engine cannot tell the two apart there (both
+    6.8e-4 A from it in that window)
 
 ## 7. A floating subnet's common-mode voltage after instantaneous current cuts
 - Symptom: tutorial 03's unclamped flyback (k = 0.95, `docs/tutorials/03-flyback-isolated.md`,
