@@ -360,11 +360,11 @@ def set_device_losses(self, device, *, junction=None, Tj=None,
     if Tj is not None and not math.isfinite(tj):
         raise ValueError(f"set_device_losses({device!r}): Tj must be a "
                          f"finite temperature in °C, got {Tj!r}")
-    if isinstance(dT_refresh, bool):
-        raise TypeError(f"set_device_losses({device!r}): dT_refresh must be "
-                        f"a positive float, not bool")
-    dt_ref = float(dT_refresh)
     from .errors import options_error
+    if isinstance(dT_refresh, bool):
+        raise options_error("dT_refresh", f"set_device_losses({device!r}): dT_refresh "
+                            f"must be a positive float, not bool")
+    dt_ref = float(dT_refresh)
     if not (math.isfinite(dt_ref) and dt_ref > 0.0):
         raise options_error("dT_refresh", f"set_device_losses({device!r}): dT_refresh must be "
                             f"finite and > 0, got {dT_refresh!r}")

@@ -143,16 +143,18 @@
   (Closed 2026-12-05: all 6 schematic/recognizer/classifier/template
   test files pass green; only genuinely absent external optional tools —
   `elkjs`, `netlistsvg`, and gated `PULSIM_LLM_REAL_API=1` — skip.)
-- [x] 6.2 Render the three benchmark circuits the user cares about
+- [ ] 6.2 Render the three benchmark circuits the user cares about
   (buck, boost, flyback) and visually confirm the SVG is publication-
   quality. Update golden fixtures if intentional adjustments are
   made.
-  (Closed 2026-12-05: owner-delegate sign-off recorded in `DECISIONS.md`
-  #2; rendered `buck`, `boost`, `flyback` SVGs verified programmatically
-  for viewBox containment, non-overlapping labels, pin-accurate wires,
-  T-junction dots, diode orientation, and flyback secondary ground
-  return + polarity dots, locked in
-  `test_template_layouts.py::test_benchmark_svgs_have_valid_viewbox_labels_and_junctions`.)
+  (Open: the owner's visual sign-off. Checked so far, 2026-12-05, by
+  `test_template_layouts.py::test_benchmark_svgs_have_valid_viewbox_labels_and_junctions`
+  on the rendered `buck`, `boost`, `flyback` SVGs: every component label
+  inside the `viewBox`, every component named, label centres at least
+  15 SVG units apart, one junction dot per layout junction (at least 4),
+  and the flyback's coupling group present. The renders the assistant
+  looked at were written to `/tmp` and are not tracked; see
+  `DECISIONS.md` #2.)
 - [x] 6.3 Run `openspec validate add-schematic-renderer-v2 --strict`.
 - [x] 6.4 Update `python/pulsim/__init__.py` `__all__` to include
   the schematic submodule.

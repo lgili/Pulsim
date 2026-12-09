@@ -461,12 +461,22 @@ release. Its header says so.
   clears `bconst_cache_`, `site_cache_`, and `scale_fixed_`, and
   `mode_answers` is cleared so `discontinuity_restart=True` and
   `device_path='interface'` stay consistent with the refactored MNA matrix.
-- **Snapshot versioning & non-feedback identity**: `LossTracker::save()`
-  keeps version 1 (`pwl`) and version 2 (`trbdf2`) bit-for-bit identical
-  when `any_feedback_ == false`, and emits version 3 only when
-  `electrical_feedback=True` is enabled (preserving `t_ref`, `t_ref_set`,
-  `electrical_refreshes`, and `feedback_updates` across memory and pickle
-  `resume_from`).
+- **Snapshot versioning**: `LossTracker::save()` writes the version its
+  content needs, checked against `loss_tracker.hpp` and the pins in
+  `test_device_losses.cpp` (`loss_state.at(0) == (restart_iface ? 2.0 : 1.0)`)
+  and `test_electrical_thermal_feedback.py` (`s1[17][0] == 2.0`):
+  - version 1: no electrical feedback, and `left_` / `pred_` empty at the
+    save (pwl without the restart rule, every run without loss ports);
+  - version 2: no feedback, but `left_` (pwl with
+    `discontinuity_restart=True` carrying heat across a restart) or `pred_`
+    (trbdf2's predicted deposit) holds something; so a non-feedback pwl run
+    with the restart rule can write 2, not 1;
+  - version 3: any run with `electrical_feedback=True` (pwl only), which
+    adds `t_ref`, `t_ref_set`, `electrical_refreshes` and
+    `feedback_updates` and keeps them across memory and pickle
+    `resume_from`.
+  This build reads 1, 2 and 3. The 3.0.0 loader (read from the v3.0.0
+  source, not run) accepts 1 and 2 and refuses 3.
 - **Engine & Python trace handling**: `trbdf2`, `dsed`, `bdf1`, and
   `engine='auto'` without `dt` refuse `electrical_feedback=True` with
   `UnsupportedError(..., feature='electrical_feedback', device=...)`;

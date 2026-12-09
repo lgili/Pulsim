@@ -177,7 +177,18 @@ struct PEDResult {
     // reduced states through the per-mask recovery map — including
     // solver-owned diode bits no timeline replay could recover.
     std::vector<MaskT> sample_masks;
+    // The STAMPED-MASK record (the convention every kernel engine's
+    // SimulationResult::switch_state_bits uses): step_masks[k] is the
+    // mask in force over the integration step that ENDED at sample
+    // k, i.e. over (t[k-1], t[k]]. It differs from sample_masks[k]
+    // only at a sample where an event fired, because sample_masks
+    // holds the POST-event mask integration continues in. Row 0 is
+    // the start mask. Weighting step_masks right-hold books every
+    // step to the mode that was actually integrated over it.
     std::vector<MaskT> step_masks;
+    // The continuous control graph's mode signature beside each mask
+    // (sample_cont_sigs / step_cont_sigs: post-event and stamped), 0
+    // without one.
     std::vector<Size> sample_cont_sigs;
     std::vector<Size> step_cont_sigs;
     // Sparse companion: at a sample where an event fired, the state

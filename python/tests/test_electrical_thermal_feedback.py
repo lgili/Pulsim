@@ -313,9 +313,10 @@ def test_electrical_feedback_validation_refusals():
         with pytest.raises(ValueError, match="dT_refresh"):
             b.set_device_losses("S1", junction="tj", V_on=v_on,
                                 electrical_feedback=True, dT_refresh=bad_dt)
-    with pytest.raises(TypeError, match="dT_refresh"):
+    with pytest.raises(p.OptionsError, match="dT_refresh") as ei:
         b.set_device_losses("S1", junction="tj", V_on=v_on,
                             electrical_feedback=True, dT_refresh=True)
+    assert ei.value.option == "dT_refresh"
 
 
 @pytest.mark.parametrize("engine", ["trbdf2", "dsed", "bdf1"])

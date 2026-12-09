@@ -461,7 +461,7 @@ Measured on this version; the last column is the fix.
 | 15 | Controllers run each step, chains in insertion order | Ticks at `t_start + k*T`, graph order; algebraic loop, unported block, or stateful block without `p.Rate(T)` raise `ControlGraphBuildError` | `controller_period=` or `p.Rate`; custom code: `p.PythonBlock(fn)` |
 | 16 | No `ResolutionWarning` means resolved | Opt-in (`resolution_diagnostics=True`); estimates, not bounds | Halve `dt` (6.3) |
 | 17 | `form="branch"` (`R_on=0`, `g_off=0`) runs anywhere and silently absorbs impulses | Open `g_off=0` islands raise `floating_node`; shorted loops raise `ideal_voltage_loop`; `pwl` with `discontinuity_restart=False` raises `dependent_states`; impulses -> `res.reinit_records`, not `P_avg` | Keep `discontinuity_restart=True`; read `res.reinit_records` / `p.losses.impulse_losses`, or `on_impulse='error'` |
-| 18 | PWL diodes need `V_th > V_f` anti-chatter bands | `mode_selection='lcp'`/`'auto'` solves multi-diode LCP (`0 <= i_d perp V_f + R_on*i_d - v_ak >= 0`) without chatter | Set `V_th=0.0` with `mode_selection='lcp'`|`'auto'`; use `V_th > V_f` only for hysteresis |
+| 18 | PWL diodes need `V_th > V_f` anti-chatter bands | `mode_selection='lcp'`/`'auto'` solves multi-diode LCP (`0 <= i_d perp V_f + R_on*i_d - v_ak >= 0`) without chatter | Set `V_th=0.0` with `mode_selection='lcp'` or `'auto'`; use `V_th > V_f` only for hysteresis |
 
 Traps 1, 3 and 4, executed:
 

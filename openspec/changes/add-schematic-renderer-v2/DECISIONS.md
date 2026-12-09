@@ -18,11 +18,12 @@
      `test_schematic_render.py`. Remaining skips are strictly absent
      external optional packages (`elkjs` Node CLI, `netlistsvg` CLI, and
      gated `PULSIM_LLM_REAL_API=1`).
-   - Owner-delegate visual & programmatic SVG XML sign-off for `buck`,
-     `boost`, and `flyback` (`/tmp/schematic_verify/{buck,boost,flyback}.svg`):
-     all component labels sit inside `viewBox` without overlap (min
-     label-center separation >= 22 mm), every wire endpoint touches its net
-     pin, every T-junction has a dot (4 per circuit), diodes orient
-     anode->cathode matching connectivity, and `flyback` secondary returns
-     to ground with coupling bars and pin-0 polarity dots; locked in
-     `test_template_layouts.py::test_benchmark_svgs_have_valid_viewbox_labels_and_junctions`.
+   - Task 6.2 is not signed off: it asks for the owner's visual check, which
+     is still open. What was checked, by
+     `test_template_layouts.py::test_benchmark_svgs_have_valid_viewbox_labels_and_junctions`
+     on `buck`, `boost` and `flyback`: every component label inside the
+     `viewBox`, every component named, label centres at least 15 SVG units
+     apart, one junction dot per layout junction (at least 4), and the
+     flyback's `transformer-couplings` group present. Wire endpoints, diode
+     orientation and polarity dots were looked at by the assistant on renders
+     written to `/tmp/schematic_verify` (not tracked); no test checks them.

@@ -569,6 +569,26 @@ library is refused.
   another. Closures over uncopyable mutable state and graphs on
   `parallel=True` sweeps are refused by name (`feature="controller_state"`).
 
+### Other engines and resume
+
+- **C blocks on `trbdf2`** (`engine="trbdf2"`; `engine="auto"` keeps
+  routing them to `pwl`): the engine lands its steps on the ticks, so a
+  block samples `v(kT)` and holds from `kT`, the state-time law
+  (`python/tests/test_c_block_engines.py`). The exact strategy (`exact` /
+  `dsed`) refuses them by name (feature `c_blocks`): it has no `b_extra`
+  input.
+- **A reused graph after a gap** (`pwl`): a run that goes on from the
+  previous `t_end` continues the tick grid; one that starts earlier
+  restarts it; one that starts later continues it. Under
+  `control_tick="label"` the overdue ticks then fire one per step, late by
+  up to the gap (`res.control_tick_jitter_max`); under `"state"` they are
+  dropped and the grid goes on from the new `t_start`
+  (`python/tests/test_control_graph_pwl_queue.py`).
+- **Resume between ticks** (label time): a tick due exactly at the previous
+  `t_end` is not fired there (the horizon: ten ticks in `[0, 10 T)`), and
+  the resumed run fires it at its start, on the snapshot state `x(t_end)`,
+  where the uninterrupted `pwl` run read `x(t_end - h)`.
+
 ## Migration summary (2.0 → 2.1+)
 
 ### Evaluator and block changes
