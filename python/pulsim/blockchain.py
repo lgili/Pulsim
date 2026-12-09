@@ -386,6 +386,7 @@ class MixedDomainBlockChain:
 
         self._cxx_chain = None
         self._cxx_chain = self._compile_to_cxx(builder)
+        self._refuse_zero_band_sensing_comparator()
         # Use the C++ chain's step_observer.
         if self.label_time:
             if not has_rate:
@@ -445,6 +446,42 @@ class MixedDomainBlockChain:
         import weakref
         self._last_observer_ref = weakref.ref(observer)
         return observer
+
+    def _refuse_zero_band_sensing_comparator(self) -> None:
+        """A Continuous Comparator with no hysteresis band that reads the
+        circuit (directly or through other blocks) fires at every step once
+        it closes a loop: a hysteresis RL with band 0 filled 3 GB in 50 s on
+        the exact engine. One driven by time or constants keeps working."""
+        rates = getattr(self, "_block_rates", None)
+        if not rates:
+            return
+        writer = {}
+        for i, sp in enumerate(self.blocks):
+            for o in (sp.output if isinstance(sp.output, (tuple, list)) else (sp.output,)):
+                writer[str(o)] = i
+
+        def senses(i, seen):
+            if i in seen:
+                return False
+            seen.add(i)
+            for src in self.blocks[i].inputs.values():
+                for item in (src.value if src.kind == "tuple" else (src,)):
+                    if item.kind in ("node", "current", "index", "state"):
+                        return True
+                    if item.kind == "channel" and item.value in writer \
+                            and senses(writer[item.value], seen):
+                        return True
+            return False
+
+        for i, sp in enumerate(self.blocks):
+            if type(sp.block).__name__ == "Comparator" and rates[i].is_continuous \
+                    and not float(sp.block.hysteresis) > 0.0 and senses(i, set()):
+                from . import _pulsim as _k  # type: ignore[import-not-found]
+                raise _k.ControlGraphBuildError(
+                    f"chain block '{sp.name}': a Continuous Comparator that reads "
+                    "the circuit needs hysteresis > 0; with no band it fires at "
+                    "every step once its output acts on what it reads. Give it "
+                    "a band (hysteresis=...), or a discrete Rate.")
 
     # -------- C++ backend compilation -------------------------------------
 

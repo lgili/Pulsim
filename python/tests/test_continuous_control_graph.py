@@ -658,3 +658,29 @@ def test_pwl_bounded_integrator_holds_its_state_at_the_bound():
         return float(np.asarray(res.v("u"))[np.searchsorted(t, 170e-6 - 1e-12)]) - (hi - 0.2)
     off_a, off_b = run(1.0072), run(1.0077)   # crossings at 100.72 and 100.77 us
     assert off_a == pytest.approx(off_b, rel=1e-6)
+
+
+def test_a_zero_band_continuous_comparator_that_reads_the_circuit_is_refused():
+    """The hysteresis RL with hysteresis=0 fired at every step: the exact engine filled 3 GB in
+    50 s. It is refused when the chain is built; a zero band driven by time still runs."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "in", "gnd", 10.0)
+    b.add_switch("S1", "in", "sw", 1e8, 1e-12)
+    b.add_diode("D1", "gnd", "sw", 1e8, 1e-12)
+    b.add_resistor("R", "sw", "n1", 1.0)
+    b.add_inductor("L", "n1", "gnd", 1e-3)
+    ch = p.MixedDomainBlockChain(rate=p.Continuous)
+    ch.add("cmp", p.Comparator(threshold=5.0, hysteresis=0.0, output_high=0.0,
+                               output_low=1.0, state=False),
+           inputs=dict(input_value="current:L"), output="gate")
+    with pytest.raises(p.ControlGraphBuildError, match="hysteresis > 0"):
+        ch.make_step_observer(b)
+    b2 = p.CircuitBuilder()
+    b2.add_resistor("Rd", "dmy", "gnd", 1.0)
+    ch2 = p.MixedDomainBlockChain(rate=p.Continuous)
+    ch2.add("c", p.Comparator(threshold=1e-4, hysteresis=0.0, output_high=1.0,
+                              output_low=0.0, state=False),
+            inputs=dict(input_value="time"), output="mark")
+    ch2.drive_source(b2, "mark", ("v", "dmy", "gnd"))
+    res = p.simulate(b2, 2e-4, engine="trbdf2", step_observer=ch2.make_step_observer(b2))
+    assert float(np.asarray(res.v("dmy"))[-1]) == pytest.approx(1.0, rel=1e-9)
