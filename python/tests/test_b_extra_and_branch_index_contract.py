@@ -309,3 +309,16 @@ def test_the_simulation_object_reports_a_declaration_it_does_not_apply(engine):
     else:
         assert len(got) == 1 and "pwl only" in got[0], got
     sim.run()
+
+
+def test_run_fra_reports_a_base_declaration_it_sums_with_its_injection():
+    """run_fra adds its sine injection to base_b_extra_fn; the sum is not linear between the
+    grid instants, so the declaration is dropped, and now said so once."""
+    from pulsim.fra import run_fra
+    b = _rl()
+    n = b.pool.state_size(b.graph)
+    a = b.node_id_of("a")
+    got = _source_term_warnings(lambda: run_fra(
+        b, frequencies=[1e3], injection_state_idx=a, injection_amplitude=1e-3,
+        measurements=[a], periods_settle=1, periods_measure=1, base_b_extra_fn=_declared_b(n)))
+    assert len(got) == 1 and "run_fra" in got[0], got

@@ -193,6 +193,10 @@ def run_fra(builder,
             f"range [0, {state_size})")
 
     # Auto-resolve dt.
+    if base_b_extra_fn is not None:   # summed with the sine injection below
+        from . import _drop_b_extra_linear
+        _drop_b_extra_linear(base_b_extra_fn, "run_fra sums it with its sine "
+                             "injection, which does not declare it")
     f_max = float(freqs.max())
     dt_eff = float(dt) if dt is not None else \
         1.0 / (f_max * samples_per_period)
