@@ -4972,7 +4972,6 @@ inline SimulationResult run_transient_trbdf2(
                     const Vector x_pre_land = x;
                     bool diode_first = false;
                     if (dt_land > Real{0}) {
-                        const Vector x_trial_in = x_trial;
                         x_trial = x;
                         bool land_ok = trap_solve(mask_step, t, dt_land, x_trial);
                         if (!land_ok || !x_trial.allFinite()) {
@@ -5002,12 +5001,19 @@ inline SimulationResult run_transient_trbdf2(
                             }
                         }
                         if (diode_first) {
-                            if (h > dt_land * (Real{1} + Real{1e-9})) {
-                                h = std::max(dt_land, h_min);
+                            // Shrink to the landing, then halve, until the diode
+                            // detection sees the turn-off alone; at h_min commit the
+                            // landing as before (no fall-through: the trap solves
+                            // above have set the device step to dt_land).
+                            const Real h_new = std::max(
+                                h > dt_land * (Real{1} + Real{1e-9}) ? dt_land : Real{0.5} * dt_land,
+                                h_min);
+                            if (h_new < h) {
+                                h = h_new;
                                 ++st.n_reject;
                                 return step::Verdict::Reject;
                             }
-                            x_trial = x_trial_in;   // the step ends at the landing
+                            diode_first = false;
                         }
                     }
                     if (!diode_first) {
