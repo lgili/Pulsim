@@ -26,6 +26,18 @@ class Simulation(_pulsim.Simulation):
     def run(self):
         return self._decorate(super().run())
 
+    def set_source_term(self, b_extra_fn):
+        """The source term (see :func:`pulsim.simulate`'s ``b_extra_fn``).
+        ``interpolate_between_steps`` is read on ``'pwl'`` only (a
+        SourceTermWarning otherwise); each ``run_until`` chunk starts a run,
+        whose first step reads the function at its instants (a call)."""
+        super().set_source_term(b_extra_fn)
+        if self.plan["engine"] != "pwl":
+            from . import _drop_b_extra_linear
+            _drop_b_extra_linear(b_extra_fn, f"the Simulation runs on "
+                                 f"engine={self.plan['engine']!r} (the "
+                                 "declaration is pwl only)")
+
     def run_until(self, t):
         return self._decorate(super().run_until(t))
 

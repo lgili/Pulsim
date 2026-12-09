@@ -538,6 +538,7 @@ from ._ai_guide import ai_guide  # noqa: E402
 
 __all__ = [
     "ResolutionWarning",
+    "SourceTermWarning",
     "ai_guide",
     "schematic",          # the renderer subpackage (a module, on purpose)
     "get_include",
@@ -1028,6 +1029,25 @@ class ResolutionWarning(UserWarning):
     (`res.resolution`). Silence with
     ``warnings.filterwarnings("ignore", category=pulsim.ResolutionWarning)``
     or by leaving ``resolution_diagnostics`` off (the default)."""
+
+class SourceTermWarning(UserWarning):
+    """A ``b_extra_fn`` declared ``interpolate_between_steps = True`` that a
+    run does not apply: the declaration is read by the fixed-step engine
+    (``'pwl'``) only, and only when every summed part declares it. The run
+    then reads the function at its own instants, as without the declaration.
+    """
+
+
+def _drop_b_extra_linear(fn, why):
+    """One SourceTermWarning when `fn` declares the line and `why` drops it."""
+    if getattr(fn, "interpolate_between_steps", False):
+        _planning.emit(
+            "b_extra_linear",
+            f"b_extra_fn.interpolate_between_steps is not applied: {why}. "
+            "b_extra_fn is read at the run's own instants instead (as "
+            "without the declaration).",
+            SourceTermWarning, stacklevel=3)
+
 
 Cancelled = _berg.Cancelled
 RetiredDeviceError = _berg.RetiredDeviceError
@@ -2160,14 +2180,22 @@ def _carry_jumps(fn, parts):
     jump strictly after t); the composition jumps at the earliest.
     Undeclared parts stay undeclared (the restart rule cannot see them).
     `interpolate_between_steps` holds for the sum only when every part
-    declares it.
+    declares it; a declared part summed with an undeclared one (a control
+    graph's driven sources, an M3C's or a step hook's b_extra) is told so
+    (SourceTermWarning).
     """
     nj = [q.next_jump_after for q in parts
           if q is not None and hasattr(q, "next_jump_after")]
     if nj:
         fn.next_jump_after = lambda t, _nj=nj: min(f(t) for f in _nj)
-    if all(getattr(q, "interpolate_between_steps", False) for q in parts if q is not None):
+    given = [q for q in parts if q is not None]
+    lin = [q for q in given if getattr(q, "interpolate_between_steps", False)]
+    if lin and len(lin) == len(given):
         fn.interpolate_between_steps = True
+    elif lin:
+        _drop_b_extra_linear(lin[0], "it is summed with a part that does not "
+                             "declare it (a control graph's driven sources, "
+                             "an M3C's or a step hook's b_extra)")
     return fn
 
 
@@ -2846,7 +2874,11 @@ def simulate(
         linear between the grid instants (a value a ``step_observer``
         sets every step): a read inside a step (a restart stage, a split
         piece) is then the line between the step-end values; without it
-        each read is a call at its time (a held value that jumps).
+        each read is a call at its time (a held value that jumps). The
+        declaration is pwl only, and kept for a sum only when every part
+        declares it; otherwise a :class:`SourceTermWarning` says it is
+        not applied. A resumed run (``resume_from``, each
+        ``Simulation.run_until`` chunk) reads its first step by calls.
     start_from_dc_op
         PWL-only: If ``True``, seed the initial state from
         :func:`compute_dc_op` instead of zero.
@@ -4589,6 +4621,7 @@ def _run_dsed(plan):
     allow_implicit_segments = s.allow_implicit_segments
     switch_fn = d.switch_fn; b_extra_fn = d.b_extra_fn; progress = d.progress
     _plan = d.control
+    _drop_b_extra_linear(b_extra_fn, "engine='dsed' (the declaration is pwl only)")
     initial_state = i.state; _ic_from_builder = i.from_builder
     mode_selection = plan.events.mode_selection
     _mode_auto = plan.events.mode_auto
@@ -4692,6 +4725,7 @@ def _run_trbdf2(plan):
     switch_fn = d.switch_fn; b_extra_fn = d.b_extra_fn
     should_continue = d.should_continue; _plan = d.control
     initial_state = i.state; resume_from = i.resume_from
+    _drop_b_extra_linear(b_extra_fn, "engine='trbdf2' (the declaration is pwl only)")
     enable_nonlinear_refresh = plan.newton.nonlinear_refresh
     _device_path = plan.device_path_enum
     _preflight_report = plan.preflight; _run_plan = plan.circuit_plan
@@ -4703,8 +4737,8 @@ def _run_trbdf2(plan):
             _sim.set_switch_fn(switch_fn)
             _rec_mod.attach_loop_feed(_sim, "trbdf2")
             _xtrace = _rec_mod.attach_xdev_trace(_sim)
-            if b_extra_fn is not None:
-                _sim.set_source_term(b_extra_fn)
+            if b_extra_fn is not None:   # (the kernel's own: told above)
+                _pulsim_module.Simulation.set_source_term(_sim, b_extra_fn)
             if initial_state is not None:
                 _sim.set_initial_state(initial_state)
             if d.live_stream is not None:   # the stored rows, during the run (9.3)

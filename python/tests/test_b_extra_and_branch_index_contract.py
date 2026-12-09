@@ -175,3 +175,134 @@ def test_a_linear_b_extra_cannot_also_declare_jumps():
     bx.next_jump_after = lambda t: float("inf")
     with pytest.raises(p.UnsupportedError, match="interpolate_between_steps"):
         p.simulate(b, t_end=1e-5, dt=1e-6, b_extra_fn=bx)
+
+
+def _per_step_output_applied(declare, split=False, resume=False, **kw):
+    """As _per_step_output_seen_by_the_restart_window: a step_observer sets u = its call count,
+    b_extra_fn applies u over 1 mH, L·di/dt reads what each step applied (steps 76..85).
+    split: the event is a diode whose current crosses zero inside the step ending at 0.81 ms
+    (a split step, then restart steps) instead of the pulse edge. resume: the run stops at
+    0.5 ms and goes on from its final snapshot (resume_from), the callables kept."""
+    import warnings
+    dt = 1e-5
+
+    def mk():
+        b = p.CircuitBuilder()
+        b.add_voltage_source("V", "s", "gnd", 0.0)
+        b.add_resistor("R", "s", "a", 1e-3)
+        b.add_inductor("L", "a", "gnd", 1e-3)
+        if split:
+            b.add_sine_voltage_source("Vs", "x", "gnd", 0.0, 1.0, 1 / (2 * 0.8035e-3))
+            b.add_diode("D", "x", "y", 1e3, 1e-9)
+            b.add_resistor("Ry", "y", "gnd", 10.0)
+        else:
+            b.add_capacitor("C", "w", "gnd", 1e-3)
+            b.add_resistor("Rw", "w", "gnd", 1e4)
+            b.add_pulse_current_source("T", "gnd", "w", 0.0, 1.5, 0.5e-3, 0.3e-3)
+        return b
+    b = mk()
+    src = b.pool.branch_var_id_for_source(b.branch_id_of("V"), b.graph)
+    n = b.pool.state_size(b.graph)
+    u, calls = [0.0], []
+
+    def obs(_t, _x):
+        u[0] = float(len(calls))
+        calls.append(u[0])
+
+    def bx(_t):
+        out = [0.0] * n
+        out[src] -= u[0]
+        return out
+
+    if declare:
+        bx.interpolate_between_steps = True
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        if resume:
+            r1 = p.simulate(b, t_end=0.5e-3, dt=dt, step_observer=obs, b_extra_fn=bx, **kw)
+            r = p.simulate(mk(), t_start=r1.final_snapshot.t, t_end=1e-3, dt=dt, step_observer=obs,
+                           b_extra_fn=bx, resume_from=r1.final_snapshot, **kw)
+            i = np.concatenate([np.asarray(r1.i("L")), np.asarray(r.i("L"))[1:]])
+        else:
+            r = p.simulate(b, t_end=1e-3, dt=dt, step_observer=obs, b_extra_fn=bx, **kw)
+            i = np.asarray(r.i("L"))
+    return (i[1:] - i[:-1]) * 1e-3 / dt, r
+
+
+@pytest.mark.parametrize("case", ["split", "resume"])
+def test_a_declared_linear_b_extra_keeps_its_timing_in_split_steps_and_after_a_resume(case):
+    """The declaration reaches a split step's pieces (a diode turning off inside a step) and a
+    resumed run's restart steps: each step applies the mean of two outputs, one more each step
+    (step-to-step change 0.999 V measured); undeclared, the split / restart steps read the new
+    value (changes up to 1.5 V). A resumed run's first step reads by calls (nothing to
+    interpolate from yet); its restart window here is 30 steps later."""
+    kw = dict(split=case == "split", resume=case == "resume")
+    lin, r = _per_step_output_applied(True, **kw)
+    held, _ = _per_step_output_applied(False, **kw)
+    if case == "split":
+        assert r.n_split_steps >= 1
+    assert np.allclose(np.diff(lin[76:86]), 1.0, atol=0.01), lin[76:86]
+    assert np.abs(np.diff(held[76:86]) - 1.0).max() >= 0.3, held[76:86]
+
+
+def _declared_b(n):
+    def bx(_t):
+        return [0.0] * n
+    bx.interpolate_between_steps = True
+    return bx
+
+
+def _rl():
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "s", "gnd", 1.0)
+    b.add_resistor("R", "s", "a", 1.0)
+    b.add_inductor("L", "a", "gnd", 1e-3)
+    return b
+
+
+def _source_term_warnings(fn):
+    import warnings
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always")
+        fn()
+    return [str(w.message) for w in wl if issubclass(w.category, p.SourceTermWarning)]
+
+
+@pytest.mark.parametrize("hook_declares", [False, True])
+def test_a_declaration_summed_with_an_undeclared_part_is_reported(hook_declares):
+    """A composed b_extra (a step hook's, an M3C's, a control graph's sources) keeps the
+    declaration only when every part declares it; dropping it says so (SourceTermWarning)."""
+    b = _rl()
+    n = b.pool.state_size(b.graph)
+    hb = _declared_b(n) if hook_declares else (lambda _t: [0.0] * n)
+    got = _source_term_warnings(lambda: p.simulate(
+        b, t_end=1e-5, dt=1e-6, b_extra_fn=_declared_b(n), on_cache=lambda _c: (None, hb)))
+    if hook_declares:
+        assert got == []
+    else:
+        assert len(got) == 1 and "summed with a part that does not declare it" in got[0], got
+
+
+@pytest.mark.parametrize("engine", ["trbdf2", "dsed"])
+def test_a_declaration_on_another_engine_is_reported(engine):
+    b = _rl()
+    n = b.pool.state_size(b.graph)
+    kw = dict(allow_implicit_segments=True) if engine == "dsed" else {}
+    got = _source_term_warnings(lambda: p.simulate(
+        b, t_end=1e-5, dt=1e-6, engine=engine, b_extra_fn=_declared_b(n), **kw))
+    assert len(got) == 1 and f"engine='{engine}'" in got[0], got
+
+
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
+def test_the_simulation_object_reports_a_declaration_it_does_not_apply(engine):
+    """Simulation.set_source_term: the declaration is applied on 'pwl' (its run_until chunks
+    each start a run whose first step reads by calls), reported on 'trbdf2'."""
+    b = _rl()
+    n = b.pool.state_size(b.graph)
+    sim = p.Simulation(b.build(), p.RunOptions(t_end=1e-5, dt=1e-6, engine=engine))
+    got = _source_term_warnings(lambda: sim.set_source_term(_declared_b(n)))
+    if engine == "pwl":
+        assert got == []
+    else:
+        assert len(got) == 1 and "pwl only" in got[0], got
+    sim.run()
