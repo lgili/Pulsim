@@ -2148,7 +2148,7 @@ inline SimulationResult run_transient(
     step::IslandCommonMode cm_rl;
     int cm_rl_on = -1;
     std::vector<char> cm_rl_unheld;
-    auto rl_island_cm = [&](Vector& row, const Vector& inj, const topology::SwitchStateMask& m) PULSIM_STEP_DRIVER {
+    auto rl_island_cm = [&](Vector& row, const Vector& inj, topology::SwitchStateMask& m) PULSIM_STEP_DRIVER {
         if (cm_rl_on < 0) {
             cm_rl_on = lines == nullptr && cm_rl.setup(graph, pool, history, diodes, nullptr, nullptr, true, true);
         }
@@ -2161,7 +2161,7 @@ inline SimulationResult run_transient(
             const Index k = bi < rl_ent.size() ? rl_ent[bi] : Index{-1};
             cm_rl_unheld[i] = k >= 0 && static_cast<Size>(k) < rl_cut.size() && rl_cut[static_cast<Size>(k)];
         }
-        cm_rl.apply(row, pool, &inj, &m, &cm_rl_unheld);
+        cm_rl.apply(row, pool, &inj, &m, &cm_rl_unheld, &m);
     };
     // b_extra_fn declared linear between the grid instants (opts.b_extra_linear): the current
     // step's ends lin_t0 / lin_t1 and the values read there (lin_b0 is the previous step's end

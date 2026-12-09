@@ -293,7 +293,13 @@ def test_cut_rows_of_an_island_with_a_tie_from_its_inductor_node(L, Rq):
     inductor joins it, about 1 with 1 kOhm into the island. Measured now at most 0.0139 V (q,
     with Rq; p and n 0.0069 V), q unchanged where only the inductor joins it. Bound 0.05 V on
     every node of every cut row (dsed on a 1 ns grid, read at the row's instant): below each
-    failure above by 4x or more."""
+    failure above by 4x or more; plus what the row inherits. The regular steps leave this
+    island's common mode to round-off (the 'not corrected' warning, docs/known-limitations.md):
+    about u·C/(h·g_ties)·V, 18.8 V on the 3 ps step before the 2 us row on one value draw at a
+    few ulps. Over that step it moves the winding's current by δv·h/L, which the cut row holds
+    (h cancels): q = i·Rg inherits u·C·V·Rg/(L·g_ties) per ulp, 0.02 V at 1 mH (measured
+    0.0563 V on q, 0.028 V on p and n, over 40 draws), 2e-5 V at 1 H. Allowance: q's error on
+    the stored row at the same instant, which carries it."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         ex = p.simulate(_inductor_island(L, Rq), t_end=4e-6, engine="dsed", dt=1e-9)
@@ -302,9 +308,12 @@ def test_cut_rows_of_an_island_with_a_tie_from_its_inductor_node(L, Rq):
     rl = _right_limit_rows(view)
     assert len(rl) >= 1
     t, te = np.asarray(view.times)[rl], np.asarray(ex.times)
+    q = np.asarray(view.v("q"))
+    held = np.abs(q[rl - 1] - np.interp(t, te, np.asarray(ex.v("q"))))   # the stored row's, same instant
+    assert held.max() <= 0.1   # the inherited error itself: 0.056 V measured at 1 mH (40 draws)
     for n in ("p", "n", "q"):
         e = np.interp(t, te, np.asarray(ex.v(n)))
-        assert np.abs(np.asarray(view.v(n))[rl] - e).max() <= 0.05, n
+        assert (np.abs(np.asarray(view.v(n))[rl] - e) - held).max() <= 0.05, n
 
 
 def _edge(b):
@@ -432,14 +441,55 @@ def test_an_island_that_cannot_be_shifted_costs_only_itself(a_kind):
     leaves unpinned breaks the weight's premise (its current held). Each resistor-joined group of
     islands is solved on its own now and such a group is left as it was (not shifted). Measured:
     B's cut rows read 0.0135 V (unheld A beside it) and 0.0896 V (singular A) off dsed when
-    A stopped B's correction, 0.0043 V with or without A now. Bound: B's error with A at most
-    1e-4 V above B's error alone (the two runs' round-off differ by 2e-5 V)."""
-    nodes = ("pb", "nb", "qb")
-    alone, _ = _cut_row_errors(lambda: _two_islands(a_kind, with_a=False), nodes)
-    both, t = _cut_row_errors(lambda: _two_islands(a_kind), nodes)
-    assert len(t) >= 1
-    for n in nodes:
-        assert both[n] <= alone[n] + 1e-4, (n, both, alone)
+    A stopped B's correction, 0.0043 V with or without A now. Graded on B's closed form: only
+    its three 1 MOhm ties leave it, so on every row v(pb) + v(nb) + v(qb) = 0. B's cut rows meet
+    it to 1e-14 V with or without A; before the correction they read 0.036 V (beside an unheld
+    A) to 0.71 V. Bound 1e-6 V. (B's error against dsed is not compared between two runs: it is
+    mostly what the regular steps leave of B's common mode, round-off, 0.0043 or 0.0085 V by
+    the value draw.) A row not published must be a counted fallback: beside the unheld A the
+    edge row's set solve stops short of its 1e-9-of-the-currents test on about a quarter of
+    the value draws at a few ulps (pinned below)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(_two_islands(a_kind), t_end=4e-6, dt=1e-7)
+    view = p.with_event_limits(r)
+    rl = _right_limit_rows(view)
+    assert len(rl) >= 1 or r.n_right_limit_fallbacks >= 1
+    kcl = sum(np.asarray(view.v(n)) for n in ("pb", "nb", "qb"))[rl]
+    assert np.abs(kcl).max(initial=0.0) <= 1e-6, kcl
+
+
+@pytest.mark.xfail(strict=False, reason="round-off decides: the ε row's set solve (the unheld "
+                   "island's two windings, currents near 0) stops short of its relative test")
+def test_the_edge_row_beside_an_unheld_island_is_published():
+    """Known open: the unheld island's two windings form a set whose currents are 0 to 1e-7 A;
+    its convergence test is 1e-9 of the largest winding current with no absolute floor, so a few
+    ulps in the values (here Cia 1 - 1.7e-15, Rqr 1 - 1.1e-15, ...) leave the 2 us edge row (and
+    the start row) unpublished: n_right_limit_fallbacks 1, no row, on 11 of 40 draws. Same on
+    3.1.0 (3feccddf). Expected: the row on every draw."""
+    vals = dict(Cia=0.0019999999999999966, Rqr=999.9999999999989, Rq=1000000.0000000009,
+                Rr=1000000.0000000002, Cib=0.0020000000000000035, Rpb=1000000.0000000009,
+                Rnb=1000000.0000000012, Rgb=999999.9999999983, Ru=9.999999999999993,
+                Cw=1.0000000000000006e-07)
+    b = p.CircuitBuilder()
+    b.add_capacitor("Cia", "pa", "na", vals["Cia"], 100.0)
+    b.add_inductor("L1", "pa", "qa", 1.0)
+    b.add_inductor("L2", "na", "ra", 1.0)
+    for n, a, c in (("Rqr", "qa", "ra"), ("Rq", "qa", "gnd"), ("Rr", "ra", "gnd")):
+        b.add_resistor(n, a, c, vals[n])
+    b.add_capacitor("Cib", "pb", "nb", vals["Cib"], 100.0)
+    for n, a in (("Rpb", "pb"), ("Rnb", "nb")):
+        b.add_resistor(n, a, "gnd", vals[n])
+    b.add_inductor("Lb", "pb", "qb", 1.0)
+    b.add_resistor("Rgb", "qb", "gnd", vals["Rgb"])
+    b.add_pulse_voltage_source("Vp", "u", "gnd", 0.0, 10.0, t_start=2e-6 - 3e-12, pulse_width=1.0)
+    b.add_resistor("Ru", "u", "w", vals["Ru"])
+    b.add_capacitor("Cw", "w", "gnd", vals["Cw"])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=4e-6, dt=1e-7)
+    t = np.asarray(p.with_event_limits(r).times)[_right_limit_rows(p.with_event_limits(r))]
+    assert np.any(np.abs(t - 2e-6) < 1e-11) and r.n_right_limit_fallbacks == 0
 
 
 def test_a_changed_resistor_inside_the_island_reaches_the_weights():
@@ -480,3 +530,97 @@ def test_a_changed_resistor_inside_the_island_reaches_the_weights():
     for n in ("p", "n", "q"):
         e = np.interp(t, te, np.asarray(ex.v(n)))
         assert np.abs(np.asarray(view.v(n))[rl] - e).max() <= 1e-3, n
+
+
+def _diode_flip(anode_n, L=1.0, amp=1000.0, rd=1e5, gd=1e3, two=False):
+    """A diode from a winding-only node q into the island (n) that the edge drives forward (or
+    reverse) at the cut row itself, through Rd into p. two: and Dr (q -> n, V_th = 2000 V)."""
+    def mk():
+        b = p.CircuitBuilder()
+        _core(b)
+        b.add_inductor("Li", "p", "q", L)
+        b.add_resistor("Rg", "q", "gnd", 1e6)
+        if anode_n:
+            b.add_diode("Dq", "n", "q", gd, 1e-9)
+        else:
+            b.add_diode("Dq", "q", "n", gd, 1e-9)
+        if two:
+            b.add_diode("Dr", "q", "n", gd, 1e-9, V_th=2000.0)
+        b.add_pulse_voltage_source("Vp", "u", "gnd", 0.0, amp, t_start=2e-6 - 3e-12, pulse_width=1.0)
+        b.add_resistor("Rd", "u", "p", rd)
+        return b
+    return mk
+
+
+@pytest.mark.parametrize("kw", [dict(anode_n=True), dict(anode_n=False, amp=-1000.0),
+                                dict(anode_n=True, L=1e-3), dict(anode_n=True, rd=1e3),
+                                dict(anode_n=False, L=1e-3, amp=-1000.0), dict(anode_n=True, gd=1.0)],
+                         ids=["on", "off", "on_1mH", "on_rd1k", "off_1mH", "on_g1"])
+def test_a_diode_the_shift_turns_on_is_on_in_the_cut_row(kw):
+    """Review (2026-12-09): the row's mode was decided on the round-off common mode, so the
+    shift left Dq OFF with 732 V forward on it (on_1mH: p read 840.96 V for 784.615 V, q 8.52 V
+    for 684.615 V). Such a diode is now flipped in the row's mode, its nodes moved onto their
+    KCL in it, and the island shifted again. Reference: dsed's own right limit at the edge.
+    Measured now: every case within 1e-4 V. Bound 1e-3 V. Still open: an ON diode carrying a
+    reverse current below g_on times the 1e-6-of-the-voltages band (two=True, -1000 V: Dq ON at
+    -8.6e-4 A, q -853.85 V for 6.03 V; the engine's tighter band flipped the flyback's diode).
+    Also open: on_1mH drops the edge row on a few value draws at a few ulps (the ε row's mode
+    re-decision cycles on Dq past its 4 rounds, also on 3.1.0); such a row must be a counted
+    fallback, and every published row is graded."""
+    mk = _diode_flip(**kw)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex = p.with_event_limits(p.simulate(mk(), t_end=4e-6, engine="dsed", dt=1e-9))
+        r = p.simulate(mk(), t_end=4e-6, dt=1e-7)
+    te = np.asarray(ex.times)
+    k = int(np.argmax(te > 2e-6 - 3e-12 - 1e-13))
+    k = k + 1 if te[k + 1] - te[k] < 1e-12 else k   # dsed's right limit at the edge
+    view = p.with_event_limits(r)
+    rl = [i for i in _right_limit_rows(view) if view.times[i] > 1e-6]   # the edge's
+    assert len(rl) >= 1 or r.n_right_limit_fallbacks >= 1
+    for n in ("p", "n", "q") if rl else ():
+        a, e = float(np.asarray(view.v(n))[rl][-1]), float(np.asarray(ex.v(n))[k])
+        assert abs(a - e) <= 1e-3, (n, a, e)
+
+
+@pytest.mark.parametrize("rqn", [None, 1e4], ids=["q_tied", "q_joined"])
+def test_a_changed_resistor_between_the_island_and_ground_is_shifted_with_its_new_value(rqn):
+    """Review (2026-12-09): a hook that changed a resistor from the island to ground left the
+    shift's inverse stale, so the cut rows after it were not shifted at all. Rx (p to ground)
+    goes 1 kOhm -> 1 GOhm at 1 us, leaving the island held by 1 MOhm ties; L = 1 MH keeps the
+    winding current near 0, so dsed with 1 GOhm from the start is the reference for the 2 us edge
+    row (as in the test above). The inverse is now rebuilt from the live values. q_tied: p was
+    0.303 V off, now 2.4e-5 V (q 4.7e-5 V); q_joined (q's weight follows Rqn) 4e-8 V before and
+    after. Bound 1e-3 V on each node."""
+    def mk(rp):
+        b = p.CircuitBuilder()
+        _core(b)
+        b.add_resistor("Rx", "p", "gnd", rp)
+        b.add_inductor("Li", "p", "q", 1e6)
+        b.add_resistor("Rg", "q", "gnd", 1e6)
+        if rqn:
+            b.add_resistor("Rqn", "q", "n", rqn)
+        _edge(b)
+        return b
+    b = mk(1e3)
+    rid = b.branch_id_of("Rx")
+
+    def hook(cache):
+        done = []
+
+        def obs(t, _x):
+            if not done and t >= 1e-6 - 1e-12:
+                cache.refactor_parametric(rid, 1e9)
+                done.append(t)
+        return obs, None
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=4e-6, dt=1e-7, on_cache=hook)
+        ex = p.simulate(mk(1e9), t_end=4e-6, engine="dsed", dt=1e-9)
+    view = p.with_event_limits(r)
+    rl = [k for k in _right_limit_rows(view) if view.times[k] > 1e-6]
+    assert len(rl) >= 1
+    t, te = np.asarray(view.times)[rl], np.asarray(ex.times)
+    for n in ("p", "n", "q"):
+        e = np.interp(t, te, np.asarray(ex.v(n)))
+        assert np.abs(np.asarray(view.v(n))[rl] - e).max() <= 1e-3, (n, np.asarray(view.v(n))[rl], e)

@@ -136,3 +136,26 @@ TEST_CASE("island_cm: an island that cannot be shifted leaves the others shifted
         CHECK(c.v("qb") == 0.0);
     }
 }
+
+TEST_CASE("island_cm: a diode the shift leaves on its forbidden side is flipped in the row", "[island_cm]") {
+    // qa reaches its core only through Da (na -> qa) and a 1 MOhm tie; the row lost the
+    // island's common mode by 0.3 V with Da OFF. Shifted, na - qa would read +0.3 V on an OFF
+    // diode (V_th = 0): Da is turned ON in the row's mask and the island is still shifted.
+    Row c;
+    core(c.b, "a", true);
+    c.b.add_inductor("La", "pa", "qa", 1.0);
+    c.b.add_resistor("Rga", "qa", "gnd", 1e6);
+    c.b.add_diode("Da", "na", "qa", 1e3, 1e-9);
+    c.setup();
+    REQUIRE(c.on);
+    c.v("pa") = c.v("na") = 0.3;
+    c.v("qa") = -0.3;   // the U node 0.3 V below: Da forward by 0.6 V before the shift
+    topology::SwitchStateMask m(c.b.graph().num_switches());   // Da OFF
+    const Size k = c.d->entries()[0].switch_idx;
+    std::vector<char> uh(c.cm.u_ind.size(), 0);
+    c.cm.apply(c.x, c.b.pool(), nullptr, &m, &uh, &m);
+    CHECK(m.get(k));
+    // the shifted row: Da ON (na - qa = i/g_on >= 0) and the island's sum met (|v| far below 0.3)
+    CHECK(c.v("na") - c.v("qa") >= -1e-12);
+    CHECK(std::abs(c.v("pa")) < 0.3);
+}
