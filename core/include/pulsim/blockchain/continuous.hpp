@@ -44,13 +44,6 @@ struct ContinuousSolveError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-/// Test-only fault injection (pulsim._pulsim._continuous_solve_fault): h_above > 0 makes every
-/// BDF2-stage re-solve outside the circuit's Newton (no Jacobian to stamp: the error estimate's,
-/// the commit's) on this thread over a step longer than h_above that ends by t_until fail, as a
-/// re-solve that starts from another guess than the converged Newton's and does not converge.
-inline thread_local Real continuous_solve_fail_h_above = 0;
-inline thread_local Real continuous_solve_fail_t_until = 0;
-
 struct DynAd {
     Real val = Real{0};
     std::vector<Real> d;
@@ -1383,13 +1376,6 @@ struct ContinuousSubgraph {
         const Size ny = probes.size();
         const Size nu = sink_out_slots.size();
         const Size N = nx + ny;
-        if (continuous_solve_fail_h_above > Real{0} && ctx.formula == device::Formula::Bdf2Stage2
-            && J_nl == nullptr && ctx.h > continuous_solve_fail_h_above
-            && ctx.t <= continuous_solve_fail_t_until) [[unlikely]] {
-            throw ContinuousSolveError("continuous control subgraph: the Newton solve of its states "
-                                       "did not converge at t = " + std::to_string(ctx.t) +
-                                       " (test fault injection)");
-        }
 
         std::vector<DynAd> yp_ad(ny);
         for (Size j = 0; j < ny; ++j) {

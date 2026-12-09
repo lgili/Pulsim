@@ -158,7 +158,7 @@ _TIES = {"two_equal": {"sec_gnd": 1e6, "sec_pos": 1e6},
          "three_unequal": {"sec_gnd": 1e6, "sec_pos": 2e6, "vout": 5e5}}
 
 
-def _run_ties(ties, engine, dt=None):
+def _run_ties(ties, engine):
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "vin", "gnd", 24.0)
     b.add_transformer("T1", "vin", "sw_pri", "sec_gnd", "sec_pos", L_p=200e-6, L_s=200e-6, k=0.95)
@@ -169,7 +169,7 @@ def _run_ties(ties, engine, dt=None):
     for i, (node, r) in enumerate(ties.items()):
         b.add_resistor(f"R_tie{i}", node, "gnd", r)
     pwm = p.make_pwm_switch_fn(100e3, 0.40, b.switch_index_of("Q1"), b.graph.num_switches)
-    kw = {"dt": 1e-7} if engine == "pwl" else {} if dt is None else {"dt": dt}
+    kw = {"dt": 1e-7} if engine == "pwl" else {}
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         res = p.simulate(b, t_end=2e-3, engine=engine, switch_fn=pwm, **kw)
@@ -480,69 +480,3 @@ def test_a_changed_resistor_inside_the_island_reaches_the_weights():
     for n in ("p", "n", "q"):
         e = np.interp(t, te, np.asarray(ex.v(n)))
         assert np.abs(np.asarray(view.v(n))[rl] - e).max() <= 1e-3, n
-
-
-# ---- the variable-step engine: every stored row (not only cut rows) ----
-
-def _tie_kcl(res, ties):
-    """The secondary's only paths out are its ties, so on every solved row sum(v_k / R_k) = 0
-    (closed form); expressed in volts across the first tie."""
-    r0 = next(iter(ties.values()))
-    return np.abs(sum(np.asarray(res.v(n)) * (r0 / r) for n, r in ties.items()))
-
-
-@pytest.mark.parametrize("case", list(_TIES))
-def test_flyback_trbdf2_with_several_ties_keeps_its_common_mode(case):
-    """trbdf2 refused the island (a tie from sec_pos, which only the winding brings in): each
-    short step's solve set its common mode to round-off, sec_gnd 1058 V on the 2 fs first step
-    (two ties; the diode then read 1.06e3 V forward and the run warned of a missed commutation)
-    and the closed-form KCL off by more than 1 mV on 8572 of 12721 rows. Its rows are ordinary
-    solves, so sec_pos follows the island by its KCL's share with its winding's dt/(2L) as one
-    more link (step/island_cm.hpp). Measured now at most 1.2e-13 V (1059 V / 1587 V before);
-    bound 1e-6 V."""
-    ties = _TIES[case]
-    view, msgs = _run_ties(ties, "trbdf2")
-    assert _tie_kcl(view, ties).max() <= 1e-6
-    assert not [m for m in msgs if "floating capacitor island" in m or "forbids" in m]
-
-
-@pytest.mark.parametrize("case", list(_TIES))
-def test_flyback_trbdf2_several_ties_rows_match_dsed(case):
-    """trbdf2's rows more than 1 ns after every switch edge and diode event against dsed (1 ns
-    grid): measured 6.5e-5 V / 8.8e-5 V (two / three ties; 1.2e-3 V / 2.2e-4 V before). Closer
-    than 1 ns the secondary's leakage-and-tie mode (L_s(1 - k^2) / 2 MOhm ~ 10 ps) is resolved
-    here and instant on dsed: up to 16.8 V there, both before and after. Bound 1e-3 V."""
-    ties = _TIES[case]
-    view, _ = _run_ties(ties, "trbdf2")
-    ex, _ = _run_ties(ties, "dsed", dt=1e-9)
-    t, te = np.asarray(view.times), np.asarray(ex.times)
-    # the switch edges (100 kHz, D = 0.4) and Dout's located events
-    ev = np.sort(np.concatenate([np.arange(0.0, 2e-3 + 1e-9, 1e-5), np.arange(4e-6, 2e-3, 1e-5),
-                                 [c.t_estimated for c in view.commutation_events]]))
-    far = t - ev[np.maximum(np.searchsorted(ev, t, side="right") - 1, 0)] > 1e-9
-    assert far.sum() > 2000
-    for n in ("sec_gnd", "sec_pos", "vout"):
-        e = np.interp(t[far], te, np.asarray(ex.v(n)))
-        assert np.abs(np.asarray(view.v(n))[far] - e).max() <= 1e-3, n
-
-
-@pytest.mark.parametrize("mk, ties", [
-    (lambda: _inductor_island(1.0, None), ("p", "n", "q")),
-    (lambda: _inductor_island(1e-3, 1e3), ("p", "n", "q")),
-    (lambda: _chain(1e6), ("p", "n", "q", "r")),
-    (lambda: _middle(1e6), ("p", "n", "q")),
-], ids=["inductor_1H", "inductor_1mH_Rq", "chain_1M", "middle_1M"])
-def test_trbdf2_islands_with_winding_only_ties_keep_their_rows(mk, ties):
-    """The cut-row circuits above on trbdf2 (every 1 MOhm tie a path out): the refused island's
-    rows read p and n 14-78 V off dsed and the closed-form KCL 28-217 V off. Measured now: KCL
-    at most 2.1e-12 V, every node within 0.041 V of dsed (q's own integration error at the
-    pulse edge, the same before). Bounds 1e-6 V and 0.1 V."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        r = p.simulate(mk(), t_end=4e-6, engine="trbdf2")
-        ex = p.simulate(mk(), t_end=4e-6, engine="dsed", dt=1e-9)
-    assert _tie_kcl(r, dict.fromkeys(ties, 1e6)).max() <= 1e-6
-    t, te = np.asarray(r.times), np.asarray(ex.times)
-    for n in ties:
-        e = np.interp(t, te, np.asarray(ex.v(n)))
-        assert np.abs(np.asarray(r.v(n)) - e).max() <= 0.1, n

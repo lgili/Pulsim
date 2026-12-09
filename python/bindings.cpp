@@ -332,15 +332,6 @@ void init_module(py::module_& m) {
         "The branch form's engine column (add-branch-form-ideal-switch): "
         "{'Switch'|'Diode': {engine: bool}}; False refuses with "
         "UnsupportedError(feature='branch_form').");
-    m.def("_continuous_solve_fault",
-        [](double h_above, double t_until) {
-            pulsim::blockchain::continuous_solve_fail_h_above = h_above;
-            pulsim::blockchain::continuous_solve_fail_t_until = t_until;
-        },
-        py::arg("h_above"), py::arg("t_until"),
-        "Test-only: every BDF2-stage continuous-state re-solve outside the circuit's Newton on "
-        "this thread over a step longer than h_above that ends by t_until fails "
-        "(ContinuousSolveError); h_above = 0 disarms it.");
     m.def("_stateful_kinds",
         []() {
             py::dict out;
