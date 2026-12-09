@@ -1228,6 +1228,10 @@ inline SimulationResult run_transient(
     int float_islands = -1;             // floating islands with every diode OFF (-1: not counted yet)
     std::vector<Real> kcl_i, kcl_g;     // lone_island_kcl: per island root, its OFF diodes' current and g_off
     Vector be_user;                     // the last b_extra_fn value (lone_island_kcl's injected current)
+    Vector be_user_prev;                // previous outer step's b_extra_fn value (for restart interpolation)
+    Vector rk_be_user, be_user_first;   // saved across substep_judge / restart_cut_at / split_step
+    bool be_user_prev_valid = false;
+    Real b_outer_prev = Real{0}, b_outer_t = Real{0};
     Vector kcl_b;                       // lone_island_kcl: the node rows' injected currents
     std::vector<Index> island_kcl;      // solve_island_kcl: its own islands (`island` is the locator's)
     std::vector<bool> kcl_bits;         // and the bits it builds them from
@@ -2152,9 +2156,44 @@ inline SimulationResult run_transient(
         }
         if (cm_rl_on > 0) cm_rl.apply(row, pool, &inj);
     };
+    const bool b_lerp_eligible = restart_rule && static_cast<bool>(b_extra_fn) &&
+        (static_cast<bool>(step_observer) || static_cast<bool>(step_observer_in));
+    if (b_lerp_eligible && resume_snap != nullptr &&
+        resume_snap->b_extra_prev.size() == state_size) {
+        be_user_prev = Eigen::Map<const Vector>(
+            resume_snap->b_extra_prev.data(),
+            static_cast<Index>(state_size));
+        be_user_prev_valid = true;
+    }
     // the user's injection, kept for lone_island_kcl (out of line: the default path has none)
     auto add_user_b = [&](Real at_t) PULSIM_STEP_DRIVER {
-        be_user = b_extra_fn(b_read_t(at_t));
+        const Real read_t = b_read_t(at_t);
+        be_user = b_extra_fn(read_t);
+        if (b_lerp_eligible && be_user_prev_valid &&
+            be_user_prev.size() == be_user.size()) [[unlikely]] {
+            const Real end_tol = Real{8} * std::numeric_limits<Real>::epsilon() *
+                (std::abs(b_outer_t) + opts.dt);
+            if (b_outer_t - at_t > end_tol) {
+                bool jumped = false;
+                if (has_b_jumps) {
+                    const Real tj = b_jump_after(
+                        b_outer_prev - (split ? snap_piece : left_by));
+                    jumped = split
+                        ? (tj < b_outer_prev + snap_piece || tj <= read_t)
+                        : (tj < b_outer_t - left_by);
+                }
+                if (!jumped) {
+                    const Real theta = std::clamp(
+                        (at_t - b_outer_prev) / opts.dt, Real{0}, Real{1});
+                    for (Index i = 0; i < be_user.size(); ++i) {
+                        if (be_user[i] != be_user_prev[i]) {
+                            be_user[i] = be_user_prev[i] +
+                                theta * (be_user[i] - be_user_prev[i]);
+                        }
+                    }
+                }
+            }
+        }
         b_extra += be_user;
     };
     // `backward_euler`: a restart stage (no stored derivative), the
@@ -5543,6 +5582,8 @@ inline SimulationResult run_transient(
             t_reached = t;
             k_reached = k;
             const Real t_prev = t_prev_step = fixed_grid.at(k_off + k - 1);
+            b_outer_prev = t_prev;
+            b_outer_t = t;
             // The heat the previous step queued, as this step's power.
             if (lt) lt->advance(opts.dt);
 
@@ -6134,6 +6175,7 @@ inline SimulationResult run_transient(
             if (!cut) {
                 rk_x = x;   // the re-take as solved (rs_bits = stage 1's bits: kept)
                 rk_b = b_extra;
+                if (b_lerp_eligible) rk_be_user = be_user;
                 step::snapshot_into(history, hs, rk_h, rk_hs);
                 rk_lsb = last_solved_bits;
             }
@@ -6220,6 +6262,7 @@ inline SimulationResult run_transient(
             if (cut) return;
             x = rk_x;
             b_extra = rk_b;
+            if (b_lerp_eligible) be_user = rk_be_user;
             step::restore(history, hs, rk_h, rk_hs);
             last_solved_bits = rk_lsb;
             stamped_mask = stamped_k;
@@ -6618,6 +6661,7 @@ inline SimulationResult run_transient(
                 !ip_jump && !ln_pre && !sx.on) {
                 rk_x = x;
                 rk_b = b_extra;
+                if (b_lerp_eligible) rk_be_user = be_user;
                 step::snapshot_into(history, hs, rk_h, rk_hs);
                 diodes.snapshot_on_bits_into(rk_bits);
                 rk_lsb = last_solved_bits;
@@ -6640,6 +6684,7 @@ inline SimulationResult run_transient(
                     // its settle state before it re-takes the pieces)
                     x = rk_x;
                     b_extra = rk_b;
+                    if (b_lerp_eligible) be_user = rk_be_user;
                     step::restore(history, hs, rk_h, rk_hs);
                     diodes.restore_on_bits(rk_bits);
                     last_solved_bits = rk_lsb;
@@ -7563,6 +7608,7 @@ inline SimulationResult run_transient(
                 if (capture_first && iters == 0) {
                     x_first = x;
                     mask_first = mask;
+                    if (b_lerp_eligible) be_user_first = be_user;
                 }
                 if (has_diodes) {
                     diodes.snapshot_on_bits_into(last_solved_bits);
@@ -7895,6 +7941,7 @@ inline SimulationResult run_transient(
                                         restart_lined(restart_lined, run_event_iteration, a, h, snap_piece, true);   // crossing within snap_piece of a
                                     } else if (b - t_d < snap_piece) {
                                         x = x_first;
+                                        if (b_lerp_eligible) be_user = be_user_first;
                                         // the kept pre-event row: its floating islands' common mode
                                         // is the solve's round-off (a bridge's D1 stored OFF 13.5 mV
                                         // above V_th, its pair's sum below 2·V_th): their OFF-diode KCL
@@ -8536,6 +8583,10 @@ inline SimulationResult run_transient(
             }
             if (lines) lines->commit(t, x);   // the one write of the line past (D18)
             if (sens.on()) [[unlikely]] sens.commit(t);
+            if (b_lerp_eligible && be_user.size() == static_cast<Index>(state_size)) {
+                be_user_prev = be_user;
+                be_user_prev_valid = true;
+            }
         };  // step_commit
 
         // An ideal element's jump J beside a fast mode it excites (C1 −S− C2,
@@ -9048,6 +9099,10 @@ inline SimulationResult run_transient(
         }
         result.final_snapshot.restart_steps_left = restart_left;
         result.final_snapshot.restart_anchor_at_end = anchor_t == t_reached;
+        if (b_lerp_eligible && be_user_prev_valid) {
+            result.final_snapshot.b_extra_prev.assign(
+                be_user_prev.data(), be_user_prev.data() + be_user_prev.size());
+        }
         result.n_restart_factorizations = restart_factorizations;
     } else {
         // ----------- STATIC PATH ----------------------------------------

@@ -963,6 +963,14 @@ class SolverSnapshot:
     def continuous_control_state(self, arg1: collections.abc.Sequence[float]) -> None:
         ...
     @property
+    def b_extra_prev(self) -> list[float]:
+        """
+        Last outer step's b_extra_fn vector for mid-restart-window interpolation on resume (empty when inactive).
+        """
+    @b_extra_prev.setter
+    def b_extra_prev(self, arg0: collections.abc.Sequence[float]) -> None:
+        ...
+    @property
     def controller_state(self) -> typing.Any:
         """
         The step-size controller's state (step::ControllerState): ``(kind, values)`` with kind 1 = fixed, 2 = LTE (TR-BDF2; layout [h, h_mem_gate0, h_mem_gate1, pending_gate_slot, diode_slot, gate_parity, h_mem_diode...]), 3 = the exact engine's committed instant (reduced state, schedule position, step memory; engine='dsed' resumes from it, the others refuse it), or None: the resumed engine then restarts its controller.

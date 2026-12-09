@@ -229,14 +229,13 @@ def main():
             out[idx] -= ch.get(name)      # a voltage source's row carries -V
         return out
 
-    # discontinuity_restart=False: the controller's output changes at every step and reaches
-    # the circuit through b_extra_fn, which the engine reads as a function of time. A plain step
-    # applies the mean of the last two outputs; the three restart steps after a source jump (the
-    # load-torque steps here) read the new output for the whole step, a half-step shift for three
-    # steps that the sliding-mode observer answers with a speed-error spike (1.12 % of ω
-    # against 0.32 %, the value both settings converge to with the plant sub-stepped 4x and 16x).
+    # Default discontinuity_restart=True: at a load-torque step (the pulse edges at 0.5 and
+    # 0.8 s), the three SDIRK(2,2) restart steps linearly interpolate the per-step
+    # step_observer-driven b_extra_fn between the previous and new step outputs at stage
+    # fraction theta (gamma at stage 1, 1 at stage 2), matching the trapezoidal step's mean
+    # and holding the speed-error spike to 0.321 % of ω.
     p.simulate(b, t_end=T_END, dt=DT, switch_fn=lambda t: p.SwitchStateMask(0),
-               step_observer=step_observer, b_extra_fn=b_extra, discontinuity_restart=False)
+               step_observer=step_observer, b_extra_fn=b_extra)
 
     L = {k: np.asarray(v) for k, v in log.items()}
     t, w = L["t"], L["w"]
