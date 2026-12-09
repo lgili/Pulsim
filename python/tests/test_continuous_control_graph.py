@@ -684,3 +684,25 @@ def test_a_zero_band_continuous_comparator_that_reads_the_circuit_is_refused():
     ch2.drive_source(b2, "mark", ("v", "dmy", "gnd"))
     res = p.simulate(b2, 2e-4, engine="trbdf2", step_observer=ch2.make_step_observer(b2))
     assert float(np.asarray(res.v("dmy"))[-1]) == pytest.approx(1.0, rel=1e-9)
+
+
+def test_pwl_saturating_pi_holds_at_its_bound():
+    """A continuous PI (Kp = 0.5) that saturates from below cycles its inner Newton between
+    the held and the integrating root; once the 2-cycle exemption was removed this aborted
+    the pwl run at 0.69 ms. Its held state is the one where Kp*err + x_i is the bound."""
+    def run(eng, **kw):
+        b = p.CircuitBuilder()
+        b.add_resistor("R", "u", "vout", 1000.0)
+        b.add_capacitor("C", "vout", "gnd", 1e-6)
+        ch = p.MixedDomainBlockChain()
+        ch.add("pi", p.PIController(Kp=0.5, Ki=2000.0, output_min=-2.0, output_max=2.0),
+               inputs=dict(setpoint=5.0, measured="vout"), output="u_c",
+               rate=p.Rate.continuous())
+        ch.drive_source(b, "u_c", ("v", "u", "gnd"))
+        return p.simulate(b, 5e-3, engine=eng, step_observer=ch.make_step_observer(b), **kw)
+
+    r = run("pwl", dt=1e-6)
+    ref = run("trbdf2", rtol=1e-8, atol=1e-12)
+    assert float(r.v("u")[-1]) == pytest.approx(2.0, rel=1e-9)
+    # closed form 2 (1 - exp(-t/RC)) after saturation; both engines agree to 3e-8
+    assert float(r.v("vout")[-1]) == pytest.approx(float(ref.v("vout")[-1]), rel=1e-6)

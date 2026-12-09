@@ -1326,18 +1326,30 @@ struct ContinuousSubgraph {
     /// solve_and_stamp's 2-cycle (`xa`, `xb` its two iterates): each state that
     /// differs must be an inline bounded Integrator whose iterates straddle a
     /// bound; it is set to that bound. False (nothing set) otherwise.
-    bool snap_to_integrator_bounds_(Vector& xa, const Vector& xb) const {
+    bool snap_to_integrator_bounds_(Vector& xa, const Vector& xb, Real a_coef) const {
         Vector out = xa;
         bool any = false;
         for (Index i = 0; i < xa.size(); ++i) {
             if (std::abs(xa[i] - xb[i]) <= Real{1e-13} * (Real{1} + std::abs(xa[i]))) continue;
             const CompiledNode* n = nullptr;
             for (const auto& nd : nodes) {
-                if (nd.xc_idx == i && nd.desc.kind == ContinuousBlockKind::Integrator) n = &nd;
+                if (nd.xc_idx == i && (nd.desc.kind == ContinuousBlockKind::Integrator
+                                       || nd.desc.kind == ContinuousBlockKind::PIController))
+                    n = &nd;
             }
             if (n == nullptr) return false;
-            const Real lo = n->desc.p1, hi = n->desc.p2;
             const Real a = std::min(xa[i], xb[i]), b = std::max(xa[i], xb[i]);
+            // Integrator: the state at its bound. PI: u = Kp*err + x_i at its bound;
+            // the cycle's two roots differ by Ki*err/a_coef (integrating vs held),
+            // which gives err, so the held state is bound -/+ Kp*a_coef*(b - a)/Ki.
+            Real lo = n->desc.p1, hi = n->desc.p2;
+            if (n->desc.kind == ContinuousBlockKind::PIController) {
+                const Real kp = n->desc.p0, ki = n->desc.p1;
+                if (!(ki > Real{0}) || !std::isfinite(a_coef)) return false;
+                const Real kpe = kp * a_coef * (b - a) / ki;   // Kp*|err|
+                lo = n->desc.p2 + kpe;
+                hi = n->desc.p3 - kpe;
+            }
             if (std::isfinite(hi) && a <= hi && hi <= b) out[i] = hi;
             else if (std::isfinite(lo) && a <= lo && lo <= b) out[i] = lo;
             else return false;
@@ -1470,7 +1482,7 @@ struct ContinuousSubgraph {
                 bool at_bound = false;
                 if (!small && it >= 2 && (xc_out - x_back2).cwiseAbs().maxCoeff()
                         <= Real{1e-13} * (Real{1} + xc_out.cwiseAbs().maxCoeff())) {
-                    at_bound = snap_to_integrator_bounds_(xc_out, x_back1);
+                    at_bound = snap_to_integrator_bounds_(xc_out, x_back1, a);
                     if (!at_bound) break;
                 }
                 x_back2 = x_back1;
