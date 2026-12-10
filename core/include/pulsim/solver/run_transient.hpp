@@ -7164,16 +7164,36 @@ inline SimulationResult run_transient(
             // start lies between the stages: the quadrature's value, not
             // a state value (the result's right limit is rl_*, F-SB-1)
             const Real w1 = lines.be_kept ? kGamma : Real{1} - kGamma;
-            const bool mixed = !(lines.m1 == stamped_mask);
-            const Real t_m = a + w1 * h;
-            // held pieces only when no device's stage-1 state is neither
-            // side's (off -> on -> off would read as an on/off pair the
-            // loss tracker never books)
-            bool one_way = mixed;
+            // A device whose stage-1 state is neither side's (off -> on -> off) would
+            // read as an on/off pair the loss tracker never books: such a step takes its
+            // ends. Not a diode that stage 1 turned on at its round-off (no current through
+            // it there: its ON signal within the ON band of events::held_tolerance): it is
+            // booked in the sides' state, its stage values kept in the quadrature. The
+            // ends missed a kept backward-Euler stage 2's first-order part (2.8e-11 C of a
+            // bridge's Cf, its D4 flipping on the floating DC side's round-off)
+            bool one_way = lines.m1.size() == lines.m_a.size() && lines.m1.size() == stamped_mask.size();
             for (Size bit = 0; one_way && bit < lines.m1.size(); ++bit) {
                 const bool s1 = lines.m1.get(bit);
-                one_way = s1 == lines.m_a.get(bit) || s1 == stamped_mask.get(bit);
+                if (s1 == lines.m_a.get(bit) || s1 == stamped_mask.get(bit)) continue;
+                one_way = false;
+                if (!s1) break;   // (off in stage 1 only: a real stop)
+                for (const auto& e : diodes.entries()) {
+                    if (e.switch_idx != bit) continue;
+                    const Real va = stamping::read_node_voltage(lines.x1, e.from);
+                    const Real vk = stamping::read_node_voltage(lines.x1, e.to);
+                    const Real s = e.var >= 0 ? lines.x1[e.var] : va - vk - e.V_f;
+                    const Real band = e.var >= 0
+                        ? Real{1e-8} * (Real{1} + std::abs(e.V_f) + std::abs(lines.x1[e.var]))
+                        : e.g_off / e.g_on * (Real{1} + std::abs(e.V_th) + std::abs(e.V_f) +
+                                              std::abs(e.I_H) / e.g_on + std::abs(va - vk)) +
+                              Real{64} * std::numeric_limits<Real>::epsilon() * (std::abs(va) + std::abs(vk));
+                    one_way = e.g_on > Real{0} && std::abs(s) <= band;
+                    break;
+                }
+                if (one_way) lines.m1.set(bit, false);
             }
+            const bool mixed = !(lines.m1 == stamped_mask);
+            const Real t_m = a + w1 * h;
             if (mixed && (!one_way || lines.n >= lines.cap ||
                           !(t_m > a && t_m < a + h))) {
                 // shortcut: after an ideal element's jump (ln_pre) these

@@ -83,6 +83,49 @@ def test_window_charge_is_c_dv_at_step_ends(circ):
         assert abs(q[k] - dq) <= tol, (k, q[k], dq, (q[k] - dq) / dq)
 
 
+def _bridge_cf_scaled(kc):
+    """test_recorder_device_readings' bridge with Cf scaled by 1 + kc·2.2e-16."""
+    b, fn, t_end, kcl, caps = m._rectifier()
+    if kc:
+        b = p.CircuitBuilder()
+        b.add_sine_voltage_source("Vac", "s", "gnd", 0.0, 100.0, 50.0)
+        for nm, a, c in (("D1", "s", "dp"), ("D2", "gnd", "dp"), ("D3", "dn", "s"), ("D4", "dn", "gnd")):
+            b.add_diode(nm, a, c, 1e3, 1e-9)
+        b.add_capacitor("Cf", "dp", "dn", 100e-6 * (1 + kc * 2.2e-16))
+        b.add_resistor("RL", "dp", "dn", 100.0)
+        b.add_resistor("Rtie", "dn", "gnd", 1e6)
+    return b, t_end
+
+
+@pytest.mark.parametrize("kc", [0, -2], ids=["nominal", "cf_minus_2ulp"])
+def test_rectifier_every_step_window_charge_is_c_dv(kc):
+    """Every step of the bridge's run as its own window: ∫i(Cf) = C·Δv at round-off. A
+    restart step with a diode on in stage 1 only (off -> on -> off) was fed by its ends,
+    whose trapezoid is not the step's quadrature: D4, flipping on at the floating DC side's
+    round-off, had its stage 2 kept as backward Euler at 5.994 ms (Cf 2 ulps low; 23 of 60
+    ulp draws), a first-order 2.79e-11 C (2.79e-7 V) outside the window. That state is the
+    method's (the flip itself: docs/known-limitations.md). Bound: a line piece's charge
+    combines a few stage-current differences, C·(v_x − v_y)/(γh) times weights of total
+    below 6, each difference within 2u·|v| (measured 26.6u·C·|v| on a plain step, 84u on
+    a cut step over 25 ulp draws); 64u a piece and StepLines' 10 pieces a step:
+    640u·C·max|v| (7e-16 C at 100 V), 4e4 times below the miss. Not checked: steps holding
+    a located event (inner_events), where a crossing taken unmoved keeps its leftover
+    current (nominal values, 5.981 ms: 1.39e-15 C, the base's too; tasks.md 13.9)."""
+    b, t_end = _bridge_cf_scaled(kc)
+    c = 100e-6 * (1 + kc * 2.2e-16)
+    t = np.asarray(_quiet(p.simulate, b, t_end, dt=1e-6, **RULE).times)
+    rec = p.Recorder("r", ["i(Cf)"], keep="none", windows=list(zip(t[:-1], t[1:])))
+    res = _quiet(p.simulate, b, t_end, dt=1e-6, recorders=[rec], **RULE)
+    np.testing.assert_array_equal(np.asarray(res.times), t)   # the same run
+    v = np.asarray(res.v("dp")) - np.asarray(res.v("dn"))
+    q = np.asarray(res.recorded["r"].windows["i(Cf)"]["integral"])
+    tol = 640 * (np.finfo(float).eps / 2) * c * np.maximum(np.abs(v[:-1]), np.abs(v[1:]))
+    off = np.abs(q - c * np.diff(v)) > tol
+    off[np.asarray(res.inner_events["after"], dtype=int)] = False
+    bad = np.nonzero(off)[0]
+    assert not len(bad), [(int(k), float(q[k] - c * (v[k + 1] - v[k]))) for k in bad[:5]]
+
+
 def _mid_step_residue(fac, dt):
     _, _, t_end, _, caps = fac()
     (cap, (nodes, c)), = caps.items()
