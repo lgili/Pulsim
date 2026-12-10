@@ -2582,7 +2582,8 @@ public:
         }
         if (newton && (spec.e_on || spec.e_off || spec.v_on || !spec.junction.empty() ||
                        !spec.heat_node.empty() ||
-                       spec.conduction != thermal::ConductionHeat::Electrical)) {
+                       spec.conduction != thermal::ConductionHeat::Electrical ||
+                       spec.electrical_feedback)) {
             throw std::invalid_argument(std::format(
                 "set_device_losses(\"{}\"): a {} (Newton law) has its electrical "
                 "conduction energy only: give Tj= and no E_on / E_off / V_on table, "
@@ -2611,6 +2612,24 @@ public:
             throw std::invalid_argument(std::format(
                 "set_device_losses(\"{}\"): conduction='table' needs a V_on "
                 "table", n));
+        }
+        if (!std::isfinite(spec.dT_refresh) || !(spec.dT_refresh > 0.0)) {
+            throw std::invalid_argument(std::format(
+                "set_device_losses(\"{}\"): dT_refresh must be finite and > 0 "
+                "(got {})", n, spec.dT_refresh));
+        }
+        if (spec.electrical_feedback) {
+            if (!spec.closed_loop()) {
+                throw std::invalid_argument(std::format(
+                    "set_device_losses(\"{}\"): electrical_feedback=True "
+                    "requires junction= (closed-loop thermal node), not a "
+                    "fixed Tj=", n));
+            }
+            if (!spec.v_on) {
+                throw std::invalid_argument(std::format(
+                    "set_device_losses(\"{}\"): electrical_feedback=True "
+                    "requires a V_on (ConductionTable) table", n));
+            }
         }
         pool_.set_device_losses(std::move(spec));
     }
@@ -3356,6 +3375,61 @@ public:
         return aliases_;
     }
 
+    /// Schematic placement hint for a named component (`add-schematic-renderer-v2`).
+    struct PositionHint {
+        std::optional<int>  layer;
+        std::optional<int>  slot;
+        std::optional<Real> x;
+        std::optional<Real> y;
+    };
+
+    /// Attach a schematic placement hint to component `name`.
+    /// Accepts grid (`layer`, `slot`) and/or absolute (`x`, `y`) coordinates.
+    CircuitBuilder& set_position(
+        std::string_view name,
+        std::optional<int>  layer = std::nullopt,
+        std::optional<int>  slot  = std::nullopt,
+        std::optional<Real> x     = std::nullopt,
+        std::optional<Real> y     = std::nullopt) {
+        if (name.empty()) {
+            throw std::invalid_argument(
+                "set_position: component name must not be empty");
+        }
+        if (!has_component_(name)) {
+            throw std::invalid_argument(std::format(
+                "set_position: no component named \"{}\" (add it first)", name));
+        }
+        position_hints_[std::string{name}] = PositionHint{layer, slot, x, y};
+        return *this;
+    }
+
+    /// A branch named `name`, or one of its parts (`name.<part>`, `name_<part>`).
+    [[nodiscard]] bool has_component_(std::string_view name) const {
+        if (branch_index_.find(name) != branch_index_.end()) return true;
+        // Composites register only parts: `name.p` (transformers), `name_fwd` /
+        // `name_rev` (TRIAC), `name_a` / `name_J` (machines).
+        // shortcut: "R1" passes when only "R1_x" exists; a per-composite name list would be exact.
+        for (const auto& [n, _] : branch_index_) {
+            if (n.size() > name.size() && n.starts_with(name)
+                    && (n[name.size()] == '.' || n[name.size()] == '_')) return true;
+        }
+        return false;
+    }
+
+    /// Read-only access to component schematic placement hints.
+    [[nodiscard]] const std::unordered_map<std::string, PositionHint>&
+    component_position_hints() const noexcept {
+        return position_hints_;
+    }
+
+    /// Role hint for `node_id`: `"ground"` for ground, `"internal"` otherwise.
+    [[nodiscard]] std::string node_position_hint(Index node_id) const {
+        if (node_id == topology::Graph::ground()) {
+            return "ground";
+        }
+        return "internal";
+    }
+
     /// add-probes-and-recorders 7.4: probes declared on the circuit, in
     /// declaration order (they travel with clone / ir::Circuit / to_yaml).
     /// Stored as given: the caller validates (record::declare_probe).
@@ -4001,6 +4075,8 @@ private:
     std::vector<CompositeRecord> composites_;
     // add-immutable-circuit-ir group 3: opaque control declarations.
     std::vector<ir::ControlDecl> controls_;
+    // add-schematic-renderer-v2: per-component placement hints.
+    std::unordered_map<std::string, PositionHint> position_hints_;
 };
 
 }  // namespace pulsim::builder

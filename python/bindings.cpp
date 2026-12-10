@@ -125,7 +125,7 @@ void init_module(py::module_& m) {
     m.doc() = "Pulsim kernel — PWL state-space cache, "
               "trapezoidal companion, Newton, and the "
               "high-level CircuitBuilder API.";
-    m.attr("__version__") = "3.0.1";
+    m.attr("__version__") = "3.1.0";
 
     using namespace pulsim;
 
@@ -332,6 +332,15 @@ void init_module(py::module_& m) {
         "The branch form's engine column (add-branch-form-ideal-switch): "
         "{'Switch'|'Diode': {engine: bool}}; False refuses with "
         "UnsupportedError(feature='branch_form').");
+    m.def("_continuous_solve_fault",
+        [](double h_above, double t_until) {
+            pulsim::blockchain::continuous_solve_fail_h_above = h_above;
+            pulsim::blockchain::continuous_solve_fail_t_until = t_until;
+        },
+        py::arg("h_above"), py::arg("t_until"),
+        "Test-only: every BDF2-stage continuous-state re-solve outside the circuit's Newton on "
+        "this thread over a step longer than h_above that ends by t_until fails "
+        "(ContinuousSolveError); h_above = 0 disarms it.");
     m.def("_stateful_kinds",
         []() {
             py::dict out;
@@ -687,7 +696,19 @@ void init_module(py::module_& m) {
         .def_readonly("n_on", &thermal::DeviceLossRecord::n_on)
         .def_readonly("n_off", &thermal::DeviceLossRecord::n_off)
         .def_readonly("has_e_on", &thermal::DeviceLossRecord::has_e_on)
-        .def_readonly("has_e_off", &thermal::DeviceLossRecord::has_e_off);
+        .def_readonly("has_e_off", &thermal::DeviceLossRecord::has_e_off)
+        .def_readonly("electrical_refreshes",
+                      &thermal::DeviceLossRecord::electrical_refreshes)
+        .def_property_readonly(
+            "_feedback_updates",
+            [](const thermal::DeviceLossRecord& r) {
+                std::vector<std::tuple<double, double, double>> out;
+                out.reserve(r.feedback_updates.size());
+                for (const auto& u : r.feedback_updates) {
+                    out.emplace_back(u.t, u.g_on, u.v_f);
+                }
+                return out;
+            });
     m.def("_commutation_points",
         [](const std::vector<std::tuple<bool, Real, Real>>& seq, bool gated,
            Real g_on, Real g_off) {
@@ -867,6 +888,22 @@ void init_module(py::module_& m) {
               [](const models::NonlinearCapacitor::Params& p, Real v) {
                   return models::NonlinearCapacitor::capacitance(p, v);
               }, py::arg("v"), "C(v) = dQ/dv [F].");
+
+    py::class_<builder::CircuitBuilder::PositionHint>(m, "PositionHint",
+        "Schematic placement hint attached to a named component via "
+        "`CircuitBuilder.set_position(...)`.")
+        .def(py::init([](std::optional<int> layer, std::optional<int> slot,
+                         std::optional<Real> x, std::optional<Real> y) {
+                 return builder::CircuitBuilder::PositionHint{layer, slot, x, y};
+             }),
+             py::arg("layer") = std::nullopt,
+             py::arg("slot") = std::nullopt,
+             py::arg("x") = std::nullopt,
+             py::arg("y") = std::nullopt)
+        .def_readwrite("layer", &builder::CircuitBuilder::PositionHint::layer)
+        .def_readwrite("slot",  &builder::CircuitBuilder::PositionHint::slot)
+        .def_readwrite("x",     &builder::CircuitBuilder::PositionHint::x)
+        .def_readwrite("y",     &builder::CircuitBuilder::PositionHint::y);
 
     py::class_<builder::CircuitBuilder>(m, "CircuitBuilder",
         "High-level v2 circuit constructor. Hides the "
@@ -1934,7 +1971,9 @@ void init_module(py::module_& m) {
                  const thermal::LossTable3D* e_on,
                  const thermal::LossTable3D* e_off,
                  const thermal::ConductionTable* v_on,
-                 const std::string& conduction) {
+                 const std::string& conduction,
+                 bool electrical_feedback,
+                 double dT_refresh) {
                   thermal::DeviceLossSpec s;
                   s.device = device;
                   s.junction = junction;
@@ -1951,12 +1990,16 @@ void init_module(py::module_& m) {
                           "must be 'electrical' or 'table', not '" +
                           conduction + "'");
                   }
+                  s.electrical_feedback = electrical_feedback;
+                  s.dT_refresh = dT_refresh;
                   b.set_device_losses(std::move(s));
               },
               py::arg("device"), py::arg("junction"), py::arg("tj"),
               py::arg("heat_node"), py::arg("e_on").none(true),
               py::arg("e_off").none(true), py::arg("v_on").none(true),
               py::arg("conduction"),
+              py::arg("electrical_feedback") = false,
+              py::arg("dT_refresh") = 5.0,
               "Kernel half of CircuitBuilder.set_device_losses (tj = NaN "
               "when not given, '' for an absent node name).")
         .def("_device_loss_names",
@@ -2480,33 +2523,39 @@ void init_module(py::module_& m) {
               "Ground node ID (always -1 in Pulsim's convention). "
               "Exposed on the builder for the schematic API "
               "compatibility.")
+        .def("set_position",
+              &builder::CircuitBuilder::set_position,
+              py::arg("name"),
+              py::arg("layer") = std::nullopt,
+              py::arg("slot") = std::nullopt,
+              py::arg("x") = std::nullopt,
+              py::arg("y") = std::nullopt,
+              py::return_value_policy::reference_internal,
+              "Attach a schematic placement hint to component `name` "
+              "(grid `layer`/`slot` and/or absolute `x`/`y` coords).")
         .def("node_position_hint",
-              [](const builder::CircuitBuilder& /*self*/,
-                 Index node_id) {
-                  // V0 stub: return "ground" for ground, "internal"
-                  // for everything else. Phase 4 of the schematic V2
-                  // proposal will refine this.
-                  if (node_id == topology::Graph::ground()) {
-                      return std::string("ground");
-                  }
-                  return std::string("internal");
-              },
+              &builder::CircuitBuilder::node_position_hint,
               py::arg("node_id"),
-              "Role hint for `node_id`. V0 returns 'ground' for the "
+              "Role hint for `node_id`. Returns 'ground' for the "
               "ground node and 'internal' for all others.")
         .def("position_hints",
               [](const builder::CircuitBuilder& self) {
                   py::dict out;
                   const auto n = self.graph().num_nodes();
                   for (Index i = 0; i < n; ++i) {
-                      out[py::int_(i)] = std::string("internal");
+                      out[py::int_(i)] = self.node_position_hint(i);
                   }
                   out[py::int_(topology::Graph::ground())] =
                       std::string("ground");
+                  for (const auto& [name, hint] :
+                       self.component_position_hints()) {
+                      out[py::str(name)] = hint;
+                  }
                   return out;
               },
               "Dict mapping every node_id used in the circuit to its "
-              "current role hint.")
+              "role hint and any component names set via `set_position` "
+              "to their `PositionHint`.")
         // ---- add-power-mosfet-datasheet-device -------------------------
         .def("add_nonlinear_capacitor",
               &builder::CircuitBuilder::add_nonlinear_capacitor_law,
@@ -3565,7 +3614,13 @@ void init_module(py::module_& m) {
         .def_readonly("sample", &ReinitRecord::sample)
         .def_readonly("cause", &ReinitRecord::cause,
                       "The switch the impulsive energy dW is booked to "
-                      "(pulsim.losses.impulse_losses).");
+                      "(pulsim.losses.impulse_losses).")
+        .def_readonly("charges", &ReinitRecord::charges,
+                      "A capacitor loop's impulse charge [C] through each of "
+                      "devices, from -> to (the sign of i(device)); NaN where "
+                      "KCL at its terminals does not decide it; empty when the "
+                      "engine attributes none. res.avg / res.integral and "
+                      "device_loss_summary add it to i(device).");
 
     py::class_<CommutationEvent>(m, "CommutationEvent",
         "Sub-step commutation timing event (V2.2 + V3).")
@@ -3765,6 +3820,8 @@ void init_module(py::module_& m) {
                 d["stage2_be_kept"] = r.stage2_be_kept;
                 d["stage2_retry_failures"] = r.stage2_retry_failures;
                 d["restart_monotone_pieces"] = r.restart_monotone_pieces;
+                d["right_limit_late"] = r.n_right_limit_late;
+                d["right_limit_late_failed"] = r.n_right_limit_late_failed;
                 d["restart_substeps"] = r.restart_substeps;
                 d["split_piece_min_dt"] = r.split_piece_min_dt;
                 d["restart_gate_ramp_caps"] = r.restart_gate_ramp_caps;
@@ -4312,6 +4369,7 @@ void init_module(py::module_& m) {
                     rr.projection_gap = d["projection_gap"].cast<Real>();
                     rr.sample = d["sample"].cast<long>();
                     if (d.contains("cause")) rr.cause = d["cause"].cast<std::string>();
+                    if (d.contains("charges")) rr.charges = d["charges"].cast<std::vector<Real>>();
                     r.reinit_records.push_back(std::move(rr));
                 }
             },
@@ -5129,7 +5187,8 @@ void init_module(py::module_& m) {
             "The step-size controller's state (step::ControllerState): "
             "``(kind, values)`` with kind 1 = fixed, 2 = LTE (TR-BDF2; "
             "layout [h, h_mem_gate0, h_mem_gate1, pending_gate_slot, "
-            "diode_slot, gate_parity, h_mem_diode...]), 3 = the exact "
+            "diode_slot, gate_parity + 2 if the floor-step reject is off, "
+            "h_mem_diode...]), 3 = the exact "
             "engine's committed instant (reduced state, schedule position, "
             "step memory; engine='dsed' resumes from it, the others refuse "
             "it), or None: the resumed engine then restarts its controller.")
@@ -5144,6 +5203,9 @@ void init_module(py::module_& m) {
             "a split step whose last piece was a sliver after an event; a "
             "resumed run probes its first step as a jump at its start. "
             "Not pickled (a pickled copy resumes without it).")
+        .def_readwrite("continuous_control_state",
+            &SolverSnapshot::continuous_control_state,
+            "Serialized continuous control graph states/regions/comparators at t.")
         .def_property("_control_state",
             [](const SolverSnapshot& s) -> py::object {
                 if (!s.control_state) return py::none();
@@ -5236,7 +5298,8 @@ void init_module(py::module_& m) {
                 // set: a 2-value field 20 loads it empty (row 0 as before)
                 const bool extra = s.restart_anchor_at_end || !s.invalid_reason.empty()
                     || !s.pre_edge_dev_state.empty();
-                if (s.line_state.empty() && !extra) return base;
+                const bool has_cont = !s.continuous_control_state.empty();
+                if (s.line_state.empty() && !extra && !has_cont) return base;
                 py::list all(base);
                 all.append(py::cast(s.line_state));
                 if (extra && s.pre_edge_dev_state.empty()) {
@@ -5244,6 +5307,11 @@ void init_module(py::module_& m) {
                 } else if (extra) {
                     all.append(py::make_tuple(s.restart_anchor_at_end, s.invalid_reason,
                                               s.pre_edge_dev_state));
+                } else if (has_cont) {
+                    all.append(py::none());
+                }
+                if (has_cont) {
+                    all.append(py::cast(s.continuous_control_state));
                 }
                 return py::tuple(all);
             },
@@ -5256,13 +5324,13 @@ void init_module(py::module_& m) {
                     if (t[0].cast<std::string>() != "SolverSnapshot"
                         || !((ver == 3 && (n == 12 || n == 13))
                              || (ver == 4 && n >= 13 && n <= 15)
-                             || (ver == 5 && n >= 17 && n <= 21))) {
+                             || (ver == 5 && n >= 17 && n <= 22))) {
                         throw std::runtime_error(
                             "SolverSnapshot: pickle version "
                             + std::to_string(ver) + " with "
                             + std::to_string(n)
                             + " fields; this Pulsim reads version 3 "
-                              "(12 or 13 fields), 4 (13 to 15) and 5 (17 to 21)");
+                              "(12 or 13 fields), 4 (13 to 15) and 5 (17 to 22)");
                     }
                     // Where each block sits (npos = absent). Version 4's
                     // variants differ in field 12: a bool there is the
@@ -5337,7 +5405,7 @@ void init_module(py::module_& m) {
                     if (ver == 5 && n >= 20) {
                         s.line_state = t[19].cast<std::vector<Real>>();
                     }
-                    if (ver == 5 && n == 21) {
+                    if (ver == 5 && n >= 21 && !t[20].is_none()) {
                         const auto ex = t[20].cast<py::tuple>();
                         if (ex.size() != 2 && ex.size() != 3) {
                             throw std::runtime_error(
@@ -5349,6 +5417,9 @@ void init_module(py::module_& m) {
                         s.restart_anchor_at_end = ex[0].cast<bool>();
                         s.invalid_reason = ex[1].cast<std::string>();
                         if (ex.size() == 3) s.pre_edge_dev_state = ex[2].cast<std::vector<Real>>();
+                    }
+                    if (ver == 5 && n >= 22 && !t[21].is_none()) {
+                        s.continuous_control_state = t[21].cast<std::vector<Real>>();
                     }
                     if (ver == 5 && n >= 19 && !t[18].is_none()) {
                         const auto rs = t[18].cast<py::tuple>();
@@ -5473,7 +5544,8 @@ void init_module(py::module_& m) {
            std::vector<bool> tick_closed_ends,
            std::int64_t tick_marks_from,
            std::vector<bool> tick_catch_ups,
-           std::vector<std::int32_t> tick_slots) {
+           std::vector<std::int32_t> tick_slots,
+           blockchain::BlockChain* cont_chain) {
             // add-unified-event-queue group 5: Python tick sources, which
             // the kernel's queue schedules (source j calls tick_fns[j]).
             // a graph's queue tick (CxxChainTick) runs in C++, no GIL
@@ -5579,6 +5651,14 @@ void init_module(py::module_& m) {
             BExtraFn b_extra_fn;
             std::function<Real(Real)> b_extra_next_jump;
             resolve_b_extra(b_extra_obj, b_extra_fn, b_extra_next_jump);
+            // its interpolate_between_steps declaration (a copy only then)
+            SimulationOptions lin_opts;
+            const SimulationOptions* run_opts = &opts;
+            if (pulsim_bindings_common::b_extra_linear(b_extra_obj)) {
+                lin_opts = opts;
+                lin_opts.b_extra_linear = true;
+                run_opts = &lin_opts;
+            }
             const pwl::NonlinearRefreshFn nl_refresh = transient_refresh(
                 graph, pool, enable_nonlinear_refresh, "pwl");
             // Convert optional initial_state to a Vector pointer.
@@ -5632,7 +5712,7 @@ void init_module(py::module_& m) {
             }
             {
                 py::gil_scoped_release rel;
-                result = run_transient(cache, graph, pool, opts,
+                result = run_transient(cache, graph, pool, *run_opts,
                                           switch_fn, b_extra_fn,
                                           start_from_dc_op,
                                           nl_refresh,
@@ -5644,7 +5724,8 @@ void init_module(py::module_& m) {
                                           next_edge_fn,
                                           tick_periods.empty() ? nullptr
                                                                : &tick_plan,
-                                          ring_rows ? &ring_hooks : nullptr);
+                                          ring_rows ? &ring_hooks : nullptr,
+                                          cont_chain);
                 if (ring_rows) ring_rows->finish(result);
             }
             return result;
@@ -5669,6 +5750,7 @@ void init_module(py::module_& m) {
         py::arg("tick_marks_from") = std::int64_t{-1},
         py::arg("tick_catch_ups") = std::vector<bool>{},
         py::arg("tick_slots") = std::vector<std::int32_t>{},
+        py::arg("cont_chain") = nullptr, py::keep_alive<0, 24>(),
         "Run a fixed-dt transient simulation. switch_fn(t) "
         "→ SwitchStateMask; b_extra_fn(t) → Vector adds "
         "to b_constant at each step. `step_observer(t, x)` "
@@ -6600,6 +6682,42 @@ void init_module(py::module_& m) {
             py::arg("delay_time") = 0.0,
             "Add a Discrete{period, offset} rate group (delay_kind 0 = "
             "zero, 1 = a time, 2 = one sample); returns its id (>= 1).")
+        .def("add_continuous_group", &BlockChain::add_continuous_group,
+            "Add a Continuous rate group (coupled ODE/algebraic subgraph); returns its id (>= 1).")
+        .def_property_readonly("has_continuous", &BlockChain::has_continuous)
+        .def("group_is_continuous", &BlockChain::group_is_continuous, py::arg("group"))
+        .def_property_readonly("continuous_has_comparators",
+            [](const BlockChain& self) {
+                return self.has_continuous() && self.continuous_subgraph().has_comparators();
+            })
+        .def_property_readonly("continuous_first_comparator_name",
+            [](const BlockChain& self) -> std::string {
+                if (self.has_continuous() && self.continuous_subgraph().has_comparators()) {
+                    return self.continuous_subgraph().cmps.front().name;
+                }
+                return {};
+            })
+        .def_property_readonly("continuous_all_pwa",
+            [](const BlockChain& self) {
+                return !self.has_continuous() || self.continuous_subgraph().all_pwa;
+            })
+        .def_property_readonly("continuous_non_pwa_info",
+            [](const BlockChain& self) {
+                const auto& c = self.continuous_subgraph();
+                return std::make_pair(c.first_non_pwa_block, c.first_non_pwa_kind);
+            })
+        .def_property_readonly("continuous_n_states",
+            [](const BlockChain& self) {
+                return self.has_continuous() ? self.continuous_subgraph().n_states() : Size{0};
+            })
+        .def("continuous_initial_state",
+            [](const BlockChain& self) -> Vector {
+                if (!self.has_continuous()) return Vector{};
+                const auto& st = self.continuous_subgraph().states;
+                Vector v(static_cast<Index>(st.size()));
+                for (Size i = 0; i < st.size(); ++i) v[static_cast<Index>(i)] = st[i].x0;
+                return v;
+            })
         .def("set_block_group", &BlockChain::set_block_group,
             py::arg("block"), py::arg("group"))
         .def_property_readonly("has_rates", &BlockChain::has_rates)
@@ -7568,7 +7686,8 @@ void init_module(py::module_& m) {
            std::vector<Real> observer_origins,
            std::vector<std::uint64_t> observer_next_k,
            device::DevicePath device_path, int mode_selection, int integrator,
-           int roundoff_floor, bool trace_forced, bool refine_probe_solves) {
+           int roundoff_floor, bool trace_forced, bool refine_probe_solves,
+           blockchain::BlockChain* cont_chain) {
             solver::BExtraFn b_extra_fn;
             std::function<Real(Real)> unused_next_jump;  // trbdf2 lands its ticks
             resolve_b_extra(b_extra_obj, b_extra_fn, unused_next_jump);
@@ -7698,7 +7817,8 @@ void init_module(py::module_& m) {
                 res = solver::run_transient_trbdf2(
                     cache, graph, pool, o, switch_fn, b_extra_fn,
                     x0, &st, next_edge_fn, should_continue.value_or(nullptr),
-                    observer_fn, nl_refresh, resume_ptr, tick_fn);
+                    observer_fn, nl_refresh, resume_ptr, tick_fn, nullptr,
+                    cont_chain);
             }
             return py::make_tuple(std::move(res),
                 pulsim_bindings_common::trbdf2_stats_dict(st));
@@ -7736,6 +7856,7 @@ void init_module(py::module_& m) {
         py::arg("roundoff_floor") = 0,
         py::arg("trace_forced") = false,
         py::arg("refine_probe_solves") = false,
+        py::arg("cont_chain") = nullptr, py::keep_alive<0, 39>(),
         "Variable-step TR-BDF2 transient (engine='auto'): "
         "L-stable, 2nd order, LTE-controlled step, gate edges "
         "landed by bisection, diode crossings localized by "
@@ -7778,6 +7899,14 @@ void init_module(py::module_& m) {
             BExtraFn b_extra_fn;
             std::function<Real(Real)> b_extra_next_jump;
             resolve_b_extra(b_extra_obj, b_extra_fn, b_extra_next_jump);
+            // its interpolate_between_steps declaration (a copy only then)
+            SimulationOptions lin_opts;
+            const SimulationOptions* run_opts = &opts;
+            if (pulsim_bindings_common::b_extra_linear(b_extra_obj)) {
+                lin_opts = opts;
+                lin_opts.b_extra_linear = true;
+                run_opts = &lin_opts;
+            }
             // Build a step_observer that calls the chain DIRECTLY in
             // C++ — no Python roundtrip per step.
             chain.set_solver_dt(opts.dt);   // rate groups: state at the tick
@@ -7819,7 +7948,7 @@ void init_module(py::module_& m) {
             SimulationResult result;
             {
                 py::gil_scoped_release rel;
-                result = run_transient(cache, graph, pool, opts,
+                result = run_transient(cache, graph, pool, *run_opts,
                                           switch_fn, b_extra_fn,
                                           start_from_dc_op,
                                           nl_refresh,
@@ -7829,7 +7958,8 @@ void init_module(py::module_& m) {
                                           resume_ptr,
                                           b_extra_next_jump,
                                           next_edge_fn, nullptr,
-                                          ring_rows ? &ring_hooks : nullptr);
+                                          ring_rows ? &ring_hooks : nullptr,
+                                          chain.has_continuous() ? &chain : nullptr);
                 if (ring_rows) ring_rows->finish(result);
             }
             return result;

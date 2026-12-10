@@ -183,6 +183,10 @@ class PeriodicSteadyStateResult:
         default_factory=lambda: np.empty(0, dtype=float))
     #: Labels of ``controller_state`` (suffix of ``state_labels``).
     controller_labels: list = field(default_factory=list)
+    #: Closure tolerance ``rtol`` actually reached (equals the requested
+    #: ``rtol``, or the relaxed closure on ``engine='trbdf2'`` when the
+    #: default closure hits the period map's event-location noise floor).
+    reached_rtol: float = _RTOL
 
     @property
     def circuit_state(self) -> np.ndarray:
@@ -368,8 +372,8 @@ def _refuse_graph_driven(builder, analysis="periodic_steady_state",
         raise _unsup(
             "closed_loop",
             f"C block(s) {', '.join(blocks)} (add_c_block) drive output "
-            "sources; the period runs tick no block, so the sources would "
-            "hold the blocks' last outputs: an orbit under a frozen "
+            "sources or switches; the period runs tick no block, so these "
+            "would hold the blocks' last outputs: an orbit under a frozen "
             "controller. Run simulate() to steady state.",
             device=blocks[0], analysis=analysis)
 
@@ -1436,7 +1440,7 @@ def _solve_closed_loop_exact(builder, period, switch_fn, closed_loops,
 
     solved = False   # any failure (KeyboardInterrupt too) restores the caller's controller state
     try:
-        x0, M, mu, history, _full, residual, vrun, err_est = solve(
+        x0, M, mu, history, _full, residual, vrun, err_est, reached_rtol = solve(
             m, x, rtol=rtol, max_period_runs=max_period_runs, n_relax=n_relax)
         solved = True
     finally:
@@ -1468,13 +1472,14 @@ def _solve_closed_loop_exact(builder, period, switch_fn, closed_loops,
         pattern=pattern, residual=residual, residual_history=history,
         pattern_history=[], n_period_runs=m.n_runs, n_engine_steps=m.n_steps,
         period=m.T, _ctx=m, orbit_error_estimate=err_est,
-        controller_state=x_ctrl_star, controller_labels=list(m.ctrl_labels))
+        controller_state=x_ctrl_star, controller_labels=list(m.ctrl_labels),
+        reached_rtol=reached_rtol)
 
 
 def periodic_steady_state(builder, *, period: float, switch_fn=None,
                           start_from=None, max_period_runs: int = 60,
                           n_relax: int = 5,
-                          rtol: float = _RTOL,
+                          rtol: float | None = None,
                           sensitivities=None,
                           engine: str = "exact",
                           dt: float | None = None,
@@ -1522,7 +1527,14 @@ def periodic_steady_state(builder, *, period: float, switch_fn=None,
         about ``|G| / (1 - |mu|)``, not ``|G|``; the estimate is
         ``orbit_error_estimate``. When rounding of the period map,
         amplified by ``1 / (1 - |mu|)``, keeps the estimate above the
-        tolerance, ``ConvergenceError`` says so.
+        tolerance, ``ConvergenceError`` says so. Default (``None``):
+        ``1e-9``. On ``engine='trbdf2'``, when ``rtol`` is not passed,
+        if the estimate stalls at
+        the period map's event-location noise floor within ``100x`` of
+        ``1e-9``, the closure relaxes tenfold (at most twice, to
+        ``1e-7``) and the reached closure is recorded in
+        ``reached_rtol``; an ``rtol`` passed explicitly (``1e-9``
+        included) is never relaxed.
 
     sensitivities
         Parameter names (``"<component>.<field>"``: ``R``, ``L``, ``C``,
@@ -1548,6 +1560,8 @@ def periodic_steady_state(builder, *, period: float, switch_fn=None,
     if not (period > 0 and math.isfinite(period)):
         raise _err(f"period must be a positive finite number, got "
                    f"{period!r}")
+    relax = rtol is None   # only the default closure may be relaxed (trbdf2)
+    rtol = _RTOL if rtol is None else float(rtol)
     from ._control_pss import (
         check_hidden_controller_state, normalize_control_args,
     )
@@ -1572,6 +1586,7 @@ def periodic_steady_state(builder, *, period: float, switch_fn=None,
             builder, period=float(period), switch_fn=switch_fn,
             engine=engine, dt=dt, options=options, start_from=start_from,
             max_period_runs=max_period_runs, n_relax=n_relax, rtol=rtol,
+            relax=relax,
             sensitivities=sensitivities, closed_loops=closed_loops,
             step_observer=step_observer, controller_period=controller_period)
     if dt is not None or options:
@@ -1600,7 +1615,8 @@ def periodic_steady_state(builder, *, period: float, switch_fn=None,
         x0, M, mu, traj, history, patterns, period, residual, err_est = \
             _kernel_orbit(s, x, rtol, max_period_runs, n_relax, _observables)
         return _result(builder, s, x0, M, mu, traj, history, patterns,
-                       period, residual, sensitivities, err_est=err_est)
+                       period, residual, sensitivities, err_est=err_est,
+                       rtol=rtol)
 
     scale = np.zeros(n)
 
@@ -1748,11 +1764,12 @@ def periodic_steady_state(builder, *, period: float, switch_fn=None,
             f"(the last Newton residual was {history[-1]:.3e}): the "
             "map is not reproducible between runs.")
     return _result(builder, s, x0, M, mu, traj, history, patterns, period,
-                   residual, sensitivities, orbit, err_est)
+                   residual, sensitivities, orbit, err_est, rtol=rtol)
 
 
 def _result(builder, s, x0, M, mu, traj, history, patterns, period,
-            residual, sensitivities, orbit=None, err_est=float("nan")):
+            residual, sensitivities, orbit=None, err_est=float("nan"),
+            rtol: float = _RTOL):
     if orbit is None:
         from . import simulate as _simulate
 
@@ -1768,7 +1785,8 @@ def _result(builder, s, x0, M, mu, traj, history, patterns, period,
         unstable_multipliers=unstable, pattern=s.pattern(traj),
         residual=residual, residual_history=history,
         pattern_history=patterns, n_period_runs=s.n_runs, n_engine_steps=s.n_steps,
-        period=s.T, _ctx=s, _period=period, orbit_error_estimate=err_est)
+        period=s.T, _ctx=s, _period=period, orbit_error_estimate=err_est,
+        reached_rtol=float(rtol))
     s.orbit_traj = traj
     if sensitivities is not None:
         from .sensitivity import orbit_sensitivities

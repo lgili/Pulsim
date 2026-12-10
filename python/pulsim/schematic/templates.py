@@ -210,36 +210,46 @@ def _recognize_boost_stage(components: list) -> list[RecognizedTemplate]:
     return matches
 
 
+def _switch_power_terminals(comp) -> tuple[int, int] | None:
+    """Return ``(high_node, low_node)`` for a 3-terminal or 2-terminal switch."""
+    if comp.kind in ("mosfet", "igbt", "vcswitch", "mosfet_level1", "igbt_level1") and len(comp.nodes) == 3:
+        return int(comp.nodes[1]), int(comp.nodes[2])
+    if comp.kind in ("switch", "vcswitch") and len(comp.nodes) == 2:
+        return int(comp.nodes[0]), int(comp.nodes[1])
+    return None
+
+
 def _recognize_half_bridge(components: list) -> list[RecognizedTemplate]:
     """Find two switches in series forming a half-bridge.
 
     Topology constraint:
-      Q_hi: nodes = [_, drain=bus_pos, source=midpoint]
-      Q_lo: nodes = [_, drain=midpoint, source=bus_neg]
+      Q_hi: 3-terminal [_, drain=bus_pos, source=midpoint] or 2-terminal [bus_pos, midpoint]
+      Q_lo: 3-terminal [_, drain=midpoint, source=bus_neg] or 2-terminal [midpoint, bus_neg]
 
     No constraint on the gate nodes — the recognizer accepts independent
     or shared gate signals. Returns at most one match per (Q_hi, Q_lo)
     ordering; (Q_lo, Q_hi) is not emitted as a separate match.
     """
-    switches = [c for c in components if c.kind in ("mosfet", "igbt", "vcswitch") and len(c.nodes) == 3]
+    switches: list[tuple[object, int, int]] = []
+    for c in components:
+        terms = _switch_power_terminals(c)
+        if terms is not None:
+            switches.append((c, terms[0], terms[1]))
     if len(switches) < 2:
         return []
 
-    by_drain: dict[int, list] = {}
-    for sw in switches:
-        by_drain.setdefault(int(sw.nodes[1]), []).append(sw)
+    by_drain: dict[int, list[tuple[object, int, int]]] = {}
+    for entry in switches:
+        by_drain.setdefault(entry[1], []).append(entry)
 
     matches: list[RecognizedTemplate] = []
     seen_pairs: set[frozenset[str]] = set()
 
-    for q_hi in switches:
-        hi_source = int(q_hi.nodes[2])
+    for q_hi, hi_drain, hi_source in switches:
         # Q_lo candidates: drain == Q_hi.source
-        for q_lo in by_drain.get(hi_source, []):
+        for q_lo, _lo_drain, lo_source in by_drain.get(hi_source, []):
             if q_lo.name == q_hi.name:
                 continue
-            hi_drain = int(q_hi.nodes[1])
-            lo_source = int(q_lo.nodes[2])
             if hi_drain == lo_source:
                 continue
             pair = frozenset({q_hi.name, q_lo.name})

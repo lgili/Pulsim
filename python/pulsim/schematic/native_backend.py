@@ -219,6 +219,12 @@ _TOPOLOGY_CANONICAL_LAYOUTS: dict[str, dict[str, tuple[int, int]]] = {
 }
 
 
+def _unwrap_builder(circuit: Any) -> Any:
+    if hasattr(circuit, "builder") and hasattr(circuit, "options"):
+        return circuit.builder
+    return circuit
+
+
 def _resolve_user_hints(circuit: Any) -> dict[str, tuple[float, float]]:
     """Translate user-supplied position hints into absolute coords.
 
@@ -226,6 +232,7 @@ def _resolve_user_hints(circuit: Any) -> dict[str, tuple[float, float]]:
     docstring); this helper is the user-only half — the topology-aware
     autohints layer on top via `_auto_hints` in `_resolve_hints`.
     """
+    circuit = _unwrap_builder(circuit)
     if not hasattr(circuit, "position_hints"):
         return {}
     raw = circuit.position_hints()
@@ -234,11 +241,10 @@ def _resolve_user_hints(circuit: Any) -> dict[str, tuple[float, float]]:
     resolved: dict[str, tuple[float, float]] = {}
     seen_coords: dict[tuple[float, float], str] = {}
     for name, hint in raw.items():
-        # The 2.0 `CircuitBuilder.position_hints()` is a V0 stub that
-        # maps NODE ids to role strings ({0: 'internal', -1: 'ground'}),
-        # not component names to placement hints. Those entries are not
-        # user hints; dereferencing `.x` on them raised AttributeError
-        # for every builder. Only objects carrying the hint fields are.
+        # The 2.0 `CircuitBuilder.position_hints()` maps NODE ids to
+        # role strings ({0: 'internal', -1: 'ground'}) and component
+        # names to `PositionHint` objects. Only entries carrying the
+        # hint fields are user placement hints.
         if not all(hasattr(hint, a) for a in ("x", "y", "layer", "slot")):
             continue
         if hint.x is not None and hint.y is not None:
@@ -287,9 +293,16 @@ def _auto_hints(
     except ImportError:
         return {}
 
-    components = list(circuit.components())
-    if not components:
+    import types as _stdlib_types
+
+    circuit = _unwrap_builder(circuit)
+    raw_components = list(circuit.components())
+    if not raw_components:
         return {}
+    components = [
+        _stdlib_types.SimpleNamespace(**c) if isinstance(c, dict) else c
+        for c in raw_components
+    ]
 
     try:
         matches = recognize_all(components)

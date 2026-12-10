@@ -47,7 +47,8 @@ enum class PredicateType : int {
     DiodeOff = 2,           // diode reverse turn-off
     CurrentZC = 3,          // current zero-crossing (DCM detection)
     VoltageThreshold = 4,   // comparator-style voltage threshold
-    Custom = 5              // user-defined
+    Custom = 5,             // user-defined
+    ControlThreshold = 6    // continuous-control comparator / PWA region guard
 };
 
 /// Convert a PredicateType to its default priority.
@@ -251,6 +252,10 @@ public:
     /// diode derivation needs aux_index / required_bit).
     void add_predicate(EventPredicate p) {
         predicates_.push_back(std::move(p));
+    }
+
+    void remove_predicates(PredicateType t) {
+        std::erase_if(predicates_, [t](const EventPredicate& p) { return p.type == t; });
     }
 
     /// Register with custom priority override.

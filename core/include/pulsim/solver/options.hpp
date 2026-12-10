@@ -194,6 +194,14 @@ struct SimulationOptions {
     /// coincides with the step end. Off = the engine before the rule,
     /// bit for bit.
     bool discontinuity_restart = false;
+    /// `b_extra_fn` declared linear between the grid instants (its
+    /// `interpolate_between_steps` attribute; the bindings set this): a
+    /// read strictly inside a step (a restart stage, a split piece) is the
+    /// line between the values read at the step's two ends, not a call at
+    /// that time. For a value a step_observer sets every step (a sampled
+    /// ramp). Off: every read is a call at its time (a held value that
+    /// jumps at the step start reads its new value), as before.
+    bool b_extra_linear = false;
     /// add-branch-form-ideal-switch D4: a dependent mode (an inductor
     /// cut-set or a capacitor loop made by ideal elements) entered with
     /// inconsistent states is re-initialised by the SDIRK x3 restart and

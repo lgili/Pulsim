@@ -271,6 +271,7 @@ public:
 
     [[nodiscard]] PEDResultAuto<MaskT> simulate(const Vector& x0, Real t_end,
                                                 const AutoResumeState<MaskT>* resume = nullptr) {
+        if constexpr (requires { system_.begin_run(); }) system_.begin_run();
         using clock = std::chrono::high_resolution_clock;
         const auto t0_wall = clock::now();
 

@@ -77,10 +77,22 @@ def _entry(summary, name):
 
 def _q_load(r, node, C, R):
     """Charge delivered into ``C || R`` on ``node`` (to ground), from
-    node voltages alone: ``C·Δv + ∫v/R dt``."""
+    node voltages alone: ``C·Δv + ∫v/R dt``, the integral as the engine
+    took each step (``res.avg``; a sample trapezoid of v misses the
+    restart rule's quadrature starts by up to 1.3e-7 of this charge)."""
     t = np.asarray(r.times)
     v = np.asarray(r.v(node))
-    return C * (v[-1] - v[0]) + np.trapezoid(v / R, t)
+    return C * (v[-1] - v[0]) + r.avg(f"v({node})") * float(t[-1] - t[0]) / R
+
+
+def _q_through(r, names):
+    """Charge through the named branches, as the engine integrated each
+    step (``res.avg``). Not a plain trapezoid of the stored rows: those
+    are each event's LEFT limit, and with the restart rule the step after
+    an event starts from its quadrature start (on the 325 V / 1 mOhm
+    bridge at dt = 1 µs: +6.14e-3 over the rows, -3.4e-12 here)."""
+    t = np.asarray(r.times)
+    return sum(r.avg(f"i({n})") for n in names) * float(t[-1] - t[0])
 
 
 # The summary's i_avg against C·Δv + ∫v/R: exact bookkeeping on the
@@ -97,10 +109,17 @@ TOL = {"pwl": 1e-9, "auto": 1e-3, "dsed": 5e-4}
 # (reflected ON steps, one-step blips) some tests are about.
 NO_RESTART = dict(discontinuity_restart=False)
 # Release findings (update-number-changing-release r2/bucket-2.md).
-F22 = ("release finding F-2-2: the fixed engine's restart steps break the "
-       "record's charge bookkeeping, first order in dt (was 1e-10)")
-F23 = ("release finding F-2-3: pwl mode_selection='auto' (lcp) holds a bridge "
-       "diode OFF while forward-biased by ~1.7 mV")
+# Release finding F-2-2, re-diagnosed 2026-12-09 with every charge read as
+# the engine integrated it (res.avg / the summary): what is left.
+F22_LOOP = ("release finding F-2-2: the turn-on's capacitor-loop charge (Cs*V_th) is "
+            "now added from the record (was -8.0e-4 / -1.0e-5 of the KCL charge); left "
+            "against the 1e-9 bound: +9.9e-6 (Cs = 100 nF: one sub-stepped turn-on per "
+            "run, whose sub-step starts the stored rows cannot carry, +1.09e-7 C) and "
+            "-2.2e-7 (1 nF: ~2e-11 C per turn-on, not explained)")
+F22_RESIDUAL = ("release finding F-2-2: residual not yet explained, every charge read "
+                "through res.avg / the summary (not a sample trapezoid): snubber at "
+                "V_th = 0 -3.1e-7 (1 nF) / +2.5e-8 (100 nF; +4.1e-8 before the records' "
+                "charges were added) against the 1e-9 bound")
 F24 = ("release finding F-2-4: device_thermal_summary on the exact engine's "
        "output_rtol grid misplaces T_j (0.5-2 %)")
 
@@ -581,16 +600,63 @@ def test_snubber_across_the_diode_closes_the_charge_on_pwl(V_th, Cs, request):
     reflect it: no chatter, nothing warns, at either V_th
     (test_snubber_chatter_is_counted_as_recorded_and_warned keeps the
     detector on the restart-less step)."""
-    _finding(request, F22)
+    _finding(request, F22_LOOP if V_th > 0 else F22_RESIDUAL)
     b, pwm, T = _snubbed_boost(V_th, Cs)
     r = _run(b, 3e-3, "pwl", dt=T / 400, switch_fn=pwm)
     s, cur, msgs = _report(b, r, ["D1"])
     assert not msgs, msgs
-    q_d = np.trapezoid(cur["D1"], np.asarray(r.times))
+    q_d = _q_through(r, ["D1"])
     q_phys = _snubber_charge(r, Cs)
     assert q_phys > 5e-3
     assert abs(q_d - q_phys) <= TOL["pwl"] * q_phys, (q_d, q_phys)
     assert _entry(s, "D1")["duty_conducting"] > 0.2
+
+
+@pytest.mark.parametrize(("Cs", "bound"), ((100e-9, 1e-4), (1e-9, 2e-6)))
+def test_snubber_turn_on_charge_is_booked_to_the_diode(Cs, bound):
+    """A diode turn-on that dumps the capacitor across it (Cs at V_th = 0.7 V,
+    1 mOhm ON: tau far below the step) is a capacitor-loop record. Its charge
+    Cs*(V_th - v+) passed through D1, on no stored row: the record names D1
+    (Q1 is OFF then; it used to list Q1 and book the energy to it) with that
+    charge, and res.avg, time_average and the summary add it. Measured against
+    KCL at the output node: +9.9e-6 (100 nF) and -2.2e-7 (1 nF) of the charge,
+    -8.0e-4 and -1.0e-5 before (the records were not added); each bound is
+    about 10x the measured value and at most 1/5 of the old error."""
+    b, pwm, T = _snubbed_boost(0.7, Cs)
+    r = _run(b, 3e-3, "pwl", dt=T / 400, switch_fn=pwm)
+    on = [x for x in r.reinit_records if "D1" in x.devices]
+    assert on and all(list(x.devices) == ["D1"] and x.cause == "D1" for x in on)
+    for x in on:   # the charge through D1 (sw -> out) is what left Cs
+        assert x.charges[0] == pytest.approx(-x.lambda_, rel=1e-6)
+    q_phys = _snubber_charge(r, Cs)
+    span = float(r.times[-1] - r.times[0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        s = p.device_loss_summary(b, r)
+    for q in (_q_through(r, ["D1"]), r.integral("i(D1)"),
+              p.time_average(r, "i(D1)") * span, _entry(s, "D1")["i_avg"] * span):
+        assert abs(q - q_phys) <= bound * q_phys, (q, q_phys)
+
+
+def test_expression_probes_take_the_impulse_charge_or_refuse():
+    """The records' turn-on charge through D1 belongs to every probe linear in
+    i(D1) with its coefficient: ``-i(D1)`` read -q_regular while ``i(D1)``
+    read q_regular + q_impulse (the sign and the 8.0e-4 charge lost). A probe
+    that is not linear in i(D1) (``v(out)*i(D1)``, ``abs(i(D1))``) has no value
+    for the impulse: refused, not read without it."""
+    b, pwm, T = _snubbed_boost(0.7, 100e-9)
+    r = _run(b, 3e-3, "pwl", dt=T / 400, switch_fn=pwm)
+    qd = r.integral("i(D1)")
+    assert r.integral("-i(D1)") == pytest.approx(-qd, rel=1e-9)
+    assert p.time_average(r, "-i(D1)") == pytest.approx(-r.avg("i(D1)"), rel=1e-9)
+    assert r.integral("2*i(D1) + v(out)") == pytest.approx(2 * qd + r.integral("v(out)"), rel=1e-9)
+    assert r.integral("i(D1) - i(D1)") == pytest.approx(0.0, abs=1e-12 * abs(qd))
+    assert r.integral("i(D1)/4") == pytest.approx(qd / 4, rel=1e-9)
+    # review: a cyclic set of test points gave v(out) and v(sw) equal values and accepted this one
+    for probe in ("v(out)*i(D1)", "abs(i(D1))", "v(out) + i(D1)*(v(sw) - v(out) + 1)"):
+        with pytest.raises(ValueError, match="not linear in i"):
+            r.avg(probe)
+    assert np.isfinite(r.rms("v(out)*i(D1)"))   # no impulse term in an RMS: unchanged
 
 
 def test_snubber_across_the_diode_on_auto_reports_what_was_carried():
@@ -605,6 +671,38 @@ def test_snubber_across_the_diode_on_auto_reports_what_was_carried():
     q_d = np.trapezoid(cur["D1"], np.asarray(r.times))
     q_phys = _snubber_charge(r, 1e-9)
     assert abs(q_d - q_phys) <= TOL["auto"] * q_phys, (q_d, q_phys)
+
+
+@pytest.mark.parametrize("Cs", (1e-9, 100e-9))
+def test_snubbed_diode_charge_is_read_through_the_result_not_the_view(Cs):
+    """The guidance for integrating across events, pinned (2026-12-09).
+    At D1's turn-on the capacitor across it holds V_th, so the right limit
+    is 700 A that collapses in Cs/g_on (1 ps / 0.1 ns). A trapezoid over
+    ``with_event_limits`` draws a line from it to the next row and reads
+    the charge +15.4 % / +10.5 % high: not asserted, the view is for plots.
+    ``res.avg``, ``time_average(res, probe)`` and the summary are one
+    integral; on ``pwl`` it takes the turn-ons' capacitor-loop charge from
+    the records (``ReinitRecord.charges``; it was below KCL by -1.0e-5 /
+    -8.0e-4 without it). The exact engine's records carry no charge yet
+    (its own record path): its integral is below by the same charge, added
+    here from its D1 records' lambda, and then within 1e-4 of ``pwl``'s."""
+    q = {}
+    for engine in ("pwl", "dsed"):
+        b, pwm, T = _snubbed_boost(0.7, Cs)
+        r = _run(b, 3e-3, engine, dt=T / 400, switch_fn=pwm)
+        s, _, _ = _report(b, r, ["D1"])
+        t = np.asarray(r.times)
+        span = float(t[-1] - t[0])
+        q[engine] = r.avg("i(D1)") * span
+        assert p.time_average(r, "i(D1)") * span == pytest.approx(q[engine], rel=1e-9)
+        assert _entry(s, "D1")["i_avg"] * span == pytest.approx(q[engine], rel=1e-9)
+        if engine == "pwl":
+            q_kcl = _snubber_charge(r, Cs)
+            assert abs(q_kcl - q[engine]) <= 1e-4 * q_kcl, (q[engine], q_kcl)
+        else:
+            assert not any(len(x.charges) for x in r.reinit_records)
+            q[engine] -= sum(x.lambda_ for x in r.reinit_records if list(x.devices) == ["D1"])
+    assert q["pwl"] == pytest.approx(q["dsed"], rel=1e-4)
 
 
 # ---------------------------------------------------------------------
@@ -658,9 +756,7 @@ _RECT_CASES = [(k, v, e) for k in ("xfmr", "vcvs") for v in (0.7, 0.0)
 
 
 @pytest.mark.parametrize("kind,V_th,engine", _RECT_CASES)
-def test_rectifier_charge_closes_through_any_device(kind, V_th, engine, request):
-    if engine == "pwl":
-        _finding(request, F22)
+def test_rectifier_charge_closes_through_any_device(kind, V_th, engine):
     _, r, s, cur, msgs = _rectifier_run(kind, V_th, engine)
     assert not msgs, msgs
     t = np.asarray(r.times)
@@ -670,9 +766,13 @@ def test_rectifier_charge_closes_through_any_device(kind, V_th, engine, request)
     assert q_phys > 0.05
     assert abs(q_d - q_phys) <= TOL[engine] * q_phys, (q_d, q_phys)
     if engine != "dsed":
-        # No stored right limit: the plain trapezoid of r.i() is the
-        # same integral.
-        assert np.trapezoid(cur["D"], t) == pytest.approx(q_d, rel=1e-12)
+        # The summary is the result's own integral on pwl (the plain
+        # trapezoid of r.i() is not under the restart rule: its rows are
+        # left limits); on trbdf2 it starts each step from the stored row,
+        # i.e. it is the plain trapezoid (res.avg starts at right limits).
+        q_same = (_q_through(r, ["D"]) if engine == "pwl"
+                  else np.trapezoid(cur["D"], t))
+        assert q_same == pytest.approx(q_d, rel=1e-12)
     assert 0.2 < e["duty_conducting"] < 0.23, e
 
 
@@ -835,7 +935,7 @@ BRIDGE = ("BR__D1", "BR__D2", "BR__D3", "BR__D4")
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-def test_line_inductance_bridge_has_no_phantom_landing_peak(engine, request):
+def test_line_inductance_bridge_has_no_phantom_landing_peak(engine):
     """An event landing is a real trap solve under the PRE-commutation
     mask and is recorded as such, so no sample reports g_on·V_th from
     the post-flip bits: every diode current closes KCL against the line
@@ -848,8 +948,6 @@ def test_line_inductance_bridge_has_no_phantom_landing_peak(engine, request):
     now re-decides a diode held on the forbidden side and reads each
     step's start from the solve its bits were decided on: the auto run
     peaks at 65.32 A (pwl 65.35 A) and nothing is held."""
-    if engine == "pwl":
-        _finding(request, F22)
     b = _bridge_with_line_l(0.7)
     r = _run(b, 0.08, engine, dt=1e-6)
     s, cur, msgs = _report(b, r, BRIDGE)
@@ -862,8 +960,7 @@ def test_line_inductance_bridge_has_no_phantom_landing_peak(engine, request):
         <= 1e-9 * i_pk
     for name in BRIDGE:
         assert _entry(s, name)["i_peak"] <= i_pk * (1 + 1e-9), name
-    t = np.asarray(r.times)
-    q_in = np.trapezoid(cur["BR__D1"] + cur["BR__D2"], t)
+    q_in = _q_through(r, ["BR__D1", "BR__D2"])
     q_dc = _q_load(r, "p", 220e-6, 100.0)
     assert abs(q_in - q_dc) <= TOL[engine] * abs(q_dc)
 
@@ -919,9 +1016,7 @@ def test_reference_bridge_agrees_across_engines_at_v_th_0_7():
 
 @pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize("V_th", (0.7, 0.0))
-def test_reference_bridge_charge_and_source_kcl(V_th, engine, request):
-    if engine == "pwl":
-        _finding(request, F23 if V_th == 0.0 else F22)
+def test_reference_bridge_charge_and_source_kcl(V_th, engine):
     _, cur, msgs, r = _ref_run(V_th, engine)
     if engine == "pwl":
         assert not msgs, msgs
@@ -929,9 +1024,8 @@ def test_reference_bridge_charge_and_source_kcl(V_th, engine, request):
         # engine='auto' at V_th = 0 holds D1/D3 OFF while forward
         # biased (a missed commutation) and says so.
         assert all(_RULE in m for m in msgs), msgs
-    t = np.asarray(r.times)
     q_dc = _q_load(r, "p", 470e-6, 1000.0)
-    q_in = np.trapezoid(cur["BR__D1"] + cur["BR__D2"], t)
+    q_in = _q_through(r, ["BR__D1", "BR__D2"])
     assert abs(q_in - q_dc) <= TOL[engine] * q_dc
     i_src = -np.asarray(r.i("Vac"))
     assert np.abs(i_src - (cur["BR__D1"] - cur["BR__D4"])).max() \

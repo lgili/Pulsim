@@ -2,21 +2,23 @@
 
 Pulsim models switched devices in two forms:
 
-- **Conductance form** (`form="conductance"`, the current default): a switch or
+- **Conductance form** (`form="conductance"`, the default in Pulsim 3.0.0): a switch or
   diode stamps a finite conductance `g_on` when closed and `g_off` when open.
   `g_on` must be finite and positive (`g_on = inf` is refused), and opening
   `g_off = 0` across an inductor with no freewheel path causes large numerical
   spikes.
 - **Branch form** (`add_ideal_switch`, or `form="branch"` on `add_switch` /
-  `add_diode`): allocates a dedicated branch-current unknown $i_s$ in the MNA
+  `add_diode`, opt-in in Pulsim 3.0.0): allocates a dedicated branch-current unknown $i_s$ in the MNA
   system (`I(<name>)` in `b.state_var_names()`, read directly via `res.i(name)`).
   Because voltage and current sit in separate equations, `R_on = 0` and
   `g_off = 0` are well-conditioned and exact.
 
 Pair branch-form switches and diodes with **complementarity mode selection**
-(`mode_selection="lcp"` or `"auto"`), which resolves multi-diode commutations
+(`mode_selection="lcp"` or `"auto"`, opt-in in Pulsim 3.0.0), which resolves multi-diode commutations
 through a linear complementarity problem (LCP) rather than iterative settle
 loops—so artificial anti-chatter `V_th > V_f` bands are no longer required.
+
+> **Pulsim 3.0.0 defaults:** `form="conductance"` and `mode_selection=None` (`"legacy"`) remain the defaults in 3.0.0 while `form="branch"` and `mode_selection="auto"` / `"lcp"` are opt-in. Meanwhile `discontinuity_restart=True`, `enable_substep_state_correction=True`, `control_tick="state"`, and `device_path="interface"` are ON by default in 3.0.0.
 
 ---
 
@@ -177,6 +179,11 @@ non-zero jump is appended to `res.reinit_records` (`ReinitRecord`):
 - `.devices`: switching device names that formed the structure
 - `.states`: constrained `L` or `C` branch names
 - `.cause`: switch name the energy is booked to
+- `.charges`: a capacitor loop's impulse charge [C] through each of `.devices`
+  (from → to, the sign of its current; NaN where KCL does not decide it; empty
+  when the engine attributes none: cut sets, ideal elements' records, the exact
+  engine). `res.avg` / `res.integral` of `i(device)` and the loss summary's
+  `i_avg` add it; an impulse has no finite RMS, so `rms` leaves it out
 - `.lambda_`: transferred flux [$\text{V}\cdot\text{s}$] or charge [$\text{C}$]
 - `.dW`: energy removed by the impulse [J]
 - `.projection_gap`: discrepancy between the explicit projection and the restart end state
@@ -284,8 +291,9 @@ one step:
 - **`mode_selection=None` / `"legacy"`** (default): traditional settle with the
   default-mode guard where active (`dsed` populates `res.diagnostics["mode_guard"]`
   on diode circuits; `pwl` populates `res.diagnostics["mode_guard"]` when its
-  guard is active on conductance-form diode circuits and `{}` otherwise;
-  `trbdf2` leaves `res.diagnostics` unset).
+  guard is active on conductance-form diode circuits and leaves `mode_guard` unset
+  otherwise—i.e., `res.mode_diagnostics == {}` and `res.diagnostics` only holds
+  `messages`, just like `trbdf2`).
 - **`mode_selection="lcp"`**: the LCP decides diode modes (`res.diagnostics["mode_selection"]`
   always reports `lcp_count`, `lcp_pivots_total`, `max_pivots_per_event`, `ties`,
   `widenings`, `enumerations`, `settle_rounds_total`, and `passivity`; `pwl` and

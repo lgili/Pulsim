@@ -106,14 +106,19 @@ gives back the 2.x cost and the 2.x numbers.
 **Integrals of a switched node voltage.** The fixed engine now takes a gate
 edge between two stored samples, and `res.times` still holds the `dt` grid. A
 trapezoid over the plain samples of a quantity that jumps there (a pole or
-line voltage, a switch current) draws each edge as a one-step ramp; integrate
-`pulsim.with_event_limits(res)` instead, which holds both sides of every
-edge. Tutorial 04's bridge with a 0.5 µs dead time at `dt = 2 µs`: the `V_ab`
+line voltage, a switch current) draws each edge as a one-step ramp. For a
+pole or line voltage integrate `pulsim.with_event_limits(res)` instead, which
+holds both sides of every edge; for a current, `res.avg` (below). Tutorial 04's bridge with a 0.5 µs dead time at `dt = 2 µs`: the `V_ab`
 fundamental reads 301.1 V from the plain samples and 308.19 V through the
 view (308.18 V at `dt = 0.125 µs`). States that do not jump (inductor
 currents, capacitor voltages) need nothing: read from the phase currents,
 the dead-time loss of that run is 3.595 V peak (2.54 V rms) of phase
-voltage at `dt = 2 µs` and 3.593 V peak at `dt = 0.125 µs`.
+voltage at `dt = 2 µs` and 3.593 V peak at `dt = 0.125 µs`. The view is
+right there (308.19 V against 308.18 V at the fine step) because each
+pole voltage holds its new level until the next row; for an average, a charge or an RMS use `res.avg` / `res.rms` /
+`pulsim.time_average(res, "i(D1)")`: where a quantity collapses inside
+the step after an event, a trapezoid over the view is far off (a snubbed
+boost's diode charge +15 %, [Solvers](solvers.md)).
 
 **An inductor current with nowhere to go.** A switch that opens an inductor
 with no clamp (a flyback's leakage, tutorial 03) now cuts the current at that

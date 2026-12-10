@@ -5,19 +5,18 @@
 
 Short version:
 
-- Build with `p.CircuitBuilder()`, run with `p.simulate(b, t_end, dt=None)`,
-  read with `res.v("node")`, `res.i("branch")`, `res.times`.
-- Pass `dt` for PWM-driven converters (fixed-step `pwl`), with every
-  gate edge on the `dt` grid (3.2). Without `dt` the default
-  `engine='auto'` usually picks the variable-step TR-BDF2.
-- Never `.mean()` a waveform. Use `p.steady_state_stats`, `p.time_average`,
-  `p.time_rms` or `np.trapezoid`; pulsed-current RMS: trap 14.
-- Switch bits come from `b.switch_index_of(name)`; mask size from
-  `b.graph.num_switches`. `p.SwitchStateMask(n)` is a SIZE.
-- PWL diode `V_th` is a turn-on threshold; `V_f` is the forward drop.
-  Without `dt`, rerun with `dt` on any `simulate` warning (trap 13).
-- Loss and thermal summaries average the WHOLE run, start-up too (3.4).
-- `run_mna_sweep(freqs=)` linearises at the DC point (switches at `mask=`).
+- Build: `p.CircuitBuilder()`; run: `p.simulate(b, t_end, dt=None)`;
+  read: `res.v("node")`, `res.i("branch")`, `res.times`.
+- Pass `dt` for PWM converters (`pwl`), edges on the `dt` grid (3.2);
+  without `dt`, `engine='auto'` usually picks variable-step TR-BDF2.
+- Never `.mean()` a waveform. A switched current's mean or charge:
+  `res.avg("i(D1)")`, `res.rms` (trap 14); TR-BDF2: the loss summary.
+- Switch bits: `b.switch_index_of(name)`; count: `b.graph.num_switches`.
+  `p.SwitchStateMask(n)` is a SIZE.
+- PWL diode `V_th` is turn-on threshold; `V_f` is forward drop. Without
+  `dt`, rerun with `dt` on any `simulate` warning (trap 13).
+- Loss/thermal summaries average the WHOLE run, start-up too (3.4).
+- `run_mna_sweep(freqs=)` linearises at DC OP (switches at `mask=`).
 - Check every result physically (6) before reporting it.
 - A Pulsim exception is a refusal with a reason: read it (traps 5, 12).
 
@@ -26,12 +25,10 @@ Short version:
 - `python -m pulsim.guide [--path]`: this text (its file).
 - Native classes are pybind11 builtins (`inspect.signature` fails): read
   `__doc__` or the stubs (`pulsim/_pulsim.pyi`).
-- `p.catalog()` lists every builder method and helper by category;
-  `p.example("buck")` prints a runnable snippet (`"rc"`, `"boost"`,
-  `"yaml"`, `"bode"`, ...).
-- A misspelled `res.v` / `res.i` name raises `p.NameNotFoundError`
-  (close matches); a missing `pulsim` attribute, `AttributeError` with a
-  1.x migration hint.
+- `p.catalog()` lists builder methods/helpers; `p.example("buck")` prints
+  a runnable snippet (`"rc"`, `"boost"`, `"yaml"`, `"bode"`, ...).
+- Misspelled `res.v` / `res.i` names raise `p.NameNotFoundError`; missing
+  `pulsim` attributes raise `AttributeError` with a 1.x hint.
 
 ```python
 import pulsim as p
@@ -50,13 +47,14 @@ That union is pybind11's `float`, as in the stub.
 - **Netlist by name.** Nodes are strings (`"gnd"`, `"GND"`, `"0"` are
   ground). Each `b.add_*` adds a branch named by its first argument.
 - **Piecewise-linear switching.** `add_switch`, `add_mosfet`, `add_igbt`
-  and `add_diode` are two-state branches: conductance `g_on` (or
-  `1/R_on`) on, `g_off` off; `add_diode(V_f=)` adds a series drop
-  while on. Each owns a switch-mask bit. Controlled switches follow
-  `switch_fn(t) -> SwitchStateMask` (none: `undriven='refuse'|'open'|
-  'closed'`); diodes self-commutate. Smooth
+  and `add_diode` are two-state branches (`g_on` or `1/R_on` on, `g_off`
+  off; `form="branch"` / `add_ideal_switch` adds a branch current unknown
+  so `R_on=0`, `g_off=0` work, opt-in in 3.0); `add_diode(V_f=)` adds a
+  drop while on. Controlled switches follow `switch_fn(t) -> SwitchStateMask`
+  (none: `undriven='refuse'|'open'|'closed'`); diodes self-commutate
+  (`mode_selection='lcp'|'auto'` uses LCP). Smooth
   devices (`add_shockley_diode`, `add_mosfet_level1`,
-  `add_power_mosfet`, saturable magnetics) are solved with Newton;
+  `add_power_mosfet`, saturable magnetics) use Newton;
   `add_nonlinear_diode` is retired. Gate transients:
   `p.double_pulse_test`, trbdf2 or `dt` <= 0.2 ns.
 - **Shared flux** (one path: `add_saturable_transformer`): `add_winding`
@@ -107,8 +105,8 @@ v_C(tau) = 3.161 V [trbdf2], exact 3.161 V
 ### 3.2 Buck converter with a PWM `switch_fn`
 
 A `switch_fn` maps `t` to a `SwitchStateMask`. On the fixed-step engine
-the split (default) takes gate edges at their instant; with it off, make
-the on-time a whole number of steps (trap 10):
+the split (default) takes gate edges at their instant; still make the
+on-time a whole number of steps (trap 10):
 
 ```python
 DT = 1e-7
@@ -191,20 +189,16 @@ balance of 6.1 before using any diode current from it.
 
 ### 3.4 Losses and junction temperature
 
-`p.device_loss_summary` returns one dict per branch. Switching
-energies come from `switch_specs`: each gate edge costs
-`E_ref * (|V_blk| / V_ref) * (|I| / I_ref)`, with `V_blk` measured across
-the open switch (before a turn-on, after a turn-off) and `I` through the
-closed one (a soft edge is cheap, 3.7).
-An offset-plus-slope conduction model `V_f0*|i| + r_on*i^2` comes from
-`conduction_specs`. `p.device_thermal_summary` adds a Foster network per
-device (`p.FosterStage(R_th_K_per_W, tau_s)`). Both cover the WHOLE
-record unless you pass `t_from=` / `t_to=` (seconds; bounds interpolated
-on any grid, edges counted when they start inside; trap 13's whole run
-reads 17x the 80-100 ms diode loss). `T_j_trace` starts at `T_ambient_C`
-and settles after a few of the largest `tau`.
+`p.device_loss_summary` returns one dict per branch. Switching energies
+(`switch_specs`): `E_ref * (|V_blk| / V_ref) * (|I| / I_ref)`, with
+`V_blk` open-state voltage and `I` closed current (soft edge ~0 J, 3.7).
+Conduction `V_f0*|i| + r_on*i^2`: `conduction_specs`.
+`p.device_thermal_summary` adds Foster stages `p.FosterStage(R_th_K_per_W, tau_s)`.
+Both cover the WHOLE run unless `t_from=`/`t_to=` are passed (interpolated
+bounds; trap 13's full run reads 17x its 80-100 ms diode loss).
+`T_j_trace` starts at `T_ambient_C`, settles in a few `tau`.
 In-run (pwl, trbdf2): `b.set_device_losses("Q1", junction="tj", E_on=, E_off=)`
-heats `tj` (a capacitor on it) per edge; `Tj=125`: fixed.
+heats `tj` (with capacitor) per edge; `Tj=125`: fixed.
 
 ```python
 b = p.CircuitBuilder()
@@ -354,7 +348,7 @@ for dead in (0.0, 1e-6):                     # f_carrier, f_1, m, legs, size, de
                           * np.exp(-2j * np.pi * 50 * t[w]), t[w]) / 20e-3
     print(f"dead {dead:.0e} s: V_LL1 = {abs(c1) / np.sqrt(2):.1f} V rms, "
           f"I_a = {p.time_rms(t, inv.i('La'), t_from=20e-3):.2f} A rms, "
-          f"P_dc = {p.time_average(t, 600 * inv.i('Vdc'), t_from=20e-3):.0f} W")
+          f"P_dc = {600 * inv.avg('i(Vdc)', 20e-3):.0f} W")
     on = (inv.i("INV__Dha") > 1e-3)[w]       # HSa is switch_indices[0]
     hs = np.asarray(inv.switch_states)[w, vsi.switch_indices[0]]
     print(f"  INV__Dha on {100 * on.mean():.1f} %, {100 * (on & hs).mean():.1f} % with HSa on")
@@ -362,21 +356,19 @@ print(f"ideal V_LL1 = sqrt(3/8) * m * V_dc = {np.sqrt(3 / 8) * 0.8 * 600:.1f} V"
 ```
 
 ```text
-dead 0e+00 s: V_LL1 = 293.9 V rms, I_a = 16.77 A rms, P_dc = -8435 W
+dead 0e+00 s: V_LL1 = 293.9 V rms, I_a = 16.77 A rms, P_dc = -8436 W
   INV__Dha on 0.0 %, 0.0 % with HSa on
-dead 1e-06 s: V_LL1 = 284.6 V rms, I_a = 16.24 A rms, P_dc = -7912 W
+dead 1e-06 s: V_LL1 = 284.6 V rms, I_a = 16.24 A rms, P_dc = -7913 W
   INV__Dha on 1.0 %, 0.0 % with HSa on
 ideal V_LL1 = sqrt(3/8) * m * V_dc = 293.9 V
 ```
 
-The dead time costs `4/pi * V_dc * t_d * f_sw * sqrt(3/2)` = 9.4 V of
-`V_LL1`; `P_dc < 0` is the source sign convention (section 4). In the
-dead time the freewheel diode carries the current (drop `V_f + i / g_on`);
-once `HSa` is on, the switch takes it all and the diode never shares
-(printed above). `switch_specs` on `HSa` (4 / 3.5 mJ at 600 V, 50 A)
-give 11.3 W with the dead time and 11.6 W without: an edge whose `v` and
-`i` readings have opposite signs is soft (0 J), the complementary edge
-is hard.
+Dead time drops `V_LL1` by `4/pi * V_dc * t_d * f_sw * sqrt(3/2)` = 9.4 V;
+`P_dc < 0` is the source sign convention (4). During dead time the diode
+carries current (drop `V_f + i / g_on`); once `HSa` turns on, it takes
+all current (printed above). `switch_specs` on `HSa` (4/3.5 mJ @ 600 V,
+50 A) give 11.3 W with dead time, 11.6 W without (opposite-sign `v`, `i`
+edge is soft = 0 J).
 
 ## 4. Exact signatures of the most used calls
 
@@ -401,6 +393,7 @@ b.add_gyrator(name, p1_pos, p1_neg, p2_pos, p2_neg, g)
 b.add_diode(name, anode, cathode, g_on=None, g_off=None, V_th=0.0, V_f=0.0, ...)
 b.add_shockley_diode(name, anode, cathode, I_S=1e-12, n=1.0, V_T=0.025852, G_min=1e-12, BV=0.0)
 b.add_switch(name, n_pos, n_neg, g_on=None, g_off=None, ...)
+b.add_ideal_switch(name, n_pos, n_neg, R_on=0.0, g_off=0.0)
 b.add_mosfet(name, drain, source, R_on=0.001, R_off=1e9, body_diode=True, V_F=0.7, ...)
 b.add_igbt(name, collector, emitter, R_on=0.01, R_off=1e9, ...)
 b.add_transformer(name, p_from, p_to, s_from, s_to, L_p, L_s, k=1.0)
@@ -428,27 +421,22 @@ p.device_thermal_summary(builder, result, *, thermal_specs, T_ambient_C=25.0, sw
 p.scope(builder, result, *, signals=None, title=None, save=None, stack=True, show=False, tight_lw=False)
 ```
 
-Notes: `res.i(name)` is positive from a device's first node to its
-second, through it: `add_mosfet` drain to source, `<name>_body` source
-to drain, VSI diode `INV__Dha` from `out_a` to `vdc_pos`. So
-`res.i(<voltage source>)` is negative when it delivers power (1 V into
-1 ohm reads -1 A). `add_sine_current_source` / `add_pulse_current_source`
-take the voltage versions' arguments, `v_` renamed `i_`. Current sources
-(also pwl, `vccs`, `cccs`) drive OUT of `n_pos`; `res.i` reads that.
-`control` names an earlier branch with a current unknown.
-Gyrator: `i1 = g*v2`, `i2 = -g*v1` into `p1_pos`/`p2_pos`;
-`port=1` reads `i1`. `t` in `res.v(name, t)` is a
-sample INDEX; at a time, use `np.interp(t, res.times, res.v(name))`.
-A ground name gives zeros. `phase` of the two PWM helpers and `carrier_phase`
-are time shifts in SECONDS (`t - phase`); `modulation_phase` and the
-`phase` of `add_sine_voltage_source` are radians.
+Notes: `res.i(name)` is positive first->second (`add_mosfet` drain->source,
+`<name>_body` source->drain, VSI `INV__Dha` `out_a`->`vdc_pos`; voltage
+sources read negative when delivering power). `add_sine_current_source` /
+`add_pulse_current_source` rename `v_` to `i_`. Current sources (also pwl,
+`vccs`, `cccs`) drive OUT of `n_pos`. `control` names an earlier branch
+with a current unknown. Gyrator: `i1=g*v2`, `i2=-g*v1` into `p1_pos`/
+`p2_pos`; `port=1` reads `i1`. `t` in `res.v(name, t)` is a sample INDEX;
+for a time use `np.interp(t, res.times, res.v(name))`. Ground names give
+zeros. `phase` of PWM helpers and `carrier_phase` are SECONDS (`t - phase`);
+`modulation_phase` and `add_sine_voltage_source` `phase` are radians.
 `add_capacitor(c0=, esr=, esl=)` / `add_inductor(i0=, esr=, c_par=, rac=)`:
-datasheet ESR, ESL, C_par; fixed step `dt <= 1/(20*f_res)`. MLCC bias:
-`passives.fit_mlcc_dc_bias`. Lines: `model='bergeron'` is exact;
-`model='pi'` needs `recommend_line_sections`.
-Other `simulate` keywords: `switch_fn`, `t_start`, `store_every`,
-`auto_regularize`, `progress`. Measure cost by counts, not time:
-`res.stats.n_factorizations` etc. (0 if unreported), `res.counters` (pwl).
+ICs/parasitics, `dt <= 1/(20*f_res)`. MLCC bias: `passives.fit_mlcc_dc_bias`.
+Lines: `model='bergeron'` exact; `model='pi'` needs `recommend_line_sections`.
+Other `simulate` kwargs: `switch_fn`, `t_start`, `store_every`,
+`auto_regularize`, `progress`. Cost by counts: `res.stats.n_factorizations`,
+`res.counters` (pwl).
 
 ## 5. Traps
 
@@ -456,22 +444,24 @@ Measured on this version; the last column is the fix.
 
 | # | Wrong assumption | What actually happens | Do this instead |
 |---|---|---|---|
-| 1 | `V_th` of `add_diode` / `add_bridge_rectifier` is a forward drop | It is the turn-on threshold. On-state is `V_f + I/g_on`: 10 A into `g_on = 20 S` gives 0.500 V for `V_th = 0` and `0.7` alike, 1.200 V with `V_f = 0.7`. `add_three_phase_vsi(V_f=)` and the MOSFET/IGBT diode `V_F` ARE drops | Pass `V_f` (losses include `V_f*I`), or `b.add_shockley_diode`. Never also a `conduction_specs` `V_f0` |
-| 2 | `v.mean()` over a result is the average | The default grid is variable-step, clustered at events. Rectifier of 6.2: `.mean()` 4.607 V vs 6.330 V (-27 %) | `v.avg()` / `v.rms()` (`res.v` is a `Signal` there; `.mean()` warns `GridWarning`), `p.time_average`; exact engine: `p.Recorder(windows=)` |
+| 1 | `V_th` of `add_diode` / `add_bridge_rectifier` is a forward drop | It is the turn-on threshold. On-state is `V_f + I/g_on` (10 A into `g_on=20 S`: 0.500 V for `V_th=0` or `0.7`, 1.200 V with `V_f=0.7`). VSI `V_f` and MOSFET/IGBT `V_F` ARE drops | Pass `V_f` (losses include `V_f*I`), or `b.add_shockley_diode`. Never also `conduction_specs` `V_f0` |
+| 2 | `v.mean()` over a result is the average | Variable-step grid clusters at events. Rectifier 6.2: `.mean()` 4.607 V vs 6.330 V (-27 %) | `v.avg()` / `v.rms()` (`res.v` is a `Signal`; `.mean()` warns `GridWarning`), `p.time_average`; exact: `p.Recorder(windows=)` |
 | 3 | `p.SwitchStateMask(1)` sets bit 0 | It is a mask of SIZE 1, all OFF | `m = p.SwitchStateMask(b.graph.num_switches); m.set(i, True)` |
-| 4 | MOSFET k is switch bit k | `add_mosfet` adds `<name>_body`, so bits interleave with diodes (below) | `b.switch_index_of(name)` |
-| 5 | Loosening `tol_newton_dx` / `tol_newton_res` fixes a Newton abort | Both are absolute on purpose. On 2.0.0, snubbed flyback, `tol_newton_dx=1e-5, tol_newton_res=1e-4`: `auto` 3.53 V, fixed engine 15.31 V, silently (3.0: 15.31 V on both) | Keep the defaults; read the abort; run `engine='pwl'` with `dt`; fix gate edges, body diodes, initial state |
-| 6 | `p.scope` is a module | `p.scope(b, res, signals=[...])` plots (matplotlib) | `from pulsim.scope import LiveScope` (needs pyqtgraph); `import pulsim.scope as m` gives the function |
-| 7 | Tie an isolated secondary or a floating neutral to ground with a tiny resistor | A milliohm tie is a galvanic bond. Tutorial 04's VSI: a 1 mOhm neutral-to-rail tie drove 60.0 A DC per phase | Leave it to `auto_regularize` (default on): the run's copy gets 1 GOhm per floating subnet (`res.plan.ties`). Own tie: >= 1 MOhm |
-| 8 | `res.v` of a floating DC rail is the DC voltage | It is to ground. Bridge with `ac_b="gnd"`, load across `dp`/`dn`: `v("dp")` spans -0.7..325.0 V, `v("dn")` -325.0..0.7 V; `dp - dn` averages 321.85 V | `res.v("dp") - res.v("dn")`, or ground one DC rail (3.3) |
-| 9 | `discontinuity_restart=False` is harmless | Stale history at each gate edge, source jump and start: first order, ringing | Keep the default |
-| 10 | Any `dt` works with PWM | With the split off (`discontinuity_restart=False`) gate edges land on the `dt` grid. Buck D = 0.25, 100 kHz, `make_pwm_switch_fn`: 6.24 V at `dt=2e-7` (12.5 steps run as 13), 6.00 V at `1e-7`; split on (default): 6.00 V at both | Keep the split on (edges split, order 2), or whole-step `D/f_sw` (3.2) |
-| 11 | Omitting `switch_fn` leaves switches open | Undriven switches are refused by name; `undriven='closed'` runs them ALL CLOSED: the buck of 3.2 then settles at 24.0 V, not 12 V | Pass `switch_fn` for controlled switches |
-| 12 | `except Exception:` around `simulate` keeps a script robust | A broad except turns a refusal into a silent wrong answer | Let it raise, or catch `p.PulsimError` (`.engine`, `.feature`) |
-| 13 | A warning from a run without `dt` is noise | It names what TR-BDF2 could not guarantee (a diode on its conduction boundary, a pulse narrower than its sampling). Silence is no proof: a one-shot pulse under a quarter of the step ceiling (`dt`, else `t_end/1000`) can be skipped | Rerun with `dt`, compare (6.2); `dt` <= 4x the narrowest pulse |
-| 14 | `p.time_rms(t, y)` of a switched current is exact on a fixed grid | Lines join the samples: each edge is a one-step ramp. Buck switch: -6.8e-3 / -3.4e-3 at `dt` = 1e-7 / 5e-8; restart rule -9.3e-4 / -4.5e-4. `device_loss_summary`'s `i_rms` is right | Pass the result: `p.time_rms(res, "i(Q1)", t_from=...)` (= `res.rms`), rule on or off |
-| 15 | Controllers run each step, chains in insertion order | Ticks at `t_start + k*T`, `ceil(span/T)` times. A chain runs in graph order; a loop with no `DelayBlock`, an unported block, a stateful block with no `p.Rate(T)` raise `ControlGraphBuildError` | `controller_period=` or `p.Rate`; custom code: `p.PythonBlock(fn)` |
+| 4 | MOSFET k is switch bit k | `add_mosfet` adds `<name>_body`, interleaving bits with diodes (below) | `b.switch_index_of(name)` |
+| 5 | Loosening `tol_newton_dx` / `tol_newton_res` fixes a Newton abort | Both are absolute on purpose. Snubbed flyback (`tol_newton_dx=1e-5, tol_newton_res=1e-4`): `auto` 3.53 V, fixed 15.31 V silently | Keep defaults; read abort; run `engine='pwl'` with `dt`; fix edges, body diodes, ICs |
+| 6 | `p.scope` is a module | `p.scope(b, res, signals=[...])` plots (matplotlib) | `from pulsim.scope import LiveScope` (pyqtgraph); `import pulsim.scope as m` for the function |
+| 7 | Tie an isolated secondary or neutral to ground with a tiny resistor | Milliohm tie is a galvanic bond. Tutorial 04 VSI: 1 mOhm neutral tie drove 60.0 A DC/phase | Let `auto_regularize` (default on) add 1 GOhm (`res.plan.ties`), or own tie >= 1 MOhm |
+| 8 | `res.v` of a floating DC rail is the DC voltage | It is to ground. Bridge with `ac_b="gnd"`, across `dp`/`dn`: `v("dp")` -0.7..325 V, `v("dn")` -325..0.7 V; `dp-dn` avg 321.85 V | `res.v("dp") - res.v("dn")`, or ground one DC rail (3.3) |
+| 9 | `discontinuity_restart=False` is harmless | Stale history at edges, jumps and start: order 1, ringing | Keep the default |
+| 10 | Any `dt` works with PWM | With split off (`discontinuity_restart=False`), edges hit `dt` grid. Buck D=0.25, 100 kHz: 6.24 V at `dt=2e-7`, 6.00 V at `1e-7`; split on (default): 6.00 V | Keep split on (edges split, order 2), or whole-step `D/f_sw` (3.2) |
+| 11 | Omitting `switch_fn` leaves switches open | Undriven switches are refused by name; `undriven='closed'` runs ALL CLOSED (3.2 buck: 24.0 V, not 12 V) | Pass `switch_fn` for controlled switches |
+| 12 | `except Exception:` around `simulate` keeps a script robust | Broad except turns a refusal into a silent wrong answer | Let it raise, or catch `p.PulsimError` (`.engine`, `.feature`) |
+| 13 | A warning from a run without `dt` is noise | Names what TR-BDF2 could not guarantee (diode boundary, missed pulse). Silence != proof below ceiling/4 (`dt` or `t_end/1000`) | Rerun with `dt`, compare (6.2); `dt` <= 4x narrowest pulse |
+| 14 | `p.time_rms(t, y)` of a switched current is exact on a fixed grid | Samples' lines make edges ramps. Buck: -6.8e-3/-3.4e-3 at `dt`=1e-7/5e-8; restart -9.3e-4/-4.5e-4. `device_loss_summary` `i_rms` is right | Pass result: `p.time_rms(res, "i(Q1)", t_from=...)` (= `res.rms`), `res.avg`; trbdf2: summary. Not a trapezoid of `p.with_event_limits` (snubbed diode +15 %) |
+| 15 | Controllers run each step, chains in insertion order | Ticks at `t_start + k*T`, graph order; algebraic loop, unported block, or stateful block without `p.Rate(T)` raise `ControlGraphBuildError` | `controller_period=` or `p.Rate`; custom code: `p.PythonBlock(fn)` |
 | 16 | No `ResolutionWarning` means resolved | Opt-in (`resolution_diagnostics=True`); estimates, not bounds | Halve `dt` (6.3) |
+| 17 | `form="branch"` (`R_on=0`, `g_off=0`) runs anywhere and silently absorbs impulses | Open `g_off=0` islands raise `floating_node`; shorted loops raise `ideal_voltage_loop`; `pwl` with `discontinuity_restart=False` raises `dependent_states`; impulses -> `res.reinit_records`, not `P_avg` | Keep `discontinuity_restart=True`; read `res.reinit_records` / `p.losses.impulse_losses`, or `on_impulse='error'` |
+| 18 | PWL diodes need `V_th > V_f` anti-chatter bands | `mode_selection='lcp'`/`'auto'` solves multi-diode LCP (`0 <= i_d perp V_f + R_on*i_d - v_ak >= 0`) without chatter | Set `V_th=0.0` with `mode_selection='lcp'` or `'auto'`; use `V_th > V_f` only for hysteresis |
 
 Traps 1, 3 and 4, executed:
 
@@ -533,7 +523,7 @@ The diode branch currents must close the same balance (`D1`, `D2` feed
 the DC node):
 
 ```python
-q_diodes = np.trapezoid(rect.i("BR__D1") + rect.i("BR__D2"), t)
+q_diodes = np.trapezoid(rect.i("BR__D1") + rect.i("BR__D2"), t)  # trbdf2: = summary
 print(f"diodes {q_diodes * 1e3:.1f} mC")
 assert abs(q_diodes - q_src) < 1e-3 * q_src
 ```
@@ -542,12 +532,11 @@ assert abs(q_diodes - q_src) < 1e-3 * q_src
 diodes 199.4 mC
 ```
 
-If a balance does not close, do not use any switch or diode branch
-current from that run, nor any loss or temperature derived from one:
-cross-check with a `dt` (6.2), then update pulsim or report the circuit.
+If a balance does not close, use no switch or diode current or loss
+from that run; cross-check with a `dt` (6.2).
 
 For a converter, check the energy too: input energy
-`np.trapezoid(v_in * i_in, t)` equals output energy plus losses plus the
+`-res.integral("p(Vin)")` equals output energy plus losses plus the
 change of stored energy (`C*v**2/2`, `L*i**2/2`). Over a window
 `[t0, t1]` on a variable grid, take the end values with
 `np.interp(t0, t, v)`, not the first sample after `t0`.
@@ -583,12 +572,11 @@ trbdf2 time-weighted 6.330 V, sample mean 4.607 V
 
 The engines agree; the sample mean on the variable grid does not.
 When two engines disagree, check the metric before blaming an engine.
-Compare ripple too: the buck of 3.2 reads 11.999 V on both engines and
-16.8 mV pp with `dt`, 16.7 mV without (analytic 16.0 mV): 0.8 mV is
-start-up ringing still inside the 8-10 ms window. Within one period it
-is 15.97 mV with `dt`, 15.79 mV without: `min`, `max` and `ripple_pp`
-are sample extremes, which the variable grid (about 8 samples per
-period) misses, interpolated or not. Read ripple from a fixed-`dt` run.
+Compare ripple too: the buck of 3.2 reads 11.999 V on both engines but
+16.8 mV pp with `dt` and 16.7 mV without (analytic 16.0 mV): `min`,
+`max` and `ripple_pp` are sample extremes, which the variable grid
+(about 8 samples per period) can miss. Read ripple from a fixed-`dt`
+run, or `np.interp` onto a uniform grid.
 
 ### 6.3 Step-size convergence
 
@@ -634,13 +622,13 @@ pre-1.0; the `v2` sub-namespace of 0.10). Same names, new results:
 | `Simulator(...).run_transient(...)` | `p.simulate(b, t_end, dt=None, ...)` |
 | `YamlParser(...).load(path)` | `p.load_yaml_file(path)` / `p.load_yaml_string(text)` |
 | `simulate` implied the fixed-step engine | `engine='auto'`: `dt` gives a fixed step; no `dt` usually gives TR-BDF2 |
-| `add_mosfet` was one switch bit | it is two (`<name>_body`); use `b.switch_index_of` |
-| an IGBT conducted in reverse | `b.add_igbt(..., V_ce0=0.9, reverse_blocking=True)` blocks it; unset it is the old two-way switch (FutureWarning). SCR: `b.add_thyristor` |
-| `add_three_phase_vsi` built six bare switches | it adds six freewheel diodes (`with_freewheel_diodes=True`) |
-| `p.add_hysteretic_inductor` + `p.make_hysteretic_inductor_observer` | the inductor is solved inside Newton; drop the observer, whose factory now raises |
-| `p.add_pmsm`/`add_bldc`/`add_induction_motor` (observers) | native: `b.add_pmsm_mna`, `b.add_bldc_mna`, `b.add_induction_machine_mna` |
+| `add_mosfet` was one switch bit | two bits (`<name>_body`); use `b.switch_index_of` |
+| an IGBT conducted in reverse | `b.add_igbt(..., V_ce0=0.9, reverse_blocking=True)` blocks it; unset warns (`FutureWarning`). SCR: `b.add_thyristor` |
+| `add_three_phase_vsi` built six bare switches | adds six freewheel diodes (`with_freewheel_diodes=True`) |
+| `p.add_hysteretic_inductor` + `p.make_hysteretic_inductor_observer` | solved inside Newton; observer factory now raises |
+| `p.add_pmsm`/`add_bldc`/`add_induction_motor` | native: `b.add_pmsm_mna`, `b.add_bldc_mna`, `b.add_induction_machine_mna` |
 | `p.add_dc_motor` (observer) | deprecated; `b.add_dc_machine` |
-| parts in `pulsim.lib` resolved by part number | they are synthetic; pass `allow_synthetic=True` to use them |
+| `pulsim.lib` parts by part number | synthetic; pass `allow_synthetic=True` |
 
 ## 8. Paste this into your project's assistant config
 
@@ -655,7 +643,7 @@ with the checks in its section 6 before reporting it.
 
 ## 9. Where to read more
 
-- `docs/getting-started.md`, `docs/tutorials/`.
+- `docs/getting-started.md`, `docs/tutorials/`, `docs/ideal-switch.md`.
 - `docs/api-reference.md`, `docs/gotchas.md`, `docs/troubleshooting.md`,
   `docs/losses-and-thermal.md`, `docs/loss-thermal.md`,
   `docs/mental-model.md`, `docs/how-pulsim-works/`.

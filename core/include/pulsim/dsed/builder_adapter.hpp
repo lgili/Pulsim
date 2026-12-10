@@ -37,6 +37,7 @@
 #include "pulsim/numeric/dense.hpp"
 #include "pulsim/numeric/types.hpp"
 #include "pulsim/dsed/event_projection.hpp"
+#include "pulsim/blockchain/chain.hpp"
 #include "pulsim/dsed/exact_lti.hpp"
 #include "pulsim/events/islands.hpp"
 #include "pulsim/events/mode_refusal.hpp"
@@ -143,6 +144,9 @@ public:
         // gauge_centre_ moves it to the centre of its OFF diodes' interval
         std::vector<pwl::GaugeIsland> gauges;
         mutable SlowManifoldProjector slow_proj;   // project_slow's dense path (A is fixed per mode)
+        bool has_cont_time_ramp = false;
+        Vector cont_b_time_slope;
+        Vector cont_recover_time_slope;
     };
 
     /// One impulsive re-initialisation at a mode entry (dependent
@@ -184,6 +188,183 @@ public:
         require_supported(graph, pool, pwl::Engine::Dsed, loss_port);
     }
 
+    // ----- Continuous-rate control graph (Task 7) -----------------
+
+    /// PEDSimulator::simulate's start: a new run for require_continuous_bound.
+    void begin_run() const noexcept { blockchain::begin_run_epoch(); }
+
+    void set_continuous_chain(blockchain::BlockChain* chain) {
+        if (!chain) {
+            cont_chain_ = nullptr;
+            cont_rt_.init(nullptr);
+            invalidate_continuous_();
+            return;
+        }
+        chain->compile();
+        if (!chain->has_continuous()) {
+            cont_chain_ = nullptr;
+            cont_rt_.init(nullptr);
+            invalidate_continuous_();
+            return;
+        }
+        const auto& csg = chain->continuous_subgraph();
+        if (!csg.all_pwa) {
+            throw UnsupportedError(
+                "dsed", "continuous_block", csg.first_non_pwa_block, csg.first_non_pwa_kind,
+                "dsed: continuous block '" + csg.first_non_pwa_block + "' ("
+                + csg.first_non_pwa_kind + ") is nonlinear (not piecewise-affine). "
+                "Use engine='trbdf2' or 'pwl'.");
+        }
+        cont_chain_ = chain;
+        cont_rt_.init(&csg);
+        invalidate_continuous_();
+    }
+
+    [[nodiscard]] bool has_continuous() const noexcept {
+        return cont_chain_ != nullptr && cont_chain_->has_continuous();
+    }
+    [[nodiscard]] std::size_t n_continuous_states() const noexcept {
+        return has_continuous() ? cont_rt_.sg->n_states() : 0;
+    }
+    [[nodiscard]] blockchain::ContinuousRuntimeState& continuous_state() noexcept {
+        return cont_rt_;
+    }
+    [[nodiscard]] const blockchain::ContinuousRuntimeState& continuous_state() const noexcept {
+        return cont_rt_;
+    }
+    [[nodiscard]] Size continuous_mode_signature() const noexcept {
+        return has_continuous() ? cont_rt_.mode_signature() : Size{0};
+    }
+    void set_continuous_mode_signature(Size sig) const {
+        if (!has_continuous()) return;
+        const auto it = cont_modes_by_sig_.find(sig);
+        if (it != cont_modes_by_sig_.end() &&
+            (cont_rt_.regions != it->second.first || cont_rt_.cmp_states != it->second.second)) {
+            cont_rt_.regions = it->second.first;
+            cont_rt_.cmp_states = it->second.second;
+            invalidate_continuous_();
+        }
+    }
+    [[nodiscard]] std::vector<std::string> continuous_guard_names() const {
+        std::vector<std::string> out;
+        if (!has_continuous()) return out;
+        for (const auto& g : cont_rt_.sg->active_guards(cont_rt_.regions, cont_rt_.cmp_states)) {
+            out.push_back(g.name);
+        }
+        return out;
+    }
+    [[nodiscard]] Real eval_continuous_guard(int guard_idx, Real t, const Vector& x) const {
+        if (!has_continuous() || guard_idx < 0) return Real{1};
+        ensure_current_resolved_();
+        const LTIEntry& e = *current_entry_;
+        cont_xf_.resize(e.recover_from_state.rows());
+        recover_sums_(e, t, x, cont_xf_);
+        const auto nx = static_cast<Index>(cont_rt_.sg->n_states());
+        const Vector xc = (nx > 0 && x.size() >= nx) ? Vector(x.tail(nx)) : Vector{};
+        const Real* xc_dot_ptr = nullptr;
+        if (nx > 0 && cont_rt_.sg->has_sliding_pi(cont_rt_.regions)) {
+            cont_xdot_tmp_.resize(x.size());
+            rhs_into(t, x, cont_xdot_tmp_);
+            xc_dot_ptr = cont_xdot_tmp_.tail(nx).data();
+        }
+        const auto g = cont_rt_.sg->eval_guards(
+            cont_xf_, xc, cont_chain_->signals(), t, cont_rt_.regions, cont_rt_.cmp_states,
+            xc_dot_ptr);
+        const auto gi = static_cast<std::size_t>(guard_idx);
+        return gi < g.size() ? g[gi] : Real{1};
+    }
+    void settle_continuous_at(Real t, const Vector& x, bool settle_comparators) {
+        if (!has_continuous()) return;
+        ensure_current_resolved_();
+        const LTIEntry& e = *current_entry_;
+        cont_xf_.resize(e.recover_from_state.rows());
+        recover_sums_(e, t, x, cont_xf_);
+        const auto nx = static_cast<Index>(cont_rt_.sg->n_states());
+        const Vector xc = (nx > 0 && x.size() >= nx) ? Vector(x.tail(nx)) : Vector{};
+        if (cont_rt_.sg->settle_modes(cont_xf_, xc, cont_chain_->signals(), t,
+                                      cont_rt_.regions, cont_rt_.cmp_states,
+                                      settle_comparators, Real{1e-12})) {
+            invalidate_continuous_();
+            ensure_current_resolved_();
+        }
+        sync_continuous_signals(t, x, /*record=*/false);
+    }
+    bool fire_continuous_guard(int guard_idx, Real t, const Vector& x) {
+        if (!has_continuous() || guard_idx < 0) return false;
+        ensure_current_resolved_();
+        const LTIEntry& e = *current_entry_;
+        cont_xf_.resize(e.recover_from_state.rows());
+        recover_sums_(e, t, x, cont_xf_);
+        const auto nx = static_cast<Index>(cont_rt_.sg->n_states());
+        const auto ny = cont_rt_.sg->n_probes();
+        const Vector xc = (nx > 0 && x.size() >= nx) ? Vector(x.tail(nx)) : Vector{};
+        const auto gdescs = cont_rt_.sg->active_guards(cont_rt_.regions, cont_rt_.cmp_states);
+        if (static_cast<std::size_t>(guard_idx) >= gdescs.size()) return false;
+        const auto& gd = gdescs[static_cast<std::size_t>(guard_idx)];
+        std::vector<Real> dyp_dt(ny, Real{0});
+        if (ny > 0) {
+            constexpr Real kEps = Real{1e-8};
+            cont_xdot_tmp_.resize(x.size());
+            rhs_into(t, x, cont_xdot_tmp_);
+            cont_x_eps_.noalias() = x + kEps * cont_xdot_tmp_;
+            cont_xf_eps_.resize(e.recover_from_state.rows());
+            recover_sums_(e, t + kEps, cont_x_eps_, cont_xf_eps_);
+            for (Size j = 0; j < ny; ++j) {
+                const Index idx = cont_rt_.sg->probes[j].mna_idx;
+                if (idx >= 0 && idx < cont_xf_.size()) {
+                    dyp_dt[j] = (cont_xf_eps_[idx] - cont_xf_[idx]) / kEps;
+                }
+            }
+        }
+        const bool ch = cont_rt_.sg->apply_guard_transition(
+            gd, cont_xf_, xc,
+            cont_chain_->signals(), t, cont_rt_.regions, cont_rt_.cmp_states,
+            dyp_dt.empty() ? nullptr : dyp_dt.data(), &cont_rt_.xdot_n);
+        const int skip_pwa = (gd.kind == blockchain::ContinuousSubgraph::GuardDescriptor::Kind::Pwa)
+            ? gd.owner_idx : -1;
+        cont_rt_.sg->settle_modes(cont_xf_, xc, cont_chain_->signals(), t,
+                                  cont_rt_.regions, cont_rt_.cmp_states,
+                                  /*settle_comparators=*/false, Real{1e-12}, skip_pwa);
+        invalidate_continuous_();
+        sync_continuous_signals(t, x, /*record=*/true);
+        return ch;
+    }
+    void sync_continuous_signals(Real t, const Vector& x, bool record) const {
+        if (!has_continuous()) return;
+        ensure_current_resolved_();
+        const LTIEntry& e = *current_entry_;
+        cont_xf_.resize(e.recover_from_state.rows());
+        recover_sums_(e, t, x, cont_xf_);
+        const auto& csg = *cont_rt_.sg;
+        const auto nx = static_cast<Size>(csg.n_states());
+        const auto ny = static_cast<Size>(csg.n_probes());
+        std::vector<Real> yp(ny, Real{0});
+        for (Size j = 0; j < ny; ++j) {
+            const Index idx = csg.probes[j].mna_idx;
+            if (idx >= 0 && idx < cont_xf_.size()) yp[j] = cont_xf_[idx];
+        }
+        std::vector<Real> xc_v(nx, Real{0});
+        const Index x_off = x.size() - static_cast<Index>(nx);
+        for (Size i = 0; i < nx; ++i) {
+            xc_v[i] = x[x_off + static_cast<Index>(i)];
+            cont_rt_.xc_n[static_cast<Index>(i)] = xc_v[i];
+        }
+        std::vector<Real> fc_v, u_v;
+        csg.eval<Real>(xc_v.data(), yp.data(), cont_chain_->signals(), t, false,
+                       cont_rt_.regions, cont_rt_.cmp_states, fc_v, u_v, cont_rt_.cont_vals, nullptr);
+        for (Size i = 0; i < nx; ++i) {
+            if (!csg.is_sliding_state(i, cont_rt_.regions)) {
+                cont_rt_.xdot_n[static_cast<Index>(i)] = fc_v[i];
+            }
+        }
+        cont_chain_->sync_continuous_signals(t, cont_rt_.cont_vals, record);
+    }
+    void invalidate_continuous_constants() {
+        if (!has_continuous()) return;
+        cont_mask_cache_.clear();
+        invalidate_continuous_();
+    }
+
     // ----- HasLTIPerMode contract --------------------------------
 
     [[nodiscard]] const DenseMatrix& A_matrix() const {
@@ -199,12 +380,15 @@ public:
 
     [[nodiscard]] Vector b_vector(Real t) const {
         ensure_current_resolved_();
-        if (!has_dynamic_sources_) {
-            return current_entry_->b_constant;
+        Vector out = current_entry_->b_constant;
+        if (has_dynamic_sources_) {
+            const Vector& b_extra = build_time_varying_b_extra_(t);
+            out.noalias() += current_entry_->b_projection * b_extra;
         }
-        const Vector& b_extra = build_time_varying_b_extra_(t);
-        return current_entry_->b_constant
-               + current_entry_->b_projection * b_extra;
+        if (current_entry_->has_cont_time_ramp) {
+            out.noalias() += current_entry_->cont_b_time_slope * t;
+        }
+        return out;
     }
 
     [[nodiscard]] Vector rhs(Real t, const Vector& x) const {
@@ -218,6 +402,9 @@ public:
             const Vector& b_extra = build_time_varying_b_extra_(t);
             r += current_entry_->b_constant
                 + current_entry_->b_projection * b_extra;
+        }
+        if (current_entry_->has_cont_time_ramp) {
+            r.noalias() += current_entry_->cont_b_time_slope * t;
         }
         return r;
     }
@@ -236,6 +423,9 @@ public:
             // in place), spelled out so the product needs no temporary
             out += current_entry_->b_constant;
             out.noalias() += current_entry_->b_projection * build_time_varying_b_extra_(t);
+        }
+        if (current_entry_->has_cont_time_ramp) {
+            out.noalias() += current_entry_->cont_b_time_slope * t;
         }
     }
 
@@ -282,7 +472,7 @@ public:
     /// after a full PED run, this should equal the number of
     /// gate-modes the converter visited.
     [[nodiscard]] std::size_t num_cached_masks() const noexcept {
-        return mask_cache_.size();
+        return has_continuous() ? cont_mask_cache_.size() : mask_cache_.size();
     }
 
     /// v2.0 Phase 3 — v(from) − v(to) reconstructed from the reduced
@@ -324,6 +514,9 @@ public:
             if (b_extra) {
                 v += e.recover_from_b.row(n).dot(*b_extra);
             }
+            if (e.has_cont_time_ramp) {
+                v += e.cont_recover_time_slope[n] * t;
+            }
             return v;
         };
         return node_v(from) - node_v(to);
@@ -344,6 +537,7 @@ public:
             Real v = e.recover_from_state.row(n).cwiseAbs().dot(x.cwiseAbs())
                      + std::abs(e.recover_const[n]);
             if (b_extra) v += e.recover_from_b.row(n).cwiseAbs().dot(b_extra->cwiseAbs());
+            if (e.has_cont_time_ramp) v += std::abs(e.cont_recover_time_slope[n] * t);
             return v;
         };
         return node_s(from) + node_s(to);
@@ -430,24 +624,31 @@ public:
         const auto k =
             static_cast<Index>(e.aug_omegas.size());
         const bool pwl = !pwl_sources_.empty();
-        if (pwl) {
-            // level and ramp of every PWL source just after t; the
-            // scheduler never steps across a corner (next_source_corner_after)
-            const auto m = static_cast<Index>(pwl_sources_.size());
-            pwl_v_.resize(m);
-            pwl_s_.resize(m);
-            for (Index j = 0; j < m; ++j) {
-                const auto [v, sl] = pwl_value_slope_(pwl_sources_[static_cast<Size>(j)], t);
-                pwl_v_[j] = v;
-                pwl_s_[j] = sl;
-            }
+        const bool affine_step = pwl || e.has_cont_time_ramp;
+        if (affine_step) {
             pwl_c0_.setZero(n + 2 * k);
             pwl_c1_.setZero(n + 2 * k);
-            pwl_c0_.head(n).noalias() = e.pwl_cols * pwl_v_;
-            pwl_c1_.head(n).noalias() = e.pwl_cols * pwl_s_;
+            if (pwl) {
+                // level and ramp of every PWL source just after t; the
+                // scheduler never steps across a corner (next_source_corner_after)
+                const auto m = static_cast<Index>(pwl_sources_.size());
+                pwl_v_.resize(m);
+                pwl_s_.resize(m);
+                for (Index j = 0; j < m; ++j) {
+                    const auto [v, sl] = pwl_value_slope_(pwl_sources_[static_cast<Size>(j)], t);
+                    pwl_v_[j] = v;
+                    pwl_s_[j] = sl;
+                }
+                pwl_c0_.head(n).noalias() = e.pwl_cols * pwl_v_;
+                pwl_c1_.head(n).noalias() = e.pwl_cols * pwl_s_;
+            }
+            if (e.has_cont_time_ramp) {
+                pwl_c0_.head(n).noalias() += e.cont_b_time_slope * t;
+                pwl_c1_.head(n).noalias() += e.cont_b_time_slope;
+            }
         }
         if (k == 0) {
-            if (pwl) {
+            if (affine_step) {
                 exact_advance_affine_into(e.exact, x, h, pwl_c0_, pwl_c1_, out);
             } else {
                 exact_advance_into(e.exact, x, h, out);
@@ -462,7 +663,7 @@ public:
             aug_in_[n + 2 * j]     = std::sin(w * t);
             aug_in_[n + 2 * j + 1] = std::cos(w * t);
         }
-        if (pwl) {
+        if (affine_step) {
             exact_advance_affine_into(e.exact, aug_in_, h, pwl_c0_, pwl_c1_, aug_out_);
         } else {
             exact_advance_into(e.exact, aug_in_, h, aug_out_);
@@ -481,7 +682,7 @@ public:
         ensure_current_resolved_();
         ensure_exact_built_(*current_entry_);
         const LTIEntry& e = *current_entry_;
-        if (!e.exact.valid || e.exact.tier == 4 || !pwl_sources_.empty()) return false;
+        if (!e.exact.valid || e.exact.tier == 4 || !pwl_sources_.empty() || e.has_cont_time_ramp) return false;
         const PhiGamma* pg = nullptr;
         auto& c = e.exact.pg_cache;
         for (std::size_t i = 0; i < c.size(); ++i)
@@ -888,6 +1089,10 @@ public:
             e.exact_built = false;
             e.exact = ExactLTI{};
         }
+        for (auto& [k, e] : cont_mask_cache_) {
+            e.exact_built = false;
+            e.exact = ExactLTI{};
+        }
         pg_bytes_ = 0;   // the pairs went with the propagators
     }
 
@@ -900,6 +1105,10 @@ public:
         }
         horizon_ = T;
         for (auto& [m, e] : mask_cache_) {
+            e.exact_built = false;
+            e.exact = ExactLTI{};
+        }
+        for (auto& [k, e] : cont_mask_cache_) {
             e.exact_built = false;
             e.exact = ExactLTI{};
         }
@@ -1033,9 +1242,8 @@ public:
     /// gives its g_off leakage (10 V · 1 nS = 1e-8 A in a 1 A circuit) needs no
     /// report, and writes none. Not written when the
     /// start already wrote dependent-state records (`mark`: the jump is reported).
-    /// W: the mode's energy weight when it has one, else diag(C, L) (shortcut: a
-    /// coupled winding's mutual term is left out of dW there; upgrade when the
-    /// extraction gives every mode its weight).
+    /// W: the mode's energy weight (every mode with coupled windings has one, mutual
+    /// terms included), else diag(C, L), exact without coupling.
     void record_start_projection(Real t, const Vector& x0, const Vector& x, std::size_t mark) {
         if (reinit_log_.size() > mark || x0.size() != x.size()) return;
         ensure_current_resolved_();
@@ -1072,7 +1280,7 @@ public:
     /// Kind by the moved states ("cut_set": inductors, "capacitor_loop": capacitors,
     /// "mixed"); devices: the switches / diodes whose state differs from `from` (the
     /// mask x was integrated in); dW = W(x0) − W(x), W = ½xᵀWx (the mode's energy
-    /// weight, else diag(C, L)): the energy the collapsed transient dissipated, so the
+    /// weight, mutual terms included, else diag(C, L)): the energy the collapsed transient dissipated, so the
     /// run's ledger closes with it; lambda: the largest-energy moved state's mass·(x − x0)
     /// (V·s or C; shortcut: one state's, exact for a single-state cut or loop).
     /// Significant: a state moved by more than 1e-3 of max(|x0_i|, the circuit's scale
@@ -1114,7 +1322,18 @@ public:
         const bool chain = proj_rec_open_ && proj_rec_idx_ + 1 == proj_log_.size()
                            && proj_log_.back().t == t;
         const bool restart = chain && !(x0 == proj_rec_xout_);
+        const auto W = [&](const Vector& y) {
+            if (e.energy_weight.rows() == n && e.energy_weight.cols() == n) return Real{0.5} * y.dot(e.energy_weight * y);
+            Real w = 0;
+            for (Index i = 0; i < n && static_cast<Size>(i) < e.state_mass.size(); ++i)
+                w += Real{0.5} * e.state_mass[static_cast<Size>(i)] * y[i] * y[i];
+            return w;
+        };
         if (rec.states.empty()) {
+            // a chained round below the significance floor still moved energy: the record is the
+            // event's W(first x0) − W(last x) (the forward converter's 0.36 A secondary residue,
+            // 1.3e-5 J, fell under the floor and was left out: 3.3 % of the event)
+            if (chain && !restart) proj_log_.back().dW += W(x0) - W(x);
             if (restart) proj_log_.pop_back();   // a round restarted from the held state moved nothing
             proj_rec_open_ = chain && !restart;
             if (proj_rec_open_) proj_rec_xout_ = x;
@@ -1128,13 +1347,6 @@ public:
                 rec.devices.emplace_back(graph_.branch_name(b));
             ++k;
         }
-        const auto W = [&](const Vector& y) {
-            if (e.energy_weight.rows() == n && e.energy_weight.cols() == n) return Real{0.5} * y.dot(e.energy_weight * y);
-            Real w = 0;
-            for (Index i = 0; i < n && static_cast<Size>(i) < e.state_mass.size(); ++i)
-                w += Real{0.5} * e.state_mass[static_cast<Size>(i)] * y[i] * y[i];
-            return w;
-        };
         rec.dW = W(x0) - W(x);
         rec.projection_gap = (x - x0).cwiseAbs().maxCoeff();
         if (chain) {
@@ -1239,6 +1451,10 @@ public:
         const auto m = static_cast<Index>(caps.size());
         const auto nc = static_cast<Index>(cap_states.size());
         if (m == 0 || nc == 0) {
+            if (has_continuous() && cont_rt_.sg->n_states() > 0) {
+                const auto n_cs = static_cast<Index>(cont_rt_.sg->n_states());
+                if (xs.size() >= n_cs) xs.tail(n_cs) = cont_rt_.xc_n;
+            }
             return {xs, Real{0}};
         }
         // v_k(x) is affine in x: v_k = c_k + Σ_j r_kj·x_j.
@@ -1269,6 +1485,10 @@ public:
         for (const auto& cp : caps) {
             adj = std::max(adj, std::abs(
                 node_pair_voltage(cp.from, cp.to, Real{0}, xs) - cp.c0));
+        }
+        if (has_continuous() && cont_rt_.sg->n_states() > 0) {
+            const auto n_cs = static_cast<Index>(cont_rt_.sg->n_states());
+            if (xs.size() >= n_cs) xs.tail(n_cs) = cont_rt_.xc_n;
         }
         return {xs, adj};
     }
@@ -1573,7 +1793,7 @@ private:
     /// are not wired to the action); upgrade with a large sine-driven circuit.
     bool route_by_cost_(LTIEntry& entry) const {
         const auto n = entry.A.rows();
-        if (n < route_min_n_) return false;
+        if (entry.has_cont_time_ramp || n < route_min_n_) return false;
         ExpmAction act{augment_affine(entry.A.sparseView(), entry.exact_b)};
         const Real h = h_max_;
         const Real N = horizon_ > Real{0} && h > Real{0} ? std::max(Real{1}, horizon_ / h) : Real{1};
@@ -2291,6 +2511,9 @@ private:
             rf_tmp_.noalias() = e.recover_from_b * build_time_varying_b_extra_(t);
             out += rf_tmp_;
         }
+        if (e.has_cont_time_ramp) {
+            out.noalias() += e.cont_recover_time_slope * t;
+        }
     }
     mutable Vector scale_xf_, rf_tmp_, proj_b_;
 
@@ -2301,6 +2524,9 @@ private:
         if (has_dynamic_sources_) {
             out.noalias() += e.recover_from_b *
                              build_time_varying_b_extra_(t, left_by);
+        }
+        if (e.has_cont_time_ramp) {
+            out.noalias() += e.cont_recover_time_slope * t;
         }
     }
 
@@ -2434,6 +2660,195 @@ private:
     mutable Real bx_t_ = Real{0}, bx_left_ = Real{0};
     mutable bool bx_valid_ = false;
 
+    void invalidate_continuous_() const noexcept {
+        current_entry_ = nullptr;
+        plain_entry_ = nullptr;
+    }
+
+    void augment_entry_with_continuous_(LTIEntry& entry) const {
+        const auto& csg = *cont_rt_.sg;
+        const auto aff = csg.extract_affine(
+            cont_chain_->signals(), Real{0}, cont_rt_.regions, cont_rt_.cmp_states);
+        const Index n_s = entry.A.rows();
+        const Index n_c = static_cast<Index>(csg.n_states());
+        const Index n_y = static_cast<Index>(csg.n_probes());
+        const Index n_u = static_cast<Index>(csg.n_outputs());
+        const Index n_mna = entry.recover_from_state.rows();
+
+        DenseMatrix B_u = DenseMatrix::Zero(n_mna, n_u);
+        for (const auto& s : csg.sinks) {
+            if (s.mna_row >= 0 && s.mna_row < n_mna && s.out_idx >= 0 && s.out_idx < n_u) {
+                B_u(s.mna_row, s.out_idx) += s.gain;
+            }
+        }
+        DenseMatrix E_y = DenseMatrix::Zero(n_y, n_mna);
+        for (Index j = 0; j < n_y; ++j) {
+            const Index idx = csg.probes[static_cast<Size>(j)].mna_idx;
+            if (idx >= 0 && idx < n_mna) E_y(j, idx) = Real{1};
+        }
+
+        const DenseMatrix P_s = E_y * entry.recover_from_state;   // n_y x n_s
+        const Vector p_0 = E_y * entry.recover_const;             // n_y
+        const DenseMatrix H_yb = E_y * entry.recover_from_b;      // n_y x n_mna
+        const DenseMatrix H_yu = H_yb * B_u;                      // n_y x n_u
+
+        DenseMatrix K_s = DenseMatrix::Zero(n_u, n_s);
+        DenseMatrix K_c = DenseMatrix::Zero(n_u, n_c);
+        Vector k_0 = Vector::Zero(n_u);
+        DenseMatrix K_b = DenseMatrix::Zero(n_u, n_mna);
+        Vector k_t = Vector::Zero(n_u);
+        if (n_u > 0) {
+            DenseMatrix W = DenseMatrix::Identity(n_u, n_u) - aff.D_hy * H_yu;
+            Eigen::PartialPivLU<DenseMatrix> lu(W);
+            if (!(std::abs(lu.determinant()) > Real{1e-14})) {
+                throw blockchain::ControlGraphBuildError(
+                    "control graph: algebraic loop between continuous controller and circuit");
+            }
+            if (n_s > 0 && n_y > 0) K_s = lu.solve(aff.D_hy * P_s);
+            if (n_c > 0) K_c = lu.solve(aff.C_hc);
+            k_0 = lu.solve(aff.D_hy * p_0 + aff.d_h);
+            if (n_y > 0) K_b = lu.solve(aff.D_hy * H_yb);
+            if (csg.uses_time) k_t = lu.solve(aff.d_ht);
+        }
+
+        const DenseMatrix Bp_Bu = entry.b_projection * B_u;       // n_s x n_u
+        const DenseMatrix Rb_Bu = entry.recover_from_b * B_u;     // n_mna x n_u
+
+        const Index n_aug = n_s + n_c;
+        DenseMatrix A_aug = DenseMatrix::Zero(n_aug, n_aug);
+        if (n_s > 0) {
+            A_aug.topLeftCorner(n_s, n_s) = entry.A;
+            if (n_u > 0) A_aug.topLeftCorner(n_s, n_s) += Bp_Bu * K_s;
+            if (n_c > 0 && n_u > 0) A_aug.topRightCorner(n_s, n_c) = Bp_Bu * K_c;
+        }
+        if (n_c > 0) {
+            if (n_s > 0 && n_y > 0) {
+                A_aug.bottomLeftCorner(n_c, n_s) = aff.B_cy * P_s;
+                if (n_u > 0) A_aug.bottomLeftCorner(n_c, n_s) += aff.B_cy * (H_yu * K_s);
+            }
+            A_aug.bottomRightCorner(n_c, n_c) = aff.A_c;
+            if (n_u > 0 && n_y > 0) A_aug.bottomRightCorner(n_c, n_c) += aff.B_cy * (H_yu * K_c);
+        }
+
+        Vector b_const_aug = Vector::Zero(n_aug);
+        if (n_s > 0) {
+            b_const_aug.head(n_s) = entry.b_constant;
+            if (n_u > 0) b_const_aug.head(n_s) += Bp_Bu * k_0;
+        }
+        if (n_c > 0) {
+            b_const_aug.tail(n_c) = aff.b_c;
+            if (n_y > 0) {
+                b_const_aug.tail(n_c) += aff.B_cy * p_0;
+                if (n_u > 0) b_const_aug.tail(n_c) += aff.B_cy * (H_yu * k_0);
+            }
+        }
+
+        DenseMatrix b_proj_aug = DenseMatrix::Zero(n_aug, n_mna);
+        if (n_s > 0) {
+            b_proj_aug.topRows(n_s) = entry.b_projection;
+            if (n_u > 0) b_proj_aug.topRows(n_s) += Bp_Bu * K_b;
+        }
+        if (n_c > 0 && n_y > 0) {
+            b_proj_aug.bottomRows(n_c) = aff.B_cy * H_yb;
+            if (n_u > 0) b_proj_aug.bottomRows(n_c) += aff.B_cy * (H_yu * K_b);
+        }
+
+        DenseMatrix rec_s_aug = DenseMatrix::Zero(n_mna, n_aug);
+        if (n_s > 0) {
+            rec_s_aug.leftCols(n_s) = entry.recover_from_state;
+            if (n_u > 0) rec_s_aug.leftCols(n_s) += Rb_Bu * K_s;
+        }
+        if (n_c > 0 && n_u > 0) rec_s_aug.rightCols(n_c) = Rb_Bu * K_c;
+
+        Vector rec_c_aug = entry.recover_const;
+        if (n_u > 0) rec_c_aug += Rb_Bu * k_0;
+        DenseMatrix rec_b_aug = entry.recover_from_b;
+        if (n_u > 0) rec_b_aug += Rb_Bu * K_b;
+
+        Vector b_time_slope = Vector::Zero(n_aug);
+        Vector rec_time_slope = Vector::Zero(n_mna);
+        if (csg.uses_time) {
+            if (n_s > 0 && n_u > 0) b_time_slope.head(n_s) = Bp_Bu * k_t;
+            if (n_c > 0) {
+                b_time_slope.tail(n_c) = aff.b_ct;
+                if (n_y > 0 && n_u > 0) b_time_slope.tail(n_c) += aff.B_cy * (H_yu * k_t);
+            }
+            if (n_u > 0) rec_time_slope = Rb_Bu * k_t;
+        }
+
+        if (!aff.slide_rows.empty()) {
+            const DenseMatrix Y_s = (n_y > 0 && n_aug > 0)
+                ? DenseMatrix(E_y * rec_s_aug)
+                : DenseMatrix(DenseMatrix::Zero(n_y, n_aug));
+            const Vector Y_t = (n_y > 0)
+                ? Vector(E_y * rec_time_slope)
+                : Vector(Vector::Zero(n_y));
+            for (const auto& sr : aff.slide_rows) {
+                if (sr.xc_idx < 0 || sr.xc_idx >= n_c) continue;
+                const Index row = n_s + sr.xc_idx;
+                A_aug.row(row).setZero();
+                b_const_aug[row] = Real{0};
+                b_proj_aug.row(row).setZero();
+                b_time_slope[row] = Real{0};
+            }
+            for (const auto& sr : aff.slide_rows) {
+                if (sr.xc_idx < 0 || sr.xc_idx >= n_c) continue;
+                const Index row = n_s + sr.xc_idx;
+                Eigen::RowVectorXd de_dxaug = Eigen::RowVectorXd::Zero(n_aug);
+                for (Index c = 0; c < n_c; ++c) {
+                    de_dxaug[n_s + c] += sr.de_dxc[static_cast<Size>(c)];
+                }
+                Real de_dyp_Yt = Real{0};
+                for (Index j = 0; j < n_y; ++j) {
+                    const Real dj = sr.de_dyp[static_cast<Size>(j)];
+                    if (dj != Real{0}) {
+                        de_dxaug += dj * Y_s.row(j);
+                        de_dyp_Yt += dj * Y_t[j];
+                    }
+                }
+                A_aug.row(row).noalias() = -sr.kp * (de_dxaug * A_aug);
+                b_const_aug[row] = -sr.kp * (de_dxaug.dot(b_const_aug) + de_dyp_Yt + sr.de_dt);
+                if (n_mna > 0) {
+                    b_proj_aug.row(row).noalias() = -sr.kp * (de_dxaug * b_proj_aug);
+                }
+                b_time_slope[row] = -sr.kp * de_dxaug.dot(b_time_slope);
+            }
+        }
+
+        const bool has_t_ramp = (b_time_slope.size() > 0 && b_time_slope.cwiseAbs().maxCoeff() > Real{0})
+                             || (rec_time_slope.size() > 0 && rec_time_slope.cwiseAbs().maxCoeff() > Real{0});
+        entry.has_cont_time_ramp = has_t_ramp;
+        if (has_t_ramp) {
+            entry.cont_b_time_slope = std::move(b_time_slope);
+            entry.cont_recover_time_slope = std::move(rec_time_slope);
+        }
+
+        entry.A = std::move(A_aug);
+        entry.b_constant = std::move(b_const_aug);
+        entry.b_projection = std::move(b_proj_aug);
+        entry.recover_from_state = std::move(rec_s_aug);
+        entry.recover_const = std::move(rec_c_aug);
+        entry.recover_from_b = std::move(rec_b_aug);
+
+        for (Index i = 0; i < n_c; ++i) {
+            const auto& st = csg.states[static_cast<Size>(i)];
+            entry.state_row_indices.push_back(-1);
+            entry.state_is_cap.push_back(false);
+            entry.state_mass.push_back(st.scale > Real{0} ? st.scale : Real{1});
+            entry.state_labels.push_back(st.name);
+        }
+        if (entry.constraint_K.rows() > 0 && n_c > 0) {
+            DenseMatrix K_aug = DenseMatrix::Zero(entry.constraint_K.rows(), n_aug);
+            K_aug.leftCols(n_s) = entry.constraint_K;
+            entry.constraint_K = std::move(K_aug);
+        }
+        if (entry.energy_weight.rows() == n_s && entry.energy_weight.cols() == n_s && n_c > 0) {
+            DenseMatrix W_aug = DenseMatrix::Identity(n_aug, n_aug);
+            W_aug.topLeftCorner(n_s, n_s) = entry.energy_weight;
+            entry.energy_weight = std::move(W_aug);
+        }
+    }
+
     /// Lazily resolve the per-mask LTI entry. Sets the hot pointer
     /// `current_entry_` so subsequent calls skip the map lookup.
     void ensure_current_resolved_() const {
@@ -2441,6 +2856,63 @@ private:
         if (!current_mask_set_) {
             throw std::runtime_error(
                 "NativeCircuitBuilderAdapter: current_mask not set");
+        }
+        if (has_continuous()) {
+            const Size csig = cont_rt_.mode_signature();
+            // the hash names the mode to the scheduler; two modes on one hash
+            // would restore the wrong one, so a collision is refused
+            const auto [mit, fresh] = cont_modes_by_sig_.try_emplace(
+                csig, cont_rt_.regions, cont_rt_.cmp_states);
+            if (!fresh && (mit->second.first != cont_rt_.regions
+                           || mit->second.second != cont_rt_.cmp_states)) {
+                throw std::runtime_error(
+                    "exact engine: two modes of the continuous control graph share "
+                    "a mode signature (hash collision); run it on engine='trbdf2'");
+            }
+            // the cache key holds the full mode, not its hash
+            std::string ckey = current_mask_.to_string() + "#";
+            for (int r : cont_rt_.regions) ckey += std::to_string(r) + ",";
+            for (bool b : cont_rt_.cmp_states) ckey += b ? '1' : '0';
+            auto cit = cont_mask_cache_.find(ckey);
+            if (cit == cont_mask_cache_.end()) {
+                auto lti = [&] {
+                    try {
+                        return cache_.compute_lti_state_space(current_mask_);
+                    } catch (const std::runtime_error& e) {
+                        refuse_on_island_(current_mask_, e.what(), "the mode's reduction");
+                        if (std::string_view{e.what()}.find("numerically singular")
+                            != std::string_view::npos)
+                            throw UnsupportedError(
+                                "dsed", "extraction", "", "",
+                                std::string("dsed: ") + e.what()
+                                    + " Use engine='pwl' or 'trbdf2'.");
+                        throw;
+                    }
+                }();
+                LTIEntry entry;
+                entry.A = std::move(lti.A);
+                entry.b_constant = std::move(lti.b_constant);
+                entry.b_projection = std::move(lti.b_projection);
+                entry.state_row_indices = std::move(lti.state_row_indices);
+                entry.state_is_cap = std::move(lti.state_is_cap);
+                entry.recover_from_state = std::move(lti.recover_from_state);
+                entry.recover_const = std::move(lti.recover_const);
+                entry.recover_from_b = std::move(lti.recover_from_b);
+                entry.state_mass = std::move(lti.state_mass);
+                entry.constraint_K = std::move(lti.constraint_K);
+                entry.constraint_k = std::move(lti.constraint_k);
+                entry.energy_weight = std::move(lti.energy_weight);
+                entry.constraint_devices = std::move(lti.constraint_devices);
+                entry.state_labels = std::move(lti.state_labels);
+                entry.gauges = cache_.gauge_islands(current_mask_);
+                augment_entry_with_continuous_(entry);
+                auto [it2, _] = cont_mask_cache_.emplace(ckey, std::move(entry));
+                current_entry_ = &it2->second;
+            } else {
+                current_entry_ = &cit->second;
+            }
+            plain_entry_ = current_entry_->gauges.empty() ? current_entry_ : nullptr;
+            return;
         }
         auto it = mask_cache_.find(current_mask_);
         if (it == mask_cache_.end()) {
@@ -2534,6 +3006,12 @@ private:
     // mutable: A_matrix / b_vector / rhs are conceptually const but
     // need to populate the lazy per-mask cache.
     mutable std::unordered_map<MaskT, LTIEntry> mask_cache_;
+    mutable std::unordered_map<std::string, LTIEntry> cont_mask_cache_;
+    mutable std::unordered_map<Size, std::pair<std::vector<int>, std::vector<bool>>> cont_modes_by_sig_;
+    blockchain::BlockChain* cont_chain_ = nullptr;
+    mutable blockchain::ContinuousRuntimeState cont_rt_;
+    mutable Vector cont_xf_;
+    mutable Vector cont_xdot_tmp_, cont_xf_eps_, cont_x_eps_;
     // Phase-0 fix #5: exact-mask → dense sequential mode id intern
     // table backing mode_id(). Grows by #visited modes only.
     mutable std::unordered_map<MaskT, int> mode_ids_;
@@ -2560,6 +3038,10 @@ public:
 private:
     void drop_exact_() {
         for (auto& [m, e] : mask_cache_) {
+            e.exact_built = false;
+            e.exact = ExactLTI{};
+        }
+        for (auto& [k, e] : cont_mask_cache_) {
             e.exact_built = false;
             e.exact = ExactLTI{};
         }

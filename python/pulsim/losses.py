@@ -362,7 +362,8 @@ def _peak_at(times: np.ndarray, i: np.ndarray,
     return {key: float(pk), "t_" + key: float(times[k])}
 
 
-def _event_limit_peaks(summary, builder, ev, win, switch_bits) -> None:
+def _event_limit_peaks(summary, builder, ev, win, switch_bits,
+                       result=None) -> None:
     """Raise ``i_peak`` / ``t_i_peak`` of each resistor, diode and switch
     entry to the largest ``|i|`` at the right limits ``ev``
     (``_result_views.diode_event_limits``) inside the window, where larger.
@@ -389,7 +390,7 @@ def _event_limit_peaks(summary, builder, ev, win, switch_bits) -> None:
                 continue
             closed = ms[:, bit]
         a = np.abs(_probes.law_current(builder, e["name"], e["branch_id"],
-                                       st, t, closed))
+                                       st, t, closed, result=result))
         k = int(np.argmax(a))
         if a[k] > e["i_peak"]:   # a tie keeps the row (as _peak_at)
             e["i_peak"], e["t_i_peak"] = float(a[k]), float(t[k])
@@ -483,7 +484,7 @@ def _diode_integral_starts(builder, result, trace, bid: int, nodes, bit: int,
     v_s = (_views.node_voltage_trace(states_s, int(nodes[0]))
            - _views.node_voltage_trace(states_s, int(nodes[1])))
     c_s = np.asarray(masks_s[:, bit], dtype=bool)
-    return v_s, c_s, _probes.law_current(builder, trace.name, bid, states_s, times, c_s)
+    return v_s, c_s, _probes.law_current(builder, trace.name, bid, states_s, times, c_s, result=result)
 
 
 def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
@@ -611,6 +612,57 @@ def _window_offset_branch(win, v, g, vs, gs, off, off_s, i, i_s):
     trap = 0.5 * (p_s_w[:-1] + p_w[1:])
     E = float(np.dot(np.diff(t), np.where(same_w, lin, trap)))
     i2_w, i2_s_w = win.cont(i * i, i_s * i_s)
+    return t, i_w, i_s_w, E, _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w)
+
+
+def _window_vi_branch(win: "_views.TimeWindow", v: np.ndarray,
+                      v_start: np.ndarray, i: np.ndarray,
+                      i_start: np.ndarray, closed: np.ndarray,
+                      closed_start: np.ndarray,
+                      flip: "Optional[np.ndarray]" = None,
+                      at_end: "Optional[np.ndarray]" = None):
+    """``(times, i, i_start, E, I2)`` from solved/law ``(v, i)`` when online
+    electrical feedback varies ``(g_on, V_f)`` over time (or upgrades an
+    initially ``g_on = inf`` branch-form device to finite ``R_on(t)``)."""
+    v = np.asarray(v, dtype=float)
+    vs = np.asarray(v_start, dtype=float)
+    i_arr = np.asarray(i, dtype=float)
+    is_arr = np.asarray(i_start, dtype=float)
+    c = np.asarray(closed, dtype=bool)
+    cs = np.asarray(closed_start, dtype=bool)
+    if at_end is not None and at_end.any():
+        k = np.flatnonzero(at_end)
+        vs, is_arr, cs = vs.copy(), is_arr.copy(), cs.copy()
+        vs[k - 1], is_arr[k - 1], cs[k - 1] = v[k], i_arr[k], c[k]
+    same = np.ones(v.size, dtype=bool)
+    same[1:] = cs[:-1] == c[1:]
+    if flip is not None:
+        same &= ~flip
+    if win.whole:
+        t = win.times
+        if t.size < 2:
+            return t, i_arr, is_arr, 0.0, 0.0
+        h = np.diff(t)
+        va, vc = vs[:-1], v[1:]
+        ia, ic = is_arr[:-1], i_arr[1:]
+        lin = (2.0 * va * ia + va * ic + vc * ia + 2.0 * vc * ic) / 6.0
+        trap = 0.5 * (va * ia + vc * ic)
+        E = float(np.dot(h, np.where(same[1:], lin, trap)))
+        return t, i_arr, is_arr, E, _branch_i2(
+            t, i_arr, is_arr, i_arr * i_arr, is_arr * is_arr, same[1:])
+    t = win.times
+    i_w, i_s_w = win.cont(i_arr, is_arr)
+    if t.size < 2:
+        return t, i_w, i_s_w, 0.0, 0.0
+    v_w, v_s_w = win.cont(v, vs)
+    p_w, p_ws = win.cont(v * i_arr, vs * is_arr)
+    same_w = win.step(same)[1:]
+    va, vc = v_s_w[:-1], v_w[1:]
+    ia, ic = i_s_w[:-1], i_w[1:]
+    lin = (2.0 * va * ia + va * ic + vc * ia + 2.0 * vc * ic) / 6.0
+    trap = 0.5 * (p_ws[:-1] + p_w[1:])
+    E = float(np.dot(np.diff(t), np.where(same_w, lin, trap)))
+    i2_w, i2_s_w = win.cont(i_arr * i_arr, is_arr * is_arr)
     return t, i_w, i_s_w, E, _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w)
 
 
@@ -899,10 +951,19 @@ def _chatter_gaps(trace) -> "tuple[np.ndarray, int]":
         return in_gap, 0
     # Shifted to the ON law's zero (v_D = V_f): the band is V_on − V_f,
     # identical to the pre-V_f rule at V_f = 0.
-    V_f = float(getattr(trace, "V_f", 0.0))
-    V_th = max(float(getattr(trace, "V_th", 0.0)), 0.0)
-    if V_f:
-        V_th = max(V_th - V_f, 0.0)
+    V_f_raw = getattr(trace, "V_f", 0.0)
+    V_th_raw = max(float(getattr(trace, "V_th", 0.0)), 0.0)
+    margin = getattr(trace, "_v_th_margin", None)
+    if margin is not None:
+        V_f = np.asarray(V_f_raw, dtype=float)
+        V_th = float(margin)
+    elif isinstance(V_f_raw, np.ndarray):
+        V_f = V_f_raw
+        v_f0 = float(V_f_raw[0]) if V_f_raw.size else 0.0
+        V_th = max(V_th_raw - v_f0, 0.0) if v_f0 else V_th_raw
+    else:
+        V_f = float(V_f_raw)
+        V_th = max(V_th_raw - V_f, 0.0) if V_f else V_th_raw
     v = np.asarray(trace.v, dtype=float) - V_f
     v_s = np.asarray(getattr(trace, "v_start", trace.v), dtype=float) - V_f
     # Maximal runs of equal state: [starts[i], ends[i]).
@@ -2760,7 +2821,12 @@ def device_loss_summary(
             g_off = float(params.get("g_off", float("nan")))
             V_th  = float(params.get("V_th", 0.0))
             V_f   = float(params.get("V_f", 0.0))
-            if not (np.isfinite(g_on) and np.isfinite(g_off)):
+            from .loss_tables import feedback_params_series as _fb_params
+            g_on_fb, V_f_fb = _fb_params(result, name, times, g_on, V_f)
+            has_fb_d = (isinstance(g_on_fb, np.ndarray)
+                        or isinstance(V_f_fb, np.ndarray))
+            if (not (np.isfinite(g_on) and np.isfinite(g_off))
+                    and not (has_fb_d and np.isfinite(g_off))):
                 ideal = (_ideal_entry(bid, desc, "diode")
                          if params.get("branch_form") else None)
                 if ideal is None:
@@ -2778,17 +2844,24 @@ def device_loss_summary(
             # The whole run's branch, cut at the window (current and,
             # on a step that flips the stamp, power; _window_conductance).
             v_D = np.asarray(d_trace.v, dtype=float)
-            g_D = np.where(d_trace.closed, g_on, g_off)
+            g_on_d = d_trace.g_on
+            V_f_d = d_trace.V_f
+            g_D = np.where(d_trace.closed, g_on_d, g_off)
             v_q, c_q, i_q = _diode_integral_starts(
                 builder, result, d_trace, int(bid), (from_id, to_id),
                 switch_bits.get(int(bid), -1), states_q, masks_q, times)
-            g_D_s = np.where(c_q, g_on, g_off)
-            # i = g·(v − V_f) while ON; None keeps V_f = 0 bit-identical.
-            o_D, o_D_s = ((d_trace.v_off, np.where(c_q, V_f, 0.0)) if V_f
-                          else (None, None))
-            br = _window_conductance(win, v_D, g_D, v_q,
-                                     g_D_s, o_D, o_D_s, i=d_trace.current,
-                                     i_start=i_q, at_end=at_end)
+            g_D_s = np.where(c_q, g_on_d, g_off)
+            if has_fb_d:
+                br = _window_vi_branch(
+                    win, v_D, v_q, d_trace.current, i_q,
+                    d_trace.closed, c_q, at_end=at_end)
+            else:
+                # i = g·(v − V_f) while ON; None keeps V_f = 0 bit-identical.
+                o_D, o_D_s = ((d_trace.v_off, np.where(c_q, V_f_d, 0.0))
+                              if V_f_d else (None, None))
+                br = _window_conductance(win, v_D, g_D, v_q,
+                                         g_D_s, o_D, o_D_s, i=d_trace.current,
+                                         i_start=i_q, at_end=at_end)
             _, i_D, i_D_s, _, _ = br
             stats = _conduction_stats(v_D, g_D, times, v_q,
                                       g_D_s, branch=br)
@@ -2796,12 +2869,18 @@ def device_loss_summary(
                 stats.update(_peak_at(br[0], *win.cont(d_trace.current,
                                                        d_trace.current_start)))
             cond_d = np.asarray(d_trace.conducting, dtype=bool)
+            V_f_entry = (float(V_f_d[-1])
+                         if isinstance(V_f_d, np.ndarray) and V_f_d.size
+                         else V_f)
+            g_on_warn = (float(g_on_d[-1])
+                         if isinstance(g_on_d, np.ndarray) and g_on_d.size
+                         else g_on)
             entry: Dict[str, Any] = {
                 "branch_id": int(bid),
                 "kind": "diode",
                 "name": name,
                 "V_th": V_th,
-                "V_f": V_f,
+                "V_f": V_f_entry,
                 "duty_conducting": _duty(cond_d),
                 **stats,
             }
@@ -2823,7 +2902,7 @@ def device_loss_summary(
                 _warn_chatter_gaps(
                     name, n_chatter, int(ks_off.size),
                     float(np.dot(ov, in_gap[1:])),
-                    float(np.dot(ov, cond_d[1:])), V_th, g_on,
+                    float(np.dot(ov, cond_d[1:])), V_th, g_on_warn,
                     getattr(result, "engine_used", None))
             # Optional datasheet offset+slope conduction model
             # (V_f0 + r_d·I) applied to the actual current trace. With
@@ -2873,7 +2952,11 @@ def device_loss_summary(
             params = desc.get("params", {})
             g_on  = float(params.get("g_on", float("nan")))
             g_off = float(params.get("g_off", float("nan")))
-            if not (np.isfinite(g_on) and np.isfinite(g_off)):
+            from .loss_tables import feedback_params_series as _fb_params
+            g_on_eff, _ = _fb_params(result, name, times, g_on, 0.0)
+            has_fb_sw = isinstance(g_on_eff, np.ndarray)
+            if (not (np.isfinite(g_on) and np.isfinite(g_off))
+                    and not (has_fb_sw and np.isfinite(g_off))):
                 ideal = (_ideal_entry(bid, desc, "switch")
                          if params.get("branch_form") else None)
                 if ideal is None:
@@ -2933,18 +3016,26 @@ def device_loss_summary(
                 closed_s = np.asarray(masks_s[:, sw_bit], dtype=bool)
             v_SW_s = _branch_v(states_s, nodes)
             # Whole run (edges are read on it) ...
-            i_SW = _probes.law_current(builder, name, bid, states, times, closed)
-            i_SW_s = _probes.law_current(builder, name, bid, states_s, times, closed_s)
+            i_SW = _probes.law_current(builder, name, bid, states, times,
+                                       closed, result=result)
+            i_SW_s = _probes.law_current(builder, name, bid, states_s, times,
+                                         closed_s, result=result)
             # ... and the window (every average, integral and peak).
-            g_SW = np.where(closed, g_on, g_off)
-            g_SW_s = np.where(closed_s, g_on, g_off)
-            v_q, g_q, i_q = v_SW_s, g_SW_s, i_SW_s
+            g_SW = np.where(closed, g_on_eff, g_off)
+            g_SW_s = np.where(closed_s, g_on_eff, g_off)
+            v_q, g_q, i_q, c_q_eff = v_SW_s, g_SW_s, i_SW_s, closed_s
             if states_q is not states_s and masks_q is not None and 0 <= sw_bit < masks_q.shape[1]:
                 c_q = np.asarray(masks_q[:, sw_bit], dtype=bool)
-                v_q, g_q = _branch_v(states_q, nodes), np.where(c_q, g_on, g_off)
-                i_q = _probes.law_current(builder, name, bid, states_q, times, c_q)
-            br = _window_conductance(win, v_SW, g_SW, v_q, g_q,
-                                     i=i_SW, i_start=i_q, at_end=at_end)
+                v_q, g_q = _branch_v(states_q, nodes), np.where(c_q, g_on_eff, g_off)
+                i_q = _probes.law_current(builder, name, bid, states_q, times,
+                                          c_q, result=result)
+                c_q_eff = c_q
+            if has_fb_sw:
+                br = _window_vi_branch(win, v_SW, v_q, i_SW, i_q,
+                                       closed, c_q_eff, at_end=at_end)
+            else:
+                br = _window_conductance(win, v_SW, g_SW, v_q, g_q,
+                                         i=i_SW, i_start=i_q, at_end=at_end)
             _, i_w, i_s_w, _, _ = br
             stats = _conduction_stats(v_SW, g_SW, times, v_q, g_q,
                                       branch=br)
@@ -2993,6 +3084,17 @@ def device_loss_summary(
 
         # Other kinds (sources, capacitors, ...) — skip silently.
 
+    # A capacitor loop dumped through a switch or diode inside one step: its
+    # charge is the record's (ReinitRecord.charges), on no stored row; the
+    # mean current takes it (i_rms cannot: an impulse has no finite RMS)
+    if times.size > 1:
+        from ._recorders import impulse_charge
+        for entry in summary:
+            if "i_avg" in entry:
+                q = impulse_charge(result, entry.get("name", ""), float(win.a), float(win.b))
+                if q:
+                    entry["i_avg"] = float(entry["i_avg"]) + q / T
+
     # Impulsive re-initialisation energy (task 6.4): its own category,
     # booked to the switch that entered the dependent mode. Not part of
     # E_total (the ideal element's v·i is 0 on both sides of the pulse).
@@ -3026,7 +3128,8 @@ def device_loss_summary(
                 RuntimeWarning, stacklevel=2)
 
     _event_limit_peaks(summary, builder,
-                       _views.diode_event_limits(result, times), win, switch_bits)
+                       _views.diode_event_limits(result, times), win,
+                       switch_bits, result)
 
     # The window every statistic above was taken over: from the first
     # SOLVED sample (t[1] on a run seeded with initial_state / i0= /

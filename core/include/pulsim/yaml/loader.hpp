@@ -209,7 +209,7 @@ inline void require_only_keys(const YAML::Node& dev, std::size_t idx,
                               std::initializer_list<std::string_view> allowed) {
     for (const auto& kv : dev) {
         const std::string key = kv.first.as<std::string>();
-        bool ok = key == "type" || key == "name";
+        bool ok = key == "type" || key == "name" || key == "position";
         for (const auto a : allowed) ok = ok || key == a;
         if (!ok) {
             std::string accepted;
@@ -342,6 +342,51 @@ inline void strict_keys(const YAML::Node& dev, std::size_t idx, const YAML::Node
 /// device. Strict keys; tables as nested lists:
 ///   e_on / e_off: {v: [...], i: [...], tj: [...], energy: [[[...]]]}
 ///   v_on:         {i: [...], tj: [...], v: [[...]]}
+inline void load_position(builder::CircuitBuilder& b, const YAML::Node& dev,
+                          std::size_t idx, const std::string& name) {
+    const YAML::Node pos = dev["position"];
+    if (!pos.IsMap()) {
+        throw std::runtime_error(std::format(
+            "yaml::load: device {}: 'position' must be a map",
+            device_label(dev, idx)));
+    }
+    strict_keys(dev, idx, pos, "position", {"layer", "slot", "x", "y"});
+    auto read_int = [&](const char* field) -> std::optional<int> {
+        const YAML::Node n = pos[field];
+        if (!n) return std::nullopt;
+        if (!n.IsScalar()) {
+            throw std::runtime_error(std::format(
+                "yaml::load: device {}: 'position.{}' must be a scalar integer",
+                device_label(dev, idx), field));
+        }
+        int val{};
+        if (!YAML::convert<int>::decode(n, val)) {
+            throw std::runtime_error(std::format(
+                "yaml::load: device {}: 'position.{}' must be an integer",
+                device_label(dev, idx), field));
+        }
+        return val;
+    };
+    auto read_real = [&](const char* field) -> std::optional<Real> {
+        const YAML::Node n = pos[field];
+        if (!n) return std::nullopt;
+        if (!n.IsScalar()) {
+            throw std::runtime_error(std::format(
+                "yaml::load: device {}: 'position.{}' must be a scalar number",
+                device_label(dev, idx), field));
+        }
+        Real val{};
+        if (!YAML::convert<Real>::decode(n, val) || !std::isfinite(val)) {
+            throw std::runtime_error(std::format(
+                "yaml::load: device {}: 'position.{}' must be a finite number",
+                device_label(dev, idx), field));
+        }
+        return val;
+    };
+    b.set_position(name, read_int("layer"), read_int("slot"),
+                   read_real("x"), read_real("y"));
+}
+
 inline void load_losses(builder::CircuitBuilder& b, const YAML::Node& dev,
                         std::size_t idx, const std::string& type,
                         const std::string& name) {
@@ -361,10 +406,12 @@ inline void load_losses(builder::CircuitBuilder& b, const YAML::Node& dev,
         const std::string key = kv.first.as<std::string>();
         if (key != "junction" && key != "Tj" && key != "heat_node" &&
             key != "e_on" && key != "e_off" && key != "v_on" &&
-            key != "conduction") {
+            key != "conduction" && key != "electrical_feedback" &&
+            key != "dT_refresh") {
             throw std::runtime_error(std::format(
                 "yaml::load: device {}: unknown key '{}' in losses (accepted: "
-                "junction, Tj, heat_node, e_on, e_off, v_on, conduction)",
+                "junction, Tj, heat_node, e_on, e_off, v_on, conduction, "
+                "electrical_feedback, dT_refresh)",
                 who, key));
         }
     }
@@ -445,6 +492,12 @@ inline void load_losses(builder::CircuitBuilder& b, const YAML::Node& dev,
     }
     s.conduction = cond == "table" ? thermal::ConductionHeat::Table
                                    : thermal::ConductionHeat::Electrical;
+    if (l["electrical_feedback"]) {
+        s.electrical_feedback = l["electrical_feedback"].as<bool>();
+    }
+    if (l["dT_refresh"]) {
+        s.dT_refresh = l["dT_refresh"].as<Real>();
+    }
     try {
         b.set_device_losses(std::move(s));
     } catch (const std::invalid_argument& ex) {
@@ -550,6 +603,7 @@ inline void load_device(
                 "yaml::load: device #{} (external_device) needs a 'name'", idx));
         }
         load_external_device(b, dev, idx);
+        if (dev["position"]) load_position(b, dev, idx, dev["name"].as<std::string>());
         return;
     }
 
@@ -1410,7 +1464,8 @@ inline void load_device(
         strict(dev, "power_mosfet",
                {"type", "name", "drain", "source", "gate", "K", "V_T",
                 "lambda", "kappa", "R_d", "C_gs", "C_gd", "C_ds", "R_g",
-                "L_s", "body_diode", "T_j", "rds_tc1", "rds_tc2", "vt_tc"});
+                "L_s", "body_diode", "T_j", "rds_tc1", "rds_tc2", "vt_tc",
+                "position"});
         auto cap = [&](const std::string& f) -> models::PowerMosfet::Capacitance {
             const YAML::Node n = dev[f];
             if (!n) return Real{0};
@@ -1467,7 +1522,7 @@ inline void load_device(
         // the power_mosfet capacitance map; `dc_bias: {v, C}` (v >= 0,
         // the first at 0) is an MLCC's small-signal C(v_bias) curve,
         // integrated into an ODD charge table (C taken even in v).
-        strict_keys(dev, idx, dev, type, {"type", "name", "from", "to", "law", "dc_bias"});
+        strict_keys(dev, idx, dev, type, {"type", "name", "from", "to", "law", "dc_bias", "position"});
         if (static_cast<bool>(dev["law"]) == static_cast<bool>(dev["dc_bias"])) {
             throw std::runtime_error(std::format(
                 "yaml::load: device {}: nonlinear_capacitor needs exactly one "
@@ -1517,6 +1572,7 @@ inline void load_device(
         // (one schema table for both, `ir::kKindYaml` / `kKindFields`).
         YAML::Node d = YAML::Clone(dev);
         d.remove("type");
+        d.remove("position");
         d["kind"] = type;
         try {
             ir::YamlIo::read_entry(b, d);
@@ -1544,6 +1600,7 @@ inline void load_device(
             "hysteretic_permeance, excess_loss, transmission_line");
     }
     if (dev["losses"]) load_losses(b, dev, idx, type, name);
+    if (dev["position"]) load_position(b, dev, idx, name);
 }
 
 /// Keys `load_simulation_options` reads. Anything else in the block
@@ -1683,7 +1740,7 @@ inline void warn_unknown_keys(
     };
     const auto it = table.find(type);
     if (it == table.end()) return {};
-    V keys{"type", "name", "losses"};
+    V keys{"type", "name", "losses", "position"};
     keys.insert(keys.end(), it->second.begin(), it->second.end());
     return keys;
 }

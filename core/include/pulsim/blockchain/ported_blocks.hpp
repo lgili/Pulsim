@@ -68,6 +68,10 @@ inline StepResetPair make_delay_step(BlockChain& chain,
     p.update = [blk, xi](ChainContext& ctx) { blk->push(resolve(xi, ctx)); };
     p.reset = [blk]() { blk->reset(); };
     chain.capture(blk);
+    ContinuousBlockDesc cd;
+    cd.kind = ContinuousBlockKind::UnsupportedDiscrete;
+    cd.kind_name = "DelayBlock";
+    chain.set_pending_continuous(std::move(cd));
     return p;
 }
 
@@ -296,6 +300,17 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
         b->output_low = param(p, kind, "output_low");
         b->state = param(p, kind, "state") != Real{0};
         unary(b); r.reset = [b] { b->reset(); }; chain.capture(b);
+        ContinuousBlockDesc cd;
+        cd.kind = ContinuousBlockKind::Comparator;
+        cd.kind_name = "Comparator";
+        cd.inputs = {BlockChain::to_cinput(in[0])};
+        cd.outputs = out;
+        cd.p0 = b->threshold;
+        cd.p1 = b->hysteresis;
+        cd.p2 = b->output_high;
+        cd.p3 = b->output_low;
+        cd.b0 = b->state;
+        chain.set_pending_continuous(std::move(cd));
         r.ad = [b, x = in[0], o = out[0]](AdTick& c) {
             AdReal st = c.state("state", b->state ? Real{1} : Real{0});
             const AdReal th = c.param("threshold", b->threshold);
@@ -312,6 +327,10 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
         b->slew_down = param(p, kind, "slew_down");
         b->state = param(p, kind, "state");
         binary(b); r.reset = [b] { b->reset(); }; chain.capture(b);
+        ContinuousBlockDesc cd;
+        cd.kind = ContinuousBlockKind::UnsupportedDiscrete;
+        cd.kind_name = "RateLimiter";
+        chain.set_pending_continuous(std::move(cd));
         r.ad = [b, x = in[0], d = in[1], o = out[0]](AdTick& c) {
             AdReal st = c.state("state", b->state);
             const AdReal up = c.param("slew_up", b->slew_up);
@@ -327,6 +346,10 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
         b->state = param(p, kind, "state");
         b->last_t = param(p, kind, "last_t");
         binary(b); r.reset = [b] { b->reset(); }; chain.capture(b);
+        ContinuousBlockDesc cd;
+        cd.kind = ContinuousBlockKind::UnsupportedDiscrete;
+        cd.kind_name = "SampleHold";
+        chain.set_pending_continuous(std::move(cd));
         r.ad = [b, x = in[0], tt = in[1], o = out[0]](AdTick& c) {
             AdReal st = c.state("state", b->state);
             AdReal lt = c.state("last_t", b->last_t);
@@ -349,6 +372,10 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
         b->xh.resize(std::max(b->xh.size(), b->num.size()));
         b->yh.resize(std::max<Size>(b->yh.size(), std::max<Size>(1, b->den.size())));
         unary(b); r.reset = [b] { b->reset(); }; chain.capture(b);
+        ContinuousBlockDesc cd;
+        cd.kind = ContinuousBlockKind::UnsupportedDiscrete;
+        cd.kind_name = "TransferFunction";
+        chain.set_pending_continuous(std::move(cd));
         r.ad = [b, x = in[0], o = out[0]](AdTick& c) {
             const Size nn = b->num.size(), nd = b->den.size();
             std::vector<AdReal> num(nn), den(nd);
@@ -381,6 +408,10 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
             c.put(o, b->update(vt, vs, resolve(q, c)));
         };
         r.reset = [b] { b->reset(); }; chain.capture(b);
+        ContinuousBlockDesc cd;
+        cd.kind = ContinuousBlockKind::UnsupportedDiscrete;
+        cd.kind_name = "StateMachine";
+        chain.set_pending_continuous(std::move(cd));
         r.ad = [b, t = in[0], s = in[1], q = in[2], o = out[0]](AdTick& c) {
             AdReal st = c.state("state", b->state);
             AdReal tp = c.state("trigger_prev", b->trigger_prev);
@@ -400,6 +431,15 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
         b->rail_min = param(p, kind, "rail_min");
         b->rail_max = param(p, kind, "rail_max");
         binary(b); r.reset = {};   // stateless
+        ContinuousBlockDesc cd;
+        cd.kind = ContinuousBlockKind::OpAmp;
+        cd.kind_name = "OpAmp";
+        cd.inputs = {BlockChain::to_cinput(in[0]), BlockChain::to_cinput(in[1])};
+        cd.outputs = out;
+        cd.p0 = b->gain;
+        cd.p1 = b->rail_min;
+        cd.p2 = b->rail_max;
+        chain.set_pending_continuous(std::move(cd));
         r.ad = [b, x = in[0], y = in[1], o = out[0]](AdTick& c) {
             const AdReal g = c.param("gain", b->gain);
             const AdReal lo = c.param("rail_min", b->rail_min);
@@ -415,6 +455,14 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
             throw ControlGraphBuildError("lookup_table_1d: xs and ys differ in length");
         }
         unary(b); r.reset = {};   // stateless
+        ContinuousBlockDesc cd;
+        cd.kind = ContinuousBlockKind::LookupTable1D;
+        cd.kind_name = "LookupTable1D";
+        cd.inputs = {BlockChain::to_cinput(in[0])};
+        cd.outputs = out;
+        cd.vec0 = b->xs;
+        cd.vec1 = b->ys;
+        chain.set_pending_continuous(std::move(cd));
         r.ad = [b, x = in[0], o = out[0]](AdTick& c) {
             const Size n = b->xs.size();
             std::vector<AdReal> xs(n), ys(n);
@@ -426,6 +474,13 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
         auto b = std::make_shared<PyMathBlock>();
         b->op = static_cast<int>(param(p, kind, "op"));
         binary(b); r.reset = {};   // stateless
+        ContinuousBlockDesc cd;
+        cd.kind = ContinuousBlockKind::Math;
+        cd.kind_name = "MathBlock";
+        cd.inputs = {BlockChain::to_cinput(in[0]), BlockChain::to_cinput(in[1])};
+        cd.outputs = out;
+        cd.p0 = static_cast<Real>(b->op);
+        chain.set_pending_continuous(std::move(cd));
         r.ad = [b, x = in[0], y = in[1], o = out[0]](AdTick& c) {
             const AdReal va = c.in(x, "a");
             c.put(o, pl_math(b->op, va, c.in(y, "b")));
@@ -435,6 +490,14 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
         b->tau = param(p, kind, "tau");
         b->state = param(p, kind, "state");
         binary(b); r.reset = [b] { b->reset(); }; chain.capture(b);
+        ContinuousBlockDesc cd;
+        cd.kind = ContinuousBlockKind::FirstOrderLowPass;
+        cd.kind_name = "FirstOrderLowPass";
+        cd.inputs = {BlockChain::to_cinput(in[0])};
+        cd.outputs = out;
+        cd.p0 = b->tau;
+        cd.p4 = b->state;
+        chain.set_pending_continuous(std::move(cd));
         r.ad = [b, x = in[0], d = in[1], o = out[0]](AdTick& c) {
             AdReal st = c.state("state", b->state);
             const AdReal tau = c.param("tau", b->tau);
@@ -448,11 +511,19 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
         b->frequency = param(p, kind, "frequency");
         b->phase = param(p, kind, "phase");
         binary(b); r.reset = {};   // stateless
+        ContinuousBlockDesc cd;
+        cd.kind = ContinuousBlockKind::UnsupportedDiscrete;
+        cd.kind_name = "PwmGenerator";
+        chain.set_pending_continuous(std::move(cd));
     } else if (kind == "ema") {
         auto b = std::make_shared<PyEma>();
         b->alpha = param(p, kind, "alpha");
         b->state = param(p, kind, "state");
         unary(b); r.reset = [b] { b->reset(); }; chain.capture(b);
+        ContinuousBlockDesc cd;
+        cd.kind = ContinuousBlockKind::UnsupportedDiscrete;
+        cd.kind_name = "MovingAverageFilter";
+        chain.set_pending_continuous(std::move(cd));
         r.ad = [b, x = in[0], o = out[0]](AdTick& c) {
             AdReal st = c.state("state", b->state);
             const AdReal a = c.param("alpha", b->alpha);
@@ -467,6 +538,16 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
         b->output_max = param(p, kind, "output_max");
         b->state = param(p, kind, "state");
         binary(b); r.reset = [b] { b->reset(); }; chain.capture(b);
+        ContinuousBlockDesc cd;
+        cd.kind = ContinuousBlockKind::Integrator;
+        cd.kind_name = "Integrator";
+        cd.inputs = {BlockChain::to_cinput(in[0])};
+        cd.outputs = out;
+        cd.p0 = b->gain;
+        cd.p1 = b->output_min;
+        cd.p2 = b->output_max;
+        cd.p4 = b->state;
+        chain.set_pending_continuous(std::move(cd));
         r.ad = [b, x = in[0], d = in[1], o = out[0]](AdTick& c) {
             AdReal st = c.state("state", b->state);
             const AdReal g = c.param("gain", b->gain);
@@ -483,6 +564,10 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
         b->state = param(p, kind, "state");
         b->prev_x = param(p, kind, "prev_x");
         binary(b); r.reset = [b] { b->reset(); }; chain.capture(b);
+        ContinuousBlockDesc cd;
+        cd.kind = ContinuousBlockKind::UnsupportedDiscrete;
+        cd.kind_name = "Differentiator";
+        chain.set_pending_continuous(std::move(cd));
         r.ad = [b, x = in[0], d = in[1], o = out[0]](AdTick& c) {
             AdReal st = c.state("state", b->state);
             AdReal px = c.state("prev_x", b->prev_x);
@@ -508,6 +593,19 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
             c.put(o, b->update(vs, vm, resolve(d, c)));
         };
         r.reset = [b] { b->reset(); }; chain.capture(b);
+        ContinuousBlockDesc cd;
+        cd.kind = ContinuousBlockKind::PIDController;
+        cd.kind_name = "PIDController";
+        cd.inputs = {BlockChain::to_cinput(in[0]), BlockChain::to_cinput(in[1])};
+        cd.outputs = out;
+        cd.p0 = b->Kp;
+        cd.p1 = b->Ki;
+        cd.p2 = b->output_min;
+        cd.p3 = b->output_max;
+        cd.p4 = b->integ;
+        cd.p5 = b->Kd;
+        cd.p6 = Real{0};   // Python PIDController uses discrete derivative_alpha
+        chain.set_pending_continuous(std::move(cd));
         r.ad = [b, s = in[0], m = in[1], d = in[2], o = out[0]](AdTick& c) {
             AdReal ig = c.state("integrator_state", b->integ);
             AdReal dv = c.state("derivative_state", b->deriv);
@@ -536,6 +634,13 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
             c.put(o, pl_sum(w.data(), x.data(), static_cast<int>(w.size())));
         };
         r.reset = {};   // stateless
+        ContinuousBlockDesc cd;
+        cd.kind = ContinuousBlockKind::Sum;
+        cd.kind_name = "Sum";
+        for (const auto& ir : in) cd.inputs.push_back(BlockChain::to_cinput(ir));
+        cd.outputs = out;
+        cd.vec0 = w;
+        chain.set_pending_continuous(std::move(cd));
         r.ad = [w, in, o = out[0]](AdTick& c) {
             std::vector<AdReal> wa(w.size()), x(in.size());
             for (Size i = 0; i < w.size(); ++i) wa[i] = c.param("weights[" + std::to_string(i) + "]", w[i]);
@@ -558,6 +663,12 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
             c.put(o, resolve(in[static_cast<Size>(idx) + 1], c));
         };
         r.reset = {};   // stateless
+        ContinuousBlockDesc cd;
+        cd.kind = ContinuousBlockKind::SignalMux;
+        cd.kind_name = "SignalMux";
+        for (const auto& ir : in) cd.inputs.push_back(BlockChain::to_cinput(ir));
+        cd.outputs = out;
+        chain.set_pending_continuous(std::move(cd));
         r.ad = [in, o = out[0]](AdTick& c) {   // the selector picks; no tangent through it
             const AdReal sel = c.in(in[0], "selector");
             if (!std::isfinite(sel.value())) {
@@ -578,6 +689,13 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
             for (Size i = 0; i < 3; ++i) c.put(out[i], d[i]);
         };
         r.reset = {};   // stateless
+        ContinuousBlockDesc cd;
+        cd.kind = ContinuousBlockKind::SVM;
+        cd.kind_name = "SpaceVectorModulator";
+        cd.inputs = {BlockChain::to_cinput(in[0]), BlockChain::to_cinput(in[1])};
+        cd.outputs = out;
+        cd.p1 = v_dc;
+        chain.set_pending_continuous(std::move(cd));
         r.ad = [v_dc, in, out](AdTick& c) {
             const AdReal vdc = c.param("v_dc", v_dc);
             const AdReal va = c.in(in[0], "v_alpha");
@@ -604,6 +722,18 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
             for (Size i = 0; i < out.size(); ++i) c.put(out[i], y[i]);
         };
         r.reset = {};   // stateless
+        ContinuousBlockDesc cd;
+        cd.kind = (clarke && !inv) ? ContinuousBlockKind::Clarke
+                : (clarke)        ? ContinuousBlockKind::InverseClarke
+                : (!inv)          ? ContinuousBlockKind::Park
+                                  : ContinuousBlockKind::InversePark;
+        cd.kind_name = (clarke && !inv) ? "ClarkeTransform"
+                     : (clarke)        ? "InverseClarkeTransform"
+                     : (!inv)          ? "ParkTransform"
+                                       : "InverseParkTransform";
+        for (const auto& ir : in) cd.inputs.push_back(BlockChain::to_cinput(ir));
+        cd.outputs = out;
+        chain.set_pending_continuous(std::move(cd));
         r.ad = [clarke, inv, in, out](AdTick& c) {
             const AdReal a = c.in(in[0], "in0");
             const AdReal b = c.in(in[1], "in1");
@@ -636,6 +766,10 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
             if (out.size() == 3) c.put(out[2], b->omega / (2.0 * 3.141592653589793));
         };
         r.reset = [b] { b->reset(); }; chain.capture(b);
+        ContinuousBlockDesc cd;
+        cd.kind = ContinuousBlockKind::UnsupportedDiscrete;
+        cd.kind_name = "PLL";
+        chain.set_pending_continuous(std::move(cd));
         r.ad = [b, in, out](AdTick& c) {
             AdReal th = c.state("theta_hat", b->theta);
             AdReal om = c.state("omega_hat", b->omega);
@@ -660,6 +794,12 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
             for (Index o : out) c.put(o, v);
         };
         r.reset = {};   // stateless
+        ContinuousBlockDesc cd;
+        cd.kind = ContinuousBlockKind::SignalDemux;
+        cd.kind_name = "SignalDemux";
+        cd.inputs = {BlockChain::to_cinput(in[0])};
+        cd.outputs = out;
+        chain.set_pending_continuous(std::move(cd));
         r.ad = [x = in[0], out](AdTick& c) {
             const AdReal v = c.in(x, "x");
             for (Index o : out) c.put(o, v);

@@ -266,8 +266,10 @@ def test_a_loss_port_on_an_ideal_switch_carries_its_impulse_into_the_junction(en
     heat = e["E_on"] + e["E_off"] + e["E_cond_electrical"] + e["E_impulse"]
     assert r.heat_injected + r.heat_pending == pytest.approx(heat, rel=1e-12)
     assert r.heat_injected == pytest.approx(dW, rel=1e-6)   # + 1e-9 J of table
-    tj = np.asarray(r.v("tj"))                  # row 0 is the unsolved seed
-    assert c_th * (tj[-1] - tj[1]) == pytest.approx(r.heat_injected, rel=1e-6)
+    tj = np.asarray(r.v("tj"))
+    # from Cth's initial 0 V (tj = 25 V): the jump is at t = 0, so trbdf2's row 1 (5e-11 s)
+    # already holds its heat since the loop entry is recorded at the start (row 1 read 25 V)
+    assert c_th * (tj[-1] - 25.0) == pytest.approx(r.heat_injected, rel=1e-6)
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)
         by = {x["name"]: x for x in device_loss_summary(b, r)}

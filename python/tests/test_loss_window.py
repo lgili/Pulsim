@@ -83,17 +83,21 @@ SW = {"Q1": {"E_on_ref": 20e-6, "E_off_ref": 30e-6, "V_ref": 24.0,
 # ---------------------------------------------------------------------
 # A1: the window
 # ---------------------------------------------------------------------
-@pytest.mark.parametrize("engine", [pytest.param("pwl", marks=pytest.mark.xfail(
-    strict=True, reason="release finding F-6-2 on the fixed engine too (since the restart rule "
-    "stores a jump's right limit and the split's located events beside the samples): "
-    "time_average(res.i) over 80-100 ms is 0.161315 A against 0.161026 A from the summary "
-    "(pwl dt=1e-7: 0.161005)")), "auto"])
+@pytest.mark.parametrize("engine", ["pwl", "auto"])
 def test_window_leaves_the_start_up_out(engine):
     """Measured: 2.3384 W over the run, 0.1358 W (pwl) / 0.1360 W
     (auto) over 80-100 ms. The windowed figure is the same conduction
     model applied to res.i over the window (the summary integrates
     |i| and i^2 of each step's line exactly, the trapezoid of the
-    samples does not: 0.2 % apart on the variable grid)."""
+    samples does not: 0.2 % apart on the variable grid). On pwl the
+    window's i_avg is the result's own average (``time_average(res,
+    probe)`` = ``res.avg``), as the exact-engine twin below reads the
+    event limits: the plain samples' trapezoid reads 0.1613148 A (each
+    stored turn-on row is a left limit; the restart rule starts the next
+    step elsewhere), ``res.avg`` and the summary 0.1610263 A, the exact
+    engine 0.1610306 A (2026-12-09). On trbdf2 the summary starts each
+    step from its stored row, i.e. the samples' line (0.1611056 A), while
+    ``res.avg`` starts it at the diode events' right limits (0.1613684 A)."""
     b, res = _run_bridge(engine)
     run = _rows(b, res, conduction_specs=COND)["BR__D1"]
     win = _rows(b, res, conduction_specs=COND, t_from=0.08)["BR__D1"]
@@ -105,7 +109,8 @@ def test_window_leaves_the_start_up_out(engine):
     assert win["t_window_start"] == 0.08
     assert win["t_window_end"] == pytest.approx(0.1, abs=1e-15)
     assert win["i_avg"] == pytest.approx(
-        p.time_average(t, i, t_from=0.08), rel=1e-9, abs=1e-12)
+        p.time_average(res, "i(BR__D1)", t_from=0.08) if engine == "pwl"
+        else p.time_average(t, i, t_from=0.08), rel=1e-9, abs=1e-12)
 
 
 def test_window_leaves_the_start_up_out_exact():

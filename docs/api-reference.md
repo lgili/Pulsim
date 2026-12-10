@@ -76,7 +76,7 @@ The one-call high-level API (proposal #3.3). Builds the PWL cache, derives a def
 | `dt` | `float` or `None` | `None` | Fixed time step, seconds. Passing it selects the fixed-step `pwl` engine; omit it to let `engine='auto'` pick the engine and step. |
 | `t_start` | `float` | `0.0` | Start time. |
 | `switch_fn` | `Callable[[float], SwitchStateMask]` | all closed | Switch driver. |
-| `b_extra_fn` | `Callable[[float], list[float]]` | `None` | Per-step addend to the residual F = J·x + b. An entry e on a voltage source's row gives v(+) − v(−) = V − e (write −v to add v); on a node row it draws a current e out of the node. Index rows with `pool.branch_var_id_for_source(id, graph)` / `node_id_of` AFTER the last `add_*`: a branch row is `num_nodes + k` and moves when a node is added. |
+| `b_extra_fn` | `Callable[[float], list[float]]` | `None` | Per-step addend to the residual F = J·x + b. An entry e on a voltage source's row gives v(+) − v(−) = V − e (write −v to add v); on a node row it draws a current e out of the node. Index rows with `pool.branch_var_id_for_source(id, graph)` / `node_id_of` AFTER the last `add_*`: a branch row is `num_nodes + k` and moves when a node is added. `fn.next_jump_after = lambda t: ...` declares its jumps; `fn.interpolate_between_steps = True` declares it linear between the grid instants (a value a `step_observer` sets every step): `pwl` then reads it at the step ends only and uses the line between them inside a step (restart stages, split pieces). Not both. `pwl` only, and kept for a sum only when every part declares it; otherwise a `pulsim.SourceTermWarning` says it is not applied. The first step of a run, of a resumed run and of each `Simulation.run_until` chunk reads by calls. |
 | `start_from_dc_op` | `bool` | `False` | Seed initial state from DC OP. |
 | `enable_nonlinear_refresh` | `bool` or `None` | `None` | `None`: the kernel stamps the Newton devices when the circuit has any. `True` forces the static chain. `False` on a circuit with a smooth / Shockley diode, MOSFET or IGBT raises `UnsupportedError` (it used to simulate them as open circuits). |
 | `max_newton_iterations` | `int` | `0` (engine default) | Newton iteration cap. |
@@ -404,7 +404,12 @@ r.feeding, res.recorder_feed                       # 'in-loop' | 'stored-arrays'
   restart's jump) is a Dirac: `integral` is the regular part on every
   engine, and the jump is reported by `res.reinit_records` (charge or
   flux `lambda_`, energy `dW`), counted in a window that contains its
-  instant or starts at it.
+  instant or starts at it. `res.avg` / `res.integral` / `time_average(res,
+  "i(X)")` and `device_loss_summary`'s `i_avg` do add a capacitor loop's
+  charge through device `X` where the record carries it
+  (`ReinitRecord.charges`, `pwl`); a recorder's window keeps the regular
+  part, so it reads less by that charge (a window that spans a
+  `resume_from` could not take the first run's records).
 - Event rows say how the right value was obtained (`event_resolution`):
   `'exact'` — the exact engine's right limit at the instant; `'settled'`
   — trbdf2's settled post-event state at the instant (the next line starts

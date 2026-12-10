@@ -150,6 +150,7 @@ if(PULSIM_BUILD_TESTS)
         tests/step/test_stepper.cpp
         tests/step/test_esdirk43.cpp  # add-high-order-stiff-integrator
         tests/step/test_sensitivity.cpp  # add-parameter-sensitivities group 5
+        tests/step/test_island_cm.cpp  # fix/pwl-island-weights
     )
     target_link_libraries(pulsim_core_step_tests
         PRIVATE
@@ -274,6 +275,7 @@ if(PULSIM_BUILD_TESTS)
         tests/layer2/test_controlled_sources.cpp        # add-controlled-source-set
         tests/layer2/test_permeance.cpp                 # add-permeance-magnetic-domain
         tests/layer2/test_block_laws_ad.cpp             # add-compiled-control-graph tick Jacobian
+        tests/layer2/test_continuous_control_graph.cpp  # add-compiled-control-graph 7.1-7.4
     )
     target_link_libraries(pulsim_core_layer2_tests
         PRIVATE

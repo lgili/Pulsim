@@ -235,10 +235,13 @@ public:
         next_edge_ = std::move(next_edge);
         plan_.undriven.clear();
     }
+    /// linear: the callback is linear between the grid instants (pwl reads
+    /// it at the step ends only; SimulationOptions::b_extra_linear)
     void set_source_term(solver::BExtraFn fn,
-                         std::function<Real(Real)> next_jump = {}) {
+                         std::function<Real(Real)> next_jump = {}, bool linear = false) {
         b_extra_ = std::move(fn);
         next_jump_ = std::move(next_jump);
+        b_linear_ = linear;
     }
     /// Every step (pwl only: the variable-step engine has no grid to ride).
     void set_step_observer(solver::StepObserverFn fn) {
@@ -249,6 +252,9 @@ public:
                 "it as a tick with its period (add_tick) on this engine.");
         }
         observer_ = std::move(fn);
+    }
+    void set_continuous_chain(blockchain::BlockChain* chain) {
+        cont_chain_ = chain;
     }
     /// A control tick at t_start + k*period (pwl: the first grid point at
     /// or after it; trbdf2: landed exactly).
@@ -461,6 +467,7 @@ public:
         solver::SimulationResult res;
         if (plan_.engine == Engine::FixedTrap) {
             auto so = to_simulation_options(opts_);
+            so.b_extra_linear = b_linear_;
             so.t_start = t_cursor_;
             so.t_end = t;
             events::TickPlan tp;
@@ -520,7 +527,8 @@ public:
             }
             res = solver::run_transient(cache, g, p, so, switch_fn, b_extra_,
                     dc_op, refresh_, observer, x0, cancel, resume, next_jump_,
-                    next_edge_, tp.rates.empty() ? nullptr : &tp, hooks);
+                    next_edge_, tp.rates.empty() ? nullptr : &tp, hooks,
+                    cont_chain_);
             if (ring_rows) ring_rows->finish(res);
         } else {
             auto to = to_trbdf2_options(opts_);
@@ -556,7 +564,7 @@ public:
             }
             res = solver::run_transient_trbdf2(cache, g, p, to, switch_fn,
                     b_extra_, x0o, &stats_, next_edge_, cancel, {}, refresh_,
-                    resume, tick_fn, hooks_);
+                    resume, tick_fn, hooks_, cont_chain_);
         }
         ran_ = true;  // only a completed call: a retry after a throw starts over
         snapshot_ = res.final_snapshot;
@@ -721,6 +729,7 @@ private:
     std::function<Real(Real)> next_edge_;
     solver::BExtraFn b_extra_;
     std::function<Real(Real)> next_jump_;
+    bool b_linear_ = false;
     solver::StepObserverFn observer_;
     solver::ShouldContinueFn cancel_;
     std::vector<Real> tick_periods_;
@@ -760,6 +769,7 @@ private:
     std::shared_ptr<streaming::LiveRing> live_ring_;
     std::function<void(Real)> progress_;
     events::StepHooks* hooks_ = nullptr;
+    blockchain::BlockChain* cont_chain_ = nullptr;
     std::optional<pwl::PwlStateSpaceCache> cache_;
     bool ran_ = false;
     bool dc_with_resume_ = false;

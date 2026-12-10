@@ -108,6 +108,13 @@ inline void resolve_b_extra(const pybind11::object& obj,
     }
 }
 
+/// A b_extra_fn declared linear between the grid instants (its
+/// `interpolate_between_steps` attribute: SimulationOptions::b_extra_linear).
+inline bool b_extra_linear(const pybind11::object& obj) {
+    return !obj.is_none() && pybind11::hasattr(obj, "interpolate_between_steps") &&
+           pybind11::bool_(obj.attr("interpolate_between_steps"));
+}
+
 /// A (t, x) step / tick callable: a control graph's CxxChainTick runs in
 /// C++ (no GIL per call); any other callable through pybind's caster.
 inline std::function<void(pulsim::Real, const pulsim::Vector&)> step_fn(
@@ -162,6 +169,7 @@ inline pybind11::dict trbdf2_stats_dict(const pulsim::solver::TrBdf2Stats& st) {
     d["n_factor_hits"] = st.n_factor_hits;
     d["n_conditioning_rejects"] = st.n_conditioning_rejects;
     d["h_conditioning_floor"] = st.h_conditioning_floor;
+    d["n_floor_rejects"] = st.n_floor_rejects;
     return d;
 }
 

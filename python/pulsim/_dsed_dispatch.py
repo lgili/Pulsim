@@ -967,6 +967,7 @@ def run_dsed_from_builder(
     mode_auto: Optional[dict] = None,
     output_rtol_explicit: bool = True,
     dt_out: Optional[float] = None,
+    cont_chain: Optional[Any] = None,
 ):
     """Run a PED simulation from a :class:`pulsim.CircuitBuilder`.
 
@@ -1116,6 +1117,22 @@ def run_dsed_from_builder(
                 "simulate(engine='dsed', integrator='bdf2', output_rtol=...): the "
                 "output-grid rule cuts the event-driven integrator's exact steps. "
                 "Drop integrator='bdf2', or drop output_rtol.")
+        integrator = "rk45"
+    if cont_chain is not None:
+        if not cont_chain.continuous_all_pwa:
+            blk_name, blk_kind = cont_chain.continuous_non_pwa_info
+            raise unsupported(
+                "dsed", "continuous_control", device=blk_name, kind=blk_kind,
+                message=
+                f"simulate(engine='dsed'): continuous block '{blk_name}' "
+                f"({blk_kind}) is not piecewise-affine; use engine='auto' or "
+                "engine='trbdf2'.")
+        if integrator == "bdf2":
+            raise unsupported(
+                "dsed", "integrator", message=
+                "simulate(engine='dsed', integrator='bdf2'): continuous "
+                "control graphs run on the event-driven RK45 integrator. "
+                "Drop integrator='bdf2'.")
         integrator = "rk45"
     if dt_out is not None:
         _check_dt_out(dt_out, output_rtol, store_every, fixed_step, resume_from)
@@ -1325,7 +1342,9 @@ def run_dsed_from_builder(
         )) from e
 
     # ---- Stage 3: initial state -------------------------------------
-    n_state = adapter.n_state
+    n_circ_state = adapter.n_state
+    n_cont = int(cont_chain.continuous_n_states) if cont_chain is not None else 0
+    n_state = n_circ_state + n_cont
     full_x0 = None
     ambiguous = False
     if opts.initial_state is not None:
@@ -1338,6 +1357,9 @@ def run_dsed_from_builder(
             # accepted only where both readings give the same state.
             full_x0, x0 = x0, np.zeros(n_state, dtype=float)
             ambiguous = n_mna == n_state
+        elif cont_chain is not None and n_cont > 0 and x0.shape == (n_circ_state,):
+            x0 = np.concatenate([
+                x0, np.asarray(cont_chain.continuous_initial_state(), dtype=float)])
         elif x0.shape != (n_state,):
             raise _options_error(
                 "initial_state",
@@ -1345,7 +1367,12 @@ def run_dsed_from_builder(
                 f"{x0.shape}, expected ({n_state},)."
             )
     else:
-        x0 = np.zeros(n_state, dtype=float)
+        if cont_chain is not None and n_cont > 0:
+            x0 = np.concatenate([
+                np.zeros(n_circ_state, dtype=float),
+                np.asarray(cont_chain.continuous_initial_state(), dtype=float)])
+        else:
+            x0 = np.zeros(n_state, dtype=float)
 
     t_window = float(t_end) - float(opts.t_start)
     if resume_from is not None:   # the run's own clock: t_end is absolute
@@ -1387,6 +1414,8 @@ def run_dsed_from_builder(
         builder, cache,
         b_extra_fn if b_extra_fn is not None else None,
         loss_port=bool(_loss_names))
+    if cont_chain is not None:
+        native_adapter.set_continuous_chain(cont_chain)
     # 13.2: engine='exact' refuses a segment with no exact step
     native_adapter.set_refuse_implicit(not allow_implicit_segments)
     ic_adjustment = None
@@ -1396,7 +1425,7 @@ def run_dsed_from_builder(
         x0 = np.asarray(x0, dtype=float)
         nn = builder.graph.num_nodes
         scale = max(1.0, float(np.abs(full_x0[:nn]).max(initial=0.0)))
-        if ambiguous and not np.allclose(x0, full_x0, rtol=0.0, atol=1e-12 * scale):
+        if ambiguous and not np.allclose(x0[:n_circ_state], full_x0[:n_circ_state], rtol=0.0, atol=1e-12 * scale):
             raise _InconsistentInitialState(
                 f"simulate(engine='dsed'): initial_state has {n_state} entries, "
                 "both the reduced state size and the full-MNA size of this "
@@ -1414,6 +1443,8 @@ def run_dsed_from_builder(
             builder)
     resume_kw = {}
     if resume_from is not None:
+        if cont_chain is not None:
+            native_adapter.restore_continuous_snapshot(resume_from)
         x0 = _resume_state(resume_from, native_adapter, initial_mask,
                            builder, n_state)
         resume_kw = {"resume": resume_from,

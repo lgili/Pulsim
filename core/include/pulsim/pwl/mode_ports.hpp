@@ -95,6 +95,21 @@ public:
     [[nodiscard]] const std::vector<events::DiodePort>& ports() const noexcept {
         return ports_;
     }
+    /// Rebuild ports and invalidate cached site/b_const/scale state after
+    /// online electrical feedback updated diode parameters in `pool_`/`diodes`.
+    void refresh_after_feedback(const DiodeEventState& diodes) {
+        ports_.clear();
+        const auto& es = diodes.entries();
+        ports_.reserve(es.size());
+        for (const auto& d : es) {
+            ports_.push_back(events::DiodePort{
+                d.var >= 0 ? pool_.branch_R_on(d.branch_id) : Real{1} / d.g_on,
+                d.g_off, d.V_f, d.V_th});
+        }
+        bconst_cache_.clear();
+        site_cache_.clear();
+        scale_fixed_.reset();
+    }
     /// Port j is an ideal diode (R_on = 0): posed OFF in the site's mask.
     [[nodiscard]] bool ideal(std::size_t j) const noexcept {
         return ports_[j].R_on == Real{0};

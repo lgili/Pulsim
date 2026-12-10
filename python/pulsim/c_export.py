@@ -93,6 +93,15 @@ def export_c(chain, builder, outputs, *, prefix: str = "pulsim_graph"
             raise _refuse(
                 f"block '{spec.name}' is a C block: its compiled object has "
                 "no source to inline; export the graph around it")
+        if getattr(spec.rate, "is_continuous", False):
+            raise _refuse(
+                f"block '{spec.name}' ({cls}) is in a Continuous group; "
+                "export_c supports discrete-rate graphs only")
+    if getattr(chain.rate, "is_continuous", False):
+        first = chain.blocks[0].name if chain.blocks else "chain"
+        raise _refuse(
+            f"block '{first}' runs in a Continuous rate group; "
+            "export_c supports discrete-rate graphs only")
     if chain.rate is None and all(s.rate is None for s in chain.blocks):
         raise _refuse(
             "the graph has no Rate: its blocks run on every solver step "
@@ -109,6 +118,15 @@ def export_c(chain, builder, outputs, *, prefix: str = "pulsim_graph"
     finally:
         (chain._cxx_chain, chain._groups, chain._block_rates,
          chain._dt) = saved
+    if cxx.has_continuous:
+        bad = next(
+            (s.name for i, s in enumerate(chain.blocks)
+             if getattr(block_rates.get(i) if isinstance(block_rates, dict)
+                        else block_rates[i], "is_continuous", False)),
+            chain.blocks[0].name if chain.blocks else "chain")
+        raise _refuse(
+            f"block '{bad}' is in a Continuous rate group; "
+            "export_c supports discrete-rate graphs only")
     rates = sorted(groups, key=groups.get)
     for r in rates:
         if r._delay()[0] != 0:

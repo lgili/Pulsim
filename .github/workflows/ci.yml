@@ -139,10 +139,12 @@ jobs:
   # =============================================================================
   python-tests:
     runs-on: ${{ matrix.os }}
-    # A full run takes 15-45 min. On macos-15 / 3.10 the interpreter has twice
-    # hung at exit after pytest printed its summary; without a limit the job
-    # holds a runner for GitHub's 6 h default.
-    timeout-minutes: 90
+    # On macos-15 / 3.10 the interpreter has twice hung at exit after pytest
+    # printed its summary; without a limit the job holds a runner for GitHub's
+    # 6 h default. Measured 2026-12-09 on macos-15: the package build takes 22
+    # to 69 min by the runner (same tree), the tests 19 to 26 min; at 90 min
+    # five jobs of two runs were cancelled mid-suite with no test failing.
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -216,7 +218,9 @@ jobs:
   reference-smoke:
     runs-on: ${{ matrix.os }}
     continue-on-error: true
-    timeout-minutes: 60
+    # The macOS build step alone took 45, 58 and 81 min on 2026-12-10 (Linux: 6 min);
+    # at 60 the job was cancelled while still building.
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:

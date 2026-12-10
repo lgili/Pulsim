@@ -131,6 +131,11 @@ class DiodeStateTrace:
     def current(self) -> np.ndarray:
         if self.i_branch is not None:
             return self.i_branch
+        if isinstance(self.g_on, np.ndarray) or isinstance(self.V_f, np.ndarray):
+            if not isinstance(self.V_f, np.ndarray) and not self.V_f:
+                return np.where(self.closed, self.g_on, self.g_off) * self.v
+            return np.where(self.closed, self.g_on * (self.v - self.V_f),
+                            self.g_off * self.v)
         if self.i_law is None and self._law is not None:
             self.i_law = self._read_law(False)
         return self.i_law
@@ -141,6 +146,14 @@ class DiodeStateTrace:
         if self.i_branch is not None:
             return (self.i_branch_start if self.i_branch_start is not None
                     else self.i_branch)
+        if isinstance(self.g_on, np.ndarray) or isinstance(self.V_f, np.ndarray):
+            if self.closed_start is None:
+                return self.current
+            if not isinstance(self.V_f, np.ndarray) and not self.V_f:
+                return np.where(self.closed_start, self.g_on, self.g_off) * self.v_start
+            return np.where(self.closed_start,
+                            self.g_on * (self.v_start - self.V_f),
+                            self.g_off * self.v_start)
         if self.i_law_start is None and self._law is not None and self._law[6] is not None:
             self.i_law_start = self._read_law(True)
         return self.i_law_start if self.i_law_start is not None else self.current
@@ -153,7 +166,7 @@ class DiodeStateTrace:
                                "current was read")
         states = states_s if start else _views.states_as_array(result)
         return law_current(b, name, bid, states, _views.times_as_array(result),
-                           c_s if start else closed)
+                           c_s if start else closed, result=result)
 
     @property
     def conducting(self) -> np.ndarray:
@@ -368,7 +381,9 @@ def _exempt_edge_layer(edge, times, v, closed, V_f, V_on, exempt, nodes) -> None
         if not 0 <= k < n - 1:
             continue
         left = bool(closed[k])
-        last = (v_rl[r] - V_on) if left else (V_f - v_rl[r])   # the new bit's, at x(t_e+)
+        v_on_k = V_on[k] if isinstance(V_on, np.ndarray) else V_on
+        v_f_k = V_f[k] if isinstance(V_f, np.ndarray) else V_f
+        last = (v_rl[r] - v_on_k) if left else (v_f_k - v_rl[r])   # the new bit's, at x(t_e+)
         j = k + 1
         while (j < n and bool(closed[j]) != left and 0 < dv[j] <= last
                and times[j] - times[k] <= span_dt):
@@ -392,13 +407,16 @@ def _on_landings_in_envelope(tr, on_land, rest, states, times,
     the larger of the two on its ON rows."""
     rows = np.flatnonzero(on_land)
     if (rows.size and not ohmic and tr._law is not None and tr.i_law is None
+            and not isinstance(tr.g_on, np.ndarray)
+            and not isinstance(tr.V_f, np.ndarray)
             and math.isfinite(tr.g_on) and math.isfinite(tr.g_off)
             and np.isfinite(states).all()):
         k = int(np.where(rest & tr.closed, tr.v, -np.inf).argmax())
         if rest[k] and tr.closed[k]:
-            b, name, bid = tr._law[:3]
+            b, name, bid, ref = tr._law[:4]
             rows = np.append(rows, k)
-            i = np.abs(law_current(b, name, bid, states[rows], times[rows], tr.closed[rows]))
+            i = np.abs(law_current(b, name, bid, states[rows], times[rows],
+                                   tr.closed[rows], result=ref()))
             if i[-1] >= i[:-1].max():
                 return on_land
     i_abs = np.abs(tr.current)
@@ -464,6 +482,15 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
         f, to = d["nodes"]
         v = node_v(states, int(f)) - node_v(states, int(to))
         name = str(d.get("name", ""))
+        from .loss_tables import feedback_params_series as _fb_params
+        g_on_eff, V_f_eff = _fb_params(result, name, times, g_on, V_f)
+        if isinstance(V_f_eff, np.ndarray):
+            v_th_margin = max(0.0, V_th - V_f)
+            V_th_eff = V_f_eff + v_th_margin
+            V_on_eff = np.where(V_f_eff == 0.0, V_th_eff,
+                                np.maximum(V_th_eff, V_f_eff))
+        else:
+            V_on_eff = V_on
         bit = bits.get(bid)
         if rec is not None and bit is not None:
             closed = np.asarray(rec[:, bit], dtype=bool)
@@ -472,10 +499,12 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
                 v_s = (node_v(states_s, int(f))
                        - node_v(states_s, int(to)))
                 c_s = np.asarray(rec_s[:, bit], dtype=bool)
-            tr = DiodeStateTrace(branch_id=bid, name=name, g_on=g_on,
+            tr = DiodeStateTrace(branch_id=bid, name=name, g_on=g_on_eff,
                                  g_off=g_off, V_th=V_th, v=v,
                                  closed=closed, recorded=True,
-                                 v_start=v_s, closed_start=c_s, V_f=V_f)
+                                 v_start=v_s, closed_start=c_s, V_f=V_f_eff)
+            if isinstance(V_f_eff, np.ndarray):
+                tr._v_th_margin = max(0.0, V_th - V_f) if V_f else max(V_th, 0.0)
             if prm.get("branch_form") and not np.isfinite(g_on):
                 col = int(builder.pool.branch_var_id_for_switch(bid, builder.graph))
                 # copies: a view's base is the result, and this trace is cached on it
@@ -527,31 +556,31 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
             # An ON landing's exemption decides a verdict only where it is
             # reverse-biased (on_rev below): the envelope is read there alone.
             exempt = unsolved | (landing & ~closed & (v <= v_env))
-            need = landing & closed & (v - V_f < -1e-3)
+            need = landing & closed & (v - V_f_eff < -1e-3)
             # an ideal branch-form diode (R_on = 0) sits AT V_f when ON: a reverse-biased
             # ON row is no landing artefact, whatever its solved current reads
             if need.any() and not (prm.get("branch_form") and not math.isfinite(g_on)):
                 exempt |= _on_landings_in_envelope(
                     tr, need, rest, states, times,
                     bool(prm.get("branch_form")) and math.isfinite(g_on))
-            _exempt_edge_layer(edge, times, v, closed, V_f, V_on, exempt,
+            _exempt_edge_layer(edge, times, v, closed, V_f_eff, V_on_eff, exempt,
                                (int(f), int(to)))
             # A gated device (IGBT, GTO, thyristor) blocks forward
             # voltage while its gate is off: OFF under forward bias is
             # its law, not a missed turn-on. With its gate ON it is a
             # missed turn-on like a diode's; without a gate record, not
             # judged.
-            off_fwd = ~exempt & ~closed & (v - V_on > 1e-3) & (v > 1e-3)
+            off_fwd = ~exempt & ~closed & (v - V_on_eff > 1e-3) & (v > 1e-3)
             if "gate" in prm:
                 if gates is not None and bit is not None:
                     off_fwd &= gates[:, bit]
                 else:
                     off_fwd[:] = False
-            on_rev = ~exempt & closed & (v - V_f < -1e-3)
+            on_rev = ~exempt & closed & (v - V_f_eff < -1e-3)
             viol = off_fwd | on_rev
             if viol.any():
                 tr.n_rule_violations = int(viol.sum())
-                dv = np.where(closed, V_f - v, v - V_on)
+                dv = np.where(closed, V_f_eff - v, v - V_on_eff)
                 tr.max_violation_V = float(dv[viol].max())
                 tv = times[viol]
                 tr.violation_t_range = (float(tv.min()), float(tv.max()))
@@ -561,17 +590,21 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
                 # biased).
                 kinds = []
                 if on_rev.any():
+                    vf_tag = (
+                        " (v_D < V_f)" if isinstance(V_f_eff, np.ndarray)
+                        else (f" (v_D < V_f = {V_f:g} V)" if V_f else ""))
                     kinds.append(
-                        f"ON while reverse-biased"
-                        f"{f' (v_D < V_f = {V_f:g} V)' if V_f else ''} "
-                        f"on {int(on_rev.sum())} samples, by up to "
-                        f"{float((V_f - v[on_rev]).max()):.3g} V")
+                        f"ON while reverse-biased{vf_tag}"
+                        f" on {int(on_rev.sum())} samples, by up to "
+                        f"{float(((V_f_eff - v)[on_rev]).max()):.3g} V")
                 if off_fwd.any():
+                    von_tag = (
+                        "V_on" if isinstance(V_f_eff, np.ndarray)
+                        else f"{'V_on' if V_f else 'V_th'} = {V_on:g} V")
                     kinds.append(
-                        f"OFF while forward-biased above "
-                        f"{'V_on' if V_f else 'V_th'} = "
-                        f"{V_on:g} V on {int(off_fwd.sum())} samples, by "
-                        f"up to {float((v - V_on)[off_fwd].max()):.3g} V")
+                        f"OFF while forward-biased above {von_tag}"
+                        f" on {int(off_fwd.sum())} samples, by "
+                        f"up to {float(((v - V_on_eff)[off_fwd]).max()):.3g} V")
                 n_land = int((viol & landing).sum())
                 if n_land:
                     kinds.append(

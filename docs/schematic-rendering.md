@@ -81,6 +81,23 @@ role_map, parsing error), the legacy force-directed layout runs. It
 produces a sensible if generic placement with ground anchored to the
 south rail and voltage sources on the west edge.
 
+## Placement hints
+
+Since 3.1.0 a component can carry a placement hint that the native
+backend honours instead of its own choice:
+
+```python
+b.set_position("V1", layer=0, slot=0)     # column 0, row 0 of the layered layout
+b.set_position("R1", layer=1, slot=0)
+b.set_position("C1", x=120.0, y=40.0)     # or absolute coordinates
+```
+
+`layer` / `slot` place the part in the layered layout's grid; `x` / `y`
+pin it to coordinates. A name that no component (or part of a
+multi-part device, `name.<part>`) carries is refused. In YAML the same
+hint is a `position:` block on the device (`layer`, `slot`, `x`, `y`).
+Hints change the drawing only, never the simulation.
+
 ## Output formats
 
 `render_layout(layout, path)` infers the format from the file

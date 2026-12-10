@@ -460,7 +460,8 @@ edge. AI_GUIDE and the dsed overview already said `dt_max / 10`. No number moves
 start's settle / projection moved by more than 1e-6 of max(|x0_i|, the circuit's scale of its kind)
 gets a record at t0, kind `start_projection`, states = the moved ones, `projection_gap` = the largest
 move, dW = ½ΔᵀWΔ (W the mode's energy weight, else diag(C, L) — mutual terms of coupled windings
-left out there, a named shortcut). In the ideal limit ½ΔᵀWΔ is the jump's loss including the
+left out there, a named shortcut; gone 2026-12-10: every mode with coupled windings now has its
+weight, and the event projection's cut_set record read 17x the leakage energy without it). In the ideal limit ½ΔᵀWΔ is the jump's loss including the
 sources' impulsive work (10 V onto 1 nF at 8 V: V·CΔv − ΔE = 2 nJ = ½C(2 V)²), as for the
 dependent-state records. Not written when the start already wrote dependent-state records. The
 threshold is 1e-6, not reinit's 1e-9: from rest a reverse-biased diode's g_off leakage (10 V · 1 nS =

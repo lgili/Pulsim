@@ -24,6 +24,7 @@ TEST_CASE("LteController: save/load round-trips every slot bit-exactly",
     c.h_mem_diode = {0.0, 2.5e-8, 1.0 / 7.0, 0.0};
     c.diode_slot = 2;
     c.gate_parity = 1;
+    c.floor_reject_off = true;
     const step::ControllerState s = c.save();
     CHECK(s.kind == step::ControllerState::Kind::Lte);
 
@@ -36,6 +37,7 @@ TEST_CASE("LteController: save/load round-trips every slot bit-exactly",
     CHECK(d.h_mem_diode == c.h_mem_diode);
     CHECK(d.diode_slot == 2);
     CHECK(d.gate_parity == 1);
+    CHECK(d.floor_reject_off);
 
     step::LteController none;   // the "no slot" sentinels survive too
     none.h = 1e-6;
@@ -46,6 +48,8 @@ TEST_CASE("LteController: save/load round-trips every slot bit-exactly",
     CHECK(e.diode_slot == Size(-1));
     CHECK(e.pending_gate_slot == -1);
     CHECK(e.h_mem_diode.empty());
+    CHECK_FALSE(e.floor_reject_off);
+    CHECK(none.save().v[5] == 0.0);   // the default writes what older builds wrote
 }
 
 TEST_CASE("LteController: refuses a state it did not write", "[step]") {
@@ -61,7 +65,7 @@ TEST_CASE("LteController: refuses a state it did not write", "[step]") {
     ok.h_mem_diode = {0.0, 0.0};
     const auto good = ok.save();
     for (const auto& [i, v] : std::vector<std::pair<std::size_t, Real>>{
-             {3, 2.0}, {4, 2.0}, {4, 0.5}, {5, 3.0}, {0, 0.0},
+             {3, 2.0}, {4, 2.0}, {4, 0.5}, {5, 4.0}, {5, 0.5}, {0, 0.0},
              {1, std::numeric_limits<Real>::quiet_NaN()}}) {
         auto b = good;
         b.v[i] = v;

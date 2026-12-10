@@ -21,6 +21,7 @@
 // run (`save` / `load`) is the physical subset, `to_flat`, in the block
 // order of `device::kStateBlocks`.
 
+#include "pulsim/blockchain/continuous.hpp"
 #include "pulsim/device/device_state.hpp"
 #include "pulsim/device/kind.hpp"
 #include "pulsim/numeric/types.hpp"
@@ -91,13 +92,64 @@ public:
     void init(const topology::Graph& graph, const DevicePool& pool) {
         for_each([&](auto& k) { k.init(graph, pool); });
     }
+
+    void bind_continuous(blockchain::ContinuousRuntimeState* cont,
+                         const std::vector<Real>* ext_sig,
+                         bool inline_pwa,
+                         Real t_start = Real{0}) noexcept {
+        cont_ = cont;
+        cont_ext_sig_ = ext_sig;
+        cont_inline_pwa_ = inline_pwa;
+        cont_t_start_ = t_start;
+        cont_t_ = &cont_t_start_;
+        cont_h_ = nullptr;
+        cont_stage_active_ = false;
+    }
+    void bind_continuous_ctx(const Real* t_ptr, const Real* h_ptr) noexcept {
+        if (t_ptr) cont_t_ = t_ptr;
+        if (h_ptr) cont_h_ = h_ptr;
+    }
+    [[nodiscard]] bool has_continuous() const noexcept {
+        return cont_ != nullptr && cont_->any();
+    }
+
     [[nodiscard]] bool any() const noexcept {
-        bool a = false;
+        bool a = has_continuous();
         for_each([&](const auto& k) { a = a || !k.empty(); });
         return a;
     }
     void seed_from_dc_op(const Vector& x) {
         for_each([&](auto& k) { k.seed_from_dc_op(x); });
+        if (has_continuous()) {
+            cont_->refresh_derivatives(x, *cont_ext_sig_, cont_t_start_, cont_inline_pwa_);
+        }
+    }
+
+    static device::Formula formula_of_stage(TrBdf2Stage st) noexcept {
+        switch (st) {
+        case TrBdf2Stage::BackwardEuler: return device::Formula::BackwardEuler;
+        case TrBdf2Stage::Bdf2Stage2:    return device::Formula::Bdf2Stage2;
+        default:                         return device::Formula::Trapezoidal;
+        }
+    }
+
+    Real stamp_continuous(const Vector& x, sparse::Matrix& J_nl, Vector& f_nl,
+                          Real t, Real h, TrBdf2Stage stage) const {
+        if (!has_continuous()) return Real{0};
+        const device::StepCtx ctx{t, formula_of_stage(stage), h};
+        const Vector& base = (cont_stage_active_ && stage == TrBdf2Stage::BackwardEuler)
+            ? cont_->stage_psi : cont_->xc_n;
+        // Keep J_nl sparsity pattern invariant across PWA region transitions.
+        for (const auto& jp : cont_->sg->jac_pattern) {
+            if (jp.row >= 0 && jp.row < J_nl.rows() && jp.col >= 0 && jp.col < J_nl.cols()) {
+                J_nl.coeffRef(jp.row, jp.col) += Real{0};
+            }
+        }
+        cont_->sg->solve_and_stamp(
+            x, ctx, base, cont_->xdot_n, cont_->xc_gamma, *cont_ext_sig_,
+            cont_inline_pwa_, cont_->regions, cont_->cmp_states,
+            cont_->xc_work, cont_->cont_vals, &J_nl, &f_nl);
+        return Real{0};
     }
 
     /// Commit the just-solved step of `h` under `stage` (the rule its
@@ -111,6 +163,11 @@ public:
             }
             k.commit(x, h, stage);
         });
+        if (has_continuous()) {
+            const Real tc = cont_t_ ? *cont_t_ : cont_t_start_;
+            cont_->commit(x, h, formula_of_stage(stage), tc, *cont_ext_sig_,
+                          cont_inline_pwa_, cont_stage_active_ ? &cont_->stage_psi : nullptr);
+        }
     }
     void capture_gamma(const Vector& x_gamma) {
         for_each([&](auto& k) {
@@ -120,6 +177,11 @@ public:
             }
             k.capture_gamma(x_gamma);
         });
+        if (has_continuous()) {
+            const Real tc = cont_t_ ? *cont_t_ : cont_t_start_;
+            const Real hc = cont_h_ ? *cont_h_ : Real{0};
+            cont_->capture_gamma(x_gamma, hc, tc, *cont_ext_sig_, cont_inline_pwa_);
+        }
     }
 
     // ---- the device path (DECISIONS #23) ----
@@ -179,6 +241,7 @@ public:
     [[nodiscard]] std::size_t stage_rows() const {
         std::size_t n = 0;
         for_each([&n](const auto& k) { n += k.stage_rows(); });
+        if (has_continuous()) n += cont_->sg->n_states();
         return n;
     }
     void stage_start(Real hh, Real* q0, Real* hqd0) const {
@@ -187,6 +250,14 @@ public:
             q0 += k.stage_rows();
             hqd0 += k.stage_rows();
         });
+        if (has_continuous()) {
+            const Size nx = cont_->sg->n_states();
+            for (Size r = 0; r < nx; ++r) {
+                const auto ir = static_cast<Index>(r);
+                q0[r] = cont_->xc_n[ir];
+                hqd0[r] = hh * cont_->xdot_n[ir];
+            }
+        }
     }
     /// Base ψ of every row, and ψ − q_n(step start) built from increments.
     void stage_base(const Real* psi, const Real* dpsi) {
@@ -195,6 +266,12 @@ public:
             psi += k.stage_rows();
             dpsi += k.stage_rows();
         });
+        if (has_continuous()) {
+            const Index nx = static_cast<Index>(cont_->sg->n_states());
+            cont_->stage_psi.resize(nx);
+            for (Index r = 0; r < nx; ++r) cont_->stage_psi[r] = psi[r];
+            cont_stage_active_ = true;
+        }
     }
     /// d = q(x) − ψ per row (ψ: the bases just set; the charge kinds read
     /// the K0/K1 of the stage's last stamp).
@@ -204,6 +281,22 @@ public:
             psi += k.stage_rows();
             d += k.stage_rows();
         });
+        if (has_continuous()) {
+            const Size nx = cont_->sg->n_states();
+            const Real tc = cont_t_ ? *cont_t_ : cont_t_start_;
+            const Real hc = cont_h_ ? *cont_h_ : Real{0};
+            const device::StepCtx ctx{tc, device::Formula::BackwardEuler, hc};
+            Vector psi_v(static_cast<Index>(nx));
+            for (Size r = 0; r < nx; ++r) psi_v[static_cast<Index>(r)] = psi[r];
+            Vector xc_tmp = psi_v;
+            cont_->sg->solve_and_stamp(
+                x, ctx, psi_v, cont_->xdot_n, cont_->xc_gamma,
+                *cont_ext_sig_, cont_inline_pwa_, cont_->regions, cont_->cmp_states,
+                xc_tmp, cont_->cont_vals, nullptr, nullptr);
+            for (Size r = 0; r < nx; ++r) {
+                d[r] = xc_tmp[static_cast<Index>(r)] - psi[r];
+            }
+        }
     }
     /// Commit the stage just solved from the bases set (backward Euler of
     /// h_e); `h_step` is the whole step (an external model's accept()).
@@ -227,6 +320,11 @@ public:
                 k.commit(x, h_e, TrBdf2Stage::BackwardEuler);
             }
         });
+        if (has_continuous()) {
+            const Real tc = cont_t_ ? *cont_t_ : cont_t_start_;
+            cont_->commit(x, h_e, device::Formula::BackwardEuler, tc,
+                          *cont_ext_sig_, cont_inline_pwa_, &cont_->stage_psi);
+        }
     }
     /// TR-BDF2's error estimate, between the BDF2 solve and the commit:
     /// per q row, q − q_n at the γ point (the stage-1 capture) and at the
@@ -238,6 +336,22 @@ public:
             dqg += k.stage_rows();
             dq1 += k.stage_rows();
         });
+        if (has_continuous()) {
+            const Size nx = cont_->sg->n_states();
+            const Real tc = cont_t_ ? *cont_t_ : cont_t_start_;
+            const Real hc = cont_h_ ? *cont_h_ : Real{0};
+            const device::StepCtx ctx{tc, device::Formula::Bdf2Stage2, hc};
+            Vector xc_1 = cont_->xc_gamma;
+            cont_->sg->solve_and_stamp(
+                x1, ctx, cont_->xc_n, cont_->xdot_n, cont_->xc_gamma,
+                *cont_ext_sig_, cont_inline_pwa_, cont_->regions, cont_->cmp_states,
+                xc_1, cont_->cont_vals, nullptr, nullptr);
+            for (Size r = 0; r < nx; ++r) {
+                const auto ir = static_cast<Index>(r);
+                dqg[r] = cont_->xc_gamma[ir] - cont_->xc_n[ir];
+                dq1[r] = xc_1[ir] - cont_->xc_n[ir];
+            }
+        }
     }
     /// Per q row: atol_q / atol, the device's own conversion from the
     /// electrical unknown its charge or flux follows (a capacitance, an
@@ -253,21 +367,46 @@ public:
             }
             s += n;
         });
+        if (has_continuous()) {
+            const Size nx = cont_->sg->n_states();
+            for (Size r = 0; r < nx; ++r) {
+                const Real sc = cont_->sg->states[r].scale;
+                s[r] = (sc > Real{0} && std::isfinite(sc)) ? sc : Real{1};
+            }
+        }
     }
 
     /// After the stages: every scratch of the stage form back to rest.
     void stage_clear() {
         for_each([](auto& k) { k.stage_clear(); });
+        cont_stage_active_ = false;
     }
 
     /// SDIRK restart: pseudo previous state x0 + c·(x1 − x0).
     void extrapolate_previous(const Vector& x1, Real c) {
         for_each([&](auto& k) { k.extrapolate_previous(x1, c); });
+        if (has_continuous()) {
+            const Real tc = cont_t_ ? *cont_t_ : cont_t_start_;
+            const Real hc = cont_h_ ? *cont_h_ : Real{0};
+            const device::StepCtx ctx{tc, device::Formula::BackwardEuler, hc};
+            Vector xc_1 = cont_->xc_n;
+            cont_->sg->solve_and_stamp(
+                x1, ctx, cont_->xc_n, cont_->xdot_n, cont_->xc_gamma,
+                *cont_ext_sig_, cont_inline_pwa_, cont_->regions, cont_->cmp_states,
+                xc_1, cont_->cont_vals, nullptr, nullptr);
+            cont_->xc_n += c * (xc_1 - cont_->xc_n);
+            cont_->xc_work = cont_->xc_n;
+            cont_->xdot_n.setZero();
+        }
     }
     /// TR-BDF2 post-event refresh of the derivative slots from a
     /// trapezoidal probe of step `h`; the states are not touched.
     void refresh_derivatives(const Vector& x_probe, Real h) {
         for_each([&](auto& k) { k.refresh_derivatives(x_probe, h); });
+        if (has_continuous()) {
+            const Real tc = cont_t_ ? *cont_t_ : cont_t_start_;
+            cont_->refresh_derivatives(x_probe, *cont_ext_sig_, tc, cont_inline_pwa_);
+        }
     }
 
     /// Into a preallocated rollback point (its size is the run's, so only
@@ -283,6 +422,15 @@ public:
                 });
             }
         });
+        if (has_continuous()) {
+            for (Index i = 0; i < cont_->xc_n.size(); ++i) s[p++] = cont_->xc_n[i];
+            for (Index i = 0; i < cont_->xdot_n.size(); ++i) s[p++] = cont_->xdot_n[i];
+            for (Index i = 0; i < cont_->xc_gamma.size(); ++i) s[p++] = cont_->xc_gamma[i];
+            for (Index i = 0; i < cont_->xc_work.size(); ++i) s[p++] = cont_->xc_work[i];
+            for (int r : cont_->regions) s[p++] = static_cast<Real>(r);
+            for (bool b : cont_->cmp_states) s[p++] = b ? Real{1} : Real{0};
+            for (Real v : cont_->cont_vals) s[p++] = v;
+        }
     }
     /// Number of reals `snapshot_into` writes for this run.
     [[nodiscard]] std::size_t reals_in_rollback() const {
@@ -293,6 +441,13 @@ public:
                 K::for_each_state(e, [&n](const auto&) { ++n; });
             }
         });
+        if (has_continuous()) {
+            n += static_cast<std::size_t>(
+                cont_->xc_n.size() + cont_->xdot_n.size()
+                + cont_->xc_gamma.size() + cont_->xc_work.size())
+                + cont_->regions.size() + cont_->cmp_states.size()
+                + cont_->cont_vals.size();
+        }
         return n;
     }
     void restore(const Snapshot& s) {
@@ -313,6 +468,21 @@ public:
                 });
             }
         });
+        if (has_continuous()) {
+            for (Index i = 0; i < cont_->xc_n.size(); ++i) cont_->xc_n[i] = s[p++];
+            for (Index i = 0; i < cont_->xdot_n.size(); ++i) cont_->xdot_n[i] = s[p++];
+            for (Index i = 0; i < cont_->xc_gamma.size(); ++i) cont_->xc_gamma[i] = s[p++];
+            for (Index i = 0; i < cont_->xc_work.size(); ++i) cont_->xc_work[i] = s[p++];
+            for (std::size_t i = 0; i < cont_->regions.size(); ++i) {
+                cont_->regions[i] = static_cast<int>(std::llround(s[p++]));
+            }
+            for (std::size_t i = 0; i < cont_->cmp_states.size(); ++i) {
+                cont_->cmp_states[i] = s[p++] > Real{0.5};
+            }
+            for (std::size_t i = 0; i < cont_->cont_vals.size(); ++i) {
+                cont_->cont_vals[i] = s[p++];
+            }
+        }
     }
 
     /// The device-state layout of a run: `history` (the linear
@@ -388,6 +558,13 @@ public:
 private:
     StatefulKinds::Tuple kinds_;
     device::DevicePath path_ = device::DevicePath::Legacy;
+    blockchain::ContinuousRuntimeState* cont_ = nullptr;
+    const std::vector<Real>* cont_ext_sig_ = nullptr;
+    bool cont_inline_pwa_ = false;
+    Real cont_t_start_ = Real{0};
+    const Real* cont_t_ = nullptr;
+    const Real* cont_h_ = nullptr;
+    bool cont_stage_active_ = false;
 
     /// The kinds in snapshot block order (device::kStateBlocks), which is
     /// not the fold order.

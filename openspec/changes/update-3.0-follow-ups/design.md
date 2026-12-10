@@ -232,6 +232,11 @@ Regression cases that pin the floor's purpose and must not move beyond their bou
   (3.0.0: -2068 A). That sample is inside forced steps at `h_min` = 1e-13 s, longer than the
   2.3e-14 s leakage mode; `h_max` = 1e-6 (`h_min` 1e-14) reads 0 A. Curing it means a smaller
   `h_min` (option B for `h_min`), not done. Its test stays a non-strict expected failure.
+  Established 2026-12-09: the edge itself is landed exactly at 194.1667 us; the three steps after
+  it, each at `h_min`, alternate Q1's body diode and `D_rec` ON (body ON / `D_rec` OFF, then the
+  reverse, then body ON again); the -0.0266 A sample is the first body-diode step, 1.1e-13 s after
+  the edge. The exact engine's minimum there is +5.4e-9 A. 20 of 20 draws of a 1e-12 frequency
+  fuzz read -0.0266 A.
 
 ## Junction temperature: first order under the restart rule
 
@@ -639,10 +644,55 @@ and it needs no threshold on G_tie.
 - Measured: see tasks 7.3 / 7.4. Grid rows bit-identical on the flyback (max difference 0);
   on the event rows only `sec_gnd`, `sec_pos`, `vout` move.
 
+### Cure on trbdf2 (7.4, 2026-12-05)
+
+Measured on the base (a0710051, 2 ms, macOS): the variable-step engine stores the secondary
+at round-off on its ORDINARY rows, not only at cuts. Largest |`sec_gnd`| on the grid rows:
+1.16e5 V without `dt` (6.2e10 V on the event rows of `with_event_limits`), 2.96e7 V at
+`dt` = 1e-7, 2.66e4 V with a 1 MOhm tie, 1.35e9 V with the tie and `dt` = 1e-7. It follows
+the step size, solve by solve, as eps x C/(h x g_tie) predicts (no `dt`, median |`sec_gnd`|
+per step-size band): 933 V for h in [1e-14, 1e-12) s, 3.1 V in [1e-12, 1e-10), 0.077 V in
+[1e-10, 1e-8), 6.6e-4 V in [1e-8, 1e-6). The first row above 1 V is the 8.6e-12 s step
+just after the first turn-on; a long step after short ones reads millivolts again, so the
+common mode is not carried from step to step (the capacitor and winding histories hold
+differences, and the error estimate reads device quantities only): each solve re-derives it.
+
+Cause: `trbdf2`'s island correction (the fixed engine's rule, `step/island_cm.hpp`, run
+after every stored row since 8f4b10d7) refused every island a diode or switch touches, so
+this island (Dout inside it) was never corrected, and no note named it (islands with a
+switch or diode were left to the floating-bridge path).
+
+Cure: `trbdf2_transient.hpp` sets the rule up with `inner = true`, so a diode or switch
+whose two ends lie in one island counts as inside it, as on the fixed engine's cut rows.
+The shift is applied where the engine already applies it: in place on the state after each
+accepted step (main step, diode landing, gate edge, start probe; history committed before
+it), and on copies for the post-edge, post-event and right-limit rows. Each new solve,
+and the diode decisions and noise bounds read from it (`decide_diodes`, `predicate_noise`
+on `x_1` or the probe), carries the common mode again, unshifted. What the in-place shift
+reaches is the shifted row as the next step's start: its crossing signal (`x_sig`, a diode's
+v(a) − v(k), equal up to one rounding of each node) and a Newton warm start. That
+round-off path is what moves step times below. The ESDIRK integrator stores through the
+same sites. A diode or switch with one end outside the island
+(a floating diode bridge) still refuses it.
+
+Measured after (tip of `fix/trbdf2-island-common-mode`, 2 ms): largest |`sec_gnd`| on any row
+7.6e-6 V (no `dt`), 1.2e-7 V (`dt` 1e-7), 3.6e-12 V (1 MOhm tie), 2.3e-10 V (tie and `dt`);
+48/48 of a perturbed population within 1 V (6/48 before). Without `dt` at the default
+tolerances the step times are unchanged on the default integrator (on `integrator='esdirk43'`
+630 of 1829 step times move by up to 4.7e-13 s, `sec_gnd` 3.3e3 V -> 2.8e-14 V). With `dt`, or at `rtol` 1e-3, the step sequence moves:
+the first difference (t = 234 us, `dt` 1e-7) is a step 4.72e-15 -> 4.65e-15 s after a diode
+crossing whose signal the base read with the rounding of a 3.6e4 V common mode (~1e-11 V). The
+base itself moves as much under a 1e-12 change of Cout (40 draws: V_o median 10.409744 V before,
+10.409741 V after; one draw in 40 beyond 0.1 % at `rtol` 1e-3 on both builds, a separate
+round-off-decided defect not addressed here). Held and chatter counts do not rise (no `dt`,
+`rtol` 1e-3: noise-held 373 -> 382, chatter breaks 2 -> 2).
+Refused islands with a diode or switch inside (a `b_extra_fn`, device losses, a current source)
+are now named in the run's note, that diode or switch not listed as a reason; an island a
+transistor, transformer or machine is inside stays unnamed, as before (review).
+
 ### Not established
 
 - The exact arithmetic of the 2.70649e12 V quantum (see "Inferred").
 - Other floating subnets in the suite: none found on the transformer / isolated benchmark
-  circuits (task 7.4). The variable-step engine has the defect on tutorial 03 on its grid rows
-  too, not cured (task 7.4).
+  circuits (task 7.4). The variable-step engine's rows: cured, "Cure on trbdf2" above.
 - Options 1 and 2 were not implemented (the KCL step above was).

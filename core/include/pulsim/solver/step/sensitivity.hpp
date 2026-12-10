@@ -19,7 +19,10 @@
 // iteration (stale by one Newton step: the solve is iterated with that
 // factor, against the true Jacobian at X, to the Newton tolerance — 5.2).
 // The engine's state is never touched: with and without sensitivities the
-// states are the same bits.
+// states are the same bits, except the end row of a pwl kink piece, whose
+// mode correction (run_transient's kink_correct) is skipped with the
+// sensitivities on (it has no recorded derivative): that row keeps the
+// integrator's value (and the rows after it differ by what that leaves).
 //
 // Scope (refused by name otherwise): linear R, C, L (not coupled) and the
 // static Newton laws (Shockley, smooth ideal diode, Level-1 MOSFET, excess

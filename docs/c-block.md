@@ -60,6 +60,7 @@ print(res.v("ctrl")[-1])              # ≈ 6.0  (= 3 · 2.0)
 | Add a block | `add_c_block(builder, inputs, outputs, *, dt, fn= \| lib= \| code=)` |
 | Input wires (read) | `("v", node)` node voltage · `("i", branch)` branch current |
 | Output wires (drive) | `("v", n+, n-)` controlled V source · `("i", n+, n-)` controlled I source |
+| Output wires (switches) | `("gate", switch)` ON while > 0.5 · `("duty", switch, freq_hz[, phase_s])` PWM by duty |
 | Sample time | `dt` — fires at `t=0`, then every `dt`; zero-order hold between |
 | Python | `fn=callable` |
 | Compiled C/C++ | `lib="block.so"` (+ `symbol=`) |
@@ -232,7 +233,8 @@ Input wires are resolved to state-vector locations when you call
 
 ### Outputs (drive)
 
-Each output wire creates **one controlled source**:
+Each of these output wires creates **one controlled source** (the
+wires that drive a switch instead are in the next section):
 
 | Wire | Imposes |
 |---|---|
@@ -241,6 +243,56 @@ Each output wire creates **one controlled source**:
 
 Outputs are injected through Pulsim's `b_extra` path, which is part of
 the `pwl` and `trbdf2` engines — see [Engines](#engines-and-limits).
+
+### Outputs that drive switches
+
+An output can also drive a controlled switch of the circuit, with no
+source and no `switch_fn` of your own:
+
+| Wire | Drives |
+|---|---|
+| `("gate", "S1")` | `S1` is ON while `out[k] > 0.5`; it changes at the block's steps |
+| `("duty", "S1", freq_hz)` | `S1` by PWM: `out[k]` is the duty (0..1) of a `freq_hz` carrier |
+| `("duty", "S1", freq_hz, phase_s)` | the same, with the carrier delayed by `phase_s` seconds |
+
+```python
+# One block, three independent outputs: a PWM leg, a logic gate, a reference.
+p.add_c_block(
+    b,
+    inputs =[("v", "vout")],
+    outputs=[("duty", "S1", 20e3),      # 20 kHz PWM, duty = out[0]
+             ("gate", "S2"),            # ON while out[1] > 0.5
+             ("v", "ref", "gnd")],      # controlled voltage = out[2]
+    dt=50e-6, lang="c",
+    code="""
+        out[0] = 0.5 - 0.02 * (in[0] - 5.0);   /* duty */
+        out[1] = in[0] < 6.0;                  /* enable */
+        out[2] = 5.0;
+    """)
+res = p.simulate(b, t_end=20e-3, dt=1e-6)      # no switch_fn needed
+```
+
+- **`gate`** has the block's time resolution: a PWM you compute yourself
+  and write to a `gate` output can only change at a block step.
+- **`duty`** has the engine's: the carrier edges follow
+  `pulsim.control.pwm_on(t, 1/freq_hz, duty, phase_s)`. `trbdf2` lands a
+  step on each edge and `pwl` splits the step at it (its default since
+  3.0; with `discontinuity_restart=False` or
+  `enable_substep_state_correction=False` the edge moves to a grid
+  step). The duty is re-read at every
+  block step, so a block slower than the carrier updates it once per
+  several periods and a faster one can move it inside a period.
+- The switch is named (`"S1"`): a switch, MOSFET, IGBT or thyristor
+  added before the block. A diode has no gate and is refused.
+- Give each switch one driver. Two gate / duty wires on one switch are
+  refused. A `switch_fn=` or closed loop passed to `simulate()` keeps
+  driving its own switches; a switch that both it and a block set is ON
+  when either says ON.
+- A switch no wire and no `switch_fn` drives stays open, whatever
+  `undriven=` says (that policy applies only when nothing at all drives
+  the circuit's switches).
+- `simulate(sensitivities=...)`, `periodic_steady_state` and the exact
+  engine refuse a circuit whose block drives switches, by name.
 
 ---
 
@@ -394,6 +446,7 @@ together.
 | `no C/C++ compiler found` | install a compiler, or ship a precompiled `lib=` |
 | `shared library … does not export 'pulsim_cblock_step'` | wrong `symbol=`, or missing `extern "C"` in C++ |
 | output has the wrong sign | check the output wire orientation `("v", n+, n-)` |
+| `... is not a controlled switch of this circuit` | a `gate` / `duty` wire names a switch added with `add_switch` (or another gated device) before the block |
 | block never updates | `dt` larger than `t_end`; lower `dt` |
 | `dt … < simulation dt … clamping` warning | block `dt` below the sim step — raise it |
 | `UnsupportedError ... c_blocks` under `engine="exact"` / `"dsed"` | use `engine="pwl"` or `"trbdf2"` |

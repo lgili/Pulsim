@@ -75,6 +75,8 @@ class ControlPlan:
     # excepted: the chain entry point, which ticks itself).
     control_tick: str = "label"
     _queue_groups: List[Tuple[Any, int]] = field(default_factory=list)
+    continuous_chain: Any = None
+    continuous_observer: Any = None
 
     def merge_b_extra(self, user_fn):
         """The b_extra the engines see: the caller's ``b_extra_fn``, then
@@ -134,7 +136,8 @@ class ControlPlan:
         # (tick_before or the observer); the kernel run owns the flag.
         for obs in self.graphs:
             cxx = obs._cxx_chain
-            groups = range(1, len(cxx.tick_counts()))
+            groups = [gi for gi in range(1, len(cxx.tick_counts()))
+                      if not cxx.group_is_continuous(gi)]
             _check_graph_periods(cxx, groups, float(dt))
             self._queue_groups += [(cxx, gi) for gi in groups]
         if state and self._queue_groups:
@@ -320,7 +323,9 @@ class ControlPlan:
             inner_observers=self.inner_observers,
             b_extra_fn=self.b_extra_fn,
             graphs=self.graphs,
-            static_hold=self.static_hold)
+            static_hold=self.static_hold,
+            continuous_chain=self.continuous_chain,
+            continuous_observer=self.continuous_observer)
 
     def _variable_step_groups(self) -> list:
         """Per tick source of the variable-step engine (the plan's ticks,
@@ -409,8 +414,20 @@ def compose_control(builder, closed_loops, step_observer, controller_period,
             # not the loop's own elapsed-time throttle, decides.
             plan.ticks.append((getattr(obs, "tick", obs), period))
             plan.tick_graph.append(None)
+        elif getattr(obs, "_has_continuous", False):
+            _one_continuous_chain(plan, obs)
+            plan.continuous_chain = obs._cxx_chain
+            plan.continuous_observer = obs
         else:
             plan.every_step.append(obs)
+        if getattr(obs, "_has_continuous", False) \
+                and plan.continuous_observer is not obs:
+            # the branches above ticked it and never bound its continuous part
+            from ._pulsim import ControlGraphBuildError  # type: ignore[import-not-found]
+            raise ControlGraphBuildError(
+                "simulate(): a closed loop's chain has Continuous blocks and "
+                "also ticks at a period; its continuous part would not run. "
+                "Pass that chain as step_observer= instead.")
         plan.inner_observers.append(obs)
     if step_observer is not None and controller_period is not None and \
             getattr(step_observer, "_rate_ticks", None):
@@ -422,6 +439,14 @@ def compose_control(builder, closed_loops, step_observer, controller_period,
         period = controller_period
         if period is None:
             period = getattr(step_observer, "period", None)
+        if period is not None and getattr(step_observer, "_has_continuous", False):
+            from .errors import options_error
+            raise options_error("controller_period", (
+                "simulate(controller_period=...) with a chain that has Continuous "
+                "blocks: the period would tick the chain and its continuous part "
+                "would not run (the chain's output stays at its initial value). "
+                "Drop controller_period; give discrete blocks their own "
+                "rate=p.Rate(T) instead."))
         if period is not None:
             # a Monitor stays itself: its flag tells the engines it reads only
             plan.ticks.append(
@@ -429,6 +454,12 @@ def compose_control(builder, closed_loops, step_observer, controller_period,
                  else getattr(step_observer, "tick", step_observer),
                  float(period)))
             plan.tick_graph.append(None)
+        elif getattr(step_observer, "_has_continuous", False):
+            _one_continuous_chain(plan, step_observer)
+            plan.continuous_chain = step_observer._cxx_chain
+            plan.continuous_observer = step_observer
+            if getattr(step_observer, "_rate_ticks", None):
+                plan.every_step.append(step_observer)
         else:
             plan.every_step.append(step_observer)
         plan.inner_observers.append(step_observer)
@@ -446,7 +477,9 @@ def compose_control(builder, closed_loops, step_observer, controller_period,
         plan.b_extra_fn = getattr(step_observer, "_b_extra_fn", None)
     plan.static_hold = static_state_hold(           # G27: one run at a time
         builder, plan.inner_observers)
-    plan.c_graph = _c_graph_observer(builder, fresh=not resume)
+    # plan.c_graph, and the blocks' gates into plan.switch_fn (inside the
+    # call: a circuit without C blocks pays nothing for them)
+    _c_graph_observer(plan, builder, not resume)
     # every graph from its declared initial state, or the snapshot's
     plan.graphs = start_run(plan, snapshot if resume else None)
     plan.control_tick = control_tick
@@ -462,6 +495,17 @@ def compose_control(builder, closed_loops, step_observer, controller_period,
                 f"simulate(): controller period {period!r} must be a "
                 "positive finite number of seconds")
     return plan
+
+
+def _one_continuous_chain(plan, obs) -> None:
+    """Only one chain with Continuous blocks is bound per run."""
+    if plan.continuous_chain is not None \
+            and plan.continuous_chain is not obs._cxx_chain:
+        from ._pulsim import ControlGraphBuildError  # type: ignore[import-not-found]
+        raise ControlGraphBuildError(
+            "simulate(): multiple independent Continuous control "
+            "chains in one run are not supported; merge them into "
+            "one MixedDomainBlockChain")
 
 
 def _monitor(obs) -> bool:

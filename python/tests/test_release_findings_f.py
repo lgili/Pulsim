@@ -3,7 +3,8 @@
 F-6-7  the trajectory must not depend on the output grid (mpmath truth, event states).
 F-3-6 / F-6-6  the step counters count integrator steps under the rule too.
 F-X-1  ten paralleled bridges under the release profile run to 20 ms.
-F-X-3  a 500-state RC ladder with the rule costs about what it costs without it.
+F-X-3  an RC ladder's far nodes are held to the absolute floor (100 sections here; the
+       500-state ladder takes 26-29 s with the rule, ~10 s without: docs/known-limitations.md).
 """
 
 import sys

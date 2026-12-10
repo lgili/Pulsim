@@ -186,6 +186,11 @@ struct PEDResult {
     // the start mask. Weighting step_masks right-hold books every
     // step to the mode that was actually integrated over it.
     std::vector<MaskT> step_masks;
+    // The continuous control graph's mode signature beside each mask
+    // (sample_cont_sigs / step_cont_sigs: post-event and stamped), 0
+    // without one.
+    std::vector<Size> sample_cont_sigs;
+    std::vector<Size> step_cont_sigs;
     // Sparse companion: at a sample where an event fired, the state
     // at the end of the step BEFORE fire_event_ projected it
     // (pre_event_states[j] belongs to sample pre_event_index[j]).
@@ -215,7 +220,9 @@ template <class ResultT, class MaskT>
 inline void ped_push_sample(ResultT& result, Real t, const Vector& x,
                             const MaskT& post_mask,
                             const MaskT& step_mask,
-                            const Vector* x_pre) {
+                            const Vector* x_pre,
+                            Size post_csig = 0,
+                            Size step_csig = 0) {
     // 3.3: a full store reallocates at this push (n_alloc_steady counts it)
     result.n_alloc_steady += (result.times.size() == result.times.capacity())
                              + (result.states.rows() == result.states.capacity())
@@ -225,6 +232,10 @@ inline void ped_push_sample(ResultT& result, Real t, const Vector& x,
     result.states.push_back(x);
     result.sample_masks.push_back(post_mask);
     result.step_masks.push_back(step_mask);
+    if constexpr (requires { result.sample_cont_sigs; result.step_cont_sigs; }) {
+        result.sample_cont_sigs.push_back(post_csig);
+        result.step_cont_sigs.push_back(step_csig);
+    }
     if (x_pre != nullptr) {
         result.n_alloc_steady +=
             (result.pre_event_index.size() == result.pre_event_index.capacity())
@@ -260,6 +271,10 @@ inline void ped_reserve(ResultT& result, Index n, Real span, Real dt_row,
     result.times.reserve(rows);
     result.sample_masks.reserve(rows);
     result.step_masks.reserve(rows);
+    if constexpr (requires { result.sample_cont_sigs; result.step_cont_sigs; }) {
+        result.sample_cont_sigs.reserve(rows);
+        result.step_cont_sigs.reserve(rows);
+    }
     const Real pre = Real{2} * edge_rows + Real{64};
     const auto pre_rows = std::min(rows, static_cast<std::size_t>(pre < kCap ? pre : kCap));
     result.pre_event_states.reserve(pre_rows);
@@ -561,6 +576,7 @@ public:
     /// position: `x0` is then ignored). The run's end state is `final_state()`.
     [[nodiscard]] PEDResult<MaskT> simulate(const Vector& x0, Real t_end,
                                             const ExactResumeState<MaskT>* resume = nullptr) {
+        if constexpr (requires { system_.begin_run(); }) system_.begin_run();
         probe_t_end_ = t_end;
         last_time_event_t_ = Real{0};   // the start samples the gates like a landed edge
         using clock = std::chrono::high_resolution_clock;
@@ -600,6 +616,12 @@ public:
             system_.set_horizon(t_end);
         }
         start_time_events_(t, t_end);
+        if constexpr (requires { system_.has_continuous(); }) {
+            if (system_.has_continuous() && resume == nullptr) {
+                system_.set_mask(effective_mask_(switch_fn_(t)));
+                system_.settle_continuous_at(t, x, /*settle_cmp=*/true);
+            }
+        }
         MaskT mask = resume != nullptr ? resume->mask : effective_mask_(switch_fn_(t));
         system_.set_mask(mask);
         // A diode may be forward-biased already at t = 0 (a
@@ -651,6 +673,12 @@ public:
             // The ticks at t = 0 run before the first sample; the gate is
             // sampled again with what they wrote.
             if (run_due_ticks_(t, x)) {
+                if constexpr (requires { system_.has_continuous(); }) {
+                    if (system_.has_continuous()) {
+                        system_.invalidate_continuous_constants();
+                        system_.settle_continuous_at(t, x, /*settle_cmp=*/true);
+                    }
+                }
                 fire_event_(t, "control_tick", PredicateType::GateEdge, x, rk_state, result);
             }
         }
@@ -672,15 +700,24 @@ public:
         if constexpr (std::is_same_v<MaskT, topology::SwitchStateMask>) {
             if (hooks_ != nullptr && resume == nullptr) hooks_->start(x, system_.current_mask());
         }
+        if constexpr (requires { system_.has_continuous(); }) {
+            if (system_.has_continuous()) {
+                system_.sync_continuous_signals(t, x, /*record=*/true);
+                arm_continuous_predicates_();
+            }
+        }
+        const Size csig0 = current_csig_();
         ped_push_sample(result, t, x, system_.current_mask(),
                         landed ? m_left : system_.current_mask(),
-                        landed ? &x_left : nullptr);
+                        landed ? &x_left : nullptr,
+                        csig0, csig0);
         out_t0_ = t;   // 17.1: row 0 is the grid's first instant
         out_k_ = 1;
         // Stamped-mask bookkeeping for the step being taken (see
         // PEDResult::step_masks). Captured after the zero-length
         // gate-edge branch, which fires without storing a sample.
         MaskT step_mask = system_.current_mask();
+        Size step_csig = csig0;
         bool step_fired = false;
         Vector x_pre_event;
 
@@ -699,8 +736,19 @@ public:
             if (output_pend_ && tick_due_(t)) output_flush_(t, x, result);
             if (run_due_ticks_(t, x)) {
                 const MaskT before = system_.current_mask();
+                if constexpr (requires { system_.has_continuous(); }) {
+                    if (system_.has_continuous()) {
+                        system_.invalidate_continuous_constants();
+                        system_.settle_continuous_at(t, x, /*settle_cmp=*/false);
+                    }
+                }
                 rk_state.invalidate();
                 fire_event_(t, "control_tick", PredicateType::GateEdge, x, rk_state, result);
+                if constexpr (requires { system_.has_continuous(); }) {
+                    if (system_.has_continuous()) {
+                        arm_continuous_predicates_();
+                    }
+                }
                 plan_fast_samples_(t, !(system_.current_mask() == before));
             }
             run_due_monitors_(t, x);
@@ -732,6 +780,7 @@ public:
                 continue;
             }
             step_mask = system_.current_mask();
+            step_csig = current_csig_();
             step_fired = false;
             const Real t_step0 = t;
 
@@ -822,7 +871,8 @@ public:
                             const Real te = t + output_step_(t, x, h_sep, result.n_events, t_target);
                             advance_(t, x, te - t, output_x_);
                             const MaskT m = system_.current_mask();
-                            ped_push_sample(result, te, output_x_, m, m, nullptr);
+                            const Size csig = current_csig_();
+                            ped_push_sample(result, te, output_x_, m, m, nullptr, csig, csig);
                             ++result.n_output_samples;
                             out_from = te;
                         }
@@ -890,10 +940,21 @@ public:
                             x_pre_event = x;
                             step_fired = true;
                             const bool ticked = run_due_ticks_(t, x);   // a tick at the edge's instant first (D2)
+                            if constexpr (requires { system_.has_continuous(); }) {
+                                if (ticked && system_.has_continuous()) {
+                                    system_.invalidate_continuous_constants();
+                                    system_.settle_continuous_at(t, x, /*settle_cmp=*/false);
+                                }
+                            }
                             corner_event_ = on_edge && at_corner ? 2 : (ticked ? 1 : 0);
                             fire_event_(on_edge ? t_gate : t, on_edge ? "gate_edge" : "control_tick",
                                           PredicateType::GateEdge,
                                           x, rk_state, result);
+                            if constexpr (requires { system_.has_continuous(); }) {
+                                if (ticked && system_.has_continuous()) {
+                                    arm_continuous_predicates_();
+                                }
+                            }
                             // a poll landing of a gate that names no edge, which changed
                             // nothing: the chord across it stays one LTI piece (F-X-4)
                             out_transparent = on_edge && !at_corner && !ticked
@@ -920,10 +981,14 @@ public:
                     } else if (dt_out_ > Real{0} ? output_grid_row_(t) || step_fired   // events stay rows
                                                  : step_idx % store_every_ == 0) {
                         output_pend_ = false;
+                        if constexpr (requires { system_.has_continuous(); }) {
+                            if (system_.has_continuous()) system_.sync_continuous_signals(t, x, !step_fired);
+                        }
                         ped_push_sample(result, t, x,
                                         system_.current_mask(), step_mask,
                                         step_fired ? &x_pre_event
-                                                   : nullptr);
+                                                   : nullptr,
+                                        current_csig_(), step_csig);
                         if (step_fired && has_event_sample_)
                             law_settled_.emplace_back(result.times.size() - 1, event_sample_);
                     }
@@ -1103,11 +1168,24 @@ public:
                     x_pre_event = x;
                     step_fired = true;
                     const bool ticked = run_due_ticks_(t, x);   // D2: tick first
-                    if (ticked) rk_state.invalidate();
+                    if (ticked) {
+                        rk_state.invalidate();
+                        if constexpr (requires { system_.has_continuous(); }) {
+                            if (system_.has_continuous()) {
+                                system_.invalidate_continuous_constants();
+                                system_.settle_continuous_at(t, x, /*settle_cmp=*/false);
+                            }
+                        }
+                    }
                     corner_event_ = on_edge && at_corner ? 2 : (ticked ? 1 : 0);
                     fire_event_(on_edge ? t_gate : t, on_edge ? "gate_edge" : "control_tick",
                                   PredicateType::GateEdge,
                                   x, rk_state, result);
+                    if constexpr (requires { system_.has_continuous(); }) {
+                        if (ticked && system_.has_continuous()) {
+                            arm_continuous_predicates_();
+                        }
+                    }
                 }
             }
 
@@ -1118,18 +1196,26 @@ public:
             }
             ++step_idx;
             if (step_idx % store_every_ == 0) {
+                if constexpr (requires { system_.has_continuous(); }) {
+                    if (system_.has_continuous()) system_.sync_continuous_signals(t, x, !step_fired);
+                }
                 ped_push_sample(result, t, x, system_.current_mask(),
                                 step_mask,
-                                step_fired ? &x_pre_event : nullptr);
+                                step_fired ? &x_pre_event : nullptr,
+                                current_csig_(), step_csig);
             }
         }
 
         run_due_monitors_(t, x);   // instants inside the last step
         // Final state
+        if constexpr (requires { system_.has_continuous(); }) {
+            if (system_.has_continuous()) system_.sync_continuous_signals(t, x, false);
+        }
         if (result.times.back() != t) {
             ped_push_sample(result, t, x, system_.current_mask(),
                             step_mask,
-                            step_fired ? &x_pre_event : nullptr);
+                            step_fired ? &x_pre_event : nullptr,
+                            current_csig_(), step_csig);
         }
         {   // the committed end instant (snapshot / resume)
             auto& f = final_;
@@ -1298,7 +1384,38 @@ private:
     /// 0 for a predicate with no side.
     [[nodiscard]] static int admissible_sign_(PredicateType t) noexcept {
         return t == PredicateType::DiodeOn ? -1
-             : t == PredicateType::DiodeOff ? 1 : 0;
+             : (t == PredicateType::DiodeOff || t == PredicateType::ControlThreshold) ? 1 : 0;
+    }
+
+    [[nodiscard]] Size current_csig_() const noexcept {
+        if constexpr (requires { system_.continuous_mode_signature(); }) {
+            return system_.continuous_mode_signature();
+        }
+        return 0;
+    }
+
+    void arm_continuous_predicates_() {
+        if constexpr (requires { system_.has_continuous(); }) {
+            if (!system_.has_continuous()) return;
+            predictor_.remove_predicates(PredicateType::ControlThreshold);
+            const auto names = system_.continuous_guard_names();
+            for (int j = 0; j < static_cast<int>(names.size()); ++j) {
+                predictor_.add_predicate(EventPredicate{
+                    .name = names[static_cast<std::size_t>(j)],
+                    .fn = [this, j](Real tg, const Vector& xg) {
+                        return system_.eval_continuous_guard(j, tg, xg);
+                    },
+                    .type = PredicateType::ControlThreshold,
+                    .priority = default_priority(PredicateType::VoltageThreshold),
+                    .aux_index = j,
+                    .required_bit = -1,
+                });
+            }
+            if (drift_exit_.size() < predictor_.size()) {
+                drift_exit_.resize(predictor_.size(),
+                                   {std::numeric_limits<Real>::quiet_NaN(), Real{0}});
+            }
+        }
     }
 
     /// Whether a bracket that starts at `ga` can hold an event: a diode
@@ -1414,11 +1531,22 @@ private:
         if (on_edge && at_corner) t = t_gate;   // the landing lands on a corner exactly
         const MaskT before = system_.current_mask();
         const bool ticked = run_due_ticks_(t, x);
+        if constexpr (requires { system_.has_continuous(); }) {
+            if (ticked && system_.has_continuous()) {
+                system_.invalidate_continuous_constants();
+                system_.settle_continuous_at(t, x, /*settle_cmp=*/false);
+            }
+        }
         bool fired = false;
         if (on_edge || ticked) {
             corner_event_ = on_edge && at_corner ? 2 : (ticked ? 1 : 0);
             fire_event_(on_edge ? t_gate : t, on_edge ? "gate_edge" : "control_tick",
                         PredicateType::GateEdge, x, rk_state, result);
+            if constexpr (requires { system_.has_continuous(); }) {
+                if (ticked && system_.has_continuous()) {
+                    arm_continuous_predicates_();
+                }
+            }
             fired = !(system_.current_mask() == before);
             plan_fast_samples_(t, (on_edge && at_corner) || fired);
         }
@@ -1463,6 +1591,11 @@ private:
     /// source asks its oracle again. True when any ran.
     bool run_due_ticks_(Real t, const Vector& x) {
         if (!tick_due_(t)) return false;
+        if constexpr (requires { system_.has_continuous(); }) {
+            if (system_.has_continuous()) {
+                system_.sync_continuous_signals(t, x, /*record=*/false);
+            }
+        }
         const auto due = queue_.take_due(t, tick_tol_(t), events::kind_bit(events::Kind::ControlTick));
         for (const auto& ev : due) {
             ticks_.fn(ev.source, events::TickInfo{ev.t, ev.ordinal}, t, x);
@@ -1608,6 +1741,11 @@ private:
                     static_cast<Size>(std::ceil(h / hs)), Size{1024});
             }
         }
+        if constexpr (requires { system_.has_continuous(); }) {
+            if (system_.has_continuous() && n_scan < Size{16}) {
+                n_scan = Size{16};
+            }
+        }
         if (scan_x_.size() < n_scan + 1) {
             scan_x_.resize(n_scan + 1);
         }
@@ -1653,7 +1791,8 @@ private:
             Real ga = p.value(t0, x0);
             ++result.n_predicate_evals;
             const Real ga0 = ga;
-            const SchedulerDiode* dio = admissible_sign_(p.type) != 0 ? diode_of_(p.aux_index) : nullptr;
+            const bool is_diode_pred = (p.type == PredicateType::DiodeOn || p.type == PredicateType::DiodeOff);
+            const SchedulerDiode* dio = is_diode_pred ? diode_of_(p.aux_index) : nullptr;
             bool aq_ready = false, aq_none = false;
             const auto aq_of = [&]() -> bool {
                 if (aq_ready) return true;
@@ -3274,6 +3413,13 @@ private:
             }
         }
 
+        if constexpr (requires { system_.has_continuous(); }) {
+            if (system_.has_continuous() && ptype == PredicateType::ControlThreshold) {
+                system_.fire_continuous_guard(aux_index, t_event, x);
+                arm_continuous_predicates_();
+            }
+        }
+
         const MaskT new_mask =
             effective_mask_(switch_fn_(advance_past(t_event)));
 
@@ -4552,7 +4698,8 @@ private:
         for (Real g = out_next_(); g < t1 && !near_time(g, t1); g = out_next_()) {
             if (g > t && !near_time(g, t)) {
                 advance_(t, x, g - t, output_x_);
-                ped_push_sample(result, g, output_x_, m, m, nullptr);
+                const Size csig = current_csig_();
+                ped_push_sample(result, g, output_x_, m, m, nullptr, csig, csig);
             }
             ++out_k_;
         }
@@ -4591,7 +4738,8 @@ private:
     }
     void output_flush_(Real t, const Vector& x, PEDResult<MaskT>& result) {
         const MaskT m = system_.current_mask();
-        ped_push_sample(result, t, x, m, m, nullptr);
+        const Size csig = current_csig_();
+        ped_push_sample(result, t, x, m, m, nullptr, csig, csig);
         output_pend_ = false;
     }
 
@@ -4625,7 +4773,8 @@ private:
             // tolerance): halve the rest instead, each half within d
             tau += near_time(tau + d, t1) ? std::min(d, Real{0.5} * h) : d;
             advance_(t0, x0, tau - t0, output_x_);
-            ped_push_sample(result, tau, output_x_, mask, mask, nullptr);
+            const Size csig = current_csig_();
+            ped_push_sample(result, tau, output_x_, mask, mask, nullptr, csig, csig);
             ++result.n_output_samples;
         }
     }

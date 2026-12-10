@@ -93,6 +93,7 @@ public:
 
     /// Run the BDF2 simulation from ``t = 0`` to ``t = t_end``.
     [[nodiscard]] PEDResult<MaskT> simulate(const Vector& x0, Real t_end) {
+        if constexpr (requires { system_.begin_run(); }) system_.begin_run();
         using clock = std::chrono::high_resolution_clock;
         const auto t0_wall = clock::now();
 

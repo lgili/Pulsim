@@ -599,8 +599,9 @@ public:
         // flow keeps a consistent state consistent; an inconsistent one
         // is projected at mode entry, weighted by the energy matrix E
         // (C on the capacitor block, L with its mutual terms on the
-        // inductor block). Empty (0 rows) when the mode has no
-        // constraint. `constraint_devices` names the algebraic rows that
+        // inductor block). K, k empty (0 rows) when the mode has no
+        // constraint; E then only with coupled windings (the jump
+        // records' weight). `constraint_devices` names the algebraic rows that
         // carry it, `state_labels` every state (for the impulse record).
         DenseMatrix constraint_K;               // d × n_state
         Vector constraint_k;                    // d
@@ -1855,7 +1856,18 @@ public:
                 for (const auto& i : inds) m.push_back(i.L);
                 return m;
             }(),
-            {}, {}, {}, {}, {},   // no constraint on a structural mode
+            {}, {},   // no constraint on a structural mode
+            // the energy weight with the mutual terms, for dsed's jump records
+            // (W = ½xᵀEx); empty without coupling, where diag(C, L) is exact
+            [&] {
+                DenseMatrix E;
+                if (Lmat.size() == 0) return E;
+                E = DenseMatrix::Zero(n_state, n_state);
+                for (int i = 0; i < n_cap; ++i) E(i, i) = caps[i].C;
+                E.bottomRightCorner(n_ind, n_ind) = Lmat;
+                return E;
+            }(),
+            {}, {},
         };
     }
 
@@ -2588,6 +2600,72 @@ public:
         ParametricUpdate one{branch_id, new_value};
         return refactor_parametric(
             std::span<const ParametricUpdate>(&one, 1), mode);
+    }
+
+    /// Re-assemble and path-refactor every resident segment (and rank-1
+    /// solver if active) after the caller updated parameters directly in
+    /// `pool_` (e.g. online electrothermal feedback mutating a switch's
+    /// `g_on` or a diode's `(g_on, V_f)`). Invalidates all event tables
+    /// (`event_entries_`, `aux_event_entries_`, `aux_rich_entries_`) and
+    /// bumps `generation_` so cached segment pointers reload cleanly.
+    [[nodiscard]] ParametricRefactorResult refactor_branches(
+        std::span<const Index> branch_ids,
+        ParametricRefactorMode mode = ParametricRefactorMode::AllActive) {
+        ParametricRefactorResult result;
+        const auto t0 = std::chrono::steady_clock::now();
+        if (branch_ids.empty()) {
+            const auto t1 = std::chrono::steady_clock::now();
+            result.wall_time_us =
+                std::chrono::duration<double, std::micro>(t1 - t0).count();
+            return result;
+        }
+
+        event_entries_.clear();
+        aux_event_entries_.clear();
+        for (auto& t : aux_rich_entries_) t.clear();
+        bump_generation_();
+
+        std::set<Index> affected_cols_set;
+        for (const Index bid : branch_ids) {
+            const auto cols = pool_.columns_affected_by_branch(bid, graph_);
+            for (const Index c : cols) affected_cols_set.insert(c);
+        }
+        const std::vector<Index> affected_cols(
+            affected_cols_set.begin(), affected_cols_set.end());
+        const std::span<const Index> affected_cols_span{
+            affected_cols.data(), affected_cols.size()};
+
+        std::vector<topology::SwitchStateMask> masks_to_process;
+        if (mode == ParametricRefactorMode::CurrentOnly) {
+            if (rank1_initialized_) {
+                masks_to_process.push_back(rank1_mask_);
+            }
+        } else {
+            masks_to_process.reserve(segments_.size() +
+                                     (rank1_initialized_ ? 1 : 0));
+            for (const auto& [m, _seg] : segments_) {
+                masks_to_process.push_back(m);
+            }
+            if (rank1_initialized_ &&
+                std::find(masks_to_process.begin(), masks_to_process.end(),
+                          rank1_mask_) == masks_to_process.end()) {
+                masks_to_process.push_back(rank1_mask_);
+            }
+        }
+
+        for (const auto& mask : masks_to_process) {
+            ++result.masks_processed;
+            if (refactor_one_parametric_(mask, affected_cols_span)) {
+                ++result.path_refactor_hits;
+            } else {
+                ++result.fallback_hits;
+            }
+        }
+
+        const auto t1 = std::chrono::steady_clock::now();
+        result.wall_time_us =
+            std::chrono::duration<double, std::micro>(t1 - t0).count();
+        return result;
     }
 
 private:

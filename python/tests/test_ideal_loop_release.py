@@ -8,8 +8,8 @@ elements shorts the port (Z_jj = 0): OFF when the loop reverse-biases it, no
 mode when it forward-biases it. A dependent structure held by the diode is
 released when its constraint force (i_s ON, w OFF) changes sign.
 
-Four closed forms, pwl with the SDIRK x3 restart and the event split, each run
-under the default settle and under mode_selection='lcp':
+Four closed forms, pwl (SDIRK x3 restart + event split) and trbdf2 (rtol=1e-9),
+each run under legacy settle and mode_selection='lcp' (plus 'auto' on trbdf2):
 
 * clamp: 1 A, 1 kHz sine current into C || R || ideal diode. The diode holds
   v = 0 (a capacitor loop; force i_s = I(t)) until I(t) changes sign at T/2;
@@ -45,24 +45,27 @@ KW = {"engine": "pwl", "discontinuity_restart": True,
       "enable_substep_state_correction": True}
 
 
-def _sim(b, mode, **kw):
-    # Legacy subject: mode None is "the default settle" the LCP is compared with; the
-    # release default mode_selection='auto' picks 'lcp' here, so the settle is named
-    extra = {"mode_selection": mode or "legacy"}
+def _sim(b, mode, engine="pwl", **kw):
+    if engine == "pwl":
+        # Legacy subject: mode None is "the default settle" the LCP is compared with; the
+        # release default mode_selection='auto' picks 'lcp' here, so the settle is named
+        extra = {"mode_selection": mode or "legacy"}
+        opts = {**KW, **kw, **extra}
+    else:
+        extra = {"mode_selection": mode} if mode is not None else {}
+        opts = {"engine": engine, "rtol": 1e-9, "atol": 1e-12, **kw, **extra}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return p.simulate(b, **KW, **kw, **extra)
+        return p.simulate(b, **opts)
 
 
-def _clamp(N, mode, periods=3):
+def _clamp_circuit(periods=3):
     I0, C, R = 1.0, 10e-6, 100.0
     b = p.CircuitBuilder()
     b.add_sine_current_source("I", "n", "gnd", 0.0, I0, F)
     b.add_diode("D", "n", "gnd", form="branch", R_on=0.0, g_off=0.0)
     b.add_capacitor("C", "n", "gnd", C, 0.0)
     b.add_resistor("R", "n", "gnd", R)
-    r = _sim(b, mode, t_end=periods * T, dt=T / N)
-    t, v = np.asarray(r.times), np.asarray(r.v("n"))
     tau = R * C
     A, ph = I0 * R / np.hypot(1.0, W * tau), np.arctan(W * tau)
 
@@ -71,38 +74,44 @@ def _clamp(N, mode, periods=3):
 
     t1 = T / 2
     d = brentq(lambda s: vp(t1 + s) - vp(t1) * np.exp(-s / tau), 1e-9, 0.99 * T)
-    vc = np.zeros_like(t)
-    for k in range(periods):
-        a = k * T + t1
-        m = (t >= a) & (t <= a + d)
-        vc[m] = vp(t[m] - k * T) - vp(t1) * np.exp(-(t[m] - a) / tau)
-    return r, v, vc
+
+    def exact(t):
+        vc = np.zeros_like(t)
+        for k in range(periods):
+            a = k * T + t1
+            m = (t >= a) & (t <= a + d)
+            vc[m] = vp(t[m] - k * T) - vp(t1) * np.exp(-(t[m] - a) / tau)
+        return vc
+
+    return b, {"t_end": periods * T}, periods * T, lambda r: np.asarray(r.v("n")), exact
 
 
-def _cutset(N, mode, periods=3):
+def _cutset_circuit(periods=3):
     V0, R, L = 10.0, 10.0, 5e-3
     b = p.CircuitBuilder()
     b.add_sine_voltage_source("V", "s", "gnd", 0.0, V0, F, -np.pi / 4)
     b.add_diode("D", "s", "k", form="branch", R_on=0.0, g_off=0.0)
     b.add_resistor("R", "k", "m", R)
     b.add_inductor("L", "m", "gnd", L, 0.0)
-    r = _sim(b, mode, t_end=periods * T, dt=T / N)
-    t, i = np.asarray(r.times), np.asarray(r.i("L"))
     Z, phi = np.hypot(R, W * L), np.arctan2(W * L, R)
 
     def ion(th):
         return V0 / Z * (np.sin(th - phi) + np.sin(phi) * np.exp(-th / np.tan(phi)))
 
     beta = brentq(ion, np.pi / 2, 2 * np.pi - 1e-9)   # extinction angle
-    ic = np.zeros_like(t)
-    for k in range(periods):
-        a = k * T + (np.pi / 4) / W
-        m = (t >= a) & (t <= a + beta / W)
-        ic[m] = ion(W * (t[m] - a))
-    return r, i, ic
+
+    def exact(t):
+        ic = np.zeros_like(t)
+        for k in range(periods):
+            a = k * T + (np.pi / 4) / W
+            m = (t >= a) & (t <= a + beta / W)
+            ic[m] = ion(W * (t[m] - a))
+        return ic
+
+    return b, {"t_end": periods * T}, periods * T, lambda r: np.asarray(r.i("L")), exact
 
 
-def _rl_buck(N, mode, periods=20):
+def _rl_buck_circuit(periods=20):
     V, L, R, Tb, D = 24.0, 1e-3, 10.0, 20e-6, 0.5
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "vin", "gnd", V)
@@ -111,21 +120,24 @@ def _rl_buck(N, mode, periods=20):
     b.add_inductor("L", "sw", "out", L, 0.0)
     b.add_resistor("R", "out", "gnd", R)
     fn = p.make_pwm_switch_fn(1 / Tb, D, b.switch_index_of("S"), b.graph.num_switches, 0.0)
-    r = _sim(b, mode, t_end=periods * Tb, dt=Tb / N, switch_fn=fn)
-    t, i = np.asarray(r.times), np.asarray(r.i("L"))
-    tau, ic, i0 = L / R, np.empty_like(t), 0.0
-    for k in range(periods):
-        a = k * Tb
-        on = (t >= a) & (t <= a + D * Tb)
-        ic[on] = V / R + (i0 - V / R) * np.exp(-(t[on] - a) / tau)
-        i1 = V / R + (i0 - V / R) * np.exp(-D * Tb / tau)
-        off = (t > a + D * Tb) & (t <= a + Tb)
-        ic[off] = i1 * np.exp(-(t[off] - a - D * Tb) / tau)
-        i0 = i1 * np.exp(-(1 - D) * Tb / tau)
-    return r, i, ic
+    tau = L / R
+
+    def exact(t):
+        ic, i0 = np.empty_like(t), 0.0
+        for k in range(periods):
+            a = k * Tb
+            on = (t >= a) & (t <= a + D * Tb)
+            ic[on] = V / R + (i0 - V / R) * np.exp(-(t[on] - a) / tau)
+            i1 = V / R + (i0 - V / R) * np.exp(-D * Tb / tau)
+            off = (t > a + D * Tb) & (t <= a + Tb)
+            ic[off] = i1 * np.exp(-(t[off] - a - D * Tb) / tau)
+            i0 = i1 * np.exp(-(1 - D) * Tb / tau)
+        return ic
+
+    return b, {"t_end": periods * Tb, "switch_fn": fn}, Tb, lambda r: np.asarray(r.i("L")), exact
 
 
-def _leg(N, mode, periods=10):
+def _leg_circuit(periods=10):
     # half-bridge leg, ideal switches with ideal antiparallel diodes at
     # V_f = 0: each diode sits across a closed switch, shorted, and must stay
     # OFF (the switches carry both directions); the load sees the +-V square wave
@@ -143,31 +155,45 @@ def _leg(N, mode, periods=10):
     fn = p.make_combined_switch_fn(ns, [
         p.make_pwm_switch_fn(1 / Tb, 0.5, b.switch_index_of("S1"), ns, 0.0),
         p.make_pwm_switch_fn(1 / Tb, 0.5, b.switch_index_of("S2"), ns, Tb / 2)])
-    r = _sim(b, mode, t_end=periods * Tb, dt=Tb / N, switch_fn=fn)
-    t, i = np.asarray(r.times), np.asarray(r.i("L"))
-    tau, ic, i0 = L / R, np.empty_like(t), 0.0
-    for k in range(2 * periods):
-        a, v = k * Tb / 2, (V if k % 2 == 0 else -V)
-        m = (t >= a) & (t <= a + Tb / 2)
-        ic[m] = v / R + (i0 - v / R) * np.exp(-(t[m] - a) / tau)
-        i0 = v / R + (i0 - v / R) * np.exp(-Tb / 2 / tau)
-    return r, i, ic
+    tau = L / R
+
+    def exact(t):
+        ic, i0 = np.empty_like(t), 0.0
+        for k in range(2 * periods):
+            a, v = k * Tb / 2, (V if k % 2 == 0 else -V)
+            m = (t >= a) & (t <= a + Tb / 2)
+            ic[m] = v / R + (i0 - v / R) * np.exp(-(t[m] - a) / tau)
+            i0 = v / R + (i0 - v / R) * np.exp(-Tb / 2 / tau)
+        return ic
+
+    return b, {"t_end": periods * Tb, "switch_fn": fn}, Tb, lambda r: np.asarray(r.i("L")), exact
+
+
+def _run_case(factory, N, mode, engine="pwl"):
+    b, kw, period, read_y, exact = factory()
+    if engine == "pwl":
+        dt_base = T if factory in (_clamp_circuit, _cutset_circuit) else period
+        kw = {**kw, "dt": dt_base / N}
+    r = _sim(b, mode, engine=engine, **kw)
+    t = np.asarray(r.times)
+    return r, read_y(r), exact(t)
 
 
 # measured max |error| at the coarser N (both selections give the same run);
 # the bound leaves a factor 1.5 for platform rounding
 CASES = {
-    "clamp": (_clamp, 500, 3.30e-4),
-    "cutset": (_cutset, 500, 5.34e-6),
-    "rl_buck": (_rl_buck, 500, 6.64e-9),
-    "leg": (_leg, 100, 1.58e-5),
+    "clamp": (_clamp_circuit, 500, 3.30e-4),
+    "cutset": (_cutset_circuit, 500, 5.34e-6),
+    "rl_buck": (_rl_buck_circuit, 500, 6.64e-9),
+    "leg": (_leg_circuit, 100, 1.58e-5),
 }
 
 
 @pytest.fixture(scope="module", params=sorted(CASES))
 def runs(request):
-    make, N, err = CASES[request.param]
-    out = {(mode, n): make(n, mode) for mode in (None, "lcp") for n in (N, 2 * N)}
+    factory, N, err = CASES[request.param]
+    out = {(mode, n): _run_case(factory, n, mode, engine="pwl")
+           for mode in (None, "lcp") for n in (N, 2 * N)}
     return request.param, N, err, out
 
 
@@ -273,3 +299,211 @@ def test_a_micro_ohm_r_on_runs_as_a_resistor():
     b.add_resistor("R", "k", "gnd", 1.0)
     r = _sim(b, None, t_end=1e-5, dt=1e-6)
     assert np.asarray(r.v("k"))[-1] == pytest.approx(1.0 / (1.0 + 1e-6), rel=1e-12)
+
+
+# ---------------------------------------------------------------------------------------------
+# engine="trbdf2": closed forms, LCP vs legacy/auto diagnostics, pwl parity, refusals, resume
+# ---------------------------------------------------------------------------------------------
+# (err_bound_legacy_or_auto, err_bound_lcp, parity_bound_legacy_or_auto, parity_bound_lcp)
+TRBDF2_BOUNDS = {
+    "clamp": (2.5e-5, 2.5e-5, 4e-4, 4e-4),       # measured 7.51e-6 V, parity 2.59e-4 V
+    "cutset": (5e-7, 5e-7, 2e-5, 2e-5),          # measured 1.10e-7 A, parity 6.29e-6 A
+    "rl_buck": (2e-7, 2e-7, 5e-6, 5e-6),         # measured 3.66e-8 / 3.93e-8 A, parity 1.08e-6 A
+    "leg": (4e-4, 2e-6, 4e-4, 4e-5),             # measured 1.16e-4 / 5.85e-7 A, parity 1.19e-4 / 1.35e-5 A
+}
+
+
+@pytest.fixture(scope="module", params=sorted(CASES))
+def trbdf2_runs(request):
+    name = request.param
+    factory, N, _ = CASES[name]
+    out = {mode: _run_case(factory, N, mode, engine="trbdf2")
+           for mode in ("legacy", "lcp", "auto")}
+    pwl_ref = _run_case(factory, 2 * N, "lcp", engine="pwl")
+    return name, out, pwl_ref
+
+
+def test_trbdf2_closed_form_and_pwl_parity(trbdf2_runs):
+    name, out, pwl_ref = trbdf2_runs
+    b_leg, b_lcp, p_leg, p_lcp = TRBDF2_BOUNDS[name]
+    r_pwl, y_pwl, _ = pwl_ref
+    t_pwl = np.asarray(r_pwl.times)
+    for mode in ("legacy", "lcp", "auto"):
+        r, y, yc = out[mode]
+        err = float(np.max(np.abs(y - yc)))
+        eb = b_lcp if mode == "lcp" else b_leg
+        assert err <= eb, (name, mode, err, eb)
+        assert len(r.reinit_records) == 0, (name, mode)
+        y_interp = np.interp(t_pwl, np.asarray(r.times), y)
+        parity = float(np.max(np.abs(y_interp - y_pwl)))
+        pb = p_lcp if mode == "lcp" else p_leg
+        assert parity <= pb, (name, mode, parity, pb)
+
+
+def test_trbdf2_lcp_and_loop_release_diagnostics(trbdf2_runs):
+    name, out, _ = trbdf2_runs
+    r_leg, y_leg, _ = out["legacy"]
+    r_lcp, y_lcp, _ = out["lcp"]
+    r_auto, y_auto, _ = out["auto"]
+    # mode_selection='auto' on trbdf2 resolves to legacy settle and matches bit-for-bit
+    assert r_auto.diagnostics["mode_selection_auto"] == {
+        "requested": "auto",
+        "chosen": "legacy",
+        "reason": "engine 'trbdf2' (no 'auto' rule there yet)",
+    }
+    assert np.array_equal(np.asarray(r_auto.times), np.asarray(r_leg.times))
+    assert np.array_equal(y_auto, y_leg)
+    # legacy vs lcp parity on a uniform grid
+    t_grid = np.linspace(0.0, float(r_leg.times[-1]), 2001)
+    y0 = np.interp(t_grid, np.asarray(r_leg.times), y_leg)
+    y1 = np.interp(t_grid, np.asarray(r_lcp.times), y_lcp)
+    tol_grid = 2e-4 if name == "leg" else 1e-7
+    assert np.max(np.abs(y1 - y0)) <= tol_grid, name
+
+    ms = r_lcp.diagnostics["mode_selection"]
+    assert ms["errors"] == 0 and ms["inconsistent"] == 0 and ms["settle_rounds_total"] == 0
+    assert ms["lcp_count"] > 0
+    assert r_lcp.counters["ideal_loop_releases"] == 0
+    if name == "rl_buck":
+        assert r_leg.counters["ideal_loop_releases"] == 20
+        assert r_auto.counters["ideal_loop_releases"] == 20
+        assert ms["lcp_count"] == 40
+        assert ms["shorted_held"] == 20 and ms["shorted_released"] == 0
+    elif name == "leg":
+        assert r_leg.counters["ideal_loop_releases"] == 0
+        assert ms["lcp_count"] == 21
+        assert ms["shorted_held"] == 42 and ms["shorted_released"] == 0
+    else:
+        assert r_leg.counters["ideal_loop_releases"] == 0
+        assert ms["lcp_count"] == 6
+
+
+@pytest.mark.parametrize("mode", ["legacy", "lcp", "auto"])
+def test_trbdf2_loop_of_source_closed_switch_and_ideal_diode_is_refused(mode):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "a", "gnd", 5.0)
+    b.add_ideal_switch("S", "a", "k", 0.0, 0.0)
+    b.add_diode("D", "k", "gnd", form="branch", R_on=0.0, g_off=0.0)
+    b.add_resistor("R", "k", "gnd", 10.0)
+    m = p.SwitchStateMask(b.graph.num_switches)
+    m.set(b.switch_index_of("S"), True)
+    with pytest.raises(p.UnsupportedError) as ei:
+        _sim(b, mode, engine="trbdf2", t_end=1e-5, switch_fn=lambda t: m)
+    e = ei.value
+    assert (e.engine, e.feature, e.device, e.kind) == (
+        "trbdf2", "ideal_voltage_loop", "D", "Diode"
+    )
+    loop = _loop_order(str(e))
+    ring = ["V", "S", "D"]
+    rots = [ring[k:] + ring[:k] for k in range(3)]
+    assert loop in rots + [r[::-1] for r in rots], loop
+
+
+@pytest.mark.parametrize("mode", ["legacy", "lcp", "auto"])
+def test_trbdf2_loop_forward_biasing_an_ideal_diode_is_refused_by_name(mode):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "a", "gnd", 5.0)
+    b.add_resistor("R", "a", "gnd", 10.0)
+    b.add_diode("D", "a", "gnd", form="branch", R_on=0.0, g_off=0.0)
+    with pytest.raises(p.UnsupportedError) as ei:
+        _sim(b, mode, engine="trbdf2", t_end=1e-5)
+    e = ei.value
+    assert (e.engine, e.feature, e.device, e.kind) == (
+        "trbdf2", "ideal_voltage_loop", "D", "Diode"
+    )
+    assert set(_loop_order(str(e))) == {"V", "D"}
+
+
+@pytest.mark.parametrize("mode", ["legacy", "lcp", "auto"])
+def test_trbdf2_loop_of_several_ideal_diodes_is_named_element_by_element(mode):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V1", "a", "gnd", 10.0)
+    b.add_diode("D1", "a", "b", form="branch", R_on=0.0, g_off=1e-9)
+    b.add_diode("D2", "b", "c", form="branch", R_on=0.0, g_off=1e-9)
+    b.add_diode("D3", "c", "gnd", form="branch", R_on=0.0, g_off=1e-9)
+    b.add_resistor("R0", "b", "gnd", 10.0)
+    with pytest.raises(p.UnsupportedError) as ei:
+        _sim(b, mode, engine="trbdf2", t_end=1e-4)
+    e = ei.value
+    assert (e.engine, e.feature, e.kind) == ("trbdf2", "ideal_voltage_loop", "Diode")
+    loop = _loop_order(str(e))
+    ring = ["V1", "D1", "D2", "D3"]
+    rots = [ring[k:] + ring[:k] for k in range(4)]
+    assert loop in rots + [r[::-1] for r in rots], loop
+
+
+@pytest.mark.parametrize("mode", ["legacy", "lcp"])
+@pytest.mark.parametrize("cut_frac", [0.9, 1.0])
+def test_trbdf2_resume_from_across_ideal_loop_commutation(mode, cut_frac):
+    b, kw, Tb, read_y, _ = _rl_buck_circuit(periods=5)
+    full = _sim(b, mode, engine="trbdf2", **kw)
+    t_cut = cut_frac * Tb
+    b1, kw1, _, _, _ = _rl_buck_circuit(periods=5)
+    b2, kw2, _, _, _ = _rl_buck_circuit(periods=5)
+    r1 = _sim(b1, mode, engine="trbdf2", t_end=t_cut, switch_fn=kw1["switch_fn"])
+    assert r1.final_snapshot.valid
+    r2 = _sim(b2, mode, engine="trbdf2", t_start=t_cut, t_end=kw2["t_end"],
+              switch_fn=kw2["switch_fn"], resume_from=r1.final_snapshot)
+    assert len(r1.reinit_records) == 0 and len(r2.reinit_records) == 0
+    assert abs(float(read_y(r2)[-1]) - float(read_y(full)[-1])) <= 1e-7
+    expected_releases = 5 if mode == "legacy" else 0
+    assert full.counters["ideal_loop_releases"] == expected_releases
+    assert (r1.counters["ideal_loop_releases"]
+            + r2.counters["ideal_loop_releases"]) == expected_releases
+
+
+def _island_buck_circuit(c_aux, g_off_aux, *, aux_fn):
+    V, L, R, Tb, D = 24.0, 1e-3, 10.0, 20e-6, 0.5
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", V)
+    b.add_ideal_switch("S", "vin", "sw", 0.0, 0.0)
+    b.add_diode("D", "gnd", "sw", form="branch", R_on=0.0, g_off=0.0)
+    b.add_inductor("L", "sw", "out", L, 0.0)
+    b.add_resistor("R", "out", "gnd", R)
+    # Auxiliary floating capacitor island (x, y) held to ground when S_aux is closed
+    b.add_switch("S_aux", "x", "gnd", 1e3, g_off_aux)
+    b.add_diode("D_aux", "gnd", "y", 1e3, g_off_aux)
+    b.add_capacitor("C_aux", "x", "y", c_aux, 0.0)
+    ns = b.graph.num_switches
+    idx_s = b.switch_index_of("S")
+    idx_aux = b.switch_index_of("S_aux")
+    pwm = p.make_pwm_switch_fn(1 / Tb, D, idx_s, ns, 0.0)
+
+    def fn(t):
+        m = pwm(t)
+        m.set(idx_aux, bool(aux_fn(t, Tb)))
+        return m
+
+    return b, fn, Tb
+
+
+def test_trbdf2_lcp_climbs_conditioning_ladder_at_loop_closing_edge():
+    # S_aux opens at t = Tb while S closes onto ON ideal diode D: the floating
+    # C_aux island makes the initial probe step singular, so mode_site climbs
+    # the conditioning ladder and solves cleanly under 'lcp' as under 'legacy'.
+    runs = {}
+    for mode in ("legacy", "lcp"):
+        b, fn, Tb = _island_buck_circuit(1e-5, 2e-11, aux_fn=lambda t, Tb: t < Tb)
+        runs[mode] = _sim(b, mode, engine="trbdf2", t_end=5 * Tb, switch_fn=fn)
+    r_leg, r_lcp = runs["legacy"], runs["lcp"]
+    assert r_leg.counters["ideal_loop_releases"] == 5
+    assert r_lcp.counters["ideal_loop_releases"] == 0
+    assert r_lcp._trbdf2_stats["probe_floor_used"] > 0.0
+    ms = r_lcp.diagnostics["mode_selection"]
+    assert ms["errors"] == 0 and ms["inconsistent"] == 0
+    assert abs(float(r_lcp.i("L")[-1]) - float(r_leg.i("L")[-1])) <= 1e-6
+
+
+@pytest.mark.parametrize("mode", ["legacy", "lcp"])
+def test_trbdf2_lcp_resume_at_singular_loop_closing_boundary_raises_cleanly(mode):
+    # Resuming at t_start = Tb where D is ON, S closes onto D, and S_aux opens
+    # an unresolvable floating capacitor island (singular up to dt_cap):
+    # mode_site falls back to settle_by_sign and probes m_site safely instead
+    # of reading an empty x_trial; both 'legacy' and 'lcp' raise SimulationAborted.
+    b1, fn1, Tb = _island_buck_circuit(1.0, 1e-12, aux_fn=lambda t, Tb: True)
+    r1 = _sim(b1, mode, engine="trbdf2", t_end=Tb, switch_fn=fn1)
+    assert r1.final_snapshot.valid
+    b2, fn2, _ = _island_buck_circuit(1.0, 1e-12, aux_fn=lambda t, Tb: False)
+    with pytest.raises(p.SimulationAborted, match="numerically singular"):
+        _sim(b2, mode, engine="trbdf2", t_start=Tb, t_end=2 * Tb, switch_fn=fn2,
+             resume_from=r1.final_snapshot)

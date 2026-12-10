@@ -27,12 +27,14 @@ its table of draws.
   circuit at `dt` = 1 ns, or the known-limitations row states the measured spread
 
 ### Requirement: Per-Step External Inputs Keep Their Timing Inside Restart Steps
-Under the restart rule, a `b_extra_fn` whose value a `step_observer` changes once per step SHALL
-be applied inside the three restart steps with the same timing a plain trapezoidal step gives it
-(the mean of the two step-end outputs), not as the new output for the whole step.
+Under the restart rule the engine SHALL apply a `b_extra_fn` that declares itself linear between
+the grid instants (`interpolate_between_steps = True`, a value a `step_observer` changes once per
+step) inside the three restart steps with the same timing a plain trapezoidal step gives it (the
+mean of the two step-end outputs), not as the new output for the whole step. Without the
+declaration each read stays a call at its time (a held value that jumps).
 
 #### Scenario: Pinned restart window
-- **WHEN** `test_b_extra_and_branch_index_contract.py::test_a_per_step_b_extra_keeps_its_timing_inside_a_restart_window` runs with the restart rule on
+- **WHEN** `test_b_extra_and_branch_index_contract.py::test_a_declared_linear_b_extra_keeps_its_timing_inside_a_restart_window` runs with the restart rule on
 - **THEN** the outputs seen by the steps ending at 0.79 ... 0.84 ms are 78.47 + k within 0.01,
   k = 0 ... 5
 

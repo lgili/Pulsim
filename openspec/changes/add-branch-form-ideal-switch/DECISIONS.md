@@ -1360,3 +1360,66 @@ the branch; renumbered 47-50 at integration batch 14b.)
     follow. Not done: the ideal diode (DCM buck orbit, clamp release, CCM RL
     loop release, half-bridge leg at V_f = 0), the 54 reference cells,
     reduced-state saltation and Floquet multipliers (8.1, 8.2).
+
+## Docs close-out (2026-12-05)
+
+60. **Task 10.1 close-out for Pulsim 3.0.0 (`docs/ideal-switch.md`, `AI_GUIDE.md`, `CHANGELOG.md`).**
+    `docs/ideal-switch.md` explicitly distinguishes Pulsim 3.0.0 opt-in flags
+    (`form="branch"`, `mode_selection="auto"` / `"lcp"`) from 3.0.0 defaults
+    (`form="conductance"`, `discontinuity_restart=True`,
+    `enable_substep_state_correction=True`, `control_tick="state"`,
+    `device_path="interface"`), verifies exact `res.diagnostics` keys across
+    `pwl`/`trbdf2`/`dsed` directly against the compiled module, and is
+    wired into `mkdocs.yml` and `docs/llms.txt`. `python/pulsim/AI_GUIDE.md`
+    adds `b.add_ideal_switch` plus traps 17–18 (branch-form refusals/impulses
+    and `mode_selection='lcp'|'auto'` vs `V_th`) while tightening prose to
+    stay well below the 32,768-byte ASCII cap. All `test_doc_snippets.py`,
+    `test_ai_guide.py`, `test_stubs.py`, and `mkdocs build --strict` checks
+    pass.
+
+## TR-BDF2 Task 6.1 close-out (2026-12-09)
+
+61. **`trbdf2` LCP ideal-loop handling and `ideal_voltage_loop` refusal
+    classification (`trbdf2_transient.hpp`, Task 6.1).**
+    Question: when testing `engine="trbdf2"` across all four closed forms and
+    ideal-diode voltage loops in `python/tests/test_ideal_loop_release.py`, two
+    gaps surfaced under `mode_selection="lcp"` (and one formatting gap in
+    `settle_mode`): (a) at every cascade site `mask_at` called `settle_mode`,
+    so on the CCM RL buck turn-on edge `settle_mode` structurally released the
+    freewheeling ideal diode (`ideal_loop_releases = 20`) and solved the
+    already-released mask before `mode_site` ran, causing `mode_site` to mark
+    it `quiet_sites` instead of letting the LCP decide it OFF directly; (b) on a
+    loop forward-biasing an ideal diode (`V -> S(closed) -> D` or
+    `V1 -> D1 -> D2 -> D3`), `mode_site` called `events::raise_if_refused`
+    directly and raised `consistent_mode` instead of classifying the failed
+    LCP as `ideal_voltage_loop` naming the diode and loop like `pwl`; (c)
+    `settle_mode` omitted `(loop: ...)` from its refusal message.
+    → Option taken: (a) extracted `run_cascade` (preserving exact `h_first` and
+    `h_later` probe steps per site) which under `mode_selection == 2` checks
+    `raw_mask_at(t_gates)` first and, if `structure.check(...).loop_diodes`
+    is non-empty, skips `settle_mode` and the singular probe solve, fills
+    `b_stage` / `last_probe_dt` for the probe horizon, and hands `settled = false`
+    directly to `mode_site`; also avoided calling `settle_mode` on
+    `initial_mask` when `resume_from` supplies `stamped_mask` or under `'lcp'`,
+    added the `probe_solve`-style conditioning ladder (`dt_site *= 100` up to
+    `span_ref * 1e-6`) around `pwl::select_site` in `mode_site`, and guarded
+    `settle_by_sign` at `it == 0` so an unprobed `x_trial` or active loop mask
+    runs `mask_at` + `probe_solve` before `decide_probe`;
+    (b) ported `pwl`'s shorted-port (`|Z_jj|*iscale <= tol_w`, `u_j - V_f > tol_w`)
+    and `SecondaryRay` `closure_candidate` loop checks to `mode_site` and
+    verified `structure.check(m_site, true)` after `sel.on` is restored rather
+    than calling `settle_mode`; (c) added `(loop: ...)` (`ms.loop_texts`) to
+    `settle_mode`'s refusal message.
+    → Evidence (`python/tests/test_ideal_loop_release.py`, `rtol=1e-9`):
+    `rl_buck` under `'lcp'` now has `ideal_loop_releases = 0` (`lcp_count = 40`,
+    `shorted_held = 20`, `shorted_released = 0`, max err `3.930e-8 A`) vs `20`
+    under `'legacy'`/`'auto'` (`3.662e-8 A`); `clamp` (`7.507e-6 V`), `cutset`
+    (`1.099e-7 A`), and `leg` (`1.156e-4 A` legacy/auto, `5.847e-7 A` lcp,
+    `shorted_held = 42`) all match closed forms and `pwl` within bounds;
+    single- and multi-diode forward-biased loops raise `UnsupportedError(
+    engine='trbdf2', feature='ideal_voltage_loop', ..., kind='Diode')` naming
+    the loop under `'legacy'`, `'lcp'`, and `'auto'`; `resume_from` at `0.9*Tb`
+    and `1.0*Tb` on `rl_buck` matches continuous `trbdf2` within `8.5e-9 A`;
+    `test_mode_trbdf2.py` (24/24) and `test_ideal_loop_release.py` (38/38) pass.
+    → Reverse: inline `run_cascade` back to `mask_at` and drop the loop
+    classifier in `mode_site`.

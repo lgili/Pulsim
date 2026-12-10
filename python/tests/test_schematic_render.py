@@ -266,3 +266,23 @@ def test_passive_only_circuit_does_not_emit_switching_symbols(tmp_path: Path) ->
             f"Pure RC circuit should not emit {switching_kind!r} symbol, "
             "but the rendered SVG contains it."
         )
+
+
+def test_render_png_falls_back_when_rsvg_convert_hangs(tmp_path: Path, monkeypatch) -> None:
+    """A hung rsvg-convert raised subprocess.TimeoutExpired out of render_png, which broke the
+    PNG fallback chain; it now ends in the ImportError the chain falls back on."""
+    import shutil
+    import subprocess
+    import sys
+
+    from pulsim.schematic import svg_renderer
+
+    def hang(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 30))
+
+    monkeypatch.setitem(sys.modules, "cairosvg", None)
+    monkeypatch.setattr(shutil, "which", lambda name: "/nonexistent/rsvg-convert")
+    monkeypatch.setattr(subprocess, "run", hang)
+    layout = ps.schematic.compute_layout(_build_rc_circuit())
+    with pytest.raises(ImportError):
+        svg_renderer.render_png(layout, tmp_path / "hung.png")

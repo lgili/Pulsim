@@ -495,6 +495,17 @@ py::array_t<double> reconstruct_full_states(
             ? Real{0.5} * (res.times[i] - res.times[i - 1]) : Real{0};
     };
     // Probe the width from the first sample.
+    bool restore_csig = false;
+    pulsim::Size end_csig = 0;
+    bool use_step_csig = false;
+    if constexpr (requires { adapter.has_continuous(); adapter.set_continuous_mode_signature(pulsim::Size{0}); res.step_cont_sigs; }) {
+        if (adapter.has_continuous() && res.step_cont_sigs.size() == n) {
+            restore_csig = true;
+            end_csig = adapter.continuous_mode_signature();
+            use_step_csig = true;
+            adapter.set_continuous_mode_signature(res.step_cont_sigs[0]);
+        }
+    }
     adapter.set_mask(masks[0]);
     const pulsim::Vector first =
         adapter.recover_full(res.times[0], state_of(0));
@@ -506,6 +517,11 @@ py::array_t<double> reconstruct_full_states(
         ptr[j] = first[j];
     }
     for (std::size_t i = 1; i < n; ++i) {
+        if constexpr (requires { adapter.set_continuous_mode_signature(pulsim::Size{0}); res.step_cont_sigs; }) {
+            if (use_step_csig && res.step_cont_sigs[i] != res.step_cont_sigs[i - 1]) {
+                adapter.set_continuous_mode_signature(res.step_cont_sigs[i]);
+            }
+        }
         if (!(masks[i] == masks[i - 1])) {
             adapter.set_mask(masks[i]);
         }
@@ -533,6 +549,11 @@ py::array_t<double> reconstruct_full_states(
             for (py::ssize_t j = 0; j < n_mna; ++j) {
                 row[j] = full[j];
             }
+        }
+    }
+    if constexpr (requires { adapter.set_continuous_mode_signature(pulsim::Size{0}); }) {
+        if (restore_csig) {
+            adapter.set_continuous_mode_signature(end_csig);
         }
     }
     return out;
@@ -677,6 +698,17 @@ void reconstruct_right_limits(AdapterT& adapter, const ResultT& res,
         return;
     }
     if constexpr (!std::is_same_v<MaskT, PyMask>) {
+        bool restore_csig = false;
+        pulsim::Size end_csig = 0;
+        bool use_sample_csig = false;
+        if constexpr (requires { adapter.has_continuous(); adapter.set_continuous_mode_signature(pulsim::Size{0}); res.sample_cont_sigs; }) {
+            if (adapter.has_continuous() && res.sample_cont_sigs.size() == n) {
+                restore_csig = true;
+                end_csig = adapter.continuous_mode_signature();
+                use_sample_csig = true;
+                adapter.set_continuous_mode_signature(res.sample_cont_sigs[idx[0]]);
+            }
+        }
         const auto& m0 = res.sample_masks[idx[0]];
         adapter.set_mask(m0);
         xs = res.states[idx[0]];
@@ -691,6 +723,11 @@ void reconstruct_right_limits(AdapterT& adapter, const ResultT& res,
             const auto i = idx[static_cast<std::size_t>(j)];
             const auto& mask = res.sample_masks[i];
             if (j > 0) {
+                if constexpr (requires { adapter.set_continuous_mode_signature(pulsim::Size{0}); res.sample_cont_sigs; }) {
+                    if (use_sample_csig) {
+                        adapter.set_continuous_mode_signature(res.sample_cont_sigs[i]);
+                    }
+                }
                 adapter.set_mask(mask);
             }
             if (j == 0) {
@@ -703,6 +740,11 @@ void reconstruct_right_limits(AdapterT& adapter, const ResultT& res,
             }
             for (py::ssize_t c = 0; c < n_sw; ++c) {
                 wp[j * n_sw + c] = mask.get(static_cast<pulsim::Size>(c));
+            }
+        }
+        if constexpr (requires { adapter.set_continuous_mode_signature(pulsim::Size{0}); }) {
+            if (restore_csig) {
+                adapter.set_continuous_mode_signature(end_csig);
             }
         }
         d["right_limit_states"] = std::move(st);
@@ -1413,6 +1455,26 @@ void init_module(py::module_& m) {
              py::arg("on"),
              "add-exact-propagator-strategy 13.2: refuse a segment with no "
              "exact step (engine='exact' without allow_implicit_segments).")
+        .def("set_continuous_chain",
+            [](NativeAdapter& self, pulsim::blockchain::BlockChain* chain) {
+                self.set_continuous_chain(chain);
+            },
+            py::arg("chain") = nullptr, py::keep_alive<1, 2>(),
+            "Bind an optional continuous control graph onto this adapter.")
+        .def_property_readonly("has_continuous", &NativeAdapter::has_continuous)
+        .def_property_readonly("n_continuous_states", &NativeAdapter::n_continuous_states)
+        .def("continuous_initial_state",
+            [](const NativeAdapter& self) -> Vector {
+                if (!self.has_continuous()) return Vector{};
+                return self.continuous_state().xc_n;
+            })
+        .def("restore_continuous_snapshot",
+            [](NativeAdapter& self, const pulsim::solver::SolverSnapshot& snap) {
+                if (self.has_continuous() && !snap.continuous_control_state.empty()) {
+                    self.continuous_state().deserialize(snap.continuous_control_state);
+                    self.invalidate_continuous_constants();
+                }
+            }, py::arg("snapshot"))
         .def("set_mask", &NativeAdapter::set_mask,
             "Set the active mask. Subsequent A_matrix / b_vector / "
             "rhs queries resolve against this mask (cached lazily).")
@@ -1908,6 +1970,10 @@ void init_module(py::module_& m) {
                 rs->mask = m;
                 rs->diode_bits = m;   // only the owned bits are read
                 if (loss && !resume->loss_state.empty()) loss->restore(resume->loss_state);
+                if (adapter.has_continuous() && !resume->continuous_control_state.empty()) {
+                    adapter.continuous_state().deserialize(resume->continuous_control_state);
+                    adapter.invalidate_continuous_constants();
+                }
             }
             // Release the GIL during simulate(); the C++ scheduler
             // only re-acquires it at gate edges to call switch_fn.
@@ -1933,6 +1999,10 @@ void init_module(py::module_& m) {
                 snap.tick_origin = sim.tick_origins();
                 snap.tick_next_k = sim.tick_next_k();
                 if (loss) snap.loss_state = loss->save();
+                if (adapter.has_continuous()) {
+                    adapter.sync_continuous_signals(f.t, f.x, /*record=*/false);
+                    adapter.continuous_state().serialize(snap.continuous_control_state);
+                }
                 snap.valid = true;
                 d["final_snapshot"] = py::cast(std::move(snap));
             }
@@ -2176,6 +2246,10 @@ void init_module(py::module_& m) {
                 pulsim::topology::SwitchStateMask m(n_sw);
                 for (pulsim::Size i = 0; i < n_sw; ++i) m.set(i, resume->stamped_mask[i]);
                 rs->mask = m;
+                if (adapter.has_continuous() && !resume->continuous_control_state.empty()) {
+                    adapter.continuous_state().deserialize(resume->continuous_control_state);
+                    adapter.invalidate_continuous_constants();
+                }
             }
             // the recorders in the loop, closed form per exact step (as on
             // run_ped_native_builder; the hooks only observe)
@@ -2222,6 +2296,10 @@ void init_module(py::module_& m) {
                 snap.controller.v = f.flatten();
                 snap.dev_layout.assign(layout.count.begin(), layout.count.end());
                 snap.layout_signature = layout.signature();
+                if (adapter.has_continuous()) {
+                    adapter.sync_continuous_signals(f.t, f.x, /*record=*/false);
+                    adapter.continuous_state().serialize(snap.continuous_control_state);
+                }
                 snap.valid = true;
                 d["final_snapshot"] = py::cast(std::move(snap));
             }

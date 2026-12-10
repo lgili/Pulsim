@@ -76,8 +76,16 @@ struct ReinitRecord {
     /// The switch the impulsive energy is booked to (task 6.4): the gated
     /// element of the structure whose state changed on the step, else any
     /// gated element that changed (a gate forcing a diode into the mode),
-    /// else the structure's first element. Empty: not attributed.
+    /// else the structure's first element. A `pwl` capacitor loop found by
+    /// the restart's jump test: the first element (branch order) that
+    /// conducts after the event. Empty: not attributed.
     std::string cause;
+    /// A capacitor loop's impulse charge [C] through each of `devices`, in the
+    /// branch's from -> to direction (the sign of its current), where KCL at
+    /// one of its terminals decides it (NaN where it does not). Empty: the
+    /// engine attributes no charge (cut sets, ideal-element records, older
+    /// results). res.avg / res.integral / the loss summary add it.
+    std::vector<Real> charges;
 };
 
 /// add-complementarity-mode-selection on pwl: one decision site where the
@@ -374,6 +382,9 @@ public:
     /// by the language binding that ran them; the solver never reads it
     /// and a copy of the snapshot shares it.
     std::shared_ptr<void> control_state;
+    /// Continuous-rate control state (xc, xdot, xc_gamma, regions, cmp_states)
+    /// when a compiled BlockChain with Continuous blocks ran in this solver.
+    std::vector<Real> continuous_control_state;
     /// True once populated by a run.
     bool valid = false;
     /// Why a run left its snapshot invalid, when it knows (a route that keeps
@@ -479,6 +490,10 @@ struct SimulationResult {
     /// row is stored), or a located turn-off solved through g_off (the row
     /// is stored). 0 off.
     Size n_right_limit_fallbacks = 0;
+    /// late turn-off rows withheld (their solved row reads the leftover through
+    /// 1/g_off; the next step starts from the states) and, of them, those whose
+    /// solve failed (also counted in n_right_limit_fallbacks)
+    Size n_right_limit_late = 0, n_right_limit_late_failed = 0;
     /// Row 0 (pwl / trbdf2) kept the start vector because the Newton solve
     /// of the circuit's static laws (Shockley / PWL-Newton diode, level-1
     /// MOSFET / IGBT) at t_start did not converge (pwl/consistent_row.hpp).

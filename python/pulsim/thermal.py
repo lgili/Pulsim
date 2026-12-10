@@ -1083,8 +1083,10 @@ def device_thermal_summary(
                 closed_s = np.asarray(masks_q[:, sidx], dtype=bool)
             v_SW_s = (_views.node_voltage_trace(states_q, int(from_id))
                       - _views.node_voltage_trace(states_q, int(to_id)))
-            i_SW = _probes.law_current(builder, name, bid, states, times, closed)
-            i_SW_s = _probes.law_current(builder, name, bid, states_q, times, closed_s)
+            i_SW = _probes.law_current(builder, name, bid, states, times,
+                                       closed, result=result)
+            i_SW_s = _probes.law_current(builder, name, bid, states_q, times,
+                                         closed_s, result=result)
             c_spec = cond_by_bid.get(bid)
             if c_spec is not None:
                 P_cond_t = _losses._conduction_power_offset_slope(i_SW, c_spec)

@@ -232,6 +232,7 @@ static_assert(detail::AllStamp<StatefulKinds>::value,
     bool increment_form) {
     if (!hs.any()) return base;
     hs.get<ExternalDeviceHistory>().bind_time(&ctx.t);
+    hs.bind_continuous_ctx(&ctx.t, &ctx.h);
     if (hs.interface()) {
         // DECISIONS #23: every stateful kind through its law (set_path
         // refused the run if one is not ported). Static dispatch.
@@ -254,6 +255,7 @@ static_assert(detail::AllStamp<StatefulKinds>::value,
                     }
                 }
             });
+            m = std::max(m, hs.stamp_continuous(x, J_nl, f_nl, ctx.t, ctx.h, ctx.stage));
             return m;
         };
     }
@@ -273,6 +275,7 @@ static_assert(detail::AllStamp<StatefulKinds>::value,
                                            increment_form));
             }
         });
+        m = std::max(m, hs.stamp_continuous(x, J_nl, f_nl, ctx.t, ctx.h, ctx.stage));
         return m;
     };
 }

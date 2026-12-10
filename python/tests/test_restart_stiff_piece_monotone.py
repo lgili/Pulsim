@@ -49,20 +49,20 @@ def _buck(dt, form="conductance", g_off=G_OFF, R=200.0, t_end=8e-4, engine="pwl"
 # 1-4 ns: the located turn-off's piece is shorter than the mode (z ~ -1 on it at 210.104 us),
 # so the full step after it met the mode at -8 V from rest: SDIRK's R(-21.3) = -0.149 stored
 # 24.47 V there (25.52 V at 350.2 us; 26.37 / 24.18 / 24.75 / 28.03 V at dt 1 / 2.5 / 3.25 / 0.7 ns).
-# That step is judged too now. (Some other dt still exceed the bound on the piece's own row: SDIRK
-# kept there at z just below -(1 + sqrt2), where its local error is the smaller; docs/known-limitations.md)
-@pytest.mark.parametrize("dt", [2e-7, 1e-7, 5e-8, 4e-9, 3.25e-9, 2.5e-9, 2e-9, 1e-9, 7e-10])
+# That step is judged too now. 7.5e-10 / 1.45e-9 / 1.85e-9 stored 24.639 / 24.656 / 24.656 V on the
+# piece's own row (SDIRK kept at z just below -(1 + sqrt2)): that row takes the mode's exact decay now
+# (0 of 191 dt from 0.5 to 10 ns above the bound, 16 before)
+@pytest.mark.parametrize("dt", [2e-7, 1e-7, 5e-8, 4e-9, 3.25e-9, 2.5e-9, 2e-9, 1.85e-9, 1.45e-9, 1e-9,
+                                7.5e-10, 7e-10])
 def test_the_switch_node_stays_inside_its_physical_range(dt):
     r = _buck(dt)
     v = np.asarray(r.v("sw"))
     # bound: an ON device adds at most |i_L|/g_on beyond the rails (V_f = 0); OFF, the
     # node is a conductance divider of the rails plus i_L/(2 g_off) relaxing to V(out)
     eps = np.max(np.abs(np.asarray(r.i("L")))) / G_ON
-    # was 26.48 / 26.54 / 26.54 V (and 25.52 / 26.37 V at 2 / 1 ns). At 1 ns the maximum, 24.049 V,
-    # 0.016 V inside the bound, is the row at the end of a located turn-off's piece (690.371 us), not a
-    # step after it: that row keeps the piece's own error (exact 21.41 V; docs/known-limitations.md).
-    # Its z = -2.91 sits 0.12 from the -3.036 switch-over to backward Euler (which lowers it), and
-    # the row moves smoothly with the piece length: not a decision at round-off
+    # was 26.48 / 26.54 / 26.54 V (and 25.52 / 26.37 V at 2 / 1 ns). At 1 ns the maximum was 24.049 V,
+    # the row at the end of a located turn-off's piece (690.371 us, exact 21.41 V, z = -2.91): that
+    # row takes the mode's exact decay now (test below)
     assert v.max() <= VIN + eps, v.max()
     assert v.min() >= -eps, v.min()
     assert r.counters["restart_monotone_pieces"] > 0   # 34-39 at 0.05-0.2 us; 50-67 at 0.7-4 ns
@@ -84,6 +84,51 @@ def test_the_step_after_a_short_piece_follows_the_exact_engine(sens):
     assert err.max() < 0.2, err             # was 1.19 / 0.18 / 0.15 V
 
 
+def _piece_end_rows(r, L=47e-6):
+    """(row index, row, closed form, z) for each piece after a located zero-current turn-off: the
+    closed form of the OFF mode (tau = 2*g_off*L, V(out) held over the piece) started from pwl's
+    own right limit at the cut, so only the piece's integration error is graded."""
+    w = p.with_event_limits(r)
+    t, il, vo = np.asarray(w.times), np.asarray(w.i("L")), np.asarray(w.v("out"))
+    tg, vg = np.asarray(r.times), np.asarray(r.v("sw"))
+    idx, tau, out = np.searchsorted(t, tg), 2 * G_OFF * L, []
+    for kg in range(1, len(tg)):
+        j = idx[kg]
+        # (the start-up's first turn-off at t ~ 0 is not a DCM piece)
+        if j < 2 or tg[kg] < 1e-5 or t[j - 1] <= tg[kg - 1] or abs(il[j - 1]) > 1e-3:
+            continue
+        h = tg[kg] - t[j - 1]
+        # the switch OFF over the piece (_buck's gate): not a gate edge's piece
+        if not 0 < h < tg[kg] - tg[kg - 1] or (tg[kg] - h / 2) / 2e-5 % 1.0 < 0.49:
+            continue
+        i_eq = G_OFF * VIN - 2 * G_OFF * vo[j - 1]
+        i_end = i_eq + (il[j - 1] - i_eq) * np.exp(-h / tau)
+        out.append((kg, vg[kg], (G_OFF * VIN - i_end) / (2 * G_OFF), -h / tau))
+    return out
+
+
+@pytest.mark.parametrize("dt", [1e-9, 1.45e-9, 3e-9, 5.45e-9])
+def test_the_short_piece_end_row_takes_the_exact_decay_of_its_mode(dt):
+    # The row at the end of the piece after a located turn-off kept the integrator's amplification
+    # error on the fast mode, (R(z) - e^z) * f, f ~ 22.7 V: 2.64 / 2.62 / 2.40 / 2.78 V off at
+    # 1 / 1.45 / 3 / 5.45 ns (backward Euler's lag; SDIRK's overshoot put 1.45 ns above the bound).
+    # With z < -(1 + sqrt2) the row is moved along x_s - x_b to the mode's exact decay. Measured:
+    # 2.2e-6 / 3.5e-6 / 6.9e-6 / 1.24e-5 V (the closed form holds V(out) over the piece, an
+    # O(h * dV(out)/dt) approximation). 1e-3 V is 80x the largest, 1/2400 of the old error.
+    # The row is a combination of two solves at the same instant and sources, and its capacitor
+    # currents are the same combination of theirs: KCL at `out` closes on those rows as on the
+    # others. Measured 2.8e-9 .. 2.6e-7 A on them (1.1e-9 .. 2.2e-7 A before the change; up to
+    # 5.2e-5 A on the untouched rows of the same runs); bound 1e-6 A, 4x the largest
+    r = _buck(dt, record_currents=["C"])
+    rows = [(k, v, c) for k, v, c, z in _piece_end_rows(r) if z < -(1 + np.sqrt(2)) - 0.05]
+    assert len(rows) >= 20, len(rows)
+    err = max(abs(v - c) for _, v, c in rows)
+    assert err < 1e-3, err
+    k = [k for k, _, _ in rows]
+    kcl = (np.asarray(r.i("L")) - np.asarray(r.i("C")) - np.asarray(r.v("out")) / 200.0)[k]
+    assert np.abs(kcl).max() < 1e-6, kcl
+
+
 def test_no_stiff_piece_no_retake():
     # branch form without off-conductances: no fast mode at the turn-off, nothing re-taken
     r = _buck(2e-7, form="branch", g_off=0.0)
@@ -98,9 +143,14 @@ def test_a_rejected_retake_records_the_sdirk_stage_for_the_sensitivities():
     r = _buck(2e-7, g_off=1e-8, sensitivities=["R.R"], **run)
     assert r.counters["stage2_retries"] >= 1
     assert r.counters["restart_monotone_pieces"] == 0
-    # a rejected re-take leaves SDIRK's stage, with or without the sensitivities
+    # a rejected re-take leaves SDIRK's stage, with or without the sensitivities. Without them
+    # the piece's end row also takes its mode's exact decay (kink_correct, skipped with the
+    # sensitivities: no recorded derivative) where the one-mode fit holds, which at a few ulps
+    # it does on some value draws: at z ~ -7e4 the mode is gone from both second stages, so
+    # the move is round-off, at most 1.5e-12 V on out over 40 draws (0 on the nominal one).
+    # Bound 1e-9 V, 680x that
     plain = _buck(2e-7, g_off=1e-8, **run)
-    assert np.array_equal(np.asarray(r.v("out")), np.asarray(plain.v("out")))
+    assert np.abs(np.asarray(r.v("out")) - np.asarray(plain.v("out"))).max() <= 1e-9
     d = 1e-6
     fd = (np.asarray(_buck(2e-7, g_off=1e-8, R=200 * (1 + d), **run).v("out"))[-1]
           - np.asarray(_buck(2e-7, g_off=1e-8, R=200 * (1 - d), **run).v("out"))[-1]) / (400 * d)
@@ -146,3 +196,22 @@ def test_an_under_resolved_ring_is_not_re_taken_into_a_worse_state(dt):
     r = _ring(dt)
     assert r.counters["stage2_retries"] > 0          # the ratio test still fires (30 / 38)
     assert r.counters["restart_monotone_pieces"] == 0
+
+
+def test_a_corrected_row_keeps_the_inductor_volt_second_balance():
+    """The corrected end row moves the inductor current by L·k·(i_s − i_b); the step's integral
+    of every state quantity is moved with it (the same combination of the two solves'
+    quadratures), so ∫v_L dt = L·Δi holds over each period of an in-loop recorder and over the
+    run (res.integral, res.avg). The row moved alone left 4.6e-10 V·s per period and 1.3e-9 V·s
+    over the run; an uncorrected run's error (the restart pieces' quadrature and the sums'
+    round-off) is 5.4e-15 and 2.1e-14 V·s. Bound 1e-12 V·s: 185x above the latter, 460x under
+    the former"""
+    r = _buck(3e-9, t_end=2e-4, recorders=[p.Recorder("q", ["v(sw) - v(out)"], keep="none", period=2e-5)])
+    assert r.counters["restart_monotone_pieces"] >= 1   # (a corrected piece, else nothing is tested)
+    per = r.recorded["q"].periods["v(sw) - v(out)"]
+    i0, i1 = np.asarray(r.at("i(L)", per["t0"])), np.asarray(r.at("i(L)", per["t1"]))
+    assert np.abs(per["integral"] - 47e-6 * (i1 - i0)).max() <= 1e-12
+    il = np.asarray(r.i("L"))
+    flux = 47e-6 * (il[-1] - il[0])
+    assert abs(r.integral("v(sw)") - r.integral("v(out)") - flux) <= 1e-12
+    assert abs((r.avg("v(sw)") - r.avg("v(out)")) * 2e-4 - flux) <= 1e-12

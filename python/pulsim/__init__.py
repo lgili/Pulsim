@@ -188,6 +188,7 @@ from .plot import (
 from .blockchain import (
     MixedDomainBlockChain,
     BlockSpec,
+    Continuous,
     PythonBlock,
     Rate,
     parse_block_chain,
@@ -537,6 +538,7 @@ from ._ai_guide import ai_guide  # noqa: E402
 
 __all__ = [
     "ResolutionWarning",
+    "SourceTermWarning",
     "ai_guide",
     "schematic",          # the renderer subpackage (a module, on purpose)
     "get_include",
@@ -668,6 +670,7 @@ __all__ = [
     "parse_block_chain",
     "PythonBlock",
     "Rate",
+    "Continuous",
     # DC operating-point strategies (v1 parity Phase A.2).
     "compute_dc_op",
     "PseudoTransientConfig",
@@ -875,6 +878,7 @@ if _HAS_SCOPE:
 from . import _builder_ergonomics as _berg
 from ._circuit_ir import KERNEL_RUN as _KERNEL_RUN, PWL_RECIPE as _PWL_RECIPE
 from ._circuit_ir import RunPlan, Tie, c_blocks_of as _c_blocks_of
+from .c_block import drives_switches as _c_block_drives_switches
 from . import _plan as _planning  # add-kernel-simulation-object Stage A
 from ._circuit_ir import install as _install_parameters
 _berg.install(CircuitBuilder)
@@ -1027,6 +1031,32 @@ class ResolutionWarning(UserWarning):
     ``warnings.filterwarnings("ignore", category=pulsim.ResolutionWarning)``
     or by leaving ``resolution_diagnostics`` off (the default)."""
 
+_PKG_DIR = __import__("os").path.join(__import__("os").path.dirname(__file__), "")
+
+
+class SourceTermWarning(UserWarning):
+    """A ``b_extra_fn`` declared ``interpolate_between_steps = True`` that a
+    run does not apply: the declaration is read by the fixed-step engine
+    (``'pwl'``) only, and only when every summed part declares it. The run
+    then reads the function at its own instants, as without the declaration.
+    """
+
+
+def _drop_b_extra_linear(fn, why):
+    """One SourceTermWarning when `fn` declares the line and `why` drops it."""
+    if getattr(fn, "interpolate_between_steps", False):
+        # attributed to the first caller outside the package (the paths differ in depth)
+        f, d = _sys._getframe(0), 0
+        while f is not None and f.f_code.co_filename.startswith(_PKG_DIR):
+            f, d = f.f_back, d + 1
+        _planning.emit(
+            "b_extra_linear",
+            f"b_extra_fn.interpolate_between_steps is not applied: {why}. "
+            "b_extra_fn is read at the run's own instants instead (as "
+            "without the declaration).",
+            SourceTermWarning, stacklevel=d + 1)
+
+
 Cancelled = _berg.Cancelled
 RetiredDeviceError = _berg.RetiredDeviceError
 
@@ -1088,9 +1118,10 @@ def _result_v(self, name: str, t=None):
     A row stored at an event is its LEFT limit (every engine): a plain
     trapezoid of this trace across an event draws the jump as a ramp to
     the next row (-0.21 % on a bridge rectifier's average diode current,
-    ``engine='exact'``). Average or integrate over
-    ``pulsim.with_event_limits(result)`` instead, or read the recorders /
-    :func:`device_loss_summary`.
+    ``engine='exact'``). Average or integrate with ``result.avg`` /
+    ``result.rms`` / ``result.integral`` (``"v(name)"``) instead, or read
+    the recorders; ``pulsim.with_event_limits(result)`` is for plots and
+    peaks, not integrals.
 
     See :class:`NameNotFoundError` for the typed error raised on
     unknown names. The result wrapper stores the source
@@ -1171,9 +1202,13 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
     A row stored at an event is its LEFT limit (every engine): a plain
     trapezoid of this trace across an event draws the jump as a ramp to
     the next row (-0.21 % on a bridge rectifier's average diode current,
-    ``engine='exact'``). Average or integrate over
-    ``pulsim.with_event_limits(result)`` instead, or read the recorders /
-    :func:`device_loss_summary`.
+    ``engine='exact'``). Average or integrate with ``result.avg`` /
+    ``result.rms`` / ``result.integral`` (``"i(name)"``) instead, or read
+    the recorders / :func:`device_loss_summary`;
+    ``pulsim.with_event_limits(result)`` is for plots and peaks, not
+    integrals. On ``trbdf2`` ``result.avg`` starts each step at a diode
+    event's right limit and the loss summary at the stored row; there the
+    summary is the closer reading (``docs/known-limitations.md``).
 
     ``result.i()`` aims at the PLECS-style output-equation convention:
     the simulator's state vector ``x`` is the small set of MNA
@@ -1448,6 +1483,18 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
         return _finalize_k(_probe(
             left_limits=getattr(self, "right_limit_index", None) is not None))
     # ----------------------- diode -----------------------------------
+    def _hold_unsolved_rows(col, unsolved):
+        if not _np.any(unsolved):
+            return col
+        out = _np.array(col, dtype=float, copy=True)
+        nxt = float("nan")
+        for r in range(out.shape[0] - 1, -1, -1):
+            if unsolved[r]:
+                out[r] = nxt
+            else:
+                nxt = float(out[r])
+        return out
+
     if kind == "diode":
         # PWL switched diode: g_on in series with the forward drop V_f
         # while ON (i = g_on·(v_D − V_f)), plain g_off while OFF; V_th only
@@ -1458,6 +1505,10 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
         _need_nodes()
         from ._diode_state import diode_state_trace as _diode_trace
         tr = _diode_trace(builder, self, b_id, stacklevel=3)
+        if tr.i_branch is None and (
+            isinstance(tr.g_on, _np.ndarray) or isinstance(tr.V_f, _np.ndarray)
+        ):
+            return _finalize_k(_hold_unsolved_rows(tr.current, _uns(self, int(states.shape[0]))))
         return _finalize_k(_probe(tr.closed))
 
     # ----------------------- switch ----------------------------------
@@ -1486,6 +1537,11 @@ def _branch_current(self, name: str, t=None, *, port=None, _smooth=False):
         # voltage-consistency guard (_result_views).
         closed = _resolve_switch_closed(
             self, sf, times_arr, seq_idx, _v_branch(), name=name)
+        from .loss_tables import feedback_params_series as _fb_params
+        g_on_eff, _ = _fb_params(self, name, times_arr, float(params.get("g_on", 0.0)), 0.0)
+        if isinstance(g_on_eff, _np.ndarray):
+            G_arr = _np.where(closed, g_on_eff, float(params.get("g_off", 0.0)))
+            return _finalize_k(_hold_unsolved_rows(_v_branch() * G_arr, _uns(self, int(states.shape[0]))))
         return _finalize_k(_probe(closed))
 
     # ------------- static Newton kinds: the kernel's law ---------------
@@ -2131,11 +2187,23 @@ def _carry_jumps(fn, parts):
     A part declares its jump instants with `next_jump_after(t)` (first
     jump strictly after t); the composition jumps at the earliest.
     Undeclared parts stay undeclared (the restart rule cannot see them).
+    `interpolate_between_steps` holds for the sum only when every part
+    declares it; a declared part summed with an undeclared one (a control
+    graph's driven sources, an M3C's or a step hook's b_extra) is told so
+    (SourceTermWarning).
     """
     nj = [q.next_jump_after for q in parts
           if q is not None and hasattr(q, "next_jump_after")]
     if nj:
         fn.next_jump_after = lambda t, _nj=nj: min(f(t) for f in _nj)
+    given = [q for q in parts if q is not None]
+    lin = [q for q in given if getattr(q, "interpolate_between_steps", False)]
+    if lin and len(lin) == len(given):
+        fn.interpolate_between_steps = True
+    elif lin:
+        _drop_b_extra_linear(lin[0], "it is summed with a part that does not "
+                             "declare it (a control graph's driven sources, "
+                             "an M3C's or a step hook's b_extra)")
     return fn
 
 
@@ -2199,7 +2267,8 @@ _SIM_RUN_BASE_KW = frozenset(("switch_fn", "start_from_dc_op",
 # ... and the keys _run_on_simulation hands to a setter.
 _SIM_RUN_KW = _SIM_RUN_BASE_KW | {
     "b_extra_fn", "step_observer", "initial_state", "should_continue",
-    "live_ring", "resume_from", "tick_periods", "tick_fns", "tick_before"}
+    "live_ring", "resume_from", "tick_periods", "tick_fns", "tick_before",
+    "cont_chain"}
 
 
 class _OnCacheView:
@@ -2284,6 +2353,8 @@ def _run_on_simulation(circuit, run_opts, kw, sim=None):
             _register_graph_ticks(sim, kw, _graphs)
     if get("tick_before") is not None:
         sim.set_tick_before(kw["tick_before"])
+    if get("cont_chain") is not None:
+        sim.set_continuous_chain(kw["cont_chain"])
     # A resume's tick grid: the kernel re-derives it from the snapshot (the
     # _resume_tick_origins rule); any other key here would be dropped.
     _left = kw.keys() - _SIM_RUN_KW
@@ -2807,7 +2878,15 @@ def simulate(
         residual F = J·x + b at each step.  An entry ``e`` on a voltage
         source's row gives v(+) − v(−) = V − e (write −v to add v); on
         a node row it draws a current ``e`` out of the node.  Defaults
-        to None.
+        to None.  ``fn.interpolate_between_steps = True`` declares it
+        linear between the grid instants (a value a ``step_observer``
+        sets every step): a read inside a step (a restart stage, a split
+        piece) is then the line between the step-end values; without it
+        each read is a call at its time (a held value that jumps). The
+        declaration is pwl only, and kept for a sum only when every part
+        declares it; otherwise a :class:`SourceTermWarning` says it is
+        not applied. A resumed run (``resume_from``, each
+        ``Simulation.run_until`` chunk) reads its first step by calls.
     start_from_dc_op
         PWL-only: If ``True``, seed the initial state from
         :func:`compute_dc_op` instead of zero.
@@ -3178,11 +3257,13 @@ def _step_sensitivities(plan, names):
     ctl = d.control
     if (d.user_b_extra_fn is not None or d.user_step_observer is not None
             or d.user_closed_loops or (ctl is not None and ctl.ticks)
-            or d.mmc_arms or d.on_cache is not None):
+            or d.mmc_arms or d.on_cache is not None
+            or _c_block_drives_switches(plan.builder)):
         raise _unsupported(
             engine, "sensitivities",
             f"simulate(engine={engine!r}, sensitivities=...): a b_extra_fn, "
-            "step_observer, closed loop, control tick, mmc_arms or on_cache "
+            "step_observer, closed loop, control tick, C block that drives "
+            "switches, mmc_arms or on_cache "
             "hook feeds the circuit values the sensitivity recurrence cannot "
             "differentiate. Use engine='dsed' for a closed loop.")
     via = (plan.step.via_simulation if engine == "pwl"
@@ -3467,6 +3548,14 @@ def _compose_for(engine, _plan, *, t_start, t_end, dt, sensitivities,
         # so the post-run motor-trace auto-attach can walk them. The
         # local names get rebound below by the progress / closed_loops
         # / compose-observer wrappers.
+        if (_plan.continuous_chain is not None
+                and _plan.continuous_chain.continuous_has_comparators):
+            raise _unsupported(
+                "pwl", "continuous_comparator",
+                f"simulate(engine='pwl'): continuous Comparator "
+                f"'{_plan.continuous_chain.continuous_first_comparator_name}' "
+                "requires state-event location; use engine='auto', 'trbdf2', "
+                "or 'dsed'.")
         _step_observer_user = step_observer
         _b_extra_fn_user = b_extra_fn
         _closed_loops_user = closed_loops
@@ -3568,6 +3657,9 @@ def _route(
                 # the exact engine does not record: not taken by 'auto'
                 from ._probes import declared_capacitors
                 _exact_ok = not declared_capacitors(builder, builder.probes())
+            if _exact_ok and _plan.continuous_chain is not None \
+                    and not _plan.continuous_chain.continuous_all_pwa:
+                _exact_ok = False
         except UnsupportedError:
             _exact_ok = False
         if _exact_ok:
@@ -3610,6 +3702,14 @@ def _route(
                 "engine='pwl' for these features, or drop the "
                 "kwarg(s) if the open-loop behaviour is intended. "
             )
+        if (_plan.continuous_chain is not None
+                and not _plan.continuous_chain.continuous_all_pwa):
+            _blk_name, _blk_kind = _plan.continuous_chain.continuous_non_pwa_info
+            raise _unsupported(
+                "dsed", "continuous_control",
+                f"simulate(engine='dsed'): continuous block '{_blk_name}' "
+                f"({_blk_kind}) is not piecewise-affine; use engine='auto' or "
+                "engine='trbdf2'.")
         if mode_selection == "auto":   # the one place, as below
             mode_selection, _mode_auto = _resolve_mode_auto(
                 builder, engine, None, _opt_values["sensitivities"])
@@ -3678,7 +3778,7 @@ def _route(
             try:
                 _k._require_supported(builder.graph, builder.pool, "trbdf2")
             except UnsupportedError as e:
-                if e.feature in ("branch_form", "dependent_states"):
+                if e.feature in ("branch_form", "dependent_states", "electrical_feedback"):
                     _why = _Blocker(str(e))   # the refusal names the feature
                     _why.feature = e.feature
                     _route_reasons = [*_route_reasons, _why]
@@ -4531,6 +4631,7 @@ def _run_dsed(plan):
     allow_implicit_segments = s.allow_implicit_segments
     switch_fn = d.switch_fn; b_extra_fn = d.b_extra_fn; progress = d.progress
     _plan = d.control
+    _drop_b_extra_linear(b_extra_fn, "engine='dsed' (the declaration is pwl only)")
     initial_state = i.state; _ic_from_builder = i.from_builder
     mode_selection = plan.events.mode_selection
     _mode_auto = plan.events.mode_auto
@@ -4611,6 +4712,7 @@ def _run_dsed(plan):
                 tick_next_k=_resume_tick_next_k(i.resume_from, len(_plan.ticks)),
                 undriven=plan.undriven[0] if plan.undriven is not None else None,
                 mode_auto=_mode_auto,
+                cont_chain=_plan.continuous_chain,
             )
             _save_control_state(_plan.graphs, _dsed_res)   # the snapshot's controllers
     except (PulsimError, RuntimeError) as e:   # typed give-ups (DiodeModeInconsistentError is a RuntimeError)
@@ -4633,6 +4735,7 @@ def _run_trbdf2(plan):
     switch_fn = d.switch_fn; b_extra_fn = d.b_extra_fn
     should_continue = d.should_continue; _plan = d.control
     initial_state = i.state; resume_from = i.resume_from
+    _drop_b_extra_linear(b_extra_fn, "engine='trbdf2' (the declaration is pwl only)")
     enable_nonlinear_refresh = plan.newton.nonlinear_refresh
     _device_path = plan.device_path_enum
     _preflight_report = plan.preflight; _run_plan = plan.circuit_plan
@@ -4644,8 +4747,8 @@ def _run_trbdf2(plan):
             _sim.set_switch_fn(switch_fn)
             _rec_mod.attach_loop_feed(_sim, "trbdf2")
             _xtrace = _rec_mod.attach_xdev_trace(_sim)
-            if b_extra_fn is not None:
-                _sim.set_source_term(b_extra_fn)
+            if b_extra_fn is not None:   # (the kernel's own: told above)
+                _pulsim_module.Simulation.set_source_term(_sim, b_extra_fn)
             if initial_state is not None:
                 _sim.set_initial_state(initial_state)
             if d.live_stream is not None:   # the stored rows, during the run (9.3)
@@ -4664,6 +4767,8 @@ def _run_trbdf2(plan):
                     _plan.tick_offsets or [0.0] * len(_plan.ticks),
                     _monitor_flags(_plan.ticks), strict=True):
                 _sim.add_tick(_p, _f, _o, _m)
+            if _plan.continuous_chain is not None:
+                _sim.set_continuous_chain(_plan.continuous_chain)
             res = _with_trace(_pulsim_module._run_simulation(_sim), _xtrace)
             _stats = _sim.trbdf2_stats
             builder = _sim.builder  # the pool the run stamped state into
@@ -4718,6 +4823,7 @@ def _run_trbdf2(plan):
                 device_path=_device_path,
                 mode_selection=_to["mode_selection"],
                 integrator=_to["integrator"],
+                cont_chain=_plan.continuous_chain,
             )
     except SimulationAborted as _aborted:
         try:
@@ -5007,6 +5113,8 @@ def _run_pwl(plan):
         # Python tick sources: scheduled by the kernel's event queue.
         kwargs.update(_plan.fixed_tick_kwargs(float(dt), float(t_start),
                                               resume_from))
+        if _plan.continuous_chain is not None:
+            kwargs["cont_chain"] = _plan.continuous_chain
         if plan.recipe is not None:  # sweep(circuit, ...) replays it
             plan.recipe.update(
                 opts=opts, dt=dt, kwargs=dict(kwargs), mmc=bool(mmc_arms),
@@ -5373,7 +5481,9 @@ def _off_tick_grid(cxx, t_start: float, origins=()) -> bool:
     if not cxx.n_calls:
         return False
     origin = origins[0] if origins and len(set(origins)) == 1 else t_start
-    for gi, due in enumerate(cxx.next_due_per_group(), start=1):
+    n_groups = len(cxx.tick_counts())
+    disc_groups = [gi for gi in range(1, n_groups) if float(cxx.group_period(gi)) > 0.0]
+    for gi, due in zip(disc_groups, cxx.next_due_per_group()):
         period = float(cxx.group_period(gi))
         q = (float(due) - origin - float(cxx.group_offset(gi))) / period
         if abs(q - round(q)) > 1e-9 * max(1.0, abs(q)):
@@ -5706,17 +5816,22 @@ def _trbdf2_blockers(builder, *, dt, step_observer, closed_loops,
     # no period runs every step, which only the fixed engine has).
     if step_observer is not None and controller_period is None \
             and getattr(step_observer, "period", None) is None \
-            and not getattr(step_observer, "_rate_ticks", None):
+            and not getattr(step_observer, "_rate_ticks", None) \
+            and not getattr(step_observer, "_has_continuous", False):
         why.append(_blk("step_observer",
             "a step_observer with no cadence: no grid to ride (pass "
             "controller_period=<T_ctrl>, or use a ClosedLoop, "
             "which carries its own)"))
     if closed_loops and any(
             not float(getattr(_cl, "period", 0.0) or 0.0) > 0.0
+            and not getattr(getattr(_cl, "step_observer", None),
+                            "_has_continuous", False)
             for _cl in closed_loops):
         why.append(_blk("closed_loops", "closed_loops whose handles carry no period"))
-    if switch_fn is None and not closed_loops and undriven is None:
-        # (A ClosedLoop brings its own switch_fn, so the circuit is
+    if switch_fn is None and not closed_loops and undriven is None \
+            and not _c_block_drives_switches(builder):
+        # (A ClosedLoop brings its own switch_fn, and a C block with
+        # gate / duty wires its own gates, so the circuit is
         # driven even when the caller passed none. An undriven= policy
         # that applied, `undriven`, is the same on both engines.)
         # The two engines disagree on what an undriven controlled
@@ -6079,7 +6194,7 @@ def _auto_attach_motor_traces(
 # no separate Python-side params class — pass v_dc,
 # v_amplitude, frequency, phase as keyword args.
 
-__version__ = "3.0.1"
+__version__ = "3.1.0"
 
 
 def get_include() -> str:

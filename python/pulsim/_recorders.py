@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import math
 import numbers
+import re
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Optional, Sequence
@@ -1235,11 +1236,90 @@ def _window(res, t0, t1):
             float(t[-1]) if t1 is None else float(t1))
 
 
+def impulse_charge(res, name: str, a: float, b: float) -> float:
+    """The impulse charge [C] the result's re-initialisation records put
+    through device ``name`` (``ReinitRecord.charges``, from -> to) at
+    instants ``a <= t < b``: a capacitor loop dumped through it inside one
+    step, which no stored row carries. NaN entries (not decided) count 0."""
+    q = 0.0
+    for r in getattr(res, "reinit_records", None) or ():
+        ch = list(getattr(r, "charges", None) or ())
+        if not ch or not (a <= float(r.t) < b):
+            continue
+        for dev, c in zip(r.devices, ch):
+            if dev == name and np.isfinite(c):
+                q += float(c)
+    return q
+
+
+_CURRENT_PROBE = re.compile(r"^\s*i\(\s*([^()]+?)\s*\)\s*$")
+
+
+def _impulse_term(res, probe: str, a: float, b: float) -> float:
+    """What the records' impulse charges add to the integral of ``probe``
+    over ``a <= t < b``: ``sum c_X * q_X`` over the device currents ``i(X)``
+    the probe is linear in with a constant coefficient ``c_X`` (``-i(D1)``,
+    ``2*i(D1) - i(Q1) + v(a)``). A probe not of that form in a current
+    that carries a charge (``v(a)*i(D1)``, ``abs(i(D1))``) has no defined
+    value for the impulse: refused rather than read without it."""
+    from . import _pulsim
+    atoms = _pulsim._probe_atoms(probe)
+    qs = {}
+    for k, at in enumerate(atoms):
+        m = _CURRENT_PROBE.match(at)
+        q = impulse_charge(res, m.group(1), a, b) if m else 0.0
+        if q:
+            qs[k] = (m.group(1), q)
+    if not qs:
+        return 0.0
+    # the probe at six integer points of both signs (fixed draws, every atom
+    # its own column: a cyclic pattern gave atoms 0 and 2 equal values and
+    # passed v(a) + i(D1)*(v(b) - v(a) + 1)) and with each charged current
+    # moved by 1 and 2: linear with a constant coefficient iff every slope
+    # agrees (integers: a slope of 1 reads 1.0 exactly, as i(X) alone)
+    n, nr = len(atoms), 6
+    g = np.random.default_rng(20261209)   # nonzero points: no atom read at 0
+    pts = (g.integers(1, 10, size=(nr, n)) * g.choice([-1, 1], size=(nr, n))).astype(float)
+    rows = [pts]
+    for k in qs:
+        for s in (1.0, 2.0):
+            moved = pts.copy()
+            moved[:, k] += s
+            rows.append(moved)
+    rd = np.ascontiguousarray(np.vstack(rows))
+    t = np.arange(float(rd.shape[0]))
+    e = np.asarray(_pulsim._record_pass([probe], "every", 1, [], 0.0, 0.0, atoms, t, rd, [],
+                                        np.zeros((0, n)), [], None)["values"], dtype=float)[:, 0]
+    e0, add = e[:nr], 0.0
+    for j, (k, (name, q)) in enumerate(qs.items()):
+        d1 = e[nr * (1 + 2 * j):nr * (2 + 2 * j)] - e0
+        d2 = e[nr * (2 + 2 * j):nr * (3 + 2 * j)] - e0
+        c = float(d1[0])
+        tol = 1e-9 * max(1.0, float(np.max(np.abs(e))))
+        if not (np.all(np.isfinite(e)) and np.all(np.abs(d1 - c) <= tol)
+                and np.all(np.abs(d2 - 2.0 * c) <= 2.0 * tol)):
+            raise unsupported(
+                "result-measure", "expression-impulse",
+                f"result measure of {probe!r}: the probe is not linear in i({name}), "
+                f"through which re-initialisation records put an impulse charge of "
+                f"{q:.6g} C in the window (ReinitRecord.charges); an impulse has no "
+                f"value inside a nonlinear expression. Measure i({name}) on its own "
+                f"(it takes the charge) or the regular part with an in-loop Recorder",
+                device=name)
+        add += c * q
+    return add
+
+
 def _stat(res, probe: str, field: str, t0, t1) -> float:
     a, b = _window(res, t0, t1)
     rec = Recorder("_measure", [probe], keep="none", windows=[(a, b)])
     _refuse({}, [rec], *_window(res, None, None))
-    return float(record_result(res, [rec], flips=True)["_measure"].windows[probe][field][0])
+    v = float(record_result(res, [rec], flips=True)["_measure"].windows[probe][field][0])
+    if field in ("integral", "avg"):   # impulses too (an impulse has no finite RMS: left out)
+        q = _impulse_term(res, probe, a, b)
+        if q:
+            v += q if field == "integral" else q / (b - a)
+    return v
 
 
 def result_avg(self, probe: str, t0=None, t1=None) -> float:
@@ -1249,7 +1329,12 @@ def result_avg(self, probe: str, t0=None, t1=None) -> float:
     clipped exactly. Time-weighted on any grid, unlike ``.mean()``; exact
     for the fixed engine's rule, O(h^2) otherwise (``engine='exact'``
     without ``dt`` stores one sample per 10 us). For the exact average of
-    the trajectory use an in-loop ``Recorder(windows=...)``."""
+    the trajectory use an in-loop ``Recorder(windows=...)``. A device
+    current ``i(X)`` also takes the impulse charge the re-initialisation
+    records put through ``X`` (``ReinitRecord.charges``, instants
+    ``t0 <= t < t1``): a capacitor loop dumped through it inside a step. A
+    ``Recorder`` window keeps the regular part only (the records report the
+    impulse), so it reads less by that charge."""
     return _stat(self, probe, "avg", t0, t1)
 
 
@@ -1257,12 +1342,15 @@ def result_rms(self, probe: str, t0=None, t1=None) -> float:
     """RMS of ``probe`` over [t0, t1]: exact for the line between stored
     samples (``h(a^2 + ab + b^2)/3`` per step; see :meth:`avg`), except a
     ``pwl`` step that flips a switch / diode mask without the restart
-    rule: the trapezoidal rule's jump at its midpoint, ``h(a^2 + c^2)/2``."""
+    rule: the trapezoidal rule's jump at its midpoint, ``h(a^2 + c^2)/2``.
+    A record's impulse charge (see :meth:`avg`) is not in it: the RMS of an
+    impulse is not finite; its energy is the record's ``dW``."""
     return _stat(self, probe, "rms", t0, t1)
 
 
 def result_integral(self, probe: str, t0=None, t1=None) -> float:
-    """Integral of ``probe`` over [t0, t1] (see :meth:`avg`)."""
+    """Integral of ``probe`` over [t0, t1] (see :meth:`avg`, impulse
+    charges included for a device current)."""
     return _stat(self, probe, "integral", t0, t1)
 
 

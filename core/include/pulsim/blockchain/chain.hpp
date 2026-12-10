@@ -27,6 +27,7 @@
 
 #include "pulsim/ad/ad_scalar.hpp"
 #include "pulsim/blockchain/blocks.hpp"
+#include "pulsim/blockchain/continuous.hpp"
 #include "pulsim/events/modulator.hpp"
 #include "pulsim/numeric/dense.hpp"
 #include "pulsim/numeric/pwm_phase.hpp"
@@ -43,6 +44,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <queue>
 #include <stdexcept>
 #include <tuple>
@@ -60,6 +62,15 @@ namespace pulsim::blockchain {
 struct ControlGraphBuildError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
+
+/// Kernel runs started on this thread (each engine's entry bumps it). A
+/// chain whose continuous part was last synced in another run than the one
+/// calling its observer or gate was never bound to that run's kernel.
+inline std::uint64_t& run_epoch() noexcept {
+    static thread_local std::uint64_t epoch = 0;
+    return epoch;
+}
+inline void begin_run_epoch() noexcept { ++run_epoch(); }
 
 
 // =============================================================================
@@ -318,6 +329,7 @@ public:
         std::vector<Read> reads;
         std::vector<Index> writes;
         int group = 0;
+        std::optional<ContinuousBlockDesc> cont_desc;
     };
 
     BlockChain() = default;
@@ -427,6 +439,39 @@ public:
         if (!kind.empty()) blocks_.back().kind = kind;
     }
 
+    /// Attach continuous-time block metadata to the block being built.
+    void set_pending_continuous(ContinuousBlockDesc desc) {
+        if (pending_.kind.empty() && !desc.kind_name.empty()) {
+            pending_.kind = desc.kind_name;
+        }
+        pending_.cont_desc = std::move(desc);
+    }
+
+    /// Attach continuous-time block metadata to the block most recently added.
+    void set_last_continuous(ContinuousBlockDesc desc) {
+        if (blocks_.empty()) return;
+        if (blocks_.back().kind.empty() && !desc.kind_name.empty()) {
+            blocks_.back().kind = desc.kind_name;
+        }
+        blocks_.back().cont_desc = std::move(desc);
+        compiled_ = false;
+    }
+
+    [[nodiscard]] static ContinuousInput to_cinput(const InputRef& r) {
+        ContinuousInput ci;
+        switch (r.kind) {
+        case InputRef::Kind::Const:   ci.kind = ContinuousInput::Kind::Const; break;
+        case InputRef::Kind::Channel: ci.kind = ContinuousInput::Kind::Channel; break;
+        case InputRef::Kind::Node:    ci.kind = ContinuousInput::Kind::Node; break;
+        case InputRef::Kind::Time:    ci.kind = ContinuousInput::Kind::Time; break;
+        case InputRef::Kind::Dt:      ci.kind = ContinuousInput::Kind::Dt; break;
+        }
+        ci.const_value = r.const_value;
+        ci.node_idx = r.node_idx;
+        ci.slot = r.slot;
+        return ci;
+    }
+
     /// Resolver for node inputs given by name (`InputRef::from_node`).
     /// Applies to blocks added after this call.
     void bind_nodes(std::function<Index(const std::string&)> node_id_of) {
@@ -455,12 +500,33 @@ public:
             }
         }
         // Direct-feedthrough edges producer -> consumer.
+        auto is_cont_block = [&](Size bi) {
+            const int gi = blocks_[bi].group;
+            return gi >= 0 && static_cast<Size>(gi) < groups_.size()
+                && groups_[static_cast<Size>(gi)].continuous;
+        };
+        for (Size i = 0; i < n; ++i) {
+            if (!is_cont_block(i)) continue;
+            const auto& b = blocks_[i];
+            if (!b.cont_desc || !b.cont_desc->is_supported_continuous()) {
+                const std::string k = b.kind.empty()
+                    ? (b.cont_desc && !b.cont_desc->kind_name.empty()
+                        ? b.cont_desc->kind_name : std::string("discrete"))
+                    : b.kind;
+                throw ControlGraphBuildError(
+                    "control graph: block '" + b.name + "' (" + k
+                    + ") cannot run at a Continuous rate");
+            }
+        }
         std::vector<std::vector<Size>> succ(n);
         std::vector<Size> indeg(n, 0);
         reorders_.clear();
         for (Size i = 0; i < n; ++i) {
+            const bool block_cont = is_cont_block(i);
+            const bool cont_no_ft = block_cont && blocks_[i].cont_desc
+                && !blocks_[i].cont_desc->is_direct_feedthrough();
             for (const Read& r : blocks_[i].reads) {
-                if (!r.feedthrough) continue;
+                if (!r.feedthrough || cont_no_ft) continue;
                 const Index w = writer[static_cast<Size>(r.slot)];
                 if (w < 0) continue;            // never written: reads its held value
                 const auto ws = static_cast<Size>(w);
@@ -503,12 +569,15 @@ public:
         for (const auto& b : blocks_) {
             for (Index sl : b.writes) {
                 groups_[static_cast<Size>(b.group)].out_slots.push_back(sl);
-                if (b.group > 0) delayed_[static_cast<Size>(sl)] = 1;
+                if (b.group > 0 && !groups_[static_cast<Size>(b.group)].continuous) {
+                    delayed_[static_cast<Size>(sl)] = 1;
+                }
             }
         }
         pub_.resize(ctx_.sig.size(), Real{0});
         group0_used_ = std::any_of(blocks_.begin(), blocks_.end(),
             [](const Block& b) { return b.group == 0; });
+        build_continuous_subgraph_();
         compiled_ = true;
         sync_duties();
     }
@@ -550,6 +619,7 @@ public:
         Real offset = Real{0};
         Delay delay = Delay::Zero;
         Real delay_time = Real{0};
+        bool continuous = false;
         std::uint64_t k = 0;            // next tick index
         std::uint64_t n_ticks = 0;
         Real pending_at = -std::numeric_limits<Real>::infinity();
@@ -576,6 +646,7 @@ public:
         Vector horizon_x;
         Real horizon_t = Real{0};
         bool has_horizon_x = false;
+        std::vector<Real> continuous_flat;
     };
 
     [[nodiscard]] State save_state() const {
@@ -598,6 +669,7 @@ public:
         s.horizon_x = horizon_x_;
         s.horizon_t = horizon_t_;
         s.has_horizon_x = has_horizon_x_;
+        cont_state_.serialize(s.continuous_flat);
         return s;
     }
 
@@ -636,6 +708,9 @@ public:
         horizon_x_ = s.horizon_x;
         horizon_t_ = s.horizon_t;
         has_horizon_x_ = s.has_horizon_x;
+        if (cont_state_.any() && !s.continuous_flat.empty()) {
+            cont_state_.deserialize(s.continuous_flat);
+        }
         restored_ = true;
         sync_duties();
     }
@@ -716,6 +791,19 @@ public:
         return static_cast<int>(groups_.size()) - 1;
     }
 
+    /// Add a continuous-rate group; returns its id (>= 1).
+    int add_continuous_group() {
+        Group g;
+        g.period = Real{0};
+        g.offset = Real{0};
+        g.delay = Delay::Zero;
+        g.delay_time = Real{0};
+        g.continuous = true;
+        groups_.push_back(g);
+        compiled_ = false;
+        return static_cast<int>(groups_.size()) - 1;
+    }
+
     /// Put block `i` (insertion index) in group `g`.
     void set_block_group(Size i, int g) {
         if (i >= blocks_.size() || g < 0 ||
@@ -726,11 +814,60 @@ public:
         compiled_ = false;
     }
 
-    [[nodiscard]] bool has_rates() const noexcept { return groups_.size() > 1; }
+    [[nodiscard]] bool has_rates() const noexcept {
+        for (Size gi = 1; gi < groups_.size(); ++gi) {
+            if (!groups_[gi].continuous) return true;
+        }
+        return false;
+    }
+    [[nodiscard]] bool has_continuous() const noexcept {
+        return cont_sg_.active || std::any_of(blocks_.begin(), blocks_.end(), [this](const Block& b) {
+            return b.group >= 0 && static_cast<Size>(b.group) < groups_.size()
+                && groups_[static_cast<Size>(b.group)].continuous;
+        });
+    }
+    [[nodiscard]] bool group_is_continuous(int g) const {
+        return groups_.at(static_cast<Size>(g)).continuous;
+    }
+    [[nodiscard]] const ContinuousSubgraph& continuous_subgraph() const noexcept {
+        return cont_sg_;
+    }
+    [[nodiscard]] ContinuousRuntimeState& continuous_state() noexcept {
+        return cont_state_;
+    }
+    [[nodiscard]] const ContinuousRuntimeState& continuous_state() const noexcept {
+        return cont_state_;
+    }
+    [[nodiscard]] const std::vector<Real>& signals() const noexcept {
+        return ctx_.sig;
+    }
+    void sync_continuous_signals(Real t, const std::vector<Real>& cont_vals,
+                                 bool record = false) {
+        if (!cont_sg_.active) return;
+        sync_epoch_ = run_epoch();
+        const Size nc = std::min(cont_vals.size(), cont_sg_.cont_slot_ids.size());
+        for (Size i = 0; i < nc; ++i) {
+            const Index sl = cont_sg_.cont_slot_ids[i];
+            if (sl >= 0 && static_cast<Size>(sl) < ctx_.sig.size()) {
+                ctx_.sig[static_cast<Size>(sl)] = cont_vals[i];
+                if (static_cast<Size>(sl) < pub_.size()) {
+                    pub_[static_cast<Size>(sl)] = cont_vals[i];
+                }
+            }
+        }
+        sync_duties();
+        if (record && !recordings_.empty()) {
+            recording_times_.push_back(t);
+            for (auto& rec : recordings_) {
+                rec.history.push_back(ctx_.sig[static_cast<Size>(rec.slot)]);
+            }
+        }
+    }
     /// Smallest offset of the rate groups (0 without any).
     [[nodiscard]] Real min_group_offset() const noexcept {
         Real m = std::numeric_limits<Real>::infinity();
         for (Size gi = 1; gi < groups_.size(); ++gi) {
+            if (groups_[gi].continuous) continue;
             m = std::min(m, groups_[gi].offset);
         }
         return std::isfinite(m) ? m : Real{0};
@@ -754,6 +891,7 @@ public:
         Real best = std::numeric_limits<Real>::infinity();
         for (Size gi = 1; gi < groups_.size(); ++gi) {
             const auto& g = groups_[gi];
+            if (g.continuous) continue;
             best = std::min(best, t0_ + g.offset +
                                       static_cast<Real>(g.k) * g.period);
         }
@@ -764,6 +902,7 @@ public:
         std::vector<Real> out;
         for (Size gi = 1; gi < groups_.size(); ++gi) {
             const auto& g = groups_[gi];
+            if (g.continuous) continue;
             out.push_back(t0_ + g.offset + static_cast<Real>(g.k) * g.period);
         }
         return out;
@@ -779,6 +918,7 @@ public:
     /// gain * value (the value the sinks see, after compute_delay).
     void add_source_sink(const std::string& name, Index row, Real gain) {
         sinks_.push_back({slot(name), row, gain});
+        compiled_ = false;
     }
 
     /// Fixed-step observer protocol: the kernel calls (t_start, x0)
@@ -911,6 +1051,7 @@ public:
     void check_periods() const {
         if (!(solver_dt_ > Real{0})) return;
         for (Size gi = 1; gi < groups_.size(); ++gi) {
+            if (groups_[gi].continuous) continue;
             if (groups_[gi].period < solver_dt_ * (Real{1} - Real{1e-9})) {
                 throw ControlGraphBuildError(
                     "control graph: a Rate period (" +
@@ -934,6 +1075,7 @@ public:
         const Real h = solver_dt_;
         for (Size gi = 1; gi < groups_.size(); ++gi) {
             const auto& g = groups_[gi];
+            if (g.continuous) continue;
             const Real lag = g.delay == Delay::Time ? g.delay_time : Real{0};
             const Real base = t0_ + g.offset + lag;
             auto served = [&](Real p) {
@@ -985,6 +1127,7 @@ public:
         if (!dt_given_) solver_dt_ = Real{0};
         std::fill(queued_.begin(), queued_.end(), 0);
         has_horizon_x_ = false;
+        cont_state_.init(cont_sg_.active ? &cont_sg_ : nullptr);
         sync_duties();
     }
 
@@ -1194,6 +1337,7 @@ public:
             }
         }
         for (const auto& k : sinks_) {
+            if (cont_sg_.find_cont_slot(k.slot) >= 0) continue;
             if (k.row >= 0 && k.row < static_cast<Index>(state_size)) {
                 result[k.row] += k.gain * sink_value(k.slot);
             }
@@ -1262,7 +1406,15 @@ public:
         compile();
         if (has_rates()) {
             return [this, dt](Real t, const Vector& x) {
+                this->require_continuous_bound(t);
                 this->observe_fixed_step(t, x, dt);
+            };
+        }
+        if (has_continuous()) {
+            return [this](Real t, const Vector& /*x*/) {
+                this->require_continuous_bound(t);
+                this->last_t_ = t;
+                ++this->n_calls_;
             };
         }
         return [this, dt](Real t, const Vector& x) {
@@ -1280,7 +1432,31 @@ public:
     /// any of them runs every group due at that instant).
     [[nodiscard]] std::function<void(Real, const Vector&)> make_tick_observer() {
         compile();
-        return [this](Real t, const Vector& x) { this->observe_tick(t, x); };
+        return [this](Real t, const Vector& x) {
+            this->require_continuous_bound(t);
+            this->observe_tick(t, x);
+        };
+    }
+
+    /// Throw when this run calls the chain (observer, tick or gate) after
+    /// its first instant while the kernel never synced its continuous
+    /// part: the chain reached simulate() wrapped (a lambda, a Monitor) or
+    /// as a gate alone, and its continuous states would stay frozen.
+    void require_continuous_bound(Real t) {
+        if (!cont_sg_.active) return;
+        const std::uint64_t e = run_epoch();
+        if (sync_epoch_ == e) return;
+        if (seen_epoch_ != e) { seen_epoch_ = e; seen_t_ = t; return; }
+        if (t > seen_t_) {
+            throw ControlGraphBuildError(
+                "control graph with Continuous blocks: this run calls its "
+                "observer or gate but never bound its continuous part, so "
+                "its integrators would not move (the chain reached "
+                "simulate() wrapped, e.g. in a lambda or a Monitor, or only "
+                "its gate was passed). Pass the chain's own "
+                "make_step_observer() result as step_observer=, unwrapped "
+                "and without controller_period.");
+        }
     }
 
 private:
@@ -1361,7 +1537,18 @@ private:
         x(hx);
         if constexpr (rd) {
             horizon_x_ = Vector::Map(hx.data(), static_cast<Index>(hx.size()));
+            if (cont_sg_.active) {
+                std::vector<Real> cf;
+                x(cf);
+                cont_state_.deserialize(cf);
+            }
             sync_duties();
+        } else {
+            if (cont_sg_.active) {
+                std::vector<Real> cf;
+                cont_state_.serialize(cf);
+                x(cf);
+            }
         }
     }
 
@@ -1386,6 +1573,7 @@ private:
         compile();
         for (Size gi = 1; gi < groups_.size(); ++gi) {
             auto& g = groups_[gi];
+            if (g.continuous) continue;
             if (g.pending && tx >= g.pending_at - tick_tol(g)) {
                 publish(g);
                 g.pending = false;
@@ -1398,6 +1586,7 @@ private:
         tau.assign(groups_.size(), Real{0});
         for (Size gi = 1; gi < groups_.size(); ++gi) {
             auto& g = groups_[gi];
+            if (g.continuous) continue;
             tau[gi] = t0_ + g.offset + static_cast<Real>(g.k) * g.period;
             // Label time on the fixed grid: the old scheduler's rule,
             // t >= due - 1e-9*dt and due < t_end - 1e-9*dt.
@@ -1455,7 +1644,7 @@ private:
         ++n_evals_;
         n_block_evals_ += n;
         for (Size gi = 1; gi < groups_.size(); ++gi) {
-            if (!due_[gi]) continue;
+            if (groups_[gi].continuous || !due_[gi]) continue;
             auto& g = groups_[gi];
             if (g.delay == Delay::Zero) {
                 publish(g);
@@ -1519,6 +1708,153 @@ private:
         return msg;
     }
 
+    void build_continuous_subgraph_() {
+        ContinuousSubgraph sg;
+        auto is_cont_block = [&](Size bi) {
+            const int gi = blocks_[bi].group;
+            return gi >= 0 && static_cast<Size>(gi) < groups_.size()
+                && groups_[static_cast<Size>(gi)].continuous;
+        };
+        std::unordered_map<Index, Index> probe_map;
+        std::unordered_map<Index, Index> cont_slot_map;
+        for (Size bi : order_) {
+            if (!is_cont_block(bi)) continue;
+            for (Index sl : blocks_[bi].writes) {
+                if (sl >= 0 && cont_slot_map.find(sl) == cont_slot_map.end()) {
+                    cont_slot_map.emplace(sl, static_cast<Index>(sg.cont_slot_ids.size()));
+                    sg.cont_slot_ids.push_back(sl);
+                }
+            }
+        }
+        if (std::none_of(order_.begin(), order_.end(), is_cont_block)) {
+            cont_sg_ = std::move(sg);
+            cont_state_.init(nullptr);
+            return;
+        }
+        sg.active = true;
+        for (Size bi : order_) {
+            if (!is_cont_block(bi)) continue;
+            const auto& blk = blocks_[bi];
+            const auto& d = *blk.cont_desc;
+            if (!d.is_piecewise_linear() && sg.all_pwa) {
+                sg.all_pwa = false;
+                sg.first_non_pwa_block = blk.name;
+                sg.first_non_pwa_kind = blk.kind.empty() ? d.kind_name : blk.kind;
+            }
+            ContinuousSubgraph::CompiledNode nd;
+            nd.desc = d;
+            nd.name = blk.name;
+            nd.orig_block_idx = bi;
+            for (const auto& inp : d.inputs) {
+                ContinuousSubgraph::CompiledNode::InMap im;
+                switch (inp.kind) {
+                case ContinuousInput::Kind::Const:
+                    im.mode = 0; im.const_val = inp.const_value; break;
+                case ContinuousInput::Kind::Node:
+                    if (inp.node_idx < 0) {
+                        im.mode = 5;
+                    } else {
+                        auto it = probe_map.find(inp.node_idx);
+                        if (it == probe_map.end()) {
+                            const Index p_idx = static_cast<Index>(sg.probes.size());
+                            sg.probes.push_back({inp.node_idx});
+                            it = probe_map.emplace(inp.node_idx, p_idx).first;
+                        }
+                        im.mode = 1; im.idx = it->second;
+                    }
+                    break;
+                case ContinuousInput::Kind::Channel:
+                    if (inp.slot < 0) {
+                        im.mode = 5;
+                    } else {
+                        auto it = cont_slot_map.find(inp.slot);
+                        if (it != cont_slot_map.end()) {
+                            im.mode = 3; im.idx = it->second;
+                        } else {
+                            im.mode = 2; im.idx = inp.slot;
+                        }
+                    }
+                    break;
+                case ContinuousInput::Kind::Time:
+                    im.mode = 4; sg.uses_time = true; break;
+                case ContinuousInput::Kind::Dt:
+                    im.mode = 0; im.const_val = Real{0}; break;
+                }
+                nd.in_maps.push_back(im);
+            }
+            for (Index osl : blk.writes) {
+                auto it = cont_slot_map.find(osl);
+                nd.out_cont_idx.push_back(it != cont_slot_map.end() ? it->second : Index{-1});
+            }
+            const Size node_pos = sg.nodes.size();
+            if (d.kind == ContinuousBlockKind::PIController) {
+                nd.xc_idx = static_cast<Index>(sg.states.size());
+                sg.states.push_back({d.p4, Real{1}, blk.name + ".integrator_state"});
+                if (std::isfinite(d.p2) || std::isfinite(d.p3)) {
+                    nd.pwa_idx = static_cast<int>(sg.pwas.size());
+                    sg.pwas.push_back({node_pos, d.kind, d.p2, d.p3, 0, blk.name});
+                }
+            } else if (d.kind == ContinuousBlockKind::PIDController) {
+                nd.xc_idx = static_cast<Index>(sg.states.size());
+                sg.states.push_back({d.p4, Real{1}, blk.name + ".integrator_state"});
+                if (d.p5 != Real{0} && d.p6 > Real{0}) {
+                    nd.xc2_idx = static_cast<Index>(sg.states.size());
+                    sg.states.push_back({Real{0}, d.p6, blk.name + ".deriv_state"});
+                }
+            } else if (d.kind == ContinuousBlockKind::Integrator) {
+                nd.xc_idx = static_cast<Index>(sg.states.size());
+                sg.states.push_back({d.p4, Real{1}, blk.name + ".state"});
+                if (std::isfinite(d.p1) || std::isfinite(d.p2)) {
+                    nd.pwa_idx = static_cast<int>(sg.pwas.size());
+                    sg.pwas.push_back({node_pos, d.kind, d.p1, d.p2, 0, blk.name});
+                }
+            } else if (d.kind == ContinuousBlockKind::FirstOrderLowPass && d.p0 > Real{0}) {
+                nd.xc_idx = static_cast<Index>(sg.states.size());
+                sg.states.push_back({d.p4, d.p0, blk.name + ".state"});
+            } else if (d.kind == ContinuousBlockKind::Comparator) {
+                nd.cmp_idx = static_cast<int>(sg.cmps.size());
+                sg.cmps.push_back({node_pos, d.outputs.empty() ? Index{-1} : d.outputs[0],
+                                   d.p0, d.p1, d.p2, d.p3, d.b0, blk.name});
+            } else if (d.kind == ContinuousBlockKind::Limiter) {
+                if (std::isfinite(d.p0) || std::isfinite(d.p1)) {
+                    nd.pwa_idx = static_cast<int>(sg.pwas.size());
+                    sg.pwas.push_back({node_pos, d.kind, d.p0, d.p1, 0, blk.name});
+                }
+            } else if (d.kind == ContinuousBlockKind::OpAmp) {
+                if (std::isfinite(d.p1) || std::isfinite(d.p2)) {
+                    nd.pwa_idx = static_cast<int>(sg.pwas.size());
+                    sg.pwas.push_back({node_pos, d.kind, d.p1, d.p2, 0, blk.name});
+                }
+            } else if (d.kind == ContinuousBlockKind::LookupTable1D && d.vec0.size() >= 2) {
+                nd.pwa_idx = static_cast<int>(sg.pwas.size());
+                sg.pwas.push_back({node_pos, d.kind,
+                                   -std::numeric_limits<Real>::infinity(),
+                                   std::numeric_limits<Real>::infinity(),
+                                   static_cast<int>(d.vec0.size()), blk.name});
+            }
+            sg.nodes.push_back(std::move(nd));
+        }
+        std::unordered_map<Index, Index> out_slot_map;
+        for (const auto& s : sinks_) {
+            if (cont_slot_map.find(s.slot) == cont_slot_map.end()) continue;
+            auto it = out_slot_map.find(s.slot);
+            if (it == out_slot_map.end()) {
+                const Index oi = static_cast<Index>(sg.sink_out_slots.size());
+                sg.sink_out_slots.push_back(s.slot);
+                it = out_slot_map.emplace(s.slot, oi).first;
+            }
+            sg.sinks.push_back({it->second, s.row, s.gain, s.slot});
+        }
+        for (const auto& s : sg.sinks) {
+            if (s.mna_row < 0) continue;
+            for (const auto& pr : sg.probes) {
+                if (pr.mna_idx >= 0) sg.jac_pattern.push_back({s.mna_row, pr.mna_idx});
+            }
+        }
+        cont_sg_ = std::move(sg);
+        cont_state_.init(cont_sg_.active ? &cont_sg_ : nullptr);
+    }
+
     struct Recording { Index slot; std::vector<Real> history; };
 
     std::vector<Block> blocks_;
@@ -1545,6 +1881,11 @@ private:
     std::deque<std::pair<Index, events::DutyRegister>> duties_;   // PWM legs
     std::vector<Sink> sinks_;
     std::uint64_t n_calls_ = 0;
+    // require_continuous_bound: the run that last synced the continuous
+    // part, the run that last called the chain, and its first instant
+    std::uint64_t sync_epoch_ = ~std::uint64_t{0};
+    std::uint64_t seen_epoch_ = ~std::uint64_t{0};
+    Real seen_t_ = Real{0};
     Real last_t_ = Real{0};
     bool dt_given_ = false;
     bool group0_used_ = true;
@@ -1563,6 +1904,8 @@ private:
     bool restored_ = false;   // a restore_state since the last call
     bool stash_ = false;
     Real t_end_ = std::numeric_limits<Real>::infinity();
+    ContinuousSubgraph cont_sg_;
+    ContinuousRuntimeState cont_state_;
 };
 
 
@@ -1640,6 +1983,7 @@ struct ChainPwmGate {
     Size num_switches = 0;
     std::vector<events::CarrierPwm> legs;   // one switch each, distinct bits
     std::vector<Index> leg_slots;           // the duty slot of each leg
+    BlockChain* chain = nullptr;            // require_continuous_bound
 
     /// Leg on switch `idx` whose duty is what slot `slot`'s sinks see.
     void add_leg(BlockChain& chain, Index slot, Index idx, Real period, Real phase) {
@@ -1650,11 +1994,13 @@ struct ChainPwmGate {
                     + " is driven by two legs");
             }
         }
+        this->chain = &chain;
         legs.push_back(events::CarrierPwm{period, phase, chain.duty_register(slot), idx});
         leg_slots.push_back(slot);
     }
 
     [[nodiscard]] topology::SwitchStateMask operator()(Real t) const {
+        if (chain != nullptr) chain->require_continuous_bound(t);
         topology::SwitchStateMask mask{num_switches};
         for (const auto& l : legs) l.apply(t, mask);
         return mask;
@@ -1682,7 +2028,8 @@ struct ChainSignalGate {
     Size num_switches = 0;
     std::vector<std::pair<Index, Index>> pairs;   // (slot, switch index)
 
-    [[nodiscard]] topology::SwitchStateMask operator()(Real /*t*/) const {
+    [[nodiscard]] topology::SwitchStateMask operator()(Real t) const {
+        chain->require_continuous_bound(t);
         topology::SwitchStateMask mask{num_switches};
         for (const auto& [s, idx] : pairs) {
             if (chain->sink_value(s) > Real{0.5}) {
