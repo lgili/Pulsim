@@ -22,8 +22,10 @@
 ## 3. Still open, documented in `docs/known-limitations.md`
 - [ ] 3.1 Count the charge a source delivers in zero time, on the three engines, and let
   `v(node)*i(V)` through where the node voltage cannot jump
-- [ ] 3.2 `trbdf2`: a pulse or PWM source edge across a capacitor after the start (0 → 10 V at
-  1 µs into 1 µF ‖ 1 kΩ reads −1.018e-5 C against −4.0e-8 C on `pwl`; `dsed` refuses)
+- [x] 3.2 `trbdf2`: a pulse or PWM source edge across a capacitor after the start (0 → 10 V at
+  1 µs into 1 µF ‖ 1 kΩ reads −1.018e-5 C against −4.0e-8 C on `pwl`; `dsed` refuses): now
+  −4.0000005e-8 C, recorded at the edge; `test_trbdf2_source_edge_across_capacitor.py`. Left:
+  an edge an ideal ON switch or diode would carry, and sensitivity runs
 - [ ] 3.3 `trbdf2` sensitivity runs from such a start (−1.1005e-4 C against −5.0e-8 C)
 - [ ] 3.4 `pwl` / `dsed`: two diodes into one shared capacitor (`pwl` books 6.67e-6 C on one
   and none on the other; `dsed` refuses; `trbdf2` books 6.0e-6 and 2.0e-6 C)

@@ -2125,51 +2125,25 @@ inline SimulationResult run_transient_trbdf2(
         return stamping::read_node_voltage(xs, e.from)
                - stamping::read_node_voltage(xs, e.to);
     };
-    // A start whose solved row 0 moved a capacitor (a voltage source directly across an
-    // uncharged one: no ideal element closes that loop, so the structure pass lists none):
-    // the start IS that charge-shared row, recorded as the exact engine records it (a
-    // capacitor_loop at t_start, sample 0, the sources at its terminals with charge 0).
-    // Before, the start probe committed the jump as a 1e-16 s trapezoidal row reading
-    // -2·C·Δv/h, whose trapezoid res.integral spread over both neighbouring steps (11x the
-    // charge on a buck's Cin). From here the run is the one that declares row 0's capacitor
-    // voltages as ICs (a seeded start: no start probe, below), a re-decided row 0 included.
-    // shortcut: a sensitivity run keeps the old start (the projection's parameter
-    // derivatives are not carried); carry them if sensitivities from such starts matter.
-    bool start_projected = false;   // x is that row: a seeded start from here on
-    if (resume_from == nullptr && row0s.row.size() == x.size()
-        && !sens.on()) [&]() PULSIM_STEP_DRIVER {
-        Vector x_share;
-        if (row0s.row == x) {
-            // row 0 kept the given start because the share would pass a charge through an
-            // ideal ON diode (10 V || Cin at 0 V, a diode into C1 at 5 V): the sources share
-            // their charge with the diodes open, and the diode's loop is the start's loop
-            // rule's (below). Before, Cin's charging was the first step's 5e-17 s row of
-            // 9.66e11 A: res.integral('i(V)') -1.7657e-6 C for -5.0e-8.
-            std::vector<Index> caps;
-            Vector target(static_cast<Index>(entries.size()));
-            for (const auto& e : entries) {
-                if (e.kind != pwl::DevicePool::StoredKind::Capacitor) continue;
-                target[static_cast<Index>(caps.size())] = entry_v(e, x);
-                caps.push_back(e.branch_id);
-            }
-            target.conservativeResize(static_cast<Index>(caps.size()));
-            SwitchStateMask m_open = initial_mask;
-            Size sw = 0;
-            for (Index b = 0; b < graph.num_branches(); ++b) {
-                if (graph.branch(b).kind != topology::BranchKind::Switch) continue;
-                const Size k = sw++;
-                if (pool.is_registered(b) && pool.kind_of(b) == pwl::DevicePool::StoredKind::Diode
-                    && pool.diode_params(b).gate == models::SwitchedDiode::Gate::None) {
-                    m_open.set(k, false);
-                }
-            }
-            if (caps.empty()) return;
-            const auto y = pwl::charge_projected_nodes(graph, pool, caps, target, x, opts.t_start,
-                                                       false, &m_open);
-            if (!y) return;
-            x_share = *y;
+    // x's capacitors charge-shared under mode m with the sources at t_src (a capacitor a
+    // source forces takes its value, the others keep theirs), or none (an ideal ON element
+    // would carry the charge: charge_projected_nodes refuses).
+    auto cap_share = [&](const SwitchStateMask& m, Real t_src) -> std::optional<Vector> {
+        std::vector<Index> caps;
+        Vector target(static_cast<Index>(entries.size()));
+        for (const auto& e : entries) {
+            if (e.kind != pwl::DevicePool::StoredKind::Capacitor) continue;
+            target[static_cast<Index>(caps.size())] = entry_v(e, x);
+            caps.push_back(e.branch_id);
         }
-        const Vector& x0 = x_share.size() > 0 ? x_share : row0s.row;
+        if (caps.empty()) return std::nullopt;
+        target.conservativeResize(static_cast<Index>(caps.size()));
+        return pwl::charge_projected_nodes(graph, pool, caps, target, x, t_src, false, &m);
+    };
+    // x becomes x0 and the capacitors it moves are recorded as a capacitor_loop at t_rec,
+    // listing the voltage sources at their terminals with charge 0 (a source takes none,
+    // loop_charges); false (nothing changed) when none moves past its tolerance.
+    auto record_source_share = [&](const Vector& x0, Real t_rec, long sample) -> bool {
         solver::ReinitRecord rec;
         std::vector<pwl::HistoryEntry> hv;
         history.snapshot_into(hv);
@@ -2206,11 +2180,11 @@ inline SimulationResult run_transient_trbdf2(
                 }
             }
         }
-        if (rec.states.empty()) return;
-        rec.t = opts.t_start;
+        if (rec.states.empty()) return false;
+        rec.t = t_rec;
         rec.kind = "capacitor_loop";
         rec.lambda = q_dom;
-        rec.sample = 0;
+        rec.sample = sample;
         rec.charges.assign(rec.devices.size(), Real{0});   // a source takes none (loop_charges)
         if (opts.on_impulse_error) {
             std::string sts;
@@ -2218,15 +2192,50 @@ inline SimulationResult run_transient_trbdf2(
             throw UnsupportedError(
                 "trbdf2", "impulse", rec.devices.empty() ? sts : rec.devices.front(),
                 "VoltageSource",
-                std::format("on_impulse='error': at t = {} the start state is not a state of "
-                            "the start mode: the sources charge {} by up to {:.6g} V and "
-                            "remove {:.6g} J.", opts.t_start, sts, rec.projection_gap, rec.dW));
+                std::format("on_impulse='error': at t = {} the state is not a state of the "
+                            "mode there: the sources charge {} by up to {:.6g} V and "
+                            "remove {:.6g} J.", t_rec, sts, rec.projection_gap, rec.dW));
         }
         history.restore(hv);
         x = x0;
-        start_projected = true;
         result.reinit_records.push_back(std::move(rec));
         if (lt) lt->impulses(result.reinit_records);
+        return true;
+    };
+    // A start whose solved row 0 moved a capacitor (a voltage source directly across an
+    // uncharged one: no ideal element closes that loop, so the structure pass lists none):
+    // the start IS that charge-shared row, recorded as the exact engine records it (a
+    // capacitor_loop at t_start, sample 0, the sources at its terminals with charge 0).
+    // Before, the start probe committed the jump as a 1e-16 s trapezoidal row reading
+    // -2·C·Δv/h, whose trapezoid res.integral spread over both neighbouring steps (11x the
+    // charge on a buck's Cin). From here the run is the one that declares row 0's capacitor
+    // voltages as ICs (a seeded start: no start probe, below), a re-decided row 0 included.
+    // shortcut: a sensitivity run keeps the old start (the projection's parameter
+    // derivatives are not carried); carry them if sensitivities from such starts matter.
+    bool start_projected = false;   // x is that row: a seeded start from here on
+    if (resume_from == nullptr && row0s.row.size() == x.size()
+        && !sens.on()) [&]() PULSIM_STEP_DRIVER {
+        if (row0s.row == x) {
+            // row 0 kept the given start because the share would pass a charge through an
+            // ideal ON diode (10 V || Cin at 0 V, a diode into C1 at 5 V): the sources share
+            // their charge with the diodes open, and the diode's loop is the start's loop
+            // rule's (below). Before, Cin's charging was the first step's 5e-17 s row of
+            // 9.66e11 A: res.integral('i(V)') -1.7657e-6 C for -5.0e-8.
+            SwitchStateMask m_open = initial_mask;
+            Size sw = 0;
+            for (Index b = 0; b < graph.num_branches(); ++b) {
+                if (graph.branch(b).kind != topology::BranchKind::Switch) continue;
+                const Size k = sw++;
+                if (pool.is_registered(b) && pool.kind_of(b) == pwl::DevicePool::StoredKind::Diode
+                    && pool.diode_params(b).gate == models::SwitchedDiode::Gate::None) {
+                    m_open.set(k, false);
+                }
+            }
+            const auto y = cap_share(m_open, opts.t_start);
+            if (y) start_projected = record_source_share(*y, opts.t_start, 0);
+            return;
+        }
+        start_projected = record_source_share(row0s.row, opts.t_start, 0);
     }();
 
     Real t = opts.t_start;
@@ -2745,6 +2754,41 @@ inline SimulationResult run_transient_trbdf2(
             && !reinit.entering(structure, m_probe, false).empty()) {
             project_loop_entry(m_probe, x_trial);
             return;
+        }
+        // A source edge across a capacitor (0 -> 10 V at 1 us into 1 uF || 1k): the probe
+        // carried the jump as a femtosecond row of -2·C·Δv/h (-5.8e9 A; res.integral('i(V)')
+        // -1.0185e-5 C for pwl's -4.0e-8). The edge's state is the charge-shared one under
+        // the post-edge sources, recorded as the start records it; the probe is retaken from it.
+        auto caps_jumped = [&]() {
+            for (const auto& e : entries) {
+                if (e.kind != pwl::DevicePool::StoredKind::Capacitor) continue;
+                const Real ya = entry_v(e, x), yb = entry_v(e, x_trial);
+                if (!(std::abs(yb - ya)
+                      <= opts.atol + opts.rtol * std::max(std::abs(ya), std::abs(yb)))) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        // (an edge at t_end stores no row after it: nothing to record, as on pwl)
+        if (!sens.on() && t_gates < opts.t_end - h_min && caps_jumped()) {
+            // the share is linear in the sources: two shares past t extrapolate to its right
+            // limit, so a ramp's corner (rise > 0) moves nothing and keeps its committed probe
+            const auto y1 = cap_share(m_probe, t_gates);
+            const auto y2 = cap_share(m_probe, t + Real{2} * (t_gates - t));
+            if (y1 && y2
+                && record_source_share(Real{2} * *y1 - *y2, t,
+                                       static_cast<long>(result.times.size()))) {
+                try {
+                    probe_solve(m_probe, t, hp, x_trial);
+                } catch (const pwl::NewtonRoundoffBudgetExceeded&) {
+                    throw;
+                } catch (const std::runtime_error&) {
+                    return;   // no usable probe: the projected state, the old slots
+                }
+                ++st.n_refresh_probes;
+                if (!last_probe_ok || !x_trial.allFinite()) return;
+            }
         }
         // probes R2 (slice 3c): the edge's two sides after the settle.
         if (hooks != nullptr && hooks->has_event() && !(m_probe == x_mask)) {
