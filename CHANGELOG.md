@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-10
+
+New features and accuracy fixes on the three engines. No public API is removed and
+no signature loses an argument. Results that move for an existing 3.0.1 script are
+named under Changed and under each Fixed entry; the ones to read first: shooting on
+`trbdf2` without `rtol` can now return at a relaxed closure where it raised, and
+`trbdf2` rows at gate edges, capacitor loops and floating islands move toward the
+exact engine's.
+
 ### Added
 - `add_c_block` output wires that drive switches (`engine='pwl'` and `'trbdf2'`): `("gate", switch)` turns the switch ON while the output is above 0.5, and `("duty", switch, freq_hz[, phase_s])` drives it by PWM with the output as the duty of a `freq_hz` carrier whose edges the engines land. One block can mix them with its `("v", ...)` / `("i", ...)` source wires, and no `switch_fn` is needed (a caller's `switch_fn` or closed loop keeps its own switches). The same wires work in `wire_c_blocks_from_yaml`. Measured on a 10 V resistive leg: duty 0.3 at 10 kHz reads a mean of 3.000000 V on `pwl` (`dt` = 1 µs) and 2.999950 V on `trbdf2`, with 60 gate events for 20 carrier periods plus 20 gate edges. See `docs/c-block.md`.
 - `res.counters['right_limit_late']` and `['right_limit_late_failed']` (`engine='pwl'`): the late turn-off rows withheld (a turn-off taken at a step end with its leftover kept; its solved row reads that leftover through 1/g_off) and, of them, those whose solve failed (also counted in `n_right_limit_fallbacks`).
