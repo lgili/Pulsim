@@ -396,11 +396,19 @@ def test_a_late_turn_off_row_is_not_read_as_a_value_of_the_run():
     assert any(not c.new_state and 0.0 < _T_LATE - c.t_estimated < 10e-9
                for c in res.commutation_events)
     ri = list(res.right_limit_index)
-    assert k not in ri and len(ri) > 50   # that row alone, the other events keep theirs
-    # a late row whose solve fails is not stored and is counted once, as any failed row:
-    # 143 measured (43 of them late); 100 when those 43 went uncounted, 186 if counted
-    # twice. Bounds halfway (the failures are decided at round-off: no exact count)
-    assert 120 <= res.n_right_limit_fallbacks <= 165
+    # that row alone, the other events keep theirs (18 to 163 rows over 40 value draws at a
+    # few ulps before this change's stalled-pin rule, 26 to 178 after: the regime the
+    # bridge's round-off picks; at least 20 on every draw after)
+    assert k not in ri and len(ri) >= 20
+    # a late row whose solve fails is not stored and is counted once, as any failed row.
+    # The fallback count alone is the round-off's regime (50 to 214 over those draws, 143 on
+    # this one; 19 to 199 after, 115 here: more pins now converge, and late rows among them
+    # are not published by design), but each due row other than a late one that converges is
+    # either published or counted:
+    # fallbacks + rows was 213 to 232 before, 197 to 226 after, against 222 located
+    # commutation instants plus the gate edges. Late rows counted twice would add their
+    # failures (25 to 43) and uncounted would remove them: bounds 190 and 240
+    assert 190 <= res.n_right_limit_fallbacks + len(ri) <= 240
     lo, hi = sorted((v[k], v[k + 1]))
     band = 1e-6 * (1.0 + abs(lo) + abs(hi))
     mid = res.at("v(pri_pos)", 0.5 * (t[k] + t[k + 1]))
