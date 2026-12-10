@@ -70,13 +70,35 @@ A number that only the state log holds is re-measured before any work is planned
   `trbdf2-rtol1e-8` and `trbdf2-rtol1e-9` cells of
   `python/tests/test_release_findings_fs5.py::test_saturable_cut_set_opened_by_a_switch`;
   `docs/release-3.0-notes.md` and `docs/known-limitations.md`.
-- [ ] 2.1 Diagnosis first (cause unknown): on 20 refusing draws, record which budget check
+- [x] 2.1 Diagnosis first (cause unknown): on 20 refusing draws, record which budget check
   fires, at which step and step size, and the row and norm values it compares. Stop rule: stop
   when one mechanism explains at least 18 of the 20, or after 20 refusing draws without one; in
   the second case record the measurements here and ask the owner before any code change
-- [ ] 2.2 Cure designed from 2.1's mechanism (not from a tolerance change without a derivation)
-- [ ] 2.3 Done when: 200 draws at each `rtol` from 1e-7 to 1e-10 complete with no refusal, each
+  - diagnosed 2026-12-10 (macOS arm64; base 1 / 8 / 17 / 26 refusals of 200 at 1e-7 / 1e-8 /
+    1e-9 / 1e-10, plus 0 / 1 / 2 / 1 Newton failures at h_min): 24 refusing draws traced
+    (12 at 1e-9, 8 at 1e-10, 4 at 1e-8) and one h_min failure, one mechanism. The check
+    that fires is the consecutive round-off accept budget (131 in a row,
+    `pwl/nonlinear_solve.hpp`), on TR-BDF2 steps of 4e-15 to 1.8e-14 s right after the
+    200 us edge. The edge's SDIRK error test cannot resolve the cut-set mode (err 4.85e8 at
+    every h from 2.76e-7 s down), so it takes the forced L-stable jump at h = 2.76e-10 s;
+    its end state still reads 6.2e5 V (SDIRK(2,2) damps a mode of time constant tau by
+    about 4.83 tau/h, not to zero), past what Newton resolves (4 eps |v| > tol_dx), and the
+    following steps chase the rest at ~1e-14 s, every solve a round-off accept (last row:
+    L1's branch equation on 16 of 24, a node on 8). On 1 of the 24 (1e-9 draw 36) the h_lo
+    solve converged by chance, so the jump never fired and the steps chased the 1.9e9 V
+    node at 4e-15 s instead. The h_min failure (1e-8 draw 82) is the same chase ending in a
+    Newton failure.
+- [x] 2.2 Cure designed from 2.1's mechanism (not from a tolerance change without a derivation)
+  - 2026-12-10: while the committed end of a forced jump is still out of Newton's range
+    (4 eps max|v| > tol_dx, the same test that let the jump fire), the next step is one more
+    forced L-stable step at the jump's h (each multiplies the rest by the same ~4.83 tau/h;
+    at most three); the jump no longer needs the h_lo solve to be a round-off accept. No
+    tolerance changed.
+- [x] 2.3 Done when: 200 draws at each `rtol` from 1e-7 to 1e-10 complete with no refusal, each
   within 1e-3 A of 0.908907 A at 200.1 µs, and the two expected-failure marks are removed
+  - 2026-12-10: 0 refusals and 0 aborts of 200 at each of 1e-7, 1e-8, 1e-9, 1e-10; worst
+    4.61e-4 A; marks removed; four of the failing draws pinned
+    (`test_saturable_cut_set_round_off_draws`)
 
 ## 3. The hysteretic-primary full bridge on the fixed engine across round-off draws
 - Symptom (a): under the 2.x option set (`next_defaults.legacy()`, restart rule off) the run
@@ -246,6 +268,10 @@ A number that only the state log holds is re-measured before any work is planned
     turn-off from 3.5e-5 to 9.0e-6 A of the same engine at rtol 1e-9; no time average or peak
     moves beyond 1e-7 relative, and the exact engine cannot tell the two apart there (both
     6.8e-4 A from it in that window)
+  - 2026-12-10: the primary-current sample reads min 0 A now (no `dt`, `rtol` 1e-3, 10 ms),
+    with the fixes of 2.2, 13.3 and the DCM flyback spike (which one moves it is not isolated;
+    the spike's floor turn-off location is the likely one); expected-failure mark and
+    limitation row removed
 
 ## 7. A floating subnet's common-mode voltage after instantaneous current cuts
 - Symptom: tutorial 03's unclamped flyback (k = 0.95, `docs/tutorials/03-flyback-isolated.md`,
@@ -640,12 +666,17 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   repository: re-measure). Diagnosis first; done when both diodes are located within 1e-8 s on
   that bridge and the one-step bound in the test is tightened, or the owner accepts it
   - diagnosed 2026-12-09: first event 9.05e-8 s early on every draw, second +3.95e-7 s late (nominal); v(dn) is set by leakage only and pwl's rows break KCL there by 3.6e-12 to 1.3e-10 A from dt = 4 to 0.1 µs (∝ 1/dt: round-off on the 2.75e5 A trapezoidal capacitor history), so D4 appears to cross early
-- [ ] 13.3 `trbdf2`, a gated switch that closes a loop of unequal capacitors stores the jump as a
+- [x] 13.3 `trbdf2`, a gated switch that closes a loop of unequal capacitors stores the jump as a
   row (C1 = 1 µF at 10 V, C2 = 3 µF at 2 V: row 1 reads i(S) = -5.79e6 A), and so does a diode
   turn-on within about 1e-14 s of any gate edge. Recorded: `docs/release-3.0-notes.md` lines
   432-439, `docs/known-limitations.md` line 781, state log 3.0.1 queue ("trbdf2 gated_change
   loop-only + gated capacitor-loop restart row"). Done when: the jump is recorded in
   `res.reinit_records` with no stored row of that size, and the limitation is removed
+  - 2026-12-10: re-measured, the case reads -5.79e5 A at t = 0 (not -5.79e6) and -8.4e3 A
+    at 1 us; the entry is now a `capacitor_loop` record at the edge (charges filled, so
+    `res.avg` / `res.integral` count it), |i(S)| <= 1e-3 A, 4 V after; a diode turn-on 0 to
+    2e-14 s before an unrelated gate edge (-1.2e5 A) is recorded the same way.
+    `python/tests/test_trbdf2_gated_capacitor_loop.py`
 - [ ] 13.4 Items on the state log's 3.0.1 queue (line 2342, 2026-12-05; not in the repository,
   each re-measured on today's main before it is planned, then fixed or dropped with the
   measurement recorded here): a CCCS-fed diode refused under `mode_selection='lcp'` / `'auto'`;

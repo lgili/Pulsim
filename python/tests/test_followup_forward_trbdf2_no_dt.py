@@ -58,14 +58,10 @@ def test_forward_trbdf2_without_dt_matches_dt_run(rtol):
     assert v_o == pytest.approx(v_ref, rel=1e-3)
 
 
-@pytest.mark.xfail(strict=False, raises=AssertionError, reason=(
-    "3.0.0 drove the primary current to -2068 A at rtol 1e-3; since the floor-step reject it "
-    "reads -0.0266 A on one sample, 1.1e-13 s after the 194.17 us turn-off (the edge itself is "
-    "landed exactly): the steps after it sit at h_min = 1e-13 s, longer than the 2.3e-14 s "
-    "leakage mode, and alternate Q1's body diode and D_rec ON from step to step; on the body-"
-    "diode step the primary reads -0.0266 A (the exact engine: >= 0, min 5.4e-9 A; dt = 1e-6, "
-    "whose h_min is 1e-14 s: 0 A). Not local: the floor scales with the run (known-limitations, "
-    "Engines); update-3.0-follow-ups task 6.3, design.md 'Not established'"))
+# 3.0.0 drove the primary current to -2068 A at rtol 1e-3; after the floor-step reject it read
+# -0.0266 A on one sample, 1.1e-13 s after the 194.17 us turn-off (Q1's body diode and D_rec
+# alternating ON at h_min). 2026-12-10 (with the floor turn-off location of the DCM flyback
+# fix, not isolated): min 0 A (the exact engine: >= 0, 5.4e-9 A).
 def test_forward_trbdf2_without_dt_primary_current_stays_bounded():
     res, _, _ = _run(rtol=1e-3)
     assert np.asarray(res.i("T1.p")).min() >= -0.01

@@ -836,15 +836,40 @@ def test_flyback_trbdf2_dcm_tied_from_sec_pos_and_vout_keeps_its_bound():
     read that broken trapezoidal law: 28 rows within 3.3e-11 s after the Dout event at
     0.3004 ms read 786 V across the secondary (24 of 61 ulp draws; this one: L_s, Cout, R_L and
     both ties scaled by 1 + k·2.2e-16, k = 5, -7, -5, -4, -5). dsed's peak is 15.7 V; this
-    layout's rows within 1.2e-11 s of an event reach 72.2 V under the round-off fuzz's draw 35
-    and 99.9 V on 1 of 120 such draws (an integration error at the event, the base's the same
-    bit for bit), so bound 300 V: 3x the worst of those, 2.6x below the miss. t_end 2 ms: the
-    initial step (t_end·1e-5) decides the step sequence that meets the event."""
+    layout's rows within 1.2e-11 s of an event reached 101 V on 3 of 120 such draws (see the
+    next test), now none above 15.72 V. Bound: _DCM_RANGE (dsed's peak, 5 % over). t_end 2 ms:
+    the initial step (t_end·1e-5) decides the step sequence that meets the event."""
     with mock.patch.object(p.CircuitBuilder, "add_transformer", _ls_scaled(5)):
         view, msgs = _run_ties({"sec_pos": 1e6, "vout": 1e6}, "trbdf2", ks=[-7, -5, -4, -5],
                                r_load=2000.0, duty=0.2)
     assert not [m for m in msgs if "floating capacitor island" in m]
-    assert max(np.abs(np.asarray(view.v(n))).max() for n in ("sec_gnd", "sec_pos", "vout")) <= 300.0
+    assert max(np.abs(np.asarray(view.v(n))).max() for n in ("sec_gnd", "sec_pos", "vout")) \
+        <= _DCM_RANGE["two"]
+
+
+# The circuit's range in the DCM layouts below: dsed's peak over sec_gnd, sec_pos and vout
+# (15.7135 V tied from sec_pos and vout, 31.4273 V from sec_pos alone), 5 % over. The 5 % is
+# the integration error of an ordinary step at a gate edge: on 120 draws of each layout the
+# worst row reads 15.72 V and 32.28 V (2.7 % over, at a Q1 turn-on, the base's the same).
+_DCM_RANGE = {"two": 15.7135 * 1.05, "one": 31.4273 * 1.05}
+
+
+@pytest.mark.parametrize(("layout", "kl", "ks"), [
+    ("two", -1, [-2, 7, -5, 7]), ("one", 0, [-2, -5, 5]), ("one", 7, [-4, 5, 1])],
+    ids=["two-ties-late-landing", "sec-pos-tie-late-landing", "sec-pos-tie-early-flip"])
+def test_flyback_trbdf2_dcm_turn_off_next_to_its_zero_stays_in_range(layout, kl, ks):
+    """Dout's turn-off on the DCM flyback (R_L 2 kOhm, D 0.2), ulp draws (L_s, Cout, R_L, the
+    ties scaled by 1 + k·2.2e-16). Its zero fell inside the location's floor (1e-4 h) after the
+    step's start: (a) bracketed only by an end 2.65e-9 s past it, the secant fell below the
+    floor and the step landed on that end, Dout turned off carrying -1.0e-4 A, which the ties
+    read as 101 V (two ties) and g_off as 9.85e4 V (one tie); (b) the zero 1.3e-10 s ahead,
+    Dout was flipped at the step's start still carrying 5.4e-6 A, a 5374 V row. Every row
+    stays within the circuit's range (_DCM_RANGE)."""
+    ties = {"two": {"sec_pos": 1e6, "vout": 1e6}, "one": {"sec_pos": 1e6}}[layout]
+    with mock.patch.object(p.CircuitBuilder, "add_transformer", _ls_scaled(kl)):
+        view, _ = _run_ties(ties, "trbdf2", ks=ks, r_load=2000.0, duty=0.2)
+    assert max(np.abs(np.asarray(view.v(n))).max() for n in ("sec_gnd", "sec_pos", "vout")) \
+        <= _DCM_RANGE[layout]
 
 
 def _ls_scaled(kl):

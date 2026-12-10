@@ -2503,6 +2503,11 @@ inline SimulationResult run_transient_trbdf2(
     Real edge_h0 = 0, edge_hf = 0, edge_err0 = 0;
     Real edge_h0_t = std::numeric_limits<Real>::quiet_NaN();
     Real edge_jump_t = std::numeric_limits<Real>::quiet_NaN();
+    // More forced L-stable steps after the jump while its end state is still out of Newton's
+    // range (see the commit), and the instant one of them was retaken at the jump's h
+    Size edge_jumps_left = 0;
+    Real edge_rejump_armed_t = std::numeric_limits<Real>::quiet_NaN();
+    Real edge_rejump_t = std::numeric_limits<Real>::quiet_NaN();
     // Where and under which mode a gate edge re-solved the slots (x itself
     // is the pre-edge solve): esdirk43's explicit stage may read them.
     Real edge_slots_t = std::numeric_limits<Real>::quiet_NaN();
@@ -2597,6 +2602,13 @@ inline SimulationResult run_transient_trbdf2(
         if (rl_from_diode.back() == 0) --result.gate_edge_right_limits;
         rl_from_diode.pop_back();
     };
+    // A capacitor loop entered at a gate edge or at the start, recorded there
+    // (assigned below, after the right-limit helpers it calls); the instant
+    // and mode it recorded, so the restart step's commit does not record the
+    // same entry again from its pre-jump start state.
+    std::function<bool(const SwitchStateMask&, const Vector&)> project_loop_entry;
+    Real loop_entry_t = std::numeric_limits<Real>::quiet_NaN();
+    SwitchStateMask loop_entry_m = initial_mask;
     auto restart_after_gate_event = [&](bool settled, Real t_gates,
                                         Real hp, bool commit) {
         edge_layer_t1 = -std::numeric_limits<Real>::infinity();   // every path: no layer yet
@@ -2624,9 +2636,11 @@ inline SimulationResult run_transient_trbdf2(
         // Entering a mode with dependent states: the probe is a trapezoidal
         // step of femtoseconds across an impulse (1e13 V on a 10 A cut-set),
         // no state to commit nor derivatives to keep; the next step is the
-        // SDIRK re-initialisation from the committed state.
+        // SDIRK re-initialisation from the committed state. A capacitor loop
+        // is recorded here, at the edge (project_loop_entry).
         if (structure.active()
             && !reinit.entering(structure, m_probe, false).empty()) {
+            project_loop_entry(m_probe, x_trial);
             return;
         }
         // probes R2 (slice 3c): the edge's two sides after the settle.
@@ -2780,6 +2794,12 @@ inline SimulationResult run_transient_trbdf2(
         }
         x_edge = x_trial;
         x_edge_t = t;
+        // a real edge at the instant a jump repeat was armed (see the commit): its own
+        // restart, from scratch, and no more repeats
+        if (edge_rejump_armed_t == t) {
+            edge_jump_t = edge_h0_t = edge_rejump_armed_t = std::numeric_limits<Real>::quiet_NaN();
+        }
+        edge_jumps_left = 0;
         edge_mask0 = x_mask;
         // x is the pre-edge solve and the slots are the probe's on both
         // paths: a snapshot taken before the next commit (a cancel stop)
@@ -3228,6 +3248,77 @@ inline SimulationResult run_transient_trbdf2(
             result.right_limit_switch_bits.push_back(m.get(b) ? 1 : 0);
         }
     };
+    // ReinitRecord.charges of the records from n0 on (res.avg / res.integral add them; the
+    // fixed engine's rule): through each listed element, the charge its loop capacitors'
+    // jumps (x -> xp) take out of an end where it is the only element that can carry an
+    // impulse (a switch or diode ON under m; a source, transformer or any other kind but a
+    // resistor, inductor, capacitor or current source counts as one), -cap_out(from) or
+    // cap_out(to), else NaN.
+    auto record_charges = [&](Size n0, const SwitchStateMask& m, const Vector& xp,
+                              const std::vector<Index>& caps) PULSIM_STEP_DRIVER {
+        std::vector<long> slot(static_cast<Size>(graph.num_branches()), -1L);
+        long s = 0;
+        for (Index b = 0; b < graph.num_branches(); ++b) {
+            if (graph.branch(b).kind == topology::BranchKind::Switch) slot[static_cast<Size>(b)] = s++;
+        }
+        auto on = [&](Index b) {
+            const long k = slot[static_cast<Size>(b)];
+            return k >= 0 && pool.is_registered(b)
+                && (pool.kind_of(b) == pwl::DevicePool::StoredKind::Switch
+                    || pool.kind_of(b) == pwl::DevicePool::StoredKind::Diode)
+                && m.get(static_cast<Size>(k));
+        };
+        auto cap_out = [&](Index n) {
+            Real q = 0;
+            for (const auto& e : history.entries()) {
+                if (std::find(caps.begin(), caps.end(), e.branch_id) == caps.end()) continue;
+                const Real dq = e.C_or_L * (entry_v(e, xp) - entry_v(e, x));
+                if (e.from == n) q += dq;
+                if (e.to == n) q -= dq;
+            }
+            return q;
+        };
+        auto impulsive = [&](Index c) {
+            if (slot[static_cast<Size>(c)] >= 0 && pool.is_registered(c)
+                && (pool.kind_of(c) == pwl::DevicePool::StoredKind::Switch
+                    || pool.kind_of(c) == pwl::DevicePool::StoredKind::Diode)) {
+                return on(c);
+            }
+            if (!pool.is_registered(c)) return true;
+            using SKq = pwl::DevicePool::StoredKind;
+            switch (pool.kind_of(c)) {
+            case SKq::Resistor: case SKq::Inductor: case SKq::SaturableInductor:
+            case SKq::Capacitor: case SKq::NonlinearCapacitor: case SKq::CurrentSource:
+            case SKq::SineCurrentSource: case SKq::PulseCurrentSource: case SKq::PwlCurrentSource:
+                return false;
+            default: return true;
+            }
+        };
+        auto alone_at = [&](Index b, Index n) {
+            if (!stamping::node_is_active(n)) return false;
+            for (Index c = 0; c < graph.num_branches(); ++c) {
+                const auto& bc = graph.branch(c);
+                if (c != b && impulsive(c) && (bc.from == n || bc.to == n)) return false;
+            }
+            return true;
+        };
+        for (Size r = n0; r < result.reinit_records.size(); ++r) {
+            auto& rec = result.reinit_records[r];
+            rec.charges.clear();
+            for (const auto& nm : rec.devices) {
+                Index b = 0;
+                while (b < graph.num_branches() && graph.branch_name(b) != nm) ++b;
+                if (b == graph.num_branches() || !on(b)) {
+                    rec.charges.push_back(std::numeric_limits<Real>::quiet_NaN());
+                    continue;
+                }
+                const auto& br = graph.branch(b);
+                rec.charges.push_back(alone_at(b, br.from) ? -cap_out(br.from)
+                                      : alone_at(b, br.to) ? cap_out(br.to)
+                                                           : std::numeric_limits<Real>::quiet_NaN());
+            }
+        }
+    };
     // An ideal diode (R_on = 0) whose threshold is above its ON drop (V_th >
     // V_f) closes a capacitor loop from a state V_th - V_f off the loop's
     // constraint: its turn-on is a charge transfer, as the exact engine
@@ -3238,7 +3329,12 @@ inline SimulationResult run_transient_trbdf2(
     // (-1.2e4 A for 1e-11 C over 4e-15 s), the right limit +λ/h_probe.
     // V_th = V_f (V_th = 0 included): consistent by construction, untouched.
     auto project_diode_entry = [&](const SwitchStateMask& m) PULSIM_STEP_DRIVER {
-        if (!structure.active() || reinit.gated_change(m)) return;
+        if (!structure.active()) return;
+        // a gated bit changed too: every loop the mode enters, as at an edge
+        if (reinit.gated_change(m)) {
+            project_loop_entry(m, x_sig);
+            return;
+        }
         std::vector<Index> caps;
         for (const auto* d : reinit.entering(structure, m, false)) {
             if (d->kind != pwl::DependentStructure::Kind::Loop) continue;
@@ -3257,6 +3353,7 @@ inline SimulationResult run_transient_trbdf2(
         reinit.record(structure, m, x, x_sig, t, static_cast<long>(result.times.size()),
                       opts.on_impulse_error, "trbdf2", result, false);
         if (result.reinit_records.size() == n0) return;
+        record_charges(n0, m, x_sig, caps);
         std::vector<pwl::HistoryEntry> hv;
         history.snapshot_into(hv);
         for (auto& e : hv) {
@@ -3270,6 +3367,58 @@ inline SimulationResult run_transient_trbdf2(
         // (a trapezoidal one would read the pre-event current slot)
         Vector x_rl;
         if (be_solve(m, last_probe_dt, x_rl)) x_sig = x_rl;
+    };
+    // The same charge transfer entered by a gated switch, or by a diode a gate
+    // edge forces ON (any gated bit changing at the instant took this path):
+    // recorded at the edge from the edge probe `xp` (the loop's charge-shared
+    // voltages), the loop capacitors' state set to it, and the right limit a
+    // backward-Euler probe from there, as project_diode_entry does. Before,
+    // the restart's SDIRK step from the pre-jump state carried the jump and
+    // its row read the impulse (C1 = 1 uF at 10 V onto C2 = 3 uF at 2 V:
+    // i(S) = -5.79e5 A at t = 0). A mode that also opens a cut-set keeps that restart
+    // (no record here; the step's commit records the entry).
+    project_loop_entry = [&](const SwitchStateMask& m, const Vector& xp) -> bool {
+        // shortcut: a sensitivity run keeps the restart that integrates the jump (the
+        // projection's parameter derivatives are not carried), until the tracker takes one
+        if (sens.on()) return false;
+        std::vector<Index> caps;
+        for (const auto* d : reinit.entering(structure, m, false)) {
+            if (d->kind != pwl::DependentStructure::Kind::Loop) return false;
+            caps.insert(caps.end(), d->states.begin(), d->states.end());
+        }
+        if (caps.empty() || !xp.allFinite()) return false;
+        const Size n0 = result.reinit_records.size();
+        reinit.record(structure, m, x, xp, t, static_cast<long>(result.times.size()),
+                      opts.on_impulse_error, "trbdf2", result, false);
+        if (result.reinit_records.size() == n0) return false;   // consistent already
+        // the record also projects loops already closed that share a state with these
+        for (const auto& e : history.entries()) {
+            for (Size r = n0; r < result.reinit_records.size(); ++r) {
+                const auto& sts = result.reinit_records[r].states;
+                if (std::find(sts.begin(), sts.end(), graph.branch_name(e.branch_id)) != sts.end()
+                    && std::find(caps.begin(), caps.end(), e.branch_id) == caps.end()) {
+                    caps.push_back(e.branch_id);
+                }
+            }
+        }
+        record_charges(n0, m, xp, caps);
+        std::vector<pwl::HistoryEntry> hv;
+        history.snapshot_into(hv);
+        for (auto& e : hv) {
+            if (std::find(caps.begin(), caps.end(), e.branch_id) != caps.end()) {
+                e.v_prev = entry_v(e, xp);
+            }
+        }
+        history.restore(hv);
+        if (lt) lt->impulses(result.reinit_records);
+        loop_entry_t = t;
+        loop_entry_m = m;
+        Vector x_rl;
+        if (be_solve(m, last_probe_dt, x_rl)) {
+            x_sig = x_rl;
+            record_diode_right_limit(m);
+        }
+        return true;
     };
     sdirk_left = has_diodes ? opts.sdirk_after_settle : Size{0};
     // A run start with a stateful kind is an SDIRK restart step: the kinds'
@@ -3545,6 +3694,64 @@ inline SimulationResult run_transient_trbdf2(
             ++st.n_derivative_refreshes;
         } else {
             x_trial = x_trial_keep;
+        }
+    }
+    // A start mode that closes a capacitor loop on unequal voltages: recorded at t_start, as at
+    // a gate edge (project_loop_entry), from a probe under that mode. Only when the start state
+    // is off some loop's constraint (a consistent start, the common case, takes no probe here;
+    // a loop with a source is probed, the record decides) and every element closing it is a
+    // gated switch (a start seeded from capacitor voltages decides its diodes at the first
+    // step, so a diode's loop is left to that step). Optional, as the start probe above: it leaves no learned floor or round-off
+    // run behind, and a probe that fails, round-off budget included, keeps the old start. (The
+    // probe's dt, its ok and x_trial stay: the recorded entry's right limit and the first
+    // step's warm start are that probe's, as after a gate edge.)
+    if (resume_from == nullptr && structure.active()) {
+        bool off = false, diode_loop = false;
+        for (const auto* d : reinit.entering(structure, x_mask, false)) {
+            if (d->kind != pwl::DependentStructure::Kind::Loop) continue;
+            const bool gated = std::all_of(d->elements.begin(), d->elements.end(), [&](Index b) {
+                return pool.is_registered(b)
+                    && pool.kind_of(b) == pwl::DevicePool::StoredKind::Switch;
+            });
+            if (!gated) {
+                diode_loop = true;
+                continue;
+            }
+            Real k = 0, sc = 0;
+            for (Size j = 0; j < d->states.size(); ++j) {
+                const auto& br = graph.branch(d->states[j]);
+                const Real v = stamping::read_node_voltage(x, br.from)
+                    - stamping::read_node_voltage(x, br.to);
+                k += static_cast<Real>(d->signs[j]) * v;
+                sc += std::abs(v);
+            }
+            off = off || !d->sources.empty() || std::abs(k) > Real{1e-12} * sc;
+        }
+        if (off && !diode_loop) {
+            const Real learned_keep = h_probe_learned;
+            const pwl::NewtonRoundoffAcceptance ro_keep = newton_roundoff;
+            const Size ro_n = ro_accepts, retries = n_probe_newton_retries;
+            const Real ro_w = ro_omega_max;
+            const Index ro_r = ro_row;
+            const bool err_keep = !newton_last_error.empty();
+            if (err_keep) newton_last_error_box[2] = newton_last_error;
+            const Size start_retries_keep = n_newton_start_retries;
+            Vector xp = x;
+            try {
+                if (probe_solve(x_mask, t, h_probe_floor, xp) && xp.allFinite()) {
+                    project_loop_entry(x_mask, xp);
+                }
+            } catch (const pwl::NewtonRoundoffBudgetExceeded&) {
+            } catch (const std::runtime_error&) {
+            }
+            h_probe_learned = learned_keep;
+            newton_roundoff = ro_keep;
+            ro_accepts = ro_n;
+            n_probe_newton_retries = retries;
+            ro_omega_max = ro_w;
+            ro_row = ro_r;
+            if (err_keep) newton_last_error = newton_last_error_box[2]; else newton_last_error.clear();
+            n_newton_start_retries = start_retries_keep;
         }
     }
     std::vector<pwl::HistoryEntry> hist_snap, hist_s1, hist_s2, hist_f;
@@ -4816,6 +5023,14 @@ inline SimulationResult run_transient_trbdf2(
                     edge_h0 = std::min(edge_h0, h);   // still the jump alone
                 }
                 if (edge_jump_t == t) {
+                    // a repeat (see the commit) is taken at the jump's own h once: the
+                    // controller's shorter one damps the rest less (4.83 tau/h)
+                    if (h < edge_h0 && edge_rejump_t != t && edge_rejump_armed_t == t) {
+                        edge_rejump_t = t;
+                        h = edge_h0;
+                        ++st.n_reject;
+                        return step::Verdict::Reject;
+                    }
                     step_forced_accept = true;
                     return step::Verdict::Accept;
                 }
@@ -4837,15 +5052,22 @@ inline SimulationResult run_transient_trbdf2(
                 // 4.8e11 non-node row, so all rows would jump it again), and
                 // the largest node anywhere, not the edge's own; upgrade when
                 // a mode unresolvable only in a branch row, or a resolvable
-                // edge beside an unrelated > 1.1e6 V node, is met.
+                // edge beside an unrelated > 1.1e6 V node, is met (the h_lo
+                // solve being a round-off accept never guarded that: such a
+                // node ends its solve by one, or by a chance convergence).
                 auto unresolvable = [&] {
                     const Real v = x_1.head(graph.num_nodes()).cwiseAbs().maxCoeff();
                     return Real{4} * std::numeric_limits<Real>::epsilon() * v
                            > opts.tol_newton_dx;
                 };
-                if (h <= h_lo * Real{1.0001} && newton_roundoff.accepted
+                // (Not gated on the h_lo solve being a round-off accept: past that
+                // spacing an iterate that converges does so by chance, as on 1 of 24
+                // refusing cut-set draws, whose TR-BDF2 steps then chased the 1.9e9 V
+                // node at h_lo, each a round-off accept, into the budget.)
+                if (h <= h_lo * Real{1.0001}
                     && edge_h0 < edge_hf && edge_h0 > Real{16} * h && unresolvable()) {
                     edge_jump_t = t;
+                    edge_jumps_left = 3;
                     h = edge_h0;
                     ++st.n_reject;
                     return step::Verdict::Reject;
@@ -5357,7 +5579,26 @@ inline SimulationResult run_transient_trbdf2(
                     // substep_min_dt exists for the same reason).
                     const Real dt_floor =
                         std::max(h_min, h * Real{1e-4});
-                    if (t_star - t < dt_floor) {
+                    // A turn-off whose zero is within that floor while the diode still
+                    // conducts at x past the spike bound: flipped here, at t, its right limit
+                    // drove the current left through g_off (the single-tie DCM flyback: 5.4e-6 A,
+                    // 1.3e-10 s before its zero, a 5374 V row). Located instead (the floor
+                    // landing after the Illinois search below). Linear circuits, as that landing;
+                    // TR-BDF2 only: on ESDIRK43 the row at t stays the flip's (its floating
+                    // island's common mode is corrected there; located, the two-tie flyback's
+                    // landing row read sec_gnd 14.7 V off dsed on 12 of 16 ulp draws).
+                    const bool floor_turn_off = [&] {
+                        if constexpr (kE) return false;
+                        const auto& ce = diodes.entries()[cross_idx];
+                        if (!ce.is_on || !(ce.g_off > Real{0}) || nl_effective) return false;
+                        const Real sx = detail_trbdf2::crossing_signal(diodes, cross_idx, x);
+                        const Real spike = sx * ce.g_on / ce.g_off;
+                        return sx > Real{0}
+                            && spike > opts.atol + opts.rtol * x.cwiseAbs().maxCoeff()
+                            && !(sx <= noise_at(cross_idx)
+                                 && spike <= x.head(graph.num_nodes()).cwiseAbs().maxCoeff());
+                    }();
+                    if (t_star - t < dt_floor && !floor_turn_off) {
                         if (sens.on()) [[unlikely]] {
                             // carried as an event at t from the committed
                             // state, this was 3.6e-4 off a Radau truth on a
@@ -5587,11 +5828,15 @@ inline SimulationResult run_transient_trbdf2(
                         }
                     }
                     events::Bracket br{ta, sa, tb, sb, sa_raw, sb_raw, 0};
-                    (void)events::illinois(br, 40,
-                        [&](Real t_loc, const events::Bracket& b) {
-                            return t_loc - t <= dt_floor || (b.tb - b.ta) <= h_min;
-                        },
-                        [&](Real t_loc, Real& sm) {
+                    bool floor_stop = false;   // the secant fell inside the floor
+                    auto loc_skip = [&](Real t_loc, const events::Bracket& b) {
+                        if (t_loc - t <= dt_floor) {
+                            floor_stop = true;
+                            return true;
+                        }
+                        return (b.tb - b.ta) <= h_min;
+                    };
+                    auto loc_trial = [&](Real t_loc, Real& sm) {
                         (void)ed_stages; (void)ed_slots; (void)ed_it; (void)sdirk;   // captured outside kE (MSVC)
                         const Real dts = t_loc - t;
                         bool trial_ok = true;
@@ -5626,20 +5871,50 @@ inline SimulationResult run_transient_trbdf2(
                             if (!sdirk) ed_slots(step::Esdirk43::n_stages - 1, dts, ed_it);
                         }
                         return true;
-                        },
-                        [&](events::BracketEnd e) {
+                    };
+                    auto loc_moved = [&](events::BracketEnd e) {
                             (e == events::BracketEnd::A ? x_ta : x_tb) = x_trial;
                             (void)ed_ia; (void)ed_ib; (void)ed_it; (void)sdirk;   // captured outside kE (MSVC)
                             // the slots of the end that moved: its trial's stage 5
                             if constexpr (kE) {
                                 if (!sdirk) (e == events::BracketEnd::A ? ed_ia : ed_ib) = ed_it;
                             }
-                        },
-                        [&](const events::Bracket& b) {
+                    };
+                    auto loc_done = [&](const events::Bracket& b) {
                             return (b.tb - b.ta) < std::max(h_min,
                                                              Real{1e-4} * h)
                                 && spike_ok(b.sb_raw);
-                        });
+                    };
+                    (void)events::illinois(br, 40, loc_skip, loc_trial, loc_moved, loc_done);
+                    // A turn-off whose zero lies inside the conditioning floor of the step's
+                    // start, bracketed only by an end far past it: the secant fell below the
+                    // floor and the step landed on that end, past the zero by the current's
+                    // slope times the bracket. The DCM flyback tied from sec_pos and vout: the
+                    // end 2.65e-9 s past t, the zero 1.2e-10 s, Dout turned off carrying
+                    // -1.0e-4 A, which its ties read as 101 V for some 1e-11 s (dsed's peak
+                    // 15.7 V). One trial at 1.5 floors: crossed, the bracket is at its floor
+                    // and lands on the secant root below (interp_land); not crossed, the
+                    // search goes on from there.
+                    if (floor_stop && turn_off && br.ta == t && !spike_ok(br.sb_raw)
+                        && br.tb - t > Real{2} * dt_floor) {
+                        const Real t_f = t + Real{1.5} * dt_floor;
+                        Real sm = 0;
+                        if (loc_trial(t_f, sm)) {
+                            if ((sm > Real{0}) == (br.sa > Real{0})) {
+                                br.ta = t_f;
+                                br.sa = br.sa_raw = sm;
+                                br.side = -1;
+                                loc_moved(events::BracketEnd::A);
+                                (void)events::illinois(br, 40, loc_skip, loc_trial, loc_moved,
+                                                       loc_done);
+                            } else {
+                                br.tb = t_f;
+                                br.sb = br.sb_raw = sm;
+                                br.side = +1;
+                                loc_moved(events::BracketEnd::B);
+                            }
+                        }
+                    }
                     ta = br.ta;
                     tb = br.tb;
                     sb_raw = br.sb_raw;
@@ -6083,6 +6358,8 @@ inline SimulationResult run_transient_trbdf2(
                 }
                 const std::size_t n_rec0 = result.reinit_records.size();
                 if (structure.active()) {
+                    // an entry project_loop_entry recorded at this step's start
+                    if (loop_entry_t == t_pre) reinit.note(loop_entry_m);
                     // D4 record (pwl/reinit.hpp, the fixed engine's code):
                     // the explicit projection from the step's start state.
                     reinit.record(structure, mask_step, x_pre, x, t_pre,
@@ -6095,6 +6372,25 @@ inline SimulationResult run_transient_trbdf2(
                     jump_rec->sample = static_cast<long>(result.times.size()) - 1;
                     result.reinit_records.push_back(std::move(*jump_rec));
                     if (lt) lt->impulses(result.reinit_records);
+                }
+                // The jump step damps the mode by SDIRK(2,2)'s |R(-h/tau)| ~ 4.83 tau/h, not
+                // to zero: at 2.76e-10 s on the saturable cut-set its end still read 6.2e5 V
+                // (1.5e7 V on the next trials), past what Newton resolves (4 eps |v| >
+                // tol_dx), and TR-BDF2 chased the rest at ~1e-14 s steps, every solve a
+                // round-off accept: 131 in a row on 23 of 24 refusing draws at rtol 1e-8..
+                // 1e-10 (NewtonRoundoffBudgetExceeded), Newton failing at h_min on the
+                // others. While the committed state is still out of that range, the next
+                // step is one more forced L-stable step at the jump's h (the rest times the
+                // same factor again), at most three.
+                if (edge_jump_t == t_pre && edge_jumps_left > 0
+                    && Real{4} * std::numeric_limits<Real>::epsilon()
+                               * x.head(graph.num_nodes()).cwiseAbs().maxCoeff()
+                           > opts.tol_newton_dx) {
+                    --edge_jumps_left;
+                    sdirk_left = std::max(sdirk_left, Size{1});
+                    sdirk_gate = true;
+                    x_edge = x;
+                    x_edge_t = edge_h0_t = edge_jump_t = edge_rejump_armed_t = t;
                 }
                 x_mask = mask_step;
                 x_mask_known = true;
