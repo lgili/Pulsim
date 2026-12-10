@@ -836,9 +836,9 @@ def test_flyback_trbdf2_dcm_tied_from_sec_pos_and_vout_keeps_its_bound():
     read that broken trapezoidal law: 28 rows within 3.3e-11 s after the Dout event at
     0.3004 ms read 786 V across the secondary (24 of 61 ulp draws; this one: L_s, Cout, R_L and
     both ties scaled by 1 + k·2.2e-16, k = 5, -7, -5, -4, -5). dsed's peak is 15.7 V; this
-    layout's rows within 1e-11 s of an event reach 42.6 V on other draws and 72.2 V under the
-    round-off fuzz's draw 35 (7 rows; an integration error at the event, the base's the same
-    bit for bit), so bound 300 V: 4x the worst of those, 2.6x below the miss. t_end 2 ms: the
+    layout's rows within 1.2e-11 s of an event reach 72.2 V under the round-off fuzz's draw 35
+    and 99.9 V on 1 of 120 such draws (an integration error at the event, the base's the same
+    bit for bit), so bound 300 V: 3x the worst of those, 2.6x below the miss. t_end 2 ms: the
     initial step (t_end·1e-5) decides the step sequence that meets the event."""
     with mock.patch.object(p.CircuitBuilder, "add_transformer", _ls_scaled(5)):
         view, msgs = _run_ties({"sec_pos": 1e6, "vout": 1e6}, "trbdf2", ks=[-7, -5, -4, -5],
