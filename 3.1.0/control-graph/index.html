@@ -1,0 +1,3480 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Power-electronics circuit simulator — C++23 kernel with a Python-first API">
+      
+      
+      
+        <link rel="canonical" href="https://lgili.github.io/Pulsim/latest/control-graph/">
+      
+      
+        <link rel="prev" href="../ideal-switch/">
+      
+      
+        <link rel="next" href="../sensitivities/">
+      
+      
+      <link rel="icon" href="../assets/images/pulsim-logo.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.5.50">
+    
+    
+      
+        <title>Compiled Control Graph - Pulsim</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.a40c8224.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.06af60db.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/_mkdocstrings.css">
+    
+      <link rel="stylesheet" href="../assets/stylesheets/extra.css">
+    
+      <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue-grey" data-md-color-accent="deep-orange">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#control-graph-order-rates-delay-continuous-blocks-and-export" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Pulsim" class="md-header__button md-logo" aria-label="Pulsim" data-md-component="logo">
+      
+  <img src="../assets/images/pulsim-logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Pulsim
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Compiled Control Graph
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="blue-grey" data-md-color-accent="deep-orange"  aria-hidden="true"  type="radio" name="__palette" id="__palette_0">
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="blue-grey" data-md-color-accent="deep-orange"  aria-hidden="true"  type="radio" name="__palette" id="__palette_1">
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      <label class="md-header__button md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+      </label>
+      <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/lgili/Pulsim" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.7.2 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2024 Fonticons, Inc.--><path d="M439.55 236.05 244 40.45a28.87 28.87 0 0 0-40.81 0l-40.66 40.63 51.52 51.52c27.06-9.14 52.68 16.77 43.39 43.68l49.66 49.66c34.23-11.8 61.18 31 35.47 56.69-26.49 26.49-70.21-2.87-56-37.34L240.22 199v121.85c25.3 12.54 22.26 41.85 9.08 55a34.34 34.34 0 0 1-48.55 0c-17.57-17.6-11.07-46.91 11.25-56v-123c-20.8-8.51-24.6-30.74-18.64-45L142.57 101 8.45 235.14a28.86 28.86 0 0 0 0 40.81l195.61 195.6a28.86 28.86 0 0 0 40.8 0l194.69-194.69a28.86 28.86 0 0 0 0-40.81"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lgili/Pulsim
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href=".." class="md-tabs__link">
+          
+  
+  User Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../how-pulsim-works/" class="md-tabs__link">
+          
+  
+  How Pulsim Works
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../internals/" class="md-tabs__link">
+          
+  
+  Internals
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../build-system/" class="md-tabs__link">
+          
+  
+  Operations
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Pulsim" class="md-nav__button md-logo" aria-label="Pulsim" data-md-component="logo">
+      
+  <img src="../assets/images/pulsim-logo.svg" alt="logo">
+
+    </a>
+    Pulsim
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/lgili/Pulsim" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.7.2 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2024 Fonticons, Inc.--><path d="M439.55 236.05 244 40.45a28.87 28.87 0 0 0-40.81 0l-40.66 40.63 51.52 51.52c27.06-9.14 52.68 16.77 43.39 43.68l49.66 49.66c34.23-11.8 61.18 31 35.47 56.69-26.49 26.49-70.21-2.87-56-37.34L240.22 199v121.85c25.3 12.54 22.26 41.85 9.08 55a34.34 34.34 0 0 1-48.55 0c-17.57-17.6-11.07-46.91 11.25-56v-123c-20.8-8.51-24.6-30.74-18.64-45L142.57 101 8.45 235.14a28.86 28.86 0 0 0 0 40.81l195.61 195.6a28.86 28.86 0 0 0 40.8 0l194.69-194.69a28.86 28.86 0 0 0 0-40.81"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lgili/Pulsim
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Home
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  <span class="md-ellipsis">
+    User Guide
+  </span>
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            User Guide
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Home
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Getting Started
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-guide/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Using Pulsim with AI Assistants
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mental-model/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Mental Model
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../parameters/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Parameters and Value Updates
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../domains/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Node Domains
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/01-rc-charging/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 01 — RC Charging
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/02-buck-converter/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 02 — Buck Converter
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/03-flyback-isolated/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 03 — Isolated Flyback
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/04-3phase-vsi/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 04 — Three-Phase VSI
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/05-ldo-feedback/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 05 — LDO with Op-Amp
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/06-igbt-boost/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 06 — IGBT Boost
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/07-dc-machine/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 07 — DC Machine
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/08-design-optimisation/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 08 — Using Pulsim inside an optimiser
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/09-magnetic-networks/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 09 — Magnetic networks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../magnetic-models/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Magnetic models: Jiles-Atherton
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/10-power-mosfet-datasheet/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 10 — Datasheet to double pulse
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/11-electrothermal-plecs-buck/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 11 — Electrothermal PLECS buck
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ideal-switch/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Ideal Switch & Diode Complementarity
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  <span class="md-ellipsis">
+    Compiled Control Graph
+  </span>
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  <span class="md-ellipsis">
+    Compiled Control Graph
+  </span>
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#order-and-algebraic-loops" class="md-nav__link">
+    <span class="md-ellipsis">
+      Order and algebraic loops
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Order and algebraic loops">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#migration-chains-that-relied-on-insertion-order" class="md-nav__link">
+    <span class="md-ellipsis">
+      Migration: chains that relied on insertion order
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rates-and-tick-counters" class="md-nav__link">
+    <span class="md-ellipsis">
+      Rates and tick counters
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Rates and tick counters">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#rate-assignment-and-inheritance" class="md-nav__link">
+    <span class="md-ellipsis">
+      Rate assignment and inheritance
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#compute-delay-and-exact-tick-delivery" class="md-nav__link">
+    <span class="md-ellipsis">
+      Compute delay and exact tick delivery
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Compute delay and exact tick delivery">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#engine-delivery-summary-pwl-trbdf2-dsed-exact" class="md-nav__link">
+    <span class="md-ellipsis">
+      Engine delivery summary (pwl, trbdf2, dsed / exact)
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#continuous-rate-blocks" class="md-nav__link">
+    <span class="md-ellipsis">
+      Continuous-rate blocks
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Continuous-rate blocks">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#continuous-comparator-gates-and-piecewise-affine-regions" class="md-nav__link">
+    <span class="md-ellipsis">
+      Continuous Comparator gates and piecewise-affine regions
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#supported-vs-refused-blocks-in-continuous-groups" class="md-nav__link">
+    <span class="md-ellipsis">
+      Supported vs refused blocks in Continuous groups
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#circuit-sinks-sources-gates-and-modulators" class="md-nav__link">
+    <span class="md-ellipsis">
+      Circuit sinks: sources, gates and modulators
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#label-time-vs-control_tickstate" class="md-nav__link">
+    <span class="md-ellipsis">
+      Label time vs control_tick="state"
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#kernel-blocks-and-pythonblock" class="md-nav__link">
+    <span class="md-ellipsis">
+      Kernel blocks and PythonBlock
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Kernel blocks and PythonBlock">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#zero-python-call-kernel-block-library" class="md-nav__link">
+    <span class="md-ellipsis">
+      Zero-Python-call kernel block library
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#pythonblock-adapter-for-custom-python-logic" class="md-nav__link">
+    <span class="md-ellipsis">
+      PythonBlock adapter for custom Python logic
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c99-export-pulsimexport_c" class="md-nav__link">
+    <span class="md-ellipsis">
+      C99 export (pulsim.export_c)
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#snapshots-resume-and-parameter-sweeps" class="md-nav__link">
+    <span class="md-ellipsis">
+      Snapshots, resume, and parameter sweeps
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Snapshots, resume, and parameter sweeps">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#other-engines-and-resume" class="md-nav__link">
+    <span class="md-ellipsis">
+      Other engines and resume
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#migration-summary-20-21" class="md-nav__link">
+    <span class="md-ellipsis">
+      Migration summary (2.0 → 2.1+)
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Migration summary (2.0 → 2.1+)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#evaluator-and-block-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      Evaluator and block changes
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#closed-loop-helpers-and-c-blocks" class="md-nav__link">
+    <span class="md-ellipsis">
+      Closed-loop helpers and C blocks
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sensitivities/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Parameter Sensitivities
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SOFT_SWITCHING/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Soft Switching (ZVS / ZCS probes)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../motors-induction/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Motors — Induction (Phase 2)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../motors-sensorless/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Motors — Sensorless Observers (Phase 2)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mmc/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Modular Multilevel Converters (MMC)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../loss-thermal/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Loss & Thermal Modelling
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../transmission-line/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Transmission Line (Bergeron)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../c-block/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Custom Code Blocks (C / C++ / Python)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../solvers/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Numerical Solvers (Phase 2)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api-reference/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    API Reference
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../result-reference/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Result Reference
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../probes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Probes
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../errors/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Error Reference
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../device-reference/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Device Reference
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../helpers/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    UX Helpers (discover, plot, monitor)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gotchas/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Gotchas
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../known-limitations/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Known Limitations (2.1)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  <span class="md-ellipsis">
+    How Pulsim Works
+  </span>
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            How Pulsim Works
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Overview
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/01-introduction/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    1 — Introduction (why SMPS is hard)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/02-mna-foundations/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    2 — MNA Foundations
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/03-trapezoidal-companion/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    3 — Trapezoidal Companion Discretisation
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/04-pwl-state-space-cache/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    4 — PWL State-Space Cache
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/05-sparse-lu-foundations/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    5 — Sparse Direct LU Foundations
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/06-pulsim-sparse-lu/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    6 — PulsimSparseLuSolver
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/07-rank1-partial-refactor/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    7 — Path-Based Partial Refactorisation
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/08-benchmarks/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    8 — Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/09-architecture-walkthrough/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    9 — Architecture Walkthrough
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/10-paper-figures-index/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    10 — Paper Figures Index
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/11-dsed-engine-overview/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    11 — DSED Engine Overview (Part II)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/12-dsed-state-space-extraction/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    12 — MNA → State-Space Extraction
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/13-dsed-dopri5-adaptive/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    13 — DOPRI5 + Adaptive PI + Event Scan
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/14-dsed-bdf2-and-dispatch/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    14 — BDF2 + Stiffness Dispatch
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/15-dsed-native-bindings/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    15 — Native Bindings (24× story)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/16-dsed-benchmarks/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    16 — DSED Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  <span class="md-ellipsis">
+    Internals
+  </span>
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            Internals
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Architecture (Layer-by-Layer)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer0-numeric-and-sparse/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 0 — Numeric + Sparse
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer1-topology-and-enumeration/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 1 — Topology + Enumeration
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer2-ad-and-device-models/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 2 — AD + Device Models
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer2-v1-mosfet-igbt/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 2 V1 — MOSFET / IGBT
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer2-v2-transformer/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 2 V2 — Transformer
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer3-stamping-pipeline/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 3 — Stamping Pipeline
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer4-pwl-state-space-cache/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 4 — PWL State-Space Cache
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer4-v1-trapezoidal-companion/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 4 V1 — Trapezoidal Companion
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer10-benchmarks/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 10 — Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/run-planning/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    How a run is planned
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/mmc-arm-block/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    MMC Arm Block — design doc
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  <span class="md-ellipsis">
+    Operations
+  </span>
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            Operations
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../build-system/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Build System
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../performance-tuning/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Performance Tuning
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../TEXTBOOK_BENCHES/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Adding Textbook Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../troubleshooting/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Troubleshooting
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-guide/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.0 → 2.1, legacy → 1.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../versioning-and-release/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Docs Versioning and Release
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#order-and-algebraic-loops" class="md-nav__link">
+    <span class="md-ellipsis">
+      Order and algebraic loops
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Order and algebraic loops">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#migration-chains-that-relied-on-insertion-order" class="md-nav__link">
+    <span class="md-ellipsis">
+      Migration: chains that relied on insertion order
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rates-and-tick-counters" class="md-nav__link">
+    <span class="md-ellipsis">
+      Rates and tick counters
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Rates and tick counters">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#rate-assignment-and-inheritance" class="md-nav__link">
+    <span class="md-ellipsis">
+      Rate assignment and inheritance
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#compute-delay-and-exact-tick-delivery" class="md-nav__link">
+    <span class="md-ellipsis">
+      Compute delay and exact tick delivery
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Compute delay and exact tick delivery">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#engine-delivery-summary-pwl-trbdf2-dsed-exact" class="md-nav__link">
+    <span class="md-ellipsis">
+      Engine delivery summary (pwl, trbdf2, dsed / exact)
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#continuous-rate-blocks" class="md-nav__link">
+    <span class="md-ellipsis">
+      Continuous-rate blocks
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Continuous-rate blocks">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#continuous-comparator-gates-and-piecewise-affine-regions" class="md-nav__link">
+    <span class="md-ellipsis">
+      Continuous Comparator gates and piecewise-affine regions
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#supported-vs-refused-blocks-in-continuous-groups" class="md-nav__link">
+    <span class="md-ellipsis">
+      Supported vs refused blocks in Continuous groups
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#circuit-sinks-sources-gates-and-modulators" class="md-nav__link">
+    <span class="md-ellipsis">
+      Circuit sinks: sources, gates and modulators
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#label-time-vs-control_tickstate" class="md-nav__link">
+    <span class="md-ellipsis">
+      Label time vs control_tick="state"
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#kernel-blocks-and-pythonblock" class="md-nav__link">
+    <span class="md-ellipsis">
+      Kernel blocks and PythonBlock
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Kernel blocks and PythonBlock">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#zero-python-call-kernel-block-library" class="md-nav__link">
+    <span class="md-ellipsis">
+      Zero-Python-call kernel block library
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#pythonblock-adapter-for-custom-python-logic" class="md-nav__link">
+    <span class="md-ellipsis">
+      PythonBlock adapter for custom Python logic
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c99-export-pulsimexport_c" class="md-nav__link">
+    <span class="md-ellipsis">
+      C99 export (pulsim.export_c)
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#snapshots-resume-and-parameter-sweeps" class="md-nav__link">
+    <span class="md-ellipsis">
+      Snapshots, resume, and parameter sweeps
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Snapshots, resume, and parameter sweeps">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#other-engines-and-resume" class="md-nav__link">
+    <span class="md-ellipsis">
+      Other engines and resume
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#migration-summary-20-21" class="md-nav__link">
+    <span class="md-ellipsis">
+      Migration summary (2.0 → 2.1+)
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Migration summary (2.0 → 2.1+)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#evaluator-and-block-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      Evaluator and block changes
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#closed-loop-helpers-and-c-blocks" class="md-nav__link">
+    <span class="md-ellipsis">
+      Closed-loop helpers and C blocks
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+  
+    <a href="https://github.com/lgili/Pulsim/edit/main/docs/control-graph.md" title="Edit this page" class="md-content__button md-icon">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+    
+      
+    
+    <a href="https://github.com/lgili/Pulsim/raw/main/docs/control-graph.md" title="View source of this page" class="md-content__button md-icon">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M17 18c.56 0 1 .44 1 1s-.44 1-1 1-1-.44-1-1 .44-1 1-1m0-3c-2.73 0-5.06 1.66-6 4 .94 2.34 3.27 4 6 4s5.06-1.66 6-4c-.94-2.34-3.27-4-6-4m0 6.5a2.5 2.5 0 0 1-2.5-2.5 2.5 2.5 0 0 1 2.5-2.5 2.5 2.5 0 0 1 2.5 2.5 2.5 2.5 0 0 1-2.5 2.5M9.27 20H6V4h7v5h5v4.07c.7.08 1.36.25 2 .49V8l-6-6H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h4.5a8.2 8.2 0 0 1-1.23-2"/></svg>
+    </a>
+  
+
+
+<h1 id="control-graph-order-rates-delay-continuous-blocks-and-export">Control graph: order, rates, delay, continuous blocks, and export<a class="headerlink" href="#control-graph-order-rates-delay-continuous-blocks-and-export" title="Permanent link">&para;</a></h1>
+<p>A <code>MixedDomainBlockChain</code> (and the <code>CxxBlockChain</code> it compiles to) is a
+<strong>control graph</strong>: typed blocks connected by integer signal slots,
+evaluated by the C++ kernel with zero Python calls per step (unless the
+graph explicitly includes a <code>PythonBlock</code>). The closed-loop helpers
+(<code>bind_pi_to_switch</code>, <code>bind_pi_to_duty_callable</code>), <code>add_c_block</code>, and
+YAML controller chains all compile to this same kernel graph.</p>
+<p>This guide documents:</p>
+<ul>
+<li>topological schedule order, algebraic-loop detection, and <code>DelayBlock</code>;</li>
+<li>discrete <code>Rate</code> groups, rate inheritance, integer tick counters, and <code>control_tick</code>;</li>
+<li><code>compute_delay</code> and exact tick delivery across <code>pwl</code>, <code>trbdf2</code>, and <code>dsed</code> / <code>exact</code>;</li>
+<li><code>Continuous</code> rate subgraphs (<code>Rate.continuous()</code> / <code>Continuous</code>), implicit MNA / augmented LTI coupling, continuous <code>Comparator</code> gates, and piecewise-affine state events;</li>
+<li>circuit sinks (<code>drive_source</code>, <code>gate</code>, PWM modulators), snapshots, and resume;</li>
+<li><code>PythonBlock</code> vs kernel blocks and C99 export (<code>pulsim.export_c</code>);</li>
+<li>migration notes from pre-2.1 insertion-order chains and <code>use_kernel=False</code>.</li>
+</ul>
+<h2 id="order-and-algebraic-loops">Order and algebraic loops<a class="headerlink" href="#order-and-algebraic-loops" title="Permanent link">&para;</a></h2>
+<p>Blocks run in the topological order of the <em>direct-feedthrough</em> graph
+computed by Kahn's algorithm with deterministic ties (insertion order):
+a block runs after every block whose output it reads in the same
+instant. Consequently, insertion order no longer changes simulation
+results — a chain built in any order produces bit-identical output.</p>
+<table>
+<thead>
+<tr>
+<th>Block</th>
+<th>Inputs that order the schedule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>every block except <code>DelayBlock</code> (and in <code>Continuous</code> groups: <code>Integrator</code>, <code>Comparator</code>, non-zero-tau <code>FirstOrderLowPass</code>)</td>
+<td>all direct-feedthrough inputs (their output depends on this instant's input)</td>
+</tr>
+<tr>
+<td><code>DelayBlock</code></td>
+<td>none (its output is the input from <code>samples</code> evaluations ago)</td>
+</tr>
+</tbody>
+</table>
+<p>In a discrete pass, execution is <strong>two-phase</strong>:</p>
+<ol>
+<li>Every block in the topological schedule computes its outputs
+   (<code>DelayBlock</code> outputs its stored FIFO head).</li>
+<li><code>DelayBlock</code> instances shift in their new inputs for the next tick.</li>
+</ol>
+<p>A strongly connected component (SCC, Tarjan) of direct-feedthrough edges
+— or a block reading its own output — is an <strong>algebraic loop</strong>. Building
+the graph raises <code>pulsim.ControlGraphBuildError</code> (a <code>ValueError</code>
+subclass) naming the blocks in the cycle and suggesting a <code>DelayBlock</code>
+(for discrete groups; in <code>Continuous</code> groups, feedback must pass through
+a dynamic block such as <code>Integrator</code>, <code>PIController</code>, or <code>FirstOrderLowPass</code>).
+A signal written by two blocks raises <code>ControlGraphBuildError</code> as well.</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">pulsim</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">p</span>
+
+<span class="n">b</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">CircuitBuilder</span><span class="p">()</span>
+<span class="n">b</span><span class="o">.</span><span class="n">add_resistor</span><span class="p">(</span><span class="s2">"R"</span><span class="p">,</span> <span class="s2">"a"</span><span class="p">,</span> <span class="s2">"gnd"</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">)</span>
+
+<span class="c1"># Algebraic loop: g1 -&gt; sum -&gt; g2 -&gt; g1</span>
+<span class="n">loop</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">MixedDomainBlockChain</span><span class="p">()</span>
+<span class="n">loop</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"g1"</span><span class="p">,</span> <span class="n">p</span><span class="o">.</span><span class="n">Gain</span><span class="p">(</span><span class="n">k</span><span class="o">=</span><span class="mf">0.5</span><span class="p">),</span> <span class="n">inputs</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">x</span><span class="o">=</span><span class="s2">"channel:fb"</span><span class="p">),</span> <span class="n">output</span><span class="o">=</span><span class="s2">"a"</span><span class="p">)</span>
+<span class="n">loop</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"sum"</span><span class="p">,</span> <span class="n">p</span><span class="o">.</span><span class="n">Sum</span><span class="p">(),</span> <span class="n">inputs</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">a</span><span class="o">=</span><span class="s2">"channel:a"</span><span class="p">,</span> <span class="n">b</span><span class="o">=</span><span class="mf">1.0</span><span class="p">),</span> <span class="n">output</span><span class="o">=</span><span class="s2">"s"</span><span class="p">)</span>
+<span class="n">loop</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"g2"</span><span class="p">,</span> <span class="n">p</span><span class="o">.</span><span class="n">Gain</span><span class="p">(</span><span class="n">k</span><span class="o">=</span><span class="mf">0.5</span><span class="p">),</span> <span class="n">inputs</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">x</span><span class="o">=</span><span class="s2">"channel:s"</span><span class="p">),</span> <span class="n">output</span><span class="o">=</span><span class="s2">"fb"</span><span class="p">)</span>
+
+<span class="k">try</span><span class="p">:</span>
+    <span class="n">loop</span><span class="o">.</span><span class="n">make_step_observer</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="n">dt</span><span class="o">=</span><span class="mf">1e-6</span><span class="p">)</span>
+<span class="k">except</span> <span class="n">p</span><span class="o">.</span><span class="n">ControlGraphBuildError</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"caught:"</span><span class="p">,</span> <span class="s2">"algebraic loop"</span> <span class="ow">in</span> <span class="nb">str</span><span class="p">(</span><span class="n">exc</span><span class="p">),</span> <span class="s2">"DelayBlock"</span> <span class="ow">in</span> <span class="nb">str</span><span class="p">(</span><span class="n">exc</span><span class="p">))</span>
+
+<span class="c1"># Break the cycle with DelayBlock(samples=1); insertion order does not matter.</span>
+<span class="n">broken</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">MixedDomainBlockChain</span><span class="p">()</span>
+<span class="n">broken</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"g2"</span><span class="p">,</span> <span class="n">p</span><span class="o">.</span><span class="n">Gain</span><span class="p">(</span><span class="n">k</span><span class="o">=</span><span class="mf">0.5</span><span class="p">),</span> <span class="n">inputs</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">x</span><span class="o">=</span><span class="s2">"channel:s"</span><span class="p">),</span> <span class="n">output</span><span class="o">=</span><span class="s2">"fb_raw"</span><span class="p">)</span>
+<span class="n">broken</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"z"</span><span class="p">,</span> <span class="n">p</span><span class="o">.</span><span class="n">DelayBlock</span><span class="p">(</span><span class="n">samples</span><span class="o">=</span><span class="mi">1</span><span class="p">),</span> <span class="n">inputs</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">x</span><span class="o">=</span><span class="s2">"channel:fb_raw"</span><span class="p">),</span> <span class="n">output</span><span class="o">=</span><span class="s2">"fb"</span><span class="p">)</span>
+<span class="n">broken</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"sum"</span><span class="p">,</span> <span class="n">p</span><span class="o">.</span><span class="n">Sum</span><span class="p">(),</span> <span class="n">inputs</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">a</span><span class="o">=</span><span class="s2">"channel:a"</span><span class="p">,</span> <span class="n">b</span><span class="o">=</span><span class="mf">1.0</span><span class="p">),</span> <span class="n">output</span><span class="o">=</span><span class="s2">"s"</span><span class="p">)</span>
+<span class="n">broken</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"g1"</span><span class="p">,</span> <span class="n">p</span><span class="o">.</span><span class="n">Gain</span><span class="p">(</span><span class="n">k</span><span class="o">=</span><span class="mf">0.5</span><span class="p">),</span> <span class="n">inputs</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">x</span><span class="o">=</span><span class="s2">"channel:fb"</span><span class="p">),</span> <span class="n">output</span><span class="o">=</span><span class="s2">"a"</span><span class="p">)</span>
+
+<span class="n">obs</span> <span class="o">=</span> <span class="n">broken</span><span class="o">.</span><span class="n">make_step_observer</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="n">dt</span><span class="o">=</span><span class="mf">1e-6</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"schedule:"</span><span class="p">,</span> <span class="nb">list</span><span class="p">(</span><span class="n">broken</span><span class="o">.</span><span class="n">_cxx_chain</span><span class="o">.</span><span class="n">schedule</span><span class="p">()))</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>caught: True True
+schedule: ['z', 'g1', 'sum', 'g2']
+</code></pre></div>
+<h3 id="migration-chains-that-relied-on-insertion-order">Migration: chains that relied on insertion order<a class="headerlink" href="#migration-chains-that-relied-on-insertion-order" title="Permanent link">&para;</a></h3>
+<p>Before 2.1, <code>MixedDomainBlockChain</code> evaluated blocks in insertion order:
+a block inserted before its producer read the previous step's value (or
+<code>0.0</code> on the first step), creating an implicit one-step delay.</p>
+<p>Building a chain whose topological schedule differs from insertion order
+now emits a <code>UserWarning</code> once per build listing every reordered
+consumer/producer pair (also inspectable via <code>chain._cxx_chain.reorders()</code>):</p>
+<div class="highlight"><pre><span></span><code>control graph: evaluation order differs from insertion order (each was a
+one-step delay before the schedule): 'half' reads 'u' written by 'gain', ...
+Insert a DelayBlock to keep a delay.
+</code></pre></div>
+<ul>
+<li><strong>To keep the old one-step delay</strong>, make it explicit by routing the
+  signal through <code>p.DelayBlock(samples=1)</code>.</li>
+<li><strong>Otherwise</strong>, the topologically scheduled result is the intended
+  zero-lag evaluation; reorder the <code>chain.add(...)</code> calls if you want to
+  silence the warning.</li>
+</ul>
+<h2 id="rates-and-tick-counters">Rates and tick counters<a class="headerlink" href="#rates-and-tick-counters" title="Permanent link">&para;</a></h2>
+<p>Without a <code>Rate</code> anywhere, a chain runs on every solver step with the
+<code>dt</code> given to <code>make_step_observer(builder, dt=...)</code> (fixed-step <code>pwl</code>
+only).</p>
+<p>With <code>p.Rate(period, offset=0.0, compute_delay=0.0)</code>, each discrete block
+belongs to a rate group that fires at exact integer-counted instants:</p>
+<div class="arithmatex">\[t_k = t_{\text{start}} + \text{offset} + k \cdot \text{period}, \qquad k = 0, 1, 2, \dots\]</div>
+<p>Using an integer counter <code>k</code> avoids accumulated floating-point drift.
+The <code>dt</code> input passed to every discrete block in the group is <code>period</code>
+exactly. Use <code>p.Rate.continuous()</code> (or <code>p.Continuous</code>) for continuous-time
+subgraphs coupled directly into the solver equations (see
+<a href="#continuous-rate-blocks">Continuous-rate blocks</a>).</p>
+<h3 id="rate-assignment-and-inheritance">Rate assignment and inheritance<a class="headerlink" href="#rate-assignment-and-inheritance" title="Permanent link">&para;</a></h3>
+<ol>
+<li>If a block passes <code>rate=p.Rate(...)</code> or <code>rate=p.Rate.continuous()</code>, it uses that rate.</li>
+<li>Otherwise, if the block is <strong>stateless</strong> (<code>Gain</code>, <code>Subtract</code>, <code>Sum</code>,
+   <code>MathBlock</code>, <code>Limiter</code>, <code>OpAmp</code>, <code>SignalMux</code>, <code>SignalDemux</code>,
+   <code>LookupTable1D</code>, <code>ClarkeTransform</code>, <code>InverseClarkeTransform</code>,
+   <code>ParkTransform</code>, <code>InverseParkTransform</code>, <code>SpaceVectorModulator</code>), it
+   inherits the fastest rate among the blocks writing its inputs
+   (<code>Continuous</code> takes precedence over discrete <code>Rate</code>).</li>
+<li>Otherwise it takes the chain's default <code>MixedDomainBlockChain(rate=...)</code>.</li>
+<li>Any stateful block left without a rate raises <code>ControlGraphBuildError</code>
+   naming the block.</li>
+</ol>
+<p>Additional rate rules:</p>
+<ul>
+<li><strong>Shared instants:</strong> when multiple discrete groups are due at the same
+  instant, they execute in one merged pass of the global topological
+  schedule, so a fast group reading a slow group's signal sees that
+  instant's value.</li>
+<li><strong>Rate transitions:</strong> require no special block — each signal slot holds
+  its latest value (slow-to-fast acts as zero-order hold; fast-to-slow
+  samples at the slow tick).</li>
+<li><strong><code>PwmGenerator</code> in a rated chain:</strong> requires an explicit <code>rate=</code> (for
+  example <code>Rate(dt)</code> on <code>pwl</code>); inheriting a slower controller rate or
+  being placed in a <code>Continuous</code> group is a build error. For variable-step
+  runs or analytic PWM edges, drive switches with <code>bind_pi_to_switch</code> or
+  <code>chain.gate(...)</code> instead.</li>
+<li><strong>Period vs fixed step:</strong> on <code>pwl</code>, a discrete <code>period</code> smaller than
+  <code>dt</code> raises <code>ControlGraphBuildError</code>. Passing <code>controller_period=</code>
+  alongside a rated chain raises <code>ValueError</code> because the groups define
+  the ticks.</li>
+<li><strong>Tick count:</strong> discrete ticks fire for every <code>k</code> strictly before
+  <code>t_end</code>, giving <code>ceil((t_end - t_start - offset) / period)</code> ticks on
+  <code>pwl</code>, <code>trbdf2</code>, and <code>dsed</code> / <code>exact</code>. Inspect per-group counts via
+  <code>chain.tick_counts</code>, <code>res.control_tick_counts</code>, and total block
+  evaluations via <code>chain._cxx_chain.n_block_evals</code>.</li>
+</ul>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">pulsim</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">p</span>
+
+<span class="n">b</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">CircuitBuilder</span><span class="p">()</span>
+<span class="n">b</span><span class="o">.</span><span class="n">add_voltage_source</span><span class="p">(</span><span class="s2">"Vin"</span><span class="p">,</span> <span class="s2">"in"</span><span class="p">,</span> <span class="s2">"gnd"</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">)</span>
+<span class="n">b</span><span class="o">.</span><span class="n">add_resistor</span><span class="p">(</span><span class="s2">"R"</span><span class="p">,</span> <span class="s2">"in"</span><span class="p">,</span> <span class="s2">"out"</span><span class="p">,</span> <span class="mf">1e3</span><span class="p">)</span>
+<span class="n">b</span><span class="o">.</span><span class="n">add_capacitor</span><span class="p">(</span><span class="s2">"C"</span><span class="p">,</span> <span class="s2">"out"</span><span class="p">,</span> <span class="s2">"gnd"</span><span class="p">,</span> <span class="mf">1e-6</span><span class="p">)</span>
+
+<span class="n">ch</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">MixedDomainBlockChain</span><span class="p">(</span><span class="n">rate</span><span class="o">=</span><span class="n">p</span><span class="o">.</span><span class="n">Rate</span><span class="p">(</span><span class="mf">1.0</span> <span class="o">/</span> <span class="mf">2e3</span><span class="p">))</span>       <span class="c1"># 2 kHz default</span>
+<span class="n">ch</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"pi"</span><span class="p">,</span> <span class="n">p</span><span class="o">.</span><span class="n">PIController</span><span class="p">(</span><span class="n">Kp</span><span class="o">=</span><span class="mf">0.1</span><span class="p">,</span> <span class="n">Ki</span><span class="o">=</span><span class="mf">10.0</span><span class="p">),</span>
+       <span class="n">inputs</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">setpoint</span><span class="o">=</span><span class="mf">1.0</span><span class="p">,</span> <span class="n">measured</span><span class="o">=</span><span class="s2">"out"</span><span class="p">,</span> <span class="n">dt</span><span class="o">=</span><span class="s2">"dt"</span><span class="p">),</span> <span class="n">output</span><span class="o">=</span><span class="s2">"u"</span><span class="p">)</span>
+<span class="n">ch</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"scale"</span><span class="p">,</span> <span class="n">p</span><span class="o">.</span><span class="n">Gain</span><span class="p">(</span><span class="n">k</span><span class="o">=</span><span class="mf">2.0</span><span class="p">),</span>                             <span class="c1"># stateless: inherits 2 kHz</span>
+       <span class="n">inputs</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">x</span><span class="o">=</span><span class="s2">"channel:u"</span><span class="p">),</span> <span class="n">output</span><span class="o">=</span><span class="s2">"u2"</span><span class="p">)</span>
+<span class="n">ch</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"mon"</span><span class="p">,</span> <span class="n">p</span><span class="o">.</span><span class="n">FirstOrderLowPass</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mf">1e-3</span><span class="p">),</span>               <span class="c1"># 20 kHz group</span>
+       <span class="n">inputs</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">input_value</span><span class="o">=</span><span class="s2">"out"</span><span class="p">,</span> <span class="n">dt</span><span class="o">=</span><span class="s2">"dt"</span><span class="p">),</span> <span class="n">output</span><span class="o">=</span><span class="s2">"m"</span><span class="p">,</span>
+       <span class="n">rate</span><span class="o">=</span><span class="n">p</span><span class="o">.</span><span class="n">Rate</span><span class="p">(</span><span class="mf">1.0</span> <span class="o">/</span> <span class="mf">20e3</span><span class="p">))</span>
+
+<span class="n">res</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">simulate</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="mf">20e-3</span><span class="p">,</span> <span class="n">engine</span><span class="o">=</span><span class="s2">"trbdf2"</span><span class="p">,</span>
+                 <span class="n">step_observer</span><span class="o">=</span><span class="n">ch</span><span class="o">.</span><span class="n">make_step_observer</span><span class="p">(</span><span class="n">b</span><span class="p">))</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"tick_counts:"</span><span class="p">,</span> <span class="n">ch</span><span class="o">.</span><span class="n">tick_counts</span><span class="p">,</span> <span class="s2">"n_block_evals:"</span><span class="p">,</span> <span class="n">ch</span><span class="o">.</span><span class="n">_cxx_chain</span><span class="o">.</span><span class="n">n_block_evals</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>tick_counts: [40, 400] n_block_evals: 480
+</code></pre></div>
+<h2 id="compute-delay-and-exact-tick-delivery">Compute delay and exact tick delivery<a class="headerlink" href="#compute-delay-and-exact-tick-delivery" title="Permanent link">&para;</a></h2>
+<p><code>Rate(period, offset=0.0, compute_delay=...)</code> controls when a discrete
+group's outputs take effect at circuit sinks (<code>drive_source</code>, <code>gate</code>,
+<code>make_pwm_switch_fn</code> / <code>make_multi_pwm_switch_fn</code>). Downstream blocks in
+the graph, <code>chain.get(...)</code>, and <code>record_channel(...)</code> always observe
+the current computed signals.</p>
+<table>
+<thead>
+<tr>
+<th><code>compute_delay</code></th>
+<th>Outputs take effect at circuit sinks</th>
+<th>Supported engines</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>0</code> (default)</td>
+<td>at the tick <code>t_k</code></td>
+<td><code>pwl</code>, <code>trbdf2</code>, <code>dsed</code> / <code>exact</code></td>
+</tr>
+<tr>
+<td><code>0 &lt; Td &lt; period</code> (fixed time)</td>
+<td>at the first instant <code>&gt;= t_k + Td</code></td>
+<td><code>pwl</code> (refused on <code>trbdf2</code> as <code>UnsupportedError</code>, feature <code>compute_delay</code>)</td>
+</tr>
+<tr>
+<td><code>"one_sample"</code></td>
+<td>at the next tick <code>t_{k+1}</code> (models a microcontroller latching duty for the next carrier period)</td>
+<td><code>pwl</code>, <code>trbdf2</code>, <code>dsed</code> / <code>exact</code></td>
+</tr>
+</tbody>
+</table>
+<p>A <code>Rate</code> with a non-zero <code>offset</code> (<code>0 &lt;= offset &lt; period</code>) schedules
+ticks at <code>t_start + offset + k*period</code>: <code>trbdf2</code> and <code>dsed</code> / <code>exact</code>
+land a step on each exact instant via the unified event queue, while
+<code>pwl</code> stays strictly on its fixed <code>dt</code> grid (serving any off-grid tick
+at the next grid step).</p>
+<h3 id="engine-delivery-summary-pwl-trbdf2-dsed-exact">Engine delivery summary (<code>pwl</code>, <code>trbdf2</code>, <code>dsed</code> / <code>exact</code>)<a class="headerlink" href="#engine-delivery-summary-pwl-trbdf2-dsed-exact" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Engine</th>
+<th>Tick &amp; continuous delivery</th>
+<th>Notes and limits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pwl</code></td>
+<td>Ordinary <code>Rate</code> chains run in <strong>state time</strong> (tick at <code>t_k</code> reads <code>x(t_k)</code> on the step grid; off-grid ticks fire at the next grid step). <code>bind_pi_to_switch</code> and <code>add_c_block</code> default to <strong>label time</strong> unless <code>control_tick="state"</code> is passed. <code>Continuous</code> groups solve implicitly per step/stage.</td>
+<td>With <code>control_tick="state"</code>, every discrete rate group ticks from the kernel event queue. With <code>discontinuity_restart=True</code>, driven sources and continuous coupling are second order. Refuses continuous <code>Comparator</code> gates by name.</td>
+</tr>
+<tr>
+<td><code>trbdf2</code></td>
+<td>Unified event queue lands a step at every <code>t_start + offset + k*period</code>. <code>Continuous</code> groups integrate implicitly via exact AD Schur Jacobian, with continuous <code>Comparator</code> and PWA breakpoint events located to queue tolerances.</td>
+<td>Supports <code>offset</code>, <code>compute_delay=0</code> or <code>"one_sample"</code>, <code>drive_source</code>, <code>gate</code>, <code>bind_pi_to_switch</code>, <code>add_c_block</code> (<code>engine="trbdf2"</code>), and all continuous blocks (linear, PWA, or nonlinear). Refuses fixed-time <code>compute_delay</code>.</td>
+</tr>
+<tr>
+<td><code>dsed</code> / <code>exact</code></td>
+<td>Unified event queue lands ticks like gate edges; at a shared instant ticks run before gate edges so the gate sees updated duty immediately. Linear and PWA <code>Continuous</code> groups augment the per-mask LTI state vector <code>[x_circuit; x_c]</code> in the exact matrix exponential, locating <code>Comparator</code> and PWA breakpoints as <code>ControlThreshold</code> state events.</td>
+<td>Supports <code>bind_pi_to_switch</code>, <code>controller_period</code> observers, <code>drive_source</code>, and linear/PWA continuous graphs (including continuous <code>Comparator</code> gates). Refuses non-PWA nonlinear continuous blocks (<code>feature="continuous_control"</code>), <code>add_c_block</code> (<code>feature="c_blocks"</code>), and <code>b_extra_fn</code> (<code>feature="source"</code>).</td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code><span class="n">TS</span> <span class="o">=</span> <span class="mf">1e-4</span>
+
+<span class="k">for</span> <span class="n">delay</span> <span class="ow">in</span> <span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="s2">"one_sample"</span><span class="p">):</span>
+    <span class="n">b</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">CircuitBuilder</span><span class="p">()</span>
+    <span class="n">ch</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">MixedDomainBlockChain</span><span class="p">(</span><span class="n">rate</span><span class="o">=</span><span class="n">p</span><span class="o">.</span><span class="n">Rate</span><span class="p">(</span><span class="n">TS</span><span class="p">,</span> <span class="n">compute_delay</span><span class="o">=</span><span class="n">delay</span><span class="p">))</span>
+    <span class="n">ch</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"err"</span><span class="p">,</span> <span class="n">p</span><span class="o">.</span><span class="n">Subtract</span><span class="p">(),</span> <span class="n">inputs</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">a</span><span class="o">=</span><span class="mf">1.0</span><span class="p">,</span> <span class="n">b</span><span class="o">=</span><span class="s2">"v"</span><span class="p">),</span> <span class="n">output</span><span class="o">=</span><span class="s2">"e"</span><span class="p">)</span>
+    <span class="n">ch</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"kp"</span><span class="p">,</span> <span class="n">p</span><span class="o">.</span><span class="n">Gain</span><span class="p">(</span><span class="n">k</span><span class="o">=</span><span class="mf">2.0</span><span class="p">),</span> <span class="n">inputs</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">x</span><span class="o">=</span><span class="s2">"channel:e"</span><span class="p">),</span> <span class="n">output</span><span class="o">=</span><span class="s2">"u"</span><span class="p">)</span>
+    <span class="n">ch</span><span class="o">.</span><span class="n">drive_source</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="s2">"u"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"v"</span><span class="p">,</span> <span class="s2">"u"</span><span class="p">,</span> <span class="s2">"gnd"</span><span class="p">))</span>
+    <span class="n">b</span><span class="o">.</span><span class="n">add_resistor</span><span class="p">(</span><span class="s2">"R"</span><span class="p">,</span> <span class="s2">"u"</span><span class="p">,</span> <span class="s2">"v"</span><span class="p">,</span> <span class="mf">1e3</span><span class="p">)</span>
+    <span class="n">b</span><span class="o">.</span><span class="n">add_capacitor</span><span class="p">(</span><span class="s2">"C"</span><span class="p">,</span> <span class="s2">"v"</span><span class="p">,</span> <span class="s2">"gnd"</span><span class="p">,</span> <span class="mf">1e-6</span><span class="p">)</span>
+
+    <span class="n">res</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">simulate</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="mi">11</span> <span class="o">*</span> <span class="n">TS</span><span class="p">,</span> <span class="n">dt</span><span class="o">=</span><span class="mf">1e-6</span><span class="p">,</span> <span class="n">discontinuity_restart</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+                     <span class="n">step_observer</span><span class="o">=</span><span class="n">ch</span><span class="o">.</span><span class="n">make_step_observer</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="n">dt</span><span class="o">=</span><span class="mf">1e-6</span><span class="p">))</span>
+    <span class="n">t</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">res</span><span class="o">.</span><span class="n">times</span><span class="p">)</span>
+    <span class="n">v10</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">res</span><span class="o">.</span><span class="n">v</span><span class="p">(</span><span class="s2">"v"</span><span class="p">)[</span><span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">argmin</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">t</span> <span class="o">-</span> <span class="mi">10</span> <span class="o">*</span> <span class="n">TS</span><span class="p">)))])</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"compute_delay=</span><span class="si">{</span><span class="n">delay</span><span class="si">!r:</span><span class="s2">12s</span><span class="si">}</span><span class="s2"> -&gt; v[10] = </span><span class="si">{</span><span class="n">v10</span><span class="si">:</span><span class="s2">.6f</span><span class="si">}</span><span class="s2"> V"</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>compute_delay=0.0          -&gt; v[10] = 0.643546 V
+compute_delay='one_sample' -&gt; v[10] = 0.659696 V
+</code></pre></div>
+<h2 id="continuous-rate-blocks">Continuous-rate blocks<a class="headerlink" href="#continuous-rate-blocks" title="Permanent link">&para;</a></h2>
+<p>Use <code>p.Rate.continuous()</code> (or the alias <code>p.Continuous</code>) on the chain or on
+individual blocks to compile a continuous-time control subgraph directly
+into the circuit solver:</p>
+<div class="arithmatex">\[\frac{d}{dt} x_c - f_c(x_c, y_{\text{probe}}) = 0, \qquad u_{\text{out}} - h(x_c, y_{\text{probe}}) = 0\]</div>
+<ul>
+<li><strong>Implicit MNA coupling (<code>trbdf2</code> and <code>pwl</code>):</strong> continuous states <span class="arithmatex">\(x_c\)</span>
+  are discretized using the same integration formula as the circuit
+  (<code>BackwardEuler</code>, <code>Trapezoidal</code>, <code>Bdf2Stage2</code>) and linearized via
+  forward-mode AD (<code>DynAd</code>), eliminating inter-step controller lag and
+  preserving second-order TR-BDF2 convergence.</li>
+<li><strong>Augmented exact LTI (<code>dsed</code> / <code>exact</code>):</strong> when all blocks in the
+  <code>Continuous</code> group are linear or piecewise-affine, each switch mask and
+  affine region caches an augmented state-space system over
+  <span class="arithmatex">\([x_{\text{circuit}}; x_c]\)</span> and evolves both together in a single
+  exact matrix exponential.</li>
+<li><strong>Circuit probes:</strong> continuous blocks read node voltages (<code>"vout"</code> or
+  <code>"node:vout"</code>) as well as inductor or voltage-source branch currents
+  (<code>"current:L"</code> or <code>"i:L"</code>). The <code>dt</code> input on <code>PIController</code>,
+  <code>Integrator</code>, <code>FirstOrderLowPass</code>, and <code>PIDController</code> is ignored and
+  may be omitted in <code>Continuous</code> groups.</li>
+</ul>
+<h3 id="continuous-comparator-gates-and-piecewise-affine-regions">Continuous <code>Comparator</code> gates and piecewise-affine regions<a class="headerlink" href="#continuous-comparator-gates-and-piecewise-affine-regions" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Continuous <code>Comparator</code> gate:</strong> a <code>Comparator(threshold, hysteresis, ...)</code>
+  in a <code>Continuous</code> group driving a switch via <code>chain.gate(builder, ...)</code>
+  registers hysteretic state-event guards at
+  <code>threshold ± 0.5 * hysteresis</code>, located cleanly on <code>dsed</code>/<code>exact</code> and
+  <code>trbdf2</code>. Fixed-step <code>pwl</code> refuses continuous <code>Comparator</code> gates by
+  name (<code>UnsupportedError</code>, feature <code>"continuous_comparator"</code>).</li>
+<li><strong>Piecewise-affine (PWA) blocks:</strong> <code>Limiter</code>, <code>OpAmp</code>, <code>LookupTable1D</code>,
+  saturating <code>PIController</code> (with anti-windup hold regions), and
+  saturating <code>Integrator</code> compile into affine regions whose breakpoints
+  and saturation transitions are located as state events in <code>dsed</code> and
+  <code>trbdf2</code>.</li>
+</ul>
+<h3 id="supported-vs-refused-blocks-in-continuous-groups">Supported vs refused blocks in <code>Continuous</code> groups<a class="headerlink" href="#supported-vs-refused-blocks-in-continuous-groups" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Category</th>
+<th>Blocks</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Linear continuous</td>
+<td><code>Gain</code>, <code>Subtract</code>, <code>Sum</code>, <code>MathBlock</code> (<code>add</code>, <code>sub</code>, <code>neg</code>), <code>ClarkeTransform</code>, <code>InverseClarkeTransform</code>, unbounded <code>PIController</code> / <code>Integrator</code>, <code>FirstOrderLowPass</code> (<span class="arithmatex">\(\tau \ge 0\)</span>), <code>PIDController</code> (<span class="arithmatex">\(K_d = 0\)</span>)</td>
+<td>Supported on <code>dsed</code> / <code>exact</code>, <code>trbdf2</code>, and <code>pwl</code>. <code>engine="auto"</code> without <code>dt</code> selects <code>dsed</code> / <code>exact</code>.</td>
+</tr>
+<tr>
+<td>Piecewise-affine (PWA)</td>
+<td><code>Limiter</code>, <code>OpAmp</code>, <code>LookupTable1D</code>, bounded <code>PIController</code>, bounded <code>Integrator</code>, <code>Comparator</code></td>
+<td>Breakpoints and comparator hysteresis located as state events on <code>dsed</code> / <code>exact</code> and <code>trbdf2</code>. Continuous <code>Comparator</code> refused on <code>pwl</code>.</td>
+</tr>
+<tr>
+<td>Nonlinear continuous</td>
+<td><code>MathBlock</code> (<code>mul</code>, <code>div</code>, <code>abs</code>, <code>sqrt</code>, <code>pow2</code>), <code>ParkTransform</code>, <code>InverseParkTransform</code>, <code>SpaceVectorModulator</code>, <code>SignalMux</code></td>
+<td>Supported on <code>trbdf2</code> and <code>pwl</code> (<code>engine="auto"</code> routes to <code>trbdf2</code>). Refused by name on <code>dsed</code> / <code>exact</code> (<code>UnsupportedError</code>, feature <code>"continuous_control"</code>).</td>
+</tr>
+<tr>
+<td>Discrete-only (refused)</td>
+<td><code>DelayBlock</code>, <code>MovingAverageFilter</code>, <code>SampleHold</code>, <code>StateMachine</code>, <code>PythonBlock</code>, <code>CBlock</code>, <code>PwmGenerator</code>, <code>PLL</code>, <code>TransferFunction</code>, <code>Differentiator</code>, <code>RateLimiter</code>, <code>PIDController</code> with <span class="arithmatex">\(K_d \ne 0\)</span></td>
+<td>Refused at build time (<code>ControlGraphBuildError</code> naming the block).</td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
+
+<span class="c1"># Continuous PI (Kp=1, Ki=2000 s^-1) on RC (tau = 1 ms), unit step:</span>
+<span class="c1"># closed form v(t) = 1 - exp(-1000 t) * cos(1000 t)</span>
+<span class="n">b_pi</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">CircuitBuilder</span><span class="p">()</span>
+<span class="n">b_pi</span><span class="o">.</span><span class="n">add_resistor</span><span class="p">(</span><span class="s2">"R"</span><span class="p">,</span> <span class="s2">"u"</span><span class="p">,</span> <span class="s2">"vout"</span><span class="p">,</span> <span class="mf">1e3</span><span class="p">)</span>
+<span class="n">b_pi</span><span class="o">.</span><span class="n">add_capacitor</span><span class="p">(</span><span class="s2">"C"</span><span class="p">,</span> <span class="s2">"vout"</span><span class="p">,</span> <span class="s2">"gnd"</span><span class="p">,</span> <span class="mf">1e-6</span><span class="p">)</span>
+
+<span class="n">ch_pi</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">MixedDomainBlockChain</span><span class="p">(</span><span class="n">rate</span><span class="o">=</span><span class="n">p</span><span class="o">.</span><span class="n">Rate</span><span class="o">.</span><span class="n">continuous</span><span class="p">())</span>
+<span class="n">ch_pi</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"pi"</span><span class="p">,</span> <span class="n">p</span><span class="o">.</span><span class="n">PIController</span><span class="p">(</span><span class="n">Kp</span><span class="o">=</span><span class="mf">1.0</span><span class="p">,</span> <span class="n">Ki</span><span class="o">=</span><span class="mf">2000.0</span><span class="p">,</span> <span class="n">output_min</span><span class="o">=-</span><span class="mf">1e30</span><span class="p">,</span> <span class="n">output_max</span><span class="o">=</span><span class="mf">1e30</span><span class="p">),</span>
+          <span class="n">inputs</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">setpoint</span><span class="o">=</span><span class="mf">1.0</span><span class="p">,</span> <span class="n">measured</span><span class="o">=</span><span class="s2">"vout"</span><span class="p">),</span> <span class="n">output</span><span class="o">=</span><span class="s2">"u_cmd"</span><span class="p">)</span>
+<span class="n">ch_pi</span><span class="o">.</span><span class="n">drive_source</span><span class="p">(</span><span class="n">b_pi</span><span class="p">,</span> <span class="s2">"u_cmd"</span><span class="p">,</span> <span class="p">(</span><span class="s2">"v"</span><span class="p">,</span> <span class="s2">"u"</span><span class="p">,</span> <span class="s2">"gnd"</span><span class="p">))</span>
+
+<span class="n">res_pi</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">simulate</span><span class="p">(</span><span class="n">b_pi</span><span class="p">,</span> <span class="mf">1.0e-3</span><span class="p">,</span> <span class="n">engine</span><span class="o">=</span><span class="s2">"exact"</span><span class="p">,</span>
+                    <span class="n">step_observer</span><span class="o">=</span><span class="n">ch_pi</span><span class="o">.</span><span class="n">make_step_observer</span><span class="p">(</span><span class="n">b_pi</span><span class="p">),</span>
+                    <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
+<span class="n">v_exact</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">res_pi</span><span class="o">.</span><span class="n">v</span><span class="p">(</span><span class="s2">"vout"</span><span class="p">)[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
+<span class="n">v_ref</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="o">-</span> <span class="n">math</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="mf">1.0</span><span class="p">)</span> <span class="o">*</span> <span class="n">math</span><span class="o">.</span><span class="n">cos</span><span class="p">(</span><span class="mf">1.0</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"PI+RC v(1 ms) = </span><span class="si">{</span><span class="n">v_exact</span><span class="si">:</span><span class="s2">.6f</span><span class="si">}</span><span class="s2"> V (oracle = </span><span class="si">{</span><span class="n">v_ref</span><span class="si">:</span><span class="s2">.6f</span><span class="si">}</span><span class="s2"> V)"</span><span class="p">)</span>
+
+<span class="c1"># Hysteresis current control of RL (10 V, 1 Ohm, 1 mH, band 5 A +- 0.5 A)</span>
+<span class="n">b_rl</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">CircuitBuilder</span><span class="p">()</span>
+<span class="n">b_rl</span><span class="o">.</span><span class="n">add_voltage_source</span><span class="p">(</span><span class="s2">"Vin"</span><span class="p">,</span> <span class="s2">"in"</span><span class="p">,</span> <span class="s2">"gnd"</span><span class="p">,</span> <span class="mf">10.0</span><span class="p">)</span>
+<span class="n">b_rl</span><span class="o">.</span><span class="n">add_switch</span><span class="p">(</span><span class="s2">"S1"</span><span class="p">,</span> <span class="s2">"in"</span><span class="p">,</span> <span class="s2">"sw"</span><span class="p">,</span> <span class="mf">1e8</span><span class="p">,</span> <span class="mf">1e-12</span><span class="p">)</span>
+<span class="n">b_rl</span><span class="o">.</span><span class="n">add_diode</span><span class="p">(</span><span class="s2">"D1"</span><span class="p">,</span> <span class="s2">"gnd"</span><span class="p">,</span> <span class="s2">"sw"</span><span class="p">,</span> <span class="mf">1e8</span><span class="p">,</span> <span class="mf">1e-12</span><span class="p">)</span>
+<span class="n">b_rl</span><span class="o">.</span><span class="n">add_resistor</span><span class="p">(</span><span class="s2">"R"</span><span class="p">,</span> <span class="s2">"sw"</span><span class="p">,</span> <span class="s2">"n1"</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">)</span>
+<span class="n">b_rl</span><span class="o">.</span><span class="n">add_inductor</span><span class="p">(</span><span class="s2">"L"</span><span class="p">,</span> <span class="s2">"n1"</span><span class="p">,</span> <span class="s2">"gnd"</span><span class="p">,</span> <span class="mf">1e-3</span><span class="p">)</span>
+
+<span class="n">ch_rl</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">MixedDomainBlockChain</span><span class="p">(</span><span class="n">rate</span><span class="o">=</span><span class="n">p</span><span class="o">.</span><span class="n">Continuous</span><span class="p">)</span>
+<span class="n">ch_rl</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"cmp"</span><span class="p">,</span> <span class="n">p</span><span class="o">.</span><span class="n">Comparator</span><span class="p">(</span><span class="n">threshold</span><span class="o">=</span><span class="mf">5.0</span><span class="p">,</span> <span class="n">hysteresis</span><span class="o">=</span><span class="mf">1.0</span><span class="p">,</span>
+                              <span class="n">output_high</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">output_low</span><span class="o">=</span><span class="mf">1.0</span><span class="p">),</span>
+          <span class="n">inputs</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">input_value</span><span class="o">=</span><span class="s2">"current:L"</span><span class="p">),</span> <span class="n">output</span><span class="o">=</span><span class="s2">"gate"</span><span class="p">)</span>
+<span class="n">obs_rl</span> <span class="o">=</span> <span class="n">ch_rl</span><span class="o">.</span><span class="n">make_step_observer</span><span class="p">(</span><span class="n">b_rl</span><span class="p">)</span>
+<span class="n">gate_rl</span> <span class="o">=</span> <span class="n">ch_rl</span><span class="o">.</span><span class="n">gate</span><span class="p">(</span><span class="n">b_rl</span><span class="p">,</span> <span class="p">{</span><span class="s2">"gate"</span><span class="p">:</span> <span class="s2">"S1"</span><span class="p">})</span>
+
+<span class="n">res_rl</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">simulate</span><span class="p">(</span><span class="n">b_rl</span><span class="p">,</span> <span class="mf">2.5e-3</span><span class="p">,</span> <span class="n">engine</span><span class="o">=</span><span class="s2">"exact"</span><span class="p">,</span>
+                    <span class="n">step_observer</span><span class="o">=</span><span class="n">obs_rl</span><span class="p">,</span> <span class="n">switch_fn</span><span class="o">=</span><span class="n">gate_rl</span><span class="p">,</span>
+                    <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-9</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
+<span class="n">t_rl</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">res_rl</span><span class="o">.</span><span class="n">times</span><span class="p">)</span>
+<span class="n">sw_idx</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">b_rl</span><span class="o">.</span><span class="n">switch_index_of</span><span class="p">(</span><span class="s2">"S1"</span><span class="p">))</span>
+<span class="n">sw</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">([</span><span class="n">row</span><span class="p">[</span><span class="n">sw_idx</span><span class="p">]</span> <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">res_rl</span><span class="o">.</span><span class="n">switch_states</span><span class="p">],</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">bool</span><span class="p">)</span>
+<span class="n">edges</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">sw</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span> <span class="o">!=</span> <span class="n">sw</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">])[</span><span class="mi">0</span><span class="p">]</span> <span class="o">+</span> <span class="mi">1</span>
+<span class="n">t_fall_us</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">t_rl</span><span class="p">[</span><span class="n">edges</span><span class="p">[</span><span class="mi">1</span><span class="p">]]</span> <span class="o">-</span> <span class="n">t_rl</span><span class="p">[</span><span class="n">edges</span><span class="p">[</span><span class="mi">0</span><span class="p">]])</span> <span class="o">*</span> <span class="mf">1e6</span>
+<span class="n">t_rise_us</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">t_rl</span><span class="p">[</span><span class="n">edges</span><span class="p">[</span><span class="mi">2</span><span class="p">]]</span> <span class="o">-</span> <span class="n">t_rl</span><span class="p">[</span><span class="n">edges</span><span class="p">[</span><span class="mi">1</span><span class="p">]])</span> <span class="o">*</span> <span class="mf">1e6</span>
+<span class="n">i_steady</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">res_rl</span><span class="o">.</span><span class="n">i</span><span class="p">(</span><span class="s2">"L"</span><span class="p">))[</span><span class="n">edges</span><span class="p">[</span><span class="mi">0</span><span class="p">]:]</span>
+<span class="n">ripple</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">i_steady</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">min</span><span class="p">(</span><span class="n">i_steady</span><span class="p">))</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Hysteresis t_fall=</span><span class="si">{</span><span class="n">t_fall_us</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2"> us, t_rise=</span><span class="si">{</span><span class="n">t_rise_us</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2"> us, ripple=</span><span class="si">{</span><span class="n">ripple</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> A"</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>PI+RC v(1 ms) = 0.801234 V (oracle = 0.801234 V)
+Hysteresis t_fall=200.6707 us, t_rise=200.6707 us, ripple=1.000 A
+</code></pre></div>
+<h2 id="circuit-sinks-sources-gates-and-modulators">Circuit sinks: sources, gates and modulators<a class="headerlink" href="#circuit-sinks-sources-gates-and-modulators" title="Permanent link">&para;</a></h2>
+<p>A control graph drives the circuit through declared sinks:</p>
+<ul>
+<li><strong><code>chain.drive_source(builder, channel, wire)</code></strong> — adds a controlled
+  voltage <code>("v", n_pos, n_neg)</code> or current <code>("i", n_pos, n_neg)</code> source.
+  For discrete rate groups, the value is held constant between
+  publication instants (zero-order hold) via <code>CxxChainBExtra</code> and declares
+  its jump instants on <code>pwl</code>. For <code>Continuous</code> groups, the sink is stamped
+  implicitly into the MNA / augmented LTI equations with exact AD
+  derivatives.</li>
+<li><strong><code>chain.gate(builder, {channel: switch})</code></strong> — returns a native gate
+  schedule (<code>CxxChainSignalGate</code>, call after <code>make_step_observer</code>): the
+  switch is ON while the published signal exceeds <code>0.5</code>. For discrete
+  groups, <code>next_edge_after(t)</code> reports the graph's publication instants so
+  <code>trbdf2</code> lands on them and <code>pwl</code> splits at them when
+  <code>discontinuity_restart=True, enable_substep_state_correction=True</code>. For
+  <code>Continuous</code> <code>Comparator</code> channels, <code>dsed</code> and <code>trbdf2</code> locate transitions
+  as hysteretic state events.</li>
+<li><strong>PWM modulators (<code>bind_pi_to_switch</code> / <code>chain._cxx_chain.make_pwm_gate</code>)</strong> — the
+  graph writes a duty register; the native <code>CxxChainPwmGate</code> computes
+  carrier start and OFF edges analytically (<code>next_edge_after(t)</code>).
+  <code>trbdf2</code> lands those edges within 1 ppm of commanded duty and
+  <code>n_gate_events</code> matches the analytic edge count; <code>pwl</code> splits at them
+  when <code>discontinuity_restart=True, enable_substep_state_correction=True</code>.</li>
+</ul>
+<h2 id="label-time-vs-control_tickstate">Label time vs <code>control_tick="state"</code><a class="headerlink" href="#label-time-vs-control_tickstate" title="Permanent link">&para;</a></h2>
+<p><code>bind_pi_to_switch</code>, <code>bind_pi_to_duty_callable</code>, and <code>add_c_block</code> build
+<code>MixedDomainBlockChain(label_time=True)</code> graphs.</p>
+<p><strong>Why label time exists.</strong> On <code>pwl</code>, the observer callback for step <span class="arithmatex">\(n\)</span>
+(advancing from <span class="arithmatex">\(t_{n-1}\)</span> to <span class="arithmatex">\(t_n\)</span>) receives <code>(t_n, x_{n-1})</code>. A
+label-time group due at <span class="arithmatex">\(\tau = t_{\text{start}} + k T\)</span> runs at the
+first call whose <strong>label</strong> <span class="arithmatex">\(t_n \ge \tau - 10^{-9}\Delta t\)</span> (with
+<span class="arithmatex">\(\tau &lt; t_{\text{end}} - 10^{-9}\Delta t\)</span>), reads <span class="arithmatex">\(x_{n-1}\)</span>, and drives
+step <span class="arithmatex">\(n\)</span>. Thus tick 0 samples <span class="arithmatex">\(x_0\)</span> at <span class="arithmatex">\(t_{\text{start}}\)</span>, while tick
+<span class="arithmatex">\(k \ge 1\)</span> samples <span class="arithmatex">\(x(kT - \Delta t)\)</span> and holds from <span class="arithmatex">\(kT - \Delta t\)</span> (one
+solver step early, matching pre-2.1 closed-loop numbers). On <code>trbdf2</code>
+and <code>dsed</code>, both modes tick on the exact instants <span class="arithmatex">\(kT\)</span>.</p>
+<p><strong><code>simulate(..., control_tick="state")</code></strong> (default <code>"label"</code>) switches
+those label-time graphs to <strong>state time</strong> for that run:</p>
+<ul>
+<li>every rate group becomes a kernel event-queue tick source on <code>pwl</code>,
+  sampling <span class="arithmatex">\(x(kT)\)</span> and holding from <span class="arithmatex">\(kT\)</span>;</li>
+<li><code>SimulationOptions.split_snap</code> narrows from <code>0.01 * dt</code> to <code>1e-6 * dt</code>,
+  so with <code>discontinuity_restart=True, enable_substep_state_correction=True</code>,
+  closed-loop <code>pwl+split</code> achieves second-order convergence against the
+  sampled-data reference (for example, <code>cl_buck_pi</code> error at <span class="arithmatex">\(T/20\)</span> drops
+  from <code>1.39e-3</code> to <code>8.35e-6</code>).</li>
+</ul>
+<h2 id="kernel-blocks-and-pythonblock">Kernel blocks and <code>PythonBlock</code><a class="headerlink" href="#kernel-blocks-and-pythonblock" title="Permanent link">&para;</a></h2>
+<h3 id="zero-python-call-kernel-block-library">Zero-Python-call kernel block library<a class="headerlink" href="#zero-python-call-kernel-block-library" title="Permanent link">&para;</a></h3>
+<p>Every standard control block in <code>pulsim.control</code> executes in C++ with
+zero Python calls in the step loop and shares one law table
+(<code>core/include/pulsim/blockchain/block_laws.h</code>, bit-identical to the
+Python classes on <span class="arithmatex">\(10^4\)</span> random inputs each):</p>
+<ul>
+<li><strong>Arithmetic &amp; routing:</strong> <code>Gain</code>, <code>Subtract</code>, <code>Sum</code>, <code>MathBlock</code>,
+  <code>Limiter</code>, <code>OpAmp</code>, <code>LookupTable1D</code>, <code>SignalMux</code>, <code>SignalDemux</code>,
+  <code>DelayBlock</code>.</li>
+<li><strong>Controllers &amp; filters:</strong> <code>PIController</code>, <code>PIDController</code>,
+  <code>Integrator</code>, <code>Differentiator</code>, <code>FirstOrderLowPass</code>,
+  <code>MovingAverageFilter</code>, <code>TransferFunction</code>, <code>RateLimiter</code>.</li>
+<li><strong>Logic, sampling &amp; modulation:</strong> <code>Comparator</code>, <code>SampleHold</code>,
+  <code>StateMachine</code>, <code>PwmGenerator</code>, <code>SpaceVectorModulator</code>.</li>
+<li><strong>Three-phase transforms &amp; sync:</strong> <code>ClarkeTransform</code>,
+  <code>InverseClarkeTransform</code>, <code>ParkTransform</code>, <code>InverseParkTransform</code>,
+  <code>PLL</code> (2 or 3 outputs: <code>theta_hat</code>, <code>omega_hat</code>, and optional
+  <code>omega_hat / (2*pi)</code>).</li>
+</ul>
+<p>Initial states (<code>PIController(integrator_state=...)</code>,
+<code>Comparator(state=True)</code>, <code>FirstOrderLowPass(state=...)</code>,
+<code>TransferFunction</code> history, etc.) initialize the kernel block directly.
+<code>chain.reset()</code> zeroes block states, signals, ticks, and recordings.
+N-input blocks accept tuples: <code>Sum(weights=(1, -1, 0.5))</code> with
+<code>inputs=dict(inputs=("channel:a", "channel:b", "vout"))</code> (or <code>a</code>/<code>b</code>/<code>c</code>
+matching <code>len(weights)</code>), and <code>SignalMux</code> with
+<code>inputs=dict(selector=..., inputs=(...))</code>.</p>
+<h3 id="pythonblock-adapter-for-custom-python-logic"><code>PythonBlock</code> adapter for custom Python logic<a class="headerlink" href="#pythonblock-adapter-for-custom-python-logic" title="Permanent link">&para;</a></h3>
+<p>An unknown block class is a <code>ControlGraphBuildError</code> — there is no
+silent Python fallback. To run custom Python logic inside a graph, wrap
+a callable <code>fn(**inputs)</code> (or an object with an <code>.update(**inputs)</code>
+method) in <code>pulsim.PythonBlock(fn)</code>:</p>
+<ul>
+<li>Each evaluation acquires the GIL once per tick (not per solver step,
+  when given a <code>Rate</code>).</li>
+<li>Every input is direct feedthrough, and the block counts as stateful
+  (give it a discrete <code>rate=</code> or a chain-level discrete <code>rate=</code>;
+  <code>PythonBlock</code> is refused in <code>Continuous</code> groups).</li>
+<li><code>PythonBlock</code> is flagged opaque: <code>export_c</code> refuses it by name.</li>
+<li><code>SlidingModeObserver</code> and <code>FluxMRASObserver</code> (in <code>pulsim.observers</code>)
+  automatically run through the <code>PythonBlock</code> adapter.</li>
+</ul>
+<div class="highlight"><pre><span></span><code><span class="n">b</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">CircuitBuilder</span><span class="p">()</span>
+<span class="n">b</span><span class="o">.</span><span class="n">add_voltage_source</span><span class="p">(</span><span class="s2">"Vin"</span><span class="p">,</span> <span class="s2">"in"</span><span class="p">,</span> <span class="s2">"gnd"</span><span class="p">,</span> <span class="mf">10.0</span><span class="p">)</span>
+<span class="n">b</span><span class="o">.</span><span class="n">add_switch</span><span class="p">(</span><span class="s2">"Q"</span><span class="p">,</span> <span class="s2">"in"</span><span class="p">,</span> <span class="s2">"sw"</span><span class="p">,</span> <span class="mf">1e2</span><span class="p">,</span> <span class="mf">1e-9</span><span class="p">)</span>
+<span class="n">b</span><span class="o">.</span><span class="n">add_diode</span><span class="p">(</span><span class="s2">"D"</span><span class="p">,</span> <span class="s2">"gnd"</span><span class="p">,</span> <span class="s2">"sw"</span><span class="p">,</span> <span class="mf">1e2</span><span class="p">,</span> <span class="mf">1e-9</span><span class="p">)</span>
+<span class="n">b</span><span class="o">.</span><span class="n">add_inductor</span><span class="p">(</span><span class="s2">"L"</span><span class="p">,</span> <span class="s2">"sw"</span><span class="p">,</span> <span class="s2">"out"</span><span class="p">,</span> <span class="mf">200e-6</span><span class="p">)</span>
+<span class="n">b</span><span class="o">.</span><span class="n">add_capacitor</span><span class="p">(</span><span class="s2">"C"</span><span class="p">,</span> <span class="s2">"out"</span><span class="p">,</span> <span class="s2">"gnd"</span><span class="p">,</span> <span class="mf">47e-6</span><span class="p">)</span>
+<span class="n">b</span><span class="o">.</span><span class="n">add_resistor</span><span class="p">(</span><span class="s2">"R"</span><span class="p">,</span> <span class="s2">"out"</span><span class="p">,</span> <span class="s2">"gnd"</span><span class="p">,</span> <span class="mf">10.0</span><span class="p">)</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">hysteresis_cmd</span><span class="p">(</span><span class="n">vout</span><span class="p">):</span>
+    <span class="k">return</span> <span class="mf">1.0</span> <span class="k">if</span> <span class="n">vout</span> <span class="o">&lt;</span> <span class="mf">5.0</span> <span class="k">else</span> <span class="mf">0.0</span>
+
+<span class="n">ch</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">MixedDomainBlockChain</span><span class="p">(</span><span class="n">rate</span><span class="o">=</span><span class="n">p</span><span class="o">.</span><span class="n">Rate</span><span class="p">(</span><span class="mf">1e-5</span><span class="p">))</span>
+<span class="n">ch</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"cmd"</span><span class="p">,</span> <span class="n">p</span><span class="o">.</span><span class="n">PythonBlock</span><span class="p">(</span><span class="n">hysteresis_cmd</span><span class="p">),</span>
+       <span class="n">inputs</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">vout</span><span class="o">=</span><span class="s2">"node:out"</span><span class="p">),</span> <span class="n">output</span><span class="o">=</span><span class="s2">"on"</span><span class="p">)</span>
+<span class="n">obs</span> <span class="o">=</span> <span class="n">ch</span><span class="o">.</span><span class="n">make_step_observer</span><span class="p">(</span><span class="n">b</span><span class="p">)</span>
+<span class="n">gate</span> <span class="o">=</span> <span class="n">ch</span><span class="o">.</span><span class="n">gate</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="p">{</span><span class="s2">"on"</span><span class="p">:</span> <span class="s2">"Q"</span><span class="p">})</span>
+
+<span class="n">res</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">simulate</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="mf">2e-3</span><span class="p">,</span> <span class="n">engine</span><span class="o">=</span><span class="s2">"trbdf2"</span><span class="p">,</span> <span class="n">step_observer</span><span class="o">=</span><span class="n">obs</span><span class="p">,</span> <span class="n">switch_fn</span><span class="o">=</span><span class="n">gate</span><span class="p">)</span>
+<span class="n">t</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">res</span><span class="o">.</span><span class="n">times</span><span class="p">)</span>
+<span class="n">v_avg</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">time_average</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">res</span><span class="o">.</span><span class="n">v</span><span class="p">(</span><span class="s2">"out"</span><span class="p">),</span> <span class="n">t_from</span><span class="o">=</span><span class="mf">1e-3</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"PythonBlock + discrete gate: V_out avg = </span><span class="si">{</span><span class="n">v_avg</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> V, ticks = </span><span class="si">{</span><span class="n">ch</span><span class="o">.</span><span class="n">tick_counts</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>PythonBlock + discrete gate: V_out avg = 5.08 V, ticks = [200]
+</code></pre></div>
+<h2 id="c99-export-pulsimexport_c">C99 export (<code>pulsim.export_c</code>)<a class="headerlink" href="#c99-export-pulsimexport_c" title="Permanent link">&para;</a></h2>
+<p><code>pulsim.export_c(chain, builder, outputs, *, prefix="pulsim_graph")</code>
+renders a rated discrete kernel graph to one self-contained C99
+translation unit (<code>CExport.source</code>; save with <code>CExport.write(path)</code>):</p>
+<ul>
+<li><strong>Contents:</strong> <code>block_laws.h</code> copied verbatim (same arithmetic as the
+  kernel), a <code>&lt;prefix&gt;_state</code> struct, <code>&lt;prefix&gt;_init</code>, one
+  <code>&lt;prefix&gt;_step_rate&lt;g&gt;(s, in, t)</code> per rate group, <code>&lt;prefix&gt;_period[]</code>
+  and <code>&lt;prefix&gt;_offset[]</code> rate tables, 64-bit tick counters
+  (<code>&lt;prefix&gt;_ticks</code>, <code>&lt;prefix&gt;_next_tick</code>), <code>&lt;prefix&gt;_state_size</code>, and
+  <code>&lt;prefix&gt;_get</code>.</li>
+<li><strong>Single-rate C-block shim:</strong> for a single-rate graph, the export also
+  emits <code>pulsim_cblock_init</code>, <code>pulsim_cblock_step</code>, <code>pulsim_cblock_save</code>,
+  and <code>pulsim_cblock_restore</code> over a static state struct (zero <code>malloc</code>),
+  so the compiled library loads directly back via
+  <code>pulsim.add_c_block(..., lib="ctl.so")</code> and supports <code>resume_from</code>.</li>
+<li><strong>Strict C99 &amp; bit identity:</strong> the generated C compiles cleanly with
+  <code>-std=c99 -Wall -Wextra -Werror -pedantic -ffp-contract=off</code> (MSVC
+  <code>/fp:precise</code> already avoids FMA contraction) and contains no <code>malloc</code>.
+  Compiled without FMA contraction, it reproduces the in-kernel graph
+  bit for bit over <span class="arithmatex">\(10^4\)</span> ticks across all kernel block kinds.</li>
+<li><strong>Refusals (named <code>ControlGraphBuildError</code>):</strong> any <code>Continuous</code> block or
+  group, <code>PythonBlock</code> (and Python library observers), any <code>CBlock</code> (no
+  source to inline), an unrated chain (no discrete sample time), and any
+  <code>Rate</code> with <code>compute_delay != 0</code>.</li>
+<li><strong>Multi-rate &amp; static-state notes:</strong> when multiple rates are due at
+  one instant, call <code>&lt;prefix&gt;_step_rate0</code>, <code>step_rate1</code>, ... in rate
+  order (exact when no earlier rate reads a signal written by a later
+  rate at that instant). Because the single-rate shim holds static state,
+  a second <code>add_c_block</code> of the same shared library on the same builder
+  is refused, and concurrent runs of that library on multiple threads
+  raise <code>RuntimeError</code>. For a second independent instance, compile a
+  separate shared library or drive <code>&lt;prefix&gt;_step_rate0</code> on your own
+  <code>&lt;prefix&gt;_state</code>. The shim writes <code>NaN</code> to <code>out[]</code> if <code>n_in</code>, <code>n_out</code>,
+  or <code>dt</code> does not match the export.</li>
+</ul>
+<div class="highlight"><pre><span></span><code><span class="n">b</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">CircuitBuilder</span><span class="p">()</span>
+<span class="n">b</span><span class="o">.</span><span class="n">add_resistor</span><span class="p">(</span><span class="s2">"R"</span><span class="p">,</span> <span class="s2">"out"</span><span class="p">,</span> <span class="s2">"gnd"</span><span class="p">,</span> <span class="mf">10.0</span><span class="p">)</span>
+
+<span class="n">ctl</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">MixedDomainBlockChain</span><span class="p">(</span><span class="n">rate</span><span class="o">=</span><span class="n">p</span><span class="o">.</span><span class="n">Rate</span><span class="p">(</span><span class="mf">1e-5</span><span class="p">))</span>
+<span class="n">ctl</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"pi"</span><span class="p">,</span> <span class="n">p</span><span class="o">.</span><span class="n">PIController</span><span class="p">(</span><span class="n">Kp</span><span class="o">=</span><span class="mf">0.05</span><span class="p">,</span> <span class="n">Ki</span><span class="o">=</span><span class="mf">200.0</span><span class="p">,</span> <span class="n">output_min</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">output_max</span><span class="o">=</span><span class="mf">0.9</span><span class="p">),</span>
+        <span class="n">inputs</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">setpoint</span><span class="o">=</span><span class="mf">12.0</span><span class="p">,</span> <span class="n">measured</span><span class="o">=</span><span class="s2">"out"</span><span class="p">,</span> <span class="n">dt</span><span class="o">=</span><span class="s2">"dt"</span><span class="p">),</span> <span class="n">output</span><span class="o">=</span><span class="s2">"d_raw"</span><span class="p">)</span>
+<span class="n">ctl</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"lim"</span><span class="p">,</span> <span class="n">p</span><span class="o">.</span><span class="n">Limiter</span><span class="p">(</span><span class="n">output_min</span><span class="o">=</span><span class="mf">0.05</span><span class="p">,</span> <span class="n">output_max</span><span class="o">=</span><span class="mf">0.85</span><span class="p">),</span>
+        <span class="n">inputs</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">x</span><span class="o">=</span><span class="s2">"channel:d_raw"</span><span class="p">),</span> <span class="n">output</span><span class="o">=</span><span class="s2">"duty"</span><span class="p">)</span>
+
+<span class="n">ex</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">export_c</span><span class="p">(</span><span class="n">ctl</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">outputs</span><span class="o">=</span><span class="p">[</span><span class="s2">"duty"</span><span class="p">],</span> <span class="n">prefix</span><span class="o">=</span><span class="s2">"buck_ctl"</span><span class="p">)</span>
+<span class="n">ex</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"buck_ctl.c"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"inputs:"</span><span class="p">,</span> <span class="n">ex</span><span class="o">.</span><span class="n">inputs</span><span class="p">,</span> <span class="s2">"outputs:"</span><span class="p">,</span> <span class="n">ex</span><span class="o">.</span><span class="n">outputs</span><span class="p">,</span>
+      <span class="s2">"has_malloc:"</span><span class="p">,</span> <span class="s2">"malloc"</span> <span class="ow">in</span> <span class="n">ex</span><span class="o">.</span><span class="n">source</span><span class="p">,</span>
+      <span class="s2">"has_shim:"</span><span class="p">,</span> <span class="s2">"pulsim_cblock_step"</span> <span class="ow">in</span> <span class="n">ex</span><span class="o">.</span><span class="n">source</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>inputs: ['out'] outputs: ['duty'] has_malloc: False has_shim: True
+</code></pre></div>
+<p>Compile the exported file with strict C99 flags and no FMA contraction:</p>
+<div class="highlight"><pre><span></span><code>cc<span class="w"> </span>-std<span class="o">=</span>c99<span class="w"> </span>-Wall<span class="w"> </span>-Wextra<span class="w"> </span>-Werror<span class="w"> </span>-pedantic<span class="w"> </span>-ffp-contract<span class="o">=</span>off<span class="w"> </span><span class="se">\</span>
+<span class="w">   </span>-O2<span class="w"> </span>-shared<span class="w"> </span>-fPIC<span class="w"> </span>buck_ctl.c<span class="w"> </span>-o<span class="w"> </span>buck_ctl.so<span class="w"> </span>-lm
+</code></pre></div>
+<p>Then load it back into a Pulsim circuit through <code>add_c_block</code>:</p>
+<!-- doctest: skip reason="requires the compiled buck_ctl.so shared library built by the C compiler command above" -->
+<div class="highlight"><pre><span></span><code><span class="n">p</span><span class="o">.</span><span class="n">add_c_block</span><span class="p">(</span>
+    <span class="n">b</span><span class="p">,</span>
+    <span class="n">inputs</span><span class="o">=</span><span class="p">[(</span><span class="s2">"v"</span><span class="p">,</span> <span class="s2">"out"</span><span class="p">)],</span>
+    <span class="n">outputs</span><span class="o">=</span><span class="p">[(</span><span class="s2">"v"</span><span class="p">,</span> <span class="s2">"sw"</span><span class="p">,</span> <span class="s2">"gnd"</span><span class="p">)],</span>
+    <span class="n">dt</span><span class="o">=</span><span class="mf">1e-5</span><span class="p">,</span>
+    <span class="n">lib</span><span class="o">=</span><span class="s2">"buck_ctl.so"</span><span class="p">,</span>
+<span class="p">)</span>
+</code></pre></div>
+<p>C blocks built via <code>code=</code> compile into a per-user cache (mode <code>0700</code>:
+<code>~/Library/Caches/pulsim/cblock</code>, <code>$XDG_CACHE_HOME/pulsim/cblock</code> or
+<code>~/.cache/pulsim/cblock</code>, <code>%LOCALAPPDATA%\pulsim\cblock</code> inside
+<code>%USERPROFILE%</code>). A foreign or group/world-writable cache directory or
+library is refused.</p>
+<h2 id="snapshots-resume-and-parameter-sweeps">Snapshots, resume, and parameter sweeps<a class="headerlink" href="#snapshots-resume-and-parameter-sweeps" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Solver snapshots (<code>resume_from=</code>):</strong> on <code>pwl</code>, <code>trbdf2</code>, and <code>dsed</code> /
+  <code>exact</code>, <code>res.final_snapshot</code> captures every control graph's kernel
+  state, continuous control states/regions/comparators
+  (<code>continuous_control_state</code>), signal slots, tick grid, recordings,
+  <code>PythonBlock</code> <code>__dict__</code>, and C-block state (including <code>export_c</code>
+  libraries via <code>pulsim_cblock_save</code> / <code>pulsim_cblock_restore</code>).
+  Snapshots <strong>pickle</strong> cleanly (<code>pickle.dumps</code> / <code>pickle.loads</code>) and
+  restore into matching controllers. On <code>pwl</code> (both label and state
+  time), mid-period and on-tick resumes are bit-identical to the
+  uninterrupted run.</li>
+<li><strong>Reusing a graph across runs:</strong> a chain you pass directly keeps its
+  block state across <code>simulate()</code> calls (restarting its tick grid when
+  time goes back) unless you call <code>chain.reset()</code>. By contrast, a
+  circuit's C blocks reset to their declared initial state on every
+  fresh <code>simulate()</code> call so repeated runs of an immutable <code>Circuit</code> are
+  bit-identical; only <code>resume_from=</code> continues them.</li>
+<li><strong>Sweeps (<code>sweep</code> / <code>monte_carlo</code>):</strong> each sweep point restores
+  control graphs to their pre-sweep state and deep-copies Python
+  controller objects so points never leak integrator state into one
+  another. Closures over uncopyable mutable state and graphs on
+  <code>parallel=True</code> sweeps are refused by name (<code>feature="controller_state"</code>).</li>
+</ul>
+<h3 id="other-engines-and-resume">Other engines and resume<a class="headerlink" href="#other-engines-and-resume" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>C blocks on <code>trbdf2</code></strong> (<code>engine="trbdf2"</code>; <code>engine="auto"</code> keeps
+  routing them to <code>pwl</code>): the engine lands its steps on the ticks, so a
+  block samples <code>v(kT)</code> and holds from <code>kT</code>, the state-time law
+  (<code>python/tests/test_c_block_engines.py</code>). The exact strategy (<code>exact</code> /
+  <code>dsed</code>) refuses them by name (feature <code>c_blocks</code>): it has no <code>b_extra</code>
+  input.</li>
+<li><strong>A reused graph after a gap</strong> (<code>pwl</code>): a run that goes on from the
+  previous <code>t_end</code> continues the tick grid; one that starts earlier
+  restarts it; one that starts later continues it. Under
+  <code>control_tick="label"</code> the overdue ticks then fire one per step, late by
+  up to the gap (<code>res.control_tick_jitter_max</code>); under <code>"state"</code> they are
+  dropped and the grid goes on from the new <code>t_start</code>
+  (<code>python/tests/test_control_graph_pwl_queue.py</code>).</li>
+<li><strong>Resume between ticks</strong> (label time): a tick due exactly at the previous
+  <code>t_end</code> is not fired there (the horizon: ten ticks in <code>[0, 10 T)</code>), and
+  the resumed run fires it at its start, on the snapshot state <code>x(t_end)</code>,
+  where the uninterrupted <code>pwl</code> run read <code>x(t_end - h)</code>.</li>
+</ul>
+<h2 id="migration-summary-20-21">Migration summary (2.0 → 2.1+)<a class="headerlink" href="#migration-summary-20-21" title="Permanent link">&para;</a></h2>
+<h3 id="evaluator-and-block-changes">Evaluator and block changes<a class="headerlink" href="#evaluator-and-block-changes" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Before (2.0)</th>
+<th>Now</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Chains ran in insertion order (silent one-step delay when a consumer preceded its producer).</td>
+<td>Topological order (Kahn's algorithm); build warns once naming reordered pairs. Insert <code>DelayBlock(samples=1)</code> to keep an explicit delay.</td>
+</tr>
+<tr>
+<td>A block without a kernel mapping fell back silently to the Python evaluator behind a warning.</td>
+<td><code>ControlGraphBuildError</code> naming the block; wrap custom Python logic in <code>pulsim.PythonBlock(fn)</code>.</td>
+</tr>
+<tr>
+<td><code>make_step_observer(..., use_kernel=False)</code></td>
+<td>Raises <code>DeprecationWarning</code>. Drop the argument; <code>record_channel</code> works on the kernel graph.</td>
+</tr>
+<tr>
+<td><code>record_channel(name)</code> before <code>make_step_observer</code> recorded nothing on the kernel path.</td>
+<td>Recorded automatically.</td>
+</tr>
+<tr>
+<td><code>PIDController</code> in a chain ran a different kernel law (derivative on measurement, <code>tau_d = 0</code>).</td>
+<td>Runs the class's law (derivative on error, <code>derivative_alpha</code>).</td>
+</tr>
+<tr>
+<td><code>Sum</code> ignored <code>weights</code> and a <code>c</code> input.</td>
+<td>Weights applied; length mismatch is a <code>ControlGraphBuildError</code>.</td>
+</tr>
+<tr>
+<td><code>Integrator</code> ran a different kernel law without anti-windup hold.</td>
+<td>Runs the class's law (bit-identical on <span class="arithmatex">\(10^4\)</span> inputs).</td>
+</tr>
+<tr>
+<td><code>FirstOrderLowPass</code> passed input through at <code>dt = 0</code> and ignored <code>state=</code>.</td>
+<td>Holds at <code>dt = 0</code> and starts from <code>state=</code>.</td>
+</tr>
+<tr>
+<td><code>PwmGenerator(phase=...)</code> interpreted <code>phase</code> as a period fraction with opposite sign.</td>
+<td>Interprets <code>phase</code> in seconds, matching the Python class.</td>
+</tr>
+<tr>
+<td><code>SpaceVectorModulator</code>, Clarke/Park transforms, and <code>PLL</code> used different kernel laws (<code>PLL</code> started at 0 Hz and wrapped to <span class="arithmatex">\([-\pi, \pi)\)</span>).</td>
+<td>Unified <code>block_laws.h</code> laws bit-identical to the Python classes; <code>PLL</code> accepts 2 or 3 outputs.</td>
+</tr>
+<tr>
+<td><code>PIController</code> initial state (<code>integrator_state=</code>) was ignored by the kernel chain.</td>
+<td>Honoured.</td>
+</tr>
+<tr>
+<td><code>MixedDomainBlockChain</code> had only discrete/per-step execution.</td>
+<td><code>Rate.continuous()</code> / <code>Continuous</code> compiles continuous subgraphs implicitly into MNA (<code>pwl</code>/<code>trbdf2</code>) and augmented LTI (<code>dsed</code>/<code>exact</code>) with hysteretic <code>Comparator</code> and PWA state events.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="closed-loop-helpers-and-c-blocks">Closed-loop helpers and C blocks<a class="headerlink" href="#closed-loop-helpers-and-c-blocks" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Before</th>
+<th>Now</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>bind_pi_to_switch</code> / <code>bind_pi_to_duty_callable</code> ran Python closures per step (~4000 Python calls / 1 ms).</td>
+<td>Compiled kernel graph + C++ <code>CxxChainPwmGate</code>. Node-name <code>measured="vout"</code> makes 0 Python calls (buck: <code>2188 -&gt; 204 ns/step</code>). Callable <code>measured</code>/<code>setpoint</code> runs via <code>PythonBlock</code> with a <code>DeprecationWarning</code>.</td>
+</tr>
+<tr>
+<td>The <code>PIController</code> object passed to <code>bind_pi_to_switch</code> was mutated in place.</td>
+<td>Kernel block starts from <code>pi</code>'s initial state; <code>pi</code> is not mutated. Read <code>loop.duty_history</code> / <code>loop.error_history</code>.</td>
+</tr>
+<tr>
+<td><code>add_c_block</code> ran a Python observer per step and fired an extra tick at <code>t_end</code>.</td>
+<td>Compiled <code>CBlock</code> graph (<code>code=</code>/<code>lib=</code> make 0 Python calls; <code>fn=</code> emits a <code>DeprecationWarning</code>); no tick at <code>t_end</code>. Runs on <code>pwl</code> and <code>trbdf2</code>; refused by name on <code>dsed</code>/<code>exact</code>.</td>
+</tr>
+<tr>
+<td><code>add_c_block</code> with <code>dt &lt; sim_dt</code> silently ran every step with a wrong <code>dt</code>.</td>
+<td><code>ControlGraphBuildError</code> (pass <code>sim_dt=</code> to clamp explicitly).</td>
+</tr>
+<tr>
+<td>Shared temp-directory C-block compile cache.</td>
+<td>Private per-user cache (<code>0700</code>).</td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../ideal-switch/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Ideal Switch &amp; Diode Complementarity">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Ideal Switch & Diode Complementarity
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../sensitivities/" class="md-footer__link md-footer__link--next" aria-label="Next: Parameter Sensitivities">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Parameter Sensitivities
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+</div>
+      
+        <div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/lgili/Pulsim" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.7.2 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2024 Fonticons, Inc.--><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8M97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    <script id="__config" type="application/json">{"base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.expand", "navigation.top", "navigation.footer", "navigation.instant", "navigation.tracking", "content.action.edit", "content.action.view", "content.code.copy", "content.code.annotate", "toc.follow"], "search": "../assets/javascripts/workers/search.f8cc74c7.min.js", "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.60a45f97.min.js"></script>
+      
+        <script src="../assets/js/katex.js"></script>
+      
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+      
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+      
+    
+  </body>
+</html>

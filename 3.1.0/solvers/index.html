@@ -1,0 +1,3263 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Power-electronics circuit simulator — C++23 kernel with a Python-first API">
+      
+      
+      
+        <link rel="canonical" href="https://lgili.github.io/Pulsim/latest/solvers/">
+      
+      
+        <link rel="prev" href="../c-block/">
+      
+      
+        <link rel="next" href="../api-reference/">
+      
+      
+      <link rel="icon" href="../assets/images/pulsim-logo.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.5.50">
+    
+    
+      
+        <title>Numerical Solvers (Phase 2) - Pulsim</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.a40c8224.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.06af60db.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/_mkdocstrings.css">
+    
+      <link rel="stylesheet" href="../assets/stylesheets/extra.css">
+    
+      <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue-grey" data-md-color-accent="deep-orange">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#numerical-solvers" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Pulsim" class="md-header__button md-logo" aria-label="Pulsim" data-md-component="logo">
+      
+  <img src="../assets/images/pulsim-logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Pulsim
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Numerical Solvers (Phase 2)
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="blue-grey" data-md-color-accent="deep-orange"  aria-hidden="true"  type="radio" name="__palette" id="__palette_0">
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="blue-grey" data-md-color-accent="deep-orange"  aria-hidden="true"  type="radio" name="__palette" id="__palette_1">
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      <label class="md-header__button md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+      </label>
+      <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/lgili/Pulsim" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.7.2 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2024 Fonticons, Inc.--><path d="M439.55 236.05 244 40.45a28.87 28.87 0 0 0-40.81 0l-40.66 40.63 51.52 51.52c27.06-9.14 52.68 16.77 43.39 43.68l49.66 49.66c34.23-11.8 61.18 31 35.47 56.69-26.49 26.49-70.21-2.87-56-37.34L240.22 199v121.85c25.3 12.54 22.26 41.85 9.08 55a34.34 34.34 0 0 1-48.55 0c-17.57-17.6-11.07-46.91 11.25-56v-123c-20.8-8.51-24.6-30.74-18.64-45L142.57 101 8.45 235.14a28.86 28.86 0 0 0 0 40.81l195.61 195.6a28.86 28.86 0 0 0 40.8 0l194.69-194.69a28.86 28.86 0 0 0 0-40.81"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lgili/Pulsim
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href=".." class="md-tabs__link">
+          
+  
+  User Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../how-pulsim-works/" class="md-tabs__link">
+          
+  
+  How Pulsim Works
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../internals/" class="md-tabs__link">
+          
+  
+  Internals
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../build-system/" class="md-tabs__link">
+          
+  
+  Operations
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Pulsim" class="md-nav__button md-logo" aria-label="Pulsim" data-md-component="logo">
+      
+  <img src="../assets/images/pulsim-logo.svg" alt="logo">
+
+    </a>
+    Pulsim
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/lgili/Pulsim" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.7.2 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2024 Fonticons, Inc.--><path d="M439.55 236.05 244 40.45a28.87 28.87 0 0 0-40.81 0l-40.66 40.63 51.52 51.52c27.06-9.14 52.68 16.77 43.39 43.68l49.66 49.66c34.23-11.8 61.18 31 35.47 56.69-26.49 26.49-70.21-2.87-56-37.34L240.22 199v121.85c25.3 12.54 22.26 41.85 9.08 55a34.34 34.34 0 0 1-48.55 0c-17.57-17.6-11.07-46.91 11.25-56v-123c-20.8-8.51-24.6-30.74-18.64-45L142.57 101 8.45 235.14a28.86 28.86 0 0 0 0 40.81l195.61 195.6a28.86 28.86 0 0 0 40.8 0l194.69-194.69a28.86 28.86 0 0 0 0-40.81"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lgili/Pulsim
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Home
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  <span class="md-ellipsis">
+    User Guide
+  </span>
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            User Guide
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Home
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Getting Started
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-guide/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Using Pulsim with AI Assistants
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mental-model/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Mental Model
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../parameters/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Parameters and Value Updates
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../domains/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Node Domains
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/01-rc-charging/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 01 — RC Charging
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/02-buck-converter/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 02 — Buck Converter
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/03-flyback-isolated/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 03 — Isolated Flyback
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/04-3phase-vsi/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 04 — Three-Phase VSI
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/05-ldo-feedback/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 05 — LDO with Op-Amp
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/06-igbt-boost/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 06 — IGBT Boost
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/07-dc-machine/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 07 — DC Machine
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/08-design-optimisation/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 08 — Using Pulsim inside an optimiser
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/09-magnetic-networks/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 09 — Magnetic networks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../magnetic-models/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Magnetic models: Jiles-Atherton
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/10-power-mosfet-datasheet/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 10 — Datasheet to double pulse
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/11-electrothermal-plecs-buck/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Tutorial 11 — Electrothermal PLECS buck
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ideal-switch/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Ideal Switch & Diode Complementarity
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../control-graph/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Compiled Control Graph
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sensitivities/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Parameter Sensitivities
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SOFT_SWITCHING/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Soft Switching (ZVS / ZCS probes)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../motors-induction/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Motors — Induction (Phase 2)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../motors-sensorless/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Motors — Sensorless Observers (Phase 2)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mmc/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Modular Multilevel Converters (MMC)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../loss-thermal/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Loss & Thermal Modelling
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../transmission-line/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Transmission Line (Bergeron)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../c-block/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Custom Code Blocks (C / C++ / Python)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  <span class="md-ellipsis">
+    Numerical Solvers (Phase 2)
+  </span>
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  <span class="md-ellipsis">
+    Numerical Solvers (Phase 2)
+  </span>
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#quick-decision-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      Quick decision table
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fixed-step-integrators-in-kernel" class="md-nav__link">
+    <span class="md-ellipsis">
+      Fixed-step integrators (in-kernel)
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Fixed-step integrators (in-kernel)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tustin-trapezoidal-companion-default" class="md-nav__link">
+    <span class="md-ellipsis">
+      Tustin (trapezoidal companion) — default
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bdf1-implicit-euler" class="md-nav__link">
+    <span class="md-ellipsis">
+      BDF1 (implicit Euler)
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#newton-on-nonlinear-devices-pwl-and-trbdf2" class="md-nav__link">
+    <span class="md-ellipsis">
+      Newton on nonlinear devices (pwl and trbdf2)
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#adaptive-runge-kutta-integrators-phase-24-standalone" class="md-nav__link">
+    <span class="md-ellipsis">
+      Adaptive Runge-Kutta integrators (Phase 2.4, standalone)
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Adaptive Runge-Kutta integrators (Phase 2.4, standalone)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#dormandprince5-rk-54" class="md-nav__link">
+    <span class="md-ellipsis">
+      DormandPrince5 — RK 5(4)
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#radauiia3-implicit-l-stable" class="md-nav__link">
+    <span class="md-ellipsis">
+      RadauIIA3 — implicit, L-stable
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#speedup-demo" class="md-nav__link">
+    <span class="md-ellipsis">
+      Speedup demo
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#variable-step-transient-engine-enginetrbdf2" class="md-nav__link">
+    <span class="md-ellipsis">
+      Variable-step transient engine (engine='trbdf2')
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Variable-step transient engine (engine='trbdf2')">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#for-developers-where-the-stepper-lives" class="md-nav__link">
+    <span class="md-ellipsis">
+      For developers: where the stepper lives
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tuning-guide" class="md-nav__link">
+    <span class="md-ellipsis">
+      Tuning guide
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#whats-not-here-v15" class="md-nav__link">
+    <span class="md-ellipsis">
+      What's NOT here (v1.5)
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#see-also" class="md-nav__link">
+    <span class="md-ellipsis">
+      See also
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-exact-engine-when-it-is-selected-when-it-refuses" class="md-nav__link">
+    <span class="md-ellipsis">
+      The exact engine: when it is selected, when it refuses
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-exact-engines-output-grid-dt_out" class="md-nav__link">
+    <span class="md-ellipsis">
+      The exact engine's output grid (dt_out)
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-exact-engines-output-rule-output_rtol" class="md-nav__link">
+    <span class="md-ellipsis">
+      The exact engine's output rule (output_rtol)
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api-reference/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    API Reference
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../result-reference/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Result Reference
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../probes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Probes
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../errors/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Error Reference
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../device-reference/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Device Reference
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../helpers/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    UX Helpers (discover, plot, monitor)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gotchas/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Gotchas
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../known-limitations/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Known Limitations (2.1)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  <span class="md-ellipsis">
+    How Pulsim Works
+  </span>
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            How Pulsim Works
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Overview
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/01-introduction/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    1 — Introduction (why SMPS is hard)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/02-mna-foundations/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    2 — MNA Foundations
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/03-trapezoidal-companion/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    3 — Trapezoidal Companion Discretisation
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/04-pwl-state-space-cache/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    4 — PWL State-Space Cache
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/05-sparse-lu-foundations/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    5 — Sparse Direct LU Foundations
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/06-pulsim-sparse-lu/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    6 — PulsimSparseLuSolver
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/07-rank1-partial-refactor/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    7 — Path-Based Partial Refactorisation
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/08-benchmarks/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    8 — Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/09-architecture-walkthrough/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    9 — Architecture Walkthrough
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/10-paper-figures-index/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    10 — Paper Figures Index
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/11-dsed-engine-overview/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    11 — DSED Engine Overview (Part II)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/12-dsed-state-space-extraction/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    12 — MNA → State-Space Extraction
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/13-dsed-dopri5-adaptive/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    13 — DOPRI5 + Adaptive PI + Event Scan
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/14-dsed-bdf2-and-dispatch/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    14 — BDF2 + Stiffness Dispatch
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/15-dsed-native-bindings/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    15 — Native Bindings (24× story)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-pulsim-works/16-dsed-benchmarks/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    16 — DSED Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  <span class="md-ellipsis">
+    Internals
+  </span>
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            Internals
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Architecture (Layer-by-Layer)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer0-numeric-and-sparse/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 0 — Numeric + Sparse
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer1-topology-and-enumeration/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 1 — Topology + Enumeration
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer2-ad-and-device-models/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 2 — AD + Device Models
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer2-v1-mosfet-igbt/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 2 V1 — MOSFET / IGBT
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer2-v2-transformer/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 2 V2 — Transformer
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer3-stamping-pipeline/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 3 — Stamping Pipeline
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer4-pwl-state-space-cache/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 4 — PWL State-Space Cache
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer4-v1-trapezoidal-companion/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 4 V1 — Trapezoidal Companion
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/layer10-benchmarks/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Layer 10 — Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/run-planning/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    How a run is planned
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/mmc-arm-block/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    MMC Arm Block — design doc
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  <span class="md-ellipsis">
+    Operations
+  </span>
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            Operations
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../build-system/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Build System
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../performance-tuning/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Performance Tuning
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../TEXTBOOK_BENCHES/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Adding Textbook Benchmarks
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../troubleshooting/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Troubleshooting
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release-3.0-notes/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Release Notes 3.0
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-3.0/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.x → 3.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-guide/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Migration Guide (2.0 → 2.1, legacy → 1.0)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../versioning-and-release/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Docs Versioning and Release
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#quick-decision-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      Quick decision table
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fixed-step-integrators-in-kernel" class="md-nav__link">
+    <span class="md-ellipsis">
+      Fixed-step integrators (in-kernel)
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Fixed-step integrators (in-kernel)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tustin-trapezoidal-companion-default" class="md-nav__link">
+    <span class="md-ellipsis">
+      Tustin (trapezoidal companion) — default
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bdf1-implicit-euler" class="md-nav__link">
+    <span class="md-ellipsis">
+      BDF1 (implicit Euler)
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#newton-on-nonlinear-devices-pwl-and-trbdf2" class="md-nav__link">
+    <span class="md-ellipsis">
+      Newton on nonlinear devices (pwl and trbdf2)
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#adaptive-runge-kutta-integrators-phase-24-standalone" class="md-nav__link">
+    <span class="md-ellipsis">
+      Adaptive Runge-Kutta integrators (Phase 2.4, standalone)
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Adaptive Runge-Kutta integrators (Phase 2.4, standalone)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#dormandprince5-rk-54" class="md-nav__link">
+    <span class="md-ellipsis">
+      DormandPrince5 — RK 5(4)
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#radauiia3-implicit-l-stable" class="md-nav__link">
+    <span class="md-ellipsis">
+      RadauIIA3 — implicit, L-stable
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#speedup-demo" class="md-nav__link">
+    <span class="md-ellipsis">
+      Speedup demo
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#variable-step-transient-engine-enginetrbdf2" class="md-nav__link">
+    <span class="md-ellipsis">
+      Variable-step transient engine (engine='trbdf2')
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Variable-step transient engine (engine='trbdf2')">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#for-developers-where-the-stepper-lives" class="md-nav__link">
+    <span class="md-ellipsis">
+      For developers: where the stepper lives
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tuning-guide" class="md-nav__link">
+    <span class="md-ellipsis">
+      Tuning guide
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#whats-not-here-v15" class="md-nav__link">
+    <span class="md-ellipsis">
+      What's NOT here (v1.5)
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#see-also" class="md-nav__link">
+    <span class="md-ellipsis">
+      See also
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-exact-engine-when-it-is-selected-when-it-refuses" class="md-nav__link">
+    <span class="md-ellipsis">
+      The exact engine: when it is selected, when it refuses
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-exact-engines-output-grid-dt_out" class="md-nav__link">
+    <span class="md-ellipsis">
+      The exact engine's output grid (dt_out)
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-exact-engines-output-rule-output_rtol" class="md-nav__link">
+    <span class="md-ellipsis">
+      The exact engine's output rule (output_rtol)
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+  
+    <a href="https://github.com/lgili/Pulsim/edit/main/docs/solvers.md" title="Edit this page" class="md-content__button md-icon">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+    
+      
+    
+    <a href="https://github.com/lgili/Pulsim/raw/main/docs/solvers.md" title="View source of this page" class="md-content__button md-icon">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M17 18c.56 0 1 .44 1 1s-.44 1-1 1-1-.44-1-1 .44-1 1-1m0-3c-2.73 0-5.06 1.66-6 4 .94 2.34 3.27 4 6 4s5.06-1.66 6-4c-.94-2.34-3.27-4-6-4m0 6.5a2.5 2.5 0 0 1-2.5-2.5 2.5 2.5 0 0 1 2.5-2.5 2.5 2.5 0 0 1 2.5 2.5 2.5 2.5 0 0 1-2.5 2.5M9.27 20H6V4h7v5h5v4.07c.7.08 1.36.25 2 .49V8l-6-6H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h4.5a8.2 8.2 0 0 1-1.23-2"/></svg>
+    </a>
+  
+
+
+<h1 id="numerical-solvers">Numerical Solvers<a class="headerlink" href="#numerical-solvers" title="Permanent link">&para;</a></h1>
+<p>Pulsim's transient kernel supports two <strong>fixed-step</strong> integrators
+(Tustin / BDF1) baked into <code>pulsim.simulate(...)</code>, plus two
+<strong>adaptive Runge-Kutta</strong> integrators (<code>DormandPrince5</code> and
+<code>RadauIIA3</code>) usable standalone against any user-supplied
+<code>f(t, x) → dx/dt</code> callback.</p>
+<h2 id="quick-decision-table">Quick decision table<a class="headerlink" href="#quick-decision-table" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Need</th>
+<th>Use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Default SMPS / converter sim</td>
+<td><code>pulsim.simulate(...)</code> (Tustin fixed-step)</td>
+</tr>
+<tr>
+<td>Stiff circuit (RC ≪ dt)</td>
+<td><code>pulsim.simulate(..., integrator="bdf1")</code> (L-stable, fixed)</td>
+</tr>
+<tr>
+<td>Non-stiff ODE outside pulsim</td>
+<td><code>DormandPrince5(f=...).solve(...)</code></td>
+</tr>
+<tr>
+<td>Stiff ODE outside pulsim</td>
+<td><code>RadauIIA3(f=...).solve(...)</code></td>
+</tr>
+<tr>
+<td>Variable step inside pulsim</td>
+<td><strong>shipped</strong> — <code>engine='dsed'</code> (event-driven RK45/BDF2 auto-dispatch) for LTI-per-mask circuits; in-kernel adaptive trap for the PWL engine still planned</td>
+</tr>
+</tbody>
+</table>
+<h2 id="fixed-step-integrators-in-kernel">Fixed-step integrators (in-kernel)<a class="headerlink" href="#fixed-step-integrators-in-kernel" title="Permanent link">&para;</a></h2>
+<h3 id="tustin-trapezoidal-companion-default">Tustin (trapezoidal companion) — default<a class="headerlink" href="#tustin-trapezoidal-companion-default" title="Permanent link">&para;</a></h3>
+<ul>
+<li>2nd-order, A-stable, NOT L-stable.</li>
+<li>Cheap: 1 sparse solve per step.</li>
+<li>Used for the bread-and-butter PWM-switched-mode workflow.</li>
+<li><code>discontinuity_restart=True</code> (on by default since 3.0; <code>False</code> is the
+  2.x step): the step containing a
+  mask change, diode flip, source jump (or a <code>b_extra_fn</code> jump declared
+  through <code>next_jump_after(t)</code>) or inconsistent start, and the next two,
+  are Alexander SDIRK(2,2) steps (γ = 1 − 1/√2, L-stable). Each is two
+  backward-Euler-like stages of γ·dt on one factor per mask at 2γ·dt.
+  The result is order 2 across edges on the grid instead of 1, with no
+  alternation after them, and resonant modes keep their energy. The
+  gate is sampled at the step start, and a source reads its left limit
+  at a jump on the step end. <code>engine='trbdf2'</code> and <code>'dsed'</code> refuse it.
+  With it, the event split (<code>enable_substep_state_correction</code>, on by
+  default with the rule) splits a step at an
+  event inside it (a gate edge of a schedule with <code>next_edge_after</code>, a
+  built-in source jump, a located diode crossing): trapezoid to the
+  event, then the SDIRK window from it. Edges off the grid become
+  second order (buck D = 0.4567, <code>v_C</code> at T/50: 8.08e-2 V snapped,
+  1.07e-6 V split); <code>res.n_split_steps</code> counts the split steps.
+  <code>split_snap</code> (a fraction of dt, default 1e-6; 2.1.0's was 0.01) is the
+  split's snap band: an event that close to a grid point is taken at it
+  instead of cutting a sliver, and events that close merge. Pass
+  <code>split_snap=0.01</code> for 2.1.0's behaviour; it must lie in [1e-12, 0.25] and
+  needs the split on (<code>OptionsError</code> otherwise).
+  A jump the restart finds (or an ideal element's) is reported by
+  <code>res.reinit_records</code>; an in-loop recorder's lines start from the
+  post-jump state, so a window integral is the regular part, as on
+  <code>engine='dsed'</code>.</li>
+<li><strong>Resolution diagnostics</strong> (off by default, read-only): the trapezoid's
+  local error <code>(h/12)|f_{k+1} − 2f_k + f_{k−1}|</code> per linear C/L
+  (<code>f = i/C</code>, <code>v/L</code> from the companion), over the variable's running
+  peak, on three steps under one mask without restart, split, retry or
+  source jump; plus a Nyquist-ringing detector (<code>Δ_k·Δ_{k−1} &lt; 0</code>,
+  <code>|Δ_k|</code> above 1 % of the local magnitude, four steps). Recorded in
+  <code>res.resolution</code>; <code>pulsim.ResolutionWarning</code> above 1e-2, on a run or
+  when over half the steps are unestimated. Opt-in:
+  <code>resolution_diagnostics=True</code>.</li>
+</ul>
+<h3 id="bdf1-implicit-euler">BDF1 (implicit Euler)<a class="headerlink" href="#bdf1-implicit-euler" title="Permanent link">&para;</a></h3>
+<ul>
+<li>1st-order, L-stable.</li>
+<li>Used for stiff systems where Tustin would oscillate at large <code>dt</code>.</li>
+<li>Enabled by <code>opts.advanced.timestep.integrator = Bdf1</code>.</li>
+</ul>
+<h3 id="newton-on-nonlinear-devices-pwl-and-trbdf2">Newton on nonlinear devices (<code>pwl</code> and <code>trbdf2</code>)<a class="headerlink" href="#newton-on-nonlinear-devices-pwl-and-trbdf2" title="Permanent link">&para;</a></h3>
+<p>Circuits with Newton devices (Shockley diodes, MOSFET Level-1,
+saturable magnetics) solve <code>J_lin + J_nl</code> each iteration. Each run keeps
+one Newton workspace: the combined Jacobian is written in place on the
+union pattern of the two operands, and one sparse-LU analysis is reused
+for as long as that pattern holds (checked after every device refresh;
+a switch state with another pattern, or the static <code>dt = 0</code> system,
+analyses again). Results are bit-identical to analysing every
+iteration (<code>update-newton-persistent-solver</code>, stage A1). Since stage
+A2 the factorisation is the in-house sparse LU, refactorised in place
+with no allocation per iteration; the DC operating point keeps
+<code>Eigen::SparseLU</code>. <code>result.newton</code> reports the run's counters
+(<code>iterations</code>, <code>analyses</code>, <code>factorizations</code>, …) and the iteration count
+of every Newton call (<code>iterations_per_solve</code>). The Levenberg-Marquardt
+fallback still factorises from scratch.</p>
+<h2 id="adaptive-runge-kutta-integrators-phase-24-standalone">Adaptive Runge-Kutta integrators (Phase 2.4, standalone)<a class="headerlink" href="#adaptive-runge-kutta-integrators-phase-24-standalone" title="Permanent link">&para;</a></h2>
+<p>Both integrators ship as pure-Python classes in
+<code>python/pulsim/integrators.py</code>. They run against any
+<code>f(t, x) → dx/dt</code> callback (numpy array in, numpy array out),
+<strong>not yet coupled to the in-kernel <code>pulsim.simulate</code> solve</strong> —
+that requires reformulating the cache to expose continuous
+matrices, queued for v1.6.0.</p>
+<h3 id="dormandprince5-rk-54"><code>DormandPrince5</code> — RK 5(4)<a class="headerlink" href="#dormandprince5-rk-54" title="Permanent link">&para;</a></h3>
+<p>7-stage FSAL embedded pair (the "RK45" of MATLAB / SciPy fame).</p>
+<ul>
+<li>5th-order solution + 4th-order embedded error estimate.</li>
+<li>FSAL → 6 effective <code>f</code> evals per step (vs 7).</li>
+<li>PI step controller with safety factor 0.9, growth ≤ 5×.</li>
+<li>Default <code>rtol=1e-5</code>, <code>atol=1e-8</code>.</li>
+</ul>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">pulsim</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">p</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">lorenz</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">sigma</span><span class="o">=</span><span class="mi">10</span><span class="p">,</span> <span class="n">rho</span><span class="o">=</span><span class="mi">28</span><span class="p">,</span> <span class="n">beta</span><span class="o">=</span><span class="mi">8</span><span class="o">/</span><span class="mi">3</span><span class="p">):</span>
+    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">sigma</span><span class="o">*</span><span class="p">(</span><span class="n">x</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">-</span><span class="n">x</span><span class="p">[</span><span class="mi">0</span><span class="p">]),</span>
+                       <span class="n">x</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">*</span><span class="p">(</span><span class="n">rho</span><span class="o">-</span><span class="n">x</span><span class="p">[</span><span class="mi">2</span><span class="p">])</span> <span class="o">-</span> <span class="n">x</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span>
+                       <span class="n">x</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">*</span><span class="n">x</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="n">beta</span><span class="o">*</span><span class="n">x</span><span class="p">[</span><span class="mi">2</span><span class="p">]])</span>
+
+<span class="n">solver</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">DormandPrince5</span><span class="p">(</span><span class="n">f</span><span class="o">=</span><span class="n">lorenz</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
+<span class="n">res</span> <span class="o">=</span> <span class="n">solver</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">t_span</span><span class="o">=</span><span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">10.0</span><span class="p">),</span> <span class="n">x0</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">]))</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">res</span><span class="o">.</span><span class="n">n_accepted</span><span class="si">}</span><span class="s2"> accepted, </span><span class="si">{</span><span class="n">res</span><span class="o">.</span><span class="n">n_rejected</span><span class="si">}</span><span class="s2"> rejected, "</span>
+      <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">res</span><span class="o">.</span><span class="n">n_f_evals</span><span class="si">}</span><span class="s2"> f evals"</span><span class="p">)</span>
+</code></pre></div>
+<h3 id="radauiia3-implicit-l-stable"><code>RadauIIA3</code> — implicit, L-stable<a class="headerlink" href="#radauiia3-implicit-l-stable" title="Permanent link">&para;</a></h3>
+<p>2-stage Radau IIA, order 3.</p>
+<ul>
+<li><strong>L-stable</strong> — handles stiff ODEs that crash RK45.</li>
+<li>Newton inner solve on the 2n × 2n block system.</li>
+<li>Step-doubling error estimate (Richardson) — robust + simple.</li>
+<li>Optional analytical Jacobian via <code>jac=callable</code>; defaults to
+  central finite differences.</li>
+</ul>
+<h2 id="speedup-demo">Speedup demo<a class="headerlink" href="#speedup-demo" title="Permanent link">&para;</a></h2>
+<p><code>examples/scripts/run_adaptive_rk_speedup.py</code> — van der Pol stiff
+oscillator (μ=100):</p>
+<table>
+<thead>
+<tr>
+<th>Integrator</th>
+<th>Steps</th>
+<th>Wall-clock</th>
+<th>vs Euler</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fixed-step Euler (dt=10 µs)</td>
+<td>49,999</td>
+<td>86.3 ms</td>
+<td>baseline</td>
+</tr>
+<tr>
+<td>DormandPrince5 (rtol=1e-4)</td>
+<td>56</td>
+<td>3.7 ms</td>
+<td><strong>23× faster</strong></td>
+</tr>
+<tr>
+<td>RadauIIA3 (rtol=1e-4)</td>
+<td>18</td>
+<td>7.0 ms</td>
+<td><strong>12× faster</strong></td>
+</tr>
+</tbody>
+</table>
+<p>DOPRI5 vs Radau final states agree to 1.49e-7. DOPRI5 wins
+wall-clock because each step is cheap (explicit). Radau wins
+step count because L-stability lets dt grow several orders of
+magnitude through the stiff transitions, at the cost of a
+Newton solve per step.</p>
+<h2 id="variable-step-transient-engine-enginetrbdf2">Variable-step transient engine (<code>engine='trbdf2'</code>)<a class="headerlink" href="#variable-step-transient-engine-enginetrbdf2" title="Permanent link">&para;</a></h2>
+<p>TR-BDF2 (γ = 2 − √2) with an embedded error estimate over capacitor
+voltages and inductor currents, gate edges landed exactly and diode
+crossings localised by Illinois on trial solves. Two restart rules
+after a gate edge:</p>
+<ul>
+<li><strong>Derivative refresh.</strong> The zero-time diode cascade at an edge
+  solves a short trapezoidal probe (<code>h_probe</code>) under the post-edge
+  mask; that probe is committed as a recorded step, so the history's
+  inductor voltages, capacitor currents and stateful-device slots are
+  post-edge values and the probe sample carries the post-edge switch
+  state for loss post-processing. At an edge settled at a step
+  boundary only the slots are replaced (the states are kept). The
+  first post-edge step is then sized by a true error estimate. Each
+  edge adds one recorded sample <code>h_probe</code> after it, so
+  <code>np.diff(res.times).min()</code> is the probe length, not a controller
+  step. Not
+  done at diode events or at the initial settle (a diode turn-off
+  leaves an inductor on a g_off-only path whose probe derivative is a
+  picosecond mode).</li>
+<li><strong>Post-edge memory.</strong> Per edge parity (rising/falling), the step the
+  controller proposes after the first accepted post-edge step,
+  capped at <code>h_max</code>, is where the next edge of that parity restarts.
+  It can grow as well as shrink. Diode events have no memory.</li>
+</ul>
+<p>Error control:</p>
+<ul>
+<li><strong>Estimate.</strong> The local error estimate carries the factor 2 of
+  Bank et al. (1985), so it is the true local error to leading order;
+  before, it was half of it and <code>rtol</code> meant twice itself. The Python
+  defaults (<code>rtol=1e-5</code>, <code>atol=1e-8</code>) are unchanged; doubled values
+  give the previous step density.</li>
+<li><strong>What <code>rtol</code> bounds.</strong> The error of each step, not of the run. On a
+  lightly damped oscillation the steps' errors are mostly phase and add
+  up, so the global error grows with the number of periods. Measured
+  (2026-12-03; the phase and worst-error figures re-measured on 3.0.0,
+  with the trbdf2 accuracy cures on, 2026-12-05: within 2 %) on the series RLC of <code>high_q_rlc_ringdown</code> (Q = 316,
+  ~125 steps per period at the default) against its closed form: each
+  step's local error, in the controller's own norm (RMS over the states,
+  each scaled by <code>atol + rtol·|y|</code>), is 0.71 / 0.73 / 0.73 of its
+  tolerance (median; at most 1.00 / 0.95 / 0.79) at <code>rtol</code> 1e-5 / 1e-6 /
+  1e-7, and the phase
+  error grows by 8.1e-4 / 1.8e-4 / 4.6e-5 rad per period (×4.5 and ×3.9 per
+  decade, near the ×4.6 of <code>rtol</code>^(2/3) that a second-order method
+  with a per-step error control gives); after 50 periods the worst error is
+  1.3 % / 0.28 % / 0.071 % of the swing. (<code>integrator='esdirk43'</code> at
+  1e-5 reads 5.1e-5 rad per period and 0.079 %, but there its steps sit
+  at the span/1000 ceiling, so that is not a tolerance figure.) For N periods of an
+  oscillation expect a phase error of about N × 8e-4 rad × (<code>rtol</code>/1e-5)^(2/3).</li>
+<li><strong>Ceiling and floors.</strong> The default ceiling is
+  <code>min(span/1000, period/20 of a periodic source, pulse width/3)</code>;
+  <code>dt</code> overrides it. The step floor, probe floor, probe cap, chatter
+  floor and gate-pulse floor are fixed fractions of <code>1000·h_max</code>
+  (exactly the old span fractions while the ceiling is <code>span/1000</code>),
+  so with a ceiling set by <code>dt</code> or a source the steps up to a time do
+  not depend on <code>t_end</code>. <code>h_max_basis</code>: 0 span, 1 source, 2 user.</li>
+<li><strong>Source breakpoints.</strong> Every corner of a pulse source (start, end
+  of rise, start and end of fall, per period) and every edge of a PWM
+  voltage source is landed like a gate edge; the landing step reads
+  the source's left limit and the engine restarts as after a gate
+  edge (<code>n_source_breakpoints</code>).</li>
+</ul>
+<p><code>res._trbdf2_stats</code> reports <code>n_derivative_refreshes</code>,
+<code>n_refresh_probes</code> and <code>h_post_event_min</code> (smallest accepted first
+step after a refreshed edge).</p>
+<h3 id="for-developers-where-the-stepper-lives">For developers: where the stepper lives<a class="headerlink" href="#for-developers-where-the-stepper-lives" title="Permanent link">&para;</a></h3>
+<p>Both transient engines (<code>pwl</code>, fixed step, in <code>solver/run_transient.hpp</code>;
+<code>trbdf2</code>, variable step, in <code>solver/trbdf2_transient.hpp</code>) run on one
+step driver. The shared pieces are in <code>core/include/pulsim/solver/step/</code>:</p>
+<table>
+<thead>
+<tr>
+<th>header</th>
+<th>what it holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>stepper.hpp</code></td>
+<td><code>step::run&lt;I&gt;(clock, body)</code>: the loop over the engine's phases (poll, attempt, accept or reject, commit, end)</td>
+</tr>
+<tr>
+<td><code>controllers.hpp</code></td>
+<td><code>FixedClock</code>, <code>LteController</code> (step proposal, <code>reject_factor</code>) and <code>ControllerState</code>, the controller's part of a snapshot</td>
+</tr>
+<tr>
+<td><code>integrators.hpp</code></td>
+<td>stage tables: <code>Trapezoidal</code>, <code>BackwardEuler</code>, <code>TrBdf2</code>, <code>Sdirk22</code> (incl. the restart estimate <code>restart_gamma</code> / <code>lte</code> / <code>lte_q</code>)</td>
+</tr>
+<tr>
+<td><code>esdirk43.hpp</code></td>
+<td>the <code>Esdirk43</code> table</td>
+</tr>
+<tr>
+<td><code>policies.hpp</code></td>
+<td><code>HalvingLadder</code> (fixed-step sub-step retry), <code>GuardPolicy</code> (inductor freeze, then clamp), <code>RestartPolicy</code> (the fixed engine's SDIRK restart steps)</td>
+</tr>
+<tr>
+<td><code>stepper_core.hpp</code></td>
+<td><code>commit</code>, <code>snapshot_into</code>, <code>restore</code>, <code>seed</code>: accept, rollback and seeding over the history and the devices</td>
+</tr>
+<tr>
+<td><code>source_accumulator.hpp</code></td>
+<td>the source vector of a step</td>
+</tr>
+<tr>
+<td><code>sensitivity.hpp</code></td>
+<td>forward sensitivities along the stages</td>
+</tr>
+</tbody>
+</table>
+<p>What each engine still owns, and why (the decisions are in
+<code>openspec/changes/refactor-unified-transient-stepper/DECISIONS.md</code>):</p>
+<ul>
+<li><strong>Its solve point</strong> (DECISIONS 22). The fixed engine writes its one
+  Newton call per segment out in the event iteration, because a closure
+  on its step path cost more than the 0.5 % budget; TR-BDF2 keeps
+  <code>solve_stage</code> / <code>dispatch_solve</code>.</li>
+<li><strong>The step decisions</strong> (DECISIONS 15, 25): reject, forced accept, the
+  chatter guard, the event iteration (<code>run_event_iteration</code>) and the
+  TR-BDF2 probe / landing phases stay in the engine's body. As free
+  functions they would take the engine's whole state; they move when the
+  event-driven loop owns that state (task groups 14 and 15).</li>
+<li><strong>The W⁻¹ restart filter</strong> (DECISIONS 24): two solves on the step's
+  factor, so it stays with the other solves in <code>run_transient_trbdf2</code>.</li>
+</ul>
+<p>Changes here are behaviour-preserving by contract: results, counters
+included, are checked byte for byte against stored baselines
+(<code>benchmarks/tools/pwl_identity.py</code>, <code>benchmarks/tools/trbdf2_identity.py</code>).</p>
+<h2 id="tuning-guide">Tuning guide<a class="headerlink" href="#tuning-guide" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Knob</th>
+<th>DormandPrince5</th>
+<th>RadauIIA3</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>rtol</code></td>
+<td>1e-5</td>
+<td>1e-5</td>
+<td>Larger → fewer steps, lower accuracy.</td>
+</tr>
+<tr>
+<td><code>atol</code></td>
+<td>1e-8</td>
+<td>1e-8</td>
+<td>Floor on the error scale (for states near zero).</td>
+</tr>
+<tr>
+<td><code>dt_min</code></td>
+<td>1e-12</td>
+<td>1e-12</td>
+<td>Raises if controller wants smaller (typically means tolerances too tight).</td>
+</tr>
+<tr>
+<td><code>dt_max</code></td>
+<td>∞</td>
+<td>∞</td>
+<td>Cap for non-stiff regions to avoid skipping events.</td>
+</tr>
+<tr>
+<td><code>safety</code></td>
+<td>0.9</td>
+<td>0.9</td>
+<td>Multiplier on optimal step estimate.</td>
+</tr>
+<tr>
+<td><code>growth_max</code></td>
+<td>5.0</td>
+<td>5.0</td>
+<td>Max single-step growth factor.</td>
+</tr>
+<tr>
+<td><code>newton_max_iter</code></td>
+<td>n/a</td>
+<td>8</td>
+<td>Radau: max Newton iterations per step.</td>
+</tr>
+<tr>
+<td><code>newton_tol</code></td>
+<td>n/a</td>
+<td>1e-8</td>
+<td>Radau: Newton convergence threshold.</td>
+</tr>
+<tr>
+<td><code>jac</code></td>
+<td>n/a</td>
+<td>None</td>
+<td>Radau: analytical Jacobian callable, else finite diff.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="whats-not-here-v15">What's NOT here (v1.5)<a class="headerlink" href="#whats-not-here-v15" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>In-kernel coupling</strong> — replace Tustin / BDF1 inside <code>pulsim.simulate</code>
+  with <code>DormandPrince5</code> / <code>RadauIIA3</code>. Needs <code>PwlStateSpaceCache</code> to
+  expose continuous <code>A, b</code> matrices (currently Tustin-discretized).
+  Scope: 3-4 weeks kernel refactor. Queued for v1.6.0.</li>
+<li><strong>Dense-output interpolants</strong> — needed for precise switching-event
+  localisation. Both algorithms support them (Hermite for DOPRI5,
+  Lagrange for Radau); not exposed in this release.</li>
+<li><strong>DOPRI8(7)</strong> higher-order — only added on demand.</li>
+<li><strong>Rosenbrock / Rodas</strong> semi-implicit (no Newton, one linear solve) —
+  DOPRI5 + Radau cover the common cases.</li>
+</ul>
+<h2 id="see-also">See also<a class="headerlink" href="#see-also" title="Permanent link">&para;</a></h2>
+<ul>
+<li><code>python/pulsim/integrators.py</code> — source.</li>
+<li><code>python/pulsim/adaptive.py</code> — coarse-grain Python-level adaptive
+  driver wrapping fixed-step <code>simulate()</code> segments. Useful when
+  you need adaptive stepping today without waiting for v1.6.0.</li>
+<li><code>openspec/changes/archive/2026-11-30-add-adaptive-runge-kutta-solvers/</code> — proposal +
+  design + delta spec.</li>
+</ul>
+<h2 id="the-exact-engine-when-it-is-selected-when-it-refuses">The exact engine: when it is selected, when it refuses<a class="headerlink" href="#the-exact-engine-when-it-is-selected-when-it-refuses" title="Permanent link">&para;</a></h2>
+<p><strong>Selected</strong> only when asked: <code>engine='exact'</code> (alias <code>'dsed'</code>).
+<code>engine='auto'</code> never routes to it in this release; <code>pulsim.exact_route</code>
+and <code>result.exact['segments']</code> report whether it would (report only).</p>
+<p><strong>Refused</strong> with <code>UnsupportedError(engine='dsed', feature=&lt;rule&gt;)</code>, before
+or during the run, by the first rule a segment fails (design D11):</p>
+<table>
+<thead>
+<tr>
+<th><code>feature</code></th>
+<th>Rule</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>'device'</code></td>
+<td>a device with no linear / PWL law (<code>device</code>, <code>kind</code> name it)</td>
+<td>a Shockley diode, a level-1 MOSFET</td>
+</tr>
+<tr>
+<td><code>'source'</code></td>
+<td>a source with no closed form</td>
+<td>a user <code>b_extra_fn</code></td>
+</tr>
+<tr>
+<td><code>'extraction'</code></td>
+<td>the per-mask state extraction fails</td>
+<td>the extractor rejects the circuit</td>
+</tr>
+<tr>
+<td><code>'cost'</code></td>
+<td>the mask's propagator is outside its accuracy tiers</td>
+<td>a stiff, near-defective mode (tier 3)</td>
+</tr>
+</tbody>
+</table>
+<p><code>allow_implicit_segments=True</code> turns a <code>'source'</code> or <code>'cost'</code> segment,
+and an <code>'extraction'</code> refusal of the native adapter, into numeric
+segments (counted in <code>n_rk45_steps</code> / <code>n_bdf2_steps</code>, listed in
+<code>result.exact['segments']</code>); a <code>'device'</code> refusal stays, and so does an
+<code>'extraction'</code> refusal when no adapter can take the circuit. Other refusals carry their own <code>feature</code> (<code>'floating_island'</code>,
+...), as do options the engine does not honour (<code>feature='store_every'</code>, ...); see <code>pulsim.engine_capabilities()</code>
+and <a href="../known-limitations/">Known limitations</a>.</p>
+<h2 id="the-exact-engines-output-grid-dt_out">The exact engine's output grid (<code>dt_out</code>)<a class="headerlink" href="#the-exact-engines-output-grid-dt_out" title="Permanent link">&para;</a></h2>
+<p>With <code>engine='exact'</code> the stored rows are, by default, the exact steps' ends
+(<code>dt</code> is the step cap; without it 10 µs). <code>dt_out</code> stores a grid separate from
+the step: the run's start, every <code>t_start + k*dt_out</code> before <code>t_end</code>, every
+event instant, and <code>t_end</code>. Each grid row is the exact flow <code>x(t_k) = e^{A(t_k - t_s)} x(t_s)</code> from the
+start <code>t_s</code> of the step that holds <code>t_k</code> (the same propagator as the step; with
+sine sources the augmented one). It is not a step: the steps, the event
+instants and count, the control ticks and every state are those of the run
+without <code>dt_out</code> (<code>python/tests/test_exact_output_samples.py</code>: a DCM buck at
+<code>dt_out = T/7</code> has the same events and its rows equal runs that end at those
+instants to round-off). A step end within rounding of a grid instant is that
+row, at the step end's own time. An event row is the run's own row without
+the grid: its left limit, the right limit in <code>res.right_limit_states</code>
+(<code>res.events</code> and the end-of-run diode-law check keep every event; that check
+reads the stored rows, so its peak normalisation reads the grid's). It
+composes with <code>dt</code> (the step cap) and with ticks. An explicit <code>dt</code> drops
+<code>output_rtol</code> before <code>dt_out</code> is read (the standing policy: an explicit <code>dt</code>
+keeps the step's own samples), so <code>dt</code> + <code>dt_out</code> + a valid <code>output_rtol</code> is the run
+<code>dt</code> + <code>dt_out</code>, row for row. It is refused by name with
+<code>output_rtol</code> or <code>store_every</code> (each chooses the rows), <code>integrator='fixed'</code>,
+<code>resume_from</code>, sensitivities, a numeric segment, the junction temperature
+loop (its heat lands at each step's end), and a circuit that runs on
+another integrator than the event-driven one (pass <code>integrator='rk45'</code>).</p>
+<p><code>integrator='rk45'</code> and <code>'bdf2'</code> on the exact engine are deprecated (a
+<code>DeprecationWarning</code>) and removed in the next release; leave <code>integrator</code>
+unset. Until then <code>'rk45'</code> remains the way to select the event-driven
+integrator on a diode-free circuit.</p>
+<h2 id="the-exact-engines-output-rule-output_rtol">The exact engine's output rule (<code>output_rtol</code>)<a class="headerlink" href="#the-exact-engines-output-rule-output_rtol" title="Permanent link">&para;</a></h2>
+<div class="admonition warning">
+<p class="admonition-title">A plain trapezoid over the stored rows reads a jump as a ramp</p>
+<p>The row stored at an event is its left limit on every engine (the
+right limit is <code>res.right_limit_states</code>). Averaging or integrating
+<code>res.states</code> / <code>res.i(...)</code> / <code>res.v(...)</code> with a plain trapezoid
+across an event draws the jump as a ramp to the next stored row:
+−0.21 % on a bridge rectifier's window-average diode current with
+<code>engine='exact'</code> and the output rule off (the next row is 1 µs after
+the turn-on), +0.18 % on the fixed engine. Use the recorders,
+<code>device_loss_summary</code>, or the result's own integrals:
+<code>pulsim.time_average(res, "i(D1)", t_from, t_to)</code> /
+<code>pulsim.time_rms(res, ...)</code> (the same as <code>res.avg</code> / <code>res.rms</code> /
+<code>res.integral</code>). These integrate every step as the engine did. That
+includes an event inside a fixed step, and the restart rule's
+quadrature starts: with <code>discontinuity_restart=True</code> the sub-step
+after an event and the next steps start from a stage combination
+(<code>res.quadrature_starts</code>), not from the right limit. A step that
+flips a mask without the rule is read as its midpoint jump.
+<code>pulsim.with_event_limits(res)</code> (<code>with_right_limits(with_inner_events(res))</code>)
+shows the trajectory, for plots, peaks and <code>res.at</code>. Without the restart
+rule a trapezoid over it gives the right mean and charge, but not the
+RMS of a pulsed current (−6.8e-3 on a buck switch at <code>dt</code> = 1e-7). With
+the rule it is wrong for the mean too. On a
+325 V / 1 mΩ bridge at <code>dt</code> = 1 µs, the D1 + D2 charge against
+<code>C·Δv + ∫v/R</code> reads +3.25e-4 over the view, +6.14e-3 over
+<code>res.times</code>, and −3.4e-12 through <code>time_average(res, ...)</code> (−6.5e-10 when
+<code>∫v/R</code> is itself a sample trapezoid). Where a
+current collapses inside the step after an event the view is far
+off: on a boost with 100 nF / 1 nF across its diode (<code>dt</code> = T/400)
+the 700 A right limit at the diode's turn-on decays in 0.1 ns / 1 ps,
+and the diode charge reads +10.5 % / +15.4 % over the view against
+−8.0e-4 / −1.0e-5 through <code>res.avg</code> (the exact engine reads the
+same −7.9e-4 / −1.1e-5: that turn-on's capacitor-loop charge is in
+<code>res.reinit_records</code> only). Integrate with the accessors; keep the
+view for plots.
+With <code>output_rtol</code> set the next row is 2 ps after the event, so the
+ramp is 2 ps long (4.3e-9 relative on the same average).</p>
+</div>
+<p>With <code>engine='exact'</code>, no <code>dt</code>, <code>store_every</code> or recorders, <code>output_rtol</code>
+chooses the stored samples: every event instant (its left limit, and the solution 2 ps after it),
+and between events only the samples a tolerance needs. The promise: the
+straight line between two consecutive stored samples is within
+<code>max(output_rtol * range, atol, floor)</code> of the exact solution at every
+instant of the line, for every stored column (states, node voltages,
+branch currents). <code>range</code> is the column's range over the run so far
+(through the end of the exact step holding the line, at least 1e-3 of
+its peak); <code>atol</code> is the run's absolute tolerance (default 1e-9). No
+column is promised below its own rounding floor (<code>floor</code>, 16·eps times
+the sum of the magnitudes of the terms it is evaluated from): a column
+whose bound only fits through its floor is certified constant up to
+rounding at that floor and counted in <code>res.diagnostics['output_grid']</code>
+(<code>n_output_floored</code>, <code>output_floor_max</code>, <code>output_floor_by_column</code>). A
+fast mode whose content does not decay between two instants of one flow
+as its own closed form says (the eigenbasis's error, not a transient) is
+taken out of the bound of a step it cuts; where that lengthens the step the
+bound with it is the column's floor there: counted in <code>n_output_inconsistent</code>, with one RuntimeWarning
+(<code>output_inconsistent</code>). A source corner (a pulse or PWM edge) is always a stored sample. The sample
+stored at an event is its left limit (the right limit is
+<code>res.right_limit_states</code>, <code>pulsim.with_event_limits</code>); after an event
+that changed the mode or a source's piece the solution 2 ps later is a
+stored sample as well, so plain interpolation of <code>res.times</code> draws a
+jump of a node voltage as a jump (over those 2 ps, the one line the
+promise does not cover) and not as a ramp to the next sample. The
+"exact solution" of the promise is the flow WITH the parasitic cluster
+projected at each event: modes whose time constant is below 1e-6 of the
+run's resolved time scale are settled at the event instant (the rule-off
+run lets them decay; a diode turn-off's ~1 ns mode read 0.31 V apart for
+a few ns). Every projection is recorded in <code>diagnostics['output_grid']</code>
+(and, rule on or off, in <code>diagnostics['event_projections']</code>, the same
+keys; without the rule the cut is <code>dt_max / 100</code>):
+<code>n_projections</code>, <code>capped</code> (more projections than the 1000 records kept),
+<code>projection_max_by_column</code> (per stored column the largest amplitude a
+projection moved it by) and <code>projections</code> (the first 1000: instant <code>t</code>,
+largest <code>amplitude</code>, its <code>column</code>, the cluster's slowest time constant
+<code>tau</code>). Without the rule the record is read from the state alone (no
+recovery, so no extra source or <code>b_extra_fn</code> evaluation): <code>amplitude</code> is
+the largest state move, <code>column</code> is None and <code>projection_max_by_column</code>
+is zero. Recorders on such a run read a window's min / max inside
+each exact step from its closed form where one exists (a constant plus one
+damped sinusoid or at most two real exponentials); elsewhere the step ends
+are kept and counted (<code>res.recorder_feed['closed_form']['n_extrema_ends']</code>). Where the
+4096-sample cap per interval, a mode without a diagonalising basis, or
+the run's 2e6-sample budget suspends the promise, the diagnostics say
+so and the run warns. <code>benchmarks/tools/output_rule_referee.py</code> checks
+the promise on the benchmark set. It reads each stored line against a
+rule-off reference run, and beside that the reference's own chord between
+the line's two instants (which a sub-fs offset of the two runs' events does
+not move); a unit passes only when both readings are within the promise,
+and one where they disagree is reported as <code>inside_band</code>, not as a pass.
+A unit that does not pass on the reference is decided on its own flow: the
+same run at <code>output_rtol / 100</code> stores about ten points of the same exact
+steps inside each line, and the lines the reference flagged are read
+against them (<code>ratio_dense_lower</code>; <code>ratio_dense_upper</code> is an estimate, not
+a bound: a polynomial through the error at those points and the line's
+ends). A unit whose own flow cannot be read that way (the rule cuts the
+steps themselves, a state kick) is not decided by it. A declared observable that is not a stored
+column (a switch current, a node difference) is outside the promise: it is
+read and reported in <code>outside_promise</code>. A fixed linear combination of stored
+columns, such as a DC bus <code>v(p) - v(n)</code>, is bounded by its terms: the line
+between two samples of <code>Σ c_j y_j</code> is <code>Σ c_j</code> times the lines of the <code>y_j</code>,
+so its distance to the flow is at most <code>Σ |c_j| · bound_j</code> (each <code>bound_j</code>
+on its own column's range), not <code>output_rtol</code> times the combination's own
+range; on the branch-form three-phase overlap bridge the bus reads 1.11 of its
+own-range bound and 0.96 of the sum of its two nodes'. A switch current recovered from
+the states AND the mode jumps at the mode's events and has no such bound. Two
+runs of one circuit (the rule on and off, or two <code>output_rtol</code>) can place
+one event a few ns apart (a diode turn-off inside its decision band is
+located on each run's own scan points: up to 5.8 ns on the conductance-form
+overlap bridge, 2.4 ns at 119 µs with its bus jumping 40.5 V there; in general
+within B/|ġ| of the true crossing, B the signal's significance band and ġ its rate: 25 µs
+on a single-phase bridge whose last ON diode carries only the OFF diodes' leakage, signal
+1e-13 V at 5.2e-9 V/s, where runs at <code>dt</code> = 1e-5 and 1e-6 differ by 2 µs): read one run
+against the other away from the events, or against its own flow at
+<code>output_rtol / 100</code>. A unit whose stored columns
+pass while such a column reads above the bound gets the verdict
+<code>outside_promise</code>, not <code>pass</code>. A unit the tool cannot compare says why in
+<code>not_comparable_reason</code>. A cut step is never shorter than 128 ulps of <code>t</code>
+(a 0.4 ps mode after a commutation is resolved, not clamped at 1.4e-14 s).</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../c-block/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Custom Code Blocks (C / C++ / Python)">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Custom Code Blocks (C / C++ / Python)
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../api-reference/" class="md-footer__link md-footer__link--next" aria-label="Next: API Reference">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                API Reference
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+</div>
+      
+        <div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/lgili/Pulsim" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.7.2 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2024 Fonticons, Inc.--><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8M97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    <script id="__config" type="application/json">{"base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.expand", "navigation.top", "navigation.footer", "navigation.instant", "navigation.tracking", "content.action.edit", "content.action.view", "content.code.copy", "content.code.annotate", "toc.follow"], "search": "../assets/javascripts/workers/search.f8cc74c7.min.js", "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.60a45f97.min.js"></script>
+      
+        <script src="../assets/js/katex.js"></script>
+      
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+      
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+      
+    
+  </body>
+</html>
