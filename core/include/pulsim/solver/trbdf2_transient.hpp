@@ -691,12 +691,36 @@ inline SimulationResult run_transient_trbdf2(
                         b_extra_fn ? "a b_extra_fn" : !pool.device_losses().empty() ? "device losses" : nullptr,
                         &cm.notes, true, true, true);
     }();
+    // An island with a node only a winding brings in (shifted by w < 1 of the island) is
+    // corrected at every solve, not only on its stored rows: the raw solve's round-off common
+    // mode moves that node by w·alpha only, so a difference across its winding or its diode is
+    // off by ~(1 - w)·alpha (eps·C/(h·g): ~5e3 V at 2 fs). Read by a diode it held Dout OFF
+    // across a turn-off edge (a 6.3e4 V row); committed as a slot it compounded step to step
+    // (1e283 V; two-tie flyback, ulp-perturbed ties). Elsewhere the shift is uniform and the
+    // raw solve's differences are exact: those runs keep their solves and steps, bit for bit.
+    const bool cm_u = cm_on && !cm.u_node.empty();
+    // the largest capacitor with an end in a corrected island (its probe-noise rule, below)
+    const Real cm_c = [&]() -> Real {
+        Real c = 0;
+        if (!cm_u) return c;
+        const auto in_isl = [&](Index v) {
+            return v >= 0 && v < static_cast<Index>(cm.sn.size()) && cm.sn[static_cast<Size>(v)] >= 0;
+        };
+        for (const auto& e : history.entries()) {
+            if (e.kind == pwl::DevicePool::StoredKind::Capacitor && (in_isl(e.from) || in_isl(e.to))) {
+                c = std::max(c, e.C_or_L);
+            }
+        }
+        return c;
+    }();
     // m: the mode the row was solved under, dt_f: its trapezoidal companion's dt (0: its
     // states held, as the diode right limit's). A node only a winding brings into the island,
     // tied by a resistor (the two-tie flyback's sec_pos), shifts by its weight: its tie, its
     // diode and its winding's dt_f/(2L) (sec_gnd 1058 V off on a 2 fs row before)
+    Real cm_amax = 0;   // the largest common mode removed since trap_solve began (its round-off)
     auto island_cm = [&](Vector& xs, const SwitchStateMask& m, Real dt_f) PULSIM_STEP_DRIVER {
         cm.apply(xs, pool, nullptr, &m, nullptr, nullptr, dt_f);
+        if (cm.alpha.size() > 0) cm_amax = std::max(cm_amax, cm.alpha.cwiseAbs().maxCoeff());
     };
     // a row stored from a vector that is also a Newton warm start or a crossing signal:
     // shift a copy (those keep the solve's own values, as before)
@@ -1204,6 +1228,7 @@ inline SimulationResult run_transient_trbdf2(
         // the single solve point (refactor-unified-transient-stepper
         // group 2): the stage's step context (t0 + dt: the external
         // devices' ctx->t), then the right-hand side and the dispatch
+        cm_amax = 0;
         const bool ok = step::solve_stage(
             step_ctx, step::Trapezoidal::stage(dt), t0 + dt, [&] {
                 history.compute_b_extra(dt, b_stage);
@@ -1212,6 +1237,7 @@ inline SimulationResult run_transient_trbdf2(
                 return solve_dispatch(m, dt, b_stage, out_x, /*trap=*/true);
             });
         if (stats_out) { ++stats_out->n_solves; }
+        if (ok && cm_u) [[unlikely]] island_cm(out_x, m, dt);   // before a diode or a slot reads it
         return ok;
     };
 
@@ -1305,6 +1331,24 @@ inline SimulationResult run_transient_trbdf2(
             if (ok && newton_roundoff.accepted && newton_roundoff.fixed_point
                 && dt_try < dt_cap) {
                 ok = false;
+            }
+            // A corrected island's probe holds its capacitors' voltages only to eps·|alpha| (the
+            // common mode the correction removed, ~eps·C/(h·g): 1.2e5 V on a 2 fs probe of the
+            // flyback's 47 uF on 1 MOhm ties), and what follows reads currents from it (2C/h·dv
+            // in a slot: 1e-11 V is 0.33 A of Cout's). A Dout turn-off decided on such a probe
+            // held 1.4 mA in the winding: its right limit read 1377 V through the ties (15 of
+            // 120 two-tie draws, ulp-perturbed values). Retaken longer while that noise is
+            // above the tolerance (it falls as 1/h^2), as a stalled one.
+            if (ok && cm_u && dt_try < dt_cap && cm_c > Real{0}) [[unlikely]] {
+                Real i_scale = 0;
+                for (const auto& e : history.entries()) {
+                    if (e.kind == pwl::DevicePool::StoredKind::Capacitor) {
+                        i_scale = std::max(i_scale, std::abs(e.i_prev));
+                    }
+                }
+                const Real noise = Real{8} * std::numeric_limits<Real>::epsilon() * cm_amax
+                                   * Real{2} * cm_c / dt_try;
+                if (noise > opts.rtol * i_scale + opts.atol) ok = false;   // counted as a retry
             }
             last_probe_dt = dt_try;
             last_probe_ok = ok;
@@ -3887,6 +3931,9 @@ inline SimulationResult run_transient_trbdf2(
                 h = std::max(h * Real{0.25}, h_min);
                 return step::Verdict::Reject;
             }
+            // shortcut: only the last stage is corrected (its commit's slots); the inner
+            // stages read the raw ones. Correct each in ed_stages if a loose island needs it.
+            if (cm_u) [[unlikely]] island_cm(x_1, mask_step, hg);
             x_g = ed_y[0];
             return step::Verdict::Accept;
         };
@@ -4312,6 +4359,16 @@ inline SimulationResult run_transient_trbdf2(
                 stage_ok = stage_ok &&
                     solve_dispatch(mask_step, hg, b_stage, x_1, /*trap=*/false);
                 ++st.n_solves;
+                // Both stages before the estimate, a diode's crossing and the commit read them;
+                // x_g only once stage 2 has: the correction moves a winding-only node by w·alpha
+                // but not the winding's current, so a corrected x_g breaks that winding's
+                // trapezoidal law by G·(1-w)·alpha (5.8e-10 A on a 1.4 ps landing), and stage 2
+                // carried that into the row (1.3 mV through a 2 MOhm tie). A raw x_g read by the
+                // crossing misplaced a Dout turn-off: its right limit 1377 V, 1.4 mA in the ties.
+                if (stage_ok && cm_u) [[unlikely]] {
+                    island_cm(x_1, mask_step, hg);
+                    island_cm(x_g, mask_step, hg);
+                }
                 if (sens.on() && stage_ok) [[unlikely]] {
                     sens_stage(1, sdirk ? step::psi_sdirk_stage2(hg, (Real{1} - gs) / gs)
                                         : step::psi_bdf2_stage2(hg), mask_step, hg,
@@ -5982,7 +6039,7 @@ inline SimulationResult run_transient_trbdf2(
                     }
                 }
                 x = x_1;
-                if (cm_on) [[unlikely]] island_cm(x, mask_step, hg);
+                if (cm_on && !cm_u) [[unlikely]] island_cm(x, mask_step, hg);   // cm_u: at its solve
                 x_sig = x;
                 // a landed step ends ON its instant (h was set from it)
                 t = h == t_land - t ? t_land : t + h;

@@ -339,6 +339,13 @@ A number that only the state log holds is re-measured before any work is planned
     sum 1059 V -> 1.2e-13 V (two ties), 1587 V -> 6.8e-14 V (three); rows more than 1 ns from
     an event within 6.5e-5 V of `dsed` (1.2e-3 V before). Pinned in
     `python/tests/test_followup_cut_row_common_mode.py` and `core/tests/step/test_island_cm.cpp`
+  - 2026-12-09 (`fix/trbdf2-open-items-2`, ulp fuzz): the first version read up to 7.4e270 V
+    under 2e-16 parameter perturbations (stored rows corrected, probes and committed stages raw).
+    Such an island is now corrected at every solve (stage 2 reads stage 1 as solved), and a probe
+    whose capacitor noise eps·alpha·2C/h is above the tolerance is retaken longer. 120 draws per
+    case: no row or right limit above 30 V, far rows <= 2.3e-4 V off `dsed`; islands without such
+    a node bit for bit (61 draws each of a one-tie flyback, a buck, a rectifier). Pinned with the
+    draws written out (`test_flyback_trbdf2_several_ties_under_ulp_perturbed_values`)
 
 ## 8. The parked `trbdf2` probe-solve pivot work
 - State: branch `fix/trbdf2-probe-solve-pivot-loss` (local and origin, 80284711; two commits,
