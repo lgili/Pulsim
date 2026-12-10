@@ -346,6 +346,11 @@ A number that only the state log holds is re-measured before any work is planned
     case: no row or right limit above 30 V, far rows <= 2.3e-4 V off `dsed`; islands without such
     a node bit for bit (61 draws each of a one-tie flyback, a buck, a rectifier). Pinned with the
     draws written out (`test_flyback_trbdf2_several_ties_under_ulp_perturbed_values`)
+  - 2026-12-09 (review with perturbed circuits): `integrator='esdirk43'` keeps the stored-row
+    correction (every-solve read its first 20 ns row 0.051 V off on every draw; stored-only on
+    13 of 122 draws, later rows <= 6.4e-4 V), and an island tied only from winding-only nodes (the
+    flyback tied from `sec_pos` alone: 13 of 731 draws diverged) is refused with a note on `trbdf2`
+    (`test_flyback_esdirk43_several_ties_keeps_its_rows`, `..._tied_only_from_sec_pos_is_refused`)
 
 ## 8. The parked `trbdf2` probe-solve pivot work
 - State: branch `fix/trbdf2-probe-solve-pivot-loss` (local and origin, 80284711; two commits,

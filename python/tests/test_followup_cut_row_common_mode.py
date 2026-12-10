@@ -158,7 +158,7 @@ _TIES = {"two_equal": {"sec_gnd": 1e6, "sec_pos": 1e6},
          "three_unequal": {"sec_gnd": 1e6, "sec_pos": 2e6, "vout": 5e5}}
 
 
-def _run_ties(ties, engine, dt=None, ks=None):
+def _run_ties(ties, engine, dt=None, ks=None, t_end=2e-3, **opts):
     """ks: an ulp draw, 1 + k·2.2e-16 on Cout, R_L and each tie in turn (pulsim_wt/tools/
     fuzzplug.py's perturbation, written out)."""
     f = iter([1.0 + k * 2.2e-16 for k in ks] if ks else [])
@@ -176,7 +176,7 @@ def _run_ties(ties, engine, dt=None, ks=None):
     kw = {"dt": 1e-7} if engine == "pwl" else {} if dt is None else {"dt": dt}
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
-        res = p.simulate(b, t_end=2e-3, engine=engine, switch_fn=pwm, **kw)
+        res = p.simulate(b, t_end=t_end, engine=engine, switch_fn=pwm, **kw, **opts)
     return p.with_event_limits(res), [str(x.message) for x in w]
 
 
@@ -667,7 +667,7 @@ def test_flyback_trbdf2_several_ties_rows_match_dsed(case):
     assert max(err.values()) <= 1e-3, err
 
 
-def _far_from_events_err(view, ex):
+def _far_from_events_err(view, ex, min_far=2000, rows=True):
     """Per secondary node: trbdf2's rows more than 1 ns after every switch edge (100 kHz, D = 0.4)
     and Dout's located events against dsed's 1 ns grid. A row ON an edge (the landing that ends
     there) belongs to it: arange puts the edge a rounding after it (1.6340000000000002e-3)."""
@@ -675,8 +675,8 @@ def _far_from_events_err(view, ex):
     ev = np.sort(np.concatenate([np.arange(0.0, 2e-3 + 1e-9, 1e-5), np.arange(4e-6, 2e-3, 1e-5),
                                  [c.t_estimated for c in view.commutation_events]]))
     k = np.maximum(np.searchsorted(ev, t + 1e-15, side="right") - 1, 0)
-    far = t - ev[k] > 1e-9
-    assert far.sum() > 2000
+    far = (t - ev[k] > 1e-9) & rows
+    assert far.sum() > min_far
     return {n: float(np.abs(np.asarray(view.v(n))[far] - np.interp(t[far], te, np.asarray(ex.v(n)))).max())
             for n in ("sec_gnd", "sec_pos", "vout")}
 
@@ -744,3 +744,35 @@ def test_flyback_trbdf2_one_tie_keeps_its_rows_under_ulp_perturbed_values():
     ex, _ = _run_ties(ties, "dsed", dt=1e-9, ks=[4, -3, -5])
     err = _far_from_events_err(view, ex)
     assert max(err.values()) <= 3e-4, err
+
+
+@pytest.mark.parametrize("case", list(_TIES))
+def test_flyback_esdirk43_several_ties_keeps_its_rows(case):
+    """Review (2026-12-09): esdirk43 corrected at every solve (as TR-BDF2 now is) read its first
+    20 ns row 0.051 V off on sec_gnd (11.349 V for 11.400 V; three ties 0.075 V) on every draw.
+    It keeps the stored-row correction: rows from 0.1 us on and more than 1 ns from an event
+    within 4.7e-4 V of dsed (three ties 6.4e-4 V); bound 2e-3 V. Still open: on some ulp draws
+    (13 of 122) the start takes a 2e-13 s step from the inconsistent t = 0 row, and the ESDIRK
+    step after it reads the 20 ns row 0.0514 V off; bound 0.1 V there (about 2x)."""
+    ties = _TIES[case]
+    view, _ = _run_ties(ties, "trbdf2", integrator="esdirk43")
+    ex, _ = _run_ties(ties, "dsed", dt=1e-9)
+    t, te = np.asarray(view.times), np.asarray(ex.times)
+    late = t >= 1e-7
+    for n in ("sec_gnd", "sec_pos", "vout"):
+        d = np.abs(np.asarray(view.v(n)) - np.interp(t, te, np.asarray(ex.v(n))))
+        assert d[(t > 1e-9) & ~late].max() <= 0.1, n
+    err = _far_from_events_err(view, ex, min_far=500, rows=late)
+    assert max(err.values()) <= 2e-3, err
+
+
+def test_flyback_trbdf2_tied_only_from_sec_pos_is_refused():
+    """Review (2026-12-09): a single tie, from sec_pos (the node only the winding brings in),
+    makes the shift that tie's KCL over sec_pos's weight (~1e-3 behind Dout OFF): 13 of 731 ulp
+    draws then grew without bound from a Dout turn-off (1.9e37 V), and correcting only the stored
+    rows diverged too (1.5e235 V). Such an island is refused, with a note naming the tie (the
+    rows are then the uncorrected solve's, as before the correction existed: some ulp draws abort
+    with a non-finite step at the 4 us turn-off, so the run stops at 1 us; the note is setup's)."""
+    _, msgs = _run_ties({"sec_pos": 1e6}, "trbdf2", t_end=1e-6)
+    assert any("floating capacitor island" in m and "'R_tie0'" in m and "only an inductor brings in" in m
+               for m in msgs), msgs

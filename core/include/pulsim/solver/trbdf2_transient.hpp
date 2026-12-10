@@ -698,7 +698,10 @@ inline SimulationResult run_transient_trbdf2(
     // across a turn-off edge (a 6.3e4 V row); committed as a slot it compounded step to step
     // (1e283 V; two-tie flyback, ulp-perturbed ties). Elsewhere the shift is uniform and the
     // raw solve's differences are exact: those runs keep their solves and steps, bit for bit.
-    const bool cm_u = cm_on && !cm.u_node.empty();
+    // esdirk43 keeps the stored-row correction: corrected at every solve its first 20 ns row
+    // read 0.051 V off on every draw (sec_gnd 11.349 V for 11.400 V); stored-only on 13 of 122
+    // ulp draws (a 2e-13 s start step first), rows from 0.1 us on within 6.4e-4 V
+    const bool cm_u = cm_on && !cm.u_node.empty() && opts.integrator == 0;
     // the largest capacitor with an end in a corrected island (its probe-noise rule, below)
     const Real cm_c = [&]() -> Real {
         Real c = 0;
@@ -3931,9 +3934,6 @@ inline SimulationResult run_transient_trbdf2(
                 h = std::max(h * Real{0.25}, h_min);
                 return step::Verdict::Reject;
             }
-            // shortcut: only the last stage is corrected (its commit's slots); the inner
-            // stages read the raw ones. Correct each in ed_stages if a loose island needs it.
-            if (cm_u) [[unlikely]] island_cm(x_1, mask_step, hg);
             x_g = ed_y[0];
             return step::Verdict::Accept;
         };
