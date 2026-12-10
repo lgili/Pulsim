@@ -381,6 +381,41 @@ def test_ll13_roundoff_draws_run_and_agree_with_nominal(draw, monkeypatch):
         assert np.max(np.abs(y - y0)) / span < 5e-5
 
 
+# The retake's scale test must not read an UNRELATED source: a first cut took the
+# largest node voltage / source value anywhere, so a 2 MV supply on its own node
+# aborted all 34 draws again, a 2 MA current source (amperes read as volts) too,
+# and a 2 MV 125 kHz PWM half of them, by its instantaneous value. Measured
+# 2026-12-10: 34 of 34 run with each.
+@pytest.mark.parametrize("extra", [
+    "{type: voltage_source, name: Vhv, nodes: [hv, 0], waveform: {type: dc, value: 2.0e6}}",
+    "{type: current_source, name: Ihv, nodes: [0, hv], value: 2.0e6}",
+    "{type: voltage_source, name: Vhv, nodes: [hv, 0], waveform: {type: pwm, v_high: 2.0e6,"
+    " v_low: 0.0, frequency: 125000, duty: 0.5, dead_time: 0.0, phase: 0.0}}",
+])
+def test_ll13_roundoff_draw_runs_beside_an_unrelated_megavolt_source(extra, tmp_path, monkeypatch):
+    bench = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path.insert(0, str(bench / "tools"))
+    import v1_reader  # noqa: PLC0415
+    src = bench / "circuits/switching/isolated/ll13_active_clamp_forward.yaml"
+    r_hv = "1e-7" if "current" in extra else "1e6"
+    y = tmp_path / "ll13_hv.yaml"
+    y.write_text(src.read_text().rstrip() + f"\n  - {extra}\n"
+                 f"  - {{type: resistor, name: Rhv, nodes: [hv, 0], value: {r_hv}}}\n")
+    k = {"C_clamp": 7, "Cout": -6, "Rload": 0}
+    for meth in ("add_resistor", "add_capacitor"):
+        orig = getattr(p.CircuitBuilder, meth)
+
+        def scaled(self, *a, _o=orig, **kw):
+            if a[0] in k:
+                a = (*a[:3], a[3] * (1.0 + k[a[0]] * 2.2e-16), *a[4:])
+            return _o(self, *a, **kw)
+        monkeypatch.setattr(p.CircuitBuilder, meth, scaled)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = v1_reader.load(y).run("trbdf2", rtol=1e-8, atol=1e-12)
+    assert r.times[-1] == pytest.approx(50e-6)
+
+
 # The nominal run those draws are compared with, against engine='pwl' at dt = 1 ns at
 # the same instants: measured 2026-12-10 at most 2.4e-6 of range (clamp_node; 3.1.0
 # 2.6e-6), 1.3e-6 / 1.1e-6 / 9.6e-7 on Lleak_prim / vout / Lout. The bound is ~8x.

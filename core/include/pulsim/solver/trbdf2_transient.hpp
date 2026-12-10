@@ -878,7 +878,7 @@ inline SimulationResult run_transient_trbdf2(
     // passes this replaced bit for bit: `out` is a zeroed buffer plus
     // b_extra_fn, never −0.0 (DECISIONS 21).
     step::SourceAccumulator src_acc{pool, graph};
-    Vector b_src, b_stage, x_g, x_1, x_trial;
+    Vector b_src, b_stage, x_g, x_1, x_trial, x_be;
     const bool has_iwave = src_acc.has_current_waveforms();
 
     // Source-only overlay at time `at_t` (no history terms).
@@ -1255,6 +1255,36 @@ inline SimulationResult run_transient_trbdf2(
         return ok;
     };
 
+    // A probe retaken LONGER (probe_solve's ladder) and committed as a step: the
+    // committed state is a backward-Euler step over dt from the start, not the
+    // probe's trapezoid, which reads the PRE-edge derivative slot and so carries
+    // dt/2 of the old slope (a 200 A cut into a diode clamp, the probe retaken to
+    // 5e-11 s: I(L1) 2.7e-4 of range off pwl at every rtol; at 1 kV and
+    // tol_newton_dx 1e-13, rtol 1e-8: 2.36e-5 -> 4.6e-6). Backward Euler over dt is the trapezoid
+    // over 2 dt from zero slots, with the sources at t0 + dt. False (the history
+    // restored): the caller keeps the probe.
+    std::vector<pwl::HistoryEntry> be_keep, be_zero;
+    auto be_probe_step = [&](const SwitchStateMask& m, Real t0, Real dt,
+                             Vector& out_x) -> bool {
+        history.snapshot_into(be_keep);
+        be_zero = be_keep;
+        for (auto& e : be_zero) {
+            (e.kind == pwl::DevicePool::StoredKind::Capacitor ? e.i_prev : e.v_prev) = Real{0};
+        }
+        history.restore(be_zero);
+        bool ok = false;
+        try {
+            ok = trap_solve(m, t0 - dt, Real{2} * dt, out_x) && out_x.allFinite();
+        } catch (const pwl::NewtonRoundoffBudgetExceeded&) {
+            history.restore(be_keep);
+            throw;
+        } catch (const std::runtime_error&) {
+            ok = false;
+        }
+        history.restore(be_keep);
+        return ok;
+    };
+
     // ---- probe solves: a conditioning floor learned on demand ----
     // A probe (the zero-time diode settle, every cascade) is a trap
     // step of h_probe_floor = span·1e-12, whose capacitor companion is
@@ -1363,17 +1393,20 @@ inline SimulationResult run_transient_trbdf2(
                                 > opts.tol_newton_dx)) {
                     return false;
                 }
-                // ...a magnitude the edge made: the start state and the sources
-                // are within that allowance. A supply past it puts its nodes there
-                // legitimately: without this test a 1.2 MV buck (or 400 V at
-                // tol_dx 1e-13) had its probes retaken and I(L1) went 2.2e-7 ->
-                // 1.1e-5 of range off pwl.
+                // ...a magnitude the edge made: over 100x every voltage present
+                // before it (the start's node voltages, the voltage sources'
+                // values; a current source's amperes are not volts). A supply
+                // puts its nodes there legitimately: retaken, a 1.2 MV buck's
+                // probes cost I(L1) 2.2e-7 -> 1.65e-6 of range off pwl. A ratio,
+                // not the allowance itself: an unrelated 2 MV source must not
+                // hide ll13's 3.5e8 V spike.
                 Vector src = nl_seg.b_constant;   // the DC sources' -V, then the waveforms
                 if (src.size() != static_cast<Index>(state_size)) src.setZero(static_cast<Index>(state_size));
                 src_acc.add(pool, graph, src, t0 + dt_try, Real{0});
-                if (Real{4} * std::numeric_limits<Real>::epsilon()
-                        * std::max(x.head(nn).cwiseAbs().maxCoeff(), src.cwiseAbs().maxCoeff())
-                    > opts.tol_newton_dx) {
+                const Real v_before = std::max(
+                    x.head(nn).cwiseAbs().maxCoeff(),
+                    src.size() > nn ? src.tail(src.size() - nn).cwiseAbs().maxCoeff() : Real{0});
+                if (!(out_x.head(nn).cwiseAbs().maxCoeff() > Real{100} * v_before)) {
                     return false;
                 }
                 const Vector& f = newton_ws.ro_f;
@@ -2909,7 +2942,11 @@ inline SimulationResult run_transient_trbdf2(
         if (lin && (dtp > hp * Real{1.0001} || probe_moved() || m_probe == x_mask) && commit
             && t_plus < opts.t_end - h_min
             && t_plus < queue.next_of(events::Kind::ControlTick) - h_min) {
-            step::commit(history, hs, x_trial, dtp, pwl::TrBdf2Stage::Trapezoidal);
+            const bool be = dtp > hp * Real{1.0001} && !hs.any() && !sens.on()
+                            && be_probe_step(m_probe, t, dtp, x_be);
+            if (be) x_trial = x_be;
+            step::commit(history, hs, x_trial, dtp,
+                         be ? pwl::TrBdf2Stage::BackwardEuler : pwl::TrBdf2Stage::Trapezoidal);
             if (learn_gates) {
                 gate.learn_toggles(diodes.num_gated() > 0 ? switch_fn(t_gates)
                                                           : m_probe, t);
@@ -2931,7 +2968,7 @@ inline SimulationResult run_transient_trbdf2(
             result.record_switch_state(m_probe);
             device_state_once(t, x);
             if (hooks) hooks->accepted(t_hook0, t, x, m_probe);
-            if (lt) lt->accept_step(t_hook0, t, x, m_probe, nullptr, 0.5, 0, 0.5);
+            if (lt) lt->accept_step(t_hook0, t, x, m_probe, nullptr, be ? 0 : 0.5, 0, be ? 1 : 0.5);
             if (structure.active()) reinit.note(m_probe);
             x_mask = m_probe;
             x_mask_known = true;
