@@ -115,6 +115,10 @@ Limits measured on the 25 v2 examples (all render to SVG):
 
 ### Per-cell position hints
 
+Superseded in 3.1.0: `CircuitBuilder.set_position(name, layer=, slot=, x=, y=)`
+and the YAML `position:` block give the native backend placement hints
+(`docs/schematic-rendering.md`). The text below describes 1.3 to 3.0.
+
 `pulsim.schematic.render(...)` no longer exposes a `position_hints=`
 keyword. The previous prototype always raised `NotImplementedError`
 when a non-empty dict was passed — neither the deprecated `netlistsvg`

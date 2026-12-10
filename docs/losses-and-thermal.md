@@ -596,6 +596,35 @@ capacitor to ground starts at 0 °C from a zero initial state, and the
 first events read that (tie the capacitors to the ambient node, as
 above, or start from a DC operating point).
 
+### Electrical-thermal feedback (`electrical_feedback=True`)
+
+By default the junction temperature changes the *heat* a device books
+but not its electrical behaviour: the device keeps the `(V_f, g_on)` it
+was built with. Since 3.1.0 a device with an on-state table can follow
+its temperature:
+
+```python
+v_on = p.ConductionTable([0.0, 10.0, 20.0], [25.0, 125.0],
+                         [0.0, 0.0, 1.0, 1.4, 2.0, 2.8])   # V_on(i, Tj)
+b.set_device_losses("S1", junction="tj1", V_on=v_on, conduction="table",
+                    electrical_feedback=True, dT_refresh=5.0)
+```
+
+Each time the junction has moved by more than `dT_refresh` °C since the
+last fit, the kernel re-fits the device's drop and conductance from
+`V_on(i, T_j)` at the present temperature and continues with them. Two
+paralleled devices with a positive temperature coefficient then share
+current by temperature (the hotter one takes less), which the default
+does not show.
+
+- `engine='pwl'` only, like every `set_device_losses` port.
+- The builder is not modified; a second run starts from the built values.
+- `res.device_energy("S1")["electrical_refreshes"]` counts the refits.
+- A smaller `dT_refresh` follows the table more closely and refits more
+  often; each refit refactors the device's stamps.
+- `resume_from` continues the fitted values. A snapshot written with the
+  feedback on is refused by 3.0.0 and 3.0.1.
+
 ## Device-level switching energy — `add_power_mosfet`
 
 To simulate the switching transient itself instead of annotating it,
