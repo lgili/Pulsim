@@ -160,8 +160,82 @@ def test_a_bad_switch_wire_is_refused_by_name(wire, text):
     with pytest.raises(ValueError, match=text):
         p.add_c_block(b, inputs=[], outputs=[wire], dt=50e-6,
                       code="out[0] = 1.0;")
-    # nothing half-added: the builder still runs, undriven switches open
     assert not getattr(b, "_c_blocks", None)
+
+
+def _names(b):
+    g = b.graph
+    return [g.branch_name(i) for i in range(g.num_branches)]
+
+
+@pytest.mark.parametrize("wires, text", [
+    ([("v", "r", "gnd"), ("gate", "nope")], "not a controlled switch"),
+    ([("v", "r", "gnd"), ("gate", "D1")], "a diode has no gate"),
+    ([("v", "r", "gnd"), ("duty", "S1", 1e4), ("gate", "S1")],
+     "two output wires drive switch 'S1'"),
+    ([("v", "r", "gnd"), ("x", "r", "gnd")], "is not"),
+])
+def test_a_refused_block_leaves_the_builder_as_it_was(wires, text):
+    b = _circuit()
+    b.add_diode("D1", "gnd", "a", 1e3, 1e-9)
+    before = _names(b)
+    with pytest.raises(ValueError, match=text):
+        p.add_c_block(b, inputs=[], outputs=wires, dt=50e-6,
+                      code="out[0] = 1.0;")
+    assert _names(b) == before          # no source left behind
+    p.add_c_block(b, inputs=[], outputs=[("v", "r", "gnd"), ("gate", "S1")],
+                  dt=50e-6, code="out[0] = 2.0; out[1] = 1.0;")
+    assert p.simulate(b, 1e-4, dt=1e-6).v("r")[-1] == pytest.approx(2.0)
+
+
+def test_a_second_block_cannot_take_a_driven_switch():
+    b = _circuit()
+    p.add_c_block(b, inputs=[], outputs=[("duty", "S1", 1e4)], dt=50e-6,
+                  code="out[0] = 0.3;", name="A")
+    with pytest.raises(ValueError, match="already driven by a C block"):
+        p.add_c_block(b, inputs=[], outputs=[("gate", "S1")], dt=1e-4,
+                      code="out[0] = 1.0;", name="B")
+
+
+def test_two_blocks_at_their_own_rates():
+    b = _circuit()
+    p.add_c_block(b, inputs=[], outputs=[("duty", "S1", 10e3)], dt=50e-6,
+                  code="out[0] = 0.3;", name="A")
+    h = p.add_c_block(b, inputs=[], outputs=[("gate", "S2")], dt=20e-6,
+                      name="B", code="""
+        long n = (long)(size_t)*state; *state = (void*)(size_t)(n + 1);
+        out[0] = (n % 5) < 2;""")
+    res = p.simulate(b, T_END, dt=1e-6)
+    assert res.avg("v(a)") == pytest.approx(0.3 * VIN, rel=1e-4)
+    assert res.avg("v(c)") == pytest.approx(0.4 * VIN, rel=1e-4)
+    assert h.n_fires == 100
+
+
+def test_the_variable_step_engine_lands_the_edges():
+    # duty 0.3 of a 100 us carrier: OFF edges at 30 us + k * 100 us, each a
+    # stored instant; the gate of S2 moves at the block steps 100 us apart
+    b, _ = _with_block()
+    res = p.simulate(b, T_END, engine="trbdf2")
+    t, va, vc = res.times, res.v("a"), res.v("c")
+    falls = [t[i] for i in range(1, len(t)) if va[i - 1] > 5.0 > va[i]]
+    assert len(falls) == 20
+    assert falls == pytest.approx([30e-6 + k * 100e-6 for k in range(20)],
+                                  abs=1e-7)
+    s2 = [t[i] for i in range(1, len(t)) if vc[i - 1] > 5.0 > vc[i]]
+    assert s2 == pytest.approx([100e-6 + k * 200e-6 for k in range(10)],
+                               abs=1e-7)
+
+
+@pytest.mark.parametrize("engine, kw", [("pwl", dict(dt=1e-6)),
+                                        ("trbdf2", {})])
+@pytest.mark.parametrize("name", ["S1.duty", "R1.R"])
+def test_sensitivities_are_refused_by_name(engine, kw, name):
+    # the block's duty is no parameter of the run (the probe of the gate's
+    # period never ended: the block does not tick there)
+    b, _ = _with_block()
+    with pytest.raises(p.UnsupportedError) as ei:
+        p.simulate(b, T_END, engine=engine, sensitivities=[name], **kw)
+    assert ei.value.feature in ("sensitivities", "c_blocks")
 
 
 def test_the_exact_engine_still_refuses_the_block():

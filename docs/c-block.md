@@ -233,7 +233,8 @@ Input wires are resolved to state-vector locations when you call
 
 ### Outputs (drive)
 
-Each output wire creates **one controlled source**:
+Each of these output wires creates **one controlled source** (the
+wires that drive a switch instead are in the next section):
 
 | Wire | Imposes |
 |---|---|
@@ -275,16 +276,23 @@ res = p.simulate(b, t_end=20e-3, dt=1e-6)      # no switch_fn needed
   and write to a `gate` output can only change at a block step.
 - **`duty`** has the engine's: the carrier edges follow
   `pulsim.control.pwm_on(t, 1/freq_hz, duty, phase_s)`. `trbdf2` lands a
-  step on each edge; `pwl` takes an edge at the grid step it falls in
-  (pick `dt` so the carrier period is a whole number of steps), or splits
-  the step at it with `discontinuity_restart=True,
-  enable_substep_state_correction=True`. The duty is re-read at every
+  step on each edge and `pwl` splits the step at it (its default since
+  3.0; with `discontinuity_restart=False` or
+  `enable_substep_state_correction=False` the edge moves to a grid
+  step). The duty is re-read at every
   block step, so a block slower than the carrier updates it once per
   several periods and a faster one can move it inside a period.
-- Give each switch one driver. A `switch_fn=` or closed loop passed to
-  `simulate()` keeps driving its own switches; a switch that both it and
-  a block set is ON when either says ON.
-- A switch no wire and no `switch_fn` drives stays open.
+- The switch is named (`"S1"`): a switch, MOSFET, IGBT or thyristor
+  added before the block. A diode has no gate and is refused.
+- Give each switch one driver. Two gate / duty wires on one switch are
+  refused. A `switch_fn=` or closed loop passed to `simulate()` keeps
+  driving its own switches; a switch that both it and a block set is ON
+  when either says ON.
+- A switch no wire and no `switch_fn` drives stays open, whatever
+  `undriven=` says (that policy applies only when nothing at all drives
+  the circuit's switches).
+- `simulate(sensitivities=...)`, `periodic_steady_state` and the exact
+  engine refuse a circuit whose block drives switches, by name.
 
 ---
 

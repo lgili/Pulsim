@@ -3257,11 +3257,13 @@ def _step_sensitivities(plan, names):
     ctl = d.control
     if (d.user_b_extra_fn is not None or d.user_step_observer is not None
             or d.user_closed_loops or (ctl is not None and ctl.ticks)
-            or d.mmc_arms or d.on_cache is not None):
+            or d.mmc_arms or d.on_cache is not None
+            or _c_block_drives_switches(plan.builder)):
         raise _unsupported(
             engine, "sensitivities",
             f"simulate(engine={engine!r}, sensitivities=...): a b_extra_fn, "
-            "step_observer, closed loop, control tick, mmc_arms or on_cache "
+            "step_observer, closed loop, control tick, C block that drives "
+            "switches, mmc_arms or on_cache "
             "hook feeds the circuit values the sensitivity recurrence cannot "
             "differentiate. Use engine='dsed' for a closed loop.")
     via = (plan.step.via_simulation if engine == "pwl"

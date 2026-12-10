@@ -240,12 +240,25 @@ def _switch_output(builder, wire, name):
             f"add_c_block({name!r}): a switch output wire is ('gate', switch)"
             f" or ('duty', switch, freq_hz[, phase_s]); got {wire!r}")
     sw = wire[1]
+    from ._pulsim import _switch_census  # type: ignore[import-not-found]
     try:
-        builder.switch_index_of(sw)
+        # a diode has a bit too, but the solver owns it: a gate does nothing
+        ok = isinstance(sw, str) and int(builder.switch_index_of(sw)) in set(
+            _switch_census(builder.graph, builder.pool)[2])
     except Exception:  # noqa: BLE001 - the builder's own lookup error
+        ok = False
+    if not ok:
         raise ValueError(
             f"add_c_block({name!r}): output wire {wire!r}: {sw!r} is not a "
-            "controlled switch of this circuit (add the switch first)") from None
+            "controlled switch of this circuit (name a switch, MOSFET, IGBT "
+            "or thyristor added before the block; a diode has no gate)")
+    taken = [ch for ch, s in getattr(_c_graph_of(builder), "_gate_sinks", ())
+             if s[1] == sw]
+    if taken:
+        raise ValueError(
+            f"add_c_block({name!r}): output wire {wire!r}: switch {sw!r} is "
+            f"already driven by a C block output ({taken[0]}); give each "
+            "switch one gate / duty wire")
     if kind == "gate":
         return ("gate", sw)
     freq = float(wire[2])
@@ -639,11 +652,24 @@ def add_c_block(builder,
 
     in_locs = [_resolve_input(builder, w) for w in inputs]
     src_names = [f"{name}_out{k}" for k in range(n_out)]
+    # every wire checked before the first source is added: a refused call
+    # leaves the builder as it was
     gates = {}
     for k, w in enumerate(outputs):
         if isinstance(w, (tuple, list)) and w and w[0] in _GATE_KINDS:
             gates[k] = _switch_output(builder, w, name)
-        else:
+            if any(g[1] == gates[k][1] for j, g in gates.items() if j != k):
+                raise ValueError(
+                    f"add_c_block({name!r}): two output wires drive switch "
+                    f"{gates[k][1]!r}; give each switch one gate / duty wire")
+        elif not isinstance(w, (tuple, list)) or len(w) != 3 \
+                or w[0] not in _V_KINDS + _I_KINDS:
+            raise ValueError(
+                f"add_c_block({name!r}): output wire {w!r} is not ('v', n+, "
+                "n-), ('i', n+, n-), ('gate', switch) or ('duty', switch, "
+                "freq_hz[, phase_s])")
+    for k, w in enumerate(outputs):
+        if k not in gates:
             _add_output_source(builder, w, src_names[k])
 
     if lib is not None:
