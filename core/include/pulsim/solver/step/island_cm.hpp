@@ -56,6 +56,7 @@ struct IslandCommonMode {
     std::vector<Real> u_ind_l;
     std::vector<std::array<Index, 2>> u_ind_e;   // per u_ind: its ends
     std::vector<Index> u_ind_iv;                 // per u_ind: its current's unknown (-1: none)
+    bool loose_tied = false;   // stage_g: an island tied to ground only from its loose nodes
     std::vector<Index> i_comp, i_loc;         // per island: its resistor-joined component, index in it
     std::vector<std::vector<Index>> c_isl;    // per component: its islands
     std::vector<char> c_w;                    // per component: it has U nodes
@@ -184,6 +185,22 @@ struct IslandCommonMode {
                 }
                 bad.push_back({a, 32, bi});
                 bad.push_back({b, 32, bi});
+            }
+        }
+        loose_tied = false;
+        std::vector<char> ct(static_cast<Size>(nn) + 1, 0);   // per root: a tie from a core node
+        for (const Index bi : res) {
+            const Index a = graph.branch(bi).from, b = graph.branch(bi).to;
+            if ((find(a) == g0) == (find(b) == g0)) continue;
+            const Index v = find(a) == g0 ? b : a;
+            if (!lt[static_cast<Size>(v)]) ct[static_cast<Size>(find(v))] = 1;
+        }
+        for (const Index bi : res) {
+            const Index a = graph.branch(bi).from, b = graph.branch(bi).to;
+            if (!stage_g || (find(a) == g0) == (find(b) == g0)) continue;
+            const Index v = find(a) == g0 ? b : a;
+            if (lt[static_cast<Size>(v)] && hl[static_cast<Size>(find(v))] && !ct[static_cast<Size>(find(v))]) {
+                loose_tied = true;
             }
         }
         for (Index bi = 0; pinned && bi < graph.num_branches(); ++bi) {

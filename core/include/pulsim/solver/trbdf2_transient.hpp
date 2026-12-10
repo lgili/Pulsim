@@ -698,15 +698,20 @@ inline SimulationResult run_transient_trbdf2(
     // across a turn-off edge (a 6.3e4 V row); committed as a slot it compounded step to step
     // (1e283 V; two-tie flyback, ulp-perturbed ties). Elsewhere the shift is uniform and the
     // raw solve's differences are exact: those runs keep their solves and steps, bit for bit.
-    // TR-BDF2's x_g is corrected right after stage 1, before stage 2 reads its states: a raw
-    // x_g carries its winding's current off by dt/(2L)·(1 - w)·alpha, and stage 2 read that as a
-    // current source into the winding-only node (sec_gnd 3836 V on a 4.4e-13 s retry; the
-    // flyback tied from sec_pos alone grew without bound on 12 of 801 ulp draws, 1.9e37 V).
+    // An island tied to ground only from winding-only nodes (cm.loose_tied: the flyback tied
+    // from sec_pos alone) has its x_g corrected right after stage 1, before stage 2 reads it: a
+    // raw x_g's winding current is off by dt/(2L)·(1 - w)·alpha, which stage 2 read as a current
+    // source into the winding-only node (sec_gnd 3836 V on a 4.4e-13 s retry; 12 of 801 ulp
+    // draws grew without bound, 1.9e37 V). Elsewhere x_g is corrected after stage 2: a corrected
+    // x_g moves that node by w·alpha but not the winding's current, breaking its trapezoidal law
+    // by G·(1-w)·alpha (5.8e-10 A on a 1.4 ps landing; on a DCM flyback tied from sec_pos and
+    // vout, 786 V rows after a Dout event on 24 of 61 ulp draws).
     // esdirk43 keeps the stored-row correction (all its stages raw, so consistent; 0 of 301
     // single-tie draws diverge). Corrected at every stage it takes the initial h (t_end·1e-5)
     // straight after the t = 0 edge on every draw, over the island's ~2e-11 s L_leak/R_tie mode:
     // R(z) ~ 4.5e-3 of the 11.3 V jump stays in the 20 ns row (0.051 V), below its state estimate.
     const bool cm_u = cm_on && !cm.u_node.empty() && opts.integrator == 0;
+    const bool cm_g1 = cm_u && cm.loose_tied;   // x_g corrected before stage 2 reads it
     // the largest capacitor with an end in a corrected island (its probe-noise rule, below)
     const Real cm_c = [&]() -> Real {
         Real c = 0;
@@ -4301,7 +4306,7 @@ inline SimulationResult run_transient_trbdf2(
                 stage_singular = true;
             }
             ++st.n_solves;
-            if (stage_ok && cm_u) [[unlikely]] island_cm(x_g, mask_step, hg);   // before stage 2 reads it
+            if (stage_ok && cm_g1) [[unlikely]] island_cm(x_g, mask_step, hg);   // before stage 2 reads it
             if (sens.on() && stage_ok) [[unlikely]] {
                 sens.begin_step(t, x);
                 sens_stage(0, sdirk ? step::psi_backward_euler_on(hg)
@@ -4365,8 +4370,13 @@ inline SimulationResult run_transient_trbdf2(
                 stage_ok = stage_ok &&
                     solve_dispatch(mask_step, hg, b_stage, x_1, /*trap=*/false);
                 ++st.n_solves;
-                // before the estimate, a diode's crossing and the commit read it (x_g: after stage 1)
-                if (stage_ok && cm_u) [[unlikely]] island_cm(x_1, mask_step, hg);
+                // Both stages before the estimate, a diode's crossing and the commit read them
+                // (x_g after stage 1 on a cm_g1 island). A raw x_g read by the crossing misplaced
+                // a Dout turn-off: its right limit 1377 V, 1.4 mA in the ties.
+                if (stage_ok && cm_u) [[unlikely]] {
+                    island_cm(x_1, mask_step, hg);
+                    if (!cm_g1) island_cm(x_g, mask_step, hg);
+                }
                 if (sens.on() && stage_ok) [[unlikely]] {
                     sens_stage(1, sdirk ? step::psi_sdirk_stage2(hg, (Real{1} - gs) / gs)
                                         : step::psi_bdf2_stage2(hg), mask_step, hg,

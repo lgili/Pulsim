@@ -354,8 +354,12 @@ A number that only the state log holds is re-measured before any work is planned
   - 2026-12-10 (`fix/trbdf2-open-items-3`): the flyback tied from `sec_pos` alone is corrected, no
     longer refused. The divergence was TR-BDF2's x_g corrected only after stage 2 had read it: its
     winding current, off by dt/(2L)·(1 - w)·alpha, acted as a current source into the winding-only
-    node (12 of 801 draws, 1.9e37 V). x_g is now corrected right after stage 1: 0 of 801 draws
-    diverge, v(sec_pos) at round-off, far rows within 1.6e-5 V of `dsed` (refused before: 4.8e7 V).
+    node (12 of 801 draws, 1.9e37 V). On such an island (only; `IslandCommonMode::loose_tied`)
+    x_g is now corrected right after stage 1: 0 of 801 draws diverge, v(sec_pos) at round-off,
+    far rows within 1.6e-5 V of `dsed` (refused before: 4.8e7 V). Corrected early on every
+    island, the review's DCM flyback tied from sec_pos and vout read 786 V after a Dout event
+    (24 of 61 draws; the base 0): islands with a core tie keep the late x_g, bit for bit. Left:
+    single-tie DCM, 2 of 61 draws store a Dout right-limit spike (7.9e4 V for 1.8 ps).
     `esdirk43` keeps stored-row correction (0 of 301 single-tie draws diverge); its 20 ns row
     (8 of 61 two-tie draws, 0.0514 V) is documented: an initial 2e-8 s step over the ~2e-11 s
     leakage-and-tie mode started at t = 0, R(z) ~ 4.5e-3 left, below the state estimate. The DCM

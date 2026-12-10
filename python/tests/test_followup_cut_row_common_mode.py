@@ -164,7 +164,7 @@ _TIES = {"two_equal": {"sec_gnd": 1e6, "sec_pos": 1e6},
          "three_unequal": {"sec_gnd": 1e6, "sec_pos": 2e6, "vout": 5e5}}
 
 
-def _run_ties(ties, engine, dt=None, ks=None, t_end=2e-3, **opts):
+def _run_ties(ties, engine, dt=None, ks=None, t_end=2e-3, r_load=10.0, duty=0.40, **opts):
     """ks: an ulp draw, 1 + k·2.2e-16 on Cout, R_L and each tie in turn (pulsim_wt/tools/
     fuzzplug.py's perturbation, written out)."""
     f = iter([1.0 + k * 2.2e-16 for k in ks] if ks else [])
@@ -175,10 +175,10 @@ def _run_ties(ties, engine, dt=None, ks=None, t_end=2e-3, **opts):
     b.add_mosfet("Q1", "sw_pri", "gnd")
     b.add_diode("Dout", "sec_pos", "vout", 1e3, 1e-9, V_th=0.7)
     b.add_capacitor("Cout", "vout", "sec_gnd", 47e-6 * g())
-    b.add_resistor("R_L", "vout", "sec_gnd", 10.0 * g())
+    b.add_resistor("R_L", "vout", "sec_gnd", r_load * g())
     for i, (node, r) in enumerate(ties.items()):
         b.add_resistor(f"R_tie{i}", node, "gnd", r * g())
-    pwm = p.make_pwm_switch_fn(100e3, 0.40, b.switch_index_of("Q1"), b.graph.num_switches)
+    pwm = p.make_pwm_switch_fn(100e3, duty, b.switch_index_of("Q1"), b.graph.num_switches)
     kw = {"dt": 1e-7} if engine == "pwl" else {} if dt is None else {"dt": dt}
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
@@ -827,6 +827,24 @@ def test_flyback_trbdf2_tied_only_from_sec_pos_keeps_its_rows(kl, ks):
     assert np.abs(np.asarray(view.v("sec_pos"))).max() <= 1e-9
     err = _far_from_events_err(view, ex, min_far=500)
     assert max(err.values()) <= 1e-3, err
+
+
+def test_flyback_trbdf2_dcm_tied_from_sec_pos_and_vout_keeps_its_bound():
+    """DCM (R_L 2 kOhm, D 0.2), 1 MOhm ties from sec_pos and vout: an island with a core tie,
+    so x_g is corrected after stage 2. Corrected right after stage 1 (as the sec_pos-only
+    island is), the shift moved sec_pos by w·alpha but not the winding's current, and stage 2
+    read that broken trapezoidal law: 28 rows within 3.3e-11 s after the Dout event at
+    0.3004 ms read 786 V across the secondary (24 of 61 ulp draws; this one: L_s, Cout, R_L and
+    both ties scaled by 1 + k·2.2e-16, k = 5, -7, -5, -4, -5). dsed's peak is 15.7 V; this
+    layout's rows within 1e-11 s of an event reach 42.6 V on other draws and 72.2 V under the
+    round-off fuzz's draw 35 (7 rows; an integration error at the event, the base's the same
+    bit for bit), so bound 300 V: 4x the worst of those, 2.6x below the miss. t_end 2 ms: the
+    initial step (t_end·1e-5) decides the step sequence that meets the event."""
+    with mock.patch.object(p.CircuitBuilder, "add_transformer", _ls_scaled(5)):
+        view, msgs = _run_ties({"sec_pos": 1e6, "vout": 1e6}, "trbdf2", ks=[-7, -5, -4, -5],
+                               r_load=2000.0, duty=0.2)
+    assert not [m for m in msgs if "floating capacitor island" in m]
+    assert max(np.abs(np.asarray(view.v(n))).max() for n in ("sec_gnd", "sec_pos", "vout")) <= 300.0
 
 
 def _ls_scaled(kl):
