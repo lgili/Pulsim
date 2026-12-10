@@ -4077,31 +4077,9 @@ inline SimulationResult run_transient(
                 // after the event (stage 1's mask: an OFF switch or diode carries none, the
                 // gate that opened Q1 before D1's turn-on of a snubbed boost listed Q1 and
                 // booked D1's ½·Cs·0.7² to it). Each keeps the charge KCL puts through it
-                // (from -> to) at a terminal where it is the only element that can carry an
-                // impulse besides the capacitors; NaN where none is (two in parallel, a source).
+                // (from -> to) by KCL (pwl::loop_charges: alone at a terminal, then peeled
+                // along a chain); NaN where undecided (two in parallel, a source).
                 if (!cut && !rec.devices.empty()) {
-                    using SKq = pwl::DevicePool::StoredKind;
-                    std::vector<char> imp(static_cast<Size>(graph.num_branches()), char{1});
-                    Size swq = 0;
-                    for (Index b = 0; b < graph.num_branches(); ++b) {
-                        const auto& br = graph.branch(b);
-                        const bool sw_b = br.kind == topology::BranchKind::Switch;
-                        const Size k_sw = sw_b ? swq++ : Size{0};
-                        if (sw_b && pool.is_registered(b) &&
-                            (pool.kind_of(b) == SKq::Switch || pool.kind_of(b) == SKq::Diode)) {
-                            imp[static_cast<Size>(b)] = stamped_s.get(k_sw) ? char{1} : char{0};
-                            continue;
-                        }
-                        if (!pool.is_registered(b)) continue;
-                        switch (pool.kind_of(b)) {
-                        case SKq::Resistor: case SKq::Inductor: case SKq::SaturableInductor:
-                        case SKq::Capacitor: case SKq::NonlinearCapacitor: case SKq::CurrentSource:
-                        case SKq::SineCurrentSource: case SKq::PulseCurrentSource: case SKq::PwlCurrentSource:
-                            imp[static_cast<Size>(b)] = char{0};
-                            break;
-                        default: break;
-                        }
-                    }
                     // the charge the capacitors' jumps take out of node n (C·Δv from -> to)
                     auto cap_out = [&](Index n) {
                         Real q = 0;
@@ -4119,25 +4097,16 @@ inline SimulationResult run_transient(
                         }
                         return q;
                     };
-                    auto alone_at = [&](Index b, Index n) {
-                        if (!stamping::node_is_active(n)) return false;
-                        for (Index c = 0; c < graph.num_branches(); ++c) {
-                            const auto& bc = graph.branch(c);
-                            if (c != b && imp[static_cast<Size>(c)] && (bc.from == n || bc.to == n)) return false;
-                        }
-                        return true;
-                    };
+                    const auto imp = pwl::loop_impulsive(graph, pool, stamped_s);
+                    const auto q_kcl = pwl::loop_charges(graph, pool, stamped_s, cap_out);
                     std::vector<std::string> on_dev;
                     Index on0 = kInvalidIndex;
                     for (Size q = 0; q < rec_b.size(); ++q) {
                         const Index b = rec_b[q];
                         if (!imp[static_cast<Size>(b)]) continue;
-                        const auto& br = graph.branch(b);
                         if (on0 == kInvalidIndex) on0 = b;
                         on_dev.push_back(rec.devices[q]);
-                        rec.charges.push_back(alone_at(b, br.from) ? -cap_out(br.from)
-                                              : alone_at(b, br.to) ? cap_out(br.to)
-                                                                   : std::numeric_limits<Real>::quiet_NaN());
+                        rec.charges.push_back(q_kcl[static_cast<Size>(b)]);
                     }
                     if (on_dev.empty()) {
                         rec.charges.clear();
@@ -9408,7 +9377,7 @@ inline SimulationResult run_transient(
                               sampled
                                   ? static_cast<long>(result.times.size()) - 1
                                   : -1L,
-                              opts.on_impulse_error, "pwl", result);
+                              opts.on_impulse_error, "pwl", result, true, true);
                 for (const IdealJump& ij : ideal_pending) {
                     record_ideal_fast(ij, sampled
                                               ? static_cast<long>(result.times.size()) - 1 : -1L);

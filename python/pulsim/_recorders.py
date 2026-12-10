@@ -46,6 +46,7 @@ from __future__ import annotations
 import math
 import numbers
 import re
+import warnings
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Optional, Sequence
@@ -1240,15 +1241,26 @@ def impulse_charge(res, name: str, a: float, b: float) -> float:
     """The impulse charge [C] the result's re-initialisation records put
     through device ``name`` (``ReinitRecord.charges``, from -> to) at
     instants ``a <= t < b``: a capacitor loop dumped through it inside one
-    step, which no stored row carries. NaN entries (not decided) count 0."""
+    step, which no stored row carries. A NaN entry (KCL does not decide the
+    split: a cycle of elements that can carry an impulse) is left out with a
+    RuntimeWarning naming the device and the instant: the result then lacks
+    that impulse, and the warning says so rather than reading it as 0."""
     q = 0.0
     for r in getattr(res, "reinit_records", None) or ():
         ch = list(getattr(r, "charges", None) or ())
         if not ch or not (a <= float(r.t) < b):
             continue
         for dev, c in zip(r.devices, ch):
-            if dev == name and np.isfinite(c):
+            if dev != name:
+                continue
+            if np.isfinite(c):
                 q += float(c)
+            else:
+                warnings.warn(
+                    f"i({name}): the impulse charge of the {r.kind} re-initialisation at "
+                    f"t = {float(r.t):.9g} s is not decided by KCL (a cycle of elements that "
+                    f"can carry an impulse; ReinitRecord.charges is NaN): it is left out of "
+                    f"this measure, which misses that charge", RuntimeWarning, stacklevel=3)
     return q
 
 

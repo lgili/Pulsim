@@ -603,6 +603,7 @@ void reinit_records_into(AdapterT& adapter, const ResultT& res, py::dict& d) {
             rd["lambda"] = r.lambda;
             rd["dW"] = r.dW;
             rd["projection_gap"] = r.projection_gap;
+            if (!r.charges.empty()) rd["charges"] = r.charges;
             rd["sample"] = sample;
             out.append(std::move(rd));
         }

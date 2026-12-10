@@ -3250,24 +3250,10 @@ inline SimulationResult run_transient_trbdf2(
     };
     // ReinitRecord.charges of the records from n0 on (res.avg / res.integral add them; the
     // fixed engine's rule): through each listed element, the charge its loop capacitors'
-    // jumps (x -> xp) take out of an end where it is the only element that can carry an
-    // impulse (a switch or diode ON under m; a source, transformer or any other kind but a
-    // resistor, inductor, capacitor or current source counts as one), -cap_out(from) or
-    // cap_out(to), else NaN.
+    // jumps (x -> xp) put through it by KCL (pwl::loop_charges: alone at an end, then
+    // peeled along a chain of switches; 0 through an OFF one), NaN where undecided.
     auto record_charges = [&](Size n0, const SwitchStateMask& m, const Vector& xp,
                               const std::vector<Index>& caps) PULSIM_STEP_DRIVER {
-        std::vector<long> slot(static_cast<Size>(graph.num_branches()), -1L);
-        long s = 0;
-        for (Index b = 0; b < graph.num_branches(); ++b) {
-            if (graph.branch(b).kind == topology::BranchKind::Switch) slot[static_cast<Size>(b)] = s++;
-        }
-        auto on = [&](Index b) {
-            const long k = slot[static_cast<Size>(b)];
-            return k >= 0 && pool.is_registered(b)
-                && (pool.kind_of(b) == pwl::DevicePool::StoredKind::Switch
-                    || pool.kind_of(b) == pwl::DevicePool::StoredKind::Diode)
-                && m.get(static_cast<Size>(k));
-        };
         auto cap_out = [&](Index n) {
             Real q = 0;
             for (const auto& e : history.entries()) {
@@ -3278,44 +3264,15 @@ inline SimulationResult run_transient_trbdf2(
             }
             return q;
         };
-        auto impulsive = [&](Index c) {
-            if (slot[static_cast<Size>(c)] >= 0 && pool.is_registered(c)
-                && (pool.kind_of(c) == pwl::DevicePool::StoredKind::Switch
-                    || pool.kind_of(c) == pwl::DevicePool::StoredKind::Diode)) {
-                return on(c);
-            }
-            if (!pool.is_registered(c)) return true;
-            using SKq = pwl::DevicePool::StoredKind;
-            switch (pool.kind_of(c)) {
-            case SKq::Resistor: case SKq::Inductor: case SKq::SaturableInductor:
-            case SKq::Capacitor: case SKq::NonlinearCapacitor: case SKq::CurrentSource:
-            case SKq::SineCurrentSource: case SKq::PulseCurrentSource: case SKq::PwlCurrentSource:
-                return false;
-            default: return true;
-            }
-        };
-        auto alone_at = [&](Index b, Index n) {
-            if (!stamping::node_is_active(n)) return false;
-            for (Index c = 0; c < graph.num_branches(); ++c) {
-                const auto& bc = graph.branch(c);
-                if (c != b && impulsive(c) && (bc.from == n || bc.to == n)) return false;
-            }
-            return true;
-        };
+        const auto q_kcl = pwl::loop_charges(graph, pool, m, cap_out);
         for (Size r = n0; r < result.reinit_records.size(); ++r) {
             auto& rec = result.reinit_records[r];
             rec.charges.clear();
             for (const auto& nm : rec.devices) {
                 Index b = 0;
                 while (b < graph.num_branches() && graph.branch_name(b) != nm) ++b;
-                if (b == graph.num_branches() || !on(b)) {
-                    rec.charges.push_back(std::numeric_limits<Real>::quiet_NaN());
-                    continue;
-                }
-                const auto& br = graph.branch(b);
-                rec.charges.push_back(alone_at(b, br.from) ? -cap_out(br.from)
-                                      : alone_at(b, br.to) ? cap_out(br.to)
-                                                           : std::numeric_limits<Real>::quiet_NaN());
+                rec.charges.push_back(b < graph.num_branches() ? q_kcl[static_cast<Size>(b)]
+                                                               : std::numeric_limits<Real>::quiet_NaN());
             }
         }
     };
