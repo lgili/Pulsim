@@ -61,8 +61,9 @@ namespace pulsim::pwl {
 /// a transformer, a Newton device). Peeled: first each such branch at a terminal
 /// where it is the only one (±cap_out there), then, until nothing changes, at a node
 /// where every other one is decided (a chain of switches). NaN: undecided (a cycle
-/// of such branches); 0 through a branch that cannot carry one. One rule for every
-/// engine's record.
+/// of such branches); 0 through a branch that cannot carry one, and 0 through any
+/// branch that is not a switch, diode or Newton device (a source's current integral
+/// leaves the impulse out on every engine). One rule for every engine's record.
 /// loop_impulsive: the branches that can carry an impulse under `m` (1) or not (0).
 template <class Mask>
 [[nodiscard]] std::vector<char> loop_impulsive(const topology::Graph& graph, const DevicePool& pool,
@@ -131,6 +132,14 @@ template <class Mask, class CapOut>
                 break;
             }
         }
+    }
+    // shortcut: only a switch / diode / Newton device books its charge; a source (or a
+    // transformer) keeps 3.1.0's reading, regular part only (a v*i probe of a source across
+    // an uncharged capacitor would otherwise refuse), until every engine lists sources alike
+    for (Index b = 0; b < graph.num_branches(); ++b) {
+        const auto kind = graph.branch(b).kind;
+        if (kind != topology::BranchKind::Switch && kind != topology::BranchKind::Nonlinear)
+            q[static_cast<Size>(b)] = 0;
     }
     return q;
 }

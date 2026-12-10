@@ -109,3 +109,84 @@ def test_undecided_charge_warns(engine):
     assert loops and any(np.isnan(c) for q in loops for c in q.charges)
     with pytest.warns(RuntimeWarning, match=r"i\(Sa\).*not decided by KCL"):
         r.integral("i(Sa)")
+
+
+# A voltage source keeps 3.1.0's reading on every engine: its current integral leaves a
+# capacitor loop's impulse out (only switches, diodes and Newton devices book it), so a
+# v*i input-power probe of a source started across an uncharged capacitor does not refuse.
+
+
+def _buck():
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "in", "gnd", 24.0)
+    b.add_capacitor("Cin", "in", "gnd", 10e-6)   # IC left at the default
+    b.add_ideal_switch("Q", "in", "sw", 0.0, 1e-9)
+    b.add_diode("D", "gnd", "sw", form="branch", R_on=0.0, g_off=1e-9)
+    b.add_inductor("L", "sw", "out", 47e-6)
+    b.add_capacitor("Co", "out", "gnd", 22e-6, 0.0)
+    b.add_resistor("R", "out", "gnd", 5.0)
+    return b
+
+
+def _buck_input_energy(engine):
+    b = _buck()
+    k, n = b.switch_index_of("Q"), b.graph.num_switches
+
+    def fn(t):
+        m = p.SwitchStateMask(n)
+        m.set(k, (t * 50e3) % 1.0 < 0.45)
+        return m
+
+    kw = dict(dt=5e-8) if engine == "pwl" else {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=1e-4, switch_fn=fn, engine=engine, **kw)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        return r.integral("v(in)*i(Vin)")   # raised UnsupportedError on dsed before
+
+
+def test_source_power_of_a_buck_with_cin_across_vin():
+    # measured 2026-12-10: pwl (dt = 50 ns) -6.2297932e-3 J, dsed -6.2297669e-3 J, a gap
+    # of 4.2e-6 relative (pwl's step error); band 2e-5
+    assert _buck_input_energy("dsed") == pytest.approx(_buck_input_energy("pwl"), rel=2e-5)
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_source_current_leaves_the_loop_impulse_out(engine):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "a", "gnd", 10.0)
+    b.add_capacitor("C", "c", "gnd", 1e-6, 0.0)
+    b.add_resistor("R", "c", "gnd", 1e3)
+    b.add_ideal_switch("S", "a", "c", 0.0, 1e-9)
+    r = _run(b, ["S"], 0.0, engine)
+    # measured 2026-12-10: -5.0000008e-8 (trbdf2), -5.0000000e-8 (pwl, dsed), 1.5e-8 apart:
+    # the 10 mA through R for 5 us only; i(S) carries the 1e-5 C charge as well
+    assert _integral(r, "V") == pytest.approx(-10.0 / 1e3 * 5e-6, rel=1e-6)
+    assert _integral(r, "S") + _integral(r, "V") == pytest.approx(1e-5, rel=1e-6)
+
+
+def test_series_switch_into_a_diode_loop_takes_the_charge_on_pwl():
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "s", "gnd", 10.0)
+    b.add_ideal_switch("S", "s", "x", 0.0, 1e-9)
+    b.add_capacitor("C2", "y", "gnd", 1e-6, 0.0)
+    b.add_resistor("R", "y", "gnd", 3.0)
+    b.add_diode("D1", "x", "y", form="branch", R_on=0.0, g_off=1e-9)
+    n, k = b.graph.num_switches, b.switch_index_of("S")
+
+    def fn(t):
+        m = p.SwitchStateMask(n)
+        m.set(k, t >= 1e-6)
+        return m
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=4e-6, switch_fn=fn, engine="pwl", dt=1e-8)
+    (q,) = [q for q in r.reinit_records if q.kind == "capacitor_loop"]
+    assert sorted(q.devices) == ["D1", "S"]
+    q_kcl = 1e-6 * float(np.asarray(r.v("y"))[-1]) + r.integral("i(R)")
+    assert _integral(r, "S") == pytest.approx(q_kcl, rel=1e-6)
+    assert _integral(r, "D1") == pytest.approx(q_kcl, rel=1e-6)
+    # the source carries the same current but its integral leaves the 1e-5 C out
+    assert _integral(r, "S") + _integral(r, "V") == pytest.approx(1e-5, rel=1e-6)
