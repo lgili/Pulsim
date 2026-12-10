@@ -2131,9 +2131,12 @@ inline SimulationResult run_transient_trbdf2(
     // capacitor_loop at t_start, sample 0, the sources at its terminals with charge 0).
     // Before, the start probe committed the jump as a 1e-16 s trapezoidal row reading
     // -2·C·Δv/h, whose trapezoid res.integral spread over both neighbouring steps (11x the
-    // charge on a buck's Cin). shortcut: a sensitivity run or a re-decided row 0 keeps the
-    // old start (the projection's parameter derivatives / the row's mode are not carried).
-    if (resume_from == nullptr && row0s.row.size() == x.size() && !row0s.redecided
+    // charge on a buck's Cin). From here the run is the one that declares row 0's capacitor
+    // voltages as ICs (a seeded start: no start probe, below), a re-decided row 0 included.
+    // shortcut: a sensitivity run keeps the old start (the projection's parameter
+    // derivatives are not carried); carry them if sensitivities from such starts matter.
+    bool start_projected = false;   // x is that row: a seeded start from here on
+    if (resume_from == nullptr && row0s.row.size() == x.size()
         && !sens.on()) [&]() PULSIM_STEP_DRIVER {
         const Vector& x0 = row0s.row;
         solver::ReinitRecord rec;
@@ -2190,6 +2193,7 @@ inline SimulationResult run_transient_trbdf2(
         }
         history.restore(hv);
         x = x0;
+        start_projected = true;
         result.reinit_records.push_back(std::move(rec));
         if (lt) lt->impulses(result.reinit_records);
     }();
@@ -3607,6 +3611,10 @@ inline SimulationResult run_transient_trbdf2(
                // 47 uF buck orbit), the period map's noise grew 2.6x (v_C)
                // to 6x (i_L) and the shooting stalled at 3.6e-8 above rtol.
                && !initial_state.has_value()
+               // nor the start projected onto row 0 (above), which is that seeded state:
+               // probed at the floor, a split DC link's 1 MOhm midpoint (2C/h ~ 2e10 S at 1e-14 s
+               // against 1e-6 S) moved 208 V by round-off and was committed as a row
+               && !start_projected
                && opts.refresh_after_event   // as at a gate edge
                && !opts.sdirk_on_linear_circuits   // the edge then restarts by SDIRK, no probe
                // a tick at t_start may change the gates the probe was solved under

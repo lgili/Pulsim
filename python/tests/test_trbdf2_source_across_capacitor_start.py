@@ -30,12 +30,12 @@ def _buck(ic):
     return b, ["Q"]
 
 
-def _half_bridge(ic):
+def _half_bridge(ic, ic2=None):
     b = p.CircuitBuilder()
     b.add_voltage_source("Vdc", "p", "n", 400.0)
     b.add_resistor("Rg", "n", "gnd", 1e6)
     b.add_capacitor("C1", "p", "m", 100e-6, ic)
-    b.add_capacitor("C2", "m", "n", 100e-6, ic)
+    b.add_capacitor("C2", "m", "n", 100e-6, ic if ic2 is None else ic2)
     b.add_ideal_switch("S1", "p", "sw", 0.0, 1e-9)
     b.add_ideal_switch("S2", "sw", "n", 0.0, 1e-9)
     b.add_inductor("L", "sw", "o", 1e-3)
@@ -82,12 +82,9 @@ def test_source_current_and_power_agree_across_engines(case, consistent):
     m = {eng: _measures(r, src, node) for eng, (_, r) in got.items()}
     # measured on the fix: trbdf2 vs pwl <= 1.9e-6, vs dsed <= 3.9e-6 (every case,
     # the same gaps as with the IC declared, i.e. the engines' own integration error);
-    # before, trbdf2 read 11x (buck) and 1000x (half bridge) at IC 0. The half bridge at
-    # IC 0 only: its midpoint is held by 1 MOhm, and on 8 of 300 round-off draws of R and
-    # C trbdf2's start probe at the step floor (1e-14 s) is accepted with v(m) tens of
-    # volts off and committed as a row: up to 1.69e-4 off pwl (IC 200: 1.48e-5 max over
-    # the same 300 draws, as on 3.1.0). Band: 3x that worst draw.
-    rel = 5e-4 if (case, consistent) == ("half_bridge", False) else 2e-5
+    # before, trbdf2 read 11x (buck) and 1000x (half bridge) at IC 0. Over 300 round-off
+    # draws of R and C the half bridge at IC 0 stays within 7.6e-6 of pwl (IC 200: 1.48e-5)
+    rel = 2e-5
     for ref in ("pwl", "dsed"):
         for a, c in zip(m["trbdf2"], m[ref]):
             assert a == pytest.approx(c, rel=rel), (ref, m)
@@ -103,6 +100,102 @@ def test_source_current_and_power_agree_across_engines(case, consistent):
         assert loops[0].sample == 0
         dsed_loop = got["dsed"][1].reinit_records[0]
         assert loops[0].dW == pytest.approx(dsed_loop.dW, rel=1e-9)   # 1/2 C dv^2: 2.88e-3 / 4 J
+
+
+def _series_caps(ic):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "a", "gnd", 10.0)
+    b.add_capacitor("C1", "a", "m", 1e-6, ic["C1"])
+    b.add_capacitor("C2", "m", "gnd", 3e-6, ic["C2"])
+    b.add_resistor("Rm", "m", "gnd", 1e6)
+    b.add_resistor("R", "a", "gnd", 1e3)
+    return b, None, ["i(V)", "v(a)*i(V)", "i(Rm)"], 5e-6
+
+
+def _two_sources(ic):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V1", "a", "gnd", 10.0)
+    b.add_voltage_source("V2", "b", "a", 5.0)
+    b.add_capacitor("C", "b", "gnd", 1e-6, ic["C"])
+    b.add_capacitor("C1", "a", "gnd", 2e-6, ic["C1"])
+    b.add_resistor("R", "b", "gnd", 1e3)
+    return b, None, ["i(V1)", "i(V2)", "v(b)*i(V2)"], 5e-6
+
+
+def _switched(mk, sws, phases, measures):
+    def build(ic):
+        b, _ = mk(ic)
+        n = b.graph.num_switches
+        ks = [b.switch_index_of(s) for s in sws]
+
+        def fn(t):
+            m = p.SwitchStateMask(n)
+            ph = (t * 50e3) % 1.0
+            for k, (lo, hi) in zip(ks, phases):
+                m.set(k, lo <= ph < hi)
+            return m
+        return b, fn, measures, 1e-4
+    return build
+
+
+def _buck_steady(ic):
+    # Q OFF at t = 0 with L at 2 A: row 0 turns D on (the start's mode is re-decided)
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "in", "gnd", 24.0)
+    b.add_capacitor("Cin", "in", "gnd", 10e-6, ic["Cin"])
+    b.add_ideal_switch("Q", "in", "sw", 0.0, 1e-9)
+    b.add_diode("D", "gnd", "sw", form="branch", R_on=0.0, g_off=1e-9)
+    b.add_inductor("L", "sw", "out", 47e-6, 2.0)
+    b.add_capacitor("Co", "out", "gnd", 22e-6, ic["Co"])
+    b.add_resistor("R", "out", "gnd", 5.0)
+    return b, ["Q"]
+
+
+_BUCK_M = ["i(Vin)", "v(in)*i(Vin)", "i(Q)", "i(D)"]
+# (builder, the mismatched ICs, each capacitor's terminals)
+EQUIV = {
+    "buck": (_switched(lambda ic: _buck(ic["Cin"]), ["Q"], [(0.0, 0.45)], _BUCK_M),
+             {"Cin": 0.0}, {"Cin": ("in", "gnd")}),
+    "half_bridge": (_switched(lambda ic: _half_bridge(ic["C1"], ic["C2"]), ["S1", "S2"],
+                              [(0.0, 0.45), (0.5, 0.95)],
+                              ["i(Vdc)", "v(p)*i(Vdc)", "i(S1)", "i(S2)"]),
+                    {"C1": 0.0, "C2": 0.0}, {"C1": ("p", "m"), "C2": ("m", "n")}),
+    "series_caps": (_series_caps, {"C1": 0.0, "C2": 0.0}, {"C1": ("a", "m"), "C2": ("m", "gnd")}),
+    "two_sources": (_two_sources, {"C": 0.0, "C1": 0.0}, {"C": ("b", "gnd"), "C1": ("a", "gnd")}),
+    "buck_redecided": (_switched(_buck_steady, ["Q"], [(0.5, 0.95)], _BUCK_M),
+                       {"Cin": 0.0, "Co": 10.0}, {"Cin": ("in", "gnd"), "Co": ("out", "gnd")}),
+}
+
+
+def _sim(build, ic):
+    b, fn, measures, t_end = build(ic)
+    kw = {} if fn is None else {"switch_fn": fn}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return p.simulate(b, t_end=t_end, engine="trbdf2", **kw), measures
+
+
+@pytest.mark.parametrize("case", sorted(EQUIV))
+def test_trbdf2_mismatched_start_runs_as_its_row0_declared(case):
+    build, ic0, caps = EQUIV[case]
+    r, measures = _sim(build, ic0)
+
+    def v0(n):
+        return 0.0 if n == "gnd" else float(np.asarray(r.v(n))[0])
+    declared = {c: v0(a) - v0(k) for c, (a, k) in caps.items()}
+    r2, _ = _sim(build, declared)
+    assert [q.kind for q in r.reinit_records][:1] == ["capacitor_loop"] and not r2.reinit_records
+    # the first step is the declared start's, not the probe floor's (1e-14 s before)
+    assert r.times[1] == pytest.approx(r2.times[1], rel=1e-6) and r.times[1] > 1e-13
+    # measured: identical (rel 0) on every case; before, the half bridge's start probe
+    # was committed at the floor on round-off draws, and the re-decided buck read
+    # i(Vin) +6.2855e-5 C against -1.0685e-4 C (peak 1.7e11 A). The half bridge's
+    # midpoint (1 MOhm to ground) amplifies round-off: two builds whose R and C differ by
+    # a few ulp (as a fuzzed run draws them) read up to 1.9e-6 apart, and 300 such draws
+    # stay within 1.5e-5 of pwl; so its band is the engines' (2e-5)
+    rel = 2e-5 if case == "half_bridge" else 1e-6
+    for mname in measures:
+        assert r.integral(mname) == pytest.approx(r2.integral(mname), rel=rel), mname
 
 
 def test_trbdf2_start_record_lists_only_the_source_across_the_capacitor():
