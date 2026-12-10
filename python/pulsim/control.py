@@ -1454,8 +1454,10 @@ def bind_pi_to_switch(
     switch_fn = graph._cxx_chain.make_pwm_gate(
         n_switches, [("duty", idx, T_PWM, 0.0)])
     # Read by periodic_steady_state: a gate driven by controller state
-    # is refused by name (the shooting state does not hold the PI).
+    # is refused by name (the shooting state does not hold the PI);
+    # _drives by simulate(): a C block on the same switch is refused.
     switch_fn._closed_loop = "bind_pi_to_switch"  # type: ignore[attr-defined]
+    switch_fn._drives = (idx,)  # type: ignore[attr-defined]
     switch_fn._graph = graph  # type: ignore[attr-defined]
     return ClosedLoop(
         switch_fn=switch_fn,

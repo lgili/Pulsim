@@ -479,7 +479,7 @@ def compose_control(builder, closed_loops, step_observer, controller_period,
         builder, plan.inner_observers)
     # plan.c_graph, and the blocks' gates into plan.switch_fn (inside the
     # call: a circuit without C blocks pays nothing for them)
-    _c_graph_observer(plan, builder, not resume)
+    _c_graph_observer(plan, builder, not resume, loops, switch_fn)
     # every graph from its declared initial state, or the snapshot's
     plan.graphs = start_run(plan, snapshot if resume else None)
     plan.control_tick = control_tick

@@ -8,6 +8,7 @@ a resistive load behind each switch: V_in * (ON fraction).
 
 from __future__ import annotations
 
+import math
 import warnings
 
 import pytest
@@ -192,7 +193,7 @@ def test_a_second_block_cannot_take_a_driven_switch():
     b = _circuit()
     p.add_c_block(b, inputs=[], outputs=[("duty", "S1", 1e4)], dt=50e-6,
                   code="out[0] = 0.3;", name="A")
-    with pytest.raises(ValueError, match="already driven by a C block"):
+    with pytest.raises(ValueError, match="already driven by C block .A. output 0"):
         p.add_c_block(b, inputs=[], outputs=[("gate", "S1")], dt=1e-4,
                       code="out[0] = 1.0;", name="B")
 
@@ -243,3 +244,234 @@ def test_the_exact_engine_still_refuses_the_block():
     with pytest.raises(p.UnsupportedError) as ei:
         p.simulate(b, T_END, engine="dsed")
     assert ei.value.feature == "c_blocks"
+
+
+# ---- update-c-block-wire-validation -----------------------------------------
+
+def _held_pi(b, switch):
+    """A bind_pi_to_switch loop whose duty is pinned at 0.6 by its limits."""
+    pi = p.PIController(Kp=0.0, Ki=0.0, output_min=0.6, output_max=0.6)
+    return p.control.bind_pi_to_switch(b, pi=pi, measured="a", setpoint=5.0,
+                                       switch=switch, freq=10e3)
+
+
+@pytest.mark.parametrize("engine, kw", [("pwl", dict(dt=1e-6)),
+                                        ("trbdf2", {})])
+@pytest.mark.parametrize("form", ["closed_loops", "switch_fn"])
+def test_a_closed_loop_on_a_block_driven_switch_is_refused(engine, kw, form):
+    # before: the two gates were OR-ed, S1 ran at the loop's 60 % and the
+    # block's 30 % was lost without a word
+    b = _circuit()
+    p.add_c_block(b, inputs=[], outputs=[("duty", "S1", 10e3)], dt=50e-6,
+                  code="out[0] = 0.3;", name="MOD")
+    loop = _held_pi(b, "S1")
+    run = (dict(closed_loops=[loop]) if form == "closed_loops" else
+           dict(switch_fn=loop.switch_fn, step_observer=loop.step_observer))
+    with pytest.raises(ValueError, match=r"switch 'S1' is driven by C block "
+                       r"'MOD' output 0 and by .*bind_pi_to_switch"):
+        p.simulate(b, T_END, engine=engine, **run, **kw)
+
+
+def test_a_control_graph_gate_on_a_block_driven_switch_is_refused():
+    b = _circuit()
+    p.add_c_block(b, inputs=[], outputs=[("gate", "S2")], dt=50e-6,
+                  code="out[0] = 1.0;", name="EN")
+    ch = p.MixedDomainBlockChain(rate=p.Rate(50e-6))
+    ch.add("k", p.Gain(k=1.0), inputs=dict(x="node:in"), output="on")
+    obs = ch.make_step_observer(b)
+    gate = ch.gate(b, {"on": "S2"})
+    with pytest.raises(ValueError, match=r"switch 'S2' is driven by C block "
+                       r"'EN' output 0 and by switch_fn "
+                       r"\(MixedDomainBlockChain.gate\)"):
+        p.simulate(b, T_END, dt=1e-6, switch_fn=gate, step_observer=obs)
+
+
+def test_a_closed_loop_on_another_switch_runs_beside_the_block():
+    b = _circuit()
+    p.add_c_block(b, inputs=[], outputs=[("duty", "S1", 10e3)], dt=50e-6,
+                  code="out[0] = 0.3;")
+    res = p.simulate(b, T_END, dt=1e-6, closed_loops=[_held_pi(b, "S2")])
+    assert res.avg("v(a)") == pytest.approx(0.3 * VIN, rel=1e-4)
+    assert res.avg("v(c)") == pytest.approx(0.6 * VIN, rel=1e-4)
+
+
+def test_a_plain_switch_fn_on_a_block_driven_switch_is_or_ed():
+    # documented: a switch both set is ON when either says ON. Block ON in
+    # [0, 30) us, switch_fn ON in [50, 110) us of each 100 us: 80 % in all
+    b = _circuit()
+    p.add_c_block(b, inputs=[], outputs=[("duty", "S1", 10e3)], dt=50e-6,
+                  code="out[0] = 0.3;")
+    sf = p.make_pwm_switch_fn(10e3, 0.6, num_switches=2, phase=50e-6,
+                              switch_idx=int(b.switch_index_of("S1")))
+    res = p.simulate(b, T_END, dt=1e-6, switch_fn=sf)
+    assert res.avg("v(a)") == pytest.approx(0.8 * VIN, rel=1e-4)
+
+
+@pytest.mark.parametrize("wire", [("gate", 0), ("gate", 1), ("gate", True),
+                                  ("duty", 0, 10e3)])
+def test_a_switch_index_is_refused_with_a_name_hint(wire):
+    b = _circuit()
+    with pytest.raises(ValueError, match=r"outputs\[0\] .*give the switch by "
+                       "name"):
+        p.add_c_block(b, inputs=[], outputs=[wire], dt=50e-6,
+                      code="out[0] = 1.0;")
+    assert not getattr(b, "_c_blocks", None)
+
+
+@pytest.mark.parametrize("wire", [("duty", "S1", "fast"),
+                                  ("duty", "S1", 1e4, "late"),
+                                  ("duty", "S1", None)])
+def test_a_frequency_or_phase_that_is_no_number_is_refused(wire):
+    b = _circuit()
+    with pytest.raises(ValueError, match="carrier frequency must be"):
+        p.add_c_block(b, inputs=[], outputs=[wire], dt=50e-6,
+                      code="out[0] = 1.0;")
+
+
+@pytest.mark.parametrize("engine, kw", [("pwl", dict(dt=1e-6)),
+                                        ("trbdf2", {})])
+@pytest.mark.parametrize("duty, on", [("1.5", 1.0), ("-0.5", 0.0),
+                                      ("NAN", 0.0)])
+def test_a_duty_outside_zero_one_is_clamped(engine, kw, duty, on):
+    b = _circuit()
+    p.add_c_block(b, inputs=[], outputs=[("duty", "S1", 10e3)], dt=50e-6,
+                  code=f"out[0] = {duty};")
+    res = p.simulate(b, T_END, engine=engine, **kw)
+    assert res.avg("v(a)") == pytest.approx(on * VIN, rel=1e-4, abs=1e-6)
+
+
+def test_a_phase_acts_modulo_the_period():
+    def run(phase):
+        b = _circuit()
+        p.add_c_block(b, inputs=[], outputs=[("duty", "S1", 10e3, phase)],
+                      dt=50e-6, code="out[0] = 0.3;")
+        return list(p.simulate(b, T_END, dt=1e-6).v("a"))
+    ref = run(25e-6)
+    assert run(125e-6) == pytest.approx(ref, abs=1e-6)
+    assert run(-75e-6) == pytest.approx(ref, abs=1e-6)
+
+
+@pytest.mark.parametrize("wire, text", [
+    (["gate", 0], "give the switch by name"),
+    (["gate", "nope"], "not a controlled switch"),
+    (["duty", "S1", 0.0], "carrier frequency"),
+    (["duty", "S1", "fast"], "carrier frequency"),
+])
+def test_yaml_refusals_name_the_entry(wire, text):
+    b = _circuit()
+    spec = [{"name": "ok", "inputs": [], "dt": 50e-6, "lang": "c",
+             "outputs": [["gate", "S2"]], "code": "out[0] = 1.0;"},
+            {"name": "bad", "inputs": [], "dt": 50e-6, "lang": "c",
+             "outputs": [wire], "code": "out[0] = 1.0;"}]
+    with pytest.raises(ValueError, match=r"^c_blocks\[1\]: .*outputs\[0\]"
+                       ) as ei:
+        p.wire_c_blocks_from_yaml(b, spec)
+    assert text in str(ei.value)
+
+
+def test_yaml_string_with_a_bad_frequency():
+    b = _circuit()
+    yml = """
+c_blocks:
+  - name: mod
+    inputs: []
+    outputs: [[duty, S1, -10e3]]
+    dt: 5.0e-5
+    lang: c
+    code: "out[0] = 0.3;"
+"""
+    with pytest.raises(ValueError, match=r"^c_blocks\[0\]: .*carrier"):
+        p.wire_c_blocks_from_yaml(b, yml)
+
+
+# ---- frequency-domain analyses with a switch-driving block -------------------
+
+FSW, D = 20e3, 0.4
+FREQS = [1000.0, 2000.0]
+
+
+def _buck(drive):
+    """A synchronous buck at duty 0.4, 20 kHz, its two gates from a C block
+    (drive = 'code' or 'fn') or from the same PWM as a switch_fn."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "in", "gnd", 12.0)
+    b.add_switch("S1", "in", "sw", 1e8, 1e-3)
+    b.add_switch("S2", "gnd", "sw", 1e8, 1e-3)
+    b.add_inductor("L", "sw", "out", 200e-6)
+    b.add_capacitor("C", "out", "gnd", 20e-6)
+    b.add_resistor("R", "out", "gnd", 5.0)
+    wires = [("duty", "S1", FSW), ("duty", "S2", FSW, D / FSW)]
+    if drive == "code":
+        p.add_c_block(b, inputs=[], outputs=wires, dt=1 / FSW,
+                      code=f"out[0] = {D}; out[1] = {1 - D};")
+        return b, None
+    if drive == "fn":
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            p.add_c_block(b, inputs=[], outputs=wires, dt=1 / FSW,
+                          fn=lambda t, dt, i, o, s: o.__setitem__(
+                              slice(None), [D, 1 - D]))
+        return b, None
+    i1, i2 = int(b.switch_index_of("S1")), int(b.switch_index_of("S2"))
+    return b, p.make_combined_switch_fn(2, [
+        p.make_pwm_switch_fn(FSW, D, num_switches=2, switch_idx=i1),
+        p.make_pwm_switch_fn(FSW, 1 - D, num_switches=2, switch_idx=i2,
+                             phase=D / FSW)])
+
+
+def test_run_fra_runs_the_block_like_a_switch_fn():
+    from pulsim.fra import run_fra
+
+    def fra(drive):
+        b, sf = _buck(drive)
+        k = int(b.node_id_of("out"))
+        return run_fra(b, frequencies=FREQS, injection_state_idx=k,
+                       injection_amplitude=0.05, measurements=[k], dt=5e-7,
+                       periods_settle=8, periods_measure=4, switch_fn=sf).H[0]
+    ref = fra("switch_fn")
+    assert abs(ref[0]) > 0.1                    # a real response, not noise
+    assert fra("code") == pytest.approx(ref, rel=1e-6)
+
+
+def _ac(drive):
+    b, sf = _buck(drive)
+    k, n = int(b.node_id_of("out")), int(b.pool.state_size(b.graph))
+
+    def excite(t, eps, f):
+        v = [0.0] * n
+        v[k] = eps * math.sin(2 * math.pi * f * t)
+        return v
+    return p.run_ac_sweep(b, freqs=FREQS, excite_fn=excite, output_idx=k,
+                          dt=5e-7, perturbation_amplitude=0.05,
+                          cycles_per_point=4, settling_cycles=4,
+                          switch_fn=sf, verbose=False).H
+
+
+def test_run_ac_sweep_runs_a_python_block_like_a_switch_fn():
+    assert _ac("fn") == pytest.approx(_ac("switch_fn"), rel=1e-6)
+
+
+def test_run_ac_sweep_refuses_an_uncopyable_block_before_any_run():
+    # before: the first frequency ran, then its first resume window raised
+    # a refusal about "resume"
+    b, _ = _buck("code")
+    k = int(b.node_id_of("out"))
+    with pytest.raises(p.UnsupportedError, match="run_ac_sweep .*CBLK.*"
+                       "run_fra") as ei:
+        p.run_ac_sweep(b, freqs=FREQS, excite_fn=lambda t, e, f: [],
+                       output_idx=k, dt=5e-7, verbose=False)
+    assert ei.value.feature == "controller_state"
+    assert b._c_blocks[0].n_fires == 0            # nothing ran
+
+
+def test_steady_state_refuses_an_uncopyable_block_by_name():
+    b, _ = _buck("code")
+    with pytest.raises(p.UnsupportedError, match="steady_state .*CBLK"):
+        p.steady_state(b, period=1 / FSW, dt=5e-7)
+
+
+def test_periodic_steady_state_refuses_a_switch_only_block_by_name():
+    b, _ = _buck("code")
+    with pytest.raises(p.UnsupportedError,
+                       match=r"C block\(s\) CBLK .*switches"):
+        p.periodic_steady_state(b, period=1 / FSW)

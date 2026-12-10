@@ -249,6 +249,8 @@ def run_ac_sweep(
     # init).
     import pulsim as p
     from ._builder_ergonomics import CancelProbe
+    from .c_block import refuse_uncopyable_c_blocks
+    refuse_uncopyable_c_blocks(builder, "run_ac_sweep")
 
     freqs = np.asarray(freqs, dtype=float)
     H = np.zeros(len(freqs), dtype=complex)

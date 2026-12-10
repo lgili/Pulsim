@@ -43,6 +43,7 @@ from __future__ import annotations
 import copy
 import ctypes
 import math
+import numbers
 import os
 import shutil
 import threading
@@ -229,18 +230,23 @@ def _resolve_input(builder, wire) -> int:
 _GATE_KINDS = ("gate", "duty")
 
 
-def _switch_output(builder, wire, name):
-    """A switch-driving output wire, checked: ``("gate", switch)`` gives
-    ``("gate", switch)`` and ``("duty", switch, freq[, phase])`` gives
-    ``("duty", switch, period, phase)``. The switch is kept by name (its
-    bit is resolved per run: the layout moves while the circuit grows)."""
-    kind = wire[0]
+def _switch_output(builder, wire, name, k):
+    """A switch-driving output wire ``outputs[k]``, checked: ``("gate",
+    switch)`` gives ``("gate", switch)`` and ``("duty", switch, freq[,
+    phase])`` gives ``("duty", switch, period, phase)``. The switch is kept
+    by name (its bit is resolved per run: the layout moves while the
+    circuit grows)."""
+    kind, where = wire[0], f"add_c_block({name!r}): outputs[{k}] = {wire!r}"
     want = (2,) if kind == "gate" else (3, 4)
     if len(wire) not in want:
         raise netlist_error(
-            f"add_c_block({name!r}): a switch output wire is ('gate', switch)"
-            f" or ('duty', switch, freq_hz[, phase_s]); got {wire!r}")
+            f"{where}: a switch output wire is ('gate', switch)"
+            f" or ('duty', switch, freq_hz[, phase_s])")
     sw = wire[1]
+    if isinstance(sw, numbers.Integral):    # bool included
+        raise netlist_error(
+            f"{where}: give the switch by name (e.g. 'S1'), not by index: "
+            "switch indices move while the circuit grows")
     from ._pulsim import _switch_census  # type: ignore[import-not-found]
     try:
         # a diode has a bit too, but the solver owns it: a gate does nothing
@@ -250,26 +256,79 @@ def _switch_output(builder, wire, name):
         ok = False
     if not ok:
         raise netlist_error(
-            f"add_c_block({name!r}): output wire {wire!r}: {sw!r} is not a "
+            f"{where}: {sw!r} is not a "
             "controlled switch of this circuit (name a switch, MOSFET, IGBT "
-            "or thyristor added before the block; a diode has no gate)")
-    taken = [ch for ch, s in getattr(_c_graph_of(builder), "_gate_sinks", ())
-             if s[1] == sw]
+            "or thyristor added before the block; a diode has no gate)",
+            device=str(sw))
+    graph = _c_graph_of(builder)
+    taken = [ch for ch, s in getattr(graph, "_gate_sinks", ()) if s[1] == sw]
     if taken:
         raise netlist_error(
-            f"add_c_block({name!r}): output wire {wire!r}: switch {sw!r} is "
-            f"already driven by a C block output ({taken[0]}); give each "
-            "switch one gate / duty wire")
+            f"{where}: switch {sw!r} is already driven by "
+            f"{_sink_label(graph, taken[0])}; give each switch one gate / "
+            "duty wire", device=sw)
     if kind == "gate":
         return ("gate", sw)
-    freq = float(wire[2])
-    phase = float(wire[3]) if len(wire) == 4 else 0.0
+    try:
+        freq = float(wire[2])
+        phase = float(wire[3]) if len(wire) == 4 else 0.0
+    except (TypeError, ValueError):
+        freq = phase = math.nan
     if not (freq > 0.0 and math.isfinite(freq) and math.isfinite(phase)):
         raise netlist_error(
-            f"add_c_block({name!r}): output wire {wire!r}: the carrier "
+            f"{where}: the carrier "
             "frequency must be a positive finite number of Hz and the phase "
-            "a finite number of seconds")
+            "a finite number of seconds", device=sw)
     return ("duty", sw, 1.0 / freq, phase)
+
+
+def _sink_label(graph, ch) -> str:
+    """``"C block 'A' output 1"`` for the channel ``cblock<j>_out<k>``."""
+    j, k = ch[len("cblock"):].split("_out")
+    return (f"C block {graph.blocks[int(j)].name.rsplit('#', 1)[0]!r} "
+            f"output {k}")
+
+
+def _refuse_shared_switches(builder, graph, drivers) -> None:
+    """A closed loop / control-graph gate (its ``_drives`` bits known) on a
+    switch a C block drives: the OR of two controllers' gates would lose
+    one of them, so the run is refused naming both. ``drivers`` is
+    ``[(label, gate)]``; a plain switch_fn names no bits and keeps the OR."""
+    owner = {int(builder.switch_index_of(s[1])): (s[1], ch)
+             for ch, s in graph._gate_sinks}
+    for label, g in drivers:
+        for bit in getattr(g, "_drives", ()):
+            if bit in owner:
+                sw, ch = owner[bit]
+                raise netlist_error(
+                    f"simulate(): switch {sw!r} is driven by "
+                    f"{_sink_label(graph, ch)} and by {label} "
+                    f"({getattr(g, '_closed_loop', 'a control graph')}); "
+                    "give each switch one driver: drop the wire, or write "
+                    "the controller into the block", device=sw)
+
+
+def refuse_uncopyable_c_blocks(builder, analysis: str) -> None:
+    """Before the first run of an analysis that continues its runs with
+    ``resume_from``: a C block whose state cannot be copied (an inline /
+    compiled block without save / restore, a closure over mutable cells)
+    would be refused at the first resume, after a whole run."""
+    graph = _c_graph_of(builder)
+    if graph is None:
+        return
+    from ._control_state import _block_parts, _save_part
+    why = [w for kind, n, obj in _block_parts(graph)
+           if isinstance(w := _save_part(kind, n, obj), str)]
+    if why:
+        from ._refusal import unsupported
+        raise unsupported(
+            analysis, "controller_state",
+            f"{analysis} continues its runs with simulate(resume_from=...), "
+            "and a C block's state cannot be copied: " + "; ".join(why)
+            + ". Use a Python fn= block or a library that exports "
+            "pulsim_cblock_save / pulsim_cblock_restore"
+            + (", or pulsim.fra.run_fra (a fresh run per frequency)."
+               if analysis == "run_ac_sweep" else "."))
 
 
 def drives_switches(builder) -> bool:
@@ -565,8 +624,10 @@ def add_c_block(builder,
         ``("duty", switch, freq_hz[, phase_s])`` drives it by PWM: the
         output is the duty of a ``freq_hz`` carrier whose edges the
         engines land (``pulsim.control.pwm_on``), re-read at each block
-        step. One driver per switch: a ``switch_fn=`` or closed loop
-        that also sets the same switch is OR-ed with it.
+        step; a duty outside [0, 1] is clamped. The switch is given by
+        name, never by index. One driver per switch: a closed loop on
+        the same switch is refused by ``simulate()``; a plain
+        ``switch_fn=`` that also sets it is OR-ed with it.
     dt
         Block sample time (s). The step fn fires at ``t=0`` and every
         ``dt`` thereafter; outputs are held (ZOH) in between. Must be
@@ -658,15 +719,18 @@ def add_c_block(builder,
     gates = {}
     for k, w in enumerate(outputs):
         if isinstance(w, (tuple, list)) and w and w[0] in _GATE_KINDS:
-            gates[k] = _switch_output(builder, w, name)
-            if any(g[1] == gates[k][1] for j, g in gates.items() if j != k):
+            gates[k] = _switch_output(builder, w, name, k)
+            twin = [j for j, g in gates.items() if j != k and g[1] == gates[k][1]]
+            if twin:
                 raise netlist_error(
                     f"add_c_block({name!r}): two output wires drive switch "
-                    f"{gates[k][1]!r}; give each switch one gate / duty wire")
+                    f"{gates[k][1]!r} (outputs[{twin[0]}] and outputs[{k}]); "
+                    "give each switch one gate / duty wire",
+                    device=gates[k][1])
         elif not isinstance(w, (tuple, list)) or len(w) != 3 \
                 or w[0] not in _V_KINDS + _I_KINDS:
             raise netlist_error(
-                f"add_c_block({name!r}): output wire {w!r} is not ('v', n+, "
+                f"add_c_block({name!r}): outputs[{k}] = {w!r} is not ('v', n+, "
                 "n-), ('i', n+, n-), ('gate', switch) or ('duty', switch, "
                 "freq_hz[, phase_s])")
     for k, w in enumerate(outputs):
@@ -764,15 +828,21 @@ def _copy_state(state: dict) -> dict:
     return out
 
 
-def _c_graph_observer(plan, builder, fresh: bool = True):
+def _c_graph_observer(plan, builder, fresh: bool = True, loops=(),
+                      switch_fn=None):
     """The builder's C-block graph compiled for one run, into ``plan``
     (nothing without C blocks): ``plan.c_graph``, its observer with the
     outputs each block holds, and the blocks' gates merged into
     ``plan.switch_fn``. A fresh run (not resume_from) starts every block
-    from its initial state."""
+    from its initial state. ``loops`` / ``switch_fn`` are the run's own
+    drivers: one on a switch a block drives is refused."""
     graph = _c_graph_of(builder)
     if graph is None or not graph.blocks:
         return None
+    if getattr(graph, "_gate_sinks", None):
+        _refuse_shared_switches(builder, graph, [
+            *((f"closed_loops[{i}]", lp.switch_fn) for i, lp in enumerate(loops)),
+            ("switch_fn", switch_fn)])
     if fresh:       # the first run too: a library may be shared (export_c)
         _reset_c_blocks(graph)
     # Compiled once per circuit layout; a resume_from run continues its
@@ -843,13 +913,13 @@ def wire_c_blocks_from_yaml(loaded, spec, *,
     handles = []
     for i, blk in enumerate(blocks):
         if not isinstance(blk, dict):
-            raise ValueError(f"c_block #{i} must be a mapping")
+            raise ValueError(f"c_blocks[{i}] must be a mapping")
         b = dict(blk)
         b.pop("type", None)
         inputs = [tuple(w) for w in b.pop("inputs", [])]
         outputs = [tuple(w) for w in b.pop("outputs", [])]
         if "dt" not in b:
-            raise ValueError(f"c_block #{i} missing required field 'dt'")
+            raise ValueError(f"c_blocks[{i}] missing required field 'dt'")
         dt = float(b.pop("dt"))
         file = b.pop("file", None)
         if file is not None and "code" not in b:
@@ -857,8 +927,12 @@ def wire_c_blocks_from_yaml(loaded, spec, *,
         bad = set(b) - _YAML_FIELDS
         if bad:
             raise ValueError(
-                f"c_block #{i} has unknown field(s) {sorted(bad)}; "
+                f"c_blocks[{i}] has unknown field(s) {sorted(bad)}; "
                 f"allowed: {sorted(_YAML_FIELDS | {'inputs', 'outputs', 'dt', 'file', 'type'})}")
-        handles.append(add_c_block(builder, inputs, outputs,
-                                   dt=dt, sim_dt=sim_dt, **b))
+        try:
+            handles.append(add_c_block(builder, inputs, outputs,
+                                       dt=dt, sim_dt=sim_dt, **b))
+        except ValueError as exc:      # name the YAML entry that holds it
+            exc.args = (f"c_blocks[{i}]: {exc}", *exc.args[1:])
+            raise
     return handles
