@@ -143,9 +143,14 @@ def test_a_rejected_retake_records_the_sdirk_stage_for_the_sensitivities():
     r = _buck(2e-7, g_off=1e-8, sensitivities=["R.R"], **run)
     assert r.counters["stage2_retries"] >= 1
     assert r.counters["restart_monotone_pieces"] == 0
-    # a rejected re-take leaves SDIRK's stage, with or without the sensitivities
+    # a rejected re-take leaves SDIRK's stage, with or without the sensitivities. Without them
+    # the piece's end row also takes its mode's exact decay (kink_correct, skipped with the
+    # sensitivities: no recorded derivative) where the one-mode fit holds, which at a few ulps
+    # it does on some value draws: at z ~ -7e4 the mode is gone from both second stages, so
+    # the move is round-off, at most 1.5e-12 V on out over 40 draws (0 on the nominal one).
+    # Bound 1e-9 V, 680x that
     plain = _buck(2e-7, g_off=1e-8, **run)
-    assert np.array_equal(np.asarray(r.v("out")), np.asarray(plain.v("out")))
+    assert np.abs(np.asarray(r.v("out")) - np.asarray(plain.v("out"))).max() <= 1e-9
     d = 1e-6
     fd = (np.asarray(_buck(2e-7, g_off=1e-8, R=200 * (1 + d), **run).v("out"))[-1]
           - np.asarray(_buck(2e-7, g_off=1e-8, R=200 * (1 - d), **run).v("out"))[-1]) / (400 * d)
