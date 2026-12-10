@@ -237,24 +237,17 @@ def _cut_set():
     return b, fn
 
 
-_ROUNDOFF_DRAW = pytest.mark.xfail(
-    strict=False, raises=p.NewtonRoundoffBudgetExceeded,
-    reason="round-off draw: refuses on 4.5 % / 11.5 % of 1e-12 perturbations at rtol 1e-8 / 1e-9 (open, 3.0.1)")
-
-
 @pytest.mark.parametrize("cfg", [
     ("esdirk43", {}), ("esdirk43", dict(rtol=1e-8)), ("trbdf2", {}),
     # Session 3: both aborted at 200 us under the single window of 16 ("growing"
     # at omega 0.12 eps); the split windows (DECISIONS 11 amendment) run them.
-    # Whether trbdf2 at a tight rtol runs this circuit is decided at round-off:
-    # with its six parameters moved by 1e-12 it refuses with
-    # NewtonRoundoffBudgetExceeded on 9 / 23 / 17 of 200 draws at rtol 1e-8 /
-    # 1e-9 / 1e-10 (2 at 1e-7, 0 at 1e-6 and at the default; esdirk43 0 at
-    # 1e-8), macOS arm64 2026-12-05, and the tree of 2026-12-01 gives 10 / 27 /
-    # 18. Windows CI drew the refusal at 1e-9 on 3.0.0. A draw that runs lands
-    # within 4.61e-4 A every time. Open (3.0.1), docs/known-limitations.md.
-    pytest.param(("trbdf2", dict(rtol=1e-8)), marks=_ROUNDOFF_DRAW),
-    pytest.param(("trbdf2", dict(rtol=1e-9)), marks=_ROUNDOFF_DRAW),
+    # With its six parameters moved by 1e-12 trbdf2 refused this circuit with
+    # NewtonRoundoffBudgetExceeded on 1 / 8 / 17 / 26 of 200 draws at rtol 1e-7 /
+    # 1e-8 / 1e-9 / 1e-10 and failed Newton at h_min on 0 / 1 / 2 / 1 more: the
+    # edge's forced L-stable jump left the mode at 6.2e5 V, past what Newton
+    # resolves, and TR-BDF2 chased it at 1e-14 s steps. Now 0 of 200 at each,
+    # every draw within 4.61e-4 A (test_saturable_cut_set_round_off_draws).
+    ("trbdf2", dict(rtol=1e-8)), ("trbdf2", dict(rtol=1e-9)),
 ], ids=["esdirk43", "esdirk43-rtol1e-8", "trbdf2", "trbdf2-rtol1e-8", "trbdf2-rtol1e-9"])
 def test_saturable_cut_set_opened_by_a_switch(cfg):
     """L1 (atan law) + L2 forced into series at 200 us. Flux conservation:
@@ -269,6 +262,33 @@ def test_saturable_cut_set_opened_by_a_switch(cfg):
     t = np.asarray(r.times)
     i = np.asarray(r.v("v")) - np.asarray(r.v("a"))
     assert abs(np.interp(2.001e-4, t, i) - 0.908907) < 1e-3
+
+
+@pytest.mark.parametrize(("rtol", "seed"), [(1e-9, 10), (1e-9, 36), (1e-10, 52), (1e-8, 82)],
+                         ids=["refused", "refused-no-jump", "refused-row-2", "h-min"])
+def test_saturable_cut_set_round_off_draws(rtol, seed):
+    """Draws of the cut set above with its six parameters scaled by 1 + U(-1, 1)·1e-12
+    (numpy default_rng(seed)) that refused (NewtonRoundoffBudgetExceeded: 131 round-off
+    accepts in a row at ~1e-14 s steps after the edge) or failed Newton at h_min. Same value
+    (0.908907 A at 200.1 us, scaled by R's draw), same 1e-3 A bound."""
+    f = 1.0 + np.random.default_rng(seed).uniform(-1, 1, 6) * 1e-12
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "v", "gnd", 10.0 * f[0])
+    b.add_resistor("R", "v", "a", 1.0 * f[1])
+    b.add_saturable_inductor("L1", "a", "b", 1e-3 * f[2], 5.0 * f[3], 1e-4 * f[4])
+    b.add_inductor("L2", "b", "gnd", 1e-3 * f[5])
+    b.add_switch("S", "b", "gnd", 1e3, 1e-9)
+    n, k = b.graph.num_switches, b.switch_index_of("S")
+
+    def fn(t):
+        m = p.SwitchStateMask(n)
+        m.set(k, t < 2e-4)
+        return m
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=4e-4, switch_fn=fn, engine="trbdf2", rtol=rtol)
+    i = (np.asarray(r.v("v")) - np.asarray(r.v("a"))) / f[1]
+    assert abs(np.interp(2.001e-4, np.asarray(r.times), i) - 0.908907) < 1e-3
 
 
 # ------------- reference circuits that lean on the roundoff acceptance (session 3) --

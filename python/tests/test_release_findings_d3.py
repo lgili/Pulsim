@@ -254,7 +254,9 @@ def test_jump_rule_does_not_fire_on_a_resolvable_lossy_mode(goff, kw):
 
 def test_jump_rule_books_the_impulse_energy():
     e, truth, n_forced = _cut_set_goff(1e-9)
-    assert n_forced == 1
+    # the jump, and one repeat while its end is still out of Newton's range (at most
+    # three; update-3.0-follow-ups 2.2): 2 here, the energy +1.44e-3 either way
+    assert 1 <= n_forced <= 4
     assert abs(e / truth - 1) < 1e-2
 
 
