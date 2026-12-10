@@ -821,6 +821,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../control-graph/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Compiled Control Graph
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../sensitivities/" class="md-nav__link">
         
   
@@ -2877,7 +2898,11 @@ at <code>v_out</code>, and halving <code>dt</code> only halves the error.</p>
 (<code>discontinuity_restart=True</code>). The step with a
 discontinuity and the next two become SDIRK(2,2) steps (buck <code>i_L</code> error
 1.18e-2 A → 1.17e-7 A at T/50, order 2). A <code>b_extra_fn</code> that jumps must
-declare it (<code>fn.next_jump_after = lambda t: ...</code>) to be restarted. The gate of
+declare it (<code>fn.next_jump_after = lambda t: ...</code>) to be restarted; one whose value a
+<code>step_observer</code> sets every step (a sampled ramp) should declare
+<code>fn.interpolate_between_steps = True</code> (<code>pwl</code> only; a <code>pulsim.SourceTermWarning</code>
+says when a run drops it), or the three restart steps read the new
+value for the whole step, half a step early. The gate of
 step <code>(t_{k-1}, t_k]</code> is then <code>switch_fn(t_{k-1})</code>: a closure with edges
 on the grid keeps its duty and moves one step; a left-continuous one
 (<code>t &gt; te</code>) becomes one step late. Edges off the <code>dt</code> grid are second

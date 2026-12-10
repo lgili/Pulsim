@@ -821,6 +821,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../control-graph/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Compiled Control Graph
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../sensitivities/" class="md-nav__link">
         
   
@@ -3031,7 +3052,16 @@ RMS of a pulsed current (−6.8e-3 on a buck switch at <code>dt</code> = 1e-7). 
 the rule it is wrong for the mean too. On a
 325 V / 1 mΩ bridge at <code>dt</code> = 1 µs, the D1 + D2 charge against
 <code>C·Δv + ∫v/R</code> reads +3.25e-4 over the view, +6.14e-3 over
-<code>res.times</code>, and −6.5e-10 through <code>time_average(res, ...)</code>.
+<code>res.times</code>, and −3.4e-12 through <code>time_average(res, ...)</code> (−6.5e-10 when
+<code>∫v/R</code> is itself a sample trapezoid). Where a
+current collapses inside the step after an event the view is far
+off: on a boost with 100 nF / 1 nF across its diode (<code>dt</code> = T/400)
+the 700 A right limit at the diode's turn-on decays in 0.1 ns / 1 ps,
+and the diode charge reads +10.5 % / +15.4 % over the view against
+−8.0e-4 / −1.0e-5 through <code>res.avg</code> (the exact engine reads the
+same −7.9e-4 / −1.1e-5: that turn-on's capacitor-loop charge is in
+<code>res.reinit_records</code> only). Integrate with the accessors; keep the
+view for plots.
 With <code>output_rtol</code> set the next row is 2 ps after the event, so the
 ramp is 2 ps long (4.3e-9 relative on the same average).</p>
 </div>

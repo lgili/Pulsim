@@ -821,6 +821,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../control-graph/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Compiled Control Graph
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../sensitivities/" class="md-nav__link">
         
   
@@ -1114,6 +1135,15 @@
   <a href="#outputs-drive" class="md-nav__link">
     <span class="md-ellipsis">
       Outputs (drive)
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#outputs-that-drive-switches" class="md-nav__link">
+    <span class="md-ellipsis">
+      Outputs that drive switches
     </span>
   </a>
   
@@ -2457,6 +2487,15 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#outputs-that-drive-switches" class="md-nav__link">
+    <span class="md-ellipsis">
+      Outputs that drive switches
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2632,6 +2671,10 @@ injection). <code>add_c_block</code> registers the block on the builder and
 <tr>
 <td>Output wires (drive)</td>
 <td><code>("v", n+, n-)</code> controlled V source · <code>("i", n+, n-)</code> controlled I source</td>
+</tr>
+<tr>
+<td>Output wires (switches)</td>
+<td><code>("gate", switch)</code> ON while &gt; 0.5 · <code>("duty", switch, freq_hz[, phase_s])</code> PWM by duty</td>
 </tr>
 <tr>
 <td>Sample time</td>
@@ -2822,7 +2865,8 @@ name-mangled.</p>
 <p>Input wires are resolved to state-vector locations when you call
 <code>add_c_block</code>, so add the block <strong>after</strong> the circuit topology is built.</p>
 <h3 id="outputs-drive">Outputs (drive)<a class="headerlink" href="#outputs-drive" title="Permanent link">&para;</a></h3>
-<p>Each output wire creates <strong>one controlled source</strong>:</p>
+<p>Each of these output wires creates <strong>one controlled source</strong> (the
+wires that drive a switch instead are in the next section):</p>
 <table>
 <thead>
 <tr>
@@ -2843,6 +2887,69 @@ name-mangled.</p>
 </table>
 <p>Outputs are injected through Pulsim's <code>b_extra</code> path, which is part of
 the <code>pwl</code> and <code>trbdf2</code> engines — see <a href="#engines-and-limits">Engines</a>.</p>
+<h3 id="outputs-that-drive-switches">Outputs that drive switches<a class="headerlink" href="#outputs-that-drive-switches" title="Permanent link">&para;</a></h3>
+<p>An output can also drive a controlled switch of the circuit, with no
+source and no <code>switch_fn</code> of your own:</p>
+<table>
+<thead>
+<tr>
+<th>Wire</th>
+<th>Drives</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>("gate", "S1")</code></td>
+<td><code>S1</code> is ON while <code>out[k] &gt; 0.5</code>; it changes at the block's steps</td>
+</tr>
+<tr>
+<td><code>("duty", "S1", freq_hz)</code></td>
+<td><code>S1</code> by PWM: <code>out[k]</code> is the duty (0..1) of a <code>freq_hz</code> carrier</td>
+</tr>
+<tr>
+<td><code>("duty", "S1", freq_hz, phase_s)</code></td>
+<td>the same, with the carrier delayed by <code>phase_s</code> seconds</td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code><span class="c1"># One block, three independent outputs: a PWM leg, a logic gate, a reference.</span>
+<span class="n">p</span><span class="o">.</span><span class="n">add_c_block</span><span class="p">(</span>
+    <span class="n">b</span><span class="p">,</span>
+    <span class="n">inputs</span> <span class="o">=</span><span class="p">[(</span><span class="s2">"v"</span><span class="p">,</span> <span class="s2">"vout"</span><span class="p">)],</span>
+    <span class="n">outputs</span><span class="o">=</span><span class="p">[(</span><span class="s2">"duty"</span><span class="p">,</span> <span class="s2">"S1"</span><span class="p">,</span> <span class="mf">20e3</span><span class="p">),</span>      <span class="c1"># 20 kHz PWM, duty = out[0]</span>
+             <span class="p">(</span><span class="s2">"gate"</span><span class="p">,</span> <span class="s2">"S2"</span><span class="p">),</span>            <span class="c1"># ON while out[1] &gt; 0.5</span>
+             <span class="p">(</span><span class="s2">"v"</span><span class="p">,</span> <span class="s2">"ref"</span><span class="p">,</span> <span class="s2">"gnd"</span><span class="p">)],</span>      <span class="c1"># controlled voltage = out[2]</span>
+    <span class="n">dt</span><span class="o">=</span><span class="mf">50e-6</span><span class="p">,</span> <span class="n">lang</span><span class="o">=</span><span class="s2">"c"</span><span class="p">,</span>
+    <span class="n">code</span><span class="o">=</span><span class="s2">"""</span>
+<span class="s2">        out[0] = 0.5 - 0.02 * (in[0] - 5.0);   /* duty */</span>
+<span class="s2">        out[1] = in[0] &lt; 6.0;                  /* enable */</span>
+<span class="s2">        out[2] = 5.0;</span>
+<span class="s2">    """</span><span class="p">)</span>
+<span class="n">res</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">simulate</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="n">t_end</span><span class="o">=</span><span class="mf">20e-3</span><span class="p">,</span> <span class="n">dt</span><span class="o">=</span><span class="mf">1e-6</span><span class="p">)</span>      <span class="c1"># no switch_fn needed</span>
+</code></pre></div>
+<ul>
+<li><strong><code>gate</code></strong> has the block's time resolution: a PWM you compute yourself
+  and write to a <code>gate</code> output can only change at a block step.</li>
+<li><strong><code>duty</code></strong> has the engine's: the carrier edges follow
+  <code>pulsim.control.pwm_on(t, 1/freq_hz, duty, phase_s)</code>. <code>trbdf2</code> lands a
+  step on each edge and <code>pwl</code> splits the step at it (its default since
+  3.0; with <code>discontinuity_restart=False</code> or
+  <code>enable_substep_state_correction=False</code> the edge moves to a grid
+  step). The duty is re-read at every
+  block step, so a block slower than the carrier updates it once per
+  several periods and a faster one can move it inside a period.</li>
+<li>The switch is named (<code>"S1"</code>): a switch, MOSFET, IGBT or thyristor
+  added before the block. A diode has no gate and is refused.</li>
+<li>Give each switch one driver. Two gate / duty wires on one switch are
+  refused. A <code>switch_fn=</code> or closed loop passed to <code>simulate()</code> keeps
+  driving its own switches; a switch that both it and a block set is ON
+  when either says ON.</li>
+<li>A switch no wire and no <code>switch_fn</code> drives stays open, whatever
+  <code>undriven=</code> says (that policy applies only when nothing at all drives
+  the circuit's switches).</li>
+<li><code>simulate(sensitivities=...)</code>, <code>periodic_steady_state</code> and the exact
+  engine refuse a circuit whose block drives switches, by name.</li>
+</ul>
 <hr />
 <h2 id="sample-time-zoh-and-the-one-sample-delay">Sample time, ZOH, and the one-sample delay<a class="headerlink" href="#sample-time-zoh-and-the-one-sample-delay" title="Permanent link">&para;</a></h2>
 <p><code>dt</code> is the block's <strong>own</strong> rate, independent of the simulation step.
@@ -3048,6 +3155,10 @@ together.</p>
 <tr>
 <td>output has the wrong sign</td>
 <td>check the output wire orientation <code>("v", n+, n-)</code></td>
+</tr>
+<tr>
+<td><code>... is not a controlled switch of this circuit</code></td>
+<td>a <code>gate</code> / <code>duty</code> wire names a switch added with <code>add_switch</code> (or another gated device) before the block</td>
 </tr>
 <tr>
 <td>block never updates</td>

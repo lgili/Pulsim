@@ -812,6 +812,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../control-graph/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Compiled Control Graph
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../sensitivities/" class="md-nav__link">
         
   
@@ -2171,6 +2192,15 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#placement-hints" class="md-nav__link">
+    <span class="md-ellipsis">
+      Placement hints
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#output-formats" class="md-nav__link">
     <span class="md-ellipsis">
       Output formats
@@ -2375,6 +2405,18 @@ labeled box with a <code>UserWarning</code> naming the kind.</p>
 role_map, parsing error), the legacy force-directed layout runs. It
 produces a sensible if generic placement with ground anchored to the
 south rail and voltage sources on the west edge.</p>
+<h2 id="placement-hints">Placement hints<a class="headerlink" href="#placement-hints" title="Permanent link">&para;</a></h2>
+<p>Since 3.1.0 a component can carry a placement hint that the native
+backend honours instead of its own choice:</p>
+<div class="highlight"><pre><span></span><code><span class="n">b</span><span class="o">.</span><span class="n">set_position</span><span class="p">(</span><span class="s2">"V1"</span><span class="p">,</span> <span class="n">layer</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">slot</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>     <span class="c1"># column 0, row 0 of the layered layout</span>
+<span class="n">b</span><span class="o">.</span><span class="n">set_position</span><span class="p">(</span><span class="s2">"R1"</span><span class="p">,</span> <span class="n">layer</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">slot</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+<span class="n">b</span><span class="o">.</span><span class="n">set_position</span><span class="p">(</span><span class="s2">"C1"</span><span class="p">,</span> <span class="n">x</span><span class="o">=</span><span class="mf">120.0</span><span class="p">,</span> <span class="n">y</span><span class="o">=</span><span class="mf">40.0</span><span class="p">)</span>     <span class="c1"># or absolute coordinates</span>
+</code></pre></div>
+<p><code>layer</code> / <code>slot</code> place the part in the layered layout's grid; <code>x</code> / <code>y</code>
+pin it to coordinates. A name that no component (or part of a
+multi-part device, <code>name.&lt;part&gt;</code>) carries is refused. In YAML the same
+hint is a <code>position:</code> block on the device (<code>layer</code>, <code>slot</code>, <code>x</code>, <code>y</code>).
+Hints change the drawing only, never the simulation.</p>
 <h2 id="output-formats">Output formats<a class="headerlink" href="#output-formats" title="Permanent link">&para;</a></h2>
 <p><code>render_layout(layout, path)</code> infers the format from the file
 extension. Supported: <code>.svg</code> (default), <code>.png</code>, <code>.pdf</code>, <code>.jpg</code>,

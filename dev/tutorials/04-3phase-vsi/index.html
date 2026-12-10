@@ -924,6 +924,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../../control-graph/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Compiled Control Graph
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../sensitivities/" class="md-nav__link">
         
   
@@ -2409,6 +2430,8 @@ loss a run at <code>dt = 0.125 µs</code> gives.</p>
 <span class="c1"># at its own instant, between two stored samples. This view adds both</span>
 <span class="c1"># sides of every edge as rows, so the trapezoids below integrate a jump</span>
 <span class="c1"># as a jump; over the plain samples each edge would be a one-step ramp.</span>
+<span class="c1"># (Right for a level that holds until the next row; for an average or a</span>
+<span class="c1"># charge of a switched current use res.avg("i(...)"), not this view.)</span>
 <span class="n">view</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">with_event_limits</span><span class="p">(</span><span class="n">res</span><span class="p">)</span>
 <span class="n">t</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">view</span><span class="o">.</span><span class="n">times</span><span class="p">)</span>
 <span class="n">v_ab</span> <span class="o">=</span> <span class="n">view</span><span class="o">.</span><span class="n">v</span><span class="p">(</span><span class="s2">"a"</span><span class="p">)</span> <span class="o">-</span> <span class="n">view</span><span class="o">.</span><span class="n">v</span><span class="p">(</span><span class="s2">"b"</span><span class="p">)</span>

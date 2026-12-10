@@ -812,6 +812,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../control-graph/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Compiled Control Graph
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../sensitivities/" class="md-nav__link">
         
   
@@ -2228,6 +2249,21 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Event losses inside the transient (set_device_losses)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#electrical-thermal-feedback-electrical_feedbacktrue" class="md-nav__link">
+    <span class="md-ellipsis">
+      Electrical-thermal feedback (electrical_feedback=True)
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2475,7 +2511,10 @@ ways are the recorders, <code>device_loss_summary</code>, or
 including the restart rule's quadrature starts. A trapezoid over
 <code>pulsim.with_event_limits(res)</code> (the trajectory) agrees with them on a
 mean or a charge without the restart rule. With the rule it reads +3.25e-4 on a bridge's
-diode charge at <code>dt</code> = 1 µs (see <a href="../solvers/">Solvers</a>).</p>
+diode charge at <code>dt</code> = 1 µs, and +10.5 % / +15.4 % on a snubbed boost's
+diode charge (100 nF / 1 nF across the diode: the 700 A right limit at
+turn-on collapses inside the step; see <a href="../solvers/">Solvers</a>). Use the
+view for plots and peaks, not for integrals.</p>
 </div>
 <p>With <code>store_every &gt; 1</code> a recorded row is the mask of the LAST solve
 before the sample, not of the whole stored interval, so duties and
@@ -2958,6 +2997,31 @@ event, since only the step's end masks are compared; a thermal
 capacitor to ground starts at 0 °C from a zero initial state, and the
 first events read that (tie the capacitors to the ambient node, as
 above, or start from a DC operating point).</p>
+<h3 id="electrical-thermal-feedback-electrical_feedbacktrue">Electrical-thermal feedback (<code>electrical_feedback=True</code>)<a class="headerlink" href="#electrical-thermal-feedback-electrical_feedbacktrue" title="Permanent link">&para;</a></h3>
+<p>By default the junction temperature changes the <em>heat</em> a device books
+but not its electrical behaviour: the device keeps the <code>(V_f, g_on)</code> it
+was built with. Since 3.1.0 a device with an on-state table can follow
+its temperature:</p>
+<div class="highlight"><pre><span></span><code><span class="n">v_on</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">ConductionTable</span><span class="p">([</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">10.0</span><span class="p">,</span> <span class="mf">20.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">25.0</span><span class="p">,</span> <span class="mf">125.0</span><span class="p">],</span>
+                         <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">,</span> <span class="mf">1.4</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="mf">2.8</span><span class="p">])</span>   <span class="c1"># V_on(i, Tj)</span>
+<span class="n">b</span><span class="o">.</span><span class="n">set_device_losses</span><span class="p">(</span><span class="s2">"S1"</span><span class="p">,</span> <span class="n">junction</span><span class="o">=</span><span class="s2">"tj1"</span><span class="p">,</span> <span class="n">V_on</span><span class="o">=</span><span class="n">v_on</span><span class="p">,</span> <span class="n">conduction</span><span class="o">=</span><span class="s2">"table"</span><span class="p">,</span>
+                    <span class="n">electrical_feedback</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">dT_refresh</span><span class="o">=</span><span class="mf">5.0</span><span class="p">)</span>
+</code></pre></div>
+<p>Each time the junction has moved by more than <code>dT_refresh</code> °C since the
+last fit, the kernel re-fits the device's drop and conductance from
+<code>V_on(i, T_j)</code> at the present temperature and continues with them. Two
+paralleled devices with a positive temperature coefficient then share
+current by temperature (the hotter one takes less), which the default
+does not show.</p>
+<ul>
+<li><code>engine='pwl'</code> only, like every <code>set_device_losses</code> port.</li>
+<li>The builder is not modified; a second run starts from the built values.</li>
+<li><code>res.device_energy("S1")["electrical_refreshes"]</code> counts the refits.</li>
+<li>A smaller <code>dT_refresh</code> follows the table more closely and refits more
+  often; each refit refactors the device's stamps.</li>
+<li><code>resume_from</code> continues the fitted values. A snapshot written with the
+  feedback on is refused by 3.0.0 and 3.0.1.</li>
+</ul>
 <h2 id="device-level-switching-energy-add_power_mosfet">Device-level switching energy — <code>add_power_mosfet</code><a class="headerlink" href="#device-level-switching-energy-add_power_mosfet" title="Permanent link">&para;</a></h2>
 <p>To simulate the switching transient itself instead of annotating it,
 build the device with <code>CircuitBuilder.add_power_mosfet</code> (channel, C_gs,

@@ -818,6 +818,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../control-graph/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Compiled Control Graph
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../sensitivities/" class="md-nav__link">
         
   
@@ -2774,14 +2795,19 @@ gives back the 2.x cost and the 2.x numbers.</p>
 <p><strong>Integrals of a switched node voltage.</strong> The fixed engine now takes a gate
 edge between two stored samples, and <code>res.times</code> still holds the <code>dt</code> grid. A
 trapezoid over the plain samples of a quantity that jumps there (a pole or
-line voltage, a switch current) draws each edge as a one-step ramp; integrate
-<code>pulsim.with_event_limits(res)</code> instead, which holds both sides of every
-edge. Tutorial 04's bridge with a 0.5 µs dead time at <code>dt = 2 µs</code>: the <code>V_ab</code>
+line voltage, a switch current) draws each edge as a one-step ramp. For a
+pole or line voltage integrate <code>pulsim.with_event_limits(res)</code> instead, which
+holds both sides of every edge; for a current, <code>res.avg</code> (below). Tutorial 04's bridge with a 0.5 µs dead time at <code>dt = 2 µs</code>: the <code>V_ab</code>
 fundamental reads 301.1 V from the plain samples and 308.19 V through the
 view (308.18 V at <code>dt = 0.125 µs</code>). States that do not jump (inductor
 currents, capacitor voltages) need nothing: read from the phase currents,
 the dead-time loss of that run is 3.595 V peak (2.54 V rms) of phase
-voltage at <code>dt = 2 µs</code> and 3.593 V peak at <code>dt = 0.125 µs</code>.</p>
+voltage at <code>dt = 2 µs</code> and 3.593 V peak at <code>dt = 0.125 µs</code>. The view is
+right there (308.19 V against 308.18 V at the fine step) because each
+pole voltage holds its new level until the next row; for an average, a charge or an RMS use <code>res.avg</code> / <code>res.rms</code> /
+<code>pulsim.time_average(res, "i(D1)")</code>: where a quantity collapses inside
+the step after an event, a trapezoid over the view is far off (a snubbed
+boost's diode charge +15 %, <a href="../solvers/">Solvers</a>).</p>
 <p><strong>An inductor current with nowhere to go.</strong> A switch that opens an inductor
 with no clamp (a flyback's leakage, tutorial 03) now cuts the current at that
 instant, books the energy and warns; 2.x let the node ring to a voltage that

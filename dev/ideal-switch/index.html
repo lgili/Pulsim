@@ -16,7 +16,7 @@
         <link rel="prev" href="../tutorials/11-electrothermal-plecs-buck/">
       
       
-        <link rel="next" href="../sensitivities/">
+        <link rel="next" href="../control-graph/">
       
       
       <link rel="icon" href="../assets/images/pulsim-logo.svg">
@@ -927,6 +927,27 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../control-graph/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Compiled Control Graph
+  </span>
+  
+
+      </a>
     </li>
   
 
@@ -2358,21 +2379,24 @@
 <h1 id="ideal-switches-branch-form-and-complementarity-diode-selection">Ideal switches, branch form, and complementarity diode selection<a class="headerlink" href="#ideal-switches-branch-form-and-complementarity-diode-selection" title="Permanent link">&para;</a></h1>
 <p>Pulsim models switched devices in two forms:</p>
 <ul>
-<li><strong>Conductance form</strong> (<code>form="conductance"</code>, the current default): a switch or
+<li><strong>Conductance form</strong> (<code>form="conductance"</code>, the default in Pulsim 3.0.0): a switch or
   diode stamps a finite conductance <code>g_on</code> when closed and <code>g_off</code> when open.
   <code>g_on</code> must be finite and positive (<code>g_on = inf</code> is refused), and opening
   <code>g_off = 0</code> across an inductor with no freewheel path causes large numerical
   spikes.</li>
 <li><strong>Branch form</strong> (<code>add_ideal_switch</code>, or <code>form="branch"</code> on <code>add_switch</code> /
-  <code>add_diode</code>): allocates a dedicated branch-current unknown <span class="arithmatex">\(i_s\)</span> in the MNA
+  <code>add_diode</code>, opt-in in Pulsim 3.0.0): allocates a dedicated branch-current unknown <span class="arithmatex">\(i_s\)</span> in the MNA
   system (<code>I(&lt;name&gt;)</code> in <code>b.state_var_names()</code>, read directly via <code>res.i(name)</code>).
   Because voltage and current sit in separate equations, <code>R_on = 0</code> and
   <code>g_off = 0</code> are well-conditioned and exact.</li>
 </ul>
 <p>Pair branch-form switches and diodes with <strong>complementarity mode selection</strong>
-(<code>mode_selection="lcp"</code> or <code>"auto"</code>), which resolves multi-diode commutations
+(<code>mode_selection="lcp"</code> or <code>"auto"</code>, opt-in in Pulsim 3.0.0), which resolves multi-diode commutations
 through a linear complementarity problem (LCP) rather than iterative settle
 loops—so artificial anti-chatter <code>V_th &gt; V_f</code> bands are no longer required.</p>
+<blockquote>
+<p><strong>Pulsim 3.0.0 defaults:</strong> <code>form="conductance"</code> and <code>mode_selection=None</code> (<code>"legacy"</code>) remain the defaults in 3.0.0 while <code>form="branch"</code> and <code>mode_selection="auto"</code> / <code>"lcp"</code> are opt-in. Meanwhile <code>discontinuity_restart=True</code>, <code>enable_substep_state_correction=True</code>, <code>control_tick="state"</code>, and <code>device_path="interface"</code> are ON by default in 3.0.0.</p>
+</blockquote>
 <hr />
 <h2 id="1-branch-form-api-and-yaml">1. Branch-form API and YAML<a class="headerlink" href="#1-branch-form-api-and-yaml" title="Permanent link">&para;</a></h2>
 <p>Use <code>add_ideal_switch</code> or pass <code>form="branch"</code> to <code>add_switch</code> / <code>add_diode</code>:</p>
@@ -2552,6 +2576,11 @@ non-zero jump is appended to <code>res.reinit_records</code> (<code>ReinitRecord
 <li><code>.devices</code>: switching device names that formed the structure</li>
 <li><code>.states</code>: constrained <code>L</code> or <code>C</code> branch names</li>
 <li><code>.cause</code>: switch name the energy is booked to</li>
+<li><code>.charges</code>: a capacitor loop's impulse charge [C] through each of <code>.devices</code>
+  (from → to, the sign of its current; NaN where KCL does not decide it; empty
+  when the engine attributes none: cut sets, ideal elements' records, the exact
+  engine). <code>res.avg</code> / <code>res.integral</code> of <code>i(device)</code> and the loss summary's
+  <code>i_avg</code> add it; an impulse has no finite RMS, so <code>rms</code> leaves it out</li>
 <li><code>.lambda_</code>: transferred flux [<span class="arithmatex">\(\text{V}\cdot\text{s}\)</span>] or charge [<span class="arithmatex">\(\text{C}\)</span>]</li>
 <li><code>.dW</code>: energy removed by the impulse [J]</li>
 <li><code>.projection_gap</code>: discrepancy between the explicit projection and the restart end state</li>
@@ -2649,8 +2678,9 @@ one step:</p>
 <li><strong><code>mode_selection=None</code> / <code>"legacy"</code></strong> (default): traditional settle with the
   default-mode guard where active (<code>dsed</code> populates <code>res.diagnostics["mode_guard"]</code>
   on diode circuits; <code>pwl</code> populates <code>res.diagnostics["mode_guard"]</code> when its
-  guard is active on conductance-form diode circuits and <code>{}</code> otherwise;
-  <code>trbdf2</code> leaves <code>res.diagnostics</code> unset).</li>
+  guard is active on conductance-form diode circuits and leaves <code>mode_guard</code> unset
+  otherwise—i.e., <code>res.mode_diagnostics == {}</code> and <code>res.diagnostics</code> only holds
+  <code>messages</code>, just like <code>trbdf2</code>).</li>
 <li><strong><code>mode_selection="lcp"</code></strong>: the LCP decides diode modes (<code>res.diagnostics["mode_selection"]</code>
   always reports <code>lcp_count</code>, <code>lcp_pivots_total</code>, <code>max_pivots_per_event</code>, <code>ties</code>,
   <code>widenings</code>, <code>enumerations</code>, <code>settle_rounds_total</code>, and <code>passivity</code>; <code>pwl</code> and
@@ -2896,13 +2926,13 @@ V(p - n) at 40 ms = 63.75 V, closed form 63.75 V
         
         
           
-          <a href="../sensitivities/" class="md-footer__link md-footer__link--next" aria-label="Next: Parameter Sensitivities">
+          <a href="../control-graph/" class="md-footer__link md-footer__link--next" aria-label="Next: Compiled Control Graph">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Parameter Sensitivities
+                Compiled Control Graph
               </div>
             </div>
             <div class="md-footer__button md-icon">

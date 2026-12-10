@@ -821,6 +821,27 @@
   
   
     <li class="md-nav__item">
+      <a href="../control-graph/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Compiled Control Graph
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../sensitivities/" class="md-nav__link">
         
   
@@ -2829,7 +2850,7 @@
 <td><code>b_extra_fn</code></td>
 <td><code>Callable[[float], list[float]]</code></td>
 <td><code>None</code></td>
-<td>Per-step addend to the residual F = J·x + b. An entry e on a voltage source's row gives v(+) − v(−) = V − e (write −v to add v); on a node row it draws a current e out of the node. Index rows with <code>pool.branch_var_id_for_source(id, graph)</code> / <code>node_id_of</code> AFTER the last <code>add_*</code>: a branch row is <code>num_nodes + k</code> and moves when a node is added.</td>
+<td>Per-step addend to the residual F = J·x + b. An entry e on a voltage source's row gives v(+) − v(−) = V − e (write −v to add v); on a node row it draws a current e out of the node. Index rows with <code>pool.branch_var_id_for_source(id, graph)</code> / <code>node_id_of</code> AFTER the last <code>add_*</code>: a branch row is <code>num_nodes + k</code> and moves when a node is added. <code>fn.next_jump_after = lambda t: ...</code> declares its jumps; <code>fn.interpolate_between_steps = True</code> declares it linear between the grid instants (a value a <code>step_observer</code> sets every step): <code>pwl</code> then reads it at the step ends only and uses the line between them inside a step (restart stages, split pieces). Not both. <code>pwl</code> only, and kept for a sum only when every part declares it; otherwise a <code>pulsim.SourceTermWarning</code> says it is not applied. The first step of a run, of a resumed run and of each <code>Simulation.run_until</code> chunk reads by calls.</td>
 </tr>
 <tr>
 <td><code>start_from_dc_op</code></td>
@@ -3358,7 +3379,12 @@ declared window and per period, with both limits at events:</p>
   restart's jump) is a Dirac: <code>integral</code> is the regular part on every
   engine, and the jump is reported by <code>res.reinit_records</code> (charge or
   flux <code>lambda_</code>, energy <code>dW</code>), counted in a window that contains its
-  instant or starts at it.</li>
+  instant or starts at it. <code>res.avg</code> / <code>res.integral</code> / <code>time_average(res,
+  "i(X)")</code> and <code>device_loss_summary</code>'s <code>i_avg</code> do add a capacitor loop's
+  charge through device <code>X</code> where the record carries it
+  (<code>ReinitRecord.charges</code>, <code>pwl</code>); a recorder's window keeps the regular
+  part, so it reads less by that charge (a window that spans a
+  <code>resume_from</code> could not take the first run's records).</li>
 <li>Event rows say how the right value was obtained (<code>event_resolution</code>):
   <code>'exact'</code> — the exact engine's right limit at the instant; <code>'settled'</code>
   — trbdf2's settled post-event state at the instant (the next line starts
