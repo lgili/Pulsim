@@ -218,7 +218,9 @@ jobs:
   reference-smoke:
     runs-on: ${{ matrix.os }}
     continue-on-error: true
-    timeout-minutes: 60
+    # The macOS build step alone took 45, 58 and 81 min on 2026-12-10 (Linux: 6 min);
+    # at 60 the job was cancelled while still building.
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
