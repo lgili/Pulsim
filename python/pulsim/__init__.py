@@ -878,6 +878,7 @@ if _HAS_SCOPE:
 from . import _builder_ergonomics as _berg
 from ._circuit_ir import KERNEL_RUN as _KERNEL_RUN, PWL_RECIPE as _PWL_RECIPE
 from ._circuit_ir import RunPlan, Tie, c_blocks_of as _c_blocks_of
+from .c_block import drives_switches as _c_block_drives_switches
 from . import _plan as _planning  # add-kernel-simulation-object Stage A
 from ._circuit_ir import install as _install_parameters
 _berg.install(CircuitBuilder)
@@ -5825,8 +5826,10 @@ def _trbdf2_blockers(builder, *, dt, step_observer, closed_loops,
                             "_has_continuous", False)
             for _cl in closed_loops):
         why.append(_blk("closed_loops", "closed_loops whose handles carry no period"))
-    if switch_fn is None and not closed_loops and undriven is None:
-        # (A ClosedLoop brings its own switch_fn, so the circuit is
+    if switch_fn is None and not closed_loops and undriven is None \
+            and not _c_block_drives_switches(builder):
+        # (A ClosedLoop brings its own switch_fn, and a C block with
+        # gate / duty wires its own gates, so the circuit is
         # driven even when the caller passed none. An undriven= policy
         # that applied, `undriven`, is the same on both engines.)
         # The two engines disagree on what an undriven controlled
