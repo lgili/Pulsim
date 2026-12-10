@@ -563,6 +563,7 @@ inline SimulationResult run_transient_trbdf2(
         Real t0, period;   // period 0 = single shot
         std::array<Real, 4> off;
         int n;
+        bool wraps = false;   // periodic before t0 too (a PWM's phase); a pulse is flat there
     };
     std::vector<SourceCorners> corners;
     for (Index b_id = 0; b_id < graph.num_branches(); ++b_id) {
@@ -576,7 +577,7 @@ inline SimulationResult run_transient_trbdf2(
                 h_default = std::min(
                     h_default, Real{1} / (Real{20} * pp.frequency));
                 const Real Tp = Real{1} / pp.frequency;
-                SourceCorners c{pp.phase, Tp, {}, 0};
+                SourceCorners c{pp.phase, Tp, {}, 0, true};
                 c.off[static_cast<std::size_t>(c.n++)] = Real{0};
                 if (pp.duty > Real{0} && pp.duty < Real{1}) {
                     c.off[static_cast<std::size_t>(c.n++)] = pp.duty * Tp;
@@ -2360,7 +2361,9 @@ inline SimulationResult run_transient_trbdf2(
         Real best = std::numeric_limits<Real>::infinity();
         for (const auto& c : corners) {
             Real k0 = Real{0};
-            if (c.period > Real{0} && after > c.t0) {
+            // a PWM's edges before its phase too (phase 1e-6 at 1 MHz: the 0.3 us edge was
+            // no breakpoint and its row read 6.8e11 A)
+            if (c.period > Real{0} && (after > c.t0 || c.wraps)) {
                 k0 = std::floor((after - c.t0) / c.period);
             }
             for (int kk = 0; kk < 2; ++kk) {

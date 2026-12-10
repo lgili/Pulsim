@@ -23,9 +23,9 @@ def _pulse(rise=0.0):
     return b, None, ["i(V)"]
 
 
-def _pwm(rise=0.0):
+def _pwm(rise=0.0, phase=0.0):
     b = p.CircuitBuilder()
-    b.add_pwm_voltage_source("V", "a", "gnd", 10.0, 0.0, 1e6, 0.3)
+    b.add_pwm_voltage_source("V", "a", "gnd", 10.0, 0.0, 1e6, 0.3, phase)
     b.add_capacitor("C", "a", "gnd", 1e-6, 0.0)
     b.add_resistor("R", "a", "gnd", 1e3)
     return b, None, ["i(V)"]
@@ -61,10 +61,15 @@ def _run(build, engine, rise=0.0):
         return p.simulate(b, t_end=5e-6, engine=engine, **kw), measures
 
 
+PWM_EDGES = (3e-7, 1e-6, 1.3e-6, 2e-6, 2.3e-6, 3e-6, 3.3e-6, 4e-6, 4.3e-6)
 # (builder, the zero-rise edges after the start)
 CASES = {
     "pulse": (_pulse, (1e-6,)),
-    "pwm": (_pwm, (3e-7, 1e-6, 1.3e-6, 2e-6, 2.3e-6, 3e-6, 3.3e-6, 4e-6, 4.3e-6)),
+    "pwm": (_pwm, PWM_EDGES),
+    # edges before the phase (one and three periods): they were no breakpoints and kept
+    # their rows (phase 1e-6: 6.83e11 A at 0.3 us, i(V) +3.41e-5 C; 3.1.0 -7.59e-5 C)
+    "pwm_phase_1us": (lambda rise=0.0: _pwm(rise, 1e-6), PWM_EDGES),
+    "pwm_phase_3us": (lambda rise=0.0: _pwm(rise, 3e-6), PWM_EDGES),
     "pulse_and_gate_edge": (_with_gate, (1e-6,)),
 }
 
