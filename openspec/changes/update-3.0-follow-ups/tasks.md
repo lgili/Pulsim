@@ -657,14 +657,20 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   (four-winding push-pull), still reads `v = i·R_off` (`docs/known-limitations.md`)
 - [x] 13.7 Bridge rectifier, window charge off C·Δv on ulp draws (fixed engine, 2026-12-10): a
   restart step with a diode on in stage 1 only (off -> on -> off) fed the recorder its two ends,
-  whose trapezoid is not the step's quadrature (2.79e-11 C on a kept backward-Euler stage 2;
-  8.2e-3 V against a 2.6e-3 V step with the split off). Such a device is now booked in the
-  sides' state over the step's lines: every per-step window within 84·u·C·|v| on 61 draws
+  whose trapezoid is not the step's quadrature (2.79e-11 C on a kept backward-Euler stage 2).
+  A diode stage 1 turned on at its round-off (its ON signal within held_tolerance's ON band)
+  is now booked in the sides' state over the step's lines: every per-step window without a
+  located event within 84·u·C·|v| on 25 draws
   (`test_release_findings_b2.py::test_rectifier_every_step_window_charge_is_c_dv`).
 - [ ] 13.8 Open, documented (`docs/known-limitations.md`): the same bridge's D4 turns on at a
   node the 1 MΩ tie holds only to the solve's round-off (3.6e-6 V steps of v(dn)); 16 to 19
   commutations for the bridge's 14. Cure needs a turn-on threshold tied to the solve's forward
   error at that node, or the island's common mode set on every row.
+- [ ] 13.9 Open: a diode that really conducts in stage 1 only keeps the ends' trapezoid (split
+  off, the bridge's turn-on steps: 5.6e-7 C off C·Δv; KCL holds). A cure keeps stage 1's real
+  mask in the lines and checks the Python loss views (`losses.py`, `quadrature_overlay`) against
+  the on/off pair it then shows. Also open: the nominal bridge's turn-off step at 5.981 ms reads
+  1.39e-15 C off (crossing taken unmoved, `restart_crossings_unmoved`), the base's too.
 - [ ] 13.5 The floating-subnet tie's voltage bound: 1e-2 in use against a derived 6.2e-3 (state
   log line 2418; not in the repository: re-measure and locate the bound in the code first).
   Done when: the bound in the code is the derived one, or the 1e-2 is justified in a comment
