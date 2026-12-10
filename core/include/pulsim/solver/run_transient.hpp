@@ -7164,18 +7164,20 @@ inline SimulationResult run_transient(
             // start lies between the stages: the quadrature's value, not
             // a state value (the result's right limit is rl_*, F-SB-1)
             const Real w1 = lines.be_kept ? kGamma : Real{1} - kGamma;
+            // a device whose stage-1 state is neither side's (off -> on -> off) is
+            // booked in the sides' state: an on/off pair there is one the loss tracker
+            // never books. Its stage values stay in the quadrature: the step's ends
+            // instead missed a kept backward-Euler re-take's first-order part, 2.8e-11 C
+            // of a bridge's Cf on a diode flipping on a floating node's round-off
+            if (lines.m1.size() == lines.m_a.size() && lines.m1.size() == stamped_mask.size()) {
+                for (Size bit = 0; bit < lines.m1.size(); ++bit) {
+                    const bool s1 = lines.m1.get(bit);
+                    if (s1 != lines.m_a.get(bit) && s1 != stamped_mask.get(bit)) lines.m1.set(bit, !s1);
+                }
+            }
             const bool mixed = !(lines.m1 == stamped_mask);
             const Real t_m = a + w1 * h;
-            // held pieces only when no device's stage-1 state is neither
-            // side's (off -> on -> off would read as an on/off pair the
-            // loss tracker never books)
-            bool one_way = mixed;
-            for (Size bit = 0; one_way && bit < lines.m1.size(); ++bit) {
-                const bool s1 = lines.m1.get(bit);
-                one_way = s1 == lines.m_a.get(bit) || s1 == stamped_mask.get(bit);
-            }
-            if (mixed && (!one_way || lines.n >= lines.cap ||
-                          !(t_m > a && t_m < a + h))) {
+            if (mixed && (lines.n >= lines.cap || !(t_m > a && t_m < a + h))) {
                 // shortcut: after an ideal element's jump (ln_pre) these
                 // ends read the run's i_prev, which folds the jump in
                 // (needs a mixed stage 2 too); upgrade with F-W-1's

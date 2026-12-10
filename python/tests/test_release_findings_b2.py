@@ -83,6 +83,32 @@ def test_window_charge_is_c_dv_at_step_ends(circ):
         assert abs(q[k] - dq) <= tol, (k, q[k], dq, (q[k] - dq) / dq)
 
 
+@pytest.mark.parametrize("split", [True, False], ids=["rule", "no_split"])
+def test_rectifier_every_step_window_charge_is_c_dv(split):
+    """Every step of the bridge's run as its own window: ∫i(Cf) = C·Δv at round-off. A step
+    with a diode on in stage 1 only (off -> on -> off) was fed by its ends: their trapezoid
+    is not the restart step's quadrature. With the split off, a turn-on step's window read
+    8.2e-3 V of charge over C against its 2.6e-3 V step (nominal values); with it, D4
+    flipping on the floating DC side's round-off had its stage 2 kept as backward Euler on
+    23 of 60 ulp draws, a first-order 2.79e-11 C (2.79e-7 V) outside the window (that
+    state is the method's; the flip is docs/known-limitations.md's). Bound: a line piece's charge
+    combines a few stage-current differences, C·(v_x − v_y)/(γh) times weights of total
+    below 6, each difference within 2u·|v| (measured 26.6u·C·|v| on a plain step, 84u on
+    a cut step); 64u a piece and StepLines' 10 pieces a step: 640u·C·max|v| (7e-16 C at
+    100 V), 4e4 times below the miss."""
+    b, _, t_end, _, _ = m._rectifier()
+    kw = dict(RULE, enable_substep_state_correction=split)
+    t = np.asarray(_quiet(p.simulate, b, t_end, dt=1e-6, **kw).times)
+    rec = p.Recorder("r", ["i(Cf)"], keep="none", windows=list(zip(t[:-1], t[1:])))
+    res = _quiet(p.simulate, b, t_end, dt=1e-6, recorders=[rec], **kw)
+    np.testing.assert_array_equal(np.asarray(res.times), t)   # the same run
+    v = np.asarray(res.v("dp")) - np.asarray(res.v("dn"))
+    q = np.asarray(res.recorded["r"].windows["i(Cf)"]["integral"])
+    tol = 640 * (np.finfo(float).eps / 2) * 100e-6 * np.maximum(np.abs(v[:-1]), np.abs(v[1:]))
+    bad = np.nonzero(np.abs(q - 100e-6 * np.diff(v)) > tol)[0]
+    assert not len(bad), [(int(k), float(q[k] - 100e-6 * (v[k + 1] - v[k]))) for k in bad[:5]]
+
+
 def _mid_step_residue(fac, dt):
     _, _, t_end, _, caps = fac()
     (cap, (nodes, c)), = caps.items()
