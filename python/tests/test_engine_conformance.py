@@ -1796,7 +1796,8 @@ def test_reinit_records_on_every_engine(engine):
     # engine's D4 records (feat/core-a-ideal-switch): two 1.5 uF capacitors at 8 V and 0 V tied
     # by a 0 V source share 6 uC at t = 0. The exact engine records that start, the same on both
     # names; so does pwl since the release (the restart rule's consistent start: it recorded
-    # none before); trbdf2 records none at t = 0 (its records are at switching events)
+    # none before); trbdf2 since [Unreleased] (it recorded none at t = 0, and its start row
+    # carried the impulse: test_trbdf2_source_across_capacitor_start.py)
     b = p.CircuitBuilder()
     b.add_capacitor("C1", "a", "gnd", 1.5e-6, 8.0)
     b.add_capacitor("C2", "b", "gnd", 1.5e-6, 0.0)
@@ -1807,9 +1808,13 @@ def test_reinit_records_on_every_engine(engine):
         r = p.simulate(b, 1e-4, engine=engine, dt=1e-6)
     recs = getattr(r, "reinit_records", None)
     if engine == "trbdf2":
-        # the result has the field (the branch-form ideal switch's records,
-        # add-branch-form-ideal-switch D4); nothing is recorded at a start
-        assert not recs
+        # as the exact engine: the start is the charge-shared row, the source listed at 0 C
+        (rec,) = recs
+        assert (rec.kind, rec.states, rec.t, rec.sample) == ("capacitor_loop", ["C1", "C2"], 0.0, 0)
+        assert (list(rec.devices), list(rec.charges)) == (["V0"], [0.0])
+        assert abs(rec.lambda_) == pytest.approx(6e-6, rel=1e-9)
+        assert rec.dW == pytest.approx(24e-6, rel=1e-9)
+        np.testing.assert_allclose(np.asarray(r.v("a"))[:1], 4.0, rtol=1e-9)
         return
     if engine == "pwl":
         # truth: 6 uC moves, (1/4) C V^2 = 24 uJ goes (measured 6.0000000572e-6 C:

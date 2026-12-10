@@ -2125,6 +2125,74 @@ inline SimulationResult run_transient_trbdf2(
         return stamping::read_node_voltage(xs, e.from)
                - stamping::read_node_voltage(xs, e.to);
     };
+    // A start whose solved row 0 moved a capacitor (a voltage source directly across an
+    // uncharged one: no ideal element closes that loop, so the structure pass lists none):
+    // the start IS that charge-shared row, recorded as the exact engine records it (a
+    // capacitor_loop at t_start, sample 0, the sources at its terminals with charge 0).
+    // Before, the start probe committed the jump as a 1e-16 s trapezoidal row reading
+    // -2·C·Δv/h, whose trapezoid res.integral spread over both neighbouring steps (11x the
+    // charge on a buck's Cin). shortcut: a sensitivity run or a re-decided row 0 keeps the
+    // old start (the projection's parameter derivatives / the row's mode are not carried).
+    if (resume_from == nullptr && row0s.row.size() == x.size() && !row0s.redecided
+        && !sens.on()) [&]() PULSIM_STEP_DRIVER {
+        const Vector& x0 = row0s.row;
+        solver::ReinitRecord rec;
+        std::vector<pwl::HistoryEntry> hv;
+        history.snapshot_into(hv);
+        Real q_dom = 0;
+        for (auto& e : hv) {
+            if (e.kind != pwl::DevicePool::StoredKind::Capacitor) continue;
+            const Real va = entry_v(e, x), vb = entry_v(e, x0), dv = vb - va;
+            if (std::abs(dv) <= opts.atol + opts.rtol * std::max(std::abs(va), std::abs(vb))) {
+                continue;
+            }
+            rec.states.emplace_back(graph.branch_name(e.branch_id));
+            rec.dW += Real{0.5} * e.C_or_L * dv * dv;
+            rec.projection_gap = std::max(rec.projection_gap, std::abs(dv));
+            if (std::abs(e.C_or_L * dv) > std::abs(q_dom)) q_dom = e.C_or_L * dv;
+            e.v_prev = vb;
+            for (Index b = 0; b < graph.num_branches(); ++b) {
+                const auto& br = graph.branch(b);
+                if (br.kind != topology::BranchKind::Source || !pool.is_registered(b)) continue;
+                const auto k = pool.kind_of(b);
+                if (k != pwl::DevicePool::StoredKind::VoltageSource
+                    && k != pwl::DevicePool::StoredKind::PWMVoltageSource
+                    && k != pwl::DevicePool::StoredKind::SineVoltageSource
+                    && k != pwl::DevicePool::StoredKind::PulseVoltageSource) {
+                    continue;
+                }
+                auto shared = [&](Index n) {   // a node both ends at (ground joins nothing)
+                    return stamping::node_is_active(n) && (n == e.from || n == e.to);
+                };
+                const bool touches = shared(br.from) || shared(br.to);
+                const std::string nm(graph.branch_name(b));
+                if (touches && std::find(rec.devices.begin(), rec.devices.end(), nm)
+                                   == rec.devices.end()) {
+                    rec.devices.push_back(nm);
+                }
+            }
+        }
+        if (rec.states.empty()) return;
+        rec.t = opts.t_start;
+        rec.kind = "capacitor_loop";
+        rec.lambda = q_dom;
+        rec.sample = 0;
+        rec.charges.assign(rec.devices.size(), Real{0});   // a source takes none (loop_charges)
+        if (opts.on_impulse_error) {
+            std::string sts;
+            for (const auto& s : rec.states) sts += (sts.empty() ? "" : ", ") + s;
+            throw UnsupportedError(
+                "trbdf2", "impulse", rec.devices.empty() ? sts : rec.devices.front(),
+                "VoltageSource",
+                std::format("on_impulse='error': at t = {} the start state is not a state of "
+                            "the start mode: the sources charge {} by up to {:.6g} V and "
+                            "remove {:.6g} J.", opts.t_start, sts, rec.projection_gap, rec.dW));
+        }
+        history.restore(hv);
+        x = x0;
+        result.reinit_records.push_back(std::move(rec));
+        if (lt) lt->impulses(result.reinit_records);
+    }();
 
     Real t = opts.t_start;
     t_now = &t;

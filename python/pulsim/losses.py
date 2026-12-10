@@ -3121,7 +3121,13 @@ def device_loss_summary(
         for entry in summary:
             if entry.get("name") in ported and entry.get("E_impulse_total"):
                 entry["impulse_in_junction"] = True
+        # a source charging a capacitor at the start (dsed / trbdf2 list the
+        # source): no device carries that energy, so there is no entry to miss
+        sources = {c.get("name") for c in builder.components()
+                   if str(c.get("kind", "")).endswith("voltage_source")}
         for name, imp in impulses.items():
+            if name in sources:
+                continue
             warnings.warn(
                 f"device_loss_summary: {imp['E_impulse_total']:.6g} J of impulsive "
                 f"re-initialisation booked to {name!r}, which has no entry here.",
