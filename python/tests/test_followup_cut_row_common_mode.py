@@ -855,3 +855,43 @@ def _ls_scaled(kl):
         kw["L_s"] = kw["L_s"] * (1.0 + kl * 2.2e-16)
         return orig(self, *a, **kw)
     return add
+
+
+def test_a_push_pull_collapse_the_jump_does_not_resolve_is_not_published_as_a_value():
+    """Review 2026-12-10: four windings (k = 0.97, 500 uH), MOSFETs without body diodes. The
+    collapse's recorded jump does not carry this set's flux to its post-collapse state: the
+    row after it read da / db = 20.08 / 35.88 V (then 36.19 / 19.98) where dsed and the next
+    stored sample read 24 / 24, stage 1 of the step 12 V from the row. That row is withheld
+    (it lands 0.34 of the row's scale from stage 1; a resolved collapse within 4.6e-3 of it on
+    13 flyback and buck variants, bound 3e-2): the edge keeps the model's own instant after
+    the turn-off, i*R_off (~3e9 V on the cut primary, docs/known-limitations.md), as on the
+    other edges and in 3.0.1"""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 24.0)
+    k, L = 0.97, 500e-6
+    kk = [[1, k, k, k], [k, 1, k, k], [k, k, 1, k], [k, k, k, 1]]
+    b.add_multi_winding_transformer("T1", [("vin", "da", L), ("db", "vin", L), ("sa", "gnd", L),
+                                           ("gnd", "sb", L)], kk)
+    b.add_mosfet("Qa", "da", "gnd", body_diode=False)
+    b.add_mosfet("Qb", "db", "gnd", body_diode=False)
+    b.add_diode("Da", "sa", "vout", 1e3, 1e-9, V_th=0.7)
+    b.add_diode("Db", "sb", "vout", 1e3, 1e-9, V_th=0.7)
+    b.add_capacitor("Co", "vout", "gnd", 47e-6)
+    b.add_resistor("RL", "vout", "gnd", 10.0)
+    n = b.graph.num_switches
+    fn = p.make_combined_switch_fn(n, [p.make_pwm_switch_fn(50e3, 0.2, b.switch_index_of("Qa"), n),
+                                       p.make_pwm_switch_fn(50e3, 0.2, b.switch_index_of("Qb"), n, 1e-5)])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=4e-5, dt=1e-7, engine="pwl", switch_fn=fn)
+    v = p.with_event_limits(r)
+    t = np.asarray(v.times)
+    rl = np.asarray(_right_limit_rows(v), dtype=int)
+    for te in np.arange(4) * 1e-5 + 4e-6:
+        for kk_ in rl[np.abs(t[rl] - te) < 1e-9]:
+            x = [float(np.asarray(v.v(node))[kk_]) for node in ("da", "db")]
+            # a row with no i*R_off reading is the resolved collapse: dsed's 24 / 24 V (to the
+            # 7.7e-5 V a resolved flyback collapse holds); the model's own instant reads ~3e9 V
+            # on the cut primary (and 35 V on the other: that row is no value, as in 3.0.1)
+            if max(abs(y) for y in x) < 1e6:
+                assert max(abs(y - 24.0) for y in x) <= 1e-3, (te, x)

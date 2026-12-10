@@ -997,6 +997,7 @@ inline SimulationResult run_transient(
     Vector kink_xb, kink_xc;   // a kink piece's backward-Euler re-take and its mode-corrected end
     std::vector<Real> kink_hw;
     bool kink_moved = false;   // the last run_restart's end row was mode-corrected (the lines' charge)
+    Vector kink_q;   // that piece's state quadrature per unit time, ∫x/h (the lines' start)
     Real rs_t1 = 0;   // rs_x1's time (t_from + γh)
     // F-Z-11: the uncut restart (sub)step, kept while its other flips are located
     Vector rk_x, rk_b;
@@ -5225,7 +5226,24 @@ inline SimulationResult run_transient(
                             turned_on = turned_on || (rl_abits[j] && !rs_bits0[j] &&
                                                       diodes.entries()[j].gate == models::SwitchedDiode::Gate::None);
                         }
-                        if (!c2 || unheld || !turned_on) {   // no commutation: t_e+ stands
+                        // the row must be the state stage 1 (backward Euler of γh = 0.29 dt from
+                        // the collapse) moved away from only by the slow dynamics: on 13 flyback,
+                        // buck and tied-secondary variants the largest node deviates by
+                        // 8e-6..4.6e-3 of the row's largest node voltage; a push-pull whose four
+                        // windings' collapse J does not resolve read 20.08 / 35.88 V for 24 / 24
+                        // (dsed and stage 1), 0.34 of it. A step that resolves the slow dynamics
+                        // moves no node by a few % of the scale over 0.29 dt: bound 3e-2
+                        bool settled = c2 && !unheld && turned_on;
+                        if (settled) {
+                            Real dev = 0, sc = 0;
+                            for (Index nd = 0; nd < graph.num_nodes(); ++nd) {
+                                const Real v = stamping::read_node_voltage(out, nd);
+                                dev = std::max(dev, std::abs(stamping::read_node_voltage(rl_x1, nd) - v));
+                                sc = std::max(sc, std::abs(v));
+                            }
+                            settled = dev <= Real{3e-2} * sc;   // NaN fails
+                        }
+                        if (!settled) {   // no commutation (or not resolved): t_e+ stands
                             diodes.restore_on_bits(rl_ebits);
                             out = out_t;
                             m_out = m_t;
@@ -5277,7 +5295,13 @@ inline SimulationResult run_transient(
             // ok == 2, its solve failed and the left value stands in: not that row either,
             // and counted as the failed solve it is, a due row not stored)
             rl_unpub = ok != 0 && at_loc && rl_loc.off && rl_loc.late && !rl_loc.moved && !back_on;
-            if (rl_unpub && ok == 2) ++result.n_right_limit_fallbacks;
+            if (rl_unpub) {
+                ++result.n_right_limit_late;
+                if (ok == 2) {
+                    ++result.n_right_limit_fallbacks;
+                    ++result.n_right_limit_late_failed;
+                }
+            }
             if (ok && at_start) {
                 // the noise band of the jump test (consistent_start's
                 // 1e-8·(1 + |a0| + |a1|)): above the pin's 1e-9 of scale
@@ -6456,6 +6480,11 @@ inline SimulationResult run_transient(
                 kink_hw[2 * k] = st(e, kink_xc) - (h_e / e.C_or_L) * (i_s + k_m * (i_s - i_b));
             }
             history.restore(kink_hw);
+            // the row is (1 + k)·SDIRK's end − k·the re-take's, so its integral is the same
+            // combination of theirs: SDIRK's h((1 − γ)x1 + γx_s), the re-take's h(γx1 + (1 − γ)x_b)
+            // (an inductor's L·Δi to its v_L, as the capacitors' C·Δv to their i_C above)
+            kink_q = ((Real{1} + k_m) * (Real{1} - kGamma) - k_m * kGamma) * rs_x1 +
+                     ((Real{1} + k_m) * kGamma) * rs_x2 - (k_m * (Real{1} - kGamma)) * x_b;
             x.swap(kink_xc);
             kink_moved = true;
         };
@@ -7156,6 +7185,8 @@ inline SimulationResult run_transient(
             Vector& dst = inner ? lines.right[j] : lines.x_start;
             if (mixed) {
                 dst = lines.x1;
+            } else if (kink_moved) [[unlikely]] {   // a mode-corrected end: its own integral
+                dst = Real{2} * kink_q - x;
             } else {
                 dst = (Real{2} * w1) * lines.x1 + (Real{1} - Real{2} * w1) * x;
             }
@@ -7184,6 +7215,9 @@ inline SimulationResult run_transient(
                 lines.left[q] = lines.x1;
                 lines.m_left[q] = lines.m1;
                 lines.right[q] = x;
+                if (kink_moved) [[unlikely]] {   // X1 over w1·h, then this point to the corrected end
+                    lines.right[q] = (Real{2} / (Real{1} - w1)) * (kink_q - w1 * lines.x1) - x;
+                }
                 lines.m_right[q] = stamped_mask;
                 lines.right_ok[q] = true;
                 if (lt_newton) [[unlikely]] lines.p_right_ok[q] = false;
@@ -7503,6 +7537,7 @@ inline SimulationResult run_transient(
             const bool cycle0 = mask_cycle, known0 = stamped_known, flipped0 = flipped;
             const auto mask0 = stamped_mask;
             const Size ip0 = impulse_pending.size(), fb0 = result.n_right_limit_fallbacks;
+            const Size lt0 = result.n_right_limit_late, ltf0 = result.n_right_limit_late_failed;
             const Size cu0 = result.restart_crossings_unmoved;
             const Real cut0 = result.restart_crossing_unmoved_t;
             const Size ij0 = ideal_pending.size();
@@ -7558,6 +7593,8 @@ inline SimulationResult run_transient(
                 impulse_pending.resize(ip0);
                 ideal_pending.resize(ij0);
                 result.n_right_limit_fallbacks = fb0;
+                result.n_right_limit_late = lt0;
+                result.n_right_limit_late_failed = ltf0;
                 result.restart_crossings_unmoved = cu0;
                 result.restart_crossing_unmoved_t = cut0;
                 event_rl_t = erl0;
@@ -9189,10 +9226,13 @@ inline SimulationResult run_transient(
             }
             rl_src_at = sj ? tj : std::numeric_limits<Real>::quiet_NaN();
             const Size nfb = result.n_right_limit_fallbacks;
+            const Size nlt = result.n_right_limit_late, nltf = result.n_right_limit_late_failed;
             auto no_rei = [](Real, Real, bool, bool) {};
             const int ok = event_right_limit(no_rei, t_prev, t - t_prev, Real{0}, true,
                                              rlf_x, rlf_m, rlf_c);
             result.n_right_limit_fallbacks = nfb;
+            result.n_right_limit_late = nlt;
+            result.n_right_limit_late_failed = nltf;
             rl_src_at = std::numeric_limits<Real>::quiet_NaN();
             history.restore(rlf_hist);
             if (has_diodes) rs_bits = rlf_bits;
