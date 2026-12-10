@@ -434,6 +434,12 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   test in `test_release_findings_f.py` passes. Kept out of the counter freeze by
   `benchmarks/tools/counters.py` `SKIP`; strict mark `test_benchmark_harness.py::test_counter_gate[ladder500_rc]`.
   Done also needs `ladder500_rc` / dsed counted and frozen in `benchmarks/manifests/perf_counters.yaml`
+  - Re-measured 2026-12-10: it finishes, in 26–29 s (`pwl` at dt 1e-8: 0.03 s, mid-ladder voltage
+    equal to 3e-9 V). The mode build takes about 10 s; a Jacobi SVD for κ₂ is about 5 s of that.
+    The output rule takes about 16 s for 1856 samples, at O(states × rows) per sample. The time
+    grows faster than n² (n = 100, 200, 300, 400: 0.3, 2, 9, 17 s). A cure needs a cheaper bound
+    (a redesign), so this stays open as a performance limitation (`docs/known-limitations.md`);
+    the counter cell stays skipped with the new numbers.
 - [ ] 9.6 F-Y-5 (restart rule, branch-form switches, opt-in): the charge of a capacitor island
   over a jump step moves by 1.7205e-17 C of 1.0e-7 C (bound 1e-19 plus the 1e-18 C leak); the
   conductance form holds. Strict marks in `test_restart_jump_conservation.py`

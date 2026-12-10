@@ -599,8 +599,9 @@ public:
         // flow keeps a consistent state consistent; an inconsistent one
         // is projected at mode entry, weighted by the energy matrix E
         // (C on the capacitor block, L with its mutual terms on the
-        // inductor block). Empty (0 rows) when the mode has no
-        // constraint. `constraint_devices` names the algebraic rows that
+        // inductor block). K, k empty (0 rows) when the mode has no
+        // constraint; E then only with coupled windings (the jump
+        // records' weight). `constraint_devices` names the algebraic rows that
         // carry it, `state_labels` every state (for the impulse record).
         DenseMatrix constraint_K;               // d × n_state
         Vector constraint_k;                    // d
@@ -1855,7 +1856,18 @@ public:
                 for (const auto& i : inds) m.push_back(i.L);
                 return m;
             }(),
-            {}, {}, {}, {}, {},   // no constraint on a structural mode
+            {}, {},   // no constraint on a structural mode
+            // the energy weight with the mutual terms, for dsed's jump records
+            // (W = ½xᵀEx); empty without coupling, where diag(C, L) is exact
+            [&] {
+                DenseMatrix E;
+                if (Lmat.size() == 0) return E;
+                E = DenseMatrix::Zero(n_state, n_state);
+                for (int i = 0; i < n_cap; ++i) E(i, i) = caps[i].C;
+                E.bottomRightCorner(n_ind, n_ind) = Lmat;
+                return E;
+            }(),
+            {}, {},
         };
     }
 

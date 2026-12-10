@@ -87,8 +87,9 @@ CIRCUITS = {
 # Cells not counted, by name, with the finding that keeps them out; the
 # freeze writes them as `skipped: <reason>` (a visible entry, not an omission).
 SKIP = {
-    ("ladder500_rc", "dsed"): "release finding F-X-3: the exact output rule does not finish ladder500_rc "
-                              "(> 29 min in the chord bound); count again when F-X-3 is fixed",
+    ("ladder500_rc", "dsed"): "F-X-3: the exact engine takes 26-29 s on ladder500_rc (0.03 s on pwl; "
+                              "dense mode build + O(states x rows) output bound per sample, "
+                              "docs/known-limitations.md); count when it is cheap enough to gate",
 }
 
 

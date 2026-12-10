@@ -561,6 +561,33 @@ TR-BDF2 (re-measured 2026-12-03). The same row sparsity makes waveforms and
 trapezoid KPIs read from an `esdirk43` run coarser than TR-BDF2's at the same
 `rtol` (switching energy of the LLC benchmark: +3.2 % against +0.2 %).
 
+## On default options: the exact engine on large linear circuits
+
+`engine='dsed'` builds a dense propagator for each mode. Its default output
+rule then bounds every stored sample against every mode. The build grows as
+the cube of the state count, the rule's cost per sample as its square. On the 500-section RC ladder
+(`ladder500_rc`, 20 µs, re-measured 2026-12-10) the run takes 26–29 s, against
+0.03 s on `engine='pwl'` at `dt` = 10 ns. Both runs agree on the mid-ladder
+voltage to 3e-9 V.
+
+| sections | 100 | 200 | 300 | 400 | 500 |
+|---|---|---|---|---|---|
+| `dsed` wall time | 0.3 s | 2 s | 9 s | 17 s | 26–29 s |
+
+At n = 500, the mode build takes about 10 s, half of it a Jacobi SVD for the
+eigenbasis's condition number. The output rule takes about 16 s for 1856
+samples. Workaround: use `engine='pwl'` or `'trbdf2'` for linear networks with
+hundreds of states. With `output_rtol=0`, `dsed` stores only its steps (3 rows
+here) in about 10 s. The perf-counter cell `ladder500_rc / dsed` stays skipped
+(a strict xfail in `test_benchmark_harness.py`).
+
+A smaller point about the same engine's jump records. The `states` of a
+projection record lists only the states that moved by more than 1e-3 of the
+circuit's current scale, but its `dW` counts every state's energy. On
+`forward_converter.yaml`, two `cut_set` records list `['T1.p']`, yet 7–9 % of
+their `dW` is the secondary winding's collapse. To see which states moved,
+read the event's two stored rows (`with_event_limits`).
+
 ## Engine capability matrix
 
 Which engine simulates which device kind. This table is the kernel's
