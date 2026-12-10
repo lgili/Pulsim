@@ -994,6 +994,8 @@ inline SimulationResult run_transient(
     // Restart stage-1 state, kept for the stage-2 fallback (see
     // run_restart): x1, its diode bits and the histories at x0.
     Vector rs_x1, rs_x2;
+    Vector kink_xb, kink_xc;   // a kink piece's backward-Euler re-take and its mode-corrected end
+    std::vector<Real> kink_hw;
     Real rs_t1 = 0;   // rs_x1's time (t_from + γh)
     // F-Z-11: the uncut restart (sub)step, kept while its other flips are located
     Vector rk_x, rk_b;
@@ -2148,11 +2150,14 @@ inline SimulationResult run_transient(
     step::IslandCommonMode cm_rl;
     int cm_rl_on = -1;
     std::vector<char> cm_rl_unheld;
-    auto rl_island_cm = [&](Vector& row, const Vector& inj, topology::SwitchStateMask& m) PULSIM_STEP_DRIVER {
+    auto cm_rl_init = [&]() PULSIM_STEP_DRIVER {
         if (cm_rl_on < 0) {
             cm_rl_on = lines == nullptr && cm_rl.setup(graph, pool, history, diodes, nullptr, nullptr, true, true);
         }
-        if (cm_rl_on <= 0) return;
+        return cm_rl_on > 0;
+    };
+    auto rl_island_cm = [&](Vector& row, const Vector& inj, topology::SwitchStateMask& m) PULSIM_STEP_DRIVER {
+        if (!cm_rl_init()) return;
         // a winding-only node's weight needs its inductor's current held: mark_cuts_new
         // leaves a balanced inductor set unpinned (rl_cut), then that island is not shifted
         cm_rl_unheld.assign(cm_rl.u_ind.size(), 0);
@@ -6219,6 +6224,75 @@ inline SimulationResult run_transient(
             // SDIRK with the misfit against it on both sides
             return std::sqrt(n[1]) + Real{2} * std::sqrt(n[2]) < std::sqrt(n[0]);
         };
+        // 13.1: the end state of a kink piece (either stage kept) still carries the integrator's
+        // amplification error on the fast mode, (R − e^z)·f or (R_b − e^z)·f: the DCM buck's
+        // 22.7 V mode stored 24.66 V on its 24 V bus (SDIRK, z just below −(1 + √2)) and lagged
+        // 2.64 V (backward Euler). Both stages are solves at t_from + h in one mode from one
+        // model, x_s − x_b = (R − R_b)f + κ·h²ẍ (kink_keep_be's), so x_s + k·(x_s − x_b),
+        // k = (e^z − R)/(R − R_b), takes the mode's exact decay. Being a combination of two
+        // solves at the same instant and sources, it closes the circuit's equations with the
+        // same combination of their capacitor currents, which is what the row books (each
+        // capacitor's base is moved so the pending backward-Euler commit of h_e returns it):
+        // KCL holds on the row to round-off. The slow content moves by k·κ·h²ẍ, the order of
+        // backward Euler's own slow error (|k| < 1.1 where it is taken). Taken only where the
+        // one-mode model explains the backward-Euler reading it did not use (the misfit below
+        // a tenth of the predicted difference, stored-energy norm) and no diode is left on its
+        // forbidden side. shortcut: linear storage only (no Newton device, no stateful
+        // history), not on an island the cut rows shift, not with sensitivities on.
+        auto kink_correct = [&](Real r, Real h_s, Real h_b, bool keep_be) PULSIM_STEP_DRIVER {
+            const Vector& x_b = kink_xb;
+            const Real u = (Real{1} + std::sqrt(Real{2})) / r - Real{1};
+            const Real a1 = Real{1} / (Real{1} + u);
+            const Real R = (Real{1} - std::sqrt(Real{2}) * u) * a1 * a1;
+            const Real Rb = a1 / (Real{1} + (Real{1} + std::sqrt(Real{2})) * u);
+            const Real ez = std::exp(-u / kGamma);
+            const Real det = kGamma * (R - a1) - (Real{1} - kGamma) * (a1 - Real{1});
+            const auto& es = history.entries();
+            Real n_mis = 0, n_fit = 0;   // ‖x_s − x_b − (R − R_b)f‖², ‖(R − R_b)f‖²
+            ip_d.resize(2 * es.size());
+            auto st = [&](const pwl::HistoryEntry& e, const Vector& v) {
+                return e.kind == pwl::DevicePool::StoredKind::Capacitor
+                    ? stamping::read_node_voltage(v, e.from) - stamping::read_node_voltage(v, e.to)
+                    : v[e.inductor_branch_var_id];
+            };
+            for (Size k = 0; k < es.size(); ++k) {
+                const Real s1 = st(es[k], rs_x1), ss = st(es[k], rs_x2);
+                const Real f = (kGamma * (ss - s1) - (Real{1} - kGamma) * (s1 - st(es[k], band_x0))) / det;
+                ip_d[2 * k] = (ss - st(es[k], x_b)) - (R - Rb) * f;
+                ip_d[2 * k + 1] = (R - Rb) * f;
+            }
+            for (int j = 0; j < 2; ++j) {
+                Real& n = j == 0 ? n_mis : n_fit;
+                for (Size k = 0; k < es.size(); ++k) n += es[k].C_or_L * ip_d[2 * k + j] * ip_d[2 * k + j];
+                for (const auto& tc : history.transformer_couplings()) {
+                    n += Real{2} * models::TwoWindingTransformer::mutual_inductance(tc.params) *
+                         ip_d[2 * tc.p_entry_idx + j] * ip_d[2 * tc.s_entry_idx + j];
+                }
+            }
+            if (!(n_fit > Real{0} && n_mis < Real{0.01} * n_fit)) return;
+            const Real k_m = (ez - R) / (R - Rb);
+            kink_xc = rs_x2 + k_m * (rs_x2 - x_b);
+            if (!kink_xc.allFinite()) return;
+            for (Size q = 0; q < rs_bits.size(); ++q) {
+                const Real s = events::crossing_signal(diodes, q, kink_xc);
+                if (events::forbidden(diodes, q, s) && std::abs(s) > events::held_tolerance(diodes, q, kink_xc)) return;
+            }
+            // the capacitor currents: i_s = (C/h_s)(v_s − v0*) (stage 2 from x0* = x0 + c(x1 − x0),
+            // the histories at x0 in rs_hist), i_b = (C/h_b)(v_b − v1); the row's is i_s + k(i_s − i_b)
+            constexpr Real c = (Real{1} - kGamma) / kGamma;
+            const Real h_e = keep_be ? h_b : h_s;
+            history.snapshot_into(kink_hw);
+            for (Size k = 0; k < es.size(); ++k) {
+                const auto& e = es[k];
+                if (e.kind != pwl::DevicePool::StoredKind::Capacitor) continue;
+                const Real v0 = rs_hist[2 * k], v1 = st(e, rs_x1);
+                const Real i_s = (e.C_or_L / h_s) * (st(e, rs_x2) - (v0 + c * (v1 - v0)));
+                const Real i_b = (e.C_or_L / h_b) * (st(e, x_b) - v1);
+                kink_hw[2 * k] = st(e, kink_xc) - (h_e / e.C_or_L) * (i_s + k_m * (i_s - i_b));
+            }
+            history.restore(kink_hw);
+            x.swap(kink_xc);
+        };
         // A: a turn-off the (sub)step cannot judge. SDIRK's stage 2 turned a diode off
         // and the backward-Euler re-take kept it on (on_to_off, keep_be): the flip is
         // read as SDIRK's overshoot and backward Euler is kept. That is right only if
@@ -6683,6 +6757,7 @@ inline SimulationResult run_transient(
                     if (L) L->be_kept = true;
                     be_commit_h = h_b;
                 } else {
+                    if (kink_be && be_ok) kink_xb = x;   // (the mode correction's reading)
                     // Back to the SDIRK stage 2, bit for bit: the
                     // histories at x0*, recomputed from x0 and x1.
                     histories_at_x0();
@@ -6712,6 +6787,10 @@ inline SimulationResult run_transient(
                         pb.c_q[0] = Real{1};
                         sx.stage(1, pb, t_from + h, Real{2} * h_b);
                     }
+                }
+                if (kink_be && be_ok && !sx.on && !nl_refresh_effective && !hs.any() && !cm_rl_init()) [[unlikely]] {
+                    if (keep_be) kink_xb = x;
+                    kink_correct(kink_r, h_s, h_b, keep_be);
                 }
             } else if (sx.on) [[unlikely]] {
                 sx.stage(1, step::psi_sdirk_stage2(dt_eq, c), t_from + h, dt_eq);
