@@ -490,6 +490,10 @@ struct SimulationResult {
     /// row is stored), or a located turn-off solved through g_off (the row
     /// is stored). 0 off.
     Size n_right_limit_fallbacks = 0;
+    /// late turn-off rows withheld (their solved row reads the leftover through
+    /// 1/g_off; the next step starts from the states) and, of them, those whose
+    /// solve failed (also counted in n_right_limit_fallbacks)
+    Size n_right_limit_late = 0, n_right_limit_late_failed = 0;
     /// Row 0 (pwl / trbdf2) kept the start vector because the Newton solve
     /// of the circuit's static laws (Shockley / PWL-Newton diode, level-1
     /// MOSFET / IGBT) at t_start did not converge (pwl/consistent_row.hpp).

@@ -400,15 +400,17 @@ def test_a_late_turn_off_row_is_not_read_as_a_value_of_the_run():
     # few ulps before this change's stalled-pin rule, 26 to 178 after: the regime the
     # bridge's round-off picks; at least 20 on every draw after)
     assert k not in ri and len(ri) >= 20
-    # a late row whose solve fails is not stored and is counted once, as any failed row.
-    # The fallback count alone is the round-off's regime (50 to 214 over those draws, 143 on
-    # this one; 19 to 199 after, 115 here: more pins now converge, and late rows among them
-    # are not published by design), but each due row other than a late one that converges is
-    # either published or counted:
-    # fallbacks + rows was 213 to 232 before, 197 to 226 after, against 222 located
-    # commutation instants plus the gate edges. Late rows counted twice would add their
-    # failures (25 to 43) and uncounted would remove them: bounds 190 and 240
-    assert 190 <= res.n_right_limit_fallbacks + len(ri) <= 240
+    # a late row is withheld (counters' right_limit_late; 47 to 54 on 61 value draws), and one
+    # whose solve fails is counted once as any failed row (right_limit_late_failed, 0 to 43:
+    # which pins converge is the round-off's regime). The other fallbacks plus the published
+    # rows do not depend on that regime: 183 to 197 over those draws (the fallbacks alone 19
+    # to 199). Late failures left uncounted, or counted twice, move that sum by their number:
+    # bounds 180 and 200 catch it in the regimes where they number 15 to 43;
+    # with 0 to 2 of them only the counters themselves tell
+    c = res.counters
+    assert 1 <= c["right_limit_late"] and 0 <= c["right_limit_late_failed"] <= c["right_limit_late"]
+    assert c["right_limit_late_failed"] <= res.n_right_limit_fallbacks
+    assert 180 <= res.n_right_limit_fallbacks - c["right_limit_late_failed"] + len(ri) <= 200
     lo, hi = sorted((v[k], v[k + 1]))
     band = 1e-6 * (1.0 + abs(lo) + abs(hi))
     mid = res.at("v(pri_pos)", 0.5 * (t[k] + t[k + 1]))

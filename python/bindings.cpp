@@ -3820,6 +3820,8 @@ void init_module(py::module_& m) {
                 d["stage2_be_kept"] = r.stage2_be_kept;
                 d["stage2_retry_failures"] = r.stage2_retry_failures;
                 d["restart_monotone_pieces"] = r.restart_monotone_pieces;
+                d["right_limit_late"] = r.n_right_limit_late;
+                d["right_limit_late_failed"] = r.n_right_limit_late_failed;
                 d["restart_substeps"] = r.restart_substeps;
                 d["split_piece_min_dt"] = r.split_piece_min_dt;
                 d["restart_gate_ramp_caps"] = r.restart_gate_ramp_caps;

@@ -196,3 +196,22 @@ def test_an_under_resolved_ring_is_not_re_taken_into_a_worse_state(dt):
     r = _ring(dt)
     assert r.counters["stage2_retries"] > 0          # the ratio test still fires (30 / 38)
     assert r.counters["restart_monotone_pieces"] == 0
+
+
+def test_a_corrected_row_keeps_the_inductor_volt_second_balance():
+    """The corrected end row moves the inductor current by L·k·(i_s − i_b); the step's integral
+    of every state quantity is moved with it (the same combination of the two solves'
+    quadratures), so ∫v_L dt = L·Δi holds over each period of an in-loop recorder and over the
+    run (res.integral, res.avg). The row moved alone left 4.6e-10 V·s per period and 1.3e-9 V·s
+    over the run; an uncorrected run's error (the restart pieces' quadrature and the sums'
+    round-off) is 5.4e-15 and 2.1e-14 V·s. Bound 1e-12 V·s: 185x above the latter, 460x under
+    the former"""
+    r = _buck(3e-9, t_end=2e-4, recorders=[p.Recorder("q", ["v(sw) - v(out)"], keep="none", period=2e-5)])
+    assert r.counters["restart_monotone_pieces"] >= 1   # (a corrected piece, else nothing is tested)
+    per = r.recorded["q"].periods["v(sw) - v(out)"]
+    i0, i1 = np.asarray(r.at("i(L)", per["t0"])), np.asarray(r.at("i(L)", per["t1"]))
+    assert np.abs(per["integral"] - 47e-6 * (i1 - i0)).max() <= 1e-12
+    il = np.asarray(r.i("L"))
+    flux = 47e-6 * (il[-1] - il[0])
+    assert abs(r.integral("v(sw)") - r.integral("v(out)") - flux) <= 1e-12
+    assert abs((r.avg("v(sw)") - r.avg("v(out)")) * 2e-4 - flux) <= 1e-12
