@@ -1242,9 +1242,8 @@ public:
     /// gives its g_off leakage (10 V · 1 nS = 1e-8 A in a 1 A circuit) needs no
     /// report, and writes none. Not written when the
     /// start already wrote dependent-state records (`mark`: the jump is reported).
-    /// W: the mode's energy weight when it has one, else diag(C, L) (shortcut: a
-    /// coupled winding's mutual term is left out of dW there; upgrade when the
-    /// extraction gives every mode its weight).
+    /// W: the mode's energy weight (every mode with coupled windings has one, mutual
+    /// terms included), else diag(C, L), exact without coupling.
     void record_start_projection(Real t, const Vector& x0, const Vector& x, std::size_t mark) {
         if (reinit_log_.size() > mark || x0.size() != x.size()) return;
         ensure_current_resolved_();
@@ -1281,7 +1280,7 @@ public:
     /// Kind by the moved states ("cut_set": inductors, "capacitor_loop": capacitors,
     /// "mixed"); devices: the switches / diodes whose state differs from `from` (the
     /// mask x was integrated in); dW = W(x0) − W(x), W = ½xᵀWx (the mode's energy
-    /// weight, else diag(C, L)): the energy the collapsed transient dissipated, so the
+    /// weight, mutual terms included, else diag(C, L)): the energy the collapsed transient dissipated, so the
     /// run's ledger closes with it; lambda: the largest-energy moved state's mass·(x − x0)
     /// (V·s or C; shortcut: one state's, exact for a single-state cut or loop).
     /// Significant: a state moved by more than 1e-3 of max(|x0_i|, the circuit's scale
@@ -1323,7 +1322,18 @@ public:
         const bool chain = proj_rec_open_ && proj_rec_idx_ + 1 == proj_log_.size()
                            && proj_log_.back().t == t;
         const bool restart = chain && !(x0 == proj_rec_xout_);
+        const auto W = [&](const Vector& y) {
+            if (e.energy_weight.rows() == n && e.energy_weight.cols() == n) return Real{0.5} * y.dot(e.energy_weight * y);
+            Real w = 0;
+            for (Index i = 0; i < n && static_cast<Size>(i) < e.state_mass.size(); ++i)
+                w += Real{0.5} * e.state_mass[static_cast<Size>(i)] * y[i] * y[i];
+            return w;
+        };
         if (rec.states.empty()) {
+            // a chained round below the significance floor still moved energy: the record is the
+            // event's W(first x0) − W(last x) (the forward converter's 0.36 A secondary residue,
+            // 1.3e-5 J, fell under the floor and was left out: 3.3 % of the event)
+            if (chain && !restart) proj_log_.back().dW += W(x0) - W(x);
             if (restart) proj_log_.pop_back();   // a round restarted from the held state moved nothing
             proj_rec_open_ = chain && !restart;
             if (proj_rec_open_) proj_rec_xout_ = x;
@@ -1337,13 +1347,6 @@ public:
                 rec.devices.emplace_back(graph_.branch_name(b));
             ++k;
         }
-        const auto W = [&](const Vector& y) {
-            if (e.energy_weight.rows() == n && e.energy_weight.cols() == n) return Real{0.5} * y.dot(e.energy_weight * y);
-            Real w = 0;
-            for (Index i = 0; i < n && static_cast<Size>(i) < e.state_mass.size(); ++i)
-                w += Real{0.5} * e.state_mass[static_cast<Size>(i)] * y[i] * y[i];
-            return w;
-        };
         rec.dW = W(x0) - W(x);
         rec.projection_gap = (x - x0).cwiseAbs().maxCoeff();
         if (chain) {

@@ -64,8 +64,9 @@ counters:
       n_chatter_breaks: 0
       n_forced_accepts: 0
     dsed:
-      skipped: 'release finding F-X-3: the exact output rule does not finish ladder500_rc
-        (> 29 min in the chord bound); count again when F-X-3 is fixed'
+      skipped: 'F-X-3: the exact engine takes 26-29 s on ladder500_rc (0.03 s on pwl;
+        dense mode build + O(states x rows) output bound per sample, docs/known-limitations.md);
+        count when it is cheap enough to gate'
   buck_ccm:
     pwl:
       event_builds: 4
