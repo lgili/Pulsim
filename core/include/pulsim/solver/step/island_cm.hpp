@@ -186,26 +186,6 @@ struct IslandCommonMode {
                 bad.push_back({b, 32, bi});
             }
         }
-        // stage_g: an island tied to ground only from its loose nodes is refused. Its shift is
-        // then the tie's KCL over the loose node's weight (~1e-3 behind a diode OFF), and on the
-        // flyback tied from sec_pos alone 13 of 731 ulp draws grew without bound from a Dout
-        // turn-off (1.9e37 V); taking only the stored rows diverged too (1.5e235 V)
-        std::vector<char> ct(static_cast<Size>(nn) + 1, 0);   // per root: a tie from a core node
-        for (const Index bi : res) {
-            const Index a = graph.branch(bi).from, b = graph.branch(bi).to;
-            if ((find(a) == g0) == (find(b) == g0)) continue;
-            const Index v = find(a) == g0 ? b : a;
-            if (!lt[static_cast<Size>(v)]) ct[static_cast<Size>(find(v))] = 1;
-        }
-        for (const Index bi : res) {
-            if (!stage_g) break;
-            const Index a = graph.branch(bi).from, b = graph.branch(bi).to;
-            if ((find(a) == g0) == (find(b) == g0)) continue;
-            const Index v = find(a) == g0 ? b : a;
-            if (lt[static_cast<Size>(v)] && hl[static_cast<Size>(find(v))] && !ct[static_cast<Size>(find(v))]) {
-                bad.push_back({v, 256, bi});
-            }
-        }
         for (Index bi = 0; pinned && bi < graph.num_branches(); ++bi) {
             const auto& br = graph.branch(bi);
             const K k = pool.is_registered(bi) ? pool.kind_of(bi) : K::VoltageSource;
@@ -258,7 +238,7 @@ struct IslandCommonMode {
         // per component: 1 floating capacitor, 2 a resistor to ground; not modelled: 4 an inductor
         // to ground, 16 one between two tied islands, 32 a resistor from an inductor's untied node
         // out of the island, 64 another device (a current source), 8 a switch or diode (not noted),
-        // 128 / 256 (stage_g) a winding without a stage conductance / only loose nodes tied
+        // 128 (stage_g) a winding without a stage conductance
         std::vector<int> fl(static_cast<Size>(nn) + 1, 0);
         for (const auto& e : history.entries()) {
             const Index r = find(e.from);
@@ -414,8 +394,6 @@ struct IslandCommonMode {
                      : e.why == 32 ? "resistor " + bname(e.branch) + " leaves it from a node held only through an inductor"
                      : e.why == 128 ? "inductor " + bname(e.branch) + " (saturable, k = 1 or in several couplings) "
                                      "holds a node a resistor leaves it from"
-                     : e.why == 256 ? "resistor " + bname(e.branch) + " is its only kind of tie to ground, from a node "
-                                     "only an inductor brings in (tie a node of its capacitors too)"
                                    : bname(e.branch) + " (a current source, a controlled source or a device the correction does not model) is on it";
             }
             if (odd >= 0) {

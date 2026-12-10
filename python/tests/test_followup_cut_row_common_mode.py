@@ -12,6 +12,7 @@ in the cut rows"), update-3.0-follow-ups task 7.3.
 from __future__ import annotations
 
 import warnings
+from unittest import mock
 
 import numpy as np
 import pytest
@@ -783,12 +784,14 @@ def test_flyback_trbdf2_one_tie_keeps_its_rows_under_ulp_perturbed_values():
 
 @pytest.mark.parametrize("case", list(_TIES))
 def test_flyback_esdirk43_several_ties_keeps_its_rows(case):
-    """Review (2026-12-09): esdirk43 corrected at every solve (as TR-BDF2 now is) read its first
-    20 ns row 0.051 V off on sec_gnd (11.349 V for 11.400 V; three ties 0.075 V) on every draw.
-    It keeps the stored-row correction: rows from 0.1 us on and more than 1 ns from an event
-    within 4.7e-4 V of dsed (three ties 6.4e-4 V); bound 2e-3 V. Still open: on some ulp draws
-    (13 of 122) the start takes a 2e-13 s step from the inconsistent t = 0 row, and the ESDIRK
-    step after it reads the 20 ns row 0.0514 V off; bound 0.1 V there (about 2x)."""
+    """Review (2026-12-09): esdirk43 keeps the stored-row correction: rows from 0.1 us on and
+    more than 1 ns from an event within 4.7e-4 V of dsed (three ties 6.4e-4 V); bound 2e-3 V.
+    Still open (documented, not a correction defect): Q1 turning on at t = 0 starts the island's
+    common mode on its L_leak/R_tie mode (tau ~ 2e-11 s, 0 -> 11.4 V). When the start takes the
+    initial h = t_end·1e-5 = 2e-8 s straight after the t = 0 edge (8 of 61 ulp draws; every draw
+    if each stage is corrected), ESDIRK43's stability function leaves R(z) ~ 4.5e-3 of that jump
+    in the 20 ns row (0.0514 V); its state estimate sees the mode as uA on the secondary current,
+    below atol (with a sec_gnd tie alone: 2e-4 V). Bound 0.1 V there (about 2x)."""
     ties = _TIES[case]
     view, _ = _run_ties(ties, "trbdf2", integrator="esdirk43")
     ex, _ = _run_ties(ties, "dsed", dt=1e-9)
@@ -801,13 +804,36 @@ def test_flyback_esdirk43_several_ties_keeps_its_rows(case):
     assert max(err.values()) <= 2e-3, err
 
 
-def test_flyback_trbdf2_tied_only_from_sec_pos_is_refused():
-    """Review (2026-12-09): a single tie, from sec_pos (the node only the winding brings in),
-    makes the shift that tie's KCL over sec_pos's weight (~1e-3 behind Dout OFF): 13 of 731 ulp
-    draws then grew without bound from a Dout turn-off (1.9e37 V), and correcting only the stored
-    rows diverged too (1.5e235 V). Such an island is refused, with a note naming the tie (the
-    rows are then the uncorrected solve's, as before the correction existed: some ulp draws abort
-    with a non-finite step at the 4 us turn-off, so the run stops at 1 us; the note is setup's)."""
-    _, msgs = _run_ties({"sec_pos": 1e6}, "trbdf2", t_end=1e-6)
-    assert any("floating capacitor island" in m and "'R_tie0'" in m and "only an inductor brings in" in m
-               for m in msgs), msgs
+@pytest.mark.parametrize("kl, ks", [(0, None), (1, [8, 7, 2]), (4, [0, 8, -2])],
+                         ids=["nominal", "draw_a", "draw_b"])
+def test_flyback_trbdf2_tied_only_from_sec_pos_keeps_its_rows(kl, ks):
+    """One 1 MOhm tie, from sec_pos (the node only the winding brings in): no current leaves
+    the island but through it, so v(sec_pos) = 0 exactly, and the island's shift is that tie's
+    KCL over sec_pos's weight w (~1e-3 behind Dout OFF on a fs step). The base refused this
+    island: its rows read the solve's round-off common mode (sec_gnd 4.8e7 V near t = 0, up to
+    7.8e10 V, some draws aborted). Corrected, x_g was shifted only after stage 2 read it: its
+    winding current, off by dt/(2L)·(1 - w)·alpha, drove the winding-only node (sec_gnd 3836 V
+    on a 4.4e-13 s retry) and 12 of 801 ulp draws grew without bound from Dout's first turn-off
+    at 10.39 us (1.9e37 V; draw_a / draw_b: L_s, Cout, R_L, tie scaled by 1 + k·2.2e-16).
+    Now 0 of 801. Properties: no island note; |v| within the circuit's bound (dsed's peak
+    28.7 V; bound 40 V); v(sec_pos) at round-off (measured 3.6e-15 V; bound 1e-9 V); rows more
+    than 1 ns from an event within 1e-3 V of dsed (measured 1.3e-5 to 1.6e-5 V)."""
+    ties = {"sec_pos": 1e6}
+    with mock.patch.object(p.CircuitBuilder, "add_transformer", _ls_scaled(kl)):
+        view, msgs = _run_ties(ties, "trbdf2", ks=ks, t_end=2e-4)
+        ex, _ = _run_ties(ties, "dsed", dt=1e-9, ks=ks, t_end=2e-4)
+    assert not [m for m in msgs if "floating capacitor island" in m]
+    assert max(np.abs(np.asarray(view.v(n))).max() for n in ("sec_gnd", "sec_pos", "vout")) <= 40.0
+    assert np.abs(np.asarray(view.v("sec_pos"))).max() <= 1e-9
+    err = _far_from_events_err(view, ex, min_far=500)
+    assert max(err.values()) <= 1e-3, err
+
+
+def _ls_scaled(kl):
+    """add_transformer with L_s scaled by 1 + kl·2.2e-16 (the draws' first perturbation)."""
+    orig = p.CircuitBuilder.add_transformer
+
+    def add(self, *a, **kw):
+        kw["L_s"] = kw["L_s"] * (1.0 + kl * 2.2e-16)
+        return orig(self, *a, **kw)
+    return add
