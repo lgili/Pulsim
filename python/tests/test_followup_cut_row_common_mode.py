@@ -466,7 +466,7 @@ def test_the_edge_row_beside_an_unheld_island_is_published():
     its convergence test is 1e-9 of the largest winding current with no absolute floor, so a few
     ulps in the values (here Cia 1 - 1.7e-15, Rqr 1 - 1.1e-15, ...) leave the 2 us edge row (and
     the start row) unpublished: n_right_limit_fallbacks 1, no row, on 11 of 40 draws. Same on
-    3.1.0 (3feccddf). Expected: the row on every draw."""
+    3.0.1 and on 3feccddf. Expected: the row on every draw."""
     vals = dict(Cia=0.0019999999999999966, Rqr=999.9999999999989, Rq=1000000.0000000009,
                 Rr=1000000.0000000002, Cib=0.0020000000000000035, Rpb=1000000.0000000009,
                 Rnb=1000000.0000000012, Rgb=999999.9999999983, Ru=9.999999999999993,
@@ -565,7 +565,7 @@ def test_a_diode_the_shift_turns_on_is_on_in_the_cut_row(kw):
     reverse current below g_on times the 1e-6-of-the-voltages band (two=True, -1000 V: Dq ON at
     -8.6e-4 A, q -853.85 V for 6.03 V; the engine's tighter band flipped the flyback's diode).
     Also open: on_1mH drops the edge row on a few value draws at a few ulps (the ε row's mode
-    re-decision cycles on Dq past its 4 rounds, also on 3.1.0); such a row must be a counted
+    re-decision cycles on Dq past its 4 rounds, also before this change, at 3feccddf); such a row must be a counted
     fallback, and every published row is graded."""
     mk = _diode_flip(**kw)
     with warnings.catch_warnings():
