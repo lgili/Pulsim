@@ -332,6 +332,25 @@ A number that only the state log holds is re-measured before any work is planned
     known-limitations row is removed. Not covered: islands the rule still refuses (an inductor
     to ground or between two tied islands, a `b_extra_fn`, device losses) keep their row
     (named in a warning, now also when a diode is inside)
+  - 2026-12-09 (`fix/trbdf2-open-items-2`): an island tied from a node only its winding brings
+    in (the two-tie flyback, `sec_pos`) is no longer refused on `trbdf2`: on its ordinary rows
+    such a node follows the island by its own KCL with the winding's dt/(2L(1 - k^2)) as a link
+    (`IslandCommonMode::apply(..., dt_f)`; 0 on the held-state diode right limit). Tie-current
+    sum 1059 V -> 1.2e-13 V (two ties), 1587 V -> 6.8e-14 V (three); rows more than 1 ns from
+    an event within 6.5e-5 V of `dsed` (1.2e-3 V before). Pinned in
+    `python/tests/test_followup_cut_row_common_mode.py` and `core/tests/step/test_island_cm.cpp`
+  - 2026-12-09 (`fix/trbdf2-open-items-2`, ulp fuzz): the first version read up to 7.4e270 V
+    under 2e-16 parameter perturbations (stored rows corrected, probes and committed stages raw).
+    Such an island is now corrected at every solve (stage 2 reads stage 1 as solved), and a probe
+    whose capacitor noise eps·alpha·2C/h is above the tolerance is retaken longer. 120 draws per
+    case: no row or right limit above 30 V, far rows <= 2.3e-4 V off `dsed`; islands without such
+    a node bit for bit (61 draws each of a one-tie flyback, a buck, a rectifier). Pinned with the
+    draws written out (`test_flyback_trbdf2_several_ties_under_ulp_perturbed_values`)
+  - 2026-12-09 (review with perturbed circuits): `integrator='esdirk43'` keeps the stored-row
+    correction (every-solve read its first 20 ns row 0.051 V off on every draw; stored-only on
+    13 of 122 draws, later rows <= 6.4e-4 V), and an island tied only from winding-only nodes (the
+    flyback tied from `sec_pos` alone: 13 of 731 draws diverged) is refused with a note on `trbdf2`
+    (`test_flyback_esdirk43_several_ties_keeps_its_rows`, `..._tied_only_from_sec_pos_is_refused`)
 
 ## 8. The parked `trbdf2` probe-solve pivot work
 - State: branch `fix/trbdf2-probe-solve-pivot-loss` (local and origin, 80284711; two commits,

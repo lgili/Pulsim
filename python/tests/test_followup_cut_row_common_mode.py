@@ -158,21 +158,25 @@ _TIES = {"two_equal": {"sec_gnd": 1e6, "sec_pos": 1e6},
          "three_unequal": {"sec_gnd": 1e6, "sec_pos": 2e6, "vout": 5e5}}
 
 
-def _run_ties(ties, engine):
+def _run_ties(ties, engine, dt=None, ks=None, t_end=2e-3, **opts):
+    """ks: an ulp draw, 1 + k·2.2e-16 on Cout, R_L and each tie in turn (pulsim_wt/tools/
+    fuzzplug.py's perturbation, written out)."""
+    f = iter([1.0 + k * 2.2e-16 for k in ks] if ks else [])
+    g = lambda: next(f, 1.0)  # noqa: E731
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "vin", "gnd", 24.0)
     b.add_transformer("T1", "vin", "sw_pri", "sec_gnd", "sec_pos", L_p=200e-6, L_s=200e-6, k=0.95)
     b.add_mosfet("Q1", "sw_pri", "gnd")
     b.add_diode("Dout", "sec_pos", "vout", 1e3, 1e-9, V_th=0.7)
-    b.add_capacitor("Cout", "vout", "sec_gnd", 47e-6)
-    b.add_resistor("R_L", "vout", "sec_gnd", 10.0)
+    b.add_capacitor("Cout", "vout", "sec_gnd", 47e-6 * g())
+    b.add_resistor("R_L", "vout", "sec_gnd", 10.0 * g())
     for i, (node, r) in enumerate(ties.items()):
-        b.add_resistor(f"R_tie{i}", node, "gnd", r)
+        b.add_resistor(f"R_tie{i}", node, "gnd", r * g())
     pwm = p.make_pwm_switch_fn(100e3, 0.40, b.switch_index_of("Q1"), b.graph.num_switches)
-    kw = {"dt": 1e-7} if engine == "pwl" else {}
+    kw = {"dt": 1e-7} if engine == "pwl" else {} if dt is None else {"dt": dt}
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
-        res = p.simulate(b, t_end=2e-3, engine=engine, switch_fn=pwm, **kw)
+        res = p.simulate(b, t_end=t_end, engine=engine, switch_fn=pwm, **kw, **opts)
     return p.with_event_limits(res), [str(x.message) for x in w]
 
 
@@ -624,3 +628,151 @@ def test_a_changed_resistor_between_the_island_and_ground_is_shifted_with_its_ne
     for n in ("p", "n", "q"):
         e = np.interp(t, te, np.asarray(ex.v(n)))
         assert np.abs(np.asarray(view.v(n))[rl] - e).max() <= 1e-3, (n, np.asarray(view.v(n))[rl], e)
+
+
+# ---- the variable-step engine: every stored row (not only cut rows) ----
+
+def _tie_kcl(res, ties):
+    """The secondary's only paths out are its ties, so on every solved row sum(v_k / R_k) = 0
+    (closed form); expressed in volts across the first tie."""
+    r0 = next(iter(ties.values()))
+    return np.abs(sum(np.asarray(res.v(n)) * (r0 / r) for n, r in ties.items()))
+
+
+@pytest.mark.parametrize("case", list(_TIES))
+def test_flyback_trbdf2_with_several_ties_keeps_its_common_mode(case):
+    """trbdf2 refused the island (a tie from sec_pos, which only the winding brings in): each
+    short step's solve set its common mode to round-off, sec_gnd 1058 V on the 2 fs first step
+    (two ties; the diode then read 1.06e3 V forward and the run warned of a missed commutation)
+    and the closed-form KCL off by more than 1 mV on 8572 of 12721 rows. Its rows are ordinary
+    solves, so sec_pos follows the island by its KCL's share with its winding's dt/(2L) as one
+    more link (step/island_cm.hpp). Measured now at most 1.2e-13 V (1059 V / 1587 V before);
+    bound 1e-6 V."""
+    ties = _TIES[case]
+    view, msgs = _run_ties(ties, "trbdf2")
+    assert _tie_kcl(view, ties).max() <= 1e-6
+    assert not [m for m in msgs if "floating capacitor island" in m or "forbids" in m]
+
+
+@pytest.mark.parametrize("case", list(_TIES))
+def test_flyback_trbdf2_several_ties_rows_match_dsed(case):
+    """trbdf2's rows more than 1 ns after every switch edge and diode event against dsed (1 ns
+    grid): measured 6.5e-5 V / 8.8e-5 V (two / three ties; 1.2e-3 V / 2.2e-4 V before). Closer
+    than 1 ns the secondary's leakage-and-tie mode (L_s(1 - k^2) / 2 MOhm ~ 10 ps) is resolved
+    here and instant on dsed: up to 16.8 V there, both before and after. Bound 1e-3 V."""
+    ties = _TIES[case]
+    view, _ = _run_ties(ties, "trbdf2")
+    ex, _ = _run_ties(ties, "dsed", dt=1e-9)
+    err = _far_from_events_err(view, ex)
+    assert max(err.values()) <= 1e-3, err
+
+
+def _far_from_events_err(view, ex, min_far=2000, rows=True):
+    """Per secondary node: trbdf2's rows more than 1 ns after every switch edge (100 kHz, D = 0.4)
+    and Dout's located events against dsed's 1 ns grid. A row ON an edge (the landing that ends
+    there) belongs to it: arange puts the edge a rounding after it (1.6340000000000002e-3)."""
+    t, te = np.asarray(view.times), np.asarray(ex.times)
+    ev = np.sort(np.concatenate([np.arange(0.0, 2e-3 + 1e-9, 1e-5), np.arange(4e-6, 2e-3, 1e-5),
+                                 [c.t_estimated for c in view.commutation_events]]))
+    k = np.maximum(np.searchsorted(ev, t + 1e-15, side="right") - 1, 0)
+    far = (t - ev[k] > 1e-9) & rows
+    assert far.sum() > min_far
+    return {n: float(np.abs(np.asarray(view.v(n))[far] - np.interp(t[far], te, np.asarray(ex.v(n)))).max())
+            for n in ("sec_gnd", "sec_pos", "vout")}
+
+
+@pytest.mark.parametrize("mk, ties", [
+    (lambda: _inductor_island(1.0, None), ("p", "n", "q")),
+    (lambda: _inductor_island(1e-3, 1e3), ("p", "n", "q")),
+    (lambda: _chain(1e6), ("p", "n", "q", "r")),
+    (lambda: _middle(1e6), ("p", "n", "q")),
+], ids=["inductor_1H", "inductor_1mH_Rq", "chain_1M", "middle_1M"])
+def test_trbdf2_islands_with_winding_only_ties_keep_their_rows(mk, ties):
+    """The cut-row circuits above on trbdf2 (every 1 MOhm tie a path out): the refused island's
+    rows read p and n 14-78 V off dsed and the closed-form KCL 28-217 V off. Measured now: KCL
+    at most 2.1e-12 V, every node within 0.041 V of dsed (q's own integration error at the
+    pulse edge, the same before). Bounds 1e-6 V and 0.1 V."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(mk(), t_end=4e-6, engine="trbdf2")
+        ex = p.simulate(mk(), t_end=4e-6, engine="dsed", dt=1e-9)
+    assert _tie_kcl(r, dict.fromkeys(ties, 1e6)).max() <= 1e-6
+    t, te = np.asarray(r.times), np.asarray(ex.times)
+    for n in ties:
+        e = np.interp(t, te, np.asarray(ex.v(n)))
+        assert np.abs(np.asarray(r.v(n)) - e).max() <= 0.1, n
+
+
+# ---- the trbdf2 correction under ulp-perturbed values: fuzz draws that broke it, written out ----
+_DRAWN = {"two_equal": {"sec_gnd": 1e6, "sec_pos": 1e6},
+          "three_unequal": {"sec_gnd": 1e6, "sec_pos": 2.2e6, "vout": 4.7e5}}
+
+
+@pytest.mark.parametrize("case, ks", [
+    ("three_unequal", [4, 8, 6, 0, 7]), ("three_unequal", [4, -3, -5, 8, -6]),
+    ("two_equal", [-6, -6, 5, 0]), ("two_equal", [-6, 3, 2, 3]),
+], ids=["three_a", "three_b", "two_a", "two_b"])
+def test_flyback_trbdf2_several_ties_under_ulp_perturbed_values(case, ks):
+    """Cout, R_L and each tie scaled by 1 + k·2.2e-16 (seeded draws that broke earlier trees).
+    A solve's raw common mode (~eps·C/(h·g), 1e5 V at 2 fs) moved sec_pos, which a winding alone
+    brings in, by only w·alpha: read by Dout it held the diode OFF across a turn-off edge (a 2 fs
+    row at 6.3e4 V, three_a); committed as the winding's slot it compounded step to step (1e283 V
+    and 'non-finite step at t = 0', two_a / two_b); a turn-off decided on a femtosecond probe
+    held 1.4 mA in the winding, a right limit of 1377 V (two_a). The base reads 1058 V to 1e286 V
+    here. Properties: every row and right limit within the circuit's bound (dsed's peak 26.3 V;
+    bound 30 V), the ties' closed-form KCL to round-off (bound 1e-6 V), rows far from events
+    within 1e-3 V of dsed (measured <= 2.3e-4 V over 120 draws)."""
+    ties = _DRAWN[case]
+    view, msgs = _run_ties(ties, "trbdf2", ks=ks)
+    assert max(np.abs(np.asarray(view.v(n))).max() for n in ("sec_gnd", "sec_pos", "vout")) <= 30.0
+    assert _tie_kcl(view, {n: r * (1.0 + k * 2.2e-16) for (n, r), k in zip(ties.items(), ks[2:])}).max() <= 1e-6
+    assert not [m for m in msgs if "floating capacitor island" in m or "forbids" in m]
+    ex, _ = _run_ties(ties, "dsed", dt=1e-9, ks=ks)
+    err = _far_from_events_err(view, ex)
+    assert max(err.values()) <= 1e-3, err
+
+
+def test_flyback_trbdf2_one_tie_keeps_its_rows_under_ulp_perturbed_values():
+    """One 1 MOhm tie, Cout / R_L / tie scaled by 1 + k·2.2e-16 (k = 4, -3, -5). This island has
+    no node a winding alone brings in: its shift is uniform, the raw solves' differences are
+    exact and only the stored rows are corrected (as before this fix; 61 draws bit for bit).
+    Correcting its every solve, as the two-tie islands are, put the step after a gate edge
+    0.9 mV off (a 2 fs probe's capacitor slot at round-off; 5 of 165 draws, 9.1e-4 V on the far
+    rows). Far rows against dsed: measured 2.0e-4 V (165 draws: max 2.0e-4 V); bound 3e-4 V."""
+    ties = {"sec_gnd": 1e6}
+    view, _ = _run_ties(ties, "trbdf2", ks=[4, -3, -5])
+    ex, _ = _run_ties(ties, "dsed", dt=1e-9, ks=[4, -3, -5])
+    err = _far_from_events_err(view, ex)
+    assert max(err.values()) <= 3e-4, err
+
+
+@pytest.mark.parametrize("case", list(_TIES))
+def test_flyback_esdirk43_several_ties_keeps_its_rows(case):
+    """Review (2026-12-09): esdirk43 corrected at every solve (as TR-BDF2 now is) read its first
+    20 ns row 0.051 V off on sec_gnd (11.349 V for 11.400 V; three ties 0.075 V) on every draw.
+    It keeps the stored-row correction: rows from 0.1 us on and more than 1 ns from an event
+    within 4.7e-4 V of dsed (three ties 6.4e-4 V); bound 2e-3 V. Still open: on some ulp draws
+    (13 of 122) the start takes a 2e-13 s step from the inconsistent t = 0 row, and the ESDIRK
+    step after it reads the 20 ns row 0.0514 V off; bound 0.1 V there (about 2x)."""
+    ties = _TIES[case]
+    view, _ = _run_ties(ties, "trbdf2", integrator="esdirk43")
+    ex, _ = _run_ties(ties, "dsed", dt=1e-9)
+    t, te = np.asarray(view.times), np.asarray(ex.times)
+    late = t >= 1e-7
+    for n in ("sec_gnd", "sec_pos", "vout"):
+        d = np.abs(np.asarray(view.v(n)) - np.interp(t, te, np.asarray(ex.v(n))))
+        assert d[(t > 1e-9) & ~late].max() <= 0.1, n
+    err = _far_from_events_err(view, ex, min_far=500, rows=late)
+    assert max(err.values()) <= 2e-3, err
+
+
+def test_flyback_trbdf2_tied_only_from_sec_pos_is_refused():
+    """Review (2026-12-09): a single tie, from sec_pos (the node only the winding brings in),
+    makes the shift that tie's KCL over sec_pos's weight (~1e-3 behind Dout OFF): 13 of 731 ulp
+    draws then grew without bound from a Dout turn-off (1.9e37 V), and correcting only the stored
+    rows diverged too (1.5e235 V). Such an island is refused, with a note naming the tie (the
+    rows are then the uncorrected solve's, as before the correction existed: some ulp draws abort
+    with a non-finite step at the 4 us turn-off, so the run stops at 1 us; the note is setup's)."""
+    _, msgs = _run_ties({"sec_pos": 1e6}, "trbdf2", t_end=1e-6)
+    assert any("floating capacitor island" in m and "'R_tie0'" in m and "only an inductor brings in" in m
+               for m in msgs), msgs

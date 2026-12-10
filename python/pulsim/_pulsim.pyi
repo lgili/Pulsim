@@ -4795,6 +4795,10 @@ def _commutation_points(seq: collections.abc.Sequence[tuple[bool, float, float]]
     """
     (on, off): the (|v|, |i|, soft) of every turn-on and turn-off of an edge sequence [(closed, v, i), ...] by the kernel's reading rule (turn-on: v before, i after; turn-off: the reverse). With `gated` (a switch, not a diode) an edge whose open-side v and closed-side i have opposite signs is soft: v = 0, no energy -- unless that current is within (g_off + eps g_on)|v|, the open device's own leakage and the closed law's rounding (thermal::commutation_point).
     """
+def _continuous_solve_fault(h_above: typing.SupportsFloat | typing.SupportsIndex, t_until: typing.SupportsFloat | typing.SupportsIndex) -> None:
+    """
+    Test-only: every BDF2-stage continuous-state re-solve outside the circuit's Newton on this thread over a step longer than h_above that ends by t_until fails (ContinuousSolveError); h_above = 0 disarms it.
+    """
 def _cpp_ipd_switching_function(m_ref: float, t: float, n_sm: int, f_carrier: float, sm_type: str = 'half_bridge') -> int:
     """
     C++ hotpath: IPD (In-Phase Disposition) switching function. All N carriers share the same phase but sit at stacked DC offsets, so the output only switches between two adjacent levels per step. Cleaner spectrum than PS-PWM at small N.

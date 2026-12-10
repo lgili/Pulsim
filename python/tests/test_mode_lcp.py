@@ -938,12 +938,13 @@ def test_trbdf2_keeps_a_floating_islands_common_mode_on_every_row(case, tight):
         assert np.max(np.abs(a - b)) <= 1e-9 * max(1.0, np.max(np.abs(b)))
 
 
-@pytest.mark.parametrize("case", ["two", "beside", "q"])
+@pytest.mark.parametrize("case", ["two", "beside"])
 def test_trbdf2_does_not_shift_an_island_the_rule_refuses(case):
     """The islands the rule refuses (two capacitor islands joined by an inductor, an island
-    tied to a node an inductor holds to ground, a resistor from the inductor's untied node to
-    ground) keep the uncorrected run, bit for bit (known-limitations: their rows read the
-    common mode off by up to 1e2 V on trbdf2, the differential right)."""
+    tied to a node an inductor holds to ground) keep the uncorrected run, bit for bit
+    (known-limitations: their rows read the common mode off by up to 1e2 V on trbdf2, the
+    differential right). A resistor from the inductor's untied node to ground (`q`, 66 V off
+    before) is corrected since fix/trbdf2-open-items-2: test_followup_cut_row_common_mode.py."""
     def build(probe):
         if case == "two":
             return _two_islands(probe)
@@ -1036,12 +1037,16 @@ def test_a_floating_island_the_correction_refuses_is_named_in_a_warning(case, en
     24.4 V, 66 V off on `two`, `beside`, `q`; pwl's 3 ps cut sample 0.64-3.8 V) and used to be
     silent. The run now warns once per island at setup, naming its nodes and the reason."""
     b, kw = _refused_island(case)
+    corrected = case == "q" and engine == "trbdf2"   # its winding is a link there (island_cm dt_f)
     if engine == "pwl":
         kw.update(dt=1e-6, discontinuity_restart=True, enable_substep_state_correction=True)
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         p.simulate(b, t_end=4e-6, engine=engine, **kw)
     msgs = [str(x.message) for x in w if "floating capacitor island" in str(x.message)]
+    if corrected:
+        assert not msgs, msgs
+        return
     assert msgs and all("is not corrected" in m for m in msgs), msgs
     assert any(_REASON[case] in m and "node(s) p, n" in m for m in msgs), msgs
     assert len(msgs) == (2 if case == "two" else 1), msgs

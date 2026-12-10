@@ -689,20 +689,53 @@ inline SimulationResult run_transient_trbdf2(
     const bool cm_on = [&]() PULSIM_STEP_DRIVER -> bool {
         return cm.setup(graph, pool, history, diodes,
                         b_extra_fn ? "a b_extra_fn" : !pool.device_losses().empty() ? "device losses" : nullptr,
-                        &cm.notes, true);
+                        &cm.notes, true, true, true);
     }();
-    auto island_cm = [&](Vector& xs) PULSIM_STEP_DRIVER { cm.apply(xs, pool); };
+    // An island with a node only a winding brings in (shifted by w < 1 of the island) is
+    // corrected at every solve, not only on its stored rows: the raw solve's round-off common
+    // mode moves that node by w·alpha only, so a difference across its winding or its diode is
+    // off by ~(1 - w)·alpha (eps·C/(h·g): ~5e3 V at 2 fs). Read by a diode it held Dout OFF
+    // across a turn-off edge (a 6.3e4 V row); committed as a slot it compounded step to step
+    // (1e283 V; two-tie flyback, ulp-perturbed ties). Elsewhere the shift is uniform and the
+    // raw solve's differences are exact: those runs keep their solves and steps, bit for bit.
+    // esdirk43 keeps the stored-row correction: corrected at every solve its first 20 ns row
+    // read 0.051 V off on every draw (sec_gnd 11.349 V for 11.400 V); stored-only on 13 of 122
+    // ulp draws (a 2e-13 s start step first), rows from 0.1 us on within 6.4e-4 V
+    const bool cm_u = cm_on && !cm.u_node.empty() && opts.integrator == 0;
+    // the largest capacitor with an end in a corrected island (its probe-noise rule, below)
+    const Real cm_c = [&]() -> Real {
+        Real c = 0;
+        if (!cm_u) return c;
+        const auto in_isl = [&](Index v) {
+            return v >= 0 && v < static_cast<Index>(cm.sn.size()) && cm.sn[static_cast<Size>(v)] >= 0;
+        };
+        for (const auto& e : history.entries()) {
+            if (e.kind == pwl::DevicePool::StoredKind::Capacitor && (in_isl(e.from) || in_isl(e.to))) {
+                c = std::max(c, e.C_or_L);
+            }
+        }
+        return c;
+    }();
+    // m: the mode the row was solved under, dt_f: its trapezoidal companion's dt (0: its
+    // states held, as the diode right limit's). A node only a winding brings into the island,
+    // tied by a resistor (the two-tie flyback's sec_pos), shifts by its weight: its tie, its
+    // diode and its winding's dt_f/(2L) (sec_gnd 1058 V off on a 2 fs row before)
+    Real cm_amax = 0;   // the largest common mode removed since trap_solve began (its round-off)
+    auto island_cm = [&](Vector& xs, const SwitchStateMask& m, Real dt_f) PULSIM_STEP_DRIVER {
+        cm.apply(xs, pool, nullptr, &m, nullptr, nullptr, dt_f);
+        if (cm.alpha.size() > 0) cm_amax = std::max(cm_amax, cm.alpha.cwiseAbs().maxCoeff());
+    };
     // a row stored from a vector that is also a Newton warm start or a crossing signal:
     // shift a copy (those keep the solve's own values, as before)
     Vector x_cm;
-    auto cm_row = [&](const Vector& xs) PULSIM_STEP_DRIVER -> const Vector& {
+    auto cm_row = [&](const Vector& xs, const SwitchStateMask& m, Real dt_f) PULSIM_STEP_DRIVER -> const Vector& {
         x_cm = xs;
-        cm.apply(x_cm, pool);
+        cm.apply(x_cm, pool, nullptr, &m, nullptr, nullptr, dt_f);
         return x_cm;
     };
     // an event's right side for the hooks (a stored row): out of line, the edge path is hot
-    auto ev_row = [&](const Vector& xs) PULSIM_STEP_DRIVER -> const Vector& {
-        return cm_on ? cm_row(xs) : xs;
+    auto ev_row = [&](const Vector& xs, const SwitchStateMask& m, Real dt_f) PULSIM_STEP_DRIVER -> const Vector& {
+        return cm_on ? cm_row(xs, m, dt_f) : xs;
     };
     // Bits the solver owns outright; a gated device's bit is its gate,
     // driven by switch_fn (add-pwl-igbt-and-thyristor).
@@ -1198,6 +1231,7 @@ inline SimulationResult run_transient_trbdf2(
         // the single solve point (refactor-unified-transient-stepper
         // group 2): the stage's step context (t0 + dt: the external
         // devices' ctx->t), then the right-hand side and the dispatch
+        cm_amax = 0;
         const bool ok = step::solve_stage(
             step_ctx, step::Trapezoidal::stage(dt), t0 + dt, [&] {
                 history.compute_b_extra(dt, b_stage);
@@ -1206,6 +1240,7 @@ inline SimulationResult run_transient_trbdf2(
                 return solve_dispatch(m, dt, b_stage, out_x, /*trap=*/true);
             });
         if (stats_out) { ++stats_out->n_solves; }
+        if (ok && cm_u) [[unlikely]] island_cm(out_x, m, dt);   // before a diode or a slot reads it
         return ok;
     };
 
@@ -1299,6 +1334,24 @@ inline SimulationResult run_transient_trbdf2(
             if (ok && newton_roundoff.accepted && newton_roundoff.fixed_point
                 && dt_try < dt_cap) {
                 ok = false;
+            }
+            // A corrected island's probe holds its capacitors' voltages only to eps·|alpha| (the
+            // common mode the correction removed, ~eps·C/(h·g): 1.2e5 V on a 2 fs probe of the
+            // flyback's 47 uF on 1 MOhm ties), and what follows reads currents from it (2C/h·dv
+            // in a slot: 1e-11 V is 0.33 A of Cout's). A Dout turn-off decided on such a probe
+            // held 1.4 mA in the winding: its right limit read 1377 V through the ties (15 of
+            // 120 two-tie draws, ulp-perturbed values). Retaken longer while that noise is
+            // above the tolerance (it falls as 1/h^2), as a stalled one.
+            if (ok && cm_u && dt_try < dt_cap && cm_c > Real{0}) [[unlikely]] {
+                Real i_scale = 0;
+                for (const auto& e : history.entries()) {
+                    if (e.kind == pwl::DevicePool::StoredKind::Capacitor) {
+                        i_scale = std::max(i_scale, std::abs(e.i_prev));
+                    }
+                }
+                const Real noise = Real{8} * std::numeric_limits<Real>::epsilon() * cm_amax
+                                   * Real{2} * cm_c / dt_try;
+                if (noise > opts.rtol * i_scale + opts.atol) ok = false;   // counted as a retry
             }
             last_probe_dt = dt_try;
             last_probe_ok = ok;
@@ -2568,7 +2621,7 @@ inline SimulationResult run_transient_trbdf2(
         }
         // probes R2 (slice 3c): the edge's two sides after the settle.
         if (hooks != nullptr && hooks->has_event() && !(m_probe == x_mask)) {
-            hooks->event(t, x, x_mask, ev_row(x_trial), m_probe);
+            hooks->event(t, x, x_mask, ev_row(x_trial, m_probe, last_probe_dt), m_probe);
         }
         // also under the same mask (a source corner): the readings jump
         if (lt) lt->event(t, x, x_mask, x_trial, m_probe);
@@ -2650,7 +2703,7 @@ inline SimulationResult run_transient_trbdf2(
                 sens.commit(t_plus);
             }
             x = x_trial;
-            if (cm_on) [[unlikely]] island_cm(x);
+            if (cm_on) [[unlikely]] island_cm(x, m_probe, dtp);
             x_sig = x;
             const Real t_hook0 = t;
             t = t_plus;
@@ -2739,7 +2792,7 @@ inline SimulationResult run_transient_trbdf2(
         x_sig = x_trial;
         gates_decided = m_probe;
         drop_superseded_event_sample(t);
-        const Vector& x_row = cm_on ? cm_row(x_trial) : x_trial;   // the stored post-edge row
+        const Vector& x_row = cm_on ? cm_row(x_trial, m_probe, dtp) : x_trial;   // the stored post-edge row
         // The edge sample's RIGHT limit (result.right_limit_*, as the fixed
         // engine's restart steps record it): the probe under the new mode.
         // Without it the record integrates [t, t + dtp] from the left
@@ -2807,6 +2860,7 @@ inline SimulationResult run_transient_trbdf2(
         if (!rl_row) return;
         Vector x_rl = x_trial;
         bool rl_ok = false;
+        Real rl_dt = Real{0};   // the probe's own dt (restored below)
         {
             const Real dtp_keep = last_probe_dt, learned_keep = h_probe_learned;
             const bool ok_keep = last_probe_ok;
@@ -2820,6 +2874,7 @@ inline SimulationResult run_transient_trbdf2(
             try {
                 rl_ok = probe_solve(m_probe, t, dtp * Real{1e-3}, x_rl)
                         && last_probe_dt < dtp && x_rl.allFinite();
+                rl_dt = last_probe_dt;
             } catch (const std::runtime_error&) {
                 rl_ok = false;
             }
@@ -2835,7 +2890,7 @@ inline SimulationResult run_transient_trbdf2(
             step_ctx = ctx_keep;
         }
         if (rl_ok) {   // the row's states: the last ones pushed
-            if (cm_on) [[unlikely]] island_cm(x_rl);
+            if (cm_on) [[unlikely]] island_cm(x_rl, m_probe, rl_dt);
             std::copy(x_rl.data(), x_rl.data() + x_rl.size(),
                       result.right_limit_states.end() - x_rl.size());
         }
@@ -3011,7 +3066,17 @@ inline SimulationResult run_transient_trbdf2(
             sdirk_event = false;   // no post-jump sample: no turn-off restart
             return;
         }
-        if (cm_on) [[unlikely]] xr = &cm_row(*xr);   // the row only (x_sig is the crossing signal's)
+        // The bits the probe was solved under (a landing has already
+        // reset gates_decided to its pre-commutation mask).
+        // Pure overlay: a record must not re-apply the gates (combine
+        // sets g and opens a gate-held device). After an instant jump the
+        // record is the mode the BE solves were decided under (m_rec).
+        const SwitchStateMask m_row = m_rec ? *m_rec
+            : has_diodes ? switch_fn(t).overlay(diodes.current_diode_mask(),
+                                                diodes.diode_owned_bits())
+                         : switch_fn(t);
+        // the row only (x_sig is the crossing signal's); BE over be_dt: the companion at 2·be_dt
+        if (cm_on) [[unlikely]] xr = &cm_row(*xr, m_row, be_dt > Real{0} ? Real{2} * be_dt : last_probe_dt);
         push_time(tp, "post-event");
         result.states.push_back(*xr);
         result.event_iteration_count.push_back(0);
@@ -3024,16 +3089,7 @@ inline SimulationResult run_transient_trbdf2(
             hooks->device_state(tp, *xr, hs);
             history.restore(hist_ds);
         }
-        // The bits the probe was solved under (a landing has already
-        // reset gates_decided to its pre-commutation mask).
-        // Pure overlay: a record must not re-apply the gates (combine
-        // sets g and opens a gate-held device). After an instant jump the
-        // record is the mode the BE solves were decided under (m_rec).
-        result.record_switch_state(
-            m_rec ? *m_rec
-            : has_diodes ? switch_fn(t).overlay(diodes.current_diode_mask(),
-                                                diodes.diode_owned_bits())
-                         : switch_fn(t));
+        result.record_switch_state(m_row);
         event_sample_t = tp;
     };
     // A diode event's RIGHT limit (result.right_limit_*, as the gate edge's):
@@ -3080,6 +3136,7 @@ inline SimulationResult run_transient_trbdf2(
         // resident, or a singular k × k system (a state the equations fix,
         // a capacitor across a source) keeps the probe.
         Vector x_rr = x_sig;
+        Real rr_dt = last_probe_dt;   // the probe's companion dt; 0 once its states are those of t
         Real f_dt = Real{0};
         const sparse::DirectSolver* f =
             !nl_effective && last_probe_ok && x_sig.size() == static_cast<Index>(state_size)
@@ -3144,13 +3201,17 @@ inline SimulationResult run_transient_trbdf2(
             }
             if (ok) {
                 for (Index j = 0; j < K; ++j) x_rr += rl_w[j] * rl_U.col(j);
+                rr_dt = Real{0};
             } else {
                 x_rr = x_sig;
             }
-            if (!x_rr.allFinite()) x_rr = x_sig;
+            if (!x_rr.allFinite()) {
+                x_rr = x_sig;
+                rr_dt = last_probe_dt;
+            }
         }
         // x_rr is this record's own copy (x_sig stays the crossing signal): shift it in place
-        if (cm_on) [[unlikely]] island_cm(x_rr);
+        if (cm_on) [[unlikely]] island_cm(x_rr, m, rr_dt);
         result.right_limit_states.insert(result.right_limit_states.end(),
                                          x_rr.data(), x_rr.data() + x_rr.size());
         for (Size b = 0; b < nb; ++b) {
@@ -3435,7 +3496,7 @@ inline SimulationResult run_transient_trbdf2(
                 sens.commit(t_plus);
             }
             x = x_trial;
-            if (cm_on) [[unlikely]] island_cm(x);
+            if (cm_on) [[unlikely]] island_cm(x, m, dtp);
             x_sig = x;
             const Real t_hook0 = t;
             t = t_plus;
@@ -4298,6 +4359,16 @@ inline SimulationResult run_transient_trbdf2(
                 stage_ok = stage_ok &&
                     solve_dispatch(mask_step, hg, b_stage, x_1, /*trap=*/false);
                 ++st.n_solves;
+                // Both stages before the estimate, a diode's crossing and the commit read them;
+                // x_g only once stage 2 has: the correction moves a winding-only node by w·alpha
+                // but not the winding's current, so a corrected x_g breaks that winding's
+                // trapezoidal law by G·(1-w)·alpha (5.8e-10 A on a 1.4 ps landing), and stage 2
+                // carried that into the row (1.3 mV through a 2 MOhm tie). A raw x_g read by the
+                // crossing misplaced a Dout turn-off: its right limit 1377 V, 1.4 mA in the ties.
+                if (stage_ok && cm_u) [[unlikely]] {
+                    island_cm(x_1, mask_step, hg);
+                    island_cm(x_g, mask_step, hg);
+                }
                 if (sens.on() && stage_ok) [[unlikely]] {
                     sens_stage(1, sdirk ? step::psi_sdirk_stage2(hg, (Real{1} - gs) / gs)
                                         : step::psi_bdf2_stage2(hg), mask_step, hg,
@@ -4498,6 +4569,20 @@ inline SimulationResult run_transient_trbdf2(
             // boost example's i_L error 3.4x). That step reads no derivative
             // slot, so its estimate also holds at the run's first step.
             bool xc_inc_failed = false;   // the continuous states' re-solve at t + h
+            // The run's first TR-BDF2 step (q_live false: no q row in its estimate) re-solves the
+            // continuous states at t + h before the accept too: a failure first seen in the
+            // commit threw out of it with the circuit's history already committed.
+            if constexpr (!kE) {
+                if (has_cont && !q_live && !sdirk) {
+                    q_dg.resize(hs.stage_rows());
+                    q_d1.resize(hs.stage_rows());
+                    try {
+                        hs.trbdf2_increments(x_1, q_dg.data(), q_d1.data());
+                    } catch (const blockchain::ContinuousSolveError&) {
+                        xc_inc_failed = true;
+                    }
+                }
+            }
             if (q_rows && (q_live || sdirk)) {
                 const Size nq = hs.stage_rows();
                 if (q_atol.size() != nq) {
@@ -5034,7 +5119,7 @@ inline SimulationResult run_transient_trbdf2(
                         step_ctx.stage = pwl::TrBdf2Stage::Trapezoidal;
                         hs.commit(x_trial, dt_land, pwl::TrBdf2Stage::Trapezoidal);
                         x = x_trial;
-                        if (cm_on) [[unlikely]] island_cm(x);
+                        if (cm_on) [[unlikely]] island_cm(x, mask_step, dt_land);
                         x_sig = x;
                         t += dt_land;
                         drop_superseded_event_sample(t);
@@ -5686,7 +5771,7 @@ inline SimulationResult run_transient_trbdf2(
                               pwl::TrBdf2Stage::Trapezoidal);
                     }
                     x = x_trial;
-                    if (cm_on) [[unlikely]] island_cm(x);
+                    if (cm_on) [[unlikely]] island_cm(x, mask_step, dt_land);
                     x_sig = x;
                     const Real t_hook0 = t;
                     t += dt_land;
@@ -5825,7 +5910,7 @@ inline SimulationResult run_transient_trbdf2(
                         // probes R2: the landing (under the step's mask)
                         // and the cascade's settled probe.
                         if (hooks != nullptr && hooks->has_event()) {
-                            hooks->event(t, x, mask_step, ev_row(x_trial), gates_decided);
+                            hooks->event(t, x, mask_step, ev_row(x_trial, gates_decided, last_probe_dt), gates_decided);
                         }
                         if (lt) lt->event(t, x, mask_step, x_trial, gates_decided);
                     }
@@ -5954,7 +6039,7 @@ inline SimulationResult run_transient_trbdf2(
                     }
                 }
                 x = x_1;
-                if (cm_on) [[unlikely]] island_cm(x);
+                if (cm_on && !cm_u) [[unlikely]] island_cm(x, mask_step, hg);   // cm_u: at its solve
                 x_sig = x;
                 // a landed step ends ON its instant (h was set from it)
                 t = h == t_land - t ? t_land : t + h;
