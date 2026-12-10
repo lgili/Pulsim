@@ -126,8 +126,8 @@ def test_a_resumed_run_continues_the_gates():
             p.add_c_block(b, inputs=[], dt=50e-6, fn=step,
                           outputs=[("duty", "S1", 20e3), ("gate", "S2")])
         return b
-    whole = p.simulate(build(), T_END, dt=5e-7)
-    b = build()
+    b = build()        # one builder: every run without resume_from starts over
+    whole = p.simulate(b, T_END, dt=5e-7)
     first = p.simulate(b, T_END / 2, dt=5e-7)
     second = p.simulate(b, T_END, dt=5e-7, resume_from=first.final_snapshot)
     n = len(second.times)

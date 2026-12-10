@@ -24,7 +24,7 @@ from typing import Any, Callable, List, Optional, Tuple
 # every call (task 7.2 of add-kernel-simulation-object).
 from ._pulsim import make_combined_switch_fn  # type: ignore[import-not-found]
 from ._control_state import start_run
-from .c_block import _c_graph_gates, _c_graph_observer, static_state_hold
+from .c_block import _c_graph_observer, static_state_hold
 from ._plan import emit as _emit
 from .errors import options_error
 
@@ -477,14 +477,9 @@ def compose_control(builder, closed_loops, step_observer, controller_period,
         plan.b_extra_fn = getattr(step_observer, "_b_extra_fn", None)
     plan.static_hold = static_state_hold(           # G27: one run at a time
         builder, plan.inner_observers)
-    plan.c_graph = _c_graph_observer(builder, fresh=not resume)
-    # the switches the C blocks drive (add_c_block gate / duty wires)
-    c_gates = _c_graph_gates(builder)
-    if c_gates:
-        parts = [g for g in (plan.switch_fn,) if g is not None] + c_gates
-        plan.switch_fn = (parts[0] if len(parts) == 1 else
-                          make_combined_switch_fn(
-                              builder.graph.num_switches, parts))
+    # plan.c_graph, and the blocks' gates into plan.switch_fn (inside the
+    # call: a circuit without C blocks pays nothing for them)
+    _c_graph_observer(plan, builder, not resume)
     # every graph from its declared initial state, or the snapshot's
     plan.graphs = start_run(plan, snapshot if resume else None)
     plan.control_tick = control_tick

@@ -56,6 +56,7 @@ import numpy as np
 
 from . import _native_cache
 from ._circuit_ir import c_blocks_of  # (module level: simulate() pays per call)
+from .errors import netlist_error
 
 __all__ = ["CBlock", "CBlockHandle", "add_c_block", "wire_c_blocks_from_yaml",
            "CBLOCK_ABI"]
@@ -236,7 +237,7 @@ def _switch_output(builder, wire, name):
     kind = wire[0]
     want = (2,) if kind == "gate" else (3, 4)
     if len(wire) not in want:
-        raise ValueError(
+        raise netlist_error(
             f"add_c_block({name!r}): a switch output wire is ('gate', switch)"
             f" or ('duty', switch, freq_hz[, phase_s]); got {wire!r}")
     sw = wire[1]
@@ -245,17 +246,17 @@ def _switch_output(builder, wire, name):
         # a diode has a bit too, but the solver owns it: a gate does nothing
         ok = isinstance(sw, str) and int(builder.switch_index_of(sw)) in set(
             _switch_census(builder.graph, builder.pool)[2])
-    except Exception:  # noqa: BLE001 - the builder's own lookup error
+    except (IndexError, KeyError, TypeError):   # the builder's lookup errors
         ok = False
     if not ok:
-        raise ValueError(
+        raise netlist_error(
             f"add_c_block({name!r}): output wire {wire!r}: {sw!r} is not a "
             "controlled switch of this circuit (name a switch, MOSFET, IGBT "
             "or thyristor added before the block; a diode has no gate)")
     taken = [ch for ch, s in getattr(_c_graph_of(builder), "_gate_sinks", ())
              if s[1] == sw]
     if taken:
-        raise ValueError(
+        raise netlist_error(
             f"add_c_block({name!r}): output wire {wire!r}: switch {sw!r} is "
             f"already driven by a C block output ({taken[0]}); give each "
             "switch one gate / duty wire")
@@ -264,7 +265,7 @@ def _switch_output(builder, wire, name):
     freq = float(wire[2])
     phase = float(wire[3]) if len(wire) == 4 else 0.0
     if not (freq > 0.0 and math.isfinite(freq) and math.isfinite(phase)):
-        raise ValueError(
+        raise netlist_error(
             f"add_c_block({name!r}): output wire {wire!r}: the carrier "
             "frequency must be a positive finite number of Hz and the phase "
             "a finite number of seconds")
@@ -659,12 +660,12 @@ def add_c_block(builder,
         if isinstance(w, (tuple, list)) and w and w[0] in _GATE_KINDS:
             gates[k] = _switch_output(builder, w, name)
             if any(g[1] == gates[k][1] for j, g in gates.items() if j != k):
-                raise ValueError(
+                raise netlist_error(
                     f"add_c_block({name!r}): two output wires drive switch "
                     f"{gates[k][1]!r}; give each switch one gate / duty wire")
         elif not isinstance(w, (tuple, list)) or len(w) != 3 \
                 or w[0] not in _V_KINDS + _I_KINDS:
-            raise ValueError(
+            raise netlist_error(
                 f"add_c_block({name!r}): output wire {w!r} is not ('v', n+, "
                 "n-), ('i', n+, n-), ('gate', switch) or ('duty', switch, "
                 "freq_hz[, phase_s])")
@@ -763,10 +764,12 @@ def _copy_state(state: dict) -> dict:
     return out
 
 
-def _c_graph_observer(builder, fresh: bool = True):
-    """The builder's C-block graph compiled for one run (None without C
-    blocks): its observer, with the outputs each block holds. A fresh
-    run (not resume_from) starts every block from its initial state."""
+def _c_graph_observer(plan, builder, fresh: bool = True):
+    """The builder's C-block graph compiled for one run, into ``plan``
+    (nothing without C blocks): ``plan.c_graph``, its observer with the
+    outputs each block holds, and the blocks' gates merged into
+    ``plan.switch_fn``. A fresh run (not resume_from) starts every block
+    from its initial state."""
     graph = _c_graph_of(builder)
     if graph is None or not graph.blocks:
         return None
@@ -783,6 +786,15 @@ def _c_graph_observer(builder, fresh: bool = True):
                 graph._cxx_chain.set_output(ch, float(v))
         graph._c_obs = cached = (key, obs)
     graph._fires0 = list(graph._cxx_chain.tick_counts())   # n_fires per run
+    plan.c_graph = cached[1]
+    # the switches the blocks drive (gate / duty wires), beside the plan's own
+    gates = _c_graph_gates(builder)
+    if gates:
+        from ._pulsim import make_combined_switch_fn  # type: ignore[import-not-found]
+        parts = [g for g in (plan.switch_fn,) if g is not None] + gates
+        plan.switch_fn = (parts[0] if len(parts) == 1 else
+                          make_combined_switch_fn(
+                              builder.graph.num_switches, parts))
     return cached[1]
 
 
