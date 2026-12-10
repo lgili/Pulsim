@@ -1363,6 +1363,19 @@ inline SimulationResult run_transient_trbdf2(
                                 > opts.tol_newton_dx)) {
                     return false;
                 }
+                // ...a magnitude the edge made: the start state and the sources
+                // are within that allowance. A supply past it puts its nodes there
+                // legitimately: without this test a 1.2 MV buck (or 400 V at
+                // tol_dx 1e-13) had its probes retaken and I(L1) went 2.2e-7 ->
+                // 1.1e-5 of range off pwl.
+                Vector src = nl_seg.b_constant;   // the DC sources' -V, then the waveforms
+                if (src.size() != static_cast<Index>(state_size)) src.setZero(static_cast<Index>(state_size));
+                src_acc.add(pool, graph, src, t0 + dt_try, Real{0});
+                if (Real{4} * std::numeric_limits<Real>::epsilon()
+                        * std::max(x.head(nn).cwiseAbs().maxCoeff(), src.cwiseAbs().maxCoeff())
+                    > opts.tol_newton_dx) {
+                    return false;
+                }
                 const Vector& f = newton_ws.ro_f;
                 const Vector& sc = newton_ws.ro_scale;
                 if (f.size() != out_x.size() || sc.size() != f.size()) return false;

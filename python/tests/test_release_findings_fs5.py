@@ -381,6 +381,61 @@ def test_ll13_roundoff_draws_run_and_agree_with_nominal(draw, monkeypatch):
         assert np.max(np.abs(y - y0)) / span < 5e-5
 
 
+# The nominal run those draws are compared with, against engine='pwl' at dt = 1 ns at
+# the same instants: measured 2026-12-10 at most 2.4e-6 of range (clamp_node; 3.1.0
+# 2.6e-6), 1.3e-6 / 1.1e-6 / 9.6e-7 on Lleak_prim / vout / Lout. The bound is ~8x.
+def test_ll13_reference_tolerance_nominal_agrees_with_pwl():
+    bench = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path.insert(0, str(bench / "tools"))
+    import v1_reader  # noqa: PLC0415
+    case = v1_reader.load(bench / "circuits/switching/isolated/ll13_active_clamp_forward.yaml")
+    ts = np.array([n * 4e-6 + o for n in range(12) for o in (1e-6, 3e-6)])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = case.run("trbdf2", rtol=1e-8, atol=1e-12)
+        ref = case.run("pwl", dt=1e-9)
+    t, tr = np.asarray(r.times), np.asarray(ref.times)
+    for get in ([lambda x, k=k: np.asarray(x.i(k)) for k in ("Lout", "Lm_core", "Lleak_prim", "Lsec")]
+                + [lambda x, k=k: np.asarray(x.v(k)) for k in ("vout", "clamp_node")]):
+        y = get(ref)
+        assert np.max(np.abs(np.interp(ts, t, get(r)) - np.interp(ts, tr, y))) / np.ptp(y) < 2e-5
+
+
+# A 1.2 MV buck (ideal-ish vcswitch, Shockley freewheel diode, 1 mH, 1 uF, 1 kOhm,
+# zero start): its nodes sit past Newton's fixed-point allowance (4 eps |v| > 1e-9)
+# because of the supply, not an edge. The chance-convergence retake must not take its
+# probes (a first cut did: I(L1) 2.2e-7 -> 1.07e-5 of range against pwl, every
+# row moved). Measured 2026-12-10: I(L1) 2.24e-7,
+# V(out) 6.89e-7 of range (bit-identical to 3.1.0); the bound is ~3x the larger.
+def test_megavolt_buck_trbdf2_agrees_with_pwl(tmp_path):
+    bench = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path.insert(0, str(bench / "tools"))
+    import v1_reader  # noqa: PLC0415
+    y = tmp_path / "hv.yaml"
+    y.write_text("""schema: pulsim-v1
+version: 1
+benchmark: {id: hv, validation: {type: none}}
+simulation: {tstart: 0.0, tstop: 40e-6, dt: 0.05e-6, uic: true}
+components:
+  - {type: voltage_source, name: Vin, nodes: [vin, 0], waveform: {type: dc, value: 1.2e6}}
+  - {type: vcswitch, name: S1, nodes: [ctrl, vin, sw], v_threshold: 6.0, ron: 0.02, roff: 1e7}
+  - {type: diode, name: Df, nodes: [0, sw], is: 1e-12, n: 1.2}
+  - {type: inductor, name: L1, nodes: [sw, out], value: 1m}
+  - {type: capacitor, name: Co, nodes: [out, 0], value: 1u}
+  - {type: resistor, name: Ro, nodes: [out, 0], value: 1k}
+  - {type: voltage_source, name: Vg, nodes: [ctrl, 0], waveform: {type: pwm, v_high: 12.0, v_low: 0.0, frequency: 250000, duty: 0.4, dead_time: 0.0, phase: 0.0}}
+""")
+    case = v1_reader.load(y)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = case.run("trbdf2")
+        ref = case.run("pwl", dt=5e-10)
+    t, tr = np.asarray(r.times), np.asarray(ref.times)
+    for get in (lambda x: np.asarray(x.i("L1")), lambda x: np.asarray(x.v("out"))):
+        yr = get(ref)
+        assert np.max(np.abs(np.interp(tr, t, get(r)) - yr)) / np.ptp(yr) < 2e-6
+
+
 # ------------- case A at a tight tolerance: the chatter floor (gate-edge line) --
 # Closed form 62.8335 uJ (it leaves out the load current's cross term in Sh
 # during the transient, 10 A x the excess drop: a 1-D ODE of the same circuit,
