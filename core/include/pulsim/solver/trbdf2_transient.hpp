@@ -2138,7 +2138,38 @@ inline SimulationResult run_transient_trbdf2(
     bool start_projected = false;   // x is that row: a seeded start from here on
     if (resume_from == nullptr && row0s.row.size() == x.size()
         && !sens.on()) [&]() PULSIM_STEP_DRIVER {
-        const Vector& x0 = row0s.row;
+        Vector x_share;
+        if (row0s.row == x) {
+            // row 0 kept the given start because the share would pass a charge through an
+            // ideal ON diode (10 V || Cin at 0 V, a diode into C1 at 5 V): the sources share
+            // their charge with the diodes open, and the diode's loop is the start's loop
+            // rule's (below). Before, Cin's charging was the first step's 5e-17 s row of
+            // 9.66e11 A: res.integral('i(V)') -1.7657e-6 C for -5.0e-8.
+            std::vector<Index> caps;
+            Vector target(static_cast<Index>(entries.size()));
+            for (const auto& e : entries) {
+                if (e.kind != pwl::DevicePool::StoredKind::Capacitor) continue;
+                target[static_cast<Index>(caps.size())] = entry_v(e, x);
+                caps.push_back(e.branch_id);
+            }
+            target.conservativeResize(static_cast<Index>(caps.size()));
+            SwitchStateMask m_open = initial_mask;
+            Size sw = 0;
+            for (Index b = 0; b < graph.num_branches(); ++b) {
+                if (graph.branch(b).kind != topology::BranchKind::Switch) continue;
+                const Size k = sw++;
+                if (pool.is_registered(b) && pool.kind_of(b) == pwl::DevicePool::StoredKind::Diode
+                    && pool.diode_params(b).gate == models::SwitchedDiode::Gate::None) {
+                    m_open.set(k, false);
+                }
+            }
+            if (caps.empty()) return;
+            const auto y = pwl::charge_projected_nodes(graph, pool, caps, target, x, opts.t_start,
+                                                       false, &m_open);
+            if (!y) return;
+            x_share = *y;
+        }
+        const Vector& x0 = x_share.size() > 0 ? x_share : row0s.row;
         solver::ReinitRecord rec;
         std::vector<pwl::HistoryEntry> hv;
         history.snapshot_into(hv);

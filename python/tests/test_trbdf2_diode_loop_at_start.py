@@ -109,3 +109,54 @@ def test_diode_loop_at_start_reads_as_pwl_and_dsed(case):
             # measured: 6.4e-14 / 1.0e-14 C apart on 1.25e-8 / 3.1e-9 C (the mismatched run is the
             # closer to pwl: 1.248439e-8 against the declared 1.248433e-8)
             assert regular == pytest.approx(r2.integral(mname), abs=1e-12), mname
+
+
+def _src_diode(cin, c1, c2=None):
+    """10 V || Cin; an ideal diode from the source into C1 || 1k; optionally one from C2 || 1k
+    back into the source node."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "a", "gnd", 10.0)
+    b.add_capacitor("Cin", "a", "gnd", 1e-6, cin)
+    b.add_diode("D1", "a", "x", form="branch", R_on=0.0, g_off=1e-9)
+    b.add_capacitor("C1", "x", "gnd", 1e-6, c1)
+    b.add_resistor("R1", "x", "gnd", 1e3)
+    if c2 is None:
+        return b, None, ["i(V)", "i(D1)"]
+    b.add_diode("D2", "y", "a", form="branch", R_on=0.0, g_off=1e-9)
+    b.add_capacitor("C2", "y", "gnd", 1e-6, c2)
+    b.add_resistor("R2", "y", "gnd", 1e3)
+    return b, None, ["i(V)", "i(D1)", "i(D2)"]
+
+
+# (mismatched ICs, the declared consistent start, the diode whose loop moves 5e-6 C,
+#  the engines that book it: pwl leaves D2's charge out and dsed refuses the second case)
+SRC_CASES = {
+    "into_diode": ((0.0, 5.0), (10.0, 10.0), "D1", ("pwl", "dsed")),
+    "out_of_diode": ((0.0, 15.0, 15.0), (10.0, 15.0, 10.0), "D2", ()),
+}
+
+
+@pytest.mark.parametrize("case", sorted(SRC_CASES))
+def test_source_onto_capacitor_with_a_diode_loop_at_start(case):
+    """Before: the share was refused for the diode's charge, so Cin's charging was the first
+    step's 5e-17 s row of 9.66e11 A (res.integral('i(V)') -1.7657e-6 C into_diode, -5.0e-5 C
+    out_of_diode, for -5.0e-8 C and +2.5e-14 C)."""
+    ics, declared, diode, refs = SRC_CASES[case]
+    r, measures = _run(_src_diode, ics, "trbdf2")
+    loops = {d: c for rec in r.reinit_records for d, c in zip(rec.devices, rec.charges)}
+    # Cin's record lists the source (charge 0), the diode's its 5e-6 C (C * dv)
+    assert loops["V"] == 0.0
+    assert loops[diode] == pytest.approx(5e-6, rel=1e-9)
+    assert max(float(np.max(np.abs(np.asarray(r[m])))) for m in measures) < 1.0
+    # absolute: 1e-6 of the 5e-6 C moved (the integrals sit near 0 C). Measured: 2.5e-14 C
+    # (into_diode, vs pwl), 2.6e-13 / 5.2e-13 C (vs the declared start)
+    band = 5e-12
+    for ref in refs:
+        got, _ = _run(_src_diode, ics, ref)
+        for mname in measures:
+            assert r.integral(mname) == pytest.approx(got.integral(mname), abs=band), (ref, mname)
+    r2, _ = _run(_src_diode, declared, "trbdf2")
+    assert not r2.reinit_records
+    for mname in measures:
+        regular = r.integral(mname) - loops.get(mname[2:-1], 0.0)
+        assert regular == pytest.approx(r2.integral(mname), abs=band), mname
