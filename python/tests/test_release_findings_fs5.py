@@ -342,6 +342,45 @@ def test_roundoff_heavy_reference_circuit_runs_on_trbdf2(name, kw):
         assert err < 1e-3
 
 
+# ll13 at the reference tolerance with (C_clamp, Cout) moved by (7, -6) or
+# (-7, -7) steps of 2.2e-16 (whatever Rload) aborted at h_min at 1.5 / 21.5 us:
+# the turn-off's first edge probe converged by chance at 3.5e8 V (spacing 6e-8 V
+# against tol_dx 1e-9), was committed, and every step after it was a round-off
+# accept at h_min until one was declined. Such a probe is now retaken as the
+# fixed point it is. Measured over the 34 draws and 300 others (2026-12-10): all
+# run; the largest |draw - nominal| at the smooth instants is 3.5e-6 of the
+# signal's range (clamp_node; vout 7.8e-7). The bound is ~14x that.
+@pytest.mark.parametrize("draw", [(7, -6, 0), (7, -6, 8), (-7, -7, 0), (-7, -7, -8)])
+def test_ll13_roundoff_draws_run_and_agree_with_nominal(draw, monkeypatch):
+    bench = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path.insert(0, str(bench / "tools"))
+    import v1_reader  # noqa: PLC0415
+    rel = "circuits/switching/isolated/ll13_active_clamp_forward.yaml"
+    ts = np.array([n * 4e-6 + o for n in range(12) for o in (1e-6, 3e-6)])
+
+    def run():
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = v1_reader.load(bench / rel).run("trbdf2", rtol=1e-8, atol=1e-12)
+        t = np.asarray(r.times)
+        sig = [np.asarray(r.i(k)) for k in ("Lout", "Lm_core", "Lleak_prim", "Lsec")]
+        sig += [np.asarray(r.v(k)) for k in ("vout", "clamp_node")]
+        return [(np.interp(ts, t, y), np.ptp(y)) for y in sig]
+
+    nominal = run()
+    k = dict(zip(("C_clamp", "Cout", "Rload"), draw))
+    for meth in ("add_resistor", "add_capacitor"):
+        orig = getattr(p.CircuitBuilder, meth)
+
+        def scaled(self, *a, _o=orig, **kw):
+            if a[0] in k:
+                a = (*a[:3], a[3] * (1.0 + k[a[0]] * 2.2e-16), *a[4:])
+            return _o(self, *a, **kw)
+        monkeypatch.setattr(p.CircuitBuilder, meth, scaled)
+    for (y, _), (y0, span) in zip(run(), nominal):
+        assert np.max(np.abs(y - y0)) / span < 5e-5
+
+
 # ------------- case A at a tight tolerance: the chatter floor (gate-edge line) --
 # Closed form 62.8335 uJ (it leaves out the load current's cross term in Sh
 # during the transient, 10 A x the excess drop: a 1-D ODE of the same circuit,

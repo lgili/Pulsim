@@ -1342,8 +1342,38 @@ inline SimulationResult run_transient_trbdf2(
             // committed, every step after it ended at roundoff and Newton
             // was declined down to h_min; 2.1.0 (no such rule) retook it
             // 100x and went on from 5e6 V. Counted in n_probe_newton_retries.
-            if (ok && newton_roundoff.accepted && newton_roundoff.fixed_point
-                && dt_try < dt_cap) {
+            // So is a probe that CONVERGED by chance where it would have been
+            // that fixed point: some node's spacing is beyond Newton's
+            // fixed-point allowance (4 eps |v| > tol_dx, the edge jump's
+            // unresolvable()), and the residual of its last iterate is not
+            // within omega_max of the start state's rows (the test a stalled
+            // solve passes as a start-scale accept, which is kept). ll13 at
+            // rtol 1e-8 / atol 1e-12, C_clamp and Cout moved by 7 / -6 ulps:
+            // the 1.5 us probe converged at 1.24 fs and 3.5e8 V, was committed,
+            // and every step after it was a round-off accept at h_min until
+            // one was declined (34 of 4913 draws aborted).
+            const bool chance_converged = [&] {
+                if (!ok || !nl_effective || !newton_roundoff.enabled
+                    || newton_roundoff.accepted) {
+                    return false;
+                }
+                const Index nn = static_cast<Index>(graph.num_nodes());
+                if (!(nn > 0 && Real{4} * std::numeric_limits<Real>::epsilon()
+                                    * out_x.head(nn).cwiseAbs().maxCoeff()
+                                > opts.tol_newton_dx)) {
+                    return false;
+                }
+                const Vector& f = newton_ws.ro_f;
+                const Vector& sc = newton_ws.ro_scale;
+                if (f.size() != out_x.size() || sc.size() != f.size()) return false;
+                for (Index i = 0; i < f.size(); ++i) {
+                    if (!(std::abs(f[i]) <= newton_roundoff.omega_max * sc[i])) return true;
+                }
+                return false;
+            }();
+            if (ok && dt_try < dt_cap
+                && ((newton_roundoff.accepted && newton_roundoff.fixed_point)
+                    || chance_converged)) {
                 ok = false;
             }
             // A corrected island's probe holds its capacitors' voltages only to eps·|alpha| (the
