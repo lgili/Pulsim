@@ -3732,24 +3732,19 @@ inline SimulationResult run_transient_trbdf2(
     // A start mode that closes a capacitor loop on unequal voltages: recorded at t_start, as at
     // a gate edge (project_loop_entry), from a probe under that mode. Only when the start state
     // is off some loop's constraint (a consistent start, the common case, takes no probe here;
-    // a loop with a source is probed, the record decides) and every element closing it is a
-    // gated switch (a start seeded from capacitor voltages decides its diodes at the first
-    // step, so a diode's loop is left to that step). Optional, as the start probe above: it leaves no learned floor or round-off
+    // a loop with a source is probed, the record decides), under the mode the diode settle
+    // decided. A diode's loop too: left to the first step, its SDIRK restart carried the jump
+    // (10 V onto an equal capacitor through an ideal diode: a 5e-17 s row at -4.83e11 A, the
+    // record without its charge, res.integral('i(D1)') -2.0455e-5 C for +5.0125e-6). Optional, as the start probe above: it leaves no learned floor or round-off
     // run behind, and a probe that fails, round-off budget included, keeps the old start. (The
     // probe's dt, its ok and x_trial stay: the recorded entry's right limit and the first
     // step's warm start are that probe's, as after a gate edge.)
     if (resume_from == nullptr && structure.active()) {
-        bool off = false, diode_loop = false;
-        for (const auto* d : reinit.entering(structure, x_mask, false)) {
+        bool off = false;
+        // the start's mode with its diodes decided (the settle above), as the first step takes it
+        const SwitchStateMask m0 = mask_at(opts.t_start + Real{0.5} * h_min);
+        for (const auto* d : reinit.entering(structure, m0, false)) {
             if (d->kind != pwl::DependentStructure::Kind::Loop) continue;
-            const bool gated = std::all_of(d->elements.begin(), d->elements.end(), [&](Index b) {
-                return pool.is_registered(b)
-                    && pool.kind_of(b) == pwl::DevicePool::StoredKind::Switch;
-            });
-            if (!gated) {
-                diode_loop = true;
-                continue;
-            }
             Real k = 0, sc = 0;
             for (Size j = 0; j < d->states.size(); ++j) {
                 const auto& br = graph.branch(d->states[j]);
@@ -3760,7 +3755,7 @@ inline SimulationResult run_transient_trbdf2(
             }
             off = off || !d->sources.empty() || std::abs(k) > Real{1e-12} * sc;
         }
-        if (off && !diode_loop) {
+        if (off) {
             const Real learned_keep = h_probe_learned;
             const pwl::NewtonRoundoffAcceptance ro_keep = newton_roundoff;
             const Size ro_n = ro_accepts, retries = n_probe_newton_retries;
@@ -3771,8 +3766,8 @@ inline SimulationResult run_transient_trbdf2(
             const Size start_retries_keep = n_newton_start_retries;
             Vector xp = x;
             try {
-                if (probe_solve(x_mask, t, h_probe_floor, xp) && xp.allFinite()) {
-                    project_loop_entry(x_mask, xp);
+                if (probe_solve(m0, t, h_probe_floor, xp) && xp.allFinite()) {
+                    project_loop_entry(m0, xp);
                 }
             } catch (const pwl::NewtonRoundoffBudgetExceeded&) {
             } catch (const std::runtime_error&) {
