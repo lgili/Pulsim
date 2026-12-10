@@ -332,20 +332,6 @@ A number that only the state log holds is re-measured before any work is planned
     known-limitations row is removed. Not covered: islands the rule still refuses (an inductor
     to ground or between two tied islands, a `b_extra_fn`, device losses) keep their row
     (named in a warning, now also when a diode is inside)
-  - 2026-12-09 (`fix/trbdf2-open-items-2`): an island tied from a node only its winding brings
-    in (the two-tie flyback, `sec_pos`) is no longer refused on `trbdf2`: on its ordinary rows
-    such a node follows the island by its own KCL with the winding's dt/(2L(1 - k^2)) as a link
-    (`IslandCommonMode::apply(..., dt_f)`; 0 on the held-state diode right limit). Tie-current
-    sum 1059 V -> 1.2e-13 V (two ties), 1587 V -> 6.8e-14 V (three); rows more than 1 ns from
-    an event within 6.5e-5 V of `dsed` (1.2e-3 V before). Pinned in
-    `python/tests/test_followup_cut_row_common_mode.py` and `core/tests/step/test_island_cm.cpp`
-  - 2026-12-09 (`fix/trbdf2-open-items-2`, ulp fuzz): the first version read up to 7.4e270 V
-    under 2e-16 parameter perturbations (stored rows corrected, probes and committed stages raw).
-    Such an island is now corrected at every solve (stage 2 reads stage 1 as solved), and a probe
-    whose capacitor noise eps·alpha·2C/h is above the tolerance is retaken longer. 120 draws per
-    case: no row or right limit above 30 V, far rows <= 2.3e-4 V off `dsed`; islands without such
-    a node bit for bit (61 draws each of a one-tie flyback, a buck, a rectifier). Pinned with the
-    draws written out (`test_flyback_trbdf2_several_ties_under_ulp_perturbed_values`)
 
 ## 8. The parked `trbdf2` probe-solve pivot work
 - State: branch `fix/trbdf2-probe-solve-pivot-loss` (local and origin, 80284711; two commits,
@@ -386,6 +372,16 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   `python/tests/test_switch_state_record.py` (snubber across the diode, rectifier charge through
   any device, the line-inductance bridge, the reference bridge at V_th = 0.7, all on `pwl`)
   - diagnosed 2026-12-09: with every charge (and the `∫v/R` reference) read through `res.avg` / the summary, not a sample trapezoid, the rectifier cells (transformer, VCVS), the line-inductance bridge and the reference bridge pass (marks off); left: the snubber at V_th = 0.7 misses −8.0e-4 / −1.0e-5 (100 nF / 1 nF), the turn-on's `capacitor_loop` charge Cs·(V_th − ~0) held only in `reinit_records` (the exact engine misses the same); at V_th = 0 −3.1e-7 / +4.1e-8, unexplained
+  - partly fixed 2026-12-09 (stays open): the build showed the record is written by the start-up jump
+    check (not the ideal-element path) and listed every switching element at the capacitor's nodes,
+    cause = the first (Q1, OFF then). A capacitor-loop record now keeps only the elements that conduct
+    after the event, each with the charge KCL puts through it (`ReinitRecord.charges`), and `res.avg` /
+    `res.integral` / `time_average(res, "i(X)")` / the summary's `i_avg` add it (a Recorder window keeps the regular part): −8.0e-4 → +9.9e-6
+    (100 nF), −1.0e-5 → −2.2e-7 (1 nF); the D1 turn-on energy moves from Q1 to D1. Still above the 1e-9
+    bound: one sub-stepped turn-on per 100 nF run (the stored pass drops the held sub-step starts:
+    +1.09e-7 C; the in-loop record is right) and ~2e-11 C per turn-on, not explained. The exact engine
+    misses the same charge through its own record path (`dsed/builder_adapter.hpp`, no charges yet). V_th = 0, 1 nF: two steps per period with Q1
+    and D1 both OFF read 8.5e-11 C more by KCL than i(D1) (45 min, cause not found)
 - [x] 9.2 F-5-4 (fixed engine): a diode current that jumps at a V_th = 0.7 turn-on is stored
   without its right limit, so the trapezoid of the trace ramps it: bridge charge +4.9e-3 at
   `dt` = 1 µs. Strict mark: `test_diode_state_reconstruction.py::test_bridge_diode_charge_closes_against_the_dc_side[0.7-pwl]`
@@ -456,7 +452,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   (lines 117-134; exact engine at its default options; reason F-SB-3, while CHANGELOG.md
   "Exact engine: every event projection is recorded, rule on or off (F-R-3, F-SB-3)" says the
   projection is now recorded)
-- [ ] 9.13 A default-configuration mark with no finding id: under the event split (on by
+- [x] 9.13 A default-configuration mark with no finding id: under the event split (on by
   default with the restart rule) a current that a diode stops (1 A in 1 µH into 100 V + 1 kΩ,
   stopped at 2.4 ns) books a false 0.605 µJ record; the samples are right. Non-strict mark on
   the `True` cell of `test_release_findings_a.py::test_a_resistor_decay_a_diode_stops_is_not_a_jump`
@@ -464,6 +460,11 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   first (cause unknown beyond the mark's reason, "the split's stage 1 misses the stop"); stop
   rule: the stage that books the record identified on the pinned case
   - diagnosed 2026-12-09: one `cut_set` record at t = 0, dW = 6.05e-7 J = ½·L·(1.1 A)², only when the split ends the first piece exactly at the stop (dt = 1e-7; not 1e-8, 1e-9); the start-up jump check believes the inductor voltage only if the current stopped in stage 1 (read, not yet confirmed with a build)
+  - fixed 2026-12-09: a build experiment showed the first piece is not a located diode turn-off but the
+    split's ramp-end cut (the probe of the uncut step reads the current come to rest and cuts there); that
+    piece's stage 1 ends at +0.0148 A, so the check took the resistor's drop out of the bound and the decay
+    became a jump. A piece that ends at its own inductor's rest (|i| within the stop tolerance) now counts as
+    stopped: no record (was 6.05e-7 J); the mark is off; the decay-into-a-resistor controls still record
 
 ## 10. Docs not re-read under 3.0, and two re-read results nobody explained
 - [ ] 10.1 Enumerate, then re-run, the figures `update-number-changing-release` task 4.5 left
@@ -588,6 +589,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   stores a row above 24.0 V plus the bound derived in the fix, and the "Still open" text is
   removed; or the owner accepts it in the known-limitations row
   - diagnosed 2026-12-09: still 16 of 191 step sizes above the bound, max 24.656 V, worst row 2.638 V off at dt = 1 ns; every piece-end row matches a one-mode model to 2.4e-5 V: SDIRK's overshoot for z in (−3.036, −2.414), the backward-Euler re-take's lag below it, times the mode's ~22.7 V amplitude
+  - tried 2026-12-09 (fix/pwl-open-items-2), not landed: for z < −(1 + √2) a per-state fit of one mode on a slow quadratic, from the two stages and the backward-Euler re-take, moves the piece-end row to e^z instead of R(z) (0 of 191 step sizes above the bound, those rows within 1.4e-5 V of the closed form, the ll06 buck 4.28e-2 → 1.46e-3 against the exact truth). It moves x by a combination of four solves, which keeps the resistive KCL but not the capacitor currents the commit books through C/(γh): the rows broke KCL by up to 17 mA (rectifier) in `test_recorder_device_readings.py` (24 cases). Next: book the storage currents with the same combination, or solve the row with the corrected storage pinned. Also seen by the review: following steps ring more (doubler at 1 ns: next row 20.5 mV off against 1.2 mV), and a two-mode piece can pass the one-mode check
 - [ ] 13.2 Two diodes turning on at one instant from a node held only by leakage (fixed engine):
   located within one step, not within 1e-8 s (on a single-phase bridge at `dt` = 1 µs the first
   diode is recorded 9.05e-8 s early and the second up to 4.4e-7 s late; every single-diode

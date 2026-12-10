@@ -179,6 +179,11 @@ non-zero jump is appended to `res.reinit_records` (`ReinitRecord`):
 - `.devices`: switching device names that formed the structure
 - `.states`: constrained `L` or `C` branch names
 - `.cause`: switch name the energy is booked to
+- `.charges`: a capacitor loop's impulse charge [C] through each of `.devices`
+  (from → to, the sign of its current; NaN where KCL does not decide it; empty
+  when the engine attributes none: cut sets, ideal elements' records, the exact
+  engine). `res.avg` / `res.integral` of `i(device)` and the loss summary's
+  `i_avg` add it; an impulse has no finite RMS, so `rms` leaves it out
 - `.lambda_`: transferred flux [$\text{V}\cdot\text{s}$] or charge [$\text{C}$]
 - `.dW`: energy removed by the impulse [J]
 - `.projection_gap`: discrepancy between the explicit projection and the restart end state

@@ -404,7 +404,12 @@ r.feeding, res.recorder_feed                       # 'in-loop' | 'stored-arrays'
   restart's jump) is a Dirac: `integral` is the regular part on every
   engine, and the jump is reported by `res.reinit_records` (charge or
   flux `lambda_`, energy `dW`), counted in a window that contains its
-  instant or starts at it.
+  instant or starts at it. `res.avg` / `res.integral` / `time_average(res,
+  "i(X)")` and `device_loss_summary`'s `i_avg` do add a capacitor loop's
+  charge through device `X` where the record carries it
+  (`ReinitRecord.charges`, `pwl`); a recorder's window keeps the regular
+  part, so it reads less by that charge (a window that spans a
+  `resume_from` could not take the first run's records).
 - Event rows say how the right value was obtained (`event_resolution`):
   `'exact'` — the exact engine's right limit at the instant; `'settled'`
   — trbdf2's settled post-event state at the instant (the next line starts

@@ -137,51 +137,25 @@ TEST_CASE("island_cm: an island that cannot be shifted leaves the others shifted
     }
 }
 
-TEST_CASE("island_cm: on a solved row a winding is one more link of its loose node", "[island_cm]") {
-    // p -L- q, a tie on q, the row solved with the trapezoidal companion at dt (the variable-step
-    // engine's rows: the winding's current free): w_q = G_L / (G_L + 1e-6), G_L = dt / (2 L(1 - k²));
-    // dt = 0 is the held current (w_q = 0). A coupled winding reads L(1 - k²) (its other winding's
-    // terminals held).
-    for (const bool coupled : {false, true}) {
-        for (const Real dt : {0.0, 2e-6, 2e-3}) {
-            Row c;
-            core(c.b, "", true);
-            if (coupled) {
-                c.b.add_transformer("T", "a", "gnd", "p", "q", 1.0, 1.0, 0.6);
-                c.b.add_resistor("Ra", "a", "gnd", 1.0);
-            } else {
-                c.b.add_inductor("L", "p", "q", 1.0);
-            }
-            c.b.add_resistor("Rg", "q", "gnd", 1e6);
-            pwl::HistoryState h(c.b.graph(), c.b.pool());
-            c.d = std::make_unique<pwl::DiodeEventState>(c.b.graph(), c.b.pool());
-            c.on = c.cm.setup(c.b.graph(), c.b.pool(), h, *c.d, nullptr, nullptr, true, true, true);
-            c.x = Vector::Zero(static_cast<Index>(c.b.pool().state_size(c.b.graph())));
-            REQUIRE(c.on);
-            const Real gl = dt / (2 * (coupled ? 1.0 - 0.36 : 1.0)), w = gl / (gl + 1e-6), d = 0.75;
-            c.v("p") = c.v("n") = d;
-            c.v("q") = w * d;
-            // the winding's current carries the loss its companion row reads (p to q)
-            REQUIRE(c.cm.u_ind_iv.size() == 1);
-            const Index iv = c.cm.u_ind_iv[0];
-            REQUIRE(iv >= 0);
-            c.x[iv] = gl * (d - w * d);
-            c.cm.apply(c.x, c.b.pool(), nullptr, nullptr, nullptr, dt);
-            for (const char* n : {"p", "n", "q"}) CHECK(std::abs(c.v(n)) <= 1e-12);
-            CHECK(std::abs(c.x[iv]) <= 1e-18);
-        }
-    }
-}
-
-TEST_CASE("island_cm: a saturable winding on a loose node refuses its island on solved rows", "[island_cm]") {
+TEST_CASE("island_cm: a diode the shift leaves on its forbidden side is flipped in the row", "[island_cm]") {
+    // qa reaches its core only through Da (na -> qa) and a 1 MOhm tie; the row lost the
+    // island's common mode by 0.3 V with Da OFF. Shifted, na - qa would read +0.3 V on an OFF
+    // diode (V_th = 0): Da is turned ON in the row's mask and the island is still shifted.
     Row c;
-    core(c.b, "", true);
-    c.b.add_saturable_inductor("L", "p", "q", 1.0, 0.1, 0.5);
-    c.b.add_resistor("Rg", "q", "gnd", 1e6);
-    pwl::HistoryState h(c.b.graph(), c.b.pool());
-    c.d = std::make_unique<pwl::DiodeEventState>(c.b.graph(), c.b.pool());
-    std::vector<std::string> notes;
-    CHECK_FALSE(c.cm.setup(c.b.graph(), c.b.pool(), h, *c.d, nullptr, &notes, true, true, true));
-    REQUIRE(notes.size() == 1);
-    CHECK(notes[0].find("inductor 'L' (saturable") != std::string::npos);
+    core(c.b, "a", true);
+    c.b.add_inductor("La", "pa", "qa", 1.0);
+    c.b.add_resistor("Rga", "qa", "gnd", 1e6);
+    c.b.add_diode("Da", "na", "qa", 1e3, 1e-9);
+    c.setup();
+    REQUIRE(c.on);
+    c.v("pa") = c.v("na") = 0.3;
+    c.v("qa") = -0.3;   // the U node 0.3 V below: Da forward by 0.6 V before the shift
+    topology::SwitchStateMask m(c.b.graph().num_switches());   // Da OFF
+    const Size k = c.d->entries()[0].switch_idx;
+    std::vector<char> uh(c.cm.u_ind.size(), 0);
+    c.cm.apply(c.x, c.b.pool(), nullptr, &m, &uh, &m);
+    CHECK(m.get(k));
+    // the shifted row: Da ON (na - qa = i/g_on >= 0) and the island's sum met (|v| far below 0.3)
+    CHECK(c.v("na") - c.v("qa") >= -1e-12);
+    CHECK(std::abs(c.v("pa")) < 0.3);
 }

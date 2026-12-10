@@ -332,15 +332,6 @@ void init_module(py::module_& m) {
         "The branch form's engine column (add-branch-form-ideal-switch): "
         "{'Switch'|'Diode': {engine: bool}}; False refuses with "
         "UnsupportedError(feature='branch_form').");
-    m.def("_continuous_solve_fault",
-        [](double h_above, double t_until) {
-            pulsim::blockchain::continuous_solve_fail_h_above = h_above;
-            pulsim::blockchain::continuous_solve_fail_t_until = t_until;
-        },
-        py::arg("h_above"), py::arg("t_until"),
-        "Test-only: every BDF2-stage continuous-state re-solve outside the circuit's Newton on "
-        "this thread over a step longer than h_above that ends by t_until fails "
-        "(ContinuousSolveError); h_above = 0 disarms it.");
     m.def("_stateful_kinds",
         []() {
             py::dict out;
@@ -3614,7 +3605,13 @@ void init_module(py::module_& m) {
         .def_readonly("sample", &ReinitRecord::sample)
         .def_readonly("cause", &ReinitRecord::cause,
                       "The switch the impulsive energy dW is booked to "
-                      "(pulsim.losses.impulse_losses).");
+                      "(pulsim.losses.impulse_losses).")
+        .def_readonly("charges", &ReinitRecord::charges,
+                      "A capacitor loop's impulse charge [C] through each of "
+                      "devices, from -> to (the sign of i(device)); NaN where "
+                      "KCL at its terminals does not decide it; empty when the "
+                      "engine attributes none. res.avg / res.integral and "
+                      "device_loss_summary add it to i(device).");
 
     py::class_<CommutationEvent>(m, "CommutationEvent",
         "Sub-step commutation timing event (V2.2 + V3).")
@@ -4361,6 +4358,7 @@ void init_module(py::module_& m) {
                     rr.projection_gap = d["projection_gap"].cast<Real>();
                     rr.sample = d["sample"].cast<long>();
                     if (d.contains("cause")) rr.cause = d["cause"].cast<std::string>();
+                    if (d.contains("charges")) rr.charges = d["charges"].cast<std::vector<Real>>();
                     r.reinit_records.push_back(std::move(rr));
                 }
             },
