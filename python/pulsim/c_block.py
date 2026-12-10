@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import copy
 import ctypes
+import math
 import os
 import shutil
 import threading
@@ -222,6 +223,79 @@ def _resolve_input(builder, wire) -> int:
             f"only inductor and source currents are reconstructible.")
     raise ValueError(
         f"c_block input wire kind {kind!r} not in {_V_KINDS + _I_KINDS}")
+
+
+_GATE_KINDS = ("gate", "duty")
+
+
+def _switch_output(builder, wire, name):
+    """A switch-driving output wire, checked: ``("gate", switch)`` gives
+    ``("gate", switch)`` and ``("duty", switch, freq[, phase])`` gives
+    ``("duty", switch, period, phase)``. The switch is kept by name (its
+    bit is resolved per run: the layout moves while the circuit grows)."""
+    kind = wire[0]
+    want = (2,) if kind == "gate" else (3, 4)
+    if len(wire) not in want:
+        raise ValueError(
+            f"add_c_block({name!r}): a switch output wire is ('gate', switch)"
+            f" or ('duty', switch, freq_hz[, phase_s]); got {wire!r}")
+    sw = wire[1]
+    from ._pulsim import _switch_census  # type: ignore[import-not-found]
+    try:
+        # a diode has a bit too, but the solver owns it: a gate does nothing
+        ok = isinstance(sw, str) and int(builder.switch_index_of(sw)) in set(
+            _switch_census(builder.graph, builder.pool)[2])
+    except Exception:  # noqa: BLE001 - the builder's own lookup error
+        ok = False
+    if not ok:
+        raise ValueError(
+            f"add_c_block({name!r}): output wire {wire!r}: {sw!r} is not a "
+            "controlled switch of this circuit (name a switch, MOSFET, IGBT "
+            "or thyristor added before the block; a diode has no gate)")
+    taken = [ch for ch, s in getattr(_c_graph_of(builder), "_gate_sinks", ())
+             if s[1] == sw]
+    if taken:
+        raise ValueError(
+            f"add_c_block({name!r}): output wire {wire!r}: switch {sw!r} is "
+            f"already driven by a C block output ({taken[0]}); give each "
+            "switch one gate / duty wire")
+    if kind == "gate":
+        return ("gate", sw)
+    freq = float(wire[2])
+    phase = float(wire[3]) if len(wire) == 4 else 0.0
+    if not (freq > 0.0 and math.isfinite(freq) and math.isfinite(phase)):
+        raise ValueError(
+            f"add_c_block({name!r}): output wire {wire!r}: the carrier "
+            "frequency must be a positive finite number of Hz and the phase "
+            "a finite number of seconds")
+    return ("duty", sw, 1.0 / freq, phase)
+
+
+def drives_switches(builder) -> bool:
+    """True when a C block of ``builder`` has a gate / duty output wire."""
+    return bool(getattr(_c_graph_of(builder), "_gate_sinks", None))
+
+
+def _c_graph_gates(builder) -> list:
+    """The gates the builder's C blocks drive, for one run (call after
+    `_c_graph_observer`): native switch schedules, [] without any."""
+    graph = _c_graph_of(builder)
+    sinks = getattr(graph, "_gate_sinks", None)
+    if not sinks:
+        return []
+    n = int(builder.graph.num_switches)
+    bit = lambda sw: int(builder.switch_index_of(sw))  # noqa: E731
+    sig = [(ch, bit(s[1])) for ch, s in sinks if s[0] == "gate"]
+    pwm = [(ch, bit(s[1]), s[2], s[3]) for ch, s in sinks if s[0] == "duty"]
+    cxx, gates = graph._cxx_chain, []
+    if sig:
+        gates.append(cxx.make_signal_gate(n, sig))
+    if pwm:
+        gates.append(cxx.make_pwm_gate(n, pwm))
+    for g in gates:
+        g._closed_loop = "add_c_block"    # shooting refuses it by this name
+        g._graph = graph
+    return gates
 
 
 def _add_output_source(builder, wire, src_name):
@@ -484,8 +558,14 @@ def add_c_block(builder,
     inputs
         Input wires: each ``("v", node)`` or ``("i", branch)``.
     outputs
-        Output wires: each ``("v", n+, n-)`` or ``("i", n+, n-)``; each
-        creates one controlled source.
+        Output wires. ``("v", n+, n-)`` / ``("i", n+, n-)`` each create
+        one controlled source. ``("gate", switch)`` drives a switch: ON
+        while the output is > 0.5, edges at the block's steps.
+        ``("duty", switch, freq_hz[, phase_s])`` drives it by PWM: the
+        output is the duty of a ``freq_hz`` carrier whose edges the
+        engines land (``pulsim.control.pwm_on``), re-read at each block
+        step. One driver per switch: a ``switch_fn=`` or closed loop
+        that also sets the same switch is OR-ed with it.
     dt
         Block sample time (s). The step fn fires at ``t=0`` and every
         ``dt`` thereafter; outputs are held (ZOH) in between. Must be
@@ -572,8 +652,25 @@ def add_c_block(builder,
 
     in_locs = [_resolve_input(builder, w) for w in inputs]
     src_names = [f"{name}_out{k}" for k in range(n_out)]
+    # every wire checked before the first source is added: a refused call
+    # leaves the builder as it was
+    gates = {}
     for k, w in enumerate(outputs):
-        _add_output_source(builder, w, src_names[k])
+        if isinstance(w, (tuple, list)) and w and w[0] in _GATE_KINDS:
+            gates[k] = _switch_output(builder, w, name)
+            if any(g[1] == gates[k][1] for j, g in gates.items() if j != k):
+                raise ValueError(
+                    f"add_c_block({name!r}): two output wires drive switch "
+                    f"{gates[k][1]!r}; give each switch one gate / duty wire")
+        elif not isinstance(w, (tuple, list)) or len(w) != 3 \
+                or w[0] not in _V_KINDS + _I_KINDS:
+            raise ValueError(
+                f"add_c_block({name!r}): output wire {w!r} is not ('v', n+, "
+                "n-), ('i', n+, n-), ('gate', switch) or ('duty', switch, "
+                "freq_hz[, phase_s])")
+    for k, w in enumerate(outputs):
+        if k not in gates:
+            _add_output_source(builder, w, src_names[k])
 
     if lib is not None:
         native = (ctypes.cast(fn._step_c, ctypes.c_void_p).value,  # type: ignore[attr-defined]
@@ -607,8 +704,12 @@ def add_c_block(builder,
               inputs={f"in{k}": _InputSource("index", loc)
                       for k, loc in enumerate(in_locs)},
               output=chans, rate=block._rate)
-    for ch, w, src in zip(chans, outputs, src_names):
-        graph._sinks.append((ch, w, src))
+    graph._gate_sinks = getattr(graph, "_gate_sinks", [])
+    for k, (ch, w, src) in enumerate(zip(chans, outputs, src_names)):
+        if k in gates:
+            graph._gate_sinks.append((ch, gates[k]))
+        else:
+            graph._sinks.append((ch, w, src))
     try:
         if not hasattr(builder, "_c_blocks"):
             builder._c_blocks = []

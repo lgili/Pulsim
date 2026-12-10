@@ -372,8 +372,8 @@ def _refuse_graph_driven(builder, analysis="periodic_steady_state",
         raise _unsup(
             "closed_loop",
             f"C block(s) {', '.join(blocks)} (add_c_block) drive output "
-            "sources; the period runs tick no block, so the sources would "
-            "hold the blocks' last outputs: an orbit under a frozen "
+            "sources or switches; the period runs tick no block, so these "
+            "would hold the blocks' last outputs: an orbit under a frozen "
             "controller. Run simulate() to steady state.",
             device=blocks[0], analysis=analysis)
 
