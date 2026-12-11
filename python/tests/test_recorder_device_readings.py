@@ -134,7 +134,7 @@ def test_capacitor_charge_over_mid_step_windows(circ, eng, request):
 def test_capacitor_charge_per_step_on_the_trapezoidal_fixed_step(circ):
     """6.2 (narrowed to pwl, DECISIONS 33): on a trapezoidal step the
     trapezoid of the recorded i_C equals C·Δv to the round-off of Δv
-    (measured: at most 3.4 · 4ε·C·|v|). Run restart-less: the restart
+    (measured: at most 13.4·ε·C·|v|). Run restart-less: the restart
     rule's SDIRK steps are not trapezoidal, and on the default run 3 / 123
     / 58 steps miss it (n_restart_steps 3 / 122 / 49). The first row holds
     no committed current (a RC from rest reads 0 there)."""
@@ -147,7 +147,10 @@ def test_capacitor_charge_per_step_on_the_trapezoidal_fixed_step(circ):
                          discontinuity_restart=False, **extra)
     t, i, v = res.times, np.asarray(res.i(cap)), np.asarray(res[f"v({nodes})"])
     q = 0.5 * (i[1:] + i[:-1]) * np.diff(t)
-    off = np.abs(q - c * np.diff(v)) > 80 * EPS * c * np.maximum(np.abs(v[1:]), np.abs(v[:-1]))
+    # band 200 eps*C*|v|: measured at most 13.4 (rectifier, every fuzz seed 1-20),
+    # so 15x over round-off; the current read one row late (1e12+) and i*(1+1e-12)
+    # (2750+) both sit far above it (review 2026-12-11a, cap_mut.py)
+    off = np.abs(q - c * np.diff(v)) > 200 * EPS * c * np.maximum(np.abs(v[1:]), np.abs(v[:-1]))
     assert res.n_restart_steps == 0 and not off[1:].any(), t[1:][off[1:]][:5]
 
 

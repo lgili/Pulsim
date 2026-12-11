@@ -195,6 +195,8 @@ def test_the_six_runs_agree_through_res_avg():
     Measured 2026-12-11: 6.3290 ... 6.3409 V, spread 1.9e-3 (the sample
     mean over trbdf2 reads 2.74 / 3.17 / 9.67 V)."""
     avgs = []
+    # the 1.9e-3 whole-set spread is model to model (atan 6.341 V against
+    # linear 6.330, gapped 6.329); per model the engines agree to ~4e-5
     for kind in ("linear", "atan", "gapped"):
         for engine in ("pwl", "trbdf2"):
             kw = (dict(dt=2e-7) if engine == "pwl"
@@ -207,6 +209,8 @@ def test_the_six_runs_agree_through_res_avg():
             avgs.append(res.avg("v(o)", 2e-3, 3e-3))
     assert min(avgs) > 5.0
     assert max(avgs) / min(avgs) - 1.0 < 3e-3, avgs
+    for pwl_avg, trbdf2_avg in zip(avgs[::2], avgs[1::2]):
+        assert trbdf2_avg == pytest.approx(pwl_avg, rel=5e-4), avgs
 
 
 def test_no_kilovolt_artefact_on_the_internal_node():
