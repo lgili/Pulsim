@@ -114,21 +114,29 @@ def test_island_bounded_only_by_switches_is_still_refused():
             p.simulate(b, t_end=1e-3, engine="dsed", switch_fn=gate)
 
 
-@pytest.mark.parametrize("element", ["ideal_transformer", "vccs"])
-def test_non_reciprocal_circuit_with_a_gauge_island_is_still_refused(element):
+@pytest.mark.parametrize("element,refused", [("vccs", True), ("ideal_transformer", True),
+                                             ("resistor", False)])
+def test_a_kind_outside_the_whitelist_on_a_gauge_island_is_still_refused(element, refused):
     # DECISIONS F14 condition (2): the pinned gauge needs a circuit of R, C, L, sources, switches
-    # and ungated diodes; a non-reciprocal element on the island keeps the floating_node refusal
-    # (complementarity 7.3.4). The same bridge without it runs (test_a_run_that_starts_...).
+    # and ungated diodes; any other kind (a VCCS driven from the source: non-reciprocal; an ideal
+    # transformer) keeps the floating_node refusal (complementarity 7.3.4). The control: a
+    # resistor across the same island is in the whitelist and runs.
     b = _bridge()
     if element == "ideal_transformer":
         b.add_ideal_transformer("T1", "p", "n", "s", "gnd", 2.0)
         b.add_resistor("Rs", "s", "gnd", 50.0)
+    elif element == "vccs":
+        b.add_vccs("G1", "a", "gnd", "p", "n", 1e-5)
     else:
-        b.add_vccs("G1", "p", "n", "p", "n", 1e-3)
+        b.add_resistor("R2", "p", "n", 1e3)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        with pytest.raises(p.UnsupportedError, match=r"node\(s\) p, n have no path to ground"):
-            p.simulate(b, t_end=0.02, engine="dsed")
+        if refused:
+            with pytest.raises(p.UnsupportedError, match=r"node\(s\) p, n have no path to ground"):
+                p.simulate(b, t_end=0.02, engine="dsed")
+        else:
+            r = p.simulate(b, t_end=0.02, engine="dsed")
+            assert np.max(np.asarray(r.v("p"))) > 1.0
 
 
 def test_a_run_that_starts_in_the_gauge_mode_runs():
