@@ -27,11 +27,10 @@ import pulsim as p
 
 opts = p.SimulationOptions(t_start=0.0, t_end=1e-3, dt=1e-6)
 
-# Nonlinear-device refresh — Newton iteration on top of the cached
-# LU when a smooth-blend diode / MOSFET / IGBT / saturable inductor
-# is in the circuit. ``p.simulate(...)`` auto-detects this; pass
-# explicitly to override.
-opts.enable_nonlinear_refresh = True
+# Nonlinear-device refresh (Newton iteration on top of the cached LU
+# when a smooth-blend diode / MOSFET / IGBT / saturable inductor is in
+# the circuit) is automatic; ``enable_nonlinear_refresh`` is deprecated
+# and removed in 4.0, so do not set it.
 
 # Newton solver tolerances + iteration cap.
 opts.max_newton_iterations = 50

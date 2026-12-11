@@ -5,8 +5,9 @@ The simplest possible IM showcase:
 
     Va, Vb, Vc  ── 3-phase 50 Hz sinusoidal mains
                    ↓                ↓                ↓
-              R_s + σL_s ─── back-EMF source ─── neutral
-              (the 3 stator phases live inside ``add_induction_motor``)
+              stator phases a, b, c ─── neutral n
+              (``CircuitBuilder.add_induction_machine_mna``: the machine
+               is solved inside the matrix; speed = voltage of node w)
 
 A 4 kW / 400 V / 50 Hz 4-pole machine is energised at full voltage
 from standstill. The rotor accelerates under no-load against its
@@ -22,8 +23,10 @@ inertia. The script plots:
 This is the analogue of the run_pmsm_foc.py / run_bldc_demo.py demos
 for the new induction-motor model in v1.5.
 
-Tested with ``pip install -e .`` rebuilds — requires the v1.5+ pulsim
-that ships ``add_induction_motor``.
+The script prints the final speed, slip, torque and rotor flux. With the
+deprecated observer (``add_induction_motor``, removed in 4.0) the same
+run read ω_final 157.13 rad/s (slip −0.03 %, above synchronous with no
+load) and |ψ_r| 0.9551 Wb (0.9556 Wb here).
 """
 
 from __future__ import annotations
@@ -73,49 +76,44 @@ def build_plant():
 
     # Strip the diagnostics blob before passing kwargs through.
     diag = kw.pop("_diagnostics")
-    motor = p.add_induction_motor(
-        b, name="IM",
-        phase_nodes=("a", "b", "c"),
-        neutral_node="n",
-        T_load=0.0,
-        **kw)
+    b.add_induction_machine_mna("IM", "a", "b", "c", "n", "w", kw["R_s"],
+                                kw["L_s"] - kw["L_m"], kw["R_r"],
+                                kw["L_r"] - kw["L_m"], kw["L_m"], PP, kw["J"])
 
     # Star-point leakage to keep MNA non-singular.
     b.add_resistor("R_leak", "n", "gnd", 1.0e6)
 
-    return b, motor, diag
+    return b, diag
 
 
 def main():
-    b, motor, diag = build_plant()
+    b, diag = build_plant()
     state_size = b.pool.state_size(b.graph)
     print(f"  state_size: {state_size}, "
           f"switches: {b.graph.num_switches}, dt = {DT*1e6:.0f} µs")
-
-    obs, b_extra_fn = p.make_induction_motor_observer(b, motor, dt=DT)
 
     print(f"\n  Starting DOL run: {T_END} s @ dt = {DT*1e6:.0f} µs "
           f"= {int(T_END/DT):,} steps")
     res = p.simulate(
         b, t_end=T_END, dt=DT,
         switch_fn=lambda t: p.SwitchStateMask(0),    # no inverter
-        step_observer=obs,
-        b_extra_fn=b_extra_fn,
         progress=True,
     )
 
     omega_sync = diag["omega_sync_rad_s"]
-    omega_final = motor.mech.omega_rad_s
+    omega_final = float(res.v("w")[-1])
+    psi_a = float(res.v("IM_psi_ra")[-1])
+    psi_b = float(res.v("IM_psi_rb")[-1])
     slip_final = (omega_sync - omega_final) / omega_sync
 
     print("\n  Result:")
     print(f"    ω_final  = {omega_final:.2f} rad/s "
           f"({omega_final * 60 / (2*math.pi):.1f} rpm)")
     print(f"    slip     = {slip_final*100:.2f} %")
-    print(f"    T_em     = {motor.last_T_em_Nm:.2f} Nm")
-    print(f"    ψ_rα     = {motor.psi_r_alpha_Wb:.4f} Wb")
-    print(f"    ψ_rβ     = {motor.psi_r_beta_Wb:.4f} Wb")
-    psi_r_mag = math.hypot(motor.psi_r_alpha_Wb, motor.psi_r_beta_Wb)
+    print(f"    T_em     = {float(res.signal('IM.T_em')[-1]):.2f} Nm")
+    print(f"    ψ_rα     = {psi_a:.4f} Wb")
+    print(f"    ψ_rβ     = {psi_b:.4f} Wb")
+    psi_r_mag = math.hypot(psi_a, psi_b)
     print(f"    |ψ_r|    = {psi_r_mag:.4f} Wb")
     print(f"    steps    = {res.num_steps():,}")
 
@@ -123,21 +121,13 @@ def main():
     try:
         import csv
         t_arr = np.asarray(res.times)
-        x_arr = np.asarray(res.states)
-        # Phase currents — inductor branch indices via the motor handle.
-        ia_idx = b.pool.branch_var_id_for_inductor(
-            motor.phase_branch_ids[0], b.graph)
-        ib_idx = b.pool.branch_var_id_for_inductor(
-            motor.phase_branch_ids[1], b.graph)
-        ic_idx = b.pool.branch_var_id_for_inductor(
-            motor.phase_branch_ids[2], b.graph)
+        i_abc = [np.asarray(res.i(f"IM_{ph}")) for ph in "abc"]
         out_path = Path(__file__).with_name("im_direct_online_trace.csv")
         with out_path.open("w", newline="") as f:
             w = csv.writer(f)
             w.writerow(["t_s", "i_a_A", "i_b_A", "i_c_A"])
             for i in range(0, len(t_arr), max(1, len(t_arr) // 4000)):
-                w.writerow([t_arr[i], x_arr[i, ia_idx],
-                                x_arr[i, ib_idx], x_arr[i, ic_idx]])
+                w.writerow([t_arr[i], i_abc[0][i], i_abc[1][i], i_abc[2][i]])
         print(f"    trace    → {out_path}")
     except Exception as exc:  # noqa: BLE001
         print(f"    (CSV export skipped: {exc})")

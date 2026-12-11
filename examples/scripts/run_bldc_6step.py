@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """BLDC motor — 6-step (120°-block) commutation with PWM speed control.
 
-Plant (`p.add_bldc`):
-  * 3-phase R_s + L_s + trapezoidal back-EMF
-  * pp = 4 pole pairs
+Plant (`CircuitBuilder.add_bldc_mna`, solved inside the matrix):
+  * 3-phase R_s + L_s + trapezoidal back-EMF (120° flat top, 25 harmonics)
+  * pp = 4 pole pairs; speed = voltage of node ``w``, angle of node ``th``
   * Y-connected to floating neutral
 
 Drive: 6-step block commutation driven by the ROTOR ELECTRICAL
@@ -21,6 +21,12 @@ ANGLE θ_e (idealised Hall sensors). The commutation table:
 A single PWM modulates the active HS gate (chopper drive) to control
 the average voltage. LS gates conduct full-on. This is the simplest
 BLDC drive — no current control loop, just a constant duty.
+
+Last 20 ms: ω mean 327.26 rad/s, final ω 337.34 rad/s (still
+accelerating). The deprecated observer (``add_bldc``, removed in 4.0)
+read 326.73 and 336.46 rad/s; this script used to print 286.66 rad/s as
+the mean, from a Python replay of the mechanics that was not the
+observer's own speed.
 """
 
 from __future__ import annotations
@@ -61,15 +67,12 @@ def build_plant():
         b.add_diode(f"D_LS_{ph}", "gnd", leg,
                       g_on=1e3, g_off=1e-9, V_th=0.7)
 
-    motor = p.add_bldc(
-        b, name="M",
-        phase_nodes=("leg_a", "leg_b", "leg_c"),
-        neutral_node="neutral",
-        R_s=R_S, L_s=L_S, psi_pm=PSI_PM, pole_pairs=PP,
-        J=J_MOT, B=B_MOT, T_load=T_LOAD,
-    )
+    # flat-top back-EMF per unit mechanical speed: pp·ψ_pm
+    b.add_bldc_mna("M", "leg_a", "leg_b", "leg_c", "neutral", "w", "th",
+                   R_s=R_S, L_s=L_S, k_e=PP * PSI_PM, pole_pairs=PP,
+                   J=J_MOT, B=B_MOT, T_load=T_LOAD)
     b.add_resistor("R_leak", "neutral", "gnd", 1.0e6)
-    return b, motor
+    return b
 
 
 def sector_from_angle(theta_e: float) -> int:
@@ -110,14 +113,17 @@ COMMUTATION_TABLE = [
 
 
 def main():
-    b, motor = build_plant()
+    b = build_plant()
     num_switches = b.graph.num_switches
+    th_idx = b.node_id_of("th")
+    hall_theta = [0.0]                    # the latest rotor angle (Hall sensors)
 
-    motor_obs, motor_b_extra = p.make_bldc_observer(b, motor, dt=DT)
+    def hall(t, x):
+        hall_theta[0] = float(x[th_idx])
 
     def switch_fn(t):
         m = p.SwitchStateMask(num_switches)
-        theta_e = motor.mech.theta_rad * PP
+        theta_e = hall_theta[0] * PP
         sector = sector_from_angle(theta_e)
         hs_idx, ls_idx = COMMUTATION_TABLE[sector]
         # PWM chops the HS gate at DUTY.
@@ -137,54 +143,18 @@ def main():
     res = p.simulate(
         b, t_end=T_END, dt=DT,
         switch_fn=switch_fn,
-        step_observer=motor_obs,
-        b_extra_fn=motor_b_extra,
+        step_observer=hall,
         max_event_iterations=8,
         progress=10,
     )
 
     times = np.asarray(res.times)
-    states = np.asarray(res.states)
-    i_a_idx = b.pool.branch_var_id_for_inductor(
-        motor.phase_branch_ids[0], b.graph)
-    i_b_idx = b.pool.branch_var_id_for_inductor(
-        motor.phase_branch_ids[1], b.graph)
-    i_c_idx = b.pool.branch_var_id_for_inductor(
-        motor.phase_branch_ids[2], b.graph)
-    i_a = states[:, i_a_idx]
-    i_b = states[:, i_b_idx]
-    i_c = states[:, i_c_idx]
-
-    # Replay mechanical state for ω(t) and the back-EMF traces.
-    mech_replay = p.Mechanical(
-        J_kgm2=J_MOT, B_Nms_per_rad=B_MOT, T_load_Nm=T_LOAD)
-    omega = np.zeros_like(times)
-    theta_m = np.zeros_like(times)
-    e_a_trace = np.zeros_like(times)
-    for k in range(len(times)):
-        omega[k] = mech_replay.omega_rad_s
-        theta_m[k] = mech_replay.theta_rad
-        theta_e = theta_m[k] * PP
-        # Trapezoidal BEMF shape — same convention as the observer:
-        # e_a = E_peak · clip(−2·sin(θ_e), −1, +1)
-        E_peak = PP * PSI_PM * omega[k]
-        s_a = -math.sin(theta_e)
-        shape_a = max(-1.0, min(1.0, 2.0 * s_a))
-        e_a_trace[k] = E_peak * shape_a
-        # T_em from power balance.
-        s_b = -math.sin(theta_e - 2*math.pi/3)
-        s_c = -math.sin(theta_e + 2*math.pi/3)
-        shape_b = max(-1.0, min(1.0, 2.0 * s_b))
-        shape_c = max(-1.0, min(1.0, 2.0 * s_c))
-        e_b = E_peak * shape_b
-        e_c = E_peak * shape_c
-        if abs(omega[k]) > 1e-6:
-            T_em = (e_a_trace[k]*i_a[k] + e_b*i_b[k] +
-                      e_c*i_c[k]) / omega[k]
-        else:
-            T_em = PP * PSI_PM * (shape_a*i_a[k] + shape_b*i_b[k] +
-                                      shape_c*i_c[k])
-        mech_replay.integrate(times[k], T_em, DT)
+    i_a, i_b, i_c = (np.asarray(res.i(f"M_{ph}")) for ph in "abc")
+    omega = np.asarray(res.v("w"))
+    theta_m = np.asarray(res.v("th"))
+    # Back-EMF trace of the ideal 120° trapezoid (the machine uses its
+    # 25-harmonic series): e_a = E_peak · clip(−2·sin(θ_e), −1, +1)
+    e_a_trace = PP * PSI_PM * omega * np.clip(-2.0 * np.sin(theta_m * PP), -1.0, 1.0)
 
     # Window means are time-weighted (p.time_average): correct on any
     # grid, unlike a plain mean over the samples of a variable-step run.
@@ -194,7 +164,7 @@ def main():
     print(f"    ω mean        = {p.time_average(times, omega, t_from=t_ss):.2f} rad/s")
     print(f"    θ_m turns     = {theta_m[-1]/(2*math.pi):.2f}")
     print(f"    |i_a|_peak    = {np.abs(i_a[mask]).max():.2f} A")
-    print(f"    final ω       = {motor.mech.omega_rad_s:.2f} rad/s")
+    print(f"    final ω       = {omega[-1]:.2f} rad/s")
 
     try:
         import matplotlib.pyplot as plt

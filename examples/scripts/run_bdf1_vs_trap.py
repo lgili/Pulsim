@@ -50,6 +50,9 @@ def run_trap(b):
 
 
 def run_bdf1(b):
+    # pulsim._pulsim.run_transient_bdf1 is removed in 4.0 (no warning yet:
+    # it needs a change to the extension). This script demonstrates it, so
+    # it keeps it until then; for production use simulate(..., engine='pwl').
     opts = _k.SimulationOptions(t_start=0.0, t_end=T_END, dt=DT)
     num_sw = b.graph.num_switches
     default_mask = _k.SwitchStateMask(num_sw)

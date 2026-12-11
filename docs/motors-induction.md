@@ -61,7 +61,10 @@ optional `B`, `T_load`, `omega0`), or the legacy `type: induction_motor`
 with `model: mna` (it keeps `L_s`, `L_r` and needs `omega_node`,
 `pole_pairs`, `J`). The default `model` is still `observer`.
 
-## Quick start (observer)
+## Quick start (observer, deprecated)
+
+The observer below warns from 3.2 and is removed in 4.0; use
+`add_induction_machine_mna` above for new work.
 
 ```python
 import pulsim as p
@@ -93,10 +96,10 @@ print(f"Final mechanical speed: {motor.mech.omega_rad_s:.2f} rad/s")
 print(f"Final rotor flux: |ψ_r| = {math.hypot(motor.psi_r_alpha_Wb, motor.psi_r_beta_Wb):.3f} Wb")
 ```
 
-End-to-end runnable example: `examples/scripts/run_im_direct_online_start.py`.
-On a 4 kW machine alimentada por 230 V RMS @ 50 Hz the script reaches the
-synchronous speed of **1500 rpm at 0 % slip in ~1.5 s sim / 0.2 s wall-clock**
-(Apple M-series).
+End-to-end runnable example (on `add_induction_machine_mna` since 3.2):
+`examples/scripts/run_im_direct_online_start.py`. A 4 kW machine fed with
+230 V rms at 50 Hz reaches the synchronous speed of 1500 rpm (157.08 rad/s,
+0 % slip, no load) in 1.5 s of simulated time.
 
 ## Model
 
@@ -143,8 +146,8 @@ rated torque, rated current, and per-phase impedance for sanity checks.
 | Mode | What works | Showcase |
 |---|---|---|
 | **DOL start** (direct-on-line) | ✅ — drives by 3 sine sources at nominal V/f | `run_im_direct_online_start.py` |
-| **V/f open-loop ramp** | ⚠️ partial — DOL serves as a proxy; explicit V/f ramp showcase deferred | n/a |
-| **IFOC closed-loop** | ✅ — sensored indirect FOC as a `MixedDomainBlockChain` (Clarke / Park / PI + dq decoupling / inverse Park / inverse Clarke) on ideal phase sources: magnetise at i_d = 8 A, then a step to rated torque, i_q 0 → 13.16 A (T_em 10–90 % rise 3.05 ms, |ψ_r| within 1.81 %, steady 25.56 Nm against 25.465 Nm; peak |v_dq| 252 V of 327 V) | `run_im_ifoc_closed_loop.py` |
+| **V/f open-loop ramp** | ✅ — 0 → 50 Hz in 1 s with a low-frequency boost, then a 0.5 s hold; ends at 157.08 rad/s | `run_im_vf_open_loop.py` |
+| **IFOC closed-loop** | ✅ — sensored indirect FOC as a `MixedDomainBlockChain` (Clarke / Park / PI + dq decoupling / inverse Park / inverse Clarke) on ideal phase sources: magnetise at i_d = 8 A, then a step to rated torque, i_q 0 → 13.16 A (T_em 10–90 % rise 3.05 ms, |ψ_r| within 1.75 %, steady 25.47 Nm against 25.465 Nm, on `add_induction_machine_mna`; peak |v_dq| 252 V of 327 V) | `run_im_ifoc_closed_loop.py` |
 | **Sensorless MRAS speed observer** | ✅ — sensorless IFOC on the `FluxMRASObserver` speed (`filter_adaptive_model=True`), I-f start, hand-over at 5 % ± 1 % rated, 10–100 % rated under a 50 % load: speed-estimate error ≤ 0.834 % rated ([Sensorless observers](motors-sensorless.md)) | `run_im_ifoc_sensorless_mras.py` |
 
 ## Known limitations (v1.5)
