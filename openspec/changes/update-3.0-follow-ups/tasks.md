@@ -712,10 +712,10 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   log line 2418; not in the repository: re-measure and locate the bound in the code first).
   Done when: the bound in the code is the derived one, or the 1e-2 is justified in a comment
   with its derivation
-- [ ] 13.10 Open (review 2026-12-10, `trbdf2` probe retake): a probe that converged at an
-  unresolvable magnitude, or only as a fixed point at its own magnitudes, is retaken 100x longer
-  and committed by backward Euler; the short probe's state is dropped, so the right-limit row at
-  that edge is lost (on ll13 it would read 3.5e8 V, the fast mode's peak, not a physical row).
+- [ ] 13.10 Open (review 2026-12-10, `trbdf2` probe retake): a probe that ends only as a fixed
+  point at its own magnitudes (or fails) is retaken 100x longer and committed by backward Euler;
+  the short probe's state is dropped, so the right-limit row at that edge is lost (a 5 kV boost's
+  2 MV clamp spike at `tol_newton_dx=1e-13`: the node columns 0.59 of range off pwl).
   Reactive design to evaluate: commit the short probe and roll back to retake longer only if
   the step after it collapses toward h_min. Done when: ll13's 34 ulp draws and its 4913-draw grid
   still run, the megavolt bucks keep their 3.1.0 errors against pwl at every tolerance, and the
