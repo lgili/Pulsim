@@ -77,6 +77,15 @@ SCRIPTS = {
         (r"lattice plateau 2: " + F, near(35 / 27, 1e-9)),
         (r"quarter-wave input amplitude: " + F, near(0.249938, 5e-5)),
     ],
+    # JA core loop family and inrush (docstring table, dt 20 us; loop areas
+    # move 0.15 % at dt 5 us, so the bands are 1 %)
+    "run_saturable_reactor_hysteresis.py": [
+        (r"\n\s+1\.00\s+" + F, near(1.48, 0.01)),
+        (r"\n\s+1\.00\s+\S+\s+\S+\s+" + F, near(2035.3, 20.0)),
+        (r"\n\s+1\.15(?:\s+\S+){3}\s+" + F, near(7.577, 0.08)),
+        (r"demagnetised \(M0 = 0\)\s+first-cycle peak =\s+" + F, near(49.35, 0.5)),
+        (r"remanence \(M0 = \+0\.8 Ms\)\s+first-cycle peak =\s+" + F, near(64.76, 0.65)),
+    ],
     "run_buck_closed_loop.py": [
         (r"pre-step .*?mean=" + F, near(12.0, 0.05)),
         (r"post-step .*?mean=" + F, near(14.0, 0.05)),

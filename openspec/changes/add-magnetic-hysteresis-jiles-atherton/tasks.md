@@ -52,7 +52,7 @@
 
 ## 4. Examples — deferred to v1.5.0 final
 
-- [ ] 4.1 `examples/scripts/run_saturable_reactor_hysteresis.py` — 50 Hz mains transformer with JA core; demonstrates residual-flux-driven inrush and B-H loop family.
+- [x] 4.1 `examples/scripts/run_saturable_reactor_hysteresis.py` — 50 Hz mains transformer with JA core; demonstrates residual-flux-driven inrush and B-H loop family. — done 2026-12-11 (`feat/3.2-finish`): the transformer's no-load primary (its magnetising branch: 230 V, 50 Hz, 350 turns on 20 cm² of `si_steel_m19`, 5 Ω winding) on the in-loop JA core; part 1 the loop family at 25/50/75/100/115 % of rated (rated: B_pk 1.48 T, loop 2035 J/m³; 115 %: magnetising current +63 % for +15 % voltage), part 2 the zero-crossing inrush from a demagnetised core (49.35 A) and from a +0.8 M_s remanence (64.76 A); five values guarded in `test_examples_claims.py` (a 1.48 → 1.38 T claim fails it); loop areas move 0.15 % at dt 5 µs
   (Reconciled 2026-11: the inrush half ships as
   examples/scripts/run_saturable_reactor_inrush.py: 50 Hz, JA core,
   80 % residual M, inrush ratio 45.9x, B-H trace to CSV. It shows
