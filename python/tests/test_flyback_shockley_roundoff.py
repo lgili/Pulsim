@@ -9,6 +9,7 @@ import warnings
 
 import numpy as np
 import pulsim as p
+import pytest
 
 T_END, PER, ON = 40e-6, 4e-6, 1.6e-6
 
@@ -68,4 +69,30 @@ def test_clamped_flyback_tight_tolerance_runs_and_agrees_with_pwl():
     ref = run(True, "pwl", dt=5e-10)
     e = errors(r, ref, [("v", "out"), ("v", "cl"), ("i", "T1.p"), ("i", "T1.s")])
     bound = {"out": 3e-5, "cl": 1e-5, "T1.p": 2e-5, "T1.s": 2e-4}
+    assert all(e[k] < bound[k] for k in bound), e
+
+
+# Without the clamp the drain reaches 1.5 MV at turn-off and, when the output diode
+# turns off at h_min, Newton moves sec2 from about 9 V to -7e5 V in one solve. The
+# line search, promoted by a residual that rose by rounding alone (1.205e-4 ->
+# 1.221e-4 A on a row whose rounding floor is 8.7e-4 A), halved every later step,
+# then cut the round-off cycle's steps, which the acceptance read as contracting:
+# 17 of 100 value draws aborted at h_min. A step already under the round-off dx cap
+# is now taken whole (98 of 100 run). Measured 2026-12-10 against pwl at dt = 0.5 ns
+# (macOS arm64): v(out) 2.2e-5 (at 0.14 us, the start), i(T1.p) 6.3e-6, i(T1.s)
+# 6.5e-6 of range; the bounds are ~5x. v(drain) and v(sec) are not compared: at
+# 20 ns after the turn-off edge two pwl runs (dt 1 ns, 0.5 ns) differ there as much
+# as trbdf2 does (1.3e-4, 4.8e-4).
+# Still open (known limitations): on 2 of 100 draws the round-off cycle that
+# ends the solve takes one step far below the others in its last 8 iterations,
+# which every window split reads as contraction; whether the nominal values do
+# is a round-off draw (2 of 31 fuzz seeds here).
+@pytest.mark.xfail(strict=False, raises=p.SimulationAborted,
+                   reason="a single low step at the end of a round-off cycle reads as "
+                          "contracting on ~2 in 100 draws (open)")
+def test_unclamped_flyback_runs_and_agrees_with_pwl():
+    r = run(False, "trbdf2")
+    ref = run(False, "pwl", dt=5e-10)
+    e = errors(r, ref, [("v", "out"), ("i", "T1.p"), ("i", "T1.s")])
+    bound = {"out": 1e-4, "T1.p": 3e-5, "T1.s": 3e-5}
     assert all(e[k] < bound[k] for k in bound), e

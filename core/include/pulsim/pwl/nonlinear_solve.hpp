@@ -899,7 +899,22 @@ inline void solve_with_newton_in_place(
             solver->solve(neg_f, dx);
             last_step_plain = true;
 
-            if (enable_line_search) {
+            // A full step already under the round-off dx cap (dx_rel_max of
+            // the start state) is taken whole on the variable-step engine:
+            // backtracking it only measures rounding. A clamp-less
+            // flyback's output diode turning off at h_min (sec2 9.8 V ->
+            // -7.34e5 V in one solve, the node then unresolvable): the line
+            // search, promoted by a residual rising from 1.205e-4 to
+            // 1.221e-4 A on a row whose rounding floor is 8.7e-4 A, halved
+            // every later step down to the round-off cycle (45 iterations)
+            // and then cut the cycle's 1.5e-5 V steps to 4.8e-8 V, which the
+            // acceptance windows read as still contracting: the solve was
+            // declined at h_min. Path only; the fixed engine is unchanged.
+            const bool step_at_cap = roundoff != nullptr && roundoff->enabled
+                && roundoff->cap_by_row_rounding && ro_scaled && dx.size() > 0
+                && dx.cwiseAbs().maxCoeff()
+                       <= roundoff->dx_rel_max * std::max(Real{1}, w.ro_x0_inf);
+            if (enable_line_search && !step_at_cap) {
                 sparse::Matrix& J_nl_trial = w.J_nl_trial;
                 if (J_nl_trial.rows() != static_cast<Index>(n)) {
                     J_nl_trial.resize(static_cast<Index>(n),
