@@ -1052,6 +1052,26 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   the default lands the pair's crossing (no chatter break on the probe's grid) and the
   clamp's turn-on records nothing on 61 of 61 seeds, or each is justified. Open (C++)
 
+- [ ] 13.23 Open (2026-12-11, CI on fd46aec6): `test_trbdf2_resume_continues_the_loss_record`
+  failed on every Linux and Windows job (Tj 5.07e-4 K between the resumed and the full run,
+  band 1e-4). Reproduced on the Mac with the fuzz plugin (3 of 31 seeds). Not the resume:
+  the FULL run alone is bimodal over ulp draws of the load R (`probes/trbdf2_heat_deposition_
+  delay.py`: 32.20789 K on 3 of 17 draws, 32.20840 K on the rest; rtol 1e-10 reads 32.20789,
+  pwl dt 2.5 ns 32.20794). Cause (measured): each commutation's energy reaches the thermal
+  network as a rectangular power over the step that delivers it (loss_tracker.hpp
+  "Deposition"); after a turn-on edge the common path takes a 2.65e-7 s delivering step,
+  the other 7e-11 s, so the 0.214 K pulse lands ~1.3e-7 s later and decays less: predicted
+  4.4e-4 K over the 20 edges, measured 5.07e-4 K. The error is set by the step after the
+  edge, not by rtol (interp_tol=0: 32.20980 K, 1.9e-3 off). The test now asserts the
+  difference is within that mechanism's bound computed from both runs' delivering steps
+  (8.8e-4 K where they differ, 3-5e-5 K where they agree); fuzz 0..60 green. Also seen: the
+  first half run alone (t_end = 0.515 ms) takes 6099 rows where the full run takes 2156 over
+  the same interval (t_end-dependent step control; not measured further). Done when a
+  commutation's energy is delivered at its instant on trbdf2 (as `engine='exact'` does, an
+  impulse into the deposit node's capacitors) or the delivering step is bounded so the
+  deposition shift is within rtol of the junction's rise, and the bimodality is gone.
+  Open (C++)
+
 ## 14. Verification
 - [ ] 14.1 Per landed item: the gates of `AGENT_RULES.md` (identity, ctest, full pytest,
   reference status, cost where C++ moved, docs, ruff, stubs); `DO_NOT_TRACK=1 openspec validate --all --strict`

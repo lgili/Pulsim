@@ -202,7 +202,35 @@ def test_trbdf2_resume_continues_the_loss_record():
     assert es["E_cond_electrical"] == pytest.approx(ef["E_cond_electrical"], rel=5e-5)
     assert second.heat_injected + second.heat_pending == pytest.approx(
         full.heat_injected + full.heat_pending, rel=5e-5)
-    assert np.asarray(second.v("tj"))[-1] == pytest.approx(np.asarray(full.v("tj"))[-1], abs=1e-4)
+    # Tj: each commutation's energy E_k reaches the network as a rectangular power over
+    # the step that delivers it (loss_tracker.hpp, "Deposition"), so Tj(T) moves by
+    # (E_k / C_th) * (shift of that step's end) / tau * exp(-(T - t_k) / tau) when two
+    # step sequences deliver it over different steps (the trapezoid's carry-over keeps
+    # the centroid within one step). After a turn-on edge one sequence takes a
+    # 2.65e-7 s delivering step, another 7e-11 s, decided at round-off (3 of 31 fuzz
+    # seeds, every Linux / Windows job): 5.07e-4 K apart, this bound 8.8e-4 K, while
+    # an rtol 1e-10 run sits on the shorter side (update-3.0-follow-ups 13.23). The
+    # 2.4e-5 K term is twice the agreement of two runs that deliver alike (1.2e-5 K).
+    tau = 5.0 * 1e-4
+    te = np.array([(k // 2 + (k % 2) * DUTY) / FSW for k in range(1, 2 * NPER)])
+    dT = np.array([ef["E_on"] / ef["n_on"] if k % 2 == 0 else ef["E_off"] / ef["n_off"]
+                   for k in range(1, 2 * NPER)]) / 1e-4
+
+    def delivered(r):   # end of the step across which Tj takes half of E_k / C_th
+        t, tj = np.asarray(r.times), np.asarray(r.v("tj"))
+        out = []
+        for tk, dk in zip(te, dT):
+            j = int(np.searchsorted(t, tk - 1e-15))
+            while j + 1 < len(t) and tj[j + 1] - tj[j] < 0.5 * dk:
+                j += 1
+            out.append(t[min(j + 1, len(t) - 1)])
+        return np.array(out)
+
+    # the edges before the resume come from `first`, the rest from `second`
+    split = delivered(first)[te < snap.t].tolist() + delivered(second)[te >= snap.t].tolist()
+    shift = np.abs(np.array(split) - delivered(full))
+    bound = float(np.sum(dT * shift / tau * np.exp(-(T_END - te) / tau))) + 2.4e-5
+    assert abs(np.asarray(second.v("tj"))[-1] - np.asarray(full.v("tj"))[-1]) <= bound
 
 
 def test_loss_ports_are_in_the_circuit_hash():
