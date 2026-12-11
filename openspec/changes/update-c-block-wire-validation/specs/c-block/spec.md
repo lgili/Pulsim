@@ -23,7 +23,9 @@ helper or control-graph gate, directly or inside `functools.partial` or
 `make_combined_switch_fn`) that drives a switch a C block drives, or that
 drives the same switch as another such gate, SHALL be refused by
 `simulate()`, naming the switch and both drivers. A function the caller
-writes is opaque: it SHALL keep the OR with a block's gate.
+writes is opaque: it SHALL keep the OR with a block's gate. One gate
+reached twice SHALL count as one driver, and `make_combined_switch_fn`
+SHALL refuse two known gates on one switch when it is called.
 Parameter sensitivities of a run whose C block drives switches SHALL be
 refused by name.
 
@@ -54,6 +56,14 @@ refused by name.
 #### Scenario: Two closed loops on one switch
 - **WHEN** `simulate()` gets two `bind_pi_to_switch` loops on `S1`, with no C block
 - **THEN** the run raises `ValueError` naming `S1` and both loops
+
+#### Scenario: A combination of two loops on one switch
+- **WHEN** `make_combined_switch_fn` gets the gates of two `bind_pi_to_switch` loops on `S1`
+- **THEN** it raises `ValueError` when called, naming both members
+
+#### Scenario: One loop reached twice
+- **WHEN** a loop is passed in `closed_loops=` and a `functools.partial` of its gate as `switch_fn=`
+- **THEN** the run is not refused and `S1` follows that loop
 
 #### Scenario: A hand-written wrapper stays OR-ed
 - **WHEN** a block drives `S1` at duty 0.3 and `switch_fn` is `def mine(t): return loop.switch_fn(t)` for a loop held at 0.6 on `S1`

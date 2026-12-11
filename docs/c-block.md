@@ -302,7 +302,10 @@ res = p.simulate(b, t_end=20e-3, dt=1e-6)      # no switch_fn needed
   control graph's `gate` / `make_pwm_switch_fn` /
   `make_multi_pwm_switch_fn`, passed as `closed_loops=` or `switch_fn=`,
   also inside `functools.partial` or `make_combined_switch_fn` (nested
-  too). A function you write yourself is opaque, including one that calls
+  too). `make_combined_switch_fn` itself refuses, when called, two such
+  gates on one switch (a plain schedule beside one still combines). One
+  loop reached twice (in `closed_loops=` and, in a partial or a
+  combination, in `switch_fn=`) is one driver and runs. A function you write yourself is opaque, including one that calls
   a loop's `switch_fn` (`lambda t: loop.switch_fn(t)`): its switches are
   not known before the run, and a switch that both it and a block set is
   ON when either says ON.

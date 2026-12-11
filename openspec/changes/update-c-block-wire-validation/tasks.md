@@ -14,3 +14,4 @@
 - [x] 2.5 Every YAML refusal carries `c_blocks[i]` and the key; `inputs[k]` named by `add_c_block`
 - [x] 2.6 Float switch hint, block position in names, one naming in the copy refusal, numeric-string frequency documented
 - [x] 2.7 The `run_ac_sweep` refusal test passes a full-size source list
+- [x] 2.8 `make_combined_switch_fn` refuses two known gates on one switch; one loop reached twice is one driver

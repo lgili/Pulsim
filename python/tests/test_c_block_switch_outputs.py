@@ -665,3 +665,36 @@ def test_two_unnamed_blocks_are_told_apart_by_position():
                        r"\(#1\) output 0"):
         p.add_c_block(b, inputs=[], outputs=[("gate", "S1")], dt=50e-6,
                       code="out[0] = 1.0;")
+
+
+def _pi_at(b, sw, d):
+    pi = p.PIController(Kp=0.0, Ki=0.0, output_min=d, output_max=d)
+    return p.control.bind_pi_to_switch(b, pi=pi, measured="a", setpoint=5.0,
+                                       switch=sw, freq=10e3)
+
+
+def test_combining_two_loops_on_one_switch_is_refused_at_combine_time():
+    # before: switch_fn=make_combined_switch_fn([la, lb]) with no
+    # closed_loops= ran S1 at the 0.6 loop's duty, the 0.3 loop lost
+    b = _circuit()
+    la, lb = _pi_at(b, "S1", 0.3), _pi_at(b, "S1", 0.6)
+    with pytest.raises(p.OptionsError, match=r"make_combined_switch_fn\(\): "
+                       r"switch bit 0 is driven by fns\[0\] "
+                       r"\(bind_pi_to_switch\) and by fns\[1\]"):
+        p.make_combined_switch_fn(2, [la.switch_fn, lb.switch_fn])
+    # a plain schedule on the same switch still combines (no known switches)
+    sf = p.make_combined_switch_fn(2, [la.switch_fn, p.make_pwm_switch_fn(
+        10e3, 0.6, num_switches=2, switch_idx=0, phase=50e-6)])
+    assert sf.has_edges
+
+
+@pytest.mark.parametrize("wrap", ["partial", "combined"])
+def test_one_loop_passed_twice_is_one_driver(wrap):
+    # before: closed_loops=[loop] plus a partial of its gate as switch_fn
+    # was refused as two drivers
+    b = _circuit()
+    loop = _pi_at(b, "S1", 0.3)
+    sf = (functools.partial(loop.switch_fn) if wrap == "partial"
+          else p.make_combined_switch_fn(2, [loop.switch_fn]))
+    res = p.simulate(b, T_END, dt=1e-6, closed_loops=[loop], switch_fn=sf)
+    assert res.avg("v(a)") == pytest.approx(0.3 * VIN, rel=1e-4)

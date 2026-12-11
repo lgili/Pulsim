@@ -36,20 +36,25 @@ TickFn = Callable[[float, object], None]
 _COMBINED: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 
 
-def drives_of(fn) -> tuple:
-    """The switch bits a gate is known to drive: a closed-loop helper's
-    ``_drives`` mark, through ``functools.partial`` and
-    ``make_combined_switch_fn``; () for a function pulsim cannot see
-    into (a hand-written wrapper is opaque)."""
+def _owned_bits(fn) -> tuple:
+    """``((bit, owner), ...)`` for a gate whose switches are known: a
+    closed-loop helper's ``_drives`` mark (owner: the helper's gate), seen
+    through ``functools.partial`` and ``make_combined_switch_fn``; () for a
+    function pulsim cannot see into (a hand-written wrapper is opaque)."""
     while isinstance(fn, partial):
         fn = fn.func
     d = getattr(fn, "_drives", None)
     if d is not None:
-        return tuple(d)
+        return tuple((b, fn) for b in d)
     try:
         return _COMBINED.get(fn, ((),))[0]
     except TypeError:                  # not hashable / weak-referenceable
         return ()
+
+
+def drives_of(fn) -> tuple:
+    """The switch bits a gate is known to drive (see `_owned_bits`)."""
+    return tuple(b for b, _owner in _owned_bits(fn))
 
 
 def driver_name(fn) -> str:
@@ -67,11 +72,15 @@ def driver_name(fn) -> str:
 
 def make_combined_switch_fn(num_switches, fns):
     fns = list(fns)
+    # two controllers on one switch would be OR-ed: refused here, before
+    # any run (plain schedules have no known switches and still combine)
+    _refuse_shared(None, [(f"fns[{k}]", f) for k, f in enumerate(fns)],
+                   "make_combined_switch_fn()", "fns")
     out = _native_combined(num_switches, fns)
-    bits = tuple(b for f in fns for b in drives_of(f))
-    if bits:
-        names = sorted({driver_name(f) for f in fns if drives_of(f)})
-        _COMBINED[out] = (bits, "make_combined_switch_fn of "
+    pairs = tuple(p for f in fns for p in _owned_bits(f))
+    if pairs:
+        names = sorted({driver_name(f) for f in fns if _owned_bits(f)})
+        _COMBINED[out] = (pairs, "make_combined_switch_fn of "
                           + " / ".join(names))
     return out
 
@@ -90,20 +99,27 @@ def _switch_name(builder, bit):
     return bit
 
 
-def refuse_shared_bits(builder, drivers) -> None:
+def _refuse_shared(builder, drivers, who, option) -> None:
     """Two known drivers (``[(label, gate)]``) on one switch: the engines
-    OR their masks, so one controller would be lost without a word."""
+    OR their masks, so one controller would be lost without a word. The
+    same controller reached twice (a loop in closed_loops= and, in a
+    partial or a combination, in switch_fn=) is one driver."""
     seen: dict = {}
     for label, g in drivers:
-        for bit in drives_of(g):
-            if bit in seen:
-                raise options_error("closed_loops", (
-                    f"simulate(): switch {_switch_name(builder, bit)!r} "
-                    f"(bit {bit}) is driven by "
-                    f"{seen[bit]} and by {label} ({driver_name(g)}); the "
+        for bit, owner in _owned_bits(g):
+            if bit in seen and seen[bit][1] is not owner:
+                sw = (f"bit {bit}" if builder is None else
+                      f"{_switch_name(builder, bit)!r} (bit {bit})")
+                raise options_error(option, (
+                    f"{who}: switch {sw} is driven by "
+                    f"{seen[bit][0]} and by {label} ({driver_name(g)}); the "
                     "engines would OR the two gates and one controller "
                     "would be lost. Give each switch one driver."))
-            seen[bit] = f"{label} ({driver_name(g)})"
+            seen[bit] = (f"{label} ({driver_name(g)})", owner)
+
+
+def refuse_shared_bits(builder, drivers) -> None:
+    _refuse_shared(builder, drivers, "simulate()", "closed_loops")
 
 
 @dataclass
