@@ -1051,6 +1051,27 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   the ideal diode across the capacitor turns on at v_C = 0, decided at round-off. Done when
   the default lands the pair's crossing (no chatter break on the probe's grid) and the
   clamp's turn-on records nothing on 61 of 61 seeds, or each is justified. Open (C++)
+  - (a) double turn-on done 2026-12-11 (`fix/loop-charges-all-engines`). Measured on the
+    failing draws (esdirk43, seed 4): the Illinois search located D1's OWN zero, 1.6e-6 s before
+    the pair's crossing, and the ESDIRK43 landing there (dt 1.2e-6 s) read the island's g_off
+    common mode 0.019 V off (D1 +2.9e-3 V, D4 -1.6e-2 V). The landing's own round-off bound held
+    D1; the next step re-read it against its own, 250x smaller bound (4.1e-4 V) as a held diode
+    at t, its cascade flipped nothing (D1 alone cannot conduct), and the chatter guard gave up
+    and decided both ON from the step's end (2e-4 s later): ON, OFF 2e-9 s later, ON again
+    5e-6 s after that. 'lcp' was never the side that changed. Now a held diode the landing at
+    that t held inside its bound, that the cascade does not flip, and whose series partner turns
+    forward inside the step (their sum, free of the common mode, reverse past the step's bound;
+    the partner's far side past the landing's bound) is ruled out once, and the partner's
+    crossing is located. `test_lcp_bridges_on_trbdf2_commutate_as_the_default[esdirk43-
+    bridge1_vf07]` 12 of 31 fuzz seeds failing -> 0 of 61; all 16 bridge parametrizations of
+    test_mode_trbdf2.py 0 of 61 each (one per session); the probe's grid: esdirk43 18 of 51
+    draws differ -> 0; new `test_default_bridge_pair_turns_on_once` (4 failing draws, both
+    integrators). Not moved: the reviewer's near-threshold bridge (1.4004 .. 1.6 V, turn-on
+    counts per ulp draw identical), the 109 trbdf2 benchmark runs bit for bit, counters,
+    goldens. Left: the 19-20 chatter breaks per run on the TR-BDF2 grid are crossings located
+    within 7.7e-9 s of t that no probe resolves (both pair diodes inside the bound); the guard's
+    end-of-step decision there gives the right mask (sequences equal on every draw). The
+    reviewer's 0.4 mV-overdrive misses (M7) are unchanged and remain a noise-bound limitation.
 
 - [x] 13.24 (2026-12-11, review M2) The `trbdf2` interpolation test rejected steps on nodes a
   source fixes: a linear 10 V 50 kHz sine behind 1 MOhm took 2180 rows (1005 with the test

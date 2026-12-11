@@ -100,6 +100,29 @@ def test_lcp_bridges_on_trbdf2_commutate_as_the_default(fam):
     assert m1 == _without_pins(m1) and m1 == _without_pins(_masks(r0))
 
 
+@pytest.mark.parametrize("kc", [-4, -2, 3, 5])
+def test_default_bridge_pair_turns_on_once(kc):
+    """13.22 (a): ulp draws of C that made the DEFAULT settle on esdirk43 turn the V_f = 0.7
+    bridge's series pair on, off 2e-9 s later and on again 5e-6 s after that (the landing on one
+    diode's own zero read the floating island's g_off common mode 0.019 V off, and the chatter
+    guard decided the pair from the step's end). Every turn-on is now one mask change: the
+    default's sequence is the 'lcp' one, with no pair turned off within 1e-6 s of its turn-on."""
+    def build():
+        b = p.CircuitBuilder()
+        b.add_sine_voltage_source("Vs", "a", "gnd", 0.0, 100.0, 50.0, 0.0)
+        for n, a, c in (("D1", "a", "p"), ("D3", "gnd", "p"), ("D2", "n", "a"), ("D4", "n", "gnd")):
+            b.add_diode(n, a, c, GON, GOFF, 0.0, 0.7, form="conductance")
+        b.add_capacitor("C", "p", "n", 1e-3 * (1 + kc * 2.2e-16))
+        b.add_resistor("R", "p", "n", 100.0)
+        return b
+    r0, r1 = _run(build(), 0.2), _run(build(), 0.2, mode_selection="lcp")
+    assert _masks(r1) == _without_pins(_masks(r0))
+    s, t = np.asarray(r0.switch_states).reshape(len(r0.times), -1), np.asarray(r0.times)
+    on = [t[i] for i in range(1, len(t)) if s[i].sum() > s[i - 1].sum()]
+    off = [t[i] for i in range(1, len(t)) if s[i].sum() == 0 < s[i - 1].sum()]
+    assert not any(0 < b - a < 1e-6 for a in on for b in off), (on, off)
+
+
 def test_lcp_hysteresis_half_wave_rectifier_on_trbdf2():
     """6.4: V_th = 0.5 V, V_f = 0 is a hysteresis band; the LCP holds the diode OFF inside it."""
     def make():

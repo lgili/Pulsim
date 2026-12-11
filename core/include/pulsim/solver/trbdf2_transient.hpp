@@ -2611,6 +2611,12 @@ inline SimulationResult run_transient_trbdf2(
     // Diode bits found held in a forbidden state at a step's start
     // (see the crossing detector).
     Real held_redecide_t = opts.t_start - span;
+    // The round-off bound of a landing whose own decision held a diode on its forbidden
+    // side (no net flip), at land_noise_t: see the held-diode test.
+    std::vector<Real> land_noise;
+    Real land_noise_t = opts.t_start - span;
+    std::vector<bool> held_ruled_out;   // at land_noise_t, by a cascade that flipped nothing
+    std::vector<Size> ruled_at_event;   // per diode: st.n_diode_events at its last ruling-out
 
     // Time of a post-diode-event sample (see record_post_event below) that
     // is not a committed state: a sample the next commit would not lie
@@ -6043,11 +6049,14 @@ inline SimulationResult run_transient_trbdf2(
                         // Re-decide the bits here, at t, unless the
                         // violation is numerical noise (a V_th = 0
                         // diode riding its zero-current boundary).
+                        // (not one the cascade at this t already ruled out: see there)
                         if (detail_trbdf2::forbidden(diodes, d, s0)
                             && detail_trbdf2::forbidden(diodes, d, s1)
                             && std::max(std::abs(s0), std::abs(s1))
                                    > tol_d
-                            && std::abs(s1) > noise_at(d)) {
+                            && std::abs(s1) > noise_at(d)
+                            && !(t == land_noise_t && d < held_ruled_out.size()
+                                 && held_ruled_out[d])) {
                             held_found = true;
                             if (t < t_star) {
                                 t_star = t;
@@ -6193,6 +6202,57 @@ inline SimulationResult run_transient_trbdf2(
                                 // x itself was solved under the bits before
                                 // that cascade (see x_sig above).
                                 x_sig = x_sig0;
+                                // A held diode whose forbidden start the landing at this t
+                                // held inside ITS round-off bound (a short step's, wider
+                                // than this step's), and that the cascade here does not
+                                // flip either, is not a commutation at t: the step is
+                                // retaken with it ruled out, so a crossing later in the
+                                // step is located. A V_f = 0.7 floating bridge's series
+                                // pair: the ESDIRK43 landing on D1's own zero put the
+                                // island's g_off common mode 0.019 V off (D1 +2.9e-3 V, D4
+                                // -1.6e-2 V; landing bound above both, this step's
+                                // 4.1e-4 V); the guard gave up and decided both ON from the
+                                // step's end, 1.6e-6 s before the pair's crossing, then
+                                // OFF 2e-9 s later and ON again 5e-6 s after that.
+                                const Real sc0 = detail_trbdf2::crossing_signal(diodes, cross_idx, x_sig);
+                                // The two diodes of a series pair across the island read its
+                                // common-mode error with opposite signs, so their sum is free
+                                // of it: ruled out only with a partner that turns forward
+                                // inside this step and whose sum with the held reading is on
+                                // the reverse side past this step's bound, and whose far side
+                                // is past the landing's bound, so its crossing can be located
+                                // and decided (1.24 V there against 0.11 V; at a 1 mV pair
+                                // overdrive 2.4e-5 V against 8.1e-5 V: left to the guard, which
+                                // turns the pair on from the step's end).
+                                ruled_at_event.resize(diodes.entries().size(), Size(-1));
+                                const bool pair_reverse = [&] {
+                                    const auto& ents = diodes.entries();
+                                    if (ents[cross_idx].is_on) return false;
+                                    for (Size e = 0; e < ents.size(); ++e) {
+                                        if (e == cross_idx || ents[e].is_on) continue;
+                                        const Real se0 = detail_trbdf2::crossing_signal(diodes, e, x_sig);
+                                        const Real se1 = detail_trbdf2::crossing_signal(diodes, e, x_1);
+                                        if (!detail_trbdf2::forbidden(diodes, e, se0)
+                                            && detail_trbdf2::forbidden(diodes, e, se1)
+                                            && e < land_noise.size() && std::abs(se1) > land_noise[e]
+                                            && sc0 + se0 < -noise_at(cross_idx)) {
+                                            return true;
+                                        }
+                                    }
+                                    return false;
+                                }();
+                                // Once per diode between two commutations: a second landing
+                                // that holds it again is left to the guard.
+                                if (held_found && t == land_noise_t && cross_idx < land_noise.size()
+                                    && ruled_at_event[cross_idx] != st.n_diode_events && pair_reverse
+                                    && std::abs(sc0) <= land_noise[cross_idx]
+                                    && std::abs(detail_trbdf2::crossing_signal(diodes, cross_idx, x))
+                                           <= land_noise[cross_idx]) {
+                                    held_ruled_out.resize(diodes.entries().size(), false);
+                                    held_ruled_out[cross_idx] = true;
+                                    ruled_at_event[cross_idx] = st.n_diode_events;
+                                    --chatter_n;   // a retake with less to decide, not a retry
+                                }
                                 // (Accepting it instead moved the SEPIC's
                                 // V_out by 7.5e-5 V; localising it inside
                                 // the step landed a V_th = 0 bridge diode
@@ -6686,6 +6746,16 @@ inline SimulationResult run_transient_trbdf2(
                     }
                     if (!net_flip) {
                         x_sig = x;
+                        if (!nl_effective && !interp_land && proposes_flip(x)) {
+                            try {   // the bound the landing's decision used (dt_land)
+                                predicate_noise(x, mask_step, dt_land);
+                                land_noise = pn_bound;
+                                land_noise_t = t;
+                                held_ruled_out.assign(diodes.entries().size(), false);
+                            } catch (const std::runtime_error& e) {
+                                if (!is_singular_error(e)) throw;
+                            }
+                        }
                     } else {
                         result.commutation_events.push_back(
                             {t,
