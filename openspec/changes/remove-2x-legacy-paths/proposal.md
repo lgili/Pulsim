@@ -14,7 +14,8 @@ shipped.
   release that removes `'legacy'` (decided 2026-12-11 by the maintainer under the owner's
   delegation). 3.2 does not warn on the default, since the warning would fire on every call; the
   migration page tells users to pass `device_path='interface'` to get 4.0's numbers now. On five
-  circuits with Newton devices the two paths' operating points are bit-identical (task 2.1).
+  circuits with Newton devices the two paths' operating points are bit-identical; in general they
+  agree to the last bit (at most 1 ulp measured, task 2.1).
 - Remove two private switches and the branches they guard, which no public keyword reaches
   (not breaking for a user of the public API): the per-engine undriven-switch behaviour,
   reachable today only by setting the private constant `pulsim._plan.DEFAULT_UNDRIVEN` (now

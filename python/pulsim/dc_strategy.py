@@ -191,7 +191,7 @@ def compute_dc_op(builder,
                     verbose: bool = False,
                     report: Optional[list] = None,
                     should_continue=None,
-                    device_path: str = "legacy",
+                    device_path: Optional[str] = None,
                     ) -> np.ndarray:
     """Compute the DC operating point of a circuit.
 
@@ -243,7 +243,7 @@ def compute_dc_op(builder,
         ``cancel = threading.Event()``,
         ``should_continue=lambda: not cancel.is_set()``.
     device_path
-        ``"legacy"`` (default): the hand-written Newton stamps;
+        ``None`` / ``"legacy"`` (default): the hand-written Newton stamps;
         ``"interface"``: every Newton kind's law on the device interface
         (same answer to rounding; for the release that makes it default).
 
@@ -341,6 +341,7 @@ def compute_dc_op(builder,
                  max_event_iterations is not None),
                 ("enable_nonlinear_refresh",
                  enable_nonlinear_refresh is not None),
+                ("device_path", device_path is not None),
             ) if given
         ]
         if unhonoured:
@@ -359,6 +360,8 @@ def compute_dc_op(builder,
 
     from . import _pulsim as _k  # type: ignore[import-not-found]
 
+    if device_path is None:
+        device_path = "legacy"
     if device_path not in ("legacy", "interface"):
         from . import _options_error
         raise _options_error("device_path",

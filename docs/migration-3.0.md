@@ -91,7 +91,7 @@ checklist is `openspec/changes/remove-2x-legacy-paths`.
 | Removed in 4.0 | Use instead |
 |---|---|
 | `simulate(device_path='legacy')` | leave it unset (`'interface'` on `pwl` and `trbdf2`) |
-| `compute_dc_op(...)` default `device_path='legacy'` (no warning, see below) | pass `device_path='interface'`, the 4.0 default; on five circuits with Newton devices (Shockley diodes, Level-1 MOSFET and IGBT, an op-amp LDO, a power MOSFET with a Lauritzen diode) both give bit-identical operating points |
+| `compute_dc_op(...)` default `device_path='legacy'` (no warning, see below) | pass `device_path='interface'`, the 4.0 default; on five circuits with Newton devices (Shockley diodes, Level-1 MOSFET and IGBT, an op-amp LDO, a power MOSFET with a Lauritzen diode) both give bit-identical operating points; in general they agree to the last bit (at most 1 ulp measured) |
 | `simulate(control_tick='label')` | leave it unset (`'state'`) |
 | `simulate(enable_nonlinear_refresh=...)` | omit the keyword |
 | `simulate(max_newton_iterations=0)`, `SolverOptions(max_newton_iterations=0)` | `None` (0 is refused) |
