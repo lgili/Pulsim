@@ -30,23 +30,19 @@ This is the kind of measurement a power engineer makes with a
 network analyzer on a real prototype to find where their
 loop's plant changes versus load.
 
-KNOWN LIMITATION (examples audit, 2026-11): the sweep below does NOT
-yet measure the small-signal plant, and the printed peaks are not the
-LC pole:
-  * every point starts cold and settles only 4 test cycles, while this
-    plant rings down with τ = 2·R·C = 6 ms (above ~2 kHz the result is
-    the start-up ring: phase ≈ 0°, flat magnitude);
-  * the resonance has Q = (1−D)·R·√(C/L) ≈ 15–21, so ε = 0.04 swings
-    i_L to zero near it (DCM): a large-signal describing function.
-    Even settled from the periodic steady state for 30 ms per point, a
-    LINEAR 100 µH boost at D = 0.3 reads its −90° crossing at ~0.82 kHz
-    where the averaged model puts the pole at 1.11 kHz;
-  * with the event split off (the 2.x default) dt = ε·T_PWM/4 quantises
-    the duty sine (fundamental 0.954·ε). Under 3.0's split that term is
-    measured gone on the linear buck (`run_ac_sweep_buck.py`); it was not
-    re-measured on this circuit.
-A valid measurement needs ε ≲ 0.001 at the peak (dt ~ ns) or a lower-Q
-plant; treat the plot as qualitative only.
+SETTINGS (2026-12-11). ε = 0.01 of duty, test frequencies on the grid
+F_PWM/k (every DFT window holds whole PWM periods) and up to 3 kHz (at
+least 16 PWM periods per test cycle). With ε = 0.04, a log grid and 8 kHz
+three points never settled (run_ac_sweep warned): the carrier beat with
+the test sine and ε = 0.04 swung i_L into DCM near the Q ≈ 15–21 peak.
+Now every point settles to 1 % and the D = 0.3 phase crosses −90° between
+1.11 kHz (−72°) and 1.43 kHz (−137°) (averaged model: pole at 1.11 kHz).
+
+LIMITS. The 12-point grid is coarse: both operating points peak on the
+same grid point (1.11 kHz), so the printed ratio does not resolve the
+saturation shift; read the phase curves. D = 0.5 sits above I_sat, where
+a 1 % duty swing is still not small-signal for the saturating L (not
+measured further). Treat the plot as qualitative.
 """
 
 from __future__ import annotations
@@ -72,9 +68,9 @@ T_PWM    = 1.0 / F_PWM
 D_OP_A   = 0.30   # below I_sat → L_eff ≈ L_0
 D_OP_B   = 0.50   # above I_sat → L_eff softens
 
-EPS_DUTY    = 0.04
+EPS_DUTY    = 0.01
 F_MIN_BODE  = 200.0          # lower bound raised so sims are cheaper
-F_MAX_BODE  = 8000.0
+F_MAX_BODE  = 3000.0         # >= 16 PWM periods per test cycle
 N_PTS       = 12             # 12 points (vs 18) — Newton+sat is expensive
 
 
@@ -112,8 +108,11 @@ def sweep_at_operating_point(D_op: float):
             return m
         return sw
 
-    freqs = np.logspace(math.log10(F_MIN_BODE),
-                          math.log10(F_MAX_BODE), N_PTS)
+    # Each test frequency divides F_PWM, so every DFT window holds a whole
+    # number of PWM periods: off that grid the carrier beats with the test
+    # sine and successive windows never agree (run_ac_sweep warns).
+    freqs = F_PWM / np.unique(np.round(F_PWM / np.logspace(
+        math.log10(F_MIN_BODE), math.log10(F_MAX_BODE), N_PTS)))[::-1]
     DT_BODE = T_PWM * EPS_DUTY / 4.0
 
     def dt_fn(f):
@@ -162,7 +161,7 @@ def main() -> None:
     print(f"  D={D_OP_B}: f_peak ≈ {f_peak_B:.0f} Hz  "
           f"(peak {res_B.mag_dB.max():.1f} dB)")
     print(f"  ratio: {f_peak_B/f_peak_A:.2f}x  (NOT a small-signal LC pole: "
-          f"large-signal and unsettled, see KNOWN LIMITATION in the docstring)")
+          f"a coarse grid, see LIMITS in the docstring)")
 
     # Analytical (using L_0 for both, for reference — shows
     # the small-signal model would predict the SAME resonance,
