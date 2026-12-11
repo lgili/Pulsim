@@ -208,3 +208,27 @@ conservative option was taken.
     for 3.4; 3.4 is `[x]` (the five DC fall-through tests unchanged,
     operating points bit-identical) and the DC callers never take the
     acceptance (entry 4), so a separate record adds nothing.
+
+14. **Task 3.6 measured (2026-12-11, `feat/3.2-finish`, extension 3c7b86c0).**
+    Newton counters (`result.newton`) on the cases of 3.1 (`test_newton_roundoff_floor.py`,
+    200 steps, 210 solves each):
+
+    | L | dt | accepts | iterations | per solve |
+    |---|---|---|---|---|
+    | 100 µH | 1e-10 | 0 | 438 | 2.09 |
+    | 100 µH | 1e-11 | 8 | 829 | 3.95 |
+    | 100 µH | 1e-12 | 52 | 2980 | 14.19 |
+    | 100 µH | 1e-13 | 151 | 7678 | 36.56 |
+    | 10 mH | 1e-8 | 0 | 438 | 2.09 |
+    | 10 mH | 1e-9 | 15 | 1172 | 5.58 |
+    | 10 mH | 1e-10 | 58 | 3272 | 15.58 |
+    | 10 mH | 1e-11 | 52 | 2926 | 13.93 |
+    | 10 mH | 1e-12 | 0 | 229 | 1.09 |
+
+    Each accepted solve spends the full budget of 50 (151 · 50 + 59 · 2.1 = 7674 of 7678
+    at 1e-13 s). The stall reproducer (`test_engines_agree_below_saturation`): the pwl
+    reference at dt = 1e-8 s takes 1 accept in 318 285 iterations, the trbdf2 run 80 accepts
+    in 673 407 iterations (≈ 4000, 0.6 %); the test's wall time is 0.89–1.05 s (three runs,
+    shared machine, indicative only). Early acceptance would save most iterations only on runs
+    whose step is two to five decades below any step a user needs, and under 1 % on the one
+    circuit where the acceptance matters in practice: not worth a follow-up.

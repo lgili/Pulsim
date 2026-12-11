@@ -16,7 +16,7 @@
 - [x] 3.3 Controls that must still fail: the PSFB floating-output circuit (filed as mask chatter) with a hysteretic primary at 2 ns still aborts with its diagnostic (a saturable one runs at 10 ns since the direct-form retry, a hysteretic one at 20 and 10 ns since the tie retry; a grounded secondary keeps the old abort); a solve capped at 5 iterations on a hard diode chain is not accepted
 - [x] 3.4 The five DC fall-through tests of 1.4 are unchanged, operating points bit-identical
 - [x] 3.5 `test_saturable_inductor_flux_closure.py`, the Jiles–Atherton and Langevin picoampere tests unchanged
-- [ ] 3.6 (not measured) Measure Newton iterations per step on the cases of 3.1 (expected: the full budget of 50 on every accepted solve) and the wall time of the stall reproducer; report whether early acceptance is worth a follow-up
+- [x] 3.6 Measure Newton iterations per step on the cases of 3.1 (expected: the full budget of 50 on every accepted solve) and the wall time of the stall reproducer; report whether early acceptance is worth a follow-up — measured 2026-12-11 (DECISIONS 14): every accepted solve spends the full budget (e.g. 100 µH at 1e-13 s: 151 accepts, 7678 iterations in 210 solves); on the stall reproducer the 80 accepts are 0.6 % of its 673 407 iterations (wall 0.9 s for both runs, shared machine). Early acceptance is not worth a follow-up
 
 ## 4. Step floor
 - [ ] 4.1 (not doing: no step floor `h_noise`, maintainer decision 6, DECISIONS 9) `h_roundoff` and `h_noise` from the committed inductor currents (linear and saturable); C++ test against `p7b_roundoff.py`: `h_roundoff` = 4.0e-11 s and 4.0e-9 s, `h_noise` = 4.0e-15 s and 4.0e-13 s
