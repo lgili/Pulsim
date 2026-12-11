@@ -315,11 +315,13 @@ def steady_state(builder, *, period: float, dt: float | None = None,
     lines = sorted({c["name"].split(".")[0] for c in builder.components()
                     if c["kind"] == "transmission_line"})
     if lines:
-        raise ValueError(
+        from ._refusal import unsupported
+        raise unsupported(
+            "steady_state", "transmission_line",
             f"steady_state: the Bergeron line(s) {', '.join(map(repr, lines))} "
             "keep the last delay of travelling waves as their state, which "
             "the one-period map does not carry; use a long transient, or "
-            "model='pi'.")
+            "model='pi'.", device=lines[0], kind="TransmissionLine")
 
     kw = dict(simulate_kwargs)
     kw.setdefault("engine", "pwl")

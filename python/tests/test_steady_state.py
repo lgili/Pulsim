@@ -268,8 +268,9 @@ def test_a_bergeron_line_is_refused_by_name_before_any_run():
     """It was refused only at the first resume, with run_transient's text
     ("the snapshot carries no transmission-line state")."""
     b = _with("line")
-    with pytest.raises(ValueError, match=r"Bergeron line\(s\) 'Tk0' .*model='pi'"):
+    with pytest.raises(p.UnsupportedError, match=r"Bergeron line\(s\) 'Tk0' .*model='pi'") as e:
         p.steady_state(b, period=1e-6, dt=1e-8)
+    assert (e.value.feature, e.value.device) == ("transmission_line", "Tk0")
 
 
 @pytest.mark.parametrize("kinds, named", [
