@@ -423,6 +423,9 @@ def test_settle_refuses_what_it_cannot_honour():
     with pytest.raises(ValueError, match="max_event_iterations"):
         p.compute_dc_op(diode_divider(), strategy="settle",
                          max_event_iterations=4)
+    for path in ("legacy", "interface"):   # given explicitly, even the default's value
+        with pytest.raises(ValueError, match="cannot honour: device_path"):
+            p.compute_dc_op(diode_divider(), strategy="settle", device_path=path)
 
 
 def test_bdf1_refuses_pwl_diodes_as_well():

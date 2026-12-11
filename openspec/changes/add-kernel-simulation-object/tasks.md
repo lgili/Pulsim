@@ -62,6 +62,7 @@ unchanged.
   - Done: 1.2 passes; goldens bit-identical. Open: the overhead clause (pwl 2480 -> 3538 bytecodes per call, 34.4 -> 49.1 us; DECISIONS 23).
   - Overhead (DECISIONS 25): same counter and `.so`, pre-Stage A / Stage A / now: pwl 2551 / 3609 / 2834, trbdf2 3380 / 4413 / 3683, dsed 3993 / 5051 / 4348 bytecodes per call; RC wall pwl 43.1 / 57.4 / 43.3 us (same `.so`, interleaved best-of). NamedTuple records built with `tuple.__new__`, positional plan calls (no `locals()`), lazy diagnostics, hoisted imports. Still open: +283 (pwl) is the layout's own cost (five calls, the plan built and read back). Local-only ratchet `test_simulate_overhead.py`.
   - Stage B (2026-11-25, same counter): pwl 2886 -> 2877, trbdf2 3712 -> 3707 (typed errors and the run diagnostics cost nothing per call; `control_decls` returns early). Still above pre-Stage A (2551 / 3380), so the overhead clause stays open.
+  - decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10: the overhead clause is wall time. The bytecode count of `test_simulate_overhead.py` stays a separate ratchet and its ceilings are not raised. No test measures the wall time today (`test_simulate_overhead.py` counts bytecodes; nothing else times one `simulate()` call), so the clause cannot be ticked on a test. Measured 2026-12-10 on this build, RC, 2 steps, best of 300: `pwl` 40.6 us, `trbdf2` 42.3 us (pre-Stage A on its own `.so`, DECISIONS 25: `pwl` 43.1 us; not the same `.so`, so not a like-for-like comparison). Left open
 - [x] 7.3 Docs: `docs/internals` page "how a run is planned"; update the owner note's rule in `AI_GUIDE.md` ("put it in the plan")
 
 ## 8. Stage B — typed errors and diagnostics in Python
@@ -109,5 +110,7 @@ unchanged.
 
 ## 13. Close
 - [ ] 13.1 Deprecate raw `run_transient`, `run_transient_trbdf2`, `SimulationOptions`, `TrBdf2Options`; `simulate()` body ≤ 150 lines (test)
+  - partial (2026-12-11, `feat/3.2-finish`): the test half — `test_simulation_object.py::test_simulate_body_is_at_most_150_lines` (AST, docstring excluded; 51 lines measured; mutation: a bound of 50 fails). Still open: no `DeprecationWarning` on `run_transient`, `run_transient_trbdf2`, `SimulationOptions`, `TrBdf2Options` (`simulate()` itself, `sweep.py`, `plot.py` and 32 example / test files call them directly, so the deprecation waits for 11.1 / 12.2, which move those callers onto `RunOptions`)
 - [ ] 13.2 One release later: remove them and the emptied Stage A helpers
 - [ ] 13.3 Docs: `docs/mental-model.md`, C++ quick start using `Simulation`, `openspec/CORE_ROADMAP.md` status
+  - partial (2026-12-11, `feat/3.2-finish`): `docs/mental-model.md` section 5 "The run object — `Simulation`" (its Python snippet run on this branch: same `times` and `states` as `simulate()` on a buck); the CORE_ROADMAP row is current (audit 2026-12-10). Still open: a C++ quick start using `Simulation` (no C++ build on this line)

@@ -78,7 +78,7 @@ writing into it.
 | `DeprecationWarning` | `make_thyristor_switch_fn`, `BlockChain.add_thyristor` | `CircuitBuilder.add_thyristor` |
 | `DeprecationWarning` | `run_periodic_shooting`, `run_harmonic_balance` | `p.periodic_steady_state(..., engine='pwl', dt=dt)` |
 | `DeprecationWarning` | a Python callable as `measured=` / `setpoint=` of a control helper, `add_c_block(fn=)` | a node name (`measured="vout"`), `code=` or `lib=` |
-| `FutureWarning` | `add_igbt(...)` without `reverse_blocking` | pass `reverse_blocking=True` or `False` explicitly; the default becomes `True` in a later release |
+| `FutureWarning` | `add_igbt(...)` without `reverse_blocking` | pass `reverse_blocking=True` or `False` explicitly; the default becomes `True` in 4.0 (it stays `False` in every 3.x release) |
 
 ```python
 import warnings

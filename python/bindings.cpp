@@ -2016,14 +2016,15 @@ void init_module(py::module_& m) {
                  std::optional<bool> reverse_blocking,
                  double V_th, std::string_view form) -> builder::CircuitBuilder& {
                   // add-pwl-igbt-and-thyristor stage 1: the default stays
-                  // the bidirectional switch for one release, with a
-                  // warning (a knee implies reverse blocking).
+                  // the bidirectional switch through 3.x, with a warning
+                  // (a knee implies reverse blocking); it flips in 4.0
+                  // (decided 2026-12-10, remove-2x-legacy-paths).
                   if (!reverse_blocking && V_ce0 == 0.0) {
                       if (PyErr_WarnEx(PyExc_FutureWarning, std::format(
                               "add_igbt(\"{}\"): reverse_blocking is not "
                               "given; it defaults to False (a switch that "
-                              "conducts both ways) in this release and to "
-                              "True in the next. Pass reverse_blocking=True "
+                              "conducts both ways) in every 3.x release and "
+                              "to True from 4.0. Pass reverse_blocking=True "
                               "(the IGBT) or False (the old device).",
                               name).c_str(), 1) != 0) {
                           throw py::error_already_set();
@@ -7555,7 +7556,8 @@ void init_module(py::module_& m) {
                 std::string output_channel, Real i_holding) {
                 if (PyErr_WarnEx(PyExc_DeprecationWarning,
                         "BlockChain.add_thyristor (add_thyristor_to_chain) is "
-                        "deprecated: a latch updated once per step with a "
+                        "deprecated and removed in 4.0: a latch updated once "
+                        "per step with a "
                         "sampled |i| < i_holding test. Use "
                         "CircuitBuilder.add_thyristor, whose latch the "
                         "engines decide at the current zero.", 1) != 0) {

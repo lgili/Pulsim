@@ -429,7 +429,7 @@ def operating_point_report(params: NPC3PhaseParams) -> str:
         "",
         "DC bus / NP",
         f"  C_dc (each split cap) = {p.C_dc * 1e6:.0f} µF",
-        f"  Nominal NP voltage    = 0 V (= V_dc/2 above V_dc_neg)",
+        "  Nominal NP voltage    = 0 V (= V_dc/2 above V_dc_neg)",
     ]
     return "\n".join(lines)
 

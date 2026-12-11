@@ -260,23 +260,23 @@ def operating_point_report(params: BuckParams) -> str:
     """
     p = params
     lines = [
-        f"Buck operating point",
+        "Buck operating point",
         f"  V_g    = {p.V_g:8.3f} V",
         f"  V_o    = {p.V_o:8.3f} V       (target)",
         f"  D      = {p.D:8.4f}         (= V_o / V_g)",
         f"  R      = {p.R:8.3f} Ω",
         f"  I_L    = {p.I_L:8.3f} A       (= V_o / R)",
         f"  P_out  = {p.V_o * p.I_L:8.3f} W",
-        f"",
-        f"Filter dynamics",
+        "",
+        "Filter dynamics",
         f"  L      = {p.L * 1e6:8.3f} µH",
         f"  C      = {p.C * 1e6:8.3f} µF",
         f"  f_n    = {p.f_n:8.1f} Hz      (LC natural)",
         f"  ω_n    = {p.omega_n:8.1f} rad/s",
         f"  ζ      = {p.zeta:8.3f}         (damping ratio)",
         f"  Q      = {p.Q:8.3f}         (1 / 2ζ)",
-        f"",
-        f"Switching",
+        "",
+        "Switching",
         f"  f_sw   = {p.f_sw / 1e3:8.1f} kHz",
         f"  f_sw / f_n = {p.f_sw / p.f_n:8.1f}× (must be >> 1 for averaging to hold)",
     ]

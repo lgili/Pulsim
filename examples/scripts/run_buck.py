@@ -17,7 +17,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
 
 import pulsim as p
 
@@ -74,9 +73,6 @@ def main() -> None:
     res = p.simulate(builder, t_end=t_end, dt=dt, t_start=t_start,
                       switch_fn=pwm, progress="bar")
     print(f"  samples: {res.num_steps()}")
-
-    times = np.asarray(res.times) * 1e3   # ms
-    v_sw  = res.v("sw")
 
     # Steady-state stats over the last 10 % of the run.
     # Time-weighted (p.steady_state_stats): correct on any grid, including

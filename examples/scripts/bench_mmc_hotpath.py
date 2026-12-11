@@ -16,7 +16,6 @@ from __future__ import annotations
 import math
 import time
 
-import numpy as np
 
 import pulsim as p
 import pulsim.mmc as mmc_mod

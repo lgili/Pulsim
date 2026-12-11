@@ -88,7 +88,8 @@ F_SB_2 = pytest.mark.xfail(strict=True, reason=(
     "finding F-SB-2: a switch_fn edge inside a pwl step is not placed at the edge: the split rule "
     "applies it from the START of the step it falls in (vcswitch_resistor: the gate crosses its "
     "threshold 0.5 ns into a 100 ns step, delta = -0.005 h), the restart rule from the next step "
-    "(+0.995 h); control_tick='state' with the split rule places it exactly"))
+    "(+0.995 h); control_tick='state' with the split rule places it exactly. "
+    "docs/known-limitations.md, 'Non-default configurations: open marks', row for the restart-alone cell: 'Restart rule on, split off (F-SB-2)'"))
 
 
 # release: placed exactly under the default control_tick='state' (split and restart: the split

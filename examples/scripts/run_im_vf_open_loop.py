@@ -10,10 +10,10 @@ closed-loop FOC (sensorless or sensored) above ~10 % rated speed.
 
 Topology
 --------
-3 sine voltage sources (Va, Vb, Vc) feeding the IM through a short
-series R per phase. The sine-source amplitude AND frequency are
-modulated each simulation step by a Python step_observer wrapping
-the IM observer.
+3 voltage sources (Va, Vb, Vc) feeding the IM through a short
+series R per phase. The machine is ``CircuitBuilder.add_induction_machine_mna``
+(solved inside the matrix; the speed is the voltage of node ``w``). The
+source amplitude AND frequency are set each step through ``b_extra_fn``.
 
 Comparison to ``run_im_direct_online_start.py``
 -----------------------------------------------
@@ -99,17 +99,13 @@ def main():
     kw = p.im_parameters_from_nameplate(
         P_rated_W=P_RATED, V_LL_V=V_LL, f_Hz=F_END, pole_pairs=PP)
     diag = kw.pop("_diagnostics")
-    motor = p.add_induction_motor(
-        b, name="IM",
-        phase_nodes=("a_int", "b_int", "c_int"),
-        neutral_node="n",
-        T_load=0.0,
-        **kw,
-    )
+    L_s, L_r, L_m = kw["L_s"], kw["L_r"], kw["L_m"]
+    b.add_induction_machine_mna("IM", "a_int", "b_int", "c_int", "n", "w",
+                                kw["R_s"], L_s - L_m, kw["R_r"], L_r - L_m,
+                                L_m, PP, kw["J"])
     b.add_resistor("R_leak", "n", "gnd", 1e6)
-
-    im_obs, im_b_extra_motor = p.make_induction_motor_observer(
-        b, motor, dt=DT)
+    wi = b.node_id_of("w")
+    n_state = b.pool.state_size(b.graph)
 
     # Resolve source-row indices so the b_extra_fn can target them.
     src_a_idx = b.pool.branch_var_id_for_source(src_a, b.graph)
@@ -123,16 +119,15 @@ def main():
     log_f = []
 
     def step_observer(t, x):
-        im_obs(t, x)
         if not log_t or t - log_t[-1] >= 5e-3:
             v_amp_now, f_now = vf(t)
             log_t.append(t)
-            log_omega_m.append(motor.mech.omega_rad_s)
+            log_omega_m.append(x[wi])
             log_v_amp.append(v_amp_now)
             log_f.append(f_now)
 
     def combined_b_extra(t):
-        out = list(im_b_extra_motor(t))
+        out = [0.0] * n_state
         v_amp_now, f_now = vf(t)
         omega = 2.0 * math.pi * f_now
         # The voltage-source row carries -V_source in b_extra (the
@@ -161,14 +156,15 @@ def main():
         progress=True,
     )
 
-    omega_final = motor.mech.omega_rad_s
+    omega_final = float(res.v("w")[-1])
+    T_em_final = float(res.signal("IM.T_em")[-1])
+    psi_final = math.hypot(res.v("IM_psi_ra")[-1], res.v("IM_psi_rb")[-1])
     print("\n  Result:")
     print(f"    ω_final  = {omega_final:.2f} rad/s "
           f"({omega_final*60/(2*math.pi):.1f} rpm)")
     print(f"    %sync    = {omega_final/diag['omega_sync_rad_s']*100:.1f} %")
-    print(f"    T_em     = {motor.last_T_em_Nm:.2f} Nm")
-    print(f"    |ψ_r|    = "
-          f"{math.hypot(motor.psi_r_alpha_Wb, motor.psi_r_beta_Wb):.4f} Wb")
+    print(f"    T_em     = {T_em_final:.2f} Nm")
+    print(f"    |ψ_r|    = {psi_final:.4f} Wb")
     print(f"    steps    = {res.num_steps():,}")
 
     # CSV trace

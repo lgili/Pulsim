@@ -473,3 +473,38 @@ def test_newton_branch_form_probe_rows_keep_kcl():
     pk = max(float(np.max(np.abs(v))) for v in i.values())
     ko = i["L"] - i["RL"] - i["S"] + i["G1"] + i["F1"] + i["IP"]
     assert np.max(np.abs(ko[tiny])) < 1e-9 * pk
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_pwl_capacitor_current_integrates_to_c_dv_on_every_trapezoid_step(restart):
+    """add-probes-and-recorders 6.2 on pwl: the trapezoid of the recorded capacitor
+    current over each step equals C*dv of that step, measured against the largest
+    per-step |C*dv| of the run (6.96e-7 C here; a per-step relative error is not
+    defined where dv ~ 0). Measured 2.3e-13 on every trapezoid step. The restart
+    rule's three SDIRK steps after each edge are not trapezoid steps (as TR-BDF2's
+    BDF2 stage, DECISIONS 33): there the stored samples miss by up to 1.2e-7 of the
+    scale and are left out; with the rule off every step is a trapezoid step.
+    Why (review 2026-12-10n, re-measured): the miss is the h^3 error of a trapezoid
+    taken over the stored samples, not of the step (8.3e-14 C at dt = 1e-7, 8x smaller
+    per halving of dt; KCL holds to 7e-12 A; over the run the integral is 5.6e-9
+    relative short of C*dv, and equal with the rule off): a reporting mismatch, not a
+    charge error."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 24.0)
+    b.add_switch("S", "vin", "sw", 1e3, 1e-9)
+    b.add_diode("D1", "gnd", "sw", 1e3, 1e-9)
+    b.add_inductor("L", "sw", "vout", 100e-6)
+    b.add_capacitor("C", "vout", "gnd", 47e-6)
+    b.add_resistor("R", "vout", "gnd", 5.0)
+    sf = p.make_pwm_switch_fn(1e5, 0.5, b.switch_index_of("S"), b.graph.num_switches)
+    r = p.simulate(b, t_end=2e-4, dt=1e-7, engine="pwl", switch_fn=sf,
+                        record_currents=["C"], discontinuity_restart=restart)
+    t, v, i = np.asarray(r.times), np.asarray(r.v("vout")), np.asarray(r.i("C"))
+    np.testing.assert_allclose(np.diff(t), 1e-7, rtol=1e-9)   # edges every 50 steps
+    q = 47e-6 * np.diff(v)
+    err = np.abs(0.5 * (i[1:] + i[:-1]) * np.diff(t) - q) / np.abs(q).max()
+    trap = np.ones(len(q), bool)
+    if restart:
+        trap[np.arange(len(q)) % 50 < 3] = False   # t = 0 and every gate edge
+    # 1e-10: 440x the measured 2.3e-13, still 1000x under the 1.2e-7 restart-step miss
+    assert err[trap].max() <= 1e-10

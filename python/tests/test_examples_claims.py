@@ -77,10 +77,19 @@ SCRIPTS = {
         (r"lattice plateau 2: " + F, near(35 / 27, 1e-9)),
         (r"quarter-wave input amplitude: " + F, near(0.249938, 5e-5)),
     ],
+    # JA core loop family and inrush (docstring table, dt 20 us; loop areas
+    # move 0.15 % at dt 5 us, so the bands are 1 %)
+    "run_saturable_reactor_hysteresis.py": [
+        (r"\n\s+1\.00\s+" + F, near(1.48, 0.01)),
+        (r"\n\s+1\.00\s+\S+\s+\S+\s+" + F, near(2051.8, 20.0)),
+        (r"\n\s+1\.15(?:\s+\S+){3}\s+" + F, near(7.968, 0.08)),
+        (r"demagnetised \(M0 = 0\)\s+first-cycle peak =\s+" + F, near(296.80, 3.0)),
+        (r"remanence \(M0 = \+0\.8 Ms\)\s+first-cycle peak =\s+" + F, near(533.04, 5.3)),
+    ],
     "run_buck_closed_loop.py": [
         (r"pre-step .*?mean=" + F, near(12.0, 0.05)),
         (r"post-step .*?mean=" + F, near(14.0, 0.05)),
-        (r"PI updates: (\d+)", near(2001, 0)),
+        (r"PI updates: (\d+)", near(2000, 0)),   # k·T_PWM < t_end (kernel graph)
     ],
     "run_auto_tune_buck.py": [
         (r"predicted: crossover \[400\] Hz, PM = " + F, near(60.0, 0.5)),
@@ -265,6 +274,15 @@ SCRIPTS = {
 # Interactive (pyqtgraph window, no headless mode): never run here.
 INTERACTIVE = {"run_live_scope_buck.py"}
 
+# A shipped example teaches the current API: its stderr may not carry a
+# DeprecationWarning attributed to pulsim (any of its modules) or to the
+# script itself. The exceptions, each with its reason (none today:
+# run_bdf1_vs_trap.py calls _pulsim.run_transient_bdf1, which is removed in
+# 4.0 but does not warn yet -- the binding has no PyErr_WarnEx, an xfail row
+# of test_deprecations_for_4_0.py -- so when it starts warning this guard
+# fails and the script goes, or is listed here, with 4.0):
+DEPRECATION_ALLOWED: dict = {}
+
 # notebook (repo-relative) -> [(regex on its text outputs, (lo, hi))]
 NOTEBOOKS = {
     "examples/notebooks/02_buck_converter.ipynb": [
@@ -444,10 +462,59 @@ _PULSIM_PARENT = str(Path(pulsim.__file__).resolve().parents[1])
 
 
 def _env():
-    env = dict(os.environ, MPLBACKEND="Agg", PYTHONUNBUFFERED="1")
+    env = dict(os.environ, MPLBACKEND="Agg", PYTHONUNBUFFERED="1",
+               # every DeprecationWarning shown (the default filter shows only
+               # those attributed to __main__; a module field ":pulsim" matches
+               # the module name literally and misses pulsim.control etc.);
+               # _pulsim_deprecations() keeps pulsim's and the script's
+               PYTHONWARNINGS="default::DeprecationWarning")
     env["PYTHONPATH"] = os.pathsep.join(
         [_PULSIM_PARENT, env.get("PYTHONPATH", "")])
     return env
+
+
+_PULSIM_DIR = str(Path(pulsim.__file__).resolve().parent)
+
+
+def _pulsim_deprecations(stderr, script_dir=None):
+    """The DeprecationWarning lines of `stderr` attributed to a file of the
+    pulsim package or of `script_dir` (a third-party library's own
+    deprecations are not the example's API)."""
+    roots = [_PULSIM_DIR] + ([str(Path(script_dir).resolve())] if script_dir else [])
+    out = []
+    for ln in stderr.splitlines():
+        if "DeprecationWarning" not in ln:
+            continue
+        where = ln.split(":", 1)[0]
+        try:
+            where = str(Path(where).resolve())
+        except (OSError, ValueError):
+            pass
+        if any(where.startswith(r) for r in roots):
+            out.append(ln)
+    return out
+
+
+def test_deprecation_guard_sees_pulsim_submodules(tmp_path):
+    """Review L1: a DeprecationWarning attributed to a pulsim submodule
+    (pulsim.control) reaches stderr under _env() and is flagged; one from
+    another package is not. Under the old filter
+    (default::DeprecationWarning:pulsim) the submodule's was not shown."""
+    src = (
+        "import warnings, pulsim.control as c\n"
+        "warnings.warn_explicit('old api', DeprecationWarning, c.__file__, 1,\n"
+        "                       module='pulsim.control')\n"
+        "warnings.warn_explicit('other lib', DeprecationWarning, '/elsewhere/x.py', 1,\n"
+        "                       module='otherlib')\n")
+    run = lambda env: subprocess.run([sys.executable, "-c", src], env=env, cwd=tmp_path,  # noqa: E731
+                                     capture_output=True, text=True)
+    r = run(_env())
+    assert r.returncode == 0, r.stderr
+    flagged = _pulsim_deprecations(r.stderr)
+    assert len(flagged) == 1 and "old api" in flagged[0], r.stderr
+    assert "other lib" in r.stderr   # shown, and left out by the filter
+    old = run(dict(_env(), PYTHONWARNINGS="default::DeprecationWarning:pulsim"))
+    assert "old api" not in old.stderr
 
 
 ALL_SCRIPTS = sorted(p.name for p in SCRIPTS_DIR.glob("*.py")) \
@@ -455,6 +522,8 @@ ALL_SCRIPTS = sorted(p.name for p in SCRIPTS_DIR.glob("*.py")) \
 
 
 def test_table_names_existing_examples():
+    for name in DEPRECATION_ALLOWED:
+        assert name in ALL_SCRIPTS, name
     for name in SCRIPTS:
         assert (SCRIPTS_DIR / name).is_file(), name
     for nb in NOTEBOOKS:
@@ -475,6 +544,9 @@ def test_script_claims(name, tmp_path):
     assert r.returncode == 0, r.stderr[-3000:]
     for bad in ("Traceback", "RetiredDeviceError", "ALL CLOSED"):
         assert bad not in r.stderr, f"{name}: {bad} in stderr:\n{r.stderr[-3000:]}"
+    if name not in DEPRECATION_ALLOWED:
+        dep = _pulsim_deprecations(r.stderr, SCRIPTS_DIR)
+        assert not dep, f"{name} teaches a deprecated API:\n" + "\n".join(dep)
     _check(r.stdout, SCRIPTS.get(name, []), name)
 
 

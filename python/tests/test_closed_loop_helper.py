@@ -87,6 +87,34 @@ class TestBindPiToSwitch:
         assert len(loop.error_history) == len(loop.duty_history)
         _ = res  # silence unused warning
 
+    def test_a_lookup_table_setpoint_runs_in_the_kernel_like_the_callable(self):
+        """A pulsim.LookupTable1D on time is the setpoint's kernel form: the
+        same ticks and errors as the deprecated callable, and no warning."""
+        import warnings
+
+        runs = {}
+        for kind in ("callable", "table"):
+            b = _build_buck()
+            sp = ((lambda t: 5.0 if t < 4e-3 else 6.0) if kind == "callable"
+                  else ps.LookupTable1D(xs=(0.0, 4e-3, 4e-3), ys=(5.0, 5.0, 6.0)))
+            with warnings.catch_warnings(record=True) as w:
+                warnings.simplefilter("always")
+                loop = ps.bind_pi_to_switch(
+                    b, pi=ps.PIController(Kp=0.08, Ki=40.0, output_min=0.05,
+                                          output_max=0.95),
+                    measured="vout", setpoint=sp, switch="Q1", freq=10e3)
+                ps.simulate(b, t_end=8e-3, dt=2e-6, switch_fn=loop.switch_fn,
+                            step_observer=loop.step_observer)
+            runs[kind] = (list(loop.error_history),
+                          [x.category for x in w if x.category is DeprecationWarning])
+        assert runs["callable"][1] and not runs["table"][1]
+        assert runs["table"][0] == runs["callable"][0]
+        # the 1 V step reaches the error within one tick of 4 ms
+        ts = np.array([t for t, _ in runs["table"][0]])
+        es = np.array([e for _, e in runs["table"][0]])
+        near = (ts > 3.85e-3) & (ts < 4.25e-3)
+        assert np.diff(es[near]).max() > 0.9, es[near]
+
     def test_switch_by_int_index(self):
         # bind_pi_to_switch accepts an integer index too — fallback
         # for callers that haven't migrated to named lookups.
@@ -245,3 +273,20 @@ class TestBenchmarkParity:
         assert np.isfinite(v_helper)
         assert np.isfinite(v_hand)
         assert v_helper == pytest.approx(v_hand, rel=1e-9)   # two code paths: not bit-equal
+
+
+def test_lookup_table_refuses_decreasing_xs_and_keeps_steps():
+    """Review L7: a decreasing xs pair is refused at construction (it used to
+    return ys[-1] silently past the pair, Python and kernel alike); a repeated
+    x is a step that reads the last ys given for it."""
+    from pulsim.control import LookupTable1D, LookupTableError
+
+    with pytest.raises(LookupTableError, match="non-decreasing"):
+        LookupTable1D(xs=(0.0, 1.5e-3, 1e-3), ys=(0.0, 1.0, 2.0))
+    with pytest.raises(LookupTableError, match="ys"):
+        LookupTable1D(xs=(0.0, 1.0), ys=(0.0,))
+    step = LookupTable1D(xs=(0.0, 1.0, 1.0, 1.0, 2.0), ys=(0.0, 0.0, 3.0, 5.0, 5.0))
+    assert step.update(x=0.5) == 0.0
+    assert step.update(x=1.0) == 5.0
+    assert step.update(x=1.5) == 5.0
+    assert isinstance(LookupTableError("x"), ValueError)

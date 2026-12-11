@@ -348,6 +348,13 @@ class BHLoopResult:
     avg_power_W
         ``avg_power_per_m3 · core_volume_m3`` (W). Only present when
         the caller supplied ``A_core`` × ``l_m`` (volume).
+    dM_dH
+        Instantaneous differential susceptibility dM/dH (dimensionless;
+        μ_r = 1 + dM/dH) at each sample, the device's own law moving
+        the way H moves into that sample. Samples before H first moves
+        take the direction of that first move; NaN everywhere if H never
+        moves. Set by :meth:`HystereticInductor.bh_loop`; ``None`` from
+        :func:`compute_bh_loop`.
     """
     H: np.ndarray
     B: np.ndarray
@@ -355,6 +362,7 @@ class BHLoopResult:
     energy_per_cycle_per_m3: float
     avg_power_per_m3: float
     avg_power_W: float
+    dM_dH: "np.ndarray | None" = None
 
 
 def compute_bh_loop(current,
@@ -728,10 +736,29 @@ class HystereticInductor:
             energy_per_m3 = 0.0
         f = 1.0 / period if period else 1.0 / max(t[-1] - t[0], 1e-30)
         avg_pow_per_m3 = energy_per_m3 * f
+        # The law's slope in the direction H moves into each sample; a
+        # sample where H holds takes the last direction seen, and the
+        # samples before H first moves take that first move's direction.
+        # H never moves: no direction, NaN. A move at round-off of |H|
+        # (the gap term recomputes H from M) is a hold.
+        dH = _np.diff(H)
+        step = _np.where(_np.abs(dH) > 1e-12 * max(float(_np.abs(H).max(initial=0.0)), 1e-300),
+                         _np.sign(dH), 0.0)
+        moves = _np.flatnonzero(step)
+        if len(moves):
+            delta = _np.concatenate(([step[moves[0]]], step))
+            for k in range(1, len(delta)):
+                if delta[k] == 0.0:
+                    delta[k] = delta[k - 1]
+            dM_dH = _np.array([_dM_dH(self.params, h, m, d)
+                               for h, m, d in zip(H, M, delta)])
+        else:
+            dM_dH = _np.full_like(H, _np.nan)
         return BHLoopResult(H=H, B=B, M=M,
                             energy_per_cycle_per_m3=energy_per_m3,
                             avg_power_per_m3=avg_pow_per_m3,
-                            avg_power_W=avg_pow_per_m3 * self.A_core * self.l_m)
+                            avg_power_W=avg_pow_per_m3 * self.A_core * self.l_m,
+                            dM_dH=dM_dH)
 
 
 def add_hysteretic_inductor(builder,

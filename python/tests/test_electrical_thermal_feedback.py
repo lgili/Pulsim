@@ -531,3 +531,26 @@ def test_summaries_and_law_current_on_feedback_switches_conductance_and_branch(v
         i_law = _probes.law_current(b, dev, bid, res.states, res.times, closed, result=res)
         np.testing.assert_allclose(i_law, res.i(rs), rtol=1e-9, atol=1e-9)
 
+
+
+def test_the_docs_example_runs_and_prints_what_the_page_shows():
+    """docs/losses-and-thermal.md, "Electrical-thermal feedback": the page
+    is not in test_doc_snippets' list, so its example is run here."""
+    import contextlib
+    import io
+    import re
+    from pathlib import Path
+    page = (Path(__file__).resolve().parents[2] / "docs"
+            / "losses-and-thermal.md").read_text(encoding="utf-8")
+    sec = page[page.index("### Electrical-thermal feedback"):]
+    code = sec.split("```python\n", 1)[1].split("```", 1)[0]
+    shown = sec.split("```text\n", 1)[1].split("```", 1)[0]
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        exec(compile(code, "losses-and-thermal.md", "exec"), {})
+    num = re.compile(r"-?\d+\.?\d*")
+    got, want = out.getvalue().split(), shown.split()
+    assert [num.sub("#", w) for w in got] == [num.sub("#", w) for w in want]
+    for g, w in zip(num.findall(out.getvalue()), num.findall(shown)):
+        unit = 10.0 ** -len(w.partition(".")[2])   # one unit of the last digit
+        assert abs(float(g) - float(w)) <= 1.01 * unit

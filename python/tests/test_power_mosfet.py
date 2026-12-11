@@ -90,33 +90,35 @@ def test_double_pulse_plateau_follows_gate_charge(Rg):
     assert r.V_plateau == pytest.approx(3.0 + math.sqrt(IL / 1.43), rel=0.02)
 
 
-@pytest.mark.parametrize("body", [None, {"model": "lauritzen", "tau": 50e-9, "T_M": 10e-9}])
-def test_double_pulse_engines_agree(body):
-    """Task 2.6: pwl (uniform grid) vs trbdf2 (adaptive). Measured
-    2026-11-12: 0.058 % / 0.079 % (E_on / E_off) without a body diode,
-    0.058 % / 0.078 % with it; pinned at 0.2 % (2.5x margin)."""
-    dev = dict(DEV, body_diode=body)
-    a = p.double_pulse_test(dev, V_dd=VDC, I_load=IL, R_g_ext=10.0, V_drive=12.0,
-                            L_load=500e-6, engine="pwl")
-    b = p.double_pulse_test(dev, V_dd=VDC, I_load=IL, R_g_ext=10.0, V_drive=12.0,
-                            L_load=500e-6, engine="trbdf2")
-    assert b.n_points < a.n_points        # the grids really differ
-    assert b.E_on == pytest.approx(a.E_on, rel=2e-3)
-    assert b.E_off == pytest.approx(a.E_off, rel=2e-3)
+@pytest.mark.parametrize("freewheel", [None, {"model": "lauritzen", "tau": 50e-9, "T_M": 10e-9}])
+def test_double_pulse_engines_agree_to_0p1_percent_on_the_interface_path(monkeypatch, freewheel):
+    """add-unified-device-interface 6.3: pwl vs trbdf2 on device_path='interface',
+    bit-identical to the legacy path.
 
-
-def test_double_pulse_engines_agree_to_0p1_percent_on_the_interface_path(monkeypatch):
-    """add-unified-device-interface 6.3: pwl vs trbdf2 on device_path='interface'.
-    Measured 2026-11-30: 0.029 % (E_on), 0.059 % (E_off), bit-identical to the
-    legacy path. The gap is the two engines' truncation error (platform
-    spread ~1e-8 rel), so the task's 0.1 % holds with 0.04 % to spare."""
+    Two freewheel diodes. A body diode is not the case to vary: the DUT's body
+    diode is reverse-biased for the whole double pulse, so E_on / E_off do not
+    move with it (review of 2026-12-11).
+    - Shockley freewheel (no recovery): gaps 0.0306 % (E_on) and 0.0550 % (E_off).
+    - Lauritzen freewheel (tau 50 ns, T_M 10 ns): it recovers with I_rr = 32.16 A
+      (a 42 A drain peak). Gaps 0.0140 % / 0.0254 %.
+    Under fuzz seeds 0..20 (ulp-perturbed R and C, macOS, 2026-12-11):
+    - Lauritzen: the gaps move by 6e-9 / 5.7e-8 and I_rr by 5e-5 A, far inside
+      the 0.1 % bands and the 0.1 A band on I_rr (>= 10x).
+    - Shockley: the E_off gap ranges 0.0542 % .. 0.0645 % (spread 1.0e-4). The
+      0.1 % band, the task's number, is 9.7x that spread, so it sits just under
+      the 10x rule. It is kept as written (never loosened) and recorded in 6.3.
+    Mutations caught: the trbdf2 run given tau 50.5 ns moves E_on by +0.64 %,
+    and T_M 11 ns by -1.19 %; tau 50.5 ns on both engines moves I_rr to 32.39 A."""
     sim = p.simulate
     monkeypatch.setattr(p, "simulate", lambda *a, **k: sim(*a, device_path="interface", **k))
-    kw = dict(V_dd=VDC, I_load=IL, R_g_ext=10.0, V_drive=12.0, L_load=500e-6)
+    kw = dict(V_dd=VDC, I_load=IL, R_g_ext=10.0, V_drive=12.0, L_load=500e-6, freewheel=freewheel)
     a = p.double_pulse_test(dict(DEV), engine="pwl", **kw)
     b = p.double_pulse_test(dict(DEV), engine="trbdf2", **kw)
     assert b.E_on == pytest.approx(a.E_on, rel=1e-3)
     assert b.E_off == pytest.approx(a.E_off, rel=1e-3)
+    if freewheel is not None:
+        assert a.I_rr == pytest.approx(32.16, abs=0.1)
+        assert b.I_rr == pytest.approx(32.16, abs=0.1)
 
 
 def test_double_pulse_reverse_recovery_shows_with_a_lauritzen_freewheel():

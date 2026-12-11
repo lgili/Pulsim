@@ -241,6 +241,8 @@ def steady_state(builder, *, period: float, dt: float | None = None,
             f"steady_state: dt={dt!r} does not resolve a period of "
             f"{period!r} — the monodromy would be a caricature of "
             "the cycle. Use at least a few dozen steps per period.")
+    from .c_block import refuse_uncopyable_c_blocks
+    refuse_uncopyable_c_blocks(builder, "steady_state")
 
     kw = dict(simulate_kwargs)
     kw.setdefault("engine", "pwl")

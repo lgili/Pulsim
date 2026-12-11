@@ -19,7 +19,7 @@ Status
   observer locks within 500 ms to < 5 % error.
 * **IM-driven case** — with the feedforward bootstrap (force
   ω̂ = 2π·f_source during 0 → 500 ms) ω̂ locks to the true ω_e within
-  1 % (measured −0.85 % over the last 200 ms at 50 Hz). An earlier
+  1 % (measured −0.39 % over the last 200 ms at 50 Hz). An earlier
   revision injected the NEGATED source voltage (b_extra sign) while
   feeding the observer the commanded one, which read as a −128 %
   "partial lock".
@@ -38,7 +38,8 @@ is queued for v1.6.
 
 Topology
 --------
-4 kW / 400 V / 50 Hz / 4-pole IM driven by a 3-φ V/f source ramping
+4 kW / 400 V / 50 Hz / 4-pole IM (``CircuitBuilder.add_induction_machine_mna``,
+solved inside the matrix) driven by a 3-φ V/f source ramping
 0 → 50 Hz over 1 s. The MRAS observer runs in PARALLEL with the
 plant — every kernel step we feed the observer the same αβ voltage
 the controller commands and the αβ stator current the plant produces.
@@ -116,30 +117,31 @@ def main():
     kw = p.im_parameters_from_nameplate(
         P_rated_W=P_RATED, V_LL_V=V_LL, f_Hz=F_END, pole_pairs=PP)
     diag = kw.pop("_diagnostics")
-    motor = p.add_induction_motor(
-        b, name="IM",
-        phase_nodes=("a_int", "b_int", "c_int"),
-        neutral_node="n",
-        T_load=0.0,
-        **kw,
-    )
+    L_s, L_r, L_m = kw["L_s"], kw["L_r"], kw["L_m"]
+    b.add_induction_machine_mna("IM", "a_int", "b_int", "c_int", "n", "w",
+                                kw["R_s"], L_s - L_m, kw["R_r"], L_r - L_m,
+                                L_m, PP, kw["J"])
     b.add_resistor("R_leak", "n", "gnd", 1e6)
-
-    im_obs, im_b_extra = p.make_induction_motor_observer(b, motor, dt=DT)
+    n_state = b.pool.state_size(b.graph)
+    wi = b.node_id_of("w")
+    pa, pb = b.node_id_of("IM_psi_ra"), b.node_id_of("IM_psi_rb")
 
     src_a_idx = b.pool.branch_var_id_for_source(src_a_id, b.graph)
     src_b_idx = b.pool.branch_var_id_for_source(src_b_id, b.graph)
     src_c_idx = b.pool.branch_var_id_for_source(src_c_id, b.graph)
-    i_a_idx = b.pool.branch_var_id_for_inductor(motor.phase_branch_ids[0], b.graph)
-    i_b_idx = b.pool.branch_var_id_for_inductor(motor.phase_branch_ids[1], b.graph)
-    i_c_idx = b.pool.branch_var_id_for_inductor(motor.phase_branch_ids[2], b.graph)
+    i_a_idx, i_b_idx, i_c_idx = (
+        b.pool.branch_var_id_for_inductor(b.branch_id_of(f"IM_{ph}"), b.graph)
+        for ph in "abc")
 
     sqrt3 = math.sqrt(3.0)
 
-    # MRAS — wired from the motor handle so parameters match by
+    # MRAS — wired from the machine's parameters so they match by
     # construction. Default normalise_eps=True enables the bootstrap fix.
     mras = p.FluxMRASObserver.from_motor(
-        motor, Kp_mras=KP_MRAS, Ki_mras=KI_MRAS)
+        p.InductionMotor(R_s_ohm=kw["R_s"], L_s_H=L_s, R_r_ohm=kw["R_r"],
+                         L_r_H=L_r, L_m_H=L_m, pole_pairs=PP,
+                         mech=p.Mechanical(J_kgm2=kw["J"])),
+        Kp_mras=KP_MRAS, Ki_mras=KI_MRAS)
     mras.voltage_model_hpf_omega = HPF_OMEGA
     mras.eps_norm_floor = EPS_NORM_FLOOR
 
@@ -151,8 +153,6 @@ def main():
     log_psi_adj = []
 
     def step_observer(t, x):
-        im_obs(t, x)
-
         # Re-compute the αβ voltage the controller is commanding (same
         # formula the plant's b_extra uses, kept synchronised).
         v_amp_now, f_now = vf(t)
@@ -185,21 +185,20 @@ def main():
             mras._mras_integ = omega_ff
             omega_hat = omega_ff
 
-        omega_e_truth = PP * motor.mech.omega_rad_s
+        omega_e_truth = PP * float(x[wi])
 
         if not log_t or t - log_t[-1] >= 5e-3:
             log_t.append(t)
             log_omega_truth.append(omega_e_truth)
             log_omega_hat.append(omega_hat)
-            log_psi_truth.append(math.hypot(
-                motor.psi_r_alpha_Wb, motor.psi_r_beta_Wb))
+            log_psi_truth.append(math.hypot(float(x[pa]), float(x[pb])))
             log_psi_ref.append(math.hypot(
                 mras.psi_r_alpha_ref, mras.psi_r_beta_ref))
             log_psi_adj.append(math.hypot(
                 mras.psi_r_alpha_adj, mras.psi_r_beta_adj))
 
     def combined_b_extra(t):
-        out = list(im_b_extra(t))
+        out = [0.0] * n_state
         v_amp_now, f_now = vf(t)
         omega = 2.0 * math.pi * f_now
         # A voltage source's b_extra row carries -V (the convention of

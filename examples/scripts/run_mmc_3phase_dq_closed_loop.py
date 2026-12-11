@@ -197,6 +197,8 @@ def build_plant():
     iL_indices = [b.pool.branch_var_id_for_inductor(
         b.branch_id_of(f"Lfilt_{ph}"), b.graph) for ph in "abc"]
 
+    # the DC side floats (the arms' capacitors isolate it from the AC star): a 1 GΩ reference to ground
+    b.add_resistor("R_iso", "dc_p", "gnd", 1e9)
     return b, arms, m_refs, tuple(iL_indices)
 
 

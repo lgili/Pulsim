@@ -48,6 +48,7 @@ __all__ = [
     "SampleHold",
     "FirstOrderLowPass",
     "LookupTable1D",
+    "LookupTableError",
     "MovingAverageFilter",
     # Math blocks (Phase A.1)
     "Gain",
@@ -936,13 +937,36 @@ class SignalDemux:
 # 1-D lookup table (linear interpolation)
 # =============================================================================
 
+class LookupTableError(ValueError):
+    """A :class:`LookupTable1D` whose ``xs`` decrease somewhere, or whose
+    ``xs`` and ``ys`` differ in length."""
+
+
 @dataclass
 class LookupTable1D:
     """Sorted x-array → linearly interpolated y. Used for
-    pre-computed compensator schedules, soft-start ramps, etc."""
+    pre-computed compensator schedules, soft-start ramps, etc.
+
+    ``xs`` must be non-decreasing; a decreasing pair raises
+    :class:`LookupTableError` here, at construction (before, both this
+    class and the kernel's table silently returned ``ys[-1]`` past the
+    pair). A repeated x is allowed and is a step: at that x and after it
+    the table reads the last ``ys`` given for it, and the kernel's table
+    (a table setpoint of ``bind_pi_to_switch``) reads the same. Outside
+    ``xs`` the table holds its end values."""
 
     xs: tuple = ()
     ys: tuple = ()
+
+    def __post_init__(self):
+        if len(self.xs) != len(self.ys):
+            raise LookupTableError(
+                f"LookupTable1D: {len(self.xs)} xs but {len(self.ys)} ys")
+        for k in range(len(self.xs) - 1):
+            if self.xs[k + 1] < self.xs[k]:
+                raise LookupTableError(
+                    f"LookupTable1D: xs must be non-decreasing; xs[{k + 1}] = "
+                    f"{self.xs[k + 1]!r} < xs[{k}] = {self.xs[k]!r}")
 
     def update(self, *, x: float) -> float:
         if not self.xs:
@@ -1332,10 +1356,13 @@ def _pi_loop_graph(builder, pi, measured, setpoint, T: float, helper: str):
         g.add("measured", PythonBlock(lambda x: float(measured(x))),
               inputs=dict(x=_InputSource("state")), output="meas")
         meas = "channel:meas"
-    if callable(setpoint):
+    if isinstance(setpoint, LookupTable1D):   # a kernel block on 'time'
+        g.add("setpoint", setpoint, inputs=dict(x="time"), output="sp")
+        sp = "channel:sp"
+    elif callable(setpoint):
         _closure_warning(helper, "setpoint",
-                         "Build the reference in a MixedDomainBlockChain "
-                         "(LookupTable1D on 'time') for a kernel-only loop.")
+                         "Pass a pulsim.LookupTable1D on time instead "
+                         "(setpoint=LookupTable1D(xs=(t...), ys=(v...))).")
         g.add("setpoint", PythonBlock(lambda t: float(setpoint(t))),
               inputs=dict(t="time"), output="sp")
         sp = "channel:sp"
@@ -1362,7 +1389,7 @@ def bind_pi_to_switch(
     *,
     pi: PIController,
     measured: "str | Callable[[object], float]",
-    setpoint: "float | Callable[[float], float]",
+    setpoint: "float | LookupTable1D | Callable[[float], float]",
     switch,
     freq: float,
     t_start: float = 0.0,
@@ -1391,8 +1418,9 @@ def bind_pi_to_switch(
         Python call), or a callable ``state_vec -> float`` (runs through
         a ``PythonBlock``, one Python call per tick; DeprecationWarning).
     setpoint
-        A constant, or a callable ``t -> float`` for time-varying
-        references (``PythonBlock``; DeprecationWarning).
+        A constant, a :class:`LookupTable1D` on time (``xs`` in seconds,
+        read in the kernel: a step is ``xs=(0, t1, t1), ys=(a, a, b)``),
+        or a callable ``t -> float`` (``PythonBlock``; DeprecationWarning).
     switch
         Either a device name (resolved via
         ``builder.switch_index_of``) or an integer bit position.
@@ -1454,8 +1482,10 @@ def bind_pi_to_switch(
     switch_fn = graph._cxx_chain.make_pwm_gate(
         n_switches, [("duty", idx, T_PWM, 0.0)])
     # Read by periodic_steady_state: a gate driven by controller state
-    # is refused by name (the shooting state does not hold the PI).
+    # is refused by name (the shooting state does not hold the PI);
+    # _drives by simulate(): a C block on the same switch is refused.
     switch_fn._closed_loop = "bind_pi_to_switch"  # type: ignore[attr-defined]
+    switch_fn._drives = (idx,)  # type: ignore[attr-defined]
     switch_fn._graph = graph  # type: ignore[attr-defined]
     return ClosedLoop(
         switch_fn=switch_fn,
@@ -1471,7 +1501,7 @@ def bind_pi_to_duty_callable(
     *,
     pi: PIController,
     measured: "str | Callable[[object], float]",
-    setpoint: "float | Callable[[float], float]",
+    setpoint: "float | LookupTable1D | Callable[[float], float]",
     freq: float,
     t_start: float = 0.0,
 ):

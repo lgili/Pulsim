@@ -26,7 +26,7 @@
   c.)
 - [ ] 1.3 (not doing: the engine's own rule on the flux branch and RK4 on `M` (≤ 0.04 % of a fine-step reference, DECISIONS 3); no separate BDF1 path, DECISIONS 4) Tustin integrator (default) + BDF1 path for stiff regimes near saturation. — partial (2026-11-29): the in-loop device's flux branch is integrated by the engine's own rule (trapezoidal on pwl, TR-BDF2) and `M` by RK4 sub-stepping on |dH| (DECISIONS 3, 2026-11-30: the device law is RK4 and the Python `JilesAthertonModel` now uses it; the unreachable forward-Euler C++ class in `magnetics/hysteretic_inductor.hpp` was deleted with that header on 2026-11-30); no separate BDF1 path near saturation (an engine change)
 - [x] 1.4 Stamp through the existing inductor branch — flux state already in MNA; magnetization `M` is the extra device state. — DONE (2026-11-29, DECISIONS 1): one Newton flux branch on the saturable-inductor history, JA state `(H, M)` kept per entry (`pwl/interface_stamps.hpp` `accept_ja` / `capture_ja`), no dummy source; `python/tests/test_hysteretic_core_in_loop.py` (`test_handle_and_topology`: `bemf_source_id == -1`) passes on this head
-- [ ] 1.5 Output channels: `M`, `B`, `H`, `dM/dH` (instantaneous permeability). — partial (2026-11-29): `H`, `M`, `B` come from `HystereticInductor.bh_loop(res)` (a replay of the kernel's integrator), not as result channels; `dM/dH` is not exposed
+- [ ] 1.5 Output channels: `M`, `B`, `H`, `dM/dH` (instantaneous permeability). — partial (2026-11-29): `H`, `M`, `B` come from `HystereticInductor.bh_loop(res)` (a replay of the kernel's integrator), not as result channels; `dM/dH` is not exposed; 2026-12-11 (`feat/3.2-finish`): `bh_loop(res).dM_dH` is now the device law's slope at each sample in the direction H moves (`test_hysteretic_core_in_loop.py::test_the_replay_reports_the_laws_differential_susceptibility`: its step trapezoid matches the replayed ΔM/ΔH, median 1.6e-7, p99 5.1e-6, max 5.9e-3 at the turning points, at dt 5 µs; fuzz seeds 0..20 pass; flipping the direction fails it at 0.83). Still open: `M`, `B`, `H`, `dM/dH` as result channels (`res.v`/recorder rows), which is kernel recorder work
 - [ ] 1.6 GoogleTest unit tests: linear-regime equivalence vs plain `Inductor`, analytical major-loop match within 5 %.
   (Reconciled 2026-11: core/tests/layer2/test_jiles_atherton_core.cpp
   tests monotonicity, inversion and parameter refusal, not equivalence
@@ -52,7 +52,7 @@
 
 ## 4. Examples — deferred to v1.5.0 final
 
-- [ ] 4.1 `examples/scripts/run_saturable_reactor_hysteresis.py` — 50 Hz mains transformer with JA core; demonstrates residual-flux-driven inrush and B-H loop family.
+- [x] 4.1 `examples/scripts/run_saturable_reactor_hysteresis.py` — 50 Hz mains transformer with JA core; demonstrates residual-flux-driven inrush and B-H loop family. — done 2026-12-11 (`feat/3.2-finish`): the transformer's no-load primary (its magnetising branch: 230 V, 50 Hz, 350 turns on 20 cm² of `si_steel_m19`, 0.5 Ω winding) on the in-loop JA core; part 1 the loop family at 25/50/75/100/115 % of rated (rated: B_pk 1.48 T, loop 2052 J/m³; 115 %: magnetising current +71 % for +15 % voltage), part 2 the zero-crossing inrush from a demagnetised core (296.80 A) and from a +0.8 M_s remanence (533.04 A); five values guarded in `test_examples_claims.py` (a 1.48 → 1.38 T claim fails it); loop areas move 0.13 % at dt 5 µs. Review 2026-12-11: at the first 5 Ω the inrush was resistance-limited (V_pk/R = 65.05 A, remanence case at 99.6 % of it); at 0.5 Ω the cap is 650 A and the peaks sit at 46 % and 82 % of it, set by the core. The docstring says the `si_steel_m19` set gives μ_r ≈ 217 at rated flux (illustrative, not a datasheet M19)
   (Reconciled 2026-11: the inrush half ships as
   examples/scripts/run_saturable_reactor_inrush.py: 50 Hz, JA core,
   80 % residual M, inrush ratio 45.9x, B-H trace to CSV. It shows
@@ -62,6 +62,16 @@
   replays JA on a linear PSFB's magnetising current after the run and
   prints an iGSE figure from the circuit's B(t) beside it; the
   transformer is not hysteretic in the loop.)
+  Tried 2026-12-11 (`feat/3.2-finish`, not shipped): that PSFB with an ideal 2:1 transformer
+  and the in-loop JA core (ferrite N87 set, N = 6 on ETD49) across its primary, 1 ms. J-A loop
+  loss 6.55 W at dt 50 ns, 6.89 W at dt 25 ns (5 % apart); iGSE on the run's B(t) 5.66 W
+  (J-A / iGSE 1.16); B_pk 0.062 T. Not shipped because every variant prints warnings a shipped
+  script may not: on the fixed engine 70 (dt 50 ns) / 11 (dt 25 ns) current cuts of `L_leak`,
+  Newton re-steps, roundoff acceptances and "diode event iteration failed to settle"; a
+  100 Ω / 1 kΩ damper across `L_leak` does not clear them; `engine='trbdf2'` aborts at t = 0
+  ("Newton failed at t = 0.000000 with h already at h_min", worst at pri_pos). The v_m·i_m
+  sample trapezoid read 7.16 W against the loop's 6.55 W: a switched-node sample integral,
+  not a loss figure. Open: a warning-free in-loop PSFB (the trbdf2 start first)
 - [x] 4.3 `examples/yaml/hysteretic_inductor_demo.yaml` — depends on YAML support.
   (Reconciled 2026-11: shipped as examples/hysteretic_inductor_demo.yaml;
   it loads and simulates as its header says: 0.06 s at dt = 2e-5,

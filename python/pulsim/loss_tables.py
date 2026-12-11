@@ -342,11 +342,25 @@ def set_device_losses(self, device, *, junction=None, Tj=None,
     ``V_on(|i|, Tj)·|i|`` from the on-state table ``V_on``
     (:class:`pulsim.ConductionTable`, ``conduction="table"``).
 
-    When ``electrical_feedback=True`` (``engine='pwl'`` only; requires
-    ``junction=`` and ``V_on=``), whenever ``|Tj - T_ref| > dT_refresh``
-    (default 5 K) the kernel re-fits ``(V_f, g_on)`` linearly from
-    ``V_on(i, Tj)`` and parametrically refactors the PWL cache so the
-    updated on-state law takes effect on subsequent steps.
+    ``electrical_feedback`` (bool, default ``False``) lets the junction
+    temperature change the device's electrical on-state, not only its
+    heat. ``T_ref`` is the junction temperature at the first accepted
+    step; until then, and until ``|Tj - T_ref| > dT_refresh`` (kelvin,
+    default ``5.0``), the device keeps the ``g_on`` / ``V_f`` it was built
+    with. After each accepted step past that threshold the kernel re-fits
+    the on-state from ``V_on`` at the present ``Tj`` (a diode: a
+    least-squares line ``V_f + |i|/g_on`` over the table's positive
+    currents; a switch: ``g_on`` only, a line through the origin), sets
+    ``T_ref = Tj`` and refactors, so the next steps use the new values.
+    The builder is not modified; ``res.device_energy(device)
+    ["electrical_refreshes"]`` counts the refits and ``resume_from``
+    continues them. Only ``engine='pwl'`` honours it (``engine='auto'``
+    picks it when ``dt`` is given); ``'trbdf2'``, ``'dsed'`` /
+    ``'exact'`` and ``'auto'`` without ``dt`` raise ``UnsupportedError``
+    (feature ``electrical_feedback``). Refused here (``OptionsError``):
+    ``electrical_feedback=True`` without ``junction=`` (or with ``Tj=``)
+    or without ``V_on``, and a ``dT_refresh`` that is not finite and
+    ``> 0`` or is a bool. Example: ``docs/losses-and-thermal.md``.
 
     Exactly one of ``junction`` (a thermal node of the circuit,
     temperature in °C as its voltage: closed loop) or ``Tj`` (fixed °C:

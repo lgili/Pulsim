@@ -6,6 +6,13 @@ Pulsim's transient kernel supports two **fixed-step** integrators
 `RadauIIA3`) usable standalone against any user-supplied
 `f(t, x) → dx/dt` callback.
 
+!!! warning "Removed in 4.0"
+    `DormandPrince5`, `RadauIIA3` and `run_transient_adaptive` warn from 3.2
+    (`DeprecationWarning`) and are removed in 4.0: use
+    `scipy.integrate.solve_ivp(..., method='RK45' / 'Radau')` for an ODE
+    outside Pulsim, and `simulate(..., engine='trbdf2')` for a variable step.
+    See [Removed in 4.0](migration-3.0.md#removed-in-40).
+
 ## Quick decision table
 
 | Need | Use |
@@ -331,7 +338,7 @@ loop (its heat lands at each step's end), and a circuit that runs on
 another integrator than the event-driven one (pass `integrator='rk45'`).
 
 `integrator='rk45'` and `'bdf2'` on the exact engine are deprecated (a
-`DeprecationWarning`) and removed in the next release; leave `integrator`
+`DeprecationWarning`) and removed in 4.0; leave `integrator`
 unset. Until then `'rk45'` remains the way to select the event-driven
 integrator on a diode-free circuit.
 

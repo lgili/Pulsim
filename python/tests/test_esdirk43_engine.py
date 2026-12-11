@@ -376,3 +376,58 @@ def test_an_opaque_switch_fn_runs_and_agrees_with_declared_edges_and_trbdf2():
     x = np.asarray(opaque.states)[-1]
     assert np.max(np.abs(x - np.asarray(declared.states)[-1])) < 1e-7
     assert np.max(np.abs(x - np.asarray(ref.states)[-1])) < 2e-6
+
+
+def _p2_buck(R, D):
+    # numerics/p2_buck.py: the circuit of the 50-digit references of
+    # add-exact-propagator-strategy (probes/references_50_digits.py)
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 24.0)
+    b.add_switch("S", "vin", "sw", 1e3, 1e-9)
+    b.add_diode("D1", "gnd", "sw", 1e3, 1e-9, 0.0)
+    b.add_inductor("L", "sw", "vout", 100e-6)
+    b.add_capacitor("C", "vout", "gnd", 47e-6)
+    b.add_resistor("RL", "vout", "gnd", R)
+    return b, p.make_pwm_switch_fn(1e5, D, b.switch_index_of("S"), b.graph.num_switches)
+
+
+def test_ccm_buck_against_the_50_digit_reference_and_edges_landed():
+    """add-high-order-stiff-integrator 4.3 (CCM half): state at 40 T within 5e-8 A
+    and 1e-6 V of the 50-digit reference at rtol 1e-8 (measured -5.7e-9 A,
+    -7.0e-10 V; i_L reads ~5e-9 A at rtol 1e-7 and 1e-9 too, an event floor,
+    not the step error), and every gate edge is a stored row within 1e-12 s
+    (measured: exactly on it)."""
+    T = 1e-5
+    b, fn = _p2_buck(1.0, 0.5)
+    r = p.simulate(b, t_end=40 * T, engine="trbdf2", integrator="esdirk43", switch_fn=fn,
+                   rtol=1e-8, atol=1e-11)
+    # 5e-8 A (rel 4e-9): measured -5.68e-9 A, and -7.63e-9 .. +3.98e-9 A with R and C
+    # moved by up to 8 ulp (review 2026-12-10n), a round-off spread that libm / FMA
+    # differences on Linux / Windows can widen; plain TR-BDF2 at this rtol misses by
+    # 3.17e-7 A, so a silently ignored integrator= still fails
+    assert abs(np.asarray(r.i("L"))[-1] - 11.8015131102418) <= 5e-8
+    assert abs(np.asarray(r.v("vout"))[-1] - 12.2288664641139) <= 1e-6
+    t = np.asarray(r.times)
+    for edge in np.arange(1, 80) * T / 2:
+        assert np.min(np.abs(t - edge)) <= 1e-12
+
+
+def test_dcm_buck_orbit_current_against_the_50_digit_reference():
+    """4.3 (DCM half, the part that holds): after 4000 periods from rest the inductor
+    current at the rising edge is the reference's 6.00750582388986e-9 A within 1e-8 A
+    (measured -4.1e-15 A). v_C there is NOT within the task's 1e-6 V: +2.0e-6 V at
+    rtol 1e-8 (+2.6e-6 at 1e-7, -1.1e-6 at 1e-9; TR-BDF2 at 1e-8: -1.8e-6), so it is
+    held here to 1e-5 V as a regression bound and the task stays open. Neither
+    band tells the integrators apart (plain TR-BDF2: i_L +3.7e-15 A, v_C -1.83e-6 V);
+    the stored row count does: 32166 rows here, 341118 with the integrator dropped
+    (measured 2026-12-10), so the run must take fewer than 100000."""
+    T, n = 1e-5, 4000
+    b, fn = _p2_buck(50.0, 0.3)
+    r = p.simulate(b, t_end=n * T, engine="trbdf2", integrator="esdirk43", switch_fn=fn,
+                   rtol=1e-8, atol=1e-11)
+    t = np.asarray(r.times)
+    k = int(np.argmin(np.abs(t - (n - 1) * T)))
+    assert abs(t[k] - (n - 1) * T) <= 1e-12
+    assert abs(np.asarray(r.i("L"))[k] - 6.00750582388986e-9) <= 1e-8
+    assert abs(np.asarray(r.v("vout"))[k] - 8.99624708728943) <= 1e-5
+    assert len(t) < 100_000, len(t)   # esdirk43, not TR-BDF2 (341118 rows)

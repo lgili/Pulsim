@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""Adaptive transient — RL step response, dt grows by 100× toward steady state.
+"""Adaptive transient — RL step response, dt grows by 500× toward steady state.
 
 Plant: V_in (1 V step) → R (0.1 Ω) → L (1 mH) → gnd.
 Time constant τ = L/R = 10 ms.
 Sim horizon: 500 ms (50 τ — way more than needed).
 
 A fixed-dt solver with dt = 1 µs needs 500 000 steps. With variable
-dt, the driver picks tiny steps during the early exponential rise
-and grows dt by ~100× once the state has settled: 4 001 samples
-instead of 500 000. The price is accuracy: the worst error against
-the analytic i(t) is 2.0e-2 A near t = τ (0.2 % of the 10 A final
-value), against 5.0e-4 A for a fixed 1 µs run — the rtol = 1e-4 is a
-per-step target, not a bound on the accumulated error.
+dt (``simulate(..., engine='trbdf2')``), the engine starts at 1 µs
+and grows dt by 500× (1, 5, 25, 125, ... µs): it reaches the default
+step cap t_end/1000 = 500 µs by 1 ms, i.e. at 0.1 τ, in the middle of
+the rise. 1 006 samples instead of 500 000. The worst error against
+the analytic i(t) is 3.6e-4 A (0.0036 % of the 10 A final value), and
+that cap sets it, not rtol: rtol 1e-3 / 1e-4 / 1e-5 / 1e-7 give
+3.7e-4 / 3.6e-4 / 2.9e-4 / 2.5e-5 A. Pass ``dt_max`` for a tighter
+transient.
+
+This script used ``run_transient_adaptive`` (removed in 4.0): 3 601
+samples, dt up to 32.5 µs, worst error 5.8e-6 A. Both are far inside
+the 0.5 % this example claims.
 """
 
 from __future__ import annotations
@@ -45,44 +51,31 @@ def analytic_i(t):
 
 def main() -> None:
     b = build_rl()
-    # The inductor branch-current state is the one we want to compare
-    # against analytic i(t).
-    i_idx = b.pool.branch_var_id_for_inductor(
-        b.pool.last_branch_id_for_inductor("L"), b.graph) \
-            if hasattr(b.pool, "last_branch_id_for_inductor") else \
-            b.pool.branch_var_id_for_inductor(2, b.graph)
 
     print(f"  RL settling: R={R} Ω, L={L*1e3} mH, τ={TAU*1e3} ms")
     print(f"  Horizon: {T_END*1e3} ms ({T_END/TAU:.0f}·τ)")
 
-    res = p.run_transient_adaptive(
-        b,
-        t_start=0.0, t_end=T_END,
-        dt_init=1e-6, dt_min=1e-7, dt_max=200e-6,
-        atol=1e-5, rtol=1e-4,
-        segment_steps=200,
-        verbose=False,
-    )
+    res = p.simulate(b, t_end=T_END, engine="trbdf2", dt_init=1e-6,
+                     atol=1e-5, rtol=1e-4)
 
     times = np.asarray(res.times)
-    i_num = res.states[:, i_idx]
+    dts = np.diff(times)
+    i_num = np.asarray(res.i("L"))
     i_ref = analytic_i(times)
     err = np.abs(i_num - i_ref)
 
     n_samples_fixed = int(T_END / 1e-6)  # equivalent fixed-dt count
     print("\n  Adaptive transient KPI:")
-    print(f"    segments:        {len(res.dt_history)}")
     print(f"    samples kept:    {res.num_steps()} "
           f"(vs ~{n_samples_fixed} for fixed-dt at 1 µs)")
     print(f"    sample ratio:    "
           f"{n_samples_fixed / res.num_steps():.1f}×")
-    print(f"    initial dt:      {res.dt_history[0]*1e6:.2f} µs")
-    print(f"    final dt:        {res.dt_history[-1]*1e6:.2f} µs")
-    print(f"    growth ratio:    "
-          f"{res.dt_history[-1] / res.dt_history[0]:.1f}×")
-    print(f"    accepted / rej:  {res.n_accepted} / {res.n_rejected}")
+    print(f"    initial dt:      {dts[0]*1e6:.2f} µs")
+    print(f"    largest dt:      {dts.max()*1e6:.2f} µs")
+    print(f"    growth ratio:    {dts.max() / dts[0]:.1f}×")
+    print(f"    accepted / rej:  {res.stats.n_accept} / {res.stats.n_reject}")
     print(f"    max |i − i_an|:  {err.max():.3e} A")
-    print(f"    max err / I_final: {err.max() / (V_IN / R):.2%}")
+    print(f"    max err / I_final: {err.max() / (V_IN / R):.4%}")
 
     # Plot
     try:

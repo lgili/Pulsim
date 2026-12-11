@@ -4,14 +4,15 @@
 Sensored indirect field-oriented control (IFOC) of the 4 kW squirrel-cage
 IM. The controller is a ``MixedDomainBlockChain`` of kernel blocks:
 
-  i_a, i_b, i_c (from the R_s drops) ── Clarke ── Park(θ_e) ── i_d, i_q
+  i_a, i_b, i_c (the source currents) ── Clarke ── Park(θ_e) ── i_d, i_q
   i_d_ref, i_q_ref ──→ PI(i_d), PI(i_q) + dq decoupling ──→ v_d, v_q
   v_d, v_q ── Inverse Park(θ_e) ── Inverse Clarke ──→ v_a, v_b, v_c
 
   θ_e = pp·θ_m (encoder)  +  ∫ ω_sl dt,   ω_sl = i_q_ref / (T_r · i_d_ref)
 
-The only Python block is the encoder: it reads the rotor angle and speed
-that the IM observer (``make_induction_motor_observer``) integrates.
+The machine is ``CircuitBuilder.add_induction_machine_mna`` (solved inside
+the matrix); the encoder reads its speed node ``w`` and the angle node
+``th`` (θ_m = ∫ω dt, a unit VCCS into 1 F). No block runs Python.
 
 Sequence
 --------
@@ -32,16 +33,17 @@ Sequence
   ω_sl·L_s·i_d = 16.2 V at the step. (At the earlier 6 A step: without
   ω_sl in the feed-forward the rise was 4.60 ms; with the slip of the
   MEASURED i_q, 3.25 ms.) T_em reaches 90 % 3.30 ms after the step (one
-  electrical cycle there is 295 ms) and |ψ_r| stays within 1.81 % of
-  L_m·i_d_ref after it (0.66 % for the 6 A step).
+  electrical cycle there is 295 ms) and |ψ_r| stays within 1.75 % of
+  L_m·i_d_ref after it (1.81 % with the observer).
 
 Topology simplification: the controller's phase voltages drive three
 ideal sources (no inverter, no PWM), which isolates the control law.
 
-Measured here at dt = 50 µs (last 100 ms, ω_m = 125.2 rad/s, still
-accelerating): i_d = 8.001 A, i_q = 13.164 A, T_em = 25.559 Nm (+0.37 %
-on 25.465 Nm: the observer's EMF reaches the circuit one step late; the
-6 A step of the previous version read 11.659 Nm, +0.45 % on 11.607).
+Measured here at dt = 50 µs (last 100 ms, ω_m = 124.98 rad/s, still
+accelerating): i_d = 8.004 A, i_q = 13.165 A, T_em = 25.474 Nm (+0.04 %
+on 25.465 Nm). With the deprecated observer (``add_induction_motor``,
+whose EMF reached the circuit one step late) the same run read 8.001 A,
+13.164 A and 25.559 Nm (+0.37 %).
 ``test_examples_claims.py`` pins these and the rise.
 """
 
@@ -72,11 +74,18 @@ def main():
         P_rated_W=P_RATED, V_LL_V=V_LL, f_Hz=F_NOM, pole_pairs=PP)
     diag = kw.pop("_diagnostics")
     # B = 0.1 N·m·s/rad: the speed settles at T_em / B instead of running away.
-    motor = p.add_induction_motor(
-        b, name="IM", phase_nodes=("a", "b", "c"), neutral_node="n",
-        T_load=0.0, B=0.10, **kw)
+    b.add_induction_machine_mna("IM", "a", "b", "c", "n", "w", kw["R_s"],
+                                kw["L_s"] - kw["L_m"], kw["R_r"],
+                                kw["L_r"] - kw["L_m"], kw["L_m"], PP, kw["J"],
+                                B=0.10)
     b.add_resistor("R_leak", "n", "gnd", 1e6)
-    im_obs, im_b_extra = p.make_induction_motor_observer(b, motor, dt=DT)
+    # encoder angle θ_m = ∫ω dt
+    b.add_vccs("IM_th", "w", "gnd", "th", "gnd", 1.0)
+    b.add_capacitor("IM_ct", "th", "gnd", 1.0, 0.0)
+    b.add_resistor("R_th", "th", "gnd", 1e9)   # its DC path (tau 1e9 s)
+    n_state = b.pool.state_size(b.graph)
+    wi = b.node_id_of("w")
+    pa, pb = b.node_id_of("IM_psi_ra"), b.node_id_of("IM_psi_rb")
     src_idx = [b.pool.branch_var_id_for_source(s, b.graph) for s in src_ids]
 
     L_s, L_r, L_m, R_s = kw["L_s"], kw["L_r"], kw["L_m"], kw["R_s"]
@@ -87,17 +96,12 @@ def main():
     KP_I = L_sigma_s * OMEGA_CL           # PI zero on the plant pole
     KI_I = KP_I * R_s / L_sigma_s
 
-    def encoder(t):                       # sensored: the rotor's own state
-        return PP * motor.mech.theta_rad, PP * motor.mech.omega_rad_s
-
     ch = p.MixedDomainBlockChain()
-    for ph in "abc":                      # i = (v_phase - v_mid) / R_s
-        ch.add(f"vrs_{ph}", p.Subtract(), inputs=dict(a=ph, b=f"IM_R_mid_{ph}"),
-               output=f"vrs_{ph}")
-        ch.add(f"i_{ph}", p.Gain(k=1.0 / R_s), inputs=dict(x=f"channel:vrs_{ph}"),
-               output=f"i_{ph}")
-    ch.add("encoder", p.PythonBlock(encoder), inputs=dict(t="time"),
-           output=("theta_r", "omega_r"))
+    for ph in "abc":                      # stator current = -(source current)
+        ch.add(f"i_{ph}", p.Gain(k=-1.0), inputs=dict(x=f"i:V{ph}"), output=f"i_{ph}")
+    # sensored encoder: electrical angle and speed of the rotor
+    ch.add("theta_r", p.Gain(k=PP), inputs=dict(x="th"), output="theta_r")
+    ch.add("omega_r", p.Gain(k=PP), inputs=dict(x="w"), output="omega_r")
     ch.add("iq_ref", p.Comparator(threshold=T_STEP, output_high=I_Q_REF),
            inputs=dict(input_value="time"), output="iq_ref")
     ch.add("w_sl", p.Gain(k=1.0 / (Tr * I_D_REF)), inputs=dict(x="channel:iq_ref"),
@@ -142,19 +146,20 @@ def main():
     log = {k: [] for k in ("t", "i_d", "i_q", "omega", "T_em", "psi", "vd", "vq")}
 
     def step_observer(t, x):
-        im_obs(t, x)                      # rotor flux, EMF, mechanics
-        chain_obs(t, x)                   # the controller, on the same step
+        chain_obs(t, x)                   # the controller
         log["t"].append(t)
         log["i_d"].append(ch.get("i_d"))
         log["i_q"].append(ch.get("i_q"))
-        log["omega"].append(motor.mech.omega_rad_s)
-        log["T_em"].append(motor.last_T_em_Nm)
-        log["psi"].append(math.hypot(motor.psi_r_alpha_Wb, motor.psi_r_beta_Wb))
+        log["omega"].append(x[wi])
+        # T_em = 1.5·pp·(L_m/L_r)·(λ_rα·i_sβ − λ_rβ·i_sα), the machine's own law
+        log["T_em"].append(1.5 * PP * (L_m / L_r)
+                           * (x[pa] * ch.get("i_be") - x[pb] * ch.get("i_al")))
+        log["psi"].append(math.hypot(x[pa], x[pb]))
         log["vd"].append(ch.get("vd_ff"))      # before the limiter
         log["vq"].append(ch.get("vq_ff"))
 
     def b_extra(t):
-        out = list(im_b_extra(t))
+        out = [0.0] * n_state
         # a voltage source's b_extra row carries -V
         for idx, name in zip(src_idx, ("v_a", "v_b", "v_c")):
             out[idx] -= ch.get(name)
