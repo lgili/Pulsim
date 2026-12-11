@@ -1,0 +1,69 @@
+## MODIFIED Requirements
+
+### Requirement: Transient Newton Roundoff Acceptance
+
+A Newton solve taken by a transient engine SHALL return its last
+iterate instead of failing, when its iteration budget is exhausted
+without the absolute convergence test passing, if the step `dx` did
+not contract over its last two iterations, `‖dx‖∞` is at most 1e-6 of
+`max(1, ‖x‖∞)`, and the row-wise backward error
+`max_i |f_i| / (|J|·|x| + |b|)_i` is at most eight times the machine
+epsilon, with `|J|·|x| + |b|` the sum of the magnitudes of the terms
+the row is made of. Every such acceptance SHALL be recorded in the
+result (count, the largest backward error, the row it came from) and
+reported to the user once per run, and an abort whose acceptance
+check declined SHALL say which condition failed. The absolute tolerances `tol_newton_dx` and
+`tol_newton_res` SHALL keep their meaning and their defaults, and a
+solve that passes the absolute test SHALL return exactly what it
+returned before.
+
+#### Scenario: Series inductors below the roundoff floor
+- **GIVEN** 10 V, 10 Ω, two series 100 µH inductors carrying 0.9 A and
+  a Shockley diode
+- **WHEN** it runs on the fixed engine at dt = 1e-11, 1e-12 and 1e-13 s
+- **THEN** each run completes (each aborts with `‖dx‖` = 2^-29, 2^-26,
+  2^-23 without this change) and reports its roundoff acceptances
+- **AND** the inductor current's change over the run, divided by
+  `dt/L`, equals that of the dt = 1e-8 s, 10 mH run (no acceptance) to
+  1e-3 relative
+
+#### Scenario: A converging run is unchanged
+- **GIVEN** a circuit whose every Newton solve passed the absolute
+  test before
+- **WHEN** it runs with the acceptance enabled
+- **THEN** its states are bit-identical and no roundoff acceptance is
+  recorded
+
+#### Scenario: A bouncing iterate is still refused
+- **GIVEN** the phase-shifted full bridge with PWL rectifier diodes and
+  a hysteretic primary at dt = 2 ns on the 2.x fixed-step settings
+  (`discontinuity_restart=False`, `device_path='legacy'`; the test
+  harness's `next_defaults.legacy()`), whose Newton iterate bounces at a
+  residual near its rounding, untied and with the secondary's tie
+  stiffened (at 10 ns the tie retry now converges)
+- **WHEN** it runs
+- **THEN** the roundoff acceptance does not accept it and the run
+  aborts with the floating-subnet diagnostic, which says the tie retry
+  was tried
+
+#### Scenario: An isolated island's tie is stiffened only on the fixed engine's last walk
+- **GIVEN** the same bridge with a hysteretic primary at dt = 10 ns on
+  the same 2.x settings, whose failed solves the direct form cannot
+  finish either
+- **WHEN** it runs on the fixed engine
+- **THEN** a third walk of the dt halvings retries those solves with the
+  preflight tie of the isolated secondary (its only path to ground)
+  stiffened to 1 kOhm, accepts a solve only when the tied step passes
+  the absolute `dx` test and the ORIGINAL equations' residual passes
+  the existing residual test, counts the accepts and the largest
+  residual left in `counters`, and warns once
+- **AND** a circuit with no isolated island aborts as before
+
+#### Scenario: The release defaults do not reach the tie walk
+- **GIVEN** the same bridge with a hysteretic primary at dt = 2 ns and
+  at dt = 10 ns on the release defaults (the restart rule's start,
+  `device_path='interface'`)
+- **WHEN** it runs on the fixed engine
+- **THEN** it completes, takes no tie (`newton_tie_accepts` = 0, the
+  largest tie residual 0) and the output at 2 ns is within 2 % of the
+  same circuit at 50 ns
