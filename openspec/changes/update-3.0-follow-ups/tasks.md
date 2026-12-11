@@ -756,6 +756,18 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   C++ line. Notebooks 26 and 27 now run the fixed step at 0.2 µs (no current cut; 27 fixed vs
   TR-BDF2 `vout_mean_tail` 5.4732 V vs 5.4729 V). Done when each runs clean on that build and
   its stored stderr holds no warning and no local kernel path. Open
+- [ ] 13.13 (2026-12-11) The fixed engine's edge split stores an inner event's right limit
+  whose inductor currents jump. Reproducer `probes/psfb_right_limit_spike.py` (the shipped PSFB
+  to 391 µs, dt 20 ns): at 390.4805 µs the body diodes D_HS_A and D_LS_B turn off at zero
+  current while HS_A and LS_B stay on (mask idx 4 and 7 only). The stored samples are
+  continuous (max |v(pri_pos)| 100.1 V); the right-limit row moves the L_leak state from
+  -2.0e-7 A to -6.25e-2 A and reads v(pri_pos) = 2.4e12 V, so `simulate()` warns that the node
+  reached 2.4e12 V. Three such events in 391 µs (1.6e10, 1.5e8, 2.4e12 V); at dt 10 ns four,
+  up to 2.2e13 V (-0.454 A). None with `enable_substep_state_correction=False` (max 171 V).
+  The printed V_out does not read the rows: 15.1145 V at dt 20 ns and 10 ns. A smaller
+  circuit (full bridge into L, R or L‖R, no transformer) did not reproduce it. Done when the
+  right limit at a zero-current diode turn-off keeps every inductor current to round-off and
+  the shipped script prints no voltage warning. Open (C++)
 
 ## 14. Verification
 - [ ] 14.1 Per landed item: the gates of `AGENT_RULES.md` (identity, ctest, full pytest,
