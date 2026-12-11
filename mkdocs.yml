@@ -146,6 +146,7 @@ nav:
       - 'Transmission Line (Bergeron)': transmission-line.md
       - 'Custom Code Blocks (C / C++ / Python)': c-block.md
       - 'Numerical Solvers (Phase 2)': solvers.md
+      - 'Choosing an integrator': integrators.md
       - API Reference: api-reference.md
       - 'Result Reference': result-reference.md
       - 'Probes': probes.md
