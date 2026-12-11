@@ -32,8 +32,8 @@ for eng, kw in [("pwl", dict(dt=1e-9)), ("trbdf2", dict(dt=1e-9)), ("trbdf2", {}
     t, pq = np.asarray(r.times), np.asarray(r["p(Q)"])
     trap, summ = {}, {}
     for w, (a, c) in W.items():
-        m = (t >= a) & (t <= c)
-        trap[w] = np.trapezoid(pq[m], t[m])
+        tt = np.union1d(t[(t > a) & (t < c)], [a, c])   # the window's own ends
+        trap[w] = np.trapezoid(np.interp(tt, t, pq), tt)
         summ[w] = [d for d in p.device_loss_summary(b, r, t_from=a, t_to=c)
                    if d["name"] == "Q"][0]["E_total"]
     print(f"{eng:6s} {str(kw):32s} n={len(t):6d} peak {pq.max():7.3f} W | trapezoid "

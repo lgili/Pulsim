@@ -797,13 +797,59 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   output rule and is refused on trbdf2 (UnsupportedError), so it cannot help. References
   (pwl dt 1 ns, and trbdf2 capped at dt 1 ns, agree): turn-on energy 10.777 µJ, turn-off
   10.777 µJ, whole run 187.543 µJ, peak p(Q) 14.40 W (= V²/4R). At trbdf2 defaults the
-  sample trapezoid reads 11.278 / 10.382 / 188.371 µJ (+4.6 % / −3.7 % / +0.4 %) and
+  sample trapezoid reads 12.000 / 10.382 / 188.371 µJ (+11.3 % / −3.7 % / +0.4 %; first
+  recorded as 11.278 µJ, +4.6 %: that sum stopped at the last row before 3 µs, 2.8 µs) and
   `device_loss_summary` (t_from/t_to windows) reads 13.021 / 11.855 / 190.865 µJ
   (+20.8 % / +10.0 % / +1.8 %), peak 12.40 W. The summary is a user-visible wrong number at
   defaults, worse than the samples it is built from. Done when a stateless switching circuit
   on trbdf2 defaults reports its switching energies within 1 % (a step bound from the
   sources' and gates' ramps, or a loss integral that does not read a coarse grid), with a
   test. Open
+  - Diagnosis (2026-12-11, `probes/trbdf2_loss_summary_quadrature.py`). Where the number comes
+    from: for `igbt_level1` / `mosfet_level1` the summary is Python post-processing
+    (`losses.py`, the static-Newton-kinds branch). It reads v across the device from the stored
+    states and i from the kernel's device law at each stored state
+    (`_pulsim.static_device_readings`) and at each step's start state (right limits). It
+    integrates each step as the exact integral of the product of the two per-step lines
+    (`_result_views.pl_integral_product`: h·(2a_v·a_i + a_v·c_i + c_v·a_i + 2c_v·c_i)/6), which
+    exceeds the trapezoid of the sampled products by −h·Δv·Δi/6 per step. No kernel accumulator
+    and no stage points are involved. Recomputed on the run's samples, that rule gives the
+    summary to the last digit (13.0205 / 11.8551 µJ).
+  - Per step across the turn-on ramp (µJ; reference = pwl dt 1 ns, p interpolated at the step
+    ends): 0.062→0.262 µs (v 24→7.53 V, i 0→1.647 A): trapezoid 1.240, summary 2.144,
+    reference 0.695; 0.262→0.462 µs (7.53→1.61 V, 1.647→2.239 A): 1.601 / 1.718 / 0.924; the
+    held steps after it agree (0.7217). Turn-off: 51.6→51.8 µs (1.61→22.59 V, 2.239→0.141 A):
+    0.681 / 2.147 / 1.338; 51.8→52.0 µs: 0.319 / 0.326 / 0.057. The whole commutation falls
+    inside one or two 0.2 µs steps of a 1 µs ramp.
+  - Separating the causes (summary / trapezoid against the reference, turn-on and turn-off): at
+    defaults +20.8 % / +11.3 % and +10.0 % / −3.7 %; with the step capped at ramp/20 (dt 50 ns)
+    +1.5 % / −0.2 % and +1.9 % / +0.2 %; at ramp/100 +0.08 % / −0.00 %. So both: the coarse
+    step is the large part, and the summary's rule adds h·|Δv·Δi|/6 on every step where v and i
+    move in opposite directions (a resistive commutation), still +1.5–1.9 % at ramp/20.
+  - Recommendation: fix the step first (13.16 shows that alone is +278 % on a real leg, where the
+    rule adds nothing). Keep the line-product rule: it went in for the i² of a DCM diode's
+    down-ramp (`pl_integral_product` docstring: +16 % with the trapezoid), and on a resistive
+    commutation neither rule is exact on a step that holds the whole transition. Re-measure
+    the rule's +1.5–1.9 % once the step resolves the ramp.
+- [ ] 13.16 (2026-12-11) `device_loss_summary` at `trbdf2` defaults on circuits with reactive
+  state (`probes/loss_summary_realistic.py`; refined = pwl and trbdf2 both at a tenth of the
+  usual dt, which agree). (a) The double pulse with a Lauritzen body diode: DUT turn-on
+  134.98 vs 134.94 µJ, turn-off 158.53 vs 158.47 µJ, whole run 295.24 vs 295.15 µJ (+0.03 %);
+  freewheel diode within 0.14 %. (b) The `mos_l1` chopper (edges at 190 / 195 µs; refined pwl
+  and trbdf2 at dt 1 ns agree to 0.01 µJ; pwl at 10 ns is itself 2–16 % off): M1 turn-on
+  69.70 vs 69.26 µJ (+0.6 %), turn-off 1.182 vs 1.181 µJ (+0.1 %), whole run 1098.4 vs
+  1093.4 µJ (+0.5 %). (c) An IGBT half-bridge leg (Level-1 IGBTs, PWL diodes, 5 A into
+  1 mH, 100 ns gate ramps): Q1 turn-on 57.13 vs 15.13 µJ (+278 %), turn-off 20.63 vs
+  15.92 µJ (+30 %), whole run 1624.2 vs 1387.6 µJ (+17 %); Q2, D1, D2 within 0.2 % on their
+  turn-off and whole-run windows; their turn-on windows hold a few nJ (D2 −8.9 %, Q2 −1.7 %). On (c) the sample trapezoid reads the same as the summary (57.12 / 20.63 /
+  1624.07 µJ: the load current holds across a step, so Δi·Δv ≈ 0): the error is the step
+  alone. With the step capped at ramp/20 (5 ns) it is still +8.6 % on and +16 % off
+  (16.43 / 18.51 µJ). TR-BDF2 at defaults takes 1114 rows over 4 periods; the error estimate
+  sees only the inductor current, which is continuous through the commutation, and the
+  Level-1 IGBT has no capacitance, so nothing bounds the step on the gate ramp. Done when a
+  Level-1 switch without capacitance on a gate ramp reports its switching energies within
+  2 % at `trbdf2` defaults (a step bound on the ramps of the sources that drive a gate, or
+  an error signal from the device), with a test on (c). Open (C++)
 
 ## 14. Verification
 - [ ] 14.1 Per landed item: the gates of `AGENT_RULES.md` (identity, ctest, full pytest,
