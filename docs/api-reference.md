@@ -733,6 +733,15 @@ sm.response([0.0])                   # H(z=1): d v_out / d D = 23.09 V
   transient; `sensitivities=` and nonlinear devices are refused.
   `run_periodic_shooting` / `run_harmonic_balance` are deprecated
   delegates of it.
+
+* **Relaxed closure on `trbdf2`.** Only when `rtol` is not passed:
+  if the error estimate stalls three times above 1e-9 on the period
+  map's event-location noise and fits within 100× of it, the closure
+  is relaxed to 1e-8, then 1e-7. The result records it in
+  `r.reached_rtol` (1e-9 when nothing was relaxed) and a
+  `RuntimeWarning`, once per call at your line, names both closures.
+  An `rtol` you pass (1e-9 included) is never relaxed: it raises
+  `ConvergenceError` instead.
 * **Gate state.** An open-loop `switch_fn` may hold state it only
   reads (a PWM object with `duty` and `f_sw` attributes, a closure over
   a float). Before the solve the gate is evaluated at 257 points over
