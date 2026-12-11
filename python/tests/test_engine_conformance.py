@@ -674,6 +674,41 @@ def test_multimask_window_is_grid_exact_on_pwl(f, d, dt):
     assert set(np.argmax(per, axis=1).tolist()) == {round(d / (f * dt))}
 
 
+def test_multimask_narrow_window_is_taken_by_the_pwl_edge_split():
+    # event-queue 1.3: with enable_substep_state_correction the fixed engine
+    # splits its step at next_edge, so a 1 us window between grid points
+    # (dt = T/7) is taken every period: i_L(20 T) is the exact solution with
+    # the windows (measured -9.6e-6, the trapezoid's own error: the run
+    # without them misses its own exact solution by -9.5e-6), 1e-3 away from
+    # the one without. Without the split the window is not seen.
+    T = 1e-3
+
+    def i_end(window):
+        i, t = 0.0, 0.0
+        for j in range(20):
+            for t1, v in (((j + 0.5) * T, 10.0), ((j + 0.501) * T, 0.0 if window else 10.0),
+                          ((j + 1) * T, 10.0)):
+                i, t = v / 10 + (i - v / 10) * math.exp(-10 * (t1 - t)), t1
+        return i
+
+    hi = p.SwitchStateMask(2)
+    hi.set(0, True)
+    lo = p.SwitchStateMask(2)
+    lo.set(1, True)
+    got = {}
+    for split in (True, False):
+        fn = p.NativeMultiMaskPwm(T, [0.5, 0.501, 1.0], [hi, lo, hi])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(_half_bridge(1.0), 20 * T, engine="pwl", dt=T / 7, switch_fn=fn,
+                           enable_substep_state_correction=split)
+        got[split] = float(np.asarray(r.i("L"))[-1])
+        if split:
+            assert r.n_restart_steps >= 40                # every edge restarts
+    assert got[True] == pytest.approx(i_end(True), rel=2e-5)
+    assert got[False] == pytest.approx(i_end(False), rel=2e-5)
+
+
 def test_pwm2_on_trbdf2_unchanged_by_the_adapter():
     T, D = 1e-4, 0.37
     b = _half_bridge(1e-3)
