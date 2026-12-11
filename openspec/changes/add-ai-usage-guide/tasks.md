@@ -219,6 +219,7 @@
       `python scripts/generate_stubs.py --check` and the full pytest, so
       the `requires=matplotlib` blocks execute.
       (Still open: the CI step needs a Linux stubgen run to compare against the committed macOS stub, and none can be run here.)
+      (2026-12-10: the step is added to the Linux / 3.12 leg of `python-tests`, after the matplotlib install and before pytest: `python scripts/generate_stubs.py --check` against the installed wheel, stubgen from `.[dev]`. Not run locally: pybind11-stubgen 3.0.0 is not installed on the maintainer's machine and was not downloaded in that session; the dependency-free `python/tests/test_stubs.py` passes (13) against the 3c7b86c0 extension. Open until the step is seen green on Linux CI: its first run is the Linux-vs-macOS comparison; if it fails, the diff it prints is what to reconcile.)
 - [x] 8.2 `.github/workflows/publish.yml`: extend `CIBW_TEST_COMMAND` to
       run `python -m pulsim.guide --path` and to assert that `py.typed`
       and `_pulsim.pyi` exist in the installed package.
