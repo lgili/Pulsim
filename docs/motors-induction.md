@@ -1,17 +1,17 @@
 # Induction Motors
 
-Pulsim ships a three-phase squirrel-cage **induction motor** (IM) as part of
-the v1.5 Phase 2 physics-parity release. The model is a 5th-order dq
-stationary-frame representation that plugs into the same observer pattern
-already used by the `PMSM` and `BLDC` motors.
+Pulsim ships a three-phase squirrel-cage **induction motor** (IM): a
+5th-order stationary-frame model solved inside the circuit matrix
+(`add_induction_machine_mna`). The v1.5 Python observer
+(`add_induction_motor`) is deprecated and is removed in 4.0.
 
-## MNA-native machine (`add_induction_machine_mna`)
+## Quick start: the MNA-native machine (`add_induction_machine_mna`)
 
 `b.add_induction_machine_mna(...)` solves the machine INSIDE the circuit
 matrix: no one-step lag, second order on `pwl` (a three-phase start
 needs the restart rule, the default since 3.0; below) and adaptive on `trbdf2`, and the machine is a device the
 engine conformance matrix knows (`InductionMachineMna`; `dsed` and the AC
-sweep refuse it by name). The observer below stays for existing scripts.
+sweep refuse it by name). Use it for new work.
 
 ```python
 import math
@@ -59,12 +59,13 @@ YAML: `type: induction_machine` (keys `phase_nodes`, `neutral_node`,
 `omega_node`, `R_s`, `L_ls`, `R_r`, `L_lr`, `L_m`, `pole_pairs`, `J`,
 optional `B`, `T_load`, `omega0`), or the legacy `type: induction_motor`
 with `model: mna` (it keeps `L_s`, `L_r` and needs `omega_node`,
-`pole_pairs`, `J`). The default `model` is still `observer`.
+`pole_pairs`, `J`). Without `model`, `type: induction_motor` still loads the
+observer's topology (per-phase R, σL and a back-EMF source that a Python
+chain block drives); write `type: induction_machine` for new netlists.
 
-## Quick start (observer, deprecated)
+## The observer (deprecated)
 
-The observer below warns from 3.2 and is removed in 4.0; use
-`add_induction_machine_mna` above for new work.
+For existing scripts only: it warns from 3.2 and is removed in 4.0.
 
 ```python
 import pulsim as p

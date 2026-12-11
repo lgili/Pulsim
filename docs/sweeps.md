@@ -34,6 +34,19 @@ mc = p.monte_carlo(c, distributions={"RL.R": lambda rng: rng.uniform(9.0, 11.0)}
 mc.kpis["vout"].mean(), mc.kpis["vout"].std()
 ```
 
+Point 4 (`Lbase = 220e-6`, `RL.R = 5`) equals a direct call bit for bit:
+
+```python
+direct = p.simulate(c.with_params({"Lbase": 220e-6}).with_value("RL.R", 5.0),
+                    2e-3, dt=1e-7, switch_fn=pwm)
+assert kpis(direct, {})["vout"] == sw.kpis["vout"][4]
+print(sw.backend, sw.counters)
+```
+
+```text
+kernel {'kernel_points': 5, 'symbolic_analyses': 0, 'preflights': 1}
+```
+
 ## What a point is
 
 - `params` keys are a declared parameter's name (`"Lbase"`, re-valued
@@ -41,8 +54,7 @@ mc.kpis["vout"].mean(), mc.kpis["vout"].std()
   `with_value`). `sweep` runs the Cartesian product; `shape` is the grid
   shape and `params[name][i]`, `kpis[name][i]` belong to run `i`.
 - A point is the same run as `p.simulate(c.with_params(...).with_value(...),
-  ...)` with the same keywords, bit for bit (the last row of the example
-  equals a direct call at `Lbase = 220e-6`, `RL.R = 5`).
+  ...)` with the same keywords, bit for bit (point 4 above).
 - The first argument may also be a function `(**params) -> CircuitBuilder`;
   every point then builds its own circuit and runs through `simulate()`.
 - `kpi_fn(res, params)` returns a dict of floats. On a variable-step
