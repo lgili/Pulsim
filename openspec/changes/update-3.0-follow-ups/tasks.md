@@ -946,6 +946,13 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   3 MV variant 22 of 25 (15 before). Circuits and scripts: `review_2026-12-11b/cir/ll13_*.yaml`,
   `.scratch/r11/gridbig.py` in the C++ worktree. Done when: no draw stores a row above 3.1.0's
   largest on these three cases without fewer runs completing.
+- [ ] 13.20 Open (2026-12-11): the stage-point interpolation test of
+  `update-trbdf2-commutation-resolution` is TR-BDF2-only (it reads the trapezoidal stage;
+  ESDIRK43 has none), so on `integrator='esdirk43'` a capacitance-free switch node is still
+  crossed in one or two steps: the IGBT leg's worst Q1 edge +545 %, whole run +27 %
+  (`test_trbdf2_commutation_resolution.py::test_esdirk43_is_exempt` pins that the test is
+  off there). Known-limitations section added. A fix would test ESDIRK43's own stage values
+  against the step's dense output. Open (C++)
 
 ## 14. Verification
 - [ ] 14.1 Per landed item: the gates of `AGENT_RULES.md` (identity, ctest, full pytest,

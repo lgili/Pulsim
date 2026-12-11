@@ -561,6 +561,18 @@ TR-BDF2 (re-measured 2026-12-03). The same row sparsity makes waveforms and
 trapezoid KPIs read from an `esdirk43` run coarser than TR-BDF2's at the same
 `rtol` (switching energy of the LLC benchmark: +3.2 % against +0.2 %).
 
+## On `integrator='esdirk43'`: switching energies at a capacitance-free switch node
+
+The stage-point interpolation test (`interp_tol`, 3.2) that resolves a commutation at a switch
+node with no capacitance (a Level-1 MOSFET or IGBT, or a PWL switch, with no Cds / Cgd /
+snubber there) is TR-BDF2's: it reads TR-BDF2's trapezoidal stage, and `integrator='esdirk43'`
+has none, so it is off there. On ESDIRK43 the step controller still has no error signal for
+that node and a gate ramp is crossed in one or two steps. Measured 2026-12-11 on the IGBT
+half-bridge leg of `python/tests/test_trbdf2_commutation_resolution.py` (100 ns gate ramps,
+`device_loss_summary` per Q1 edge): worst edge +545 %, whole run +27 % (TR-BDF2 defaults:
++0.18 % / +0.02 %). Use the default integrator for switching energies, or cap the step at
+about 1/100 of the gate ramp with `dt`. Tracked as `update-3.0-follow-ups` 13.20.
+
 ## On default options: the exact engine on large linear circuits
 
 `engine='dsed'` builds a dense propagator for each mode. Its default output

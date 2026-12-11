@@ -291,6 +291,8 @@ def test_esdirk43_is_exempt():
     # trapezoidal stage at a fixed fraction of the step and keeps its own
     # embedded estimate, so the test is off there whatever interp_tol says.
     # Its steps are interp_tol-independent and its counter stays 0.
+    # Measured there: the leg's worst Q1 edge +545 %, whole run +27 %
+    # (known-limitations; update-3.0-follow-ups 13.20).
     runs = [leg_errors(integrator="esdirk43", interp_tol=k)[2] for k in (0.0, 1e-3)]
     assert all(r._trbdf2_stats["n_interp_rejects"] == 0 for r in runs)
     assert list(runs[0].times) == list(runs[1].times)
