@@ -291,14 +291,27 @@ def test_an_independent_rail_does_not_set_the_scale():
 
 def test_interp_standdowns_are_counted():
     """The interpolation test's stand-downs are counted per cause. bridge1_vf07 at the
-    defaults: a reject chain reaches the step floor at a turn-on (1, 2026-12-11), retaken
-    at the chain's first step with the test off over it."""
+    defaults: a reject chain reaches the step floor at a pair turn-on, retaken at the
+    chain's first step with the test off over it. How many turn-ons do so is decided at
+    round-off (the default settle's turn-on chain, update-3.0-follow-ups 13.22): 1 on the
+    nominal values on macOS, 0 on Windows, 1 to 11 over ulp draws of C. Five draws
+    (C x (1 + k 2.2e-16), k = -4..4 step 2) read 27 together on macOS, none of 51 draws
+    read 0: the floor cause must show on at least one of them."""
     from tests.oracles import lcp_pulsim_bridge as B  # noqa: PLC0415
-    r = p.simulate(B.FAMILIES["bridge1_vf07"].builder(0.0), t_end=0.2, engine="trbdf2")
-    st = r._trbdf2_stats
-    parts = [st[f"n_interp_standdowns_{k}"] for k in ("jump", "floor", "newton")]
-    assert st["n_interp_standdowns"] == sum(parts)
-    assert st["n_interp_standdowns_floor"] > 0
+    add_c = p.CircuitBuilder.add_capacitor
+    floors = 0
+    for k in (-4, -2, 0, 2, 4):
+        p.CircuitBuilder.add_capacitor = (
+            lambda self, n, a, c, v, *r, _k=k, **kw: add_c(self, n, a, c, v * (1 + _k * 2.2e-16), *r, **kw))
+        try:
+            b = B.FAMILIES["bridge1_vf07"].builder(0.0)
+        finally:
+            p.CircuitBuilder.add_capacitor = add_c
+        st = p.simulate(b, t_end=0.2, engine="trbdf2")._trbdf2_stats
+        parts = [st[f"n_interp_standdowns_{c}"] for c in ("jump", "floor", "newton")]
+        assert st["n_interp_standdowns"] == sum(parts)
+        floors += st["n_interp_standdowns_floor"]
+    assert floors > 0
     off = p.simulate(B.FAMILIES["bridge1_vf07"].builder(0.0), t_end=0.2, engine="trbdf2",
                      interp_tol=0.0)._trbdf2_stats
     assert off["n_interp_standdowns"] == 0
