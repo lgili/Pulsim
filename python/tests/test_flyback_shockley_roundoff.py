@@ -9,7 +9,6 @@ import warnings
 
 import numpy as np
 import pulsim as p
-import pytest
 
 T_END, PER, ON = 40e-6, 4e-6, 1.6e-6
 
@@ -60,11 +59,10 @@ def errors(r, ref, signals):
 # i(T1.p) 4.0e-6, i(T1.s) 5.0e-5 of range (the last at the 37.85 us turn-off). The
 # bounds are ~4x. v(drain) is not compared: in the idle interval it floats behind
 # 1e7 Ohm and two pwl runs (dt 1 ns, 0.5 ns) disagree there by 0.8 of its range.
-# Still open: on 19 of 100 value draws (every R and C moved by -8..+8 steps of 2.2e-16)
-# the same turn-off takes more than 130 round-off accepts in a row and the run stops
-# with NewtonRoundoffBudgetExceeded; whether the nominal values do is a round-off draw.
-@pytest.mark.xfail(strict=False, raises=p.NewtonRoundoffBudgetExceeded,
-                   reason="round-off budget at the output diode's turn-off on ~1 in 5 draws (open)")
+# On 19 of 100 value draws (every R and C moved by -8..+8 steps of 2.2e-16) the
+# same turn-off then took more than 130 round-off accepts in a row and stopped at
+# the run budget; an accept whose step is at the rounding propagated to each
+# component is no longer counted (100 of 100 run).
 def test_clamped_flyback_tight_tolerance_runs_and_agrees_with_pwl():
     r = run(True, "trbdf2", rtol=1e-8, atol=1e-12)
     ref = run(True, "pwl", dt=5e-10)

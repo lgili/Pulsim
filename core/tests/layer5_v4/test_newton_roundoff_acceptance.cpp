@@ -179,6 +179,86 @@ TEST_CASE("Roundoff acceptance: the run budget refuses a run of accepts "
     REQUIRE(ro.total == 2);
 }
 
+// Cycle's row, but the device cycles +r, -r ulps at a residual of r ulps on a
+// row of slope 1: a step r u that rounding of the iterate's own terms
+// (~2e9 A, omega_max of it ~30 u) cannot explain once r = 1000.
+struct BigCycle {
+    long r;
+    Real operator()(const Vector& x, sparse::Matrix& J_nl, Vector& f_nl,
+                    const Graph&, const DevicePool&) const {
+        const Real u = std::ldexp(1.0, -23);
+        const long n = std::lround((-x[1] - 1e9) / u);
+        J_nl.setZero();
+        f_nl.setZero();
+        if (n == 0 || n == r) {
+            const Real f = n == 0 ? static_cast<Real>(r) : -static_cast<Real>(r);
+            f_nl[0] = (f + static_cast<Real>(n)) * u;
+            J_nl.coeffRef(0, 1) = 0.0;
+        }
+        return 0.0;
+    }
+};
+
+TEST_CASE("Roundoff acceptance: the variable-step run budget does not count an "
+          "accept at its own rounding and still counts one the start state's "
+          "scale let through",
+          "[v2][newton][roundoff]") {
+    Graph g;
+    g.add_node("n0");
+    g.add_branch(0, g.ground(), BranchKind::Source);
+    g.add_branch(0, g.ground(), BranchKind::PassiveLinear);
+    DevicePool pool;
+    pool.add_voltage_source(0, {.V = 1e9});
+    pool.add_resistor(1, {.G = 1.0});
+    PwlStateSpaceCache cache(g, pool);
+    cache.build();
+    const auto& seg = cache.lookup(SwitchStateMask(0));
+    {
+        // steps of 4..10 u at the solution: inside the rounding propagated to
+        // i, so each accept is a floating-point fixed point: not counted
+        NewtonRoundoffAcceptance ro;
+        ro.enabled = true;
+        ro.judge_own_scale = true;
+        ro.cap_by_row_rounding = true;
+        ro.max_consecutive = 2;
+        for (int k = 0; k < 3; ++k) {
+            const Cycle cyc;
+            (void)solve_with_newton_b_extra(
+                seg, cyc, g, pool, x_start(seg), Vector::Zero(seg.state_size), 10,
+                1e-9, 1e-9, false, false, nullptr, &ro);
+            REQUIRE(ro.accepted);
+        }
+        REQUIRE(ro.consecutive == 0);
+        REQUIRE(ro.total == 3);
+    }
+    {
+        // a start state at 1e13 A (a wrong one, as ll16's DC operating point
+        // was): its row scale accepts 1000-u steps the iterate's own terms
+        // cannot explain. Counted: the third raises the budget error.
+        NewtonRoundoffAcceptance ro;
+        ro.enabled = true;
+        ro.judge_own_scale = true;
+        ro.cap_by_row_rounding = true;
+        ro.max_consecutive = 2;
+        Vector x0 = x_start(seg);
+        x0[1] = -1e13;
+        const BigCycle dev{1000};
+        for (int k = 0; k < 2; ++k) {
+            (void)solve_with_newton_b_extra(seg, dev, g, pool, x0,
+                                            Vector::Zero(seg.state_size), 10, 1e-9,
+                                            1e-9, false, false, nullptr, &ro);
+            REQUIRE(ro.accepted);
+            REQUIRE_FALSE(ro.fixed_point);
+        }
+        REQUIRE(ro.consecutive == 2);
+        REQUIRE_THROWS_AS(solve_with_newton_b_extra(seg, dev, g, pool, x0,
+                                                    Vector::Zero(seg.state_size), 10,
+                                                    1e-9, 1e-9, false, false, nullptr,
+                                                    &ro),
+                          NewtonRoundoffBudgetExceeded);
+    }
+}
+
 TEST_CASE("Roundoff acceptance: a limit cycle without net contraction "
           "is accepted at every budget",
           "[v2][newton][roundoff]") {

@@ -15,7 +15,21 @@ reported to the user once per run, and an abort whose acceptance
 check declined SHALL say which condition failed. The absolute tolerances `tol_newton_dx` and
 `tol_newton_res` SHALL keep their meaning and their defaults, and a
 solve that passes the absolute test SHALL return exactly what it
-returned before.
+returned before. More than a run budget (default 130) of consecutive
+accepted solves with no converged solve between them SHALL abort the run
+with `NewtonRoundoffBudgetExceeded`; on the variable-step engine an accept
+whose last step is, in every component, within the rounding propagated to
+that component from the iterate's own row magnitudes SHALL NOT be counted
+in that run (nor end it).
+
+#### Scenario: A turn-off at the step floor is not an untracked run
+- **GIVEN** a Shockley-diode flyback with an RCD clamp at rtol 1e-8,
+  atol 1e-12, whose output diode's turn-off takes more than 130 round-off
+  accepts at h_min on 19 of 100 value draws
+- **WHEN** it runs on the variable-step engine
+- **THEN** all 100 draws complete
+- **AND** a run of accepts that only a large start state's row scale let
+  through still raises `NewtonRoundoffBudgetExceeded`
 
 #### Scenario: Series inductors below the roundoff floor
 - **GIVEN** 10 V, 10 Ω, two series 100 µH inductors carrying 0.9 A and

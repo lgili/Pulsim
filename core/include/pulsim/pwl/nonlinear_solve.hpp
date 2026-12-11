@@ -217,6 +217,8 @@ struct NewtonRoundoffAcceptance {
     /// Run budget: the longest run of accepted solves with no converged
     /// solve between them. Accepts are for isolated solves; a run of
     /// them is a state the solver is not tracking (BUDGET in DECISIONS).
+    /// With cap_by_row_rounding an accept at its own propagated rounding
+    /// is not counted (design.md D6).
     Size max_consecutive = Size{130};
     /// Also judge a floating-point fixed point at its own magnitudes
     /// (DECISIONS 12). Off: the 2.1.0 test (start-state scale only), which
@@ -1175,8 +1177,11 @@ inline void solve_with_newton_in_place(
         // down to h_min. A diverging iterate never takes a step at its own
         // rounding (10a stands for it); the stagnation windows and the dx
         // cap still apply.
-        if (roundoff->judge_own_scale && stagnated && dx_capped
-            && !(omega <= roundoff->omega_max)) {
+        // Every component of the last step within tol_dx, 4 eps of its own
+        // value, or the rounding propagated to it (below); `sk` receives
+        // x_k's own row magnitudes.
+        Vector sk;
+        const auto step_at_own_rounding = [&]() {
             bool fixed_point = true;
             for (Index i = 0; i < static_cast<Index>(n); ++i) {
                 const Real d = std::abs(dx[i]);
@@ -1188,7 +1193,7 @@ inline void solve_with_newton_in_place(
                 }
             }
             const Vector axk = w.ro_x.cwiseAbs();
-            Vector sk = seg.J.cwiseAbs() * axk;
+            sk = seg.J.cwiseAbs() * axk;
             sk += seg.b_constant.cwiseAbs() + b_extra.cwiseAbs() + f_nl.cwiseAbs();
             if (J_nl.nonZeros() > 0) sk += J_nl.cwiseAbs() * axk;
             // A component can also sit at the rounding PROPAGATED to it: a
@@ -1228,6 +1233,11 @@ inline void solve_with_newton_in_place(
                     }
                 }
             }
+            return fixed_point;
+        };
+        if (roundoff->judge_own_scale && stagnated && dx_capped
+            && !(omega <= roundoff->omega_max)) {
+            const bool fixed_point = step_at_own_rounding();
             if (fixed_point) {
                 backward_error(sk.cwiseMax(w.ro_scale));
                 own_scale = true;
@@ -1242,7 +1252,16 @@ inline void solve_with_newton_in_place(
         }
         if ((stagnated && dx_capped
              && omega <= roundoff->omega_max) || take_cand) {
-            if (roundoff->consecutive + 1 > roundoff->max_consecutive) {
+            // RUN BUDGET. An accept whose last step is, in every component,
+            // within the rounding propagated to it (the floating-point fixed
+            // point above, own_scale or tested here) is as converged as the
+            // arithmetic allows: the absolute test it missed asks for a step
+            // under tol_dx where rounding alone moves that component by more.
+            // It is not counted (nor does it reset the run). The variable-step
+            // engine only; derivation: add-newton-roundoff-acceptance design.md D6.
+            const bool counted = !(roundoff->cap_by_row_rounding && !take_cand
+                                   && (own_scale || step_at_own_rounding()));
+            if (counted && roundoff->consecutive + 1 > roundoff->max_consecutive) {
                 throw NewtonRoundoffBudgetExceeded(std::format(
                     "solve_with_newton: {} consecutive Newton solves ended "
                     "at the iteration budget and would each have been "
@@ -1262,7 +1281,7 @@ inline void solve_with_newton_in_place(
             roundoff->fixed_point = own_scale;
             roundoff->omega = omega;
             roundoff->row = row;
-            ++roundoff->consecutive;
+            if (counted) ++roundoff->consecutive;
             ++roundoff->total;
             roundoff->longest = std::max(roundoff->longest,
                                          roundoff->consecutive);

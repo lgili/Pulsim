@@ -177,6 +177,42 @@ predicted floor, and the `ω` of an iterate that is still moving is at
 least 1e14 ε. The criterion has to be validated in the engine, which
 is what tasks 1 and 3 are for.
 
+### D6. The run budget counts only accepts the arithmetic does not explain (variable-step engine, 2026-12-10)
+
+The run budget (DECISIONS 10d: more than 130 accepts with no converged
+solve between them throws `NewtonRoundoffBudgetExceeded`) exists because a
+run of accepts means the solver is not tracking the state: the case behind
+it is a wrong start state whose large magnitudes make every residual look
+like rounding (ll16's DC operating point at 2.4e13 A).
+
+An accept whose last Newton step is, in every component i, within
+
+    |dx_i| <= max(tol_dx, 4·eps·|x_i|, omega_max·|J^-1|·s_i)
+
+with `s = |J|·|x_k| + |b| + |f_nl(x_k)| + |J_nl|·|x_k|` the iterate's OWN
+row magnitudes, is a floating-point fixed point (DECISIONS 12): perturbing
+each row's own terms by omega_max moves component i by up to
+omega_max·(|J^-1|·s)_i, so no step smaller than that is resolvable, and the
+absolute test it missed asks for |dx_i| <= tol_dx below that bound. Such a
+solve is as converged as the arithmetic allows; counting it as part of an
+untracked run reads the arithmetic, not the solver. Since dx = -J^-1·f, an
+accept near its start state (s ≈ the start's row scale, f within omega_max
+of it) is nearly always such a fixed point; the accepts that are not are
+those whose start state's scale is much larger than the iterate's own, the
+wrong-start-state signature the budget is for. The variable-step engine
+therefore does not count the first kind (it neither increments nor resets
+the run); the second is counted as before, and the fixed engine keeps the
+2.1.0 count bit for bit.
+
+Measured: a Shockley-diode flyback with an RCD clamp at rtol 1e-8 /
+atol 1e-12, whose output-diode turn-off drives h to h_min (vin's KCL then
+unresolvable through the clamp capacitor's 2C/h), took 131 accepts in a
+row on 19 of 100 value draws; all 100 run with this count. No benchmark
+circuit's stored result moves. The C++ test "the variable-step run budget
+does not count an accept at its own rounding and still counts one the start
+state's scale let through" pins both sides (a 1e13 A start state still
+trips a budget of 2).
+
 ## Risks / Trade-offs
 
 - Accepting a wrong iterate. Mitigation: three conditions, of which
