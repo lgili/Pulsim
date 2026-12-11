@@ -509,8 +509,9 @@ class Integrator:
     """y_k = clamp(y_{k-1} + gain · dt · x_k, output_min, output_max).
 
     Conditional anti-windup (freezes when output saturates and input
-    pushes further into saturation). Forward-Euler discretization to
-    keep the input-output relationship causal.
+    pushes further into saturation). Backward-Euler discretization: the
+    current input x_k enters y_k, so the first sample already holds
+    gain · dt · x_0.
     """
     gain: float = 1.0
     output_min: float = -math.inf
@@ -779,7 +780,7 @@ class SpaceVectorModulator:
 
 @dataclass
 class ClarkeTransform:
-    """abc → αβ0 (power-invariant convention).
+    """abc → αβ0 (amplitude-invariant convention: a balanced set of peak V gives |αβ| = V).
 
     α = (2/3)·(a − b/2 − c/2)
     β = (2/3)·(√3/2)·(b − c)

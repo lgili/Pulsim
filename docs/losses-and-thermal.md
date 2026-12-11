@@ -231,6 +231,11 @@ E_on_event  = E_on_ref · (|V_blocking| / V_ref) · (|I_load| / I_ref)
 E_off_event = E_off_ref · ...
 ```
 
+A switch that is already on at `t = 0` counts as one turn-on at `t = 0`, taken at the
+initial conditions (zero energy when the run starts from rest). The run's window is
+half-open: with the gate on at `t = 0`, 100 switching periods hold 100 turn-ons and 100
+turn-offs, so `P_sw_avg` is the periodic average and not one edge short.
+
 Honest errors: `V_ref` or `I_ref` ≤ 0 → `ValueError`. Unknown name in
 `switch_specs` → `KeyError`.
 
