@@ -768,6 +768,32 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   circuit (full bridge into L, R or L‖R, no transformer) did not reproduce it. Done when the
   right limit at a zero-current diode turn-off keeps every inductor current to round-off and
   the shipped script prints no voltage warning. Open (C++)
+- [ ] 13.14 (2026-12-11) `compute_dc_op` on a PWL diode bridge whose source is exactly 0 V at
+  `t_eval` reports "the PWL diode states never settled" (16 rounds). Reproducer
+  `probes/dc_bridge_zero_volt_tie.py`: a single-phase bridge, ideal diodes (V_th = 0), a sine
+  source at 0 V at t = 0; fails with the DC side grounded through 1 kΩ and floating alike;
+  solves at V_th = 1e-3 (all off, x = 0) and at t_eval = 1 ms. The rounds, replayed with each
+  diode as its g_on / g_off conductance: the state is x = 0 exactly in every mask, so every
+  diode has v = 0 and i = 0; the round rule turns an OFF diode ON at v >= V_th (0 >= 0) and
+  keeps an ON one only while i > 0 (0 > 0 is false), so all four flip together, all-off ->
+  all-on -> all-off, a period-2 cycle. Both masks are consistent operating points (x = 0);
+  the rule's asymmetry at the tie v = V_th, i = 0 is what never settles. Done when the
+  0 V bridge returns x = 0 (either mask) and a test pins it. Open (C++)
+- [ ] 13.15 (2026-12-11) `engine='trbdf2'` on a circuit with no reactive state has no error
+  signal, and `device_loss_summary` then reports a switching energy 21 % high at defaults.
+  Reproducer `probes/trbdf2_stateless_gate_ramp.py`: 24 V, 10 Ω, a Level-1 IGBT on a 0→15 V
+  gate pulse with 1 µs ramps, 200 µs. TR-BDF2 takes 1007 samples for rtol 1e-5 (default) and
+  for rtol 1e-9 / atol 1e-12 alike (identical results); `output_rtol` is the exact engine's
+  output rule and is refused on trbdf2 (UnsupportedError), so it cannot help. References
+  (pwl dt 1 ns, and trbdf2 capped at dt 1 ns, agree): turn-on energy 10.777 µJ, turn-off
+  10.777 µJ, whole run 187.543 µJ, peak p(Q) 14.40 W (= V²/4R). At trbdf2 defaults the
+  sample trapezoid reads 11.278 / 10.382 / 188.371 µJ (+4.6 % / −3.7 % / +0.4 %) and
+  `device_loss_summary` (t_from/t_to windows) reads 13.021 / 11.855 / 190.865 µJ
+  (+20.8 % / +10.0 % / +1.8 %), peak 12.40 W. The summary is a user-visible wrong number at
+  defaults, worse than the samples it is built from. Done when a stateless switching circuit
+  on trbdf2 defaults reports its switching energies within 1 % (a step bound from the
+  sources' and gates' ramps, or a loss integral that does not read a coarse grid), with a
+  test. Open
 
 ## 14. Verification
 - [ ] 14.1 Per landed item: the gates of `AGENT_RULES.md` (identity, ctest, full pytest,
