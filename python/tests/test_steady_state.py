@@ -253,3 +253,50 @@ def test_a_pulsim_2_0_start_from_warns_once_here_and_finds_the_same_orbit(engine
     c = p.steady_state(b, period=T, dt=DT, switch_fn=_grid_gate(b),
                        start_from=warm, engine=engine)
     np.testing.assert_allclose(a.history, c.history, rtol=0, atol=1e-9)
+
+
+def _with(*adders):
+    from tests.test_stateful_kinds_pairwise import _im, _pmsm, _tline
+    kinds = {"im": _im, "pmsm": _pmsm, "line": _tline}
+    b = p.CircuitBuilder()
+    for k, name in enumerate(adders):
+        kinds[name](b, f"k{k}")
+    return b
+
+
+def test_a_bergeron_line_is_refused_by_name_before_any_run():
+    """It was refused only at the first resume, with run_transient's text
+    ("the snapshot carries no transmission-line state")."""
+    b = _with("line")
+    with pytest.raises(ValueError, match=r"Bergeron line\(s\) 'Tk0' .*model='pi'"):
+        p.steady_state(b, period=1e-6, dt=1e-8)
+
+
+@pytest.mark.parametrize("kinds, named", [
+    (("im",), "1 MNA induction machine"),
+    (("pmsm", "im"), "1 MNA PMSM, 1 MNA induction machine"),
+])
+def test_the_mna_induction_machine_is_named_as_itself(kinds, named):
+    """It shares the PMSM's state block and was refused as "1 MNA PMSM"."""
+    b = _with(*kinds)
+    with pytest.raises(ValueError) as e:
+        p.steady_state(b, period=20e-6, dt=1e-7)
+    assert f"this circuit has {named}, whose" in str(e.value)
+
+
+@pytest.mark.deprecated_surface
+def test_the_2_0_start_from_warning_is_once_per_location_under_the_default_filter():
+    """steady_state's own catch_warnings used to reset the registry: 3 of 3."""
+    import warnings
+    from pulsim._pulsim import SolverSnapshot
+    b = _buck()
+    warm = p.simulate(b, t_end=T, dt=DT, switch_fn=_grid_gate(b)).final_snapshot
+    old = (warm.t, list(warm.x), list(warm.history), list(warm.mask),
+           [], [], [], [], [], True, list(warm.stamped_mask), int(warm.restart_steps_left))
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("default")
+        for _ in range(3):
+            legacy = SolverSnapshot.__new__(SolverSnapshot)
+            legacy.__setstate__(old)
+            p.steady_state(b, period=T, dt=DT, switch_fn=_grid_gate(b), start_from=legacy)
+    assert sum(issubclass(w.category, DeprecationWarning) for w in got) == 1

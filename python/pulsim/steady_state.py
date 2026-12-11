@@ -117,11 +117,12 @@ _LEGACY_VIEW = {"linear_companion": "history",
 
 
 def _legacy_view(snap, block):
-    """A legacy payload's block, read through its 2.0 view with the view's
-    deprecation silenced: the user was warned once, at ``start_from``."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", DeprecationWarning)
-        return list(getattr(snap, _LEGACY_VIEW[block], ()))
+    """A legacy payload's block, read through its 2.0 view (the user was
+    warned once, at ``start_from``). shortcut: the views do not warn yet, so
+    nothing is silenced here — a ``catch_warnings`` would reset Python's
+    once-per-location registry and repeat that warning on every call; when
+    the C++ getters warn, silence them without touching the filters."""
+    return list(getattr(snap, _LEGACY_VIEW[block], ()))
 
 
 def _block_counts(snap):
@@ -183,12 +184,10 @@ def _snapshot_like(base, history):
     if counts is None:
         # A legacy payload (no layout): only its named views carry it.
         s = SolverSnapshot()
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            s.history = history
-            for blk, _w, _n in _STATEFUL_BLOCKS:
-                setattr(s, _LEGACY_VIEW[blk],
-                        [float(v) for v in _legacy_view(base, blk)])
+        s.history = history          # (see _legacy_view on silencing)
+        for blk, _w, _n in _STATEFUL_BLOCKS:
+            setattr(s, _LEGACY_VIEW[blk],
+                    [float(v) for v in _legacy_view(base, blk)])
     else:
         # dev_layout has no setter: build through the pickle state (version
         # 5, see SolverSnapshot's py::pickle in python/bindings.cpp) from a
@@ -310,6 +309,17 @@ def steady_state(builder, *, period: float, dt: float | None = None,
             "the cycle. Use at least a few dozen steps per period.")
     from .c_block import refuse_uncopyable_c_blocks
     refuse_uncopyable_c_blocks(builder, "steady_state")
+    # A Bergeron line's state (its last delay of travelling waves) is not
+    # in dev_state: the hand-built probe snapshots would drop it and the
+    # first resume refuse after a whole run. Refuse it here, by name.
+    lines = sorted({c["name"].split(".")[0] for c in builder.components()
+                    if c["kind"] == "transmission_line"})
+    if lines:
+        raise ValueError(
+            f"steady_state: the Bergeron line(s) {', '.join(map(repr, lines))} "
+            "keep the last delay of travelling waves as their state, which "
+            "the one-period map does not carry; use a long transient, or "
+            "model='pi'.")
 
     kw = dict(simulate_kwargs)
     kw.setdefault("engine", "pwl")
@@ -352,6 +362,12 @@ def steady_state(builder, *, period: float, dt: float | None = None,
     # on the capacitor's two reals, +0.381 A of DC inductor current
     # in the first period from the "steady" point). Refuse by name.
     stateful = _stateful_devices(base_in)
+    # the MNA induction machine shares the PMSM's state block
+    n_im = len(builder.pool.induction_machines())
+    if n_im:
+        stateful = [x for k, name in stateful for x in (
+            [(k - n_im, name), (n_im, "MNA induction machine")]
+            if name == "MNA PMSM" else [(k, name)]) if x[0] > 0]
     if stateful:
         raise ValueError(
             "steady_state: the one-period map is affine only while "

@@ -1227,7 +1227,9 @@ def run_dsed_from_builder(
             f"pulsim.simulate(engine='dsed'): required Pulsim bindings "
             f"not available ({e}). Either the install is broken or "
             f"the Pulsim Python package was built without the dsed "
-            f"sub-package. See docs/dsed.md for installation notes."
+            f"sub-package. See docs/getting-started.md (Install) for a "
+            f"wheel, docs/build-system.md (Editable Python install) for a "
+            f"source build."
         ) from e
 
     cache = _PwlCache(builder.graph, builder.pool)
