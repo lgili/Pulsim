@@ -5144,7 +5144,7 @@ void init_module(py::module_& m) {
             [](SolverSnapshot& s, std::vector<Real> v) {
                 warn_removed_in_4_0(
                     "SolverSnapshot.history is deprecated and removed in 4.0 with the "
-                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
+                    "Pulsim 2.0 snapshot layout: write dev_state by dev_layout.");
                 s.set_view(device::StateBlock::LinearCompanion, std::move(v));
             },
             "Deprecated view of one block of ``dev_state`` (the 2.0 field). "
@@ -5159,7 +5159,7 @@ void init_module(py::module_& m) {
             [](SolverSnapshot& s, std::vector<Real> v) {
                 warn_removed_in_4_0(
                     "SolverSnapshot.saturable_history is deprecated and removed in 4.0 with the "
-                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
+                    "Pulsim 2.0 snapshot layout: write dev_state by dev_layout.");
                 s.set_view(device::StateBlock::SaturableInductor, std::move(v));
             },
             "Deprecated view of one block of ``dev_state`` (the 2.0 field). "
@@ -5174,7 +5174,7 @@ void init_module(py::module_& m) {
             [](SolverSnapshot& s, std::vector<Real> v) {
                 warn_removed_in_4_0(
                     "SolverSnapshot.coss_history is deprecated and removed in 4.0 with the "
-                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
+                    "Pulsim 2.0 snapshot layout: write dev_state by dev_layout.");
                 s.set_view(device::StateBlock::NonlinearCapacitor, std::move(v));
             },
             "Deprecated view of one block of ``dev_state`` (the 2.0 field). "
@@ -5189,7 +5189,7 @@ void init_module(py::module_& m) {
             [](SolverSnapshot& s, std::vector<Real> v) {
                 warn_removed_in_4_0(
                     "SolverSnapshot.lauritzen_history is deprecated and removed in 4.0 with the "
-                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
+                    "Pulsim 2.0 snapshot layout: write dev_state by dev_layout.");
                 s.set_view(device::StateBlock::LauritzenDiode, std::move(v));
             },
             "Deprecated view of one block of ``dev_state`` (the 2.0 field). "
@@ -5204,7 +5204,7 @@ void init_module(py::module_& m) {
             [](SolverSnapshot& s, std::vector<Real> v) {
                 warn_removed_in_4_0(
                     "SolverSnapshot.igbt_tail_history is deprecated and removed in 4.0 with the "
-                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
+                    "Pulsim 2.0 snapshot layout: write dev_state by dev_layout.");
                 s.set_view(device::StateBlock::IgbtTail, std::move(v));
             },
             "Deprecated view of one block of ``dev_state`` (the 2.0 field). "
@@ -5219,7 +5219,7 @@ void init_module(py::module_& m) {
             [](SolverSnapshot& s, std::vector<Real> v) {
                 warn_removed_in_4_0(
                     "SolverSnapshot.pmsm_history is deprecated and removed in 4.0 with the "
-                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
+                    "Pulsim 2.0 snapshot layout: write dev_state by dev_layout.");
                 s.set_view(device::StateBlock::PmsmMna, std::move(v));
             },
             "Deprecated view of one block of ``dev_state`` (the 2.0 field). "
