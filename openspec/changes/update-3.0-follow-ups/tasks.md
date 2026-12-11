@@ -482,7 +482,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   the first step under the restart rule (1.5e-11 without it): the consistent start is solved
   once for a stateful kind and once for an internal unknown. Strict marks in
   `test_external_device.py`
-- [ ] 9.10 Marks on non-default configurations (the restart rule off, or the split off with the
+- [x] 9.10 Marks on non-default configurations (the restart rule off, or the split off with the
   rule on; both reachable by keyword in 3.0). Each is either fixed, or the combination is
   documented as unsupported for that circuit class in `docs/known-limitations.md` and the
   mark's reason names the row; the owner decides which, per item, after reading the numbers:
@@ -503,6 +503,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   If the rule-off option itself goes in `remove-2x-legacy-paths`, the rule-off items close with
   it (it is not on that list today)
   - decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10: document, not fix. Every finding listed here has a row in `docs/known-limitations.md`, "Non-default configurations: open marks", each re-run 2026-12-10 on this build (all under a minute; the only number not re-measured is C2's 4.97 J of 5 J, marked as recorded here). Left open: the done rule also asks each mark's reason to name its row, and the reasons were not edited (this commit is docs and spec text only)
+  - 2026-12-10 (`feat/3.2-finish`): every mark listed above now names its row ("docs/known-limitations.md, 'Non-default configurations: open marks', row '...'") in its reason: `test_release_findings_de.py` (F-4-5), `test_restart_scoreboard_findings.py` (`F_SB_2`), `test_release_findings_c2.py` (both marks, three cells), `test_first_step_order.py`, `test_soft_switching_validation.py` (`KNOWN_LOSS`, the clamp-ring mark, `LLC_KNOWN`, `PSFB_KNOWN`) and `test_soft_switching_kpi.py` (`TRAP9`, the five `pwl_plain` cells). Reason strings only; the marks stay strict. Every clause of the done rule holds: ticked
 - [ ] 9.11 F-R-6 (harness, not the engine): the output-rule referee's memory peak is 200.9 MB
   against 155.5 MB on the integration build for the same 18 windows. Strict mark
   `test_release_findings_f4.py::test_f_r_1_the_referee_keeps_one_window_not_the_chain`

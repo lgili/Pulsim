@@ -188,7 +188,8 @@ def test_an_edge_at_t_end_is_booked_once_by_the_run_that_starts_at_it(first, sec
     "the channel's conduction energy here) is dissipated by the step's numerical "
     "damping and booked nowhere (2.92e-5 J against 4.17e-5 J). Without the rule "
     "there is no impulse probe to see it; with the rule (the default) it is the "
-    "switch's E_impulse (test below; +0.65 % of the truth at the defaults)"))
+    "switch's E_impulse (test below; +0.65 % of the truth at the defaults). "
+    "docs/known-limitations.md, 'Non-default configurations: open marks', row 'Restart rule off (F-4-5)'"))
 def test_coss_turn_on_energy_on_the_fixed_engine():
     r = _run_coss(engine="pwl", dt=1e-7, discontinuity_restart=False)
     d = r._device_losses[0]

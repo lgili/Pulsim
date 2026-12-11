@@ -246,7 +246,8 @@ def test_zvs_fraction_soft_low_side_hard_high_side(engine, request):
 # pwl_restart (1.44 uJ case A at b9e46778) books the hard turn-on as its
 # impulse record, the energy from the charge law (F-S-6, closed).
 KNOWN_LOSS = {
-    "pwl": "known open item: the fixed engine books almost none of E_oss (unresolved RC collapse)",
+    "pwl": "known open item: the fixed engine books almost none of E_oss (unresolved RC collapse); "
+           "docs/known-limitations.md, 'Non-default configurations: open marks', row 'Restart rule off (trap 9): hard turn-on energy'",
 }
 
 
@@ -304,7 +305,9 @@ def test_full_zvs_low_side_turns_on_at_its_diode_clamp(engine, request):
         # the clamping diode's current alternates ~5 A / 0 A step by step
         # around i_L = 2.5 A (a trapezoidal ring of the 1 ps clamp under a
         # 1 ns step): the stale-history ringing of AI_GUIDE trap 9
-        request.applymarker(pytest.mark.xfail(strict=True, reason="known: trap 9 ringing (restart off)"))
+        request.applymarker(pytest.mark.xfail(strict=True, reason=(
+            "known: trap 9 ringing (restart off); docs/known-limitations.md, 'Non-default configurations: open marks', row 'Restart rule off (trap 9): "
+            "the full-ZVS low side's clamp diode rings'")))
     b, fn, r = _run(engine, "B", 1.5)
     _, _, t_off, sol = _case_B(1.5, DEAD_FULL)
     t, v = np.asarray(r.times), np.asarray(r.v("sw"))
@@ -406,7 +409,8 @@ def _llc_run(engine):
 
 
 LLC_KNOWN = "known: trap 9 — without restart the fixed engine rings (body diode / switch 14 A / 33 A " \
-            "step by step) and dumps C_oss in one step: the transition collapses"
+            "step by step) and dumps C_oss in one step: the transition collapses; " \
+            "docs/known-limitations.md, 'Non-default configurations: open marks', row 'Restart rule off (trap 9): LLC and PSFB dead-time commutation'"
 
 
 @pytest.fixture(params=list(LLC_ENGINES))
@@ -604,7 +608,8 @@ PSFB_LEGS = (("S1", "a", "D2", 4.92e-6), ("S2", "a", "D1", 9.92e-6),
              ("S3", "b", "D4", 2.92e-6), ("S4", "b", "D3", 7.92e-6))
 PSFB_ON = {"S1": 0.0, "S2": 5e-6, "S3": 8e-6, "S4": 3e-6}        # gate-on instants mod T
 PSFB_KNOWN = "known: trap 9 -- without restart the fixed engine reads the gate at the step's end " \
-             "(one 10 ns step early at every edge) and dumps C_oss in about one step"
+             "(one 10 ns step early at every edge) and dumps C_oss in about one step; " \
+             "docs/known-limitations.md, 'Non-default configurations: open marks', row 'Restart rule off (trap 9): LLC and PSFB dead-time commutation'"
 
 
 def _psfb_edges(sol):
