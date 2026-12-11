@@ -54,7 +54,10 @@ These tests pin:
 """
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
+import pytest
 
 import pulsim as p
 
@@ -149,3 +152,29 @@ def test_explicit_lm_still_works() -> None:
         f"auto={v_auto:.3f}V vs explicit={v_explicit:.3f}V — "
         f"auto-LM and explicit-LM should converge to the same "
         f"steady state on the same circuit.")
+
+
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
+@pytest.mark.parametrize("tol_res", [None, 1e-5])
+def test_requested_lm_does_not_stop_on_a_small_residual_alone(engine, tol_res):
+    """A node held only by two 1e-9 S off-state leaks follows a 311 V sine at half its
+    value; a Shockley diode makes every solve Newton's. LM asked for (enable_newton_lm)
+    returned as soon as the residual was under tol_newton_res: 1e-9 A there is 0.5 V, so
+    the node lagged 0.5 V (13.8 / 25.4 V at tol_newton_res = 1e-5; a six-step drive's
+    boost island read 65.89 / 25.52 V for 66.69 V). It now converges on both tests and
+    finishes with plain steps (measured 1.4e-14 V)."""
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "a", "gnd", 0.0, 311.0, 60.0)
+    b.add_switch("S1", "a", "n", 100.0, 1e-9)
+    b.add_switch("S2", "n", "gnd", 100.0, 1e-9)
+    b.add_shockley_diode("D", "a", "k")
+    b.add_resistor("R", "k", "gnd", 100.0)
+    kw = {"dt": 5e-7} if engine == "pwl" else {}
+    if tol_res is not None:
+        kw["tol_newton_res"] = tol_res
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 2e-3, engine=engine, enable_newton_lm=True,
+                       switch_fn=lambda t: p.SwitchStateMask(2), **kw)
+    v, va = np.asarray(r.v("n")), np.asarray(r.v("a"))
+    assert np.abs(v - va / 2).max() < 1e-6

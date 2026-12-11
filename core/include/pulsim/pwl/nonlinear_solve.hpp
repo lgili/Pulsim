@@ -515,6 +515,8 @@ inline void solve_with_newton_in_place(
         *fail = f;
     };
     const bool ro_on = roundoff != nullptr && roundoff->enabled;
+    // LM asked for by the caller (enable_newton_lm), not promoted below
+    const bool lm_requested = enable_lm;
     if (roundoff != nullptr) {
         roundoff->accepted = false;
         roundoff->fixed_point = false;
@@ -652,6 +654,7 @@ inline void solve_with_newton_in_place(
     // change, default settings recover automatically.
     constexpr Size kNearMissStreak = Size{3};
     Size near_miss_streak = Size{0};
+    bool lm_finish_failed = false;   // a plain finishing step's factor failed
 
     // Residual of the PREVIOUS iteration, for the line-search
     // auto-promotion above. Infinity on the first pass so it never
@@ -776,20 +779,33 @@ inline void solve_with_newton_in_place(
         //        retry.
         Real alpha = Real{1};
         last_step_plain = false;
-        if (enable_lm) {
+        // Requested LM finishes with plain steps once the residual is under
+        // tol_res: a damped step understates the error (a voltage source's
+        // row, zero on the diagonal, read 1.9992 V for 2 V at ||dx|| < 1e-4),
+        // and LM's L2 objective trades volt rows against ampere rows. The
+        // plain step's dx is the error the convergence test reads.
+        const bool lm_now = enable_lm
+            && !(lm_requested && !lm_finish_failed && baseline_norm < tol_res);
+        if (lm_now) {
             // LM inner loop. Acceptance uses the L2 norm of f
             // (the natural LM objective ||f||₂²) since the
             // infinity norm can plateau when the worst residual
             // row is stable.
             const Real baseline_l2 = f_combined.norm();
-            // Early-exit: if the baseline residual is already
-            // at convergence, return immediately. Otherwise LM
-            // would try to "improve" a near-zero residual and
-            // fail by definition.
-            if (baseline_norm < tol_res) {
-                last_dx_norm  = Real{0};
+            // Requested LM converges only on BOTH tests, as the plain step
+            // does: a small residual alone says nothing on a row a 1e-9 S
+            // off-state conductance holds (1e-9 A there is a volt; a six-step
+            // drive's boost island stopped 0.43 V off at the first step, and
+            // 62 V off with tol_newton_res = 1e-5). LM PROMOTED from a plain
+            // solve keeps the residual-only exit (update-3.0-follow-ups 13.28:
+            // tightening it moved shockbuck_trbdf2 and runs with LM off).
+            const auto converged_here = [&] {
                 last_res_norm = baseline_norm;
                 if (roundoff != nullptr) roundoff->consecutive = 0;
+            };
+            if (baseline_norm < tol_res && (!lm_requested || last_dx_norm < tol_dx)) {
+                if (!lm_requested) last_dx_norm = Real{0};
+                converged_here();
                 return;
             }
             sparse::Matrix& J_nl_trial = w.J_nl_trial;
@@ -816,6 +832,10 @@ inline void solve_with_newton_in_place(
                     !lm_solver->factorize(J_lm)) {
                     // Singular at this λ — grow and retry.
                     lm_lambda *= lm_grow;
+                    if (lm_lambda > lm_max && baseline_norm < tol_res) {
+                        converged_here();   // at its floor: nothing improves it
+                        return;
+                    }
                     if (lm_lambda > lm_max) {
                         throw std::runtime_error(std::format(
                             "solve_with_newton (LM): factor "
@@ -848,12 +868,20 @@ inline void solve_with_newton_in_place(
                 }
                 // Reject; grow λ.
                 lm_lambda *= lm_grow;
+                if (lm_lambda > lm_max && baseline_norm < tol_res) {
+                    converged_here();   // at its floor: nothing improves it
+                    return;
+                }
                 if (lm_lambda > lm_max) {
                     throw std::runtime_error(std::format(
                         "solve_with_newton (LM): λ exceeded "
                         "limit at iter {}",
                         iter));
                 }
+            }
+            if (!accepted && baseline_norm < tol_res) {
+                converged_here();   // at its floor: nothing improves it
+                return;
             }
             if (!accepted) {
                 throw std::runtime_error(std::format(
@@ -868,7 +896,13 @@ inline void solve_with_newton_in_place(
             if (!reuse_analysis || !w.solver) {
                 w.solver = sparse::make_default_solver(n, w.backend);
                 ++w.analyses;
-                if (!w.solver->analyze(J_combined)) {
+                const bool analyzed = w.solver->analyze(J_combined);
+                if (!analyzed && enable_lm) {
+                    w.solver.reset();          // a finishing step: LM keeps it
+                    lm_finish_failed = true;
+                    continue;
+                }
+                if (!analyzed) {
                     auto& solver = w.solver;
                     std::string msg = std::format(
                         "solve_with_newton: combined matrix is "
@@ -891,6 +925,7 @@ inline void solve_with_newton_in_place(
                 // throwing, flip into LM mode and retry this
                 // iteration via `continue` — the LM branch above
                 // builds J_lm = J + λ·I, which restores full rank.
+                if (enable_lm) lm_finish_failed = true;   // finish damped
                 enable_lm = true;
                 continue;
             }
@@ -1066,6 +1101,17 @@ inline void solve_with_newton_in_place(
             ++near_miss_streak;
             if (near_miss_streak >= kNearMissStreak) {
                 enable_lm = true;
+            }
+        } else if (lm_requested && last_step_plain
+                   && last_res_norm < tol_res && last_dx_norm >= tol_dx) {
+            // Requested LM's plain finishing steps stalled the same way: the
+            // undamped step put x at its round-off (a 1e-9 S island beside
+            // 100 S rows resolves to ~1e-6 V, not tol_dx), so the solve ends
+            // where the promoted path above ends it (373 budget-length
+            // round-off accepts on the six-step drive otherwise).
+            if (++near_miss_streak >= kNearMissStreak) {
+                if (roundoff != nullptr) roundoff->consecutive = 0;
+                return;
             }
         } else {
             near_miss_streak = Size{0};

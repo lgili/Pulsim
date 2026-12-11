@@ -1093,6 +1093,31 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   (`probes/trbdf2_ideal_gate_edge_t0_abort.py`). Not the interpolation test. Done when the
   first step from that start converges or is refused by name. Open (C++)
 
+- [x] 13.27 (2026-12-11, GUI audit ex22) `enable_newton_lm=True` stopped early: the GUI's
+  six-step drive read V(N5) 65.89 V (66.69 V with LM off) and 25.52 V with tol_newton_res =
+  1e-5. Cause (measured): its boost island (V_RECT_POS .. N5) is held only by 1e-9 S
+  off-state leaks; LM returned as soon as the step's starting residual was under tol_res,
+  with no step test, and 1e-9 A there is ~0.4 V (the run departed at its first step by
+  0.43 V). Requested LM now (a) exits early only when the last step also passed tol_dx,
+  (b) finishes with plain Newton steps once the residual is under tol_res (a damped step
+  understates the error: `test_lm_rectifier`'s 2 V source read 1.9992 V at ||dx|| < 1e-4),
+  (c) ends a run of three plain steps under tol_res whose dx stalls at round-off, as the
+  promoted path does, and (d) accepts at a residual under tol_res where no damped step
+  improves it, instead of throwing. After: 66.69 V for all three runs, the LM run within
+  1e-6 of the LM-off run at every row, 2149 Newton iterations (LM off 2403; before 2012).
+  Derived circuit (`probes/lm_island_residual_exit.py`,
+  `test_requested_lm_does_not_stop_on_a_small_residual_alone`): lag 0.5 V / 13.8 V / 25.4 V
+  -> 1.4e-14 V. LM off unchanged: nine golden digests, `goldens.py`, counters; every LM test
+  (Python 202, C++ layer4_v1 / layer5_v4) passes.
+- [ ] 13.28 Open (2026-12-11, found during 13.27): LM PROMOTED from a plain solve (near-miss
+  streak or a singular factor) keeps the residual-only exit 13.27 removed from requested LM:
+  it returns at the first LM iteration whose starting residual is under tol_res. Tightening
+  it as for requested LM moved `shockbuck_trbdf2` (states up to 9.1e-2, 55 LM attempts
+  where there were none) and the six-step drive with LM off by 3e-4 V at 1.29x the
+  iterations, so it was left as is. Measure whether the promoted exit is ever wrong by more
+  than the plain path's round-off (the drive's island resolves to ~1e-6 V), and if so apply
+  13.27's (b)/(c) to it with the goldens re-recorded. Open (C++)
+
 - [ ] 13.23 Open (2026-12-11, CI on fd46aec6): `test_trbdf2_resume_continues_the_loss_record`
   failed on every Linux and Windows job (Tj 5.07e-4 K between the resumed and the full run,
   band 1e-4). Reproduced on the Mac with the fuzz plugin (3 of 31 seeds). Not the resume:
