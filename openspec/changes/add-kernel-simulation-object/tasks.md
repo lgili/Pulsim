@@ -110,5 +110,6 @@ unchanged.
 
 ## 13. Close
 - [ ] 13.1 Deprecate raw `run_transient`, `run_transient_trbdf2`, `SimulationOptions`, `TrBdf2Options`; `simulate()` body ≤ 150 lines (test)
+  - partial (2026-12-11, `feat/3.2-finish`): the test half — `test_simulation_object.py::test_simulate_body_is_at_most_150_lines` (AST, docstring excluded; 51 lines measured; mutation: a bound of 50 fails). Still open: no `DeprecationWarning` on `run_transient`, `run_transient_trbdf2`, `SimulationOptions`, `TrBdf2Options` (`simulate()` itself, `sweep.py`, `plot.py` and 32 example / test files call them directly, so the deprecation waits for 11.1 / 12.2, which move those callers onto `RunOptions`)
 - [ ] 13.2 One release later: remove them and the emptied Stage A helpers
 - [ ] 13.3 Docs: `docs/mental-model.md`, C++ quick start using `Simulation`, `openspec/CORE_ROADMAP.md` status
