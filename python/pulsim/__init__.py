@@ -2934,6 +2934,11 @@ def simulate(
         them (default 130, ten times the worst honest run measured).
         One more raises :class:`NewtonRoundoffBudgetExceeded`, a
         :class:`SimulationAborted` with the partial result.
+        On ``trbdf2`` an accept whose last Newton step is within the
+        rounding of the iterate's own magnitudes is not counted, also
+        when the state stays large from step to step (a 1e12 V run
+        completes at any budget); the budget then stops only runs of
+        accepts that a start state larger than the iterate let through.
     sensitivities
         ``engine='dsed'`` only (every other engine refuses it):
         parameter names ``"<component>.<field>"`` (``R``, ``L``,

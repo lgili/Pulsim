@@ -20,7 +20,9 @@ accepted solves with no converged solve between them SHALL abort the run
 with `NewtonRoundoffBudgetExceeded`; on the variable-step engine an accept
 whose last step is, in every component, within the rounding propagated to
 that component from the iterate's own row magnitudes SHALL NOT be counted
-in that run (nor end it).
+in that run (nor end it), including a run whose state stays large from step
+to step; on that engine the budget SHALL then guard only the accepts that a
+start state larger than the iterate let through.
 
 #### Scenario: A turn-off at the step floor is not an untracked run
 - **GIVEN** a Shockley-diode flyback with an RCD clamp at rtol 1e-8,
@@ -30,6 +32,14 @@ in that run (nor end it).
 - **THEN** all 100 draws complete
 - **AND** a run of accepts that only a large start state's row scale let
   through still raises `NewtonRoundoffBudgetExceeded`
+
+#### Scenario: A run that stays at a large state is exempt and right
+- **GIVEN** a 1e12 V source charging 1 nF through a Shockley diode and
+  1 kΩ, with 1 kΩ across the capacitor
+- **WHEN** it runs on the variable-step engine at the default budget
+- **THEN** it completes with more than 130 round-off accepts, none counted
+- **AND** the capacitor voltage is within 1e-4 of 5e11 V of the closed
+  form 5e11·(1 − exp(−t / 0.5 µs)) on every row
 
 #### Scenario: Series inductors below the roundoff floor
 - **GIVEN** 10 V, 10 Ω, two series 100 µH inductors carrying 0.9 A and

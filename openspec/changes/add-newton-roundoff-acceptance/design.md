@@ -213,6 +213,21 @@ does not count an accept at its own rounding and still counts one the start
 state's scale let through" pins both sides (a 1e13 A start state still
 trips a budget of 2).
 
+What the budget still guards on the variable-step engine (review
+2026-12-11): when the state itself stays large from step to step, the
+iterate's own row magnitudes equal the start state's, so every accept is at
+its own rounding and none is counted. An inductor started at 1e13 A into a
+Shockley diode and 1 Ω runs to the end under `newton_roundoff_budget=2`
+(451 accepts, all exempt; 3.1.0 raised at the third), and a 1e12 V source
+charging an RC through a diode completes at the default budget with 2008
+accepts (3.1.0 raised). Both are right: the RC is within 1.0e-5 of 5e11 V of
+its closed form on every row (pinned in `test_newton_roundoff_floor.py`),
+and a 1e9 V reverse-biased PWM diode agrees with `engine='pwl'` to 2e-5 V.
+On this engine the budget therefore guards only accepts that a start state
+larger than the iterate let through (the ll16 signature: an iterate leaving
+a wrong 1e13 start for a 1e9 solution); a run of accepts at a persisting
+large state is reported (count, worst row) but not stopped.
+
 ## Risks / Trade-offs
 
 - Accepting a wrong iterate. Mitigation: three conditions, of which
