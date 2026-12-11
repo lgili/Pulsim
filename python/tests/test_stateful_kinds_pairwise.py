@@ -9,8 +9,9 @@ kind on its own, electrically separate nodes: its own waveform must not
 move beyond Newton tolerance (pwl) or integration error (trbdf2, read at
 landed common instants). A 1 % error in PMSM psi_pm or J, IM J, R_r or L_m,
 line Z0 or delay fails that criterion on both engines (self-check below).
-Not seen: parameters whose 1 % moves the probes by less than ~1e-4 in 20 us
-(e.g. the IM rotor leakage L_lr, a PMSM L_d at this operating point).
+(IM L_lr and PMSM L_d move them 4e-3 and 9e-3, too.) Not seen: a parameter
+whose 1 % moves the read probes by less than the band within 20 us (load
+torque, friction B, the thermal and slow mechanical states).
 """
 
 from __future__ import annotations
