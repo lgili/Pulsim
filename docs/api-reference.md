@@ -563,6 +563,14 @@ table relative to the working directory, `#` comments allowed;
 the device. The older types ignore an unknown key with a `UserWarning`
 naming the device and the key.
 
+Device keys. The kinds of the [Device reference](device-reference.md)
+also load as a registry entry: `type:` the section's kind, `name:`,
+`pins:` the terminals in the builder's order, and each parameter under
+its **Name** column (bounds checked as listed there), e.g.
+`{type: shockley_diode, name: X, pins: [a, gnd], I_S: 3.0e-12, n: 1.2}`.
+That page is the YAML key reference: it is generated from the device
+field tables, so a key cannot drift from the loader.
+
 The YAML describes the circuit and run settings only — build any gate
 drive yourself (e.g. `make_pwm_switch_fn`) and pass it as `switch_fn=`.
 
