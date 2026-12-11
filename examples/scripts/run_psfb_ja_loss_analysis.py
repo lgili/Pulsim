@@ -79,6 +79,10 @@ def build_plant():
     b.add_inductor ("L_out", "rect_pos", "vout",     100e-6)
     b.add_capacitor("C_out", "vout",     "rect_neg", 47e-6)
     b.add_resistor ("R_L",   "vout",     "rect_neg", 10.0)
+    # the transformer secondary is galvanically isolated: a 10 MΩ reference
+    # to ground (the exact engine's tie; 1 GΩ against the 1 kS diodes
+    # leaves the secondary's potential ill-conditioned, warned)
+    b.add_resistor("R_iso", "sec_pos", "gnd", 1e7)
     return b
 
 
