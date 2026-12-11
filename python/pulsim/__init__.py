@@ -106,7 +106,6 @@ from ._pulsim import (  # type: ignore[import-not-found]
     ThreePhaseLegIndices,
     make_three_phase_spwm_fn,
     make_phase_shift_full_bridge_fn,
-    make_combined_switch_fn,
     # What the helpers above return: mask + analytic next_edge_after.
     SwitchSchedule,
     # Bridge.12 — native PWM switch_fn classes for the DSED engine.
@@ -1084,6 +1083,7 @@ load_yaml_file = _yaml_retired_as_retired_error(load_yaml_file)
 from ._refusal import unsupported as _unsupported  # noqa: E402
 from ._refusal import _UnsupportedNotImplemented  # noqa: E402
 from ._control_plan import compose_control as _compose_control  # noqa: E402
+from ._control_plan import make_combined_switch_fn  # noqa: E402  (records the known bits)
 from ._control_plan import monitor_flags as _monitor_flags  # noqa: E402
 from ._control_state import save_into as _save_control_state  # noqa: E402
 from ._pulsim import RunOptions  # type: ignore[import-not-found]  # noqa: E402
@@ -3632,6 +3632,9 @@ def _route(
     fixed step), the mode-selection 'auto' rule, and the refusals of the
     engine landed on. Returns ``(engine, route_reasons, mode_selection,
     mode_auto)``."""
+    if start_from_dc_op and _plan.c_graph is not None:
+        from .c_block import warn_dc_op_with_c_blocks
+        warn_dc_op_with_c_blocks(builder)
     _auto_exact = []
     if engine == "auto" and _planning.AUTO_EXACT_ROUTE and (dt is None or dt <= 0) \
             and not _AUTO_EXACT_OFF.get():

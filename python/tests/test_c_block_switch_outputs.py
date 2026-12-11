@@ -8,6 +8,7 @@ a resistive load behind each switch: V_in * (ON fraction).
 
 from __future__ import annotations
 
+import functools
 import math
 import warnings
 
@@ -193,7 +194,7 @@ def test_a_second_block_cannot_take_a_driven_switch():
     b = _circuit()
     p.add_c_block(b, inputs=[], outputs=[("duty", "S1", 1e4)], dt=50e-6,
                   code="out[0] = 0.3;", name="A")
-    with pytest.raises(ValueError, match="already driven by C block .A. output 0"):
+    with pytest.raises(ValueError, match=r"already driven by C block .A. \(#0\) output 0"):
         p.add_c_block(b, inputs=[], outputs=[("gate", "S1")], dt=1e-4,
                       code="out[0] = 1.0;", name="B")
 
@@ -268,7 +269,7 @@ def test_a_closed_loop_on_a_block_driven_switch_is_refused(engine, kw, form):
     run = (dict(closed_loops=[loop]) if form == "closed_loops" else
            dict(switch_fn=loop.switch_fn, step_observer=loop.step_observer))
     with pytest.raises(ValueError, match=r"switch 'S1' is driven by C block "
-                       r"'MOD' output 0 and by .*bind_pi_to_switch"):
+                       r"'MOD' \(#0\) output 0 and by .*bind_pi_to_switch"):
         p.simulate(b, T_END, engine=engine, **run, **kw)
 
 
@@ -281,7 +282,7 @@ def test_a_control_graph_gate_on_a_block_driven_switch_is_refused():
     obs = ch.make_step_observer(b)
     gate = ch.gate(b, {"on": "S2"})
     with pytest.raises(ValueError, match=r"switch 'S2' is driven by C block "
-                       r"'EN' output 0 and by switch_fn "
+                       r"'EN' \(#0\) output 0 and by switch_fn "
                        r"\(MixedDomainBlockChain.gate\)"):
         p.simulate(b, T_END, dt=1e-6, switch_fn=gate, step_observer=obs)
 
@@ -308,7 +309,7 @@ def test_a_plain_switch_fn_on_a_block_driven_switch_is_or_ed():
 
 
 @pytest.mark.parametrize("wire", [("gate", 0), ("gate", 1), ("gate", True),
-                                  ("duty", 0, 10e3)])
+                                  ("gate", 0.0), ("duty", 0, 10e3)])
 def test_a_switch_index_is_refused_with_a_name_hint(wire):
     b = _circuit()
     with pytest.raises(ValueError, match=r"outputs\[0\] .*give the switch by "
@@ -448,7 +449,10 @@ def _ac(drive):
 
 
 def test_run_ac_sweep_runs_a_python_block_like_a_switch_fn():
-    assert _ac("fn") == pytest.approx(_ac("switch_fn"), rel=1e-6)
+    # run_ac_sweep starts from the operating point: the block warns it is 0
+    with pytest.warns(RuntimeWarning, match="start_from_dc_op"):
+        h = _ac("fn")
+    assert h == pytest.approx(_ac("switch_fn"), rel=1e-6)
 
 
 def test_run_ac_sweep_refuses_an_uncopyable_block_before_any_run():
@@ -456,9 +460,11 @@ def test_run_ac_sweep_refuses_an_uncopyable_block_before_any_run():
     # a refusal about "resume"
     b, _ = _buck("code")
     k = int(b.node_id_of("out"))
-    with pytest.raises(p.UnsupportedError, match="run_ac_sweep .*CBLK.*"
-                       "run_fra") as ei:
-        p.run_ac_sweep(b, freqs=FREQS, excite_fn=lambda t, e, f: [],
+    n = int(b.pool.state_size(b.graph))   # a full-size list: a regression
+    with pytest.raises(p.UnsupportedError,   # fails here instead of crashing
+                       match=r"run_ac_sweep .*C block 'CBLK' \(#0\): a "
+                       r"code= / lib= step.*run_fra") as ei:
+        p.run_ac_sweep(b, freqs=FREQS, excite_fn=lambda t, e, f: [0.0] * n,
                        output_idx=k, dt=5e-7, verbose=False)
     assert ei.value.feature == "controller_state"
     assert b._c_blocks[0].n_fires == 0            # nothing ran
@@ -475,3 +481,187 @@ def test_periodic_steady_state_refuses_a_switch_only_block_by_name():
     with pytest.raises(p.UnsupportedError,
                        match=r"C block\(s\) CBLK .*switches"):
         p.periodic_steady_state(b, period=1 / FSW)
+
+
+
+# ---- review follow-ups: wrapped drivers, two loops, mna, dc op, yaml -------
+
+def _block_on(b, sw="S1", name="MOD"):
+    p.add_c_block(b, inputs=[], outputs=[("duty", sw, 10e3)], dt=50e-6,
+                  code="out[0] = 0.3;", name=name)
+
+
+@pytest.mark.parametrize("wrap", ["partial", "combined", "combined_twice"])
+def test_a_wrapped_loop_on_a_block_driven_switch_is_refused(wrap):
+    # before: each of these ran S1 at the loop's 60 %, the block's 30 % lost
+    b = _circuit()
+    _block_on(b)
+    sf = _held_pi(b, "S1").switch_fn
+    sf = {"partial": lambda: functools.partial(sf),
+          "combined": lambda: p.make_combined_switch_fn(2, [sf]),
+          "combined_twice": lambda: p.make_combined_switch_fn(
+              2, [p.make_combined_switch_fn(2, [sf])])}[wrap]()
+    with pytest.raises(ValueError, match=r"switch 'S1' is driven by C block "
+                       r"'MOD' \(#0\) output 0 and by switch_fn "
+                       r"\(.*bind_pi_to_switch\)"):
+        p.simulate(b, T_END, dt=1e-6, switch_fn=sf)
+
+
+def test_a_combined_graph_gate_on_a_block_driven_switch_is_refused():
+    # the form gate()'s docstring gives; before: S2 ON 99 % of the time
+    b = _circuit()
+    _block_on(b, "S2")
+    ch = p.MixedDomainBlockChain(rate=p.Rate(50e-6))
+    ch.add("k", p.Gain(k=1.0), inputs=dict(x="node:in"), output="on")
+    obs = ch.make_step_observer(b)
+    sf = p.make_combined_switch_fn(2, [ch.gate(b, {"on": "S2"})])
+    with pytest.raises(ValueError, match=r"switch 'S2' is driven by C block "
+                       r"'MOD' \(#0\) output 0 .*MixedDomainBlockChain.gate"):
+        p.simulate(b, T_END, dt=1e-6, switch_fn=sf, step_observer=obs)
+
+
+def test_a_hand_written_wrapper_is_opaque_and_or_ed():
+    # documented limit: pulsim cannot see into a function you write
+    b = _circuit()
+    _block_on(b)
+    loop = _held_pi(b, "S1")
+
+    def mine(t):
+        return loop.switch_fn(t)
+    res = p.simulate(b, T_END, dt=1e-6, switch_fn=mine,
+                     step_observer=loop.step_observer)
+    assert res.avg("v(a)") == pytest.approx(0.6 * VIN, rel=1e-4)
+
+
+@pytest.mark.parametrize("engine, kw", [("pwl", dict(dt=1e-6)),
+                                        ("trbdf2", {})])
+def test_two_closed_loops_on_one_switch_are_refused(engine, kw):
+    # before: OR-ed, S1 at 60 %, the 0.3 loop lost
+    b = _circuit()
+    pi = p.PIController(Kp=0.0, Ki=0.0, output_min=0.3, output_max=0.3)
+    la = p.control.bind_pi_to_switch(b, pi=pi, measured="a", setpoint=5.0,
+                                     switch="S1", freq=10e3)
+    lb = _held_pi(b, "S1")
+    with pytest.raises(p.OptionsError, match=r"switch 'S1' \(bit 0\) is "
+                       r"driven by closed_loops\[0\] \(bind_pi_to_switch\) "
+                       r"and by closed_loops\[1\]"):
+        p.simulate(b, T_END, engine=engine, closed_loops=[la, lb], **kw)
+
+
+def test_two_closed_loops_on_two_switches_still_run():
+    b = _circuit()
+    pi = p.PIController(Kp=0.0, Ki=0.0, output_min=0.3, output_max=0.3)
+    la = p.control.bind_pi_to_switch(b, pi=pi, measured="a", setpoint=5.0,
+                                     switch="S1", freq=10e3)
+    res = p.simulate(b, T_END, dt=1e-6, closed_loops=[la, _held_pi(b, "S2")])
+    assert res.avg("v(a)") == pytest.approx(0.3 * VIN, rel=1e-4)
+    assert res.avg("v(c)") == pytest.approx(0.6 * VIN, rel=1e-4)
+
+
+def _rc(feedback):
+    """1 V through 1k into x, 10 uF to ground; x is loaded by 1k, as a
+    resistor or as a block injecting -v(x)/1k (the same circuit)."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "in", "gnd", 1.0)
+    b.add_resistor("R1", "in", "x", 1e3)
+    b.add_capacitor("C1", "x", "gnd", 10e-6)
+    if feedback:
+        p.add_c_block(b, inputs=[("v", "x")], outputs=[("i", "x", "gnd")],
+                      dt=1e-6, code="out[0] = in[0] / 1000.0;", name="FB")
+    else:
+        b.add_resistor("R2", "x", "gnd", 1e3)
+    return b
+
+
+def test_mna_kernel_refuses_a_block_that_drives_a_source():
+    # before: |H| at 10 Hz read 0.847 (the block left out) against 0.477
+    b = _rc(True)
+    with pytest.raises(p.UnsupportedError,
+                       match=r"run_mna_sweep: C block 'FB' \(#0\) drives "
+                       "controlled sources") as ei:
+        p.run_mna_sweep(b, output_idx=int(b.node_id_of("x")), freqs=[10.0],
+                        v_in_branch_id=b.branch_id_of("Vin"))
+    assert ei.value.feature == "c_blocks"
+    ref = _rc(False)
+    h = p.run_mna_sweep(ref, output_idx=int(ref.node_id_of("x")),
+                        freqs=[10.0], v_in_branch_id=ref.branch_id_of("Vin")).H
+    exact = 0.5 / abs(1 + 1j * 2 * math.pi * 10.0 * 500.0 * 10e-6)
+    assert abs(h[0]) == pytest.approx(exact, rel=1e-6)   # 0.4770
+
+
+def test_mna_kernel_holds_a_gate_only_block_at_the_mask():
+    def h(drive):
+        b, _ = _buck(drive)
+        m = p.SwitchStateMask(2)
+        m.set(int(b.switch_index_of("S1")), True)
+        return p.run_mna_sweep(b, output_idx=int(b.node_id_of("out")),
+                               freqs=FREQS, v_in_branch_id=0, mask=m).H
+    assert h("code") == pytest.approx(h("switch_fn"), rel=1e-9)
+
+
+def test_dc_op_start_with_a_block_warns_what_it_assumed():
+    # the operating point takes every block output at 0: a 5 V reference
+    # into a 1k/1k divider starts at v(y) = 0, not 2.5 V
+    b = p.CircuitBuilder()
+    b.add_resistor("Ra", "ref", "y", 1e3)
+    b.add_resistor("Rb", "y", "gnd", 1e3)
+    p.add_c_block(b, inputs=[], outputs=[("v", "ref", "gnd")], dt=1e-5,
+                  code="out[0] = 5.0;", name="REF")
+    with pytest.warns(RuntimeWarning, match=r"start_from_dc_op=True.*C block "
+                      r"'REF' \(#0\).*every block output at 0") as rec:
+        res = p.simulate(b, 1e-4, dt=1e-6, start_from_dc_op=True)
+    assert rec[0].filename == __file__          # the caller's line
+    assert res.v("y")[0] == pytest.approx(0.0, abs=1e-9)
+    assert res.v("y")[-1] == pytest.approx(2.5, rel=1e-9)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        p.simulate(b, 1e-4, dt=1e-6)            # no operating point: silent
+
+
+@pytest.mark.parametrize("entry, text", [
+    ({"outputs": [5]}, r"^c_blocks\[0\] outputs\[0\]: 5 is not a wire"),
+    ({"dt": "abc"}, r"^c_blocks\[0\] dt: could not convert"),
+    ({"inputs": [["v", "nonode"]]},
+     r"^c_blocks\[0\]: add_c_block\('m'\): inputs\[0\] = \('v', 'nonode'\): "
+     r".*nonode"),
+    ({"code": "out[0] = ;"}, r"^c_blocks\[0\] code: .*compile failed"),
+    ({"dt": None, "file": "/nonexistent/step.c"},
+     r"^c_blocks\[0\] file: "),
+])
+def test_every_yaml_refusal_names_the_entry_and_key(entry, text):
+    b = _circuit()
+    blk = {"name": "m", "inputs": [], "outputs": [["gate", "S1"]],
+           "dt": 50e-6, "lang": "c", "code": "out[0] = 1.0;", **entry}
+    if blk.get("dt") is None:
+        blk["dt"] = 50e-6
+        blk.pop("code")
+    with pytest.raises((ValueError, TypeError, IndexError, RuntimeError,
+                        OSError), match=text):
+        p.wire_c_blocks_from_yaml(b, [blk])
+
+
+def test_yaml_numeric_string_frequency_is_accepted():
+    # PyYAML reads 20e3 (no dot) as the string '20e3'
+    b = _circuit()
+    p.wire_c_blocks_from_yaml(b, """
+c_blocks:
+  - inputs: []
+    outputs: [[duty, S1, 10e3]]
+    dt: 5.0e-5
+    lang: c
+    code: "out[0] = 0.3;"
+""")
+    res = p.simulate(b, T_END, dt=1e-6)
+    assert res.avg("v(a)") == pytest.approx(0.3 * VIN, rel=1e-4)
+
+
+def test_two_unnamed_blocks_are_told_apart_by_position():
+    b = _circuit()
+    p.add_c_block(b, inputs=[], outputs=[("gate", "S2")], dt=50e-6,
+                  code="out[0] = 1.0;")
+    p.add_c_block(b, inputs=[], outputs=[("gate", "S1")], dt=50e-6,
+                  code="out[0] = 1.0;")
+    with pytest.raises(ValueError, match=r"already driven by C block 'CBLK' "
+                       r"\(#1\) output 0"):
+        p.add_c_block(b, inputs=[], outputs=[("gate", "S1")], dt=50e-6,
+                      code="out[0] = 1.0;")

@@ -20,6 +20,12 @@ Measured on 3.1.0 (`feat/3.2-finish` at 3c7b86c0):
 
 ## What Changes
 
+(after review: the shared-switch refusal also sees through
+`functools.partial` and `make_combined_switch_fn`, and refuses two closed
+loops on one switch; `run_mna_sweep`'s kernel path refuses a block that
+drives a source; `start_from_dc_op=True` with blocks warns; every YAML
+refusal names its key.)
+
 - `simulate()` refuses a closed loop or control-graph gate
   (`bind_pi_to_switch`, `MixedDomainBlockChain.gate` /
   `make_pwm_switch_fn` / `make_multi_pwm_switch_fn`) that drives a
@@ -46,6 +52,7 @@ Measured on 3.1.0 (`feat/3.2-finish` at 3c7b86c0):
 - Affected code: `python/pulsim/c_block.py`, `python/pulsim/control.py`,
   `python/pulsim/blockchain.py`, `python/pulsim/_control_plan.py`,
   `python/pulsim/ac_analysis.py`, `python/pulsim/steady_state.py`,
+  `python/pulsim/mna_sweep.py`, `python/pulsim/__init__.py`,
   `docs/c-block.md`, `python/tests/test_c_block_switch_outputs.py`
 - Breaking only for a run that relied on the OR of a closed loop and a
   C block on one switch; that run now raises at `simulate()`.

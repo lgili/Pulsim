@@ -243,7 +243,7 @@ def _switch_output(builder, wire, name, k):
             f"{where}: a switch output wire is ('gate', switch)"
             f" or ('duty', switch, freq_hz[, phase_s])")
     sw = wire[1]
-    if isinstance(sw, numbers.Integral):    # bool included
+    if isinstance(sw, numbers.Number):    # an index (bool, float included)
         raise netlist_error(
             f"{where}: give the switch by name (e.g. 'S1'), not by index: "
             "switch indices move while the circuit grows")
@@ -282,28 +282,36 @@ def _switch_output(builder, wire, name, k):
     return ("duty", sw, 1.0 / freq, phase)
 
 
+def _block_label(spec_name: str) -> str:
+    """``"C block 'A' (#2)"``: the name given to add_c_block and the
+    block's position in the builder (two blocks may share a name)."""
+    base, _, j = spec_name.rpartition("#")
+    return f"C block {base!r} (#{j})"
+
+
 def _sink_label(graph, ch) -> str:
-    """``"C block 'A' output 1"`` for the channel ``cblock<j>_out<k>``."""
+    """``"C block 'A' (#0) output 1"`` for the channel ``cblock<j>_out<k>``."""
     j, k = ch[len("cblock"):].split("_out")
-    return (f"C block {graph.blocks[int(j)].name.rsplit('#', 1)[0]!r} "
-            f"output {k}")
+    return f"{_block_label(graph.blocks[int(j)].name)} output {k}"
 
 
 def _refuse_shared_switches(builder, graph, drivers) -> None:
-    """A closed loop / control-graph gate (its ``_drives`` bits known) on a
-    switch a C block drives: the OR of two controllers' gates would lose
-    one of them, so the run is refused naming both. ``drivers`` is
-    ``[(label, gate)]``; a plain switch_fn names no bits and keeps the OR."""
+    """A closed loop / control-graph gate whose bits are known (`drives_of`:
+    the helper itself, a partial of it, a make_combined_switch_fn holding
+    it) on a switch a C block drives: the OR of two controllers' gates
+    would lose one of them, so the run is refused naming both. ``drivers``
+    is ``[(label, gate)]``; an opaque function keeps the OR."""
+    from ._control_plan import driver_name, drives_of
     owner = {int(builder.switch_index_of(s[1])): (s[1], ch)
              for ch, s in graph._gate_sinks}
     for label, g in drivers:
-        for bit in getattr(g, "_drives", ()):
+        for bit in drives_of(g):
             if bit in owner:
                 sw, ch = owner[bit]
                 raise netlist_error(
                     f"simulate(): switch {sw!r} is driven by "
                     f"{_sink_label(graph, ch)} and by {label} "
-                    f"({getattr(g, '_closed_loop', 'a control graph')}); "
+                    f"({driver_name(g)}); "
                     "give each switch one driver: drop the wire, or write "
                     "the controller into the block", device=sw)
 
@@ -317,18 +325,68 @@ def refuse_uncopyable_c_blocks(builder, analysis: str) -> None:
     if graph is None:
         return
     from ._control_state import _block_parts, _save_part
-    why = [w for kind, n, obj in _block_parts(graph)
-           if isinstance(w := _save_part(kind, n, obj), str)]
+    why = []
+    for kind, n, obj in _block_parts(graph):
+        w = _save_part(kind, n, obj)
+        if isinstance(w, str):
+            if kind == "closure":
+                w = ("its fn= closes over mutable state (a list, dict, array "
+                     "or object); make it a callable object")
+            elif getattr(obj, "_keep", None) is not None:
+                w = ("a code= / lib= step whose *state is opaque (no "
+                     "pulsim_cblock_save / pulsim_cblock_restore pair)")
+            else:                       # "C block 'n': its state dict ..."
+                w = w.split(": ", 1)[-1]
+            why.append(f"{_block_label(n)}: {w}")
     if why:
         from ._refusal import unsupported
         raise unsupported(
             analysis, "controller_state",
             f"{analysis} continues its runs with simulate(resume_from=...), "
             "and a C block's state cannot be copied: " + "; ".join(why)
-            + ". Use a Python fn= block or a library that exports "
+            + ". Use a Python fn= block that keeps its state in its state "
+            "dict, or a library that exports "
             "pulsim_cblock_save / pulsim_cblock_restore"
             + (", or pulsim.fra.run_fra (a fresh run per frequency)."
                if analysis == "run_ac_sweep" else "."))
+
+
+def source_driving_blocks(builder) -> list:
+    """Labels of the C blocks that drive a controlled source (a ``v`` /
+    ``i`` output wire): [] without any."""
+    graph = _c_graph_of(builder)
+    if graph is None:
+        return []
+    idx = {int(ch[len("cblock"):].split("_out")[0]) for ch, *_ in graph._sinks
+           if ch.startswith("cblock")}
+    return [_block_label(graph.blocks[j].name) for j in sorted(idx)]
+
+
+def warn_dc_op_with_c_blocks(builder) -> None:
+    """simulate(start_from_dc_op=True): the operating point is solved
+    before any block steps, with every block output at 0. Running a step
+    there would advance a stateful block (and its inputs would be a guess),
+    so the run says what the point assumed instead."""
+    graph = _c_graph_of(builder)
+    names = ", ".join(_block_label(sp.name) for sp in graph.blocks)
+    warnings.warn(
+        f"simulate(start_from_dc_op=True): the operating point is solved "
+        f"before {names} first steps (at t_start), with every block output "
+        "at 0: a source wire at 0 V / 0 A, a gate or duty wire OFF. It is "
+        "the operating point of that circuit, not of the one the blocks "
+        "drive; pass initial_state= (or drop start_from_dc_op) for a start "
+        "of your own.", RuntimeWarning, stacklevel=_outside_package())
+
+
+def _outside_package() -> int:
+    """stacklevel of the first frame outside the package (the caller's
+    line, whatever path inside pulsim led here)."""
+    import sys
+    pkg = os.path.dirname(os.path.abspath(__file__))
+    f, d = sys._getframe(1), 1
+    while f is not None and f.f_code.co_filename.startswith(pkg):
+        f, d = f.f_back, d + 1
+    return d
 
 
 def drives_switches(builder) -> bool:
@@ -712,7 +770,14 @@ def add_c_block(builder,
             "code= (inline C) or lib= (a compiled library) for a step the "
             "kernel runs without Python.", DeprecationWarning, stacklevel=2)
 
-    in_locs = [_resolve_input(builder, w) for w in inputs]
+    in_locs = []
+    for k, w in enumerate(inputs):
+        try:
+            in_locs.append(_resolve_input(builder, w))
+        except (IndexError, KeyError, TypeError, ValueError) as exc:
+            exc.args = (f"add_c_block({name!r}): inputs[{k}] = {w!r}: {exc}",
+                        *exc.args[1:])
+            raise
     src_names = [f"{name}_out{k}" for k in range(n_out)]
     # every wire checked before the first source is added: a refused call
     # leaves the builder as it was
@@ -912,27 +977,47 @@ def wire_c_blocks_from_yaml(loaded, spec, *,
 
     handles = []
     for i, blk in enumerate(blocks):
-        if not isinstance(blk, dict):
-            raise ValueError(f"c_blocks[{i}] must be a mapping")
-        b = dict(blk)
-        b.pop("type", None)
-        inputs = [tuple(w) for w in b.pop("inputs", [])]
-        outputs = [tuple(w) for w in b.pop("outputs", [])]
-        if "dt" not in b:
-            raise ValueError(f"c_blocks[{i}] missing required field 'dt'")
-        dt = float(b.pop("dt"))
-        file = b.pop("file", None)
-        if file is not None and "code" not in b:
-            b["code"] = Path(file).read_text()
-        bad = set(b) - _YAML_FIELDS
-        if bad:
-            raise ValueError(
-                f"c_blocks[{i}] has unknown field(s) {sorted(bad)}; "
-                f"allowed: {sorted(_YAML_FIELDS | {'inputs', 'outputs', 'dt', 'file', 'type'})}")
+        key = ""       # the YAML key a refusal comes from ("" : named inside)
         try:
-            handles.append(add_c_block(builder, inputs, outputs,
-                                       dt=dt, sim_dt=sim_dt, **b))
-        except ValueError as exc:      # name the YAML entry that holds it
-            exc.args = (f"c_blocks[{i}]: {exc}", *exc.args[1:])
+            if not isinstance(blk, dict):
+                raise ValueError("must be a mapping")
+            b = dict(blk)
+            b.pop("type", None)
+            wires = {}
+            for key in ("inputs", "outputs"):
+                wires[key] = []
+                for k, w in enumerate(b.pop(key, [])):
+                    if not isinstance(w, (list, tuple)):
+                        key = f"{key}[{k}]"
+                        raise TypeError(f"{w!r} is not a wire list such as "
+                                        "[v, node]")
+                    wires[key].append(tuple(w))
+            key = "dt"
+            if "dt" not in b:
+                raise ValueError("missing required field 'dt'")
+            dt = float(b.pop("dt"))
+            key = "file"
+            file = b.pop("file", None)
+            if file is not None and "code" not in b:
+                b["code"] = Path(file).read_text()
+            key = ""
+            bad = set(b) - _YAML_FIELDS
+            if bad:
+                raise ValueError(
+                    f"unknown field(s) {sorted(bad)}; allowed: "
+                    f"{sorted(_YAML_FIELDS | {'inputs', 'outputs', 'dt', 'file', 'type'})}")
+            try:
+                handles.append(add_c_block(builder, wires["inputs"],
+                                           wires["outputs"], dt=dt,
+                                           sim_dt=sim_dt, **b))
+            except RuntimeError:       # compiling / loading the step
+                key = "lib" if "lib" in b else "code"
+                raise
+        except (ValueError, TypeError, IndexError, KeyError, RuntimeError,
+                OSError) as exc:      # name the YAML entry that holds it
+            msg = f"c_blocks[{i}]{' ' + key if key else ''}: {exc}"
+            if isinstance(exc, OSError):    # its str() ignores a new args[0]
+                raise type(exc)(msg) from exc
+            exc.args = (msg, *exc.args[1:])
             raise
     return handles

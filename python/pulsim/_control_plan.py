@@ -17,18 +17,93 @@ tick sources.
 from __future__ import annotations
 
 import math
+import weakref
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, Callable, List, Optional, Tuple
 
 # Module level, not in compose_control: simulate() pays every import on
 # every call (task 7.2 of add-kernel-simulation-object).
-from ._pulsim import make_combined_switch_fn  # type: ignore[import-not-found]
+from ._pulsim import make_combined_switch_fn as _native_combined  # type: ignore[import-not-found]
 from ._control_state import start_run
 from .c_block import _c_graph_observer, static_state_hold
 from ._plan import emit as _emit
 from .errors import options_error
 
 TickFn = Callable[[float, object], None]
+
+# make_combined_switch_fn's known bits: a native schedule takes no attribute
+_COMBINED: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+
+
+def drives_of(fn) -> tuple:
+    """The switch bits a gate is known to drive: a closed-loop helper's
+    ``_drives`` mark, through ``functools.partial`` and
+    ``make_combined_switch_fn``; () for a function pulsim cannot see
+    into (a hand-written wrapper is opaque)."""
+    while isinstance(fn, partial):
+        fn = fn.func
+    d = getattr(fn, "_drives", None)
+    if d is not None:
+        return tuple(d)
+    try:
+        return _COMBINED.get(fn, ((),))[0]
+    except TypeError:                  # not hashable / weak-referenceable
+        return ()
+
+
+def driver_name(fn) -> str:
+    """What made a gate with known bits, for a refusal."""
+    while isinstance(fn, partial):
+        fn = fn.func
+    src = getattr(fn, "_closed_loop", None)
+    if isinstance(src, str):
+        return src
+    try:
+        return _COMBINED.get(fn, ((), "a control graph"))[1]
+    except TypeError:
+        return "a control graph"
+
+
+def make_combined_switch_fn(num_switches, fns):
+    fns = list(fns)
+    out = _native_combined(num_switches, fns)
+    bits = tuple(b for f in fns for b in drives_of(f))
+    if bits:
+        names = sorted({driver_name(f) for f in fns if drives_of(f)})
+        _COMBINED[out] = (bits, "make_combined_switch_fn of "
+                          + " / ".join(names))
+    return out
+
+
+make_combined_switch_fn.__doc__ = _native_combined.__doc__
+
+
+def _switch_name(builder, bit):
+    """The device at switch bit ``bit`` (only on a refusal: a scan)."""
+    for c in builder.components():
+        try:
+            if int(builder.switch_index_of(c["name"])) == bit:
+                return c["name"]
+        except (IndexError, KeyError, TypeError, ValueError):
+            continue
+    return bit
+
+
+def refuse_shared_bits(builder, drivers) -> None:
+    """Two known drivers (``[(label, gate)]``) on one switch: the engines
+    OR their masks, so one controller would be lost without a word."""
+    seen: dict = {}
+    for label, g in drivers:
+        for bit in drives_of(g):
+            if bit in seen:
+                raise options_error("closed_loops", (
+                    f"simulate(): switch {_switch_name(builder, bit)!r} "
+                    f"(bit {bit}) is driven by "
+                    f"{seen[bit]} and by {label} ({driver_name(g)}); the "
+                    "engines would OR the two gates and one controller "
+                    "would be lost. Give each switch one driver."))
+            seen[bit] = f"{label} ({driver_name(g)})"
 
 
 @dataclass
@@ -395,10 +470,14 @@ def compose_control(builder, closed_loops, step_observer, controller_period,
     plan = ControlPlan(switch_fn=switch_fn)
     gates = [loop.switch_fn for loop in loops if loop.switch_fn is not None]
     if gates:
+        refuse_shared_bits(builder, [
+            *((f"closed_loops[{i}]", lp.switch_fn) for i, lp in enumerate(loops)),
+            *(() if any(switch_fn is g for g in gates)
+              else (("switch_fn", switch_fn),))])
         if switch_fn is not None and not any(switch_fn is g for g in gates):
             gates.append(switch_fn)
         plan.switch_fn = (gates[0] if len(gates) == 1 else
-                          make_combined_switch_fn(
+                          _native_combined(
                               builder.graph.num_switches, gates))
     for loop in loops:
         obs = loop.step_observer

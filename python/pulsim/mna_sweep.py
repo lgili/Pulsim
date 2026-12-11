@@ -175,6 +175,19 @@ def run_mna_sweep(builder,
     # ---------------------------------------------------------------
     if use_kernel and freqs is not None and v_in_branch_id is not None:
         from . import _pulsim as _k  # type: ignore[import-not-found]
+        from .c_block import source_driving_blocks
+        blocks = source_driving_blocks(builder)
+        if blocks:
+            from ._refusal import unsupported
+            raise unsupported(
+                "run_mna_sweep", "c_blocks",
+                f"run_mna_sweep: {', '.join(blocks)} "
+                f"{'drives' if len(blocks) == 1 else 'drive'} controlled "
+                "sources; the kernel sweep runs no block, so the loop it "
+                "closes would be left out of H. Use run_ac_sweep, "
+                "pulsim.fra.run_fra, or this function with "
+                "use_kernel=False (impulse-FFT through simulate()).",
+                device=blocks[0])
         n_sw = builder.graph.num_switches
         if mask is None:
             if n_sw > 0:
