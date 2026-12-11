@@ -225,7 +225,12 @@ Error control:
   the circuit (ground removed; a transmission line's two ports and a
   transformer's two windings count as joined) have reached, floored at
   1e-3 of the kind's largest, so an independent rail or another domain
-  (a thermal network) does not set it. With one
+  (a thermal network) does not set it. A node that independent voltage
+  sources tie to ground (directly or through one another) follows its
+  source and is left out, and each part may bend twice as much, relative
+  to its scale, as its source-set nodes do at that stage: a source's own
+  curvature is no commutation (a 50 kHz sine behind 1 MΩ took 2.2× the
+  rows for nothing; DC sources add no allowance). With one
   scale per kind a 1.2 V buck beside an independent 400 V rail read its
   turn-off +3.9 % (the test off: −0.4 %); now +0.27 %, the same steps with
   and without the rail. The rejected step is retaken at
@@ -247,50 +252,63 @@ Error control:
   test down the same way). `n_interp_rejects` counts its rejects;
   `n_interp_standdowns` counts the stand-downs, split as
   `n_interp_standdowns_jump`, `_floor` and `_newton` (0 on the leg, the
-  buck, the nine goldens and ll08/ll12–ll16; 1 floor stand-down on
-  `bridge1_vf07`; 28 jump stand-downs, no other kind, on the 41 megavolt and ll13 circuits ×
-  3 tolerances, 2026-12-11).
+  buck, the nine goldens and ll08/ll12–ll16; 4 floor stand-downs on
+  `bridge1_vf07`; none on the 41 megavolt and ll13 circuits × 3
+  tolerances, whose 28 jump stand-downs were all on source-set nodes
+  before those were left out, 2026-12-11).
   Measured (2026-12-11): IGBT leg worst edge +0.18 % against `trbdf2`
   at dt = 0.2 ns, +0.34 % (an off edge) against an independent `pwl`
   reference at 1e-10 / 2e-10 s, extrapolated (whole run +0.02 %); 48 V
   buck worst edge +1.0 % (last five periods −0.01 %); a stateless 1 µs
-  gate ramp +0.04 %. Cost, median of 5 runs, this Mac:
+  gate ramp +0.04 %. Cost, median of 5 runs, this Mac (2026-12-11):
+  rows are `len(res.times)`, time is the wall time of `simulate()`.
+  Routes: the IGBT leg, the 48 V buck and the gate ramp are
+  `simulate(engine='trbdf2')` on the builders of
+  `openspec/changes/update-trbdf2-commutation-resolution/probes/circuits.py`;
+  `mosl1` … `xfmr` the `*_trbdf2` cases of
+  `openspec/changes/update-linear-time-assembly/probes/golden_baseline.py`;
+  ll05 … `boost_pfc_open_loop` the netlists under `benchmarks/circuits/`
+  loaded by `benchmarks/tools/v1_reader.py` and run with
+  `.run("trbdf2")`; `ll13_sin0` is ll13 beside an independent 2 MV, 1 MHz
+  sine source loaded by 1 MΩ (a review netlist, outside the repository).
 
-  | circuit | `interp_tol=0`: steps / ms | default: steps / ms | steps × | time × |
+  | circuit | `interp_tol=0`: rows / ms | default: rows / ms | rows × | time × |
   |---|---|---|---|---|
-  | IGBT leg | 1074 / 2.88 | 1445 / 4.23 | 1.35 | 1.47 |
-  | 48 V buck | 3764 / 15.36 | 4208 / 19.18 | 1.12 | 1.25 |
-  | 1 µs gate ramp | 1003 / 0.77 | 1191 / 1.17 | 1.19 | 1.52 |
-  | `mosl1` (golden and probe) | 3054 / 8.67 | 3314 / 9.85 | 1.09 | 1.14 |
-  | `buck` | 2463 / 1.91 | 2463 / 1.98 | 1.00 | 1.04 |
-  | `vsi` | 2347 / 10.63 | 2350 / 10.79 | 1.00 | 1.02 |
-  | `rlc152` | 1877 / 13.90 | 1908 / 15.40 | 1.02 | 1.11 |
-  | `rlc1502` | 2546 / 166.39 | 2584 / 187.72 | 1.01 | 1.13 |
-  | `shockrect51` | 1664 / 20.05 | 1701 / 21.14 | 1.02 | 1.05 |
-  | `shockrect483` | 1043 / 125.22 | 1089 / 136.89 | 1.04 | 1.09 |
-  | `shockbuck` | 2122 / 7.39 | 2122 / 7.30 | 1.00 | 0.99 |
-  | `xfmr` | 1094 / 0.38 | 1120 / 0.42 | 1.02 | 1.11 |
-  | ll05 | 1372 / 1.57 | 2124 / 1.96 | 1.55 | 1.25 |
-  | ll08 | 1990 / 10.23 | 2259 / 12.67 | 1.14 | 1.24 |
-  | ll12 | 7469 / 37.50 | 7521 / 38.34 | 1.01 | 1.02 |
-  | ll13 | 1522 / 21.64 | 1522 / 21.25 | 1.00 | 0.98 |
-  | ll14 | 20684 / 74.21 | 20684 / 75.13 | 1.00 | 1.01 |
-  | ll15 | 55540 / 158.06 | 55540 / 157.14 | 1.00 | 0.99 |
-  | ll16 | 7446 / 29.39 | 7446 / 31.42 | 1.00 | 1.07 |
-  | `diode_rectifier` | 2981 / 2.82 | 7667 / 5.16 | 2.57 | 1.83 |
-  | `diode_bridge_rectifier` | 1144 / 2.56 | 1253 / 2.80 | 1.10 | 1.09 |
-  | `boost_pfc_open_loop` | 48265 / 45.77 | 49434 / 51.82 | 1.02 | 1.13 |
+  | IGBT leg | 1114 / 2.85 | 1485 / 4.14 | 1.33 | 1.45 |
+  | 48 V buck | 3804 / 14.27 | 4248 / 18.96 | 1.12 | 1.33 |
+  | 1 µs gate ramp | 1007 / 0.77 | 1195 / 1.12 | 1.19 | 1.45 |
+  | `mosl1` (golden and probe) | 3134 / 8.96 | 3394 / 9.99 | 1.08 | 1.12 |
+  | `buck` | 3292 / 1.87 | 3292 / 1.92 | 1.00 | 1.02 |
+  | `vsi` | 3947 / 10.20 | 3950 / 10.49 | 1.00 | 1.03 |
+  | `rlc152` | 1878 / 13.65 | 1909 / 15.25 | 1.02 | 1.12 |
+  | `rlc1502` | 2547 / 164.57 | 2585 / 182.46 | 1.01 | 1.11 |
+  | `shockrect51` | 1665 / 20.07 | 1702 / 20.75 | 1.02 | 1.03 |
+  | `shockrect483` | 1044 / 127.70 | 1090 / 134.07 | 1.04 | 1.05 |
+  | `shockbuck` | 2322 / 7.15 | 2322 / 7.23 | 1.00 | 1.01 |
+  | `xfmr` | 1095 / 0.38 | 1121 / 0.41 | 1.02 | 1.09 |
+  | ll05 | 1373 / 1.59 | 1718 / 1.71 | 1.25 | 1.08 |
+  | ll08 | 2150 / 10.05 | 2419 / 12.35 | 1.13 | 1.23 |
+  | ll12 | 8119 / 37.54 | 8171 / 37.96 | 1.01 | 1.01 |
+  | ll13 | 1572 / 21.39 | 1572 / 21.43 | 1.00 | 1.00 |
+  | ll14 | 21684 / 74.56 | 21684 / 73.73 | 1.00 | 0.99 |
+  | ll15 | 57540 / 158.10 | 57540 / 159.56 | 1.00 | 1.01 |
+  | ll16 | 8046 / 28.81 | 8046 / 29.27 | 1.00 | 1.02 |
+  | `diode_rectifier` | 3082 / 2.75 | 3875 / 3.18 | 1.26 | 1.16 |
+  | `diode_bridge_rectifier` | 1155 / 2.45 | 1264 / 2.50 | 1.09 | 1.02 |
+  | `boost_pfc_open_loop` | 50665 / 43.92 | 51822 / 49.58 | 1.02 | 1.13 |
+  | `ll13_sin0` | 1527 / 20.99 | 1575 / 21.86 | 1.03 | 1.04 |
 
-  Time grows faster than steps: rejected steps are not in the step
+  Time grows faster than rows: rejected steps are not in the row
   count, and every attempted step pays the stage-to-chord pass over all
   unknowns (plus, on a linear step whose ratio exceeds 1, the two extra
-  solves of the round-off estimate): +13 % per step on `rlc1502`, which
-  has 7 rejects. `diode_rectifier` is the outlier: a 50 kHz sine at the
-  default ceiling of 20 steps per period sags about 0.8 % of its
-  amplitude off the chord at the stage point, so the test holds every
-  step to about a third of that, not only the turn-ons; its node
-  column's rms error against a fine run falls 10×, the worst column is
-  unchanged. Pass `interp_tol=0` where only the truncation error
+  solves of the round-off estimate): +11 % per row on `rlc1502`, which
+  has 2 rejects. On `diode_rectifier` (a 50 kHz sine, 1.26×) the extra
+  rows fall in conduction (1777 steps against 984 with the test off;
+  2097 while the diode is off, as with the test off). At the solver's
+  own rows V(out) is within 8.4e-5 V of an rtol 1e-9 run, against 5.8e-5 V
+  with the test off. The sampled waveform's linear interpolation is
+  another matter: it errs by up to 2e-2 V at the sine's peak with the
+  test on or off. Pass `interp_tol=0` where only the truncation error
   matters.
 
 `res._trbdf2_stats` reports `n_derivative_refreshes`,

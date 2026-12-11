@@ -1052,6 +1052,26 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   the default lands the pair's crossing (no chatter break on the probe's grid) and the
   clamp's turn-on records nothing on 61 of 61 seeds, or each is justified. Open (C++)
 
+- [x] 13.24 (2026-12-11, review M2) The `trbdf2` interpolation test rejected steps on nodes a
+  source fixes: a linear 10 V 50 kHz sine behind 1 MOhm took 2180 rows (1005 with the test
+  off), `diode_rectifier` 2.9x the steps while its diode is off, ll13 beside a 2 MV sine
+  3543 rows (1572 before the test). A node independent voltage sources tie to ground is now
+  left out of the ratio, and each part may bend twice as much, relative to its scale, as its
+  source-set nodes do (zero under DC sources). Leaving out the source's CURRENT instead
+  removed every turn-on detection of the diode bridges (their only commuting unknown), so it
+  stays. After: the sine case 1005 rows (`test_a_source_set_node_and_its_curvature_cost_no_
+  rows`), `diode_rectifier` 3875 (off steps 2097 as with the test off; its own-row V(out)
+  error 8.4e-5 V against 5.8e-5 test off), ll05 1718 (1373 off), ll13 + sine 1575. The IGBT
+  leg, the 48 V buck, the gate ramp, `mos_l1`, the 1.2 V buck beside 400 V and the slow PWM
+  (K=1000, both ramps) are bit-identical to before; seven `trbdf2` golden digests move (same
+  rows, times within 1e-9 s: an accepted step's ratio bounds the next step's growth);
+  `benchmarks/tools/goldens.py` all ok; counters unchanged (the bridge cell stays 1264 rows,
+  no refreeze; VSI rejects 382 -> 385 under its 764 bound). Megavolt / ll13 set (41 x 3): rows
+  -0.75 %, its 28 jump stand-downs (all on source nodes) gone; three runs "worse" by the
+  reviewer's metric, all on q1_ring / q1_ringd's PWM source column (the metric interpolates
+  an ideal PWM between rows; every solved column 0.000 as before). `docs/solvers.md` table
+  re-costed with its routes named.
+
 - [ ] 13.23 Open (2026-12-11, CI on fd46aec6): `test_trbdf2_resume_continues_the_loss_record`
   failed on every Linux and Windows job (Tj 5.07e-4 K between the resumed and the full run,
   band 1e-4). Reproduced on the Mac with the fuzz plugin (3 of 31 seeds). Not the resume:

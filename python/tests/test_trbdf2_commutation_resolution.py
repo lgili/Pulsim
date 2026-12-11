@@ -293,10 +293,10 @@ def test_interp_standdowns_are_counted():
     """The interpolation test's stand-downs are counted per cause. bridge1_vf07 at the
     defaults: a reject chain reaches the step floor at a pair turn-on, retaken at the
     chain's first step with the test off over it. How many turn-ons do so is decided at
-    round-off (the default settle's turn-on chain, update-3.0-follow-ups 13.22): 1 on the
-    nominal values on macOS, 0 on Windows, 1 to 11 over ulp draws of C. Five draws
-    (C x (1 + k 2.2e-16), k = -4..4 step 2) read 27 together on macOS, none of 51 draws
-    read 0: the floor cause must show on at least one of them."""
+    round-off (the default settle's turn-on chain, update-3.0-follow-ups 13.22): 0 on
+    Windows where macOS read 1; 2 to 8 over ulp draws of C (4 nominal, 2026-12-11).
+    Five draws (C x (1 + k 2.2e-16), k = -4..4 step 2) read 26 together on macOS,
+    none of 27 draws read 0: the floor cause must show on at least one of them."""
     from tests.oracles import lcp_pulsim_bridge as B  # noqa: PLC0415
     add_c = p.CircuitBuilder.add_capacitor
     floors = 0
@@ -402,3 +402,20 @@ def test_esdirk43_is_exempt():
     runs = [leg_errors(integrator="esdirk43", interp_tol=k)[2] for k in (0.0, 1e-3)]
     assert all(r._trbdf2_stats["n_interp_rejects"] == 0 for r in runs)
     assert list(runs[0].times) == list(runs[1].times)
+
+
+def test_a_source_set_node_and_its_curvature_cost_no_rows():
+    """A 10 V 50 kHz sine joined by 1 MOhm to an RC decaying from 20 V: linear, nothing
+    commutates. The test rejected on the sine's own node and current (2180 rows against
+    1005, 2026-12-11 review); a source-set node is now left out and its part may bend as
+    much as its source does. Bound 2 % over interp_tol=0 (measured: the same rows)."""
+    def mk():
+        b = p.CircuitBuilder()
+        b.add_sine_voltage_source("Vac", "in", "gnd", 0.0, 10.0, 50e3)
+        b.add_resistor("Rj", "in", "out", 1e6)
+        b.add_resistor("RL", "out", "gnd", 100.0)
+        b.add_capacitor("C", "out", "gnd", 10e-6, c0=20.0)
+        return b
+    on = p.simulate(mk(), 1e-3, engine="trbdf2")
+    off = p.simulate(mk(), 1e-3, engine="trbdf2", interp_tol=0.0)
+    assert len(on.times) <= 1.02 * len(off.times), (len(on.times), len(off.times))

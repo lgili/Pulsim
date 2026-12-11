@@ -325,8 +325,12 @@ def test_diode_right_side_is_exactly_zero_after_turn_off():
         n_off += int(np.count_nonzero(off))
         assert np.all(right[off] == 0.0), (q, a.event_t[settled][off], right[off])
         # no row reads reverse current on the right: a conducting diode
-        # carries forward current, an off one exactly none
-        assert np.all(right >= 0.0), (q, right[right < 0])
+        # carries forward current, an off one exactly none. A diode that is ON
+        # at its own commutation carries ~0 A there, read as g_on * (v_a - v_k)
+        # from node voltages that hold to a few ulp of the 100 V peak: 16 ulp
+        # gives 16 * 2.2e-16 * 100 V * 1e3 S = 3.6e-10 A (one ulp-level draw read
+        # -1.16e-10 A on D4, 4 of 31 fuzz seeds on 3.2's base did the same)
+        assert np.all(right >= -16 * np.finfo(float).eps * 100.0 * 1e3), (q, right[right < 0])
     assert n_off >= 4
 
 

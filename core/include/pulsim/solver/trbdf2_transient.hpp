@@ -4070,8 +4070,9 @@ inline SimulationResult run_transient_trbdf2(
         // voltages, and apart the branch currents, of one connected part of
         // the circuit without ground (-1: its kind's scale); ip_sx is the
         // largest |x_j| accepted, ip_gs the scratch per-group maximum.
-        Vector ip_sx, ip_gs;
+        Vector ip_sx, ip_gs, ip_sr;
         std::vector<Index> ip_grp;
+        std::vector<char> ip_pin;   // node set by independent voltage sources
         if (opts.interp_tol > Real{0}) {
             const Index nn0 = static_cast<Index>(graph.num_nodes());
             std::vector<Index> up(static_cast<std::size_t>(nn0));
@@ -4116,6 +4117,32 @@ inline SimulationResult run_transient_trbdf2(
                 }
             }
             ip_gs = Vector::Zero(2 * nn0);
+            ip_sr = Vector::Zero(nn0);
+            // A node an independent voltage source ties to ground (directly or
+            // through other such sources) follows its waveform: the source's
+            // curvature is no commutation, and the LTE already sizes the step
+            // for what it drives (a 50 kHz sine behind 1 MOhm took 2.2x the rows).
+            using SK = pwl::DevicePool::StoredKind;
+            ip_pin.assign(static_cast<std::size_t>(nn0), char{0});
+            for (bool grew = true; grew;) {
+                grew = false;
+                for (Index b_id = 0; b_id < graph.num_branches(); ++b_id) {
+                    if (!pool.is_registered(b_id)) continue;
+                    const SK k = pool.kind_of(b_id);
+                    if (k != SK::VoltageSource && k != SK::PWMVoltageSource
+                        && k != SK::SineVoltageSource && k != SK::PulseVoltageSource) continue;
+                    const auto& br = graph.branch(b_id);
+                    const auto pinned = [&](Index n) {
+                        return n < 0 || (n < nn0 && ip_pin[static_cast<std::size_t>(n)] != 0);
+                    };
+                    for (const auto [a, c] : {std::pair{br.from, br.to}, std::pair{br.to, br.from}}) {
+                        if (pinned(a) && c < nn0 && !pinned(c)) {
+                            ip_pin[static_cast<std::size_t>(c)] = 1;
+                            grew = true;
+                        }
+                    }
+                }
+            }
         }
         bool step_forced_accept = false;   // counted when the step commits
         bool has_forced_trace_row = false;
@@ -5450,14 +5477,28 @@ inline SimulationResult run_transient_trbdf2(
                                                  ip_sx.size() == ns ? ip_sx[j] : Real{0}});
                         }
                     }
+                    // A source-set node is skipped (ip_pin), and each part may bend
+                    // twice as much, relative to its scale, as its sources' nodes
+                    // do: a 50 kHz sine behind 1 MOhm drove its source current
+                    // through the test at 1.6x the rows. 0 under DC sources.
+                    ip_sr.setZero();
+                    for (Index j = 0; j < nn; ++j) {
+                        if (!ip_pin[static_cast<std::size_t>(j)]) continue;
+                        const Index g = ip_grp[static_cast<std::size_t>(j)];
+                        if (g < 0 || !(ip_gs[g] > Real{0})) continue;
+                        const Real d = std::abs(x_g[j] - (x0[j] + gamma * (x_1[j] - x0[j])));
+                        ip_sr[g] = std::max(ip_sr[g], d / ip_gs[g]);
+                    }
                     auto ratio = [&](bool noise) {
                         Real m = Real{0};
                         for (Index j = 0; j < ns; ++j) {
+                            if (j < nn && ip_pin[static_cast<std::size_t>(j)]) continue;
                             const Real d = std::abs(x_g[j] - (x0[j] + gamma * (x_1[j] - x0[j])));
                             const Index g = ip_grp[static_cast<std::size_t>(j)];
                             const Real sk = j < nn ? s_v : s_i;
                             const Real sj = g >= 0 ? std::max(ip_gs[g], Real{1e-3} * sk) : sk;
-                            const Real r = d / (ip_tol * sj + fl
+                            const Real src = g >= 0 ? Real{2} * ip_sr[g % nn] * sj : Real{0};
+                            const Real r = d / (ip_tol * sj + src + fl
                                                 + (noise ? Real{4} * noise_y[j] : Real{0}));
                             m = std::max(m, r);
                         }
