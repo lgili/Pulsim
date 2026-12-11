@@ -1118,6 +1118,27 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   than the plain path's round-off (the drive's island resolves to ~1e-6 V), and if so apply
   13.27's (b)/(c) to it with the goldens re-recorded. Open (C++)
 
+- [ ] 13.29 Open (2026-12-11, GUI observation "sample-and-hold drifts"): `SampleHold`
+  resamples when `t - last_t >= sample_period` and then sets `last_t = t`
+  (`block_laws.h::pl_sample_hold`, mirrored by `pulsim.control.SampleHold`). On a grid of
+  1e-6 steps, ten steps measure just under 1e-5 in floating point about half the time, so the
+  hold waits an eleventh step and keeps it: over 1e5 periods of 1e-5 s, 94149 samples, the
+  last 58514 steps (58.5 ms) late, identical on pwl without a Rate, pwl `Rate(dt)` and
+  trbdf2 `Rate(dt)` (`probes/sample_hold_drift.py`). The GUI already works around it (a
+  unity Gain on its own Rate). Fix candidates: anchor on the first sample and count periods
+  with an integer (as `Rate` does), with a relative slack of a few ulp on the comparison;
+  either moves every SampleHold trajectory and the C export's law (`export_c` parity), so it
+  needs its own change. Open (C++ + Python)
+- [ ] 13.30 Open (2026-12-11, GUI observation "control-chain outputs lead by one step"): a
+  chain with no `Rate` on pwl is called with the step's time but the previous step's state: a
+  Gain(1) copy of an RC's V(out) records y(t_k) = v(t_{k-1}) to 1e-16 (31 rows over 30
+  steps), while `Rate(dt)` on pwl and trbdf2 records y(t_k) = v(t_k) to 1e-16
+  (`probes/unrated_chain_reads_previous_step.py`). docs/control-graph.md says only that an
+  unrated chain "runs on every solver step"; it does not say which state it reads, while a
+  rated group at `compute_delay=0` acts at t_k. Decide whether the unrated call is a sampled
+  controller's one-step delay (then document it and stamp the recording t_{k-1}) or should
+  match the rated group (then every unrated example and golden moves). Open (docs or C++)
+
 - [ ] 13.23 Open (2026-12-11, CI on fd46aec6): `test_trbdf2_resume_continues_the_loss_record`
   failed on every Linux and Windows job (Tj 5.07e-4 K between the resumed and the full run,
   band 1e-4). Reproduced on the Mac with the fuzz plugin (3 of 31 seeds). Not the resume:
