@@ -210,7 +210,8 @@ TEST_CASE("Continuous control graph: build-time refusals and algebraic loop",
             add_ported_block(c, "zoh1", "sample_hold", "SampleHold",
                              make_params({{"sample_period", {1e-4}},
                                           {"state", {0.0}},
-                                          {"last_t", {-1.0}}}),
+                                          {"t0", {-1.0}},
+                                          {"k", {0.0}}}),
                              {InputRef::from_const(1.0), InputRef::from_time()}, {"y"}, cg);
         }, "zoh1");
 

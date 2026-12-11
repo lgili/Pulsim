@@ -243,17 +243,24 @@ PL_TPL PL_INLINE pl_real pl_rate_limiter(pl_real up, pl_real down, pl_real* stat
     return *state;
 }
 
-PL_TPL PL_INLINE pl_real pl_sample_hold(pl_real period, pl_real* state, pl_real* last_t,
-                                pl_real x, pl_real t) {
-    if (PL_GE(t - *last_t, period)) {
-        *state = x;
-        *last_t = t;
-    }
+/* SampleHold: sample k is taken at the first call with t >= t_0 + k*period (t_0: the
+ * first call's t), the due time compared with a slack of 64 ulp of max(period, |t|) (as
+ * pl_pwm_on). *t0 is the anchor (-inf before the first call), *k the next sample's index:
+ * the due time is t_0 + k*period, one product from the anchor (a due time advanced by
+ * += period drifted past the slack after 3656 periods of 1e-5 s). Re-anchoring on the call
+ * that fired (t - last >= period) lost a sample whenever ten 1e-6 steps summed just under
+ * 1e-5: 94149 samples over 1e5 periods, the last 58.5 ms late. period <= 0: every call. */
+PL_TPL PL_INLINE pl_real pl_sample_hold(pl_real period, pl_real* state, pl_real* t0,
+                                pl_real* k, pl_real x, pl_real t) {
+    if (!PL_GT(period, 0.0)) { *state = x; return *state; }
+    if (!PL_GT(*t0, -HUGE_VAL)) { *t0 = t; *k = 0.0; }   /* the first call anchors the grid */
+    const pl_real slack = 64.0 * 2.220446049250313e-16 * pl_max(period, fabs(t));
+    if (PL_LT(t, *t0 + *k * period - slack)) return *state;
+    *state = x;
+    do { *k += 1.0; } while (!PL_LT(t + slack, *t0 + *k * period));   /* the next due time after t */
     return *state;
 }
 
-/* TransferFunction: xh / yh newest first, *nx <= nn, *ny <= max(1, nd);
- * the buffers hold nn and max(1, nd) doubles. */
 PL_TPL PL_INLINE pl_real pl_transfer_function(const pl_real* num, int nn,
                                       const pl_real* den, int nd,
                                       pl_real* xh, int* nx, pl_real* yh,

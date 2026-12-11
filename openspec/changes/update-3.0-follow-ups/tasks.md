@@ -1139,7 +1139,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   than the plain path's round-off (the drive's island resolves to ~1e-6 V), and if so apply
   13.27's (b)/(c) to it with the goldens re-recorded. Open (C++)
 
-- [ ] 13.29 Open (2026-12-11, GUI observation "sample-and-hold drifts"): `SampleHold`
+- [x] 13.29 Done (2026-12-11, GUI observation "sample-and-hold drifts"): `SampleHold`
   resamples when `t - last_t >= sample_period` and then sets `last_t = t`
   (`block_laws.h::pl_sample_hold`, mirrored by `pulsim.control.SampleHold`). On a grid of
   1e-6 steps, ten steps measure just under 1e-5 in floating point about half the time, so the
@@ -1150,6 +1150,21 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   with an integer (as `Rate` does), with a relative slack of a few ulp on the comparison;
   either moves every SampleHold trajectory and the C export's law (`export_c` parity), so it
   needs its own change. Open (C++ + Python)
+  Done: sample k fires at the first call with t >= t_0 + k*T (t_0 the first call), the due
+  time one product from the anchor and compared with 64 ulp of max(T, |t|) of slack (as
+  `pl_pwm_on`); the block's state is now (held value, t_0, k), in `pl_sample_hold`,
+  `pulsim.control.SampleHold`, the kernel block and `export_c` alike. A due time advanced by
+  `+= T` was tried first: it drifted past the slack after 3656 periods and fired 47914 of
+  1e5 samples one step late. After: 100000 samples over 1e5 periods on pwl `Rate(dt)` and
+  trbdf2 `Rate(dt)` (100001 on pwl without a Rate, which also reads the call at t_end),
+  every one at its grid instant (lag 0). Moves: notebook 16's SH1 (T = 60 us on a 1.79 us
+  grid) samples at k*60 us instead of every 34th row: 1299 of 1400 rows differ, by at most
+  0.057 (its input swings 0.25); the shipped `cl_buck_sample_hold` benchmark is skipped in
+  v2_triage (its YAML type is not loadable), so no golden moves; no other example uses the
+  block. Other period comparisons checked, none re-anchors: `PwmGenerator` (grid-exact
+  `pwm_on`), `DelayBlock` (counts calls), `Rate` (integer ticks), `mmc/arm.hpp` (a minimum
+  dwell, not a sampler), the sampled gate (k*T grid). A snapshot holding a SampleHold from an
+  earlier build does not load into this one (one more state value).
 - [ ] 13.30 Open (2026-12-11, GUI observation "control-chain outputs lead by one step"): a
   chain with no `Rate` on pwl is called with the step's time but the previous step's state: a
   Gain(1) copy of an RC's V(out) records y(t_k) = v(t_{k-1}) to 1e-16 (31 rows over 30

@@ -554,3 +554,31 @@ def test_runtime_faults_are_value_errors():
     with pytest.raises(ValueError, match="3 values for 2 outputs") as e:
         obs(0.0, np.zeros(3))
     assert not isinstance(e.value, p.ControlGraphBuildError)
+
+
+@pytest.mark.parametrize("engine,rated", [("pwl", False), ("pwl", True), ("trbdf2", True)])
+def test_sample_hold_takes_every_sample_on_the_grid(engine, rated):
+    """13.29: sample k at the first step at or after k*P. Re-anchored on the step that fired,
+    ten 1e-6 steps measuring just under 1e-5 lost a sample about every other period (94149 of
+    1e5 periods, the last 58.5 ms late). Now one sample per period, each within a step of
+    k*P, and the Python class takes the same samples."""
+    n, dt, period = 3000, 1e-6, 1e-5
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "a", "gnd", 1.0)
+    b.add_resistor("R", "a", "gnd", 1.0)
+    ch = p.MixedDomainBlockChain(rate=p.Rate(dt)) if rated else p.MixedDomainBlockChain()
+    ch.add("sh", p.SampleHold(sample_period=period), inputs=dict(input_value="time", t="time"),
+           output="sh")
+    ch.record_channel("sh", n * 12)
+    kw = dict(dt=dt) if engine == "pwl" else {}
+    obs = ch.make_step_observer(b, **({"dt": dt} if engine == "pwl" else {}))
+    p.simulate(b, n * period, engine=engine, step_observer=obs, **kw)
+    s = np.unique(np.asarray(ch.get_channel_history("sh")))   # the sample instants
+    k = np.arange(len(s))
+    assert len(s) in (n, n + 1)        # k = 0 .. n-1, and k = n if the last step lands on n*P
+    lag = s - k * period
+    assert lag.min() >= -1e-9 * period and lag.max() < dt, (lag.min(), lag.max())
+    py = p.SampleHold(sample_period=period)
+    ts = np.arange(0, 12 * n + 1) * (period / 12)
+    ys = np.unique([py.update(input_value=t, t=t) for t in ts])
+    assert len(ys) == n + 1 and np.all(np.abs(ys - np.arange(n + 1) * period) < period / 12)

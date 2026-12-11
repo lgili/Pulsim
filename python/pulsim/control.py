@@ -346,23 +346,38 @@ class RateLimiter:
 class SampleHold:
     """Zero-order hold sampled at a fixed period.
 
-    Output is held constant for `sample_period` seconds, then
-    snaps to the most recent input. Models a sampled digital
-    controller updating once per switching cycle.
+    Sample k is the input at the first call with ``t >= t_0 + k *
+    sample_period`` (``t_0``: the first call's t); the output holds it
+    until the next. Models a sampled digital controller updating once
+    per switching cycle.
     """
 
     sample_period: float = 1e-3
     state: float = 0.0
-    _last_sample_t: float = field(default=-math.inf, repr=False)
+    _t0: float = field(default=-math.inf, repr=False)   # the grid's anchor (first call)
+    _k: float = field(default=0.0, repr=False)          # the next sample's index
 
     def reset(self, state: float = 0.0) -> None:
         self.state = state
-        self._last_sample_t = -math.inf
+        self._t0 = -math.inf
+        self._k = 0.0
 
     def update(self, *, input_value: float, t: float) -> float:
-        if t - self._last_sample_t >= self.sample_period:
+        # Sample k at the first call with t >= t_0 + k*T (t_0: the first call), compared with
+        # 64 ulp of slack, as block_laws.h::pl_sample_hold (the kernel and the C export).
+        T = self.sample_period
+        if not T > 0.0:
             self.state = input_value
-            self._last_sample_t = t
+            return self.state
+        if not self._t0 > -math.inf:
+            self._t0, self._k = t, 0.0
+        slack = 64.0 * 2.220446049250313e-16 * max(T, abs(t))
+        if t < self._t0 + self._k * T - slack:
+            return self.state
+        self.state = input_value
+        self._k += 1.0
+        while not t + slack < self._t0 + self._k * T:   # the next due time after t
+            self._k += 1.0
         return self.state
 
 

@@ -261,9 +261,10 @@ def export_c(chain, builder, outputs, *, prefix: str = "pulsim_graph"
                         f"{a('dt')});")
         elif cls == "SampleHold":
             st("s", b.state)
-            st("t", b._last_sample_t)
+            st("t", b._t0)
+            st("k", b._k)
             code.append(f"{o[0]} = pl_sample_hold({_lit(b.sample_period)}, "
-                        f"&{p}s, &{p}t, {a('input_value')}, {a('t')});")
+                        f"&{p}s, &{p}t, &{p}k, {a('input_value')}, {a('t')});")
         elif cls == "TransferFunction":
             num, den = list(b.num), list(b.den)
             xh, yh = list(b._x_hist), list(b._y_hist)

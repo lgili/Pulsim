@@ -110,10 +110,10 @@ struct PyRateLimiter {
 /// `pulsim.control.SampleHold`.
 struct PySampleHold {
     Real sample_period = 0, state = 0;
-    Real last_t = -std::numeric_limits<Real>::infinity();
-    void reset() { state = 0; last_t = -std::numeric_limits<Real>::infinity(); }
+    Real t0 = -std::numeric_limits<Real>::infinity(), k = 0;
+    void reset() { state = 0; t0 = -std::numeric_limits<Real>::infinity(); k = 0; }
     Real update(Real input_value, Real t) {
-        return pl_sample_hold(sample_period, &state, &last_t, input_value, t);
+        return pl_sample_hold(sample_period, &state, &t0, &k, input_value, t);
     }
 };
 
@@ -344,7 +344,8 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
         auto b = std::make_shared<PySampleHold>();
         b->sample_period = param(p, kind, "sample_period");
         b->state = param(p, kind, "state");
-        b->last_t = param(p, kind, "last_t");
+        b->t0 = param(p, kind, "t0");
+        b->k = param(p, kind, "k");
         binary(b); r.reset = [b] { b->reset(); }; chain.capture(b);
         ContinuousBlockDesc cd;
         cd.kind = ContinuousBlockKind::UnsupportedDiscrete;
@@ -352,12 +353,14 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
         chain.set_pending_continuous(std::move(cd));
         r.ad = [b, x = in[0], tt = in[1], o = out[0]](AdTick& c) {
             AdReal st = c.state("state", b->state);
-            AdReal lt = c.state("last_t", b->last_t);
+            AdReal a0 = c.state("t0", b->t0);
+            AdReal kk = c.state("k", b->k);
             const AdReal per = c.param("sample_period", b->sample_period);
             const AdReal v = c.in(x, "input");
-            const AdReal y = pl_sample_hold(per, &st, &lt, v, c.in(tt, "t"));
+            const AdReal y = pl_sample_hold(per, &st, &a0, &kk, v, c.in(tt, "t"));
             c.state_after("state", st);
-            c.state_after("last_t", lt);
+            c.state_after("t0", a0);
+            c.state_after("k", kk);
             c.put(o, y);
         };
     } else if (kind == "transfer_function") {
