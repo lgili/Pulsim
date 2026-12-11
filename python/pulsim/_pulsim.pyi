@@ -951,6 +951,14 @@ class SolverSnapshot:
         ...
     def __setstate__(self, arg0: tuple[typing.Any, ...]) -> None:
         ...
+    def _legacy_view(self, name: str) -> list[float]:
+        """
+        Internal: a 2.0 view's values without its DeprecationWarning.
+        """
+    def _set_legacy_view(self, name: str, values: collections.abc.Sequence[typing.SupportsFloat]) -> None:
+        """
+        Internal: write a 2.0 view without its DeprecationWarning.
+        """
     @property
     def _control_state(self) -> typing.Any:
         """

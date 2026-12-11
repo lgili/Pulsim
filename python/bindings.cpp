@@ -121,6 +121,31 @@ inline pulsim::pwl::NonlinearRefreshFn transient_refresh(
     return pulsim::sim::transient_refresh(graph, pool, enable, engine);
 }
 
+/// remove-2x-legacy-paths 1.2: a DeprecationWarning for a name 4.0 removes,
+/// attributed to the Python caller (stacklevel 1). Under `-W error` the
+/// warning is the exception: PyErr_WarnEx has set it, so rethrow it.
+/// The block of a 2.0 SolverSnapshot view, by the view's name.
+inline pulsim::device::StateBlock legacy_view_block(const std::string& name) {
+    using pulsim::device::StateBlock;
+    static const std::pair<const char*, StateBlock> k[] = {
+        {"history", StateBlock::LinearCompanion},
+        {"saturable_history", StateBlock::SaturableInductor},
+        {"coss_history", StateBlock::NonlinearCapacitor},
+        {"lauritzen_history", StateBlock::LauritzenDiode},
+        {"igbt_tail_history", StateBlock::IgbtTail},
+        {"pmsm_history", StateBlock::PmsmMna}};
+    for (const auto& [n, b] : k) {
+        if (name == n) return b;
+    }
+    throw py::value_error("SolverSnapshot: no 2.0 view named " + name);
+}
+
+inline void warn_removed_in_4_0(const char* msg) {
+    if (PyErr_WarnEx(PyExc_DeprecationWarning, msg, 1) != 0) {
+        throw py::error_already_set();
+    }
+}
+
 void init_module(py::module_& m) {
     m.doc() = "Pulsim kernel — PWL state-space cache, "
               "trapezoidal companion, Newton, and the "
@@ -2026,7 +2051,11 @@ void init_module(py::module_& m) {
                               "conducts both ways) in every 3.x release and "
                               "to True from 4.0. Pass reverse_blocking=True "
                               "(the IGBT) or False (the old device).",
-                              name).c_str(), 1) != 0) {
+                              name).c_str(),
+                              // stacklevel 2: pulsim.CircuitBuilder calls every
+                              // add_* through _circuit_ir's Parameter wrapper,
+                              // one Python frame between this and the caller
+                              2) != 0) {
                           throw py::error_already_set();
                       }
                   }
@@ -5107,58 +5136,107 @@ void init_module(py::module_& m) {
             "``switch_states_unsolved``.")
         .def_property("history",
             [](const SolverSnapshot& s) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
                 return s.view(device::StateBlock::LinearCompanion);
             },
             [](SolverSnapshot& s, std::vector<Real> v) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
                 s.set_view(device::StateBlock::LinearCompanion, std::move(v));
             },
             "Deprecated view of one block of ``dev_state`` (the 2.0 field). "
             "Writing it turns the snapshot into a 2.0-style payload.")
         .def_property("saturable_history",
             [](const SolverSnapshot& s) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.saturable_history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
                 return s.view(device::StateBlock::SaturableInductor);
             },
             [](SolverSnapshot& s, std::vector<Real> v) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.saturable_history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
                 s.set_view(device::StateBlock::SaturableInductor, std::move(v));
             },
             "Deprecated view of one block of ``dev_state`` (the 2.0 field). "
             "Writing it turns the snapshot into a 2.0-style payload.")
         .def_property("coss_history",
             [](const SolverSnapshot& s) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.coss_history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
                 return s.view(device::StateBlock::NonlinearCapacitor);
             },
             [](SolverSnapshot& s, std::vector<Real> v) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.coss_history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
                 s.set_view(device::StateBlock::NonlinearCapacitor, std::move(v));
             },
             "Deprecated view of one block of ``dev_state`` (the 2.0 field). "
             "Writing it turns the snapshot into a 2.0-style payload.")
         .def_property("lauritzen_history",
             [](const SolverSnapshot& s) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.lauritzen_history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
                 return s.view(device::StateBlock::LauritzenDiode);
             },
             [](SolverSnapshot& s, std::vector<Real> v) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.lauritzen_history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
                 s.set_view(device::StateBlock::LauritzenDiode, std::move(v));
             },
             "Deprecated view of one block of ``dev_state`` (the 2.0 field). "
             "Writing it turns the snapshot into a 2.0-style payload.")
         .def_property("igbt_tail_history",
             [](const SolverSnapshot& s) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.igbt_tail_history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
                 return s.view(device::StateBlock::IgbtTail);
             },
             [](SolverSnapshot& s, std::vector<Real> v) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.igbt_tail_history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
                 s.set_view(device::StateBlock::IgbtTail, std::move(v));
             },
             "Deprecated view of one block of ``dev_state`` (the 2.0 field). "
             "Writing it turns the snapshot into a 2.0-style payload.")
         .def_property("pmsm_history",
             [](const SolverSnapshot& s) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.pmsm_history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
                 return s.view(device::StateBlock::PmsmMna);
             },
             [](SolverSnapshot& s, std::vector<Real> v) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.pmsm_history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
                 s.set_view(device::StateBlock::PmsmMna, std::move(v));
             },
             "Deprecated view of one block of ``dev_state`` (the 2.0 field). "
             "Writing it turns the snapshot into a 2.0-style payload.")
+        // pulsim's own reader / writer of a 2.0 payload (steady_state's
+        // start_from, which warns its caller once itself): the views without
+        // their warning
+        .def("_legacy_view",
+            [](const SolverSnapshot& s, const std::string& name) {
+                return s.view(legacy_view_block(name));
+            }, py::arg("name"),
+            "Internal: a 2.0 view's values without its DeprecationWarning.")
+        .def("_set_legacy_view",
+            [](SolverSnapshot& s, const std::string& name, std::vector<Real> v) {
+                s.set_view(legacy_view_block(name), std::move(v));
+            }, py::arg("name"), py::arg("values"),
+            "Internal: write a 2.0 view without its DeprecationWarning.")
         .def_readwrite("valid", &SolverSnapshot::valid)
         .def_readwrite("invalid_reason", &SolverSnapshot::invalid_reason,
             "Why the run that produced this snapshot left it invalid, when it "
@@ -5487,6 +5565,10 @@ void init_module(py::module_& m) {
                         + " fields, expected a version-3 tuple or the 10, "
                           "11 or 12 fields of Pulsim 2.0");
                 }
+                warn_removed_in_4_0(
+                    "Loading a Pulsim 2.0 SolverSnapshot pickle is deprecated and "
+                    "removed in 4.0: re-save the snapshot with Pulsim 3.x "
+                    "(pickle.dumps of a 3.x SolverSnapshot).");
                 s.t = t[0].cast<Real>();
                 s.x = t[1].cast<Vector>();
                 auto& g = s.legacy;
@@ -5871,6 +5953,10 @@ void init_module(py::module_& m) {
             Real safety,
             Real growth_max, Real shrink_min,
             Real dt_init) {
+            warn_removed_in_4_0(
+                "dopri5_solve is deprecated and removed in 4.0: use "
+                "scipy.integrate.solve_ivp(method='RK45') for an ODE, or "
+                "simulate() for a circuit.");
             // Wrap the Python callable in a typed std::function so the
             // C++ template can call it.
             auto f_cpp = [f_py](Real t, const Eigen::VectorXd& x)
@@ -5942,6 +6028,10 @@ void init_module(py::module_& m) {
             Real growth_max, Real shrink_min,
             int newton_max_iter, Real newton_tol,
             Real dt_init) {
+            warn_removed_in_4_0(
+                "radau_iia3_solve is deprecated and removed in 4.0: use "
+                "scipy.integrate.solve_ivp(method='Radau') for an ODE, or "
+                "simulate() for a circuit.");
             auto f_cpp = [f_py](Real t, const Eigen::VectorXd& x)
                 -> Eigen::VectorXd {
                 py::gil_scoped_acquire gil;
@@ -7636,6 +7726,9 @@ void init_module(py::module_& m) {
             py::object b_extra_fn,
             bool start_from_dc_op,
             std::optional<StepObserverFn> step_observer) {
+            warn_removed_in_4_0(
+                "run_transient_bdf1 is deprecated and removed in 4.0: use "
+                "simulate(engine='pwl') or simulate(engine='trbdf2').");
             SimulationResult result;
             const BExtraFn bx = b_extra_fn.is_none()
                 ? BExtraFn{} : pulsim_bindings_common::py_b_extra(b_extra_fn);
@@ -7719,6 +7812,11 @@ void init_module(py::module_& m) {
                         "variable step; pass None for the default.");
                 }
                 o.max_event_iterations = *max_event_iterations;
+            }
+            if (observer_period > Real{0}) {
+                warn_removed_in_4_0(
+                    "run_transient_trbdf2(observer_period=...) is deprecated and "
+                    "removed in 4.0: pass observer_periods=[...] with observers=[...].");
             }
             o.observer_period = observer_period;
             if (observers.size() != observer_periods.size()) {

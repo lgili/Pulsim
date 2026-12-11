@@ -300,4 +300,7 @@ def test_the_2_0_start_from_warning_is_once_per_location_under_the_default_filte
             legacy = SolverSnapshot.__new__(SolverSnapshot)
             legacy.__setstate__(old)
             p.steady_state(b, period=T, dt=DT, switch_fn=_grid_gate(b), start_from=legacy)
-    assert sum(issubclass(w.category, DeprecationWarning) for w in got) == 1
+    # steady_state's own warning; the 2.0 __setstate__ above warns too (3.2,
+    # once at its own line under this filter) and is not the subject here
+    assert sum(issubclass(w.category, DeprecationWarning)
+               and "start_from" in str(w.message) for w in got) == 1

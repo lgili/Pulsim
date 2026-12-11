@@ -287,12 +287,13 @@ INTERACTIVE = {"run_live_scope_buck.py"}
 
 # A shipped example teaches the current API: its stderr may not carry a
 # DeprecationWarning attributed to pulsim (any of its modules) or to the
-# script itself. The exceptions, each with its reason (none today:
-# run_bdf1_vs_trap.py calls _pulsim.run_transient_bdf1, which is removed in
-# 4.0 but does not warn yet -- the binding has no PyErr_WarnEx, an xfail row
-# of test_deprecations_for_4_0.py -- so when it starts warning this guard
-# fails and the script goes, or is listed here, with 4.0):
-DEPRECATION_ALLOWED: dict = {}
+# script itself. The exceptions, each with its reason:
+DEPRECATION_ALLOWED: dict = {
+    # compares backward Euler with the trapezoid on purpose; bdf1 has no other
+    # entry point. _pulsim.run_transient_bdf1 warns (removed in 4.0, 3.2):
+    # the script goes with it in 4.0.
+    "run_bdf1_vs_trap.py": "demonstrates run_transient_bdf1, removed in 4.0",
+}
 
 # notebook (repo-relative) -> [(regex on its text outputs, (lo, hi))]
 NOTEBOOKS = {

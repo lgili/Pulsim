@@ -6,9 +6,9 @@ whose text says "4.0" and names the replacement, attributed to the caller's
 line (this file). One row per name the 2026-12-10 decisions KEEP: using it
 emits no ``DeprecationWarning`` that announces a removal.
 
-Rows whose warning needs a C++ change are ``xfail(strict=False)``: the reason
-says whether the source edit is in and needs the rebuilt extension, or is
-still to be written (listed in remove-2x-legacy-paths task 1.2)."""
+The C++ rows (python/bindings.cpp) also run in a subprocess under
+``-W error::DeprecationWarning``: the warning is then the exception, raised
+to the caller, and the process exits cleanly."""
 
 
 import warnings
@@ -19,9 +19,6 @@ import pytest
 import pulsim as p
 from pulsim.harmonic import run_harmonic_balance
 
-_REBUILD = "needs the rebuilt extension"
-_NO_CXX = ("no warning yet: needs a PyErr_WarnEx in python/bindings.cpp "
-           "(remove-2x-legacy-paths 1.2)")
 
 
 def _buck():
@@ -122,10 +119,6 @@ def _thyristor_chain():
                      p._pulsim.CxxInputRef.channel("i"), "on")
 
 
-def _xf(reason):
-    return pytest.mark.xfail(strict=False, reason=reason)
-
-
 # (id, call, category, replacement named in the text, marks)
 REMOVED = [
     ("device_path='legacy'", lambda: _sim(device_path="legacy"),
@@ -164,7 +157,7 @@ REMOVED = [
                                         current_probe=lambda t, x: 0.0),
      DeprecationWarning, "CircuitBuilder.add_thyristor", ()),
     ("BlockChain.add_thyristor", _thyristor_chain,
-     DeprecationWarning, "CircuitBuilder.add_thyristor", (_xf(_REBUILD),)),
+     DeprecationWarning, "CircuitBuilder.add_thyristor", ()),
     ("add_dc_motor", lambda: _dc_motor_warned(),
      DeprecationWarning, "add_dc_machine", ()),
     ("make_dc_motor_observer",
@@ -200,23 +193,45 @@ REMOVED = [
      DeprecationWarning, "engine='trbdf2'", ()),
     ("add_igbt default reverse_blocking",
      lambda: p.CircuitBuilder().add_igbt("Q", "c", "e", 1e3, 1e-9),
-     FutureWarning, "reverse_blocking=True", (_xf(_REBUILD),)),
-    # C++-only names with no warning in the source yet (listed in 1.2).
-    ("run_transient_bdf1", _bdf1, DeprecationWarning, "engine=", (_xf(_NO_CXX),)),
+     FutureWarning, "reverse_blocking=True", ()),
+    # C++-only names (python/bindings.cpp, warn_removed_in_4_0).
+    ("run_transient_bdf1", _bdf1, DeprecationWarning, "engine=", ()),
     ("dopri5_solve",
      lambda: p._pulsim.dopri5_solve(lambda t, x: -x, 0.0, 1e-3, np.ones(1)),
-     DeprecationWarning, "solve_ivp", (_xf(_NO_CXX),)),
+     DeprecationWarning, "solve_ivp", ()),
     ("radau_iia3_solve",
      lambda: p._pulsim.radau_iia3_solve(lambda t, x: -x, 0.0, 1e-3, np.ones(1)),
-     DeprecationWarning, "solve_ivp", (_xf(_NO_CXX),)),
+     DeprecationWarning, "solve_ivp", ()),
     ("run_transient_trbdf2(observer_period=)", _trbdf2_observer_period,
-     DeprecationWarning, "observer_periods", (_xf(_NO_CXX),)),
+     DeprecationWarning, "observer_periods", ()),
     ("SolverSnapshot.history (view)", lambda: _snapshot().history,
      DeprecationWarning, "dev_state",
-     (_xf(_NO_CXX), pytest.mark.deprecated_surface)),
+     (pytest.mark.deprecated_surface,)),
+    ("SolverSnapshot.history (write)", lambda: setattr(_snapshot(), "history", []),
+     DeprecationWarning, "dev_state", (pytest.mark.deprecated_surface,)),
+    ("SolverSnapshot.saturable_history (view)", lambda: _snapshot().saturable_history,
+     DeprecationWarning, "dev_state", (pytest.mark.deprecated_surface,)),
+    ("SolverSnapshot.saturable_history (write)", lambda: setattr(_snapshot(), "saturable_history", []),
+     DeprecationWarning, "dev_state", (pytest.mark.deprecated_surface,)),
+    ("SolverSnapshot.coss_history (view)", lambda: _snapshot().coss_history,
+     DeprecationWarning, "dev_state", (pytest.mark.deprecated_surface,)),
+    ("SolverSnapshot.coss_history (write)", lambda: setattr(_snapshot(), "coss_history", []),
+     DeprecationWarning, "dev_state", (pytest.mark.deprecated_surface,)),
+    ("SolverSnapshot.lauritzen_history (view)", lambda: _snapshot().lauritzen_history,
+     DeprecationWarning, "dev_state", (pytest.mark.deprecated_surface,)),
+    ("SolverSnapshot.lauritzen_history (write)", lambda: setattr(_snapshot(), "lauritzen_history", []),
+     DeprecationWarning, "dev_state", (pytest.mark.deprecated_surface,)),
+    ("SolverSnapshot.igbt_tail_history (view)", lambda: _snapshot().igbt_tail_history,
+     DeprecationWarning, "dev_state", (pytest.mark.deprecated_surface,)),
+    ("SolverSnapshot.igbt_tail_history (write)", lambda: setattr(_snapshot(), "igbt_tail_history", []),
+     DeprecationWarning, "dev_state", (pytest.mark.deprecated_surface,)),
+    ("SolverSnapshot.pmsm_history (view)", lambda: _snapshot().pmsm_history,
+     DeprecationWarning, "dev_state", (pytest.mark.deprecated_surface,)),
+    ("SolverSnapshot.pmsm_history (write)", lambda: setattr(_snapshot(), "pmsm_history", []),
+     DeprecationWarning, "dev_state", (pytest.mark.deprecated_surface,)),
     ("SolverSnapshot 2.0 pickle", _load_legacy_pickle,
      DeprecationWarning, "SolverSnapshot",
-     (_xf(_NO_CXX), pytest.mark.deprecated_surface)),
+     (pytest.mark.deprecated_surface,)),
 ]
 
 
@@ -314,3 +329,32 @@ def test_rows_cover_the_checklist():
     # table list
     ids = [r[0] for r in REMOVED] + [k[0] for k in KEPT]
     assert len(ids) == len(set(ids))
+
+
+# The C++ rows under -W error::DeprecationWarning, each in its own process:
+# PyErr_WarnEx returns -1, the binding rethrows, and the caller sees the
+# DeprecationWarning as an exception (not swallowed, no crash or leak).
+_CXX_ROWS = [r[0] for r in REMOVED
+             if r[0].startswith(("run_transient_bdf1", "dopri5_solve", "radau_iia3_solve",
+                                 "run_transient_trbdf2", "SolverSnapshot",
+                                 "BlockChain.add_thyristor"))]
+
+
+@pytest.mark.parametrize("row", _CXX_ROWS)
+def test_cxx_warning_is_an_error_under_W_error(row):
+    import subprocess
+    import sys
+    code = (
+        "import sys, importlib.util\n"
+        f"spec = importlib.util.spec_from_file_location('t', {__file__!r})\n"
+        "t = importlib.util.module_from_spec(spec); spec.loader.exec_module(t)\n"
+        f"call = dict((r[0], r[1]) for r in t.REMOVED)[{row!r}]\n"
+        "try:\n"
+        "    call()\n"
+        "except DeprecationWarning as e:\n"
+        "    assert '4.0' in str(e), e; print('RAISED')\n")
+    env = dict(__import__("os").environ, PYTHONPATH=__import__("os").pathsep.join(sys.path))
+    r = subprocess.run([sys.executable, "-W", "error::DeprecationWarning", "-c", code],
+                       capture_output=True, text=True, timeout=120, env=env)
+    assert r.returncode == 0 and r.stdout.strip().endswith("RAISED"), (r.stdout, r.stderr[-2000:])
+

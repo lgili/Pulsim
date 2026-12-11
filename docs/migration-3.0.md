@@ -107,12 +107,14 @@ checklist is `openspec/changes/remove-2x-legacy-paths`.
 | `add_igbt(...)` without `reverse_blocking` (`False` in 3.x) | the default becomes `True`; pass it explicitly |
 | `pulsim._pulsim.run_transient_bdf1` | `simulate(..., engine='pwl')` |
 | `pulsim._pulsim.dopri5_solve`, `radau_iia3_solve` | `scipy.integrate.solve_ivp` |
-| `run_transient_trbdf2(observer_period=..., step_observer=...)` | `observer_periods=[...]`, `observers=[...]` |
+| `run_transient_trbdf2(observer_period=...)` with a period > 0 | `observer_periods=[...]`, `observers=[...]` |
 | `SolverSnapshot.history`, `saturable_history`, `coss_history`, `lauritzen_history`, `igbt_tail_history`, `pmsm_history` | `dev_state` with `dev_layout` / `dev_layout_names` |
 | loading a Pulsim 2.0 `SolverSnapshot` pickle | re-save the snapshot with 3.x |
 
-The last four rows are kernel-level names; their warning needs a change to
-the compiled extension and is not in 3.2 yet. `compute_dc_op` does not warn about its
+The last five rows are kernel-level names; they warn from the compiled
+extension (3.2), each view on a read and on a write. `SolverSnapshot.diode_on`,
+the deprecated name of `mask`, is not removed in 4.0 and does not warn; use
+`mask`. `compute_dc_op` does not warn about its
 default either, because the warning would fire on every call: in 4.0 the
 default becomes `device_path='interface'` and the value `'legacy'` is
 refused. Pass `device_path='interface'` now to get the 4.0 operating point. The PMSM observer (`add_pmsm`,

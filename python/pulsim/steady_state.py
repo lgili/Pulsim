@@ -117,12 +117,12 @@ _LEGACY_VIEW = {"linear_companion": "history",
 
 
 def _legacy_view(snap, block):
-    """A legacy payload's block, read through its 2.0 view (the user was
-    warned once, at ``start_from``). shortcut: the views do not warn yet, so
-    nothing is silenced here — a ``catch_warnings`` would reset Python's
-    once-per-location registry and repeat that warning on every call; when
-    the C++ getters warn, silence them without touching the filters."""
-    return list(getattr(snap, _LEGACY_VIEW[block], ()))
+    """A legacy payload's block, read through its 2.0 view without the view's
+    own DeprecationWarning (the user was warned once, at ``start_from``):
+    the binding's private reader, not ``catch_warnings``, which would reset
+    Python's once-per-location registry and repeat that warning on every
+    call."""
+    return list(snap._legacy_view(_LEGACY_VIEW[block]))
 
 
 def _block_counts(snap):
@@ -184,10 +184,10 @@ def _snapshot_like(base, history):
     if counts is None:
         # A legacy payload (no layout): only its named views carry it.
         s = SolverSnapshot()
-        s.history = history          # (see _legacy_view on silencing)
+        s._set_legacy_view("history", history)   # (see _legacy_view)
         for blk, _w, _n in _STATEFUL_BLOCKS:
-            setattr(s, _LEGACY_VIEW[blk],
-                    [float(v) for v in _legacy_view(base, blk)])
+            s._set_legacy_view(_LEGACY_VIEW[blk],
+                               [float(v) for v in _legacy_view(base, blk)])
     else:
         # dev_layout has no setter: build through the pickle state (version
         # 5, see SolverSnapshot's py::pickle in python/bindings.cpp) from a
