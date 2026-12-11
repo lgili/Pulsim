@@ -117,6 +117,7 @@ struct NewtonWorkspace {
     Vector ro_f, ro_x;   // roundoff acceptance: f(x_k), x_k of the last iteration
     Vector ro_scale;     // roundoff acceptance: row scale at the call's start state
     Real ro_x0_inf = 0;  // roundoff acceptance: |x_0|_inf of the call
+    Vector ro_cand;      // roundoff acceptance: the last iterate that passed it in the loop
     std::unique_ptr<sparse::DirectSolver> solver;   // analysed for J
     std::vector<Real> ls, ns;            // operands scattered on J
 
@@ -529,6 +530,44 @@ inline void solve_with_newton_in_place(
     // is exhausted (the fixed engine paid 1.9 % per step for the shift).
     Real ro_ring[2 * kRoWindow];
     int ro_n = 0;
+    // The variable-step engine's candidate (cap_by_row_rounding): the last
+    // iterate x_k that passed the acceptance test below (stagnated windows, the
+    // plain dx cap, the start-scale backward error) inside the loop. A round-off
+    // cycle with a rare excursion (ll13: ||dx|| 4e-9..1.6e-8 V for 45 iterations,
+    // then 1.35e-6 V in the last two; a clamped flyback: 1.004e-6 A with
+    // 2.95e-5 A at iterations 17 and 48) is read as growing by the windows taken
+    // at the budget's end, and the solve was declined at h_min. The candidate's
+    // backward error bounds it as the final iterate's would: a later excursion
+    // does not make it less of an exact solution of a nearby problem.
+    // What is committed: x_k itself (w.ro_x at that iteration), the point
+    // whose residual f(x_k) the test read, never x_k + dx_k; the final test
+    // commits the same kind of point (the last x_k). The caller stamps the
+    // device history from the returned x alone, so the iterates after x_k
+    // leave nothing behind. Taken only when the final test declines: a
+    // solve that converges or passes at its end is unchanged.
+    // Engines: the variable-step engine only (cap_by_row_rounding), where a
+    // declined solve at h_min aborts the run. The fixed engine keeps 2.1.0's
+    // test bit for bit (DECISIONS 12): a declined solve there walks its
+    // dt-halving ladder instead.
+    bool ro_have_cand = false;
+    Real ro_cand_omega = 0;
+    Index ro_cand_row = kInvalidIndex;
+    // ||dx|| of the last 2·kw iterations stagnated (the windows of the final test)
+    const auto ro_stagnated_now = [&]() {
+        const int kw = std::min(kRoWindow, ro_n / 2);
+        auto dx_at = [&](int k) { return ro_ring[(ro_n - 1 - k) & (2 * kRoWindow - 1)]; };
+        for (int kk = kw; kk >= std::max(2, std::min(kRoMinSplit, kw)); --kk) {
+            Real bn = std::numeric_limits<Real>::infinity(), bo = bn, mn = 0, mo = 0;
+            for (int k = 0; k < kk; ++k) {
+                bn = std::min(bn, dx_at(k));
+                mn = std::max(mn, dx_at(k));
+                bo = std::min(bo, dx_at(kk + k));
+                mo = std::max(mo, dx_at(kk + k));
+            }
+            if (bn >= Real{0.25} * bo && mn <= Real{2} * mo) return true;
+        }
+        return false;
+    };
     if (static_cast<Size>(x.size()) != n) {
         x = Vector::Zero(static_cast<Index>(n));
     }
@@ -932,6 +971,25 @@ inline void solve_with_newton_in_place(
         if (ro_on) {
             ro_ring[ro_n & (2 * kRoWindow - 1)] = last_dx_norm;
             ++ro_n;
+            if (roundoff->cap_by_row_rounding && ro_set && ro_scaled
+                && ro_n >= 2 * kRoMinSplit
+                && last_dx_norm <= roundoff->dx_rel_max * std::max(Real{1}, w.ro_x0_inf)
+                && ro_stagnated_now()) {
+                Real om = Real{0};
+                Index om_row = kInvalidIndex;
+                for (Index i = 0; i < static_cast<Index>(n); ++i) {
+                    const Real fi = std::abs(w.ro_f[i]), sc = w.ro_scale[i];
+                    const Real be = sc > Real{0} ? fi / sc
+                        : (fi == Real{0} ? Real{0} : std::numeric_limits<Real>::infinity());
+                    if (be > om) { om = be; om_row = i; }
+                }
+                if (om <= roundoff->omega_max) {
+                    w.ro_cand = w.ro_x;
+                    ro_have_cand = true;
+                    ro_cand_omega = om;
+                    ro_cand_row = om_row;
+                }
+            }
         }
         if (last_dx_norm < tol_dx && last_res_norm < tol_res) {
             if (roundoff != nullptr) roundoff->consecutive = 0;
@@ -1175,8 +1233,15 @@ inline void solve_with_newton_in_place(
                 own_scale = true;
             }
         }
-        if (stagnated && dx_capped
-            && omega <= roundoff->omega_max) {
+        const bool take_cand = !(stagnated && dx_capped && omega <= roundoff->omega_max)
+                               && ro_have_cand;
+        if (take_cand) {
+            omega = ro_cand_omega;
+            row = ro_cand_row;
+            own_scale = false;
+        }
+        if ((stagnated && dx_capped
+             && omega <= roundoff->omega_max) || take_cand) {
             if (roundoff->consecutive + 1 > roundoff->max_consecutive) {
                 throw NewtonRoundoffBudgetExceeded(std::format(
                     "solve_with_newton: {} consecutive Newton solves ended "
@@ -1192,7 +1257,7 @@ inline void solve_with_newton_in_place(
                     omega / std::numeric_limits<Real>::epsilon(),
                     roundoff->total));
             }
-            x = w.ro_x;
+            x = take_cand ? w.ro_cand : w.ro_x;
             roundoff->accepted = true;
             roundoff->fixed_point = own_scale;
             roundoff->omega = omega;
