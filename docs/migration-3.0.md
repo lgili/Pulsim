@@ -91,6 +91,7 @@ checklist is `openspec/changes/remove-2x-legacy-paths`.
 | Removed in 4.0 | Use instead |
 |---|---|
 | `simulate(device_path='legacy')` | leave it unset (`'interface'` on `pwl` and `trbdf2`) |
+| `compute_dc_op(...)` default `device_path='legacy'` (no warning, see below) | pass `device_path='interface'`, the 4.0 default; on five circuits with Newton devices (Shockley diodes, Level-1 MOSFET and IGBT, an op-amp LDO, a power MOSFET with a Lauritzen diode) both give bit-identical operating points |
 | `simulate(control_tick='label')` | leave it unset (`'state'`) |
 | `simulate(enable_nonlinear_refresh=...)` | omit the keyword |
 | `simulate(max_newton_iterations=0)`, `SolverOptions(max_newton_iterations=0)` | `None` (0 is refused) |
@@ -111,7 +112,10 @@ checklist is `openspec/changes/remove-2x-legacy-paths`.
 | loading a Pulsim 2.0 `SolverSnapshot` pickle | re-save the snapshot with 3.x |
 
 The last four rows are kernel-level names; their warning needs a change to
-the compiled extension and is not in 3.2 yet. The PMSM observer (`add_pmsm`,
+the compiled extension and is not in 3.2 yet. `compute_dc_op` does not warn about its
+default either, because the warning would fire on every call: in 4.0 the
+default becomes `device_path='interface'` and the value `'legacy'` is
+refused. Pass `device_path='interface'` now to get the 4.0 operating point. The PMSM observer (`add_pmsm`,
 `make_pmsm_observer`), `add_c_block(fn=...)`, the control helpers' Python
 callables and the options listed in
 [Keeping the 2.x behaviour](#keeping-the-2x-behaviour-for-one-release) stay.

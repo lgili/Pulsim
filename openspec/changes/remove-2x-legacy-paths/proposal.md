@@ -10,6 +10,11 @@ shipped.
 - **BREAKING** Remove the 2.x run-option values and the code paths they keep:
   `control_tick='label'` and `device_path='legacy'` with the hand stamps (device-interface
   DECISIONS 25) (from `update-number-changing-release` 3.4 and R3.1).
+- **BREAKING** `compute_dc_op`'s default `device_path='legacy'` becomes `'interface'` in the same
+  release that removes `'legacy'` (decided 2026-12-11 by the maintainer under the owner's
+  delegation). 3.2 does not warn on the default, since the warning would fire on every call; the
+  migration page tells users to pass `device_path='interface'` to get 4.0's numbers now. On five
+  circuits with Newton devices the two paths' operating points are bit-identical (task 2.1).
 - Remove two private switches and the branches they guard, which no public keyword reaches
   (not breaking for a user of the public API): the per-engine undriven-switch behaviour,
   reachable today only by setting the private constant `pulsim._plan.DEFAULT_UNDRIVEN` (now

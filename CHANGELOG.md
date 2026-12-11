@@ -18,6 +18,7 @@ Removed in 4.0 (`openspec/changes/remove-2x-legacy-paths`). Each warns with a `D
 
 - `simulate(device_path='legacy')` (new warning): `device_path='interface'`, the default on `pwl` and `trbdf2`.
 - `simulate(control_tick='label')` (new warning): `control_tick='state'`, the default.
+- `compute_dc_op`'s default `device_path='legacy'` (no warning: it would fire on every call): the default becomes `'interface'` in 4.0 and `'legacy'` is refused; pass `device_path='interface'` now. On five circuits with Newton devices both give bit-identical operating points.
 - `simulate(enable_nonlinear_refresh=...)` (warned since 2.1; now names 4.0): omit the keyword.
 - `simulate(max_newton_iterations=0)` and `SolverOptions(max_newton_iterations=0)` (now names 4.0, when 0 is refused): `None`.
 - `simulate(engine='exact', integrator='rk45' / 'bdf2')` (now names 4.0): leave `integrator` unset (`'auto'`).
