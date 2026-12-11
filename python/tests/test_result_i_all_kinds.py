@@ -419,7 +419,11 @@ def test_probe_rows_keep_kcl_by_default():
         warnings.simplefilter("ignore")
         r = p.simulate(b, 2e-3, engine="trbdf2", switch_fn=sf)
     h = np.diff(np.asarray(r.times))
-    tiny = h <= 2e-3 * 1e-6
+    # The probe rows are 1.2-1.3e-13 s. The stage-point test (3.2) adds
+    # ordinary steps of 1.4e-10 .. 1.6e-9 s before the 0.5 ms edge (5 rows;
+    # KCL 5.4e-9 A there, a conductance-form stage solve's round-off at that
+    # h, not a probe row), so the probe rows are told apart by 1e-11 s.
+    tiny = h <= 1e-11
     assert tiny.sum() > 5 and h[tiny].max() > 1e-14   # the 1.3e-13 s row is there
     i = {n: np.asarray(r.i(n), float)[1:] for n in ("L", "R", "S")}
     pk = float(np.max(np.abs(i["L"])))

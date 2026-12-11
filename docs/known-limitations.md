@@ -733,6 +733,7 @@ engine accepts a keyword and ignores it. The defaults are
 | `recorders` | yes | yes | yes | None |
 | `output_rtol` | refused | refused | yes | None (1e-5 without dt; 0 = off) |
 | `dt_out` | refused | refused | yes | None (the steps are the rows) |
+| `interp_tol` | refused | yes | refused | 1e-3 (0 = off) |
 | `record_currents` | yes | yes | refused | None |
 | `control_tick` | yes | yes | yes | 'state' |
 | `device_path` | yes | yes | refused | None ('interface') |

@@ -229,11 +229,12 @@ Error control:
   first step, steps below 1e-7 of `1000·h_max`, a deviation within the
   linear solve's round-off (10·`tol_newton_dx` on a Newton step), and
   the span of a step whose deviation stays above half its first ratio
-  after the step shrank 100× (a jump no step resolves; a Newton failure
-  inside that chain stands the test down the same way). Measured
+  after the step shrank 100× or that reached the step floor (a jump no
+  step resolves; a Newton failure inside a run of its rejects stands the
+  test down the same way). Measured
   (2026-12-11) against references at a step of 1/200–1/500 of the gate
-  ramp: leg worst edge +0.18 % (whole run +0.01 %), buck +1.0 % (last
-  five periods −0.02 %), a stateless 1 µs gate ramp +0.04 %; accepted
+  ramp: leg worst edge +0.18 % (whole run +0.02 %), buck +1.0 % (last
+  five periods −0.01 %), a stateless 1 µs gate ramp +0.04 %; accepted
   steps 1.35× on the leg, 1.12× on the buck, at most 1.09× on the nine
   `trbdf2` goldens and on ll08/ll12–ll16. `n_interp_rejects` counts its
   rejects.

@@ -166,7 +166,10 @@ def test_losses_start_the_step_after_a_diode_event_from_its_row(monkeypatch):
     # the stored row as the step's start (step_start_limits). Started from
     # the right limit, D1's P_avg on diode_bridge_rectifier moves 3.4x
     # further from the exact engine (2.2e-5 -> 7.6e-5 relative, measured
-    # 2026-12-03); asserted at half that ratio.
+    # 2026-12-03); asserted at half that ratio. Compared at interp_tol=0:
+    # with the stage-point test (3.2) the steps after each turn-on are short
+    # enough that the two starts read alike (5.44e-5 / 5.51e-5), so the
+    # contrast this test pins is the 3.1 step control's.
     import sys
     import warnings
     from pathlib import Path
@@ -180,6 +183,8 @@ def test_losses_start_the_step_after_a_diode_event_from_its_row(monkeypatch):
     def p_avg(engine, origins_unknown=False):
         b, sf, _ = case.build()
         kw = {} if sf is None else {"switch_fn": sf}
+        if engine == "trbdf2":
+            kw["interp_tol"] = 0.0
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             r = p.simulate(b, t_end=case.t_end, engine=engine, **kw)

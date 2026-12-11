@@ -401,6 +401,23 @@ Each was found on the engine; the measurement is what decided it.
   1e-2 and 1e-4 both resolve the leg and the buck (1e-4: buck worst edge −0.15 %, 4362 steps;
   1e-2: −0.01 %, 4219). A Newton failure inside that chain stands it down too (at 1e-4 the
   buck aborted at 94 µs without it).
+- **A reject chain that reaches the step floor stands down** and retakes its first step. Found
+  after the merge of `feat/3.2-finish` (2026-12-11): a single-phase bridge with V_f 0.7 V
+  (`test_mode_trbdf2.py`, `bridge1_vf07`) turns on into a stiff loop where the source current
+  jumps 0 → 10 A; the ratio fell 38.6 → 4.05 and then rose to 5.47 at h_lo, where the test is
+  exempt, and the floor step read −0.24 A: a spurious off/on pair 1.3 µs before the true
+  turn-on (42 mask changes against 40). With the rule the default's mask sequence is the
+  LCP's again; the nine goldens, the leg, the buck, the ramp and `mos_l1` do not move (digests
+  identical, same step counts).
+- **A Newton failure at the end of a creeping run stands down too.** A non-passive smooth
+  diode (`test_newton_device_currents.py`, `nonlinear_diode`) has a fold at 5.21 µs: each step
+  was rejected and its retake accepted, the next rejected again, h falling 2.1e-8 s → h_min
+  in 16 rejects as t crept up to the fold, then Newton was lost. The first-reject chain does
+  not see it (each reject starts after the step before). The run's first step size is kept,
+  and a Newton failure inside the run retakes the step at that size with the test off over
+  it: 1003 → 1097 steps, the test's currents within its 1e-6 band. Rising-ratio detection
+  was tried instead (stand down on the fourth reject whose ratio rose while h fell) and
+  broke the 48 V buck's turn-off (−12 %): resolvable edges also read a rising ratio.
 - **Steps below 1e-7 of `span_ref` are exempt.** A Shockley buck's diode turn-on was chased
   to 5e-14 s (shockbuck 1.34×, ll14 1.30×). At 1e-6 the buck's turn-off read +1.47 %; at
   1e-5 −15 %; 1e-7 costs nothing measurable on either.

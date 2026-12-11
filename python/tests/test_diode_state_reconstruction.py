@@ -207,7 +207,7 @@ def test_bridge_peak_is_the_turn_on_right_limit(monkeypatch):
     b2 = _bridge(0.7)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        r2 = p.simulate(b2, T_END)
+        r2 = p.simulate(b2, T_END, interp_tol=0.0)   # as r above
         r2.right_limit_index = r2.right_limit_index
         r2._diode_state_cache = None
         assert r2.gate_edge_right_limits == -1

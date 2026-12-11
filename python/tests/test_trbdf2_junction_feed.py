@@ -65,7 +65,12 @@ def test_the_vsi_with_six_junctions_runs_at_tight_tolerance():
     r = _sim(b, 2.03e-3, fn, rtol=1e-9)        # aborted at 20 µs before
     s = r.stats
     assert s.n_accept <= 26_000, s.n_accept       # 12 160 on the branch, 12 618 on 14n (2x margin)
-    assert s.n_reject <= 400, s.n_reject          # 172
+    # 172 rejects first; 86 at interp_tol=0 now, 405 with the stage-point
+    # test (372 of them its own, 3.2), which buys the junction temperatures:
+    # at 2.03 ms they read within 1.4e-5 K of a run capped at 50 ns, against
+    # 0.046 K off with the test off (.scratch measurement, 2026-12-11).
+    # Bound 2x the measured 405, as the 400 was 2x the 172.
+    assert s.n_reject <= 810, s.n_reject
     assert s.n_forced_accepts <= 3, s.n_forced_accepts   # 1 (the start)
     for k in range(len(names)):
         assert np.asarray(r.v(f"tj{k}")).max() > T_AMB + 1.0, k

@@ -4030,6 +4030,10 @@ inline SimulationResult run_transient_trbdf2(
         Real ip_rej_r = Real{0};
         Real ip_off_end = -std::numeric_limits<Real>::infinity();   // stood down until
         Real ip_acc_r = Real{0};   // the accepted step's ratio (bounds the next h)
+        // a run of interpolation rejects (tb_error): the latest one's start
+        // and size, and the run's first size
+        Real ip_seq_t = -std::numeric_limits<Real>::infinity(), ip_seq_hp = Real{0};
+        Real ip_seq_h0 = Real{0};
         // Its per-kind scales: the largest |node voltage| / |branch current|
         // the run has accepted. The step's own ends alone shrink with a
         // current rising from zero (a diode bridge's source current after
@@ -4815,6 +4819,17 @@ inline SimulationResult run_transient_trbdf2(
                     h = std::min(ip_rej_h, ip_off_end - t);
                     return step::Verdict::Reject;
                 }
+                // Lost at the end of a run of interpolation rejects that crept
+                // into a fold, each inside the step before (a non-passive
+                // smooth diode: 2.1e-8 s down to h_min in 16 rejects as t
+                // approached 5.21 us, where its solution's slope has no bound):
+                // the test stands down for the run's first step size, retaken.
+                if (t >= ip_seq_t && t < ip_seq_t + ip_seq_hp && t >= ip_off_end
+                    && h < ip_seq_h0) {
+                    ip_off_end = t + ip_seq_h0;
+                    h = ip_seq_h0;
+                    return step::Verdict::Reject;
+                }
                 h = std::max(h * Real{0.25}, h_min);
                 return step::Verdict::Reject;
             }
@@ -5378,8 +5393,27 @@ inline SimulationResult run_transient_trbdf2(
             if (t < ip_off_end) ip_r = Real{0};
             if (ip_r > Real{1} && !(err > Real{1})) {
                 if (!ip_in_ep) { ip_rej_t = t; ip_rej_h = h; ip_rej_r = ip_r; }
+                // the run of rejects this one belongs to (each inside the step
+                // the one before rejected): its first step size, for the Newton
+                // stand-down in tb_take
+                if (!(t >= ip_seq_t && t < ip_seq_t + ip_seq_hp)) ip_seq_h0 = h;
+                ip_seq_t = t; ip_seq_hp = h;
                 // the deviation is O(h^2): exponent -1/2
-                h = std::max(h * step::LteController::reject_factor(ip_r, Real{-0.5}), h_lo);
+                const Real ip_h = h * step::LteController::reject_factor(ip_r, Real{-0.5});
+                if (ip_h <= h_lo * Real{1.0001}) {
+                    // The chain reached the floor, where the test is exempt and
+                    // the step would be taken at h_lo across what no step
+                    // resolves (a diode turning on into a stiff loop: the source
+                    // current jumps 0 -> 10 A, ratio 38.6 -> 5.5 at h_lo, and the
+                    // floor step read -0.24 A, a spurious off/on pair): the test
+                    // stands down over the chain's first step, retaken at its size.
+                    ip_off_end = ip_rej_t + ip_rej_h;
+                    h = std::min(ip_rej_h, ip_off_end - t);
+                    ++st.n_reject;
+                    ++st.n_interp_rejects;
+                    return step::Verdict::Reject;
+                }
+                h = ip_h;
                 ++st.n_reject;
                 ++st.n_interp_rejects;
                 return step::Verdict::Reject;

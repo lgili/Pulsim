@@ -268,6 +268,9 @@ def test_interp_tol_is_refused_on_the_fixed_engine():
 
 @pytest.mark.skipif(sys.platform != "darwin",
                     reason="bit identity is a local gate (digests recorded on the developer Mac)")
+# The digest walks every attribute of the result, the deprecated snapshot
+# history views included (they are part of the bit identity).
+@pytest.mark.deprecated_surface
 def test_off_switch_is_bit_identical():
     # interp_tol=0 against the base engine's digests (c7150555, before the
     # test existed): benchmarks/goldens/trbdf2_interp_off.
