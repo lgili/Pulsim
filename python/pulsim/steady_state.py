@@ -51,6 +51,7 @@ that exposes it.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -91,36 +92,82 @@ _COPIED_BLOCKS = frozenset({
     "linear_companion", "saturable_inductor", "nonlinear_capacitor",
     "lauritzen_diode", "igbt_tail", "pmsm_mna"})
 
-# Snapshot fields that belong to devices whose state is NOT a linear
-# companion pair: (field, reals per device, name). Widths match the
-# histories' to_flat() layouts in core/include/pulsim/pwl/.
-_STATEFUL_FIELDS = (
-    ("saturable_history", 7,
+# The stateful-device blocks of ``dev_state`` (not linear companion
+# pairs): (block, reals per device, name). Names and widths are
+# ``device::kStateBlocks`` (core/include/pulsim/device/device_state.hpp).
+_STATEFUL_BLOCKS = (
+    ("saturable_inductor", 7,
      "saturable / gapped-core / hysteretic-core inductor (or saturable-"
      "transformer magnetising branch)"),
-    ("coss_history", 3, "charge-based nonlinear capacitor"),
-    ("lauritzen_history", 2, "Lauritzen diode"),
-    ("igbt_tail_history", 2, "IGBT with a turn-off tail"),
-    ("pmsm_history", 9, "MNA PMSM"),
+    ("nonlinear_capacitor", 3, "charge-based nonlinear capacitor"),
+    ("lauritzen_diode", 2, "Lauritzen diode"),
+    ("igbt_tail", 2, "IGBT with a turn-off tail"),
+    ("pmsm_mna", 9, "MNA PMSM"),
 )
+_BLOCK_WIDTH = dict([("linear_companion", 2), ("external_device", 1)]
+                    + [(b, w) for b, w, _ in _STATEFUL_BLOCKS])
+# The 2.0 named views of the same blocks, read only from a legacy payload
+# (a 2.0 pickle or a hand-built snapshot: dev_layout empty), which holds
+# its state nowhere else. Removed in 4.0 with the payload.
+_LEGACY_VIEW = {"linear_companion": "history",
+                "saturable_inductor": "saturable_history",
+                "nonlinear_capacitor": "coss_history",
+                "lauritzen_diode": "lauritzen_history",
+                "igbt_tail": "igbt_tail_history", "pmsm_mna": "pmsm_history"}
+
+
+def _legacy_view(snap, block):
+    """A legacy payload's block, read through its 2.0 view (the user was
+    warned once, at ``start_from``). shortcut: the views do not warn yet, so
+    nothing is silenced here — a ``catch_warnings`` would reset Python's
+    once-per-location registry and repeat that warning on every call; when
+    the C++ getters warn, silence them without touching the filters."""
+    return list(getattr(snap, _LEGACY_VIEW[block], ()))
+
+
+def _block_counts(snap):
+    """``{block: instance count}`` of a snapshot's ``dev_state``; None for a
+    legacy payload."""
+    layout = list(snap.dev_layout)
+    if not layout:
+        return None
+    counts = dict(zip(snap.dev_layout_names, (int(n) for n in layout)))
+    n = sum(c * _BLOCK_WIDTH[b] for b, c in counts.items())
+    if n != len(snap.dev_state):
+        raise RuntimeError(
+            f"steady_state: the snapshot's dev_state holds {len(snap.dev_state)} "
+            f"values, its layout {n} (block widths out of date in "
+            "python/pulsim/steady_state.py)")
+    return counts
+
+
+def _linear_history(snap):
+    """The linear companion block of ``dev_state`` ((v_prev, i_prev) per
+    dynamic L / C branch, the first block)."""
+    counts = _block_counts(snap)
+    if counts is None:
+        return np.asarray(_legacy_view(snap, "linear_companion"), dtype=float)
+    return np.asarray(snap.dev_state, dtype=float)[:2 * counts["linear_companion"]]
 
 
 def _stateful_devices(snap):
     """``[(count, name), ...]`` of the stateful devices a snapshot
     carries state for — empty for a circuit of linear companions."""
+    counts = _block_counts(snap)
     out = []
-    for attr, width, name in _STATEFUL_FIELDS:
-        n = len(getattr(snap, attr, ()))
+    for blk, width, name in _STATEFUL_BLOCKS:
+        n = (counts.get(blk, 0) if counts is not None
+             else len(_legacy_view(snap, blk)) // width)
         if n:
-            out.append((n // width, name))
+            out.append((n, name))
     return out
 
 
 def _snapshot_like(base, history):
-    """A snapshot with `base`'s time, x, diode bits and every stateful
-    field, and the given linear companion history. Copying every
-    field keeps the hand-built probe snapshots loadable by the
-    engines' size-checked from_flat()s."""
+    """A snapshot with `base`'s time, x, mask, device-state layout and every
+    stateful block, and the given linear companion history. Copying every
+    block keeps the hand-built probe snapshots loadable by the engines'
+    size-checked from_flat()s."""
     from ._pulsim import SolverSnapshot  # type: ignore
 
     # Only the blocks named below are copied: a device-state block added
@@ -132,11 +179,32 @@ def _snapshot_like(base, history):
                 f"steady_state: the snapshot carries {n} device(s) of the "
                 f"state block {name!r}, which the period map does not copy "
                 "yet (python/pulsim/steady_state.py, _snapshot_like)")
-    s = SolverSnapshot()
+    counts = _block_counts(base)
+    history = [float(v) for v in history]
+    if counts is None:
+        # A legacy payload (no layout): only its named views carry it.
+        s = SolverSnapshot()
+        s.history = history          # (see _legacy_view on silencing)
+        for blk, _w, _n in _STATEFUL_BLOCKS:
+            setattr(s, _LEGACY_VIEW[blk],
+                    [float(v) for v in _legacy_view(base, blk)])
+    else:
+        # dev_layout has no setter: build through the pickle state (version
+        # 5, see SolverSnapshot's py::pickle in python/bindings.cpp) from a
+        # fresh snapshot's defaults, so every field not set here is a fresh
+        # snapshot's (no grid, controller, ticks, losses or recorders).
+        # history has the base's length (it comes from _linear_history)
+        n_lc = 2 * counts["linear_companion"]
+        st = list(SolverSnapshot().__getstate__())
+        st[4] = history + [float(v) for v in list(base.dev_state)[n_lc:]]
+        st[5] = [int(n) for n in base.dev_layout]
+        st[6] = int(base.layout_signature)
+        st[11] = None   # not a legacy payload
+        s = SolverSnapshot.__new__(SolverSnapshot)
+        s.__setstate__(tuple(st))
     s.t = float(base.t)
     s.x = np.asarray(base.x).copy()
-    s.history = [float(v) for v in history]
-    s.diode_on = list(base.diode_on)
+    s.mask = list(base.mask)
     # The mask x was stamped under (x is base's, unchanged), so the
     # resumed record's row 0 stays a solved row.
     s.stamped_mask = list(getattr(base, "stamped_mask", ()))
@@ -150,8 +218,6 @@ def _snapshot_like(base, history):
     # engine (the grid is not copied: the history differs, so it restarts).
     s.post_edge_derivatives = bool(getattr(base, "post_edge_derivatives",
                                            False))
-    for attr, _w, _n in _STATEFUL_FIELDS:
-        setattr(s, attr, [float(v) for v in getattr(base, attr, ())])
     s.valid = True
     return s
 
@@ -243,6 +309,19 @@ def steady_state(builder, *, period: float, dt: float | None = None,
             "the cycle. Use at least a few dozen steps per period.")
     from .c_block import refuse_uncopyable_c_blocks
     refuse_uncopyable_c_blocks(builder, "steady_state")
+    # A Bergeron line's state (its last delay of travelling waves) is not
+    # in dev_state: the hand-built probe snapshots would drop it and the
+    # first resume refuse after a whole run. Refuse it here, by name.
+    lines = sorted({c["name"].split(".")[0] for c in builder.components()
+                    if c["kind"] == "transmission_line"})
+    if lines:
+        from ._refusal import unsupported
+        raise unsupported(
+            "steady_state", "transmission_line",
+            f"steady_state: the Bergeron line(s) {', '.join(map(repr, lines))} "
+            "keep the last delay of travelling waves as their state, which "
+            "the one-period map does not carry; use a long transient, or "
+            "model='pi'.", device=lines[0], kind="TransmissionLine")
 
     kw = dict(simulate_kwargs)
     kw.setdefault("engine", "pwl")
@@ -267,6 +346,13 @@ def steady_state(builder, *, period: float, dt: float | None = None,
         base_in = warm.final_snapshot
     else:
         base_in = start_from
+        if not list(getattr(base_in, "dev_layout", [0])):
+            warnings.warn(
+                "steady_state(start_from=...): a snapshot without dev_layout "
+                "(a Pulsim 2.0 pickle, or one whose 2.0 view was written) is "
+                "read through the 2.0 views, which are removed in 4.0; pass "
+                "the final_snapshot of a run instead.",
+                DeprecationWarning, stacklevel=2)
 
     # The one-period map is affine ONLY while every dynamic device
     # is a linear capacitor or inductor. A device that carries its
@@ -278,6 +364,12 @@ def steady_state(builder, *, period: float, dt: float | None = None,
     # on the capacitor's two reals, +0.381 A of DC inductor current
     # in the first period from the "steady" point). Refuse by name.
     stateful = _stateful_devices(base_in)
+    # the MNA induction machine shares the PMSM's state block
+    n_im = len(builder.pool.induction_machines())
+    if n_im:
+        stateful = [x for k, name in stateful for x in (
+            [(k - n_im, name), (n_im, "MNA induction machine")]
+            if name == "MNA PMSM" else [(k, name)]) if x[0] > 0]
     if stateful:
         raise ValueError(
             "steady_state: the one-period map is affine only while "
@@ -290,14 +382,14 @@ def steady_state(builder, *, period: float, dt: float | None = None,
               "(measured: +0.38 A of DC inductor current in the first "
               "period). Settle with a transient run instead, and use "
               "its final_snapshot as the starting point of the next.")
-    h0 = np.asarray(list(base_in.history), dtype=float)
+    h0 = _linear_history(base_in)
     # The probes resume from hand-built snapshots, which carry no
     # step-controller memory; on the variable-step engine the base run
     # must start the same way or the columns difference two step
     # sequences (refactor-unified-transient-stepper DECISIONS 8).
     base = run_period(_snapshot_like(base_in, h0)
                       if kw.get("engine") == "trbdf2" else base_in)
-    c = np.asarray(list(base.final_snapshot.history), dtype=float)
+    c = _linear_history(base.final_snapshot)
     n = c.size
     if n == 0:
         raise ValueError(
@@ -333,8 +425,7 @@ def steady_state(builder, *, period: float, dt: float | None = None,
         # The SAME discrete state as the base run.
         s = _snapshot_like(base_in, hj)
         r = run_period(s)
-        Phi[:, j] = (np.asarray(list(r.final_snapshot.history),
-                                 dtype=float) - c) / scale
+        Phi[:, j] = (_linear_history(r.final_snapshot) - c) / scale
         pj = _pattern(r)
         pattern.append(len(pj))
         if pj != base_pattern:
@@ -371,8 +462,7 @@ def steady_state(builder, *, period: float, dt: float | None = None,
     n_runs = n + 2   # base + n probes + the warm-up period
     if verify:
         chk = run_period(snap)
-        h_back = np.asarray(list(chk.final_snapshot.history),
-                             dtype=float)
+        h_back = _linear_history(chk.final_snapshot)
         residual = float(np.abs(h_back - h_star).max())
         n_runs += 1
         # One chord step on the measured residual. The columns carry the
@@ -386,8 +476,7 @@ def steady_state(builder, *, period: float, dt: float | None = None,
             snap_c = _snapshot_like(base_in, h_c)
             chk_c = run_period(snap_c)
             n_runs += 1
-            h_back_c = np.asarray(list(chk_c.final_snapshot.history),
-                                  dtype=float)
+            h_back_c = _linear_history(chk_c.final_snapshot)
             res_c = float(np.abs(h_back_c - h_c).max())
             if res_c < residual:
                 h_star, snap, chk, residual = h_c, snap_c, chk_c, res_c
@@ -423,8 +512,7 @@ def steady_state(builder, *, period: float, dt: float | None = None,
             long_run = _simulate(
                 builder, t_end=t_start + verify_periods * period,
                 dt=dt, resume_from=snap, **kw)
-            h_far = np.asarray(
-                list(long_run.final_snapshot.history), dtype=float)
+            h_far = _linear_history(long_run.final_snapshot)
             drift = float(np.abs(h_far - h_star).max())
             n_runs += verify_periods
             # A genuine fixed point stays put: the drift should be

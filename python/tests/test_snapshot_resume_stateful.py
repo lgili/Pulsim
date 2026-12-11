@@ -101,15 +101,20 @@ def _pmsm():
     return b
 
 
-# name, builder, t_split, t_end, dt, snapshot field, reals per device
+# name, builder, t_split, t_end, dt, dev_state block, its instance count
 CASES = [
-    ("saturable", _sat, 0.25e-3, 2e-3, 2e-7, "saturable_history", 7),
-    ("gapped", _gapped, 0.25e-3, 2e-3, 2e-7, "saturable_history", 7),
-    ("lauritzen", _laur, 0.25e-6, 2e-6, 1e-9, "lauritzen_history", 2),
-    ("coss", _coss, 2.5e-6, 20e-6, 1e-9, "coss_history", 3),
-    ("igbt_tail", _igbt, 2.5e-6, 6e-6, 1e-8, "igbt_tail_history", 2),
-    ("pmsm", _pmsm, 0.01, 0.02, 1e-6, "pmsm_history", 9),
+    ("saturable", _sat, 0.25e-3, 2e-3, 2e-7, "saturable_inductor", 1),
+    ("gapped", _gapped, 0.25e-3, 2e-3, 2e-7, "saturable_inductor", 1),
+    ("lauritzen", _laur, 0.25e-6, 2e-6, 1e-9, "lauritzen_diode", 1),
+    ("coss", _coss, 2.5e-6, 20e-6, 1e-9, "nonlinear_capacitor", 1),
+    ("igbt_tail", _igbt, 2.5e-6, 6e-6, 1e-8, "igbt_tail", 1),
+    ("pmsm", _pmsm, 0.01, 0.02, 1e-6, "pmsm_mna", 1),
 ]
+
+
+def _count(snap, block):
+    """Instances of one dev_state block (dev_layout, by name)."""
+    return int(dict(zip(snap.dev_layout_names, snap.dev_layout))[block])
 
 
 def _kw(make):
@@ -117,15 +122,15 @@ def _kw(make):
     return dict(switch_fn=lambda _t: p.SwitchStateMask(n)) if n else {}
 
 
-@pytest.mark.parametrize("name,make,t_split,t_end,dt,field,width", CASES,
+@pytest.mark.parametrize("name,make,t_split,t_end,dt,block,count", CASES,
                          ids=[c[0] for c in CASES])
 def test_two_segment_resume_equals_continuous_run(name, make, t_split, t_end,
-                                                  dt, field, width):
+                                                  dt, block, count):
     kw = _kw(make)
     full = p.simulate(make(), t_end=t_end, dt=dt, engine="pwl", **kw)
     first = p.simulate(make(), t_end=t_split, dt=dt, engine="pwl", **kw)
     snap = first.final_snapshot
-    assert len(getattr(snap, field)) == width, (name, field)
+    assert _count(snap, block) == count, (name, block)
     second = p.simulate(make(), t_end=t_end, dt=dt, engine="pwl",
                         resume_from=snap, **kw)
     # The resume continues the first run's time grid (the snapshot's
@@ -160,7 +165,7 @@ def test_trbdf2_fills_a_snapshot_and_resumes_from_one():
                        atol=1e-11, **kw)
     snap = first.final_snapshot
     assert snap.valid                                # was EMPTY, valid=False
-    assert len(snap.saturable_history) == 7
+    assert _count(snap, "saturable_inductor") == 1
     full = p.simulate(_sat(), t_end=1.2e-3, engine="trbdf2", rtol=1e-8,
                       atol=1e-11, **kw)
     second = p.simulate(_sat(), t_end=1.2e-3, engine="trbdf2", rtol=1e-8,
@@ -184,6 +189,7 @@ def test_a_trbdf2_snapshot_resumes_on_the_fixed_engine():
         float(np.asarray(full.i("Ls"))[-1]), rel=1e-5)
 
 
+@pytest.mark.deprecated_surface
 def test_an_old_layout_snapshot_is_refused_by_name_not_resumed_from_zero():
     """A snapshot from a Pulsim that did not carry saturable state has
     the field empty. That used to `return` silently from from_flat and
@@ -231,7 +237,8 @@ def test_a_snapshot_pickles_and_the_copy_resumes_identically():
     first = p.simulate(_sat(), t_end=0.25e-3, dt=2e-7, engine="pwl", **kw)
     snap = first.final_snapshot
     back = pickle.loads(pickle.dumps(snap))
-    assert back.valid and back.saturable_history == snap.saturable_history
+    assert back.valid and list(back.dev_state) == list(snap.dev_state)
+    assert list(back.dev_layout) == list(snap.dev_layout)
     a = p.simulate(_sat(), t_end=1e-3, dt=2e-7, engine="pwl",
                    resume_from=snap, **kw)
     b = p.simulate(_sat(), t_end=1e-3, dt=2e-7, engine="pwl",

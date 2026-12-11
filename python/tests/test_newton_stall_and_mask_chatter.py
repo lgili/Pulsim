@@ -222,7 +222,8 @@ def test_a_saturable_primary_survives_a_stiff_step(dt):
 
 @pytest.mark.parametrize("dt", [20e-9, pytest.param(10e-9, marks=pytest.mark.xfail(
     strict=False, raises=p.SimulationAborted,
-    reason="round-off draw under the 2.x defaults: 5 of 24 perturbations at 1e-12 abort at 10 ns (open)"))])
+    reason="round-off draw under the 2.x defaults: 5 of 24 perturbations at 1e-12 abort at 10 ns "
+           "(open; fuzz seeds 0..20 on 2026-12-11: 3 of 21 abort, the nominal run passes)"))])
 def test_a_hysteretic_primary_runs_with_the_floating_subnet_tied(dt):
     """Aborted before the tie retry (the direct form flips between two
     iterates); now the third ladder walk stiffens the preflight's tie of
@@ -300,6 +301,8 @@ def test_a_completed_run_takes_no_tie(primary, dt):
 
 # Whether the direct form reaches a fixed point or cycles is decided at
 # round-off, so these still-open aborts are not strict.
+# Fuzz seeds 0..20 (ulp-perturbed R and C, macOS, 2026-12-11): saturable 2 ns
+# aborts on 12 of 21 seeds, hysteretic 5 ns on 6 of 21 (nominal: both pass).
 @pytest.mark.xfail(strict=False,
                    reason="the run still aborts (hysteretic 2 ns at 1.5 us; "
                           "on 2 ms runs saturable 2 ns at 1.61 ms and "

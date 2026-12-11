@@ -312,6 +312,7 @@ def test_resume_row_zero_is_the_previous_runs_last_row(engine, where):
         assert not list(snap.diode_on)[-1]
 
 
+@pytest.mark.deprecated_surface
 def test_snapshot_without_stamped_mask_flags_row_zero():
     """A snapshot pickled before the field (10 fields), or one whose
     stamped_mask was cleared, resumes with row 0 unsolved."""

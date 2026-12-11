@@ -19,6 +19,16 @@ import pulsim as p
 
 from .test_recorders import _buck, _rectifier
 
+from tests._esdirk43_param import generate, trbdf2_integrator  # noqa: E402,F401
+
+# the variable-step event tests also run on integrator='esdirk43'
+# (add-high-order-stiff-integrator 4.3; see tests/_esdirk43_param.py)
+pytestmark = pytest.mark.usefixtures("trbdf2_integrator")
+
+
+def pytest_generate_tests(metafunc):
+    generate(metafunc)
+
 RUNS = {"pwl": dict(engine="pwl", dt=1e-6),
         "pwl-rule": dict(engine="pwl", dt=1e-6, discontinuity_restart=True),
         "trbdf2": dict(engine="trbdf2", rtol=1e-7, atol=1e-10),

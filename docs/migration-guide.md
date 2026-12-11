@@ -493,7 +493,7 @@ returns a single float. Use `rng.normal`, `rng.uniform`,
 | `pulsim.sweep.Distribution.uniform(a, b)` | `lambda rng: rng.uniform(a, b)` |
 | `pulsim.sweep.Distribution.lognormal(μ, σ)` | `lambda rng: rng.lognormal(μ, σ)` |
 | `pulsim.sweep.Cartesian({...})` | `params={...}` kwarg on `p.sweep` |
-| `pulsim.sweep.metrics.rms_voltage(name)` | KPI lambda — extract the trace, compute RMS yourself |
+| `pulsim.sweep.metrics.rms_voltage(name)` | KPI lambda — `res.rms(f"v({name})")` (time-weighted) |
 | `pulsim.sweep.metrics.peak_current(name)` | KPI lambda — `np.max(np.abs(res.i(name)))` |
 | `pulsim.sweep.metrics.settling_time(...)` | KPI lambda — your own first-time-below-2 %-band logic |
 
@@ -508,7 +508,9 @@ def kpi(res, params):
     iL = np.asarray(res.i("L1"))
     return {
         "V_out_ss": float(vout[-1]),
-        "V_out_rms": float(np.sqrt(np.mean(vout ** 2))),
+        # time-weighted: np.sqrt(np.mean(vout**2)) weights samples, and
+        # without dt they cluster at events
+        "V_out_rms": res.rms("v(vout)"),
         "I_L_peak": float(np.max(np.abs(iL))),
     }
 ```

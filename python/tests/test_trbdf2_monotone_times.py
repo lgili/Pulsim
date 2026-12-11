@@ -20,6 +20,16 @@ import pulsim as p
 
 from .test_bridge_ground_truth import _bridge
 
+from tests._esdirk43_param import generate, trbdf2_integrator  # noqa: E402,F401
+
+# the variable-step event tests also run on integrator='esdirk43'
+# (add-high-order-stiff-integrator 4.3; see tests/_esdirk43_param.py)
+pytestmark = pytest.mark.usefixtures("trbdf2_integrator")
+
+
+def pytest_generate_tests(metafunc):
+    generate(metafunc)
+
 _PSFB = Path(__file__).resolve().parents[2] / "examples" / "phase_shift_full_bridge.yaml"
 _KEYS = ("V", "L", "L_p", "L_s", "C", "R", "k")
 

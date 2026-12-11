@@ -187,9 +187,9 @@ def test_snapshot_pickle_carries_every_field():
 
 
 def test_period_map_copies_the_anchor():
-    from pulsim.steady_state import _snapshot_like
+    from pulsim.steady_state import _linear_history, _snapshot_like
 
     b, cache, o, sw = _two_cells(t_end=0.5 * TB)
     snap = _run(cache, b, o, sw).final_snapshot
     assert snap.restart_anchor_at_end
-    assert _snapshot_like(snap, list(snap.history)).restart_anchor_at_end
+    assert _snapshot_like(snap, _linear_history(snap)).restart_anchor_at_end

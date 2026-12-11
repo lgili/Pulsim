@@ -635,11 +635,12 @@ its layout `dev_layout` (instance count per block; the block names are
 `igbt_tail`, `pmsm_mna`) and `layout_signature`, and the solver-owned
 mode bits `mask` (which switched diodes conduct). A fixed-step snapshot
 also carries its time grid (`grid_origin`, `grid_step`, `grid_dt`).
-Snapshots pickle (version 4); version-3 pickles and those written by
+Snapshots pickle (version 5); version-3 and version-4 pickles and those written by
 Pulsim 2.0 still load and resume (on a restarted grid, see below).
 
-The 2.0 fields remain as views of the blocks (soft-deprecated: no
-warning yet; to be removed after one release): `history`
+The 2.0 fields remain as views of the blocks (deprecated, removed in
+4.0; pulsim's own code reads `dev_state` only, so the coming warning
+fires from user code alone): `history`
 (2 reals per linear L / C), `saturable_history` (7 per saturable,
 gapped-core or hysteretic-core inductor and per saturable-transformer
 magnetising branch: λ, i, v, then the Jiles-Atherton H, M, branch

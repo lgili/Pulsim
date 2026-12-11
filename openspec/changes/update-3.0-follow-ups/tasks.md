@@ -504,9 +504,17 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   it (it is not on that list today)
   - decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10: document, not fix. Every finding listed here has a row in `docs/known-limitations.md`, "Non-default configurations: open marks", each re-run 2026-12-10 on this build (all under a minute; the only number not re-measured is C2's 4.97 J of 5 J, marked as recorded here). Left open: the done rule also asks each mark's reason to name its row, and the reasons were not edited (this commit is docs and spec text only)
   - 2026-12-10 (`feat/3.2-finish`): every mark listed above now names its row ("docs/known-limitations.md, 'Non-default configurations: open marks', row '...'") in its reason: `test_release_findings_de.py` (F-4-5), `test_restart_scoreboard_findings.py` (`F_SB_2`), `test_release_findings_c2.py` (both marks, three cells), `test_first_step_order.py`, `test_soft_switching_validation.py` (`KNOWN_LOSS`, the clamp-ring mark, `LLC_KNOWN`, `PSFB_KNOWN`) and `test_soft_switching_kpi.py` (`TRAP9`, the five `pwl_plain` cells). Reason strings only; the marks stay strict. Every clause of the done rule holds: ticked
-- [ ] 9.11 F-R-6 (harness, not the engine): the output-rule referee's memory peak is 200.9 MB
+- [x] 9.11 F-R-6 (harness, not the engine): the output-rule referee's memory peak is 200.9 MB
   against 155.5 MB on the integration build for the same 18 windows. Strict mark
   `test_release_findings_f4.py::test_f_r_1_the_referee_keeps_one_window_not_the_chain`
+  - done 2026-12-11 (`feat/3.2-finish`): measured on this branch 178.8 MB against the bound
+    8 x 20.8 MB (18 windows, sum 181 MB). Not the chain: tracemalloc marks inside the window loop
+    put the peak in the read of the previous window, while the current window's seam copies
+    (`pt` / `px` / `py`) and alignment arrays (`ki`, `kc`, `base`, `m`, `d`, `nxt`, `keep`) were
+    still alive, about three window sizes. `benchmarks/tools/output_rule_referee.py` drops them
+    before that read: peak 149.2 MB, verdict unchanged (ratio 0.9955495667041186 to rel 1e-7, the
+    test's pin). The strict mark is removed and the test passes; with the release moved back after
+    the read it fails again (178.8 MB)
 - [ ] 9.12 Release-labelled marks not indexed in the retired `FINDINGS.md` (found while checking; same
   done rule): "release finding F5 (c)" (`test_exact_settle_decisions.py`: the exact engine turns
   D6 off at D2's turn-on, 1.35 µs before its own turn-off); "open (group F, item 6)"
