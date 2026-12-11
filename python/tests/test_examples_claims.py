@@ -265,6 +265,15 @@ SCRIPTS = {
 # Interactive (pyqtgraph window, no headless mode): never run here.
 INTERACTIVE = {"run_live_scope_buck.py"}
 
+# A shipped example teaches the current API: its stderr may not carry a
+# DeprecationWarning (pulsim's own, wherever attributed). The exceptions,
+# each with its reason:
+DEPRECATION_ALLOWED = {
+    # the comparison IS the deprecated path: pulsim._pulsim.run_transient_bdf1
+    # goes in 4.0 and the script with it
+    "run_bdf1_vs_trap.py": "compares against run_transient_bdf1 (removed in 4.0)",
+}
+
 # notebook (repo-relative) -> [(regex on its text outputs, (lo, hi))]
 NOTEBOOKS = {
     "examples/notebooks/02_buck_converter.ipynb": [
@@ -444,7 +453,10 @@ _PULSIM_PARENT = str(Path(pulsim.__file__).resolve().parents[1])
 
 
 def _env():
-    env = dict(os.environ, MPLBACKEND="Agg", PYTHONUNBUFFERED="1")
+    env = dict(os.environ, MPLBACKEND="Agg", PYTHONUNBUFFERED="1",
+               # pulsim's DeprecationWarnings attributed inside pulsim too
+               # (the default filter shows only those attributed to __main__)
+               PYTHONWARNINGS="default::DeprecationWarning:pulsim")
     env["PYTHONPATH"] = os.pathsep.join(
         [_PULSIM_PARENT, env.get("PYTHONPATH", "")])
     return env
@@ -455,6 +467,8 @@ ALL_SCRIPTS = sorted(p.name for p in SCRIPTS_DIR.glob("*.py")) \
 
 
 def test_table_names_existing_examples():
+    for name in DEPRECATION_ALLOWED:
+        assert name in ALL_SCRIPTS, name
     for name in SCRIPTS:
         assert (SCRIPTS_DIR / name).is_file(), name
     for nb in NOTEBOOKS:
@@ -475,6 +489,10 @@ def test_script_claims(name, tmp_path):
     assert r.returncode == 0, r.stderr[-3000:]
     for bad in ("Traceback", "RetiredDeviceError", "ALL CLOSED"):
         assert bad not in r.stderr, f"{name}: {bad} in stderr:\n{r.stderr[-3000:]}"
+    if name not in DEPRECATION_ALLOWED:
+        assert "DeprecationWarning" not in r.stderr, (
+            f"{name} teaches a deprecated API:\n"
+            + "\n".join(ln for ln in r.stderr.splitlines() if "DeprecationWarning" in ln))
     _check(r.stdout, SCRIPTS.get(name, []), name)
 
 
