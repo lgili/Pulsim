@@ -12,6 +12,7 @@ move beyond Newton tolerance.
 from __future__ import annotations
 
 import itertools
+import math
 
 import numpy as np
 import pytest
@@ -53,14 +54,60 @@ def _tail(b, k):
     return f"{k}c"
 
 
+def _phases(b, k, amp):
+    for j, ph in enumerate("abc"):
+        b.add_sine_voltage_source(f"V{k}{ph}", f"{k}{ph}", "gnd", 0.0, amp, 50e3,
+                                  -2.0 * math.pi / 3.0 * j)
+    b.add_resistor(f"Rn{k}", f"{k}n", "gnd", 1e6)
+
+
+def _im(b, k):
+    _phases(b, k, 100.0)
+    b.add_induction_machine_mna(f"M{k}", f"{k}a", f"{k}b", f"{k}c", f"{k}n", f"{k}w",
+                                0.5, 2e-5, 0.4, 2e-5, 6e-4, 2, 1e-4)
+    return f"M{k}_a"
+
+
+def _pmsm(b, k):
+    _phases(b, k, 50.0)
+    b.add_pmsm_mna(f"P{k}", f"{k}a", f"{k}b", f"{k}c", f"{k}n", f"{k}w", f"{k}t",
+                   R_s=0.5, L_d=2e-5, L_q=3e-5, psi_pm=0.01, pole_pairs=4, J=1e-4,
+                   L_0=1e-5)
+    return f"P{k}_a"
+
+
+def _tline(b, k):
+    b.add_pulse_voltage_source(f"V{k}", f"{k}s", "gnd", 0.0, 10.0, 0.0,
+                               1e-6, 0.0, 1e-8, 1e-8)
+    b.add_resistor(f"Rs{k}", f"{k}s", f"{k}i", 50.0)
+    b.add_transmission_line(f"T{k}", f"{k}i", "gnd", f"{k}o", "gnd", Z0=50.0,
+                            delay=1e-7, model="bergeron")
+    b.add_resistor(f"Rl{k}", f"{k}o", "gnd", 200.0)
+    return f"{k}o"
+
+
+def _ja(b, k):
+    b.add_sine_voltage_source(f"V{k}", f"{k}a", "gnd", 0.0, 50.0, 50e3)
+    b.add_resistor(f"R{k}", f"{k}a", f"{k}m", 1.0)
+    p.add_hysteretic_inductor(b, name=f"H{k}", from_node=f"{k}m", to_node="gnd",
+                              params=p.reference_material("si_steel_m19"),
+                              N_turns=20, l_m=0.1, A_core=1e-4)
+    return f"H{k}"
+
+
+# The MNA PMSM, the MNA induction machine, the Bergeron line and the
+# Jiles-Atherton core joined the table on 2026-12-11 (review of 2026-12-05).
 KINDS = {"saturable": _sat, "coss": _coss, "lauritzen": _laur,
-         "igbt_tail": _tail}
+         "igbt_tail": _tail, "pmsm": _pmsm, "induction": _im,
+         "line": _tline, "ja_core": _ja}
 
 
 def _probe(res, kind, node):
-    """The kind's own state: the inductor current, else its node voltage."""
+    """The kind's own state: its branch current, else its node voltage."""
     if kind == "saturable":
         return np.asarray(res.i("La"))
+    if kind in ("pmsm", "induction", "ja_core"):
+        return np.asarray(res.i(node))
     return np.asarray(res.v(node))
 
 
@@ -72,11 +119,11 @@ def _run(kinds, dt, engine="pwl"):
     return res, nodes
 
 
-# The MNA PMSM is not in this table: alone, with the 2.0 builder parameters, it
-# takes a dt/2 retry on EVERY step at dt = 1 us, 100 ns and 10 ns (Newton
-# stalls on its branch rows against the absolute tolerance; same on the
-# build before this change), so a partner would be integrated on another
-# grid and move by its own discretisation error, not by a lost stamp.
+# The MNA PMSM with the 2.0 builder parameters takes a dt/2 retry on EVERY
+# step at dt = 1 us, 100 ns and 10 ns (Newton stalls on its branch rows
+# against the absolute tolerance), so a partner would be integrated on
+# another grid; the machine above (L_0 > 0, 50 kHz phases) runs on the plain
+# grid, which the same-grid assert below checks.
 PAIRS = list(itertools.permutations(KINDS, 2))
 
 
