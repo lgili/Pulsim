@@ -222,3 +222,24 @@ def test_inrush_from_a_zero_crossing_and_from_remanence():
     assert first > 5.0 * steady, (first, steady)
     tr, ir, _, _, _ = _ac_run(2e-5, phase=0.0, M0=0.8 * 4.0e5)
     assert float(np.abs(ir[tr < 0.02]).max()) > 1.2 * first
+
+
+def test_the_replay_reports_the_laws_differential_susceptibility():
+    """jiles-atherton 1.5: `bh_loop(res).dM_dH` is the device law's slope at
+    each sample, moving the way H moves. Over each step its trapezoid must
+    match the replayed ΔM/ΔH. Measured at dt 5 µs (macOS, 2026-12-11):
+    median 1.6e-7, p99 5.1e-6, max 5.9e-3. The max sits at the turning points,
+    where the slope jumps, and halves with dt. The bands are 10× those."""
+    _, _, _, h, res = _ac_run(5e-6)
+    loop = h.bh_loop(res)
+    H, M, d = loop.H, loop.M, loop.dM_dH
+    assert d.shape == H.shape and np.all(d > 0.0)
+    dH = np.diff(H)
+    ok = np.abs(dH) > 1e-3 * np.abs(dH).max()
+    fd = np.diff(M)[ok] / dH[ok]
+    rel = np.abs(0.5 * (d[1:] + d[:-1])[ok] - fd) / np.abs(fd)
+    assert np.median(rel) < 1.6e-6
+    assert np.percentile(rel, 99) < 5.1e-5
+    assert rel.max() < 5.9e-2
+    # μ_r on the ascending and descending branches differ at the same H (hysteresis)
+    assert d.max() / d.min() > 10.0
