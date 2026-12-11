@@ -820,7 +820,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   Done when the right-limit row at a zero-current diode turn-off keeps every inductor current
   to round-off and every node voltage within the circuit's range, in both cases of the probe,
   and the shipped script prints no voltage warning. Open (C++)
-- [ ] 13.14 (2026-12-11) `compute_dc_op` on a PWL diode bridge whose source is exactly 0 V at
+- [x] 13.14 (2026-12-11) `compute_dc_op` on a PWL diode bridge whose source is exactly 0 V at
   `t_eval` reports "the PWL diode states never settled" (16 rounds). Reproducer
   `probes/dc_bridge_zero_volt_tie.py`: a single-phase bridge, ideal diodes (V_th = 0), a sine
   source at 0 V at t = 0; fails with the DC side grounded through 1 kΩ and floating alike;
@@ -831,6 +831,11 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   all-on -> all-off, a period-2 cycle. Both masks are consistent operating points (x = 0);
   the rule's asymmetry at the tie v = V_th, i = 0 is what never settles. Done when the
   0 V bridge returns x = 0 (either mask) and a test pins it. Open (C++)
+  - Done 2026-12-11: the DC round loop keeps a diode at its tie (it flips only when its
+    crossing signal is strictly past the threshold: `update_from_state(x, noise = 0)`), in
+    `pwl/dc_operating_point.hpp` only; the transient decisions are unchanged. The bridge
+    returns x = 0, grounded and floating
+    (`test_dc_operating_point.py::test_diode_bridge_at_zero_volts_settles`).
 - [x] 13.15 (2026-12-11) `engine='trbdf2'` on a circuit with no reactive state has no error
   signal, and `device_loss_summary` then reports a switching energy 21 % high at defaults.
   Reproducer `probes/trbdf2_stateless_gate_ramp.py`: 24 V, 10 Ω, a Level-1 IGBT on a 0→15 V

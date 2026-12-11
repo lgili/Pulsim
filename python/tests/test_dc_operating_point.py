@@ -468,3 +468,21 @@ def test_a_settle_config_is_never_silently_dropped():
             pseudo_trans=p.SettleConfig(t_settle=2e-3, dt=1e-6,
                                          t_check=1e-4))
     assert x[1] == pytest.approx(7.2, abs=1e-4)
+
+
+@pytest.mark.parametrize("ground", [True, False])
+def test_diode_bridge_at_zero_volts_settles(ground):
+    # update-3.0-follow-ups 13.14: every diode of a bridge on a 0 V source
+    # sits exactly at its tie (v = V_th = 0, i = 0). The OFF rule (v >= V_th)
+    # and the ON rule (i > 0) disagreed there, so all four flipped together
+    # every round and the DC solve gave up. A diode at its tie keeps its
+    # state; the operating point is x = 0 exactly.
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "p", "n", 0.0, 5.0, 50.0, 0.0)
+    b.add_resistor("Rn", "n", "gnd", 1.0)
+    for name, an, ca in [("D1", "p", "k"), ("D2", "n", "k"), ("D3", "m", "p"), ("D4", "m", "n")]:
+        b.add_diode(name, an, ca, 1e3, 1e-9, V_th=0.0)
+    b.add_resistor("RL", "k", "m", 100.0)
+    if ground:
+        b.add_resistor("Rg", "m", "gnd", 1e3)
+    assert np.abs(p.compute_dc_op(b)).max() == 0.0
