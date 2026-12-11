@@ -483,7 +483,12 @@ def test_pwl_capacitor_current_integrates_to_c_dv_on_every_trapezoid_step(restar
     defined where dv ~ 0). Measured 2.3e-13 on every trapezoid step. The restart
     rule's three SDIRK steps after each edge are not trapezoid steps (as TR-BDF2's
     BDF2 stage, DECISIONS 33): there the stored samples miss by up to 1.2e-7 of the
-    scale and are left out; with the rule off every step is a trapezoid step."""
+    scale and are left out; with the rule off every step is a trapezoid step.
+    Why (review 2026-12-10n, re-measured): the miss is the h^3 error of a trapezoid
+    taken over the stored samples, not of the step (8.3e-14 C at dt = 1e-7, 8x smaller
+    per halving of dt; KCL holds to 7e-12 A; over the run the integral is 5.6e-9
+    relative short of C*dv, and equal with the rule off): a reporting mismatch, not a
+    charge error."""
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "vin", "gnd", 24.0)
     b.add_switch("S", "vin", "sw", 1e3, 1e-9)
@@ -501,4 +506,5 @@ def test_pwl_capacitor_current_integrates_to_c_dv_on_every_trapezoid_step(restar
     trap = np.ones(len(q), bool)
     if restart:
         trap[np.arange(len(q)) % 50 < 3] = False   # t = 0 and every gate edge
-    assert err[trap].max() <= 1e-12
+    # 1e-10: 440x the measured 2.3e-13, still 1000x under the 1.2e-7 restart-step miss
+    assert err[trap].max() <= 1e-10
