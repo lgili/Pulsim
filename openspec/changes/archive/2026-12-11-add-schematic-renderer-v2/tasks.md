@@ -143,7 +143,7 @@
   (Closed 2026-12-05: all 6 schematic/recognizer/classifier/template
   test files pass green; only genuinely absent external optional tools —
   `elkjs`, `netlistsvg`, and gated `PULSIM_LLM_REAL_API=1` — skip.)
-- [ ] 6.2 Render the three benchmark circuits the user cares about
+- [x] 6.2 Render the three benchmark circuits the user cares about
   (buck, boost, flyback) and visually confirm the SVG is publication-
   quality. Update golden fixtures if intentional adjustments are
   made.
@@ -155,6 +155,7 @@
   and the flyback's coupling group present. The renders the assistant
   looked at were written to `/tmp` and are not tracked; see
   `DECISIONS.md` #2.)
+  - Signed off, decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10: the buck, boost and flyback renders were checked visually. Non-blocking follow-up (not a task): the flyback's coupling bars sit far from both windings; the primary and the secondary share one ground rail (true to the netlist).
 - [x] 6.3 Run `openspec validate add-schematic-renderer-v2 --strict`.
 - [x] 6.4 Update `python/pulsim/__init__.py` `__all__` to include
   the schematic submodule.

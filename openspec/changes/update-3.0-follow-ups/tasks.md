@@ -120,8 +120,9 @@ A number that only the state log holds is re-measured before any work is planned
   the first step where two draws differ beyond 1e-9 relative and what decided there (event
   count, Newton iterations, mask). Stop rule: one diagnosis run set per primary; if the first
   divergence is not located in it, record the table here and stop
-- [ ] 3.2 For (a): decide with the owner whether a 2.x-option-set abort is fixed or accepted (the
+- [x] 3.2 For (a): decide with the owner whether a 2.x-option-set abort is fixed or accepted (the
   2.x set is reachable for one release only, see `remove-2x-legacy-paths`)
+  - Accepted (decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10): the abort under the 2.x option set (`next_defaults.legacy()`) is not fixed in 3.x; the release defaults complete 24 of 24 draws. Documented in `docs/known-limitations.md` (the nearly-floating-subnet row) and `docs/migration-3.0.md` ("Keeping the 2.x behaviour"). Of that set, `control_tick='label'` and `device_path='legacy'` are removed in 4.0; `discontinuity_restart=False` stays an option (`remove-2x-legacy-paths` 1.1), and which keyword of the set triggers the abort was not measured
 - [ ] 3.3 Done when: (b) the last-sample spread over 24 draws at 2 ns is below the run's own
   discretisation error (its difference to the 1 ns run), with the table in the test's docstring,
   or the owner accepts the measured spread and the acceptance is a `docs/known-limitations.md`
@@ -455,7 +456,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   (0.161315 A over 80–100 ms) disagrees with the loss summary (0.161026 A; `pwl` at dt 1e-7:
   0.161005 A). Strict mark: `test_loss_window.py::test_window_leaves_the_start_up_out[pwl]`
   - Not an engine defect (2026-12-09): `res.avg` and the summary both read 0.1610263 A (exact engine 0.1610306 A); the test compares against `time_average(res, probe)` on pwl and passes with the mark removed.
-- [ ] 9.5 F-X-3 (exact engine): the output rule's chord bound does not finish the 500-state RC
+- [x] 9.5 F-X-3 (exact engine): the output rule's chord bound does not finish the 500-state RC
   ladder `ladder500_rc` (more than 29 min, stopped; 2e-5 s of simulated time); the 100-section
   test in `test_release_findings_f.py` passes. Kept out of the counter freeze by
   `benchmarks/tools/counters.py` `SKIP`; strict mark `test_benchmark_harness.py::test_counter_gate[ladder500_rc]`.
@@ -466,6 +467,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
     grows faster than n² (n = 100, 200, 300, 400: 0.3, 2, 9, 17 s). A cure needs a cheaper bound
     (a redesign), so this stays open as a performance limitation (`docs/known-limitations.md`);
     the counter cell stays skipped with the new numbers.
+  - Accepted (decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10): 26-29 s for the 500-section RC ladder on the exact engine, documented in `docs/known-limitations.md` ("On default options: the exact engine on large linear circuits"); the counter cell stays skipped
 - [ ] 9.6 F-Y-5 (restart rule, branch-form switches, opt-in): the charge of a capacitor island
   over a jump step moves by 1.7205e-17 C of 1.0e-7 C (bound 1e-19 plus the 1e-18 C leak); the
   conductance form holds. Strict marks in `test_restart_jump_conservation.py`
@@ -500,6 +502,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   `test_first_step_order.py::test_the_fixed_engine_is_second_order_from_every_start` (line 135).
   If the rule-off option itself goes in `remove-2x-legacy-paths`, the rule-off items close with
   it (it is not on that list today)
+  - decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10: document, not fix. Every finding listed here has a row in `docs/known-limitations.md`, "Non-default configurations: open marks", each re-run 2026-12-10 on this build (all under a minute; the only number not re-measured is C2's 4.97 J of 5 J, marked as recorded here). Left open: the done rule also asks each mark's reason to name its row, and the reasons were not edited (this commit is docs and spec text only)
 - [ ] 9.11 F-R-6 (harness, not the engine): the output-rule referee's memory peak is 200.9 MB
   against 155.5 MB on the integration build for the same 18 windows. Strict mark
   `test_release_findings_f4.py::test_f_r_1_the_referee_keeps_one_window_not_the_chain`
@@ -699,12 +702,13 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   extrapolation test (one back-substitution on the eps factor)"
   - diagnosed 2026-12-09: the floating island still drops the gate-edge row in an approximate reproducer (`res.minmax("v(sw)")` 720 / 1187 V against 3926 V without the island, one right-limit fallback; not the documented circuit); the CCCS-fed refusal did not reproduce on two circuits; the two cost items not measured; the extrapolation test is a planned feature, not a defect
   - checked 2026-12-09 (fix/pwl-open-items-3) against the leakage-cut row fix: not the same defect. On the approximate reproducer (`diag_2026-12-09/d7_island.py`, island with the reversed D2) the gate-edge row is still dropped (one fallback, before and after): the cut there is 10 µH into 1 kΩ (τ = 10 ns, not faster than the row's step), and the row's first ε solve fails (the solve throws before any pass) on the island of `Ci` with its two diodes to ground and 1 GΩ ties, where the leakage-cut row held the currents and solved
-- [ ] 13.6 Review 2026-12-10 of fix/pwl-open-items-3, recorded, not fixed: `engine='dsed'` books a
+- [x] 13.6 Review 2026-12-10 of fix/pwl-open-items-3, recorded, not fixed: `engine='dsed'` books a
   `cut_set` energy of 1.04e-3 J per edge on a transformer turn-off with a resistive secondary
   (k = 0.95, 200 µH, 2.6 A), where ½·(1 − k²)·L_p·i² is 6.6e-5 J and pwl books 6.8e-5 J
   (re-measured 2026-12-10). Also open from the same review: the fixed engine's cut row after a
   leakage cut that turns on no plain diode, or that the collapse's jump does not resolve
   (four-winding push-pull), still reads `v = i·R_off` (`docs/known-limitations.md`)
+  - Split (decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10): this task is the exact-engine half, done by 4840dfa5 (the cut-set record's dW includes the mutual terms, and a multi-round event is one record), verified 2026-12-10: `test_dsed_coupled_cut_energy.py` passes (3 tests) on this build. The fixed-engine half (the cut row after a leakage cut, four-winding push-pull) moved to 13.11
 - [x] 13.7 Bridge rectifier, window charge off C·Δv on ulp draws (fixed engine, 2026-12-10): a
   restart step with a diode on in stage 1 only (off -> on -> off) fed the recorder its two ends,
   whose trapezoid is not the step's quadrature (2.79e-11 C on a kept backward-Euler stage 2).
@@ -734,6 +738,9 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   400 restart steps, against 5,000 / 13,054, 5.2 and 5.1 ms (the counters identical to 3.1.0's).
   Done when: the cause is diagnosed and the restart steps cost a small multiple of an ordinary
   step, or the cost is documented in `docs/known-limitations.md` with the workaround
+- [ ] 13.11 (split from 13.6, 2026-12-10) The fixed engine's cut row after a leakage cut that
+  turns on no plain diode, or that the collapse's jump does not resolve (four-winding push-pull),
+  still reads `v = i·R_off` (`docs/known-limitations.md`). Open
 
 ## 14. Verification
 - [ ] 14.1 Per landed item: the gates of `AGENT_RULES.md` (identity, ctest, full pytest,

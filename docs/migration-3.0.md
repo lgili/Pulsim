@@ -38,8 +38,19 @@ snap band.
 
 Not reachable by any keyword: the uniform engine rules (refusal order and
 messages only; no number depends on them), the bug fixes listed in the release
-notes, and the breaking API changes below. The legacy keywords are kept for
-one release.
+notes, and the breaking API changes below.
+
+In 4.0, `control_tick='label'` and `device_path='legacy'` are removed. These
+stay as options: `discontinuity_restart=False`,
+`enable_substep_state_correction=False`, `split_snap`, `output_rtol=0` and
+`undriven='closed'`. `form='conductance'` and `mode_selection=None` were never
+changed.
+
+The 2.x set is not supported on every circuit. With it, a nearly floating
+subnet with a Newton device can abort on some round-off draws, where the 3.x
+defaults complete. One case: a PSFB with a hysteretic primary at `dt` = 10 ns
+aborts on 5 of 24 draws. This is accepted and will not be fixed in 3.x (see
+[Known limitations](known-limitations.md)).
 
 ### About `next_defaults.legacy()`
 

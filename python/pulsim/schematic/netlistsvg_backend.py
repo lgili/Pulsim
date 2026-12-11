@@ -269,7 +269,7 @@ def render_netlistsvg(
     recomputing the cached edge ``sections`` produces tangled wires).
     Closing that gap requires forking netlistsvg or replicating its
     render layer in Python; the work is tracked in
-    ``openspec/changes/add-schematic-renderer-v2`` and the historical
+    ``openspec/changes/archive/2026-12-11-add-schematic-renderer-v2`` and the historical
     findings in ``openspec/changes/add-schematic-position-hints``.
 
     Until a path lands, only the auto-layout (no hints) renderer is

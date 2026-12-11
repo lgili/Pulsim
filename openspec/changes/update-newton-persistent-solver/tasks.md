@@ -38,7 +38,8 @@ with the new time split; it is not waived.
 
 ## 5. Stage B — low-rank update (gated: starts only after 4 is merged) — measured 2026-11-13, not landed (DECISIONS 17)
 - [ ] 5.1 Baseline for stage B: counters and ns/step after A2; path length of the device columns on the rectifier ladder (`partial_refactor_count_path`)
-- [ ] 5.2 Prototype `partial_refactor` on the device columns and Woodbury on the cached linear factor on the rectifier ladder; choose by measured time and by error against the A2 result
+- [x] 5.2 Prototype `partial_refactor` on the device columns and Woodbury on the cached linear factor on the rectifier ladder; choose by measured time and by error against the A2 result
+  - decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10: done as a prototype task. Both low-rank variants (partial refactor and Woodbury) were prototyped and measured on the goldens with the Newton trace, as DECISIONS 17 records (table there; prototype `probes/stage_b_lowrank_prototype.patch`); the choice by measured time and error is neither (no variant passes both the gate and the 1.3x speed bar), so 5.3 and 5.4 stay open
 - [ ] 5.3 Implement the chosen update; full factorisation on mask or `dt` change and on pivot fault; counter `newton_partial_refactors`
 - [ ] 5.4 Gate: iteration counts equal to A2; states within 1e-9 relative; fallback ratio ≤ 20 % on the probe circuits
 - [ ] 5.5 Measure as in 1.3. Accept B when the n = 1503 rectifier is ≤ 0.15 × baseline

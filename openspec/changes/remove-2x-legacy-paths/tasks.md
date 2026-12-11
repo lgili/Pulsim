@@ -7,6 +7,7 @@ tick live in that change; the task here is ticked when that one is.
   `enable_substep_state_correction=False`, `split_snap`, `output_rtol=0`, `undriven='closed'`);
   `docs/migration-3.0.md` says every keyword of its `LEGACY_2X` set is "kept for one release",
   so its sentence is corrected to the confirmed list
+  - Confirmed as written (decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10): the removals below and the options kept (`form='conductance'`, `mode_selection=None` / `'legacy'`, `discontinuity_restart=False`, `enable_substep_state_correction=False`, `split_snap`, `output_rtol=0`, `undriven='closed'`). The `docs/migration-3.0.md` sentence is corrected to this list in the same commit
 - [ ] 1.2 In a 3.x minor release, a `DeprecationWarning` naming the replacement for every item
   below that has none today: `control_tick='label'`, `device_path='legacy'`, `next_edge_fn`,
   `observer_period` and the callable-only driver parameters, `run_transient_bdf1`, the dead
@@ -16,6 +17,7 @@ tick live in that change; the task here is ticked when that one is.
   first); and a line for each in the CHANGELOG of that minor. Warned already: `update_*` (2.1),
   `enable_nonlinear_refresh` (2.1), `integrator='rk45'` / `'bdf2'` on the exact engine (3.0.0),
   `max_newton_iterations=0` ("From the next release 0 is refused")
+  - List checked complete after the 1.3 decisions (decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10): every name 1.3 removes already warns (`run_harmonic_balance`, `run_periodic_shooting`, `make_thyristor_switch_fn`, `BlockChain.add_thyristor`, the DC, BLDC and induction-motor observers: `DeprecationWarning`), and so does the `add_igbt` default flip of 9.1 (`FutureWarning` naming 4.0), so none of them is added to the list above
 - [ ] 1.3 Decide, for each name that already warns but sets no removal date, whether this change
   removes it or leaves it (owner; the tree does not say): `run_harmonic_balance`
   (`python/pulsim/harmonic.py`) and `run_periodic_shooting` (`python/pulsim/periodic.py`), both
@@ -26,6 +28,7 @@ tick live in that change; the task here is ticked when that one is.
   Python-callable adapters of `add_c_block(fn=...)` (`python/pulsim/c_block.py`) and the control
   helpers (`python/pulsim/control.py`, `_closure_warning`). Each one removed gets a group below
   and a line in the ADDED requirement; each one left gets its reason recorded here
+  - decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10, by one rule: a name is removed in 4.0 when a kernel-side replacement covers everything it does; otherwise it stays and the reason is recorded here. Removed (group 8 and the ADDED requirement): `run_harmonic_balance` and `run_periodic_shooting` (8.1), on condition that `update-3.0-follow-ups` group 1 is closed first (its four tasks are ticked as of 2026-12-10); `make_thyristor_switch_fn` and `BlockChain.add_thyristor` (8.2): `CircuitBuilder.add_thyristor` covers latching (it stays on after the gate pulse while i > I_H) and the holding current `I_H`, checked 2026-12-10 by `test_igbt_thyristor.py::test_latch_outlives_the_gate_pulse` and `::test_holding_current` on `pwl` and `trbdf2`; the helper's unused `v_breakover` ("reserved") has no counterpart to lose; the DC motor (`add_dc_motor`, `make_dc_motor_observer`; replaced by `add_dc_machine`, with `i0`, `omega0`), the BLDC (`add_bldc`, `make_bldc_observer`; `add_bldc_mna`) and the induction motor (`add_induction_motor`, `make_induction_motor_observer`; `add_induction_machine_mna`, with `omega0`) observers (8.3); a Python `T_load_fn(t, omega)` load becomes an element on the machine's `omega_node`. Kept: the PMSM observer (`add_pmsm`, `make_pmsm_observer`), because `add_pmsm_mna` has no initial stator current (`add_pmsm`'s `i_d_init` / `i_q_init`); the Python-callable adapters of `add_c_block(fn=...)` and the control helpers (`_closure_warning`), a feature with a speed caveat, not a legacy path; their warnings are unchanged
 
 ## 2. 2.x run-option values (from `update-number-changing-release` 3.4 and R3.1)
 - [ ] 2.1 `device_path='legacy'` and the hand stamps (`add-unified-device-interface` 15.8 and 8.1:
@@ -89,3 +92,20 @@ tick live in that change; the task here is ticked when that one is.
 - [ ] 7.2 Each removed name fails as the ADDED requirement states (one test per value, keyword,
   method and module); full gates of `/Users/lgili/pulsim_wt/AGENT_RULES.md`;
   `DO_NOT_TRACK=1 openspec validate --all --strict`
+
+## 8. Names that warned with no removal date (task 1.3, decided 2026-12-10)
+- [ ] 8.1 `run_harmonic_balance` (`python/pulsim/harmonic.py`) and `run_periodic_shooting`
+  (`python/pulsim/periodic.py`; the module goes if nothing else is in it): only after
+  `update-3.0-follow-ups` group 1 is closed (the cure both delegate to); replacement
+  `periodic_steady_state`
+- [ ] 8.2 `make_thyristor_switch_fn` (`python/pulsim/switchgear.py`) and `BlockChain.add_thyristor`
+  (`python/bindings.cpp`); replacement `CircuitBuilder.add_thyristor`
+- [ ] 8.3 The DC, BLDC and induction-motor observers (`python/pulsim/motors.py`: `add_dc_motor`,
+  `make_dc_motor_observer`, `add_bldc`, `make_bldc_observer`, `add_induction_motor`,
+  `make_induction_motor_observer`); replacements `add_dc_machine`, `add_bldc_mna`,
+  `add_induction_machine_mna`. The PMSM observer stays (1.3)
+
+## 9. Default flips (decided 2026-12-10)
+- [ ] 9.1 `add_igbt` without `reverse_blocking` builds the reverse-blocking IGBT (`True`), with no
+  warning (`add-pwl-igbt-and-thyristor` 8.1; until 4.0 the bidirectional switch with the
+  `FutureWarning` that names 4.0); update helpers and examples that relied on reverse conduction

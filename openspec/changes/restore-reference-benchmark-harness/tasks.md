@@ -29,6 +29,7 @@
 
 ## 6. CI
 - [ ] 6.1 `ci.yml`: job "reference-smoke" (analytic, goldens, counters); non-blocking until one week green, then required — partial (2026-12-05, spec cleanup: was ticked): the job runs on three OSes, but `.github/workflows/ci.yml` still has `continue-on-error: true` on `reference-smoke`; missing: make it required
+  - Still open (decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10): making `reference-smoke` a required check is a repository setting, which the owner changes
 - [x] 6.2 `.github/workflows/nightly-reference.yml`: full differential run and ngspice comparison, artifact upload, issue on outcome change
 - [x] 6.3 Local entry points in the `Makefile` (`make reference-smoke`, `make reference-nightly`) honouring the shared-machine rule (`-j2`, `nice`)
 
@@ -45,4 +46,5 @@
 - [x] 8.3 `ctest -j2` — not run: this change touches no C++ (the close-out neither) — CLOSED: seen on the PR head a90d84b8 (2026-11-22): ruff clean, ctest 1091/1091 (Eigen 5; 17 targets on Eigen 3.4.0), pytest 7079 passed with the one failure re-pinned and its files re-run, `openspec validate --all --strict` 79 passed, stubs `--check` up to date
 - [x] 8.4 `openspec validate --all --strict`
 - [x] 8.5 Stub check
-- [ ] 8.6 One manual nightly run through `workflow_dispatch`; attach its summary table to the PR — OPEN. ORCHESTRATOR: `gh workflow run nightly-reference.yml --ref <PR head>`; read the uploaded artifact's summary table (per circuit × engine outcome, ngspice version) and the issue it opens/comments on any outcome change; attach the table to PR #147
+- [x] 8.6 One manual nightly run through `workflow_dispatch`; attach its summary table to the PR — OPEN. ORCHESTRATOR: `gh workflow run nightly-reference.yml --ref <PR head>`; read the uploaded artifact's summary table (per circuit × engine outcome, ngspice version) and the issue it opens/comments on any outcome change; attach the table to PR #147
+  - decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10: closed on the scheduled runs instead of one manual dispatch: 14 consecutive successful scheduled runs of `nightly-reference.yml` on `main`, 2026-11-26 through 2026-12-10 (`gh run list --workflow nightly-reference.yml`, checked 2026-12-10; the last one is run 48465003941, 7 min 29 s)
