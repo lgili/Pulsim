@@ -189,6 +189,26 @@ def test_switched_diode_turn_off_with_series_inductor_on_trbdf2(kind):
     assert _rel(dc_var, dc_ref) < 2e-2, (dc_var, dc_ref)
 
 
+def test_the_six_runs_agree_through_res_avg():
+    """The PR #140 regression through the result's own measure: three
+    inductor kinds on two engines, `res.avg("v(o)", 2e-3, 3e-3)`.
+    Measured 2026-12-11: 6.3290 ... 6.3409 V, spread 1.9e-3 (the sample
+    mean over trbdf2 reads 2.74 / 3.17 / 9.67 V)."""
+    avgs = []
+    for kind in ("linear", "atan", "gapped"):
+        for engine in ("pwl", "trbdf2"):
+            kw = (dict(dt=2e-7) if engine == "pwl"
+                  else dict(dt=4e-6, rtol=1e-6, atol=1e-9))
+            if engine == "pwl" and kind != "linear":
+                kw["discontinuity_restart"] = False   # the reference above
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                res = p.simulate(_rectifier(kind), t_end=3e-3, engine=engine, **kw)
+            avgs.append(res.avg("v(o)", 2e-3, 3e-3))
+    assert min(avgs) > 5.0
+    assert max(avgs) / min(avgs) - 1.0 < 3e-3, avgs
+
+
 def test_no_kilovolt_artefact_on_the_internal_node():
     """Was a strict xfail: a diode turn-off landed up to 1e-4 h past its
     current zero left ~2 uA in the inductor with only g_off to go
