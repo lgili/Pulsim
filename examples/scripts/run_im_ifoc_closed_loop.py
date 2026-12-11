@@ -82,6 +82,7 @@ def main():
     # encoder angle θ_m = ∫ω dt
     b.add_vccs("IM_th", "w", "gnd", "th", "gnd", 1.0)
     b.add_capacitor("IM_ct", "th", "gnd", 1.0, 0.0)
+    b.add_resistor("R_th", "th", "gnd", 1e9)   # its DC path (tau 1e9 s)
     n_state = b.pool.state_size(b.graph)
     wi = b.node_id_of("w")
     pa, pb = b.node_id_of("IM_psi_ra"), b.node_id_of("IM_psi_rb")

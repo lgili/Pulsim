@@ -27,6 +27,13 @@ accelerating). The deprecated observer (``add_bldc``, removed in 4.0)
 read 326.73 and 336.46 rad/s; this script used to print 286.66 rad/s as
 the mean, from a Python replay of the mechanics that was not the
 observer's own speed.
+
+The run warns that 6 Newton solves were accepted at round-off. They are
+solves of the restart rule's start steps at switching edges (with
+``discontinuity_restart=False`` there are none on the first 25 ms), on
+the machine's stator row and its angle row, and each is converged to
+round-off (backward error <= 0.34 eps; 200 iterations do not finish
+them either): the warning is informational, not a wrong state.
 """
 
 from __future__ import annotations
