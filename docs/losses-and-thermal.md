@@ -231,10 +231,19 @@ E_on_event  = E_on_ref · (|V_blocking| / V_ref) · (|I_load| / I_ref)
 E_off_event = E_off_ref · ...
 ```
 
-A switch that is already on at `t = 0` counts as one turn-on at `t = 0`, taken at the
-initial conditions (zero energy when the run starts from rest). The run's window is
-half-open: with the gate on at `t = 0`, 100 switching periods hold 100 turn-ons and 100
-turn-offs, so `P_sw_avg` is the periodic average and not one edge short.
+Edges are transitions of the switch's recorded trace, so a switch that is already on at
+`t = 0` has no turn-on there. A window that starts with the gate on holds N − 1 turn-ons and
+N turn-offs over N periods, and `P_sw_avg` is one turn-on short of the periodic average:
+a 100 V / 10 Ω switch at 10 kHz, D = 0.5, `E_on_ref = E_off_ref = 1 mJ` at 100 V / 10 A,
+pwl `dt = 1 µs`, reads 99 / 100 edges and 19.898 W over `[0, 100 T]` (periodic: 20 W). For
+the periodic value, take a window of whole periods that starts just before an edge:
+
+```python
+loss = p.device_loss_summary(b, res, switch_fn=pwm, switch_specs=switch_specs,
+                             t_from=T - dt / 2, t_to=101 * T - dt / 2)   # run to 101 T
+```
+
+which reads 100 / 100 edges and 19.998 W there.
 
 Honest errors: `V_ref` or `I_ref` ≤ 0 → `ValueError`. Unknown name in
 `switch_specs` → `KeyError`.
