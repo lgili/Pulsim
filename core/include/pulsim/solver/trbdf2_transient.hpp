@@ -1278,6 +1278,10 @@ inline SimulationResult run_transient_trbdf2(
         try {
             ok = trap_solve(m, t0 - dt, Real{2} * dt, out_x) && out_x.allFinite();
         } catch (const pwl::NewtonRoundoffBudgetExceeded&) {
+            // Not a fallback to the trapezoid: the budget counts round-off
+            // accepts across solves, so the probe that passed was itself
+            // the run's last counted accept; the next solve would meet the
+            // same budget.
             history.restore(be_keep);
             throw;
         } catch (const std::runtime_error&) {
@@ -1376,8 +1380,8 @@ inline SimulationResult run_transient_trbdf2(
             // 100x and went on from 5e6 V. Counted in n_probe_newton_retries.
             // So is a probe that CONVERGED by chance where it would have been
             // that fixed point: some node's spacing is beyond Newton's
-            // fixed-point allowance (4 eps |v| > tol_dx, the edge jump's
-            // unresolvable()), and the residual of its last iterate is not
+            // fixed-point allowance (ulp(|v|) > tol_dx: no nonzero step at
+            // that node passes the absolute test), and the residual of its last iterate is not
             // within omega_max of the start state's rows (the test a stalled
             // solve passes as a start-scale accept, which is kept). ll13 at
             // rtol 1e-8 / atol 1e-12, C_clamp and Cout moved by 7 / -6 ulps:
@@ -1390,9 +1394,19 @@ inline SimulationResult run_transient_trbdf2(
                     return false;
                 }
                 const Index nn = static_cast<Index>(graph.num_nodes());
-                if (!(nn > 0 && Real{4} * std::numeric_limits<Real>::epsilon()
-                                    * out_x.head(nn).cwiseAbs().maxCoeff()
-                                > opts.tol_newton_dx)) {
+                // "By chance" only where the absolute test cannot be met by
+                // any nonzero step: with ulp(|v|) > tol_dx every representable
+                // move of that node fails |dx| <= tol_dx, so a pass means the
+                // iterate stopped on an exact floating-point fixed point. Below
+                // it (|v| < 2^23 V = 8.4e6 V at the default 1e-9, 2^9 = 512 V
+                // at 1e-13) Newton can resolve the node to tol_dx, and its
+                // convergence is earned. The former 4 eps|v| > tol_dx bar sat
+                // 4-8x lower and retook honest megavolt probes (a 5 kV boost's
+                // 2 MV clamp spike: I(L1) 4.3e-4 -> 4.9e-4 of range off pwl).
+                if (nn <= 0) return false;
+                const Real v_max = out_x.head(nn).cwiseAbs().maxCoeff();
+                if (!(std::nextafter(v_max, std::numeric_limits<Real>::infinity()) - v_max
+                      > opts.tol_newton_dx)) {
                     return false;
                 }
                 // ...a magnitude the edge made: over 100x every voltage present
