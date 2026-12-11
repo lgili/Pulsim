@@ -552,12 +552,22 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   helpers, fast-block, domains, errors, result-reference, yaml-chain; yaml-chain's simulation
   block was corrected in 47c20ca4, its numbers not re-run). Done when: each figure is listed here
   with its 3.0.0 value, same or corrected, and its oracle where it moved
-- [ ] 10.2 Tutorial 08's finite-difference table (`docs/tutorials/08-design-optimisation.md` §4):
+- [x] 10.2 Tutorial 08's finite-difference table (`docs/tutorials/08-design-optimisation.md` §4):
   the `trbdf2` row now reads -5.9e-2, -2.9e-3, +9.8e-4, -1.2e-4, +3.0e-3 (relative steps 1e-6 ...
   1e-2); the page used to give "-1.1e-4 ... +2.9e-3" for the whole row. Reported to read the same
   under the 2.x keywords (not recorded in the tree: re-measure). Done when: the -5.9e-2 at the
   smallest step is explained by a measurement (step sequence change, closure, or a defect) and the
   page says which
+  — done 2026-12-11 (`feat/3.2-finish`, `probes/fd_trbdf2_ulp_floor.py`): a round-off floor,
+  not a step-sequence change and not closure. The row reproduces (−5.86e-2, −2.88e-3, +9.81e-4,
+  −1.18e-4, +3.01e-3). At these defaults the L ± d runs have the same rows (1183/1183 at the
+  three small steps) and only the diode turn-off instants move, in proportion to d (1.09e-5·T per
+  1e-6); the absolute error of v(L+d) − v(L−d) is −2.1e-8, −1.0e-8, +3.5e-8 V, not proportional
+  to d. One ulp of L moves v_C(40 T) by up to 7.4e-8 V over k = 1..8 ulp (2.0e-9 V at 20 T, before
+  the DCM turn-offs; a smooth end value moves 2.4e-17 V per ulp), against a 3.5e-7 V signal at
+  the 1e-6 step. Tightening the Newton tolerances to 1e-13 or turning the restart rule off changes
+  no bit; rtol 1e-8 changes the step sequence from row 4 on and reads +0.62 at 1e-6. The page
+  (§4) now says so. The floor's source inside the engine was not located
 - [ ] 10.3 `python/pulsim/AI_GUIDE.md` §6.2: the `trbdf2` ripple reads 16.7 mV pp without `dt`
   (was 15.4 mV) and 16.8 mV with `dt`; analytic 16.0 mV. Done when: the move from 15.4 to
   16.7 mV is traced by a measurement to the change that moved it (a default, one of the two
