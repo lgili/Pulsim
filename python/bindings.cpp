@@ -5522,6 +5522,13 @@ void init_module(py::module_& m) {
               }
             }));
 
+    // Registered before run_transient, whose cont_chain parameter names it
+    // (a raw C++ name in the signature otherwise); methods are added below.
+    py::class_<blockchain::BlockChain> cxx_block_chain(m, "CxxBlockChain",
+        "C++ block chain executor. Build via add_<block>(...) "
+        "methods, bind nodes, then pass make_step_observer(dt) to "
+        "simulate().");
+
     m.def("run_transient",
         [](const pwl::PwlStateSpaceCache& cache,
            const topology::Graph& graph,
@@ -6637,10 +6644,7 @@ void init_module(py::module_& m) {
         "states, signals, tick grid, recordings); restorable only into "
         "the graph that saved it. Opaque; does not pickle.");
 
-    py::class_<BlockChain>(m, "CxxBlockChain",
-        "C++ block chain executor. Build via add_<block>(...) "
-        "methods, bind nodes, then pass make_step_observer(dt) to "
-        "simulate().")
+    cxx_block_chain
         .def(py::init<>())
         .def("size", &BlockChain::size)
         .def("reset", &BlockChain::reset)
@@ -8256,8 +8260,10 @@ PYBIND11_MODULE(_pulsim, m) {
               "kernel: PWL state-space cache, trapezoidal companion, "
               "Newton refinement, and the high-level CircuitBuilder API.";
     pulsim_kernel_bindings::init_module(m);
-    pulsim_dsed_bindings::init_module(m);
+    // ir before dsed: dsed's _design_batch takes an ir::Circuit, and a
+    // class bound after a signature that names it leaves a raw C++ name.
     pulsim_ir_bindings::init_module(m);
+    pulsim_dsed_bindings::init_module(m);
     pulsim_sim_bindings::init_module(m);
     pulsim_record_bindings::init_module(m);
 }

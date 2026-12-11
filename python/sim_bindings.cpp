@@ -427,15 +427,6 @@ void init_module(py::module_& m) {
           py::arg("options"),
           "The fixed-step driver's SimulationOptions resolved from a "
           "RunOptions (sim::to_simulation_options).");
-    // A module function (not a method) so profilers see the kernel run as
-    // one C call, as they see run_transient.
-    m.def("_run_simulation",
-          [](sim::Simulation& s) {
-              py::gil_scoped_release rel;
-              return s.run();
-          },
-          py::arg("simulation"),
-          "Simulation.run() without the result handles: simulate()'s call.");
     m.def("_to_trbdf2_options",
           [](const RunOptions& o) { return trbdf2_dict(sim::to_trbdf2_options(o)); },
           py::arg("options"),
@@ -710,6 +701,16 @@ void init_module(py::module_& m) {
         .def_property_readonly("trbdf2_stats", [](const sim::Simulation& s) {
                 return pulsim_bindings_common::trbdf2_stats_dict(s.trbdf2_stats());
             });
+    // Bound after Simulation so its signature names the class.
+    // A module function (not a method) so profilers see the kernel run as
+    // one C call, as they see run_transient.
+    m.def("_run_simulation",
+          [](sim::Simulation& s) {
+              py::gil_scoped_release rel;
+              return s.run();
+          },
+          py::arg("simulation"),
+          "Simulation.run() without the result handles: simulate()'s call.");
 }
 
 }  // namespace pulsim_sim_bindings
