@@ -4517,12 +4517,23 @@ inline SimulationResult run_transient(
                     ++rl_cn[a]; ++rl_cn[c];
                 }
                 const Index rg = ms->rg;
+                // the KCL test's scale: the set's own currents, or the circuit's largest
+                // inductor current when the set carries next to none (a PSFB's pri_pos at
+                // a zero-current turn-off: -2.07e-6 A against a residue of 1.9e-10 A failed
+                // the set's own 1e-6, its currents were pinned twice and v(pri_pos) read
+                // 3.1e10 V; update-3.0-follow-ups 13.13)
+                Real i_all = 0;
+                for (Size k = 0; k < ents.size(); ++k) {
+                    if (ents[k].kind == pwl::DevicePool::StoredKind::Inductor) {
+                        i_all = std::max(i_all, std::abs(rl_hist[2 * k + 1]));
+                    }
+                }
                 for (const auto& [kk, ra, rb] : ms->mem) {
                     const auto k = static_cast<Size>(kk);
                     const auto a = static_cast<Size>(ra), c = static_cast<Size>(rb);
                     auto held = [&](Index r, Size s) -> Index {
                         return r != rg && rl_cn[s] >= 2 &&
-                               std::abs(rl_cs[s]) <= Real{1e-6} * rl_cm[s] ? r : Index{-1};
+                               std::abs(rl_cs[s]) <= Real{1e-6} * std::max(rl_cm[s], i_all) ? r : Index{-1};
                     };
                     rl_ka[k] = held(ra, a);
                     rl_kb[k] = held(rb, c);

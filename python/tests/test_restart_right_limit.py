@@ -1263,3 +1263,29 @@ def test_branch_form_dcm_turn_off_right_limit_obeys_the_off_law():
     sel = natural & d1_off
     assert sel.sum() >= 30
     assert np.max(np.abs(i_d[sel] - 1e-6 * v_d[sel])) <= 1e-12
+
+
+@pytest.mark.parametrize("snub", [False, True])
+def test_a_zero_current_set_between_inductors_keeps_its_voltage(snub):
+    """update-3.0-follow-ups 13.13: the PSFB's pri_pos, joined only by L_leak and the
+    primary, at a zero-current body-diode turn-off. Its currents (-2.07e-6 A) met
+    KCL to 1.9e-10 A, outside the set's own 1e-6 relative test: both were pinned and
+    the right-limit row read v(pri_pos) 3.1e10 V (snubbed) / 2.4e12 V (bare), the
+    stored samples never above 108 V. The test is now relative to the circuit's
+    largest inductor current (0.14-1.7 A there): the rows read 97.4 V, the inductive
+    divider's, and keep every current (2026-12-11)."""
+    ld = p.load_yaml_file(str(ROOT / "examples/phase_shift_full_bridge.yaml"))
+    b = ld.builder
+    if snub:
+        p.add_rc_snubber(b, R=100.0, C=1e-9, from_node="sec_pos", to_node="sec_neg",
+                         name_prefix="SN_rect")
+    ps = p.make_phase_shift_full_bridge_fn(
+        switching_frequency=100e3, phase_shift=1.0, leg_a_hs_idx=0, leg_a_ls_idx=1,
+        leg_b_hs_idx=2, leg_b_ls_idx=3, num_switches=b.graph.num_switches, dead_time=100e-9)
+    r = _quiet(p.simulate, b, t_end=0.401e-3, dt=2e-8, switch_fn=ps)
+    names = b.state_var_names()
+    nodes = [k for k, n in enumerate(names) if n.startswith("V(")]
+    ie = r.inner_events
+    assert len(ie["times"]) > 100
+    # the bus is 100 V; the stored samples reach 108 V (snubbed ring)
+    assert np.nanmax(np.abs(ie["right_states"][:, nodes])) < 200.0

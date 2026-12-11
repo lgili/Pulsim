@@ -810,7 +810,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   C++ line. Notebooks 26 and 27 now run the fixed step at 0.2 µs (no current cut; 27 fixed vs
   TR-BDF2 `vout_mean_tail` 5.4732 V vs 5.4729 V). Done when each runs clean on that build and
   its stored stderr holds no warning and no local kernel path. Open
-- [ ] 13.13 (2026-12-11) The fixed engine's edge split stores an inner event's right-limit row
+- [x] 13.13 (2026-12-11) The fixed engine's edge split stores an inner event's right-limit row
   with a voltage spike on a node joined only by inductors (`pri_pos`, between the leakage
   inductance and the transformer). Reproducer: `probes/psfb_right_limit_spike.py`. It runs the
   PSFB of `examples/phase_shift_full_bridge.yaml` to 401 µs at dt 20 ns, in two cases.
@@ -835,6 +835,18 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
     at dt 20 / 10 / 5 ns, and 15.62706 V on the exact engine.
   - A smaller circuit (full bridge into L, R or L‖R, no transformer) did not reproduce it.
   - The warning's advice ("add a snubber") does not apply: the shipped script has one.
+  - Cause (measured 2026-12-11): the right-limit row's inductor-set test. A set joined only by
+    inductors is "held" (its currents unpinned, its voltage from the derivative of its KCL) when
+    its currents meet KCL to 1e-6 of the set's own largest current. At these zero-current
+    turn-offs the set at pri_pos carries about 2e-7 to 2e-6 A and its currents meet KCL to 2.8e-10 to
+    2.2e-8 A (relative 1e-4 to 0.1), so it failed the test. Both currents were then pinned:
+    fixing the node's KCL twice left v(pri_pos) to a pin mismatch over ε (3.1e10 V; the bare
+    case's 6.25e-2 A came from the same pins). Fixed: the test is relative to the larger of
+    the set's current and the circuit's largest inductor current (0.14 to 1.7 A here). The
+    four rows now read v(pri_pos) = 97.4 V (the inductive divider), and every current keeps its
+    left value. The probe prints no row above 1 kV. The 52 pwl golden and 339 reference
+    digests are unchanged, and the 41 right-limit test files pass. Pinned:
+    `test_restart_right_limit.py::test_a_zero_current_set_between_inductors_keeps_its_voltage`.
 
   Done when the right-limit row at a zero-current diode turn-off keeps every inductor current
   to round-off and every node voltage within the circuit's range, in both cases of the probe,
