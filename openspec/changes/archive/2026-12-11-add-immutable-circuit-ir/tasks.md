@@ -78,5 +78,5 @@ lands).
 - [x] 10.3 Oracle: sweep results equal
 
 ## 11. Remove the deprecated surface (one release later)
-- [ ] 11.1 Delete the four `update_*` bindings and the string-prefix code of the subsystem proxy — RELEASE: one release after the number-changing release, which ships their `DeprecationWarning` (DECISIONS 10); listed as `update-number-changing-release` 5.4
-- [ ] 11.2 Oracle: suite; stub check; `openspec/CORE_ROADMAP.md` status — RELEASE: the oracle of 11.1, run with it
+- [x] 11.1 (moved to `remove-2x-legacy-paths` 4.1) Delete the four `update_*` bindings and the string-prefix code of the subsystem proxy — RELEASE: one release after the number-changing release, which ships their `DeprecationWarning` (DECISIONS 10); listed as `update-number-changing-release` 5.4
+- [x] 11.2 (moved to `remove-2x-legacy-paths` 4.1, which carries this oracle) Oracle: suite; stub check; `openspec/CORE_ROADMAP.md` status — RELEASE: the oracle of 11.1, run with it
