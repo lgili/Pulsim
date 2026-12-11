@@ -107,9 +107,10 @@ Every node SHALL have a domain (`electrical` by default, `thermal`,
 `mechanical`; `magnetic` reserved), and every device pin SHALL declare
 the domain it connects to. Connecting a pin to a node of another domain
 SHALL be refused with an error naming the device, the pin and the
-node. Each domain SHALL have its own reference check, and probes SHALL
-report the unit of their domain. All domains SHALL be solved in the
-same system of equations.
+node. Each domain SHALL have its own reference check, and
+`Circuit.unit_of(node)` SHALL report the unit of the node's domain
+(result traces carry no unit). All domains SHALL be solved in the same
+system of equations.
 
 #### Scenario: Cross-domain connection refused
 - **WHEN** a thermal pin is connected to an electrical node
@@ -122,8 +123,10 @@ same system of equations.
 #### Scenario: Mechanical nodes of a machine
 - **GIVEN** an MNA PMSM with its speed and angle nodes tagged
   mechanical
-- **WHEN** the circuit is simulated and the speed node is probed
-- **THEN** the result is unchanged and the probe's unit is `rad/s`
+- **WHEN** the circuit is built and the speed node is asked for its
+  domain and unit
+- **THEN** `circuit.node_domain(speed)` is `"mechanical"` and
+  `circuit.unit_of(speed)` is `"rad/s"` (`"rad"` for the angle node)
 
 #### Scenario: Floating thermal network
 - **WHEN** a thermal network has no path to the ambient reference

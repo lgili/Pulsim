@@ -82,7 +82,9 @@ variable `PULSIM_LLM_LAYOUT_HINTS` is not set to `0` AND
 The schematic module SHALL ship with one template per recognized
 topology under `python/pulsim/schematic/templates/<name>.yaml`. The
 templates for `buck`, `boost`, and `flyback` SHALL be visually polished
-and golden-tested.
+and tested by their layout positions (`python/tests/test_template_layouts.py`);
+they are not compared against golden SVG files, which would fix the
+drawing library's rendering details into a fixture.
 
 #### Scenario: Template instantiation places components by role
 - **WHEN** `compute_layout()` is called on a buck circuit
@@ -94,12 +96,12 @@ and golden-tested.
   switch, the output capacitor on the EAST edge, and the load resistor
   to the EAST of the output capacitor
 
-#### Scenario: Buck golden SVG match
-- **WHEN** `render(buck_circuit, "/tmp/buck.svg")` is called using
-  the same circuit as `python/tests/fixtures/schematic/buck.svg`
-- **THEN** the output SVG either matches the fixture byte-for-byte OR
-  satisfies a structural-equivalence check (same component positions
-  within 1 pixel tolerance, same wire endpoints)
+#### Scenario: Buck template positions asserted
+- **WHEN** the template layout of a buck circuit is computed twice
+- **THEN** each component sits at its template slot's canvas-fraction
+  position
+- **AND** the wires match the circuit's connectivity
+- **AND** the two layouts are identical
 
 #### Scenario: Unrecognized components inside a recognized topology
 - **WHEN** a buck circuit also contains an unidentified snubber RC

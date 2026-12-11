@@ -290,16 +290,16 @@ The bindings refactor SHALL preserve the existing Python public API and ABI bit-
 - **AND** no user-facing import or call requires modification
 
 ### Requirement: Component Introspection Binding
-Python bindings SHALL expose `Circuit.components()` and `Circuit.node_position_hint(node_id)` matching the kernel contract, with descriptor fields exposed as read-only Python attributes.
+Python bindings SHALL expose `components()` on `CircuitBuilder` and on `Circuit`, matching the kernel contract, with each descriptor returned as a plain dict, and `CircuitBuilder.node_position_hint(node_id)` for the node role hints (a frozen `Circuit` has no hint accessor).
 
 #### Scenario: components() from Python
-- **WHEN** Python code calls `circuit.components()`
-- **THEN** the call returns a list of `ComponentDescriptor` objects
-- **AND** each object exposes read-only `name` (str), `kind` (str), `nodes` (list[int]), and `params` (dict[str, float]) properties
+- **WHEN** Python code calls `circuit.components()` on a `CircuitBuilder` or on the `Circuit` that `b.build()` returns
+- **THEN** the call returns a list of dicts
+- **AND** each dict has the keys `name` (str), `kind` (str), `nodes` (tuple of int node ids, ground `-1`), `params` (dict[str, float]) and `branch_id` (int)
 
 #### Scenario: node_position_hint() from Python
-- **WHEN** Python code calls `circuit.node_position_hint(node_id)`
-- **THEN** the call returns `None` for an unclassified node, or a string in `{"ground", "source_pos", "source_neg", "load", "internal"}`
+- **WHEN** Python code calls `b.node_position_hint(node_id)` on a `CircuitBuilder`
+- **THEN** the call returns a string in `{"ground", "source_pos", "source_neg", "load", "internal"}`
 
 ### Requirement: Schematic Rendering Surface
 Python bindings SHALL provide a `pulsim.schematic` module that renders a Circuit to an image file and produces a JSON-serializable layout for GUI consumers.
@@ -1300,17 +1300,18 @@ be `("unknown",)` when the engine branch cannot determine it.
 
 ### Requirement: Component Descriptor Enumeration
 The `CircuitBuilder` Python binding SHALL expose a `components()`
-method returning a list of `ComponentDescriptor` records — one per
-device added through any `add_*` call. The list order SHALL match the
-insertion order so that consumers (renderer, exporter, future GUI)
-get a stable iteration.
+method returning a list of descriptor dicts — one per device added
+through any `add_*` call. The list order SHALL match the insertion
+order so that consumers (renderer, exporter, future GUI) get a stable
+iteration.
 
 #### Scenario: Enumerate components of a buck circuit
 - **WHEN** the user constructs a buck circuit via the six
   `b.add_*()` calls
 - **AND** calls `b.components()`
 - **THEN** the returned list has length 6
-- **AND** each entry exposes `.name`, `.kind`, `.nodes`, `.params`
+- **AND** each entry is a dict with the keys `name`, `kind`, `nodes`,
+  `params` and `branch_id`
 
 #### Scenario: Stable iteration order
 - **WHEN** a circuit is built and `components()` is called twice
@@ -1318,7 +1319,7 @@ get a stable iteration.
 
 #### Scenario: Component kind is a canonical string
 - **WHEN** the user inspects `components()` entries
-- **THEN** `.kind` is one of the canonical strings: `"resistor"`,
+- **THEN** `entry["kind"]` is one of the canonical strings: `"resistor"`,
   `"capacitor"`, `"inductor"`, `"voltage_source"`, `"current_source"`,
   `"pwm_voltage_source"`, `"sine_voltage_source"`,
   `"pulse_voltage_source"`, `"switch"`, `"diode"`,
@@ -1326,25 +1327,26 @@ get a stable iteration.
   `"transformer"`, `"saturable_inductor"`
 
 #### Scenario: Component params dict
-- **WHEN** the user reads `entry.params` for a resistor
+- **WHEN** the user reads `entry["params"]` for a resistor
 - **THEN** the dict contains the key `"R_ohms"` (or the canonical
   parameter name documented for that kind) mapping to a float
 
 ### Requirement: Graph Branch Enumeration
 The `Graph` Python binding SHALL expose a `branches` property
-returning a list of branch records, each carrying `id`, `from_`, `to`,
-and `kind` (an enum exposed as `pulsim.BranchKind`).
+returning a list of branch dicts, each with the keys `id`, `from_`,
+`to` and `kind`, where `kind` is a value of the enum
+`pulsim._pulsim.BranchKind` (not re-exported as `pulsim.BranchKind`).
 
 #### Scenario: Branches of a 2-component circuit
 - **WHEN** a circuit has been built with one voltage source and one
   resistor
 - **AND** the user reads `b.graph.branches`
 - **THEN** the returned list has exactly 2 entries
-- **AND** the first entry's `kind == pulsim.BranchKind.Source`
-- **AND** the second entry's `kind == pulsim.BranchKind.PassiveLinear`
+- **AND** the first entry's `kind == pulsim._pulsim.BranchKind.Source`
+- **AND** the second entry's `kind == pulsim._pulsim.BranchKind.PassiveLinear`
 
 #### Scenario: BranchKind enum values
-- **WHEN** the user inspects `pulsim.BranchKind`
+- **WHEN** the user inspects `pulsim._pulsim.BranchKind`
 - **THEN** at least the values `Source`, `PassiveLinear`, `Switch`,
   `Nonlinear` are present
 - **AND** each value compares equal to itself and is iterable via
@@ -1360,7 +1362,7 @@ classification.
 
 #### Scenario: Ground node is hinted as ground
 - **WHEN** the user calls
-  `b.node_position_hint(b.graph.ground)`
+  `b.node_position_hint(b.graph.ground())`
 - **THEN** the returned string equals `"ground"`
 
 #### Scenario: Default hint for unrecognized roles
