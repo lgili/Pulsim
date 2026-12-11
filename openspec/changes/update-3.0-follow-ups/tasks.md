@@ -801,10 +801,22 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   recorded as 11.278 µJ, +4.6 %: that sum stopped at the last row before 3 µs, 2.8 µs) and
   `device_loss_summary` (t_from/t_to windows) reads 13.021 / 11.855 / 190.865 µJ
   (+20.8 % / +10.0 % / +1.8 %), peak 12.40 W. The summary is a user-visible wrong number at
-  defaults, worse than the samples it is built from. Done when a stateless switching circuit
-  on trbdf2 defaults reports its switching energies within 1 % (a step bound from the
-  sources' and gates' ramps, or a loss integral that does not read a coarse grid), with a
-  test. Open
+  defaults, worse than the samples it is built from.
+  - Wider than "no reactive state" (third-lot review, 2026-12-11, its `work/loss_ref.py`): the
+    defect is a commutation at an algebraic (capacitance-free) switch node, whatever other
+    state the circuit has. A 48 V buck (Level-1 MOSFET high side with a 5 Ω / 1 nF gate RC,
+    Shockley freewheel, 47 µH, 20 µF ‖ 2.5 Ω, no capacitance at the switch node) at trbdf2
+    defaults, `device_loss_summary` per edge against pwl at 0.1 ns: turn-off @94 µs
+    0.9836 vs 1.1440 µJ (−14.0 %), turn-on @90 µs +4.4 %, turn-off @74 µs −11.2 %, last five
+    periods +0.1 %. With Cgd 100 pF and Cds 200 pF added: ≤ 0.2 %. At `rtol` 1e-6 on the
+    capacitance-free buck: −0.75 % worst edge. A tighter `rtol` does not help the leg of
+    13.16 (+103 % / +21 % at 1e-6, +4.0 % / +17.5 % at 1e-8). Known-limitations row added
+    2026-12-11 ("switching energies at a capacitance-free switch node").
+  - Fix proposed in `update-trbdf2-commutation-resolution` (a stage-point interpolation test;
+    its design.md has the controller as read, four circuits, emulated designs and costs).
+  Done when, at trbdf2 defaults, the stateless circuit reports its switching energies within
+  1 % and the capacitance-free buck within 2 % per edge (0.5 % over its last five periods),
+  with tests (that change's tasks 2.2 and 2.3). Open (C++)
   - Diagnosis (2026-12-11, `probes/trbdf2_loss_summary_quadrature.py`). Where the number comes
     from: for `igbt_level1` / `mosfet_level1` the summary is Python post-processing
     (`losses.py`, the static-Newton-kinds branch). It reads v across the device from the stored
@@ -849,7 +861,8 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   Level-1 IGBT has no capacitance, so nothing bounds the step on the gate ramp. Done when a
   Level-1 switch without capacitance on a gate ramp reports its switching energies within
   2 % at `trbdf2` defaults (a step bound on the ramps of the sources that drive a gate, or
-  an error signal from the device), with a test on (c). Open (C++)
+  an error signal from the device), with a test on (c). Implementation and acceptance numbers:
+  `update-trbdf2-commutation-resolution` (task 2.1). Open (C++)
 
 ## 14. Verification
 - [ ] 14.1 Per landed item: the gates of `AGENT_RULES.md` (identity, ctest, full pytest,
