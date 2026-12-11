@@ -8,10 +8,15 @@
 // trbdf2, sampled every h/4, and a 1 µs window in a 1 ms period was
 // never seen (0 of 40 gate events).
 
+#include <pybind11/eigen.h>
 #include <pybind11/functional.h>
+#include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 
 #include <functional>
+#include <memory>
+#include <stdexcept>
+#include <string>
 
 #include "pulsim/blockchain/chain.hpp"
 #include "pulsim/numeric/types.hpp"
@@ -115,6 +120,34 @@ inline pulsim::solver::BExtraFn named_b_extra(pulsim::solver::BExtraFn fn) {
     };
 }
 
+/// A Python b_extra_fn as a BExtraFn. pybind's Eigen caster also takes an
+/// (n, 1) column; the control-graph merge and run_ac_sweep refuse it, so every
+/// engine refuses any array that is not 1-D. The callable is released under
+/// the GIL (the std::function may die on a thread that does not hold it).
+inline pulsim::solver::BExtraFn py_b_extra(const pybind11::object& obj) {
+    namespace py = pybind11;
+    std::shared_ptr<py::object> h(new py::object(obj), [](py::object* p) {
+        py::gil_scoped_acquire gil;
+        delete p;
+    });
+    return named_b_extra([h](pulsim::Real t) -> pulsim::Vector {
+        py::gil_scoped_acquire gil;
+        py::object r = (*h)(t);
+        if (py::isinstance<py::array>(r)) {
+            const auto a = py::reinterpret_borrow<py::array>(r);
+            if (a.ndim() != 1) {
+                std::string shape = "(";
+                for (py::ssize_t k = 0; k < a.ndim(); ++k)
+                    shape += (k ? ", " : "") + std::to_string(a.shape(k));
+                throw std::invalid_argument(
+                    "b_extra_fn(t) must return a 1-D sequence of numbers, one per "
+                    "state variable: got an array of shape " + shape + ")");
+            }
+        }
+        return r.cast<pulsim::Vector>();
+    });
+}
+
 /// A b_extra_fn argument as (fn, next_jump_after). A control graph's
 /// CxxChainBExtra runs in C++ (no GIL per call); any other callable goes
 /// through pybind's functional caster, its optional next_jump_after too.
@@ -130,7 +163,7 @@ inline void resolve_b_extra(const pybind11::object& obj,
         };
         return;
     }
-    fn = named_b_extra(obj.cast<pulsim::solver::BExtraFn>());
+    fn = py_b_extra(obj);
     if (pybind11::hasattr(obj, "next_jump_after")) {
         next_jump = obj.attr("next_jump_after")
                         .cast<std::function<pulsim::Real(pulsim::Real)>>();

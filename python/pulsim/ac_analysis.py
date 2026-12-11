@@ -264,8 +264,11 @@ def run_ac_sweep(
             a = np.asarray(v, dtype=float)
         except (TypeError, ValueError):
             a = None
-        if a is None or a.ndim != 1 or a.size != n_state:
-            got = (f"{a.size} values" if a is not None and a.ndim == 1
+        if (a is None or a.ndim != 1 or a.size != n_state
+                or not np.isfinite(a).all()):
+            got = ("a non-finite value" if a is not None and a.ndim == 1
+                   and a.size == n_state
+                   else f"{a.size} values" if a is not None and a.ndim == 1
                    else f"a {type(v).__name__}")
             raise options_error(name.split("(")[0], (
                 f"run_ac_sweep: {name} returned {got} at t = {t:.9g} s; it must "

@@ -17,6 +17,7 @@ import pytest
 
 _CHILD = textwrap.dedent('''
     import json, sys
+    import numpy as np
     import pulsim as p
     entry, shape = sys.argv[1], sys.argv[2]
     b = p.CircuitBuilder()
@@ -25,7 +26,8 @@ _CHILD = textwrap.dedent('''
     b.add_capacitor("C", "o", "gnd", 1e-6, 0.0)
     n = len(b.state_var_names())
     bad = {"empty": [], "short": [0.0], "long": [0.0] * (n + 7), "none": None,
-           "float": 1.0, "text": ["a"] * n}[shape]
+           "float": 1.0, "text": ["a"] * n, "column": np.zeros((n, 1)),
+           "nan": [0.0] * (n - 1) + [float("nan")], "inf": [float("inf")] * n}[shape]
     # right until 3 us, then bad: the error must come from the first wrong call
     def fn(t):
         return [0.0] * n if t < 3e-6 else bad
@@ -54,7 +56,11 @@ _CHILD = textwrap.dedent('''
 _NAME = {"ac_sweep": "excite_fn"}
 
 
-@pytest.mark.parametrize("shape", ["empty", "short", "long", "none", "float", "text"])
+# "column": an (n, 1) array is not a vector on any entry (the control-graph merge and
+# run_ac_sweep refused it, the engines took it); "nan" / "inf": pwl returned an all-NaN
+# run and trbdf2 called the circuit singular.
+@pytest.mark.parametrize("shape", ["empty", "short", "long", "none", "float", "text",
+                                   "column", "nan", "inf"])
 @pytest.mark.parametrize("entry", ["pwl", "trbdf2", "auto", "simulation", "bdf1",
                                    "ac_sweep"])
 def test_a_bad_b_extra_vector_is_refused_by_name(entry, shape):
@@ -64,7 +70,7 @@ def test_a_bad_b_extra_vector_is_refused_by_name(entry, shape):
     kind, msg = json.loads(r.stdout.strip().splitlines()[-1])
     assert kind == "ValueError", (kind, msg)
     assert _NAME.get(entry, "b_extra_fn") in msg, msg
-    if shape in ("empty", "short", "long"):
+    if shape in ("empty", "short", "long", "nan", "inf"):
         # the first wrong call (fn turns bad at 3 us; trbdf2's grid is not on 1 us)
         t = float(re.search(r"at t = ([0-9.e+-]+) s", msg).group(1))
         assert 3e-6 <= t < 4e-6, msg

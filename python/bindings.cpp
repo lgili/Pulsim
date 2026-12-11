@@ -7627,15 +7627,16 @@ void init_module(py::module_& m) {
         [](const builder::CircuitBuilder& builder,
             const SimulationOptions& opts,
             SwitchScheduleFn switch_fn,
-            std::optional<BExtraFn> b_extra_fn,
+            py::object b_extra_fn,
             bool start_from_dc_op,
             std::optional<StepObserverFn> step_observer) {
             SimulationResult result;
+            const BExtraFn bx = b_extra_fn.is_none()
+                ? BExtraFn{} : pulsim_bindings_common::py_b_extra(b_extra_fn);
             {
                 py::gil_scoped_release rel;
                 result = run_transient_bdf1(
-                    builder, opts, switch_fn,
-                    b_extra_fn ? pulsim_bindings_common::named_b_extra(*b_extra_fn) : nullptr,
+                    builder, opts, switch_fn, bx,
                     start_from_dc_op, step_observer.value_or(nullptr));
             }
             return result;

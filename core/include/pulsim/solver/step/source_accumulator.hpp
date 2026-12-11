@@ -25,6 +25,7 @@
 #include "pulsim/sources/source_jumps.hpp"
 #include "pulsim/topology/graph.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <functional>
 #include <stdexcept>
@@ -50,6 +51,15 @@ inline std::function<Vector(Real)> size_checked_b_extra(
                 " values at t = " + at + " s; this circuit needs " +
                 std::to_string(n) + " (one per state variable: nodes, then "
                 "branch currents)");
+        }
+        if (!v.allFinite()) {   // pwl read it as an all-NaN run, trbdf2 as a singular mask
+            Index k = 0;
+            while (std::isfinite(v[k])) ++k;
+            char at[64];
+            std::snprintf(at, sizeof at, "%g at t = %.9g s", v[k], t);
+            throw std::invalid_argument(
+                "b_extra_fn(t) returned " + std::string(at) + " in entry " +
+                std::to_string(k) + "; every entry must be finite");
         }
         return v;
     };
