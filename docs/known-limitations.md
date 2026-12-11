@@ -561,32 +561,6 @@ TR-BDF2 (re-measured 2026-12-03). The same row sparsity makes waveforms and
 trapezoid KPIs read from an `esdirk43` run coarser than TR-BDF2's at the same
 `rtol` (switching energy of the LLC benchmark: +3.2 % against +0.2 %).
 
-## On default options: switching energies at a capacitance-free switch node on the variable-step engine
-
-On `engine='trbdf2'` (and on `auto` routes that land there), the switching energy of a
-switch whose commutation node carries no capacitance can be far off at the defaults. Examples
-are a Level-1 MOSFET or IGBT, or a PWL switch, with no Cds / Cgd / snubber at that node. The
-step controller has no error signal for that node, and a gate ramp is crossed in one or two
-steps. `device_loss_summary` per edge window, against a fine-step reference (measured
-2026-12-11, `openspec/changes/update-trbdf2-commutation-resolution/probes/`):
-
-| circuit | edge | defaults | workaround |
-|---|---|---|---|
-| 48 V Level-1 MOSFET buck, gate RC, Shockley freewheel | turn-off @94 µs | −14.0 % | +0.20 % with Cgd 100 pF + Cds 200 pF; −0.75 % at `rtol=1e-6` |
-| same | turn-on @90 µs / turn-off @74 µs | +4.4 % / −11.2 % | +0.05 % / +0.19 % with the capacitances |
-| IGBT half-bridge leg, 100 ns gate ramps, PWL diodes | turn-on / turn-off | +281 % / +32 % | `rtol=1e-6`: +103 % / +21 %; `rtol=1e-8`: +4.0 % / +17.5 %; `dt=1e-9`: +0.85 % / +2.2 % |
-| Level-1 IGBT on a resistor, 1 µs gate ramp | turn-on / turn-off | +20.8 % / +10.0 % | `rtol` does not help (identical at 1e-6 … 1e-9); `dt=1e-8`: +0.08 % / +0.08 % |
-
-Whole-run energies are closer: +0.1 % on the buck's last five periods, +17 % on the leg, and
-+1.8 % on the resistive case.
-
-The workaround that holds on every case measured is a `dt` cap (on `trbdf2`, `dt` is the step
-ceiling). It must be at most about 1/100 of the gate ramp. A switch-node capacitance helps
-where the circuit has one to model. A tighter `rtol` helps only the buck.
-
-The fix is proposed in `update-trbdf2-commutation-resolution` (tracked as
-`update-3.0-follow-ups` 13.15 / 13.16).
-
 ## On default options: the exact engine on large linear circuits
 
 `engine='dsed'` builds a dense propagator for each mode. Its default output

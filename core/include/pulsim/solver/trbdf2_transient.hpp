@@ -289,6 +289,16 @@ struct TrBdf2Options {
     /// DECISIONS 17): 0 TR-BDF2's rule as before (an all-positive noise
     /// right-hand side), 1 alternating signs. ESDIRK always takes 1.
     int roundoff_floor = 0;
+    /// Stage-point interpolation test (update-trbdf2-commutation-resolution):
+    /// a TR-BDF2 step is rejected when its trapezoidal stage x_g lies farther
+    /// than interp_tol·S + atol from the chord between the step's ends, for
+    /// any unknown (S: the largest |value| of its kind, node voltages or
+    /// branch currents, the run has accepted). Its ratio also bounds the
+    /// next step's growth. Exempt: restart (SDIRK) steps, ESDIRK43, the
+    /// run's first step, steps below 1e-7 of the span, deviations within
+    /// the solve's round-off, and a step span whose deviation does not fall
+    /// as the step shrinks (a jump). 0 = off (the step control before 3.2).
+    Real interp_tol = Real{1e-3};
     /// Diagnostic (low-level binding only): record each forced accept in
     /// `TrBdf2Stats::forced_trace`. Off: nothing is recorded.
     bool trace_forced = false;
@@ -430,6 +440,8 @@ struct TrBdf2Stats {
     /// Chatter-floor steps rejected on their filtered error (the floor-step
     /// reject; it stops for the rest of the run past 64 in one window).
     Size n_floor_rejects = 0;
+    /// Steps rejected by the stage-point interpolation test (interp_tol).
+    Size n_interp_rejects = 0;
 };
 
 namespace detail_trbdf2 {
@@ -4012,6 +4024,23 @@ inline SimulationResult run_transient_trbdf2(
         // the LTE only (see tb_begin), and a retry clamped back to it is the
         // same failed solve until max_steps.
         bool newton_below_floor = false;
+        // the interpolation test's first reject in a chain: its step's start,
+        // size and ratio; and the time it stands down until (tb_error)
+        Real ip_rej_t = -std::numeric_limits<Real>::infinity(), ip_rej_h = Real{0};
+        Real ip_rej_r = Real{0};
+        Real ip_off_end = -std::numeric_limits<Real>::infinity();   // stood down until
+        Real ip_acc_r = Real{0};   // the accepted step's ratio (bounds the next h)
+        // Its per-kind scales: the largest |node voltage| / |branch current|
+        // the run has accepted. The step's own ends alone shrink with a
+        // current rising from zero (a diode bridge's source current after
+        // turn-on read the same ratio at every h: 1.29x the steps); a window
+        // of the last 256-512 steps measured no better anywhere and cost 4 %
+        // more steps on that bridge. A spike does blunt the test for the
+        // rest of the run (an unsnubbed forward converter reaches 3.4e8 V at
+        // every turn-off); measured there, the step ends' scale cost 70
+        // steps and read 10 % worse at the smooth instants, so the run lost
+        // nothing the test would have resolved.
+        Real ip_sv = Real{0}, ip_si = Real{0};
         bool step_forced_accept = false;   // counted when the step commits
         bool has_forced_trace_row = false;
         std::array<Real, 5> forced_trace_row{};
@@ -4777,6 +4806,15 @@ inline SimulationResult run_transient_trbdf2(
                           "engine='pwl' with an explicit dt.");
                 }
                 newton_below_floor = h <= h_lo * Real{1.0001};
+                // Newton lost inside the interpolation test's reject chain (a jump
+                // chased to a step it cannot solve): the test stands down over the
+                // first rejected step's span, which is retaken at its own size
+                if (t >= ip_rej_t && t < ip_rej_t + ip_rej_h && t >= ip_off_end
+                    && h < ip_rej_h) {
+                    ip_off_end = ip_rej_t + ip_rej_h;
+                    h = std::min(ip_rej_h, ip_off_end - t);
+                    return step::Verdict::Reject;
+                }
                 h = std::max(h * Real{0.25}, h_min);
                 return step::Verdict::Reject;
             }
@@ -4787,6 +4825,7 @@ inline SimulationResult run_transient_trbdf2(
             (void)ed_hd0; (void)ed_d; (void)ed_y0;   // captured outside kE (MSVC)
             (void)ed_sf; (void)ed_sq0; (void)ed_shd0; (void)ed_sd; (void)ed_spsi5;
 
+            ip_acc_r = Real{0};
             // ---- LTE over the differential variables ----
             Real err_sq = Real{0};
             Real q_sq = Real{0};   // the stateful q rows' share, kept for the floor
@@ -5033,8 +5072,9 @@ inline SimulationResult run_transient_trbdf2(
             // all positive through J^-1 cancels where the elimination's
             // round-off does not (PSFB defect (2), update-trbdf2-post-event-
             // restart DECISIONS 21).
-            if (err > Real{1} && !nl_effective && !sdirk
-                && !entries.empty()) {
+            // the solve's round-off per unknown: eps * J^-1 (|J||x| + |b|)
+            // (noise_y; the interpolation test below reads it too)
+            auto fill_noise_y = [&] {
                 const Vector* nbc = nullptr;
                 const sparse::Matrix* nJ =
                     cache.resident_event_matrix(mask_step, hg, &nbc);
@@ -5055,6 +5095,10 @@ inline SimulationResult run_transient_trbdf2(
                 cache.solve_at(mask_step, hg, noise_rhs, noise_y0);   // factor-reuse
                 noise_y = (noise_y - noise_y0).cwiseAbs()
                           * std::numeric_limits<Real>::epsilon();
+            };
+            if (err > Real{1} && !nl_effective && !sdirk
+                && !entries.empty()) {
+                fill_noise_y();
                 const Real kc = (Real{4} / hg) / (gamma * (Real{1} - gamma))
                     + (std::abs(c1) + std::abs(c2) + std::abs(c3))
                           / (h * (Real{1} - gamma));
@@ -5270,6 +5314,76 @@ inline SimulationResult run_transient_trbdf2(
                     has_forced_trace_row = true;
                 }
             }
+            // Stage-point interpolation test (update-trbdf2-commutation-
+            // resolution): the trapezoidal stage x_g at t + gamma*h must lie
+            // within interp_tol*S + atol of the chord between the step's ends,
+            // on every unknown. The LTE above sees only the reactive states; a
+            // commutation at a capacitance-free switch node bends only node
+            // voltages and branch currents (an IGBT leg's turn-on read +281 %).
+            Real ip_r = Real{0};
+            if constexpr (!kE) {
+                // Below 1e-7 of the span a step is the edge's own resolution
+                // (a Shockley buck's diode turn-on chased to 5e-14 s otherwise).
+                // The run's first step starts from the initial state, whose
+                // algebraic unknowns need not be consistent (a source node at
+                // 0 V read 5 V at every h): no step resolves that.
+                const Real ip_tol = opts.interp_tol;
+                if (ip_tol > Real{0} && !sdirk && h > h_lo * Real{1.0001}
+                    && h > Real{1e-7} * span_ref && t != opts.t_start) {
+                    const Vector& x0 = x_edge_t == t ? x_edge : x;
+                    const Index nn = static_cast<Index>(graph.num_nodes());
+                    const Index ns = x_1.size();
+                    auto amax = [&](const Vector& v, Index a, Index b) {
+                        return b > a ? v.segment(a, b - a).cwiseAbs().maxCoeff() : Real{0};
+                    };
+                    const Real s_v = std::max({amax(x0, 0, nn), amax(x_1, 0, nn), ip_sv});
+                    const Real s_i = std::max({amax(x0, nn, ns), amax(x_1, nn, ns), ip_si});
+                    // a Newton stage holds only to its tolerance: not a bend
+                    const Real fl = opts.atol
+                        + (nl_effective ? Real{10} * opts.tol_newton_dx : Real{0});
+                    auto ratio = [&](bool noise) {
+                        Real m = Real{0};
+                        for (Index j = 0; j < ns; ++j) {
+                            const Real d = std::abs(x_g[j] - (x0[j] + gamma * (x_1[j] - x0[j])));
+                            const Real r = d / (ip_tol * (j < nn ? s_v : s_i) + fl
+                                                + (noise ? Real{4} * noise_y[j] : Real{0}));
+                            m = std::max(m, r);
+                        }
+                        return m;
+                    };
+                    ip_r = ratio(false);
+                    // A deviation within the solve's round-off is no bend (a
+                    // capacitor loop's switch current, 2e-11 A of noise at
+                    // atol 1e-12, was chased to 5e-12 s and v drifted 8.5e-9 V).
+                    // Linear steps only: a Newton step has its 10x tol_dx floor.
+                    if (ip_r > Real{1} && !nl_effective) {
+                        fill_noise_y();
+                        ip_r = ratio(true);
+                    }
+                }
+            }
+            // A bend's deviation falls as h^2. One still above half its first
+            // ratio after h shrank 100x (a bend would have fallen 1e4x), inside
+            // the span of the step first rejected, is a jump: an
+            // inconsistent start state (the 48 V buck's first step read 6.63 from
+            // 1e-9 s to 4e-13 s) or an algebraic node that switches sides inside the
+            // step (its MOSFET turning off with lambda = 0: v(sw) 45 V -> -0.7 V, 312
+            // from 1e-9 s down to 5e-15 s while t crept on). No step resolves it: the
+            // test stands down over that span.
+            const bool ip_in_ep = t >= ip_rej_t && t < ip_rej_t + ip_rej_h;
+            if (ip_r > Real{1} && ip_in_ep && h <= Real{1e-2} * ip_rej_h
+                && ip_r > Real{0.5} * ip_rej_r) {
+                ip_off_end = ip_rej_t + ip_rej_h;
+            }
+            if (t < ip_off_end) ip_r = Real{0};
+            if (ip_r > Real{1} && !(err > Real{1})) {
+                if (!ip_in_ep) { ip_rej_t = t; ip_rej_h = h; ip_rej_r = ip_r; }
+                // the deviation is O(h^2): exponent -1/2
+                h = std::max(h * step::LteController::reject_factor(ip_r, Real{-0.5}), h_lo);
+                ++st.n_reject;
+                ++st.n_interp_rejects;
+                return step::Verdict::Reject;
+            }
             if (err > Real{1} && h > h_lo * Real{1.0001}) {
                 // reject: elementary controller, order-3 exponent
                 const Real fac = kE && !sdirk
@@ -5289,6 +5403,13 @@ inline SimulationResult run_transient_trbdf2(
                     sdirk_left = 0;
                 }
                 return step::Verdict::Reject;
+            }
+            ip_acc_r = ip_r;
+            if (opts.interp_tol > Real{0}) {
+                const Index nn = static_cast<Index>(graph.num_nodes());
+                const Index ns = x_1.size();
+                if (nn > 0) ip_sv = std::max(ip_sv, x_1.head(nn).cwiseAbs().maxCoeff());
+                if (ns > nn) ip_si = std::max(ip_si, x_1.tail(ns - nn).cwiseAbs().maxCoeff());
             }
             return step::Verdict::Accept;
         };
@@ -6641,9 +6762,13 @@ inline SimulationResult run_transient_trbdf2(
                     }
                     pending_gate_slot = slot;
                 } else {
-                    const Real fac = kE && !sdirk
+                    Real fac = kE && !sdirk
                         ? step::LteController::accept_factor(err, step::Esdirk43::err_exponent)
                         : step::LteController::accept_factor(err, sdirk);
+                    // the interpolation test's ratio bounds the growth too (O(h^2)):
+                    // without it every bend took grow-reject cycles
+                    if (ip_acc_r > Real{0})
+                        fac = std::min(fac, step::LteController::accept_factor(ip_acc_r, Real{-0.5}));
                     const Real h_done = h;
                     h = h * fac;
                     if (sdirk && diode_slot != Size(-1)) {

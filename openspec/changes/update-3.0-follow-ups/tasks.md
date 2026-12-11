@@ -823,7 +823,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   all-on -> all-off, a period-2 cycle. Both masks are consistent operating points (x = 0);
   the rule's asymmetry at the tie v = V_th, i = 0 is what never settles. Done when the
   0 V bridge returns x = 0 (either mask) and a test pins it. Open (C++)
-- [ ] 13.15 (2026-12-11) `engine='trbdf2'` on a circuit with no reactive state has no error
+- [x] 13.15 (2026-12-11) `engine='trbdf2'` on a circuit with no reactive state has no error
   signal, and `device_loss_summary` then reports a switching energy 21 % high at defaults.
   Reproducer `probes/trbdf2_stateless_gate_ramp.py`: 24 V, 10 Ω, a Level-1 IGBT on a 0→15 V
   gate pulse with 1 µs ramps, 200 µs. TR-BDF2 takes 1007 samples for rtol 1e-5 (default) and
@@ -877,7 +877,14 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
     down-ramp (`pl_integral_product` docstring: +16 % with the trapezoid), and on a resistive
     commutation neither rule is exact on a step that holds the whole transition. Re-measure
     the rule's +1.5–1.9 % once the step resolves the ramp.
-- [ ] 13.16 (2026-12-11) `device_loss_summary` at `trbdf2` defaults on circuits with reactive
+  - Done 2026-12-11 (`update-trbdf2-commutation-resolution`, `interp_tol` default 1e-3): at
+    trbdf2 defaults the stateless circuit reads +0.02 % / +0.04 % (turn-on / turn-off), the
+    capacitance-free buck +1.00 % worst of its 20 edges and −0.01 % over the last five
+    periods (`test_trbdf2_commutation_resolution.py::test_stateless_gate_ramp`,
+    `::test_buck_capacitance_free_switch_node`). The summary's line-product rule, re-measured
+    at that grid: within 0.04 % of the reference on the ramp, kept. Known-limitations section
+    removed.
+- [x] 13.16 (2026-12-11) `device_loss_summary` at `trbdf2` defaults on circuits with reactive
   state (`probes/loss_summary_realistic.py`; refined = pwl and trbdf2 both at a tenth of the
   usual dt, which agree). (a) The double pulse with a Lauritzen body diode: DUT turn-on
   134.98 vs 134.94 µJ, turn-off 158.53 vs 158.47 µJ, whole run 295.24 vs 295.15 µJ (+0.03 %);
@@ -897,6 +904,9 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   2 % at `trbdf2` defaults (a step bound on the ramps of the sources that drive a gate, or
   an error signal from the device), with a test on (c). Implementation and acceptance numbers:
   `update-trbdf2-commutation-resolution` (task 2.1). Open (C++)
+  - Done 2026-12-11 (`update-trbdf2-commutation-resolution`): leg (c) worst of Q1's 11 edges
+    +0.18 %, whole run +0.02 % (`::test_igbt_leg_switching_energies`); `mos_l1` +0.12 / +0.12 /
+    +0.09 % (`::test_mos_l1_not_worse_than_before`).
 - [ ] 13.17 (2026-12-11, pre-existing; found by the third-lot review, its `work/cmp_buck.py`)
   The kernel control graph of `bind_pi_to_switch` is not the same loop when its
   `step_observer` is passed natively and when it is called from a Python wrapper
@@ -915,6 +925,19 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   the step after it collapses toward h_min. Done when: ll13's 34 ulp draws and its 4913-draw grid
   still run, the megavolt bucks keep their 3.1.0 errors against pwl at every tolerance, and the
   edge's right-limit row is stored or its absence is justified per circuit.
+- [ ] 13.19 Open (review 2026-12-11, accepted as documented): `trbdf2` stores rows of ll13's
+  sub-picosecond turn-off mode (40 A into `roff` = 1e7 Ohm, 3e8 to 4e8 V) whenever the first
+  femtosecond edge probe converges on it. Draws with rows above 1e8 V, 25 ulp draws of `C_clamp`
+  (3.1.0 / c7150555): ll13 at the defaults 13 / 18; with a 3 MV source at `rtol=1e-6` 8 (largest
+  3.84e8 V) / 15 (3.57e8 V); ll13_pwm0 (gate PWM phase 0) at `tol_newton_dx=1e-13` 0 / 2 (4.2e8 V).
+  The pwm0 rows come from the line search skipped under the dx cap (f9244667): at the longest
+  probe (span·1e-6) Newton ends in a round-off cycle that the stagnation windows decline, so the
+  run steps through the mode. Tried, not committed: (a) an exactly repeated ||dx|| over 8
+  iterations counted as stagnated: the nominal pwm0 run cured, 2 of 25 draws left (the other ends
+  its cycle with only 4 repeats); (b) the line search kept inside probe solves: pwm0 0 of 25, the
+  3 MV variant 22 of 25 (15 before). Circuits and scripts: `review_2026-12-11b/cir/ll13_*.yaml`,
+  `.scratch/r11/gridbig.py` in the C++ worktree. Done when: no draw stores a row above 3.1.0's
+  largest on these three cases without fewer runs completing.
 
 ## 14. Verification
 - [ ] 14.1 Per landed item: the gates of `AGENT_RULES.md` (identity, ctest, full pytest,

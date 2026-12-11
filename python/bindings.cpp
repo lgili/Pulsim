@@ -7691,7 +7691,7 @@ void init_module(py::module_& m) {
            std::vector<std::uint64_t> observer_next_k,
            device::DevicePath device_path, int mode_selection, int integrator,
            int roundoff_floor, bool trace_forced, bool refine_probe_solves,
-           blockchain::BlockChain* cont_chain) {
+           Real interp_tol, blockchain::BlockChain* cont_chain) {
             solver::BExtraFn b_extra_fn;
             std::function<Real(Real)> unused_next_jump;  // trbdf2 lands its ticks
             resolve_b_extra(b_extra_obj, b_extra_fn, unused_next_jump);
@@ -7761,6 +7761,11 @@ void init_module(py::module_& m) {
             o.roundoff_floor = roundoff_floor;   // C++-level handle (DECISIONS 17)
             o.trace_forced = trace_forced;       // diagnostic (update-trbdf2-error-control)
             o.refine_probe_solves = refine_probe_solves;   // adds the stage solves (trapezoidal ones: always)
+            if (!(interp_tol >= Real{0}) || !std::isfinite(interp_tol)) {
+                throw py::value_error("run_transient_trbdf2(interp_tol=...): must be a "
+                                      "finite number >= 0 (0 = off)");
+            }
+            o.interp_tol = interp_tol;   // stage-point interpolation test
             const pwl::NonlinearRefreshFn nl_refresh = transient_refresh(
                 graph, pool, enable_nonlinear_refresh, "trbdf2");
             std::optional<Vector> x0;
@@ -7860,7 +7865,8 @@ void init_module(py::module_& m) {
         py::arg("roundoff_floor") = 0,
         py::arg("trace_forced") = false,
         py::arg("refine_probe_solves") = false,
-        py::arg("cont_chain") = nullptr, py::keep_alive<0, 39>(),
+        py::arg("interp_tol") = solver::TrBdf2Options{}.interp_tol,
+        py::arg("cont_chain") = nullptr, py::keep_alive<0, 40>(),
         "Variable-step TR-BDF2 transient (engine='auto'): "
         "L-stable, 2nd order, LTE-controlled step, gate edges "
         "landed by bisection, diode crossings localized by "

@@ -351,3 +351,118 @@ value, not the default.
 - **The first commutation of a run.** The kind scale is the largest value so far. Before the
   first commutation, the current scale may be only the initial load current (5 A in the leg).
   That only tightens the test.
+
+## On the engine (tasks 1.1 and 1.4, measured 2026-12-11)
+
+Scripts: `/Users/lgili/pulsim_wt/triage/.scratch/cr/` (not committed): `cost.py` (step counts),
+`edges.py` (per-edge energies against trbdf2 capped at 0.2 ns / 0.1 ns / 0.1 ns), `gold_err.py`
+and `ll_err.py` (each mover against trbdf2 capped at a tenth of its median step), `dbr.py`.
+
+### 1.1 Exceedances, trace only (no reject), on steps the truncation test accepted
+A temporary trace printed every step whose deviation exceeded the test (τ 1e-3, kind scale),
+split by kind and by why: *stiff* = the stage x_g lies outside both ends (the trapezoidal stage
+ringing on a stiff mode), *bend* = inside them.
+
+| Case | v bend | v stiff | i bend | i stiff |
+|---|---|---|---|---|
+| buck_trbdf2 | 0 | 0 | 0 | 0 |
+| vsi_trbdf2 | 1 | 0 | 0 | 0 |
+| rlc152_trbdf2 | 0 | 0 | 19 | 0 |
+| rlc1502_trbdf2 | 0 | 0 | 16 | 0 |
+| shockrect51_trbdf2 | 0 | 0 | 37 | 0 |
+| shockrect483_trbdf2 | 0 | 0 | 32 | 0 |
+| shockbuck_trbdf2 | 0 | 0 | 0 | 0 |
+| mosl1_trbdf2 | 133 | 8 | 0 | 0 |
+| xfmr_trbdf2 | 0 | 0 | 16 | 0 |
+| ll08 | 124 | 0 | 0 | 0 |
+| ll12 | 2 | 1 | 32 | 0 |
+| ll13, ll14, ll15, ll16 | 0 | 0 | 0 | 0 |
+| gate ramp | 1 | 0 | 6 | 0 |
+| IGBT leg | 20 | 0 | 4 | 1 |
+| 48 V buck | 30 | 0 | 112 | 0 |
+
+Stiff-mode exceedances are 9 of 591 on the goldens and ll cases (mosl1 8, ll12 1), all on
+node voltages, and the test retakes them like a bend: neither the W⁻¹ filter nor an
+exclusion was added. The branch-current exceedances on rlc152/rlc1502/shockrect/xfmr are the
+source current rising from 0 A in the first steps (19 of rlc152's at t < 0.2 µs), where the
+kind's scale is still the current itself; they cost 1–4 % steps.
+
+### What the engine needed beyond the emulated design
+Each was found on the engine; the measurement is what decided it.
+
+- **The ratio bounds the next step's growth** (`accept_factor(ratio, −1/2)`, min with the
+  truncation test's). Without it each bend took a grow–reject cycle: leg 599 rejects (566 by
+  the test) against 137, mos_l1 1025 against 618, at the same accuracy.
+- **A jump stands the test down.** A bend's deviation falls as h²; one still above half its
+  first ratio after h shrank 100× inside the first rejected step's span is a jump. Seen: the
+  48 V buck's first step (ratio 6.63 from h = 1e-9 s to 4e-13 s) and its MOSFET turning off
+  inside a step (v(sw) 45 V → −0.7 V, ratio 312 down to h = 5e-15 s, then a Newton abort at
+  h_min). The threshold: 0.5 (h halved) stood down on real bends and the leg read +62 % on;
+  1e-2 and 1e-4 both resolve the leg and the buck (1e-4: buck worst edge −0.15 %, 4362 steps;
+  1e-2: −0.01 %, 4219). A Newton failure inside that chain stands it down too (at 1e-4 the
+  buck aborted at 94 µs without it).
+- **Steps below 1e-7 of `span_ref` are exempt.** A Shockley buck's diode turn-on was chased
+  to 5e-14 s (shockbuck 1.34×, ll14 1.30×). At 1e-6 the buck's turn-off read +1.47 %; at
+  1e-5 −15 %; 1e-7 costs nothing measurable on either.
+- **The run's first step is exempt.** Its start state need not be consistent: a source node
+  at 0 V read 5 V at every h (shockley_op: 3 rejects against a frozen 0).
+- **A deviation within the solve's round-off is no bend** (`4·eps·J⁻¹(|J||x| + |b|)` per
+  unknown, the truncation floor's own estimate, linear steps only). A capacitor loop's switch
+  current, 2e-11 A of noise at atol 1e-12, was chased to 5e-12 s and v(x) drifted 8.5e-9 V
+  against a 1e-12 V test.
+
+### The scale (the coordinator's first concern)
+Three scales were run on everything above.
+
+- **The step's two ends only.** Fails on a quantity rising from zero: the scale shrinks with
+  h, so the ratio does not fall. A diode bridge's source current after each turn-on: 1.29×
+  steps; hard_switched_rc 1.27× and its closed-form error 2.598e-6 over the 2.5e-6 ceiling.
+- **A window of the last 256–512 accepted steps.** Same accuracy as the running max
+  everywhere measured; 4 % more steps on the bridge (1307 against 1253).
+- **The running max (kept).** A spike does blunt it: ll13 (unsnubbed active-clamp forward)
+  reaches 1e6–3.4e8 V at every turn-off, so after the first the voltage test is off. Against
+  pwl at 1 ns at the smooth instants, ll13 reads the same with the test (the running max
+  leaves it bit for bit at 1522 steps) and 10 % worse with the step ends' scale (1592 steps,
+  e.g. Lout 2.60e-6 → 2.88e-6 of its span), so the run lost nothing the test would resolve.
+  ll13's 4913-draw grid (C_clamp, Cout, Rload ± 8 ulp, rtol 1e-8, atol 1e-12): 4913 run.
+
+### All branch currents (the coordinator's second concern)
+Kept. On node voltages alone the leg is not resolved (the emulation's +102 %). No current
+that jumps at an event next to a non-restart step was found firing the test: a jump stays at
+its ratio as h shrinks and the jump rule stands the test down. What the currents did fire on:
+the source current rising from 0 A at start (above) and a diode bridge's source current after
+each turn-on (2 rejects per turn-on), where the result is 12× closer to a fine run (source
+current 1.76e-3 → 1.41e-4 of its span at the run's rows, v(out) 7.4e-6 → 6.0e-7).
+
+### 1.4 On the engine, defaults
+Energies against the references above; steps against base c7150555.
+
+| Circuit | Steps | Worst edge | Whole run / last 5 periods |
+|---|---|---|---|
+| IGBT leg (11 Q1 edges) | 1074 → 1445 (1.35×) | +396 % → +0.18 % | +17.2 % → +0.02 % |
+| 48 V buck (20 edges) | 3764 → 4208 (1.12×) | −14.0 % → +1.00 % | +0.12 % → −0.01 % |
+| stateless gate ramp | 1003 → 1191 (1.19×) | +20.8 % → +0.04 % | +1.77 % → +0.00 % |
+| `mos_l1` (on / off / all) | 3054 → 3314 (1.09×) | +0.64 / +0.12 % → +0.12 / +0.12 % | +0.46 % → +0.09 % |
+| 48 V buck with Cgd + Cds (rows) | 5477 → 5647 (1.03×) | +0.05 / +0.20 % → +0.02 / +0.07 % | +0.04 % → +0.01 % |
+
+Goldens and ll cases (accepted steps; error = time-mean |error| / span, worst state, against
+trbdf2 capped at a tenth of the base run's median step):
+
+| Case | Steps | Error before → after |
+|---|---|---|
+| buck_trbdf2 | 2463 → 2463 (rows identical) | 5.28e-5 → 5.28e-5 |
+| vsi_trbdf2 | 2347 → 2350 | 2.485e-5 → 2.484e-5 |
+| rlc152_trbdf2 | 1877 → 1908 | 4.708e-5 → 4.711e-5 |
+| rlc1502_trbdf2 | 2546 → 2584 | 3.397e-5 → 3.400e-5 |
+| shockrect51_trbdf2 | 1664 → 1701 | 5.881e-6 → 5.841e-6 |
+| shockrect483_trbdf2 | 1043 → 1089 (1.04×) | 9.945e-5 → 9.914e-5 |
+| shockbuck_trbdf2 | 2122 → 2122 | 9.962e-6 → 9.962e-6 |
+| mosl1_trbdf2 | 3054 → 3314 (1.09×) | 2.941e-5 → 2.952e-5 |
+| xfmr_trbdf2 | 1094 → 1120 | 4.564e-6 → 4.565e-6 |
+| ll08 | 1990 → 2142 (1.08×) | 3.424e-7 → 3.114e-7 |
+| ll12 | 7469 → 7494 | 1.014e-6 → 1.014e-6 |
+| ll13, ll14, ll15, ll16 | 1522, 20684, 55540, 7446 (unchanged) | — |
+
+One ratchet does not hold: the counter gate's `diode_bridge_rectifier / trbdf2` (frozen
+n_accept 1144, n_reject 20, n_solves 2522, slack 1.02) reads 1253 / 39 / 2756 — the bridge
+above, 12× closer to the fine run. Not re-frozen here.

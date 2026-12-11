@@ -100,6 +100,7 @@ py::dict trbdf2_dict(const solver::TrBdf2Options& o) {
     d["on_impulse_error"] = o.on_impulse_error;
     d["mode_selection"] = o.mode_selection;
     d["integrator"] = o.integrator;
+    d["interp_tol"] = o.interp_tol;
     return d;
 }
 
@@ -196,6 +197,7 @@ void init_module(py::module_& m) {
                        &RunOptions::enable_newton_line_search)
         .def_readwrite("enable_newton_lm", &RunOptions::enable_newton_lm)
         .def_readwrite("newton_roundoff_budget", &RunOptions::newton_roundoff_budget)
+        .def_readwrite("interp_tol", &RunOptions::interp_tol)
         .def_readwrite("max_event_iterations", &RunOptions::max_event_iterations)
         .def_readwrite("strict_event_iterations",
                        &RunOptions::strict_event_iterations)
@@ -359,6 +361,7 @@ void init_module(py::module_& m) {
             else if (key == "inductor_freeze_di_max") o.inductor_freeze_di_max = real(key, v);
             else if (key == "inductor_abs_clamp") o.inductor_abs_clamp = real(key, v);
             else if (key == "split_snap") o.split_snap = real(key, v);
+            else if (key == "interp_tol") o.interp_tol = real(key, v);
             else if (key == "voltage_sanity_factor") o.voltage_sanity_factor = real(key, v);
             else if (key == "enable_nonlinear_refresh") o.enable_nonlinear_refresh = flag(key, v);
             else if (key == "enable_newton_line_search") o.enable_newton_line_search = flag(key, v);

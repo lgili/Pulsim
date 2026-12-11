@@ -357,7 +357,12 @@ def test_trbdf2_lcp_and_loop_release_diagnostics(trbdf2_runs):
     t_grid = np.linspace(0.0, float(r_leg.times[-1]), 2001)
     y0 = np.interp(t_grid, np.asarray(r_leg.times), y_leg)
     y1 = np.interp(t_grid, np.asarray(r_lcp.times), y_lcp)
-    tol_grid = 2e-4 if name == "leg" else 1e-7
+    # clamp: the two selections take different steps since TR-BDF2's stage-point
+    # interpolation test (3.2): legacy's settle leaves v(n) a 1e-10 V residue as
+    # it leaves 0 V, which the test resolves at atol 1e-12 (28 rejects; lcp reads
+    # 0 V, none). Both read the closed form to 7.5065e-6 V as before; the parity
+    # is two interpolations of one solution, measured 4.43e-6 V, bound 10x.
+    tol_grid = 2e-4 if name == "leg" else 4.5e-5 if name == "clamp" else 1e-7
     assert np.max(np.abs(y1 - y0)) <= tol_grid, name
 
     ms = r_lcp.diagnostics["mode_selection"]

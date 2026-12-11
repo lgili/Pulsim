@@ -922,12 +922,17 @@ def test_trbdf2_keeps_a_floating_islands_common_mode_on_every_row(case, tight):
     runs = []
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
+        # The twin's uncorrected common mode jumps (v(p) 36 V -> 50 V at the 2 us
+        # edge), which the stage-point interpolation test (3.2) retakes smaller:
+        # the pair is compared at interp_tol=0, the defaults' run on its own.
+        rd = p.simulate(_trbdf2_island(case, False), t_end=4e-6, engine="trbdf2", **kw)
         for probe in (False, True):
             runs.append(p.simulate(_trbdf2_island(case, probe), t_end=4e-6, engine="trbdf2",
-                                   record_currents=["Ci"], **kw))
+                                   record_currents=["Ci"], interp_tol=0.0, **kw))
     r, r0 = runs
-    cm = np.abs(np.asarray(r.v("p")) + np.asarray(r.v("n"))) / 2
-    assert cm.max() <= 1e-6, (cm.max(), r.times[int(np.argmax(cm))])
+    for x in (r, rd):
+        cm = np.abs(np.asarray(x.v("p")) + np.asarray(x.v("n"))) / 2
+        assert cm.max() <= 1e-6, (cm.max(), x.times[int(np.argmax(cm))])
     assert np.array_equal(np.asarray(r.times), np.asarray(r0.times))
     pairs = [np.asarray(x.v("p")) - np.asarray(x.v("n")) for x in runs]
     pairs += [np.asarray(x.i("Ci")) for x in runs]

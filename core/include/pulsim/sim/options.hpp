@@ -25,6 +25,7 @@
 #include "pulsim/solver/unsupported.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
@@ -71,7 +72,7 @@ struct OptionSpec {
 /// the order refusals are listed in). Python reads it through
 /// `pulsim._pulsim.run_option_table()`; a test asserts its names equal
 /// simulate()'s parameters.
-inline constexpr std::array<OptionSpec, 55> kRunOptionTable{{
+inline constexpr std::array<OptionSpec, 56> kRunOptionTable{{
     // 'auto': with dt pwl; without dt trbdf2 (the exact route stays opt-in:
     // engine='dsed'; owner decision 2026-12-02).
     {"engine", kEvery, Unset::Always, "'auto'", ""},
@@ -191,6 +192,10 @@ inline constexpr std::array<OptionSpec, 55> kRunOptionTable{{
     // add-exact-propagator-strategy 17.1: rows on a grid read from the exact flow
     {"dt_out", kExact, Unset::None, "None (the steps are the rows)",
      "dt_out is the exact engine's output grid, read from its exact flow"},
+    // update-trbdf2-commutation-resolution: the stage-point interpolation test
+    {"interp_tol", kTrBdf2, Unset::None, "1e-3 (0 = off)",
+     "interp_tol tests a variable step's trapezoidal stage; a fixed step and "
+     "the exact engine's segments have none"},
     // probes 6.1: the committed companion current of named capacitors
     {"record_currents", kPwl | kTrBdf2, Unset::None, "None",
      "record_currents reads the companion history of the fixed / variable-"
@@ -241,6 +246,8 @@ struct RunOptions {
     std::optional<Real> tol_newton_dx, tol_newton_res;
     std::optional<bool> enable_newton_line_search, enable_newton_lm;
     std::optional<Size> newton_roundoff_budget;
+    /// trbdf2's stage-point interpolation test (solver::TrBdf2Options).
+    std::optional<Real> interp_tol;
 
     // Events.
     std::optional<Size> max_event_iterations;
@@ -313,6 +320,7 @@ requested_options(const RunOptions& o) {
     on(o.enable_newton_line_search.value_or(false), "enable_newton_line_search");
     on(o.enable_newton_lm.value_or(false), "enable_newton_lm");
     on(o.newton_roundoff_budget.has_value(), "newton_roundoff_budget");
+    on(o.interp_tol.has_value(), "interp_tol");
     on(o.enable_substep_state_correction.value_or(false),
        "enable_substep_state_correction");
     on(o.discontinuity_restart.value_or(false), "discontinuity_restart");
@@ -472,6 +480,14 @@ to_trbdf2_options(const RunOptions& o) {
     s.mode_selection = static_cast<int>(o.mode_selection);
     s.integrator = o.integrator_esdirk43 ? 1 : 0;
     s.sensitivities = o.sensitivities;
+    if (o.interp_tol) {
+        if (!(*o.interp_tol >= Real{0}) || !std::isfinite(*o.interp_tol)) {
+            throw OptionsError("interp_tol",
+                "simulate(interp_tol=...): must be a finite number >= 0 "
+                "(0 switches the stage-point interpolation test off)");
+        }
+        s.interp_tol = *o.interp_tol;
+    }
     return s;
 }
 

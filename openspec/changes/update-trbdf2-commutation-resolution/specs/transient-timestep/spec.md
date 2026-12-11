@@ -7,9 +7,12 @@ and branch currents, including those of voltage sources), the trapezoidal-stage 
 t + γh lies within `interp_tol` · S of the straight line between the step's start and end
 solutions. Here γ = 2 − √2, and S is the largest absolute value seen so far in the run among
 the unknowns of the same kind (node voltages, or branch currents). The test SHALL NOT apply to
-a restart step that has no trapezoidal stage. A step that fails SHALL be rejected and retried
-smaller, as a step that fails the truncation-error test is; the test SHALL never enlarge a
-step.
+a restart step that has no trapezoidal stage, to the run's first step, to a step shorter than
+1e-7 of the run's span reference, to a deviation within the solve's round-off (linear steps)
+or ten times the Newton step tolerance (Newton steps), or within the span of a step whose
+deviation does not fall as the step shrinks (a jump). A step that fails SHALL be rejected and
+retried smaller, as a step that fails the truncation-error test is; the test SHALL never
+enlarge a step, and its ratio SHALL bound the growth of the step after an accepted one.
 
 `interp_tol` SHALL default to 1e-3, and `interp_tol = 0` SHALL switch the test off. The
 engine's statistics SHALL report the number of steps the test rejected (`n_interp_rejects`).

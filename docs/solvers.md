@@ -211,6 +211,32 @@ Error control:
   voltage source is landed like a gate edge; the landing step reads
   the source's left limit and the engine restarts as after a gate
   edge (`n_source_breakpoints`).
+- **Stage-point interpolation test (`interp_tol`, 3.2).** The estimate
+  above sees only capacitor voltages and inductor currents. A switch
+  node with no capacitance (a Level-1 MOSFET or IGBT with no Cds, Cgd or
+  snubber there) commutates on node voltages and branch currents alone,
+  so a gate ramp was crossed in one or two steps and the edge's energy
+  read from a straight chord: +396 % on an IGBT leg's turn-on, −14 % on
+  a 48 V buck's turn-off. A TR-BDF2 step is now also rejected when its
+  trapezoidal stage, at `t + γh`, lies farther than `interp_tol·S + atol`
+  from the chord between the step's ends on any node voltage or branch
+  current; `S` is the largest `|value|` of that kind the run has
+  accepted. The rejected step is retaken at `h·0.9·ratio^(−1/2)` (the
+  deviation is O(h²)), and an accepted step's ratio bounds the next
+  step's growth the same way. Default `interp_tol=1e-3`; `0` switches
+  it off and reproduces the earlier step control bit for bit.
+  Exempt: restart steps, ESDIRK43 (`integrator='esdirk43'`), the run's
+  first step, steps below 1e-7 of `1000·h_max`, a deviation within the
+  linear solve's round-off (10·`tol_newton_dx` on a Newton step), and
+  the span of a step whose deviation stays above half its first ratio
+  after the step shrank 100× (a jump no step resolves; a Newton failure
+  inside that chain stands the test down the same way). Measured
+  (2026-12-11) against references at a step of 1/200–1/500 of the gate
+  ramp: leg worst edge +0.18 % (whole run +0.01 %), buck +1.0 % (last
+  five periods −0.02 %), a stateless 1 µs gate ramp +0.04 %; accepted
+  steps 1.35× on the leg, 1.12× on the buck, at most 1.09× on the nine
+  `trbdf2` goldens and on ll08/ll12–ll16. `n_interp_rejects` counts its
+  rejects.
 
 `res._trbdf2_stats` reports `n_derivative_refreshes`,
 `n_refresh_probes` and `h_post_event_min` (smallest accepted first

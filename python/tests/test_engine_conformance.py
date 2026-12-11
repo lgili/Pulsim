@@ -727,7 +727,10 @@ def test_pwm2_on_trbdf2_unchanged_by_the_adapter():
     assert st["n_gate_events"] == 20
     # Exact again (as every earlier pin of this cell, held on all CI platforms):
     # the step / solve counts are integer decisions, not measured floats.
-    assert len(r.times) == 1025 and st["n_solves"] == 2033
+    # update-trbdf2-commutation-resolution: (1025, 2033) -> (1026, 2035); no
+    # interpolation reject, its ratio bounded one step's growth (interp_tol=0
+    # reads 1025 / 2033 still).
+    assert len(r.times) == 1026 and st["n_solves"] == 2035
 
 
 # ---------------------------------------------------------------------

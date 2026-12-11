@@ -2660,6 +2660,7 @@ def simulate(
     output_rtol: Optional[float] = None,
     record_currents: "Optional[Sequence[str]]" = None,
     dt_out: Optional[float] = None,
+    interp_tol: Optional[float] = None,
 ) -> SimulationResult:
     """Build the cache and run a transient simulation.
 
@@ -3108,6 +3109,27 @@ def simulate(
         ``integrator='rk45'``), ``resume_from``, sensitivities, a numeric
         (non-exact) segment and the junction temperature loop.
 
+    interp_tol
+        ``engine='trbdf2'`` only, default ``None`` (1e-3; ``0`` = off, the
+        step control before 3.2). The stage-point interpolation test: a
+        TR-BDF2 step is rejected and retaken smaller when its trapezoidal
+        stage (at ``t + (2-sqrt(2))*h``) lies farther than
+        ``interp_tol*S + atol`` from the straight line between the step's
+        two ends, on any node voltage or branch current (``S``: the largest
+        ``|value|`` of that kind the run has accepted); its ratio also
+        bounds how fast the next step grows. The truncation estimate sees
+        only capacitor voltages and inductor currents; a switch node with
+        no capacitance commutates on node voltages and branch currents
+        alone, and without the test an IGBT leg's turn-on energy read
+        +396 % and a 48 V buck's turn-off -14 %. Exempt: restart steps,
+        ESDIRK43, the run's first step (its start state need not be
+        consistent), steps shorter than 1e-7 of the run, deviations within
+        the linear solve's round-off (10x ``tol_newton_dx`` on Newton
+        steps), and a step whose deviation does not fall as the step
+        shrinks (a jump no step resolves).
+        ``res._trbdf2_stats['n_interp_rejects']`` counts its rejects.
+        Refused by name on the other engines.
+
     Returns
     -------
     SimulationResult
@@ -3178,7 +3200,7 @@ def simulate(
             should_continue, closed_loops, live_stream, mmc_arms, on_cache,
             controller_period, resume_from, control_tick, solver, sensitivities,
             mode_selection, allow_implicit_segments, undriven, recorders, output_rtol,
-            record_currents, dt_out)))
+            record_currents, dt_out, interp_tol)))
         try:
             res = (_step_sensitivities(plan, sensitivities)
                    if sensitivities is not None
@@ -3917,7 +3939,7 @@ def _plan_run(
     should_continue, closed_loops, live_stream, mmc_arms, on_cache,
     controller_period, resume_from, control_tick, solver, sensitivities,
     mode_selection, allow_implicit_segments, undriven, recorders, output_rtol,
-    record_currents, dt_out,
+    record_currents, dt_out, interp_tol,
 ):
     """simulate()'s keywords resolved, above the engine dispatch
     (add-kernel-simulation-object Stage A): every statement here applies
@@ -3937,7 +3959,7 @@ def _plan_run(
         should_continue, closed_loops, live_stream, mmc_arms, on_cache,
         controller_period, resume_from, control_tick, solver, sensitivities,
         mode_selection, allow_implicit_segments, undriven, recorders, output_rtol,
-        record_currents, dt_out))
+        record_currents, dt_out, interp_tol))
     # ---- LoadedCircuit (YAML) + the run window. ----
     # Above everything else, so every engine sees the same t_end / dt.
     # A YAML whose run settings did not load (no top-level
@@ -4126,7 +4148,7 @@ def _plan_run(
         "on_cache": on_cache, "sensitivities": sensitivities,
         "mode_selection": mode_selection,
         "allow_implicit_segments": allow_implicit_segments,
-        "output_rtol": output_rtol, "dt_out": dt_out,
+        "output_rtol": output_rtol, "dt_out": dt_out, "interp_tol": interp_tol,
     }
 
     # ---- Validate first — fail fast on user mistakes (DSED side). ----
@@ -4457,7 +4479,8 @@ def _plan_run(
             newton_roundoff_budget=newton_roundoff_budget,
             on_impulse=on_impulse, device_path=device_path,
             mode_selection=mode_selection, integrator=integrator,
-            store_every=store_every)   # Decimate{n} on the accepted grid (8.1)
+            store_every=store_every,   # Decimate{n} on the accepted grid (8.1)
+            interp_tol=interp_tol)
         _n_sw = builder.graph.num_switches
         if switch_fn is None:
             switch_fn = (_undriven("trbdf2", builder) if _undriven_plan is None
@@ -4844,6 +4867,7 @@ def _run_trbdf2(plan):
                 device_path=_device_path,
                 mode_selection=_to["mode_selection"],
                 integrator=_to["integrator"],
+                interp_tol=_to["interp_tol"],
                 cont_chain=_plan.continuous_chain,
             )
     except SimulationAborted as _aborted:
