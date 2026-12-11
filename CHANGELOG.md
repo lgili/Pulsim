@@ -12,6 +12,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `run_mna_sweep`'s kernel path (`freqs` and `v_in_branch_id` given) refuses a circuit with a C block that drives a controlled source (`UnsupportedError`, feature `c_blocks`), naming the block. It ran no block and left out the loop the block closes: an RC low-pass (1 kΩ, 10 µF) loaded by a block drawing v/1 kΩ read |H| = 0.847 at 10 Hz against 0.477. A block with only gate / duty wires is still held at `mask=` like a `switch_fn`, giving the same `H`.
 - Release finding ids: F-X-8 names only the exact engine's output-rule cost on branch-form bridges (CHANGELOG [3.0.0] "The rule's cost no longer follows the last bit"). The retired generated index of the 3.0 release change (`openspec/changes/update-number-changing-release/FINDINGS.md`) also used F-X-8 for the closed-loop junction temperature under the restart rule (fixed in 3.0.1); that finding is now F-X-9. Open findings are listed in `openspec/changes/update-3.0-follow-ups/tasks.md` groups 9 and 12. No code change.
 
+### Deprecated
+
+Removed in 4.0 (`openspec/changes/remove-2x-legacy-paths`). Each warns with a `DeprecationWarning` (the `add_igbt` default with a `FutureWarning`) that says "4.0" and names the replacement, at the caller's line; nothing else changes (spot-checked: 5 benchmark circuits on `pwl`, `trbdf2` and the exact engine, with and without the 2.x options, store bit-identical times and states). The table with examples is in `docs/migration-3.0.md`, "Removed in 4.0".
+
+- `simulate(device_path='legacy')` (new warning): `device_path='interface'`, the default on `pwl` and `trbdf2`.
+- `simulate(control_tick='label')` (new warning): `control_tick='state'`, the default.
+- `simulate(enable_nonlinear_refresh=...)` (warned since 2.1; now names 4.0): omit the keyword.
+- `simulate(max_newton_iterations=0)` and `SolverOptions(max_newton_iterations=0)` (now names 4.0, when 0 is refused): `None`.
+- `simulate(engine='exact', integrator='rk45' / 'bdf2')` (now names 4.0): leave `integrator` unset (`'auto'`).
+- `CircuitBuilder.update_resistor_R`, `update_inductor_L`, `update_capacitor_C`, `update_voltage_source_V` (now name 4.0): `circuit.with_value("R1.R", v)` or `builder.set_value("R1.R", v)`.
+- `run_harmonic_balance` and `run_periodic_shooting` (now name 4.0): `periodic_steady_state` (with `analyze_harmonics` for the spectrum).
+- `make_thyristor_switch_fn` (now names 4.0) and `BlockChain.add_thyristor` (its message names 4.0 from the next build of the extension): `CircuitBuilder.add_thyristor`.
+- The DC, BLDC and induction-motor observers `add_dc_motor` / `make_dc_motor_observer`, `add_bldc` / `make_bldc_observer`, `add_induction_motor` / `make_induction_motor_observer` (now name 4.0): `CircuitBuilder.add_dc_machine`, `add_bldc_mna`, `add_induction_machine_mna`. The PMSM observer stays.
+- `pulsim.DormandPrince5` and `pulsim.RadauIIA3` (new warning; `AdaptiveSolution` goes with them): `scipy.integrate.solve_ivp(..., method='RK45' / 'Radau')`.
+- `pulsim.run_transient_adaptive` (new warning; `AdaptiveResult` goes with it): `simulate(..., engine='trbdf2')`.
+- `add_igbt` without `reverse_blocking`: the default becomes `True` in 4.0 (`FutureWarning`, see Changed); pass it explicitly.
+- Kernel-level names with no warning yet (they need a change to the extension, listed in `remove-2x-legacy-paths` task 1.2): `pulsim._pulsim.run_transient_bdf1` (`simulate(..., engine='pwl')`), `pulsim._pulsim.dopri5_solve` / `radau_iia3_solve` (`scipy.integrate.solve_ivp`), `run_transient_trbdf2(observer_period=..., step_observer=...)` (`observer_periods=` / `observers=`), the `SolverSnapshot` views `history`, `saturable_history`, `coss_history`, `lauritzen_history`, `igbt_tail_history`, `pmsm_history` (`dev_state` with `dev_layout`), and loading a Pulsim 2.0 `SolverSnapshot` pickle (re-save it with 3.x).
+
 ### Fixed
 
 - `set_device_losses(..., electrical_feedback=True, dT_refresh=5.0)` is now documented in full, in its docstring and in `docs/losses-and-thermal.md`: when the first fit happens (the junction temperature at the first step is the reference; the device keeps its built values until it has moved more than `dT_refresh` kelvin), what is fitted (a diode: drop and conductance; a switch: conductance only), the defaults, that only `engine='pwl'` honours it, what is refused and where, the YAML keys, and a runnable two-switch example whose printed output is checked by a test. The page no longer says the junction temperature never changes `V_f` or `g_on`.
