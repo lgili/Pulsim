@@ -847,6 +847,32 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
     left value. The probe prints no row above 1 kV. The 52 pwl golden and 339 reference
     digests are unchanged, and the 41 right-limit test files pass. Pinned:
     `test_restart_right_limit.py::test_a_zero_current_set_between_inductors_keeps_its_voltage`.
+  - Follow-up (review 2026-12-11i, `probes/right_limit_choke_far_away.py`): reading the
+    circuit's largest inductor current let a far-away choke widen every set's band. 1 V ->
+    20 kOhm -> L1 (50 uA) -> n, S (g_off 1e-6 S) n -> gnd opening at 50.5 us, L2 (0 A) n ->
+    1 kOhm -> gnd: the right limit is v(n) = 50 uA / 1e-6 S = 50 V; beside an unconnected
+    100 V / 2 kA choke the row read 0.261 V (the 5e-5 A mismatch under 1e-6 x 2 kA counted
+    as balanced). Now a set is held when its currents meet KCL to 1e-6 of its own, or when
+    no OFF switch / diode with g_off > 0 touches it (pri_pos: nothing to pin a mismatch
+    through, its voltage is only the derivative's); a set a g_off touches keeps i/g_off.
+    With that alone the choke case read 47.3 V (the previous push's value): the probe's jump
+    floor g_leak*(1 + v_max) read the 100 V rail, so the 6.2e-13 J cut was not recorded and
+    the row came from an epsilon step 6 % of the 1 ns L*g_off mode long. The floor is now
+    each switch / diode's g_off times the largest node voltage of its galvanic island
+    (nodes joined by any branch, not through ground), summed: never above the old bound,
+    equal to it on a circuit that is one island. Narrower readings failed: g_off times the
+    voltage across each device left a DCM buck's 1.5e-8 A leakage flux above the floor
+    (three reinit records, test_permeance_magnetic restart case), and the largest voltage
+    at the device's own terminals missed the 1100 V of a freewheeling inductor's resistor
+    node (a false record, test_a_resistor_decay_a_diode_stops_is_not_a_jump[split]): 50.0 V
+    with and without the choke (the choke run's stored trajectory now records the cut as
+    the alone run does: i1 at t+2dt 4.52675e-5 A against 4.52623e-5). PSFB rows unchanged
+    (max 100.1 V bare, 153.1 V snubbed). The 153.1 V row is leg B's 0 -> 100 V edge at
+    321.49 us, not a zero-current turn-off: a dt = 0.1 ns run reads 152.5 V 0.1 ns after it,
+    decaying (right). Loss booking reads these rows: `device_loss_summary` and the thermal
+    trace go through `with_inner_events`. The 22 golden_baseline digests (`compare`) and the
+    52 pwl / pwl_legacy goldens are unchanged. Pinned:
+    `test_a_set_cut_into_g_off_reads_its_own_leak_whatever_flows_elsewhere` (both cases).
 
   Done when the right-limit row at a zero-current diode turn-off keeps every inductor current
   to round-off and every node voltage within the circuit's range, in both cases of the probe,

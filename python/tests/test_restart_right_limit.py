@@ -1271,9 +1271,11 @@ def test_a_zero_current_set_between_inductors_keeps_its_voltage(snub):
     primary, at a zero-current body-diode turn-off. Its currents (-2.07e-6 A) met
     KCL to 1.9e-10 A, outside the set's own 1e-6 relative test: both were pinned and
     the right-limit row read v(pri_pos) 3.1e10 V (snubbed) / 2.4e12 V (bare), the
-    stored samples never above 108 V. The test is now relative to the circuit's
-    largest inductor current (0.14-1.7 A there): the rows read 97.4 V, the inductive
-    divider's, and keep every current (2026-12-11)."""
+    stored samples never above 108 V. A set no OFF switch or diode leaks into is now
+    held whatever its mismatch (a pin has no conductance to put it through): those
+    rows read 97.4 V, the inductive divider's, and keep every current. The largest
+    snubbed row, 153.1 V, is leg B's 0 -> 100 V edge at 321.49 us: a 0.1 ns run reads
+    152.5 V there 0.1 ns later (2026-12-11)."""
     ld = p.load_yaml_file(str(ROOT / "examples/phase_shift_full_bridge.yaml"))
     b = ld.builder
     if snub:
@@ -1289,3 +1291,39 @@ def test_a_zero_current_set_between_inductors_keeps_its_voltage(snub):
     assert len(ie["times"]) > 100
     # the bus is 100 V; the stored samples reach 108 V (snubbed ring)
     assert np.nanmax(np.abs(ie["right_states"][:, nodes])) < 200.0
+
+
+@pytest.mark.parametrize("choke", [False, True], ids=["alone", "beside_2kA_choke"])
+def test_a_set_cut_into_g_off_reads_its_own_leak_whatever_flows_elsewhere(choke):
+    """update-3.0-follow-ups 13.13 (review 2026-12-11i): 1 V -> 20 kOhm -> L1 (1 mH,
+    50 uA) -> n; S (g_off 1e-6 S) n -> gnd opens at 50.5 us; L2 (1 mH, 0 A) n -> 1 kOhm ->
+    gnd. The conductance-form right limit keeps both currents, so v(n) = 50 uA / 1e-6 S =
+    50 V. An unconnected 100 V / 2 kA source-R-choke branch read 0.261 V there (the KCL
+    test was relative to the circuit's largest inductor current: the 5e-5 A mismatch
+    counted as balanced) and, before that, 47.3 V (the probe's jump floor read the
+    circuit's largest voltage, 100 V, so the 6.2e-13 J cut was not recorded and the row
+    came from an epsilon step 6 % of the 1 ns L*g_off mode long)."""
+    b = p.CircuitBuilder()
+    if choke:
+        b.add_voltage_source("Vb", "vb", "gnd", 100.0)
+        b.add_resistor("Rb", "vb", "lb", 100.0 / 2000.0)
+        b.add_inductor("Lb", "lb", "gnd", 1e-3, i0=2000.0)
+    b.add_voltage_source("V2", "v2", "gnd", 1.0)
+    b.add_resistor("R2", "v2", "a", 2e4)
+    b.add_inductor("L1", "a", "n", 1e-3, i0=5e-5)
+    b.add_switch("S", "n", "gnd", 1e3, 1e-6)
+    b.add_inductor("L2", "n", "m", 1e-3, i0=0.0)
+    b.add_resistor("R3", "m", "gnd", 1e3)
+    fn = p.make_edge_list_fn([(0.0, 0, True), (5.05e-5, 0, False)], b.graph.num_switches)
+    r = _quiet(p.simulate, b, 1e-4, engine="pwl", dt=1e-7, switch_fn=fn,
+               discontinuity_restart=True)
+    ix = {n: k for k, n in enumerate(b.state_var_names())}
+    t = np.asarray(r.times)
+    rows = [q for q, k in enumerate(np.asarray(r.right_limit_index))
+            if abs(t[k] - 5.05e-5) < 1e-9]
+    assert rows
+    rs = np.asarray(r.right_limit_states)[rows[0]]
+    # rel 1e-5: L2's row current keeps its epsilon step (5.0e-11 / 5.1e-11 A, 1e-6 of
+    # i1), so v(n) = (i1 - i2) / g_off reads 49.99995 V; the failures were 0.261 / 47.3 V
+    assert rs[ix["V(n)"]] == pytest.approx(50.0, rel=1e-5)
+    assert rs[ix["I(L1)"]] == pytest.approx(5e-5, rel=1e-6)
