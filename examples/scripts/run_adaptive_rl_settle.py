@@ -7,10 +7,13 @@ Sim horizon: 500 ms (50 τ — way more than needed).
 
 A fixed-dt solver with dt = 1 µs needs 500 000 steps. With variable
 dt (``simulate(..., engine='trbdf2')``), the engine starts at 1 µs
-and grows dt by 500× (to 500 µs) once the state has settled: 1 006
-samples instead of 500 000. The worst error against the analytic i(t)
-is 3.6e-4 A (0.004 % of the 10 A final value); the rtol = 1e-4 is a
-per-step target, not a bound on the accumulated error.
+and grows dt by 500× (1, 5, 25, 125, ... µs): it reaches the default
+step cap t_end/1000 = 500 µs by 1 ms, i.e. at 0.1 τ, in the middle of
+the rise. 1 006 samples instead of 500 000. The worst error against
+the analytic i(t) is 3.6e-4 A (0.0036 % of the 10 A final value), and
+that cap sets it, not rtol: rtol 1e-3 / 1e-4 / 1e-5 / 1e-7 give
+3.7e-4 / 3.6e-4 / 2.9e-4 / 2.5e-5 A. Pass ``dt_max`` for a tighter
+transient.
 
 This script used ``run_transient_adaptive`` (removed in 4.0): 3 601
 samples, dt up to 32.5 µs, worst error 5.8e-6 A. Both are far inside
@@ -72,7 +75,7 @@ def main() -> None:
     print(f"    growth ratio:    {dts.max() / dts[0]:.1f}×")
     print(f"    accepted / rej:  {res.stats.n_accept} / {res.stats.n_reject}")
     print(f"    max |i − i_an|:  {err.max():.3e} A")
-    print(f"    max err / I_final: {err.max() / (V_IN / R):.2%}")
+    print(f"    max err / I_final: {err.max() / (V_IN / R):.4%}")
 
     # Plot
     try:
