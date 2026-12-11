@@ -23,6 +23,11 @@ Stress for the kernel:
   - Two PI controllers running at different rates.
   - Reference current is TIME-VARYING (chases the mains envelope).
   - 120 Hz ripple on V_bus → outer loop has to integrate that out.
+
+Unlike the other closed-loop examples, the inner current loop is not a
+kernel graph: a Python `step_observer` runs the inner PI and a Python
+`switch_fn` sets the gate, both called at every step (`dt`), and the
+setpoint is a constant. Python runs per step here.
 """
 
 from __future__ import annotations

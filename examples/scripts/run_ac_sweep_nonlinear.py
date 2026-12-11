@@ -11,38 +11,44 @@ plants because of the saturable inductor:
 
   Operating point A: D = 0.30
     V_out_avg = V_in / (1−D) = 17.1 V
-    I_L_avg   = V_out / ((1−D)·R_load) = 17.1 / (0.7·30) = 0.82 A
-    Below I_sat = 1.5 A: incremental L(0.82 A) ≈ 77 µH (L_0 = 100 µH)
-    → ω_LC = (1−D)/√(LC) = 0.7/√(1e-8) ≈ 7000 rad/s → f_LC ≈ 1.1 kHz
+    I_L_avg   = V_out / ((1−D)·R_load) = 17.1 / (0.7·30) = 0.82 A, below I_sat
+    averaged model with L_0: f_LC = (1−D) / (2π √(L_0 C)) = 1.11 kHz
 
   Operating point B: D = 0.50
-    V_out_avg = 24 V, I_L_avg = 1.6 A (above I_sat!)
-    Saturable inductor SOFTENS toward L_residual
-    → effective L drops, ω_LC SHIFTS UP
+    V_out_avg = 24 V, I_L_avg = 1.6 A (above I_sat = 1.5 A)
+    averaged model with L_0: f_LC = 0.80 kHz. The saturable inductor
+    softens above I_sat, so the real pole sits higher.
 
-The swept-sine technique should automatically pick up the
-small-signal response at each operating point. Plotting both
-Bodes on the same axes shows the resonance shift — a real,
-measurable consequence of the saturating core that an LTI
-analysis would miss entirely.
+The swept-sine measurement picks up each operating point's own
+small-signal response. The script reads each LC pole where the phase
+crosses −90° and compares it with the averaged model at constant L_0.
 
-This is the kind of measurement a power engineer makes with a
-network analyzer on a real prototype to find where their
-loop's plant changes versus load.
+What you should see (measured 2026-12-11)
+-----------------------------------------
+  D = 0.3: pole 1175 Hz (L_0 model 1114 Hz), incremental L ≈ 90 µH
+  D = 0.5: pole 1128 Hz (L_0 model  796 Hz), incremental L ≈ 50 µH
+  pole ratio B/A: 0.96 measured, 0.71 with a constant L_0
 
-SETTINGS (2026-12-11). ε = 0.01 of duty, test frequencies on the grid
-F_PWM/k (every DFT window holds whole PWM periods) and up to 3 kHz (at
-least 16 PWM periods per test cycle). With ε = 0.04, a log grid and 8 kHz
-three points never settled (run_ac_sweep warned): the carrier beat with
-the test sine and ε = 0.04 swung i_L into DCM near the Q ≈ 15–21 peak.
-Now every point settles to 1 % and the D = 0.3 phase crosses −90° between
-1.11 kHz (−72°) and 1.43 kHz (−137°) (averaged model: pole at 1.11 kHz).
+The duty change alone would move the pole down by 29 %. The saturated
+core halves the incremental inductance at 1.6 A, and that cancels the
+move almost entirely. An LTI model with the data-sheet L_0 misses this.
+The magnitude peaks fall on 1.11 kHz and 1.00 kHz, the grid points next
+to the poles.
 
-LIMITS. The 12-point grid is coarse: both operating points peak on the
-same grid point (1.11 kHz), so the printed ratio does not resolve the
-saturation shift; read the phase curves. D = 0.5 sits above I_sat, where
-a 1 % duty swing is still not small-signal for the saturating L (not
-measured further). Treat the plot as qualitative.
+SETTINGS. ε = 0.01 of duty. Test frequencies are on the grid F_PWM/k
+(every DFT window holds whole PWM periods), from 200 Hz to 1.85 kHz,
+12 points, 8 of them between 0.8 and 1.6 kHz where the poles are. Every
+point settles to 1 % (run_ac_sweep warns otherwise, and it does not).
+Two earlier grids each had a point that did not settle: ε = 0.04 on a
+log grid to 8 kHz had three, and the F_PWM/k grid to 3 kHz had one, its
+2.38 kHz point at D = 0.5. Above the pole the response is small and the
+carrier beat dominates it.
+
+LIMITS. The pole is located by linear interpolation of the phase between
+grid points (in log f), and the phase falls by 60° between 1.0 and
+1.11 kHz at this Q. Read the numbers to about 5 %. D = 0.5 sits above
+I_sat, where a 1 % duty swing is only approximately small-signal for the
+saturating L.
 """
 
 from __future__ import annotations
@@ -69,9 +75,9 @@ D_OP_A   = 0.30   # below I_sat → L_eff ≈ L_0
 D_OP_B   = 0.50   # above I_sat → L_eff softens
 
 EPS_DUTY    = 0.01
-F_MIN_BODE  = 200.0          # lower bound raised so sims are cheaper
-F_MAX_BODE  = 3000.0         # >= 16 PWM periods per test cycle
-N_PTS       = 12             # 12 points (vs 18) — Newton+sat is expensive
+# Test frequencies F_PWM / k (whole PWM periods per DFT window): 200 Hz ..
+# 1.85 kHz, 12 points, 8 of them between 0.8 and 1.6 kHz.
+K_GRID      = (250, 119, 73, 62, 56, 50, 45, 42, 38, 35, 32, 27)
 
 
 def build_saturable_boost() -> p.CircuitBuilder:
@@ -111,8 +117,8 @@ def sweep_at_operating_point(D_op: float):
     # Each test frequency divides F_PWM, so every DFT window holds a whole
     # number of PWM periods: off that grid the carrier beats with the test
     # sine and successive windows never agree (run_ac_sweep warns).
-    freqs = F_PWM / np.unique(np.round(F_PWM / np.logspace(
-        math.log10(F_MIN_BODE), math.log10(F_MAX_BODE), N_PTS)))[::-1]
+    # Dense between 0.8 and 1.6 kHz, where both operating points' poles are.
+    freqs = F_PWM / np.array(K_GRID, dtype=float)
     DT_BODE = T_PWM * EPS_DUTY / 4.0
 
     def dt_fn(f):
@@ -160,8 +166,27 @@ def main() -> None:
           f"(peak {res_A.mag_dB.max():.1f} dB)")
     print(f"  D={D_OP_B}: f_peak ≈ {f_peak_B:.0f} Hz  "
           f"(peak {res_B.mag_dB.max():.1f} dB)")
-    print(f"  ratio: {f_peak_B/f_peak_A:.2f}x  (NOT a small-signal LC pole: "
-          f"a coarse grid, see LIMITS in the docstring)")
+
+    # The LC pole: where the phase crosses -90 deg (interpolated in log f).
+    def f_90(res):
+        ph = np.unwrap(np.radians(res.phase_deg))
+        k = int(np.argmax(np.degrees(ph) < -90.0))
+        a, c = np.degrees(ph[k - 1]), np.degrees(ph[k])
+        lf = np.log(res.freqs)
+        return float(np.exp(lf[k - 1] + (-90.0 - a) / (c - a) * (lf[k] - lf[k - 1])))
+
+    print("\nLC pole (phase = -90 deg) against the averaged model with L = L_0:")
+    poles = {}
+    for D, res in ((D_OP_A, res_A), (D_OP_B, res_B)):
+        f = f_90(res)
+        f_lin = (1 - D) / (2 * math.pi * math.sqrt(L_0 * C_OUT))
+        L_inc = ((1 - D) / (2 * math.pi * f)) ** 2 / C_OUT
+        poles[D] = (f, f_lin)
+        print(f"  D={D}: f_pole = {f:.0f} Hz  (L_0 model {f_lin:.0f} Hz)  "
+              f"-> incremental L = {L_inc * 1e6:.0f} uH")
+    (fa, la), (fb, lb) = poles[D_OP_A], poles[D_OP_B]
+    print(f"  pole ratio B/A: {fb / fa:.2f} measured, {lb / la:.2f} with a "
+          f"constant L_0")
 
     # Analytical (using L_0 for both, for reference — shows
     # the small-signal model would predict the SAME resonance,
@@ -186,7 +211,7 @@ def main() -> None:
                       label=f"D={D_OP_A} (below I_sat — L=L_0)")
     ax_mag.semilogx(res_B.freqs, res_B.mag_dB,
                       color="tab:red", lw=1.4,
-                      label=f"D={D_OP_B} (saturated — L softens)")
+                      label=f"D={D_OP_B} (above I_sat — L softens)")
     # Overlay the analytical LTI prediction with L=L_0 for D=0.3
     H_anal_A = analytical(D_OP_A, L_0)
     ax_mag.semilogx(res_A.freqs, 20*np.log10(np.abs(H_anal_A)),

@@ -273,3 +273,20 @@ class TestBenchmarkParity:
         assert np.isfinite(v_helper)
         assert np.isfinite(v_hand)
         assert v_helper == pytest.approx(v_hand, rel=1e-9)   # two code paths: not bit-equal
+
+
+def test_lookup_table_refuses_decreasing_xs_and_keeps_steps():
+    """Review L7: a decreasing xs pair is refused at construction (it used to
+    return ys[-1] silently past the pair, Python and kernel alike); a repeated
+    x is a step that reads the last ys given for it."""
+    from pulsim.control import LookupTable1D, LookupTableError
+
+    with pytest.raises(LookupTableError, match="non-decreasing"):
+        LookupTable1D(xs=(0.0, 1.5e-3, 1e-3), ys=(0.0, 1.0, 2.0))
+    with pytest.raises(LookupTableError, match="ys"):
+        LookupTable1D(xs=(0.0, 1.0), ys=(0.0,))
+    step = LookupTable1D(xs=(0.0, 1.0, 1.0, 1.0, 2.0), ys=(0.0, 0.0, 3.0, 5.0, 5.0))
+    assert step.update(x=0.5) == 0.0
+    assert step.update(x=1.0) == 5.0
+    assert step.update(x=1.5) == 5.0
+    assert isinstance(LookupTableError("x"), ValueError)

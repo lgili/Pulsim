@@ -48,6 +48,7 @@ __all__ = [
     "SampleHold",
     "FirstOrderLowPass",
     "LookupTable1D",
+    "LookupTableError",
     "MovingAverageFilter",
     # Math blocks (Phase A.1)
     "Gain",
@@ -936,13 +937,36 @@ class SignalDemux:
 # 1-D lookup table (linear interpolation)
 # =============================================================================
 
+class LookupTableError(ValueError):
+    """A :class:`LookupTable1D` whose ``xs`` decrease somewhere, or whose
+    ``xs`` and ``ys`` differ in length."""
+
+
 @dataclass
 class LookupTable1D:
     """Sorted x-array → linearly interpolated y. Used for
-    pre-computed compensator schedules, soft-start ramps, etc."""
+    pre-computed compensator schedules, soft-start ramps, etc.
+
+    ``xs`` must be non-decreasing; a decreasing pair raises
+    :class:`LookupTableError` here, at construction (before, both this
+    class and the kernel's table silently returned ``ys[-1]`` past the
+    pair). A repeated x is allowed and is a step: at that x and after it
+    the table reads the last ``ys`` given for it, and the kernel's table
+    (a table setpoint of ``bind_pi_to_switch``) reads the same. Outside
+    ``xs`` the table holds its end values."""
 
     xs: tuple = ()
     ys: tuple = ()
+
+    def __post_init__(self):
+        if len(self.xs) != len(self.ys):
+            raise LookupTableError(
+                f"LookupTable1D: {len(self.xs)} xs but {len(self.ys)} ys")
+        for k in range(len(self.xs) - 1):
+            if self.xs[k + 1] < self.xs[k]:
+                raise LookupTableError(
+                    f"LookupTable1D: xs must be non-decreasing; xs[{k + 1}] = "
+                    f"{self.xs[k + 1]!r} < xs[{k}] = {self.xs[k]!r}")
 
     def update(self, *, x: float) -> float:
         if not self.xs:

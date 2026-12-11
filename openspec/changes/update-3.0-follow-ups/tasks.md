@@ -552,22 +552,39 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   helpers, fast-block, domains, errors, result-reference, yaml-chain; yaml-chain's simulation
   block was corrected in 47c20ca4, its numbers not re-run). Done when: each figure is listed here
   with its 3.0.0 value, same or corrected, and its oracle where it moved
-- [x] 10.2 Tutorial 08's finite-difference table (`docs/tutorials/08-design-optimisation.md` §4):
+- [ ] 10.2 Tutorial 08's finite-difference table (`docs/tutorials/08-design-optimisation.md` §4):
   the `trbdf2` row now reads -5.9e-2, -2.9e-3, +9.8e-4, -1.2e-4, +3.0e-3 (relative steps 1e-6 ...
   1e-2); the page used to give "-1.1e-4 ... +2.9e-3" for the whole row. Reported to read the same
   under the 2.x keywords (not recorded in the tree: re-measure). Done when: the -5.9e-2 at the
   smallest step is explained by a measurement (step sequence change, closure, or a defect) and the
   page says which
-  — done 2026-12-11 (`feat/3.2-finish`, `probes/fd_trbdf2_ulp_floor.py`): a round-off floor,
-  not a step-sequence change and not closure. The row reproduces (−5.86e-2, −2.88e-3, +9.81e-4,
-  −1.18e-4, +3.01e-3). At these defaults the L ± d runs have the same rows (1183/1183 at the
-  three small steps) and only the diode turn-off instants move, in proportion to d (1.09e-5·T per
-  1e-6); the absolute error of v(L+d) − v(L−d) is −2.1e-8, −1.0e-8, +3.5e-8 V, not proportional
-  to d. One ulp of L moves v_C(40 T) by up to 7.4e-8 V over k = 1..8 ulp (2.0e-9 V at 20 T, before
-  the DCM turn-offs; a smooth end value moves 2.4e-17 V per ulp), against a 3.5e-7 V signal at
-  the 1e-6 step. Tightening the Newton tolerances to 1e-13 or turning the restart rule off changes
-  no bit; rtol 1e-8 changes the step sequence from row 4 on and reads +0.62 at 1e-6. The page
-  (§4) now says so. The floor's source inside the engine was not located
+  - Measured 2026-12-11 (`probes/fd_trbdf2_ulp_floor.py`, which prints every number here).
+    - The row reproduces: −5.86e-2, −2.88e-3, +9.81e-4, −1.18e-4, +3.01e-3.
+    - It is not a step-sequence change. At these defaults the L ± d runs have the same rows
+      (1183/1183 at the three small steps), and only the diode turn-off instants move, in
+      proportion to d (1.09e-5·T per 1e-6).
+    - v(L+d) − v(L−d) at 40 T departs from the slope fitted at the 1e-3 step by +2.53e-8,
+      −9.52e-9 and +4.05e-8 V at the 1e-6, 1e-5 and 1e-4 steps. That departure is not
+      proportional to d. (An earlier text quoted −2.1e-8 V at the 1e-6 step; the probe never
+      printed that.)
+    - One ulp of L moves v_C(40 T) by:
+
+      | engine | per ulp of L, k = 1..8 |
+      |---|---|
+      | `trbdf2` defaults | up to 7.4e-8 V (2.0e-9 V at 20 T, before the DCM turn-offs; a smooth end value moves 2.4e-17 V per ulp) |
+      | `trbdf2` rtol 1e-8 | still up to 3.3e-8 V |
+      | pwl, dt 1e-7 | 4.3e-13 … 2.4e-12 V |
+
+    - Nothing moves it. Tightening the Newton tolerances to 1e-13 or turning the restart rule
+      off changes no bit. rtol 1e-8 changes the step sequence from row 4 on and reads +0.62 at
+      the 1e-6 step.
+  - **Not a round-off floor** (review of 2026-12-11). It does not shrink with rtol, and it is
+    about 3e4× pwl's, so it is a solution-noise floor of `trbdf2` whose source inside the engine
+    is not located. The "Done when" asks for that cause, so the task stays open. Next: bisect
+    the first row where the L and L + 1 ulp runs differ beyond 1e-15 relative, and name the
+    operation there.
+  - Tutorial 08 §4 says "a noise floor of the variable-step engine whose source is not yet
+    located", and keeps its practical advice (use a derivative-free optimiser). Open (C++)
 - [ ] 10.3 `python/pulsim/AI_GUIDE.md` §6.2: the `trbdf2` ripple reads 16.7 mV pp without `dt`
   (was 15.4 mV) and 16.8 mV with `dt`; analytic 16.0 mV. Done when: the move from 15.4 to
   16.7 mV is traced by a measurement to the change that moved it (a default, one of the two
@@ -766,18 +783,35 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   C++ line. Notebooks 26 and 27 now run the fixed step at 0.2 µs (no current cut; 27 fixed vs
   TR-BDF2 `vout_mean_tail` 5.4732 V vs 5.4729 V). Done when each runs clean on that build and
   its stored stderr holds no warning and no local kernel path. Open
-- [ ] 13.13 (2026-12-11) The fixed engine's edge split stores an inner event's right limit
-  whose inductor currents jump. Reproducer `probes/psfb_right_limit_spike.py` (the shipped PSFB
-  to 391 µs, dt 20 ns): at 390.4805 µs the body diodes D_HS_A and D_LS_B turn off at zero
-  current while HS_A and LS_B stay on (mask idx 4 and 7 only). The stored samples are
-  continuous (max |v(pri_pos)| 100.1 V); the right-limit row moves the L_leak state from
-  -2.0e-7 A to -6.25e-2 A and reads v(pri_pos) = 2.4e12 V, so `simulate()` warns that the node
-  reached 2.4e12 V. Three such events in 391 µs (1.6e10, 1.5e8, 2.4e12 V); at dt 10 ns four,
-  up to 2.2e13 V (-0.454 A). None with `enable_substep_state_correction=False` (max 171 V).
-  The printed V_out does not read the rows: 15.1145 V at dt 20 ns and 10 ns. A smaller
-  circuit (full bridge into L, R or L‖R, no transformer) did not reproduce it. Done when the
-  right limit at a zero-current diode turn-off keeps every inductor current to round-off and
-  the shipped script prints no voltage warning. Open (C++)
+- [ ] 13.13 (2026-12-11) The fixed engine's edge split stores an inner event's right-limit row
+  with a voltage spike on a node joined only by inductors (`pri_pos`, between the leakage
+  inductance and the transformer). Reproducer: `probes/psfb_right_limit_spike.py`. It runs the
+  PSFB of `examples/phase_shift_full_bridge.yaml` to 401 µs at dt 20 ns, in two cases.
+  - **Bare (the YAML alone).** At 390.4805 µs the body diodes D_HS_A and D_LS_B turn off at zero
+    current while HS_A and LS_B stay on (mask idx 4 and 7 only). The right-limit row moves
+    i(L_leak) from −1.99e-7 A to **+**6.25e-2 A and reads v(pri_pos) = 2.4e12 V. (An earlier
+    text gave −6.25e-2 A: a sign error.) The same event at 320.18 µs reads +2.9e-4 A and
+    1.6e10 V, and at 370.48 µs it reads −8.4e-7 A and 1.5e8 V. So the spike does not need a
+    current jump.
+  - **Snubbed (the shipped script: 100 Ω / 1 nF across the secondary).** At 400.4843 µs the
+    right-limit row keeps every inductor current: i(L_leak) goes −2.07242e-6 → −2.07229e-6 A.
+    Only v(pri_pos) jumps, 97 V → 3.1e10 V. `simulate()` warns on it.
+  - The stored samples are continuous in both cases (max |v(pri_pos)| 100.1 V bare, 108.3 V
+    snubbed).
+  - Why the engine and not the circuit (review of 2026-12-11; I did not re-run these):
+    - the circuit is well-posed at that instant (HS_A and LS_B on, D1 and D4 on, RC across the
+      secondary);
+    - there is no warning with `enable_substep_state_correction=False` (max 171 V), and none
+      with the split on at dt 10 ns or 5 ns on the snubbed case;
+    - `engine='exact'` is clean.
+  - No KPI is affected. V_out over the last 30 % of 1 ms reads 15.62723 / 15.62756 / 15.62730 V
+    at dt 20 / 10 / 5 ns, and 15.62706 V on the exact engine.
+  - A smaller circuit (full bridge into L, R or L‖R, no transformer) did not reproduce it.
+  - The warning's advice ("add a snubber") does not apply: the shipped script has one.
+
+  Done when the right-limit row at a zero-current diode turn-off keeps every inductor current
+  to round-off and every node voltage within the circuit's range, in both cases of the probe,
+  and the shipped script prints no voltage warning. Open (C++)
 - [ ] 13.14 (2026-12-11) `compute_dc_op` on a PWL diode bridge whose source is exactly 0 V at
   `t_eval` reports "the PWL diode states never settled" (16 rounds). Reproducer
   `probes/dc_bridge_zero_volt_tie.py`: a single-phase bridge, ideal diodes (V_th = 0), a sine
@@ -863,6 +897,16 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   2 % at `trbdf2` defaults (a step bound on the ramps of the sources that drive a gate, or
   an error signal from the device), with a test on (c). Implementation and acceptance numbers:
   `update-trbdf2-commutation-resolution` (task 2.1). Open (C++)
+- [ ] 13.17 (2026-12-11, pre-existing; found by the third-lot review, its `work/cmp_buck.py`)
+  The kernel control graph of `bind_pi_to_switch` is not the same loop when its
+  `step_observer` is passed natively and when it is called from a Python wrapper
+  (`lambda t, x: loop.step_observer(t, x)`). On the `run_buck_closed_loop.py` plant, the
+  native observer ticks the PI 2000 times and the wrapped one 2001: the wrapper adds a tick
+  at t = t_end. The duty values differ by up to 1.1e-4 from the first tick on. The
+  `bind_pi_to_switch` docstring implies the two forms are interchangeable. Not measured
+  here; the numbers are the review's. Done when both forms give the same tick count and
+  bit-identical duty on that plant, or the docstring states the difference with its cause,
+  with a test either way. Open (C++ / control)
 
 ## 14. Verification
 - [ ] 14.1 Per landed item: the gates of `AGENT_RULES.md` (identity, ctest, full pytest,

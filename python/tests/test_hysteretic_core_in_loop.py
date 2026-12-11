@@ -243,3 +243,24 @@ def test_the_replay_reports_the_laws_differential_susceptibility():
     assert rel.max() < 5.9e-2
     # μ_r on the ascending and descending branches differ at the same H (hysteresis)
     assert d.max() / d.min() > 10.0
+
+
+def test_dM_dH_before_the_first_move_takes_that_moves_direction():
+    """jiles-atherton 1.5 (review L8): samples where H holds before it first
+    moves take the direction of that first move, here downward; a current that
+    never moves gives NaN. Replayed on a hand-made current (the replay reads
+    only `times` and `i(name)`)."""
+    from types import SimpleNamespace
+
+    from pulsim.hysteresis import _dM_dH
+
+    _, _, _, h, _ = _ac_run(5e-6, t_end=1e-4)
+    i = np.array([1.0, 1.0, 1.0, 0.9, 0.8, 0.7])
+    fake = SimpleNamespace(times=np.arange(6) * 1e-5, i=lambda name: i)
+    loop = h.bh_loop(fake)
+    down = [_dM_dH(h.params, H, M, -1.0) for H, M in zip(loop.H[:3], loop.M[:3])]
+    up = [_dM_dH(h.params, H, M, 1.0) for H, M in zip(loop.H[:3], loop.M[:3])]
+    assert np.array_equal(loop.dM_dH[:3], down)
+    assert not np.allclose(down, up, rtol=1e-3)   # the two directions differ here
+    held = SimpleNamespace(times=np.arange(3) * 1e-5, i=lambda name: np.ones(3))
+    assert np.all(np.isnan(h.bh_loop(held).dM_dH))

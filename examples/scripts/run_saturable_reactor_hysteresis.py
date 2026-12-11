@@ -20,24 +20,34 @@ left by the previous shutdown (M0 = +0.8 M_s, the same polarity as the
 first half-cycle's flux). The remanence adds to the flux swing and
 drives the first cycle deep into saturation.
 
+The winding resistance is 0.5 ohm, so V_pk/R = 650 A lies well above
+both inrush peaks: the saturated core (its air-core reactance, about
+0.32 ohm), not the resistor, sets them. (At 5 ohm the cap was 65 A and
+the remanence case sat at 99.6 % of it.) The core is the shipped
+``si_steel_m19`` Jiles-Atherton set, which gives mu_r of about 217 at
+rated flux (1.48 T at 5426 A/m). That is an illustrative set, not a
+datasheet M19 (real M19 is in the thousands), so the magnetising
+currents below are larger than a real 230 V transformer's.
+
 What you should see (measured)
 ------------------------------
-Part 1 (last cycle; the loop areas move 0.15 % at dt = 5 us, the rest
+Part 1 (last cycle; the loop areas move 0.13 % at dt = 5 us, the rest
 less than 0.01 %):
 
       V/V_rated   B_pk [T]   H_pk [A/m]   loop [J/m^3]   I_pk [A]
-        0.25       0.37       1050.7        440.8        0.901
-        0.50       0.74       1889.2        967.4        1.619
-        0.75       1.12       3079.8       1501.3        2.640
-        1.00       1.48       5408.6       2035.3        4.636
-        1.15       1.69       8840.1       2345.6        7.577
+        0.25       0.37       1054.3        451.7        0.904
+        0.50       0.74       1883.0        980.2        1.614
+        0.75       1.11       3060.7       1515.7        2.623
+        1.00       1.48       5425.5       2051.8        4.650
+        1.15       1.71       9295.6       2365.9        7.968
 
 From rated to 115 % the voltage rises 15 % and the magnetising current
-63 %: the knee of the core.
+71 %: the knee of the core.
 
-Part 2: first-cycle peak current 49.35 A from a demagnetised core
-(the zero-crossing doubling of the flux alone saturates it), 64.76 A
-from the 0.8 M_s remanence.
+Part 2: first-cycle peak current 296.80 A from a demagnetised core
+(the zero-crossing doubling of the flux alone saturates it), 533.04 A
+from the 0.8 M_s remanence: the remanence makes the inrush 1.8 times
+larger (both unchanged to the printed digit at dt = 10 and 5 us).
 """
 
 from __future__ import annotations
@@ -50,7 +60,7 @@ import pulsim as p
 
 V_RATED = 230.0 * math.sqrt(2.0)   # 230 V RMS
 F_LINE = 50.0
-R_WINDING = 5.0                    # winding + source resistance [ohm]
+R_WINDING = 0.5                    # winding + source resistance [ohm]
 N_TURNS = 350
 L_PATH = 0.30                      # mean magnetic path [m]
 A_CORE = 20e-4                     # 20 cm^2
