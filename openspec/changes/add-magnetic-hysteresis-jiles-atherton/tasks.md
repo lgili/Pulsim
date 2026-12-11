@@ -62,6 +62,16 @@
   replays JA on a linear PSFB's magnetising current after the run and
   prints an iGSE figure from the circuit's B(t) beside it; the
   transformer is not hysteretic in the loop.)
+  Tried 2026-12-11 (`feat/3.2-finish`, not shipped): that PSFB with an ideal 2:1 transformer
+  and the in-loop JA core (ferrite N87 set, N = 6 on ETD49) across its primary, 1 ms. J-A loop
+  loss 6.55 W at dt 50 ns, 6.89 W at dt 25 ns (5 % apart); iGSE on the run's B(t) 5.66 W
+  (J-A / iGSE 1.16); B_pk 0.062 T. Not shipped because every variant prints warnings a shipped
+  script may not: on the fixed engine 70 (dt 50 ns) / 11 (dt 25 ns) current cuts of `L_leak`,
+  Newton re-steps, roundoff acceptances and "diode event iteration failed to settle"; a
+  100 Ω / 1 kΩ damper across `L_leak` does not clear them; `engine='trbdf2'` aborts at t = 0
+  ("Newton failed at t = 0.000000 with h already at h_min", worst at pri_pos). The v_m·i_m
+  sample trapezoid read 7.16 W against the loop's 6.55 W: a switched-node sample integral,
+  not a loss figure. Open: a warning-free in-loop PSFB (the trbdf2 start first)
 - [x] 4.3 `examples/yaml/hysteretic_inductor_demo.yaml` — depends on YAML support.
   (Reconciled 2026-11: shipped as examples/hysteretic_inductor_demo.yaml;
   it loads and simulates as its header says: 0.06 s at dt = 2e-5,
