@@ -212,7 +212,7 @@ def _numeric(e, num) -> bool:
 def test_no_sample_statistic_beside_a_variable_step_run():
     bad = []
     for f, src in _sources():
-        rel = str(f.relative_to(ROOT))
+        rel = f.relative_to(ROOT).as_posix()   # ALLOW keys use "/" (Windows: "\\")
         stats, var = _scan(src)
         if stats and var and rel not in ALLOW:
             bad.append(f"{rel}: sample statistic at line(s) {stats[:5]}, "
