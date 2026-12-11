@@ -249,7 +249,7 @@ def operating_point_report(p: HalfBridgeParams) -> str:
         "Rail-split input",
         "  Each cap on the input bus holds V_g/2.",
         f"  Switch voltage stress (per switch off): {p.V_g:.0f} V",
-        f"  (vs forward: 2·V_g during reset, vs full-bridge: V_g)",
+        "  (vs forward: 2·V_g during reset, vs full-bridge: V_g)",
         "",
         "Filter dynamics (same as forward / buck)",
         f"  L           = {p.L * 1e6:8.3f} µH",

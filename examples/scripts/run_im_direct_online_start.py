@@ -108,7 +108,7 @@ def main():
     omega_final = motor.mech.omega_rad_s
     slip_final = (omega_sync - omega_final) / omega_sync
 
-    print(f"\n  Result:")
+    print("\n  Result:")
     print(f"    ω_final  = {omega_final:.2f} rad/s "
           f"({omega_final * 60 / (2*math.pi):.1f} rpm)")
     print(f"    slip     = {slip_final*100:.2f} %")

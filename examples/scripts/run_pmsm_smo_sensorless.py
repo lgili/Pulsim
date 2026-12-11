@@ -58,7 +58,7 @@ T_END    = 0.2              # 200 ms — PLL settles in ~50 ms
 
 
 def main():
-    print(f"  Synthetic PMSM trace:")
+    print("  Synthetic PMSM trace:")
     print(f"    ω_m_true  = {OMEGA_M:.2f} rad/s")
     print(f"    ω_e_true  = {OMEGA_E:.2f} rad/s ({F_E_HZ:.1f} Hz elec)")
     print(f"    E_peak    = {E_PEAK:.4f} V")
@@ -117,7 +117,7 @@ def main():
     omega_hat_ss = float(np.mean(log_omega_hat[steady]))
     omega_err_pct = (omega_hat_ss - OMEGA_E) / OMEGA_E * 100.0
 
-    print(f"\n  SMO performance (after 50 ms lock-in window):")
+    print("\n  SMO performance (after 50 ms lock-in window):")
     print(f"    θ̂ error  : peak {math.degrees(err_peak):.2f}°, "
           f"RMS {math.degrees(err_rms):.2f}°")
     print(f"    ω̂        : {omega_hat_ss:.2f} rad/s "

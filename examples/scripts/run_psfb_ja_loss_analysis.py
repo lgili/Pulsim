@@ -108,7 +108,6 @@ def main():
     i_m = lam / L_P
     period = 1.0 / F_PWM
     last = times >= times[-1] - period
-    v_out = states[:, b.node_id_of("vout")] - states[:, b.node_id_of("rect_neg")]
     B_circ = lam / (N_PRIMARY * A_CORE)
     B_circ_pk = 0.5 * float(np.ptp(B_circ[last]))
 

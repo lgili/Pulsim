@@ -190,7 +190,7 @@ def main():
     # grid, unlike a plain mean over the samples of a variable-step run.
     t_ss = T_END - 20e-3
     mask = times >= t_ss
-    print(f"\n  KPI (last 20 ms):")
+    print("\n  KPI (last 20 ms):")
     print(f"    ω mean        = {p.time_average(times, omega, t_from=t_ss):.2f} rad/s")
     print(f"    θ_m turns     = {theta_m[-1]/(2*math.pi):.2f}")
     print(f"    |i_a|_peak    = {np.abs(i_a[mask]).max():.2f} A")
