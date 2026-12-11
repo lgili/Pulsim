@@ -3,13 +3,26 @@ sample of the perf buck on pwl, dt 1e-7, store_every 1 and 100. Task 7.7 baselin
 
 Run once per build: PYTHONPATH=<build>/python python3 audit_rows_1_20.py
 """
-import sys
 import time
 
 import numpy as np
-sys.path.append("/Users/lgili/pulsim_wt/core_review_2026-11/perf")
+
 import pulsim as p
-from common import buck
+
+
+def buck():
+    """The perf buck of the core review (its perf/common.py, inlined)."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 24.0)
+    b.add_mosfet("Q1", "vin", "sw")
+    b.add_diode("D1", "gnd", "sw", 1e3, 1e-9)
+    b.add_inductor("L", "sw", "vout", 100e-6)
+    b.add_capacitor("C", "vout", "gnd", 47e-6)
+    b.add_resistor("RL", "vout", "gnd", 10.0)
+    pwm = p.make_pwm_switch_fn(100e3, 0.5, b.switch_index_of("Q1"), b.graph.num_switches)
+    return b, pwm
+
+
 print(p.__file__, p.__version__)
 T, DT = 10e-3, 1e-7
 for se in (1, 100):
