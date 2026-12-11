@@ -678,9 +678,9 @@ def test_multimask_narrow_window_is_taken_by_the_pwl_edge_split():
     # event-queue 1.3: with enable_substep_state_correction the fixed engine
     # splits its step at next_edge, so a 1 us window between grid points
     # (dt = T/7) is taken every period: i_L(20 T) is the exact solution with
-    # the windows (measured -9.6e-6, the trapezoid's own error: the run
-    # without them misses its own exact solution by -9.5e-6), 1e-3 away from
-    # the one without. Without the split the window is not seen.
+    # the windows (loop 10.001 Ohm: the switch's 1 mOhm; measured +1.1e-7, the
+    # run without the split +1.5e-7 from its own solution, fuzz spread < 2e-14),
+    # 1e-3 away from the one without. Without the split the window is not seen.
     T = 1e-3
 
     def i_end(window):
@@ -688,7 +688,7 @@ def test_multimask_narrow_window_is_taken_by_the_pwl_edge_split():
         for j in range(20):
             for t1, v in (((j + 0.5) * T, 10.0), ((j + 0.501) * T, 0.0 if window else 10.0),
                           ((j + 1) * T, 10.0)):
-                i, t = v / 10 + (i - v / 10) * math.exp(-10 * (t1 - t)), t1
+                i, t = v / 10.001 + (i - v / 10.001) * math.exp(-10.001 * (t1 - t)), t1
         return i
 
     hi = p.SwitchStateMask(2)
@@ -705,8 +705,8 @@ def test_multimask_narrow_window_is_taken_by_the_pwl_edge_split():
         got[split] = float(np.asarray(r.i("L"))[-1])
         if split:
             assert r.n_restart_steps >= 40                # every edge restarts
-    assert got[True] == pytest.approx(i_end(True), rel=2e-5)
-    assert got[False] == pytest.approx(i_end(False), rel=2e-5)
+    assert got[True] == pytest.approx(i_end(True), rel=2e-6)
+    assert got[False] == pytest.approx(i_end(False), rel=2e-6)
 
 
 def test_pwm2_on_trbdf2_unchanged_by_the_adapter():
