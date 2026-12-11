@@ -725,6 +725,15 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   log line 2418; not in the repository: re-measure and locate the bound in the code first).
   Done when: the bound in the code is the derived one, or the 1e-2 is justified in a comment
   with its derivation
+- [ ] 13.10 Restart rule cost on Newton circuits: on `engine='pwl'`, the MOSFET Level-1 probe
+  circuit (`openspec/changes/update-linear-time-assembly/probes/golden_baseline.py::mos_l1`,
+  `dt` = 1e-7, 5e-4 s) takes 44,203 Newton solves / 120,739 iterations and 75.9 ms with the
+  default restart rule against 5,000 / 13,054 and 5.1 ms with `discontinuity_restart=False`
+  (400 restart steps, about 98 solves each; measured on 3.1.0, 2026-12-10). Re-measured
+  2026-12-10 on the 3.2 line (extension 3c7b86c0), twice: 44,203 / 120,739, 75.3 and 75.1 ms,
+  400 restart steps, against 5,000 / 13,054, 5.2 and 5.1 ms (the counters identical to 3.1.0's).
+  Done when: the cause is diagnosed and the restart steps cost a small multiple of an ordinary
+  step, or the cost is documented in `docs/known-limitations.md` with the workaround
 
 ## 14. Verification
 - [ ] 14.1 Per landed item: the gates of `AGENT_RULES.md` (identity, ctest, full pytest,
