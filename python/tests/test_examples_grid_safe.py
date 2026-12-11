@@ -81,15 +81,15 @@ ALLOW: dict[str, str] = {
 
 def _sources():
     for f in sorted((EXAMPLES / "scripts").glob("*.py")):
-        yield f, f.read_text()
+        yield f, f.read_text(encoding="utf-8")
     # the projects' helper modules (*_model.py) and validation scripts; the
     # _build_*.py generators only hold notebook text, scanned as the notebooks
     for f in sorted((ROOT / "projects").rglob("*.py")):
         if not f.name.startswith("_build_"):
-            yield f, f.read_text()
+            yield f, f.read_text(encoding="utf-8")
     nbs = sorted(EXAMPLES.rglob("*.ipynb")) + sorted((ROOT / "projects").rglob("*.ipynb"))
     for f in nbs:
-        cells = json.loads(f.read_text())["cells"]
+        cells = json.loads(f.read_text(encoding="utf-8"))["cells"]
         code = ["".join(c["source"]) for c in cells if c["cell_type"] == "code"]
         # IPython magics / shell lines are not Python
         yield f, "\n".join("\n".join(ln for ln in s.splitlines()
