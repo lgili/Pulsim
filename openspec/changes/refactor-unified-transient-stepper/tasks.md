@@ -123,7 +123,7 @@ at equal times or time-weighted measures, never sample means.
 
 ## 11. Retire the dead integrators
 - [ ] 11.1 Move the tests of the V0 overload to the stepper; delete `run_transient.hpp:179-265`
-- [ ] 11.2 Deprecate `core/include/pulsim/integrators/`, `dopri5_solve`, `radau_iia3_solve`, `python/pulsim/integrators.py`, `python/pulsim/adaptive.py` (warning for one release), then delete (**BREAKING**)
+- [ ] 11.2 Deprecate `core/include/pulsim/integrators/`, `dopri5_solve`, `radau_iia3_solve`, `python/pulsim/integrators.py`, `python/pulsim/adaptive.py` (warning for one release), then delete (**BREAKING**) — partial (status read 2026-12-11, `feat/3.2-finish`): the Python half warns since ec4bd141 (`DormandPrince5`, `RadauIIA3` via `integrators._deprecated`, `run_transient_adaptive`; `DeprecationWarning` naming 4.0 and the replacement, CHANGELOG [Unreleased] Deprecated); `_pulsim.dopri5_solve` / `radau_iia3_solve` have no warning yet (an extension change, remove-2x-legacy-paths 1.2); the deletion is the 4.0 release
 - [ ] 11.3 (not doing: the four recorded-only fields are named nowhere and the line reference is stale, DECISIONS 37) Remove the four recorded-only fields' consumers (`__init__.py:2391-2415`)
   - For the owner (sweep 3): neither proposal nor design names the four fields and the line reference is stale (`__init__.py` has moved by thousands of lines); the task cannot be checked as written
 - [ ] 11.4 Oracle: suite; stub check; docs build
