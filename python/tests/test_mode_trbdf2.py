@@ -12,6 +12,16 @@ import pulsim as p
 from tests.oracles import lcp_pulsim_bridge as B
 from tests.test_mode_pwl import BRIDGES, LCP_LIST, T, _buck
 
+from tests._esdirk43_param import generate, trbdf2_integrator  # noqa: E402,F401
+
+# the variable-step event tests also run on integrator='esdirk43'
+# (add-high-order-stiff-integrator 4.3; see tests/_esdirk43_param.py)
+pytestmark = pytest.mark.usefixtures("trbdf2_integrator")
+
+
+def pytest_generate_tests(metafunc):
+    generate(metafunc)
+
 GON, GOFF = 1e3, 1e-9
 
 
