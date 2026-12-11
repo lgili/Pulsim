@@ -11,7 +11,7 @@ landed common instants). A 1 % error in PMSM psi_pm or J, IM J, R_r or L_m,
 line Z0 or delay fails that criterion on both engines (self-check below).
 (IM L_lr and PMSM L_d move them 4e-3 and 9e-3, too.) Not seen: a parameter
 whose 1 % moves the read probes by less than the band within 20 us; load
-torque and friction B were not measured).
+torque and friction B were not measured.
 """
 
 from __future__ import annotations
