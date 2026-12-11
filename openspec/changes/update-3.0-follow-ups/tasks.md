@@ -536,6 +536,15 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
     became a jump. A piece that ends at its own inductor's rest (|i| within the stop tolerance) now counts as
     stopped: no record (was 6.05e-7 J); the mark is off; the decay-into-a-resistor controls still record
 
+- [ ] 9.14 F-R-5 (harness, not the engine; no test mark, lost when the release change's
+  `FINDINGS.md` was retired, restored 2026-12-10 after review): the next-defaults rehearsal's
+  reference + truth phase of `thermal/long_run_drift_buck.yaml` (0.1 s at `dt` = 1e-6;
+  `differential_runner.reference`, then the `exact_truth` solver) took 2763 s (46 min) at a
+  3.27 GB peak, measured alone on cbdce080 (`next_defaults_rehearsal run --circuits
+  thermal/long_run_drift_buck.yaml` under `/usr/bin/time -l`; its 28 cells agree), so the batch
+  rule (30 min / 3 GB) excludes it. Done when the phase fits the batch rule or the circuit is
+  documented as measured alone
+
 ## 10. Docs not re-read under 3.0, and two re-read results nobody explained
 - [ ] 10.1 Enumerate, then re-run, the figures `update-number-changing-release` task 4.5 left
   out: "about 15 figures that need a compiler, a project script or wall time" (4.5 does not list

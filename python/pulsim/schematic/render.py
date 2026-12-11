@@ -299,9 +299,8 @@ def render(
        — neither backend ever shipped a working implementation (both
        raised ``NotImplementedError`` on non-empty input). Component
        placement is governed by the auto-layout. The follow-up work is
-       tracked in ``openspec/changes/archive/2026-12-11-add-schematic-renderer-v2`` and the
-       upstream-bug analysis lives in
-       ``openspec/changes/add-schematic-position-hints``.
+       tracked in ``openspec/changes/add-ai-usage-guide`` (task 12.14); the
+       upstream-bug analysis is in ``netlistsvg_backend.py``.
 
     Args:
         circuit: A Pulsim ``Circuit`` (or anything matching the
@@ -352,7 +351,7 @@ def render(
         # renderer that reuses `elk_bridge.js` for layout. The
         # position-hint pipeline (placing user-specified cells on a
         # semantic grid) is tracked in
-        # ``openspec/changes/archive/2026-12-11-add-schematic-renderer-v2``; until then the
+        # ``openspec/changes/add-ai-usage-guide`` task 12.14; until then the
         # auto-layout governs every cell position.
         from .native_backend import render_native
         if fmt == "svg":

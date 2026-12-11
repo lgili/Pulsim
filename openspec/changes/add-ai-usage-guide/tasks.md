@@ -511,14 +511,14 @@ reproduced every friction item.
       stateful `switch_fn` keyed on `int(t / T)` changing runs about
       10x too many updates; document or detect.
       (Premise gone: 12.10's sub-step sampling lands these pulses on `trbdf2`: sync buck D = 0.03, 50 ns dead times now reads 1.1773 V against 1.1775 V on `pwl`. Truth in `test_trbdf2_robustness.py::test_opaque_sync_buck_lands_its_sub_step_pulses_and_dead_times`: 400 mask changes over 1 ms and QH closed `(D·T − t_d)/T` of the time, rel 1e-6. `dsed` still warns. Guide 3.2 now says which engine samples and that both call the `switch_fn` out of time order, so it must be a pure function of `t`; no detection was added.)
-- [ ] 12.14 (not doing in this change: the work is `add-schematic-renderer-v2` 1.10 / 6.2, where it stays open) `pulsim.schematic.render()` defaults to the pure-Python
+- [ ] 12.14 (open here: `add-schematic-renderer-v2` was archived on 2026-12-11 with every box ticked, so this task is the work's home) `pulsim.schematic.render()` defaults to the pure-Python
       template / force-directed path since the `python_native` (ELK)
       default raised `AttributeError` on every 2.0 builder (0 of 25
       examples). `python_native` and `elk` are opt-in and were not run
       end to end with `elkjs` installed; 16 of the 25 examples match no
       template and get an overlapping force-directed sketch. Owned by the
       planned `narrow-schematic-renderer` change.
-      (Still open. The `narrow-schematic-renderer` change never existed; the work belongs to `add-schematic-renderer-v2` (tasks 4.3 and 6.2). An end-to-end `elkjs` run needs a download not made here.)
+      (Still open. The `narrow-schematic-renderer` change never existed, and `add-schematic-renderer-v2` (archived 2026-12-11) closed its tasks 4.3 and 6.2 on the template path only. What is left, all here: (a) decide whether `python_native` (ELK) becomes the default again or the pure-Python template / force-directed path stays it; (b) run `python_native` and `elk` end to end with `elkjs` installed (needs a download not made in this tree) on the 25 examples; (c) the 16 of 25 examples that match no template are drawn as overlapping force-directed sketches: give them a readable layout (more templates or a layout pass that removes overlaps). Done when (a) is recorded, (b) has a pass / fail table, and no example draws overlapping components.)
 - [x] 12.15 `simulate(LoadedCircuit)` forwards only `t_start`, `t_end`,
       `dt`, `store_every`; the YAML's Newton tolerances and `integrator`
       stay on `loaded.options` unforwarded. The loader's key checks are

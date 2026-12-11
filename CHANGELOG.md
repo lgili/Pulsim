@@ -11804,7 +11804,7 @@ factory returns PulsimSparseLuSolver by default.
   shipped an implementation; both raised `NotImplementedError` on
   non-empty input. The auto-layout path is unchanged. The
   follow-up renderer is tracked as
-  [`add-schematic-renderer-v2`](openspec/changes/archive/2026-12-11-add-schematic-renderer-v2/).
+  [`add-schematic-renderer-v2`](openspec/changes/add-schematic-renderer-v2/).
 - **`KNOWN_LIMITATIONS.md`** — added at the repository root,
   cataloguing every deliberately-deferred item carried into v1.3
   and linking each one back to its OpenSpec proposal or follow-up

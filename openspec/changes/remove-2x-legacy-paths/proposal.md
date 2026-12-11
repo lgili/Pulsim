@@ -41,8 +41,8 @@ shipped.
   decided 2026-12-10: removed when a kernel-side replacement covers everything they do):
   `run_harmonic_balance` and `run_periodic_shooting` (after `update-3.0-follow-ups` group 1 is
   closed), `make_thyristor_switch_fn` and `BlockChain.add_thyristor` (`add_thyristor`), and the
-  DC, BLDC and induction-motor observers (`add_dc_machine`, `add_bldc_mna`,
-  `add_induction_machine_mna`). Kept, with the reason in task 1.3: the PMSM observer (no initial
+  DC, BLDC and induction-motor observers (replaced by `add_dc_machine`, `add_bldc_mna`,
+  `add_induction_machine_mna`; the motor-observer outcome confirmed by the owner on 2026-12-11). Kept, with the reason in task 1.3: the PMSM observer (no initial
   stator current on `add_pmsm_mna`), and the Python-callable adapters of `add_c_block(fn=...)`
   and the control helpers (a feature with a speed caveat, not a legacy path).
 - **BREAKING** Flip the `add_igbt` default to `reverse_blocking=True` (`add-pwl-igbt-and-thyristor`

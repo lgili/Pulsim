@@ -41,8 +41,8 @@ Slice 1 notes (DECISIONS.md): 1.1 header is `core/include/pulsim/xdev/pulsim_xde
 - [x] 4.5 (SymPy in `dev` too: CI runs the tests; skip on win32 — DECISIONS #44) Optional extra `pulsim[codegen]`; a clear error when SymPy or the compiler is missing
 
 ## 5. OSDI host
-- [x] 5.1 Confirm the OSDI descriptor layout and its licence against the project rule; record both in `design.md`
-  - Decided (decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10): the OSDI host relies on the user's own OpenVAF install and compiles against the header that install provides; the OSDI header is not copied into the repository, so the repository carries no OSDI or OpenVAF licence question. Recorded in `design.md` (Stage 3, Open Questions). Closed on this decision
+- [ ] 5.1 (not doing: the host compiles against the header of the user's own OpenVAF install, so the descriptor layout is not confirmed here and no header is copied, decided 2026-12-10, record below) Confirm the OSDI descriptor layout and its licence against the project rule; record both in `design.md`
+  - Decided (decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10): the OSDI host relies on the user's own OpenVAF install and compiles against the header that install provides; the OSDI header is not copied into the repository, so the repository carries no OSDI or OpenVAF licence question. Recorded in `design.md` (Stage 3, Open Questions). Not done as written: un-ticked 2026-12-10 after review (the layout was not confirmed)
 - [ ] 5.2 Adapter: OSDI residuals and Jacobians (resistive, reactive) → `f`, `q`; nodes → pins and internal unknowns; parameters → field table; unsupported features refused by name
 - [ ] 5.3 Test: a Verilog-A diode compiled by the user's tool chain, same circuit in ngspice and Pulsim, within 1e-6 (skipped when the compiler is absent)
   - Still open (decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10): needs OpenVAF and ngspice installed, which is not authorised on the maintainer's machines
