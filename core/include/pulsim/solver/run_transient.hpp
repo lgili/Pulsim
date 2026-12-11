@@ -1148,6 +1148,7 @@ inline SimulationResult run_transient(
     struct RsSub {
         bool arm = false, in = false, want = false;
         bool cap = false;   // the next substep_run takes 2^max_dt_halvings pieces (gate ramp)
+        bool inner = false;   // a piece after substep_run's first: it starts at no event
         Real z = 0;     // the fast mode's z = λh over the whole (sub)step
         Real f = 0;     // its amplitude on the judged diode's crossing signal
         Real tol = 0;   // that signal's noise band (events::held_tolerance)
@@ -2845,6 +2846,12 @@ inline SimulationResult run_transient(
             rl_nc0.clear();
             rl_dep_x.clear();
             rl_sl0.clear();
+            // a sub-step piece after the first starts inside the sub-stepped span, where
+            // nothing jumps (a piece cut at a located crossing in it still probes): its
+            // probe solves (3.9 a piece on mos_l1, 59 % of the run's Newton solves) found
+            // nothing on 6300 of 6300 pieces, and every run measured is bit for bit the
+            // same without them (update-3.0-follow-ups 13.10)
+            if (rs_sub.in && rs_sub.inner && !ip_ev) return false;
             if (ents.empty() &&
                 hs.get<pwl::SaturableInductorHistory>().entries().empty() &&
                 hs.get<pwl::NonlinearCapacitorHistory>().entries().empty()) {
@@ -7479,7 +7486,9 @@ inline SimulationResult run_transient(
                     const bool last = k + 1 == n;
                     const Real hk = last ? (a + h) - ta : hu;
                     const Size j0 = lines.n;
+                    rs_sub.inner = k > 0;
                     lined(lined, rei, ta, hk, k == 0 ? loc : kGamma * hk, k == 0 && ev);
+                    rs_sub.inner = false;
                     // a sub-step's start is quadrature only, no event row
                     if (k > 0 && j0 < lines.n && j0 < lines.cap && lines.t[j0] == ta) lines.held[j0] = true;
                     if (!last) commit_backward_euler(be_commit_h);

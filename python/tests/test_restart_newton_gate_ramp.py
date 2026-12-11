@@ -194,3 +194,26 @@ def test_a_newton_port_refuses_tables_and_heat_by_name():
         b.set_device_losses("Q", Tj=25.0, conduction="table")
     with pytest.raises(ValueError, match="electrical conduction energy only"):
         b.set_device_losses("Q", Tj=25.0, heat_node="g")
+
+
+def test_inner_ramp_pieces_skip_the_consistent_start_probe():
+    """update-3.0-follow-ups 13.10: a gate ramp's pieces after the first start at no event;
+    their consistent-start probe found nothing on 6300 of 6300 pieces of the mos_l1 chopper
+    and was 59 % of its Newton solves. Measured 2026-12-11: 44203 -> 19003 solves (restart
+    off: 5000), 75.9 -> 33.9 ms, waveform bit-identical. Bound 4.5x the restart-off count:
+    3.80x measured, 18 % margin for a platform's round-off; 8.84x before."""
+    import sys  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "openspec/changes/"
+                           "update-linear-time-assembly/probes"))
+    import golden_baseline as g  # noqa: PLC0415
+
+    n = []
+    for dr in (True, False):
+        b, sw = g.mos_l1()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, 5e-4, engine="pwl", dt=1e-7, switch_fn=sw, discontinuity_restart=dr)
+        n.append(r.newton.solves)
+    assert r.n_restart_steps == 0 and n[0] <= 4.5 * n[1], n

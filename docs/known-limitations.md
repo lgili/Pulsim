@@ -430,7 +430,14 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   (the MOSFET's 1 ps fall at the default cap) is the cut-set record,
   caused by the device, as before. Only ramps inside the restart's steps
   are sub-stepped (a gate ramp longer than the restart window's three
-  steps is integrated as before past them). Every other Newton law
+  steps is integrated as before past them). The pieces cost Newton solves: on the
+  Level-1 MOSFET chopper (`mos_l1` in
+  `openspec/changes/update-linear-time-assembly/probes/golden_baseline.py`, dt = 1e-7,
+  5e-4 s) its 400 restart steps take about 35 solves each against one for an ordinary
+  step: 19,003 solves and 33 ms against 5,000 and 5 ms with `discontinuity_restart=False`
+  (2026-12-11). Each such step is cut into about 17 pieces, each of two Newton
+  stages. Where that cost matters more than the ramp's booking, `discontinuity_restart=False` or a lower
+  `max_dt_halvings` (below 6 the ramp is not sub-stepped) removes it. Every other Newton law
   (saturable inductors, nonlinear capacitors, Lauritzen diodes, an IGBT
   tail, machines, external devices) keeps the corners unlanded: the ramp's
   own piece and the decay after its end are not sub-stepped there (the

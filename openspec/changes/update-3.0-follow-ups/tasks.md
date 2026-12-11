@@ -774,7 +774,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   log line 2418; not in the repository: re-measure and locate the bound in the code first).
   Done when: the bound in the code is the derived one, or the 1e-2 is justified in a comment
   with its derivation
-- [ ] 13.10 Restart rule cost on Newton circuits: on `engine='pwl'`, the MOSFET Level-1 probe
+- [x] 13.10 Restart rule cost on Newton circuits: on `engine='pwl'`, the MOSFET Level-1 probe
   circuit (`openspec/changes/update-linear-time-assembly/probes/golden_baseline.py::mos_l1`,
   `dt` = 1e-7, 5e-4 s) takes 44,203 Newton solves / 120,739 iterations and 75.9 ms with the
   default restart rule against 5,000 / 13,054 and 5.1 ms with `discontinuity_restart=False`
@@ -783,6 +783,25 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   400 restart steps, against 5,000 / 13,054, 5.2 and 5.1 ms (the counters identical to 3.1.0's).
   Done when: the cause is diagnosed and the restart steps cost a small multiple of an ordinary
   step, or the cost is documented in `docs/known-limitations.md` with the workaround
+  Diagnosed 2026-12-11 (Newton solves counted per phase, temporary instrumentation):
+  | circuit (pwl, dt 1e-7) | restart steps | solves rule on / off | per restart step |
+  |---|---|---|---|
+  | `mos_l1`, 5e-4 s | 400 | 44,203 / 5,000 | 98: 16.75 pieces (gate-ramp sub-steps at the cap) × (stage 1 + consistent-start probe 3.9 + stage 2 and its re-takes) + 0.5 edge-mode |
+  | `shockley_buck`, 1e-3 s | 600 | 12,083 / 10,000 | 3.5: stage 1, probe 2, stage 2, locator 0.5 |
+  | PWL-diode `buck`, 2e-3 s | 1,259 | no Newton; 107 restart factorizations, 4.0 / 2.7 ms | |
+  | linear RC, 2e-4 s | 5 | no Newton; 6 restart factorizations | |
+  No Newton retries, dt-retry ladders or failed solves (iterations per solve at most 7).
+  The mos_l1 cost was the gate-ramp sub-stepping (`substep_run` at the cap, by design: the
+  gate creates a fast mode inside the ramp, DECISIONS "Newton ramp") and, in it, the
+  consistent-start probe of every piece after the first: 26,200 solves (59 %), and on 6300 of
+  6300 such pieces it found nothing (no jump, move or kink). Fixed: those pieces skip the probe
+  (a piece cut at a located crossing inside them still probes). 44,203 -> 19,003 solves,
+  120,739 -> 55,240 iterations, 75.9 -> 33 ms; waveforms bit-identical on mos_l1 and
+  shockley_buck, on the 52 pwl golden and 339 reference digests, and on 4,059 `simulate`
+  results of 109 restart / split / event / device test files. The remaining ~35 solves per restart
+  step are the pieces' two stages: documented in `docs/known-limitations.md` with the
+  workarounds (`discontinuity_restart=False`, `max_dt_halvings` < 6). Pinned:
+  `test_restart_newton_gate_ramp.py::test_inner_ramp_pieces_skip_the_consistent_start_probe`
 - [ ] 13.11 (split from 13.6, 2026-12-10) The fixed engine's cut row after a leakage cut that
   turns on no plain diode, or that the collapse's jump does not resolve (four-winding push-pull),
   still reads `v = i·R_off` (`docs/known-limitations.md`). Open
