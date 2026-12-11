@@ -1,6 +1,6 @@
 Sources: `docs/known-limitations.md`, `docs/release-3.0-notes.md` "Known limitations that ship",
 `CHANGELOG.md` [3.0.0], the tests named below, `update-number-changing-release/tasks.md` and
-`FINDINGS.md`, and the maintainer's state log (`/Users/lgili/pulsim_wt/STATE.md`, blocks of
+its `FINDINGS.md` (retired by 11.1: groups 9 and 12 here are the current lists), and the maintainer's state log (`/Users/lgili/pulsim_wt/STATE.md`, blocks of
 2026-12-05; outside the repository). Read on the release tip plus one docs commit (47c20ca4).
 "Round-off draw": the circuit's parameters moved by about 1e-12 relative, the population
 graded, never one run. Every fix follows `/Users/lgili/pulsim_wt/AGENT_RULES.md` (cross-platform
@@ -503,7 +503,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
 - [ ] 9.11 F-R-6 (harness, not the engine): the output-rule referee's memory peak is 200.9 MB
   against 155.5 MB on the integration build for the same 18 windows. Strict mark
   `test_release_findings_f4.py::test_f_r_1_the_referee_keeps_one_window_not_the_chain`
-- [ ] 9.12 Release-labelled marks not indexed in `FINDINGS.md` (found while checking; same
+- [ ] 9.12 Release-labelled marks not indexed in the retired `FINDINGS.md` (found while checking; same
   done rule): "release finding F5 (c)" (`test_exact_settle_decisions.py`: the exact engine turns
   D6 off at D2's turn-on, 1.35 µs before its own turn-off); "open (group F, item 6)"
   (`test_release_findings_f3.py`: whether a 0.1 ns parasitic RC is projected or resolved depends
@@ -513,7 +513,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   `test_branch_form_reproduces_the_conductance_form`, lines 105-115); and two strict marks whose
   reason names a finding recorded as closed, each re-labelled or fixed:
   `test_switch_state_record.py::test_reference_bridge_charge_and_source_kcl[0.0-pwl]` (reason
-  F-2-3; `FINDINGS.md` lists F-2-3 as closed) and the `rl_load-dsed` cell of
+  F-2-3; the retired `FINDINGS.md` listed F-2-3 as closed) and the `rl_load-dsed` cell of
   `test_restart_scoreboard_findings.py::test_a_collapsed_transient_at_a_turn_off_is_recorded`
   (lines 117-134; exact engine at its default options; reason F-SB-3, while CHANGELOG.md
   "Exact engine: every event projection is recorded, rule on or off (F-R-3, F-SB-3)" says the
@@ -561,13 +561,13 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   JUnit file (`pytest19.xml`, run 19, 2026-11-29: 23 open / 58 closed). Since then: F-X-7 and
   F-5-6 lost their marks, and several marks above (9.12, 9.13) are not indexed. Both files move
   when the release change is archived, so the owner does not archive it until 11.1 is done.
-- [ ] 11.1 Before `update-number-changing-release` is archived: retire `FINDINGS.md` and
+- [x] 11.1 Before `update-number-changing-release` is archived: retire `FINDINGS.md` and
   `probes/findings_index.py` (replace `FINDINGS.md` by a pointer to groups 9 and 12 here, delete
   the generator), and point every reference to them in this change at groups 9 and 12. Done
   when: every finding id in the expected-failure reasons of `python/tests` and in the doctest
   `xfail` markers under `docs/` appears in exactly one current list (groups 9 and 12 of this
   change), and the release change can be archived with no stale index
-- [ ] 11.2 One id names two findings: in `FINDINGS.md` (lines 55-61) and the doctest marker of
+- [x] 11.2 One id names two findings: in `FINDINGS.md` (lines 55-61) and the doctest marker of
   `docs/tutorials/11-electrothermal-plecs-buck.md` (line 170) it is the closed-loop junction
   temperature of group 12; in `python/tests/test_release_findings_f.py`
   (`test_fx8_seven_bridges_a_non_decaying_fast_mode_does_not_cut_to_its_time_constant` and the
@@ -575,6 +575,18 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   is the exact engine's output-rule cost on branch-form bridges, recorded as fixed. Done when:
   one of the two is renamed (in the tests and docs that name it; the released CHANGELOG entry is
   not rewritten, a later entry says which name now means what), so each id names one finding
+- Done 2026-12-10 (11.1, 11.2): `FINDINGS.md` is now a pointer to groups 9 and 12 and
+  `probes/findings_index.py` is deleted (no test read either). Checked by an AST scan of every
+  `xfail` mark in `python/tests` (reasons given inline, through a module constant, or through
+  `benchmarks/tools/counters.py` `SKIP`) and of every `doctest: xfail` marker under `docs/`
+  (none left since 12.3): the ids are F-2-2 (9.1), F-X-3 (9.5), F-Y-5 (9.6), F-Y-6 (9.7),
+  F-Y-7 (9.8), F-Y-8 (9.9), F-4-5 and F-SB-2 (9.10), F-R-6 (9.11), F-SB-3 and "F5 (c)" (9.12),
+  each in exactly one item; the unnumbered labels ("release group C2, task 3", "trap 9",
+  "group F, item 6", "RELEASE_OPEN_DEFECTS (a)", `_BRIDGE_SPLIT`) are each in one item of 9.10
+  or 9.12. The junction-temperature finding (group 12) is renamed F-X-9; F-X-8 keeps its use in
+  the tests, the C++ comments and CHANGELOG [3.0.0] (the output-rule cost); CHANGELOG
+  [Unreleased] says so. The release change still needs its own archive decision (11.1 only
+  removes the stale index)
 
 ## 12. Closed-loop junction temperature first order in `dt` under the restart rule
 - Symptom: tutorial 11's PLECS-XML buck (20 kHz, closed-loop junction temperature,
@@ -583,7 +595,8 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   `dt`), against a `dt` -> 0 limit of about 71.145 °C (restart rule off: 71.182 °C at 1e-6,
   71.149 °C at 1e-7; averaged model 71.205 °C). The booked energies agree with the 1e-7 run to
   5e-4 and the event currents to 1e-6 (as recorded; where the error enters is not established).
-- Today: `FINDINGS.md` lines 55-61 ("none parked" there); the doctest `xfail` marker at
+- Release finding F-X-9 (named F-X-8 in the retired `FINDINGS.md`, renamed by 11.2).
+- Today (2026-12-05, before 12.3): `FINDINGS.md` lines 55-61 ("none parked" there); the doctest `xfail` marker at
   `docs/tutorials/11-electrothermal-plecs-buck.md` line 170, run by
   `python/tests/test_doc_snippets.py`. Not in `docs/known-limitations.md` or the release notes.
 - [x] 12.1 Re-measure the four values on today's main (rule on and off)

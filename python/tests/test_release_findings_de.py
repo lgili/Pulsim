@@ -1,6 +1,6 @@
 """Release findings, groups D and E (and F-6-1): the variable-step engine
 and the control tick. Each test reproduces a finding of
-openspec/changes/update-number-changing-release (FINDINGS.md) with the
+openspec/changes/update-number-changing-release (open ones: update-3.0-follow-ups group 9) with the
 release behaviour turned on EXPLICITLY on the PR line, against an
 independent truth; the trace evidence is in
 openspec/changes/update-number-changing-release/fixes/group-de.md."""
