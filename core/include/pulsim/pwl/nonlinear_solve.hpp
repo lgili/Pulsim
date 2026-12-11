@@ -910,6 +910,11 @@ inline void solve_with_newton_in_place(
             // and then cut the cycle's 1.5e-5 V steps to 4.8e-8 V, which the
             // acceptance windows read as still contracting: the solve was
             // declined at h_min. Path only; the fixed engine is unchanged.
+            // The cap is relative to the LARGEST start component, so beside an
+            // unrelated 1 MV node a 1 V junction step also skips the search; a
+            // per-component cap was not adopted: no case where this hurts was
+            // found (a two-diode rectifier beside 1 MV / 100 MV: bit-identical,
+            // review 2026-12-11) and each variant needs the flyback draw counts.
             const bool step_at_cap = roundoff != nullptr && roundoff->enabled
                 && roundoff->cap_by_row_rounding && ro_scaled && dx.size() > 0
                 && dx.cwiseAbs().maxCoeff()

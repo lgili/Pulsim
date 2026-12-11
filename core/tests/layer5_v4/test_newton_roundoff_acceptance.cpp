@@ -31,11 +31,18 @@ namespace {
 // 1.9e-7). The residual stays at 12 u on a row scale of ~4e9 (omega
 // 1.6 eps) and never grows, so no line search is promoted; the device's
 // d(f)/d(i) sets the step: dx = -f/(1 + a).
+// x[1]'s distance from -1e9 in ulps u; a value off the 32-bit range (a start
+// state at -1e13 is 8.4e19 u away) is no device row (lround's result is
+// unspecified there, and long is 32 bits on MSVC).
+inline long ulps_from_1e9(Real x1, Real u) {
+    const Real d = std::nearbyint((-x1 - 1e9) / u);
+    return std::abs(d) < 1e9 ? static_cast<long>(d) : std::numeric_limits<long>::min();
+}
 struct Cycle {
     Real operator()(const Vector& x, sparse::Matrix& J_nl, Vector& f_nl,
                     const Graph&, const DevicePool&) const {
         const Real u = std::ldexp(1.0, -23);
-        const long n = std::lround((-x[1] - 1e9) / u);
+        const long n = ulps_from_1e9(x[1], u);
         Real f = 0, a = 0;   // residual (ulps) and slope wanted at n
         if (n == 0) { f = 12; a = 1.0; }          // step +6
         else if (n == 6) { f = -12; a = 0.2; }    // step -10
@@ -57,7 +64,7 @@ struct Grow {
     Real operator()(const Vector& x, sparse::Matrix& J_nl, Vector& f_nl,
                     const Graph&, const DevicePool&) const {
         const Real u = std::ldexp(1.0, -23);
-        const long n = std::lround((-x[1] - 1e9) / u);
+        const long n = ulps_from_1e9(x[1], u);
         J_nl.setZero();
         f_nl.setZero();
         const Real p2 = static_cast<Real>(n + 1);
@@ -86,7 +93,7 @@ struct Path {
     Real operator()(const Vector& x, sparse::Matrix& J_nl, Vector& f_nl,
                     const Graph&, const DevicePool&) const {
         const Real u = std::ldexp(1.0, -23);
-        const long n = std::lround((-x[1] - 1e9) / u);
+        const long n = ulps_from_1e9(x[1], u);
         J_nl.setZero();
         f_nl.setZero();
         for (std::size_t k = 0; k < at.size(); ++k) {
@@ -187,7 +194,7 @@ struct BigCycle {
     Real operator()(const Vector& x, sparse::Matrix& J_nl, Vector& f_nl,
                     const Graph&, const DevicePool&) const {
         const Real u = std::ldexp(1.0, -23);
-        const long n = std::lround((-x[1] - 1e9) / u);
+        const long n = ulps_from_1e9(x[1], u);
         J_nl.setZero();
         f_nl.setZero();
         if (n == 0 || n == r) {
