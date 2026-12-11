@@ -7556,7 +7556,8 @@ void init_module(py::module_& m) {
                 std::string output_channel, Real i_holding) {
                 if (PyErr_WarnEx(PyExc_DeprecationWarning,
                         "BlockChain.add_thyristor (add_thyristor_to_chain) is "
-                        "deprecated: a latch updated once per step with a "
+                        "deprecated and removed in 4.0: a latch updated once "
+                        "per step with a "
                         "sampled |i| < i_holding test. Use "
                         "CircuitBuilder.add_thyristor, whose latch the "
                         "engines decide at the current zero.", 1) != 0) {

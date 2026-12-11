@@ -38,11 +38,17 @@ What you should see
 from __future__ import annotations
 
 import time
+import warnings
 from pathlib import Path
 
 import numpy as np
 
 import pulsim as p
+
+# DormandPrince5 / RadauIIA3 are deprecated and removed in 4.0 (use
+# scipy.integrate.solve_ivp); this demo shows them until then.
+warnings.filterwarnings("ignore", r"pulsim\.(DormandPrince5|RadauIIA3) is deprecated",
+                        DeprecationWarning)
 
 
 MU = 100.0

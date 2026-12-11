@@ -230,8 +230,8 @@ def _validate_engine_kwargs(
             # add-exact-propagator-strategy 12.1 (decided 2026-11-29)
             _emit("deprecated_option",
                   f"simulate(engine={engine!r}, integrator={integrator!r}) is "
-                  "deprecated and will be removed in the next release; leave "
-                  "`integrator` unset. Until then 'rk45' remains the way to "
+                  "deprecated and removed in 4.0; leave `integrator` unset "
+                  "(integrator='auto'). Until then 'rk45' remains the way to "
                   "select the event-driven integrator on a diode-free circuit "
                   "(a Monitor there needs it).", DeprecationWarning, stacklevel=4)
     if stiffness_threshold is not None and stiffness_threshold <= 0:

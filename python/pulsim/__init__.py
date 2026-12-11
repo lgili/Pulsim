@@ -2098,8 +2098,8 @@ def _zero_newton_iterations_is_none(n):
     if n is not None and n == 0:  # False too: it was "not set" (False == 0)
         _planning.emit("deprecated_option",
             "simulate(max_newton_iterations=0): 0 as 'the default' is "
-            "deprecated; pass None (the default, 50). From the next release "
-            "0 is refused.", DeprecationWarning, stacklevel=4)
+            "deprecated; pass None (the default, 50). 0 is refused "
+            "from 4.0.", DeprecationWarning, stacklevel=4)
         return None
     return n
 
@@ -3462,10 +3462,15 @@ def _compose(builder, closed_loops, step_observer, controller_period,
     switch_fn, and the graphs' driven sources summed into b_extra_fn.
     Returns ``(control_plan, b_extra_fn)``; `_compose_for` specialises the
     plan for the engine the run lands on."""
-    if control_tick not in ("label", "state"):
-        raise _options_error("control_tick",
-            f"simulate(control_tick={control_tick!r}): use 'state' (the "
-            "default) or 'label'")
+    if control_tick != "state":   # one test on the common path (overhead ratchet)
+        if control_tick != "label":
+            raise _options_error("control_tick",
+                f"simulate(control_tick={control_tick!r}): use 'state' (the "
+                "default) or 'label'")
+        _planning.emit("deprecated_option",
+            "simulate(control_tick='label') is deprecated and removed in "
+            "4.0: 2.x's label time; use control_tick='state' (the default) "
+            "or leave it unset.", DeprecationWarning, stacklevel=4)
     _plan = _compose_control(builder, closed_loops, step_observer,
                              controller_period, switch_fn,
                              resume=resume_from is not None,
@@ -4084,10 +4089,11 @@ def _plan_run(
 
     if enable_nonlinear_refresh is not None:
         _planning.emit("deprecated_option",
-            "simulate(enable_nonlinear_refresh=...) is deprecated and will "
-            "be removed: the kernel stamps every Newton device itself "
-            "(add-unified-device-interface). True is the default "
-            "behaviour; False is refused on a circuit with Newton devices.",
+            "simulate(enable_nonlinear_refresh=...) is deprecated and "
+            "removed in 4.0: the kernel stamps every Newton device itself "
+            "(add-unified-device-interface); omit the keyword. True is the "
+            "default behaviour; False is refused on a circuit with Newton "
+            "devices.",
             DeprecationWarning, stacklevel=3)  # (one frame below simulate)
     # The bundle's 0 (SolverOptions(max_newton_iterations=0)), too.
     if max_newton_iterations is not None:
@@ -4141,10 +4147,17 @@ def _plan_run(
     # Newton kinds; 'interface' refuses an unported kind by name.
     # None: _plan.DEFAULT_DEVICE_PATH on the engine the run lands on (the
     # exact engine stamps its own: resolved after the route).
-    if device_path is not None and device_path not in ("legacy", "interface"):
-        raise _options_error("device_path",
-                             f"simulate(device_path={device_path!r}): "
-                             "expected 'legacy' or 'interface'")
+    if device_path is not None:   # one test on the common path (overhead ratchet)
+        if device_path not in ("legacy", "interface"):
+            raise _options_error("device_path",
+                                 f"simulate(device_path={device_path!r}): "
+                                 "expected 'legacy' or 'interface'")
+        if device_path == "legacy":
+            _planning.emit("deprecated_option",
+                "simulate(device_path='legacy') is deprecated and removed in "
+                "4.0 with the hand stamps it selects; use "
+                "device_path='interface' (the default on pwl and trbdf2) or "
+                "leave it unset.", DeprecationWarning, stacklevel=3)
     # add-high-order-stiff-integrator: ESDIRK4(3) takes the variable-step
     # engine's steps; the fixed clock and the exact engine refuse it by name.
     if integrator == "esdirk43" and engine in ("pwl", "dsed"):

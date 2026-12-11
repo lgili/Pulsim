@@ -49,6 +49,7 @@ Reference:
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field
 from typing import Callable, Tuple
 
@@ -60,6 +61,16 @@ __all__ = [
     "DormandPrince5",
     "RadauIIA3",
 ]
+
+
+def _deprecated(cls: str, method: str) -> None:
+    # refactor-unified-transient-stepper 11.2 / remove-2x-legacy-paths 6.2;
+    # stacklevel 4: here, __post_init__, the dataclass __init__, the caller
+    warnings.warn(
+        f"pulsim.{cls} is deprecated and removed in 4.0 (a pure-Python ODE "
+        f"solver, not used by simulate()); use scipy.integrate.solve_ivp("
+        f"f, t_span, x0, method={method!r}).", DeprecationWarning,
+        stacklevel=4)
 
 
 # =============================================================================
@@ -197,6 +208,9 @@ class DormandPrince5:
     # Per-stage growth / shrink limits.
     growth_max: float = 5.0
     shrink_min: float = 0.2
+
+    def __post_init__(self):
+        _deprecated("DormandPrince5", "RK45")
 
     def solve(self,
                   t_span: Tuple[float, float],
@@ -376,6 +390,9 @@ class RadauIIA3:
     shrink_min: float = 0.2
     newton_max_iter: int = 8
     newton_tol: float = 1.0e-8
+
+    def __post_init__(self):
+        _deprecated("RadauIIA3", "Radau")
 
     def _jacobian(self, t: float, x: np.ndarray) -> np.ndarray:
         """Analytical Jacobian if available, else central finite

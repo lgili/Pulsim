@@ -16,11 +16,16 @@ per-step target, not a bound on the accumulated error.
 
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 
 import numpy as np
 
 import pulsim as p
+
+# run_transient_adaptive is deprecated and removed in 4.0 (use
+# simulate(..., engine='trbdf2')); this demo shows it until then.
+warnings.filterwarnings("ignore", "run_transient_adaptive is deprecated", DeprecationWarning)
 
 
 R = 0.1
