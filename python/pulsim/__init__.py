@@ -3116,18 +3116,25 @@ def simulate(
         stage (at ``t + (2-sqrt(2))*h``) lies farther than
         ``interp_tol*S + atol`` from the straight line between the step's
         two ends, on any node voltage or branch current (``S``: the largest
-        ``|value|`` of that kind the run has accepted); its ratio also
+        ``|value|`` the node voltages, or the branch currents, of that
+        unknown's connected part of the circuit have reached, so a far rail
+        or a thermal network does not set it); its ratio also
         bounds how fast the next step grows. The truncation estimate sees
         only capacitor voltages and inductor currents; a switch node with
         no capacitance commutates on node voltages and branch currents
         alone, and without the test an IGBT leg's turn-on energy read
         +396 % and a 48 V buck's turn-off -14 %. Exempt: restart steps,
         ESDIRK43, the run's first step (its start state need not be
-        consistent), steps shorter than 1e-7 of the run, deviations within
+        consistent), steps at or below ``min(1e-4*h_max, 1e-2*r)`` (``h_max``
+        the step ceiling, ``r`` the shortest rise or fall of a pulse
+        source), deviations within
         the linear solve's round-off (10x ``tol_newton_dx`` on Newton
         steps), and a step whose deviation does not fall as the step
         shrinks (a jump no step resolves).
-        ``res._trbdf2_stats['n_interp_rejects']`` counts its rejects.
+        ``res._trbdf2_stats['n_interp_rejects']`` counts its rejects and
+        ``['n_interp_standdowns']`` the spans it stood down over (split
+        ``_jump`` / ``_floor`` / ``_newton``). It costs time as well as
+        steps; ``docs/solvers.md`` tabulates both.
         Refused by name on the other engines.
 
     Returns

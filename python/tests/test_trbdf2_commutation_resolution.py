@@ -214,6 +214,96 @@ def test_mos_l1_not_worse_than_before():
         assert abs(e) <= abs(e0) + 1e-4, (errs, base)
 
 
+def slow_buck(K=1000.0):
+    """The 48 V Level-1 buck (no switch-node capacitance) at a 10 us * K
+    period, L and C scaled by K, the 20 ns gate ramps kept."""
+    Tp = 1e-5 * K
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 48.0)
+    b.add_mosfet_level1("Q", "vin", "sw", "g", 1.43, 3.0, 0.0, 15.0, False)
+    b.add_pulse_voltage_source("Vg", "drv", "sw", 0.0, 12.0, 0.0, 0.4 * Tp, Tp, 20e-9, 20e-9)
+    b.add_resistor("Rg", "drv", "g", 5.0)
+    b.add_capacitor("Cgs", "g", "sw", 1e-9)
+    b.add_shockley_diode("D", "gnd", "sw")
+    b.add_inductor("L", "sw", "out", 47e-6 * K, i0=8.0)
+    b.add_capacitor("C", "out", "gnd", 20e-6 * K, c0=19.2)
+    b.add_resistor("RL", "out", "gnd", 2.5)
+    return b, Tp
+
+
+def test_ramp_floor_at_a_10_ms_period():
+    # The test's step floor was 1e-7 of span_ref = 1000 * period/20 = 50 ns,
+    # above the 20 ns ramp: silent, +3.36 % / +4.37 %. Now <= 1e-2 of the
+    # shortest ramp: -0.25 % / -0.02 %. References: pwl at 1e-10 / 5e-11 s from
+    # the interp_tol=0 run's state 1 us before the edge, extrapolated (2026-12-11).
+    def edges(**kw):
+        b, Tp = slow_buck()
+        T = 3 * Tp
+        r = _run(b, T, **kw)
+        return [_energy(b, r, "Q", e - 1e-7, e + 1e-6) * 1e6 / ref - 1
+                for e, ref in ((T - Tp, 2.7088), (T - 0.6 * Tp, 1.2851))], r
+    on, r = edges()
+    assert max(abs(e) for e in on) < 0.02, on
+    assert r._trbdf2_stats["n_interp_rejects"] > 0
+    off, _ = edges(interp_tol=0.0)
+    assert max(abs(e) for e in off) > 0.03, off
+
+
+def _lv_buck(rail):
+    """A 1.2 V Level-1 buck (~20 mA), optionally beside an independent 400 V /
+    4 Ohm rail."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 1.2)
+    b.add_mosfet_level1("Q", "vin", "sw", "g", 0.05, 1.5, 0.0, 15.0, False)
+    b.add_pulse_voltage_source("Vg", "drv", "sw", 0.0, 5.0, 0.0, 4e-6, 1e-5, 20e-9, 20e-9)
+    b.add_resistor("Rg", "drv", "g", 5.0)
+    b.add_capacitor("Cgs", "g", "sw", 1e-9)
+    b.add_shockley_diode("D", "gnd", "sw")
+    b.add_inductor("L", "sw", "out", 470e-6, i0=0.016 * 1.2)
+    b.add_capacitor("C", "out", "gnd", 20e-6, c0=0.38 * 1.2)
+    b.add_resistor("RL", "out", "gnd", 25.0)
+    if rail:
+        b.add_voltage_source("Vbig", "big", "gnd", 400.0)
+        b.add_resistor("Rbig", "big", "gnd", 4.0)
+    return b
+
+
+def test_an_independent_rail_does_not_set_the_scale():
+    # One scale per kind let the 400 V rail blunt the test: turn-off +3.90 %
+    # (159 rejects), test off -0.43 %. Per connected part the rail changes
+    # nothing: +0.27 % / -0.01 %, the same rows with and without it. References:
+    # pwl 1e-10 / 5e-11 s over the whole run, extrapolated (2026-12-11).
+    T = 3e-5
+    out = []
+    for rail in (False, True):
+        b = _lv_buck(rail)
+        r = _run(b, T)
+        out.append((len(r.times),
+                    _energy(b, r, "Q", T - 1e-5 - 1e-7, T - 1e-5 + 1e-6) * 1e9 / 0.071761 - 1,
+                    _energy(b, r, "Q", T - 6e-6 - 1e-7, T - 6e-6 + 1e-6) * 1e9 / 0.058893 - 1))
+    # the same steps (a one-row difference under a few-ulp change of a resistor,
+    # fuzz seed 18: 1970 vs 1971, a reject decided at round-off; one scale per kind
+    # took 159 more); the energies differ only by the solve's round-off (2e-7)
+    assert abs(out[0][0] - out[1][0]) <= 2, out
+    assert all(abs(a - b) < 1e-5 for a, b in zip(out[0][1:], out[1][1:])), out
+    assert max(abs(out[1][1]), abs(out[1][2])) < 0.01, out
+
+
+def test_interp_standdowns_are_counted():
+    """The interpolation test's stand-downs are counted per cause. bridge1_vf07 at the
+    defaults: a reject chain reaches the step floor at a turn-on (1, 2026-12-11), retaken
+    at the chain's first step with the test off over it."""
+    from tests.oracles import lcp_pulsim_bridge as B  # noqa: PLC0415
+    r = p.simulate(B.FAMILIES["bridge1_vf07"].builder(0.0), t_end=0.2, engine="trbdf2")
+    st = r._trbdf2_stats
+    parts = [st[f"n_interp_standdowns_{k}"] for k in ("jump", "floor", "newton")]
+    assert st["n_interp_standdowns"] == sum(parts)
+    assert st["n_interp_standdowns_floor"] > 0
+    off = p.simulate(B.FAMILIES["bridge1_vf07"].builder(0.0), t_end=0.2, engine="trbdf2",
+                     interp_tol=0.0)._trbdf2_stats
+    assert off["n_interp_standdowns"] == 0
+
+
 # Accepted steps at the base (c7150555, the test absent), Mac.
 _BASE_STEPS = {
     "buck_trbdf2": 2463, "vsi_trbdf2": 2347, "rlc152_trbdf2": 1877,
@@ -239,8 +329,8 @@ def _quiet(f, *a, **k):
 
 
 def test_step_count_on_resolved_circuits():
-    # Measured at the defaults: at most 1.044x on the nine goldens (mosl1
-    # 1.085x), 1.076x on ll08, 1.003x ll12, 1.000x ll14.
+    # Measured at the defaults (2026-12-11): at most 1.044x on the nine goldens
+    # (mosl1 1.085x), 1.135x on ll08, 1.007x ll12, 1.000x ll14.
     seen = 0
     for name, run in _golden_runs():
         n = run()._trbdf2_stats["n_accept"]

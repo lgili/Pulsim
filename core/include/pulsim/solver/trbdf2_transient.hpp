@@ -442,6 +442,12 @@ struct TrBdf2Stats {
     Size n_floor_rejects = 0;
     /// Steps rejected by the stage-point interpolation test (interp_tol).
     Size n_interp_rejects = 0;
+    /// Times the interpolation test stood down over a span, per cause: a
+    /// jump (the deviation did not fall as h^2), its reject chain reaching
+    /// the step floor, and a Newton loss inside a reject chain or run.
+    Size n_interp_standdowns_jump = 0;
+    Size n_interp_standdowns_floor = 0;
+    Size n_interp_standdowns_newton = 0;
 };
 
 namespace detail_trbdf2 {
@@ -568,6 +574,9 @@ inline SimulationResult run_transient_trbdf2(
     // FASTEST periodic source in the circuit: at least 20 steps
     // per period, and at most a third of the narrowest pulse.
     Real h_default = span / Real{1000};
+    // the shortest rise / fall of a pulse source (the interpolation test's
+    // step floor, tb_error): infinity without one
+    Real ramp_min = std::numeric_limits<Real>::infinity();
     // Source breakpoints: the corners of every pulse source and the
     // edges of every PWM voltage source, per period. A step is clamped
     // to land on the next one (like a gate edge), so the error estimate
@@ -618,6 +627,9 @@ inline SimulationResult run_transient_trbdf2(
                 h_default = std::min(
                     h_default, up.pulse_width / Real{3});
             }
+            for (const Real rf : {up.rise_time, up.fall_time}) {
+                if (rf > Real{0}) ramp_min = std::min(ramp_min, rf);
+            }
             SourceCorners c{up.t_start, up.period, {}, 0};
             Real o = Real{0};
             for (const Real d : {Real{0}, up.rise_time, up.pulse_width,
@@ -647,6 +659,9 @@ inline SimulationResult run_transient_trbdf2(
             if (up.pulse_width > Real{0}) {
                 h_default = std::min(h_default, up.pulse_width / Real{3});
             }
+            for (const Real rf : {up.rise_time, up.fall_time}) {
+                if (rf > Real{0}) ramp_min = std::min(ramp_min, rf);
+            }
             break;
         }
         default: break;
@@ -666,6 +681,12 @@ inline SimulationResult run_transient_trbdf2(
     // that still advances the clock bounds h_min from below.
     const Real span_ref = (h_max == span / Real{1000})
         ? span : h_max * Real{1000};
+    // The interpolation test's step floor (tb_error): 1e-7 of span_ref, so a
+    // Shockley turn-on is not chased to 5e-14 s, but never above 1e-2 of a
+    // pulse source's ramp: span_ref follows the period (h_max = period/20),
+    // and a 20 ns gate ramp at a 10 ms period sat under a 50 ns floor, the
+    // test silent (+3.4 % / +4.4 % per edge; now -0.25 % / -0.02 %).
+    const Real ip_h_floor = std::min(Real{1e-7} * span_ref, Real{1e-2} * ramp_min);
     const Real t_ulp = Real{16} * std::numeric_limits<Real>::epsilon()
         * std::max(std::abs(opts.t_start), std::abs(opts.t_end));
     const Real h_min = opts.h_min > Real{0}
@@ -4045,6 +4066,57 @@ inline SimulationResult run_transient_trbdf2(
         // steps and read 10 % worse at the smooth instants, so the run lost
         // nothing the test would have resolved.
         Real ip_sv = Real{0}, ip_si = Real{0};
+        // The interpolation test's scale group of each unknown: the node
+        // voltages, and apart the branch currents, of one connected part of
+        // the circuit without ground (-1: its kind's scale); ip_sx is the
+        // largest |x_j| accepted, ip_gs the scratch per-group maximum.
+        Vector ip_sx, ip_gs;
+        std::vector<Index> ip_grp;
+        if (opts.interp_tol > Real{0}) {
+            const Index nn0 = static_cast<Index>(graph.num_nodes());
+            std::vector<Index> up(static_cast<std::size_t>(nn0));
+            for (Index k = 0; k < nn0; ++k) up[static_cast<std::size_t>(k)] = k;
+            auto root = [&](Index k) {
+                while (up[static_cast<std::size_t>(k)] != k) {
+                    k = up[static_cast<std::size_t>(k)]
+                      = up[static_cast<std::size_t>(up[static_cast<std::size_t>(k)])];
+                }
+                return k;
+            };
+            for (Index b_id = 0; b_id < graph.num_branches(); ++b_id) {
+                const auto& br = graph.branch(b_id);
+                if (br.from >= 0 && br.from < nn0 && br.to >= 0 && br.to < nn0) {
+                    up[static_cast<std::size_t>(root(br.from))] = root(br.to);
+                }
+            }
+            // a line's two ports and a transformer's two windings are one part
+            const auto join = [&](Index ba, Index bb) {
+                const auto end = [&](Index b_id) {
+                    const auto& br = graph.branch(b_id);
+                    return br.from >= 0 && br.from < nn0 ? br.from
+                         : br.to >= 0 && br.to < nn0 ? br.to : Index{-1};
+                };
+                const Index ea = end(ba), eb = end(bb);
+                if (ea >= 0 && eb >= 0) up[static_cast<std::size_t>(root(ea))] = root(eb);
+            };
+            for (const auto& lp : pool.line_pairs()) join(lp.a, lp.b);
+            for (const auto& tc : pool.transformer_couplings()) {
+                join(tc.primary_branch_id, tc.secondary_branch_id);
+            }
+            ip_grp.assign(state_size, Index{-1});
+            for (Index k = 0; k < nn0; ++k) ip_grp[static_cast<std::size_t>(k)] = root(k);
+            for (Index b_id = 0; b_id < graph.num_branches(); ++b_id) {
+                const auto& br = graph.branch(b_id);
+                const Index v = pool.is_voltage_source(b_id) ? pool.branch_var_id_for_source(b_id, graph)
+                              : pool.is_inductor(b_id) ? pool.branch_var_id_for_inductor(b_id, graph)
+                              : pool.branch_var_id_for_switch(b_id, graph);
+                const Index e = br.from >= 0 && br.from < nn0 ? br.from : br.to;
+                if (v >= nn0 && v < static_cast<Index>(state_size) && e >= 0 && e < nn0) {
+                    ip_grp[static_cast<std::size_t>(v)] = nn0 + root(e);
+                }
+            }
+            ip_gs = Vector::Zero(2 * nn0);
+        }
         bool step_forced_accept = false;   // counted when the step commits
         bool has_forced_trace_row = false;
         std::array<Real, 5> forced_trace_row{};
@@ -4817,6 +4889,7 @@ inline SimulationResult run_transient_trbdf2(
                     && h < ip_rej_h) {
                     ip_off_end = ip_rej_t + ip_rej_h;
                     h = std::min(ip_rej_h, ip_off_end - t);
+                    ++st.n_interp_standdowns_newton;
                     return step::Verdict::Reject;
                 }
                 // Lost at the end of a run of interpolation rejects that crept
@@ -4828,6 +4901,7 @@ inline SimulationResult run_transient_trbdf2(
                     && h < ip_seq_h0) {
                     ip_off_end = t + ip_seq_h0;
                     h = ip_seq_h0;
+                    ++st.n_interp_standdowns_newton;
                     return step::Verdict::Reject;
                 }
                 h = std::max(h * Real{0.25}, h_min);
@@ -5337,30 +5411,53 @@ inline SimulationResult run_transient_trbdf2(
             // voltages and branch currents (an IGBT leg's turn-on read +281 %).
             Real ip_r = Real{0};
             if constexpr (!kE) {
-                // Below 1e-7 of the span a step is the edge's own resolution
-                // (a Shockley buck's diode turn-on chased to 5e-14 s otherwise).
+                // Below ip_h_floor a step is the edge's own resolution (a
+                // Shockley buck's diode turn-on chased to 5e-14 s otherwise).
                 // The run's first step starts from the initial state, whose
                 // algebraic unknowns need not be consistent (a source node at
                 // 0 V read 5 V at every h): no step resolves that.
                 const Real ip_tol = opts.interp_tol;
                 if (ip_tol > Real{0} && !sdirk && h > h_lo * Real{1.0001}
-                    && h > Real{1e-7} * span_ref && t != opts.t_start) {
+                    && h > ip_h_floor && t != opts.t_start) {
                     const Vector& x0 = x_edge_t == t ? x_edge : x;
                     const Index nn = static_cast<Index>(graph.num_nodes());
                     const Index ns = x_1.size();
                     auto amax = [&](const Vector& v, Index a, Index b) {
                         return b > a ? v.segment(a, b - a).cwiseAbs().maxCoeff() : Real{0};
                     };
+                    // The scale is per group (ip_grp): the largest |value| the
+                    // node voltages, or the branch currents, of one connected
+                    // part reached. With one per kind a 1.2 V buck beside an
+                    // independent 400 V rail read its turn-off +3.9 % (test off
+                    // -0.4 %), and thermal nodes shared the electrical scale.
+                    // Per unknown chased a floating bridge's common-mode
+                    // round-off (1e-3 V on a 1 MOhm node, made 0.24 V) and
+                    // cost 1.47-1.74x the steps on an RLC ladder whose far
+                    // currents are small. A transmission line's ports and a
+                    // transformer's windings join their parts (a line's far
+                    // end alone took 2.3x the steps before its front). Floored
+                    // at 1e-3 of the kind's, for a part that has not moved.
                     const Real s_v = std::max({amax(x0, 0, nn), amax(x_1, 0, nn), ip_sv});
                     const Real s_i = std::max({amax(x0, nn, ns), amax(x_1, nn, ns), ip_si});
                     // a Newton stage holds only to its tolerance: not a bend
                     const Real fl = opts.atol
                         + (nl_effective ? Real{10} * opts.tol_newton_dx : Real{0});
+                    ip_gs.setZero();
+                    for (Index j = 0; j < ns; ++j) {
+                        const Index g = ip_grp[static_cast<std::size_t>(j)];
+                        if (g >= 0) {
+                            ip_gs[g] = std::max({ip_gs[g], std::abs(x0[j]), std::abs(x_1[j]),
+                                                 ip_sx.size() == ns ? ip_sx[j] : Real{0}});
+                        }
+                    }
                     auto ratio = [&](bool noise) {
                         Real m = Real{0};
                         for (Index j = 0; j < ns; ++j) {
                             const Real d = std::abs(x_g[j] - (x0[j] + gamma * (x_1[j] - x0[j])));
-                            const Real r = d / (ip_tol * (j < nn ? s_v : s_i) + fl
+                            const Index g = ip_grp[static_cast<std::size_t>(j)];
+                            const Real sk = j < nn ? s_v : s_i;
+                            const Real sj = g >= 0 ? std::max(ip_gs[g], Real{1e-3} * sk) : sk;
+                            const Real r = d / (ip_tol * sj + fl
                                                 + (noise ? Real{4} * noise_y[j] : Real{0}));
                             m = std::max(m, r);
                         }
@@ -5388,6 +5485,7 @@ inline SimulationResult run_transient_trbdf2(
             const bool ip_in_ep = t >= ip_rej_t && t < ip_rej_t + ip_rej_h;
             if (ip_r > Real{1} && ip_in_ep && h <= Real{1e-2} * ip_rej_h
                 && ip_r > Real{0.5} * ip_rej_r) {
+                if (ip_off_end < ip_rej_t + ip_rej_h) ++st.n_interp_standdowns_jump;
                 ip_off_end = ip_rej_t + ip_rej_h;
             }
             if (t < ip_off_end) ip_r = Real{0};
@@ -5411,6 +5509,7 @@ inline SimulationResult run_transient_trbdf2(
                     h = std::min(ip_rej_h, ip_off_end - t);
                     ++st.n_reject;
                     ++st.n_interp_rejects;
+                    ++st.n_interp_standdowns_floor;
                     return step::Verdict::Reject;
                 }
                 h = ip_h;
@@ -5444,6 +5543,8 @@ inline SimulationResult run_transient_trbdf2(
                 const Index ns = x_1.size();
                 if (nn > 0) ip_sv = std::max(ip_sv, x_1.head(nn).cwiseAbs().maxCoeff());
                 if (ns > nn) ip_si = std::max(ip_si, x_1.tail(ns - nn).cwiseAbs().maxCoeff());
+                if (ip_sx.size() != ns) ip_sx = Vector::Zero(ns);
+                ip_sx = ip_sx.cwiseMax(x_1.cwiseAbs());
             }
             return step::Verdict::Accept;
         };

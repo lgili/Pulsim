@@ -408,10 +408,13 @@ def _bridge_rl():
 def test_probe_rows_keep_kcl_by_default():
     """Default options: the stored probe-sized rows of a conductance-form run
     (the post-edge samples and landings, trapezoidal probe solves) are refined,
-    so node o's KCL holds there as on the ordinary rows. Measured 2026-12-03:
-    3.1e-5 A on the 11 probe rows before, 9.1e-16 A after; the ordinary rows
-    read 8.5e-10 A. Bound 1e-9 of the peak current (2.8e-9 A): four decades
-    below the loss, six above what is measured."""
+    so node o's KCL holds there. Measured 2026-12-03: 3.1e-5 A on the 11 probe
+    rows before, 9.1e-16 A after. Bound 1e-9 of the peak current (2.8e-9 A):
+    four decades below the loss, six above what is measured. The ordinary rows
+    are not refined: their residue is the conductance-form round-off, of the
+    order of eps * (2L/h) * |v_L|, so KCL * h stays within 1e-18 .. 2e-17 A s
+    (2026-12-11: 8.7e-12 A at h = 2e-6 s, 4.8e-10 A at 8.8e-9 s, 5.4e-9 A at
+    1.4e-10 s)."""
     b = _bridge_rl()
     sf = p.make_pwm_switch_fn(frequency=2e3, duty=0.5, switch_idx=b.switch_index_of("S"),
                               num_switches=b.graph.num_switches)
@@ -420,9 +423,9 @@ def test_probe_rows_keep_kcl_by_default():
         r = p.simulate(b, 2e-3, engine="trbdf2", switch_fn=sf)
     h = np.diff(np.asarray(r.times))
     # The probe rows are 1.2-1.3e-13 s. The stage-point test (3.2) adds
-    # ordinary steps of 1.4e-10 .. 1.6e-9 s before the 0.5 ms edge (5 rows;
-    # KCL 5.4e-9 A there, a conductance-form stage solve's round-off at that
-    # h, not a probe row), so the probe rows are told apart by 1e-11 s.
+    # ordinary steps down to 1.4e-10 s at the edges where the source crosses
+    # zero (the bridge's 10 ns commutation), whose residue is the docstring's
+    # round-off, so the probe rows are told apart by 1e-11 s.
     tiny = h <= 1e-11
     assert tiny.sum() > 5 and h[tiny].max() > 1e-14   # the 1.3e-13 s row is there
     i = {n: np.asarray(r.i(n), float)[1:] for n in ("L", "R", "S")}

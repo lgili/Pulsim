@@ -220,24 +220,78 @@ Error control:
   a 48 V buck's turn-off. A TR-BDF2 step is now also rejected when its
   trapezoidal stage, at `t + γh`, lies farther than `interp_tol·S + atol`
   from the chord between the step's ends on any node voltage or branch
-  current; `S` is the largest `|value|` of that kind the run has
-  accepted. The rejected step is retaken at `h·0.9·ratio^(−1/2)` (the
-  deviation is O(h²)), and an accepted step's ratio bounds the next
-  step's growth the same way. Default `interp_tol=1e-3`; `0` switches
-  it off and reproduces the earlier step control bit for bit.
+  current. `S` is that unknown's group scale: the largest `|value|` the
+  node voltages, or apart the branch currents, of one connected part of
+  the circuit (ground removed; a transmission line's two ports and a
+  transformer's two windings count as joined) have reached, floored at
+  1e-3 of the kind's largest, so an independent rail or another domain
+  (a thermal network) does not set it. With one
+  scale per kind a 1.2 V buck beside an independent 400 V rail read its
+  turn-off +3.9 % (the test off: −0.4 %); now +0.27 %, the same steps with
+  and without the rail. The rejected step is retaken at
+  `h·0.9·ratio^(−1/2)` (the deviation is O(h²)), and an accepted step's
+  ratio bounds the next step's growth the same way. Default
+  `interp_tol=1e-3`; `0` switches it off and reproduces the earlier step
+  control bit for bit (pinned by digest on two goldens, on macOS only:
+  digests are per platform).
   Exempt: restart steps, ESDIRK43 (`integrator='esdirk43'`), the run's
-  first step, steps below 1e-7 of `1000·h_max`, a deviation within the
+  first step, steps at or below `min(1e-7·1000·h_max, 1e-2·r)` with `r`
+  the shortest rise or fall of a pulse source (so a Shockley turn-on is
+  not chased to 5e-14 s, while a 20 ns gate ramp at a 10 ms period, where
+  `1e-7·1000·h_max` is 50 ns, is still resolved: −0.25 % / −0.02 % per
+  edge, +3.4 % / +4.4 % with the floor at 50 ns), a deviation within the
   linear solve's round-off (10·`tol_newton_dx` on a Newton step), and
   the span of a step whose deviation stays above half its first ratio
   after the step shrank 100× or that reached the step floor (a jump no
   step resolves; a Newton failure inside a run of its rejects stands the
-  test down the same way). Measured
-  (2026-12-11) against references at a step of 1/200–1/500 of the gate
-  ramp: leg worst edge +0.18 % (whole run +0.02 %), buck +1.0 % (last
-  five periods −0.01 %), a stateless 1 µs gate ramp +0.04 %; accepted
-  steps 1.35× on the leg, 1.12× on the buck, at most 1.09× on the nine
-  `trbdf2` goldens and on ll08/ll12–ll16. `n_interp_rejects` counts its
-  rejects.
+  test down the same way). `n_interp_rejects` counts its rejects;
+  `n_interp_standdowns` counts the stand-downs, split as
+  `n_interp_standdowns_jump`, `_floor` and `_newton` (0 on the leg, the
+  buck, the nine goldens and ll08/ll12–ll16; 1 floor stand-down on
+  `bridge1_vf07`; 28 jump stand-downs, no other kind, on the 41 megavolt and ll13 circuits ×
+  3 tolerances, 2026-12-11).
+  Measured (2026-12-11): IGBT leg worst edge +0.18 % against `trbdf2`
+  at dt = 0.2 ns, +0.34 % (an off edge) against an independent `pwl`
+  reference at 1e-10 / 2e-10 s, extrapolated (whole run +0.02 %); 48 V
+  buck worst edge +1.0 % (last five periods −0.01 %); a stateless 1 µs
+  gate ramp +0.04 %. Cost, median of 5 runs, this Mac:
+
+  | circuit | `interp_tol=0`: steps / ms | default: steps / ms | steps × | time × |
+  |---|---|---|---|---|
+  | IGBT leg | 1074 / 2.88 | 1445 / 4.23 | 1.35 | 1.47 |
+  | 48 V buck | 3764 / 15.36 | 4208 / 19.18 | 1.12 | 1.25 |
+  | 1 µs gate ramp | 1003 / 0.77 | 1191 / 1.17 | 1.19 | 1.52 |
+  | `mosl1` (golden and probe) | 3054 / 8.67 | 3314 / 9.85 | 1.09 | 1.14 |
+  | `buck` | 2463 / 1.91 | 2463 / 1.98 | 1.00 | 1.04 |
+  | `vsi` | 2347 / 10.63 | 2350 / 10.79 | 1.00 | 1.02 |
+  | `rlc152` | 1877 / 13.90 | 1908 / 15.40 | 1.02 | 1.11 |
+  | `rlc1502` | 2546 / 166.39 | 2584 / 187.72 | 1.01 | 1.13 |
+  | `shockrect51` | 1664 / 20.05 | 1701 / 21.14 | 1.02 | 1.05 |
+  | `shockrect483` | 1043 / 125.22 | 1089 / 136.89 | 1.04 | 1.09 |
+  | `shockbuck` | 2122 / 7.39 | 2122 / 7.30 | 1.00 | 0.99 |
+  | `xfmr` | 1094 / 0.38 | 1120 / 0.42 | 1.02 | 1.11 |
+  | ll05 | 1372 / 1.57 | 2124 / 1.96 | 1.55 | 1.25 |
+  | ll08 | 1990 / 10.23 | 2259 / 12.67 | 1.14 | 1.24 |
+  | ll12 | 7469 / 37.50 | 7521 / 38.34 | 1.01 | 1.02 |
+  | ll13 | 1522 / 21.64 | 1522 / 21.25 | 1.00 | 0.98 |
+  | ll14 | 20684 / 74.21 | 20684 / 75.13 | 1.00 | 1.01 |
+  | ll15 | 55540 / 158.06 | 55540 / 157.14 | 1.00 | 0.99 |
+  | ll16 | 7446 / 29.39 | 7446 / 31.42 | 1.00 | 1.07 |
+  | `diode_rectifier` | 2981 / 2.82 | 7667 / 5.16 | 2.57 | 1.83 |
+  | `diode_bridge_rectifier` | 1144 / 2.56 | 1253 / 2.80 | 1.10 | 1.09 |
+  | `boost_pfc_open_loop` | 48265 / 45.77 | 49434 / 51.82 | 1.02 | 1.13 |
+
+  Time grows faster than steps: rejected steps are not in the step
+  count, and every attempted step pays the stage-to-chord pass over all
+  unknowns (plus, on a linear step whose ratio exceeds 1, the two extra
+  solves of the round-off estimate): +13 % per step on `rlc1502`, which
+  has 7 rejects. `diode_rectifier` is the outlier: a 50 kHz sine at the
+  default ceiling of 20 steps per period sags about 0.8 % of its
+  amplitude off the chord at the stage point, so the test holds every
+  step to about a third of that, not only the turn-ons; its node
+  column's rms error against a fine run falls 10×, the worst column is
+  unchanged. Pass `interp_tol=0` where only the truncation error
+  matters.
 
 `res._trbdf2_stats` reports `n_derivative_refreshes`,
 `n_refresh_probes` and `h_post_event_min` (smallest accepted first

@@ -84,3 +84,36 @@ failing once with `interp_tol=0`.
 
 ## 5. Close-out
 - [x] 5.1 Tick `update-3.0-follow-ups` 13.15 and 13.16 against tests 2.1–2.3.
+
+## 6. Review findings (2026-12-11e)
+- [x] 6.1 The test's step floor followed the period (`1e-7·1000·h_max`, 50 ns at a 10 ms
+  period, above a 20 ns gate ramp: the test was inert, −3.1 % / +4.0 % per edge). The floor
+  is now `min(1e-4·h_max, 1e-2·r)`, `r` the shortest pulse-source rise or fall: −0.25 % /
+  −0.02 % on that edge pair (`test_ramp_floor_at_a_10_ms_period`); the 1 ms period +0.61 % /
+  +1.98 % (was +0.13 % / +4.02 % on the same references). Docstring and CHANGELOG state it.
+- [x] 6.2 One scale per kind let an independent rail blunt a small stage (1.2 V buck beside a
+  400 V rail: +3.90 %, test off −0.43 %). The scale is now per connected part of the circuit
+  without ground (a transmission line's ports and a transformer's windings joined), node
+  voltages and branch currents apart, floored at 1e-3 of the kind's: +0.27 % / −0.01 %, the
+  same rows with and without the rail (`test_an_independent_rail_does_not_set_the_scale`).
+  Tried and dropped: per unknown (chased a floating bridge's common-mode round-off to 0.24 V,
+  1.47–1.74× the steps on `rlc1502`); per node's neighbours (the same cost on `rlc1502`, from
+  the branch currents); parts not joined across a line (its far end took 2.3× the steps and
+  failed the matched-line reject test). The six-junction VSI: 382 rejects, junction
+  temperatures within 1.2e-5 K of a 50 ns run; its bound 810 → 764. ll13: 1522 steps, error
+  4.497e-10 as before. The megavolt / ll13 set (40 circuits × 3 tolerances, one with no
+  reference): p99 and mean error never worse by more than 10 % than at `interp_tol=0`;
+  mean better by more than 10 % on 26, p99 on 3; rows +0.3 %.
+- [x] 6.3 Cost in time, median of 5, in `docs/solvers.md`. `diode_rectifier`'s 2.57× steps:
+  the test holds its 50 kHz sine's chord sag at the stage point to 1e-3 at every step, not
+  only at turn-ons; justified there (node rms error 10× lower), `interp_tol=0` named.
+- [x] 6.4 `n_interp_standdowns` (+ `_jump`, `_floor`, `_newton`) in `_trbdf2_stats`. The
+  Newton stand-down fired 0 times on the leg, the buck, the ramp, `mos_l1`, the goldens,
+  ll08/ll12–ll16 and the megavolt / ll13 set: no over-reach seen, not restricted.
+- [x] 6.5 Re-pins: the KCL docstring of `test_probe_rows_keep_kcl_by_default` now states the
+  ordinary rows' residue (∝ 1/h, 5.4e-9 A at 1.4e-10 s); the clamp parity stays 4.5e-5: with
+  the test's absolute floor raised 10–1000× `atol` (no rejects) the two selections' grids
+  still differ and the parity read 2.1e-4 .. 3.7e-4 V, so the 1e-7 was grid identity.
+- [x] 6.6 Wording: the leg's worst edge is +0.34 % (off edge) against an independent `pwl`
+  reference, +0.18 % against `trbdf2` at 0.2 ns; the off-switch digest covers two goldens on
+  macOS.
