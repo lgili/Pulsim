@@ -30,7 +30,7 @@ from pathlib import Path
 import numpy as np
 import pulsim as p
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = Path(__file__).resolve().parents[5]
 sys.path[:0] = [str(ROOT / "benchmarks"), str(ROOT / "benchmarks" / "tools")]
 
 # ---- cache capture ----------------------------------------------------------
