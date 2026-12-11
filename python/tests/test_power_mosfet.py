@@ -114,6 +114,7 @@ def test_double_pulse_engines_agree_to_0p1_percent_on_the_interface_path(monkeyp
     kw = dict(V_dd=VDC, I_load=IL, R_g_ext=10.0, V_drive=12.0, L_load=500e-6, freewheel=freewheel)
     a = p.double_pulse_test(dict(DEV), engine="pwl", **kw)
     b = p.double_pulse_test(dict(DEV), engine="trbdf2", **kw)
+    assert b.n_points < a.n_points        # the grids really differ
     assert b.E_on == pytest.approx(a.E_on, rel=1e-3)
     assert b.E_off == pytest.approx(a.E_off, rel=1e-3)
     if freewheel is not None:

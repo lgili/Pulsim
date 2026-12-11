@@ -212,9 +212,11 @@ REMOVED = [
     ("run_transient_trbdf2(observer_period=)", _trbdf2_observer_period,
      DeprecationWarning, "observer_periods", (_xf(_NO_CXX),)),
     ("SolverSnapshot.history (view)", lambda: _snapshot().history,
-     DeprecationWarning, "dev_state", (_xf(_NO_CXX),)),
+     DeprecationWarning, "dev_state",
+     (_xf(_NO_CXX), pytest.mark.deprecated_surface)),
     ("SolverSnapshot 2.0 pickle", _load_legacy_pickle,
-     DeprecationWarning, "SolverSnapshot", (_xf(_NO_CXX),)),
+     DeprecationWarning, "SolverSnapshot",
+     (_xf(_NO_CXX), pytest.mark.deprecated_surface)),
 ]
 
 

@@ -25,6 +25,7 @@ import numpy as np
 import pytest
 
 import pulsim as p
+from pulsim.steady_state import _linear_history
 
 T = 1e-5          # 100 kHz
 DT = 2e-8         # 500 steps per period
@@ -88,7 +89,7 @@ def test_orbit_is_a_fixed_point_and_stays_one():
     far = p.simulate(b, t_end=r.snapshot.t + 100 * T, dt=DT,
                       switch_fn=_grid_gate(b),
                       resume_from=r.snapshot, **rule)
-    h_far = np.asarray(list(far.final_snapshot.history))
+    h_far = _linear_history(far.final_snapshot)
     assert np.abs(h_far - r.history).max() < 1e-10
 
 
@@ -220,3 +221,35 @@ def test_argument_errors_name_what_is_wrong():
     # periodic state, but not one this affine map can find.
     with pytest.raises(ValueError, match="no linear dynamic devices"):
         p.steady_state(static, period=T, dt=DT)
+
+
+@pytest.mark.deprecated_surface
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
+def test_a_pulsim_2_0_start_from_warns_once_here_and_finds_the_same_orbit(engine):
+    """A start_from without dev_layout (a 2.0 pickle) is still read, through
+    the 2.0 views pulsim reads nowhere else; the one warning is steady_state's
+    own, at this caller. Measured gap to the same snapshot with its layout:
+    pwl 5.7e-13 (the 2.0 payload has no grid), trbdf2 0."""
+    import warnings
+    from pulsim._pulsim import SolverSnapshot
+    b = _buck()
+    warm = p.simulate(b, t_end=T, dt=DT, switch_fn=_grid_gate(b),
+                      engine=engine).final_snapshot
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        old = (warm.t, list(warm.x), list(warm.history), list(warm.mask),
+               [], [], [], [], [], True, list(warm.stamped_mask),
+               int(warm.restart_steps_left))
+    legacy = SolverSnapshot.__new__(SolverSnapshot)
+    legacy.__setstate__(old)
+    assert list(legacy.dev_layout) == []
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        a = p.steady_state(b, period=T, dt=DT, switch_fn=_grid_gate(b),
+                           start_from=legacy, engine=engine)
+    dep = [w for w in got if issubclass(w.category, DeprecationWarning)]
+    assert len(dep) == 1 and "4.0" in str(dep[0].message), dep
+    assert dep[0].filename == __file__
+    c = p.steady_state(b, period=T, dt=DT, switch_fn=_grid_gate(b),
+                       start_from=warm, engine=engine)
+    np.testing.assert_allclose(a.history, c.history, rtol=0, atol=1e-9)

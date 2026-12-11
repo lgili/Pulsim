@@ -223,6 +223,17 @@ SCRIPTS = {
         (r"i_armature mean = " + F, near(2.02, 0.01)),
     ],
     "run_ac_sweep_buck.py": [(r"rms \|dB error\|: " + F, below(0.5))],
+    # The two LC poles where the phase crosses -90 deg and their ratio: the saturable inductor's
+    # incremental L moves the D = 0.5 pole up (constant-L_0 model: ratio 0.71). Unrounded on
+    # macOS (2026-12-11): 1175.19773422 / 1127.69927423 Hz, ratio 0.95958258036; fuzz seeds
+    # 0..20 spread them by 1.5e-8 / 2.1e-8 Hz and 2.6e-11. The bands (2 Hz, 0.01) are far past
+    # 10x that and catch the move: with I_sat 15 A (no saturation in the run) the D = 0.5
+    # pole reads 743 Hz and the ratio 0.74 (D = 0.3: 1010 Hz).
+    "run_ac_sweep_nonlinear.py": [
+        (r"D=0\.3: f_pole = " + F + " Hz", near(1175.0, 2.0)),
+        (r"D=0\.5: f_pole = " + F + " Hz", near(1128.0, 2.0)),
+        (r"pole ratio B/A: " + F + " measured", near(0.96, 0.01)),
+    ],
     # 3.0.0: the event split places this switch_fn's edges inside the step, so the duty is no
     # longer rounded to dt (volt-seconds per cycle: fundamental 0.9998 eps, 0.9536 eps on 2.x) and
     # the phasor meets the plain averaged model eps * V_in * |H_LC| (0.24038 V against 0.24043 V).
