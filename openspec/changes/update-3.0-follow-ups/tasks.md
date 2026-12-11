@@ -751,6 +751,11 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
 - [ ] 13.11 (split from 13.6, 2026-12-10) The fixed engine's cut row after a leakage cut that
   turns on no plain diode, or that the collapse's jump does not resolve (four-winding push-pull),
   still reads `v = i·R_off` (`docs/known-limitations.md`). Open
+- [ ] 13.12 Re-run notebooks 17 and 20-27 once on the integrated 3.2 build (C++ line merged):
+  their stored outputs were produced on `feat/3.2-finish` with the 3.1.0 extension, before the
+  C++ line. Notebooks 26 and 27 now run the fixed step at 0.2 µs (no current cut; 27 fixed vs
+  TR-BDF2 `vout_mean_tail` 5.4732 V vs 5.4729 V). Done when each runs clean on that build and
+  its stored stderr holds no warning and no local kernel path. Open
 
 ## 14. Verification
 - [ ] 14.1 Per landed item: the gates of `AGENT_RULES.md` (identity, ctest, full pytest,
