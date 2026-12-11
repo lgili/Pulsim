@@ -667,6 +667,45 @@ inline SimulationResult run_transient_trbdf2(
         default: break;
         }
     }
+    // A Level-1 MOSFET's or IGBT's gate driven through a resistor into a
+    // capacitor ramps over its RC however ideal the driving source's edges:
+    // that time constant (the capacitance on the gate node over the
+    // conductance on it) joins the ramps, so a slow PWM whose ramp comes
+    // from Rg*Cgs is still resolved (a 48 V buck at a 10 ms period, 5 Ohm
+    // into 1 nF: turn-off +7.09 % with the 50 ns floor, -1.1 % now).
+    {
+        using SK = pwl::DevicePool::StoredKind;
+        std::vector<Index> gates;
+        for (Index b_id = 0; b_id < graph.num_branches(); ++b_id) {
+            if (!pool.is_registered(b_id)) continue;
+            const SK k = pool.kind_of(b_id);
+            if (k == SK::MosfetLevel1) gates.push_back(pool.mosfet_level1_gate_node(b_id));
+            if (k == SK::IgbtLevel1) gates.push_back(pool.igbt_level1_gate_node(b_id));
+        }
+        if (!gates.empty()) {
+            const Index nn_g = static_cast<Index>(graph.num_nodes());
+            std::vector<Real> c_n(static_cast<std::size_t>(nn_g), Real{0}), g_n = c_n;
+            for (Index b_id = 0; b_id < graph.num_branches(); ++b_id) {
+                if (!pool.is_registered(b_id)) continue;
+                const SK k = pool.kind_of(b_id);
+                if (k != SK::Resistor && k != SK::Capacitor) continue;
+                const Real v = k == SK::Resistor ? pool.resistor_params(b_id).G
+                                                 : pool.capacitor_params(b_id).C;
+                auto& acc = k == SK::Resistor ? g_n : c_n;
+                const auto& br = graph.branch(b_id);
+                for (const Index n : {br.from, br.to}) {
+                    if (n >= 0 && n < nn_g) acc[static_cast<std::size_t>(n)] += v;
+                }
+            }
+            for (const Index g : gates) {
+                if (g < 0 || g >= nn_g) continue;
+                const auto gi = static_cast<std::size_t>(g);
+                if (c_n[gi] > Real{0} && g_n[gi] > Real{0}) {
+                    ramp_min = std::min(ramp_min, c_n[gi] / g_n[gi]);
+                }
+            }
+        }
+    }
     // D18 (2): every stage reads the far end at most one delay back, which
     // must be committed: h <= tau_min (circuits with a line only).
     const Real h_max = std::min(opts.h_max > Real{0} ? opts.h_max : h_default,
@@ -683,7 +722,7 @@ inline SimulationResult run_transient_trbdf2(
         ? span : h_max * Real{1000};
     // The interpolation test's step floor (tb_error): 1e-7 of span_ref, so a
     // Shockley turn-on is not chased to 5e-14 s, but never above 1e-2 of a
-    // pulse source's ramp: span_ref follows the period (h_max = period/20),
+    // pulse source's ramp or a gate's RC: span_ref follows the period (h_max = period/20),
     // and a 20 ns gate ramp at a 10 ms period sat under a 50 ns floor, the
     // test silent (+3.4 % / +4.4 % per edge; now -0.25 % / -0.02 %).
     const Real ip_h_floor = std::min(Real{1e-7} * span_ref, Real{1e-2} * ramp_min);

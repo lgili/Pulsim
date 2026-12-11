@@ -241,10 +241,16 @@ Error control:
   digests are per platform).
   Exempt: restart steps, ESDIRK43 (`integrator='esdirk43'`), the run's
   first step, steps at or below `min(1e-7·1000·h_max, 1e-2·r)` with `r`
-  the shortest rise or fall of a pulse source (so a Shockley turn-on is
+  the shortest rise or fall of a pulse source or the shortest gate RC of
+  a Level-1 MOSFET or IGBT (the capacitance on its gate node over the
+  conductance on it) (so a Shockley turn-on is
   not chased to 5e-14 s, while a 20 ns gate ramp at a 10 ms period, where
   `1e-7·1000·h_max` is 50 ns, is still resolved: −0.25 % / −0.02 % per
-  edge, +3.4 % / +4.4 % with the floor at 50 ns), a deviation within the
+  edge, +3.4 % / +4.4 % with the floor at 50 ns; with ideal source edges
+  into 5 Ω and 1 nF, −0.43 % / −1.12 %, against −0.83 % / +7.09 % with
+  the floor at 50 ns; see
+  [known limitations](known-limitations.md#on-default-options-the-interpolation-tests-step-floor-on-trbdf2)
+  for the ramps it does not see), a deviation within the
   linear solve's round-off (10·`tol_newton_dx` on a Newton step), and
   the span of a step whose deviation stays above half its first ratio
   after the step shrank 100× or that reached the step floor (a jump no

@@ -552,6 +552,29 @@ engine's own distance to the exact solution (`ll07`: I(L1) 1.8e-7 A below
 it before, 2.0e-7 A after, a shift of 1.8e-8 A); `ll10` and the other cells
 improved or did not move. Numbers: CHANGELOG [Unreleased].
 
+## On default options: the interpolation test's step floor on `trbdf2`
+
+The stage-point interpolation test (`interp_tol`, [solvers](solvers.md))
+does not act on steps at or below `min(1e-4·h_max, 1e-2·r)`. `h_max`
+follows the period (period/20), so at long periods that floor is tens of
+nanoseconds, longer than a gate's commutation. `r` lowers it, but only for
+the ramps it sees: the rise and fall times of a pulse source, and the
+RC of a Level-1 MOSFET's or IGBT's gate (the linear capacitance on the gate
+node over the resistor conductance on it). A ramp that comes from elsewhere
+leaves the test silent at long periods: a PWM voltage source or a PWL source
+(no ramp parameter), a nonlinear gate capacitance, a power MOSFET's internal
+capacitances, or a gate driven by a controlled source. Measured 2026-12-11 on
+a 48 V Level-1 buck at a 10 ms period with an ideal-edged gate source into
+5 Ω and 1 nF: turn-off +7.09 % against a `pwl` reference before the gate
+RC was read, −1.12 % now; the same buck with its 1 nF modelled any other
+way reads the +7.09 %. A period-independent floor was measured too (5e-11 s
+to 5e-10 s, on every circuit). Caps of 2e-10 s and below resolved the edge
+but added rows on `boost_pfc_open_loop` (+275 to +547 of 51822) and
+ll12 / ll14 / ll16. A cap of 5e-10 s left the test silent. **Workaround:**
+give the gate source an explicit rise and fall time (a pulse source's
+`t_rise` / `t_fall`), or pass an `h_max` that puts `1e-4·h_max` under the
+gate's ramp, or run `engine='pwl'` with a `dt` below the ramp.
+
 ## On default options: nonlinear output capacitance on the variable-step engine
 
 A MOSFET with a nonlinear output capacitance on `engine='trbdf2'` (and on

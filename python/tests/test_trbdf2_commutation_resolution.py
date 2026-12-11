@@ -419,3 +419,30 @@ def test_a_source_set_node_and_its_curvature_cost_no_rows():
     on = p.simulate(mk(), 1e-3, engine="trbdf2")
     off = p.simulate(mk(), 1e-3, engine="trbdf2", interp_tol=0.0)
     assert len(on.times) <= 1.02 * len(off.times), (len(on.times), len(off.times))
+
+
+def test_a_gate_rc_sets_the_floor_where_the_source_has_ideal_edges():
+    """A 48 V Level-1 buck at a 10 ms period whose gate source has ideal edges: the gate
+    ramps over Rg*Cgs = 5 ns (and the Miller plateau). The floor was 1e-4 h_max = 50 ns
+    and the test was silent: turn-off +7.09 % (2026-12-11 review). 1e-2 of the gate's RC
+    is the floor now. Reference: pwl at 1e-10 / 5e-11 s from the run's state 1 us before
+    each edge, extrapolated: on 2.4116, off 0.8435 uJ (the two pwl runs differ by 0.34 %
+    and 1.3 %); measured -0.43 % / -1.12 %. Bound 3 %."""
+    K = 1000
+    tp = 1e-5 * K
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 48.0)
+    b.add_mosfet_level1("Q", "vin", "sw", "g", 1.43, 3.0, 0.0, 15.0, False)
+    b.add_pulse_voltage_source("Vg", "drv", "sw", 0.0, 12.0, 0.0, 0.4 * tp, tp, 0.0, 0.0)
+    b.add_resistor("Rg", "drv", "g", 5.0)
+    b.add_capacitor("Cgs", "g", "sw", 1e-9)
+    b.add_shockley_diode("D", "gnd", "sw")
+    b.add_inductor("L", "sw", "out", 47e-6 * K, i0=8.0)
+    b.add_capacitor("C", "out", "gnd", 20e-6 * K, c0=19.2)
+    b.add_resistor("RL", "out", "gnd", 2.5)
+    t_end = 3 * tp
+    r = _run(b, t_end)
+    on = _energy(b, r, "Q", t_end - tp - 1e-7, t_end - tp + 1e-6) * 1e6
+    off = _energy(b, r, "Q", t_end - 0.6 * tp - 1e-7, t_end - 0.6 * tp + 1e-6) * 1e6
+    assert abs(on / 2.4116 - 1) < 0.03, on
+    assert abs(off / 0.8435 - 1) < 0.03, off

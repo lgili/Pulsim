@@ -1072,6 +1072,27 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   an ideal PWM between rows; every solved column 0.000 as before). `docs/solvers.md` table
   re-costed with its routes named.
 
+- [x] 13.25 (2026-12-11, review L1) The interpolation test's step floor `min(1e-4 h_max,
+  1e-2 r)` saw only a pulse source's typed rise / fall: a 48 V Level-1 buck at a 10 ms period
+  with ideal gate edges into 5 Ohm / 1 nF read its turn-off +7.09 % (test silent, the floor
+  50 ns). A period-independent cap on the floor was measured first (5e-11 .. 5e-10 s): at
+  2e-10 s and below it resolves the edge but adds rows on `boost_pfc_open_loop` (+275 ..
+  +547 of 51822) and ll12 / ll14 / ll16; at 5e-10 s it is silent again. So `r` now also takes
+  the shortest gate RC of a Level-1 MOSFET or IGBT (linear capacitance on the gate node over
+  resistor conductance on it): -0.43 % / -1.12 % (on / off) against a pwl reference whose dt
+  halving moves it 0.34 % / 1.3 %; K = 100: -0.29 % / +0.84 % (was -1.40 % / +0.96 %).
+  The docs/solvers.md cost table, the megavolt / ll13 set (41 x 3), the flyback ulp draws
+  (100 x 2 layouts x 2 tolerances: 3 / 2 / 0 / 0 aborts as before), the nine goldens'
+  digests and the counters are unchanged. `test_a_gate_rc_sets_the_floor_where_the_source_
+  has_ideal_edges`; known-limitations row for the ramps it still does not see (PWM / PWL
+  sources, nonlinear or internal gate capacitance, controlled-source drivers).
+- [ ] 13.26 Open (2026-12-11, found during 13.25): the same buck with ideal gate edges aborts
+  at t = 0 on `trbdf2` for periods up to 100 us ("Newton failed at t = 0.000000 with h
+  already at h_min", worst at the current through the floating gate source Vg); `interp_tol=0`
+  aborts the same, a 20 ns ramp runs, 300 us and longer periods run, pwl at dt 1 ns runs
+  (`probes/trbdf2_ideal_gate_edge_t0_abort.py`). Not the interpolation test. Done when the
+  first step from that start converges or is refused by name. Open (C++)
+
 - [ ] 13.23 Open (2026-12-11, CI on fd46aec6): `test_trbdf2_resume_continues_the_loss_record`
   failed on every Linux and Windows job (Tj 5.07e-4 K between the resumed and the full run,
   band 1e-4). Reproduced on the Mac with the fuzz plugin (3 of 31 seeds). Not the resume:
