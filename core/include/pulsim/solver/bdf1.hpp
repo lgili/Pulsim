@@ -272,10 +272,12 @@ inline void bdf1_assemble_segment(const topology::Graph& graph,
     const builder::CircuitBuilder& builder,
     const SimulationOptions& opts,
     const SwitchScheduleFn& switch_fn_user,
-    const BExtraFn& b_extra_fn = {},
+    const BExtraFn& b_extra_fn_user = {},
     bool start_from_dc_op = false,
     const StepObserverFn& step_observer = {},
     const ShouldContinueFn& should_continue = {}) {
+    const BExtraFn b_extra_fn = step::size_checked_b_extra(
+        b_extra_fn_user, builder.pool().state_size(builder.graph()));
     const SwitchScheduleFn switch_fn =
         [&switch_fn_user,
          n_sw = static_cast<Size>(builder.graph().num_switches())](Real t_q) {

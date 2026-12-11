@@ -68,8 +68,20 @@ inline SwitchFnAdapter adapt_switch_fn(const pybind11::object& obj) {
         a.fn = [p](Real t) { return (*p)(t); };
         a.next_edge = [p](Real t) { return p->next_edge_after(t); };
     } else {
-        a.fn = obj.cast<std::function<
-            pulsim::topology::SwitchStateMask(Real)>>();
+        a.fn = [fn = obj.cast<std::function<
+                    pulsim::topology::SwitchStateMask(Real)>>()](Real t) {
+            try {
+                return fn(t);
+            } catch (const py::cast_error& e) {
+                std::string why = e.what();
+                throw std::invalid_argument(
+                    "switch_fn(t) must return a SwitchStateMask: " +
+                    why.substr(0, why.find(" to C++")));
+            } catch (const py::reference_cast_error&) {   // None: pybind would read it
+                throw std::invalid_argument(                 // as an overload mismatch
+                    "switch_fn(t) must return a SwitchStateMask, not None");
+            }
+        };
     }
     return a;
 }
@@ -84,6 +96,23 @@ inline SwitchFnAdapter adapt_switch_fn(const pybind11::object& obj,
         return m;
     };
     return a;
+}
+
+/// A Python b_extra_fn whose return is not a 1-D sequence of numbers is
+/// refused by name (a ValueError), not left to pybind's anonymous cast
+/// error, which the engines' step retries turned into an abort.
+inline pulsim::solver::BExtraFn named_b_extra(pulsim::solver::BExtraFn fn) {
+    return [fn = std::move(fn)](pulsim::Real t) {
+        try {
+            return fn(t);
+        } catch (const pybind11::cast_error& e) {
+            std::string why = e.what();
+            why = why.substr(0, why.find(" to C++"));
+            throw std::invalid_argument(
+                "b_extra_fn(t) must return a 1-D sequence of numbers, one per "
+                "state variable: " + why);
+        }
+    };
 }
 
 /// A b_extra_fn argument as (fn, next_jump_after). A control graph's
@@ -101,7 +130,7 @@ inline void resolve_b_extra(const pybind11::object& obj,
         };
         return;
     }
-    fn = obj.cast<pulsim::solver::BExtraFn>();
+    fn = named_b_extra(obj.cast<pulsim::solver::BExtraFn>());
     if (pybind11::hasattr(obj, "next_jump_after")) {
         next_jump = obj.attr("next_jump_after")
                         .cast<std::function<pulsim::Real(pulsim::Real)>>();

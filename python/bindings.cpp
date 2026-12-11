@@ -7634,7 +7634,8 @@ void init_module(py::module_& m) {
             {
                 py::gil_scoped_release rel;
                 result = run_transient_bdf1(
-                    builder, opts, switch_fn, b_extra_fn.value_or(nullptr),
+                    builder, opts, switch_fn,
+                    b_extra_fn ? pulsim_bindings_common::named_b_extra(*b_extra_fn) : nullptr,
                     start_from_dc_op, step_observer.value_or(nullptr));
             }
             return result;

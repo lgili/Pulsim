@@ -286,8 +286,9 @@ inline SimulationResult run_transient(
     Size state_size,
     const SimulationOptions& opts,
     const SwitchScheduleFn& switch_fn,
-    const BExtraFn& b_extra_fn = {},
+    const BExtraFn& b_extra_fn_user = {},
     const StepObserverFn& step_observer = {}) {
+    const BExtraFn b_extra_fn = step::size_checked_b_extra(b_extra_fn_user, state_size);
 
     // ---- Input validation -------------------------------------------------
     if (!opts.valid()) {
@@ -392,7 +393,7 @@ inline SimulationResult run_transient(
     const pwl::DevicePool& pool_in,
     const SimulationOptions& opts,
     const SwitchScheduleFn& switch_fn_user,
-    const BExtraFn& b_extra_fn = {},
+    const BExtraFn& b_extra_fn_user = {},
     bool start_from_dc_op = false,
     const pwl::NonlinearRefreshFn& nl_refresh = {},
     const StepObserverFn& step_observer_in = {},
@@ -475,6 +476,7 @@ inline SimulationResult run_transient(
             "will use");
     }
     const Size state_size = pool_in.state_size(graph);
+    const BExtraFn b_extra_fn = step::size_checked_b_extra(b_extra_fn_user, state_size);
     if (state_size == 0) {
         throw std::invalid_argument(
             "run_transient: pool.state_size(graph) is 0");

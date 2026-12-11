@@ -452,7 +452,7 @@ inline SimulationResult run_transient_trbdf2(
     const pwl::DevicePool& pool,
     const TrBdf2Options& opts,
     const std::function<topology::SwitchStateMask(Real)>& switch_fn,
-    const std::function<Vector(Real)>& b_extra_fn = {},
+    const std::function<Vector(Real)>& b_extra_fn_user = {},
     const std::optional<Vector>& initial_state = std::nullopt,
     TrBdf2Stats* stats_out = nullptr,
     /// Optional analytic gate-edge oracle (e.g. NativePwm2Switch::
@@ -491,6 +491,8 @@ inline SimulationResult run_transient_trbdf2(
     events::StepHooks* hooks = nullptr,
     /// Compiled control graph with Continuous-rate blocks (optional).
     blockchain::BlockChain* cont_chain = nullptr) {
+    const std::function<Vector(Real)> b_extra_fn =
+        step::size_checked_b_extra(b_extra_fn_user, pool.state_size(graph));
     using topology::SwitchStateMask;
     blockchain::begin_run_epoch();
 

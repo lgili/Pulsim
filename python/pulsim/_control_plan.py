@@ -82,17 +82,38 @@ class ControlPlan:
         """The b_extra the engines see: the caller's ``b_extra_fn``, then
         the graph's driven sources, then the C blocks' outputs (summed in
         that order, as before)."""
-        parts = [f for f in (user_fn, self.b_extra_fn,
-                             getattr(self.c_graph, "_b_extra_fn", None))
+        named = [(n, f) for n, f in (
+                     ("b_extra_fn", user_fn),
+                     ("the control graph's driven sources", self.b_extra_fn),
+                     ("the C blocks' outputs", getattr(self.c_graph, "_b_extra_fn", None)))
                  if f is not None]
+        parts = [f for _n, f in named]
         if len(parts) <= 1:
             return parts[0] if parts else None
         import numpy as np
+        from .errors import options_error
 
         def total(t):
-            acc = np.asarray(parts[0](t), dtype=float)
-            for f in parts[1:]:
-                acc = acc + np.asarray(f(t))
+            # each part checked: a scalar, None or short vector would broadcast
+            # over the sum (and an empty one crashed 3.1.0)
+            acc = None
+            for name, f in named:
+                r = f(t)
+                try:
+                    v = np.asarray(r, dtype=float)
+                except (TypeError, ValueError):
+                    v = None
+                if v is None or v.ndim != 1:
+                    raise options_error("b_extra_fn", (
+                        f"{name} returned {type(r).__name__} at t = {t:.9g} s; every "
+                        "b_extra part must be a 1-D sequence of numbers, one per state "
+                        "variable"))
+                if acc is not None and v.shape != acc.shape:
+                    raise options_error("b_extra_fn", (
+                        f"{named[0][0]} returned {acc.size} values and {name} "
+                        f"{v.size} at t = {t:.9g} s; every b_extra part needs one per "
+                        "state variable"))
+                acc = v if acc is None else acc + v
             return acc
         from . import _carry_jumps
         return _carry_jumps(total, parts)

@@ -180,7 +180,7 @@ public:
         : graph_{graph},
           pool_{pool},
           cache_{cache},
-          b_extra_fn_{std::move(b_extra_fn)},
+          b_extra_fn_{step::size_checked_b_extra(b_extra_fn, pool.state_size(graph))},
           has_dynamic_sources_{detect_dynamic_sources_()},
           has_sine_sources_{detect_sine_()} {
         collect_pwl_sources_();

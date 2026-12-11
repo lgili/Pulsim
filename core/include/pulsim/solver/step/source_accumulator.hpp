@@ -25,10 +25,35 @@
 #include "pulsim/sources/source_jumps.hpp"
 #include "pulsim/topology/graph.hpp"
 
+#include <cstdio>
+#include <functional>
+#include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
 namespace pulsim::step {
+
+/// A user b_extra_fn checked on every call: its vector must have one entry
+/// per state variable. Eigen's += on a size mismatch is unchecked in a
+/// release build (3.1.0 crashed on an empty one and read past a short one).
+inline std::function<Vector(Real)> size_checked_b_extra(
+    const std::function<Vector(Real)>& fn, Size n) {
+    if (!fn) return {};
+    return [fn, n](Real t) {
+        Vector v = fn(t);
+        if (static_cast<Size>(v.size()) != n) {
+            char at[32];
+            std::snprintf(at, sizeof at, "%.9g", t);
+            throw std::invalid_argument(
+                "b_extra_fn(t) returned " + std::to_string(v.size()) +
+                " values at t = " + at + " s; this circuit needs " +
+                std::to_string(n) + " (one per state variable: nodes, then "
+                "branch currents)");
+        }
+        return v;
+    };
+}
 
 class SourceAccumulator {
 public:

@@ -255,6 +255,24 @@ def run_ac_sweep(
     cont = (None if should_continue is None
             else CancelProbe(should_continue, "run_ac_sweep"))
 
+    from .errors import options_error
+    n_state = len(builder.state_var_names())
+
+    def _source_vector(name, v, t):
+        # checked here so the error names the user's callable (3.1.0 crashed on [])
+        try:
+            a = np.asarray(v, dtype=float)
+        except (TypeError, ValueError):
+            a = None
+        if a is None or a.ndim != 1 or a.size != n_state:
+            got = (f"{a.size} values" if a is not None and a.ndim == 1
+                   else f"a {type(v).__name__}")
+            raise options_error(name.split("(")[0], (
+                f"run_ac_sweep: {name} returned {got} at t = {t:.9g} s; it must "
+                f"return {n_state} numbers, one per state variable "
+                "(builder.state_var_names())"))
+        return a
+
     for i, f in enumerate(freqs):
         if cont is not None:
             cont.check(i)
@@ -275,12 +293,11 @@ def run_ac_sweep(
         # Build the per-step b_extra: AC perturbation + any
         # user-supplied DC overlay.
         def b_extra_fn(t, f_local=f):
-            ac = excite_fn(t, perturbation_amplitude, f_local)
+            ac = _source_vector("excite_fn(t, eps, f)",
+                                excite_fn(t, perturbation_amplitude, f_local), t)
             if extra_b_extra_fn is None:
                 return ac
-            extra = extra_b_extra_fn(t)
-            # Element-wise sum.
-            return [a + b for a, b in zip(ac, extra)]
+            return ac + _source_vector("extra_b_extra_fn(t)", extra_b_extra_fn(t), t)
 
         # Pick switch_fn per-frequency if a factory was supplied.
         sw_fn = (switch_fn_factory(perturbation_amplitude, f)
