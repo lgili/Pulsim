@@ -480,6 +480,13 @@ trbdf2 capped at a tenth of the base run's median step):
 | ll12 | 7469 → 7494 | 1.014e-6 → 1.014e-6 |
 | ll13, ll14, ll15, ll16 | 1522, 20684, 55540, 7446 (unchanged) | — |
 
+What moved the wrong way, measured: on `diode_bridge_rectifier` the diodes' `P_avg`
+against the exact engine reads −5.4e-5 / −1.07e-4 relative (D1 / D2) against −3.0e-5 /
++6.1e-5 before; trbdf2 capped at 20 ns reads +1.3e-5 / +1.5e-5, so both are within a few
+times the references' own spread. The six-junction VSI of `test_trbdf2_junction_feed.py`
+(rtol 1e-9) takes 405 rejects against 86 (372 the test's), and its junction temperatures
+moved from 0.046 K off a 50 ns run to 1.4e-5 K.
+
 One ratchet does not hold: the counter gate's `diode_bridge_rectifier / trbdf2` (frozen
 n_accept 1144, n_reject 20, n_solves 2522, slack 1.02) reads 1253 / 39 / 2756 — the bridge
 above, 12× closer to the fine run. Not re-frozen here.

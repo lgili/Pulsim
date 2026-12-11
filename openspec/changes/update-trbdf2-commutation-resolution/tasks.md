@@ -51,7 +51,7 @@ failing once with `interp_tol=0`.
   - Predicted ≤ 1.11×.
 - [x] 2.5 `...::test_off_switch_is_bit_identical`: `interp_tol=0` matches the base engine on
   two golden cases, by digest (`benchmarks/tools/trbdf2_identity.py`).
-- [ ] 2.6 Run the full suite. Re-read every ratchet that moved:
+- [x] 2.6 Run the full suite. Re-read every ratchet that moved:
   - the bytecode ceiling in `test_simulate_overhead.py`;
   - the trbdf2 goldens;
   - `benchmarks/manifests/*` step and rejection counts.
