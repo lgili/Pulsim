@@ -11,6 +11,10 @@ it completes at both steps without a tie. The tests already say so
 
 ## What Changes
 - The two scenarios name the 2.x settings they run on.
+- The requirement text states the acceptance the code runs (review 2026-12-11a): the two-window
+  stagnation test, the row scale at the call's start state with the nonlinear terms and the
+  floating-point fixed-point exception, and the run budget `NewtonRoundoffBudgetExceeded`, with a
+  scenario for the budget. The archived text described the 2.1.0 first version.
 - A scenario records what the release defaults do on the same circuit.
 - No code change.
 
