@@ -105,16 +105,19 @@ def test_double_pulse_engines_agree(body):
     assert b.E_off == pytest.approx(a.E_off, rel=2e-3)
 
 
-def test_double_pulse_engines_agree_to_0p1_percent_on_the_interface_path(monkeypatch):
+@pytest.mark.parametrize("body", [None, {"model": "lauritzen", "tau": 50e-9, "T_M": 10e-9}])
+def test_double_pulse_engines_agree_to_0p1_percent_on_the_interface_path(monkeypatch, body):
     """add-unified-device-interface 6.3: pwl vs trbdf2 on device_path='interface'.
     Measured 2026-11-30: 0.029 % (E_on), 0.059 % (E_off), bit-identical to the
-    legacy path. The gap is the two engines' truncation error (platform
-    spread ~1e-8 rel), so the task's 0.1 % holds with 0.04 % to spare."""
+    legacy path. With a Lauritzen body diode (2026-12-11): 0.031 % / 0.055 %.
+    The gap is the two engines' truncation error (platform spread ~1e-8 rel),
+    so the task's 0.1 % holds with 0.04 % to spare."""
     sim = p.simulate
     monkeypatch.setattr(p, "simulate", lambda *a, **k: sim(*a, device_path="interface", **k))
     kw = dict(V_dd=VDC, I_load=IL, R_g_ext=10.0, V_drive=12.0, L_load=500e-6)
-    a = p.double_pulse_test(dict(DEV), engine="pwl", **kw)
-    b = p.double_pulse_test(dict(DEV), engine="trbdf2", **kw)
+    dev = dict(DEV, body_diode=body)
+    a = p.double_pulse_test(dict(dev), engine="pwl", **kw)
+    b = p.double_pulse_test(dict(dev), engine="trbdf2", **kw)
     assert b.E_on == pytest.approx(a.E_on, rel=1e-3)
     assert b.E_off == pytest.approx(a.E_off, rel=1e-3)
 
