@@ -93,12 +93,14 @@ def build_plant() -> p.CircuitBuilder:
     # Output cap + load.
     b.add_capacitor("C_bus", "vbus", "rect_n", 470e-6)
     b.add_resistor ("R_load", "vbus", "rect_n", 100.0)
+    # V_bus feedback low-pass on the board (30 Hz), read by the outer PI at vbf
+    b.add_resistor("R_fb", "vbus", "vbf", 1e6)
+    b.add_capacitor("C_fb", "vbf", "gnd", TAU_LPF_V / 1e6)
     return b
 
 
 def main() -> None:
     builder = build_plant()
-    vbus_idx = builder.node_id_of("vbus")
     ac_l_idx = builder.node_id_of("ac_l")
     ac_n_idx = builder.node_id_of("ac_n")
     # L_pfc is branch index 10 (1 Vsrc + 1 Rn + 4 diodes + 1 Rrect_n + 1 L_pfc).
@@ -114,7 +116,6 @@ def main() -> None:
                             integrator_state=2.0)   # warm-start at typ. load
     pi_i = p.PIController(Kp=KP_I, Ki=KI_I,
                             output_min=DUTY_MIN, output_max=DUTY_MAX)
-    lpf_v = p.FirstOrderLowPass(tau=TAU_LPF_V)
     V_LOOP_DT = 2.0e-3            # outer loop runs at 500 Hz
 
     # Outer voltage loop — throttled to 500 Hz so it doesn't fight the
@@ -123,7 +124,7 @@ def main() -> None:
     K_amp_get, v_loop_observer, _v_hist = p.bind_pi_to_duty_callable(
         builder,
         pi=pi_v,
-        measured=lambda x: lpf_v.state,
+        measured="vbf",
         setpoint=V_BUS_REF,
         freq=1.0 / V_LOOP_DT,
     )
@@ -133,8 +134,6 @@ def main() -> None:
     duty = [0.5]
 
     def observe(t: float, x) -> None:
-        # LPF on bus voltage every dt → outer loop reads its state.
-        lpf_v.update(input_value=float(x[vbus_idx]), dt=DT)
         v_loop_observer(t, x)
 
         # Inner current loop, every dt: i_ref tracks |v_ac| × K_amp.

@@ -1332,10 +1332,13 @@ def _pi_loop_graph(builder, pi, measured, setpoint, T: float, helper: str):
         g.add("measured", PythonBlock(lambda x: float(measured(x))),
               inputs=dict(x=_InputSource("state")), output="meas")
         meas = "channel:meas"
-    if callable(setpoint):
+    if isinstance(setpoint, LookupTable1D):   # a kernel block on 'time'
+        g.add("setpoint", setpoint, inputs=dict(x="time"), output="sp")
+        sp = "channel:sp"
+    elif callable(setpoint):
         _closure_warning(helper, "setpoint",
-                         "Build the reference in a MixedDomainBlockChain "
-                         "(LookupTable1D on 'time') for a kernel-only loop.")
+                         "Pass a pulsim.LookupTable1D on time instead "
+                         "(setpoint=LookupTable1D(xs=(t...), ys=(v...))).")
         g.add("setpoint", PythonBlock(lambda t: float(setpoint(t))),
               inputs=dict(t="time"), output="sp")
         sp = "channel:sp"
@@ -1362,7 +1365,7 @@ def bind_pi_to_switch(
     *,
     pi: PIController,
     measured: "str | Callable[[object], float]",
-    setpoint: "float | Callable[[float], float]",
+    setpoint: "float | LookupTable1D | Callable[[float], float]",
     switch,
     freq: float,
     t_start: float = 0.0,
@@ -1391,8 +1394,9 @@ def bind_pi_to_switch(
         Python call), or a callable ``state_vec -> float`` (runs through
         a ``PythonBlock``, one Python call per tick; DeprecationWarning).
     setpoint
-        A constant, or a callable ``t -> float`` for time-varying
-        references (``PythonBlock``; DeprecationWarning).
+        A constant, a :class:`LookupTable1D` on time (``xs`` in seconds,
+        read in the kernel: a step is ``xs=(0, t1, t1), ys=(a, a, b)``),
+        or a callable ``t -> float`` (``PythonBlock``; DeprecationWarning).
     switch
         Either a device name (resolved via
         ``builder.switch_index_of``) or an integer bit position.
@@ -1473,7 +1477,7 @@ def bind_pi_to_duty_callable(
     *,
     pi: PIController,
     measured: "str | Callable[[object], float]",
-    setpoint: "float | Callable[[float], float]",
+    setpoint: "float | LookupTable1D | Callable[[float], float]",
     freq: float,
     t_start: float = 0.0,
 ):

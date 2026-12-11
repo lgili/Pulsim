@@ -80,7 +80,7 @@ SCRIPTS = {
     "run_buck_closed_loop.py": [
         (r"pre-step .*?mean=" + F, near(12.0, 0.05)),
         (r"post-step .*?mean=" + F, near(14.0, 0.05)),
-        (r"PI updates: (\d+)", near(2001, 0)),
+        (r"PI updates: (\d+)", near(2000, 0)),   # k·T_PWM < t_end (kernel graph)
     ],
     "run_auto_tune_buck.py": [
         (r"predicted: crossover \[400\] Hz, PM = " + F, near(60.0, 0.5)),
