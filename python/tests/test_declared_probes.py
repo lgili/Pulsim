@@ -179,7 +179,10 @@ def test_selected_columns_of_the_other_kinds_equal_the_post_hoc_reading(engine, 
     assert np.array_equal(sel.times, full.times)
     for name in _KIND_PROBES:
         assert np.array_equal(sel[name], full[name]), name
-    assert all(np.abs(full[n]).max() > 0 for n in _KIND_PROBES)
+    # a lossless winding's power is round-off (5e-17 / 5e-20 on macOS arm64,
+    # exactly 0 on Linux and Windows): every other probe must carry a signal
+    assert all(np.abs(full[n]).max() > 1e-6 for n in _KIND_PROBES
+               if n not in ("p(W1)", "p(W2)"))
 
 
 def test_probes_without_names_takes_the_declared_ones():

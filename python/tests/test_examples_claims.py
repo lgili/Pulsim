@@ -496,7 +496,9 @@ def _pulsim_deprecations(stderr, script_dir=None):
     for ln in stderr.splitlines():
         if "DeprecationWarning" not in ln:
             continue
-        where = ln.split(":", 1)[0]
+        # not split(":"): a Windows path carries a drive colon
+        m = re.match(r"(.+?):\d+: ", ln)
+        where = m.group(1) if m else ln
         try:
             where = str(Path(where).resolve())
         except (OSError, ValueError):
