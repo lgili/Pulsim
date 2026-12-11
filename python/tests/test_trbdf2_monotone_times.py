@@ -27,8 +27,18 @@ from tests._esdirk43_param import generate, trbdf2_integrator  # noqa: E402,F401
 pytestmark = pytest.mark.usefixtures("trbdf2_integrator")
 
 
+_BRIDGE_GRIND = (
+    "esdirk43 cannot finish the floating bridge on any draw: the branch form "
+    "grinds at t = 16.037 ms of 40 ms (200000 accepted steps advance 8.3e-8 s, "
+    "~2.2 s), the conductance form exhausts max_steps (1e7) at t = 16.267 ms "
+    "(~10 s, ~0.5-1 GB); the default integrator finishes both in milliseconds "
+    "(~2960 rows). add-high-order-stiff-integrator 4.5, "
+    "probes/esdirk43_floating_bridge_grind.py")
+
+
 def pytest_generate_tests(metafunc):
-    generate(metafunc)
+    generate(metafunc, xfail={"test_floating_bridge_times_increase_under_rounding_fuzz": dict(
+        reason=_BRIDGE_GRIND, raises=p.SimulationAborted)})
 
 _PSFB = Path(__file__).resolve().parents[2] / "examples" / "phase_shift_full_bridge.yaml"
 _KEYS = ("V", "L", "L_p", "L_s", "C", "R", "k")
@@ -84,13 +94,15 @@ def test_psfb_backward_draw_records_increasing_times():
     assert np.all(np.diff(t) >= 0)
 
 
-def _monotone_or_grind(run):
-    """The times of a run; a grind refusal (a separate, known PSFB defect: an
-    unresolved 1e-15 s mode) is not this invariant's business."""
+def _monotone_or_grind(run, grind_ok):
+    """The times of a run. ``grind_ok``: a grind refusal is accepted (a
+    separate, known defect of the PSFB on the default integrator: an
+    unresolved 1e-15 s mode) and its partial times checked; anywhere else a
+    grind is a failure."""
     try:
         r = run()
     except p.SimulationAborted as e:
-        if "grinding" not in str(e):
+        if not grind_ok or "grinding" not in str(e):
             raise
         t = np.asarray(e.partial.times)
     else:
@@ -99,22 +111,27 @@ def _monotone_or_grind(run):
     assert np.all(d >= 0), (int(np.argmax(d < 0)), d.min())
 
 
-def test_psfb_times_increase_under_rounding_fuzz():
-    # A seed whose three draws finish on macOS arm64 (a grind costs ~40 s).
+def test_psfb_times_increase_under_rounding_fuzz(trbdf2_integrator):  # noqa: F811
+    # A seed whose three draws finish on macOS arm64 (a grind costs ~40 s);
+    # the known grind is the default integrator's (esdirk43 finishes all three)
     base = _psfb_defaults()
     rng = np.random.default_rng(20261120)
     for _ in range(3):
         vals = {k: v * (1 + rng.uniform(-1, 1) * 1e-13) for k, v in base.items()}
-        _monotone_or_grind(lambda: _run_psfb(vals))
+        _monotone_or_grind(lambda: _run_psfb(vals),
+                           grind_ok=trbdf2_integrator == "default")
 
 
 @pytest.mark.parametrize("form,mode", [("branch", None), ("conductance", None),
                                        ("branch", "lcp")])
-def test_floating_bridge_times_increase_under_rounding_fuzz(form, mode):
+def test_floating_bridge_times_increase_under_rounding_fuzz(form, mode, trbdf2_integrator):  # noqa: F811
+    esdirk = trbdf2_integrator == "esdirk43"
+    if esdirk and form == "conductance":
+        pytest.skip(_BRIDGE_GRIND + " (not run: ~10 s and ~1 GB to reach the abort)")
     rng = np.random.default_rng(20261119)
     extra = {"mode_selection": mode} if mode else {}
-    for _ in range(4):
+    for _ in range(1 if esdirk else 4):       # esdirk43: every draw aborts (xfail)
         d = rng.uniform(-1, 1, 6) * 1e-13
         _monotone_or_grind(lambda: p.simulate(
             _bridge(d, form), t_end=40e-3, engine="trbdf2", rtol=1e-7,
-            atol=1e-10, **extra))
+            atol=1e-10, **extra), grind_ok=False)

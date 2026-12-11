@@ -634,6 +634,17 @@ restart rule and the event split on).
 | Restart rule off (trap 9): LLC and PSFB dead-time commutation against the exact truth. | LLC: `i_Lr` at the 3.7 µs turn-off is off by more than 2.5e-4 A. PSFB: `i_Llk` at the 4.92 µs turn-off is off by more than 5e-3 A; the mean of I(Lo) over 20–30 µs is off by more than 1e-3 relative; S4 reads ZVS on 2 of 3 turn-ons. | `test_soft_switching_validation.py` (`LLC_KNOWN`, `PSFB_KNOWN` cells on `pwl`) |
 | Restart rule off (trap 9): ZVS and switching-energy KPIs of the soft-switching references (`pwl_plain`). | LLC `S_hi` energy 9.250e-11 J against 7.022e-11 J (+32 %); PSFB `S1` 6.623e-10 J against 5.702e-10 J (+16 %); the ZVS / turn-on-voltage cells of the LLC, PSFB and hard-switched buck fail as their reasons state. | `test_soft_switching_kpi.py` (five `pwl_plain` cells) |
 
+## Non-default configurations: `integrator='esdirk43'`
+
+Measured 2026-12-11 on the 3.1.0 build; the default integrator (TR-BDF2) has neither.
+
+| Finding | Measured | Pinned by |
+|---|---|---|
+| The floating diode bridge does not finish. `simulate(engine='trbdf2', integrator='esdirk43')` refuses it part way with `SimulationAborted` (the controller is grinding); the default integrator finishes it. | 325 V 50 Hz through 0.5 Ω + 1 mH into four diodes, 470 µF ‖ 100 Ω floating on a 1 MΩ tie, `t_end` 40 ms, `rtol` 1e-7, `atol` 1e-10, all 4 rounding draws of the test: branch-form diodes abort at t = 16.037 ms (200,000 accepted steps advance 8.3e-8 s; about 2 s); conductance-form diodes at 16.267 ms (`max_steps` 1e7 exhausted; about 10 s, 0.5–1 GB). The default integrator: about 2960 rows in milliseconds. | `test_trbdf2_monotone_times.py::test_floating_bridge_times_increase_under_rounding_fuzz[esdirk43-*]` (xfail); `add-high-order-stiff-integrator/probes/esdirk43_floating_bridge_grind.py` |
+| A diode turn-off can be landed later on long runs. A turn-off lands just past the zero of the diode current, by at most 1e-4 of the landing step (the engine's locating stop, on both integrators). esdirk43 lands some turn-offs at the end of a step near `t_end`/1000, so its time error grows with the run length; the default lands each after a step of a few ns. | Ideal DCM buck (`test_branch_form_trbdf2.py::_ideal_dcm_buck`), worst time error over the run: 3 / 20 / 100 periods: esdirk43 4.5e-14 / 1.4e-12 / 4.9e-11 s (i_L −4.1e-9 / −1.3e-7 / −4.4e-6 A at the landing); default 1.5e-13 / 1.8e-15 / 2.0e-15 s. | `add-high-order-stiff-integrator/probes/esdirk43_turnoff_landing_sweep.py` |
+
+Workaround for both: keep the default integrator.
+
 ## Engine capability matrix
 
 Which engine simulates which device kind. This table is the kernel's
