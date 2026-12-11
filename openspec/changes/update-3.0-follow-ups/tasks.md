@@ -989,6 +989,42 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   (`test_trbdf2_commutation_resolution.py::test_esdirk43_is_exempt` pins that the test is
   off there). Known-limitations section added. A fix would test ESDIRK43's own stage values
   against the step's dense output. Open (C++)
+- [x] 13.21 (2026-12-11) `test_lcp_bridges_on_trbdf2[bridge1_vf07]` and
+  `test_lcp_bridge_turn_ons_are_decided_once...[bridge1_vf07]` failed on every Linux and
+  Windows CI job (mask_cycles 1, cached_sites 2). Measured on the Mac with ulp draws of C
+  (`probes/bridge_vf07_lcp_ulp_grid.py`; before the fix C·(1 + 3·2.2e-16) failed for every
+  R draw): at t = 0.1251176 s, 1.6e-5 s after the D1/D4 pair turned off at the peak, the OFF
+  D1 read v − V_on = +3.5e-6 V at the step start (the floating p/n island's common mode,
+  set by g_off: D1 and D4 split (v_a − v_C)/2 exactly in theory, 2.5e-5 V apart in the
+  probe) and −0.117 V at its end, against a noise bound of 3.8e-4 V. The crossing test read
+  that as a crossing within the conditioning floor (1.45e-8 s < 2e-8 s), the 'lcp' site was
+  quiet (bits kept, as the decision itself holds a reading inside pn_bound), and the retake
+  at the same t re-read the same signals 3 times: the guard gave up. Neither outcome
+  changes the physics (the diode stays OFF either way; end value 93.83805551 against
+  93.83805569 V nominal, the run's step path only). Fix: under 'lcp', a start on the
+  forbidden side within its noise bound that ends the step on the allowed side is not a
+  crossing. The default settle is unchanged (bit for bit). Fuzz seeds 0..60, one per
+  session: both tests pass on every `BRIDGES` family (before: 11 of seeds 0..40 failed).
+  `test_ideal_loop_release.py::test_trbdf2_lcp_and_loop_release_diagnostics` (all four
+  cases, 55-58 of 61 fuzz seeds) asserts `mode_selection='auto'` equals 'legacy' bit for
+  bit on two separately built circuits: with the fuzz plugin each builder draws its own
+  ulps, so it cannot pass by construction; with the same ulps for every builder
+  (`.scratch/plug/fuzzsame.py`, rng reseeded per builder) it passes on 61 of 61. No change.
+- [ ] 13.22 Open (2026-12-11, pre-existing, found with 13.21): (a) the DEFAULT settle on
+  `trbdf2` gives up its chatter guard at every pair turn-on of the V_f = 0.7 floating bridge
+  (19-20 `n_chatter_breaks` per 0.2 s run on every draw of the probe's grid): the Illinois
+  landing stops 0.0029 V short of the pair's crossing because one diode of the series pair
+  reads +6.7e-4 V (beyond the 3.5e-4 V bound) through the g_off common mode. On some draws
+  (3 of 51 in the probe, `test_lcp_bridges_on_trbdf2_commutate_as_the_default` 34 of 61
+  fuzz seeds, unchanged by 13.21) that leads to a double turn-on (0110 for 3e-12 s, 0000,
+  0110 again 3.5e-6 s later), so the 'lcp' sequence no longer equals the default's. The
+  nominal run also warns "held diode(s) ... from t = 0.0051 s" on both selections.
+  (b) `test_ideal_loop_release.py` clamp case: a `capacitor_loop` reinit record appears on
+  6-9 of 61 fuzz seeds (`test_lcp_takes_the_same_modes...[clamp]` on pwl,
+  `test_trbdf2_closed_form_and_pwl_parity[clamp]`), also with identical ulps per builder:
+  the ideal diode across the capacitor turns on at v_C = 0, decided at round-off. Done when
+  the default lands the pair's crossing (no chatter break on the probe's grid) and the
+  clamp's turn-on records nothing on 61 of 61 seeds, or each is justified. Open (C++)
 
 ## 14. Verification
 - [ ] 14.1 Per landed item: the gates of `AGENT_RULES.md` (identity, ctest, full pytest,

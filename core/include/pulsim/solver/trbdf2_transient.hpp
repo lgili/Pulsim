@@ -5937,7 +5937,21 @@ inline SimulationResult run_transient_trbdf2(
                                 (s0 > Real{0}) != (sg > Real{0})
                                     ? std::abs(sg) : Real{0})
                                 > noise_at(d)
-                            || near_side_clear(d, s0));
+                            || near_side_clear(d, s0))
+                        // 'lcp': a start on the forbidden side within its own noise that
+                        // ends the step on the allowed side is not an event. The site's LCP
+                        // keeps the bits (the reading is round-off), the retake at the same
+                        // t reads the same signals, and the chatter guard gave up: a V_f =
+                        // 0.7 bridge's OFF diode 1.6e-5 s after its pair's turn-off read
+                        // +3.5e-6 V against a noise bound of 3.8e-4 V (mask_cycles 1 on 1 of
+                        // 17 ulp draws of C; every Linux / Windows CI job). The default
+                        // settle is left as it was (its 19 chatter breaks per run there
+                        // are its pair turn-ons, outside this test).
+                        && !(opts.mode_selection == 2
+                             && detail_trbdf2::forbidden(diodes, d, s0)
+                             && !detail_trbdf2::forbidden(diodes, d, sg)
+                             && !detail_trbdf2::forbidden(diodes, d, s1)
+                             && std::abs(s0) <= noise_at(d));
                     if (!crossed) {
                         // No sign change, but the diode may sit on the
                         // FORBIDDEN side from the start of the step to
