@@ -646,7 +646,7 @@ class MixedDomainBlockChain:
             elif cls_name == "SampleHold":
                 add_ported("sample_hold", dict(
                     sample_period=block.sample_period, state=block.state,
-                    t0=block._t0, k=block._k),
+                    t0=block._t0, k=block._k, n=block._n),
                     [ref("input_value"), ref("t")])
             elif cls_name == "TransferFunction":
                 add_ported("transfer_function", {

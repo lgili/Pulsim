@@ -110,13 +110,14 @@ struct PyRateLimiter {
 /// `pulsim.control.SampleHold`.
 struct PySampleHold {
     Real sample_period = 0, state = 0;
-    Real t0 = -std::numeric_limits<Real>::infinity(), k = 0;
-    void reset() { state = 0; t0 = -std::numeric_limits<Real>::infinity(); k = 0; }
+    Real t0 = -std::numeric_limits<Real>::infinity(), k = 0, n = 0;
+    void reset() { state = 0; t0 = -std::numeric_limits<Real>::infinity(); k = 0; n = 0; }
     Real update(Real input_value, Real t) {
-        return pl_sample_hold(sample_period, &state, &t0, &k, input_value, t);
+        return pl_sample_hold(sample_period, &state, &t0, &k, &n, input_value, t);
     }
     // A 3.1.0 snapshot held (period, value, last sample time): the next sample is one period
-    // after that one, so t_0 = last_t and k = 1 (k = 0 before any sample).
+    // after that one, so t_0 = last_t and k = 1 (k = 0 before any sample); n = 0 (3.1.0
+    // counted no calls: a t accumulated since then is read with the plain 64 ulp).
     void state_load(state_io::Reader& r) {
         if (!r.legacy) {
             r.raw(this, sizeof *this);
@@ -128,6 +129,7 @@ struct PySampleHold {
         r.raw(&last_t, sizeof last_t);
         t0 = last_t;
         k = std::isfinite(last_t) ? Real{1} : Real{0};
+        n = 0;
     }
 };
 
@@ -360,6 +362,7 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
         b->state = param(p, kind, "state");
         b->t0 = param(p, kind, "t0");
         b->k = param(p, kind, "k");
+        b->n = param(p, kind, "n");
         binary(b); r.reset = [b] { b->reset(); }; chain.capture(b);
         ContinuousBlockDesc cd;
         cd.kind = ContinuousBlockKind::UnsupportedDiscrete;
@@ -369,12 +372,14 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
             AdReal st = c.state("state", b->state);
             AdReal a0 = c.state("t0", b->t0);
             AdReal kk = c.state("k", b->k);
+            AdReal nn = c.state("n", b->n);
             const AdReal per = c.param("sample_period", b->sample_period);
             const AdReal v = c.in(x, "input");
-            const AdReal y = pl_sample_hold(per, &st, &a0, &kk, v, c.in(tt, "t"));
+            const AdReal y = pl_sample_hold(per, &st, &a0, &kk, &nn, v, c.in(tt, "t"));
             c.state_after("state", st);
             c.state_after("t0", a0);
             c.state_after("k", kk);
+            c.state_after("n", nn);
             c.put(o, y);
         };
     } else if (kind == "transfer_function") {

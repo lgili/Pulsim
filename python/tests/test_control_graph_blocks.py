@@ -660,3 +660,24 @@ def test_an_integrator_with_output_min_above_output_max_is_refused():
            inputs=dict(x="time", dt="dt"), output="y")
     with pytest.raises(Exception, match="output_min"):
         p.simulate(b, 1e-5, engine="pwl", dt=1e-6, step_observer=ch.make_step_observer(b))
+
+
+def test_a_sample_hold_fed_an_accumulated_time_samples_on_the_grid():
+    """Review 2026-12-11p L3: a user's own loop feeding t += dt drifts from n*dt by up to half
+    an ulp per call, past the 64-ulp slack: over 1e5 steps of 1e-6 s at a 1e-5 s period,
+    1219 of 10001 samples came one step late. The slack now adds half an ulp per call since
+    the anchor: the same samples as the product time n*dt."""
+    dt, T, N = 1e-6, 1e-5, 100_000
+
+    def taken(accumulate):
+        sh = p.control.SampleHold(sample_period=T)
+        t, out = 0.0, []
+        for n in range(N + 1):
+            if sh.update(input_value=float(n), t=t if accumulate else n * dt) == float(n):
+                out.append(n)
+            t += dt
+        return out
+
+    exact = taken(False)
+    assert len(exact) == N // 10 + 1
+    assert taken(True) == exact

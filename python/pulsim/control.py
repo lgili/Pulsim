@@ -356,29 +356,33 @@ class SampleHold:
     state: float = 0.0
     _t0: float = field(default=-math.inf, repr=False)   # the grid's anchor (first call)
     _k: float = field(default=0.0, repr=False)          # the next sample's index
+    _n: float = field(default=0.0, repr=False)          # calls since the anchor
 
     def reset(self, state: float = 0.0) -> None:
         self.state = state
         self._t0 = -math.inf
         self._k = 0.0
+        self._n = 0.0
 
     def __setstate__(self, d: dict) -> None:
         # a 3.1.0 pickle held the last sample time: the next sample is one period after it
         last = d.pop("_last_sample_t", None)
         self.__dict__.update(d)
         if last is not None:
-            self._t0, self._k = last, (1.0 if math.isfinite(last) else 0.0)
+            self._t0, self._k, self._n = last, (1.0 if math.isfinite(last) else 0.0), 0.0
 
     def update(self, *, input_value: float, t: float) -> float:
         # Sample k at the first call with t >= t_0 + k*T (t_0: the first call), compared with
-        # 64 ulp of slack, as block_laws.h::pl_sample_hold (the kernel and the C export).
+        # 64 ulp plus half an ulp per call since the anchor (a t accumulated by t += dt), as
+        # block_laws.h::pl_sample_hold (the kernel and the C export).
         T = self.sample_period
         if not T > 0.0:
             self.state = input_value
             return self.state
         if not self._t0 > -math.inf:
-            self._t0, self._k = t, 0.0
-        slack = 64.0 * 2.220446049250313e-16 * max(T, abs(t))
+            self._t0, self._k, self._n = t, 0.0, 0.0
+        slack = (64.0 + 0.5 * self._n) * 2.220446049250313e-16 * max(T, abs(t))
+        self._n += 1.0
         if t < self._t0 + self._k * T - slack:
             return self.state
         self.state = input_value

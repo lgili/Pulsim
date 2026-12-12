@@ -147,8 +147,9 @@ TEST_CASE("Every block law's AD derivative equals a central difference of the la
         auto s = x[1];
         auto a0 = x[2];
         auto k = x[5];
-        y[0] = pl_sample_hold(x[0], &s, &a0, &k, x[3], x[4]);
-    }, {1e-3, 0.4, 0.0, 0.9, 2.5e-3, 2.0}, 1);
+        auto n = x[6];
+        y[0] = pl_sample_hold(x[0], &s, &a0, &k, &n, x[3], x[4]);
+    }, {1e-3, 0.4, 0.0, 0.9, 2.5e-3, 2.0, 2500.0}, 1);
     check("transfer_function", [](auto* x, auto* y) {
         using S = std::remove_pointer_t<decltype(x)>;
         S xh[2] = {x[3], x[4]};

@@ -248,12 +248,18 @@ PL_TPL PL_INLINE pl_real pl_rate_limiter(pl_real up, pl_real down, pl_real* stat
  * the due time is t_0 + k*period, one product from the anchor (a due time advanced by
  * += period drifted past the slack after 3656 periods of 1e-5 s). Re-anchoring on the call
  * that fired (t - last >= period) lost a sample whenever ten 1e-6 steps summed just under
- * 1e-5: 94149 samples over 1e5 periods, the last 58.5 ms late. period <= 0: every call. */
+ * 1e-5: 94149 samples over 1e5 periods, the last 58.5 ms late. period <= 0: every call.
+ * *n counts the calls since the anchor: a t accumulated by t += dt has drifted by at most
+ * half an ulp per call, n/2 eps |t| in all, which the slack adds (without it 1219 of 10001
+ * samples came one step late over 1e5 steps of 1e-6 s). shortcut: past about 6e7 calls
+ * from t = 0 at a fixed dt the slack reaches half a step and a sample may come one call
+ * early; count calls per sample if a run that long appears. */
 PL_TPL PL_INLINE pl_real pl_sample_hold(pl_real period, pl_real* state, pl_real* t0,
-                                pl_real* k, pl_real x, pl_real t) {
+                                pl_real* k, pl_real* n, pl_real x, pl_real t) {
     if (!PL_GT(period, 0.0)) { *state = x; return *state; }
-    if (!PL_GT(*t0, -HUGE_VAL)) { *t0 = t; *k = 0.0; }   /* the first call anchors the grid */
-    const pl_real slack = 64.0 * 2.220446049250313e-16 * pl_max(period, fabs(t));
+    if (!PL_GT(*t0, -HUGE_VAL)) { *t0 = t; *k = 0.0; *n = 0.0; }   /* the first call anchors the grid */
+    const pl_real slack = (64.0 + 0.5 * *n) * 2.220446049250313e-16 * pl_max(period, fabs(t));
+    *n += 1.0;
     if (PL_LT(t, *t0 + *k * period - slack)) return *state;
     *state = x;
     do { *k += 1.0; } while (!PL_LT(t + slack, *t0 + *k * period));   /* the next due time after t */
