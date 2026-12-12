@@ -451,10 +451,14 @@ def test_a_gate_rc_sets_the_floor_where_the_source_has_ideal_edges():
     """A 48 V Level-1 buck at a 10 ms period whose gate source has ideal edges: the gate
     ramps over Rg*Cgs = 5 ns (and the Miller plateau). The floor was 1e-4 h_max = 50 ns
     and the test was silent: turn-off +7.09 % (2026-12-11 review). 1e-2 of the gate's RC
-    is the floor now. Reference: this circuit on trbdf2 at rtol 1e-11 / 3e-12 / 1e-12 /
-    3e-13 (atol 1e-3 rtol): on 2.40617 / 2.40612 / 2.40607 / 2.40607, off 0.83722 /
-    0.83729 / 0.83739 / 0.83741 uJ, converged to 2e-5 / 1.4e-4 (the pwl references at
-    1e-10 .. 1.25e-11 s were not: 0.8331 .. 0.8443, non-monotone). Measured -0.20 % /
+    is the floor now. Reference from two integrators, each converged in rtol (atol 1e-3
+    rtol): trbdf2 at 1e-11 / 3e-12 / 1e-12 / 3e-13 / 1e-13: on 2.40617 / 2.40612 / 2.40607
+    / 2.40607 / 2.40606, off 0.83722 / 0.83729 / 0.83739 / 0.83741 / 0.83742 uJ; esdirk43
+    (an order-3 ESDIRK, no shared stage) at 1e-11 / 1e-12 / 3e-13 / 1e-13: on 2.40834 /
+    2.40604 / 2.40626 / 2.40607, off 0.83269 / 0.83652 / 0.83739 / 0.83741 uJ. They agree
+    to 1e-5 on both edges at 1e-13 (review 2026-12-11p M4 read esdirk43 at 1e-11 only, not
+    yet converged: -0.56 %). dsed refuses the Level-1 MOSFET; the pwl references at
+    1e-10 .. 1.25e-11 s did not converge (0.8331 .. 0.8443, non-monotone). Measured -0.20 % /
     -0.40 % (macOS); the 50 ns floor read about +7.9 % off. Bound 1 %: 2.5x the worse
     edge's error, far under the 50 ns floor's."""
     K = 1000
