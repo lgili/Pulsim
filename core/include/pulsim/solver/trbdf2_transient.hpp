@@ -1528,9 +1528,9 @@ inline SimulationResult run_transient_trbdf2(
         if (ok) return;
         throw std::runtime_error(
             std::string("run_transient_trbdf2: the zero-time diode cascade "
-                        "at ") + where + " t = " + std::to_string(at_t)
+                        "at ") + where + " t = " + std::format("{:.9g}", at_t)
             + " has no converged probe solve (Newton failed at every "
-              "probe step up to " + std::to_string(last_probe_dt)
+              "probe step up to " + std::format("{:.9g}", last_probe_dt)
             + " s): " + newton_last_error.str(graph, pool)
             + " The diode bits cannot be decided at this event; run "
               "this circuit on engine='pwl' with an explicit dt.");
@@ -6674,7 +6674,7 @@ inline SimulationResult run_transient_trbdf2(
                             throw std::runtime_error(
                                 "run_transient_trbdf2: Newton failed on "
                                 "the diode-event landing at t = "
-                                + std::to_string(t + dt_land)
+                                + std::format("{:.9g}", t + dt_land)
                                 + " with h already at h_min — "
                                 + newton_last_error.str(graph, pool));
                         }
@@ -6684,7 +6684,7 @@ inline SimulationResult run_transient_trbdf2(
                     if (!x_trial.allFinite()) {
                         throw std::runtime_error(
                             "run_transient_trbdf2: event landing at "
-                            "t = " + std::to_string(t + dt_land)
+                            "t = " + std::format("{:.9g}", t + dt_land)
                             + " produced a non-finite state — the "
                               "pre-commutation mask is singular at "
                               "this step size");
@@ -7333,7 +7333,7 @@ inline SimulationResult run_transient_trbdf2(
                 "run_transient_trbdf2: max_steps ("
                 + std::to_string(opts.max_steps)
                 + ") exhausted at t = " + std::format("{:.9g}", t)
-                + " of " + std::to_string(opts.t_end)
+                + " of " + std::format("{:.9g}", opts.t_end)
                 + " — the controller is grinding; check for an "
                   "unresolved fast mode or raise max_steps");
         }

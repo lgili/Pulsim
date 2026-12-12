@@ -524,3 +524,21 @@ def test_an_ideal_gate_edge_at_t0_runs_from_the_consistent_row(K):
     off = _energy(b, r, "Q", t_end - 0.6 * tp - 1e-7, t_end - 0.6 * tp + 1e-6) * 1e6
     assert abs(on / 2.583350 - 1) < 5e-3, on
     assert abs(off / 0.835031 - 1) < 5e-3, off
+
+
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
+def test_the_mosfet_pivot_hint_is_left_out_where_no_mosfet_reaches_the_node(engine):
+    """Review 2026-12-11u L7: the collapsed-pivot hint about a saturated MOSFET and a
+    reverse-biased diode was appended to every collapsed pivot. A node held only by two
+    1e300 Ohm resistors collapses with the generic hint alone; the MOSFET clause is kept for
+    a node that a MOSFET and a diode both reach."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "a", "gnd", 1.0)
+    b.add_resistor("R", "a", "b", 1.0)
+    b.add_capacitor("C", "b", "gnd", 1e-6)
+    b.add_resistor("Rx", "b", "c", 1e300)
+    b.add_resistor("Ry", "c", "gnd", 1e300)
+    with pytest.raises(Exception) as e:
+        _quiet(p.simulate, b, 1e-5, engine=engine, **({"dt": 1e-7} if engine == "pwl" else {}))
+    m = str(e.value)
+    assert "elimination collapsed at node c" in m and "MOSFET" not in m, m
