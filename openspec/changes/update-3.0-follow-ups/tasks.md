@@ -1437,3 +1437,18 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   read the second interval at the point where the late hypothesis (lag t_c - e_prev) and the
   early one (lag e_1 - t_c) predict different states. With a step observer the carry and the
   start rule are off (the schedule may change each step).
+- [ ] Item 3 (opt-in right limits right), diagnosis only, measured on 78e434d9
+  (`.scratch/b9c/ll13.py`): `ll13_active_clamp_forward`, trbdf2, `edge_limits=True`: 49 gate-edge
+  right limits, 25 above 200 V, every one at a gate edge (no chatter break, n_chatter_breaks 0),
+  none on a probe row. At 1.5 us: left limit v(drain) 1.418 V, right limit 3.09e8 V, the next
+  stored row (the probe, 50 ps on) 1.206e6 V also with the option off; at 3.5 us 40.6 V ->
+  -3.5e7 V. `pwl` at dt 0.1 ns reads 1.418 V -> 41.1 V (the clamp) and never above 41.11 V
+  in the next 20 ns; the switch mask is [0 0] on both sides in both engines, so the clamp path
+  is the Shockley diode (a Newton law), not a mask change. So the Newton short probe
+  (`edge_rl_short_probe`, trbdf2_transient.hpp ~3295, called at ~3381 and ~3491) records a
+  solve 1e-3 dtp past the edge started from the probe's megavolt state; nothing checks its
+  consistency (the "every equation met" rule of 0efa032a covers the inductor-set path only).
+  Next: check the short probe's KCL residual and the diode's operating point on that row;
+  refuse (count in n_right_limit_fallbacks) a short probe whose state is not the Newton root
+  near the left limit. Not started: (b) flyback family, (c) half_bridge_transformer_dc /
+  sepic / ll09 truth calls, item 4 (warning blame, every-node KCL cost).
