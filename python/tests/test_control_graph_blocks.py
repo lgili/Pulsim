@@ -630,17 +630,20 @@ def test_a_3_1_0_sample_hold_snapshot_loads_by_migration():
 
 def test_a_3_1_0_pickle_of_the_python_sample_hold_migrates():
     """pulsim.control.SampleHold pickled by 3.1.0 held `_last_sample_t`: it unpickles to
-    t_0 = that time and k = 1, so it samples one period after its last sample."""
+    t_0 = that time and k = 1, so it samples one period after its last sample. The bytes
+    are a real 3.1.0 pickle (made on the 3.1.0 build: period 1e-5, called at k * 1e-6 for
+    k = 0..55, so its last sample was taken at 55 us and holds 55)."""
     import pickle
 
-    sh = p.control.SampleHold(sample_period=1e-5)
-    d = {"sample_period": 1e-5, "state": 3.0, "_last_sample_t": 4.4e-5}
-    old = pickle.dumps(sh)
-    sh2 = pickle.loads(old)
-    sh2.__setstate__(dict(d))
-    assert (sh2._t0, sh2._k) == (4.4e-5, 1.0)
-    assert sh2.update(input_value=7.0, t=5.3e-5) == 3.0
-    assert sh2.update(input_value=8.0, t=5.4e-5) == 8.0
+    old = (b"\x80\x04\x95m\x00\x00\x00\x00\x00\x00\x00\x8c\x0epulsim.control\x94\x8c\n"
+           b"SampleHold\x94\x93\x94)\x81\x94}\x94(\x8c\rsample_period\x94G>\xe4\xf8\xb5\x88"
+           b"\xe3h\xf1\x8c\x05state\x94G@K\x80\x00\x00\x00\x00\x00\x8c\x0e_last_sample_t\x94"
+           b"G?\x0c\xd5\xf9\x9c8\xb0Jub.")
+    sh = pickle.loads(old)
+    assert (sh._t0, sh._k, sh.state) == (5.4999999999999995e-05, 1.0, 55.0)
+    got = [(k, sh.update(input_value=float(k), t=k * 1e-6)) for k in range(56, 86)]
+    changes = [k for (k, v), (_, v0) in zip(got[1:], got) if v != v0]
+    assert got[0][1] == 55.0 and changes == [65, 75, 85], changes
 
 
 def test_an_integrator_with_output_min_above_output_max_is_refused():
