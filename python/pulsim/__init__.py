@@ -5543,6 +5543,20 @@ def _off_tick_grid(cxx, t_start: float, origins=()) -> bool:
     return False
 
 
+def _warn_newton_lm_floor(eng, n_lm) -> None:
+    """Requested LM accepted solves at its floor (result.newton.lm_floor_accepts)."""
+    _planning.emit("newton_lm_floor",
+        f"{eng}: {n_lm} Levenberg-Marquardt Newton solve(s) were "
+        f"accepted with the residual under tol_newton_res but the last "
+        f"step not under tol_newton_dx: no damped step improved the "
+        f"residual any further, or the plain finishing steps stalled at "
+        f"round-off. A small residual alone does not bound the state on a "
+        f"row a small conductance holds (1e-9 A into 1e-9 S is a volt). "
+        f"Check result.newton.lm_floor_accepts; cross-check with "
+        f"enable_newton_lm=False or on the other transient engine.",
+        stacklevel=5)
+
+
 def _warn_newton_roundoff(res, eng) -> None:
     """add-newton-roundoff-acceptance: say when a transient Newton
     solve was accepted at roundoff level instead of aborting."""
@@ -5564,19 +5578,12 @@ def _warn_newton_roundoff(res, eng) -> None:
             f"More than 130 consecutive accepts abort the run. Check "
             f"result.newton_roundoff_accepts.",
             stacklevel=4)
-    nw = getattr(res, "newton", None)
-    n_lm = int(getattr(nw, "lm_floor_accepts", 0) or 0)
-    if n_lm > 0:
-        _planning.emit("newton_lm_floor",
-            f"{eng}: {n_lm} Levenberg-Marquardt Newton solve(s) were "
-            f"accepted with the residual under tol_newton_res but the last "
-            f"step not under tol_newton_dx: no damped step improved the "
-            f"residual any further, or the plain finishing steps stalled at "
-            f"round-off. A small residual alone does not bound the state on a "
-            f"row a small conductance holds (1e-9 A into 1e-9 S is a volt). "
-            f"Check result.newton.lm_floor_accepts; cross-check with "
-            f"enable_newton_lm=False or on the other transient engine.",
-            stacklevel=4)
+    try:   # (the common path's bytecodes are ratcheted: test_simulate_overhead)
+        n_lm = res.newton.lm_floor_accepts
+    except AttributeError:   # a test's stand-in result
+        n_lm = 0
+    if n_lm:
+        _warn_newton_lm_floor(eng, n_lm)
 
 
 def _set_run_info(res, engine: str, stats=None) -> None:
