@@ -660,6 +660,7 @@ inline SimulationResult run_transient(
     // neighbours dt apart: a dt/2 tolerance is exact against `j·(m·dt)`
     // round-off. A sample moves no other source and no state.
     const bool decimated = opts.store_every > 1;
+    result.store_every = opts.store_every;
     events::EventQueue sample_queue;
     if (decimated) {
         sample_queue.add_periodic(events::Kind::OutputSample,

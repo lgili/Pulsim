@@ -4315,6 +4315,11 @@ void init_module(py::module_& m) {
                        "ground only by resistors whose common-mode "
                        "voltage the engine found and did not correct "
                        "(simulate() warns once per run).")
+        .def_readonly("store_every", &SimulationResult::store_every,
+                       "engine='pwl': the run's store_every (1: every step "
+                       "stored). Reading a stored-row integral (res.avg, "
+                       "rms, integral, minmax, device_loss_summary) of a "
+                       "decimated pwl run is refused: it would alias.")
         .def_readonly("n_restart_steps", &SimulationResult::n_restart_steps,
                        "Steps taken as SDIRK(2,2) restart steps "
                        "(discontinuity_restart). 0 with the rule off.")

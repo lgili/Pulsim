@@ -480,6 +480,9 @@ struct SimulationResult {
     /// voltages to ground are set to round-off only (Python warns once per run).
     std::vector<std::string> floating_island_notes;
 
+    /// pwl: SimulationOptions::store_every of the run (1: every step stored).
+    /// A view that integrates the stored rows aliases on a decimated grid.
+    Size store_every = 1;
     /// Steps taken as SDIRK(2,2) restart steps
     /// (SimulationOptions::discontinuity_restart). 0 with the rule off.
     Size n_restart_steps = 0;

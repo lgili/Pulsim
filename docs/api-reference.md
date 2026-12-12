@@ -117,6 +117,19 @@ step. The solver still integrates at `dt`; the recorded grid stays
 strictly uniform at `m · dt` (so FFT / harmonic analysis on the
 result remains valid), and memory drops by the same factor.
 `opts.expected_sample_count()` reports what a run will store.
+What the engine records in the loop sees every step and does not
+depend on `m`: `commutation_events`, `reinit_records`, and an in-loop
+`Recorder(windows=...)` (its averages, RMS and integrals). What is
+computed afterwards from the stored rows would alias with the
+switching (a 1 µs buck at `m = 10` read its switch node at −0.020 V
+for 11.977 V), so on `engine='pwl'` with `m > 1` `res.avg`, `res.rms`,
+`res.integral`, `res.minmax` and `device_loss_summary` refuse
+(`UnsupportedError`, `feature='store_every'`; `res.store_every` says
+`m`). `res.at`, `res.v()` / `res.i()` and FFTs read the stored rows
+themselves (sample-based). `engine='trbdf2'` keeps both rows around
+every mode change when it decimates, so its stored-row integrals are
+the chord over single-mode intervals (a buck's switch loss within
+0.02 % at `m = 10`) and are not refused.
 
 Every keyword is checked against the engine the run lands on before
 anything is solved: honoured, or refused with `UnsupportedError`

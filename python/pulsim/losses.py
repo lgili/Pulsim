@@ -2310,6 +2310,8 @@ def device_loss_summary(
         One entry per known device in branch-id order. Unknown
         kinds (sources, capacitors, ...) are skipped silently.
     """
+    from ._recorders import refuse_decimated
+    refuse_decimated(result, "device_loss_summary")
     # The window every statistic is taken over (the whole run by
     # default), checked against the run as simulated.
     # The events inside stored steps as rows (the fixed engine's event

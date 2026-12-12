@@ -1322,7 +1322,23 @@ def _impulse_term(res, probe: str, a: float, b: float) -> float:
     return add
 
 
+def refuse_decimated(res, what: str) -> None:
+    """A stored-row integral of a decimated pwl run aliases with the switching (a
+    1 us buck at store_every=10 read v(sw) -0.020 V for 11.977 V): refused by name.
+    trbdf2 keeps both rows of every mode change when it decimates (a merged
+    interval is one mode), so its reading is the chord's, not refused."""
+    n = getattr(res, "store_every", 1)
+    if n > 1:
+        from ._refusal import unsupported
+        raise unsupported(
+            "pwl", "store_every", message=
+            f"{what}: this pwl run stored every {n}th step, and an integral of the "
+            f"stored rows aliases with the switching. Run with store_every=1, or "
+            f"measure in the loop with simulate(recorders=[Recorder(..., windows=...)]).")
+
+
 def _stat(res, probe: str, field: str, t0, t1) -> float:
+    refuse_decimated(res, f"res.{'minmax' if field in ('min', 'max') else field}({probe!r})")
     a, b = _window(res, t0, t1)
     rec = Recorder("_measure", [probe], keep="none", windows=[(a, b)])
     _refuse({}, [rec], *_window(res, None, None))

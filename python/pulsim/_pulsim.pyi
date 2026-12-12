@@ -435,6 +435,9 @@ class SimulationResult:
         Factorisations made for the restart stages: one per mask at 2*gamma*dt (more only if the segment byte budget evicts), plus every refactor for a restart stage of another size (event-split sub-intervals, the stage-2 re-try). 0 with the rule off.
         """
     @property
+    def store_every(self) -> int:
+        """engine='pwl': the run's store_every (1: every step stored)."""
+    @property
     def n_restart_steps(self) -> int:
         """
         Steps taken as SDIRK(2,2) restart steps (discontinuity_restart). 0 with the rule off.
