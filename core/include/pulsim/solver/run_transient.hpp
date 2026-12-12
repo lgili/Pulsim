@@ -4354,7 +4354,16 @@ inline SimulationResult run_transient(
             // re-initialisation moved it beyond the noise band (below)
             const bool at_start = !(ev || ip_jump || at_loc) && t_from == opts.t_start &&
                                   resume_snap == nullptr && !result.states.empty();
-            if (!(ev || ip_jump || at_loc || at_start)) return 0;
+            // an inner split that is no event (a source's ramp corner) still gets its
+            // right limit: a reported instant with a NaN after-state left the reader
+            // nothing (a capacitor's current across the ramped source jumps there). Not with
+            // a Newton law: a solve per corner, the mos_l1 chopper's gate ramp 19 003 -> 30 678
+            // Newton solves (its ratchet is 4.5x the restart-off count)
+            const bool corner = t_from != t_prev_step && !nl_refresh_effective;
+            if (!(ev || ip_jump || at_loc || at_start || corner)) return 0;
+            // a corner alone: the sources are continuous there, read at t_e itself (the
+            // ε solve's t_e + ε put a 1 ns ramp's start 2.9 V up the ramp)
+            const bool corner_only = !(ev || ip_jump || at_loc || at_start);
             rl_loc.t = std::numeric_limits<Real>::quiet_NaN();   // consumed (no stale time)
             m_out = stamped_mask;
             bool count = false;
@@ -4981,7 +4990,7 @@ inline SimulationResult run_transient(
                     for (Size k = 0; rl_nset > 0 && k < ents.size(); ++k) rl_cb[k] = rl_hw[2 * k + 1];
                     bool conv = m == 0;
                     for (Size pass = 0; pass < kPasses; ++pass) {
-                        solve_eps(e, es < Real{0} ? e : es);
+                        solve_eps(e, es < Real{0} ? (corner_only ? Real{0} : e) : es);
                         if (m == 0) break;
                         // a set's Σ ±(i − u) is ε/L·v beside L/ε rows: the LU's backward
                         // error (≈1e-8 A on the PSFB's k = 0.99 windings) is its floor

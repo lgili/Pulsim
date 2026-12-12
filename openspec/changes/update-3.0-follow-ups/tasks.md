@@ -1398,3 +1398,24 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
 ## 14. Verification
 - [ ] 14.1 Per landed item: the gates of `AGENT_RULES.md` (identity, ctest, full pytest,
   reference status, cost where C++ moved, docs, ruff, stubs); `DO_NOT_TRACK=1 openspec validate --all --strict`
+
+## Handover 2026-12-12 (fix/loop-charges-all-engines, after 4b5e0e74)
+- [ ] dsed, explicit `mode_selection='lcp'`: a boost diode conduction shorter than 1e4·h_e
+  (t_end/1000 without a declared period) is still dropped (`cut_set` re-init at the gate edge,
+  projection 2.76e6 V on v(sw)). Measured: pass 0 of `ModeSelector::select`
+  (`events/mode_selector.hpp`) leaves D1 a tie (6 widenings, 0 releases), the widened pass at
+  1e4·h_e decides it OFF. The judge's horizon defect (scheduler.hpp `judge_`) is cured; the
+  widening needs the same rule (cap a tie's widening at its own departure). Re-measured
+  2026-12-12 on the final module: lcp holds at t_end 20 and 54 us, drops at 55 us, 200 us and
+  2 ms (strict xfail on 55 / 200 us in `test_exact_short_conduction.py`). Also still dropped
+  with the default selection at t_end = 0.2 s: the first horizon 1e2*h_e = 2 us is already past
+  the 54.5 ns zero (10 000 `cut_set` records; bus 271.39984 V against trbdf2 rtol 1e-9
+  271.404631 V). judge_ looks past the parasitic transient on purpose (scheduler.hpp ~4258), so
+  a "clear at t itself" rule was not tried.
+- [ ] pwl inner events: a capacitor tied directly across a source that starts a ramp at the
+  corner gives no right limit (pin fails, counted in n_right_limit_fallbacks; 2 of 12 684 on the
+  benchmarks: ll14, ll15). `.scratch/b8/cover.py pwl`: 415 of 44 442 mask changes still have no
+  right limit (ll11 LLC 399, ll13 16): not diagnosed.
+- [ ] Items C (trbdf2 dead-band 87 kV rows, flyback GV rows) and F (DCM turn-off right limit)
+  not started. Review 2026-12-12d V1-V4 (trbdf2 gate-edge right limits on a floating star node /
+  Newton circuits, pwl user-schedule regression of 4b5e0e74) not started.
