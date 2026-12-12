@@ -320,8 +320,8 @@ def test_interp_standdowns_are_counted():
     # one per chain that reached the floor, not one per reject: over 61 fuzz seeds x 5 draws
     # each draw read 1..10 floors against 47..88 rejects, rejects >= 7.4 x floors per draw
     # and >= 9.8 x over the five (12..38 against 287..387). Bound 4x: a counter bumped on
-    # one reject in four or more fails it (review 2026-12-11p L5: `<` passed a counter
-    # bumped on every reject but one).
+    # more than one reject in four fails it, one in four exactly passes at equality (review
+    # 2026-12-11p L5: `<` passed a counter bumped on every reject but one; 2026-12-11u L4).
     assert 4 * floors <= rejects, (floors, rejects)
     off = p.simulate(B.FAMILIES["bridge1_vf07"].builder(0.0), t_end=0.2, engine="trbdf2",
                      interp_tol=0.0)._trbdf2_stats
