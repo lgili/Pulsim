@@ -926,6 +926,13 @@ public:
     /// state at its own instant t_n - dt, so a tick at tau sees x(tau).
     void observe_fixed_step(Real t, const Vector& x, Real dt_group0) {
         rearm_if_restarted(t);
+        // Label time only where a run drives the graph from its queue (simulate()
+        // registers every label-time graph): called by a function of the user's, the
+        // graph ticks itself at the state time, a tick at tau reading x(tau) and driving
+        // the step after it, as the queued run does. In label time such a call read
+        // x(tau - dt) and served a tick at t_end too (bind_pi_to_switch's observer inside
+        // a lambda: 201 ticks against 200, duty 1.1e-4 apart; update-3.0-follow-ups 13.17).
+        const bool label = label_time_ && queue_driven_;
         Real tx = t;
         if (n_calls_ == 0) {
             t0_ = t;
@@ -943,7 +950,7 @@ public:
             }
             // Label time: the tick runs at the call's label t_n with the
             // state x_{n-1} (the closed-loop helpers' protocol).
-            if (!label_time_) tx = t - solver_dt_;
+            if (!label) tx = t - solver_dt_;
         }
         // A resume at the label of the last run's last call (whose tick the
         // horizon left out) serves it with that call's state, as the run
@@ -960,7 +967,7 @@ public:
         stash_ = false;
         last_t_ = t;
         ++n_calls_;
-        fixed_label_pass_ = label_time_;
+        fixed_label_pass_ = label;
         fixed_queue_pass_ = queue_driven_;
         run_pass(tx, xp, dt_group0, /*every_call=*/group0_used_ && !served,
                  /*record_t=*/has_rates() ? tx : t);

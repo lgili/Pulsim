@@ -290,3 +290,28 @@ def test_lookup_table_refuses_decreasing_xs_and_keeps_steps():
     assert step.update(x=1.0) == 5.0
     assert step.update(x=1.5) == 5.0
     assert isinstance(LookupTableError("x"), ValueError)
+
+
+def test_a_wrapped_observer_ticks_as_the_native_one():
+    """update-3.0-follow-ups 13.17: bind_pi_to_switch's observer passed as is, or inside
+    a function of yours, gives the same ticks and bit-identical duty on pwl. Wrapped, the
+    graph was not seen by simulate() and ran in label time: 201 ticks against 200 over
+    2 ms (one at t_end) and the duty 1.145e-4 apart from the second tick on."""
+    b = ps.CircuitBuilder()   # one circuit for both runs (the fuzz plugin draws per add)
+    b.add_voltage_source("Vin", "vin", "gnd", 24.0)
+    b.add_switch("Q1", "vin", "sw", 1e3, 1e-9)
+    b.add_diode("D", "gnd", "sw", 1e3, 1e-9)
+    b.add_inductor("L1", "sw", "vout", 100e-6)
+    b.add_capacitor("C", "vout", "gnd", 47e-6)
+    b.add_resistor("R", "vout", "gnd", 5.0)
+
+    def run(wrap):
+        pi = ps.PIController(Kp=0.02, Ki=150.0, output_min=0.05, output_max=0.95)
+        loop = ps.bind_pi_to_switch(b, pi=pi, measured="vout", setpoint=12.0,
+                                   switch="Q1", freq=100e3)
+        obs = (lambda t, x: loop.step_observer(t, x)) if wrap else loop.step_observer
+        ps.simulate(b, t_end=2e-4, dt=1e-7, switch_fn=loop.switch_fn, step_observer=obs)
+        return np.asarray(loop.duty_history, dtype=float)
+    native, wrapped = run(False), run(True)
+    assert len(native) == len(wrapped) == 20
+    assert np.array_equal(native, wrapped)

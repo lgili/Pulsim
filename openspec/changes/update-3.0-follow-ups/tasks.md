@@ -977,7 +977,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   - Done 2026-12-11 (`update-trbdf2-commutation-resolution`): leg (c) worst of Q1's 11 edges
     +0.18 %, whole run +0.02 % (`::test_igbt_leg_switching_energies`); `mos_l1` +0.12 / +0.12 /
     +0.09 % (`::test_mos_l1_not_worse_than_before`).
-- [ ] 13.17 (2026-12-11, pre-existing; found by the third-lot review, its `work/cmp_buck.py`)
+- [x] 13.17 (2026-12-11, pre-existing; found by the third-lot review, its `work/cmp_buck.py`)
   The kernel control graph of `bind_pi_to_switch` is not the same loop when its
   `step_observer` is passed natively and when it is called from a Python wrapper
   (`lambda t, x: loop.step_observer(t, x)`). On the `run_buck_closed_loop.py` plant, the
@@ -987,6 +987,17 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   here; the numbers are the review's. Done when both forms give the same tick count and
   bit-identical duty on that plant, or the docstring states the difference with its cause,
   with a test either way. Open (C++ / control)
+  Done 2026-12-11: cause measured: simulate() ticks a loop graph it sees from the kernel
+  queue in the run's mode (default 'state': a tick at tau reads x(tau)); inside a lambda
+  the graph is invisible to it and ticked itself in the label time it was built with
+  (x(tau - dt), and the call labelled t_end served too): 200 vs 201 ticks over 2 ms, duty
+  1.145e-4 apart from tick 1 (horizon and solver dt set by hand fixed the count only).
+  BlockChain::observe_fixed_step now uses label time only while a run drives the graph
+  from its queue; a self-ticking graph runs in state time. Native vs wrapped: 200 / 200
+  ticks, duty bit-identical (new test). Tests that pinned the self-ticking label count
+  (5 -> 4 calls over 4T in test_control_graph_pwl_queue, 301 -> 300 in
+  test_control_loop_truth) now pin the state-time count. docs/control-graph.md corrected
+  (it said the default was label time).
 - [ ] 13.18 Open (review 2026-12-10, `trbdf2` probe retake): a probe that ends only as a fixed
   point at its own magnitudes (or fails) is retaken 100x longer and committed by backward Euler;
   the short probe's state is dropped, so the right-limit row at that edge is lost (a 5 kV boost's

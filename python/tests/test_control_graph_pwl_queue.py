@@ -61,16 +61,18 @@ def test_a_graph_ticks_itself_when_given_to_run_transient_after_simulate(mode):
                         step_observer=loop.step_observer)
         return _graph_ticks(loop) - n0
 
-    # label time (a fresh helper): the calls labelled 0, T, .., 4T (no
-    # horizon); after a 'state' run the graph keeps state time (the call
-    # labelled t_n ticks at t_n - dt): 0, T, 2T, 3T
+    # a graph that ticks itself (no queue) runs at the state time, a fresh
+    # helper and one after a 'label' or 'state' run alike (the call labelled
+    # t_n ticks at t_n - dt): 0, T, 2T, 3T. In label time it also took the
+    # call labelled 4T = t_end, a tick a run driven by simulate() does not
+    # serve (update-3.0-follow-ups 13.17)
     fresh = direct(*_loop())
-    assert fresh == 5
+    assert fresh == 4
     b, loop = _loop()
     _sim(b, 20 * T, dt=DT, engine="pwl", switch_fn=loop.switch_fn,
          closed_loops=[loop], **(STATE if mode == "state" else LABEL))
     assert not loop.step_observer._cxx_chain.queue_driven
-    assert direct(b, loop) == (5 if mode == "label" else 4)
+    assert direct(b, loop) == 4
 
 
 def test_the_queue_driven_flag_is_reset_when_the_run_throws():
