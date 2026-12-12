@@ -644,9 +644,8 @@ def test_a_3_1_0_pickle_of_the_python_sample_hold_migrates():
 
 
 def test_an_integrator_with_output_min_above_output_max_is_refused():
-    """Review 2026-12-11p L1: with output_min > output_max the clamp's answer depended on
-    the implementation (Python max(min, min(max, y)) gave output_min, the graph and the C++
-    block others). All three refuse it now."""
+    """Review 2026-12-11p L1: with output_min > output_max the Python class and the C++
+    block returned output_min without a word. All three implementations refuse it now."""
     with pytest.raises(ValueError, match="output_min"):
         p.control.Integrator(output_min=1.0, output_max=-1.0).update(x=0.0, dt=1e-6)
     cxx = p._pulsim.CxxIntegrator()
