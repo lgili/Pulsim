@@ -4,6 +4,7 @@ compared byte for byte; the Python evaluator and its fallback are gone."""
 
 from __future__ import annotations
 
+import warnings
 import zlib
 
 import numpy as np
@@ -582,3 +583,46 @@ def test_sample_hold_takes_every_sample_on_the_grid(engine, rated):
     ts = np.arange(0, 12 * n + 1) * (period / 12)
     ys = np.unique([py.update(input_value=t, t=t) for t in ts])
     assert len(ys) == n + 1 and np.all(np.abs(ys - np.arange(n + 1) * period) < period / 12)
+
+
+# A 3.1.0 snapshot (`final_snapshot` pickled by pulsim 3.1.0) of the graph below after
+# 50.5 us on pwl at dt = 1 us: its SampleHold held (period, value, last sample time).
+_SNAP_310_SAMPLE_HOLD = (
+    "gASVlQIAAAAAAACMDnB1bHNpbS5fcHVsc2ltlIwOU29sdmVyU25hcHNob3SUk5QpgZQojA5Tb2x2ZXJTbmFwc2hv"
+    "dJRLBUc/Cjbi6xxDLIwWbnVtcHkuX2NvcmUubXVsdGlhcnJheZSMDF9yZWNvbnN0cnVjdJSTlIwFbnVtcHmUjAdu"
+    "ZGFycmF5lJOUSwCFlEMBYpSHlFKUKEsBSwOFlGgIjAVkdHlwZZSTlIwCZjiUiYiHlFKUKEsDjAE8lE5OTkr/////"
+    "Sv////9LAHSUYolDGAEAAAAAAPA/AAAAAAAA8D8AAAAAAACwvJR0lGJdlChHP/AAAAAAAABHPKcAAAAAAABlXZQo"
+    "SwFLAEsASwBLAEsASwBligliKf5rIPMA6ABdlF2USwCITowScHVsc2ltLmNvbnRyb2xsZXJzlEsBXZRCHwEAAAEA"
+    "AABDR1NQAQAAAAAAAAACAAAAAAAAAHNo8WjjiLX45D6iJvp8lBEHP6Im+nyUEQc/AQAAAAAAAACiJvp8lBEHPwAA"
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMgAAAAAAAAAyAAAAAAAAADMAAAAAAAAAAgAAAAAAAAAAAAAA"
+    "AAAAAAAAAAAAAAAAAAAAAAAA8P8AAAAAAAAAAAAyAAAAAAAAADIAAAAAAAAAAAAAAAAA8P8AAAAAAAAAwDsBAAAA"
+    "AAAAAKIm+nyUEQc/LEMc6+I2Cj8AAAAAAAAAAI3ttaD3xrA+AgAAAAAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAA"
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAlF2UhpRhh5QoRwAAAAAAAAAASzJHPrDG96C17Y2JdJROXZRHPrDG96C17Y1h"
+    "XZRLMmFdlE50lGIu"
+)
+
+
+def test_a_3_1_0_sample_hold_snapshot_loads_by_migration():
+    """Review 2026-12-11p M2: the SampleHold's state became (held value, t_0, k), and a
+    3.1.0 snapshot was refused as "the state of other controllers than this run's". It is
+    now read in the 3.1.0 layout and migrated: t_0 = the last sample time, k = 1. 3.1.0's
+    law had drifted to its last sample at 44 us (input = time), so the resumed run samples at
+    54, 64, ..., 94 us and holds 9.4e-5 at 0.1 ms."""
+    import base64
+    import pickle
+
+    dt = 1e-6
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "a", "gnd", 1.0)
+    b.add_resistor("R", "a", "b", 1.0)
+    b.add_capacitor("C", "b", "gnd", 1e-6)
+    ch = p.MixedDomainBlockChain(rate=p.Rate(dt))
+    ch.add("sh", p.SampleHold(sample_period=1e-5), inputs=dict(input_value="time", t="time"),
+           output="sh")
+    obs = ch.make_step_observer(b)
+    snap = pickle.loads(base64.b64decode("".join(_SNAP_310_SAMPLE_HOLD)))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        p.simulate(b, 1e-4, engine="pwl", dt=dt, step_observer=obs, t_start=snap.t,
+                   resume_from=snap)
+    assert ch._cxx_chain.get_channel("sh") == pytest.approx(9.4e-5, rel=1e-9)

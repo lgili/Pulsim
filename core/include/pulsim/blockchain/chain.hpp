@@ -290,6 +290,7 @@ struct Writer {
 struct Reader {
     std::string_view s;
     std::size_t i = 0;
+    bool legacy = false;   // bytes of a 3.1.0 graph: blocks whose layout changed read the old one
     void raw(void* p, std::size_t n) {
         if (n > s.size() - i) {
             throw std::invalid_argument(
@@ -301,6 +302,8 @@ struct Reader {
 };
 template <class T>
 concept HasFields = requires(T& t) { t.fields([](auto&) {}); };
+template <class T>
+concept HasStateLoad = requires(T& t, Reader& r) { t.state_load(r); };
 template <class T> struct is_seq : std::false_type {};
 template <class E> struct is_seq<std::vector<E>> : std::true_type {};
 template <class E> struct is_seq<std::deque<E>> : std::true_type {};
@@ -330,6 +333,8 @@ void get(Reader& r, T& v) {
         }
         v.resize(static_cast<std::size_t>(n));
         for (auto& e : v) get(r, e);
+    } else if constexpr (HasStateLoad<T>) {
+        v.state_load(r);
     } else if constexpr (HasFields<T>) {
         v.fields([&r](auto& f) { get(r, f); });
     } else {
@@ -774,11 +779,24 @@ public:
         const State live = save_state();
         const bool was_restored = restored_;   // a load is no restore
         try {
-            state_io::Reader r{bytes};
-            io(r);
-            if (r.i != bytes.size()) {
-                throw std::invalid_argument(
-                    "control graph state: from another graph (trailing bytes)");
+            const auto read = [&](bool legacy) {
+                state_io::Reader r{bytes, 0, legacy};
+                io(r);
+                if (r.i != bytes.size()) {
+                    throw std::invalid_argument(
+                        "control graph state: from another graph (trailing bytes)");
+                }
+            };
+            try {
+                read(false);
+            } catch (const std::invalid_argument&) {
+                // A SampleHold's state is (held value, t_0, k) since 3.2 and was (held value,
+                // last sample time) in 3.1.0: its bytes are read as such and migrated.
+                bool has_sh = false;
+                for (const auto& b : blocks_) has_sh = has_sh || b.kind == "SampleHold";
+                if (!has_sh) throw;
+                assign_state(live);
+                read(true);
             }
             State s = save_state();
             restore_state(live);

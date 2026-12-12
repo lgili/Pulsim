@@ -115,6 +115,20 @@ struct PySampleHold {
     Real update(Real input_value, Real t) {
         return pl_sample_hold(sample_period, &state, &t0, &k, input_value, t);
     }
+    // A 3.1.0 snapshot held (period, value, last sample time): the next sample is one period
+    // after that one, so t_0 = last_t and k = 1 (k = 0 before any sample).
+    void state_load(state_io::Reader& r) {
+        if (!r.legacy) {
+            r.raw(this, sizeof *this);
+            return;
+        }
+        Real last_t = 0;
+        r.raw(&sample_period, sizeof sample_period);
+        r.raw(&state, sizeof state);
+        r.raw(&last_t, sizeof last_t);
+        t0 = last_t;
+        k = std::isfinite(last_t) ? Real{1} : Real{0};
+    }
 };
 
 /// `pulsim.control.TransferFunction` (history lists, newest first).
