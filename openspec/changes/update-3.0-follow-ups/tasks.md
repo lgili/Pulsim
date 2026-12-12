@@ -1109,8 +1109,25 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
     counts per ulp draw identical), the 109 trbdf2 benchmark runs bit for bit, counters,
     goldens. Left: the 19-20 chatter breaks per run on the TR-BDF2 grid are crossings located
     within 7.7e-9 s of t that no probe resolves (both pair diodes inside the bound); the guard's
-    end-of-step decision there gives the right mask (sequences equal on every draw). The
-    reviewer's 0.4 mV-overdrive misses (M7) are unchanged and remain a noise-bound limitation.
+    end-of-step decision there gives the right mask (sequences equal on every draw).
+  - Light-load reach (review 2026-12-11p H2; the "0.4 mV" above was wrong: the missed
+    recharges reach 9.9 mV of overdrive). 100 V / 50 Hz bridge onto 1 mF, 0.1 s, against dsed
+    (10 recharges): R <= 1e4 takes all 10, v_C within 0.011 mV at every mid-hold instant.
+    Measured mechanism of one miss class: a series pair forward past its noise bound at a step's
+    start (+3.6 / +4.0 mV), past the peak at the step's end, was located at its turn-back and
+    never turned on. Now turned on at the step's start when a second OFF diode is forward past
+    its bound too (default settle only; 'lcp' keeps its bits on the probe and cycled its mask
+    with the rule). One forward diode alone is the island's common mode just after a pair's
+    turn-off (+2 mV .. +0.23 V): taken, it stayed ON alone 0.8 ms and the next recharge came
+    34 us late and 1 mV short (esdirk43, R = 1e4, 3 of 61 draws), so it keeps the old handling.
+    R = 1e5 recharge windows: trbdf2 5 -> 7, esdirk43 5 -> 8; over 61 ulp draws 5..7 -> 6..7 and
+    5..6 -> 6..8. Left (docs/known-limitations.md, with the table): each pair diode is decided
+    on its share of the overdrive plus the island's common-mode error against its own
+    7.5e-4 V bound, so a few mV of overdrive turns on one diode or neither; `dt` = 1e-5 makes it
+    worse (5 / 2 / 1 / 1 at R = 1e5 / 3e5 / 1e6 / 1e7). No counter: the engine never reads the
+    pair as one. `pwl` at dt 1e-6 takes 10 of 10 at every R. The 109 trbdf2 benchmark digests and
+    the reviewer's 114-row sweep unchanged. Tests:
+    `test_trbdf2_bridge_light_load.py` (xfail strict=False for the limitation).
 
 - [x] 13.24 (2026-12-11, review M2) The `trbdf2` interpolation test rejected steps on nodes a
   source fixes: a linear 10 V 50 kHz sine behind 1 MOhm took 2180 rows (1005 with the test

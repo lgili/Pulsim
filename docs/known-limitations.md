@@ -603,6 +603,42 @@ half-bridge leg of `python/tests/test_trbdf2_commutation_resolution.py` (100 ns 
 +0.18 % / +0.02 %). Use the default integrator for switching energies, or cap the step at
 about 1/100 of the gate ramp with `dt`. Tracked as `update-3.0-follow-ups` 13.20.
 
+## On default options: light-load diode-bridge recharges on `trbdf2`
+
+A V_f = 0.7 V diode bridge onto a large capacitor at light load turns on for a
+short window around each source peak, with a forward overdrive equal to the
+capacitor's droop per half-cycle. `trbdf2` (both integrators, both
+`mode_selection` values) misses some of those recharges. Each diode of the
+conducting pair is decided on its own reading, which is its share of the pair's
+overdrive plus the floating DC island's common-mode error (set only by the OFF
+diodes' g_off), against its own round-off bound (about 7.5e-4 V here). With a
+few mV of overdrive the share and the error are of the same size, so the
+decision turns on one diode or neither. Capping the step makes it worse (`dt` =
+1e-5 s: 5 / 2 / 1 / 1 recharges at R = 1e5 / 3e5 / 1e6 / 1e7, both integrators). A missed recharge
+leaves v_C one droop low until the next one taken. Measured
+(100 V, 50 Hz, 1 mF, 0.1 s, against `engine='dsed'`, which takes 10; worst v_C
+deficit at the nine mid-hold instants):
+
+| R | droop / overdrive | recharges taken, trbdf2 / esdirk43 (61 round-off draws) | worst v_C deficit (nominal, trbdf2 / esdirk43) |
+|---|---|---|---|
+| 1e2 .. 1e4 | 1.3 V .. 98 mV | 10 / 10 (as dsed) | <= 0.04 mV |
+| 1e5 | 9.9 mV | 6..7 / 6..8 | 9.86 / 9.87 mV (one droop) |
+| 3e5 | 3.3 mV | 3..4 / 3..4 | 13.2 / 9.9 mV |
+| 1e6 | 1.0 mV | 1..2 / 1..2 | 7.9 / 8.9 mV |
+| 1e7 | 0.1 mV | 1 / 1 (the start only) | 0.90 mV |
+
+A series pair forward (both diodes past their bounds) at a step's start that the step
+ended past the peak used to be located at its turn-back and never turned on; it is now
+turned on at the start (at R = 1e5: 5..7 recharges before on both integrators). A single
+forward diode keeps the old handling: just after a pair's turn-off one diode alone reads
++2 mV .. +0.23 V of the island's common mode, and turning it on held it ON alone for
+0.8 ms and made the next recharge late and 1 mV short. The engine does not see a
+skipped recharge (it never reads the pair as one), so there is no counter.
+Workarounds: `engine='pwl'` with `dt` = 1e-6 (10 of 10 at every R above, v_C within
+2e-4 mV of `dsed`) or `engine='dsed'`. Tests:
+`python/tests/test_trbdf2_bridge_light_load.py` (the xfail cases are this
+limitation; `update-3.0-follow-ups` 13.22).
+
 ## On default options: the exact engine on large linear circuits
 
 `engine='dsed'` builds a dense propagator for each mode. Its default output

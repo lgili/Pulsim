@@ -6040,6 +6040,44 @@ inline SimulationResult run_transient_trbdf2(
                              && !detail_trbdf2::forbidden(diodes, d, sg)
                              && !detail_trbdf2::forbidden(diodes, d, s1)
                              && std::abs(s0) <= noise_at(d));
+                    // A diode on its forbidden side at the step's START, clear of noise on
+                    // the committed state, is held at t whatever its end reads: a sign
+                    // change back to the allowed side is not a crossing to locate (located,
+                    // its zero lands where the diode turns back and the commutation it owed
+                    // at t is lost). A V_f = 0.7 bridge at R = 1e5: a pair forward by
+                    // +3.6 / +4.0 mV at a step start (the cascades before it held each
+                    // diode on its own common-mode reading), past the peak at the step's
+                    // end, was located at its turn-back and never turned on: 5 of 10
+                    // recharges, v_C 9.9 mV low (docs/known-limitations.md, the rest).
+                    // (The default settle only: 'lcp' poses its site on the probe and keeps
+                    // the bits there, mask_cycles 1-5 on the bridges of test_mode_trbdf2.)
+                    if (crossed && opts.mode_selection != 2 && !diodes.entries()[d].is_on
+                        && detail_trbdf2::forbidden(diodes, d, s0)
+                        && std::abs(s0) > tol_d && near_side_clear(d, s0)
+                        && !(t == land_noise_t && d < held_ruled_out.size()
+                             && held_ruled_out[d])
+                        && [&] {   // another OFF diode forward too: the island's common mode
+                               // reads with opposite signs on a series pair, so one forward
+                               // diode alone (+2 mV .. +0.23 V just after a pair's turn-off)
+                               // is that error; held, it stayed ON alone 0.8 ms and the next
+                               // recharge came 34 us late and ended 1 mV short
+                               const auto& ents = diodes.entries();
+                               for (Size e = 0; e < ents.size(); ++e) {
+                                   if (e == d || ents[e].is_on) continue;
+                                   const Real se0 = detail_trbdf2::crossing_signal(diodes, e, x_sig);
+                                   if (detail_trbdf2::forbidden(diodes, e, se0)
+                                       && std::abs(se0) > detail_trbdf2::held_tolerance(diodes, e, x_sig)
+                                       && std::abs(se0) > noise_at(e)) return true;
+                               }
+                               return false;
+                           }()) {
+                        held_found = true;
+                        if (t < t_star) {
+                            t_star = t;
+                            cross_idx = d;
+                        }
+                        continue;
+                    }
                     if (!crossed) {
                         // No sign change, but the diode may sit on the
                         // FORBIDDEN side from the start of the step to

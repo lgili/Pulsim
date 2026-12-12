@@ -1,0 +1,74 @@
+"""A V_f = 0.7 diode bridge onto 1 mF at light load (review 2026-12-11p H2): each
+half-cycle the capacitor droops by T/2 * v / (R C) and the pair's turn-on overdrive is
+that droop (9.9 mV at R = 1e5, 1 mV at 1e6). The reference is `engine='dsed'` (10
+recharges in 0.1 s; `pwl` at dt 1 us agrees), measured: its turn-on count and v_C
+between recharges, where both engines hold the capacitor."""
+from __future__ import annotations
+
+import warnings
+
+import numpy as np
+import pytest
+
+import pulsim as p
+
+
+def _bridge(R):
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("Vs", "a", "gnd", 0.0, 100.0, 50.0, 0.0)
+    for n, a, c in (("D1", "a", "p"), ("D3", "gnd", "p"), ("D2", "n", "a"), ("D4", "n", "gnd")):
+        b.add_diode(n, a, c, 1e3, 1e-9, 0.0, 0.7, form="conductance")
+    b.add_capacitor("C", "p", "n", 1e-3)
+    b.add_resistor("R", "p", "n", R)
+    return b
+
+
+def _run(R, **kw):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(_bridge(R), t_end=0.1, **kw)
+    t = np.asarray(r.times)
+    s = np.asarray(r.switch_states).reshape(len(t), -1).sum(axis=1)
+    on_at = t[1:][(s[1:] > 0) & (s[:-1] == 0)]   # none ON -> some ON
+    off_at = t[1:][(s[1:] == 0) & (s[:-1] > 0)]
+    # a recharge window: one rise after at least 1 ms with every diode OFF (recharges come
+    # every 10 ms; esdirk43 turns the t = 0 pair on, off and on again within 50 us)
+    ons = sum(1 for ta in on_at if not np.any((off_at < ta) & (off_at > ta - 1e-3)))
+    vc = np.asarray(r.v("p")) - np.asarray(r.v("n"))
+    tk = 0.0175 + 0.01 * np.arange(9)   # mid-hold instants, one per half-cycle
+    return ons, np.interp(tk, t, vc)
+
+
+@pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
+@pytest.mark.parametrize("R", [1e2, 1e3, 1e4])
+def test_bridge_recharges_as_the_exact_engine(R, integrator):
+    """Every recharge taken (count equal to dsed's) and v_C between recharges within
+    0.05 mV of dsed's (measured <= 0.011 mV; one missed recharge is a whole droop,
+    >= 9.9 mV at these loads)."""
+    on_ref, v_ref = _run(R, engine="dsed")
+    kw = {} if integrator == "trbdf2" else {"integrator": "esdirk43"}
+    on, v = _run(R, engine="trbdf2", **kw)
+    assert on_ref == 10
+    assert on == on_ref
+    assert np.max(np.abs(v - v_ref)) <= 5e-5
+
+
+@pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
+def test_a_pair_forward_at_a_step_start_is_turned_on(integrator):
+    """A pair forward-biased past its noise bound at a step's start, back on its reverse
+    side at the step's end (past the source peak), was located at its turn-back and never
+    turned on. At R = 1e5 (9.9 mV of overdrive; dsed 10 recharges) 3.1 took 5 recharges on
+    both integrators (5..7 over 61 round-off draws); now 7 / 8 (6..8). The recharges still
+    missed are the known limitation below."""
+    on, _ = _run(1e5, engine="trbdf2", **({} if integrator == "trbdf2" else {"integrator": "esdirk43"}))
+    assert on >= 6
+
+
+@pytest.mark.xfail(strict=False, reason="docs/known-limitations.md: light-load bridge "
+                   "recharges are missed on trbdf2 at <= ~10 mV of overdrive")
+@pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
+@pytest.mark.parametrize("R", [1e5, 3e5, 1e6, 1e7])
+def test_light_load_recharges_known_limitation(R, integrator):
+    on_ref, v_ref = _run(R, engine="dsed")
+    on, v = _run(R, engine="trbdf2", **({} if integrator == "trbdf2" else {"integrator": "esdirk43"}))
+    assert on == on_ref and np.max(np.abs(v - v_ref)) <= 5e-5
