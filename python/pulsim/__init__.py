@@ -6043,10 +6043,21 @@ def _auto_check_voltage_sanity(res, builder, factor, dt=None):
         return _warn_impulse_voltage(res, builder, f, dt)
     if volt is not None and volt.node >= 0:
         res._implausible_voltage = volt
-        _planning.emit("implausible_voltage",
-            "simulate(): " + _pulsim_module.describe_implausible_voltage(
-                builder.graph, builder.pool, volt),
-            stacklevel=4)
+        msg = _pulsim_module.describe_implausible_voltage(builder.graph, builder.pool, volt)
+        nb = (getattr(res, "_trbdf2_stats", None) or {}).get("n_chatter_breaks", 0)
+        cut = msg.find(" Nothing in the solver is wrong")
+        if nb and cut >= 0:   # the engine's own decision can be the cause (known-limitations)
+            msg = msg[:cut] + (
+                f" On engine='trbdf2' these rows can be the engine's error instead: the run "
+                f"broke {nb} diode chatter(s) by deciding a diode from a step's end, and where "
+                "that decision was wrong (a phase current crossing zero in a dead band: the "
+                "diode turned back on, carried the reverse current for one step, and the "
+                "opposite diode took it) the OFF devices' g_off carry that current, so the "
+                "stored node voltages near that instant are wrong while the inductor currents "
+                "stay close. Check that instant on engine='dsed' or with "
+                "integrator='esdirk43' (docs/known-limitations.md, 'A phase current "
+                "crossing zero inside a dead band').")
+        _planning.emit("implausible_voltage", "simulate(): " + msg, stacklevel=4)
 
 
 def _warn_impulse_voltage(res, builder, f, dt):

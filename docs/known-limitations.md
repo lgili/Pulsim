@@ -667,6 +667,52 @@ Workarounds: `engine='pwl'` with `dt` = 1e-6 (10 of 10 at every R above, v_C wit
 `python/tests/test_trbdf2_bridge_light_load.py` (the xfail cases are this
 limitation; `update-3.0-follow-ups` 13.22).
 
+## On default options: a phase current crossing zero inside a dead band on `trbdf2`
+
+In a voltage-source inverter with dead time, a phase current that crosses zero while
+both devices of its leg are off (the freewheeling diode carries it and then turns off)
+can make `trbdf2` store node voltages tens of kilovolts off. The phase currents and the
+loss averages stay correct; the voltages of the star and of the load-side nodes near
+that instant do not, and so does anything that reads them there (peaks, `res.at`,
+`v(n)`).
+
+What happens (the VSI of `python/tests/test_spwm_triangle_carrier.py`: 400 V, M 0.8, 10 kHz, 1 µs dead time,
+10 Ω + 5 mH in star, V_f 0.7 V, R_d 0.05 Ω; the event at t = 0.017026983 s, phase b):
+
+1. The high diode of phase b turns off at its zero crossing, at the same instant as on
+   `engine='dsed'` (−8.02e-7 A left on both). With both devices off, the leg node sits
+   where the OFF devices' g_off put it: 1.68 V below the diode's turn-on on `trbdf2`'s
+   state at the instant, 2.7 V below on `dsed`'s right limit.
+2. The step after the turn-off ends with that diode forward-biased; the cascade at the
+   event instant flips nothing, three times, and the chatter guard then decides the diode
+   from the step's end: ON again (`n_chatter_breaks`).
+3. The diode carries the reverse current for one 6 ns step (+1.6e-4 A), then turns off,
+   and the low diode takes that current.
+4. From there the three inductor currents no longer sum to zero at the star (by 2.8e-6 A
+   in the stored rows), the star's common mode sits at 87.5 kV, and the steps fall to the
+   floor (6e-13 s) until the current has decayed, about 18 ns.
+
+`dsed` turns the same diode off, resolves the 1e-11 s L·g_off decay of the leg node
+(ub from 400.7 V to 200 V), and stays below 557 V; `integrator='esdirk43'` turns it off
+at the same instant and steps over the decay in one L-stable step. Which TR-BDF2 step
+puts the diode on the forward side in 2. is not diagnosed.
+
+Measured (t_end 0.06 s; nominal draw and fuzz seeds 1..6, `work/tricount.py` of review
+2026-12-11y):
+
+| carrier | engine | rows with \|v\| > 1 kV | largest \|v\| | floor accepts |
+|---|---|---|---|---|
+| triangle | `trbdf2` | 25 469 nominal; 48 .. 4 488 on seeds 1..6 | 8.76e4 .. 9.65e4 V | 25 458 nominal; 33 .. 4 468 |
+| sawtooth | `trbdf2` | 38 .. 77 | 8.11e4 .. 1.08e5 V | 18 .. 36 |
+| both | `integrator='esdirk43'` | 0 | 571 V | 0 |
+| both | `dsed`, `pwl` (`dt` 1e-7) | 0 | 557 V | – |
+
+The phase currents stay within 6.4e-3 A of `dsed` over the whole run (triangle,
+nominal draw), and the diode loss split within 2e-6 of it (review 2026-12-11y). The run
+warns that a node reached about 1e11 V; on `trbdf2` with chatter breaks that warning
+now says the rows can be the engine's error and points here. Workarounds:
+`integrator='esdirk43'`, `engine='dsed'`, or `engine='pwl'` with a `dt`.
+
 ## On default options: the exact engine on large linear circuits
 
 `engine='dsed'` builds a dense propagator for each mode. Its default output

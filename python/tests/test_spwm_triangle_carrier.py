@@ -158,3 +158,47 @@ def test_the_triangle_carrier_lowers_the_current_thd(engine):
         ref = _reference_thd(c)
         assert abs(thd[c] / ref - 1) < 0.02, (c, thd[c], ref)
     assert thd["triangle"] < 0.75 * thd["sawtooth"], thd
+
+
+def _vsi_warned(carrier, integrator=None):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vdc", "bp", "0", 400.0)
+    v = p.add_three_phase_vsi(b, "INV", vdc_pos="bp", vdc_neg="0",
+                              out_a="ua", out_b="ub", out_c="uc", V_f=0.7, R_d=0.05)
+    for ph in "abc":
+        b.add_inductor("L" + ph, "u" + ph, "m" + ph, 5e-3)
+        b.add_resistor("R" + ph, "m" + ph, "n", 10.0)
+    fn = p.make_three_phase_spwm_fn(FC, FM, M, p.ThreePhaseLegIndices(*v.switch_indices),
+                                    b.graph.num_switches, 1e-6, carrier=carrier)
+    kw = {} if integrator is None else {"integrator": integrator}
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        r = p.simulate(b, 0.06, engine="trbdf2", switch_fn=fn, **kw)
+    vmax = max(float(np.max(np.abs(np.asarray(r.v(n))))) for n in ("ma", "mb", "mc", "n"))
+    return r, vmax, [str(x.message) for x in w]
+
+
+@pytest.mark.parametrize("carrier", ["sawtooth", "triangle"])
+def test_a_dead_band_zero_crossing_names_the_engine_not_the_circuit(carrier):
+    """Known limitation (docs/known-limitations.md, 'A phase current crossing zero inside
+    a dead band'): a phase current crossing zero while its leg is off makes trbdf2 store
+    star voltages near 87 kV (dsed: 557 V at most). When it does, the implausible-voltage
+    warning says the rows can be the engine's error and names the workarounds instead of
+    blaming a missing snubber. Measured: 38 .. 25 469 such rows on the nominal draw and
+    fuzz seeds 1..6."""
+    r, vmax, w = _vsi_warned(carrier)
+    if vmax <= 1e3:
+        pytest.skip(f"this round-off draw stores no such row ({vmax:.4g} V)")
+    hits = [m for m in w if "reached" in m and "engine's error" in m]
+    assert hits and "Nothing in the solver is wrong" not in hits[0], w
+    assert "integrator='esdirk43'" in hits[0]
+
+
+@pytest.mark.parametrize("carrier", ["sawtooth", "triangle"])
+def test_the_dead_band_workaround_esdirk43_stays_below_the_bus(carrier):
+    """The documented workaround: on integrator='esdirk43' no node of the same VSI goes
+    above the bus plus the diode drop by more than the load's own ring (dsed: 557.1 V on
+    ma..mc; measured 555 .. 571 V here over the nominal draw and seeds 1..6). Bound 700 V:
+    the 87 kV class is a factor 125 above it."""
+    _, vmax, _ = _vsi_warned(carrier, "esdirk43")
+    assert vmax < 700.0, vmax
