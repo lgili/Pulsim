@@ -104,7 +104,7 @@ _ASK = {
     "sensitivities": ["R.R"], "mode_selection": "lcp",
     "allow_implicit_segments": True, "device_path": "interface",
     "output_rtol": 1e-4, "record_currents": ["C"], "dt_out": 1e-6,
-    "interp_tol": 1e-3,
+    "interp_tol": 1e-3, "edge_limits": False,
 }
 # Cells exercised elsewhere (they need a controller, a stream, an MMC arm or
 # a snapshot to be built): test_closed_loop*, test_live*, test_mmc*,

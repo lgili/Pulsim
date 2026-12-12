@@ -355,6 +355,11 @@ class SimulationResult:
         trbdf2: how many of the right limits a gate edge stored (the others are diode landings'). -1: not known (another engine, or right_limit_index was set from Python).
         """
     @property
+    def probe_rows(self) -> numpy.ndarray[typing.Any, numpy.dtype[numpy.bool_]]:
+        """
+        Per-sample bool: True where states[k] is no step's end, a probe row stored just after an event (trbdf2 / esdirk43: the post-edge and post-event rows, a probe's state a femtosecond-to-nanosecond probe after the event row). The step after it starts from the event's row at its right limit (right_limit_index), not from this row. False on every row of the pwl and dsed engines. pulsim.with_event_limits(res) carries it, with False on the rows it inserts.
+        """
+    @property
     def gate_states(self) -> typing.Any:
         """
         Per-sample record of the COMMANDED gate bit each gated PWL device (IGBT, GTO, thyristor, TRIAC) was decided under, in the layout of switch_states (column j = builder.switch_index_of(name); False for every other column). switch_states holds the stamped conduction state. None in a circuit without a gated device.
@@ -4554,6 +4559,12 @@ class RunOptions:
     def interp_tol(self, arg0: float | None) -> None:
         ...
     @property
+    def edge_limits(self) -> bool | None:
+        ...
+    @edge_limits.setter
+    def edge_limits(self, arg0: bool | None) -> None:
+        ...
+    @property
     def max_dt_halvings(self) -> int | None:
         ...
     @max_dt_halvings.setter
@@ -5104,7 +5115,7 @@ def run_transient_bdf1(builder: CircuitBuilder, opts: SimulationOptions, switch_
     """
     BDF1 (implicit Euler) transient simulation. Use when the trapezoidal path rings on stiff problems — BDF1 is L-stable (adds artificial damping that kills numerical oscillation). Slower than trap because it assembles + factors per step; intended for ROBUSTNESS over speed.
     """
-def run_transient_trbdf2(cache: PwlStateSpaceCache, graph: Graph, pool: DevicePool, t_start: float, t_end: float, rtol: float, atol: float, h_init: float, h_max: float, switch_fn: typing.Any, b_extra_fn: typing.Any = None, initial_state: typing.Any = None, max_event_iterations: int | None = None, should_continue: collections.abc.Callable[[], bool] | None = None, observer_period: float = 0.0, step_observer: typing.Any = None, enable_nonlinear_refresh: bool | None = None, max_newton_iterations: int | None = None, tol_newton_dx: float = -1.0, tol_newton_res: float = -1.0, enable_newton_line_search: bool = False, enable_newton_lm: bool = False, resume_from: typing.Any = None, observer_periods: collections.abc.Sequence[float] = [], observers: collections.abc.Sequence[typing.Any] = [], newton_roundoff_budget: int | None = None, on_impulse_error: bool = False, observer_offsets: collections.abc.Sequence[float] = [], observer_origin: float = ..., observer_monitors: collections.abc.Sequence[bool] = [], observer_origins: collections.abc.Sequence[float] = [], observer_next_k: collections.abc.Sequence[int] = [], device_path: DevicePath = DevicePath.Legacy, mode_selection: int = 0, integrator: int = 0, roundoff_floor: int = 0, trace_forced: bool = False, refine_probe_solves: bool = False, interp_tol: float = 0.001, cont_chain: CxxBlockChain | None = None) -> tuple[SimulationResult, dict[typing.Any, typing.Any]]:
+def run_transient_trbdf2(cache: PwlStateSpaceCache, graph: Graph, pool: DevicePool, t_start: float, t_end: float, rtol: float, atol: float, h_init: float, h_max: float, switch_fn: typing.Any, b_extra_fn: typing.Any = None, initial_state: typing.Any = None, max_event_iterations: int | None = None, should_continue: collections.abc.Callable[[], bool] | None = None, observer_period: float = 0.0, step_observer: typing.Any = None, enable_nonlinear_refresh: bool | None = None, max_newton_iterations: int | None = None, tol_newton_dx: float = -1.0, tol_newton_res: float = -1.0, enable_newton_line_search: bool = False, enable_newton_lm: bool = False, resume_from: typing.Any = None, observer_periods: collections.abc.Sequence[float] = [], observers: collections.abc.Sequence[typing.Any] = [], newton_roundoff_budget: int | None = None, on_impulse_error: bool = False, observer_offsets: collections.abc.Sequence[float] = [], observer_origin: float = ..., observer_monitors: collections.abc.Sequence[bool] = [], observer_origins: collections.abc.Sequence[float] = [], observer_next_k: collections.abc.Sequence[int] = [], device_path: DevicePath = DevicePath.Legacy, mode_selection: int = 0, integrator: int = 0, roundoff_floor: int = 0, trace_forced: bool = False, refine_probe_solves: bool = False, interp_tol: float = 0.001, cont_chain: CxxBlockChain | None = None, edge_limits: bool = True) -> tuple[SimulationResult, dict[typing.Any, typing.Any]]:
     """
     Variable-step TR-BDF2 transient (engine='auto'): L-stable, 2nd order, LTE-controlled step, gate edges landed by bisection, diode crossings localized by Illinois. Returns (SimulationResult, stats dict). `observers[j]` ticks at t_start + observer_offsets[j] + k*observer_periods[j] (ceil((span - offset_j)/T_j) times, index order when coincident; offsets default to 0); observer_origin (NaN = t_start) moves the grid's origin, so a resumed run ticks where the uninterrupted one would; stats['control_tick_counts'] counts each.
     """

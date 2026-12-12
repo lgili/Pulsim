@@ -72,7 +72,7 @@ struct OptionSpec {
 /// the order refusals are listed in). Python reads it through
 /// `pulsim._pulsim.run_option_table()`; a test asserts its names equal
 /// simulate()'s parameters.
-inline constexpr std::array<OptionSpec, 56> kRunOptionTable{{
+inline constexpr std::array<OptionSpec, 57> kRunOptionTable{{
     // 'auto': with dt pwl; without dt trbdf2 (the exact route stays opt-in:
     // engine='dsed'; owner decision 2026-12-02).
     {"engine", kEvery, Unset::Always, "'auto'", ""},
@@ -196,6 +196,10 @@ inline constexpr std::array<OptionSpec, 56> kRunOptionTable{{
     {"interp_tol", kTrBdf2, Unset::None, "1e-3 (0 = off)",
      "interp_tol tests a variable step's trapezoidal stage; a fixed step and "
      "the exact engine's segments have none"},
+    // add-trbdf2-event-limits: False drops the right limits 3.2 added to trbdf2
+    {"edge_limits", kTrBdf2, Unset::None, "None (True)",
+     "edge_limits switches the variable-step engine's added right limits; the "
+     "fixed and exact engines always store theirs"},
     // probes 6.1: the committed companion current of named capacitors
     {"record_currents", kPwl | kTrBdf2, Unset::None, "None",
      "record_currents reads the companion history of the fixed / variable-"
@@ -248,6 +252,8 @@ struct RunOptions {
     std::optional<Size> newton_roundoff_budget;
     /// trbdf2's stage-point interpolation test (solver::TrBdf2Options).
     std::optional<Real> interp_tol;
+    /// trbdf2's added right limits (solver::TrBdf2Options::edge_limits).
+    std::optional<bool> edge_limits;
 
     // Events.
     std::optional<Size> max_event_iterations;
@@ -321,6 +327,7 @@ requested_options(const RunOptions& o) {
     on(o.enable_newton_lm.value_or(false), "enable_newton_lm");
     on(o.newton_roundoff_budget.has_value(), "newton_roundoff_budget");
     on(o.interp_tol.has_value(), "interp_tol");
+    on(o.edge_limits.has_value(), "edge_limits");
     on(o.enable_substep_state_correction.value_or(false),
        "enable_substep_state_correction");
     on(o.discontinuity_restart.value_or(false), "discontinuity_restart");
@@ -489,6 +496,7 @@ to_trbdf2_options(const RunOptions& o) {
         }
         s.interp_tol = *o.interp_tol;
     }
+    s.edge_limits = o.edge_limits.value_or(true);
     return s;
 }
 

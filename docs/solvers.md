@@ -456,6 +456,35 @@ another integrator than the event-driven one (pass `integrator='rk45'`).
 unset. Until then `'rk45'` remains the way to select the event-driven
 integrator on a diode-free circuit.
 
+## Event instants and both limits on every engine
+
+A stored row at an event (a gate edge, a source corner the engine restarts at, a
+diode commutation) is the event's LEFT limit on every engine. Its RIGHT limit, the
+value just after the event, is kept beside the rows: `res.right_limit_index` (the
+rows that have one), `res.right_limit_states` and `res.right_limit_switch_states`.
+On `pwl` an event inside a fixed step is in `res.inner_events`.
+`pulsim.with_event_limits(res)` inserts every right limit as its own row one ulp
+after the event, on all three engines, so `view.v()` / `view.i()` show each jump.
+
+On `trbdf2` (both integrators) every gate edge and corner stores its right limit,
+also on a circuit without a stateful device and at an edge on a step boundary or a
+controller tick: the capacitor voltages and inductor currents of the event instant,
+every other unknown solved in the new mode there (a back-substitution with the edge
+probe's own factor; where the states are tied, as in a star of inductors, or with a
+Newton law, the probe itself when its states did not move over it; nothing in the
+trajectory moves). The engine also stores a probe
+row a probe length after some events (1e-6 of the landing step at an edge, longer
+where a probe is retaken). Such a row is no step's end: `res.probe_rows[k]` is True
+there (False on every row of `pwl` and `dsed`), so a reader needs no size test to
+find it. The step after it starts from the event's right limit, not from that row.
+
+```python
+view = pulsim.with_event_limits(res)            # any engine
+t, v = view.times, view.v("sw")                 # left limit at t_e, right limit at nextafter(t_e)
+steps = ~np.asarray(res.probe_rows)             # the stored rows that are step ends
+k = res.right_limit_index                       # event rows; res.right_limit_states[j] after row k[j]
+```
+
 ## The exact engine's output rule (`output_rtol`)
 
 !!! warning "A plain trapezoid over the stored rows reads a jump as a ramp"

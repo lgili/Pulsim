@@ -1079,6 +1079,7 @@ def _diode_turn_offs(trace, times: np.ndarray,
     n = closed.size
     if n < 2:
         return []
+    stamp = np.asarray(trace.closed, dtype=bool)
     t = np.asarray(times, dtype=float)
     ks = np.nonzero(closed[:-1] & ~closed[1:])[0] + 1
     v = np.asarray(trace.v, dtype=float)
@@ -1131,7 +1132,14 @@ def _diode_turn_offs(trace, times: np.ndarray,
                       v0 + (v1 - v0) * min(max((t_eval - float(t[j - 1])) / dt_j, 0.0), 1.0))
             flat = None
         else:
-            v_read, flat = _reverse_voltage_at(t, v, k, end, t_eval,
+            # trbdf2: a row still under the ON stamp that no longer conducts (the diode
+            # held on with reverse current to its located turn-off, now that the source
+            # edge's right limit starts that step reversed) is no blocking sample: a
+            # pulsed charger read V_R 0.35 V for 0.5 V
+            kb = k
+            while controlled and kb < end - 1 and stamp[kb]:
+                kb += 1
+            v_read, flat = _reverse_voltage_at(t, v, kb, end, t_eval,
                                                flat_atol)
         # Reverse bias only: a diode that stopped conducting inside its
         # 0 < v_D < V_th band blocks no voltage yet.

@@ -461,6 +461,9 @@ def with_right_limits(result, collapse: bool = False):
     out.times = np.insert(t, pos, np.nextafter(t[idx], np.inf))
     out.states = np.insert(np.asarray(result.states), pos,
                            np.asarray(rl, dtype=float), axis=0)
+    pr = getattr(result, "probe_rows", None)
+    if pr is not None:   # the inserted right limits are states, no probe
+        out.probe_rows = np.insert(np.asarray(pr, dtype=bool), pos, False)
     sw = getattr(result, "switch_states", None)
     rl_sw = getattr(result, "right_limit_switch_states", None)
     if sw is not None and rl_sw is not None:
@@ -477,6 +480,8 @@ def with_right_limits(result, collapse: bool = False):
         tc = np.nextafter(out.times[at - 1], np.inf)
         out.times = np.insert(out.times, at, tc)
         out.states = np.insert(out.states, at, _collapse_rows(result, st, t, ks, idx), axis=0)
+        if pr is not None:
+            out.probe_rows = np.insert(out.probe_rows, at, False)
         if sw is not None and rl_sw is not None:
             out.switch_states = np.insert(out.switch_states, at, np.asarray(sw)[ks], axis=0)
             if getattr(out, "switch_states_unsolved", None) is not None:
@@ -524,6 +529,9 @@ def with_inner_events(result):
     uns = getattr(result, "switch_states_unsolved", None)
     if uns is not None:
         out.switch_states_unsolved = np.insert(np.asarray(uns, dtype=bool), pos, False)
+    pr = getattr(result, "probe_rows", None)
+    if pr is not None:
+        out.probe_rows = np.insert(np.asarray(pr, dtype=bool), pos, False)
     gs = getattr(result, "gate_states", None)
     if gs is not None:
         gs = np.asarray(gs, dtype=bool)
@@ -581,7 +589,10 @@ def with_event_limits(result):
     as a jump. An event INSIDE a stored step (the fixed engine's event
     split) is inserted as its own rows, left limit at its time and right
     limit one ulp later. A result without event limits is returned as it
-    is.
+    is. On ``trbdf2`` every gate edge, restart corner and located diode
+    commutation has its right limit; the probe rows that engine stores just
+    after some events are no step's end (``result.probe_rows``, carried by
+    the view with False on the rows it inserts).
 
     Use the view for plots, peaks and the value just after an event, NOT
     for an average, a charge or an RMS: use ``result.avg`` / ``result.rms``
@@ -706,6 +717,9 @@ class _SolvedPart:
         self.switch_states = (None if sw is None
                               else np.asarray(sw, dtype=bool)[k0:])
         self.switch_states_unsolved = recorded_unsolved(result, n)[k0:]
+        pr = getattr(result, "probe_rows", None)
+        if pr is not None:
+            self.probe_rows = np.asarray(pr, dtype=bool)[k0:]
         masks = getattr(result, "_switch_masks", None)
         if masks is not None:
             arr = np.asarray(masks)

@@ -4249,6 +4249,24 @@ void init_module(py::module_& m) {
             "summaries read that row with the first solve's mask). A "
             "resume_from sample 0 carries the bits of the solve that "
             "produced it and is not flagged. None without a record.")
+        .def_property_readonly("probe_rows",
+            [](const SimulationResult& r) {
+                const auto n = static_cast<py::ssize_t>(r.times.size());
+                py::array_t<bool> out(n);
+                auto* ptr = out.mutable_data();
+                std::fill(ptr, ptr + n, false);
+                for (const Size k : r.probe_rows) {
+                    if (static_cast<py::ssize_t>(k) < n) ptr[k] = true;
+                }
+                return out;
+            },
+            "Per-sample bool: True where states[k] is no step's end, a probe row "
+            "stored just after an event (trbdf2 / esdirk43: the post-edge and "
+            "post-event rows, a probe's state a femtosecond-to-nanosecond probe "
+            "after the event row). The step after it starts from the event's row "
+            "at its right limit (right_limit_index), not from this row. False on "
+            "every row of the pwl and dsed engines. pulsim.with_event_limits(res) "
+            "carries it, with False on the rows it inserts.")
         .def_property_readonly("switch_states_bytes",
             [](const SimulationResult& r) {
                 return r.switch_state_bits.size() +
@@ -7818,7 +7836,7 @@ void init_module(py::module_& m) {
            std::vector<std::uint64_t> observer_next_k,
            device::DevicePath device_path, int mode_selection, int integrator,
            int roundoff_floor, bool trace_forced, bool refine_probe_solves,
-           Real interp_tol, blockchain::BlockChain* cont_chain) {
+           Real interp_tol, blockchain::BlockChain* cont_chain, bool edge_limits) {
             solver::BExtraFn b_extra_fn;
             std::function<Real(Real)> unused_next_jump;  // trbdf2 lands its ticks
             resolve_b_extra(b_extra_obj, b_extra_fn, unused_next_jump);
@@ -7898,6 +7916,7 @@ void init_module(py::module_& m) {
                                       "finite number >= 0 (0 = off)");
             }
             o.interp_tol = interp_tol;   // stage-point interpolation test
+            o.edge_limits = edge_limits;   // the right limits 3.2 added
             const pwl::NonlinearRefreshFn nl_refresh = transient_refresh(
                 graph, pool, enable_nonlinear_refresh, "trbdf2");
             std::optional<Vector> x0;
@@ -7998,7 +8017,8 @@ void init_module(py::module_& m) {
         py::arg("trace_forced") = false,
         py::arg("refine_probe_solves") = false,
         py::arg("interp_tol") = solver::TrBdf2Options{}.interp_tol,
-        py::arg("cont_chain") = nullptr, py::keep_alive<0, 40>(),
+        py::arg("cont_chain") = nullptr,
+        py::arg("edge_limits") = solver::TrBdf2Options{}.edge_limits, py::keep_alive<0, 40>(),
         "Variable-step TR-BDF2 transient (engine='auto'): "
         "L-stable, 2nd order, LTE-controlled step, gate edges "
         "landed by bisection, diode crossings localized by "

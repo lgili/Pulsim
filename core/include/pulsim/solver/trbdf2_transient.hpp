@@ -299,6 +299,11 @@ struct TrBdf2Options {
     /// the solve's round-off, and a step span whose deviation does not fall
     /// as the step shrinks (a jump). 0 = off (the step control before 3.2).
     Real interp_tol = Real{1e-3};
+    /// Store the right limit of every gate edge (a linear circuit's restart solves none),
+    /// of a start settle that changed the mode, and of a chatter break's decision. False:
+    /// the records before 3.2 (they cost up to 4.4 % of the wall time of a shipped PWM
+    /// run with thousands of edges).
+    bool edge_limits = true;
     /// Diagnostic (low-level binding only): record each forced accept in
     /// `TrBdf2Stats::forced_trace`. Off: nothing is recorded.
     bool trace_forced = false;
@@ -2144,6 +2149,9 @@ inline SimulationResult run_transient_trbdf2(
         settled_out = sr.settled;
         flips_out = flips_of(sr);
     };
+    // the start settle's mode and state: row 0's right limit when it differs from row 0's mode
+    SwitchStateMask start_rl_mask;
+    Vector start_rl_x;
     if (has_diodes) {
         const Real h_probe = h_probe_floor;
         const Real t_gates = opts.t_start + Real{0.5} * h_min;
@@ -2159,6 +2167,10 @@ inline SimulationResult run_transient_trbdf2(
                           opts.h_init > Real{0} ? opts.h_init : h_max / Real{100},
                           m_site, flips)) {
                 x_sig = x_trial;
+            }
+            if (!(diodes.snapshot_on_bits() == bits0)) {
+                start_rl_mask = mask_at(t_gates);
+                start_rl_x = x_sig;
             }
         } catch (const pwl::NewtonRoundoffBudgetExceeded& e) {
             throw SimulationAborted(e.what(), SimulationResult{},
@@ -2664,6 +2676,9 @@ inline SimulationResult run_transient_trbdf2(
             && result.times.back() == event_sample_t) {
             if (gate_sample_t == event_sample_t) hooks->sample(event_sample_t, nullptr, nullptr);
             if (line_sample_t == event_sample_t) lines->withdraw(event_sample_t);
+            if (!result.probe_rows.empty() && result.probe_rows.back() == result.times.size() - 1) {
+                result.probe_rows.pop_back();
+            }
             result.times.pop_back();
             result.states.pop_back();
             result.event_iteration_count.pop_back();
@@ -2871,6 +2886,138 @@ inline SimulationResult run_transient_trbdf2(
         if (rl_from_diode.back() == 0) --result.gate_edge_right_limits;
         rl_from_diode.pop_back();
     };
+    // An event's RIGHT limit (result.right_limit_*): the state at t under the
+    // mask the cascade settled on (a diode event) or the edge's mask (a gate
+    // edge or source corner of a circuit without a stateful kind), from the
+    // probe xp and that probe's factor, back-substitutions only. Returns true
+    // when the row is that consistent solve (false: the probe row was kept,
+    // or nothing was recorded).
+    // The row at t is the left limit (the pre-event mask); without this the
+    // new state first showed on the next row, one step late (1.35e-7 s on
+    // full_bridge_dc, the turn-off located within 6.5e-11 s). Recorded, not
+    // committed: no factorization, the integration is unchanged. Skipped once a
+    // post-event row was pushed at t (then the first event's stays) and
+    // where a gate edge stored one at t (times.back() != t then).
+    std::vector<Real> rl_keep, rl_d;   // record_right_limit's buffers
+    Vector rl_bd, rl_corr, rl_w;
+    DenseMatrix rl_U, rl_A;
+    auto record_right_limit = [&](const SwitchStateMask& m, const Vector& xp,
+                                  bool from_diode) PULSIM_STEP_DRIVER -> bool {
+        if (result.times.empty() || result.times.back() != t
+            || event_sample_t == t || !xp.allFinite()) {
+            return false;
+        }
+        const Size nb = static_cast<Size>(graph.num_switches());
+        result.has_event_limits = true;
+        result.event_limit_width = static_cast<Size>(xp.size());
+        result.event_limit_switches = nb;
+        const Size k = result.times.size() - 1;
+        if (!result.right_limit_index.empty() && result.right_limit_index.back() == k) {
+            result.right_limit_index.pop_back();   // a later event at t replaces it
+            pop_right_limit_origin();
+            result.right_limit_states.resize(result.right_limit_states.size() - xp.size());
+            result.right_limit_switch_bits.resize(result.right_limit_switch_bits.size() - nb);
+        }
+        result.right_limit_index.push_back(k);
+        rl_from_diode.push_back(from_diode ? 1 : 0);
+        if (!from_diode) ++result.gate_edge_right_limits;
+        // The state AT t, not h_p past it. x_sig is the trap probe over h_p
+        // under m, M x_p = r (M = G + (2/h_p)C), and its states moved over
+        // h_p (the half-wave RL turn-off, tau = L g_off = 1 ns: 7.8e-9 A,
+        // V(out) 7.8e-3 V; a DCM buck's 0.3 ps mode, many tau past). The
+        // state at t, x0, solves G x0 + C ẋ0 = b(t) with its states those
+        // of t; as M x0 = r(t) − C(ẋ0 + slot), M x0 − r(t) lies in the span
+        // of the k stamp columns c_j of C. So x0 = x_b + Σ u_j w_j with x_b
+        // the probe's sources moved back to t, u_j = M⁻¹c_j, and the k × k
+        // system "states of x0 = states of t" for w: k + 1 back-substitutions
+        // with the probe's own resident factor, no factorization, no counter
+        // moves. A Newton probe (no cache factor), a factor no longer
+        // resident, or a singular k × k system (a state the equations fix,
+        // a capacitor across a source) keeps the probe.
+        Vector x_rr = xp;
+        Real rr_dt = last_probe_dt;   // the probe's companion dt; 0 once its states are those of t
+        Real f_dt = Real{0};
+        const sparse::DirectSolver* f =
+            !nl_effective && last_probe_ok && xp.size() == static_cast<Index>(state_size)
+                ? cache.any_resident_factor(m, f_dt) : nullptr;
+        if (f != nullptr && f_dt == last_probe_dt) {
+            const Size k = entries.size();
+            auto& keep = rl_keep;
+            history.snapshot_into(keep);   // the states of t the probe started from
+            accumulate_sources(t + last_probe_dt, rl_bd);
+            accumulate_sources(t, rl_corr);
+            rl_bd -= rl_corr;
+            f->solve(rl_bd, rl_corr);   // M⁻¹(S(t + h_p) − S(t)): the sources back to t
+            x_rr += rl_corr;
+            auto z_of = [&](Size i, const auto& v) {
+                const auto& en = entries[i];
+                return en.kind == pwl::DevicePool::StoredKind::Capacitor
+                           ? entry_v(en, v) : v[en.inductor_branch_var_id];
+            };
+            rl_U.resize(x_rr.size(), static_cast<Index>(k));
+            rl_A.resize(static_cast<Index>(k), static_cast<Index>(k));
+            rl_w.resize(static_cast<Index>(k));
+            auto& d = rl_d;
+            for (Size j = 0; j < k; ++j) {
+                d.assign(keep.size(), Real{0});
+                d[2 * j + (entries[j].kind == pwl::DevicePool::StoredKind::Capacitor ? 0 : 1)] = Real{1};
+                history.restore(d);   // c_j as compute_b_extra stamps it: state j = 1, slots 0
+                history.compute_b_extra(last_probe_dt, rl_bd);
+                f->solve(rl_bd, rl_corr);
+                rl_U.col(static_cast<Index>(j)) = rl_corr;
+            }
+            history.restore(keep);
+            for (Size i = 0; i < k; ++i) {
+                const auto& en = entries[i];
+                const Real z0 = en.kind == pwl::DevicePool::StoredKind::Capacitor ? keep[2 * i]
+                                                                                  : keep[2 * i + 1];
+                rl_w[static_cast<Index>(i)] = z0 - z_of(i, x_rr);
+                for (Size j = 0; j < k; ++j) {
+                    rl_A(static_cast<Index>(i), static_cast<Index>(j)) = z_of(i, rl_U.col(static_cast<Index>(j)));
+                }
+            }
+            // Gauss with partial pivoting in place (k is the L/C count): A ≈ −I
+            // (M⁻¹c_j holds state j at −1 to O(h_p/tau)); a pivot below 1e-8
+            // against that unit scale is a state the equations fix
+            bool ok = true;
+            const Index K = static_cast<Index>(k);
+            for (Index c = 0; c < K && ok; ++c) {
+                Index p = c;
+                for (Index r = c + 1; r < K; ++r) if (std::abs(rl_A(r, c)) > std::abs(rl_A(p, c))) p = r;
+                if (!(std::abs(rl_A(p, c)) > Real{1e-8})) { ok = false; break; }
+                if (p != c) { rl_A.row(p).swap(rl_A.row(c)); std::swap(rl_w[p], rl_w[c]); }
+                for (Index r = c + 1; r < K; ++r) {
+                    const Real l = rl_A(r, c) / rl_A(c, c);
+                    if (l == Real{0}) continue;
+                    for (Index q = c; q < K; ++q) rl_A(r, q) -= l * rl_A(c, q);
+                    rl_w[r] -= l * rl_w[c];
+                }
+            }
+            for (Index c = K - 1; ok && c >= 0; --c) {
+                Real v = rl_w[c];
+                for (Index q = c + 1; q < K; ++q) v -= rl_A(c, q) * rl_w[q];
+                rl_w[c] = v / rl_A(c, c);
+            }
+            if (ok) {
+                for (Index j = 0; j < K; ++j) x_rr += rl_w[j] * rl_U.col(j);
+                rr_dt = Real{0};
+            } else {
+                x_rr = xp;
+            }
+            if (!x_rr.allFinite()) {
+                x_rr = xp;
+                rr_dt = last_probe_dt;
+            }
+        }
+        // x_rr is this record's own copy (xp, e.g. x_sig, the crossing signal, stays): shift it in place
+        if (cm_on) [[unlikely]] island_cm(x_rr, m, rr_dt);
+        result.right_limit_states.insert(result.right_limit_states.end(),
+                                         x_rr.data(), x_rr.data() + x_rr.size());
+        for (Size b = 0; b < nb; ++b) {
+            result.right_limit_switch_bits.push_back(m.get(b) ? 1 : 0);
+        }
+        return rr_dt == Real{0};
+    };
     // A capacitor loop entered at a gate edge or at the start, recorded there
     // (assigned below, after the right-limit helpers it calls); the instant
     // and mode it recorded, so the restart step's commit does not record the
@@ -3013,6 +3160,89 @@ inline SimulationResult run_transient_trbdf2(
             return false;
         };
         bool rl_row = false;   // this edge wrote a right-limit row (below)
+        // The edge's RIGHT limit, recorded on every path of this function from here on (the
+        // trajectory is untouched): x(t+), the states those of t, every other unknown the new
+        // mode's (or the post-corner sources') at t. Without a stateful kind it is the probe's
+        // back-substitution (record_right_limit, no factorization); where that keeps the probe
+        // (a Newton law, a state the equations fix) a probe 1e-3 dtp long, as below. Before,
+        // only a stateful kind's mode change stored one: a linear circuit's edge showed its
+        // after-value first on the post-edge row, dtp later (a 16 MHz ring at a 510 ps probe
+        // read 12.52 V for 10.009 V), and an edge at a step boundary or a tick none at all.
+        // edge_rl_short_probe: that short probe (see the post-edge row's note below); it
+        // overwrites the last right-limit row on success.
+        auto edge_rl_short_probe = [&]() PULSIM_STEP_DRIVER {
+            Vector x_rl = x_trial;
+            bool rl_ok = false;
+            Real rl_dt = Real{0};   // the probe's own dt (restored below)
+            {
+                const Real dtp_keep = last_probe_dt, learned_keep = h_probe_learned;
+                const bool ok_keep = last_probe_ok;
+                const pwl::NewtonRoundoffAcceptance ro_keep = newton_roundoff;
+                const Size ro_n = ro_accepts, retries = n_probe_newton_retries;
+                const Real ro_w = ro_omega_max;
+                const Index ro_r = ro_row;
+                const bool err_keep = !newton_last_error.empty();   // copied only when set
+                if (err_keep) newton_last_error_box[1] = newton_last_error;
+                const pwl::StepCtx ctx_keep = step_ctx;
+                try {
+                    rl_ok = probe_solve(m_probe, t, dtp * Real{1e-3}, x_rl)
+                            && last_probe_dt < dtp && x_rl.allFinite();
+                    rl_dt = last_probe_dt;
+                } catch (const std::runtime_error&) {
+                    rl_ok = false;
+                }
+                last_probe_dt = dtp_keep;
+                h_probe_learned = learned_keep;
+                last_probe_ok = ok_keep;
+                newton_roundoff = ro_keep;
+                ro_accepts = ro_n;
+                n_probe_newton_retries = retries;
+                ro_omega_max = ro_w;
+                ro_row = ro_r;
+                if (err_keep) newton_last_error = newton_last_error_box[1]; else newton_last_error.clear();
+                step_ctx = ctx_keep;
+            }
+            if (rl_ok) {   // the row's states: the last ones pushed
+                if (cm_on) [[unlikely]] island_cm(x_rl, m_probe, rl_dt);
+                std::copy(x_rl.data(), x_rl.data() + x_rl.size(),
+                          result.right_limit_states.end() - x_rl.size());
+            }
+        };
+        // The edge's right-limit row from `row` (a stateful kind's: the probe, then the short probe).
+        auto push_edge_rl = [&](const Vector& row) PULSIM_STEP_DRIVER {
+            const Size nb = static_cast<Size>(graph.num_switches());
+            result.has_event_limits = true;
+            result.event_limit_width = static_cast<Size>(row.size());
+            result.event_limit_switches = nb;
+            const Size k = result.times.size() - 1;
+            if (!result.right_limit_index.empty() && result.right_limit_index.back() == k) {
+                result.right_limit_index.pop_back();   // a second restart at t: the last one
+                pop_right_limit_origin();
+                result.right_limit_states.resize(result.right_limit_states.size() - row.size());
+                result.right_limit_switch_bits.resize(result.right_limit_switch_bits.size() - nb);
+            }
+            result.right_limit_index.push_back(k);
+            rl_from_diode.push_back(0);
+            ++result.gate_edge_right_limits;
+            result.right_limit_states.insert(result.right_limit_states.end(),
+                                             row.data(), row.data() + row.size());
+            for (Size b = 0; b < nb; ++b) {
+                result.right_limit_switch_bits.push_back(m_probe.get(b) ? 1 : 0);
+            }
+        };
+        // (record_right_limit's own guard: a post-event row at t keeps its event's)
+        if (opts.edge_limits && lin && result.times.back() == t && event_sample_t != t
+            && x_trial.allFinite() && !record_right_limit(m_probe, x_trial, false)
+            && probe_moved() && !nl_effective && !sens.on()) {
+            // the probe kept (a Newton law, or states the equations tie: a star of
+            // inductors) is the right limit to the step's own tolerance unless its states
+            // moved over dtp; only then the short probe (a refactorization per edge:
+            // +800 on a VSI's 800 edges, and two masks rebuilt). Not with a Newton law nor
+            // on a sensitivity run: the probe's sensitivity stage below reads the factor the
+            // short probe would overwrite (1073 for -0.00152 on a gated RC with a Shockley
+            // diode), and a run must keep its factor traffic with sensitivities on or off.
+            edge_rl_short_probe();
+        }
         // A source corner under the same mode keeps 2.1.0's committed probe
         // too: the corner's slot is no jump (the states' derivatives are
         // continuous), and the restart from x with the probe's slots cost a
@@ -3115,8 +3345,15 @@ inline SimulationResult run_transient_trbdf2(
         // post-edge slots as x's own without the restart (review A of D3).
         slots_only_t = t_plus;   // where the unused probe reached
         // No sample across t_end or a controller tick (the step to it
-        // starts from x anyway): the slots only, for a snapshot.
-        if (!sampled) return;
+        // starts from x anyway): the slots only, for a snapshot, and the
+        // right limit (a linear circuit's was recorded above).
+        if (!sampled) {
+            if (opts.edge_limits && !lin && !result.times.empty() && result.times.back() == t) {
+                push_edge_rl(x_trial);
+                edge_rl_short_probe();
+            }
+            return;
+        }
         // The toggle is at the edge, not at the next step's start.
         if (learn_gates) {
             // m_probe is a stamped mask: a gated device's bit there is its
@@ -3136,31 +3373,13 @@ inline SimulationResult run_transient_trbdf2(
         // Without it the record integrates [t, t + dtp] from the left
         // limit: case A's Sh turns on at P0 = 1.6e8 W and P0 dtp / 2 was
         // lost (0.022 uJ at rtol 1e-9, 0.12 uJ at the defaults' 1.5 fs).
-        // shortcut: the SDIRK path only (a stateful kind and a mode change);
-        // a linear circuit's TR-BDF2 restart keeps the left limit there.
+        // (A linear circuit's was recorded above, before the slots moved.)
         if (!lin && !result.times.empty() && result.times.back() == t) {
-            const Size nb = static_cast<Size>(graph.num_switches());
-            result.has_event_limits = true;
-            result.event_limit_width = static_cast<Size>(x_trial.size());
-            result.event_limit_switches = nb;
-            const Size k = result.times.size() - 1;
-            if (!result.right_limit_index.empty() && result.right_limit_index.back() == k) {
-                result.right_limit_index.pop_back();   // a second restart at t: the last one
-                pop_right_limit_origin();
-                result.right_limit_states.resize(result.right_limit_states.size() - x_trial.size());
-                result.right_limit_switch_bits.resize(result.right_limit_switch_bits.size() - nb);
-            }
-            result.right_limit_index.push_back(k);
-            rl_from_diode.push_back(0);
-            ++result.gate_edge_right_limits;
-            result.right_limit_states.insert(result.right_limit_states.end(),
-                                             x_row.data(), x_row.data() + x_row.size());
-            for (Size b = 0; b < nb; ++b) {
-                result.right_limit_switch_bits.push_back(m_probe.get(b) ? 1 : 0);
-            }
+            push_edge_rl(x_row);
             rl_row = true;
         }
         push_time(t_plus, "post-edge");
+        result.probe_rows.push_back(result.times.size() - 1);
         result.states.push_back(x_row);
         result.event_iteration_count.push_back(0);
         result.record_switch_state(m_probe);
@@ -3195,43 +3414,7 @@ inline SimulationResult run_transient_trbdf2(
         // restored (probe dt / ok, learned floor, roundoff run, its counters,
         // step context) and it runs after every consumer of the probe; the
         // solve counters and one extra factorization per such edge remain.
-        if (!rl_row) return;
-        Vector x_rl = x_trial;
-        bool rl_ok = false;
-        Real rl_dt = Real{0};   // the probe's own dt (restored below)
-        {
-            const Real dtp_keep = last_probe_dt, learned_keep = h_probe_learned;
-            const bool ok_keep = last_probe_ok;
-            const pwl::NewtonRoundoffAcceptance ro_keep = newton_roundoff;
-            const Size ro_n = ro_accepts, retries = n_probe_newton_retries;
-            const Real ro_w = ro_omega_max;
-            const Index ro_r = ro_row;
-            const bool err_keep = !newton_last_error.empty();   // copied only when set
-            if (err_keep) newton_last_error_box[1] = newton_last_error;
-            const pwl::StepCtx ctx_keep = step_ctx;
-            try {
-                rl_ok = probe_solve(m_probe, t, dtp * Real{1e-3}, x_rl)
-                        && last_probe_dt < dtp && x_rl.allFinite();
-                rl_dt = last_probe_dt;
-            } catch (const std::runtime_error&) {
-                rl_ok = false;
-            }
-            last_probe_dt = dtp_keep;
-            h_probe_learned = learned_keep;
-            last_probe_ok = ok_keep;
-            newton_roundoff = ro_keep;
-            ro_accepts = ro_n;
-            n_probe_newton_retries = retries;
-            ro_omega_max = ro_w;
-            ro_row = ro_r;
-            if (err_keep) newton_last_error = newton_last_error_box[1]; else newton_last_error.clear();
-            step_ctx = ctx_keep;
-        }
-        if (rl_ok) {   // the row's states: the last ones pushed
-            if (cm_on) [[unlikely]] island_cm(x_rl, m_probe, rl_dt);
-            std::copy(x_rl.data(), x_rl.data() + x_rl.size(),
-                      result.right_limit_states.end() - x_rl.size());
-        }
+        if (rl_row) edge_rl_short_probe();
     };
 
     // ---- L-stable SDIRK(2,2) restart (Alexander, gamma_s = 1 - 1/sqrt2) ----
@@ -3416,6 +3599,7 @@ inline SimulationResult run_transient_trbdf2(
         // the row only (x_sig is the crossing signal's); BE over be_dt: the companion at 2·be_dt
         if (cm_on) [[unlikely]] xr = &cm_row(*xr, m_row, be_dt > Real{0} ? Real{2} * be_dt : last_probe_dt);
         push_time(tp, "post-event");
+        result.probe_rows.push_back(result.times.size() - 1);
         result.states.push_back(*xr);
         result.event_iteration_count.push_back(0);
         if (hook_ds) {   // a stored row: its device readings (as post-edge)
@@ -3429,132 +3613,6 @@ inline SimulationResult run_transient_trbdf2(
         }
         result.record_switch_state(m_row);
         event_sample_t = tp;
-    };
-    // A diode event's RIGHT limit (result.right_limit_*, as the gate edge's):
-    // the state at t under the mask the cascade settled on (below: from its
-    // probe x_sig and that probe's factor, back-substitutions only).
-    // The row at t is the left limit (the pre-event mask); without this the
-    // new state first showed on the next row, one step late (1.35e-7 s on
-    // full_bridge_dc, the turn-off located within 6.5e-11 s). Recorded, not
-    // committed: no factorization, the integration is unchanged. Skipped once a
-    // post-event row was pushed at t (then the first event's stays) and
-    // where a gate edge stored one at t (times.back() != t then).
-    std::vector<Real> rl_keep, rl_d;   // record_diode_right_limit's buffers
-    Vector rl_bd, rl_corr, rl_w;
-    DenseMatrix rl_U, rl_A;
-    auto record_diode_right_limit = [&](const SwitchStateMask& m) PULSIM_STEP_DRIVER {
-        if (result.times.empty() || result.times.back() != t
-            || event_sample_t == t || !x_sig.allFinite()) {
-            return;
-        }
-        const Size nb = static_cast<Size>(graph.num_switches());
-        result.has_event_limits = true;
-        result.event_limit_width = static_cast<Size>(x_sig.size());
-        result.event_limit_switches = nb;
-        const Size k = result.times.size() - 1;
-        if (!result.right_limit_index.empty() && result.right_limit_index.back() == k) {
-            result.right_limit_index.pop_back();   // a later event at t replaces it
-            pop_right_limit_origin();
-            result.right_limit_states.resize(result.right_limit_states.size() - x_sig.size());
-            result.right_limit_switch_bits.resize(result.right_limit_switch_bits.size() - nb);
-        }
-        result.right_limit_index.push_back(k);
-        rl_from_diode.push_back(1);
-        // The state AT t, not h_p past it. x_sig is the trap probe over h_p
-        // under m, M x_p = r (M = G + (2/h_p)C), and its states moved over
-        // h_p (the half-wave RL turn-off, tau = L g_off = 1 ns: 7.8e-9 A,
-        // V(out) 7.8e-3 V; a DCM buck's 0.3 ps mode, many tau past). The
-        // state at t, x0, solves G x0 + C ẋ0 = b(t) with its states those
-        // of t; as M x0 = r(t) − C(ẋ0 + slot), M x0 − r(t) lies in the span
-        // of the k stamp columns c_j of C. So x0 = x_b + Σ u_j w_j with x_b
-        // the probe's sources moved back to t, u_j = M⁻¹c_j, and the k × k
-        // system "states of x0 = states of t" for w: k + 1 back-substitutions
-        // with the probe's own resident factor, no factorization, no counter
-        // moves. A Newton probe (no cache factor), a factor no longer
-        // resident, or a singular k × k system (a state the equations fix,
-        // a capacitor across a source) keeps the probe.
-        Vector x_rr = x_sig;
-        Real rr_dt = last_probe_dt;   // the probe's companion dt; 0 once its states are those of t
-        Real f_dt = Real{0};
-        const sparse::DirectSolver* f =
-            !nl_effective && last_probe_ok && x_sig.size() == static_cast<Index>(state_size)
-                ? cache.any_resident_factor(m, f_dt) : nullptr;
-        if (f != nullptr && f_dt == last_probe_dt) {
-            const Size k = entries.size();
-            auto& keep = rl_keep;
-            history.snapshot_into(keep);   // the states of t the probe started from
-            accumulate_sources(t + last_probe_dt, rl_bd);
-            accumulate_sources(t, rl_corr);
-            rl_bd -= rl_corr;
-            f->solve(rl_bd, rl_corr);   // M⁻¹(S(t + h_p) − S(t)): the sources back to t
-            x_rr += rl_corr;
-            auto z_of = [&](Size i, const auto& v) {
-                const auto& en = entries[i];
-                return en.kind == pwl::DevicePool::StoredKind::Capacitor
-                           ? entry_v(en, v) : v[en.inductor_branch_var_id];
-            };
-            rl_U.resize(x_rr.size(), static_cast<Index>(k));
-            rl_A.resize(static_cast<Index>(k), static_cast<Index>(k));
-            rl_w.resize(static_cast<Index>(k));
-            auto& d = rl_d;
-            for (Size j = 0; j < k; ++j) {
-                d.assign(keep.size(), Real{0});
-                d[2 * j + (entries[j].kind == pwl::DevicePool::StoredKind::Capacitor ? 0 : 1)] = Real{1};
-                history.restore(d);   // c_j as compute_b_extra stamps it: state j = 1, slots 0
-                history.compute_b_extra(last_probe_dt, rl_bd);
-                f->solve(rl_bd, rl_corr);
-                rl_U.col(static_cast<Index>(j)) = rl_corr;
-            }
-            history.restore(keep);
-            for (Size i = 0; i < k; ++i) {
-                const auto& en = entries[i];
-                const Real z0 = en.kind == pwl::DevicePool::StoredKind::Capacitor ? keep[2 * i]
-                                                                                  : keep[2 * i + 1];
-                rl_w[static_cast<Index>(i)] = z0 - z_of(i, x_rr);
-                for (Size j = 0; j < k; ++j) {
-                    rl_A(static_cast<Index>(i), static_cast<Index>(j)) = z_of(i, rl_U.col(static_cast<Index>(j)));
-                }
-            }
-            // Gauss with partial pivoting in place (k is the L/C count): A ≈ −I
-            // (M⁻¹c_j holds state j at −1 to O(h_p/tau)); a pivot below 1e-8
-            // against that unit scale is a state the equations fix
-            bool ok = true;
-            const Index K = static_cast<Index>(k);
-            for (Index c = 0; c < K && ok; ++c) {
-                Index p = c;
-                for (Index r = c + 1; r < K; ++r) if (std::abs(rl_A(r, c)) > std::abs(rl_A(p, c))) p = r;
-                if (!(std::abs(rl_A(p, c)) > Real{1e-8})) { ok = false; break; }
-                if (p != c) { rl_A.row(p).swap(rl_A.row(c)); std::swap(rl_w[p], rl_w[c]); }
-                for (Index r = c + 1; r < K; ++r) {
-                    const Real l = rl_A(r, c) / rl_A(c, c);
-                    if (l == Real{0}) continue;
-                    for (Index q = c; q < K; ++q) rl_A(r, q) -= l * rl_A(c, q);
-                    rl_w[r] -= l * rl_w[c];
-                }
-            }
-            for (Index c = K - 1; ok && c >= 0; --c) {
-                Real v = rl_w[c];
-                for (Index q = c + 1; q < K; ++q) v -= rl_A(c, q) * rl_w[q];
-                rl_w[c] = v / rl_A(c, c);
-            }
-            if (ok) {
-                for (Index j = 0; j < K; ++j) x_rr += rl_w[j] * rl_U.col(j);
-                rr_dt = Real{0};
-            } else {
-                x_rr = x_sig;
-            }
-            if (!x_rr.allFinite()) {
-                x_rr = x_sig;
-                rr_dt = last_probe_dt;
-            }
-        }
-        // x_rr is this record's own copy (x_sig stays the crossing signal): shift it in place
-        if (cm_on) [[unlikely]] island_cm(x_rr, m, rr_dt);
-        result.right_limit_states.insert(result.right_limit_states.end(),
-                                         x_rr.data(), x_rr.data() + x_rr.size());
-        for (Size b = 0; b < nb; ++b) {
-            result.right_limit_switch_bits.push_back(m.get(b) ? 1 : 0);
-        }
     };
     // ReinitRecord.charges of the records from n0 on (res.avg / res.integral add them; the
     // fixed engine's rule): through each listed element, the charge its loop capacitors'
@@ -3681,7 +3739,7 @@ inline SimulationResult run_transient_trbdf2(
         Vector x_rl;
         if (be_solve(m, last_probe_dt, x_rl)) {
             x_sig = x_rl;
-            record_diode_right_limit(m);
+            record_right_limit(m, x_sig, true);
         }
         return true;
     };
@@ -6316,7 +6374,7 @@ inline SimulationResult run_transient_trbdf2(
                                          .is_on});
                                 ++st.n_diode_events;
                                 project_diode_entry(gates_decided);
-                                record_diode_right_limit(gates_decided);
+                                record_right_limit(gates_decided, x_sig, true);
                                 sdirk_event = sdirk_off_lin
                                     && turned_off(bits0);
                                 sdirk_left = n_sdirk_diode;
@@ -6450,6 +6508,14 @@ inline SimulationResult run_transient_trbdf2(
                                                    diodes, d, x_trial);
                                     }
                                     x_sig = p_fits ? x_trial : x_1;
+                                    // the bits changed at t: its right limit, from that probe
+                                    // (no commutation record: the guard located nothing), also
+                                    // where it reads a diode on its forbidden side (the step then
+                                    // starts from x_1; the probe is still the decided mode at t:
+                                    // psfb on one fuzz draw of 61 had no right limit there)
+                                    if (p_ok && x_trial.allFinite() && opts.edge_limits) {
+                                        record_right_limit(m_br, x_trial, false);
+                                    }
                                     return step::Verdict::Reject;
                                 }
                             }
@@ -6918,7 +6984,7 @@ inline SimulationResult run_transient_trbdf2(
                     result.record_switch_state(mask_step);
                     if (net_flip) {
                         project_diode_entry(gates_decided);
-                        record_diode_right_limit(gates_decided);
+                        record_right_limit(gates_decided, x_sig, true);
                     }
                     device_state_once(t, x);   // #31: the landing committed them
                     if (hooks) hooks->accepted(t_hook0, t, x, mask_step);
@@ -7243,6 +7309,14 @@ inline SimulationResult run_transient_trbdf2(
                 }
             }
         };
+        // A start settle that changed the mode row 0 records: row 0's right limit (as pwl's).
+        // Not over a start reinit's own row-0 limit (a capacitor loop: the settle's state there
+        // carries the charge-sharing impulse, 2e12 A, which the reinit row resolves).
+        if (opts.edge_limits && start_rl_x.size() > 0 && resume_from == nullptr
+            && result.right_limit_index.empty()
+            && !(start_rl_mask == (row0s.redecided ? row0s.mask : initial_mask))) {
+            (void)record_right_limit(start_rl_mask, start_rl_x, false);
+        }
         // The driver: the step skeleton (`step::run<TrBdf2>`). It is
         // forced inline into this function, unlike the fixed engine's
         // (DECISIONS 16): out of line, every engine local a phase touches was

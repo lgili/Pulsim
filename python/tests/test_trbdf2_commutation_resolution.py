@@ -418,7 +418,9 @@ def test_off_switch_is_bit_identical():
     for name in ("buck_trbdf2", "mosl1_trbdf2"):
         factory, kw = g.CASES[name]
         b, sw = factory()
-        got = pt.run(lambda: p.simulate(b, switch_fn=sw, interp_tol=0.0, **kw))
+        # edge_limits=False: the records before 3.2 (the trbdf2 linear-edge right limits
+        # move the step-start currents the digest walks; the trajectory is the same)
+        got = pt.run(lambda: p.simulate(b, switch_fn=sw, interp_tol=0.0, edge_limits=False, **kw))
         assert pt.first_difference(base[name], got) is None, name
 
 

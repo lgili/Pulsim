@@ -2661,6 +2661,7 @@ def simulate(
     record_currents: "Optional[Sequence[str]]" = None,
     dt_out: Optional[float] = None,
     interp_tol: Optional[float] = None,
+    edge_limits: Optional[bool] = None,
 ) -> SimulationResult:
     """Build the cache and run a transient simulation.
 
@@ -3137,6 +3138,16 @@ def simulate(
         steps; ``docs/solvers.md`` tabulates both.
         Refused by name on the other engines.
 
+    edge_limits
+        ``engine='trbdf2'`` only, default ``None`` (True). Stores the right
+        limit of every gate edge (``res.right_limit_index``), including a
+        linear circuit's, whose restart solves none, of a start settle that
+        changed the mode, and of a chatter break's decision; the views and
+        ``res.avg`` read them. ``False``: the records before 3.2 (they cost
+        up to 4.4 % of the wall time of a shipped PWM run with thousands of
+        edges). Refused by name on the other
+        engines, which always store their events' right limits.
+
     Returns
     -------
     SimulationResult
@@ -3199,15 +3210,15 @@ def simulate(
             step_observer, start_from_dc_op, enable_nonlinear_refresh,
             max_newton_iterations, max_event_iterations, strict_event_iterations,
             max_dt_halvings, voltage_sanity_factor, store_every, auto_regularize,
-            tol_newton_dx, tol_newton_res, enable_newton_line_search) + (
-            enable_newton_lm, newton_roundoff_budget,
+            tol_newton_dx, tol_newton_res, enable_newton_line_search,
+            enable_newton_lm, newton_roundoff_budget) + (
             enable_substep_state_correction, discontinuity_restart, split_snap,
             resolution_diagnostics, on_impulse, device_path,
             inductor_freeze_di_max, inductor_abs_clamp, progress, initial_state,
             should_continue, closed_loops, live_stream, mmc_arms, on_cache,
             controller_period, resume_from, control_tick, solver, sensitivities,
             mode_selection, allow_implicit_segments, undriven, recorders, output_rtol,
-            record_currents, dt_out, interp_tol)))
+            record_currents, dt_out, interp_tol, edge_limits)))
         try:
             res = (_step_sensitivities(plan, sensitivities)
                    if sensitivities is not None
@@ -3946,7 +3957,7 @@ def _plan_run(
     should_continue, closed_loops, live_stream, mmc_arms, on_cache,
     controller_period, resume_from, control_tick, solver, sensitivities,
     mode_selection, allow_implicit_segments, undriven, recorders, output_rtol,
-    record_currents, dt_out, interp_tol,
+    record_currents, dt_out, interp_tol, edge_limits,
 ):
     """simulate()'s keywords resolved, above the engine dispatch
     (add-kernel-simulation-object Stage A): every statement here applies
@@ -3958,15 +3969,15 @@ def _plan_run(
         step_observer, start_from_dc_op, enable_nonlinear_refresh,
         max_newton_iterations, max_event_iterations, strict_event_iterations,
         max_dt_halvings, voltage_sanity_factor, store_every, auto_regularize,
-        tol_newton_dx, tol_newton_res, enable_newton_line_search) + (
-        enable_newton_lm, newton_roundoff_budget,
+        tol_newton_dx, tol_newton_res, enable_newton_line_search,
+        enable_newton_lm, newton_roundoff_budget) + (
         enable_substep_state_correction, discontinuity_restart, split_snap,
         resolution_diagnostics, on_impulse, device_path,
         inductor_freeze_di_max, inductor_abs_clamp, progress, initial_state,
         should_continue, closed_loops, live_stream, mmc_arms, on_cache,
         controller_period, resume_from, control_tick, solver, sensitivities,
         mode_selection, allow_implicit_segments, undriven, recorders, output_rtol,
-        record_currents, dt_out, interp_tol))
+        record_currents, dt_out, interp_tol, edge_limits))
     # ---- LoadedCircuit (YAML) + the run window. ----
     # Above everything else, so every engine sees the same t_end / dt.
     # A YAML whose run settings did not load (no top-level
@@ -4156,6 +4167,7 @@ def _plan_run(
         "mode_selection": mode_selection,
         "allow_implicit_segments": allow_implicit_segments,
         "output_rtol": output_rtol, "dt_out": dt_out, "interp_tol": interp_tol,
+        "edge_limits": edge_limits,
     }
 
     # ---- Validate first — fail fast on user mistakes (DSED side). ----
@@ -4487,7 +4499,7 @@ def _plan_run(
             on_impulse=on_impulse, device_path=device_path,
             mode_selection=mode_selection, integrator=integrator,
             store_every=store_every,   # Decimate{n} on the accepted grid (8.1)
-            interp_tol=interp_tol)
+            interp_tol=interp_tol, edge_limits=edge_limits)
         _n_sw = builder.graph.num_switches
         if switch_fn is None:
             switch_fn = (_undriven("trbdf2", builder) if _undriven_plan is None
@@ -4876,6 +4888,7 @@ def _run_trbdf2(plan):
                 integrator=_to["integrator"],
                 interp_tol=_to["interp_tol"],
                 cont_chain=_plan.continuous_chain,
+                edge_limits=_to["edge_limits"],
             )
     except SimulationAborted as _aborted:
         try:
