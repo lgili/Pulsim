@@ -49,6 +49,7 @@ __all__ = [
     "FirstOrderLowPass",
     "LookupTable1D",
     "LookupTableError",
+    "IntegratorLimitsError",
     "MovingAverageFilter",
     # Math blocks (Phase A.1)
     "Gain",
@@ -530,6 +531,10 @@ class MathBlock:
 # Phase A.1 — standalone control blocks
 # =============================================================================
 
+class IntegratorLimitsError(ValueError):
+    """An :class:`Integrator` whose ``output_min`` exceeds its ``output_max``."""
+
+
 @dataclass
 class Integrator:
     """y_k = clamp(y_{k-1} + gain · dt · x_k, output_min, output_max).
@@ -549,7 +554,7 @@ class Integrator:
 
     def update(self, *, x: float, dt: float) -> float:
         if self.output_min > self.output_max:
-            raise ValueError(f"Integrator: output_min ({self.output_min}) > output_max ({self.output_max})")
+            raise IntegratorLimitsError(f"Integrator: output_min ({self.output_min}) > output_max ({self.output_max})")
         new = self.state + self.gain * dt * x
         new = max(self.output_min, min(self.output_max, new))
         self.state = new
