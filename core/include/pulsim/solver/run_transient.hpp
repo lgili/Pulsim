@@ -1072,6 +1072,7 @@ inline SimulationResult run_transient(
     std::vector<Index> rl_uf0, rl_sw;   // the mode-independent joins (roots), the Switch branches
     std::vector<char> rl_swl;           // per rl_sw entry: its OFF state leaks (g_off > 0)
     bool rl_opaque = false;
+    bool rl_nokcl = false;   // a held set no conductance touches misses KCL: the row is none
     Real rl_gmax = 0;   // the largest resistor / VCCS / gyrator conductance (mark_cuts, once)
     topology::SwitchStateMask rl_mk;   // the mode mark_cuts last read (rl_mk_ok: still valid)
     bool rl_mk_ok = false;
@@ -4446,6 +4447,7 @@ inline SimulationResult run_transient(
             auto mark_cuts_new = [&]() PULSIM_STEP_DRIVER {   // (out of line: once per event)
                 rl_mk = stamped_mask;
                 rl_mk_ok = true;
+                rl_nokcl = false;
                 const Size nb = static_cast<Size>(graph.num_branches());
                 const Index gnd = graph.num_nodes();
                 auto root = [&](Index a) {
@@ -4581,6 +4583,12 @@ inline SimulationResult run_transient(
                     ++rl_cn[a]; ++rl_cn[c];
                 }
                 const Index rg = ms->rg;
+                Real rl_sl = 0;   // the pins' current scale (pinned's s_l at x0)
+                for (Size k = 0; k < ents.size(); ++k) {
+                    if (ents[k].kind == pwl::DevicePool::StoredKind::Inductor) {
+                        rl_sl = std::max(rl_sl, std::abs(rl_hist[2 * k + 1]));
+                    }
+                }
                 for (const auto& [kk, ra, rb] : ms->mem) {
                     const auto k = static_cast<Size>(kk);
                     const auto a = static_cast<Size>(ra), c = static_cast<Size>(rb);
@@ -4593,10 +4601,19 @@ inline SimulationResult run_transient(
                         // 3.1e10 V pinned). A set a g_off touches keeps its mismatch's
                         // i/g_off, whatever flows elsewhere (a 2 kA choke on its own loop
                         // held a 5e-5 A mismatch into g_off = 1e-6: 0.261 V for 50 V).
-                        // update-3.0-follow-ups 13.13.
-                        return r != rg && rl_cn[s] >= 2 && !std::isnan(rl_cs[s]) &&
-                               (std::abs(rl_cs[s]) <= Real{1e-6} * rl_cm[s] || !ms->leak[s])
-                                   ? r : Index{-1};
+                        // update-3.0-follow-ups 13.13. Such a set whose currents miss
+                        // KCL by more than a pin may (1e-9 of the largest inductor
+                        // current, pinned's test) has no consistent row: its currents
+                        // jump at the instant (flux shared among them), and holding
+                        // x0's publishes the mismatch (a g_off = 0 switch: 5e-5 / 5e-11 A
+                        // where both jump to 2.5e-5); no row then (rl_nokcl), as for a
+                        // diverged pin. The PSFB's pri_pos (6e-12 A of 3 A) stays held.
+                        const bool cand = r != rg && rl_cn[s] >= 2 && !std::isnan(rl_cs[s]);
+                        const bool kcl = std::abs(rl_cs[s]) <= Real{1e-6} * rl_cm[s];
+                        if (cand && !kcl && !ms->leak[s] && !(std::abs(rl_cs[s]) <= Real{1e-9} * rl_sl)) {
+                            rl_nokcl = true;
+                        }
+                        return cand && (kcl || !ms->leak[s]) ? r : Index{-1};
                     };
                     rl_ka[k] = held(ra, a);
                     rl_kb[k] = held(rb, c);
@@ -4832,6 +4849,7 @@ inline SimulationResult run_transient(
                     for (Size k = 0; k < n_nc; ++k) (*ncw)[k].q_prev = rl_ncq[k];
                     for (Size k = 0; k < n_sl; ++k) (*slw)[k].lambda_old = rl_slq[k];
                     mark_cuts();   // the mode stamped now (hold_mode may have re-decided it)
+                    if (rl_nokcl) return false;
                     rl_pin.clear();
                     for (Size k = 0; k < ents.size(); ++k) {
                         if (!is_dep(k) && !rl_cut[k]) rl_pin.push_back(k);

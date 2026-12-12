@@ -1327,3 +1327,40 @@ def test_a_set_cut_into_g_off_reads_its_own_leak_whatever_flows_elsewhere(choke)
     # i1), so v(n) = (i1 - i2) / g_off reads 49.99995 V; the failures were 0.261 / 47.3 V
     assert rs[ix["V(n)"]] == pytest.approx(50.0, rel=1e-5)
     assert rs[ix["I(L1)"]] == pytest.approx(5e-5, rel=1e-6)
+
+
+@pytest.mark.parametrize("choke", [False, True], ids=["alone", "beside_2kA_choke"])
+def test_a_set_no_conductance_touches_publishes_no_row_that_breaks_kcl(choke):
+    """Review 2026-12-11m: the circuit above with a conductance-form switch of g_off = 0.
+    Nothing takes L1's 50 uA when S opens, so L1 and L2 share it at the instant (2.5e-5
+    A each, flux kept; the stored trajectory does, 6.27e-13 J recorded). The row read
+    I(L1) 5e-5 / I(L2) 5e-11 A: KCL off by 5e-5 A at a node with no conductance. Such a
+    set now gives no row (a consistent one or none); the branch form's row is 2.5e-5 A
+    each, before and after."""
+    rows = {}
+    for form, kw in (("conductance", {"g_on": 1e3}), ("branch", {})):
+        b = p.CircuitBuilder()
+        if choke:
+            b.add_voltage_source("Vb", "vb", "gnd", 100.0)
+            b.add_resistor("Rb", "vb", "lb", 100.0 / 2000.0)
+            b.add_inductor("Lb", "lb", "gnd", 1e-3, i0=2000.0)
+        b.add_voltage_source("V2", "v2", "gnd", 1.0)
+        b.add_resistor("R2", "v2", "a", 2e4)
+        b.add_inductor("L1", "a", "n", 1e-3, i0=5e-5)
+        b.add_switch("S", "n", "gnd", form=form, g_off=0.0, **kw)
+        b.add_inductor("L2", "n", "m", 1e-3, i0=0.0)
+        b.add_resistor("R3", "m", "gnd", 1e3)
+        fn = p.make_edge_list_fn([(0.0, 0, True), (5.05e-5, 0, False)], b.graph.num_switches)
+        r = _quiet(p.simulate, b, 1e-4, engine="pwl", dt=1e-7, switch_fn=fn,
+                   discontinuity_restart=True)
+        ix = {n: k for k, n in enumerate(b.state_var_names())}
+        t = np.asarray(r.times)
+        sel = [q for q, k in enumerate(np.asarray(r.right_limit_index))
+               if abs(t[k] - 5.05e-5) < 1e-9]
+        rows[form] = [(np.asarray(r.right_limit_states)[q][ix["I(L1)"]],
+                       np.asarray(r.right_limit_states)[q][ix["I(L2)"]]) for q in sel]
+    for i1, i2 in rows["conductance"]:   # a row, if any, meets KCL at n
+        assert abs(i1 - i2) <= 1e-6 * abs(i1), rows
+    assert not rows["conductance"]
+    (i1, i2), = rows["branch"]
+    assert i1 == pytest.approx(2.5e-5, rel=1e-6) and i2 == pytest.approx(2.5e-5, rel=1e-6)
