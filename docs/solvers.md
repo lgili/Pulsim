@@ -247,10 +247,18 @@ Error control:
   not chased to 5e-14 s, while a 20 ns gate ramp at a 10 ms period, where
   `1e-7·1000·h_max` is 50 ns, is still resolved: −0.25 % / −0.02 % per
   edge, +3.4 % / +4.4 % with the floor at 50 ns; with ideal source edges
-  into 5 Ω and 1 nF, −0.43 % / −1.12 %, against −0.83 % / +7.09 % with
-  the floor at 50 ns; see
+  into 5 Ω and 1 nF, −0.20 % / −0.40 % against `trbdf2` at rtol 1e-12 /
+  3e-13 (converged to 2e-5 / 1.4e-4), where the floor at 50 ns read about
+  −0.6 % / +7.9 %; see
   [known limitations](known-limitations.md#on-default-options-the-interpolation-tests-step-floor-on-trbdf2)
-  for the ramps it does not see), a deviation within the
+  for the ramps it does not see; the gate-RC term costs time where the RC
+  is short against the period and changes little in total: with ideal
+  source edges and Rg·Cgs of 1e-11 to 1e-9 s at a 300 µs period, +15 to
+  +26 % wall time and up to +7.6 % rows, and +27 to +28 % (rows +8 %) at
+  a 10 ms period for 1e-9 to 1e-7 s, while the device energy over five
+  periods moves by at most 3e-6 relative: the gain is per edge, the
+  conduction energy dominates the total; the 2026-12-11 review's
+  measurements), a deviation within the
   linear solve's round-off (10·`tol_newton_dx` on a Newton step), and
   the span of a step whose deviation stays above half its first ratio
   after the step shrank 100× or that reached the step floor (a jump no

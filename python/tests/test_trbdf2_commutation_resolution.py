@@ -451,9 +451,12 @@ def test_a_gate_rc_sets_the_floor_where_the_source_has_ideal_edges():
     """A 48 V Level-1 buck at a 10 ms period whose gate source has ideal edges: the gate
     ramps over Rg*Cgs = 5 ns (and the Miller plateau). The floor was 1e-4 h_max = 50 ns
     and the test was silent: turn-off +7.09 % (2026-12-11 review). 1e-2 of the gate's RC
-    is the floor now. Reference: pwl at 1e-10 / 5e-11 s from the run's state 1 us before
-    each edge, extrapolated: on 2.4116, off 0.8435 uJ (the two pwl runs differ by 0.34 %
-    and 1.3 %); measured -0.43 % / -1.12 %. Bound 3 %."""
+    is the floor now. Reference: this circuit on trbdf2 at rtol 1e-11 / 3e-12 / 1e-12 /
+    3e-13 (atol 1e-3 rtol): on 2.40617 / 2.40612 / 2.40607 / 2.40607, off 0.83722 /
+    0.83729 / 0.83739 / 0.83741 uJ, converged to 2e-5 / 1.4e-4 (the pwl references at
+    1e-10 .. 1.25e-11 s were not: 0.8331 .. 0.8443, non-monotone). Measured -0.20 % /
+    -0.40 % (macOS); the 50 ns floor read about +7.9 % off. Bound 1 %: 2.5x the worse
+    edge's error, far under the 50 ns floor's."""
     K = 1000
     tp = 1e-5 * K
     b = p.CircuitBuilder()
@@ -470,5 +473,5 @@ def test_a_gate_rc_sets_the_floor_where_the_source_has_ideal_edges():
     r = _run(b, t_end)
     on = _energy(b, r, "Q", t_end - tp - 1e-7, t_end - tp + 1e-6) * 1e6
     off = _energy(b, r, "Q", t_end - 0.6 * tp - 1e-7, t_end - 0.6 * tp + 1e-6) * 1e6
-    assert abs(on / 2.4116 - 1) < 0.03, on
-    assert abs(off / 0.8435 - 1) < 0.03, off
+    assert abs(on / 2.40607 - 1) < 0.01, on
+    assert abs(off / 0.83741 - 1) < 0.01, off
