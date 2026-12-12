@@ -345,8 +345,13 @@ def test_a_widened_pass_does_not_release_a_diode_before_its_own_turn_off(mode):
     dev = max(np.abs(v - e).max() for v, e in zip(buses(r), ref))
     assert dev <= 1e-3, dev
     d = r.diagnostics
-    sel = d["mode_selection"] if mode == "lcp" else d["mode_guard"]["lcp"]
-    assert sel["capped"] > 0
+    if mode is None:
+        # legacy: the guard's judge no longer reads the diode's own turn-off at its second
+        # horizon as a violation (it held clearly at the first: scheduler.hpp judge_), so no
+        # widened LCP repair runs and the cap has nothing to cap
+        assert d["mode_guard"]["lcp"]["capped"] == 0
+        return
+    assert d["mode_selection"]["capped"] > 0
 
 
 def _paralleled_bank(n, form="conductance", phase=0.0):

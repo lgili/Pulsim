@@ -4265,13 +4265,26 @@ private:
             if (!(cap > Real{0})) return -1;            // nothing to judge before the event
             bool violated = false;
             Real worst_all = Real{0};
+            // A diode whose law holds clearly (beyond its bound B) at the first
+            // horizon and breaks by the second crossed inside the mode: that is the
+            // mode's own next event, which the locator finds, not an inconsistency.
+            // Judged at 1e4·h_e, a boost's 54.5 ns diode conduction after a gate
+            // turn-off (1e4·h_e = t_end/1000 with no declared period) read as a
+            // violation, the mode was repaired to OFF and the cut set zeroed the
+            // inductor's 8.29 mA at the edge.
+            judge_clear_.assign(diodes_.size(), 0);
             for (const Real f : {Real{1e2}, Real{1e4}}) {
                 const Real d = std::min(f * shadow_.h_e, cap);
                 if (!(d > Real{0})) break;
                 advance_(t, x, d, x_tmp_);
+                const bool first = f == Real{1e2};
                 for (std::size_t j = 0; j < diodes_.size(); ++j) {
                     const auto& dd = diodes_[j];
                     const Real sig = law_signal_(dd, mode[j] != 0, t + d, x_tmp_);
+                    if (first)
+                        judge_clear_[j] = -sig > signal_bound_(dd, t + d, x_tmp_, Real{0}, Real{0});
+                    else if (judge_clear_[j])
+                        continue;
                     // a non-finite state (an unstable mode over 1e4·h_e) is a violation
                     const bool bad = breaks_law_(dd, mode[j] != 0, t + d, x_tmp_)
                                      && !held_across_ideal_path_(dd, m, t + d, x_tmp_, sc);
@@ -4802,6 +4815,7 @@ private:
     std::size_t nan_streak_ = 0;
     // add-complementarity-mode-selection — the shadow LCP (stage 1).
     struct { bool enabled = false; Real h_e = Real{0}; } shadow_;
+    std::vector<char> judge_clear_;   // judge_: law held clearly at the first horizon
     bool lcp_decides_ = false;   // mode_selection='lcp'
     bool lcp_gauge_settle_ = false;   // 'auto': a gauge-island port problem is the settle's
     bool guard_ = false;         // default-mode guard
