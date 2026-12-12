@@ -105,6 +105,20 @@ Without a `Rate` anywhere, a chain runs on every solver step with the
 `dt` given to `make_step_observer(builder, dt=...)` (fixed-step `pwl`
 only).
 
+**Which state an unrated chain reads.** The call for step $n$ (from
+$t_{n-1}$ to $t_n$) runs the blocks at time $t_n$ (the `time` input, a
+`PwmGenerator`'s carrier) with the state $x_{n-1}$, drives step $n$ with
+its outputs, and records at $t_n$: a recorded value at $t_k$ was computed
+from the state at $t_{k-1}$ (a `Gain(1)` copy of a node voltage reads
+$v(t_{k-1})$ to 1e-16), and the run records one row more than it has
+steps (its first two calls both read $x_0$, at $t_0$ and $t_1$). A rated
+group, `Rate(dt)` included, runs at $t_k$ with $x(t_k)$ and records there.
+Reading an unrated recording against `res.times`, shift it by one step,
+or give the chain `rate=p.Rate(dt)`. Making the unrated chain read
+$x(t_k)$ moves the shipped closed-loop examples' printed results by up to
+1.5 % (an induction-machine torque rise time, 3.30 to 3.35 ms), so it is
+kept as it is (`update-3.0-follow-ups` 13.30).
+
 With `p.Rate(period, offset=0.0, compute_delay=0.0)`, each discrete block
 belongs to a rate group that fires at exact integer-counted instants:
 

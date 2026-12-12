@@ -1178,7 +1178,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   `pwm_on`), `DelayBlock` (counts calls), `Rate` (integer ticks), `mmc/arm.hpp` (a minimum
   dwell, not a sampler), the sampled gate (k*T grid). A snapshot holding a SampleHold from an
   earlier build does not load into this one (one more state value).
-- [ ] 13.30 Open (2026-12-11, GUI observation "control-chain outputs lead by one step"): a
+- [x] 13.30 Open (2026-12-11, GUI observation "control-chain outputs lead by one step"): a
   chain with no `Rate` on pwl is called with the step's time but the previous step's state: a
   Gain(1) copy of an RC's V(out) records y(t_k) = v(t_{k-1}) to 1e-16 (31 rows over 30
   steps), while `Rate(dt)` on pwl and trbdf2 records y(t_k) = v(t_k) to 1e-16
@@ -1187,6 +1187,15 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   rated group at `compute_delay=0` acts at t_k. Decide whether the unrated call is a sampled
   controller's one-step delay (then document it and stamp the recording t_{k-1}) or should
   match the rated group (then every unrated example and golden moves). Open (docs or C++)
+  Done 2026-12-11 (docs): measured: the unrated call runs at t_n with x_{n-1} (block time,
+  PWM carrier and recording all at t_n), and its first two calls both read x0. Reading
+  x(t_k) as Rate(dt) does (local branch wip/unrated-chain-current-state, not landed) moves
+  the shipped examples' printed results: run_im_ifoc_closed_loop T_em rise 3.30 -> 3.35 ms
+  (1.5 %), run_buck_chain_logged final error 0.112 -> 0.111 V (0.9 %), the sensorless MRAS
+  angle error 1.40 -> 1.41 deg (0.7 %), the rest <= 3.3e-4 or near-zero residuals
+  (run_live_scope_buck and the notebooks not measured). Over the 1 % bar, so the behaviour
+  stays and docs/control-graph.md now says which state an unrated chain reads and how
+  to read its recording against res.times.
 
 - [x] 13.23 Done (2026-12-11, CI on fd46aec6): `test_trbdf2_resume_continues_the_loss_record`
   failed on every Linux and Windows job (Tj 5.07e-4 K between the resumed and the full run,
