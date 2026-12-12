@@ -4506,7 +4506,7 @@ inline SimulationResult run_transient_trbdf2(
                 if (h <= h_min * Real{1.0001}) {
                     throw std::runtime_error(
                         "run_transient_trbdf2: Newton failed at t = "
-                        + std::to_string(t) + " with h already at h_min (integrator "
+                        + std::format("{:.9g}", t) + " with h already at h_min (integrator "
                           "'esdirk43') — " + newton_last_error.str(graph, pool));
                 }
                 newton_below_floor = h <= h_lo * Real{1.0001};
@@ -5006,7 +5006,7 @@ inline SimulationResult run_transient_trbdf2(
                 if (h <= h_min * Real{1.0001}) {
                     throw std::runtime_error(
                         "run_transient_trbdf2: Newton failed at t = "
-                        + std::to_string(t)
+                        + std::format("{:.9g}", t)
                         + " with h already at h_min — "
                         + newton_last_error.str(graph, pool)
                         + " Newton did not converge even at the "
@@ -5398,7 +5398,7 @@ inline SimulationResult run_transient_trbdf2(
                         "run_transient_trbdf2: " + std::string(xc_inc_failed
                             ? "the Newton solve of the continuous control states failed"
                             : "non-finite step")
-                        + " at t = " + std::to_string(t)
+                        + " at t = " + std::format("{:.9g}", t)
                         + " with h already at h_min" + (xc_inc_failed ? ""
                             : " — the circuit is singular under this mask"));
                 }
@@ -7297,7 +7297,7 @@ inline SimulationResult run_transient_trbdf2(
             throw std::runtime_error(
                 "run_transient_trbdf2: max_steps ("
                 + std::to_string(opts.max_steps)
-                + ") exhausted at t = " + std::to_string(t)
+                + ") exhausted at t = " + std::format("{:.9g}", t)
                 + " of " + std::to_string(opts.t_end)
                 + " — the controller is grinding; check for an "
                   "unresolved fast mode or raise max_steps");

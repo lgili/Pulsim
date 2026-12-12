@@ -1171,6 +1171,17 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   aborts the same, a 20 ns ramp runs, 300 us and longer periods run, pwl at dt 1 ns runs
   (`probes/trbdf2_ideal_gate_edge_t0_abort.py`). Not the interpolation test. Done when the
   first step from that start converges or is refused by name. Open (C++)
+  2026-12-12 (review batch, diagnosis capped): it is the first step (the abort now prints
+  t = 0, where std::to_string printed 0.000000 for any t under 1 us: with t_end = 2 ns the
+  run passes, 5 ns aborts, 10 ns passes). The run's row 0 is consistent (drv - sw = 12 V,
+  the diode carrying the 8 A), yet every retake down to h_min = 1.76e-16 s fails with the
+  Vg branch residual at 11.8 V and the linear retry's pivot collapsed at node sw: the
+  retake looks not to start from the step's start (my guess, unchecked: the failed large
+  step's iterate or a stale source value). Decided at round-off: 51 of 61 fuzz draws
+  abort, 10 run. Runs: a step ceiling dt = 1 ns, a 1 ps edge, a 1 ns delay, or 100 pF
+  drain-source; lambda_ = 0.01 does not. The refusal names node sw and that capacitor
+  (`test_an_ideal_gate_edge_at_t0_is_refused_with_its_time_and_node`). Still open: the
+  retake's starting point.
 
 - [x] 13.27 (2026-12-11, GUI audit ex22) `enable_newton_lm=True` stopped early: the GUI's
   six-step drive read V(N5) 65.89 V (66.69 V with LM off) and 25.52 V with tol_newton_res =

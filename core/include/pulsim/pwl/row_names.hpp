@@ -224,7 +224,9 @@ struct SingularDiagnosis {
                 " — elimination collapsed at {}: the pivot there fell "
                 "to ~0, so that unknown is (nearly) unconstrained "
                 "— typically an isolated node behind an open switch "
-                "or a very large series resistance",
+                "or a very large series resistance, or a node with no capacitance "
+                "that a saturated MOSFET and a reverse-biased diode both let go "
+                "(a capacitor across the MOSFET holds it)",
                 row_label(graph, pool, col))};
         }
     }

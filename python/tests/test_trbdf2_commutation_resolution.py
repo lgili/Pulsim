@@ -483,3 +483,41 @@ def test_a_gate_rc_sets_the_floor_where_the_source_has_ideal_edges():
     off = _energy(b, r, "Q", t_end - 0.6 * tp - 1e-7, t_end - 0.6 * tp + 1e-6) * 1e6
     assert abs(on / 2.40607 - 1) < 0.01, on
     assert abs(off / 0.83741 - 1) < 0.01, off
+
+
+def _ideal_edge_buck(K, cds=None):
+    tp = 1e-5 * K
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 48.0)
+    b.add_mosfet_level1("Q", "vin", "sw", "g", 1.43, 3.0, 0.0, 15.0, False)
+    b.add_pulse_voltage_source("Vg", "drv", "sw", 0.0, 12.0, 0.0, 0.4 * tp, tp, 0.0, 0.0)
+    b.add_resistor("Rg", "drv", "g", 5.0)
+    b.add_capacitor("Cgs", "g", "sw", 1e-9)
+    b.add_shockley_diode("D", "gnd", "sw")
+    b.add_inductor("L", "sw", "out", 47e-6 * K, i0=8.0)
+    b.add_capacitor("C", "out", "gnd", 20e-6 * K, c0=19.2)
+    b.add_resistor("RL", "out", "gnd", 2.5)
+    if cds is not None:
+        b.add_capacitor("Cds", "vin", "sw", cds)
+    return b, 3 * tp
+
+
+def test_an_ideal_gate_edge_at_t0_is_refused_with_its_time_and_node():
+    """update-3.0-follow-ups 13.26 (open): the 48 V Level-1 buck whose floating gate source
+    has an ideal edge at t = 0 aborts on its first step for periods up to 100 us. The
+    refusal printed the time as "0.000000" (std::to_string), which read the same for
+    any t under 1 us; it prints the time exactly now, and the collapsed pivot at the
+    switch node names the measured workaround: 100 pF across the MOSFET runs. Whether the
+    first step aborts is decided at round-off: 51 of 61 fuzz draws aborted, 10 ran."""
+    b, t_end = _ideal_edge_buck(1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            p.simulate(b, t_end, engine="trbdf2")
+        except p.ConvergenceError as e:
+            m = str(e)
+            assert "failed at t = 0 with h already at h_min" in m, m
+            assert "node sw" in m and "capacitor across the MOSFET" in m, m
+        b, t_end = _ideal_edge_buck(1, cds=1e-10)
+        r = p.simulate(b, t_end, engine="trbdf2")
+    assert r.times[-1] == pytest.approx(t_end, rel=1e-9)
