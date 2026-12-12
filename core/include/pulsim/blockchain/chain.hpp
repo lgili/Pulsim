@@ -63,6 +63,36 @@ struct ControlGraphBuildError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+/// The tick mode of the fixed-step run in progress on this thread (none
+/// outside one). A label-time graph that a run does not drive from its queue
+/// (its observer called from a function of the user's, which simulate()
+/// cannot see) takes the run's control_tick, as the graphs the run drives do:
+/// 'state' ticks in state time, 'label' in label time up to the run's t_end.
+/// Outside any run (a graph ticked by hand) it keeps the time it was built
+/// with, as in 3.1.0. update-3.0-follow-ups 13.17.
+struct RunTickMode {
+    bool label = false;
+    Real t_end = std::numeric_limits<Real>::infinity();
+};
+inline const RunTickMode*& run_tick_mode() noexcept {
+    static thread_local const RunTickMode* m = nullptr;
+    return m;
+}
+/// Sets run_tick_mode() for a run's lifetime (nested runs restore the outer).
+class RunTickScope {
+public:
+    RunTickScope(bool state, Real t_end) noexcept : mode_{!state, t_end}, prev_{run_tick_mode()} {
+        run_tick_mode() = &mode_;
+    }
+    ~RunTickScope() { run_tick_mode() = prev_; }
+    RunTickScope(const RunTickScope&) = delete;
+    RunTickScope& operator=(const RunTickScope&) = delete;
+
+private:
+    RunTickMode mode_;
+    const RunTickMode* prev_;
+};
+
 /// Kernel runs started on this thread (each engine's entry bumps it). A
 /// chain whose continuous part was last synced in another run than the one
 /// calling its observer or gate was never bound to that run's kernel.
@@ -926,13 +956,21 @@ public:
     /// state at its own instant t_n - dt, so a tick at tau sees x(tau).
     void observe_fixed_step(Real t, const Vector& x, Real dt_group0) {
         rearm_if_restarted(t);
-        // Label time only where a run drives the graph from its queue (simulate()
-        // registers every label-time graph): called by a function of the user's, the
-        // graph ticks itself at the state time, a tick at tau reading x(tau) and driving
-        // the step after it, as the queued run does. In label time such a call read
-        // x(tau - dt) and served a tick at t_end too (bind_pi_to_switch's observer inside
-        // a lambda: 201 ticks against 200, duty 1.1e-4 apart; update-3.0-follow-ups 13.17).
-        const bool label = label_time_ && queue_driven_;
+        // A label-time graph a run does not drive from its queue (called by a function
+        // of the user's) takes that run's control_tick (run_tick_mode): under 'state' a
+        // tick at tau reads x(tau), under 'label' it stops at the run's t_end, as the
+        // graph the run drives does (bind_pi_to_switch's observer inside a lambda read
+        // x(tau - dt) under 'state', 201 ticks against 200, duty 1.1e-4 apart; and with
+        // label time dropped for every such graph, 1.9e-4 apart under 'label'). Ticked
+        // by hand outside a run it keeps its own time. update-3.0-follow-ups 13.17.
+        bool label = label_time_;
+        pass_t_end_ = t_end_;
+        if (label_time_ && !queue_driven_) {
+            if (const RunTickMode* m = run_tick_mode()) {
+                label = m->label;
+                if (label && !(t_end_ < std::numeric_limits<Real>::infinity())) pass_t_end_ = m->t_end;
+            }
+        }
         Real tx = t;
         if (n_calls_ == 0) {
             t0_ = t;
@@ -1606,7 +1644,7 @@ private:
                 // instant is < t_end, so this is a run's last call
                 if (!hit && tx >= tau[gi] - tol) stash_ = true;
             } else {
-                if (fixed_label_pass_ && !(tau[gi] < t_end_ - tol)) {
+                if (fixed_label_pass_ && !(tau[gi] < pass_t_end_ - tol)) {
                     // left out by the horizon only: a resume at this
                     // label serves it with this call's state
                     if (tx >= tau[gi] - tol) stash_ = true;
@@ -1911,6 +1949,7 @@ private:
     bool restored_ = false;   // a restore_state since the last call
     bool stash_ = false;
     Real t_end_ = std::numeric_limits<Real>::infinity();
+    Real pass_t_end_ = std::numeric_limits<Real>::infinity();   // this call's horizon
     ContinuousSubgraph cont_sg_;
     ContinuousRuntimeState cont_state_;
 };

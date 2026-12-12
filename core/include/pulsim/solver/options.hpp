@@ -181,6 +181,11 @@ struct SimulationOptions {
     /// an edge up to dt/100, F-SB-2).
     Real split_snap = Real{1e-6};
 
+    /// simulate()'s control_tick ('state' true, 'label' false): a label-time
+    /// graph a function of the user's ticks during this run (the run cannot see
+    /// it) follows it, as the graphs the run drives do (blockchain::RunTickScope).
+    bool control_tick_state = true;
+
     /// Discontinuity restart (add-discontinuity-restart-rule). The step
     /// containing a discontinuity — a change of the stamped mask, a
     /// diode flip inside the step, a source jump (or a b_extra_fn jump

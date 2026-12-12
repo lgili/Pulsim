@@ -61,11 +61,13 @@ def test_a_graph_ticks_itself_when_given_to_run_transient_after_simulate(mode):
                         step_observer=loop.step_observer)
         return _graph_ticks(loop) - n0
 
-    # a graph that ticks itself (no queue) runs at the state time, a fresh
-    # helper and one after a 'label' or 'state' run alike (the call labelled
-    # t_n ticks at t_n - dt): 0, T, 2T, 3T. In label time it also took the
-    # call labelled 4T = t_end, a tick a run driven by simulate() does not
-    # serve (update-3.0-follow-ups 13.17)
+    # a label-time graph that ticks itself inside a run (no queue) takes the
+    # run's control_tick, run_transient's default 'state' here, a fresh helper
+    # and one after a 'label' or 'state' run alike (the call labelled t_n
+    # ticks at t_n - dt): 0, T, 2T, 3T. In label time it also took the call
+    # labelled 4T = t_end, a tick a run driven by simulate() does not serve
+    # (update-3.0-follow-ups 13.17; ticked by hand outside a run it keeps
+    # label time, test_closed_loop_helper.py)
     fresh = direct(*_loop())
     assert fresh == 4
     b, loop = _loop()

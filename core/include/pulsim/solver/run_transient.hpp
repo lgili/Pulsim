@@ -426,6 +426,7 @@ inline SimulationResult run_transient(
     /// Compiled control graph with Continuous-rate blocks (optional).
     blockchain::BlockChain* cont_chain = nullptr) {
     blockchain::begin_run_epoch();
+    const blockchain::RunTickScope tick_scope(opts.control_tick_state, opts.t_end);
 
     // ---- Input validation ---------------------------------------------
     if (!opts.valid()) {

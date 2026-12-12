@@ -398,6 +398,7 @@ to_simulation_options(const RunOptions& o) {
     s.enable_substep_state_correction = o.enable_substep_state_correction.value_or(
         s.discontinuity_restart && Defaults::substep_state_correction);
     if (o.control_tick_state) s.split_snap = Defaults::split_snap_state;
+    s.control_tick_state = o.control_tick_state;
     if (o.split_snap) {
         // run_transient's own range; !(>=) also refuses NaN.
         if (!(*o.split_snap >= Real{1e-12} && *o.split_snap <= Real{0.25})) {

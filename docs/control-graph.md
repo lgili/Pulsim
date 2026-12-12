@@ -391,10 +391,13 @@ and `dsed`, both modes tick on the exact instants $kT$.
 
 Such a graph's observer called from a function of your own (for example
 `step_observer=lambda t, x: loop.step_observer(t, x)`) is not seen by
-`simulate()`, so no run sets its mode: it ticks itself in state time, as
-the default run does (the same ticks and duty as passing
-`loop.step_observer` itself). Before, it ran in label time there and also
-served a tick at `t_end`: 201 ticks against 200 over 2 ms at 100 kHz.
+`simulate()`, but it still takes that run's `control_tick`: state time
+under the default, label time up to `t_end` under `"label"` (the same
+ticks and bit-identical duty as passing `loop.step_observer` itself, in
+both modes). Before 3.2 it ran in label time under both and also served a
+tick at `t_end`: 201 ticks against 200 over 2 ms at 100 kHz. A graph your
+own code ticks outside any run (calling `loop.step_observer(t, x)` in a
+loop) keeps label time, the last call included, as in 3.1.0.
 
 **`simulate(..., control_tick="state")`** (the default; `"label"` is
 deprecated) switches those label-time graphs to **state time** for that

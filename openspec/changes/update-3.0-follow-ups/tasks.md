@@ -1013,6 +1013,19 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   (5 -> 4 calls over 4T in test_control_graph_pwl_queue, 301 -> 300 in
   test_control_loop_truth) now pin the state-time count. docs/control-graph.md corrected
   (it said the default was label time).
+  Follow-up (review 2026-12-11p, H3 / M3, `work/e11_ticks.py`): dropping label time for every
+  self-ticking graph moved the divergence to control_tick='label' (native label, wrapped state:
+  duty 1.94e-4 apart) and changed a graph the user ticks by hand (51 calls over 0..50 us: 6
+  ticks on 3.1.0, 5 after). Now a label-time graph that a run does not drive from its queue
+  takes THAT run's control_tick (`blockchain::RunTickScope`, set by run_transient from
+  SimulationOptions::control_tick_state, which simulate() fills): 'state' -> state time,
+  'label' -> label time up to the run's t_end. Outside any run it keeps its own time (3.1.0).
+  pwl, 200 us buck: native / wrapped 20 / 20 ticks, duty bit-identical under both modes;
+  by hand 6 ticks at 0..50 us as on 3.1.0; trbdf2 (wrapped with controller_period) 20 / 20
+  identical in both modes, as on 3.1.0. The CHANGELOG entry is under Changed (a wrapped loop's
+  numbers move against 3.1.0 under the default). Pinned:
+  `test_closed_loop_helper.py::test_a_wrapped_observer_ticks_as_the_native_one[state|label]`,
+  `::test_a_graph_ticked_by_hand_keeps_its_label_time`; fuzz 0..60 green on all three.
 - [ ] 13.18 Open (review 2026-12-10, `trbdf2` probe retake): a probe that ends only as a fixed
   point at its own magnitudes (or fails) is retaken 100x longer and committed by backward Euler;
   the short probe's state is dropped, so the right-limit row at that edge is lost (a 5 kV boost's

@@ -5,6 +5,8 @@ Each test maps to a Scenario block in
 """
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -292,11 +294,7 @@ def test_lookup_table_refuses_decreasing_xs_and_keeps_steps():
     assert isinstance(LookupTableError("x"), ValueError)
 
 
-def test_a_wrapped_observer_ticks_as_the_native_one():
-    """update-3.0-follow-ups 13.17: bind_pi_to_switch's observer passed as is, or inside
-    a function of yours, gives the same ticks and bit-identical duty on pwl. Wrapped, the
-    graph was not seen by simulate() and ran in label time: 201 ticks against 200 over
-    2 ms (one at t_end) and the duty 1.145e-4 apart from the second tick on."""
+def _buck():
     b = ps.CircuitBuilder()   # one circuit for both runs (the fuzz plugin draws per add)
     b.add_voltage_source("Vin", "vin", "gnd", 24.0)
     b.add_switch("Q1", "vin", "sw", 1e3, 1e-9)
@@ -304,14 +302,48 @@ def test_a_wrapped_observer_ticks_as_the_native_one():
     b.add_inductor("L1", "sw", "vout", 100e-6)
     b.add_capacitor("C", "vout", "gnd", 47e-6)
     b.add_resistor("R", "vout", "gnd", 5.0)
+    return b
+
+
+def _pi_loop(b):
+    pi = ps.PIController(Kp=0.02, Ki=150.0, output_min=0.05, output_max=0.95)
+    return ps.bind_pi_to_switch(b, pi=pi, measured="vout", setpoint=12.0,
+                                switch="Q1", freq=100e3)
+
+
+@pytest.mark.parametrize("tick", ["state", "label"])
+def test_a_wrapped_observer_ticks_as_the_native_one(tick):
+    """update-3.0-follow-ups 13.17: bind_pi_to_switch's observer passed as is, or inside
+    a function of yours, gives the same ticks and bit-identical duty on pwl, under each
+    control_tick. Wrapped, the graph is not seen by simulate(); it now takes the run's
+    mode. Before: under 'state' it ran in label time, 21 ticks against 20 over 200 us
+    (one at t_end) and the duty 1.9e-4 apart; with label time dropped for every such
+    graph (8c5f087d) the same 1.9e-4 moved to 'label'."""
+    b = _buck()
+    kw = {} if tick == "state" else {"control_tick": "label"}
 
     def run(wrap):
-        pi = ps.PIController(Kp=0.02, Ki=150.0, output_min=0.05, output_max=0.95)
-        loop = ps.bind_pi_to_switch(b, pi=pi, measured="vout", setpoint=12.0,
-                                   switch="Q1", freq=100e3)
+        loop = _pi_loop(b)
         obs = (lambda t, x: loop.step_observer(t, x)) if wrap else loop.step_observer
-        ps.simulate(b, t_end=2e-4, dt=1e-7, switch_fn=loop.switch_fn, step_observer=obs)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            ps.simulate(b, t_end=2e-4, dt=1e-7, switch_fn=loop.switch_fn,
+                        step_observer=obs, **kw)
         return np.asarray(loop.duty_history, dtype=float)
     native, wrapped = run(False), run(True)
     assert len(native) == len(wrapped) == 20
     assert np.array_equal(native, wrapped)
+
+
+def test_a_graph_ticked_by_hand_keeps_its_label_time():
+    """A graph your own code ticks outside simulate() is user code: it keeps 3.1.0's
+    label time, a tick at each call whose label reaches the next period, the last call
+    included. 51 calls at 0, 1, .., 50 us of a 100 kHz loop tick at 0, 10, .., 50 us on
+    3.1.0 (measured); 8c5f087d had dropped the last (0 .. 40 us)."""
+    b = _buck()
+    loop = _pi_loop(b)
+    x = np.zeros(len(b.state_var_names()))
+    for k in range(51):
+        loop.step_observer(k * 1e-6, x)
+    t = [round(float(tk) * 1e6, 9) for tk, _ in loop.duty_history]
+    assert t == [0.0, 10.0, 20.0, 30.0, 40.0, 50.0]
