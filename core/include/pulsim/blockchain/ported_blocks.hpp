@@ -553,6 +553,9 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
         b->gain = param(p, kind, "gain");
         b->output_min = param(p, kind, "output_min");
         b->output_max = param(p, kind, "output_max");
+        if (b->output_min > b->output_max) {
+            throw ControlGraphBuildError("control graph: an Integrator's output_min exceeds its output_max");
+        }
         b->state = param(p, kind, "state");
         binary(b); r.reset = [b] { b->reset(); }; chain.capture(b);
         ContinuousBlockDesc cd;

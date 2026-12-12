@@ -641,3 +641,23 @@ def test_a_3_1_0_pickle_of_the_python_sample_hold_migrates():
     assert (sh2._t0, sh2._k) == (4.4e-5, 1.0)
     assert sh2.update(input_value=7.0, t=5.3e-5) == 3.0
     assert sh2.update(input_value=8.0, t=5.4e-5) == 8.0
+
+
+def test_an_integrator_with_output_min_above_output_max_is_refused():
+    """Review 2026-12-11p L1: with output_min > output_max the clamp's answer depended on
+    the implementation (Python max(min, min(max, y)) gave output_min, the graph and the C++
+    block others). All three refuse it now."""
+    with pytest.raises(ValueError, match="output_min"):
+        p.control.Integrator(output_min=1.0, output_max=-1.0).update(x=0.0, dt=1e-6)
+    cxx = p._pulsim.CxxIntegrator()
+    cxx.output_min, cxx.output_max = 1.0, -1.0
+    with pytest.raises(ValueError, match="output_min"):
+        cxx.update(0.0, 1e-6)
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "a", "gnd", 1.0)
+    b.add_resistor("R", "a", "gnd", 1.0)
+    ch = p.MixedDomainBlockChain(rate=p.Rate(1e-6))
+    ch.add("i", p.control.Integrator(output_min=1.0, output_max=-1.0),
+           inputs=dict(x="time", dt="dt"), output="y")
+    with pytest.raises(Exception, match="output_min"):
+        p.simulate(b, 1e-5, engine="pwl", dt=1e-6, step_observer=ch.make_step_observer(b))

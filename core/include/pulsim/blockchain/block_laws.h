@@ -260,6 +260,8 @@ PL_TPL PL_INLINE pl_real pl_sample_hold(pl_real period, pl_real* state, pl_real*
     return *state;
 }
 
+/* TransferFunction: xh / yh newest first, *nx <= nn, *ny <= max(1, nd);
+ * the buffers hold nn and max(1, nd) doubles. */
 PL_TPL PL_INLINE pl_real pl_transfer_function(const pl_real* num, int nn,
                                       const pl_real* den, int nd,
                                       pl_real* xh, int* nx, pl_real* yh,

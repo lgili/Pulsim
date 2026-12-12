@@ -544,6 +544,8 @@ class Integrator:
         self.state = state
 
     def update(self, *, x: float, dt: float) -> float:
+        if self.output_min > self.output_max:
+            raise ValueError(f"Integrator: output_min ({self.output_min}) > output_max ({self.output_max})")
         new = self.state + self.gain * dt * x
         new = max(self.output_min, min(self.output_max, new))
         self.state = new
