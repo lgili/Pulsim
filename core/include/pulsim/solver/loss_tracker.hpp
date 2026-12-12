@@ -39,7 +39,9 @@
 // every capacitor that carries the change gets the right limit of its
 // current in the history (DECISIONS 17) — the stages and the error
 // estimate read that slot, and the left limit made every step boundary a
-// jump the estimate could not shrink (DECISIONS 16).
+// jump the estimate could not shrink (DECISIONS 16). trbdf2 also calls
+// kick() at each step start: a commutation's energy is an impulse there,
+// not a power over the step (update-3.0-follow-ups 13.23).
 //
 // impulses(result.reinit_records): the energy of an impulsive
 // re-initialisation (a capacitor loop closed, a cut-set opened, by an
@@ -730,9 +732,14 @@ private:
             if (d.spec.conduction == thermal::ConductionHeat::Electrical) heat = e_el;
             d.last = {h, e_el, e_t, e_exact != nullptr};
             // a flip no event() reported: the reading rule on the step's ends
-            if (d.dfr.valid) heat += book_deferred_(d, v1, i1);
-            if (!same) heat += book_(d, t0, on1, d.v, d.i, v1, i1, tj0);
-            if (d.node >= 0) add_(queue_, d.node, heat);
+            Real edge = 0;
+            if (d.dfr.valid) edge += book_deferred_(d, v1, i1);
+            if (!same) edge += book_(d, t0, on1, d.v, d.i, v1, i1, tj0);
+            heat += edge;
+            if (d.node >= 0) {
+                add_(queue_, d.node, heat);
+                if (edge != Real{0}) mark_edge_(d.node, edge);
+            }
             d.on = on1;
             d.v = v1;
             d.i = i1;
@@ -777,7 +784,10 @@ public:
             const Real v_r = v_of_(d, x_r), i_r = i_of_(d, x_r, on_r);
             const Real e = book_(d, t, on_r, v_l, i_l, v_r, i_r, tj_of_(d));
             d.bk.event = projected;
-            if (d.node >= 0) add_(queue_, d.node, e);
+            if (d.node >= 0) {
+                add_(queue_, d.node, e);
+                mark_edge_(d.node, e);
+            }
             d.ev_e = e;
             d.ev_pending = true;
             d.ev_t = t;
@@ -804,13 +814,18 @@ public:
                         continue;
                     }
                     const Real e = impulsive_edge_(d, r.t);
-                    if (d.node >= 0 && e != Real{0}) add_(queue_, d.node, e);
+                    if (d.node >= 0 && e != Real{0}) {
+                        add_(queue_, d.node, e);
+                        mark_edge_(d.node, e);
+                    }
                 }
             }
             for (auto& d : devs_) {
                 if (d.spec.device != r.cause) continue;
                 d.e_imp.add(r.dW);
-                Real heat = r.dW + impulsive_edge_(d, r.t);
+                const Real e_edge = impulsive_edge_(d, r.t);
+                if (d.node >= 0 && e_edge != Real{0}) mark_edge_(d.node, e_edge);
+                Real heat = r.dW + e_edge;
                 if (!d.last.replaced) {
                     // The step that carried the impulse conducts its end
                     // power only (device_loss_summary's pulse step): its
@@ -832,6 +847,62 @@ public:
                 break;
             }
         }
+    }
+
+    /// trbdf2 (update-3.0-follow-ups 13.23): the commutation energies booked since the last
+    /// call reach the thermal network as impulses at the step start t, not as a power over
+    /// the step that follows (whose length is the controller's: a 0.214 K pulse delivered
+    /// over 2.65e-7 s or 7e-11 s after the same edge left T_j 5e-4 K apart). Per deposit node
+    /// whose capacitor walk bind_ solved: its nodes jump by y·E (Kc·y = e_d, the charge split
+    /// with every state held), each walk capacitor's voltage slot by its share of that, and
+    /// its current slot by its share of the resistors' response to the jump (the right limit
+    /// the trapezoidal stage reads). A node bind_ could not solve, or whose walk touches a
+    /// switch or a diode, keeps the power over the next step. Called with the committed x and
+    /// history at t, before advance(). x_also (the engine's other copy of the state at t, the
+    /// edge probe's state) and x_row (the row stored at t) take the same jump on the network's
+    /// nodes: an impulse's right limit is the network's value at t, and its peak.
+    void kick(Vector& x, pwl::HistoryState& hist, Vector* x_also = nullptr, Vector* x_row = nullptr) {
+        kicking_ = true;
+        if (edge_q_.empty()) return;
+        if (!bound_) bind_(hist);
+        for (const auto& q : edge_q_) {
+            if (q.e == Real{0}) continue;
+            const Share* s = nullptr;
+            for (const auto& sh : shares_) {
+                if (sh.node == q.node && sh.kick_ok) s = &sh;
+            }
+            if (s == nullptr) continue;
+            for (const auto& [n, y] : s->dv) {
+                x[n] += y * q.e;
+                if (x_also) (*x_also)[n] += y * q.e;
+                if (x_row) (*x_row)[n] += y * q.e;
+            }
+            for (const auto& k : s->kc) {
+                hist.add_to_v_prev(k.entry, k.dv * q.e);
+                hist.add_to_i_prev(k.entry, k.di * q.e);
+            }
+            injected_.add(q.e);
+            add_(queue_, q.node, -q.e);
+        }
+        edge_q_.clear();
+    }
+
+    /// A commutation's energy waits for kick().
+    [[nodiscard]] bool kick_pending() const noexcept { return !edge_q_.empty(); }
+
+    /// Every node kick() delivers an impulse at (bind_ reads only the circuit's structure).
+    [[nodiscard]] std::vector<Index> kicked_nodes(const pwl::HistoryState& hist) {
+        if (!bound_) bind_(hist);
+        std::vector<Index> out;
+        for (const auto& sh : shares_) if (sh.kick_ok) out.push_back(sh.node);
+        return out;
+    }
+
+    /// Every node a device's heat is deposited at.
+    [[nodiscard]] std::vector<Index> deposit_nodes() const {
+        std::vector<Index> out;
+        for (const auto& d : devs_) if (d.node >= 0) out.push_back(d.node);
+        return out;
     }
 
     /// The heat queued since the last call, per deposit node, counted as
@@ -856,6 +927,7 @@ public:
             out.emplace_back(q.node, q.e);
         }
         queue_.clear();
+        edge_q_.clear();
         return out;
     }
 
@@ -872,6 +944,7 @@ public:
             add_(now_, q.node, q.e);
         }
         queue_.clear();
+        edge_q_.clear();   // not kicked (pwl, or no kick call): delivered as power
     }
 
     /// advance() for the variable-step integrators (trbdf2's TR-BDF2,
@@ -959,9 +1032,17 @@ private:
         Real share;          // its current per ampere into the deposit node
         Real applied = 0;    // what advance() added to its i_prev since the commit
     };
+    struct KickCap {
+        Size entry;   // a walk capacitor (HistoryState index)
+        Real dv;      // its voltage jump per joule into the deposit node
+        Real di;      // its current slot's jump per joule (the resistors' response)
+    };
     struct Share {
         Index node;
         std::vector<Member> members;
+        bool kick_ok = false;                     // kick() may deliver an impulse here
+        std::vector<std::pair<Index, Real>> dv = {};   // walk node, its jump per joule
+        std::vector<KickCap> kc = {};
     };
     template <typename Heats>
     static Real power_(const Heats& v, Index node) {
@@ -994,6 +1075,18 @@ private:
                         fixed_[static_cast<Size>(n)] = 1;
                         grew = true;
                     }
+                }
+            }
+        }
+        sw_node_.assign(nn, 0);
+        for (Index b = 0; b < g.num_branches(); ++b) {
+            if (!pool.is_registered(b)) continue;
+            const auto& br = g.branch(b);
+            if (pool.kind_of(b) == K::Resistor) {
+                res_.push_back({br.from, br.to, pool.resistor_params(b).G});
+            } else if (pool.kind_of(b) == K::Switch || pool.kind_of(b) == K::Diode) {
+                for (const Index n : {br.from, br.to}) {
+                    if (n >= 0) sw_node_[static_cast<Size>(n)] = 1;
                 }
             }
         }
@@ -1072,6 +1165,31 @@ private:
                 const Real share = es[k].C_or_L * ((a >= 0 ? y[a] : 0) - (b >= 0 ? y[b] : 0));
                 if (share != Real{0}) s.members.push_back({k, share, 0});
             }
+            // kick(): the walk's jump y per joule, and the current its resistors then carry
+            // out of each walk node (a neighbour outside the walk holds), taken back by the
+            // capacitors as a current step with every state held (Kc·z = -ΔI)
+            s.kick_ok = true;
+            Vector di = Vector::Zero(m);
+            for (const auto& r : res_) {
+                const Index a = pos(r.from), b = pos(r.to);
+                const Real ya = a >= 0 && a < m ? y[a] : 0, yb = b >= 0 && b < m ? y[b] : 0;
+                // shortcut: a resistor from the walk to a node that is neither in it nor
+                // fixed would move that node's capacitors' slots too; such a node keeps the
+                // power (a Cauer ladder's second stage), extend when one needs the impulse
+                if ((a == m && b >= 0 && b < m) || (b == m && a >= 0 && a < m)) s.kick_ok = false;
+                if (a >= 0 && a < m) di[a] += r.g * (ya - yb);
+                if (b >= 0 && b < m) di[b] += r.g * (yb - ya);
+            }
+            for (Index q = 0; q < m; ++q) {
+                if (sw_node_[static_cast<Size>(nodes[static_cast<Size>(q)])]) s.kick_ok = false;
+                s.dv.emplace_back(nodes[static_cast<Size>(q)], y[q]);
+            }
+            const Vector z = lu.solve(-di);
+            for (const Size k : caps) {
+                const Index a = pos(es[k].from), b = pos(es[k].to);
+                s.kc.push_back({k, (a >= 0 ? y[a] : 0) - (b >= 0 ? y[b] : 0),
+                                es[k].C_or_L * ((a >= 0 ? z[a] : 0) - (b >= 0 ? z[b] : 0))});
+            }
             shares_.push_back(std::move(s));
         }
     }
@@ -1120,7 +1238,10 @@ private:
         if (!d.rec.events.empty()) d.rec.events.pop_back();
         (d.ev_on ? d.e_on : d.e_off).add(-d.ev_e);
         --(d.ev_on ? d.rec.n_on : d.rec.n_off);
-        if (d.node >= 0 && d.ev_e != Real{0}) add_(queue_, d.node, -d.ev_e);
+        if (d.node >= 0 && d.ev_e != Real{0}) {
+            add_(queue_, d.node, -d.ev_e);
+            mark_edge_(d.node, -d.ev_e);
+        }
     }
 
     /// One commutation of `d` by the reading rule: record, ledger, energy.
@@ -1269,6 +1390,14 @@ private:
     std::vector<Heat> pred_;          // conduction power (W) delivered over this step
     std::vector<Share> shares_;       // per deposit node (bound on the first advance(h, hist))
     std::vector<char> fixed_, plain_; // per node (empty: no deposit node)
+    std::vector<char> sw_node_;       // per node: a switch or diode ends there
+    struct Res { Index from, to; Real g; };
+    std::vector<Res> res_;            // every resistor (kick(): the walk's response)
+    std::vector<Heat> edge_q_;        // the commutation part of queue_ (kick())
+    bool kicking_ = false;            // an engine calls kick() (trbdf2): mark the edges
+    void mark_edge_(Index node, Real e) {
+        if (kicking_) add_(edge_q_, node, e);
+    }
     bool bound_ = false;
     bool left_known_ = true;          // false after a version-1 resume, until a commit
     bool any_feedback_ = false;       // any device has electrical_feedback=true
@@ -1286,10 +1415,13 @@ public:
         // version 2 adds left_ and pred_ (two more lists), written only when
         // they hold something (pwl fills left_ only under the restart rule);
         // version 3 adds per-device electrical feedback state (t_ref,
-        // t_ref_set, electrical_refreshes, feedback_updates).
-        const bool v3 = any_feedback_;
+        // t_ref_set, electrical_refreshes, feedback_updates); version 4 is
+        // version 3 plus kick()'s edge energies not yet delivered (a list at the
+        // end), written only when there are some.
+        const bool v4 = !edge_q_.empty();
+        const bool v3 = v4 || any_feedback_;
         const bool v2 = v3 || !left_.empty() || !pred_.empty();
-        std::vector<Real> o{v3 ? Real{3} : v2 ? Real{2} : Real{1},
+        std::vector<Real> o{v4 ? Real{4} : v3 ? Real{3} : v2 ? Real{2} : Real{1},
                             static_cast<Real>(devs_.size()), h_now_,
                             injected_.s, injected_.c};
         for (const auto* v : {&queue_, &now_, &left_, &pred_}) {
@@ -1325,6 +1457,13 @@ public:
                 }
             }
         }
+        if (v4) {
+            o.push_back(static_cast<Real>(edge_q_.size()));
+            for (const auto& q : edge_q_) {
+                o.push_back(static_cast<Real>(q.node));
+                o.push_back(q.e);
+            }
+        }
         return o;
     }
 
@@ -1339,7 +1478,8 @@ public:
         };
         auto count = [&]() { return static_cast<std::size_t>(next()); };
         const Real version = next();
-        if ((version != Real{1} && version != Real{2} && version != Real{3}) ||
+        if ((version != Real{1} && version != Real{2} && version != Real{3} &&
+             version != Real{4}) ||
             count() != devs_.size()) {
             throw std::invalid_argument(
                 "device losses: the snapshot's loss state is for another set "
@@ -1388,7 +1528,7 @@ public:
                 e.e = next();
                 d.rec.events.push_back(e);
             }
-            if (version == Real{3}) {
+            if (version >= Real{3}) {
                 d.t_ref = next();
                 d.t_ref_set = next() != 0;
                 d.rec.electrical_refreshes = count();
@@ -1405,6 +1545,14 @@ public:
                 d.t_ref_set = true;
                 d.rec.electrical_refreshes = 0;
                 d.rec.feedback_updates.clear();
+            }
+        }
+        edge_q_.clear();
+        if (version == Real{4}) {
+            kicking_ = true;
+            for (std::size_t n = count(); n > 0; --n) {
+                const auto node = static_cast<Index>(next());
+                edge_q_.push_back({node, next()});
             }
         }
         if (k != s.size()) {

@@ -41,6 +41,7 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <format>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -61,6 +62,36 @@ namespace pulsim::blockchain {
 /// by two blocks, an unresolved node).
 struct ControlGraphBuildError : std::runtime_error {
     using std::runtime_error::runtime_error;
+};
+
+/// The tick mode of the fixed-step run in progress on this thread (none
+/// outside one). A label-time graph that a run does not drive from its queue
+/// (its observer called from a function of the user's, which simulate()
+/// cannot see) takes the run's control_tick, as the graphs the run drives do:
+/// 'state' ticks in state time, 'label' in label time up to the run's t_end.
+/// Outside any run (a graph ticked by hand) it keeps the time it was built
+/// with, as in 3.1.0. update-3.0-follow-ups 13.17.
+struct RunTickMode {
+    bool label = false;
+    Real t_end = std::numeric_limits<Real>::infinity();
+};
+inline const RunTickMode*& run_tick_mode() noexcept {
+    static thread_local const RunTickMode* m = nullptr;
+    return m;
+}
+/// Sets run_tick_mode() for a run's lifetime (nested runs restore the outer).
+class RunTickScope {
+public:
+    RunTickScope(bool state, Real t_end) noexcept : mode_{!state, t_end}, prev_{run_tick_mode()} {
+        run_tick_mode() = &mode_;
+    }
+    ~RunTickScope() { run_tick_mode() = prev_; }
+    RunTickScope(const RunTickScope&) = delete;
+    RunTickScope& operator=(const RunTickScope&) = delete;
+
+private:
+    RunTickMode mode_;
+    const RunTickMode* prev_;
 };
 
 /// Kernel runs started on this thread (each engine's entry bumps it). A
@@ -260,6 +291,7 @@ struct Writer {
 struct Reader {
     std::string_view s;
     std::size_t i = 0;
+    bool legacy = false;   // bytes of a 3.1.0 graph: blocks whose layout changed read the old one
     void raw(void* p, std::size_t n) {
         if (n > s.size() - i) {
             throw std::invalid_argument(
@@ -271,6 +303,8 @@ struct Reader {
 };
 template <class T>
 concept HasFields = requires(T& t) { t.fields([](auto&) {}); };
+template <class T>
+concept HasStateLoad = requires(T& t, Reader& r) { t.state_load(r); };
 template <class T> struct is_seq : std::false_type {};
 template <class E> struct is_seq<std::vector<E>> : std::true_type {};
 template <class E> struct is_seq<std::deque<E>> : std::true_type {};
@@ -300,6 +334,8 @@ void get(Reader& r, T& v) {
         }
         v.resize(static_cast<std::size_t>(n));
         for (auto& e : v) get(r, e);
+    } else if constexpr (HasStateLoad<T>) {
+        v.state_load(r);
     } else if constexpr (HasFields<T>) {
         v.fields([&r](auto& f) { get(r, f); });
     } else {
@@ -744,11 +780,24 @@ public:
         const State live = save_state();
         const bool was_restored = restored_;   // a load is no restore
         try {
-            state_io::Reader r{bytes};
-            io(r);
-            if (r.i != bytes.size()) {
-                throw std::invalid_argument(
-                    "control graph state: from another graph (trailing bytes)");
+            const auto read = [&](bool legacy) {
+                state_io::Reader r{bytes, 0, legacy};
+                io(r);
+                if (r.i != bytes.size()) {
+                    throw std::invalid_argument(
+                        "control graph state: from another graph (trailing bytes)");
+                }
+            };
+            try {
+                read(false);
+            } catch (const std::invalid_argument&) {
+                // A SampleHold's state is (held value, t_0, k) since 3.2 and was (held value,
+                // last sample time) in 3.1.0: its bytes are read as such and migrated.
+                bool has_sh = false;
+                for (const auto& b : blocks_) has_sh = has_sh || b.kind == "SampleHold";
+                if (!has_sh) throw;
+                assign_state(live);
+                read(true);
             }
             State s = save_state();
             restore_state(live);
@@ -926,6 +975,21 @@ public:
     /// state at its own instant t_n - dt, so a tick at tau sees x(tau).
     void observe_fixed_step(Real t, const Vector& x, Real dt_group0) {
         rearm_if_restarted(t);
+        // A label-time graph a run does not drive from its queue (called by a function
+        // of the user's) takes that run's control_tick (run_tick_mode): under 'state' a
+        // tick at tau reads x(tau), under 'label' it stops at the run's t_end, as the
+        // graph the run drives does (bind_pi_to_switch's observer inside a lambda read
+        // x(tau - dt) under 'state', 201 ticks against 200, duty 1.1e-4 apart; and with
+        // label time dropped for every such graph, 1.9e-4 apart under 'label'). Ticked
+        // by hand outside a run it keeps its own time. update-3.0-follow-ups 13.17.
+        bool label = label_time_;
+        pass_t_end_ = t_end_;
+        if (label_time_ && !queue_driven_) {
+            if (const RunTickMode* m = run_tick_mode()) {
+                label = m->label;
+                if (label && !(t_end_ < std::numeric_limits<Real>::infinity())) pass_t_end_ = m->t_end;
+            }
+        }
         Real tx = t;
         if (n_calls_ == 0) {
             t0_ = t;
@@ -937,13 +1001,19 @@ public:
                 if (after_ticks_) {
                     after_ticks_ = false;
                 } else {
-                    if (!(solver_dt_ > Real{0})) solver_dt_ = t - last_t_;
+                    if (!(solver_dt_ > Real{0})) {
+                        solver_dt_ = t - last_t_;
+                        // the difference of two times rounded at |t|: a Rate(dt) read
+                        // dt + 2.2e-16 at t = 1 s and was refused as shorter than it
+                        solver_dt_err_ = Real{4} * std::numeric_limits<Real>::epsilon()
+                                         * std::max(std::abs(t), std::abs(last_t_));
+                    }
                     check_periods();
                 }
             }
             // Label time: the tick runs at the call's label t_n with the
             // state x_{n-1} (the closed-loop helpers' protocol).
-            if (!label_time_) tx = t - solver_dt_;
+            if (!label) tx = t - solver_dt_;
         }
         // A resume at the label of the last run's last call (whose tick the
         // horizon left out) serves it with that call's state, as the run
@@ -960,7 +1030,7 @@ public:
         stash_ = false;
         last_t_ = t;
         ++n_calls_;
-        fixed_label_pass_ = label_time_;
+        fixed_label_pass_ = label;
         fixed_queue_pass_ = queue_driven_;
         run_pass(tx, xp, dt_group0, /*every_call=*/group0_used_ && !served,
                  /*record_t=*/has_rates() ? tx : t);
@@ -1041,6 +1111,7 @@ public:
 
     void set_solver_dt(Real dt) {
         solver_dt_ = dt;
+        solver_dt_err_ = Real{0};
         dt_given_ = dt > Real{0};
         check_periods();
     }
@@ -1052,14 +1123,11 @@ public:
         if (!(solver_dt_ > Real{0})) return;
         for (Size gi = 1; gi < groups_.size(); ++gi) {
             if (groups_[gi].continuous) continue;
-            if (groups_[gi].period < solver_dt_ * (Real{1} - Real{1e-9})) {
-                throw ControlGraphBuildError(
-                    "control graph: a Rate period (" +
-                    std::to_string(groups_[gi].period) +
-                    " s) is shorter than the fixed solver step (" +
-                    std::to_string(solver_dt_) +
-                    " s); a group ticks at most once per step. Use a "
-                    "period >= dt, or a smaller dt.");
+            if (groups_[gi].period < solver_dt_ * (Real{1} - Real{1e-9}) - solver_dt_err_) {
+                throw ControlGraphBuildError(std::format(
+                    "control graph: a Rate period ({:.9g} s) is shorter than the fixed "
+                    "solver step ({:.9g} s); a group ticks at most once per step. Use a "
+                    "period >= dt, or a smaller dt.", groups_[gi].period, solver_dt_));
             }
         }
     }
@@ -1599,7 +1667,7 @@ private:
                 // instant is < t_end, so this is a run's last call
                 if (!hit && tx >= tau[gi] - tol) stash_ = true;
             } else {
-                if (fixed_label_pass_ && !(tau[gi] < t_end_ - tol)) {
+                if (fixed_label_pass_ && !(tau[gi] < pass_t_end_ - tol)) {
                     // left out by the horizon only: a resume at this
                     // label serves it with this call's state
                     if (tx >= tau[gi] - tol) stash_ = true;
@@ -1891,6 +1959,7 @@ private:
     bool group0_used_ = true;
     Real t0_ = Real{0};
     Real solver_dt_ = Real{0};
+    Real solver_dt_err_ = Real{0};   // round-off of an inferred solver_dt_ (t - last_t_)
     bool after_ticks_ = false;   // the last call was a variable-step tick
     bool label_time_ = false;
     bool fixed_label_pass_ = false;
@@ -1904,6 +1973,7 @@ private:
     bool restored_ = false;   // a restore_state since the last call
     bool stash_ = false;
     Real t_end_ = std::numeric_limits<Real>::infinity();
+    Real pass_t_end_ = std::numeric_limits<Real>::infinity();   // this call's horizon
     ContinuousSubgraph cont_sg_;
     ContinuousRuntimeState cont_state_;
 };

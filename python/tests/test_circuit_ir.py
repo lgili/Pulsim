@@ -19,7 +19,7 @@ import pytest
 import pulsim as p
 
 ROOT = Path(__file__).resolve().parents[2]
-PROBES = ROOT / "openspec" / "changes" / "add-immutable-circuit-ir" / "probes"
+PROBES = ROOT / "openspec" / "changes" / "archive" / "2026-12-11-add-immutable-circuit-ir" / "probes"
 sys.path[:0] = [str(PROBES), str(ROOT / "benchmarks"), str(ROOT / "benchmarks" / "tools")]
 
 import sweep_probe  # noqa: E402

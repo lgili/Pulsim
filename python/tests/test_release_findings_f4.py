@@ -407,15 +407,16 @@ def test_fy3_a_window_max_inside_one_exact_step_is_the_trajectory_peak():
     assert wo["max"] <= peak * (1 + 1e-12) and vmin2 > 0
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "release finding F-R-6: on this branch after the 2045996c merge the referee's traced peak is 200.9 MB against "
-    "8 x 24.3 MB (the integration build: 155.5 MB; the same 18 windows and ratio 0.99555); .scratch/triage13/fr1.py"))
 def test_f_r_1_the_referee_keeps_one_window_not_the_chain(monkeypatch):
     """F-R-1 (rehearsal on cbdce080): the referee kept every window of its rule-off reference
     (+25 MB per 30 us window; lc_low_pass_sine 8.1 GB, the machine froze). It now reads each
     window once the next is known and releases it: the traced peak stays a few windows
     whatever their number (diode_half_wave_rl_load, 13 windows of <= 21 MB: 300 MB before,
-    104 MB after). tracemalloc sees numpy's buffers on every platform (no ``resource``)."""
+    104 MB after). tracemalloc sees numpy's buffers on every platform (no ``resource``).
+    F-R-6 (update-3.0-follow-ups 9.11): the peak had come back to 178.8 MB against 8 x 20.8 MB
+    (sum of the windows 181 MB). It was not the chain: each window's seam copies and alignment
+    arrays stayed alive through the read of the window before it. Released before that read,
+    the peak is 149.2 MB (macOS, 2026-12-11)."""
     import tracemalloc
 
     import next_defaults_rehearsal as R

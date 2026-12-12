@@ -387,9 +387,16 @@ counters:
       n_event_iterations: 11
       n_commutations: 38
     trbdf2:
-      n_accept: 1144
-      n_reject: 20
-      n_solves: 2522
+      # Refrozen 2026-12-11 from 1144 / 20 / 2522 (coordinator decision under the owner's
+      # delegation of 2026-12-10, to be confirmed at the merge of PR #162): the stage-point
+      # interpolation test (update-trbdf2-commutation-resolution, interp_tol = 1e-3, on by
+      # default) rejects steps whose diode currents bend inside the step. Cost here: +9.5 %
+      # accepted steps, +9.3 % solves. What it buys: the source current is 12x closer to a
+      # fine run (1.76e-3 -> 1.41e-4 of its span, measured on 4a450f78); interp_tol = 0
+      # reads 1144 / 20 / 2522 again.
+      n_accept: 1253
+      n_reject: 39
+      n_solves: 2756
       n_newton_retries: 0
       n_gate_events: 0
       n_diode_events: 19

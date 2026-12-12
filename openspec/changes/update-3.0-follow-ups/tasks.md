@@ -1,6 +1,6 @@
 Sources: `docs/known-limitations.md`, `docs/release-3.0-notes.md` "Known limitations that ship",
 `CHANGELOG.md` [3.0.0], the tests named below, `update-number-changing-release/tasks.md` and
-`FINDINGS.md`, and the maintainer's state log (`/Users/lgili/pulsim_wt/STATE.md`, blocks of
+its `FINDINGS.md` (retired by 11.1: groups 9 and 12 here are the current lists), and the maintainer's state log (`/Users/lgili/pulsim_wt/STATE.md`, blocks of
 2026-12-05; outside the repository). Read on the release tip plus one docs commit (47c20ca4).
 "Round-off draw": the circuit's parameters moved by about 1e-12 relative, the population
 graded, never one run. Every fix follows `/Users/lgili/pulsim_wt/AGENT_RULES.md` (cross-platform
@@ -120,8 +120,9 @@ A number that only the state log holds is re-measured before any work is planned
   the first step where two draws differ beyond 1e-9 relative and what decided there (event
   count, Newton iterations, mask). Stop rule: one diagnosis run set per primary; if the first
   divergence is not located in it, record the table here and stop
-- [ ] 3.2 For (a): decide with the owner whether a 2.x-option-set abort is fixed or accepted (the
+- [x] 3.2 For (a): decide with the owner whether a 2.x-option-set abort is fixed or accepted (the
   2.x set is reachable for one release only, see `remove-2x-legacy-paths`)
+  - Accepted (decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10): the abort under the 2.x option set (`next_defaults.legacy()`) is not fixed in 3.x; the release defaults complete 24 of 24 draws. Documented in `docs/known-limitations.md` (the nearly-floating-subnet row) and `docs/migration-3.0.md` ("Keeping the 2.x behaviour"). Of that set, `control_tick='label'` and `device_path='legacy'` are removed in 4.0; `discontinuity_restart=False` stays an option (`remove-2x-legacy-paths` 1.1), and which keyword of the set triggers the abort was not measured
 - [ ] 3.3 Done when: (b) the last-sample spread over 24 draws at 2 ns is below the run's own
   discretisation error (its difference to the 1 ns run), with the table in the test's docstring,
   or the owner accepts the measured spread and the acceptance is a `docs/known-limitations.md`
@@ -455,7 +456,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   (0.161315 A over 80–100 ms) disagrees with the loss summary (0.161026 A; `pwl` at dt 1e-7:
   0.161005 A). Strict mark: `test_loss_window.py::test_window_leaves_the_start_up_out[pwl]`
   - Not an engine defect (2026-12-09): `res.avg` and the summary both read 0.1610263 A (exact engine 0.1610306 A); the test compares against `time_average(res, probe)` on pwl and passes with the mark removed.
-- [ ] 9.5 F-X-3 (exact engine): the output rule's chord bound does not finish the 500-state RC
+- [x] 9.5 F-X-3 (exact engine): the output rule's chord bound does not finish the 500-state RC
   ladder `ladder500_rc` (more than 29 min, stopped; 2e-5 s of simulated time); the 100-section
   test in `test_release_findings_f.py` passes. Kept out of the counter freeze by
   `benchmarks/tools/counters.py` `SKIP`; strict mark `test_benchmark_harness.py::test_counter_gate[ladder500_rc]`.
@@ -466,6 +467,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
     grows faster than n² (n = 100, 200, 300, 400: 0.3, 2, 9, 17 s). A cure needs a cheaper bound
     (a redesign), so this stays open as a performance limitation (`docs/known-limitations.md`);
     the counter cell stays skipped with the new numbers.
+  - Accepted (decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10): 26-29 s for the 500-section RC ladder on the exact engine, documented in `docs/known-limitations.md` ("On default options: the exact engine on large linear circuits"); the counter cell stays skipped
 - [ ] 9.6 F-Y-5 (restart rule, branch-form switches, opt-in): the charge of a capacitor island
   over a jump step moves by 1.7205e-17 C of 1.0e-7 C (bound 1e-19 plus the 1e-18 C leak); the
   conductance form holds. Strict marks in `test_restart_jump_conservation.py`
@@ -480,7 +482,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   the first step under the restart rule (1.5e-11 without it): the consistent start is solved
   once for a stateful kind and once for an internal unknown. Strict marks in
   `test_external_device.py`
-- [ ] 9.10 Marks on non-default configurations (the restart rule off, or the split off with the
+- [x] 9.10 Marks on non-default configurations (the restart rule off, or the split off with the
   rule on; both reachable by keyword in 3.0). Each is either fixed, or the combination is
   documented as unsupported for that circuit class in `docs/known-limitations.md` and the
   mark's reason names the row; the owner decides which, per item, after reading the numbers:
@@ -500,10 +502,20 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   `test_first_step_order.py::test_the_fixed_engine_is_second_order_from_every_start` (line 135).
   If the rule-off option itself goes in `remove-2x-legacy-paths`, the rule-off items close with
   it (it is not on that list today)
-- [ ] 9.11 F-R-6 (harness, not the engine): the output-rule referee's memory peak is 200.9 MB
+  - decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10: document, not fix. Every finding listed here has a row in `docs/known-limitations.md`, "Non-default configurations: open marks", each re-run 2026-12-10 on this build (all under a minute; the only number not re-measured is C2's 4.97 J of 5 J, marked as recorded here). Left open: the done rule also asks each mark's reason to name its row, and the reasons were not edited (this commit is docs and spec text only)
+  - 2026-12-10 (`feat/3.2-finish`): every mark listed above now names its row ("docs/known-limitations.md, 'Non-default configurations: open marks', row '...'") in its reason: `test_release_findings_de.py` (F-4-5), `test_restart_scoreboard_findings.py` (`F_SB_2`), `test_release_findings_c2.py` (both marks, three cells), `test_first_step_order.py`, `test_soft_switching_validation.py` (`KNOWN_LOSS`, the clamp-ring mark, `LLC_KNOWN`, `PSFB_KNOWN`) and `test_soft_switching_kpi.py` (`TRAP9`, the five `pwl_plain` cells). Reason strings only; the marks stay strict. Every clause of the done rule holds: ticked
+- [x] 9.11 F-R-6 (harness, not the engine): the output-rule referee's memory peak is 200.9 MB
   against 155.5 MB on the integration build for the same 18 windows. Strict mark
   `test_release_findings_f4.py::test_f_r_1_the_referee_keeps_one_window_not_the_chain`
-- [ ] 9.12 Release-labelled marks not indexed in `FINDINGS.md` (found while checking; same
+  - done 2026-12-11 (`feat/3.2-finish`): measured on this branch 178.8 MB against the bound
+    8 x 20.8 MB (18 windows, sum 181 MB). Not the chain: tracemalloc marks inside the window loop
+    put the peak in the read of the previous window, while the current window's seam copies
+    (`pt` / `px` / `py`) and alignment arrays (`ki`, `kc`, `base`, `m`, `d`, `nxt`, `keep`) were
+    still alive, about three window sizes. `benchmarks/tools/output_rule_referee.py` drops them
+    before that read: peak 149.2 MB, verdict unchanged (ratio 0.9955495667041186 to rel 1e-7, the
+    test's pin). The strict mark is removed and the test passes; with the release moved back after
+    the read it fails again (178.8 MB)
+- [ ] 9.12 Release-labelled marks not indexed in the retired `FINDINGS.md` (found while checking; same
   done rule): "release finding F5 (c)" (`test_exact_settle_decisions.py`: the exact engine turns
   D6 off at D2's turn-on, 1.35 µs before its own turn-off); "open (group F, item 6)"
   (`test_release_findings_f3.py`: whether a 0.1 ns parasitic RC is projected or resolved depends
@@ -513,7 +525,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   `test_branch_form_reproduces_the_conductance_form`, lines 105-115); and two strict marks whose
   reason names a finding recorded as closed, each re-labelled or fixed:
   `test_switch_state_record.py::test_reference_bridge_charge_and_source_kcl[0.0-pwl]` (reason
-  F-2-3; `FINDINGS.md` lists F-2-3 as closed) and the `rl_load-dsed` cell of
+  F-2-3; the retired `FINDINGS.md` listed F-2-3 as closed) and the `rl_load-dsed` cell of
   `test_restart_scoreboard_findings.py::test_a_collapsed_transient_at_a_turn_off_is_recorded`
   (lines 117-134; exact engine at its default options; reason F-SB-3, while CHANGELOG.md
   "Exact engine: every event projection is recorded, rule on or off (F-R-3, F-SB-3)" says the
@@ -532,6 +544,15 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
     became a jump. A piece that ends at its own inductor's rest (|i| within the stop tolerance) now counts as
     stopped: no record (was 6.05e-7 J); the mark is off; the decay-into-a-resistor controls still record
 
+- [ ] 9.14 F-R-5 (harness, not the engine; no test mark, lost when the release change's
+  `FINDINGS.md` was retired, restored 2026-12-10 after review): the next-defaults rehearsal's
+  reference + truth phase of `thermal/long_run_drift_buck.yaml` (0.1 s at `dt` = 1e-6;
+  `differential_runner.reference`, then the `exact_truth` solver) took 2763 s (46 min) at a
+  3.27 GB peak, measured alone on cbdce080 (`next_defaults_rehearsal run --circuits
+  thermal/long_run_drift_buck.yaml` under `/usr/bin/time -l`; its 28 cells agree), so the batch
+  rule (30 min / 3 GB) excludes it. Done when the phase fits the batch rule or the circuit is
+  documented as measured alone
+
 ## 10. Docs not re-read under 3.0, and two re-read results nobody explained
 - [ ] 10.1 Enumerate, then re-run, the figures `update-number-changing-release` task 4.5 left
   out: "about 15 figures that need a compiler, a project script or wall time" (4.5 does not list
@@ -545,6 +566,33 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   under the 2.x keywords (not recorded in the tree: re-measure). Done when: the -5.9e-2 at the
   smallest step is explained by a measurement (step sequence change, closure, or a defect) and the
   page says which
+  - Measured 2026-12-11 (`probes/fd_trbdf2_ulp_floor.py`, which prints every number here).
+    - The row reproduces: −5.86e-2, −2.88e-3, +9.81e-4, −1.18e-4, +3.01e-3.
+    - It is not a step-sequence change. At these defaults the L ± d runs have the same rows
+      (1183/1183 at the three small steps), and only the diode turn-off instants move, in
+      proportion to d (1.09e-5·T per 1e-6).
+    - v(L+d) − v(L−d) at 40 T departs from the slope fitted at the 1e-3 step by +2.53e-8,
+      −9.52e-9 and +4.05e-8 V at the 1e-6, 1e-5 and 1e-4 steps. That departure is not
+      proportional to d. (An earlier text quoted −2.1e-8 V at the 1e-6 step; the probe never
+      printed that.)
+    - One ulp of L moves v_C(40 T) by:
+
+      | engine | per ulp of L, k = 1..8 |
+      |---|---|
+      | `trbdf2` defaults | up to 7.4e-8 V (2.0e-9 V at 20 T, before the DCM turn-offs; a smooth end value moves 2.4e-17 V per ulp) |
+      | `trbdf2` rtol 1e-8 | still up to 3.3e-8 V |
+      | pwl, dt 1e-7 | 4.3e-13 … 2.4e-12 V |
+
+    - Nothing moves it. Tightening the Newton tolerances to 1e-13 or turning the restart rule
+      off changes no bit. rtol 1e-8 changes the step sequence from row 4 on and reads +0.62 at
+      the 1e-6 step.
+  - **Not a round-off floor** (review of 2026-12-11). It does not shrink with rtol, and it is
+    about 3e4× pwl's, so it is a solution-noise floor of `trbdf2` whose source inside the engine
+    is not located. The "Done when" asks for that cause, so the task stays open. Next: bisect
+    the first row where the L and L + 1 ulp runs differ beyond 1e-15 relative, and name the
+    operation there.
+  - Tutorial 08 §4 says "a noise floor of the variable-step engine whose source is not yet
+    located", and keeps its practical advice (use a derivative-free optimiser). Open (C++)
 - [ ] 10.3 `python/pulsim/AI_GUIDE.md` §6.2: the `trbdf2` ripple reads 16.7 mV pp without `dt`
   (was 15.4 mV) and 16.8 mV with `dt`; analytic 16.0 mV. Done when: the move from 15.4 to
   16.7 mV is traced by a measurement to the change that moved it (a default, one of the two
@@ -561,13 +609,13 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   JUnit file (`pytest19.xml`, run 19, 2026-11-29: 23 open / 58 closed). Since then: F-X-7 and
   F-5-6 lost their marks, and several marks above (9.12, 9.13) are not indexed. Both files move
   when the release change is archived, so the owner does not archive it until 11.1 is done.
-- [ ] 11.1 Before `update-number-changing-release` is archived: retire `FINDINGS.md` and
+- [x] 11.1 Before `update-number-changing-release` is archived: retire `FINDINGS.md` and
   `probes/findings_index.py` (replace `FINDINGS.md` by a pointer to groups 9 and 12 here, delete
   the generator), and point every reference to them in this change at groups 9 and 12. Done
   when: every finding id in the expected-failure reasons of `python/tests` and in the doctest
   `xfail` markers under `docs/` appears in exactly one current list (groups 9 and 12 of this
   change), and the release change can be archived with no stale index
-- [ ] 11.2 One id names two findings: in `FINDINGS.md` (lines 55-61) and the doctest marker of
+- [x] 11.2 One id names two findings: in `FINDINGS.md` (lines 55-61) and the doctest marker of
   `docs/tutorials/11-electrothermal-plecs-buck.md` (line 170) it is the closed-loop junction
   temperature of group 12; in `python/tests/test_release_findings_f.py`
   (`test_fx8_seven_bridges_a_non_decaying_fast_mode_does_not_cut_to_its_time_constant` and the
@@ -575,6 +623,18 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   is the exact engine's output-rule cost on branch-form bridges, recorded as fixed. Done when:
   one of the two is renamed (in the tests and docs that name it; the released CHANGELOG entry is
   not rewritten, a later entry says which name now means what), so each id names one finding
+- Done 2026-12-10 (11.1, 11.2): `FINDINGS.md` is now a pointer to groups 9 and 12 and
+  `probes/findings_index.py` is deleted (no test read either). Checked by an AST scan of every
+  `xfail` mark in `python/tests` (reasons given inline, through a module constant, or through
+  `benchmarks/tools/counters.py` `SKIP`) and of every `doctest: xfail` marker under `docs/`
+  (none left since 12.3): the ids are F-2-2 (9.1), F-X-3 (9.5), F-Y-5 (9.6), F-Y-6 (9.7),
+  F-Y-7 (9.8), F-Y-8 (9.9), F-4-5 and F-SB-2 (9.10), F-R-6 (9.11), F-SB-3 and "F5 (c)" (9.12),
+  each in exactly one item; the unnumbered labels ("release group C2, task 3", "trap 9",
+  "group F, item 6", "RELEASE_OPEN_DEFECTS (a)", `_BRIDGE_SPLIT`) are each in one item of 9.10
+  or 9.12. The junction-temperature finding (group 12) is renamed F-X-9; F-X-8 keeps its use in
+  the tests, the C++ comments and CHANGELOG [3.0.0] (the output-rule cost); CHANGELOG
+  [Unreleased] says so. The release change still needs its own archive decision (11.1 only
+  removes the stale index)
 
 ## 12. Closed-loop junction temperature first order in `dt` under the restart rule
 - Symptom: tutorial 11's PLECS-XML buck (20 kHz, closed-loop junction temperature,
@@ -583,7 +643,8 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   `dt`), against a `dt` -> 0 limit of about 71.145 °C (restart rule off: 71.182 °C at 1e-6,
   71.149 °C at 1e-7; averaged model 71.205 °C). The booked energies agree with the 1e-7 run to
   5e-4 and the event currents to 1e-6 (as recorded; where the error enters is not established).
-- Today: `FINDINGS.md` lines 55-61 ("none parked" there); the doctest `xfail` marker at
+- Release finding F-X-9 (named F-X-8 in the retired `FINDINGS.md`, renamed by 11.2).
+- Today (2026-12-05, before 12.3): `FINDINGS.md` lines 55-61 ("none parked" there); the doctest `xfail` marker at
   `docs/tutorials/11-electrothermal-plecs-buck.md` line 170, run by
   `python/tests/test_doc_snippets.py`. Not in `docs/known-limitations.md` or the release notes.
 - [x] 12.1 Re-measure the four values on today's main (rule on and off)
@@ -686,12 +747,13 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   extrapolation test (one back-substitution on the eps factor)"
   - diagnosed 2026-12-09: the floating island still drops the gate-edge row in an approximate reproducer (`res.minmax("v(sw)")` 720 / 1187 V against 3926 V without the island, one right-limit fallback; not the documented circuit); the CCCS-fed refusal did not reproduce on two circuits; the two cost items not measured; the extrapolation test is a planned feature, not a defect
   - checked 2026-12-09 (fix/pwl-open-items-3) against the leakage-cut row fix: not the same defect. On the approximate reproducer (`diag_2026-12-09/d7_island.py`, island with the reversed D2) the gate-edge row is still dropped (one fallback, before and after): the cut there is 10 µH into 1 kΩ (τ = 10 ns, not faster than the row's step), and the row's first ε solve fails (the solve throws before any pass) on the island of `Ci` with its two diodes to ground and 1 GΩ ties, where the leakage-cut row held the currents and solved
-- [ ] 13.6 Review 2026-12-10 of fix/pwl-open-items-3, recorded, not fixed: `engine='dsed'` books a
+- [x] 13.6 Review 2026-12-10 of fix/pwl-open-items-3, recorded, not fixed: `engine='dsed'` books a
   `cut_set` energy of 1.04e-3 J per edge on a transformer turn-off with a resistive secondary
   (k = 0.95, 200 µH, 2.6 A), where ½·(1 − k²)·L_p·i² is 6.6e-5 J and pwl books 6.8e-5 J
   (re-measured 2026-12-10). Also open from the same review: the fixed engine's cut row after a
   leakage cut that turns on no plain diode, or that the collapse's jump does not resolve
   (four-winding push-pull), still reads `v = i·R_off` (`docs/known-limitations.md`)
+  - Split (decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10): this task is the exact-engine half, done by 4840dfa5 (the cut-set record's dW includes the mutual terms, and a multi-round event is one record), verified 2026-12-10: `test_dsed_coupled_cut_energy.py` passes (3 tests) on this build. The fixed-engine half (the cut row after a leakage cut, four-winding push-pull) moved to 13.11
 - [x] 13.7 Bridge rectifier, window charge off C·Δv on ulp draws (fixed engine, 2026-12-10): a
   restart step with a diode on in stage 1 only (off -> on -> off) fed the recorder its two ends,
   whose trapezoid is not the step's quadrature (2.79e-11 C on a kept backward-Euler stage 2).
@@ -712,6 +774,626 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   log line 2418; not in the repository: re-measure and locate the bound in the code first).
   Done when: the bound in the code is the derived one, or the 1e-2 is justified in a comment
   with its derivation
+- [x] 13.10 Restart rule cost on Newton circuits: on `engine='pwl'`, the MOSFET Level-1 probe
+  circuit (`openspec/changes/update-linear-time-assembly/probes/golden_baseline.py::mos_l1`,
+  `dt` = 1e-7, 5e-4 s) takes 44,203 Newton solves / 120,739 iterations and 75.9 ms with the
+  default restart rule against 5,000 / 13,054 and 5.1 ms with `discontinuity_restart=False`
+  (400 restart steps, about 98 solves each; measured on 3.1.0, 2026-12-10). Re-measured
+  2026-12-10 on the 3.2 line (extension 3c7b86c0), twice: 44,203 / 120,739, 75.3 and 75.1 ms,
+  400 restart steps, against 5,000 / 13,054, 5.2 and 5.1 ms (the counters identical to 3.1.0's).
+  Done when: the cause is diagnosed and the restart steps cost a small multiple of an ordinary
+  step, or the cost is documented in `docs/known-limitations.md` with the workaround
+  Diagnosed 2026-12-11 (Newton solves counted per phase, temporary instrumentation):
+  | circuit (pwl, dt 1e-7) | restart steps | solves rule on / off | per restart step |
+  |---|---|---|---|
+  | `mos_l1`, 5e-4 s | 400 | 44,203 / 5,000 | 98: 16.75 pieces (gate-ramp sub-steps at the cap) × (stage 1 + consistent-start probe 3.9 + stage 2 and its re-takes) + 0.5 edge-mode |
+  | `shockley_buck`, 1e-3 s | 600 | 12,083 / 10,000 | 3.5: stage 1, probe 2, stage 2, locator 0.5 |
+  | PWL-diode `buck`, 2e-3 s | 1,259 | no Newton; 107 restart factorizations, 4.0 / 2.7 ms | |
+  | linear RC, 2e-4 s | 5 | no Newton; 6 restart factorizations | |
+  No Newton retries, dt-retry ladders or failed solves (iterations per solve at most 7).
+  The mos_l1 cost was the gate-ramp sub-stepping (`substep_run` at the cap, by design: the
+  gate creates a fast mode inside the ramp, DECISIONS "Newton ramp") and, in it, the
+  consistent-start probe of every piece after the first: 26,200 solves (59 %), and on 6300 of
+  6300 such pieces it found nothing (no jump, move or kink). Fixed: those pieces skip the probe
+  (a piece cut at a located crossing inside them still probes). 44,203 -> 19,003 solves,
+  120,739 -> 55,240 iterations, 75.9 -> 33 ms; waveforms bit-identical on mos_l1 and
+  shockley_buck, on the 52 pwl golden and 339 reference digests, and on 4,059 `simulate`
+  results of 109 restart / split / event / device test files. The remaining ~35 solves per restart
+  step are the pieces' two stages: documented in `docs/known-limitations.md` with the
+  workarounds (`discontinuity_restart=False`, `max_dt_halvings` < 6). Pinned:
+  `test_restart_newton_gate_ramp.py::test_inner_ramp_pieces_skip_the_consistent_start_probe`
+- [ ] 13.11 (split from 13.6, 2026-12-10) The fixed engine's cut row after a leakage cut that
+  turns on no plain diode, or that the collapse's jump does not resolve (four-winding push-pull),
+  still reads `v = i·R_off` (`docs/known-limitations.md`). Open
+- [ ] 13.12 Re-run notebooks 17 and 20-27 once on the integrated 3.2 build (C++ line merged):
+  their stored outputs were produced on `feat/3.2-finish` with the 3.1.0 extension, before the
+  C++ line. Notebooks 26 and 27 now run the fixed step at 0.2 µs (no current cut; 27 fixed vs
+  TR-BDF2 `vout_mean_tail` 5.4732 V vs 5.4729 V). Done when each runs clean on that build and
+  its stored stderr holds no warning and no local kernel path. Open
+- [x] 13.13 (2026-12-11) The fixed engine's edge split stores an inner event's right-limit row
+  with a voltage spike on a node joined only by inductors (`pri_pos`, between the leakage
+  inductance and the transformer). Reproducer: `probes/psfb_right_limit_spike.py`. It runs the
+  PSFB of `examples/phase_shift_full_bridge.yaml` to 401 µs at dt 20 ns, in two cases.
+  - **Bare (the YAML alone).** At 390.4805 µs the body diodes D_HS_A and D_LS_B turn off at zero
+    current while HS_A and LS_B stay on (mask idx 4 and 7 only). The right-limit row moves
+    i(L_leak) from −1.99e-7 A to **+**6.25e-2 A and reads v(pri_pos) = 2.4e12 V. (An earlier
+    text gave −6.25e-2 A: a sign error.) The same event at 320.18 µs reads +2.9e-4 A and
+    1.6e10 V, and at 370.48 µs it reads −8.4e-7 A and 1.5e8 V. So the spike does not need a
+    current jump.
+  - **Snubbed (the shipped script: 100 Ω / 1 nF across the secondary).** At 400.4843 µs the
+    right-limit row keeps every inductor current: i(L_leak) goes −2.07242e-6 → −2.07229e-6 A.
+    Only v(pri_pos) jumps, 97 V → 3.1e10 V. `simulate()` warns on it.
+  - The stored samples are continuous in both cases (max |v(pri_pos)| 100.1 V bare, 108.3 V
+    snubbed).
+  - Why the engine and not the circuit (review of 2026-12-11; I did not re-run these):
+    - the circuit is well-posed at that instant (HS_A and LS_B on, D1 and D4 on, RC across the
+      secondary);
+    - there is no warning with `enable_substep_state_correction=False` (max 171 V), and none
+      with the split on at dt 10 ns or 5 ns on the snubbed case;
+    - `engine='exact'` is clean.
+  - No KPI is affected. V_out over the last 30 % of 1 ms reads 15.62723 / 15.62756 / 15.62730 V
+    at dt 20 / 10 / 5 ns, and 15.62706 V on the exact engine.
+  - A smaller circuit (full bridge into L, R or L‖R, no transformer) did not reproduce it.
+  - The warning's advice ("add a snubber") does not apply: the shipped script has one.
+  - Cause (measured 2026-12-11): the right-limit row's inductor-set test. A set joined only by
+    inductors is "held" (its currents unpinned, its voltage from the derivative of its KCL) when
+    its currents meet KCL to 1e-6 of the set's own largest current. At these zero-current
+    turn-offs the set at pri_pos carries about 2e-7 to 2e-6 A and its currents meet KCL to 2.8e-10 to
+    2.2e-8 A (relative 1e-4 to 0.1), so it failed the test. Both currents were then pinned:
+    fixing the node's KCL twice left v(pri_pos) to a pin mismatch over ε (3.1e10 V; the bare
+    case's 6.25e-2 A came from the same pins). Fixed: the test is relative to the larger of
+    the set's current and the circuit's largest inductor current (0.14 to 1.7 A here). The
+    four rows now read v(pri_pos) = 97.4 V (the inductive divider), and every current keeps its
+    left value. The probe prints no row above 1 kV. The 52 pwl golden and 339 reference
+    digests are unchanged, and the 41 right-limit test files pass. Pinned:
+    `test_restart_right_limit.py::test_a_zero_current_set_between_inductors_keeps_its_voltage`.
+  - Follow-up (review 2026-12-11i, `probes/right_limit_choke_far_away.py`): reading the
+    circuit's largest inductor current let a far-away choke widen every set's band. 1 V ->
+    20 kOhm -> L1 (50 uA) -> n, S (g_off 1e-6 S) n -> gnd opening at 50.5 us, L2 (0 A) n ->
+    1 kOhm -> gnd: the right limit is v(n) = 50 uA / 1e-6 S = 50 V; beside an unconnected
+    100 V / 2 kA choke the row read 0.261 V (the 5e-5 A mismatch under 1e-6 x 2 kA counted
+    as balanced). Now a set is held when its currents meet KCL to 1e-6 of its own, or when
+    no OFF switch / diode with g_off > 0 touches it (pri_pos: nothing to pin a mismatch
+    through, its voltage is only the derivative's); a set a g_off touches keeps i/g_off.
+    With that alone the choke case read 47.3 V (the previous push's value): the probe's jump
+    floor g_leak*(1 + v_max) read the 100 V rail, so the 6.2e-13 J cut was not recorded and
+    the row came from an epsilon step 6 % of the 1 ns L*g_off mode long. The floor is now
+    each switch / diode's g_off times the largest node voltage of its galvanic island
+    (nodes joined by any branch, not through ground), summed: never above the old bound,
+    equal to it on a circuit that is one island. Narrower readings failed: g_off times the
+    voltage across each device left a DCM buck's 1.5e-8 A leakage flux above the floor
+    (three reinit records, test_permeance_magnetic restart case), and the largest voltage
+    at the device's own terminals missed the 1100 V of a freewheeling inductor's resistor
+    node (a false record, test_a_resistor_decay_a_diode_stops_is_not_a_jump[split]): 50.0 V
+    with and without the choke (the choke run's stored trajectory now records the cut as
+    the alone run does: i1 at t+2dt 4.52675e-5 A against 4.52623e-5). PSFB rows unchanged
+    (max 100.1 V bare, 153.1 V snubbed). The 153.1 V row is leg B's 0 -> 100 V edge at
+    321.49 us, not a zero-current turn-off: a dt = 0.1 ns run reads 152.5 V 0.1 ns after it,
+    decaying (right). Loss booking reads these rows: `device_loss_summary` and the thermal
+    trace go through `with_inner_events`. The 22 golden_baseline digests (`compare`) and the
+    52 pwl / pwl_legacy goldens are unchanged. Pinned:
+    `test_a_set_cut_into_g_off_reads_its_own_leak_whatever_flows_elsewhere` (both cases).
+  - Follow-up 2 (review 2026-12-11p, H1, `work/e6_rl_kcl.py`): bb952035's "no row for an
+    unleaking set that misses KCL" used a floor of 1e-9 x the circuit's largest inductor
+    current, so beside the 2 kA choke a 1 uA mismatch passed and the held row read I(L1) 1e-6,
+    I(L2) 1e-12 A, V(n) 1.7e7 V (1.9 uA: 3.2e7 V). Now the floor is 1e-9 of the set's own
+    largest current, and such a set's currents are shared by flux conservation instead of
+    dropped: one flux step per unleaking set, (A L^-1 A^T) Phi = -Sigma, each member moved by
+    (Phi_a - Phi_b)/L in the row's own copy of the histories (rl_hist); coupled members or an
+    unsolved system: no row. Rows: 0.5 uA each, V(n) 5.2500e-3 V (closed form (V(a)+V(m))/2 =
+    5250 i; branch form 5.2487e-3, its O(eps)). The 113 pwl references: states, right-limit
+    counts and right-limit values (md5) bit-identical to 730c3d10. res.avg / rms / loss energies
+    at an event with no row: unchanged by the row (they read the restart rule's quadrature
+    starts, `quadrature_limits_view`): avg I(L2) over [50, 100] us 4.710215722e-05 with and
+    without the row, closed form 4.709977324e-05 (pwl dt 1e-9: 4.709977419e-05). Pinned:
+    `test_a_set_no_conductance_touches_shares_its_flux_in_the_row` (8 decades of i, alone /
+    beside the choke, both forms; KCL as a property); fuzz 0..60 green on all four.
+
+  Done when the right-limit row at a zero-current diode turn-off keeps every inductor current
+  to round-off and every node voltage within the circuit's range, in both cases of the probe,
+  and the shipped script prints no voltage warning. Open (C++)
+- [x] 13.14 (2026-12-11) `compute_dc_op` on a PWL diode bridge whose source is exactly 0 V at
+  `t_eval` reports "the PWL diode states never settled" (16 rounds). Reproducer
+  `probes/dc_bridge_zero_volt_tie.py`: a single-phase bridge, ideal diodes (V_th = 0), a sine
+  source at 0 V at t = 0; fails with the DC side grounded through 1 kΩ and floating alike;
+  solves at V_th = 1e-3 (all off, x = 0) and at t_eval = 1 ms. The rounds, replayed with each
+  diode as its g_on / g_off conductance: the state is x = 0 exactly in every mask, so every
+  diode has v = 0 and i = 0; the round rule turns an OFF diode ON at v >= V_th (0 >= 0) and
+  keeps an ON one only while i > 0 (0 > 0 is false), so all four flip together, all-off ->
+  all-on -> all-off, a period-2 cycle. Both masks are consistent operating points (x = 0);
+  the rule's asymmetry at the tie v = V_th, i = 0 is what never settles. Done when the
+  0 V bridge returns x = 0 (either mask) and a test pins it. Open (C++)
+  - Done 2026-12-11: the DC round loop keeps a diode at its tie (it flips only when its
+    crossing signal is strictly past the threshold: `update_from_state(x, noise = 0)`), in
+    `pwl/dc_operating_point.hpp` only; the transient decisions are unchanged. The bridge
+    returns x = 0, grounded and floating
+    (`test_dc_operating_point.py::test_diode_bridge_at_zero_volts_settles`).
+- [x] 13.15 (2026-12-11) `engine='trbdf2'` on a circuit with no reactive state has no error
+  signal, and `device_loss_summary` then reports a switching energy 21 % high at defaults.
+  Reproducer `probes/trbdf2_stateless_gate_ramp.py`: 24 V, 10 Ω, a Level-1 IGBT on a 0→15 V
+  gate pulse with 1 µs ramps, 200 µs. TR-BDF2 takes 1007 samples for rtol 1e-5 (default) and
+  for rtol 1e-9 / atol 1e-12 alike (identical results); `output_rtol` is the exact engine's
+  output rule and is refused on trbdf2 (UnsupportedError), so it cannot help. References
+  (pwl dt 1 ns, and trbdf2 capped at dt 1 ns, agree): turn-on energy 10.777 µJ, turn-off
+  10.777 µJ, whole run 187.543 µJ, peak p(Q) 14.40 W (= V²/4R). At trbdf2 defaults the
+  sample trapezoid reads 12.000 / 10.382 / 188.371 µJ (+11.3 % / −3.7 % / +0.4 %; first
+  recorded as 11.278 µJ, +4.6 %: that sum stopped at the last row before 3 µs, 2.8 µs) and
+  `device_loss_summary` (t_from/t_to windows) reads 13.021 / 11.855 / 190.865 µJ
+  (+20.8 % / +10.0 % / +1.8 %), peak 12.40 W. The summary is a user-visible wrong number at
+  defaults, worse than the samples it is built from.
+  - Wider than "no reactive state" (third-lot review, 2026-12-11, its `work/loss_ref.py`): the
+    defect is a commutation at an algebraic (capacitance-free) switch node, whatever other
+    state the circuit has. A 48 V buck (Level-1 MOSFET high side with a 5 Ω / 1 nF gate RC,
+    Shockley freewheel, 47 µH, 20 µF ‖ 2.5 Ω, no capacitance at the switch node) at trbdf2
+    defaults, `device_loss_summary` per edge against pwl at 0.1 ns: turn-off @94 µs
+    0.9836 vs 1.1440 µJ (−14.0 %), turn-on @90 µs +4.4 %, turn-off @74 µs −11.2 %, last five
+    periods +0.1 %. With Cgd 100 pF and Cds 200 pF added: ≤ 0.2 %. At `rtol` 1e-6 on the
+    capacitance-free buck: −0.75 % worst edge. A tighter `rtol` does not help the leg of
+    13.16 (+103 % / +21 % at 1e-6, +4.0 % / +17.5 % at 1e-8). Known-limitations row added
+    2026-12-11 ("switching energies at a capacitance-free switch node").
+  - Fix proposed in `update-trbdf2-commutation-resolution` (a stage-point interpolation test;
+    its design.md has the controller as read, four circuits, emulated designs and costs).
+  Done when, at trbdf2 defaults, the stateless circuit reports its switching energies within
+  1 % and the capacitance-free buck within 2 % per edge (0.5 % over its last five periods),
+  with tests (that change's tasks 2.2 and 2.3). Open (C++)
+  - Diagnosis (2026-12-11, `probes/trbdf2_loss_summary_quadrature.py`). Where the number comes
+    from: for `igbt_level1` / `mosfet_level1` the summary is Python post-processing
+    (`losses.py`, the static-Newton-kinds branch). It reads v across the device from the stored
+    states and i from the kernel's device law at each stored state
+    (`_pulsim.static_device_readings`) and at each step's start state (right limits). It
+    integrates each step as the exact integral of the product of the two per-step lines
+    (`_result_views.pl_integral_product`: h·(2a_v·a_i + a_v·c_i + c_v·a_i + 2c_v·c_i)/6), which
+    exceeds the trapezoid of the sampled products by −h·Δv·Δi/6 per step. No kernel accumulator
+    and no stage points are involved. Recomputed on the run's samples, that rule gives the
+    summary to the last digit (13.0205 / 11.8551 µJ).
+  - Per step across the turn-on ramp (µJ; reference = pwl dt 1 ns, p interpolated at the step
+    ends): 0.062→0.262 µs (v 24→7.53 V, i 0→1.647 A): trapezoid 1.240, summary 2.144,
+    reference 0.695; 0.262→0.462 µs (7.53→1.61 V, 1.647→2.239 A): 1.601 / 1.718 / 0.924; the
+    held steps after it agree (0.7217). Turn-off: 51.6→51.8 µs (1.61→22.59 V, 2.239→0.141 A):
+    0.681 / 2.147 / 1.338; 51.8→52.0 µs: 0.319 / 0.326 / 0.057. The whole commutation falls
+    inside one or two 0.2 µs steps of a 1 µs ramp.
+  - Separating the causes (summary / trapezoid against the reference, turn-on and turn-off): at
+    defaults +20.8 % / +11.3 % and +10.0 % / −3.7 %; with the step capped at ramp/20 (dt 50 ns)
+    +1.5 % / −0.2 % and +1.9 % / +0.2 %; at ramp/100 +0.08 % / −0.00 %. So both: the coarse
+    step is the large part, and the summary's rule adds h·|Δv·Δi|/6 on every step where v and i
+    move in opposite directions (a resistive commutation), still +1.5–1.9 % at ramp/20.
+  - Recommendation: fix the step first (13.16 shows that alone is +278 % on a real leg, where the
+    rule adds nothing). Keep the line-product rule: it went in for the i² of a DCM diode's
+    down-ramp (`pl_integral_product` docstring: +16 % with the trapezoid), and on a resistive
+    commutation neither rule is exact on a step that holds the whole transition. Re-measure
+    the rule's +1.5–1.9 % once the step resolves the ramp.
+  - Done 2026-12-11 (`update-trbdf2-commutation-resolution`, `interp_tol` default 1e-3): at
+    trbdf2 defaults the stateless circuit reads +0.02 % / +0.04 % (turn-on / turn-off), the
+    capacitance-free buck +1.00 % worst of its 20 edges and −0.01 % over the last five
+    periods (`test_trbdf2_commutation_resolution.py::test_stateless_gate_ramp`,
+    `::test_buck_capacitance_free_switch_node`). The summary's line-product rule, re-measured
+    at that grid: within 0.04 % of the reference on the ramp, kept. Known-limitations section
+    removed.
+- [x] 13.16 (2026-12-11) `device_loss_summary` at `trbdf2` defaults on circuits with reactive
+  state (`probes/loss_summary_realistic.py`; refined = pwl and trbdf2 both at a tenth of the
+  usual dt, which agree). (a) The double pulse with a Lauritzen body diode: DUT turn-on
+  134.98 vs 134.94 µJ, turn-off 158.53 vs 158.47 µJ, whole run 295.24 vs 295.15 µJ (+0.03 %);
+  freewheel diode within 0.14 %. (b) The `mos_l1` chopper (edges at 190 / 195 µs; refined pwl
+  and trbdf2 at dt 1 ns agree to 0.01 µJ; pwl at 10 ns is itself 2–16 % off): M1 turn-on
+  69.70 vs 69.26 µJ (+0.6 %), turn-off 1.182 vs 1.181 µJ (+0.1 %), whole run 1098.4 vs
+  1093.4 µJ (+0.5 %). (c) An IGBT half-bridge leg (Level-1 IGBTs, PWL diodes, 5 A into
+  1 mH, 100 ns gate ramps): Q1 turn-on 57.13 vs 15.13 µJ (+278 %), turn-off 20.63 vs
+  15.92 µJ (+30 %), whole run 1624.2 vs 1387.6 µJ (+17 %); Q2, D1, D2 within 0.2 % on their
+  turn-off and whole-run windows; their turn-on windows hold a few nJ (D2 −8.9 %, Q2 −1.7 %). On (c) the sample trapezoid reads the same as the summary (57.12 / 20.63 /
+  1624.07 µJ: the load current holds across a step, so Δi·Δv ≈ 0): the error is the step
+  alone. With the step capped at ramp/20 (5 ns) it is still +8.6 % on and +16 % off
+  (16.43 / 18.51 µJ). TR-BDF2 at defaults takes 1114 rows over 4 periods; the error estimate
+  sees only the inductor current, which is continuous through the commutation, and the
+  Level-1 IGBT has no capacitance, so nothing bounds the step on the gate ramp. Done when a
+  Level-1 switch without capacitance on a gate ramp reports its switching energies within
+  2 % at `trbdf2` defaults (a step bound on the ramps of the sources that drive a gate, or
+  an error signal from the device), with a test on (c). Implementation and acceptance numbers:
+  `update-trbdf2-commutation-resolution` (task 2.1). Open (C++)
+  - Done 2026-12-11 (`update-trbdf2-commutation-resolution`): leg (c) worst of Q1's 11 edges
+    +0.18 %, whole run +0.02 % (`::test_igbt_leg_switching_energies`); `mos_l1` +0.12 / +0.12 /
+    +0.09 % (`::test_mos_l1_not_worse_than_before`).
+- [x] 13.17 (2026-12-11, pre-existing; found by the third-lot review, its `work/cmp_buck.py`)
+  The kernel control graph of `bind_pi_to_switch` is not the same loop when its
+  `step_observer` is passed natively and when it is called from a Python wrapper
+  (`lambda t, x: loop.step_observer(t, x)`). On the `run_buck_closed_loop.py` plant, the
+  native observer ticks the PI 2000 times and the wrapped one 2001: the wrapper adds a tick
+  at t = t_end. The duty values differ by up to 1.1e-4 from the first tick on. The
+  `bind_pi_to_switch` docstring implies the two forms are interchangeable. Not measured
+  here; the numbers are the review's. Done when both forms give the same tick count and
+  bit-identical duty on that plant, or the docstring states the difference with its cause,
+  with a test either way. Open (C++ / control)
+  Done 2026-12-11: cause measured: simulate() ticks a loop graph it sees from the kernel
+  queue in the run's mode (default 'state': a tick at tau reads x(tau)); inside a lambda
+  the graph is invisible to it and ticked itself in the label time it was built with
+  (x(tau - dt), and the call labelled t_end served too): 200 vs 201 ticks over 2 ms, duty
+  1.145e-4 apart from tick 1 (horizon and solver dt set by hand fixed the count only).
+  BlockChain::observe_fixed_step now uses label time only while a run drives the graph
+  from its queue; a self-ticking graph runs in state time. Native vs wrapped: 200 / 200
+  ticks, duty bit-identical (new test). Tests that pinned the self-ticking label count
+  (5 -> 4 calls over 4T in test_control_graph_pwl_queue, 301 -> 300 in
+  test_control_loop_truth) now pin the state-time count. docs/control-graph.md corrected
+  (it said the default was label time).
+  Follow-up (review 2026-12-11p, H3 / M3, `work/e11_ticks.py`): dropping label time for every
+  self-ticking graph moved the divergence to control_tick='label' (native label, wrapped state:
+  duty 1.94e-4 apart) and changed a graph the user ticks by hand (51 calls over 0..50 us: 6
+  ticks on 3.1.0, 5 after). Now a label-time graph that a run does not drive from its queue
+  takes THAT run's control_tick (`blockchain::RunTickScope`, set by run_transient from
+  SimulationOptions::control_tick_state, which simulate() fills): 'state' -> state time,
+  'label' -> label time up to the run's t_end. Outside any run it keeps its own time (3.1.0).
+  pwl, 200 us buck: native / wrapped 20 / 20 ticks, duty bit-identical under both modes;
+  by hand 6 ticks at 0..50 us as on 3.1.0; trbdf2 (wrapped with controller_period) 20 / 20
+  identical in both modes, as on 3.1.0. The CHANGELOG entry is under Changed (a wrapped loop's
+  numbers move against 3.1.0 under the default). Pinned:
+  `test_closed_loop_helper.py::test_a_wrapped_observer_ticks_as_the_native_one[state|label]`,
+  `::test_a_graph_ticked_by_hand_keeps_its_label_time`; fuzz 0..60 green on all three.
+- [ ] 13.18 Open (review 2026-12-10, `trbdf2` probe retake): a probe that ends only as a fixed
+  point at its own magnitudes (or fails) is retaken 100x longer and committed by backward Euler;
+  the short probe's state is dropped, so the right-limit row at that edge is lost (a 5 kV boost's
+  2 MV clamp spike at `tol_newton_dx=1e-13`: the node columns 0.59 of range off pwl).
+  Reactive design to evaluate: commit the short probe and roll back to retake longer only if
+  the step after it collapses toward h_min. Done when: ll13's 34 ulp draws and its 4913-draw grid
+  still run, the megavolt bucks keep their 3.1.0 errors against pwl at every tolerance, and the
+  edge's right-limit row is stored or its absence is justified per circuit.
+- [ ] 13.19 Open (review 2026-12-11, accepted as documented): `trbdf2` stores rows of ll13's
+  sub-picosecond turn-off mode (40 A into `roff` = 1e7 Ohm, 3e8 to 4e8 V) whenever the first
+  femtosecond edge probe converges on it. Draws with rows above 1e8 V, 25 ulp draws of `C_clamp`
+  (3.1.0 / c7150555): ll13 at the defaults 13 / 18; with a 3 MV source at `rtol=1e-6` 8 (largest
+  3.84e8 V) / 15 (3.57e8 V); ll13_pwm0 (gate PWM phase 0) at `tol_newton_dx=1e-13` 0 / 2 (4.2e8 V).
+  The pwm0 rows come from the line search skipped under the dx cap (f9244667): at the longest
+  probe (span·1e-6) Newton ends in a round-off cycle that the stagnation windows decline, so the
+  run steps through the mode. Tried, not committed: (a) an exactly repeated ||dx|| over 8
+  iterations counted as stagnated: the nominal pwm0 run cured, 2 of 25 draws left (the other ends
+  its cycle with only 4 repeats); (b) the line search kept inside probe solves: pwm0 0 of 25, the
+  3 MV variant 22 of 25 (15 before). Circuits and scripts: `review_2026-12-11b/cir/ll13_*.yaml`,
+  `.scratch/r11/gridbig.py` in the C++ worktree. Done when: no draw stores a row above 3.1.0's
+  largest on these three cases without fewer runs completing.
+- [ ] 13.20 Open (2026-12-11): the stage-point interpolation test of
+  `update-trbdf2-commutation-resolution` is TR-BDF2-only (it reads the trapezoidal stage;
+  ESDIRK43 has none), so on `integrator='esdirk43'` a capacitance-free switch node is still
+  crossed in one or two steps: the IGBT leg's worst Q1 edge +545 %, whole run +27 %
+  (`test_trbdf2_commutation_resolution.py::test_esdirk43_is_exempt` pins that the test is
+  off there). Known-limitations section added. A fix would test ESDIRK43's own stage values
+  against the step's dense output. Open (C++)
+- [x] 13.21 (2026-12-11) `test_lcp_bridges_on_trbdf2[bridge1_vf07]` and
+  `test_lcp_bridge_turn_ons_are_decided_once...[bridge1_vf07]` failed on every Linux and
+  Windows CI job (mask_cycles 1, cached_sites 2). Measured on the Mac with ulp draws of C
+  (`probes/bridge_vf07_lcp_ulp_grid.py`; before the fix C·(1 + 3·2.2e-16) failed for every
+  R draw): at t = 0.1251176 s, 1.6e-5 s after the D1/D4 pair turned off at the peak, the OFF
+  D1 read v − V_on = +3.5e-6 V at the step start (the floating p/n island's common mode,
+  set by g_off: D1 and D4 split (v_a − v_C)/2 exactly in theory, 2.5e-5 V apart in the
+  probe) and −0.117 V at its end, against a noise bound of 3.8e-4 V. The crossing test read
+  that as a crossing within the conditioning floor (1.45e-8 s < 2e-8 s), the 'lcp' site was
+  quiet (bits kept, as the decision itself holds a reading inside pn_bound), and the retake
+  at the same t re-read the same signals 3 times: the guard gave up. Neither outcome
+  changes the physics (the diode stays OFF either way; end value 93.83805551 against
+  93.83805569 V nominal, the run's step path only). Fix: under 'lcp', a start on the
+  forbidden side within its noise bound that ends the step on the allowed side is not a
+  crossing. The default settle is unchanged (bit for bit). Fuzz seeds 0..60, one per
+  session: both tests pass on every `BRIDGES` family (before: 11 of seeds 0..40 failed).
+  `test_ideal_loop_release.py::test_trbdf2_lcp_and_loop_release_diagnostics` (all four
+  cases, 55-58 of 61 fuzz seeds) asserts `mode_selection='auto'` equals 'legacy' bit for
+  bit on two separately built circuits: with the fuzz plugin each builder draws its own
+  ulps, so it cannot pass by construction; with the same ulps for every builder
+  (`.scratch/plug/fuzzsame.py`, rng reseeded per builder) it passes on 61 of 61. No change.
+- [ ] 13.22 Open (2026-12-11, pre-existing, found with 13.21): (a) the DEFAULT settle on
+  `trbdf2` gives up its chatter guard at every pair turn-on of the V_f = 0.7 floating bridge
+  (19-20 `n_chatter_breaks` per 0.2 s run on every draw of the probe's grid): the Illinois
+  landing stops 0.0029 V short of the pair's crossing because one diode of the series pair
+  reads +6.7e-4 V (beyond the 3.5e-4 V bound) through the g_off common mode. On some draws
+  (3 of 51 in the probe, `test_lcp_bridges_on_trbdf2_commutate_as_the_default` 34 of 61
+  fuzz seeds, unchanged by 13.21) that leads to a double turn-on (0110 for 3e-12 s, 0000,
+  0110 again 3.5e-6 s later), so the 'lcp' sequence no longer equals the default's. The
+  nominal run also warns "held diode(s) ... from t = 0.0051 s" on both selections.
+  (b) `test_ideal_loop_release.py` clamp case: a `capacitor_loop` reinit record appears on
+  6-9 of 61 fuzz seeds (`test_lcp_takes_the_same_modes...[clamp]` on pwl,
+  `test_trbdf2_closed_form_and_pwl_parity[clamp]`), also with identical ulps per builder:
+  the ideal diode across the capacitor turns on at v_C = 0, decided at round-off. Done when
+  the default lands the pair's crossing (no chatter break on the probe's grid) and the
+  clamp's turn-on records nothing on 61 of 61 seeds, or each is justified. Open (C++)
+  - (a) double turn-on done 2026-12-11 (`fix/loop-charges-all-engines`). Measured on the
+    failing draws (esdirk43, seed 4): the Illinois search located D1's OWN zero, 1.6e-6 s before
+    the pair's crossing, and the ESDIRK43 landing there (dt 1.2e-6 s) read the island's g_off
+    common mode 0.019 V off (D1 +2.9e-3 V, D4 -1.6e-2 V). The landing's own round-off bound held
+    D1; the next step re-read it against its own, 250x smaller bound (4.1e-4 V) as a held diode
+    at t, its cascade flipped nothing (D1 alone cannot conduct), and the chatter guard gave up
+    and decided both ON from the step's end (2e-4 s later): ON, OFF 2e-9 s later, ON again
+    5e-6 s after that. 'lcp' was never the side that changed. Now a held diode the landing at
+    that t held inside its bound, that the cascade does not flip, and whose series partner turns
+    forward inside the step (their sum, free of the common mode, reverse past the step's bound;
+    the partner's far side past the landing's bound) is ruled out once, and the partner's
+    crossing is located. `test_lcp_bridges_on_trbdf2_commutate_as_the_default[esdirk43-
+    bridge1_vf07]` 12 of 31 fuzz seeds failing -> 0 of 61; all 16 bridge parametrizations of
+    test_mode_trbdf2.py 0 of 61 each (one per session); the probe's grid: esdirk43 18 of 51
+    draws differ -> 0; new `test_default_bridge_pair_turns_on_once` (4 failing draws, both
+    integrators). Not moved: the reviewer's near-threshold bridge (1.4004 .. 1.6 V, turn-on
+    counts per ulp draw identical), the 109 trbdf2 benchmark runs bit for bit, counters,
+    goldens. Left: the 19-20 chatter breaks per run on the TR-BDF2 grid are crossings located
+    within 7.7e-9 s of t that no probe resolves (both pair diodes inside the bound); the guard's
+    end-of-step decision there gives the right mask (sequences equal on every draw).
+  - Light-load reach (review 2026-12-11p H2; the "0.4 mV" above was wrong: the missed
+    recharges reach 9.9 mV of overdrive). 100 V / 50 Hz bridge onto 1 mF, 0.1 s, against dsed
+    (10 recharges): R <= 1e4 takes all 10, v_C within 0.011 mV at every mid-hold instant.
+    Measured mechanism of one miss class: a series pair forward past its noise bound at a step's
+    start (+3.6 / +4.0 mV), past the peak at the step's end, was located at its turn-back and
+    never turned on. Now turned on at the step's start when a second OFF diode is forward past
+    its bound too (default settle only; 'lcp' keeps its bits on the probe and cycled its mask
+    with the rule). One forward diode alone is the island's common mode just after a pair's
+    turn-off (+2 mV .. +0.23 V): taken, it stayed ON alone 0.8 ms and the next recharge came
+    34 us late and 1 mV short (esdirk43, R = 1e4, 3 of 61 draws), so it keeps the old handling.
+    R = 1e5 recharge windows: trbdf2 5 -> 7, esdirk43 5 -> 8; over 61 ulp draws 5..7 -> 6..7 and
+    5..6 -> 6..8. Left (docs/known-limitations.md, with the table): each pair diode is decided
+    on its share of the overdrive plus the island's common-mode error against its own
+    7.5e-4 V bound, so a few mV of overdrive turns on one diode or neither; `dt` = 1e-5 makes it
+    worse (5 / 2 / 1 / 1 at R = 1e5 / 3e5 / 1e6 / 1e7). No counter: the engine never reads the
+    pair as one. `pwl` at dt 1e-6 takes 10 of 10 at every R. The 109 trbdf2 benchmark digests and
+    the reviewer's 114-row sweep unchanged. Tests:
+    `test_trbdf2_bridge_light_load.py` (xfail strict=False for the limitation).
+
+  2026-12-12 (review 2026-12-11u M2, diagnosis capped at an hour): the limit is not set
+  by R or by the droop alone. Same droop, different C (dsed 10 everywhere, nominal draw,
+  trbdf2 / esdirk43): 9.9 mV: 0.1 mF 7 / 9, 1 mF 7 / 8, 10 mF 5 / 5; 20 mV: 0.1 and 1 mF
+  10 / 10, 10 mF 9 / 6; 40 mV: all 10. Raising g_off at 10 mF / 9.9 mV (1e-9 -> 1e-7 S)
+  gives 8 / 8, at 1 mF / 9.9 mV it gives 6 / 6, so the island's common-mode error over
+  g_off does not explain it alone. Not cured; the doc table is now by C and droop (61-draw
+  spreads for the new rows) and the xfail set has the two 10 mF cases. Open (C++)
+- [x] 13.24 (2026-12-11, review M2) The `trbdf2` interpolation test rejected steps on nodes a
+  source fixes: a linear 10 V 50 kHz sine behind 1 MOhm took 2180 rows (1005 with the test
+  off), `diode_rectifier` 2.9x the steps while its diode is off, ll13 beside a 2 MV sine
+  3543 rows (1572 before the test). A node independent voltage sources tie to ground is now
+  left out of the ratio, and each part may bend twice as much, relative to its scale, as its
+  source-set nodes do (zero under DC sources). Leaving out the source's CURRENT instead
+  removed every turn-on detection of the diode bridges (their only commuting unknown), so it
+  stays. After: the sine case 1005 rows (`test_a_source_set_node_and_its_curvature_cost_no_
+  rows`), `diode_rectifier` 3875 (off steps 2097 as with the test off; its own-row V(out)
+  error 1.13e-5 V against 5.85e-5 test off, against an rtol 1e-9 run capped at t_end/200000;
+  8.4e-5 / 5.8e-5 first, read against an uncapped reference that carried its own error), ll05 1718 (1373 off), ll13 + sine 1575. The IGBT
+  leg, the 48 V buck, the gate ramp, `mos_l1`, the 1.2 V buck beside 400 V and the slow PWM
+  (K=1000, both ramps) are bit-identical to before; seven `trbdf2` golden digests move (same
+  rows, times within 1e-9 s: an accepted step's ratio bounds the next step's growth);
+  `benchmarks/tools/goldens.py` all ok; counters unchanged (the bridge cell stays 1264 rows,
+  no refreeze; the six-junction SPWM VSI of `test_trbdf2_junction_feed.py` at rtol 1e-9, not
+  golden `vsi_trbdf2` (95 rejects in both builds): rejects 382 -> 385 under its 764 bound). Megavolt / ll13 set (41 x 3): rows
+  -0.75 %, its 28 jump stand-downs (all on source nodes) gone; three runs "worse" by the
+  reviewer's metric, all on q1_ring / q1_ringd's PWM source column (the metric interpolates
+  an ideal PWM between rows; every solved column 0.000 as before). `docs/solvers.md` table
+  re-costed with its routes named.
+
+- [x] 13.25 (2026-12-11, review L1) The interpolation test's step floor `min(1e-4 h_max,
+  1e-2 r)` saw only a pulse source's typed rise / fall: a 48 V Level-1 buck at a 10 ms period
+  with ideal gate edges into 5 Ohm / 1 nF read its turn-off +7.09 % (test silent, the floor
+  50 ns). A period-independent cap on the floor was measured first (5e-11 .. 5e-10 s): at
+  2e-10 s and below it resolves the edge but adds rows on `boost_pfc_open_loop` (+275 ..
+  +547 of 51822) and ll12 / ll14 / ll16; at 5e-10 s it is silent again. So `r` now also takes
+  the shortest gate RC of a Level-1 MOSFET or IGBT (linear capacitance on the gate node over
+  resistor conductance on it): -0.43 % / -1.12 % (on / off) against a pwl reference whose dt
+  halving moves it 0.34 % / 1.3 %; K = 100: -0.29 % / +0.84 % (was -1.40 % / +0.96 %).
+  The docs/solvers.md cost table, the megavolt / ll13 set (41 x 3), the flyback ulp draws
+  (100 x 2 layouts x 2 tolerances: 3 / 2 / 0 / 0 aborts as before), the nine goldens'
+  digests and the counters are unchanged. `test_a_gate_rc_sets_the_floor_where_the_source_
+  has_ideal_edges`; known-limitations row for the ramps it still does not see (PWM / PWL
+  sources, nonlinear or internal gate capacitance, controlled-source drivers).
+- [x] 13.26 Open (2026-12-11, found during 13.25): the same buck with ideal gate edges aborts
+  at t = 0 on `trbdf2` for periods up to 100 us ("Newton failed at t = 0.000000 with h
+  already at h_min", worst at the current through the floating gate source Vg); `interp_tol=0`
+  aborts the same, a 20 ns ramp runs, 300 us and longer periods run, pwl at dt 1 ns runs
+  (`probes/trbdf2_ideal_gate_edge_t0_abort.py`). Not the interpolation test. Done when the
+  first step from that start converges or is refused by name. Open (C++)
+  2026-12-12 (review batch, diagnosis capped): it is the first step (the abort now prints
+  t = 0, where std::to_string printed 0.000000 for any t under 1 us: with t_end = 2 ns the
+  run passes, 5 ns aborts, 10 ns passes). The run's row 0 is consistent (drv - sw = 12 V,
+  the diode carrying the 8 A), yet every retake down to h_min = 1.76e-16 s fails with the
+  Vg branch residual at 11.8 V and the linear retry's pivot collapsed at node sw: the
+  retake looks not to start from the step's start (my guess, unchecked: the failed large
+  step's iterate or a stale source value). Decided at round-off: 51 of 61 fuzz draws
+  abort, 10 run. Runs: a step ceiling dt = 1 ns, a 1 ps edge, a 1 ns delay, or 100 pF
+  drain-source; lambda_ = 0.01 does not. The refusal names node sw and that capacitor
+  (`test_an_ideal_gate_edge_at_t0_is_refused_with_its_time_and_node`). Still open: the
+  retake's starting point.
+  Done (2026-12-12): the retake does start from the step's start, but that start is not
+  row 0. The run's x keeps its algebraic unknowns at zero (row 0 is only recorded, and
+  taken over only when it moves a capacitor): the first step's Newton started at drv = sw
+  = g = 0, i(Vg) = 0, i.e. 12 V off Vg's own row, with the diode at 0 V and the MOSFET off
+  holding nothing at sw. Traced per iteration: at h = 3e-10 .. 3e-14 the plain factor
+  survives and converges in 17 iterations (the step is then LTE-rejected); from h =
+  3.3e-15 down the factor at that start collapses, LM is promoted and creeps with the Vg
+  residual at 11.8 V to the budget. The draws that ran (Cgs perturbed by +5 / +6 ulp, or
+  -11 / -12; never by Rg, C or RL) are the ones whose collapsed pivot stayed just above
+  the factor's threshold. Cure: a start solve that fails is retried from row 0 (when it
+  differs from x and was solved under the start mask) before the linear-solve retry; row 0
+  is the start's algebraic part with the states held, the step's h -> 0 limit. 61 of 61
+  draws run at K = 0.3, 1, 3, 10 (10 of 61 before at K = 1). A solve that converges from x
+  takes no new path: the 109 + 109 reference digests on both engines are bit-identical.
+  Switching energies (K = 1) +0.016 % / +0.061 % against trbdf2 converged in rtol (on
+  2.583350, off 0.835031 uJ at 1e-11; esdirk43 approaches it); the test asserts the run
+  (K = 1, 10) and both energies within 0.5 %
+  (`test_an_ideal_gate_edge_at_t0_runs_from_the_consistent_row`). Not changed: the start
+  still climbs from h = 3e-16 with one forced accept (as with Cds = 100 pF, which ran
+  before), and trbdf2 at rtol <= 1e-12 (esdirk43 at 1e-13) aborts at t = 2.96 ns inside
+  the first turn-on (Newton at h_min, mid gate rise); not diagnosed.
+
+- [x] 13.27 (2026-12-11, GUI audit ex22) `enable_newton_lm=True` stopped early: the GUI's
+  six-step drive read V(N5) 65.89 V (66.69 V with LM off) and 25.52 V with tol_newton_res =
+  1e-5. Cause (measured): its boost island (V_RECT_POS .. N5) is held only by 1e-9 S
+  off-state leaks; LM returned as soon as the step's starting residual was under tol_res,
+  with no step test, and 1e-9 A there is ~0.4 V (the run departed at its first step by
+  0.43 V). Requested LM now (a) exits early only when the last step also passed tol_dx,
+  (b) finishes with plain Newton steps once the residual is under tol_res (a damped step
+  understates the error: `test_lm_rectifier`'s 2 V source read 1.9992 V at ||dx|| < 1e-4),
+  (c) ends a run of three plain steps under tol_res whose dx stalls at round-off, as the
+  promoted path does, and (d) accepts at a residual under tol_res where no damped step
+  improves it, instead of throwing. After: 66.69 V for all three runs, the LM run within
+  1e-6 of the LM-off run at every row, 2149 Newton iterations (LM off 2403; before 2012).
+  Derived circuit (`probes/lm_island_residual_exit.py`,
+  `test_requested_lm_does_not_stop_on_a_small_residual_alone`): lag 0.5 V / 13.8 V / 25.4 V
+  -> 1.4e-14 V. LM off unchanged: nine golden digests, `goldens.py`, counters; every LM test
+  (Python 202, C++ layer4_v1 / layer5_v4) passes.
+- [ ] 13.28 Open (2026-12-11, found during 13.27): LM PROMOTED from a plain solve (near-miss
+  streak or a singular factor) keeps the residual-only exit 13.27 removed from requested LM:
+  it returns at the first LM iteration whose starting residual is under tol_res. Tightening
+  it as for requested LM moved `shockbuck_trbdf2` (states up to 9.1e-2, 55 LM attempts
+  where there were none) and the six-step drive with LM off by 3e-4 V at 1.29x the
+  iterations, so it was left as is. Measure whether the promoted exit is ever wrong by more
+  than the plain path's round-off (the drive's island resolves to ~1e-6 V), and if so apply
+  13.27's (b)/(c) to it with the goldens re-recorded. Open (C++)
+  - Requested-LM floor (review 2026-12-11p M5/M6, 2026-12-12): a floor stop (residual
+    under tol_res, step not under tol_dx) is now retaken as a plain solve from the state the
+    solve started at (`floor_accept` in nonlinear_solve.hpp), as is a requested-LM exit whose
+    last dx was damped; only a failed retake keeps the floor iterate and is counted. pwl + LM
+    over the 113 references: floor accepts ll08 128 / ll12 39 / ll11 5 -> 0; the shipped
+    example 1 -> 0 (v_out 1.85e-11 V from a tight non-LM run, as before); LM-off runs take no
+    new path (lm_requested only); the six-step drive test (66.69 V) passes. NOT reached: "ll08
+    and ll12 within 1e-6 of the non-LM run". Measured: those errors are not floor accepts.
+    ll08 with LM leaves the tight run at its first MOSFET turn-off (4.6 us, row 23): i_L
+    2.870812 vs 2.867653 A right after the event, and the offset persists; the 22.79 V row
+    (45.6 us, switch node 22.79 V vs 0 V with the gate off) and a 0.098 V row at 468.4 us
+    follow. ll12: 500 of 20001 rows more than 1 % off. Both identical on 4958f4b7. Next: trace
+    the LM solve of the commutation step at 4.6 us (restart / right-limit solve). trbdf2 +
+    LM aborts on 8 references (without LM only ll11): ll08_buck_mosfet, ll11_llc_resonant_
+    converter, ll12_pfc_boost_continuous, ll13_active_clamp_forward, ll14_buck_closed_loop,
+    ll15_boost_closed_loop, ll16_flyback_closed_loop, buck_mosfet_nonlinear ("Newton failed
+    ... with h already at h_min", t = 1 us .. 3 ms).
+
+- [x] 13.29 Done (2026-12-11, GUI observation "sample-and-hold drifts"): `SampleHold`
+  resamples when `t - last_t >= sample_period` and then sets `last_t = t`
+  (`block_laws.h::pl_sample_hold`, mirrored by `pulsim.control.SampleHold`). On a grid of
+  1e-6 steps, ten steps measure just under 1e-5 in floating point about half the time, so the
+  hold waits an eleventh step and keeps it: over 1e5 periods of 1e-5 s, 94149 samples, the
+  last 58514 steps (58.5 ms) late, identical on pwl without a Rate, pwl `Rate(dt)` and
+  trbdf2 `Rate(dt)` (`probes/sample_hold_drift.py`). The GUI already works around it (a
+  unity Gain on its own Rate). Fix candidates: anchor on the first sample and count periods
+  with an integer (as `Rate` does), with a relative slack of a few ulp on the comparison;
+  either moves every SampleHold trajectory and the C export's law (`export_c` parity), so it
+  needs its own change. Open (C++ + Python)
+  Done: sample k fires at the first call with t >= t_0 + k*T (t_0 the first call), the due
+  time one product from the anchor and compared with 64 ulp of max(T, |t|) of slack (as
+  `pl_pwm_on`); the block's state is now (held value, t_0, k), in `pl_sample_hold`,
+  `pulsim.control.SampleHold`, the kernel block and `export_c` alike. A due time advanced by
+  `+= T` was tried first: it drifted past the slack after 3656 periods and fired 47914 of
+  1e5 samples one step late. After: 100000 samples over 1e5 periods on pwl `Rate(dt)` and
+  trbdf2 `Rate(dt)` (100001 on pwl without a Rate, which also reads the call at t_end),
+  every one at its grid instant (lag 0). Moves: notebook 16's SH1 (T = 60 us on a 1.79 us
+  grid) samples at k*60 us instead of every 34th row: 1299 of 1400 rows differ, by at most
+  0.057 (its input swings 0.25); the shipped `cl_buck_sample_hold` benchmark is skipped in
+  v2_triage (its YAML type is not loadable), so no golden moves; no other example uses the
+  block. Other period comparisons checked, none re-anchors: `PwmGenerator` (grid-exact
+  `pwm_on`), `DelayBlock` (counts calls), `Rate` (integer ticks), `mmc/arm.hpp` (a minimum
+  dwell, not a sampler), the sampled gate (k*T grid). A snapshot holding a SampleHold from an
+  earlier build does not load into this one (one more state value).
+- [x] 13.30 Open (2026-12-11, GUI observation "control-chain outputs lead by one step"): a
+  chain with no `Rate` on pwl is called with the step's time but the previous step's state: a
+  Gain(1) copy of an RC's V(out) records y(t_k) = v(t_{k-1}) to 1e-16 (31 rows over 30
+  steps), while `Rate(dt)` on pwl and trbdf2 records y(t_k) = v(t_k) to 1e-16
+  (`probes/unrated_chain_reads_previous_step.py`). docs/control-graph.md says only that an
+  unrated chain "runs on every solver step"; it does not say which state it reads, while a
+  rated group at `compute_delay=0` acts at t_k. Decide whether the unrated call is a sampled
+  controller's one-step delay (then document it and stamp the recording t_{k-1}) or should
+  match the rated group (then every unrated example and golden moves). Open (docs or C++)
+  Done 2026-12-11 (docs): measured: the unrated call runs at t_n with x_{n-1} (block time,
+  PWM carrier and recording all at t_n), and its first two calls both read x0. Reading
+  x(t_k) as Rate(dt) does (local branch wip/unrated-chain-current-state, not landed) moves
+  the shipped examples' printed results: run_im_ifoc_closed_loop T_em rise 3.30 -> 3.35 ms
+  (1.5 %), run_buck_chain_logged final error 0.112 -> 0.111 V (0.9 %), the sensorless MRAS
+  angle error 1.40 -> 1.41 deg (0.7 %), the rest <= 3.3e-4 or near-zero residuals
+  (run_live_scope_buck and the notebooks not measured). Over the 1 % bar, so the behaviour
+  stays and docs/control-graph.md now says which state an unrated chain reads and how
+  to read its recording against res.times.
+
+- [x] 13.23 Done (2026-12-11, CI on fd46aec6): `test_trbdf2_resume_continues_the_loss_record`
+  failed on every Linux and Windows job (Tj 5.07e-4 K between the resumed and the full run,
+  band 1e-4). Reproduced on the Mac with the fuzz plugin (3 of 31 seeds). Not the resume:
+  the FULL run alone is bimodal over ulp draws of the load R (`probes/trbdf2_heat_deposition_
+  delay.py`: 32.20789 K on 3 of 17 draws, 32.20840 K on the rest; rtol 1e-10 reads 32.20789,
+  pwl dt 2.5 ns 32.20794). Cause (measured): each commutation's energy reaches the thermal
+  network as a rectangular power over the step that delivers it (loss_tracker.hpp
+  "Deposition"); after a turn-on edge the common path takes a 2.65e-7 s delivering step,
+  the other 7e-11 s, so the 0.214 K pulse lands ~1.3e-7 s later and decays less: predicted
+  4.4e-4 K over the 20 edges, measured 5.07e-4 K. The error is set by the step after the
+  edge, not by rtol (interp_tol=0: 32.20980 K, 1.9e-3 off). The test now asserts the
+  difference is within that mechanism's bound computed from both runs' delivering steps
+  (8.8e-4 K where they differ, 3-5e-5 K where they agree); fuzz 0..60 green. Also seen: the
+  first half run alone (t_end = 0.515 ms) takes 6099 rows where the full run takes 2156 over
+  the same interval (t_end-dependent step control; not measured further). Done when a
+  commutation's energy is delivered at its instant on trbdf2 (as `engine='exact'` does, an
+  impulse into the deposit node's capacitors) or the delivering step is bounded so the
+  deposition shift is within rtol of the junction's rise, and the bimodality is gone.
+  - Cost follow-up (review 2026-12-11p M1, L4): the impulse cost more than reported. RL
+    chopper rejects 192 -> 320 at the defaults (+14 % wall), a two-stage Foster network
+    656 -> 1556 at rtol 1e-8. Measured: every reject was the stage-point interpolation test's,
+    on the thermal network's source current, which carries the conduction heat of the step
+    before as a power over the next one (E/h: no step resolves it; one jump stand-down per
+    edge). A part that holds a kicked deposit node and only R, C and DC sources now leaves its
+    branch currents out of the test (its node voltages stay; they never triggered); a part
+    with a node on the old power delivery keeps it (a Cauer ladder's T_j went 0.0147 -> 0.034 K
+    off dsed with it off). The kick also moves the edge probe's copy of the state at t and
+    the edge's stored sample row (the recorders' sample of it is withdrawn and re-taken), so
+    the stored peak is the right limit: 32.4739 K as dsed (32.4589 with the test out and no
+    row). After: RL chopper 0 rejects (defaults and rtol 1e-8), 1015 / 3304 accepted (3.1.0
+    1018 / 3304), wall 0.85 -> 0.54 ms vs the pre-impulse build; Foster-2 rtol 1e-8 2.39 ms
+    (5.05 before); DCM rtol 1e-8 5394 -> 5 rejects. T_j end vs dsed: 2.6e-7 K at rtol 1e-8
+    (1.7e-6 before), 2.6e-5 K at the defaults (6.7e-6 before). L4: the heat-balance check
+    holds whatever the delivery; the new `test_an_edge_s_heat_is_a_jump_in_the_stored_
+    junction_temperature` reads the stored step E/C_th at all 40 edges (0 on the old
+    delivery). Tests also cover two commutations into one junction and diode turn-offs
+    located by rejected steps. Left: at rtol 1e-8 the first turn-off's jump shows one row
+    late (the edge sample is not the last row when the kick runs); on esdirk43 a two-stage
+    Foster peak reads 31.3612 K against 31.4885 (its edge rows are not event samples).
+    `test_a_recorder_reads_the_junction_it_heats` compares two separately built circuits byte
+    for byte and so fails under the fuzz plug on 3.1.0 tip too (not fuzzable).
+    The six-junction VSI (`test_the_vsi_with_six_junctions_runs_at_tight_tolerance`) failed
+    on all four Windows jobs of 730c3d10 (951 rejects, bound 764). Over 61 fuzz draws on
+    730c3d10 its rejects were two-valued, 350..440 or 810..950: the interpolation test's
+    rejects (363 / 809 / 772 on seeds 0 / 1 / 7) with 6 or 52-55 jump stand-downs, decided
+    at round-off. With the junction currents out of the test: 86..118 rejects (one cluster),
+    accepts 12 564..12 594, 0 interpolation rejects; T_j at 2.03 ms within 5.2e-6 K of a
+    50 ns-capped run (4.7e-6 K before). Bound 236 (2x 118).
+    M7 (esdirk43 resume 3.4e-5 .. 5.9e-5 K, measured again after the above): esdirk43 stays
+    on the step ceiling (1015 steps) at rtol 1e-8 / 1e-9 / 1e-10 and T_j reads 3.4e-5 K below
+    dsed on each; with dt 5e-7 / 2.5e-7 / 1.25e-7: 1.16e-5 / 2.9e-6 / 7.2e-7 K (order h^2). The
+    conduction heat enters as each step's mean power, which no error estimate sees; a resumed
+    run's other grid lands within that. Documented (known-limitations "a junction temperature
+    at the step ceiling"); the CHANGELOG's 5.4e-6 K is the default integrator's.
+  Open (C++)
+  Done: `LossTracker::kick` (trbdf2, each step start) delivers the commutation energies
+  booked since the last step as impulses at that instant: the deposit node's capacitor
+  network jumps by y*E (Kc y = e_d, the charge split bind_ already solves), each capacitor's
+  voltage slot by its share and its current slot by its share of the resistors' response
+  (Kc z = -dI); `heat_injected` takes the energy at the kick. Conduction heat keeps the power
+  over the next step. A pending kick is saved in the loss snapshot (version 4, only when one
+  is pending). Not kicked, power as before: a walk that touches a switch or a diode, or
+  whose resistors reach a node neither fixed nor in the walk (a Cauer ladder's second
+  stage). After, rtol 1e-8: full-run Tj 32.2078910 K (dsed 32.2078893, rtol 1e-10
+  32.2078891; before 32.2083838); the probe's pairs differ by <= 1.0e-6 K (5.07e-4 before);
+  resumed vs full over fuzz seeds 0..60: 5.3e-8 .. 5.4e-6 K, <= 1.1e-6 K resuming exactly at
+  an edge (6.8e-4 K before). The resume test is back to a 1e-4 K band; new test against
+  dsed (5e-5 K band, measured 1.7e-6 K) with heat_injected + heat_pending equal to the
+  booked energy (rel 1e-12). Cost: the RL chopper 3841 -> 3941 rows at rtol 1e-8 (1406 ->
+  1441 at defaults); the six-junction VSI 14232 -> 14301 accepted, 385 -> 394 rejects. pwl
+  and dsed bit-identical (Tj, heat totals; their snapshots unchanged: edges are marked only
+  once an engine kicks). 109 trbdf2 digests, goldens, counters unchanged (no shipped example
+  or benchmark has an in-loop loss port).
+- [ ] 13.31 Open (2026-12-12, review 2026-12-11u M3): the `trbdf2` start probe (a
+  trapezoidal step of ~1e-15 s committed at t_start) turns one ulp of a capacitor's node
+  voltages into a derivative slot of 2C*ulp/h: on the kicked-junction chopper Cth (100 uF
+  between two 25 V nodes) reads -3.55e-15 V and i_prev = -0.70 mA on 33 of 61 round-off
+  draws (5.8e-12 A on the others), and the first step is retaken 8 times, from 1.0e-8 s to
+  1.4e-11 s, before the estimate (linear in h) passes; the run is otherwise the same (T_j
+  bounds hold on all 61 draws). The test bound is derived from the two clusters (0 / 8,
+  bound 16) and the CHANGELOG states both. Cure candidate, not tried: a probe slot whose
+  dv is within the round-off of forming v_C from its nodes (|dv| <= a few eps (|v_a| +
+  |v_b|)) keeps the init slot; it changes the probe's slots wherever they are noise, so it
+  needs its own digest pass. Open (C++)
+- [ ] 13.32 Open (2026-12-12, review 2026-12-11u L6, pre-existing on 3.1.0, diagnosis only):
+  `engine='pwl'`, branch form, a switch opening into L1 -> n -> L2 with L2 coupled to L3
+  (k = 0.5, L3 outside the cut set): the right-limit row moves the set's currents with
+  L2's coupled effective inductance (i1 = i2 = 3.0769 mA, the 10 mA shared by 1 mH and
+  L2 - M^2/L3 = 2.25 mH, as dsed), but publishes I(L3) at its pre-instant 0 A where dsed
+  reads -M/L3 * di2 = -1.538 mA (L3's flux kept: no impulse reaches its winding);
+  V(n) 96.79 V against dsed's 97.04 V. The next stored sample (+0.1 us) carries the right
+  L3 current (-3.046 mA, as the conductance form). So the row keeps the members' flux but
+  not the partner winding's (`openspec/.../probes` none yet; reproducer
+  /Users/lgili/pulsim_wt/review_2026-12-11u/work/rl4.py). Where the row is formed for the
+  branch form was not located within the cap. The CHANGELOG's "as the branch form already
+  published" holds for uncoupled sets only. Open (C++)
 
 ## 14. Verification
 - [ ] 14.1 Per landed item: the gates of `AGENT_RULES.md` (identity, ctest, full pytest,

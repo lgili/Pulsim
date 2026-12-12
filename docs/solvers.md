@@ -6,6 +6,13 @@ Pulsim's transient kernel supports two **fixed-step** integrators
 `RadauIIA3`) usable standalone against any user-supplied
 `f(t, x) → dx/dt` callback.
 
+!!! warning "Removed in 4.0"
+    `DormandPrince5`, `RadauIIA3` and `run_transient_adaptive` warn from 3.2
+    (`DeprecationWarning`) and are removed in 4.0: use
+    `scipy.integrate.solve_ivp(..., method='RK45' / 'Radau')` for an ODE
+    outside Pulsim, and `simulate(..., engine='trbdf2')` for a variable step.
+    See [Removed in 4.0](migration-3.0.md#removed-in-40).
+
 ## Quick decision table
 
 | Need | Use |
@@ -204,6 +211,120 @@ Error control:
   voltage source is landed like a gate edge; the landing step reads
   the source's left limit and the engine restarts as after a gate
   edge (`n_source_breakpoints`).
+- **Stage-point interpolation test (`interp_tol`, 3.2).** The estimate
+  above sees only capacitor voltages and inductor currents. A switch
+  node with no capacitance (a Level-1 MOSFET or IGBT with no Cds, Cgd or
+  snubber there) commutates on node voltages and branch currents alone,
+  so a gate ramp was crossed in one or two steps and the edge's energy
+  read from a straight chord: +396 % on an IGBT leg's turn-on, −14 % on
+  a 48 V buck's turn-off. A TR-BDF2 step is now also rejected when its
+  trapezoidal stage, at `t + γh`, lies farther than `interp_tol·S + atol`
+  from the chord between the step's ends on any node voltage or branch
+  current. `S` is that unknown's group scale: the largest `|value|` the
+  node voltages, or apart the branch currents, of one connected part of
+  the circuit (ground removed; a transmission line's two ports and a
+  transformer's two windings count as joined) have reached, floored at
+  1e-3 of the kind's largest, so an independent rail or another domain
+  (a thermal network) does not set it. A node that independent voltage
+  sources tie to ground (directly or through one another) follows its
+  source and is left out, and each part may bend twice as much, relative
+  to its scale, as its source-set nodes do at that stage: a source's own
+  curvature is no commutation (a 50 kHz sine behind 1 MΩ took 2.2× the
+  rows for nothing; DC sources add no allowance). With one
+  scale per kind a 1.2 V buck beside an independent 400 V rail read its
+  turn-off +3.9 % (the test off: −0.4 %); now +0.27 %, the same steps with
+  and without the rail. The rejected step is retaken at
+  `h·0.9·ratio^(−1/2)` (the deviation is O(h²)), and an accepted step's
+  ratio bounds the next step's growth the same way. Default
+  `interp_tol=1e-3`; `0` switches it off and reproduces the earlier step
+  control bit for bit (pinned by digest on two goldens, on macOS only:
+  digests are per platform).
+  Exempt: restart steps, ESDIRK43 (`integrator='esdirk43'`), the run's
+  first step, steps at or below `min(1e-7·1000·h_max, 1e-2·r)` with `r`
+  the shortest rise or fall of a pulse source or the shortest gate RC of
+  a Level-1 MOSFET or IGBT (the capacitance on its gate node over the
+  conductance on it) (so a Shockley turn-on is
+  not chased to 5e-14 s, while a 20 ns gate ramp at a 10 ms period, where
+  `1e-7·1000·h_max` is 50 ns, is still resolved: −0.25 % / −0.02 % per
+  edge, +3.4 % / +4.4 % with the floor at 50 ns; with ideal source edges
+  into 5 Ω and 1 nF, −0.20 % / −0.40 % against a reference on which `trbdf2`
+  and `integrator='esdirk43'` at rtol 1e-13 agree to 1e-5, where the floor at 50 ns read about
+  −0.6 % / +7.9 %; see
+  [known limitations](known-limitations.md#on-default-options-the-interpolation-tests-step-floor-on-trbdf2)
+  for the ramps it does not see; the gate-RC term costs time where the RC
+  is short against the period and changes little in total: with ideal
+  source edges and Rg·Cgs of 1e-11 to 1e-9 s at a 300 µs period, +15 to
+  +26 % wall time and up to +7.6 % rows, and +27 to +28 % (rows +8 %) at
+  a 10 ms period for 1e-9 to 1e-7 s, while the device energy over five
+  periods moves by at most 3e-6 relative: the gain is per edge, the
+  conduction energy dominates the total; the 2026-12-11 review's
+  measurements), a deviation within the
+  linear solve's round-off (10·`tol_newton_dx` on a Newton step), and
+  the span of a step whose deviation stays above half its first ratio
+  after the step shrank 100× or that reached the step floor (a jump no
+  step resolves; a Newton failure inside a run of its rejects stands the
+  test down the same way). `n_interp_rejects` counts its rejects;
+  `n_interp_standdowns` counts the stand-downs, split as
+  `n_interp_standdowns_jump`, `_floor` and `_newton` (0 on the leg, the
+  buck, the nine goldens and ll08/ll12–ll16; 4 floor stand-downs on
+  `bridge1_vf07`; none on the 41 megavolt and ll13 circuits × 3
+  tolerances, whose 28 jump stand-downs were all on source-set nodes
+  before those were left out, 2026-12-11).
+  Measured (2026-12-11): IGBT leg worst edge +0.18 % against `trbdf2`
+  at dt = 0.2 ns, +0.34 % (an off edge) against an independent `pwl`
+  reference at 1e-10 / 2e-10 s, extrapolated (whole run +0.02 %); 48 V
+  buck worst edge +1.0 % (last five periods −0.01 %); a stateless 1 µs
+  gate ramp +0.04 %. Cost, median of 5 runs, this Mac (2026-12-11):
+  rows are `len(res.times)`, time is the wall time of `simulate()`.
+  Routes: the IGBT leg, the 48 V buck and the gate ramp are
+  `simulate(engine='trbdf2')` on the builders of
+  `openspec/changes/update-trbdf2-commutation-resolution/probes/circuits.py`;
+  `mosl1` … `xfmr` the `*_trbdf2` cases of
+  `openspec/changes/update-linear-time-assembly/probes/golden_baseline.py`;
+  ll05 … `boost_pfc_open_loop` the netlists under `benchmarks/circuits/`
+  loaded by `benchmarks/tools/v1_reader.py` and run with
+  `.run("trbdf2")`; `ll13_sin0` is ll13 beside an independent 2 MV, 1 MHz
+  sine source loaded by 1 MΩ (a review netlist, outside the repository).
+
+  | circuit | `interp_tol=0`: rows / ms | default: rows / ms | rows × | time × |
+  |---|---|---|---|---|
+  | IGBT leg | 1114 / 2.85 | 1485 / 4.14 | 1.33 | 1.45 |
+  | 48 V buck | 3804 / 14.27 | 4248 / 18.96 | 1.12 | 1.33 |
+  | 1 µs gate ramp | 1007 / 0.77 | 1195 / 1.12 | 1.19 | 1.45 |
+  | `mosl1` (golden and probe) | 3134 / 8.96 | 3394 / 9.99 | 1.08 | 1.12 |
+  | `buck` | 3292 / 1.87 | 3292 / 1.92 | 1.00 | 1.02 |
+  | `vsi` | 3947 / 10.20 | 3950 / 10.49 | 1.00 | 1.03 |
+  | `rlc152` | 1878 / 13.65 | 1909 / 15.25 | 1.02 | 1.12 |
+  | `rlc1502` | 2547 / 164.57 | 2585 / 182.46 | 1.01 | 1.11 |
+  | `shockrect51` | 1665 / 20.07 | 1702 / 20.75 | 1.02 | 1.03 |
+  | `shockrect483` | 1044 / 127.70 | 1090 / 134.07 | 1.04 | 1.05 |
+  | `shockbuck` | 2322 / 7.15 | 2322 / 7.23 | 1.00 | 1.01 |
+  | `xfmr` | 1095 / 0.38 | 1121 / 0.41 | 1.02 | 1.09 |
+  | ll05 | 1373 / 1.59 | 1718 / 1.71 | 1.25 | 1.08 |
+  | ll08 | 2150 / 10.05 | 2419 / 12.35 | 1.13 | 1.23 |
+  | ll12 | 8119 / 37.54 | 8171 / 37.96 | 1.01 | 1.01 |
+  | ll13 | 1572 / 21.39 | 1572 / 21.43 | 1.00 | 1.00 |
+  | ll14 | 21684 / 74.56 | 21684 / 73.73 | 1.00 | 0.99 |
+  | ll15 | 57540 / 158.10 | 57540 / 159.56 | 1.00 | 1.01 |
+  | ll16 | 8046 / 28.81 | 8046 / 29.27 | 1.00 | 1.02 |
+  | `diode_rectifier` | 3082 / 2.75 | 3875 / 3.18 | 1.26 | 1.16 |
+  | `diode_bridge_rectifier` | 1155 / 2.45 | 1264 / 2.50 | 1.09 | 1.02 |
+  | `boost_pfc_open_loop` | 50665 / 43.92 | 51822 / 49.58 | 1.02 | 1.13 |
+  | `ll13_sin0` | 1527 / 20.99 | 1575 / 21.86 | 1.03 | 1.04 |
+
+  Time grows faster than rows: rejected steps are not in the row
+  count, and every attempted step pays the stage-to-chord pass over all
+  unknowns (plus, on a linear step whose ratio exceeds 1, the two extra
+  solves of the round-off estimate): +11 % per row on `rlc1502`, which
+  has 2 rejects. On `diode_rectifier` (a 50 kHz sine, 1.26×) the extra
+  rows fall in conduction (1777 steps against 984 with the test off;
+  2097 while the diode is off, as with the test off; 7768 rows before
+  source-set nodes were left out). At the solver's own rows V(out) is
+  within 1.13e-5 V of an rtol 1e-9 run capped at `t_end`/200000, against
+  5.85e-5 V with the test off: about 5x closer with it. The sampled waveform's linear interpolation is
+  another matter: it errs by up to 2e-2 V at the sine's peak with the
+  test on or off. Pass `interp_tol=0` where only the truncation error
+  matters.
 
 `res._trbdf2_stats` reports `n_derivative_refreshes`,
 `n_refresh_probes` and `h_post_event_min` (smallest accepted first
@@ -331,9 +452,38 @@ loop (its heat lands at each step's end), and a circuit that runs on
 another integrator than the event-driven one (pass `integrator='rk45'`).
 
 `integrator='rk45'` and `'bdf2'` on the exact engine are deprecated (a
-`DeprecationWarning`) and removed in the next release; leave `integrator`
+`DeprecationWarning`) and removed in 4.0; leave `integrator`
 unset. Until then `'rk45'` remains the way to select the event-driven
 integrator on a diode-free circuit.
+
+## Event instants and both limits on every engine
+
+A stored row at an event (a gate edge, a source corner the engine restarts at, a
+diode commutation) is the event's LEFT limit on every engine. Its RIGHT limit, the
+value just after the event, is kept beside the rows: `res.right_limit_index` (the
+rows that have one), `res.right_limit_states` and `res.right_limit_switch_states`.
+On `pwl` an event inside a fixed step is in `res.inner_events`.
+`pulsim.with_event_limits(res)` inserts every right limit as its own row one ulp
+after the event, on all three engines, so `view.v()` / `view.i()` show each jump.
+
+On `trbdf2` (both integrators) every gate edge and corner stores its right limit,
+also on a circuit without a stateful device and at an edge on a step boundary or a
+controller tick: the capacitor voltages and inductor currents of the event instant,
+every other unknown solved in the new mode there (a back-substitution with the edge
+probe's own factor; where the states are tied, as in a star of inductors, or with a
+Newton law, the probe itself when its states did not move over it; nothing in the
+trajectory moves). The engine also stores a probe
+row a probe length after some events (1e-6 of the landing step at an edge, longer
+where a probe is retaken). Such a row is no step's end: `res.probe_rows[k]` is True
+there (False on every row of `pwl` and `dsed`), so a reader needs no size test to
+find it. The step after it starts from the event's right limit, not from that row.
+
+```python
+view = pulsim.with_event_limits(res)            # any engine
+t, v = view.times, view.v("sw")                 # left limit at t_e, right limit at nextafter(t_e)
+steps = ~np.asarray(res.probe_rows)             # the stored rows that are step ends
+k = res.right_limit_index                       # event rows; res.right_limit_states[j] after row k[j]
+```
 
 ## The exact engine's output rule (`output_rtol`)
 

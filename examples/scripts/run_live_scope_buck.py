@@ -152,7 +152,7 @@ def main() -> None:
     # stale pause.
     stream.stop()
     sim_thread.join(timeout=2.0)
-    print(f"\n  Done.")
+    print("\n  Done.")
     print(f"    samples received: {stream.n_steps_received:,}")
     print(f"    samples kept    : {stream.n_steps_kept:,} "
           f"(decimate={stream._decimate})")

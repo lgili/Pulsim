@@ -44,6 +44,7 @@
 #include "pulsim/events/mode_selector.hpp"
 #include "pulsim/pwl/cache.hpp"
 #include "pulsim/pwl/device_pool.hpp"
+#include "pulsim/pwl/reinit.hpp"
 #include "pulsim/solver/step/source_accumulator.hpp"
 #include "pulsim/solver/step/stepper.hpp"
 #include "pulsim/solver/unsupported.hpp"
@@ -161,6 +162,7 @@ public:
         Real lambda = 0;                    // V*s (cut-set) or C (loop), signed
         Real dW = 0;                        // energy removed [J], >= 0
         Real projection_gap = 0;            // max |K x+ - k| after the projection
+        std::vector<Real> charges;          // per device, C through it (from -> to); NaN: undecided
     };
 
     /// @param graph        Circuit's topology graph (non-owning ref).
@@ -178,7 +180,7 @@ public:
         : graph_{graph},
           pool_{pool},
           cache_{cache},
-          b_extra_fn_{std::move(b_extra_fn)},
+          b_extra_fn_{step::size_checked_b_extra(b_extra_fn, pool.state_size(graph))},
           has_dynamic_sources_{detect_dynamic_sources_()},
           has_sine_sources_{detect_sine_()} {
         collect_pwl_sources_();
@@ -1221,12 +1223,40 @@ public:
             rec.devices = e.constraint_devices;
             rec.lambda = sign * scale * lam;
             rec.dW = Real{0.5} * r[j] * lam;
+            if (caps && !inds) loop_charges_(rec, e, EiKt * Q.col(j) * (-lam));
             recs.push_back(std::move(rec));
         }
         const Real gap = (K * x - e.constraint_k).cwiseAbs().maxCoeff();
         for (auto& rec : recs) {
             rec.projection_gap = gap;
             reinit_log_.push_back(std::move(rec));
+        }
+    }
+
+    /// rec.charges of a capacitor-loop record whose states jumped by `dx`: the charge
+    /// KCL puts through each device (pwl::loop_charges, the implicit engines' rule),
+    /// from the node voltages' jumps the recovery map gives (NaN: not a branch).
+    void loop_charges_(ReinitRecord& rec, const LTIEntry& e, const Vector& dx) const {
+        if (e.recover_from_state.cols() != dx.size()) return;
+        const Vector dv = e.recover_from_state * dx;
+        auto vn = [&](Index n) { return n >= 0 && n < dv.size() ? dv[n] : Real{0}; };
+        const auto q = pwl::loop_charges(graph_, pool_, current_mask(), [&](Index n) {
+            Real s = 0;
+            for (Index b = 0; b < graph_.num_branches(); ++b) {
+                if (!pool_.is_registered(b) || pool_.kind_of(b) != pwl::DevicePool::StoredKind::Capacitor)
+                    continue;
+                const auto& br = graph_.branch(b);
+                if (br.from != n && br.to != n) continue;
+                const Real dq = pool_.capacitor_params(b).C * (vn(br.from) - vn(br.to));
+                s += br.from == n ? dq : -dq;
+            }
+            return s;
+        });
+        for (const auto& nm : rec.devices) {
+            Index b = 0;
+            while (b < graph_.num_branches() && graph_.branch_name(b) != nm) ++b;
+            rec.charges.push_back(b < graph_.num_branches() ? q[static_cast<Size>(b)]
+                                                            : std::numeric_limits<Real>::quiet_NaN());
         }
     }
 

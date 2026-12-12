@@ -15,7 +15,6 @@ dead-time" behaviour where notches *add* to v_b instead.
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
 import numpy as np
@@ -89,7 +88,7 @@ def main() -> None:
                      label="m_ref(t)", linewidth=1.4)
     axes[0].set_ylabel("m_ref")
     axes[0].set_title(
-        f"Modulation reference (fast ramp 0.2 → 0.9 over 0.5 ms)"
+        "Modulation reference (fast ramp 0.2 → 0.9 over 0.5 ms)"
     )
     axes[0].grid(True, alpha=0.3)
     axes[0].legend(loc="upper right", fontsize=9)
@@ -105,8 +104,8 @@ def main() -> None:
                      linewidth=0.9, alpha=0.85, color="C3")
     axes[1].set_ylabel("v_b [V]")
     axes[1].set_title(
-        f"Arm voltage — L2 'notches' during dead-time (i_b > 0 ⇒ "
-        f"SMs bypassed)"
+        "Arm voltage — L2 'notches' during dead-time (i_b > 0 ⇒ "
+        "SMs bypassed)"
     )
     axes[1].grid(True, alpha=0.3)
     axes[1].legend(loc="upper right", fontsize=9)

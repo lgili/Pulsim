@@ -286,8 +286,9 @@ inline SimulationResult run_transient(
     Size state_size,
     const SimulationOptions& opts,
     const SwitchScheduleFn& switch_fn,
-    const BExtraFn& b_extra_fn = {},
+    const BExtraFn& b_extra_fn_user = {},
     const StepObserverFn& step_observer = {}) {
+    const BExtraFn b_extra_fn = step::size_checked_b_extra(b_extra_fn_user, state_size);
 
     // ---- Input validation -------------------------------------------------
     if (!opts.valid()) {
@@ -392,7 +393,7 @@ inline SimulationResult run_transient(
     const pwl::DevicePool& pool_in,
     const SimulationOptions& opts,
     const SwitchScheduleFn& switch_fn_user,
-    const BExtraFn& b_extra_fn = {},
+    const BExtraFn& b_extra_fn_user = {},
     bool start_from_dc_op = false,
     const pwl::NonlinearRefreshFn& nl_refresh = {},
     const StepObserverFn& step_observer_in = {},
@@ -425,6 +426,7 @@ inline SimulationResult run_transient(
     /// Compiled control graph with Continuous-rate blocks (optional).
     blockchain::BlockChain* cont_chain = nullptr) {
     blockchain::begin_run_epoch();
+    const blockchain::RunTickScope tick_scope(opts.control_tick_state, opts.t_end);
 
     // ---- Input validation ---------------------------------------------
     if (!opts.valid()) {
@@ -475,6 +477,7 @@ inline SimulationResult run_transient(
             "will use");
     }
     const Size state_size = pool_in.state_size(graph);
+    const BExtraFn b_extra_fn = step::size_checked_b_extra(b_extra_fn_user, state_size);
     if (state_size == 0) {
         throw std::invalid_argument(
             "run_transient: pool.state_size(graph) is 0");
@@ -1068,7 +1071,9 @@ inline SimulationResult run_transient(
     std::vector<char> rl_cut;
     std::vector<Index> rl_ent, rl_uf, rl_ka, rl_kb;
     std::vector<Index> rl_uf0, rl_sw;   // the mode-independent joins (roots), the Switch branches
+    std::vector<char> rl_swl;           // per rl_sw entry: its OFF state leaks (g_off > 0)
     bool rl_opaque = false;
+    bool rl_nokcl = false;   // a held set no conductance touches misses KCL: the row is none
     Real rl_gmax = 0;   // the largest resistor / VCCS / gyrator conductance (mark_cuts, once)
     topology::SwitchStateMask rl_mk;   // the mode mark_cuts last read (rl_mk_ok: still valid)
     bool rl_mk_ok = false;
@@ -1078,6 +1083,7 @@ inline SimulationResult run_transient(
         topology::SwitchStateMask mask;
         Index rg = 0;   // ground's set
         std::vector<std::array<Index, 3>> mem;
+        std::vector<char> leak;   // per root: an OFF switch / diode with g_off > 0 touches it
     };
     std::vector<RlModeSets> rl_modes;
     RlModeSets rl_md;   // (a mode past the table's 64)
@@ -1146,6 +1152,7 @@ inline SimulationResult run_transient(
     struct RsSub {
         bool arm = false, in = false, want = false;
         bool cap = false;   // the next substep_run takes 2^max_dt_halvings pieces (gate ramp)
+        bool inner = false;   // a piece after substep_run's first: it starts at no event
         Real z = 0;     // the fast mode's z = λh over the whole (sub)step
         Real f = 0;     // its amplitude on the judged diode's crossing signal
         Real tol = 0;   // that signal's noise band (events::held_tolerance)
@@ -1169,6 +1176,37 @@ inline SimulationResult run_transient(
         for (const auto& d : diodes.entries()) g += d.g_off;
         return g;
     }();
+    // ...and per device (its nodes and g_off), with each node's galvanic island (joined by
+    // every branch, not through ground): the voltages a device's leak can see
+    struct LeakBranch { Index from, to; Real g; };
+    const std::vector<LeakBranch> leak_br = [&] {
+        std::vector<LeakBranch> v;
+        for (Index bi = 0; bi < graph.num_branches(); ++bi) {
+            if (!pool.is_registered(bi)) continue;
+            if (pool.kind_of(bi) == pwl::DevicePool::StoredKind::Switch) {
+                v.push_back({graph.branch(bi).from, graph.branch(bi).to, pool.switch_g_off(bi)});
+            }
+        }
+        for (const auto& d : diodes.entries()) v.push_back({d.from, d.to, d.g_off});
+        return v;
+    }();
+    const std::vector<Index> leak_island = [&] {
+        std::vector<Index> up(static_cast<Size>(graph.num_nodes()));
+        std::iota(up.begin(), up.end(), Index{0});
+        auto find = [&](Index a) {
+            while (up[static_cast<Size>(a)] != a) a = up[static_cast<Size>(a)];
+            return a;
+        };
+        for (Index bi = 0; bi < graph.num_branches(); ++bi) {
+            const auto& br = graph.branch(bi);
+            if (stamping::node_is_active(br.from) && stamping::node_is_active(br.to)) {
+                up[static_cast<Size>(find(br.from))] = find(br.to);
+            }
+        }
+        for (Index n = 0; n < graph.num_nodes(); ++n) up[static_cast<Size>(n)] = find(n);
+        return up;
+    }();
+    std::vector<Real> leak_vmax;
     // F-Z-11: that resolution on the far side of a gyrator (a winding's
     // magnetic network): a port-1 current floor i is a port-2 MMF floor i/g,
     // per node of port 2's island (ground excluded). Without it a permeance
@@ -1220,6 +1258,22 @@ inline SimulationResult run_transient(
     // The gate sample of the interval that starts at ev_t[i]: the LAST
     // event of a cluster merged within `snap` (review M1).
     std::array<Real, kMaxStepEvents> ev_s{};
+    // An oracle edge whose own state still reads the old side at the reported instant
+    // (round-off of the schedule): the instant its new state is read at instead, the middle
+    // of the interval to the next reported edge (no state change inside it by the oracle's
+    // own report, whatever the round-off), at most opts.dt / 2 on.
+    std::array<Real, kMaxStepEvents> rd_from{}, rd_at{};
+    topology::SwitchStateMask early_post;   // the post-edge state a step start read early
+    Size n_rd = 0;
+    auto read_time = [&](Real e) PULSIM_STEP_DRIVER -> Real {
+        for (Size j = 0; j < n_rd; ++j) {
+            if (rd_from[j] == e) return rd_at[j];
+        }
+        return e;
+    };
+    auto mid_to = [&](Real e, Real e_next) PULSIM_STEP_DRIVER -> Real {
+        return e + Real{0.5} * (std::min(e_next, e + opts.dt) - e);
+    };
     // the split with pulse ramps: the step's hard events (gate edges, jumps); a cluster of
     // ramp corners only is not a time event, its interval starts from a continuous state
     std::array<Real, kMaxStepEvents> ev_h{};
@@ -1239,6 +1293,9 @@ inline SimulationResult run_transient(
     std::vector<bool> kcl_bits;         // and the bits it builds them from
     Real edge_from = std::numeric_limits<Real>::infinity();   // oracle memo:
     Real edge_next = -std::numeric_limits<Real>::infinity();  // first edge after edge_from
+    // an oracle edge on the grid point grid_edge_t whose state reads the old side there:
+    // the step from it samples the gate at its right limit grid_edge_tr
+    Real grid_edge_t = std::numeric_limits<Real>::quiet_NaN(), grid_edge_tr = 0;
     // The mask of the LAST solve that produced x — recorded with
     // each stored sample (SimulationResult::switch_state_bits).
     topology::SwitchStateMask stamped_mask(
@@ -2843,6 +2900,12 @@ inline SimulationResult run_transient(
             rl_nc0.clear();
             rl_dep_x.clear();
             rl_sl0.clear();
+            // a sub-step piece after the first starts inside the sub-stepped span, where
+            // nothing jumps (a piece cut at a located crossing in it still probes): its
+            // probe solves (3.9 a piece on mos_l1, 59 % of the run's Newton solves) found
+            // nothing on 6300 of 6300 pieces, and every run measured is bit for bit the
+            // same without them (update-3.0-follow-ups 13.10)
+            if (rs_sub.in && rs_sub.inner && !ip_ev) return false;
             if (ents.empty() &&
                 hs.get<pwl::SaturableInductorHistory>().entries().empty() &&
                 hs.get<pwl::NonlinearCapacitorHistory>().entries().empty()) {
@@ -3044,11 +3107,24 @@ inline SimulationResult run_transient(
             const Size nn = ncs.size();
             ip_d.resize(2 * ne);
             ip_nc.assign(3 * ncs.size(), Real{0});
-            Real v_max = 0;   // node voltages after the event
+            // the OFF leakage's hold: each device's g_off times the largest node voltage of
+            // its galvanic island, before and after the event (at most the former g_leak·(1 +
+            // v_max), v_max the circuit's largest node voltage there, which let
+            // an unconnected 100 V rail turn a 5e-5 A cut into g_off = 1e-6 S, 6.2e-13 J,
+            // into "no jump", and its right-limit row read 47.3 V for 50 V)
+            leak_vmax.assign(leak_island.size(), Real{0});
             for (Index n = 0; n < graph.num_nodes(); ++n) {
-                v_max = std::max({v_max, std::abs(ip_x1[n]), std::abs(x[n])});
+                Real& m = leak_vmax[static_cast<Size>(leak_island[static_cast<Size>(n)])];
+                m = std::max({m, std::abs(ip_x1[n]), std::abs(x[n])});
             }
-            const Real tol_i = g_leak * (Real{1} + v_max);
+            const auto island_v = [&](Index n) {
+                return stamping::node_is_active(n)
+                    ? leak_vmax[static_cast<Size>(leak_island[static_cast<Size>(n)])] : Real{0};
+            };
+            Real tol_i = 0;
+            for (const auto& lb : leak_br) {
+                tol_i += lb.g * (Real{1} + std::max(island_v(lb.from), island_v(lb.to)));
+            }
             // ẋ(0−) per state, from the history slots at x0 (restored above;
             // row 0's v_L at a re-decided diode, r0_rate): (v_L, the bound it
             // passed). The resistors' drops count only for a current that
@@ -4077,31 +4153,9 @@ inline SimulationResult run_transient(
                 // after the event (stage 1's mask: an OFF switch or diode carries none, the
                 // gate that opened Q1 before D1's turn-on of a snubbed boost listed Q1 and
                 // booked D1's ½·Cs·0.7² to it). Each keeps the charge KCL puts through it
-                // (from -> to) at a terminal where it is the only element that can carry an
-                // impulse besides the capacitors; NaN where none is (two in parallel, a source).
+                // (from -> to) by KCL (pwl::loop_charges: alone at a terminal, then peeled
+                // along a chain); NaN where undecided (two in parallel, a source).
                 if (!cut && !rec.devices.empty()) {
-                    using SKq = pwl::DevicePool::StoredKind;
-                    std::vector<char> imp(static_cast<Size>(graph.num_branches()), char{1});
-                    Size swq = 0;
-                    for (Index b = 0; b < graph.num_branches(); ++b) {
-                        const auto& br = graph.branch(b);
-                        const bool sw_b = br.kind == topology::BranchKind::Switch;
-                        const Size k_sw = sw_b ? swq++ : Size{0};
-                        if (sw_b && pool.is_registered(b) &&
-                            (pool.kind_of(b) == SKq::Switch || pool.kind_of(b) == SKq::Diode)) {
-                            imp[static_cast<Size>(b)] = stamped_s.get(k_sw) ? char{1} : char{0};
-                            continue;
-                        }
-                        if (!pool.is_registered(b)) continue;
-                        switch (pool.kind_of(b)) {
-                        case SKq::Resistor: case SKq::Inductor: case SKq::SaturableInductor:
-                        case SKq::Capacitor: case SKq::NonlinearCapacitor: case SKq::CurrentSource:
-                        case SKq::SineCurrentSource: case SKq::PulseCurrentSource: case SKq::PwlCurrentSource:
-                            imp[static_cast<Size>(b)] = char{0};
-                            break;
-                        default: break;
-                        }
-                    }
                     // the charge the capacitors' jumps take out of node n (C·Δv from -> to)
                     auto cap_out = [&](Index n) {
                         Real q = 0;
@@ -4119,25 +4173,16 @@ inline SimulationResult run_transient(
                         }
                         return q;
                     };
-                    auto alone_at = [&](Index b, Index n) {
-                        if (!stamping::node_is_active(n)) return false;
-                        for (Index c = 0; c < graph.num_branches(); ++c) {
-                            const auto& bc = graph.branch(c);
-                            if (c != b && imp[static_cast<Size>(c)] && (bc.from == n || bc.to == n)) return false;
-                        }
-                        return true;
-                    };
+                    const auto imp = pwl::loop_impulsive(graph, pool, stamped_s);
+                    const auto q_kcl = pwl::loop_charges(graph, pool, stamped_s, cap_out);
                     std::vector<std::string> on_dev;
                     Index on0 = kInvalidIndex;
                     for (Size q = 0; q < rec_b.size(); ++q) {
                         const Index b = rec_b[q];
                         if (!imp[static_cast<Size>(b)]) continue;
-                        const auto& br = graph.branch(b);
                         if (on0 == kInvalidIndex) on0 = b;
                         on_dev.push_back(rec.devices[q]);
-                        rec.charges.push_back(alone_at(b, br.from) ? -cap_out(br.from)
-                                              : alone_at(b, br.to) ? cap_out(br.to)
-                                                                   : std::numeric_limits<Real>::quiet_NaN());
+                        rec.charges.push_back(q_kcl[static_cast<Size>(b)]);
                     }
                     if (on_dev.empty()) {
                         rec.charges.clear();
@@ -4422,6 +4467,7 @@ inline SimulationResult run_transient(
             auto mark_cuts_new = [&]() PULSIM_STEP_DRIVER {   // (out of line: once per event)
                 rl_mk = stamped_mask;
                 rl_mk_ok = true;
+                rl_nokcl = false;
                 const Size nb = static_cast<Size>(graph.num_branches());
                 const Index gnd = graph.num_nodes();
                 auto root = [&](Index a) {
@@ -4442,11 +4488,22 @@ inline SimulationResult run_transient(
                     rl_uf.resize(static_cast<Size>(gnd) + 1);
                     std::iota(rl_uf.begin(), rl_uf.end(), Index{0});
                     rl_sw.clear();
+                    rl_swl.clear();
                     rl_opaque = false;   // a device whose node references the graph does not list
                     for (Size b = 0; b < nb; ++b) {
                         const auto& br = graph.branch(static_cast<Index>(b));
                         if (br.kind == topology::BranchKind::Switch) {
                             rl_sw.push_back(static_cast<Index>(b));   // (its bit: assemble's order)
+                            // its OFF conductance (a kind not listed: assumed to leak)
+                            Real goff = 1;
+                            if (pool.is_registered(static_cast<Index>(b)) &&
+                                pool.kind_of(static_cast<Index>(b)) == pwl::DevicePool::StoredKind::Switch) {
+                                goff = pool.switch_g_off(static_cast<Index>(b));
+                            }
+                            for (const auto& d : diodes.entries()) {
+                                if (d.branch_id == static_cast<Index>(b)) goff = d.g_off;
+                            }
+                            rl_swl.push_back(goff > Real{0} ? 1 : 0);
                         } else if (rl_ent[b] < 0) {
                             rl_uf[static_cast<Size>(root(br.from))] = root(br.to);
                         }
@@ -4505,6 +4562,13 @@ inline SimulationResult run_transient(
                     rl_md.mask = stamped_mask;
                     rl_md.rg = rg;
                     rl_md.mem.clear();
+                    rl_md.leak.assign(rl_uf.size(), 0);
+                    for (Size si = 0; si < rl_sw.size(); ++si) {
+                        if (stamped_mask.get(si) || !rl_swl[si]) continue;
+                        const auto& br = graph.branch(rl_sw[si]);
+                        rl_md.leak[static_cast<Size>(root(br.from))] = 1;
+                        rl_md.leak[static_cast<Size>(root(br.to))] = 1;
+                    }
                     for (Size k = 0; k < ents.size(); ++k) {
                         if (ents[k].kind != pwl::DevicePool::StoredKind::Inductor) continue;
                         const Index ra = root(ents[k].from), rb = root(ents[k].to);
@@ -4522,29 +4586,113 @@ inline SimulationResult run_transient(
                 if (ms->mem.empty()) return;
                 // the candidates' sums: every inductor with an end in a candidate set is
                 // listed (in entry order), so those sets' sums, maxima and counts are whole
-                rl_cs.assign(rl_uf0.size(), Real{0});   // per set: Σ currents out, largest, count
-                rl_cm.assign(rl_uf0.size(), Real{0});
-                rl_cn.assign(rl_uf0.size(), 0);
-                for (const auto& [k, ra, rb] : ms->mem) {
-                    const Real i = rl_hist[2 * static_cast<Size>(k) + 1];   // (slot)
-                    const auto a = static_cast<Size>(ra), c = static_cast<Size>(rb);
-                    rl_cs[a] += i; rl_cs[c] -= i;
-                    // an ideal element's dependent state (rl_dep) jumps: its sets
-                    // are not held (NaN fails the test), as before
-                    if (std::find(rl_dep.begin(), rl_dep.end(), ents[static_cast<Size>(k)].branch_id) != rl_dep.end()) {
-                        rl_cs[a] = rl_cs[c] = std::numeric_limits<Real>::quiet_NaN();
+                auto sums = [&]() {
+                    rl_cs.assign(rl_uf0.size(), Real{0});   // per set: Σ currents out, largest, count
+                    rl_cm.assign(rl_uf0.size(), Real{0});
+                    rl_cn.assign(rl_uf0.size(), 0);
+                    for (const auto& [k, ra, rb] : ms->mem) {
+                        const Real i = rl_hist[2 * static_cast<Size>(k) + 1];   // (slot)
+                        const auto a = static_cast<Size>(ra), c = static_cast<Size>(rb);
+                        rl_cs[a] += i; rl_cs[c] -= i;
+                        // an ideal element's dependent state (rl_dep) jumps: its sets
+                        // are not held (NaN fails the test), as before
+                        if (std::find(rl_dep.begin(), rl_dep.end(), ents[static_cast<Size>(k)].branch_id) != rl_dep.end()) {
+                            rl_cs[a] = rl_cs[c] = std::numeric_limits<Real>::quiet_NaN();
+                        }
+                        rl_cm[a] = std::max(rl_cm[a], std::abs(i));
+                        rl_cm[c] = std::max(rl_cm[c], std::abs(i));
+                        ++rl_cn[a]; ++rl_cn[c];
                     }
-                    rl_cm[a] = std::max(rl_cm[a], std::abs(i));
-                    rl_cm[c] = std::max(rl_cm[c], std::abs(i));
-                    ++rl_cn[a]; ++rl_cn[c];
-                }
+                };
+                sums();
                 const Index rg = ms->rg;
+                // A set no conductance touches (no OFF switch / diode with g_off > 0)
+                // whose currents miss KCL by more than 1e-9 of its OWN largest current
+                // (not the circuit's: a 2 kA choke elsewhere let a 1 uA mismatch through
+                // and the row read V(n) = 1.7e7 V) has no row at x0's currents: they jump
+                // at the instant, flux kept. Each such set takes a flux step Φ (a voltage
+                // impulse); a member L from set a to set b moves by (Φa − Φb)/L, and every
+                // such set meets KCL after: (A L⁻¹ Aᵀ) Φ = −Σ. The histories (rl_hist,
+                // the row's own copy) carry the shared currents, as the branch form's row
+                // reads them (L1 = L2: each takes half). A member with a coupled winding,
+                // or a system the solve does not meet: no row (rl_nokcl), as for a
+                // diverged pin. update-3.0-follow-ups 13.13.
+                auto open_set = [&](Size s) {
+                    return static_cast<Index>(s) != rg && rl_cn[s] >= 2 && !std::isnan(rl_cs[s]) && !ms->leak[s];
+                };
+                bool rl_jump = false;
+                for (const auto& [k, ra, rb] : ms->mem) {
+                    for (const Index r : {ra, rb}) {
+                        const auto s = static_cast<Size>(r);
+                        rl_jump = rl_jump || (open_set(s) && !(std::abs(rl_cs[s]) <= Real{1e-9} * rl_cm[s]));
+                    }
+                }
+                if (rl_jump) [[unlikely]] {
+                    std::vector<Index> sx(rl_uf0.size(), -1);
+                    Index ns = 0;
+                    for (const auto& [k, ra, rb] : ms->mem) {
+                        for (const Index r : {ra, rb}) {
+                            const auto s = static_cast<Size>(r);
+                            if (open_set(s) && sx[s] < 0) sx[s] = ns++;
+                        }
+                    }
+                    DenseMatrix kk = DenseMatrix::Zero(ns, ns);
+                    Vector bv = Vector::Zero(ns);
+                    Real cmax = 0;
+                    for (Size s = 0; s < sx.size(); ++s) {
+                        if (sx[s] < 0) continue;
+                        bv[sx[s]] = -rl_cs[s];
+                        cmax = std::max(cmax, rl_cm[s]);
+                    }
+                    bool solvable = true;
+                    for (const auto& [k, ra, rb] : ms->mem) {
+                        const Index ia = sx[static_cast<Size>(ra)], ib = sx[static_cast<Size>(rb)];
+                        if (ia < 0 && ib < 0) continue;
+                        for (const auto& tc : history.transformer_couplings()) {
+                            solvable = solvable && tc.p_entry_idx != static_cast<Size>(k) &&
+                                       tc.s_entry_idx != static_cast<Size>(k);
+                        }
+                        const Real lk = ents[static_cast<Size>(k)].C_or_L;
+                        if (!(lk > Real{0})) { solvable = false; continue; }
+                        const Real y = Real{1} / lk;
+                        if (ia >= 0) kk(ia, ia) += y;
+                        if (ib >= 0) kk(ib, ib) += y;
+                        if (ia >= 0 && ib >= 0) { kk(ia, ib) -= y; kk(ib, ia) -= y; }
+                    }
+                    Vector phi;
+                    if (solvable) {
+                        phi = kk.colPivHouseholderQr().solve(bv);
+                        solvable = phi.allFinite() && (kk * phi - bv).cwiseAbs().maxCoeff() <= Real{1e-12} * cmax;
+                    }
+                    if (solvable) {
+                        for (const auto& [k, ra, rb] : ms->mem) {
+                            const Index ia = sx[static_cast<Size>(ra)], ib = sx[static_cast<Size>(rb)];
+                            if (ia < 0 && ib < 0) continue;
+                            const Real d = (ia >= 0 ? phi[ia] : Real{0}) - (ib >= 0 ? phi[ib] : Real{0});
+                            rl_hist[2 * static_cast<Size>(k) + 1] += d / ents[static_cast<Size>(k)].C_or_L;
+                        }
+                        sums();
+                    } else {
+                        rl_nokcl = true;
+                    }
+                }
                 for (const auto& [kk, ra, rb] : ms->mem) {
                     const auto k = static_cast<Size>(kk);
                     const auto a = static_cast<Size>(ra), c = static_cast<Size>(rb);
                     auto held = [&](Index r, Size s) -> Index {
-                        return r != rg && rl_cn[s] >= 2 &&
-                               std::abs(rl_cs[s]) <= Real{1e-6} * rl_cm[s] ? r : Index{-1};
+                        // held: its currents meet KCL to 1e-6 of its own, or no conductance
+                        // touches it at all (no OFF switch / diode with g_off > 0: a pin has
+                        // nothing to put a mismatch through, its voltage is only the
+                        // derivative's; a PSFB's pri_pos between L_leak and the primary at a
+                        // zero-current turn-off, 2e-7 A meeting KCL to 2.2e-8 A, read
+                        // 3.1e10 V pinned). A set a g_off touches keeps its mismatch's
+                        // i/g_off, whatever flows elsewhere (a 2 kA choke on its own loop
+                        // held a 5e-5 A mismatch into g_off = 1e-6: 0.261 V for 50 V).
+                        // update-3.0-follow-ups 13.13. (An unleaking set's currents
+                        // were shared above to meet its KCL.)
+                        const bool cand = r != rg && rl_cn[s] >= 2 && !std::isnan(rl_cs[s]);
+                        const bool kcl = std::abs(rl_cs[s]) <= Real{1e-6} * rl_cm[s];
+                        return cand && (kcl || !ms->leak[s]) ? r : Index{-1};
                     };
                     rl_ka[k] = held(ra, a);
                     rl_kb[k] = held(rb, c);
@@ -4780,6 +4928,7 @@ inline SimulationResult run_transient(
                     for (Size k = 0; k < n_nc; ++k) (*ncw)[k].q_prev = rl_ncq[k];
                     for (Size k = 0; k < n_sl; ++k) (*slw)[k].lambda_old = rl_slq[k];
                     mark_cuts();   // the mode stamped now (hold_mode may have re-decided it)
+                    if (rl_nokcl) return false;
                     rl_pin.clear();
                     for (Size k = 0; k < ents.size(); ++k) {
                         if (!is_dep(k) && !rl_cut[k]) rl_pin.push_back(k);
@@ -5893,7 +6042,9 @@ inline SimulationResult run_transient(
             // is exact (F-SB-2). Not an ulp from t: a closure's own tolerance
             // band (1e-9 of a period) must not read an edge at t as already
             // there. The split samples t_prev and places the step's edges itself.
+            const Real carry_t = gate_t;   // the previous step's last gate read
             gate_t = !restart_rule ? t : split ? t_prev : t - gate_back * (t - t_prev);
+            if (split && t_prev == grid_edge_t) [[unlikely]] gate_t = grid_edge_tr;
             if (step_observer || step_observer_in) {
                 (has_ticks ? step_observer : step_observer_in)(t, x_prev);
                 // An observer (or a control tick) may mutate the
@@ -5929,6 +6080,7 @@ inline SimulationResult run_transient(
             // t (the next step's; a source jump is read at its left
             // limit by this step's last solve).
             n_ev = 0;
+            n_rd = 0;
             mode_ev_t = std::numeric_limits<Real>::quiet_NaN();
             ev_overflow = false;
             capture_first = false;   // keep the first solve (diode split)
@@ -5950,20 +6102,60 @@ inline SimulationResult run_transient(
                     }
                     Real e = edge_next;
                     if (e < t) {
-                        topology::SwitchStateMask gate_mask = gate_at(t_prev);
+                        topology::SwitchStateMask gate_mask = gate_at(gate_t);
+                        bool first_ev = true;   // no edge of this step taken yet
                         for (Size q = 0; q < 4 * kMaxStepEvents && e < t; ++q) {
+                            const Real e_next = next_edge_fn(e);
                             if (e < t - snap_piece) {
                                 // A no-op edge (same mask both sides) is
                                 // not an event.
-                                const auto& m = gate_at(e);
-                                if (!(m == gate_mask)) {
-                                    ++result.n_gate_events;
-                                    if (e < t_prev + snap_piece) {
-                                        gate_t = e;
-                                    } else {
-                                        push_ev(e);
+                                const topology::SwitchStateMask* mp = &gate_at(e);
+                                Real e_rd = e;
+                                if (*mp == gate_mask) [[unlikely]] {
+                                    // An edge means the state changes AT e: a schedule whose
+                                    // reported edge and state disagree by round-off ((k+D)P
+                                    // against (t/P) % 1 < D) still reads the old state there,
+                                    // and the switch was held to the next step (duty +4.4 % at
+                                    // D = 0.3612, 1 us). Its new state is read inside the
+                                    // interval to the next edge (rd_at); a no-op edge stays one.
+                                    const Real e_m = mid_to(e, e_next);
+                                    if (e_m > e) {
+                                        const auto& mr = gate_at(e_m);
+                                        if (!(mr == gate_mask)) {
+                                            mp = &mr;
+                                            e_rd = e_m;
+                                        }
                                     }
-                                    gate_mask = m;
+                                    // The other side: a state that flips before the reported
+                                    // edge, across the grid point t_prev (an edge 0.06 dt into
+                                    // the step, the state 0.1 dt early: duty -1.2e-3): the step
+                                    // start read the post-edge state. The interval before the
+                                    // step's first edge keeps the previous step's last state
+                                    // (read again at its time, carry_t) and the edge switches.
+                                    if (*mp == gate_mask && first_ev && carry_t < gate_t) {
+                                        const topology::SwitchStateMask mb = gate_at(carry_t);
+                                        if (!(mb == gate_mask)) {
+                                            early_post = gate_mask;
+                                            gate_mask = mb;
+                                            gate_t = carry_t;
+                                            mp = &early_post;
+                                        }
+                                    }
+                                }
+                                if (!(*mp == gate_mask)) {
+                                    ++result.n_gate_events;
+                                    first_ev = false;
+                                    if (e < t_prev + snap_piece) {
+                                        gate_t = e_rd;
+                                    } else {
+                                        const Size n0 = n_ev;
+                                        push_ev(e);
+                                        if (e_rd != e && n_ev > n0) {
+                                            rd_from[n_rd] = e;
+                                            rd_at[n_rd++] = e_rd;
+                                        }
+                                    }
+                                    gate_mask = *mp;
                                 }
                             } else {
                                 // taken by the sample at t (no gate read
@@ -5971,14 +6163,27 @@ inline SimulationResult run_transient(
                                 ++result.n_gate_events;
                             }
                             edge_from = e;
-                            e = next_edge_fn(e);
+                            e = e_next;
                             edge_next = e;
                         }
                         ev_overflow = ev_overflow || e < t - snap_piece;
                     }
                     // an edge exactly on the grid point t: the next step's
-                    // oracle query (strictly after t) skips it
-                    if (edge_next == t) ++result.n_gate_events;
+                    // oracle query (strictly after t) skips it; that step reads
+                    // the gate at t, or at its right limit when the schedule
+                    // still reads the old side at t (as an inner edge above)
+                    if (edge_next == t) {
+                        ++result.n_gate_events;
+                        // the next step's oracle query, made here (it reuses the memo)
+                        edge_from = t;
+                        edge_next = next_edge_fn(t);
+                        const Real t_r = mid_to(t, edge_next);
+                        const topology::SwitchStateMask m_t = gate_at(t);
+                        if (t_r > t && !(gate_at(t_r) == m_t)) {
+                            grid_edge_t = t;
+                            grid_edge_tr = t_r;
+                        }
+                    }
                 } else {
                     // An opaque switch_fn (F-SB-2): each change between the
                     // step's samples t_prev and t is bisected to snap and
@@ -7508,7 +7713,9 @@ inline SimulationResult run_transient(
                     const bool last = k + 1 == n;
                     const Real hk = last ? (a + h) - ta : hu;
                     const Size j0 = lines.n;
+                    rs_sub.inner = k > 0;
                     lined(lined, rei, ta, hk, k == 0 ? loc : kGamma * hk, k == 0 && ev);
+                    rs_sub.inner = false;
                     // a sub-step's start is quadrature only, no event row
                     if (k > 0 && j0 < lines.n && j0 < lines.cap && lines.t[j0] == ta) lines.held[j0] = true;
                     if (!last) commit_backward_euler(be_commit_h);
@@ -8190,7 +8397,7 @@ inline SimulationResult run_transient(
                             bool be = i == 0 ? restart : true;
                             bool move_at_b = false;   // a located turn-off within snap of b, not last
                             if (i > 0) {
-                                gate_t = ev_s[i - 1];   // post side of the cluster's last edge
+                                gate_t = read_time(ev_s[i - 1]);   // post side of the cluster's last edge
                                 any_split = true;
                                 if (sx.on) [[unlikely]] sx.gate_event(a, gate_t, !ev_overflow);
                             }
@@ -9408,7 +9615,7 @@ inline SimulationResult run_transient(
                               sampled
                                   ? static_cast<long>(result.times.size()) - 1
                                   : -1L,
-                              opts.on_impulse_error, "pwl", result);
+                              opts.on_impulse_error, "pwl", result, true, true);
                 for (const IdealJump& ij : ideal_pending) {
                     record_ideal_fast(ij, sampled
                                               ? static_cast<long>(result.times.size()) - 1 : -1L);

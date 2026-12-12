@@ -8,8 +8,10 @@
 // grid-tied PV, UPS) drive a half-bridge HS/LS pair with a
 // duty cycle that varies sinusoidally at the fundamental
 // frequency. This is "sinusoidal PWM" (SPWM); the carrier is
-// a high-frequency triangular reference (or, equivalently
-// here, a sawtooth — natural sampling).
+// a high-frequency sawtooth (default; trailing-edge
+// modulation) or a centre-aligned triangle (`Carrier::Triangle`),
+// naturally sampled. The two are not equivalent: the carrier
+// sets an inverter's low/high freewheel-diode split.
 //
 // At each instant `t`, the modulation reference is:
 //
@@ -20,9 +22,11 @@
 //
 //   duty(t) = 0.5 + 0.5 · clamp(m(t), -1, 1)       ∈ [0, 1]
 //
-// The HS/LS pair then switches per the symmetric dead-time
-// convention from `make_dead_time_pwm_pair_fn`. Shoot-through
-// is impossible by construction.
+// On the default sawtooth carrier the HS/LS pair then switches
+// per the convention of `make_dead_time_pwm_pair_fn` (the
+// outgoing switch turns off dead_time early); on the triangle
+// carrier the pulse is centred and dead_time is split half each
+// side of both edges. Shoot-through is impossible by construction.
 //
 // The half-bridge mid-point time-average equals:
 //
@@ -65,8 +69,11 @@ namespace pulsim::sources {
 /// `modulation_index ∈ [0, 1]` (out-of-range values still
 /// work — the duty is internally clamped to [0, 1]).
 ///
-/// Symmetric `dead_time` is inserted at each commutation;
-/// shoot-through never occurs.
+/// `carrier` = Sawtooth (default): trailing-edge modulation, HS on
+/// for u < duty - d, LS on for duty <= u < 1 - d (the outgoing
+/// switch turns off `dead_time` early). Triangle: centre-aligned,
+/// HS nominally on for |u - 1/2| < duty/2, `dead_time` carved half
+/// each side of both edges. Shoot-through never occurs.
 ///
 /// `next_edge_after(t)` locates the carrier/reference
 /// crossings by bisection (to the last representable time);
@@ -89,7 +96,8 @@ make_spwm_pair_fn(
     Size num_switches,
     Real dead_time,
     Real carrier_phase     = Real{0},
-    Real modulation_phase  = Real{0}) {
+    Real modulation_phase  = Real{0},
+    Carrier carrier        = Carrier::Sawtooth) {
     if (carrier_frequency <= Real{0}) {
         return constant_schedule(topology::SwitchStateMask{num_switches});
     }
@@ -109,10 +117,25 @@ make_spwm_pair_fn(
         return Real{0.5} + Real{0.5} *
             std::clamp(m_ref, Real{-1}, Real{1});
     };
+    if (carrier == Carrier::Triangle) {
+        return SwitchSchedule{
+            [T_c, d, duty_at, carrier_phase,
+             hs_switch_idx, ls_switch_idx, num_switches](Real t) {
+                const auto p = pwm_phase::cycle_position(t, carrier_phase, T_c);
+                topology::SwitchStateMask mask{num_switches};
+                detail::stamp_leg(mask,
+                    detail::triangle_state(p, detail::triangle_thresholds(duty_at(t), d)),
+                    hs_switch_idx, ls_switch_idx);
+                return mask;
+            },
+            [T_c, d, duty_at, carrier_phase](Real t) {
+                return detail::triangle_next_edge(t, carrier_phase, T_c, d, duty_at);
+            }};
+    }
     return SwitchSchedule{
         [T_c, d, duty_at, carrier_phase,
          hs_switch_idx, ls_switch_idx, num_switches](Real t) {
-            // 2) Standard symmetric dead-time pair logic on the
+            // 2) Trailing-edge dead-time pair logic on the
             //    instantaneous duty.
             const Real duty = duty_at(t);
             const detail::PairThresholds th{duty - d, duty,

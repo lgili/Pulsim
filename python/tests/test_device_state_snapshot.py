@@ -17,6 +17,25 @@ import pulsim as p
 from pulsim._pulsim import SolverSnapshot
 
 
+def _span(snap, name):
+    """(offset, length) of one block of ``dev_state`` in its layout."""
+    widths = {"linear_companion": 2, "saturable_inductor": 7,
+              "nonlinear_capacitor": 3, "lauritzen_diode": 2, "igbt_tail": 2,
+              "pmsm_mna": 9, "external_device": 1}
+    off = 0
+    for n, c in zip(snap.dev_layout_names, snap.dev_layout):
+        if n == name:
+            return off, int(c) * widths[n]
+        off += int(c) * widths[n]
+    raise KeyError(name)
+
+
+def _block(snap, name):
+    """One block of ``dev_state``."""
+    off, n = _span(snap, name)
+    return list(snap.dev_state)[off:off + n]
+
+
 def _all_kinds():
     """A Coss, a Lauritzen diode, a saturable inductor, an IGBT with a
     tail, PWL diodes and linear L / C in one circuit."""
@@ -59,6 +78,7 @@ def _trbdf2(t_end, **kw):
                       switch_fn=fn, **kw)
 
 
+@pytest.mark.deprecated_surface
 def test_the_snapshot_holds_every_block_in_one_vector():
     snap = _pwl(2e-5).final_snapshot
     names = list(snap.dev_layout_names)
@@ -84,18 +104,18 @@ def test_each_block_holds_its_device_s_state_at_the_end(engine):
     charge after its turn-off."""
     res = {"pwl": _pwl, "trbdf2": _trbdf2}[engine](4.27e-5)
     snap = res.final_snapshot
-    sat = list(snap.saturable_history)
+    sat = _block(snap, "saturable_inductor")
     assert sat[1] == pytest.approx(np.asarray(res.i("L"))[-1], rel=1e-12)
     v_l = np.asarray(res.v("sw"))[-1] - np.asarray(res.v("out"))[-1]
     assert sat[2] == pytest.approx(v_l, rel=1e-9)
     assert sat[0] > 0.0                                # flux, i > 0
-    coss = list(snap.coss_history)
+    coss = _block(snap, "nonlinear_capacitor")
     v_cj = np.asarray(res.v("vin"))[-1] - np.asarray(res.v("sw"))[-1]
     assert coss[0] == pytest.approx(v_cj, rel=1e-9, abs=1e-12)
-    assert list(snap.igbt_tail_history)[0] > 0.0      # stored tail charge
+    assert _block(snap, "igbt_tail")[0] > 0.0        # stored tail charge
     # Lauritzen q_M ~ tau * i_D near steady conduction (tau = 1e-7 s):
     # tells its block from the IGBT tail's, which is 2 wide as well
-    q_m = list(snap.lauritzen_history)[0]
+    q_m = _block(snap, "lauritzen_diode")[0]
     assert q_m == pytest.approx(1e-7 * np.asarray(res.i("RL"))[-1], rel=2e-2)
     assert np.array_equal(np.asarray(snap.x), np.asarray(res.states)[-1])
 
@@ -212,7 +232,11 @@ def test_a_lost_coss_block_is_caught_in_both_directions(first_engine,
     the lost charge through the conducting D1."""
     first = _RUN[first_engine](_T_SPLIT)
     snap = first.final_snapshot
-    snap.coss_history = [0.0] * len(list(snap.coss_history))
+    off, n_coss = _span(snap, "nonlinear_capacitor")
+    assert n_coss == 3
+    state = list(snap.dev_state)
+    state[off:off + n_coss] = [0.0] * n_coss      # the block dropped
+    snap.dev_state = state
     second = _RUN[second_engine](1e-4, resume_from=snap)
     full = _RUN[second_engine](1e-4)
     errs = _seam_errors(second_engine, second, full)
@@ -260,6 +284,7 @@ def test_a_snapshot_of_another_circuit_is_refused_by_block_name():
                        resume_from=snap)
 
 
+@pytest.mark.deprecated_surface
 def test_a_pulsim_2_0_pickle_resumes_like_the_snapshot_it_came_from():
     first = _pwl(4.2e-5)
     snap = first.final_snapshot
@@ -280,6 +305,7 @@ def test_a_pulsim_2_0_pickle_resumes_like_the_snapshot_it_came_from():
     assert np.array_equal(np.asarray(a.states), np.asarray(b.states))
 
 
+@pytest.mark.deprecated_surface
 def test_a_dev_state_without_its_layout_is_refused():
     snap = _pwl(4.2e-5).final_snapshot
     values = list(snap.dev_state)
@@ -321,6 +347,7 @@ def test_a_version_3_pickle_loads_and_resumes_on_a_restarted_grid():
     assert np.array_equal(np.asarray(a.states), np.asarray(b.states))
 
 
+@pytest.mark.deprecated_surface
 @pytest.mark.parametrize("path", ["legacy", "interface"])
 def test_every_pickle_layout_resumes_the_stored_charge_kinds_on_both_paths(path):
     """Every layout this Pulsim reads (2.0: 10/11/12 fields; version 3:

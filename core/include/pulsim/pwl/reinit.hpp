@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -51,6 +52,96 @@ namespace pulsim::pwl {
         scale += std::abs(i);
     }
     return std::abs(k) <= Real{1e-9} * scale;
+}
+
+/// The impulse charge [C] KCL puts through each branch (from -> to) at a capacitor
+/// loop's jump, when the capacitors' jumps take `cap_out(n)` out of node n (C·Δv,
+/// from -> to). A branch can carry an impulse when it is a switch or diode ON under
+/// `m`, or any kind but a resistor, inductor, capacitor or current source (a source,
+/// a transformer, a Newton device). Peeled: first each such branch at a terminal
+/// where it is the only one (±cap_out there), then, until nothing changes, at a node
+/// where every other one is decided (a chain of switches). NaN: undecided (a cycle
+/// of such branches); 0 through a branch that cannot carry one, and 0 through any
+/// branch that is not a switch, diode or Newton device (a source's current integral
+/// leaves the impulse out on every engine). One rule for every engine's record.
+/// loop_impulsive: the branches that can carry an impulse under `m` (1) or not (0).
+template <class Mask>
+[[nodiscard]] std::vector<char> loop_impulsive(const topology::Graph& graph, const DevicePool& pool,
+                                               const Mask& m) {
+    using SK = DevicePool::StoredKind;
+    const auto nb = static_cast<Size>(graph.num_branches());
+    std::vector<char> imp(nb, char{1});
+    Size k = 0;
+    for (Index b = 0; b < graph.num_branches(); ++b) {
+        const bool sw = graph.branch(b).kind == topology::BranchKind::Switch;
+        const Size ks = sw ? k++ : Size{0};
+        if (!pool.is_registered(b)) continue;
+        switch (pool.kind_of(b)) {
+        case SK::Switch: case SK::Diode:
+            if (sw) imp[static_cast<Size>(b)] = ks < m.size() && m.get(ks) ? char{1} : char{0};
+            break;
+        case SK::Resistor: case SK::Inductor: case SK::SaturableInductor:
+        case SK::Capacitor: case SK::NonlinearCapacitor: case SK::CurrentSource:
+        case SK::SineCurrentSource: case SK::PulseCurrentSource: case SK::PwlCurrentSource:
+            imp[static_cast<Size>(b)] = char{0};
+            break;
+        default: break;
+        }
+    }
+    return imp;
+}
+
+/// The charges themselves (the rule above).
+template <class Mask, class CapOut>
+[[nodiscard]] std::vector<Real> loop_charges(const topology::Graph& graph, const DevicePool& pool,
+                                             const Mask& m, CapOut&& cap_out) {
+    const auto nb = static_cast<Size>(graph.num_branches());
+    const auto imp = loop_impulsive(graph, pool, m);
+    std::vector<std::vector<Index>> at(static_cast<Size>(graph.num_nodes()));
+    for (Index b = 0; b < graph.num_branches(); ++b) {
+        const auto& br = graph.branch(b);
+        if (!imp[static_cast<Size>(b)] || br.from == br.to) continue;
+        for (const Index n : {br.from, br.to})
+            if (stamping::node_is_active(n) && n < graph.num_nodes()) at[static_cast<Size>(n)].push_back(b);
+    }
+    std::vector<Real> q(nb, Real{0});   // a branch that cannot carry one: none
+    std::vector<char> known(nb, char{0});
+    for (Size b = 0; b < nb; ++b)
+        if (imp[b]) q[b] = std::numeric_limits<Real>::quiet_NaN();
+    // pass 0: alone at a terminal (the earlier rule, bit for bit); then the peel
+    for (bool first = true, changed = true; changed; first = false) {
+        changed = first;
+        for (Index b = 0; b < graph.num_branches(); ++b) {
+            if (!imp[static_cast<Size>(b)] || known[static_cast<Size>(b)]) continue;
+            const auto& br = graph.branch(b);
+            if (br.from == br.to) continue;
+            for (const Index n : {br.from, br.to}) {
+                if (!stamping::node_is_active(n) || n >= graph.num_nodes()) continue;
+                Real r = 0;
+                bool ok = true;
+                for (const Index c : at[static_cast<Size>(n)]) {
+                    if (c == b) continue;
+                    if (first || !known[static_cast<Size>(c)]) { ok = false; break; }
+                    r += graph.branch(c).from == n ? q[static_cast<Size>(c)] : -q[static_cast<Size>(c)];
+                }
+                if (!ok) continue;
+                const Real s = first ? cap_out(n) : r + cap_out(n);
+                q[static_cast<Size>(b)] = n == br.from ? -s : s;
+                known[static_cast<Size>(b)] = 1;
+                changed = changed || !first;
+                break;
+            }
+        }
+    }
+    // shortcut: only a switch / diode / Newton device books its charge; a source (or a
+    // transformer) keeps 3.1.0's reading, regular part only (a v*i probe of a source across
+    // an uncharged capacitor would otherwise refuse), until every engine lists sources alike
+    for (Index b = 0; b < graph.num_branches(); ++b) {
+        const auto kind = graph.branch(b).kind;
+        if (kind != topology::BranchKind::Switch && kind != topology::BranchKind::Nonlinear)
+            q[static_cast<Size>(b)] = 0;
+    }
+    return q;
 }
 
 /// The last committed mode and the D4 records made against it.
@@ -121,7 +212,7 @@ public:
                 const topology::SwitchStateMask& stamped, const Vector& x_prev,
                 const Vector& x, Real t_prev, long sample, bool on_impulse_error,
                 const char* engine, solver::SimulationResult& result,
-                bool gated_only = true) {
+                bool gated_only = true, bool charges = false) {
         const auto ent = entering(structure, stamped, gated_only);
         const auto& deps = structure.check(stamped, true).dependent;
         std::vector<char> grouped(deps.size(), 0);
@@ -159,7 +250,7 @@ public:
             }
             if (grp.size() > 1) {
                 record_group_(deps, grp, d, cut, stamped, x_prev, x, t_prev, sample,
-                              on_impulse_error, engine, result);
+                              on_impulse_error, engine, result, charges);
                 continue;
             }
             std::vector<Real> xa, xb, mm;
@@ -212,6 +303,12 @@ public:
             }
             rec.sample = sample;
             rec.cause = cause_(d, stamped);
+            if (charges && !cut) {
+                std::vector<Real> dq;   // C·Δv of each state: -sign·λ
+                for (Size j = 0; j < d.states.size(); ++j)
+                    dq.push_back(-static_cast<Real>(d.signs[j]) * rec.lambda);
+                charges_(rec, d.elements, d.states, dq, stamped);
+            }
             if (on_impulse_error) {
                 std::string sts;
                 for (const auto& s : rec.states) {
@@ -250,7 +347,7 @@ private:
                        const DependentStructure& d, bool cut,
                        const topology::SwitchStateMask& stamped, const Vector& x_prev,
                        const Vector& x, Real t_prev, long sample, bool on_impulse_error,
-                       const char* engine, solver::SimulationResult& result) {
+                       const char* engine, solver::SimulationResult& result, bool charges) {
         std::vector<Index> st;
         for (const Size g : grp)
             for (const Index b : deps[g].states)
@@ -293,11 +390,14 @@ private:
         solver::ReinitRecord rec;
         rec.t = t_prev;
         rec.kind = cut ? "cut_set" : "capacitor_loop";
+        std::vector<Index> els;
         for (const Size g : grp)
             for (const Index el : deps[g].elements) {
                 const std::string nm(graph_.branch_name(el));
-                if (std::find(rec.devices.begin(), rec.devices.end(), nm) == rec.devices.end())
+                if (std::find(rec.devices.begin(), rec.devices.end(), nm) == rec.devices.end()) {
                     rec.devices.push_back(nm);
+                    els.push_back(el);
+                }
             }
         for (const Index b : st) rec.states.emplace_back(graph_.branch_name(b));
         rec.lambda = lam[row_d];
@@ -306,6 +406,12 @@ private:
         rec.projection_gap = (proj - xb).cwiseAbs().maxCoeff();
         rec.sample = sample;
         rec.cause = cause_(d, stamped);
+        if (charges && !cut) {
+            const Vector ktl = k.transpose() * lam;   // C·Δv of each state: -(Kᵀλ)
+            std::vector<Real> dq;
+            for (Index j = 0; j < nu; ++j) dq.push_back(-ktl[j]);
+            charges_(rec, els, st, dq, stamped);
+        }
         if (on_impulse_error) {
             std::string sts;
             for (const auto& s : rec.states) sts += (sts.empty() ? "" : ", ") + s;
@@ -320,6 +426,22 @@ private:
                             rec.lambda, cut ? "V*s" : "C", rec.dW));
         }
         result.reinit_records.push_back(std::move(rec));
+    }
+
+    /// rec.charges: loop_charges through `els` from the states' jumps `dq` (C·Δv).
+    void charges_(solver::ReinitRecord& rec, const std::vector<Index>& els,
+                  const std::vector<Index>& st, const std::vector<Real>& dq,
+                  const topology::SwitchStateMask& m) const {
+        const auto q = loop_charges(graph_, pool_, m, [&](Index n) {
+            Real s = 0;
+            for (Size j = 0; j < st.size(); ++j) {
+                const auto& br = graph_.branch(st[j]);
+                if (br.from == n) s += dq[j];
+                if (br.to == n) s -= dq[j];
+            }
+            return s;
+        });
+        for (const Index el : els) rec.charges.push_back(q[static_cast<Size>(el)]);
     }
 
     /// The element of `d` whose bit changed since the last committed mode,

@@ -428,6 +428,10 @@ struct NewtonCounters {
     std::uint64_t factorizations    = 0;  ///< full numeric factorisations
     std::uint64_t partial_refactors = 0;  ///< low-rank refactors (stage B)
     std::uint64_t lm_attempts       = 0;  ///< LM factorisation attempts
+    /// LM solves accepted with the residual under tol_res but the last step not
+    /// under tol_dx: at the LM floor (no improving step) or after a stalled run
+    /// of requested LM's plain finishing steps. simulate() warns when > 0.
+    std::uint64_t lm_floor_accepts  = 0;
     /// Iterations of each Newton call, in call order (saturates at 65535).
     std::vector<std::uint16_t> iterations_per_solve;
 };
@@ -721,9 +725,15 @@ struct SimulationResult {
     std::vector<Size> right_limit_index;
     std::vector<Real> right_limit_states;
     std::vector<std::uint8_t> right_limit_switch_bits;
-    /// trbdf2: how many right limits a gate edge stored (the rest are diode
-    /// landings'). -1: not known (another engine, or the arrays were set).
+    /// trbdf2: how many right limits a step starts from: a gate edge's, a start
+    /// settle's or a chatter break's (the rest are diode landings'). -1: not known
+    /// (another engine, or the arrays were set).
     std::int64_t gate_edge_right_limits = -1;
+    /// The stored rows that are no step's end (increasing): trbdf2's post-edge and
+    /// post-event probe rows, the state a probe reached just after an event (the
+    /// next step starts from the event's row, at its right limit). Every other row
+    /// is a step's end. Empty on the other engines.
+    std::vector<Size> probe_rows;
     std::vector<Size> inner_event_after;
     std::vector<Real> inner_event_times;
     std::vector<Real> inner_event_left, inner_event_right;
@@ -1011,6 +1021,8 @@ inline void decimate_accepted(SimulationResult& r, Size n) {
     take(r.times, 1);
     for (auto& k : r.right_limit_index) if (k < N) k = new_of[k];
     for (auto& k : r.inner_event_after) if (k < N) k = new_of[k];
+    std::erase_if(r.probe_rows, [&](Size k) { return k >= N || !keep[k]; });
+    for (auto& k : r.probe_rows) k = new_of[k];
     if (!r.quadrature_after.empty()) {   // a line start only where its step stays whole
         const Size w = r.event_limit_width, nb = r.event_limit_switches;
         Size out = 0;

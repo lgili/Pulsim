@@ -100,6 +100,8 @@ py::dict trbdf2_dict(const solver::TrBdf2Options& o) {
     d["on_impulse_error"] = o.on_impulse_error;
     d["mode_selection"] = o.mode_selection;
     d["integrator"] = o.integrator;
+    d["interp_tol"] = o.interp_tol;
+    d["edge_limits"] = o.edge_limits;
     return d;
 }
 
@@ -196,6 +198,8 @@ void init_module(py::module_& m) {
                        &RunOptions::enable_newton_line_search)
         .def_readwrite("enable_newton_lm", &RunOptions::enable_newton_lm)
         .def_readwrite("newton_roundoff_budget", &RunOptions::newton_roundoff_budget)
+        .def_readwrite("interp_tol", &RunOptions::interp_tol)
+        .def_readwrite("edge_limits", &RunOptions::edge_limits)
         .def_readwrite("max_event_iterations", &RunOptions::max_event_iterations)
         .def_readwrite("strict_event_iterations",
                        &RunOptions::strict_event_iterations)
@@ -359,8 +363,10 @@ void init_module(py::module_& m) {
             else if (key == "inductor_freeze_di_max") o.inductor_freeze_di_max = real(key, v);
             else if (key == "inductor_abs_clamp") o.inductor_abs_clamp = real(key, v);
             else if (key == "split_snap") o.split_snap = real(key, v);
+            else if (key == "interp_tol") o.interp_tol = real(key, v);
             else if (key == "voltage_sanity_factor") o.voltage_sanity_factor = real(key, v);
             else if (key == "enable_nonlinear_refresh") o.enable_nonlinear_refresh = flag(key, v);
+            else if (key == "edge_limits") o.edge_limits = flag(key, v);
             else if (key == "enable_newton_line_search") o.enable_newton_line_search = flag(key, v);
             else if (key == "enable_newton_lm") o.enable_newton_lm = flag(key, v);
             else if (key == "enable_substep_state_correction") o.enable_substep_state_correction = flag(key, v);
@@ -424,15 +430,6 @@ void init_module(py::module_& m) {
           py::arg("options"),
           "The fixed-step driver's SimulationOptions resolved from a "
           "RunOptions (sim::to_simulation_options).");
-    // A module function (not a method) so profilers see the kernel run as
-    // one C call, as they see run_transient.
-    m.def("_run_simulation",
-          [](sim::Simulation& s) {
-              py::gil_scoped_release rel;
-              return s.run();
-          },
-          py::arg("simulation"),
-          "Simulation.run() without the result handles: simulate()'s call.");
     m.def("_to_trbdf2_options",
           [](const RunOptions& o) { return trbdf2_dict(sim::to_trbdf2_options(o)); },
           py::arg("options"),
@@ -707,6 +704,16 @@ void init_module(py::module_& m) {
         .def_property_readonly("trbdf2_stats", [](const sim::Simulation& s) {
                 return pulsim_bindings_common::trbdf2_stats_dict(s.trbdf2_stats());
             });
+    // Bound after Simulation so its signature names the class.
+    // A module function (not a method) so profilers see the kernel run as
+    // one C call, as they see run_transient.
+    m.def("_run_simulation",
+          [](sim::Simulation& s) {
+              py::gil_scoped_release rel;
+              return s.run();
+          },
+          py::arg("simulation"),
+          "Simulation.run() without the result handles: simulate()'s call.");
 }
 
 }  // namespace pulsim_sim_bindings

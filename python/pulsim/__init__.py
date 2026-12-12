@@ -106,7 +106,6 @@ from ._pulsim import (  # type: ignore[import-not-found]
     ThreePhaseLegIndices,
     make_three_phase_spwm_fn,
     make_phase_shift_full_bridge_fn,
-    make_combined_switch_fn,
     # What the helpers above return: mask + analytic next_edge_after.
     SwitchSchedule,
     # Bridge.12 — native PWM switch_fn classes for the DSED engine.
@@ -1084,6 +1083,7 @@ load_yaml_file = _yaml_retired_as_retired_error(load_yaml_file)
 from ._refusal import unsupported as _unsupported  # noqa: E402
 from ._refusal import _UnsupportedNotImplemented  # noqa: E402
 from ._control_plan import compose_control as _compose_control  # noqa: E402
+from ._control_plan import make_combined_switch_fn  # noqa: E402  (records the known bits)
 from ._control_plan import monitor_flags as _monitor_flags  # noqa: E402
 from ._control_state import save_into as _save_control_state  # noqa: E402
 from ._pulsim import RunOptions  # type: ignore[import-not-found]  # noqa: E402
@@ -2098,8 +2098,8 @@ def _zero_newton_iterations_is_none(n):
     if n is not None and n == 0:  # False too: it was "not set" (False == 0)
         _planning.emit("deprecated_option",
             "simulate(max_newton_iterations=0): 0 as 'the default' is "
-            "deprecated; pass None (the default, 50). From the next release "
-            "0 is refused.", DeprecationWarning, stacklevel=4)
+            "deprecated; pass None (the default, 50). 0 is refused "
+            "from 4.0.", DeprecationWarning, stacklevel=4)
         return None
     return n
 
@@ -2660,6 +2660,8 @@ def simulate(
     output_rtol: Optional[float] = None,
     record_currents: "Optional[Sequence[str]]" = None,
     dt_out: Optional[float] = None,
+    interp_tol: Optional[float] = None,
+    edge_limits: Optional[bool] = None,
 ) -> SimulationResult:
     """Build the cache and run a transient simulation.
 
@@ -2934,6 +2936,11 @@ def simulate(
         them (default 130, ten times the worst honest run measured).
         One more raises :class:`NewtonRoundoffBudgetExceeded`, a
         :class:`SimulationAborted` with the partial result.
+        On ``trbdf2`` an accept whose last Newton step is within the
+        rounding of the iterate's own magnitudes is not counted, also
+        when the state stays large from step to step (a 1e12 V run
+        completes at any budget); the budget then stops only runs of
+        accepts that a start state larger than the iterate let through.
     sensitivities
         ``engine='dsed'`` only (every other engine refuses it):
         parameter names ``"<component>.<field>"`` (``R``, ``L``,
@@ -3103,6 +3110,44 @@ def simulate(
         ``integrator='rk45'``), ``resume_from``, sensitivities, a numeric
         (non-exact) segment and the junction temperature loop.
 
+    interp_tol
+        ``engine='trbdf2'`` only, default ``None`` (1e-3; ``0`` = off, the
+        step control before 3.2). The stage-point interpolation test: a
+        TR-BDF2 step is rejected and retaken smaller when its trapezoidal
+        stage (at ``t + (2-sqrt(2))*h``) lies farther than
+        ``interp_tol*S + atol`` from the straight line between the step's
+        two ends, on any node voltage or branch current (``S``: the largest
+        ``|value|`` the node voltages, or the branch currents, of that
+        unknown's connected part of the circuit have reached, so a far rail
+        or a thermal network does not set it); its ratio also
+        bounds how fast the next step grows. The truncation estimate sees
+        only capacitor voltages and inductor currents; a switch node with
+        no capacitance commutates on node voltages and branch currents
+        alone, and without the test an IGBT leg's turn-on energy read
+        +396 % and a 48 V buck's turn-off -14 %. Exempt: restart steps,
+        ESDIRK43, the run's first step (its start state need not be
+        consistent), steps at or below ``min(1e-4*h_max, 1e-2*r)`` (``h_max``
+        the step ceiling, ``r`` the shortest rise or fall of a pulse
+        source), deviations within
+        the linear solve's round-off (10x ``tol_newton_dx`` on Newton
+        steps), and a step whose deviation does not fall as the step
+        shrinks (a jump no step resolves).
+        ``res._trbdf2_stats['n_interp_rejects']`` counts its rejects and
+        ``['n_interp_standdowns']`` the spans it stood down over (split
+        ``_jump`` / ``_floor`` / ``_newton``). It costs time as well as
+        steps; ``docs/solvers.md`` tabulates both.
+        Refused by name on the other engines.
+
+    edge_limits
+        ``engine='trbdf2'`` only, default ``None`` (True). Stores the right
+        limit of every gate edge (``res.right_limit_index``), including a
+        linear circuit's, whose restart solves none, of a start settle that
+        changed the mode, and of a chatter break's decision; the views and
+        ``res.avg`` read them. ``False``: the records before 3.2 (they cost
+        up to 4.4 % of the wall time of a shipped PWM run with thousands of
+        edges). Refused by name on the other
+        engines, which always store their events' right limits.
+
     Returns
     -------
     SimulationResult
@@ -3165,15 +3210,15 @@ def simulate(
             step_observer, start_from_dc_op, enable_nonlinear_refresh,
             max_newton_iterations, max_event_iterations, strict_event_iterations,
             max_dt_halvings, voltage_sanity_factor, store_every, auto_regularize,
-            tol_newton_dx, tol_newton_res, enable_newton_line_search) + (
-            enable_newton_lm, newton_roundoff_budget,
+            tol_newton_dx, tol_newton_res, enable_newton_line_search,
+            enable_newton_lm, newton_roundoff_budget) + (
             enable_substep_state_correction, discontinuity_restart, split_snap,
             resolution_diagnostics, on_impulse, device_path,
             inductor_freeze_di_max, inductor_abs_clamp, progress, initial_state,
             should_continue, closed_loops, live_stream, mmc_arms, on_cache,
             controller_period, resume_from, control_tick, solver, sensitivities,
             mode_selection, allow_implicit_segments, undriven, recorders, output_rtol,
-            record_currents, dt_out)))
+            record_currents, dt_out, interp_tol, edge_limits)))
         try:
             res = (_step_sensitivities(plan, sensitivities)
                    if sensitivities is not None
@@ -3462,10 +3507,15 @@ def _compose(builder, closed_loops, step_observer, controller_period,
     switch_fn, and the graphs' driven sources summed into b_extra_fn.
     Returns ``(control_plan, b_extra_fn)``; `_compose_for` specialises the
     plan for the engine the run lands on."""
-    if control_tick not in ("label", "state"):
-        raise _options_error("control_tick",
-            f"simulate(control_tick={control_tick!r}): use 'state' (the "
-            "default) or 'label'")
+    if control_tick != "state":   # one test on the common path (overhead ratchet)
+        if control_tick != "label":
+            raise _options_error("control_tick",
+                f"simulate(control_tick={control_tick!r}): use 'state' (the "
+                "default) or 'label'")
+        _planning.emit("deprecated_option",
+            "simulate(control_tick='label') is deprecated and removed in "
+            "4.0: 2.x's label time; use control_tick='state' (the default) "
+            "or leave it unset.", DeprecationWarning, stacklevel=4)
     _plan = _compose_control(builder, closed_loops, step_observer,
                              controller_period, switch_fn,
                              resume=resume_from is not None,
@@ -3632,6 +3682,9 @@ def _route(
     fixed step), the mode-selection 'auto' rule, and the refusals of the
     engine landed on. Returns ``(engine, route_reasons, mode_selection,
     mode_auto)``."""
+    if start_from_dc_op and _plan.c_graph is not None:
+        from .c_block import warn_dc_op_with_c_blocks
+        warn_dc_op_with_c_blocks(builder)
     _auto_exact = []
     if engine == "auto" and _planning.AUTO_EXACT_ROUTE and (dt is None or dt <= 0) \
             and not _AUTO_EXACT_OFF.get():
@@ -3904,7 +3957,7 @@ def _plan_run(
     should_continue, closed_loops, live_stream, mmc_arms, on_cache,
     controller_period, resume_from, control_tick, solver, sensitivities,
     mode_selection, allow_implicit_segments, undriven, recorders, output_rtol,
-    record_currents, dt_out,
+    record_currents, dt_out, interp_tol, edge_limits,
 ):
     """simulate()'s keywords resolved, above the engine dispatch
     (add-kernel-simulation-object Stage A): every statement here applies
@@ -3916,15 +3969,15 @@ def _plan_run(
         step_observer, start_from_dc_op, enable_nonlinear_refresh,
         max_newton_iterations, max_event_iterations, strict_event_iterations,
         max_dt_halvings, voltage_sanity_factor, store_every, auto_regularize,
-        tol_newton_dx, tol_newton_res, enable_newton_line_search) + (
-        enable_newton_lm, newton_roundoff_budget,
+        tol_newton_dx, tol_newton_res, enable_newton_line_search,
+        enable_newton_lm, newton_roundoff_budget) + (
         enable_substep_state_correction, discontinuity_restart, split_snap,
         resolution_diagnostics, on_impulse, device_path,
         inductor_freeze_di_max, inductor_abs_clamp, progress, initial_state,
         should_continue, closed_loops, live_stream, mmc_arms, on_cache,
         controller_period, resume_from, control_tick, solver, sensitivities,
         mode_selection, allow_implicit_segments, undriven, recorders, output_rtol,
-        record_currents, dt_out))
+        record_currents, dt_out, interp_tol, edge_limits))
     # ---- LoadedCircuit (YAML) + the run window. ----
     # Above everything else, so every engine sees the same t_end / dt.
     # A YAML whose run settings did not load (no top-level
@@ -4081,10 +4134,11 @@ def _plan_run(
 
     if enable_nonlinear_refresh is not None:
         _planning.emit("deprecated_option",
-            "simulate(enable_nonlinear_refresh=...) is deprecated and will "
-            "be removed: the kernel stamps every Newton device itself "
-            "(add-unified-device-interface). True is the default "
-            "behaviour; False is refused on a circuit with Newton devices.",
+            "simulate(enable_nonlinear_refresh=...) is deprecated and "
+            "removed in 4.0: the kernel stamps every Newton device itself "
+            "(add-unified-device-interface); omit the keyword. True is the "
+            "default behaviour; False is refused on a circuit with Newton "
+            "devices.",
             DeprecationWarning, stacklevel=3)  # (one frame below simulate)
     # The bundle's 0 (SolverOptions(max_newton_iterations=0)), too.
     if max_newton_iterations is not None:
@@ -4112,7 +4166,8 @@ def _plan_run(
         "on_cache": on_cache, "sensitivities": sensitivities,
         "mode_selection": mode_selection,
         "allow_implicit_segments": allow_implicit_segments,
-        "output_rtol": output_rtol, "dt_out": dt_out,
+        "output_rtol": output_rtol, "dt_out": dt_out, "interp_tol": interp_tol,
+        "edge_limits": edge_limits,
     }
 
     # ---- Validate first — fail fast on user mistakes (DSED side). ----
@@ -4138,10 +4193,17 @@ def _plan_run(
     # Newton kinds; 'interface' refuses an unported kind by name.
     # None: _plan.DEFAULT_DEVICE_PATH on the engine the run lands on (the
     # exact engine stamps its own: resolved after the route).
-    if device_path is not None and device_path not in ("legacy", "interface"):
-        raise _options_error("device_path",
-                             f"simulate(device_path={device_path!r}): "
-                             "expected 'legacy' or 'interface'")
+    if device_path is not None:   # one test on the common path (overhead ratchet)
+        if device_path not in ("legacy", "interface"):
+            raise _options_error("device_path",
+                                 f"simulate(device_path={device_path!r}): "
+                                 "expected 'legacy' or 'interface'")
+        if device_path == "legacy":
+            _planning.emit("deprecated_option",
+                "simulate(device_path='legacy') is deprecated and removed in "
+                "4.0 with the hand stamps it selects; use "
+                "device_path='interface' (the default on pwl and trbdf2) or "
+                "leave it unset.", DeprecationWarning, stacklevel=3)
     # add-high-order-stiff-integrator: ESDIRK4(3) takes the variable-step
     # engine's steps; the fixed clock and the exact engine refuse it by name.
     if integrator == "esdirk43" and engine in ("pwl", "dsed"):
@@ -4436,7 +4498,8 @@ def _plan_run(
             newton_roundoff_budget=newton_roundoff_budget,
             on_impulse=on_impulse, device_path=device_path,
             mode_selection=mode_selection, integrator=integrator,
-            store_every=store_every)   # Decimate{n} on the accepted grid (8.1)
+            store_every=store_every,   # Decimate{n} on the accepted grid (8.1)
+            interp_tol=interp_tol, edge_limits=edge_limits)
         _n_sw = builder.graph.num_switches
         if switch_fn is None:
             switch_fn = (_undriven("trbdf2", builder) if _undriven_plan is None
@@ -4823,7 +4886,9 @@ def _run_trbdf2(plan):
                 device_path=_device_path,
                 mode_selection=_to["mode_selection"],
                 integrator=_to["integrator"],
+                interp_tol=_to["interp_tol"],
                 cont_chain=_plan.continuous_chain,
+                edge_limits=_to["edge_limits"],
             )
     except SimulationAborted as _aborted:
         try:
@@ -5491,6 +5556,20 @@ def _off_tick_grid(cxx, t_start: float, origins=()) -> bool:
     return False
 
 
+def _warn_newton_lm_floor(eng, n_lm) -> None:
+    """Requested LM accepted solves at its floor (result.newton.lm_floor_accepts)."""
+    _planning.emit("newton_lm_floor",
+        f"{eng}: {n_lm} Levenberg-Marquardt Newton solve(s) were "
+        f"accepted with the residual under tol_newton_res but the last "
+        f"step not under tol_newton_dx: no damped step improved the "
+        f"residual any further, or the plain finishing steps stalled at "
+        f"round-off. A small residual alone does not bound the state on a "
+        f"row a small conductance holds (1e-9 A into 1e-9 S is a volt). "
+        f"Check result.newton.lm_floor_accepts; cross-check with "
+        f"enable_newton_lm=False or on the other transient engine.",
+        stacklevel=5)
+
+
 def _warn_newton_roundoff(res, eng) -> None:
     """add-newton-roundoff-acceptance: say when a transient Newton
     solve was accepted at roundoff level instead of aborting."""
@@ -5512,6 +5591,12 @@ def _warn_newton_roundoff(res, eng) -> None:
             f"More than 130 consecutive accepts abort the run. Check "
             f"result.newton_roundoff_accepts.",
             stacklevel=4)
+    try:   # (the common path's bytecodes are ratcheted: test_simulate_overhead)
+        n_lm = res.newton.lm_floor_accepts
+    except AttributeError:   # a test's stand-in result
+        n_lm = 0
+    if n_lm:
+        _warn_newton_lm_floor(eng, n_lm)
 
 
 def _set_run_info(res, engine: str, stats=None) -> None:
@@ -5958,10 +6043,21 @@ def _auto_check_voltage_sanity(res, builder, factor, dt=None):
         return _warn_impulse_voltage(res, builder, f, dt)
     if volt is not None and volt.node >= 0:
         res._implausible_voltage = volt
-        _planning.emit("implausible_voltage",
-            "simulate(): " + _pulsim_module.describe_implausible_voltage(
-                builder.graph, builder.pool, volt),
-            stacklevel=4)
+        msg = _pulsim_module.describe_implausible_voltage(builder.graph, builder.pool, volt)
+        nb = (getattr(res, "_trbdf2_stats", None) or {}).get("n_chatter_breaks", 0)
+        cut = msg.find(" Nothing in the solver is wrong")
+        if nb and cut >= 0:   # the engine's own decision can be the cause (known-limitations)
+            msg = msg[:cut] + (
+                f" On engine='trbdf2' these rows can be the engine's error instead: the run "
+                f"broke {nb} diode chatter(s) by deciding a diode from a step's end, and where "
+                "that decision was wrong (a phase current crossing zero in a dead band: the "
+                "diode turned back on, carried the reverse current for one step, and the "
+                "opposite diode took it) the OFF devices' g_off carry that current, so the "
+                "stored node voltages near that instant are wrong while the inductor currents "
+                "stay close. Check that instant on engine='dsed' or with "
+                "integrator='esdirk43' (docs/known-limitations.md, 'A phase current "
+                "crossing zero inside a dead band').")
+        _planning.emit("implausible_voltage", "simulate(): " + msg, stacklevel=4)
 
 
 def _warn_impulse_voltage(res, builder, f, dt):

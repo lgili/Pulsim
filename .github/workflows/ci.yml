@@ -205,6 +205,17 @@ jobs:
         run: |
           pip install matplotlib
 
+      # The byte-for-byte stub check (add-ai-usage-guide 8.1): the pinned
+      # pybind11-stubgen comes with `.[dev]`; the script reads the installed
+      # extension (no in-repo build here) and exits 1 with a diff if stale.
+      - name: Check the type stub (_pulsim.pyi)
+        if: runner.os == 'Linux' && matrix.python-version == '3.12'
+        # Never run before it landed (no stubgen on the dev machine): it reports
+        # without failing the leg until one run has been seen green.
+        continue-on-error: true
+        run: |
+          python scripts/generate_stubs.py --check
+
       - name: Run Python tests
         run: |
           # the reference harness runs in its own job (reference-smoke)

@@ -130,7 +130,16 @@ def run_transient_adaptive(builder,
         Concatenated `times` and `states` across all segments, plus
         the per-segment `dt_history` and accept/reject counters.
     """
+    import warnings
+
     import pulsim as _v2
+
+    # refactor-unified-transient-stepper 11.2 / remove-2x-legacy-paths 6.2
+    warnings.warn(
+        "run_transient_adaptive is deprecated and removed in 4.0 (fixed-step "
+        "segments resized from outside the kernel); use "
+        "simulate(..., engine='trbdf2'), the kernel's variable step.",
+        DeprecationWarning, stacklevel=2)
 
     names = getattr(builder, "_device_loss_names", lambda: [])()
     if names:

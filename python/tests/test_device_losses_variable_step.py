@@ -181,11 +181,7 @@ def test_trbdf2_resume_continues_the_loss_record():
     """Item 4 on trbdf2: the resumed run's record continues the first run's
     (events, ledgers, heat in flight); trbdf2 resumes to its tolerance, so
     the totals agree with the uninterrupted run to that tolerance.
-    rtol 1e-8 (was 1e-6, where this run aborted before DECISIONS 17): at
-    1e-6 the junction is accurate to ~6e-3 K against the closed form (each
-    commutation's energy reaches it over the first step after the edge), so
-    two step sequences cannot agree to 1e-4 K there; at 1e-8 they agree to
-    1.2e-5 K."""
+    rtol 1e-8 (was 1e-6, where this run aborted before DECISIONS 17)."""
     kw = dict(engine="trbdf2", rtol=1e-8, atol=1e-11)
     b, fn = _rl_chopper(thermal=(5.0, 1e-4))
     t1 = 10.3 / FSW
@@ -202,7 +198,146 @@ def test_trbdf2_resume_continues_the_loss_record():
     assert es["E_cond_electrical"] == pytest.approx(ef["E_cond_electrical"], rel=5e-5)
     assert second.heat_injected + second.heat_pending == pytest.approx(
         full.heat_injected + full.heat_pending, rel=5e-5)
-    assert np.asarray(second.v("tj"))[-1] == pytest.approx(np.asarray(full.v("tj"))[-1], abs=1e-4)
+    # Tj: each commutation's energy reaches the junction as an impulse at its edge
+    # (LossTracker::kick, update-3.0-follow-ups 13.23), so which step follows the edge no
+    # longer matters. Before, it was a power over that step: a turn-on followed by a
+    # 2.65e-7 s or a 7e-11 s step (decided at round-off) left Tj 5.07e-4 K apart. Measured
+    # since: |dTj| <= 5.3e-6 K over 18 ulp draws of R and C, <= 1.1e-6 K resuming exactly
+    # at an edge; rtol 1e-8 truncation alone (the full runs over those draws spread 4.4e-6 K).
+    # Bound 1e-4 K: the band this test had before the bimodal delivery, ~20x the spread.
+    assert abs(np.asarray(second.v("tj"))[-1] - np.asarray(full.v("tj"))[-1]) <= 1e-4
+
+
+def test_trbdf2_commutation_heat_is_an_impulse_at_the_edge():
+    """update-3.0-follow-ups 13.23: an edge's energy reaches the thermal network at the
+    edge instant, as on the exact engine, whatever step follows it. rtol 1e-8: Tj 32.2078910
+    K against the exact engine's 32.2078893 (32.2083838 when it was a power over the next
+    step); the booked energy equals heat_injected + heat_pending to round-off."""
+    b, fn = _rl_chopper(thermal=(5.0, 1e-4))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        tr = p.simulate(b, T_END, switch_fn=fn, engine="trbdf2", rtol=1e-8, atol=1e-11)
+        ex = p.simulate(b, T_END, switch_fn=fn, engine="dsed")
+    tj_tr, tj_ex = np.asarray(tr.v("tj"))[-1], np.asarray(ex.v("tj"))[-1]
+    # measured 1.7e-6 K; the power-over-a-step delivery read 4.9e-4 K
+    assert abs(tj_tr - tj_ex) <= 5e-5, (tj_tr, tj_ex)
+    e = tr.device_energy("S1")
+    booked = e["E_on"] + e["E_off"] + e["E_cond_electrical"] + e["E_impulse"]
+    assert tr.heat_injected + tr.heat_pending == pytest.approx(booked, rel=1e-12, abs=0)
+
+
+def _chopper_heat(LL=LL, d1_junction=False, ladder=False):
+    """The RL chopper with S1 (and D1, if asked) heating one junction node: a Foster
+    stage (5 Ohm || 100 uF), or a Cauer ladder (20 uF, 2 Ohm, 1 mF, 3 Ohm), whose second
+    stage keeps the power-over-a-step delivery."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", VIN)
+    b.add_switch("S1", "in", "sw", GON, GOFF)
+    b.add_diode("D1", "gnd", "sw", GON, GOFF)
+    b.add_inductor("L", "sw", "out", LL)
+    b.add_resistor("R", "out", "gnd", RL)
+    b.add_voltage_source("Vamb", "amb", "gnd", 25.0)
+    if ladder:
+        b.add_capacitor("C1", "tj", "amb", 2e-5)
+        b.add_resistor("R1", "tj", "m", 2.0)
+        b.add_capacitor("C2", "m", "amb", 1e-3)
+        b.add_resistor("R2", "m", "amb", 3.0)
+    else:
+        b.add_resistor("Rth", "tj", "amb", 5.0)
+        b.add_capacitor("Cth", "tj", "amb", 1e-4)
+    b.set_device_losses("S1", E_on=_kvi(KON), E_off=_kvi(KOFF), junction="tj")
+    b.set_device_losses("D1", E_on=_kvi(KON), E_off=_kvi(KOFF),
+                        **(dict(junction="tj") if d1_junction else dict(Tj=25.0)))
+    return b, p.make_pwm_switch_fn(FSW, DUTY, b.switch_index_of("S1"), b.graph.num_switches)
+
+
+def _tr_and_exact(kw, **circuit):
+    out = []
+    for engine, k in (("trbdf2", kw), ("dsed", {})):
+        b, fn = _chopper_heat(**circuit)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            out.append(p.simulate(b, T_END, switch_fn=fn, engine=engine, **k))
+    return out
+
+
+def test_an_edge_s_heat_is_a_jump_in_the_stored_junction_temperature():
+    """Review 2026-12-11p L4: the heat balance holds whatever the delivery, so it tests
+    nothing about the impulse. This does: at each S1 edge the stored T_j steps from the row
+    at the edge to the edge's sample by E/C_th (measured 1 - 5e-8 .. 1 + 6e-9 on all 40
+    edges; 0 when the energy was a power over the next step)."""
+    b, fn = _rl_chopper(thermal=(5.0, 1e-4))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, T_END, switch_fn=fn, engine="trbdf2")
+    t, tj = np.asarray(r.times), np.asarray(r.v("tj"))
+    ev = r.loss_events("S1")
+    keep = ev["t"] > 1e-12
+    assert keep.sum() == 2 * NPER
+    for te, e in zip(ev["t"][keep], ev["E"][keep]):
+        k = int(np.searchsorted(t, te))
+        assert t[k] == te
+        assert (tj[k + 1] - tj[k]) * 1e-4 == pytest.approx(e, rel=1e-6), te
+
+
+@pytest.mark.parametrize("kw", [{}, dict(rtol=1e-8, atol=1e-11)], ids=["defaults", "rtol1e-8"])
+def test_a_kicked_junction_costs_the_interpolation_test_no_rejects(kw):
+    """Review 2026-12-11p M1: the junction network's source current carries the heat
+    booked over the step before as a power over this one (E/h) and each edge's impulse
+    jumps its node, so the stage-point interpolation test rejected steps around every
+    edge: 320 rejects at the defaults, 732 at rtol 1e-8 (3.1.0 + the test: 192 / 672).
+    A kicked thermal network is left to the LTE: 0 / 0. n_reject over round-off draws 0..60:
+    0 on all 61 at the defaults; at rtol 1e-8 two clusters, 0 (28 draws) and 8 (33): the 8
+    are the first step after the 1e-15 s start probe, retaken from 1.0e-8 s down to 1.4e-11 s
+    because Cth's derivative slot reads one ulp of its 25 V nodes over the probe as 2C*ulp/h
+    = 0.70 mA (no interpolation reject in either). Bound 16: twice the upper cluster, on no
+    cluster edge (10 sat 2 above it, review 2026-12-11u M3). The stored peak is the exact
+    engine's (measured within 3.1e-6 K; 3.4e-5 K before) and T_j at the end within
+    2.6e-5 K at the defaults, 2.6e-7 K at rtol 1e-8."""
+    tr, ex = _tr_and_exact(kw)
+    st = tr._trbdf2_stats
+    assert st["n_interp_rejects"] == 0 and st["n_reject"] <= 16
+    tj, tx = np.asarray(tr.v("tj")), np.asarray(ex.v("tj"))
+    assert abs(tj.max() - tx.max()) <= 2e-5
+    assert abs(tj[-1] - tx[-1]) <= (1e-4 if not kw else 5e-6)
+
+
+def test_a_junction_with_a_power_delivered_stage_keeps_the_interpolation_test():
+    """A Cauer ladder's second stage is not kicked (old delivery): the test keeps sizing
+    the step after each edge (137 interpolation rejects, as before). With the test off
+    there its T_j drifted 0.034 K off the exact engine; 0.0147 K with it."""
+    tr, ex = _tr_and_exact({}, ladder=True)
+    assert tr._trbdf2_stats["n_interp_rejects"] > 50
+    assert abs(np.asarray(tr.v("tj"))[-1] - np.asarray(ex.v("tj"))[-1]) <= 0.02
+
+
+@pytest.mark.parametrize("kw", [{}, dict(rtol=1e-8, atol=1e-11)], ids=["defaults", "rtol1e-8"])
+def test_two_commutations_in_one_step_reach_one_junction(kw):
+    """S1's turn-off and D1's turn-on at the same edge both heat `tj`: both energies are
+    kicked once (the balance to round-off) and T_j follows the exact engine (measured 6.3e-6
+    K at the defaults, 1.7e-6 K at rtol 1e-8; before: 4.5e-5 / 6.7e-7)."""
+    tr, ex = _tr_and_exact(kw, d1_junction=True)
+    booked = sum(tr.device_energy(n)["E_on"] + tr.device_energy(n)["E_off"]
+                 + tr.device_energy(n)["E_cond_electrical"] + tr.device_energy(n)["E_impulse"]
+                 for n in ("S1", "D1"))
+    assert tr.heat_injected + tr.heat_pending == pytest.approx(booked, rel=1e-12, abs=0)
+    assert abs(np.asarray(tr.v("tj"))[-1] - np.asarray(ex.v("tj"))[-1]) <= 5e-5
+
+
+def test_commutations_located_by_rejected_steps_are_kicked_once():
+    """DCM (L = 10 uH): D1 turns off at its zero current inside a step; the step is
+    rejected and retaken to land there (5 or 11 rejects at rtol 1e-8, the 6 more on the draws
+    whose start probe leaves round-off in Cth's slot, see above; 5394 when the interpolation
+    test read the junction). Energies booked on a rejected attempt are not kicked twice:
+    the balance holds to round-off and T_j follows the exact engine (6.3e-6 K)."""
+    tr, ex = _tr_and_exact(dict(rtol=1e-8, atol=1e-11), LL=10e-6, d1_junction=True)
+    assert tr.device_energy("D1")["n_off"] == NPER
+    assert tr._trbdf2_stats["n_reject"] > 0
+    booked = sum(tr.device_energy(n)["E_on"] + tr.device_energy(n)["E_off"]
+                 + tr.device_energy(n)["E_cond_electrical"] + tr.device_energy(n)["E_impulse"]
+                 for n in ("S1", "D1"))
+    assert tr.heat_injected + tr.heat_pending == pytest.approx(booked, rel=1e-12, abs=0)
+    assert abs(np.asarray(tr.v("tj"))[-1] - np.asarray(ex.v("tj"))[-1]) <= 5e-5
 
 
 def test_loss_ports_are_in_the_circuit_hash():

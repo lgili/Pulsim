@@ -355,6 +355,11 @@ class SimulationResult:
         trbdf2: how many of the right limits a gate edge stored (the others are diode landings'). -1: not known (another engine, or right_limit_index was set from Python).
         """
     @property
+    def probe_rows(self) -> numpy.ndarray[typing.Any, numpy.dtype[numpy.bool_]]:
+        """
+        Per-sample bool: True where states[k] is no step's end, a probe row stored just after an event (trbdf2 / esdirk43: the post-edge and post-event rows, a probe's state a femtosecond-to-nanosecond probe after the event row). The step after it starts from the event's row at its right limit (right_limit_index), not from this row. False on every row of the pwl and dsed engines. pulsim.with_event_limits(res) carries it, with False on the rows it inserts.
+        """
+    @property
     def gate_states(self) -> typing.Any:
         """
         Per-sample record of the COMMANDED gate bit each gated PWL device (IGBT, GTO, thyristor, TRIAC) was decided under, in the layout of switch_states (column j = builder.switch_index_of(name); False for every other column). switch_states holds the stamped conduction state. None in a circuit without a gated device.
@@ -951,6 +956,14 @@ class SolverSnapshot:
         ...
     def __setstate__(self, arg0: tuple[typing.Any, ...]) -> None:
         ...
+    def _legacy_view(self, name: str) -> list[float]:
+        """
+        Internal: a 2.0 view's values without its DeprecationWarning.
+        """
+    def _set_legacy_view(self, name: str, values: collections.abc.Sequence[typing.SupportsFloat]) -> None:
+        """
+        Internal: write a 2.0 view without its DeprecationWarning.
+        """
     @property
     def _control_state(self) -> typing.Any:
         """
@@ -2991,6 +3004,11 @@ class NewtonCounters:
     def lm_attempts(self) -> int:
         ...
     @property
+    def lm_floor_accepts(self) -> int:
+        """
+        LM solves accepted with the residual under tol_newton_res but the last step not under tol_newton_dx (no improving step, or a stalled run of plain finishing steps) whose retake as a plain Newton solve from the solve's start also failed. simulate() warns when > 0. No known circuit reaches it since the retake was added (0 on the 113 pwl references with LM); kept so such a solve is never accepted silently.
+        """
+    @property
     def partial_refactors(self) -> int:
         ...
     @property
@@ -4535,6 +4553,18 @@ class RunOptions:
     def inductor_freeze_di_max(self, arg0: float | None) -> None:
         ...
     @property
+    def interp_tol(self) -> float | None:
+        ...
+    @interp_tol.setter
+    def interp_tol(self, arg0: float | None) -> None:
+        ...
+    @property
+    def edge_limits(self) -> bool | None:
+        ...
+    @edge_limits.setter
+    def edge_limits(self, arg0: bool | None) -> None:
+        ...
+    @property
     def max_dt_halvings(self) -> int | None:
         ...
     @max_dt_halvings.setter
@@ -5019,13 +5049,13 @@ def make_pwm_switch_fn(frequency: float, duty: float, switch_idx: int, num_switc
     """
     Build a SwitchSchedule that toggles `switch_idx` ON during the first `duty · T` fraction of each period (T = 1 / frequency) and OFF for the rest; `phase` is a time offset in seconds. All other switch bits stay OFF. Edges on a dt grid point take effect at that point, so an on-time of a whole number of steps is exactly that many steps in every period. Usable as `switch_fn=` in simulate / run_transient.
     """
-def make_spwm_pair_fn(carrier_frequency: float, modulation_frequency: float, modulation_index: float, hs_switch_idx: int, ls_switch_idx: int, num_switches: int, dead_time: float, carrier_phase: float = 0.0, modulation_phase: float = 0.0) -> SwitchSchedule:
+def make_spwm_pair_fn(carrier_frequency: float, modulation_frequency: float, modulation_index: float, hs_switch_idx: int, ls_switch_idx: int, num_switches: int, dead_time: float, carrier_phase: float = 0.0, modulation_phase: float = 0.0, *, carrier: str = 'sawtooth') -> SwitchSchedule:
     """
-    Build a SwitchSchedule driving a HS/LS half-bridge with naturally-sampled SPWM: instantaneous duty = 0.5 + 0.5·M·sin(2π·f_mod·t + φ_mod). Symmetric `dead_time` is inserted at each commutation; shoot-through is impossible by construction.
+    Build a SwitchSchedule driving a HS/LS half-bridge with naturally-sampled SPWM: instantaneous duty = 0.5 + 0.5·M·sin(2π·f_mod·t + φ_mod). carrier='sawtooth' (default): trailing-edge modulation, the outgoing switch turns off `dead_time` early (HS on for u < duty - d, LS on for duty <= u < 1 - d). carrier='triangle': centre-aligned, HS nominally on for |u - 1/2| < duty/2, `dead_time` carved half each side of both edges. Shoot-through is impossible by construction.
     """
-def make_three_phase_spwm_fn(carrier_frequency: float, modulation_frequency: float, modulation_index: float, legs: ThreePhaseLegIndices, num_switches: int, dead_time: float, modulation_phase: float = 0.0, carrier_phase: float = 0.0) -> SwitchSchedule:
+def make_three_phase_spwm_fn(carrier_frequency: float, modulation_frequency: float, modulation_index: float, legs: ThreePhaseLegIndices, num_switches: int, dead_time: float, modulation_phase: float = 0.0, carrier_phase: float = 0.0, *, carrier: str = 'sawtooth') -> SwitchSchedule:
     """
-    Build a SwitchSchedule driving a 3-phase 2-level VSI with SPWM: common carrier, sine modulation references at 0°/-120°/-240° on legs A/B/C, symmetric dead-time. Shoot-through prevented on every leg by construction.
+    Build a SwitchSchedule driving a 3-phase 2-level VSI with SPWM: common carrier, sine modulation references at 0°/-120°/-240° on legs A/B/C, dead time on every commutation. carrier as in make_spwm_pair_fn: 'sawtooth' (default, trailing-edge; its low/high freewheel-diode split is about 1.08 on an R-L load) or 'triangle' (centre-aligned, split about 1.00). Shoot-through prevented on every leg by construction.
     """
 def probe_compile(builder: CircuitBuilder, names: collections.abc.Sequence[str]) -> ProbeSet:
     """
@@ -5085,7 +5115,7 @@ def run_transient_bdf1(builder: CircuitBuilder, opts: SimulationOptions, switch_
     """
     BDF1 (implicit Euler) transient simulation. Use when the trapezoidal path rings on stiff problems — BDF1 is L-stable (adds artificial damping that kills numerical oscillation). Slower than trap because it assembles + factors per step; intended for ROBUSTNESS over speed.
     """
-def run_transient_trbdf2(cache: PwlStateSpaceCache, graph: Graph, pool: DevicePool, t_start: float, t_end: float, rtol: float, atol: float, h_init: float, h_max: float, switch_fn: typing.Any, b_extra_fn: typing.Any = None, initial_state: typing.Any = None, max_event_iterations: int | None = None, should_continue: collections.abc.Callable[[], bool] | None = None, observer_period: float = 0.0, step_observer: typing.Any = None, enable_nonlinear_refresh: bool | None = None, max_newton_iterations: int | None = None, tol_newton_dx: float = -1.0, tol_newton_res: float = -1.0, enable_newton_line_search: bool = False, enable_newton_lm: bool = False, resume_from: typing.Any = None, observer_periods: collections.abc.Sequence[float] = [], observers: collections.abc.Sequence[typing.Any] = [], newton_roundoff_budget: int | None = None, on_impulse_error: bool = False, observer_offsets: collections.abc.Sequence[float] = [], observer_origin: float = ..., observer_monitors: collections.abc.Sequence[bool] = [], observer_origins: collections.abc.Sequence[float] = [], observer_next_k: collections.abc.Sequence[int] = [], device_path: DevicePath = DevicePath.Legacy, mode_selection: int = 0, integrator: int = 0, roundoff_floor: int = 0, trace_forced: bool = False, refine_probe_solves: bool = False, cont_chain: CxxBlockChain | None = None) -> tuple[SimulationResult, dict[typing.Any, typing.Any]]:
+def run_transient_trbdf2(cache: PwlStateSpaceCache, graph: Graph, pool: DevicePool, t_start: float, t_end: float, rtol: float, atol: float, h_init: float, h_max: float, switch_fn: typing.Any, b_extra_fn: typing.Any = None, initial_state: typing.Any = None, max_event_iterations: int | None = None, should_continue: collections.abc.Callable[[], bool] | None = None, observer_period: float = 0.0, step_observer: typing.Any = None, enable_nonlinear_refresh: bool | None = None, max_newton_iterations: int | None = None, tol_newton_dx: float = -1.0, tol_newton_res: float = -1.0, enable_newton_line_search: bool = False, enable_newton_lm: bool = False, resume_from: typing.Any = None, observer_periods: collections.abc.Sequence[float] = [], observers: collections.abc.Sequence[typing.Any] = [], newton_roundoff_budget: int | None = None, on_impulse_error: bool = False, observer_offsets: collections.abc.Sequence[float] = [], observer_origin: float = ..., observer_monitors: collections.abc.Sequence[bool] = [], observer_origins: collections.abc.Sequence[float] = [], observer_next_k: collections.abc.Sequence[int] = [], device_path: DevicePath = DevicePath.Legacy, mode_selection: int = 0, integrator: int = 0, roundoff_floor: int = 0, trace_forced: bool = False, refine_probe_solves: bool = False, interp_tol: float = 0.001, cont_chain: CxxBlockChain | None = None, edge_limits: bool = True) -> tuple[SimulationResult, dict[typing.Any, typing.Any]]:
     """
     Variable-step TR-BDF2 transient (engine='auto'): L-stable, 2nd order, LTE-controlled step, gate edges landed by bisection, diode crossings localized by Illinois. Returns (SimulationResult, stats dict). `observers[j]` ticks at t_start + observer_offsets[j] + k*observer_periods[j] (ceil((span - offset_j)/T_j) times, index order when coincident; offsets default to 0); observer_origin (NaN = t_start) moves the grid's origin, so a resumed run ticks where the uninterrupted one would; stats['control_tick_counts'] counts each.
     """

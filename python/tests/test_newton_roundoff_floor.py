@@ -104,3 +104,30 @@ def test_the_run_budget_is_an_option_and_its_abort_is_typed():
     assert ei.value.partial is not None
     with pytest.raises(ValueError, match="newton_roundoff_budget"):
         p.simulate(b, newton_roundoff_budget=0, **kw)
+
+
+# On trbdf2 an accept at the iterate's OWN rounding is not counted by the run
+# budget (add-newton-roundoff-acceptance design D6), including a run whose state
+# stays large from step to step: a 1e12 V source charging an RC through a
+# Shockley diode takes 2008 accepts and completes at the default budget (130;
+# 3.1.0 raised NewtonRoundoffBudgetExceeded). The run is right, not only
+# finished: v(o) = V/2 (1 - exp(-t/tau)), tau = (R1 || R2) C = 0.5 us, the
+# diode's ~17 V drop being 3e-11 of V/2. Measured 2026-12-11: largest error
+# 1.0e-5 of V/2 (the default rtol's local error on the rise), the end value
+# 1.6e-11; the bounds are 10x and 60x those.
+def test_trbdf2_budget_exempts_a_run_at_a_large_state_and_it_is_right():
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V1", "s", "gnd", 1e12)
+    b.add_shockley_diode("D1", "s", "a", I_S=1e-12, n=1.2)
+    b.add_resistor("R1", "a", "o", 1e3)
+    b.add_capacitor("C1", "o", "gnd", 1e-9)
+    b.add_resistor("R2", "o", "gnd", 1e3)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 10e-6, engine="trbdf2")
+    assert r.newton_roundoff_accepts > 130
+    t = np.asarray(r.times)
+    ref = 5e11 * (1.0 - np.exp(-t / 0.5e-6))
+    vo = np.asarray(r.v("o"))
+    assert np.abs(vo - ref).max() / 5e11 < 1e-4
+    assert abs(vo[-1] - ref[-1]) / 5e11 < 1e-9

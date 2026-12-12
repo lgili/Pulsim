@@ -17,18 +17,109 @@ tick sources.
 from __future__ import annotations
 
 import math
+import weakref
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, Callable, List, Optional, Tuple
 
 # Module level, not in compose_control: simulate() pays every import on
 # every call (task 7.2 of add-kernel-simulation-object).
-from ._pulsim import make_combined_switch_fn  # type: ignore[import-not-found]
+from ._pulsim import make_combined_switch_fn as _native_combined  # type: ignore[import-not-found]
 from ._control_state import start_run
 from .c_block import _c_graph_observer, static_state_hold
 from ._plan import emit as _emit
 from .errors import options_error
 
 TickFn = Callable[[float, object], None]
+
+# make_combined_switch_fn's known bits: a native schedule takes no attribute
+_COMBINED: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+
+
+def _owned_bits(fn) -> tuple:
+    """``((bit, owner), ...)`` for a gate whose switches are known: a
+    closed-loop helper's ``_drives`` mark (owner: the helper's gate), seen
+    through ``functools.partial`` and ``make_combined_switch_fn``; () for a
+    function pulsim cannot see into (a hand-written wrapper is opaque)."""
+    while isinstance(fn, partial):
+        fn = fn.func
+    d = getattr(fn, "_drives", None)
+    if d is not None:
+        return tuple((b, fn) for b in d)
+    try:
+        return _COMBINED.get(fn, ((),))[0]
+    except TypeError:                  # not hashable / weak-referenceable
+        return ()
+
+
+def drives_of(fn) -> tuple:
+    """The switch bits a gate is known to drive (see `_owned_bits`)."""
+    return tuple(b for b, _owner in _owned_bits(fn))
+
+
+def driver_name(fn) -> str:
+    """What made a gate with known bits, for a refusal."""
+    while isinstance(fn, partial):
+        fn = fn.func
+    src = getattr(fn, "_closed_loop", None)
+    if isinstance(src, str):
+        return src
+    try:
+        return _COMBINED.get(fn, ((), "a control graph"))[1]
+    except TypeError:
+        return "a control graph"
+
+
+def make_combined_switch_fn(num_switches, fns):
+    fns = list(fns)
+    # two controllers on one switch would be OR-ed: refused here, before
+    # any run (plain schedules have no known switches and still combine)
+    _refuse_shared(None, [(f"fns[{k}]", f) for k, f in enumerate(fns)],
+                   "make_combined_switch_fn()", "fns")
+    out = _native_combined(num_switches, fns)
+    pairs = tuple(p for f in fns for p in _owned_bits(f))
+    if pairs:
+        names = sorted({driver_name(f) for f in fns if _owned_bits(f)})
+        _COMBINED[out] = (pairs, "make_combined_switch_fn of "
+                          + " / ".join(names))
+    return out
+
+
+make_combined_switch_fn.__doc__ = _native_combined.__doc__
+
+
+def _switch_name(builder, bit):
+    """The device at switch bit ``bit`` (only on a refusal: a scan)."""
+    for c in builder.components():
+        try:
+            if int(builder.switch_index_of(c["name"])) == bit:
+                return c["name"]
+        except (IndexError, KeyError, TypeError, ValueError):
+            continue
+    return bit
+
+
+def _refuse_shared(builder, drivers, who, option) -> None:
+    """Two known drivers (``[(label, gate)]``) on one switch: the engines
+    OR their masks, so one controller would be lost without a word. The
+    same controller reached twice (a loop in closed_loops= and, in a
+    partial or a combination, in switch_fn=) is one driver."""
+    seen: dict = {}
+    for label, g in drivers:
+        for bit, owner in _owned_bits(g):
+            if bit in seen and seen[bit][1] is not owner:
+                sw = (f"bit {bit}" if builder is None else
+                      f"{_switch_name(builder, bit)!r} (bit {bit})")
+                raise options_error(option, (
+                    f"{who}: switch {sw} is driven by "
+                    f"{seen[bit][0]} and by {label} ({driver_name(g)}); the "
+                    "engines would OR the two gates and one controller "
+                    "would be lost. Give each switch one driver."))
+            seen[bit] = (f"{label} ({driver_name(g)})", owner)
+
+
+def refuse_shared_bits(builder, drivers) -> None:
+    _refuse_shared(builder, drivers, "simulate()", "closed_loops")
 
 
 @dataclass
@@ -82,17 +173,38 @@ class ControlPlan:
         """The b_extra the engines see: the caller's ``b_extra_fn``, then
         the graph's driven sources, then the C blocks' outputs (summed in
         that order, as before)."""
-        parts = [f for f in (user_fn, self.b_extra_fn,
-                             getattr(self.c_graph, "_b_extra_fn", None))
+        named = [(n, f) for n, f in (
+                     ("b_extra_fn", user_fn),
+                     ("the control graph's driven sources", self.b_extra_fn),
+                     ("the C blocks' outputs", getattr(self.c_graph, "_b_extra_fn", None)))
                  if f is not None]
+        parts = [f for _n, f in named]
         if len(parts) <= 1:
             return parts[0] if parts else None
         import numpy as np
+        from .errors import options_error
 
         def total(t):
-            acc = np.asarray(parts[0](t), dtype=float)
-            for f in parts[1:]:
-                acc = acc + np.asarray(f(t))
+            # each part checked: a scalar, None or short vector would broadcast
+            # over the sum (and an empty one crashed 3.1.0)
+            acc = None
+            for name, f in named:
+                r = f(t)
+                try:
+                    v = np.asarray(r, dtype=float)
+                except (TypeError, ValueError):
+                    v = None
+                if v is None or v.ndim != 1:
+                    raise options_error("b_extra_fn", (
+                        f"{name} returned {type(r).__name__} at t = {t:.9g} s; every "
+                        "b_extra part must be a 1-D sequence of numbers, one per state "
+                        "variable"))
+                if acc is not None and v.shape != acc.shape:
+                    raise options_error("b_extra_fn", (
+                        f"{named[0][0]} returned {acc.size} values and {name} "
+                        f"{v.size} at t = {t:.9g} s; every b_extra part needs one per "
+                        "state variable"))
+                acc = v if acc is None else acc + v
             return acc
         from . import _carry_jumps
         return _carry_jumps(total, parts)
@@ -395,10 +507,14 @@ def compose_control(builder, closed_loops, step_observer, controller_period,
     plan = ControlPlan(switch_fn=switch_fn)
     gates = [loop.switch_fn for loop in loops if loop.switch_fn is not None]
     if gates:
+        refuse_shared_bits(builder, [
+            *((f"closed_loops[{i}]", lp.switch_fn) for i, lp in enumerate(loops)),
+            *(() if any(switch_fn is g for g in gates)
+              else (("switch_fn", switch_fn),))])
         if switch_fn is not None and not any(switch_fn is g for g in gates):
             gates.append(switch_fn)
         plan.switch_fn = (gates[0] if len(gates) == 1 else
-                          make_combined_switch_fn(
+                          _native_combined(
                               builder.graph.num_switches, gates))
     for loop in loops:
         obs = loop.step_observer
@@ -479,7 +595,7 @@ def compose_control(builder, closed_loops, step_observer, controller_period,
         builder, plan.inner_observers)
     # plan.c_graph, and the blocks' gates into plan.switch_fn (inside the
     # call: a circuit without C blocks pays nothing for them)
-    _c_graph_observer(plan, builder, not resume)
+    _c_graph_observer(plan, builder, not resume, loops, switch_fn)
     # every graph from its declared initial state, or the snapshot's
     plan.graphs = start_run(plan, snapshot if resume else None)
     plan.control_tick = control_tick

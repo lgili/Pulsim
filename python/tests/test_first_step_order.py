@@ -137,7 +137,9 @@ CASES = [
                           "inconsistent start: the companion history seeds an "
                           "inductor's v_prev and a capacitor's i_prev to zero. "
                           "See the module docstring for the measured table and "
-                          "for why the cheap backward-Euler start was rejected.")
+                          "for why the cheap backward-Euler start was rejected. "
+                          "docs/known-limitations.md, 'Non-default configurations: open marks', row 'Restart rule off (guide trap 9): first order "
+                          "after the start'")
 @pytest.mark.parametrize("name,run,exact", CASES[:4], ids=[c[0] for c in CASES[:4]])
 def test_the_fixed_engine_is_second_order_from_every_start(name, run, exact):
     # legacy subject: the restart-less start (the release default restarts, below)

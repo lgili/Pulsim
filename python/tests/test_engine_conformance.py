@@ -674,6 +674,41 @@ def test_multimask_window_is_grid_exact_on_pwl(f, d, dt):
     assert set(np.argmax(per, axis=1).tolist()) == {round(d / (f * dt))}
 
 
+def test_multimask_narrow_window_is_taken_by_the_pwl_edge_split():
+    # event-queue 1.3: with enable_substep_state_correction the fixed engine
+    # splits its step at next_edge, so a 1 us window between grid points
+    # (dt = T/7) is taken every period: i_L(20 T) is the exact solution with
+    # the windows (loop 10.001 Ohm: the switch's 1 mOhm; measured +1.1e-7, the
+    # run without the split +1.5e-7 from its own solution, fuzz spread < 2e-14),
+    # 1e-3 away from the one without. Without the split the window is not seen.
+    T = 1e-3
+
+    def i_end(window):
+        i, t = 0.0, 0.0
+        for j in range(20):
+            for t1, v in (((j + 0.5) * T, 10.0), ((j + 0.501) * T, 0.0 if window else 10.0),
+                          ((j + 1) * T, 10.0)):
+                i, t = v / 10.001 + (i - v / 10.001) * math.exp(-10.001 * (t1 - t)), t1
+        return i
+
+    hi = p.SwitchStateMask(2)
+    hi.set(0, True)
+    lo = p.SwitchStateMask(2)
+    lo.set(1, True)
+    got = {}
+    for split in (True, False):
+        fn = p.NativeMultiMaskPwm(T, [0.5, 0.501, 1.0], [hi, lo, hi])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(_half_bridge(1.0), 20 * T, engine="pwl", dt=T / 7, switch_fn=fn,
+                           enable_substep_state_correction=split)
+        got[split] = float(np.asarray(r.i("L"))[-1])
+        if split:
+            assert r.n_restart_steps >= 40                # every edge restarts
+    assert got[True] == pytest.approx(i_end(True), rel=2e-6)
+    assert got[False] == pytest.approx(i_end(False), rel=2e-6)
+
+
 def test_pwm2_on_trbdf2_unchanged_by_the_adapter():
     T, D = 1e-4, 0.37
     b = _half_bridge(1e-3)
@@ -692,7 +727,10 @@ def test_pwm2_on_trbdf2_unchanged_by_the_adapter():
     assert st["n_gate_events"] == 20
     # Exact again (as every earlier pin of this cell, held on all CI platforms):
     # the step / solve counts are integer decisions, not measured floats.
-    assert len(r.times) == 1025 and st["n_solves"] == 2033
+    # update-trbdf2-commutation-resolution: (1025, 2033) -> (1026, 2035); no
+    # interpolation reject, its ratio bounded one step's growth (interp_tol=0
+    # reads 1025 / 2033 still).
+    assert len(r.times) == 1026 and st["n_solves"] == 2035
 
 
 # ---------------------------------------------------------------------
@@ -1796,7 +1834,8 @@ def test_reinit_records_on_every_engine(engine):
     # engine's D4 records (feat/core-a-ideal-switch): two 1.5 uF capacitors at 8 V and 0 V tied
     # by a 0 V source share 6 uC at t = 0. The exact engine records that start, the same on both
     # names; so does pwl since the release (the restart rule's consistent start: it recorded
-    # none before); trbdf2 records none at t = 0 (its records are at switching events)
+    # none before); trbdf2 since [Unreleased] (it recorded none at t = 0, and its start row
+    # carried the impulse: test_trbdf2_source_across_capacitor_start.py)
     b = p.CircuitBuilder()
     b.add_capacitor("C1", "a", "gnd", 1.5e-6, 8.0)
     b.add_capacitor("C2", "b", "gnd", 1.5e-6, 0.0)
@@ -1807,9 +1846,13 @@ def test_reinit_records_on_every_engine(engine):
         r = p.simulate(b, 1e-4, engine=engine, dt=1e-6)
     recs = getattr(r, "reinit_records", None)
     if engine == "trbdf2":
-        # the result has the field (the branch-form ideal switch's records,
-        # add-branch-form-ideal-switch D4); nothing is recorded at a start
-        assert not recs
+        # as the exact engine: the start is the charge-shared row, the source listed at 0 C
+        (rec,) = recs
+        assert (rec.kind, rec.states, rec.t, rec.sample) == ("capacitor_loop", ["C1", "C2"], 0.0, 0)
+        assert (list(rec.devices), list(rec.charges)) == (["V0"], [0.0])
+        assert abs(rec.lambda_) == pytest.approx(6e-6, rel=1e-9)
+        assert rec.dW == pytest.approx(24e-6, rel=1e-9)
+        np.testing.assert_allclose(np.asarray(r.v("a"))[:1], 4.0, rtol=1e-9)
         return
     if engine == "pwl":
         # truth: 6 uC moves, (1/4) C V^2 = 24 uJ goes (measured 6.0000000572e-6 C:

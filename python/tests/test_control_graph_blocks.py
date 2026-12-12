@@ -4,6 +4,7 @@ compared byte for byte; the Python evaluator and its fallback are gone."""
 
 from __future__ import annotations
 
+import warnings
 import zlib
 
 import numpy as np
@@ -554,3 +555,171 @@ def test_runtime_faults_are_value_errors():
     with pytest.raises(ValueError, match="3 values for 2 outputs") as e:
         obs(0.0, np.zeros(3))
     assert not isinstance(e.value, p.ControlGraphBuildError)
+
+
+@pytest.mark.parametrize("engine,rated", [("pwl", False), ("pwl", True), ("trbdf2", True)])
+def test_sample_hold_takes_every_sample_on_the_grid(engine, rated):
+    """13.29: sample k at the first step at or after k*P. Re-anchored on the step that fired,
+    ten 1e-6 steps measuring just under 1e-5 lost a sample about every other period (94149 of
+    1e5 periods, the last 58.5 ms late). Now one sample per period, each within a step of
+    k*P, and the Python class takes the same samples."""
+    n, dt, period = 3000, 1e-6, 1e-5
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "a", "gnd", 1.0)
+    b.add_resistor("R", "a", "gnd", 1.0)
+    ch = p.MixedDomainBlockChain(rate=p.Rate(dt)) if rated else p.MixedDomainBlockChain()
+    ch.add("sh", p.SampleHold(sample_period=period), inputs=dict(input_value="time", t="time"),
+           output="sh")
+    ch.record_channel("sh", n * 12)
+    kw = dict(dt=dt) if engine == "pwl" else {}
+    obs = ch.make_step_observer(b, **({"dt": dt} if engine == "pwl" else {}))
+    p.simulate(b, n * period, engine=engine, step_observer=obs, **kw)
+    s = np.unique(np.asarray(ch.get_channel_history("sh")))   # the sample instants
+    k = np.arange(len(s))
+    assert len(s) in (n, n + 1)        # k = 0 .. n-1, and k = n if the last step lands on n*P
+    lag = s - k * period
+    assert lag.min() >= -1e-9 * period and lag.max() < dt, (lag.min(), lag.max())
+    py = p.SampleHold(sample_period=period)
+    ts = np.arange(0, 12 * n + 1) * (period / 12)
+    ys = np.unique([py.update(input_value=t, t=t) for t in ts])
+    assert len(ys) == n + 1 and np.all(np.abs(ys - np.arange(n + 1) * period) < period / 12)
+
+
+# A 3.1.0 snapshot (`final_snapshot` pickled by pulsim 3.1.0) of the graph below after
+# 50.5 us on pwl at dt = 1 us: its SampleHold held (period, value, last sample time).
+_SNAP_310_SAMPLE_HOLD = (
+    "gASVlQIAAAAAAACMDnB1bHNpbS5fcHVsc2ltlIwOU29sdmVyU25hcHNob3SUk5QpgZQojA5Tb2x2ZXJTbmFwc2hv"
+    "dJRLBUc/Cjbi6xxDLIwWbnVtcHkuX2NvcmUubXVsdGlhcnJheZSMDF9yZWNvbnN0cnVjdJSTlIwFbnVtcHmUjAdu"
+    "ZGFycmF5lJOUSwCFlEMBYpSHlFKUKEsBSwOFlGgIjAVkdHlwZZSTlIwCZjiUiYiHlFKUKEsDjAE8lE5OTkr/////"
+    "Sv////9LAHSUYolDGAEAAAAAAPA/AAAAAAAA8D8AAAAAAACwvJR0lGJdlChHP/AAAAAAAABHPKcAAAAAAABlXZQo"
+    "SwFLAEsASwBLAEsASwBligliKf5rIPMA6ABdlF2USwCITowScHVsc2ltLmNvbnRyb2xsZXJzlEsBXZRCHwEAAAEA"
+    "AABDR1NQAQAAAAAAAAACAAAAAAAAAHNo8WjjiLX45D6iJvp8lBEHP6Im+nyUEQc/AQAAAAAAAACiJvp8lBEHPwAA"
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMgAAAAAAAAAyAAAAAAAAADMAAAAAAAAAAgAAAAAAAAAAAAAA"
+    "AAAAAAAAAAAAAAAAAAAAAAAA8P8AAAAAAAAAAAAyAAAAAAAAADIAAAAAAAAAAAAAAAAA8P8AAAAAAAAAwDsBAAAA"
+    "AAAAAKIm+nyUEQc/LEMc6+I2Cj8AAAAAAAAAAI3ttaD3xrA+AgAAAAAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAA"
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAlF2UhpRhh5QoRwAAAAAAAAAASzJHPrDG96C17Y2JdJROXZRHPrDG96C17Y1h"
+    "XZRLMmFdlE50lGIu"
+)
+
+
+def test_a_3_1_0_sample_hold_snapshot_loads_by_migration():
+    """Review 2026-12-11p M2: the SampleHold's state became (held value, t_0, k), and a
+    3.1.0 snapshot was refused as "the state of other controllers than this run's". It is
+    now read in the 3.1.0 layout and migrated: t_0 = the last sample time, k = 1. 3.1.0's
+    law had drifted to its last sample at 44 us (input = time), so the resumed run samples at
+    54, 64, ..., 94 us and holds 9.4e-5 at 0.1 ms."""
+    import base64
+    import pickle
+
+    dt = 1e-6
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "a", "gnd", 1.0)
+    b.add_resistor("R", "a", "b", 1.0)
+    b.add_capacitor("C", "b", "gnd", 1e-6)
+    ch = p.MixedDomainBlockChain(rate=p.Rate(dt))
+    ch.add("sh", p.SampleHold(sample_period=1e-5), inputs=dict(input_value="time", t="time"),
+           output="sh")
+    obs = ch.make_step_observer(b)
+    snap = pickle.loads(base64.b64decode("".join(_SNAP_310_SAMPLE_HOLD)))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        p.simulate(b, 1e-4, engine="pwl", dt=dt, step_observer=obs, t_start=snap.t,
+                   resume_from=snap)
+    assert ch._cxx_chain.get_channel("sh") == pytest.approx(9.4e-5, rel=1e-9)
+
+
+def test_a_3_1_0_pickle_of_the_python_sample_hold_migrates():
+    """pulsim.control.SampleHold pickled by 3.1.0 held `_last_sample_t`: it unpickles to
+    t_0 = that time and k = 1, so it samples one period after its last sample. The bytes
+    are a real 3.1.0 pickle (made on the 3.1.0 build: period 1e-5, called at k * 1e-6 for
+    k = 0..55, so its last sample was taken at 55 us and holds 55)."""
+    import pickle
+
+    old = (b"\x80\x04\x95m\x00\x00\x00\x00\x00\x00\x00\x8c\x0epulsim.control\x94\x8c\n"
+           b"SampleHold\x94\x93\x94)\x81\x94}\x94(\x8c\rsample_period\x94G>\xe4\xf8\xb5\x88"
+           b"\xe3h\xf1\x8c\x05state\x94G@K\x80\x00\x00\x00\x00\x00\x8c\x0e_last_sample_t\x94"
+           b"G?\x0c\xd5\xf9\x9c8\xb0Jub.")
+    sh = pickle.loads(old)
+    assert (sh._t0, sh._k, sh.state) == (5.4999999999999995e-05, 1.0, 55.0)
+    got = [(k, sh.update(input_value=float(k), t=k * 1e-6)) for k in range(56, 86)]
+    changes = [k for (k, v), (_, v0) in zip(got[1:], got) if v != v0]
+    assert got[0][1] == 55.0 and changes == [65, 75, 85], changes
+
+
+def test_an_integrator_with_output_min_above_output_max_is_refused():
+    """Review 2026-12-11p L1: with output_min > output_max the Python class and the C++
+    block returned output_min without a word. All three implementations refuse it now."""
+    with pytest.raises(ValueError, match="output_min"):
+        p.control.Integrator(output_min=1.0, output_max=-1.0).update(x=0.0, dt=1e-6)
+    cxx = p._pulsim.CxxIntegrator()
+    cxx.output_min, cxx.output_max = 1.0, -1.0
+    with pytest.raises(ValueError, match="output_min"):
+        cxx.update(0.0, 1e-6)
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "a", "gnd", 1.0)
+    b.add_resistor("R", "a", "gnd", 1.0)
+    ch = p.MixedDomainBlockChain(rate=p.Rate(1e-6))
+    ch.add("i", p.control.Integrator(output_min=1.0, output_max=-1.0),
+           inputs=dict(x="time", dt="dt"), output="y")
+    with pytest.raises(Exception, match="output_min"):
+        p.simulate(b, 1e-5, engine="pwl", dt=1e-6, step_observer=ch.make_step_observer(b))
+
+
+def test_a_sample_hold_fed_an_accumulated_time_samples_on_the_grid():
+    """Review 2026-12-11p L3: a user's own loop feeding t += dt drifts from n*dt by up to half
+    an ulp per call, past the 64-ulp slack: over 1e5 steps of 1e-6 s at a 1e-5 s period,
+    1219 of 10001 samples came one step late. The slack now adds half an ulp per call since
+    the anchor: the same samples as the product time n*dt."""
+    dt, T, N = 1e-6, 1e-5, 100_000
+
+    def taken(accumulate):
+        sh = p.control.SampleHold(sample_period=T)
+        t, out = 0.0, []
+        for n in range(N + 1):
+            if sh.update(input_value=float(n), t=t if accumulate else n * dt) == float(n):
+                out.append(n)
+            t += dt
+        return out
+
+    exact = taken(False)
+    assert len(exact) == N // 10 + 1
+    assert taken(True) == exact
+
+
+@pytest.mark.parametrize("t0", [1.0, 1000.0])
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2", "dsed", "class"])
+def test_no_sample_hold_sample_comes_early_from_a_large_start_time(engine, t0):
+    """Review 2026-12-11u M1: the accumulated-time slack (half an ulp of |t| per call) grew
+    with n |t| for callers passing exact times too: pwl from t = 1000 s at 1 ns steps took
+    2113 of 3000 samples up to 3 steps early, the class from 1 s after 8.9e6 calls. The
+    drift term is now capped at 1/1024 of the mean call spacing. Every sample (its held value
+    is the call's time) lands on a due time t0 + k*T to within the ulp of t (2.3e-13 s at
+    1000 s, 2.3e-5 of T), never a step (0.1 T) early or late. pwl from t = 1 s at 1 ns was also
+    refused ("Rate period shorter than the fixed solver step": the inferred step read 1 ulp
+    long)."""
+    dt, T, n = 1e-9, 1e-8, 12000   # the old slack read its first early sample at ~8900 calls
+    if engine == "class":
+        sh = p.control.SampleHold(sample_period=T)
+        s = np.unique([sh.update(input_value=t0 + m * dt, t=t0 + m * dt) for m in range(3 * n)])
+    else:
+        b = p.CircuitBuilder()
+        b.add_voltage_source("V", "a", "gnd", 1.0)
+        b.add_resistor("R", "a", "b", 1.0)
+        b.add_capacitor("C", "b", "gnd", 1e-6)
+        ch = p.MixedDomainBlockChain(rate=p.Rate(dt))
+        ch.add("sh", p.SampleHold(sample_period=T), inputs=dict(input_value="time", t="time"),
+               output="sh")
+        ch.record_channel("sh", 2 * n + 10)
+        kw = dict(dt=dt) if engine == "pwl" else {}
+        obs = ch.make_step_observer(b, **kw)
+        if engine == "dsed":   # it runs the gate from 0: no controller at a later start
+            with pytest.raises(p.UnsupportedError, match="t_start"):
+                p.simulate(b, t0 + n * dt, engine=engine, t_start=t0, step_observer=obs)
+            return
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            p.simulate(b, t0 + n * dt, engine=engine, t_start=t0, step_observer=obs, **kw)
+        s = np.unique(np.asarray(ch.get_channel_history("sh")))
+    k = (s - t0) / T
+    assert len(s) >= n * dt / T and np.all(np.abs(k - np.round(k)) < 1e-3), (len(s), np.max(np.abs(k - np.round(k))))
+    assert np.all(np.diff(np.round(k)) == 1)

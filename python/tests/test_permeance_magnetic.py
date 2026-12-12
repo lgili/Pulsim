@@ -800,7 +800,7 @@ def test_energy_balance_of_the_multi_leg_cases_is_exact_on_the_grid(case):
 N_H, A_H, L_H = 100, 1e-4, 0.05
 
 
-def _ja_run(perm, engine="pwl", t_end=0.08):
+def _ja_run(perm, engine="pwl", t_end=0.08, **kw):
     ja = p.reference_material("ferrite_n87")
     b = p.CircuitBuilder()
     b.add_sine_voltage_source("Vs", "a", "gnd", 0.0, 1.0, 50.0, math.pi / 2)
@@ -813,15 +813,21 @@ def _ja_run(perm, engine="pwl", t_end=0.08):
         b.add_hysteretic_core_inductor("Core", "n1", "gnd", float(N_H), A_H,
                                        L_H, 0.0, ja.Ms, ja.a, ja.alpha, ja.c,
                                        ja.k)
-    r = p.simulate(b, t_end=t_end, engine=engine, dt=5e-6)
+    r = p.simulate(b, t_end=t_end, engine=engine, dt=5e-6, **kw)
     i = r.i("W", port=1) if perm else r.i("Core")
     return np.asarray(r.times), np.asarray(i), r
 
 
 @pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
 def test_hysteretic_permeance_equals_the_ja_inductor(engine):
-    t_ref, i_ref, _ = _ja_run(False, engine)
-    t, i, _ = _ja_run(True, engine)
+    # The two formulations are one equation on the same grid. On trbdf2 the
+    # stage-point test's growth bound (3.2) reads every unknown, and the
+    # segment adds magnetic ones, so the grids part by a row (16011 / 16012)
+    # and the comparison would read the 5 us grid's interpolation (1.6e-5)
+    # instead of the formulation (1.3e-9 with the test off): compared off.
+    kw = {"interp_tol": 0.0} if engine == "trbdf2" else {}
+    t_ref, i_ref, _ = _ja_run(False, engine, **kw)
+    t, i, _ = _ja_run(True, engine, **kw)
     assert np.max(np.abs(i_ref)) > 0.05           # the core is driven
     assert rel(np.interp(t_ref, t, i), i_ref) < 1e-6
 

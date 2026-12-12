@@ -48,6 +48,8 @@ __all__ = [
     "SampleHold",
     "FirstOrderLowPass",
     "LookupTable1D",
+    "LookupTableError",
+    "IntegratorLimitsError",
     "MovingAverageFilter",
     # Math blocks (Phase A.1)
     "Gain",
@@ -345,23 +347,53 @@ class RateLimiter:
 class SampleHold:
     """Zero-order hold sampled at a fixed period.
 
-    Output is held constant for `sample_period` seconds, then
-    snaps to the most recent input. Models a sampled digital
-    controller updating once per switching cycle.
+    Sample k is the input at the first call with ``t >= t_0 + k *
+    sample_period`` (``t_0``: the first call's t); the output holds it
+    until the next. Models a sampled digital controller updating once
+    per switching cycle.
     """
 
     sample_period: float = 1e-3
     state: float = 0.0
-    _last_sample_t: float = field(default=-math.inf, repr=False)
+    _t0: float = field(default=-math.inf, repr=False)   # the grid's anchor (first call)
+    _k: float = field(default=0.0, repr=False)          # the next sample's index
+    _n: float = field(default=0.0, repr=False)          # calls since the anchor
 
     def reset(self, state: float = 0.0) -> None:
         self.state = state
-        self._last_sample_t = -math.inf
+        self._t0 = -math.inf
+        self._k = 0.0
+        self._n = 0.0
+
+    def __setstate__(self, d: dict) -> None:
+        # a 3.1.0 pickle held the last sample time: the next sample is one period after it
+        last = d.pop("_last_sample_t", None)
+        self.__dict__.update(d)
+        if last is not None:
+            self._t0, self._k, self._n = last, (1.0 if math.isfinite(last) else 0.0), 0.0
 
     def update(self, *, input_value: float, t: float) -> float:
-        if t - self._last_sample_t >= self.sample_period:
+        # Sample k at the first call with t >= t_0 + k*T (t_0: the first call), compared with
+        # 64 ulp plus half an ulp per call since the anchor (a t accumulated by t += dt) capped
+        # at 1/1024 of the mean call spacing, as block_laws.h::pl_sample_hold (the kernel and
+        # the C export).
+        T = self.sample_period
+        if not T > 0.0:
             self.state = input_value
-            self._last_sample_t = t
+            return self.state
+        if not self._t0 > -math.inf:
+            self._t0, self._k, self._n = t, 0.0, 0.0
+        eps = 2.220446049250313e-16
+        n = self._n
+        drift = min(0.5 * n * eps * abs(t), max(t - self._t0, 0.0) / (1024.0 * n)) if n > 0.0 else 0.0
+        slack = 64.0 * eps * max(T, abs(t)) + drift
+        self._n += 1.0
+        if t < self._t0 + self._k * T - slack:
+            return self.state
+        self.state = input_value
+        self._k += 1.0
+        while not t + slack < self._t0 + self._k * T:   # the next due time after t
+            self._k += 1.0
         return self.state
 
 
@@ -503,13 +535,18 @@ class MathBlock:
 # Phase A.1 — standalone control blocks
 # =============================================================================
 
+class IntegratorLimitsError(ValueError):
+    """An :class:`Integrator` whose ``output_min`` exceeds its ``output_max``."""
+
+
 @dataclass
 class Integrator:
     """y_k = clamp(y_{k-1} + gain · dt · x_k, output_min, output_max).
 
-    Conditional anti-windup (freezes when output saturates and input
-    pushes further into saturation). Forward-Euler discretization to
-    keep the input-output relationship causal.
+    Anti-windup by the clamp: the output reaches its limit and holds there
+    while the input pushes further out (the C++ integrator's law and the
+    C export's). Backward-Euler discretization: the current input x_k
+    enters y_k, so the first sample already holds gain · dt · x_0.
     """
     gain: float = 1.0
     output_min: float = -math.inf
@@ -520,11 +557,9 @@ class Integrator:
         self.state = state
 
     def update(self, *, x: float, dt: float) -> float:
+        if self.output_min > self.output_max:
+            raise IntegratorLimitsError(f"Integrator: output_min ({self.output_min}) > output_max ({self.output_max})")
         new = self.state + self.gain * dt * x
-        if new > self.output_max and x > 0:
-            new = self.state          # anti-windup hold
-        elif new < self.output_min and x < 0:
-            new = self.state
         new = max(self.output_min, min(self.output_max, new))
         self.state = new
         return new
@@ -778,7 +813,7 @@ class SpaceVectorModulator:
 
 @dataclass
 class ClarkeTransform:
-    """abc → αβ0 (power-invariant convention).
+    """abc → αβ0 (amplitude-invariant convention: a balanced set of peak V gives |αβ| = V).
 
     α = (2/3)·(a − b/2 − c/2)
     β = (2/3)·(√3/2)·(b − c)
@@ -936,13 +971,36 @@ class SignalDemux:
 # 1-D lookup table (linear interpolation)
 # =============================================================================
 
+class LookupTableError(ValueError):
+    """A :class:`LookupTable1D` whose ``xs`` decrease somewhere, or whose
+    ``xs`` and ``ys`` differ in length."""
+
+
 @dataclass
 class LookupTable1D:
     """Sorted x-array → linearly interpolated y. Used for
-    pre-computed compensator schedules, soft-start ramps, etc."""
+    pre-computed compensator schedules, soft-start ramps, etc.
+
+    ``xs`` must be non-decreasing; a decreasing pair raises
+    :class:`LookupTableError` here, at construction (before, both this
+    class and the kernel's table silently returned ``ys[-1]`` past the
+    pair). A repeated x is allowed and is a step: at that x and after it
+    the table reads the last ``ys`` given for it, and the kernel's table
+    (a table setpoint of ``bind_pi_to_switch``) reads the same. Outside
+    ``xs`` the table holds its end values."""
 
     xs: tuple = ()
     ys: tuple = ()
+
+    def __post_init__(self):
+        if len(self.xs) != len(self.ys):
+            raise LookupTableError(
+                f"LookupTable1D: {len(self.xs)} xs but {len(self.ys)} ys")
+        for k in range(len(self.xs) - 1):
+            if self.xs[k + 1] < self.xs[k]:
+                raise LookupTableError(
+                    f"LookupTable1D: xs must be non-decreasing; xs[{k + 1}] = "
+                    f"{self.xs[k + 1]!r} < xs[{k}] = {self.xs[k]!r}")
 
     def update(self, *, x: float) -> float:
         if not self.xs:
@@ -1332,10 +1390,13 @@ def _pi_loop_graph(builder, pi, measured, setpoint, T: float, helper: str):
         g.add("measured", PythonBlock(lambda x: float(measured(x))),
               inputs=dict(x=_InputSource("state")), output="meas")
         meas = "channel:meas"
-    if callable(setpoint):
+    if isinstance(setpoint, LookupTable1D):   # a kernel block on 'time'
+        g.add("setpoint", setpoint, inputs=dict(x="time"), output="sp")
+        sp = "channel:sp"
+    elif callable(setpoint):
         _closure_warning(helper, "setpoint",
-                         "Build the reference in a MixedDomainBlockChain "
-                         "(LookupTable1D on 'time') for a kernel-only loop.")
+                         "Pass a pulsim.LookupTable1D on time instead "
+                         "(setpoint=LookupTable1D(xs=(t...), ys=(v...))).")
         g.add("setpoint", PythonBlock(lambda t: float(setpoint(t))),
               inputs=dict(t="time"), output="sp")
         sp = "channel:sp"
@@ -1362,7 +1423,7 @@ def bind_pi_to_switch(
     *,
     pi: PIController,
     measured: "str | Callable[[object], float]",
-    setpoint: "float | Callable[[float], float]",
+    setpoint: "float | LookupTable1D | Callable[[float], float]",
     switch,
     freq: float,
     t_start: float = 0.0,
@@ -1391,8 +1452,9 @@ def bind_pi_to_switch(
         Python call), or a callable ``state_vec -> float`` (runs through
         a ``PythonBlock``, one Python call per tick; DeprecationWarning).
     setpoint
-        A constant, or a callable ``t -> float`` for time-varying
-        references (``PythonBlock``; DeprecationWarning).
+        A constant, a :class:`LookupTable1D` on time (``xs`` in seconds,
+        read in the kernel: a step is ``xs=(0, t1, t1), ys=(a, a, b)``),
+        or a callable ``t -> float`` (``PythonBlock``; DeprecationWarning).
     switch
         Either a device name (resolved via
         ``builder.switch_index_of``) or an integer bit position.
@@ -1454,8 +1516,10 @@ def bind_pi_to_switch(
     switch_fn = graph._cxx_chain.make_pwm_gate(
         n_switches, [("duty", idx, T_PWM, 0.0)])
     # Read by periodic_steady_state: a gate driven by controller state
-    # is refused by name (the shooting state does not hold the PI).
+    # is refused by name (the shooting state does not hold the PI);
+    # _drives by simulate(): a C block on the same switch is refused.
     switch_fn._closed_loop = "bind_pi_to_switch"  # type: ignore[attr-defined]
+    switch_fn._drives = (idx,)  # type: ignore[attr-defined]
     switch_fn._graph = graph  # type: ignore[attr-defined]
     return ClosedLoop(
         switch_fn=switch_fn,
@@ -1471,7 +1535,7 @@ def bind_pi_to_duty_callable(
     *,
     pi: PIController,
     measured: "str | Callable[[object], float]",
-    setpoint: "float | Callable[[float], float]",
+    setpoint: "float | LookupTable1D | Callable[[float], float]",
     freq: float,
     t_start: float = 0.0,
 ):

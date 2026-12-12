@@ -110,10 +110,26 @@ struct PyRateLimiter {
 /// `pulsim.control.SampleHold`.
 struct PySampleHold {
     Real sample_period = 0, state = 0;
-    Real last_t = -std::numeric_limits<Real>::infinity();
-    void reset() { state = 0; last_t = -std::numeric_limits<Real>::infinity(); }
+    Real t0 = -std::numeric_limits<Real>::infinity(), k = 0, n = 0;
+    void reset() { state = 0; t0 = -std::numeric_limits<Real>::infinity(); k = 0; n = 0; }
     Real update(Real input_value, Real t) {
-        return pl_sample_hold(sample_period, &state, &last_t, input_value, t);
+        return pl_sample_hold(sample_period, &state, &t0, &k, &n, input_value, t);
+    }
+    // A 3.1.0 snapshot held (period, value, last sample time): the next sample is one period
+    // after that one, so t_0 = last_t and k = 1 (k = 0 before any sample); n = 0 (3.1.0
+    // counted no calls: a t accumulated since then is read with the plain 64 ulp).
+    void state_load(state_io::Reader& r) {
+        if (!r.legacy) {
+            r.raw(this, sizeof *this);
+            return;
+        }
+        Real last_t = 0;
+        r.raw(&sample_period, sizeof sample_period);
+        r.raw(&state, sizeof state);
+        r.raw(&last_t, sizeof last_t);
+        t0 = last_t;
+        k = std::isfinite(last_t) ? Real{1} : Real{0};
+        n = 0;
     }
 };
 
@@ -185,8 +201,8 @@ struct PyDifferentiator {
     }
 };
 
-/// `pulsim.control.Integrator` (forward Euler, conditional anti-windup:
-/// the state HOLDS when the update would push past a limit).
+/// `pulsim.control.Integrator` (backward Euler, clamped to its limits: it
+/// reaches a limit and holds there while the input pushes further out).
 struct PyIntegrator {
     Real gain = 1, state = 0;
     Real output_min = -std::numeric_limits<Real>::infinity();
@@ -344,7 +360,9 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
         auto b = std::make_shared<PySampleHold>();
         b->sample_period = param(p, kind, "sample_period");
         b->state = param(p, kind, "state");
-        b->last_t = param(p, kind, "last_t");
+        b->t0 = param(p, kind, "t0");
+        b->k = param(p, kind, "k");
+        b->n = param(p, kind, "n");
         binary(b); r.reset = [b] { b->reset(); }; chain.capture(b);
         ContinuousBlockDesc cd;
         cd.kind = ContinuousBlockKind::UnsupportedDiscrete;
@@ -352,12 +370,16 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
         chain.set_pending_continuous(std::move(cd));
         r.ad = [b, x = in[0], tt = in[1], o = out[0]](AdTick& c) {
             AdReal st = c.state("state", b->state);
-            AdReal lt = c.state("last_t", b->last_t);
+            AdReal a0 = c.state("t0", b->t0);
+            AdReal kk = c.state("k", b->k);
+            AdReal nn = c.state("n", b->n);
             const AdReal per = c.param("sample_period", b->sample_period);
             const AdReal v = c.in(x, "input");
-            const AdReal y = pl_sample_hold(per, &st, &lt, v, c.in(tt, "t"));
+            const AdReal y = pl_sample_hold(per, &st, &a0, &kk, &nn, v, c.in(tt, "t"));
             c.state_after("state", st);
-            c.state_after("last_t", lt);
+            c.state_after("t0", a0);
+            c.state_after("k", kk);
+            c.state_after("n", nn);
             c.put(o, y);
         };
     } else if (kind == "transfer_function") {
@@ -536,6 +558,9 @@ inline StepResetPair make_ported_step(BlockChain& chain, const std::string& kind
         b->gain = param(p, kind, "gain");
         b->output_min = param(p, kind, "output_min");
         b->output_max = param(p, kind, "output_max");
+        if (b->output_min > b->output_max) {
+            throw ControlGraphBuildError("control graph: an Integrator's output_min exceeds its output_max");
+        }
         b->state = param(p, kind, "state");
         binary(b); r.reset = [b] { b->reset(); }; chain.capture(b);
         ContinuousBlockDesc cd;

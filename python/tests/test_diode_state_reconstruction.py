@@ -63,7 +63,7 @@ def _bridge(V_th: float) -> p.CircuitBuilder:
 
 
 @functools.lru_cache(maxsize=None)
-def _run_bridge(V_th: float, engine: str):
+def _run_bridge(V_th: float, engine: str, **extra):
     b = _bridge(V_th)
     kw = (dict(engine="pwl", dt=1e-6) if engine == "pwl"
           else dict(engine=engine) if engine == "exact" else {})
@@ -72,7 +72,7 @@ def _run_bridge(V_th: float, engine: str):
         # engine's sliding-mode notice are about the SIMULATION, not
         # the reporting under test.
         warnings.simplefilter("ignore")
-        r = p.simulate(b, T_END, **kw)
+        r = p.simulate(b, T_END, **kw, **extra)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         summary = p.device_loss_summary(b, r)
@@ -173,7 +173,10 @@ def test_bridge_peak_is_the_turn_on_right_limit(monkeypatch):
     Only the peak reads them: every other field equals the rows-only
     reading (the right limits start no step, step_start_limits)."""
     import pulsim.losses as losses
-    b, r, s, cur, _ = _run_bridge(0.7, "auto")
+    # interp_tol=0: the rows' miss is the contrast this test needs. TR-BDF2's
+    # stage-point interpolation test (3.2) resolves the rows themselves to
+    # 466.22 A, 0.44 A under the right limit (measured 2026-12-11).
+    b, r, s, cur, _ = _run_bridge(0.7, "auto", interp_tol=0.0)
     _, _, sx, _, _ = _run_bridge(0.7, "exact")
     for name in DIODES:
         assert abs(_entry(s, name)["i_peak"] - _entry(sx, name)["i_peak"]) <= 2.17
@@ -204,7 +207,7 @@ def test_bridge_peak_is_the_turn_on_right_limit(monkeypatch):
     b2 = _bridge(0.7)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        r2 = p.simulate(b2, T_END)
+        r2 = p.simulate(b2, T_END, interp_tol=0.0)   # as r above
         r2.right_limit_index = r2.right_limit_index
         r2._diode_state_cache = None
         assert r2.gate_edge_right_limits == -1

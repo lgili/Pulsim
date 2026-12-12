@@ -171,3 +171,67 @@ def _grid_warning_is_an_error():
     # absent pulsim then stops pytest), and filterwarnings marks such as
     # ignore::UserWarning would outrank it; this runs after the marks.
     warnings.filterwarnings("error", category=sys.modules["pulsim"].GridWarning)
+    # remove-2x-legacy-paths 1.2: the C++ removal warnings must never come
+    # from pulsim's own code; attributed to a pulsim module they fail the test
+    # (from a test file they are the test's own use, marked or checked there).
+    warnings.filterwarnings(
+        "error", category=DeprecationWarning, module=r"pulsim(\.|$)",
+        message=r"(run_transient_bdf1|dopri5_solve|radau_iia3_solve|"
+                r"run_transient_trbdf2\(observer_period|SolverSnapshot\.\w+ is"
+                r"|Loading a Pulsim 2\.0 SolverSnapshot).*removed in 4\.0")
+
+
+# remove-2x-legacy-paths 1.2: the six 2.0 SolverSnapshot views are a
+# deprecated surface. A read or write of one fails any test that is not
+# marked ``deprecated_surface``, so pulsim's own code cannot start reading
+# them again unnoticed (the one internal reader, the 2.0 ``start_from``
+# branch of steady_state.py, runs only in marked tests).
+_SNAPSHOT_VIEWS = ("history", "saturable_history", "coss_history",
+                   "lauritzen_history", "igbt_tail_history", "pmsm_history")
+_views_allowed = [True]
+
+
+def _trap_snapshot_views(cls) -> None:
+    def trapped(name, orig):
+        def check(op):
+            if not _views_allowed[0]:
+                raise AssertionError(
+                    f"SolverSnapshot.{name} ({op}) is a deprecated 2.0 view: only "
+                    "@pytest.mark.deprecated_surface tests may reach it")
+
+        def passthrough(call):
+            # the view's own DeprecationWarning (C++, stacklevel 1) would name
+            # this frame: re-issue it at the caller's line, as without the trap
+            with warnings.catch_warnings(record=True) as got:
+                warnings.simplefilter("always")
+                out = call()
+            f = sys._getframe(2)
+            for w in got:
+                warnings.warn_explicit(w.message, w.category, f.f_code.co_filename,
+                                       f.f_lineno, module=f.f_globals.get("__name__"))
+            return out
+
+        def fget(self):
+            check("read")
+            return passthrough(lambda: orig.__get__(self, type(self)))
+
+        def fset(self, value):
+            check("write")
+            passthrough(lambda: orig.__set__(self, value))
+        return property(fget, fset, doc=orig.__doc__)
+    for name in _SNAPSHOT_VIEWS:
+        setattr(cls, name, trapped(name, cls.__dict__[name]))
+
+
+_trap_snapshot_views(sys.modules["pulsim"]._pulsim.SolverSnapshot)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    # before any fixture, module-scoped ones included
+    _views_allowed[0] = item.get_closest_marker("deprecated_surface") is not None
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_teardown(item, nextitem):
+    _views_allowed[0] = True

@@ -83,6 +83,8 @@ The one-call high-level API (proposal #3.3). Builds the PWL cache, derives a def
 | `max_event_iterations` | `int` or `None` | `None` (engine default) | Event-iteration cap. |
 | `allow_implicit_segments` | `bool` or `None` | `None` | `engine='exact'` only. A segment the exact kernel cannot step raises `UnsupportedError('dsed', feature)` with `feature` the failed rule (`'source'`: a `b_extra_fn`; `'cost'`: a stiff, near-defective mode; `'extraction'`: the extractor rejected the circuit) unless `True`, which integrates it numerically. Refused by name on other engines. |
 | `engine` | `str` | `'auto'` | `'auto'`, `'pwl'`, `'trbdf2'` or `'exact'`. `'exact'` is the canonical name of the event-driven exact engine and `'dsed'` its alias: one engine, bit-identical runs; `result.engine_used` and every refusal's `engine` field read `'dsed'` (the capability-table column) until the default flip. |
+| `interp_tol` | `float` or `None` | `None` (1e-3) | `engine='trbdf2'` only. The stage-point interpolation test: a TR-BDF2 step is rejected and retaken smaller when its trapezoidal stage lies farther than `interp_tol·S + atol` from the chord between the step's ends, on any node voltage or branch current (`S`: the largest `\|value\|` the node voltages, or the branch currents, of that unknown's connected part of the circuit have reached). It resolves the commutation of a switch node with no capacitance, which the truncation estimate cannot see. `0` switches it off (the step control before 3.2, bit for bit). `res._trbdf2_stats['n_interp_rejects']` counts its rejects, `['n_interp_standdowns']` (split `_jump` / `_floor` / `_newton`) the spans it stood down over. Exemptions, cost and measurements: [solvers](solvers.md#variable-step-transient-engine-enginetrbdf2). Refused by name on the other engines. |
+| `edge_limits` | `bool` or `None` | `None` (True) | `engine='trbdf2'` only. Stores the right limit of every gate edge, including a linear circuit's (whose restart solves none), of a start settle that changed the mode and of a chatter break's decision, so `res.right_limit_index`, `pulsim.with_event_limits(res)` and `res.avg` read the state just after each event (see [solvers](solvers.md#event-instants-and-both-limits-on-every-engine)). `False`: the records before 3.2; they cost up to 4.4 % of the wall time of a shipped PWM run with thousands of edges. Refused by name on the other engines, which always store their events' right limits. |
 
 `pulsim.exact_route(builder, t_end, switch_fn=None, **kw)` runs the
 circuit on `engine='exact'` and classifies every mask it visits as
@@ -266,13 +268,22 @@ pwm = p.make_pwm_switch_fn(100e3, 0.5, b.switch_index_of("Q1"), b.graph.num_swit
 
 Complementary half-bridge with anti-shoot-through dead-time.
 
-### `make_spwm_pair_fn(carrier_frequency, modulation_frequency, modulation_index, hs_switch_idx, ls_switch_idx, num_switches, dead_time, carrier_phase=0, modulation_phase=0)`
+### `make_spwm_pair_fn(carrier_frequency, modulation_frequency, modulation_index, hs_switch_idx, ls_switch_idx, num_switches, dead_time, carrier_phase=0, modulation_phase=0, *, carrier="sawtooth")`
 
-Sinusoidal modulation of the duty.
+Sinusoidal modulation of the duty. `carrier="sawtooth"` (default) is trailing-edge
+modulation: in each period, at position u, HS is on for u < duty − d and LS for
+duty ≤ u < 1 − d (d = dead_time / period), so the outgoing switch turns off
+`dead_time` early. `carrier="triangle"` is centre-aligned: HS is nominally on
+for |u − 1/2| < duty/2, with `dead_time` carved half each side of both edges.
+Both remove `dead_time` from each switch once per period. The carrier, not the
+dead-time placement, sets an inverter's low/high freewheel-diode split: about
+1.08 with the sawtooth and 1.00 with the triangle on an R-L load. The triangle
+also gives lower current ripple (phase-current THD 1.61 % against 2.51 % on the
+test VSI).
 
-### `make_three_phase_spwm_fn(carrier_frequency, modulation_frequency, modulation_index, legs, num_switches, dead_time, modulation_phase=0, carrier_phase=0)`
+### `make_three_phase_spwm_fn(carrier_frequency, modulation_frequency, modulation_index, legs, num_switches, dead_time, modulation_phase=0, carrier_phase=0, *, carrier="sawtooth")`
 
-Three-leg 2-level inverter. `legs = ThreePhaseLegIndices(hs_a, ls_a, hs_b, ls_b, hs_c, ls_c)` (positional; bit indices from `switch_index_of`).
+Three-leg 2-level inverter, one carrier shared by the legs; `carrier` as in `make_spwm_pair_fn`. `legs = ThreePhaseLegIndices(hs_a, ls_a, hs_b, ls_b, hs_c, ls_c)` (positional; bit indices from `switch_index_of`).
 
 ### `make_phase_shift_full_bridge_fn(switching_frequency, phase_shift, leg_a_hs_idx, leg_a_ls_idx, leg_b_hs_idx, leg_b_ls_idx, num_switches, dead_time, carrier_phase=0)`
 
@@ -563,6 +574,14 @@ table relative to the working directory, `#` comments allowed;
 the device. The older types ignore an unknown key with a `UserWarning`
 naming the device and the key.
 
+Device keys. The kinds of the [Device reference](device-reference.md)
+also load as a registry entry: `type:` the section's kind, `name:`,
+`pins:` the terminals in the builder's order, and each parameter under
+its **Name** column (bounds checked as listed there), e.g.
+`{type: shockley_diode, name: X, pins: [a, gnd], I_S: 3.0e-12, n: 1.2}`.
+That page is the YAML key reference: it is generated from the device
+field tables, so a key cannot drift from the loader.
+
 The YAML describes the circuit and run settings only — build any gate
 drive yourself (e.g. `make_pwm_switch_fn`) and pass it as `switch_fn=`.
 
@@ -626,11 +645,12 @@ its layout `dev_layout` (instance count per block; the block names are
 `igbt_tail`, `pmsm_mna`) and `layout_signature`, and the solver-owned
 mode bits `mask` (which switched diodes conduct). A fixed-step snapshot
 also carries its time grid (`grid_origin`, `grid_step`, `grid_dt`).
-Snapshots pickle (version 4); version-3 pickles and those written by
+Snapshots pickle (version 5); version-3 and version-4 pickles and those written by
 Pulsim 2.0 still load and resume (on a restarted grid, see below).
 
-The 2.0 fields remain as views of the blocks (soft-deprecated: no
-warning yet; to be removed after one release): `history`
+The 2.0 fields remain as views of the blocks (deprecated, removed in
+4.0; pulsim's own code reads `dev_state` only, so the coming warning
+fires from user code alone): `history`
 (2 reals per linear L / C), `saturable_history` (7 per saturable,
 gapped-core or hysteretic-core inductor and per saturable-transformer
 magnetising branch: λ, i, v, then the Jiles-Atherton H, M, branch
@@ -733,6 +753,15 @@ sm.response([0.0])                   # H(z=1): d v_out / d D = 23.09 V
   transient; `sensitivities=` and nonlinear devices are refused.
   `run_periodic_shooting` / `run_harmonic_balance` are deprecated
   delegates of it.
+
+* **Relaxed closure on `trbdf2`.** Only when `rtol` is not passed:
+  if the error estimate stalls three times above 1e-9 on the period
+  map's event-location noise and fits within 100× of it, the closure
+  is relaxed to 1e-8, then 1e-7. The result records it in
+  `r.reached_rtol` (1e-9 when nothing was relaxed) and a
+  `RuntimeWarning`, once per call at your line, names both closures.
+  An `rtol` you pass (1e-9 included) is never relaxed: it raises
+  `ConvergenceError` instead.
 * **Gate state.** An open-loop `switch_fn` may hold state it only
   reads (a PWM object with `duty` and `f_sw` attributes, a closure over
   a float). Before the solve the gate is evaluated at 257 points over

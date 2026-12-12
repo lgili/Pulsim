@@ -29,6 +29,16 @@ import pytest
 
 import pulsim as p
 
+from tests._esdirk43_param import generate, trbdf2_integrator  # noqa: E402,F401
+
+# the variable-step event tests also run on integrator='esdirk43'
+# (add-high-order-stiff-integrator 4.3; see tests/_esdirk43_param.py)
+pytestmark = pytest.mark.usefixtures("trbdf2_integrator")
+
+
+def pytest_generate_tests(metafunc):
+    generate(metafunc)
+
 
 # ---------------------------------------------------------------------------
 # P1 — fixed grid
@@ -250,3 +260,90 @@ def test_dsed_without_switch_fn_does_not_warn_about_polling():
         warnings.simplefilter("always")
         p.simulate(b, t_end=1e-5, engine="dsed")
     assert not [w for w in rec if "next_edge_after" in str(w.message)]
+
+
+class _RoundoffEdgeGate:
+    """A user schedule whose reported edge and state disagree by round-off: the edge is
+    (k + D) P, the state ((t / P) % 1) < D, so at some edges the state still reads the
+    old side at the reported instant (review 2026-12-11r K)."""
+
+    def __init__(self, b, D, P):
+        self.i1, self.i2, self.D, self.P = b.switch_index_of("S1"), b.switch_index_of("S2"), D, P
+
+    def __call__(self, t):
+        g = ((t / self.P) % 1.0) < self.D
+        m = p.SwitchStateMask(2)
+        m.set(self.i1, g)
+        m.set(self.i2, not g)
+        return m
+
+    def next_edge_after(self, t):
+        k = math.floor(t / self.P)
+        for c in (k * self.P, (k + self.D) * self.P, (k + 1) * self.P, (k + 1 + self.D) * self.P):
+            if c > t + 1e-15:
+                return c
+        return math.inf
+
+
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
+@pytest.mark.parametrize("D", [0.37, 0.3612])
+def test_a_user_edge_the_state_reads_late_by_round_off_still_switches_there(engine, D):
+    """pwl held the old state to the next grid step whenever the state at the reported
+    edge read the old side (duty 0.3612 read 0.37709 at 1 us; 0.37 read 0.37175, edges on
+    grid points among them). It now reads the new state halfway to the next edge.
+    Duty from the circuit, exact for a half bridge into L + R: D = ((R + r) * avg(i) +
+    L * di / T) / V; the same schedule without next_edge_after reads it within 1e-7 on
+    both engines (4e-12 on pwl with it now)."""
+    V, R, L, RON, P = 20.0, 10.0, 10e-3, 1e-3, 5e-5
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V1", "bus", "0", V)
+    b.add_switch("S1", "bus", "x", 1.0 / RON, 1e-9)
+    b.add_switch("S2", "x", "0", 1.0 / RON, 1e-9)
+    b.add_inductor("L1", "x", "o", L)
+    b.add_resistor("RL", "o", "0", R)
+    r = p.simulate(b, 6e-3, 1e-6 if engine == "pwl" else None, engine=engine,
+                   switch_fn=_RoundoffEdgeGate(b, D, P))
+    a, c = 2e-3, 6e-3
+    ia, ic = np.interp([a, c], np.asarray(r.times), np.asarray(r.i("L1")))
+    d = ((R + RON) * r.avg("i(L1)", a, c) * (c - a) + L * (ic - ia)) / (V * (c - a))
+    assert abs(d - D) < 1e-6, d
+
+
+class _ShiftedEdgeGate(_RoundoffEdgeGate):
+    """The same schedule with its state read `lag` seconds late (lag > 0) or early (< 0)
+    against the edges it reports (review 2026-12-11y R2)."""
+
+    def __init__(self, b, D, P, lag):
+        super().__init__(b, D, P)
+        self.lag = lag
+
+    def __call__(self, t):
+        return super().__call__(t - self.lag)
+
+
+@pytest.mark.parametrize("sign", [1, -1], ids=["late", "early"])
+@pytest.mark.parametrize("lag", [1, 63, 65, 1e3, 1e6, "step/10"])
+def test_a_user_edge_switches_there_whatever_the_state_lag(lag, sign):
+    """pwl read a disagreeing edge's new state 64 ulp past it, so a state that flipped 65
+    ulp late was held to the next step (a cliff at 64 ulp: duty -1.2e-3 from 63 ulp on). It
+    now reads it halfway to the next reported edge (at most dt/2 on). A state that flips
+    early across the step's grid point (a tenth of a step: -1.2e-3 before) keeps the
+    previous step's state up to the edge. Lags in ulp of the edge time (6e-3 s) and a tenth
+    of the 1 us step; D = 0.3612 at 20 kHz. Duty from the circuit as above; measured
+    +3.0e-13 at every lag in both directions."""
+    D, P, dt = 0.3612, 5e-5, 1e-6
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V1", "bus", "0", 20.0)
+    b.add_switch("S1", "bus", "x", 1e3, 1e-9)
+    b.add_switch("S2", "x", "0", 1e3, 1e-9)
+    b.add_inductor("L1", "x", "o", 10e-3)
+    b.add_resistor("RL", "o", "0", 10.0)
+    a, c = 2e-3, 6e-3
+    shift = dt / 10 if lag == "step/10" else lag * 2.220446049250313e-16 * c
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, c, dt, engine="pwl",
+                       switch_fn=_ShiftedEdgeGate(b, D, P, sign * shift))
+    ia, ic = np.interp([a, c], np.asarray(r.times), np.asarray(r.i("L1")))
+    duty = ((10.0 + 1e-3) * r.avg("i(L1)", a, c) * (c - a) + 10e-3 * (ic - ia)) / (20.0 * (c - a))
+    assert abs(duty - D) < 1e-9, duty - D

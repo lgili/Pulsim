@@ -21,6 +21,16 @@ import pytest
 
 import pulsim as p
 
+from tests._esdirk43_param import generate, trbdf2_integrator  # noqa: E402,F401
+
+# the variable-step event tests also run on integrator='esdirk43'
+# (add-high-order-stiff-integrator 4.3; see tests/_esdirk43_param.py)
+pytestmark = pytest.mark.usefixtures("trbdf2_integrator")
+
+
+def pytest_generate_tests(metafunc):
+    generate(metafunc)
+
 sys.path.insert(0, str(Path(__file__).parent))
 
 C1, C2, V1, V2 = 1e-6, 3e-6, 10.0, 2.0
@@ -91,10 +101,11 @@ def test_the_gated_loop_entry_matches_the_exact_engine_with_a_load():
     assert q.dW == pytest.approx(qx.dW, rel=1e-6)
     v, vxr = np.asarray(r.v("x")), np.asarray(rx.v("x"))
     assert abs(v[-1] - vxr[-1]) <= 1e-5
-    # the regular current is the exact engine's (its records carry no charges: its integral
-    # is the regular part alone) and the impulse adds its record's charge (C2 has leaked
-    # 6.7e-5 V into the load by 1 us: 5e-11 C above the 6e-6 C of the closed form)
-    assert r.integral("i(S)") == pytest.approx(abs(qx.lambda_) + rx.integral("i(S)"), rel=1e-6)
+    # the regular current is the exact engine's and both records carry the impulse's
+    # charge (C2 has leaked 6.7e-5 V into the load by 1 us: 5e-11 C above the 6e-6 C of
+    # the closed form; before [Unreleased] the exact engine's records had no charges)
+    assert qx.charges[0] == pytest.approx(abs(qx.lambda_), rel=1e-6)
+    assert r.integral("i(S)") == pytest.approx(rx.integral("i(S)"), rel=1e-6)
 
 
 def _diode_with_an_edge(t_edge):

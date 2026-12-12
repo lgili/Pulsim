@@ -231,6 +231,20 @@ E_on_event  = E_on_ref · (|V_blocking| / V_ref) · (|I_load| / I_ref)
 E_off_event = E_off_ref · ...
 ```
 
+Edges are transitions of the switch's recorded trace, so a switch that is already on at
+`t = 0` has no turn-on there. A window that starts with the gate on holds N − 1 turn-ons and
+N turn-offs over N periods, and `P_sw_avg` is one turn-on short of the periodic average:
+a 100 V / 10 Ω switch at 10 kHz, D = 0.5, `E_on_ref = E_off_ref = 1 mJ` at 100 V / 10 A,
+pwl `dt = 1 µs`, reads 99 / 100 edges and 19.898 W over `[0, 100 T]` (periodic: 20 W). For
+the periodic value, take a window of whole periods that starts just before an edge:
+
+```python
+loss = p.device_loss_summary(b, res, switch_fn=pwm, switch_specs=switch_specs,
+                             t_from=T - dt / 2, t_to=101 * T - dt / 2)   # run to 101 T
+```
+
+which reads 100 / 100 edges and 19.998 W there.
+
 Honest errors: `V_ref` or `I_ref` ≤ 0 → `ValueError`. Unknown name in
 `switch_specs` → `KeyError`.
 
@@ -552,9 +566,18 @@ res.device_energy("Q1")        # E_on, E_off, E_cond_electrical, E_cond_table, n
   integrator's stage quadrature (TR-BDF2 weights `(w, w, d)` at
   `(0, γh, h)`, SDIRK `(1-γs, γs)`, trapezoid on landings and probes), a
   commutation from the engine's left and right limits at the landed
-  instant (the same reading rule and table call as `pwl`), and the heat as
-  a power over the next step, consumed in proportion to the committed
-  length (a landing keeps the rest owed).
+  instant (the same reading rule and table call as `pwl`). Conduction heat
+  is a power over the next step, consumed in proportion to the committed
+  length (a landing keeps the rest owed). A commutation's energy is an
+  impulse at the next step's start, the edge instant: the junction's
+  capacitors jump by their share of it (as on `dsed`), so it does not
+  depend on how long the step after the edge is. Delivered over that step,
+  a 2.65e-7 s or a 7e-11 s step (decided at round-off) left T_j 5e-4 K
+  apart at rtol 1e-8; now T_j reads within 2e-6 K of `dsed`. A deposit
+  node whose capacitors reach a switch, a diode, or (through a resistor) a
+  node that is neither fixed nor in that capacitor network, such as a Cauer
+  ladder's second stage, still takes the energy as a power over the next
+  step.
 * Impulsive re-initialisation (an ideal switch closing a capacitor loop,
   opening a cut-set): the record's `dW` is booked to the device it names
   (`cause`) as `device_energy(...)["E_impulse"]` and heats its junction;
@@ -589,7 +612,8 @@ res.device_energy("Q1")        # E_on, E_off, E_cond_electrical, E_cond_table, n
   synthetic part needs `allow_synthetic=True`.
 
 Not covered: the event energy is not drawn from the circuit (the PWL
-switch is ideal); `T_j` does not change `V_f` or `g_on`; a device that
+switch is ideal); `T_j` does not change `V_f` or `g_on` unless
+`electrical_feedback=True` (below); a device that
 flips twice inside one outer step (a commutation split) records no
 event, since only the step's end masks are compared; a thermal
 capacitor to ground starts at 0 °C from a zero initial state, and the
@@ -601,29 +625,86 @@ above, or start from a DC operating point).
 By default the junction temperature changes the *heat* a device books
 but not its electrical behaviour: the device keeps the `(V_f, g_on)` it
 was built with. Since 3.1.0 a device with an on-state table can follow
-its temperature:
+its temperature.
+
+| Keyword | Default | Meaning |
+|---|---|---|
+| `electrical_feedback` | `False` | re-fit the on-state from `V_on` as `T_j` moves |
+| `dT_refresh` | `5.0` (K) | how far `T_j` must move from the last fit before the next |
+
+How it works:
+
+- `T_ref` is the junction temperature at the first accepted step. Until
+  `|T_j − T_ref| > dT_refresh`, the device runs on its built values.
+- After each accepted step past that threshold, the kernel re-fits the
+  on-state from `V_on` at the present `T_j`, sets `T_ref = T_j` and
+  refactors. The next steps use the new values.
+- A diode gets a least-squares line `V_f + |i|/g_on` over the table's
+  positive currents. A switch has no `V_f`: it gets `g_on` only, from a
+  line through the origin.
+- Heat follows the refit device: with `conduction="electrical"` (the
+  default) the heat is the device's own `v·i`.
+
+Two paralleled switches with a positive temperature coefficient share
+current by temperature with the feedback on (the hotter one takes less);
+without it they split evenly:
 
 ```python
-v_on = p.ConductionTable([0.0, 10.0, 20.0], [25.0, 125.0],
-                         [0.0, 0.0, 1.0, 1.4, 2.0, 2.8])   # V_on(i, Tj)
-b.set_device_losses("S1", junction="tj1", V_on=v_on, conduction="table",
-                    electrical_feedback=True, dT_refresh=5.0)
+import pulsim as p
+
+def build(feedback):
+    b = p.CircuitBuilder()
+    b.add_current_source("I", "a", "gnd", 20.0)          # 20 A shared by S1, S2
+    b.add_resistor("Rs1", "a", "n1", 1e-3)
+    b.add_switch("S1", "n1", "gnd", 10.0, 1e-9)          # g_on = 10 S
+    b.add_resistor("Rs2", "a", "n2", 1e-3)
+    b.add_switch("S2", "n2", "gnd", 10.0, 1e-9)
+    b.add_voltage_source("Vamb", "amb", "gnd", 25.0)     # ambient, °C as volts
+    b.add_resistor("Rth1", "tj1", "amb", 1.0)            # S1: 1 K/W
+    b.add_capacitor("Cth1", "tj1", "amb", 5e-3)
+    b.add_resistor("Rth2", "tj2", "amb", 5.0)            # S2: 5 K/W, runs hotter
+    b.add_capacitor("Cth2", "tj2", "amb", 1e-3)
+    # V_on(i, Tj): 0.1 Ohm at 25 °C, 0.2 Ohm at 125 °C (positive tempco)
+    v_on = p.ConductionTable([0.0, 10.0, 20.0], [25.0, 125.0],
+                             [0.0, 0.0, 1.0, 2.0, 2.0, 4.0])
+    for dev, tj in (("S1", "tj1"), ("S2", "tj2")):
+        b.set_device_losses(dev, junction=tj, V_on=v_on,
+                            electrical_feedback=feedback, dT_refresh=5.0)
+    return b
+
+on = p.SwitchStateMask(2)
+on.set(0, True)
+on.set(1, True)
+for fb in (False, True):
+    res = p.simulate(build(fb), 0.03, dt=1e-4, engine="pwl",
+                     switch_fn=p.make_constant_switch_fn(on))
+    print(f"feedback={fb!s:5}  i(S1)={res.i('Rs1')[-1]:.2f} A  "
+          f"i(S2)={res.i('Rs2')[-1]:.2f} A  "
+          f"Tj2={res.v('tj2')[-1]:.1f} °C  "
+          f"refits(S2)={res.device_energy('S2')['electrical_refreshes']}")
 ```
 
-Each time the junction has moved by more than `dT_refresh` °C since the
-last fit, the kernel re-fits the device's drop and conductance from
-`V_on(i, T_j)` at the present temperature and continues with them. Two
-paralleled devices with a positive temperature coefficient then share
-current by temperature (the hotter one takes less), which the default
-does not show.
+```text
+feedback=False  i(S1)=10.00 A  i(S2)=10.00 A  Tj2=74.9 °C  refits(S2)=0
+feedback=True   i(S1)=11.57 A  i(S2)=8.43 A  Tj2=78.7 °C  refits(S2)=10
+```
 
-- `engine='pwl'` only, like every `set_device_losses` port.
+- **Engines.** Only `engine='pwl'` honours it; `engine='auto'` picks
+  `pwl` when `dt` is given. `trbdf2`, `dsed` / `exact` and `auto`
+  without `dt` raise `UnsupportedError` (feature `electrical_feedback`,
+  the device named).
+- **Refused at `set_device_losses`** (`OptionsError`): the feedback
+  without `junction=` (or with a fixed `Tj=`), the feedback without
+  `V_on`, and a `dT_refresh` that is not finite and `> 0`, or is a bool.
+- **YAML.** The same keys go under a device's `losses:` block:
+  `electrical_feedback: true`, `dT_refresh: 5.0`, next to `junction:`
+  and `v_on:`.
 - The builder is not modified; a second run starts from the built values.
 - `res.device_energy("S1")["electrical_refreshes"]` counts the refits.
 - A smaller `dT_refresh` follows the table more closely and refits more
   often; each refit refactors the device's stamps.
-- `resume_from` continues the fitted values. A snapshot written with the
-  feedback on is refused by 3.0.0 and 3.0.1.
+- `resume_from` continues the fitted values and the refit count. A
+  snapshot written with the feedback on is refused by 3.0.0 and 3.0.1.
 
 ## Device-level switching energy — `add_power_mosfet`
 

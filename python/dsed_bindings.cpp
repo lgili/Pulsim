@@ -603,6 +603,7 @@ void reinit_records_into(AdapterT& adapter, const ResultT& res, py::dict& d) {
             rd["lambda"] = r.lambda;
             rd["dW"] = r.dW;
             rd["projection_gap"] = r.projection_gap;
+            if (!r.charges.empty()) rd["charges"] = r.charges;
             rd["sample"] = sample;
             out.append(std::move(rd));
         }
@@ -1435,10 +1436,7 @@ void init_module(py::module_& m) {
                     // GIL cost only matters if the user actually
                     // provides a callback — most circuits use the
                     // auto-detected sine/PWM/pulse path.
-                    cpp_b_extra = [cb = std::move(b_extra_fn)](Real t) {
-                        py::gil_scoped_acquire gil;
-                        return cb(t).cast<Vector>();
-                    };
+                    cpp_b_extra = pulsim_bindings_common::py_b_extra(b_extra_fn);
                 }
                 return std::make_unique<NativeAdapter>(
                     builder.graph(), builder.pool(), cache,

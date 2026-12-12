@@ -1263,3 +1263,107 @@ def test_branch_form_dcm_turn_off_right_limit_obeys_the_off_law():
     sel = natural & d1_off
     assert sel.sum() >= 30
     assert np.max(np.abs(i_d[sel] - 1e-6 * v_d[sel])) <= 1e-12
+
+
+@pytest.mark.parametrize("snub", [False, True])
+def test_a_zero_current_set_between_inductors_keeps_its_voltage(snub):
+    """update-3.0-follow-ups 13.13: the PSFB's pri_pos, joined only by L_leak and the
+    primary, at a zero-current body-diode turn-off. Its currents (-2.07e-6 A) met
+    KCL to 1.9e-10 A, outside the set's own 1e-6 relative test: both were pinned and
+    the right-limit row read v(pri_pos) 3.1e10 V (snubbed) / 2.4e12 V (bare), the
+    stored samples never above 108 V. A set no OFF switch or diode leaks into is now
+    held whatever its mismatch (a pin has no conductance to put it through): those
+    rows read 97.4 V, the inductive divider's, and keep every current. The largest
+    snubbed row, 153.1 V, is leg B's 0 -> 100 V edge at 321.49 us: a 0.1 ns run reads
+    152.5 V there 0.1 ns later (2026-12-11)."""
+    ld = p.load_yaml_file(str(ROOT / "examples/phase_shift_full_bridge.yaml"))
+    b = ld.builder
+    if snub:
+        p.add_rc_snubber(b, R=100.0, C=1e-9, from_node="sec_pos", to_node="sec_neg",
+                         name_prefix="SN_rect")
+    ps = p.make_phase_shift_full_bridge_fn(
+        switching_frequency=100e3, phase_shift=1.0, leg_a_hs_idx=0, leg_a_ls_idx=1,
+        leg_b_hs_idx=2, leg_b_ls_idx=3, num_switches=b.graph.num_switches, dead_time=100e-9)
+    r = _quiet(p.simulate, b, t_end=0.401e-3, dt=2e-8, switch_fn=ps)
+    names = b.state_var_names()
+    nodes = [k for k, n in enumerate(names) if n.startswith("V(")]
+    ie = r.inner_events
+    assert len(ie["times"]) > 100
+    # the bus is 100 V; the stored samples reach 108 V (snubbed ring)
+    assert np.nanmax(np.abs(ie["right_states"][:, nodes])) < 200.0
+
+
+@pytest.mark.parametrize("choke", [False, True], ids=["alone", "beside_2kA_choke"])
+def test_a_set_cut_into_g_off_reads_its_own_leak_whatever_flows_elsewhere(choke):
+    """update-3.0-follow-ups 13.13 (review 2026-12-11i): 1 V -> 20 kOhm -> L1 (1 mH,
+    50 uA) -> n; S (g_off 1e-6 S) n -> gnd opens at 50.5 us; L2 (1 mH, 0 A) n -> 1 kOhm ->
+    gnd. The conductance-form right limit keeps both currents, so v(n) = 50 uA / 1e-6 S =
+    50 V. An unconnected 100 V / 2 kA source-R-choke branch read 0.261 V there (the KCL
+    test was relative to the circuit's largest inductor current: the 5e-5 A mismatch
+    counted as balanced) and, before that, 47.3 V (the probe's jump floor read the
+    circuit's largest voltage, 100 V, so the 6.2e-13 J cut was not recorded and the row
+    came from an epsilon step 6 % of the 1 ns L*g_off mode long)."""
+    b = p.CircuitBuilder()
+    if choke:
+        b.add_voltage_source("Vb", "vb", "gnd", 100.0)
+        b.add_resistor("Rb", "vb", "lb", 100.0 / 2000.0)
+        b.add_inductor("Lb", "lb", "gnd", 1e-3, i0=2000.0)
+    b.add_voltage_source("V2", "v2", "gnd", 1.0)
+    b.add_resistor("R2", "v2", "a", 2e4)
+    b.add_inductor("L1", "a", "n", 1e-3, i0=5e-5)
+    b.add_switch("S", "n", "gnd", 1e3, 1e-6)
+    b.add_inductor("L2", "n", "m", 1e-3, i0=0.0)
+    b.add_resistor("R3", "m", "gnd", 1e3)
+    fn = p.make_edge_list_fn([(0.0, 0, True), (5.05e-5, 0, False)], b.graph.num_switches)
+    r = _quiet(p.simulate, b, 1e-4, engine="pwl", dt=1e-7, switch_fn=fn,
+               discontinuity_restart=True)
+    ix = {n: k for k, n in enumerate(b.state_var_names())}
+    t = np.asarray(r.times)
+    rows = [q for q, k in enumerate(np.asarray(r.right_limit_index))
+            if abs(t[k] - 5.05e-5) < 1e-9]
+    assert rows
+    rs = np.asarray(r.right_limit_states)[rows[0]]
+    # rel 1e-5: L2's row current keeps its epsilon step (5.0e-11 / 5.1e-11 A, 1e-6 of
+    # i1), so v(n) = (i1 - i2) / g_off reads 49.99995 V; the failures were 0.261 / 47.3 V
+    assert rs[ix["V(n)"]] == pytest.approx(50.0, rel=1e-5)
+    assert rs[ix["I(L1)"]] == pytest.approx(5e-5, rel=1e-6)
+
+
+@pytest.mark.parametrize("form", ["conductance", "branch"])
+@pytest.mark.parametrize("choke", [False, True], ids=["alone", "beside_2kA_choke"])
+def test_a_set_no_conductance_touches_shares_its_flux_in_the_row(choke, form):
+    """Reviews 2026-12-11m/p: L1 (i1) -> n -> L2 (0 A) -> R3, S from n to ground opening at
+    50.5 us with g_off = 0. Nothing takes L1's current at the instant, so L1 and L2 share
+    their flux: i/2 each (equal L), and the series pair's V(n) = (V(a) + V(m))/2 with
+    V(a) = V2 - R2 i/2 = 1e4 i, V(m) = R3 i/2 = 500 i, so V(n) = 5250 i. The conductance
+    form held x0's currents (i, ~0) and read V(n) = 1.7e7 V at i = 1 uA beside a 2 kA
+    choke (its floor was 1e-9 of the circuit's largest current, not the set's). Property
+    over seven decades of i: a published row meets KCL at n, and here there is one."""
+    for i in (1e-9, 1e-7, 1e-6, 1.9e-6, 1e-4, 1e-2, 1.0, 10.0):
+        b = p.CircuitBuilder()
+        if choke:
+            b.add_voltage_source("Vb", "vb", "gnd", 100.0)
+            b.add_resistor("Rb", "vb", "lb", 100.0 / 2000.0)
+            b.add_inductor("Lb", "lb", "gnd", 1e-3, i0=2000.0)
+        b.add_voltage_source("V2", "v2", "gnd", 2e4 * i)
+        b.add_resistor("R2", "v2", "a", 2e4)
+        b.add_inductor("L1", "a", "n", 1e-3, i0=i)
+        kw = {"g_on": 1e3} if form == "conductance" else {}
+        b.add_switch("S", "n", "gnd", form=form, g_off=0.0, **kw)
+        b.add_inductor("L2", "n", "m", 1e-3, i0=0.0)
+        b.add_resistor("R3", "m", "gnd", 1e3)
+        fn = p.make_edge_list_fn([(0.0, 0, True), (5.05e-5, 0, False)], b.graph.num_switches)
+        r = _quiet(p.simulate, b, 1e-4, engine="pwl", dt=1e-7, switch_fn=fn,
+                   discontinuity_restart=True)
+        ix = {n: k for k, n in enumerate(b.state_var_names())}
+        t = np.asarray(r.times)
+        rows = [np.asarray(r.right_limit_states)[q] for q, k in
+                enumerate(np.asarray(r.right_limit_index)) if abs(t[k] - 5.05e-5) < 1e-9]
+        for rs in rows:   # the property: KCL at n (no conductance there) to the set's own scale
+            i1, i2 = rs[ix["I(L1)"]], rs[ix["I(L2)"]]
+            assert abs(i1 - i2) <= 1e-9 * max(abs(i1), abs(i2)), (i, i1, i2)
+        assert len(rows) == 1, (i, len(rows))
+        rs = rows[0]
+        assert rs[ix["I(L1)"]] == pytest.approx(i / 2, rel=1e-6), i
+        # the branch form's row is O(eps) off (2.5e-4 relative); the conductance form's exact
+        assert rs[ix["V(n)"]] == pytest.approx(5250.0 * i, rel=1e-3), i

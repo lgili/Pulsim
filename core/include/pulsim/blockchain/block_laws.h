@@ -176,13 +176,12 @@ PL_TPL PL_INLINE pl_real pl_pid(pl_real Kp, pl_real Ki, pl_real Kd, pl_real alph
     return pl_clamp(lo, hi, u);
 }
 
-/* Integrator: forward Euler; the state holds when it would pass a limit. */
+/* Integrator: backward Euler (y_k = y_{k-1} + gain*dt*x_k), clamped to [lo, hi]: it reaches
+ * its limit and holds there while the input pushes further out (the clamp alone does both).
+ * It held its last value below the limit before (0.9 for a limit of 1 in steps of 0.3). */
 PL_TPL PL_INLINE pl_real pl_integrator(pl_real gain, pl_real lo, pl_real hi,
                                pl_real* state, pl_real x, pl_real dt) {
-    pl_real nw = *state + gain * dt * x;
-    if (PL_GT(nw, hi) && PL_GT(x, 0.0)) nw = *state;
-    else if (PL_LT(nw, lo) && PL_LT(x, 0.0)) nw = *state;
-    nw = pl_clamp(lo, hi, nw);
+    const pl_real nw = pl_clamp(lo, hi, *state + gain * dt * x);
     *state = nw;
     return nw;
 }
@@ -243,12 +242,36 @@ PL_TPL PL_INLINE pl_real pl_rate_limiter(pl_real up, pl_real down, pl_real* stat
     return *state;
 }
 
-PL_TPL PL_INLINE pl_real pl_sample_hold(pl_real period, pl_real* state, pl_real* last_t,
-                                pl_real x, pl_real t) {
-    if (PL_GE(t - *last_t, period)) {
-        *state = x;
-        *last_t = t;
-    }
+/* SampleHold: sample k is taken at the first call with t >= t_0 + k*period (t_0: the
+ * first call's t), the due time compared with a slack of 64 ulp of max(period, |t|) (as
+ * pl_pwm_on). *t0 is the anchor (-inf before the first call), *k the next sample's index:
+ * the due time is t_0 + k*period, one product from the anchor (a due time advanced by
+ * += period drifted past the slack after 3656 periods of 1e-5 s). Re-anchoring on the call
+ * that fired (t - last >= period) lost a sample whenever ten 1e-6 steps summed just under
+ * 1e-5: 94149 samples over 1e5 periods, the last 58.5 ms late. period <= 0: every call.
+ * *n counts the calls since the anchor: a t accumulated by t += dt has drifted by at most
+ * half an ulp per call, n/2 eps |t| in all, which the slack adds (without it 1219 of 10001
+ * samples came one step late over 1e5 steps of 1e-6 s), capped at 1/1024 of the mean call
+ * spacing (t - t_0)/n: uncapped it grew with n |t| for every caller, and an engine passing
+ * exact times from t = 1000 s at 1 ns took 2113 of 3000 samples up to 3 steps early. A
+ * caller passing exact times can come early by at most that 1/1024 of a step (a call within
+ * it before the due time); one accumulating t from a large |t| over more calls than the cap
+ * covers (about dt/(1024 eps |t|) calls) may come a call late, as before the slack. */
+PL_TPL PL_INLINE pl_real pl_sample_hold(pl_real period, pl_real* state, pl_real* t0,
+                                pl_real* k, pl_real* n, pl_real x, pl_real t) {
+    if (!PL_GT(period, 0.0)) { *state = x; return *state; }
+    if (!PL_GT(*t0, -HUGE_VAL)) { *t0 = t; *k = 0.0; *n = 0.0; }   /* the first call anchors the grid */
+    const pl_real eps = 2.220446049250313e-16;
+    /* a tolerance, not a branch of the output: its min is raw (both sides are round-off sized,
+     * and the AD kink audit would read them as a kink) */
+    const pl_real d_acc = 0.5 * *n * eps * fabs(t);
+    const pl_real d_cap = *n > 0.0 ? pl_max(t - *t0, 0.0) / (1024.0 * *n) : 0.0;
+    const pl_real drift = *n > 0.0 ? (d_cap < d_acc ? d_cap : d_acc) : 0.0;
+    const pl_real slack = 64.0 * eps * pl_max(period, fabs(t)) + drift;
+    *n += 1.0;
+    if (PL_LT(t, *t0 + *k * period - slack)) return *state;
+    *state = x;
+    do { *k += 1.0; } while (!PL_LT(t + slack, *t0 + *k * period));   /* the next due time after t */
     return *state;
 }
 
