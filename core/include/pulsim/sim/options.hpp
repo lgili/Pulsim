@@ -197,7 +197,7 @@ inline constexpr std::array<OptionSpec, 57> kRunOptionTable{{
      "interp_tol tests a variable step's trapezoidal stage; a fixed step and "
      "the exact engine's segments have none"},
     // add-trbdf2-event-limits: False drops the right limits 3.2 added to trbdf2
-    {"edge_limits", kTrBdf2, Unset::None, "None (True)",
+    {"edge_limits", kTrBdf2, Unset::None, "None (False)",
      "edge_limits switches the variable-step engine's added right limits; the "
      "fixed and exact engines always store theirs"},
     // probes 6.1: the committed companion current of named capacitors
@@ -496,7 +496,7 @@ to_trbdf2_options(const RunOptions& o) {
         }
         s.interp_tol = *o.interp_tol;
     }
-    s.edge_limits = o.edge_limits.value_or(true);
+    s.edge_limits = o.edge_limits.value_or(false);
     return s;
 }
 

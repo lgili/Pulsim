@@ -300,10 +300,10 @@ struct TrBdf2Options {
     /// as the step shrinks (a jump). 0 = off (the step control before 3.2).
     Real interp_tol = Real{1e-3};
     /// Store the right limit of every gate edge (a linear circuit's restart solves none),
-    /// of a start settle that changed the mode, and of a chatter break's decision. False:
-    /// the records before 3.2 (they cost up to 4.4 % of the wall time of a shipped PWM
-    /// run with thousands of edges).
-    bool edge_limits = true;
+    /// of a start settle that changed the mode, and of a chatter break's decision. False
+    /// (the default since 0efa032a's comparison against dsed: opt-in until the derived
+    /// readings it moves agree with the exact engine): the records before 3.2.
+    bool edge_limits = false;
     /// Diagnostic (low-level binding only): record each forced accept in
     /// `TrBdf2Stats::forced_trace`. Off: nothing is recorded.
     bool trace_forced = false;

@@ -3139,14 +3139,15 @@ def simulate(
         Refused by name on the other engines.
 
     edge_limits
-        ``engine='trbdf2'`` only, default ``None`` (True). Stores the right
-        limit of every gate edge (``res.right_limit_index``), including a
-        linear circuit's, whose restart solves none, of a start settle that
-        changed the mode, and of a chatter break's decision; the views and
-        ``res.avg`` read them. ``False``: the records before 3.2 (they cost
-        up to 4.4 % of the wall time of a shipped PWM run with thousands of
-        edges). Refused by name on the other
-        engines, which always store their events' right limits.
+        ``engine='trbdf2'`` only, default ``None`` (False, opt-in). ``True``
+        stores the right limit of every gate edge (``res.right_limit_index``),
+        including a linear circuit's, whose restart solves none, of a start
+        settle that changed the mode, and of a chatter break's decision; the
+        views and ``res.avg`` read them. Opt-in because on 13 of the 113
+        shipped references they moved derived readings away from
+        ``engine='dsed'`` (e.g. a Newton-diode clamp read kilovolts).
+        ``False``/``None``: the records before 3.2. Refused by name on the
+        other engines, which always store their events' right limits.
 
     Returns
     -------

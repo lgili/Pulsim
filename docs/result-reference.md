@@ -156,6 +156,12 @@ With `simulate(recorders=[pulsim.Recorder(...)])`:
   is attached. A pwl / trbdf2 route that cannot be fed in the loop is
   refused (`UnsupportedError`, feature `event_rows`).
 
+On `trbdf2` the gate edges' right limits (`res.right_limit_index` /
+`right_limit_states`, `res.gate_edge_right_limits`, and what `with_event_limits`,
+`res.avg`, `res.rms` and `res.minmax` read from them) are stored only with
+`simulate(..., edge_limits=True)`; the default keeps the 3.1.0 records (see
+[known limitations](known-limitations.md) for why it is opt-in).
+
 The arithmetic, window rules and feeding table are in
 [Kernel recorders](api-reference.md#kernel-recorders-simulaterecorders).
 

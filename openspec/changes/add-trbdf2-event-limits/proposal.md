@@ -22,8 +22,9 @@ reader told the probe rows from the step ends by their size (review 2026-12-11v,
   (as `pwl` does) and of a chatter break's decision, so every change of the stored mask
   between two rows of the shipped benchmark runs is a reported event (before: 42 042 of
   47 798 changes had none).
-- New keyword `simulate(edge_limits=...)`, `trbdf2` only, default True. False keeps the
-  records before 3.2. Measured on five shipped circuits (best of 7, 2026-12-12): +0 % to
+- New keyword `simulate(edge_limits=...)`, `trbdf2` only, default False (opt-in since
+  2026-12-12: on by default it moved 28 derived readings of the references away from `dsed`,
+  a Shockley-diode clamp by kilovolts). False keeps the records before 3.2. Measured on five shipped circuits (best of 7, 2026-12-12): +0 % to
   +4.4 % wall with the records (boost PFC 46.9 -> 48.2 ms, two-phase interleaved boost
   4.30 -> 4.49 ms, PWM RC 1.39 -> 1.45 ms; the two bucks within 1.5 %), peak RSS +0 to
   +2 MB; with `edge_limits=False` within 1.5 % of the run before. The diode audit inside

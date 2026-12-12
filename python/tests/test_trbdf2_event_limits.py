@@ -8,6 +8,7 @@ and the probe rows were not marked, so a reader re-derived them from step sizes.
 edge stores its right limit (``right_limit_index`` / ``right_limit_states``: the states of t,
 every other unknown solved in the new mode at t) and ``probe_rows`` marks the rows that are
 no step's end. The stored ``times`` / ``states`` are unchanged bit for bit.
+Opt-in (``edge_limits=True``) since 2026-12-12; ``_run`` passes it on trbdf2.
 """
 from __future__ import annotations
 
@@ -25,6 +26,8 @@ ENGINES = [("trbdf2", {}), ("esdirk43", {"integrator": "esdirk43"})]
 
 
 def _run(b, eng, kw, **more):
+    if eng in ("trbdf2", "esdirk43"):
+        more.setdefault("edge_limits", True)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return p.simulate(b, engine="trbdf2" if eng == "esdirk43" else eng, **kw, **more)
@@ -354,7 +357,7 @@ def test_every_mask_change_of_the_reference_circuits_has_a_right_limit(eng):
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                r = case.run(eng)
+                r = case.run(eng, edge_limits=True)
         except Exception:  # noqa: BLE001 - the aborting reference runs are not this test's
             continue
         sw = getattr(r, "switch_states", None)
@@ -369,3 +372,49 @@ def test_every_mask_change_of_the_reference_circuits_has_a_right_limit(eng):
         if miss:
             uncovered[str(f.relative_to(ROOT))] = (len(miss), len(ch))
     assert not uncovered, uncovered
+
+
+def _stats(b, res):
+    """Every derived reading ``res.avg`` / ``rms`` / ``minmax`` and the loss summary give."""
+    d = {}
+    for n in b.state_var_names():
+        if n[:2] in ("V(", "I("):
+            pr = n[0].lower() + n[1:]
+            d[pr] = (res.avg(pr), res.rms(pr), *res.minmax(pr))
+    for e in p.device_loss_summary(b, res):
+        d[e.get("name")] = tuple(v for v in e.values() if isinstance(v, float))
+    return d
+
+
+@pytest.mark.parametrize("eng,kw", ENGINES, ids=[e for e, _ in ENGINES])
+@pytest.mark.parametrize("case", ["ll13", "star_vsi", "buck"])
+def test_edge_limits_are_off_by_default(eng, kw, case):
+    """Opt-in since 2026-12-12: on by default they moved 28 derived readings of the
+    references away from dsed (ll13's avg v(drain) 1020 V for 38.2 V off). The default
+    run is the ``edge_limits=False`` run bit for bit, derived readings included."""
+    if case == "star_vsi":
+        b, fn = _star_vsi()
+        args = dict(t_end=2e-3, switch_fn=fn)
+    else:
+        v1_reader, _ = _reference_cases()
+        rel = {"ll13": "switching/isolated/ll13_active_clamp_forward.yaml",
+               "buck": "switching/buck/buck_switching.yaml"}[case]
+        c = v1_reader.load(ROOT / "circuits" / rel)
+        b, fn, obs = c.build()
+        args = dict(t_end=c.t_end, t_start=c.t_start, switch_fn=fn)
+        if obs is not None:
+            args["step_observer"] = obs
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            x0 = None if c.uic else c._dc_start(b, fn)
+        if x0 is not None:
+            args["initial_state"] = x0
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        dflt = p.simulate(b, engine="trbdf2", **kw, **args)
+        off = p.simulate(b, engine="trbdf2", edge_limits=False, **kw, **args)
+    assert dflt.gate_edge_right_limits == off.gate_edge_right_limits
+    for a in ("times", "states", "right_limit_index", "right_limit_states"):
+        x, y = getattr(dflt, a), getattr(off, a)
+        assert (x is None and y is None) or np.array_equal(np.asarray(x), np.asarray(y)), a
+    assert _stats(b, dflt) == _stats(b, off)

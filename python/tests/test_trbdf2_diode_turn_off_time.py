@@ -205,11 +205,12 @@ def test_right_limit_origin_count():
     # gate_edge_right_limits: the right limits a step starts from (a gate edge's, a
     # start settle's or a chatter break's); the readers skip the arrays when it is 0
     # (every one a diode landing's). The rectifier has no gate: its one is its start
-    # settle's, on row 0 (since edge_limits; before, 0); the all-diode-landing case (== 0) is
-    # pinned by test_loss_window.py.
+    # settle's, on row 0 (with edge_limits=True, opt-in; by default 0, as before); the
+    # all-diode-landing case (== 0) is pinned by test_loss_window.py.
     with __import__("warnings").catch_warnings():
         __import__("warnings").simplefilter("ignore")
-        r = RUNS["rectifier"]()
+        assert RUNS["rectifier"]().gate_edge_right_limits == 0
+        r = p.simulate(_rectifier(), t_end=3e-3, engine="trbdf2", edge_limits=True)
     assert r.right_limit_index is not None and len(r.right_limit_index) > 0
     assert r.gate_edge_right_limits == 1
     assert list(r.right_limit_index).count(0) == 1   # the start settle's row
