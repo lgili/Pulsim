@@ -1452,3 +1452,62 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   refuse (count in n_right_limit_fallbacks) a short probe whose state is not the Newton root
   near the left limit. Not started: (b) flyback family, (c) half_bridge_transformer_dc /
   sepic / ll09 truth calls, item 4 (warning blame, every-node KCL cost).
+
+## Diagnosis 2026-12-12 (night): the kilovolt-to-megavolt stored rows on `trbdf2`
+Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.py`, `d3.py`,
+`orc.py`, `ll13o.py`, `s3.py`). Two mechanisms, not one; the first is not an engine defect.
+- [x] S1 + S2 (ll13, flyback family): the rows are the netlist's true solution. Each case
+  opens a switch in series with an inductor (a leakage inductance, or ll13's Lleak/Lm/Lsec
+  cutset during the dead time, no body diode, no snubber), so the held current flows through
+  the OFF conductance: v = I/g_off (ll13 70.93 A into 2 x 1e7 ohm, ~3.5e8 V; synchronous
+  flyback 3.6 A into 1 MOhm, 3.6e6 V), decaying with tau = L/R_off (ll13 ~1.7e-13 s,
+  synchronous flyback 9.75e-12 s). The stored rows meet the winding law at every step
+  (`d3.py`: v1*h against L1*di1 + M*di2 to 1e-5 relative, on `trbdf2` and on `dsed`).
+  The switch mask is right on both sides of the edge (ll13 [1 0] -> [0 0]: S_main off,
+  S_clamp still off). `pwl` and `dsed` collapse the same decay into an instantaneous
+  flux-conserving jump (ll13 `pwl` 0.1 ns: I(Lleak) 70.93 -> 10.42 A in one step, 41.1 V
+  after it, the inductive divider, not a clamp) and book its energy apart as
+  `E_impulse_total` / `P_impulse_avg`, so their peak and their `P_avg` leave it out.
+  Oracles (independent of the engine's sampling): avg v(sw_drain) = vin - d(lambda1)/T, and
+  switch loss = E_in - other losses - d(stored energy).
+  | circuit | avg v(sw) oracle | trbdf2 | dsed | switch loss oracle | trbdf2 P_avg | dsed P_avg + impulse |
+  |---|---|---|---|---|---|---|
+  | synchronous_flyback | 23.93 | 23.93 | 22.09 | 4.04 (dsed's 4.095) | 4.240 | 0.0222 + 4.073 = 4.095 |
+  | flyback_converter | 24.00 | 24.00 | 19.45 | 25.02 (25.06) | 26.46 | 1.427 + 23.63 = 25.06 |
+  | forward_converter | 24.00 | 24.00 | 22.69 | 7.04 (dsed 6.51) | 7.13 | 2.83 + 0.12 = 2.95 (dsed short) |
+  ll13: avg v(drain) oracle Lm*dI(Lm)/T = 45.46 V; trbdf2 38.22, esdirk43 37.00, pwl 0.1 ns
+  27.99. So the acceptance targets of the brief (dsed max 40.9 V, S_pri 0.0222 W, pwl avg
+  28.0 V) are the impulse-free readings: meeting them would mean changing the physics.
+  What is left on this line: trbdf2's switch loss is +3.5..+5.7 % above the oracle on the
+  flyback family; ll13's avg reads 16 % under its oracle (the first step after the edge is
+  12 tau long, so the trapezoid over its two rows misses part of the spike's area: guess,
+  not measured). `dsed` resolves some decays and jumps others in one run (synchronous
+  flyback: jump at 8 us, decay at 28 us in a 30 us run; 100 impulses over 2 ms), and its
+  forward_converter total is 2.95 W against an oracle of 6.51 W (a dsed defect, not traced).
+- [ ] `integrator='esdirk43'` is wrong on the flyback family (orc.py): flyback_converter avg
+  v(sw_drain) 184.85 V against the oracle 24.00 V and SW loss 2015 W against 25.0 W;
+  synchronous_flyback's other-device losses sum to 3.97e4 W (the energy balance gives
+  -39 666 W for S_pri). Not traced.
+- [ ] S3 (VSI, dead time, phase current crossing zero; sawtooth, td 1 us, t_end 0.0173 s, event
+  near t = 0.0172423778 s): a real engine defect. Measured with temporary stderr prints at
+  `push_time` and at the chatter break (`trbdf2_transient.hpp` ~6625, patch kept as
+  `.scratch/b9d/dbg.patch`): phase b's high diode d2 turns off at -8.0e-7 A (as on dsed);
+  the following rows already break the star's KCL (sum of the three inductor currents
+  5.97e-8 A, then 1.84e-6 A, where n has only resistors: it must be 0), and ub decays from
+  400.7 V through 248.5 V. Then a chatter loop at the step floor (h 1.73e-13 s, hundreds of
+  breaks): each step under all-OFF bits ends with ub at -1400 V (stage 1 x_g at -131 V), so
+  the guard turns the low diode d3 ON from the step's end (6625); the next cascade turns it
+  OFF again (ub pinned at -0.7 V, its current reverses). v(n) rings +4131.7 / -3865.5 V on
+  alternate floor steps (undamped, the trapezoid's signature on an algebraic node).
+  The consistent state at that instant: both diodes OFF, ub on the 1e-11 s L*g_off decay
+  to v(mb) ~ 200 V, as on dsed. Python-side re-read (`s3b.py`): KCL at n itself (sum of the
+  three resistor currents) is off by the same 3e-8..1.8e-7 A in those rows, i.e. 2.6e-9 ..
+  1.4e-8 of the 13 A phase currents: tolerance / round-off level, so "KCL breach" is too
+  strong a word. Phase b's 1e-7 A current is at that noise level, and ub = v(mb) -
+  i_b/(2 g_off) multiplies it by 5e8 ohm: 3e-8 A is 15 V, 5.8e-7 A (the row before the
+  loop) 290 V, the x_1 state's 2.8e-6 A 1400 V. So the diode decisions in this dead band
+  are read off a current below what the solve resolves (a conditioning problem, not yet a
+  located wrong state). Open: why the noise grows from 5e-8 to 5.8e-7 A over four steps,
+  and whether deciding the flip at 6625 only when |i_b| is above the solve's own current
+  bound (as `noise_at` / `held_tolerance` do for voltages) cures it. v(mc) rms already agrees with dsed (261.137 vs
+  261.1374); the failing acceptance item is the row peak (40 rows > 1 kV, max 1.0e5 V).

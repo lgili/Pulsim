@@ -667,6 +667,29 @@ Workarounds: `engine='pwl'` with `dt` = 1e-6 (10 of 10 at every R above, v_C wit
 `python/tests/test_trbdf2_bridge_light_load.py` (the xfail cases are this
 limitation; `update-3.0-follow-ups` 13.22).
 
+## Megavolt rows at a snubberless inductive turn-off are the netlist's own spike
+
+When a switch opens in series with an inductance and nothing else can carry its current
+(a transformer's leakage with no clamp or snubber, a dead time with no body diode), the
+current flows through the OFF conductance: v = I / g_off, for tau = L / R_off. On the
+flyback family that is about 3.6e6 V for 10 ps; on `ll13_active_clamp_forward` about
+3.5e8 V for 0.2 ps. `trbdf2` resolves this decay and its rows meet the winding law at
+every step. `pwl` and `dsed` replace it with an instantaneous jump and book its energy apart
+(`E_impulse_total`, `P_impulse_avg`), so their peaks and their `P_avg` leave it out.
+Compare the integral readings, not the peaks (measured 2026-12-12; oracles: avg v(sw) =
+vin − Δλ₁/T, switch loss from the energy balance):
+
+| circuit | avg v(sw): oracle / `trbdf2` / `dsed` | switch loss: oracle / `trbdf2` / `dsed` P_avg + impulse |
+|---|---|---|
+| `synchronous_flyback` | 23.93 / 23.93 / 22.09 V | 4.04–4.10 / 4.24 / 0.022 + 4.07 W |
+| `flyback_converter` | 24.00 / 24.00 / 19.45 V | 25.0 / 26.5 / 1.43 + 23.6 W |
+| `forward_converter` | 24.00 / 24.00 / 22.69 V | 6.5–7.0 / 7.13 / 2.83 + 0.12 W |
+| `ll13_active_clamp_forward` | v(drain) 45.46 / 38.22 / (`pwl` 0.1 ns) 27.99 V | – |
+
+Still wrong: `integrator='esdirk43'` on `flyback_converter` (avg v(sw_drain) 184.85 V, SW
+loss 2015 W); `trbdf2` reads the switch loss 3.5–5.7 % high and ll13's avg 16 % low. To
+read a realistic peak, add the clamp or snubber the hardware has.
+
 ## On default options: a phase current crossing zero inside a dead band on `trbdf2`
 
 In a voltage-source inverter with dead time, a phase current that crosses zero while
@@ -688,6 +711,13 @@ What happens (the VSI of `python/tests/test_spwm_triangle_carrier.py`: 400 V, M 
    from the step's end: ON again (`n_chatter_breaks`).
 3. The diode carries the reverse current for one 6 ns step (+1.6e-4 A), then turns off,
    and the low diode takes that current.
+   (Re-measured 2026-12-12, sawtooth, t_end 0.0173 s: after the high diode's turn-off,
+   phase b carries 5e-8 .. 6e-7 A, the same size as the KCL residual at the star in those
+   rows, 1e-9 .. 1e-8 of the 13 A in the other phases. With both diodes off, ub reads that
+   current times 1/(2 g_off) = 5e8 Ω. A step under all-OFF bits ends at ub = −1400 V, the
+   low diode is turned on from that end state and off again on every floor step, and v(n)
+   alternates +4.1 / −3.9 kV. v(mc) rms still agrees with `dsed`: 261.137 V against
+   261.1374 V.)
 4. From there the three inductor currents no longer sum to zero at the star (by 2.8e-6 A
    in the stored rows), the star's common mode sits at 87.5 kV, and the steps fall to the
    floor (6e-13 s) until the current has decayed, about 18 ns.
