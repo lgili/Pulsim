@@ -4118,6 +4118,7 @@ inline SimulationResult run_transient_trbdf2(
         Vector ip_sx, ip_gs, ip_sr;
         std::vector<Index> ip_grp;
         std::vector<char> ip_pin;   // node set by independent voltage sources
+        std::vector<char> ip_heat;  // per part root: a thermal RC network (left out)
         if (opts.interp_tol > Real{0}) {
             const Index nn0 = static_cast<Index>(graph.num_nodes());
             std::vector<Index> up(static_cast<std::size_t>(nn0));
@@ -4186,6 +4187,39 @@ inline SimulationResult run_transient_trbdf2(
                             grew = true;
                         }
                     }
+                }
+            }
+            // A part that holds a loss deposit node kick() serves and only resistors,
+            // capacitors and DC sources is a thermal network: its source current carries the heat booked over
+            // the step before as a power over this one (E/h, no step resolves it) and each
+            // edge's impulse jumps its nodes, so the test read every edge as a jump (RL
+            // chopper: 192 -> 320 rejects, one jump stand-down per edge). The LTE sizes its
+            // steps, as for any RC network.
+            ip_heat.assign(static_cast<std::size_t>(nn0), char{0});
+            if (lt) {
+                for (const Index n : lt->kicked_nodes(history)) {
+                    if (n >= 0 && n < nn0) ip_heat[static_cast<std::size_t>(root(n))] = 1;
+                }
+                // a part with a node that still takes the old power delivery keeps the test
+                // (its step after an edge is how long that power lasts: a Cauer ladder's T_j
+                // 0.0147 -> 0.034 K off dsed at the defaults with the test off)
+                const auto kicked = lt->kicked_nodes(history);
+                for (const Index n : lt->deposit_nodes()) {
+                    if (n >= 0 && n < nn0
+                        && std::find(kicked.begin(), kicked.end(), n) == kicked.end()) {
+                        ip_heat[static_cast<std::size_t>(root(n))] = 0;
+                    }
+                }
+                for (Index b_id = 0; b_id < graph.num_branches(); ++b_id) {
+                    const auto& br = graph.branch(b_id);
+                    const Index e = br.from >= 0 && br.from < nn0 ? br.from
+                                  : br.to >= 0 && br.to < nn0 ? br.to : Index{-1};
+                    if (e < 0) continue;
+                    const bool passive = pool.is_registered(b_id)
+                        && (pool.kind_of(b_id) == SK::Resistor || pool.kind_of(b_id) == SK::Capacitor
+                            || pool.kind_of(b_id) == SK::VoltageSource
+                            || pool.kind_of(b_id) == SK::CurrentSource);
+                    if (!passive) ip_heat[static_cast<std::size_t>(root(e))] = 0;
                 }
             }
         }
@@ -4519,8 +4553,32 @@ inline SimulationResult run_transient_trbdf2(
         // gates at the step start, the controller's caps, the step-boundary settle
         auto tb_begin = [&]() PULSIM_STEP_PHASE {
             ++steps;
-            // the commutation energies booked since the last step, as impulses at t
-            if (lt) lt->kick(x, history);
+            // the commutation energies booked since the last step, as impulses at t; x_edge
+            // too when it is the state at t (the interpolation test's chord starts there: an
+            // unkicked one read each edge's T_j jump as a bend, 192 -> 320 rejects on the RL
+            // chopper, one jump stand-down per edge)
+            // and the row stored at t (T_j's peak is the impulse's right limit: with the
+            // thermal currents out of the interpolation test below the stored max read
+            // 32.4589 K on the RL chopper, dsed 32.4739)
+            if (lt) {
+                // (the edge's stored sample, at t + dtp: the restart is from t; a recorder
+                // that took that sample takes it again. A row an accepted step stored is
+                // left: the recorders took it as that step's end.)
+                const bool row_at_t = lt->kick_pending() && !result.times.empty()
+                                      && result.times.back() >= t
+                                      && result.times.back() == event_sample_t;
+                Vector row;
+                if (row_at_t) row = result.states.back();
+                lt->kick(x, history, x_edge_t == t ? &x_edge : nullptr, row_at_t ? &row : nullptr);
+                if (row_at_t) {
+                    result.states.pop_back();
+                    result.states.push_back(row);
+                    if (gate_sample_t == event_sample_t) {
+                        hooks->sample(event_sample_t, nullptr, nullptr);
+                        hooks->sample(event_sample_t, &row, &gates_decided);
+                    }
+                }
+            }
             step_forced_accept = false;
             has_forced_trace_row = false;
             // A grind is refused early, by name: 200,000 accepted steps that
@@ -5540,8 +5598,9 @@ inline SimulationResult run_transient_trbdf2(
                         Real m = Real{0};
                         for (Index j = 0; j < ns; ++j) {
                             if (j < nn && ip_pin[static_cast<std::size_t>(j)]) continue;
-                            const Real d = std::abs(x_g[j] - (x0[j] + gamma * (x_1[j] - x0[j])));
                             const Index g = ip_grp[static_cast<std::size_t>(j)];
+                            if (j >= nn && g >= 0 && ip_heat[static_cast<std::size_t>(g % nn)]) continue;
+                            const Real d = std::abs(x_g[j] - (x0[j] + gamma * (x_1[j] - x0[j])));
                             const Real sk = j < nn ? s_v : s_i;
                             const Real sj = g >= 0 ? std::max(ip_gs[g], Real{1e-3} * sk) : sk;
                             const Real src = g >= 0 ? Real{2} * ip_sr[g % nn] * sj : Real{0};

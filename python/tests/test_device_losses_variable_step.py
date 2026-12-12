@@ -226,6 +226,114 @@ def test_trbdf2_commutation_heat_is_an_impulse_at_the_edge():
     assert tr.heat_injected + tr.heat_pending == pytest.approx(booked, rel=1e-12, abs=0)
 
 
+def _chopper_heat(LL=LL, d1_junction=False, ladder=False):
+    """The RL chopper with S1 (and D1, if asked) heating one junction node: a Foster
+    stage (5 Ohm || 100 uF), or a Cauer ladder (20 uF, 2 Ohm, 1 mF, 3 Ohm), whose second
+    stage keeps the power-over-a-step delivery."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", VIN)
+    b.add_switch("S1", "in", "sw", GON, GOFF)
+    b.add_diode("D1", "gnd", "sw", GON, GOFF)
+    b.add_inductor("L", "sw", "out", LL)
+    b.add_resistor("R", "out", "gnd", RL)
+    b.add_voltage_source("Vamb", "amb", "gnd", 25.0)
+    if ladder:
+        b.add_capacitor("C1", "tj", "amb", 2e-5)
+        b.add_resistor("R1", "tj", "m", 2.0)
+        b.add_capacitor("C2", "m", "amb", 1e-3)
+        b.add_resistor("R2", "m", "amb", 3.0)
+    else:
+        b.add_resistor("Rth", "tj", "amb", 5.0)
+        b.add_capacitor("Cth", "tj", "amb", 1e-4)
+    b.set_device_losses("S1", E_on=_kvi(KON), E_off=_kvi(KOFF), junction="tj")
+    b.set_device_losses("D1", E_on=_kvi(KON), E_off=_kvi(KOFF),
+                        **(dict(junction="tj") if d1_junction else dict(Tj=25.0)))
+    return b, p.make_pwm_switch_fn(FSW, DUTY, b.switch_index_of("S1"), b.graph.num_switches)
+
+
+def _tr_and_exact(kw, **circuit):
+    out = []
+    for engine, k in (("trbdf2", kw), ("dsed", {})):
+        b, fn = _chopper_heat(**circuit)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            out.append(p.simulate(b, T_END, switch_fn=fn, engine=engine, **k))
+    return out
+
+
+def test_an_edge_s_heat_is_a_jump_in_the_stored_junction_temperature():
+    """Review 2026-12-11p L4: the heat balance holds whatever the delivery, so it tests
+    nothing about the impulse. This does: at each S1 edge the stored T_j steps from the row
+    at the edge to the edge's sample by E/C_th (measured 1 - 5e-8 .. 1 + 6e-9 on all 40
+    edges; 0 when the energy was a power over the next step)."""
+    b, fn = _rl_chopper(thermal=(5.0, 1e-4))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, T_END, switch_fn=fn, engine="trbdf2")
+    t, tj = np.asarray(r.times), np.asarray(r.v("tj"))
+    ev = r.loss_events("S1")
+    keep = ev["t"] > 1e-12
+    assert keep.sum() == 2 * NPER
+    for te, e in zip(ev["t"][keep], ev["E"][keep]):
+        k = int(np.searchsorted(t, te))
+        assert t[k] == te
+        assert (tj[k + 1] - tj[k]) * 1e-4 == pytest.approx(e, rel=1e-6), te
+
+
+@pytest.mark.parametrize("kw", [{}, dict(rtol=1e-8, atol=1e-11)], ids=["defaults", "rtol1e-8"])
+def test_a_kicked_junction_costs_the_interpolation_test_no_rejects(kw):
+    """Review 2026-12-11p M1: the junction network's source current carries the heat
+    booked over the step before as a power over this one (E/h) and each edge's impulse
+    jumps its node, so the stage-point interpolation test rejected steps around every
+    edge: 320 rejects at the defaults, 732 at rtol 1e-8 (3.1.0 + the test: 192 / 672).
+    A kicked thermal network is left to the LTE: 0 / 0. The stored peak is the exact
+    engine's (measured within 3.1e-6 K; 3.4e-5 K before) and T_j at the end within
+    2.6e-5 K at the defaults, 2.6e-7 K at rtol 1e-8."""
+    tr, ex = _tr_and_exact(kw)
+    st = tr._trbdf2_stats
+    assert st["n_interp_rejects"] == 0 and st["n_reject"] <= 10
+    tj, tx = np.asarray(tr.v("tj")), np.asarray(ex.v("tj"))
+    assert abs(tj.max() - tx.max()) <= 2e-5
+    assert abs(tj[-1] - tx[-1]) <= (1e-4 if not kw else 5e-6)
+
+
+def test_a_junction_with_a_power_delivered_stage_keeps_the_interpolation_test():
+    """A Cauer ladder's second stage is not kicked (old delivery): the test keeps sizing
+    the step after each edge (137 interpolation rejects, as before). With the test off
+    there its T_j drifted 0.034 K off the exact engine; 0.0147 K with it."""
+    tr, ex = _tr_and_exact({}, ladder=True)
+    assert tr._trbdf2_stats["n_interp_rejects"] > 50
+    assert abs(np.asarray(tr.v("tj"))[-1] - np.asarray(ex.v("tj"))[-1]) <= 0.02
+
+
+@pytest.mark.parametrize("kw", [{}, dict(rtol=1e-8, atol=1e-11)], ids=["defaults", "rtol1e-8"])
+def test_two_commutations_in_one_step_reach_one_junction(kw):
+    """S1's turn-off and D1's turn-on at the same edge both heat `tj`: both energies are
+    kicked once (the balance to round-off) and T_j follows the exact engine (measured 6.3e-6
+    K at the defaults, 1.7e-6 K at rtol 1e-8; before: 4.5e-5 / 6.7e-7)."""
+    tr, ex = _tr_and_exact(kw, d1_junction=True)
+    booked = sum(tr.device_energy(n)["E_on"] + tr.device_energy(n)["E_off"]
+                 + tr.device_energy(n)["E_cond_electrical"] + tr.device_energy(n)["E_impulse"]
+                 for n in ("S1", "D1"))
+    assert tr.heat_injected + tr.heat_pending == pytest.approx(booked, rel=1e-12, abs=0)
+    assert abs(np.asarray(tr.v("tj"))[-1] - np.asarray(ex.v("tj"))[-1]) <= 5e-5
+
+
+def test_commutations_located_by_rejected_steps_are_kicked_once():
+    """DCM (L = 10 uH): D1 turns off at its zero current inside a step; the step is
+    rejected and retaken to land there (5 rejects at rtol 1e-8; 5394 when the interpolation
+    test read the junction). Energies booked on a rejected attempt are not kicked twice:
+    the balance holds to round-off and T_j follows the exact engine (6.3e-6 K)."""
+    tr, ex = _tr_and_exact(dict(rtol=1e-8, atol=1e-11), LL=10e-6, d1_junction=True)
+    assert tr.device_energy("D1")["n_off"] == NPER
+    assert tr._trbdf2_stats["n_reject"] > 0
+    booked = sum(tr.device_energy(n)["E_on"] + tr.device_energy(n)["E_off"]
+                 + tr.device_energy(n)["E_cond_electrical"] + tr.device_energy(n)["E_impulse"]
+                 for n in ("S1", "D1"))
+    assert tr.heat_injected + tr.heat_pending == pytest.approx(booked, rel=1e-12, abs=0)
+    assert abs(np.asarray(tr.v("tj"))[-1] - np.asarray(ex.v("tj"))[-1]) <= 5e-5
+
+
 def test_loss_ports_are_in_the_circuit_hash():
     """Item 5: two circuits that differ only in a loss model never hash
     equal; a circuit without one keeps its hashes (hashed when present)."""

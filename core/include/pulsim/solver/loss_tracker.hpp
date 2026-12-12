@@ -858,8 +858,10 @@ public:
     /// its current slot by its share of the resistors' response to the jump (the right limit
     /// the trapezoidal stage reads). A node bind_ could not solve, or whose walk touches a
     /// switch or a diode, keeps the power over the next step. Called with the committed x and
-    /// history at t, before advance().
-    void kick(Vector& x, pwl::HistoryState& hist) {
+    /// history at t, before advance(). x_also (the engine's other copy of the state at t, the
+    /// edge probe's state) and x_row (the row stored at t) take the same jump on the network's
+    /// nodes: an impulse's right limit is the network's value at t, and its peak.
+    void kick(Vector& x, pwl::HistoryState& hist, Vector* x_also = nullptr, Vector* x_row = nullptr) {
         kicking_ = true;
         if (edge_q_.empty()) return;
         if (!bound_) bind_(hist);
@@ -870,7 +872,11 @@ public:
                 if (sh.node == q.node && sh.kick_ok) s = &sh;
             }
             if (s == nullptr) continue;
-            for (const auto& [n, y] : s->dv) x[n] += y * q.e;
+            for (const auto& [n, y] : s->dv) {
+                x[n] += y * q.e;
+                if (x_also) (*x_also)[n] += y * q.e;
+                if (x_row) (*x_row)[n] += y * q.e;
+            }
             for (const auto& k : s->kc) {
                 hist.add_to_v_prev(k.entry, k.dv * q.e);
                 hist.add_to_i_prev(k.entry, k.di * q.e);
@@ -879,6 +885,24 @@ public:
             add_(queue_, q.node, -q.e);
         }
         edge_q_.clear();
+    }
+
+    /// A commutation's energy waits for kick().
+    [[nodiscard]] bool kick_pending() const noexcept { return !edge_q_.empty(); }
+
+    /// Every node kick() delivers an impulse at (bind_ reads only the circuit's structure).
+    [[nodiscard]] std::vector<Index> kicked_nodes(const pwl::HistoryState& hist) {
+        if (!bound_) bind_(hist);
+        std::vector<Index> out;
+        for (const auto& sh : shares_) if (sh.kick_ok) out.push_back(sh.node);
+        return out;
+    }
+
+    /// Every node a device's heat is deposited at.
+    [[nodiscard]] std::vector<Index> deposit_nodes() const {
+        std::vector<Index> out;
+        for (const auto& d : devs_) if (d.node >= 0) out.push_back(d.node);
+        return out;
     }
 
     /// The heat queued since the last call, per deposit node, counted as

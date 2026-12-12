@@ -1260,6 +1260,29 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   commutation's energy is delivered at its instant on trbdf2 (as `engine='exact'` does, an
   impulse into the deposit node's capacitors) or the delivering step is bounded so the
   deposition shift is within rtol of the junction's rise, and the bimodality is gone.
+  - Cost follow-up (review 2026-12-11p M1, L4): the impulse cost more than reported. RL
+    chopper rejects 192 -> 320 at the defaults (+14 % wall), a two-stage Foster network
+    656 -> 1556 at rtol 1e-8. Measured: every reject was the stage-point interpolation test's,
+    on the thermal network's source current, which carries the conduction heat of the step
+    before as a power over the next one (E/h: no step resolves it; one jump stand-down per
+    edge). A part that holds a kicked deposit node and only R, C and DC sources now leaves its
+    branch currents out of the test (its node voltages stay; they never triggered); a part
+    with a node on the old power delivery keeps it (a Cauer ladder's T_j went 0.0147 -> 0.034 K
+    off dsed with it off). The kick also moves the edge probe's copy of the state at t and
+    the edge's stored sample row (the recorders' sample of it is withdrawn and re-taken), so
+    the stored peak is the right limit: 32.4739 K as dsed (32.4589 with the test out and no
+    row). After: RL chopper 0 rejects (defaults and rtol 1e-8), 1015 / 3304 accepted (3.1.0
+    1018 / 3304), wall 0.85 -> 0.54 ms vs the pre-impulse build; Foster-2 rtol 1e-8 2.39 ms
+    (5.05 before); DCM rtol 1e-8 5394 -> 5 rejects. T_j end vs dsed: 2.6e-7 K at rtol 1e-8
+    (1.7e-6 before), 2.6e-5 K at the defaults (6.7e-6 before). L4: the heat-balance check
+    holds whatever the delivery; the new `test_an_edge_s_heat_is_a_jump_in_the_stored_
+    junction_temperature` reads the stored step E/C_th at all 40 edges (0 on the old
+    delivery). Tests also cover two commutations into one junction and diode turn-offs
+    located by rejected steps. Left: at rtol 1e-8 the first turn-off's jump shows one row
+    late (the edge sample is not the last row when the kick runs); on esdirk43 a two-stage
+    Foster peak reads 31.3612 K against 31.4885 (its edge rows are not event samples).
+    `test_a_recorder_reads_the_junction_it_heats` compares two separately built circuits byte
+    for byte and so fails under the fuzz plug on 3.1.0 tip too (not fuzzable).
   Open (C++)
   Done: `LossTracker::kick` (trbdf2, each step start) delivers the commutation energies
   booked since the last step as impulses at that instant: the deposit node's capacitor
