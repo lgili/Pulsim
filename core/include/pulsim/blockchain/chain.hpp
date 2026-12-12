@@ -41,6 +41,7 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <format>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -1000,7 +1001,13 @@ public:
                 if (after_ticks_) {
                     after_ticks_ = false;
                 } else {
-                    if (!(solver_dt_ > Real{0})) solver_dt_ = t - last_t_;
+                    if (!(solver_dt_ > Real{0})) {
+                        solver_dt_ = t - last_t_;
+                        // the difference of two times rounded at |t|: a Rate(dt) read
+                        // dt + 2.2e-16 at t = 1 s and was refused as shorter than it
+                        solver_dt_err_ = Real{4} * std::numeric_limits<Real>::epsilon()
+                                         * std::max(std::abs(t), std::abs(last_t_));
+                    }
                     check_periods();
                 }
             }
@@ -1104,6 +1111,7 @@ public:
 
     void set_solver_dt(Real dt) {
         solver_dt_ = dt;
+        solver_dt_err_ = Real{0};
         dt_given_ = dt > Real{0};
         check_periods();
     }
@@ -1115,14 +1123,11 @@ public:
         if (!(solver_dt_ > Real{0})) return;
         for (Size gi = 1; gi < groups_.size(); ++gi) {
             if (groups_[gi].continuous) continue;
-            if (groups_[gi].period < solver_dt_ * (Real{1} - Real{1e-9})) {
-                throw ControlGraphBuildError(
-                    "control graph: a Rate period (" +
-                    std::to_string(groups_[gi].period) +
-                    " s) is shorter than the fixed solver step (" +
-                    std::to_string(solver_dt_) +
-                    " s); a group ticks at most once per step. Use a "
-                    "period >= dt, or a smaller dt.");
+            if (groups_[gi].period < solver_dt_ * (Real{1} - Real{1e-9}) - solver_dt_err_) {
+                throw ControlGraphBuildError(std::format(
+                    "control graph: a Rate period ({:.9g} s) is shorter than the fixed "
+                    "solver step ({:.9g} s); a group ticks at most once per step. Use a "
+                    "period >= dt, or a smaller dt.", groups_[gi].period, solver_dt_));
             }
         }
     }
@@ -1954,6 +1959,7 @@ private:
     bool group0_used_ = true;
     Real t0_ = Real{0};
     Real solver_dt_ = Real{0};
+    Real solver_dt_err_ = Real{0};   // round-off of an inferred solver_dt_ (t - last_t_)
     bool after_ticks_ = false;   // the last call was a variable-step tick
     bool label_time_ = false;
     bool fixed_label_pass_ = false;

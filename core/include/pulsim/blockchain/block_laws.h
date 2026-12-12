@@ -251,14 +251,19 @@ PL_TPL PL_INLINE pl_real pl_rate_limiter(pl_real up, pl_real down, pl_real* stat
  * 1e-5: 94149 samples over 1e5 periods, the last 58.5 ms late. period <= 0: every call.
  * *n counts the calls since the anchor: a t accumulated by t += dt has drifted by at most
  * half an ulp per call, n/2 eps |t| in all, which the slack adds (without it 1219 of 10001
- * samples came one step late over 1e5 steps of 1e-6 s). shortcut: past about 6e7 calls
- * from t = 0 at a fixed dt the slack reaches half a step and a sample may come one call
- * early; count calls per sample if a run that long appears. */
+ * samples came one step late over 1e5 steps of 1e-6 s), capped at 1/1024 of the mean call
+ * spacing (t - t_0)/n: uncapped it grew with n |t| for every caller, and an engine passing
+ * exact times from t = 1000 s at 1 ns took 2113 of 3000 samples up to 3 steps early. A
+ * caller passing exact times can come early by at most that 1/1024 of a step (a call within
+ * it before the due time); one accumulating t from a large |t| over more calls than the cap
+ * covers (about dt/(1024 eps |t|) calls) may come a call late, as before the slack. */
 PL_TPL PL_INLINE pl_real pl_sample_hold(pl_real period, pl_real* state, pl_real* t0,
                                 pl_real* k, pl_real* n, pl_real x, pl_real t) {
     if (!PL_GT(period, 0.0)) { *state = x; return *state; }
     if (!PL_GT(*t0, -HUGE_VAL)) { *t0 = t; *k = 0.0; *n = 0.0; }   /* the first call anchors the grid */
-    const pl_real slack = (64.0 + 0.5 * *n) * 2.220446049250313e-16 * pl_max(period, fabs(t));
+    const pl_real eps = 2.220446049250313e-16;
+    const pl_real drift = *n > 0.0 ? pl_min(0.5 * *n * eps * fabs(t), pl_max(t - *t0, 0.0) / (1024.0 * *n)) : 0.0;
+    const pl_real slack = 64.0 * eps * pl_max(period, fabs(t)) + drift;
     *n += 1.0;
     if (PL_LT(t, *t0 + *k * period - slack)) return *state;
     *state = x;

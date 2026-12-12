@@ -374,15 +374,19 @@ class SampleHold:
 
     def update(self, *, input_value: float, t: float) -> float:
         # Sample k at the first call with t >= t_0 + k*T (t_0: the first call), compared with
-        # 64 ulp plus half an ulp per call since the anchor (a t accumulated by t += dt), as
-        # block_laws.h::pl_sample_hold (the kernel and the C export).
+        # 64 ulp plus half an ulp per call since the anchor (a t accumulated by t += dt) capped
+        # at 1/1024 of the mean call spacing, as block_laws.h::pl_sample_hold (the kernel and
+        # the C export).
         T = self.sample_period
         if not T > 0.0:
             self.state = input_value
             return self.state
         if not self._t0 > -math.inf:
             self._t0, self._k, self._n = t, 0.0, 0.0
-        slack = (64.0 + 0.5 * self._n) * 2.220446049250313e-16 * max(T, abs(t))
+        eps = 2.220446049250313e-16
+        n = self._n
+        drift = min(0.5 * n * eps * abs(t), max(t - self._t0, 0.0) / (1024.0 * n)) if n > 0.0 else 0.0
+        slack = 64.0 * eps * max(T, abs(t)) + drift
         self._n += 1.0
         if t < self._t0 + self._k * T - slack:
             return self.state

@@ -681,3 +681,42 @@ def test_a_sample_hold_fed_an_accumulated_time_samples_on_the_grid():
     exact = taken(False)
     assert len(exact) == N // 10 + 1
     assert taken(True) == exact
+
+
+@pytest.mark.parametrize("t0", [1.0, 1000.0])
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2", "dsed", "class"])
+def test_no_sample_hold_sample_comes_early_from_a_large_start_time(engine, t0):
+    """Review 2026-12-11u M1: the accumulated-time slack (half an ulp of |t| per call) grew
+    with n |t| for callers passing exact times too: pwl from t = 1000 s at 1 ns steps took
+    2113 of 3000 samples up to 3 steps early, the class from 1 s after 8.9e6 calls. The
+    drift term is now capped at 1/1024 of the mean call spacing. Every sample (its held value
+    is the call's time) lands on a due time t0 + k*T to within the ulp of t (2.3e-13 s at
+    1000 s, 2.3e-5 of T), never a step (0.1 T) early or late. pwl from t = 1 s at 1 ns was also
+    refused ("Rate period shorter than the fixed solver step": the inferred step read 1 ulp
+    long)."""
+    dt, T, n = 1e-9, 1e-8, 12000   # the old slack read its first early sample at ~8900 calls
+    if engine == "class":
+        sh = p.control.SampleHold(sample_period=T)
+        s = np.unique([sh.update(input_value=t0 + m * dt, t=t0 + m * dt) for m in range(3 * n)])
+    else:
+        b = p.CircuitBuilder()
+        b.add_voltage_source("V", "a", "gnd", 1.0)
+        b.add_resistor("R", "a", "b", 1.0)
+        b.add_capacitor("C", "b", "gnd", 1e-6)
+        ch = p.MixedDomainBlockChain(rate=p.Rate(dt))
+        ch.add("sh", p.SampleHold(sample_period=T), inputs=dict(input_value="time", t="time"),
+               output="sh")
+        ch.record_channel("sh", 2 * n + 10)
+        kw = dict(dt=dt) if engine == "pwl" else {}
+        obs = ch.make_step_observer(b, **kw)
+        if engine == "dsed":   # it runs the gate from 0: no controller at a later start
+            with pytest.raises(p.UnsupportedError, match="t_start"):
+                p.simulate(b, t0 + n * dt, engine=engine, t_start=t0, step_observer=obs)
+            return
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            p.simulate(b, t0 + n * dt, engine=engine, t_start=t0, step_observer=obs, **kw)
+        s = np.unique(np.asarray(ch.get_channel_history("sh")))
+    k = (s - t0) / T
+    assert len(s) >= n * dt / T and np.all(np.abs(k - np.round(k)) < 1e-3), (len(s), np.max(np.abs(k - np.round(k))))
+    assert np.all(np.diff(np.round(k)) == 1)
