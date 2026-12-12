@@ -1165,7 +1165,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   digests and the counters are unchanged. `test_a_gate_rc_sets_the_floor_where_the_source_
   has_ideal_edges`; known-limitations row for the ramps it still does not see (PWM / PWL
   sources, nonlinear or internal gate capacitance, controlled-source drivers).
-- [ ] 13.26 Open (2026-12-11, found during 13.25): the same buck with ideal gate edges aborts
+- [x] 13.26 Open (2026-12-11, found during 13.25): the same buck with ideal gate edges aborts
   at t = 0 on `trbdf2` for periods up to 100 us ("Newton failed at t = 0.000000 with h
   already at h_min", worst at the current through the floating gate source Vg); `interp_tol=0`
   aborts the same, a 20 ns ramp runs, 300 us and longer periods run, pwl at dt 1 ns runs
@@ -1182,6 +1182,27 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   drain-source; lambda_ = 0.01 does not. The refusal names node sw and that capacitor
   (`test_an_ideal_gate_edge_at_t0_is_refused_with_its_time_and_node`). Still open: the
   retake's starting point.
+  Done (2026-12-12): the retake does start from the step's start, but that start is not
+  row 0. The run's x keeps its algebraic unknowns at zero (row 0 is only recorded, and
+  taken over only when it moves a capacitor): the first step's Newton started at drv = sw
+  = g = 0, i(Vg) = 0, i.e. 12 V off Vg's own row, with the diode at 0 V and the MOSFET off
+  holding nothing at sw. Traced per iteration: at h = 3e-10 .. 3e-14 the plain factor
+  survives and converges in 17 iterations (the step is then LTE-rejected); from h =
+  3.3e-15 down the factor at that start collapses, LM is promoted and creeps with the Vg
+  residual at 11.8 V to the budget. The draws that ran (Cgs perturbed by +5 / +6 ulp, or
+  -11 / -12; never by Rg, C or RL) are the ones whose collapsed pivot stayed just above
+  the factor's threshold. Cure: a start solve that fails is retried from row 0 (when it
+  differs from x and was solved under the start mask) before the linear-solve retry; row 0
+  is the start's algebraic part with the states held, the step's h -> 0 limit. 61 of 61
+  draws run at K = 0.3, 1, 3, 10 (10 of 61 before at K = 1). A solve that converges from x
+  takes no new path: the 109 + 109 reference digests on both engines are bit-identical.
+  Switching energies (K = 1) +0.016 % / +0.061 % against trbdf2 converged in rtol (on
+  2.583350, off 0.835031 uJ at 1e-11; esdirk43 approaches it); the test asserts the run
+  (K = 1, 10) and both energies within 0.5 %
+  (`test_an_ideal_gate_edge_at_t0_runs_from_the_consistent_row`). Not changed: the start
+  still climbs from h = 3e-16 with one forced accept (as with Cds = 100 pF, which ran
+  before), and trbdf2 at rtol <= 1e-12 (esdirk43 at 1e-13) aborts at t = 2.96 ns inside
+  the first turn-on (Newton at h_min, mid gate rise); not diagnosed.
 
 - [x] 13.27 (2026-12-11, GUI audit ex22) `enable_newton_lm=True` stopped early: the GUI's
   six-step drive read V(N5) 65.89 V (66.69 V with LM off) and 25.52 V with tol_newton_res =

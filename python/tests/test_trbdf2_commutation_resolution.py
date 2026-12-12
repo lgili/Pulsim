@@ -485,7 +485,7 @@ def test_a_gate_rc_sets_the_floor_where_the_source_has_ideal_edges():
     assert abs(off / 0.83741 - 1) < 0.01, off
 
 
-def _ideal_edge_buck(K, cds=None):
+def _ideal_edge_buck(K):
     tp = 1e-5 * K
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "vin", "gnd", 48.0)
@@ -497,27 +497,30 @@ def _ideal_edge_buck(K, cds=None):
     b.add_inductor("L", "sw", "out", 47e-6 * K, i0=8.0)
     b.add_capacitor("C", "out", "gnd", 20e-6 * K, c0=19.2)
     b.add_resistor("RL", "out", "gnd", 2.5)
-    if cds is not None:
-        b.add_capacitor("Cds", "vin", "sw", cds)
     return b, 3 * tp
 
 
-def test_an_ideal_gate_edge_at_t0_is_refused_with_its_time_and_node():
-    """update-3.0-follow-ups 13.26 (open): the 48 V Level-1 buck whose floating gate source
-    has an ideal edge at t = 0 aborts on its first step for periods up to 100 us. The
-    refusal printed the time as "0.000000" (std::to_string), which read the same for
-    any t under 1 us; it prints the time exactly now, and the collapsed pivot at the
-    switch node names the measured workaround: 100 pF across the MOSFET runs. Whether the
-    first step aborts is decided at round-off: 51 of 61 fuzz draws aborted, 10 ran."""
-    b, t_end = _ideal_edge_buck(1)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        try:
-            p.simulate(b, t_end, engine="trbdf2")
-        except p.ConvergenceError as e:
-            m = str(e)
-            assert "failed at t = 0 with h already at h_min" in m, m
-            assert "node sw" in m and "capacitor across the MOSFET" in m, m
-        b, t_end = _ideal_edge_buck(1, cds=1e-10)
-        r = p.simulate(b, t_end, engine="trbdf2")
+@pytest.mark.parametrize("K", [1, 10])
+def test_an_ideal_gate_edge_at_t0_runs_from_the_consistent_row(K):
+    """update-3.0-follow-ups 13.26: the 48 V Level-1 buck whose floating gate source has an
+    ideal edge at t = 0 aborted on its first step for periods up to 100 us, decided at
+    round-off (51 of 61 fuzz draws). The start x keeps its algebraic unknowns at zero
+    (drv = sw = 0, 12 V off the source's own row; the diode at 0 V and the MOSFET off hold
+    nothing at sw), so the first step's factor collapsed and LM stalled at every h. A start
+    solve that fails is now retried from the consistent row 0 (the step's h -> 0 limit)
+    before the linear-solve retry: 61 of 61 draws run at K = 0.3, 1, 3 and 10.
+    Reference (K = 1), trbdf2 converged in rtol (atol 1e-3 rtol) at 1e-9 / 1e-10 / 1e-11:
+    on 2.583371 / 2.583352 / 2.583350, off 0.835022 / 0.835034 / 0.835031 uJ; esdirk43 at
+    1e-10 / 1e-11 / 1e-12 approaches it (on 2.583798 / 2.583498 / 2.583398, off
+    0.835579 / 0.835235 / 0.835098). dsed refuses the Level-1 MOSFET. Measured at the
+    defaults: +0.016 % / +0.061 %. Bound 0.5 %: 8x the worse edge's error."""
+    b, t_end = _ideal_edge_buck(K)
+    r = _run(b, t_end)
     assert r.times[-1] == pytest.approx(t_end, rel=1e-9)
+    if K != 1:
+        return
+    tp = t_end / 3
+    on = _energy(b, r, "Q", t_end - tp - 1e-7, t_end - tp + 1e-6) * 1e6
+    off = _energy(b, r, "Q", t_end - 0.6 * tp - 1e-7, t_end - 0.6 * tp + 1e-6) * 1e6
+    assert abs(on / 2.583350 - 1) < 5e-3, on
+    assert abs(off / 0.835031 - 1) < 5e-3, off

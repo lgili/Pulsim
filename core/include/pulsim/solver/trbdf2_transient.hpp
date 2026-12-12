@@ -1040,10 +1040,12 @@ inline SimulationResult run_transient_trbdf2(
     Size ro_accepts = 0;
     Real ro_omega_max = 0;
     Index ro_row = kInvalidIndex;
-    // Until the first accepted step a failed Newton solve is retried once
-    // from the step's linear solve (solve_dispatch).
+    // Until the first accepted step a failed Newton solve is retried from
+    // the consistent row 0 (when it differs from the start), then once from
+    // the step's linear solve (solve_dispatch).
     bool newton_at_start = true;
     Vector nl_start_x;
+    const Vector* nl_row0 = nullptr;   // row 0 once solved (row0s, below)
     Size n_newton_start_retries = 0;
     pwl::PwlSegment nl_seg;
     // One stamp-slot template for every assembly the engine does itself
@@ -1176,6 +1178,38 @@ inline SimulationResult run_transient_trbdf2(
             newton_last_error.set(e.what());
         }
         if (!newton_at_start) return false;
+        // The start x keeps its algebraic unknowns at zero (row 0 is only
+        // recorded): a gate source floating on a capacitance-free switch node
+        // reads 12 V off its own constraint there, and with the diode at 0 V
+        // and the MOSFET off nothing holds that node, so the factor collapsed
+        // and LM stalled at every h down to h_min, decided by round-off (51
+        // of 61 draws, update-3.0-follow-ups 13.26). Row 0 is that start's
+        // algebraic part solved with its states held: the step's h -> 0 limit.
+        if (nl_row0 != nullptr && nl_row0->size() == out_x.size() && *nl_row0 != out_x) {
+            try {
+                Vector xr = pwl::solve_with_newton_b_extra(   // solve-point
+                    nl_seg, nl_effective, graph, pool, *nl_row0, b_ex,
+                    opts.max_newton_iterations, opts.tol_newton_dx,
+                    opts.tol_newton_res, opts.enable_newton_line_search,
+                    opts.enable_newton_lm, &newton_ws, &newton_roundoff, &nf);
+                if (!nf) {
+                    out_x = std::move(xr);
+                    ++n_newton_start_retries;
+                    if (newton_roundoff.accepted) {
+                        ++ro_accepts;
+                        if (newton_roundoff.omega >= ro_omega_max) {
+                            ro_omega_max = newton_roundoff.omega;
+                            ro_row = newton_roundoff.row;
+                        }
+                    }
+                    return true;
+                }
+            } catch (const pwl::NewtonRoundoffBudgetExceeded&) {
+                throw;
+            } catch (const std::runtime_error&) {
+                // the linear-solve retry below, as before
+            }
+        }
         // From the run's start state the round-off acceptance measures
         // each row against the magnitudes it sums AT THAT STATE: a zero
         // start has none of the 2C/h·v terms whose round-off the
@@ -2176,6 +2210,7 @@ inline SimulationResult run_transient_trbdf2(
                                              &result.start_row_newton_failed, &row0_cap_b);
             result.states.push_back(row0);
             row0_redecided = !(row0_mask == initial_mask);
+            if (!row0_redecided && row0.size() == x.size()) nl_row0 = &row0;
             if (hooks && row0_cap_b.size() > 0) {   // read by the hooks' readers only
                 for (const auto& e : history.entries()) {
                     const Real ic = row0_cap_b[e.branch_id];
