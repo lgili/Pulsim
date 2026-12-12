@@ -1196,6 +1196,23 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   iterations, so it was left as is. Measure whether the promoted exit is ever wrong by more
   than the plain path's round-off (the drive's island resolves to ~1e-6 V), and if so apply
   13.27's (b)/(c) to it with the goldens re-recorded. Open (C++)
+  - Requested-LM floor (review 2026-12-11p M5/M6, 2026-12-12): a floor stop (residual
+    under tol_res, step not under tol_dx) is now retaken as a plain solve from the state the
+    solve started at (`floor_accept` in nonlinear_solve.hpp), as is a requested-LM exit whose
+    last dx was damped; only a failed retake keeps the floor iterate and is counted. pwl + LM
+    over the 113 references: floor accepts ll08 128 / ll12 39 / ll11 5 -> 0; the shipped
+    example 1 -> 0 (v_out 1.85e-11 V from a tight non-LM run, as before); LM-off runs take no
+    new path (lm_requested only); the six-step drive test (66.69 V) passes. NOT reached: "ll08
+    and ll12 within 1e-6 of the non-LM run". Measured: those errors are not floor accepts.
+    ll08 with LM leaves the tight run at its first MOSFET turn-off (4.6 us, row 23): i_L
+    2.870812 vs 2.867653 A right after the event, and the offset persists; the 22.79 V row
+    (45.6 us, switch node 22.79 V vs 0 V with the gate off) and a 0.098 V row at 468.4 us
+    follow. ll12: 500 of 20001 rows more than 1 % off. Both identical on 4958f4b7. Next: trace
+    the LM solve of the commutation step at 4.6 us (restart / right-limit solve). trbdf2 +
+    LM aborts on 8 references (without LM only ll11): ll08_buck_mosfet, ll11_llc_resonant_
+    converter, ll12_pfc_boost_continuous, ll13_active_clamp_forward, ll14_buck_closed_loop,
+    ll15_boost_closed_loop, ll16_flyback_closed_loop, buck_mosfet_nonlinear ("Newton failed
+    ... with h already at h_min", t = 1 us .. 3 ms).
 
 - [x] 13.29 Done (2026-12-11, GUI observation "sample-and-hold drifts"): `SampleHold`
   resamples when `t - last_t >= sample_period` and then sets `last_t = t`

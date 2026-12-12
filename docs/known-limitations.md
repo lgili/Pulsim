@@ -666,6 +666,24 @@ circuit's current scale, but its `dW` counts every state's energy. On
 their `dW` is the secondary winding's collapse. To see which states moved,
 read the event's two stored rows (`with_event_limits`).
 
+## Non-default configurations: `enable_newton_lm=True`
+
+Requested Levenberg-Marquardt is not a more robust default on these circuits (measured
+2026-12-12 on the 113 benchmark references, default tolerances):
+
+* `engine='pwl'`: `ll08_buck_mosfet` and `ll12_pfc_boost_continuous` read wrong states after
+  some commutations. On ll08 the inductor current is 3.2 mA off right after its first MOSFET
+  turn-off (4.6 µs) and stays off, and one row reads the switch node at 22.8 V with the gate
+  off (0 V without LM); on ll12, 500 of 20001 rows are more than 1 % of range off. Without
+  LM both agree with a tight Newton run to 8e-9. These are not LM floor accepts (those are
+  now retaken as plain solves, and their count is 0 here).
+* `engine='trbdf2'`: 8 references abort with "Newton failed ... with h already at h_min"
+  (`ll08`, `ll11`, `ll12`, `ll13`, `ll14`, `ll15`, `ll16`, `buck_mosfet_nonlinear`); without
+  LM only `ll11` does.
+
+Workaround: leave `enable_newton_lm` off (the default); the plain solve promotes LM by itself
+where it is needed. `update-3.0-follow-ups` 13.28.
+
 ## Non-default configurations: open marks
 
 Each row is a strict expected failure in the test suite on a configuration a keyword reaches but

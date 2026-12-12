@@ -519,6 +519,7 @@ inline void solve_with_newton_in_place(
     const bool ro_on = roundoff != nullptr && roundoff->enabled;
     // LM asked for by the caller (enable_newton_lm), not promoted below
     const bool lm_requested = enable_lm;
+    const bool line_search_in = enable_line_search;
     if (roundoff != nullptr) {
         roundoff->accepted = false;
         roundoff->fixed_point = false;
@@ -590,6 +591,37 @@ inline void solve_with_newton_in_place(
     }
     NewtonWorkspace& w = ws != nullptr ? *ws : *local_ws;
     ++w.solves;
+    // Requested LM's floor (no damped step improves a residual under tol_res, or the plain
+    // finishing steps stalled) is not a root test: on ll08 one row read 22.8 V off a 24 V
+    // range and on ll12 500 rows were more than 1 % off. The solve is retaken as a plain one
+    // (what the run without LM does) from the state it started at; only a retake that fails
+    // keeps the floor's iterate, counted in lm_floor_accepts (review 2026-12-11p M5).
+    Vector x_in;
+    if (lm_requested) x_in = x;
+    const auto floor_accept = [&](bool count = true) {
+        if (roundoff != nullptr) roundoff->consecutive = 0;
+        if (lm_requested) {
+            Vector x_lm = x;
+            x = x_in;
+            NewtonFailure f2;
+            bool ok = false;
+            try {
+                solve_with_newton_in_place(seg, refresh, graph, pool, x, b_extra, max_iters, tol_dx,
+                                           tol_res, line_search_in, false, &w, roundoff, &f2);
+                ok = f2.kind == NewtonFailure::Kind::None;
+            } catch (const std::exception&) {
+                ok = false;
+            }
+            if (ok) return;
+            x = std::move(x_lm);
+            if (!count) return;
+            if (roundoff != nullptr) {
+                roundoff->accepted = false;
+                roundoff->consecutive = 0;
+            }
+        }
+        ++w.lm_floor_accepts;
+    };
     // A transient solve whose delta form exhausts its budget gets the direct
     // form (newton_direct_form_retry) before it fails; a pass is a converged solve.
     const auto direct_retry = [&]() -> bool {
@@ -808,6 +840,8 @@ inline void solve_with_newton_in_place(
             if (baseline_norm < tol_res && (!lm_requested || last_dx_norm < tol_dx)) {
                 if (!lm_requested) last_dx_norm = Real{0};
                 converged_here();
+                // a damped step's dx understates the error: retaken plain as at the floor
+                if (lm_requested && !last_step_plain) floor_accept(false);
                 return;
             }
             sparse::Matrix& J_nl_trial = w.J_nl_trial;
@@ -836,7 +870,7 @@ inline void solve_with_newton_in_place(
                     lm_lambda *= lm_grow;
                     if (lm_lambda > lm_max && baseline_norm < tol_res) {
                         converged_here();   // at its floor: nothing improves it
-                        ++w.lm_floor_accepts;
+                        floor_accept();
                         return;
                     }
                     if (lm_lambda > lm_max) {
@@ -873,7 +907,7 @@ inline void solve_with_newton_in_place(
                 lm_lambda *= lm_grow;
                 if (lm_lambda > lm_max && baseline_norm < tol_res) {
                     converged_here();   // at its floor: nothing improves it
-                    ++w.lm_floor_accepts;
+                    floor_accept();
                     return;
                 }
                 if (lm_lambda > lm_max) {
@@ -885,7 +919,7 @@ inline void solve_with_newton_in_place(
             }
             if (!accepted && baseline_norm < tol_res) {
                 converged_here();   // at its floor: nothing improves it
-                ++w.lm_floor_accepts;
+                floor_accept();
                 return;
             }
             if (!accepted) {
@@ -1115,8 +1149,7 @@ inline void solve_with_newton_in_place(
             // where the promoted path above ends it (373 budget-length
             // round-off accepts on the six-step drive otherwise).
             if (++near_miss_streak >= kNearMissStreak) {
-                if (roundoff != nullptr) roundoff->consecutive = 0;
-                ++w.lm_floor_accepts;
+                floor_accept();
                 return;
             }
         } else {

@@ -181,14 +181,17 @@ def test_requested_lm_does_not_stop_on_a_small_residual_alone(engine, tol_res):
 
 
 @pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
-def test_requested_lm_floor_accepts_are_counted_and_warned(engine):
-    """Requested LM accepts a solve whose residual is under tol_newton_res while its last
+def test_requested_lm_floor_is_retaken_as_a_plain_solve(engine):
+    """Requested LM stops at a floor when its residual is under tol_newton_res and its last
     step is not under tol_newton_dx (no damped step improves it, or the plain finishing
-    steps stall at round-off). Those accepts were silent; they are counted in
-    result.newton.lm_floor_accepts and warned once, like the round-off accepts of the
-    plain path. tol_newton_dx = 1e-16 is below the round-off of a 311 V node, so every
-    step stalls there with LM requested (measured 307 on pwl, 1549 on trbdf2); without
-    LM the plain path converges on these linear-in-state rows and counts none."""
+    steps stall at round-off). That is no root test (review 2026-12-11p M5: ll08 read a row
+    22.8 V off). Such a solve is retaken as a plain one from the state it started at, as the
+    run without LM solves it, and counted in result.newton.lm_floor_accepts (and warned)
+    only when the retake fails. tol_newton_dx = 1e-16 is below the round-off of a 311 V
+    node, so every step stalled there (307 floor accepts on pwl, 1549 on trbdf2, each
+    warned); the plain path converges on these rows: 0 now, and the trajectory is the run
+    without LM's (measured: bit for bit on pwl; on trbdf2 the same 1050 rows, times 4e-18 s
+    and states 3e-16 of scale apart)."""
     def run(lm):
         b = p.CircuitBuilder()
         b.add_sine_voltage_source("V", "a", "gnd", 0.0, 311.0, 60.0)
@@ -202,8 +205,12 @@ def test_requested_lm_floor_accepts_are_counted_and_warned(engine):
                            engine=engine, switch_fn=lambda t: p.SwitchStateMask(2),
                            enable_newton_lm=lm, tol_newton_dx=1e-16)
         return r, [str(x.message) for x in w if "Levenberg-Marquardt" in str(x.message)]
-    r, msgs = run(True)
-    assert r.newton.lm_floor_accepts > 0
-    assert len(msgs) == 1 and f"{r.newton.lm_floor_accepts} Levenberg" in msgs[0]
-    r, msgs = run(False)
-    assert r.newton.lm_floor_accepts == 0 and not msgs
+    r1, msgs = run(True)
+    assert r1.newton.lm_floor_accepts == 0 and not msgs
+    r0, msgs = run(False)
+    assert r0.newton.lm_floor_accepts == 0 and not msgs
+    t1, t0 = np.asarray(r1.times), np.asarray(r0.times)
+    s1, s0 = np.asarray(r1.states), np.asarray(r0.states)
+    assert len(t1) == len(t0)
+    dev = max(np.max(np.abs(np.interp(t0, t1, s1[:, j]) - s0[:, j])) for j in range(s0.shape[1]))
+    assert dev <= 1e-6 * np.max(np.abs(s0))
