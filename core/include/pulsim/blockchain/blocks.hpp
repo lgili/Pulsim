@@ -235,7 +235,7 @@ struct MovingAverageFilter {
     }
 };
 
-/// Forward-Euler integrator with output limits + anti-windup.
+/// Backward-Euler integrator (y += gain*x_k*dt), clamped to its output limits (anti-windup).
 struct Integrator {
     Real gain = Real{1};
     Real output_min = -std::numeric_limits<Real>::infinity();

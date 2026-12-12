@@ -523,10 +523,10 @@ class MathBlock:
 class Integrator:
     """y_k = clamp(y_{k-1} + gain · dt · x_k, output_min, output_max).
 
-    Conditional anti-windup (freezes when output saturates and input
-    pushes further into saturation). Backward-Euler discretization: the
-    current input x_k enters y_k, so the first sample already holds
-    gain · dt · x_0.
+    Anti-windup by the clamp: the output reaches its limit and holds there
+    while the input pushes further out (the C++ integrator's law and the
+    C export's). Backward-Euler discretization: the current input x_k
+    enters y_k, so the first sample already holds gain · dt · x_0.
     """
     gain: float = 1.0
     output_min: float = -math.inf
@@ -538,10 +538,6 @@ class Integrator:
 
     def update(self, *, x: float, dt: float) -> float:
         new = self.state + self.gain * dt * x
-        if new > self.output_max and x > 0:
-            new = self.state          # anti-windup hold
-        elif new < self.output_min and x < 0:
-            new = self.state
         new = max(self.output_min, min(self.output_max, new))
         self.state = new
         return new

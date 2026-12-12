@@ -176,13 +176,12 @@ PL_TPL PL_INLINE pl_real pl_pid(pl_real Kp, pl_real Ki, pl_real Kd, pl_real alph
     return pl_clamp(lo, hi, u);
 }
 
-/* Integrator: forward Euler; the state holds when it would pass a limit. */
+/* Integrator: backward Euler (y_k = y_{k-1} + gain*dt*x_k), clamped to [lo, hi]: it reaches
+ * its limit and holds there while the input pushes further out (the clamp alone does both).
+ * It held its last value below the limit before (0.9 for a limit of 1 in steps of 0.3). */
 PL_TPL PL_INLINE pl_real pl_integrator(pl_real gain, pl_real lo, pl_real hi,
                                pl_real* state, pl_real x, pl_real dt) {
-    pl_real nw = *state + gain * dt * x;
-    if (PL_GT(nw, hi) && PL_GT(x, 0.0)) nw = *state;
-    else if (PL_LT(nw, lo) && PL_LT(x, 0.0)) nw = *state;
-    nw = pl_clamp(lo, hi, nw);
+    const pl_real nw = pl_clamp(lo, hi, *state + gain * dt * x);
     *state = nw;
     return nw;
 }

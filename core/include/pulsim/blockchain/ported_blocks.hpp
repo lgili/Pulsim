@@ -185,8 +185,8 @@ struct PyDifferentiator {
     }
 };
 
-/// `pulsim.control.Integrator` (forward Euler, conditional anti-windup:
-/// the state HOLDS when the update would push past a limit).
+/// `pulsim.control.Integrator` (backward Euler, clamped to its limits: it
+/// reaches a limit and holds there while the input pushes further out).
 struct PyIntegrator {
     Real gain = 1, state = 0;
     Real output_min = -std::numeric_limits<Real>::infinity();
