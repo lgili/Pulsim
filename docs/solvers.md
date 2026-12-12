@@ -247,8 +247,8 @@ Error control:
   not chased to 5e-14 s, while a 20 ns gate ramp at a 10 ms period, where
   `1e-7·1000·h_max` is 50 ns, is still resolved: −0.25 % / −0.02 % per
   edge, +3.4 % / +4.4 % with the floor at 50 ns; with ideal source edges
-  into 5 Ω and 1 nF, −0.20 % / −0.40 % against `trbdf2` at rtol 1e-12 /
-  3e-13 (converged to 2e-5 / 1.4e-4), where the floor at 50 ns read about
+  into 5 Ω and 1 nF, −0.20 % / −0.40 % against a reference on which `trbdf2`
+  and `integrator='esdirk43'` at rtol 1e-13 agree to 1e-5, where the floor at 50 ns read about
   −0.6 % / +7.9 %; see
   [known limitations](known-limitations.md#on-default-options-the-interpolation-tests-step-floor-on-trbdf2)
   for the ramps it does not see; the gate-RC term costs time where the RC
