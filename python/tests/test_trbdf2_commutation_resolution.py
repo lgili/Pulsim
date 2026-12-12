@@ -296,10 +296,12 @@ def test_interp_standdowns_are_counted():
     round-off (the default settle's turn-on chain, update-3.0-follow-ups 13.22): 0 on
     Windows where macOS read 1; 2 to 8 over ulp draws of C (4 nominal, 2026-12-11).
     Five draws (C x (1 + k 2.2e-16), k = -4..4 step 2) read 26 together on macOS,
-    none of 27 draws read 0: the floor cause must show on at least one of them."""
+    none of 27 draws read 0: the floor cause must show on at least one of them. The
+    total is the sum of the three causes by construction (the binding adds them), so
+    the test checks the floor cause itself: here only it, and once per chain."""
     from tests.oracles import lcp_pulsim_bridge as B  # noqa: PLC0415
     add_c = p.CircuitBuilder.add_capacitor
-    floors = 0
+    floors = rejects = 0
     for k in (-4, -2, 0, 2, 4):
         p.CircuitBuilder.add_capacitor = (
             lambda self, n, a, c, v, *r, _k=k, **kw: add_c(self, n, a, c, v * (1 + _k * 2.2e-16), *r, **kw))
@@ -308,13 +310,37 @@ def test_interp_standdowns_are_counted():
         finally:
             p.CircuitBuilder.add_capacitor = add_c
         st = p.simulate(b, t_end=0.2, engine="trbdf2")._trbdf2_stats
-        parts = [st[f"n_interp_standdowns_{c}"] for c in ("jump", "floor", "newton")]
-        assert st["n_interp_standdowns"] == sum(parts)
+        # only the floor reason applies here: the turn-on's reject chain reaches the
+        # step floor; no jump (the deviation falls with h) and no Newton stand-down
+        assert st["n_interp_standdowns_jump"] == 0, st
+        assert st["n_interp_standdowns_newton"] == 0, st
         floors += st["n_interp_standdowns_floor"]
+        rejects += st["n_interp_rejects"]
     assert floors > 0
+    # one per chain that reached the floor, not one per reject (2..8 against 47..97)
+    assert floors < rejects, (floors, rejects)
     off = p.simulate(B.FAMILIES["bridge1_vf07"].builder(0.0), t_end=0.2, engine="trbdf2",
                      interp_tol=0.0)._trbdf2_stats
     assert off["n_interp_standdowns"] == 0
+
+
+def test_the_floor_stand_down_is_not_counted_where_it_does_not_apply():
+    """The floor cause must stay 0 where interpolation rejects happen but no chain
+    reaches the floor: a 48 V Level-1 buck (20 ns gate ramps) stands down on jumps only
+    (its MOSFET's switch node crossing sides inside a step), and a pulse-driven RC
+    rejects and stands down on nothing. Measured: 50 rejects, 3 jump stand-downs, floor
+    0; 5 rejects, none."""
+    st = _run(buck_l1(), 3e-5)._trbdf2_stats
+    assert st["n_interp_rejects"] > 0, st
+    assert st["n_interp_standdowns_jump"] > 0, st
+    assert st["n_interp_standdowns_floor"] == 0, st
+    b = p.CircuitBuilder()
+    b.add_pulse_voltage_source("V", "a", "gnd", 0.0, 10.0, 0.0, 5e-6, 1e-5, 1e-8, 1e-8)
+    b.add_resistor("R", "a", "b", 10.0)
+    b.add_capacitor("C", "b", "gnd", 1e-7)
+    st = _run(b, 5e-5)._trbdf2_stats
+    assert st["n_interp_rejects"] > 0, st
+    assert st["n_interp_standdowns"] == 0, st
 
 
 # Accepted steps at the base (c7150555, the test absent), Mac.
