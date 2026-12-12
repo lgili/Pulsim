@@ -625,25 +625,35 @@ about 1/100 of the gate ramp with `dt`. Tracked as `update-3.0-follow-ups` 13.20
 
 A V_f = 0.7 V diode bridge onto a large capacitor at light load turns on for a
 short window around each source peak, with a forward overdrive equal to the
-capacitor's droop per half-cycle. `trbdf2` (both integrators, both
-`mode_selection` values) misses some of those recharges. Each diode of the
-conducting pair is decided on its own reading, which is its share of the pair's
-overdrive plus the floating DC island's common-mode error (set only by the OFF
-diodes' g_off), against its own round-off bound (about 7.5e-4 V here). With a
-few mV of overdrive the share and the error are of the same size, so the
-decision turns on one diode or neither. Capping the step makes it worse (`dt` =
-1e-5 s: 5 / 2 / 1 / 1 recharges at R = 1e5 / 3e5 / 1e6 / 1e7, both integrators). A missed recharge
-leaves v_C one droop low until the next one taken. Measured
-(100 V, 50 Hz, 1 mF, 0.1 s, against `engine='dsed'`, which takes 10; worst v_C
-deficit at the nine mid-hold instants):
+capacitor's droop per half-cycle (about 1/(R·C) volts at 100 V, 50 Hz). `trbdf2`
+(both integrators, both `mode_selection` values) misses some of those recharges.
+Each diode of the conducting pair is decided on its own reading, which is its
+share of the pair's overdrive plus the floating DC island's common-mode error
+(set only by the OFF diodes' g_off), against its own round-off bound. Neither the
+load R nor the droop alone decides whether a recharge is taken: at the same 9.9 mV
+of droop 1 mF takes 7 of 10 and 10 mF takes 5, and at 19.8 mV 1 mF takes all 10
+while 10 mF still misses up to 5 (esdirk43). The measured limit grows with C (table);
+the cause of that growth is not diagnosed (`update-3.0-follow-ups` 13.22). Capping
+the step makes it worse (`dt` = 1e-5 s at 1 mF: 5 / 2 / 1 / 1 recharges at R = 1e5 /
+3e5 / 1e6 / 1e7, both integrators). A missed recharge leaves v_C one droop low until
+the next one taken. Measured (100 V, 50 Hz, 0.1 s, against `engine='dsed'`, which
+takes 10 in every row; counts over 61 round-off draws of R and C):
 
-| R | droop / overdrive | recharges taken, trbdf2 / esdirk43 (61 round-off draws) | worst v_C deficit (nominal, trbdf2 / esdirk43) |
-|---|---|---|---|
-| 1e2 .. 1e4 | 1.3 V .. 98 mV | 10 / 10 (as dsed) | <= 0.04 mV |
-| 1e5 | 9.9 mV | 6..7 / 6..8 | 9.86 / 9.87 mV (one droop) |
-| 3e5 | 3.3 mV | 3..4 / 3..4 | 13.2 / 9.9 mV |
-| 1e6 | 1.0 mV | 1..2 / 1..2 | 7.9 / 8.9 mV |
-| 1e7 | 0.1 mV | 1 / 1 (the start only) | 0.90 mV |
+| C | R | droop / overdrive | recharges taken, trbdf2 / esdirk43 | worst v_C deficit (nominal, trbdf2 / esdirk43) |
+|---|---|---|---|---|
+| 0.1 mF | 1e6 | 9.9 mV | 6..9 / 9 | not measured |
+| 0.1 mF | 5e5 .. 1e5 | 20 .. 99 mV | 10 / 10 (nominal draw) | not measured |
+| 1 mF | 1e2 .. 1e4 | 1.3 V .. 98 mV | 10 / 10 (as dsed) | <= 0.04 mV |
+| 1 mF | 5e4 | 20 mV | 10 / 10 (nominal draw) | not measured |
+| 1 mF | 1e5 | 9.9 mV | 6..7 / 6..8 | 9.86 / 9.87 mV (one droop) |
+| 1 mF | 2e5 | 5.0 mV | 4..5 / 4..5 | not measured |
+| 1 mF | 3e5 | 3.3 mV | 3..4 / 3..4 | 13.2 / 9.9 mV |
+| 1 mF | 1e6 | 1.0 mV | 1..2 / 1..2 | 7.9 / 8.9 mV |
+| 1 mF | 1e7 | 0.1 mV | 1 / 1 (the start only) | 0.90 mV |
+| 10 mF | 2.5e3 .. 1e3 | 40 .. 99 mV | 10 / 10 (nominal draw) | not measured |
+| 10 mF | 5e3 | 20 mV | 9..10 / 5..8 | 20 mV (review 2026-12-11u) |
+| 10 mF | 1e4 | 9.9 mV | 5 / 4..5 | 10.3 mV (review 2026-12-11u) |
+| 10 mF | 2e4 | 5.0 mV | 3 / 3 | not measured |
 
 A series pair forward (both diodes past their bounds) at a step's start that the step
 ended past the peak used to be located at its turn-back and never turned on; it is now

@@ -1129,6 +1129,13 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
     the reviewer's 114-row sweep unchanged. Tests:
     `test_trbdf2_bridge_light_load.py` (xfail strict=False for the limitation).
 
+  2026-12-12 (review 2026-12-11u M2, diagnosis capped at an hour): the limit is not set
+  by R or by the droop alone. Same droop, different C (dsed 10 everywhere, nominal draw,
+  trbdf2 / esdirk43): 9.9 mV: 0.1 mF 7 / 9, 1 mF 7 / 8, 10 mF 5 / 5; 20 mV: 0.1 and 1 mF
+  10 / 10, 10 mF 9 / 6; 40 mV: all 10. Raising g_off at 10 mF / 9.9 mV (1e-9 -> 1e-7 S)
+  gives 8 / 8, at 1 mF / 9.9 mV it gives 6 / 6, so the island's common-mode error over
+  g_off does not explain it alone. Not cured; the doc table is now by C and droop (61-draw
+  spreads for the new rows) and the xfail set has the two 10 mF cases. Open (C++)
 - [x] 13.24 (2026-12-11, review M2) The `trbdf2` interpolation test rejected steps on nodes a
   source fixes: a linear 10 V 50 kHz sine behind 1 MOhm took 2180 rows (1005 with the test
   off), `diode_rectifier` 2.9x the steps while its diode is off, ll13 beside a 2 MV sine

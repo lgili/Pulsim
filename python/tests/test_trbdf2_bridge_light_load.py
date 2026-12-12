@@ -1,6 +1,7 @@
-"""A V_f = 0.7 diode bridge onto 1 mF at light load (review 2026-12-11p H2): each
+"""A V_f = 0.7 diode bridge onto C at light load (review 2026-12-11p H2): each
 half-cycle the capacitor droops by T/2 * v / (R C) and the pair's turn-on overdrive is
-that droop (9.9 mV at R = 1e5, 1 mV at 1e6). The reference is `engine='dsed'` (10
+that droop (9.9 mV at 1 mF and R = 1e5, 1 mV at 1e6). Whether trbdf2 takes a recharge is
+not set by R or the droop alone: 10 mF misses at droops 1 mF takes (review 2026-12-11u M2). The reference is `engine='dsed'` (10
 recharges in 0.1 s; `pwl` at dt 1 us agrees), measured: its turn-on count and v_C
 between recharges, where both engines hold the capacitor."""
 from __future__ import annotations
@@ -13,20 +14,20 @@ import pytest
 import pulsim as p
 
 
-def _bridge(R):
+def _bridge(R, C=1e-3):
     b = p.CircuitBuilder()
     b.add_sine_voltage_source("Vs", "a", "gnd", 0.0, 100.0, 50.0, 0.0)
     for n, a, c in (("D1", "a", "p"), ("D3", "gnd", "p"), ("D2", "n", "a"), ("D4", "n", "gnd")):
         b.add_diode(n, a, c, 1e3, 1e-9, 0.0, 0.7, form="conductance")
-    b.add_capacitor("C", "p", "n", 1e-3)
+    b.add_capacitor("C", "p", "n", C)
     b.add_resistor("R", "p", "n", R)
     return b
 
 
-def _run(R, **kw):
+def _run(R, C=1e-3, **kw):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        r = p.simulate(_bridge(R), t_end=0.1, **kw)
+        r = p.simulate(_bridge(R, C), t_end=0.1, **kw)
     t = np.asarray(r.times)
     s = np.asarray(r.switch_states).reshape(len(t), -1).sum(axis=1)
     on_at = t[1:][(s[1:] > 0) & (s[:-1] == 0)]   # none ON -> some ON
@@ -65,10 +66,12 @@ def test_a_pair_forward_at_a_step_start_is_turned_on(integrator):
 
 
 @pytest.mark.xfail(strict=False, reason="docs/known-limitations.md: light-load bridge "
-                   "recharges are missed on trbdf2 at <= ~10 mV of overdrive")
+                   "recharges are missed on trbdf2 below a droop that grows with C (about "
+                   "10 mV at 0.1 and 1 mF, past 20 mV at 10 mF)")
 @pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
-@pytest.mark.parametrize("R", [1e5, 3e5, 1e6, 1e7])
-def test_light_load_recharges_known_limitation(R, integrator):
-    on_ref, v_ref = _run(R, engine="dsed")
-    on, v = _run(R, engine="trbdf2", **({} if integrator == "trbdf2" else {"integrator": "esdirk43"}))
+@pytest.mark.parametrize("R,C", [(1e5, 1e-3), (3e5, 1e-3), (1e6, 1e-3), (1e7, 1e-3),
+                                 (1e4, 1e-2), (5e3, 1e-2)])
+def test_light_load_recharges_known_limitation(R, C, integrator):
+    on_ref, v_ref = _run(R, C, engine="dsed")
+    on, v = _run(R, C, engine="trbdf2", **({} if integrator == "trbdf2" else {"integrator": "esdirk43"}))
     assert on == on_ref and np.max(np.abs(v - v_ref)) <= 5e-5
