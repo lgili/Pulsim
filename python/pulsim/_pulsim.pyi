@@ -2999,6 +2999,11 @@ class NewtonCounters:
     def lm_attempts(self) -> int:
         ...
     @property
+    def lm_floor_accepts(self) -> int:
+        """
+        LM solves accepted with the residual under tol_newton_res but the last step not under tol_newton_dx (no improving step, or a stalled run of plain finishing steps). simulate() warns when > 0.
+        """
+    @property
     def partial_refactors(self) -> int:
         ...
     @property

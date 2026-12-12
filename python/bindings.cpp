@@ -3672,6 +3672,10 @@ void init_module(py::module_& m) {
         .def_readonly("partial_refactors",
                       &solver::NewtonCounters::partial_refactors)
         .def_readonly("lm_attempts", &solver::NewtonCounters::lm_attempts)
+        .def_readonly("lm_floor_accepts", &solver::NewtonCounters::lm_floor_accepts,
+            "LM solves accepted with the residual under tol_newton_res but the "
+            "last step not under tol_newton_dx (no improving step, or a stalled "
+            "run of plain finishing steps). simulate() warns when > 0.")
         .def_property_readonly("iterations_per_solve",
             [](const solver::NewtonCounters& c) {
                 return py::array_t<std::uint16_t>(

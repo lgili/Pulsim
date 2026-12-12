@@ -428,6 +428,10 @@ struct NewtonCounters {
     std::uint64_t factorizations    = 0;  ///< full numeric factorisations
     std::uint64_t partial_refactors = 0;  ///< low-rank refactors (stage B)
     std::uint64_t lm_attempts       = 0;  ///< LM factorisation attempts
+    /// LM solves accepted with the residual under tol_res but the last step not
+    /// under tol_dx: at the LM floor (no improving step) or after a stalled run
+    /// of requested LM's plain finishing steps. simulate() warns when > 0.
+    std::uint64_t lm_floor_accepts  = 0;
     /// Iterations of each Newton call, in call order (saturates at 65535).
     std::vector<std::uint16_t> iterations_per_solve;
 };

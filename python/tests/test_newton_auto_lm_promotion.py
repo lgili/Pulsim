@@ -178,3 +178,32 @@ def test_requested_lm_does_not_stop_on_a_small_residual_alone(engine, tol_res):
                        switch_fn=lambda t: p.SwitchStateMask(2), **kw)
     v, va = np.asarray(r.v("n")), np.asarray(r.v("a"))
     assert np.abs(v - va / 2).max() < 1e-6
+
+
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
+def test_requested_lm_floor_accepts_are_counted_and_warned(engine):
+    """Requested LM accepts a solve whose residual is under tol_newton_res while its last
+    step is not under tol_newton_dx (no damped step improves it, or the plain finishing
+    steps stall at round-off). Those accepts were silent; they are counted in
+    result.newton.lm_floor_accepts and warned once, like the round-off accepts of the
+    plain path. tol_newton_dx = 1e-16 is below the round-off of a 311 V node, so every
+    step stalls there with LM requested (measured 307 on pwl, 1549 on trbdf2); without
+    LM the plain path converges on these linear-in-state rows and counts none."""
+    def run(lm):
+        b = p.CircuitBuilder()
+        b.add_sine_voltage_source("V", "a", "gnd", 0.0, 311.0, 60.0)
+        b.add_switch("S1", "a", "n", 100.0, 1e-9)
+        b.add_switch("S2", "n", "gnd", 100.0, 1e-9)
+        b.add_shockley_diode("D", "a", "k")
+        b.add_resistor("R", "k", "gnd", 100.0)
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            r = p.simulate(b, 2e-4, **({"dt": 5e-7} if engine == "pwl" else {}),
+                           engine=engine, switch_fn=lambda t: p.SwitchStateMask(2),
+                           enable_newton_lm=lm, tol_newton_dx=1e-16)
+        return r, [str(x.message) for x in w if "Levenberg-Marquardt" in str(x.message)]
+    r, msgs = run(True)
+    assert r.newton.lm_floor_accepts > 0
+    assert len(msgs) == 1 and f"{r.newton.lm_floor_accepts} Levenberg" in msgs[0]
+    r, msgs = run(False)
+    assert r.newton.lm_floor_accepts == 0 and not msgs

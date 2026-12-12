@@ -88,6 +88,7 @@ struct NewtonWorkspace {
     std::uint64_t analyses       = 0;   // symbolic analyses (plain path)
     std::uint64_t factorizations = 0;   // numeric factorisations (plain path)
     std::uint64_t lm_attempts    = 0;   // LM factorisation attempts
+    std::uint64_t lm_floor_accepts = 0; // LM solves accepted at their floor (see NewtonCounters)
     std::vector<std::uint16_t> iterations_per_solve;   // per call
 
     /// Move the counters out, for `SimulationResult::newton`.
@@ -98,6 +99,7 @@ struct NewtonWorkspace {
         c.analyses = analyses;
         c.factorizations = factorizations;
         c.lm_attempts = lm_attempts;
+        c.lm_floor_accepts = lm_floor_accepts;
         c.iterations_per_solve = std::move(iterations_per_solve);
         return c;
     }
@@ -834,6 +836,7 @@ inline void solve_with_newton_in_place(
                     lm_lambda *= lm_grow;
                     if (lm_lambda > lm_max && baseline_norm < tol_res) {
                         converged_here();   // at its floor: nothing improves it
+                        ++w.lm_floor_accepts;
                         return;
                     }
                     if (lm_lambda > lm_max) {
@@ -870,6 +873,7 @@ inline void solve_with_newton_in_place(
                 lm_lambda *= lm_grow;
                 if (lm_lambda > lm_max && baseline_norm < tol_res) {
                     converged_here();   // at its floor: nothing improves it
+                    ++w.lm_floor_accepts;
                     return;
                 }
                 if (lm_lambda > lm_max) {
@@ -881,6 +885,7 @@ inline void solve_with_newton_in_place(
             }
             if (!accepted && baseline_norm < tol_res) {
                 converged_here();   // at its floor: nothing improves it
+                ++w.lm_floor_accepts;
                 return;
             }
             if (!accepted) {
@@ -1111,6 +1116,7 @@ inline void solve_with_newton_in_place(
             // round-off accepts on the six-step drive otherwise).
             if (++near_miss_streak >= kNearMissStreak) {
                 if (roundoff != nullptr) roundoff->consecutive = 0;
+                ++w.lm_floor_accepts;
                 return;
             }
         } else {
