@@ -362,6 +362,13 @@ class SampleHold:
         self._t0 = -math.inf
         self._k = 0.0
 
+    def __setstate__(self, d: dict) -> None:
+        # a 3.1.0 pickle held the last sample time: the next sample is one period after it
+        last = d.pop("_last_sample_t", None)
+        self.__dict__.update(d)
+        if last is not None:
+            self._t0, self._k = last, (1.0 if math.isfinite(last) else 0.0)
+
     def update(self, *, input_value: float, t: float) -> float:
         # Sample k at the first call with t >= t_0 + k*T (t_0: the first call), compared with
         # 64 ulp of slack, as block_laws.h::pl_sample_hold (the kernel and the C export).

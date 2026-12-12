@@ -626,3 +626,18 @@ def test_a_3_1_0_sample_hold_snapshot_loads_by_migration():
         p.simulate(b, 1e-4, engine="pwl", dt=dt, step_observer=obs, t_start=snap.t,
                    resume_from=snap)
     assert ch._cxx_chain.get_channel("sh") == pytest.approx(9.4e-5, rel=1e-9)
+
+
+def test_a_3_1_0_pickle_of_the_python_sample_hold_migrates():
+    """pulsim.control.SampleHold pickled by 3.1.0 held `_last_sample_t`: it unpickles to
+    t_0 = that time and k = 1, so it samples one period after its last sample."""
+    import pickle
+
+    sh = p.control.SampleHold(sample_period=1e-5)
+    d = {"sample_period": 1e-5, "state": 3.0, "_last_sample_t": 4.4e-5}
+    old = pickle.dumps(sh)
+    sh2 = pickle.loads(old)
+    sh2.__setstate__(dict(d))
+    assert (sh2._t0, sh2._k) == (4.4e-5, 1.0)
+    assert sh2.update(input_value=7.0, t=5.3e-5) == 3.0
+    assert sh2.update(input_value=8.0, t=5.4e-5) == 8.0
