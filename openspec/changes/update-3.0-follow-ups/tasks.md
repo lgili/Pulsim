@@ -1175,7 +1175,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   controller's one-step delay (then document it and stamp the recording t_{k-1}) or should
   match the rated group (then every unrated example and golden moves). Open (docs or C++)
 
-- [ ] 13.23 Open (2026-12-11, CI on fd46aec6): `test_trbdf2_resume_continues_the_loss_record`
+- [x] 13.23 Done (2026-12-11, CI on fd46aec6): `test_trbdf2_resume_continues_the_loss_record`
   failed on every Linux and Windows job (Tj 5.07e-4 K between the resumed and the full run,
   band 1e-4). Reproduced on the Mac with the fuzz plugin (3 of 31 seeds). Not the resume:
   the FULL run alone is bimodal over ulp draws of the load R (`probes/trbdf2_heat_deposition_
@@ -1194,6 +1194,24 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   impulse into the deposit node's capacitors) or the delivering step is bounded so the
   deposition shift is within rtol of the junction's rise, and the bimodality is gone.
   Open (C++)
+  Done: `LossTracker::kick` (trbdf2, each step start) delivers the commutation energies
+  booked since the last step as impulses at that instant: the deposit node's capacitor
+  network jumps by y*E (Kc y = e_d, the charge split bind_ already solves), each capacitor's
+  voltage slot by its share and its current slot by its share of the resistors' response
+  (Kc z = -dI); `heat_injected` takes the energy at the kick. Conduction heat keeps the power
+  over the next step. A pending kick is saved in the loss snapshot (version 4, only when one
+  is pending). Not kicked, power as before: a walk that touches a switch or a diode, or
+  whose resistors reach a node neither fixed nor in the walk (a Cauer ladder's second
+  stage). After, rtol 1e-8: full-run Tj 32.2078910 K (dsed 32.2078893, rtol 1e-10
+  32.2078891; before 32.2083838); the probe's pairs differ by <= 1.0e-6 K (5.07e-4 before);
+  resumed vs full over fuzz seeds 0..60: 5.3e-8 .. 5.4e-6 K, <= 1.1e-6 K resuming exactly at
+  an edge (6.8e-4 K before). The resume test is back to a 1e-4 K band; new test against
+  dsed (5e-5 K band, measured 1.7e-6 K) with heat_injected + heat_pending equal to the
+  booked energy (rel 1e-12). Cost: the RL chopper 3841 -> 3941 rows at rtol 1e-8 (1406 ->
+  1441 at defaults); the six-junction VSI 14232 -> 14301 accepted, 385 -> 394 rejects. pwl
+  and dsed bit-identical (Tj, heat totals; their snapshots unchanged: edges are marked only
+  once an engine kicks). 109 trbdf2 digests, goldens, counters unchanged (no shipped example
+  or benchmark has an in-loop loss port).
 
 ## 14. Verification
 - [ ] 14.1 Per landed item: the gates of `AGENT_RULES.md` (identity, ctest, full pytest,

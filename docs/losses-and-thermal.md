@@ -566,9 +566,18 @@ res.device_energy("Q1")        # E_on, E_off, E_cond_electrical, E_cond_table, n
   integrator's stage quadrature (TR-BDF2 weights `(w, w, d)` at
   `(0, γh, h)`, SDIRK `(1-γs, γs)`, trapezoid on landings and probes), a
   commutation from the engine's left and right limits at the landed
-  instant (the same reading rule and table call as `pwl`), and the heat as
-  a power over the next step, consumed in proportion to the committed
-  length (a landing keeps the rest owed).
+  instant (the same reading rule and table call as `pwl`). Conduction heat
+  is a power over the next step, consumed in proportion to the committed
+  length (a landing keeps the rest owed). A commutation's energy is an
+  impulse at the next step's start, the edge instant: the junction's
+  capacitors jump by their share of it (as on `dsed`), so it does not
+  depend on how long the step after the edge is. Delivered over that step,
+  a 2.65e-7 s or a 7e-11 s step (decided at round-off) left T_j 5e-4 K
+  apart at rtol 1e-8; now T_j reads within 2e-6 K of `dsed`. A deposit
+  node whose capacitors reach a switch, a diode, or (through a resistor) a
+  node that is neither fixed nor in that capacitor network, such as a Cauer
+  ladder's second stage, still takes the energy as a power over the next
+  step.
 * Impulsive re-initialisation (an ideal switch closing a capacitor loop,
   opening a cut-set): the record's `dW` is booked to the device it names
   (`cause`) as `device_energy(...)["E_impulse"]` and heats its junction;

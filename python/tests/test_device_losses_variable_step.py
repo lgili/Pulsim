@@ -181,11 +181,7 @@ def test_trbdf2_resume_continues_the_loss_record():
     """Item 4 on trbdf2: the resumed run's record continues the first run's
     (events, ledgers, heat in flight); trbdf2 resumes to its tolerance, so
     the totals agree with the uninterrupted run to that tolerance.
-    rtol 1e-8 (was 1e-6, where this run aborted before DECISIONS 17): at
-    1e-6 the junction is accurate to ~6e-3 K against the closed form (each
-    commutation's energy reaches it over the first step after the edge), so
-    two step sequences cannot agree to 1e-4 K there; at 1e-8 they agree to
-    1.2e-5 K."""
+    rtol 1e-8 (was 1e-6, where this run aborted before DECISIONS 17)."""
     kw = dict(engine="trbdf2", rtol=1e-8, atol=1e-11)
     b, fn = _rl_chopper(thermal=(5.0, 1e-4))
     t1 = 10.3 / FSW
@@ -202,35 +198,32 @@ def test_trbdf2_resume_continues_the_loss_record():
     assert es["E_cond_electrical"] == pytest.approx(ef["E_cond_electrical"], rel=5e-5)
     assert second.heat_injected + second.heat_pending == pytest.approx(
         full.heat_injected + full.heat_pending, rel=5e-5)
-    # Tj: each commutation's energy E_k reaches the network as a rectangular power over
-    # the step that delivers it (loss_tracker.hpp, "Deposition"), so Tj(T) moves by
-    # (E_k / C_th) * (shift of that step's end) / tau * exp(-(T - t_k) / tau) when two
-    # step sequences deliver it over different steps (the trapezoid's carry-over keeps
-    # the centroid within one step). After a turn-on edge one sequence takes a
-    # 2.65e-7 s delivering step, another 7e-11 s, decided at round-off (3 of 31 fuzz
-    # seeds, every Linux / Windows job): 5.07e-4 K apart, this bound 8.8e-4 K, while
-    # an rtol 1e-10 run sits on the shorter side (update-3.0-follow-ups 13.23). The
-    # 2.4e-5 K term is twice the agreement of two runs that deliver alike (1.2e-5 K).
-    tau = 5.0 * 1e-4
-    te = np.array([(k // 2 + (k % 2) * DUTY) / FSW for k in range(1, 2 * NPER)])
-    dT = np.array([ef["E_on"] / ef["n_on"] if k % 2 == 0 else ef["E_off"] / ef["n_off"]
-                   for k in range(1, 2 * NPER)]) / 1e-4
+    # Tj: each commutation's energy reaches the junction as an impulse at its edge
+    # (LossTracker::kick, update-3.0-follow-ups 13.23), so which step follows the edge no
+    # longer matters. Before, it was a power over that step: a turn-on followed by a
+    # 2.65e-7 s or a 7e-11 s step (decided at round-off) left Tj 5.07e-4 K apart. Measured
+    # since: |dTj| <= 5.3e-6 K over 18 ulp draws of R and C, <= 1.1e-6 K resuming exactly
+    # at an edge; rtol 1e-8 truncation alone (the full runs over those draws spread 4.4e-6 K).
+    # Bound 1e-4 K: the band this test had before the bimodal delivery, ~20x the spread.
+    assert abs(np.asarray(second.v("tj"))[-1] - np.asarray(full.v("tj"))[-1]) <= 1e-4
 
-    def delivered(r):   # end of the step across which Tj takes half of E_k / C_th
-        t, tj = np.asarray(r.times), np.asarray(r.v("tj"))
-        out = []
-        for tk, dk in zip(te, dT):
-            j = int(np.searchsorted(t, tk - 1e-15))
-            while j + 1 < len(t) and tj[j + 1] - tj[j] < 0.5 * dk:
-                j += 1
-            out.append(t[min(j + 1, len(t) - 1)])
-        return np.array(out)
 
-    # the edges before the resume come from `first`, the rest from `second`
-    split = delivered(first)[te < snap.t].tolist() + delivered(second)[te >= snap.t].tolist()
-    shift = np.abs(np.array(split) - delivered(full))
-    bound = float(np.sum(dT * shift / tau * np.exp(-(T_END - te) / tau))) + 2.4e-5
-    assert abs(np.asarray(second.v("tj"))[-1] - np.asarray(full.v("tj"))[-1]) <= bound
+def test_trbdf2_commutation_heat_is_an_impulse_at_the_edge():
+    """update-3.0-follow-ups 13.23: an edge's energy reaches the thermal network at the
+    edge instant, as on the exact engine, whatever step follows it. rtol 1e-8: Tj 32.2078910
+    K against the exact engine's 32.2078893 (32.2083838 when it was a power over the next
+    step); the booked energy equals heat_injected + heat_pending to round-off."""
+    b, fn = _rl_chopper(thermal=(5.0, 1e-4))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        tr = p.simulate(b, T_END, switch_fn=fn, engine="trbdf2", rtol=1e-8, atol=1e-11)
+        ex = p.simulate(b, T_END, switch_fn=fn, engine="dsed")
+    tj_tr, tj_ex = np.asarray(tr.v("tj"))[-1], np.asarray(ex.v("tj"))[-1]
+    # measured 1.7e-6 K; the power-over-a-step delivery read 4.9e-4 K
+    assert abs(tj_tr - tj_ex) <= 5e-5, (tj_tr, tj_ex)
+    e = tr.device_energy("S1")
+    booked = e["E_on"] + e["E_off"] + e["E_cond_electrical"] + e["E_impulse"]
+    assert tr.heat_injected + tr.heat_pending == pytest.approx(booked, rel=1e-12, abs=0)
 
 
 def test_loss_ports_are_in_the_circuit_hash():

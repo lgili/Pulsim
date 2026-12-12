@@ -4519,6 +4519,8 @@ inline SimulationResult run_transient_trbdf2(
         // gates at the step start, the controller's caps, the step-boundary settle
         auto tb_begin = [&]() PULSIM_STEP_PHASE {
             ++steps;
+            // the commutation energies booked since the last step, as impulses at t
+            if (lt) lt->kick(x, history);
             step_forced_accept = false;
             has_forced_trace_row = false;
             // A grind is refused early, by name: 200,000 accepted steps that

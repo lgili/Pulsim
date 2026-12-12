@@ -2,9 +2,11 @@
 RC: final Tj over ulp draws of the load R is bimodal (32.20789 / 32.20840 K). Prints, per
 pair of draws, the Tj difference and the first-order prediction from the commutation
 energies' delivering steps (half the difference of their ends, E_k / C_th, tau = R_th C_th).
+After 13.23 (an edge's energy is an impulse at the edge) the pairs differ by <= 1.0e-6 K and
+the prediction no longer applies.
     PYTHONPATH=build/python python3 trbdf2_heat_deposition_delay.py"""
 import sys, warnings, numpy as np, pulsim as p
-sys.path.append("/Users/lgili/pulsim_wt/triage/python")
+sys.path.append(str(__import__("pathlib").Path(__file__).resolve().parents[4] / "python"))
 import tests.test_device_losses_variable_step as T
 warnings.simplefilter("ignore")
 orig = p.CircuitBuilder.add_resistor
