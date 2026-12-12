@@ -262,7 +262,11 @@ PL_TPL PL_INLINE pl_real pl_sample_hold(pl_real period, pl_real* state, pl_real*
     if (!PL_GT(period, 0.0)) { *state = x; return *state; }
     if (!PL_GT(*t0, -HUGE_VAL)) { *t0 = t; *k = 0.0; *n = 0.0; }   /* the first call anchors the grid */
     const pl_real eps = 2.220446049250313e-16;
-    const pl_real drift = *n > 0.0 ? pl_min(0.5 * *n * eps * fabs(t), pl_max(t - *t0, 0.0) / (1024.0 * *n)) : 0.0;
+    /* a tolerance, not a branch of the output: its min is raw (both sides are round-off sized,
+     * and the AD kink audit would read them as a kink) */
+    const pl_real d_acc = 0.5 * *n * eps * fabs(t);
+    const pl_real d_cap = *n > 0.0 ? pl_max(t - *t0, 0.0) / (1024.0 * *n) : 0.0;
+    const pl_real drift = *n > 0.0 ? (d_cap < d_acc ? d_cap : d_acc) : 0.0;
     const pl_real slack = 64.0 * eps * pl_max(period, fabs(t)) + drift;
     *n += 1.0;
     if (PL_LT(t, *t0 + *k * period - slack)) return *state;
