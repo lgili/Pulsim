@@ -1364,6 +1364,29 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   and dsed bit-identical (Tj, heat totals; their snapshots unchanged: edges are marked only
   once an engine kicks). 109 trbdf2 digests, goldens, counters unchanged (no shipped example
   or benchmark has an in-loop loss port).
+- [ ] 13.31 Open (2026-12-12, review 2026-12-11u M3): the `trbdf2` start probe (a
+  trapezoidal step of ~1e-15 s committed at t_start) turns one ulp of a capacitor's node
+  voltages into a derivative slot of 2C*ulp/h: on the kicked-junction chopper Cth (100 uF
+  between two 25 V nodes) reads -3.55e-15 V and i_prev = -0.70 mA on 33 of 61 round-off
+  draws (5.8e-12 A on the others), and the first step is retaken 8 times, from 1.0e-8 s to
+  1.4e-11 s, before the estimate (linear in h) passes; the run is otherwise the same (T_j
+  bounds hold on all 61 draws). The test bound is derived from the two clusters (0 / 8,
+  bound 16) and the CHANGELOG states both. Cure candidate, not tried: a probe slot whose
+  dv is within the round-off of forming v_C from its nodes (|dv| <= a few eps (|v_a| +
+  |v_b|)) keeps the init slot; it changes the probe's slots wherever they are noise, so it
+  needs its own digest pass. Open (C++)
+- [ ] 13.32 Open (2026-12-12, review 2026-12-11u L6, pre-existing on 3.1.0, diagnosis only):
+  `engine='pwl'`, branch form, a switch opening into L1 -> n -> L2 with L2 coupled to L3
+  (k = 0.5, L3 outside the cut set): the right-limit row moves the set's currents with
+  L2's coupled effective inductance (i1 = i2 = 3.0769 mA, the 10 mA shared by 1 mH and
+  L2 - M^2/L3 = 2.25 mH, as dsed), but publishes I(L3) at its pre-instant 0 A where dsed
+  reads -M/L3 * di2 = -1.538 mA (L3's flux kept: no impulse reaches its winding);
+  V(n) 96.79 V against dsed's 97.04 V. The next stored sample (+0.1 us) carries the right
+  L3 current (-3.046 mA, as the conductance form). So the row keeps the members' flux but
+  not the partner winding's (`openspec/.../probes` none yet; reproducer
+  /Users/lgili/pulsim_wt/review_2026-12-11u/work/rl4.py). Where the row is formed for the
+  branch form was not located within the cap. The CHANGELOG's "as the branch form already
+  published" holds for uncoupled sets only. Open (C++)
 
 ## 14. Verification
 - [ ] 14.1 Per landed item: the gates of `AGENT_RULES.md` (identity, ctest, full pytest,
