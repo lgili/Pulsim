@@ -1307,6 +1307,12 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
     at round-off. With the junction currents out of the test: 86..118 rejects (one cluster),
     accepts 12 564..12 594, 0 interpolation rejects; T_j at 2.03 ms within 5.2e-6 K of a
     50 ns-capped run (4.7e-6 K before). Bound 236 (2x 118).
+    M7 (esdirk43 resume 3.4e-5 .. 5.9e-5 K, measured again after the above): esdirk43 stays
+    on the step ceiling (1015 steps) at rtol 1e-8 / 1e-9 / 1e-10 and T_j reads 3.4e-5 K below
+    dsed on each; with dt 5e-7 / 2.5e-7 / 1.25e-7: 1.16e-5 / 2.9e-6 / 7.2e-7 K (order h^2). The
+    conduction heat enters as each step's mean power, which no error estimate sees; a resumed
+    run's other grid lands within that. Documented (known-limitations "a junction temperature
+    at the step ceiling"); the CHANGELOG's 5.4e-6 K is the default integrator's.
   Open (C++)
   Done: `LossTracker::kick` (trbdf2, each step start) delivers the commutation energies
   booked since the last step as impulses at that instant: the deposit node's capacitor

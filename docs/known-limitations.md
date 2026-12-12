@@ -591,6 +591,24 @@ TR-BDF2 (re-measured 2026-12-03). The same row sparsity makes waveforms and
 trapezoid KPIs read from an `esdirk43` run coarser than TR-BDF2's at the same
 `rtol` (switching energy of the LLC benchmark: +3.2 % against +0.2 %).
 
+## On `trbdf2`: a junction temperature at the step ceiling
+
+A loss port's conduction heat reaches the thermal network as each step's mean power, a
+constant over the step. That costs T_j an error of order h² that the error estimate does not
+see (the source is constant over the step), so `rtol` does not reduce it; the step ceiling
+`dt` does. Measured on the RL chopper of `test_device_losses_variable_step.py` (5 Ω ‖ 100 µF,
+1 ms) against `engine='dsed'`: `integrator='esdirk43'` stays on its ceiling (span / 1000,
+1015 steps) at rtol 1e-8, 1e-9 and 1e-10 and reads T_j 3.4e-5 K low on each; with `dt` 5e-7 /
+2.5e-7 / 1.25e-7 s: 1.2e-5 / 2.9e-6 / 7.2e-7 K. The default integrator reads 2.6e-5 K low at
+its defaults, and at rtol 1e-8 its electrical error estimate shortens the steps (3304) and T_j
+reads within 2.6e-7 K. So a resumed run on `esdirk43` (another step grid) agrees with the
+uninterrupted one only to that size: 3.4e-5 to 5.9e-5 K, against 3.4e-6 K on the default
+integrator. Also on `esdirk43`: an edge's stored sample is not always the row the junction's
+impulse is added to, so the stored T_j peak of a two-stage Foster network read 31.3612 K
+against `dsed`'s 31.4885 (the default integrator: 31.4885). Workaround: set `dt` (the step
+ceiling) to about 1 % of the thermal network's shortest time constant, or use `engine='dsed'`.
+`update-3.0-follow-ups` 13.23.
+
 ## On `integrator='esdirk43'`: switching energies at a capacitance-free switch node
 
 The stage-point interpolation test (`interp_tol`, 3.2) that resolves a commutation at a switch
