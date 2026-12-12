@@ -5610,7 +5610,8 @@ def _set_run_info(res, engine: str, stats=None) -> None:
         grid = GridKind.Accepted
         st = stats or {}
         for k in ("n_accept", "n_reject", "n_solves", "n_gate_events",
-                  "n_ctrl_ticks", "n_newton_retries", "n_forced_accepts",
+                  "n_ctrl_ticks", "n_newton_retries", "n_newton_start_retries",
+                  "n_forced_accepts",
                   "n_chatter_breaks", "n_gate_undersampled",
                   "gate_pulse_min", "gate_sample_spacing_max"):
             if k in st:

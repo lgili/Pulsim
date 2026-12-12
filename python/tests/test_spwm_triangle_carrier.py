@@ -148,15 +148,18 @@ def _thd(t, i):
 @pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
 def test_the_triangle_carrier_lowers_the_current_thd(engine):
     """Same VSI, no dead time: phase-a current THD over 20..60 ms (all harmonics of
-    50 Hz to the FFT's limit). Reference: the ideal law integrated without pulsim, 2.50 %
-    (sawtooth) and 1.61 % (triangle); pulsim reads 2.505 / 1.610 % (pwl), 2.507 / 1.611 %
-    (trbdf2). Each run is held within 2 % of its reference, and the triangle is lower."""
+    50 Hz to the FFT's limit). Reference: the ideal law integrated without pulsim, 2.50483 %
+    (sawtooth) and 1.61047 % (triangle); pulsim reads 2.50504 / 1.61045 % (pwl, +8.3e-5 /
+    -1.2e-5 relative), 2.50663 / 1.61094 % (trbdf2, +7.2e-4 / +2.9e-4). Band 2e-3 relative:
+    the reference leaves out the device drops (V_f = 0.7 V, R_d, R_on), which move the pole
+    voltages by at most V_f / V_dc = 1.75e-3 of the bus, plus the reference's own sampling
+    error, 1.7e-4 (its value at dt = 2e-8 against 1e-8 s). The triangle is also lower."""
     thd = {}
     for c in ("sawtooth", "triangle"):
         r, _ = _vsi(c, 0.0, engine)
         thd[c] = _thd(np.asarray(r.times), np.asarray(r.i("La")))
         ref = _reference_thd(c)
-        assert abs(thd[c] / ref - 1) < 0.02, (c, thd[c], ref)
+        assert abs(thd[c] / ref - 1) < 2e-3, (c, thd[c], ref)
     assert thd["triangle"] < 0.75 * thd["sawtooth"], thd
 
 

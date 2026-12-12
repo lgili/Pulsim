@@ -351,6 +351,14 @@ class SampleHold:
     sample_period`` (``t_0``: the first call's t); the output holds it
     until the next. Models a sampled digital controller updating once
     per switching cycle.
+
+    The comparison allows a slack of at most 1/1024 of the smaller of
+    the period and the mean call spacing, so a sample is never taken
+    more than that before its due time. Where 64 ulp of ``t`` exceed
+    that slack (``|t| > 6.9e10 * dt``: 69 s at 1 ns steps, 6.9e4 s at
+    1 us) the due time's own rounding is no longer covered and a
+    sample may come one call late (measured: none from t = 1e5 s at
+    1 ns, 1e9 s at 1 us); a call spacing below ulp(t) is not resolved.
     """
 
     sample_period: float = 1e-3
@@ -374,9 +382,10 @@ class SampleHold:
 
     def update(self, *, input_value: float, t: float) -> float:
         # Sample k at the first call with t >= t_0 + k*T (t_0: the first call), compared with
-        # 64 ulp plus half an ulp per call since the anchor (a t accumulated by t += dt) capped
-        # at 1/1024 of the mean call spacing, as block_laws.h::pl_sample_hold (the kernel and
-        # the C export).
+        # 64 ulp of max(T, |t|) plus half an ulp per call since the anchor (a t accumulated by
+        # t += dt), the total capped at 1/1024 of min(T, the mean call spacing), as
+        # block_laws.h::pl_sample_hold (the kernel and the C export): never more than that
+        # early; a call late where 64 ulp of |t| exceeds the cap.
         T = self.sample_period
         if not T > 0.0:
             self.state = input_value
@@ -385,8 +394,8 @@ class SampleHold:
             self._t0, self._k, self._n = t, 0.0, 0.0
         eps = 2.220446049250313e-16
         n = self._n
-        drift = min(0.5 * n * eps * abs(t), max(t - self._t0, 0.0) / (1024.0 * n)) if n > 0.0 else 0.0
-        slack = 64.0 * eps * max(T, abs(t)) + drift
+        spacing = max(t - self._t0, 0.0) / n if n > 0.0 else T
+        slack = min(64.0 * eps * max(T, abs(t)) + 0.5 * n * eps * abs(t), min(spacing, T) / 1024.0)
         self._n += 1.0
         if t < self._t0 + self._k * T - slack:
             return self.state

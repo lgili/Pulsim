@@ -651,7 +651,7 @@ takes 10 in every row; counts over 61 round-off draws of R and C):
 | 1 mF | 1e6 | 1.0 mV | 1..2 / 1..2 | 7.9 / 8.9 mV |
 | 1 mF | 1e7 | 0.1 mV | 1 / 1 (the start only) | 0.90 mV |
 | 10 mF | 2.5e3 .. 1e3 | 40 .. 99 mV | 10 / 10 (nominal draw) | not measured |
-| 10 mF | 5e3 | 20 mV | 9..10 / 5..8 | 20 mV (review 2026-12-11u) |
+| 10 mF | 5e3 | 20 mV | 8..10 (over 200 draws) / 5..8 | 20 mV (review 2026-12-11u) |
 | 10 mF | 1e4 | 9.9 mV | 5 / 4..5 | 10.3 mV (review 2026-12-11u) |
 | 10 mF | 2e4 | 5.0 mV | 3 / 3 | not measured |
 

@@ -11,8 +11,10 @@ hardware SPWM modulators are centre-aligned, and the helpers offered no way to m
 - Both helpers take `carrier="sawtooth"` (default, unchanged bit for bit) or
   `carrier="triangle"`: HS nominally on for |u - 1/2| < duty/2, the dead time carved half
   each side of both edges. An unknown name is refused with a ValueError.
-- `next_edge_after` reports the triangle's four crossings per period exactly (bisected
-  to the last representable time, as the sawtooth's).
+- `next_edge_after` reports the triangle's four crossings per period, bisected to the
+  last representable times: the state never reads the old side at a reported edge (0 of
+  9519 edges over five carrier/modulation sets) and flips at most 29 ulp before it (the
+  safe side: an engine that samples the reported edge sees the new state).
 - C++: `pulsim::sources::Carrier { Sawtooth, Triangle }` as the last parameter.
 - Docs, stubs and the `add_three_phase_vsi` docstring describe the choice. There is no
   YAML/netlist surface for these helpers in the core.

@@ -3150,6 +3150,9 @@ class RunStats:
     def n_newton_retries(self) -> int:
         ...
     @property
+    def n_newton_start_retries(self) -> int:
+        ...
+    @property
     def n_reject(self) -> int:
         ...
     @property

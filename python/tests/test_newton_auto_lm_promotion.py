@@ -219,8 +219,9 @@ def test_requested_lm_floor_is_retaken_as_a_plain_solve(engine):
 def test_a_floor_accept_count_is_warned_by_name():
     """Review 2026-12-11u L2: since the floor stop is retaken as a plain solve, no known
     circuit leaves result.newton.lm_floor_accepts above 0 (the binding's docstring says so).
-    The count's warning is still the path a non-zero count takes: shown here on a stand-in
-    result that carries one."""
+    This test covers only the Python warning a non-zero count takes, on a stand-in result
+    (a SimpleNamespace) that carries one; the engine's own C++ count is reached by no test,
+    since no circuit is known to make it non-zero."""
     import types
     import warnings as w
 

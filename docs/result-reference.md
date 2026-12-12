@@ -67,7 +67,9 @@ or an expression of them (`"v(out)*i(L1)"`).
 `res.stats` is a `RunStats`: engine-independent counters, zero where an
 engine does not report one — `engine`, `n_steps`, `n_accept`, `n_reject`,
 `n_solves`, `n_factorizations`, `n_newton_iterations`,
-`n_newton_retries`, `n_forced_accepts`, `n_mode_events`,
+`n_newton_retries`, `n_newton_start_retries` (trbdf2: Newton solves of the first step
+retaken from the step's linear solve after failing from the start state),
+`n_forced_accepts`, `n_mode_events`,
 `n_state_events`, `n_gate_events`, `n_ctrl_ticks`, `n_chatter_breaks`,
 `n_exact_steps`, `n_rk45_steps`, `n_bdf2_steps`, `n_gate_undersampled`,
 `gate_pulse_min`, `gate_sample_spacing_max`, `cpu_time_seconds`.

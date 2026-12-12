@@ -3729,6 +3729,7 @@ void init_module(py::module_& m) {
         PULSIM_RUNSTAT(n_gate_events) PULSIM_RUNSTAT(n_state_events)
         PULSIM_RUNSTAT(n_mode_events) PULSIM_RUNSTAT(n_ctrl_ticks)
         PULSIM_RUNSTAT(n_newton_iterations) PULSIM_RUNSTAT(n_newton_retries)
+        PULSIM_RUNSTAT(n_newton_start_retries)
         PULSIM_RUNSTAT(n_forced_accepts) PULSIM_RUNSTAT(n_chatter_breaks)
         PULSIM_RUNSTAT(n_gate_undersampled) PULSIM_RUNSTAT(n_rk45_steps)
         PULSIM_RUNSTAT(n_bdf2_steps) PULSIM_RUNSTAT(n_exact_steps)
@@ -4454,6 +4455,7 @@ void init_module(py::module_& m) {
                     {"n_ctrl_ticks", &record::RunStats::n_ctrl_ticks},
                     {"n_newton_iterations", &record::RunStats::n_newton_iterations},
                     {"n_newton_retries", &record::RunStats::n_newton_retries},
+                    {"n_newton_start_retries", &record::RunStats::n_newton_start_retries},
                     {"n_forced_accepts", &record::RunStats::n_forced_accepts},
                     {"n_chatter_breaks", &record::RunStats::n_chatter_breaks},
                     {"n_gate_undersampled", &record::RunStats::n_gate_undersampled},

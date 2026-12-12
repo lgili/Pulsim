@@ -1295,7 +1295,7 @@ inline SimulationResult run_transient_trbdf2(
                     "trbdf2", "ideal_voltage_loop",
                     std::string(graph.branch_name(d)), "Diode",
                     std::format(
-                        "engine 'trbdf2': at t = {} the ideal diode '{}' (R_on "
+                        "engine 'trbdf2': at t = {:.9g} the ideal diode '{}' (R_on "
                         "= 0) closes a loop of voltage sources and closed ideal "
                         "elements in mode {} (loop: {}), and the loop "
                         "forward-biases it (turned OFF, it turned back ON): its "
@@ -1471,7 +1471,7 @@ inline SimulationResult run_transient_trbdf2(
                     // g_off = 1e-12 S need h ~ 4e-7 s): no probe can say
                     // which way a diode conducts here.
                     throw std::runtime_error(std::format(
-                        "run_transient_trbdf2: the diode probe at t = {} is "
+                        "run_transient_trbdf2: the diode probe at t = {:.9g} is "
                         "numerically singular at every probe step up to {} s "
                         "(the conditioning floor of this circuit is above "
                         "it): {} A node held only by OFF conductances has "
@@ -1970,7 +1970,7 @@ inline SimulationResult run_transient_trbdf2(
                 }
                 throw UnsupportedError(
                     "trbdf2", "ideal_voltage_loop", mode_device_names[j], "Diode",
-                    std::format("engine 'trbdf2': at t = {} the ideal diode {} (R_on = 0) "
+                    std::format("engine 'trbdf2': at t = {:.9g} the ideal diode {} (R_on = 0) "
                                 "closes a loop of voltage sources and closed ideal "
                                 "elements (loop: {}) that forward-biases it by {} V "
                                 "(mode_selection='lcp': no consistent mode): its "
@@ -1989,7 +1989,7 @@ inline SimulationResult run_transient_trbdf2(
                     const auto name = std::string(graph.branch_name(ms.loop_diodes.front()));
                     throw UnsupportedError(
                         "trbdf2", "ideal_voltage_loop", name, "Diode",
-                        std::format("engine 'trbdf2': at t = {} the ideal diode {} (R_on = 0) "
+                        std::format("engine 'trbdf2': at t = {:.9g} the ideal diode {} (R_on = 0) "
                                     "closes a loop of voltage sources and closed ideal "
                                     "elements (loop: {}) that no mode of its diodes can "
                                     "carry (mode_selection='lcp': no consistent mode): its "
@@ -2008,7 +2008,7 @@ inline SimulationResult run_transient_trbdf2(
                 throw UnsupportedError(
                     "trbdf2", "ideal_voltage_loop",
                     std::string(graph.branch_name(ms.loop_diodes.front())), "Diode",
-                    std::format("engine 'trbdf2': at t = {} mode_selection='lcp' left the "
+                    std::format("engine 'trbdf2': at t = {:.9g} mode_selection='lcp' left the "
                                 "ideal diode '{}' ON in a loop of voltage sources and "
                                 "closed ideal elements (mode {}, loop: {}): its current "
                                 "is undefined. Give it R_on > 0.",
@@ -2353,7 +2353,7 @@ inline SimulationResult run_transient_trbdf2(
             throw UnsupportedError(
                 "trbdf2", "impulse", rec.devices.empty() ? sts : rec.devices.front(),
                 "VoltageSource",
-                std::format("on_impulse='error': at t = {} the state is not a state of the "
+                std::format("on_impulse='error': at t = {:.9g} the state is not a state of the "
                             "mode there: the sources charge {} by up to {:.6g} V and "
                             "remove {:.6g} J.", t_rec, sts, rec.projection_gap, rec.dW));
         }
@@ -4579,7 +4579,7 @@ inline SimulationResult run_transient_trbdf2(
                 const bool landing = h < h_ctrl * (Real{1} - Real{1e-12});
                 if (landing || Real{4} * h > std::min(h_max, t_stop - t)) {
                     throw std::runtime_error(std::format(
-                        "run_transient_trbdf2: at t = {} the step matrix is "
+                        "run_transient_trbdf2: at t = {:.9g} the step matrix is "
                         "numerically singular at h = {} s (integrator "
                         "'esdirk43'), and a longer step is not possible here: {}",
                         t, h, e.what()));
@@ -4681,7 +4681,7 @@ inline SimulationResult run_transient_trbdf2(
                 if (t - grind_t0 < Real{1e-4} * span) {
                     throw std::runtime_error(std::format(
                         "run_transient_trbdf2: the controller is grinding: "
-                        "{} accepted steps advanced only {:.3g} s, to t = {} "
+                        "{} accepted steps advanced only {:.3g} s, to t = {:.9g} "
                         "(mean step {:.3g} s) — an unresolved fast mode",
                         kGrindSteps, t - grind_t0, t,
                         (t - grind_t0) / static_cast<Real>(kGrindSteps)));
@@ -4983,7 +4983,7 @@ inline SimulationResult run_transient_trbdf2(
                 const bool landing = h < h_ctrl * (Real{1} - Real{1e-12});
                 if (landing || Real{4} * h > std::min(h_max, t_stop - t)) {
                     throw std::runtime_error(std::format(
-                        "run_transient_trbdf2: at t = {} the step matrix is "
+                        "run_transient_trbdf2: at t = {:.9g} the step matrix is "
                         "numerically singular at h = {} s{}, and a longer step "
                         "is not possible here: {} A node held only by OFF "
                         "conductances has 2C/h far above g_off/eps at short "
