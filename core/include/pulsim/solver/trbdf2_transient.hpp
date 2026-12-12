@@ -2898,13 +2898,93 @@ inline SimulationResult run_transient_trbdf2(
     // committed: no factorization, the integration is unchanged. Skipped once a
     // post-event row was pushed at t (then the first event's stays) and
     // where a gate edge stored one at t (times.back() != t then).
+    // The node sets mode m reaches only through inductors, as pwl's right-limit row finds
+    // them (run_transient.hpp mark_cuts_new: every branch but the inductors and the
+    // switches joins its nodes, an ON switch too, an ideal transformer's primary and a
+    // gyrator's port; a set an OFF switch or diode with g_off > 0 touches leaks, the ground
+    // set is held): each set of two or more inductor ends that neither leaks nor holds
+    // ground, as (entry, +1 from-end / -1 to-end). None where a device's node references
+    // the graph does not list (a machine, an external law). Built per call (once per edge).
+    std::vector<std::vector<std::pair<Size, Real>>> ind_sets;
+    std::vector<Index> ind_uf;
+    auto inductor_only_sets = [&](const SwitchStateMask& m) PULSIM_STEP_DRIVER
+        -> const std::vector<std::vector<std::pair<Size, Real>>>& {
+        ind_sets.clear();
+        const Index gnd = graph.num_nodes();
+        ind_uf.resize(static_cast<Size>(gnd) + 1);
+        std::iota(ind_uf.begin(), ind_uf.end(), Index{0});
+        auto root = [&](Index a) {
+            a = a < 0 ? gnd : a;
+            while (ind_uf[static_cast<Size>(a)] != a) a = ind_uf[static_cast<Size>(a)];
+            return a;
+        };
+        auto join = [&](Index a, Index b) { ind_uf[static_cast<Size>(root(a))] = root(b); };
+        using SK = pwl::DevicePool::StoredKind;
+        std::vector<char> is_ind(static_cast<Size>(graph.num_branches()), 0);
+        for (const auto& en : entries) {
+            if (en.kind == SK::Inductor) is_ind[static_cast<Size>(en.branch_id)] = 1;
+        }
+        std::vector<std::pair<Index, Index>> leaks;
+        Size si = 0;
+        for (Index b = 0; b < graph.num_branches(); ++b) {
+            const auto& br = graph.branch(b);
+            const bool reg = pool.is_registered(b);
+            const SK kb = reg ? pool.kind_of(b) : SK::Resistor;
+            if (reg && (kb == SK::PmsmMna || kb == SK::InductionMachineMna || kb == SK::ExternalDevice)) {
+                return ind_sets;
+            }
+            if (reg && (kb == SK::IdealTransformer || kb == SK::Gyrator)) {
+                const auto [p1, q1] = kb == SK::Gyrator ? pool.control_nodes(b)
+                                                        : pool.ideal_transformer_primary_nodes(b);
+                join(p1, q1);
+            }
+            if (br.kind == topology::BranchKind::Switch) {
+                if (m.get(si++)) {
+                    join(br.from, br.to);
+                } else {
+                    Real goff = reg && kb == SK::Switch ? pool.switch_g_off(b) : Real{1};
+                    for (const auto& d : diodes.entries()) {
+                        if (d.branch_id == b) goff = d.g_off;
+                    }
+                    if (goff > Real{0}) leaks.emplace_back(br.from, br.to);
+                }
+            } else if (!is_ind[static_cast<Size>(b)]) {
+                join(br.from, br.to);
+            }
+        }
+        std::vector<int> cnt(ind_uf.size(), 0);
+        std::vector<char> bad(ind_uf.size(), 0);
+        bad[static_cast<Size>(root(gnd))] = 1;
+        for (const auto& [a, c] : leaks) bad[static_cast<Size>(root(a))] = bad[static_cast<Size>(root(c))] = 1;
+        for (const auto& en : entries) {
+            if (en.kind != SK::Inductor) continue;
+            const Index ra = root(en.from), rb = root(en.to);
+            if (ra != rb) { ++cnt[static_cast<Size>(ra)]; ++cnt[static_cast<Size>(rb)]; }
+        }
+        std::vector<Index> slot(ind_uf.size(), -1);
+        for (Size j = 0; j < entries.size(); ++j) {
+            const auto& en = entries[j];
+            if (en.kind != SK::Inductor) continue;
+            const Index ra = root(en.from), rb = root(en.to);
+            if (ra == rb) continue;
+            for (const auto& [r, sg] : {std::pair{ra, Real{1}}, std::pair{rb, Real{-1}}}) {
+                const auto s = static_cast<Size>(r);
+                if (bad[s] || cnt[s] < 2) continue;
+                if (slot[s] < 0) { slot[s] = static_cast<Index>(ind_sets.size()); ind_sets.emplace_back(); }
+                ind_sets[static_cast<Size>(slot[s])].emplace_back(j, sg);
+            }
+        }
+        return ind_sets;
+    };
     std::vector<Real> rl_keep, rl_d;   // record_right_limit's buffers
     Vector rl_bd, rl_corr, rl_w;
     DenseMatrix rl_U, rl_A;
     auto record_right_limit = [&](const SwitchStateMask& m, const Vector& xp,
                                   bool from_diode) PULSIM_STEP_DRIVER -> bool {
+        // none at t_end: the run stops there, no step starts from it (as dsed; an RLC's
+        // edge at t_end read 6 right limits against dsed's 5, a VSI's 1.4e12 V)
         if (result.times.empty() || result.times.back() != t
-            || event_sample_t == t || !xp.allFinite()) {
+            || event_sample_t == t || !xp.allFinite() || !(t < opts.t_end)) {
             return false;
         }
         const Size nb = static_cast<Size>(graph.num_switches());
@@ -2976,11 +3056,52 @@ inline SimulationResult run_transient_trbdf2(
                     rl_A(static_cast<Index>(i), static_cast<Index>(j)) = z_of(i, rl_U.col(static_cast<Index>(j)));
                 }
             }
+            // A node set the mode reaches only through inductors (a star of RL legs, as
+            // pwl's row finds them: run_transient.hpp "unleaking inductor set"): with the
+            // currents held its KCL ties them, the K x K system is singular and the set's
+            // voltage free (the OFF devices' g_off passed the pivot test and the star read
+            // 1.6e7 V for 266.67 V). That voltage follows from the derivative of the set's
+            // KCL, sum of ±di/dt = 0 (di/dt as the LTE reads it, coupling included): one row
+            // per set beside the held states, solved in least squares and kept only when
+            // every row is met (else the probe, and the caller's fallback).
+            const Index K = static_cast<Index>(k);
+            bool ok = true;
+            const auto& sets = inductor_only_sets(m);
+            if (!sets.empty()) [[unlikely]] {
+                const Index ns = static_cast<Index>(sets.size());
+                DenseMatrix ag(K + ns, K);
+                Vector bg(K + ns);
+                ag.topRows(K) = rl_A;
+                bg.head(K) = rl_w;
+                auto didt = [&](const auto& v, Size j) {
+                    const Real vp = partner[j] != Size(-1) ? entry_v(entries[partner[j]], v) : Real{0};
+                    return inductor_didt(j, entry_v(entries[j], v), vp, Real{0});
+                };
+                for (Index s = 0; s < ns; ++s) {
+                    Real r = Real{0}, sc = Real{0};
+                    for (Index c = 0; c < K; ++c) {
+                        Real a = Real{0};
+                        for (const auto& [j, sg] : sets[static_cast<Size>(s)]) a += sg * didt(rl_U.col(c), j);
+                        ag(K + s, c) = a;
+                        sc = std::max(sc, std::abs(a));
+                    }
+                    for (const auto& [j, sg] : sets[static_cast<Size>(s)]) r -= sg * didt(x_rr, j);
+                    ok = ok && sc > Real{0};
+                    if (ok) { ag.row(K + s) /= sc; bg[K + s] = r / sc; }
+                }
+                Real zs = Real{1};
+                for (const Real z : keep) zs = std::max(zs, std::abs(z));
+                if (ok) {
+                    Eigen::ColPivHouseholderQR<DenseMatrix> qr(ag);
+                    qr.setThreshold(Real{1e-10});
+                    rl_w = qr.solve(bg);
+                    ok = qr.rank() == K && rl_w.allFinite()
+                         && (ag * rl_w - bg).cwiseAbs().maxCoeff() <= Real{1e-9} * zs;
+                }
+            } else {
             // Gauss with partial pivoting in place (k is the L/C count): A ≈ −I
             // (M⁻¹c_j holds state j at −1 to O(h_p/tau)); a pivot below 1e-8
             // against that unit scale is a state the equations fix
-            bool ok = true;
-            const Index K = static_cast<Index>(k);
             for (Index c = 0; c < K && ok; ++c) {
                 Index p = c;
                 for (Index r = c + 1; r < K; ++r) if (std::abs(rl_A(r, c)) > std::abs(rl_A(p, c))) p = r;
@@ -2997,6 +3118,7 @@ inline SimulationResult run_transient_trbdf2(
                 Real v = rl_w[c];
                 for (Index q = c + 1; q < K; ++q) v -= rl_A(c, q) * rl_w[q];
                 rl_w[c] = v / rl_A(c, c);
+            }
             }
             if (ok) {
                 for (Index j = 0; j < K; ++j) x_rr += rl_w[j] * rl_U.col(j);
@@ -3170,7 +3292,7 @@ inline SimulationResult run_transient_trbdf2(
         // read 12.52 V for 10.009 V), and an edge at a step boundary or a tick none at all.
         // edge_rl_short_probe: that short probe (see the post-edge row's note below); it
         // overwrites the last right-limit row on success.
-        auto edge_rl_short_probe = [&]() PULSIM_STEP_DRIVER {
+        auto edge_rl_short_probe = [&]() PULSIM_STEP_DRIVER -> bool {
             Vector x_rl = x_trial;
             bool rl_ok = false;
             Real rl_dt = Real{0};   // the probe's own dt (restored below)
@@ -3207,6 +3329,20 @@ inline SimulationResult run_transient_trbdf2(
                 std::copy(x_rl.data(), x_rl.data() + x_rl.size(),
                           result.right_limit_states.end() - x_rl.size());
             }
+            return rl_ok;
+        };
+        // The last right-limit row withdrawn: the probe it holds moved over dtp and no short
+        // probe replaced it (a Newton solve that failed, a sensitivity run), so it is not the
+        // value at the edge (a ring with a Shockley diode stored 12.62 V for 10.09 V). The
+        // edge is reported without one, counted in n_right_limit_fallbacks.
+        auto drop_edge_rl = [&]() PULSIM_STEP_DRIVER {
+            const Size w = static_cast<Size>(x_trial.size());
+            const Size nb = static_cast<Size>(graph.num_switches());
+            result.right_limit_index.pop_back();
+            pop_right_limit_origin();
+            result.right_limit_states.resize(result.right_limit_states.size() - w);
+            result.right_limit_switch_bits.resize(result.right_limit_switch_bits.size() - nb);
+            ++result.n_right_limit_fallbacks;
         };
         // The edge's right-limit row from `row` (a stateful kind's: the probe, then the short probe).
         auto push_edge_rl = [&](const Vector& row) PULSIM_STEP_DRIVER {
@@ -3231,17 +3367,19 @@ inline SimulationResult run_transient_trbdf2(
             }
         };
         // (record_right_limit's own guard: a post-event row at t keeps its event's)
-        if (opts.edge_limits && lin && result.times.back() == t && event_sample_t != t
+        if (opts.edge_limits && lin && result.times.back() == t && event_sample_t != t && t < opts.t_end
             && x_trial.allFinite() && !record_right_limit(m_probe, x_trial, false)
-            && probe_moved() && !nl_effective && !sens.on()) {
-            // the probe kept (a Newton law, or states the equations tie: a star of
-            // inductors) is the right limit to the step's own tolerance unless its states
-            // moved over dtp; only then the short probe (a refactorization per edge:
-            // +800 on a VSI's 800 edges, and two masks rebuilt). Not with a Newton law nor
-            // on a sensitivity run: the probe's sensitivity stage below reads the factor the
+            && probe_moved()) {
+            // the probe kept (a Newton law, or a state the equations fix) is the right
+            // limit to the step's own tolerance unless its states moved over dtp; only then
+            // the short probe (a refactorization per edge: +800 on a VSI's 800 edges, and
+            // two masks rebuilt). Not on a sensitivity run: the probe's sensitivity stage below reads the factor the
             // short probe would overwrite (1073 for -0.00152 on a gated RC with a Shockley
-            // diode), and a run must keep its factor traffic with sensitivities on or off.
-            edge_rl_short_probe();
+            // diode), and a run must keep its factor traffic with sensitivities on or off:
+            // there the moved probe is withdrawn. With a Newton law the short probe is a
+            // Newton solve 1e-3 dtp past the edge from the probe's state (the right limit to
+            // 1e-3 of the probe's move); one that fails withdraws the row.
+            if (sens.on() || !edge_rl_short_probe()) drop_edge_rl();
         }
         // A source corner under the same mode keeps 2.1.0's committed probe
         // too: the corner's slot is no jump (the states' derivatives are
@@ -3348,9 +3486,10 @@ inline SimulationResult run_transient_trbdf2(
         // starts from x anyway): the slots only, for a snapshot, and the
         // right limit (a linear circuit's was recorded above).
         if (!sampled) {
-            if (opts.edge_limits && !lin && !result.times.empty() && result.times.back() == t) {
+            if (opts.edge_limits && !lin && !result.times.empty() && result.times.back() == t
+                && t < opts.t_end) {
                 push_edge_rl(x_trial);
-                edge_rl_short_probe();
+                if (!edge_rl_short_probe() && probe_moved()) drop_edge_rl();
             }
             return;
         }
@@ -3374,7 +3513,7 @@ inline SimulationResult run_transient_trbdf2(
         // limit: case A's Sh turns on at P0 = 1.6e8 W and P0 dtp / 2 was
         // lost (0.022 uJ at rtol 1e-9, 0.12 uJ at the defaults' 1.5 fs).
         // (A linear circuit's was recorded above, before the slots moved.)
-        if (!lin && !result.times.empty() && result.times.back() == t) {
+        if (!lin && !result.times.empty() && result.times.back() == t && t < opts.t_end) {
             push_edge_rl(x_row);
             rl_row = true;
         }
@@ -3414,7 +3553,7 @@ inline SimulationResult run_transient_trbdf2(
         // restored (probe dt / ok, learned floor, roundoff run, its counters,
         // step context) and it runs after every consumer of the probe; the
         // solve counters and one extra factorization per such edge remain.
-        if (rl_row) edge_rl_short_probe();
+        if (rl_row && !edge_rl_short_probe() && probe_moved()) drop_edge_rl();
     };
 
     // ---- L-stable SDIRK(2,2) restart (Alexander, gamma_s = 1 - 1/sqrt2) ----
@@ -6509,12 +6648,14 @@ inline SimulationResult run_transient_trbdf2(
                                     }
                                     x_sig = p_fits ? x_trial : x_1;
                                     // the bits changed at t: its right limit, from that probe
-                                    // (no commutation record: the guard located nothing), also
-                                    // where it reads a diode on its forbidden side (the step then
-                                    // starts from x_1; the probe is still the decided mode at t:
-                                    // psfb on one fuzz draw of 61 had no right limit there)
-                                    if (p_ok && x_trial.allFinite() && opts.edge_limits) {
+                                    // (no commutation record: the guard located nothing), only
+                                    // where the step starts from it: a probe reading a diode on
+                                    // its forbidden side (the step then starts from x_1) recorded
+                                    // 1.2e11 V beside a continuing row at -3.5 kV; no row there
+                                    if (p_fits && opts.edge_limits) {
                                         record_right_limit(m_br, x_trial, false);
+                                    } else if (p_ok && opts.edge_limits) {
+                                        ++result.n_right_limit_fallbacks;
                                     }
                                     return step::Verdict::Reject;
                                 }

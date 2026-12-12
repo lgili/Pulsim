@@ -160,6 +160,63 @@ def test_ring_right_limit_is_the_value_at_the_edge_not_the_probe(eng, kw):
     assert abs(rl[names.index("I(L)")] - il) <= 1e-12
 
 
+@pytest.mark.parametrize("eng,kw", ENGINES, ids=[e for e, _ in ENGINES])
+def test_ring_with_a_newton_law_gets_the_value_at_the_edge_or_none(eng, kw):
+    """The same ring with an idle reverse-biased Shockley diode on its own source (a Newton
+    law, no current): its right limit was the probe's state, 12.62 V (trbdf2) and 13.96 V
+    (esdirk43) for 10.0899 V. It is now a Newton solve 1e-3 of the probe past the edge, or
+    no right limit at all (counted)."""
+    b = _ring()
+    b.add_voltage_source("V2", "q", "0", -5.0)
+    b.add_resistor("Rq", "q", "qq", 1e3)
+    b.add_shockley_diode("DS", "qq", "0")
+    res = _run(b, eng, kw, t_end=1.0, switch_fn=_opens_at(b, 0.5))
+    names = b.state_var_names()
+    t, idx = np.asarray(res.times), np.asarray(res.right_limit_index, dtype=np.int64)
+    at = [j for j, k in enumerate(idx) if abs(t[k] - 0.5) <= 1e-11]
+    if not at:
+        assert res.n_right_limit_fallbacks >= 1
+        return
+    k, rl = idx[at[-1]], np.asarray(res.right_limit_states)[at[-1]]
+    hand = np.asarray(res.states)[k, names.index("I(L)")] * 10.1
+    assert abs(rl[names.index("V(a)")] - hand) <= 1e-3 * abs(hand), (rl[names.index("V(a)")], hand)
+
+
+def _star_vsi():
+    """400 V three-phase VSI into 5 mH + 10 ohm in star (review 2026-12-12d H1)."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vdc", "bp", "0", 400.0)
+    v = p.add_three_phase_vsi(b, "INV", vdc_pos="bp", vdc_neg="0",
+                              out_a="ua", out_b="ub", out_c="uc", V_f=0.7, R_d=0.05)
+    for ph in "abc":
+        b.add_inductor("L" + ph, "u" + ph, "m" + ph, 5e-3)
+        b.add_resistor("R" + ph, "m" + ph, "n", 10.0)
+    fn = p.make_three_phase_spwm_fn(1e4, 50.0, 0.8, p.ThreePhaseLegIndices(*v.switch_indices),
+                                    b.graph.num_switches, 0.0)
+    return b, fn
+
+
+@pytest.mark.parametrize("eng,kw", ENGINES, ids=[e for e, _ in ENGINES])
+def test_a_star_of_inductors_gets_its_voltage_from_the_derivative_of_its_kcl(eng, kw):
+    """With the currents held the star's KCL ties them and leaves v(n) free: the right
+    limits read up to 1.6e7 V in this 400 V circuit (1522 of 2400 above 1 kV). v(n) follows
+    from the derivative of the star's KCL, sum di/dt = 0, so with equal legs it is the mean
+    of the three phase voltages less R * mean(i) (0: the currents meet KCL)."""
+    b, fn = _star_vsi()
+    res = _run(b, eng, kw, t_end=4e-3, switch_fn=fn)
+    names = b.state_var_names()
+    rs = np.asarray(res.right_limit_states)
+    n, u = names.index("V(n)"), [names.index(f"V(u{ph})") for ph in "abc"]
+    il = [names.index(f"I(L{ph})") for ph in "abc"]
+    assert len(rs) > 100 and res.gate_edge_right_limits > 100
+    want = rs[:, u].mean(axis=1) - 10.0 * rs[:, il].mean(axis=1)
+    err = np.abs(rs[:, n] - want)
+    # an edge whose solve kept the probe (a short probe, 1e-3 of the probe's move) is off by
+    # up to 0.072 V over fuzz seeds 0..60 (3 of 61 draws, one row each); the others to 1e-10
+    assert np.max(err) <= 0.25 and np.sum(err > 1e-6 * 400.0) <= 2, (np.max(err), np.sum(err > 4e-4))
+    assert np.max(np.abs(rs[:, names.index("V(ma)")])) < 600.0   # dsed peak 561 V
+
+
 # ---- equality with the exact engine's right limits -------------------------------------
 F = 50e3
 P = 1.0 / F
