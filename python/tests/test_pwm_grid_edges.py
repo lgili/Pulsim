@@ -260,3 +260,50 @@ def test_dsed_without_switch_fn_does_not_warn_about_polling():
         warnings.simplefilter("always")
         p.simulate(b, t_end=1e-5, engine="dsed")
     assert not [w for w in rec if "next_edge_after" in str(w.message)]
+
+
+class _RoundoffEdgeGate:
+    """A user schedule whose reported edge and state disagree by round-off: the edge is
+    (k + D) P, the state ((t / P) % 1) < D, so at some edges the state still reads the
+    old side at the reported instant (review 2026-12-11r K)."""
+
+    def __init__(self, b, D, P):
+        self.i1, self.i2, self.D, self.P = b.switch_index_of("S1"), b.switch_index_of("S2"), D, P
+
+    def __call__(self, t):
+        g = ((t / self.P) % 1.0) < self.D
+        m = p.SwitchStateMask(2)
+        m.set(self.i1, g)
+        m.set(self.i2, not g)
+        return m
+
+    def next_edge_after(self, t):
+        k = math.floor(t / self.P)
+        for c in (k * self.P, (k + self.D) * self.P, (k + 1) * self.P, (k + 1 + self.D) * self.P):
+            if c > t + 1e-15:
+                return c
+        return math.inf
+
+
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
+@pytest.mark.parametrize("D", [0.37, 0.3612])
+def test_a_user_edge_the_state_reads_late_by_round_off_still_switches_there(engine, D):
+    """pwl held the old state to the next grid step whenever the state at the reported
+    edge read the old side (duty 0.3612 read 0.37709 at 1 us; 0.37 read 0.37175, edges on
+    grid points among them). It now reads the right limit 64 ulp past such an edge.
+    Duty from the circuit, exact for a half bridge into L + R: D = ((R + r) * avg(i) +
+    L * di / T) / V; the same schedule without next_edge_after reads it within 1e-7 on
+    both engines (4e-12 on pwl with it now)."""
+    V, R, L, RON, P = 20.0, 10.0, 10e-3, 1e-3, 5e-5
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V1", "bus", "0", V)
+    b.add_switch("S1", "bus", "x", 1.0 / RON, 1e-9)
+    b.add_switch("S2", "x", "0", 1.0 / RON, 1e-9)
+    b.add_inductor("L1", "x", "o", L)
+    b.add_resistor("RL", "o", "0", R)
+    r = p.simulate(b, 6e-3, 1e-6 if engine == "pwl" else None, engine=engine,
+                   switch_fn=_RoundoffEdgeGate(b, D, P))
+    a, c = 2e-3, 6e-3
+    ia, ic = np.interp([a, c], np.asarray(r.times), np.asarray(r.i("L1")))
+    d = ((R + RON) * r.avg("i(L1)", a, c) * (c - a) + L * (ic - ia)) / (V * (c - a))
+    assert abs(d - D) < 1e-6, d
