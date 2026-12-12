@@ -1300,6 +1300,13 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
     Foster peak reads 31.3612 K against 31.4885 (its edge rows are not event samples).
     `test_a_recorder_reads_the_junction_it_heats` compares two separately built circuits byte
     for byte and so fails under the fuzz plug on 3.1.0 tip too (not fuzzable).
+    The six-junction VSI (`test_the_vsi_with_six_junctions_runs_at_tight_tolerance`) failed
+    on all four Windows jobs of 730c3d10 (951 rejects, bound 764). Over 61 fuzz draws on
+    730c3d10 its rejects were two-valued, 350..440 or 810..950: the interpolation test's
+    rejects (363 / 809 / 772 on seeds 0 / 1 / 7) with 6 or 52-55 jump stand-downs, decided
+    at round-off. With the junction currents out of the test: 86..118 rejects (one cluster),
+    accepts 12 564..12 594, 0 interpolation rejects; T_j at 2.03 ms within 5.2e-6 K of a
+    50 ns-capped run (4.7e-6 K before). Bound 236 (2x 118).
   Open (C++)
   Done: `LossTracker::kick` (trbdf2, each step start) delivers the commutation energies
   booked since the last step as impulses at that instant: the deposit node's capacitor
