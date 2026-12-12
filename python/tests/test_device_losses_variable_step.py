@@ -286,12 +286,17 @@ def test_a_kicked_junction_costs_the_interpolation_test_no_rejects(kw):
     booked over the step before as a power over this one (E/h) and each edge's impulse
     jumps its node, so the stage-point interpolation test rejected steps around every
     edge: 320 rejects at the defaults, 732 at rtol 1e-8 (3.1.0 + the test: 192 / 672).
-    A kicked thermal network is left to the LTE: 0 / 0. The stored peak is the exact
+    A kicked thermal network is left to the LTE: 0 / 0. n_reject over round-off draws 0..60:
+    0 on all 61 at the defaults; at rtol 1e-8 two clusters, 0 (28 draws) and 8 (33): the 8
+    are the first step after the 1e-15 s start probe, retaken from 1.0e-8 s down to 1.4e-11 s
+    because Cth's derivative slot reads one ulp of its 25 V nodes over the probe as 2C*ulp/h
+    = 0.70 mA (no interpolation reject in either). Bound 16: twice the upper cluster, on no
+    cluster edge (10 sat 2 above it, review 2026-12-11u M3). The stored peak is the exact
     engine's (measured within 3.1e-6 K; 3.4e-5 K before) and T_j at the end within
     2.6e-5 K at the defaults, 2.6e-7 K at rtol 1e-8."""
     tr, ex = _tr_and_exact(kw)
     st = tr._trbdf2_stats
-    assert st["n_interp_rejects"] == 0 and st["n_reject"] <= 10
+    assert st["n_interp_rejects"] == 0 and st["n_reject"] <= 16
     tj, tx = np.asarray(tr.v("tj")), np.asarray(ex.v("tj"))
     assert abs(tj.max() - tx.max()) <= 2e-5
     assert abs(tj[-1] - tx[-1]) <= (1e-4 if not kw else 5e-6)
@@ -321,7 +326,8 @@ def test_two_commutations_in_one_step_reach_one_junction(kw):
 
 def test_commutations_located_by_rejected_steps_are_kicked_once():
     """DCM (L = 10 uH): D1 turns off at its zero current inside a step; the step is
-    rejected and retaken to land there (5 rejects at rtol 1e-8; 5394 when the interpolation
+    rejected and retaken to land there (5 or 11 rejects at rtol 1e-8, the 6 more on the draws
+    whose start probe leaves round-off in Cth's slot, see above; 5394 when the interpolation
     test read the junction). Energies booked on a rejected attempt are not kicked twice:
     the balance holds to round-off and T_j follows the exact engine (6.3e-6 K)."""
     tr, ex = _tr_and_exact(dict(rtol=1e-8, atol=1e-11), LL=10e-6, d1_junction=True)
