@@ -3001,7 +3001,7 @@ class NewtonCounters:
     @property
     def lm_floor_accepts(self) -> int:
         """
-        LM solves accepted with the residual under tol_newton_res but the last step not under tol_newton_dx (no improving step, or a stalled run of plain finishing steps). simulate() warns when > 0.
+        LM solves accepted with the residual under tol_newton_res but the last step not under tol_newton_dx (no improving step, or a stalled run of plain finishing steps) whose retake as a plain Newton solve from the solve's start also failed. simulate() warns when > 0. No known circuit reaches it since the retake was added (0 on the 113 pwl references with LM); kept so such a solve is never accepted silently.
         """
     @property
     def partial_refactors(self) -> int:

@@ -214,3 +214,19 @@ def test_requested_lm_floor_is_retaken_as_a_plain_solve(engine):
     assert len(t1) == len(t0)
     dev = max(np.max(np.abs(np.interp(t0, t1, s1[:, j]) - s0[:, j])) for j in range(s0.shape[1]))
     assert dev <= 1e-6 * np.max(np.abs(s0))
+
+
+def test_a_floor_accept_count_is_warned_by_name():
+    """Review 2026-12-11u L2: since the floor stop is retaken as a plain solve, no known
+    circuit leaves result.newton.lm_floor_accepts above 0 (the binding's docstring says so).
+    The count's warning is still the path a non-zero count takes: shown here on a stand-in
+    result that carries one."""
+    import types
+    import warnings as w
+
+    res = types.SimpleNamespace(newton_roundoff_accepts=0,
+                                newton=types.SimpleNamespace(lm_floor_accepts=3))
+    with w.catch_warnings(record=True) as got:
+        w.simplefilter("always")
+        p._warn_newton_roundoff(res, "pwl")
+    assert any("3 Levenberg-Marquardt" in str(g.message) for g in got), [str(g.message) for g in got]

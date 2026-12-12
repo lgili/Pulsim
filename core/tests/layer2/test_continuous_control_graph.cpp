@@ -803,3 +803,23 @@ TEST_CASE("Piecewise-affine continuous blocks locate state events and non-PWA re
         }
     }
 }
+
+// Review 2026-12-11u L2: pulsim.blockchain refuses output_min > output_max before the
+// kernel sees it, so only a C++ caller reaches the ported Integrator's own refusal.
+TEST_CASE("A ported Integrator with output_min above output_max is refused",
+          "[control-graph]") {
+    BlockChain c;
+    bool threw = false;
+    std::string msg;
+    try {
+        add_ported_block(c, "i1", "integrator", "Integrator",
+                         make_params({{"gain", {1.0}}, {"output_min", {1.0}},
+                                      {"output_max", {-1.0}}, {"state", {0.0}}}),
+                         {InputRef::from_const(0.0), InputRef::from_const(1e-6)}, {"y"}, 0);
+    } catch (const ControlGraphBuildError& e) {
+        threw = true;
+        msg = e.what();
+    }
+    REQUIRE(threw);
+    REQUIRE(msg.find("output_min exceeds its output_max") != std::string::npos);
+}
