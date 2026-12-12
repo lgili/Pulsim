@@ -1259,21 +1259,31 @@ inline SimulationResult run_transient(
     // The gate sample of the interval that starts at ev_t[i]: the LAST
     // event of a cluster merged within `snap` (review M1).
     std::array<Real, kMaxStepEvents> ev_s{};
-    // An oracle edge whose own state still reads the old side at the reported instant
-    // (round-off of the schedule): the instant its new state is read at instead, the middle
-    // of the interval to the next reported edge (no state change inside it by the oracle's
-    // own report, whatever the round-off), at most opts.dt / 2 on.
+    // An oracle edge whose own state still reads the old side at the reported instant (a
+    // state late against the report, by round-off or more): the instant its new state is
+    // read at instead, just before the next reported edge (the oracle reports no change
+    // between the two, so a state late by less than that gap has flipped there).
     std::array<Real, kMaxStepEvents> rd_from{}, rd_at{};
-    topology::SwitchStateMask early_post;   // the post-edge state a step start read early
     Size n_rd = 0;
+    // The state the oracle edges left at the end of the last step (est_m) and an instant the
+    // schedule reads it at (est_t). With no reported edge between, a step start that reads
+    // another state reads an edge's flip early (or a late one's old side): est_m is kept up
+    // to the step's first edge. An exact schedule never differs (no read, no change).
+    topology::SwitchStateMask est_m;
+    Real est_t = 0;
+    bool est_ok = false, est_started = false;
     auto read_time = [&](Real e) PULSIM_STEP_DRIVER -> Real {
         for (Size j = 0; j < n_rd; ++j) {
             if (rd_from[j] == e) return rd_at[j];
         }
         return e;
     };
-    auto mid_to = [&](Real e, Real e_next) PULSIM_STEP_DRIVER -> Real {
-        return e + Real{0.5} * (std::min(e_next, e + opts.dt) - e);
+    // 1e-3 of the gap short of the next edge: past any round-off of that edge's own state
+    // (an early flip there would read as this edge's), within a lag of 0.999 of the gap
+    auto before_next = [&](Real e, Real e_next) PULSIM_STEP_DRIVER -> Real {
+        if (!std::isfinite(e_next)) return e + opts.dt;
+        return e_next - std::max(Real{1e-3} * (e_next - e),
+                                 Real{64} * std::numeric_limits<Real>::epsilon() * std::abs(e_next));
     };
     // the split with pulse ramps: the step's hard events (gate edges, jumps); a cluster of
     // ramp corners only is not a time event, its interval starts from a continuous state
@@ -6052,7 +6062,8 @@ inline SimulationResult run_transient(
             // is exact (F-SB-2). Not an ulp from t: a closure's own tolerance
             // band (1e-9 of a period) must not read an edge at t as already
             // there. The split samples t_prev and places the step's edges itself.
-            const Real carry_t = gate_t;   // the previous step's last gate read
+            const bool est_was = est_ok;
+            est_ok = false;   // set again by an oracle step below
             gate_t = !restart_rule ? t : split ? t_prev : t - gate_back * (t - t_prev);
             if (split && t_prev == grid_edge_t) [[unlikely]] gate_t = grid_edge_tr;
             if (step_observer || step_observer_in) {
@@ -6110,10 +6121,32 @@ inline SimulationResult run_transient(
                         edge_from = t_prev;
                         edge_next = next_edge_fn(t_prev);
                     }
+                    // (the solve reads gate_t's mask again: a memo hit, no added call)
+                    topology::SwitchStateMask gate_mask = gate_at(gate_t);
+                    const bool carry = !(step_observer || step_observer_in);   // a fixed schedule
+                    if (carry && est_was && !(gate_mask == est_m)
+                        && (est_t > gate_t || (std::isfinite(edge_next) && gate_at(edge_next) == gate_mask))) [[unlikely]] {
+                        // the difference is the last edge's late flip (its state read past t_prev)
+                        // or the next edge's early one (the start reads that edge's own state);
+                        // any other is a change the oracle did not report, taken here as before
+                        gate_t = est_t;
+                        gate_mask = est_m;
+                    } else if (carry && !est_started && std::isfinite(edge_next)) {
+                        // the run's start: a state late at t_start reads the previous
+                        // interval's side there, one early at the first edge reads that
+                        // edge's; the middle of the interval tells them apart (lag < half)
+                        const Real t_m = gate_t + Real{0.5} * (edge_next - gate_t);
+                        if (t_m > gate_t && t_m < edge_next && !(gate_at(t_m) == gate_mask)) [[unlikely]] {
+                            gate_t = t_m;
+                            gate_mask = gate_at(t_m);
+                        }
+                    }
+                    est_started = true;
+                    Real end_t = gate_t;   // the read instant of the step's last state
+                    // an edge left to the sample at t (within snap of it): its time and the next
+                    Real snap_e = std::numeric_limits<Real>::quiet_NaN(), snap_next = 0;
                     Real e = edge_next;
                     if (e < t) {
-                        topology::SwitchStateMask gate_mask = gate_at(gate_t);
-                        bool first_ev = true;   // no edge of this step taken yet
                         for (Size q = 0; q < 4 * kMaxStepEvents && e < t; ++q) {
                             const Real e_next = next_edge_fn(e);
                             if (e < t - snap_piece) {
@@ -6126,9 +6159,9 @@ inline SimulationResult run_transient(
                                     // reported edge and state disagree by round-off ((k+D)P
                                     // against (t/P) % 1 < D) still reads the old state there,
                                     // and the switch was held to the next step (duty +4.4 % at
-                                    // D = 0.3612, 1 us). Its new state is read inside the
-                                    // interval to the next edge (rd_at); a no-op edge stays one.
-                                    const Real e_m = mid_to(e, e_next);
+                                    // D = 0.3612, 1 us). Its new state is read just before the
+                                    // next reported edge (rd_at); a no-op edge stays one.
+                                    const Real e_m = before_next(e, e_next);
                                     if (e_m > e) {
                                         const auto& mr = gate_at(e_m);
                                         if (!(mr == gate_mask)) {
@@ -6136,25 +6169,10 @@ inline SimulationResult run_transient(
                                             e_rd = e_m;
                                         }
                                     }
-                                    // The other side: a state that flips before the reported
-                                    // edge, across the grid point t_prev (an edge 0.06 dt into
-                                    // the step, the state 0.1 dt early: duty -1.2e-3): the step
-                                    // start read the post-edge state. The interval before the
-                                    // step's first edge keeps the previous step's last state
-                                    // (read again at its time, carry_t) and the edge switches.
-                                    if (*mp == gate_mask && first_ev && carry_t < gate_t) {
-                                        const topology::SwitchStateMask mb = gate_at(carry_t);
-                                        if (!(mb == gate_mask)) {
-                                            early_post = gate_mask;
-                                            gate_mask = mb;
-                                            gate_t = carry_t;
-                                            mp = &early_post;
-                                        }
-                                    }
                                 }
                                 if (!(*mp == gate_mask)) {
                                     ++result.n_gate_events;
-                                    first_ev = false;
+                                    end_t = e_rd;
                                     if (e < t_prev + snap_piece) {
                                         gate_t = e_rd;
                                     } else {
@@ -6171,6 +6189,8 @@ inline SimulationResult run_transient(
                                 // taken by the sample at t (no gate read
                                 // here: it would be a counted switch_fn call)
                                 ++result.n_gate_events;
+                                snap_e = e;
+                                snap_next = e_next;
                             }
                             edge_from = e;
                             e = e_next;
@@ -6178,21 +6198,39 @@ inline SimulationResult run_transient(
                         }
                         ev_overflow = ev_overflow || e < t - snap_piece;
                     }
+                    est_ok = carry && !ev_overflow;
+                    est_m = gate_mask;
+                    est_t = end_t;
                     // an edge exactly on the grid point t: the next step's
                     // oracle query (strictly after t) skips it; that step reads
                     // the gate at t, or at its right limit when the schedule
-                    // still reads the old side at t (as an inner edge above)
-                    if (edge_next == t) {
-                        ++result.n_gate_events;
-                        // the next step's oracle query, made here (it reuses the memo)
-                        edge_from = t;
-                        edge_next = next_edge_fn(t);
-                        const Real t_r = mid_to(t, edge_next);
+                    // still reads the old side at t (as an inner edge above).
+                    // So does an edge left to the sample at t (a state late there
+                    // read the old side for the whole next step: a 0.4-step pulse
+                    // 0.05 step late read ON for 0.98 of the period).
+                    const bool at_t = edge_next == t;
+                    if (at_t || !std::isnan(snap_e)) {
+                        Real e0 = snap_e, en = snap_next;
+                        if (at_t) {
+                            ++result.n_gate_events;
+                            // the next step's oracle query, made here (it reuses the memo)
+                            edge_from = t;
+                            edge_next = next_edge_fn(t);
+                            e0 = t;
+                            en = edge_next;
+                        }
+                        // (read at t: the next step's start read, a memo hit there)
                         const topology::SwitchStateMask m_t = gate_at(t);
-                        if (t_r > t && !(gate_at(t_r) == m_t)) {
+                        const Real t_r = std::max(before_next(e0, en), t);
+                        if (!(m_t == gate_mask)) {   // the edge's state at t
+                            est_m = m_t;
+                            est_t = t;
+                        } else if (t_r > t && !(gate_at(t_r) == m_t)) {   // late at t
                             grid_edge_t = t;
                             grid_edge_tr = t_r;
-                        }
+                            est_m = gate_at(t_r);
+                            est_t = t_r;
+                        }   // else a no-op edge: the step's last state holds
                     }
                 } else {
                     // An opaque switch_fn (F-SB-2): each change between the

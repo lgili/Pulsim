@@ -1419,3 +1419,21 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
 - [ ] Items C (trbdf2 dead-band 87 kV rows, flyback GV rows) and F (DCM turn-off right limit)
   not started. Review 2026-12-12d V1-V4 (trbdf2 gate-edge right limits on a floating star node /
   Newton circuits, pwl user-schedule regression of 4b5e0e74) not started.
+
+## Handover 2026-12-12 (later): edge_limits opt-in, pwl user schedules
+- [x] `edge_limits` defaults to False (918249f7): defaults vs False 0 differing readings on
+  trbdf2 and esdirk43 (113 references), digests unchanged.
+- [x] pwl user schedules (review 2026-12-12d HIGH 3 / MEDIUM 4): the early-side branch of
+  4b5e0e74 replaced by a carried state (`est_m`/`est_t` in `run_transient.hpp`): a step start
+  that differs from the state the reported edges left, by the last edge's late flip or the
+  next edge's early one, keeps it; a late state is read 1e-3 of the gap before the next
+  reported edge; an edge left to the sample at t reads its late side like a grid edge.
+  Spurious edges with an exact state: bit-identical to no spurious edge; 18 built-in
+  schedules bit-identical to eeb4699b; lags 0.1..8.9 steps both ways exact to 3e-13.
+- [ ] Open design: the run's start. With no edge known before t_start the first interval's
+  state is read at its middle, so |lag| >= half the distance t_start -> first edge inverts
+  the switch (17.9 steps from t = 0, D = 0.3612 at 20 kHz: +0.2776; early 17.9 from 25 us:
+  +0.2776). Candidate, not tried: bisect the change point t_c in the first interval, then
+  read the second interval at the point where the late hypothesis (lag t_c - e_prev) and the
+  early one (lag e_1 - t_c) predict different states. With a step observer the carry and the
+  start rule are off (the schedule may change each step).

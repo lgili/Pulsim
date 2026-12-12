@@ -322,15 +322,20 @@ class _ShiftedEdgeGate(_RoundoffEdgeGate):
 
 
 @pytest.mark.parametrize("sign", [1, -1], ids=["late", "early"])
-@pytest.mark.parametrize("lag", [1, 63, 65, 1e3, 1e6, "step/10"])
+@pytest.mark.parametrize("lag", [1, 63, 65, 1e3, 1e6, "0.1", "0.5", "0.999", "1.5", "8.9"])
 def test_a_user_edge_switches_there_whatever_the_state_lag(lag, sign):
     """pwl read a disagreeing edge's new state 64 ulp past it, so a state that flipped 65
-    ulp late was held to the next step (a cliff at 64 ulp: duty -1.2e-3 from 63 ulp on). It
-    now reads it halfway to the next reported edge (at most dt/2 on). A state that flips
-    early across the step's grid point (a tenth of a step: -1.2e-3 before) keeps the
-    previous step's state up to the edge. Lags in ulp of the edge time (6e-3 s) and a tenth
-    of the 1 us step; D = 0.3612 at 20 kHz. Duty from the circuit as above; measured
-    +3.0e-13 at every lag in both directions."""
+    ulp late was held to the next step (a cliff at 64 ulp: duty -1.2e-3 from 63 ulp on). A
+    late state is now read just before the next reported edge; a step start that reads the
+    next edge's early state, or the last edge's late one, keeps the state the edges left
+    (an early state across the grid point, a tenth of a step: -1.2e-3 before; half a step
+    late read +1.27e-2 with the midpoint read of 4b5e0e74). Lags in ulp of the edge time
+    (6e-3 s) and in steps of 1 us, up to 8.9 steps; D = 0.3612 at 20 kHz, so a late lag
+    also reads the run's start (t = 0, an edge) on the old side. Within the run a lag up to
+    just under the gap to the neighbouring edge is read right; at the start only one below
+    half the distance to the first reported edge (9.03 steps here: the start's middle tells
+    late from early; 17.9 steps inverts the switch, documented). Duty from the circuit as
+    above; measured +3.0e-13 at every lag in both directions."""
     D, P, dt = 0.3612, 5e-5, 1e-6
     b = p.CircuitBuilder()
     b.add_voltage_source("V1", "bus", "0", 20.0)
@@ -339,7 +344,7 @@ def test_a_user_edge_switches_there_whatever_the_state_lag(lag, sign):
     b.add_inductor("L1", "x", "o", 10e-3)
     b.add_resistor("RL", "o", "0", 10.0)
     a, c = 2e-3, 6e-3
-    shift = dt / 10 if lag == "step/10" else lag * 2.220446049250313e-16 * c
+    shift = float(lag) * dt if isinstance(lag, str) else lag * 2.220446049250313e-16 * c
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = p.simulate(b, c, dt, engine="pwl",
@@ -347,3 +352,62 @@ def test_a_user_edge_switches_there_whatever_the_state_lag(lag, sign):
     ia, ic = np.interp([a, c], np.asarray(r.times), np.asarray(r.i("L1")))
     duty = ((10.0 + 1e-3) * r.avg("i(L1)", a, c) * (c - a) + 10e-3 * (ic - ia)) / (20.0 * (c - a))
     assert abs(duty - D) < 1e-9, duty - D
+
+
+class _SpuriousEdgeGate(_ShiftedEdgeGate):
+    """The schedule also reports a no-op edge at (k + s) P (no state change there)."""
+
+    def __init__(self, b, D, P, lag, s):
+        super().__init__(b, D, P, lag)
+        self.s = s
+
+    def next_edge_after(self, t):
+        k = math.floor(t / self.P)
+        c = sorted(x for j in (k - 1, k, k + 1, k + 2)
+                   for x in (j * self.P, (j + self.D) * self.P, (j + self.s) * self.P) if x > t + 1e-15)
+        return c[0] if c else math.inf
+
+
+def _half_bridge():
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V1", "bus", "0", 20.0)
+    b.add_switch("S1", "bus", "x", 1e3, 1e-9)
+    b.add_switch("S2", "x", "0", 1e3, 1e-9)
+    b.add_inductor("L1", "x", "o", 10e-3)
+    b.add_resistor("RL", "o", "0", 10.0)
+    return b
+
+
+def _duty(r, a, c):
+    ia, ic = np.interp([a, c], np.asarray(r.times), np.asarray(r.i("L1")))
+    return ((10.0 + 1e-3) * r.avg("i(L1)", a, c) * (c - a) + 10e-3 * (ic - ia)) / (20.0 * (c - a))
+
+
+@pytest.mark.parametrize("D,s", [(0.25, 0.3125), (0.25, 0.0125), (0.25, 0.5), (0.3612, 0.37), (0.3612, 0.005)])
+def test_a_reported_edge_with_no_state_change_moves_nothing(D, s):
+    """With an exact state callable, a spurious edge (no state change) reported beside the
+    real ones is a no-op: the run is bit-identical to the same schedule without it. 4b5e0e74
+    held a real edge on a grid point to the spurious edge when it was the next step's first
+    (duty +-1.25e-2 at P = 40 steps, D = 0.25; review 2026-12-12d)."""
+    P, dt, c = (40e-6 if D == 0.25 else 5e-5), 1e-6, 6e-3
+    b = _half_bridge()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r0 = p.simulate(b, c, dt, engine="pwl", switch_fn=_ShiftedEdgeGate(b, D, P, 0.0))
+        r1 = p.simulate(b, c, dt, engine="pwl", switch_fn=_SpuriousEdgeGate(b, D, P, 0.0, s))
+    np.testing.assert_array_equal(np.asarray(r1.times), np.asarray(r0.times))
+    np.testing.assert_array_equal(np.asarray(r1.states), np.asarray(r0.states))
+    assert abs(_duty(r1, 2e-3, c) - D) < 1e-9
+
+
+@pytest.mark.parametrize("lag", [0.0, 0.05, -0.05, 63 * 2.220446049250313e-16 * 6e-3 / 1e-6])
+def test_a_pulse_shorter_than_a_step_keeps_its_width_whatever_the_state_lag(lag):
+    """A 0.4-step pulse (D = 0.008 at P = 50 steps) whose state is late by 63 ulp or 0.05
+    step read +9.5e-4 on 4b5e0e74; both edges inside one step switch at the reported
+    instants (lag in steps of 1 us)."""
+    D, P, dt, c = 0.008, 50e-6, 1e-6, 6e-3
+    b = _half_bridge()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, c, dt, engine="pwl", switch_fn=_ShiftedEdgeGate(b, D, P, lag * dt))
+    assert abs(_duty(r, 2e-3, c) - D) < 1e-9
