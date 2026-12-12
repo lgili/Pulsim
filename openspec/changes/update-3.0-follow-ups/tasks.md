@@ -873,6 +873,21 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
     trace go through `with_inner_events`. The 22 golden_baseline digests (`compare`) and the
     52 pwl / pwl_legacy goldens are unchanged. Pinned:
     `test_a_set_cut_into_g_off_reads_its_own_leak_whatever_flows_elsewhere` (both cases).
+  - Follow-up 2 (review 2026-12-11p, H1, `work/e6_rl_kcl.py`): bb952035's "no row for an
+    unleaking set that misses KCL" used a floor of 1e-9 x the circuit's largest inductor
+    current, so beside the 2 kA choke a 1 uA mismatch passed and the held row read I(L1) 1e-6,
+    I(L2) 1e-12 A, V(n) 1.7e7 V (1.9 uA: 3.2e7 V). Now the floor is 1e-9 of the set's own
+    largest current, and such a set's currents are shared by flux conservation instead of
+    dropped: one flux step per unleaking set, (A L^-1 A^T) Phi = -Sigma, each member moved by
+    (Phi_a - Phi_b)/L in the row's own copy of the histories (rl_hist); coupled members or an
+    unsolved system: no row. Rows: 0.5 uA each, V(n) 5.2500e-3 V (closed form (V(a)+V(m))/2 =
+    5250 i; branch form 5.2487e-3, its O(eps)). The 113 pwl references: states, right-limit
+    counts and right-limit values (md5) bit-identical to 730c3d10. res.avg / rms / loss energies
+    at an event with no row: unchanged by the row (they read the restart rule's quadrature
+    starts, `quadrature_limits_view`): avg I(L2) over [50, 100] us 4.710215722e-05 with and
+    without the row, closed form 4.709977324e-05 (pwl dt 1e-9: 4.709977419e-05). Pinned:
+    `test_a_set_no_conductance_touches_shares_its_flux_in_the_row` (8 decades of i, alone /
+    beside the choke, both forms; KCL as a property); fuzz 0..60 green on all four.
 
   Done when the right-limit row at a zero-current diode turn-off keeps every inductor current
   to round-off and every node voltage within the circuit's range, in both cases of the probe,

@@ -4566,27 +4566,94 @@ inline SimulationResult run_transient(
                 if (ms->mem.empty()) return;
                 // the candidates' sums: every inductor with an end in a candidate set is
                 // listed (in entry order), so those sets' sums, maxima and counts are whole
-                rl_cs.assign(rl_uf0.size(), Real{0});   // per set: Σ currents out, largest, count
-                rl_cm.assign(rl_uf0.size(), Real{0});
-                rl_cn.assign(rl_uf0.size(), 0);
-                for (const auto& [k, ra, rb] : ms->mem) {
-                    const Real i = rl_hist[2 * static_cast<Size>(k) + 1];   // (slot)
-                    const auto a = static_cast<Size>(ra), c = static_cast<Size>(rb);
-                    rl_cs[a] += i; rl_cs[c] -= i;
-                    // an ideal element's dependent state (rl_dep) jumps: its sets
-                    // are not held (NaN fails the test), as before
-                    if (std::find(rl_dep.begin(), rl_dep.end(), ents[static_cast<Size>(k)].branch_id) != rl_dep.end()) {
-                        rl_cs[a] = rl_cs[c] = std::numeric_limits<Real>::quiet_NaN();
+                auto sums = [&]() {
+                    rl_cs.assign(rl_uf0.size(), Real{0});   // per set: Σ currents out, largest, count
+                    rl_cm.assign(rl_uf0.size(), Real{0});
+                    rl_cn.assign(rl_uf0.size(), 0);
+                    for (const auto& [k, ra, rb] : ms->mem) {
+                        const Real i = rl_hist[2 * static_cast<Size>(k) + 1];   // (slot)
+                        const auto a = static_cast<Size>(ra), c = static_cast<Size>(rb);
+                        rl_cs[a] += i; rl_cs[c] -= i;
+                        // an ideal element's dependent state (rl_dep) jumps: its sets
+                        // are not held (NaN fails the test), as before
+                        if (std::find(rl_dep.begin(), rl_dep.end(), ents[static_cast<Size>(k)].branch_id) != rl_dep.end()) {
+                            rl_cs[a] = rl_cs[c] = std::numeric_limits<Real>::quiet_NaN();
+                        }
+                        rl_cm[a] = std::max(rl_cm[a], std::abs(i));
+                        rl_cm[c] = std::max(rl_cm[c], std::abs(i));
+                        ++rl_cn[a]; ++rl_cn[c];
                     }
-                    rl_cm[a] = std::max(rl_cm[a], std::abs(i));
-                    rl_cm[c] = std::max(rl_cm[c], std::abs(i));
-                    ++rl_cn[a]; ++rl_cn[c];
-                }
+                };
+                sums();
                 const Index rg = ms->rg;
-                Real rl_sl = 0;   // the pins' current scale (pinned's s_l at x0)
-                for (Size k = 0; k < ents.size(); ++k) {
-                    if (ents[k].kind == pwl::DevicePool::StoredKind::Inductor) {
-                        rl_sl = std::max(rl_sl, std::abs(rl_hist[2 * k + 1]));
+                // A set no conductance touches (no OFF switch / diode with g_off > 0)
+                // whose currents miss KCL by more than 1e-9 of its OWN largest current
+                // (not the circuit's: a 2 kA choke elsewhere let a 1 uA mismatch through
+                // and the row read V(n) = 1.7e7 V) has no row at x0's currents: they jump
+                // at the instant, flux kept. Each such set takes a flux step Φ (a voltage
+                // impulse); a member L from set a to set b moves by (Φa − Φb)/L, and every
+                // such set meets KCL after: (A L⁻¹ Aᵀ) Φ = −Σ. The histories (rl_hist,
+                // the row's own copy) carry the shared currents, as the branch form's row
+                // reads them (L1 = L2: each takes half). A member with a coupled winding,
+                // or a system the solve does not meet: no row (rl_nokcl), as for a
+                // diverged pin. update-3.0-follow-ups 13.13.
+                auto open_set = [&](Size s) {
+                    return static_cast<Index>(s) != rg && rl_cn[s] >= 2 && !std::isnan(rl_cs[s]) && !ms->leak[s];
+                };
+                bool rl_jump = false;
+                for (const auto& [k, ra, rb] : ms->mem) {
+                    for (const Index r : {ra, rb}) {
+                        const auto s = static_cast<Size>(r);
+                        rl_jump = rl_jump || (open_set(s) && !(std::abs(rl_cs[s]) <= Real{1e-9} * rl_cm[s]));
+                    }
+                }
+                if (rl_jump) [[unlikely]] {
+                    std::vector<Index> sx(rl_uf0.size(), -1);
+                    Index ns = 0;
+                    for (const auto& [k, ra, rb] : ms->mem) {
+                        for (const Index r : {ra, rb}) {
+                            const auto s = static_cast<Size>(r);
+                            if (open_set(s) && sx[s] < 0) sx[s] = ns++;
+                        }
+                    }
+                    DenseMatrix kk = DenseMatrix::Zero(ns, ns);
+                    Vector bv = Vector::Zero(ns);
+                    Real cmax = 0;
+                    for (Size s = 0; s < sx.size(); ++s) {
+                        if (sx[s] < 0) continue;
+                        bv[sx[s]] = -rl_cs[s];
+                        cmax = std::max(cmax, rl_cm[s]);
+                    }
+                    bool solvable = true;
+                    for (const auto& [k, ra, rb] : ms->mem) {
+                        const Index ia = sx[static_cast<Size>(ra)], ib = sx[static_cast<Size>(rb)];
+                        if (ia < 0 && ib < 0) continue;
+                        for (const auto& tc : history.transformer_couplings()) {
+                            solvable = solvable && tc.p_entry_idx != static_cast<Size>(k) &&
+                                       tc.s_entry_idx != static_cast<Size>(k);
+                        }
+                        const Real lk = ents[static_cast<Size>(k)].C_or_L;
+                        if (!(lk > Real{0})) { solvable = false; continue; }
+                        const Real y = Real{1} / lk;
+                        if (ia >= 0) kk(ia, ia) += y;
+                        if (ib >= 0) kk(ib, ib) += y;
+                        if (ia >= 0 && ib >= 0) { kk(ia, ib) -= y; kk(ib, ia) -= y; }
+                    }
+                    Vector phi;
+                    if (solvable) {
+                        phi = kk.colPivHouseholderQr().solve(bv);
+                        solvable = phi.allFinite() && (kk * phi - bv).cwiseAbs().maxCoeff() <= Real{1e-12} * cmax;
+                    }
+                    if (solvable) {
+                        for (const auto& [k, ra, rb] : ms->mem) {
+                            const Index ia = sx[static_cast<Size>(ra)], ib = sx[static_cast<Size>(rb)];
+                            if (ia < 0 && ib < 0) continue;
+                            const Real d = (ia >= 0 ? phi[ia] : Real{0}) - (ib >= 0 ? phi[ib] : Real{0});
+                            rl_hist[2 * static_cast<Size>(k) + 1] += d / ents[static_cast<Size>(k)].C_or_L;
+                        }
+                        sums();
+                    } else {
+                        rl_nokcl = true;
                     }
                 }
                 for (const auto& [kk, ra, rb] : ms->mem) {
@@ -4601,18 +4668,10 @@ inline SimulationResult run_transient(
                         // 3.1e10 V pinned). A set a g_off touches keeps its mismatch's
                         // i/g_off, whatever flows elsewhere (a 2 kA choke on its own loop
                         // held a 5e-5 A mismatch into g_off = 1e-6: 0.261 V for 50 V).
-                        // update-3.0-follow-ups 13.13. Such a set whose currents miss
-                        // KCL by more than a pin may (1e-9 of the largest inductor
-                        // current, pinned's test) has no consistent row: its currents
-                        // jump at the instant (flux shared among them), and holding
-                        // x0's publishes the mismatch (a g_off = 0 switch: 5e-5 / 5e-11 A
-                        // where both jump to 2.5e-5); no row then (rl_nokcl), as for a
-                        // diverged pin. The PSFB's pri_pos (6e-12 A of 3 A) stays held.
+                        // update-3.0-follow-ups 13.13. (An unleaking set's currents
+                        // were shared above to meet its KCL.)
                         const bool cand = r != rg && rl_cn[s] >= 2 && !std::isnan(rl_cs[s]);
                         const bool kcl = std::abs(rl_cs[s]) <= Real{1e-6} * rl_cm[s];
-                        if (cand && !kcl && !ms->leak[s] && !(std::abs(rl_cs[s]) <= Real{1e-9} * rl_sl)) {
-                            rl_nokcl = true;
-                        }
                         return cand && (kcl || !ms->leak[s]) ? r : Index{-1};
                     };
                     rl_ka[k] = held(ra, a);
