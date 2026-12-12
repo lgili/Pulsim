@@ -310,9 +310,10 @@ Error control:
   solves of the round-off estimate): +11 % per row on `rlc1502`, which
   has 2 rejects. On `diode_rectifier` (a 50 kHz sine, 1.26×) the extra
   rows fall in conduction (1777 steps against 984 with the test off;
-  2097 while the diode is off, as with the test off). At the solver's
-  own rows V(out) is within 8.4e-5 V of an rtol 1e-9 run, against 5.8e-5 V
-  with the test off. The sampled waveform's linear interpolation is
+  2097 while the diode is off, as with the test off; 7768 rows before
+  source-set nodes were left out). At the solver's own rows V(out) is
+  within 1.13e-5 V of an rtol 1e-9 run capped at `t_end`/200000, against
+  5.85e-5 V with the test off: about 5x closer with it. The sampled waveform's linear interpolation is
   another matter: it errs by up to 2e-2 V at the sine's peak with the
   test on or off. Pass `interp_tol=0` where only the truncation error
   matters.

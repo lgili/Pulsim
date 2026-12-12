@@ -1093,12 +1093,14 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   removed every turn-on detection of the diode bridges (their only commuting unknown), so it
   stays. After: the sine case 1005 rows (`test_a_source_set_node_and_its_curvature_cost_no_
   rows`), `diode_rectifier` 3875 (off steps 2097 as with the test off; its own-row V(out)
-  error 8.4e-5 V against 5.8e-5 test off), ll05 1718 (1373 off), ll13 + sine 1575. The IGBT
+  error 1.13e-5 V against 5.85e-5 test off, against an rtol 1e-9 run capped at t_end/200000;
+  8.4e-5 / 5.8e-5 first, read against an uncapped reference that carried its own error), ll05 1718 (1373 off), ll13 + sine 1575. The IGBT
   leg, the 48 V buck, the gate ramp, `mos_l1`, the 1.2 V buck beside 400 V and the slow PWM
   (K=1000, both ramps) are bit-identical to before; seven `trbdf2` golden digests move (same
   rows, times within 1e-9 s: an accepted step's ratio bounds the next step's growth);
   `benchmarks/tools/goldens.py` all ok; counters unchanged (the bridge cell stays 1264 rows,
-  no refreeze; VSI rejects 382 -> 385 under its 764 bound). Megavolt / ll13 set (41 x 3): rows
+  no refreeze; the six-junction SPWM VSI of `test_trbdf2_junction_feed.py` at rtol 1e-9, not
+  golden `vsi_trbdf2` (95 rejects in both builds): rejects 382 -> 385 under its 764 bound). Megavolt / ll13 set (41 x 3): rows
   -0.75 %, its 28 jump stand-downs (all on source nodes) gone; three runs "worse" by the
   reviewer's metric, all on q1_ring / q1_ringd's PWM source column (the metric interpolates
   an ideal PWM between rows; every solved column 0.000 as before). `docs/solvers.md` table
