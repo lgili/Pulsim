@@ -5038,13 +5038,13 @@ def make_pwm_switch_fn(frequency: float, duty: float, switch_idx: int, num_switc
     """
     Build a SwitchSchedule that toggles `switch_idx` ON during the first `duty · T` fraction of each period (T = 1 / frequency) and OFF for the rest; `phase` is a time offset in seconds. All other switch bits stay OFF. Edges on a dt grid point take effect at that point, so an on-time of a whole number of steps is exactly that many steps in every period. Usable as `switch_fn=` in simulate / run_transient.
     """
-def make_spwm_pair_fn(carrier_frequency: float, modulation_frequency: float, modulation_index: float, hs_switch_idx: int, ls_switch_idx: int, num_switches: int, dead_time: float, carrier_phase: float = 0.0, modulation_phase: float = 0.0) -> SwitchSchedule:
+def make_spwm_pair_fn(carrier_frequency: float, modulation_frequency: float, modulation_index: float, hs_switch_idx: int, ls_switch_idx: int, num_switches: int, dead_time: float, carrier_phase: float = 0.0, modulation_phase: float = 0.0, *, carrier: str = 'sawtooth') -> SwitchSchedule:
     """
-    Build a SwitchSchedule driving a HS/LS half-bridge with naturally-sampled SPWM: instantaneous duty = 0.5 + 0.5·M·sin(2π·f_mod·t + φ_mod). Symmetric `dead_time` is inserted at each commutation; shoot-through is impossible by construction.
+    Build a SwitchSchedule driving a HS/LS half-bridge with naturally-sampled SPWM: instantaneous duty = 0.5 + 0.5·M·sin(2π·f_mod·t + φ_mod). carrier='sawtooth' (default): trailing-edge modulation, the outgoing switch turns off `dead_time` early (HS on for u < duty - d, LS on for duty <= u < 1 - d). carrier='triangle': centre-aligned, HS nominally on for |u - 1/2| < duty/2, `dead_time` carved half each side of both edges. Shoot-through is impossible by construction.
     """
-def make_three_phase_spwm_fn(carrier_frequency: float, modulation_frequency: float, modulation_index: float, legs: ThreePhaseLegIndices, num_switches: int, dead_time: float, modulation_phase: float = 0.0, carrier_phase: float = 0.0) -> SwitchSchedule:
+def make_three_phase_spwm_fn(carrier_frequency: float, modulation_frequency: float, modulation_index: float, legs: ThreePhaseLegIndices, num_switches: int, dead_time: float, modulation_phase: float = 0.0, carrier_phase: float = 0.0, *, carrier: str = 'sawtooth') -> SwitchSchedule:
     """
-    Build a SwitchSchedule driving a 3-phase 2-level VSI with SPWM: common carrier, sine modulation references at 0°/-120°/-240° on legs A/B/C, symmetric dead-time. Shoot-through prevented on every leg by construction.
+    Build a SwitchSchedule driving a 3-phase 2-level VSI with SPWM: common carrier, sine modulation references at 0°/-120°/-240° on legs A/B/C, dead time on every commutation. carrier as in make_spwm_pair_fn: 'sawtooth' (default, trailing-edge; its low/high freewheel-diode split is about 1.08 on an R-L load) or 'triangle' (centre-aligned, split about 1.00). Shoot-through prevented on every leg by construction.
     """
 def probe_compile(builder: CircuitBuilder, names: collections.abc.Sequence[str]) -> ProbeSet:
     """

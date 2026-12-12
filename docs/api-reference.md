@@ -267,13 +267,22 @@ pwm = p.make_pwm_switch_fn(100e3, 0.5, b.switch_index_of("Q1"), b.graph.num_swit
 
 Complementary half-bridge with anti-shoot-through dead-time.
 
-### `make_spwm_pair_fn(carrier_frequency, modulation_frequency, modulation_index, hs_switch_idx, ls_switch_idx, num_switches, dead_time, carrier_phase=0, modulation_phase=0)`
+### `make_spwm_pair_fn(carrier_frequency, modulation_frequency, modulation_index, hs_switch_idx, ls_switch_idx, num_switches, dead_time, carrier_phase=0, modulation_phase=0, *, carrier="sawtooth")`
 
-Sinusoidal modulation of the duty.
+Sinusoidal modulation of the duty. `carrier="sawtooth"` (default) is trailing-edge
+modulation: in each period, at position u, HS is on for u < duty − d and LS for
+duty ≤ u < 1 − d (d = dead_time / period), so the outgoing switch turns off
+`dead_time` early. `carrier="triangle"` is centre-aligned: HS is nominally on
+for |u − 1/2| < duty/2, with `dead_time` carved half each side of both edges.
+Both remove `dead_time` from each switch once per period. The carrier, not the
+dead-time placement, sets an inverter's low/high freewheel-diode split: about
+1.08 with the sawtooth and 1.00 with the triangle on an R-L load. The triangle
+also gives lower current ripple (phase-current THD 1.61 % against 2.51 % on the
+test VSI).
 
-### `make_three_phase_spwm_fn(carrier_frequency, modulation_frequency, modulation_index, legs, num_switches, dead_time, modulation_phase=0, carrier_phase=0)`
+### `make_three_phase_spwm_fn(carrier_frequency, modulation_frequency, modulation_index, legs, num_switches, dead_time, modulation_phase=0, carrier_phase=0, *, carrier="sawtooth")`
 
-Three-leg 2-level inverter. `legs = ThreePhaseLegIndices(hs_a, ls_a, hs_b, ls_b, hs_c, ls_c)` (positional; bit indices from `switch_index_of`).
+Three-leg 2-level inverter, one carrier shared by the legs; `carrier` as in `make_spwm_pair_fn`. `legs = ThreePhaseLegIndices(hs_a, ls_a, hs_b, ls_b, hs_c, ls_c)` (positional; bit indices from `switch_index_of`).
 
 ### `make_phase_shift_full_bridge_fn(switching_frequency, phase_shift, leg_a_hs_idx, leg_a_ls_idx, leg_b_hs_idx, leg_b_ls_idx, num_switches, dead_time, carrier_phase=0)`
 

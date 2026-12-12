@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- `make_spwm_pair_fn` and `make_three_phase_spwm_fn` take `carrier="triangle"` for centre-aligned SPWM: HS nominally on for |u − 1/2| < duty/2, the dead time carved half each side of both edges, every crossing reported by `next_edge_after`. `carrier="sawtooth"` stays the default, unchanged bit for bit (trailing edge; the outgoing switch turns off `dead_time` early). The carrier, not the dead-time placement, sets a VSI's low/high freewheel-diode split: on 400 V, M 0.8, 10 kHz, 1 µs, 10 Ω + 5 mH it reads 1.083 with the sawtooth and 1.000 with the triangle on both engines, and the triangle lowers the phase-current THD from 2.51 % to 1.61 % (without dead time; each within 2 % of an independent integration of the ideal law). C++: `pulsim::sources::Carrier`. (`add-spwm-triangle-carrier`)
 - `HystereticInductor.bh_loop(res).dM_dH`: the device law's differential susceptibility dM/dH at each sample (μ_r = 1 + dM/dH), in the direction H moves into that sample. Samples before H first moves take the direction of that first move. A move at round-off of |H| counts as a hold, and a current that never moves gives NaN.
 
 ### Changed

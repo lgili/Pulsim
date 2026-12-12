@@ -240,3 +240,28 @@ TEST_CASE("make_spwm_pair_fn — half-bridge mid-point tracks SPWM duty",
     REQUIRE(v_min < 20.0);     // dips below 20 V some cycles
     REQUIRE(v_max > 80.0);     // peaks above 80 V some cycles
 }
+
+TEST_CASE("make_spwm_pair_fn — triangle carrier: centred pulses, half the dead time each side",
+          "[v2][layer2_v7][spwm_pair][unit]") {
+    // M = 0: duty 0.5, T = 1e-4, d = 0.01. HS on (0.25 + 0.005, 0.75 - 0.005) T, LS on
+    // [0, 0.25 - 0.005) and [0.75 + 0.005, 1) T, dead between; the edges are reported
+    // exactly there and no instant has both on (also at M = 0.95).
+    constexpr Real T = 1e-4;
+    auto sw = make_spwm_pair_fn(1.0 / T, 50.0, 0.0, 0, 1, 2, 1e-6, 0.0, 0.0, Carrier::Triangle);
+    const Real want[] = {0.245 * T, 0.255 * T, 0.745 * T, 0.755 * T, 1.245 * T};
+    Real t = 0.0;
+    for (Real w : want) {
+        Real e = sw.next_edge_after(t);
+        if (e == T) e = sw.next_edge_after(e);   // the period start is a candidate, not an edge
+        REQUIRE(e == Approx(w).epsilon(1e-12));
+        t = e;
+    }
+    const auto at = [&](Real u) { const auto m = sw(u * T); return 2 * m.get(0) + m.get(1); };
+    CHECK(at(0.1) == 1);   CHECK(at(0.25) == 0);  CHECK(at(0.5) == 2);
+    CHECK(at(0.75) == 0);  CHECK(at(0.9) == 1);
+    auto sw95 = make_spwm_pair_fn(10e3, 50.0, 0.95, 0, 1, 2, 100e-9, 0.0, 0.0, Carrier::Triangle);
+    for (int k = 0; k < 50000; ++k) {
+        const auto m = sw95((k + 0.317) * 0.05 / 50000);
+        REQUIRE_FALSE((m.get(0) && m.get(1)));
+    }
+}

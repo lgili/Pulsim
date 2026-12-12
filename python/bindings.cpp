@@ -4887,8 +4887,17 @@ void init_module(py::module_& m) {
         "construction (HS and LS are never both ON). Other "
         "switch bits stay OFF.");
 
+    const auto spwm_carrier = [](const std::string& c) {
+        if (c == "sawtooth") return sources::Carrier::Sawtooth;
+        if (c == "triangle") return sources::Carrier::Triangle;
+        throw py::value_error("carrier must be 'sawtooth' or 'triangle', got '" + c + "'");
+    };
     m.def("make_spwm_pair_fn",
-        &sources::make_spwm_pair_fn,
+        [spwm_carrier](Real fc, Real fm, Real M, Size hs, Size ls, Size n, Real td,
+                       Real cph, Real mph, const std::string& carrier) {
+            return sources::make_spwm_pair_fn(fc, fm, M, hs, ls, n, td, cph, mph,
+                                              spwm_carrier(carrier));
+        },
         py::arg("carrier_frequency"),
         py::arg("modulation_frequency"),
         py::arg("modulation_index"),
@@ -4896,12 +4905,17 @@ void init_module(py::module_& m) {
         py::arg("num_switches"), py::arg("dead_time"),
         py::arg("carrier_phase") = 0.0,
         py::arg("modulation_phase") = 0.0,
+        py::kw_only(), py::arg("carrier") = "sawtooth",
         "Build a SwitchSchedule driving a HS/LS half-"
         "bridge with naturally-sampled SPWM: instantaneous "
         "duty = 0.5 + 0.5·M·sin(2π·f_mod·t + φ_mod). "
-        "Symmetric `dead_time` is inserted at each "
-        "commutation; shoot-through is impossible by "
-        "construction.");
+        "carrier='sawtooth' (default): trailing-edge "
+        "modulation, the outgoing switch turns off "
+        "`dead_time` early (HS on for u < duty - d, LS on "
+        "for duty <= u < 1 - d). carrier='triangle': "
+        "centre-aligned, HS nominally on for |u - 1/2| < "
+        "duty/2, `dead_time` carved half each side of both "
+        "edges. Shoot-through is impossible by construction.");
 
     // ---- 3-phase VSI helper (Layer 2 V8) ---------------------------------
     py::class_<sources::ThreePhaseLegIndices>(m,
@@ -4997,7 +5011,11 @@ void init_module(py::module_& m) {
         "LLC converters.");
 
     m.def("make_three_phase_spwm_fn",
-        &sources::make_three_phase_spwm_fn,
+        [spwm_carrier](Real fc, Real fm, Real M, const sources::ThreePhaseLegIndices& legs,
+                       Size n, Real td, Real mph, Real cph, const std::string& carrier) {
+            return sources::make_three_phase_spwm_fn(fc, fm, M, legs, n, td, mph, cph,
+                                                     spwm_carrier(carrier));
+        },
         py::arg("carrier_frequency"),
         py::arg("modulation_frequency"),
         py::arg("modulation_index"),
@@ -5006,10 +5024,15 @@ void init_module(py::module_& m) {
         py::arg("dead_time"),
         py::arg("modulation_phase") = 0.0,
         py::arg("carrier_phase") = 0.0,
+        py::kw_only(), py::arg("carrier") = "sawtooth",
         "Build a SwitchSchedule driving a 3-phase 2-level "
         "VSI with SPWM: common carrier, sine modulation "
         "references at 0°/-120°/-240° on legs A/B/C, "
-        "symmetric dead-time. Shoot-through prevented on "
+        "dead time on every commutation. carrier as in "
+        "make_spwm_pair_fn: 'sawtooth' (default, trailing-"
+        "edge; its low/high freewheel-diode split is about "
+        "1.08 on an R-L load) or 'triangle' (centre-aligned, "
+        "split about 1.00). Shoot-through prevented on "
         "every leg by construction.");
 
     // Note on `nl_refresh`: pybind11's std::function adapter
