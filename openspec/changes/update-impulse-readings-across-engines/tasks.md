@@ -29,7 +29,9 @@
 - [ ] 3.3 `trbdf2` sensitivity runs from such a start (−1.1005e-4 C against −5.0e-8 C)
 - [ ] 3.4 `pwl` / `dsed`: two diodes into one shared capacitor (`pwl` books 6.67e-6 C on one
   and none on the other; `dsed` refuses; `trbdf2` books 6.0e-6 and 2.0e-6 C)
-- [ ] 3.5 `dsed` fast-mode collapse records carry no charges
+- [x] 3.5 `dsed` fast-mode collapse records carry no charges (2026-12-16: `record_event_projection`
+  fills them with `loop_charges_` over the whole event; ∫i(S) -5.99e-9 -> 5.987013e-6 C against
+  KCL 5.987013e-6 C; `test_dsed_fast_mode_charges.py`)
 - [ ] 3.6 `trbdf2`: a diode bridge with its capacitor declared at the source voltage re-enters
   a diode at 1.6 ns as a 153 A row (−1.632e-6 C against −5.0e-8 C; same on 3.1.0)
 

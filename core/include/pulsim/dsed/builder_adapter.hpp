@@ -1394,6 +1394,12 @@ public:
                 }
             }
         };
+        // a capacitor loop's charge through each device (pwl::loop_charges), over the whole
+        // event: from the first round's x0 to this round's x (a multi-round event is one record)
+        const auto set_charges = [&](ReinitRecord& r) {
+            r.charges.clear();
+            if (r.kind == "capacitor_loop") loop_charges_(r, e, x - proj_rec_x0_);
+        };
         if (rec.states.empty()) {
             // a chained round below the significance floor still moved energy: the record is the
             // event's W(first x0) − W(last x) (the forward converter's 0.36 A secondary residue,
@@ -1401,6 +1407,7 @@ public:
             if (chain && !restart) {
                 proj_log_.back().dW += W(x0) - W(x);
                 merge_areas(proj_log_.back());
+                set_charges(proj_log_.back());
             }
             if (restart) proj_log_.pop_back();   // a round restarted from the held state moved nothing
             proj_rec_open_ = chain && !restart;
@@ -1417,6 +1424,7 @@ public:
         }
         rec.dW = W(x0) - W(x);
         rec.projection_gap = (x - x0).cwiseAbs().maxCoeff();
+        if (!chain || restart) proj_rec_x0_ = x0;
         if (chain) {
             ReinitRecord& last = proj_log_.back();
             if (!restart) {   // the next round of the same event: one record
@@ -1437,6 +1445,7 @@ public:
         } else {
             proj_log_.push_back(std::move(rec));
         }
+        set_charges(proj_log_.back());
         proj_rec_open_ = true;
         proj_rec_idx_ = proj_log_.size() - 1;
         proj_rec_xout_ = x;
@@ -3062,6 +3071,7 @@ private:
     bool proj_rec_open_ = false;        // record_event_projection: its last record, extendable
     std::size_t proj_rec_idx_ = 0;
     Vector proj_rec_xout_;
+    Vector proj_rec_x0_;                // its first round's x0 (the event's charges)
     std::function<Vector(Real)> b_extra_fn_;
     bool refuse_implicit_ = false;     // 13.2: refuse a tier-3 segment
     bool                       has_dynamic_sources_;

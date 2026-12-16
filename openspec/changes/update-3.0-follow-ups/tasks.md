@@ -1685,3 +1685,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   (its record removes the whole stored energy, 1.7988e-3 J = W(t_e-) at 8 us, so the row after
   it is 24 V at the leak; dsed's right limit 2.28e4 V keeps a 0.39 ns common mode, a
   finite-g_off value). `test_pwl_cut_row_no_commutation.py`.
+- [x] (3) `dsed-fast-mode-charges.md` / impulse 3.5: confirmed (record charges []); the collapsed
+  capacitor loop's record takes `loop_charges_` from the event's first-round x0 to its last x.
+  ∫i(S) -5.991e-9 -> 5.987013e-6 C against KCL 5.987013e-6 C (g_on 1e6; 1e9 rel 3e-7). dsed
+  readings: 0 moved. `test_dsed_fast_mode_charges.py`.
