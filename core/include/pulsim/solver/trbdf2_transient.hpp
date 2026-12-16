@@ -3139,6 +3139,8 @@ inline SimulationResult run_transient_trbdf2(
     std::function<bool(const SwitchStateMask&, const Vector&)> project_loop_entry;
     Real loop_entry_t = std::numeric_limits<Real>::quiet_NaN();
     SwitchStateMask loop_entry_m = initial_mask;
+    // A gate edge that changes the mode (ESDIRK43's interpolation test starts there).
+    bool ip_e_gate = false;
     auto restart_after_gate_event = [&](bool settled, Real t_gates,
                                         Real hp, bool commit) {
         edge_layer_t1 = -std::numeric_limits<Real>::infinity();   // every path: no layer yet
@@ -3373,6 +3375,12 @@ inline SimulationResult run_transient_trbdf2(
             // 1e-3 of the probe's move); one that fails withdraws the row.
             if (sens.on() || !edge_rl_short_probe()) drop_edge_rl();
         }
+        // ESDIRK43's interpolation test starts at a mode change whose femtosecond probe
+        // moved the states: the edge excited a mode as fast as the probe (an L/R_off
+        // spike: ll13 0.17 ps, a flyback 10 ps). Not at every mode change: a VSI's dead
+        // band then resolved a late diode decision's residual current in g_off as a
+        // spike (2389 V on the star for dsed's 557 V).
+        if (lin && !(m_probe == x_mask) && probe_moved()) ip_e_gate = true;
         // A source corner under the same mode keeps 2.1.0's committed probe
         // too: the corner's slot is no jump (the states' derivatives are
         // continuous), and the restart from x with the probe's slots cost a
@@ -4348,10 +4356,9 @@ inline SimulationResult run_transient_trbdf2(
         Real ip_rej_r = Real{0};
         Real ip_off_end = -std::numeric_limits<Real>::infinity();   // stood down until
         Real ip_acc_r = Real{0};   // the accepted step's ratio (bounds the next h)
-        // ESDIRK43 tests only from a mode change until a step longer than ip_h_floor is
-        // accepted: the commutation's own transient (everywhere, it cut smooth references'
-        // fourth-order steps to the chord's size: +40..270 % steps).
-        SwitchStateMask ip_e_mask = initial_mask;
+        // ESDIRK43 tests only from a gate edge's fast mode (ip_e_gate) until a step longer
+        // than ip_h_floor is accepted: the commutation's own transient (everywhere, it cut
+        // smooth references' fourth-order steps to the chord's size: +40..270 % steps).
         bool ip_e_live = false;
         // a run of interpolation rejects (tb_error): the latest one's start
         // and size, and the run's first size
@@ -5811,7 +5818,7 @@ inline SimulationResult run_transient_trbdf2(
                 const Real ip_tol = opts.interp_tol;
                 // ESDIRK43 has no floor there: its steps crossed a 10 ps L/R_off spike at
                 // 0.48 tau under a 2e-10 s floor.
-                const bool ip_kE_on = !kE || ip_e_live || !(mask_step == ip_e_mask);
+                const bool ip_kE_on = !kE || ip_e_live || ip_e_gate;
                 if (ip_tol > Real{0} && !sdirk && h > h_lo * Real{1.0001} && ip_kE_on
                     && (kE || h > ip_h_floor) && t != opts.t_start) {
                     const Vector& x0 = x_edge_t == t ? x_edge : x;
@@ -5949,8 +5956,8 @@ inline SimulationResult run_transient_trbdf2(
             }
             ip_acc_r = ip_r;
             if constexpr (kE) {
-                ip_e_live = (ip_e_live || !(mask_step == ip_e_mask)) && h <= ip_h_floor;
-                ip_e_mask = mask_step;
+                ip_e_live = (ip_e_live || ip_e_gate) && h <= ip_h_floor;
+                ip_e_gate = false;
             }
             if (opts.interp_tol > Real{0}) {
                 const Index nn = static_cast<Index>(graph.num_nodes());
