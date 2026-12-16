@@ -3879,6 +3879,10 @@ inline SimulationResult run_transient_trbdf2(
         // shortcut: a sensitivity run keeps the restart that integrates the jump (the
         // projection's parameter derivatives are not carried), until the tracker takes one
         if (sens.on()) return false;
+        // Recorded already at this instant under this mode: a diode landing just after an
+        // unrelated gate edge takes this path, and the next step's edge probe re-reads the
+        // jump from the committed (pre-jump) x and filed the same charge twice.
+        if (loop_entry_t == t && loop_entry_m == m) return true;
         std::vector<Index> caps;
         for (const auto* d : reinit.entering(structure, m, false)) {
             if (d->kind != pwl::DependentStructure::Kind::Loop) return false;
@@ -4980,6 +4984,14 @@ inline SimulationResult run_transient_trbdf2(
             if (!corners.empty() || has_iwave) {
                 bp_t = next_breakpoint_after(t);
                 landed_on_bp = lands(bp_t);
+                // A corner AT t_end that rounds past it (3 periods of 10 us: 3.0000000000000004e-5)
+                // is not landed, and the last row read its RIGHT limit: psfb's gate source
+                // booked a 10 V ramp over the last step (avg v(g1) 4.92375 for 4.92). The run
+                // ends on the pre-event side (the no-final-sliver rule): read the left limit.
+                if (!landed_on_bp && t + h >= t_stop && bp_t <= t_stop + Real{0.5} * h_min) {
+                    landed_on_bp = true;
+                    bp_t = t_stop;
+                }
             }
             // D18 (2): the estimate does not see a line (its port source is
             // the interpolant of committed samples), so what the run resolved

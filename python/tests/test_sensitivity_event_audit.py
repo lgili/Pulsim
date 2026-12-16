@@ -295,6 +295,12 @@ def _end_expected(kind, where, eng):
             STAIRCASE if kind == "duty_edge" else NOT_LOCATED)
     if eng == "esdirk43" and kind == "diode_turn_on":
         return LANDING
+    if eng == "trbdf2" and kind == "diode_turn_on":
+        # the turn-on is bracketed until g_on x overshoot <= atol + rtol max|i|
+        # (1e-13 A here), so it lands at its crossing, tau*1e-11 before t_end, and
+        # the step after it applies the jump: the truth (it landed 1e-4 h late
+        # before and stayed pending at t_end)
+        return None
     return NOT_APPLIED if where == "at_t_end" else None
 
 

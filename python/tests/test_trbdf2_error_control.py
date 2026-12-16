@@ -287,3 +287,19 @@ def test_a_monitor_tick_does_not_cap_an_open_loop_gate():
         return p.simulate(b, 4e-3, engine="trbdf2", switch_fn=fn, **kw)._trbdf2_stats["n_accept"]
 
     assert run(True) < 1.3 * run(False)
+
+
+@pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
+def test_a_source_corner_at_t_end_reads_its_left_limit(integrator):
+    """A PWM corner at t_end (3 periods of 10 us: the corner rounds to 3.0000000000000004e-5,
+    past t_end) was not landed, and the last row read its RIGHT limit: psfb_full_bridge_zvs's
+    gate source booked a 10 V ramp over the last 22.5 ns step, avg v(g1) 4.92375 for dsed's
+    4.92. The run ends on the pre-corner side: the last row is 0 V, the average D*V."""
+    b = p.CircuitBuilder()
+    b.add_pwm_voltage_source("V", "g", "gnd", 10.0, 0.0, 1e5, 0.492)
+    b.add_resistor("R", "g", "a", 1e3)
+    b.add_capacitor("C", "a", "gnd", 1e-9)
+    kw = {"integrator": "esdirk43"} if integrator == "esdirk43" else {}
+    r = p.simulate(b, 3e-5, engine="trbdf2", **kw)
+    assert np.asarray(r.v("g"))[-1] == 0.0
+    assert r.avg("v(g)") == pytest.approx(4.92, rel=1e-6)
