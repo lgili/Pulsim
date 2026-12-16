@@ -1757,6 +1757,20 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   is v_out ≈ g_off-scale, not v_in − i_L/g_off). WIP patch + test:
   `pulsim_wt/diag/wave7/item3_pwl_leak1.patch`, `.../test_pwl_dcm_turn_off_right_limit.py`.
   trbdf2 half not started.
+  pwl DONE (wave 8): the KCL break was not a non-floating node: the patch's sets were right
+  (sw and the half-wave's {out, nl} are both one-inductor sets fed by g_off), but the row then
+  published the cut currents as x0's (`refined`: "the unpinned currents: x0's"). A leak1
+  member now keeps the ε solve's own current (its shifted history: the leak at the new
+  voltages), so KCL holds. The failing tests encoded the held-current convention; dsed's
+  rows read the slow manifold in all three: half-wave RL v(out) -3.1384e-6 V, i(L)
+  -3.1384e-7 A (pwl now the same to 5 digits); `_two_diodes` v(a) 8.62 V (was 0, expected 0);
+  the stiff-piece closed form now starts from the left current, which the piece still
+  integrates from (stored trajectory unchanged, so the right-limit row is NOT the state the
+  run continues from for these sets: g_off-scale, 4.8e-8 vs 4e-9 A). `test_a_located_turn_
+  off_row_reads_the_off_law[half_wave_rl]` had g_off 1e-9 where the yaml says 1e-6.
+  DCM buck: right v(sw) - v(vout) -14.68 V -> < 1e-3·24 V at every turn-off. pwl readings
+  12 in 7 references, all toward dsed (cmpstat's TOWARD/AWAY tag is inverted: it prints
+  TOWARD when the BASE is closer). trbdf2 half not started.
 - [x] (6) `speed/2_linear_assembly.md`: path halving in `leak_island`'s find (089084fe).
   Readings sweep pwl and trbdf2: 0 differing, 0 md5 changes. No counter test (it needs the
   lambda moved into a free function, not done); the other `root` lambda (mark_cuts_new) left.

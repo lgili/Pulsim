@@ -224,7 +224,8 @@ def test_a_cut_turn_off_is_moved_on_its_own_pieces_slope(form, mode):
     t = np.asarray(v.times)
     k = np.flatnonzero((t[1:] == np.nextafter(t[:-1], np.inf)) & (np.abs(t[:-1] - 5.8005e-6) < 1e-9))
     assert len(k) == 1
-    # exact: v(a) = 0 at the crossing (i_D = 0, v_D = 0). Measured 1.6e-11 (branch settle),
-    # 2.3e-6 (conductance; piece 1's OFF solve), <= 5.3e-12 (ideal). Bound 1e-6 of the
-    # 10 V span; the defect read 0.270 V (27000x)
-    assert abs(np.asarray(v.v("a"))[k[0] + 1]) <= 1e-5
+    # exact: D1 turns off at i_D = 0 and node a is then held by L and the two 1e-9 S leaks
+    # (tau = L*2e-9 = 2e-12 s): the right limit is that mode's slow manifold, v_L = 0, so
+    # v(a) = v(m) = 8.62 V (the exact engine's row: 8.62 V, i(L) = -7.24e-9 A). Bound 1e-6
+    # of the 10 V span; the defect read 0.270 V off the held-current value (then 0 V)
+    assert abs(np.asarray(v.v("a"))[k[0] + 1] - 8.62) <= 1e-5

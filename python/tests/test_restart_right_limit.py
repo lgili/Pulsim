@@ -182,13 +182,15 @@ def _half_wave_rl():
 @pytest.mark.parametrize("dt", [20e-6, 30e-6])   # the crossing lands on b / inside the step
 def test_a_located_turn_off_is_continuous_at_its_right_limit(dt):
     """At a LOCATED crossing where only V_f = 0 diodes flip and nothing else
-    happens, the ON and OFF laws meet (i = 0, v_D = 0): nothing jumps. With
-    the split the right limit is still solved in the new mode (the left read
-    under the new law broke KCL by the residual); the rule alone keeps the
-    left value. The located current
-    is zero only to the locator's tolerance (here ~26 uA); read through the
-    OFF mode's 1/g_off it was a 25.6 V spike (the scoreboard cell 9.6e-4 ->
-    5.5e-2)."""
+    happens, the ON and OFF laws meet (i = 0, v_D = 0). The right limit is
+    solved in the new mode (the left read under the new law broke KCL by the
+    residual). The located current is zero only to the locator's tolerance
+    (here ~26 uA); read through the OFF mode's 1/g_off it was a 25.6 V spike
+    (the scoreboard cell 9.6e-4 -> 5.5e-2). L1 then sits in a one-inductor set
+    fed by D1's g_off: its tau = L/(R + 1/g_off) = 1e-9 s mode ends, at the
+    instant, on the slow manifold v_L = 0, i_L = g_off·v_in/(1 + g_off·R), as
+    the exact engine's row (-3.1384e-7 A, v(out) -3.1384e-6 V); it held i_L at
+    the left value and read v(out) = v_in (-0.3139 V) before."""
     r = _quiet(p.simulate, _half_wave_rl(), t_end=12e-3, dt=dt,
                enable_substep_state_correction=True, **RULE)
     v, t, k = _limits(r)
@@ -198,22 +200,16 @@ def test_a_located_turn_off_is_continuous_at_its_right_limit(dt):
     vo, il = np.asarray(v.v("out")), np.asarray(v.i("L1"))
     v_in = 10.0 * np.sin(2 * np.pi * 50.0 * t[j])
     span = 20.0
-    # snap-right-limit: the right limit is taken AT the crossing: the states
-    # move along their slope by the tau (|tau| <= split_snap·dt) that zeroes
-    # v_D; the inductor enters the OFF mode with none of the leftover current
-    # what the move leaves is its secant's curvature term, |i''|/2 · tau · dt
-    # (|tau| <= split_snap·dt; |i''| <= omega²·max|i| for the 50 Hz drive, x2)
-    snap = p.SimulationOptions().split_snap
-    curv = (2 * np.pi * 50.0) ** 2 * np.max(np.abs(il)) * snap * dt * dt
-    assert abs(il[j + 1]) <= 1e-3 * abs(il[j]) + curv
+    # the slow manifold of the OFF mode: v_L = 0, i_L = g_off*v_in/(1 + g_off*R)
+    vi, vnl = np.asarray(v.v("in")), np.asarray(v.v("nl"))
+    assert il[j + 1] == pytest.approx(1e-6 * vi[j + 1] / (1.0 + 1e-6 * 10.0), rel=1e-6)
+    assert abs(vnl[j + 1]) <= 1e-9 * span
     # re-pinned (split-open-events): the right limit is solved in the OFF mode
     # (the left value read under the OFF law broke KCL by the located residual
     # i_L). It is the pinned eps solve's: the source is read eps/2 later
     # (v_in moves by 1.8e-5 / 2.8e-5 V), v_out follows the OFF law
     # v_out = v_in - i_L / g_off; no jump beyond the source's and the residual's
-    vi = np.asarray(v.v("in"))
     assert vo[j + 1] == pytest.approx(vi[j + 1] - il[j + 1] / 1e-6, abs=1e-9 * span)
-    assert abs(vo[j + 1] - vo[j]) <= abs(vi[j + 1] - vi[j]) + abs(il[j]) / 1e-6 + 1e-9 * span
     assert abs(vi[j + 1] - v_in) <= 2e-3 * dt * 2 * np.pi * 50.0 * 10.0   # eps = 1e-3 * gamma * dt
     assert r.n_right_limit_fallbacks == 0
 
@@ -360,7 +356,7 @@ def test_a_located_turn_off_row_reads_the_off_law(circ, snap, form, monkeypatch)
     0.01 with 30 crossings counted unmoved); on the half-wave RL at 0.01 the move's
     secant left 2.5e-10 A and the row went back ON likewise."""
     path, an, ca, g_off = {"buck_dcm": ("switching/buck/buck_dcm.yaml", "0", "sw", 1e-6),
-                           "half_wave_rl": ("diodes/diode_half_wave_rl_load.yaml", "in", "out", 1e-9)}[circ]
+                           "half_wave_rl": ("diodes/diode_half_wave_rl_load.yaml", "in", "out", 1e-6)}[circ]
     case = _load_v1(path, form, monkeypatch)
     r = _quiet(case.run, "pwl", discontinuity_restart=True, enable_substep_state_correction=True,
                **({} if snap is None else {"split_snap": snap}))

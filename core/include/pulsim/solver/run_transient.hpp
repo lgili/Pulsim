@@ -1073,6 +1073,7 @@ inline SimulationResult run_transient(
     std::vector<Index> rl_ent, rl_uf, rl_ka, rl_kb;
     std::vector<Index> rl_uf0, rl_sw;   // the mode-independent joins (roots), the Switch branches
     std::vector<char> rl_swl;           // per rl_sw entry: its OFF state leaks (g_off > 0)
+    std::vector<Real> rl_swg;           // per rl_sw entry: its OFF conductance
     bool rl_opaque = false;
     bool rl_nokcl = false;   // a held set no conductance touches misses KCL: the row is none
     Real rl_gmax = 0;   // the largest resistor / VCCS / gyrator conductance (mark_cuts, once)
@@ -1085,10 +1086,12 @@ inline SimulationResult run_transient(
         Index rg = 0;   // ground's set
         std::vector<std::array<Index, 3>> mem;
         std::vector<char> leak;   // per root: an OFF switch / diode with g_off > 0 touches it
+        std::vector<Real> gl;     // per root: the OFF conductances that touch it, summed
     };
     std::vector<RlModeSets> rl_modes;
     RlModeSets rl_md;   // (a mode past the table's 64)
     std::vector<Real> rl_cs, rl_cm, rl_cb;
+    std::vector<char> rl_l1;   // per inductor entry: held in a one-inductor leak set (leak1)
     std::vector<int> rl_cn;
     Index rl_nset = 0;
     bool rl_rich = false;   // event_right_limit's row may be 2·x(ε) − x(2ε) (pinned_rich)
@@ -4501,21 +4504,26 @@ inline SimulationResult run_transient(
                     std::iota(rl_uf.begin(), rl_uf.end(), Index{0});
                     rl_sw.clear();
                     rl_swl.clear();
+                    rl_swg.clear();
                     rl_opaque = false;   // a device whose node references the graph does not list
                     for (Size b = 0; b < nb; ++b) {
                         const auto& br = graph.branch(static_cast<Index>(b));
                         if (br.kind == topology::BranchKind::Switch) {
                             rl_sw.push_back(static_cast<Index>(b));   // (its bit: assemble's order)
-                            // its OFF conductance (a kind not listed: assumed to leak)
+                            // its OFF conductance (a kind not listed: assumed to leak, by an
+                            // unknown amount: NaN keeps its sets out of held()'s leak1)
                             Real goff = 1;
+                            bool known = false;
                             if (pool.is_registered(static_cast<Index>(b)) &&
                                 pool.kind_of(static_cast<Index>(b)) == pwl::DevicePool::StoredKind::Switch) {
                                 goff = pool.switch_g_off(static_cast<Index>(b));
+                                known = true;
                             }
                             for (const auto& d : diodes.entries()) {
-                                if (d.branch_id == static_cast<Index>(b)) goff = d.g_off;
+                                if (d.branch_id == static_cast<Index>(b)) { goff = d.g_off; known = true; }
                             }
                             rl_swl.push_back(goff > Real{0} ? 1 : 0);
+                            rl_swg.push_back(known ? goff : std::numeric_limits<Real>::quiet_NaN());
                         } else if (rl_ent[b] < 0) {
                             rl_uf[static_cast<Size>(root(br.from))] = root(br.to);
                         }
@@ -4570,21 +4578,33 @@ inline SimulationResult run_transient(
                         if (ra == rb) continue;
                         ++rl_cn[static_cast<Size>(ra)]; ++rl_cn[static_cast<Size>(rb)];
                     }
-                    auto cand = [&](Index r) { return r != rg && rl_cn[static_cast<Size>(r)] >= 2; };
                     rl_md.mask = stamped_mask;
                     rl_md.rg = rg;
                     rl_md.mem.clear();
                     rl_md.leak.assign(rl_uf.size(), 0);
+                    rl_md.gl.assign(rl_uf.size(), Real{0});
                     for (Size si = 0; si < rl_sw.size(); ++si) {
                         if (stamped_mask.get(si) || !rl_swl[si]) continue;
                         const auto& br = graph.branch(rl_sw[si]);
-                        rl_md.leak[static_cast<Size>(root(br.from))] = 1;
-                        rl_md.leak[static_cast<Size>(root(br.to))] = 1;
+                        for (const Index nd : {br.from, br.to}) {
+                            rl_md.leak[static_cast<Size>(root(nd))] = 1;
+                            rl_md.gl[static_cast<Size>(root(nd))] += rl_swg[si];
+                        }
                     }
+                    // a one-inductor set a leak touches is a candidate too (a DCM diode's
+                    // turn-off: L into two OFF leaks); held() takes it only at a leak current
+                    // (an uncoupled one: a winding's flux moves its partners, as rl_jump's rule)
+                    auto cand = [&](Index r, bool single) {
+                        const auto u = static_cast<Size>(r);
+                        return r != rg && (rl_cn[u] >= 2 || (single && rl_cn[u] == 1 && rl_md.leak[u]));
+                    };
                     for (Size k = 0; k < ents.size(); ++k) {
                         if (ents[k].kind != pwl::DevicePool::StoredKind::Inductor) continue;
                         const Index ra = root(ents[k].from), rb = root(ents[k].to);
-                        if (ra != rb && (cand(ra) || cand(rb))) {
+                        bool single = true;
+                        for (const auto& tc : history.transformer_couplings())
+                            single = single && tc.p_entry_idx != k && tc.s_entry_idx != k;
+                        if (ra != rb && (cand(ra, single) || cand(rb, single))) {
                             rl_md.mem.push_back({static_cast<Index>(k), ra, rb});
                         }
                     }
@@ -4688,9 +4708,13 @@ inline SimulationResult run_transient(
                         rl_nokcl = true;
                     }
                 }
+                Real rl_vmax = 0;   // the node voltages' scale: a leak current is at most Σg_off·that
+                for (Index i = 0; i < graph.num_nodes() && i < x.size(); ++i) rl_vmax = std::max(rl_vmax, std::abs(x[i]));
+                rl_l1.assign(ents.size(), 0);
                 for (const auto& [kk, ra, rb] : ms->mem) {
                     const auto k = static_cast<Size>(kk);
                     const auto a = static_cast<Size>(ra), c = static_cast<Size>(rb);
+                    bool l1k = false;
                     auto held = [&](Index r, Size s) -> Index {
                         // held: its currents meet KCL to 1e-6 of its own, or no conductance
                         // touches it at all (no OFF switch / diode with g_off > 0: a pin has
@@ -4702,12 +4726,21 @@ inline SimulationResult run_transient(
                         // held a 5e-5 A mismatch into g_off = 1e-6: 0.261 V for 50 V).
                         // update-3.0-follow-ups 13.13. (An unleaking set's currents
                         // were shared above to meet its KCL.)
-                        const bool cand = r != rg && rl_cn[s] >= 2 && !std::isnan(rl_cs[s]);
+                        // A single inductor into OFF leaks only carries a leak current at the
+                        // left limit (|i| <= 2·Σg_off·v_max: the factor 2 covers the leaks'
+                        // voltages, each at most v_max, on both sides): its 3e-13 s mode ends at
+                        // v = the far end's (Σ di/dt = 0), as the exact engine's row. A real
+                        // current forced into g_off (|i| >> that) keeps its i/g_off.
+                        const bool leak1 = rl_cn[s] == 1 && ms->leak[s]
+                                           && std::abs(rl_cs[s]) <= Real{2} * ms->gl[s] * rl_vmax;
+                        const bool cand = r != rg && (rl_cn[s] >= 2 || leak1) && !std::isnan(rl_cs[s]);
                         const bool kcl = std::abs(rl_cs[s]) <= Real{1e-6} * rl_cm[s];
-                        return cand && (kcl || !ms->leak[s]) ? r : Index{-1};
+                        l1k = l1k || (cand && leak1);
+                        return cand && (kcl || !ms->leak[s] || leak1) ? r : Index{-1};
                     };
                     rl_ka[k] = held(ra, a);
                     rl_kb[k] = held(rb, c);
+                    rl_l1[k] = l1k ? 1 : 0;
                     // the other side neither held nor ground's: a current forced
                     // into g_off there (an LLC's L_leak, the bridge OFF) keeps its
                     // pin (its i/g_off) and its ε slope still counts in the set
@@ -4869,7 +4902,10 @@ inline SimulationResult run_transient(
                     if (e2 <= Real{0.3} * (rl_x2 - x).cwiseAbs().maxCoeff()) x = Real{2} * x - rl_x2;
                 }
                 for (Size k = 0; rl_nset > 0 && k < ents.size(); ++k) {   // the unpinned currents: x0's
-                    if (rl_cut[k]) x[ents[k].inductor_branch_var_id] = rl_hist[2 * k + 1];   // (slot)
+                    // a leak1 member keeps the ε solve's own current: the set's shifted
+                    // history, the leak at the new voltages (x0's broke the row's KCL by
+                    // i_left - i_leak: 3.1e-7 A on the half-wave RL)
+                    if (rl_cut[k] && !rl_l1[k]) x[ents[k].inductor_branch_var_id] = rl_hist[2 * k + 1];   // (slot)
                 }
                 return x;
             };
