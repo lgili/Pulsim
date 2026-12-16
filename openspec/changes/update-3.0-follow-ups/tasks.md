@@ -1942,3 +1942,13 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   `loop_charges` over the whole jump. Records 6.667e-6 / 0 C (2 records) -> 6.000e-6 / 2.000e-6
   C (1 record, dW 3.6e-5 = oracle; trbdf2 same); ∫i(D2) -3.3e-17 -> 2.000e-6 C. pwl readings: 0
   moved. `test_pwl_shared_capacitor_charges.py`.
+- [x] (2) trbdf2 bridge re-entry charge / impulse 3.6 (wave 11 item 4). Print confirmed where the
+  charge is: not the rows but the right limit at the re-entry (sample 4), which read the event
+  probe's jump as λ/h_probe (i(D1) = -6.33e6 A); the step's trapezoid from it booked -1.58e-6 C.
+  No record: `project_diode_entry` took only V_th > V_f gaps. It now also takes a loop the event
+  probe moves by more than 1e-9 of the states' scale (a pair held OFF in the noise band while
+  the capacitor drooped). ∫i(V) -1.632e-6 -> -4.9984e-8 C (oracle -0.01·(5e-6 - 1.6e-9) =
+  -4.9984e-8; the 1.58e-11 C impulse through the source is item 5's shortcut); record D1/D4
+  1.582e-11 C = C·Δv. trbdf2 / esdirk43 readings: 0 moved; commutation golden unchanged.
+  Start mode (the diagnosis's part 1, pair ON at zero overdrive) not changed.
+  `test_trbdf2_bridge_reentry_charge.py`.

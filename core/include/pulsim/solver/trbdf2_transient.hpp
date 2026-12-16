@@ -3900,6 +3900,23 @@ inline SimulationResult run_transient_trbdf2(
                 const auto& dp = pool.diode_params(el);
                 gap = gap || models::SwitchedDiode::turn_on_voltage(dp) > dp.V_f;
             }
+            // V_th = V_f but the pair turned on late (held OFF in the noise band while the
+            // capacitor drooped 1.5e-5 V below a source): the event probe moves the loop
+            // capacitors by more than a located landing's round-off, and the right limit
+            // read that jump as λ/h_probe (-6.3e6 A, -1.58e-6 C booked on a 5e-13 s step)
+            if (!gap) {
+                Real r = 0, scale = 0;
+                for (Size j = 0; j < d->states.size(); ++j) {
+                    const auto& br = graph.branch(d->states[j]);
+                    const Real a = stamping::read_node_voltage(x, br.from) -
+                                   stamping::read_node_voltage(x, br.to);
+                    const Real c = stamping::read_node_voltage(x_sig, br.from) -
+                                   stamping::read_node_voltage(x_sig, br.to);
+                    r += static_cast<Real>(d->signs[j]) * (a - c);
+                    scale += std::abs(a) + std::abs(c);
+                }
+                gap = std::abs(r) > Real{1e-9} * scale;
+            }
             if (gap) caps.insert(caps.end(), d->states.begin(), d->states.end());
         }
         if (caps.empty()) return;
