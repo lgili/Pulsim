@@ -185,6 +185,21 @@ def test_half_wave_variable_step(engine):
     assert ev == pytest.approx([T_ON, T_OFF], abs=1e-8)
 
 
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2", "esdirk43", "dsed"])
+def test_half_wave_duty_is_the_conduction_angle(engine):
+    """duty_conducting over one period = (T_OFF - T_ON)·f (analytic). dsed runs
+    with its 1 mV band (V_th = V_F + 1e-3, turn-on at asin(V_th/V_PK)/W) and a
+    1 nF node capacitor (RC = 10 ns). pwl: one 1 us step per edge at most."""
+    V_th = V_F + 1e-3 if engine == "dsed" else 0.0
+    b = _half_wave(V_th, cap=(engine == "dsed"))
+    kw = dict(integrator="esdirk43") if engine == "esdirk43" else {}
+    r = _sim(b, 1.0 / F_AC, "trbdf2" if engine == "esdirk43" else engine, dt=1e-6, **kw)
+    t_on = math.asin(max(V_th, V_F) / V_PK) / W
+    duty = (T_OFF - t_on) * F_AC
+    tol = 2 * 1e-6 * F_AC if engine == "pwl" else 1e-6
+    assert _entry(_loss(b, r), "D1")["duty_conducting"] == pytest.approx(duty, abs=tol)
+
+
 def test_half_wave_dsed_with_a_band_matches_pwl():
     """DSED settles a zero-current turn-on only with a hysteresis band
     (V_th > V_f); with it the drop law holds and it matches pwl."""

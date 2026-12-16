@@ -833,3 +833,91 @@ def test_diode_traces_do_not_keep_their_result_alive():
     del r, traces, tr0
     gc.collect()
     assert ref() is None
+
+
+# ---------------------------------------------------------------------
+# A step counted by its start row alone is time-weighted
+# ---------------------------------------------------------------------
+
+class _Times:
+    def __init__(self, t):
+        self.times = t
+
+
+def _trace_with_times(t, i):
+    """A conductance-form trace (g_on = 1, V_f = 0, stamp ON throughout) whose
+    forward current is ``i`` at the sample times ``t``."""
+    i = np.asarray(i, dtype=float)
+    tr = _diode_state.DiodeStateTrace(branch_id=0, name="D", g_on=np.ones(i.size), g_off=1e-9,
+                                      V_th=0.0, v=i, closed=np.ones(i.size, bool))
+    res = _Times(np.asarray(t, dtype=float))
+    tr._ref = lambda: res
+    return tr
+
+
+def test_a_held_residual_does_not_count_the_step_after_it():
+    """boost_pfc_open_loop on pwl: the right-limit row after a turn-off holds the
+    residual a located current zero leaves (5e-5 A of 25 A, falling at 6e4 A/s:
+    gone in ~1 ns); the either-end rule counted the 2 us step after it."""
+    # 10 A falling 1 A/us down to a 2e-5 A residual at t = 10 us, then a 2 us step
+    t = [0.0, 1e-6, 10e-6, 12e-6, 14e-6]
+    tr = _trace_with_times(t, [10.0, 9.0, 2e-5, 1e-12, 1e-12])   # thr = 1e-5 A
+    np.testing.assert_array_equal(tr.conducting, [True, True, True, False, False])
+
+
+def test_a_current_ramping_to_zero_still_counts_its_last_step():
+    """The either-end rule's own case: the current falls at its incoming rate and
+    reaches zero at the end of the step (hold = the whole step)."""
+    t = [0.0, 1e-6, 2e-6, 3e-6]
+    tr = _trace_with_times(t, [3.0, 2.0, 0.4, 1e-12])   # 1.6 A/us: holds 0.25 of the step
+    np.testing.assert_array_equal(tr.conducting, [True, True, True, False])
+    tr = _trace_with_times(t, [2.0, 1.0, 0.6, 1e-12])   # 0.4 A/us: holds 1.5 steps, counted
+    np.testing.assert_array_equal(tr.conducting, [True, True, True, True])
+
+
+def test_a_turn_off_landing_counts_its_step_whole():
+    """voltage_doubler on pwl: the step ends ON the located zero (stamp ON there,
+    OFF after): the engine says the diode conducted to that end."""
+    t = [0.0, 50e-6, 100e-6, 100.166e-6, 150e-6]
+    i = [4.7e-2, 2.4e-2, 1.8e-5, 4.8e-10, -6e-9]
+    tr = _trace_with_times(t, i)
+    tr.closed = np.array([True, True, True, True, False])
+    tr.v = np.asarray(i)
+    np.testing.assert_array_equal(tr.conducting, [True, True, True, True, False])
+
+
+def _pfc_d1(engine):
+    import sys
+    from pathlib import Path
+    bench = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path[:0] = [str(bench / "tools")]
+    import v1_reader
+    case = v1_reader.load(bench / "circuits/switching/boost/boost_pfc_open_loop.yaml")
+    b, sfn, _ = case.build()
+    kw = dict(engine=engine, t_start=case.t_start, switch_fn=sfn)
+    if engine == "pwl":
+        kw["dt"] = case.dt
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, case.t_end, **kw)
+        duty = next(e for e in p.device_loss_summary(b, r)
+                    if e["name"] == "D1")["duty_conducting"]
+    cond = np.asarray(_diode_state.diode_state_trace(
+        b, _views_solved(r), 1, warn=False).conducting)
+    return duty, int(np.sum(cond[:-1] & ~cond[1:])), case
+
+
+def _views_solved(r):
+    from pulsim import _result_views
+    return _result_views.solved_part(r)
+
+
+def test_pfc_bridge_diode_duty_matches_the_exact_engine_on_pwl():
+    """Measured: pwl 0.460007 before (0.0013 above), 0.458700 after; dsed 0.458759."""
+    d_pwl, n_off, case = _pfc_d1("pwl")
+    d_ex, _, _ = _pfc_d1("dsed")
+    T = case.t_end - case.t_start
+    # half a step per turn-off: the rule's bound when the incoming fall rate holds
+    assert abs(d_pwl - d_ex) <= n_off * 0.5 * case.dt / T
+    # each held residual counted a whole step before: 0.0013 above, 22x the gap now
+    assert abs(d_pwl - d_ex) <= 2e-4
