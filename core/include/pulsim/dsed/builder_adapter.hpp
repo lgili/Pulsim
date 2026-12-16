@@ -1334,7 +1334,26 @@ public:
         ensure_current_resolved_();
         const LTIEntry& e = *current_entry_;
         const auto n = x.size();
-        const auto sc = port_scale_state(x0);
+        const auto W = [&](const Vector& y) {
+            if (e.energy_weight.rows() == n && e.energy_weight.cols() == n) return Real{0.5} * y.dot(e.energy_weight * y);
+            Real w = 0;
+            for (Index i = 0; i < n && static_cast<Size>(i) < e.state_mass.size(); ++i)
+                w += Real{0.5} * e.state_mass[static_cast<Size>(i)] * y[i] * y[i];
+            return w;
+        };
+        auto sc = port_scale_state(x0);
+        // A collapse that removes more than 1e-6 of the stored energy (the 1e-3 amplitude
+        // floor, squared) is an interruption whatever the circuit's vs·G current scale says:
+        // its inductor currents are judged on the state's own largest current. The forward
+        // converter's 3.15 A turn-off jump fell under 1e-3 of vs·g_on = 4800 A at 99 of 100
+        // edges (3.7 W unbooked); a DCM diode's located-zero residue (µA) moves ~1e-17 of the
+        // energy and stays out.
+        const Real w0 = W(x0);
+        if (w0 - W(x) > Real{1e-6} * w0) {
+            sc.iscale = Real{0};
+            for (Index i = 0; i < n && static_cast<Size>(i) < e.state_is_cap.size(); ++i)
+                if (!e.state_is_cap[static_cast<Size>(i)]) sc.iscale = std::max(sc.iscale, std::abs(x0[i]));
+        }
         ReinitRecord rec;
         rec.t = t;
         bool caps = false, inds = false;
@@ -1354,13 +1373,6 @@ public:
         const bool chain = proj_rec_open_ && proj_rec_idx_ + 1 == proj_log_.size()
                            && proj_log_.back().t == t;
         const bool restart = chain && !(x0 == proj_rec_xout_);
-        const auto W = [&](const Vector& y) {
-            if (e.energy_weight.rows() == n && e.energy_weight.cols() == n) return Real{0.5} * y.dot(e.energy_weight * y);
-            Real w = 0;
-            for (Index i = 0; i < n && static_cast<Size>(i) < e.state_mass.size(); ++i)
-                w += Real{0.5} * e.state_mass[static_cast<Size>(i)] * y[i] * y[i];
-            return w;
-        };
         // the jump's volt-seconds at every node (res.avg of v(node) adds them): any
         // inductor move, a chained round under the floor too
         const Vector d = x - x0;

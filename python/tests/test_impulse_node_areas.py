@@ -41,9 +41,6 @@ def _run(name, eng):
 @pytest.mark.parametrize("eng", list(ENG))
 @pytest.mark.parametrize("name", list(CIR))
 def test_switch_node_average_closes_the_flux_balance(name, eng):
-    if (name, eng) == ("forward_converter", "dsed"):
-        pytest.xfail("dsed books 1 of the forward converter's 100 turn-off jumps as a record "
-                     "(update-3.0-follow-ups: the others are not projections)")
     L1, M = CIR[name]
     case, b, r = _run(name, eng)
     names = list(b.state_var_names())
@@ -53,6 +50,27 @@ def test_switch_node_average_closes_the_flux_balance(name, eng):
     assert float(r.avg("v(sw_drain)")) == pytest.approx(24.0 - lam / T, abs=2e-3)
     assert float(r.integral("v(sw_drain)")) == pytest.approx(24.0 * T - lam, abs=2e-3 * T)
 
+
+
+def test_dsed_forward_converter_books_every_turn_off_jump():
+    """Each SW turn-off collapses the 10 ps leakage mode (3.56 A -> 0.41 A); the jump moved
+    less than 1e-3 of the circuit's vs*g_on current scale (4800 A), so 99 of 100 wrote no
+    record and 3.7 W left the ledger (booked 13.63 W). Oracle: source energy minus the
+    energy stored at t_end (T1 with its mutual term, C_out, L_o), from a start at rest."""
+    case, b, r = _run("forward_converter", "dsed")
+    names = list(b.state_var_names())
+    x = np.asarray(r.states)[-1]
+    ip, is_ = x[names.index("I(T1.p)")], x[names.index("I(T1.s)")]
+    w_end = (0.5 * 200e-6 * (ip**2 + is_**2) + 190e-6 * ip * is_
+             + 0.5 * 100e-6 * x[names.index("V(out)")] ** 2
+             + 0.5 * 47e-6 * x[names.index("I(L_o)")] ** 2)
+    T = case.t_end - case.t_start
+    oracle = (24.0 * float(r.avg("i(T1.p)")) * T - w_end) / T
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        booked = sum(e.get("P_avg", 0) + e.get("P_impulse_avg", 0) for e in p.device_loss_summary(b, r))
+    assert sum(rec.kind == "cut_set" for rec in r.reinit_records) == 100
+    assert booked == pytest.approx(oracle, rel=1e-4)
 
 def _rl_cut():
     # V 12 - R 10 - L 100u - n - Q (no diode), Q opens at 5 us with i(L) = 0.4722 A
