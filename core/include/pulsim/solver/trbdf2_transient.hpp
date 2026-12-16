@@ -4231,11 +4231,38 @@ inline SimulationResult run_transient_trbdf2(
         if (err_keep) newton_last_error = newton_last_error_box[2]; else newton_last_error.clear();
         step_ctx = ctx_keep;
         n_newton_start_retries = start_retries_keep;
+        // A capacitor the zero-start probe moved by round-off only (|dv| within 4 ulp of its
+        // nodes: Cth -3.55e-15 V on a 25 V node) keeps its init slot (hist_ds, taken before
+        // the probe's slots): the probe wrote 2C·dv/h = -0.70 mA, the first step's estimate
+        // read it as 7 V/s and was retaken 8 times (13.31, decided by Cth's last bit).
+        // shortcut: a sensitivity run keeps the probe's slot (its mirrored stage is not
+        // reset), until sens can drop one entry's slot
+        auto quiet_noise_slots = [&](const Vector& xa, const Vector& xb) {
+            if (sens.on()) return;
+            std::vector<pwl::HistoryEntry> hv;
+            history.snapshot_into(hv);
+            bool any = false;
+            for (Size i = 0; i < hv.size() && i < hist_ds.size(); ++i) {
+                auto& e = hv[i];
+                if (e.kind != pwl::DevicePool::StoredKind::Capacitor) continue;
+                const Real band = Real{4} * std::numeric_limits<Real>::epsilon()
+                    * std::max(std::abs(stamping::read_node_voltage(xa, e.from))
+                                   + std::abs(stamping::read_node_voltage(xa, e.to)),
+                               std::abs(stamping::read_node_voltage(xb, e.from))
+                                   + std::abs(stamping::read_node_voltage(xb, e.to)));
+                if (std::abs(entry_v(e, xb) - entry_v(e, xa)) > band) continue;
+                any = any || e.i_prev != hist_ds[i].i_prev;
+                e.i_prev = hist_ds[i].i_prev;
+            }
+            if (any) history.restore(hv);
+        };
         if (refresh && commit) {
             const SwitchStateMask& m = *start_probe_m;
             const Vector x0 = x;
             const SwitchStateMask m0 = x_mask;
+            history.snapshot_into(hist_ds);
             step::commit(history, hs, x_trial, dtp, pwl::TrBdf2Stage::Trapezoidal);
+            quiet_noise_slots(x0, x_trial);
             if (sens.on()) [[unlikely]] {   // the probe is a trapezoidal step
                 sens.begin_step(t, x);
                 sens_stage(0, step::psi_trapezoidal(dtp), m, dtp, x_trial, t_plus);
@@ -4268,7 +4295,9 @@ inline SimulationResult run_transient_trbdf2(
                            x_trial, t_plus);
                 sens.adopt_stage_slots();
             }
+            history.snapshot_into(hist_ds);
             history.restore(hist_rec);   // the probe's slots, the states are x's
+            quiet_noise_slots(x, x_trial);
             if (lt) lt->slots_rewritten();
             // as the gate edge's slots-only path: the first step under this
             // mode takes them, and a snapshot before the first commit says

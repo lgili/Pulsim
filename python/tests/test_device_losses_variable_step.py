@@ -286,20 +286,39 @@ def test_a_kicked_junction_costs_the_interpolation_test_no_rejects(kw):
     booked over the step before as a power over this one (E/h) and each edge's impulse
     jumps its node, so the stage-point interpolation test rejected steps around every
     edge: 320 rejects at the defaults, 732 at rtol 1e-8 (3.1.0 + the test: 192 / 672).
-    A kicked thermal network is left to the LTE: 0 / 0. n_reject over round-off draws 0..60:
-    0 on all 61 at the defaults; at rtol 1e-8 two clusters, 0 (28 draws) and 8 (33): the 8
-    are the first step after the 1e-15 s start probe, retaken from 1.0e-8 s down to 1.4e-11 s
-    because Cth's derivative slot reads one ulp of its 25 V nodes over the probe as 2C*ulp/h
-    = 0.70 mA (no interpolation reject in either). Bound 16: twice the upper cluster, on no
-    cluster edge (10 sat 2 above it, review 2026-12-11u M3). The stored peak is the exact
+    A kicked thermal network is left to the LTE: 0 / 0, and 0 rejects on round-off draws
+    0..60 (before wave 12, 8 on 33 draws at rtol 1e-8: the start probe wrote one ulp of Cth's
+    25 V nodes as a 2C*ulp/h = 0.70 mA slot, now kept at its init value). The stored peak is the exact
     engine's (measured within 3.1e-6 K; 3.4e-5 K before) and T_j at the end within
     2.6e-5 K at the defaults, 2.6e-7 K at rtol 1e-8."""
     tr, ex = _tr_and_exact(kw)
     st = tr._trbdf2_stats
-    assert st["n_interp_rejects"] == 0 and st["n_reject"] <= 16
+    assert st["n_interp_rejects"] == 0 and st["n_reject"] == 0
     tj, tx = np.asarray(tr.v("tj")), np.asarray(ex.v("tj"))
     assert abs(tj.max() - tx.max()) <= 2e-5
     assert abs(tj[-1] - tx[-1]) <= (1e-4 if not kw else 5e-6)
+
+
+@pytest.mark.parametrize("k", [0, 1, -1, 3])
+def test_start_probe_keeps_a_noise_capacitor_slot(k, monkeypatch):
+    """13.31: Cth x (1 + k 2.2e-16). At k = 1 the 1.01e-15 s start probe moved Cth by one ulp
+    of its 25 V nodes (-3.55e-15 V), wrote it as the slot 2C dv/h = -0.70 mA, and the first
+    step was retaken 8 times (1.0e-8 -> 1.39e-11 s). The slot keeps its init value."""
+    o = p.CircuitBuilder.add_capacitor
+
+    def cap(self, *a, **kw):
+        a = list(a)
+        if a[0] == "Cth":
+            a[3] = a[3] * (1.0 + k * 2.2e-16)
+        return o(self, *a, **kw)
+    monkeypatch.setattr(p.CircuitBuilder, "add_capacitor", cap)
+    b, fn = _chopper_heat()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, T_END, switch_fn=fn, engine="trbdf2", rtol=1e-8, atol=1e-11)
+    t = np.asarray(r.times)
+    assert r._trbdf2_stats["n_reject"] == 0
+    assert t[2] - t[1] > 1e-9
 
 
 def test_a_junction_with_a_power_delivered_stage_keeps_the_interpolation_test():

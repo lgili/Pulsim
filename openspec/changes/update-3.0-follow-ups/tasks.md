@@ -1969,3 +1969,13 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   cl_buck SH/Dfw, sepic/cuk S1, half-bridge D1, active-clamp D_rect/R_sec/T1.s i_avg 1e-5),
   psfb max v(p)/v(s*) (+2 %, already 70 % off dsed), chatter-gap counts. trbdf2: 0 moved.
   `test_esdirk43_rcd_turn_off_decay.py`.
+- [x] (4) `trbdf2-start-probe-noise-slot.md` / 13.31: confirmed by its print (draw k = 1: Cth dv
+  -3.55e-15 V over the 1.01e-15 s probe, slot i_prev -7.04e-4 A; draws 0, -1, 3: dv 0, slot 0).
+  Both start-probe branches (commit and slots-only) now put back the init slot of a capacitor
+  whose dv is within 4 ulp of its nodes (either state). n_reject over fuzz draws 0..60 at rtol
+  1e-8: 8 on 33 draws -> 0 on 61; the kicked-junction test's bound 16 -> == 0 (no derivation
+  needed: tightened). trbdf2 readings: 1 moved (chopper_with_rc_snubber Rsn P_avg, below the
+  printed 6 digits); esdirk43 (against item 3's sweep): 4 on the same snubber, rel <= 2e-5
+  (i_avg toward dsed, i_rms / P_avg / E_total away). Not graded by an oracle: a round-off
+  slot's removal, 3 orders below the snubber's 3 % gap to dsed. Sensitivity runs keep the
+  probe's slot (shortcut in the code). `test_start_probe_keeps_a_noise_capacitor_slot`.
