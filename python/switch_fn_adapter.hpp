@@ -91,6 +91,23 @@ inline SwitchFnAdapter adapt_switch_fn(const pybind11::object& obj) {
     return a;
 }
 
+/// A Python schedule's `next_edge_after` method; a return that is not a number
+/// (None, a string) is refused by name, not left to pybind's anonymous cast error.
+inline std::function<pulsim::Real(pulsim::Real)> py_next_edge(const pybind11::object& obj) {
+    namespace py = pybind11;
+    return [fn = obj.attr("next_edge_after").cast<std::function<pulsim::Real(pulsim::Real)>>()](
+               pulsim::Real t) {
+        try {
+            return fn(t);
+        } catch (const py::cast_error&) {
+            throw std::invalid_argument(
+                "switch_fn.next_edge_after(t) must return a number (the first edge strictly "
+                "after t, or +inf for no more edges); it returned another type at t = " +
+                std::to_string(t));
+        }
+    };
+}
+
 /// Same, refusing every mask whose width is not `num_switches`.
 inline SwitchFnAdapter adapt_switch_fn(const pybind11::object& obj,
                                        pulsim::Size num_switches) {

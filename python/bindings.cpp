@@ -5786,8 +5786,7 @@ void init_module(py::module_& m) {
             std::function<Real(Real)> next_edge_fn =
                 std::move(adapted.next_edge);
             if (!next_edge_fn && py::hasattr(switch_fn_obj, "next_edge_after")) {
-                next_edge_fn = switch_fn_obj.attr("next_edge_after")
-                                   .cast<std::function<Real(Real)>>();
+                next_edge_fn = pulsim_bindings_common::py_next_edge(switch_fn_obj);
             }
             // add-discontinuity-restart-rule: a b_extra_fn may DECLARE
             // its jumps with a `next_jump_after(t)` attribute (first
@@ -8062,8 +8061,7 @@ void init_module(py::module_& m) {
             const SwitchScheduleFn switch_fn = std::move(adapted.fn);
             std::function<Real(Real)> next_edge_fn = std::move(adapted.next_edge);
             if (!next_edge_fn && py::hasattr(switch_fn_obj, "next_edge_after")) {
-                next_edge_fn = switch_fn_obj.attr("next_edge_after")
-                                   .cast<std::function<Real(Real)>>();
+                next_edge_fn = pulsim_bindings_common::py_next_edge(switch_fn_obj);
             }
             BExtraFn b_extra_fn;
             std::function<Real(Real)> b_extra_next_jump;

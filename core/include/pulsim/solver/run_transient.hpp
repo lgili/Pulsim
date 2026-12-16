@@ -1261,8 +1261,8 @@ inline SimulationResult run_transient(
     std::array<Real, kMaxStepEvents> ev_s{};
     // An oracle edge whose own state still reads the old side at the reported instant (a
     // state late against the report, by round-off or more): the instant its new state is
-    // read at instead, just before the next reported edge (the oracle reports no change
-    // between the two, so a state late by less than that gap has flipped there).
+    // read at instead, the middle of the gap to the next reported edge (before_next: a
+    // state late by less than half that gap has flipped there, one early has not).
     std::array<Real, kMaxStepEvents> rd_from{}, rd_at{};
     Size n_rd = 0;
     // The state the oracle edges left at the end of the last step (est_m) and an instant the
@@ -1278,12 +1278,19 @@ inline SimulationResult run_transient(
         }
         return e;
     };
-    // 1e-3 of the gap short of the next edge: past any round-off of that edge's own state
-    // (an early flip there would read as this edge's), within a lag of 0.999 of the gap
+    // The middle of the gap to the next reported edge: a state late at e by less than half
+    // the gap has flipped there, and one early at e_next has not (a read just short of
+    // e_next took another switch's early flip as this edge's and held it: duty -0.18 of
+    // the run with one leg 0.3 step early and one 0.5 step late). After the last edge
+    // (+inf: no more edges) the state holds to t_end, read there.
     auto before_next = [&](Real e, Real e_next) PULSIM_STEP_DRIVER -> Real {
-        if (!std::isfinite(e_next)) return e + opts.dt;
-        return e_next - std::max(Real{1e-3} * (e_next - e),
-                                 Real{64} * std::numeric_limits<Real>::epsilon() * std::abs(e_next));
+        if (!std::isfinite(e_next)) return std::max(e + opts.dt, opts.t_end);
+        return e + Real{0.5} * (e_next - e);
+    };
+    // F-T-2: the oracle's answer is the first edge strictly after s, or +inf (NaN, -inf
+    // and an instant at or before s gave silent wrong duties): refused by name
+    auto next_edge = [&](Real s) PULSIM_STEP_DRIVER -> Real {
+        return events::require_after(s, next_edge_fn(s), events::Kind::GateEdge);
     };
     // the split with pulse ramps: the step's hard events (gate edges, jumps); a cluster of
     // ramp corners only is not a time event, its interval starts from a continuous state
@@ -6119,7 +6126,7 @@ inline SimulationResult run_transient(
                     // passes it (an SPWM oracle bisects on every call).
                     if (!(edge_from <= t_prev && t_prev < edge_next)) {
                         edge_from = t_prev;
-                        edge_next = next_edge_fn(t_prev);
+                        edge_next = next_edge(t_prev);
                     }
                     // (the solve reads gate_t's mask again: a memo hit, no added call)
                     topology::SwitchStateMask gate_mask = gate_at(gate_t);
@@ -6148,7 +6155,7 @@ inline SimulationResult run_transient(
                     Real e = edge_next;
                     if (e < t) {
                         for (Size q = 0; q < 4 * kMaxStepEvents && e < t; ++q) {
-                            const Real e_next = next_edge_fn(e);
+                            const Real e_next = next_edge(e);
                             if (e < t - snap_piece) {
                                 // A no-op edge (same mask both sides) is
                                 // not an event.
@@ -6159,7 +6166,7 @@ inline SimulationResult run_transient(
                                     // reported edge and state disagree by round-off ((k+D)P
                                     // against (t/P) % 1 < D) still reads the old state there,
                                     // and the switch was held to the next step (duty +4.4 % at
-                                    // D = 0.3612, 1 us). Its new state is read just before the
+                                    // D = 0.3612, 1 us). Its new state is read mid-gap to the
                                     // next reported edge (rd_at); a no-op edge stays one.
                                     const Real e_m = before_next(e, e_next);
                                     if (e_m > e) {
@@ -6215,7 +6222,7 @@ inline SimulationResult run_transient(
                             ++result.n_gate_events;
                             // the next step's oracle query, made here (it reuses the memo)
                             edge_from = t;
-                            edge_next = next_edge_fn(t);
+                            edge_next = next_edge(t);
                             e0 = t;
                             en = edge_next;
                         }

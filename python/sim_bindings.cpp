@@ -516,8 +516,7 @@ void init_module(py::module_& m) {
                 // native edges only (as run_transient_trbdf2 does).
                 if (!edge && s.plan().engine == sim::Engine::FixedTrap
                     && py::hasattr(fn, "next_edge_after")) {
-                    edge = fn.attr("next_edge_after")
-                               .cast<std::function<Real(Real)>>();
+                    edge = pulsim_bindings_common::py_next_edge(fn);
                 }
                 s.set_switch_fn(std::move(a.fn), std::move(edge));
             },
