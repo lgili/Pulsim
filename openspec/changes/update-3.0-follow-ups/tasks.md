@@ -1899,3 +1899,18 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   fc253be5, but test_leak_mode_right_limit_resolution fails pwl buck/boost at g_off 1e-7 and
   1e-5 (row reads 0 V where dsed holds 33..35 V): the proviso fails, not landed. Accepted as a
   sampling artefact; no code change.
+- [ ] (1) Light-load bridge beyond 1e5 Ω, not fixed. The guess (the first step after a located
+  turn-on keeps the pre-event size) is CONTRADICTED for trbdf2 by the rows (R 3e5, 1 mF, dsed
+  windows 27.89 us at 14974 + k·10000 us): at the two missed windows one step (from -3.80 us,
+  ~92 us) crosses the whole window with the pair reverse at t, t+γh and t+h. Tried (patch kept:
+  `.scratch/w11/item1_attempt.patch`, not landed): (a) a parabola through the three readings of
+  each OFF diode and OFF pair sum, retaking the step to end at a forward vertex — it fires
+  (t 24.97035 ms, h 100 -> 29.7 us) and the retaken step ends with D1 +1.18 mV, D4 +2.13 mV
+  forward, but no turn-on follows: the next step (h 1 us) holds them because noise_at reads
+  7.5e-2 V (the island bound grows as 1/h) against a 3.3 mV pair overdrive; (b) admitting a pair
+  whose committed sum clears its held tolerance in the held path: no change (8 of 10 at 3e5,
+  6 of 10 at 1e6). Next: the turn-on after the retake must be taken on the pair's sum where
+  it is decided (decide_diodes / the held path's re-decision), not only in the locator.
+  esdirk43 at 1e6: the turn-on lands at the window start (sum +7.7e-9 V) and the next step
+  (26.7 us) overruns a 16 us window; the pair's whole conduction current (<= 1.4e-4 A =
+  C·dv/dt) is below the ON diodes' held bound, so its turn-off is never a clear crossing.
