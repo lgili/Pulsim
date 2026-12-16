@@ -532,3 +532,9 @@ Hand-written; kept by `render`.
   the `@legacy` columns. The pytest section is the plain suite of this tree (nothing is injected when the
   profile is the default); the 523-failure table it replaced was a cached run of an earlier state of this
   branch. Not re-run here: the pytest run itself was made before this rehearsal, on the same commit.
+- **`thermal/long_run_drift_buck.yaml` is measured alone (F-R-5; harness, not the engine).** Its
+  reference + truth phase (0.1 s at `dt` = 1e-6; `differential_runner.reference`, then the
+  `exact_truth` solver) took 2763 s (46 min) at a 3.27 GB peak, measured alone on `cbdce080`
+  (`next_defaults_rehearsal run --circuits thermal/long_run_drift_buck.yaml` under
+  `/usr/bin/time -l`; its 28 cells agree). That is over the batch rule (30 min / 3 GB), so it is run by itself with `--circuits`, `--jobs 1` and a `--cell-timeout` above 3000
+  s, never inside a set-wide batch.

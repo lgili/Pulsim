@@ -530,6 +530,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   (lines 117-134; exact engine at its default options; reason F-SB-3, while CHANGELOG.md
   "Exact engine: every event projection is recorded, rule on or off (F-R-3, F-SB-3)" says the
   projection is now recorded)
+  - 2026-12-16 (Python line): the `[0.0-pwl]` cell of `test_reference_bridge_charge_and_source_kcl` carries no mark any more (passes, `--runxfail` not needed); the `rl_load-dsed` mark is re-labelled to this task (the case still fails without it: left -0.3138 V, right -3.1e-6 V at 10.0999 ms, no record). Still open: every other mark named here fails with the mark off (two `test_the_overlap_of_d2_and_d6_is_kept`, `test_parasitic_cut_does_not_depend_on_t_end`, the two bridge cells of `test_branch_form_switch.py`), so each needs a C++ fix or the owner's acceptance row
 - [x] 9.13 A default-configuration mark with no finding id: under the event split (on by
   default with the restart rule) a current that a diode stops (1 A in 1 µH into 100 V + 1 kΩ,
   stopped at 2.4 ns) books a false 0.605 µJ record; the samples are right. Non-strict mark on
@@ -544,7 +545,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
     became a jump. A piece that ends at its own inductor's rest (|i| within the stop tolerance) now counts as
     stopped: no record (was 6.05e-7 J); the mark is off; the decay-into-a-resistor controls still record
 
-- [ ] 9.14 F-R-5 (harness, not the engine; no test mark, lost when the release change's
+- [x] 9.14 F-R-5 (harness, not the engine; no test mark, lost when the release change's
   `FINDINGS.md` was retired, restored 2026-12-10 after review): the next-defaults rehearsal's
   reference + truth phase of `thermal/long_run_drift_buck.yaml` (0.1 s at `dt` = 1e-6;
   `differential_runner.reference`, then the `exact_truth` solver) took 2763 s (46 min) at a

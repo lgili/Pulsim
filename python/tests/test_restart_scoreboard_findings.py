@@ -116,7 +116,8 @@ def test_a_scheduled_switch_edge_is_placed_at_the_edge(kw):
 
 
 F_SB_3 = pytest.mark.xfail(strict=True, reason=(
-    "finding F-SB-3: at a diode turn-off behind a transient shorter than the step "
+    "open (update-3.0-follow-ups 9.12; the F-SB-3 record is closed, this case still has none): "
+    "at a diode turn-off behind a transient shorter than the step "
     "(diode_half_wave_rl_load L1*g_off = 1 ns), the engine records as the right limit a value the "
     "truth does not have there (dsed V(out): truth -0.314 V, engine -3.1e-6 V, the projected value) "
     "and writes no projection record at the turn-off instant"))
