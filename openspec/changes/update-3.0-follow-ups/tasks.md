@@ -1596,3 +1596,21 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   (4) test_esdirk43_is_exempt still passes but its claim is now false: rename/reword.
   Tests: python/tests/test_spike_energy_balance.py (flyback x2 integrators, ll13 avg x2, ll13
   switch energy x2). Patch copy: .scratch/q/fix2_wip.patch.
+  Progress 2026-12-16 (80fc951d..a7a304a2): (1) buck golden entry re-recorded with the reason
+  in the test (57 of 557 digests, the same with only the WIP; mosl1 unchanged). Sensitivity
+  runs now take the BE commit too (stage psi_backward_euler_on(2 dtp)): the 8 audit cells pass.
+  (2) seeds 4/17/19: one probe failed its Newton test at 1e8 V (round-off) and was retaken
+  100x = one BE step of 23 tau; a Newton failure is now retaken at 2x first. FUZZ 0..60: all
+  pass, ratio 0.944..0.991. (3) ESDIRK43's test now starts only at a gate edge whose probe
+  moved the states (probe_moved): VSI dead-band 2389 V -> 571 V (dsed 557). STILL OPEN:
+  es llc_half_bridge_zvs D_hi i_peak 7.56 A (dsed 2.23) and D_hi/D_lo i_avg +0.8 % away:
+  the S_lo turn-off's probe moves Coss by 3e-5 V (probe_moved is true without a spike), the
+  test changes the step sequence, and the D_hi turn-on is then landed 1.4 ps late (mid
+  400.008 V, 8 mV x g_on 1000 S). Event-landing tolerance, not the spike rule; candidates:
+  arm only when the probe's node voltages leave the run's scale (a real L/R_off spike), or
+  tighten the diode landing. (4) renamed test_esdirk43_tests_only_after_a_fast_gate_edge.
+  Other: design-KPI pss test pinned under the documented 1e-7 floor; MMC THD test bounds
+  L2's move by the dead-time square wave (L2 < L1 is the right sign). Not checked:
+  forward_converter switch loss 7.04 W (tr) / 7.07 W (es) against the table's 6.5-7.0 W
+  balance; ll13 avg v(sec)/v(sw_out) 34.6 -> 37.2 V have no oracle computed; edge_limits=True
+  numbers in CHANGELOG/known-limitations (1020 V, 23 250 W) not re-measured.
