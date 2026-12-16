@@ -492,6 +492,8 @@ def core_loss_jiles_atherton(result,
     -------
     BHLoopResult
     """
+    from ._recorders import refuse_decimated
+    refuse_decimated(result, "core_loss_jiles_atherton")
     times_raw = result.times
     states_raw = result.states
     if hasattr(states_raw, "shape"):

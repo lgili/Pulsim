@@ -123,8 +123,8 @@ computed afterwards from the stored rows would alias with the
 switching (a 1 µs buck at `m = 10` read its switch node at −0.020 V
 for 11.977 V), so on `engine='pwl'` with `m > 1` `res.avg`, `res.rms`,
 `res.integral`, `res.minmax`, `device_loss_summary`,
-`steady_state_stats`, `with_event_limits` and `analyze_harmonics` (every
-helper given the result) refuse (`UnsupportedError`,
+`steady_state_stats`, `with_event_limits`, `analyze_harmonics` and
+`core_loss_jiles_atherton` (every helper given the result) refuse (`UnsupportedError`,
 `feature='store_every'`; `res.store_every` says `m`). Helpers given only
 arrays (`time_average(t, y)`, `time_rms(t, y)`) cannot know the run was
 decimated and read the rows as they are. `res.at` and `res.v()` /

@@ -288,12 +288,12 @@ class _RoundoffEdgeGate:
 @pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
 @pytest.mark.parametrize("D", [0.37, 0.3612])
 def test_a_user_edge_the_state_reads_late_by_round_off_still_switches_there(engine, D):
-    """pwl held the old state to the next grid step whenever the state at the reported
-    edge read the old side (duty 0.3612 read 0.37709 at 1 us; 0.37 read 0.37175, edges on
-    grid points among them). It now reads the new state halfway to the next edge.
-    Duty from the circuit, exact for a half bridge into L + R: D = ((R + r) * avg(i) +
-    L * di / T) / V; the same schedule without next_edge_after reads it within 1e-7 on
-    both engines (4e-12 on pwl with it now)."""
+    """pwl reads the state at the reported edge, as 3.1.0 did: where it still reads the
+    old side by round-off the switch is held to the next grid step (duty 0.3612 reads
+    0.37709 at 1 us, 0.37 reads 0.37175). The unreleased cures of this were withdrawn:
+    each read some other disagreeing schedule worse than 3.1.0 (known-limitations.md).
+    trbdf2 is exact. Duty from the circuit, exact for a half bridge into L + R:
+    D = ((R + r) * avg(i) + L * di / T) / V."""
     V, R, L, RON, P = 20.0, 10.0, 10e-3, 1e-3, 5e-5
     b = p.CircuitBuilder()
     b.add_voltage_source("V1", "bus", "0", V)
@@ -306,7 +306,9 @@ def test_a_user_edge_the_state_reads_late_by_round_off_still_switches_there(engi
     a, c = 2e-3, 6e-3
     ia, ic = np.interp([a, c], np.asarray(r.times), np.asarray(r.i("L1")))
     d = ((R + RON) * r.avg("i(L1)", a, c) * (c - a) + L * (ic - ia)) / (V * (c - a))
-    assert abs(d - D) < 1e-6, d
+    # pwl: 3.1.0's measured error (0.01589 / 0.00175); a regression above it fails
+    bound = 1e-6 if engine == "trbdf2" else {0.3612: 0.0159, 0.37: 0.00176}[D]
+    assert abs(d - D) < bound, d
 
 
 class _ShiftedEdgeGate(_RoundoffEdgeGate):
@@ -324,18 +326,12 @@ class _ShiftedEdgeGate(_RoundoffEdgeGate):
 @pytest.mark.parametrize("sign", [1, -1], ids=["late", "early"])
 @pytest.mark.parametrize("lag", [1, 63, 65, 1e3, 1e6, "0.1", "0.5", "0.999", "1.5", "8.9"])
 def test_a_user_edge_switches_there_whatever_the_state_lag(lag, sign):
-    """pwl read a disagreeing edge's new state 64 ulp past it, so a state that flipped 65
-    ulp late was held to the next step (a cliff at 64 ulp: duty -1.2e-3 from 63 ulp on). A
-    late state is now read just before the next reported edge; a step start that reads the
-    next edge's early state, or the last edge's late one, keeps the state the edges left
-    (an early state across the grid point, a tenth of a step: -1.2e-3 before; half a step
-    late read +1.27e-2 with the midpoint read of 4b5e0e74). Lags in ulp of the edge time
-    (6e-3 s) and in steps of 1 us, up to 8.9 steps; D = 0.3612 at 20 kHz, so a late lag
-    also reads the run's start (t = 0, an edge) on the old side. Within the run a lag up to
-    just under the gap to the neighbouring edge is read right; at the start only one below
-    half the distance to the first reported edge (9.03 steps here: the start's middle tells
-    late from early; 17.9 steps inverts the switch, documented). Duty from the circuit as
-    above; measured +3.0e-13 at every lag in both directions."""
+    """pwl reads a state that lags its reported edges as 3.1.0 did, at the edges and the
+    step samples: a late flip is taken at the next step start (-1.2e-3 of the run here),
+    an early one exactly unless it crosses a grid point (lags in ulp of the edge time,
+    6e-3 s, and in steps of 1 us; D = 0.3612 at 20 kHz). The bounds are 3.1.0's measured
+    errors (0.0188 at 0.999 step late, otherwise 1.2e-3 or 3e-13); a regression above
+    them fails."""
     D, P, dt = 0.3612, 5e-5, 1e-6
     b = p.CircuitBuilder()
     b.add_voltage_source("V1", "bus", "0", 20.0)
@@ -351,14 +347,29 @@ def test_a_user_edge_switches_there_whatever_the_state_lag(lag, sign):
                        switch_fn=_ShiftedEdgeGate(b, D, P, sign * shift))
     ia, ic = np.interp([a, c], np.asarray(r.times), np.asarray(r.i("L1")))
     duty = ((10.0 + 1e-3) * r.avg("i(L1)", a, c) * (c - a) + 10e-3 * (ic - ia)) / (20.0 * (c - a))
-    assert abs(duty - D) < 1e-9, duty - D
+    bound = 0.0189 if (lag, sign) == ("0.999", 1) else 1.2e-3 + 1e-9
+    assert abs(duty - D) < bound, duty - D
 
 
-class _SpuriousEdgeGate(_ShiftedEdgeGate):
+class _ExactEdgeGate(_RoundoffEdgeGate):
+    """The state read from the same edge expressions the oracle reports: ON from j P,
+    OFF from (j + D) P, so it agrees with every reported edge exactly."""
+
+    def __call__(self, t):
+        k = math.floor(t / self.P)
+        last = max((c, on) for j in (k - 1, k, k + 1)
+                   for c, on in ((j * self.P, True), ((j + self.D) * self.P, False)) if c <= t)
+        m = p.SwitchStateMask(2)
+        m.set(self.i1, last[1])
+        m.set(self.i2, not last[1])
+        return m
+
+
+class _SpuriousEdgeGate(_ExactEdgeGate):
     """The schedule also reports a no-op edge at (k + s) P (no state change there)."""
 
-    def __init__(self, b, D, P, lag, s):
-        super().__init__(b, D, P, lag)
+    def __init__(self, b, D, P, s):
+        super().__init__(b, D, P)
         self.s = s
 
     def next_edge_after(self, t):
@@ -386,28 +397,30 @@ def _duty(r, a, c):
 @pytest.mark.parametrize("D,s", [(0.25, 0.3125), (0.25, 0.0125), (0.25, 0.5), (0.3612, 0.37), (0.3612, 0.005)])
 def test_a_reported_edge_with_no_state_change_moves_nothing(D, s):
     """With an exact state callable, a spurious edge (no state change) reported beside the
-    real ones is a no-op: the run is bit-identical to the same schedule without it. 4b5e0e74
-    held a real edge on a grid point to the spurious edge when it was the next step's first
-    (duty +-1.25e-2 at P = 40 steps, D = 0.25; review 2026-12-12d)."""
+    real ones is a no-op: the run is bit-identical to the same schedule without it (an
+    unreleased lag cure held a real grid-point edge to such an edge, duty +-1.25e-2 at
+    P = 40 steps, D = 0.25; review 2026-12-12d)."""
     P, dt, c = (40e-6 if D == 0.25 else 5e-5), 1e-6, 6e-3
     b = _half_bridge()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        r0 = p.simulate(b, c, dt, engine="pwl", switch_fn=_ShiftedEdgeGate(b, D, P, 0.0))
-        r1 = p.simulate(b, c, dt, engine="pwl", switch_fn=_SpuriousEdgeGate(b, D, P, 0.0, s))
+        r0 = p.simulate(b, c, dt, engine="pwl", switch_fn=_ExactEdgeGate(b, D, P))
+        r1 = p.simulate(b, c, dt, engine="pwl", switch_fn=_SpuriousEdgeGate(b, D, P, s))
     np.testing.assert_array_equal(np.asarray(r1.times), np.asarray(r0.times))
     np.testing.assert_array_equal(np.asarray(r1.states), np.asarray(r0.states))
     assert abs(_duty(r1, 2e-3, c) - D) < 1e-9
 
 
-@pytest.mark.parametrize("lag", [0.0, 0.05, -0.05, 63 * 2.220446049250313e-16 * 6e-3 / 1e-6])
-def test_a_pulse_shorter_than_a_step_keeps_its_width_whatever_the_state_lag(lag):
-    """A 0.4-step pulse (D = 0.008 at P = 50 steps) whose state is late by 63 ulp or 0.05
-    step read +9.5e-4 on 4b5e0e74; both edges inside one step switch at the reported
-    instants (lag in steps of 1 us)."""
+@pytest.mark.parametrize("lag,bound", [(0.0, 0.0076), (0.05, 0.0041), (-0.05, 1e-9),
+                                       (63 * 2.220446049250313e-16 * 6e-3 / 1e-6, 0.0041)])
+def test_a_pulse_shorter_than_a_step_reads_no_worse_than_3_1_0(lag, bound):
+    """A 0.4-step pulse (D = 0.008 at P = 50 steps) whose state disagrees with its edges
+    by round-off (lag 0), or lags them by 63 ulp or 0.05 step (in steps of 1 us), is
+    read as 3.1.0 read it: the bounds are 3.1.0's measured errors (0.0075, 0.0040,
+    1e-12, 0.0040)."""
     D, P, dt, c = 0.008, 50e-6, 1e-6, 6e-3
     b = _half_bridge()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = p.simulate(b, c, dt, engine="pwl", switch_fn=_ShiftedEdgeGate(b, D, P, lag * dt))
-    assert abs(_duty(r, 2e-3, c) - D) < 1e-9
+    assert abs(_duty(r, 2e-3, c) - D) < bound

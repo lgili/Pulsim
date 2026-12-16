@@ -2,11 +2,12 @@
 
 Each leg is a complementary switch pair driving L + R from V; its on-time follows
 from V * t_on = L * (i(c) - i(a)) + (R + R_on) * integral(i), exact to ~1e-12 on an
-exact schedule. Each leg's state lags its edges by its own constant (early or late),
-below 0.45 of the smallest gap between any two reported edges (the documented
-in-limit region). A read just short of the next reported edge took another leg's
-early flip as this edge's and held it: duty error up to 0.64 of the run (3.1.0:
-at most 0.0153, about one step per edge).
+exact schedule. Each leg's state lags its edges by its own constant (early or late).
+pwl reads such a state as 3.1.0 did, at the reported edges and the step samples
+(about one step per lagging edge). Three unreleased attempts to recover the flip each
+read some schedule worse than 3.1.0 (two legs sharing a reported instant, one late by
+1e-15 s: duty -0.395 of the run; a lag past the gap: 0.23). The bounds are 3.1.0's
+measured worst on these fixed seeds.
 """
 
 from __future__ import annotations
@@ -26,6 +27,14 @@ TEND, DT = 2e-4, 1e-6
 # released 3.1.0's worst duty error over 200 such random schedules (it errs by
 # about one step per edge); a regression above it is what this test catches
 BOUND_310 = 0.0153
+# 3.1.0's measured worst over _shared_schedule seeds 0..19 (0.01423)
+BOUND_SHARED_310 = 0.0143
+# (gap in steps, lagged leg, lag in gaps, 3.1.0's measured error rounded up): review
+# 2026-12-16c MEDIUM 2, where an unreleased cure read 0.13 / 0.13 / 0.23 / 0.10
+PAST_GAP_310 = [(2.0, 0, 1.05, 0.00121), (5.0, 1, 1.5, 0.0113), (5.0, 1, 2.5, 0.0321),
+                (5.0, 0, -2.5, 0.00121), (2.0, 1, 0.75, 0.00121), (0.5, 0, 1.5, 0.00121)]
+# (lag in steps, 3.1.0's measured error 0.0012 rounded up)
+LAST_EDGE_310 = [(0.2, 0.00121), (0.5, 0.00121), (1.5, 0.00121), (2.5, 0.00121), (8.9, 0.00121)]
 
 
 def _circuit(n):
@@ -112,6 +121,47 @@ def test_legs_lagging_their_edges_read_the_duty_within_one_step(signs):
     assert worst <= BOUND_310
 
 
+def _shared_schedule(seed):
+    # legs share about 60 % of their reported instants (a full-bridge diagonal pair)
+    rng = random.Random(1000 + seed)
+    nl = rng.choice((2, 2, 3))
+    edges = [sorted(rng.uniform(5e-6, TEND - 5e-6) for _ in range(rng.randint(2, 12)))]
+    for _ in range(1, nl):
+        own = [rng.uniform(5e-6, TEND - 5e-6) for _ in range(rng.randint(0, 8))]
+        edges.append(sorted(set(own + [x for x in edges[0] if rng.random() < 0.6])))
+    allr = sorted(set(x for e in edges for x in e))
+    gap = min(b - a for a, b in zip(allr, allr[1:]))
+    lim = min(0.45 * gap, allr[0] / 3, (TEND - allr[-1]) / 3, 3 * DT)
+    return edges, [rng.choice((-1, 1)) * rng.uniform(0.05, 1.0) * lim for _ in range(nl)]
+
+
+def test_legs_sharing_reported_instants_read_no_worse_than_3_1_0():
+    worst = max(abs(e) for sd in range(20) for e in _errors(*_shared_schedule(sd)))
+    assert worst <= BOUND_SHARED_310
+
+
+@pytest.mark.parametrize("l0,l1", [(0.0, 1e-15), (0.0, 0.1e-6), (-0.1e-6, 0.1e-6), (1e-15, 0.0)])
+def test_a_shared_instant_with_one_leg_late_keeps_both_flips(l0, l1):
+    # both legs flip at 20.5 and 120.5 us, leg 1 also at 60.5 and 160.5 us: the late
+    # leg lost its whole interval (-0.395) when the shared edge's late flip was dropped
+    e0 = [20.5e-6, 120.5e-6]
+    e1 = [20.5e-6, 60.5e-6, 120.5e-6, 160.5e-6]
+    assert max(abs(e) for e in _errors([e0, e1], [l0, l1])) < 1e-9
+
+
+_P = 5e-5
+_BASE = sorted([k * _P + 20.73e-6 for k in range(4)] + [k * _P + 20.73e-6 + 0.3612 * _P for k in range(4)])
+
+
+@pytest.mark.parametrize("gap,who,f,bound", PAST_GAP_310)
+def test_a_lag_past_the_gap_reads_no_worse_than_3_1_0(gap, who, f, bound):
+    # leg 1 is leg 0 shifted by `gap` steps; one leg lagged by f gaps (f < 0: early)
+    lag = [0.0, 0.0]
+    lag[who] = f * gap * DT
+    errs = _errors([_BASE, [x + gap * DT for x in _BASE]], lag)
+    assert max(abs(e) for e in errs) <= bound
+
+
 def test_two_legs_lagging_in_opposite_directions():
     # leg 0 early 0.3 step (first edge 0.73 step), leg 1 late 0.5 step: 3.1.0 is
     # exact here; the read short of the next edge lost 36 of leg 0's 72 us
@@ -122,13 +172,10 @@ def test_two_legs_lagging_in_opposite_directions():
     assert max(abs(e) for e in errs) < 1e-9
 
 
-@pytest.mark.parametrize("lag", [1.5, 2.5, 8.9])
-def test_the_last_edge_is_not_held_when_its_state_is_late(lag):
-    # +inf after the last edge means no more edges: the state after it holds
-    P, D = 5e-5, 0.3612
-    edges = [sorted([k * P + 20.73e-6 for k in range(4)] + [k * P + 20.73e-6 + D * P for k in range(4)])]
-    errs = _errors(edges, [lag * DT])
-    assert abs(errs[0]) < 1e-9
+@pytest.mark.parametrize("lag,bound", LAST_EDGE_310)
+def test_a_late_last_edge_reads_no_worse_than_3_1_0(lag, bound):
+    # +inf after the last edge means no more edges
+    assert abs(_errors([_BASE], [lag * DT])[0]) <= bound
 
 
 @pytest.mark.parametrize("bad", [

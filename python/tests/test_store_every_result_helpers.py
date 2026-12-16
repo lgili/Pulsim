@@ -7,6 +7,7 @@ import pytest
 
 import pulsim as p
 from pulsim.harmonic import analyze_harmonics
+from pulsim.hysteresis import core_loss_jiles_atherton
 
 
 def _run(n):
@@ -33,7 +34,9 @@ def dec():
     lambda r: p.steady_state_stats(r, "sw", t_from=1e-4),
     lambda r: p.with_event_limits(r),
     lambda r: analyze_harmonics(r, period=1e-5),
-], ids=["stats_array", "stats_name", "event_limits", "harmonics"])
+    lambda r: core_loss_jiles_atherton(r, inductor_branch_id=0, builder=None, params=None,
+                                       N_turns=1, l_m=1.0, A_core=1.0),
+], ids=["stats_array", "stats_name", "event_limits", "harmonics", "jiles_atherton"])
 def test_decimated_pwl_result_is_refused(dec, call):
     with pytest.raises(p.UnsupportedError, match="store_every"):
         call(dec)
