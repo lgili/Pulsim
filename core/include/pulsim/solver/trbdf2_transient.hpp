@@ -5439,7 +5439,8 @@ inline SimulationResult run_transient_trbdf2(
             // and the SDIRK step it forces after a mode change: raw, its
             // first-order estimate reads the damped jump as error at any h
             // (the reject cascade of the turn-off restart, above)
-            if (((kE && (!sdirk || ed_forced)) || opts.filter_error_estimate
+            if (((kE && (!sdirk || ed_forced) && !(ip_e_gate || ip_e_live))
+                 || opts.filter_error_estimate
                  || (sdirk && sdirk_event && !reinit_step)
                  || t - chatter_exhaust_t <= Real{1e3} * h_chatter)
                 && !nl_effective
@@ -6761,6 +6762,23 @@ inline SimulationResult run_transient_trbdf2(
                             || (std::abs(s_post) <= noise_at(cross_idx)
                                 && spike <= v_range);
                     };
+                    // A turn-on landed past its threshold starts with the
+                    // overshoot s across g_on: g_on*s on top of the circuit's
+                    // current (a 400 pF LLC mid node at 5.6e9 V/s, landed
+                    // 1.4 ps late by the 1e-4 h bracket of a 39 ns ESDIRK43
+                    // step: 7.6 mV, a 7.6 A row where dsed reads 2.23 A).
+                    // Bracket a turn-on until g_on*s is within the current
+                    // tolerance atol + rtol*max|i| of the run's currents.
+                    const Real i_tol = opts.atol + opts.rtol
+                        * (x.size() > static_cast<Eigen::Index>(graph.num_nodes())
+                               ? x.tail(x.size() - static_cast<Eigen::Index>(graph.num_nodes()))
+                                     .cwiseAbs().maxCoeff()
+                               : Real{0});
+                    auto on_spike_ok = [&](Real s_post) {
+                        return ce.is_on || !(ce.g_on > Real{0}) || !std::isfinite(ce.g_on)
+                            || std::abs(s_post) * ce.g_on <= i_tol
+                            || std::abs(s_post) <= noise_at(cross_idx);
+                    };
                     Real sb_raw = sb;   // the unhalved signal at tb
                     Real sa_raw = sa;
                     // The STATE at ta = t is the committed x (the trials and
@@ -6834,7 +6852,7 @@ inline SimulationResult run_transient_trbdf2(
                     auto loc_done = [&](const events::Bracket& b) {
                             return (b.tb - b.ta) < std::max(h_min,
                                                              Real{1e-4} * h)
-                                && spike_ok(b.sb_raw);
+                                && spike_ok(b.sb_raw) && on_spike_ok(b.sb_raw);
                     };
                     (void)events::illinois(br, 40, loc_skip, loc_trial, loc_moved, loc_done);
                     // A turn-off whose zero lies inside the conditioning floor of the step's

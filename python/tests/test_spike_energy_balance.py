@@ -115,3 +115,32 @@ def test_ll13_switch_energy_meets_the_energy_balance(extra):
     ratio = (s["S_main"]["E_total"] + s["S_clamp"]["E_total"]) / oracle
     print("switch energy / balance", ratio, oracle / T)
     assert 0.93 < ratio < 1.005
+
+
+def _llc(engine, **kw):
+    import sys
+    sys.path[:0] = [str(ROOT / "benchmarks" / "tools")]
+    import v1_reader
+    c = v1_reader.load(ROOT / "benchmarks/circuits/switching/isolated/llc_half_bridge_zvs.yaml")
+    b, fn, _ = c.build()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, c.t_end, engine=engine, t_start=c.t_start, switch_fn=fn, **kw)
+        return {e["name"]: e for e in p.device_loss_summary(b, r)}["D_hi"]
+
+
+def test_llc_body_diode_turn_on_and_edge_mode_on_esdirk43():
+    """llc_half_bridge_zvs, D_hi (g_on 1000 S) across the 400 pF mid node. Two ESDIRK43
+    defects, each measured against dsed (peak 2.2293 A, avg 0.035945 A):
+    - its turn-on was landed 1.4 ps late (the 1e-4 h bracket of a 39 ns step; mid at
+      5.6e9 V/s): 7.6 mV across g_on, a 7.556 A row. A turn-on is now bracketed until
+      g_on * overshoot is within atol + rtol max|i|: 2.2293 A.
+    - the step after S_hi's turn-on crossed the 0.2 ns Coss mode it excites (D_hi || S_hi)
+      in one 25 ns step, accepted on the filtered estimate; the trapezoid booked the
+      undecayed probe value: avg 0.036238 (+0.82 %). The estimate is raw in the window
+      after a gate edge whose probe moved the states: 0.035985 (+0.11 %, 2207aa2e's
+      esdirk43; trbdf2 +0.035 %). Bound 3e-3."""
+    ref_peak, ref_avg = 2.229276, 0.0359446
+    d = _llc("trbdf2", integrator="esdirk43")
+    assert d["i_peak"] == pytest.approx(ref_peak, rel=1e-3)
+    assert d["i_avg"] == pytest.approx(ref_avg, rel=3e-3)
