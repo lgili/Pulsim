@@ -4273,6 +4273,21 @@ private:
             // violation, the mode was repaired to OFF and the cut set zeroed the
             // inductor's 8.29 mA at the edge.
             judge_clear_.assign(diodes_.size(), 0);
+            // An ON diode whose law holds clearly one step past t (h_e) is commutating by
+            // itself if it breaks before the first horizon: a 100 ps boost conduction ended
+            // inside 1e2·h_e = 200 ps, read as a violation, and the guard cut its 1.5e-5 A.
+            // Skipped at both horizons, as one clear at the first is at the second (OFF
+            // pins keep the horizons: F-5-3, the parasitic transient).
+            if (std::find(mode.begin(), mode.end(), char{1}) != mode.end()) {
+                const Real d0 = std::min(shadow_.h_e, cap);
+                if (d0 > Real{0}) {
+                    advance_(t, x, d0, x_tmp_);
+                    for (std::size_t j = 0; j < diodes_.size(); ++j)
+                        if (mode[j])
+                            judge_clear_[j] = -law_signal_(diodes_[j], true, t + d0, x_tmp_)
+                                              > signal_bound_(diodes_[j], t + d0, x_tmp_, Real{0}, Real{0});
+                }
+            }
             for (const Real f : {Real{1e2}, Real{1e4}}) {
                 const Real d = std::min(f * shadow_.h_e, cap);
                 if (!(d > Real{0})) break;
@@ -4281,10 +4296,10 @@ private:
                 for (std::size_t j = 0; j < diodes_.size(); ++j) {
                     const auto& dd = diodes_[j];
                     const Real sig = law_signal_(dd, mode[j] != 0, t + d, x_tmp_);
+                    if (judge_clear_[j])
+                        continue;
                     if (first)
                         judge_clear_[j] = -sig > signal_bound_(dd, t + d, x_tmp_, Real{0}, Real{0});
-                    else if (judge_clear_[j])
-                        continue;
                     // a non-finite state (an unstable mode over 1e4·h_e) is a violation
                     const bool bad = breaks_law_(dd, mode[j] != 0, t + d, x_tmp_)
                                      && !held_across_ideal_path_(dd, m, t + d, x_tmp_, sc);

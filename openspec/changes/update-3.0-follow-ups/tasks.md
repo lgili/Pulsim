@@ -1990,3 +1990,18 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
 - Next: item 5 (C++ `loop_charges` source charges + Python `_impulse_term`, two tests to
   change: S + V = 1e-5 -> 0), then item 6. Item 2's start mode (pair ON at zero overdrive) and
   item 3's coupled-winding oracle and small AWAY loss readings are open.
+
+## Wave 13 (2026-12-16, fix/loop-charges-all-engines)
+- [x] (1) dsed sub-horizon conduction (wave 11 item 2, `dsed-short-conduction-judge.md`): the
+  wave-11 patch landed as tried (`judge_` seeds `judge_clear_` for ON diodes at d0 = min(h_e,
+  cap)). Boost: 0 -> 10 conductions (95.9 ps vs 100 ps closed form). Oracle for the forward's
+  32 moved readings: `E_total` leaves the impulse out, so the energy balance (Vin energy - stored
+  change - every loss incl. `E_impulse_total`) closes on both builds (residual +0.0005 /
+  -0.0003 W; SW + D_rect 8.162 W) and cannot tell SW from D_rect; L_o flux imbalance 1.62e-5 V
+  on both. The split, graded against trbdf2 converged on the same finite-g_off circuit (rtol
+  1e-7 / 1e-9: D_rect 1.1213 / 1.1213 W, SW 7.0404 / 7.0409): D_rect 1.652 -> 1.273 W, SW
+  6.510 -> 6.890 W (error 0.53 -> 0.15 W). Before, the guard repaired D_rect OFF with the
+  primary and the whole transformer energy was SW's impulse (3.68 W, 94 cuts); now SW's g_off
+  conduction carries it and D_rect's own opening cut is its impulse (0.062 W, 100). Open: the
+  0.15 W rest. dsed readings: 32 moved, all forward_converter. Script `.scratch/w13/fwd_bal.py`.
+  `test_dsed_sub_horizon_conduction.py` (xfail removed + forward split test).
