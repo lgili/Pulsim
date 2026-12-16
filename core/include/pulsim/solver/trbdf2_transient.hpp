@@ -3921,7 +3921,11 @@ inline SimulationResult run_transient_trbdf2(
                     r += static_cast<Real>(d->signs[j]) * (a - c);
                     scale += std::abs(a) + std::abs(c);
                 }
-                gap = std::abs(r) > Real{1e-9} * scale;
+                // and not the whole loop voltage: a located V_th = V_f landing (the clamp, a
+                // zero-threshold diode across C) leaves only its offset, 2.4e-10 / 1.1e-9 V, which
+                // the probe moves to 0 (scale = |r|: 41 records of 1e-17..1e-15 C); the late
+                // re-entry moves 1.58e-5 V of a 20 V loop
+                gap = std::abs(r) > Real{1e-9} * scale && Real{2} * std::abs(r) < scale;
             }
             if (gap) caps.insert(caps.end(), d->states.begin(), d->states.end());
         }
