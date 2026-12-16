@@ -227,8 +227,10 @@ jobs:
       # second ~60 min build. Non-blocking, as the separate job was
       # (job-level continue-on-error): a failure shows on the step, not the leg.
       - name: Reference smoke (analytic, goldens, counters)
-        if: runner.os == 'macOS' && matrix.python-version == '3.12'
+        # !cancelled(): the separate job ran whatever the unit tests did.
+        if: ${{ !cancelled() && runner.os == 'macOS' && matrix.python-version == '3.12' }}
         continue-on-error: true
+        timeout-minutes: 30  # must not eat this blocking leg's own limit
         run: pytest python/tests/test_benchmark_harness.py -v -m reference --timeout=900
 
   # =============================================================================
