@@ -2939,6 +2939,16 @@ class ReinitRecord:
     One impulsive re-initialisation (add-branch-form-ideal-switch D4): kind 'cut_set' (lambda = flux, V*s) or 'capacitor_loop' (lambda = charge, C), or on the exact engine 'start_projection' (a given initial state the start mode cannot keep, moved at t0; projection_gap the largest move); dW the energy removed [J]; sample the stored sample of the step that carried the pulse (-1: not stored).
     """
     @property
+    def area_nodes(self) -> list[str]:
+        """
+        The nodes an inductor cut's impulse puts volt-seconds on (see areas); a node left out holds none.
+        """
+    @property
+    def areas(self) -> list[float]:
+        """
+        The impulse's volt-seconds [V*s] at each of area_nodes (NaN where the instant's network does not decide it). res.avg / res.integral add it to v(node).
+        """
+    @property
     def cause(self) -> str:
         """
         The switch the impulsive energy dW is booked to (pulsim.losses.impulse_losses).

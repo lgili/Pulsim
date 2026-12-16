@@ -684,9 +684,10 @@ def test_snubbed_diode_charge_is_read_through_the_result_not_the_view(Cs):
     ``res.avg``, ``time_average(res, probe)`` and the summary are one
     integral; on ``pwl`` it takes the turn-ons' capacitor-loop charge from
     the records (``ReinitRecord.charges``; it was below KCL by -1.0e-5 /
-    -8.0e-4 without it). The exact engine's records carry no charge yet
-    (its own record path): its integral is below by the same charge, added
-    here from its D1 records' lambda, and then within 1e-4 of ``pwl``'s."""
+    -8.0e-4 without it). The exact engine's capacitor-loop records carry
+    their charges too since b21984c2 (they did not, and this test added
+    their lambda by hand): its integral now meets the same KCL charge to
+    2e-6 relative, so both engines are held to it."""
     q = {}
     for engine in ("pwl", "dsed"):
         b, pwm, T = _snubbed_boost(0.7, Cs)
@@ -697,12 +698,8 @@ def test_snubbed_diode_charge_is_read_through_the_result_not_the_view(Cs):
         q[engine] = r.avg("i(D1)") * span
         assert p.time_average(r, "i(D1)") * span == pytest.approx(q[engine], rel=1e-9)
         assert _entry(s, "D1")["i_avg"] * span == pytest.approx(q[engine], rel=1e-9)
-        if engine == "pwl":
-            q_kcl = _snubber_charge(r, Cs)
-            assert abs(q_kcl - q[engine]) <= 1e-4 * q_kcl, (q[engine], q_kcl)
-        else:
-            assert not any(len(x.charges) for x in r.reinit_records)
-            q[engine] -= sum(x.lambda_ for x in r.reinit_records if list(x.devices) == ["D1"])
+        q_kcl = _snubber_charge(r, Cs)
+        assert abs(q_kcl - q[engine]) <= 1e-4 * q_kcl, (q[engine], q_kcl)
     assert q["pwl"] == pytest.approx(q["dsed"], rel=1e-4)
 
 
