@@ -224,9 +224,11 @@ jobs:
 
       # Folded in from the macos-15 reference-smoke job: same OS, Python 3.12
       # and package build, so it reuses this leg's install instead of a
-      # second ~60 min build. Failure fails this leg.
+      # second ~60 min build. Non-blocking, as the separate job was
+      # (job-level continue-on-error): a failure shows on the step, not the leg.
       - name: Reference smoke (analytic, goldens, counters)
         if: runner.os == 'macOS' && matrix.python-version == '3.12'
+        continue-on-error: true
         run: pytest python/tests/test_benchmark_harness.py -v -m reference --timeout=900
 
   # =============================================================================
