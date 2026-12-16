@@ -1269,6 +1269,9 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   iterations, so it was left as is. Measure whether the promoted exit is ever wrong by more
   than the plain path's round-off (the drive's island resolves to ~1e-6 V), and if so apply
   13.27's (b)/(c) to it with the goldens re-recorded. Open (C++)
+  - wave 9: the side defect (requested LM aborts trbdf2 shockley_buck at 1.5e-5) confirmed;
+    a budget retake removes the abort but exposes 10 rows 2e-7 A off KCL at a 1e-9 S node: not
+    landed, see Handover (wave 9).
   - Requested-LM floor (review 2026-12-11p M5/M6, 2026-12-12): a floor stop (residual
     under tol_res, step not under tol_dx) is now retaken as a plain solve from the state the
     solve started at (`floor_accept` in nonlinear_solve.hpp), as is a requested-LM exit whose
@@ -1805,3 +1808,38 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   step after starts from the left current: g_off-scale).
 - Not run: full ctest / pytest; C++ targets other than layer2, layer5*, dsed;
   readings sweeps for esdirk43/dsed after item 2 (pwl only; item 2 touches run_transient.hpp).
+
+### Handover (wave 9, 2026-12-16)
+- Item 0a done (24011174): the 3 `test_every_row_obeys_kcl_and_the_diode_law[*dcm_buck_10ns*]`
+  failures. Print: the leak1 rows went down pinned_rich (rich=1, ε 2.93e-12 s), refined() took
+  2·x(ε) − x(2ε), which moved v(out) by 2.345e-13 V, and c_out read the capacitor current from
+  ε's companion alone (C/ε = 1.6e7 S): 3.75e-6 A, the KCL break. c_out now extrapolates each
+  capacitor current, 2·i(ε) − i(2ε), each on its own solve's histories. The slow-manifold row
+  (v(sw) = v(out), dsed's) stays. A first guess (extrapolate the leak1 current with the
+  voltages) changed nothing: i(ε) = i(2ε) there. Recorder file + right-limit + DCM + stiff
+  overshoot files: 217 pass; fuzz 0..60 clean; pwl readings: the same 12 in 7 refs as 1aace277.
+- Item 0b NOT fixed: `test_interp_standdowns_are_counted` (floors 0). The floor stand-down no
+  longer happens on any circuit tried: bridge1_vf07 / vf0 / bridge3_cfilter at V_th 0 and 0.7
+  over 21 ulp draws of C each; bridge1 tied to ground through 1e6..1e12 Ω; R 10..1e3 x C 1e-4 /
+  1e-3; half-wave into 1 mF through 1 mΩ / 1 uH / 100 uH; 3-phase with Id 10 A and Ls 0..1e-3;
+  dt ceilings 2e-3..2: all read n_interp_standdowns_floor 0 (jump 0..2, rejects 0..190).
+  Consistent with the guess that cb3763ea (pair turn-on located on the sum) removed the chain,
+  not proven (no build of the parent). The test still fails; its assertion was NOT weakened.
+  Next: a circuit whose interpolation deviation falls with h but stays above 1 down to h_lo (or
+  a C++ test that drives tb_error's reject chain to h_lo), then point the test at it.
+- Item 3 (`newton-promoted-lm-exit.md`, side defect) CONFIRMED and PARTLY fixed, NOT landed:
+  requested LM aborts trbdf2 shockley_buck at 1.5e-5 (50 iterations, ||res|| 0.30 A, |b| 8e10).
+  Retaking a budget-exhausted requested-LM solve as a plain one (floor_accept's retake, shared)
+  removes the abort (65 retakes, all converge), but then 10 stored rows break the switch-node
+  KCL by up to 198 V implied (2e-7 A at a 1e-9 S node, DCM idle, iL ≈ 0; first at 2.56e-4 s);
+  pwl + LM and trbdf2 without LM read <= 1.2e-11 V. Those rows are not the retakes (each
+  retake converged plainly), so another requested-LM acceptance on trbdf2 is loose; landing the
+  retake alone would turn a refusal into wrong rows. Patch:
+  `pulsim_wt/diag/wave9/item3_lm_budget_retake.patch`; test: `diag/work4/test_13_28.py` (its
+  golden_baseline path now points at this tree). Next: print which exit accepts those 10 rows.
+- Not reached: items 1 (trbdf2 DCM turn-off right limit), 2 (dsed short conduction judge),
+  4 (pwl shared-capacitor charges), 5 (trbdf2 bridge re-entry charge).
+- Not run: full ctest / pytest; C++ test targets (only `_pulsim` rebuilt after 24011174; the
+  earlier full build at the first edit is stale); readings sweeps for trbdf2/esdirk43/dsed (the
+  fix is pwl's right-limit path only).
+
