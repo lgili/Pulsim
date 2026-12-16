@@ -1416,7 +1416,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   dv is within the round-off of forming v_C from its nodes (|dv| <= a few eps (|v_a| +
   |v_b|)) keeps the init slot; it changes the probe's slots wherever they are noise, so it
   needs its own digest pass. Open (C++)
-- [ ] 13.32 Open (2026-12-12, review 2026-12-11u L6, pre-existing on 3.1.0, diagnosis only):
+- [x] 13.32 Done 2026-12-16 (wave below, item 5). Was open (2026-12-12, review 2026-12-11u L6, pre-existing on 3.1.0, diagnosis only):
   `engine='pwl'`, branch form, a switch opening into L1 -> n -> L2 with L2 coupled to L3
   (k = 0.5, L3 outside the cut set): the right-limit row moves the set's currents with
   L2's coupled effective inductance (i1 = i2 = 3.0769 mA, the 10 mA shared by 1 mH and
@@ -1689,3 +1689,26 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   capacitor loop's record takes `loop_charges_` from the event's first-round x0 to its last x.
   ∫i(S) -5.991e-9 -> 5.987013e-6 C against KCL 5.987013e-6 C (g_on 1e6; 1e9 rel 3e-7). dsed
   readings: 0 moved. `test_dsed_fast_mode_charges.py`.
+- [ ] (4) `pwl-shared-capacitor-charges.md` / impulse 3.4: the diagnosis's cause is CONTRADICTED by
+  its own print. The two records are not two passes of the restart rule (`run_transient.hpp`
+  ~4079, `impulse_pending`: no pending record at all on this run) but the ideal-element
+  tracker's record (`pwl/reinit.hpp` single-structure path, 6.667e-6 C through D1, dW
+  3.333e-5) and the ideal collapse record J - J_i (the `ideal_pending` site, dW 2.667e-6, no
+  charges), both under the stamped mask 0b01: D2 stays OFF in pwl's decision at t = 0 while
+  the step's jump moves C3 6 -> 4 V through it. Next: the t = 0 mode decision (D2 must be ON:
+  i(D2) = +2e-6 C), or merge the tracker's and the collapse's records under the final
+  mask with `loop_charges` over the total jump. Not changed.
+- [x] (5) `pwl-coupled-cut-right-limit.md` / 13.32: confirmed (second pass: L1, L2 cut with
+  3.0769 mA, L3 pinned at its x0 0 A); `elim_solve` now moves a winding coupled to a
+  dependent state by -(M/L_k)·Δi_q. Right limit I(L3) 7.6e-20 -> -1.53846e-3 A (flux
+  continuity -0.5·Δi2 = -1.53846e-3), V(n) 96.788 -> 97.025 V (slow-equation oracle 97.041 V;
+  the rest is the row's eps = 2.9e-11 s against tau 1.9e-7 s). pwl readings: 0 moved.
+  `test_pwl_branch_right_limit_coupled_partner.py`.
+
+### Handover (2026-12-16 wave)
+- Confirmed and fixed: 1b, 2, 3, 5. Contradicted, notes above: 1a (forward on dsed: jumps
+  integrated in a 2 ps step, not projections) and 4 (pwl t = 0 decision keeps D2 OFF).
+- Not done: areas on pwl's ideal-element (branch form) tracker / collapse records; pwl
+  flyback avg v(sec_dot) 1.84 V against ~0 after the areas (rows, not diagnosed).
+- Next: 1a (find where the forward converter's 10 ps mode is integrated across a step and
+  book it), then 4.

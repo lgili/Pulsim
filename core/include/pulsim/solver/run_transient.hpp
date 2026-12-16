@@ -5313,6 +5313,15 @@ inline SimulationResult run_transient(
                             rl_hist[slot(k)] = state_of(k);
                             if (c) rl_dep_x.emplace_back(slot(k), rl_hist[slot(k)]);   // for stage 2
                         }
+                        // a winding coupled to a dependent state keeps its flux, not its current
+                        // (13.32: L3 of L2-L3, k = 0.5, read 0 A for flux continuity's -0.5·Δi2)
+                        for (const auto& tc : history.transformer_couplings()) {
+                            const Real mm = models::TwoWindingTransformer::mutual_inductance(tc.params);
+                            for (const auto& [k, q] : {std::pair{tc.p_entry_idx, tc.s_entry_idx},
+                                                       std::pair{tc.s_entry_idx, tc.p_entry_idx}})
+                                if (!is_dep(k) && is_dep(q))
+                                    rl_hist[slot(k)] -= mm / ents[k].C_or_L * (rl_hist[slot(q)] - hist0[slot(q)]);
+                        }
                         rl_dep.clear();
                         rl_mk_ok = false;
                         c = pinned(Real{1e-3} * kGamma * opts.dt) && c;
