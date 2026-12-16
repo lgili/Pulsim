@@ -3384,8 +3384,10 @@ inline SimulationResult run_transient_trbdf2(
             // PRE-edge slot, so it books dtp/2 of the old mode's drop where the new mode's
             // spike belongs (ll13's switches +22 % per turn-off, the loss port reading
             // the step at its end as backward Euler does).
+            // Taken with sensitivities on as well (their stage is backward Euler on the
+            // 2 dtp factor below): a run keeps its trajectory with them on or off.
             const bool be = (dtp > hp * Real{1.0001} || !(m_probe == x_mask)) && !hs.any()
-                            && !sens.on() && be_probe_step(m_probe, t, dtp, x_be);
+                            && be_probe_step(m_probe, t, dtp, x_be);
             if (be) x_trial = x_be;
             step::commit(history, hs, x_trial, dtp,
                          be ? pwl::TrBdf2Stage::BackwardEuler : pwl::TrBdf2Stage::Trapezoidal);
@@ -3393,9 +3395,14 @@ inline SimulationResult run_transient_trbdf2(
                 gate.learn_toggles(diodes.num_gated() > 0 ? switch_fn(t_gates)
                                                           : m_probe, t);
             }
-            if (sens.on()) [[unlikely]] {   // the probe is a trapezoidal step
+            if (sens.on()) [[unlikely]] {   // the probe's step: trapezoid or backward Euler
                 sens.begin_step(t, x);
-                sens_stage(0, step::psi_trapezoidal(dtp), m_probe, dtp, x_trial, t_plus);
+                if (be) {   // be_probe_step's solve: the trapezoid over 2 dtp from zero slots
+                    sens_stage(0, step::psi_backward_euler_on(Real{2} * dtp), m_probe,
+                               Real{2} * dtp, x_trial, t_plus);
+                } else {
+                    sens_stage(0, step::psi_trapezoidal(dtp), m_probe, dtp, x_trial, t_plus);
+                }
                 sens.commit(t_plus);
             }
             x = x_trial;
