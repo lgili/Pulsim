@@ -4179,6 +4179,21 @@ inline SimulationResult run_transient(
                     }
                 }
                 rec.cause = rec.devices.empty() ? std::string{} : rec.devices.front();
+                if (cut) {   // the jump's volt-seconds at every node (res.avg of v(node) adds them)
+                    std::vector<Real> fl(static_cast<Size>(graph.num_branches()),
+                                         std::numeric_limits<Real>::quiet_NaN());
+                    for (Size k = 0; k < ne; ++k)
+                        if (!is_cap(ents[k])) fl[static_cast<Size>(ents[k].branch_id)] = ents[k].C_or_L * ip_d[2 * k];
+                    for (const auto& tc : history.transformer_couplings()) {
+                        const Real m = models::TwoWindingTransformer::mutual_inductance(tc.params);
+                        fl[static_cast<Size>(ents[tc.p_entry_idx].branch_id)] += m * ip_d[2 * tc.s_entry_idx];
+                        fl[static_cast<Size>(ents[tc.s_entry_idx].branch_id)] += m * ip_d[2 * tc.p_entry_idx];
+                    }
+                    for (Size k = 0; k < nsat; ++k)
+                        fl[static_cast<Size>(sats[k].branch_id)] =
+                            ip_sl[3 * k + 2] == Real{0} ? Real{0} : ip_sl[3 * k + 1] - sats[k].lambda_old;
+                    pwl::set_node_areas(rec, graph, pool, stamped_s, [&](Index b) { return fl[static_cast<Size>(b)]; });
+                }
                 // A capacitor charged through PWL diodes only (no switch, no Newton
                 // device at its terminals): the jump is a conduction faster than the
                 // probe's window γ²h, not an instant the model owns (a gate closing a

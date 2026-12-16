@@ -144,6 +144,62 @@ template <class Mask, class CapOut>
     return q;
 }
 
+/// An inductor cut's impulse volt-seconds at every node, into `rec.area_nodes` /
+/// `rec.areas` (nodes holding none are left out; NaN: not decided). Over the instant
+/// every branch with a finite current holds no area -- a resistor, a capacitor, an
+/// independent voltage source, a switch / diode conducting under `m` -- and an
+/// inductor holds its flux jump `dflux(b)` (V·s, from -> to, mutual terms included;
+/// NaN: unknown). What is open under `m` (an OFF switch or diode, whose voltage
+/// carries the impulse), a current source, a controlled source or a Newton device
+/// decides nothing. Walked from ground (0 V·s). One rule for every engine's record.
+template <class Mask, class DFlux, class Rec>
+void set_node_areas(Rec& rec, const topology::Graph& graph, const DevicePool& pool, const Mask& m,
+                    DFlux&& dflux) {
+    using SK = DevicePool::StoredKind;
+    const Index nn = graph.num_nodes();
+    const auto id = [&](Index n) { return stamping::node_is_active(n) && n < nn ? n : nn; };   // nn: ground
+    std::vector<std::vector<std::pair<Index, Real>>> adj(static_cast<Size>(nn) + 1);
+    Size k = 0;
+    for (Index b = 0; b < graph.num_branches(); ++b) {
+        const auto& br = graph.branch(b);
+        const bool sw = br.kind == topology::BranchKind::Switch;
+        const Size ks = sw ? k++ : Size{0};
+        if (!pool.is_registered(b) || id(br.from) == id(br.to)) continue;
+        Real w = 0;
+        switch (pool.kind_of(b)) {
+        case SK::Switch: case SK::Diode:
+            if (!(sw && ks < m.size() && m.get(ks))) continue;
+            break;
+        case SK::Resistor: case SK::Capacitor: case SK::NonlinearCapacitor: case SK::VoltageSource:
+        case SK::PWMVoltageSource: case SK::SineVoltageSource: case SK::PulseVoltageSource:
+            break;
+        case SK::Inductor: case SK::SaturableInductor:
+            w = dflux(b);
+            if (!std::isfinite(w)) continue;
+            break;
+        default: continue;
+        }
+        adj[static_cast<Size>(id(br.from))].emplace_back(id(br.to), w);    // a(from) - a(to) = w
+        adj[static_cast<Size>(id(br.to))].emplace_back(id(br.from), -w);
+    }
+    std::vector<Real> a(static_cast<Size>(nn) + 1, std::numeric_limits<Real>::quiet_NaN());
+    a[static_cast<Size>(nn)] = 0;
+    for (std::vector<Index> q{nn}; !q.empty();) {
+        const Index u = q.back();
+        q.pop_back();
+        for (const auto& [v, w] : adj[static_cast<Size>(u)])
+            if (std::isnan(a[static_cast<Size>(v)])) {
+                a[static_cast<Size>(v)] = a[static_cast<Size>(u)] - w;
+                q.push_back(v);
+            }
+    }
+    for (Index n = 0; n < nn; ++n)
+        if (a[static_cast<Size>(n)] != Real{0}) {
+            rec.area_nodes.push_back(graph.node(n).name);
+            rec.areas.push_back(a[static_cast<Size>(n)]);
+        }
+}
+
 /// The last committed mode and the D4 records made against it.
 class ReinitTracker {
 public:

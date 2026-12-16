@@ -604,6 +604,10 @@ void reinit_records_into(AdapterT& adapter, const ResultT& res, py::dict& d) {
             rd["dW"] = r.dW;
             rd["projection_gap"] = r.projection_gap;
             if (!r.charges.empty()) rd["charges"] = r.charges;
+            if (!r.areas.empty()) {
+                rd["area_nodes"] = r.area_nodes;
+                rd["areas"] = r.areas;
+            }
             rd["sample"] = sample;
             out.append(std::move(rd));
         }

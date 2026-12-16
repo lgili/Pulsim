@@ -86,6 +86,11 @@ struct ReinitRecord {
     /// engine attributes no charge (cut sets, ideal-element records, older
     /// results). res.avg / res.integral / the loss summary add it.
     std::vector<Real> charges;
+    /// An inductor cut's impulse volt-seconds [V·s] at each node of `area_nodes`
+    /// (pwl::impulse_node_areas; NaN where the instant's network does not decide
+    /// it; nodes left out hold none). res.avg / res.integral add it to v(node).
+    std::vector<std::string> area_nodes;
+    std::vector<Real> areas;
 };
 
 /// add-complementarity-mode-selection on pwl: one decision site where the

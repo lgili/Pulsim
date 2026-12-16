@@ -676,15 +676,24 @@ flyback family that is about 3.6e6 V for 10 ps; on `ll13_active_clamp_forward` a
 3.5e8 V for 0.2 ps. `trbdf2` resolves this decay and its rows meet the winding law at
 every step. `pwl` and `dsed` replace it with an instantaneous jump and book its energy apart
 (`E_impulse_total`, `P_impulse_avg`), so their peaks and their `P_avg` leave it out.
-Compare the integral readings, not the peaks (measured 2026-12-12; oracles: avg v(sw) =
-vin − Δλ₁/T, switch loss from the energy balance):
+Since [Unreleased] the jump's volt-seconds are part of `res.avg` / `res.integral` of a node
+voltage (each cut record carries them per node, `ReinitRecord.area_nodes` / `areas`); before,
+those readings left them out (the 19.45 V and 27.99 V below). A `Recorder` window, `Signal.avg`
+and a probe nonlinear in the voltage (`v(sw)*i(L)`) still read the regular part only.
+Compare the integral readings, not the peaks (measured 2026-12-12, the `dsed` / `pwl` avg
+v(sw) re-measured 2026-12-16; oracles: avg v(sw) = vin − Δλ₁/T, switch loss from the energy
+balance):
 
 | circuit | avg v(sw): oracle / `trbdf2` / `dsed` | switch loss: oracle / `trbdf2` / `dsed` P_avg + impulse |
 |---|---|---|
-| `synchronous_flyback` | 23.93 / 23.93 / 22.09 V | 4.04–4.10 / 4.09 / 0.022 + 4.07 W |
-| `flyback_converter` | 24.00 / 24.00 / 19.45 V | 25.0 / 24.9 / 1.43 + 23.6 W |
-| `forward_converter` | 24.00 / 24.00 / 22.69 V | 6.5–7.0 / 7.04 / 2.83 + 0.12 W |
-| `ll13_active_clamp_forward` | v(drain) 45.46 / 45.48 / (`pwl` 0.1 ns) 27.99 V | both switches 703.0 / 670.8 W / – |
+| `synchronous_flyback` | 23.93 / 23.93 / 23.93 V (22.09 before) | 4.04–4.10 / 4.09 / 0.022 + 4.07 W |
+| `flyback_converter` | 24.00 / 24.00 / 24.00 V (19.45 before) | 25.0 / 24.9 / 1.43 + 23.6 W |
+| `forward_converter` | 24.00 / 24.00 / 22.72 V | 6.5–7.0 / 7.04 / 2.83 + 0.12 W |
+| `ll13_active_clamp_forward` | v(drain) 45.46 / 45.48 / (`pwl` 0.1 ns) 45.46 V (27.99 before) | both switches 703.0 / 670.8 W / – |
+
+`forward_converter` on `dsed` keeps 1 of its 100 turn-off jumps as a record (the other 99
+collapse inside an integrated 2 ps step, no projection), so its avg v(sw) and switch loss
+still miss those jumps (`update-3.0-follow-ups`).
 
 `integrator='esdirk43'` on `flyback_converter` reads 24.07 V and 25.06 W (it read 184.85 V
 and 2015 W before its steps took the stage test after a gate edge whose first probe moves

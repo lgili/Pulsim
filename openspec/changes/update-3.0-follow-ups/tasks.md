@@ -1657,3 +1657,23 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   eps-level. (c) diode_rectifier / ll05 avg v(in) 4.54e-3 / 4.47e-3 (dsed ~1e-6) is the adaptive
   grid's trapezoid on a 10 V sine, drifting +0.1..0.2 % with step-sequence changes: no defect
   found.
+
+## Wave 2026-12-16: diagnosed fixes (`pulsim_wt/diag/`), on fix/loop-charges-all-engines
+- [ ] (1a) `dsed-flyback-family-impulse.md`, forward_converter on `dsed` books 1 of 100 turn-off
+  jumps (switch loss 2.83 + 0.12 W against the energy balance's 6.51 W). The diagnosis's cause
+  (a record popped as a "restart" in `record_event_projection`) is CONTRADICTED by the print it
+  named: at t = 8 us `record_event_projection` runs twice, both rounds unchained and below the
+  significance floor (x0 already the post-jump state, no pop, no truncated dependent-state
+  record). The rows jump (3.559, -2.736) -> (0.409, 0.409) A across a 2 ps integrated step
+  (8 us -> 8.000002 us), so the collapse happens inside a step, not in a projection, and no
+  record is written for it. Next: find what integrates the 10 ps mode across that step (the
+  output rule's parasitic cut vs the settle) and book its energy; the restart heuristic was
+  left as is. xfail `test_impulse_node_areas.py::...[dsed-forward_converter]`.
+- [x] (1b) `res.avg` / `res.integral` of a node voltage include an inductor cut's volt-seconds on
+  `pwl` and `dsed` (records carry `area_nodes` / `areas`, `pwl::set_node_areas`); avg v(sw_drain)
+  14.41 (`pwl`) / 19.45 (`dsed`) -> 24.000 V against the flux balance's 24.000 V (sync flyback
+  23.9298 both). Readings moved only in avg v(...): every one toward its flux-balance oracle
+  or `trbdf2` (ll11 v(prim) -5.8755e-5 = L_m·Δi_m/T to 1e-9; ll13 v(drain) 45.46 against
+  trbdf2 45.48); pwl flyback avg v(sec_dot) 5.17 -> 1.84 V against ~0 (trbdf2 -4e-4): the rest
+  is not the record's area (not diagnosed). Not covered: pwl's ideal-element (branch form)
+  tracker records (`pwl/reinit.hpp`) and the 9199 record site carry no areas yet.

@@ -163,6 +163,8 @@ public:
         Real dW = 0;                        // energy removed [J], >= 0
         Real projection_gap = 0;            // max |K x+ - k| after the projection
         std::vector<Real> charges;          // per device, C through it (from -> to); NaN: undecided
+        std::vector<std::string> area_nodes;   // pwl::impulse_node_areas, V·s per node
+        std::vector<Real> areas;
     };
 
     /// @param graph        Circuit's topology graph (non-owning ref).
@@ -1359,11 +1361,47 @@ public:
                 w += Real{0.5} * e.state_mass[static_cast<Size>(i)] * y[i] * y[i];
             return w;
         };
+        // the jump's volt-seconds at every node (res.avg of v(node) adds them): any
+        // inductor move, a chained round under the floor too
+        const Vector d = x - x0;
+        bool moved_l = false;
+        for (Index i = 0; i < n; ++i)
+            moved_l = moved_l || (d[i] != Real{0} && !(static_cast<Size>(i) < e.state_is_cap.size() && e.state_is_cap[static_cast<Size>(i)]));
+        if (moved_l && (chain || !rec.states.empty())) {
+            const bool full = e.energy_weight.rows() == n && e.energy_weight.cols() == n;
+            const Vector fx = full ? Vector(e.energy_weight * d) : Vector(d);
+            pwl::set_node_areas(rec, graph_, pool_, current_mask(), [&](Index b) {
+                const auto k = pool_.kind_of(b);
+                if (k != pwl::DevicePool::StoredKind::Inductor) return std::numeric_limits<Real>::quiet_NaN();
+                const Index bv = pool_.branch_var_id_for_inductor(b, graph_);
+                for (Index j = 0; j < n; ++j) {
+                    const auto ju = static_cast<Size>(j);
+                    if (ju < e.state_is_cap.size() && !e.state_is_cap[ju] && ju < e.state_row_indices.size()
+                        && e.state_row_indices[ju] == bv)
+                        return full ? fx[j] : (ju < e.state_mass.size() ? e.state_mass[ju] : Real{0}) * d[j];
+                }
+                return std::numeric_limits<Real>::quiet_NaN();   // not a state: undecided
+            });
+        }
+        const auto merge_areas = [&](ReinitRecord& last) {
+            for (Size q = 0; q < rec.area_nodes.size(); ++q) {
+                const auto it = std::find(last.area_nodes.begin(), last.area_nodes.end(), rec.area_nodes[q]);
+                if (it == last.area_nodes.end()) {
+                    last.area_nodes.push_back(rec.area_nodes[q]);
+                    last.areas.push_back(rec.areas[q]);
+                } else {
+                    last.areas[static_cast<Size>(it - last.area_nodes.begin())] += rec.areas[q];
+                }
+            }
+        };
         if (rec.states.empty()) {
             // a chained round below the significance floor still moved energy: the record is the
             // event's W(first x0) − W(last x) (the forward converter's 0.36 A secondary residue,
             // 1.3e-5 J, fell under the floor and was left out: 3.3 % of the event)
-            if (chain && !restart) proj_log_.back().dW += W(x0) - W(x);
+            if (chain && !restart) {
+                proj_log_.back().dW += W(x0) - W(x);
+                merge_areas(proj_log_.back());
+            }
             if (restart) proj_log_.pop_back();   // a round restarted from the held state moved nothing
             proj_rec_open_ = chain && !restart;
             if (proj_rec_open_) proj_rec_xout_ = x;
@@ -1382,6 +1420,7 @@ public:
         if (chain) {
             ReinitRecord& last = proj_log_.back();
             if (!restart) {   // the next round of the same event: one record
+                merge_areas(last);
                 last.dW += rec.dW;
                 last.lambda += rec.lambda;
                 last.projection_gap = std::max(last.projection_gap, rec.projection_gap);

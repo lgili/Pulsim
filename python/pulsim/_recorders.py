@@ -1265,6 +1265,32 @@ def impulse_charge(res, name: str, a: float, b: float) -> float:
 
 
 _CURRENT_PROBE = re.compile(r"^\s*i\(\s*([^()]+?)\s*\)\s*$")
+_VOLTAGE_PROBE = re.compile(r"^\s*[vV]\(\s*([^(),]+?)\s*(?:,\s*([^(),]+?)\s*)?\)\s*$")
+
+
+def impulse_area(res, node: str, a: float, b: float) -> float:
+    """The impulse volt-seconds [V*s] the result's inductor-cut records put on
+    node ``node`` (``ReinitRecord.areas``) at instants ``a <= t < b``: the
+    spike of a cut current, which no stored row carries. A NaN entry (the
+    instant's network does not decide the node's area) is left out with a
+    RuntimeWarning, as for an undecided charge."""
+    v = 0.0
+    for r in getattr(res, "reinit_records", None) or ():
+        ar = list(getattr(r, "areas", None) or ())
+        if not ar or not (a <= float(r.t) < b):
+            continue
+        for n, x in zip(r.area_nodes, ar):
+            if n != node:
+                continue
+            if np.isfinite(x):
+                v += float(x)
+            else:
+                warnings.warn(
+                    f"v({node}): the impulse volt-seconds of the {r.kind} re-initialisation at "
+                    f"t = {float(r.t):.9g} s are not decided by the instant's network "
+                    f"(ReinitRecord.areas is NaN): they are left out of this measure",
+                    RuntimeWarning, stacklevel=3)
+    return v
 
 
 def _impulse_term(res, probe: str, a: float, b: float) -> float:
@@ -1279,9 +1305,17 @@ def _impulse_term(res, probe: str, a: float, b: float) -> float:
     qs = {}
     for k, at in enumerate(atoms):
         m = _CURRENT_PROBE.match(at)
-        q = impulse_charge(res, m.group(1), a, b) if m else 0.0
+        mv = None if m else _VOLTAGE_PROBE.match(at)
+        if m:
+            name, q = m.group(1), impulse_charge(res, m.group(1), a, b)
+        elif mv:   # an inductor cut's spike: the node's (or the pair's) volt-seconds
+            name = mv.group(1) if mv.group(2) is None else f"{mv.group(1)}, {mv.group(2)}"
+            q = impulse_area(res, mv.group(1), a, b) - (
+                impulse_area(res, mv.group(2), a, b) if mv.group(2) is not None else 0.0)
+        else:
+            q = 0.0
         if q:
-            qs[k] = (m.group(1), q)
+            qs[k] = (name, q)
     if not qs:
         return 0.0
     # the probe at six integer points of both signs (fixed draws, every atom
@@ -1310,6 +1344,10 @@ def _impulse_term(res, probe: str, a: float, b: float) -> float:
         tol = 1e-9 * max(1.0, float(np.max(np.abs(e))))
         if not (np.all(np.isfinite(e)) and np.all(np.abs(d1 - c) <= tol)
                 and np.all(np.abs(d2 - 2.0 * c) <= 2.0 * tol)):
+            if not _CURRENT_PROBE.match(atoms[k]):
+                # shortcut: a voltage spike inside a nonlinear probe (v(sw)*i(L): the
+                # current jumps at the same instant) keeps the regular part, as before
+                continue
             raise unsupported(
                 "result-measure", "expression-impulse",
                 f"result measure of {probe!r}: the probe is not linear in i({name}), "
@@ -1362,7 +1400,8 @@ def result_avg(self, probe: str, t0=None, t1=None) -> float:
     records put through ``X`` (``ReinitRecord.charges``, instants
     ``t0 <= t < t1``): a capacitor loop dumped through it inside a step. A
     ``Recorder`` window keeps the regular part only (the records report the
-    impulse), so it reads less by that charge."""
+    impulse), so it reads less by that charge. A node voltage ``v(n)``
+    likewise takes an inductor cut's volt-seconds (``ReinitRecord.areas``)."""
     return _stat(self, probe, "avg", t0, t1)
 
 

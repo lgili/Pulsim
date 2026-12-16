@@ -3650,7 +3650,14 @@ void init_module(py::module_& m) {
                       "devices, from -> to (the sign of i(device)); NaN where "
                       "KCL at its terminals does not decide it; empty when the "
                       "engine attributes none. res.avg / res.integral and "
-                      "device_loss_summary add it to i(device).");
+                      "device_loss_summary add it to i(device).")
+        .def_readonly("area_nodes", &ReinitRecord::area_nodes,
+                      "The nodes an inductor cut's impulse puts volt-seconds on "
+                      "(see areas); a node left out holds none.")
+        .def_readonly("areas", &ReinitRecord::areas,
+                      "The impulse's volt-seconds [V*s] at each of area_nodes "
+                      "(NaN where the instant's network does not decide it). "
+                      "res.avg / res.integral add it to v(node).");
 
     py::class_<CommutationEvent>(m, "CommutationEvent",
         "Sub-step commutation timing event (V2.2 + V3).")
@@ -4431,6 +4438,10 @@ void init_module(py::module_& m) {
                     rr.sample = d["sample"].cast<long>();
                     if (d.contains("cause")) rr.cause = d["cause"].cast<std::string>();
                     if (d.contains("charges")) rr.charges = d["charges"].cast<std::vector<Real>>();
+                    if (d.contains("areas")) {
+                        rr.area_nodes = d["area_nodes"].cast<std::vector<std::string>>();
+                        rr.areas = d["areas"].cast<std::vector<Real>>();
+                    }
                     r.reinit_records.push_back(std::move(rr));
                 }
             },
