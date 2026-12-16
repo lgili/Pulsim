@@ -1452,6 +1452,7 @@ inline SimulationResult run_transient_trbdf2(
             dt_try, span_ref * Real{1e-6});
         const Vector x_warm = out_x;
         bool learn_next = false;
+        bool near_retried = false;
         for (;;) {
             bool ok = false, singular = false;
             try {
@@ -1516,7 +1517,13 @@ inline SimulationResult run_transient_trbdf2(
             if (!singular) ++n_probe_newton_retries;
             learn_next = singular;
             out_x = x_warm;
-            dt_try = std::min(dt_try * Real{100}, dt_cap);
+            // A Newton failure is first retaken at twice the step: at an L/R_off spike's
+            // 1e8 V it is decided by round-off (ll13: 3 of 61 ulp draws), and 100x took
+            // one probe of 23 tau across the spike, which the switches' energy lost
+            // (ratio 0.90 for 0.95). Then 100x, as a singular factor is.
+            const Real grow = singular || near_retried ? Real{100} : Real{2};
+            near_retried = near_retried || !singular;
+            dt_try = std::min(dt_try * grow, dt_cap);
         }
     };
     // A zero-time cascade whose probe failed at every step up to the cap

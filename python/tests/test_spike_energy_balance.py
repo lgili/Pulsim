@@ -98,7 +98,9 @@ def test_ll13_switch_energy_meets_the_energy_balance(extra):
     # goes into their two R_off. E_in - load - diodes - d(stored) is their energy
     # (703.0 W); the readings were 168 W (trbdf2) / 42 W (esdirk43). The first step after
     # each edge is backward Euler (h ~ 0.15..0.3 tau), which dissipates 1/2 L di^2 of its
-    # own: the reading stays below the balance, by 4.6 % / 4.9 % measured.
+    # own: the reading stays below the balance, by 4.6 % / 4.9 % measured. Over ulp draws
+    # (FUZZ_SEED 0..60) 0.944 .. 0.991: a probe whose Newton test round-off decides at 1e8 V
+    # is retaken at 2x first (100x stepped over one spike: 0.90 on seeds 4, 17, 19).
     r, s, J, t, X = _ll13(extra)
     T = t[-1] - t[0]
     i = {n: X[:, J[f"I({n})"]] for n in ("Lm_core", "Lleak_prim", "Lsec", "Lout")}
