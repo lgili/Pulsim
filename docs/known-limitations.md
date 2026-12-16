@@ -721,6 +721,16 @@ What happens (the VSI of `python/tests/test_spwm_triangle_carrier.py`: 400 V, M 
    low diode is turned on from that end state and off again on every floor step, and v(n)
    alternates +4.1 / −3.9 kV. v(mc) rms still agrees with `dsed`: 261.137 V against
    261.1374 V.)
+   (Re-measured 2026-12-16, same run: the bridge nodes ua..uc stay within the rails plus
+   the diode drop; the 61 rows above 1 kV, largest 1.15e4 V, are the star and load nodes
+   n, ma, mc. The guard turns the low diode on at a 1.73e-13 s floor step whose solve
+   leaves the inductor currents 1.7e-6 A off KCL at the star; the following floor steps
+   alternate v(n) between +10.7 and −10.4 kV, that residual times 2L/(3h), the trapezoid's
+   undamped response on an algebraic node. Holding the guard's turn-on while the forward
+   bias is below the current tolerance read across the diode (atol + rtol·max|i| times the
+   driving-point impedance, 5e8 Ω here) does not cure it: the steps stay at the chatter
+   floor the earlier cascade set, the first all-OFF floor step reads −5.3e5 V on the star
+   and ub −559 V for about 100 rows, and v(mc) rms gets worse (421 V against 234 V).)
 4. From there the three inductor currents no longer sum to zero at the star (by 2.8e-6 A
    in the stored rows), the star's common mode sits at 87.5 kV, and the steps fall to the
    floor (6e-13 s) until the current has decayed, about 18 ns.

@@ -1614,3 +1614,26 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   forward_converter switch loss 7.04 W (tr) / 7.07 W (es) against the table's 6.5-7.0 W
   balance; ll13 avg v(sec)/v(sw_out) 34.6 -> 37.2 V have no oracle computed; edge_limits=True
   numbers in CHANGELOG/known-limitations (1020 V, 23 250 W) not re-measured.
+  Progress 2026-12-16 (19399ddb, fix/loop-charges-all-engines): LLC landing defect CURED.
+  Verified cause: es llc D_hi 7.556 A row is the turn-on right limit, mid 400.0076 V; dv/dt =
+  2.229 A / 400 pF = 5.6e9 V/s -> 1.36 ps late, inside the 1e-4 h = 3.9 ps bracket of the
+  39 ns step. Cure: turn-on bracketed until g_on*overshoot <= atol + rtol max|i| (on_spike_ok
+  in the landing). Peak 7.556 -> 2.229 (dsed 2.229). Second cause of the avg +0.82 %: S_hi
+  turn-on at 8 us excites the 0.2 ns Coss mode (D_hi || S_hi); es crossed it in one 25 ns step
+  (filtered estimate), trapezoid booked the undecayed probe row: estimate now raw while
+  ip_e_gate || ip_e_live. avg 0.036238 -> 0.035985 (+0.11 %, = 2207aa2e's es; trbdf2 +0.035 %:
+  the strict "within trbdf2" item is NOT met). Test: test_spike_energy_balance.py::
+  test_llc_body_diode_turn_on_and_edge_mode_on_esdirk43 (FUZZ 0..60 pass).
+  VSI dead band (S3): NOT cured. Today's rows (sawtooth, 0.0173 s, trbdf2): ua..uc inside the
+  rails + drop; 61 rows > 1 kV on n/ma/mc, 1.15e4 V: after the guard turns d3 on at a
+  1.73e-13 s floor step, KCL at the star is 1.7e-6 A off and the trapezoid rings v(n)
+  +-10.7 kV (residual x 2L/(3h)). Tried (patch .scratch/q3/defect2_guard_wip.patch, NOT
+  committed): hold the exhausted guard's OFF->ON flip while the forward bias <= i_res * Z_d
+  (i_res = atol + rtol max|i|, Z_d one solve on the (mask, hg) factor = 5e8 ohm): d3 stays
+  off but the step stays at h_chatter (the chatter window set earlier), the first all-OFF
+  floor step reads -5.3e5 V on the star and ub -559 V for ~100 rows; v(mc) rms 234 -> 421 V.
+  So the floor comes from the cascade's earlier noise proposals, not from the guard. Next:
+  instrument which decision first proposes d3 ON after d2's turn-off (rows at h 1.2e-11 /
+  3.5e-12 already read v(n) 311 / 91 V for 266.9: noise x 2L/(3h)), and apply the same
+  tolerance bound there (cascade decide_diodes / crossing noise_at), measuring the
+  turn-on moves it causes on the diode references.
