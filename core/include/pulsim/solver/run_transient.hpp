@@ -1095,6 +1095,8 @@ inline SimulationResult run_transient(
     std::vector<int> rl_cn;
     Index rl_nset = 0;
     bool rl_rich = false;   // event_right_limit's row may be 2·x(ε) − x(2ε) (pinned_rich)
+    bool rl_rich_x = false;   // refined() took that extrapolation
+    std::vector<Real> rl_c2, rl_cr;   // capacitor currents: the 2ε solve's, the extrapolated row's
     Vector rl_x2, rl_x4;
     std::vector<bool> rl_bits, rl_lsb, rl_abits, rl_ebits;
     // a LOCATED diode crossing (split_step): its time, the post-event bits,
@@ -4354,6 +4356,7 @@ inline SimulationResult run_transient(
             const bool at_loc = t_from == rl_loc.t;
             rl_unpub = false;
             rl_rich = false;
+            rl_rich_x = false;
             // F-Z-10: the run's start (not a resume seam) is re-initialised:
             // row 0 is the user's state, x(0+) is published only when the
             // re-initialisation moved it beyond the noise band (below)
@@ -4889,6 +4892,7 @@ inline SimulationResult run_transient(
             };
             auto refined = [&]() -> const Vector& {
                 refine();
+                rl_rich_x = false;
                 if (rl_rich) {   // (pinned_rich) x(h) = x0 + a·h + b·h²: d1 = aε + 3bε², d2 = 2aε +
                     // 12bε², so 2x(ε) − x(2ε) is off by 2bε² = |d2 − 2·d1|/3; taken where
                     // that is under a tenth of d1 (the plain row's own O(ε) error); a mode
@@ -4899,7 +4903,22 @@ inline SimulationResult run_transient(
                         rl_x2[v] = rl_x4[v] = x[v];
                     }
                     const Real e2 = ((rl_x4 - rl_x2) - Real{2} * (rl_x2 - x)).cwiseAbs().maxCoeff();
-                    if (e2 <= Real{0.3} * (rl_x2 - x).cwiseAbs().maxCoeff()) x = Real{2} * x - rl_x2;
+                    rl_rich_x = e2 <= Real{0.3} * (rl_x2 - x).cwiseAbs().maxCoeff();
+                    if (rl_rich_x) {
+                        // the capacitors' currents likewise, 2·i(ε) − i(2ε), each solve's
+                        // companion on its own histories (c_out)
+                        rl_cr.assign(ents.size(), Real{0});
+                        for (Size k = 0; k < ents.size() && k < rl_c2.size(); ++k) {
+                            const auto& en = ents[k];
+                            if (en.kind != pwl::DevicePool::StoredKind::Capacitor) continue;
+                            rl_cr[k] = Real{2} * models::Capacitor::g_eq(Real{2} * e_last,
+                                                                         models::Capacitor::Params{en.C_or_L}) *
+                                           (stamping::read_node_voltage(x, en.from) -
+                                            stamping::read_node_voltage(x, en.to) - en.v_prev) -
+                                       rl_c2[k];
+                        }
+                        x = Real{2} * x - rl_x2;
+                    }
                 }
                 for (Size k = 0; rl_nset > 0 && k < ents.size(); ++k) {   // the unpinned currents: x0's
                     // a leak1 member keeps the ε solve's own current: the set's shifted
@@ -5231,6 +5250,15 @@ inline SimulationResult run_transient(
                             if (c2) {
                                 refine();
                                 rl_x2 = x;
+                                // its capacitor currents (its own histories in place), for c_out
+                                rl_c2.assign(ents.size(), Real{0});
+                                for (Size k = 0; k < ents.size(); ++k) {
+                                    if (ents[k].kind != pwl::DevicePool::StoredKind::Capacitor) continue;
+                                    rl_c2[k] = models::Capacitor::g_eq(Real{2} * e_last,
+                                                                       models::Capacitor::Params{ents[k].C_or_L}) *
+                                               (stamping::read_node_voltage(x, ents[k].from) -
+                                                stamping::read_node_voltage(x, ents[k].to) - ents[k].v_prev);
+                                }
                             }
                         }
                     } catch (const std::runtime_error&) {
@@ -5406,7 +5434,8 @@ inline SimulationResult run_transient(
                         const auto hist_t = rl_hist;
                         const auto dep_t = rl_dep;
                         const Real e_t = e_last;
-                        const bool unheld_t = unheld, back_t = back_on;
+                        const bool unheld_t = unheld, back_t = back_on, rich_t = rl_rich_x;
+                        const auto cr_t = rl_cr;
                         const auto cut_t = rl_cut;
                         const auto ka_t = rl_ka, kb_t = rl_kb;
                         const Index nset_t = rl_nset;
@@ -5463,6 +5492,8 @@ inline SimulationResult run_transient(
                             rl_hist = hist_t;
                             history.restore(live_t);
                             e_last = e_t;
+                            rl_rich_x = rich_t;
+                            rl_cr = cr_t;
                             unheld = unheld_t;
                             back_on = back_t;
                             rl_cut = cut_t;
@@ -5539,6 +5570,10 @@ inline SimulationResult run_transient(
                                                        models::Capacitor::Params{e.C_or_L}) *
                                (stamping::read_node_voltage(out, e.from) -
                                 stamping::read_node_voltage(out, e.to) - e.v_prev);
+                    // an extrapolated row's: 2·i(ε) − i(2ε), as its voltages (ε's companion
+                    // alone read the row's 2.3e-13 V move through C/ε: KCL at the 10 ns
+                    // DCM buck's `out` off by 3.8e-6 A)
+                    if (rl_rich_x && k < rl_cr.size()) c_out[k] = rl_cr[k];
                 }
                 // the stateful devices' likewise (the restart lines' rows only)
                 if (L && hook_step && hooks->wants_stateful_lines()) [[unlikely]] {

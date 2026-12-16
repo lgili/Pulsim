@@ -1771,6 +1771,12 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   DCM buck: right v(sw) - v(vout) -14.68 V -> < 1e-3·24 V at every turn-off. pwl readings
   12 in 7 references, all toward dsed (cmpstat's TOWARD/AWAY tag is inverted: it prints
   TOWARD when the BASE is closer). trbdf2 half not started.
+  FOLLOW-UP (wave 9): the leak1 set made the 10 ns DCM buck's turn-off rows take the
+  pinned_rich extrapolation 2·x(ε) − x(2ε); c_out read the capacitor current from ε's companion
+  alone, so the row's 2.3e-13 V move of v(out) went through C/ε (1.6e7 S): KCL at `out` off by
+  1e-6..3.8e-6 A (3 test_recorder_device_readings ids). c_out now extrapolates the capacitor
+  currents with the row (each solve's companion on its own histories). The slow-manifold row
+  is kept (v(sw) = v(out), as dsed). pwl readings: the same 12 in 7 refs as 1aace277.
 - [x] (6) `speed/2_linear_assembly.md`: path halving in `leak_island`'s find (089084fe).
   Readings sweep pwl and trbdf2: 0 differing, 0 md5 changes. No counter test (it needs the
   lambda moved into a free function, not done); the other `root` lambda (mark_cuts_new) left.
