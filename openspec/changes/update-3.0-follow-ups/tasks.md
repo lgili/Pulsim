@@ -1670,6 +1670,13 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   record is written for it. Next: find what integrates the 10 ps mode across that step (the
   output rule's parasitic cut vs the settle) and book its energy; the restart heuristic was
   left as is. xfail `test_impulse_node_areas.py::...[dsed-forward_converter]`.
+  DONE (wave 7, f173b92e): the "2 ps step" reading was also wrong. The right-limit row at t
+  already holds (0.411, 0.411) A, moved by the guard repair's final `project_slow`; the record
+  was dropped by the significance floor, 1e-3 of iscale = vs·g_on = 24·200 = 4800 A (> 3.15 A
+  moved). A collapse that removes > 1e-6 of the stored energy now judges currents on the
+  state's own largest current. 100 records; booked 13.63 -> 17.1901 W (energy balance
+  17.1900); avg v(sw_drain) 22.72 -> 24.0006 (flux 24.0000); dsed readings: only forward
+  moved (8). xfail removed; `test_dsed_forward_converter_books_every_turn_off_jump`.
 - [x] (1b) `res.avg` / `res.integral` of a node voltage include an inductor cut's volt-seconds on
   `pwl` and `dsed` (records carry `area_nodes` / `areas`, `pwl::set_node_areas`); avg v(sw_drain)
   14.41 (`pwl`) / 19.45 (`dsed`) -> 24.000 V against the flux balance's 24.000 V (sync flyback
@@ -1712,3 +1719,39 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   flyback avg v(sec_dot) 1.84 V against ~0 after the areas (rows, not diagnosed).
 - Next: 1a (find where the forward converter's 10 ps mode is integrated across a step and
   book it), then 4.
+
+## Wave 7 (2026-12-16, diagnosed fixes, fix/loop-charges-all-engines)
+- [ ] (2) `bridge-light-load.md` (13.22, R 1e5 / C 1 mF: trbdf2 7 recharges, dsed 10): the
+  diagnosis's classes A / B are CONTRADICTED by the prints it named. At each missed recharge
+  (0.01495, 0.03496, 0.05495 s) the step from 0.054919 (h 1e-4) DOES see the pair cross:
+  D_a / D_b s0 -0.0114 / -0.0112 -> sg +0.0037 / +0.0037, s1 +0.0040 / +0.0041 V against a
+  noise bound 7.5e-4 V, and the zero is located at 0.0549549. The landing's cascade then
+  undoes the flip (`net_flip` 0 at 0.0549549, 0.0349550, 0.0149549: the pair reads s0 -2.3e-4
+  / +5.1e-5 V at the landed x, its common mode); the next step reads D_b forward within
+  noise at its start and lands at the turn-back (0.055045, `net_flip` 0). The recharges
+  taken land with `net_flip` 1 (0.015002, 0.045002). Next: decide the pair on its sum in the
+  landing cascade (`run_cascade` at "a diode event landing,", ~7124), not in the crossing
+  loop. Not changed.
+- [ ] (3) `dcm-turnoff-right-limit.md`: pwl CONFIRMED (the sw set has one inductor end, so the
+  13.13 rule's `rl_cn >= 2` leaves i(L) pinned; right v(sw) 0 V at all 76 turn-offs, -14.68 V
+  off v(vout)). A leak-level one-inductor rule (|i| <= 2·Σg_off·v_max, uncoupled windings,
+  unknown g_off excluded) gives v(sw) = v(vout) to 4e-15 V, pwl readings 7 in 2 refs, all
+  toward dsed. NOT LANDED: the row keeps i(L) at x0 (4.8e-8 A against the slow manifold's
+  3.969e-9 A), so the OFF law breaks by the residual and 10 tests in
+  `test_restart_right_limit.py` fail (half-wave RL: v(out) -0.3139 -> -3.1e-6 V; the KCL check
+  3.1e-7 A > 2e-11). Next: move the set's history to the leak current at the new voltage
+  (the "Σ ±(i − u) = 0" move) and re-derive those tests' expectation (the slow-manifold value
+  is v_out ≈ g_off-scale, not v_in − i_L/g_off). WIP patch + test:
+  `pulsim_wt/diag/wave7/item3_pwl_leak1.patch`, `.../test_pwl_dcm_turn_off_right_limit.py`.
+  trbdf2 half not started.
+- [x] (6) `speed/2_linear_assembly.md`: path halving in `leak_island`'s find (089084fe).
+  Readings sweep pwl and trbdf2: 0 differing, 0 md5 changes. No counter test (it needs the
+  lambda moved into a free function, not done); the other `root` lambda (mark_cuts_new) left.
+
+### Handover (wave 7)
+- Done: item 0 (a906ab12), 1a (f173b92e), the push blockers (stub + snubbed-diode test,
+  f43e2374), item 6 (089084fe). Item 2 contradicted (notes above). Item 3 pwl half as a WIP
+  patch (not landed). Items 4 (dsed short conduction judge) and 5 (requested LM on shockbuck)
+  not reached.
+- Not run: the full C++ build since f173b92e (only `pulsim_core_dsed_tests` built: 162 cases
+  pass); layer2 / layer4 / mode C++ targets that include the dsed adapter not rebuilt.
