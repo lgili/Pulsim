@@ -1843,3 +1843,5 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   earlier full build at the first edit is stale); readings sweeps for trbdf2/esdirk43/dsed (the
   fix is pwl's right-limit path only).
 
+
+- [ ] 13.22 follow-up (2026-12-16): positive coverage of `n_interp_standdowns_floor` is owed as a C++ test that drives a reject chain to the step floor; `test_interp_standdowns_are_counted` no longer produces one since cb3763ea cured the pair turn-on (the Python test keeps the per-cause and ratio checks).

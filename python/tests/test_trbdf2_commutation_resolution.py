@@ -316,7 +316,12 @@ def test_interp_standdowns_are_counted():
         assert st["n_interp_standdowns_newton"] == 0, st
         floors += st["n_interp_standdowns_floor"]
         rejects += st["n_interp_rejects"]
-    assert floors > 0
+    # The floor cause at a pair turn-on WAS defect 13.22: the pair's turn-on is now located on
+    # the sum of the two diode signals (cb3763ea), so the chain no longer reaches the floor
+    # here (0 on every draw and variant tried on macOS, 2026-12-16). `floors > 0` is therefore
+    # gone; a count is not asserted to be 0 either, because how a chain ends is decided at
+    # round-off on other platforms. Positive coverage of the floor counter is owed as a C++
+    # test that drives a reject chain to the step floor (open item in tasks.md, 13.22 notes).
     # one per chain that reached the floor, not one per reject: over 61 fuzz seeds x 5 draws
     # each draw read 1..10 floors against 47..88 rejects, rejects >= 7.4 x floors per draw
     # and >= 9.8 x over the five (12..38 against 287..387). Bound 4x: a counter bumped on
