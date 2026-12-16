@@ -561,6 +561,38 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   helpers, fast-block, domains, errors, result-reference, yaml-chain; yaml-chain's simulation
   block was corrected in 47c20ca4, its numbers not re-run). Done when: each figure is listed here
   with its 3.0.0 value, same or corrected, and its oracle where it moved
+  - Done 2026-12-16 on the 3.1.0 build (`build/python`, `pulsim.__file__` printed), 10 pages, about 60
+    stated figures/behaviours re-run (every `python` block of mmc.md, fast-block's example and script,
+    probes, errors, domains, result-reference, yaml-chain, helpers, loss-thermal's IPM script):
+    - Same: IPM thermal_comparison (-1.0, +7.8 / +20.0 C at 4 / 5 kW, ~500 W headroom, runaway at
+      rho >= 1); shared-heatsink and TIM formulas (76 C, 85 C, 0.2 K/W); buck D = 0.25 reads 6.24 V
+      with the split off (yaml-chain), 6.00 V on; 512-unknown row-0 rule (flips at 255 -> 256 caps in
+      an RC ladder: unknowns + caps = 512 -> 514); error-class bases; probe identities (bit for bit);
+      domain tags; RunStats fields; yaml `simulation:` warnings; unknown-block KeyError; the
+      long-simulation suite (3.2 s default, ~2.5 s per 1e7-step pwl run).
+    - Corrected in the doc: fast-block (wall 90 -> 50 ms; FFI 1 -> 0.2 us; at 2 ms v_out still rings
+      11.6-13.8 V, the 15 ms script settles at 11.997 V); domains (a current source drives OUT of its
+      first node: the example read -15 C, not +15); helpers (notebooks: 89 / 50 import pulsim / 35
+      `CircuitBuilder` / 0 v0 idioms, not "29 on the v0 API"; script 54 lines, not 25/30; tour has 7
+      steps); mmc (L3 has no `t_dead`/`t_min`; the three-phase example's `v_c0 = 800` is refused with
+      `start_from_dc_op=True`, now 1500 = Vdc; 3.1.0 outputs printed); solvers speedup table (Euler
+      ~65 ms, DOPRI5 ~1.25 ms = ~52x, Radau ~3.3 ms = ~20x; steps 49,999 / 56 / 18 unchanged);
+      performance-tuning (long suite ~19 s, was 13 s; event split +15 % wall, same rows, was "+7..10 %
+      per step"); README (path-aware Monte Carlo speedup 2.5-3.7x, was ~3.4x).
+    - Contradicted by the build, doc left as is: `docs/mmc.md` L2 "step-size requirement" note (about
+      line 172): it says a coarse dt makes the output drift toward the L1 ideal. Measured, 10 ms,
+      v_C(end) L2 - L1 = -3.6 / -4.1 / -4.4 / -7.2 / -17.9 / -35.7 V at dt = 1e-7 / 1e-6 / 2e-6 /
+      4e-6 / 1e-5 / 2e-5: the gap grows with dt instead of closing. Needs a decision: defect of
+      `simulate_mmc_arm_equivalent` at dt > t_dead, or the note is wrong.
+  - Remains (not done, so the task stays open): (a) the "about 15 figures" are still not named by 4.5,
+    so the list above is what this pass found, not a proof of completeness; (b) not re-run:
+    solvers.md's 2026-12-11 cost table and `+15 to +26 % wall time` (need the openspec probe
+    scripts and a quiet machine), `benchmark_compile_time` and any figure that needs a C++ build
+    (README benchmarks target, c-block / control-graph `cc` lines), troubleshooting's `mkdocs
+    build --strict`, `numba`'s "~80 MB of LLVM", `control-graph.md` line 640 "2188 ns/step" (the
+    old Python path is gone: the compiled graph reads 198 ns/step, matches 204) and "~4000 Python
+    calls / 1 ms", helpers' "within +-1 % of pre-migration baselines" (baselines not in the tree),
+    the 50 notebooks' stored outputs; (c) the mmc contradiction above.
 - [ ] 10.2 Tutorial 08's finite-difference table (`docs/tutorials/08-design-optimisation.md` §4):
   the `trbdf2` row now reads -5.9e-2, -2.9e-3, +9.8e-4, -1.2e-4, +3.0e-3 (relative steps 1e-6 ...
   1e-2); the page used to give "-1.1e-4 ... +2.9e-3" for the whole row. Reported to read the same
