@@ -9262,7 +9262,7 @@ inline SimulationResult run_transient(
         // (structures sharing a state constrain each other: an ideal clamp
         // diode across C2 as C1 −S− C2 closes). Nothing below 1e-6 of ½·JᵀM·J
         // (the series' J_i is exact to its fit: no fast mode).
-        auto record_ideal_fast = [&](const IdealJump& ij, long sample) {
+        auto record_ideal_fast = [&](const IdealJump& ij, long sample, Size r0) {
             const auto& ents = history.entries();
             const Size ne = ents.size();
             if (ij.j.size() != ne) return;
@@ -9340,6 +9340,74 @@ inline SimulationResult run_transient(
             }
             if (rec.cause.empty() && !rec.devices.empty()) rec.cause = rec.devices.front();
             rec.sample = sample;
+            // A collapse through an ideal diode the step ends OFF in (two diodes into one
+            // capacitor: D2 carries C3's 2 uC at the instant, then the step's mode opens it):
+            // the instant's mode is the stamped one plus each OFF diode that alone can carry a
+            // jumped node's charge forward. Such an event is one transfer, not a share and a
+            // collapse: one record (the tracker's, if it wrote one at this commit) with the
+            // charges of the whole jump J under that mode (impulse 3.4).
+            topology::SwitchStateMask m_imp = stamped_mask;
+            std::vector<Index> added;
+            {
+                auto cap_out = [&](Index n) {
+                    Real q = 0;
+                    for (Size k = 0; k < ne; ++k) {
+                        if (ents[k].kind != pwl::DevicePool::StoredKind::Capacitor) continue;
+                        const Real dq = ents[k].C_or_L * ij.j[k];
+                        if (ents[k].from == n) q += dq;
+                        if (ents[k].to == n) q -= dq;
+                    }
+                    return q;
+                };
+                const auto imp = pwl::loop_impulsive(graph, pool, stamped_mask);
+                Real qs = 0;
+                for (Size k = 0; k < ne; ++k) qs += std::abs(ents[k].C_or_L * ij.j[k]);
+                Size ks = 0;
+                for (Index b = 0; b < graph.num_branches(); ++b) {
+                    const auto& br = graph.branch(b);
+                    if (br.kind != topology::BranchKind::Switch) continue;
+                    const Size s = ks++;
+                    if (s >= m_imp.size() || m_imp.get(s) || !pool.is_registered(b) ||
+                        pool.kind_of(b) != pwl::DevicePool::StoredKind::Diode)
+                        continue;
+                    for (const Index n : {br.from, br.to}) {
+                        if (!stamping::node_is_active(n) || n >= graph.num_nodes()) continue;
+                        bool held = false;   // an impulsive branch already at n
+                        for (Index c = 0; c < graph.num_branches() && !held; ++c)
+                            held = imp[static_cast<Size>(c)] && c != b &&
+                                   (graph.branch(c).from == n || graph.branch(c).to == n);
+                        const Real q = n == br.from ? -cap_out(n) : cap_out(n);   // anode -> cathode
+                        if (!held && q > Real{1e-9} * qs) {
+                            m_imp.set(s, true);
+                            added.push_back(b);
+                            break;
+                        }
+                    }
+                }
+                if (!added.empty()) {
+                    const auto q_kcl = pwl::loop_charges(graph, pool, m_imp, cap_out);
+                    solver::ReinitRecord* into = &rec;
+                    for (Size r = r0; r < result.reinit_records.size(); ++r)
+                        if (result.reinit_records[r].t == ij.t &&
+                            result.reinit_records[r].kind == rec.kind) into = &result.reinit_records[r];
+                    if (into != &rec) {
+                        into->dW += rec.dW;
+                        for (const auto& s : rec.states)
+                            if (std::find(into->states.begin(), into->states.end(), s) == into->states.end())
+                                into->states.push_back(s);
+                    }
+                    for (const Index b : added) {
+                        const std::string nm(graph.branch_name(b));
+                        if (std::find(into->devices.begin(), into->devices.end(), nm) == into->devices.end())
+                            into->devices.push_back(nm);
+                    }
+                    into->charges.clear();
+                    for (const auto& nm : into->devices)
+                        for (Index b = 0; b < graph.num_branches(); ++b)
+                            if (graph.branch_name(b) == nm) into->charges.push_back(q_kcl[static_cast<Size>(b)]);
+                    if (into != &rec) return;
+                }
+            }
             result.reinit_records.push_back(std::move(rec));
         };
         // Release group B: a step's lines into the result's event limits
@@ -9673,6 +9741,7 @@ inline SimulationResult run_transient(
                 const Real t_in = at_ev ? mode_ev_t : t_prev;
                 const auto& now = structure.check(stamped_mask, true);
                 refuse_dependent(now, stamped_mask, t_in);
+                const Size r0 = result.reinit_records.size();
                 reinit.record(structure, stamped_mask, at_ev ? mode_ev_x : x_prev, x, t_in,
                               sampled
                                   ? static_cast<long>(result.times.size()) - 1
@@ -9680,7 +9749,7 @@ inline SimulationResult run_transient(
                               opts.on_impulse_error, "pwl", result, true, true);
                 for (const IdealJump& ij : ideal_pending) {
                     record_ideal_fast(ij, sampled
-                                              ? static_cast<long>(result.times.size()) - 1 : -1L);
+                                              ? static_cast<long>(result.times.size()) - 1 : -1L, r0);
                 }
                 ideal_pending.clear();
                 if (lt) lt->impulses(result.reinit_records);

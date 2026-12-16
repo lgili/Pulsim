@@ -1932,3 +1932,13 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   diagnosed with attempts saved as patches in `.scratch/w11/`; 3 and 4 not reached.
 - Build at HEAD (`_pulsim` only, -j1); C++ test targets not rebuilt. Before sweeps used:
   `tools/readings/base_fc253be5` (dsed, pwl unchanged since), `.scratch/w10/n1_*` (trbdf2).
+
+## Wave 12 (2026-12-16, fix/loop-charges-all-engines)
+- [x] (1) pwl shared-capacitor charges / impulse 3.4 (wave 11 item 3; the wave-before's item 4
+  correction held: the tracker's share D1 6.667e-6 C plus the collapse record with no charges,
+  mask 0b01). `record_ideal_fast` now takes the instant's mode as the stamped one plus each OFF
+  diode that alone carries a jumped node's charge forward; when one is added the event is one
+  transfer: the collapse merges into the tracker's record of that commit, charges by
+  `loop_charges` over the whole jump. Records 6.667e-6 / 0 C (2 records) -> 6.000e-6 / 2.000e-6
+  C (1 record, dW 3.6e-5 = oracle; trbdf2 same); ∫i(D2) -3.3e-17 -> 2.000e-6 C. pwl readings: 0
+  moved. `test_pwl_shared_capacitor_charges.py`.
