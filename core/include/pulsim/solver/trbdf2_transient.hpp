@@ -78,6 +78,7 @@
 
 #include "pulsim/blockchain/chain.hpp"
 #include "pulsim/sim/defaults.hpp"
+#include "pulsim/dsed/exact_lti.hpp"
 #include "pulsim/events/event_queue.hpp"
 #include "pulsim/events/locate.hpp"
 #include "pulsim/events/mode_set.hpp"
@@ -2905,11 +2906,16 @@ inline SimulationResult run_transient_trbdf2(
     // set is held): each set of two or more inductor ends that neither leaks nor holds
     // ground, as (entry, +1 from-end / -1 to-end). None where a device's node references
     // the graph does not list (a machine, an external law). Built per call (once per edge).
+    // Also ind_l1: each uncoupled inductor with an end alone in a set only OFF leaks touch
+    // (not ground's), as (entry, the leaks' summed g_off): a DCM diode's turn-off, L into
+    // two OFF leaks (pwl's leak1, run_transient.hpp).
     std::vector<std::vector<std::pair<Size, Real>>> ind_sets;
+    std::vector<std::pair<Size, Real>> ind_l1;
     std::vector<Index> ind_uf;
     auto inductor_only_sets = [&](const SwitchStateMask& m) PULSIM_STEP_DRIVER
         -> const std::vector<std::vector<std::pair<Size, Real>>>& {
         ind_sets.clear();
+        ind_l1.clear();
         const Index gnd = graph.num_nodes();
         ind_uf.resize(static_cast<Size>(gnd) + 1);
         std::iota(ind_uf.begin(), ind_uf.end(), Index{0});
@@ -2925,6 +2931,7 @@ inline SimulationResult run_transient_trbdf2(
             if (en.kind == SK::Inductor) is_ind[static_cast<Size>(en.branch_id)] = 1;
         }
         std::vector<std::pair<Index, Index>> leaks;
+        std::vector<Real> leak_g;   // per leak: its g_off (NaN: a kind whose g_off is unknown)
         Size si = 0;
         for (Index b = 0; b < graph.num_branches(); ++b) {
             const auto& br = graph.branch(b);
@@ -2943,10 +2950,14 @@ inline SimulationResult run_transient_trbdf2(
                     join(br.from, br.to);
                 } else {
                     Real goff = reg && kb == SK::Switch ? pool.switch_g_off(b) : Real{1};
+                    bool known = reg && kb == SK::Switch;
                     for (const auto& d : diodes.entries()) {
-                        if (d.branch_id == b) goff = d.g_off;
+                        if (d.branch_id == b) { goff = d.g_off; known = true; }
                     }
-                    if (goff > Real{0}) leaks.emplace_back(br.from, br.to);
+                    if (goff > Real{0}) {
+                        leaks.emplace_back(br.from, br.to);
+                        leak_g.push_back(known ? goff : std::numeric_limits<Real>::quiet_NaN());
+                    }
                 }
             } else if (!is_ind[static_cast<Size>(b)]) {
                 join(br.from, br.to);
@@ -2974,8 +2985,27 @@ inline SimulationResult run_transient_trbdf2(
                 ind_sets[static_cast<Size>(slot[s])].emplace_back(j, sg);
             }
         }
+        std::vector<Real> gl(ind_uf.size(), Real{0});
+        for (Size i = 0; i < leaks.size(); ++i) {
+            const auto [a, c] = leaks[i];
+            gl[static_cast<Size>(root(a))] += leak_g[i];
+            if (root(c) != root(a)) gl[static_cast<Size>(root(c))] += leak_g[i];
+        }
+        const Index rg = root(gnd);
+        for (Size j = 0; j < entries.size(); ++j) {
+            const auto& en = entries[j];
+            if (en.kind != SK::Inductor || partner[j] != Size(-1)) continue;
+            for (const Index r : {root(en.from), root(en.to)}) {
+                const auto s = static_cast<Size>(r);
+                if (r != rg && root(en.from) != root(en.to) && cnt[s] == 1 && gl[s] > Real{0}) {
+                    ind_l1.emplace_back(j, gl[s]);
+                    break;
+                }
+            }
+        }
         return ind_sets;
     };
+    Real last_edge_t = opts.t_start;   // the last gate edge taken (record_right_limit's t_res)
     std::vector<Real> rl_keep, rl_d;   // record_right_limit's buffers
     Vector rl_bd, rl_corr, rl_w;
     DenseMatrix rl_U, rl_A;
@@ -3067,7 +3097,25 @@ inline SimulationResult run_transient_trbdf2(
             const Index K = static_cast<Index>(k);
             bool ok = true;
             const auto& sets = inductor_only_sets(m);
-            if (!sets.empty()) [[unlikely]] {
+            // A single inductor into OFF leaks that carries a leak current (|i| <= 2·Σg_off·
+            // v_max, as pwl's leak1) is not held: its L·Σg_off mode (3e-13 s in a DCM buck)
+            // ends at di/dt = 0, v = the far end's, the current the leaks' at those voltages
+            // (the exact engine's row). Held, it kept the left current 4.8e-8 A (v(sw) 0 V,
+            // 14.68 V off dsed's v(vout)).
+            // Only where the mode is a jump at the run's resolution, by the exact engine's own
+            // rule (dsed exact_settle_length: tau below kParasiticFraction of the time between
+            // the surrounding time events); a slower one (g_off 1e-7 S: 1e-11 s against 5e-12)
+            // is resolved there, and its row keeps the held current, as dsed's.
+            Real vmax = Real{0};
+            for (Index i = 0; i < graph.num_nodes() && i < x_rr.size(); ++i) vmax = std::max(vmax, std::abs(xp[i]));
+            Real t_next = next_edge_fn ? next_edge_fn(t) : opts.t_end;
+            if (!(t_next <= opts.t_end)) t_next = opts.t_end;
+            const Real t_res = t_next - std::min(last_edge_t, t);
+            std::erase_if(ind_l1, [&](const auto& e) {
+                return !(std::abs(keep[2 * e.first + 1]) <= Real{2} * e.second * vmax)
+                       || !(entries[e.first].C_or_L * e.second < dsed::kParasiticFraction * t_res);
+            });
+            if (!sets.empty() || !ind_l1.empty()) [[unlikely]] {
                 const Index ns = static_cast<Index>(sets.size());
                 DenseMatrix ag(K + ns, K);
                 Vector bg(K + ns);
@@ -3077,6 +3125,16 @@ inline SimulationResult run_transient_trbdf2(
                     const Real vp = partner[j] != Size(-1) ? entry_v(entries[partner[j]], v) : Real{0};
                     return inductor_didt(j, entry_v(entries[j], v), vp, Real{0});
                 };
+                for (const auto& [j, g] : ind_l1) {   // its held row becomes di/dt = 0
+                    const auto r = static_cast<Index>(j);
+                    Real sc = Real{0};
+                    for (Index c = 0; c < K; ++c) {
+                        ag(r, c) = didt(rl_U.col(c), j);
+                        sc = std::max(sc, std::abs(ag(r, c)));
+                    }
+                    ok = ok && sc > Real{0};
+                    if (ok) { ag.row(r) /= sc; bg[r] = -didt(x_rr, j) / sc; }
+                }
                 for (Index s = 0; s < ns; ++s) {
                     Real r = Real{0}, sc = Real{0};
                     for (Index c = 0; c < K; ++c) {
@@ -6257,6 +6315,7 @@ inline SimulationResult run_transient_trbdf2(
                         sdirk_event = true;
                         sdirk_left = std::max(sdirk_left, n_sdirk_diode > 0 ? n_sdirk_diode : Size{1});
                         ++st.n_gate_events;
+                        last_edge_t = t;
                     } else {
                         x_mask = mask_step;
                         x_mask_known = true;
@@ -7298,6 +7357,7 @@ inline SimulationResult run_transient_trbdf2(
                     if (landed_on_edge
                         && t >= queue.pending(edge_src) - h_min) {
                         ++st.n_gate_events;
+                        last_edge_t = t;
                     }
                     commutated = true;
                     }
@@ -7480,6 +7540,7 @@ inline SimulationResult run_transient_trbdf2(
                 }
                 if (landed_on_edge) {
                     ++st.n_gate_events;
+                    last_edge_t = t;
                     // A tick due at the edge fires first (with x at t, as it
                     // would at the next step's start): its duty sets the
                     // post-edge mask, and the edge probe can then be

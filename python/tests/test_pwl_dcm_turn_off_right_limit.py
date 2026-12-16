@@ -5,8 +5,10 @@ mode of tau = L*(g_Q + g_D) = 3e-13 s that ends, on the slow manifold, at v(sw) 
 (Σ di/dt = 0 at a one-inductor node). pwl kept i(L) pinned at its leak value and solved
 v(sw) = 0 V at every turn-off (-14.68 V off v(vout)); the exact engine reads 0.0000 V.
 pwl's row now publishes the leak current at the new voltages (KCL holds).
-trbdf2 / esdirk43 still commit a trapezoidal probe part-way through the mode (6.3 V, and
-24.0019 V above the 24 V rail at RL = 100 Ohm): not fixed."""
+trbdf2 / esdirk43: the right-limit rows (result.right_limit_states, with_event_limits) read the
+slow manifold now (test_leak_mode_right_limit_resolution.py); the recorder's event row there is
+still the cascade's settled trapezoidal probe, part-way through the mode (6.3 V, and 24.0019 V
+above the 24 V rail at RL = 100 Ohm), xfail below."""
 import warnings
 
 import numpy as np
@@ -26,8 +28,8 @@ def _buck():   # 24 V, 100 uH, 47 uF, 30 ohm, 100 kHz D = 0.5: DCM
     return b, p.make_pwm_switch_fn(100e3, 0.5, b.switch_index_of("Q1"), b.graph.num_switches)
 
 
-_TR = pytest.mark.xfail(strict=False, reason="trbdf2 commits a trapezoidal probe inside the "
-                        "3e-13 s mode (update-3.0-follow-ups, wave 7 item 3)")
+_TR = pytest.mark.xfail(strict=False, reason="trbdf2's recorder event row is the settled "
+                        "trapezoidal probe inside the 3e-13 s mode (update-3.0-follow-ups, wave 10)")
 
 
 @pytest.mark.parametrize("kw", [dict(engine="pwl", dt=1e-6),
