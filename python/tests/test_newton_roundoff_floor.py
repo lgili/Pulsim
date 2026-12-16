@@ -131,3 +131,34 @@ def test_trbdf2_budget_exempts_a_run_at_a_large_state_and_it_is_right():
     vo = np.asarray(r.v("o"))
     assert np.abs(vo - ref).max() / 5e11 < 1e-4
     assert abs(vo[-1] - ref[-1]) / 5e11 < 1e-9
+
+
+@pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
+def test_a_row_inside_tol_res_does_not_decline_the_roundoff_acceptance(integrator):
+    """ll11_llc_resonant_converter at its own t_end (2 ms: the step ceiling is 2 us) is idle
+    from its DC start until 4.6 us (S_hi holds mid and Cr at 400 V, every current ~1e-12 A).
+    There S_hi opens: mid, res and prim are held only by 2 g_off = 2e-8 S, so Newton's step
+    on their common mode is round-off / 2e-8 S (42 V at the step floor) while every row's
+    residual is at its own rounding. The rectifier node sec2 (1e-27 A of terms) read its
+    1.6e-31 A residual as 4.5e4 eps of its own scale, declined the acceptance down to h_min
+    and aborted the run at 4.6 us on both integrators. A row inside the absolute tol_res is
+    converged as the plain test reads it (only the dx test failed, which is what the
+    acceptance judges): the run now crosses that dead band. It still stops at 9.6 us, where
+    S_lo opens on the tank's 5.6 A with no body diode or C_oss (docs/known-limitations.md)."""
+    import re  # noqa: PLC0415
+    import sys  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+    bench = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path[:0] = [str(bench), str(bench / "tools")]
+    import v1_reader  # noqa: PLC0415
+    case = v1_reader.load(bench / "circuits/switching/isolated/ll11_llc_resonant_converter.yaml")
+    b, sfn, _ = case.build()
+    kw = {"integrator": "esdirk43"} if integrator == "esdirk43" else {}
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            p.simulate(b, case.t_end, engine="trbdf2", switch_fn=sfn,
+                       initial_state=case._dc_start(b, sfn), **kw)
+    except p.SimulationAborted as e:
+        t_abort = float(re.search(r"at t = ([0-9.eE+-]+)", str(e)).group(1))
+        assert t_abort > 9e-6, str(e)[:200]

@@ -1075,7 +1075,7 @@ inline void solve_with_newton_in_place(
                 Index om_row = kInvalidIndex;
                 for (Index i = 0; i < static_cast<Index>(n); ++i) {
                     const Real fi = std::abs(w.ro_f[i]), sc = w.ro_scale[i];
-                    const Real be = sc > Real{0} ? fi / sc
+                    const Real be = fi <= tol_res ? Real{0} : sc > Real{0} ? fi / sc
                         : (fi == Real{0} ? Real{0} : std::numeric_limits<Real>::infinity());
                     if (be > om) { om = be; om_row = i; }
                 }
@@ -1219,7 +1219,12 @@ inline void solve_with_newton_in_place(
             row = kInvalidIndex;
             for (Index i = 0; i < static_cast<Index>(n); ++i) {
                 const Real fi = std::abs(ro_f[i]);
-                const Real be = scale[i] > Real{0}
+                // A row inside the absolute residual test is converged as the plain
+                // test reads it: only the dx test failed, and that is what this
+                // acceptance judges. Its own scale can be far below any resolvable
+                // current: ll11's rectifier node sec2 at 1e-27 A read 1.6e-31 A as
+                // 4.5e4 eps, declined down to h_min, and the run aborted.
+                const Real be = fi <= tol_res ? Real{0} : scale[i] > Real{0}
                     ? fi / scale[i]
                     : (fi == Real{0} ? Real{0}
                                      : std::numeric_limits<Real>::infinity());
