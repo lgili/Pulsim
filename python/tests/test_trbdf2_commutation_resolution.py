@@ -418,6 +418,10 @@ def test_off_switch_is_bit_identical():
     # whatever interp_tol says. The trapezoid there books dtp/2 of the pre-edge
     # slope (the old mode's inductor voltage) into the post-edge step; backward
     # Euler reads only the new mode's, and the rows integrate it by its own rule.
+    # 2026-12-17: buck_trbdf2's `.right_limit_states` digest recorded again, that one of
+    # 557 and nothing else (b825a0f7: at a diode turn-off the right-limit row of a lone
+    # inductor fed only by OFF leaks reads the slow manifold when the leak mode is a jump;
+    # the rows, the stats and every other digest are bit-identical).
     # mosl1_trbdf2 is unchanged: still the base engine's digests.
     sys.path[:0] = [str(ROOT / "benchmarks" / "tools"), str(ROOT / "benchmarks")]
     import json  # noqa: PLC0415
