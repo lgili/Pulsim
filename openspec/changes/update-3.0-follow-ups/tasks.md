@@ -1925,3 +1925,10 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   94 gate-off repairs). Next: grade the forward's D_rect energy per gate-off on a closed form
   (or tell its repairs from a self-commutating conduction) before landing. The test
   `test_dsed_sub_horizon_conduction.py` is in as xfail(strict=False).
+- [ ] (3) pwl shared-capacitor charges, (4) trbdf2 bridge re-entry charge: not reached.
+
+### Handover (wave 11, 2026-12-16)
+- No engine code landed. Item 0 closed as a sampling artefact (notes above); items 1 and 2
+  diagnosed with attempts saved as patches in `.scratch/w11/`; 3 and 4 not reached.
+- Build at HEAD (`_pulsim` only, -j1); C++ test targets not rebuilt. Before sweeps used:
+  `tools/readings/base_fc253be5` (dsed, pwl unchanged since), `.scratch/w10/n1_*` (trbdf2).
