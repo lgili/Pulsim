@@ -1544,7 +1544,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   and whether deciding the flip at 6625 only when |i_b| is above the solve's own current
   bound (as `noise_at` / `held_tolerance` do for voltages) cures it. v(mc) rms already agrees with dsed (261.137 vs
   261.1374); the failing acceptance item is the row peak (40 rows > 1 kV, max 1.0e5 V).
-- [ ] MMC L2 (`mmc_arm_equivalent_step`, `core/include/pulsim/mmc/arm.hpp` ~466-476, and
+- [x] MMC L2 (`mmc_arm_equivalent_step`, `core/include/pulsim/mmc/arm.hpp` ~466-476, and
   its Python mirror for the last sample in `simulate_mmc_arm_equivalent`, `mmc.py` ~1476-1480)
   routes dead-time current the wrong way. Oracle: a blocking SM (diodes only, 4.7 mF at 100 V,
   +-100 A for 1 ms) on `engine="dsed"`: half-bridge charges +21.28 V for i > 0 (into the +
@@ -1561,3 +1561,9 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   Fix: track dead-time SMs separately from bypassed ones; HB dead => inserted iff i > 0; FB dead
   => +sign(i); optionally weight the dead-time step by min(t_dead_remaining, dt)/dt. Check
   `test_mmc_arm_equivalent.py` glitch-direction tests and docs/mmc.md (warning added 2026-12-16).
+  Done 2026-12-16 (fix/loop-charges-all-engines): oracle reproduced on dsed (HB +21.277 V for
+  i > 0, 0 for i < 0; FB +21.277 V both signs, v_SM +-121.48 V). Kernel + Python last sample
+  route dead SMs only (in_dead_time_until > 0) by the diodes; each window weighs
+  min(remaining, dt)/dt of its step, the rest the target: HB example L2 - L1 +3.92 V at dt
+  1e-7..1e-6, +3.87 V at 2e-5 (was -3.86 / -38.0 V). Tests: test_mmc_arm_equivalent.py
+  (routing oracle x4, FB t_dead=0 == L1, step independence x2), builder_layered ratio 1.08.
