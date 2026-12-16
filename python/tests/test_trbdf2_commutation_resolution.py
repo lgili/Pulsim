@@ -406,7 +406,14 @@ def test_interp_tol_is_refused_on_the_fixed_engine():
 @pytest.mark.deprecated_surface
 def test_off_switch_is_bit_identical():
     # interp_tol=0 against the base engine's digests (c7150555, before the
-    # test existed): benchmarks/goldens/trbdf2_interp_off.
+    # test existed): benchmarks/goldens/trbdf2_interp_off. buck_trbdf2's entry
+    # was recorded again on fix/loop-charges-all-engines (2026-12-16; 57 of 557
+    # digests, the diode-cache currents and the trajectory after the first edge):
+    # a gate edge that changes the mode now commits its probe by backward Euler,
+    # whatever interp_tol says. The trapezoid there books dtp/2 of the pre-edge
+    # slope (the old mode's inductor voltage) into the post-edge step; backward
+    # Euler reads only the new mode's, and the rows integrate it by its own rule.
+    # mosl1_trbdf2 is unchanged: still the base engine's digests.
     sys.path[:0] = [str(ROOT / "benchmarks" / "tools"), str(ROOT / "benchmarks")]
     import json  # noqa: PLC0415
 
@@ -424,13 +431,13 @@ def test_off_switch_is_bit_identical():
         assert pt.first_difference(base[name], got) is None, name
 
 
-def test_esdirk43_is_exempt():
-    # The test is TR-BDF2's: ESDIRK43 (integrator='esdirk43') has no
-    # trapezoidal stage at a fixed fraction of the step and keeps its own
-    # embedded estimate, so the test is off there whatever interp_tol says.
-    # Its steps are interp_tol-independent and its counter stays 0.
-    # Measured there: the leg's worst Q1 edge +545 %, whole run +27 %
-    # (known-limitations; update-3.0-follow-ups 13.20).
+def test_esdirk43_tests_only_after_a_fast_gate_edge():
+    # ESDIRK43 (integrator='esdirk43') keeps its own embedded estimate and tests its
+    # c = 1/2 stage only from a gate edge whose femtosecond probe moved the stored
+    # states (an L/R_off spike: test_spike_energy_balance.py) until a step above the
+    # floor is accepted. This IGBT leg's edges excite no such mode: its steps stay
+    # interp_tol-independent and the counter 0. Measured there: the leg's worst Q1
+    # edge +545 %, whole run +27 % (known-limitations; update-3.0-follow-ups 13.20).
     runs = [leg_errors(integrator="esdirk43", interp_tol=k)[2] for k in (0.0, 1e-3)]
     assert all(r._trbdf2_stats["n_interp_rejects"] == 0 for r in runs)
     assert list(runs[0].times) == list(runs[1].times)
