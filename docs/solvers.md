@@ -135,13 +135,14 @@ print(f"{res.n_accepted} accepted, {res.n_rejected} rejected, "
 ## Speedup demo
 
 `examples/scripts/run_adaptive_rk_speedup.py` — van der Pol stiff
-oscillator (μ=100):
+oscillator (μ=100); wall times from two runs on 3.1.0 (Apple silicon),
+so they vary by a few percent:
 
 | Integrator | Steps | Wall-clock | vs Euler |
 |---|---|---|---|
-| Fixed-step Euler (dt=10 µs) | 49,999 | 86.3 ms | baseline |
-| DormandPrince5 (rtol=1e-4) | 56 | 3.7 ms | **23× faster** |
-| RadauIIA3 (rtol=1e-4) | 18 | 7.0 ms | **12× faster** |
+| Fixed-step Euler (dt=10 µs) | 49,999 | ~65 ms | baseline |
+| DormandPrince5 (rtol=1e-4) | 56 | ~1.25 ms | **~52× faster** |
+| RadauIIA3 (rtol=1e-4) | 18 | ~3.3 ms | **~20× faster** |
 
 DOPRI5 vs Radau final states agree to 1.49e-7. DOPRI5 wins
 wall-clock because each step is cheap (explicit). Radau wins

@@ -226,7 +226,7 @@ memory check). The long cases sit behind the `examples` marker:
 PULSIM_RUN_EXAMPLES=1 pytest python/tests/test_long_simulation_stress.py -m examples
 ```
 
-Expected wall time on an Apple M-series laptop (2026-11): about 13 s for the
+Expected wall time on an Apple M-series laptop (3.1.0, 2026-12): about 19 s for the
 16 long cases (the 1e7-step pwl runs take ~2.5 s each); the default run of
 the same file takes about 3 s. These are indications, not checks: the suite
 asserts no timing.
