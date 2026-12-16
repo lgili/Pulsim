@@ -294,7 +294,8 @@ struct TrBdf2Options {
     /// than interp_tol·S + atol from the chord between the step's ends, for
     /// any unknown (S: the largest |value| of its kind, node voltages or
     /// branch currents, the run has accepted). Its ratio also bounds the
-    /// next step's growth. Exempt: restart (SDIRK) steps, ESDIRK43, the
+    /// next step's growth. ESDIRK43 tests its stage at c = 1/2, from a mode
+    /// change until a step above the floor is accepted. Exempt: restart (SDIRK) steps, the
     /// run's first step, steps below 1e-7 of the span, deviations within
     /// the solve's round-off, and a step span whose deviation does not fall
     /// as the step shrinks (a jump). 0 = off (the step control before 3.2).
@@ -1481,23 +1482,14 @@ inline SimulationResult run_transient_trbdf2(
                 }
                 singular = true;
             }
-            // A probe that passes only as a floating-point fixed point at
-            // its own magnitudes (DECISIONS 12) is retaken longer, as a
-            // stalled one: it sits on the edge's fast mode at a magnitude
-            // where no later solve converges in tol_dx. ll13's 1.5 us
-            // turn-off at rtol 1e-8: a 2.3 fs probe at 3.5e8 V (tau 1.7e-13 s)
-            // committed, every step after it ended at roundoff and Newton
-            // was declined down to h_min; 2.1.0 (no such rule) retook it
-            // 100x and went on from 5e6 V. Counted in n_probe_newton_retries.
-            // A probe that CONVERGED where its nodes' spacing exceeds tol_dx (ll13's
-            // 1.5 us turn-off at rtol 1e-8: 1.24 fs, 3.5e8 V) is kept: it passed the
-            // absolute residual test, and the round-off accepts after it now carry
-            // the run (all 4913 ulp draws). Retaking it as well (3c7b86c0) lost a
-            // 20 kV clamp spike's row at tol_newton_dx 1e-13: I(L1) 1.0e-5 -> 4.3e-4.
-            if (ok && dt_try < dt_cap && newton_roundoff.accepted
-                && newton_roundoff.fixed_point) {
-                ok = false;
-            }
+            // A probe that passes only as a floating-point fixed point at its own
+            // magnitudes (DECISIONS 12) is kept, as a converged one: it passed the
+            // absolute residual test, and the round-off accepts after it carry the
+            // run (ll13 at rtol 1e-8 / 1e-10 and the 4913 ulp draws). Retaking it
+            // 100x longer (8866e845) committed a probe of 300 tau across an L/R_off
+            // spike: on ll13 at the defaults 11 of 13 turn-offs stepped over their
+            // 0.17 ps spike, the switches read 168 W where the run's energy balance
+            // gives 703 W.
             // A corrected island's probe holds its capacitors' voltages only to eps·|alpha| (the
             // common mode the correction removed, ~eps·C/(h·g): 1.2e5 V on a 2 fs probe of the
             // flyback's 47 uF on 1 MOhm ties), and what follows reads currents from it (2C/h·dv
@@ -3388,8 +3380,12 @@ inline SimulationResult run_transient_trbdf2(
         if (lin && (dtp > hp * Real{1.0001} || probe_moved() || m_probe == x_mask) && commit
             && t_plus < opts.t_end - h_min
             && t_plus < queue.next_of(events::Kind::ControlTick) - h_min) {
-            const bool be = dtp > hp * Real{1.0001} && !hs.any() && !sens.on()
-                            && be_probe_step(m_probe, t, dtp, x_be);
+            // A mode change commits backward Euler too: the probe's trapezoid takes the
+            // PRE-edge slot, so it books dtp/2 of the old mode's drop where the new mode's
+            // spike belongs (ll13's switches +22 % per turn-off, the loss port reading
+            // the step at its end as backward Euler does).
+            const bool be = (dtp > hp * Real{1.0001} || !(m_probe == x_mask)) && !hs.any()
+                            && !sens.on() && be_probe_step(m_probe, t, dtp, x_be);
             if (be) x_trial = x_be;
             step::commit(history, hs, x_trial, dtp,
                          be ? pwl::TrBdf2Stage::BackwardEuler : pwl::TrBdf2Stage::Trapezoidal);
@@ -3408,6 +3404,23 @@ inline SimulationResult run_transient_trbdf2(
             const Real t_hook0 = t;
             t = t_plus;
             drop_superseded_event_sample(t);
+            if (be && result.times.back() == t_hook0) {
+                // backward Euler's line starts at its end: the readings integrate the step
+                // by its own rule (ll13's avg v(drain) read half of each long probe's
+                // Lm*dI: 38.22 V against 45.46 V)
+                const Size nb = static_cast<Size>(graph.num_switches());
+                result.has_event_limits = true;
+                result.event_limit_width = static_cast<Size>(x.size());
+                result.event_limit_switches = nb;
+                result.quadrature_after.push_back(result.times.size() - 1);
+                result.quadrature_times.push_back(t_hook0);
+                result.quadrature_states.insert(result.quadrature_states.end(), x.data(),
+                                                x.data() + x.size());
+                for (Size b = 0; b < nb; ++b) {
+                    result.quadrature_switch_bits.push_back(m_probe.get(b) ? 1 : 0);
+                }
+                result.quadrature_held.push_back(0);
+            }
             push_time(t, "gate-edge");
             result.states.push_back(x);
             result.event_iteration_count.push_back(0);
@@ -4328,6 +4341,11 @@ inline SimulationResult run_transient_trbdf2(
         Real ip_rej_r = Real{0};
         Real ip_off_end = -std::numeric_limits<Real>::infinity();   // stood down until
         Real ip_acc_r = Real{0};   // the accepted step's ratio (bounds the next h)
+        // ESDIRK43 tests only from a mode change until a step longer than ip_h_floor is
+        // accepted: the commutation's own transient (everywhere, it cut smooth references'
+        // fourth-order steps to the chord's size: +40..270 % steps).
+        SwitchStateMask ip_e_mask = initial_mask;
+        bool ip_e_live = false;
         // a run of interpolation rejects (tb_error): the latest one's start
         // and size, and the run's first size
         Real ip_seq_t = -std::numeric_limits<Real>::infinity(), ip_seq_hp = Real{0};
@@ -5773,16 +5791,22 @@ inline SimulationResult run_transient_trbdf2(
             // on every unknown. The LTE above sees only the reactive states; a
             // commutation at a capacitance-free switch node bends only node
             // voltages and branch currents (an IGBT leg's turn-on read +281 %).
+            // ESDIRK43's x_g is its stage at c = 1/2. Exempt before, it took one step of
+            // 3500 tau across a flyback's L/R_off spike: avg v(sw) read 184.85 V for 24 V.
             Real ip_r = Real{0};
-            if constexpr (!kE) {
+            const Real ip_c = kE ? Real{0.5} : gamma;
+            {
                 // Below ip_h_floor a step is the edge's own resolution (a
                 // Shockley buck's diode turn-on chased to 5e-14 s otherwise).
                 // The run's first step starts from the initial state, whose
                 // algebraic unknowns need not be consistent (a source node at
                 // 0 V read 5 V at every h): no step resolves that.
                 const Real ip_tol = opts.interp_tol;
-                if (ip_tol > Real{0} && !sdirk && h > h_lo * Real{1.0001}
-                    && h > ip_h_floor && t != opts.t_start) {
+                // ESDIRK43 has no floor there: its steps crossed a 10 ps L/R_off spike at
+                // 0.48 tau under a 2e-10 s floor.
+                const bool ip_kE_on = !kE || ip_e_live || !(mask_step == ip_e_mask);
+                if (ip_tol > Real{0} && !sdirk && h > h_lo * Real{1.0001} && ip_kE_on
+                    && (kE || h > ip_h_floor) && t != opts.t_start) {
                     const Vector& x0 = x_edge_t == t ? x_edge : x;
                     const Index nn = static_cast<Index>(graph.num_nodes());
                     const Index ns = x_1.size();
@@ -5823,7 +5847,7 @@ inline SimulationResult run_transient_trbdf2(
                         if (!ip_pin[static_cast<std::size_t>(j)]) continue;
                         const Index g = ip_grp[static_cast<std::size_t>(j)];
                         if (g < 0 || !(ip_gs[g] > Real{0})) continue;
-                        const Real d = std::abs(x_g[j] - (x0[j] + gamma * (x_1[j] - x0[j])));
+                        const Real d = std::abs(x_g[j] - (x0[j] + ip_c * (x_1[j] - x0[j])));
                         ip_sr[g] = std::max(ip_sr[g], d / ip_gs[g]);
                     }
                     auto ratio = [&](bool noise) {
@@ -5832,7 +5856,7 @@ inline SimulationResult run_transient_trbdf2(
                             if (j < nn && ip_pin[static_cast<std::size_t>(j)]) continue;
                             const Index g = ip_grp[static_cast<std::size_t>(j)];
                             if (j >= nn && g >= 0 && ip_heat[static_cast<std::size_t>(g % nn)]) continue;
-                            const Real d = std::abs(x_g[j] - (x0[j] + gamma * (x_1[j] - x0[j])));
+                            const Real d = std::abs(x_g[j] - (x0[j] + ip_c * (x_1[j] - x0[j])));
                             const Real sk = j < nn ? s_v : s_i;
                             const Real sj = g >= 0 ? std::max(ip_gs[g], Real{1e-3} * sk) : sk;
                             const Real src = g >= 0 ? Real{2} * ip_sr[g % nn] * sj : Real{0};
@@ -5917,6 +5941,10 @@ inline SimulationResult run_transient_trbdf2(
                 return step::Verdict::Reject;
             }
             ip_acc_r = ip_r;
+            if constexpr (kE) {
+                ip_e_live = (ip_e_live || !(mask_step == ip_e_mask)) && h <= ip_h_floor;
+                ip_e_mask = mask_step;
+            }
             if (opts.interp_tol > Real{0}) {
                 const Index nn = static_cast<Index>(graph.num_nodes());
                 const Index ns = x_1.size();

@@ -1567,3 +1567,32 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   min(remaining, dt)/dt of its step, the rest the target: HB example L2 - L1 +3.92 V at dt
   1e-7..1e-6, +3.87 V at 2e-5 (was -3.86 / -38.0 V). Tests: test_mmc_arm_equivalent.py
   (routing oracle x4, FB t_dead=0 == L1, step independence x2), builder_layered ratio 1.08.
+- [ ] FIX 2 handover (2026-12-16, branch fix/loop-charges-all-engines, WIP commit "wip(trbdf2)"):
+  Diagnosis (measured, debug prints removed): (b) on ll13 the gate-edge probe at hp
+  (2.5e-14..5e-14 s, 0.15-0.3 tau) passed only as a Newton fixed point at ~1e8 V, was retaken
+  100x (8866e845) and committed as ONE backward-Euler step of 300 tau (7ada2589): the rows'
+  trapezoid booked half its volt-seconds (38.22 V for 45.46 V) and BE dissipated the spike
+  energy (switches 168 W, energy balance 703.0 W; S_main and S_clamp share the spike, both
+  R_off are 1e7: the "627 W S_main" oracle was a wrong split, S_main is ~355 W). Also: the
+  loss summary reads the step after a gate edge at its end (`at_end`), which over-reads a
+  trapezoid-committed probe by +22 % per spike. (a) ESDIRK43 was exempt from the chord test.
+  Done in the WIP: fixed-point retake removed; a mode-change probe commits by BE and stores a
+  quadrature start (its end) so res.avg integrates it by BE; ESDIRK43 takes the chord test at
+  c = 1/2 from a mode change until a step > ip_h_floor is accepted (WIP patch's hunks).
+  Readings (defaults): ll13 tr 45.48 V / switches 670.8 W, es 45.51 V / 668.8 W; flyback es
+  24.07 V / 25.06 W (oracle 24.00 / 25.00), tr SW 24.93 W (25.02). Smooth refs: tr rows
+  unchanged (md5), es +1..+4 rows. Sweep: tr 101 readings in 11 refs (26 toward dsed, 31
+  away, all aways spike-row peaks/rms), es 386 in 28 refs (240 toward, 89 away).
+  OPEN, must fix before landing: (1) test_trbdf2_commutation_resolution::
+  test_off_switch_is_bit_identical fails (buck_trbdf2 golden, `_diode_state_cache` current):
+  the BE commit / quadrature record moves it; do not regenerate the golden, restrict the BE
+  commit to probes whose states moved (probe_moved) or justify. (2) FUZZ_SEED 4/17/19:
+  ll13 trbdf2 switch energy ratio 0.90 (nominal 0.954): some perturbed turn-offs still commit
+  a long probe; and the BE first step itself loses 4.6 %. Next step: error-control the
+  committed probe (retake shorter while |x_be - x_trap| on the stored states exceeds the
+  step tolerance; the slot error makes it O(h): exponent -1), then tighten the test band.
+  (3) es llc_half_bridge_zvs D_hi i_peak 2.23 -> 7.56 A (dsed 2.23): a stored row from the
+  chord test after a diode mode change; check restricting ip_e to gate-mask changes.
+  (4) test_esdirk43_is_exempt still passes but its claim is now false: rename/reword.
+  Tests: python/tests/test_spike_energy_balance.py (flyback x2 integrators, ll13 avg x2, ll13
+  switch energy x2). Patch copy: .scratch/q/fix2_wip.patch.
