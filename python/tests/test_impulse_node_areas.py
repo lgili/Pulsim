@@ -101,3 +101,20 @@ def test_cut_record_puts_the_flux_on_the_open_node(eng):
     area = dict(zip(rec.area_nodes, rec.areas))
     assert set(area) == {"n"}
     assert area["n"] == pytest.approx(100e-6 * i0, rel=1e-3)
+
+
+@pytest.mark.parametrize("eng", list(ENG))
+def test_cut_at_a_window_boundary_belongs_to_the_window_that_starts_there(eng):
+    """pwl stores the 5 us cut at 4.9999999999999996e-6 and dsed at 5.000000000000001e-6;
+    read by a bare a <= t < b, pwl's [0, 5 us] took the cut's -L*i and read 2.4e-12 V*s,
+    its [5 us, 10 us] 0. Oracle: int v_L = L*di, +L*i(5 us) up to the cut, -L*i(5 us)
+    from it (the spike), and the two windows add up to the whole."""
+    b, fn = _rl_cut()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=1e-5, switch_fn=fn, engine=eng, **ENG[eng])
+    li = 100e-6 * 12.0 / 10.0 * (1.0 - np.exp(-5e-6 * 10.0 / 100e-6))
+    w1, w2 = r.integral("v(m, n)", 0.0, 5e-6), r.integral("v(m, n)", 5e-6, 1e-5)
+    assert w1 == pytest.approx(li, rel=1e-3)
+    assert w2 == pytest.approx(-li, rel=1e-3)
+    assert w1 + w2 == pytest.approx(r.integral("v(m, n)"), abs=1e-6 * li)

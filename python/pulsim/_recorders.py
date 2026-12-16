@@ -1237,6 +1237,20 @@ def _window(res, t0, t1):
             float(t[-1]) if t1 is None else float(t1))
 
 
+def _at_or_after(t: float, edge: float, a: float, b: float) -> bool:
+    """t >= edge, with an instant within 1e-12 of max(|a|, |b|) of the window edge counted
+    as AT it: the engines accumulate an instant over up to ~1e4 steps of round-off eps*t/2
+    each (pwl stores a 5 us cut at 4.9999999999999996e-6, dsed at 5.000000000000001e-6),
+    and no two events of a run are that close. So an impulse at a window boundary belongs
+    to the window that STARTS there (the half-open [t0, t1) rule) on every engine, and
+    adjacent windows sum to the whole."""
+    return t >= edge - 1e-12 * max(abs(a), abs(b))
+
+
+def _in_window(t: float, a: float, b: float) -> bool:
+    return _at_or_after(t, a, a, b) and not _at_or_after(t, b, a, b)
+
+
 def impulse_charge(res, name: str, a: float, b: float) -> float:
     """The impulse charge [C] the result's re-initialisation records put
     through device ``name`` (``ReinitRecord.charges``, from -> to) at
@@ -1248,7 +1262,7 @@ def impulse_charge(res, name: str, a: float, b: float) -> float:
     q = 0.0
     for r in getattr(res, "reinit_records", None) or ():
         ch = list(getattr(r, "charges", None) or ())
-        if not ch or not (a <= float(r.t) < b):
+        if not ch or not _in_window(float(r.t), a, b):
             continue
         for dev, c in zip(r.devices, ch):
             if dev != name:
@@ -1277,7 +1291,7 @@ def impulse_area(res, node: str, a: float, b: float) -> float:
     v = 0.0
     for r in getattr(res, "reinit_records", None) or ():
         ar = list(getattr(r, "areas", None) or ())
-        if not ar or not (a <= float(r.t) < b):
+        if not ar or not _in_window(float(r.t), a, b):
             continue
         for n, x in zip(r.area_nodes, ar):
             if n != node:
@@ -1401,7 +1415,10 @@ def result_avg(self, probe: str, t0=None, t1=None) -> float:
     ``t0 <= t < t1``): a capacitor loop dumped through it inside a step. A
     ``Recorder`` window keeps the regular part only (the records report the
     impulse), so it reads less by that charge. A node voltage ``v(n)``
-    likewise takes an inductor cut's volt-seconds (``ReinitRecord.areas``)."""
+    likewise takes an inductor cut's volt-seconds (``ReinitRecord.areas``).
+    An impulse whose instant is within round-off (1e-12 relative) of a
+    window boundary belongs to the window that starts there, on every
+    engine: adjacent windows add up to the whole."""
     return _stat(self, probe, "avg", t0, t1)
 
 
