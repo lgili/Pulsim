@@ -694,12 +694,13 @@ balance):
 |---|---|---|
 | `synchronous_flyback` | 23.93 / 23.93 / 23.93 V (22.09 before) | 4.04–4.10 / 4.09 / 0.022 + 4.07 W |
 | `flyback_converter` | 24.00 / 24.00 / 24.00 V (19.45 before) | 25.0 / 24.9 / 1.43 + 23.6 W |
-| `forward_converter` | 24.00 / 24.00 / 22.72 V | 6.5–7.0 / 7.04 / 2.83 + 0.12 W |
+| `forward_converter` | 24.00 / 24.00 / 24.0006 V (22.72 before) | 6.5–7.0 / 7.04 / switch split not re-measured (below) |
 | `ll13_active_clamp_forward` | v(drain) 45.46 / 45.48 / (`pwl` 0.1 ns) 45.46 V (27.99 before) | both switches 703.0 / 670.8 W / – |
 
-`forward_converter` on `dsed` keeps 1 of its 100 turn-off jumps as a record (the other 99
-collapse inside an integrated 2 ps step, no projection), so its avg v(sw) and switch loss
-still miss those jumps (`update-3.0-follow-ups`).
+`forward_converter` on `dsed` records all 100 of its turn-off jumps since 2026-12-16 (it
+kept 1: the 3.15 A leakage collapse fell under the record threshold, 1e-3 of vs·g_on): its
+total booked loss reads 17.1901 W against the energy balance's 17.1900 W (13.63 W before)
+and avg v(sw) 24.0006 V against the flux oracle's 24.0000 V.
 
 `integrator='esdirk43'` on `flyback_converter` reads 24.07 V and 25.06 W (it read 184.85 V
 and 2015 W before its steps took the stage test after a gate edge whose first probe moves
