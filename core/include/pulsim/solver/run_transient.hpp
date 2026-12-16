@@ -1194,8 +1194,9 @@ inline SimulationResult run_transient(
     const std::vector<Index> leak_island = [&] {
         std::vector<Index> up(static_cast<Size>(graph.num_nodes()));
         std::iota(up.begin(), up.end(), Index{0});
-        auto find = [&](Index a) {
-            while (up[static_cast<Size>(a)] != a) a = up[static_cast<Size>(a)];
+        auto find = [&](Index a) {   // path halving: same roots, near-linear on long chains
+            while (up[static_cast<Size>(a)] != a)
+                a = up[static_cast<Size>(a)] = up[static_cast<Size>(up[static_cast<Size>(a)])];
             return a;
         };
         for (Index bi = 0; bi < graph.num_branches(); ++bi) {
