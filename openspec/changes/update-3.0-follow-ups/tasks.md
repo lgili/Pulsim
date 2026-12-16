@@ -1544,3 +1544,20 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   and whether deciding the flip at 6625 only when |i_b| is above the solve's own current
   bound (as `noise_at` / `held_tolerance` do for voltages) cures it. v(mc) rms already agrees with dsed (261.137 vs
   261.1374); the failing acceptance item is the row peak (40 rows > 1 kV, max 1.0e5 V).
+- [ ] MMC L2 (`mmc_arm_equivalent_step`, `core/include/pulsim/mmc/arm.hpp` ~466-476, and
+  its Python mirror for the last sample in `simulate_mmc_arm_equivalent`, `mmc.py` ~1476-1480)
+  routes dead-time current the wrong way. Oracle: a blocking SM (diodes only, 4.7 mF at 100 V,
+  +-100 A for 1 ms) on `engine="dsed"`: half-bridge charges +21.28 V for i > 0 (into the +
+  terminal, the sign under which dv_C = m i / C charges) and holds 0 V for i < 0; full-bridge
+  charges +21.28 V for both signs, v_SM = +sign(i) v_C. The kernel uses HB: inserted iff i < 0;
+  FB: -sign(i) per free-wheel SM, so the diodes only ever discharge. Second FB defect: settled
+  bypass SMs (target 0, bits (0,0)) also take the dead-time term, so FB L2 at t_dead = 0 is
+  -307.6 V off L1 over 10 ms (m = 0.9 sin, i = 100 sin(.-0.1), N = 8, 4.7 mF, 2 kHz); the
+  `t_dead = 0 => L1` claim holds for HB only (0.000 V). HB numbers, 10 ms, t_dead 2 us: L2 - L1 =
+  -3.9 / -19.3 / -31.9 V at dt = 1e-7 / 1e-5 / 2e-5; with the sign fixed (computed exactly from
+  s_u, since v_C is a plain sum) +3.9 / +19.4 / +38.8 V. Dead SM-seconds 6.5e-4 / 3.2e-3 /
+  6.1e-3 against 320 edges x max(t_dead, dt): each window is ceil'd to whole steps (threshold,
+  then linear in dt), plus float round-off adding a step on some edges at dt = 1e-6 (7.1e-4).
+  Fix: track dead-time SMs separately from bypassed ones; HB dead => inserted iff i > 0; FB dead
+  => +sign(i); optionally weight the dead-time step by min(t_dead_remaining, dt)/dt. Check
+  `test_mmc_arm_equivalent.py` glitch-direction tests and docs/mmc.md (warning added 2026-12-16).

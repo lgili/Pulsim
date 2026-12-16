@@ -37,7 +37,8 @@ L2 → L3 catches per-SM voltage spread.
 
 FB encoding at L2/L3 uses a signed insertion count: positive states add
 `+v_C` per SM, negative states add `-v_C` per SM, and zero states
-free-wheel. The L2 dead-time monostable routes by `sign(i_b)` and the
+free-wheel. The L2 dead-time monostable routes by `sign(i_b)` (see the
+known defect under L2) and the
 L3 sort-and-select picks SMs by polarity of the desired contribution,
 then by capacitor voltage relative to the charging direction.
 
@@ -175,9 +176,23 @@ res = p.simulate_mmc_arm_equivalent(
 
 !!! note "Step-size requirement"
     L2 needs `dt ≤ min(t_dead, 1/(N·f_carrier)/10)` to resolve
-    dead-time events. Coarser steps collapse the dead-time effect
-    silently — the simulation will run, but the output drifts toward
-    the L1 ideal.
+    dead-time events. Each dead-time window lasts a whole number of
+    steps, at least one, so a coarser `dt` counts every window as
+    about `max(t_dead, dt)`: the run completes, but the dead-time
+    effect grows linearly with `dt` and the output moves *away* from
+    L1, not toward it (half-bridge, 10 ms, `t_dead = 2 µs`: L2 − L1
+    in `v_C` is −3.9 V at `dt = 1e-7`, −19 V at `1e-5`, −32 V at `2e-5`).
+
+!!! warning "Known defect: dead-time diode routing"
+    The current release routes dead-time current the wrong way:
+    half-bridge SMs count as inserted for `i_b < 0` (the diodes
+    insert them for `i_b > 0`), and full-bridge SMs give
+    `−sign(i_b)·v_C` (the diodes give `+sign(i_b)·v_C`). Full-bridge
+    SMs that are simply bypassed are also routed as if in dead time, so
+    full-bridge L2 does not reduce to L1 at `t_dead = 0` (−308 V on the
+    example above over 10 ms). The dead-time sign of half-bridge
+    results is therefore reversed, and full-bridge L2 results are
+    wrong. Tracked in `openspec/changes/update-3.0-follow-ups/tasks.md`.
 
 ## L3 — per-SM detailed with sort-and-select balancing
 
