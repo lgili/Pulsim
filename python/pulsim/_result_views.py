@@ -594,6 +594,9 @@ def with_event_limits(result):
     after some events are no step's end (``result.probe_rows``, carried by
     the view with False on the rows it inserts).
 
+    A pwl result stored with ``store_every > 1`` is refused (``UnsupportedError``,
+    as ``res.avg``): its rows alias with the switching.
+
     Use the view for plots, peaks and the value just after an event, NOT
     for an average, a charge or an RMS: use ``result.avg`` / ``result.rms``
     / ``result.integral``, ``pulsim.time_average(result, "i(D1)")`` or
@@ -624,6 +627,8 @@ def with_event_limits(result):
     ``result.times`` then differ only there. A combination ``Σ c_j y_j``
     of stored columns (a DC bus ``v(p) - v(n)``) is within
     ``Σ |c_j| · bound_j``, its terms' bounds (``docs/solvers.md``)."""
+    from ._recorders import refuse_decimated
+    refuse_decimated(result, "pulsim.with_event_limits")
     return with_right_limits(with_inner_events(result))
 
 

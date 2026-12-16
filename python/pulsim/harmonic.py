@@ -162,10 +162,18 @@ def analyze_harmonics(result,
         reported as ``NaN`` (the fundamental is below numerical
         noise; the THD ratio is meaningless).
 
+    Raises
+    ------
+    UnsupportedError
+        On a pwl result stored with ``store_every > 1`` (as ``res.avg``):
+        its rows alias with the switching.
+
     Returns
     -------
     HarmonicAnalysisResult
     """
+    from ._recorders import refuse_decimated
+    refuse_decimated(result, "analyze_harmonics")
     if period <= 0:
         raise ValueError("period must be > 0")
     if n_harmonics < 1:
