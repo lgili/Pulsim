@@ -3813,7 +3813,21 @@ inline SimulationResult run_transient_trbdf2(
                 // (an RCD clamp's 3.4e-5 A residual into g_off: 336 V) put 7.36 V on avg
                 // v(d) against a 7.25 V excess: start the steps short, as TR-BDF2's
                 // estimate makes it (the controller grows them once the mode has decayed)
-                if (opts.integrator == 1) h = std::min(h, Real{10} * dt_rec);
+                // Only for a material residual (the RCD's 2.3e-5 A in Lp, 1e-4..1.5e-3 of the
+                // largest inductor current): a VSI phase current crossing zero inside a dead
+                // band leaves the locator's 8e-7 A of 13 A (6e-8), and short steps there
+                // resolved it into 5..7 kV where dsed reads 557 V (the documented workaround)
+                if (opts.integrator == 1) {
+                    Real imin = std::numeric_limits<Real>::infinity(), imax = 0;
+                    for (const auto& e : entries) {
+                        if (e.kind == pwl::DevicePool::StoredKind::Capacitor) continue;
+                        const Real ii = std::abs(x_sig[e.inductor_branch_var_id]);
+                        imin = std::min(imin, ii);
+                        imax = std::max(imax, ii);
+                    }
+                    if (imax > Real{0} && imin > Real{1e-6} * imax)
+                        h = std::min(h, Real{10} * dt_rec);
+                }
                 sdirk_event = false;   // TR-BDF2 steps, no record
                 return;
             }
