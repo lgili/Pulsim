@@ -687,9 +687,10 @@ vin − Δλ₁/T, switch loss from the energy balance):
 | `ll13_active_clamp_forward` | v(drain) 45.46 / 45.48 / (`pwl` 0.1 ns) 27.99 V | both switches 703.0 / 670.8 W / – |
 
 `integrator='esdirk43'` on `flyback_converter` reads 24.07 V and 25.06 W (it read 184.85 V
-and 2015 W before its steps took the stage test after a mode change). ll13's switches stay
-4.6 % (`esdirk43` 4.9 %) below the energy balance: the backward-Euler step after each edge
-(0.15–0.3 tau) dissipates 1/2 L di^2 of its own (measured 2026-12-16). To
+and 2015 W before its steps took the stage test after a gate edge whose first probe moves
+the states). ll13's switches stay 4.6 % (`esdirk43` 4.9 %) below the energy balance: the
+backward-Euler step after each edge (0.15–0.3 tau) dissipates 1/2 L di^2 of its own; over
+61 ulp draws of its resistors and capacitors 0.944 to 0.991 of it (measured 2026-12-16). To
 read a realistic peak, add the clamp or snubber the hardware has.
 
 ## On default options: a phase current crossing zero inside a dead band on `trbdf2`
