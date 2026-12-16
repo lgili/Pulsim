@@ -65,11 +65,25 @@ def test_a_pair_forward_at_a_step_start_is_turned_on(integrator):
     assert on >= 6
 
 
+@pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
+def test_light_load_pair_located_on_its_sum(integrator):
+    """R = 1e5, 1 mF (9.9 mV of overdrive over a 90 us window): the series pair's own
+    signals each carry the floating island's common mode with opposite signs. Located on
+    one diode's zero, the landing found its partner still reverse (-1.8e-4 V), held both,
+    and the next 90 us step crossed the whole window: 7 recharges (esdirk43 6..9) where
+    dsed takes 10. Located on the pair's sum, which the common mode does not enter."""
+    on_ref, v_ref = _run(1e5, engine="dsed")
+    on, v = _run(1e5, engine="trbdf2", **({} if integrator == "trbdf2" else {"integrator": integrator}))
+    assert on_ref == 10
+    assert on == on_ref
+    assert np.max(np.abs(v - v_ref)) <= 5e-5
+
+
 @pytest.mark.xfail(strict=False, reason="docs/known-limitations.md: light-load bridge "
                    "recharges are missed on trbdf2 below a droop that grows with C (about "
                    "10 mV at 0.1 and 1 mF, past 20 mV at 10 mF)")
 @pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
-@pytest.mark.parametrize("R,C", [(1e5, 1e-3), (3e5, 1e-3), (1e6, 1e-3), (1e7, 1e-3),
+@pytest.mark.parametrize("R,C", [(3e5, 1e-3), (1e6, 1e-3), (1e7, 1e-3),
                                  (1e4, 1e-2), (5e3, 1e-2)])
 def test_light_load_recharges_known_limitation(R, C, integrator):
     on_ref, v_ref = _run(R, C, engine="dsed")

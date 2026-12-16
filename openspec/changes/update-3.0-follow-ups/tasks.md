@@ -1721,7 +1721,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   book it), then 4.
 
 ## Wave 7 (2026-12-16, diagnosed fixes, fix/loop-charges-all-engines)
-- [ ] (2) `bridge-light-load.md` (13.22, R 1e5 / C 1 mF: trbdf2 7 recharges, dsed 10): the
+- [x] (2) `bridge-light-load.md` (13.22, R 1e5 / C 1 mF: trbdf2 7 recharges, dsed 10): the
   diagnosis's classes A / B are CONTRADICTED by the prints it named. At each missed recharge
   (0.01495, 0.03496, 0.05495 s) the step from 0.054919 (h 1e-4) DOES see the pair cross:
   D_a / D_b s0 -0.0114 / -0.0112 -> sg +0.0037 / +0.0037, s1 +0.0040 / +0.0041 V against a
@@ -1732,6 +1732,19 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   taken land with `net_flip` 1 (0.015002, 0.045002). Next: decide the pair on its sum in the
   landing cascade (`run_cascade` at "a diode event landing,", ~7124), not in the crossing
   loop. Not changed.
+  DONE (wave 8): the print at the landing showed the correction above wrong too: the landing's
+  cascade never ran (decide_diodes flipped nothing). The step was located on ONE diode's zero
+  (D3 +1.0e-7 V) with its partner still reverse (-1.8e-4 V, pair sum short of zero), both held
+  within noise, and the next 90 us step crossed the whole 90 us window. Fix: an OFF diode's
+  turn-on with an OFF series partner through a floating island (find_islands, opposite ends)
+  is located on the pair's sum and the landing turns both on; the sum's gate is
+  held_tolerance (the island's common mode cancels: a 1.4 mV overdrive was under the 1.5 mV
+  noise_at). R 1e5 / 1 mF: 7 -> 10 (esdirk43 6 -> 10), v_C within 1e-6 V of dsed,
+  n_chatter_breaks 12 -> 0; 3e5 3 -> 8 / 10, 1e6 1 -> 5 / 10 (class A remains). New: esdirk43
+  at 3e5 raises v_C 0.54 mV with every diode OFF in the step after a short recharge's
+  turn-off (0.0250056 -> 0.0250115 s; right-limit row p 99.30 -> 97.69 V), not diagnosed.
+  Readings: trbdf2 2 (diode_bridge_rectifier D2/D3 t_i_peak: equal periodic peaks, i_peak
+  unchanged), esdirk43 0.
 - [ ] (3) `dcm-turnoff-right-limit.md`: pwl CONFIRMED (the sw set has one inductor end, so the
   13.13 rule's `rl_cn >= 2` leaves i(L) pinned; right v(sw) 0 V at all 76 turn-offs, -14.68 V
   off v(vout)). A leak-level one-inductor rule (|i| <= 2·Σg_off·v_max, uncoupled windings,

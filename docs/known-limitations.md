@@ -636,8 +636,14 @@ while 10 mF still misses up to 5 (esdirk43). The measured limit grows with C (ta
 the cause of that growth is not diagnosed (`update-3.0-follow-ups` 13.22). Capping
 the step makes it worse (`dt` = 1e-5 s at 1 mF: 5 / 2 / 1 / 1 recharges at R = 1e5 /
 3e5 / 1e6 / 1e7, both integrators). A missed recharge leaves v_C one droop low until
-the next one taken. Measured (100 V, 50 Hz, 0.1 s, against `engine='dsed'`, which
-takes 10 in every row; counts over 61 round-off draws of R and C):
+the next one taken. Since the turn-on of such a pair is located on the sum of the
+two diodes' signals (free of the island's common mode) and the landing turns both on,
+a recharge is missed only when no stage or step end of the trbdf2 step lands inside
+the forward window (narrower than h_max at the smaller droops). On esdirk43 at 3e5 the
+step after a short recharge's turn-off raises v_C by about 0.5 mV with every diode OFF
+(seen at 0.025 s, not diagnosed). Measured (100 V, 50 Hz, 0.1 s, against
+`engine='dsed'`, which takes 10 in every row; counts over 61 round-off draws of R and C
+unless marked; rows not re-measured since the pair-sum location are marked):
 
 | C | R | droop / overdrive | recharges taken, trbdf2 / esdirk43 | worst v_C deficit (nominal, trbdf2 / esdirk43) |
 |---|---|---|---|---|
@@ -645,10 +651,10 @@ takes 10 in every row; counts over 61 round-off draws of R and C):
 | 0.1 mF | 5e5 .. 1e5 | 20 .. 99 mV | 10 / 10 (nominal draw) | not measured |
 | 1 mF | 1e2 .. 1e4 | 1.3 V .. 98 mV | 10 / 10 (as dsed) | <= 0.04 mV |
 | 1 mF | 5e4 | 20 mV | 10 / 10 (nominal draw) | not measured |
-| 1 mF | 1e5 | 9.9 mV | 6..7 / 6..8 | 9.86 / 9.87 mV (one droop) |
-| 1 mF | 2e5 | 5.0 mV | 4..5 / 4..5 | not measured |
-| 1 mF | 3e5 | 3.3 mV | 3..4 / 3..4 | 13.2 / 9.9 mV |
-| 1 mF | 1e6 | 1.0 mV | 1..2 / 1..2 | 7.9 / 8.9 mV |
+| 1 mF | 1e5 | 9.9 mV | 10 / 10 (61 draws, trbdf2) | <= 1e-6 V |
+| 1 mF | 2e5 | 5.0 mV | 4..5 / 4..5 (before the pair-sum location) | not measured |
+| 1 mF | 3e5 | 3.3 mV | 8 / 10 (nominal draw) | one droop / 0.6 mV high (below) |
+| 1 mF | 1e6 | 1.0 mV | 5 / 10 (nominal draw) | one droop / 0.3 mV |
 | 1 mF | 1e7 | 0.1 mV | 1 / 1 (the start only) | 0.90 mV |
 | 10 mF | 2.5e3 .. 1e3 | 40 .. 99 mV | 10 / 10 (nominal draw) | not measured |
 | 10 mF | 5e3 | 20 mV | 8..10 (over 200 draws) / 5..8 | 20 mV (review 2026-12-11u) |

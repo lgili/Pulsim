@@ -6737,16 +6737,66 @@ inline SimulationResult run_transient_trbdf2(
                     } else {
                     // ---- Illinois localization on trial TRAP
                     //      solves from the COMMITTED state at t ----
+                    // A turn-on of an OFF diode whose only return is an OFF series
+                    // partner through a floating island (a bridge's diagonal pair onto
+                    // C): each one's signal carries the island's g_off-set common mode
+                    // with opposite signs, their sum is free of it. Located on its own
+                    // signal, a V_f = 0.7 bridge at R = 1e5 landed where D3 read
+                    // +1e-7 V and D2 -1.8e-4 V (the pair short of its zero), held both
+                    // within noise, and the next 90 us step crossed the whole 90 us
+                    // forward window: 7 of 10 recharges. Located on the sum and turned
+                    // on as a pair at the landing (default settle, linear circuits).
+                    const Size pair_e = [&]() -> Size {
+                        const auto ents = diodes.entries();
+                        const auto& dc = ents[cross_idx];
+                        if (dc.is_on || nl_effective || opts.mode_selection == 2) return Size(-1);
+                        const auto isl = events::find_islands(graph, pool, mask_step, Real{1e-6});
+                        if (isl.empty()) return Size(-1);
+                        auto in_isl = [&](Index n) -> int {   // island id + 1, 0 outside
+                            for (std::size_t k = 0; k < isl.size(); ++k)
+                                if (n >= 0 && isl[k].in[static_cast<std::size_t>(n)]) return int(k) + 1;
+                            return 0;
+                        };
+                        const int ia = in_isl(dc.from), ik = in_isl(dc.to);
+                        if ((ia == 0) == (ik == 0)) return Size(-1);   // exactly one end on an island
+                        const int id = ia != 0 ? ia : ik;
+                        auto sum_at = [&](Size e, const Vector& xs) {
+                            return detail_trbdf2::crossing_signal(diodes, cross_idx, xs)
+                                 + detail_trbdf2::crossing_signal(diodes, e, xs);
+                        };
+                        Size best = Size(-1);
+                        Real best_s = Real{0};
+                        for (Size e = 0; e < ents.size(); ++e) {
+                            const auto& de = ents[e];
+                            if (e == cross_idx || de.is_on) continue;
+                            // d's anode on the island: e's cathode on it (and the reverse), the other ends outside
+                            const int ea = in_isl(de.from), ek = in_isl(de.to);
+                            if (!(ia != 0 ? (ea == 0 && ek == id) : (ek == 0 && ea == id))) continue;
+                            const Real s0p = sum_at(e, x_sig);
+                            const Real sfp = std::max(sum_at(e, x_g), sum_at(e, x_1));
+                            // the sum's noise is the round-off of forming it from node voltages
+                            // (held_tolerance's 1e-8 of them): noise_at adds the island's
+                            // common mode, which cancels in the sum (a 1.4 mV overdrive read
+                            // under its 1.5 mV and the recharge was missed)
+                            if (!(s0p <= Real{0})
+                                || !(sfp > detail_trbdf2::held_tolerance(diodes, cross_idx, x_1)
+                                               + detail_trbdf2::held_tolerance(diodes, e, x_1)))
+                                continue;
+                            if (best == Size(-1) || sfp > best_s) { best = e; best_s = sfp; }
+                        }
+                        return best;
+                    }();
+                    auto loc_signal = [&](const Vector& xs) {
+                        const Real sd = detail_trbdf2::crossing_signal(diodes, cross_idx, xs);
+                        return pair_e == Size(-1)
+                            ? sd : sd + detail_trbdf2::crossing_signal(diodes, pair_e, xs);
+                    };
                     Real ta = t;
-                    Real sa = detail_trbdf2::crossing_signal(
-                        diodes, cross_idx, x_sig);
+                    Real sa = loc_signal(x_sig);
                     Real tb = t + h;
-                    Real sb = detail_trbdf2::crossing_signal(
-                        diodes, cross_idx, x_1);
+                    Real sb = loc_signal(x_1);
                     {
-                        const Real sg =
-                            detail_trbdf2::crossing_signal(
-                                diodes, cross_idx, x_g);
+                        const Real sg = loc_signal(x_g);
                         if ((sa > Real{0}) != (sg > Real{0})) {
                             tb = t + h_pt;
                             sb = sg;
@@ -6847,8 +6897,7 @@ inline SimulationResult run_transient_trbdf2(
                             // refinement, land on the bracket end.
                             return false;
                         }
-                        sm = detail_trbdf2::crossing_signal(
-                            diodes, cross_idx, x_trial);
+                        sm = loc_signal(x_trial);
                         if constexpr (kE) {
                             if (!sdirk) ed_slots(step::Esdirk43::n_stages - 1, dts, ed_it);
                         }
@@ -7044,7 +7093,12 @@ inline SimulationResult run_transient_trbdf2(
                     const std::vector<bool> bits_land =
                         diodes.snapshot_on_bits();
                     bool flipped = false;
-                    try {
+                    if (pair_e != Size(-1)) {   // located on the pair's sum: both turn on here
+                        std::vector<bool> b2 = bits_land;
+                        b2[cross_idx] = b2[pair_e] = true;
+                        diodes.restore_on_bits(b2);
+                        flipped = true;
+                    } else try {
                         flipped = decide_diodes(x, mask_step, dt_land);
                     } catch (const std::runtime_error& e) {
                         // An interpolated landing solved nothing at dt_land:
