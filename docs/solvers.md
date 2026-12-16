@@ -237,11 +237,13 @@ Error control:
   and without the rail. The rejected step is retaken at
   `h·0.9·ratio^(−1/2)` (the deviation is O(h²)), and an accepted step's
   ratio bounds the next step's growth the same way. Default
-  `interp_tol=1e-3`; `0` switches it off and reproduces the earlier step
-  control bit for bit (pinned by digest on two goldens, on macOS only:
-  digests are per platform).
-  Exempt: restart steps, ESDIRK43 (`integrator='esdirk43'`), the run's
-  first step, steps at or below `min(1e-7·1000·h_max, 1e-2·r)` with `r`
+  `interp_tol=1e-3`; `0` switches the test off. It does not restore the
+  pre-3.2 step control: the backward-Euler commit of a mode change's probe
+  runs whatever `interp_tol` is.
+  ESDIRK43 (`integrator='esdirk43'`) tests its stage at `c = 1/2`, and
+  only after a gate edge whose probe moved the states, until a step above
+  the floor is accepted.
+  Exempt: restart steps, the run's first step, steps at or below `min(1e-7·1000·h_max, 1e-2·r)` with `r`
   the shortest rise or fall of a pulse source or the shortest gate RC of
   a Level-1 MOSFET or IGBT (the capacitance on its gate node over the
   conductance on it) (so a Shockley turn-on is

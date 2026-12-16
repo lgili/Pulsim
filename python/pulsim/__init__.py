@@ -3111,8 +3111,9 @@ def simulate(
         (non-exact) segment and the junction temperature loop.
 
     interp_tol
-        ``engine='trbdf2'`` only, default ``None`` (1e-3; ``0`` = off, the
-        step control before 3.2). The stage-point interpolation test: a
+        ``engine='trbdf2'`` only, default ``None`` (1e-3; ``0`` = off; not
+        the step control before 3.2: a mode change's probe still commits by
+        backward Euler). The stage-point interpolation test: a
         TR-BDF2 step is rejected and retaken smaller when its trapezoidal
         stage (at ``t + (2-sqrt(2))*h``) lies farther than
         ``interp_tol*S + atol`` from the straight line between the step's
@@ -3125,7 +3126,8 @@ def simulate(
         no capacitance commutates on node voltages and branch currents
         alone, and without the test an IGBT leg's turn-on energy read
         +396 % and a 48 V buck's turn-off -14 %. Exempt: restart steps,
-        ESDIRK43, the run's first step (its start state need not be
+        ESDIRK43 except after a gate edge whose probe moved the states (it
+        then tests its stage at ``c = 1/2``), the run's first step (its start state need not be
         consistent), steps at or below ``min(1e-4*h_max, 1e-2*r)`` (``h_max``
         the step ceiling, ``r`` the shortest rise or fall of a pulse
         source), deviations within

@@ -294,11 +294,12 @@ struct TrBdf2Options {
     /// than interp_tol·S + atol from the chord between the step's ends, for
     /// any unknown (S: the largest |value| of its kind, node voltages or
     /// branch currents, the run has accepted). Its ratio also bounds the
-    /// next step's growth. ESDIRK43 tests its stage at c = 1/2, from a mode
-    /// change until a step above the floor is accepted. Exempt: restart (SDIRK) steps, the
+    /// next step's growth. ESDIRK43 tests its stage at c = 1/2, from a gate
+    /// edge whose probe moved the states until a step above the floor is accepted. Exempt: restart (SDIRK) steps, the
     /// run's first step, steps below 1e-7 of the span, deviations within
     /// the solve's round-off, and a step span whose deviation does not fall
-    /// as the step shrinks (a jump). 0 = off (the step control before 3.2).
+    /// as the step shrinks (a jump). 0 = off (not the step control before
+    /// 3.2: a mode change's probe still commits by backward Euler).
     Real interp_tol = Real{1e-3};
     /// Store the right limit of every gate edge (a linear circuit's restart solves none),
     /// of a start settle that changed the mode, and of a chatter break's decision. False
