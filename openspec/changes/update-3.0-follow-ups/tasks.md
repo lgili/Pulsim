@@ -1881,3 +1881,21 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   overshoot (RL 30 Ω DCM buck, t = 4.2597e-4).
 - Not run: C++ test targets (only `_pulsim` rebuilt), full ctest/pytest, dsed sweep (dsed untouched).
   Baselines of this wave: `.scratch/w10/base_*.jsonl` (fc253be5).
+
+## Wave 11 (2026-12-16, fix/loop-charges-all-engines)
+- [x] (0) The 10 pwl readings 13739e9c moved away from dsed (6 refs). The guess (dsed collapses
+  the leak mode by its no-exact-step rule, tau < dt_max/100) is REFUTED by the print: every
+  dsed projection on textbook buck / boost_classic / PFC / interleaved / hard-switching buck runs
+  with an exact step and the output-rule cut (thr 4e10..4.5e11 /s, tau cut ~1e-11 s); the leak
+  mode (47 uH · 2e-6 S = 9.4e-11 s) is NOT projected. dsed HOLDS it at the instant too (first
+  sample -2.12681e-5 A) and integrates it to the slow manifold in ~1 ns (-2.12700e-5 A).
+  Real cause: min:i(L) is the trajectory's extreme, reached 1 ns after the turn-off, between
+  pwl's rows. pwl's rows are each right: its held right limit = dsed's instant, its next grid
+  row (34 ns later) -2.126847e-5 = the manifold plus 34 ns of slow drift (dsed slope 4.5e-8
+  A/us: -2.12700e-5 + 1.53e-9 = -2.12685e-5). 1aace277's collapsed row happened to put a
+  sample on the extreme. PFC duties: the stored D1..D4 masks are identical (534 changes, same
+  instants) under both rules; only the duty read through the right-limit rows changes.
+  Tried the decided second rule (tau < dt/100 also collapses): all 10 readings return exactly to
+  fc253be5, but test_leak_mode_right_limit_resolution fails pwl buck/boost at g_off 1e-7 and
+  1e-5 (row reads 0 V where dsed holds 33..35 V): the proviso fails, not landed. Accepted as a
+  sampling artefact; no code change.
