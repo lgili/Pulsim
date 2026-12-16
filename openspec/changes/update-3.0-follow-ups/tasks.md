@@ -1979,3 +1979,14 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   (i_avg toward dsed, i_rms / P_avg / E_total away). Not graded by an oracle: a round-off
   slot's removal, 3 orders below the snubber's 3 % gap to dsed. Sensitivity runs keep the
   probe's slot (shortcut in the code). `test_start_probe_keeps_a_noise_capacitor_slot`.
+- [ ] (5) `source-zero-time-charge.md` (impulse 3.1) and (6) `speed/1_factor_reuse.md`: not
+  reached (token budget).
+
+### Handover (wave 12, 2026-12-16)
+- Landed: 819d89cd (pwl two diodes into one capacitor), 73751ef7 (trbdf2 late pair re-entry
+  record), 09447045 (esdirk43 non-instant turn-off resolved), c33717dc (start-probe noise slot).
+- Build at HEAD: `_pulsim` only; C++ test targets not rebuilt, full ctest/pytest not run.
+- Sweeps used: `.scratch/w12/{pwl1,tr2,es2,es3,tr4,es4}.jsonl` against base_b78caa14.
+- Next: item 5 (C++ `loop_charges` source charges + Python `_impulse_term`, two tests to
+  change: S + V = 1e-5 -> 0), then item 6. Item 2's start mode (pair ON at zero overdrive) and
+  item 3's coupled-winding oracle and small AWAY loss readings are open.
