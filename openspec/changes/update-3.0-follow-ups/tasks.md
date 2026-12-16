@@ -1914,3 +1914,14 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   esdirk43 at 1e6: the turn-on lands at the window start (sum +7.7e-9 V) and the next step
   (26.7 us) overruns a 16 us window; the pair's whole conduction current (<= 1.4e-4 A =
   C·dv/dt) is below the ON diodes' held bound, so its turn-off is never a clear crossing.
+- [ ] (2) `dsed-short-conduction-judge.md`: the judge cause is CONFIRMED by its print (t = ton
+  4.68e-9: D1's ON mode at d = 1e2·h_e = 200 ps reads sig +1.58e-8, clear 0, bad 1; at 1e4·h_e
+  +3.03e-6). Tried (patch `.scratch/w11/item2_attempt.patch`, not landed): seed judge_clear_
+  for ON diodes at d0 = min(h_e, cap) and skip a d0-clear diode at both horizons. It works on
+  the boost: 0 -> 10 conductions at t_c 100 / 190 ps, each located 95.9 ps long (closed form
+  100 ps), no cut_set. But the dsed sweep moves forward_converter.yaml (32 readings): D_rect
+  n_impulses 6 -> 100, E_impulse 2.2e-6 -> 1.24e-4 J, P_avg 1.651 -> 1.211 W (trbdf2 1.122,
+  esdirk43 1.135; no oracle graded) — exactly the case the diagnosis said must not move (its
+  94 gate-off repairs). Next: grade the forward's D_rect energy per gate-off on a closed form
+  (or tell its repairs from a self-commutating conduction) before landing. The test
+  `test_dsed_sub_horizon_conduction.py` is in as xfail(strict=False).
