@@ -1952,3 +1952,20 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   1.582e-11 C = C·Δv. trbdf2 / esdirk43 readings: 0 moved; commutation golden unchanged.
   Start mode (the diagnosis's part 1, pair ON at zero overdrive) not changed.
   `test_trbdf2_bridge_reentry_charge.py`.
+- [x] (3) `esdirk43-rcd-residual-spike.md`: partly contradicted by its print. The right limit
+  (v(d) 336.4 V, i(Lp) 3.36e-5 A, Dc OFF) is a true x(t+) at finite g_off, and the mode is not
+  0.8 ps: `record_post_event`'s instant test fails on all 170 turn-offs (BE over dt_rec
+  2.5..4.2e-11 vs 2·dt_rec disagree), so no post-event row and no restart; esdirk43 then took
+  one 0.35 us step and read its chord from 336 V. Fix (not the proposed projection): on
+  esdirk43, a non-instant turn-off caps the next h at 10·dt_rec, so the steps resolve the
+  decay as TR-BDF2's estimate does (rows 3240 -> 4678 on this circuit). avg v(d) 53.585 ->
+  46.237 V (volt-second oracle 46.337; the -0.10 rest is esdirk43-chord-readings). esdirk43
+  readings: 108 moved in 12 refs (53 TOWARD dsed, 55 AWAY). Flux balance per uncoupled
+  inductor (avg v(a) - avg v(b) = L·Δi/T): 8 of 9 TOWARD (cl_buck_pi L1 imbalance -0.117 V ->
+  7e-6 V, cl_buck_aggressive 0.038 -> 4e-7, sepic L1 0.043 -> 0.006, L2 0.045 -> 0.008, cuk
+  L1 0.034 -> 0.020, L2 0.035 -> 0.021, forward L_o 0.120 -> 0.0012, active-clamp Lo 0.076 ->
+  0.045); diode_half_wave_rl_load L1 AWAY by 1.0e-7 V (1.7948e-5 -> 1.8049e-5 against 0).
+  Not graded: coupled windings (no M term in the check), the AWAY loss readings (rel <= 1e-4:
+  cl_buck SH/Dfw, sepic/cuk S1, half-bridge D1, active-clamp D_rect/R_sec/T1.s i_avg 1e-5),
+  psfb max v(p)/v(s*) (+2 %, already 70 % off dsed), chatter-gap counts. trbdf2: 0 moved.
+  `test_esdirk43_rcd_turn_off_decay.py`.

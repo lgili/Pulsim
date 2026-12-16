@@ -3808,6 +3808,12 @@ inline SimulationResult run_transient_trbdf2(
                     + opts.rtol * std::max(std::abs(ya), std::abs(yb));
             }
             if (!instant) {
+                // esdirk43 (interpolation test off away from gate edges) accepted one
+                // 0.35 us step across that mode, and its chord from the right limit
+                // (an RCD clamp's 3.4e-5 A residual into g_off: 336 V) put 7.36 V on avg
+                // v(d) against a 7.25 V excess: start the steps short, as TR-BDF2's
+                // estimate makes it (the controller grows them once the mode has decayed)
+                if (opts.integrator == 1) h = std::min(h, Real{10} * dt_rec);
                 sdirk_event = false;   // TR-BDF2 steps, no record
                 return;
             }
