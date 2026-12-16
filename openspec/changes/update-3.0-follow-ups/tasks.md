@@ -838,6 +838,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
 - [ ] 13.11 (split from 13.6, 2026-12-10) The fixed engine's cut row after a leakage cut that
   turns on no plain diode, or that the collapse's jump does not resolve (four-winding push-pull),
   still reads `v = i·R_off` (`docs/known-limitations.md`). Open
+  - 2026-12-16 (wave below, item 2): the no-commutation half done; the push-pull half open.
 - [ ] 13.12 Re-run notebooks 17 and 20-27 once on the integrated 3.2 build (C++ line merged):
   their stored outputs were produced on `feat/3.2-finish` with the 3.1.0 extension, before the
   C++ line. Notebooks 26 and 27 now run the fixed step at 0.2 µs (no current cut; 27 fixed vs
@@ -1677,3 +1678,10 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   trbdf2 45.48); pwl flyback avg v(sec_dot) 5.17 -> 1.84 V against ~0 (trbdf2 -4e-4): the rest
   is not the record's area (not diagnosed). Not covered: pwl's ideal-element (branch form)
   tracker records (`pwl/reinit.hpp`) and the 9199 record site carry no areas yet.
+- [x] (2) `pwl-cut-row-no-commutation.md` / 13.11: confirmed by the print it named (c2 1, unheld
+  0, turned_on 0, dev 2.7e-10 of 12 V); `settled` also takes a booked inductor cut. RL into a
+  MOSFET without body diode: right v(n) 2.361e8 -> 12.000 V (dsed 12 V, oracle 12 - R·i_leak).
+  Readings: only `flyback_converter` max v(sw_drain) 1.92e7 -> 24 V and max i(T1.s) +3e-9 A
+  (its record removes the whole stored energy, 1.7988e-3 J = W(t_e-) at 8 us, so the row after
+  it is 24 V at the leak; dsed's right limit 2.28e4 V keeps a 0.39 ns common mode, a
+  finite-g_off value). `test_pwl_cut_row_no_commutation.py`.

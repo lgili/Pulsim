@@ -5348,10 +5348,10 @@ inline SimulationResult run_transient(
                     // the row after the collapse has ON; not read against t_e+'s mode: the
                     // held secondary current leaves that diode on its boundary at t_e+, ON
                     // or OFF by round-off (and the row unconverged on 176 of 200 edges with
-                    // two ties). A diode the edge turns off (a located turn-off) is not one. A collapse that leaves the mode as it
-                    // was keeps
-                    // the model's own t_e+ (i_L continuous, v_sw = i_L/g_off: dsed's too,
-                    // F-5-10). Linear modes.
+                    // two ties). A diode the edge turns off (a located turn-off) is not one. A collapse that
+                    // commutes nothing but books an inductor cut publishes the row after it too (the
+                    // record and the row then describe one instant, as dsed's do; its t_e+ read
+                    // v_sw = i_L/g_off). Linear modes.
                     if (rl_after && has_diodes && rs_bits0.size() == diodes.entries().size()) [[unlikely]] {
                         bits_moved = true;
                         diodes.snapshot_on_bits_into(rl_ebits);
@@ -5393,7 +5393,13 @@ inline SimulationResult run_transient(
                         // windings' collapse J does not resolve read 20.08 / 35.88 V for 24 / 24
                         // (dsed and stage 1), 0.34 of it. A step that resolves the slow dynamics
                         // moves no node by a few % of the scale over 0.29 dt: bound 3e-2
-                        bool settled = c2 && !unheld && turned_on;
+                        // (or no commutation but a booked cut: the row after the collapse is the
+                        // record's instant, v(n) = 12 V where t_e+ read i_L/g_off = 2.36e8 V on an
+                        // RL into a MOSFET without body diode, dsed 12 V)
+                        bool cut_booked = false;
+                        for (Size k = 0; k < ents.size(); ++k)
+                            cut_booked = cut_booked || (ip_d[2 * k + 1] == Real{1} && ents[k].kind != pwl::DevicePool::StoredKind::Capacitor);
+                        bool settled = c2 && !unheld && (turned_on || cut_booked);
                         if (settled) {
                             Real dev = 0, sc = 0;
                             for (Index nd = 0; nd < graph.num_nodes(); ++nd) {
