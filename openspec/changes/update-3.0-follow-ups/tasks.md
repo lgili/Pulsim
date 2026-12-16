@@ -1782,3 +1782,20 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   not reached.
 - Not run: the full C++ build since f173b92e (only `pulsim_core_dsed_tests` built: 162 cases
   pass); layer2 / layer4 / mode C++ targets that include the dsed adapter not rebuilt.
+
+### Handover (wave 8, 2026-12-16)
+- Done: item 1 light-load bridge pair located on its sum (cb3763ea); coordinator A+B docs
+  for f173b92e (fbfd8f85); C impulse at a window boundary belongs to the window that starts
+  there, 1e-12 relative snap (ab8ffde3; the coordinator proposed "ends there", but its own
+  expected numbers, +4.72e-5 / -4.72e-5, and dsed are the half-open [t0, t1) rule);
+  item 2 pwl half (1aace277).
+- Not reached: item 2 trbdf2 half (6.3 V / 24.0019 V trapezoidal probe right limit; its
+  xfail stays in `test_pwl_dcm_turn_off_right_limit.py`), items 3 (dsed short conduction
+  judge), 4 (requested LM on shockbuck), 5 (pwl shared-capacitor charges).
+- Open from item 1: esdirk43 at R 3e5 / 1 mF raises v_C 0.54 mV with every diode OFF in the
+  step after a short recharge's turn-off; class A misses (no stage inside the window) remain
+  at 3e5 / 1e6 / 10 mF.
+- Open from item 2: the leak1 right-limit row is not the state the run continues from (the
+  step after starts from the left current: g_off-scale).
+- Not run: full ctest / pytest; C++ targets other than layer2, layer5*, dsed;
+  readings sweeps for esdirk43/dsed after item 2 (pwl only; item 2 touches run_transient.hpp).
