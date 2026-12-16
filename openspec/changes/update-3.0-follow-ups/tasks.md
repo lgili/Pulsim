@@ -1060,7 +1060,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   numbers move against 3.1.0 under the default). Pinned:
   `test_closed_loop_helper.py::test_a_wrapped_observer_ticks_as_the_native_one[state|label]`,
   `::test_a_graph_ticked_by_hand_keeps_its_label_time`; fuzz 0..60 green on all three.
-- [ ] 13.18 Open (review 2026-12-10, `trbdf2` probe retake): a probe that ends only as a fixed
+- [x] 13.18 Closed as already cured: every boost turn-off keeps its right-limit row (0 probe retries, rel ≤ 8.4e-6 against the closed form); guarded by `test_13_18_boost_turn_off_keeps_its_right_limit`. Was: (review 2026-12-10, `trbdf2` probe retake): a probe that ends only as a fixed
   point at its own magnitudes (or fails) is retaken 100x longer and committed by backward Euler;
   the short probe's state is dropped, so the right-limit row at that edge is lost (a 5 kV boost's
   2 MV clamp spike at `tol_newton_dx=1e-13`: the node columns 0.59 of range off pwl).
@@ -1068,7 +1068,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   the step after it collapses toward h_min. Done when: ll13's 34 ulp draws and its 4913-draw grid
   still run, the megavolt bucks keep their 3.1.0 errors against pwl at every tolerance, and the
   edge's right-limit row is stored or its absence is justified per circuit.
-- [ ] 13.19 Open (review 2026-12-11, accepted as documented): `trbdf2` stores rows of ll13's
+- [x] 13.19 Not a defect: rows up to 4.35e8 V are the resolved R_off turn-off mode, on the drain only, within 2τ of the edge and below its closed-form peak; the bar is replaced by `test_13_19_ll13_rows_above_1e8_are_the_fast_mode`. Was: (review 2026-12-11, accepted as documented): `trbdf2` stores rows of ll13's
   sub-picosecond turn-off mode (40 A into `roff` = 1e7 Ohm, 3e8 to 4e8 V) whenever the first
   femtosecond edge probe converges on it. Draws with rows above 1e8 V, 25 ulp draws of `C_clamp`
   (3.1.0 / c7150555): ll13 at the defaults 13 / 18; with a 3 MV source at `rtol=1e-6` 8 (largest
@@ -1482,9 +1482,9 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   (`edge_rl_short_probe`, trbdf2_transient.hpp ~3295, called at ~3381 and ~3491) records a
   solve 1e-3 dtp past the edge started from the probe's megavolt state; nothing checks its
   consistency (the "every equation met" rule of 0efa032a covers the inductor-set path only).
-  Next: check the short probe's KCL residual and the diode's operating point on that row;
-  refuse (count in n_right_limit_fallbacks) a short probe whose state is not the Newton root
-  near the left limit. Not started: (b) flyback family, (c) half_bridge_transformer_dc /
+  The short probe's state is correct: v = I·R_off to 1.5e-4 on all 25 limits above 200 V.
+  No refusal is wanted. Pinned by `test_edge_limits_ll13_right_limit_is_the_roff_cut_state`.
+  Not started: (b) flyback family, (c) half_bridge_transformer_dc /
   sepic / ll09 truth calls, item 4 (warning blame, every-node KCL cost).
 
 ## Diagnosis 2026-12-12 (night): the kilovolt-to-megavolt stored rows on `trbdf2`
