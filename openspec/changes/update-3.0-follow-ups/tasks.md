@@ -1637,3 +1637,23 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   3.5e-12 already read v(n) 311 / 91 V for 266.9: noise x 2L/(3h)), and apply the same
   tolerance bound there (cascade decide_diodes / crossing noise_at), measuring the
   turn-on moves it causes on the diode references.
+- [ ] Handover 2026-12-16 (late, fix/loop-charges-all-engines, after bbff4e22). Done: 84ba726f docs
+  (interp_tol=0 / esdirk43 stage test wording; edge_limits re-measured: ll13 45.48 V / 343.5 W on
+  and off, 33 readings in 13 refs move, 4 away, all peaks); 0bd53306 (source corner at t_end read
+  its right limit: 20 gate-source readings in 7 refs to dsed on both integrators; esdirk43 filed
+  a capacitor-loop record twice when a diode landed 1.4e-16 s after an unrelated gate edge;
+  sensitivity audit cell trbdf2/at_t_end/diode_turn_on now the truth); bbff4e22 (round-off
+  acceptance: a row inside tol_res passes; ll11 passes its 4.6 us dead time).
+  OPEN: (a) ll11 still aborts at 9.6 us on both integrators (S_lo opens on 5.6 A, no body
+  diode / C_oss; after the 80 fs spike mid/res/prim float on 2 g_off and Newton's common-mode
+  step grows to 6.7e6 V; the committed x already holds 7.1e6 V when it aborts, so a hint keyed
+  on "iterate >> step start" did not fire). The abort message does not yet name the cure; the
+  direct-form retry (newton_roundoff.direct_form) lets esdirk43 finish at 703 A vs pwl 402 A and
+  trbdf2 grind, so it was not enabled. Next: decide whether an accepted step may move a node
+  group's common mode by more than its pre-edge scale (that is where the 7e6 V row came in), and
+  word the refusal. (b) VSI dead band (S3) not attempted this round (budget). Lead worth
+  measuring first: is the 3e-8..1.8e-7 A KCL breach at the star a factor-reuse / refinement
+  residual (rtol-level) rather than round-off? A solve's KCL at a resistor-only node should be
+  eps-level. (c) diode_rectifier / ll05 avg v(in) 4.54e-3 / 4.47e-3 (dsed ~1e-6) is the adaptive
+  grid's trapezoid on a 10 V sine, drifting +0.1..0.2 % with step-sequence changes: no defect
+  found.
