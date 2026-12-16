@@ -1845,3 +1845,39 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
 
 
 - [ ] 13.22 follow-up (2026-12-16): positive coverage of `n_interp_standdowns_floor` is owed as a C++ test that drives a reject chain to the step floor; `test_interp_standdowns_are_counted` no longer produces one since cb3763ea cured the pair turn-on (the Python test keeps the per-cause and ratio checks).
+
+## Wave 10 (2026-12-16, diagnosed fixes + review HIGH, fix/loop-charges-all-engines)
+- [x] (1) `dcm-turnoff-right-limit.md`, trbdf2 half (b825a0f7). The diagnosis's cause is
+  CONTRADICTED by the print it named: `record_right_limit` does run its back-substitution (factor
+  resident, ok=1, 0 sets) at all 79 turn-offs; the result's right-limit row held i(L) at the left
+  value 4.8e-8 A (v(sw) 0 V). The 6.3 / 24.0019 V numbers are the recorder's event row, which on
+  trbdf2 is the cascade's settled trapezoidal probe (hooks->event), not the right limit. Fix: an
+  uncoupled inductor alone in a set only OFF leaks touch, at a leak current (|i| <= 2·Σg_off·v_max,
+  pwl's leak1), has its held row replaced by di/dt = 0, when tau = L·Σg_off < kParasiticFraction ·
+  (time between the surrounding gate edges), dsed's exact_settle_length rule. Right-limit rows:
+  v(sw) - v(vout) -18.9..+3.5 V -> 7e-15 V; i(L) 3.9686e-9 A = the slow manifold
+  g_Q(24 - v_o) - g_D v_o; buck + boost match dsed at g_off 1e-9..1e-3 on both engines.
+  Tried and dropped: feeding that row to the recorder's event hook (the recorder reads capacitor
+  currents through the probe's companion: KCL broke by up to 3.9 A on 9 recorder tests). Left:
+  the recorder event row (xfail kept, reason updated); at RL 30 one turn-off's probe overshoot
+  turns the MOSFET body diode ON at the same instant (second record replaces it). Readings: trbdf2
+  1 (half-wave avg v(n_l), toward), esdirk43 4 in the half-wave (3 toward, rms v(out) away 1e-5
+  relative).
+- [x] (R) Review HIGH against 1aace277 / 24011174 (pwl leak1 ignored the mode's speed): the leak1
+  rule now also needs tau = L·Σg_off < kParasiticFraction · (time between the surrounding gate
+  edges), the rule dsed applies with its output rule on. c6.py sweep: g_off <= 1e-8 slow manifold,
+  >= 1e-7 held 4.8e-8 A (was a jump to -0.023 A at 1e-3), as dsed, buck and boost
+  (`test_leak_mode_right_limit_resolution.py`, 30 cases, fuzz 0..60 clean). OPEN: pwl readings 10
+  in 6 refs moved AWAY from dsed by 1e-4..3e-3 relative (min:i(L) on buck/boost CCM refs, PFC duty):
+  there dsed collapses by its OTHER branch (no exact step, e.g. vcswitch: tau < dt_max/100), which
+  pwl cannot see. Needs a decision: mirror that branch (needs dsed's has_exact_step per circuit) or
+  accept.
+- [ ] (2)..(5) not reached: dsed short conduction judge, pwl shared-capacitor charges, trbdf2
+  bridge re-entry charge, requested LM on shockbuck.
+
+### Handover (wave 10, 2026-12-16)
+- Done: item 1 trbdf2 (b825a0f7), the review HIGH on pwl leak1 (next commit). Open: the pwl
+  readings above; trbdf2 recorder event rows at leak modes; the body-diode turn-on at a probe
+  overshoot (RL 30 Ω DCM buck, t = 4.2597e-4).
+- Not run: C++ test targets (only `_pulsim` rebuilt), full ctest/pytest, dsed sweep (dsed untouched).
+  Baselines of this wave: `.scratch/w10/base_*.jsonl` (fc253be5).

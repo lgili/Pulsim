@@ -57,6 +57,7 @@
 #include "pulsim/solver/jump_series.hpp"
 #include "pulsim/solver/loss_tracker.hpp"
 #include "pulsim/blockchain/chain.hpp"
+#include "pulsim/dsed/exact_lti.hpp"
 #include "pulsim/events/event_queue.hpp"
 #include "pulsim/events/locate.hpp"
 #include "pulsim/events/mode_set.hpp"
@@ -1287,6 +1288,10 @@ inline SimulationResult run_transient(
     Vector kcl_b;                       // lone_island_kcl: the node rows' injected currents
     std::vector<Index> island_kcl;      // solve_island_kcl: its own islands (`island` is the locator's)
     std::vector<bool> kcl_bits;         // and the bits it builds them from
+    // the last two gate edges a step's scan passed (the leak1 row's resolved scale; the scan runs
+    // ahead of the step's events, so an event before the last edge reads the one before it)
+    Real last_edge_t = opts.t_start, prev_edge_t = opts.t_start;
+    auto note_edge = [&](Real e) { if (e > last_edge_t) { prev_edge_t = last_edge_t; last_edge_t = e; } };
     Real edge_from = std::numeric_limits<Real>::infinity();   // oracle memo:
     Real edge_next = -std::numeric_limits<Real>::infinity();  // first edge after edge_from
     // The mask of the LAST solve that produced x — recorded with
@@ -4713,6 +4718,11 @@ inline SimulationResult run_transient(
                 }
                 Real rl_vmax = 0;   // the node voltages' scale: a leak current is at most Σg_off·that
                 for (Index i = 0; i < graph.num_nodes() && i < x.size(); ++i) rl_vmax = std::max(rl_vmax, std::abs(x[i]));
+                // the run's resolved time scale at t_from, as the exact engine's (dsed
+                // resolved_scale_: the time between the surrounding time events)
+                Real rl_tn = next_edge_fn ? next_edge_fn(t_from) : opts.t_end;
+                if (!(rl_tn <= opts.t_end)) rl_tn = opts.t_end;
+                const Real rl_tres = rl_tn - (last_edge_t <= t_from ? last_edge_t : std::min(prev_edge_t, t_from));
                 rl_l1.assign(ents.size(), 0);
                 for (const auto& [kk, ra, rb] : ms->mem) {
                     const auto k = static_cast<Size>(kk);
@@ -4734,8 +4744,13 @@ inline SimulationResult run_transient(
                         // voltages, each at most v_max, on both sides): its 3e-13 s mode ends at
                         // v = the far end's (Σ di/dt = 0), as the exact engine's row. A real
                         // current forced into g_off (|i| >> that) keeps its i/g_off.
+                        // Only a mode that is a jump at the run's resolution, by the exact
+                        // engine's rule (dsed exact_settle_length: tau = L·Σg_off below
+                        // kParasiticFraction of rl_tres); a slower one (g_off 1e-7 S: 1e-11 s
+                        // against 5e-12 s) keeps its held current, as dsed's row and 3.1.0's.
                         const bool leak1 = rl_cn[s] == 1 && ms->leak[s]
-                                           && std::abs(rl_cs[s]) <= Real{2} * ms->gl[s] * rl_vmax;
+                                           && std::abs(rl_cs[s]) <= Real{2} * ms->gl[s] * rl_vmax
+                                           && ents[k].C_or_L * ms->gl[s] < dsed::kParasiticFraction * rl_tres;
                         const bool cand = r != rg && (rl_cn[s] >= 2 || leak1) && !std::isnan(rl_cs[s]);
                         const bool kcl = std::abs(rl_cs[s]) <= Real{1e-6} * rl_cm[s];
                         l1k = l1k || (cand && leak1);
@@ -6222,6 +6237,7 @@ inline SimulationResult run_transient(
                                 ++result.n_gate_events;
                             }
                             edge_from = e;
+                            note_edge(e);
                             e = next_edge(e);
                             edge_next = e;
                         }
@@ -6229,7 +6245,7 @@ inline SimulationResult run_transient(
                     }
                     // an edge exactly on the grid point t: the next step's
                     // oracle query (strictly after t) skips it
-                    if (edge_next == t) ++result.n_gate_events;
+                    if (edge_next == t) { ++result.n_gate_events; note_edge(t); }
                 } else {
                     // An opaque switch_fn (F-SB-2): each change between the
                     // step's samples t_prev and t is bisected to snap and
