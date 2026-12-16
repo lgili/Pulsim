@@ -218,8 +218,16 @@ jobs:
 
       - name: Run Python tests
         run: |
-          # the reference harness runs in its own job (reference-smoke)
+          # the reference harness runs in its own job (reference-smoke), on
+          # macOS inside the 3.12 leg (next step)
           pytest python/tests -v -m "not reference" --timeout=900
+
+      # Folded in from the macos-15 reference-smoke job: same OS, Python 3.12
+      # and package build, so it reuses this leg's install instead of a
+      # second ~60 min build. Failure fails this leg.
+      - name: Reference smoke (analytic, goldens, counters)
+        if: runner.os == 'macOS' && matrix.python-version == '3.12'
+        run: pytest python/tests/test_benchmark_harness.py -v -m reference --timeout=900
 
   # =============================================================================
   # Reference harness (restore-reference-benchmark-harness): analytic set,
@@ -235,7 +243,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-latest]
+        os: [ubuntu-24.04, windows-latest]  # macos-15 runs it inside python-tests (3.12)
     steps:
       - name: Checkout
         uses: actions/checkout@v4
