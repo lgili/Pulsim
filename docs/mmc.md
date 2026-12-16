@@ -90,6 +90,10 @@ res = p.simulate_mmc_arm_average(
 print(f"v_C(end) = {res.v_C[-1]:.2f} V  (drift = {res.v_C[-1]-res.v_C[0]:+.2f})")
 ```
 
+Printed on 3.1.0: `v_C(end) = 1752.66 V  (drift = +952.66)`. Nothing holds the
+capacitor: the mean of `m_b · i_b` is 11.2 A (0.45·50/2·cos 0.1), not zero, so
+the arm capacitor `C = c_sm / n_sm` charges all the way.
+
 To embed an L0 arm into a larger circuit, use the builder integration
 plus the matching observer/`b_extra_fn`:
 
@@ -192,9 +196,7 @@ params = p.MmcArmDetailedParams(
     n_sm=8, c_sm=4.7e-3,
     sm_type="full_bridge",
     v_c0=800.0,
-    f_carrier=2_000.0,
-    t_dead=2e-6,
-    t_min=5e-7,
+    f_carrier=2_000.0,           # L3 has no dead-time / min-pulse parameters
 )
 
 res = p.simulate_mmc_arm_detailed(
@@ -230,7 +232,7 @@ mmc = p.add_mmc_three_phase_dc_ac(
     ac_nodes=("ac_a", "ac_b", "ac_c"),
     n_sm=8, c_sm=4.7e-3, l_b=750e-6,
     sm_type="half_bridge",
-    v_c0=800.0,
+    v_c0=1500.0,                 # = Vdc: at m = 0.5 the two arms then sum to the bus
     m_signals=(
         lambda t: 0.5 + 0.45 * math.sin(omega * t),
         lambda t: 0.5 + 0.45 * math.sin(omega * t - 2*math.pi/3),
@@ -247,6 +249,11 @@ res = p.simulate(b, t_end=0.05, dt=dt,
 print(f"v_C upper-a end: {mmc.arm_a_p.v_C:.2f} V")
 print(f"v_C lower-a end: {mmc.arm_a_n.v_C:.2f} V")
 ```
+
+Printed on 3.1.0: `v_C upper-a end: 1528.28 V`, `v_C lower-a end: 1544.52 V`.
+With `v_c0=800.0` the arms sum to 800 V against the 1500 V bus at `m = 0.5`
+and `start_from_dc_op=True` is refused (`UnsupportedError`, no DC operating
+point: a loop of voltage sources and inductors, -700 V around it).
 
 When `m_signals` is a 3-tuple, the lower arms get the complement
 (`1 - m_X` for HB, `-m_X` for FB) so the arm sum matches the DC bus
