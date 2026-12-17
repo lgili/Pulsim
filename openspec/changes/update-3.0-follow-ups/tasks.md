@@ -2226,3 +2226,11 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   (the default 1e-12 made every case vacuous). Charge/impulse files (2379) pass; pwl readings 0
   moved; fuzz 0..60: 0 failures. dsed reads 0.0 for delta 1e-10 / 1e-9 in the same script (not
   traced).
+- [x] (B, review 2026-12-17f) trbdf2 source charge for a jump under ~1e-3 V (c6.py): confirmed.
+  project_loop_entry added a source-held capacitor (Cl) to the loop record only when the probe
+  moved it past atol + rtol·|v| (1e-8 + 1e-5·100 = 1e-3 V); below that Cl kept its old slot
+  and the next row read i(V) 0.35 A (delta 1e-4: -5.0e-5 C for -1e-10; delta 0: -4.95e-8 C for
+  -5e-13). Floor now 16 ulp (the loop record's own). c6: every delta 0..1e-3 equals the closed
+  form (1e-4: -1.0050e-10 / -1.0050e-10; 0: -5.05e-13 / -5.0e-13). Test over delta 0, 1e-6 ..
+  100 V on pwl/trbdf2/dsed, abs Cl·1e-6 V MEASURED (fuzzed rows reach 9.1e-13 C, not traced).
+  Charge/impulse files 2400 pass; trbdf2 + esdirk43 readings 0 moved; fuzz 0..60: 0 failures.

@@ -4077,7 +4077,10 @@ inline SimulationResult run_transient_trbdf2(
             if (e.kind != pwl::DevicePool::StoredKind::Capacitor
                 || std::find(caps.begin(), caps.end(), e.branch_id) != caps.end()) continue;
             const Real va = entry_v(e, x), vb = entry_v(e, xp);
-            if (std::abs(vb - va) <= opts.atol + opts.rtol * std::max(std::abs(va), std::abs(vb)))
+            // round-off only (16 ulp, the loop record's own floor): under atol + rtol·|v| a
+            // 1e-4 V jump kept its old slot and the next step's row read i(V) -5e-5 C for -1e-10
+            if (std::abs(vb - va) <= Real{16} * std::numeric_limits<Real>::epsilon()
+                                         * std::max(std::abs(va), std::abs(vb)))
                 continue;
             caps.push_back(e.branch_id);
             auto& r0 = result.reinit_records[n0];
