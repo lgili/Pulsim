@@ -1201,6 +1201,24 @@ inline void solve_with_newton_in_place(
     // error against the call's own scale). Nothing taken from the iterate
     // can make the test easier as the iterate diverges. The absolute
     // tol_dx stays the test everywhere else.
+    // Requested LM that spent the budget damped (ll16 at 4.75e-5 s: residual 5.5e5 A at the
+    // drain after 50 iterations, where the run without LM converges) is retaken plain from the
+    // state it started at, as at its floor; a retake that fails keeps the LM failure.
+    if (lm_requested) {
+        Vector x_lm = x;
+        x = x_in;
+        NewtonFailure f2;
+        bool ok = false;
+        try {
+            solve_with_newton_in_place(seg, refresh, graph, pool, x, b_extra, max_iters, tol_dx,
+                                       tol_res, line_search_in, false, &w, roundoff, &f2);
+            ok = f2.kind == NewtonFailure::Kind::None;
+        } catch (const std::exception&) {
+            ok = false;
+        }
+        if (ok) return;
+        x = std::move(x_lm);
+    }
     NewtonFailure nf;   // the failure, its round-off note filled below
     nf.kind = NewtonFailure::Kind::NotConverged;
     if (ro_on && ro_set && ro_scaled) {

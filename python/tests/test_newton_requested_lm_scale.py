@@ -32,3 +32,24 @@ def test_requested_lm_runs_shockbuck_on_trbdf2():
         r = p.simulate(b, 1e-3, engine="trbdf2", switch_fn=sw, enable_newton_lm=True)
     assert r.times[-1] == 1e-3
     assert _kcl_dv(b, r).max() < 1e-9
+
+
+def test_requested_lm_that_spends_its_budget_is_retaken_plain():
+    """ll16 (closed-loop flyback) with requested LM aborted at 4.75e-5 s (trbdf2) and 2.08e-5 s
+    (esdirk43): 50 damped iterations left 5.5e5 A at the drain where the plain run converges
+    on the same step. A budget spent damped is now retaken plain from the solve's start
+    state, as LM's floor is. Oracle: the run without LM; the average output voltage agrees
+    within 1e-6 relative (measured: identical rows)."""
+    import pytest  # noqa: PLC0415
+    sys.path[:0] = [str(ROOT / "benchmarks"), str(ROOT / "benchmarks/tools")]
+    import v1_reader  # noqa: PLC0415
+    case = v1_reader.load(ROOT / "benchmarks/circuits/closed_loop/ll16_flyback_closed_loop.yaml")
+    for kw in ({}, {"integrator": "esdirk43"}):
+        avg = []
+        for lm in (False, True):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                r = case.run("trbdf2", enable_newton_lm=lm, **kw)
+            t = np.asarray(r.times)
+            avg.append(np.trapezoid(np.asarray(r.v("vout")), t) / (t[-1] - t[0]))
+        assert avg[1] == pytest.approx(avg[0], rel=1e-6), (kw, avg)
