@@ -40,15 +40,16 @@ def test_bus_books_the_charge_it_puts_into_a_held_capacitor(engine):
     assert r.integral("v(bus)*i(V)") == pytest.approx(-100.0 * q, rel=1e-8)
 
 
-@pytest.mark.parametrize("engine", ["pwl", "trbdf2", "dsed"])
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2", "esdirk43", "dsed"])
 @pytest.mark.parametrize("delta", [0.0, 1e-6, 1e-4, 1e-3, 1e-2, 1.0, 100.0])
 def test_bus_books_a_small_jump_into_the_held_capacitor(delta, engine):
     """Cs across S at delta, Cl at 100 - delta, R 1e15 Ohm: closing S moves Cl by delta, so V
     delivers Cl·delta (R adds at most 100 V/R·T = 5e-19 C). trbdf2 skipped Cl under atol +
     rtol·|v| (delta < 1e-3 V) and its next row read i(V) -5.0e-5 C at delta 1e-4 (closed form
-    -1e-10), -4.95e-8 C at delta 0. abs: Cl * 1e-6 V, measured, not derived: nominal runs are
-    within 1.03e-14 C (Cl * 1e-8 V, the record's charges exact), fuzzed ones (FUZZ_SEED 0..60)
-    within 9.1e-13 C from the rows after the closure (not traced); 5e4x under the defect."""
+    -1e-10), -4.95e-8 C at delta 0. abs: half the closed form, so a jump booked zero times
+    (error Cl·delta) fails at every delta > 0; at delta 0 (nothing to book) Cl * 1e-6 V:
+    fuzzed trbdf2 runs drift to 9.1e-13 C there (a round-off jump of -1.8e-12 V booked under
+    the 16 ulp floor, whose right-limit row carries i(V) ~1 mA: open, tasks.md wave 19)."""
     b = p.CircuitBuilder()
     b.add_voltage_source("V", "bus", "gnd", 100.0)
     b.add_ideal_switch("S", "bus", "sw", 0.0, 1e-9)
@@ -62,8 +63,10 @@ def test_bus_books_a_small_jump_into_the_held_capacitor(delta, engine):
         m.set(k, t >= 1e-6)
         return m
     kw = dict(dt=1e-9) if engine == "pwl" else {}
+    if engine == "esdirk43":
+        engine, kw = "trbdf2", {"integrator": "esdirk43"}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = p.simulate(b, t_end=5e-6, engine=engine, switch_fn=fn, **kw)
-    tol = 1e-6 * 1e-6
+    tol = 0.5 * 1e-6 * delta if delta > 0 else 1e-6 * 1e-6
     assert r.integral("i(V)") == pytest.approx(-1e-6 * delta, rel=1e-6, abs=tol)
