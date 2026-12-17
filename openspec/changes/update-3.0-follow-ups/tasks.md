@@ -2234,3 +2234,19 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   form (1e-4: -1.0050e-10 / -1.0050e-10; 0: -5.05e-13 / -5.0e-13). Test over delta 0, 1e-6 ..
   100 V on pwl/trbdf2/dsed, abs Cl·1e-6 V MEASURED (fuzzed rows reach 9.1e-13 C, not traced).
   Charge/impulse files 2400 pass; trbdf2 + esdirk43 readings 0 moved; fuzz 0..60: 0 failures.
+- [ ] (2) VSI dead band on trbdf2, (3) light-load bridge beyond 1e5 Ohm, (4) ll11 9.6 us abort:
+  NOT REACHED in wave 18 (budget spent on item 1's contradicted diagnosis and review items A, B).
+
+### Handover (wave 18, 2026-12-17)
+- Landed: 08045525 (dsed judge floor at h_e + right-limit check of newly entered ON diodes),
+  fac91334 (pwl loop record charges only for a restart-taken jump), ca66d0b6 (trbdf2 source-held
+  capacitor jump floor 16 ulp).
+- Before-sweeps: dsed `.scratch/w18/b0_ds.jsonl` (at 0d86859d); pwl/trbdf2/esdirk43 compared
+  against `.scratch/w17/b0_*.jsonl` (handover: 0 moved since).
+- Open from this wave: forward_converter D_rect split 1.652 W vs trbdf2 1.121 W (D_fw's reverse
+  entry at gate-off is repaired); dsed reads 0 C for a 1e-10 / 1e-9 V capacitor-loop closure
+  (p3.py); trbdf2 fuzzed rows after a small closure reach 9.1e-13 C (Cl·9e-7 V), not traced; the
+  bridge's LCP repair at 13.2652 ms swaps L5a/L9a currents by 1e-4 A with no record (seen in a
+  print, not traced).
+- Next: items 2, 3, 4 of the wave-18 brief (dead band, light-load pair bound, ll11 9.6 us).
+- Full suite on ca66d0b6: 10266 passed, 0 failed (5 xpassed); ctest 1160/1160.
